@@ -207,6 +207,7 @@ async function differences(ws, before, after, keys) {
 // entropy_coef change reached the synthesis as nothing; actor.lr and critic.lr were one ambiguous "lr"; a private note's
 // child came along). Each version of a file is read once into full dotted paths (actor.lr), a field whose own name looks private
 // takes its whole subtree out, and a changed file whose public change could not be read is named in unreadable.
+const sharedName = (path, shared) => shared.find((k) => path === k || path.endsWith('.' + k));
 const PRIVATE = /secret|password|passwd|token|private|auth|credential|api.?key|note|comment|memo|备注|私有|私人|密码/i;
 function scalarValue(raw) {
   const v = String(raw).trim().replace(/\s+#.*$/, '').replace(/,\s*$/, '');
@@ -222,6 +223,13 @@ function flatten(path, src) {
   let hidden = 0;
   const put = (key, value, raw = '') => {
     if (key.split('.').some((k) => PRIVATE.test(k))) { hidden++; return; }
+    // the same full name twice in one file (two Python classes without a recognised parent): neither value can be vouched for
+    if (out.has(key) || dynamic.has(key)) {
+      const before = dynamic.has(key) ? dynamic.get(key) : JSON.stringify(out.get(key));
+      out.delete(key);
+      dynamic.set(key, before + '|' + (value === undefined ? String(raw).trim() : JSON.stringify(value)));
+      return;
+    }
     if (value === undefined) { if (dynamic.size < 400) dynamic.set(key, String(raw).trim()); return; }
     if (out.size < 400) out.set(key, value);
   };
@@ -242,8 +250,16 @@ function flatten(path, src) {
   let section = '';
   for (const line of src.split(/\r?\n/)) {
     if (!line.trim() || /^\s*(#|\/\/|;)/.test(line)) continue;
-    const head = line.match(/^\s*\[([^\]\s]{1,80})\]\s*$/);
+    // [section] and [[table]], a trailing comment allowed ([private_notes] # 实验员随记)
+    const head = line.match(/^\s*\[\[?\s*([^\]\s]{1,80})\s*\]\]?\s*(?:[#;].*)?$/);
     if (head) { section = head[1]; stack.length = 0; continue; }
+    // a Python class is a parent too (class ActorConfig: learning_rate = ...)
+    const cls = /\.py$/i.test(path) && line.match(/^(\s*)class\s+([A-Za-z_]\w{0,79})\b.*:\s*(?:#.*)?$/);
+    if (cls) {
+      while (stack.length && stack.at(-1).indent >= cls[1].length) stack.pop();
+      stack.push({ indent: cls[1].length, key: cls[2] });
+      continue;
+    }
     // any name, Chinese included (备注:), so that a private parent is recognised and its children are not read as a sibling's
     const m = line.match(/^(\s*)["']?([^\s:=#"'\[\]{}(),]{1,80})["']?\s*[:=](?![=])(.*)$/);
     if (!m) continue;
@@ -255,10 +271,12 @@ function flatten(path, src) {
   }
   return { values: out, dynamic, hidden };
 }
-async function configChanges(ws, before, after) {
-  if (!before || before === after) return { changes: [], unreadable: [] };
+// shared: names the roadmap declared shared; their changes are kept before the cap on ordinary ones applies.
+async function configChanges(ws, before, after, shared = []) {
+  if (!before || before === after) return { changes: [], unreadable: [], more: 0 };
   const diff = await ws.changesBetween(before, after);
   const changes = [], unreadable = [];
+  let more = 0;
   for (const file of diff.files.filter((f) => f.status !== 'D' && /\.(?:py|json|yaml|yml|toml|cfg|ini)$/i.test(f.path)).slice(0, 50)) {
     const blobs = await Promise.all([before, after].map((rev) => ws.blob(rev, file.path).catch(() => Buffer.alloc(0))));
     if (blobs.some((b) => b.length > 256000)) { unreadable.push(words(file.path.split('/').pop(), 60)); continue; }
@@ -272,25 +290,26 @@ async function configChanges(ws, before, after) {
       if (old.dynamic.has(key) && now.dynamic.has(key) && old.dynamic.get(key) === now.dynamic.get(key)) continue;
       found++;
       // a value computed at run time (lr = schedule(...)) is not a number the app can vouch for: kept, marked to check
-      if (changes.length < 40) changes.push({ key, old: a ?? null, value: b ?? null, ...(computed ? { unverified: true } : {}) });
+      const row = { key, old: a ?? null, value: b ?? null, ...(computed ? { unverified: true } : {}) };
+      if (sharedName(key, shared) || changes.length < 40) changes.push(row);
+      else more++;
     }
     const privateOnly = !found && old.hidden + now.hidden > 0;
     if (!found && !privateOnly && blobs[0].toString('utf8') !== blobs[1].toString('utf8')) unreadable.push(words(file.path.split('/').pop(), 60));
   }
-  return { changes, unreadable };
+  return { changes, unreadable, more };
 }
 // One reading for both kinds: a shared key (as the roadmap names it, actor.learning_rate or learning_rate) matches the full path
 // that ends with it; it keeps its shared name for the offices' bookkeeping and the full path for the synthesis.
-const sharedName = (path, shared) => shared.find((k) => path === k || path.endsWith('.' + k));
 async function ownDifferences(ws, before, after, shared = []) {
-  const { changes, unreadable } = await configChanges(ws, before, after);
+  const { changes, unreadable, more } = await configChanges(ws, before, after, shared);
   const keys = [], own = [];
   for (const c of changes) {
     const name = sharedName(c.key, shared);
     if (name) keys.push({ ...c, key: name, path: c.key });
     else own.push(c);
   }
-  return { keys, own: own.slice(0, 20), unreadable };
+  return { keys, own: own.slice(0, 20), unreadable, more: more + Math.max(0, own.length - 20) };
 }
 function record(f, state, r, bestRound) {
   const id = state.request;
@@ -374,14 +393,14 @@ function record(f, state, r, bestRound) {
       b = (history[peer] || []).slice(-2);
     if (a.length !== 2 || b.length !== 2 || a[1].n !== a[0].n + 1 || b[1].n !== b[0].n + 1) continue;
     for (const k of (meta.shared || []).filter((k) => f.roomMeta?.[peer]?.shared.includes(k))) {
-      const change = (row) => row.changes.find((d) => d.key === k);
-      const sign = (row) => {
-        const d = change(row);
+      // the same full setting in all four changes, not two settings under one short shared name (actor/critic learning_rate)
+      const paths = (row) => new Set(row.changes.filter((d) => d.key === k).map((d) => d.path || k));
+      const sign = (row, p) => {
+        const d = row.changes.find((d) => d.key === k && (d.path || k) === p);
         return Number.isFinite(d?.old) && Number.isFinite(d.value) ? Math.sign(d.value - d.old) : 0;
       };
-      // the same setting, not two settings under one short shared name (actor.learning_rate vs critic.learning_rate)
-      const same = (x, y) => (change(x)?.path || k) === (change(y)?.path || k);
-      if (a.every((s, i) => sign(s) && sign(s) === -sign(b[i]) && same(s, b[i])))
+      const common = [...paths(a[0])].filter((p) => [a[1], b[0], b[1]].every((row) => paths(row).has(p)));
+      if (common.some((p) => a.every((s, i) => sign(s, p) && sign(s, p) === -sign(b[i], p))))
         return { rooms: [id, peer], why: '两个方向连续两轮反向调整 ' + k };
     }
   }

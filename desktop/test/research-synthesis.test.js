@@ -244,3 +244,20 @@ test('each 补单 gets back the answer its direction delivered, even when the fl
   assert.ok(plans.up1.startsWith('本方向的交付：') && plans.up1.slice(0, 2500).includes('温度系数 0.023'));
   assert.ok(plans.up2.startsWith('本方向的交付：') && plans.up2.slice(0, 2500).includes('初始速度 0.87 米/秒'));
 });
+
+test('第六轮: an answer that fits the receipt comes back whole, even past 2400 characters', async (t) => {
+  const env = lab(t, async (p, prompt) => prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合'));
+  const plans = {};
+  const get = env.b.research.get.bind(env.b.research);
+  env.b.research.get = (id) => (id === 'up1' ? { folder: env.folder, pivotTransfer: { id: 'p1' } } : get(id));
+  env.b.research.resumePivot = (request, pivot, handoff) => { plans[request] = handoff; };
+  const [upstairs] = env.b.floors.add(env.folder, [{ template: 'research' }]);
+  env.b.floors.assign(env.folder, upstairs, 'up1');
+  env.b.floors.floor(env.folder, env.research).followups = [{ id: 't1', request: 'temp', originPivot: { request: 'up1', id: 'p1' } }];
+  env.b.floors.save();
+  const answer = '指标记录。'.repeat(510) + '答案：温度系数 0.023';
+  assert.ok(answer.length > 2550 && answer.length < 3600);
+  await env.b.research.finished('temp', { template: 'research', goal: 'temp', deadEnds: [] }, answer);
+  await env.deliver('actor');
+  assert.ok(plans.up1.includes('温度系数 0.023'));
+});

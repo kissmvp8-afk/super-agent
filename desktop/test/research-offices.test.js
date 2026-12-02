@@ -613,3 +613,50 @@ test('a measured protocol failure counts as missed even when the summary number 
   assert.deepEqual(v.rounds.map((r) => [r.numbers, r.accepted]), [['unclear', 'missed'], ['unclear', 'unclear']]);
   assert.equal(v.acceptedMissed, 1);
 });
+
+test('第六轮: TOML private section with a comment, Python classes, a declared shared key past the cap', async () => {
+  const files = {
+    'a.toml': ['[training]\nlr = 0.01\n[private_notes] # 实验员随记\nlabel = "甲"\n', '[training]\nlr = 0.02\n[private_notes] # 实验员随记\nlabel = "乙"\n'],
+    'b.py': ['class ActorConfig:\n    learning_rate = 0.01\nclass CriticConfig:\n    learning_rate = 0.01\nbatch_size = 64\n',
+      'class ActorConfig:\n    learning_rate = 0.02\nclass CriticConfig:\n    learning_rate = 0.01\nbatch_size = 128\n'],
+    'c.yaml': [Array.from({ length: 40 }, (_, i) => 'joint' + i + ': 1').join('\n') + '\nentropy_coef: 0.01\n',
+      Array.from({ length: 40 }, (_, i) => 'joint' + i + ': 2').join('\n') + '\nentropy_coef: 0.02\n'],
+  };
+  const ws = { changesBetween: async () => ({ files: Object.keys(files).map((path) => ({ path, status: 'M' })) }), blob: async (rev, f) => Buffer.from(files[f][rev === 'old' ? 0 : 1]) };
+  const out = await rooms.ownDifferences(ws, 'old', 'new', ['entropy_coef']);
+  assert.deepEqual(out.keys, [{ key: 'entropy_coef', path: 'entropy_coef', old: 0.01, value: 0.02 }]);
+  assert.deepEqual(out.own.slice(0, 3), [{ key: 'training.lr', old: 0.01, value: 0.02 }, { key: 'ActorConfig.learning_rate', old: 0.01, value: 0.02 }, { key: 'batch_size', old: 64, value: 128 }]);
+  assert.ok(out.more > 0);
+  assert.ok(!/甲|乙|label|private/.test(JSON.stringify(out)));
+});
+
+test('第六轮: a run that returned only trials is a complete protocol; a summary number missing is said apart', () => {
+  const { synthesisInput } = require('../src/research-offices');
+  const protocol = { id: 'tita-ds', type: 'cases', checkpoints: ['ck'] };
+  const cov = (passed) => ({ protocol: 'tita-ds', planned: 20, counts: { passed, below: 20 - passed, unrun: 0, missing: 0, error: 0 },
+    rows: Array.from({ length: 20 }, (_, i) => ({ checkpoint: 'ck', initial: Math.floor(i / 2) + 1, mode: i % 2 ? 'S' : 'D', chosen: 'a', status: i < passed ? 'passed' : 'below' })) });
+  const state = { protocol, roadmap: { goal: 'g', thresholds: [{ key: 'brake', op: '<=', target: 0.5 }] },
+    rounds: [19, 20].map((p, i) => ({ n: i + 1, step: 'decided', run: { ok: true }, title: 'r', data: { metrics: {} }, coverage: cov(p), change: { summary: 's' } })) };
+  const v = JSON.parse(synthesisInput({ requests: ['a'], roomMeta: {} }, { a: { text: 't', pkg: {} } }, () => state)).offices[0];
+  assert.deepEqual(v.rounds.map((r) => [r.protocol, r.accepted, r.summaryMissing]), [['complete', 'missed', true], ['complete', 'unclear', true]]);
+  assert.equal(v.acceptedMissed, 1);
+});
+
+test('第六轮: joint plans compare every common full setting across the four changes', () => {
+  const run = (aPaths, bPaths) => {
+    const f = { id: 'f', requests: ['a', 'b'], roomMeta: { a: { direction: 'A', shared: ['learning_rate'], affects: [] }, b: { direction: 'B', shared: ['learning_rate'], affects: [] } } };
+    const st = (id) => ({ request: id, roadmap: { thresholds: [{ key: 'x', op: '>=', target: 1 }] } });
+    const round = (n, list) => ({ n, step: 'decided', run: { ok: true }, endedAt: n, data: { metrics: { x: 0.5 } },
+      change: { keys: list.map(([path, dir]) => ({ key: 'learning_rate', path, old: 0.01, value: 0.01 + dir * 0.01 })) } });
+    let out;
+    for (const n of [0, 1]) {
+      out = rooms.record(f, st('a'), round(n + 1, aPaths[n])) || out;
+      out = rooms.record(f, st('b'), round(n + 1, bPaths[n])) || out;
+    }
+    return out;
+  };
+  // A raises actor and critic both rounds, B lowers critic both rounds: critic conflicts twice
+  assert.ok(run([[['actor.lr', 1], ['critic.lr', 1]], [['actor.lr', 1], ['critic.lr', 1]]], [[['critic.lr', -1]], [['critic.lr', -1]]]));
+  // actor conflicts in round one, critic in round two: no setting conflicts twice
+  assert.equal(run([[['actor.lr', 1]], [['critic.lr', 1]]], [[['actor.lr', -1]], [['critic.lr', -1]]]), undefined);
+});

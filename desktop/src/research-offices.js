@@ -147,12 +147,13 @@ function numbers(r, thresholds) {
 }
 function verdictOf(r, thresholds, protocol) {
   const n = numbers(r, thresholds);
-  const complete = !protocol || require('./research-cycles').comparable(r, protocol);
+  const complete = !protocol || require('./research-cycles').covered(r, protocol);
   const returned = Boolean(r.expertProblems?.length);
   // the engine's own rule (research.js _analyze): with a protocol, every planned case has to pass, not only the summary number
   const caseMissed = protocol && complete && r.coverage?.planned > 0 && r.coverage.counts?.passed < r.coverage.planned;
   const accepted = returned ? 'returned' : !complete ? 'incomplete' : caseMissed ? 'missed' : n;
   return { numbers: n, accepted, ...(protocol ? { protocol: complete ? 'complete' : 'incomplete', ...(r.coverage?.planned ? { cases: r.coverage.counts?.passed + '/' + r.coverage.planned } : {}) } : {}),
+    ...(n === 'unclear' ? { summaryMissing: true } : {}),
     ...(returned ? { expert: r.expertProblems.slice(0, 3).map((x) => words(typeof x === 'string' ? x : x?.text || x?.problem || JSON.stringify(x), 160)) } : {}) };
 }
 // The evidence one synthesis reads: each office's short handoff, its best and latest rounds with the settings they changed (ledger
@@ -169,7 +170,7 @@ function synthesisInput(f, deliveries, get = () => null) {
       ...(r.imported ? { source: 'takeover', files: (r.sources || []).slice(0, 4).map((x) => words(String(x), 80)) } : {}),
       changes: read,
       // the change as reported (redacted); a change the app could not read back from the files is marked for checking
-      changeNote: words(r.change?.summary, 200), ...(unread ? { valuesUnverified: true } : {}),
+      changeNote: words(r.change?.summary, 200), ...(unread ? { valuesUnverified: true } : {}), ...(r.change?.more ? { moreChanges: r.change.more } : {}),
       metrics: r.data?.metrics || {}, ...verdictOf(r, thresholds, protocol), ...(r.joint ? { joint: r.joint.stage } : {}),
     };
   };
@@ -681,7 +682,7 @@ class ResearchOffices {
   // the floor, so no further call starts. The critic's view is kept as advice next to the text, never scored as a user's acceptance.
   async synthesize(folder, f, input, critic = () => null, signal) {
     const first = f.requests[0];
-    const prompt = '你是研究层的综合室。下面是各研究方向办公室的交接结论、各轮改过的配置（changes 是从配置文件读出的值；valuesUnverified 表示只有改动说明、数值待核）、指标和判定（numbers 只看数值是否过线；accepted 是研究层认可的结论：met 达标、missed 未达标、incomplete 协议没测全、returned 专家退回（expert 写了原因）、unclear 缺数；只有 accepted 为 met 的轮次能当达标证据；source:takeover 是接手前的实测）、ledger 指向完整记录、联合实验的条件和结果、办公室之间的往来信件。请写跨方向的综合结论：'
+    const prompt = '你是研究层的综合室。下面是各研究方向办公室的交接结论、各轮改过的配置（changes 是从配置文件读出的值；valuesUnverified 表示只有改动说明、数值待核）、指标和判定（numbers 只看数值是否过线；accepted 是研究层认可的结论：met 达标、missed 未达标、incomplete 协议没测全、returned 专家退回（expert 写了原因）、unclear 缺数；summaryMissing 表示汇总指标没交回、需待核；moreChanges 是没列出的其他配置改动条数；只有 accepted 为 met 的轮次能当达标证据；source:takeover 是接手前的实测）、ledger 指向完整记录、联合实验的条件和结果、办公室之间的往来信件。请写跨方向的综合结论：'
       + '各因素放在一起的共同影响、推荐的组合（每个方向取什么设置）、方向之间的冲突或取舍、还没验证的交互。只依据给出的数据；没有联合实验或同期对照支持的组合效果写进 untested，不要写成已实测。'
       + '只给 JSON，放在 <<<SYNTHESIS_JSON 和 SYNTHESIS_JSON>>> 之间：{"summary":"三五句总结","interactions":[{"rooms":["方向名"],"effect":"共同影响及证据(ledger)"}],'
       + '"combination":"推荐组合","conflicts":["冲突或取舍"],"untested":["还没验证的交互"]}\n' + input;

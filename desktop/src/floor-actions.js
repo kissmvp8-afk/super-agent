@@ -521,7 +521,10 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     const own = floors.floor(folder, floor)?.deliveries || {};
     if (text) for (const t of returning) {
       const answer = requests.length > 1 && own[t.request]?.text;
-      t.handoff = (answer ? '本方向的交付：' + answer.slice(0, 2400) + '\n\n整层结论：' + text : text).slice(0, 4000);
+      // the whole answer first; when it alone is too long, its record (the request) is named so the asking office can read it
+      const head = !answer ? '' : answer.length <= 3600 ? '本方向的交付：' + answer
+        : '本方向的交付（前 3400 字，完整内容在研究记录 ' + t.request + '）：' + answer.slice(0, 3400);
+      t.handoff = (head ? head + '\n\n整层结论：' + text : text).slice(0, 4000);
     }
     floors.finish(folder, floor, pkg, text);
     for (const t of returning) returnHandoff(folder, t);

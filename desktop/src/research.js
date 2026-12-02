@@ -937,9 +937,10 @@ class Research extends FloorRuns {
     const rooms=require('./research-rooms'), shared=state.roadmap.shared || [];
     try {
       // one reading for shared and own settings: the old line reader would bring back a field a private section hides
-      const {keys,own,unreadable}=await rooms.ownDifferences(ws,oldHead,commit,shared);
+      const {keys,own,unreadable,more}=await rooms.ownDifferences(ws,oldHead,commit,shared);
       if(shared.length) r.change.keys=keys;
       if(own.length) r.change.own=own;
+      if(more) r.change.more=more;
       if(unreadable.length) r.change.unreadable=unreadable;
     } catch { r.change.unreadable=['?']; }
     r.problems = [];
