@@ -489,8 +489,8 @@ test('configChanges keeps the config hierarchy, drops a private subtree, and nam
     blob: async (rev, file) => Buffer.from(files[file][rev === 'old' ? 0 : 1]) };
   const { changes, unreadable } = await rooms.configChanges(ws, 'old', 'new');
   assert.deepEqual(changes, [
-    { key: 'actor.lr', old: 0.001, value: 0.0005 }, { key: 'actor.batch', old: 64, value: 128 }, { key: 'temperature', old: 0.01, value: 0.2 },
-    { key: 'model.actor.lr', old: 0.1, value: 0.2 }, { key: 'net', old: null, value: null, unverified: true },
+    { key: 'actor.lr', file: 'a.yaml', old: 0.001, value: 0.0005 }, { key: 'actor.batch', file: 'a.yaml', old: 64, value: 128 }, { key: 'temperature', file: 'a.yaml', old: 0.01, value: 0.2 },
+    { key: 'model.actor.lr', file: 'b.json', old: 0.1, value: 0.2 }, { key: 'net', file: 'train.py', old: null, value: null, unverified: true },
   ]);
   assert.ok(!JSON.stringify(changes).includes('beta') && !JSON.stringify(changes).includes('bbb') && !JSON.stringify(changes).includes('you'));
   assert.deepEqual(unreadable, [], 'a private-only change is not flagged; a changed computed value is marked on its key');
@@ -502,7 +502,7 @@ test('configChanges keeps the config hierarchy, drops a private subtree, and nam
   try {
     const one = { changesBetween: async () => ({ files: [{ path: 'big.json', status: 'M' }] }),
       blob: async (rev) => Buffer.from(JSON.stringify(rev === 'old' ? big : { ...big, k3: 99 })) };
-    assert.deepEqual((await rooms.configChanges(one, 'old', 'new')).changes, [{ key: 'k3', old: 3, value: 99 }]);
+    assert.deepEqual((await rooms.configChanges(one, 'old', 'new')).changes, [{ key: 'k3', file: 'big.json', old: 3, value: 99 }]);
     await rooms.differences(one, 'old', 'new', Object.keys(big));
   } finally { JSON.parse = parse; }
   assert.ok(parses <= 4, 'parsed ' + parses + ' times');
@@ -555,9 +555,9 @@ test('ownDifferences: a Chinese private section stays out, nested shared keys ke
   const ws = { changesBetween: async () => ({ files: Object.keys(files).map((path) => ({ path, status: 'M' })) }),
     blob: async (rev, f) => Buffer.from(files[f][rev === 'old' ? 0 : 1]) };
   const out = await rooms.ownDifferences(ws, 'old', 'new', ['actor.learning_rate']);
-  assert.deepEqual(out.keys, [{ key: 'actor.learning_rate', path: 'actor.learning_rate', old: 0.01, value: 0.02 }]);
-  assert.deepEqual(out.own, [{ key: 'training.lr', old: 0.01, value: 0.02 }, { key: 'batch_size', old: 64, value: 128 },
-    { key: 'lr', old: 0.01, value: null, unverified: true }]);
+  assert.deepEqual(out.keys, [{ key: 'actor.learning_rate', path: 'actor.learning_rate', file: 'a.yaml', old: 0.01, value: 0.02 }]);
+  assert.deepEqual(out.own, [{ key: 'training.lr', file: 'a.yaml', old: 0.01, value: 0.02 }, { key: 'batch_size', file: 'a.yaml', old: 64, value: 128 },
+    { key: 'lr', file: 't.py', old: 0.01, value: null, unverified: true }]);
   assert.ok(!/label|甲|乙|备注/.test(JSON.stringify(out)));
   const { synthesisInput } = require('../src/research-offices');
   const state = { roadmap: { goal: 'g', thresholds: [] }, rounds: [{ n: 1, step: 'decided', run: { ok: true }, title: 't', data: { metrics: { x: 1 } }, change: { summary: 's', keys: out.keys, own: out.own } }] };
@@ -597,8 +597,8 @@ test('configChanges: a commented 备注 section stays private, a shared name can
   const ws = { changesBetween: async () => ({ files: [{ path: 'a.yaml', status: 'M' }] }), blob: async (rev, f) => Buffer.from(files[f][rev === 'old' ? 0 : 1]) };
   const out = await rooms.ownDifferences(ws, 'old', 'new', ['label']);
   assert.deepEqual(out.keys, []);
-  assert.deepEqual(out.own, [{ key: 'training.lr', old: 0.01, value: 0.02 }, { key: 'batch_size', old: 64, value: 128 },
-    { key: 'lr2', old: null, value: null, unverified: true }]);
+  assert.deepEqual(out.own, [{ key: 'training.lr', file: 'a.yaml', old: 0.01, value: 0.02 }, { key: 'batch_size', file: 'a.yaml', old: 64, value: 128 },
+    { key: 'lr2', file: 'a.yaml', old: null, value: null, unverified: true }]);
   assert.ok(!/甲|乙|label|备注|schedule/.test(JSON.stringify(out)));
 });
 
@@ -624,8 +624,8 @@ test('第六轮: TOML private section with a comment, Python classes, a declared
   };
   const ws = { changesBetween: async () => ({ files: Object.keys(files).map((path) => ({ path, status: 'M' })) }), blob: async (rev, f) => Buffer.from(files[f][rev === 'old' ? 0 : 1]) };
   const out = await rooms.ownDifferences(ws, 'old', 'new', ['entropy_coef']);
-  assert.deepEqual(out.keys, [{ key: 'entropy_coef', path: 'entropy_coef', old: 0.01, value: 0.02 }]);
-  assert.deepEqual(out.own.slice(0, 3), [{ key: 'training.lr', old: 0.01, value: 0.02 }, { key: 'ActorConfig.learning_rate', old: 0.01, value: 0.02 }, { key: 'batch_size', old: 64, value: 128 }]);
+  assert.deepEqual(out.keys, [{ key: 'entropy_coef', path: 'entropy_coef', file: 'c.yaml', old: 0.01, value: 0.02 }]);
+  assert.deepEqual(out.own.slice(0, 3), [{ key: 'training.lr', file: 'a.toml', old: 0.01, value: 0.02 }, { key: 'ActorConfig.learning_rate', file: 'b.py', old: 0.01, value: 0.02 }, { key: 'batch_size', file: 'b.py', old: 64, value: 128 }]);
   assert.ok(out.more > 0);
   assert.ok(!/甲|乙|label|private/.test(JSON.stringify(out)));
 });
@@ -659,4 +659,77 @@ test('第六轮: joint plans compare every common full setting across the four c
   assert.ok(run([[['actor.lr', 1], ['critic.lr', 1]], [['actor.lr', 1], ['critic.lr', 1]]], [[['critic.lr', -1]], [['critic.lr', -1]]]));
   // actor conflicts in round one, critic in round two: no setting conflicts twice
   assert.equal(run([[['actor.lr', 1]], [['critic.lr', 1]]], [[['actor.lr', -1]], [['critic.lr', -1]]]), undefined);
+});
+
+test('第七轮: a YAML list item keeps its own fields; a private field first in the item still keeps its children out', async () => {
+  const item = (first, lr, note) => first === 'notes'
+    ? 'experiments:\n  - private_notes:\n      label: ' + note + '\n    name: run1\n    learning_rate: ' + lr + '\n'
+    : 'experiments:\n  - name: run1\n    private_notes:\n      label: ' + note + '\n    learning_rate: ' + lr + '\n';
+  for (const first of ['notes', 'name']) {
+    const files = { 'e.yaml': [item(first, 0.01, 'Sample Alpha'), item(first, 0.02, 'Sample Beta')] };
+    const ws = { changesBetween: async () => ({ files: [{ path: 'e.yaml', status: 'M' }] }), blob: async (rev, f) => Buffer.from(files[f][rev === 'old' ? 0 : 1]) };
+    const out = await rooms.configChanges(ws, 'old', 'new');
+    assert.deepEqual(out.changes, [{ key: 'experiments.0.learning_rate', file: 'e.yaml', old: 0.01, value: 0.02 }], first);
+    assert.ok(!/Sample|label/.test(JSON.stringify(out)), first);
+  }
+  // two items are two settings, compact lists (no indent before the dash) too; a scalar item does not adopt the next lines
+  const two = (a, b) => 'runs:\n- lr: ' + a + '\n  tag: x\n- lr: ' + b + '\nseeds:\n  - 1\n  - 2\nbatch: 64\n';
+  const files = { 'r.yaml': [two(0.1, 0.2), two(0.1, 0.3)] };
+  const ws = { changesBetween: async () => ({ files: [{ path: 'r.yaml', status: 'M' }] }), blob: async (rev, f) => Buffer.from(files[f][rev === 'old' ? 0 : 1]) };
+  assert.deepEqual((await rooms.configChanges(ws, 'old', 'new')).changes, [{ key: 'runs.1.lr', file: 'r.yaml', old: 0.2, value: 0.3 }]);
+});
+
+test('第七轮: a local value in a Python function is nobody\'s setting, and ends the class above it', async () => {
+  const src = (v) => 'class ActorCfg:\n    learning_rate = 0.01\n\ndef critic_probe_rate():\n    learning_rate = ' + v + '\n    return learning_rate\nbatch: int = 64\n';
+  const files = { 'cfg.py': [src(0.02), src(0.03)], 'b.py': ['class A:\n    lr: float = 0.1\n    def f(self):\n        lr = 1\n    gamma = 0.9\n', 'class A:\n    lr: float = 0.2\n    def f(self):\n        lr = 2\n    gamma = 0.9\n'] };
+  const ws = { changesBetween: async () => ({ files: Object.keys(files).map((path) => ({ path, status: 'M' })) }), blob: async (rev, f) => Buffer.from(files[f][rev === 'old' ? 0 : 1]) };
+  const out = await rooms.configChanges(ws, 'old', 'new');
+  assert.deepEqual(out.changes, [{ key: 'A.lr', file: 'b.py', old: 0.1, value: 0.2 }]);
+  assert.ok(!out.unreadable.includes('b.py'));
+});
+
+test('第七轮: the same setting name in two files is two settings; a joint plan needs the same file', () => {
+  const run = (files) => {
+    const f = { id: 'f', requests: ['a', 'b'], roomMeta: { a: { direction: 'A', shared: ['learning_rate'], affects: [] }, b: { direction: 'B', shared: ['learning_rate'], affects: [] } } };
+    const st = (id) => ({ request: id, roadmap: { thresholds: [{ key: 'x', op: '>=', target: 1 }] } });
+    const round = (n, file, dir) => ({ n, step: 'decided', run: { ok: true }, endedAt: n, data: { metrics: { x: 0.5 } },
+      change: { keys: [{ key: 'learning_rate', path: 'optimizer.learning_rate', file, old: 0.01, value: 0.01 + dir * 0.01 }] } });
+    let out;
+    for (const n of [1, 2]) {
+      out = rooms.record(f, st('a'), round(n, files[0], 1)) || out;
+      out = rooms.record(f, st('b'), round(n, files[1], -1)) || out;
+    }
+    return out;
+  };
+  assert.equal(run(['actor.json', 'critic.json']), undefined);
+  assert.ok(run(['train.json', 'train.json']));
+});
+
+test('第七轮: every declared shared setting reaches the synthesis; own ones cut for room are counted', () => {
+  const { synthesisInput } = require('../src/research-offices');
+  const keys = Array.from({ length: 13 }, (_, i) => ({ key: i === 12 ? 'entropy_coef' : 's' + i, path: i === 12 ? 'entropy_coef' : 's' + i, old: 1, value: 2 }));
+  const own = [{ key: 'o1', old: 1, value: 2 }, { key: 'o2', old: 1, value: 2 }];
+  const state = { roadmap: { goal: 'g', thresholds: [] }, rounds: [{ n: 1, step: 'decided', run: { ok: true }, title: 't', data: { metrics: { x: 1 } }, change: { summary: 's', keys, own, more: 1 } }] };
+  const row = JSON.parse(synthesisInput({ requests: ['a'], roomMeta: {} }, { a: { text: 't', pkg: {} } }, () => state)).offices[0].rounds[0];
+  assert.equal(row.changes.length, 13);
+  assert.ok(row.changes.some((c) => c.key === 'entropy_coef' && c.shared));
+  assert.equal(row.moreChanges, 3);
+});
+
+test('第七轮: two 补单 asking the same metric each get their own delivery when the office asks by number', async () => {
+  const floorMail = require('../src/floor-mail');
+  const answer = (v) => '刹车距离实验记录。'.repeat(360) + '最终速度 ' + v + ' 米/秒。';
+  const research = { id: 'res', name: '研究层', level: 2, mail: [] };
+  const lower = { id: 'low', name: '方向层', level: 1, state: 'done', requests: ['ra', 'rb'], mail: [],
+    followups: [{ id: 're-aaa', request: 'ra', originPivot: { request: 'x', id: 'p1' } }, { id: 're-bbb', request: 'rb', originPivot: { request: 'y', id: 'p2' } }],
+    deliveries: { ra: { text: answer(0.87) }, rb: { text: answer(0.63) } } };
+  const floors = { data: { projects: { P: { floors: [lower, research] } } }, list: () => [lower, research], floor: (_, id) => (id === 'low' ? lower : research),
+    floorOf: () => research, room: () => [{ floor: 'low', text: '最终速度 0.87 米/秒。最终速度 0.63 米/秒。' }], save() {} };
+  const ask = (text) => floorMail.deliver({ floors, folder: 'P', request: 'x', messages: [{ kind: 'question', floor: 'low', text }], reopen: async () => ({}), brief: () => '' });
+  await ask('补单 re-bbb 的最终速度是多少？');
+  await ask('研究记录 ra 的最终速度是多少？');
+  const [b, a] = research.mail.slice(-2).map((m) => m.text);
+  assert.ok(b.includes('0.63') && !b.includes('0.87'), b.slice(-80));
+  assert.ok(a.includes('0.87') && !a.includes('0.63'), a.slice(-80));
+  assert.ok(a.length > 3000);
 });

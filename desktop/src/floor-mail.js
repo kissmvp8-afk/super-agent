@@ -37,9 +37,9 @@ function instructions(floors, folder, request) {
     + (from.mail?.length ? '\n楼总管转交：\n' + from.mail.slice(-6).map(m => m.text).join('\n') : '');
 }
 
-function leave(floors, floor, key, text, details = {}) {
+function leave(floors, floor, key, text, { limit = 600, ...details } = {}) {
   if ((floor.mail || []).some(m => m.key === key)) return;
-  floor.mail = [...(floor.mail || []), { key, text: text.slice(0, 600), ...details }].slice(-32);
+  floor.mail = [...(floor.mail || []), { key, text: text.slice(0, limit), ...details }].slice(-32);
   floors.save();
 }
 
@@ -72,6 +72,15 @@ async function deliver({ floors, folder, request, messages, reopen, brief }) {
       if (to.level >= floors.list(folder).find(f => f.id === from.id).level || (target.state !== 'done' && !target.followups?.length)) continue;
       const result = await reopen(folder, target.id, { fromFloor: from.id, note: m.text, large: m.large === true, paid: m.paid === true });
       leave(floors, from, key, '「' + target.name + '」' + (result.needsApproval ? '的补充已交给用户确认。' : '已收到补充需求。'));
+      continue;
+    }
+    // A question naming a 补单 (its number, or the research record it was answered in) is answered from that ticket's own
+    // delivery, whole and redacted: two tickets asking the same metric must not both get whichever line matches best.
+    const named = id => id && new RegExp('(?<![\\w-])' + String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])').test(m.text);
+    const ticket = (target.followups || []).find(t => t.request && (named(t.id) || named(t.request)));
+    const own = ticket && (target.deliveries?.[ticket.request]?.text || ticket.handoff);
+    if (own) {
+      leave(floors, from, key, '「' + target.name + '」补单 ' + (ticket.id || ticket.request) + '（研究记录 ' + ticket.request + '）的完整交付：' + lessonText(own, 3900), { limit: 4000 });
       continue;
     }
     const tokens = tokenize(m.text);

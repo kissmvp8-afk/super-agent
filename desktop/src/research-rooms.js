@@ -246,25 +246,51 @@ function flatten(path, src) {
     try { const o = JSON.parse(src); if (o && typeof o === 'object' && !Array.isArray(o)) walk(o, ''); } catch { /* unreadable */ }
     return { values: out, dynamic, hidden };
   }
-  const stack = [];   // [{indent, key}]
-  let section = '';
-  for (const line of src.split(/\r?\n/)) {
+  const stack = [];   // [{indent, key, item?}]
+  const items = new Map();   // parent path -> list items seen, so each YAML list item gets its own index (experiments.0.lr)
+  const py = /\.py$/i.test(path);
+  let section = '', skip = -1;   // skip: indent of a line that could not be read; the lines nested under it are not attributed
+  const pop = (indent) => { while (stack.length && stack.at(-1).indent >= indent) stack.pop(); };
+  for (let line of src.split(/\r?\n/)) {
     if (!line.trim() || /^\s*(#|\/\/|;)/.test(line)) continue;
+    const at = line.match(/^\s*/)[0].length;
+    if (skip >= 0 && at > skip) continue;
+    skip = -1;
     // [section] and [[table]], a trailing comment allowed ([private_notes] # 实验员随记)
     const head = line.match(/^\s*\[\[?\s*([^\]\s]{1,80})\s*\]\]?\s*(?:[#;].*)?$/);
     if (head) { section = head[1]; stack.length = 0; continue; }
     // a Python class is a parent too (class ActorConfig: learning_rate = ...)
-    const cls = /\.py$/i.test(path) && line.match(/^(\s*)class\s+([A-Za-z_]\w{0,79})\b.*:\s*(?:#.*)?$/);
+    const cls = py && line.match(/^(\s*)class\s+([A-Za-z_]\w{0,79})\b.*:\s*(?:#.*)?$/);
     if (cls) {
-      while (stack.length && stack.at(-1).indent >= cls[1].length) stack.pop();
+      pop(cls[1].length);
       stack.push({ indent: cls[1].length, key: cls[2] });
       continue;
     }
+    // a function (or a control block) is its own scope: it ends the class above it, and its locals are nobody's setting
+    if (py && /^\s*(?:async\s+def|def|if|elif|else|for|while|with|try|except|finally)\b/.test(line)) { pop(at); skip = at; continue; }
+    // a YAML list item: its fields are children of their own item (experiments.0.private_notes), never of the list's parent
+    const dash = !py && line.match(/^(\s*)-(?:\s+|$)/);
+    if (dash) {
+      const d = dash[1].length;
+      while (stack.length && (stack.at(-1).indent > d || (stack.at(-1).item && stack.at(-1).indent >= d))) stack.pop();
+      const parent = [section, ...stack.map((x) => x.key)].filter(Boolean).join('.');
+      const i = items.get(parent) || 0;
+      items.set(parent, i + 1);
+      stack.push({ indent: d, key: String(i), item: true });
+      const rest = line.slice(dash[0].length);
+      if (!rest.trim()) continue;
+      // a field on the dash line (- name: x); anything else there (a scalar, a flow map) is not read, nor what is nested under it
+      if (!/^["']?[^\s:=#"'\[\]{}(),]{1,80}["']?\s*:(?:\s|$)/.test(rest)) { skip = d; continue; }
+      line = ' '.repeat(dash[0].length) + rest;
+    }
     // any name, Chinese included (备注:), so that a private parent is recognised and its children are not read as a sibling's
     const m = line.match(/^(\s*)["']?([^\s:=#"'\[\]{}(),]{1,80})["']?\s*[:=](?![=])(.*)$/);
-    if (!m) continue;
-    const indent = m[1].length, rest = m[3].replace(/(^|\s)#.*$/, '').trim();   // 备注:  # 私有 is still a parent
-    while (stack.length && stack.at(-1).indent >= indent) stack.pop();
+    if (!m) { pop(at); skip = at; continue; }
+    const indent = m[1].length;
+    let rest = m[3].replace(/(^|\s)#.*$/, '').trim();   // 备注:  # 私有 is still a parent
+    // a Python annotation (lr: float = 0.01): the value is after the =
+    if (py && /^[\w.\[\], ]+=(?!=)/.test(rest) && line.slice(m[1].length + m[2].length).trimStart().startsWith(':')) rest = rest.replace(/^[^=]+=/, '').trim();
+    pop(indent);
     const key = [section, ...stack.map((x) => x.key), m[2]].filter(Boolean).join('.');
     if (!rest || /^[{(\[]?$/.test(rest) || /^\|/.test(rest) || /^>/.test(rest)) { stack.push({ indent, key: m[2] }); continue; }
     put(key, scalarValue(rest), rest);
@@ -290,7 +316,7 @@ async function configChanges(ws, before, after, shared = []) {
       if (old.dynamic.has(key) && now.dynamic.has(key) && old.dynamic.get(key) === now.dynamic.get(key)) continue;
       found++;
       // a value computed at run time (lr = schedule(...)) is not a number the app can vouch for: kept, marked to check
-      const row = { key, old: a ?? null, value: b ?? null, ...(computed ? { unverified: true } : {}) };
+      const row = { key, file: words(file.path, 120), old: a ?? null, value: b ?? null, ...(computed ? { unverified: true } : {}) };
       if (sharedName(key, shared) || changes.length < 40) changes.push(row);
       else more++;
     }
@@ -348,7 +374,7 @@ function record(f, state, r, bestRound) {
         peer,
         r.n,
         'heads-up',
-        '第 ' + r.n + ' 轮 ' + (ch.path || ch.key) + ' 从 ' + JSON.stringify(ch.old) + ' 改为 ' + JSON.stringify(ch.value),
+        '第 ' + r.n + ' 轮 ' + (ch.file ? ch.file + ' 的 ' : '') + (ch.path || ch.key) + ' 从 ' + JSON.stringify(ch.old) + ' 改为 ' + JSON.stringify(ch.value),
         { key: ch.key },
       );
     if (!other) continue;
@@ -394,9 +420,11 @@ function record(f, state, r, bestRound) {
     if (a.length !== 2 || b.length !== 2 || a[1].n !== a[0].n + 1 || b[1].n !== b[0].n + 1) continue;
     for (const k of (meta.shared || []).filter((k) => f.roomMeta?.[peer]?.shared.includes(k))) {
       // the same full setting in all four changes, not two settings under one short shared name (actor/critic learning_rate)
-      const paths = (row) => new Set(row.changes.filter((d) => d.key === k).map((d) => d.path || k));
+      // and in the same file: actor.json and critic.json may each have optimizer.learning_rate, read by different trainings
+      const where = (d) => (d.file || '') + ':' + (d.path || k);
+      const paths = (row) => new Set(row.changes.filter((d) => d.key === k).map(where));
       const sign = (row, p) => {
-        const d = row.changes.find((d) => d.key === k && (d.path || k) === p);
+        const d = row.changes.find((d) => d.key === k && where(d) === p);
         return Number.isFinite(d?.old) && Number.isFinite(d.value) ? Math.sign(d.value - d.old) : 0;
       };
       const common = [...paths(a[0])].filter((p) => [a[1], b[0], b[1]].every((row) => paths(row).has(p)));

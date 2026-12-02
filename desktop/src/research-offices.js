@@ -162,15 +162,19 @@ function verdictOf(r, thresholds, protocol) {
 function synthesisInput(f, deliveries, get = () => null) {
   const ids = f.requests.filter((id) => deliveries[id]);
   const roundRow = (id, r, thresholds, protocol) => {
-    const read = [...(r.change?.keys || []).map((c) => ({ ...c, shared: true })), ...(r.change?.own || [])].slice(0, 12)
-      .map(({ key, path, old, value, shared, unverified }) => ({ key: path || key, old, value, ...(shared ? { shared: true } : {}), ...(unverified ? { unverified: true } : {}) }));
+    // every declared shared setting is kept (the roadmap bounds them); the office's own ones fill up to 12, the rest are counted
+    const shared = (r.change?.keys || []).map((c) => ({ ...c, shared: true })), own = r.change?.own || [];
+    const room = Math.max(0, 12 - shared.length), trimmed = Math.max(0, own.length - room);
+    const read = [...shared, ...own.slice(0, room)]
+      .map(({ key, path, file, old, value, shared, unverified }) => ({ key: path || key, ...(file ? { file } : {}), old, value, ...(shared ? { shared: true } : {}), ...(unverified ? { unverified: true } : {}) }));
+    const more = (r.change?.more || 0) + trimmed;
     const unread = r.change?.unreadable?.length || read.some((c) => c.unverified) || (!read.length && !r.imported);
     return {
       ledger: id + '#' + r.n, n: r.n, title: words(r.title, 60),
       ...(r.imported ? { source: 'takeover', files: (r.sources || []).slice(0, 4).map((x) => words(String(x), 80)) } : {}),
       changes: read,
       // the change as reported (redacted); a change the app could not read back from the files is marked for checking
-      changeNote: words(r.change?.summary, 200), ...(unread ? { valuesUnverified: true } : {}), ...(r.change?.more ? { moreChanges: r.change.more } : {}),
+      changeNote: words(r.change?.summary, 200), ...(unread ? { valuesUnverified: true } : {}), ...(more ? { moreChanges: more } : {}),
       metrics: r.data?.metrics || {}, ...verdictOf(r, thresholds, protocol), ...(r.joint ? { joint: r.joint.stage } : {}),
     };
   };
