@@ -156,7 +156,7 @@ test('Research autoEarlyStop cancels diverged NaN runs immediately to save compu
   }
 });
 
-test('paper.evidence registers PR #146 cross-direction synthesis and joint experiment metrics as verifiable facts', () => {
+test('paper.evidence keeps joint experiment metrics as facts, but not the AI-written cross-direction synthesis', () => {
   const fakeFloors = {
     room: () => [{
       template: 'research',
@@ -182,9 +182,8 @@ test('paper.evidence registers PR #146 cross-direction synthesis and joint exper
   };
   const ev = paper.evidence(fakeFloors, '/tmp/p', 'f-write', { get: () => null });
   const factValues = Object.values(ev.facts);
-  assert.ok(factValues.some(v => v.includes('跨方向综合结论')));
-  assert.ok(factValues.some(v => v.includes('跨方向推荐组合')));
-  assert.ok(factValues.some(v => v.includes('Actor×温度')));
+  // "可显著缩短刹车距离" is an AI judgement: as an {{F}} fact a chapter could state it as if it were measured.
+  assert.ok(!factValues.some(v => v.includes('跨方向') || v.includes('Actor×温度')));
   assert.ok(factValues.some(v => v.includes('联合实验 j-1') && v.includes('0.42')));
 });
 
@@ -219,4 +218,14 @@ test('survey-sources fetchRepoReadme and parseSeedBibtex feed personal seeds and
   });
   assert.equal(found.papers.length, 1);
   assert.equal(found.papers[0].title, 'Foundational Braking Control for Quadrupeds');
+});
+
+test('significance uses the Student t tail, so two or three seeds are not over-called', () => {
+  // Textbook critical values: t=4.303 (df 2) and t=2.228 (df 10) sit exactly at p=0.05.
+  assert.ok(Math.abs(proto.studentTwoSided(4.303, 2) - 0.05) < 1e-3);
+  assert.ok(Math.abs(proto.studentTwoSided(2.228, 10) - 0.05) < 1e-3);
+  // t=3 with df 2 is p≈0.095: not significant (a normal approximation would have said p≈0.03).
+  assert.ok(proto.studentTwoSided(3, 2) > 0.09);
+  const two = proto.compareAgainstBaseline([0.70, 0.71], [0.73, 0.75]);
+  assert.equal(two.significant, false);
 });

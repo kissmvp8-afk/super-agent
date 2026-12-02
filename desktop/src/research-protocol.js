@@ -293,16 +293,45 @@ function checkStatisticalSoundness(runs = [], { metric = 'score', minSeeds = 3, 
   };
 }
 
-// Complementary error function approximation (Abramowitz & Stegun 7.1.26, max error < 1.5e-7) for pure-Node p-values.
-function erfcApprox(x) {
-  const z = Math.abs(x);
-  const t = 1 / (1 + 0.5 * z);
-  const r = t * Math.exp(
-    -z * z - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 +
-    t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 +
-    t * (-0.82215223 + t * 0.17087277)))))))),
-  );
-  return x >= 0 ? r : 2 - r;
+// Two-sided p-value of Student's t: I_{df/(df+t²)}(df/2, 1/2), the regularized incomplete beta (Numerical Recipes betacf).
+function logGamma(x) {
+  const c = [76.18009172947146, -86.50532032941677, 24.01409824083091, -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5];
+  let y = x, tmp = x + 5.5, ser = 1.000000000190015;
+  tmp -= (x + 0.5) * Math.log(tmp);
+  for (const v of c) ser += v / ++y;
+  return -tmp + Math.log(2.5066282746310005 * ser / x);
+}
+function betaFraction(a, b, x) {
+  const tiny = 1e-30;
+  let c = 1, d = 1 - (a + b) * x / (a + 1);
+  if (Math.abs(d) < tiny) d = tiny;
+  d = 1 / d;
+  let h = d;
+  for (let m = 1; m <= 200; m++) {
+    const m2 = 2 * m;
+    let aa = m * (b - m) * x / ((a + m2 - 1) * (a + m2));
+    d = 1 + aa * d; if (Math.abs(d) < tiny) d = tiny;
+    c = 1 + aa / c; if (Math.abs(c) < tiny) c = tiny;
+    d = 1 / d; h *= d * c;
+    aa = -(a + m) * (a + b + m) * x / ((a + m2) * (a + m2 + 1));
+    d = 1 + aa * d; if (Math.abs(d) < tiny) d = tiny;
+    c = 1 + aa / c; if (Math.abs(c) < tiny) c = tiny;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < 3e-12) break;
+  }
+  return h;
+}
+function incompleteBeta(a, b, x) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const front = Math.exp(logGamma(a + b) - logGamma(a) - logGamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+  return x < (a + 1) / (a + b + 2) ? front * betaFraction(a, b, x) / a : 1 - front * betaFraction(b, a, 1 - x) / b;
+}
+function studentTwoSided(t, df) {
+  if (!Number.isFinite(t) || !(df > 0)) return null;
+  return incompleteBeta(df / 2, 0.5, df / (df + t * t));
 }
 
 // Welch's two-sample comparison against baseline: returns mean delta, % gain, Cohen's d, Welch t, two-sided p-value, and verdict.
@@ -323,12 +352,12 @@ function compareAgainstBaseline(baselineValues = [], treatmentValues = [], { low
   let tStat = null, pValue = null;
   if (b.length >= 2 && t.length >= 2 && se > 1e-12) {
     tStat = delta / se;
-    // Conservative df correction factor for small samples before normal-tail approximation
+    // Welch–Satterthwaite degrees of freedom, then the exact Student t tail. With two or three seeds a normal
+    // approximation calls far too many differences "significant".
     const dfNum = (vb / b.length + vt / t.length) ** 2;
     const dfDen = (vb / b.length) ** 2 / (b.length - 1) + (vt / t.length) ** 2 / (t.length - 1);
     const df = dfDen > 0 ? dfNum / dfDen : (b.length + t.length - 2);
-    const adj = Math.abs(tStat) * Math.sqrt(df / (df + 2));
-    pValue = Math.min(1, Math.max(0, erfcApprox(adj / Math.SQRT2)));
+    pValue = Math.min(1, Math.max(0, studentTwoSided(tStat, df)));
   }
   const significant = pValue != null ? pValue < 0.05 : false;
   const direction = improvement > 0 ? '提升' : improvement < 0 ? '退步' : '持平';
@@ -406,6 +435,6 @@ function registerHypothesis({ claim, mechanism = '', controlVars = [], expectedO
 
 module.exports = {
   confirm, compare, measure, manifest, expected, digest,
-  checkStatisticalSoundness, compareAgainstBaseline, planMultiSeedBatch, planAblationMatrix, registerHypothesis,
+  checkStatisticalSoundness, compareAgainstBaseline, studentTwoSided, planMultiSeedBatch, planAblationMatrix, registerHypothesis,
   LIMITS,
 };

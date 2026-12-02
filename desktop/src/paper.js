@@ -52,7 +52,7 @@ function options(input = {}) {
 function evidence(floors, folder, id, research) {
   const sources = [],
     experiments = [],
-    facts = {}, factInfo = {}, registers = [], executions = [], attempts = [];
+    facts = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [];
   let factNumber = 0;
   function addFact(text, info) {
     const id = 'F' + (++factNumber);
@@ -66,20 +66,14 @@ function evidence(floors, folder, id, research) {
     }
     if (item.template !== 'research') continue;
     const researchFloor = floors.floor(folder, item.floor);
-    const synthesis = item.package?.synthesis || null;
-    if (synthesis && synthesis.review?.agree !== false) {
-      if (synthesis.summary) addFact('跨方向综合结论：' + synthesis.summary, { type: 'synthesis', floor: item.floor, scope: '跨方向综合' });
-      if (synthesis.combination) addFact('跨方向推荐组合：' + synthesis.combination, { type: 'synthesis', floor: item.floor, scope: '跨方向综合' });
-      for (const inter of synthesis.interactions || []) {
-        if (inter?.effect) addFact('跨方向共同影响（' + (inter.rooms || []).join('×') + '）：' + inter.effect, { type: 'synthesis', floor: item.floor, scope: '跨方向交互' });
-      }
-    }
+    // The synthesis room's summary is an AI judgement, not a measurement, so it never becomes an {{F}} fact.
+    // Joint runs are measured: they are numbered after every older fact, so a chapter already written keeps its F numbers.
     for (const j of [...(researchFloor?.jointHistory || []), researchFloor?.joint].filter(Boolean)) {
       for (const jr of j.results || []) {
         for (const [k, v] of Object.entries(jr.metrics || {})) {
           if (!Number.isFinite(v)) continue;
-          addFact('联合实验 ' + (j.id || '') + '（' + (jr.stage || '联合') + '）的 ' + k + ' 实测为 ' + v,
-            { type: 'joint_measurement', joint: j.id, room: jr.room, round: jr.round, key: k, scope: '联合实验' });
+          jointFacts.push(['联合实验 ' + (j.id || '') + '（' + (jr.stage || '联合') + '）的 ' + k + ' 实测为 ' + v,
+            { type: 'measurement', joint: j.id, room: jr.room, round: jr.round, key: k, scope: '联合实验' }]);
         }
       }
     }
@@ -105,6 +99,7 @@ function evidence(floors, folder, id, research) {
           curves: r.data.curves || {},
           seed: r.trace?.seed ?? null,
           ...(r.statistics ? { statistics: r.statistics } : {}),
+          ...(r.statisticsByMetric ? { statisticsByMetric: r.statisticsByMetric } : {}),
         }));
       if (!rounds.length) continue;
       const name = item.name + ' · ' + state.goal;
@@ -156,6 +151,7 @@ function evidence(floors, folder, id, research) {
       }
     }
   }
+  for (const [text, info] of jointFacts) addFact(text, info);
   return { sources, experiments, facts, factInfo, registers, executions, attempts };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
