@@ -55,4 +55,30 @@ async function resolveSources(data, roots, remote = readOfficial) {
   await Promise.all([readNext(), readNext(), readNext()]);
   return texts;
 }
-module.exports = { resolveSources, clean, LOCAL_TEXT };
+// Text for matching a quote, with where each character came from in the original. Only typesetting is folded: quote marks,
+// full-width ASCII forms, runs of white space, and a hyphen at a line break inside an English word. Digits, superscripts and the
+// characters around a number stay as they are.
+function fold(text) {
+  const s = String(text || '');
+  const out = [], from = [];
+  const quotes = { '“': '"', '”': '"', '„': '"', '「': '"', '」': '"', '『': '"', '』': '"', '‘': "'", '’': "'" };
+  for (let i = 0; i < s.length; i++) {
+    let c = s[i];
+    if (/\s/.test(c)) { if (out.length && out[out.length - 1] !== ' ') { out.push(' '); from.push(i); } continue; }
+    if (c === '-' && /[A-Za-z]/.test(s[i - 1] || '')) {
+      const m = s.slice(i + 1).match(/^\s*\n\s*|^\s+/);
+      if (m && /[a-z]/.test(s[i + 1 + m[0].length] || '')) { i += m[0].length; continue; }
+    }
+    const code = c.charCodeAt(0);
+    if (code >= 0xff01 && code <= 0xff5e) c = String.fromCharCode(code - 0xfee0);
+    else if (code === 0x3000) c = ' ';
+    c = quotes[c] || c;
+    if (c === ' ' && out[out.length - 1] === ' ') continue;
+    out.push(c); from.push(i);
+  }
+  while (out[0] === ' ') { out.shift(); from.shift(); }
+  while (out[out.length - 1] === ' ') { out.pop(); from.pop(); }
+  return { text: out.join(''), from };
+}
+
+module.exports = { resolveSources, clean, fold, LOCAL_TEXT };

@@ -430,15 +430,23 @@ async function readOne(p, read) {
 }
 
 function notePrompt(goal, batch) {
-  return ['下面是几篇论文的内容（含开头、实验/消融与局限/结论节选，或摘要）。只按原文摘录，不作科研决策，不要编。',
+  return ['下面是几篇论文的内容（含开头、实验/消融与局限/结论节选，或摘要）。请准确提取要点，不编造原文没有的数字或实验条件。',
     '调研目标：' + goal,
-    '对每篇返回 JSON 数组的一项 {n,title,year,method,data,result,limits,relevance,compute,assumptions}：方法、数据或实验、主要结果（带数字）、局限与失效边界、和目标的关系、算力/硬件消耗、前提假设。每项用原文中连续的一小句（保留原语言和单位），不用自己的话转述；原文没写就写「未知」。',
+    '对每篇返回 JSON 数组的一项 {n,title,year,method,data,result,limits,relevance,compute,assumptions}：',
+    '- data、result（实验设置与带数字的主要结果）：用原文中连续的一小句（保留原语言、数字和单位），原文没写就写「未知」；',
+    '- method、limits、compute、assumptions（方法、局限/失效边界、算力/硬件、前提假设）：优先摘录原文短句，也可做忠于原文的简明概括（不要引入原文没有的数值）；原文没写就写「未知」；',
+    '- relevance（和当前调研目标的关系）：用一句简洁的话说明对本目标的参考价值或差异，不要编造数值。',
     '用 <<<PAPERS_JSON 和 PAPERS_JSON>>> 两行包住数组。', '',
     ...batch.map(b => '【第 ' + b.n + ' 篇】' + (b.p.title || b.p.link) + '（' + (b.p.year || '年份未知') + '，读的是' + b.read.depth + '）\n' + b.read.text)].join('\n');
 }
 
 // Reads and notes the papers, a few per AI run. ai(prompt) -> text. onRead(done, total) as it goes.
 async function study({ goal, papers, read, ai, onRead = () => {}, signal = null }) {
+  const { fold } = require('./paper-sources');
+  const hasNewNumber = (text, allowed) => {
+    const nums = String(text || '').match(/\d+(?:\.\d+)?/g) || [];
+    return nums.some(n => !allowed.includes(n));
+  };
   const notes = new Array(papers.length);
   let readCount = 0;
   const items = papers.map((p, i) => ({ p, i }));
@@ -468,12 +476,26 @@ async function study({ goal, papers, read, ai, onRead = () => {}, signal = null 
         for (const it of readable) {
           const v = (Array.isArray(parsed) ? parsed : []).find(x => Number(x?.n) === it.n) || {};
           const original = clean(it.read.text, TEXT_PER_PAPER);
+          const foldedOriginal = fold(original).text;
           const fields = {};
-          for (const key of ['method', 'data', 'result', 'limits', 'relevance', 'compute', 'assumptions']) {
+          // Quantitative fields (data, result) must match the original text (modulo typesetting/PDF hyphens) so numbers can never be invented.
+          for (const key of ['data', 'result']) {
             const quote = typeof v[key] === 'string' ? clean(v[key], 600) : '';
-            fields[key] = quote.length >= 4 && original.includes(quote) ? quote : '未知';
+            const fq = fold(quote).text;
+            fields[key] = fq.length >= 4 && foldedOriginal.includes(fq) ? quote : '未知';
           }
-          const at = fields.result === '未知' ? 0 : original.indexOf(fields.result);
+          // Descriptive fields allow either verbatim quotes or faithful summaries that introduce no numbers absent from the original.
+          for (const key of ['method', 'limits', 'compute', 'assumptions']) {
+            const val = typeof v[key] === 'string' ? clean(v[key], 600) : '';
+            const fv = fold(val).text;
+            if (fv.length >= 4 && foldedOriginal.includes(fv)) fields[key] = val;
+            else if (val.length >= 4 && !hasNewNumber(val, original)) fields[key] = val;
+            else fields[key] = '未知';
+          }
+          // Relevance connects the paper to the user's goal, so it cannot be a verbatim quote of the paper; only guard against unbacked numbers.
+          const rel = typeof v.relevance === 'string' ? clean(v.relevance, 300) : '';
+          fields.relevance = rel.length >= 4 && !hasNewNumber(rel, original + ' ' + goal) ? rel : '未知';
+          const at = fields.result === '未知' ? 0 : Math.max(0, original.indexOf(fields.result));
           const excerpt = original.slice(Math.max(0, at - 120), at + Math.max(360, fields.result.length + 120));
           const entry = { ...summary(it.p), depth: it.read.depth, ...fields, excerpt };
           notes[it.i] = { ...entry, evidence: surveySources.gradeEvidence(entry) };

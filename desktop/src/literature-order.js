@@ -174,8 +174,21 @@ function openSource(address) {
   } catch {
     throw Error('文献单需要有效的网址');
   }
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.port)
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.port)
     throw Error('请选择不带账号信息的开放获取原文');
+  if (url.hostname === 'openreview.net' && /^\/(?:forum|pdf)$/.test(url.pathname)) {
+    const id = url.searchParams.get('id');
+    const keys = [...url.searchParams.keys()];
+    if (keys.length === 1 && keys[0] === 'id' && id && /^[A-Za-z0-9_-]{4,64}$/.test(id)) {
+      return { url: 'https://openreview.net/forum?id=' + id, download: 'https://openreview.net/pdf?id=' + id };
+    }
+    throw Error('请提供有效的 OpenReview 论文链接');
+  }
+  if (url.search) throw Error('请选择不带账号信息的开放获取原文');
+  if (url.hostname === 'aclanthology.org' && /^\/[A-Za-z0-9._-]+\/?$/.test(url.pathname)) {
+    const slug = url.pathname.replace(/^\/|\/$/g, '').replace(/\.pdf$/i, '');
+    return { url: 'https://aclanthology.org/' + slug + '/', download: 'https://aclanthology.org/' + slug + '.pdf' };
+  }
   const pmlr = sourceKey(url.href);
   if (pmlr.startsWith('pmlr:')) {
     const [volume, slug] = pmlr.slice(5).split('/');
@@ -216,30 +229,7 @@ function requiredSources(order, ticket = {}) {
   const counts = [...withoutCaps.matchAll(chinese), ...withoutCaps.matchAll(english)].map(m => numbers[m[1].toLowerCase()] || Number(m[1]));
   return Math.max(order.minimum || fallback || 0, new Set(named.map(sourceKey)).size, ...counts);
 }
-// Text for matching a quote, with where each character came from in the original. Only typesetting is folded: quote marks,
-// full-width ASCII forms, runs of white space, and a hyphen at a line break inside an English word. Digits, superscripts and the
-// characters around a number stay as they are.
-function fold(text) {
-  const out = [], from = [];
-  const quotes = { '“': '"', '”': '"', '„': '"', '「': '"', '」': '"', '『': '"', '』': '"', '‘': "'", '’': "'" };
-  for (let i = 0; i < text.length; i++) {
-    let c = text[i];
-    if (/\s/.test(c)) { if (out.length && out[out.length - 1] !== ' ') { out.push(' '); from.push(i); } continue; }
-    if (c === '-' && /[A-Za-z]/.test(text[i - 1] || '')) {
-      const m = text.slice(i + 1).match(/^\s*\n\s*|^\s+/);
-      if (m && /[a-z]/.test(text[i + 1 + m[0].length] || '')) { i += m[0].length; continue; }
-    }
-    const code = c.charCodeAt(0);
-    if (code >= 0xff01 && code <= 0xff5e) c = String.fromCharCode(code - 0xfee0);
-    else if (code === 0x3000) c = ' ';
-    c = quotes[c] || c;
-    if (c === ' ' && out[out.length - 1] === ' ') continue;
-    out.push(c); from.push(i);
-  }
-  while (out[0] === ' ') { out.shift(); from.shift(); }
-  while (out[out.length - 1] === ' ') { out.pop(); from.pop(); }
-  return { text: out.join(''), from };
-}
+const { fold } = require('./paper-sources');
 async function perform({
   folder,
   t,
@@ -296,7 +286,7 @@ async function perform({
       fullText = [...parts, name].join('/');
     }
     const prompt =
-      '只按原文和单子摘录，不作科研决策。给 JSON {title,authors,year,method,data,result,relevance,trust,quote}，quote 逐字摘录能支持结果或说明局限的一句原文，不清楚的标未知。用处：' +
+      '阅读下面文献原文，围绕单子用途准确提炼要点（不编造数字或未测条件）。给 JSON {title,authors,year,method,data,result,relevance,trust,quote}：quote 必须逐字摘录能支持结果或说明局限的一句原文；其余字段可简明概括，原文未提及的写「未知」。用处：' +
       t.why +
       '\n' +
       original;
@@ -315,13 +305,20 @@ async function perform({
     // (2026-12-01 review: an invented quote used to be swapped for the opening of the paper and the excerpt kept).
     const excerpt = (raw) => {
       const v = json(raw);
-      if (!v || typeof v !== 'object' || !['method', 'data', 'result', 'relevance', 'trust'].every((k) => words(v[k]))) throw Error('文献摘录不完整');
+      if (!v || typeof v !== 'object' || !words(v.result)) throw Error('文献摘录不完整');
       const quote = flat(v.quote);
       const at = quote.length >= 8 ? flatOriginal.indexOf(quote) : -1;
       if (at < 0) throw Error('摘录的原句在原文里找不到');
       // what is kept is the passage of the original itself, not the reader's copy of it
       const passage = original.slice(folded.from[at], folded.from[at + quote.length - 1] + 1).replace(/\s+/g, ' ').trim();
-      return { ...v, quote: passage };
+      return {
+        ...v,
+        method: words(v.method) || '未知',
+        data: words(v.data) || '未知',
+        relevance: words(v.relevance) || '未知',
+        trust: words(v.trust) || '未标明',
+        quote: passage,
+      };
     };
     const ask = (job) => offices.call(job, prompt, folder, t.source, '整理开放文献', undefined, 'draft');
     const others = (skip) => { try { return typeof offices.job === 'function' ? offices.job('runner', skip) : null; } catch { return null; } };
@@ -349,8 +346,9 @@ async function perform({
     // state, with pushes too"). Another AI reads the original against the stated result; only what the original supports is kept,
     // the rest is marked 缺证据 so the research lead cannot build on it.
     const scope = await (async () => {
-      const verify = '你只核对，不补充，不作科研决策。下面是一篇文献的原文和别人写下的结论。逐句判断结论是否被原文直接支持：'
-        + '比原文更宽的适用范围、原文没测的条件或情形、更强的说法，都算不支持。只给 JSON {"supported":true 或 false,"kept":"只保留原文直接支持的说法，没有就空","unsupported":"超出原文的部分，没有就空"}。\n结论：'
+      const verify = '核对下面文献结论是否忠于原文。忠于原意且未改变适用条件或数值的简明概括算支持；'
+        + '只有在结论扩大了原文适用范围、捏造了原文未测的条件/场景，或篡改了数值时，才判 supported:false。'
+        + '只给 JSON {"supported":true 或 false,"kept":"原文直接支持的部分，没有就空","unsupported":"真正超出或违背原文的部分，没有就空"}。\n结论：'
         + words(v.result) + '\n执行员引用的原句：' + v.quote + '\n原文：\n' + original;
       const skip = [author?.provider].filter(Boolean);
       for (let i = 0; i < 2; i++) {

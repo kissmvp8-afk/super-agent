@@ -185,11 +185,27 @@ function safeMathSpan(span) {
   for (const m of span.matchAll(/\\([A-Za-z]+)/g)) if (!MATH_COMMANDS.has(m[1])) return false;
   for (const m of span.matchAll(/\\(?:begin|end)\s*\{([^}]*)\}/g)) if (!MATH_ENVS.test(m[1])) return false;
   const inner = span.replace(/^\$+|\$+$/g, '');
-  if (/\d\s*[.,，]\s*\d|\d{2,}|\d\s*(?:\\?%|％)/.test(inner)) return false;
+  // Allow dimension superscripts (\mathbb{R}^{128}, \mathbb{R}^{64 \times 64}) and scientific exponents (10^{-4}, 2^{16}) while blocking measurements.
+  const withoutSafeExponents = inner
+    .replace(/\\mathbb\{[A-Za-z]\}\s*\^\s*\{[0-9\s\\times,\-+a-zA-Z]+\}/g, '\\mathbb{R}')
+    .replace(/\b(?:10|2)\s*\^\s*\{?\s*-?\d{1,2}\s*\}?/g, 'c');
+  if (/\d\s*[.,，]\s*\d|\d{2,}|\d\s*(?:\\?%|％)/.test(withoutSafeExponents)) return false;
   // A formula has to say something symbolic: "$5$" alone is a bare number.
   if (!/[A-Za-z\\]/.test(inner.replace(/\\(?:,|;|!|quad|qquad)/g, ''))) return false;
   return true;
 }
+
+// Non-measurement structural tokens that legitimately contain digits in academic prose (years, section/figure/table refs, model/architecture names).
+// Never matches measurement units (m, cm, mm, s, ms, %, Hz, etc.) or standalone numeric values.
+const STRUCTURAL_NUMBERS = new RegExp([
+  '(?:19|20)\\d{2}\\s*年',
+  '\\(\\s*(?:19|20)\\d{2}[a-z]?\\s*\\)',
+  '第\\s*[1-9]\\d*\\s*(?:章|节|部分|阶段|类|种|层|组|步)',
+  '(?:图|表|式|附录|算法)\\s*[1-9]\\d*(?:\\.[1-9]\\d*)?',
+  '\\b(?:Section|Sec\\.|Fig\\.|Figure|Table|Eq\\.|Equation|Algorithm|Alg\\.|Step|Stage|Phase|Part|Chapter)\\s*[1-9]\\d*(?:\\.[1-9]\\d*)?\\b',
+  '\\b(?:[1-4]D|[1-9]-?DoF|Top-[1-9]\\d*|L[12]|FP(?:16|32|64)|BF16|INT[48]|Sim2Real|RGB-?D|[A-Z][0-9]{2,3}|RTX\\s*[0-9]{4}|CUDA\\s*[0-9]{1,2}(?:\\.[0-9])?)\\b',
+  '\\b(?:GPT|Llama|Qwen|Claude|Gemini|DeepSeek|GLM|ResNet|ViT|BERT|RoBERTa|PPO|SAC|TD3|DQN|A2C|A3C|MLP|CNN|RNN|GRU|LSTM|LoRA|RoPE|MoE)[-_\\s]?[0-9]+(?:\\.[0-9]+)?[A-Za-z0-9/\\-]*\\b',
+].join('|'), 'g');
 
 function checkBody(body, data) {
   if (typeof body !== 'string' || !body.trim() || body.length > 14000) throw new Error('本章正文缺失或过长');
@@ -209,9 +225,10 @@ function checkBody(body, data) {
       return '';
     });
   if (/https?:\/\/|\[[^\]\n]+\]|\bdoi:/i.test(plain)) throw new Error('请把引用改为调研交接中的 [[S编号]]');
+  const proseCheck = plain.replace(STRUCTURAL_NUMBERS, ' ');
   if (
     /\p{Number}|[{}]|\[\[|\]\]|[零〇一二两三四五六七八九十百千万亿半点]+\s*(?:[毫厘千微]?[米秒克瓦安伏帕赫]|倍|个百分点|分贝|小时|轮|次试验|摄氏度|[％%])|百分之[零〇一二两三四五六七八九十百千万亿半点]+|(?:为|等于|达到|测得|降至|升至)\s*[负零〇一二两三四五六七八九十百千万亿半点]+(?=[。，、；\s]|$)/u.test(
-      plain,
+      proseCheck,
     )
   ) {
     throw new Error('发现手写的数字或无效引用。请把实验数值改为对应的 {{F编号}} 实测记录');
@@ -230,10 +247,12 @@ function checkReview(review, body, data) {
     checks.some((c, i) => c?.id !== ids[i] || c.supported !== true || typeof c.evidence !== 'string' || !c.evidence.trim())
   )
     return '请逐条核对引用，每个出处都需要支持正文的具体依据';
+  const { fold } = require('./paper-sources');
   for (const c of checks) {
     const quote = c.evidence.replace(/\s+/g, ' ').trim();
-    if (quote.length < 8 || /\[已隐藏/.test(quote) || !data.texts?.[c.id]?.includes(quote))
-      return '出处 ' + c.id + ' 的原文未能证实这段引用，请核对调研资料并重写';
+    const rawText = data.texts?.[c.id] || '';
+    const ok = quote.length >= 8 && !/\[已隐藏/.test(quote) && (rawText.includes(quote) || fold(rawText).text.includes(fold(quote).text));
+    if (!ok) return '出处 ' + c.id + ' 的原文未能证实这段引用，请核对调研资料并重写';
   }
   return review.pass ? '' : review.note;
 }
