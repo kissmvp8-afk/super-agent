@@ -189,6 +189,8 @@ function safeMathSpan(span) {
   const withoutSafeExponents = inner
     .replace(/\\mathbb\{[A-Za-z]\}\s*\^\s*\{[0-9\s\\times,\-+a-zA-Z]+\}/g, '\\mathbb{R}')
     .replace(/\b(?:10|2)\s*\^\s*\{?\s*-?\d{1,2}\s*\}?/g, 'c');
+  // "3 \times 10^{-2}" is still a written value; only a bare power (a scale, a bound) may stand without a {{F}}.
+  if (/\d\s*(?:\\times|\\cdot|×|\*)\s*c(?![A-Za-z])/.test(withoutSafeExponents)) return false;
   if (/\d\s*[.,，]\s*\d|\d{2,}|\d\s*(?:\\?%|％)/.test(withoutSafeExponents)) return false;
   // A formula has to say something symbolic: "$5$" alone is a bare number.
   if (!/[A-Za-z\\]/.test(inner.replace(/\\(?:,|;|!|quad|qquad)/g, ''))) return false;
@@ -198,13 +200,13 @@ function safeMathSpan(span) {
 // Non-measurement structural tokens that legitimately contain digits in academic prose (years, section/figure/table refs, model/architecture names).
 // Never matches measurement units (m, cm, mm, s, ms, %, Hz, etc.) or standalone numeric values.
 const STRUCTURAL_NUMBERS = new RegExp([
-  '(?:19|20)\\d{2}\\s*年',
-  '\\(\\s*(?:19|20)\\d{2}[a-z]?\\s*\\)',
+  '(?:19\\d{2}|20[0-3]\\d)\\s*年',
+  '\\(\\s*(?:19\\d{2}|20[0-3]\\d)[a-z]?\\s*\\)',
   '第\\s*[1-9]\\d*\\s*(?:章|节|部分|阶段|类|种|层|组|步)',
   '(?:图|表|式|附录|算法)\\s*[1-9]\\d*(?:\\.[1-9]\\d*)?',
   '\\b(?:Section|Sec\\.|Fig\\.|Figure|Table|Eq\\.|Equation|Algorithm|Alg\\.|Step|Stage|Phase|Part|Chapter)\\s*[1-9]\\d*(?:\\.[1-9]\\d*)?\\b',
   '\\b(?:[1-4]D|[1-9]-?DoF|Top-[1-9]\\d*|L[12]|FP(?:16|32|64)|BF16|INT[48]|Sim2Real|RGB-?D|[A-Z][0-9]{2,3}|RTX\\s*[0-9]{4}|CUDA\\s*[0-9]{1,2}(?:\\.[0-9])?)\\b',
-  '\\b(?:GPT|Llama|Qwen|Claude|Gemini|DeepSeek|GLM|ResNet|ViT|BERT|RoBERTa|PPO|SAC|TD3|DQN|A2C|A3C|MLP|CNN|RNN|GRU|LSTM|LoRA|RoPE|MoE)[-_\\s]?[0-9]+(?:\\.[0-9]+)?[A-Za-z0-9/\\-]*\\b',
+  '\\b(?:GPT|Llama|Qwen|Claude|Gemini|DeepSeek|GLM|ResNet|ViT|BERT|RoBERTa|PPO|SAC|TD3|DQN|A2C|A3C|MLP|CNN|RNN|GRU|LSTM|LoRA|RoPE|MoE)[-_]?[1-9][0-9]{0,2}(?:\\.[0-9])?(?:[-_](?:[1-9][0-9]{0,3}(?:\\.[0-9])?[BMK]|[A-Za-z][A-Za-z]+))*[a-z]?(?![0-9.%％])',
 ].join('|'), 'g');
 
 function checkBody(body, data) {

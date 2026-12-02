@@ -347,7 +347,7 @@ async function perform({
     // the rest is marked 缺证据 so the research lead cannot build on it.
     const scope = await (async () => {
       const verify = '核对下面文献结论是否忠于原文。忠于原意且未改变适用条件或数值的简明概括算支持；'
-        + '只有在结论扩大了原文适用范围、捏造了原文未测的条件/场景，或篡改了数值时，才判 supported:false。'
+        + '只有在结论扩大了原文适用范围、捏造了原文未测的条件/场景、把原文的说法变得更强更肯定（如“略有改善”写成“显著提升”），或篡改了数值时，才判 supported:false。'
         + '只给 JSON {"supported":true 或 false,"kept":"原文直接支持的部分，没有就空","unsupported":"真正超出或违背原文的部分，没有就空"}。\n结论：'
         + words(v.result) + '\n执行员引用的原句：' + v.quote + '\n原文：\n' + original;
       const skip = [author?.provider].filter(Boolean);

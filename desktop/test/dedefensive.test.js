@@ -48,11 +48,13 @@ test('field-papers.study preserves relevance & faithful non-numeric summaries wh
       result: '未知',
       limits: '未知',
       relevance: '可把推理速度提升 8.5 倍',
-      compute: '未知',
+      compute: '用 4 块 GPU 训练',
       assumptions: '未知',
     }]) + '\nPAPERS_JSON>>>',
   });
   assert.equal(bad[0].relevance, '未知');
+  // "4" is not backed by the "92.4" or "2501" in the original: numbers are matched whole (review of #154).
+  assert.equal(bad[0].compute, '未知');
 });
 
 test('paper.checkBody allows non-measurement structural numbers and math exponents while blocking fabricated metrics', () => {
@@ -75,6 +77,11 @@ test('paper.checkBody allows non-measurement structural numbers and math exponen
   assert.throws(() => paper.checkBody('刹车距离为 0.42 米 [[S1]]', data), /手写的数字/);
   assert.throws(() => paper.checkBody('Reward $R = 120$ [[S1]]', data), /实验数值请用/);
   assert.throws(() => paper.checkBody('Loss $0.45$ [[S1]]', data), /不能有实测数值/);
+  // Review of #154: a model name, a year in brackets or a power of ten must not carry a measured value past the gate.
+  for (const bad of ['相比 SAC 0.71，PPO 0.93 的成功率更高 [[S1]]', 'PPO-0.93 [[S1]]', 'GPT-4-93% 的提升 [[S1]]', '奖励升到 (2050) [[S1]]'])
+    assert.throws(() => paper.checkBody(bad, data), /手写的数字/, bad);
+  assert.throws(() => paper.checkBody('误差为 $3 \\times 10^{-2}$ [[S1]]', data), /不能有实测数值/);
+  assert.ok(paper.checkBody('Llama-3.1-8B、Qwen2.5-7B-Instruct 与 GPT-4o [[S1]]', data));
 
   // checkReview accepts PDF line-break hyphens and curly quotes via fold().
   const revIssue = paper.checkReview(
@@ -136,11 +143,13 @@ test('literature-order accepts OpenReview and ACL Anthology OA links and keeps p
   assert.equal(t.papers[0].trust, '未标明');
 });
 
-test('research-evidence trusts explicit empty evidenceGap and uses fold() in quoted()', () => {
+test('research-evidence keeps a decision-blocking gap stated in prose and uses fold() in quoted()', () => {
   const prose = '尚无真机对照文献，难以仅靠文献判断实机表现，后续会在仿真验证。';
-  // Explicit evidenceGap: "无" or "" overrides prose caveat sniffing.
-  assert.equal(ev.evidenceGap({ evidenceGap: '无' }, prose), '');
-  assert.equal(ev.evidenceGap({ evidenceGap: '' }, prose), '');
+  // evidenceGap "无" next to a sentence saying missing evidence blocks the judgement: the sentence wins (review of #154).
+  assert.ok(ev.evidenceGap({ evidenceGap: '无' }, prose));
+  // An ordinary caveat that blocks no decision is not a gap.
+  assert.equal(ev.evidenceGap({ evidenceGap: '无' }, '尚无真机文献，后续可以补充。'), '');
+  assert.equal(ev.evidenceGap({ evidenceGap: '' }, '方法 A 在仿真里更稳。'), '');
   // Legacy response with no evidenceGap key still detects decision-critical gap.
   assert.ok(ev.evidenceGap({}, prose));
 

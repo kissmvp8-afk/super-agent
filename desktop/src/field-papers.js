@@ -443,9 +443,12 @@ function notePrompt(goal, batch) {
 // Reads and notes the papers, a few per AI run. ai(prompt) -> text. onRead(done, total) as it goes.
 async function study({ goal, papers, read, ai, onRead = () => {}, signal = null }) {
   const { fold } = require('./paper-sources');
+  // Whole numbers only: "8" is not backed by "2018" or "0.85" in the original.
+  const numbersIn = (text) => String(text || '').match(/(?<![\d.])\d+(?:\.\d+)?(?![\d.]*\d)/g) || [];
   const hasNewNumber = (text, allowed) => {
-    const nums = String(text || '').match(/\d+(?:\.\d+)?/g) || [];
-    return nums.some(n => !allowed.includes(n));
+    const known = new Set(numbersIn(allowed));
+    const spelled = String(text || '').match(/[零〇一二两三四五六七八九十百千万亿]+\s*(?:块|张|卡|台|小时|天|倍|个百分点|[％%])|百分之[零〇一二两三四五六七八九十百千万亿点]+/g) || [];
+    return numbersIn(text).some(n => !known.has(n)) || spelled.some(w => !String(allowed || '').includes(w));
   };
   const notes = new Array(papers.length);
   let readCount = 0;

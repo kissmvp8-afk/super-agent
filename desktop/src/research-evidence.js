@@ -26,12 +26,10 @@ function proposalSummary({ goal, notes, thresholds, conclusion, options, verdict
 const NO_GAP = /^(?:无|没有|暂无|无缺口|没有缺口|资料充足|none|n\/a|null)[。.!]?$/i;
 
 function evidenceGap(report, prose) {
-  const hasExplicit = report && Object.hasOwn(report, 'evidenceGap') && report.evidenceGap !== undefined;
   const gap = words(report?.evidenceGap);
   if (gap && !NO_GAP.test(gap)) return gap;
-  // When the model explicitly set evidenceGap to empty / "无" / null, trust the structured answer instead of misreading prose caveats.
-  if (hasExplicit) return '';
-  // Older model responses put decision-critical missing evidence in their notes.
+  // A model can write evidenceGap "无" and still say in its notes that missing evidence decides the direction; that sentence wins.
+  // Only sentences that name both the missing evidence and the decision it blocks count, so ordinary caveats are not caught.
   const line = String(prose || '').split(/[\n。！？!?]/).find(s =>
     /(?:缺少|缺乏|尚无|还缺|缺失|仍缺|lack(?:s|ing)?|missing).*(?:资料|文献|原文|依据|对照|反例|证据|evidence|baseline|sources?)/i.test(s) &&
     /(?:无法|难以|不能|不足以|影响|决定|cannot|unable|decide).*(?:方向|选择|价值|训练|判断|选型|投入|direction|train|choice|worth)/i.test(s));
