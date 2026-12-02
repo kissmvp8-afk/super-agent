@@ -224,3 +224,100 @@ test('MCP 服务器经本机端口把动作转给小窗，令牌不对就拒绝'
     assert.deepEqual(seen.map(s => s[0]), ['click', 'screenshot']);
   } finally { bridge.stop(); }
 });
+
+test('小窗 UA 去除 Electron 与应用名，兼容 Google 登录与反爬校验', () => {
+  const { cleanUserAgent } = require('../src/browser-pane');
+  const raw = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) super-agent-desktop/0.5.1 Chrome/136.0.0.0 Electron/45.2.3 Safari/537.36';
+  const cleaned = cleanUserAgent(raw);
+  assert.doesNotMatch(cleaned, /Electron\//i);
+  assert.doesNotMatch(cleaned, /super-agent/i);
+  assert.match(cleaned, /Chrome\/136\.0\.0\.0 Safari\/537\.36/);
+});
+
+test('pageRead 识别 ARIA 菜单项并把弹层与输入框排在侧边栏历史链接之前', () => {
+  const vm = require('node:vm');
+  const { pageRead, pageClick, pageVerifyOrSetFill } = require('../src/browser-pane');
+  function makeEl(tag, opts = {}) {
+    const attrs = { ...(opts.attrs || {}) };
+    const el = {
+      tagName: tag.toUpperCase(),
+      innerText: opts.text || '',
+      textContent: opts.text || '',
+      value: opts.value || '',
+      isContentEditable: Boolean(opts.contentEditable),
+      disabled: false,
+      shadowRoot: opts.shadowRoot || null,
+      clicked: false,
+      focused: false,
+      events: [],
+      getAttribute: k => (Object.hasOwn(attrs, k) ? attrs[k] : null),
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      removeAttribute: k => { delete attrs[k]; },
+      getClientRects: () => [{ width: 40, height: 20 }],
+      getBoundingClientRect: () => ({ top: 10, bottom: 30, left: 10, right: 50, width: 40, height: 20 }),
+      closest: sel => {
+        if (opts.inOverlay && sel.includes('cdk-overlay-container')) return {};
+        if (opts.inSidebar && sel.includes('nav')) return {};
+        return null;
+      },
+      focus() { this.focused = true; },
+      click() { this.clicked = true; },
+      dispatchEvent(ev) { this.events.push(ev.type); },
+    };
+    return el;
+  }
+  const sidebarLinks = Array.from({ length: 180 }, (_, i) => makeEl('a', { attrs: { href: '/app/' + i }, text: '历史对话 ' + i, inSidebar: true }));
+  const composer = makeEl('div', { attrs: { role: 'textbox', 'aria-label': '输入问题' }, contentEditable: true });
+  const deepMenu = makeEl('div', { attrs: { role: 'menuitemradio', 'aria-checked': 'false' }, text: 'Deep Research', inOverlay: true });
+  const shadowBtn = makeEl('button', { text: '开始研究' });
+  const shadowHost = makeEl('div', { shadowRoot: {
+    querySelectorAll: sel => (sel === '[data-sa-n]' ? [] : [shadowBtn]),
+    querySelector: sel => (sel === `[data-sa-n="${shadowBtn.getAttribute('data-sa-n')}"]` ? shadowBtn : null),
+  } });
+  const all = [...sidebarLinks, composer, deepMenu, shadowHost];
+  const ctx = {
+    window: { innerHeight: 900, innerWidth: 1200 },
+    location: { href: 'https://gemini.google.com/app' },
+    getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
+    getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
+    Event: class { constructor(type) { this.type = type; } },
+    HTMLInputElement: { prototype: {} },
+    HTMLTextAreaElement: { prototype: {} },
+    document: {
+      title: 'Gemini',
+      body: { innerText: 'Gemini' },
+      createRange: () => ({ selectNodeContents() {} }),
+      querySelectorAll: sel => (sel === '[data-sa-n]' ? [] : all),
+      querySelector: sel => all.find(e => sel === `[data-sa-n="${e.getAttribute('data-sa-n')}"]`) || null,
+    },
+  };
+  const page = vm.runInNewContext(`(${pageRead.toString()})({ text: 1000, controls: 20 })`, ctx);
+  assert.equal(page.controls.length, 20);
+  assert.ok(page.controls.slice(0, 3).some(c => /输入框「输入问题」/.test(c)), 'composer should be prioritized ahead of sidebar');
+  assert.ok(page.controls.slice(0, 3).some(c => /菜单项「Deep Research」/.test(c)), 'overlay menuitemradio should be prioritized ahead of sidebar');
+
+  // Shadow DOM click fallback should find and click elements inside shadowRoot.
+  const shadowN = Number(shadowBtn.getAttribute('data-sa-n'));
+  assert.ok(shadowN > 0);
+  assert.equal(vm.runInNewContext(`(${pageClick.toString()})(${shadowN})`, ctx), true);
+  assert.equal(shadowBtn.clicked, true);
+
+  // Unfocused fill fallback populates empty contenteditable and dispatches input event.
+  const composerN = Number(composer.getAttribute('data-sa-n'));
+  assert.equal(vm.runInNewContext(`(${pageVerifyOrSetFill.toString()})(${JSON.stringify({ n: composerN, value: '第一行\n第二行' })})`, ctx), true);
+  assert.equal(composer.textContent, '第一行\n第二行');
+  assert.ok(composer.events.includes('input'));
+});
+
+test('Windows cmd.exe shim 参数转义保护含等号/引号/空格的 MCP 参数', () => {
+  assert.equal(planner.winShellArg('exec'), 'exec');
+  assert.equal(planner.winShellArg('--skip-git-repo-check'), '--skip-git-repo-check');
+  assert.equal(
+    planner.winShellArg('mcp_servers.browser.command="C:\\Program Files\\Super Agent\\Super Agent.exe"'),
+    '"mcp_servers.browser.command=\\"C:\\Program Files\\Super Agent\\Super Agent.exe\\""',
+  );
+  assert.equal(
+    planner.winShellArg('mcp_servers.browser.default_tools_approval_mode="approve"'),
+    '"mcp_servers.browser.default_tools_approval_mode=\\"approve\\""',
+  );
+});
