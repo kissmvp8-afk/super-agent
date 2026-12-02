@@ -709,7 +709,10 @@ async function searchMultiPlatform({ goal, queries = [], counterQueries = [], pl
 
 // ---- Error/Troubleshooting Lookup for Dev & Research Floors ---------------------------------------------------------------
 async function lookupFailureSolutions(errorText, { fetcher = fetch, tokens = {} } = {}) {
-  const q = clean(String(errorText || '').replace(/\/[\w./-]+/g, ' ').replace(/\b0x[0-9a-f]+\b/gi, ''), 120);
+  // The crash log leaves the computer as a search: keys, tokens and addresses are masked first, then paths and hex dropped.
+  const masked = require('./redaction').scrubText(String(errorText || ''));
+  const text = masked ? masked.text.replace(/\[(?:已隐藏|redacted)[^\]]*\]/gi, ' ') : '';
+  const q = clean(text.replace(/\S+@\S+\.\w+/g, ' ').replace(/(?:[A-Za-z]:)?[\\/][\w.\\/-]+/g, ' ').replace(/\b0x[0-9a-f]+\b/gi, '').replace(/\b[A-Za-z0-9_-]{32,}\b/g, ' '), 120);
   if (!q) return { query: '', items: [], diagnostics: [] };
   const [issues, so] = await Promise.allSettled([
     CONNECTORS.github_issues(q, 6, new Date().getFullYear() - 3, fetcher, tokens),
