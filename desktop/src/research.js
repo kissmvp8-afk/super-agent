@@ -936,13 +936,12 @@ class Research extends FloorRuns {
     r.change = { ...result, commit, by: provider,...(model?{model}:{}) };
     const rooms=require('./research-rooms'), shared=state.roadmap.shared || [];
     try {
+      // one reading for shared and own settings: the old line reader would bring back a field a private section hides
       const {keys,own,unreadable}=await rooms.ownDifferences(ws,oldHead,commit,shared);
-      // a shared key only the old line reader finds (a flat Python setting) still counts
-      const flat=shared.length ? (await rooms.differences(ws,oldHead,commit,shared.filter(k=>!keys.some(c=>c.key===k)))) : [];
-      if(shared.length) r.change.keys=[...keys,...flat];
+      if(shared.length) r.change.keys=keys;
       if(own.length) r.change.own=own;
       if(unreadable.length) r.change.unreadable=unreadable;
-    } catch { if(shared.length) r.change.keys=await rooms.differences(ws,oldHead,commit,shared).catch(()=>[]); r.change.unreadable=['?']; }
+    } catch { r.change.unreadable=['?']; }
     r.problems = [];
     r.step = 'review';
     this._log(state, { who: provider, step: 'change', text: result.summary.slice(0, 200) });

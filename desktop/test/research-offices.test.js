@@ -490,10 +490,10 @@ test('configChanges keeps the config hierarchy, drops a private subtree, and nam
   const { changes, unreadable } = await rooms.configChanges(ws, 'old', 'new');
   assert.deepEqual(changes, [
     { key: 'actor.lr', old: 0.001, value: 0.0005 }, { key: 'actor.batch', old: 64, value: 128 }, { key: 'temperature', old: 0.01, value: 0.2 },
-    { key: 'model.actor.lr', old: 0.1, value: 0.2 },
+    { key: 'model.actor.lr', old: 0.1, value: 0.2 }, { key: 'net', old: null, value: null, unverified: true },
   ]);
   assert.ok(!JSON.stringify(changes).includes('beta') && !JSON.stringify(changes).includes('bbb') && !JSON.stringify(changes).includes('you'));
-  assert.deepEqual(unreadable, ['train.py'], 'a private-only change is not flagged; an unread public change is');
+  assert.deepEqual(unreadable, [], 'a private-only change is not flagged; a changed computed value is marked on its key');
   // each version of a JSON file is parsed once, however many keys it has
   const big = Object.fromEntries(Array.from({ length: 240 }, (_, i) => ['k' + i, i]));
   let parses = 0;
@@ -570,4 +570,46 @@ test('lessonText hides a quoted path with spaces up to its quote and keeps what 
   const { lessonText } = require('../src/redaction');
   assert.equal(lessonText('见 "/Users/Example/Research Data/Brake Trial 1.csv" 刹车 0.45 米'), '见 "[本地路径]" 刹车 0.45 米');
   assert.equal(lessonText('说"速度/角速度"'), '说"速度/角速度"');
+});
+
+test('a joint plan is proposed only when two offices move the same full setting in opposite directions', () => {
+  const run = (paths) => {
+    const f = { id: 'f', requests: ['a', 'b'], roomMeta: { a: { direction: 'A', shared: ['learning_rate'], affects: [] }, b: { direction: 'B', shared: ['learning_rate'], affects: [] } } };
+    const st = (id) => ({ request: id, roadmap: { thresholds: [{ key: 'x', op: '>=', target: 1 }] } });
+    const round = (n, path, old, value) => ({ n, step: 'decided', run: { ok: true }, endedAt: n, data: { metrics: { x: 0.5 } },
+      change: { keys: [{ key: 'learning_rate', path, old, value }] } });
+    let out;
+    for (const n of [1, 2]) {
+      out = rooms.record(f, st('a'), round(n, paths[0], 0.01 * n, 0.01 * n + 0.01)) || out;
+      out = rooms.record(f, st('b'), round(n, paths[1], 0.01 * n + 0.01, 0.01 * n)) || out;
+    }
+    return out;
+  };
+  assert.equal(run(['actor.learning_rate', 'critic.learning_rate']), undefined);
+  assert.deepEqual(run(['actor.learning_rate', 'actor.learning_rate'])?.rooms?.sort(), ['a', 'b']);
+});
+
+test('configChanges: a commented 备注 section stays private, a shared name cannot bring it back, a changed schedule is marked', async () => {
+  const files = {
+    'a.yaml': ['training:\n  lr: 0.01\n备注:  # 私有\n  label: 甲\nbatch_size: 64\nlr2: schedule(0.01)\nlr3: schedule(0.5)\n',
+      'training:\n  lr: 0.02\n备注:  # 私有\n  label: 乙\nbatch_size: 128\nlr2: schedule(0.02)\nlr3: schedule(0.5)\n'],
+  };
+  const ws = { changesBetween: async () => ({ files: [{ path: 'a.yaml', status: 'M' }] }), blob: async (rev, f) => Buffer.from(files[f][rev === 'old' ? 0 : 1]) };
+  const out = await rooms.ownDifferences(ws, 'old', 'new', ['label']);
+  assert.deepEqual(out.keys, []);
+  assert.deepEqual(out.own, [{ key: 'training.lr', old: 0.01, value: 0.02 }, { key: 'batch_size', old: 64, value: 128 },
+    { key: 'lr2', old: null, value: null, unverified: true }]);
+  assert.ok(!/甲|乙|label|备注|schedule/.test(JSON.stringify(out)));
+});
+
+test('a measured protocol failure counts as missed even when the summary number is missing; all passing stays unclear', () => {
+  const { synthesisInput } = require('../src/research-offices');
+  const protocol = { id: 'tita-ds', type: 'cases', checkpoints: ['ck'] };
+  const cov = (passed) => ({ protocol: 'tita-ds', planned: 20, counts: { passed, below: 20 - passed, unrun: 0, missing: 0, error: 0 },
+    rows: Array.from({ length: 20 }, (_, i) => ({ checkpoint: 'ck', initial: Math.floor(i / 2) + 1, mode: i % 2 ? 'S' : 'D', chosen: 'a', status: i < passed ? 'passed' : 'below' })) });
+  const state = { protocol, roadmap: { goal: 'g', thresholds: [{ key: 'brake', op: '<=', target: 0.5 }] },
+    rounds: [1, 2].map((n) => ({ n, step: 'decided', run: { ok: true }, title: 'r', data: { metrics: { seconds: 30 } }, coverage: cov(n === 1 ? 19 : 20), change: { summary: 's' } })) };
+  const v = JSON.parse(synthesisInput({ requests: ['a'], roomMeta: {} }, { a: { text: 't', pkg: {} } }, () => state)).offices[0];
+  assert.deepEqual(v.rounds.map((r) => [r.numbers, r.accepted]), [['unclear', 'missed'], ['unclear', 'unclear']]);
+  assert.equal(v.acceptedMissed, 1);
 });

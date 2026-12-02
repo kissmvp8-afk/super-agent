@@ -151,7 +151,7 @@ function verdictOf(r, thresholds, protocol) {
   const returned = Boolean(r.expertProblems?.length);
   // the engine's own rule (research.js _analyze): with a protocol, every planned case has to pass, not only the summary number
   const caseMissed = protocol && complete && r.coverage?.planned > 0 && r.coverage.counts?.passed < r.coverage.planned;
-  const accepted = returned ? 'returned' : !complete ? 'incomplete' : caseMissed && n !== 'unclear' ? 'missed' : n;
+  const accepted = returned ? 'returned' : !complete ? 'incomplete' : caseMissed ? 'missed' : n;
   return { numbers: n, accepted, ...(protocol ? { protocol: complete ? 'complete' : 'incomplete', ...(r.coverage?.planned ? { cases: r.coverage.counts?.passed + '/' + r.coverage.planned } : {}) } : {}),
     ...(returned ? { expert: r.expertProblems.slice(0, 3).map((x) => words(typeof x === 'string' ? x : x?.text || x?.problem || JSON.stringify(x), 160)) } : {}) };
 }

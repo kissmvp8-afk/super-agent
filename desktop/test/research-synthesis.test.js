@@ -223,3 +223,24 @@ test('two offices upstairs each asked this floor for a supplement: both get thei
   await env.b.actions['redo-synthesis'](env.folder, { floor: env.research });
   assert.equal(resumed.length, 2, 'no second resume');
 });
+
+test('each 补单 gets back the answer its direction delivered, even when the floor summary is long', async (t) => {
+  const env = lab(t, async (p, prompt) => prompt.includes('CRITIQUE_JSON') ? AGREE : '<<<SYNTHESIS_JSON {"summary":"' + '综'.repeat(600) + '","combination":"' + '组'.repeat(400) + '"} SYNTHESIS_JSON>>>');
+  const plans = {};
+  const get = env.b.research.get.bind(env.b.research);
+  env.b.research.get = (id) => ({ up1: { folder: env.folder, pivotTransfer: { id: 'p1' } }, up2: { folder: env.folder, pivotTransfer: { id: 'p2' } } })[id] || get(id);
+  env.b.research.resumePivot = (request, pivot, handoff) => { plans[request] = handoff; };
+  const [upstairs] = env.b.floors.add(env.folder, [{ template: 'research' }]);
+  env.b.floors.assign(env.folder, upstairs, 'up1');
+  env.b.floors.assign(env.folder, upstairs, 'up2');
+  env.b.floors.floor(env.folder, env.research).followups = [
+    { id: 't1', request: 'temp', originPivot: { request: 'up1', id: 'p1' } },
+    { id: 't2', request: 'actor', originPivot: { request: 'up2', id: 'p2' } }];
+  env.b.floors.save();
+  const pad = '实验过程记录。'.repeat(130);
+  await env.b.research.finished('temp', { template: 'research', goal: 'temp', deadEnds: [] }, pad + '答案：温度系数 0.023');
+  await env.b.research.finished('actor', { template: 'research', goal: 'actor', deadEnds: [] }, pad + '答案：初始速度 0.87 米/秒');
+  assert.ok(env.b.floors.floor(env.folder, env.research).handoff.length <= 4000);
+  assert.ok(plans.up1.startsWith('本方向的交付：') && plans.up1.slice(0, 2500).includes('温度系数 0.023'));
+  assert.ok(plans.up2.startsWith('本方向的交付：') && plans.up2.slice(0, 2500).includes('初始速度 0.87 米/秒'));
+});

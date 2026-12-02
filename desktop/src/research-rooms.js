@@ -218,11 +218,11 @@ function scalarValue(raw) {
 }
 // {values: Map(path -> value), dynamic: Set(path) whose value is computed (schedule(...), a call), hidden: private leaves seen}
 function flatten(path, src) {
-  const out = new Map(), dynamic = new Set();
+  const out = new Map(), dynamic = new Map();   // dynamic: path -> the expression, compared only, never passed on
   let hidden = 0;
-  const put = (key, value) => {
+  const put = (key, value, raw = '') => {
     if (key.split('.').some((k) => PRIVATE.test(k))) { hidden++; return; }
-    if (value === undefined) { if (dynamic.size < 400) dynamic.add(key); return; }
+    if (value === undefined) { if (dynamic.size < 400) dynamic.set(key, String(raw).trim()); return; }
     if (out.size < 400) out.set(key, value);
   };
   if (/\.json$/i.test(path)) {
@@ -247,11 +247,11 @@ function flatten(path, src) {
     // any name, Chinese included (备注:), so that a private parent is recognised and its children are not read as a sibling's
     const m = line.match(/^(\s*)["']?([^\s:=#"'\[\]{}(),]{1,80})["']?\s*[:=](?![=])(.*)$/);
     if (!m) continue;
-    const indent = m[1].length, rest = m[3].trim();
+    const indent = m[1].length, rest = m[3].replace(/(^|\s)#.*$/, '').trim();   // 备注:  # 私有 is still a parent
     while (stack.length && stack.at(-1).indent >= indent) stack.pop();
     const key = [section, ...stack.map((x) => x.key), m[2]].filter(Boolean).join('.');
     if (!rest || /^[{(\[]?$/.test(rest) || /^\|/.test(rest) || /^>/.test(rest)) { stack.push({ indent, key: m[2] }); continue; }
-    put(key, scalarValue(rest));
+    put(key, scalarValue(rest), rest);
   }
   return { values: out, dynamic, hidden };
 }
@@ -264,11 +264,12 @@ async function configChanges(ws, before, after) {
     if (blobs.some((b) => b.length > 256000)) { unreadable.push(words(file.path.split('/').pop(), 60)); continue; }
     const [old, now] = blobs.map((b) => flatten(file.path, b.toString('utf8')));
     let found = 0;
-    for (const key of new Set([...old.values.keys(), ...now.values.keys(), ...old.dynamic, ...now.dynamic])) {
+    for (const key of new Set([...old.values.keys(), ...now.values.keys(), ...old.dynamic.keys(), ...now.dynamic.keys()])) {
       const a = old.values.has(key) ? old.values.get(key) : undefined, b = now.values.has(key) ? now.values.get(key) : undefined;
       const computed = old.dynamic.has(key) || now.dynamic.has(key);
       if (!computed && a === b) continue;
-      if (computed && a === undefined && b === undefined && old.dynamic.has(key) && now.dynamic.has(key)) continue;   // unknown both times
+      // computed both times: changed only when the expression changed (schedule(0.01) -> schedule(0.02))
+      if (old.dynamic.has(key) && now.dynamic.has(key) && old.dynamic.get(key) === now.dynamic.get(key)) continue;
       found++;
       // a value computed at run time (lr = schedule(...)) is not a number the app can vouch for: kept, marked to check
       if (changes.length < 40) changes.push({ key, old: a ?? null, value: b ?? null, ...(computed ? { unverified: true } : {}) });
@@ -373,11 +374,14 @@ function record(f, state, r, bestRound) {
       b = (history[peer] || []).slice(-2);
     if (a.length !== 2 || b.length !== 2 || a[1].n !== a[0].n + 1 || b[1].n !== b[0].n + 1) continue;
     for (const k of (meta.shared || []).filter((k) => f.roomMeta?.[peer]?.shared.includes(k))) {
+      const change = (row) => row.changes.find((d) => d.key === k);
       const sign = (row) => {
-        const d = row.changes.find((d) => d.key === k);
+        const d = change(row);
         return Number.isFinite(d?.old) && Number.isFinite(d.value) ? Math.sign(d.value - d.old) : 0;
       };
-      if (a.every((s, i) => sign(s) && sign(s) === -sign(b[i])))
+      // the same setting, not two settings under one short shared name (actor.learning_rate vs critic.learning_rate)
+      const same = (x, y) => (change(x)?.path || k) === (change(y)?.path || k);
+      if (a.every((s, i) => sign(s) && sign(s) === -sign(b[i]) && same(s, b[i])))
         return { rooms: [id, peer], why: '两个方向连续两轮反向调整 ' + k };
     }
   }

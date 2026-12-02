@@ -517,7 +517,12 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     // Every named 补单 this delivery answers goes back, each once (a ticket that already carries its handoff was returned).
     const returning = openTickets(folder, requests);
     // Persist the named handoff with the floor package. Other deliveries on this floor must not wake the researcher.
-    if (text) for (const t of returning) t.handoff = text.slice(0, 4000);
+    // Each 补单 gets the answer of the direction it asked first (its own delivery), then the floor's summary.
+    const own = floors.floor(folder, floor)?.deliveries || {};
+    if (text) for (const t of returning) {
+      const answer = requests.length > 1 && own[t.request]?.text;
+      t.handoff = (answer ? '本方向的交付：' + answer.slice(0, 2400) + '\n\n整层结论：' + text : text).slice(0, 4000);
+    }
     floors.finish(folder, floor, pkg, text);
     for (const t of returning) returnHandoff(folder, t);
     await topics.advance(folder);
