@@ -4121,7 +4121,7 @@ function registerBrowser() {
   });
   barHandle('browserbar:snapshot', async () => {
     const pane = browserPane();
-    const proj = settings.project && fs.existsSync(settings.project) ? path.join(settings.project, '资料室') : pane.downloads;
+    const proj = settings.project && fs.existsSync(settings.project) ? { root: settings.project, parts: ['资料室'] } : pane.downloads;
     const saved = await pane.saveSnapshot(proj);
     pane.set({ result: '已存资料笔记：' + path.basename(saved.file) });
     return { ok: true, file: path.basename(saved.file), title: saved.title, chars: saved.chars };
