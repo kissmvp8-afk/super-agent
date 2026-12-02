@@ -12,7 +12,12 @@ QR scanner, so nobody has to find the page again or add it to the home screen by
 - **When the computer forgets this phone** (or the QR code was old), the computer's page falls back to its 「连上你的电脑」 view;
   the app notices and shows its scanner with the page's own words.
 - Links to other sites open in the phone's browser. The camera is only ever allowed for the app's own page.
-- Not in the app yet: notifications (Web Push does not work inside an Android WebView).
+- **One QR code, every address:** the computer's page tells the app every address the computer has (its fixed public one,
+  Tailscale, home Wi-Fi) and moves itself to the best one. The app remembers each address this phone is signed in at and, when
+  the one it opens does not answer, tries the next before showing 「连不上你的电脑」.
+- **Notifications:** Web Push does not reach a WebView, so after 「有事等你时通知我」 the app asks the computer itself
+  (`InboxJob`, Android's JobScheduler, about every 15 minutes with a network) what it told since last time (`POST /api/inbox`),
+  and shows it; a tap opens the request. Android 13+ asks for the notification permission the first time.
 
 ## Build
 

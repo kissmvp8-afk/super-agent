@@ -85,6 +85,23 @@ test('research answers are scoped to the displayed options, rental terms and rou
   assert.deepEqual(calls, [0,'start','paid','start']);
 });
 
+test('from the phone a stuck round can be tried again (with a line) and a next round can be the person\'s own idea', () => {
+  const data = structuredClone(state), calls = [];
+  const engine = { get: () => data, machineStore: { get: () => null },
+    choose: (_, pick) => { calls.push(['choose', pick]); data.ask = null; }, retry: (_, input) => { calls.push(['retry', input]); data.ask = null; },
+    resume: () => calls.push(['start']) };
+  const card = () => experimentCard(data, null);
+  assert.throws(() => answerExperiment(engine, '/a', 'training', card().version, { retry: '' }), /没有这个选项/);
+  answerExperiment(engine, '/a', 'training', card().version, { own: '  学习率减半  ' });
+  assert.deepEqual(calls, [['choose', { title: '你的方案', what: '学习率减半' }], ['start']]);
+  data.ask = { kind: 'stuck', words: '训练命令报错' };
+  assert.throws(() => answerExperiment(engine, '/a', 'training', card().version, { own: '换个想法' }), /没有这个选项/);
+  answerExperiment(engine, '/a', 'training', card().version, { retry: '数据在 data/v2' });
+  data.ask = { kind: 'stuck', words: '又卡住了' };
+  answerExperiment(engine, '/a', 'training', card().version, { retry: '' });
+  assert.deepEqual(calls.slice(2), [['retry', { note: '数据在 data/v2' }], ['start'], ['retry', null], ['start']]);
+});
+
 test('only unresolved critical opinions are actionable before a research pivot can be answered', () => {
   const { districtView } = require('../src/attention');
   const row = { key: true, stance: 'disagree', reply: 'reject', choice: null, point: '要改协议吗', reason: '应先重测', replyReason: '保留原协议' };

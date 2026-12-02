@@ -144,8 +144,10 @@ class Settings {
     this._save();
   }
 
-  // 在外面也能用: the phone link also through the app's own Tailscale node (tailnet.js); off until the user turns it on
+  // 在外面也能用: the phone link also through the app's own Tailscale node (tailnet.js). Turned on by itself the first time the
+  // person opens 「用手机连接」 (remoteChosen false), so the first QR code already works away from home; off once they turn it off.
   get remote() { return this.value.remote === true; }
+  get remoteChosen() { return typeof this.value.remote === 'boolean'; }
 
   setRemote(yes) {
     this.value.remote = yes === true;
@@ -273,7 +275,7 @@ function load(file) {
   }
   return { ...(typeof raw.driveClientId==='string' && /^[\w-]{6,180}\.apps\.googleusercontent\.com$/.test(raw.driveClientId)?{driveClientId:raw.driveClientId}:{}), modelFolderAsked:raw.modelFolderAsked===true, mirrorNoted:raw.mirrorNoted===true, ...(typeof raw.driveBinding?.account==='string' && raw.driveBinding.folder===raw.modelStore?.folder?{driveBinding:raw.driveBinding}:{}), singleAISeen: raw.singleAISeen === true,
     ...(typeof raw.modelStore?.folder === 'string' && path.isAbsolute(raw.modelStore.folder) ? {modelStore:{folder:raw.modelStore.folder, detected:raw.modelStore.detected===true,...(['stream','mirror'].includes(raw.modelStore.mode)?{mode:raw.modelStore.mode}:{})}} : {}),
-    districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, pinnedRoles, planRole, critics, projects, phonePort, remote: raw.remote === true, handsOff, notesVaults,
+    districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, pinnedRoles, planRole, critics, projects, phonePort, remote: typeof raw.remote === 'boolean' ? raw.remote : null, handsOff, notesVaults,
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}),

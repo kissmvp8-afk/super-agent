@@ -1830,7 +1830,7 @@ function registerActions() {
     if (!folder) throw new Error('找不到这个项目');
     return action(input, folder);
   }
-  for(const [channel,name] of Object.entries({'research:joint':'research-joint','research:stop-joint':'stop-joint','floor:ticket-decide':'ticket-decide','floor:field-verdict':'field-verdict','machines:power':'machine-power','models:fetch':'fetch-model'}))
+  for(const [channel,name] of Object.entries({'research:joint':'research-joint','research:stop-joint':'stop-joint','research:redo-synthesis':'redo-synthesis','floor:ticket-decide':'ticket-decide','floor:field-verdict':'field-verdict','machines:power':'machine-power','models:fetch':'fetch-model'}))
     handle(channel,input=>desktopDecision((body,folder)=>building.actions[name](folder,body),input));
   handle('research:pivot', input => desktopDecision(researchPivot, input));
   handle('outline:review-choice', input => desktopDecision(reviewChoice, input));
@@ -2065,7 +2065,7 @@ function registerActions() {
   }
   if (phone.devices().length) phoneOn().catch(() => {});
 
-  const phoneView = () => ({ on: phone.running(), devices: phone.devices(), remote: { wanted: settings.remote, ...tailnet.state() } });
+  const phoneView = () => ({ on: phone.running(), devices: phone.devices(), remote: { wanted: settings.remote, chosen: settings.remoteChosen, ...tailnet.state() } });
   const folderForIdea = id => phoneActions.folderFor(id);
   const ideas = new IdeaInbox(path.join(app.getPath('userData'),'ideas.json'), {
     experts:building.experts, folderFor:folderForIdea,
@@ -2112,6 +2112,8 @@ function registerActions() {
     ...phoneActions, foundProject: (seed, options) => phoneActions.foundProject(seed,{...options,topic}),
   },seed,{repo:typeof repo==='string'?repo:null}));
   handle('phone:pair', async () => {
+    // the first time: 在外面也能用 comes on by itself, so the first QR code can already carry the address that works everywhere
+    if (!settings.remoteChosen && tailnet.state().state !== 'missing') settings.setRemote(true);
     await phoneOn();
     return { ...phone.pairing(), ...phoneView() };
   });

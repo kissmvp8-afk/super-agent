@@ -5,6 +5,7 @@ const room = require('./research-rooms');
 const { selectJob, seats } = require('./research-roles');
 const { convene, pending, canSubstitute } = require('./planning-review');
 const providers = require('./providers');
+const { words } = room;
 const { modelFor } = providers;
 
 // Said to the person when two leads in a row handed back something that could not be used: who, what, and what to do now.
@@ -73,6 +74,143 @@ function publicJoint(j) {
   return { id, rooms, status, why, plan, stage, review };
 }
 const live = (j) => j && ['drafting', 'reviewing', 'asked', 'running'].includes(j.status);
+// The floor's handoff when offices hand over together: the synthesis first (the floor above reads the opening lines), then each
+// office with an equal share of what is left, so the last direction is never the one cut off.
+function fairShare(texts, limit) {
+  const out = texts.map((t) => String(t || ''));
+  let left = limit, rest = out.length;
+  const order = out.map((t, i) => i).sort((a, b) => out[a].length - out[b].length);
+  for (const i of order) {
+    const share = Math.floor(left / rest);
+    if (out[i].length > share) out[i] = out[i].slice(0, Math.max(0, share - 1)) + '…';
+    left -= out[i].length;
+    rest -= 1;
+  }
+  return out;
+}
+// What the floor above reads first (its 240/600-character summaries included): whether the critic agreed, and when it did not,
+// its objections before the drafted claims, so a disputed recommendation never reaches the writing floor alone.
+function synthesisText(s, sections, limit = 4000) {
+  const lines = [];
+  if (s) {
+    const r = s.review;
+    const disputed = r?.agree === false;
+    const issues = disputed ? (r.issues.length ? r.issues : ['点评不认可这份综合，但没有写出具体理由']) : [];
+    lines.push(disputed ? '跨方向综合（点评有异议，下面的推荐待验证）：点评异议：' + issues.join('；').slice(0, 200)
+      : '跨方向综合（' + (r?.agree === true ? '点评已核对' : '未经点评核对') + '）：' + s.summary);
+    if (disputed) lines.push('起草结论：' + s.summary);
+    lines.push((disputed ? '推荐组合（有异议）：' : '推荐组合：') + s.combination);
+    for (const x of s.interactions) lines.push('共同影响' + (x.rooms.length ? '（' + x.rooms.join('×') + '）' : '') + '：' + x.effect);
+    if (s.conflicts.length) lines.push('冲突和取舍：' + s.conflicts.join('；'));
+    if (s.untested.length) lines.push('还没验证：' + s.untested.join('；'));
+  }
+  const head = lines.join('\n').slice(0, Math.floor(limit * 0.4));
+  const sep = '\n';
+  const budget = limit - head.length - (head ? sep.length : 0) - sep.length * Math.max(0, sections.length - 1);
+  const body = fairShare(sections, Math.max(0, budget)).join(sep);
+  return head ? head + sep + body : body;
+}
+// The floor's package has a fixed size (floors.js). Detail that does not fit stays in each office's own ledger (its research record,
+// named by request), so a long project still hands over: dead ends are cut from the oldest, and the count of the rest is kept.
+function fitPackage(pkg, limit) {
+  const size = (x) => JSON.stringify(x).length;
+  if (size(pkg) <= limit) return pkg;
+  const out = structuredClone(pkg);
+  for (const keep of [20, 10, 5, 2, 0]) {
+    for (const d of out.directions || []) {
+      if (!Array.isArray(d?.deadEnds) || d.deadEnds.length <= keep) continue;
+      d.moreDeadEnds = (d.moreDeadEnds || 0) + d.deadEnds.length - keep;
+      d.deadEnds = keep ? d.deadEnds.slice(-keep) : [];
+    }
+    if (size(out) <= limit) return out;
+  }
+  for (const d of out.directions || []) if (d?.best?.conclusion) d.best.conclusion = String(d.best.conclusion).slice(0, 300);
+  if (size(out) <= limit) return out;
+  // Still too large (many directions, many metrics): each direction becomes a reference to its ledger, best round and goal.
+  const ref = (d) => ({ request: d.request, ledger: d.request + (d.best?.n != null ? '#' + d.best.n : ''), goal: words(d.goal, 120),
+    ...(d.best ? { best: { n: d.best.n, title: words(d.best.title, 60) } } : {}), rounds: d.rounds, moreDeadEnds: (d.moreDeadEnds || 0) + (d.deadEnds?.length || 0) });
+  out.directions = (out.directions || []).map(ref);
+  if (size(out) <= limit) return out;
+  out.directions = out.directions.map((d) => ({ request: d.request, ledger: d.ledger }));
+  if (out.synthesis && size(out) > limit) out.synthesis = { summary: out.synthesis.summary, combination: out.synthesis.combination, review: out.synthesis.review, by: out.synthesis.by };
+  return out;
+}
+// What a round's numbers say against the thresholds (numbers: met, missed, unclear), apart from whether the round counts as
+// evidence the way the research floor itself counts it (accepted): a complete measurement of the confirmed protocol
+// (research-cycles comparable) that no expert sent back. A run taken over from before the app came in is marked passed:false
+// only so that training continues from it (takeover.js), so neither field reads that flag.
+function numbers(r, thresholds) {
+  if (!thresholds?.length) return 'unclear';
+  const values = thresholds.map((t) => r.data?.metrics?.[t.key]);
+  if (values.some((v) => typeof v !== 'number' || !Number.isFinite(v))) return 'unclear';
+  return thresholds.every((t, i) => (t.op === '<=' ? values[i] <= t.target : values[i] >= t.target)) ? 'met' : 'missed';
+}
+function verdictOf(r, thresholds, protocol) {
+  const n = numbers(r, thresholds);
+  const complete = !protocol || require('./research-cycles').covered(r, protocol);
+  const returned = Boolean(r.expertProblems?.length);
+  // the engine's own rule (research.js _analyze): with a protocol, every planned case has to pass, not only the summary number
+  const caseMissed = protocol && complete && r.coverage?.planned > 0 && r.coverage.counts?.passed < r.coverage.planned;
+  const accepted = returned ? 'returned' : !complete ? 'incomplete' : caseMissed ? 'missed' : n;
+  return { numbers: n, accepted, ...(protocol ? { protocol: complete ? 'complete' : 'incomplete', ...(r.coverage?.planned ? { cases: r.coverage.counts?.passed + '/' + r.coverage.planned } : {}) } : {}),
+    ...(n === 'unclear' ? { summaryMissing: true } : {}),
+    ...(returned ? { expert: r.expertProblems.slice(0, 3).map((x) => words(typeof x === 'string' ? x : x?.text || x?.problem || JSON.stringify(x), 160)) } : {}) };
+}
+// The evidence one synthesis reads: each office's short handoff, its best and latest rounds with the settings they changed (ledger
+// names where the full record is), the joint stages' conditions and results (the latest three in full, older ones as one line), the
+// latest letters. Bounded whatever the floor's age, so the lead's context does not grow with history.
+function synthesisInput(f, deliveries, get = () => null) {
+  const ids = f.requests.filter((id) => deliveries[id]);
+  const roundRow = (id, r, thresholds, protocol) => {
+    // every declared shared setting is kept (the roadmap bounds them); the office's own ones fill up to 12, the rest are counted
+    const shared = (r.change?.keys || []).map((c) => ({ ...c, shared: true })), own = r.change?.own || [];
+    const room = Math.max(0, 12 - shared.length), trimmed = Math.max(0, own.length - room);
+    const read = [...shared, ...own.slice(0, room)]
+      .map(({ key, path, file, fileId, old, value, shared, unverified }) => ({ key: path || key, ...(file ? { file } : {}), ...(fileId ? { fileId } : {}), old, value, ...(shared ? { shared: true } : {}), ...(unverified ? { unverified: true } : {}) }));
+    const more = (r.change?.more || 0) + trimmed;
+    const unread = r.change?.unreadable?.length || read.some((c) => c.unverified) || (!read.length && !r.imported);
+    return {
+      ledger: id + '#' + r.n, n: r.n, title: words(r.title, 60),
+      ...(r.imported ? { source: 'takeover', files: (r.sources || []).slice(0, 4).map((x) => words(String(x), 80)) } : {}),
+      changes: read,
+      // the change as reported (redacted); a change the app could not read back from the files is marked for checking
+      changeNote: words(r.change?.summary, 200), ...(unread ? { valuesUnverified: true } : {}), ...(more ? { moreChanges: more } : {}),
+      metrics: r.data?.metrics || {}, ...verdictOf(r, thresholds, protocol), ...(r.joint ? { joint: r.joint.stage } : {}),
+    };
+  };
+  const offices = ids.map((id) => {
+    const s = get(id);
+    const done = (s?.rounds || []).filter((r) => r.step === 'decided' && r.data && !r.sharedResult);
+    const best = deliveries[id].pkg?.best?.n;
+    const pick = [...new Set([...done.filter((r) => r.n === best), ...done.slice(-5)])].sort((a, b) => a.n - b.n);
+    const thresholds = s?.roadmap?.thresholds || deliveries[id].pkg?.thresholds || [];
+    const protocol = s?.protocol || null;
+    const verdicts = done.map((r) => verdictOf(r, thresholds, protocol));
+    const count = (k, v) => verdicts.filter((x) => x[k] === v).length;
+    return {
+      room: id, direction: f.roomMeta?.[id]?.direction || id, goal: words(s?.roadmap?.goal || deliveries[id].pkg?.goal, 200),
+      thresholds, ...(protocol ? { protocol: protocol.id } : {}), handoff: words(deliveries[id].text, 1200),
+      rounds: pick.map((r) => roundRow(id, r, thresholds, protocol)),
+      // accepted: rounds the floor itself counts (complete protocol, not sent back); numbers: what the values alone say
+      acceptedMet: count('accepted', 'met'), acceptedMissed: count('accepted', 'missed'),
+      notAccepted: verdicts.filter((x) => ['incomplete', 'returned', 'unclear'].includes(x.accepted)).length,
+      numbersMet: count('numbers', 'met'), totalRounds: done.length,
+    };
+  });
+  const all = [...(f.jointHistory || []), f.joint].filter((j) => j?.plan || j?.results?.length);
+  const full = (j) => ({
+    title: words(j.plan?.title, 100), status: j.status,
+    stages: (j.plan?.stages || []).map((s) => ({ n: s.n, room: s.room, fix: words(s.fix, 160), train: words(s.train, 160), thresholds: s.thresholds })),
+    results: (j.results || []).map((r) => ({ stage: r.stage, room: r.room, ledger: r.room + '#' + r.round, metrics: r.metrics, passed: r.passed })),
+  });
+  const joints = {
+    recent: all.slice(-3).map(full),
+    older: all.slice(0, -3).slice(-10).map((j) => ({ title: words(j.plan?.title, 60), status: j.status,
+      passed: (j.results || []).filter((r) => r.passed).length, failedStages: (j.results || []).filter((r) => !r.passed).map((r) => r.stage) })),
+  };
+  const letters = (f.talk || []).filter((m) => m.kind !== 'result').slice(-20).map((m) => ({ ...room.talkView(m), text: words(m.text, 200) }));
+  return JSON.stringify({ offices, joints, letters });
+}
 class ResearchOffices {
   constructor(deps) {
     Object.assign(this, deps);
@@ -543,6 +681,46 @@ class ResearchOffices {
     if (j?.status === 'running' && !r.joint) this.wake([j.plan.stages[j.stage - 1].room]);
     if (proposal && !live(j)) await this.propose(state.folder, f, proposal.rooms, proposal.why);
   }
+  // 综合室 (2026-12-01): when every office on a research floor has delivered, the research lead reads synthesisInput (never the
+  // offices' whole histories) and writes what the directions do together; the critic checks it once. signal: the person stopped
+  // the floor, so no further call starts. The critic's view is kept as advice next to the text, never scored as a user's acceptance.
+  async synthesize(folder, f, input, critic = () => null, signal) {
+    const first = f.requests[0];
+    const prompt = '你是研究层的综合室。下面是各研究方向办公室的交接结论、各轮改过的配置（changes 是从配置文件读出的值；valuesUnverified 表示只有改动说明、数值待核）、指标和判定（numbers 只看数值是否过线；accepted 是研究层认可的结论：met 达标、missed 未达标、incomplete 协议没测全、returned 专家退回（expert 写了原因）、unclear 缺数；summaryMissing 表示汇总指标没交回、需待核；moreChanges 是没列出的其他配置改动条数；file 是配置文件名，fileId 标识具体是哪个文件：fileId 不同只说明来源文件不同，两份配置是否控制同一个因素要看训练代码实际怎么读取它们，资料里看不出来就标待核，不要直接当成独立因素或共同因素；unverified 是运行时才定的值、需待核；只有 accepted 为 met 的轮次能当达标证据；source:takeover 是接手前的实测）、ledger 指向完整记录、联合实验的条件和结果、办公室之间的往来信件。请写跨方向的综合结论：'
+      + '各因素放在一起的共同影响、推荐的组合（每个方向取什么设置）、方向之间的冲突或取舍、还没验证的交互。只依据给出的数据；没有联合实验或同期对照支持的组合效果写进 untested，不要写成已实测。'
+      + '只给 JSON，放在 <<<SYNTHESIS_JSON 和 SYNTHESIS_JSON>>> 之间：{"summary":"三五句总结","interactions":[{"rooms":["方向名"],"effect":"共同影响及证据(ledger)"}],'
+      + '"combination":"推荐组合","conflicts":["冲突或取舍"],"untested":["还没验证的交互"]}\n' + input;
+    const check = (t) => { const v = parsed(t, 'SYNTHESIS_JSON'); if (!words(v?.summary) || !words(v?.combination)) throw Error('综合结论缺少总结或推荐组合'); };
+    const { job, text } = await this.draft('research', prompt, folder, first, '跨方向综合', signal, { check });
+    signal?.throwIfAborted?.();
+    const v = parsed(text, 'SYNTHESIS_JSON');
+    const list = (a, n) => (Array.isArray(a) ? a : []).slice(0, n);
+    const result = {
+      summary: words(v.summary, 600),
+      combination: words(v.combination, 400),
+      interactions: list(v.interactions, 8).map((x) => ({ rooms: list(x?.rooms, 6).map((r) => words(String(r), 12)).filter(Boolean), effect: words(x?.effect, 300) })).filter((x) => x.effect),
+      conflicts: list(v.conflicts, 6).map((x) => words(String(x), 200)).filter(Boolean),
+      untested: list(v.untested, 6).map((x) => words(String(x), 200)).filter(Boolean),
+      by: job.provider,
+    };
+    const checker = critic(job.provider);
+    if (checker) {
+      try {
+        const reply = await this.call({ provider: checker, model: modelFor(checker, 'hard') },
+          '核对这份跨方向综合结论是否都有下面数据支持，尤其是推荐组合有没有联合实验或同期对照；fileId 不同只说明来源文件不同，是否控制同一因素要看训练代码的实际读取，看不出来时应标待核而不是下结论。只给 JSON，放在 <<<CRITIQUE_JSON 和 CRITIQUE_JSON>>> 之间：{"agree":true或false,"issues":["没有证据或说过头的地方"]}\n结论：'
+            + JSON.stringify(result) + '\n数据：' + input, folder, first, '跨方向综合点评', signal, 'review');
+        const c = parsed(reply, 'CRITIQUE_JSON');
+        const issues = list(c?.issues, 6).map((x) => words(String(x), 200)).filter(Boolean);
+        // no clear yes or no: the critique is unknown, not a disagreement
+        result.review = { by: checker, agree: typeof c?.agree === 'boolean' ? c.agree : null, issues };
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        result.review = { by: checker, agree: null, issues: [] };
+      }
+    }
+    signal?.throwIfAborted?.();
+    return result;
+  }
   note(f) {
     const lines = ['## 方向之间', ''];
     for (const id of f.requests) {
@@ -563,4 +741,4 @@ class ResearchOffices {
     return { talk: (f.talk || []).slice(-40).map(room.talkView), ...(f.joint ? { joint: publicJoint(f.joint) } : {}) };
   }
 }
-module.exports = { unusableWords, ResearchOffices, jointPlan, publicJoint, conflict };
+module.exports = { unusableWords, ResearchOffices, synthesisText, synthesisInput, fitPackage, fairShare, jointPlan, publicJoint, conflict };
