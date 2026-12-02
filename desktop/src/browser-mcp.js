@@ -9,16 +9,22 @@ const [HOST, PORT] = String(process.env.SUPER_AGENT_BROWSER || '').split(':');
 const TOKEN = process.env.SUPER_AGENT_BROWSER_TOKEN || '';
 
 const n = { type: 'integer', description: '控件编号：browser_read 读到的 [编号]' };
+// MCP tool annotations: all tools act only inside the user-visible Electron pane, and BrowserPane.act itself blocks password
+// fills and asks native user confirmation before any irreversible click/submit, so none perform unguarded destructive actions.
+const READ_ONLY = Object.freeze({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+const VIEW_NAV = Object.freeze({ readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+const PANE_ACT = Object.freeze({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+const PANE_FILL = Object.freeze({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
 const TOOLS = [
-  { name: 'browser_open', description: '在用户看得见的浏览器小窗里打开一个网址（也可以直接给要搜索的词）。返回页面文字和可操作控件的编号列表。', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
-  { name: 'browser_read', description: '重新读当前页面：标题、网址、页面文字，以及按钮、链接、输入框等控件的编号列表。页面变了先读再操作。', inputSchema: { type: 'object', properties: {} } },
-  { name: 'browser_click', description: '点第 n 个控件。付款、下单、发送、发布、删除、提交、确认这类收不回的按钮，会先弹窗问用户，用户不同意就不会点。', inputSchema: { type: 'object', properties: { n }, required: ['n'] } },
-  { name: 'browser_fill', description: '在第 n 个输入框里填字（会替换原有内容）；对下拉框则选中文字相同的选项。密码框和选文件不能填。', inputSchema: { type: 'object', properties: { n, text: { type: 'string' } }, required: ['n', 'text'] } },
-  { name: 'browser_press_key', description: '按一个键：Enter、Tab、Escape、PageDown、PageUp、ArrowDown、ArrowUp。在搜索框里按 Enter 就是搜索。', inputSchema: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] } },
-  { name: 'browser_scroll', description: '往下（down）或往上（up）翻一屏。', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['down', 'up'] } } } },
-  { name: 'browser_back', description: '后退到上一页。', inputSchema: { type: 'object', properties: {} } },
-  { name: 'browser_screenshot', description: '截一张当前页面的图来看（文字读不清楚、要看图表或布局时用）。', inputSchema: { type: 'object', properties: {} } },
-  { name: 'browser_ask_user', description: '请用户在小窗里自己做一步再继续，比如登录、输密码、扫码、过人机验证、选文件。question 用一句大白话说清楚要用户做什么。用户点「好了」后返回新的页面。', inputSchema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] } },
+  { name: 'browser_open', description: '在用户看得见的浏览器小窗里打开一个网址（也可以直接给要搜索的词）。返回页面文字和可操作控件的编号列表。', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] }, annotations: PANE_ACT },
+  { name: 'browser_read', description: '重新读当前页面：标题、网址、页面文字，以及按钮、链接、输入框等控件的编号列表。页面变了先读再操作。', inputSchema: { type: 'object', properties: {} }, annotations: READ_ONLY },
+  { name: 'browser_click', description: '点第 n 个控件。付款、下单、发送、发布、删除、提交、确认这类收不回的按钮，会先弹窗问用户，用户不同意就不会点。', inputSchema: { type: 'object', properties: { n }, required: ['n'] }, annotations: PANE_ACT },
+  { name: 'browser_fill', description: '在第 n 个输入框里填字（会替换原有内容）；对下拉框则选中文字相同的选项。密码框和选文件不能填。', inputSchema: { type: 'object', properties: { n, text: { type: 'string' } }, required: ['n', 'text'] }, annotations: PANE_FILL },
+  { name: 'browser_press_key', description: '按一个键：Enter、Tab、Escape、PageDown、PageUp、ArrowDown、ArrowUp。在搜索框里按 Enter 就是搜索。', inputSchema: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] }, annotations: PANE_ACT },
+  { name: 'browser_scroll', description: '往下（down）或往上（up）翻一屏。', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['down', 'up'] } } }, annotations: VIEW_NAV },
+  { name: 'browser_back', description: '后退到上一页。', inputSchema: { type: 'object', properties: {} }, annotations: PANE_ACT },
+  { name: 'browser_screenshot', description: '截一张当前页面的图来看（文字读不清楚、要看图表或布局时用）。', inputSchema: { type: 'object', properties: {} }, annotations: READ_ONLY },
+  { name: 'browser_ask_user', description: '请用户在小窗里自己做一步再继续，比如登录、输密码、扫码、过人机验证、选文件。question 用一句大白话说清楚要用户做什么。用户点「好了」后返回新的页面。', inputSchema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] }, annotations: PANE_ACT },
 ];
 
 function relay(tool, args) {

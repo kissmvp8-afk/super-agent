@@ -7,7 +7,8 @@ const { spawn } = require('node:child_process');
 const test = require('node:test');
 
 const { riskOf, enterRisk, webAddress } = require('../src/browser-pane');
-const { BrowserBridge, mcpArgs } = require('../src/browser-bridge');
+const { BrowserBridge, mcpArgs, BROWSER_TOOL_NAMES } = require('../src/browser-bridge');
+const { TOOLS: MCP_TOOLS } = require('../src/browser-mcp');
 const agent = require('../src/browser-agent');
 const planner = require('../src/planner');
 
@@ -36,7 +37,7 @@ test('地址栏：网址、裸域名、搜索词；不打开 file: 和 javascrip
   assert.equal(webAddress(''), null);
 });
 
-test('只给 Claude 和 Codex 接浏览器，命令行带上 MCP 服务器', () => {
+test('只给 Claude 和 Codex 接浏览器，命令行带上 MCP 服务器与非交互放行配置', () => {
   const spec = { node: '/Apps/Super Agent.app/Contents/MacOS/Super Agent', script: '/u/browser-mcp.js', env: { ELECTRON_RUN_AS_NODE: '1', SUPER_AGENT_BROWSER: '127.0.0.1:5', SUPER_AGENT_BROWSER_TOKEN: 't' } };
   const claude = mcpArgs('claude', spec);
   assert.equal(claude[0], '--mcp-config');
@@ -45,6 +46,10 @@ test('只给 Claude 和 Codex 接浏览器，命令行带上 MCP 服务器', () 
   const codex = mcpArgs('codex', spec);
   assert.ok(codex.includes('mcp_servers.browser.command="/Apps/Super Agent.app/Contents/MacOS/Super Agent"'));
   assert.ok(codex.some(a => a.startsWith('mcp_servers.browser.env={ELECTRON_RUN_AS_NODE="1",')));
+  assert.ok(codex.includes('mcp_servers.browser.required=true'));
+  assert.ok(codex.includes('mcp_servers.browser.default_tools_approval_mode="approve"'));
+  assert.ok(codex.includes('mcp_servers.browser.enabled_tools=' + JSON.stringify(BROWSER_TOOL_NAMES)));
+  assert.deepEqual([...BROWSER_TOOL_NAMES].sort(), MCP_TOOLS.map(t => t.name).sort());
   assert.equal(mcpArgs('antigravity', spec), null);
   assert.equal(mcpArgs('claude', null), null);
 });
@@ -90,6 +95,40 @@ test('一家失败按顺序换下一家，任务文件不留在下载文件夹',
   assert.match(seenPrompts[0][1], /browser_read/);
   assert.equal(switched.job.provider, 'claude');
   assert.equal(switched.report, '已开始');
+
+  const approvalSwitched = await agent.runTask({
+    task: '深度研究', prompt: '请用 browser_open 打开 Gemini', folder: path.join(folder, 'approval'),
+    usable: () => true, browser: { node: 'n', script: 's', env: {} },
+    run: async (id) => {
+      if (id === 'codex') return { output: '【汇报】没开始：打开 Gemini 小窗时，浏览器工具提示“需要审批”，但当前审批策略不允许，因此无法继续操作。【/汇报】' };
+      return { output: '【汇报】已开始【/汇报】' };
+    },
+  });
+  assert.equal(approvalSwitched.job.provider, 'claude');
+  assert.equal(approvalSwitched.report, '已开始');
+
+  // User intentionally declining an irreversible web button should NOT trigger switching to another AI.
+  const userDeclinedCalls = [];
+  const declined = await agent.runTask({
+    task: '提交订单', folder: path.join(folder, 'declined'),
+    usable: () => true, browser: { node: 'n', script: 's', env: {} },
+    run: async (id) => {
+      userDeclinedCalls.push(id);
+      return { output: '【汇报】点「提交订单」时用户没有同意，已停止操作。【/汇报】' };
+    },
+  });
+  assert.deepEqual(userDeclinedCalls, ['codex']);
+
+  // A page that itself says "需要审批" is the task's content, not a refused tool: the same AI's report stands.
+  const formCalls = [];
+  const form = await agent.runTask({
+    task: '填请假单', folder: path.join(folder, 'form'),
+    usable: () => true, browser: { node: 'n', script: 's', env: {} },
+    run: async (id) => { formCalls.push(id); return { output: '【汇报】请假单已填好，页面提示提交后需要审批，提交前请你确认。【/汇报】' }; },
+  });
+  assert.deepEqual(formCalls, ['codex']);
+  assert.match(form.report, /需要审批/);
+  assert.match(declined.report, /用户没有同意/);
 });
 
 test('不能接浏览器的程序拿到浏览器任务会说清楚', async () => {
@@ -120,6 +159,30 @@ echo "【汇报】已开始【/汇报】"
   assert.ok(!argv.includes('Bash(npm test)'));
 });
 
+test('Codex 接浏览器时带上 default_tools_approval_mode=approve、enabled_tools 与 required=true', async t => {
+  if (process.platform === 'win32') return;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-codex-browser-'));
+  const bin = path.join(dir, 'bin'); fs.mkdirSync(bin);
+  const log = path.join(dir, 'argv.txt');
+  fs.writeFileSync(path.join(bin, 'codex'), `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "0.169.0"; exit 0; fi
+printf '%s\n' "$@" > '${log}'
+echo "【汇报】已开始【/汇报】"
+`, { mode: 0o755 });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const res = await planner.run('codex', 'hi', {
+    mode: 'write', cwd: dir, model: 'gpt-6-luna',
+    env: { PATH: bin + path.delimiter + process.env.PATH },
+    browser: { node: 'n', script: 's', env: { ELECTRON_RUN_AS_NODE: '1' } },
+  });
+  assert.match(res.output, /已开始/);
+  const argv = fs.readFileSync(log, 'utf8').trim().split('\n');
+  assert.equal(argv[0], 'exec');
+  assert.ok(argv.includes('mcp_servers.browser.required=true'));
+  assert.ok(argv.includes('mcp_servers.browser.default_tools_approval_mode="approve"'));
+  assert.ok(argv.includes('mcp_servers.browser.enabled_tools=' + JSON.stringify(BROWSER_TOOL_NAMES)));
+});
+
 test('MCP 服务器经本机端口把动作转给小窗，令牌不对就拒绝', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-bridge-'));
   const seen = [];
@@ -147,6 +210,14 @@ test('MCP 服务器经本机端口把动作转给小窗，令牌不对就拒绝'
     const byId = Object.fromEntries(replies.map(r => [r.id, r]));
     assert.equal(byId[1].result.serverInfo.name, 'super-agent-browser');
     assert.ok(byId[2].result.tools.some(t => t.name === 'browser_ask_user'));
+    for (const tool of byId[2].result.tools) {
+      assert.equal(tool.annotations?.destructiveHint, false, tool.name + ' should declare destructiveHint=false');
+      assert.equal(tool.annotations?.openWorldHint, false, tool.name + ' should declare openWorldHint=false');
+    }
+    const readTool = byId[2].result.tools.find(t => t.name === 'browser_read');
+    const shotTool = byId[2].result.tools.find(t => t.name === 'browser_screenshot');
+    assert.equal(readTool.annotations.readOnlyHint, true);
+    assert.equal(shotTool.annotations.readOnlyHint, true);
     assert.match(byId[3].result.content[0].text, /\[1\] 按钮「搜索」/);
     assert.match(byId[3].result.content[0].text, /请用户自己登录/);
     assert.equal(byId[4].result.content[0].type, 'image');
