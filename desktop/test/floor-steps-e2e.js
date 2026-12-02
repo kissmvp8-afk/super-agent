@@ -82,8 +82,10 @@ async function main() {
     await page.waitForTimeout(800);
     if (!(await item.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(800); }
     await item.click();
-    await page.getByRole('button', { name: '研究课题', exact: true }).click();
-    await page.locator('.fl-add input').first().fill('让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
+    // (2026-12-02) 研究课题 is said to the project assistant; it opens the same form, filled in
+    await page.locator('#input').fill('研究课题：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
+    await page.locator('#send').click();
+    await page.locator('.fl-add input').first().waitFor();
     await page.getByRole('button', { name: '查看三层安排' }).click();
     await page.getByRole('button', { name: '确认并从调研开始' }).click();
     await page.locator('.fl-floor.t-writing').waitFor();

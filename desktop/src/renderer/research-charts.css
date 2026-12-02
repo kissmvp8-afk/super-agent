@@ -1,5 +1,6 @@
-:root { --rs-s1: #257de0; --rs-s2: #f47230; --rs-s3: #00b894; --rs-s4: #f2a600; }
-@media (prefers-color-scheme: dark) { :root { --rs-s1: #338ced; --rs-s2: #e76624; --rs-s3: #00a888; --rs-s4: #d28e05; } }
+/* (2026-12-01) the app's own warm colours, not bright blue and orange: clay, sage, slate, amber */
+:root { --rs-s1: #b5583a; --rs-s2: #4f7a5a; --rs-s3: #5b6b80; --rs-s4: #a77a2c; }
+@media (prefers-color-scheme: dark) { :root { --rs-s1: #d9825f; --rs-s2: #8fb79a; --rs-s3: #9aabc2; --rs-s4: #d6aa5c; } }
 .rs-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 10px; }
 .rs-chart { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-m, 14px); background: var(--panel); box-shadow: var(--rim, inset 0 0 0 transparent), var(--shadow-1); }
 .rs-chart-title { font-size: 13px; margin-bottom: 6px; }
@@ -7,8 +8,8 @@
 .rs-chart-empty { font-size: 12px; margin: 8px 0; }
 .rs-svg { width: 100%; height: auto; display: block; overflow: visible; }
 .rs-axis { stroke: var(--line); stroke-width: 1; }
-.rs-tick { fill: var(--muted); font-size: 9px; font-family: var(--font-mono, ui-monospace, monospace); }
-.rs-value { fill: var(--text); font-size: 10px; font-weight: 600; }
+.rs-tick { fill: var(--muted); font-size: 11px; font-family: var(--font-mono, ui-monospace, monospace); }
+.rs-value { fill: var(--text); font-size: 11px; font-weight: 600; }
 .rs-target { stroke: var(--ok); stroke-width: 1; stroke-dasharray: 4 3; opacity: .75; }
 .rs-area { opacity: .16; pointer-events: none; }
 .rs-line { fill: none; stroke: var(--rs-s1); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round;

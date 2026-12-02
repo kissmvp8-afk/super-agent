@@ -153,6 +153,34 @@
       return box;
     }
 
+    // Words said to the roadmap that change the draft on the page (nothing runs until 「路线图没问题，开跑」). true = handled.
+    function roadmapWords(note) {
+      const words = String(note || '').trim();
+      if (!words || words.length > 40 || !draft) return false;
+      const find = text => draft.thresholds.find(t => t.label && (text.includes(t.label) || t.label.includes(text.trim()))) || (draft.thresholds.length === 1 ? draft.thresholds[0] : null);
+      if (/(?:加|添加|新增|再加|接)(?:一台|个)?(?:新的)?训练机|(?:租|用)(?:一台)?(?:新)?机器/.test(words)) { addingMachine = true; render(); return true; }
+      if (/导出.{0,6}进展/.test(words)) { exportBrief(); return true; }
+      const drop = /^(?:去掉|删掉|删除|不要)(.+?)(?:那条|这条|门槛)?[。！!]?$/.exec(words);
+      if (drop && draft.thresholds.length > 1) {
+        const t = find(drop[1]);
+        if (t) { draft.thresholds.splice(draft.thresholds.indexOf(t), 1); render(); return true; }
+      }
+      const set = /^(.*?)(?:门槛|目标)?(?:改成|改为|设成|设为|定成|调到|要)\s*(不超过|不低于|小于|大于|低于|高于|至少|最多)?\s*(-?\d+(?:\.\d+)?)/.exec(words);
+      if (set) {
+        const t = find(set[1] || '');
+        if (t) {
+          t.target = set[3];
+          if (set[2]) t.op = /不低于|大于|高于|至少/.test(set[2]) ? '>=' : '<=';
+          render(); return true;
+        }
+      }
+      return false;
+    }
+    async function exportBrief() {
+      try { await api.floorDocument(request, 'export-brief'); error = ''; }
+      catch (e) { error = plainError(e); render(); }
+    }
+
     function roadmapCard() {
       const rm = v.roadmap;
       if (!draft) draft = { thresholds: rm.thresholds.map(t => ({ ...t })), train: rm.train, eval: rm.eval, machine: v.machine || (v.machines[0] && v.machines[0].id) || null, autoRounds: v.autoRounds };
@@ -271,49 +299,59 @@
       }
       if (rm.notes) card.append(el('p', 'rs-notes', (nameOf(rm.by) || 'AI') + '：' + rm.notes));
       if (!v.confirmed) {
+        // (2026-12-02) the roadmap's one talk box: 「刹车距离改成 0.4」「去掉能耗那条」「加一台训练机」「导出进展页」 are done here
+        // at once (roadmapWords); anything else is background for the AI and the roadmap is drafted again with it.
         const extra = el('details', 'rs-cmds');
-        extra.append(el('summary', '', '补充背景资料或重拟路线图（可选）'));
+        extra.open = true;
+        extra.append(el('summary', '', '想改什么直接说'));
         extra.append(supplyBox({
-          placeholder: '如果 AI 看漏了脚本、数据集位置、论文文献或环境约束，写在这里再重拟一遍路线图……',
-          submitLabel: '带补充重拟路线图',
-          onSend: async payload => { await act(() => api.researchRetry(request, { ...payload, regenRoadmap: true })); draft = null; },
+          placeholder: '比如「刹车距离改成 0.4」「去掉能耗那条」「加一台训练机」；AI 看漏的脚本、数据位置、文献也写在这里，会重拟路线图',
+          submitLabel: '发送',
+          onSend: async payload => {
+            if (!payload.files.length && roadmapWords(payload.note)) { supplyDraft = { note: '', files: [] }; render(); return true; }
+            await act(() => api.researchRetry(request, { ...payload, regenRoadmap: true })); draft = null;
+          },
         }));
         card.append(extra);
       }
-      card.append(el('div', 'rs-label', '指标门槛（软件按数字判过没过）'));
+      // (2026-12-01) plain words for everyone; the metric's code name and the raw commands only in 专业模式 (or when a command is
+      // missing and somebody has to write it)
+      const pro = Boolean(rm.professional);
+      card.append(el('div', 'rs-label', '要达到的数字（软件自动判断过没过）'));
       const table = el('div', 'rs-thresholds');
       draft.thresholds.forEach((t, i) => {
-        const row = el('div', 'rs-th');
+        const row = el('div', 'rs-th' + (pro ? '' : ' plain'));
         const label = el('input', 'rs-th-label'); label.value = t.label; label.setAttribute('aria-label', '指标名称');
         label.addEventListener('input', () => { t.label = label.value; });
-        const sel = el('select'); for (const o of ['<=', '>=']) { const x = el('option', '', op(o)); x.value = o; x.selected = t.op === o; sel.append(x); }
+        const sel = el('select'); for (const o of ['<=', '>=']) { const x = el('option', '', o === '<=' ? '不超过' : '不低于'); x.value = o; x.selected = t.op === o; sel.append(x); }
         sel.addEventListener('change', () => { t.op = sel.value; });
         const target = el('input', 'rs-th-num'); target.value = String(t.target); target.inputMode = 'decimal'; target.setAttribute('aria-label', '门槛数字');
         target.addEventListener('input', () => { t.target = target.value; });
         const unit = el('span', 'muted', t.unit || '');
-        const del = button('×', 'link', () => { draft.thresholds.splice(i, 1); render(); }); del.title = '去掉这条';
-        row.append(label, el('code', 'rs-key-name', t.key), sel, target, unit, draft.thresholds.length > 1 ? del : el('span'));
+        row.append(label, ...(pro ? [el('code', 'rs-key-name', t.key)] : []), sel, target, unit, el('span'));   // 去掉一条: say it below
         table.append(row);
       });
       card.append(table);
       const cmds = el('details', 'rs-cmds');
-      cmds.append(el('summary', '', '训练和评估命令（之后每轮照这两条原样跑，AI 改不了）'));
+      cmds.hidden = !pro && Boolean(String(draft.train || '').trim() && String(draft.eval || '').trim());
+      cmds.append(el('summary', '', pro ? '训练和评估命令（之后每轮照这两条原样跑，AI 改不了）' : '还缺训练或评估的命令，补上才能开跑'));
+      if (!pro && cmds.hidden === false) cmds.open = true;
       for (const [k, label] of [['train', '训练'], ['eval', '评估']]) {
         const l = el('label', 'rs-field'); const ta = el('textarea', 'mono'); ta.rows = 2; ta.value = draft[k];
         ta.addEventListener('input', () => { draft[k] = ta.value; });
         l.append(el('span', '', label), ta); cmds.append(l);
       }
       card.append(cmds);
-      card.append(el('div', 'rs-label', '在哪台训练机上跑'));
+      card.append(el('div', 'rs-label', '在哪台电脑上训练'));
       const machines = el('div', 'rs-machines');
       for (const m of v.machines) {
         const b = el('button', 'rs-machine' + (draft.machine === m.id ? ' on' : ''));
         b.type = 'button';
-        b.append(el('b', '', m.name), el('span', 'muted', m.kind === 'local' ? (m.folder || '本机 · 在工作副本里跑') : m.host + (m.paid ? ' · 租的' + (m.price !== null && m.price !== undefined ? ' · ¥' + m.price + '/小时' : '') : '')));
+        b.append(el('b', '', m.name), el('span', 'muted', m.kind === 'local' ? (m.folder || '本机') : m.host + (m.paid ? ' · 租的' + (m.price !== null && m.price !== undefined ? ' · ¥' + m.price + '/小时' : '') : '')));
         b.addEventListener('click', () => { draft.machine = m.id; render(); });
         machines.append(b);
       }
-      if (!addingMachine) machines.append(button('＋ 添加训练机', 'link', () => { addingMachine = true; render(); }));
+      if (!addingMachine) machines.append(el('span', 'note', '要加训练机，在上面说「加一台训练机」'));
       card.append(machines);
       if (addingMachine) card.append(machineForm());
       const autoRow = el('label', 'rs-auto');
@@ -460,12 +498,7 @@
       const head = el('div', 'outline-head');
       const right = el('div', 'rs-head-right');
       right.append(el('span', 'note', (v.floorName || '研究层') + ' · 研究实验'));
-      if (api.floorDocument && (v.roadmap || v.rounds.length)) {
-        right.append(button('导出进展页', 'link', async () => {
-          try { await api.floorDocument(request, 'export-brief'); error = ''; }
-          catch (e) { error = plainError(e); render(); }
-        }));
-      }
+      // 导出进展页: said to the project assistant (「导出进展页」) or in the roadmap's box
       head.append(button('← 返回项目', 'link', onBack), right);
       const echo = el('div', 'card request-echo');
       echo.append(el('div', 'tag', '你的目标'), el('div', 'text', item ? item.text : v.goal));

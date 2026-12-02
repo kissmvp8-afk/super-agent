@@ -478,3 +478,9 @@ test('a request title quoted in 「」 is cut with … and its own brackets stil
   assert.ok(!/[「」]/.test(t));
   assert.equal(coordinator.quoteTitle('短标题\n第二行'), '短标题');
 });
+
+test('「放到 GitHub 上」 in a few words is the GitHub ask; a task that mentions GitHub is not', () => {
+  const { githubAsk } = require('../src/coordinator');
+  for (const t of ['放到 GitHub 上', '把这个项目放到GitHub上吧', '帮我传到 github', '建个 GitHub 仓库', '备份到github']) assert.equal(githubAsk(t), true, t);
+  for (const t of ['加一个能从 GitHub 登录的按钮', 'GitHub 上的改动合并了吗', '做一个记账小工具']) assert.equal(githubAsk(t), false, t);
+});

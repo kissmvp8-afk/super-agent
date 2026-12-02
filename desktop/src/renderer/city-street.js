@@ -14,20 +14,23 @@ window.CityStreet = (() => {
       running = false,
       timer,
       frame;
+    // (2026-12-02) the guard and the cleaner only walk the street (a picture, not buttons); what they found is on the notice
+    // board and in what the 小区总管 tells you. The board stays a button: it is where things wait for you.
     function sprite(kind, label, action) {
-      const b = document.createElement('button');
-      b.type = 'button';
+      const b = document.createElement(action ? 'button' : 'span');
+      if (action) b.type = 'button';
+      else { b.setAttribute('role', 'img'); b.style.pointerEvents = 'none'; }
       b.className = 'city-sprite city-' + kind;
       b.setAttribute('aria-label', label);
       b.title = label;
       b.append(window.Mascots.street(kind));
-      b.addEventListener('click', action);
+      if (action) b.addEventListener('click', action);
       layer.append(b);
       return b;
     }
     const board = sprite('board', '小区公告栏', () => open('board'));
     const actors = ['guard', 'cleaner'].map((kind, i) => ({
-      el: sprite(kind, i ? '清洁工' : '保安', () => open(kind)),
+      el: sprite(kind, i ? '清洁工' : '保安', null),
       interval: (3 + i) * 60000,
       index: 0,
       pos: null,
