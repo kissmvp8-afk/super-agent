@@ -466,3 +466,12 @@ test('attention decisionTier cleanly separates redlines, strategic directions, r
   assert.equal(decisionTier('patrol', true), 'notice');
   assert.equal(decisionTier('finished', false), 'notice');
 });
+
+test('a replication only counts when the training script reports the seed it was given', () => {
+  const { nextAction } = require('../src/research');
+  const state = { status: 'running', confirmed: true, roadmap: { targetSeeds: 3, thresholds: [] }, sinceUser: 0, autoRounds: 3,
+    rounds: [{ n: 1, step: 'decided', passed: true, trace: { seed: null, commit: 'c1' }, data: { metrics: {} }, expertTrials: [], seedReplications: 1, seedIgnored: true }] };
+  assert.equal(nextAction(state, { paid: false }).kind, 'finish');
+  delete state.rounds[0].seedIgnored;
+  assert.equal(nextAction(state, { paid: false }).kind, 'replicate');
+});

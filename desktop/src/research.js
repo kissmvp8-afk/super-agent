@@ -303,7 +303,7 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
     case 'decided': {
       if (r.passed) {
         const targetSeeds = Number.isInteger(state.roadmap?.targetSeeds) ? state.roadmap.targetSeeds : 1;
-        if (targetSeeds > 1 && canAutoSpend && independentSeedCount(r) < targetSeeds && (r.seedReplications || 0) < targetSeeds - 1) {
+        if (targetSeeds > 1 && canAutoSpend && !r.seedIgnored && independentSeedCount(r) < targetSeeds && (r.seedReplications || 0) < targetSeeds - 1) {
           return { kind: 'replicate' };
         }
         return { kind: 'finish' };
@@ -842,9 +842,9 @@ class Research extends FloorRuns {
     const targetSeeds = Number.isInteger(state.roadmap?.targetSeeds) ? state.roadmap.targetSeeds : 3;
     const used = new Set([r.trace?.seed, ...(r.expertTrials || []).map(t => t.seed)].filter(Number.isFinite));
     const candidates = [42, 137, 256, 512, 1024, 2048, 4096];
-    const batch = protocol.planMultiSeedBatch(state.roadmap?.train || 'train', candidates);
-    const nextSeed = batch.find(b => !used.has(b.seed))?.seed ?? (42 + (r.seedReplications || 0) + 1);
-    (r.expertTrials ??= []).push({ seed: r.trace?.seed ?? (used.size ? null : 42), commit: r.trace?.commit, metrics: r.data?.metrics, replicated: true });
+    const nextSeed = candidates.find(seed => !used.has(seed)) ?? (5000 + (r.seedReplications || 0));
+    // The run just measured keeps the seed it reported (none stays none: it is never given one after the fact).
+    (r.expertTrials ??= []).push({ seed: Number.isInteger(r.trace?.seed) ? r.trace.seed : null, commit: r.trace?.commit, metrics: r.data?.metrics, replicated: true });
     r.seedReplications = (r.seedReplications || 0) + 1;
     r.nextSeed = nextSeed;
     r.run = null;
@@ -1333,7 +1333,13 @@ class Research extends FloorRuns {
         (r.observations ??= []).push(...batch);
         r.coverage=protocol.manifest(state.protocol,r.observations);
       }
-      r.trace.seed = data.seed ?? (Number.isInteger(r.nextSeed) ? r.nextSeed : null);
+      // Only the seed the training script itself reports counts: a script that ignores SUPER_AGENT_SEED would otherwise be
+      // credited with an independent run it never made.
+      r.trace.seed = data.seed;
+      if (Number.isInteger(r.nextSeed) && data.seed !== r.nextSeed) {
+        r.seedIgnored = true;   // replicating again would only repeat the same seed (and, on a rented machine, cost again)
+        this._log(state, { who: 'app', step: 'run', text: '复现时给了随机种子 ' + r.nextSeed + '，但训练脚本报告的是 ' + (data.seed ?? '没有种子') + '，这次不算新的独立种子。请让脚本读取 SUPER_AGENT_SEED 并写进指标文件的 seed' });
+      }
       delete r.nextSeed;
       r.run.ok = true;
       r.run.phase = null;
