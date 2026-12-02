@@ -69,7 +69,9 @@ const MARKS = {
 };
 const FORMATS = {
   roadmap: '{"goal": "一句话总目标", "thresholds": [{"key": "brake_distance", "label": "刹车距离", "op": "<=", "target": 0.5, "unit": "米"}], '
-    + '"train": "训练命令", "eval": "python super_agent_eval.py", "notes": "看懂了什么、要用户确认什么"}',
+    + '"train": "训练命令", "eval": "python super_agent_eval.py", "notes": "看懂了什么、要用户确认什么", '
+    + '"hypothesis": {"claim": "这次要验证的核心主张（一句话）", "falsification": "出现什么实测结果就说明主张不成立"}, '
+    + '"components": ["方法里能单独去掉、用来做消融实验的关键部分（2～6 个短名）"]}',
   change: '{"summary": "改了什么、为什么（不超过 500 字）", "files": ["改过的文件的相对路径"]}',
   review: '{"verdict": "ok", "problems": []}',
   analyze: '{"conclusion": "数据支持的结论（不超过 600 字）", "options": [{"title": "方案名（不超过 20 字）", "what": "改什么、预期哪个指标怎么变（不超过 300 字）"}], "recommended": 0}',
@@ -128,8 +130,25 @@ function normalizeRoadmap(v) {
   const thresholds = (Array.isArray(v.thresholds) ? v.thresholds : []).slice(0, 6).map(threshold);
   if (!thresholds.length) throw new ResearchError('路线图里没有指标门槛');
   if (new Set(thresholds.map(t => t.key)).size !== thresholds.length) throw new ResearchError('路线图里有重复的指标');
+  const hypothesis = hypothesisOf(v.hypothesis);
+  const components = componentsOf(v.components);
   return { goal: text(String(v.goal || ''), 300, '总目标'), thresholds, train: text(String(v.train || ''), 1000, '训练命令'),
-    eval: text(String(v.eval || ''), 1000, '评估命令'), notes: text(String(v.notes || ''), 600, '说明') };
+    eval: text(String(v.eval || ''), 1000, '评估命令'), notes: text(String(v.notes || ''), 600, '说明'),
+    ...(hypothesis ? { hypothesis } : {}), ...(components.length ? { components } : {}) };
+}
+
+// A falsifiable claim written down before the first run: what the method should show, and which result would prove it wrong.
+// Optional (an old roadmap or a vague answer simply has none); a bad one is dropped, never fatal.
+function hypothesisOf(h) {
+  if (!h || typeof h !== 'object') return null;
+  const claim = typeof h.claim === 'string' ? h.claim.trim() : '', rule = typeof h.falsification === 'string' ? h.falsification.trim() : '';
+  if (!claim || !rule || /[\u0000-\u001f\u007f]/.test(claim + rule)) return null;
+  const reg = require('./research-protocol').registerHypothesis({ claim, falsificationRule: rule });
+  return { id: reg.id, claim: reg.claim, falsification: reg.falsificationRule };
+}
+// The parts of the method that can each be switched off, for the ablation study before writing.
+function componentsOf(list) {
+  return [...new Set((Array.isArray(list) ? list : []).filter(c => typeof c === 'string').map(c => c.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40)).filter(Boolean))].slice(0, 8);
 }
 
 function parseResult(output) {
@@ -385,6 +404,8 @@ class Research extends FloorRuns {
         return [k, value.trim() === current.text ? current : { text: value.trim(), source: 'user' }];
       }));
     }
+    if (patch.hypothesis !== undefined) { const h = hypothesisOf(patch.hypothesis); if (h) rm.hypothesis = h; else delete rm.hypothesis; }
+    if (patch.components !== undefined) rm.components = componentsOf(patch.components);
     if (patch.goal !== undefined) rm.goal = text(String(patch.goal), 300, '总目标');
     if (patch.thresholds !== undefined) {
       if (!Array.isArray(patch.thresholds) || !patch.thresholds.length || patch.thresholds.length > 6) throw new ResearchError('指标门槛要有 1～6 条');
@@ -735,6 +756,9 @@ class Research extends FloorRuns {
     const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
     if(stepId==='roadmap') prompt += '\n路线图可附 direction（方向短名）、shared（共用配置键）、affects（其他房间 id 和 why）、checkpoint（从训练脚本核对的每轮模型相对路径）；脚本会保存模型但位置不明时给 expectsCheckpoint:true，请用户确认位置。多槽运行时用 SUPER_AGENT_PROJECT_ROOT 定位原地数据。训练脚本应在开始时读取 SUPER_AGENT_GPU_MEM_FRACTION，设置 torch.cuda.set_per_process_memory_fraction。';
     if(stepId==='change' && this.machineStore.get(state.machine)?.slots?.some(s=>s.mem!=null))prompt+='\n脚本在第一次 CUDA 分配前读取 SUPER_AGENT_GPU_MEM_FRACTION，并调用 torch.cuda.set_per_process_memory_fraction(float(value), 0) 或当前框架等价接口。';
+    if (['analyze', 'critique'].includes(stepId) && state.roadmap?.hypothesis)
+      prompt += '\n开跑前登记的假设：' + state.roadmap.hypothesis.claim + '。推翻条件：' + state.roadmap.hypothesis.falsification
+        + '。请对照实测说明这一轮是支持、推翻、还是还不能判断这个假设；被推翻时如实写出，不要改写假设去迁就结果。';
     if (stepId === 'change') prompt += '\n训练如产生权重，请让评估文件的 checkpoint 和 config 记录这一轮独有的相对文件路径，用于以后从这轮接续。';
     if(state.protocol?.type==='groups')prompt+='\n按已确认实验清单逐组输出 trials:[{group,observations:{指标键:{type:"measurement",value,unit,decimals}}}]，不可略去不利的组。'+JSON.stringify(state.protocol.groups);
     else if (state.protocol) prompt += '\n固定评测协议（窗口闭区间、步号从零起，速度 m/s、角速度 rad/s）。评估文件的 trials 应逐例包含 checkpoint、initial(1–10)、mode、trainingSeed、evaluationSeed、survived、taskPass、samples:[{step,vx,vy,wz}]。软件从每例控制步计算，不采信汇总替代。\\n'+JSON.stringify(state.protocol);
@@ -1072,7 +1096,24 @@ class Research extends FloorRuns {
         if (st.alive || st.done || (tail && tail !== r.run.tail) || phase !== r.run.phase) r.run.checkedAt = this.now();
         r.run.tail = tail;
         r.run.phase = phase;
+        if (st.slurmState === 'pending') r.run.words = '在集群排队，排上了才开始算';
         r.run.live = updateLiveMetrics(r.run.live, st.tail, { now: this.now() });
+        if ((machine.autoEarlyStop || state.roadmap?.autoEarlyStop) && r.run.live?.alert) {
+          const alert = r.run.live.alert;
+          r.run.collapseStreak = alert.kind === 'collapse' ? (r.run.collapseStreak || 0) + 1 : 0;
+          if (alert.kind === 'fatal' || r.run.collapseStreak >= 3) {
+            await this.machines.cancel(machine, r.run.job).catch(() => {});
+            r.run.endedAt = this.now();
+            r.run.elapsedMs = st.elapsedMs ?? (this.now() - r.run.startedAt);
+            r.run.job = null;
+            r.run.earlyStopped = alert.words;
+            this.save(state);
+            this._log(state, { who: 'app', step: 'run', text: '触发自动早停止损：' + alert.words });
+            throw new ResearchError('触发自动早停止损，已取消训练以节省算力：' + alert.words);
+          }
+        } else if (r.run.collapseStreak) {
+          r.run.collapseStreak = 0;
+        }
         if (st.leaseError) {
           r.run.elapsedMs = 0;
           r.run.job = null;
@@ -1175,12 +1216,48 @@ class Research extends FloorRuns {
     const c = r.conclusion;
     const trials = (r.expertTrials || []).filter(t => t.commit && t.commit === r.trace?.commit);
     trials.push({ seed: r.trace?.seed, metrics: r.data?.metrics });
-    const metric = state.roadmap?.thresholds?.[0]?.key;
-    if (metric) r.statistics = protocol.checkStatisticalSoundness(trials.map(t => ({ seed: t.seed, score: t.metrics?.[metric] })));
+    const thresholds = state.roadmap?.thresholds || [];
+    const metric = thresholds[0]?.key;
+    const byMetric = {};
+    for (const t of thresholds) {
+      const k = t.key;
+      byMetric[k] = protocol.checkStatisticalSoundness(trials.map(tr => ({
+        seed: tr.seed,
+        [k]: tr.metrics?.[k],
+        // Only the same metric measured on training data can be compared with it (never a loss against metres).
+        train: tr.metrics?.['train_' + k],
+        eval: tr.metrics?.['train_' + k] == null ? undefined : tr.metrics?.['val_' + k] ?? tr.metrics?.['eval_' + k] ?? tr.metrics?.[k],
+      })), { metric: k });
+    }
+    if (metric) {
+      r.statistics = byMetric[metric];
+      r.statisticsByMetric = byMetric;
+    }
+    // Compare against Round 0 baseline for statistical significance when available.
+    const baseRound = r.n > 0 ? state.rounds.find(x => x.n === 0 && x.data?.metrics) : null;
+    if (baseRound && thresholds.length) {
+      r.baselineComparison = {};
+      for (const t of thresholds) {
+        // Each side is its own code version only (older attempts stay visible in the round, but never join the comparison),
+        // and counts one sample per distinct training seed.
+        const baseTrials = [...(baseRound.expertTrials || []).filter(x => x.commit && x.commit === baseRound.trace?.commit),
+          { seed: baseRound.trace?.seed, metrics: baseRound.data?.metrics }];
+        const bVals = protocol.independentValues(baseTrials, t.key);
+        const tVals = protocol.independentValues(trials, t.key);
+        if (bVals.length && tVals.length) {
+          r.baselineComparison[t.key] = protocol.compareAgainstBaseline(bVals, tVals, { lowerIsBetter: t.op === '<=' });
+        }
+      }
+    }
+    const main = thresholds[0];
+    r.significance = main && r.baselineComparison?.[main.key] ? protocol.plainComparison(r.baselineComparison[main.key], main.label || main.key) : null;
     const prompt = this._prompt('critique', this._vars(state, r, { verdict: verdictLines(r.verdict), curves: curveLines(r.data.curves),
       conclusion: c.text + '\n下一轮方案：\n' + c.options.map((o, i) => (i + 1) + '. ' + o.title + '：' + o.what + (i === c.recommended ? '（推荐）' : '')).join('\n') }));
-    const statistics = r.statistics ? '\n这一轮同代码版本的实测统计（指标 ' + metric + '）：' + JSON.stringify(r.statistics) : '';
-    const { output, provider, model } = await this._ai('critique', prompt + statistics, { signal, state });
+    const statistics = r.statisticsByMetric ? '\n这一轮同代码版本的全指标实测统计：' + JSON.stringify(r.statisticsByMetric) : '';
+    const baseCmp = r.baselineComparison && Object.keys(r.baselineComparison).length
+      ? '\n相对第 0 轮基线的统计显著性检验：' + JSON.stringify(r.baselineComparison)
+      : '';
+    const { output, provider, model } = await this._ai('critique', prompt + statistics + baseCmp, { signal, state });
     const v = parseVerdict(output, MARKS.critique);
     this.manager?.grade?.(state.folder, state.request + '-round-' + r.n, 'result-review', { provider, model });
     if (this.manager?.inspect) {
@@ -1483,5 +1560,5 @@ class Research extends FloorRuns {
   }
 }
 
-module.exports = { Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, normalizeRoadmap, parseConclusion, parseVerdict,
+module.exports = { hypothesisOf, componentsOf, Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, normalizeRoadmap, parseConclusion, parseVerdict,
   verdictLines, curveLines, thresholdLines, paidWords, rentalQuote, MARKS, STEP_WORDS };

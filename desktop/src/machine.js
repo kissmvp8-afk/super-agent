@@ -75,11 +75,27 @@ function normalize(input) {
     out.price = price;
     out.maxHours = cap;
   }
-  out.platform=input.platform==='autodl'?'autodl':'none';
-  if(out.platform==='autodl') {
-    if(kind!=='ssh' || !out.paid || !/^pro-[\w-]{3,80}$/.test(input.instance || '')) throw new MachineError('AutoDL Pro 需要付费 SSH 实例编号');
-    out.instance=input.instance;
+  out.platform = input.platform === 'autodl' ? 'autodl' : input.platform === 'slurm' ? 'slurm' : 'none';
+  if (out.platform === 'autodl') {
+    if (kind !== 'ssh' || !out.paid || !/^pro-[\w-]{3,80}$/.test(input.instance || '')) throw new MachineError('AutoDL Pro 需要付费 SSH 实例编号');
+    out.instance = input.instance;
   }
+  if (out.platform === 'slurm') {
+    if (kind !== 'ssh' || out.os === 'windows') throw new MachineError('Slurm 集群需要使用 Linux/Unix SSH 连接');
+    const safeOpt = (v, re, msg) => {
+      if (v === undefined || v === null || v === '') return null;
+      const s = clean(String(v), 60, msg);
+      if (!re.test(s)) throw new MachineError(msg + '格式不对');
+      return s;
+    };
+    out.slurm = {
+      partition: safeOpt(input.slurm?.partition ?? input.slurmPartition, /^[A-Za-z0-9._-]+$/, 'Slurm 分区'),
+      gpus: safeOpt(input.slurm?.gpus ?? input.slurmGpus, /^[A-Za-z0-9:_-]+$/, 'Slurm GPU 申请'),
+      time: safeOpt(input.slurm?.time ?? input.slurmTime, /^(?:\d+-)?\d{1,2}:\d{2}(?::\d{2})?$/, 'Slurm 时长上限'),
+      account: safeOpt(input.slurm?.account ?? input.slurmAccount, /^[A-Za-z0-9._-]+$/, 'Slurm 账户'),
+    };
+  }
+  if (input.autoEarlyStop === true) out.autoEarlyStop = true;
   out.idleMinutes=input.idleMinutes??10;
   if(!Number.isInteger(out.idleMinutes) || out.idleMinutes<1 || out.idleMinutes>1440) throw new MachineError('自动关机等待时间应为 1 到 1440 分钟');
   if(input.machineHours!=null) {if(!Number.isFinite(input.machineHours)||input.machineHours<=0)throw new MachineError('整机时长上限无效');out.machineHours=input.machineHours;}
@@ -313,8 +329,18 @@ class Machines {
       return { token, folder, dir, pid: child && child.pid ? child.pid : null };
     }
     const { dir, files } = this.scripts(machine, token, commands, machine.folder);
+    if (machine.platform === 'slurm') {
+      const innerScript = dir + (machine.paid ? '/lease.sh' : '/run.sh');
+      files.push({ path: dir + '/submit.slurm', data: Buffer.from(buildSlurmScript(machine, dir, innerScript, token)) });
+    }
     await this.send(machine, files, { signal });
     signal?.throwIfAborted();
+    if (machine.platform === 'slurm') {
+      const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, 'sbatch --parsable ' + dir + '/submit.slurm')], { signal });
+      const slurmId = String(r.tail || '').trim().split(';')[0].trim();
+      if (r.code !== 0 || !/^\d+$/.test(slurmId)) throw new MachineError('Slurm 队列提交失败：' + sshWords(r.tail));
+      return { token, folder: machine.folder, dir, slurmId };
+    }
     const windowsJob = machine.folder.replace(/\//g, '\\') + '\\.super-agent-run\\' + token;
     const task = (machine.paid ? 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' : '') + '\\"' + windowsJob + (machine.paid ? '\\lease.ps1' : '\\run.cmd') + '\\"';
     const script = dir + (machine.paid ? '/lease.sh' : '/run.sh');
@@ -354,9 +380,12 @@ class Machines {
       }
       text = lines.join('\n');
     } else {
+      const slurmCheck = machine.platform === 'slurm' && /^\d+$/.test(String(job.slurmId || ''))
+        ? 'sq=$(squeue -h -j ' + job.slurmId + ' -o %T 2>/dev/null | head -n 1); if [ -n "$sq" ]; then echo "SLURM $sq"; echo ALIVE; fi; '
+        : '';
       const look = machine.os === 'windows'
         ? 'powershell -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-ScheduledTask -TaskName SuperAgent-' + job.token + " -ErrorAction SilentlyContinue).State -eq 'Running') { 'ALIVE' }; & '.super-agent-run\\" + job.token + "\\status.ps1'\""
-        : 'p=$(cat ' + job.dir + '/pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo ALIVE; fi; sh ' + job.dir + '/status.sh';
+        : slurmCheck + 'p=$(cat ' + job.dir + '/pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo ALIVE; fi; sh ' + job.dir + '/status.sh';
       const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, look)], { signal });
       if (r.code !== 0) { const e = new MachineError('暂时连不上训练机：' + sshWords(r.tail)); e.unreachable = true; throw e; }
       text = r.tail;
@@ -367,7 +396,8 @@ class Machines {
     for (const m of header.matchAll(/^EXIT (train|eval) (-?\d+)\s*$/gm)) exits[m[1]] = Number(m[2]);
     const elapsed = header.match(/^ELAPSED (\d+)\s*$/m);
     const oom = header.match(/^OOM (train|eval)\s*$/m)?.[1];
-    return { ...(oom ? {oom} : {}), done: /^DONE\s*$/m.test(header), alive: /^ALIVE\s*$/m.test(header), expired: /^EXPIRED\s*$/m.test(header), leaseError: /^LEASE_ERROR\s*$/m.test(header),
+    const slurmState = parseSlurmState(header.match(/^SLURM (\S+)\s*$/m)?.[1] || '');
+    return { ...(oom ? {oom} : {}), ...(slurmState ? { slurmState } : {}), done: /^DONE\s*$/m.test(header), alive: /^ALIVE\s*$/m.test(header), expired: /^EXPIRED\s*$/m.test(header), leaseError: /^LEASE_ERROR\s*$/m.test(header),
       elapsedMs: elapsed ? Number(elapsed[1]) : null, exits, tail: at >= 0 ? text.slice(at + 6).replace(/^\r?\n/, '').slice(-MAX_TAIL) : '' };
   }
 
@@ -383,9 +413,12 @@ class Machines {
       try { const pid = Number(fs.readFileSync(path.join(job.folder, ...job.dir.split('/'), 'pid'), 'utf8')); if (pid > 1) { try { process.kill(-pid, 'SIGTERM'); } catch { process.kill(pid, 'SIGTERM'); } } } catch { /* gone */ }
       return;
     }
+    const slurmCancel = machine.platform === 'slurm' && /^\d+$/.test(String(job.slurmId || ''))
+      ? 'scancel ' + job.slurmId + ' 2>/dev/null; '
+      : '';
     const end = machine.os === 'windows'
       ? 'schtasks /end /tn SuperAgent-' + job.token + ' & schtasks /delete /tn SuperAgent-' + job.token + ' /f'
-      : 'touch ' + job.dir + '/cancelled; p=$(cat ' + job.dir + '/pid 2>/dev/null); [ -n "$p" ] && (kill -TERM -- -$p 2>/dev/null || (pkill -TERM -P $p; kill -TERM $p)); true';
+      : slurmCancel + 'touch ' + job.dir + '/cancelled; p=$(cat ' + job.dir + '/pid 2>/dev/null); [ -n "$p" ] && (kill -TERM -- -$p 2>/dev/null || (pkill -TERM -P $p; kill -TERM $p)); true';
     await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, end)]).catch(() => {});
   }
 
@@ -643,4 +676,31 @@ function sshWords(tail) {
   return t.trim().split('\n').slice(-3).join(' ').slice(0, 300) || '出错了';
 }
 
-module.exports = { Machines, MachineStore, MachineError, normalize, remoteLine, readMetrics, sshWords, METRICS_FILE, JOB_DIR };
+// Pure Slurm sbatch script generator and squeue state parser for HPC / university GPU clusters.
+function buildSlurmScript(machine, dir, innerScript, token) {
+  const s = machine.slurm || {};
+  const lines = [
+    '#!/bin/sh',
+    '#SBATCH --job-name=sa-' + String(token || 'run').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32),
+    '#SBATCH --output=' + dir + '/slurm.out',
+    '#SBATCH --error=' + dir + '/slurm.err',
+  ];
+  if (s.partition) lines.push('#SBATCH --partition=' + s.partition);
+  if (s.gpus) lines.push('#SBATCH --gres=gpu:' + s.gpus);
+  if (s.time) lines.push('#SBATCH --time=' + s.time);
+  if (s.account) lines.push('#SBATCH --account=' + s.account);
+  lines.push('exec sh ' + innerScript, '');
+  return lines.join('\n');
+}
+
+function parseSlurmState(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return null;
+  if (/^(PENDING|PD|CONFIGURING|CF)$/.test(s)) return 'pending';
+  if (/^(RUNNING|R|COMPLETING|CG)$/.test(s)) return 'running';
+  if (/^(COMPLETED|CD)$/.test(s)) return 'completed';
+  if (/^(CANCELLED|CA|TIMEOUT|TO|FAILED|F|OUT_OF_MEMORY|OOM|NODE_FAIL|NF)$/.test(s)) return 'failed';
+  return s.toLowerCase();
+}
+
+module.exports = { Machines, MachineStore, MachineError, normalize, remoteLine, readMetrics, sshWords, buildSlurmScript, parseSlurmState, METRICS_FILE, JOB_DIR };

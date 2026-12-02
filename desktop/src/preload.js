@@ -97,6 +97,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   importFloorMaterial: (input = {}) => ipcRenderer.invoke('floors:import-material', { project: input?.project }),
   researchApproveRun: (request, version) => ipcRenderer.invoke('research:approve-run', String(request), version),
   researchRetry: (request, input = null) => ipcRenderer.invoke('research:retry', String(request), input ?? null),
+  researchSupply: (request, input) => ipcRenderer.invoke('research:supply', String(request), JSON.parse(JSON.stringify(input || {}))),
   researchEnd: request => ipcRenderer.invoke('research:end', String(request)),
   listMachines: () => ipcRenderer.invoke('machines:list'),
   saveMachine: input => ipcRenderer.invoke('machines:save', JSON.parse(JSON.stringify(input || {}))),

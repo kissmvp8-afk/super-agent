@@ -27,8 +27,8 @@ test('paper.js preserves symbolic LaTeX math while blocking fabricated decimals 
       name: 'Main Exp',
       thresholds: [{ key: 'acc', label: 'Accuracy', op: '>=', target: 0.85, unit: '' }],
       rounds: [
-        { n: 0, metrics: { acc: 0.80 }, curves: {}, statistics: { n: 3, mean: 0.80, std: 0.02, ci95: 0.022 } },
-        { n: 1, metrics: { acc: 0.91 }, curves: {}, statistics: { n: 3, mean: 0.91, std: 0.01, ci95: 0.011 } },
+        { n: 0, metrics: { acc: 0.80 }, curves: {}, statistics: { n: 3, uniqueSeeds: 3, mean: 0.80, std: 0.02, ci95: 0.022 } },
+        { n: 1, metrics: { acc: 0.91 }, curves: {}, statistics: { n: 3, uniqueSeeds: 3, mean: 0.91, std: 0.01, ci95: 0.011 } },
       ],
     }],
     registers: [],
@@ -242,4 +242,27 @@ test('descriptive titles pass the proof gate, but captions and quality words sti
   assert.equal(run({ title: 'A Sparse Attention Framework for Legged Robots' }).decision, 'ALLOW');
   assert.notEqual(run({ title: 'A Robust Braking Framework for Legged Robots' }).decision, 'ALLOW');
   assert.notEqual(run({ captions: ['Braking framework for legged robots'] }).decision, 'ALLOW');
+});
+
+test('the table, the bold best value and the band all use the seed mean, whatever order the seeds came in', () => {
+  const proto = require('../src/research-protocol');
+  const { figures, roundValue } = require('../src/paper-figures');
+  const stat = rows => proto.checkStatisticalSoundness(rows.map(([seed, v]) => ({ seed, brake: v })), { metric: 'brake' });
+  const thresholds = [{ key: 'brake', label: '刹车距离', op: '<=', target: 0.55, unit: 'm' }];
+  const build = order => {
+    const exp = [[1, 0.40], [2, 0.50], [3, 0.60]], base = [[1, 0.50], [2, 0.51], [3, 0.52]];
+    const seq = order ? exp : [...exp].reverse();
+    return { name: 'tita', thresholds, rounds: [
+      { n: 0, metrics: { brake: 0.52 }, curves: {}, statisticsByMetric: { brake: stat(base) } },
+      { n: 1, metrics: { brake: seq.at(-1)[1] }, curves: {}, statisticsByMetric: { brake: stat(seq) } },
+    ] };
+  };
+  for (const order of [true, false]) {
+    const exp = build(order);
+    assert.ok(Math.abs(roundValue(exp.rounds[1], 'brake', thresholds).center - 0.5) < 1e-9);
+    const chart = figures([exp])[0];
+    assert.deepEqual(chart.series[0].points.map(p => Number(p[1].toFixed(4))), [0.51, 0.5]);
+    const band = chart.series[0].band.find(b => b[0] === 1);
+    assert.ok(Math.abs((band[1] + band[2]) / 2 - 0.5) < 1e-9);
+  }
 });

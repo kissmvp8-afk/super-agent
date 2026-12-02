@@ -896,6 +896,65 @@ function formatPlatformFindings(platformResult) {
   return lines.join('\n');
 }
 
+// ---- GitHub Repository README Reader (extracts real CUDA/dependency/benchmark details instead of 1-line descriptions) -----
+async function fetchRepoReadme(ownerRepo, { fetcher = fetch, githubToken = null, maxChars = 3500 } = {}) {
+  const repo = String(ownerRepo || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return null;
+  const headers = {
+    Accept: 'application/vnd.github.raw+json',
+    'User-Agent': 'Super-Agent/1.0 (https://github.com/kissmvp8-afk/super-agent)',
+    ...(githubToken ? { Authorization: 'Bearer ' + githubToken } : {}),
+  };
+  try {
+    const res = await throttledFetch('https://api.github.com/repos/' + repo + '/readme', { headers }, { fetcher, retries: 0, respectRateLimit: false });
+    const raw = await res.text();
+    const cleaned = sanitizeUntrustedText(raw.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/<[^>]+>/g, ' '), maxChars * 2).text;
+    const head = cleaned.slice(0, Math.floor(maxChars * 0.55));
+    const benchMatch = cleaned.slice(head.length).match(/(?:benchmark|results?|performance|install|requirements?|cuda|pytorch|usage|复现|基准|环境要求|安装)[\s\S]{0,1400}/i);
+    const excerpt = (head + (benchMatch ? '\n[...安装与基准节选...]\n' + benchMatch[0] : '')).slice(0, maxChars).trim();
+    return { repo, link: 'https://github.com/' + repo, excerpt };
+  } catch {
+    return null;
+  }
+}
+
+// ---- Personal Seed Library / Zotero BibTeX Importer ------------------------------------------------------------------------
+function parseSeedBibtex(bibText = '') {
+  const raw = String(bibText || '');
+  const entries = [];
+  const blockRe = /@(?:article|inproceedings|misc|incollection|proceedings|phdthesis|techreport)\s*\{\s*([^,\s]+)\s*,([\s\S]*?)\n\s*\}/gi;
+  let m;
+  while ((m = blockRe.exec(raw)) && entries.length < 50) {
+    const body = m[2];
+    const field = (name) => {
+      const fm = body.match(new RegExp('\\b' + name + '\\s*=\\s*(?:\\{([^{}]*(?:\\{[^{}]*\\}[^{}]*)*)\\}|"([^"]*)")', 'i'));
+      return clean((fm?.[1] ?? fm?.[2] ?? '').replace(/[{}]/g, ''), 400);
+    };
+    const title = field('title');
+    if (!title) continue;
+    const doi = doiOf(field('doi') || field('url'));
+    const eprint = field('eprint');
+    const url = field('url');
+    const year = Number((field('year').match(/\d{4}/) || [])[0]) || null;
+    entries.push({
+      kind: 'paper',
+      source: '个人文献种子',
+      seed: true,
+      foundational: true,
+      title,
+      authors: field('author').replace(/\s+and\s+/gi, '、'),
+      year,
+      venue: field('booktitle') || field('journal') || '个人导入文献',
+      doi,
+      arxiv: eprint || null,
+      link: url || (doi ? 'https://doi.org/' + doi : eprint ? 'https://arxiv.org/abs/' + eprint : ''),
+      abstract: field('abstract') || '',
+      found: ['个人文献库'],
+    });
+  }
+  return entries;
+}
+
 module.exports = {
   CONNECTORS,
   PROBE_TARGETS,
@@ -914,6 +973,8 @@ module.exports = {
   searchMultiPlatform,
   lookupFailureSolutions,
   diagnoseConnectivity,
+  fetchRepoReadme,
+  parseSeedBibtex,
   SurveyCache,
   SourcePreferences,
   auditSurveyQuality,

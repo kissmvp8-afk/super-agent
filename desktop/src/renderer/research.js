@@ -59,13 +59,26 @@
       const paidRow = el('label', 'rs-check'); paidRow.append(paid, document.createTextNode(' 这台是租的，要花钱（每轮开跑前都先问你）'));
       const price = input('price', '每小时多少钱（元）'), cap = input('maxHours', '一轮最多跑几小时', '8');
       const money = el('div', 'rs-row'); money.append(row('价格', price), row('上限', cap)); money.hidden = true;
-      paid.addEventListener('change', () => { money.hidden = !paid.checked; });
+      const early = el('input'); early.type = 'checkbox'; early.name = 'autoEarlyStop';
+      const earlyRow = el('label', 'rs-check');
+      earlyRow.append(early, document.createTextNode(' 训练明显跑崩了（出现 NaN、显存爆掉、成绩连续一分钟崩盘）就自动停下，省算力和钱'));
+      paid.addEventListener('change', () => { money.hidden = !paid.checked; if (paid.checked) early.checked = true; });
+      // A university / company cluster: jobs wait in a queue (Slurm) instead of starting at once.
+      const slurm = el('input'); slurm.type = 'checkbox'; slurm.name = 'slurm';
+      const slurmRow = el('label', 'rs-check');
+      slurmRow.append(slurm, document.createTextNode(' 这是学校或单位的计算集群，任务要排队提交（Slurm，登录后能用 sbatch 命令的那种）'));
+      const slurmPart = el('div'); slurmPart.hidden = true;
+      const slurmRowA = el('div', 'rs-row'), slurmRowB = el('div', 'rs-row');
+      slurmRowA.append(row('分区（不知道可空着）', input('slurmPartition', '比如 gpu')), row('显卡', input('slurmGpus', '比如 1 或 a100:1')));
+      slurmRowB.append(row('最长运行时间', input('slurmTime', '比如 12:00:00 或 1-00:00')), row('计费账户（不知道可空着）', input('slurmAccount', '比如 lab-zhang')));
+      slurmPart.append(slurmRowA, slurmRowB, el('p', 'note', '这些在集群的使用说明里都有，问管理员也行。排队时软件显示「排队中」，排上了才开始算时间。'));
+      slurm.addEventListener('change', () => { slurmPart.hidden = !slurm.checked; if (slurm.checked) os.value = 'unix'; });
       const sshPart = el('div');
-      sshPart.append(row('地址', input('host', '用户名@机器名，比如 me@gpu-pc')), row('系统', os), row('训练项目在那台电脑上的文件夹', input('folder', '比如 C:/Users/me/tita')));
+      sshPart.append(row('地址', input('host', '用户名@机器名，比如 me@gpu-pc')), row('系统', os), row('训练项目在那台电脑上的文件夹', input('folder', '比如 C:/Users/me/tita')), slurmRow, slurmPart);
       const localPart = el('div'); localPart.hidden = true;
       localPart.append(row('训练文件夹（空着就在软件的工作副本里跑）', input('localFolder', '完整路径，可不填')));
       kind.addEventListener('change', () => { sshPart.hidden = kind.value !== 'ssh'; localPart.hidden = kind.value === 'ssh'; });
-      f.append(row('名字', input('name', '比如 家里的 Windows 显卡')), row('怎么连', kind), sshPart, localPart, paidRow, money,
+      f.append(row('名字', input('name', '比如 家里的 Windows 显卡')), row('怎么连', kind), sshPart, localPart, paidRow, money, earlyRow,
         el('p', 'note', '软件用你电脑上已经配好的 SSH 钥匙连（不问密码，也不保存密码和钥匙）。网页版终端（WebShell）不能自动操作，不支持。'));
       const save = el('button', 'secondary small', '保存训练机'); save.type = 'submit';
       const cancel = button('取消', 'link', () => { addingMachine = false; render(); });
@@ -76,7 +89,8 @@
         const g = n => f.elements[n].value;
         try {
           const m = await api.saveMachine({ name: g('name'), kind: kind.value, host: g('host'), os: os.value, folder: kind.value === 'ssh' ? g('folder') : g('localFolder'),
-            paid: paid.checked, price: g('price'), maxHours: g('maxHours') });
+            paid: paid.checked, price: g('price'), maxHours: g('maxHours'), autoEarlyStop: early.checked,
+            ...(kind.value === 'ssh' && slurm.checked ? { platform: 'slurm', slurm: { partition: g('slurmPartition'), gpus: g('slurmGpus'), time: g('slurmTime'), account: g('slurmAccount') } } : {}) });
           draft.machine = m.id; addingMachine = false; error = '';
           v = await api.researchView(request);
         } catch (err) { error = plainError(err); }
@@ -196,6 +210,24 @@
           card.append(field);
         }
       }
+      // The claim written down before the first run, and which parts of the method an ablation would switch off.
+      draft.hypothesis ||= { claim: rm.hypothesis?.claim || '', falsification: rm.hypothesis?.falsification || '' };
+      draft.components ??= (rm.components || []).join('，');
+      const hyp = el('details', 'rs-hypothesis');
+      hyp.open = Boolean(rm.hypothesis);
+      hyp.append(el('summary', '', '这次要验证的假设（写论文时用来判断结论站不站得住）'));
+      for (const [key, label, hint] of [['claim', '主张', '例如：加入温度自适应后刹车距离会变短'], ['falsification', '什么结果说明主张错了', '例如：三个种子平均刹车距离没有比第 0 轮短']]) {
+        const l = el('label', 'rs-field'), i = el('input');
+        i.value = draft.hypothesis[key]; i.placeholder = hint; i.maxLength = 300;
+        i.oninput = () => { draft.hypothesis[key] = i.value; };
+        l.append(el('span', '', label), i); hyp.append(l);
+      }
+      const compField = el('label', 'rs-field'), compInput = el('input');
+      compInput.value = draft.components; compInput.placeholder = '方法里能单独去掉的部分，用逗号分开，例如：温度自适应, 经验回放';
+      compInput.oninput = () => { draft.components = compInput.value; };
+      compField.append(el('span', '', '关键组成部分（用来排消融实验）'), compInput);
+      hyp.append(compField);
+      card.append(hyp);
       const groups = el('details'),
         groupNames = el('input');
       groupNames.value = draft.groups || '';
@@ -364,6 +396,7 @@
       go.disabled = !draft.machine || busy;
       go.addEventListener('click', () => act(() => api.researchConfirm(request, { thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
         machine: draft.machine, autoRounds: Number(draft.autoRounds), professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
+        hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/),
         ...(draft.braking?{protocol:brakingProtocol(draft.brakingValues)}:draft.groups?.trim()?{protocol:{type:'groups',groups:draft.groups.split(/[,，]/).map(g=>g.trim())}}:{}) })));
       const bar = el('div', 'rs-actions'); bar.append(go);
       card.append(bar);
@@ -444,9 +477,38 @@
       if (r.review) part('开跑前复核', r.review.problems.join('；') || '实验改动已通过复核。', r.review.by);
       if (r.conclusion) part('实验结论和下一步', r.conclusion.text, r.conclusion.by);
       if (r.expertAdvice?.length) part('交付建议',r.expertAdvice.join('；'));
+      if (r.significance) {
+        part('和第 0 轮比，是不是运气', r.significance.words);
+        const last = v.rounds[v.rounds.length - 1];
+        if (r.significance.moreSeeds && r === last && v.status !== 'done') {
+          const asked = (v.userNotes || []).some(n => n.note?.startsWith('多跑几次再判断'));
+          body.append(asked ? el('p', 'note', '已记下：下一轮会换随机种子多跑两次。')
+            : button('下一轮多跑两次再判断', 'secondary small', () => act(() => api.researchSupply(request, {
+              note: '多跑几次再判断：下一轮请保持方法不变，换 2 个不同的随机种子各再跑一次（第 0 轮也补跑同样次数），用来判断第 ' + r.n + ' 轮的变化是不是运气。在租的机器上仍按每轮先问我。' }))));
+        }
+      }
       if (r.critique) part('结果复核', (r.flaws || r.critique.problems || []).join('；') || '已核对本轮结论。', r.critique.by);
       if (r.trace) part('记录', '版本 ' + r.trace.commit.slice(0, 8) + (r.trace.seed !== null && r.trace.seed !== undefined ? ' · 种子 ' + r.trace.seed : '') + ' · 数据在 ' + r.trace.machine.name + '：' + r.trace.metricsFile);
       card.append(body);
+      return card;
+    }
+
+    // Once the thresholds pass: switch each key part off in turn (everything else unchanged) to show what each one adds.
+    function ablationCard() {
+      const comps = v.roadmap?.components || [];
+      const last = v.rounds[v.rounds.length - 1];
+      if (!comps.length || v.status === 'done' || !last?.passed || v.ask) return null;
+      const card = el('section', 'card rs-ablation');
+      card.append(el('div', 'tag', '写论文前：消融实验'), el('p', 'note', '门槛过了。审稿人通常会问「每个部分到底有没有用」。消融实验就是每次去掉一个部分、其余不变再跑一遍，看成绩掉多少。'));
+      const list = el('ul');
+      list.append(el('li', '', 'A0 完整方法（已有）'));
+      comps.forEach((c, i) => list.append(el('li', '', 'A' + (i + 1) + ' 去掉「' + c + '」')));
+      card.append(list);
+      const asked = (v.userNotes || []).some(n => n.note?.startsWith('排消融实验'));
+      card.append(asked ? el('p', 'note', '已记下。点上面的「接着做」就按这张表一个个跑（租的机器仍每轮先问你）。')
+        : button('按这张表排消融实验', 'secondary small', () => act(() => api.researchSupply(request, {
+          note: '排消融实验：以第 ' + (v.best ?? last.n) + ' 轮为完整方法 A0，接下来依次各跑一轮：' + comps.map((c, i) => 'A' + (i + 1) + ' 去掉「' + c + '」').join('；')
+            + '。每个变体其余设置、种子数和评估都与 A0 相同，轮次标题写明变体编号。' }))));
       return card;
     }
 
@@ -487,6 +549,8 @@
       if (live.alert) {
         const warn = el('div', 'rs-live-alert');
         warn.append(el('p', '', live.alert.words), button('停下止损', 'secondary small', () => act(() => api.researchStop(request))));
+        if (v.machineInfo && !v.machineInfo.autoEarlyStop)
+          warn.append(button('以后这台机器遇到这种情况自动停', 'link small', () => act(() => api.saveMachine({ ...v.machineInfo, autoEarlyStop: true }))));
         card.append(warn);
       }
       return card;
@@ -542,9 +606,12 @@
         more.append(el('summary', '', '路线图'), el('p', '', v.roadmap.goal),
           el('ul', '', ''));
         for (const t of v.roadmap.thresholds) more.lastChild.append(el('li', '', t.label + ' ' + op(t.op) + ' ' + num(t.target) + (t.unit ? ' ' + t.unit : '')));
+        if (v.roadmap.hypothesis) more.append(el('p', 'note', '假设：' + v.roadmap.hypothesis.claim + '；推翻条件：' + v.roadmap.hypothesis.falsification));
         more.append(el('pre', 'log', v.roadmap.train + '\n' + v.roadmap.eval));
         parts.push(more);
       }
+      const ablation = ablationCard();
+      if (ablation) parts.push(ablation);
       root.replaceChildren(...parts);
     }
 

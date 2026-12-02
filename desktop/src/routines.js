@@ -96,11 +96,16 @@ function compare(source, snapshot, known) {
     alerts = [];
   if (source === 'external') {
     const nextIds = Array.isArray(snapshot?.ids) ? snapshot.ids : [...known];
-    for (const f of snapshot?.findings || []) {
+    // The first look only learns which papers already exist: a dozen "new" papers on day one would just be noise.
+    // A security advisory or an archived dependency is worth saying even the first time.
+    const first = !known.length;
+    const findings = (snapshot?.findings || []).filter(f => !first || f.kind !== 'new_paper');
+    if (first && !findings.length) return { ids: nextIds, body: '', alert: '' };
+    for (const f of findings) {
       lines.push('- **' + cell(f.title) + '**' + (f.link ? ' ' + f.link : '') + (f.suggestion ? ' — 建议：' + cell(f.suggestion) : ''));
       if (f.actionable) alerts.push(cell(f.title));
     }
-    return { ids: nextIds, body: lines.join('\n'), alert: snapshot?.alert || alerts[0] || '' };
+    return { ids: nextIds, body: lines.join('\n'), alert: first ? alerts[0] || '' : snapshot?.alert || alerts[0] || '' };
   }
   if (source === 'rounds') {
     const last = new Map();
