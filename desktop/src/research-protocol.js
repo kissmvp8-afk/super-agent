@@ -383,23 +383,40 @@ function compareAgainstBaseline(baselineValues = [], treatmentValues = [], { low
   };
 }
 
+// Independent samples of one metric: one value per distinct training seed (repeats of a seed are averaged first).
+// Runs without a recorded seed cannot be told apart, so together they count as a single sample, and only when no
+// run carries a seed at all. Order never matters.
+function independentValues(trials = [], key) {
+  const bySeed = new Map(), unseeded = [];
+  for (const t of Array.isArray(trials) ? trials : []) {
+    const v = Number(t?.metrics?.[key]);
+    if (t?.metrics?.[key] == null || !Number.isFinite(v)) continue;
+    if (Number.isInteger(t?.seed)) (bySeed.get(t.seed) || bySeed.set(t.seed, []).get(t.seed)).push(v);
+    else unseeded.push(v);
+  }
+  const avg = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
+  if (bySeed.size) return [...bySeed.keys()].sort((a, b) => a - b).map(seed => avg(bySeed.get(seed)));
+  return unseeded.length ? [avg(unseeded)] : [];
+}
+
 // The comparison in words a newcomer can act on: better / worse / can't tell yet (and how many more runs would help).
 function plainComparison(cmp, label = '主要指标') {
   if (!cmp?.ok) return null;
   const pct = cmp.relPct == null ? '' : '（约 ' + (cmp.relPct > 0 ? '+' : '') + Number(cmp.relPct.toFixed(1)) + '%）';
+  const p = cmp.pValue == null ? '' : cmp.pValue < 0.001 ? 'p<0.001' : 'p=' + Number(cmp.pValue.toFixed(3));
+  const counts = '第 0 轮有 ' + cmp.nBaseline + ' 个独立种子，这一轮有 ' + cmp.nTreatment + ' 个';
+  const dir = cmp.improvement > 0 ? '比第 0 轮好' : cmp.improvement < 0 ? '比第 0 轮差' : '和第 0 轮一样';
   if (cmp.pValue == null) {
     const more = Math.max(0, 2 - cmp.nTreatment) + Math.max(0, 2 - cmp.nBaseline);
     return { tone: 'unsure', moreSeeds: Math.max(2, more),
-      words: label + (cmp.improvement > 0 ? '比第 0 轮好' : cmp.improvement < 0 ? '比第 0 轮差' : '和第 0 轮一样') + pct
-        + '，但每边只跑了一次，还分不清是方法起作用还是运气。换几个随机种子多跑两次就能判断。' };
+      words: label + dir + pct + '，但' + counts + '（同一种子重复测、没记种子的都只算一个），还分不清是方法起作用还是运气。两边各用至少 2 个不同的种子才能判断。' };
   }
   if (cmp.significant && cmp.improvement > 0)
-    return { tone: 'better', moreSeeds: 0, words: label + '比第 0 轮好' + pct + '，跑了 ' + cmp.nTreatment + ' 次都一致，不像是运气（p=' + Number(cmp.pValue.toFixed(3)) + '）。' };
+    return { tone: 'better', moreSeeds: 0, words: label + dir + pct + '，' + counts + '，结果一致，不像是运气（' + p + '）。' };
   if (cmp.significant && cmp.improvement < 0)
-    return { tone: 'worse', moreSeeds: 0, words: label + '比第 0 轮差' + pct + '，跑了 ' + cmp.nTreatment + ' 次都这样，确实退步了（p=' + Number(cmp.pValue.toFixed(3)) + '）。' };
+    return { tone: 'worse', moreSeeds: 0, words: label + dir + pct + '，' + counts + '，确实退步了（' + p + '）。' };
   return { tone: 'unsure', moreSeeds: cmp.nTreatment < 5 ? 2 : 0,
-    words: label + (cmp.improvement > 0 ? '看着比第 0 轮好' : cmp.improvement < 0 ? '看着比第 0 轮差' : '和第 0 轮差不多') + pct
-      + '，但几次结果起伏较大，还不能确定（p=' + Number(cmp.pValue.toFixed(3)) + '）。' + (cmp.nTreatment < 5 ? '再多跑两次会更清楚。' : '可能本来就没有实质差别。') };
+    words: label + '看着' + dir + pct + '，但' + counts + '，起伏较大，还不能确定（' + p + '）。' + (cmp.nTreatment < 5 ? '再换种子多跑两次会更清楚。' : '可能本来就没有实质差别。') };
 }
 
 // Generates deterministic per-seed commands so a single code commit can be replicated across N random seeds.
@@ -454,6 +471,6 @@ function registerHypothesis({ claim, mechanism = '', controlVars = [], expectedO
 
 module.exports = {
   confirm, compare, measure, manifest, expected, digest,
-  checkStatisticalSoundness, compareAgainstBaseline, studentTwoSided, plainComparison, planMultiSeedBatch, planAblationMatrix, registerHypothesis,
+  checkStatisticalSoundness, compareAgainstBaseline, studentTwoSided, plainComparison, independentValues, planMultiSeedBatch, planAblationMatrix, registerHypothesis,
   LIMITS,
 };

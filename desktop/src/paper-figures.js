@@ -187,16 +187,23 @@ function drawBarComparison(bars = [], opts = {}) {
   return { pdf: vectorPDF(pdf), svg: svg.join('\n') };
 }
 
+// One number per round and metric that the table, the bold best value, the curve and its band all share: the mean over
+// independent seeds when there are several (with their spread), otherwise the single measurement. Seed order never matters.
+function roundValue(r, key, thresholds = []) {
+  const st = r?.statisticsByMetric?.[key] || (key === thresholds[0]?.key ? r?.statistics : null);
+  if (st && (st.uniqueSeeds || 0) > 1 && Number.isFinite(st.mean))
+    return { center: st.mean, std: Number.isFinite(st.std) ? st.std : null, ci95: Number.isFinite(st.ci95) ? st.ci95 : null, seeds: st.uniqueSeeds };
+  const v = r?.metrics?.[key];
+  return Number.isFinite(v) ? { center: v, std: null, ci95: null, seeds: 1 } : null;
+}
 function figures(experiments) {
   const out = [];
   for (const exp of experiments) {
     for (const t of exp.thresholds) {
-      const points = exp.rounds.filter((r) => Number.isFinite(r.metrics[t.key])).map((r) => [r.n, r.metrics[t.key]]);
+      const values = exp.rounds.map((r) => [r.n, roundValue(r, t.key, exp.thresholds)]).filter(([, v]) => v);
+      const points = values.map(([n, v]) => [n, v.center]);
       if (points.length) {
-        const band = exp.rounds
-          .map((r) => [r, r.statisticsByMetric?.[t.key] || (t === exp.thresholds[0] ? r.statistics : null)])
-          .filter(([r, st]) => Number.isFinite(r.metrics[t.key]) && Number.isFinite(st?.ci95))
-          .map(([r, st]) => [r.n, r.metrics[t.key] - st.ci95, r.metrics[t.key] + st.ci95]);
+        const band = values.filter(([, v]) => v.ci95 != null).map(([n, v]) => [n, v.center - v.ci95, v.center + v.ci95]);
         out.push({
           title: exp.name + ' · ' + t.label + '（门槛 ' + t.op + ' ' + t.target + ' ' + t.unit + '）',
           series: [{ points, ...(band.length >= 2 ? { band } : {}) }],
@@ -215,4 +222,4 @@ function figures(experiments) {
   }
   return out;
 }
-module.exports = { draw, drawBarComparison, figures };
+module.exports = { draw, drawBarComparison, figures, roundValue };

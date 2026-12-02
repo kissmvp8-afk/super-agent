@@ -833,7 +833,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (measurementIssue) {
         signal.throwIfAborted();
         judged = fp.parseVerdict(await offices.call(lead, verdictPrompt + '\n上一版的问题：' + measurementIssue
-          + '。实测数字只能写出处里有的，并标出处编号 [n]；出处里没有的数字删掉，或明确写成目标、待测。', s.folder, s.request, '判断值不值得做', signal, 'plan'));
+          + '。实测数字只能写出处里有的，并标出处编号 [n]；测得它的条件（仿真还是实机、什么地面、室内还是户外）也照出处写，出处没测过的条件写成待验证；出处里没有的数字删掉，或明确写成目标、待测。', s.folder, s.request, '判断值不值得做', signal, 'plan'));
         measurementIssue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
         if (measurementIssue) judged = { ...judged, measurementIssue, reason: (judged.reason ? judged.reason + '\n' : '') + '（核对提示：' + measurementIssue + '）' };
       }
@@ -849,6 +849,28 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         const out = await runAI(criticId, fp.critiquePrompt(s.goal, notes, judged, { platformResult, counterFindings }), { mode: 'plan', model: providers.modelFor(criticId, levels.review),
           secret: secretOf(criticId), signal, purpose: path.basename(s.folder) + ' · 点评领域现状' }).catch(error => { if (signal.aborted) throw error; return null; });
         critic = out ? { by: criticId, ...fp.parseCritique(out.output || out.tail || '') } : null;
+      }
+      // The critic named a concrete gap (e.g. wet-floor slipping): search those words once now, read what is new and judge
+      // again, instead of leaving the queries unread for the person to pass on by hand. One round only, a few papers.
+      if (critic?.missingQueries?.length) {
+        onStage({ stage: 'find', followup: critic.missingQueries });
+        const extra = await fp.find({ queries: critic.missingQueries, reportLinks: [], limit: 6, fetcher, snowball: false, allowUnavailable: true, cache, signal,
+          indexes: fp.indexesFor({ keyOf, scholar: null }) }).catch(error => { if (signal.aborted) throw error; return null; });
+        const seen = new Set(notes.map(n => (n.link || n.title || '').toLowerCase()));
+        const fresh = (extra?.papers || []).filter(p => !seen.has((p.link || p.title || '').toLowerCase())).slice(0, 6);
+        let added = 0;
+        if (fresh.length) {
+          const more = await fp.study({ goal: s.goal, papers: fresh, signal, ai: light,
+            read: url => require('./public-document').readOfficial(url, 0, true, signal), onRead: () => {} });
+          added = more.length;
+          notes.push(...more);
+          judged = fp.parseVerdict(await offices.call(lead, fp.verdictPrompt(s.goal, notes, deep?.text || '', { platformResult, openReviewCritiques, projectContext })
+            + '\n点评指出的缺口已按这些检索词补查（新读的论文在列表末尾）：' + critic.missingQueries.join('；')
+            + '。出处测过的条件照原样写，没测过的条件写成待验证。', s.folder, s.request, '判断值不值得做', signal, 'plan'));
+          measurementIssue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
+          if (measurementIssue) judged = { ...judged, measurementIssue, reason: (judged.reason ? judged.reason + '\n' : '') + '（核对提示：' + measurementIssue + '）' };
+        }
+        critic = { ...critic, followedUp: { queries: critic.missingQueries, added } };
       }
       const quality = surveySources.auditSurveyQuality({
         papers: notes,

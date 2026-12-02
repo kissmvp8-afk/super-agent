@@ -1224,8 +1224,9 @@ class Research extends FloorRuns {
       byMetric[k] = protocol.checkStatisticalSoundness(trials.map(tr => ({
         seed: tr.seed,
         [k]: tr.metrics?.[k],
-        train: tr.metrics?.['train_' + k] ?? tr.metrics?.train_acc ?? tr.metrics?.train_loss,
-        eval: tr.metrics?.['val_' + k] ?? tr.metrics?.['eval_' + k] ?? tr.metrics?.[k],
+        // Only the same metric measured on training data can be compared with it (never a loss against metres).
+        train: tr.metrics?.['train_' + k],
+        eval: tr.metrics?.['train_' + k] == null ? undefined : tr.metrics?.['val_' + k] ?? tr.metrics?.['eval_' + k] ?? tr.metrics?.[k],
       })), { metric: k });
     }
     if (metric) {
@@ -1237,8 +1238,12 @@ class Research extends FloorRuns {
     if (baseRound && thresholds.length) {
       r.baselineComparison = {};
       for (const t of thresholds) {
-        const bVals = [...(baseRound.expertTrials || []).map(x => x.metrics?.[t.key]), baseRound.data?.metrics?.[t.key]].filter(Number.isFinite);
-        const tVals = trials.map(x => x.metrics?.[t.key]).filter(Number.isFinite);
+        // Each side is its own code version only (older attempts stay visible in the round, but never join the comparison),
+        // and counts one sample per distinct training seed.
+        const baseTrials = [...(baseRound.expertTrials || []).filter(x => x.commit && x.commit === baseRound.trace?.commit),
+          { seed: baseRound.trace?.seed, metrics: baseRound.data?.metrics }];
+        const bVals = protocol.independentValues(baseTrials, t.key);
+        const tVals = protocol.independentValues(trials, t.key);
         if (bVals.length && tVals.length) {
           r.baselineComparison[t.key] = protocol.compareAgainstBaseline(bVals, tVals, { lowerIsBetter: t.op === '<=' });
         }

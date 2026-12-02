@@ -56,3 +56,31 @@ test('a machine can be a Slurm cluster and can stop a broken training run by its
   assert.match(script, /#SBATCH --gres=gpu:a100:1/);
   assert.doesNotMatch(script, /--account/);
 });
+
+test('one seed measured three times, or runs without a seed, count as one independent sample', () => {
+  const tr = (seed, v) => ({ seed, metrics: { brake: v } });
+  const same = proto.independentValues([tr(7, 0.42), tr(7, 0.40), tr(7, 0.41)], 'brake');
+  assert.equal(same.length, 1);
+  assert.equal(proto.independentValues([tr(null, 0.42), tr(undefined, 0.40), tr(null, 0.41)], 'brake').length, 1);
+  assert.deepEqual(proto.independentValues([tr(3, 0.6), tr(1, 0.4), tr(2, 0.5), tr(null, 9)], 'brake'), [0.4, 0.5, 0.6]);
+  const base = proto.independentValues([tr(7, 0.81), tr(7, 0.79), tr(7, 0.80)], 'brake');
+  const cmp = proto.compareAgainstBaseline(base, same, { lowerIsBetter: true });
+  assert.equal(cmp.significant, false);
+  const words = proto.plainComparison(cmp, '刹车距离');
+  assert.equal(words.tone, 'unsure');
+  assert.match(words.words, /第 0 轮有 1 个独立种子，这一轮有 1 个/);
+  assert.ok(words.moreSeeds >= 2);
+  const uneven = proto.plainComparison(proto.compareAgainstBaseline([0.8], [0.40, 0.42, 0.41], { lowerIsBetter: true }), '刹车距离');
+  assert.match(uneven.words, /第 0 轮有 1 个独立种子，这一轮有 3 个/);
+  const tiny = proto.plainComparison(proto.compareAgainstBaseline([0.81, 0.79, 0.80], [0.42, 0.40, 0.41], { lowerIsBetter: true }), '刹车距离');
+  assert.match(tiny.words, /p<0\.001/);
+});
+
+test('a number from a dry-floor simulation cannot be restated as a wet-floor real-robot result', () => {
+  const fp = require('../src/field-papers');
+  const notes = [{ excerpt: '在干燥水平地面的仿真中测得刹车距离 0.45 m，未验证真机和湿地', data: '', result: '', limits: '', method: '' }];
+  const judged = text => ({ landscape: text, done: [], gaps: [], reason: '', suggestion: '' });
+  assert.match(fp.checkMeasurements(judged('湿地实机测得刹车距离 0.45 m [1]'), notes, 'tita 刹车'), /实机、湿滑地面.*待验证/);
+  assert.equal(fp.checkMeasurements(judged('干燥地面仿真测得刹车距离 0.45 m [1]，湿地实机待验证'), notes, 'tita 刹车'), '');
+  assert.equal(fp.checkMeasurements(judged('仿真中测得刹车距离 0.45 m [1]'), notes, 'tita 刹车'), '');
+});

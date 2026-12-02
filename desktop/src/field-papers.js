@@ -541,6 +541,27 @@ function parseVerdict(text) {
 }
 // Check reported experimental quantities against the cited original, including the unit. Goals and proposals
 // have their own source (the person's question); a target is not a measured result.
+// Conditions a measurement holds for. A source that names one only to deny it ("未验证真机") does not support it.
+const SCOPES = [
+  ['实机', /实机|真机|实物|实体机器人|真实机器人|real[- ](?:robot|world|hardware)|physical (?:robot|hardware)|on hardware|hardware experiment/i],
+  ['仿真', /仿真|模拟环境|simulat/i],
+  ['湿滑地面', /湿地|湿滑|湿润|积水|wet|slippery/i],
+  ['干燥地面', /干燥|干地|dry (?:ground|floor|surface)/i],
+  ['户外', /户外|室外|野外|outdoor/i],
+  ['室内', /室内|indoor/i],
+];
+const NEGATED = /(?:未|没有|尚未|并未|无|不含|不包括|\bnot\b|\bnor\b|without|never|\bno\b)[^。；;,.，!?！？\n]{0,10}$/i;
+const PENDING = /^[^。；;,.，!?！？\n]{0,12}?(?:待验证|待测|未验证|尚未验证|有待|还没测|to be (?:tested|verified)|untested|unverified)/i;
+// Is the condition really stated (not denied, and in a claim not left "to be tested")?
+function scopeIn(text, re, claim = false) {
+  const g = new RegExp(re.source, 'gi');
+  for (const m of String(text || '').matchAll(g)) {
+    if (NEGATED.test(String(text).slice(Math.max(0, m.index - 14), m.index))) continue;
+    if (claim && PENDING.test(String(text).slice(m.index + m[0].length))) continue;
+    return true;
+  }
+  return false;
+}
 function checkMeasurements(judged, notes, goal, items = []) {
   const units = new Map([
     ['m/s', /米\s*[／/]\s*秒|m\s*\/\s*s\b|met(?:er|re)s? per second\b/gi],
@@ -559,8 +580,8 @@ function checkMeasurements(judged, notes, goal, items = []) {
     }
     return found;
   }
-  const paperValues = notes.map(n => new Set(!n.retracted && n.excerpt
-    ? quantities([n.excerpt, n.data, n.result, n.limits, n.method].join('\n')).map(v => v.key) : []));
+  const paperTexts = notes.map(n => !n.retracted && n.excerpt ? [n.excerpt, n.data, n.result, n.limits, n.method].join('\n') : '');
+  const paperValues = paperTexts.map(t => new Set(t ? quantities(t).map(v => v.key) : []));
   const target = new Set(quantities(goal).map(v => v.key));
   for (const line of [judged.landscape, ...judged.done, ...judged.gaps, judged.reason, judged.suggestion]) {
     for (const clause of String(line || '').split(/[。；;!?！？\n]/)) {
@@ -568,7 +589,16 @@ function checkMeasurements(judged, notes, goal, items = []) {
       const web = items.filter(i => i.abstract && ((i.link && clause.includes(i.link)) || (i.title && clause.includes(i.title))));
       const webValues = new Set(web.flatMap(i => quantities(i.abstract).map(v => v.key)));
       for (const value of quantities(clause)) {
-        if (cited.some(values => values?.has(value.key)) || webValues.has(value.key)) continue;
+        // The number is in the source; the conditions it was measured under must be too. "测得 0.45 米" from a dry-floor
+        // simulation cannot become "湿地实机测得 0.45 米": the measured part stays, the wider claim is still to be tested.
+        const holders = [...clause.matchAll(/\[(\d+)\]/g)].map(m => Number(m[1]) - 1).filter(i => paperValues[i]?.has(value.key))
+          .map(i => paperTexts[i]).concat(web.filter(i => quantities(i.abstract).some(v => v.key === value.key)).map(i => i.abstract));
+        if (holders.length) {
+          const wider = SCOPES.filter(([, re]) => scopeIn(clause, re, true) && !holders.some(t => scopeIn(t, re))).map(([name]) => name);
+          if (wider.length) return '调研判断把「' + value.text + '」写成了「' + wider.join('、') + '」条件下的实测，但出处只在别的条件下测得。请保留出处的原始条件，把「'
+            + wider.join('、') + '」写成待验证';
+          continue;
+        }
         const proposed = /目标|门槛|拟测|计划|建议|拟设|target|threshold|propos|aim to/i.test(clause);
         const observed = /实测|已测|测得|结果表明|已经达到|observed|measured|achieved/i.test(clause);
         if (proposed && !observed && (line === judged.suggestion || target.has(value.key))) continue;

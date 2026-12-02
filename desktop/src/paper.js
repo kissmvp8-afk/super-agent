@@ -6,7 +6,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const proof = require('./paper-proof');
 const protocol = require('./research-protocol');
-const { figures, draw, drawBarComparison } = require('./paper-figures');
+const { figures, draw, drawBarComparison, roundValue } = require('./paper-figures');
 const notes = require('./obsidian');
 const vaultFiles = require('./vault-files');
 const bib = require('./paper-bib');
@@ -110,6 +110,10 @@ function evidence(floors, folder, id, research) {
           const text = name + (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮的' + (t?.label || key) + '为 ' + value + (t?.unit || '');
           addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: '',
             origin: r.imported ? 'takeover' : 'machine', sources: r.sources, checkpoint: r.checkpoint, attempt: r.attempt });
+          const v = roundValue(r, key, thresholds);
+          if (v?.seeds > 1) jointFacts.push([name + '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立种子的' + (t?.label || key) + '均值为 ' + Number(v.center.toPrecision(6)) + (t?.unit || '')
+            + (v.std != null ? '，标准差 ' + Number(v.std.toFixed(4)) + (t?.unit || '') : ''),
+            { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: v.seeds + ' 个种子均值', origin: 'machine', checkpoint: r.checkpoint }]);
         }
     }
   }
@@ -277,7 +281,7 @@ function tables(exp, escape) {
   const bestByKey = {};
   for (const key of keys) {
     const t = exp.thresholds.find((x) => x.key === key);
-    const vals = exp.rounds.map((r) => r.metrics[key]).filter(Number.isFinite);
+    const vals = exp.rounds.map((r) => roundValue(r, key, exp.thresholds)?.center).filter(Number.isFinite);
     if (vals.length >= 2) bestByKey[key] = t?.op === '<=' ? Math.min(...vals) : Math.max(...vals);
   }
   // Booktabs three-line table (fits both single-column and two-column conference templates).
@@ -287,14 +291,12 @@ function tables(exp, escape) {
     for (const key of keys) {
       const t = exp.thresholds.find((t) => t.key === key),
         label = t?.label || key;
-      const num = r.metrics[key];
-      // The spread belongs to the metric it was measured on (statistics cover the first threshold), never to another column.
-      const stat = r.statisticsByMetric?.[key] || (key === exp.thresholds[0]?.key ? r.statistics : null);
-      const std = Number.isFinite(stat?.std) && (stat?.n || 0) > 1 ? stat.std : null;
-      const rawVal = Number.isFinite(num)
-        ? String(num) + (std != null ? ' ± ' + Number(std.toFixed(4)) : '') + (t?.unit ? ' ' + t.unit : '')
+      // Mean ± spread over independent seeds (the same number the curve and the bold best use), or the one measurement.
+      const v = roundValue(r, key, exp.thresholds);
+      const rawVal = v
+        ? String(v.seeds > 1 ? Number(v.center.toPrecision(6)) : v.center) + (v.std != null ? ' ± ' + Number(v.std.toFixed(4)) : '') + (t?.unit ? ' ' + t.unit : '') + (v.seeds > 1 ? '（' + v.seeds + ' 个种子均值）' : '')
         : '—';
-      const isBest = Number.isFinite(num) && bestByKey[key] === num;
+      const isBest = Boolean(v) && bestByKey[key] === v.center;
       md.push('| ' + r.n + ' | ' + label.replace(/\|/g, '\\|') + ' | ' + (isBest ? '**' + rawVal + '**' : rawVal) + ' |');
       const texVal = isBest ? '\\textbf{' + escape(rawVal) + '}' : escape(rawVal);
       latex.push([escape(r.n), escape(label), texVal].join(' & ') + ' \\\\');
