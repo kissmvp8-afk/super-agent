@@ -296,3 +296,60 @@ test('总管的回答读不懂时交给下一位，不会再问同一位；兜�
   assert.deepEqual(asked, ['Gemini']);
   assert.equal(b.by, null);
 });
+test('写得很完整的调研需求：只问一次成功标准，答了就能建，不再问「试用」，答完不再等 AI', async (t) => {
+  const { inbox, services, inputs } = fixture(t);
+  const ask =
+    '我想找 3–5 篇有实验验证的轮足机器人低速停车判别论文，看它们如何用轮编码器、IMU 和独立机身速度真值区分真实蠕行、打滑与估速偏差，' +
+    '并给出用现有日志可做的最小对照，而不是只建议调奖励或延长训练。';
+  const replies = [
+    {
+      kind: 'idea',
+      reply: '我先猜成功标准是：论文附原文链接，最小对照能区分三种情况。这两条合适吗？',
+      ask: 'success',
+      research: true,
+      guesses: { success: ['3–5 篇论文附原文链接', '最小对照能区分三种情况'] },
+    },
+  ];
+  const lightCalls = [];
+  services.model = async (p, scope, readable, opts) => {
+    inputs.push(p);
+    lightCalls.push(Boolean(opts?.light));
+    const next = replies.shift();
+    return next ? marked(next) : null;
+  };
+  const a = await inbox.turn({ text: ask, classify: true });
+  assert.equal(a.card.ready, false);
+  assert.deepEqual(a.card.missing, ['怎么算成功']);
+  const answer =
+    '第一条合适，第二条要改：验收标准是能说明现有日志支持什么、排除什么、还有什么分不清，而不是必须三选一。\n' +
+    '1. 论文：3–5 篇，每篇给可核验原文、实验工况、所用信号、独立真值来源和判别方法。\n' +
+    '2. 最小对照：把同一时间段的机身真值、轮速换算速度和策略实际读到的速度对齐，再分别判断。';
+  const b = await inbox.turn({ text: answer, ref: a.card });
+  assert.equal(b.card.ready, true);
+  assert.doesNotMatch(b.reply, /试用|[？?]/);
+  assert.match(b.card.known, /排除什么/);
+  // the answer completed the card on its own: no second AI call was made
+  assert.equal(inputs.length, 1);
+  assert.deepEqual(lightCalls, [false]);
+});
+test('模型把长回答换了行再引用，仍算用户说的；最多答两轮，剩下的总管先猜', async (t) => {
+  const { inbox, services } = fixture(t);
+  const replies = [
+    { kind: 'idea', reply: '你想记录喝水。我猜是给你自己用的，对吗？', ask: 'who', guesses: { who: '你自己' } },
+    {
+      kind: 'idea',
+      reply: '记下了。你试用时，看到什么结果就觉得做成了？',
+      ask: 'success',
+      facts: { who: { value: '给我和家人用', quote: '给我和家人\n用' } },
+    },
+    { kind: 'idea', reply: '好的，第一版先做什么？', ask: 'first' },
+  ];
+  services.model = async () => marked(replies.shift());
+  const a = await inbox.turn({ text: '想做个记录喝水的东西' });
+  const b = await inbox.turn({ text: '给我和家人 用', ref: a.card });
+  assert.equal(b.card.ready, false);
+  assert.match(b.card.known, /给我和家人/);
+  const c = await inbox.turn({ text: '每天能看到全家喝了多少', ref: b.card });
+  assert.equal(c.card.ready, true);
+  assert.match(c.card.known, /总管定的，可改/);
+});
