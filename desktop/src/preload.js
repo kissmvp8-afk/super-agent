@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   papers: (action, value, key) => ipcRenderer.invoke('papers:settings', String(action), value, key),
   fieldVerdict: input => ipcRenderer.invoke('floor:field-verdict', input),
   stopJoint: input => ipcRenderer.invoke('research:stop-joint', input),
+  redoSynthesis: input => ipcRenderer.invoke('research:redo-synthesis', input),
   ticketDecide: input => ipcRenderer.invoke('floor:ticket-decide', input),
   machineSlots: input => ipcRenderer.invoke('machines:slots', input),
   machinePower: input => ipcRenderer.invoke('machines:power', input),
@@ -193,6 +194,10 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   sendCoordinator: (text, images, floor, ref = null) => ipcRenderer.invoke('coordinator:send', String(text || ''),
     Array.isArray(images) ? images.slice(0, 4).map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : null,
     typeof floor === 'string' ? floor : null, ref),
+  assistantAct: (message, pick = null) => ipcRenderer.invoke('assistant:act', String(message || ''), pick === null || pick === undefined ? null : Number(pick)),
+  assistantPrep: (message, pick) => ipcRenderer.invoke('assistant:prep', String(message || ''), pick && typeof pick === 'object' ? {
+    floors: Array.isArray(pick.floors) ? pick.floors.slice(0, 5).map(String) : [], hands: String(pick.hands || ''), dispatch: String(pick.dispatch || ''),
+    budget: pick.budget === null ? null : Number(pick.budget), github: pick.github === true, paper: String(pick.paper || 'none') } : null),
   routeChoice: data => ipcRenderer.invoke('coordinator:route-choice', { message: data?.message, choice: data?.choice }),
   launchSuggestions: (messageId, indices, fast) => ipcRenderer.invoke('coordinator:launch-suggestions',
     String(messageId || ''), indices, fast === true),

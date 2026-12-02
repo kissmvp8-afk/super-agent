@@ -43,6 +43,9 @@ const MAX_STREAMS = 16;
 const MAX_SUGGESTIONS = 5;   // coordinator.js and the backend accept up to five tasks on a card
 const MAX_TEXT = 4000;
 const MAX_SEEN = 3000;
+const MAX_ALT = 4;            // a phone's tokens for this computer's other addresses (each address keeps its own in the browser)
+const HANDOFF_SECONDS = 120;
+const INBOX = 30;             // what was told lately, for the Android app to fetch (it cannot receive Web Push)
 const PUSH_DELAY = 4000;   // a change is looked at for notifications this long after it settles
 const HANDS_OFF = Object.freeze(['watch', 'easy', 'full']);   // 我盯着 / 省心托管 / 全交给 AI (settings.js)
 const SECURITY_HEADERS = Object.freeze({
@@ -183,6 +186,36 @@ function githubView(g) {
     pr: pr ? { state: ['open', 'merged', 'closed', 'empty', 'none'].includes(pr.state) ? pr.state : 'none', number: Number.isInteger(pr.number) ? pr.number : null,
       url: url(pr.url), files: (pr.files || []).slice(0, 40).map(f => ({ status: ['A', 'M', 'D'].includes(f.status) ? f.status : 'M', path: String(f.path || '').slice(0, 300) })),
       count: (pr.files || []).length, error: pr.error ? String(pr.error).slice(0, 300) : null, synced: pr.synced !== false } : null,
+  };
+}
+
+// A survey or writing floor's report as the phone shows it (the computer's report page, mobile/app.js drawReport): where it
+// stands, the paper's chapters, the 递单 it waits on, who took over from whom. No file paths: a supplied file is only counted,
+// a [[link]] to a file shows its name.
+function documentView(d) {
+  if (!d || typeof d !== 'object') return null;
+  const words = (v, n) => String(v || '').replace(/\[\[([^\]]+)\]\]/g, (_, x) => '「' + path.basename(String(x)) + '」').slice(0, n);
+  const facts = d.paper?.evidence?.facts || {};
+  const body = text => words(String(text || '').replace(/\{\{(F\d+)\}\}/g, (_, id) => facts[id] ?? id).replace(/\[\[(S\d+)\]\]/g, '[$1]'), 6000);
+  const runStart = Number(d.runStartedAt) || 0;
+  const relays = (Array.isArray(d.relays) ? d.relays : []).filter(r => r && (!runStart || r.at >= runStart));
+  const last = relays.at(-1);
+  return {
+    goal: words(d.goal, 300), status: String(d.status || ''), step: String(d.step || ''), error: d.error ? words(d.error, 400) : null,
+    waitingForTicket: Boolean(d.waitingForTicket), template: String(d.template || ''),
+    handoff: d.paper ? '' : words(d.handoff, 12000),
+    author: d.author || null, reviewer: d.reviewer || null, feedback: words(d.feedback, 300),
+    relay: last ? { step: words(last.step, 40), from: last.from || null, to: last.to || null, reason: words(last.reason, 160), count: relays.length } : null,
+    advice: (Array.isArray(d.advice) ? d.advice : []).slice(0, 6).map(a => words(a, 300)),
+    notes: (Array.isArray(d.userNotes) ? d.userNotes : []).slice(-6).reverse().map(n => ({ note: words(n.note, 400), files: Array.isArray(n.files) ? n.files.length : 0 })),
+    paper: d.paper && Array.isArray(d.paper.sections) ? { title: words(d.paper.title, 200), sections: d.paper.sections.map(c => ({
+      title: words(c.title, 120), body: c.body ? body(c.body) : '', author: c.author || null, reviewer: c.reviewer || null, relayed: Boolean(c.relayed),
+      proof: Boolean(c.proof?.decision && c.proof.decision !== 'ALLOW'),
+    })) } : null,
+    tickets: (Array.isArray(d.waitingTickets) ? d.waitingTickets : []).slice(0, 8).map(t => ({
+      id: String(t.id), to: String(t.to || ''), toName: words(t.toName, 40), text: words(t.text, 600), decision: words(t.decision, 300),
+      ...(t.needsUser ? { needsUser: true } : {}), ...(t.needsDetail ? { needsDetail: true } : {}), ...(t.needsMaterial ? { needsMaterial: true } : {}),
+    })),
   };
 }
 
@@ -416,6 +449,7 @@ class PhoneLink {
     this.streams = new Set();
     this.submitted = new Map();      // phone-made id -> the stored request (a draft sent again after the computer was away)
     this.failures = 0;
+    this.handoffs = new Map();       // one-time codes that carry a paired phone over to another of this computer's addresses
     this.server = null;
     this.pending = null;             // notify(): changes coalesced, at most one push a second
     this.publicUrl = null;           // https://name.tailnet.ts.net while 在外面也能用 is on (tailnet.js): the QR code uses it
@@ -429,15 +463,18 @@ class PhoneLink {
     this.seen = kept.seen;
     this.alerted = kept.alerted;
     this.legacyAlerts = kept.legacyAlerts === true;
+    // the Android app cannot receive Web Push: it asks every so often what was told since (inbox), and shows it itself
+    this.inbox = kept.inbox;
   }
 
   _loadState() {
     try {
       const v = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
       const seen = v && v.seen && typeof v.seen === 'object' ? v.seen : {};
-      return { seen, legacyAlerts: Array.isArray(v.alerted) && v.alertVersion !== 2, alerted: Array.isArray(v.alerted) ? new Set(v.alerted.filter(k => typeof k === 'string')) : null };
+      const inbox = Array.isArray(v.inbox) ? v.inbox.filter(m => m && Number.isSafeInteger(m.seq) && typeof m.title === 'string').slice(-INBOX) : [];
+      return { seen, inbox, legacyAlerts: Array.isArray(v.alerted) && v.alertVersion !== 2, alerted: Array.isArray(v.alerted) ? new Set(v.alerted.filter(k => typeof k === 'string')) : null };
     } catch {
-      return { seen: {}, alerted: null };
+      return { seen: {}, alerted: null, inbox: [] };
     }
   }
 
@@ -446,7 +483,7 @@ class PhoneLink {
     if (ids.length > MAX_SEEN) for (const id of ids.slice(0, ids.length - MAX_SEEN)) delete this.seen[id];
     try {
       fs.mkdirSync(this.dataDir, { recursive: true });
-      writeStateJson(this.stateFile, { seen: this.seen, alertVersion: this.legacyAlerts ? 1 : 2, alerted: this.alerted ? [...this.alerted] : null });
+      writeStateJson(this.stateFile, { seen: this.seen, alertVersion: this.legacyAlerts ? 1 : 2, alerted: this.alerted ? [...this.alerted] : null, inbox: this.inbox });
     } catch { /* only the order and the notifications suffer */ }
   }
 
@@ -468,7 +505,8 @@ class PhoneLink {
   _load() {
     try {
       const list = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      return Array.isArray(list) ? list.filter(p => p && typeof p.id === 'string' && /^[0-9a-f]{64}$/.test(p.hash)).slice(0, MAX_PHONES) : [];
+      return Array.isArray(list) ? list.filter(p => p && typeof p.id === 'string' && /^[0-9a-f]{64}$/.test(p.hash)).map(p => ({ ...p,
+        ...(Array.isArray(p.alt) ? { alt: p.alt.filter(h => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)).slice(-MAX_ALT) } : {}) })).slice(0, MAX_PHONES) : [];
     } catch {
       return [];
     }
@@ -514,6 +552,15 @@ class PhoneLink {
     const tailscale = tailnetAddress(this.interfaces);
     const lan = lanAddress(this.interfaces);
     return { port: this.server.address().port, host: tailscale || lan, via: tailscale ? 'tailscale' : lan ? 'lan' : null, tailscale, lan };
+  }
+
+  // Every address a paired phone can reach this computer at, the best first: the fixed public one (works at home and away, and
+  // is https, so notifications work), then the Tailscale one, then the home Wi-Fi one. The phone remembers them all and moves
+  // over by itself (handoff), so leaving home or the router handing out a new address needs no new QR code.
+  addresses() {
+    const at = this.address();
+    if (!at) return [];
+    return [this.publicUrl, at.tailscale && 'http://' + at.tailscale + ':' + at.port, at.lan && 'http://' + at.lan + ':' + at.port].filter(Boolean);
   }
 
   async stop() {
@@ -580,7 +627,7 @@ class PhoneLink {
   // notifications on. Runs whether or not the phone's page is open, while the phone link is on.
 
   _checkSoon() {
-    if (!this.server || this.pushTimer || !this.phones.some(p => p.push)) return;
+    if (!this.server || this.pushTimer || !this.phones.some(p => p.push || p.inbox)) return;
     this.pushTimer = setTimeout(() => {
       this.pushTimer = null;
       this.checkNow().catch(() => {});
@@ -628,6 +675,11 @@ class PhoneLink {
   async _tell(message) {
     let changed = false;
     const results = [];
+    if (this.phones.some(p => p.inbox)) {
+      const seq = (this.inbox.at(-1)?.seq || 0) + 1;
+      this.inbox = [...this.inbox, { seq, at: this.now(), title: String(message.title), body: String(message.body || ''), url: String(message.url || '/'), tag: String(message.tag || '') }].slice(-INBOX);
+      this._saveState();
+    }
     for (const phone of this.phones.filter(p => p.push)) {
       const result = await this._push().notify(phone.push, message);
       if (result === 'gone') { delete phone.push; changed = true; }
@@ -672,7 +724,8 @@ class PhoneLink {
     const header = req.headers.authorization || '';
     const match = header.match(/^Bearer ([A-Za-z0-9_-]{20,100})$/);
     const hash = match ? sha(match[1]) : null;
-    const phone = hash && this.phones.find(p => crypto.timingSafeEqual(Buffer.from(p.hash), Buffer.from(hash)));
+    const same = h => crypto.timingSafeEqual(Buffer.from(h), Buffer.from(hash));
+    const phone = hash && this.phones.find(p => same(p.hash) || (p.alt || []).some(same));
     if (!phone) throw new PhoneLinkError(401, '这台手机还没连上电脑，请在电脑上点「用手机连接」再扫一次');
     phone.lastSeen = this.now();
     return phone;
@@ -690,7 +743,12 @@ class PhoneLink {
     const file = PAGE_FILES.get(url.pathname);
     if (req.method === 'GET' && file) {
       const body = await fs.promises.readFile(path.join(PAGE_DIR, file));
-      res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': PAGE_TYPES[path.extname(file)] });
+      // the page may load this computer's own icon from its other addresses: that is how it checks one answers before moving
+      const csp = file === 'index.html' ? { 'Content-Security-Policy': SECURITY_HEADERS['Content-Security-Policy'].replace("img-src 'self' data:",
+        ["img-src 'self' data:", ...this.addresses()].join(' ')) } : {};
+      // the icon is the one thing another page may load (that is the check above, from this computer's other addresses)
+      const icon = file === 'icon.svg' ? { 'Cross-Origin-Resource-Policy': 'cross-origin' } : {};
+      res.writeHead(200, { ...SECURITY_HEADERS, ...csp, ...icon, 'Content-Type': PAGE_TYPES[path.extname(file)] });
       return res.end(body);
     }
     if (!url.pathname.startsWith('/api/')) {
@@ -698,6 +756,7 @@ class PhoneLink {
       return res.end();
     }
     if (url.pathname === '/api/pair' && req.method === 'POST') return this._json(res, 200, this._pair(await this._body(req)));
+    if (url.pathname === '/api/resume' && req.method === 'POST') return this._json(res, 200, this._resume(await this._body(req)));
     const phone = this._phone(req);
     if (url.pathname === '/api/events' && req.method === 'GET') return this._stream(req, res, phone);
     if (req.method !== 'POST') throw new PhoneLinkError(405, '不支持的操作');
@@ -726,6 +785,33 @@ class PhoneLink {
     this.phones = [...this.phones, phone].slice(-MAX_PHONES);
     this._save();
     return { token: secret, phone: phone.id, name };
+  }
+
+  // A paired phone moving to another address of this computer: the page there trades the one-time code (handoff, 2 minutes,
+  // one use) for a token of its own. The phone stays one phone; 断开 on the computer forgets it at every address.
+  _handoff(phone) {
+    const code = token(16), now = this.now();
+    for (const [k, v] of this.handoffs) if (v.expires <= now) this.handoffs.delete(k);
+    if (this.handoffs.size >= MAX_PHONES * 2) this.handoffs.delete(this.handoffs.keys().next().value);
+    this.handoffs.set(sha(code), { phone: phone.id, expires: now + HANDOFF_SECONDS * 1000 });
+    return { code };
+  }
+
+  _resume(body) {
+    const code = typeof body.code === 'string' ? body.code : '';
+    if (this.failures >= 20) throw new PhoneLinkError(429, '试得太多了，请在电脑上重新点「用手机连接」');
+    const key = code ? sha(code) : '', h = this.handoffs.get(key);
+    const phone = h && this.now() < h.expires && this.phones.find(p => p.id === h.phone);
+    this.handoffs.delete(key);
+    if (!phone) {
+      this.failures += 1;
+      throw new PhoneLinkError(403, '换网址没成功，请在电脑上点「用手机连接」再扫一次');
+    }
+    const secret = token(32);
+    phone.alt = [...(phone.alt || []), sha(secret)].slice(-MAX_ALT);
+    phone.lastSeen = this.now();
+    this._save();
+    return { token: secret, phone: phone.id, name: phone.name };
   }
 
   _stream(req, res, phone) {
@@ -782,7 +868,25 @@ class PhoneLink {
           } } : {}),
           ideas: a.ideaCount?.() ?? 0,...(a.machineViews?{machines:a.machineViews()}:{}),
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
-          ...(gh ? { github: gh } : {}) };
+          ...(gh ? { github: gh } : {}), addresses: this.addresses() };
+      }
+      case 'inbox-on': {   // the Android app turns its own notifications on ({ on: true }) or off for this phone
+        if (!phone) throw new PhoneLinkError(401, '需要重新连接');
+        if (typeof b.on !== 'boolean') throw new PhoneLinkError(400, '请求格式不对');
+        if (b.on) phone.inbox = true; else delete phone.inbox;
+        this._save();
+        if (b.on && this.alerted === null) this.checkNow().catch(() => {});   // learn what already waits: only new things are told
+        return { on: b.on, seq: this.inbox.at(-1)?.seq || 0 };
+      }
+      case 'inbox': {   // { after }: what was told since that number (the newest last), for the Android app's own notifications
+        if (!phone || !phone.inbox) throw new PhoneLinkError(403, '这台手机还没有打开通知');
+        const after = Number.isSafeInteger(b.after) && b.after >= 0 ? b.after : 0;
+        this._checkSoon();
+        return { seq: this.inbox.at(-1)?.seq || 0, messages: this.inbox.filter(m => m.seq > after).slice(-10) };
+      }
+      case 'handoff': {   // the page is about to move to another of this computer's addresses (addresses(), first is best)
+        if (!phone) throw new PhoneLinkError(401, '需要重新连接');
+        return this._handoff(phone);
       }
       case 'attention-seen': {   // { ids }: what the phone's board showed; notices leave, decisions stay marked 已看过
         if (!a.attentionSeen) throw new PhoneLinkError(404, '不支持的操作');
@@ -943,7 +1047,10 @@ class PhoneLink {
         if (name === 'research-choice') {
           if (!this.allowStart) throw new PhoneLinkError(403, '继续实验请在电脑上确认');
           if (typeof b.version !== 'string' || !/^[a-f0-9]{64}$/.test(b.version)) throw new PhoneLinkError(400, '请选择这一轮的方案');
-          a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : index('option'));
+          const note = typeof b.note === 'string' ? b.note.trim() : '';
+          if (note.length > 1200 || (b.option === 'own' && !note)) throw new PhoneLinkError(400, '请写下想怎么试（最多 1200 字）');
+          // 「再试一次」 after the round got stuck (a line of material may come with it), or 「按我说的试」 in place of the options
+          await a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : b.option === 'retry' ? { retry: note } : b.option === 'own' ? { own: note } : index('option'));
         }
         return a.researchRoom(folder, id);
       }
@@ -954,12 +1061,26 @@ class PhoneLink {
         if (!folder || !a.officeAction) throw new PhoneLinkError(404, '找不到这个项目');
         return a.officeAction(name, b, folder);
       }
-      case 'research-joint': case 'stop-joint': case 'ticket-decide': case 'machine-power': case 'fetch-model': {
-        const fields={'research-joint':['floor','joint'],'stop-joint':['floor','joint'],'ticket-decide':['floor','ticket'],'machine-power':['machine'],'fetch-model':['request']}[name];
+      case 'floor-document': {   // { request, action: view | start | supply | revise-section, note?, index? }
+        const act = b.action || 'view';
+        if (typeof b.request !== 'string' || !/^[\w-]{1,120}$/.test(b.request) || !['view', 'start', 'supply', 'revise-section'].includes(act)
+          || (act !== 'view' && act !== 'start' && (typeof b.note !== 'string' || !b.note.trim() || b.note.length > 1200))
+          || (act === 'revise-section' && (!Number.isInteger(b.index) || b.index < 0 || b.index > 200)))
+          throw new PhoneLinkError(400, '请求格式不对');
+        if (act !== 'view' && !this.allowStart) throw new PhoneLinkError(403, '需要开工权限');
+        const folder = await folderOf() || (await a.appState()).project?.folder;
+        if (!folder || !a.officeAction) throw new PhoneLinkError(404, '找不到这个项目');
+        const input = act === 'supply' ? { note: b.note } : act === 'revise-section' ? { index: b.index, note: b.note } : null;
+        const d = await a.officeAction('floor-document', { request: b.request, action: act, input }, folder);
+        if (act !== 'view') this.notify('requests', b.request);
+        return documentView(d);
+      }
+      case 'research-joint': case 'stop-joint': case 'ticket-decide': case 'machine-power': case 'fetch-model': case 'redo-synthesis': {
+        const fields={'research-joint':['floor','joint'],'stop-joint':['floor','joint'],'ticket-decide':['floor','ticket'],'machine-power':['machine'],'fetch-model':['request'],'redo-synthesis':['floor']}[name];
         if(fields.some(k=>typeof b[k]!=='string' || !/^[\w-]{1,120}$/.test(b[k])) ||
           (['research-joint','ticket-decide'].includes(name) && typeof b.approve!=='boolean') ||
           (name==='machine-power' && typeof b.on!=='boolean') || (name==='fetch-model' && (!Number.isSafeInteger(b.round)||b.round<0)))throw new PhoneLinkError(400,'请求格式不对');
-        if(!this.allowStart && (name==='machine-power' || b.approve===true))throw new PhoneLinkError(403,'需要开工权限');
+        if(!this.allowStart && (name==='machine-power' || name==='redo-synthesis' || b.approve===true))throw new PhoneLinkError(403,'需要开工权限');
         const folder=await folderOf() || (await a.appState()).project?.folder;
         if(!folder || !a.officeAction)throw new PhoneLinkError(404,'找不到这个项目');
         return a.officeAction(name,b,folder);
@@ -1101,5 +1222,5 @@ class PhoneLink {
   }
 }
 
-module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf, assistantRoute, askAssistant, foundProject,
+module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, documentView, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf, assistantRoute, askAssistant, foundProject,
   outlineView, workView, shotsView, projectId, PAIR_MINUTES };

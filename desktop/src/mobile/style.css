@@ -122,6 +122,24 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 
 /* ---- the list ---- */
 .list { display: flex; flex-direction: column; gap: 10px; }
+/* the project list (2026-12-01): quiet sections that fold, plain rows (no card per project) */
+.drawer #project-list { background: none; border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
+.pgroup { display: flex; flex-direction: column; }
+.pgroup + .pgroup { margin-top: 14px; }
+.pgroup-head { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 6px 4px; font-size: 14px; color: var(--muted); }
+.pgroup-head svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  transition: rotate var(--motion-base) var(--ease); }
+.pgroup.closed .pgroup-head svg { rotate: -90deg; }
+.prow { display: flex; gap: 14px; align-items: flex-start; width: 100%; padding: 12px 6px; text-align: left; border-radius: var(--r-m);
+  transition: background-color var(--motion-fast) var(--ease); }
+.prow:active { background: var(--soft); }
+.prow .ring { margin-top: 2px; }
+.prow .body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.prow .text { font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .words { font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.prow .tags .wait-tag { margin-left: 0; }
+.prow .tags .tag { padding: 0 8px; border-radius: var(--r-pill); background: var(--soft); color: var(--muted); font-size: 12px; line-height: 20px; }
 .card { display: flex; gap: 12px; align-items: flex-start; width: 100%; text-align: left; background: var(--panel); border-radius: var(--r-l);
   box-shadow: var(--shadow-1); padding: 14px 16px; transition: scale var(--motion-base) var(--ease-spring); }
 .card:active { scale: .985; }
@@ -142,10 +160,10 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .composer { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px 14px calc(10px + var(--safe-b)); z-index: 5;
   background: linear-gradient(transparent, var(--bg) 26%); }
 .composer .box { display: flex; align-items: flex-end; gap: 10px; max-width: 640px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line);
-  border-radius: 26px; padding: 8px 8px 8px 18px; box-shadow: var(--shadow-2); transition: border-color var(--motion-base) var(--ease); }
+  border-radius: 26px; padding: 5px 5px 5px 16px; box-shadow: var(--shadow-2); transition: border-color var(--motion-base) var(--ease); }
 .composer .box:focus-within { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
-.composer textarea { flex: 1; resize: none; border: 0; background: none; padding: 9px 0; max-height: 140px; outline: none; font-size: 16px; }
-.send { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-text); flex: none;
+.composer textarea { flex: 1; resize: none; border: 0; background: none; padding: 6px 0; max-height: 140px; outline: none; font-size: 16px; }
+.send { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-text); flex: none;
   transition: background-color var(--motion-base) var(--ease), color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring); }
 .send:not(:disabled) { box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 28%, transparent); }
 .send:disabled { background: transparent; color: var(--off); box-shadow: inset 0 0 0 1px var(--line); }   /* nothing written: a fine ring, not a pale blot */
@@ -608,3 +626,35 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .rs-live-m-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .rs-live-m-pills span { font-size: 12px; font-variant-numeric: tabular-nums; padding: 2px 8px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); }
 .rs-live-m-warn { margin: 0; font-size: 13px; color: var(--accent); line-height: 1.5; }
+
+/* a survey or writing floor's report (drawReport): chapters fold, the progress is one thin line, a 递单 decides in place */
+.pick.hush { color: var(--muted); }
+.ai .doc-trouble { margin: 10px 0; padding: 10px 12px; border-radius: var(--r-m); border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--line)); background: var(--need-bg); display: grid; gap: 8px; justify-items: start; }
+.ai .doc-trouble p { margin: 0; font-size: 14px; }
+.ai .doc-progress { margin: 12px 0 6px; display: grid; gap: 6px; }
+.ai .doc-meta { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+.ai .doc-progress .bar { height: 3px; border-radius: 2px; background: var(--soft); overflow: hidden; }
+.ai .doc-progress .bar i { display: block; height: 100%; background: var(--ok); transform-origin: left center; transition: scale var(--motion-slow) var(--ease-out); }
+.ai .doc-sections { margin: 8px 0 4px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--panel); overflow: hidden; }
+.ai .doc-section + .doc-section { border-top: 1px solid var(--line); }
+.ai .doc-section summary { display: flex; align-items: center; gap: 10px; padding: 12px 14px; list-style: none; cursor: pointer; }
+.ai .doc-section summary::-webkit-details-marker { display: none; }
+.ai .doc-section summary span { flex: 1; min-width: 0; font-weight: 600; font-size: 14.5px; }
+.ai .doc-section summary em { flex: none; font-style: normal; font-size: 12px; color: var(--muted); padding: 2px 8px; border-radius: var(--r-pill); background: var(--soft); }
+.ai .doc-section summary em.ok { color: var(--ok); background: var(--done-bg); }
+.ai .doc-section summary em.warn { color: var(--accent); background: var(--need-bg); }
+.ai .doc-section[open] { padding-bottom: 12px; }
+.ai .doc-section > :not(summary) { margin-left: 14px; margin-right: 14px; }
+.ai .doc-section .pick { margin-top: 8px; }
+.ai .doc-body p { font-size: 15px; line-height: 1.7; }
+.ai .doc-more { margin-top: 8px; }
+.ai .doc-more summary { font-size: 14px; color: var(--muted); padding: 6px 0; cursor: pointer; }
+.ai .doc-tickets { margin-top: 12px; }
+.ai .doc-ticket { padding: 10px 0; border-top: 1px solid var(--line); }
+.ai .doc-ticket p { margin: 0 0 6px; }
+.ai .doc-ticket .city-decide { padding: 4px 0 0; }
+.ai .doc-ticket .city-decide-btn { min-height: 36px; padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--r-pill); font-size: 13.5px; background: var(--panel); }
+.ai .doc-ticket .city-decide-btn.main { background: var(--text); color: var(--panel); border-color: var(--text); }
+.ai .doc-ticket .city-decide-btn:disabled { opacity: .5; }
+.ai .doc-ticket .city-decide-input { flex-basis: 100%; min-height: 38px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg); color: var(--text); font-size: 15px; }
+@media (prefers-reduced-motion: reduce) { .ai .doc-progress .bar i { transition: none; } }

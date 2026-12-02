@@ -32,26 +32,59 @@
   // ---- talking to the computer -------------------------------------------------------------------------------------------
 
   class Away extends Error {}
-  async function api(name, body = {}) {
+  // a decision made while the computer could not be reached: kept on this phone and sent when it answers again (outbox)
+  class Kept extends Error {}
+  // Reading again is harmless, so a read that failed is tried once more a moment later (a lift, a tunnel, Wi-Fi handing over to
+  // mobile data) before the page calls the computer away.
+  const READS = new Set(['state', 'projects', 'requests', 'messages', 'research', 'outline', 'work', 'floor-document', 'ideas', 'push-key', 'start-words', 'shot', 'shot-points', 'report-diff']);
+  // What may wait on this phone while the computer is away, and be sent when it is back: answers to what was asked, stopping,
+  // a 递单, a line of material. Never what spends money or cannot be taken back (开工 approval, 合并, a paid round): those need the
+  // computer there at the moment they are given. Answers bound to a version the computer checks are refused there if things moved on.
+  const KEEPABLE = new Set(['decide', 'retry', 'review-choice', 'ticket-decide', 'expert-draft', 'field-verdict', 'research-pivot', 'research-joint',
+    'stop', 'research-stop', 'stop-joint', 'attention-seen', 'redo-synthesis', 'paper-confirm']);
+  const keepable = (name, body) => KEEPABLE.has(name) || (name === 'floor-document' && body.action && body.action !== 'view')
+    || (name === 'research-choice' && body.option !== 'pay');
+  async function api(name, body = {}, { keep = true } = {}) {
     let res;
+    const call = () => fetch('/api/' + name, {
+      method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      body: JSON.stringify(body),
+    });
     try {
-      res = await fetch('/api/' + name, {
-        method: 'POST', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-        body: JSON.stringify(body),
-      });
+      res = await call();
     } catch {
-      setOnline(false);
-      throw new Away('电脑不在线');
+      try {
+        if (!READS.has(name)) throw new Error('away');
+        await new Promise(r => setTimeout(r, 1500));
+        res = await call();
+      } catch {
+        setOnline(false);
+        if (keep && token && keepable(name, body)) { keepForLater(name, body); throw new Kept('电脑暂时连不上，已经记下，连上后自动发送'); }
+        throw new Away('电脑不在线');
+      }
     }
     setOnline(true);
     const data = await res.json().catch(() => null);
-    if (res.status === 401 && name !== 'pair') { forgetToken(); throw new Error(data && data.error || '需要重新连接'); }
+    if (res.status === 401 && name !== 'pair' && name !== 'resume') { forgetToken(); throw new Error(data && data.error || '需要重新连接'); }
     if (!res.ok) throw new Error(data && data.error || '没能完成，请再试一次');
     return data;
   }
 
+  // A short drop (a few seconds) changes nothing on the screen: only when the computer stays away does the page say so.
+  let awayTimer = null;
   function setOnline(yes) {
+    if (!yes && online !== false) {
+      if (!awayTimer) awayTimer = setTimeout(() => { awayTimer = null; markOnline(false); }, online === null ? 0 : 8000);
+      return;
+    }
+    clearTimeout(awayTimer); awayTimer = null;
+    markOnline(yes);
+    // back after a drop too short to show: what was kept meanwhile goes now
+    if (yes && store.get('outbox', []).length) sendKept();
+    if (yes && store.get('queue', []).length) sendQueued();
+  }
+  function markOnline(yes) {
     if (online === yes) return;
     online = yes;
     for (const el of [$('link'), $('link-p'), $('link-s')]) {
@@ -59,8 +92,49 @@
       el.classList.toggle('off', !yes);
       el.querySelector('span').textContent = yes ? '已连上电脑' : awayWords();
     }
+    if (!yes) drawKept();
     $('list').querySelectorAll('[data-suggestions]').forEach(updateCreateButton);
-    if (yes) sendQueued();
+    if (yes) { sendQueued(); sendKept(); }
+  }
+
+  // ---- the outbox: decisions made while the computer was away (KEEPABLE), sent in order once it answers --------------------
+  function keepForLater(name, body) {
+    const kept = store.get('outbox', []).filter(k => Date.now() - k.at < 24 * 3600 * 1000);
+    // the same question answered twice: the later answer stands
+    const same = k => k.name === name && JSON.stringify({ ...k.body, approve: 0, side: 0, go: 0, keep: 0 }) === JSON.stringify({ ...body, approve: 0, side: 0, go: 0, keep: 0 });
+    store.set('outbox', [...kept.filter(k => !same(k)), { name, body, at: Date.now() }].slice(-30));
+    drawKept();
+  }
+  let sendingKept = false;
+  async function sendKept() {
+    if (sendingKept || !token) return;
+    sendingKept = true;
+    let sent = 0, refused = 0;
+    try {
+      for (let box = store.get('outbox', []); box.length; box = store.get('outbox', [])) {
+        const k = box[0];
+        try {
+          if (Date.now() - k.at < 24 * 3600 * 1000) { await api(k.name, k.body, { keep: false }); sent++; }
+        } catch (error) {
+          if (error instanceof Away) return;   // away again: the rest waits
+          refused++;                            // things moved on meanwhile (answered on the computer, a newer round)
+        }
+        store.set('outbox', store.get('outbox', []).slice(1));
+      }
+    } finally {
+      sendingKept = false;
+      drawKept();
+      if (sent || refused) {
+        toast(refused ? '刚才记下的操作：' + sent + ' 个已发送，' + refused + ' 个电脑上已经变了，没再发' : '刚才记下的 ' + sent + ' 个操作已发送');
+        refresh();
+      }
+    }
+  }
+  function drawKept() {
+    const n = store.get('outbox', []).length;
+    for (const el of [$('link'), $('link-p'), $('link-s')]) {
+      if (online === false) el.querySelector('span').textContent = awayWords() + (n ? ' · ' + n + ' 个操作等电脑上线后发送' : '');
+    }
   }
 
   function awayWords() {
@@ -76,6 +150,54 @@
   }
 
   // ---- pairing -------------------------------------------------------------------------------------------------------------
+
+  // ---- one QR code, every address: the computer says where it can be reached (state.addresses, the best first: its fixed public
+  // address, then Tailscale, then home Wi-Fi). When the best one is not where this page is, the page checks it answers (by loading
+  // the computer's icon from there) and moves over with a one-time code; this address keeps its own token as a way back. The
+  // Android app is told every address it can fall back on, so it tries the next when one does not answer.
+  const shell = window.SuperAgentShell;   // the Android app (android/): standalone() below is a page on an iPhone's home screen
+  function reachable(origin, ms = 5000) {
+    return new Promise(resolve => {
+      const img = new Image(), timer = setTimeout(() => { img.src = ''; resolve(false); }, ms);
+      img.onload = () => { clearTimeout(timer); resolve(true); };
+      img.onerror = () => { clearTimeout(timer); resolve(false); };
+      img.src = origin + '/icon.svg?probe=' + Date.now();
+    });
+  }
+  let moving = false;
+  async function addresses(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    store.set('addresses', list);
+    try { if (shell && typeof shell.remember === 'function') shell.remember(location.origin, JSON.stringify(list)); } catch { /* an older app */ }
+    const best = list[0], here = location.origin;
+    // a page added to an iPhone's home screen stays at its own address (moving would leave the home-screen app)
+    if (moving || best === here || (standalone() && !shell) || open || ask.value.trim()) return;
+    const tried = store.get('moveTried', {});
+    if (Date.now() - (tried[best] || 0) < 6 * 3600 * 1000) return;
+    tried[best] = Date.now(); store.set('moveTried', tried);
+    moving = true;
+    try {
+      if (!await reachable(best)) return;
+      const { code } = await api('handoff', {}, { keep: false });
+      location.replace(best + '/#hand=' + code);
+    } catch { /* stay here: this address still works */ } finally { moving = false; }
+  }
+  async function resume(code) {
+    history.replaceState(null, '', location.pathname);
+    show('pair');
+    $('pair').classList.add('busy');
+    $('pair-words').textContent = '正在换到电脑的固定网址…';
+    try {
+      const result = await api('resume', { code }, { keep: false });
+      token = result.token;
+      store.set('token', token);
+      start();
+    } catch (error) {
+      $('pair-words').textContent = error.message;
+    } finally {
+      $('pair').classList.remove('busy');
+    }
+  }
 
   async function pair(code) {
     history.replaceState(null, '', location.pathname);   // the code is used once; keep it out of the address bar
@@ -131,6 +253,7 @@
       if (seq !== refreshSeq) return;
       state = s;
       seenAt = Date.now();
+      addresses(s.addresses);
       store.set('state', state);
       store.set('seenAt', seenAt);
       if (!at) { projects = list.projects; district = list.district; store.set('projects', projects); store.set('district', district); }
@@ -151,17 +274,39 @@
 
   // ---- the first page: every project folder chosen on the computer --------------------------------------------------------
 
+  // (2026-12-01, the user's reference: a phone app's thread list) the projects fall into 等你处理 / 在做 / 其他, each section folding
+  // under a quiet heading; a row is a status mark, the name, one line of where it stands and small tags. Headings only show when
+  // there is more than one kind, so a short list stays one plain list.
+  let foldedGroups = new Set(store.get('projects.folded', []));
   function drawProjects() {
     drawNotify();
     drawNow();
-    paint($('project-list'), projects.map(p => {
+    const groupOf = p => (p.waiting ? 'ask' : p.working ? 'work' : 'rest');
+    const GROUPS = [['ask', '等你处理'], ['work', '在做'], ['rest', '其他']];
+    const grouped = new Set(projects.map(groupOf)).size > 1;
+    const row = p => {
       const missing = p.brief?.folderMissing;
-      const live = p.working ? '<span class="live">' + p.working + ' 条在做</span> · ' : '';
-      return '<button class="card" type="button" ' + (missing ? 'disabled ' : '') + 'data-project="' + esc(p.id) + '"><span class="folder" aria-hidden="true">' + esc(Array.from(p.name)[0] || '·') + '</span>'
-        + '<span class="body"><div class="text">' + esc(p.name) + (p.current ? '<span class="here">电脑上打开的</span>' : '') + '</div>'
-        + '<div class="words">' + live + esc(missing ? '文件夹暂未连接' : p.total ? p.total + ' 条需求' : '还没有需求')
-        + (p.waiting ? '<span class="wait-tag">' + p.waiting + ' 件等你</span>' : '') + '</div></span></button>';
-    }).join(''));
+      const g = groupOf(p);
+      const mark = '<span class="ring ' + (g === 'ask' ? 'ask' : g === 'work' ? 'turning' : '') + '" aria-hidden="true"></span>';
+      const line = missing ? '文件夹暂未连接' : p.total ? (p.done || 0) + ' / ' + p.total + ' 条做完' : '还没有需求';
+      const tags = (p.waiting ? '<span class="wait-tag">' + p.waiting + ' 件等你</span>' : '')
+        + (p.working ? '<span class="tag">' + p.working + ' 条在做</span>' : '')
+        + (p.current ? '<span class="tag">电脑上打开的</span>' : '');
+      return '<button class="prow" type="button" ' + (missing ? 'disabled ' : '') + 'data-project="' + esc(p.id) + '">' + mark
+        + '<span class="body"><span class="text">' + esc(p.name) + '</span><span class="words">' + esc(line) + '</span>'
+        + (tags ? '<span class="tags">' + tags + '</span>' : '') + '</span></button>';
+    };
+    let html = '';
+    if (!grouped) html = projects.map(row).join('');
+    else for (const [g, name] of GROUPS) {
+      const mine = projects.filter(p => groupOf(p) === g);
+      if (!mine.length) continue;
+      const closed = foldedGroups.has(g);
+      html += '<div class="pgroup' + (closed ? ' closed' : '') + '"><button class="pgroup-head" type="button" data-pgroup="' + g + '" aria-expanded="' + !closed + '">'
+        + name + ' · ' + mine.length + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>'
+        + (closed ? '' : mine.map(row).join('')) + '</div>';
+    }
+    paint($('project-list'), html);
     $('projects-empty').hidden = projects.length > 0;
   }
 
@@ -178,6 +323,14 @@
   }
 
   $('project-list').addEventListener('click', event => {
+    const head = event.target.closest('[data-pgroup]');
+    if (head) {
+      const g = head.dataset.pgroup;
+      if (foldedGroups.has(g)) foldedGroups.delete(g); else foldedGroups.add(g);
+      store.set('projects.folded', [...foldedGroups]);
+      drawProjects();
+      return;
+    }
     const b = event.target.closest('[data-project]');
     if (b) enterProject(b.dataset.project);
   });
@@ -422,7 +575,7 @@
     onVisit: visitFloor, phone: true,
     // 看过公告栏：只是告知的事收起，要拍板的标成「已看过」（电脑上记着，电脑和别的手机一起变）
     onSeen: ids => api('attention-seen', { ids }).then(view => { if (view?.items) { district = { ...district, ...view }; store.set('district', district); drawStart(); drawNow(); } }, () => {}),
-    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge','pivot','paper-proof','ticket','joint-plan','field-verdict'].includes(it.kind),
+    canAct: it => Boolean(state?.allowStart) || !['outline','paid','choose','merge','pivot','paper-proof','ticket','joint-plan','field-verdict','synthesis'].includes(it.kind),
     // 公告栏上直接拍板：研究回头、会审分歧、论文放行、专家草稿、失联训练止损
     async onDecide(it, value) {
       try {
@@ -433,6 +586,10 @@
         else if (it.kind === 'ticket') await api('ticket-decide', { project: it.project, floor: it.floor, ticket: it.ticket, ...value });
         else if (it.kind === 'field-verdict') await api('field-verdict', { project: it.project, request: it.request, go: value });
         else if (it.kind === 'joint-plan') await api('research-joint', { project: it.project, floor: it.floor, joint: it.joint, approve: value });
+        else if (it.kind === 'synthesis') {   // 重做综合: from the directions' delivered conclusions, no experiment runs again
+          const res = await api('redo-synthesis', { project: it.project, floor: it.floor });
+          if (!res?.ok) { toast('综合还没写成，稍后可以再试'); return refresh(); }
+        }
         else await api('review-choice', { project: it.project, request: it.request, item: it.item, side: value });
         toast(it.kind === 'pivot' ? (value ? '好，照建议去做' : '好，照原样继续')
           : it.kind === 'paper-proof' ? '已放行，电脑端继续写作'
@@ -441,6 +598,7 @@
           : it.kind === 'ticket' ? (value.approve ? '好，交给这一层去做' : '好，这张递单不做了')
           : it.kind === 'joint-plan' ? (value ? '好，开始联合训练' : '好，先不联合训练')
           : it.kind === 'field-verdict' ? (value ? '好，调研层接着往下做' : '好，这个方向先停下')
+          : it.kind === 'synthesis' ? '综合写好了，已交给上一层'
           : '记下了，按你选的做');
       } catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message); throw error; }
       refresh();
@@ -769,7 +927,12 @@
     try {
       let next;
       if (room?.stage === 'research' || floor?.template === 'research') next = { research: await requestApi('research', { request: id }, project) };
-      else if (['survey', 'writing'].includes(floor?.template || room?.stage)) next = { report: room?.summary || floor?.rooms.find(r => r.id === id)?.summary || '' };
+      else if (['survey', 'writing'].includes(floor?.template || room?.stage)) {
+        const summary = room?.summary || floor?.rooms.find(r => r.id === id)?.summary || '';
+        // the report itself, as on the computer; a computer on an older version only has the summary
+        const doc = await requestApi('floor-document', { request: id }, project).catch(error => { if (error instanceof Away) throw error; return null; });
+        next = { report: summary, doc };
+      }
       else {
         const [outline, work] = await Promise.all([requestApi('outline', { request: id }, project), requestApi('work', { request: id }, project)]);
         next = { outline, work };
@@ -826,7 +989,8 @@
       $('pill-count').textContent = '';
       $('pill-icon').className = 'ring ' + (r.done ? 'done' : r.need ? 'ask' : '');
       $('reply').hidden = true;
-      paint($('stream'), '<div class="turn"><div class="me">' + esc(r.text) + '</div><div class="ai"><p>' + esc(r.words)
+      if (detail.doc) drawReport(r, detail.doc);
+      else paint($('stream'), '<div class="turn"><div class="me">' + esc(r.text) + '</div><div class="ai"><p>' + esc(r.words)
         + '</p>' + (detail.report ? '<p>' + esc(detail.report) + '</p>' : '') + '</div></div>');
       return;
     }
@@ -839,8 +1003,12 @@
       const options = (state?.allowStart ? card?.options || [] : []).map((o, i) => '<button type="button" class="pick" data-experiment="' + i + '">'
         + esc(o.title) + (i === card.recommended ? '（推荐）' : '') + '<small>' + esc(o.what) + '</small></button>').join('');
       const pay = card?.quote && state?.allowStart ? '<button type="button" class="pick" data-experiment="pay">查看本轮费用并决定</button>' : '';
+      // the computer's 「按我说的试」 and 「再试一次」 (a line of what was missing may go with it)
+      const own = card?.kind === 'choose' && state?.allowStart && online ? '<button type="button" class="pick hush" data-experiment="own">按我说的试…</button>' : '';
+      const retry = card?.kind === 'stuck' && state?.allowStart && online ? '<button type="button" class="pick" data-experiment="retry">再试一次</button>' : '';
       const desktop = card?.kind === 'roadmap' ? '请在电脑的研究办公室核对训练机、命令和指标门槛。'
-        : card?.kind === 'stuck' ? '请在电脑的研究办公室查看训练记录。' : card?.kind === 'paid' && !card.quote ? '请先在电脑上补全这台训练机的报价。' : '';
+        : card?.kind === 'stuck' ? (retry ? '缺资料或路径不对的话，再试时顺手补一句。完整的训练记录在电脑的研究办公室。' : '请在电脑的研究办公室查看训练记录。')
+        : card?.kind === 'paid' && !card.quote ? '请先在电脑上补全这台训练机的报价。' : '';
       const liveBlock = card?.live ? '<div class="rs-live-mobile' + (card.live.alert ? ' alert' : '') + '">'
         + '<div class="rs-live-m-title">训练中 · 实时指标（' + esc(card.live.phase || '训练') + '）</div>'
         + (Object.keys(card.live.latest || {}).length ? '<div class="rs-live-m-pills">'
@@ -849,10 +1017,10 @@
         + '</div>' : '';
       const stopBtn = card?.live && online ? '<button type="button" class="pick" data-experiment="stop">停下本轮训练止损</button>' : '';
       paint($('stream'), '<div class="turn"><div class="me">' + esc(card?.goal || r.text) + '</div><div class="ai"><p>' + esc(r.words)
-        + '</p>' + [card?.title, card?.conclusion, desktop].filter(Boolean).map(w => '<p>' + esc(w) + '</p>').join('')
+        + '</p>' + [card?.title, card?.conclusion, card?.stuck, desktop].filter(Boolean).map(w => '<p>' + esc(w) + '</p>').join('')
         + liveBlock
         + (card?.reports || []).map(x => '<p>第 ' + Number(x.round) + ' 轮</p>' + window.ProfessionalView.report(x.report, {part:'round', index:x.round}).outerHTML).join('')
-        + '</div><div class="picks">' + options + pay + stopBtn + '</div></div>');
+        + '</div><div class="picks">' + options + own + pay + retry + stopBtn + '</div></div>');
       return;
     }
     const { outline, work } = detail;
@@ -881,6 +1049,68 @@
     if (first || (atBottom && stream.children.length > before && $('confirm').hidden)) page.scrollTop = page.scrollHeight;
     drawModule();
     drawOverview();
+  }
+
+  // ---- a survey or writing floor's report (the computer's report page, slimmed): where it stands, the paper's chapters with
+  // what was checked, the 递单 it waits on (decided right here), who took over from whom, and the few things a phone may do:
+  // run a step that stopped on an error again, add a line and redo, rewrite one chapter. Files and templates stay on the computer.
+  const who = id => ({ ...NAMES, antigravity: 'Gemini', opencode: 'OpenCode' })[id] || id || '';
+  function drawReport(r, d) {
+    const can = Boolean(state?.allowStart) && online;
+    const running = d.status === 'running';
+    const status = d.status === 'setup' ? '目录定好后开始分章写作（请在电脑上确认目录）'
+      : d.status === 'queued' ? '等下层交付后自动开工'
+      : d.status === 'done' ? '已完成独立复核'
+      : d.waitingForTicket ? '正在等其他楼层交来所需的资料或实验'
+      : d.error ? '' : d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料';
+    const p = (text, cls = '') => text ? '<p' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(text) + '</p>' : '';
+    const failed = d.error && !['setup', 'queued', 'done'].includes(d.status);
+    let html = '<div class="turn"><div class="me">' + esc(d.paper?.title || d.goal || r.text) + '</div><div class="ai">' + p(status || (failed ? '这一步出错停下了' : r.words));
+    if (failed) html += '<div class="doc-trouble">' + p(d.error) + (can ? '<button type="button" class="pick" data-doc="start">重新试一次</button>' : '') + '</div>';
+    if (d.paper?.sections.length) {
+      const list = d.paper.sections, checked = list.filter(c => c.reviewer).length, waits = list.filter(c => c.proof).length;
+      html += '<div class="doc-progress"><div class="doc-meta"><span>已复核 ' + checked + ' / ' + list.length + ' 章' + (waits ? ' · ' + waits + ' 章等你核对' : '')
+        + '</span><span>' + Math.round(checked / list.length * 100) + '%</span></div><div class="bar"><i data-pct="' + Math.round(checked / list.length * 100) + '"></i></div></div>';
+      html += '<div class="doc-sections">' + list.map((c, i) => {
+        const badge = c.proof ? ['等你核对', 'warn'] : c.reviewer ? ['已复核', 'ok'] : c.body ? ['待复核', ''] : ['待写作', ''];
+        return '<details class="doc-section"' + (c.proof ? ' open' : '') + '><summary><span>' + esc(c.title) + '</span><em class="' + badge[1] + '">' + badge[0] + '</em></summary>'
+          + (c.body ? '<div class="doc-body">' + c.body.split(/\n+/).filter(Boolean).map(x => '<p>' + esc(x) + '</p>').join('') + '</div>' : '')
+          + (c.proof ? p('这一章有句子要你核对，在公告栏里点「这几句我看过」放行；要改正文请在电脑上改。', 'muted') : '')
+          + (c.reviewer ? p(who(c.author) + ' 起草 · ' + who(c.reviewer) + ' 复核' + (c.relayed ? '（中途自动换过人）' : ''), 'muted') : '')
+          + (can && c.body && !c.proof && !running ? '<button type="button" class="pick hush" data-doc="revise-section" data-doc-index="' + i + '">提意见重写这一章…</button>' : '')
+          + '</details>';
+      }).join('') + '</div>';
+    }
+    if (d.handoff) {
+      const lines = d.handoff.split(/\n+/).filter(Boolean);
+      const para = lines.map(x => '<p>' + esc(x) + '</p>').join('');
+      html += lines.length > 8 ? '<div class="doc-body">' + lines.slice(0, 6).map(x => '<p>' + esc(x) + '</p>').join('') + '</div><details class="doc-more"><summary>看完整报告 · ' + lines.length + ' 段</summary><div class="doc-body">' + para + '</div></details>'
+        : '<div class="doc-body">' + para + '</div>';
+    } else if (!d.paper && r.summary) html += p(r.summary);
+    if (d.reviewer) html += p(who(d.author) + ' 起草 · ' + who(d.reviewer) + ' 复核' + (d.feedback ? ' · ' + d.feedback : ''), 'muted');
+    if (d.relay) html += p('自动换人 · ' + d.relay.step + '：' + (who(d.relay.from) || '一家 AI') + ' 这次用不了' + (d.relay.reason ? '（' + d.relay.reason + '）' : '')
+      + '，已改由 ' + (who(d.relay.to) || '另一家 AI') + ' 接着做' + (d.relay.count > 1 ? '（共换了 ' + d.relay.count + ' 次）' : ''), 'muted');
+    for (const a of d.advice || []) html += p('交付建议 · ' + a, 'muted');
+    if (d.tickets?.length) html += '<div class="doc-tickets"><div class="hhead">跨层递单 <span>等这一步要的资料或实验</span></div>' + d.tickets.map(t =>
+      '<div class="doc-ticket">' + p((t.toName ? '交给「' + t.toName + '」：' : '') + t.text) + p(t.decision, 'muted') + (t.needsUser ? '<div data-ticket-slot="' + esc(t.id) + '"></div>' : '') + '</div>').join('') + '</div>';
+    if (d.notes?.length) html += '<details class="doc-more"><summary>已补充的说明 · ' + d.notes.length + ' 条</summary>' + d.notes.map(n => p([n.note, n.files ? n.files + ' 份资料' : ''].filter(Boolean).join(' · '), 'muted')).join('') + '</details>';
+    const canSupply = failed || (!d.paper && ['waiting', 'idle', 'done'].includes(d.status) && !d.waitingForTicket);
+    html += '</div>' + (can && canSupply ? '<div class="picks"><button type="button" class="pick hush" data-doc="supply">' + (d.status === 'done' ? '补充资料后重做这一版…' : '补充说明后继续…') + '</button></div>' : '') + '</div>';
+    paint($('stream'), html);
+    // a 递单 waiting for the person: the same buttons as on the board (Neighborhood.decisionRow), only once per drawing
+    for (const slot of $('stream').querySelectorAll('[data-ticket-slot]')) {
+      if (slot.firstChild || !window.Neighborhood?.decisionRow) continue;
+      const t = d.tickets.find(x => x.id === slot.dataset.ticketSlot);
+      if (!t) continue;
+      if (!can) { slot.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: '这张递单在电脑上确认，或打开开工权限后在这里确认。' })); continue; }
+      const request = open, project = viewing;
+      slot.append(window.Neighborhood.decisionRow({ kind: 'ticket', project, floor: t.to, ticket: t.id, needsDetail: Boolean(t.needsDetail), needsMaterial: Boolean(t.needsMaterial) },
+        async (it, value) => {
+          try { await api('ticket-decide', { project, floor: it.floor, ticket: it.ticket, ...value }); toast(value.approve ? '好，交给这一层去做' : '好，这张递单不做了'); }
+          catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message); throw error; }
+          if (open === request) loadDetail();
+        }));
+    }
   }
 
   // ---- the overview: every module of this request by where it stands (needs you, working, not started, done) ---------------
@@ -1423,7 +1653,7 @@
     sheet.animate([{ transform: 'translate3d(0, 0, 0)' }, { transform: 'translate3d(0, 100%, 0)' }], { duration: 260, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
       .onfinish = () => { hide(); for (const el of [veil, sheet]) for (const a of el.getAnimations()) a.cancel(); };
   }
-  function confirmSheet({ title, words, yes, note, no = '先不了', choices = null }) {
+  function confirmSheet({ title, words, yes, note, noteOptional = false, no = '先不了', choices = null }) {
     const mine = ++sheets;
     return new Promise(resolve => {
       $('confirm-title').textContent = title;
@@ -1451,7 +1681,7 @@
         resolve(answer);
       };
       $('confirm-yes').onclick = () => {
-        if (note && !area.value.trim()) { area.focus(); return; }
+        if (note && !noteOptional && !area.value.trim()) { area.focus(); return; }
         done({ ok: true, note: area.value.trim() });
       };
       $('confirm-no').onclick = $('veil').onclick = () => done({ ok: false });
@@ -1516,12 +1746,33 @@
       if (d.experiment === 'stop') {
         return act(() => requestApi('research-stop', { request }, project), '已停下本轮训练');
       }
+      if (d.experiment === 'own' || d.experiment === 'retry') {
+        const own = d.experiment === 'own';
+        const answer = await confirmSheet(own
+          ? { title: '下一轮按你说的试', words: '写下想试的改法，研究层照这个安排下一轮。', yes: '按我说的试', note: '比如：学习率减半，再加一组不带经验回放的对照' }
+          : { title: '再试一次？', words: '卡住的那一步会重新跑。缺资料、数据集路径或依赖说明的话，补在下面（可不填）。', yes: '再试一次', note: '补充说明（可不填）', noteOptional: true });
+        if (!answer.ok || open !== request || viewing !== project) return;
+        return act(() => requestApi('research-choice', { request, version: card.version, option: d.experiment, note: answer.note || '' }, project),
+          own ? '已交给研究层' : '好，重新试这一步');
+      }
       const option = d.experiment === 'pay' ? 'pay' : Number(d.experiment);
       if (option === 'pay') {
         const answer = await confirmSheet({ title: '同意这轮付费训练？', words: card.quote, yes: '只批准这一轮' });
         if (!answer.ok || open !== request || viewing !== project) return;
       }
       return act(() => requestApi('research-choice', { request, version: card.version, option }, project), '已交给研究层');
+    }
+    if (d.doc !== undefined && detail.doc) {   // the report page: run the stuck step again, add a line, rewrite one chapter
+      const request = open, project = viewing, index = d.docIndex === undefined ? null : Number(d.docIndex);
+      const sheet = d.doc === 'start' ? { title: '重新试一次？', words: '出错的这一步会重新做，已经写好的部分不动。', yes: '重新试一次' }
+        : d.doc === 'supply' ? { title: '补充后重做', words: '写下要参考的出处、补充背景或修改要求。本地文件请在电脑上导入。', yes: detail.doc.status === 'done' ? '带着补充重做' : '带着补充继续', note: '比如：补上 2025 年之后的论文，标明每条结论的出处' }
+        : { title: '重写「' + (detail.doc.paper?.sections[index]?.title || '这一章') + '」', words: '只重写并复核这一章，其他章不动。', yes: '只重写这一章', note: '比如：精简三分之一，补上实验环境说明' };
+      const answer = await confirmSheet(sheet);
+      if (!answer.ok || open !== request || viewing !== project) return;
+      return act(async () => {
+        const doc = await requestApi('floor-document', { request, action: d.doc, ...(answer.note ? { note: answer.note } : {}), ...(index === null ? {} : { index }) }, project);
+        if (doc && open === request && viewing === project) { detail = { ...detail, doc }; drawDetail(); }
+      }, d.doc === 'revise-section' ? '好，这一章重写后会再复核' : '好，接着做了');
     }
     if (d.floorGo !== undefined) {
       const p = projects.find(x => x.id === viewing);
@@ -1698,9 +1949,19 @@
   const appleTab = () => /iPhone|iPad/.test(navigator.userAgent) && window.isSecureContext && !standalone();
   let notifyOn = store.get('notifyOn', false);
 
+  // The Android app shows notifications itself (Web Push does not reach a WebView): it asks the computer every so often what was
+  // told since (inbox), with this address's token. Whether they are on is the app's to say (on every address alike).
+  const appNotify = () => Boolean(shell && typeof shell.notifyOn === 'function');
+  const appNotifying = () => { try { return Boolean(shell.notifying()); } catch { return false; } };
   function drawNotify() {
     const el = $('notify');
     let words = null;
+    if (appNotify()) {
+      if (!appNotifying()) words = ['有事等你时通知我', '大纲写好、要你验收、做完了，都会提醒你（手机隔一会儿问一次电脑）'];
+      el.hidden = !words; el.disabled = false;
+      if (words) paint(el, '<span class="bell" aria-hidden="true"></span><span class="body"><div class="text">' + words[0] + '</div><div class="words">' + words[1] + '</div></span>');
+      return;
+    }
     if (pushable() && Notification.permission !== 'denied' && !(notifyOn && Notification.permission === 'granted')) words = ['有事等你时通知我', '大纲写好、要你验收、做完了，都会提醒你'];
     else if (appleTab() && !pushable()) words = ['想收到通知？', '点 Safari 下方的分享，选「添加到主屏幕」，再从主屏幕打开'];
     el.hidden = !words;
@@ -1709,6 +1970,14 @@
   }
 
   async function turnOnNotify() {
+    if (appNotify()) {
+      try {
+        const { seq } = await api('inbox-on', { on: true }, { keep: false });
+        shell.notifyOn(location.origin, token, seq);
+        toast('通知开好了');
+      } catch (error) { toast(error instanceof Away ? '电脑不在线，稍后再试' : error.message || '没能开通知'); }
+      return drawNotify();
+    }
     if (!pushable()) return;
     try {
       const reg = await navigator.serviceWorker.register('/sw.js');
@@ -1728,6 +1997,10 @@
 
   // the computer may have forgotten this phone's address (it was paired again): give it once more, quietly
   async function keepNotify() {
+    if (appNotify()) {   // this address's token goes to the app too (the page may have moved to another address)
+      if (appNotifying()) try { const { seq } = await api('inbox-on', { on: true }, { keep: false }); shell.notifyOn(location.origin, token, seq); } catch { /* later */ }
+      return drawNotify();
+    }
     if (!pushable() || Notification.permission !== 'granted') return;
     try {
       const reg = await navigator.serviceWorker.register('/sw.js');
@@ -1795,12 +2068,16 @@
         }
       } catch { /* the computer went away */ }
       setOnline(false);
-      await new Promise(r => setTimeout(r, wait));
+      await new Promise(r => { wakeListen = r; setTimeout(r, wait); });
+      wakeListen = null;
       wait = Math.min(wait * 2, 30000);
     }
   }
-
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && token) refresh(); });
+  // the phone woke up, or its network came back: try again now instead of after the back-off
+  let wakeListen = null;
+  const again = () => { if (!token || document.hidden) return; wakeListen?.(); refresh(); };
+  window.addEventListener('online', again);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) again(); });
   setInterval(() => { if (token && !document.hidden) refresh(); }, 30000);
 
   function start(link = '') {
@@ -1812,7 +2089,9 @@
   }
 
   const code = (location.hash.match(/^#pair=([A-Za-z0-9_-]{10,60})$/) || [])[1];
+  const hand = (location.hash.match(/^#hand=([A-Za-z0-9_-]{10,60})$/) || [])[1];
   if (code) pair(code);
+  else if (hand) resume(hand);
   else if (token) start(location.hash);
   else show('pair');
 })();

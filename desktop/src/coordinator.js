@@ -557,6 +557,11 @@ function seedRequest(seed) {
     .filter(Boolean).join('\n');
 }
 
+// 「放到 GitHub 上」 said in a few words: put this project on GitHub (main.js answers with the button that does it). A longer
+// sentence that only mentions GitHub ("加一个能从 GitHub 登录的按钮") is a task, not this.
+const GITHUB_ASK = /^(?:请|帮我|麻烦|把|将|我想|想)?\s*(?:这个项目|项目|代码|它)?\s*(?:放|传|上传|发|推|同步|备份|存)(?:到|上|去)?\s*(?:我的)?\s*github\s*(?:上|上去|里)?(?:吧|一下|去)?[。！!.\s]*$|^(?:请|帮我)?\s*(?:建|新建|开|创建)\s*(?:一?个)?\s*github\s*(?:私有)?\s*(?:仓库|repo)[。！!.\s]*$/i;
+function githubAsk(text) { return typeof text === 'string' && text.length <= 40 && GITHUB_ASK.test(text.trim()); }
+
 module.exports = {
   smallChange,
   fastAllowed,
@@ -578,5 +583,5 @@ module.exports = {
   statusQueryScope,
   heuristicTriage,
   plainNewRequest, routeCandidate, routeRequest, isQuestion, bareGoOn, quoteTitle,
-  buildSetupRecommendations,
+  buildSetupRecommendations, githubAsk,
 };

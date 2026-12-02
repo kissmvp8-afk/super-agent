@@ -34,16 +34,22 @@ function instructions(floors, folder, request) {
     + '。如确有需要，在汇报 JSON 的 messages 中给楼总管留一条：'
     + '{"to":"楼总管","floor":"目标层编号","kind":"question 或 reopen","text":"一个具体问题或补充说明","large":false}。'
     + '重开只用于已完成的下层。改动大要填 large:true。答复楼总管转来的问题时，用 kind:answer，floor 填提问楼层编号，replyTo 填问题编号。'
-    + (from.mail?.length ? '\n楼总管转交：\n' + from.mail.slice(-6).map(m => m.text).join('\n') : '');
+    + (from.mail?.length ? '\n楼总管转交：\n' + latestMail(from.mail).slice(-6).map(m => m.text).join('\n') : '');
 }
 
-function leave(floors, floor, key, text, details = {}) {
+// A 补单's answer sent again (corrected after a check) replaces its earlier one in what the next run reads.
+function latestMail(mail) {
+  const last = new Map();
+  mail.forEach((m, i) => { if (m.ticketRef) last.set(m.ticketRef, i); });
+  return mail.filter((m, i) => !m.ticketRef || last.get(m.ticketRef) === i);
+}
+function leave(floors, floor, key, text, { limit = 600, ...details } = {}) {
   if ((floor.mail || []).some(m => m.key === key)) return;
-  floor.mail = [...(floor.mail || []), { key, text: text.slice(0, 600), ...details }].slice(-32);
+  floor.mail = [...(floor.mail || []), { key, text: text.slice(0, limit), ...details }].slice(-32);
   floors.save();
 }
 
-async function deliver({ floors, folder, request, messages, reopen, brief }) {
+async function deliver({ floors, folder, request, messages, reopen, brief, delivered = async () => null }) {
   const from = floors.floorOf(folder, request);
   for (const m of messages) {
     if (m.kind === 'answer' && m.floor === '小区总管') {
@@ -62,6 +68,52 @@ async function deliver({ floors, folder, request, messages, reopen, brief }) {
     if (!to) continue;
     const target = floors.floor(folder, to.id);
     const key = createHash('sha256').update(JSON.stringify([request, m.kind, m.floor, m.text, to.doneAt || null])).digest('hex');
+    // A question naming a 补单 (its number, or the research record it was answered in) is answered from that ticket alone, by
+    // its state: waiting for the user's approval, at work, or its own delivery, whole and redacted; never a line from another
+    // direction or an old measurement that happens to match. Several named: each its own answer, in the order the question names
+    // them. Checked before the duplicate check: the same question asked again after the ticket moved on gets the new state.
+    if (m.kind === 'question') {
+      const position = id => {
+        if (!id) return -1;
+        const hit = new RegExp('(?<![\\w-])' + String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])').exec(m.text);
+        return hit ? hit.index : -1;
+      };
+      const waiting = [target.pendingReopen, ...(target.reopenQueue || [])].filter(Boolean).map(t => ({ ...t, waiting: true }));
+      const declined = (target.declinedTickets || []).map(t => ({ ...t, declined: true }));
+      const named = [...(target.followups || []), ...waiting, ...declined].filter(t => t.request || t.id)
+        .map(t => ({ t, at: [position(t.id), position(t.request)].filter(i => i >= 0).sort((a, b) => a - b)[0] ?? -1 }))
+        .filter(x => x.at >= 0).sort((a, b) => a.at - b.at).map(x => x.t);
+      // a 补单 number this floor has no record of (declined before such records were kept, or not this floor's): still ends here
+      const known = new Set(named.flatMap(t => [t.id, t.request]));
+      const unknown = [...new Set(m.text.match(/(?<![\w-])re-[0-9a-f]{10}(?![\w-])/g) || [])].filter(id => !known.has(id));
+      if (named.length || unknown.length) {
+        for (const t of named.slice(0, 3)) {
+          const id = t.id || t.request;
+          const here = floors.floorOf?.(folder, t.request)?.id === target.id;
+          // a development floor reads its applied ledger first: a receipt written by an older version may carry rejected drafts;
+          // the checked answer replaces the stored receipt, and one that could not be checked says so
+          const fresh = !t.waiting && !t.declined && t.request && target.template === 'build'
+            && floors.floorOf?.(folder, t.request)?.id === target.id ? await delivered(folder, target.id, t.request) : null;
+          if (fresh && t.handoff && t.handoff !== fresh) { t.handoff = fresh; t.verified = true; floors.save(); }
+          let own = !t.waiting && !t.declined && t.request && (target.deliveries?.[t.request]?.text || fresh
+            || t.handoff || t.delivered || await delivered(folder, target.id, t.request));
+          // said first, so that a long receipt cut at its limit still says it
+          if (own && target.template === 'build' && !fresh && !t.verified && !own.startsWith('【未能')) own = '【未能和已应用的记录核对，下面的数值待核】' + own;
+          const label = '「' + target.name + '」补单 ' + id + (t.request ? '（研究记录 ' + t.request + '）' : '');
+          // the answer's own text is in its key: a corrected answer to the same question is sent, not kept out as a repeat
+          if (own) leave(floors, from, key + ':' + id + ':done:' + createHash('sha256').update(own).digest('hex').slice(0, 12),
+            label + '的完整交付：' + lessonText(own, 3900), { limit: 4000, ticketRef: target.id + ':' + id });
+          else if (t.declined) leave(floors, from, key + ':' + id + ':declined', label + '没有被用户批准，没有开工，也没有本单的结果。');
+          else if (t.waiting) leave(floors, from, key + ':' + id + ':approval', label + '还在等用户批准，尚未开工，没有本单的结果。');
+          else if (t.request && here && target.state !== 'done')
+            leave(floors, from, key + ':' + id + ':working:' + t.request, label + '已开工、还没有交回，交回后再问即可拿到它自己的结果。');
+          else leave(floors, from, key + ':' + id + ':missing:' + (target.doneAt || ''), label + '查不到本单的交付记录，没有可用的结果。');
+        }
+        for (const id of unknown.slice(0, 3))
+          leave(floors, from, key + ':' + id + ':unknown', '「' + target.name + '」查不到补单 ' + id + ' 的结果（可能未获批准或不是这一层的单），请勿把其他实验的数值当作它的结果。');
+        continue;
+      }
+    }
     if ((from.mail || []).some(entry => entry.key === key)) continue;
     if (m.kind === 'answer') {
       const question = from.mail?.find(entry => entry.key === m.replyTo && entry.askedBy === to.id);
