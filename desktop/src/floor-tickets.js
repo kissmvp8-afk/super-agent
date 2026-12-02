@@ -390,8 +390,9 @@ class FloorTickets {
       await this.execute(folder, t);
     }
   }
-  delivered(folder, id, result) {
-    const t = this.all(folder).find((t) => t.id === id || (!t.inRoom && t.work === id));
+  // floorId: the floor that delivered; a 递单's work moved to another floor and delivered there is not this 递单's answer
+  delivered(folder, id, result, floorId = null) {
+    const t = this.all(folder).find((t) => t.id === id || (!t.inRoom && t.work === id && (!floorId || t.to === floorId)));
     if (!t || t.status === 'done' || !words(result)) return;
     t.status = 'done';
     t.needsUser = false;

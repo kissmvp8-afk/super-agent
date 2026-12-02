@@ -307,3 +307,48 @@ test('第十轮: a floor delivering never writes into another floor\'s 补单 th
   await env.deliver('actor');
   assert.equal(env.b.floors.floor(env.folder, env.writing).followups[0].delivered, '原来的调研结论');
 });
+
+test('第十一轮: a request moved off the floor that took a pivot 补单 and published elsewhere does not answer it', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  // the pivot ticket sits on the research floor for request "temp", which then moved to the writing floor
+  const f = env.b.floors.floor(env.folder, env.research);
+  f.followups = [{ id: 'pv', request: 'temp', originPivot: { request: 'upper', id: 'p1' } }];
+  f.requests = f.requests.filter((id) => id !== 'temp');
+  env.b.floors.floor(env.folder, env.writing).requests.push('temp');
+  env.b.floors.save();
+  // the writing floor publishes "temp": that must not answer the research floor's pivot ticket nor wake its office
+  await env.b.documents.publish({ folder: env.folder, request: 'temp', template: 'writing', paper: true, draft: { title: 't', document: '排版结论' }, handoff: '写作稿：排版结论' });
+  assert.equal(env.b.floors.floorOf(env.folder, 'temp').id, env.writing);
+  const ticket = env.b.floors.floor(env.folder, env.research).followups[0];
+  assert.equal(ticket.handoff, undefined);
+  assert.equal(ticket.delivered, undefined);
+});
+
+test('第十一轮: an old floor whose two offices finished but never handed over offers 重做综合 on start', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  for (const id of ['temp', 'actor']) {
+    const s = env.b.research.get(id);
+    s.status = 'done'; s.handoff = { template: 'research', goal: id, best: null, deadEnds: [] };
+    env.b.research.save(s);
+  }
+  // restart: a second registration over the same data directory
+  const dir = path.dirname(env.folder);
+  const again = register({ dataDir: dir, handle() {}, projectInfo: () => ({ folder: env.folder }), send() {}, notify() {},
+    settings: { roles: { plan: 'claude' }, projects: [], notesVault: () => null, critics: ['antigravity'] },
+    agents: () => [{ id: 'codex' }, { id: 'antigravity' }], critic: () => 'antigravity', secretOf: () => null,
+    runAI: async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')) });
+  const f = again.floors.floor(env.folder, env.research);
+  assert.equal(f.synthesisPending, 'unfinished');
+  const out = await again.actions['redo-synthesis'](env.folder, { floor: env.research });
+  assert.equal(out.ok, true);
+  assert.equal(again.floors.floor(env.folder, env.research).state, 'done');
+});
+
+test('第十一轮: a development 补单 reports only the reviewed, applied version of each module', () => {
+  const { finalSummaries } = require('../src/floor-actions');
+  const work = { applied: true, modules: [
+    { steps: [{ kind: 'write', outcome: 'ok', summary: '步长 48 毫秒' }, { kind: 'review', outcome: 'changes', summary: '太长' },
+      { kind: 'write', outcome: 'ok', summary: '步长 24 毫秒' }, { kind: 'review', outcome: 'ok', summary: '通过' }] },
+    { steps: [{ kind: 'write', outcome: 'ok', summary: '加日志' }, { kind: 'write', outcome: 'ok', role: '检查员', summary: '检查脚本' }] }] };
+  assert.deepEqual(finalSummaries(work), ['步长 24 毫秒', '加日志']);
+});

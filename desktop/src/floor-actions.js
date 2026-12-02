@@ -62,6 +62,14 @@ function plain(error) {
   return error;
 }
 
+// Per module of an applied build, only the version that passed review and was applied: the last good write of the module's own
+// writer (steps oldest first). Earlier drafts the reviewer sent back stay in the work ledger, not in the answer.
+function finalSummaries(work) {
+  return (work?.modules || []).map(m => {
+    const good = (m.steps || []).filter(s => s.kind === 'write' && s.outcome === 'ok' && s.summary);
+    return (good.filter(s => !s.role).at(-1) || good.at(-1))?.summary;
+  }).filter(Boolean);
+}
 function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -491,7 +499,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     const f = floors.floor(folder, floorId);
     if (f?.template === 'research') { backfillRooms(f); floors.save(); }
     if (f?.template !== 'research' || f.requests.length < 2 || f.requests.some(r => !f.deliveries?.[r])) throw Error('这一层的方向还没有全部交付');
-    if (!f.synthesisPending && f.synthesis && f.state === 'done' && !openTickets(folder, f.requests).length) return { ok: true };   // this version is already handed over
+    if (!f.synthesisPending && f.synthesis && f.state === 'done' && !openTickets(folder, f.requests, f.id).length) return { ok: true };   // this version is already handed over
     const out = await synthesizeRooms(folder, f.id);
     if (!out) return { ok: false };
     await handOver(folder, f.id, out.pkg, out.text, f.requests);
@@ -528,11 +536,10 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   async function appliedText(folder, request, note) {
     const work = await backend().request('work.state', { folder, request }).catch(() => null);
     if (!work?.applied) return null;
-    const summaries = (work.modules || []).flatMap(m => m.steps || []).filter(s => s.kind === 'write' && s.outcome === 'ok' && s.summary);
-    return (summaries.map(s => s.summary).join('\n') || (note ? '已交付补充需求「' + note + '」。' : '已交付并应用到项目。')).slice(0, 4000);
+    return (finalSummaries(work).join('\n') || (note ? '已交付补充需求「' + note + '」。' : '已交付并应用到项目。')).slice(0, 4000);
   }
   async function finishFloor(folder, floor, pkg, text, deliveredRequest) {
-    tickets.delivered(folder,deliveredRequest,text);
+    tickets.delivered(folder,deliveredRequest,text,floor);
     const roomFloor=floors.floor(folder,floor);
     // A research floor records every office's delivery, a single office's too: a second office opened later (a reopened
     // supplement) must find the first one's, and an office finished before that record existed is read back from its own state.
@@ -551,7 +558,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   // text, the named 补单 back to the research office that asked for it, unused 开工 drafts above (floors.finish), the next floor.
   async function handOver(folder, floor, pkg, text, requests) {
     // Every named 补单 this delivery answers goes back, each once (a ticket that already carries its handoff was returned).
-    const returning = openTickets(folder, requests);
+    const returning = openTickets(folder, requests, floor);
     // Persist the named handoff with the floor package. Other deliveries on this floor must not wake the researcher.
     // Each 补单 gets the answer of the direction it asked first (its own delivery), then the floor's summary.
     const own = floors.floor(folder, floor)?.deliveries || {};
@@ -571,13 +578,16 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     for (const t of returning) returnHandoff(folder, t);
     await topics.advance(folder);
   }
-  function openTickets(folder, requests) {
-    const all = floors.data.projects[folder]?.floors.flatMap(f => f.followups || []) || [];
-    return all.filter(t => t.originPivot && requests.includes(t.request) && !t.handoff);
+  // A pivot 补单 is answered only by the floor that took it, with the request still there: a request moved to another floor
+  // (a survey moved to the writing floor) and published there does not answer the survey 补单 nor wake its research office.
+  function openTickets(folder, requests, floorId) {
+    const f = floors.floor(folder, floorId);
+    return (f?.followups || []).filter(t => t.originPivot && requests.includes(t.request) && !t.handoff && floors.floorOf(folder, t.request)?.id === f.id);
   }
   function pivotTicket(folder, deliveredRequest) {
     if (!deliveredRequest) return null;
-    return floors.data.projects[folder]?.floors.flatMap(f => f.followups || []).find(t => t.request === deliveredRequest && t.originPivot);
+    const f = floors.floorOf(folder, deliveredRequest);
+    return (f?.followups || []).find(t => t.request === deliveredRequest && t.originPivot) || null;
   }
   function returnHandoff(folder, ticket) {
     const origin = ticket.originPivot;
@@ -1105,11 +1115,17 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       for (const t of f.followups || []) {
         if (!t.officeTicket && (!t.request || t.preparing)) materialize(folder, f.id, t).catch(e => notify(folder, '补充需求等待恢复', e.message));
         if (t.originPivot && t.handoff) returnHandoff(folder,t);
-        if (f.template === 'build' && t.originPivot && t.request && !t.preparing && !t.handoff &&
+        if (f.template === 'build' && t.originPivot && t.request && !t.preparing && !t.handoff && floors.floorOf(folder, t.request)?.id === f.id &&
             research.get(t.originPivot.request)?.pivotTransfer?.id === t.originPivot.id)
           deliverAppliedSupplement(folder,t).catch(e => notify(folder,'开发补单等待交接',e.message));
       }
       for (const t of f.declinedPivots || []) cancelHandoff(folder,t.originPivot);
+      // A research floor whose offices all finished but that never handed over (stuck before deliveries were recorded, or the app
+      // closed mid-synthesis): the board offers 「重做综合」, which writes it from what was delivered, without new experiments.
+      if (f.template === 'research' && f.requests.length > 1 && f.state !== 'done' && !f.synthesisPending) {
+        backfillRooms(f);
+        if (f.requests.every(id => f.deliveries?.[id])) { f.synthesisPending = 'unfinished'; floors.save(); }
+      }
     }
   }
   // Move a request to another floor (undo the automatic choice): a research request moved off a research floor keeps its state,
@@ -1487,4 +1503,4 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   return { machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
-module.exports = { register, looksLikeResearch, floorForWords, relayOrder };
+module.exports = { register, looksLikeResearch, floorForWords, relayOrder, finalSummaries };
