@@ -84,12 +84,17 @@ async function deliver({ floors, folder, request, messages, reopen, brief, deliv
         for (const t of named.slice(0, 3)) {
           const id = t.id || t.request;
           const here = floors.floorOf?.(folder, t.request)?.id === target.id;
-          // a development floor reads its applied ledger first: a receipt written by an older version may carry rejected drafts
-          const own = !t.waiting && !t.declined && t.request && (target.deliveries?.[t.request]?.text
-            || (target.template === 'build' && await delivered(folder, target.id, t.request))
+          // a development floor reads its applied ledger first: a receipt written by an older version may carry rejected drafts;
+          // the checked answer replaces the stored receipt, and one that could not be checked says so
+          const fresh = !t.waiting && !t.declined && t.request && target.template === 'build' ? await delivered(folder, target.id, t.request) : null;
+          if (fresh && t.handoff && t.handoff !== fresh) { t.handoff = fresh; t.verified = true; floors.save(); }
+          let own = !t.waiting && !t.declined && t.request && (target.deliveries?.[t.request]?.text || fresh
             || t.handoff || t.delivered || await delivered(folder, target.id, t.request));
+          if (own && target.template === 'build' && !fresh && !t.verified) own += '（未能和已应用的记录核对，数值待核）';
           const label = '「' + target.name + '」补单 ' + id + (t.request ? '（研究记录 ' + t.request + '）' : '');
-          if (own) leave(floors, from, key + ':' + id + ':done', label + '的完整交付：' + lessonText(own, 3900), { limit: 4000 });
+          // the answer's own text is in its key: a corrected answer to the same question is sent, not kept out as a repeat
+          if (own) leave(floors, from, key + ':' + id + ':done:' + createHash('sha256').update(own).digest('hex').slice(0, 12),
+            label + '的完整交付：' + lessonText(own, 3900), { limit: 4000 });
           else if (t.declined) leave(floors, from, key + ':' + id + ':declined', label + '没有被用户批准，没有开工，也没有本单的结果。');
           else if (t.waiting) leave(floors, from, key + ':' + id + ':approval', label + '还在等用户批准，尚未开工，没有本单的结果。');
           else if (t.request && here && target.state !== 'done')

@@ -704,7 +704,7 @@ class Research extends FloorRuns {
   }
 
   _begin(state, action) {
-    state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, ...(action.joint?{joint:action.joint}:{}), ...(action.ticket?{ticket:action.ticket}:{}), title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
+    state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, ...(action.joint?{joint:action.joint}:{}), ...(action.ticket?{ticket:action.ticket,...(action.ticketGen?{ticketGen:action.ticketGen}:{})}:{}), title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
       startedAt: this.now(), auto: action.auto });
     if (action.auto) state.sinceUser += 1;
     this._log(state, { who: 'app', text: '开始第 ' + action.n + ' 轮：' + action.plan.title + (action.auto ? '（按推荐方案自动接着跑）' : '') });

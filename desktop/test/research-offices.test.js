@@ -866,3 +866,27 @@ test('第十二轮: an old development receipt is read again from the applied le
   const text = research.mail.at(-1).text;
   assert.ok(text.includes('24') && !text.includes('48'), text);
 });
+
+test('第十三轮: a development receipt that could not be checked says so; once checked, the same question gets the corrected answer', async () => {
+  const floorMail = require('../src/floor-mail');
+  const research = { id: 'res', name: '研究层', level: 2, mail: [] };
+  const build = { id: 'dev', name: '开发层', template: 'build', level: 1, state: 'done', requests: ['req-d'], mail: [],
+    followups: [{ id: 're-d', request: 'req-d', originPivot: { request: 'x', id: 'p' }, handoff: '步长 48 毫秒\n步长 24 毫秒' }] };
+  const floors = { data: { projects: { P: { floors: [build, research] } } }, list: () => [build, research], floor: (_, id) => (id === 'dev' ? build : research),
+    floorOf: () => research, room: () => [], save() {} };
+  let ledger = null;
+  const ask = () => floorMail.deliver({ floors, folder: 'P', request: 'x', messages: [{ kind: 'question', floor: 'dev', text: '补单 re-d 的步长？' }],
+    reopen: async () => ({}), brief: () => '', delivered: async () => ledger });
+  await ask();
+  assert.match(research.mail.at(-1).text, /待核/);
+  ledger = '步长 24 毫秒';
+  await ask();
+  const text = research.mail.at(-1).text;
+  assert.ok(text.includes('24') && !text.includes('48') && !text.includes('待核'), text);
+  assert.equal(build.followups[0].handoff, '步长 24 毫秒');
+  // the request moved off the development floor since: the checked receipt still answers
+  ledger = null;
+  research.mail.length = 0;
+  await floorMail.deliver({ floors, folder: 'P', request: 'x', messages: [{ kind: 'question', floor: 'dev', text: '再问补单 re-d' }], reopen: async () => ({}), brief: () => '', delivered: async () => null });
+  assert.ok(!research.mail.at(-1).text.includes('48'));
+});

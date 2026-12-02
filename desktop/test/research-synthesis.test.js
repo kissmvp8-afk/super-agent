@@ -377,7 +377,8 @@ test('第十二轮: a 递单 taken by an office is not run nor answered once the
   assert.equal(env.b.research.manager.officeNext(s, normal), normal);
   await env.b.research.manager.roundDecided(s, { n: 0, ticket: 'tk1', run: { ok: true }, data: { metrics: { calibration: 37 } } }, null).catch(() => {});
   assert.notEqual(ticket.status, 'done');
-  assert.ok(!JSON.stringify(project.tickets).includes('37'));
+  assert.equal(ticket.result, undefined);
+  assert.ok(!(env.b.floors.floor(env.folder, env.writing).mail || []).some((m) => /calibration|= 37/.test(m.text)));
 });
 
 test('第十二轮: 重做综合 pressed while a delivery is resuming joins it: one draft, one critique', async (t) => {
@@ -399,6 +400,79 @@ test('第十二轮: 重做综合 pressed while a delivery is resuming joins it: 
   await pending;
   const out = await redo;
   assert.equal(out.ok, true);
+  assert.deepEqual(calls, ['draft', 'critique']);
+  assert.equal(env.b.floors.floor(env.folder, env.research).state, 'done');
+});
+
+test('第十三轮: an office the 递单 was taken from cannot answer it, even back on the floor and running the same request', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  const project = env.b.floors.data.projects[env.folder];
+  // handed out again after a move (generation 1) and, by chance, to the same request id once it came back
+  const ticket = { id: 'tk2', from: env.writing, to: env.research, text: '请 A 层测量校准值', inRoom: true, work: 'temp', gen: 1, status: 'running', order: { steps: [{ text: '测' }] } };
+  project.tickets = [ticket];
+  env.b.floors.save();
+  const s = env.b.research.get('temp');
+  await env.b.research.manager.roundDecided(s, { n: 3, ticket: 'tk2', run: { ok: true }, data: { metrics: { calibration: 37 } } }, null).catch(() => {});
+  assert.notEqual(ticket.status, 'done');
+  await env.b.research.manager.roundDecided(s, { n: 4, ticket: 'tk2', ticketGen: 1, run: { ok: true }, step: 'decided', data: { metrics: { calibration: 11 } } }, null).catch(() => {});
+  assert.equal(ticket.status, 'done');
+  assert.match(ticket.result, /11/);
+});
+
+test('第十三轮: a measurement 递单 run by an office opened for it is checked for its metric and precision', async (t) => {
+  const env = lab(t, async (p, prompt) => (prompt.includes('CRITIQUE_JSON') ? AGREE : SYN('综合')));
+  const project = env.b.floors.data.projects[env.folder];
+  const ticket = { id: 'tk3', from: env.writing, to: env.research, text: '测校准值', work: 'temp', status: 'running', metric: 'calibration', scope: { precision: 2 }, order: { steps: [{ text: '测' }] } };
+  project.tickets = [ticket];
+  env.b.floors.save();
+  const s = env.b.research.get('temp');
+  s.rounds = [{ n: 0, step: 'decided', run: { ok: true }, data: { metrics: { calibration: 11 } } }];
+  env.b.research.save(s);
+  await env.deliver('temp');
+  assert.equal(ticket.status, 'declined');
+  assert.match(ticket.decision, /精度/);
+});
+
+test('第十三轮: 重做 pressed, then 停下: the stop stands', async (t) => {
+  let release, calls = [];
+  const gate = new Promise((r) => { release = r; });
+  const env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) { calls.push('critique'); return AGREE; }
+    calls.push('draft');
+    await gate;
+    return SYN('综合');
+  });
+  await env.deliver('temp');
+  const pending = env.deliver('actor');
+  await new Promise((r) => setImmediate(r));
+  const redo = env.b.actions['redo-synthesis'](env.folder, { floor: env.research });
+  env.b.stopResearch(env.folder, 'actor');
+  release();
+  await pending;
+  const out = await redo;
+  assert.equal(out.stopped, true);
+  const f = env.b.floors.floor(env.folder, env.research);
+  assert.notEqual(f.state, 'done');
+  assert.equal(f.synthesisPending, 'stopped');
+  assert.deepEqual(calls, ['draft']);
+});
+
+test('第十三轮: the same evidence delivered twice at once is drafted and reviewed once', async (t) => {
+  let release, calls = [];
+  const gate = new Promise((r) => { release = r; });
+  const env = lab(t, async (p, prompt) => {
+    if (prompt.includes('CRITIQUE_JSON')) { calls.push('critique'); return AGREE; }
+    calls.push('draft');
+    await gate;
+    return SYN('综合');
+  });
+  await env.deliver('temp');
+  const first = env.deliver('actor');
+  await new Promise((r) => setImmediate(r));
+  const second = env.deliver('actor');
+  await new Promise((r) => setImmediate(r));
+  release();
+  await Promise.all([first, second]);
   assert.deepEqual(calls, ['draft', 'critique']);
   assert.equal(env.b.floors.floor(env.folder, env.research).state, 'done');
 });
