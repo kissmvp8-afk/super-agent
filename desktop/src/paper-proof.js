@@ -90,10 +90,11 @@ function assess(
         /^(?:根据调研出处和实测结果分章撰写论文，回答「[^」]+」|(?:请|目标是|旨在|如何|能否|探索|研究能否|写一篇|撰写).+)$/;
       const topic = /^(?:(?:tita|sac|机器人)\s*)?(?:制动|刹车|停车|仿真|控制)(?:研究|评估|实验|协议|方法|分析)?$/i;
       // Domain-agnostic descriptive academic title (no universal claims, no fabricated numbers, no outcome assertions)
-      const genericAcademicTitle = words.length >= 2 && words.length <= 100
+      // Only for the paper and chapter titles: a figure caption describes results, so it still needs its evidence.
+      const genericAcademicTitle = (location === 'title' || location === 'heading') && words.length >= 2 && words.length <= 100
         && !universal.test(words)
         && !/\p{Number}/u.test(words)
-        && !/(?:优于|超越|提高|提升|降低|减少|达到|实现|证明|解决|outperform|achieve|improv|reduc|beat|sota|best)/i.test(words)
+        && !/(?:优于|超越|提高|提升|降低|减少|达到|实现|证明|解决|稳定|鲁棒|安全|可靠|有效|高效|精确|准确|显著|更快|更好|最优|领先|outperform|achiev|improv|reduc|beat|sota|best|stable|robust|safe|reliabl|effective|efficient|accurate|significant|faster|better|superior|optimal)/i.test(words)
         && /(?:研究|分析|评估|方法|架构|框架|模型|算法|系统|设计|综述|调查|对比|基准|协议|study|analysis|method|framework|model|architecture|algorithm|survey|benchmark|evaluation|protocol|towards|for|on)\b|(?:研究|分析|评估|方法|架构|框架|模型|算法|系统|设计|综述|调查|对比|基准|协议)$/i.test(words);
       if (label.test(words) || goal.test(words) || topic.test(words) || genericAcademicTitle) return;
     }

@@ -41,9 +41,14 @@ test('paper.js preserves symbolic LaTeX math while blocking fabricated decimals 
   // Symbolic math passes checkBody
   assert.ok(paper.checkBody(quote + ' [[S1]]', evidence).includes('\\mathcal{L}'));
   // Fabricated decimal inside math is rejected
-  assert.throws(() => paper.checkBody('Loss is $0.45$ [[S1]]', evidence), /公式中不能包含实验小数/);
+  assert.throws(() => paper.checkBody('Loss is $0.45$ [[S1]]', evidence), /不能有实测数值/);
+  // Integers that read as measurements, a bare number, or a percent sign right after the formula are rejected too
+  for (const body of ['Success $95$ [[S1]]', 'Reward $R = 120$ [[S1]]', 'Rate $p$\\% [[S1]]', 'Rate $p$％ [[S1]]', 'Gain $x = {{F1}}$ [[S1]]'])
+    assert.throws(() => paper.checkBody(body, evidence), /实验数值请用/, body);
   // Dangerous TeX primitive inside math is rejected
-  assert.throws(() => paper.checkBody('Bad $\\write18{rm -rf}$ [[S1]]', evidence), /危险 TeX/);
+  for (const body of ['Bad $\\write18{rm -rf}$ [[S1]]', 'Bad $\\makeatletter x$ [[S1]]', 'Bad $x^^5cinput$ [[S1]]', 'Bad $\\usepackage{x} y$ [[S1]]'])
+    assert.throws(() => paper.checkBody(body, evidence), /少见的 TeX 命令/, body);
+  assert.ok(paper.checkBody('Policy $\\pi_\\theta(a \\mid s) = \\frac{1}{2} x^2$ [[S1]]', evidence));
 
   const s = {
     goal: 'Sparse Attention Architecture Study',
@@ -228,4 +233,13 @@ test('preflightManuscript estimates pages against venue limit, checks math delim
   assert.ok(res.warnings.some(w => w.includes('分隔符')));
   assert.ok(res.warnings.some(w => w.includes('Limitations')));
   assert.equal(res.checklist.find(c => c.item === '双盲匿名设置').ok, false);
+});
+
+test('descriptive titles pass the proof gate, but captions and quality words still need evidence', () => {
+  const proof = require('../src/paper-proof');
+  const data = { sources: ['S'], texts: {}, facts: {}, factInfo: {}, registers: [] };
+  const run = (over) => proof.assess({ title: '', body: '', ...over }, data, { draft: true });
+  assert.equal(run({ title: 'A Sparse Attention Framework for Legged Robots' }).decision, 'ALLOW');
+  assert.notEqual(run({ title: 'A Robust Braking Framework for Legged Robots' }).decision, 'ALLOW');
+  assert.notEqual(run({ captions: ['Braking framework for legged robots'] }).decision, 'ALLOW');
 });

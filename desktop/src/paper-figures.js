@@ -194,8 +194,9 @@ function figures(experiments) {
       const points = exp.rounds.filter((r) => Number.isFinite(r.metrics[t.key])).map((r) => [r.n, r.metrics[t.key]]);
       if (points.length) {
         const band = exp.rounds
-          .filter((r) => Number.isFinite(r.metrics[t.key]) && Number.isFinite(r.statistics?.ci95))
-          .map((r) => [r.n, r.metrics[t.key] - r.statistics.ci95, r.metrics[t.key] + r.statistics.ci95]);
+          .map((r) => [r, r.statisticsByMetric?.[t.key] || (t === exp.thresholds[0] ? r.statistics : null)])
+          .filter(([r, st]) => Number.isFinite(r.metrics[t.key]) && Number.isFinite(st?.ci95))
+          .map(([r, st]) => [r.n, r.metrics[t.key] - st.ci95, r.metrics[t.key] + st.ci95]);
         out.push({
           title: exp.name + ' · ' + t.label + '（门槛 ' + t.op + ' ' + t.target + ' ' + t.unit + '）',
           series: [{ points, ...(band.length >= 2 ? { band } : {}) }],
