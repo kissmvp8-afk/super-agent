@@ -704,7 +704,7 @@ class Research extends FloorRuns {
   }
 
   _begin(state, action) {
-    state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, ...(action.joint?{joint:action.joint}:{}), ...(action.ticket?{ticket:action.ticket}:{}), title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
+    state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, ...(action.joint?{joint:action.joint}:{}), ...(action.ticket?{ticket:action.ticket,...(action.ticketGen?{ticketGen:action.ticketGen}:{})}:{}), title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
       startedAt: this.now(), auto: action.auto });
     if (action.auto) state.sinceUser += 1;
     this._log(state, { who: 'app', text: '开始第 ' + action.n + ' 轮：' + action.plan.title + (action.auto ? '（按推荐方案自动接着跑）' : '') });
@@ -989,6 +989,8 @@ class Research extends FloorRuns {
   async _run(state, machine, signal) {
     const r = state.rounds[state.rounds.length - 1];
     if (!machine) throw new ResearchError('这一层的训练机不见了，请重新选一台');
+    if (r.ticket && this.manager?.ticketCurrent && !this.manager.ticketCurrent(state, r))
+      throw new ResearchError('这张递单已经改派给别的办公室，本轮不再开训练机');
     while (!this.machines.claim(machine,state.request,state.roadmap.direction || state.goal.slice(0,12),state.folder)) {
       if (!this.machines.store) throw new ResearchError('「' + machine.name + '」正在跑别的训练，一台训练机同时只跑一个');
       if(!state.waitingSlot){state.waitingSlot=true;this.save(state);}

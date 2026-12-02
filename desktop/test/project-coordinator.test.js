@@ -456,3 +456,25 @@ test('route questions keep the original message across reports and restart; a su
   assert.equal(compacted.routeQuestion(folder, 'never-asked'), null);
   assert.equal(compacted.routeQuestion('other project', user.id), null);
 });
+
+test('a question or a bare 继续 is never added to an open request as a supplement (2026-12-01: 「再继续吗」 three times)', async () => {
+  const none = { pureCommand: false };
+  for (const t of ['再继续吗', '在继续吗', '还在跑吗？', '为什么没动', '怎么回事', '继续', '再继续', '好的继续吧']) {
+    assert.equal(coordinator.routeCandidate(t, none, 3), false, t);
+    assert.equal(coordinator.plainNewRequest(t, { tuning: none, openCount: 0 }), false, t);
+  }
+  for (const t of ['继续把按钮改成红色', '刚才那个按钮再改大一点', '把标题改成蓝色']) assert.equal(coordinator.routeCandidate(t, none, 3), true, t);
+  // With no AI it is answered from what can be read, not written down as a new task.
+  const overview = { buckets: { waiting: [], review: [], working: [{ text: '比较实现「先调研文献」' }], done: [], archived: [] } };
+  const d = coordinator.heuristicTriage({ text: '再继续吗', overview, proposeFirst: false });
+  assert.equal(d.action, 'answer');
+  assert.match(d.reply, /没有 AI/);
+  assert.match(d.reply, /后台正在推进 1 条/);
+});
+
+test('a request title quoted in 「」 is cut with … and its own brackets still pair up', () => {
+  const t = coordinator.quoteTitle('比较实现「先调研文献，再在我电脑上用 CPU 跑实验，每组至少三个种子」并写报告');
+  assert.equal(t, '比较实现“先调研文献，再在我电脑上用 CPU 跑实验，每组至…”');
+  assert.ok(!/[「」]/.test(t));
+  assert.equal(coordinator.quoteTitle('短标题\n第二行'), '短标题');
+});

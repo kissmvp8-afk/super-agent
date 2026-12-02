@@ -62,6 +62,16 @@ function plain(error) {
   return error;
 }
 
+// Per module of an applied build, only the round that passed review and was applied (steps oldest first). Earlier drafts the
+// reviewer sent back stay in the work ledger, not in the answer.
+// Like the work ledger's own round (_round_work): the module's last main write and the extra jobs that acted after it.
+function finalSummaries(work) {
+  return (work?.modules || []).flatMap(m => {
+    const good = (m.steps || []).filter(s => s.kind === 'write' && s.outcome === 'ok');
+    const start = good.map(s => !s.role).lastIndexOf(true);
+    return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
+  });
+}
 function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -295,15 +305,24 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const joint=offices.next(s,next);
       if(joint!==next || s.pivotTransfer || s.pivotStop || ['asked','judging'].includes(s.pivot?.status))return joint;
       const r=s.rounds.at(-1);
-      const t=tickets.all(s.folder).find(t=>t.inRoom && t.work===s.request && t.status==='running' && !s.rounds.some(x=>x.ticket===t.id));
-      if(t && s.confirmed && (!r || ['decided','joint-stopped'].includes(r.step)))return {kind:'begin',n:(r?.n??-1)+1,auto:false,ticket:t.id,
+      // a 递单 taken by this office belongs to the floor it was sent to: an office moved elsewhere does not run it there
+      const here=floors.floorOf(s.folder,s.request)?.id;
+      const t=tickets.all(s.folder).find(t=>t.inRoom && t.work===s.request && t.to===here && t.status==='running' && !s.rounds.some(x=>x.ticket===t.id && (x.ticketGen||0)===(t.gen||0)));
+      if(t && s.confirmed && (!r || ['decided','joint-stopped'].includes(r.step)))return {kind:'begin',n:(r?.n??-1)+1,auto:false,ticket:t.id,ticketGen:t.gen||0,
         plan:{title:'递单 · '+t.text.slice(0,24),what:t.order.steps.map(x=>x.text).join('。')}};
       return next;
+    },
+    // before a 递单's round starts its machine: the 递单 is still this office's, on this floor, at the generation the round took
+    ticketCurrent:(s,r)=>{
+      const t=r.ticket && tickets.all(s.folder).find(t=>t.id===r.ticket);
+      return !t || (t.inRoom && t.work===s.request && t.to===floors.floorOf(s.folder,s.request)?.id && (r.ticketGen||0)===(t.gen||0));
     },
     async roundDecided(s,r,best){
       if(r.ticket){
         const t=tickets.all(s.folder).find(t=>t.id===r.ticket);
-        if(t && r.run?.ok){
+        // measured on another floor than the one the 递单 asked, or by an office the 递单 was taken from meanwhile (moved away and
+        // handed out again, even if it came back): not this 递单's answer
+        if(t && r.run?.ok && t.to===floors.floorOf(s.folder,s.request)?.id && t.inRoom && t.work===s.request && (r.ticketGen||0)===(t.gen||0)){
           const values=r.data?.metrics || {};
           const result=t.metric && require('./floor-tickets').measurement(s,r,{...t.scope,metric:t.metric});
           if(t.metric && !result){t.status='declined';t.decision='第 '+r.n+' 轮没有符合递单范围和精度的指标 '+t.metric;tickets.receipt(s.folder,floors.floor(s.folder,t.from),t);}
@@ -438,6 +457,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   function stopSynthesis(folder, request) {
     const f = floors.floorOf(folder, request), run = f && synthRuns.get(f.id);
     if (!run) return;
+    f.synthesisStops = (f.synthesisStops || 0) + 1;   // a 重做 pressed before this stop does not undo it
     run.ctl.abort(); synthRuns.set(f.id, { gen: run.gen + 1, ctl: new AbortController() });
     f.synthesisPending = 'stopped'; floors.save(); send('floors:changed', { folder });
   }
@@ -450,7 +470,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const key = evidenceKey(input);
       const before = synthRuns.get(f.id);
       before?.ctl.abort();
-      const run = { gen: (before?.gen || 0) + 1, ctl: new AbortController() };
+      const run = { gen: (before?.gen || 0) + 1, ctl: new AbortController(), key };
       synthRuns.set(f.id, run);
       let synthesis = f.synthesis?.key === key ? f.synthesis.result : null, failure = null;
       if (!synthesis) {
@@ -485,13 +505,31 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   // Two 重做 presses for the same floor share one run (and one model call).
   function redoSynthesis(folder, input = {}) {
     const f = floors.floor(folder, id(input.floor));
-    return redoFlights.run(folder + '\0' + f.id, () => redoOnce(folder, f.id));
+    const stops = f.synthesisStops || 0;
+    return redoFlights.run(folder + '\0' + f.id, () => redoOnce(folder, f.id, stops));
   }
-  async function redoOnce(folder, floorId) {
+  // 递单 taken by an office that is not (or no longer) on the floor they were sent to: handed back, a new generation, so a round
+  // the old office still finishes cannot answer them
+  function releaseTickets(folder, request = null, dest = null) {
+    const out = [];
+    for (const t of tickets.all(folder)) {
+      if (!t.inRoom || !t.work || !['running', 'accepted'].includes(t.status) || (request && t.work !== request)) continue;
+      const at = request ? dest : floors.floorOf(folder, t.work)?.id;
+      if (at === t.to) continue;
+      delete t.inRoom; delete t.work; t.status = 'running'; t.gen = (t.gen || 0) + 1;
+      out.push(t);
+    }
+    return out;
+  }
+  const floorRuns = new Map();   // floor id -> the delivery (synthesis, then handover) running for it
+  async function redoOnce(folder, floorId, stops = null) {
+    const running = floorRuns.get(floorId);
+    if (running) { await running.catch(() => {}); }
     const f = floors.floor(folder, floorId);
+    if (stops != null && (f?.synthesisStops || 0) !== stops) return { ok: false, stopped: true };   // stopped after 重做 was pressed
     if (f?.template === 'research') { backfillRooms(f); floors.save(); }
     if (f?.template !== 'research' || f.requests.length < 2 || f.requests.some(r => !f.deliveries?.[r])) throw Error('这一层的方向还没有全部交付');
-    if (!f.synthesisPending && f.synthesis && f.state === 'done' && !openTickets(folder, f.requests).length) return { ok: true };   // this version is already handed over
+    if (!f.synthesisPending && f.synthesis && f.state === 'done' && !openTickets(folder, f.requests, f.id).length) return { ok: true };   // this version is already handed over
     const out = await synthesizeRooms(folder, f.id);
     if (!out) return { ok: false };
     await handOver(folder, f.id, out.pkg, out.text, f.requests);
@@ -522,17 +560,27 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       return s?.status === 'done' && s.handoff ? require('./research').handoffText(s.handoff) : null;
     }
     if (isDocument(f.template)) return documents.delivered(request, f.template);
+    // the applied work answers only for the development floor that holds the request: moved to another before it was delivered
+    // here, its work there is not this floor's delivery (one delivered here first keeps its checked receipt)
     if (f.template === 'build' && floors.floorOf(folder, request)?.id === f.id) return appliedText(folder, request, null);
     return null;
   }
   async function appliedText(folder, request, note) {
     const work = await backend().request('work.state', { folder, request }).catch(() => null);
     if (!work?.applied) return null;
-    const summaries = (work.modules || []).flatMap(m => m.steps || []).filter(s => s.kind === 'write' && s.outcome === 'ok' && s.summary);
-    return (summaries.map(s => s.summary).join('\n') || (note ? '已交付补充需求「' + note + '」。' : '已交付并应用到项目。')).slice(0, 4000);
+    return (finalSummaries(work).join('\n') || (note ? '已交付补充需求「' + note + '」。' : '已交付并应用到项目。')).slice(0, 4000);
   }
   async function finishFloor(folder, floor, pkg, text, deliveredRequest) {
-    tickets.delivered(folder,deliveredRequest,text);
+    // a 递单 that asked for a measurement is checked the same way whichever office ran it (its own, or one opened for it):
+    // the asked metric within its scope and precision, or a declined receipt saying so
+    const order=deliveredRequest && tickets.all(folder).find(t=>!t.inRoom && t.work===deliveredRequest && t.to===floor && t.status!=='done' && t.metric);
+    let state=null; try{ state=order && research.get(deliveredRequest); }catch{ /* unreadable: checked as no measurement */ }
+    if(order && state){
+      const {measurement}=require('./floor-tickets');
+      const result=[...(state.rounds||[])].reverse().map(r=>measurement(state,r,{...order.scope,metric:order.metric})).find(Boolean);
+      if(result) tickets.delivered(folder,deliveredRequest,result+'。'+text,floor);
+      else { order.status='declined'; order.decision='交付里没有符合递单范围和精度的指标 '+order.metric; order.needsUser=false; tickets.receipt(folder,floors.floor(folder,order.from),order); floors.save(); }
+    } else tickets.delivered(folder,deliveredRequest,text,floor);
     const roomFloor=floors.floor(folder,floor);
     // A research floor records every office's delivery, a single office's too: a second office opened later (a reopened
     // supplement) must find the first one's, and an office finished before that record existed is read back from its own state.
@@ -541,9 +589,25 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }
     if(roomFloor.template==='research' && roomFloor.requests.length>1 && deliveredRequest) {
       if(roomFloor.requests.some(id=>!roomFloor.deliveries[id])) return;
-      const out=await synthesizeRooms(folder,roomFloor.id);
-      if(!out) return;
-      return handOver(folder, roomFloor.id, out.pkg, out.text, roomFloor.requests);
+      // recorded while it runs, so that 「重做综合」 pressed meanwhile (a publish resumed after a restart) joins it; a second office
+      // finishing at the same moment waits for it and then only redoes what changed (the same evidence reuses the synthesis)
+      // only for the same evidence: new evidence (a third office) still replaces a run reading the older one
+      const current=evidenceKey(require('./research-offices').synthesisInput(roomFloor,roomFloor.deliveries,id=>research.get(id)));
+      const before=synthRuns.get(roomFloor.id)?.key===current ? floorRuns.get(roomFloor.id) : null;
+      const stops=roomFloor.synthesisStops||0;
+      const job=(async()=>{
+        if(before){
+          await before.catch(()=>{});
+          if((floors.floor(folder,roomFloor.id)?.synthesisStops||0)!==stops) return;   // stopped meanwhile: only 重做 resumes it
+          const g=floors.floor(folder,roomFloor.id);
+          if(g?.state==='done' && !g.synthesisPending && g.synthesis?.key===evidenceKey(require('./research-offices').synthesisInput(g,g.deliveries,id=>research.get(id)))) return;
+        }
+        const out=await synthesizeRooms(folder,roomFloor.id);
+        if(!out) return;
+        return handOver(folder, roomFloor.id, out.pkg, out.text, roomFloor.requests);
+      })();
+      floorRuns.set(roomFloor.id,job);
+      try { return await job; } finally { if(floorRuns.get(roomFloor.id)===job) floorRuns.delete(roomFloor.id); }
     }
     return handOver(folder, floor, pkg, text, [deliveredRequest]);
   }
@@ -551,7 +615,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   // text, the named 补单 back to the research office that asked for it, unused 开工 drafts above (floors.finish), the next floor.
   async function handOver(folder, floor, pkg, text, requests) {
     // Every named 补单 this delivery answers goes back, each once (a ticket that already carries its handoff was returned).
-    const returning = openTickets(folder, requests);
+    const returning = openTickets(folder, requests, floor);
     // Persist the named handoff with the floor package. Other deliveries on this floor must not wake the researcher.
     // Each 补单 gets the answer of the direction it asked first (its own delivery), then the floor's summary.
     const own = floors.floor(folder, floor)?.deliveries || {};
@@ -571,13 +635,16 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     for (const t of returning) returnHandoff(folder, t);
     await topics.advance(folder);
   }
-  function openTickets(folder, requests) {
-    const all = floors.data.projects[folder]?.floors.flatMap(f => f.followups || []) || [];
-    return all.filter(t => t.originPivot && requests.includes(t.request) && !t.handoff);
+  // A pivot 补单 is answered only by the floor that took it, with the request still there: a request moved to another floor
+  // (a survey moved to the writing floor) and published there does not answer the survey 补单 nor wake its research office.
+  function openTickets(folder, requests, floorId) {
+    const f = floors.floor(folder, floorId);
+    return (f?.followups || []).filter(t => t.originPivot && requests.includes(t.request) && !t.handoff && floors.floorOf(folder, t.request)?.id === f.id);
   }
   function pivotTicket(folder, deliveredRequest) {
     if (!deliveredRequest) return null;
-    return floors.data.projects[folder]?.floors.flatMap(f => f.followups || []).find(t => t.request === deliveredRequest && t.originPivot);
+    const f = floors.floorOf(folder, deliveredRequest);
+    return (f?.followups || []).find(t => t.request === deliveredRequest && t.originPivot) || null;
   }
   function returnHandoff(folder, ticket) {
     const origin = ticket.originPivot;
@@ -1098,18 +1165,41 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     send('floors:changed', { folder });
     return res;
   }));
+  const startupChecks = new Map();   // research request -> the check of the development receipt it is about to read
+  const UNCHECKED = '【未能和已应用的记录核对，下面的数值待核】';
+  function markUnchecked(t) {
+    if (!t.verified && t.handoff && !t.handoff.startsWith(UNCHECKED)) { t.handoff = (UNCHECKED + t.handoff).slice(0, 4000); floors.save(); }
+  }
   // The ticket precedes the backend insert. Its stable identifier recovers either side of a restart.
   for (const [folder, project] of Object.entries(floors.data.projects)) {
     if (!fs.existsSync(folder)) continue;
     for (const f of project.floors) {
       for (const t of f.followups || []) {
         if (!t.officeTicket && (!t.request || t.preparing)) materialize(folder, f.id, t).catch(e => notify(folder, '补充需求等待恢复', e.message));
-        if (t.originPivot && t.handoff) returnHandoff(folder,t);
-        if (f.template === 'build' && t.originPivot && t.request && !t.preparing && !t.handoff &&
+        // an applied development 补单's receipt is read again from the applied ledger (a receipt written by an older version may
+        // carry drafts the reviewer sent back); the stored one goes back only when the ledger has nothing
+        // the research office this answers is restored only after this check (startupChecks), so its next round never starts
+        // from the unchecked receipt
+        if (t.originPivot && t.handoff && f.template === 'build' && t.request && floors.floorOf(folder, t.request)?.id === f.id
+            && research.get(t.originPivot.request)?.pivotTransfer?.id === t.originPivot.id)
+          startupChecks.set(t.originPivot.request, deliverAppliedSupplement(folder,t)
+            .then(done => { if (!done) { markUnchecked(t); returnHandoff(folder,t); } })
+            .catch(() => { markUnchecked(t); returnHandoff(folder,t); }));
+        else if (t.originPivot && t.handoff) {
+          returnHandoff(folder,t);
+          if (f.template === 'build' && t.request && !t.verified) startupChecks.set(t.originPivot.request, correctPlanned(folder,t).catch(() => {}));
+        }
+        if (f.template === 'build' && t.originPivot && t.request && !t.preparing && !t.handoff && floors.floorOf(folder, t.request)?.id === f.id &&
             research.get(t.originPivot.request)?.pivotTransfer?.id === t.originPivot.id)
           deliverAppliedSupplement(folder,t).catch(e => notify(folder,'开发补单等待交接',e.message));
       }
       for (const t of f.declinedPivots || []) cancelHandoff(folder,t.originPivot);
+      // A research floor whose offices all finished but that never handed over (stuck before deliveries were recorded, or the app
+      // closed mid-synthesis): the board offers 「重做综合」, which writes it from what was delivered, without new experiments.
+      if (f.template === 'research' && f.requests.length > 1 && f.state !== 'done' && !f.synthesisPending) {
+        backfillRooms(f);
+        if (f.requests.every(id => f.deliveries?.[id])) { f.synthesisPending = 'unfinished'; floors.save(); }
+      }
     }
   }
   // Move a request to another floor (undo the automatic choice): a research request moved off a research floor keeps its state,
@@ -1121,7 +1211,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     const source = floors.floorOf(p.folder, request);
     if (isDocument(source?.template) && source.template !== dest.template) await documents.pause(request);
     if (source?.template === 'research' && dest.template !== 'research') await research.pause(request);
+    // a 递单 this office took on its old floor goes back to that floor to be handed out again (another office there, or new work);
+    // released before the move is saved, so both are written together
+    const released = releaseTickets(p.folder, request, dest.id);
     floors.assign(p.folder, dest.id, request, { requestIds: await requestIds(p.folder) });
+    for (const t of released) tickets.execute(p.folder, t).catch(e => notify(p.folder, '递单等待重新分派', e.message));
     const f = dest;
     if (isDocument(f.template)) {
       documents.create(p.folder, request, f.template, item.text);
@@ -1147,7 +1241,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       for (const request of f.requests) {
         if (f.template === 'research') {
           const jointRunning = f.joint?.status === 'running' && f.joint.rooms?.includes(request);
-          research.restore(folder, request, { jointRunning, projectAvailable })
+          Promise.resolve(startupChecks.get(request)).catch(() => {})
+            .then(() => research.restore(folder, request, { jointRunning, projectAvailable }))
             .catch(error => notify(folder, '研究层等待恢复', error.message));
         } else if (isDocument(f.template)) {
           documents.restore(folder, request, f.template)
@@ -1397,10 +1492,32 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
 
   async function deliverAppliedSupplement(folder, ticket) {
     const text = await appliedText(folder, ticket.request, ticket.note);
-    if (!text) return;
-    ticket.handoff = text;
+    if (!text) return false;
+    ticket.handoff = text; ticket.verified = true;
     floors.save();
     returnHandoff(folder,ticket);
+    return true;
+  }
+  // A development 补单 answered by an older version (its receipt may list drafts the reviewer sent back) that the research office
+  // already took: the receipt is read again from the applied ledger, and the next round's plan, not begun yet, gets the checked one.
+  async function correctPlanned(folder, ticket) {
+    const fresh = await appliedText(folder, ticket.request, ticket.note).catch(() => null);
+    const st0 = research.get(ticket.originPivot.request), r0 = st0?.rounds.at(-1);
+    const planned = r0 && r0.step === 'decided' && st0.cycleStarts?.at(-1)?.pivot === ticket.originPivot.id && r0.next?.what?.startsWith('本次补单结论：');
+    if (!fresh) {
+      // not readable now: the plan not begun yet says, at its start, that its numbers are to be checked
+      if (planned && !r0.next.what.includes(UNCHECKED)) { r0.next.what = '本次补单结论：' + UNCHECKED + r0.next.what.slice('本次补单结论：'.length); research.save(st0); }
+      return;
+    }
+    const old = ticket.handoff;
+    ticket.handoff = fresh; ticket.verified = true; floors.save();
+    if (old === fresh) return;
+    const st = research.get(ticket.originPivot.request), r = st?.rounds.at(-1);
+    if (!r || r.step !== 'decided' || st.cycleStarts?.at(-1)?.pivot !== ticket.originPivot.id || !r.next?.what?.startsWith('本次补单结论：')) return;
+    const what = '本次补单结论：' + fresh;
+    if (st.roadmap?.notes) st.roadmap.notes = st.roadmap.notes.split(r.next.what).join(what);
+    r.next.what = what;
+    research.save(st);
   }
   async function buildApplied(folder, request) {
     const f = floors.floorOf(folder, request);
@@ -1490,6 +1607,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           else await models.verify(folder,r);
         }
         await tickets.retryDue(folder,expertServices.offline?.());
+        if(releaseTickets(folder).length) floors.save();   // a move interrupted before its 递单 were handed back
         for(const t of (p.tickets||[]).filter(t=>t.status==='accepted' || t.status==='running' && !t.work && !t.reopen)) await tickets.execute(folder,t);
       }
       await platform.tick();
@@ -1500,4 +1618,4 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   return { machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
-module.exports = { register, looksLikeResearch, floorForWords, relayOrder };
+module.exports = { register, looksLikeResearch, floorForWords, relayOrder, finalSummaries };

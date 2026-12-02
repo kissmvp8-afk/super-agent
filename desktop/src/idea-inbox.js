@@ -318,7 +318,8 @@ class IdeaInbox {
         };
       }
       if (!active && !fresh && model?.kind !== 'idea')
-        return { reply: model?.reply || '我在。想继续之前的想法，可以打开灵感箱。', links: [], choices: [] };
+        return { reply: model?.reply || (model ? '我在。想继续之前的想法，可以打开灵感箱。'
+          : '这会儿没有 AI 能回上这句话，稍后再说一次就好。'), links: [], choices: [] };
       if (!active && model?.match) active = open.find((c) => c.id === model.match);
       // For uncertain matches keep the originals on separate linked cards. An exact repeat already selected its card.
       const key = active?.id || randomUUID();

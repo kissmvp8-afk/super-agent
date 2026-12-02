@@ -107,13 +107,33 @@ function parseTuning(text) {
 // command, a question about progress, a list of several things, or (while other work of the project is still open) reads like a
 // follow-up on it or a question.
 const FOLLOW_UP_RE = /(?:刚才|上次|之前那个|前面那个|那个需求|那条|继续|接着|再改|改一下|改回|还是不行|没生效|怎么回事|为什么|是不是|能不能|行不行|吗[？?]?$|[？?]$)/;
+// A question ("还在继续吗", "为什么没动？") asks for an answer, and a bare "继续"/"再继续" carries nothing to add to a request: neither
+// is ever written into a request as a supplement without anyone reading it (2026-12-01: 「再继续吗」 was added to the newest open
+// request three times, each time answered only with 「已补进…」).
+const QUESTION_RE = /(?:吗|呢|么|嘛)[？?。！!~～\s]*$|[？?][\s]*$|^(?:请问|为什么|为啥|怎么|是不是|有没有|能不能|会不会|还在|在不在)|(?:怎么回事|还在不在|到哪了|到哪一步了|如何了|怎么样了)[。！!~～\s]*$/;
+function isQuestion(text) {
+  return QUESTION_RE.test(String(text || '').trim());
+}
+const BARE_GO_ON = /^(?:请|那|好的?|嗯|ok|okay)?[，,\s]*(?:你|你们|大家)?(?:再|在|就|先)?(?:继续|接着|往下|开始)(?:做|干|跑|弄|推进|下去|吧|呀|啊|呗|了)*[。！!~～.\s]*$/iu;
+function bareGoOn(text) {
+  return BARE_GO_ON.test(String(text || '').trim());
+}
+// A request title said inside 「」: its first line, cut with "…", with its own 「」 turned into “” so the brackets still pair up.
+function quoteTitle(text, max = 30) {
+  let line = String(text || '').trim().split(/\r?\n/)[0].replace(/[「『]/g, '“').replace(/[」』]/g, '”');
+  const chars = Array.from(line);
+  if (chars.length > max) line = chars.slice(0, max).join('').replace(/[\s，,、。；;：:“]+$/u, '') + '…';
+  const open = (line.match(/“/g) || []).length - (line.match(/”/g) || []).length;
+  return line + '”'.repeat(Math.max(0, open));
+}
+
 function plainNewRequest(text, { tuning = null, openCount = 0 } = {}) {
   const input = String(text || '').trim();
   if (!input) return false;
   const t = tuning || parseTuning(input);
   if (t.pureCommand) return false;
   if (statusQueryScope(input)) return false;   // "进度怎么样", but not "加一个状态筛选"
-  if (/(?:吗|呢)?[？?]$|吗$/.test(input)) return false;   // a question is sorted out first
+  if (isQuestion(input) || bareGoOn(input)) return false;   // a question, or a bare "继续", is sorted out first
   const lines = input.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').trim()).filter(l => l.length >= 2);
   if (lines.length >= 2 && input.split(/\r?\n/).filter(l => /^\s*(?:[-*•]|\d+[.、)])/.test(l)).length >= 2) return false;   // a list
   if (openCount > 0 && FOLLOW_UP_RE.test(input)) return false;
@@ -155,7 +175,7 @@ function routeWords(text) {
 
 // Keep lists, status checks and settings on their existing conversation paths.
 function routeCandidate(text, tuning, count) {
-  if (tuning.pureCommand || statusQueryScope(text) || /(?:^|\n)\s*(?:[-*•]|\d+[.、])\s*[^\n]+\n\s*(?:[-*•]|\d+[.、])/.test(text)) return false;
+  if (tuning.pureCommand || statusQueryScope(text) || isQuestion(text) || bareGoOn(text) || /(?:^|\n)\s*(?:[-*•]|\d+[.、])\s*[^\n]+\n\s*(?:[-*•]|\d+[.、])/.test(text)) return false;
   return plainNewRequest(text, { tuning, openCount: 0 }) || (count > 0 && FOLLOW_UP_RE.test(text));
 }
 
@@ -190,7 +210,7 @@ async function routeRequest(text, requests, messages, classify) {
   if (answer === 'new') return { choice: 'new' };
   const target = candidates.find(r => 'add:' + r.id === answer);
   if (target) return { choice: 'add', request: target.id };
-  return { choice: 'ask', request: first.id, title: Array.from(first.title).slice(0, 30).join('') };
+  return { choice: 'ask', request: first.id, title: quoteTitle(first.title) };
 }
 
 // Group every request in the project into 4 human-attention Overview buckets (with 7-day auto-archive for applied items).
@@ -400,6 +420,21 @@ function heuristicTriage({ text, overview, proposeFirst }) {
       suggestions: [],
     };
   }
+  // No AI could answer and this is a question or a bare "继续": it is never written down as a new task. The person gets what can be
+  // read without an AI, and is told plainly that nobody read the question itself.
+  if (isQuestion(input) || bareGoOn(input)) {
+    const b = overview?.buckets || {};
+    const parts = [];
+    if (b.waiting?.length) parts.push(`等你处理 ${b.waiting.length} 条（${b.waiting.slice(0, 2).map(x => '「' + quoteTitle(x.text, 18) + '」').join('、')}）`);
+    if (b.working?.length) parts.push(`后台正在推进 ${b.working.length} 条（${b.working.slice(0, 2).map(x => '「' + quoteTitle(x.text, 18) + '」').join('、')}）`);
+    if (b.review?.length) parts.push(`已完工待试玩 ${b.review.length} 条`);
+    return {
+      action: 'answer',
+      reply: '这会儿没有 AI 能回答这句话，先把能直接看到的告诉你：' + (parts.length ? parts.join('；') + '。' : '项目里没有正在跑的任务。')
+        + (bareGoOn(input) ? '想让某条任务接着做，打开它点继续，或者在它所在的楼层里说。' : '稍后再问一次就能得到具体回答。'),
+      suggestions: [],
+    };
+  }
   // Multi-line bullet list -> split directly into checkable suggestions.
   const lines = input.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').trim()).filter(l => l.length >= 2);
   if (lines.length >= 2) {
@@ -542,6 +577,6 @@ module.exports = {
   parseCoordinatorOutput,
   statusQueryScope,
   heuristicTriage,
-  plainNewRequest, routeCandidate, routeRequest,
+  plainNewRequest, routeCandidate, routeRequest, isQuestion, bareGoOn, quoteTitle,
   buildSetupRecommendations,
 };
