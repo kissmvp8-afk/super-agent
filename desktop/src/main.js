@@ -856,6 +856,17 @@ function projectLessons(folder) {
   try { return obsidian.readLessons(settings.notesVault(folder), path.basename(folder)); } catch { return []; }
 }
 
+function guildLessons(folder) {
+  const fromVault = projectLessons(folder);
+  const fromMemory = memory ? memory.portableGotchas(folder) : [];
+  const seen = new Set(fromVault.map(g => g.text));
+  const merged = [...fromVault];
+  for (const g of fromMemory) {
+    if (g && g.text && !seen.has(g.text)) { seen.add(g.text); merged.push(g); }
+  }
+  return merged;
+}
+
 function importVerifiedLessons(folder) {
   const vault = settings.notesVault(folder);
   const dir = obsidian.lessonDir(vault, path.basename(folder));
@@ -935,7 +946,7 @@ function registerActions() {
     }, f, { findings, signal }),
   };
   building = floorActions.register({
-    routineWork, reviewAvailable, researchInDepth, searchScholar, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
+    routineWork, reviewAvailable, researchInDepth, searchScholar, memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
     pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
@@ -4710,21 +4721,21 @@ app.whenReady().then(async () => {
     // Local files the project lists in .worktreeinclude are copied into the AI's work copy. Keys and passwords never are.
     syncIncludes: (ws, folder, targetDir) => ws.syncLocalIncludes(folder, targetDir),
     placeReviewPreview: (request, module, snapshotDir) => artifacts.placeForReview(request, module, snapshotDir),
-    gotchasFor: folder => memory.listGotchas(folder).slice(0, 4).map(g => g.text),   // the newest few, so prompts stay short
-    // A project gotcha is learned only from a problem that came back in two rounds and was then fixed and passed: a one-off remark
-    // of a checker is not a lesson, and every gotcha is added to every later write of this project.
+    gotchasFor: folder => memory.matchGotchas(folder, '', { limit: 5 }).map(g => g.text),
     briefFor: (folder, query) => projectStore ? projectStore.workerBrief(folder, query) : '',
     layeredContextFor: ({ folder, query, moduleQuery, targetPaths }) => {
       const repoFacts = contextRules.readRepoFacts(folder);
       const pathRules = contextRules.matchPathRules(contextRules.readPathRules(folder), targetPaths);
       const projectBrief = projectStore ? projectStore.workerBrief(folder, query) : '';
-      const gotchas = memory ? memory.listGotchas(folder).slice(0, 4).map(g => g.text) : [];
+      const gotchas = memory
+        ? memory.matchGotchas(folder, [moduleQuery, query].filter(Boolean).join(' '), { moduleName: moduleQuery || '', limit: 5, recordHit: true }).map(g => g.text)
+        : [];
       const base = contextRules.composeLayeredContext({ repoFacts, matchedRules: pathRules, projectBrief, gotchas });
       const guild = neighborhoodGuild.collectGuildContext({
         currentFolder: folder,
         query: moduleQuery || query,
         projects: settings ? settings.projects : [],
-        lessonsFor: folder => projectLessons(folder),
+        lessonsFor: f => guildLessons(f),
         localLibrary,
       });
       return base + guild;
@@ -4746,21 +4757,11 @@ app.whenReady().then(async () => {
       if (!m || !m.steps || !['accepting', 'done'].includes(m.state)) return;
       if (scorecard) scorecard.record(costs.sampleOf(request, m));   // 成绩单: who wrote it, how it went
       if (!memory) return;
-      const firstLine = text => String(text || '').split(/\r?\n/).map(l => l.trim()).find(l => l && !/^自动体检未通过/.test(l)) || '';
-      const seen = new Map();
-      for (const s of m.steps) {
-        if (s.outcome !== 'changes') continue;
-        const line = firstLine(s.summary);
-        const key = line.replace(/\s+/g, '').toLowerCase().slice(0, 60);
-        if (key.length >= 6) seen.set(key, { line, rounds: (seen.get(key) || { rounds: new Set() }).rounds.add(s.round) });
-      }
-      for (const { line, rounds } of seen.values()) {
-        if (rounds.size >= 2) {
-          const text = '「' + m.name + '」曾踩坑：' + line.slice(0, 90);
-          memory.noteGotcha(folder, text, 'verified');
-          for (const expert of building.experts.match(folder, request, 'build', m.name)) building.experts.learn(expert.id, text);
-          obsidian.writeLesson(settings.notesVault(folder), path.basename(folder), text);
-        }
+      const distilled = require('./experience').extractFromModuleSteps(m);
+      for (const lesson of distilled) {
+        if (!memory.noteGotcha(folder, lesson, lesson.source || 'verified')) continue;
+        for (const expert of building.experts.match(folder, request, 'build', m.name)) building.experts.learn(expert.id, lesson.text);
+        obsidian.writeLesson(settings.notesVault(folder), path.basename(folder), lesson.text);
       }
     },
     onEvent: (kind, payload) => {

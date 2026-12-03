@@ -91,7 +91,8 @@ function fromProject(folder) {
   return [...new Set(out)].map(text => ({ kind: 'tech', text }));
 }
 
-const MAX_GOTCHAS = 8;
+const MAX_GOTCHAS = 24;
+const experience = require('./experience');
 
 class Memory {
   constructor(file, { now = () => Date.now() } = {}) {
@@ -99,13 +100,13 @@ class Memory {
     this.now = now;
     const loaded = load(file);
     this.items = loaded.items;     // [{kind, text, source, at, times}]
-    this.gotchas = loaded.gotchas; // { [projectFolder]: [{ text, at, source }] }
+    this.gotchas = loaded.gotchas; // { [projectFolder]: [{ text, at, source, category, trigger, fix, module, count, hits, portable }] }
   }
 
   list() { return this.items.map(({ kind, text, source, times }) => ({ kind, text, source, times })); }
 
   // The words the planning AI reads: standing project brief/decisions (when present), then "配色：蓝色系" and project gotchas.
-  forPlanning(folder = null, extraLines = [], { scopedTastes = false } = {}) {
+  forPlanning(folder = null, extraLines = [], { scopedTastes = false, query = '' } = {}) {
     const label = { colour: '配色', look: '风格', platform: '平台', tech: '常用技术', answer: '以前回答过' };
     const out = [];
     for (const line of Array.isArray(extraLines) ? extraLines : []) {
@@ -117,7 +118,8 @@ class Memory {
       out.push(label[i.kind] + '：' + i.text);
     }
     if (folder) {
-      for (const g of this.listGotchas(folder)) out.push('本项目避坑经验：' + g.text);
+      const picked = query ? this.matchGotchas(folder, query, { limit: 6 }) : this.listGotchas(folder);
+      for (const g of picked) out.push('本项目避坑经验：' + g.text);
     }
     return out.slice(0, MAX);
   }
@@ -163,25 +165,78 @@ class Memory {
 
   noteProject(folder) { return this.learn(fromProject(folder), 'project'); }
 
-  // Verified project gotchas (Beads-inspired): only compact facts learned after a real check/rescue failure was later verified fixed.
+  // Verified project gotchas: structured lessons automatically distilled after real failures/revisions were verified fixed.
   listGotchas(folder) {
     if (!folder || typeof folder !== 'string') return [];
     const list = this.gotchas[folder];
-    return Array.isArray(list) ? list.map(({ text, at, source }) => ({ text, at, source })) : [];
+    return Array.isArray(list) ? list.map(g => ({
+      text: g.text,
+      at: g.at,
+      source: g.source,
+      category: g.category || 'review',
+      count: g.count || 1,
+      hits: g.hits || 0,
+      portable: Boolean(g.portable),
+      ...(g.trigger ? { trigger: g.trigger } : {}),
+      ...(g.fix ? { fix: g.fix } : {}),
+      ...(g.module ? { module: g.module } : {}),
+    })) : [];
   }
 
-  noteGotcha(folder, text, source = 'verified') {
-    if (!folder || typeof folder !== 'string') return false;
-    const cleaned = clean(text, 120);
-    if (!cleaned || cleaned.length < 6) return false;
-    const list = Array.isArray(this.gotchas[folder]) ? [...this.gotchas[folder]] : [];
-    const exists = list.find(g => g.text === cleaned);
-    if (exists) {
-      exists.at = this.now();
-    } else {
-      list.unshift({ text: cleaned, at: this.now(), source: String(source || 'verified').slice(0, 32) });
+  // Relevance-ranked retrieval for prompts: picks lessons matching the current task/module/category instead of blindly newest-N.
+  matchGotchas(folder, query = '', { category = null, moduleName = '', limit = 5, recordHit = false } = {}) {
+    if (!folder || typeof folder !== 'string') return [];
+    const raw = this.gotchas[folder];
+    if (!Array.isArray(raw) || !raw.length) return [];
+    const picked = experience.rankLessons(raw, { query, category, moduleName, limit, now: this.now() });
+    if (recordHit && picked.length) {
+      for (const item of picked) item.hits = (Number(item.hits) || 0) + 1;
+      this.save();
     }
-    list.sort((a, b) => b.at - a.at);
+    return picked.map(g => ({
+      text: g.text,
+      at: g.at,
+      source: g.source,
+      category: g.category || 'review',
+      count: g.count || 1,
+      hits: g.hits || 0,
+      portable: Boolean(g.portable),
+      ...(g.trigger ? { trigger: g.trigger } : {}),
+      ...(g.fix ? { fix: g.fix } : {}),
+      ...(g.module ? { module: g.module } : {}),
+    }));
+  }
+
+  // Portable lessons safe to share across sibling buildings: only lessons explicitly portable AND verified at least twice.
+  portableGotchas(folder) {
+    return this.listGotchas(folder).filter(g => g.portable && (g.count || 1) >= 2);
+  }
+
+  noteGotcha(folder, entryOrText, source = 'verified') {
+    if (!folder || typeof folder !== 'string') return false;
+    const sanitized = experience.sanitizeLesson(entryOrText, { source });
+    if (!sanitized) return false;
+    const list = Array.isArray(this.gotchas[folder]) ? [...this.gotchas[folder]] : [];
+    const now = this.now();
+    const exists = list.find(g => g.text === sanitized.text || experience.isNearDuplicate(g.text, sanitized.text));
+    if (exists) {
+      exists.at = now;
+      exists.count = (Number(exists.count) || 1) + 1;
+      if (!exists.trigger && sanitized.trigger) exists.trigger = sanitized.trigger;
+      if (!exists.fix && sanitized.fix) exists.fix = sanitized.fix;
+      if (!exists.module && sanitized.module) exists.module = sanitized.module;
+      if (sanitized.portable) exists.portable = true;
+      if (sanitized.category && (!exists.category || exists.category === 'review')) exists.category = sanitized.category;
+    } else {
+      list.unshift({
+        ...sanitized,
+        at: now,
+        count: 1,
+        hits: 0,
+      });
+    }
+    // Keep repeatedly verified lessons ahead of stale one-offs when trimming to MAX_GOTCHAS.
+    list.sort((a, b) => (b.count || 1) - (a.count || 1) || (b.at || 0) - (a.at || 0));
     this.gotchas[folder] = list.slice(0, MAX_GOTCHAS);
     this.save();
     return true;
@@ -228,7 +283,23 @@ function load(file) {
       for (const [folder, list] of Object.entries(value.gotchas)) {
         if (!Array.isArray(list)) continue;
         const cleaned = list.filter(g => g && typeof g.text === 'string')
-          .map(g => ({ text: clean(g.text, 120), at: Number(g.at) || 0, source: String(g.source || 'verified') }))
+          .map(g => {
+            const text = clean(g.text, 150);
+            const auto = experience.classifyLesson(text, g.category || null);
+            return {
+              text,
+              at: Number(g.at) || 0,
+              source: String(g.source || 'verified'),
+              category: auto.category,
+              count: Math.max(1, Number(g.count) || 1),
+              hits: Math.max(0, Number(g.hits) || 0),
+              // Legacy entries without an explicit portable flag stay project-local by default.
+              portable: g.portable === true,
+              ...(typeof g.trigger === 'string' && g.trigger ? { trigger: clean(g.trigger, 90) } : {}),
+              ...(typeof g.fix === 'string' && g.fix ? { fix: clean(g.fix, 90) } : {}),
+              ...(typeof g.module === 'string' && g.module ? { module: clean(g.module, 48) } : {}),
+            };
+          })
           .filter(g => g.text)
           .slice(0, MAX_GOTCHAS);
         if (cleaned.length) gotchas[folder] = cleaned;

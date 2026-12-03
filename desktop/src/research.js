@@ -351,9 +351,9 @@ class Research extends FloorRuns {
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
-    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, handsOff = () => 'watch', template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
     super();
-    Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, handsOff, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, template, now, pollMs });
     this.loop = template.loop || {};
     this.deliveries = new SingleFlight();
     this.publications = new SingleFlight();
@@ -1004,7 +1004,8 @@ class Research extends FloorRuns {
     try {
       const pro = this.manager?.professional?.(state.folder, state.request);
       const hint = pro ? (await this.manager.contract(state, 'instructions')).plan : '';
-      const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '' }) + hint;
+      const exp = typeof this.experienceFor === 'function' ? (this.experienceFor(state.folder, state.goal, 'research') || '') : '';
+      const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '' }) + hint + exp;
       let got;
       try { got = await this._ai('roadmap', prompt, { cwd: snap, signal, state }); }
       catch (e) {
@@ -1055,7 +1056,8 @@ class Research extends FloorRuns {
     await this.manager?.planMail?.(state,r,signal);
     const step = templates.step(this.template, 'change');
     const problems = r.problems.length ? '上一次发现了下面的问题，请先改好：\n' + r.problems.map(p => '- ' + p).join('\n') : '';
-    const prompt = this._prompt('change', this._vars(state, r, { problems }), r.n === 0 ? step.say_baseline : null);
+    const exp = typeof this.experienceFor === 'function' ? (this.experienceFor(state.folder, [state.goal, r.title, r.plan, ...r.problems].filter(Boolean).join(' '), 'research') || '') : '';
+    const prompt = this._prompt('change', this._vars(state, r, { problems }), r.n === 0 ? step.say_baseline : null) + exp;
     let report;
     if(this.manager?.orders){
       const head=await ws.head(),snapshot=await ws.snapshot(head);
@@ -1136,6 +1138,8 @@ class Research extends FloorRuns {
 
   async _recoverToChange(state, r, why, tail = '') {
     r.fixes += 1;
+    (r.failureHistory ??= []).push({ why: String(why || '').slice(0, 200), tail: String(tail || '').slice(-400), at: this.now() });
+    if (r.failureHistory.length > 6) r.failureHistory = r.failureHistory.slice(-6);
     let hintText = '';
     if (typeof this.lookupFailure === 'function' && tail) {
       try {
@@ -1477,6 +1481,9 @@ class Research extends FloorRuns {
     r.flaws = v.problems;
     r.step = 'decided';
     r.endedAt = this.now();
+    if (typeof this.onExperience === 'function') {
+      Promise.resolve().then(() => this.onExperience(state, r)).catch(() => {});
+    }
     if(this.manager?.roundDecided){
       r.publishingOffice=true;this.save(state);
       await this.manager.roundDecided(state,r,best(state)?.n);
