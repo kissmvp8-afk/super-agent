@@ -208,3 +208,50 @@ test('resuming after sleep checks the saved conversation before starting any new
     now:()=>now,sleep:async ms=>{now+=ms;}});
   assert.equal(opened,1);assert.equal(out.text,report.text);
 });
+
+test('Perplexity Chinese percent-encoded URLs are accepted by conversation()', () => {
+  const url = 'https://www.perplexity.ai/search/%E6%B7%B1%E5%BA%A6%E8%B0%83%E7%A0%94-abc123';
+  assert.equal(dr.conversation('perplexity', url), url);
+  assert.equal(dr.conversation('perplexity', 'https://www.perplexity.ai/search'), null);
+});
+
+test('viaGemini waits briefly for conversation URL redirect and tolerates ticking relative timestamps', async () => {
+  const clock = fakeClock();
+  const body = '完整深度研究报告正文。'.repeat(260);
+  let reads = 0;
+  const out = await dr.viaGemini({
+    question: '研究多智能体协作',
+    drive: async () => ({ report: '已开始' }),
+    read: async () => {
+      reads++;
+      if (reads <= 2) return { url: 'https://gemini.google.com/app', text: '正在跳转' };
+      if (reads === 3) return { url: 'https://gemini.google.com/app/conv9', text: '研究计划' };
+      return { url: 'https://gemini.google.com/app/conv9', text: body + '\n更新于 ' + reads + ' 分钟前' };
+    },
+    take: async () => ({ url: 'https://gemini.google.com/app/conv9', text: body + '\n更新于 9 分钟前', links: ['https://github.com/org/repo'] }),
+    now: clock.now, sleep: clock.sleep,
+  });
+  assert.equal(out.url, 'https://gemini.google.com/app/conv9');
+  assert.deepEqual(out.links, ['https://github.com/org/repo']);
+});
+
+test('settled ignores "Researching" earlier in report prose and settles frozen completed reports', () => {
+  const reportWithEarlyWord = 'Researching LLM agents is a key topic.\n' + '实验数据与对比分析。'.repeat(220);
+  assert.equal(dr.settled([reportWithEarlyWord, reportWithEarlyWord, reportWithEarlyWord], ''), true);
+  const tailWord = '实验数据与对比分析。'.repeat(220) + '正在研究下一步优化。';
+  assert.equal(dr.settled([tailWord, tailWord, tailWord], ''), false);
+  assert.equal(dr.settled([tailWord, tailWord, tailWord, tailWord, tailWord, tailWord], ''), true);
+});
+
+test('viaAgy accepts unclosed <<<BRIEF or structured markdown with URLs, while rejecting empty/short replies', async () => {
+  const body = '## 1. 主流学术路线\n代表工作见 https://arxiv.org/abs/2501.00001 。\n' + '详细分析与开源实现对比。'.repeat(30);
+  const unclosed = await dr.viaAgy({ question: 'q', run: async () => ({ output: '<<<BRIEF\n' + body }) });
+  assert.equal(unclosed.by, 'antigravity');
+  assert.deepEqual(unclosed.links, ['https://arxiv.org/abs/2501.00001']);
+
+  const plain = await dr.viaAgy({ question: 'q', run: async () => ({ output: '```markdown\n' + body + '\n```' }) });
+  assert.equal(plain.by, 'antigravity');
+  assert.deepEqual(plain.links, ['https://arxiv.org/abs/2501.00001']);
+
+  await assert.rejects(dr.viaAgy({ question: 'q', run: async () => ({ output: '暂时无法联网' }) }), /没有交回简报/);
+});

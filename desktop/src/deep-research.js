@@ -21,11 +21,18 @@ const POLL_MS = 45 * 1000;
 const FIRST_LOOK_MS = 4 * 60 * 1000;       // Deep Research never finishes sooner; reading earlier only sees the plan
 const LONGEST_MS = 65 * 60 * 1000;         // Google stops a research at 60 minutes
 const STILL = 3;                           // this many readings in a row with the same text: the report is written
+const FROZEN_STILL = 6;                    // unchanged for 4.5+ min after a long report grew: finished even if prose mentions "researching"
 const MIN_REPORT = 1500;                   // fewer new characters than this is not a report
 const REPORT_LIMIT = 30000;                // what goes into the floor's prompt
 const STARTED = /【汇报】\s*已开始/;
+const URL_WAIT_TRIES = 5;
+const URL_WAIT_MS = 2000;
 // Gemini's page while it is still working (Chinese and English interface).
 const WORKING = /正在研究|研究中…|正在浏览|正在分析|正在思考|Researching|Browsing|Analy[sz]ing results|Thinking…|Searching the web/i;
+const JITTER = /\b\d+\s*(?:sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours)\s+ago\b|just now|\d+\s*(?:秒|分钟|小时)前|刚刚/gi;
+function normalizeJitter(text) {
+  return String(text || '').replace(JITTER, '<time>').replace(/[ \t]+/g, ' ').trim();
+}
 const DEPTH_TIERS = Object.freeze({
   quick: Object.freeze({ id: 'quick', label: '快速摸底（约 2 分钟）', useDeepResearch: false, paperLimit: 12, snowball: false }),
   standard: Object.freeze({ id: 'standard', label: '标准多平台调研（约 5 分钟）', useDeepResearch: true, paperLimit: 30, snowball: true }),
@@ -132,9 +139,17 @@ function questionFor(goal, context = '') {
 function settled(readings, startedText) {
   if (readings.length < STILL) return false;
   const last = readings.slice(-STILL);
-  if (!last.every(t => t === last[0])) return false;
-  if (WORKING.test(last[0].slice(-4000))) return false;
-  return last[0].length - String(startedText || '').length >= MIN_REPORT;
+  const norm = last.map(normalizeJitter);
+  if (!norm.every(t => t === norm[0])) return false;
+  if (last[0].length - String(startedText || '').length < MIN_REPORT) return false;
+  // Check live status text only near the bottom of the page; if the report stays byte-frozen for FROZEN_STILL
+  // consecutive polls (4.5+ min), treat it as completed even if its own concluding prose mentions "正在研究"/"Researching".
+  if (WORKING.test(last[0].slice(-600))) {
+    if (readings.length < FROZEN_STILL) return false;
+    const frozen = readings.slice(-FROZEN_STILL).map(normalizeJitter);
+    if (!frozen.every(t => t === frozen[0])) return false;
+  }
+  return true;
 }
 
 // The page as the report: its text, and the outside links it cites (Google's own pages are left out).
@@ -174,7 +189,7 @@ function sessionPath(root, folder, request, engine) {
   return path.join(root, key, 'session.json');
 }
 function conversation(engine, raw) {
-  const route = { gemini: /^\/(?:u\/\d+\/)?app\/[\w-]+\/?$/, chatgpt: /^(?:\/g\/[\w-]+)?\/c\/[\w-]+\/?$/, perplexity: /^\/search\/[\w.-]+\/?$/ };
+  const route = { gemini: /^\/(?:u\/\d+\/)?app\/[\w-]+\/?$/, chatgpt: /^(?:\/g\/[\w-]+)?\/c\/[\w-]+\/?$/, perplexity: /^\/search\/[^/]+\/?$/ };
   try {
     const url = new URL(raw);
     if (url.protocol !== 'https:' || url.username || url.password || url.port || !ENGINES[engine]?.host.test(url.hostname)
@@ -217,8 +232,13 @@ async function viaGemini({ question, drive, read, take, resumeUrl = null, sessio
     const { report } = await drive(startPromptFor(engine, decompose ? decomposeQuestion(question) : question), signal);
     if (!STARTED.test('【汇报】' + String(report || '').replace(/^【汇报】/, ''))) throw new Error(String(report || '没能开始 Deep Research').replace(/^没开始[:：]?\s*/, '').slice(0, 200) || '没能开始 Deep Research');
     signal?.throwIfAborted();
-    const first = await read();
-    expected = conversation(engine, first?.url);
+    let first = null;
+    for (let attempt = 0; attempt < URL_WAIT_TRIES; attempt++) {
+      first = await read().catch(() => null);
+      expected = conversation(engine, first?.url);
+      if (expected) break;
+      if (attempt + 1 < URL_WAIT_TRIES) await sleep(URL_WAIT_MS, signal);
+    }
     if (!expected) throw new Error('读不到刚开始研究的对话地址');
     began = now();
     startedText = String(first.text || '').slice(0, 4000);
@@ -241,28 +261,40 @@ async function viaGemini({ question, drive, read, take, resumeUrl = null, sessio
       if (conversation(engine, page.url) !== expected) throw new Error('小窗已离开原来的研究对话，已保留原对话地址');
       misses = 0;
       readings.push(page.text);
-      if (readings.length > STILL) readings.shift();
+      if (readings.length > FROZEN_STILL) readings.shift();
       if (settled(readings, startedText)) {
         const result = await take();
         signal?.throwIfAborted();
         if (conversation(engine, result?.url) !== expected) throw new Error('取回报告时已离开原来的研究对话');
-        if (result.text === page.text) {
+        if (normalizeJitter(result.text) === normalizeJitter(page.text)) {
           clearSession(sessionFile);
           return { by: engine, ...reportFrom(result), url: expected };
         }
       }
-      if (now() - began >= LONGEST_MS && (WORKING.test(page.text) || readings.length >= STILL))
+      if (now() - began >= LONGEST_MS && (WORKING.test(page.text.slice(-600)) || readings.length >= STILL))
         throw new Error('原对话暂时还没有可取回的完整报告');
     }
     await sleep(POLL_MS, signal);
   }
 }
 
+function extractBrief(output) {
+  const raw = String(output || '').trim();
+  const closed = raw.match(/<<<BRIEF\s*([\s\S]+?)\s*BRIEF>>>/);
+  if (closed) return closed[1].trim();
+  const open = raw.match(/<<<BRIEF\s*([\s\S]+)$/);
+  if (open) return open[1].replace(/\s*BRIEF>>>\s*$/, '').trim();
+  // Accept substantial structured briefs even when the model omitted <<<BRIEF wrapper tags.
+  if (raw.length >= 300 && (/https?:\/\//.test(raw) || /(?:^|\n)#+\s|\n\s*[1-4][.)、]/.test(raw))) {
+    return raw.replace(/^```(?:markdown|md)?\s*/i, '').replace(/\s*```$/, '').trim();
+  }
+  return '';
+}
+
 // 2. Antigravity searches the web. run(prompt, signal) -> { output }.
 async function viaAgy({ question, run, signal = null }) {
   const result = await run(agyPrompt(question), signal);
-  const match = String(result?.output || '').match(/<<<BRIEF\s*([\s\S]+?)\s*BRIEF>>>/);
-  const text = match ? match[1].trim() : '';
+  const text = extractBrief(result?.output);
   if (text.length < 300) throw new Error('联网调研没有交回简报');
   const links = [...new Set(text.match(/https?:\/\/[^\s)）\]】>，。、"']+/g) || [])].slice(0, 80);
   return { by: 'antigravity', text, links, url: '' };
@@ -288,5 +320,6 @@ async function research({ question, gemini, chatgpt = null, perplexity = null, a
 module.exports = {
   research, viaGemini, viaAgy, questionFor, decomposeQuestion, settled, reportFrom, asMarkdown, forPrompt,
   startPrompt, startPromptFor, agyPrompt, sessionPath, readSession, saveSession, clearSession,
+  conversation, normalizeJitter, extractBrief,
   ENGINES, DEPTH_TIERS, POLL_MS, FIRST_LOOK_MS, LONGEST_MS, MIN_REPORT, WORKING,
 };

@@ -16,15 +16,26 @@ const PARTITION = 'persist:super-agent-browser';
 const BAR_HEIGHT = 92;
 const WORLD = 1001;                         // the isolated JS world the page scripts run in (the site's own scripts cannot see them)
 const TEXT_LIMIT = 12000;
-const CONTROLS_LIMIT = 150;
+const CONTROLS_LIMIT = 240;
 const LOAD_MS = 20000;
 const HOLD_MS = 15 * 60 * 1000;             // the longest an action waits for the person to hand back or answer
 const LOGIN_MS = 15 * 60 * 1000;
 
 // Words on a button (or Enter in a form) that mean "this cannot be taken back": asked every time.
 const RISKY = /付款|支付|付钱|购买|买入|立即购|下单|结算|提交订单|确认订单|转账|汇款|充值|打赏|捐款|发送|发布|发表|提交|上传|删除|移除|清空|注销|退订|取消订阅|解绑|确认|同意|授权|签署|签约|预订|预约|报名|申请|\b(?:pay|buy|purchase|checkout|place order|order now|send|post|publish|submit|upload|delete|remove|destroy|erase|transfer|donate|confirm|authori[sz]e|agree|sign|book|reserve|apply|unsubscribe)\b/i;
+// Never waved through by trust(), whatever the trusted words say: money, subscriptions and deleting stay asked every time.
+const NEVER_TRUSTED = /付款|支付|付钱|购买|买入|立即购|下单|结算|订阅|升级|充值|转账|汇款|删除|移除|清空|注销|\b(?:pay|buy|purchase|checkout|order|subscribe|upgrade|delete|remove|erase|destroy)\b/i;
 // Enter in a search box is not risky.
 const SEARCHY = /搜索|查找|搜一下|search|find|query|\bq\b/i;
+
+// Strip Electron and app-name tokens from the session User-Agent so Google Sign-In and anti-bot checks treat the pane as Chrome.
+function cleanUserAgent(ua) {
+  return String(ua || '')
+    .replace(/\s*Electron\/[^\s]+/gi, '')
+    .replace(/\s*(?:super[- ]?agent(?:-desktop)?|superagent)\/[^\s]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
 
 // ---- scripts run inside the page (isolated world): plain functions turned into source with their argument -------------------
 function pageRead(limits) {
@@ -55,33 +66,58 @@ function pageRead(limits) {
     || el.placeholder || el.innerText || el.value || el.title || el.getAttribute('alt') || el.name || '').slice(0, 80);
   const roots = walkRoots(document);
   for (const r of roots) for (const old of r.querySelectorAll('[data-sa-n]')) old.removeAttribute('data-sa-n');
-  const picked = [];
   let hasPassword = false;
-  const selector = 'a[href],button,input,textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=""],[contenteditable=true],summary';
+  const selector = 'a[href],button,input,textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=option],[role=radio],[role=checkbox],[role=switch],[role=textbox],[contenteditable=""],[contenteditable=true],summary';
+  // Prioritize active popups/overlays/menus and inputs over long sidebar history lists so Deep Research menus and composers are never truncated.
+  const overlaySel = '[role=menu],[role=listbox],[role=dialog],[aria-modal=true],.cdk-overlay-container,[data-radix-popper-content-wrapper],[data-floating-ui-portal]';
+  const sidebarSel = 'nav,aside,[role=navigation]';
+  const buckets = [[], [], []];
+  const seenEls = new Set();
   for (const r of roots) {
     if (r.querySelector('input[type=password]')) hasPassword = true;
     const all = r.querySelectorAll(selector);
     for (const el of all) {
-      if (picked.length >= limits.controls) break;
+      if (seenEls.has(el)) continue;
+      seenEls.add(el);
       if (!visible(el) || el.disabled || (el.tagName === 'INPUT' && el.type === 'hidden')) continue;
-      const n = picked.length + 1;
-      el.setAttribute('data-sa-n', String(n));
       const tag = el.tagName.toLowerCase();
+      const role = (el.getAttribute('role') || '').toLowerCase();
       const type = (el.getAttribute('type') || '').toLowerCase();
-      let kind = '按钮';
-      if (tag === 'a' || el.getAttribute('role') === 'link') kind = '链接';
-      else if (tag === 'select') kind = '下拉框';
-      else if (tag === 'textarea' || el.isContentEditable) kind = '输入框';
-      else if (tag === 'input' && ['checkbox', 'radio'].includes(type)) kind = el.checked ? '已勾选' : '勾选框';
-      else if (tag === 'input' && type === 'password') kind = '密码框（AI 不填，请让用户自己填）';
-      else if (tag === 'input' && type === 'file') kind = '选文件（AI 不选）';
-      else if (tag === 'input' && !['button', 'submit', 'reset', 'image'].includes(type)) kind = '输入框';
-      let line = '[' + n + '] ' + kind + '「' + labelOf(el) + '」';
-      if (kind === '输入框' && tag !== 'textarea' && !el.isContentEditable && el.value) line += ' 现在是「' + clean(el.value).slice(0, 60) + '」';
-      if (tag === 'select') line += ' 选项：' + Array.from(el.options).slice(0, 12).map(o => clean(o.text)).join(' / ');
-      picked.push(line);
+      const isEditable = tag === 'textarea' || el.isContentEditable || role === 'textbox'
+        || (tag === 'input' && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'hidden'].includes(type));
+      let inOverlay = false;
+      let inSidebar = false;
+      try { inOverlay = Boolean(el.closest && el.closest(overlaySel)); } catch { inOverlay = false; }
+      try { inSidebar = Boolean(el.closest && el.closest(sidebarSel)); } catch { inSidebar = false; }
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { top: 0, bottom: 0, left: 0, right: 0 };
+      const inView = rect.bottom >= 0 && rect.top <= (window.innerHeight || 900) && rect.right >= 0 && rect.left <= (window.innerWidth || 1200);
+      const bucket = (inOverlay || isEditable) ? 0 : (inView && !inSidebar ? 1 : 2);
+      buckets[bucket].push(el);
     }
-    if (picked.length >= limits.controls) break;
+  }
+  const ordered = buckets[0].concat(buckets[1], buckets[2]).slice(0, limits.controls);
+  const picked = [];
+  for (const el of ordered) {
+    const n = picked.length + 1;
+    el.setAttribute('data-sa-n', String(n));
+    const tag = el.tagName.toLowerCase();
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const ariaChecked = el.getAttribute('aria-checked');
+    let kind = '按钮';
+    if (tag === 'a' || role === 'link') kind = '链接';
+    else if (tag === 'select') kind = '下拉框';
+    else if (tag === 'textarea' || el.isContentEditable || role === 'textbox') kind = '输入框';
+    else if (role === 'menuitem' || role === 'menuitemradio' || role === 'menuitemcheckbox' || role === 'option') kind = ariaChecked === 'true' ? '已选菜单项' : '菜单项';
+    else if (role === 'switch' || role === 'radio' || role === 'checkbox') kind = ariaChecked === 'true' ? '已勾选' : '勾选框';
+    else if (tag === 'input' && ['checkbox', 'radio'].includes(type)) kind = el.checked ? '已勾选' : '勾选框';
+    else if (tag === 'input' && type === 'password') kind = '密码框（AI 不填，请让用户自己填）';
+    else if (tag === 'input' && type === 'file') kind = '选文件（AI 不选）';
+    else if (tag === 'input' && !['button', 'submit', 'reset', 'image'].includes(type)) kind = '输入框';
+    let line = '[' + n + '] ' + kind + '「' + labelOf(el) + '」';
+    if (kind === '输入框' && tag !== 'textarea' && !el.isContentEditable && el.value) line += ' 现在是「' + clean(el.value).slice(0, 60) + '」';
+    if (tag === 'select') line += ' 选项：' + Array.from(el.options).slice(0, 12).map(o => clean(o.text)).join(' / ');
+    picked.push(line);
   }
   return {
     title: document.title, url: location.href,
@@ -124,16 +160,33 @@ function pageFind(n) {
   const form = el.form || el.closest('form');
   const clean = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const tag = el.tagName.toLowerCase();
+  const role = (el.getAttribute('role') || '').toLowerCase();
   const type = (el.getAttribute('type') || '').toLowerCase();
   return {
     tag, type, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), w: r.width, h: r.height,
     label: clean(el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || el.name),
     submit: tag === 'button' ? (type === '' || type === 'submit') && Boolean(form) : tag === 'input' && ['submit', 'image'].includes(type),
     loginForm: Boolean(form && form.querySelector('input[type=password]')),
-    editable: tag === 'textarea' || el.isContentEditable || (tag === 'input' && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'password', 'hidden'].includes(type)),
+    editable: tag === 'textarea' || el.isContentEditable || role === 'textbox' || (tag === 'input' && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'password', 'hidden'].includes(type)),
     secret: tag === 'input' && ['password', 'file'].includes(type),
     select: tag === 'select',
   };
+}
+
+function pageClick(n) {
+  const queue = [document], seen = new Set([document]);
+  let el = null;
+  while (queue.length && !el) {
+    const cur = queue.shift();
+    el = cur.querySelector('[data-sa-n="' + n + '"]');
+    if (!el) for (const node of cur.querySelectorAll('*')) {
+      if (node.shadowRoot && !seen.has(node.shadowRoot)) { seen.add(node.shadowRoot); queue.push(node.shadowRoot); }
+      if (node.tagName === 'IFRAME') { try { if (node.contentDocument && !seen.has(node.contentDocument)) { seen.add(node.contentDocument); queue.push(node.contentDocument); } } catch { /* cross-origin */ } }
+    }
+  }
+  if (!el) return false;
+  el.click();
+  return true;
 }
 
 function pageFocus(n) {
@@ -151,6 +204,43 @@ function pageFocus(n) {
   el.focus();
   if (el.select) el.select();
   else if (el.isContentEditable) { const range = document.createRange(); range.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
+  return true;
+}
+
+// Fallback when an unfocused WebContents drops wc.insertText: populates the focused input/contenteditable directly via DOM APIs.
+function pageVerifyOrSetFill(arg) {
+  const queue = [document], seen = new Set([document]);
+  let el = null;
+  while (queue.length && !el) {
+    const cur = queue.shift();
+    el = cur.querySelector('[data-sa-n="' + arg.n + '"]');
+    if (!el) for (const node of cur.querySelectorAll('*')) {
+      if (node.shadowRoot && !seen.has(node.shadowRoot)) { seen.add(node.shadowRoot); queue.push(node.shadowRoot); }
+      if (node.tagName === 'IFRAME') { try { if (node.contentDocument && !seen.has(node.contentDocument)) { seen.add(node.contentDocument); queue.push(node.contentDocument); } } catch { /* cross-origin */ } }
+    }
+  }
+  if (!el) return false;
+  const current = el.isContentEditable ? String(el.innerText || el.textContent || '').trim() : String(el.value || '').trim();
+  if (!arg.value || current.length > 0) return true;
+  el.focus();
+  if (el.isContentEditable) {
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(range);
+      if (typeof document.execCommand === 'function' && document.execCommand('insertText', false, arg.value)) return true;
+    } catch { /* fallback below */ }
+    el.textContent = arg.value;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  }
+  const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  if (setter) setter.call(el, arg.value); else el.value = arg.value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
   return true;
 }
 
@@ -265,7 +355,7 @@ class BrowserPane {
   trustedHere(label) {
     const t = this.trusted;
     if (!t || !this.view) return false;
-    return t.host.test(hostOf(this.view.webContents.getURL())) && (label == null || t.words.test(String(label)));
+    return t.host.test(hostOf(this.view.webContents.getURL())) && (label == null || (t.words.test(String(label)) && !NEVER_TRUSTED.test(String(label))));
   }
 
   session() { return this.electron.session.fromPartition(PARTITION); }
@@ -279,6 +369,10 @@ class BrowserPane {
     const ses = this.session();
     if (!this.sessionReady) {
       this.sessionReady = true;
+      if (typeof ses.getUserAgent === 'function' && typeof ses.setUserAgent === 'function') {
+        const cleaned = cleanUserAgent(ses.getUserAgent());
+        if (cleaned) ses.setUserAgent(cleaned);
+      }
       ses.setPermissionRequestHandler((_wc, permission, done) => done(permission === 'clipboard-sanitized-write'));
       ses.on('will-download', (_event, item) => {
         fs.mkdirSync(this.downloads, { recursive: true });
@@ -406,11 +500,12 @@ class BrowserPane {
         const risk = riskOf(found);
         say('点「' + (found.label || '第 ' + n + ' 个') + '」');
         if (risk && !this.trustedHere(found.label) && !(await this.confirm(risk))) return { refused: true, note: '用户没有同意' + risk + '。不要再试这一步，换别的办法或在汇报里说明。' };
+        if (typeof wc.focus === 'function') wc.focus();
         if (found.w > 0 && found.h > 0) {
           await this.settle(150);
           for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x: found.x, y: found.y, button: 'left', clickCount: 1 });
         } else {
-          await this.run(function (k) { const el = document.querySelector('[data-sa-n="' + k + '"]'); if (el) el.click(); return true; }, n);
+          await this.run(pageClick, n);
         }
         await this.settle(1200);
         return this.readNow();
@@ -423,9 +518,13 @@ class BrowserPane {
         say('在「' + (found.label || '第 ' + n + ' 个') + '」里填字');
         if (found.select) { const r = await this.run(pageChoose, { n, value }); return r === 'ok' ? this.readNow() : { error: r }; }
         if (!found.editable) return { error: '第 ' + n + ' 个不是输入框' };
+        if (typeof wc.focus === 'function') wc.focus();
         await this.run(pageFocus, n);
+        await this.settle(50);
         if (value) wc.insertText(value); else wc.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' });
-        await this.settle(300);
+        await this.settle(200);
+        if (value) await this.run(pageVerifyOrSetFill, { n, value });
+        await this.settle(100);
         return { ok: true, note: '已填好。要提交的话点提交按钮，或者 press_key Enter。' };
       }
       case 'press_key': {
@@ -436,6 +535,7 @@ class BrowserPane {
           const risk = enterRisk(await this.run(pageFocused));
           if (risk && !this.trustedHere(null) && !(await this.confirm(risk))) return { refused: true, note: '用户没有同意' + risk + '。' };
         }
+        if (typeof wc.focus === 'function') wc.focus();
         wc.sendInputEvent({ type: 'keyDown', keyCode: key });
         if (key === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: '\r' });
         wc.sendInputEvent({ type: 'keyUp', keyCode: key });
@@ -515,4 +615,7 @@ class BrowserPane {
   }
 }
 
-module.exports = { pageReport, pageRead, BrowserPane, PARTITION, riskOf, enterRisk, webAddress, RISKY };
+module.exports = {
+  pageReport, pageRead, pageClick, pageVerifyOrSetFill, cleanUserAgent,
+  BrowserPane, PARTITION, CONTROLS_LIMIT, riskOf, enterRisk, webAddress, RISKY, NEVER_TRUSTED,
+};
