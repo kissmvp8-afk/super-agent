@@ -101,7 +101,15 @@ test('preflight.detectTestRunner detects pnpm, yarn, pytest (with unittest fallb
 test('preflight.commandSpec routes Windows .cmd/.bat shims via cmd.exe to avoid Node EINVAL', () => {
   const winCmd = preflight.commandSpec('npm.cmd', ['test', '--silent'], { platform: 'win32', env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' } });
   assert.equal(winCmd.file, 'C:\\Windows\\System32\\cmd.exe');
-  assert.deepEqual(winCmd.args, ['/d', '/s', '/c', 'npm.cmd', 'test', '--silent']);
+  assert.deepEqual(winCmd.args, ['/d', '/s', '/c', '"npm.cmd test --silent"']);
+  assert.equal(winCmd.verbatim, true);
+  // a path with spaces keeps its own quotes inside the outer pair that `cmd /s /c` strips
+  const spaced = preflight.commandSpec('C:\\Users\\John Smith\\app\\node_modules\\.bin\\tsc.cmd', ['--noEmit', '--pretty', 'false'], { platform: 'win32', env: {} });
+  assert.equal(spaced.file, 'cmd.exe');
+  assert.deepEqual(spaced.args, ['/d', '/s', '/c', '""C:\\Users\\John Smith\\app\\node_modules\\.bin\\tsc.cmd" --noEmit --pretty false"']);
+  // anything cmd.exe would expand is refused, not guessed at
+  assert.equal(preflight.commandSpec('C:\\100%\\tsc.cmd', [], { platform: 'win32', env: {} }), null);
+  assert.equal(preflight.commandSpec('C:\\a!b\\tsc.cmd', [], { platform: 'win32', env: {} }), null);
   const winExe = preflight.commandSpec('go.exe', ['vet', './...'], { platform: 'win32', env: {} });
   assert.equal(winExe.file, 'go.exe');
   assert.deepEqual(winExe.args, ['vet', './...']);

@@ -25,23 +25,33 @@ const NO_TEST_PLACEHOLDER = /no test specified/i;
 
 // On Windows (Node 22+/24+ CVE-2024-27980 hardening), execFile() rejects .cmd/.bat shims with EINVAL unless routed via cmd.exe.
 // All preflight commands use constant arguments or validated project-internal paths (never raw user text).
+// The command line is quoted here and passed verbatim: with `/s /c "<line>"` cmd strips exactly the outer pair of quotes, so a
+// quoted path with spaces (C:\Users\John Smith\...) survives. Node's own quoting would put the path's quotes outermost and /s
+// would strip those instead. Anything cmd would still expand or split (", %, !, line breaks) is refused rather than guessed at.
+const CMD_UNSAFE = /["%!\r\n]/;
 function commandSpec(file, args, { platform = process.platform, env = process.env } = {}) {
   if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(String(file || ''))) {
+    const parts = [file, ...args].map(String);
+    if (parts.some(a => CMD_UNSAFE.test(a))) return null;
+    const quote = a => (a === '' || /[\s&()^|<>,;=]/.test(a) ? '"' + a + '"' : a);
     const comspec = (env && (env.ComSpec || env.COMSPEC)) || 'cmd.exe';
-    return { file: comspec, args: ['/d', '/s', '/c', file, ...args] };
+    return { file: comspec, args: ['/d', '/s', '/c', '"' + parts.map(quote).join(' ') + '"'], verbatim: true };
   }
   return { file, args };
 }
 
 function runCmd(file, args, { cwd, env, timeout, platform = process.platform }) {
   const spec = commandSpec(file, args, { platform, env });
+  if (!spec) return Promise.resolve({ ok: false, code: 1, timedOut: false, missing: true, stdout: '', stderr: '' });
   return new Promise(resolve => {
-    execFile(spec.file, spec.args, { cwd, env, timeout, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(spec.file, spec.args, { cwd, env, timeout, windowsHide: true, maxBuffer: 2 * 1024 * 1024,
+      windowsVerbatimArguments: Boolean(spec.verbatim) }, (error, stdout, stderr) => {
       resolve({
         ok: !error,
         code: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
         timedOut: Boolean(error && error.killed),
-        missing: Boolean(error && error.code === 'ENOENT'),
+        // through cmd.exe a missing program is exit code 9009 ("is not recognized"), not ENOENT
+        missing: Boolean(error && (error.code === 'ENOENT' || (spec.verbatim && error.code === 9009))),
         stdout: String(stdout || ''),
         stderr: String(stderr || ''),
       });
