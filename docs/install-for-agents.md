@@ -5,7 +5,7 @@
 ## 先知道的三件事
 
 * 桌面软件的代码已在默认分支 `main`，直接克隆即可。
-* Windows 用户可以直接去仓库的 Releases 页面下载 `SuperAgent-Setup-<版本>.exe`（预发布版，旁边有 sha256 文件可核对），不用 AI 助手。其他系统，或想自己从源码装，用下面的步骤。
+* Windows 用户可以直接去公开仓库 [super-agent-releases 的 Releases 页面](https://github.com/kissmvp8-afk/super-agent-releases/releases)下载 `SuperAgent-Setup-<版本>.exe`（预发布版，旁边有 sha256 文件可核对），不用 AI 助手。其他系统，或想自己从源码装，用下面的步骤。
 * 安装包没有代码签名，Windows 第一次打开会提示“未知发布者”，点“更多信息 → 仍要运行”。
 
 ## 给 AI 助手的话

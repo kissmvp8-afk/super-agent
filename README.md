@@ -5,7 +5,7 @@ Super Agent 是一个**桌面端 AI 多智能体工作台**（Electron + 本地 
 ## 快速开始（桌面端）
 
     cd desktop && npm ci && npm start       # 需要 Node 24+、Python 3.10+、git
-    node --test desktop/test/*.test.js      # 桌面端测试
+    cd desktop && npm test                  # 桌面端测试（在 desktop 目录里跑）
     python3 -m unittest discover -s tests -v
 
 安装与打包（Windows / macOS）见 [docs/desktop-installer.md](docs/desktop-installer.md)，开发约定见 [CLAUDE.md](CLAUDE.md) 与 [desktop/README.md](desktop/README.md)。
