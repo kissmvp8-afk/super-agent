@@ -110,6 +110,14 @@ jobs:
       - name: Window test (macOS)
         if: runner.os == 'macOS'
         run: node test/e2e.js
+      - name: Package check (macOS .dmg)
+        if: runner.os == 'macOS'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          node build/build-tailnet.js
+          npx electron-builder --mac --publish never
+          ls -lh dist/SuperAgent-*-mac-*.dmg
 
   desktop-installer:
     # The Windows installer (docs/desktop-installer.md): it carries its own Python, Node.js (with npm) and Git, each downloaded from

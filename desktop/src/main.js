@@ -4873,10 +4873,24 @@ app.whenReady().then(async () => {
   setInterval(()=>building?.maintain?.().catch(()=>{}),60000).unref();
   setInterval(() => remindSnoozed().catch(() => {}), 60000).unref();
   clean(); check(); remindSnoozed().catch(() => {});
+  const appUpdateMod = require('./app-update');
+  const appUpdater = new appUpdateMod.AppUpdater({
+    currentVersion: app.getVersion(),
+    cacheFile: path.join(app.getPath('userData'), 'app-update.json'),
+    fetcher: updateFetch,
+  });
+  appUpdateMod.register({
+    updater: appUpdater,
+    handle,
+    send,
+    shell,
+    downloadsDir: () => app.getPath('downloads'),
+  });
   createWindow();
   budget.update();
   resumeWork();
   window.once('ready-to-show', () => {
+    appUpdater.check({ force: false }).then(v => { if (v.hasUpdate) send('app-update:changed', v); }).catch(() => {});
     checkCutOffUpdates().catch(() => {}).finally(() => {
       // every chosen AI is started once with --version, so work is never handed to one that cannot start
       Promise.all(settings.available.map(id => providers.detect(id, { latest: false }).catch(() => null)))
