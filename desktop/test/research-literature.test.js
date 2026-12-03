@@ -170,7 +170,7 @@ test('a single passage must identify both alternatives before it can back both c
 
 test('two different catalogue records with identical original text count as one and cost one extraction',async()=>{
   let extractions=0;
-  const t={order:{sources:[],search:'braking',limit:2},why:'比较方法'};
+  const t={order:{sources:[],search:'braking',limit:2,minimum:2},why:'比较方法'};
   await assert.rejects(perform({t,folder:os.tmpdir(),lookup:async()=>[1,2].map(n=>({url:'https://arxiv.org/abs/0000.0000'+n,download:'paper'+n})),
     read:async()=>({text:quote}),offices:{call:async()=>{extractions++; return JSON.stringify({method:'对照',data:'实测',result:quote,relevance:'选方向',trust:'台架',quote});}}}),
     e=>e.needsMaterial && /已读 1 篇，尚缺 1 篇/.test(e.message));
@@ -415,4 +415,42 @@ test('the claim check falls back to the plan author when no other AI is connecte
     runAI: async (pid) => { asked.push(pid); return '{"ok":true,"restated":[]}'; } };
   await Research.prototype._claimCheck.call(self, { folder: '/tmp/x', request: 'r' }, 'claude', [{ claim: '外力扰动下也能停' }], { goal: 'g' });
   assert.deepEqual(asked, ['claude']);
+});
+
+// 2026-12-04, the person: the floor searches for itself, and asks for literature only when what it found is really not enough.
+const longAbstract = 'We study driver and pilot fatigue detection with a YOLO detector on cockpit video. ' + quote + '。 ' + 'Results on a simulator dataset are reported with precision and recall. '.repeat(3);
+const extractor = { call:async()=>JSON.stringify({title:'对照',data:'模拟器',method:'YOLO',result:quote,trust:'模拟',relevance:'可引用',quote}) };
+
+test('a reading limit is not a demand: one checkable paper answers an order with no stated minimum', async()=>{
+  const t={order:{sources:[],search:'braking',limit:6},why:'比较方法'};
+  const result=await perform({t,folder:os.tmpdir(),wide:{},lookup:async()=>[{url:'https://arxiv.org/abs/2411.00001',download:'one'}],
+    read:async()=>({text:quote}),offices:extractor});
+  assert.match(result,/已读 1 篇/);
+});
+
+test('before asking the person, the wider scholarly indexes are searched and an abstract can be read and checked', async()=>{
+  const asked=[];
+  const t={order:{sources:[],search:'YOLO pilot fatigue detection',alternative:'driver drowsiness detection deep learning',limit:3,minimum:2},why:'论文引用'};
+  const wide={
+    openalex:async(q,n,from)=>{asked.push(['openalex',q,from]);return [
+      {title:'Pilot fatigue detection with YOLO',year:2023,doi:'10.1234/pilot.1',link:'https://doi.org/10.1234/pilot.1',abstract:longAbstract},
+      {title:'No abstract here',year:2022,doi:'10.1234/none',link:'https://doi.org/10.1234/none',abstract:''},
+    ];},
+    arxiv:async(q)=>{asked.push(['arxiv',q]);return [{title:'Drowsy driver YOLOv8',year:2024,arxiv:'2401.00002',link:'https://arxiv.org/abs/2401.00002',abstract:longAbstract.replace('YOLO detector','YOLOv8 model')}];},
+    semanticscholar:async()=>{throw Error('Semantic Scholar 暂时不可用（429）');},
+  };
+  const reads=[];
+  const result=await perform({t,folder:os.tmpdir(),lookup:async()=>[],wide,read:async addr=>{reads.push(addr);return {text:'full text of the arXiv paper. '+quote};},offices:extractor});
+  assert.match(result,/已读 2 篇/);
+  assert.match(result,/仅据摘要/);
+  assert.deepEqual(reads,['https://arxiv.org/pdf/2401.00002'],'only an open archive is downloaded; a DOI paper is read from its abstract');
+  assert.equal(t.papers.find(p=>p.link==='https://doi.org/10.1234/pilot.1').depth,'摘要');
+  assert.ok(asked[0][2] <= new Date().getFullYear()-10,'the wide search looks back further than the last few years');
+});
+
+test('only when every library came back short is the person asked, and the message says where the floor looked', async()=>{
+  const t={order:{sources:[],search:'YOLO pilot fatigue detection',alternative:'pilot drowsiness',limit:3},why:'论文引用'};
+  const wide={openalex:async()=>[],semanticscholar:async()=>[]};
+  await assert.rejects(perform({t,folder:os.tmpdir(),lookup:async()=>[],wide,read:async()=>({text:quote}),offices:extractor}),
+    e=>e.needsMaterial && /已用「YOLO pilot fatigue detection」「pilot drowsiness」在/.test(e.message) && /OpenAlex/.test(e.message));
 });
