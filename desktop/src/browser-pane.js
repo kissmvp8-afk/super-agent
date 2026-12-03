@@ -23,6 +23,8 @@ const LOGIN_MS = 15 * 60 * 1000;
 
 // Words on a button (or Enter in a form) that mean "this cannot be taken back": asked every time.
 const RISKY = /付款|支付|付钱|购买|买入|立即购|下单|结算|提交订单|确认订单|转账|汇款|充值|打赏|捐款|发送|发布|发表|提交|上传|删除|移除|清空|注销|退订|取消订阅|解绑|确认|同意|授权|签署|签约|预订|预约|报名|申请|\b(?:pay|buy|purchase|checkout|place order|order now|send|post|publish|submit|upload|delete|remove|destroy|erase|transfer|donate|confirm|authori[sz]e|agree|sign|book|reserve|apply|unsubscribe)\b/i;
+// Never waved through by trust(), whatever the trusted words say: money, subscriptions and deleting stay asked every time.
+const NEVER_TRUSTED = /付款|支付|付钱|购买|买入|立即购|下单|结算|订阅|升级|充值|转账|汇款|删除|移除|清空|注销|\b(?:pay|buy|purchase|checkout|order|subscribe|upgrade|delete|remove|erase|destroy)\b/i;
 // Enter in a search box is not risky.
 const SEARCHY = /搜索|查找|搜一下|search|find|query|\bq\b/i;
 
@@ -353,7 +355,7 @@ class BrowserPane {
   trustedHere(label) {
     const t = this.trusted;
     if (!t || !this.view) return false;
-    return t.host.test(hostOf(this.view.webContents.getURL())) && (label == null || t.words.test(String(label)));
+    return t.host.test(hostOf(this.view.webContents.getURL())) && (label == null || (t.words.test(String(label)) && !NEVER_TRUSTED.test(String(label))));
   }
 
   session() { return this.electron.session.fromPartition(PARTITION); }
@@ -615,5 +617,5 @@ class BrowserPane {
 
 module.exports = {
   pageReport, pageRead, pageClick, pageVerifyOrSetFill, cleanUserAgent,
-  BrowserPane, PARTITION, CONTROLS_LIMIT, riskOf, enterRisk, webAddress, RISKY,
+  BrowserPane, PARTITION, CONTROLS_LIMIT, riskOf, enterRisk, webAddress, RISKY, NEVER_TRUSTED,
 };

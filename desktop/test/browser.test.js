@@ -321,3 +321,19 @@ test('Windows cmd.exe shim 参数转义保护含等号/引号/空格的 MCP 参�
     '"mcp_servers.browser.default_tools_approval_mode=\\"approve\\""',
   );
 });
+
+test('深度研究放行的按钮里，付款/订阅/删除仍然每次都问', () => {
+  const { BrowserPane } = require('../src/browser-pane');
+  const pane = Object.create(BrowserPane.prototype);
+  pane.view = { webContents: { getURL: () => 'https://gemini.google.com/app/abc' } };
+  pane.trust({ host: /(^|\.)gemini\.google\.com$/, words: /发送|send|提交|submit|开始|start|确认|confirm|研究|research|继续|continue/i });
+  assert.equal(pane.trustedHere('开始研究'), true);
+  assert.equal(pane.trustedHere('Send message'), true);
+  assert.equal(pane.trustedHere(null), true);
+  for (const label of ['确认付款', '确认订阅 Google One', 'Confirm purchase', '升级并继续', 'Delete research', '删除研究']) {
+    assert.equal(pane.trustedHere(label), false, label);
+  }
+  pane.view = { webContents: { getURL: () => 'https://example.com/' } };
+  assert.equal(pane.trustedHere('开始研究'), false);
+  pane.trust(null);
+});
