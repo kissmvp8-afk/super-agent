@@ -69,6 +69,7 @@ const ideaGuide = require('./idea-guide');
 const contextRules = require('./context-rules');
 const riskClassifier = require('./risk-classifier');
 const { Notifier } = require('./notify');
+const reportDigest = require('./report-digest');
 const floorActions = require('./floor-actions');
 const neighborhoodGuild = require('./neighborhood-guild');
 const { execFile } = require('node:child_process');
@@ -1980,6 +1981,7 @@ function registerActions() {
     // pictures the trial run took, and 免打扰 (no notifications on the phone either)
     listMessages: async folder => {
       const at = folder || projectInfo()?.folder;
+      if (at) sayHeldReports(at);   // the phone opened the conversation: what was kept while away is said now, as one summary
       return at && projectStore ? projectStore.get(at).messages : [];
     },
     routeChoice: (folder, message, choice) => routeChoice(folder || projectInfo()?.folder, message, choice),
@@ -3883,39 +3885,54 @@ function calmNotify(folder, eventKind, title, body) {
   }
 }
 
-// Concise hierarchical worker summary report into the Project Coordinator stream (never dumps raw step logs).
-function recordWorkerSummary(folder, kind, payload) {
+// A request's pause or error, said in the project coordinator's conversation (never raw step logs): which request, which module and
+// what the person is asked to decide (report-digest.js). While the person is away from the window, reports are kept and become one
+// summary when they are back (the window gets focus again, or the phone opens the conversation).
+const REPORT_ACTIONS = new Set(['finished', 'wait_person', 'blocked']);
+let awaySince = null;   // when the window last lost focus; null while the person is looking at it
+function personAway() {
+  return !window || window.isDestroyed() || !window.isFocused();
+}
+
+async function recordWorkerSummary(folder, kind, payload) {
   if (!projectStore || !folder) return;
   const reqId = payload && payload.request;
-  if (kind === 'paused' && payload.action === 'finished') {
-    projectStore.appendMessage(folder, {
-      role: 'report', kind: 'finished', requestId: reqId,
-      text: '一条需求的全部模块都已做好并体检通过，可以点开先试玩或放进项目文件夹了。',
-      dedupeKey: 'finished:' + reqId,
-    });
-    send('coordinator:changed', { folder });
-  } else if (kind === 'paused' && payload.action === 'wait_person') {
-    projectStore.appendMessage(folder, {
-      role: 'report', kind: 'wait_person', requestId: reqId,
-      text: '有模块正在等你验收或拍板，点开即可处理。',
-      dedupeKey: 'wait:' + reqId + ':' + Math.floor(Date.now() / 60000),
-    });
-    send('coordinator:changed', { folder });
-  } else if (kind === 'paused' && payload.action === 'blocked') {
-    projectStore.appendMessage(folder, {
-      role: 'report', kind: 'blocked', requestId: reqId,
-      text: '有模块自动尝试后仍卡住，等你点开看一下。',
-      dedupeKey: 'blocked:' + reqId + ':' + Math.floor(Date.now() / 60000),
-    });
-    send('coordinator:changed', { folder });
-  } else if (kind === 'error' && payload.message) {
-    projectStore.appendMessage(folder, {
-      role: 'report', kind: 'error', requestId: reqId,
-      text: '执行遇到问题：' + String(payload.message).slice(0, 120),
-      dedupeKey: 'err:' + reqId + ':' + String(payload.message).slice(0, 40),
-    });
-    send('coordinator:changed', { folder });
+  const action = kind === 'error' ? 'error' : kind === 'paused' && REPORT_ACTIONS.has(payload.action) ? payload.action : null;
+  if (!action || (action === 'error' && !payload.message)) return;
+  const [item, state] = await Promise.all([
+    reqId ? requireBackend().request('request.get', { folder, request: reqId }).catch(() => null) : null,
+    reqId && action !== 'error' ? requireBackend().request('work.state', { folder, request: reqId }).catch(() => null) : null,
+  ]);
+  const said = reportDigest.describe({ action, request: reqId || '', title: item?.text || '', state,
+    reason: payload.reason, message: payload.message });
+  if (!said) return;
+  const entry = { role: 'report', kind: said.kind, requestId: reqId, text: said.text, dedupeKey: said.key,
+    label: said.label, links: reqId ? [{ requestId: reqId, label: said.label }] : [] };
+  if (personAway()) {
+    if (awaySince === null) awaySince = Date.now();
+    projectStore.holdReport(folder, entry);
+    return;
   }
+  if (projectStore.appendMessage(folder, entry)) send('coordinator:changed', { folder });
+}
+
+// The person is back: what was kept for a project becomes one message (a single report is said as it is).
+function sayHeldReports(folder) {
+  if (!projectStore || !folder) return false;
+  const held = projectStore.takeHeld(folder);
+  const summary = reportDigest.summarize(held, { since: awaySince });
+  if (!summary) return false;
+  const covers = held.map(h => h.dedupeKey).filter(Boolean);
+  const msg = projectStore.appendMessage(folder, { role: 'report', kind: summary.kind, text: summary.text, links: summary.links,
+    ...(summary.links.length === 1 ? { requestId: summary.links[0].requestId } : {}), covers });
+  if (msg) send('coordinator:changed', { folder });
+  return Boolean(msg);
+}
+
+function welcomeBack() {
+  if (!projectStore) return;
+  for (const folder of projectStore.heldFolders()) sayHeldReports(folder);
+  awaySince = null;
 }
 
 // Every accepted module goes into your library (this computer only), once: the files that module added or changed, from the
@@ -4345,6 +4362,8 @@ function createWindow() {
   });
   window.once('ready-to-show', () => { window.show(); budget?.update(); });
   window.on('close', event => holdUpdates(event) || holdClose(event));
+  window.on('blur', () => { if (awaySince === null) awaySince = Date.now(); });
+  window.on('focus', () => welcomeBack());
   window.loadFile(PAGE);
 }
 
@@ -4534,7 +4553,7 @@ app.whenReady().then(async () => {
       if ((kind === 'paused' || kind === 'error') && !muted) {
         notifier.tell(kind, { folder, request: payload.request, action: payload.action, reason: payload.reason || payload.message });
       }
-      recordWorkerSummary(folder, kind, payload);   // the project coordinator's log only; the notifier above already told the person
+      recordWorkerSummary(folder, kind, payload).catch(() => {});   // the project coordinator's log only; the notifier above already told the person
       send('work:event', { kind, ...payload });
       tellPhone('work', payload.request);
       stayAwake();

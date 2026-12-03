@@ -6908,6 +6908,7 @@
     requestAnimationFrame(syncScrollBottom);
   }
 
+  const shortTitle = text => { const t = Array.from(String(text || '').trim().split(/\r?\n/)[0]); return t.length ? (t.length > 12 ? t.slice(0, 11).join('') + '…' : t.join('')) : '这条任务'; };
   function openById(requestId) {
     const found = requestsById.get(requestId);
     if (found) { openOutline(found); return; }
@@ -7044,6 +7045,12 @@
     if (m.route && m.route.requestId) {
       const row = el('div', 'hub-suggest-actions');
       row.append(button(m.kind === 'route' ? '打开原任务处理' : '打开这条任务', 'secondary', () => openById(m.route.requestId)));
+      box.append(row);
+    } else if (m.role === 'report' && Array.isArray(m.links) && m.links.length) {
+      // 直达: one button per request the report talks about (a summary of the time away can name several)
+      const row = el('div', 'hub-suggest-actions');
+      const many = m.links.length > 1;
+      for (const link of m.links) row.append(button(many ? (link.label || '查看') + ' · ' + shortTitle(requestsById.get(link.requestId)?.text) : (link.label || '查看这条任务'), 'secondary', () => openById(link.requestId)));
       box.append(row);
     } else if (m.role === 'report' && m.requestId) {
       const row = el('div', 'hub-suggest-actions');
