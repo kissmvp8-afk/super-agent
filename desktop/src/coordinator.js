@@ -120,6 +120,24 @@ const BARE_GO_ON = /^(?:请|那|好的?|嗯|ok|okay)?[，,\s]*(?:你|你们|大�
 function bareGoOn(text) {
   return BARE_GO_ON.test(String(text || '').trim());
 }
+// Polite requests phrased as questions ("能不能帮我把按钮改成蓝色？", "可以加个导出吗？") are actionable asks when the
+// coordinator AI classifies them as create_request, unlike pure status questions ("还在跑吗？", "为什么没动").
+const POLITE_REQUEST_RE = /^(?:请问|麻烦(?:你)?|可以|能|能不能|可不可以|帮我|请帮我).{0,10}(?:帮我|给我)?(?:把|将|给|加|添|新增|增加|改|修改|修|修复|做|实现|写|删|删除|去掉|优化|调整|换|生成|导出|跑|查|调研)/;
+function isPoliteRequest(text) {
+  return POLITE_REQUEST_RE.test(String(text || '').trim());
+}
+// Opinions, background clues, discussion prompts, and corrections belong to the coordinator AI's 4-way chat, never to the
+// zero-reply direct-ticket shortcut.
+const DISCUSSION_OR_CLUE_RE = /(?:我觉得|我认为|感觉|貌似|好像|听说|先聊聊|聊一?聊|讨论|商量|建议|思路|怎么看|合不合适|可行吗|行不行|是不是|数据源|数据集(?:来源|是|在|有)|参考(?:资料|论文|仓库)|不是(?:怎么算|这个意思|要你|让你))/;
+const EXPLICIT_ACTION_RE = /^(?:请|帮我|麻烦(?:你)?|先|再|把|将|给|做|做一个|做个|加|加一个|新增|增加|改|修改|修|修复|实现|开发|写|删|删除|去掉|优化|调整|换|生成|导出|调研|跑|训练|实验|继续把|接着把|刚才那个|上次那个)/;
+function explicitTaskRoute(text, open = [], tuning = null) {
+  const input = String(text || '').trim();
+  if (!input || !routeCandidate(input, tuning || parseTuning(input), open.length)) return false;
+  if (/#[\w-]+/.test(input)) return true;
+  if (open.some(r => { const t = titleOf(r); return t.length >= 2 && input.includes(t); })) return true;
+  if (DISCUSSION_OR_CLUE_RE.test(input)) return false;
+  return EXPLICIT_ACTION_RE.test(input);
+}
 // A request title said inside 「」: its first line, cut with "…", with its own 「」 turned into “” so the brackets still pair up.
 function quoteTitle(text, max = 30) {
   let line = String(text || '').trim().split(/\r?\n/)[0].replace(/[「『]/g, '“').replace(/[」』]/g, '”');
@@ -309,39 +327,92 @@ function shouldNotify({ eventKind, notifyMode = 'action_only', windowFocused = f
 // the strongest coder; it writes no code, so the "writer and checker differ" rule does not apply. Model id from `agy models`
 // (gemini-4-hydrogen-low / -medium / -high / -xhigh), as reported for agy 1.5.8 and 1.5.16; not yet checked on the user's Mac.
 const COORDINATOR_DEFAULT = Object.freeze({ provider: 'antigravity', model: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen High' });
+// Fast Q&A ranking for routine coordinator turns (low latency & quota-friendly).
+const FAST_COORDINATOR_RANKING = Object.freeze(['antigravity', 'deepseek', 'claude', 'glm', 'codex', 'kimi', 'grok']);
+const DEEP_REASON_RE = /(?:方案对比|对比.{0,12}方案|权衡|架构|技术路线|研究思路|实验设计|怎么设计|选哪个|可行性|根因|推导|证明|收敛|消融|基线设计|论文结构|投稿|拆解成|拆分一下|风险评估|利弊|优缺点)/;
+const CORRECTION_ESCALATE_RE = /(?:不是这个意思|理解错了|没理解|不对|不是怎么算|别把.{1,16}当成|说反了|答非所问|改错了|不是让你|不是要你)/;
+const FLOOR_SIGNAL_RES = [
+  /调研|查资料|文献|综述|竞品/,
+  /实验|训练|调参|消融|基线/,
+  /论文|写作|撰写|投稿|章节/,
+  /写代码|开发|前端|后端|接口|页面|按钮|修复|bug/i,
+];
 
-// Who answers as the project coordinator: the AI the user set for this project; else Gemini Hydrogen (above); when Gemini is not
-// connected or its quota is nearly used up (held: provider ids), the planning AI, then the best planner connected. A job that
-// stands in for Gemini says why (switched), so the user can be told once.
-function pickCoordinatorJob(availableAgents, preference = null, plannerId = null, { held = [] } = {}) {
+// Fast local router for both 小区总管 and 项目总管:
+// most turns stay on `fast` (quick Q&A, low latency), while corrections, complex trade-offs, multi-floor coupling,
+// long specs, high-stakes topics, or image inputs automatically escalate to `deep` (strong reasoning / vision model).
+function classifyCoordinatorTurn(text, { hasImages = false, turns = 0 } = {}) {
+  const s = String(text || '').trim();
+  if (hasImages) return { tier: 'deep', vision: true, reason: '带图提问' };
+  if (!s) return { tier: 'fast', vision: false, reason: '快问快答' };
+  if (turns > 0 && CORRECTION_ESCALATE_RE.test(s)) return { tier: 'deep', vision: false, reason: '纠错理解' };
+  if (s.length >= 160) return { tier: 'deep', vision: false, reason: '长需求拆解' };
+  if (s.length >= 14 && !statusQueryScope(s) && DEEP_REASON_RE.test(s)) return { tier: 'deep', vision: false, reason: '方案与深度分析' };
+  if (s.length >= 14 && HIGH_STAKES.test(s)) return { tier: 'deep', vision: false, reason: '高风险决策' };
+  if (s.length >= 24 && FLOOR_SIGNAL_RES.filter(re => re.test(s)).length >= 2) return { tier: 'deep', vision: false, reason: '跨楼层统筹' };
+  return { tier: 'fast', vision: false, reason: '快问快答' };
+}
+
+// Who answers as the coordinator:
+// - Explicit project preference is respected (unless vision is needed and the preferred provider cannot see images).
+// - `tier === 'deep'` escalates to a strong reasoning model (skipping Flash-only providers when a stronger one is connected).
+// - `tier === 'fast'` defaults to Gemini Hydrogen; with `preferFast: true`, stands in with fast/light models for low latency.
+function pickCoordinatorJob(availableAgents, preference = null, plannerId = null, { held = [], tier = 'fast', preferFast = false, vision = false } = {}) {
   if (!Array.isArray(availableAgents) || !availableAgents.length) return null;
   const pref = preference && typeof preference === 'object' ? preference : {};
   const byId = id => availableAgents.find(a => a.id === id) || null;
+  const sees = id => !vision || providers.provider(id).vision === true;
+  const usable = id => Boolean(byId(id) && !held.includes(id) && sees(id));
+  const usableAny = id => Boolean(byId(id) && !held.includes(id));
+
   const chosen = pref.provider && byId(pref.provider);
-  if (chosen) {
+  if (chosen && (!vision || sees(chosen.id))) {
     if (pref.model !== undefined && pref.model !== null && pref.model !== '' && (chosen.models || []).some(m => m.model === pref.model)) {
-      return { provider: chosen.id, model: pref.model, level: pref.level || 'fast' };
+      return { provider: chosen.id, model: pref.model, level: pref.level || 'fast', tier };
     }
-    const level = pref.level === 'hard' ? 'hard' : 'normal';
-    return { provider: chosen.id, model: providers.modelFor(chosen.id, level), level: pref.level || 'fast' };
+    const level = pref.level === 'hard' ? 'hard' : tier === 'deep' ? 'normal' : preferFast ? 'light' : 'normal';
+    return { provider: chosen.id, model: providers.modelFor(chosen.id, level), level: pref.level || 'fast', tier };
   }
+
+  if (tier === 'deep') {
+    const strong = providers.RANKING.plan.map(id => (usable(id) && providers.hasHardModel(id) ? byId(id) : null)).find(Boolean)
+      || (plannerId && usable(plannerId) && byId(plannerId))
+      || providers.RANKING.plan.map(id => (usable(id) ? byId(id) : null)).find(Boolean)
+      || providers.RANKING.plan.map(id => (usableAny(id) && providers.hasHardModel(id) ? byId(id) : null)).find(Boolean)
+      || availableAgents.find(a => !held.includes(a.id))
+      || availableAgents[0];
+    return { provider: strong.id, model: providers.modelFor(strong.id, 'normal'), level: 'deep', tier: 'deep' };
+  }
+
   const gemini = byId(COORDINATOR_DEFAULT.provider);
-  if (gemini && !held.includes(gemini.id)) return { provider: gemini.id, model: COORDINATOR_DEFAULT.model, level: 'fast' };
-  const usable = id => byId(id) && !held.includes(id);
+  if (gemini && !held.includes(gemini.id) && sees(gemini.id)) {
+    return { provider: gemini.id, model: COORDINATOR_DEFAULT.model, level: 'fast', tier: 'fast' };
+  }
+  if (preferFast) {
+    const quick = FAST_COORDINATOR_RANKING.map(id => (usable(id) ? byId(id) : null)).find(Boolean)
+      || FAST_COORDINATOR_RANKING.map(id => (usableAny(id) ? byId(id) : null)).find(Boolean)
+      || availableAgents.find(a => !held.includes(a.id))
+      || availableAgents[0];
+    const quickModel = quick.id === COORDINATOR_DEFAULT.provider
+      ? COORDINATOR_DEFAULT.model
+      : providers.modelFor(quick.id, 'light') || providers.modelFor(quick.id, 'normal');
+    return { provider: quick.id, model: quickModel, level: 'fast', tier: 'fast',
+      switched: gemini ? 'Gemini 的额度快用完了' : 'Gemini 还没连上' };
+  }
   const stand = (plannerId && usable(plannerId) && byId(plannerId)) || providers.RANKING.plan.map(id => (usable(id) ? byId(id) : null)).find(Boolean)
     || availableAgents.find(a => !held.includes(a.id)) || availableAgents[0];
-  return { provider: stand.id, model: providers.modelFor(stand.id, 'normal'), level: 'fast',
+  return { provider: stand.id, model: providers.modelFor(stand.id, 'normal'), level: 'fast', tier: 'fast',
     switched: gemini ? 'Gemini 的额度快用完了' : 'Gemini 还没连上' };
 }
 
 function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst }) {
   return [
-    `你是项目「${projectName}」的长驻项目总管（Coordinator / 幕僚长）。用户会随时把零散想法、报错、问题或多项待办扔给你。`,
-    '你的职责是保护用户的注意力，替用户把输入精准分流为以下 4 种动作之一（只选最合适的一个）：',
-    '1. "answer"：用户在问简单问题、查项目进度、聊方案思路，不需要改代码或新开任务——直接在 reply 里简明回答，不要建新任务。',
+    `你是项目「${projectName}」的长驻项目总管（Coordinator / 幕僚长）。你负责快问快答与精准分流，不在这里写长篇代码或亲自执行；需要调研、实验、开发、写作的重活，通过分流交给对应楼层去做。`,
+    '替用户把输入精准分流为以下 4 种动作之一（只选最合适的一个）：',
+    '1. "answer"：用户在问问题、查进度、聊方案思路、提意见或补充背景线索，还没有要求立刻新建或改任务——直接在 reply 里简明直接地回答，不要强行建新任务。',
     '2. "route_existing"：用户是在追改、补充或反馈某个已有任务（见总览里带 [id] 的任务）——给出 target_request_id 和简明改动说明 instruction，不要重复新开任务。',
     '3. "propose"：用户一次给了多项待办、或者任务比较大/有拆分空间、或者当前协作习惯要求「先列建议清单等确认」——在 suggestions 里列出 1 到 5 条可直接勾选启动的具体子任务（每条标明 mode："fast" 只用于一两处的小改动，比如改文字、颜色、按钮，修一个明显的小错；"plan" 适合多模块开发，拿不准就写 "plan"）。',
-    '4. "create_request"：用户给了 1 条清晰明确的独立新需求，且不需要先列清单确认——给出 request_text 与推荐 mode（一两处的小改动写 "fast"，会直接写一次查一次、不拟大纲；拿不准就写 "plan"）。',
+    '4. "create_request"：用户给了 1 条清晰明确的独立新需求（包括用“能不能帮我…”这类礼貌问法提出的具体改动），且不需要先列清单确认——给出 request_text 与推荐 mode（一两处的小改动写 "fast"，会直接写一次查一次、不拟大纲；拿不准就写 "plan"）。',
     '不论 propose 还是 create_request，都要判断每件事交给哪类层（floor）：build 开发层（写代码、做软件和工具、改界面、修 bug），survey 调研层（查资料、读文献、比较方案、交带出处的结论），research 研究层（反复做实验、训练、调参、看数字），writing 写作层（论文、报告的章节、摘要）。一句话里有几件需要不同工作方式的事（包括用户没明说、但目标显然要几种工作方式才能完成的，比如「想发一篇论文」通常要先调研、再实验、再写作），用 "propose" 按先后顺序拆开，每条一个 floor；同一件事的几个功能点不拆。楼里没有的层会自动加，不用顾虑。',
     proposeFirst ? '【重要】用户当前设置了「先列建议清单，等勾选确认再开工」，凡是涉及动工的任务一律优先用 "propose"！' : '',
     rollingContext,
@@ -588,7 +659,9 @@ module.exports = {
   buildOverview,
   shouldNotify,
   pickCoordinatorJob,
+  classifyCoordinatorTurn,
   COORDINATOR_DEFAULT,
+  FAST_COORDINATOR_RANKING,
   ideaPrompt,
   parseIdeaOutput,
   cleanSeed,
@@ -597,6 +670,6 @@ module.exports = {
   parseCoordinatorOutput,
   statusQueryScope,
   heuristicTriage,
-  plainNewRequest, routeCandidate, routeRequest, isQuestion, bareGoOn, quoteTitle,
+  plainNewRequest, routeCandidate, explicitTaskRoute, routeRequest, isQuestion, isPoliteRequest, bareGoOn, quoteTitle,
   buildSetupRecommendations, githubAsk,
 };
