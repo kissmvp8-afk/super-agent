@@ -33,9 +33,9 @@ function handoff(template, data) {
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, handsOff = () => 'watch' }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch' }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, handsOff });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff });
   }
   _handsOff() {
     const level = typeof this.handsOff === 'function' ? this.handsOff() : this.handsOff;
@@ -235,10 +235,21 @@ class Documents extends FloorRuns {
     const criticOk = r.critic?.agree === true && r.critic.by !== r.by && Boolean(r.critic.note?.trim());
     const singleOk = this._handsOff() === 'full' && r.singleAI === true && !r.critic;
     const worthy = r.verdict === 'worth' && !r.measurementIssue && (criticOk || singleOk);
+    const decisionCard = worthy ? null : {
+      question: r.verdict === 'pivot' ? '调研显示换个切入角度更值得投入，是否按建议调整方向？'
+        : r.verdict === 'stop' ? '调研发现已有较充分成果或明显阻碍，是否继续投入？'
+          : '调研发现存在待确认风险，是否按当前方向继续？',
+      recommended: r.verdict === 'stop' ? 'stop' : 'go',
+      reversible: true,
+      options: [
+        { id: 'go', label: r.verdict === 'pivot' && r.suggestion ? '按建议换角度继续' : '继续当前方向', consequence: r.suggestion || '带着现有调研资料进入下一步比较' },
+        { id: 'stop', label: '先停在这里', consequence: '暂停本层，不消耗后续算力与额度' },
+      ],
+    };
     s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
       done: r.done, gaps: r.gaps, critic: r.critic || null, by: r.by, file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
-      repos: r.repos || [], quality: r.quality || null, at: Date.now() };
+      repos: r.repos || [], quality: r.quality || null, ...(decisionCard ? { decisionCard } : {}), at: Date.now() };
     if (!worthy) { s.status = 'waiting'; s.error = null; }
     this.save(s);
     return worthy;
@@ -333,10 +344,13 @@ class Documents extends FloorRuns {
         const extraNotes = s.userNotes?.length
           ? await require('./floor-materials').formatNotesPrompt(s.folder, s.userNotes, this.vaultOf?.(s.folder))
           : '';
+        const exp = s.step === 'draft' && typeof this.experienceFor === 'function'
+          ? (this.experienceFor(s.folder, s.goal, s.paper ? 'paper' : 'review') || '')
+          : '';
         const prompt = templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
           feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + extraNotes + this.manager.context(s.folder, id)
           + (records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '')
-          + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) : '')
+          + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
         const exclude = s.step === 'review' ? [s.author] : [];
         const run=async(job,extra='')=>{
@@ -379,7 +393,14 @@ class Documents extends FloorRuns {
             else { parsed.pass = false; parsed.note = '请逐个方案给出可核对的原句和适用范围，再判断是否值得投入'; }
           }
           s.feedback = words(parsed.note); s.reviewer = provider;
+          if (!parsed.pass && s.feedback) {
+            (s.reviewHistory ??= []).push({ draft: s.drafts, note: s.feedback, at: Date.now() });
+            if (s.reviewHistory.length > 6) s.reviewHistory = s.reviewHistory.slice(-6);
+          }
           s.step = parsed.pass ? 'publish' : 'draft';
+          if (parsed.pass && s.reviewHistory?.length && typeof this.onExperience === 'function') {
+            Promise.resolve(this.onExperience(s)).catch(() => {});
+          }
           if (!parsed.pass && s.drafts >= 3) { s.drafts = 0; throw new Error('三稿仍未通过复核：' + s.feedback); }
         }
         if (parsed.expertCandidate) this.manager.suggest?.(s.folder, id, parsed.expertCandidate);
