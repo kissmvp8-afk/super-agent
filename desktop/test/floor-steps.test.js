@@ -65,6 +65,42 @@ test('the floor is on the request that waits for you, else the running one, else
   assert.equal(floorSteps({ template: 'ops', routine: { status: 'checking' } }).steps[1].state, 'doing');
 });
 
+test('one sentence over the plan: what comes first, what it is on, what waits for you', () => {
+  const build = (view, more = {}) => floorSteps({ template: 'build', rooms: [{ id: 'b1', text: '做个记账工具', view, ...more }] });
+  assert.equal(build({ stage: 'planning' }).lead, '还没开始：先写大纲，再你确认大纲。');
+  assert.equal(build({ stage: 'planning' }, { running: true }).lead, '正在写大纲，接下来你确认大纲。');
+  assert.equal(build({ stage: 'outline' }).lead, '等你处理「你确认大纲」，之后接着写代码。');
+  assert.equal(build({ stage: 'working', done: 1, total: 3, need: { kind: 'failed' } }).lead, '「写代码」卡住了，需要你看一下。');
+  assert.equal(build({ stage: 'applied' }).lead, '全部做完了。');
+  // the whole plan is there from the start
+  assert.equal(build({ stage: 'planning' }).steps.length, 5);
+});
+
+test('timings and plan changes: only what the computer saw happen', () => {
+  const key = '/p\nf-test-' + Math.random();
+  const doc = (document, now, running = true) => floorSteps({ template: 'writing', key, now, rooms: [{ id: 'w1', text: '写', document, running }] });
+  const t0 = 1_000_000;
+  let s = doc({ step: 'draft', status: 'running' }, t0);
+  assert.equal(s.steps[0].since, undefined, 'first sight: when it began is unknown, not guessed');
+  assert.equal(s.changed, undefined);
+  s = doc({ step: 'review', status: 'running' }, t0 + 60000);
+  assert.equal(s.steps[0].took, undefined, 'its start was never seen');
+  assert.equal(s.steps[1].since, t0 + 60000);
+  s = doc({ step: 'publish', status: 'running' }, t0 + 5 * 60000);
+  assert.equal(s.steps[1].took, 4 * 60000);
+  assert.equal(s.steps[2].since, t0 + 5 * 60000);
+  // a paper: the plan gains chapters; the new lines say so for a while
+  const paper = { status: 'running', paper: { index: 0, sections: [{ title: '引言' }, { title: '方法' }] } };
+  s = doc(paper, t0 + 6 * 60000);
+  assert.ok(s.changed);
+  assert.ok(s.steps.filter(x => x.fresh).length >= 2);
+  s = doc(paper, t0 + 30 * 60000);
+  assert.equal(s.changed, undefined, 'after a quarter of an hour a new step is just a step');
+  assert.ok(s.steps.every(x => !x.fresh));
+  // without a key nothing is remembered
+  assert.equal(floorSteps({ template: 'writing', rooms: [{ id: 'w1', text: '写', document: { step: 'review', status: 'running' }, running: true }] }).steps[1].since, undefined);
+});
+
 test('talking to a floor: only this floor in the prompt, answers kept to its open requests', () => {
   const floor = { id: 'f1', name: '研究层', level: 2, goal: '刹车距离小于 0.5 米', chat: [{ role: 'user', text: '上一句' }] };
   const view = { rooms: [{ id: 'r1', text: '缩短刹车', words: '第 1 轮 · 跑训练' }], steps: floorSteps({ template: 'research', rooms: [{ id: 'r1', text: '缩短刹车', research: { roadmap: {}, confirmed: true, status: 'running', rounds: [{ n: 1, step: 'run' }] }, running: true }] }) };

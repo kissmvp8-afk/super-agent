@@ -1,11 +1,16 @@
 'use strict';
-// The step checklist of a floor's conversation: what the floor is doing now, one line per step, each done / doing / waiting for
-// the user / stuck / not started. Built from the ledgers the floor already keeps (research.js rounds, documents.js steps and paper
+// The step checklist of a floor's conversation: the whole plan from the start, one line per step, each done / doing / waiting for
+// the user / stuck / not started, under one plain sentence of what comes first or what it is on now (`lead`). Built from the ledgers the floor already keeps (research.js rounds, documents.js steps and paper
 // chapters, the build request's outline and modules, the routine of an ops floor); it never asks an AI anything. The computer
 // (renderer/floor-steps.js) and the phone draw the same list. The project 总管's conversation has no checklist.
 //
-//   floorSteps({ template, routine, rooms: [{ id, text, view?, research?, document?, running? }] })
-//     -> null | { request, title, steps: [{ name, state: 'done'|'doing'|'wait'|'stuck'|'todo' }] }
+//   floorSteps({ template, routine, rooms: [{ id, text, view?, research?, document?, running? }], key?, now? })
+//     -> null | { request, title, lead, changed?, steps: [{ name, state: 'done'|'doing'|'wait'|'stuck'|'todo', since?, took?, fresh? }] }
+//
+// With a `key` (project folder + floor), the computer also remembers, while it runs, when each step it saw change began (`since`,
+// for the step being done or waiting) and how long a finished one took (`took`, ms), and marks steps the plan gained since it was
+// last seen (`fresh`, and `changed` on the list) for a quarter of an hour. Only what it saw happen: after a restart the times of
+// steps already under way are unknown and left out rather than guessed.
 
 const { STEP_WORDS } = require('./research');
 
@@ -146,17 +151,79 @@ function current(rooms) {
   return rooms.find(r => r.need) || rooms.find(r => r.running) || [...rooms].reverse().find(r => !finished(r)) || rooms.at(-1) || null;
 }
 
-function floorSteps({ template, routine: r, rooms = [] }) {
-  if (template === 'ops' && r) return { request: null, ...routine(r) };
-  const room = current(rooms);
-  if (!room) return null;
-  let out = null;
-  if (template === 'research') out = research(room.research, room.running);
-  else if (template === 'survey' || template === 'writing') out = document(template, room.document, room.running);
-  else out = build(room.view, room.running);
-  if (!out) return null;
-  const text = String(room.text || '').replace(/\s+/g, ' ').trim();
-  return { request: room.id, title: out.title || (text.length > 24 ? text.slice(0, 23) + '…' : text), steps: out.steps };
+// A step's name without its live detail ("写代码 · 1 / 3 个模块" is still 写代码, "写「方法」（等你核对几句）" still 写「方法」):
+// what the lead sentence says and what the timings are kept by.
+const base = name => String(name).split(' · ')[0].replace(/（[^）]*）$/, '').trim();
+
+// One sentence over the list, in the voice of the floor: what comes first and after, or what it is on now and what is next.
+function lead(steps) {
+  const i = steps.findIndex(s => s.state !== 'done');
+  if (i < 0) return '全部做完了。';
+  const s = steps[i], next = steps.slice(i + 1).find(x => x.state !== 'done');
+  const then = next ? base(next.name) : '';
+  if (s.state === 'wait') return '等你处理「' + base(s.name) + '」' + (then ? '，之后接着' + then : '') + '。';
+  if (s.state === 'stuck') return '「' + base(s.name) + '」卡住了，需要你看一下。';
+  if (s.state === 'doing') return '正在' + base(s.name) + (then ? '，接下来' + then : '') + '。';
+  return (i === 0 ? '还没开始：先' : '暂停在这里：下一步') + base(s.name) + (then ? '，再' + then : '') + '。';
 }
 
-module.exports = { floorSteps };
+// What the computer saw of each floor's steps while it runs (never written to disk): key -> { request, title, steps: { base: { state,
+// since, start, took } }, fresh: { base: at } }.
+const FRESH_MS = 15 * 60000, KEEP = 400;
+const seen = new Map();
+const LIVE = new Set(['doing', 'wait', 'stuck']);
+function track(key, out, now) {
+  const prev = seen.get(key);
+  const first = !prev || prev.request !== out.request;
+  const rec = first ? { request: out.request, title: base(out.title), steps: {}, fresh: {} } : prev;
+  // a research floor's next round: another title over the same step names, which start over
+  const restart = !first && rec.title !== base(out.title) && out.steps.every(step => rec.steps[base(step.name)]);
+  if (restart) { rec.title = base(out.title); rec.fresh = {}; for (const k in rec.steps) { const st = rec.steps[k]; st.took = null; st.start = null; } }
+  const names = new Set();
+  out.steps = out.steps.map(step => {
+    const b = base(step.name);
+    names.add(b);
+    let st = rec.steps[b];
+    if (!st) {
+      st = rec.steps[b] = { state: step.state, since: first ? null : now, start: !first && LIVE.has(step.state) ? now : null, took: null };
+      if (!first && !restart) rec.fresh[b] = now;
+    } else if (st.state !== step.state) {
+      if (LIVE.has(step.state) && !st.start && st.state === 'todo') st.start = now;
+      if (step.state === 'done' && st.start != null) st.took = now - st.start;
+      if (step.state === 'todo') { st.start = null; st.took = null; }
+      st.state = step.state;
+      st.since = now;
+    }
+    const extra = {};
+    if (LIVE.has(step.state) && st.since != null) extra.since = st.since;
+    if (step.state === 'done' && st.took != null) extra.took = Math.max(0, st.took);
+    if (rec.fresh[b] && now - rec.fresh[b] < FRESH_MS) extra.fresh = true;
+    return { ...step, ...extra };
+  });
+  for (const k of Object.keys(rec.steps)) if (!names.has(k)) { delete rec.steps[k]; delete rec.fresh[k]; }
+  seen.delete(key);
+  seen.set(key, rec);
+  if (seen.size > KEEP) seen.delete(seen.keys().next().value);
+  const added = Object.values(rec.fresh).filter(at => now - at < FRESH_MS);
+  if (added.length) out.changed = Math.max(...added);
+  return out;
+}
+
+function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.now() }) {
+  let out = null;
+  if (template === 'ops' && r) out = { request: null, ...routine(r) };
+  else {
+    const room = current(rooms);
+    if (!room) return null;
+    if (template === 'research') out = research(room.research, room.running);
+    else if (template === 'survey' || template === 'writing') out = document(template, room.document, room.running);
+    else out = build(room.view, room.running);
+    if (!out) return null;
+    const text = String(room.text || '').replace(/\s+/g, ' ').trim();
+    out = { request: room.id, title: out.title || (text.length > 24 ? text.slice(0, 23) + '…' : text), steps: out.steps };
+  }
+  out.lead = lead(out.steps);
+  return key ? track(String(key), out, now) : out;
+}
+
+module.exports = { floorSteps, lead };

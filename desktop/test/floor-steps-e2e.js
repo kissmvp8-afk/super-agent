@@ -105,6 +105,10 @@ async function main() {
     assert.deepEqual(await steps.locator('.fs-step').evaluateAll(ns => ns.map(n => n.dataset.state)), ['done', 'done', 'done', 'doing', 'todo']);
     assert.match(await steps.locator('.fs-step').first().innerText(), /离线模式/);
     assert.equal(await steps.locator('.fs-step.done .fs-name').first().evaluate(n => getComputedStyle(n).textDecorationLine), 'line-through');
+    // (2026-12-03) one sentence over the plan; a click on a step brings its request into view
+    assert.equal(await steps.locator('.fsteps-lead').innerText(), '正在独立复核，接下来交给上一层。');
+    await steps.locator('.fs-step', { hasText: '独立复核' }).click();
+    await page.locator('#messages li.message.fs-flash').waitFor();
     await shot('1-调研层在做');
 
     // 2. The research floor once the survey is in: the roadmap drafted, waiting for you, the rounds to come.
