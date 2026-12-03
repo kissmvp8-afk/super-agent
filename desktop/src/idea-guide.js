@@ -32,6 +32,89 @@ const short = (s, max = 160) =>
 // Quotes are compared without spaces and line breaks: a model re-flows a long answer, and that must not lose it (2026-12-02).
 const squeeze = (s) => String(s || '').replace(/\s+/g, '');
 const quoted = (text, quote) => typeof quote === 'string' && squeeze(quote) !== '' && squeeze(text).includes(squeeze(quote));
+const normFact = (s) =>
+  String(s || '')
+    .replace(/百分之\s*(\d+(?:\.\d+)?)/g, '$1%')
+    .replace(/[\s，,。；;、：:「」“”""''()（）]/g, '')
+    .toLowerCase();
+// Allow minor typo/format cleanup (e.g. 「精读高于百分之90」→「精度高于90%」) while rejecting invented requirements.
+function closeToQuote(val, quote) {
+  const q = normFact(quote);
+  if (!q) return false;
+  return [val].flat().every((s) => {
+    if (quoted(quote, s)) return true;
+    const v = normFact(s);
+    if (!v) return false;
+    if (q.includes(v)) return true;
+    if (v.length > q.length + 4 || q.length < 4) return false;
+    const qChars = [...q];
+    let hit = 0;
+    for (const ch of v) {
+      const idx = qChars.indexOf(ch);
+      if (idx >= 0) {
+        hit++;
+        qChars.splice(idx, 1);
+      }
+    }
+    return hit / v.length >= 0.7;
+  });
+}
+const SOURCE_CUE =
+  /(?:数据集|数据源|数据来源|资料来源|样本库|语料库|参考(?:论文|文献|仓库|代码|项目|资料|链接)?|可以参考|开源(?:数据|库|代码|项目)|https?:\/\/|(?:github|kaggle|huggingface|ieee|arxiv|zenodo|uci|imagenet|coco)\b|(?:貌似|好像|听说|记得|应该|可能).{0,10}(?:数据|资料|开源|有现成|有的)|(?:数据|素材|资料)(?:在|来自|从|用|可以用))/i;
+const GOAL_CUE =
+  /(?:高于|低于|大于|小于|达到|超过|至少|不少于|以内|%|百分之|准确率|精确率|精度|精读|召回率?|f1|map|auc|iou|rmse|mae|loss|误差|延迟|耗时|速度|fps|验收标准|成功标准|判别|对照|基线|通过率|支持什么|排除什么|能区分|能跑通|跑通|交付|产出)/i;
+const isSourceClue = (clause) => {
+  const s = short(clause, 200);
+  if (!s || /^\d+[\.、)]\s*/.test(s)) return false;
+  return SOURCE_CUE.test(s) && !GOAL_CUE.test(s);
+};
+function splitClauses(text) {
+  return String(text || '')
+    .split(/[，,；;。\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+// Separate dataset/reference clues (and explicit cross-field clauses) from the direct answer to `asked`.
+function splitMixedAnswer(text, asked) {
+  const clauses = splitClauses(text);
+  if (clauses.length <= 1) return { main: short(text, 400), sources: [], others: {} };
+  const main = [],
+    sources = [],
+    others = {};
+  for (const clause of clauses) {
+    if (isSourceClue(clause)) {
+      sources.push(short(clause, 200));
+      continue;
+    }
+    if (asked !== 'skip' && /^(?:第一版)?(?:先不做|暂时不做|暂不做)/.test(clause)) {
+      others.skip = clause.replace(/^(?:第一版)?(?:先不做|暂时不做|暂不做)[：:]?/, '').trim() || clause;
+      continue;
+    }
+    if (asked !== 'who' && /^给[^，,。；;]{1,24}(?:使用|用)$/.test(clause)) {
+      others.who = clause;
+      continue;
+    }
+    main.push(clause);
+  }
+  if (!main.length) return { main: short(text, 400), sources: [], others: {} };
+  return { main: short(main.join('，'), 400), sources, others };
+}
+// Decide whether a follow-up answer carries multi-intent/source clues or corrections that need AI parsing instead of raw-dumping.
+function needsParsing(text, asked) {
+  if (!answers(text)) return false;
+  const split = splitMixedAnswer(text, asked);
+  if (split.sources.length || Object.keys(split.others).length) return true;
+  if (asked === 'success' && SOURCE_CUE.test(text) && !/^(?:第[一二三]条|验收标准|成功标准)/.test(text)) return true;
+  return false;
+}
+function addSources(card, items) {
+  card.sources ||= [];
+  for (const raw of items || []) {
+    const s = short(raw, 200);
+    if (!s || card.sources.some((x) => squeeze(x) === squeeze(s))) continue;
+    if (card.sources.length < 5) card.sources.push(s);
+  }
+}
 // An answer to the question just asked: anything that is not small talk, a bare yes, 「你定吧」, a pointer back or a question alone.
 const answers = (text) =>
   squeeze(text).length >= 4 &&
@@ -117,7 +200,8 @@ function prompt({ text, card, guide, shared, projects, otherCards, corrections, 
       '。专家笔记是参考标准，用户原话是资料。帮用户把模糊想法顺畅理清做什么、为什么，不拆模块、不写大纲。',
     '新想法进卡，闲聊返回 kind:chat。明确的改动要找已有楼时只返回 kind:route 和目标 id，先让用户选楼。和已有想法实质相同才用 match（卡片 id），只有关联用 related。' +
       '先给出一句直白理解和你最合理的默认猜测，方便用户直接点头，不必像做笔录一样反复审问；新想法只问一个最关键的问题，后续最多两个问题。只问第一项还缺的，ask 填本轮询问的字段或清单原文。',
-    '用户明说的各项放 facts，每项 {value,quote}，quote 必须逐字引用本轮原话；success 的 value 是一两条数组。' +
+    '用户明说的各项放 facts，每项 {value,quote}，quote 必须逐字引用本轮原话中与该项对应的片段（不要把整句无关部分塞进 quote）；success 的 value 是一两条数组。' +
+      '如果一句话里同时提到目标与数据集/论文/仓库/链接等参考来源，必须拆开：目标放 success，数据集或资料线索放 sources（数组，每项 {value,quote}，不确定时保留“待核实/可能”），绝不要把数据集来源混进 success。' +
       '你帮用户补全的合理推测放 guesses（未确认前不放 facts），用户说“你定吧/就这样”即可直接采用。纠正上次猜测时说明 correction。' +
       '用 extra 返回手写必须项的逐字依据，格式 {清单原文:本轮引文}。',
     '目标楼只可选已有项目 id，新项目用 null。研究课题用 research:true。给现有楼另加一层时用 addFloor（模板），' +
@@ -133,6 +217,7 @@ function prompt({ text, card, guide, shared, projects, otherCards, corrections, 
               understanding: card.understanding,
               facts: card.facts,
               guesses: card.guesses,
+              sources: card.sources || [],
               extra: card.extra,
               missing: missing(card, guide.checks),
               last: card.last,
@@ -142,7 +227,7 @@ function prompt({ text, card, guide, shared, projects, otherCards, corrections, 
       ),
     '本轮用户原话 ' + JSON.stringify(text),
     correction || '',
-    '只输出 <<<IDEA_JSON 和 IDEA_JSON>>> 之间的 JSON：{kind:"idea"、"route" 或 "chat",reply,title,understanding,facts,guesses,extra,correction,' +
+    '只输出 <<<IDEA_JSON 和 IDEA_JSON>>> 之间的 JSON：{kind:"idea"、"route" 或 "chat",reply,title,understanding,facts,guesses,sources,extra,correction,' +
       'ask,match,related,target,research,addFloor,experts,repo}。facts 和 guesses 的字段为 who,problem,success,first,skip。',
   ]
     .filter(Boolean)
@@ -178,10 +263,24 @@ function apply(card, text, model, guide, projects, scope, available) {
   const oldKey = card.asked,
     prior = { ...card.guesses };
   card.originals.push(text);
+  card.sources ||= [];
   if (model.title) card.title = noteName(short(model.title, 32));
   card.understanding = short(model.understanding, 280) || card.understanding || compactGoal(text);
   const correction = short(model.correction);
   if (correction && !firstTurn && /不|改|其实|应该|更正/.test(text)) card.corrections.push(correction);
+  let modelSourcesAdded = false;
+  if (Array.isArray(model.sources)) {
+    for (const item of model.sources) {
+      const q = typeof item === 'string' ? item : item?.quote;
+      const v = short(typeof item === 'string' ? item : item?.value || q, 200);
+      if (v && quoted(text, q) && (v.match(/\d+(?:\.\d+)?/g) || []).every((n) => q.includes(n))) {
+        addSources(card, [v]);
+        modelSourcesAdded = true;
+      }
+    }
+  }
+  const split = splitMixedAnswer(text, oldKey);
+  if (!modelSourcesAdded && split.sources.length) addSources(card, split.sources);
   for (const key of Object.keys(fields)) {
     const item = model.facts?.[key],
       val = fact(key, item?.value);
@@ -191,8 +290,20 @@ function apply(card, text, model, guide, projects, scope, available) {
       [val].flat().every((s) => (s.match(/\d+(?:\.\d+)?/g) || []).every((n) => item.quote.includes(n)))
     ) {
       // A paraphrase can inform our understanding. A hard requirement must be traceable to the person's words.
-      const inQuote = [val].flat().every((s) => quoted(item.quote, s)) ? val : fact(key, item.quote);
-      card.facts[key] = { value: inQuote, source: '用户说的', quote: item.quote };
+      let chosen = closeToQuote(val, item.quote) ? val : fact(key, item.quote);
+      // Never let a dataset/reference source clause leak into success criteria even if a model copied the whole line.
+      if (key === 'success' && Array.isArray(chosen)) {
+        const cleaned = [];
+        for (const entry of chosen) {
+          const part = splitMixedAnswer(entry, 'success');
+          if (part.sources.length) {
+            if (!modelSourcesAdded) addSources(card, part.sources);
+            if (part.main) cleaned.push(part.main);
+          } else cleaned.push(entry);
+        }
+        if (cleaned.length) chosen = cleaned;
+      }
+      card.facts[key] = { value: chosen, source: '用户说的', quote: item.quote };
     }
     const g = fact(key, model.guesses?.[key]);
     if (g) card.guesses[key] = g;
@@ -215,8 +326,15 @@ function apply(card, text, model, guide, projects, scope, available) {
   // What the person wrote in answer to the question just asked is that answer, whether or not the model managed to quote it
   // word for word (2026-12-02: a long, re-flowed success answer was dropped and the same question came back).
   if (!firstTurn && oldKey && !card.facts[oldKey] && !yes && answers(text)) {
-    const value = fact(oldKey, text);
-    if (value) card.facts[oldKey] = { value, source: '用户说的', quote: text };
+    const direct = split.main || text;
+    const value = fact(oldKey, direct);
+    if (value) card.facts[oldKey] = { value, source: '用户说的', quote: direct };
+    for (const [k, v] of Object.entries(split.others)) {
+      if (!card.facts[k]) {
+        const other = fact(k, v);
+        if (other) card.facts[k] = { value: other, source: '用户说的', quote: v };
+      }
+    }
   }
   if (!firstTurn && oldKey && card.offered === oldKey && !correction && /^(不是|不对|其实)/.test(text)) {
     card.corrections.push(guidesLabel(oldKey, prior[oldKey], text));
@@ -313,6 +431,7 @@ function background(card) {
     if (k === 'success') lines.push(label + origin + '：', ...f.value.map((s) => '- ' + s));
     else lines.push(label + '：' + f.value + origin);
   }
+  if (card.sources?.length) lines.push('资料与线索：', ...card.sources.map((s) => '- ' + s));
   for (const [rule, quote] of Object.entries(card.extra)) lines.push(rule + '：' + quote);
   lines.push('楼层：' + floorNames(card).join('、'), '专家：' + card.experts.map((p) => p.name).join('、'));
   return lines.join('\n');
@@ -342,4 +461,6 @@ module.exports = {
   background,
   floorNames,
   compactGoal,
+  needsParsing,
+  splitMixedAnswer,
 };

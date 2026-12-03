@@ -594,7 +594,7 @@
       $('home-ideas').querySelector('em').textContent = n ? n + ' 个在聊' : '';
     } catch { /* later */ }
   }
-  const SEED_ROWS = [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大'], ['success','怎么算成功'], ['floors','楼层'], ['experts','专家']];
+  const SEED_ROWS = [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大'], ['success','怎么算成功'], ['sources', '资料线索'], ['floors','楼层'], ['experts','专家']];
   function seedCard(m) {
     const card = el('div', 'seed-card' + (m.founded ? ' founded' : ''));
     const head = el('div', 'seed-head');
