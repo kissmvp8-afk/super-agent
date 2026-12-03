@@ -3966,10 +3966,10 @@ function registerActions() {
     }
   }
 
-  // 这句话里有几件事、各该放哪类层：问总管用的轻量 AI 一次（request-split.js）。一眼就是一处小改动的不问；没有 AI、超时或读不出来
+  // 这句话里有几件事、各该放哪类层：问总管用的轻量 AI 一次（request-split.js）。一眼就是一处小改动、或短短一句开发上的事不问；没有 AI、超时或读不出来
   // 返回 null，调用方按以前的关键词规则放。
   async function splitWords(folder, text) {
-    if (coordinator.smallChange(text)) return null;
+    if (coordinator.smallChange(text) || !requestSplit.worthAsking(text)) return null;
     try {
       doing.say('正在看这句话里有几件事');
       const answer = await quickAnswer(requestSplit.splitPrompt(text, building.floors.data.projects[folder]?.floors || []),

@@ -37,6 +37,14 @@ function normalizeKind(value) {
   return KINDS.includes(v) ? v : null;
 }
 
+// 值不值得问 AI：一句短短的、只说一件开发上的事（「另外采集附近气温」）不问，照旧零 token 直接建。够长、提到调研/研究/写作、
+// 提到论文，或者带「然后」「同时」「顺便」这类连接词的，才可能是几件事或隐含几种工作方式，问一次。
+const SEVERAL = /论文|发表|投稿|然后|并且|同时|还要|以及|顺便|接着|之后再|再把|再做|再写|再去|此外|[；;]/;
+function worthAsking(text) {
+  const words = String(text || '').trim();
+  return Array.from(words).length >= 20 || kindsOf(words).length > 0 || SEVERAL.test(words);
+}
+
 const SPLIT_START = '<<<拆分';
 const SPLIT_END = '拆分>>>';
 const MAX_ITEMS = 5;   // 后端一张建议卡最多认 5 条
@@ -117,5 +125,5 @@ function proposal(items) {
 
 module.exports = {
   LABEL, KINDS, WHY, RESEARCHY, SURVEYISH, WRITINGISH, looksLikeResearch, kindsOf, kindOf, normalizeKind,
-  splitPrompt, parseSplit, proposal, SPLIT_START, SPLIT_END, MAX_ITEMS,
+  worthAsking, splitPrompt, parseSplit, proposal, SPLIT_START, SPLIT_END, MAX_ITEMS,
 };

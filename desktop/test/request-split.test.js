@@ -53,6 +53,15 @@ test('the split prompt names the floors here and asks for implied steps; the ans
   assert.equal(split.parseSplit(JSON.stringify({ items: many })).length, split.MAX_ITEMS);
 });
 
+test('only a sentence that may hold several things, or another way of working, is worth one AI call', () => {
+  assert.equal(split.worthAsking('另外采集附近气温'), false);
+  assert.equal(split.worthAsking('做一个记账小工具'), false);
+  assert.equal(split.worthAsking('想发一篇论文'), true);
+  assert.equal(split.worthAsking('调研一下竞品'), true);
+  assert.equal(split.worthAsking('做个登录页，然后接上短信验证'), true);
+  assert.equal(split.worthAsking('做一个能按月份统计支出并导出成表格的记账小工具'), true);
+});
+
 test('several things become one checkable card, each line saying its floor', () => {
   const card = split.proposal([
     { title: '调研', text: '调研相关工作', floor: 'survey', reason: '先查资料' },
