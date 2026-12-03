@@ -501,6 +501,11 @@ body { background: var(--bg); letter-spacing: .1px; }
 .decision-card .evidence, .decision-option .consequence, .decision-hint { font-size: 13px; color: var(--muted); }
 .decision-option { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .decision-option input { flex: 1 1 220px; min-width: 0; }
+/* 待你处理 as cards in the project assistant's conversation (pending-cards.js) */
+.needs-cards { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.needs-cards .decision-card { padding: 12px 14px; }
+.needs-cards .decision-card .tag { font-size: 12px; color: var(--muted); }
+.needs-cards .decision-card.done { background: transparent; border-style: dashed; opacity: .75; gap: 4px; }
 .detail.decision { border: 2px solid var(--wait-line); font-size: 16px; padding: 18px 22px; }
 .detail.decision .decision-banner { font-size: 13px; font-weight: 600; color: var(--wait-line); letter-spacing: .5px; }
 .detail.decision h3 { font-size: 20px; }

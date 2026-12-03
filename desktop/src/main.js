@@ -49,6 +49,7 @@ const maintenance = require('./cleaner');
 const { Patrol } = require('./patrol');
 const { districtView, districtReport, patrolId } = require('./attention');
 const decisionCards = require('./decision-cards');
+const pendingCards = require('./pending-cards');
 const { IdeaInbox } = require('./idea-inbox');
 const doing = require('./doing');
 const ideaActions = require('./idea-actions');
@@ -2958,6 +2959,23 @@ function registerActions() {
     return { hub: await projectHubView(folder), reply, created: null, state: appState() };
   }
 
+  // What waits for the person in this project: the same entries as 待你处理 (attention.js), each turned into a card with options and
+  // the recommended one (pending-cards.js).
+  async function pendingCardsOf(folder) {
+    const items = await phoneActions.listRequests(folder);
+    const view = districtView([{ folder, name: path.basename(folder) || folder, items, brief: projectBrief(folder, items) }], districtInputs());
+    const mine = view.items.filter(i => i.project === projectId(folder));
+    return { cards: pendingCards.cardsFor(mine, items), total: mine.length };
+  }
+  async function pendingTurn(project, cleanText) {
+    const folder = project.folder;
+    projectStore.appendMessage(folder, { role: 'user', text: cleanText });
+    const { cards, total } = await pendingCardsOf(folder);
+    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'needs', text: pendingCards.replyFor(cards, total), needs: cards });
+    send('coordinator:changed', { folder });
+    return { hub: await projectHubView(folder), reply, created: null, state: appState() };
+  }
+
   // ---- the project assistant doing what buttons used to do ---------------------------------------------------------------
   // Words → assistant-intents.parse → done here (adding a floor, lowering 托管), offered with a button when it cannot be taken back
   // (拆楼, raising 托管), or handed to the page (opening a floor, the experts, the take-over form) as `action.auto`.
@@ -3138,6 +3156,8 @@ function registerActions() {
       if (acted) return acted;
       const aside = snooze.parse(cleanText);
       if (aside) return snoozeTurn(project, cleanText, aside, floor);
+      // 「有什么要我处理的？」: the 待你处理 of this project, one card each with a recommendation, no AI needed (pending-cards.js)
+      if (!floor && pendingCards.isPendingAsk(cleanText)) return pendingTurn(project, cleanText);
     }
     // 「放到 GitHub 上」 is said to the project assistant, not a button on the page (user, 2026-12-01). Creating the repository is
     // still the user's own yes: the reply carries the button that does it (github:publish), with the name it will use.
@@ -3397,11 +3417,16 @@ function registerActions() {
       });
     }
     if (!replyMsg) {
+      // A progress question, or an answer that says something waits for the person: what waits hangs under it as cards with a
+      // recommendation each (the AI only writes words; 2026-12-03 the person saw a plain list and nothing to press).
+      const pending = coordinator.statusQueryScope(cleanText) === 'project' || pendingCards.mentionsPending(decision.reply)
+        ? await pendingCardsOf(project.folder).catch(() => null) : null;
       replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
         kind: 'answer',
         text: tuningPrefix + decision.reply + memoryAsk,
         tuningApplied: tuning.descriptions,
+        ...(pending?.cards.length ? { needs: pending.cards } : {}),
       });
     }
 

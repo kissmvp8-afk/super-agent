@@ -374,6 +374,7 @@ class ProjectStore {
       ...(entry.prep ? (x => x ? { prep: x } : {})(require('./assistant-intents').cleanPrep(entry.prep)) : {}),
       ...(entry.githubOffer && /^[A-Za-z0-9._-]{1,100}$/.test(String(entry.githubOffer.name || '')) ? { githubOffer: { name: String(entry.githubOffer.name) } } : {}),
       ...(Array.isArray(entry.suggestions) && entry.suggestions.length ? { suggestions: entry.suggestions } : {}),
+      ...((n => n.length ? { needs: n } : {})(require('./pending-cards').cleanCards(entry.needs))),
       ...(Array.isArray(entry.tuningApplied) && entry.tuningApplied.length ? { tuningApplied: entry.tuningApplied } : {}),
       ...(entry.dedupeKey ? { dedupeKey: clean(entry.dedupeKey, 120) } : {}),
       ...(cleanLinks(entry.links).length ? { links: cleanLinks(entry.links) } : {}),

@@ -98,6 +98,9 @@ class DecisionCardTests(unittest.TestCase):
         [card] = state['decisions']
         self.assertEqual((card['status'], card['recommended']), ('waiting', 1))
         self.assertIn('没满足', card['why'])
+        # the 待你处理 cards in the project assistant read a waiting card too: its options and recommendation for 等你验收
+        listed = self.ledger.list_progress(['r1'], waiting_modules=True)['r1']
+        self.assertEqual([(c['number'], c['status'], c['recommended']) for c in listed['decisions']], [(card['number'], 'waiting', 1)])
         self.assertEqual(self.begin(T0 + 4)['action'], 'wait_person')
         state = self.ledger.answer('r1', card['number'], 0, now=T0 + 5)   # the user looked and it is fine after all
         self.assertEqual((state['modules'][1]['state'], state['decisions'][0]['status']), ('done', 'answered'))
