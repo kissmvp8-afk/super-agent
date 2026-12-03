@@ -78,6 +78,7 @@ const { Notifier } = require('./notify');
 const reportDigest = require('./report-digest');
 const floorActions = require('./floor-actions');
 const neighborhoodGuild = require('./neighborhood-guild');
+const diagnostics = require('./diagnostics');
 const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
@@ -93,6 +94,14 @@ app.on('second-instance', () => {
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
+});
+
+const diagnosticsLog = new diagnostics.DiagnosticLog(path.join(app.getPath('userData'), 'logs'));
+diagnostics.installCrashGuards({
+  log: diagnosticsLog,
+  app,
+  getWindow: () => window,
+  send: (channel, payload) => send(channel, payload),
 });
 
 // The installed app carries its own Python, Node.js (with npm) and Git (docs/desktop-installer.md): it uses only those, never asks for
@@ -349,6 +358,9 @@ function handle(channel, fn) {
     try {
       return await fn(...args);
     } catch (error) {
+      if (error && error.message !== 'refused' && !(error instanceof SecretError)) {
+        diagnosticsLog.record('ipc_error', { error, meta: { channel } });
+      }
       if (error instanceof SecretError) throw new Error(error.message);
       throw error;
     }
@@ -904,6 +916,20 @@ function registerActions() {
     if (typeof allow !== 'boolean') throw new Error('refused');
     budget.answer(id, allow, version);
     return budget.view();
+  });
+  diagnostics.register({
+    log: diagnosticsLog,
+    handle,
+    dialog,
+    shell,
+    getWindow: () => window,
+    appVersion: app.getVersion(),
+    getSnapshot: () => ({
+      offline: process.env.SUPER_AGENT_OFFLINE === '1',
+      backendAlive: Boolean(backend),
+      activeWorkCount: worker ? worker.current().length : 0,
+      providers: settings ? settings.available.map(id => ({ id, connected: usable(id) })) : [],
+    }),
   });
 
   // ---- the building: floors, research floors, training machines (floor-actions.js, docs/desktop-floors-research.md) ----------
@@ -4024,12 +4050,12 @@ async function searchScholar(query, n, from, signal, stopFloor) {
     pane.set({ doing: '在 Google Scholar 搜论文：' + String(query).slice(0, 40) });
     const items = [];
     for (let start = 0; items.length < n && start < 30; start += 10) {
-      controller.signal.throwIfAborted();
       signal?.throwIfAborted();
+      if (controller.signal.aborted) throw Object.assign(new Error('已跳过 Google Scholar 检索'), { stopIndex: true });
       await pane.load('https://scholar.google.com/scholar?hl=en&as_ylo=' + from + '&q=' + encodeURIComponent(query) + (start ? '&start=' + start : ''));
       await pane.settle(2000 + Math.floor(Math.random() * 2000));
-      controller.signal.throwIfAborted();
       signal?.throwIfAborted();
+      if (controller.signal.aborted) throw Object.assign(new Error('已跳过 Google Scholar 检索'), { stopIndex: true });
       const page = await pane.run(fp.scholarPage);
       if (page?.blocked) throw Object.assign(new Error('Google Scholar 要人机验证，这次先跳过'), { stopIndex: true });
       items.push(...(page?.items || []));
@@ -4064,7 +4090,7 @@ async function researchInDepth(question, signal, onStage = () => {}, owner = {})
       await pane.show({ focus: false });
       runSignal.throwIfAborted();
       pane.begin('深度研究：' + q.split('\n')[0].slice(0, 60));
-      pane.trust({ host: deepResearch.ENGINES[engine].host, words: /发送|send|开始研究|start research/i });
+      pane.trust({ host: deepResearch.ENGINES[engine].host, words: /发送|send|提交|submit|开始研究|start research|开始|start|确认|confirm|研究|research|继续|continue/i });
       const out = await deepResearch.viaGemini({
         question: q, signal: runSignal, sessionFile, engine, decompose: true,
         resumeUrl: url => pane.load(url),
@@ -4077,9 +4103,17 @@ async function researchInDepth(question, signal, onStage = () => {}, owner = {})
       pane.end('Deep Research 写完了，报告已经交给调研层。');
       return out;
     } catch (error) {
+      // Floor itself was stopped: abort the whole survey; browser-only stop/close skips Deep Research so the floor falls back gracefully.
+      if (signal?.aborted) {
+        pane.end('已停止。');
+        signal.throwIfAborted();
+      }
+      if (controller.signal.aborted) {
+        pane.end('已跳过浏览器 Deep Research，调研层改用别的办法。');
+        throw new Error('用户已停止浏览器小窗的 Deep Research');
+      }
       const reason = String(error?.message || error).slice(0, 200).replace(/[。．.\s]+$/, '');
-      pane.end(runSignal.aborted ? '已停止。' : 'Deep Research 没做成：' + reason + '。调研层改用别的办法。');
-      runSignal.throwIfAborted();
+      pane.end('Deep Research 没做成：' + reason + '。调研层改用别的办法。');
       throw error;
     } finally {
       pane.trust(null);
@@ -4094,7 +4128,6 @@ async function researchInDepth(question, signal, onStage = () => {}, owner = {})
 }
 function stopBrowserRun() {
   const run = browserRun;
-  run?.stopFloor?.();
   run?.controller.abort();
   return true;
 }
@@ -4377,10 +4410,24 @@ app.whenReady().then(async () => {
   setInterval(()=>building?.maintain?.().catch(()=>{}),60000).unref();
   setInterval(() => remindSnoozed().catch(() => {}), 60000).unref();
   clean(); check(); remindSnoozed().catch(() => {});
+  const appUpdateMod = require('./app-update');
+  const appUpdater = new appUpdateMod.AppUpdater({
+    currentVersion: app.getVersion(),
+    cacheFile: path.join(app.getPath('userData'), 'app-update.json'),
+    fetcher: updateFetch,
+  });
+  appUpdateMod.register({
+    updater: appUpdater,
+    handle,
+    send,
+    shell,
+    downloadsDir: () => app.getPath('downloads'),
+  });
   createWindow();
   budget.update();
   resumeWork();
   window.once('ready-to-show', () => {
+    appUpdater.check({ force: false }).then(v => { if (v.hasUpdate) send('app-update:changed', v); }).catch(() => {});
     checkCutOffUpdates().catch(() => {}).finally(() => {
       // every chosen AI is started once with --version, so work is never handed to one that cannot start
       Promise.all(settings.available.map(id => providers.detect(id, { latest: false }).catch(() => null)))

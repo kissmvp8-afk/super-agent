@@ -267,6 +267,15 @@
         <button id="browser-button" class="nav-item" type="button" title="一个看得见的浏览器：你登录一次网站，AI 就能帮你在网页上点、填、查、导出"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5z"/></svg>浏览器</button>
         <button id="permits-button" class="nav-item" type="button" title="你批准过什么、软件学到了哪些习惯、哪些操作始终问你"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>授权记录</button>
     </div>
+    <section id="app-update-step" class="step" aria-label="软件版本">
+      <div class="row setting-row">
+        <span id="app-version-label" class="muted">当前版本</span>
+        <button type="button" id="app-update-check" class="link">检查软件更新</button>
+        <button type="button" id="app-update-download" class="primary small" hidden>下载并校验新版</button>
+        <button type="button" id="app-update-open" class="link" hidden>查看更新记录</button>
+      </div>
+      <p id="app-update-note" class="muted" aria-live="polite"></p>
+    </section>
     <section id="cost-step" class="step" hidden aria-label="派活和花钱">
       <h3>派活和花钱</h3>
       <div id="dispatch-dial" class="dial" role="radiogroup" aria-label="派活偏好" aria-describedby="dispatch-words">
@@ -323,6 +332,10 @@
         <label><input type="checkbox" id="professional-enabled"> 专业模式</label>
         <p class="muted">在这个项目里自己定架构和接口，查看每个模块的测试和代码改动。</p>
         <details><summary>按楼层设置</summary><div id="professional-floors"></div></details>
+      </section>
+      <section id="diagnostics-step" aria-label="问题排查与诊断">
+        <div class="row"><button type="button" id="diagnostics-export" class="link">导出脱敏诊断包（.zip）</button></div>
+        <p id="diagnostics-status" class="muted" aria-live="polite">只含运行环境与最近异常摘要，API Key、账号隐私与项目路径会自动隐藏。</p>
       </section>
       </details>
     </section>
@@ -435,6 +448,7 @@
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="professional-view.js"></script>
+  <script src="diagnostics.js"></script>
   <script src="mascots.js"></script>
   <script src="settle.js"></script>
   <script src="friendly.js"></script>
@@ -460,6 +474,7 @@
   <script src="idea-box.js"></script>
   <script src="expert-office.js"></script>
   <script src="point-feedback.js"></script>
+  <script src="app-update.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

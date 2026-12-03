@@ -8,6 +8,10 @@ const job = value => value && typeof value === 'object'
 
 contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   state: () => ipcRenderer.invoke('app:state'),
+  reportClientError: (kind, message, stack) => ipcRenderer.invoke('diagnostics:report', String(kind || ''), String(message || ''), String(stack || '')),
+  diagnosticsStatus: () => ipcRenderer.invoke('diagnostics:status'),
+  exportDiagnostics: () => ipcRenderer.invoke('diagnostics:export'),
+  onDiagnosticsNotice: cb => ipcRenderer.on('diagnostics:notice', (_event, notice) => cb(notice)),
   openBrowser: () => ipcRenderer.invoke('browser:open'),
   chooseProject: () => ipcRenderer.invoke('project:choose'),
   chooseProviders: ids => ipcRenderer.invoke('providers:choose', Array.isArray(ids) ? ids.map(String) : []),
@@ -249,4 +253,9 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onProvidersBroken: callback => ipcRenderer.on('providers:broken', () => callback()),
   onAiNotice: callback => ipcRenderer.on('ai:notice', (_event, words) => callback(String(words || ''))),
   onTerminalExit: callback => ipcRenderer.on('terminal:exit', (_event, message) => callback(message)),
+  appUpdateStatus: () => ipcRenderer.invoke('app-update:status'),
+  checkAppUpdate: force => ipcRenderer.invoke('app-update:check', force === true),
+  downloadAppUpdate: () => ipcRenderer.invoke('app-update:download'),
+  openReleasePage: () => ipcRenderer.invoke('app-update:open-release'),
+  onAppUpdate: callback => ipcRenderer.on('app-update:changed', (_event, view) => callback(view)),
 }));
