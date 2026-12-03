@@ -2067,8 +2067,9 @@ class WorkLedger:
             FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?)) AND (? OR state IN (?, ?))
             ORDER BY request_id, idx''', (json.dumps(request_ids), office, *ATTENTION_STATES))
         if waiting_modules:
-            for card in self.db.execute("SELECT * FROM work_decisions WHERE request_id IN (SELECT value FROM json_each(?)) AND status='going' "
-                                        'ORDER BY request_id, card_no', (json.dumps(request_ids),)):
+            # open cards: the going ones are listed on the board, a waiting one gives its module's 等你验收 options and recommendation
+            for card in self.db.execute("SELECT * FROM work_decisions WHERE request_id IN (SELECT value FROM json_each(?)) "
+                                        "AND status IN ('waiting', 'going') ORDER BY request_id, card_no", (json.dumps(request_ids),)):
                 views[card['request_id']].setdefault('decisions', []).append(_card(card))
         for row in rows:
             view = views[row['request_id']]

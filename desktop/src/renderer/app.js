@@ -1043,6 +1043,7 @@
       const result = await api.listProjects(true);
       if (seq !== projectRead) return;
       district = result.district;
+      if (projectHub?.messages?.some(x => x.needs)) renderProjectHub();   // a card answered elsewhere folds
       renderProjects(result.projects); ui.projectsError.textContent = '';
     }
     catch (error) { ui.projectsError.textContent = plainError(error); }
@@ -6673,6 +6674,75 @@
     return rows;
   }
 
+  // 待你处理 as cards under the assistant's words (pending-cards.js): one question, each option with what it does, the recommended one
+  // marked. A card whose entry has left 待你处理 (answered here, on the board or on the phone) folds to one line. An option that needs a
+  // sentence of why first opens a box for it, like the cards on the request page.
+  const needsAnswered = new Map(), needDrafts = new Map(), needsBusy = new Set();
+  function needsCards(m) {
+    const list = el('div', 'needs-cards');
+    for (const c of m.needs) {
+      const live = district.items.find(x => x.id === c.id);
+      const done = needsAnswered.get(c.id) || (district.ids && !live ? '已处理' : null);
+      const card = el('div', 'decision-card need' + (done ? ' done' : ''));
+      card.dataset.need = c.id;
+      if (c.where) card.append(el('div', 'tag', c.where));
+      card.append(el('div', 'question', c.question));
+      if (done) { card.append(el('div', 'note route-done', done)); list.append(card); continue; }
+      if (c.why) card.append(el('div', 'evidence', (c.recommended === null ? '' : '为什么推荐：') + c.why));
+      const draft = needDrafts.get(c.id);
+      c.options.forEach((o, i) => {
+        const rec = i === c.recommended;
+        const row = el('div', 'decision-option' + (rec ? ' recommended' : ''));
+        row.append(button(o.label + (rec ? '（推荐）' : ''), rec ? 'primary' : 'secondary', () => chooseNeed(c, i), needsBusy.has(c.id)),
+          el('span', 'consequence', o.consequence));
+        if (draft && draft.choice === i) {
+          const why = document.createElement('input');
+          why.placeholder = '哪里不行？说一句就好，再点一次按钮就退回';
+          why.maxLength = 500;
+          why.value = draft.text;
+          why.dataset.draftKey = 'need:' + c.id;
+          why.setAttribute('aria-label', '哪里不行');
+          why.addEventListener('input', () => { draft.text = why.value; });
+          row.append(why);
+        }
+        card.append(row);
+      });
+      list.append(card);
+    }
+    return list;
+  }
+  async function chooseNeed(c, i) {
+    const o = c.options[i], a = o.act, live = district.items.find(x => x.id === c.id);
+    if (needsBusy.has(c.id)) return;
+    if (a.do === 'open') {
+      if (live) { markSeen([live.id]); await openAttention(live); }
+      else if (c.request) openById(c.request);
+      return;
+    }
+    let reason = null;
+    if (a.do === 'answer' && a.why) {
+      const draft = needDrafts.get(c.id);
+      if (!draft || draft.choice !== i || !draft.text.trim()) {
+        needDrafts.set(c.id, { choice: i, text: draft?.text || '' });
+        renderProjectHub();
+        document.querySelector('[data-draft-key="need:' + CSS.escape(c.id) + '"]')?.focus();
+        return;
+      }
+      reason = draft.text.trim();
+    }
+    needsBusy.add(c.id); hubError = ''; renderProjectHub();
+    try {
+      if (a.do === 'answer') await api.answerDecision(c.request, a.card, a.choice, reason);
+      else if (!live) throw new Error('这件事已经变了，打开「待你处理」看看现在的样子');
+      else await decideOnBoard(live, a.value);
+      needsAnswered.set(c.id, '已选「' + o.label + '」');
+      needDrafts.delete(c.id);
+      await refresh();
+      await loadProjects();
+    } catch (error) { hubError = plainError(error); }
+    finally { needsBusy.delete(c.id); renderProjectHub(); }
+  }
+
   const routingChoices = new Set();   // route-ask cards being answered
   let githubPublishing = false;
   const actingOn = new Set();
@@ -6762,6 +6832,8 @@
       row.append(button('查看这条任务', 'secondary', () => openById(m.requestId)));
       box.append(row);
     }
+
+    if (Array.isArray(m.needs) && m.needs.length) box.append(needsCards(m));
 
     if (Array.isArray(m.suggestions) && m.suggestions.length) {
       const folder = projectHub.folder;

@@ -1289,6 +1289,21 @@ read answer
     await page.waitForTimeout(20);
     await page.locator('#input').press('Enter');
     await page.locator('#project-hub .hub-msg.coordinator', { hasText: '当前项目' }).waitFor();
+    // (2026-12-03) 「有什么要我处理的？」: what waits in 待你处理 comes back as cards under the words, each with what every option does
+    // and the recommended one marked; asked of no AI.
+    await page.locator('#input').fill('有什么要我处理的？');
+    await page.getByRole('button', { name: '发送' }).click();
+    const needsMsg = page.locator('#project-hub .hub-msg.coordinator', { hasText: /件事等你处理|现在没有要你处理的事/ }).last();
+    await needsMsg.waitFor();
+    const waitingHere = (await page.evaluate(async () => (await window.superAgent.listProjects(true)).district.items))
+      .filter(it => it.projectName === '记账小工具').length;
+    assert.equal(await needsMsg.locator('.needs-cards .decision-card').count(), Math.min(waitingHere, 8), 'one card per thing that waits');
+    for (const c of await needsMsg.locator('.needs-cards .decision-card').all()) {
+      assert.equal(await c.locator('.decision-option .consequence').count() > 0, true, 'every option says what it does');
+      assert.equal(await c.getByRole('button', { name: /（推荐）$/ }).count() + await c.getByText('我不替你推荐').count(), 1);
+    }
+    await needsMsg.scrollIntoViewIfNeeded();
+    await shot('9b-needs-cards.png');
     assert.equal((await page.evaluate(() => window.superAgent.listRequests())).length, requestsBefore, 'no request was made of either');
     assert.equal(await page.locator('#project-overview').isVisible(), false, 'what waits on you is only in 待你处理');
     // A list said in one message comes back as a card of suggestions to tick. A report that redraws the hub keeps what was unticked,
