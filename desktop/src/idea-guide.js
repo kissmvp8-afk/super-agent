@@ -204,6 +204,7 @@ function prompt({ text, card, guide, shared, projects, otherCards, corrections, 
     '新想法进卡，闲聊返回 kind:chat。明确的改动要找已有楼时只返回 kind:route 和目标 id，先让用户选楼。和已有想法实质相同才用 match（卡片 id），只有关联用 related。' +
       '先给出一句直白理解和你最合理的默认猜测，方便用户直接点头，不必像做笔录一样反复审问；新想法只问一个最关键的问题，后续最多两个问题。只问第一项还缺的，ask 填本轮询问的字段或清单原文。',
     '用户明说的各项放 facts，每项 {value,quote}，quote 必须逐字引用本轮原话中与该项对应的片段（不要把整句无关部分塞进 quote）；success 的 value 是一两条数组。' +
+      '修改或精简已有字段时（例如用户纠正“某部分不是怎么算成功”），quote 可引用卡片里用户先前原话的保留片段，删掉无关部分；若整个字段都错了且无保留内容，该字段填 null。' +
       '如果一句话里同时提到目标与数据集/论文/仓库/链接等参考来源，必须拆开：目标放 success，数据集或资料线索放 sources（数组，每项 {value,quote}，不确定时保留“待核实/可能”），绝不要把数据集来源混进 success。' +
       '你帮用户补全的合理推测放 guesses（未确认前不放 facts），用户说“你定吧/就这样”即可直接采用。纠正上次猜测时说明 correction。' +
       '用 extra 返回手写必须项的逐字依据，格式 {清单原文:本轮引文}。',
@@ -259,10 +260,24 @@ function fact(key, v) {
   }
   return short(v) || null;
 }
+function stripSourceClauses(entries, card, modelSourcesAdded) {
+  const cleaned = [];
+  let changed = false;
+  for (const entry of entries) {
+    const part = splitMixedAnswer(entry, 'success');
+    if (part.sources.length) {
+      changed = true;
+      if (!modelSourcesAdded) addSources(card, part.sources);
+      if (part.main) cleaned.push(part.main);
+    } else cleaned.push(entry);
+  }
+  return { cleaned, changed };
+}
 function apply(card, text, model, guide, projects, scope, available) {
   const usedGuesses = delegated(text),
     yes = /^(对|是的|对的|没错|就这样|可以|可以的|合适|行|好的?|没问题)[。！!\s]*$/.test(text);
   const firstTurn = !card.originals.length;
+  const wasReady = !firstTurn && !missing(card, guide.checks).length;
   const oldKey = card.asked,
     prior = { ...card.guesses };
   card.originals.push(text);
@@ -270,13 +285,15 @@ function apply(card, text, model, guide, projects, scope, available) {
   if (model.title) card.title = noteName(short(model.title, 32));
   card.understanding = short(model.understanding, 280) || card.understanding || compactGoal(text);
   const correction = short(model.correction);
+  const correcting = !firstTurn && /不是|不对|不算|删|去掉|清空|改|其实|应该|更正|别把|移/.test(text);
   if (correction && !firstTurn && /不|改|其实|应该|更正/.test(text)) card.corrections.push(correction);
+  const quotedInCard = (q) => card.originals.some((line) => quoted(line, q));
   let modelSourcesAdded = false;
   if (Array.isArray(model.sources)) {
     for (const item of model.sources) {
       const q = typeof item === 'string' ? item : item?.quote;
       const v = short(typeof item === 'string' ? item : item?.value || q, 200);
-      if (v && quoted(text, q) && (v.match(/\d+(?:\.\d+)?/g) || []).every((n) => q.includes(n))) {
+      if (v && (quoted(text, q) || (wasReady && quotedInCard(q))) && (v.match(/\d+(?:\.\d+)?/g) || []).every((n) => q.includes(n))) {
         addSources(card, [v]);
         modelSourcesAdded = true;
       }
@@ -284,32 +301,41 @@ function apply(card, text, model, guide, projects, scope, available) {
   }
   const split = splitMixedAnswer(text, oldKey);
   if (!modelSourcesAdded && split.sources.length) addSources(card, split.sources);
+  const cleared = new Set();
   for (const key of Object.keys(fields)) {
+    const hasProp = model.facts && Object.prototype.hasOwnProperty.call(model.facts, key);
+    if (hasProp && model.facts[key] === null && card.facts[key] && correcting) {
+      delete card.facts[key];
+      cleared.add(key);
+      continue;
+    }
     const item = model.facts?.[key],
       val = fact(key, item?.value);
+    // Editing/trimming an already-recorded field may quote the user's kept words from an earlier turn; filling a new field still requires quoting this turn.
+    const grounded = item && (quoted(text, item.quote) || (Boolean(card.facts[key]) && quotedInCard(item.quote)));
     if (
       val &&
-      quoted(text, item.quote) &&
+      grounded &&
       [val].flat().every((s) => (s.match(/\d+(?:\.\d+)?/g) || []).every((n) => item.quote.includes(n)))
     ) {
       // A paraphrase can inform our understanding. A hard requirement must be traceable to the person's words.
       let chosen = closeToQuote(val, item.quote) ? val : fact(key, item.quote);
       // Never let a dataset/reference source clause leak into success criteria even if a model copied the whole line.
       if (key === 'success' && Array.isArray(chosen)) {
-        const cleaned = [];
-        for (const entry of chosen) {
-          const part = splitMixedAnswer(entry, 'success');
-          if (part.sources.length) {
-            if (!modelSourcesAdded) addSources(card, part.sources);
-            if (part.main) cleaned.push(part.main);
-          } else cleaned.push(entry);
-        }
+        const { cleaned } = stripSourceClauses(chosen, card, modelSourcesAdded);
         if (cleaned.length) chosen = cleaned;
       }
       card.facts[key] = { value: chosen, source: '用户说的', quote: item.quote };
     }
     const g = fact(key, model.guesses?.[key]);
     if (g) card.guesses[key] = g;
+  }
+  // Also sanitize an already-saved success field (e.g. from an older turn/version) when sources are added or the user corrects it.
+  if (Array.isArray(card.facts.success?.value) && (card.sources.length || correcting || SOURCE_CUE.test(text))) {
+    const { cleaned, changed } = stripSourceClauses(card.facts.success.value, card, modelSourcesAdded);
+    if (changed && cleaned.length) {
+      card.facts.success = { ...card.facts.success, value: cleaned };
+    }
   }
   // The deterministic path keeps the card usable with no connected model or a malformed response.
   if (firstTurn && !card.facts.problem)
@@ -328,7 +354,7 @@ function apply(card, text, model, guide, projects, scope, available) {
   }
   // What the person wrote in answer to the question just asked is that answer, whether or not the model managed to quote it
   // word for word (2026-12-02: a long, re-flowed success answer was dropped and the same question came back).
-  if (!firstTurn && oldKey && !card.facts[oldKey] && !yes && answers(text)) {
+  if (!firstTurn && oldKey && !card.facts[oldKey] && !cleared.has(oldKey) && !yes && answers(text)) {
     const direct = split.main || text;
     const value = fact(oldKey, direct);
     if (value) card.facts[oldKey] = { value, source: '用户说的', quote: direct };
@@ -397,7 +423,7 @@ function apply(card, text, model, guide, projects, scope, available) {
   const guessNow =
     answered >= MAX_ANSWERS ? Object.keys(fields) : squeeze(card.originals[0]).length >= DETAILED ? ['who', 'first', 'skip'] : [];
   for (const key of guessNow)
-    if (!card.facts[key]) card.facts[key] = { value: card.guesses[key] || guess(card, key), source: '总管定的，可改' };
+    if (!card.facts[key] && !cleared.has(key)) card.facts[key] = { value: card.guesses[key] || guess(card, key), source: '总管定的，可改' };
   card.missing = missing(card, guide.checks);
   card.asked = Object.keys(fields).find((k) => !card.facts[k]) || null;
   let reply = short(model.reply, 700);
@@ -419,9 +445,10 @@ function apply(card, text, model, guide, projects, scope, available) {
     else card.offered = card.asked;
   } else {
     const name = projects.find((p) => p.id === card.target)?.name;
-    reply = name
+    const readyLine = name
       ? '可以把这个想法加进「' + name + '」，你点头后就交给这栋楼的总管。'
       : '这个想法已经可以建成项目了。你看一眼，合适就建。';
+    reply = wasReady && reply ? reply : readyLine;
   }
   card.last = reply;
 }
