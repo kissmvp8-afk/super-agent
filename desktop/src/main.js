@@ -4154,6 +4154,8 @@ function stopBrowserRun() {
   return true;
 }
 async function launchChromeGoogleLogin(url = 'https://gemini.google.com/app') {
+  // Starting the sign-in Chrome closes the automated one, so never do it while Deep Research is driving it.
+  if (browserRun && activeBrowserPane === chromeBrowser && chromeBrowser) return { ok: false, error: '深度研究正在用 Chrome，等它做完再登录' };
   if (!findSystemChrome()) return { ok: false, error: '电脑上没找到 Google Chrome 或 Microsoft Edge，请先安装 Chrome' };
   const res = await chromePane().launchCleanSignIn(url);
   return { ok: true, browserName: res.browserName };

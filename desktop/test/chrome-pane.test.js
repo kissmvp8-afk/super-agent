@@ -182,3 +182,35 @@ test('ChromePane enforces password/risky-click redlines and runs clean zero-debu
 
   await pane.close();
 });
+
+test('ChromePane on macOS quits the sign-in Chrome itself (closing the window does not quit Chrome there) before reconnecting', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-chrome-mac-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const spawns = [];
+  const FakeWS = makeFakeWebSocketClass((msg) => {
+    if (msg.method === 'Runtime.evaluate') {
+      const expr = msg.params.expression || '';
+      if (expr.includes('location.href')) return { result: { value: 'https://gemini.google.com/app' } };
+      return { result: { value: { url: 'https://gemini.google.com/app', title: 'Gemini', text: 'ok', controls: [] } } };
+    }
+    return {};
+  });
+  const pane = new ChromePane({
+    profileDir: path.join(dir, 'profile'),
+    chrome: { path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', name: 'Google Chrome' },
+    platform: 'darwin',
+    electron: { dialog: { showMessageBox: async () => ({ response: 0 }) } },
+    spawn: (cmd, args) => { const proc = makeFakeProc(); spawns.push({ args, proc }); return proc; },
+    fetch: async () => ({ ok: true, json: async () => [{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:9555/devtools/page/1' }] }),
+    WebSocketImpl: FakeWS,
+    freePort: async () => 9555,
+  });
+  pane.waitCleanClosed = (orig => async ms => orig.call(pane, Math.min(ms, 50)))(pane.waitCleanClosed);
+  await pane.launchCleanSignIn();
+  await assert.rejects(() => pane.ensureConnected(), /Command\+Q/);
+  await pane.quitClean();
+  const out = await pane.promptUser('请登录 Google', { needsGoogleLogin: true });
+  assert.ok(spawns.some(s => s.proc.killed && !s.args.some(a => /remote-debugging/.test(a))), 'sign-in Chrome was quit by us');
+  assert.equal(out.reply, '用户已在纯净 Chrome 完成登录');
+  await pane.close();
+});

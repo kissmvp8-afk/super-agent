@@ -42,7 +42,7 @@
     btn.disabled = true;
     try {
       const res = await api.chromeLogin();
-      btn.textContent = res?.ok ? '已打开 Chrome' : '未找到 Chrome';
+      btn.textContent = res?.ok ? '已打开 Chrome' : '没打开，看下方说明';
       setTimeout(() => { btn.textContent = '用 Chrome 登录'; }, 3000);
     } catch {
       btn.textContent = '打开失败';

@@ -221,6 +221,7 @@ class ChromePane {
     WebSocketImpl = globalThis.WebSocket,
     findChrome = findSystemChrome,
     freePort = freeLoopbackPort,
+    platform = process.platform,
   }) {
     this.profileDir = profileDir;
     this.downloads = downloads;
@@ -232,6 +233,7 @@ class ChromePane {
     this.WebSocketImpl = WebSocketImpl;
     this.findChrome = findChrome;
     this.freePort = freePort;
+    this.platform = platform;
     this.cdp = null;
     this.proc = null;
     this.cleanProc = null;
@@ -295,6 +297,17 @@ class ChromePane {
     });
   }
 
+  // macOS keeps Chrome running after its last window closes, so once the person says they have signed in we quit the sign-in
+  // Chrome ourselves (SIGTERM = Chrome's orderly shutdown, which writes the cookies), SIGKILL only if it hangs.
+  async quitClean(ms = 5000) {
+    const proc = this.cleanProc;
+    if (!proc || proc.exitCode !== null) return true;
+    try { proc.kill('SIGTERM'); } catch { /* ignore */ }
+    if (await this.waitCleanClosed(ms)) return true;
+    try { if (proc.exitCode === null) proc.kill('SIGKILL'); } catch { /* ignore */ }
+    return this.waitCleanClosed(2000);
+  }
+
   async show({ url = 'about:blank' } = {}) {
     await this.ensureConnected({ url });
   }
@@ -302,7 +315,9 @@ class ChromePane {
   async ensureConnected({ url = 'about:blank' } = {}) {
     if (this.isOpen()) return;
     if (this.cleanProc && this.cleanProc.exitCode === null) {
-      throw new Error('请先关闭刚才用于登录的 Chrome 窗口，再继续');
+      throw new Error(this.platform === 'darwin'
+        ? '请先退出刚才用于登录的 Chrome（在它的窗口里按 Command+Q），再继续'
+        : '请先关闭刚才用于登录的 Chrome 窗口，再继续');
     }
     const found = this.resolveChrome();
     this.ensureProfileDir();
@@ -552,7 +567,8 @@ class ChromePane {
             detail: '登录成功并看到页面后，请先关闭那个 Chrome 窗口，再点「登录好了，继续」。',
           });
           if (done.response !== 0) throw new Error('用户取消了登录');
-          const closed = await this.waitCleanClosed(4000);
+          let closed = await this.waitCleanClosed(4000);
+          if (!closed && this.platform !== 'win32') closed = await this.quitClean();
           if (closed) break;
         }
         await this.ensureConnected({ url: returnUrl });
