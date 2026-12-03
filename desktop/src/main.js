@@ -64,6 +64,7 @@ const obsidian = require('./obsidian');
 const { Memory, PreferenceError } = require('./memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
+const requestScope = require('./request-scope');
 const intents = require('./assistant-intents');
 const ideaGuide = require('./idea-guide');
 const contextRules = require('./context-rules');
@@ -2271,6 +2272,15 @@ function registerActions() {
         || (replyTo !== null && !Number.isInteger(replyTo))) {
       throw new Error('refused');
     }
+    // 一条需求只做一件事：回答模块的问题照旧转告；别的话先看是否超出这条需求，超出就交回总管另开（request-scope.js）
+    if (replyTo === null) {
+      const off = await spinOffIfOutside(projectInfo().folder, request, text).catch(() => null);
+      if (off) {
+        const spunOff = { title: off.title, created: off.created, proposed: off.proposed };
+        const state = await backendCall('work.state', { request });
+        return state ? { ...state, spunOff } : { spunOff };
+      }
+    }
     await rememberFeedback(projectInfo().folder, request, text);
     await backendCall('work.message', { request, module, text, ...(replyTo !== null ? { reply_to: replyTo } : {}) });
     worker.refreshBoards(request).catch(() => {});   // a module working now finds it in its inbox at once
@@ -3531,6 +3541,12 @@ function registerActions() {
       const source = projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
       const target = open.find(r => r.id === route.request);
       let reply;
+      // 只凭「接着改」这类字眼猜成补充的，先看是否超出那条需求；超出就另开，不塞进去（request-scope.js）
+      if (route.choice === 'add' && route.by === 'followup' && !withImages
+          && await outsideRequest(project.folder, target.id, cleanText, target.text).catch(() => false)) {
+        const off = await spinOff(project.folder, target.id, target.text, cleanText);
+        return { created: off.item || null, hub: await projectHubView(project.folder), reply: off.message, state: appState() };
+      }
       if (route.choice === 'add') {
         if (withImages) attachments?.save(target.id, images);
         projectStore.attachSupplement(project.folder, target.id, source);
@@ -3819,6 +3835,45 @@ function registerActions() {
         building.documents.supply(folder, request, { note });
       }
     }
+  }
+
+  // 这句话还是不是这条需求自己的事（request-scope.js）：先用大纲的目标和模块名快判，拿不准再问总管用的轻量 AI；出错当作是。
+  async function outsideRequest(folder, request, text, title) {
+    const state = await callIn(folder, 'work.state', { request }).catch(() => null);
+    const info = { title, goal: state?.goal || '', modules: Array.isArray(state?.modules) ? state.modules : [] };
+    return (await requestScope.checkScope(text, info, async prompt => {
+      const answer = await quickAnswer(prompt, { folder, purpose: path.basename(folder) + ' · 判断是否超出这条需求', fallback: coordinatorJobFor(folder) });
+      return answer === null ? 'unsure' : answer;
+    })) === 'out';
+  }
+
+  // 超出范围的一句话交回项目总管：另开一条新需求（放在同一层），总管对话里说一句；人定了「先列建议」就出一张勾选卡片。
+  // 返回 { request, title, created, proposed, message, item }，原需求一个字都不加。
+  async function spinOff(folder, request, title, text) {
+    const short = coordinator.quoteTitle(title);
+    const floor = building.floors.floorOf(folder, request)?.id || null;
+    const newText = requestScope.spinOffText(text, title);
+    if (projectStore.get(folder).pacing.proposeFirst) {
+      const message = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'propose', requestId: request,
+        text: '这句和「' + short + '」不是一件事，没有补进去。按你定的「先列建议」，勾上就另开一条：',
+        suggestions: [{ title: Array.from(text.trim()).slice(0, 24).join(''), text: newText, mode: 'plan', reason: '从「' + short + '」里提出' }] });
+      send('coordinator:changed', { folder });
+      return { request, title: short, created: null, proposed: true, message };
+    }
+    const item = await submitRequest(folder, newText, null, floor, text, null, 'auto');
+    const message = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'created', requestId: item.id,
+      text: '这句和「' + short + '」不是一件事，没有补进去，已另开一条新需求。',
+      route: { requestId: item.id, title: item.text.slice(0, 60), mode: item.lane === 'fast' ? 'fast' : 'plan' } });
+    send('coordinator:changed', { folder });
+    return { request, title: short, created: { id: item.id, title: coordinator.quoteTitle(item.text) }, proposed: false, message, item };
+  }
+
+  async function spinOffIfOutside(folder, request, text) {
+    if (!folder) return null;
+    const item = await callIn(folder, 'request.get', { request }).catch(() => null);
+    if (!item?.text) return null;
+    if (!(await outsideRequest(folder, request, text, item.text))) return null;
+    return spinOff(folder, request, item.text, text);
   }
 
   async function launchSuggestions(folder, messageId, indices, fast = false) {
@@ -4490,6 +4545,15 @@ app.whenReady().then(async () => {
       return base + guild;
     },
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
+    // 写代码的 AI 发现的别的事（request-scope.js）：不塞进这条需求，合成总管对话里的一张勾选卡片，人勾了才另开
+    onOutOfScope: async ({ request, folder, name, items }) => {
+      if (!folder || !projectStore) return;
+      const item = await requireBackend().request('request.get', { folder, request }).catch(() => null);
+      const title = String(item?.text || name || '这条需求').split(/\r?\n/)[0];
+      const card = projectStore.addScopeSuggestions(folder, request, title, items.map(x => requestScope.suggestion(x, name)),
+        { maxCard: requestScope.MAX_CARD, cardText: requestScope.cardText });
+      if (card) send('coordinator:changed', { folder });
+    },
     onModuleVerified: async ({ request, folder, module: idx }) => {
       if (!folder) return;
       const st = await requireBackend().request('work.state', { folder, request }).catch(() => null);

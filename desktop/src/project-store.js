@@ -431,6 +431,35 @@ class ProjectStore {
     return added;
   }
 
+  // 写代码 AI 发现的「范围外」建议（request-scope.js）：同一条需求的合进总管对话里最近那张还没勾完的卡片，同一句不重复；
+  // 卡片满了或已全部勾过，另起一张。返回这张卡片（没有新内容时返回 null）。
+  addScopeSuggestions(folder, request, title, suggestions, { maxCard = 5, cardText = (t, n) => t + '：' + n } = {}) {
+    const p = this._ensure(folder);
+    const fresh = (Array.isArray(suggestions) ? suggestions : []).filter(s => s && typeof s.text === 'string' && s.text.trim());
+    if (!fresh.length) return null;
+    const known = new Set(p.messages.filter(m => m.kind === 'scope-propose' && m.requestId === request)
+      .flatMap(m => m.suggestions || []).map(s => s.text.trim().toLowerCase()));
+    const adding = fresh.filter(s => {
+      const key = s.text.trim().toLowerCase();
+      if (known.has(key)) return false;
+      known.add(key);
+      return true;
+    });
+    if (!adding.length) return null;
+    const last = [...p.messages].reverse().find(m => m.kind === 'scope-propose' && m.requestId === request);
+    const open = last && last.suggestions.some(s => !s.launched) && last.suggestions.length + adding.length <= maxCard;
+    if (open) {
+      last.suggestions.push(...adding);
+      last.text = cardText(title, last.suggestions.length);
+      last.at = this.now();
+      p.messages = [...p.messages.filter(m => m !== last), last];   // 有新内容的卡片挪到最下面，人回来一眼看到
+      this.save();
+      return last;
+    }
+    return this.appendMessage(folder, { role: 'coordinator', kind: 'scope-propose', requestId: request,
+      text: cardText(title, adding.length), suggestions: adding.slice(0, maxCard) });
+  }
+
   // Concise lines for local_planner.py preferences injection (each <= 190 chars, total compact).
   planningLines(folder, maxLines = 4) {
     const p = this.projects[folder];

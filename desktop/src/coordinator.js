@@ -198,7 +198,10 @@ async function routeRequest(text, requests, messages, classify) {
   const [first, second] = ranked;
   if ((first.named && !second?.named) || (first.quoted && !second?.quoted) || (first.related && !second?.related) ||
       (FOLLOW_UP_RE.test(text) && !second?.named && !second?.quoted)) {
-    return { choice: 'add', request: first.id };
+    // by: why it was taken as a supplement. 'followup' (only words like 「接着改」) is the one guess main.js checks against the
+    // request's own scope before adding it (request-scope.js, 一条需求只做一件事).
+    const by = first.named ? 'named' : first.quoted ? 'quoted' : first.related ? 'related' : 'followup';
+    return { choice: 'add', request: first.id, by };
   }
   if (!first.overlap && FRESH_RE.test(text) && !first.named && !first.quoted) return { choice: 'new' };
   // A bounded shortlist, recent turns and the current sentence are the entire input to classification.
@@ -209,7 +212,7 @@ async function routeRequest(text, requests, messages, classify) {
   try { answer = String(await classify(prompt)).trim(); } catch { /* no result, including a budget hold: ask the person */ }
   if (answer === 'new') return { choice: 'new' };
   const target = candidates.find(r => 'add:' + r.id === answer);
-  if (target) return { choice: 'add', request: target.id };
+  if (target) return { choice: 'add', request: target.id, by: 'ai' };
   return { choice: 'ask', request: first.id, title: quoteTitle(first.title) };
 }
 

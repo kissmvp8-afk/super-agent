@@ -503,14 +503,16 @@
     let selected = 0;
     const rows = m.choices.map((text, i) => {
       const created = m.createdIndices.includes(i);
-      const checked = !created && !uncheckedChoices.has(card + ':' + i);
+      // 写代码时发现的范围外的事默认不勾（和电脑上一样）；uncheckedChoices 记的是人改过的勾
+      const toggled = uncheckedChoices.has(card + ':' + i);
+      const checked = !created && (m.kind === 'scope-propose' ? toggled : !toggled);
       if (checked) selected++;
       return '<label><input type="checkbox" value="' + i + '"' + (checked ? ' checked' : '') + (created || busy ? ' disabled' : '') + '>'
         + '<span>' + esc(text) + (created ? '<small>已创建</small>' : '') + '</span></label>';
     });
     const button = m.createdIndices.length < rows.length ? '<button type="button" class="primary" data-create' + (!online || busy || !selected ? ' disabled' : '')
       + '>' + (busy ? '正在创建…' : '创建所选任务') + '</button>' : '';
-    return '<fieldset class="suggestions" data-suggestions="' + esc(m.id) + '" aria-label="建议任务">' + rows.join('') + button + '</fieldset>';
+    return '<fieldset class="suggestions" data-suggestions="' + esc(m.id) + '"' + (m.kind === 'scope-propose' ? ' data-opt-in' : '') + ' aria-label="建议任务">' + rows.join('') + button + '</fieldset>';
   }
 
   function updateCreateButton(group) {
@@ -522,7 +524,7 @@
     const group = event.target.closest('[data-suggestions]');
     if (!group) return;
     const key = viewing + ':' + group.dataset.suggestions + ':' + event.target.value;
-    if (event.target.checked) uncheckedChoices.delete(key); else uncheckedChoices.add(key);
+    if (event.target.checked === group.hasAttribute('data-opt-in')) uncheckedChoices.add(key); else uncheckedChoices.delete(key);
     updateCreateButton(group);
   });
 
