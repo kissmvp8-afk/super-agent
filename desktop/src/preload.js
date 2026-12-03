@@ -8,6 +8,10 @@ const job = value => value && typeof value === 'object'
 
 contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   state: () => ipcRenderer.invoke('app:state'),
+  reportClientError: (kind, message, stack) => ipcRenderer.invoke('diagnostics:report', String(kind || ''), String(message || ''), String(stack || '')),
+  diagnosticsStatus: () => ipcRenderer.invoke('diagnostics:status'),
+  exportDiagnostics: () => ipcRenderer.invoke('diagnostics:export'),
+  onDiagnosticsNotice: cb => ipcRenderer.on('diagnostics:notice', (_event, notice) => cb(notice)),
   openBrowser: () => ipcRenderer.invoke('browser:open'),
   chooseProject: () => ipcRenderer.invoke('project:choose'),
   chooseProviders: ids => ipcRenderer.invoke('providers:choose', Array.isArray(ids) ? ids.map(String) : []),
