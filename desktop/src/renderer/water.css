@@ -1250,6 +1250,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .assistant-form { padding: 8px 8px 8px 16px; align-items: center; }
 .assistant-form textarea { min-height: 24px; font-size: var(--fs-s); }
 .assistant-send { width: 30px; height: 30px; }
+/* (2026-12-03, user: 「这里 UI 有问题」) the project input's words sat 2px from the rounded edge and looked cut off on the left, and the
+   send button was squeezed into a pill by #send's old padding. Now the words keep a clear margin inside the bar and the send is
+   the same round button as the first page's box. */
+.composer { padding: 5px 5px 5px 8px; }
+.composer .composer-row { align-items: flex-end; }
+.composer .composer-row textarea { padding: 6px 8px; line-height: 1.5; scroll-padding-inline: 8px; }
+.composer-row #send.composer-send { width: 30px; height: 30px; padding: 0; border-radius: 50%; flex: none; }
 /* the quota rings now sit at the right end of the line above the input: their tips open leftwards, inside the window */
 .composer-aux .ring-tip { left: auto; right: -6px; }
 .composer-aux .ring-tip::after { left: auto; right: 14px; }
