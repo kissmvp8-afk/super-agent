@@ -36,8 +36,8 @@ const WRITE_FILE = '请阅读当前文件夹中的.super-agent-task.md，按照�
 const WRITE_ATTACHED = '请按照附件.super-agent-task.md中的要求完成工作，最后按要求汇报。';
 const CHECK_FILE = '请阅读当前文件夹中的.super-agent-task.md，按照其中的要求检查，不要修改任何文件，只输出要求的内容。';
 // Antigravity answering without a person (-p): any command it wants to run is turned down and the run stops with no answer, so it is
-// told to answer from the file and what it knows, without running commands.
-const NO_COMMANDS = '不要运行任何命令或终端操作，直接根据文件内容和已有知识作答。';
+// told not to run shell commands or modify files; read-only web search remains allowed when the prompt asks for online research.
+const NO_COMMANDS = '不要运行任何命令或终端操作，也不要修改文件；若题目要求联网检索可直接使用只读网页搜索，否则直接根据文件内容和已有知识作答。';
 const CHECK_ATTACHED = '请按照附件.super-agent-task.md中的要求检查，不要修改任何文件，只输出要求的内容。';
 
 // Claude prints its answer as a stream of JSON events, so the app can show its progress as before and read how many tokens the run
@@ -346,6 +346,14 @@ async function run(id, prompt, options = {}) {
   }
 }
 
+// When spawning a .cmd/.bat shim via cmd.exe (shell: true on Windows), arguments containing =, comma, quotes, braces, or spaces
+// must be wrapped in double quotes with internal quotes escaped so cmd.exe does not split or strip them before reaching the binary.
+function winShellArg(arg) {
+  const s = String(arg);
+  if (/^[A-Za-z0-9_./:\\-]+$/.test(s)) return s;
+  return '"' + s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"';
+}
+
 async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
   timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, effort = null, browser = null,
   resume = null } = {}) {
@@ -375,7 +383,17 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   const file = path.join(dir, mode === 'plan' ? PROMPT_FILE : TASK_FILE);
   const limit = timeoutFor(mode, timeout);
   let stagingPrompt = false;
+  let mcpConfigFile = null;
   try {
+    if (where.shell && platform === 'win32') {
+      const idx = args.indexOf('--mcp-config');
+      if (idx >= 0 && typeof args[idx + 1] === 'string' && args[idx + 1].trim().startsWith('{')) {
+        mcpConfigFile = path.join(dir, '.super-agent-mcp-' + process.pid + '-' + Date.now() + '.json');
+        fs.writeFileSync(mcpConfigFile, args[idx + 1], { mode: 0o600 });
+        args = [...args.slice(0, idx + 1), mcpConfigFile, ...args.slice(idx + 2)];
+      }
+      args = args.map(winShellArg);
+    }
     let finalPrompt = prompt;
     if (typeof stageRefs === 'function') {
       const add = stageRefs(dir);
@@ -481,9 +499,10 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       else child.stdin.end();
     });
   } finally {
+    if (mcpConfigFile) try { fs.rmSync(mcpConfigFile, { force: true }); } catch { /* gone */ }
     if (isolated) fs.rmSync(dir, { recursive: true, force: true });
     else if (stagingPrompt) fs.rmSync(file, { force: true });
   }
 }
 
-module.exports = { CLAUDE_TEST_COMMANDS, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, run, resolve: resolveProgram, PlannerError };
+module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, run, resolve: resolveProgram, PlannerError };
