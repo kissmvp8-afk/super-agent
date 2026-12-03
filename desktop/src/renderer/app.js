@@ -665,7 +665,12 @@
     show(helperUi.hints, !on);
     if ($('repo-take')) show($('repo-take'), !on);
     ui.home.classList.toggle('talking', on);
-    helperUi.thread.replaceChildren(...talk.map(m => {
+    const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
+    helperUi.thread.replaceChildren(...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
+      ...(thinking && homeDoing ? [homeDoingTurn()] : []));
+    helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }
+  function talkTurn(m) {   // one thing said on the home page
       const li = el('li', 'assistant-turn ' + (m.role === 'me' ? 'me' : 'ai'));
       li.dataset.id = m.id;
       if (m.role === 'me') { li.append(el('div', 'assistant-words', m.text)); return li; }
@@ -696,8 +701,6 @@
         li.append(picks);
       }
       return li;
-    }), ...(thinking && homeDoing ? [homeDoingTurn()] : []));
-    helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
   async function askHelper(text, folder = null) {
     if (thinking || !text) return;
@@ -1084,13 +1087,14 @@
       }
       li.append(el('div', 'text', item.text), el('div', 'state', item.plain), planRow);
       return li;
-    }), ...turns.map(t => {
+    }), ...(opens => turns.flatMap(t => {
       const fresh = !seenMessages.has(t.key);
       if (fresh) arrived = true;
       const node = floorTurnNode(talkFloor, t, fresh);
       seenMessages.add(t.key);
-      return node;
-    }));
+      const at = t.said ? opens(t.said) : 0;   // what was said to this floor: a wavy line with the time above each new conversation
+      return at ? [window.TalkBreak.node(at, 'li'), node] : [node];
+    }))(window.TalkBreak.walker()));
     syncChatEmpty();
     // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
     // they were, even when they scrolled up to read an older one.
@@ -7149,7 +7153,8 @@
       if (!msgs.length) {
         stream.append(el('div', 'note', '在下面的输入框里说就行：新需求会直接记下；问进度、列一串待办、说“最多同时做 2 个”，会在这里回你。'));
       } else {
-        for (const m of msgs.slice(-40)) stream.append(renderCoordinatorMessage(m));
+        const opens = window.TalkBreak.walker();   // each new conversation starts under a thin wavy line with its time
+        for (const m of msgs.slice(-40)) { const at = opens(m); if (at) stream.append(window.TalkBreak.node(at)); stream.append(renderCoordinatorMessage(m)); }
       }
       nodes.push(stream);
       ui.projectHub.replaceChildren(...nodes);

@@ -405,18 +405,19 @@
     for (const m of thread) {
       const r = m.kind === 'created' && m.request && byId.get(m.request);
       if (r) placed.add(r.id);
-      items.push({ at: m.at, html: said(m) + (r ? requestTurn(r, false) : '') });
+      items.push({ at: m.at, said: m, html: said(m) + (r ? requestTurn(r, false) : '') });
     }
     for (const r of visible.slice().reverse()) if (!placed.has(r.id)) items.push({ at: r.at || 0, html: requestTurn(r, true) });
     // what was said to this floor itself and its answers (floor-talk.js on the computer), in the same conversation
-    for (const m of (floor && floor.chat) || []) items.push({ at: m.at, html: m.role === 'user' ? said(m)
+    for (const m of (floor && floor.chat) || []) items.push({ at: m.at, said: m, html: m.role === 'user' ? said(m)
       : '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai"><p class="muted">' + esc(floor.name + (m.who ? ' · ' + m.who : '')) + '</p>'
         + m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('') + '</div></div>' });
     items.sort((x, y) => x.at - y.at);   // stable: what came together keeps its order
     // the computer may already show what you asked (a live update came first): then only the dots wait under it
     const echoed = asking && (messages.some(m => m.role === 'user' && !asking.known.has(m.id) && m.text === asking.text)
       || ((floor && floor.chat) || []).some(m => m.role === 'user' && !asking.known.has(m.id) && m.text === asking.text));
-    paint($('list'), items.map(x => x.html).join('')
+    const opens = window.TalkBreak.walker();   // what was said opens a new conversation after a long pause: a wavy line with its time
+    paint($('list'), items.map(x => { const at = x.said ? opens(x.said) : 0; return (at ? window.TalkBreak.html(at) : '') + x.html; }).join('')
       + (asking ? '<div class="turn" data-id="asking">' + (echoed ? '' : '<div class="me">' + esc(asking.text) + '</div>') + doingHtml() + '</div>' : '')
       + queued.map(q => '<div class="turn" data-id="' + esc(q.draft) + '"><div class="me">' + esc(q.text) + '</div><div class="event">等电脑上线后发送</div></div>').join(''));
     for (const r of requests) known.add(r.id);
@@ -665,23 +666,26 @@
     $('start').classList.toggle('chatting', on);
     $('new-chat').hidden = !on;
     $('new-ghost').hidden = on;
-    paint($('chat'), chat.map(m => {
-      if (m.role === 'me') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
-      const lines = String(m.text).split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
-      const from = m.from ? '<div class="from">「' + esc(m.from) + '」的总管</div>' : m.by ? '<div class="from">小区总管 · ' + esc(m.by) + '</div>' : '';
-      // the seed of a project (the computer's first page has the same card): what it is, and the one decision
-      const seed = m.seed ? '<div class="seed"><div class="sh"><b>' + esc(m.seed.name) + '</b><span>' + (m.founded ? '已建成项目' : '雏形') + '</span></div><dl>'
-        + [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大'],['success','怎么算成功'],['floors','楼层'],['experts','专家']].filter(([k]) => m.seed[k]).map(([k, w]) => '<dt>' + w + '</dt><dd>' + esc(m.seed[k]) + '</dd>').join('')
-        + '</dl>' + (m.card?.action === '建成项目' ? '<small>建在电脑文稿的「Super Agent 项目」文件夹</small>' : '') + (m.founded ? '' : (m.card?.action?.startsWith('加') ? '' : repoRow(m)) + '<button class="found" type="button" data-found="' + esc(m.id) + '">' + esc(m.card?.action || '建成项目') + '</button>') + '</div>' : '';
-      const links = (m.links || []).map(l => '<button class="golink" type="button" data-goto="' + esc(l.project) + '"' + (l.floor ? ' data-floor="' + esc(l.floor) + '"' : '') + (l.request ? ' data-req="' + esc(l.request) + '"' : '') + '>'
-        + '<span class="gn">' + esc(l.floorName ? l.name + ' · ' + l.floorName : l.name) + '</span><span class="gw">' + esc(l.text ? l.text + ' · ' + l.words : l.words) + '</span>' + CHEV + '</button>').join('');
-      const choices = (m.choices || []).map(c => '<button class="pick" type="button" data-pick="' + esc(c.project) + '" data-for="' + esc(m.id) + '">' + esc(c.name) + '</button>').join('');
-      return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + from + lines + seed + (m.card ? '<button type="button" data-idea="' + esc(m.card.id) + '">查看灵感卡</button>' : '') + '</div>'
-        + (links ? '<div class="golinks">' + links + '</div>' : '') + (choices ? '<div class="picks">' + choices + '</div>' : '') + '</div>';
-    }).join('') + (thinking ? '<div class="turn" data-id="thinking">' + doingHtml('小区总管') + '</div>' : ''));
+    const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
+    paint($('chat'), chat.map(m => { const at = opens(m); return (at ? window.TalkBreak.html(at) : '') + chatTurn(m); }).join('')
+      + (thinking ? '<div class="turn" data-id="thinking">' + doingHtml('小区总管') + '</div>' : ''));
     const turn = (chat.at(-1)?.id || '') + String(thinking);
     const changed = turn !== lastChatTurn; lastChatTurn = turn;
     if (on && changed && !viewing) requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: calm() ? 'instant' : 'smooth' }));
+  }
+  function chatTurn(m) {   // one thing said to the 小区总管, or its answer
+    if (m.role === 'me') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
+    const lines = String(m.text).split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
+    const from = m.from ? '<div class="from">「' + esc(m.from) + '」的总管</div>' : m.by ? '<div class="from">小区总管 · ' + esc(m.by) + '</div>' : '';
+    // the seed of a project (the computer's first page has the same card): what it is, and the one decision
+    const seed = m.seed ? '<div class="seed"><div class="sh"><b>' + esc(m.seed.name) + '</b><span>' + (m.founded ? '已建成项目' : '雏形') + '</span></div><dl>'
+      + [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大'],['success','怎么算成功'],['floors','楼层'],['experts','专家']].filter(([k]) => m.seed[k]).map(([k, w]) => '<dt>' + w + '</dt><dd>' + esc(m.seed[k]) + '</dd>').join('')
+      + '</dl>' + (m.card?.action === '建成项目' ? '<small>建在电脑文稿的「Super Agent 项目」文件夹</small>' : '') + (m.founded ? '' : (m.card?.action?.startsWith('加') ? '' : repoRow(m)) + '<button class="found" type="button" data-found="' + esc(m.id) + '">' + esc(m.card?.action || '建成项目') + '</button>') + '</div>' : '';
+    const links = (m.links || []).map(l => '<button class="golink" type="button" data-goto="' + esc(l.project) + '"' + (l.floor ? ' data-floor="' + esc(l.floor) + '"' : '') + (l.request ? ' data-req="' + esc(l.request) + '"' : '') + '>'
+      + '<span class="gn">' + esc(l.floorName ? l.name + ' · ' + l.floorName : l.name) + '</span><span class="gw">' + esc(l.text ? l.text + ' · ' + l.words : l.words) + '</span>' + CHEV + '</button>').join('');
+    const choices = (m.choices || []).map(c => '<button class="pick" type="button" data-pick="' + esc(c.project) + '" data-for="' + esc(m.id) + '">' + esc(c.name) + '</button>').join('');
+    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + from + lines + seed + (m.card ? '<button type="button" data-idea="' + esc(m.card.id) + '">查看灵感卡</button>' : '') + '</div>'
+      + (links ? '<div class="golinks">' + links + '</div>' : '') + (choices ? '<div class="picks">' + choices + '</div>' : '') + '</div>';
   }
 
   // 「在 GitHub 上建个私有仓库放代码？」 (signed in on the computer): ticked as last time; the assistant's English name is used.
