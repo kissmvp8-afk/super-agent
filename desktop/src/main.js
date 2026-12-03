@@ -25,6 +25,7 @@ const { Secrets, SecretError } = require('./secrets');
 const { Settings, HANDS_OFF } = require('./settings');
 const { Terminals } = require('./terminals');
 const { Worker } = require('./worker');
+const { AiSessions } = require('./ai-sessions');
 const { Workspace, key: workKey } = require('./workspace');
 const preflight = require('./preflight');
 const preview = require('./preview');
@@ -757,7 +758,7 @@ async function runAI(id, prompt, options = {}) {
     const sharing = programSiblings(id).filter(x => settings.available.includes(x));
     const programAtFault = error && !error.aborted && (error.broken || isProgramFault(String(error.message || '') + ' ' + String(error.detail || '')));
     for (const x of error && error.broken ? [id, ...sharing] : []) if (!brokenAI.has(x)) { brokenAI.set(x, 'run'); send('providers:broken', { id: x }); }
-    if (error && !error.aborted) noteFailure(id);
+    if (error && !error.aborted && !error.resumeMissing) noteFailure(id);   // a session it no longer has is not the program failing
     if (programAtFault) for (const x of sharing) noteFailure(x);
     throw error;
   } finally {
@@ -4551,6 +4552,7 @@ app.whenReady().then(async () => {
       return true;
     },
   });
+  worker.sessions = new AiSessions(path.join(app.getPath('userData'), 'ai-sessions.json'));   // the same AI goes on in its own session
   registerActions();
   patrol = new Patrol(path.join(app.getPath('userData'), 'patrol.json'), {
     read: async () => {

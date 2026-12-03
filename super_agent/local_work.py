@@ -366,9 +366,18 @@ STAGNANT_HINT = ('注意：上一轮和再上一轮遇到了几乎相同的问�
                  '请先停下来重新分析根本原因，换一种不同的实现思路，不要在原地小修小补。')
 
 
+FOLLOWUP_HINT = ('你在接着上一轮的会话继续做这个模块：原需求、大纲、上下游模块的约定和你之前做过的事都还在上下文里，这里不再重复。'
+                 '当前文件夹仍是这个项目的工作副本，只在当前文件夹里改文件；别的模块完成的代码可能已经并进来，文件以当前文件夹里的为准。')
+
+
 def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), rescue=False, tweak=None, contracts=(), stagnant=False,
-                 agreements=(), live=False, rescue_brief=None, rework_files=()):
-    parts = [step_templates.words('build', 'write', 'intro') + '当前文件夹是这个项目的工作副本（不是用户原来的文件夹），只在当前文件夹里改文件。']
+                 agreements=(), live=False, rescue_brief=None, rework_files=(), followup=False):
+    """followup: the shorter prompt for the same writer continuing its own AI session (the desktop resumes it: Claude --resume,
+    Codex exec resume). The request, outline and contracts are already in that session, so only what is new this round is sent."""
+    if followup:
+        parts = [FOLLOWUP_HINT]
+    else:
+        parts = [step_templates.words('build', 'write', 'intro') + '当前文件夹是这个项目的工作副本（不是用户原来的文件夹），只在当前文件夹里改文件。']
     if tweak:
         parts.append(TWEAK_HINT)
     if rescue:
@@ -380,8 +389,9 @@ def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), resc
     rework = bool(problems and rework_files and not rescue and not tweak)
     if rework:   # a round after a failed check: the earlier work is in the folder, only the problems need fixing
         parts.append(REWORK_HINT % '、'.join(list(rework_files)[:30]))
-    parts += _context(request_text, outline, idx, done, contracts, agreements)
-    if not rework and (reuse := _reuse_section(outline, idx)):   # the reused files were placed in the first round already
+    if not followup:
+        parts += _context(request_text, outline, idx, done, contracts, agreements)
+    if not followup and not rework and (reuse := _reuse_section(outline, idx)):   # the reused files were placed in the first round already
         parts.append(reuse)
     folder = outline['modules'][idx]['folder']
     if folder:
@@ -958,7 +968,7 @@ class WorkLedger:
             done = {m['idx'] for m in modules if m['state'] == 'done'}
             contracts = self._contracts(request_id, outline, modules, module['idx'])
             agreements = self._agreements(request_id, outline)
-            live = None
+            live = followup = None
             if chosen is None and kind == 'write':
                 inbox = self._inbox(request_id, outline, module['idx'], number)
                 problems = json.loads(module['problems'])
@@ -967,6 +977,9 @@ class WorkLedger:
                 prompt = write_prompt(request_text, outline, module['idx'], problems, done=done, inbox=inbox,
                                       rescue=module['rescues'] > 0, tweak=module['tweak'], contracts=contracts, stagnant=stagnant,
                                       agreements=agreements, live=True, rescue_brief=rescue_brief, rework_files=files)
+                if module['rescues'] == 0 and module['failovers'] == 0:   # a takeover starts afresh: no session of its own to go on with
+                    followup = write_prompt(request_text, outline, module['idx'], problems, inbox=inbox, tweak=module['tweak'],
+                                            stagnant=stagnant, agreements=agreements, live=True, rework_files=files, followup=True)
                 live = {'dir': BOARD_DIR, 'board': board_text(outline, module['idx'], contracts, agreements, self._recent(request_id, outline)),
                         'inbox': inbox_text(inbox)}
             elif chosen is None:
@@ -994,7 +1007,8 @@ class WorkLedger:
                 'role': chosen and chosen['name'],
                 'reuse': [r['id'] for r in outline['modules'][module['idx']]['reuse']] if chosen is None else [],
                 'prompt': prompt, 'expires_at': grant['expires_at'], 'folder': outline['modules'][module['idx']]['folder'], 'live': live,
-                **({'since': since} if kind == 'review' and chosen is None and since else {})}
+                **({'since': since} if kind == 'review' and chosen is None and since else {}),
+                **({'followup': followup} if followup else {})}
 
     def merged(self, request_id, idx, *, commit=None, conflict=None, files=None, now=None):
         """The app put a finished module's version into the main work copy (commit: the main work copy's version after it), or could

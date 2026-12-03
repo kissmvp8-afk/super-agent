@@ -265,3 +265,63 @@ console.log('<<<OUTLINE_JSON\\n{"goal":"ok"}\\nOUTLINE_JSON>>>');
     assert.match(result.tail, /OUTLINE_JSON/);
   } finally { box.cleanup(); }
 });
+
+const SID = '0199a213-81c0-7800-8aa1-bbab2a035a53';
+
+test('a writer can go on in its own session: Claude --resume, Codex exec resume, everything else refused', () => {
+  const claude = planner.argsFor('claude', 'write', null, null, SID);
+  assert.deepEqual(claude.slice(-2), ['--resume', SID]);
+  const codex = planner.argsFor('codex', 'write', 'gpt-6.2', 'high', SID);
+  assert.deepEqual(codex.slice(-3), ['resume', SID, '-'], 'the prompt still comes from stdin');
+  const at = codex.indexOf('resume');
+  for (const flag of ['-s', '-m', '-c', '--skip-git-repo-check']) assert.ok(codex.indexOf(flag) < at, flag + ' goes before resume');
+  assert.deepEqual(planner.argsFor('codex', 'write', null, null, null), planner.WRITE.codex.args, 'without a session nothing changes');
+  for (const [id, mode] of [['claude', 'review'], ['codex', 'review'], ['claude', 'plan'], ['kimi', 'write'], ['antigravity', 'write']]) {
+    assert.throws(() => planner.argsFor(id, mode, null, null, SID), planner.PlannerError, id + ' ' + mode + ' never goes on with a session');
+  }
+  for (const bad of ['--dangerously-skip-permissions', 'abc def', '', '-1234567890', 'x'.repeat(70)]) {
+    assert.throws(() => planner.argsFor('claude', 'write', null, null, bad), /会话编号不对/, JSON.stringify(bad));
+  }
+  assert.equal(require('../src/session-ids').codexSession('OpenAI Codex v0.9\n--------\nworkdir: /w\nsession id: ' + SID + '\n--------'), SID);
+  assert.equal(require('../src/session-ids').codexSession('没有'), null);
+});
+
+test('Claude\'s session id is read from its events; a run tells which session it ran in', { skip: !unix }, async () => {
+  const s = planner.claudeStream();
+  s.push(JSON.stringify({ type: 'system', subtype: 'init', session_id: SID }) + '\n');
+  assert.equal(s.end().session, SID);
+  const box = sandbox();
+  try {
+    fs.writeFileSync(path.join(box.bin, 'claude'), `#!/bin/sh
+printf 'argv:' >> '${box.log}'; for a in "$@"; do printf ' [%s]' "$a" >> '${box.log}'; done; echo >> '${box.log}'
+cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"${SID}"}'
+echo '{"type":"result","is_error":false,"result":"好了","session_id":"${SID}"}'
+`, { mode: 0o755 });
+    const work = fs.mkdtempSync(path.join(box.dir, 'work-'));
+    const first = await planner.run('claude', 'x', { mode: 'write', cwd: work, env: box.env });
+    assert.equal(first.session, SID);
+    assert.equal(first.resumed, false);
+    const again = await planner.run('claude', 'y', { mode: 'write', cwd: work, env: box.env, resume: SID });
+    assert.equal(again.resumed, true);
+    assert.match(fs.readFileSync(box.log, 'utf8'), new RegExp('\\[--resume\\] \\[' + SID + '\\]'));
+    const checked = await planner.run('claude', 'x', { mode: 'review', cwd: work, env: box.env });
+    assert.equal(checked.session, null, 'a checker\'s session is never kept');
+  } finally { box.cleanup(); }
+});
+
+test('a session the program no longer has is said as such, so the caller starts afresh', { skip: !unix }, async () => {
+  const box = sandbox();
+  try {
+    fs.writeFileSync(path.join(box.bin, 'codex'), `#!/bin/sh
+cat > /dev/null
+echo "Error: no rollout found for thread id ${SID}" >&2
+exit 1
+`, { mode: 0o755 });
+    const work = fs.mkdtempSync(path.join(box.dir, 'work-'));
+    const error = await planner.run('codex', 'x', { mode: 'write', cwd: work, env: box.env, resume: SID }).catch(e => e);
+    assert.equal(error.resumeMissing, true);
+    const plain = await planner.run('codex', 'x', { mode: 'write', cwd: work, env: box.env }).catch(e => e);
+    assert.ok(!plain.resumeMissing, 'only when a session was asked for');
+  } finally { box.cleanup(); }
+});
