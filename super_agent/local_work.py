@@ -31,6 +31,12 @@ Rules (all enforced here, in one SQLite transaction each):
     AI the app has (the `helpers` it passes to next(), never the one that wrote it if there is another) takes the module over and tries a
     different approach, at most MAX_RESCUES rounds; it is checked as before (by the original writer when the rescuer is the checker).
     Only then does the module need the user, with a plain question when the rescuer asked one;
+  * decision cards (决定卡片, docs/desktop-decision-cards.md): when a module waits for the user's acceptance, the ledger writes one
+    card: the question, 2 options with one sentence each on what happens, the recommended one, and whether it can be undone. When the
+    plan was started with go_ahead and the card can be undone (nothing has gone into the project folder yet) and the checking AI found
+    every criterion the user is asked about met, the module goes on as passed ("先按推荐往下做") and the card stays open; a later
+    「不通过」 sends the module back with the user's words. The request is not finished (so nothing can be put into the project
+    folder or opened for merging) while such a card is open. Without a clear recommendation the module waits as before;
   * one sentence after delivery (说一句话就能改): tweak() reopens one module of a request whose work is already in the project folder,
     with the user's sentence as the thing to change; it goes to the AI that wrote it last, is checked like any round, and the request
     is put into the project folder again (only the files that changed). The acceptance the user gave before stands for that module.
@@ -76,6 +82,11 @@ REVIEW_START, REVIEW_END = '<<<REVIEW_JSON', 'REVIEW_JSON>>>'
 CHECK_START, CHECK_END = '<<<CHECK_JSON', 'CHECK_JSON>>>'
 STATE_WORDS = {'waiting': '还没开始', 'reviewing': '写好了，等检查', 'accepting': '等你验收', 'done': '已完成', 'failed': '需要你看一下'}
 ATTENTION_STATES = ('accepting', 'failed')
+MAX_DECISION_REASON = 500
+GOING_NOTE = '先按推荐通过，等你确认'   # work_checks.reason of a criterion passed on a card's recommendation, until the user answers
+# The two answers of an acceptance card, in this order; the recommended one is 0 when the checking AI found the asked criteria met.
+ACCEPT_OPTIONS = ({'label': '通过', 'consequence': '这个模块算完成，后面的模块接着用它。'},
+                  {'label': '不通过，退回重做', 'consequence': '写一句哪里不行，退回给写它的 AI 按你的话重做，别的模块不受影响。'})
 
 
 SCHEMA = '''
@@ -109,6 +120,11 @@ SCHEMA = '''
     text TEXT NOT NULL, sent_at REAL NOT NULL, read_step INTEGER, read_at REAL,
     effect TEXT NOT NULL DEFAULT 'inbox' CHECK(effect IN ('inbox', 'reopened', 'over')), reply_to INTEGER, from_role TEXT,
     seen_step INTEGER, PRIMARY KEY (request_id, msg_no));
+  CREATE TABLE IF NOT EXISTS work_decisions (
+    request_id TEXT NOT NULL, card_no INTEGER NOT NULL, idx INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('accept')),
+    question TEXT NOT NULL, options TEXT NOT NULL, recommended INTEGER NOT NULL, reversible INTEGER NOT NULL, why TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('waiting', 'going', 'answered', 'dropped')), commit_id TEXT, chosen INTEGER, reason TEXT,
+    asked_at REAL NOT NULL, answered_at REAL, PRIMARY KEY (request_id, card_no));
   CREATE TABLE IF NOT EXISTS work_contracts (
     request_id TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, text TEXT NOT NULL, why TEXT, changed_by INTEGER NOT NULL,
     changed_step INTEGER NOT NULL, changed_at REAL NOT NULL, PRIMARY KEY (request_id, name, version));
@@ -627,6 +643,16 @@ def _helpers(value):
     return out
 
 
+def _card(row):
+    """One decision card as the pages show it (desktop, phone and the 待你处理 board read the same shape)."""
+    status = row['status']
+    return {'number': row['card_no'], 'module': row['idx'], 'kind': row['kind'], 'question': row['question'],
+            'options': json.loads(row['options']), 'recommended': row['recommended'], 'reversible': bool(row['reversible']),
+            'why': row['why'], 'status': status, 'open': status in ('waiting', 'going'), 'going': status == 'going',
+            'chosen': row['chosen'], 'reason': row['reason'], 'commit': row['commit_id'], 'asked_at': row['asked_at'],
+            'answered_at': row['answered_at']}
+
+
 def _sender(outline, idx, role=None):
     """Who a message is from (or to), as the AIs and the user read it."""
     if idx == USER_SENDER:
@@ -667,14 +693,15 @@ ADDED_COLUMNS = {
         'last_problem_sig TEXT', 'failovers INTEGER NOT NULL DEFAULT 0', 'rescue_review_provider TEXT', 'rescue_review_model TEXT',
     ),
     'work_steps': ('role_id TEXT', 'executed INTEGER', 'exports TEXT'),
-    'work_plans': ("tweaks TEXT NOT NULL DEFAULT '[]'", 'defer_person INTEGER NOT NULL DEFAULT 0'),
+    'work_plans': ("tweaks TEXT NOT NULL DEFAULT '[]'", 'defer_person INTEGER NOT NULL DEFAULT 0', 'go_ahead INTEGER NOT NULL DEFAULT 0'),
+    'work_checks': ('ai_result TEXT',),
     'work_messages': ('reply_to INTEGER', 'from_role TEXT', 'seen_step INTEGER'),
     'work_grants': ("scope TEXT NOT NULL DEFAULT 'hours'",),
 }
 # LIMIT 0 resolves the actual tables and columns without reading any project rows.
 SCHEMA_PROBE = 'SELECT ' + ', '.join(
     table + '.' + definition.split(' ', 1)[0] for table, additions in ADDED_COLUMNS.items() for definition in additions
-) + ' FROM ' + ', '.join(ADDED_COLUMNS) + ', work_checks, work_contracts, work_pr_feedback LIMIT 0'
+) + ' FROM ' + ', '.join(ADDED_COLUMNS) + ', work_contracts, work_pr_feedback, work_decisions LIMIT 0'
 
 
 # ---- the ledger -------------------------------------------------------------------------------------------------------------
@@ -731,14 +758,16 @@ class WorkLedger:
         """The folders of the modules that are done and whose version is in the main work copy: what other modules may build on."""
         return {outline['modules'][m['idx']]['folder'] for m in modules if m['state'] == 'done' and m['merged_commit'] is not None}
 
-    def start(self, request_id, approval, outline, *, scope='hours', seconds=None, defer_person=None, now=None):
+    def start(self, request_id, approval, outline, *, scope='hours', seconds=None, defer_person=None, go_ahead=None, now=None):
         """A new grant for this request, bound to its approved outline (approval: {version, digest} from the outline ledger; outline:
         that version's body). The first grant also lays out the modules and records who does each one, as the outline says
         (dispatch_table); the approved outline is frozen, so that is fixed. Refused while a grant is live or the outline differs.
         scope (SCOPES) is what the user picked: 2 hours, until the request is finished, or for the project until `seconds` from now.
-        defer_person: when True (省心托管), AI reviewers verify screenshot/person criteria too so work finishes without mid-flight stops."""
+        defer_person: when True (省心托管), AI reviewers verify screenshot/person criteria too so work finishes without mid-flight stops.
+        go_ahead: when True, an acceptance card that can be undone and has a clear recommendation goes on as recommended (决定卡片);
+        None keeps what the plan has."""
         now = time.time() if now is None else now
-        if defer_person is not None and type(defer_person) is not bool:
+        if (defer_person is not None and type(defer_person) is not bool) or (go_ahead is not None and type(go_ahead) is not bool):
             raise WorkError('不支持的操作')
         if scope == 'hours':
             window = WINDOW_SECONDS
@@ -756,9 +785,10 @@ class WorkLedger:
             plan = self.db.execute('SELECT * FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
             if plan is None:
                 table = dispatch_table(clean)
-                self.db.execute('INSERT INTO work_plans (request_id, outline_version, outline_digest, outline, created_at, defer_person) '
-                                'VALUES (?,?,?,?,?,?)',
-                                (request_id, approval['version'], approval['digest'], canonical(clean), now, 1 if defer_person else 0))
+                self.db.execute('INSERT INTO work_plans (request_id, outline_version, outline_digest, outline, created_at, defer_person, go_ahead) '
+                                'VALUES (?,?,?,?,?,?,?)',
+                                (request_id, approval['version'], approval['digest'], canonical(clean), now, 1 if defer_person else 0,
+                                 1 if go_ahead else 0))
                 for idx, (module, job) in enumerate(zip(clean['modules'], table)):
                     self.db.execute('INSERT INTO work_modules (request_id, idx, name, level, write_provider, write_model, review_provider, '
                                     'review_model, state, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -768,8 +798,11 @@ class WorkLedger:
                 raise WorkError('大纲和开工时的那一版对不上，不能继续')
             elif plan['finished_at'] is not None:
                 raise WorkError('这条需求已经全部做完了')
-            elif defer_person is not None:
-                self.db.execute('UPDATE work_plans SET defer_person=? WHERE request_id=?', (1 if defer_person else 0, request_id))
+            else:
+                if defer_person is not None:
+                    self.db.execute('UPDATE work_plans SET defer_person=? WHERE request_id=?', (1 if defer_person else 0, request_id))
+                if go_ahead is not None:
+                    self.db.execute('UPDATE work_plans SET go_ahead=? WHERE request_id=?', (1 if go_ahead else 0, request_id))
             if self._live_grant(request_id, now) is not None:
                 raise WorkError('这条需求正在做')
             self._expire(request_id, now)
@@ -909,6 +942,10 @@ class WorkLedger:
             if rescued or reopened or failed_over:
                 modules = self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()
             if all(m['state'] == 'done' for m in modules) and not running:
+                going = self.db.execute("SELECT idx FROM work_decisions WHERE request_id=? AND status='going' ORDER BY card_no",
+                                        (request_id,)).fetchall()
+                if going:   # everything is done, but some of it went on a recommendation the user has not confirmed yet
+                    return {'action': 'wait_person', 'module': going[0]['idx'], 'decisions': len(going)}
                 if plan['finished_at'] is None:
                     self.db.execute('UPDATE work_plans SET finished_at=? WHERE request_id=?', (now, request_id))
                     self.db.execute("UPDATE work_grants SET ended_at=?, end_reason='finished' WHERE request_id=? AND ended_at IS NULL",
@@ -1240,9 +1277,10 @@ class WorkLedger:
                 person = c['check'] in ('screenshot', 'person') and not module['tweak'] and not defer
                 pending += person
                 decided_by = None if person else ('ai' if (defer or c['check'] == 'auto') else 'user')
-                self.db.execute('INSERT INTO work_checks (request_id, idx, criterion, check_kind, result, evidence, decided_by, decided_at) '
-                                'VALUES (?,?,?,?,?,?,?,?)', (request_id, begun['idx'], n, c['check'], 'pending' if person else 'pass',
-                                                            item['evidence'], decided_by, None if person else now))
+                self.db.execute('INSERT INTO work_checks (request_id, idx, criterion, check_kind, result, evidence, decided_by, decided_at, '
+                                'ai_result) VALUES (?,?,?,?,?,?,?,?,?)',
+                                (request_id, begun['idx'], n, c['check'], 'pending' if person else 'pass', item['evidence'], decided_by,
+                                 None if person else now, item['result']))
             _, checks = self._extras(outline, begun['idx'])
             if checks:   # the checking extra jobs look at the same version next; the criteria results above stand unless one sends it back
                 self._module(request_id, begun['idx'], now, failures=0, phase=1)
@@ -1389,8 +1427,110 @@ class WorkLedger:
 
     def _accepting_or_done(self, request_id, idx, now):
         pending = self.db.execute("SELECT count(*) FROM work_checks WHERE request_id=? AND idx=? AND result='pending'", (request_id, idx)).fetchone()[0]
-        self._module(request_id, idx, now, state='accepting' if pending else 'done', failures=0, problems=[], phase=0,
-                     **({} if pending else {'tweak': None, 'question': None, 'last_problem_sig': None}))
+        going = pending and self._ask_card(request_id, idx, now)
+        self._module(request_id, idx, now, state='accepting' if pending and not going else 'done', failures=0, problems=[], phase=0,
+                     **({} if pending and not going else {'tweak': None, 'question': None, 'last_problem_sig': None}))
+
+    def _ask_card(self, request_id, idx, now):
+        """The acceptance card for a module whose criteria wait for the user (决定卡片). True when it goes on as recommended: the plan
+        allows it, nothing of this request is in the project folder (so the pass can still be taken back), and the checking AI found
+        every asked criterion met. Then those criteria count as passed by the AI until the user answers the card."""
+        plan, outline = self._plan(request_id)
+        module = self.db.execute('SELECT name, last_commit FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
+        asked = self.db.execute("SELECT criterion, ai_result, evidence FROM work_checks WHERE request_id=? AND idx=? AND result='pending' "
+                                'ORDER BY criterion', (request_id, idx)).fetchall()
+        criteria = outline['modules'][idx]['criteria']
+        self.db.execute("UPDATE work_decisions SET status='dropped', answered_at=? WHERE request_id=? AND idx=? AND status IN ('waiting', 'going')",
+                        (now, request_id, idx))   # an older card is about a version that is gone
+        met = all(r['ai_result'] == 'pass' for r in asked)
+        reversible = plan['applied_at'] is None
+        going = bool(plan['go_ahead']) and reversible and met
+        texts = '；'.join(criteria[r['criterion'] - 1]['text'] for r in asked)
+        question = ('「%s」做好了，要你看：%s。行不行？' % (module['name'], texts))[:300]
+        why = ('检查的 AI 看过，觉得都满足了' if met else '检查的 AI 觉得有没满足的：' +
+               '；'.join(r['evidence'] for r in asked if r['ai_result'] != 'pass'))[:600]
+        number = self.db.execute('SELECT coalesce(max(card_no), 0) + 1 FROM work_decisions WHERE request_id=?', (request_id,)).fetchone()[0]
+        self.db.execute('INSERT INTO work_decisions (request_id, card_no, idx, kind, question, options, recommended, reversible, why, status, '
+                        'commit_id, asked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                        (request_id, number, idx, 'accept', question, json.dumps(ACCEPT_OPTIONS, ensure_ascii=False), 0 if met else 1,
+                         1 if reversible else 0, why, 'going' if going else 'waiting', module['last_commit'], now))
+        if going:
+            self.db.execute("UPDATE work_checks SET result='pass', decided_by='ai', reason=?, decided_at=? WHERE request_id=? AND idx=? "
+                            "AND result='pending'", (GOING_NOTE, now, request_id, idx))
+        return going
+
+    def _close_cards(self, request_id, idx, chosen, reason, now):
+        """The user answered a module's waiting card some other way (the acceptance buttons, or 一键通过)."""
+        self.db.execute("UPDATE work_decisions SET status='answered', chosen=?, reason=?, answered_at=? WHERE request_id=? AND idx=? "
+                        "AND status='waiting'", (chosen, reason, now, request_id, idx))
+
+    def answer(self, request_id, card_no, choice, reason=None, *, now=None):
+        """The user's answer to a decision card (choice: the option's index). On an acceptance card: 0 passes the module (it was
+        already going on as recommended, or it now becomes done); 1, with the reason, sends it back to its writer, even when it went on
+        as recommended (the request is then not finished until it is done again)."""
+        now = time.time() if now is None else now
+        if type(card_no) is not int or type(choice) is not int or choice not in (0, 1):
+            raise WorkError('不支持的操作')
+        if choice == 1:
+            if not isinstance(reason, str) or not reason.strip() or len(reason) > MAX_DECISION_REASON \
+                    or any(ord(c) < 32 and c not in '\n\t' for c in reason):
+                raise WorkError('请写一下哪里不行（最多 %d 字）' % MAX_DECISION_REASON)
+            reason = reason.strip()
+        else:
+            reason = None
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            plan, _ = self._plan(request_id)
+            card = self.db.execute('SELECT * FROM work_decisions WHERE request_id=? AND card_no=?', (request_id, card_no)).fetchone()
+            if card is None or card['status'] not in ('waiting', 'going'):
+                raise WorkError('这张卡片已经处理过了')
+            idx = card['idx']
+            module = self.db.execute('SELECT * FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
+            if card['status'] == 'waiting' and module['state'] != 'accepting':
+                raise WorkError('这张卡片已经处理过了')
+            self.db.execute("UPDATE work_decisions SET status='answered', chosen=?, reason=?, answered_at=? WHERE request_id=? AND card_no=?",
+                            (choice, reason, now, request_id, card_no))
+            if choice == 0:
+                self.db.execute("UPDATE work_checks SET result='pass', decided_by='user', reason=NULL, decided_at=? WHERE request_id=? AND idx=? "
+                                "AND (result='pending' OR reason=?)", (now, request_id, idx, GOING_NOTE))
+                if card['status'] == 'waiting':
+                    self._module(request_id, idx, now, state='done', failures=0, problems=[], phase=0, tweak=None, question=None)
+                return self.state(request_id, now=now)
+            if any(r['idx'] == idx for r in self._running(request_id)):
+                raise WorkError('这个模块正在做，等这一步做完再退回')
+            self.db.execute("UPDATE work_checks SET result='fail', decided_by='user', reason=?, decided_at=? WHERE request_id=? AND idx=? "
+                            "AND (result='pending' OR reason=?)", (reason, now, request_id, idx, GOING_NOTE))
+            problem = '你看了以后说不行：' + reason
+            if module['state'] == 'waiting':   # already going back (a message reopened it): the user's words go with it
+                self._module(request_id, idx, now, problems=(json.loads(module['problems']) + [problem])[-12:])
+            else:
+                self._module(request_id, idx, now, state='waiting', round=1, failures=0, phase=0, problems=[problem],
+                             merged_commit=None, rescues=0, question=None)
+            if plan['finished_at'] is not None:
+                self.db.execute('UPDATE work_plans SET finished_at=NULL WHERE request_id=?', (request_id,))
+        return self.state(request_id, now=now)
+
+    def answer_recommended(self, request_id, *, now=None):
+        """「都按推荐」: the user confirms every card that went on as recommended, in one go."""
+        now = time.time() if now is None else now
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            self._plan(request_id)
+            cards = self.db.execute("SELECT * FROM work_decisions WHERE request_id=? AND status='going' ORDER BY card_no", (request_id,)).fetchall()
+            if not cards:
+                raise WorkError('现在没有按推荐先做的决定')
+            for card in cards:
+                self.db.execute("UPDATE work_decisions SET status='answered', chosen=recommended, answered_at=? WHERE request_id=? AND card_no=?",
+                                (now, request_id, card['card_no']))
+                self.db.execute("UPDATE work_checks SET decided_by='user', reason=NULL, decided_at=? WHERE request_id=? AND idx=? AND reason=?",
+                                (now, request_id, card['idx'], GOING_NOTE))
+        return self.state(request_id, now=now)
+
+    def _cards(self, request_id):
+        """The decision cards, newest last (the last 30)."""
+        rows = self.db.execute('SELECT * FROM (SELECT * FROM work_decisions WHERE request_id=? ORDER BY card_no DESC LIMIT 30) '
+                               'ORDER BY card_no', (request_id,)).fetchall()
+        return [_card(r) for r in rows]
 
     def _rescue_brief(self, request_id, outline, idx):
         """Structured diagnostic handoff (前任踩坑病历单) built solely from prior steps & failed criteria so a rescuing AI
@@ -1572,6 +1712,9 @@ class WorkLedger:
                 fields[name] = json.dumps(fields[name], ensure_ascii=False)
         if fields.get('state') not in (None, 'failed'):
             fields.setdefault('reason', None)
+        if fields.get('state') not in (None, 'accepting'):   # a card that waited for this module's acceptance is no longer asked
+            self.db.execute("UPDATE work_decisions SET status='dropped', answered_at=? WHERE request_id=? AND idx=? AND status='waiting'",
+                            (now, request_id, idx))
         names = sorted(fields)
         self.db.execute('UPDATE work_modules SET %s, updated_at=? WHERE request_id=? AND idx=?' % ', '.join(n + '=?' for n in names),
                         [fields[n] for n in names] + [now, request_id, idx])
@@ -1707,9 +1850,13 @@ class WorkLedger:
                 if changed.rowcount != 1:
                     raise WorkError('这一条现在不需要你验收')
             if problems:
+                self._close_cards(request_id, idx, 1, '；'.join(problems)[:MAX_DECISION_REASON], now)
                 self._module(request_id, idx, now, state='waiting', round=1, failures=0, phase=0,
                              problems=problems)
             else:
+                left = self.db.execute("SELECT count(*) FROM work_checks WHERE request_id=? AND idx=? AND result='pending'", (request_id, idx)).fetchone()[0]
+                if not left:
+                    self._close_cards(request_id, idx, 0, None, now)
                 self._accepting_or_done(request_id, idx, now)
         return self.state(request_id, now=now)
 
@@ -1730,6 +1877,7 @@ class WorkLedger:
             for row in rows:
                 self.db.execute("UPDATE work_checks SET result='pass', decided_by='user', reason=NULL, decided_at=? "
                                 "WHERE request_id=? AND idx=? AND result='pending'", (now, request_id, row['idx']))
+                self._close_cards(request_id, row['idx'], 0, None, now)
                 self._module(request_id, row['idx'], now, state='done', failures=0, problems=[], phase=0, tweak=None, question=None)
         return self.state(request_id, now=now)
 
@@ -1806,6 +1954,8 @@ class WorkLedger:
                 raise WorkError('还有模块没做完，不能放进项目文件夹')
             if plan['applied_at'] is not None:
                 raise WorkError('已经放进项目文件夹了')
+            if self.db.execute("SELECT 1 FROM work_decisions WHERE request_id=? AND status='going'", (request_id,)).fetchone():
+                raise WorkError('还有按推荐先做的决定没确认，确认后才能放进项目文件夹')
             before = json.loads(plan['applied_files']) if plan['applied_files'] else []
             together = before + [f for f in files if f not in before]   # after a tweak: what was put there before, and what changed now
             tweaks = json.loads(plan['tweaks'])
@@ -1902,6 +2052,10 @@ class WorkLedger:
                    COALESCE(rescue_review_provider, review_provider) AS reviewer
             FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?)) AND (? OR state IN (?, ?))
             ORDER BY request_id, idx''', (json.dumps(request_ids), office, *ATTENTION_STATES))
+        if waiting_modules:
+            for card in self.db.execute("SELECT * FROM work_decisions WHERE request_id IN (SELECT value FROM json_each(?)) AND status='going' "
+                                        'ORDER BY request_id, card_no', (json.dumps(request_ids),)):
+                views[card['request_id']].setdefault('decisions', []).append(_card(card))
         for row in rows:
             view = views[row['request_id']]
             if row['state'] in ATTENTION_STATES:
@@ -1982,7 +2136,8 @@ class WorkLedger:
         return {
             'outline_version': plan['outline_version'], 'goal': outline['goal'], 'modules': modules,
             'pr_feedback': [r[0] for r in self.db.execute('SELECT feedback_key FROM work_pr_feedback WHERE request_id=?', (request_id,))],
-            'defer_person': bool(plan['defer_person']),
+            'defer_person': bool(plan['defer_person']), 'go_ahead': bool(plan['go_ahead']),
+            'decisions': self._cards(request_id),
             'grant': {'active': grant is not None, 'expires_at': grant['expires_at'] if grant else None, 'scope': grant['scope'] if grant else None,
                       'ended': None if last is None or grant is not None else (last['end_reason'] or 'expired')},
             'running': runs[0] if runs else None, 'runs': runs,

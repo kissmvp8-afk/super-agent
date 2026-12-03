@@ -14,6 +14,8 @@ function messageFor(kind, info = {}) {
   }
   if (kind === 'paused') {
     if (info.action === 'finished') return { title: 'Super Agent', body: (label || '所有模块') + '全部做好了，回来看一眼，满意就一键放进项目文件夹' };
+    if (info.action === 'wait_person' && info.decisions > 0)   // 决定卡片: all done, some of it on a recommendation not yet confirmed
+      return { title: 'Super Agent', body: (label || '所有模块') + '都做好了，有 ' + info.decisions + ' 个决定是按推荐先做的，确认后就能放进项目' };
     if (info.action === 'wait_person') return { title: 'Super Agent', body: '有模块等你验收，回来看一眼' };
     if (info.action === 'blocked') {
       const reason = info.reason ? '：' + String(info.reason).slice(0, 60) : '';

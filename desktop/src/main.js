@@ -47,6 +47,7 @@ const costs = require('./costs');
 const maintenance = require('./cleaner');
 const { Patrol } = require('./patrol');
 const { districtView, districtReport, patrolId } = require('./attention');
+const decisionCards = require('./decision-cards');
 const { IdeaInbox } = require('./idea-inbox');
 const doing = require('./doing');
 const ideaActions = require('./idea-actions');
@@ -1643,6 +1644,7 @@ function registerActions() {
     request, scope: permit.kind,
     ...(permit.kind === 'project' ? { seconds: PermitStore.seconds(permit) } : {}),
     ...(settings && settings.autopilot ? { defer_person: true } : {}),
+    go_ahead: true,   // 决定卡片: an acceptance that can be undone and has a clear recommendation goes on as recommended
   });
 
   async function begin(folder, request, permit) {
@@ -1969,6 +1971,11 @@ function registerActions() {
       send('phone:changed', { kind: 'work', request });
       return state;
     },
+    answer: async (request, card, choice, reason, folder) => {
+      const state = await answerCard(request, card, choice, reason, folder || projectInfo()?.folder);
+      send('phone:changed', { kind: 'work', request });
+      return state;
+    },
     retry: async (request, module, note, folder) => {
       folder ||= projectInfo()?.folder;
       await callIn(folder, 'work.retry', { request, module, note: note && note.trim() ? note : null });
@@ -2231,6 +2238,28 @@ function registerActions() {
   handle('work:decide-all', async (request, module) => {
     if (typeof request !== 'string' || (module !== null && !Number.isInteger(module))) throw new Error('refused');
     await backendCall('work.decide_all', { request, module });
+    const state = await goOn(request);
+    tellPhone('work', request);
+    return state;
+  });
+
+  // 决定卡片: the person's answer to one card (choice 0 is 通过; 1 sends the module back with their words), or 「都按推荐」.
+  async function answerCard(request, card, choice, reason, folder = projectInfo()?.folder) {
+    if (typeof request !== 'string') throw new Error('refused');
+    const answer = decisionCards.cleanAnswer(card, choice, reason);
+    await callIn(folder, 'work.answer', { request, ...answer });
+    if (answer.reason) {
+      await rememberFeedback(folder, request, answer.reason);
+      habitStore.note(answer.reason, 'reject', request);
+    }
+    const state = await goOn(request, folder);
+    tellPhone('work', request);
+    return state;
+  }
+  handle('work:answer', (request, card, choice, reason) => answerCard(request, card, choice, reason));
+  handle('work:answer-recommended', async request => {
+    if (typeof request !== 'string') throw new Error('refused');
+    await backendCall('work.answer_recommended', { request });
     const state = await goOn(request);
     tellPhone('work', request);
     return state;
@@ -4532,7 +4561,8 @@ app.whenReady().then(async () => {
       }
       const muted = projectStore && folder && projectStore.get(folder).pacing.notifyMode === 'quiet';   // 「免打扰」 in the project coordinator
       if ((kind === 'paused' || kind === 'error') && !muted) {
-        notifier.tell(kind, { folder, request: payload.request, action: payload.action, reason: payload.reason || payload.message });
+        notifier.tell(kind, { folder, request: payload.request, action: payload.action, reason: payload.reason || payload.message,
+          ...(payload.decisions ? { decisions: payload.decisions } : {}) });
       }
       recordWorkerSummary(folder, kind, payload);   // the project coordinator's log only; the notifier above already told the person
       send('work:event', { kind, ...payload });

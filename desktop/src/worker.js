@@ -222,7 +222,7 @@ class Worker {
         continue;
       }
       if (STOPPING_ACTIONS.has(step.action)) {
-        this.onEvent('paused', { request, action: step.action });
+        this.onEvent('paused', { request, action: step.action, ...(step.decisions ? { decisions: step.decisions } : {}) });
         return;
       }
       throw new Error('不认识的下一步：' + step.action);

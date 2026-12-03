@@ -113,6 +113,7 @@ function lanAddress(interfaces = os.networkInterfaces()) {
 
 // ---- what the phone sees ------------------------------------------------------------------------------------------------------
 
+const { openCards } = require('./decision-cards');
 const MODULE_TONE = { waiting: 'todo', reviewing: 'todo', accepting: 'wait', done: 'done', failed: 'need' };
 
 const needOf = (item, planning) => requestNeeds(item, planning)[0] || null;
@@ -230,6 +231,7 @@ function workView(state, shots = {}) {
     messages: (state.messages || []).slice(-50).map(x => ({ number: x.number, from: x.from, to: x.to })),
     assistant: typeof state.assistant === 'string' ? state.assistant : null,   // the gatekeeper: the project assistant's AI
     github: githubView(state.github),
+    decisions: openCards(state),   // 决定卡片 still open (docs/desktop-decision-cards.md)
     modules: (state.modules || []).map(m => ({
       index: m.index, name: String(m.name || ''), what: String(m.what || ''), state: m.state, tone: MODULE_TONE[m.state] || 'todo',
       words: String(m.plain || ''), working: Boolean(m.working), reason: m.reason ? String(m.reason) : null,
@@ -1206,6 +1208,12 @@ class PhoneLink {
         const reason = typeof b.reason === 'string' ? b.reason.slice(0, 1000) : null;
         if (!b.passed && !(reason && reason.trim())) throw new PhoneLinkError(400, '请说一句哪里不对');
         return workView(await scoped(a.decide, request(), index('module'), index('criterion'), b.passed, reason));
+      }
+      case 'answer': {   // 决定卡片: an option of a card; any option but the first needs a sentence of why
+        if (!Number.isSafeInteger(b.card) || !Number.isInteger(b.choice) || typeof a.answer !== 'function') throw new PhoneLinkError(400, '请求格式不对');
+        const reason = typeof b.reason === 'string' ? b.reason.slice(0, 1000) : null;
+        if (b.choice !== 0 && !(reason && reason.trim())) throw new PhoneLinkError(400, '请说一句哪里不对');
+        return workView(await scoped(a.answer, request(), b.card, b.choice, reason));
       }
       case 'merge': {   // 「合并」 on the phone: its own confirm card asked first (like the start approval)
         if (!this.allowStart) throw new PhoneLinkError(403, '合并请在电脑上确认');

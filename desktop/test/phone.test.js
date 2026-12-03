@@ -34,6 +34,7 @@ function fakeActions(log = []) {
     stopWork: async (...a) => { record('stop')(...a); return { stopped: true }; },
     decide: async (...a) => { record('decide')(...a); return null; },
     retry: async (...a) => { record('retry')(...a); return null; },
+    answer: async (...a) => { record('answer')(...a); return null; },
   };
 }
 
@@ -226,13 +227,18 @@ test('actions: only the fixed list, arguments checked; a "not right" needs a rea
     await ok('decide', { request: 'r1', module: 0, criterion: 1, passed: true });
     await ok('decide', { request: 'r1', module: 0, criterion: 1, passed: false, reason: '按钮没反应' });
     await ok('retry', { request: 'r1', module: 0, note: '' });
+    await ok('answer', { request: 'r1', card: 3, choice: 0 });
+    await ok('answer', { request: 'r1', card: 3, choice: 1, reason: '数字太小' });
     assert.deepEqual(t.actions.log, [
       ['approve', 'r1', { version: 2, scope: 'request' }], ['start', 'r1', { scope: null }], ['stop', 'r1'],
       ['decide', 'r1', 0, 1, true, null], ['decide', 'r1', 0, 1, false, '按钮没反应'], ['retry', 'r1', 0, ''],
+      ['answer', 'r1', 3, 0, null], ['answer', 'r1', 3, 1, '数字太小'],
     ]);
     const refused = async (name, body, status) => assert.equal((await t.call('POST', '/api/' + name, { body, token })).status, status, name);
     await refused('decide', { request: 'r1', module: 0, criterion: 1, passed: false }, 400);
     await refused('decide', { request: 'r1', module: -1, criterion: 1, passed: true }, 400);
+    await refused('answer', { request: 'r1', card: 3, choice: 1 }, 400);   // the other option needs a sentence of why
+    await refused('answer', { request: 'r1', card: '3', choice: 0 }, 400);
     await refused('approve', { request: 'r1' }, 400);
     await refused('approve', { request: 'r1', version: 2, scope: 'forever' }, 400);
     await refused('stop', { request: 5 }, 400);
