@@ -688,7 +688,7 @@
     const from = m.from ? '<div class="from">「' + esc(m.from) + '」的总管</div>' : m.by ? '<div class="from">小区总管 · ' + esc(m.by) + '</div>' : '';
     // the seed of a project (the computer's first page has the same card): what it is, and the one decision
     const seed = m.seed ? '<div class="seed"><div class="sh"><b>' + esc(m.seed.name) + '</b><span>' + (m.founded ? '已建成项目' : '雏形') + '</span></div><dl>'
-      + [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大'],['success','怎么算成功'],['floors','楼层'],['experts','专家']].filter(([k]) => m.seed[k]).map(([k, w]) => '<dt>' + w + '</dt><dd>' + esc(m.seed[k]) + '</dd>').join('')
+      + [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大'],['success','怎么算成功'],['sources','资料线索'],['floors','楼层'],['experts','专家']].filter(([k]) => m.seed[k]).map(([k, w]) => '<dt>' + w + '</dt><dd>' + esc(m.seed[k]) + '</dd>').join('')
       + '</dl>' + (m.card?.action === '建成项目' ? '<small>建在电脑文稿的「Super Agent 项目」文件夹</small>' : '') + (m.founded ? '' : (m.card?.action?.startsWith('加') ? '' : repoRow(m)) + '<button class="found" type="button" data-found="' + esc(m.id) + '">' + esc(m.card?.action || '建成项目') + '</button>') + '</div>' : '';
     const links = (m.links || []).map(l => '<button class="golink" type="button" data-goto="' + esc(l.project) + '"' + (l.floor ? ' data-floor="' + esc(l.floor) + '"' : '') + (l.request ? ' data-req="' + esc(l.request) + '"' : '') + '>'
       + '<span class="gn">' + esc(l.floorName ? l.name + ' · ' + l.floorName : l.name) + '</span><span class="gw">' + esc(l.text ? l.text + ' · ' + l.words : l.words) + '</span>' + CHEV + '</button>').join('');

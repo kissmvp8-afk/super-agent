@@ -353,3 +353,110 @@ test('模型把长回答换了行再引用，仍算用户说的；最多答两�
   assert.equal(c.card.ready, true);
   assert.match(c.card.known, /总管定的，可改/);
 });
+test('一句话同时给成功指标和数据集来源：不跳过 AI、拆进资料线索、不把数据集混进怎么算成功', async (t) => {
+  const { inbox, services, inputs, planted } = fixture(t);
+  const replies = [
+    {
+      kind: 'idea',
+      title: '基于YOLO的飞行员疲劳检测研究',
+      reply: '明白了，先做文献调研再跑一个 YOLO 检测基线。交回什么结果，你就觉得这次做成了？',
+      ask: 'success',
+      research: true,
+      facts: {
+        who: { value: '写论文', quote: '写论文' },
+        first: { value: '用公开数据集跑通 YOLO 检测基线', quote: '用公开数据集跑通 YOLO 检测基线' },
+        skip: { value: '先不做真实航班部署', quote: '先不做真实航班部署' },
+      },
+    },
+    {
+      kind: 'idea',
+      reply: '记下了，目标是精度高于 90%，也会先核实 IEEE sensor 数据集。',
+      facts: {
+        success: { value: ['精度高于90%'], quote: '精读高于百分之90' },
+      },
+      sources: [
+        { value: 'IEEE sensor 数据集（待核实）', quote: '貌似数据集IEEE sensor貌似是有的' },
+      ],
+    },
+  ];
+  services.model = async (p) => {
+    inputs.push(p);
+    const next = replies.shift();
+    return next ? marked(next) : null;
+  };
+  const a = await inbox.turn({
+    text: '我想做基于 YOLO 的飞行员疲劳检测研究用来写论文，第一版用公开数据集跑通 YOLO 检测基线，先不做真实航班部署',
+    classify: true,
+  });
+  assert.deepEqual(a.card.missing, ['怎么算成功']);
+  const b = await inbox.turn({ text: '精读高于百分之90，貌似数据集IEEE sensor貌似是有的', ref: a.card });
+  assert.equal(inputs.length, 2, 'mixed goal + dataset source answer must invoke AI instead of raw-dumping');
+  assert.equal(b.card.ready, true);
+  assert.equal(b.seed.success, '精度高于90%');
+  assert.doesNotMatch(b.seed.success, /IEEE|数据集/);
+  assert.equal(b.seed.sources, 'IEEE sensor 数据集（待核实）');
+  assert.match(b.card.known, /资料与线索：\n- IEEE sensor 数据集（待核实）/);
+  await inbox.act('confirm', null, b.card);
+  assert.match(planted[0], /资料与线索：\n- IEEE sensor 数据集（待核实）/);
+});
+test('无 AI 或模型整句照抄时，仍能把数据集线索从怎么算成功里拆出来；已就绪卡片继续聊也会更新', async (t) => {
+  const { inbox, services, inputs } = fixture(t);
+  // 1) Offline / model returns null on the mixed follow-up
+  let round = 0;
+  services.model = async (p) => {
+    inputs.push(p);
+    round++;
+    if (round === 1) {
+      return marked({
+        kind: 'idea',
+        title: '飞行员疲劳检测',
+        reply: '交回什么结果，你就觉得这次做成了？',
+        ask: 'success',
+        research: true,
+        facts: {
+          who: { value: '写论文', quote: '写论文' },
+          first: { value: '跑通 YOLO 基线', quote: '跑通 YOLO 基线' },
+          skip: { value: '先不做真实航班部署', quote: '先不做真实航班部署' },
+        },
+      });
+    }
+    if (round === 2) return null;
+    // 3) User refines the already-ready card via 「再聊聊」
+    return marked({
+      kind: 'idea',
+      reply: '好的，已经把目标改成精度高于 95%。',
+      facts: {
+        success: { value: ['精度高于95%'], quote: '目标改成精度高于95%' },
+      },
+      sources: [
+        { value: 'Kaggle 疲劳驾驶数据集', quote: '也可以看看 Kaggle 疲劳驾驶数据集' },
+      ],
+    });
+  };
+  const a = await inbox.turn({ text: '想研究飞行员疲劳检测来写论文，先跑通 YOLO 基线，先不做真实航班部署', classify: true });
+  const b = await inbox.turn({ text: '精读高于百分之90，貌似数据集IEEE sensor貌似是有的', ref: a.card });
+  assert.equal(b.card.ready, true);
+  assert.equal(b.seed.success, '精读高于百分之90');
+  assert.doesNotMatch(b.seed.success, /IEEE|数据集/);
+  assert.match(b.seed.sources, /IEEE sensor/);
+
+  // Clicking 「再聊聊」 on an already-ready card must still call the AI and update the card
+  const c = await inbox.turn({ text: '目标改成精度高于95%，也可以看看 Kaggle 疲劳驾驶数据集', ref: b.card });
+  assert.equal(round, 3);
+  assert.equal(c.seed.success, '精度高于95%');
+  assert.match(c.seed.sources, /IEEE sensor/);
+  assert.match(c.seed.sources, /Kaggle 疲劳驾驶数据集/);
+});
+test('笔误纠正可以放行，但改掉意思（高于↔低于、多一个或少一个「不」）的改写退回用户原话', () => {
+  const guide = require('../src/idea-guide');
+  const fresh = () => ({ originals: [], facts: {}, guesses: {}, extra: {}, corrections: [], related: [], experts: [], asked: 'success', missing: ['success'] });
+  const run = (value, quote) => {
+    const c = fresh();
+    guide.apply(c, quote, { kind: 'idea', facts: { success: { value: [value], quote } } }, { checks: [] }, [], null, []);
+    return c.facts.success.value;
+  };
+  assert.deepEqual(run('精度高于90%', '精读高于百分之90'), ['精度高于90%']);
+  assert.deepEqual(run('精度低于90%', '精度高于90%'), ['精度高于90%']);
+  assert.deepEqual(run('精度低于90%', '精度不低于90%'), ['精度不低于90%']);
+  assert.deepEqual(run('不支持离线使用', '支持离线使用'), ['支持离线使用']);
+});

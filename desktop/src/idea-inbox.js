@@ -96,6 +96,7 @@ function view(c, projects = []) {
           core: c.facts.first.value,
           skip: c.facts.skip.value,
           success: c.facts.success.value.join('；'),
+          sources: (c.sources || []).join('；'),
           experts: c.experts.map((p) => p.name).join('、'),
           floors: guide.floorNames(c).join(' → '),
           repo: c.repo,
@@ -293,9 +294,10 @@ class IdeaInbox {
         by = null;
       const everyone = () => experts.ids().map((id) => experts.get(id));
       // An answer that leaves nothing to ask needs no AI: the card is ready and the next step is the person's 「建」 (2026-12-02,
-      // user: the 小区总管 was slow and kept asking). Follow-up answers on a card are read at the light level (main.js model).
+      // user: the 小区总管 was slow and kept asking). Skip the shortcut when the card is already ready (the user is refining it
+      // via 「再聊聊」) or when the reply mixes in dataset/reference clues or other fields that need AI parsing.
       let settled = false;
-      if (active && !fresh) {
+      if (active && !fresh && active.missing.length && !guide.needsParsing(text, active.asked)) {
         const trial = structuredClone(active);
         guide.apply(trial, text, {}, standards, projects, scope, everyone());
         settled = !trial.missing.length;
@@ -345,6 +347,7 @@ class IdeaInbox {
             originals: [],
             facts: {},
             guesses: {},
+            sources: [],
             extra: {},
             corrections: [],
             related: [],
