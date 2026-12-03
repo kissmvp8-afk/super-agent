@@ -67,6 +67,7 @@ const obsidian = require('./obsidian');
 const { Memory, PreferenceError } = require('./memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
+const requestSplit = require('./request-split');
 const requestScope = require('./request-scope');
 const intents = require('./assistant-intents');
 const ideaGuide = require('./idea-guide');
@@ -1358,14 +1359,15 @@ function registerActions() {
   }
 
   // floor: the floor the user typed it on (or null: it goes on the ground floor, or on a research floor when it reads like an
-  // experiment); item.place says where it went.
-  async function submitRequest(folder, text, images, floor = null, words = text, sourceMessage = null, lane = null) {
+  // experiment); item.place says where it went. kind: the kind of floor the coordinator's AI judged it needs (request-split.js);
+  // it wins over the keywords, and the building gets that floor when it has none.
+  async function submitRequest(folder, text, images, floor = null, words = text, sourceMessage = null, lane = null, kind = null) {
     building.checkFloor(folder,floor);
     const item = sourceMessage
       ? (await requireBackend().request('request.submit_suggestions', { folder, message_id: sourceMessage, suggestions: [{ index: 0, text }] }))[0]
       : await requireBackend().request('request.submit', { folder, text });
     const placed = sourceMessage && building.floors.floorOf(folder, item.id);
-    try { item.place = placed ? { floor: placed.id, template: placed.template, auto: !floor } : await building.placed(folder, item, floor, words); } catch (error) {
+    try { item.place = placed ? { floor: placed.id, template: placed.template, auto: !floor } : await building.placed(folder, item, floor, words, kind); } catch (error) {
       if (floor) throw error;
       item.place = { floor: null, template: 'build', auto: false };
     }
@@ -3644,7 +3646,17 @@ function registerActions() {
         return answer === null ? 'unsure' : answer;
       });
       if (route.choice === 'new') {
-        const item = await submitRequest(project.folder, cleanText, withImages ? images : null, floor, cleanText, null, 'auto');
+        // 一句话里可能有几件事、各属不同的层（request-split.js）：先让轻量 AI 看一眼。几件事就出勾选卡片，一件事照旧直接建，
+        // 放到 AI 说的那类层；AI 不在或读不出来，按关键词放（和以前一样）。
+        const split = withImages || floor ? null : await splitWords(project.folder, cleanText);
+        if (split && split.length >= 2) {
+          const ask = requestSplit.proposal(split);
+          projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+          const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'propose', text: ask.reply, suggestions: ask.suggestions });
+          send('coordinator:changed', { folder: project.folder });
+          return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
+        }
+        const item = await submitRequest(project.folder, cleanText, withImages ? images : null, floor, cleanText, null, 'auto', split?.[0]?.floor || null);
         send('coordinator:changed', { folder: project.folder });
         return { created: item, hub: await projectHubView(project.folder), reply: null, state: appState() };
       }
@@ -3792,7 +3804,7 @@ function registerActions() {
     let created = null;
     if (!replyMsg && decision.action === 'create_request') {
       const reqText = decision.requestText || cleanText;
-      const item = await submitRequest(project.folder, reqText, null, floor, cleanText, null, decision.mode === 'fast' ? 'fast' : 'plan');
+      const item = await submitRequest(project.folder, reqText, null, floor, cleanText, null, decision.mode === 'fast' ? 'fast' : 'plan', decision.floor || null);
       created = item;
       replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
@@ -3954,6 +3966,18 @@ function registerActions() {
     }
   }
 
+  // 这句话里有几件事、各该放哪类层：问总管用的轻量 AI 一次（request-split.js）。一眼就是一处小改动的不问；没有 AI、超时或读不出来
+  // 返回 null，调用方按以前的关键词规则放。
+  async function splitWords(folder, text) {
+    if (coordinator.smallChange(text)) return null;
+    try {
+      doing.say('正在看这句话里有几件事');
+      const answer = await quickAnswer(requestSplit.splitPrompt(text, building.floors.data.projects[folder]?.floors || []),
+        { folder, purpose: path.basename(folder) + ' · 看这句话里有几件事', fallback: coordinatorJobFor(folder), timeout: 45000 });
+      return answer === null ? null : requestSplit.parseSplit(answer);
+    } catch { return null; }
+  }
+
   // 这句话还是不是这条需求自己的事（request-scope.js）：先用大纲的目标和模块名快判，拿不准再问总管用的轻量 AI；出错当作是。
   async function outsideRequest(folder, request, text, title) {
     const state = await callIn(folder, 'work.state', { request }).catch(() => null);
@@ -3973,7 +3997,7 @@ function registerActions() {
     if (projectStore.get(folder).pacing.proposeFirst) {
       const message = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'propose', requestId: request,
         text: '这句和「' + short + '」不是一件事，没有补进去。按你定的「先列建议」，勾上就另开一条：',
-        suggestions: [{ title: Array.from(text.trim()).slice(0, 24).join(''), text: newText, mode: 'plan', reason: '从「' + short + '」里提出' }] });
+        suggestions: [{ title: Array.from(text.trim()).slice(0, 24).join(''), text: newText, mode: 'plan', reason: '从「' + short + '」里提出', ...(floor ? { floorId: floor } : {}) }] });
       send('coordinator:changed', { folder });
       return { request, title: short, created: null, proposed: true, message };
     }
@@ -4011,15 +4035,25 @@ function registerActions() {
       return { ...item, index, mode: fast ? 'fast' : msg.suggestions[index].mode };
     }));
     if (created.length) {
+      // 每条落到自己那一层：卡片上记了层的（总管拆出来的 floor，或从某层另开的 floorId）照它放，楼里没有就加一层；没记的按关键词。
+      const grown = [];
       for (const item of created) {
+        const s = msg.suggestions[item.index] || {};
+        const where = (building.floors.data.projects[folder]?.floors || []).some(f => f.id === s.floorId && f.state !== 'done') ? s.floorId : null;
+        try {
+          item.place = await building.placed(folder, item, where, item.text, where ? null : (s.floor || null));
+        } catch { item.place = { floor: null, template: 'build', auto: false }; }
+        if (item.place?.added) grown.push(item.place.added.name);
         memory.noteRequest(item.text);
         tellPhone('requests', item.id);
       }
+      const label = c => c.place?.template && c.place.template !== 'build' ? (requestSplit.LABEL[c.place.template] || '') : '开发层';
       projectStore.appendMessage(folder, {
         role: 'report',
         kind: 'batch_launched',
         requestId: created[0].id,
-        text: '已根据你的勾选创建 ' + created.length + ' 条任务：' + created.map(c => '「' + c.text.slice(0, 22) + '」').join('、') + '。',
+        text: '已根据你的勾选创建 ' + created.length + ' 条任务：' + created.map(c => '「' + c.text.slice(0, 22) + '」→ ' + label(c)).join('、') + '。'
+          + (grown.length ? '楼里原来没有' + [...new Set(grown)].join('、') + '，已经加上。' : ''),
       });
     }
     send('coordinator:changed', { folder });
