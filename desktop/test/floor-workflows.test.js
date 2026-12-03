@@ -385,3 +385,55 @@ test('the survey reads an arXiv source written with words after its link', async
   }
   void readSurveySource;
 });
+
+// 2026-12-03: a writing floor asked the research floor for baseline numbers and the lead stopped with "两间办公室仅提供了 ID".
+function baselineFixture(t, reply) {
+  const dir = tmpDir(t, 'ticket-brief-');
+  const project = path.join(dir, 'proj');
+  fs.mkdirSync(project, { recursive: true });
+  const floors = new FloorStore(path.join(dir, 'floors.json'));
+  const [lab, paper] = floors.add(project, [{ template: 'research', name: '研究层', goal: '刹车控制' }, { template: 'writing', name: '写作层', goal: '写论文' }]);
+  floors.assign(project, lab, 'room-a');
+  floors.assign(project, lab, 'room-b');
+  floors.assign(project, paper, 'doc-1');
+  const states = {
+    'room-a': { request: 'room-a', goal: 'PPO 基线：在 brake-v1 上评估刹车距离', status: 'idle', confirmed: true, machine: 'm1',
+      roadmap: { goal: '刹车距离降到 0.5m 以下', thresholds: [{ key: 'brake_m', op: '<=', target: 0.5 }], train: 'python train.py --env brake-v1', eval: 'python eval.py --episodes 100', notes: '' },
+      protocol: { id: 'p-1', type: 'tita-braking-v1', trainingSeed: 7, evaluationSeed: 11, checkpoints: ['ckpt/base.pt'] },
+      rounds: [{ n: 0, title: '基线', step: 'decided', run: { ok: true }, data: { metrics: { brake_m: 0.73 } }, trace: { seed: 7 }, checkpoint: 'ckpt/base.pt' }] },
+    'room-b': { request: 'room-b', goal: 'SAC 对照', status: 'idle', confirmed: false, rounds: [] },
+  };
+  const prompts = [], dispatched = [];
+  const tickets = new FloorTickets({
+    floors, research: () => ({ get: (id) => states[id] || null }), changed: () => {}, handsOff: () => 'full',
+    offices: { job: () => ({ provider: 'claude', model: 'haiku' }),
+      draft: async (_kind, prompt) => { prompts.push(prompt); return { job: { provider: 'claude', model: 'sonnet' }, text: JSON.stringify(reply) }; } },
+    dispatch: async (folder, ticket) => { dispatched.push(ticket); },
+  });
+  return { project, lab, tickets, prompts, dispatched };
+}
+
+test('a cross-floor order shows the lead each office\'s commands, protocol and measured rounds, not just its id', async (t) => {
+  const f = baselineFixture(t, { status: 'accept', reason: '用基线办公室已批准的命令跑', room: 'room-a', steps: ['按 room-a 已批准命令跑 100 回合评测'] });
+  const created = await f.tickets.request(f.project, 'doc-1', { floor: f.lab, kind: 'experiment', text: '提供基线实测结果', why: '写论文的实验表' });
+  const prompt = f.prompts[0];
+  for (const fact of ['PPO 基线', 'python train.py --env brake-v1', 'python eval.py --episodes 100', '"brake_m":0.73', '"trainingSeed":7', '写论文', '"room-b"'])
+    assert.ok(prompt.includes(fact), 'the lead sees ' + fact);
+  assert.notEqual(created.needsUser, true);
+  assert.equal(f.dispatched.length, 1);
+  assert.equal(f.dispatched[0].room, 'room-a');
+});
+
+test('an order the office records already answer is delivered from them; an invented number is not', async (t) => {
+  const ok = baselineFixture(t, { status: 'accept', reason: '已有基线', room: 'room-a', steps: ['引用已有实测记录'], answer: '办公室 room-a 第 0 轮基线：brake_m = 0.73，种子 7' });
+  const row = await ok.tickets.request(ok.project, 'doc-1', { floor: ok.lab, kind: 'data', text: '提供基线实测结果', why: '写论文的实验表' });
+  const done = ok.tickets.all(ok.project).find((x) => x.id === row.id);
+  assert.equal(done.status, 'done');
+  assert.match(done.result, /0\.73/);
+  assert.equal(ok.dispatched.length, 0);
+
+  const made = baselineFixture(t, { status: 'accept', reason: '已有基线', room: 'room-a', steps: ['按 room-a 已批准命令跑 100 回合评测'], answer: 'brake_m = 0.41' });
+  const row2 = await made.tickets.request(made.project, 'doc-1', { floor: made.lab, kind: 'experiment', text: '提供基线实测结果', why: '写论文的实验表' });
+  assert.notEqual(made.tickets.all(made.project).find((x) => x.id === row2.id).status, 'done');
+  assert.equal(made.dispatched.length, 1, 'an answer with a number not in the records goes on to a real run');
+});
