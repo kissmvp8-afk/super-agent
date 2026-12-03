@@ -35,11 +35,11 @@ function team(ids, quotas) {
   return jobs.filter((job, i) => jobs.findIndex((j) => j.vendor === job.vendor) === i);
 }
 // No tool definitions, third-party proxy or project context are sent to the metered service.
-async function meteredText(id, prompt, { model, secret, signal, timeout }) {
+async function meteredText(id, prompt, { model, secret, signal, timeout, fetcher = fetch }) {
   // Checked before anything is sent: DeepSeek's own API is asked only for 'deepseek-flash' (V4.1 Flash), never another model.
   if (!providers.modelAllowed(id, model)) throw new Error(providers.provider(id).name + ' 只允许用 ' + providers.ALLOWED_MODELS[id].join('、'));
   const apiModel = providers.API_MODEL[id] || model.split('/').at(-1);
-  const response = await fetch(endpoints[id], {
+  const response = await fetcher(endpoints[id], {
     method: 'POST',
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),

@@ -896,7 +896,7 @@ function registerActions() {
   const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || workPool(connectedAgents(), { nearlyOut, coolingDown }).healthy < 2)
     && (!coolingDown(id) || agents().every(a => a.id === id || coolingDown(a.id)));
   building = floorActions.register({
-    reviewAvailable, researchInDepth, searchScholar, grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
+    reviewAvailable, researchInDepth, searchScholar, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
     pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
@@ -981,7 +981,7 @@ function registerActions() {
       const reply = await budget.runAI(job.id,prompt,options,{name:providers.provider(job.id).name, timeout, usage,
         run:(id,text,opts) => {
           if (!unchanged()) throw Object.assign(new Error('笔记刚有改动，保留原文'),{aborted:true});
-          return maintenance.endpoints[id] ? maintenance.meteredText(id,text,{...opts,secret:secretOf(id)}) : planner.run(id,text,opts);
+          return maintenance.endpoints[id] ? maintenance.meteredText(id,text,{...opts,secret:secretOf(id),fetcher:(url,init)=>net.fetch(url,init)}) : planner.run(id,text,opts);
         }});
       return reply.output;
     },

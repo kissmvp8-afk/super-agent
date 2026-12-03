@@ -15,8 +15,9 @@ const path = require('node:path');
 const { safeRelative } = require('./workspace');
 
 const CONFLICT_RE = /^(?:<{7}(?: .+)?|={7}|>{7}(?: .+)?)$/m;
-const CODE_EXT = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|html?|css|json)$/i;
+const CODE_EXT = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|html?|css|json)$/i;
 const JS_EXT = /\.(?:js|mjs|cjs)$/i;
+const TS_EXT = /\.(?:ts|tsx)$/i;
 const MAX_SCAN_BYTES = 2 * 1024 * 1024;
 const DEFAULT_TEST_TIMEOUT_MS = 30 * 1000;
 const SYNTAX_TIMEOUT_MS = 10 * 1000;
@@ -74,23 +75,64 @@ function normalizePython(python, platform = process.platform) {
   return { file: platform === 'win32' ? 'py' : 'python3', pre: platform === 'win32' ? ['-3'] : [] };
 }
 
+function hasPytestConfig(cwd) {
+  if (fs.existsSync(path.join(cwd, 'pytest.ini')) || fs.existsSync(path.join(cwd, 'conftest.py')) || fs.existsSync(path.join(cwd, 'tests', 'conftest.py'))) {
+    return true;
+  }
+  try {
+    const pyproj = fs.readFileSync(path.join(cwd, 'pyproject.toml'), 'utf8');
+    if (/\[tool\.pytest/i.test(pyproj) || /\bpytest\b/i.test(pyproj)) return true;
+  } catch { /* no pyproject */ }
+  return false;
+}
+
+function hasGoTests(cwd) {
+  if (!fs.existsSync(path.join(cwd, 'go.mod'))) return false;
+  try {
+    return fs.readdirSync(cwd).some(f => /_test\.go$/i.test(f));
+  } catch { return false; }
+}
+
 // Detect whether the folder has a real automated test command we can run safely (constant args only).
 function detectTestRunner(cwd, { platform = process.platform, python = null } = {}) {
   const pkg = readJsonSafe(path.join(cwd, 'package.json'));
   const script = pkg && pkg.scripts && typeof pkg.scripts.test === 'string' ? pkg.scripts.test.trim() : '';
   if (script && !NO_TEST_PLACEHOLDER.test(script)) {
     const hasDeps = !pkg.dependencies && !pkg.devDependencies ? true : fs.existsSync(path.join(cwd, 'node_modules'));
-    if (hasDeps) return { kind: 'npm', file: platform === 'win32' ? 'npm.cmd' : 'npm', args: ['test', '--silent'], label: 'npm test' };
+    if (hasDeps) {
+      if (fs.existsSync(path.join(cwd, 'pnpm-lock.yaml'))) {
+        return { kind: 'pnpm', file: platform === 'win32' ? 'pnpm.cmd' : 'pnpm', args: ['test'], label: 'pnpm test' };
+      }
+      if (fs.existsSync(path.join(cwd, 'yarn.lock'))) {
+        return { kind: 'yarn', file: platform === 'win32' ? 'yarn.cmd' : 'yarn', args: ['test', '--silent'], label: 'yarn test' };
+      }
+      return { kind: 'npm', file: platform === 'win32' ? 'npm.cmd' : 'npm', args: ['test', '--silent'], label: 'npm test' };
+    }
   }
   const hasPyTests = fs.existsSync(path.join(cwd, 'tests')) && (() => {
-    try { return fs.readdirSync(path.join(cwd, 'tests')).some(f => /^test_.*\.py$/i.test(f)); } catch { return false; }
+    try { return fs.readdirSync(path.join(cwd, 'tests')).some(f => /^test_.*\.py$|_test\.py$/i.test(f)); } catch { return false; }
   })();
   const rootPyTests = (() => {
-    try { return fs.readdirSync(cwd).some(f => /^test_.*\.py$/i.test(f)); } catch { return false; }
+    try { return fs.readdirSync(cwd).some(f => /^test_.*\.py$|_test\.py$/i.test(f)); } catch { return false; }
   })();
   if (hasPyTests || rootPyTests) {
     const py = normalizePython(python, platform);
+    if (hasPytestConfig(cwd)) {
+      return {
+        kind: 'pytest',
+        file: py.file,
+        args: [...py.pre, '-m', 'pytest', '-q'],
+        label: 'pytest',
+        fallback: { kind: 'python', file: py.file, args: [...py.pre, '-m', 'unittest', 'discover', '-q'], label: 'python unittest' },
+      };
+    }
     return { kind: 'python', file: py.file, args: [...py.pre, '-m', 'unittest', 'discover', '-q'], label: 'python unittest' };
+  }
+  if (hasGoTests(cwd)) {
+    return { kind: 'go', file: platform === 'win32' ? 'go.exe' : 'go', args: ['test', './...'], label: 'go test' };
+  }
+  if (fs.existsSync(path.join(cwd, 'Cargo.toml')) && (fs.existsSync(path.join(cwd, 'tests')) || fs.existsSync(path.join(cwd, 'src')))) {
+    return { kind: 'cargo', file: platform === 'win32' ? 'cargo.exe' : 'cargo', args: ['test', '--quiet'], label: 'cargo test' };
   }
   return null;
 }
@@ -106,6 +148,9 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
 
   const uniqueFiles = [...new Set(Array.isArray(files) ? files : [])].slice(0, 200);
   const pyFiles = [];
+  let touchedTs = false;
+  let touchedGo = false;
+  let touchedRs = false;
 
   for (const rel of uniqueFiles) {
     const full = resolveInside(cwd, rel);
@@ -140,6 +185,15 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
     } else if (/\.py$/i.test(rel)) {
       checkedFiles += 1;
       pyFiles.push(rel);
+    } else if (TS_EXT.test(rel)) {
+      checkedFiles += 1;
+      touchedTs = true;
+    } else if (/\.go$/i.test(rel)) {
+      checkedFiles += 1;
+      touchedGo = true;
+    } else if (/\.rs$/i.test(rel)) {
+      checkedFiles += 1;
+      touchedRs = true;
     }
   }
 
@@ -152,6 +206,29 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
       if (r.missing) break;
       if (!r.ok) problems.push('Python 文件 ' + rel + ' 有语法错误：' + shortError(r.stderr || r.stdout));
     }
+  }
+
+  // Multi-language static/type checks (bounded, zero-shell, skipped silently if toolchain is absent).
+  if (touchedTs && problems.length === 0 && fs.existsSync(path.join(cwd, 'tsconfig.json'))) {
+    const tscBin = path.join(cwd, 'node_modules', '.bin', platform === 'win32' ? 'tsc.cmd' : 'tsc');
+    if (fs.existsSync(tscBin)) {
+      const r = await runCmd(tscBin, ['--noEmit', '--pretty', 'false'], { cwd, env: { ...env, CI: '1' }, timeout: testTimeout });
+      if (r.timedOut) problems.push('TypeScript 类型检查（tsc --noEmit）运行超时');
+      else if (!r.ok && !r.missing) problems.push('TypeScript 类型检查未通过：' + shortError(r.stdout || r.stderr, 320));
+      else if (r.ok) evidence.push('TypeScript 类型检查（tsc --noEmit）通过');
+    }
+  }
+  if (touchedGo && problems.length === 0 && fs.existsSync(path.join(cwd, 'go.mod'))) {
+    const r = await runCmd(platform === 'win32' ? 'go.exe' : 'go', ['vet', './...'], { cwd, env, timeout: testTimeout });
+    if (r.timedOut) problems.push('Go 静态检查（go vet）运行超时');
+    else if (!r.ok && !r.missing) problems.push('Go 静态检查未通过：' + shortError(r.stderr || r.stdout, 320));
+    else if (r.ok) evidence.push('Go 静态检查（go vet）通过');
+  }
+  if (touchedRs && problems.length === 0 && fs.existsSync(path.join(cwd, 'Cargo.toml'))) {
+    const r = await runCmd(platform === 'win32' ? 'cargo.exe' : 'cargo', ['check', '--quiet'], { cwd, env, timeout: testTimeout });
+    if (r.timedOut) problems.push('Rust 编译检查（cargo check）运行超时');
+    else if (!r.ok && !r.missing) problems.push('Rust 编译检查未通过：' + shortError(r.stderr || r.stdout, 320));
+    else if (r.ok) evidence.push('Rust 编译检查（cargo check）通过');
   }
 
   // Project-level declared hard gates (.super-agent/gates.json): strictly whitelisted patterns, required files & npm scripts.
@@ -193,9 +270,14 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
 
   // Only run automated tests & whitelisted npm gate scripts when syntax and static gates are clean.
   if (runTests && problems.length === 0) {
-    const runner = detectTestRunner(cwd, { platform, python });
+    let runner = detectTestRunner(cwd, { platform, python });
     if (runner) {
-      const r = await runCmd(runner.file, runner.args, { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout });
+      let r = await runCmd(runner.file, runner.args, { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout });
+      // If pytest module is missing in the Python environment, fall back cleanly to built-in unittest.
+      if (runner.kind === 'pytest' && !r.ok && /No module named pytest/i.test(r.stderr || r.stdout) && runner.fallback) {
+        runner = runner.fallback;
+        r = await runCmd(runner.file, runner.args, { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout });
+      }
       if (r.missing) {
         // environment doesn't have the runner binary: skip quietly
       } else if (r.timedOut) {
