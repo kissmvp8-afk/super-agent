@@ -545,4 +545,39 @@ test('纠正已保存的旧卡片（引用先前原话精简、或仅补充资�
   assert.deepEqual(resC.card.missing, ['怎么算成功']);
   assert.match(resC.reply, /交回什么结果/);
 });
+test('小区总管松绑：允许模型按自然顺序问缺项、直接回答中途疑问，并把原文和轮次传给模型路由', async (t) => {
+  const { inbox, services } = fixture(t);
+  const seenOpts = [];
+  const replies = [
+    {
+      kind: 'idea',
+      title: '飞行员疲劳检测',
+      // Ask `success` directly instead of rigidly forcing `who` first
+      reply: '听起来像偏研究的论文项目。你大概希望检测精度或评估指标做到什么程度才算成功？',
+      ask: 'success',
+      research: true,
+    },
+    {
+      kind: 'idea',
+      // User asks a question mid-conversation; AI answers directly without a question mark -> must NOT be discarded
+      reply: 'IEEE Sensors 和 IEEE DataPort 上有几套驾驶/飞行员眼动与面部疲劳公开数据集，建好项目后调研层会自动去查并核对下载链接。',
+      ask: null,
+    },
+  ];
+  services.model = async (p, scope, readable, opts) => {
+    seenOpts.push(opts);
+    return marked(replies.shift());
+  };
+  const a = await inbox.turn({ text: '想研究基于 YOLO 的飞行员疲劳检测' });
+  assert.match(a.reply, /精度或评估指标/, 'must keep AI reply even when ask order differs from default field order');
+  assert.equal(inbox.cards[a.card.id].asked, 'success');
+  assert.equal(seenOpts[0].text, '想研究基于 YOLO 的飞行员疲劳检测');
+  assert.equal(seenOpts[0].turns, 0);
+
+  const b = await inbox.turn({ text: 'IEEE Sensor 上一般有什么疲劳数据集？', ref: a.card });
+  assert.match(b.reply, /调研层会自动去查/, 'must preserve direct answer to user question instead of boilerplate');
+  assert.equal(seenOpts[1].hasCard, true);
+  assert.equal(seenOpts[1].turns, 1);
+});
+
 

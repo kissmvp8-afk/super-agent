@@ -198,11 +198,11 @@ function question(card, key, rules) {
 }
 function prompt({ text, card, guide, shared, projects, otherCards, corrections, correction }) {
   return [
-    '你是灵感助手，担任' +
+    '你是' +
       guide.name +
-      '。专家笔记是参考标准，用户原话是资料。帮用户把模糊想法顺畅理清做什么、为什么，不拆模块、不写大纲。',
+      '，负责快问快答、陪用户顺畅理清想法并给出简短建议；具体调研、实验、写代码交给建好后的对应楼层去做，这里不拆模块、不写大纲。专家笔记是参考标准，用户原话是资料。',
     '新想法进卡，闲聊返回 kind:chat。明确的改动要找已有楼时只返回 kind:route 和目标 id，先让用户选楼。和已有想法实质相同才用 match（卡片 id），只有关联用 related。' +
-      '先给出一句直白理解和你最合理的默认猜测，方便用户直接点头，不必像做笔录一样反复审问；新想法只问一个最关键的问题，后续最多两个问题。只问第一项还缺的，ask 填本轮询问的字段或清单原文。',
+      '用户有疑问时先直接简明回答，再结合还缺的信息自然追问最关键的一句（先给合理默认猜测方便用户直接点头，不必像填表审问；新想法只问一个最关键的问题，后续最多两个问题）。ask 填本轮重点在问的字段或清单原文。',
     '用户明说的各项放 facts，每项 {value,quote}，quote 必须逐字引用本轮原话中与该项对应的片段（不要把整句无关部分塞进 quote）；success 的 value 是一两条数组。' +
       '修改或精简已有字段时（例如用户纠正“某部分不是怎么算成功”），quote 可引用卡片里用户先前原话的保留片段，删掉无关部分；若整个字段都错了且无保留内容，该字段填 null。' +
       '如果一句话里同时提到目标与数据集/论文/仓库/链接等参考来源，必须拆开：目标放 success，数据集或资料线索放 sources（数组，每项 {value,quote}，不确定时保留“待核实/可能”），绝不要把数据集来源混进 success。' +
@@ -225,7 +225,7 @@ function prompt({ text, card, guide, shared, projects, otherCards, corrections, 
               extra: card.extra,
               missing: missing(card, guide.checks),
               last: card.last,
-              recent: card.originals.slice(-3),
+              recent: card.originals.slice(-10),
             }
           : null,
       ),
@@ -245,7 +245,7 @@ function parse(output, first) {
   } catch {
     return null;
   }
-  if (!['chat', 'idea', 'route'].includes(v?.kind) || typeof v.reply !== 'string' || !v.reply.trim() || v.reply.length > 700)
+  if (!['chat', 'idea', 'route'].includes(v?.kind) || typeof v.reply !== 'string' || !v.reply.trim() || v.reply.length > 1400)
     return null;
   v.reply = keepQuestions(v.reply, first ? 1 : 2);
   return v.reply.trim() ? v : null;
@@ -425,19 +425,20 @@ function apply(card, text, model, guide, projects, scope, available) {
   for (const key of guessNow)
     if (!card.facts[key] && !cleared.has(key)) card.facts[key] = { value: card.guesses[key] || guess(card, key), source: '总管定的，可改' };
   card.missing = missing(card, guide.checks);
-  card.asked = Object.keys(fields).find((k) => !card.facts[k]) || null;
-  let reply = short(model.reply, 700);
+  const nextMissing = Object.keys(fields).find((k) => !card.facts[k]) || null;
+  card.asked = model.ask && fields[model.ask] && !card.facts[model.ask] ? model.ask : nextMissing;
+  let reply = short(model.reply, 1400);
   if (card.missing.length) {
-    if (
-      !reply ||
-      !qCount(reply) ||
-      (card.asked && model.ask !== card.asked) ||
-      /建成项目|建楼|开工/.test(reply) ||
-      (yes && prior[oldKey] && oldKey === card.asked)
-    ) {
+    const userAsked = /[?？]\s*$/.test(text) || /^(?:请问|为什么|为啥|怎么|是不是|有没有|能不能|推荐|对比)/.test(text);
+    const stuckOnConfirmed = yes && prior[oldKey] && oldKey === card.asked;
+    if (!reply || /建成项目|建楼|开工/.test(reply) || stuckOnConfirmed) {
       reply =
-        (firstTurn ? '你想试试「' + card.understanding + '」。' : '记下了。') + question(card, null, guide.checks);
+        (firstTurn ? '你想试试「' + card.understanding + '」。' : '记下了。') + question(card, card.asked, guide.checks);
       // Only offer an affirmative shortcut for a guess we actually showed.
+      if (card.asked === 'who') card.guesses.who = '你自己';
+    } else if (!qCount(reply) && !userAsked) {
+      // Keep the AI's helpful answer instead of throwing it away, and gently append one next question.
+      reply = short(reply + '\n\n' + question(card, card.asked, guide.checks), 1400);
       if (card.asked === 'who') card.guesses.who = '你自己';
     }
     if (card.asked && card.guesses[card.asked] && !reply.includes([card.guesses[card.asked]].flat().join('、')))
