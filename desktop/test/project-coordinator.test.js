@@ -484,3 +484,78 @@ test('「放到 GitHub 上」 in a few words is the GitHub ask; a task that ment
   for (const t of ['放到 GitHub 上', '把这个项目放到GitHub上吧', '帮我传到 github', '建个 GitHub 仓库', '备份到github']) assert.equal(githubAsk(t), true, t);
   for (const t of ['加一个能从 GitHub 登录的按钮', 'GitHub 上的改动合并了吗', '做一个记账小工具']) assert.equal(githubAsk(t), false, t);
 });
+
+test('总管两档模型路由：常规对话走 fast 快答，纠错/方案权衡/跨楼层/带图自动升级到好模型', () => {
+  // Fast Q&A turns
+  for (const t of ['写论文用的', '把标题改成蓝色', '现在进度怎么样', '先不做多模态']) {
+    assert.equal(coordinator.classifyCoordinatorTurn(t, { turns: 1 }).tier, 'fast', t);
+  }
+  // Deep escalation turns
+  assert.equal(coordinator.classifyCoordinatorTurn('不是怎么算成功', { turns: 2 }).tier, 'deep');
+  assert.equal(coordinator.classifyCoordinatorTurn('你理解错了，别把数据集当成目标', { turns: 1 }).tier, 'deep');
+  assert.equal(coordinator.classifyCoordinatorTurn('帮我对比一下 YOLO 和 RT-DETR 的方案利弊和实验设计', { turns: 0 }).tier, 'deep');
+  assert.equal(coordinator.classifyCoordinatorTurn('先调研已有文献再跑模型训练实验最后写成论文', { turns: 0 }).tier, 'deep');
+  const img = coordinator.classifyCoordinatorTurn('看看这个报错', { hasImages: true });
+  assert.deepEqual([img.tier, img.vision], ['deep', true]);
+
+  const pool = [
+    { id: 'deepseek', models: [{ model: 'deepseek/deepseek-flash' }] },
+    { id: 'claude', models: [{ model: 'sonnet' }, { model: 'opus' }] },
+    { id: 'antigravity', models: [{ model: 'gemini-4-neon-high' }] },
+  ];
+  // fast + preferFast: Gemini Hydrogen first; if Gemini is held, DeepSeek Flash before Claude
+  const fast1 = coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'fast', preferFast: true });
+  assert.deepEqual([fast1.provider, fast1.model], ['antigravity', coordinator.COORDINATOR_DEFAULT.model]);
+  const fast2 = coordinator.pickCoordinatorJob(pool, null, 'claude', { held: ['antigravity'], tier: 'fast', preferFast: true });
+  assert.deepEqual([fast2.provider, fast2.model], ['deepseek', 'deepseek/deepseek-flash']);
+  const fast3 = coordinator.pickCoordinatorJob([pool[1]], null, 'claude', { tier: 'fast', preferFast: true });
+  assert.deepEqual([fast3.provider, fast3.model], ['claude', 'haiku']);
+
+  // deep: skips Flash-only DeepSeek and escalates to Claude Sonnet
+  const deep = coordinator.pickCoordinatorJob(pool, null, 'deepseek', { tier: 'deep' });
+  assert.deepEqual([deep.provider, deep.model, deep.tier], ['claude', 'sonnet', 'deep']);
+
+  // vision: skips non-vision DeepSeek even if preferred
+  const vis = coordinator.pickCoordinatorJob([pool[0], pool[1]], { provider: 'deepseek' }, 'deepseek', { tier: 'deep', vision: true });
+  assert.equal(vis.provider, 'claude');
+});
+
+test('项目总管松绑：观点/背景线索不走无回复直建捷径；礼貌请求句不被一刀切否决成纯提问', () => {
+  const open = [{ id: 'r1', text: '跑通 YOLO 基线' }];
+  // Opinions / clues / discussions must go to the 4-way coordinator AI instead of blind ticket creation
+  for (const t of ['我觉得现在准确率还不够', 'ieee sensor是数据集来源', '先聊聊这个方案的思路', '貌似网上有开源数据集']) {
+    assert.equal(coordinator.explicitTaskRoute(t, open), false, t);
+  }
+  // Explicit action directives and #id / quoted titles still keep fast routing
+  for (const t of ['#r1 再加一个导出', '把标题改成蓝色', '给订单页加一个状态筛选', '请在「跑通 YOLO 基线」里加上评估']) {
+    assert.equal(coordinator.explicitTaskRoute(t, open), true, t);
+  }
+  // Polite requests phrased as questions are actionable; pure status questions remain blocked
+  for (const t of ['能不能帮我把按钮改成蓝色？', '可以加一个导出按钮吗？', '麻烦帮我修一下登录报错？']) {
+    assert.equal(coordinator.isPoliteRequest(t), true, t);
+  }
+  for (const t of ['再继续吗', '还在跑吗？', '为什么没动', '怎么回事', '现在进度怎么样？']) {
+    assert.equal(coordinator.isPoliteRequest(t), false, t);
+  }
+});
+
+
+test('总管路由补丁：明说的新需求仍走直建，推迟/搁置不建单，问进度的礼貌句不算请求，「对不对」不算纠错', () => {
+  for (const t of ['另外采集附近气温', '我想要一个暗色模式', '订单列表按时间倒序']) {
+    assert.equal(coordinator.explicitTaskRoute(t, []), true, t);
+  }
+  for (const t of ['先不做多模态', '改天再说', '这个先放一放', '暂时不加导出了', '算了不做了']) {
+    assert.equal(coordinator.explicitTaskRoute(t, []), false, t);
+  }
+  for (const t of ['请问改好了吗？', '能跑了吗？', '帮我查查进度？', '请问做完了吗', '可以查一下现在怎么样了吗？']) {
+    assert.equal(coordinator.isPoliteRequest(t), false, t);
+  }
+  for (const t of ['这样对不对', '你说的不对称性那段挺好']) {
+    assert.equal(coordinator.classifyCoordinatorTurn(t, { turns: 3 }).tier, 'fast', t);
+  }
+  assert.equal(coordinator.classifyCoordinatorTurn('不对，我要的是按月汇总', { turns: 3 }).tier, 'deep');
+  // the AI the person picked keeps its usual model on the fast tier
+  const pool = [{ id: 'claude', models: [{ model: 'sonnet' }, { model: 'haiku' }] }];
+  const mine = coordinator.pickCoordinatorJob(pool, { provider: 'claude' }, null, { tier: 'fast', preferFast: true });
+  assert.equal(mine.model, 'sonnet');
+});

@@ -851,12 +851,12 @@ async function quickAnswer(prompt, { folder = null, purpose, timeout = 30000, fa
 
 const { replyWithRelay, isProgramFault, workPool } = require('./provider-relay');
 // The project coordinator for this folder, skipping an AI resting after two failures in a row (coolingDown) and any listed in exclude.
-function coordinatorJobFor(folder, exclude = []) {
+function coordinatorJobFor(folder, exclude = [], { tier = 'fast', preferFast = false, vision = false } = {}) {
   const p = folder && projectStore ? projectStore.get(folder) : null;
   const all = agents().filter(a => !exclude.includes(a.id));
   const resting = all.map(a => a.id).filter(coolingDown);
   const preference = p?.coordinatorModel && !exclude.includes(p.coordinatorModel.provider) && !resting.includes(p.coordinatorModel.provider) ? p.coordinatorModel : null;
-  return coordinator.pickCoordinatorJob(all, preference, settings.roles.plan, { held: [...throttledProviders(), ...resting] });
+  return coordinator.pickCoordinatorJob(all, preference, settings.roles.plan, { held: [...throttledProviders(), ...resting], tier, preferFast, vision });
 }
 const standInWords = from => providers.provider(from.provider).name + ' 这次没能回答（' + from.why + '），由 ';
 
@@ -2164,20 +2164,23 @@ function registerActions() {
       return confirmExternal('允许这一次将灵感卡和总管笔记写入 Obsidian？',
         (card.status === 'archived' ? '把原卡移入归档：' : '同步：') + card.title + '\n' + roots.join('\n'));
     },
-    model:async (prompt,scope,readable = () => true,{light = false} = {}) => {
+    model:async (prompt,scope,readable = () => true,{light = false, text = '', turns = 0} = {}) => {
       const folder = scope && folderForIdea(scope);
-      const job = coordinatorJobFor(folder);
+      const turnText = text || (/本轮用户原话\s+"([\s\S]*?)"(?:\n|$)/.exec(prompt)?.[1] || '');
+      const turnRoute = coordinator.classifyCoordinatorTurn(turnText, { turns: turns || (light ? 1 : 0) });
+      const routeOpts = { tier: turnRoute.tier, preferFast: turnRoute.tier === 'fast', vision: turnRoute.vision };
+      const job = coordinatorJobFor(folder, [], routeOpts);
       if (!job) return null;
-      // An answer on a card is filed into it, not thought about anew: the light model of the same AI, unless the person picked this
-      // project's coordinator model themselves (2026-12-02, user: the 小区总管 answers too slowly).
+      // Fast Q&A by default; automatically escalates to a strong model on corrections, complex trade-offs, or multi-floor asks.
+      // An answer on a card is filed into it, not thought about anew: on the fast tier, the light model of the same AI, unless the person
+      // picked this project's coordinator model themselves (2026-12-02, user: the 小区总管 answers too slowly).
       const chosen = folder && projectStore.get(folder)?.coordinatorModel;
-      const modelOf = j => (light && !chosen ? providers.modelFor(j.provider,'light') || j.model : j.model);
-      // a reply that is there but cannot be read counts as no answer, so the next coordinator is asked instead of the same one again
+      const modelOf = j => (light && turnRoute.tier === 'fast' && !chosen ? providers.modelFor(j.provider,'light') || j.model : j.model);
       const ask = async j => {
-        const out = (await runAI(j.provider,prompt,{folder,mode:lightMode(j.provider),model:modelOf(j),secret:secretOf(j.provider),timeout:light ? 60000 : 90000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'})).tail;
+        const out = (await runAI(j.provider,prompt,{folder,mode:lightMode(j.provider),model:modelOf(j),secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'})).tail;
         return out && readable(out) ? out : null;
       };
-      const got = await replyWithRelay(job, failed => coordinatorJobFor(folder, [failed]), ask);
+      const got = await replyWithRelay(job, failed => coordinatorJobFor(folder, [failed], routeOpts), ask);
       return got ? {output:got.value,by:providers.provider(got.job.provider).name} : null;
     },
     plant:ideaActions.planter({building,backend:requireBackend,folderFor:folderForIdea,home:()=>path.join(app.getPath('documents'),'Super Agent 项目'),
@@ -3211,11 +3214,12 @@ function registerActions() {
     const before = await callIn(project.folder, 'request.list', { all: true });
     // A message typed inside a floor office is already addressed to that floor.
     const open = openForRouting(project.folder, before).filter(r => !floor || floorFor(project.folder, r.id) === floor);
-    if (withImages || coordinator.routeCandidate(cleanText, quickTuning, open.length)) {
-      const p = projectStore.get(project.folder);
+    const pBefore = projectStore.get(project.folder);
+    if (withImages || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning))) {
+      const p = pBefore;
       doing.say('正在判断这是补充还是新需求');
       const route = await coordinator.routeRequest(cleanText, open, p.messages, async prompt => {
-        const fallback = coordinatorJobFor(project.folder);
+        const fallback = coordinatorJobFor(project.folder, [], { tier: 'fast', preferFast: true });
         const answer = await quickAnswer(prompt, { folder: project.folder, purpose: project.name + ' · 判断补充还是新需求', fallback });
         return answer === null ? 'unsure' : answer;
       });
@@ -3292,8 +3296,10 @@ function registerActions() {
     if (!overview) throw new Error('暂时读不到这个项目的任务记录，请稍后重试');
     const pState = projectStore.get(project.folder);
     const avail = agents();
+    const turnRoute = coordinator.classifyCoordinatorTurn(cleanText, { hasImages: withImages, turns: pState.messages.length });
+    const routeOpts = { tier: turnRoute.tier, preferFast: turnRoute.tier === 'fast', vision: turnRoute.vision };
     const job = coordinator.statusQueryScope(cleanText) === 'project' ? null
-      : coordinatorJobFor(project.folder);
+      : coordinatorJobFor(project.folder, [], routeOpts);
     // Standing in for Gemini (not connected, or its quota nearly used up): said once per project and reason while the app runs.
     if (job && job.switched && standInTold.get(project.folder) !== job.switched) {
       standInTold.set(project.folder, job.switched);
@@ -3323,9 +3329,9 @@ function registerActions() {
         // One run per message: a reply with too many questions is cut here (the first ones are kept), not asked for again. When this AI
         // cannot answer, the next coordinator answers the same message (replyWithRelay), and the person is told who did.
         doing.say('正在想怎么回你');
-        const got = await replyWithRelay(job, failed => coordinatorJobFor(project.folder, [failed]), async j => {
+        const got = await replyWithRelay(job, failed => coordinatorJobFor(project.folder, [failed], routeOpts), async j => {
           const result = await runAI(j.provider,prompt,{folder:project.folder,purpose:project.name + ' · 项目总管回复',mode:lightMode(j.provider),
-            model:j.model,secret:secretOf(j.provider),timeout:90000});
+            model:j.model,secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000});
           doing.say('正在整理回复');
           return coordinator.parseCoordinatorOutput(result.tail);
         });
@@ -3340,8 +3346,9 @@ function registerActions() {
     if (!decision) {
       decision = coordinator.heuristicTriage({ text: cleanText, overview, proposeFirst: pState.pacing.proposeFirst });
     }
-    // A question or a bare 「继续」 is answered, never written down as a new task (same rule as the floors and the routing above).
-    if (decision.action === 'create_request' && (coordinator.isQuestion(cleanText) || coordinator.bareGoOn(cleanText))) {
+    // A pure question or a bare 「继续」 is answered, never written down as a new task; polite requests ("能不能帮我把按钮改成蓝色？")
+    // are allowed through when the coordinator AI decides create_request.
+    if (decision.action === 'create_request' && ((coordinator.isQuestion(cleanText) && !coordinator.isPoliteRequest(cleanText)) || coordinator.bareGoOn(cleanText))) {
       decision = /已(?:经)?(?:记下|记进|新建|新开|创建|加进|另起)/.test(decision.reply || '')
         ? { ...decision, action: 'answer', reply: '这句我当成提问，没有记成新任务。想让我做什么，直接说要做的事就行。' }
         : { ...decision, action: 'answer' };
@@ -3465,7 +3472,7 @@ function registerActions() {
       changed();
       return { created: null, reply: null, floorReply, state: appState(), fromMessage: mine };
     }
-    if (!open.length && coordinator.plainNewRequest(cleanText, { tuning: quickTuning, openCount: 0 })) {
+    if (!open.length && coordinator.explicitTaskRoute(cleanText, [], quickTuning)) {
       const item = await submitRequest(folder, cleanText, images, f.id, cleanText, null, 'auto');
       changed();
       return { created: item, reply: null, floorReply: null, state: appState() };
@@ -3490,10 +3497,9 @@ function registerActions() {
     }
     const who = job ? (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name : '';
     const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText });
-    // A question or a bare 「继续」 said on a floor is only answered: even when the AI picks a new request or an open one for it, nothing
-    // is written down or added as a supplement (the same rule as the project chat, coordinator.isQuestion / bareGoOn).
+    // A pure question or a bare 「继续」 said on a floor is only answered; polite actionable requests are allowed through.
     if (decision && (decision.action === 'create_request' || decision.action === 'route_existing')
-        && (coordinator.isQuestion(cleanText) || coordinator.bareGoOn(cleanText))) {
+        && ((coordinator.isQuestion(cleanText) && !coordinator.isPoliteRequest(cleanText)) || coordinator.bareGoOn(cleanText))) {
       const claims = /已(?:经)?(?:补进|补充|记下|记进|新建|新开|创建|加进|另起)/.test(decision.reply || '');
       decision = { ...decision, action: 'answer', reply: decision.reply && !claims ? decision.reply : floorTalk.plainStatus(view) };
     }
