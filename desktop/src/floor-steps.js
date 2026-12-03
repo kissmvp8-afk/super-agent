@@ -122,7 +122,16 @@ function build(v, running) {
 }
 
 const ROUTINE = { checking: 0, working: 1, done: 3, skipped: 3 };
+const ROUTINE_WORK = { checking: 0, working: 1, started: 3, skipped: 3 };
 function routine(r) {
+  if (r.schedule?.action === 'work') {   // 例行任务按时开工 (routine-work.js)
+    const names = ['等到约好的时间', '看看要不要做', '新建需求并规划', '已开工'];
+    if (r.status === 'paused') return { title: '例行任务（已暂停）', steps: walk(names, 0, 'todo') };
+    if (r.status === 'waiting') return { title: '例行任务', steps: walk(names, 2, 'stuck') };
+    const at = ROUTINE_WORK[r.status];
+    if (at === 3) return { title: '例行任务', steps: names.map(n => line(n, 'done')) };
+    return { title: '例行任务', steps: at === undefined ? walk(names, 0, 'doing') : walk(names, at + 1, 'doing') };
+  }
   const names = ['等到约好的时间', '查有没有新变化', '整理简报', '报告更新'];
   if (r.status === 'paused') return { title: '例行检查（已暂停）', steps: walk(names, 0, 'todo') };
   if (r.status === 'waiting') return { title: '例行检查', steps: walk(names, 1, 'stuck') };
