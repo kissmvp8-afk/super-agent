@@ -3164,12 +3164,16 @@
         err.textContent = '';
         const to = target.value === 'all' ? null : Number(target.value);
         try {
-          await api.sendModuleMessage(current.id, to, text, talkDraft.reply);
+          const sent = await api.sendModuleMessage(current.id, to, text, talkDraft.reply);
           talkDraft.text = '';
           talkDraft.reply = null;
           workState = await api.workState(current.id);
           renderOutline();
-          showToast(to === null ? '已转告所有未完成模块' : '已转告模块「' + workState.modules[to].name + '」');
+          // 一条需求只做一件事：超出这条需求的话没有转告模块，交给了项目总管另开（request-scope.js）
+          const off = sent && sent.spunOff;
+          if (off) showToast(off.proposed ? '这句不属于这条需求，没有转告模块；已放进项目总管的建议清单，勾上就另开一条'
+            : '这句不属于这条需求，没有转告模块；项目总管已另开一条新需求' + (off.created?.title ? '「' + off.created.title + '」' : ''));
+          else showToast(to === null ? '已转告所有未完成模块' : '已转告模块「' + workState.modules[to].name + '」');
         } catch (error) {
           err.textContent = plainError(error);
           sendBtn.disabled = false;
@@ -7062,12 +7066,14 @@
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         const key = JSON.stringify([folder, m.id, idx]);
+        // 写代码时发现的范围外的事（scope-propose）默认不勾，人勾了才另开；其余建议默认全勾。这个集合记的是人改过的勾。
+        const optIn = m.kind === 'scope-propose';
         if (s.launched) uncheckedSuggestions.delete(key);
-        cb.checked = !s.launched && !uncheckedSuggestions.has(key);
+        cb.checked = !s.launched && (optIn ? uncheckedSuggestions.has(key) : !uncheckedSuggestions.has(key));
         cb.disabled = Boolean(s.launched || submitting);
         cb.addEventListener('change', () => {
-          if (cb.checked) uncheckedSuggestions.delete(key);
-          else uncheckedSuggestions.add(key);
+          if (cb.checked === optIn) uncheckedSuggestions.add(key);
+          else uncheckedSuggestions.delete(key);
         });
         boxes.push({ idx, cb });
         const meta = el('div', 'hub-suggest-meta');

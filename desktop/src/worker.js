@@ -20,6 +20,7 @@ const { PlannerError } = require('./planner');
 const { Workspace } = require('./workspace');
 const { verifyReview } = require('./professional-report');
 const { scanExports } = require('./exports');
+const scope = require('./request-scope');
 
 const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked']);
 const IDLE_WAIT_MS = 30 * 1000;   // nothing can begin only because a held-back provider is busy elsewhere: look again at the latest then
@@ -33,11 +34,11 @@ class Worker {
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
     held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null,
-    maxParallelFor = null, floorManager = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
+    maxParallelFor = null, floorManager = null, onModuleVerified = null, onOutOfScope = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
-      gotchasFor, briefFor, layeredContextFor, maxParallelFor, floorManager, onModuleVerified, workspaceOptions, retryDelayMs,
+      gotchasFor, briefFor, layeredContextFor, maxParallelFor, floorManager, onModuleVerified, onOutOfScope, workspaceOptions, retryDelayMs,
     });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
@@ -275,6 +276,8 @@ class Worker {
       }
       let prompt = step.prompt + (manager ? manager.context(folder, request, step.name, step.professional === true) : '');
       let before = null;
+      // 一条需求只做一件事：发现的别的事不动手，写进「范围外」，由总管合成勾选卡片（request-scope.js）
+      if (step.action === 'write' && typeof this.onOutOfScope === 'function') prompt += scope.WRITER_NOTE;
       if (step.action === 'write') {
         options.cwd = await ws.lane(step.module);
         await ws.laneRefresh(step.module).catch(() => false);   // other modules' merged work, when it merges cleanly
@@ -335,6 +338,14 @@ class Worker {
         }
       };
       const result = await runWithTransientRetry();
+      if (step.action === 'write' && typeof this.onOutOfScope === 'function') {
+        const found = scope.parseOutOfScope(result.tail);
+        if (found.items.length) {
+          result.tail = found.clean;
+          Promise.resolve(this.onOutOfScope({ request, folder, module: step.module, name: step.name, items: found.items }))
+            .catch(e => this.onEvent('error', { request, message: e.message }));
+        }
+      }
       if (step.action === 'write') {
         const commit = await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（第 ' + step.round + ' 轮）');
         const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
