@@ -1,0 +1,46 @@
+/* 新开的需求挂在总管那句话下面（thread-links.js）：一列弯折细线挂着标题，正在做的后面三个跳动的点；正文里的需求是蓝色胶囊。
+   只用 tokens.css 的颜色（手机 style.css 有同名变量），深浅色自动跟着走；手机页也加载这个文件，所以每个值都有兜底。 */
+.thread-list { display: flex; flex-direction: column; gap: 2px; margin: 8px 0 2px; padding-left: 6px; }
+.thread-row {
+  display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; width: fit-content;
+  padding: 5px 10px 5px 0; border: 0; background: transparent; border-radius: var(--r-s, 10px);
+  color: var(--ink-soft, #4a4640); font: inherit; font-size: var(--fs-s, 14px); line-height: 1.4; text-align: left; cursor: pointer;
+  transition: color var(--motion-fast, 150ms) var(--ease, ease), background-color var(--motion-fast, 150ms) var(--ease, ease);
+}
+.thread-row:hover { color: var(--text, #2b2926); background: color-mix(in srgb, var(--wait-line, #6d87a6) 8%, transparent); }
+.thread-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--wait-line, #6d87a6) 55%, transparent); outline-offset: 1px; }
+.thread-row.is-done .thread-title { color: var(--muted, #77726a); }
+/* the bent line: down from the sentence above, then right into the title */
+.thread-hook {
+  flex: none; align-self: flex-start; width: 13px; height: 11px; margin: 0 0 0 2px;
+  border: solid color-mix(in srgb, var(--muted, #77726a) 55%, var(--line, #e6e1d8)); border-width: 0 0 1.5px 1.5px;
+  border-bottom-left-radius: 9px;
+}
+.thread-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-state { flex: none; display: inline-flex; align-items: center; gap: 3px; }
+.thread-state.live i { width: 4px; height: 4px; border-radius: 50%; background: var(--muted, #77726a);
+  animation: thread-dot 1.2s var(--ease-flow, ease-in-out) infinite; }
+.thread-state.live i:nth-child(2) { animation-delay: .16s; }
+.thread-state.live i:nth-child(3) { animation-delay: .32s; }
+.thread-state.ask { width: 7px; height: 7px; border-radius: 50%; background: var(--wait, #a77a2c); }
+.thread-state.done { width: 9px; height: 5px; margin: 0 2px 3px; border: solid var(--ok, #4f7a5a); border-width: 0 0 1.5px 1.5px; transform: rotate(-45deg); }
+@keyframes thread-dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: .35; }
+  30% { transform: translateY(-3px); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thread-state.live i { animation: thread-dot-calm 1.6s linear infinite; }
+  @keyframes thread-dot-calm { 0%, 100% { opacity: .35; transform: none; } 50% { opacity: 1; transform: none; } }
+}
+
+/* a request named in what was said: a quiet blue pill with a small branch glyph */
+.thread-pill {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; vertical-align: baseline;
+  margin: 0 2px; padding: 0 9px 0 7px; border: 0; border-radius: var(--r-pill, 999px);
+  background: var(--wait-bg, #e9eef5); color: var(--wait-line, #6d87a6);
+  font: inherit; line-height: 1.6; cursor: pointer; white-space: normal; text-align: left;
+  transition: background-color var(--motion-fast, 150ms) var(--ease, ease);
+}
+.thread-pill:hover { background: color-mix(in srgb, var(--wait-line, #6d87a6) 20%, var(--wait-bg, #e9eef5)); }
+.thread-pill:focus-visible { outline: 2px solid color-mix(in srgb, var(--wait-line, #6d87a6) 55%, transparent); outline-offset: 1px; }
+.thread-pill svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
