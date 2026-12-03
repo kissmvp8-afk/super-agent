@@ -1482,7 +1482,7 @@ class Research extends FloorRuns {
     r.step = 'decided';
     r.endedAt = this.now();
     if (typeof this.onExperience === 'function') {
-      Promise.resolve(this.onExperience(state, r)).catch(() => {});
+      Promise.resolve().then(() => this.onExperience(state, r)).catch(() => {});
     }
     if(this.manager?.roundDecided){
       r.publishingOffice=true;this.save(state);

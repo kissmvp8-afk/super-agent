@@ -7,6 +7,8 @@
 //   - 3-way Coordinator triage prompt & strict JSON parser (answer / route_existing / propose / create_request)
 
 const providers = require('./providers');
+const { dayLabel: snoozeDay } = require('./request-snooze');
+const requestSplit = require('./request-split');
 
 const COORD_START = '<<<COORD_JSON';
 const COORD_END = 'COORD_JSON>>>';
@@ -198,7 +200,10 @@ async function routeRequest(text, requests, messages, classify) {
   const [first, second] = ranked;
   if ((first.named && !second?.named) || (first.quoted && !second?.quoted) || (first.related && !second?.related) ||
       (FOLLOW_UP_RE.test(text) && !second?.named && !second?.quoted)) {
-    return { choice: 'add', request: first.id };
+    // by: why it was taken as a supplement. 'followup' (only words like 「接着改」) is the one guess main.js checks against the
+    // request's own scope before adding it (request-scope.js, 一条需求只做一件事).
+    const by = first.named ? 'named' : first.quoted ? 'quoted' : first.related ? 'related' : 'followup';
+    return { choice: 'add', request: first.id, by };
   }
   if (!first.overlap && FRESH_RE.test(text) && !first.named && !first.quoted) return { choice: 'new' };
   // A bounded shortlist, recent turns and the current sentence are the entire input to classification.
@@ -209,13 +214,15 @@ async function routeRequest(text, requests, messages, classify) {
   try { answer = String(await classify(prompt)).trim(); } catch { /* no result, including a budget hold: ask the person */ }
   if (answer === 'new') return { choice: 'new' };
   const target = candidates.find(r => 'add:' + r.id === answer);
-  if (target) return { choice: 'add', request: target.id };
+  if (target) return { choice: 'add', request: target.id, by: 'ai' };
   return { choice: 'ask', request: first.id, title: quoteTitle(first.title) };
 }
 
 // Group every request in the project into 4 human-attention Overview buckets (with 7-day auto-archive for applied items).
-function buildOverview(requests, { workByRequest = {}, runningSet = new Set(), planningSet = new Set(), now = Date.now() } = {}) {
-  const buckets = { waiting: [], review: [], working: [], done: [], archived: [] };
+// snoozed: request id -> the time it comes back (「这条先放 3 天」, request-snooze.js); such a request waits in 「先放着」, not in
+// waiting or review, until then. Running work stays under working, and a finished one under done.
+function buildOverview(requests, { workByRequest = {}, runningSet = new Set(), planningSet = new Set(), snoozed = {}, now = Date.now() } = {}) {
+  const buckets = { waiting: [], review: [], working: [], done: [], archived: [], snoozed: [] };
 
   for (const item of requests || []) {
     const id = item.id || item.request;
@@ -243,7 +250,10 @@ function buildOverview(requests, { workByRequest = {}, runningSet = new Set(), p
       finishedAt: w ? (w.finished_at || w.finishedAt || null) : null,
     };
 
-    if (accepting || failed) {
+    const until = Object.hasOwn(snoozed, id) ? Number(snoozed[id]) : 0;
+    if (until > now && !base.applied && !isRunning && !isPlanning) {
+      buckets.snoozed.push({ ...base, kind: 'snoozed', until, badge: '先放着 · ' + snoozeDay(until) + '提醒你' });
+    } else if (accepting || failed) {
       const detail = accepting && failed
         ? `${accepting} 个等你验收，${failed} 个卡住需看`
         : accepting ? `${accepting} 个模块等你验收`
@@ -278,6 +288,7 @@ function buildOverview(requests, { workByRequest = {}, runningSet = new Set(), p
     activeCount: buckets.working.length,
     doneCount: buckets.done.length,
     archivedCount: buckets.archived.length,
+    snoozedCount: buckets.snoozed.length,
     totalCount: (requests || []).length,
   };
 }
@@ -331,6 +342,7 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
     '2. "route_existing"：用户是在追改、补充或反馈某个已有任务（见总览里带 [id] 的任务）——给出 target_request_id 和简明改动说明 instruction，不要重复新开任务。',
     '3. "propose"：用户一次给了多项待办、或者任务比较大/有拆分空间、或者当前协作习惯要求「先列建议清单等确认」——在 suggestions 里列出 1 到 5 条可直接勾选启动的具体子任务（每条标明 mode："fast" 只用于一两处的小改动，比如改文字、颜色、按钮，修一个明显的小错；"plan" 适合多模块开发，拿不准就写 "plan"）。',
     '4. "create_request"：用户给了 1 条清晰明确的独立新需求，且不需要先列清单确认——给出 request_text 与推荐 mode（一两处的小改动写 "fast"，会直接写一次查一次、不拟大纲；拿不准就写 "plan"）。',
+    '不论 propose 还是 create_request，都要判断每件事交给哪类层（floor）：build 开发层（写代码、做软件和工具、改界面、修 bug），survey 调研层（查资料、读文献、比较方案、交带出处的结论），research 研究层（反复做实验、训练、调参、看数字），writing 写作层（论文、报告的章节、摘要）。一句话里有几件需要不同工作方式的事（包括用户没明说、但目标显然要几种工作方式才能完成的，比如「想发一篇论文」通常要先调研、再实验、再写作），用 "propose" 按先后顺序拆开，每条一个 floor；同一件事的几个功能点不拆。楼里没有的层会自动加，不用顾虑。',
     proposeFirst ? '【重要】用户当前设置了「先列建议清单，等勾选确认再开工」，凡是涉及动工的任务一律优先用 "propose"！' : '',
     rollingContext,
     `用户刚刚对总管说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
@@ -343,7 +355,8 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
       instruction: '仅 route_existing 时填写转交给该任务的修改说明，否则 null',
       request_text: '仅 create_request 时填写整理后的清晰需求文本，否则 null',
       mode: 'fast | plan（仅 create_request 时有效）',
-      suggestions: [{ title: '简短标题（<=24字）', text: '具体可执行的需求描述', mode: 'fast | plan', reason: '一句话原因' }],
+      floor: 'build | survey | research | writing（仅 create_request 时有效）',
+      suggestions: [{ title: '简短标题（<=24字）', text: '具体可执行的需求描述', mode: 'fast | plan', floor: 'build | survey | research | writing', reason: '一句话原因' }],
       memory_note: '如果这次对话产生了必须长期记住的项目决策，写一句简短结论；没有就写 null',
     }),
     COORD_END,
@@ -373,6 +386,7 @@ function parseCoordinatorOutput(output) {
         title: String(x.title || x.text).trim().slice(0, 40),
         text: String(x.text).trim().slice(0, 500),
         mode: x.mode === 'fast' ? 'fast' : 'plan',
+        ...(requestSplit.normalizeKind(x.floor) ? { floor: requestSplit.normalizeKind(x.floor) } : {}),
         reason: typeof x.reason === 'string' ? x.reason.trim().slice(0, 120) : '',
       }))
     : [];
@@ -383,6 +397,7 @@ function parseCoordinatorOutput(output) {
     instruction: typeof parsed.instruction === 'string' && parsed.instruction.trim() ? parsed.instruction.trim().slice(0, 500) : null,
     requestText: typeof parsed.request_text === 'string' && parsed.request_text.trim() ? parsed.request_text.trim().slice(0, 2000) : null,
     mode: parsed.mode === 'fast' ? 'fast' : 'plan',
+    floor: requestSplit.normalizeKind(parsed.floor),
     suggestions,
     memoryNote: typeof parsed.memory_note === 'string' && parsed.memory_note.trim() ? parsed.memory_note.trim().slice(0, 200) : null,
   };

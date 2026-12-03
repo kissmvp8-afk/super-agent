@@ -33,6 +33,12 @@ const TEST_RE = /\b(?:pytest|unittest|jest|vitest|mocha|assert(?:ion)?|test(?:s)
 const BUILD_RE = /\b(?:tsc|typescript|syntaxerror|referenceerror|typeerror|eslint|webpack|vite|rollup|esbuild|cargo|go vet|py_compile|json\.parse|import|export|esm|commonjs|circular)\b|语法错误|类型错误|合并冲突|冲突标记|编译|打包|循环依赖/i;
 const RESEARCH_RE = /\b(?:baseline|seed|epoch|batch[_ ]?size|lr|learning rate|nan|inf|loss|grad|gradient|checkpoint|ablation|overfit|underfit|metric|reward|hyperparam|eval|validation)\b|基线|随机种子|梯度|学习率|批次|收敛|发散|过拟合|消融|指标|奖励函数|实验|训练|复现/i;
 const PAPER_RE = /\b(?:bibtex|latex|citation|cite|arxiv|doi|openreview|table|figure|caption|abstract|rebuttal|appendix)\b|论文|引用|出处|文献|原文|图表|审稿|反驳|匿名|对照依据/i;
+// Strict transferable technical patterns for cross-building sharing (excludes broad words like 超时/环境/依赖/timeout).
+const PORTABLE_TECH_RE = /\b(?:cuda|oom|out of memory|vram|cudnn|nccl|pytorch|torch|slurm|pytest|typescript|tsc|utf-?8|bom|sqlite|electron|node-pty|bibtex|latex|openreview|gradient|checkpoint|batch[_ ]?size|circular)\b|显存溢出|梯度累积|循环依赖|编码乱码|随机种子/i;
+// One-off typo errors that should only enter memory if repeated across >= 2 rounds.
+const ONE_OFF_TYPO_RE = /有语法错误|合并冲突标记|是空的，像是没写完|JSON 文件 .+ 格式有语法错误/;
+// Reusable preflight findings worth retaining even after a single fix.
+const REUSABLE_PREFLIGHT_RE = /项目硬门禁拦截|微实验探针|TypeScript 类型检查|Go 静态检查|Rust 编译检查|自动打开网页试跑|UTF-?8|BOM|循环依赖|ModuleNotFoundError|ImportError|CUDA|OOM/i;
 
 function cleanLine(text, limit = 160) {
   return String(text || '')
@@ -84,15 +90,15 @@ function isNearDuplicate(textA, textB, threshold = 0.62) {
 }
 
 function classifyLesson(text, hintCategory = null) {
+  const portable = hintCategory !== 'user' && PORTABLE_TECH_RE.test(text);
   if (hintCategory && CATEGORIES.includes(hintCategory)) {
-    const portable = hintCategory !== 'user' && (ENV_RE.test(text) || BUILD_RE.test(text) || TEST_RE.test(text) || RESEARCH_RE.test(text) || PAPER_RE.test(text));
     return { category: hintCategory, portable };
   }
-  if (ENV_RE.test(text)) return { category: 'env', portable: true };
-  if (RESEARCH_RE.test(text)) return { category: 'research', portable: true };
-  if (PAPER_RE.test(text)) return { category: 'paper', portable: true };
-  if (TEST_RE.test(text)) return { category: 'test', portable: true };
-  if (BUILD_RE.test(text)) return { category: 'build', portable: true };
+  if (ENV_RE.test(text)) return { category: 'env', portable };
+  if (RESEARCH_RE.test(text)) return { category: 'research', portable };
+  if (PAPER_RE.test(text)) return { category: 'paper', portable };
+  if (TEST_RE.test(text)) return { category: 'test', portable };
+  if (BUILD_RE.test(text)) return { category: 'build', portable };
   return { category: 'review', portable: false };
 }
 
@@ -158,20 +164,26 @@ function extractFromModuleSteps(mod) {
     if (s && !lessons.some(x => isNearDuplicate(x.text, s.text))) lessons.push(s);
   };
 
-  // (a) Preflight catches resolved in later rounds
+  // (a) Preflight catches resolved in later rounds: ignore one-off syntax/conflict typos unless repeated across >= 2 rounds;
+  // retain reusable project-gate / probe / environment / test rules once fixed.
   const preflightRounds = new Map();
   for (const s of steps) {
     if (s.outcome !== 'changes') continue;
     const summary = String(s.summary || '');
-    const isPreflight = /自动体检未通过|自动测试（|有语法错误|合并冲突标记|微实验探针|类型检查|自动打开网页试跑/.test(summary);
+    const isPreflight = /自动体检未通过|自动测试（|有语法错误|合并冲突标记|微实验探针|类型检查|自动打开网页试跑|项目硬门禁拦截/.test(summary);
     if (!isPreflight) continue;
     const lines = extractSignalLines(summary);
     for (const line of lines.slice(0, 2)) {
       const key = line.toLowerCase().slice(0, 60);
-      if (!preflightRounds.has(key)) preflightRounds.set(key, { line, round: Number(s.round) || 1 });
+      const entry = preflightRounds.get(key) || { line, rounds: new Set() };
+      entry.rounds.add(Number(s.round) || 1);
+      preflightRounds.set(key, entry);
     }
   }
-  for (const { line } of preflightRounds.values()) {
+  for (const { line, rounds } of preflightRounds.values()) {
+    const repeated = rounds.size >= 2;
+    const reusable = !ONE_OFF_TYPO_RE.test(line) && REUSABLE_PREFLIGHT_RE.test(line);
+    if (!repeated && !reusable) continue;
     push({
       text: `「${name}」体检曾拦截：${line.slice(0, 95)}（后续已修复通过）`,
       trigger: line.slice(0, 85),
@@ -266,7 +278,7 @@ function extractFromResearchRound(state, round) {
         fix: changeSummary || '修复报错后恢复训练',
         category: ENV_RE.test(failHint) ? 'env' : 'research',
         source: 'research-recovery',
-        portable: true,
+        portable: PORTABLE_TECH_RE.test(failHint + ' ' + changeSummary),
       });
     }
   }
@@ -285,7 +297,7 @@ function extractFromResearchRound(state, round) {
         fix: changeSummary,
         category: 'research',
         source: 'research-win',
-        portable: true,
+        portable: PORTABLE_TECH_RE.test(changeSummary),
       });
     } else if (regressed && !allBetter) {
       // (c) Negative result / dead end: avoid retrying ineffective directions
@@ -310,7 +322,7 @@ function extractFromResearchRound(state, round) {
         fix: '补做评估后通过复核',
         category: 'research',
         source: 'research-critique',
-        portable: true,
+        portable: PORTABLE_TECH_RE.test(prob),
       });
     }
   }
@@ -358,34 +370,6 @@ function extractFromDocumentReview(doc) {
   return lessons.slice(0, 2);
 }
 
-// Optional best-effort lightweight AI distillation: refines noisy multi-round context into crisp trigger -> fix rules.
-// Falls back immediately to deterministic `fallbackLessons` on any error or invalid output.
-async function distillWithAI({ runAI, context, fallbackLessons = [], category = 'review' } = {}) {
-  if (typeof runAI !== 'function' || !context) return fallbackLessons;
-  try {
-    const prompt = [
-      '请根据下面一次“失败后修复并通过”的真实记录，提炼 1~2 条简短、可复用、具体的项目避坑经验。',
-      '要求：每条不超过 80 字，写清「遇到什么坑 → 怎么避开/修复」，不要写空话，不要包含密钥或个人路径。',
-      '只输出 JSON 数组，如：[{"trigger":"...","fix":"...","portable":true}]',
-      '',
-      String(context).slice(0, 2400),
-    ].join('\n');
-    const res = await runAI(prompt);
-    const raw = String(res?.output || res || '');
-    const m = raw.match(/\[[\s\S]*\]/);
-    if (!m) return fallbackLessons;
-    const parsed = JSON.parse(m[0]);
-    if (!Array.isArray(parsed)) return fallbackLessons;
-    const refined = parsed
-      .map(item => sanitizeLesson({ ...item, category, source: 'ai-distilled' }))
-      .filter(Boolean)
-      .slice(0, 2);
-    return refined.length ? refined : fallbackLessons;
-  } catch {
-    return fallbackLessons;
-  }
-}
-
 // Relevance-ranked retrieval: token overlap + category affinity + module match + verification count + recency.
 function rankLessons(list, { query = '', category = null, moduleName = '', limit = 5, now = Date.now() } = {}) {
   if (!Array.isArray(list) || !list.length) return [];
@@ -404,11 +388,10 @@ function rankLessons(list, { query = '', category = null, moduleName = '', limit
     const modBonus = modLower && item.module && item.module.toLowerCase() === modLower ? 3 : 0;
     const count = Math.max(1, Number(item.count) || 1);
     const verifyBonus = Math.min(4, Math.log2(count + 1) * 1.8);
-    const pinnedBonus = item.pinned ? 4 : 0;
     const ageDays = Math.max(0, (now - (Number(item.at) || 0)) / (24 * 3600 * 1000));
     const recency = Math.max(0, 1.5 * Math.exp(-ageDays / 30));
     const relevance = overlap + catBonus + modBonus;
-    const score = relevance + verifyBonus + pinnedBonus + recency;
+    const score = relevance + verifyBonus + recency;
     return { item, score, relevance, count };
   });
 
@@ -416,9 +399,9 @@ function rankLessons(list, { query = '', category = null, moduleName = '', limit
 
   if (!hasQuery) return scored.slice(0, limit).map(s => s.item);
 
-  // Prefer matched lessons first; backfill with high-confidence / pinned lessons so unrelated one-offs stay quiet.
+  // Prefer matched lessons first; backfill with repeatedly verified lessons so unrelated one-offs stay quiet.
   const matched = scored.filter(s => s.relevance > 0);
-  const backfill = scored.filter(s => s.relevance === 0 && (s.item.pinned || s.count >= 2 || s.item.category === 'env'));
+  const backfill = scored.filter(s => s.relevance === 0 && (s.count >= 2 || s.item.category === 'env'));
   return [...matched, ...backfill].slice(0, limit).map(s => s.item);
 }
 
@@ -444,7 +427,6 @@ module.exports = {
   extractFromResearchRound,
   extractFromDocumentReview,
   extractFailureSignature,
-  distillWithAI,
   rankLessons,
   formatForPrompt,
 };

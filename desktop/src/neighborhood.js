@@ -24,7 +24,7 @@ function researchRoom(item, state, running) {
   return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done };
 }
 
-function buildingBrief({ floors, views, goal, research, document, running, officeExperts, at = 0, unavailable = false, now = Date.now() }) {
+function buildingBrief({ floors, views, goal, research, document, running, officeExperts, at = 0, unavailable = false, now = Date.now(), track = null }) {
   const byId = new Map(views.map(v => [v.id, v]));
   let lastActivity = at;
   const levels = floors.map(f => {
@@ -80,7 +80,8 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
     });
     const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : f.state;
     rooms.forEach((r, i) => { if (raw[i]) Object.assign(raw[i], { need: r.need, done: r.done }); });
-    const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw });
+    const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
+      ...(track ? { key: track + '\n' + f.id, now } : {}) });
     return { id: f.id, level: f.level, name: f.name, template: f.template, ready: f.ready, goal: f.goal, handoff: (f.handoff || '').slice(0, 200),
       ...(officeExperts ? { experts: officeExperts(f.requests).slice(0, 12), ...(gate ? { gate } : {}) } : {}),
       ...(f.pendingReopen ? { reopenTickets: [f.pendingReopen,...(f.reopenQueue || [])].map(t => ({ id:t.id, note:String(t.note).slice(0,160) })) } : {}), ...(steps ? { steps } : {}), ...(f.chat?.length ? { chat: f.chat.slice(-20) } : {}), ...(f.synthesisPending ? { synthesisPending: f.synthesisPending } : {}), state, rooms };

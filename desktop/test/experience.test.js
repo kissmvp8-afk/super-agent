@@ -10,10 +10,9 @@ const { Memory } = require('../src/memory');
 const { Documents } = require('../src/documents');
 const { collectGuildContext } = require('../src/neighborhood-guild');
 
-test('sanitizeLesson scrubs private paths, blocks secrets/noise, and auto-classifies categories', () => {
+test('sanitizeLesson scrubs private paths, blocks secrets/noise, and keeps portability strict', () => {
   assert.equal(exp.sanitizeLesson('请继续完善。'), null);
   assert.equal(exp.sanitizeLesson('短'), null);
-  // Real API key / secret must never enter experience memory
   assert.equal(exp.sanitizeLesson('设置密钥 sk-proj-1234567890abcdefghijklmnop 就能过认证'), null);
 
   const envLesson = exp.sanitizeLesson('运行 /Users/alice/work/train.py 时出现 CUDA out of memory，需要减小 batch_size');
@@ -23,24 +22,33 @@ test('sanitizeLesson scrubs private paths, blocks secrets/noise, and auto-classi
   assert.doesNotMatch(envLesson.text, /\/Users\/alice/);
   assert.match(envLesson.text, /~\/work\/train\.py/);
 
+  // Broad words like 超时 / 环境 / timeout must NOT auto-mark a lesson as portable across buildings
+  const localTimeout = exp.sanitizeLesson('订单接口偶发超时，建议重试一次');
+  assert.ok(localTimeout);
+  assert.equal(localTimeout.portable, false);
+
   const paperLesson = exp.sanitizeLesson('论文 BibTeX 引用条目缺少 arXiv 年份和作者名');
   assert.equal(paperLesson.category, 'paper');
   assert.equal(paperLesson.portable, true);
 });
 
-test('extractFromModuleSteps captures preflight fixes, rescue fixes, repeated review fixes, and user rejections', () => {
+test('extractFromModuleSteps filters one-off syntax typos, keeps reusable/repeated preflight, rescue, review, and user lessons', () => {
   const mod = {
     name: '导出表格',
     steps: [
-      { round: 1, outcome: 'changes', summary: '自动体检未通过（已直接退回修改，未消耗检查 AI 额度）：\n自动测试（pytest）没有通过：AssertionError UTF-8 BOM missing' },
-      { round: 2, outcome: 'changes', summary: '金额列未保留两位小数' },
+      { round: 1, outcome: 'changes', summary: '自动体检未通过（已直接退回修改，未消耗检查 AI 额度）：\n脚本 export.js 有语法错误：Unexpected token }' },
+      { round: 2, outcome: 'changes', summary: '自动体检未通过（已直接退回修改，未消耗检查 AI 额度）：\n自动测试（pytest）没有通过：AssertionError UTF-8 BOM missing' },
       { round: 3, outcome: 'changes', summary: '金额列未保留两位小数' },
-      { round: 4, outcome: 'changes', rescue: true, summary: 'TypeScript 编译失败：tsc 报 ExportRow 缺少 currency 字段' },
-      { round: 5, outcome: 'changes', kind: 'user', summary: '导出文件名必须带当日日期前缀' },
-      { round: 6, outcome: 'ok', summary: '全部通过' },
+      { round: 4, outcome: 'changes', summary: '金额列未保留两位小数' },
+      { round: 5, outcome: 'changes', rescue: true, summary: 'TypeScript 编译失败：tsc 报 ExportRow 缺少 currency 字段' },
+      { round: 6, outcome: 'changes', kind: 'user', summary: '导出文件名必须带当日日期前缀' },
+      { round: 7, outcome: 'ok', summary: '全部通过' },
     ],
   };
   const lessons = exp.extractFromModuleSteps(mod);
+  // One-off syntax typo is ignored
+  assert.ok(!lessons.some(l => /Unexpected token/.test(l.text)));
+  // Reusable preflight finding (UTF-8 BOM) is kept and strips multiline banner cleanly
   const preflightLesson = lessons.find(l => l.source === 'preflight-fixed');
   assert.ok(preflightLesson && /UTF-8 BOM/.test(preflightLesson.text));
   assert.doesNotMatch(preflightLesson.text, /已直接退回修改/);
@@ -85,43 +93,32 @@ test('extractFromResearchRound distills failure->recovery, breakthroughs, and ne
   assert.ok(deadEndLessons.some(l => l.source === 'research-deadend' && /负结果/.test(l.text) && /去掉速度惩罚项/.test(l.text)));
 });
 
-test('distillWithAI refines valid JSON output and falls back cleanly on error or invalid reply', async () => {
-  const fallback = [exp.sanitizeLesson('运行 pytest 需先激活虚拟环境')];
-  const refined = await exp.distillWithAI({
-    context: 'Round 1 failed with CUDA OOM, round 2 fixed via gradient checkpointing',
-    fallbackLessons: fallback,
-    category: 'research',
-    runAI: async () => ({ output: '```json\n[{"trigger":"大模型微调显存溢出","fix":"开启 gradient_checkpointing 并启用 bf16","portable":true}]\n```' }),
-  });
-  assert.equal(refined.length, 1);
-  assert.equal(refined[0].source, 'ai-distilled');
-  assert.match(refined[0].text, /gradient_checkpointing/);
-
-  const degraded = await exp.distillWithAI({
-    context: 'bad run',
-    fallbackLessons: fallback,
-    runAI: async () => { throw new Error('offline'); },
-  });
-  assert.deepEqual(degraded, fallback);
-});
-
-test('Memory merges semantic near-duplicates, ranks by query relevance, pins critical lessons, and feeds cross-project guild', () => {
+test('Memory merges semantic near-duplicates, keeps legacy & count=1 gotchas out of cross-building guild, and ranks by relevance', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-exp-mem-'));
   try {
     let clock = 1000;
     const file = path.join(dir, 'memory.json');
+    // Seed a legacy gotcha without `portable` field: load() must keep it project-local (portable=false)
+    fs.writeFileSync(file, JSON.stringify({
+      items: [],
+      gotchas: { '/proj/legacy': [{ text: '旧项目里 CUDA 显存不够', at: 500, source: 'verified' }] },
+    }));
     const mem = new Memory(file, { now: () => (clock += 1000) });
+    assert.equal(mem.listGotchas('/proj/legacy')[0].portable, false);
+    assert.deepEqual(mem.portableGotchas('/proj/legacy'), []);
 
-    // Semantic near-duplicate reinforcement increments count instead of duplicating
+    // A single-count portable lesson is NOT shared across buildings yet
     assert.equal(mem.noteGotcha('/proj/a', '训练出现 CUDA out of memory 时需减小 batch_size 并启用梯度累积', 'research-recovery'), true);
+    assert.equal(mem.portableGotchas('/proj/a').length, 0);
+
+    // Once verified a second time (semantic near-duplicate merge -> count=2), it becomes eligible for cross-building guild
     assert.equal(mem.noteGotcha('/proj/a', '训练出现 CUDA out of memory 时需减小 batch_size 并开启梯度累积', 'research-recovery'), true);
     const listAfterMerge = mem.listGotchas('/proj/a');
     assert.equal(listAfterMerge.length, 1);
     assert.equal(listAfterMerge[0].count, 2);
-    assert.equal(listAfterMerge[0].category, 'env');
-    assert.equal(listAfterMerge[0].portable, true);
+    assert.equal(mem.portableGotchas('/proj/a').length, 1);
 
-    // Add unrelated lessons and test relevance-ranked retrieval
+    // Relevance-ranked retrieval
     mem.noteGotcha('/proj/a', '导出 CSV 表格需要加 UTF-8 BOM 避免中文乱码', 'preflight-fixed');
     mem.noteGotcha('/proj/a', '论文 BibTeX 参考文献必须核对真实 DOI 编号', 'paper-review');
     mem.noteGotcha('/proj/a', { text: '按钮配色按老板要求固定深蓝色', category: 'user', portable: false, source: 'user-fixed' });
@@ -133,18 +130,7 @@ test('Memory merges semantic near-duplicates, ranks by query relevance, pins cri
     const paperHits = mem.matchGotchas('/proj/a', '核对论文参考文献与引用', { category: 'paper', limit: 2 });
     assert.match(paperHits[0].text, /BibTeX/);
 
-    // Pinning persists across reload & stats aggregate cleanly
-    mem.pinGotcha('/proj/a', listAfterMerge[0].text, true);
     const reloaded = new Memory(file);
-    assert.equal(reloaded.listGotchas('/proj/a').find(g => /CUDA/.test(g.text))?.pinned, true);
-    const stats = reloaded.experienceStats('/proj/a');
-    assert.equal(stats.total, 4);
-    assert.equal(stats.verified, 1);
-    assert.ok(stats.portable >= 3);
-
-    // Portable lessons exclude private user taste lessons and surface in Neighborhood Guild
-    const portable = reloaded.portableGotchas('/proj/a');
-    assert.ok(!portable.some(g => /老板要求/.test(g.text)));
     const guild = collectGuildContext({
       currentFolder: '/proj/b',
       query: 'CUDA 显存溢出 batch_size 训练报错',
@@ -152,12 +138,13 @@ test('Memory merges semantic near-duplicates, ranks by query relevance, pins cri
       lessonsFor: f => reloaded.portableGotchas(f),
     });
     assert.match(guild, /CUDA out of memory/);
+    assert.doesNotMatch(guild, /老板要求/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('Documents loop distills resolved review feedback into Memory and injects it into subsequent drafts + attaches decisionCard on field pause', async () => {
+test('Documents loop distills resolved review feedback, injects into later drafts, and survives synchronous onExperience throws', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-exp-doc-'));
   try {
     const mem = new Memory(path.join(dir, 'memory.json'));
@@ -195,38 +182,42 @@ test('Documents loop distills resolved review feedback into Memory and injects i
 
     docs.create('/tmp/exp-proj', 'w1', 'writing', '写一份推理加速方案对比报告');
     await docs.start('w1');
+    // Allow microtask onExperience to settle
+    await new Promise(r => setImmediate(r));
     assert.equal(docs.get('w1').status, 'done');
     assert.ok(mem.listGotchas('/tmp/exp-proj').some(g => /实测延迟与显存开销/.test(g.text)));
 
-    // Second writing floor in same project should automatically receive the distilled lesson in its draft prompt
+    // Second writing floor automatically receives distilled lesson in draft prompt
     reviewCount = 2;
     docs.create('/tmp/exp-proj', 'w2', 'writing', '写一份量化加速与显存优化方案对比');
     await docs.start('w2');
     assert.match(seenDraftPrompts[seenDraftPrompts.length - 1], /本项目自动积累的已验证经验[\s\S]*实测延迟与显存开销/);
 
-    // Survey fieldFirst pivot pause attaches structured decisionCard
-    const docs2 = new Documents({
-      dir: path.join(dir, 'docs2'),
+    // Synchronous throw inside onExperience must never abort or fail the document floor
+    let rev2 = 0;
+    const docsThrow = new Documents({
+      dir: path.join(dir, 'docs-throw'),
       who: () => ({ maker: 'codex', checker: 'claude' }),
       relay: () => ({ candidates: [], allow: () => true }),
       context: () => '',
       manager: { context: () => '', deliver() {} },
       changed() {},
       publish: async () => {},
-      fieldReview: async () => ({
-        verdict: 'pivot', reason: '原方向已被多篇论文做完', suggestion: '改切入低显存边缘端部署',
-        landscape: '综述', done: ['已有工作'], gaps: ['边缘端缺口'], by: 'codex',
-        papers: [], read: 5, fulltext: 2, found: 10,
-      }),
-      runAI: async () => ({ output: '', tail: '' }),
+      onExperience: () => { throw new Error('EACCES: read-only vault'); },
+      runAI: async (pid) => {
+        if (pid === 'codex') {
+          const out = '<<<DOCUMENT_JSON\n' + JSON.stringify({ title: 'T', document: 'D', sources: ['https://example.com'] }) + '\nDOCUMENT_JSON>>>';
+          return { output: out, tail: out };
+        }
+        rev2 += 1;
+        const out = '<<<DOCUMENT_JSON\n' + JSON.stringify({ pass: rev2 >= 2, note: rev2 >= 2 ? 'ok' : '补充实验细节和对比数据' }) + '\nDOCUMENT_JSON>>>';
+        return { output: out, tail: out };
+      },
     });
-    docs2.create('/tmp/exp-proj', 's1', 'survey', '边缘端模型压缩调研');
-    await docs2.start('s1');
-    const paused = docs2.get('s1');
-    assert.equal(paused.status, 'waiting');
-    assert.equal(paused.field.decisionCard?.reversible, true);
-    assert.equal(paused.field.decisionCard?.recommended, 'go');
-    assert.equal(paused.field.decisionCard?.options.length, 2);
+    docsThrow.create('/tmp/exp-proj', 'w3', 'writing', '测试同步异常隔离');
+    await docsThrow.start('w3');
+    await new Promise(r => setImmediate(r));
+    assert.equal(docsThrow.get('w3').status, 'done');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

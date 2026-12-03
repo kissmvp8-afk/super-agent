@@ -177,7 +177,6 @@ class Memory {
       count: g.count || 1,
       hits: g.hits || 0,
       portable: Boolean(g.portable),
-      ...(g.pinned ? { pinned: true } : {}),
       ...(g.trigger ? { trigger: g.trigger } : {}),
       ...(g.fix ? { fix: g.fix } : {}),
       ...(g.module ? { module: g.module } : {}),
@@ -202,16 +201,15 @@ class Memory {
       count: g.count || 1,
       hits: g.hits || 0,
       portable: Boolean(g.portable),
-      ...(g.pinned ? { pinned: true } : {}),
       ...(g.trigger ? { trigger: g.trigger } : {}),
       ...(g.fix ? { fix: g.fix } : {}),
       ...(g.module ? { module: g.module } : {}),
     }));
   }
 
-  // Portable lessons safe to share across sibling buildings in Neighborhood Guild.
+  // Portable lessons safe to share across sibling buildings: only lessons explicitly portable AND verified at least twice.
   portableGotchas(folder) {
-    return this.listGotchas(folder).filter(g => g.portable || (g.count || 1) >= 2);
+    return this.listGotchas(folder).filter(g => g.portable && (g.count || 1) >= 2);
   }
 
   noteGotcha(folder, entryOrText, source = 'verified') {
@@ -235,13 +233,10 @@ class Memory {
         at: now,
         count: 1,
         hits: 0,
-        pinned: false,
       });
     }
-    // Keep pinned and repeatedly verified lessons ahead of stale one-offs when trimming to MAX_GOTCHAS.
-    list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)
-      || (b.count || 1) - (a.count || 1)
-      || (b.at || 0) - (a.at || 0));
+    // Keep repeatedly verified lessons ahead of stale one-offs when trimming to MAX_GOTCHAS.
+    list.sort((a, b) => (b.count || 1) - (a.count || 1) || (b.at || 0) - (a.at || 0));
     this.gotchas[folder] = list.slice(0, MAX_GOTCHAS);
     this.save();
     return true;
@@ -253,28 +248,6 @@ class Memory {
       if (this.noteGotcha(folder, entry, source)) added += 1;
     }
     return added;
-  }
-
-  pinGotcha(folder, text, pinned = true) {
-    const list = Array.isArray(this.gotchas[folder]) ? this.gotchas[folder] : [];
-    const found = list.find(g => g.text === text);
-    if (!found) throw new PreferenceError('没有这一条避坑经验');
-    found.pinned = Boolean(pinned);
-    this.save();
-    return true;
-  }
-
-  experienceStats(folder) {
-    const list = this.listGotchas(folder);
-    const byCategory = {};
-    let verified = 0;
-    let portable = 0;
-    for (const g of list) {
-      byCategory[g.category] = (byCategory[g.category] || 0) + 1;
-      if ((g.count || 1) >= 2) verified += 1;
-      if (g.portable) portable += 1;
-    }
-    return { total: list.length, verified, portable, byCategory };
   }
 
   forgetGotcha(folder, text) {
@@ -328,8 +301,8 @@ function load(file) {
               category: auto.category,
               count: Math.max(1, Number(g.count) || 1),
               hits: Math.max(0, Number(g.hits) || 0),
-              portable: typeof g.portable === 'boolean' ? g.portable : auto.portable,
-              pinned: Boolean(g.pinned),
+              // Legacy entries without an explicit portable flag stay project-local by default.
+              portable: g.portable === true,
               ...(typeof g.trigger === 'string' && g.trigger ? { trigger: clean(g.trigger, 90) } : {}),
               ...(typeof g.fix === 'string' && g.fix ? { fix: clean(g.fix, 90) } : {}),
               ...(typeof g.module === 'string' && g.module ? { module: clean(g.module, 48) } : {}),

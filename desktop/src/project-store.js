@@ -16,6 +16,7 @@ const SOFT_MEMORY_LINES = 160;
 const MAX_TOPICS = 24;
 const MAX_TOPIC_BYTES = 8 * 1024;
 const MAX_MESSAGES = 60;
+const MAX_HELD = 30;
 const MAX_ROLLING_SUMMARY = 1500;
 const MAX_PARALLEL_CAP = 6;
 const DEFAULT_REDLINES = '如果缺少必要的密钥、接口、文件或依赖，请在第一句话明确说明缺少什么并停下，禁止自己 mock、替代或猜测。';
@@ -62,7 +63,9 @@ function defaultProject() {
     pastRouteChoices: {},   // original message id -> choice; offline phones can replay a button after chat rolls over
     supplements: {},   // request id -> original messages, retained after the chat log rolls over
     fastLanes: {},     // request id -> true: a small change that goes straight to 小改动快车道 (no outline)
+    snoozes: {},       // request id -> { until, at, days, title }: set aside by 「这条先放 3 天」 (request-snooze.js)
     rollingSummary: '',
+    held: [],          // reports kept while the person is away; one summary when they are back (report-digest.js)
     messages: [],                 // [{ id, role: 'user'|'coordinator'|'report', text, at, kind?, route?, suggestions?, requestId?, dedupeKey? }]
   };
 }
@@ -214,7 +217,53 @@ class ProjectStore {
       coordinatorModel: { ...p.coordinatorModel },
       rollingSummary: p.rollingSummary || '',
       messages: p.messages.map(m => ({ ...m })),
+      snoozes: Object.entries(p.snoozes || {}).map(([id, s]) => ({ id, ...s })).sort((a, b) => a.until - b.until),
     };
+  }
+
+  // 「这条先放 3 天」(request-snooze.js): set aside until a time, then told once. Saying it again moves the day.
+  snooze(folder, request, { until, days, title = '' }) {
+    if (typeof request !== 'string' || !/^[a-z0-9][\w-]{0,79}$/i.test(request) || Object.hasOwn(Object.prototype, request))
+      throw new ProjectStoreError('需求编号不对');
+    if (!Number.isFinite(until) || until <= this.now()) throw new ProjectStoreError('提醒时间不对');
+    const p = this._ensure(folder);
+    p.snoozes[request] = { until, at: this.now(), days: Number(days) || null, title: clean(title, 60) };
+    this.save();
+    return { id: request, ...p.snoozes[request] };
+  }
+
+  // Back now (× on the chip, 「取消先放」): the entry it had, or null when it was not set aside.
+  unsnooze(folder, request) {
+    const p = this.projects[folder];
+    const entry = p && Object.hasOwn(p.snoozes, request) ? p.snoozes[request] : null;
+    if (!entry) return null;
+    delete p.snoozes[request];
+    this.save();
+    return { id: request, ...entry };
+  }
+
+  // Requests of every project still set aside at this time: folder -> [request id] (what 待你处理 leaves out).
+  snoozedNow(at = this.now()) {
+    const out = {};
+    for (const [folder, p] of Object.entries(this.projects)) {
+      const ids = Object.entries(p.snoozes || {}).filter(([, s]) => s.until > at).map(([id]) => id);
+      if (ids.length) out[folder] = ids;
+    }
+    return out;
+  }
+
+  // The ones whose day has come, taken off so each is told once: [{ folder, id, title, days, at, until }].
+  takeDueSnoozes(at = this.now()) {
+    const due = [];
+    for (const [folder, p] of Object.entries(this.projects)) {
+      for (const [id, s] of Object.entries(p.snoozes || {})) {
+        if (s.until > at) continue;
+        due.push({ folder, id, ...s });
+        delete p.snoozes[id];
+      }
+    }
+    if (due.length) this.save();
+    return due;
   }
 
   upgrade(folder, { goal = null, redlines = null } = {}) {
@@ -310,7 +359,7 @@ class ProjectStore {
     const p = this._ensure(folder);
     const text = cleanMultiline(entry.text || '', entry.role === 'user' ? 20000 : 4000);
     if (!text) return null;
-    if (entry.dedupeKey && p.messages.some(m => m.dedupeKey === entry.dedupeKey)) return null;
+    if (entry.dedupeKey && p.messages.some(m => m.dedupeKey === entry.dedupeKey || m.covers?.includes(entry.dedupeKey))) return null;
     const msg = {
       id: 'c-' + crypto.randomBytes(6).toString('hex'),
       role: ['user', 'coordinator', 'report'].includes(entry.role) ? entry.role : 'coordinator',
@@ -327,6 +376,8 @@ class ProjectStore {
       ...(Array.isArray(entry.suggestions) && entry.suggestions.length ? { suggestions: entry.suggestions } : {}),
       ...(Array.isArray(entry.tuningApplied) && entry.tuningApplied.length ? { tuningApplied: entry.tuningApplied } : {}),
       ...(entry.dedupeKey ? { dedupeKey: clean(entry.dedupeKey, 120) } : {}),
+      ...(cleanLinks(entry.links).length ? { links: cleanLinks(entry.links) } : {}),
+      ...(Array.isArray(entry.covers) && entry.covers.length ? { covers: entry.covers.slice(0, 30).map(k => clean(String(k), 120)) } : {}),
     };
     p.messages.push(msg);
     // Rolling self-preserving context: compress oldest messages into rollingSummary when exceeding MAX_MESSAGES.
@@ -347,6 +398,39 @@ class ProjectStore {
     }
     this.save();
     return msg;
+  }
+
+  // A report that came while the person was away: kept (one per request and kind, the newest wins) until they are back. A report
+  // already said in the conversation is not kept again; a finished request drops what was kept about its waits.
+  holdReport(folder, entry) {
+    const p = this._ensure(folder);
+    const text = cleanMultiline(entry.text || '', 4000);
+    if (!text || !entry.kind) return null;
+    if (entry.dedupeKey && p.messages.some(m => m.dedupeKey === entry.dedupeKey || m.covers?.includes(entry.dedupeKey))) return null;
+    const requestId = entry.requestId ? clean(entry.requestId, 80) : null;
+    const item = { kind: clean(entry.kind, 32), text, at: this.now(),
+      ...(requestId ? { requestId } : {}),
+      ...(entry.label ? { label: clean(entry.label, 20) } : {}),
+      ...(entry.dedupeKey ? { dedupeKey: clean(entry.dedupeKey, 120) } : {}) };
+    p.held = p.held.filter(h => !(h.requestId === requestId && (h.kind === item.kind || item.kind === 'finished')));
+    p.held.push(item);
+    if (p.held.length > MAX_HELD) p.held = p.held.slice(-MAX_HELD);
+    this.save();
+    return item;
+  }
+
+  heldFolders() {
+    return Object.keys(this.projects).filter(f => this.projects[f].held?.length);
+  }
+
+  // The kept reports, oldest first; they are gone from the store once taken.
+  takeHeld(folder) {
+    const p = this.projects[folder];
+    if (!p || !p.held.length) return [];
+    const held = p.held;
+    p.held = [];
+    this.save();
+    return held;
   }
 
   routeQuestion(folder, message) {
@@ -429,6 +513,35 @@ class ProjectStore {
     }
     if (added.length) this.save();
     return added;
+  }
+
+  // 写代码 AI 发现的「范围外」建议（request-scope.js）：同一条需求的合进总管对话里最近那张还没勾完的卡片，同一句不重复；
+  // 卡片满了或已全部勾过，另起一张。返回这张卡片（没有新内容时返回 null）。
+  addScopeSuggestions(folder, request, title, suggestions, { maxCard = 5, cardText = (t, n) => t + '：' + n } = {}) {
+    const p = this._ensure(folder);
+    const fresh = (Array.isArray(suggestions) ? suggestions : []).filter(s => s && typeof s.text === 'string' && s.text.trim());
+    if (!fresh.length) return null;
+    const known = new Set(p.messages.filter(m => m.kind === 'scope-propose' && m.requestId === request)
+      .flatMap(m => m.suggestions || []).map(s => s.text.trim().toLowerCase()));
+    const adding = fresh.filter(s => {
+      const key = s.text.trim().toLowerCase();
+      if (known.has(key)) return false;
+      known.add(key);
+      return true;
+    });
+    if (!adding.length) return null;
+    const last = [...p.messages].reverse().find(m => m.kind === 'scope-propose' && m.requestId === request);
+    const open = last && last.suggestions.some(s => !s.launched) && last.suggestions.length + adding.length <= maxCard;
+    if (open) {
+      last.suggestions.push(...adding);
+      last.text = cardText(title, last.suggestions.length);
+      last.at = this.now();
+      p.messages = [...p.messages.filter(m => m !== last), last];   // 有新内容的卡片挪到最下面，人回来一眼看到
+      this.save();
+      return last;
+    }
+    return this.appendMessage(folder, { role: 'coordinator', kind: 'scope-propose', requestId: request,
+      text: cardText(title, adding.length), suggestions: adding.slice(0, maxCard) });
   }
 
   // Concise lines for local_planner.py preferences injection (each <= 190 chars, total compact).
@@ -524,6 +637,13 @@ class ProjectStore {
   }
 }
 
+// The 「直达」 buttons under a report: which request each opens and what the button says.
+function cleanLinks(links) {
+  return (Array.isArray(links) ? links : [])
+    .filter(l => l && typeof l.requestId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(l.requestId))
+    .slice(0, 8).map(l => ({ requestId: l.requestId, label: clean(l.label || '查看这条任务', 20) }));
+}
+
 function load(file) {
   let raw = {};
   try { raw = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { raw = {}; }
@@ -580,7 +700,14 @@ function load(file) {
     for (const [id, on] of Object.entries(entry.fastLanes || {})) {
       if (on === true && /^[a-z0-9-]{1,80}$/i.test(id) && !Object.hasOwn(Object.prototype, id)) base.fastLanes[id] = true;
     }
+    for (const [id, sn] of Object.entries(entry.snoozes || {})) {
+      if (!sn || !Number.isFinite(sn.until) || !/^[a-z0-9][\w-]{0,79}$/i.test(id) || Object.hasOwn(Object.prototype, id)) continue;
+      base.snoozes[id] = { until: sn.until, at: Number(sn.at) || null, days: Number(sn.days) || null, title: clean(sn.title || '', 60) };
+    }
     base.rollingSummary = clean(entry.rollingSummary || '', MAX_ROLLING_SUMMARY);
+    base.held = (Array.isArray(entry.held) ? entry.held : [])
+      .filter(h => h && typeof h.text === 'string' && typeof h.kind === 'string')
+      .slice(-MAX_HELD);
     base.messages = (Array.isArray(entry.messages) ? entry.messages : [])
       .filter(m => m && typeof m.text === 'string' && typeof m.id === 'string')
       .slice(-MAX_MESSAGES);

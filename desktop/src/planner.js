@@ -97,6 +97,8 @@ const TEXT = Object.freeze({
 });
 const MODES = Object.freeze({ plan: HEADLESS, write: WRITE, review: REVIEW, text: TEXT });
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
+
+const { SESSION_ID, RESUME_MISSING, canResume, codexSession } = require('./session-ids');
 const OPENCODE_PREFIX = Object.freeze({ deepseek: 'deepseek/', glm: 'zhipuai/' });
 
 // How hard the program is asked to think on this run, and how: { requested, sent, how } where how is 'flag' (a command-line switch),
@@ -130,13 +132,21 @@ function modelWithEffort(id, model, effort) {
 
 // The constant command line with the chosen model (null: the program's own default) and, where the program takes one, the reasoning
 // effort for this run. Throws for a model that is not allowed (providers.modelAllowed: DeepSeek is V4.1 Flash only).
-function argsFor(id, mode, model = null, effort = null) {
+// resume: the session to go on with (write mode, Claude and Codex only: canResume), else null.
+function argsFor(id, mode, model = null, effort = null, resume = null) {
   id = providers.canonical(id);
   const table = MODES[mode];
   const spec = table && table[id];
   if (!spec) return null;
   if (effort !== null && effort !== undefined && !providers.EFFORTS.includes(effort)) throw new PlannerError('思考强度只能是 ' + providers.EFFORTS.join(' / '));
+  if (resume !== null && resume !== undefined) {
+    if (!canResume(id, mode)) throw new PlannerError('这一家不能接着上一轮的会话');
+    if (typeof resume !== 'string' || !SESSION_ID.test(resume)) throw new PlannerError('会话编号不对');
+  }
   const args = [...spec.args];
+  // Codex: every switch stays before `resume` (its sandbox, model and effort apply to the resumed run), the prompt still from stdin.
+  if (resume && id === 'codex') args.splice(args.length - 1, 1, 'resume', resume, '-');
+  else if (resume && id === 'claude') args.push('--resume', resume);
   const codexEffort = id === 'codex' && effort ? ['-c', 'model_reasoning_effort="' + effort + '"'] : [];
   if (model === null || model === undefined) {
     if (OPENCODE_PREFIX[id]) {
@@ -177,13 +187,14 @@ const timeoutFor = (mode, timeout) => timeout || (mode === 'write' ? WRITE_TIMEO
 // { kind: 'text' } when it is thinking or writing again (doing.js turns these into the coordinator's 「正在…」 line).
 function claudeStream(onStep = null) {
   const step = event => { if (onStep) try { onStep(event); } catch { /* only a label */ } };
-  let pending = '', result = null, usage = null, failed = false;
+  let pending = '', result = null, usage = null, failed = false, session = null;
   const line = text => {
     const trimmed = text.trim();
     if (!trimmed) return '';
     let event = null;
     if (trimmed[0] === '{') try { event = JSON.parse(trimmed); } catch { event = null; }
     if (!event || typeof event.type !== 'string') return text + '\n';
+    if (typeof event.session_id === 'string' && SESSION_ID.test(event.session_id)) session = event.session_id;
     if (event.type === 'assistant' && Array.isArray(event.message?.content)) {
       for (const part of event.message.content) {
         if (part?.type === 'tool_use' && typeof part.name === 'string') step({ kind: 'tool', name: part.name, input: part.input && typeof part.input === 'object' ? part.input : {} });
@@ -210,7 +221,7 @@ function claudeStream(onStep = null) {
     end() {
       const rest = line(pending);
       pending = '';
-      return { rest, result, failed, tokens: tokensOf(usage) };
+      return { rest, result, failed, tokens: tokensOf(usage), session };
     },
   };
 }
@@ -336,11 +347,12 @@ async function run(id, prompt, options = {}) {
 }
 
 async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
-  timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, effort = null, browser = null } = {}) {
+  timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, effort = null, browser = null,
+  resume = null } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : '这一家暂时不能用来写代码或检查');
-  let args = argsFor(id, mode, model, effort);
+  let args = argsFor(id, mode, model, effort, resume);
   const sentEffort = effortOf(id, model, effort);
   // The 浏览器小窗 (browser-bridge.js): one more MCP server for this run, only in write mode and only for a program that takes it.
   const browserArgs = mode === 'write' ? mcpArgs(id, browser) : null;
@@ -427,16 +439,26 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       child.on('error', () => stop('没能启动 ' + providers.provider(id).name + ' 的程序'));
       child.on('close', (code, signal) => {
         if (!finish()) return;
-        let tokens = null;
+        let tokens = null, session = null;
         if (stream) {
           const end = stream.end();
           output += end.rest;
           tokens = end.tokens;
+          session = end.session;
           if (end.result !== null) output = code !== 0 || end.failed ? output + end.result : end.result;
-        } else if (id === 'codex') tokens = codexTokens(output.slice(-4000) + '\n' + errors);
+        } else if (id === 'codex') {
+          tokens = codexTokens(output.slice(-4000) + '\n' + errors);
+          session = codexSession(errorsHead) || codexSession(errors);
+        }
+        if (!canResume(id, mode)) session = null;   // only a writer's session is ever gone on with
         if (code !== 0) {
-          const broken = brokenRun({ code, signal, said: errorsHead + '\n' + output.slice(0, 2000), received: received + errors.length });
           const said = output.slice(-600) + '\n' + errors;
+          // asked to go on with a session the program does not have: said at once, before any work (the caller starts afresh)
+          if (resume && received <= 4000 && RESUME_MISSING.test(errorsHead + '\n' + said)) {
+            reject(Object.assign(new PlannerError(providers.provider(id).name + ' 找不到上一轮的会话'), { provider: id, resumeMissing: true }));
+            return;
+          }
+          const broken = brokenRun({ code, signal, said: errorsHead + '\n' + output.slice(0, 2000), received: received + errors.length });
           const modelUnavailable = !broken && received <= 4000 && MODEL_SIGNS.test(said);
           const detail = rawDetail(errors || output.slice(-1200));
           reject(Object.assign(new PlannerError(failureWords(providers.provider(id).name, said, { broken })),
@@ -452,7 +474,8 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
             { provider: id, noReport: true, ...(detail ? { detail } : {}) }));
           return;
         }
-        resolvePromise({ output, tail: output.slice(-SEND_TAIL), model: modelWithEffort(id, model, effort) ?? null, effort: sentEffort, tokens, promptChars: finalPrompt.length });
+        resolvePromise({ output, tail: output.slice(-SEND_TAIL), model: modelWithEffort(id, model, effort) ?? null, effort: sentEffort, tokens,
+          promptChars: finalPrompt.length, session, resumed: Boolean(resume) });
       });
       if (spec.input === 'stdin') child.stdin.end(finalPrompt);
       else child.stdin.end();

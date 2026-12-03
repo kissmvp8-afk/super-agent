@@ -235,21 +235,10 @@ class Documents extends FloorRuns {
     const criticOk = r.critic?.agree === true && r.critic.by !== r.by && Boolean(r.critic.note?.trim());
     const singleOk = this._handsOff() === 'full' && r.singleAI === true && !r.critic;
     const worthy = r.verdict === 'worth' && !r.measurementIssue && (criticOk || singleOk);
-    const decisionCard = worthy ? null : {
-      question: r.verdict === 'pivot' ? '调研显示换个切入角度更值得投入，是否按建议调整方向？'
-        : r.verdict === 'stop' ? '调研发现已有较充分成果或明显阻碍，是否继续投入？'
-          : '调研发现存在待确认风险，是否按当前方向继续？',
-      recommended: r.verdict === 'stop' ? 'stop' : 'go',
-      reversible: true,
-      options: [
-        { id: 'go', label: r.verdict === 'pivot' && r.suggestion ? '按建议换角度继续' : '继续当前方向', consequence: r.suggestion || '带着现有调研资料进入下一步比较' },
-        { id: 'stop', label: '先停在这里', consequence: '暂停本层，不消耗后续算力与额度' },
-      ],
-    };
     s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
       done: r.done, gaps: r.gaps, critic: r.critic || null, by: r.by, file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
-      repos: r.repos || [], quality: r.quality || null, ...(decisionCard ? { decisionCard } : {}), at: Date.now() };
+      repos: r.repos || [], quality: r.quality || null, at: Date.now() };
     if (!worthy) { s.status = 'waiting'; s.error = null; }
     this.save(s);
     return worthy;
@@ -399,7 +388,7 @@ class Documents extends FloorRuns {
           }
           s.step = parsed.pass ? 'publish' : 'draft';
           if (parsed.pass && s.reviewHistory?.length && typeof this.onExperience === 'function') {
-            Promise.resolve(this.onExperience(s)).catch(() => {});
+            Promise.resolve().then(() => this.onExperience(s)).catch(() => {});
           }
           if (!parsed.pass && s.drafts >= 3) { s.drafts = 0; throw new Error('三稿仍未通过复核：' + s.feedback); }
         }
