@@ -1,0 +1,121 @@
+# Super Agent 代码地图（给所有 AI 会话先读）
+
+> 用途：新会话先读这份，不用再从头精读代码结构。基于 `main` @ e150fbd（2026-12-03）精读整理。
+> 代码改了结构（新增大模块、改入口、改 CI）时，顺手更新这份文件。
+> 用户偏好：**始终用中文回复**；**发版前 CI 必须全部通过（Windows、macOS 打包检查）**。
+
+## 一、两个仓库
+
+| 仓库 | 可见性 | 内容 |
+| --- | --- | --- |
+| `kissmvp8-afk/super-agent` | 私有 | 全部源码：Python 后端 + Electron 桌面端 + 安卓壳 + 服务器端机器人（历史） |
+| `kissmvp8-afk/super-agent-releases` | 公开 | 只有 `README.md`（中文介绍、下载安装、更新记录）、`CHANGELOG-GUIDE.md`（写更新记录的规矩）、`assets/icon.png`。没有代码、没有 workflow；安装包和 `.sha256` 挂在它的 GitHub Releases 上（tag 形如 `desktop-v0.5.1`、`android-v0.5.0`），每次发版都要在 README 顶部补一条更新记录 |
+
+其他相关仓库：公共模块库 `kissmvp8-afk/Yu-Gong`（地址写死在 `desktop/src/library.js` 的 `PUBLIC`；模板在本仓库 `module-library/`）。
+
+## 二、产品里的叫法 ↔ 代码
+
+| 界面叫法 | 含义 | 主要代码 |
+| --- | --- | --- |
+| 小区 | 所有项目画成的首页 | `desktop/src/neighborhood.js`（简报投影）、`renderer/neighborhood.js`、`renderer/city-*.js`、`attention.js`（「待你处理」列表） |
+| 小区总管 | 首页的助手，把零碎想法问清楚后变成项目 | `idea-inbox.js`（灵感卡）、`idea-guide.js`、`guide-experts.js`、`idea-actions.js`；`main.js` 约 2080–2120 行（`ideas:card`、`assistant:ask`） |
+| 楼 / 项目 | 一个项目文件夹 | `project-store.js`（项目常驻上下文、MEMORY.md 上限、总管对话，存在 `<userData>/projects-coord.json`）、`main.js` 的 `projects:list`/`project:switch`/`project:hub` |
+| 项目总管 | 每个项目一位，开机简报、分轻重、分派 | `coordinator.js`（分桶、通知策略、三分支 triage prompt + JSON 解析）、`assistant-intents.js`（一句话代替按钮）、`main.js` 约 3097–3700 行（`coordinator:send`、`assistant:prep`/`assistant:act`） |
+| 层 | 楼里的一段工作（build / research / survey / writing / ops） | `floors.js`、`floor-actions.js`（`floors:*`、`research:*`、`machines:*` 全部 IPC）、`templates.js` + `src/templates/*.json`、`super_agent/step_templates.py` + `super_agent/templates/` |
+| 直接和某层对话 | 跳过总管，省 token | `floor-talk.js`、`floor-mail.js`、`floor-orders.js`、`floor-runs.js` |
+| 对话里的步骤清单 | 每层「正在做什么」 | `floor-steps.js` + `renderer/floor-steps.js`（电脑和手机画同一份） |
+| 对话分界线（带时间的波浪线） | 对话之间的分隔 | `renderer/talk-break.js/.css`（PR #157） |
+| 总管正在做什么 | 一行状态 | `doing.js`、`renderer/doing-line.js` |
+| 需求 | 用户说的一件事 → 大纲 → 模块 → 交付 | 见下面「需求的一生」 |
+| 研究层 / 论文 | 实验路线、训练机、文献 | `research*.js`、`paper*.js`、`field-papers.js`、`deep-research.js`、`survey-sources.js`、`machine*.js`、`training-*.js`、`patrol.js`、`live-metrics.js` |
+| 浏览器小窗 | AI 可操作的可见浏览器 | `browser-pane.js`、`browser-bridge.js`、`browser-mcp.js`、`browser-agent.js`、`renderer/browser-bar.*` |
+| 专家 / 角色 / 团队规矩 | 用户自定义要求 | `experts.js`、`expert-*.js`、`custom-roles.js`、`habits.js` |
+
+### 需求的一生（最核心的链路）
+
+1. 页面提交：`main.js` `requests:submit`（约 1301 行）→ `backend.js` → Python `super_agent/local_backend.py` → `local_channel.py` 记成 pending。
+2. 规划：`main.js` 规划段（约 1367 行起）→ `planner.js`（plan 模式，在**新建空临时目录**跑 AI 程序）；prompt 与解析在 `super_agent/local_planner.py`、`model_reply.py`；大纲版本/指纹/批准冻结在 `super_agent/outline_plans.py`（`outline.*` 方法）。
+3. 开工：原生对话框批准（2 小时、绑定大纲指纹）→ `permits.js` / `super_agent/local_work.py`。
+4. 干活：`worker.js` 反复问后端 `work.next` → `planner.js` write 模式在 `workspace.js` 的**工作副本**里写 → `preflight.js`（零 token 门禁）→ review 模式在一次性副本里检查 → 用户验收（`work.decide` / `work.decide_all` / `work.defer_person`）。派给谁：`costs.js`、`providers.js`、`model-catalog.js`、`quota*.js`、`provider-relay.js`。
+5. 交付：二次确认后 `workspace.js` apply 到项目文件夹；`launch.js` 生成「打开<项目>」；如启用 GitHub，`github.js` 开分支 + PR，「合并」后同步本地。
+6. 交付后一句话修改：`main.js` 约 3009 行（`tweak`）。
+
+## 三、目录与职责
+
+```
+super_agent/        Python 包（只用标准库为主）。两部分：
+                    · 桌面端后端：local_backend.py（stdio JSON lines，无端口）、local_channel.py、local_planner.py、
+                      outline_plans.py、local_work.py（工作账本 work.*）、local_score.py、professional.py、step_templates.py、
+                      model_reply.py、templates/
+                    · 服务器端三机器人（Hermes 收命令 / Athena 规划 / Heracles 附件）与资源审核：hermes_*、athena_*、
+                      planning_*、lark_*、hub_*、resource_*、asset_*… 生产规划处于 HOLD，桌面端不依赖它们
+                    · 详见 super_agent/README.md（按功能分组列出每个模块）
+desktop/            Electron 桌面端（package.json：Node >=24，Electron 45，node-pty 1.1.0，版本号在这里）
+  src/main.js       主进程（~4600 行）：窗口、全部 IPC handle（约 130 个，按 `// ----` 分段）、接线
+  src/preload.js    页面唯一可用 API `window.superAgent`；main.js 再校验一次
+  src/*.js          主进程模块（约 120 个，每个文件开头注释说明职责；desktop/README.md 有核心模块表）
+  src/renderer/     页面（index.html、app.js 主逻辑、building/floors/neighborhood/office 等视图 + css）
+  src/mobile/       手机页面（PWA：app.js、sw.js、manifest），由 src/phone.js 的局域网 HTTP 服务提供
+  src/templates/    层模板 research/survey/writing.json
+  android/          安卓壳 App（WebView + 扫码），无 Gradle，build.sh 用 apt 的 aapt/dx/apksigner 打包；版本在 AndroidManifest.xml
+  tailnet/          Go 小程序（tsnet，Tailscale Funnel），让手机在外网也能连；build/build-tailnet.js 编译
+  build/            打包脚本：fetch-runtimes.js（Windows 自带 Python/Node/Git，runtimes.json 固定 sha256）、build-mac.sh、
+                    fix-node-pty.js（postinstall）、build-icons.js、resources/（图标）
+  test/             node:test 单测（*.test.js）+ 窗口 e2e（*-e2e.js、e2e.js，Playwright 驱动，fake-ai.js / fake-gh.js 假程序）
+tests/              Python unittest（约 120 个 test_*.py）+ 少量 .mjs 夹具
+tools/              CLI 工具：run_ci_tests.py（CI 入口）、build_release.py（发布候选包）等，见 tools/README.md
+runtimes/           服务器端部署的扁平模块：heracles（附件接收）、resource_review（资源审核卡片）
+docs/               设计文档。桌面端看 desktop*.md、mobile.md、install-for-agents.md；服务器端看 planning-*、hold-proof 等
+ci/                 expected_skips.json（允许的测试跳过清单）+ README
+requirements/       ci.in / ci.txt（hash 锁定）
+module-library/     公共模块库 Yu-Gong 的仓库模板（index.json、modules/、roles/、workflows/）
+knowledge/          六类知识的 schema 定义（不含数据）
+deploy/ config/ patches/ integrations/feishu/ archive/   部署示例、路由示例、上游补丁、飞书插件、历史归档
+```
+
+## 四、本地运行与测试
+
+Python（仓库根目录，Python 3.10+）：
+
+    python3 -m unittest discover -s tests -v        # 全部
+    python3 tools/run_ci_tests.py                   # 按 CI 方式跑，跳过的测试必须在 ci/expected_skips.json 里
+    python3 -m unittest tests.test_local_backend tests.test_outline_plans tests.test_local_work   # 只测桌面端后端（约 100 个，2 秒）
+    python3 -m super_agent --help
+
+桌面端（`cd desktop`，**Node 24+**）：
+
+    npm ci                         # postinstall 会跑 build/fix-node-pty.js
+    npm start                      # 需要 PATH 上有 Python 3.10+（或设 SUPER_AGENT_PYTHON）
+    npm test                       # node --test "test/*.test.js"：主进程模块、真终端、真 Python 后端
+    xvfb-run -a node test/e2e.js   # 窗口 e2e（Linux；macOS 直接 node）
+    # 其余 e2e 见 .github/workflows/ci.yml 的 desktop job（github-e2e、browser-pane-e2e 用 `npx electron --no-sandbox`、floors-e2e、phone-e2e…）
+
+环境变量：`SUPER_AGENT_PYTHON`（后端用哪个 Python）、`SUPER_AGENT_USER_DATA`（另一个数据目录，测试/便携）、`SUPER_AGENT_OFFLINE=1`（不下载公共模块库）、`FLOORS_E2E_ALL_AI` / `FLOORS_E2E_FAIL`（floors-e2e 用）。
+
+## 五、打包与 CI
+
+- `.github/workflows/ci.yml`：**只在 push 到 `main`、`feat/**`、`claude/**` 时触发**（没有 `pull_request` 触发；`ci/README.md` 说"每个 PR 都跑"已过时）。四个 job：
+  - `tests`（ubuntu，Python 3.12 + Node 24，`python tools/run_ci_tests.py`）
+  - `desktop`（ubuntu-24.04 / macos-15 / windows-2022 矩阵：`npm ci`、`npm test`；Linux 跑全部窗口 e2e，macOS 跑 `node test/e2e.js`）
+  - `desktop-installer`（windows-2022：fetch-runtimes → build-tailnet → `electron-builder --win` → 静默安装 → `test/installed.js` 检查已安装的 app，产物留 14 天）
+  - `release-candidate`（Python 发布候选包：`tools/build_release.py build/verify/smoke`）
+- `.github/workflows/release-desktop.yml`：推 `release/desktop-<version>` 分支触发（版本必须等于 `desktop/package.json`），在 Windows 打包、安装检查后在**本仓库**建 pre-release `desktop-v<version>`。注意实际 0.4.0 / 0.5.1 是手动发到 `super-agent-releases` 的，没走这个 workflow。
+- Windows 安装包：`npm run dist:win`（只能在 Windows），产物 `dist/SuperAgent-Setup-<version>.exe`，自带 Python/Node/Git。
+- macOS：`desktop/build/build-mac.sh`（只能在 Mac；需 Xcode CLT、Node 24、Go），产物 `.dmg`，未签名。CI 里 macOS 只跑测试，不打包；还没发过 mac 版。
+- 安卓：`desktop/android/build.sh`，需固定的 keystore（不在仓库里，每版必须同一个），升版改 `AndroidManifest.xml` 的 `versionCode`/`versionName`。
+- 所有 `uses:` 必须钉 40 位 commit SHA（`tests/test_run_ci_tests.py` 会检查）。
+- 现状（2026-12-03）：GitHub 账单/花费上限问题导致 2026-11-25 起所有 job 0 秒失败，不是代码问题；发版前要先解决。
+
+## 六、常见坑
+
+- **Node 必须 24+**：`desktop/package.json` 的 engines 是 `>=24`；CI 的 Python 测试也需要 Node 24 的 `node:sqlite`（`tests/upstream_hub_answer_provenance.mjs`）。云端容器默认可能是 Node 22，跑桌面端前先确认版本。
+- **node-pty 编译/权限**：`allowScripts` 按名字和版本放行 `node-pty@1.1.0` 的安装脚本；升级 node-pty 要同步改 `allowScripts`。Mac 上 prebuild 的 `spawn-helper` 没有执行位，`fix-node-pty.js`（postinstall）会补；打包时 `asarUnpack` 了 node-pty，electron-builder 会重编译。
+- **主进程模块不许循环 require**：`desktop/test/architecture.test.js` 会检查 `src/*.js` 之间的 `require('./x')` 环（包括懒加载）。新功能尽量拆到独立文件，由 `main.js` 调 `register()` 接入（参考 `floor-actions.js`）。
+- **Python 模块必须写进 README**：`tests/test_module_readmes.py` 要求 `super_agent/`、`runtimes/*`、`tools/` 下每个 `.py` 都在该目录 README 里用反引号点名，且 README 有 Responsibility / Entry points / Switches / Tests 四节。
+- **CI 跳过清单是双向检查**：新增跳过要写进 `ci/expected_skips.json`，跳过消失了也要删条目，否则 CI 失败。
+- **页面没有 Node**：renderer 是沙箱页面，只能调 `preload.js` 暴露的方法；新增 IPC 要同时改 `preload.js` 和 `main.js`（以及手机端要用的话 `phone.js` 的白名单动作）。
+- **安全底线不要动**：开工只能由原生对话框批准；AI 只在临时目录/工作副本里干活，写入项目文件夹要二次确认；API Key 只在 `secrets.js`（系统钥匙串），永不回传页面；`github.js` 不 force-push。
+- **AI 程序的模型名**要来自 `model-catalog.js` 的真实列表（曾因 "astra"、"deepseek-v4-flash" 这类名字全部失败），不要硬编码。
+- **macOS 从 Finder 启动 PATH 很短**：`shell-env.js` 会补；改 AI 程序探测逻辑时注意。
+- 版本号分散在：`desktop/package.json`（桌面）、`desktop/android/AndroidManifest.xml`（安卓，当前写 0.5.1，但公开发布的 apk 是 0.5.0）、`super-agent-releases/README.md`（对外说明）。
+- 改了界面/功能，对外更新记录写在 `super-agent-releases/README.md`，格式看 `CHANGELOG-GUIDE.md`。
