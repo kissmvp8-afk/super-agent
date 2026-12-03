@@ -4,13 +4,13 @@
 
 ## 先知道的三件事
 
-* 桌面软件的代码目前在分支 `claude/kind-mayer-3ruiks`（合并请求 #42），**还没有合并进 `main`**。直接克隆默认分支拿不到它，所以下面的话里写明了分支。合并后把分支名去掉即可。
+* 桌面软件的代码已在默认分支 `main`，直接克隆即可。
 * Windows 用户可以直接去仓库的 Releases 页面下载 `SuperAgent-Setup-<版本>.exe`（预发布版，旁边有 sha256 文件可核对），不用 AI 助手。其他系统，或想自己从源码装，用下面的步骤。
 * 安装包没有代码签名，Windows 第一次打开会提示“未知发布者”，点“更多信息 → 仍要运行”。
 
 ## 给 AI 助手的话
 
-> 请在我的电脑上安装并运行 Super Agent 桌面软件。仓库：https://github.com/kissmvp8-afk/super-agent ，分支 `claude/kind-mayer-3ruiks`。
+> 请在我的电脑上安装并运行 Super Agent 桌面软件。仓库：https://github.com/kissmvp8-afk/super-agent 。
 > 先读仓库里的 `docs/install-for-agents.md`，照“AI 助手的步骤”做。每一步先告诉我要做什么；
 > 需要管理员权限、安装系统软件、或要我登录账号时先问我。不要读取、上传或修改我电脑上的密钥和个人文件。
 
@@ -21,7 +21,7 @@
 1. 检查环境：`node --version`（要 24 或更新）、`python3 --version`（Windows 上 `py -3 --version`，要 3.10 或更新）、`git --version`。缺哪个，告诉用户并征得同意后再装（Windows 可以用 `winget install OpenJS.NodeJS.LTS`、`Python.Python.3.12`、`Git.Git`；macOS 用 Homebrew；Linux 用系统包管理器）。
 2. 下载代码：
 
-       git clone --branch claude/kind-mayer-3ruiks --depth 1 https://github.com/kissmvp8-afk/super-agent.git
+       git clone --depth 1 https://github.com/kissmvp8-afk/super-agent.git
        cd super-agent/desktop
 
 3. 安装依赖：`npm ci`（版本都固定在锁文件里，不要改成 `npm install`）。
