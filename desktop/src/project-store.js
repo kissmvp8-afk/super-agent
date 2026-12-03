@@ -16,6 +16,7 @@ const SOFT_MEMORY_LINES = 160;
 const MAX_TOPICS = 24;
 const MAX_TOPIC_BYTES = 8 * 1024;
 const MAX_MESSAGES = 60;
+const MAX_HELD = 30;
 const MAX_ROLLING_SUMMARY = 1500;
 const MAX_PARALLEL_CAP = 6;
 const DEFAULT_REDLINES = '如果缺少必要的密钥、接口、文件或依赖，请在第一句话明确说明缺少什么并停下，禁止自己 mock、替代或猜测。';
@@ -63,6 +64,7 @@ function defaultProject() {
     supplements: {},   // request id -> original messages, retained after the chat log rolls over
     fastLanes: {},     // request id -> true: a small change that goes straight to 小改动快车道 (no outline)
     rollingSummary: '',
+    held: [],          // reports kept while the person is away; one summary when they are back (report-digest.js)
     messages: [],                 // [{ id, role: 'user'|'coordinator'|'report', text, at, kind?, route?, suggestions?, requestId?, dedupeKey? }]
   };
 }
@@ -310,7 +312,7 @@ class ProjectStore {
     const p = this._ensure(folder);
     const text = cleanMultiline(entry.text || '', entry.role === 'user' ? 20000 : 4000);
     if (!text) return null;
-    if (entry.dedupeKey && p.messages.some(m => m.dedupeKey === entry.dedupeKey)) return null;
+    if (entry.dedupeKey && p.messages.some(m => m.dedupeKey === entry.dedupeKey || m.covers?.includes(entry.dedupeKey))) return null;
     const msg = {
       id: 'c-' + crypto.randomBytes(6).toString('hex'),
       role: ['user', 'coordinator', 'report'].includes(entry.role) ? entry.role : 'coordinator',
@@ -327,6 +329,8 @@ class ProjectStore {
       ...(Array.isArray(entry.suggestions) && entry.suggestions.length ? { suggestions: entry.suggestions } : {}),
       ...(Array.isArray(entry.tuningApplied) && entry.tuningApplied.length ? { tuningApplied: entry.tuningApplied } : {}),
       ...(entry.dedupeKey ? { dedupeKey: clean(entry.dedupeKey, 120) } : {}),
+      ...(cleanLinks(entry.links).length ? { links: cleanLinks(entry.links) } : {}),
+      ...(Array.isArray(entry.covers) && entry.covers.length ? { covers: entry.covers.slice(0, 30).map(k => clean(String(k), 120)) } : {}),
     };
     p.messages.push(msg);
     // Rolling self-preserving context: compress oldest messages into rollingSummary when exceeding MAX_MESSAGES.
@@ -347,6 +351,39 @@ class ProjectStore {
     }
     this.save();
     return msg;
+  }
+
+  // A report that came while the person was away: kept (one per request and kind, the newest wins) until they are back. A report
+  // already said in the conversation is not kept again; a finished request drops what was kept about its waits.
+  holdReport(folder, entry) {
+    const p = this._ensure(folder);
+    const text = cleanMultiline(entry.text || '', 4000);
+    if (!text || !entry.kind) return null;
+    if (entry.dedupeKey && p.messages.some(m => m.dedupeKey === entry.dedupeKey || m.covers?.includes(entry.dedupeKey))) return null;
+    const requestId = entry.requestId ? clean(entry.requestId, 80) : null;
+    const item = { kind: clean(entry.kind, 32), text, at: this.now(),
+      ...(requestId ? { requestId } : {}),
+      ...(entry.label ? { label: clean(entry.label, 20) } : {}),
+      ...(entry.dedupeKey ? { dedupeKey: clean(entry.dedupeKey, 120) } : {}) };
+    p.held = p.held.filter(h => !(h.requestId === requestId && (h.kind === item.kind || item.kind === 'finished')));
+    p.held.push(item);
+    if (p.held.length > MAX_HELD) p.held = p.held.slice(-MAX_HELD);
+    this.save();
+    return item;
+  }
+
+  heldFolders() {
+    return Object.keys(this.projects).filter(f => this.projects[f].held?.length);
+  }
+
+  // The kept reports, oldest first; they are gone from the store once taken.
+  takeHeld(folder) {
+    const p = this.projects[folder];
+    if (!p || !p.held.length) return [];
+    const held = p.held;
+    p.held = [];
+    this.save();
+    return held;
   }
 
   routeQuestion(folder, message) {
@@ -553,6 +590,13 @@ class ProjectStore {
   }
 }
 
+// The 「直达」 buttons under a report: which request each opens and what the button says.
+function cleanLinks(links) {
+  return (Array.isArray(links) ? links : [])
+    .filter(l => l && typeof l.requestId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(l.requestId))
+    .slice(0, 8).map(l => ({ requestId: l.requestId, label: clean(l.label || '查看这条任务', 20) }));
+}
+
 function load(file) {
   let raw = {};
   try { raw = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { raw = {}; }
@@ -610,6 +654,9 @@ function load(file) {
       if (on === true && /^[a-z0-9-]{1,80}$/i.test(id) && !Object.hasOwn(Object.prototype, id)) base.fastLanes[id] = true;
     }
     base.rollingSummary = clean(entry.rollingSummary || '', MAX_ROLLING_SUMMARY);
+    base.held = (Array.isArray(entry.held) ? entry.held : [])
+      .filter(h => h && typeof h.text === 'string' && typeof h.kind === 'string')
+      .slice(-MAX_HELD);
     base.messages = (Array.isArray(entry.messages) ? entry.messages : [])
       .filter(m => m && typeof m.text === 'string' && typeof m.id === 'string')
       .slice(-MAX_MESSAGES);

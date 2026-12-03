@@ -935,16 +935,17 @@ class PhoneLink {
         }).reverse();
         return b.floor ? { items: views, floor: floors.find(f => f.id === b.floor) || null } : views;
       }
-      case 'messages': {   // the project coordinator's side of the conversation: what was asked and its answers (no reports, no paths)
+      case 'messages': {   // the project coordinator's side of the conversation: what was asked and its answers (no paths); of the
+        // reports only the one summary of the time away (the phone already had a notification for each single one)
         if (!a.listMessages) return [];
         const folder = await folderOf();
         const list = await a.listMessages(folder);
-        return (list || []).filter(m => m && (m.role === 'user' || m.role === 'coordinator') && m.text).slice(-80).map(m => {
+        return (list || []).filter(m => m && (m.role === 'user' || m.role === 'coordinator' || (m.role === 'report' && m.kind === 'digest')) && m.text).slice(-80).map(m => {
           const suggestions = Array.isArray(m.suggestions) ? m.suggestions : [];
           const actionable = a.launchSuggestions && m.role === 'coordinator' && suggestions.length > 0 && suggestions.length <= MAX_SUGGESTIONS
             && suggestions.every(s => s && typeof s.text === 'string' && s.text.trim());
           return {
-            id: String(m.id), role: m.role, text: String(m.text).slice(0, 2000), at: Number(m.at) || 0,
+            id: String(m.id), role: m.role === 'report' ? 'coordinator' : m.role, text: String(m.text).slice(0, 2000), at: Number(m.at) || 0,
             ...(m.ideaRef ? {ideaRef:m.ideaRef} : {}),
             ...(m.routeAsk ? { routeAsk: { message: m.routeAsk.message, request: m.routeAsk.request, title: m.routeAsk.title } } : {}),
             ...(m.routeAnswered ? { routeAnswered: m.routeAnswered } : {}),
