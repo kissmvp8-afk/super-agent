@@ -221,13 +221,58 @@ function requiredSources(order, ticket = {}) {
   // Remove ceilings before reading lower bounds, including 「最多查六篇」.
   const withoutCaps = request.replace(/(?:最多|至多|不超过|顶多|上限|up to|at most)[^。，；、,.!?\n]{0,12}?(?:篇|papers?\b|studies\b|sources?\b)/gi, '');
   const named = [...(order.sources || []), ...(order.unresolved || [])];
-  const fallback = named.length ? new Set(named.map(sourceKey)).size : withoutCaps === request ? order.limit : 1;
+  // limit is the most to read, not what must be read: with no named source, no stated count and no minimum from the floor's lead,
+  // one checkable paper is enough to answer, and the person is not asked for more (2026-12-04, the person's rule).
+  const fallback = named.length ? new Set(named.map(sourceKey)).size : 1;
   const numbers = {一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9,十:10,
     one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10};
   const chinese = /(?:至少|不少于|查阅|查找|查|找|读|阅读|搜集|收集|比较|核对|需要)\s*([1-9]\d*|[一二两三四五六七八九十])\s*篇/g;
   const english = /\b(?:at least|read|compare|review|find)\s+([1-9]\d*|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:independent\s+)?(?:papers?|studies|sources?)\b/gi;
   const counts = [...withoutCaps.matchAll(chinese), ...withoutCaps.matchAll(english)].map(m => numbers[m[1].toLowerCase()] || Number(m[1]));
   return Math.max(order.minimum || fallback || 0, new Set(named.map(sourceKey)).size, ...counts);
+}
+// 2026-12-04 (the person: 先自己查，现有文献确实不够时才找我要): the open-full-text catalogues above find few papers on a narrow
+// or engineering topic, and the person used to be asked at once. Before anyone is asked, the wider scholarly indexes the 调研层
+// reads (field-papers.js) are searched as well, over a longer span of years. A paper with free full text there (arXiv, Europe PMC,
+// OpenReview) is read in full; any other is read from its abstract, marked 摘要, and its quote is still checked against that text.
+// No publisher page is ever downloaded from here.
+const WIDE = ['openalex', 'semanticscholar', 'arxiv', 'europepmc', 'openreview', 'doaj'];
+const WIDE_YEARS = 15;
+const WIDE_NAMES = { openalex: 'OpenAlex', semanticscholar: 'Semantic Scholar', arxiv: 'arXiv', europepmc: 'Europe PMC', openreview: 'OpenReview', doaj: 'DOAJ' };
+function wideIndexes() {
+  const all = require('./field-papers').indexesFor();
+  return Object.fromEntries(WIDE.filter(id => all[id]).map(id => [id, all[id]]));
+}
+function wideRecord(p) {
+  let full = null;
+  const pmc = String(p.link || '').match(/\/articles\/(PMC\d+)\/?$/i)?.[1];
+  try {
+    if (p.arxiv) full = openSource('https://arxiv.org/abs/' + p.arxiv);
+    else if (pmc) full = openSource('https://europepmc.org/articles/' + pmc);
+    else if (/^https:\/\/openreview\.net\/forum\?id=/.test(p.link || '')) full = openSource(p.link);
+  } catch { full = null; }
+  const url = full?.url || (p.doi ? 'https://doi.org/' + p.doi : /^https:\/\//i.test(p.link || '') ? p.link : null);
+  const abstract = require('./survey-sources').sanitizeUntrustedText(words(p.abstract, 3000), 3000).text;
+  if (!url || !(full?.download || abstract.length >= 200)) return [];
+  return [{
+    url,
+    ...(full?.download ? { download: full.download } : {}),
+    ...(abstract.length >= 200 ? { abstract } : {}),
+    title: words(p.title), authors: words(p.authors), year: p.year ? String(p.year) : '',
+    aliases: [p.link, p.pdf, p.doi && 'https://doi.org/' + p.doi, p.arxiv && 'https://arxiv.org/abs/' + p.arxiv].filter(Boolean),
+  }];
+}
+async function wideSearch(query, limit, fetcher, indexes, searched, now = new Date()) {
+  const fp = require('./field-papers');
+  const from = now.getFullYear() - WIDE_YEARS, groups = [], errors = [];
+  for (const [id, search] of Object.entries(indexes)) {
+    try {
+      groups.push({ from: id, items: (await search(query, Math.max(10, limit * 2), from, fetcher)).filter(p => p?.title) });
+      searched.add(WIDE_NAMES[id] || id);
+    } catch (error) { errors.push(error); }
+  }
+  if (!groups.length && errors.length) throw errors[0];
+  return fp.rank(fp.merge(groups), now.getFullYear()).filter(p => !p.retracted).flatMap(wideRecord);
 }
 const { fold } = require('./paper-sources');
 async function perform({
@@ -241,6 +286,7 @@ async function perform({
   allow,
   offline = false,
   persist = () => {},
+  wide,
 }) {
   const { order } = t;
   const notes = (t.papers ??= []);
@@ -258,17 +304,21 @@ async function perform({
     retryable ||= error.retryable === true || /timeout|超时|ECONN|ENET|EAI_AGAIN|暂时不可用|暂时未能访问|fetch failed/i.test([error.code,error.message].join(' '));
   }
   async function extract(record) {
-    let s, doc;
+    let s, doc, abstractOnly = false;
     try {
       if (offline && !record.local) throw missing('离线时无法下载新文献，已保留读到的资料', true);
-      s = record.doi ? await openDoi(record, fetcher) : record;
-      doc = s.local
-        ? { text: (await require('./paper-sources').resolveSources({ sources: [s.url] }, [folder, vault], null)).S1 || '' }
-        : await read(s.download, 0, true);
+      if (record.download || record.doi || record.local) {
+        s = record.doi ? await openDoi(record, fetcher) : record;
+        doc = s.local
+          ? { text: (await require('./paper-sources').resolveSources({ sources: [s.url] }, [folder, vault], null)).S1 || '' }
+          : await read(s.download, 0, true);
+      }
     } catch (error) {
-      failed(error);
-      return;
+      // a paper found in a scholarly index still has its abstract: read that instead of giving the paper up
+      if (!record.abstract) { failed(error); return; }
     }
+    if (!doc && record.abstract) { s = record; doc = { text: record.abstract }; abstractOnly = true; }
+    if (!doc) return;
     const original = scrubText(typeof doc === 'string' ? doc : doc.text)?.text?.trim();
     if (!original) { problems.push('未能从开放原文取得内容'); return; }
     const fingerprint = createHash('sha256').update(original.replace(/\s+/g, ' ')).digest('hex');
@@ -286,6 +336,7 @@ async function perform({
       fullText = [...parts, name].join('/');
     }
     const prompt =
+      (abstractOnly ? '下面只有这篇文献的摘要（没有开放全文），只按摘要里写明的内容提炼。' : '') +
       '阅读下面文献原文，围绕单子用途准确提炼要点（不编造数字或未测条件）。给 JSON {title,authors,year,method,data,result,relevance,trust,quote}：quote 必须逐字摘录能支持结果或说明局限的一句原文；其余字段可简明概括，原文未提及的写「未知」。用处：' +
       t.why +
       '\n' +
@@ -372,6 +423,7 @@ async function perform({
       authors: s.authors || words(v.authors),
       year: s.year || words(v.year),
       source: s.local ? '项目资料室' : new URL(s.url).hostname,
+      ...(abstractOnly ? { depth: '摘要' } : {}),
       link: s.url,
       ...(s.requested ? { requested: s.requested } : {}),
       excerpt: v.quote.slice(0, 1200),
@@ -439,31 +491,44 @@ async function perform({
     catch (error) { failed(error); }
   }
   const queries = [...new Set([order.search, order.alternative || (order.search || '').replace(/\s+AND\s+.+$/i, '').replace(/^(\w+(?:[ -]+\w+){2,})\s+\w+$/, '$1')].filter(Boolean))];
+  const enough = () => !pending().length && notes.length >= (named.length ? required : limit);
+  // A different paper cannot discharge a named obligation. Match catalogue identifiers or a full title.
+  const forNamed = (records) => {
+    const missingNames = pending();
+    if (!missingNames.length) return records;
+    return records.flatMap(record => {
+      const keys = [record.url, record.download, record.title, ...(record.aliases || [])].filter(Boolean).map(sourceKey);
+      const requested = missingNames.find(label => keys.includes(sourceKey(label)));
+      return requested ? [{ ...record, requested }] : [];
+    });
+  };
+  const searched = new Set();
   for (const query of queries) {
-    if (!pending().length && notes.length >= (named.length ? required : limit)) break;
-    if (offline) break;
+    if (enough() || offline) break;
     for (const catalogue of lookup ? [lookup] : catalogues(query)) {
-      const missingNames = pending();
-      if (!missingNames.length && notes.length >= (named.length ? required : limit)) break;
+      if (enough()) break;
       let records;
       try { records = await catalogue(query, limit, fetcher); }
       catch (error) { failed(error); continue; }
-      if (missingNames.length) {
-        // A different paper cannot discharge a named obligation. Match catalogue identifiers or a full title.
-        records = records.flatMap(record => {
-          const keys = [record.url, record.download, record.title, ...(record.aliases || [])].filter(Boolean).map(sourceKey);
-          const requested = missingNames.find(label => keys.includes(sourceKey(label)));
-          return requested ? [{ ...record, requested }] : [];
-        });
-      }
-      await take(records, limit);
+      if (!lookup) searched.add({ searchArxiv: 'arXiv', searchPMC: 'Europe PMC', searchOpenAlex: 'OpenAlex', searchOpenReview: 'OpenReview' }[catalogue.name] || '开放文献库');
+      await take(forNamed(records), limit);
     }
   }
+  const indexes = wide !== undefined ? wide : lookup ? null : wideIndexes();
+  for (const query of indexes && Object.keys(indexes).length ? queries : []) {
+    if (enough() || offline) break;
+    let records;
+    try { records = await wideSearch(query, limit, fetcher, indexes, searched); }
+    catch (error) { failed(error); continue; }
+    await take(forNamed(records), limit);
+  }
+  // what was searched, so the person sees the floor looked for itself before asking
+  const searchedNote = queries.length ? '已用「' + queries.join('」「') + '」在' + ([...searched].slice(0, 6).join('、') || '文献库') + '检索。' : '';
   if (pending().length) throw missing('指定的文献仍有原文未能读取：' + pending().slice(0, 4).join('、') + '。' + (problems[0] || '请补充可读原文或检索词'), retryable);
-  if (!notes.length) throw missing(problems.length ? '全文或文献库暂时读不到。' + problems[0] : '没有找到符合单子范围的开放全文，请补充检索词', retryable);
-  if (required && notes.length < required) throw missing('本单已读 ' + notes.length + ' 篇，尚缺 ' + (required - notes.length) + ' 篇可核对的原文。已保留摘录，可换检索词或补本地资料', retryable);
+  if (!notes.length) throw missing(problems.length && !searched.size ? '全文或文献库暂时读不到。' + problems[0] : searchedNote + '没有找到能核对原句的相关文献，请补充检索词、开放全文链接或本地资料', retryable);
+  if (required && notes.length < required) throw missing('本单已读 ' + notes.length + ' 篇，尚缺 ' + (required - notes.length) + ' 篇可核对的原文。' + searchedNote + '已保留摘录，可换检索词或补本地资料', retryable);
   return '已读 ' + notes.length + ' 篇' + (order.limit ? '（检索上限 ' + order.limit + ' 篇）' : '') + '。\n'
-    + notes.map(p => p.title + ' ' + p.link + ' ' + p.result + (p.gap ? '（缺证据：' + p.gap + '）' : p.checkedBy ? '' : '（未经核对，只能按原句理解）')).join('\n');
+    + notes.map(p => p.title + ' ' + p.link + ' ' + p.result + (p.depth === '摘要' ? '（仅据摘要）' : '') + (p.gap ? '（缺证据：' + p.gap + '）' : p.checkedBy ? '' : '（未经核对，只能按原句理解）')).join('\n');
 }
 async function readSurveySource(label) {
   const link = linkIn(label) || label;   // the source as written may carry words after its link
