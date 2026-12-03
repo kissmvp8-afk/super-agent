@@ -236,7 +236,7 @@ class Documents extends FloorRuns {
     const singleOk = this._handsOff() === 'full' && r.singleAI === true && !r.critic;
     const worthy = r.verdict === 'worth' && !r.measurementIssue && (criticOk || singleOk);
     s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
-      done: r.done, gaps: r.gaps, critic: r.critic || null, by: r.by, file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
+      done: r.done, gaps: r.gaps, route: r.route || [], critic: r.critic || null, by: r.by, file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
       repos: r.repos || [], quality: r.quality || null, at: Date.now() };
     if (!worthy) { s.status = 'waiting'; s.error = null; }
