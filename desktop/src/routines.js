@@ -158,8 +158,9 @@ function compare(source, snapshot, known) {
 }
 
 class Routines {
-  constructor({ store, read, write, changed, notify, now = Date.now }) {
-    Object.assign(this, { store, read, write, changed, notify, now });
+  // work(folder, floor, { findings, signal }): a routine whose words ask for work starts a request (routine-work.js startRun).
+  constructor({ store, read, write, changed, notify, work = null, now = Date.now }) {
+    Object.assign(this, { store, read, write, changed, notify, work, now });
     this.active = new Map();
     let recovered = false;
     for (const project of Object.values(store.data?.projects || {}))
@@ -199,6 +200,7 @@ class Routines {
     r.status = 'checking';
     this.store.save();
     try {
+      if (r.schedule.action === 'work') return await this.startWork(folder, floor, now, stopped, signal);
       const view = await this.read(folder, r.schedule.source, floor);
       const result = compare(r.schedule.source, view, r.known || []);
       if (stopped()) return;
@@ -227,6 +229,40 @@ class Routines {
     } finally {
       this.store.save();
       this.changed(folder);
+    }
+  }
+  // 到点开工. Watching outside sources first ('external'): no new finding, no request. Other routines start each time; the AI
+  // says "这次不用改" when there is nothing to do. Outside the 例行授权 it stops with the reason and tells the person.
+  async startWork(folder, floor, now, stopped, signal) {
+    const r = floor.routine;
+    if (!this.work) throw new Error('这一版还不能按时开工');
+    let findings = '', ids = r.known || [];
+    if (r.schedule.source === 'external') {
+      const result = compare('external', await this.read(folder, 'external', floor), r.known || []);
+      if (stopped()) return;
+      r.checked = now;
+      if (!result.body) {
+        r.known = result.ids;
+        r.status = 'skipped';
+        return;
+      }
+      ({ body: findings, ids } = result);
+    }
+    r.checked = now;
+    // Saved before anything is opened: a restart never opens a second request for the same time.
+    r.status = 'working';
+    this.store.save();
+    const run = await this.work(folder, floor, { findings, signal });
+    r.known = ids;
+    r.runs = [...(r.runs || []), { at: now, ...(run.request ? { request: run.request } : {}), ...(run.blocked ? { blocked: run.blocked } : {}) }].slice(-8);
+    if (stopped()) return;
+    if (run.blocked) {
+      r.status = 'waiting';
+      r.error = run.blocked;
+      this.notify(folder, '例行任务没有开工', run.blocked);
+    } else {
+      r.status = 'started';
+      r.error = null;
     }
   }
 }

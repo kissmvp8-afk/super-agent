@@ -56,6 +56,7 @@ const floorTalk = require('./floor-talk');
 const { MonthlyBudget } = require('./budget');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
+const RoutineWork = require('./routine-work');
 const { buildingBrief, districtBrief, experimentCard, answerExperiment } = require('./neighborhood');
 const { PhoneLink, PhoneLinkError, askAssistant, foundProject, projectId, requestView } = require('./phone');
 const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
@@ -895,8 +896,40 @@ function registerActions() {
   // research and survey offices skip an AI with nothing left, and one nearly out while two others can do the work (agents() above)
   const reviewAvailable = id => (liveQuota.low(id)?.left ?? 100) > 0 && (!nearlyOut(id) || workPool(connectedAgents(), { nearlyOut, coolingDown }).healthy < 2)
     && (!coolingDown(id) || agents().every(a => a.id === id || coolingDown(a.id)));
+  // 例行任务按时开工 (routine-work.js, docs/desktop-routine-work.md): the 例行授权 is only ever given in this native dialog.
+  const routineWork = {
+    authorized: (folder, f) => {
+      const p = permits.routineFor(folder, f.id);
+      return Boolean(p && p.task === RoutineWork.taskKey(f.goal));
+    },
+    authorize: async (folder, f) => {
+      if (!github.link(folder)) throw new Error('例行任务做完只开合并请求，请先把这个项目放到 GitHub 上');
+      const answer = await dialog.showMessageBox(window, {
+        type: 'question', buttons: ['批准', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
+        message: '批准「' + f.name + '」到点自动开工？', detail: RoutineWork.authorizeDetail(f),
+      });
+      if (answer.response !== 0) return false;
+      permits.grantRoutine(folder, f.id, RoutineWork.taskKey(f.goal), f.goal);
+      send('permits:changed', {});
+      return true;
+    },
+    start: (folder, f, { findings, signal }) => RoutineWork.startRun({
+      permit: () => permits.routineFor(folder, f.id),
+      linked: () => Boolean(github.link(folder)),
+      lastRun: async request => {
+        const state = await callIn(folder, 'work.state', { request }).catch(() => null);
+        return { finished: Boolean(state && (state.finished || state.applied)) };
+      },
+      submit: text => submitRequest(folder, text, null, null, text, null, 'plan'),
+      draft: request => runOutline(request, 'draft', null, null, folder),
+      outline: request => outlineFor(folder, request),
+      professional: request => modeFor(folder, request),
+      adopt: (permit, request) => permits.adopt(permit.id, request),
+      approve: (request, permit) => approveWith(request, async () => permit, undefined, folder),
+    }, f, { findings, signal }),
+  };
   building = floorActions.register({
-    reviewAvailable, researchInDepth, searchScholar, grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
+    routineWork, reviewAvailable, researchInDepth, searchScholar, grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
     pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
@@ -1640,8 +1673,7 @@ function registerActions() {
 
   // A grant in the work ledger under the permit (the ledger keeps its own time limit for it).
   const startUnder = (folder, request, permit) => callIn(folder, 'work.start', {
-    request, scope: permit.kind,
-    ...(permit.kind === 'project' ? { seconds: PermitStore.seconds(permit) } : {}),
+    request, ...PermitStore.ledger(permit),
     ...(settings && settings.autopilot ? { defer_person: true } : {}),
   });
 
@@ -2323,7 +2355,8 @@ function registerActions() {
     const p = permits.revoke(id);
     if (p) {
       for (const a of worker.current()) {
-        if ((p.kind === 'project' && a.folder === p.folder) || (p.request && a.request === p.request)) await worker.stop(a.request, 'stopped').catch(() => {});
+        if ((p.kind === 'project' && a.folder === p.folder) || (p.request && a.request === p.request)
+          || (p.kind === 'routine' && (p.requests || []).includes(a.request))) await worker.stop(a.request, 'stopped').catch(() => {});
       }
     }
     return permitsView();
@@ -3704,6 +3737,13 @@ function registerActions() {
       if (/^(?:请)?(?:帮我)?(?:现在|立即|马上)?(?:检查|巡检|跑一次|更新简报)(?:一下|一次)?[吧。！!]?$/u.test(cleanText.trim())) {
         building.recurring.run(folder, f, 'once').catch(() => {});
         reply = '已开始按这一层的规则立刻巡检，稍等片刻就能在下面看到新简报。';
+      } else if (f.routine?.schedule?.action === 'work' && /^(?:请)?(?:我)?(?:批准|授权|同意)(?:这条|一下)?(?:例行|定时)?(?:任务|开工|授权)?(?:吧|了)?[。！!]?$/u.test(cleanText.trim())) {
+        // 例行授权: only the native dialog grants it; these words just open it
+        try {
+          reply = await routineWork.authorize(folder, f)
+            ? '已批准。到点会自动新建需求并开工，做完只开合并请求；超出范围会停下来告诉你。想收回，去「授权记录」里撤销。'
+            : '好，先不批准。到点不会自动开工，只会提醒你。';
+        } catch (error) { reply = error.message; }
       } else if (f.routine && /^(?:请)?(?:先)?(?:暂停|停一下|停下|停止|先别查了?)(?:巡检|检查|例行)?(?:吧|一下)?[。！!]?$/u.test(cleanText.trim())) {
         // (2026-12-02) 暂停 / 恢复 were buttons under the floor; said here they are done, not just answered
         f.routine.enabled = false; building.recurring.cancel(folder, f); f.routine.status = 'paused'; building.floors.save();
@@ -4022,8 +4062,7 @@ function resumeWork() {
   for (const { folder, request } of permits.takeResume()) {
     const permit = permits.covering(folder, request);
     if (!permit || !fs.existsSync(folder) || worker.busy(request)) continue;
-    requireBackend().request('work.start', { folder, request, scope: permit.kind,
-      ...(permit.kind === 'project' ? { seconds: PermitStore.seconds(permit) } : {}) })
+    requireBackend().request('work.start', { folder, request, ...PermitStore.ledger(permit) })
       .then(() => worker.begin(folder, request))
       .catch(() => {});
   }
@@ -4546,8 +4585,7 @@ app.whenReady().then(async () => {
         permit = await askAgainScope(folder, request);
         if (!permit) return false;
       }
-      await requireBackend().request('work.start', { folder, request, scope: permit.kind,
-        ...(permit.kind === 'project' ? { seconds: PermitStore.seconds(permit) } : {}) });
+      await requireBackend().request('work.start', { folder, request, ...PermitStore.ledger(permit) });
       return true;
     },
   });
