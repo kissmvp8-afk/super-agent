@@ -3720,191 +3720,21 @@
   ui.settingsClose.addEventListener('click', () => glide(ui.settings, false));
   for (const b of ui.settings.querySelectorAll('.settings-more button')) b.addEventListener('click', () => glide(ui.settings, false));
 
-  // ---- 授权记录: what the user approved, the habits learned from them, the red lines and the quota throttle --------------------------
-  // The page can only take things back (or ask the app to widen a habit, which the app confirms in its own dialog); it never grants.
-  const DECISION_WORDS = { approved: '同意', denied: '拒绝', auto: '自动放行', revoked: '撤销' };
-  let permitsView = null;
-  async function openPermits() {
-    glide(ui.permits, true);
-    await loadPermits();
-  }
-  async function loadPermits() {
-    ui.permitsError.textContent = '';
-    try { permitsView = await api.permitsList(); } catch (error) { ui.permitsError.textContent = plainError(error); return; }
-    renderPermits();
-  }
-  async function permitAct(action) {
-    ui.permitsError.textContent = '';
-    try { permitsView = await action(); renderPermits(); } catch (error) { ui.permitsError.textContent = plainError(error); }
-    await refreshHeader().catch(() => {});
-  }
-  const shortFolder = folder => folder ? folder.split(/[\\/]/).filter(Boolean).pop() || folder : '所有项目';
-  function renderPermits() {
-    const v = permitsView;
-    if (!v) return;
-    const parts = [];
-    const section = (title, note) => { parts.push(el('h3', null, title)); if (note) parts.push(el('div', 'note', note)); };
-
-    section('批准过的开工', '在批准的范围内继续做不会再问你。撤销后，正在做的那一步做完就停下。');
-    if (!v.permits.length) parts.push(el('div', 'muted', '现在没有还在生效的批准。'));
-    for (const p of v.permits) {
-      const row = el('div', 'permit');
-      const item = p.request && requestsById.get(p.request);
-      row.append(el('div', 'name', p.words + ' · ' + shortFolder(p.folder)),
-        el('div', 'note', (item ? '需求：' + item.text.slice(0, 30) + ' · ' : '') + '批准于 ' + dayTime(p.createdAt) +
-          (p.until ? ' · 到 ' + dayTime(p.until) : ' · 到这条需求做完')),
-        button('撤销', 'secondary', () => permitAct(() => api.revokePermit(p.id))));
-      parts.push(row);
-    }
-
-    section('按你的习惯自动放行', '同一个项目里连续同意 ' + v.learnAfter + ' 次的低风险操作，以后自动放行；30 天没用到会自己失效。拒绝一次就会取消。');
-    if (!v.rules.length) parts.push(el('div', 'muted', '还没有学到的习惯。'));
-    for (const r of v.rules) {
-      const row = el('div', 'permit low');
-      row.append(el('div', 'name', r.words + ' · ' + (r.folder ? shortFolder(r.folder) : '所有项目')),
-        el('div', 'note', '学到于 ' + dayTime(r.createdAt) + (r.uses ? ' · 已自动放行 ' + r.uses + ' 次' : '') +
-          (r.lastUsedAt ? ' · 上次 ' + dayTime(r.lastUsedAt) : '')));
-      const actions = el('div', 'actions');
-      if (r.folder) actions.append(button('所有项目都这样', 'secondary', () => permitAct(() => api.widenRule(r.id))));
-      actions.append(button('撤销', 'secondary', () => permitAct(() => api.revokeRule(r.id))));
-      row.append(actions);
-      parts.push(row);
-    }
-    const learning = v.learnable.filter(l => l.streaks && !v.rules.some(r => r.category === l.category));
-    for (const l of learning) parts.push(el('div', 'note', '正在学习：「' + l.words + '」'));
-
-    section('始终问你', '这些操作每一次都会单独问你，不会被任何批准范围或习惯覆盖。');
-    const red = el('ul', 'crit');
-    for (const r of v.red) red.append(el('li', 'permit red', r.words));
-    parts.push(red);
-
-    section('额度限流', '某个 AI 的额度剩不到一半时，它一次只做一步（不会停下），其他 AI 照常同时做。你可以手动解除，到额度刷新为止。');
-    if (!v.throttle.length) parts.push(el('div', 'muted', '没有能读到额度的 AI。'));
-    for (const t of v.throttle) {
-      const row = el('div', 'permit' + (t.throttled ? ' red' : ''));
-      const lift = v.lifts.find(l => l.provider === t.provider);
-      row.append(el('div', 'name', t.name), el('div', 'note', t.throttled ? '已限流：额度剩 ' + Math.round(t.left) + '%，一次只做一步'
-        : lift ? '你已解除限流，到 ' + dayTime(lift.until) + (t.low ? '（额度剩 ' + Math.round(t.left) + '%）' : '')
-          : t.low ? '额度剩 ' + Math.round(t.left) + '%' : '额度充足，不限流'));
-      if (t.throttled) row.append(button('解除限流', 'secondary', () => permitAct(() => api.liftThrottle(t.provider))));
-      else if (lift) row.append(button('恢复限流', 'secondary', () => permitAct(() => api.restoreThrottle(t.provider))));
-      parts.push(row);
-    }
-
-    section('最近的记录');
-    const log = el('ul', 'permit-log');
-    for (const entry of v.log.slice(0, 50)) {
-      log.append(el('li', null, dayTime(entry.at) + ' · ' + (DECISION_WORDS[entry.decision] || entry.decision) + ' · ' + entry.words +
-        (entry.folder ? ' · ' + shortFolder(entry.folder) : '')));
-    }
-    if (!v.log.length) log.append(el('li', 'muted', '还没有记录。'));
-    parts.push(log);
-    ui.permitsBody.replaceChildren(...parts);
-  }
-  ui.permitsButton.addEventListener('click', () => { closeOver(); openPermits(); });
-  ui.permitsClose.addEventListener('click', () => glide(ui.permits, false));
-  api.onPermitsChanged(payload => {
-    if (!ui.permits.hidden) loadPermits();
-    if (payload && payload.quietThrottle) {
-      const q = payload.quietThrottle;
-      showToast(q.name + ' 额度剩 ' + q.left + '%，已静默限流为一次一步，其他 AI 照常并行');
-    }
+  // ---- 授权记录 & 用手机连接 (permits-drawer.js, phone-drawer.js) ---------------------------------------------------------------
+  const { openPermits } = window.createPermitsDrawer({
+    ui, api, el, button, glide, dayTime, plainError,
+    getRequest: id => requestsById.get(id),
+    closeOver, refreshHeader, showToast,
   });
 
-  // ---- 用手机连接 (docs/mobile.md): a QR code with a one-time code (5 minutes), and the phones already connected -----------------
-  let phoneTimer = null;
-  async function openPhone() {
-    glide(ui.phone, true);
-    await newPhoneCode();
-  }
-  async function newPhoneCode() {
-    ui.phoneError.textContent = '';
-    clearTimeout(phoneTimer);
-    try {
-      const pair = await api.phonePair();
-      ui.phoneQr.src = 'data:image/svg+xml;base64,' + btoa(pair.svg);
-      ui.phoneQr.hidden = false;
-      ui.phoneQrAgain.hidden = true;
-      ui.phoneQrNote.textContent = '5 分钟内有效，只能用一次。';
-      renderPhones(pair.devices);
-      renderRemote(pair.remote);
-      shownVia = pair.via;
-      phoneTimer = setTimeout(() => {   // the code ran out: say so instead of showing a code that no longer works
-        ui.phoneQr.hidden = true;
-        ui.phoneQrNote.textContent = '二维码过期了。';
-        ui.phoneQrAgain.hidden = false;
-      }, Math.max(0, pair.expiresAt - Date.now()));
-    } catch (error) {
-      ui.phoneQr.hidden = true;
-      ui.phoneError.textContent = plainError(error);
-    }
-  }
-  // 在外面也能用 (tailnet.js): the switch, and the one thing to do next when there is one
-  let shownVia = null;
-  const remoteOpened = new Set();   // the Tailscale pages opened by themselves this session (each at most once)
-  const REMOTE_WORDS = {
-    off: '现在只能在同一个 Wi‑Fi 下用。打开后，手机在哪都能连这台电脑，手机不用装任何东西。',
-    starting: '正在准备……',
-    login: '第一次打开需要登录 Tailscale（免费），用来给这台电脑一个固定的网址。登录一次就行。',
-    'no-funnel': '还差一步：在 Tailscale 里允许这台电脑使用「公开地址」。点下面的按钮，在打开的页面里点同意。',
-    public: '已打开。二维码已经换成固定网址，在家在外都能用；之前连过的手机会自己换过去，不用重扫。',
-    missing: '这个版本还没有带上需要的小程序，请更新软件。',
-    error: '没能打开，稍后再试一次（关掉再打开这个开关）。',
-  };
-  function renderRemote(remote) {
-    if (!remote) return;
-    const st = remote.wanted ? remote.state : 'off';
-    ui.phoneRemote.checked = remote.wanted;
-    ui.phoneRemote.disabled = remote.state === 'missing';
-    ui.phoneRemoteNote.textContent = REMOTE_WORDS[st] || REMOTE_WORDS.error;
-    const go = { login: '去登录 Tailscale', 'no-funnel': '去允许公开地址' }[st];
-    ui.phoneRemoteGo.hidden = !go;
-    ui.phoneRemoteGo.textContent = go || '';
-  }
-  ui.phoneRemote.addEventListener('change', async () => {
-    ui.phoneError.textContent = '';
-    try { renderRemote((await api.phoneRemote(ui.phoneRemote.checked)).remote); } catch (error) { ui.phoneError.textContent = plainError(error); }
+  const { openPhone } = window.createPhoneDrawer({
+    ui, api, glide, plainError, closeOver,
+    onPhoneSync: async message => {
+      if (current && message.request === current.id) await loadOutline();
+      await refresh();
+    },
   });
-  ui.phoneRemoteGo.addEventListener('click', () => api.phoneRemoteOpen().catch(error => { ui.phoneError.textContent = plainError(error); }));
-  api.onPhoneRemote(async st => {
-    if (ui.phone.hidden) return;
-    const view = await api.phoneDevices().catch(() => null);
-    if (view) renderRemote(view.remote);
-    // the one step only the person can do (sign in to Tailscale, then allow the public address): its page opens by itself, once
-    if (view?.remote?.wanted && (st.state === 'login' || st.state === 'no-funnel') && !remoteOpened.has(st.state)) {
-      remoteOpened.add(st.state);
-      api.phoneRemoteOpen().catch(() => {});
-    }
-    // the public address came (or went): the QR code on screen must carry the address that works now
-    if ((st.state === 'public') !== (shownVia === 'public')) await newPhoneCode();
-  });
-
-  function renderPhones(devices) {
-    ui.phoneNone.hidden = devices.length > 0;
-    ui.phoneList.replaceChildren(...devices.map(d => {
-      const li = document.createElement('li');
-      const name = document.createElement('span');
-      name.textContent = d.name + (d.lastSeen ? ' · 最近 ' + new Date(d.lastSeen).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
-      const forget = document.createElement('button');
-      forget.className = 'link';
-      forget.textContent = '断开';
-      forget.addEventListener('click', async () => {
-        try { renderPhones((await api.phoneForget(d.id)).devices); } catch (error) { ui.phoneError.textContent = plainError(error); }
-      });
-      li.append(name, forget);
-      return li;
-    }));
-  }
-  ui.phoneButton.addEventListener('click', () => { closeOver(); openPhone(); });
   document.getElementById('browser-button').addEventListener('click', () => { closeOver(); window.superAgent.openBrowser(); });
-  ui.phoneQrAgain.addEventListener('click', newPhoneCode);
-  ui.phoneClose.addEventListener('click', () => { clearTimeout(phoneTimer); glide(ui.phone, false); });
-  // something done on the phone (a new request, an approval, an acceptance): show it here too
-  api.onPhoneChanged(async message => {
-    if (!ui.phone.hidden) api.phoneDevices().then(v => renderPhones(v.devices)).catch(() => {});
-    if (current && message.request === current.id) await loadOutline();
-    await refresh();
-  });
 
   // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view & palette).
   // Esc inside the AI's own terminal stays with the terminal.
@@ -3915,10 +3745,7 @@
   for (const d of [ui.helpers, ui.settings, ui.permits, ui.phone]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden'] });
   scrim.addEventListener('click', () => { const d = openDrawer(); if (d) closerOf(d).click(); });
 
-  // ---- Global Quick Switcher (Cmd/Ctrl + K) & keyboard shortcuts ---------------------------------------------------------------
-  let paletteItems = [];
-  let paletteIndex = 0;
-
+  // ---- Global Quick Switcher (Cmd/Ctrl + K, quick-palette.js) & keyboard shortcuts --------------------------------------------
   function buildPaletteItems() {
     const items = [];
     if (current && workState) {
@@ -3983,88 +3810,11 @@
     return items;
   }
 
-  function renderPalette() {
-    if (!ui.paletteList) return;
-    const q = (ui.paletteInput.value || '').trim().toLowerCase();
-    const all = buildPaletteItems();
-    paletteItems = q ? all.filter(it => (it.label + ' ' + it.cat + ' ' + it.hint + ' ' + (it.keywords || '')).toLowerCase().includes(q)) : all;
-    paletteIndex = Math.max(0, Math.min(paletteIndex, Math.max(0, paletteItems.length - 1)));
-    if (!paletteItems.length) {
-      ui.paletteList.replaceChildren(el('li', 'palette-empty', '没有找到匹配的项目、需求或操作'));
-      return;
-    }
-    const visible = paletteItems.slice(0, 60);
-    paletteIndex = Math.max(0, Math.min(paletteIndex, visible.length - 1));
-    const frag = document.createDocumentFragment();
-    visible.forEach((it, idx) => {
-      const li = el('li');
-      const b = el('button', 'palette-item' + (idx === paletteIndex ? ' on' : ''));
-      b.type = 'button';
-      b.setAttribute('role', 'option');
-      b.setAttribute('aria-selected', String(idx === paletteIndex));
-      b.append(el('span', 'palette-cat', it.cat), el('span', 'palette-label', it.label));
-      if (it.hint) b.append(el('span', 'palette-hint', it.hint));
-      b.addEventListener('click', () => { closePalette(); it.run(); });
-      b.addEventListener('pointerenter', () => {
-        if (paletteIndex === idx) return;
-        paletteIndex = idx;
-        for (const [n, node] of [...ui.paletteList.querySelectorAll('.palette-item')].entries()) {
-          node.classList.toggle('on', n === paletteIndex);
-          node.setAttribute('aria-selected', String(n === paletteIndex));
-        }
-      });
-      li.append(b);
-      frag.append(li);
-    });
-    ui.paletteList.replaceChildren(frag);
-  }
-
-  function openPalette() {
-    if (!ui.palette) return;
-    closeAttention();
-    ui.paletteInput.value = '';
-    paletteIndex = 0;
-    renderPalette();
-    glide(ui.palette, true);
-    requestAnimationFrame(() => ui.paletteInput.focus());
-    if (!projectsLoaded) loadProjects().then(() => { if (!ui.palette.hidden) renderPalette(); });
-  }
-
-  function closePalette() {
-    if (!ui.palette || ui.palette.hidden) return;
-    glide(ui.palette, false);
-  }
-
-  if (ui.paletteButton) ui.paletteButton.addEventListener('click', openPalette);
-  if (ui.paletteClose) ui.paletteClose.addEventListener('click', closePalette);
-  if (ui.palette) ui.palette.addEventListener('click', event => { if (event.target === ui.palette) closePalette(); });
-  if (ui.paletteInput) {
-    ui.paletteInput.addEventListener('input', () => { paletteIndex = 0; renderPalette(); });
-    ui.paletteInput.addEventListener('keydown', event => {
-      if (event.isComposing) return;
-      if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        const count = Math.min(paletteItems.length, 60);
-        if (count) {
-          paletteIndex = (paletteIndex + 1) % count;
-          renderPalette();
-          ui.paletteList?.querySelector('.palette-item.on')?.scrollIntoView({ block: 'nearest' });
-        }
-      } else if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        const count = Math.min(paletteItems.length, 60);
-        if (count) {
-          paletteIndex = (paletteIndex - 1 + count) % count;
-          renderPalette();
-          ui.paletteList?.querySelector('.palette-item.on')?.scrollIntoView({ block: 'nearest' });
-        }
-      } else if (event.key === 'Enter') {
-        event.preventDefault();
-        const pickedItem = paletteItems[paletteIndex];
-        if (pickedItem) { closePalette(); pickedItem.run(); }
-      }
-    });
-  }
+  const { openPalette, closePalette } = window.createQuickPalette({
+    ui, el, glide, closeAttention,
+    buildItems: buildPaletteItems,
+    ensureProjects: done => { if (!projectsLoaded) loadProjects().then(done); },
+  });
 
   const isTyping = target => Boolean(target && (target.matches && target.matches('input, textarea, select') || target.isContentEditable || (target.closest && target.closest('.terminal'))));
   document.addEventListener('keydown', event => {
@@ -5131,155 +4881,10 @@
   const EXPORT_WORDS = { function: '函数', class: '类', const: '常量', type: '类型', interface: '接口类型', route: '网络接口', component: '界面组件',
     variable: '导出项', method: '方法', struct: '数据结构', enum: '枚举' };
 
-  // ---- the code view: read only, line numbers, simple colouring, the part's lines marked; or what changed --------------------
-  const code = { view: $('code-view'), part: $('code-part'), file: $('code-file'), body: $('code-body'), error: $('code-error'),
-    tabCode: $('code-tab-code'), tabDiff: $('code-tab-diff'), editor: $('code-editor'), close: $('code-close'),
-    subbar: $('code-subbar'), files: $('code-files'), stats: $('code-stats'), copy: $('code-copy') };
-  let codeOpen = null;
-  let codeMode = 'code';
-  const KEYWORDS = new Set(('const let var function return if else for while do switch case break continue new class extends import ' +
-    'export from default async await try catch finally throw typeof instanceof in of this null undefined true false def lambda ' +
-    'elif pass None True False self with as yield not and or is public private static void int string bool').split(' '));
-
-  function colour(line) {
-    const out = [];
-    const re = /(\/\/.*$|#.*$|\/\*.*?\*\/)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)/g;
-    let last = 0;
-    let match;
-    while ((match = re.exec(line))) {
-      if (match.index > last) out.push(document.createTextNode(line.slice(last, match.index)));
-      const [text, comment, string, number, word] = match;
-      if (comment) out.push(el('span', 'tok-comment', text));
-      else if (string) out.push(el('span', 'tok-string', text));
-      else if (number) out.push(el('span', 'tok-number', text));
-      else if (word && KEYWORDS.has(word)) out.push(el('span', 'tok-keyword', text));
-      else out.push(document.createTextNode(text));
-      last = match.index + text.length;
-    }
-    if (last < line.length) out.push(document.createTextNode(line.slice(last)));
-    return out;
-  }
-
-  function diffCounts(diff) {
-    let added = 0, removed = 0;
-    for (const line of String(diff || '').split('\n')) {
-      if (line.startsWith('+') && !line.startsWith('+++')) added++;
-      else if (line.startsWith('-') && !line.startsWith('---')) removed++;
-    }
-    return { added, removed };
-  }
-
-  function renderCodeSubbar(m, activeFile) {
-    if (!code.subbar) return;
-    const entries = [];
-    const seen = new Set();
-    for (const p of (m && m.parts) || []) {
-      if (seen.has(p.file)) continue;
-      seen.add(p.file);
-      entries.push({ file: p.file, part: p });
-    }
-    for (const f of (m && m.files) || []) {
-      if (seen.has(f)) continue;
-      seen.add(f);
-      entries.push({ file: f, part: { name: f.split('/').pop(), file: f, start: 1, end: 0 } });
-    }
-    const counts = codeOpen ? diffCounts(codeOpen.diff) : { added: 0, removed: 0 };
-    const hasStats = counts.added > 0 || counts.removed > 0;
-    show(code.subbar, entries.length > 1 || hasStats);
-    code.files.replaceChildren(...entries.map(entry => {
-      const b = el('button', 'code-file-btn' + (entry.file === activeFile ? ' on' : ''), entry.file.split('/').pop());
-      b.type = 'button';
-      b.title = entry.file;
-      b.addEventListener('click', () => openCode(m, entry.part));
-      return b;
-    }));
-    const stats = [];
-    if (counts.added) stats.push(el('span', 'stat-add', '+' + counts.added));
-    if (counts.removed) stats.push(el('span', 'stat-del', '-' + counts.removed));
-    code.stats.replaceChildren(...stats);
-  }
-
-  function renderCode(mode) {
-    const v = codeOpen;
-    codeMode = mode;
-    code.tabCode.classList.toggle('on', mode === 'code');
-    code.tabDiff.classList.toggle('on', mode === 'diff');
-    const table = el('div', 'code-lines');
-    const frag = document.createDocumentFragment();
-    let mark = null;
-    if (mode === 'code') {
-      v.text.split('\n').forEach((line, i) => {
-        const n = i + 1;
-        const row = el('div', 'code-line' + (v.part.end >= v.part.start && n >= v.part.start && n <= v.part.end ? ' marked' : ''));
-        row.dataset.line = String(n);
-        const text = el('span', 'code-text');
-        text.append(...colour(line));
-        row.append(el('span', 'code-no', String(n)), text);
-        frag.append(row);
-        if (n === v.part.start && v.part.end >= v.part.start) mark = row;
-      });
-    } else {
-      const lines = v.diff ? v.diff.split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l)) : ['（这个模块没有改动这个文件）'];
-      for (const line of lines) {
-        const kind = line.startsWith('+') ? ' added' : line.startsWith('-') ? ' removed' : line.startsWith('@@') ? ' hunk' : '';
-        const row = el('div', 'code-line' + kind);
-        row.append(el('span', 'code-text', line));
-        frag.append(row);
-      }
-    }
-    table.append(frag);
-    code.body.replaceChildren(table);
-    if (mark) mark.scrollIntoView({ block: 'center' });
-  }
-
-  async function openCode(m, p) {
-    glide(code.view, true);
-    code.error.textContent = '';
-    code.part.textContent = p.name;
-    code.file.textContent = p.end >= p.start ? p.file + ' · 第 ' + p.start + '–' + p.end + ' 行' : p.file;
-    code.body.replaceChildren(el('div', 'note', '正在读取……'));
-    try {
-      const v = await api.viewCode(current.id, m.index, p.file);
-      codeOpen = { ...v, part: p, module: m.index, mod: m };
-      renderCodeSubbar(m, p.file);
-      renderCode('code');
-    } catch (error) {
-      codeOpen = null;
-      if (code.subbar) show(code.subbar, false);
-      code.body.replaceChildren();
-      code.error.textContent = plainError(error);
-    }
-  }
-
-  code.tabCode.addEventListener('click', () => { if (codeOpen) renderCode('code'); });
-  code.tabDiff.addEventListener('click', () => { if (codeOpen) renderCode('diff'); });
-  code.close.addEventListener('click', () => { glide(code.view, false); codeOpen = null; });
-  code.view.addEventListener('click', event => {
-    if (event.target !== code.view) return;
-    glide(code.view, false);
-    codeOpen = null;
-  });
-  if (code.copy) {
-    let copyTimer = 0;
-    const baseCopyLabel = code.copy.textContent || '复制';
-    code.copy.addEventListener('click', async () => {
-      if (!codeOpen) return;
-      const payload = codeMode === 'diff' ? (codeOpen.diff || '') : (codeOpen.text || '');
-      try {
-        await navigator.clipboard.writeText(payload);
-        showToast(codeMode === 'diff' ? '已复制这次改动的内容' : '已复制代码到剪贴板');
-        code.copy.textContent = '已复制 ✓';
-        clearTimeout(copyTimer);
-        copyTimer = setTimeout(() => { code.copy.textContent = baseCopyLabel; }, 1600);
-      } catch {
-        showToast('没能复制到剪贴板');
-      }
-    });
-  }
-  code.editor.addEventListener('click', async () => {
-    if (!codeOpen) return;
-    try { await api.openInEditor(current.id, codeOpen.module, codeOpen.file, codeOpen.part.start); }
-    catch (error) { code.error.textContent = plainError(error); }
+  // ---- the code view (code-viewer.js): read only, line numbers, simple colouring, the part's lines marked; or what changed ----
+  const { code, openCode } = window.createCodeViewer({
+    $, el, show, glide, api, plainError, showToast,
+    getCurrentId: () => current.id,
   });
 
   // Sharing an accepted module with every user: desensitized, then you review, then a native confirmation, then the owner reviews it.
