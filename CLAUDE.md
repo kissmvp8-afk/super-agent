@@ -94,7 +94,7 @@ Python（仓库根目录，Python 3.10+）：
 
 ## 五、打包与 CI
 
-- `.github/workflows/ci.yml`：**只在 push 到 `main`、`feat/**`、`claude/**` 时触发**（没有 `pull_request` 触发；`ci/README.md` 说"每个 PR 都跑"已过时）。四个 job：
+- `.github/workflows/ci.yml`：在 push 到 `main` 以及指向 `main` 的 `pull_request` 时触发（同一分支不重复跑两遍）。四个 job：
   - `tests`（ubuntu，Python 3.12 + Node 24，`python tools/run_ci_tests.py`）
   - `desktop`（ubuntu-24.04 / macos-15 / windows-2022 矩阵：`npm ci`、`npm test`；Linux 跑全部窗口 e2e，macOS 跑 `node test/e2e.js`）
   - `desktop-installer`（windows-2022：fetch-runtimes → build-tailnet → `electron-builder --win` → 静默安装 → `test/installed.js` 检查已安装的 app，产物留 14 天）

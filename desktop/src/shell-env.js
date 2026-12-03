@@ -61,6 +61,8 @@ function parseEnv(text) {
   return out;
 }
 
+const PROXY_VARS = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy']);
+
 // The login shell's environment, or null if it did not answer in time. stdin is closed so a startup file that asks a question
 // (an "update oh-my-zsh? [Y/n]" prompt) cannot hold it.
 function readLoginEnv(shell, env = process.env, timeout = TIMEOUT_MS) {
@@ -69,8 +71,11 @@ function readLoginEnv(shell, env = process.env, timeout = TIMEOUT_MS) {
     let done = false;
     let child, timer;
     const finish = value => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
+    const vars = ['PATH', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', ...PROXY_VARS];
+    const fmt = vars.map(k => `${k}=%s\\n`).join('');
+    const args = vars.map(k => `"\${${k}:-}"`).join(' ');
     try {
-      child = spawn(shell, ['-ilc', `printf '%sPATH=%s\\nCLAUDE_CONFIG_DIR=%s\\nCODEX_HOME=%s\\n%s' '${MARK}' "$PATH" "\${CLAUDE_CONFIG_DIR:-}" "\${CODEX_HOME:-}" '${MARK}'`], {
+      child = spawn(shell, ['-ilc', `printf '%s${fmt}%s' '${MARK}' ${args} '${MARK}'`], {
         env: { ...env, DISABLE_AUTO_UPDATE: 'true', ZSH_TMUX_AUTOSTART: 'false', ZSH_TMUX_AUTOSTARTED: 'true' },
         stdio: ['ignore', 'pipe', 'ignore'], detached: false, windowsHide: true,
       });
@@ -103,8 +108,8 @@ function mergePath(...lists) {
 }
 
 // Changes `env` (process.env by default) in place: the login shell's PATH first, then the usual folders, then what the app had.
-// Also carries over CLAUDE_CONFIG_DIR / CODEX_HOME if set in the login shell, so Finder-launched apps match the terminal's CLI state.
-// Windows: nothing to do (apps get the user's PATH there). Returns what it did, for the log.
+// Also carries over CLAUDE_CONFIG_DIR / CODEX_HOME and proxy variables if set in the login shell, so Finder-launched apps match
+// the terminal's CLI and network state. Windows: nothing to do (apps get the user's PATH/env there). Returns what it did, for the log.
 async function adoptLoginEnv({ env = process.env, platform = process.platform, home = os.homedir(), timeout = TIMEOUT_MS } = {}) {
   if (platform === 'win32') return { changed: false };
   const shell = userShell(env, platform);
@@ -116,8 +121,16 @@ async function adoptLoginEnv({ env = process.env, platform = process.platform, h
   env.PATH = mergePath(login && login.PATH, usualFolders(home, platform).join(path.delimiter), before);
   if (!env.CLAUDE_CONFIG_DIR && login?.CLAUDE_CONFIG_DIR && path.isAbsolute(login.CLAUDE_CONFIG_DIR)) env.CLAUDE_CONFIG_DIR = login.CLAUDE_CONFIG_DIR;
   if (!env.CODEX_HOME && login?.CODEX_HOME && path.isAbsolute(login.CODEX_HOME)) env.CODEX_HOME = login.CODEX_HOME;
+  let proxyChanged = false;
+  for (const key of PROXY_VARS) {
+    const val = login && login[key];
+    if (!env[key] && typeof val === 'string' && val.length > 0 && val.length <= 512 && !/[\r\n\u0000-\u001f]/.test(val)) {
+      env[key] = val;
+      proxyChanged = true;
+    }
+  }
   return {
-    changed: env.PATH !== before || env.CLAUDE_CONFIG_DIR !== beforeClaudeDir || env.CODEX_HOME !== beforeCodexHome,
+    changed: env.PATH !== before || env.CLAUDE_CONFIG_DIR !== beforeClaudeDir || env.CODEX_HOME !== beforeCodexHome || proxyChanged,
     shell,
     answered: Boolean(login && login.PATH),
   };
@@ -152,4 +165,4 @@ async function resolveProgram(command, { platform = process.platform, env = proc
   return file ? { file, shell: false, path: login.PATH } : null;
 }
 
-module.exports = { adoptLoginEnv, userShell, usualFolders, parseEnv, mergePath, readLoginEnv, executablesOnPath, resolveProgram };
+module.exports = { adoptLoginEnv, userShell, usualFolders, parseEnv, mergePath, readLoginEnv, executablesOnPath, resolveProgram, PROXY_VARS };

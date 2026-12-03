@@ -78,7 +78,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, memory = null, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -214,7 +214,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       }
     }).catch(() => {}).finally(() => pendingNotes.delete(key));
   }
-  const externalFetch=(...args)=>{if(expertServices.offline?.())throw Error('当前处于离线模式');return fetch(...args);};
+  const externalFetch=(...args)=>{if(expertServices.offline?.())throw Error('当前处于离线模式');return fetcher(...args);};
   const drive=new (require('./model-drive').DriveVerification)({keys:credentials,open:openBrowser,fetcher:externalFetch,client:settings.value?.driveClientId || process.env.SUPER_AGENT_DRIVE_CLIENT_ID});
   drive.folder=()=>settings.modelStore.folder;drive.binding=settings.value?.driveBinding;
   const models=new (require('./model-files').ModelFiles)({floors,settings,machines,drive,changed,confirmWrite:allowWrite,chooseFolder:pickFolder,onlineOnly:require('./drive-desktop').onlyOnline,notify,
