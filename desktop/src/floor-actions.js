@@ -31,10 +31,9 @@ const { writeProgressBrief } = require('./progress-brief');
 const { Experts } = require('./experts');
 const { expertActions } = require('./expert-actions');
 
-const RESEARCHY = /训练|实验|调参|超参|奖励函数|奖励曲线|reward|收敛|强化学习|\bRL\b|仿真|isaac|\bppo\b|消融|ablation|sim2real|策略网络/i;
-const looksLikeResearch = text => RESEARCHY.test(String(text || ''));
-const SURVEYISH = /调研|文献|综述|相关工作|查资料|找资料|方案对比|对比.{0,6}方案|选型|\bsurvey\b|literature/i;
-const WRITINGISH = /写论文|论文写作|撰写|写作|章节|摘要|投稿|润色/;
+// 调研 / 研究 / 写作 的关键词和先后顺序只在 request-split.js 定义一次；AI 判断不了时才按它们放层。
+const requestSplit = require('./request-split');
+const { looksLikeResearch, kindOf } = requestSplit;
 // Light work hands over cheapest-fast first (tier, then price); hard work keeps the quality order it was given.
 // Light work handed over: same level first; within it, one whose already-paid subscription covers it (no new money: Gemini Hydrogen,
 // then Claude Haiku) before a pay-as-you-go one (2026-11-30: when DeepSeek Flash cannot take it, Hydrogen does, on the plan's quota).
@@ -46,24 +45,22 @@ function relayOrder(ids, level) {
 }
 
 // The building's own floor for words said in the building (not inside a floor), or null for the build floor / the usual placing.
+// The words pick one kind of floor (request-split.js kindOf, the same order neededFloor uses); when the building has no floor of
+// that kind it is null here, and placed() adds one. Only words that name no kind fall back to the active floor of a building
+// without a build floor.
 function floorForWords(all, text) {
   const real = all.filter(f => f.state !== 'done');
   const of = t => real.find(f => f.template === t && f.state === 'active') || real.find(f => f.template === t);
-  const words = String(text || '');
-  const named = (SURVEYISH.test(words) && of('survey')) || (WRITINGISH.test(words) && of('writing'))
-    || (looksLikeResearch(words) && of('research'));
-  if (named) return named;
+  const kind = kindOf(text);
+  if (kind) return of(kind) || null;
   if (!real.length || all.some(f => f.template === 'build')) return null;
   return real.find(f => f.state === 'active') || real[0];
 }
 
 // Which kind of floor an ask needs when it is not plain building work, and why in one sentence (shown to the user). null = build.
 function neededFloor(text) {
-  const words = String(text || '');
-  if (WRITINGISH.test(words)) return { template: 'writing', why: '这件事是写成文，放在写作层会按章节写、每句话都对上证据' };
-  if (SURVEYISH.test(words)) return { template: 'survey', why: '这件事要先查资料、比较方案再下结论，放在调研层会带出处交一份结论，而不是当成代码去写' };
-  if (looksLikeResearch(words)) return { template: 'research', why: '这件事要靠反复做实验、看数字来判断，放在研究层会先拟一张实验路线图，按门槛自动判断过没过' };
-  return null;
+  const kind = kindOf(text);
+  return kind ? { template: kind, why: requestSplit.WHY[kind] } : null;
 }
 
 function plain(error) {
@@ -1324,20 +1321,25 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }
   }
   // After main.js stored a new request: put it on its floor. Returns {floor, template, auto}.
-  async function placed(folder, item, floorId, words = item.text) {
+  // kind: the kind of floor the coordinator's AI judged it needs ('build' | 'survey' | 'research' | 'writing', request-split.js);
+  // it wins over the keywords, and a building without that floor gets one. null = the keywords decide, as before.
+  async function placed(folder, item, floorId, words = item.text, kind = null) {
+    kind = requestSplit.normalizeKind(kind);
     // The virtual ground floor already contains every unassigned build request.
     if (floorId === 'f-default') {
       await prepareTaste(folder, item, null, words);
       return { floor: floorId, template: 'build', auto: false };
     }
     const ids = await requestIds(folder);
-    let floor = null, auto = false;
+    let floor = null, auto = false, added = null;
     if (floorId) floor = floors.floor(folder, id(floorId));
+    else if (kind && kind !== 'build') { ({ floor, added } = floorOfKind(folder, ids, item, kind)); auto = true; }
     else if (floors.data.projects[folder]?.topic) floor = floors.data.projects[folder].floors.find(f=>f.state==='active');
+    // kind 'build': the AI judged it plain building work, so it stays on the build floor whatever the words say (below is skipped)
     // Said in the building rather than inside a floor: a survey or writing ask goes to that floor when the building has one; a
     // building with no build floor (调研层 → 研究层 → 写作层) keeps it on its own floors, never on a build floor made up for it, where
     // it would be planned as code (2026-11-28: a survey ask was written and checked as code, all by Claude).
-    if (!floor && !floorId) {
+    if (!floor && !floorId && !kind) {
       floor = floorForWords(floors.data.projects[folder]?.floors || [], item.text);
       if (floor) auto = true;
     }
@@ -1346,18 +1348,10 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     // way: 调研层 reads sources and ends in a conclusion with references, 研究层 runs experiments against numbers (astra decides
     // the direction), 写作层 writes chapters from the evidence, 运营层 repeats on a schedule (that one is set up by its own words, not grown from an ask). An ask of that kind done on a build
     // floor would be planned and checked as code, so it gets its own floor; the reply says why in one sentence and it can be undone.
-    let added = null;
-    if (!floor && !floorId) {
+    if (!floor && !floorId && !kind) {
       const need = neededFloor(item.text);
       if (need) {
-        const all = floors.list(folder, ids);
-        floor = all.find(f => f.template === need.template && f.state !== 'done' && !f.virtual) || null;
-        if (!floor) {
-          const goal = String(item.text).slice(0, 120);
-          const [made] = floors.add(folder, [{ template: need.template, goal }], { requestIds: ids.filter(r => r !== item.id) });
-          floor = floors.floor(folder, made);
-          added = need;
-        }
+        ({ floor, added } = floorOfKind(folder, ids, item, need.template));
         auto = true;
       }
     }
@@ -1369,6 +1363,16 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     await startFloor(folder, floor, item, words);
     send('floors:changed', { folder });
     return { floor: floor.id, template: floor.template, auto, ...(added ? { added: { why: added.why, name: floor.name } } : {}) };
+  }
+
+  // This building's floor of one kind (the active one first, never a finished one); none yet: one is added, and added says why.
+  function floorOfKind(folder, ids, item, template) {
+    const all = floors.list(folder, ids).filter(f => f.template === template && f.state !== 'done' && !f.virtual);
+    const have = all.find(f => f.state === 'active') || all[0];
+    if (have) return { floor: floors.floor(folder, have.id), added: null };
+    const goal = String(item.text).slice(0, 120);
+    const [made] = floors.add(folder, [{ template, goal }], { requestIds: ids.filter(r => r !== item.id) });
+    return { floor: floors.floor(folder, made), added: { template, why: requestSplit.WHY[template] } };
   }
 
   async function startFloor(folder, floor, item, words = item.text) {

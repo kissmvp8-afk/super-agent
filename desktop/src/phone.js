@@ -42,6 +42,7 @@ const PAIR_MINUTES = 5;
 const MAX_BODY = 16 * 1024;
 const MAX_PHONES = 8;
 const MAX_STREAMS = 16;
+const FLOOR_TAG = Object.freeze({ survey: '【调研层】', research: '【研究层】', writing: '【写作层】' });
 const MAX_SUGGESTIONS = 5;   // coordinator.js and the backend accept up to five tasks on a card
 const MAX_TEXT = 4000;
 const MAX_SEEN = 3000;
@@ -962,7 +963,8 @@ class PhoneLink {
             ...(m.routeAsk ? { routeAsk: { message: m.routeAsk.message, request: m.routeAsk.request, title: m.routeAsk.title } } : {}),
             ...(m.routeAnswered ? { routeAnswered: m.routeAnswered } : {}),
             kind: typeof m.kind === 'string' ? m.kind.slice(0, 20) : null, request: typeof m.requestId === 'string' ? m.requestId : null,
-            choices: suggestions.slice(0, 8).map(x => String((x && (x.text || x.title)) || x || '').slice(0, 500)).filter(Boolean),
+            // 总管拆出来、标了层的建议，手机上也写明放到哪一层（request-split.js）
+            choices: suggestions.slice(0, 8).map(x => { const t = String((x && (x.text || x.title)) || x || '').slice(0, 500); return t && (FLOOR_TAG[x?.floor] || '') + t; }).filter(Boolean),
             ...(actionable ? { createdIndices: suggestions.flatMap((s, i) => s.launched && s.requestId ? [i] : []) } : {}),
           };
         });

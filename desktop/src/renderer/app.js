@@ -7168,7 +7168,8 @@
         });
         boxes.push({ idx, cb });
         const meta = el('div', 'hub-suggest-meta');
-        meta.append(el('strong', null, s.title + (s.launched ? '（已创建）' : '') + (s.mode === 'fast' ? ' · 快车道' : ' · 规划')),
+        const floorName = { survey: '调研层', research: '研究层', writing: '写作层', build: '开发层' }[s.floor] || '';
+        meta.append(el('strong', null, s.title + (s.launched ? '（已创建）' : '') + (s.mode === 'fast' ? ' · 快车道' : ' · 规划') + (floorName ? ' · ' + floorName : '')),
           el('span', 'note', s.reason || s.text));
         label.append(cb, meta);
         list.append(label);
