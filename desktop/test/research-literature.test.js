@@ -454,3 +454,16 @@ test('only when every library came back short is the person asked, and the messa
   await assert.rejects(perform({t,folder:os.tmpdir(),lookup:async()=>[],wide,read:async()=>({text:quote}),offices:extractor}),
     e=>e.needsMaterial && /已用「YOLO pilot fatigue detection」「pilot drowsiness」在/.test(e.message) && /OpenAlex/.test(e.message));
 });
+
+test('papers the floor already holds are looked up first, and every connected library is asked side by side', async()=>{
+  const asked=[];
+  const t={order:{sources:[],search:'pilot fatigue',limit:2,minimum:2},why:'论文引用'};
+  const lib=name=>async q=>{asked.push(name);return name==='crossref'?[{title:'Pilot fatigue with YOLO',doi:'10.1234/pilot.1',link:'https://doi.org/10.1234/pilot.1',abstract:longAbstract}]:[];};
+  const wide=Object.fromEntries(['openalex','semanticscholar','dblp','pubmed','hal','zenodo','crossref','core'].map(id=>[id,lib(id)]));
+  const seeds=[{title:'Fatigue detection from cockpit video',arxiv:'2402.00003',link:'https://arxiv.org/abs/2402.00003'}];
+  const reads=[];
+  const result=await perform({t,folder:os.tmpdir(),lookup:async()=>[],wide,seeds,read:async a=>{reads.push(a);return {text:'cockpit video. '+quote};},offices:extractor});
+  assert.match(result,/已读 2 篇/);
+  assert.deepEqual(reads,['https://arxiv.org/pdf/2402.00003']);
+  assert.equal(asked.length,8);
+});
