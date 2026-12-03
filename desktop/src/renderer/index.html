@@ -324,6 +324,10 @@
         <p class="muted">在这个项目里自己定架构和接口，查看每个模块的测试和代码改动。</p>
         <details><summary>按楼层设置</summary><div id="professional-floors"></div></details>
       </section>
+      <section id="diagnostics-step" aria-label="问题排查与诊断">
+        <div class="row"><button type="button" id="diagnostics-export" class="link">导出脱敏诊断包（.zip）</button></div>
+        <p id="diagnostics-status" class="muted" aria-live="polite">只含运行环境与最近异常摘要，API Key、账号隐私与项目路径会自动隐藏。</p>
+      </section>
       </details>
     </section>
   </aside>
@@ -435,6 +439,7 @@
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="professional-view.js"></script>
+  <script src="diagnostics.js"></script>
   <script src="mascots.js"></script>
   <script src="settle.js"></script>
   <script src="friendly.js"></script>

@@ -78,6 +78,7 @@ const { Notifier } = require('./notify');
 const reportDigest = require('./report-digest');
 const floorActions = require('./floor-actions');
 const neighborhoodGuild = require('./neighborhood-guild');
+const diagnostics = require('./diagnostics');
 const { execFile } = require('node:child_process');
 
 if (process.env.SUPER_AGENT_USER_DATA) app.setPath('userData', process.env.SUPER_AGENT_USER_DATA);   // tests and portable use
@@ -93,6 +94,14 @@ app.on('second-instance', () => {
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
+});
+
+const diagnosticsLog = new diagnostics.DiagnosticLog(path.join(app.getPath('userData'), 'logs'));
+diagnostics.installCrashGuards({
+  log: diagnosticsLog,
+  app,
+  getWindow: () => window,
+  send: (channel, payload) => send(channel, payload),
 });
 
 // The installed app carries its own Python, Node.js (with npm) and Git (docs/desktop-installer.md): it uses only those, never asks for
@@ -349,6 +358,9 @@ function handle(channel, fn) {
     try {
       return await fn(...args);
     } catch (error) {
+      if (error && error.message !== 'refused' && !(error instanceof SecretError)) {
+        diagnosticsLog.record('ipc_error', { error, meta: { channel } });
+      }
       if (error instanceof SecretError) throw new Error(error.message);
       throw error;
     }
@@ -904,6 +916,20 @@ function registerActions() {
     if (typeof allow !== 'boolean') throw new Error('refused');
     budget.answer(id, allow, version);
     return budget.view();
+  });
+  diagnostics.register({
+    log: diagnosticsLog,
+    handle,
+    dialog,
+    shell,
+    getWindow: () => window,
+    appVersion: app.getVersion(),
+    getSnapshot: () => ({
+      offline: process.env.SUPER_AGENT_OFFLINE === '1',
+      backendAlive: Boolean(backend),
+      activeWorkCount: worker ? worker.current().length : 0,
+      providers: settings ? settings.available.map(id => ({ id, connected: usable(id) })) : [],
+    }),
   });
 
   // ---- the building: floors, research floors, training machines (floor-actions.js, docs/desktop-floors-research.md) ----------
