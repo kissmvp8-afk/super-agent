@@ -81,18 +81,22 @@ async function main() {
   });
   const errors = [];
   try {
-    // Nothing leaves the computer: the app's own network answers {}, and the paper libraries answer from here (OpenAlex finds
-    // twelve recent papers with abstracts; the others are down).
+    // Nothing leaves the computer: the app's own network (Electron net.fetch, which the survey uses since the system-proxy
+    // wiring) answers from here. OpenAlex finds twelve recent papers with abstracts; every other paper library is down; the
+    // rest of the app's requests answer {}. globalThis.fetch gets the same answers in case anything still uses it.
     await app.evaluate(({ net }) => {
-      net.fetch = async () => new Response('{}', { status: 200 });
-      globalThis.fetch = async url => {
+      const libraries = /^https:\/\/([a-z.]+\.)?(openalex\.org|crossref\.org|arxiv\.org|semanticscholar\.org|dblp\.org|doaj\.org|europepmc\.org|ebi\.ac\.uk|ncbi\.nlm\.nih\.gov|core\.ac\.uk|zenodo\.org|springernature\.com|ieee\.org|openreview\.net|archives-ouvertes\.fr|doi\.org)\//;
+      const answer = async url => {
         if (String(url).startsWith('https://api.openalex.org/')) return new Response(JSON.stringify({ results: Array.from({ length: 12 }, (_, i) => ({
           display_name: ['Learning to brake for legged robots', 'Braking on slippery terrain', 'Reward design for quadruped stopping'][i % 3] + ' ' + (i + 1),
           publication_year: 2024 + (i % 3), cited_by_count: 40 - i, doi: 'https://doi.org/10.5555/brake.' + i,
           abstract_inverted_index: Object.fromEntries('At 1 m/s simulated braking over 2000 trials on level ground only produced this result: stopping distance was 0.6 m'.split(' ').reduce((index, w, k) => index.set(w, [...(index.get(w) || []), k]), new Map())),
           authorships: [{ author: { display_name: 'Researcher ' + i } }], primary_location: { source: { display_name: 'CoRL' } } })) }), { status: 200 });
-        return new Response('down', { status: 503 });
+        if (libraries.test(String(url))) return new Response('down', { status: 503 });
+        return new Response('{}', { status: 200 });
       };
+      net.fetch = answer;
+      globalThis.fetch = answer;
     });
     const page = await app.firstWindow();
     page.on('pageerror', e => errors.push(e.message));
@@ -104,8 +108,10 @@ async function main() {
     await item.waitFor({ state: 'attached' });
     if (!(await item.isVisible())) await page.locator('#left-toggle').click();
     await item.click();
-    await page.getByRole('button', { name: '研究课题', exact: true }).click();
-    await page.locator('.fl-add input').first().fill('让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
+    // (2026-12-02) 研究课题 is said to the project assistant; it opens the three-floor form, filled in
+    await page.locator('#input').fill('研究课题：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
+    await page.locator('#send').click();
+    await page.locator('.fl-add input').first().waitFor();
     await page.getByRole('button', { name: '查看三层安排' }).click();
     await page.getByRole('button', { name: '确认并从调研开始' }).click();
     await page.locator('.fl-floor.t-writing').waitFor();

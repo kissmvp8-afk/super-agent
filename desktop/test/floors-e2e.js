@@ -287,7 +287,7 @@ async function main() {
     await page.locator('.rs-machine-form select[name=kind]').selectOption('local');
     await page.locator('.rs-machine-form button[type=submit]').click();
     await page.locator('.rs-machine.on', { hasText: '这台电脑' }).waitFor();
-    await page.locator('.rs-auto input').fill('1');
+    await page.locator('.rs-auto input[type="number"]').fill('1');
     await shot('2-路线图.png');
     await page.locator('.rs-ask button.primary', { hasText: '开跑' }).click();
     // 5. Baseline, then one round by itself; then it asks which way to go next (only one automatic round was allowed).

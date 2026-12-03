@@ -709,17 +709,25 @@ read answer
     await page.locator('#work-elapsed').waitFor();
     await shot('7a-birds.png');
     fs.writeFileSync(path.join(work, 'go-2'), '');
-    await page.getByText('模块 2「按月看总数」等你验收，请在下面验收。').waitFor();
-    assert.equal(await roomOf(1).getAttribute('data-state'), 'ask', 'waiting for you has its own colour');
-    assert.equal(await roomOf(2).getAttribute('data-state'), 'todo');
+    // (2026-12-03) 决定卡片 (docs/desktop-decision-cards.md): module 2 (a "screenshot" criterion) and module 3 (a "person" one) are
+    // checked and recommended to pass, so they go on as recommended and the work never stops for the user. Each leaves a card; with
+    // cards still open the request is not finished, and nothing offers to put it into the project folder.
+    await page.getByText('都做完了。有 2 个决定是按推荐先做的，确认后就能放进项目。').waitFor({ timeout: 60000 });
+    for (const i of [0, 1, 2]) await page.locator(`#office-slot .bd-room[data-index="${i}"][data-state="done"]`).waitFor();
+    assert.equal(await page.getByRole('button', { name: '放进我的项目文件夹' }).count(), 0, 'no way into the project folder while cards are open');
+    const decisions = page.locator('#decisions');
+    await decisions.getByText('2 个决定按推荐先做了，等你确认').waitFor();
+    const cardOf = name => decisions.locator('.decision-card.going', { hasText: '「' + name + '」做好了，要你看' });
+    await cardOf('按月看总数').waitFor();
+    await cardOf('导出 Excel').waitFor();
+    assert.equal(await decisions.locator('.decision-card.going').count(), 2);
+    await decisions.getByRole('button', { name: '都按推荐（2 个）' }).waitFor();
+    await cardOf('按月看总数').getByRole('button', { name: '通过（推荐）' }).waitFor();
     assert.equal(await page.locator('#outline-bar').isVisible(), false);
     const detail = page.locator('#module-detail');
-    await detail.getByText('模块 2：按月看总数').waitFor();   // the module waiting for the user is opened
-    await detail.locator('li[data-criterion="2"]').getByText('等你验收').waitFor();
-    await detail.getByText('怎么试：打开页面，最上面能看到本月总数').waitFor();
     await shot('7-tree.png');
     if (motion) {
-      const report = await motion.bench(page, [['still (birds at work)', null], ['open 设置', '#settings-button'], ['close 设置', '#settings-close'],
+      const report = await motion.bench(page, [['still (all done)', null], ['open 设置', '#settings-button'], ['close 设置', '#settings-close'],
         ['open 项目栏', '#left-toggle'], ['close 项目栏', '#left-close'],
         ['to the conversation', '#outline-back'], ['back to the request', '#messages .message:last-child .plan button']]);
       for (const [name, css] of Object.entries(JSON.parse(process.env.SUPER_AGENT_E2E_VARIANTS || '{}'))) {   // the same steps with one change
@@ -731,20 +739,10 @@ read answer
       fs.writeFileSync(process.env.SUPER_AGENT_E2E_MOTION + '.bench.json', JSON.stringify(report, null, 1));
       await page.locator('#outline').waitFor();
     }
-    await detail.scrollIntoViewIfNeeded();
+    await decisions.scrollIntoViewIfNeeded();
     await shot('7b-accept.png');
-    await branch(2).click();   // module 3 is not written yet: what it is planned to consist of
-    await detail.getByText('计划的组成（还没写）').waitFor();
-    await detail.getByText('exportMonth() 函数').waitFor();
-    // the gatekeeper (the project assistant) has a "!" over the head: a click says what waits and takes you there
-    const gate = page.locator('#office-slot .bd-lobby .bd-fig', { has: page.locator('.bd-alert') });
-    await gate.click();
-    await page.locator('#office-slot .bd-info').getByText(/1 处等你：「按月看总数」等你验收/).waitFor();
-    await page.locator('#office-slot .bd-info').getByRole('button', { name: '去处理「按月看总数」' }).click();
-    await detail.getByText('模块 2：按月看总数').waitFor();
-    assert.match(await roomOf(1).getAttribute('class'), /picked/);
-    await gate.click();   // closed again
-    await page.locator('#office-slot .bd-info').waitFor({ state: 'hidden' });
+    // nothing waits at the gate: the gatekeeper has no "!" (the cards are on the request's page)
+    assert.equal(await page.locator('#office-slot .bd-lobby .bd-fig .bd-alert').count(), 0);
     await branch(0).click();   // module 1's progress: written, sent back once, written again, passed
     await detail.getByText('模块 1：记一笔账（含删除）').waitFor();
     await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · gpt-test-codex · 思考强度 很高）：发现问题，退回修改/).waitFor();
@@ -773,20 +771,18 @@ read answer
     assert.match(fs.readFileSync(plannerLog, 'utf8'), /code argv: \[-g\] \[[^\]]*\/files\/modules\/ledger-entry\/index\.txt:1\]/, 'VS Code, at the line, in the work copy');
     await page.locator('#code-close').click();
     await page.locator('#code-view').waitFor({ state: 'hidden' });   // it fades out first
-    await branch(1).click();
-    await detail.locator('li[data-criterion="2"]').getByRole('button', { name: '通过', exact: true }).click();
-    await page.locator('#office-slot .bd-room[data-index="1"][data-state="done"]').waitFor();
-    await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
-    await detail.getByText('模块 3：导出 Excel').waitFor();   // opened by itself: it waits for the user
-    await detail.getByText('更多细节').click();   // a module waiting for you shows only what to decide; the rest is folded
+    await branch(2).click();
+    await detail.getByText('模块 3：导出 Excel').waitFor();
     await detail.getByText('开工时分给：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查').waitFor();
-    const person = detail.locator('li[data-criterion="1"]');
-    assert.equal(await person.locator('input').isVisible(), false, 'the reason box opens only after 不通过');
-    await person.getByRole('button', { name: '不通过' }).click();
-    await person.locator('input').waitFor();
-    await person.locator('input').fill('要写明数据只存在这台电脑上');
-    const checksBefore = await page.evaluate(() => (document.getElementById('module-detail').textContent.match(/检查通过/g) || []).length);
-    await person.getByRole('button', { name: '不通过' }).click();   // back to writing with the user's reason, then checked again
+    // The Excel card: 不通过 first asks one sentence of why; a second click sends the module back with it, then it is written and
+    // checked again and a new card takes the old one's place.
+    const excel = cardOf('导出 Excel');
+    const reject = excel.getByRole('button', { name: '不通过，退回重做' });
+    assert.equal(await excel.locator('input').count(), 0, 'the reason box opens only after 不通过');
+    await reject.click();
+    await excel.locator('input').waitFor();
+    await excel.locator('input').fill('要写明数据只存在这台电脑上');
+    await reject.click();   // back to writing with the user's reason, then checked again
     // The same wish came up twice (an adopted suggestion while planning, and now): the page offers to make it a team rule.
     const habit = page.locator('#habit-work');
     await habit.getByText('你已经 2 次提到类似的要求').waitFor();
@@ -797,12 +793,18 @@ read answer
     await habit.getByRole('button', { name: '记进团队规矩' }).click();
     await habit.waitFor({ state: 'hidden' });
     assert.deepEqual((await page.evaluate(() => window.superAgent.state())).rules, ['数据只存在这台电脑上，不上传']);
-    await detail.getByText(/第 2 轮|第 1 轮 · 写代码（Claude · Opus · 思考强度 高）/).first().waitFor();
-    // Wait for the new check to finish: the old "等你验收" line can still be on screen for a moment right after 不通过.
-    await page.waitForFunction(n => (document.getElementById('module-detail').textContent.match(/检查通过/g) || []).length > n, checksBefore);
-    await page.getByText('模块 3「导出 Excel」等你验收，请在下面验收。').waitFor();
-    await detail.locator('li[data-criterion="1"]').getByRole('button', { name: '通过', exact: true }).click();
+    await branch(2).click();
+    await detail.getByText('模块 3：导出 Excel').waitFor();
+    // Wait for the second write (the designer's role, only on module 3), then for its check to end in a new card.
+    for (let i = 0; i < 600 && (fs.readFileSync(plannerLog, 'utf8').match(/角色「前端设计师」来做/g) || []).length < 2; i++) await new Promise(r => setTimeout(r, 100));
+    await page.getByText('都做完了。有 2 个决定是按推荐先做的，确认后就能放进项目。').waitFor({ timeout: 60000 });
+    assert.equal(await page.getByRole('button', { name: '放进我的项目文件夹' }).count(), 0, 'still none: the new card is open');
+    await cardOf('导出 Excel').waitFor();
+    // 都按推荐: every card answered; only now the request is finished and can go into the project folder.
+    await page.locator('#work-status').getByRole('button', { name: '都按推荐', exact: true }).click();
     await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
+    await decisions.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: '放进我的项目文件夹' }).waitFor();
     // The request's page: the office building says who does what and how far each module is. No table repeats it.
     const team = page.locator('#work-team');
     const experts = page.locator('#office-slot .bd-experts');
@@ -959,7 +961,7 @@ read answer
     assert.match(runs, /你是这个开发团队里的「测试员」[\s\S]*给每条验收标准补一个自动测试。/);
     assert.match(runs, /codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);
     assert.match(runs, new RegExp('claude reuse:' + PUBLIC_MODULE.id + ','), 'the reused module was there to read while module 1 was written');
-    assert.match(runs, /你验收时说验收标准 1 不行：要写明数据只存在这台电脑上/, 'the user\'s reason went to the writer');
+    assert.match(runs, /你看了以后说不行：要写明数据只存在这台电脑上/, 'the user\'s reason (on the Excel card) went to the writer');
     assert.match(runs, /这一步按用户定的角色「前端设计师」来做[\s\S]*页面要符合无障碍标准（WCAG AA），按钮文字至少 16px。/,
       'module 3 was written with the role\'s requirements');
     assert.equal((runs.match(/角色「前端设计师」来做/g) || []).length, 2, 'only module 3 has the role, only for writing (written twice: the user sent it back once)');
@@ -1241,28 +1243,31 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
-      'activateFloor', 'addAttachments', 'addFloors', 'adoptRole', 'answerBudget', 'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'assistantAct', 'assistantPrep',
-      'askAssistant', 'attentionSeen', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkMachine', 'checkQuota', 'chooseProject', 'chooseProviders',
-      'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'dismissFloorRelay', 'dismissHabit', 'editOutline',
-      'exportRole', 'fastStart', 'floorDocument', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver', 'githubMerge',
-      'githubFeedback', 'githubReturnFeedback', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubTake', 'githubView', 'importTeam', 'input', 'keepRule',
-      'launchFinished', 'launchSuggestions', 'liftThrottle', 'listAttachments', 'listFinished', 'listFloors', 'listMachines',
-      'routine', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'moveToFloor', 'onAiNotice', 'onArenaChanged', 'onBudgetChanged', 'onBudgetWarning', 'onCoordinatorChanged', 'onCoordinatorDoing', 'onAssistantDoing',
-      'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onOpenHelpers', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote', 'onPlannerProgress',
-      'onPreviewChanged', 'onProvidersBroken', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit', 'onTerminalProgress', 'onUpdates',
-      'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openTerminal', 'outlineState', 'permitsList',
-      'pointFeedback', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote', 'phoneRemoteOpen', 'previewCapture', 'previewLaunch', 'previewStop',
-      'projectHub', 'publicRoles', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole',
-      'removeRule', 'renameFloor', 'reopenFloor', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchRetry',
-      'researchStart', 'researchStop', 'researchSupply', 'researchView', 'resize', 'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'revokePermit', 'revokeRule',
-      'rollbackWork', 'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole',
-      'sendCoordinator', 'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setHandsOff', 'setPlanRole', 'setRole',
-      'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopLaunch',
-      'stopWork', 'submitFeedback', 'submitRequest', 'switchProject', 'syncNotes', 'takeover', 'tryFinished', 'tweak', 'viewCode', 'widenRule',
-      'workState', 'fieldVerdict', 'papers', 'ideaCard', 'researchTopic', 'setProfessional', 'reportDiff', 'expertOffice', 'cleaning', 'onCleaningChanged', 'openPatrolDisk',
-      'districtName', 'setDistrictName', 'onDistrictName', 'routeChoice', 'researchPivot', 'reviewChoice',
-      'researchJoint','stopJoint','redoSynthesis','ticketDecide','machineSlots','machinePower','fetchModel','pickModelFolder','authorizeModelDrive','setMachineToken','machineReleaseCheck','importFloorMaterial',
-    ].sort());
+      'activateFloor', 'addAttachments', 'addFloors', 'adoptRole', 'answerBudget', 'answerDecision', 'answerRecommended', 'appUpdateStatus',
+      'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'askAssistant', 'assistantAct', 'assistantPrep', 'attentionSeen',
+      'authorizeModelDrive', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkAppUpdate', 'checkMachine', 'checkQuota', 'chooseProject',
+      'chooseProviders', 'cleaning', 'clearUpdates', 'closeTerminal', 'continueWork', 'decide', 'decideAll', 'detectProviders', 'diagnosticsStatus',
+      'dismissFloorRelay', 'dismissHabit', 'districtName', 'downloadAppUpdate', 'editOutline', 'expertOffice', 'exportDiagnostics', 'exportRole',
+      'fastStart', 'fetchModel', 'fieldVerdict', 'floorDocument', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver',
+      'githubFeedback', 'githubMerge', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubReturnFeedback', 'githubTake',
+      'githubView', 'ideaCard', 'importFloorMaterial', 'importTeam', 'input', 'keepRule', 'launchFinished', 'launchSuggestions', 'liftThrottle',
+      'listAttachments', 'listFinished', 'listFloors', 'listMachines', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'machinePower',
+      'machineReleaseCheck', 'machineSlots', 'moveToFloor', 'onAiNotice', 'onAppUpdate', 'onArenaChanged', 'onAssistantDoing', 'onBudgetChanged',
+      'onBudgetWarning', 'onCleaningChanged', 'onCoordinatorChanged', 'onCoordinatorDoing', 'onDiagnosticsNotice', 'onDistrictName',
+      'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onOpenHelpers', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
+      'onPlannerProgress', 'onPreviewChanged', 'onProvidersBroken', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit',
+      'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openPatrolDisk',
+      'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
+      'phoneRemoteOpen', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'publicRoles',
+      'redoSynthesis', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
+      'reopenFloor', 'reportClientError', 'reportDiff', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint',
+      'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',
+      'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'routeChoice', 'routine',
+      'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
+      'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
+      'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
+      'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
+      'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
     assert.equal(await page.locator('.gotcha-chip').count(), 0);
@@ -1293,9 +1298,11 @@ read answer
     await page.locator('#project-hub .hub-msg.coordinator').nth(replies).waitFor();
     assert.equal(await setupChoices.nth(1).isChecked(), false, 'a coordinator update preserves the selection');
     await setupCard.getByRole('button', { name: '一键创建已选任务' }).click();
-    await setupCard.locator('.hub-suggest-item.launched').first().waitFor();
+    // (2026-12-03) a created suggestion leaves the tick list and hangs under the coordinator's words as a thread link
+    await setupCard.locator('.thread-list .thread-row', { hasText: '订单页加一个导出按钮' }).waitFor();
     await setupCard.getByRole('button', { name: '一键创建已选任务' }).waitFor();
-    assert.equal(await setupChoices.nth(1).isEnabled(), true, 'the unchecked suggestion is still available');
+    assert.equal(await setupChoices.count(), 1, 'only the unchecked suggestion is left to tick');
+    assert.equal(await setupChoices.nth(0).isEnabled(), true, 'the unchecked suggestion is still available');
     const overlap = await page.evaluate(id => Promise.all([
       window.superAgent.launchSuggestions(id, [1]), window.superAgent.launchSuggestions(id, [0, 1]),
     ]), setupMessage);
