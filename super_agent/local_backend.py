@@ -26,7 +26,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     outline.edit   {folder, request, outline}             -> the user's own edit as a new version
     outline.approve {folder, request, version, digest}    -> freeze exactly that version (docs/desktop-planning-design.md)
     work.state  {folder, request}           -> the modules, their steps and acceptance, the grant (super_agent/local_work.py)
-    work.start  {folder, request[, scope, seconds]} -> a grant bound to the approved outline, for the scope the person picked (2 hours,
+    work.start  {folder, request[, scope, seconds, defer_person, go_ahead]} -> a grant bound to the approved outline, for the scope the person picked (2 hours,
                                                until the request is finished, or the project's days); the
                                                first one also records who does each module, as the outline says
     work.stop   {folder, request, reason}   -> end the grant; a running step may finish
@@ -36,6 +36,8 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.finish {folder, request, step, outcome[, output, commit, files, message]} -> the result of a step
     work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
     work.feedback {folder, request, module, review_step, decisions}        -> record one review's human decisions together
+    work.answer {folder, request, card, choice[, reason]}                  -> the user's answer to a decision card (决定卡片)
+    work.answer_recommended {folder, request}                             -> confirm every card that went on as recommended
     work.retry  {folder, request, module[, note, handoff]}                 -> try a module that needs the user again (optionally handing off to another AI)
     work.message {folder, request, text[, module, reply_to]}               -> user leaves a steering message for one module (or all unfinished
                                                modules), or answers a module's message (reply_to: its number)
@@ -329,7 +331,8 @@ def _work(channel, method, params):
             version = outlines.version(rid, approval['version'])
         with _ledger(channel, WorkLedger, 'work.sqlite') as work:
             return work.start(rid, approval, version['outline'], scope=params.get('scope', 'hours'), seconds=params.get('seconds'),
-                              defer_person=params.get('defer_person') if 'defer_person' in params else None)
+                              defer_person=params.get('defer_person') if 'defer_person' in params else None,
+                              go_ahead=params.get('go_ahead') if 'go_ahead' in params else None)
     with _ledger(channel, WorkLedger, 'work.sqlite') as work:
         if method == 'work.state':
             return work.state(rid)
@@ -365,6 +368,10 @@ def _work(channel, method, params):
         if method == 'work.decide_all':
             mod = params.get('module')
             return work.decide_all(rid, None if mod is None else _int(mod))
+        if method == 'work.answer':
+            return work.answer(rid, _int(params.get('card')), _int(params.get('choice')), params.get('reason'))
+        if method == 'work.answer_recommended':
+            return work.answer_recommended(rid)
         if method == 'work.defer_person':
             return work.set_defer_person(rid, params.get('enabled'), promote=params.get('promote', True))
         if method == 'work.feedback':
