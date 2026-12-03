@@ -30,6 +30,7 @@ const { Workspace, key: workKey } = require('./workspace');
 const preflight = require('./preflight');
 const preview = require('./preview');
 const { BrowserPane, PARTITION: BROWSER_PARTITION } = require('./browser-pane');
+const { ChromePane, findSystemChrome } = require('./chrome-pane');
 const { BrowserBridge } = require('./browser-bridge');
 const browserAgent = require('./browser-agent');
 const deepResearch = require('./deep-research');
@@ -3985,8 +3986,8 @@ function harden() {
   });
 }
 
-// ---- 浏览器小窗 (browser-pane.js, browser-bridge.js, browser-agent.js) -------------------------------------------------------
-let browser = null, browserBridge = null, browserRun = null;
+// ---- 浏览器小窗 (browser-pane.js, chrome-pane.js, browser-bridge.js, browser-agent.js) ---------------------------------------
+let browser = null, chromeBrowser = null, activeBrowserPane = null, browserBridge = null, browserRun = null;
 function browserPane() {
   if (browser) return browser;
   browser = new BrowserPane({
@@ -3996,6 +3997,22 @@ function browserPane() {
     onStop: stopBrowserRun,
   });
   return browser;
+}
+function chromePane() {
+  if (chromeBrowser) return chromeBrowser;
+  chromeBrowser = new ChromePane({
+    profileDir: path.join(app.getPath('userData'), 'browser', 'chrome-profile'),
+    downloads: path.join(app.getPath('downloads'), 'Super Agent'),
+    electron: { dialog },
+  });
+  return chromeBrowser;
+}
+function ensureBrowserBridge() {
+  browserBridge ||= new BrowserBridge({
+    act: (tool, args) => (activeBrowserPane || browserPane()).act(tool, args),
+    dir: path.join(app.getPath('userData'), 'browser'),
+  });
+  return browserBridge;
 }
 function fromBrowserBar(event) {
   return Boolean(browser && browser.bar && !browser.bar.webContents.isDestroyed() && event.sender === browser.bar.webContents);
@@ -4011,10 +4028,11 @@ async function browserTask(text) {
   const task = String(text || '').trim().slice(0, 2000);
   if (!task || browserRun) return false;
   const pane = browserPane();
+  activeBrowserPane = pane;
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.');
   const folder = path.join(app.getPath('downloads'), 'Super Agent', '浏览器 ' + stamp);
   pane.downloads = folder;
-  browserBridge ||= new BrowserBridge({ act: (tool, args) => pane.act(tool, args), dir: path.join(app.getPath('userData'), 'browser') });
+  ensureBrowserBridge();
   const controller = new AbortController();
   browserRun = { controller, folder };
   try {
@@ -4068,19 +4086,22 @@ async function searchScholar(query, n, from, signal, stopFloor) {
   }
 }
 
-// 深度研究 for the 调研层 (deep-research.js): Gemini Deep Research from the person's membership in the 浏览器小窗, else Antigravity
-// searching the web, else nothing (the floor goes on as before). onStage(by): which way is being tried now.
+// 深度研究 for the 调研层 (deep-research.js): Gemini Deep Research uses the user's real Chrome with an isolated profile when
+// installed (so Google Sign-In never blocks with "This browser or app may not be secure"), falling back to Electron BrowserPane
+// or Antigravity searching the web. onStage(by): which way is being tried now.
 async function researchInDepth(question, signal, onStage = () => {}, owner = {}) {
   const engine = settings?.surveyEngine || 'gemini';
   const usable = id => agents().some(a => a.id === id) && !coolingDown(id);
   const browse = browserAgent.chainFor(usable).length ? async q => {
     if (browserRun) throw new Error('浏览器小窗正在做别的事');
-    const pane = browserPane();
+    const useRealChrome = engine === 'gemini' && Boolean(findSystemChrome());
+    const pane = useRealChrome ? chromePane() : browserPane();
+    activeBrowserPane = pane;
     const root = path.join(app.getPath('userData'), 'browser', 'deep-research');
     const sessionFile = deepResearch.sessionPath(root, owner.folder, owner.request, engine);
     const folder = sessionFile ? path.dirname(sessionFile) : root;
     pane.downloads = folder;
-    browserBridge ||= new BrowserBridge({ act: (tool, args) => pane.act(tool, args), dir: path.join(app.getPath('userData'), 'browser') });
+    ensureBrowserBridge();
     const controller = new AbortController();
     const runSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     browserRun = { controller, folder, stopFloor: owner.stop };
@@ -4117,6 +4138,7 @@ async function researchInDepth(question, signal, onStage = () => {}, owner = {})
       throw error;
     } finally {
       pane.trust(null);
+      activeBrowserPane = browser;
       browserRun = null;
     }
   } : null;
@@ -4131,8 +4153,14 @@ function stopBrowserRun() {
   run?.controller.abort();
   return true;
 }
+async function launchChromeGoogleLogin(url = 'https://gemini.google.com/app') {
+  if (!findSystemChrome()) return { ok: false, error: '电脑上没找到 Google Chrome 或 Microsoft Edge，请先安装 Chrome' };
+  const res = await chromePane().launchCleanSignIn(url);
+  return { ok: true, browserName: res.browserName };
+}
 function registerBrowser() {
   handle('browser:open', async () => { await browserPane().show(); return true; });
+  handle('browser:chrome-login', async (url) => launchChromeGoogleLogin(typeof url === 'string' && url ? url : 'https://gemini.google.com/app'));
   barHandle('browserbar:go', text => browserPane().go(text));
   barHandle('browserbar:back', () => browserPane().back());
   barHandle('browserbar:forward', () => browserPane().forward());
@@ -4151,6 +4179,16 @@ function registerBrowser() {
     const saved = await pane.saveSnapshot(proj);
     pane.set({ result: '已存资料笔记：' + path.basename(saved.file) });
     return { ok: true, file: path.basename(saved.file), title: saved.title, chars: saved.chars };
+  });
+  barHandle('browserbar:chrome-login', async () => {
+    const res = await launchChromeGoogleLogin('https://gemini.google.com/app');
+    const pane = browserPane();
+    pane.set({
+      result: res.ok
+        ? '已打开纯净版 ' + res.browserName + '（独立资料夹，不碰你日常浏览器）。请在里面登录 Google 看到 Gemini 后关闭它，之后深度研究会自动复用这个登录状态。'
+        : res.error,
+    });
+    return res;
   });
 }
 
@@ -4448,6 +4486,7 @@ app.on('before-quit', event => {
   for (const controller of arenaControllers.values()) controller.abort();
   browserRun?.controller.abort();
   browserBridge?.stop();
+  chromeBrowser?.close().catch(() => {});
   if (terminals) terminals.closeAll();
   if (launches) launches.stopAll();
   if (previewLaunches) previewLaunches.stopAll();

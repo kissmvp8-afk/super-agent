@@ -616,6 +616,6 @@ class BrowserPane {
 }
 
 module.exports = {
-  pageReport, pageRead, pageClick, pageVerifyOrSetFill, cleanUserAgent,
-  BrowserPane, PARTITION, CONTROLS_LIMIT, riskOf, enterRisk, webAddress, RISKY, NEVER_TRUSTED,
+  pageReport, pageRead, pageFind, pageClick, pageFocus, pageChoose, pageVerifyOrSetFill, pageFocused, call, hostOf, cleanUserAgent,
+  BrowserPane, PARTITION, TEXT_LIMIT, CONTROLS_LIMIT, riskOf, enterRisk, webAddress, RISKY, NEVER_TRUSTED,
 };
