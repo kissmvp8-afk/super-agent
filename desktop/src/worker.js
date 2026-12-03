@@ -44,6 +44,8 @@ class Worker {
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
     this.recoveries = new SingleFlight();
     this.gateFingerprints = new Map();   // "request:module" -> { fp, count } for Auto-fix loop dedupe (#21)
+    // The writers' own AI sessions (ai-sessions.js, set by main.js), so the same AI goes on in its session round after round; null: never.
+    this.sessions = null;
   }
 
   // busy(): is anything being worked on; busy(request): is this request.
@@ -243,6 +245,7 @@ class Worker {
     const { request, folder } = active;
     let snapshot = null, executed = false;
     const manager = this.floorManager?.();
+    let followPrompt = null;   // the shorter prompt when the writer goes on in its own session
     const report = async (outcome, extra = {}) => {
       const mail = manager && extra.output ? splitReport(extra.output) : null;
       if (mail && manager.buildReport) mail.clean = manager.buildReport(folder, request, step, mail.clean);
@@ -289,9 +292,17 @@ class Worker {
           ws.placeBoard(options.cwd, step.live);
           (active.boards || (active.boards = new Map())).set(step.step, options.cwd);
         }
+        // the same AI going on in its own session (ai-sessions.js): the ledger's shorter prompt, without the project context it has
+        if (this.sessions && typeof step.followup === 'string' && step.followup) {
+          const id = this.sessions.find(request, step.module, { provider: step.provider, cwd: options.cwd });
+          if (id) {
+            options.resume = id;
+            followPrompt = step.followup + (manager ? manager.context(folder, request, step.name, step.professional === true) : '');
+          }
+        }
         if (typeof this.stageRefs === 'function') {
           const add = this.stageRefs(request, options.cwd, step.prompt, step.module);
-          if (typeof add === 'string' && add) prompt += add;
+          if (typeof add === 'string' && add) { prompt += add; if (followPrompt !== null) followPrompt += add; }
         }
         if (typeof this.layeredContextFor === 'function') {
           const folderMatch = /^这个模块的文件夹：(modules\/[a-z0-9-]+)\/$/m.exec(step.prompt || '');
@@ -320,21 +331,40 @@ class Worker {
           if (diff.trim()) prompt += '\n\n上一版到这一版的改动（git diff）：\n```diff\n' + diff + '\n```';
         }
       }
+      if (options.resume) this.onEvent('progress', { request, module: step.module, kind: step.action, text: '（接着上一轮的 AI 会话，只发这一轮新的内容）\n' });
+      const runOrStartAfresh = async () => {
+        if (!options.resume) return this.run(step.provider, prompt, options);
+        try {
+          return await this.run(step.provider, followPrompt, options);
+        } catch (error) {
+          if (!error?.resumeMissing || active.controller.signal.aborted) throw error;
+          // the program no longer has that session: once more from the beginning, with the whole prompt
+          this.sessions.forget(request, step.module);
+          delete options.resume;
+          await restage();
+          return this.run(step.provider, prompt, options);
+        }
+      };
+      const restage = async () => {
+        await ws.laneReset(step.module).catch(() => {});
+        ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);
+        if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
+        if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd, step.prompt, step.module);   // the reset removed the reference images
+      };
       const runWithTransientRetry = async () => {
         try {
-          return await this.run(step.provider, prompt, options);
+          return await runOrStartAfresh();
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
           if ((error instanceof PlannerError && error.aborted) || active.controller.signal.aborted || !TRANSIENT_ERROR.test(msg)) throw error;
-          if (step.action === 'write') {
-            await ws.laneReset(step.module).catch(() => {});
-            ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);
-            if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
-            if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd, step.prompt, step.module);   // the reset removed the reference images
+          if (step.action === 'write') await restage();
+          if (options.resume) {   // the session went on past what was thrown away: start afresh rather than go on with it
+            this.sessions.forget(request, step.module);
+            delete options.resume;
           }
           if (this.retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.retryDelayMs));
           if (active.controller.signal.aborted) throw error;
-          return this.run(step.provider, prompt, options);
+          return runOrStartAfresh();
         }
       };
       const result = await runWithTransientRetry();
@@ -348,6 +378,10 @@ class Worker {
       }
       if (step.action === 'write') {
         const commit = await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（第 ' + step.round + ' 轮）');
+        if (this.sessions) {   // the next round of this module may go on in this session
+          if (result?.session) this.sessions.remember(request, step.module, { provider: step.provider, cwd: options.cwd, id: result.session });
+          else this.sessions.forget(request, step.module);
+        }
         const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
         let gateExtra = {};
         if (typeof this.preflight === 'function') {
@@ -381,6 +415,7 @@ class Worker {
         }
       }
     } catch (error) {
+      if (step.action === 'write') this.sessions?.forget(request, step.module);   // its changes are thrown away: the session no longer matches
       if (step.action === 'write') await ws.laneReset(step.module).catch(() => {});
       if (error?.aborted) await report('stopped').catch(() => {});
       else await report('failed', { message: error instanceof Error ? error.message : String(error) }).catch(() => {});
