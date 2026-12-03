@@ -214,6 +214,21 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       }
     }).catch(() => {}).finally(() => pendingNotes.delete(key));
   }
+  // papers a 调研层 already found in its own field study (its snapshot) and the .bib files the person put in 资料室: a literature
+  // order looks these up first instead of asking for them again
+  const literatureSeeds=(folder,f)=>{
+    const seeds=[];
+    for(const id of f?.requests||[]){
+      const file=documents.get(id)?.field?.snapshotFile;
+      try{if(file)seeds.push(...(JSON.parse(fs.readFileSync(file,'utf8')).papers||[]).slice(0,30));}catch{/* snapshot is best-effort */}
+    }
+    try{
+      const room=path.join(folder,'资料室');
+      if(fs.existsSync(room))for(const n of fs.readdirSync(room).filter(n=>/\.bib$/i.test(n)).slice(0,5))
+        seeds.push(...require('./survey-sources').parseSeedBibtex(fs.readFileSync(path.join(room,n),'utf8').slice(0,200000)));
+    }catch{/* optional seed folder */}
+    return seeds.slice(0,60);
+  };
   const externalFetch=(...args)=>{if(expertServices.offline?.())throw Error('当前处于离线模式');return fetcher(...args);};
   const drive=new (require('./model-drive').DriveVerification)({keys:credentials,open:openBrowser,fetcher:externalFetch,client:settings.value?.driveClientId || process.env.SUPER_AGENT_DRIVE_CLIENT_ID});
   drive.folder=()=>settings.modelStore.folder;drive.binding=settings.value?.driveBinding;
@@ -249,7 +264,12 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           if(!receipt.reopened){t.reopen=receipt.ticket.id;floors.save();return;}
           t.reopened=true;target.followups.find(item=>item.id===receipt.followup.id).officeTicket=t.id;floors.save();
         }
-        return orders.exclusive(folder,target.id,()=>require('./literature-order').perform({folder,t,vault,offices,allow:()=>allowWrite(folder,vault),offline:expertServices.offline?.(),persist:()=>floors.save()}));
+        // every scholarly library the floor's own paper search uses, and what the floor already holds, before the person is asked
+        const fp=require('./field-papers');
+        const keyOf=id=>{try{return credentials?.get('papers-'+id)||null;}catch{return null;}};
+        const wide=fp.indexesFor({keyOf,scholar:settings.scholarSearch&&searchScholar?(q,n,from)=>searchScholar(q,n,from,undefined,()=>{}):null});
+        return orders.exclusive(folder,target.id,()=>require('./literature-order').perform({folder,t,vault,offices,allow:()=>allowWrite(folder,vault),offline:expertServices.offline?.(),persist:()=>floors.save(),
+          fetcher:externalFetch,wide,seeds:literatureSeeds(folder,target)}));
       }
       const target=floors.floor(folder,t.to);
       if(target.template==='research'){

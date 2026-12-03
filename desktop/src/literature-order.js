@@ -231,17 +231,17 @@ function requiredSources(order, ticket = {}) {
   const counts = [...withoutCaps.matchAll(chinese), ...withoutCaps.matchAll(english)].map(m => numbers[m[1].toLowerCase()] || Number(m[1]));
   return Math.max(order.minimum || fallback || 0, new Set(named.map(sourceKey)).size, ...counts);
 }
-// 2026-12-04 (the person: 先自己查，现有文献确实不够时才找我要): the open-full-text catalogues above find few papers on a narrow
-// or engineering topic, and the person used to be asked at once. Before anyone is asked, the wider scholarly indexes the 调研层
-// reads (field-papers.js) are searched as well, over a longer span of years. A paper with free full text there (arXiv, Europe PMC,
-// OpenReview) is read in full; any other is read from its abstract, marked 摘要, and its quote is still checked against that text.
-// No publisher page is ever downloaded from here.
-const WIDE = ['openalex', 'semanticscholar', 'arxiv', 'europepmc', 'openreview', 'doaj'];
+// 2026-12-04 (the person: 先自己查，现有文献确实不够时才找我要；我们接入了很多科研资料来源，要都用上): the open-full-text
+// catalogues above find few papers on a narrow or engineering topic, and the person used to be asked at once. Before anyone is
+// asked, every scholarly library the 调研层 itself reads (field-papers.js indexesFor: OpenAlex, Semantic Scholar, DBLP, arXiv,
+// Europe PMC, PubMed, DOAJ, OpenReview, Hugging Face Papers, HAL, Zenodo, Crossref, bioRxiv/medRxiv; CORE, IEEE Xplore and
+// Springer Nature when the person gave a key; Google Scholar when they turned it on) is searched too, over a longer span of years,
+// together with what the floor already holds (its own field study's papers, .bib files in 资料室). A paper with free full text
+// in an open archive (arXiv, Europe PMC, OpenReview) is read in full; any other is read from its abstract, marked 摘要, and its
+// quote is still checked against that text. No publisher page is ever downloaded from here.
 const WIDE_YEARS = 15;
-const WIDE_NAMES = { openalex: 'OpenAlex', semanticscholar: 'Semantic Scholar', arxiv: 'arXiv', europepmc: 'Europe PMC', openreview: 'OpenReview', doaj: 'DOAJ' };
 function wideIndexes() {
-  const all = require('./field-papers').indexesFor();
-  return Object.fromEntries(WIDE.filter(id => all[id]).map(id => [id, all[id]]));
+  return require('./field-papers').indexesFor();
 }
 function wideRecord(p) {
   let full = null;
@@ -262,17 +262,19 @@ function wideRecord(p) {
     aliases: [p.link, p.pdf, p.doi && 'https://doi.org/' + p.doi, p.arxiv && 'https://arxiv.org/abs/' + p.arxiv].filter(Boolean),
   }];
 }
-async function wideSearch(query, limit, fetcher, indexes, searched, now = new Date()) {
+async function wideSearch(query, limit, fetcher, indexes, searched, seeds = [], now = new Date()) {
   const fp = require('./field-papers');
-  const from = now.getFullYear() - WIDE_YEARS, groups = [], errors = [];
-  for (const [id, search] of Object.entries(indexes)) {
-    try {
-      groups.push({ from: id, items: (await search(query, Math.max(10, limit * 2), from, fetcher)).filter(p => p?.title) });
-      searched.add(WIDE_NAMES[id] || id);
-    } catch (error) { errors.push(error); }
-  }
-  if (!groups.length && errors.length) throw errors[0];
-  return fp.rank(fp.merge(groups), now.getFullYear()).filter(p => !p.retracted).flatMap(wideRecord);
+  const from = now.getFullYear() - WIDE_YEARS;
+  // the libraries are different hosts: asked side by side, each with its own timeout; one that is down is only skipped
+  const answers = await Promise.allSettled(Object.entries(indexes).map(async ([id, search]) => {
+    const items = (await search(query, Math.max(10, limit * 2), from, fetcher)) || [];
+    searched.add(fp.INDEX_NAMES?.[id] || id);
+    return { from: id, items: items.filter(p => p?.title) };
+  }));
+  const groups = answers.filter(a => a.status === 'fulfilled').map(a => a.value);
+  if (!groups.length && answers.length && !seeds.length) throw answers[0].reason;
+  const held = seeds.length ? [{ from: '本层已有', items: seeds.filter(p => p?.title).map(p => ({ ...p, foundational: true, seed: true })) }] : [];
+  return fp.rank(fp.merge([...held, ...groups]), now.getFullYear()).filter(p => !p.retracted).flatMap(wideRecord);
 }
 const { fold } = require('./paper-sources');
 async function perform({
@@ -287,6 +289,7 @@ async function perform({
   offline = false,
   persist = () => {},
   wide,
+  seeds = [],
 }) {
   const { order } = t;
   const notes = (t.papers ??= []);
@@ -518,12 +521,12 @@ async function perform({
   for (const query of indexes && Object.keys(indexes).length ? queries : []) {
     if (enough() || offline) break;
     let records;
-    try { records = await wideSearch(query, limit, fetcher, indexes, searched); }
+    try { records = await wideSearch(query, limit, fetcher, indexes, searched, seeds); }
     catch (error) { failed(error); continue; }
     await take(forNamed(records), limit);
   }
   // what was searched, so the person sees the floor looked for itself before asking
-  const searchedNote = queries.length ? '已用「' + queries.join('」「') + '」在' + ([...searched].slice(0, 6).join('、') || '文献库') + '检索。' : '';
+  const searchedNote = queries.length ? '已用「' + queries.join('」「') + '」在' + ([...searched].slice(0, 8).join('、') + (searched.size > 8 ? ' 等 ' + searched.size + ' 个库' : '') || '文献库') + '检索。' : '';
   if (pending().length) throw missing('指定的文献仍有原文未能读取：' + pending().slice(0, 4).join('、') + '。' + (problems[0] || '请补充可读原文或检索词'), retryable);
   if (!notes.length) throw missing(problems.length && !searched.size ? '全文或文献库暂时读不到。' + problems[0] : searchedNote + '没有找到能核对原句的相关文献，请补充检索词、开放全文链接或本地资料', retryable);
   if (required && notes.length < required) throw missing('本单已读 ' + notes.length + ' 篇，尚缺 ' + (required - notes.length) + ' 篇可核对的原文。' + searchedNote + '已保留摘录，可换检索词或补本地资料', retryable);
