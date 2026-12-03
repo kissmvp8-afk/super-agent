@@ -30,8 +30,15 @@ function markAppFrames(text) {
   );
 }
 
+// redaction.js leaves e-mail addresses and phone numbers alone; diagnostics promise to hide them too.
+const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const PHONE = /(?<![\w.:])(?:\+\d{1,3}[ -]?)?(?:1[3-9]\d{9}|\d{3,4}[ -]\d{3,4}[ -]\d{4})(?![\w.:])/g;
+function hidePersonal(text) {
+  return String(text || '').replace(EMAIL, '[邮箱]').replace(PHONE, '[手机号]');
+}
+
 function cleanLine(raw, limit = 300) {
-  const marked = markAppFrames(raw);
+  const marked = hidePersonal(markAppFrames(raw));
   const scrubbed = lessonText(marked, limit);
   if (!scrubbed) return '';
   if (blockingKinds(scrubbed).length > 0) return '[已脱敏内容]';

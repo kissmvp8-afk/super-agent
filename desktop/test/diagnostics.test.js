@@ -161,3 +161,14 @@ test('diagnostics: IPC handlers rate-limit client reports and export a valid red
   const direct = buildBundle({ log, appVersion: '0.5.1', now: new Date('2026-12-03T08:00:00Z') });
   assert.match(direct.filename, /^super-agent-diagnostics-\d{8}-\d{6}\.zip$/);
 });
+
+test('诊断日志也隐藏邮箱和手机号，但保留代码行号', () => {
+  const { cleanLine } = require('../src/diagnostics');
+  const out = cleanLine('登录失败 bob.lee@example.com 电话 13812345678 +86 13912345678 at [app:src:worker.js:12] code 1234567');
+  assert.ok(!out.includes('example.com'), out);
+  assert.ok(!out.includes('13812345678'), out);
+  assert.ok(!out.includes('13912345678'), out);
+  assert.ok(out.includes('[邮箱]') && out.includes('[手机号]'), out);
+  assert.ok(out.includes('worker.js:12'), out);
+  assert.ok(out.includes('1234567'), out);
+});
