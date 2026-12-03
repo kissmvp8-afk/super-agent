@@ -539,3 +539,23 @@ test('项目总管松绑：观点/背景线索不走无回复直建捷径；礼�
   }
 });
 
+
+test('总管路由补丁：明说的新需求仍走直建，推迟/搁置不建单，问进度的礼貌句不算请求，「对不对」不算纠错', () => {
+  for (const t of ['另外采集附近气温', '我想要一个暗色模式', '订单列表按时间倒序']) {
+    assert.equal(coordinator.explicitTaskRoute(t, []), true, t);
+  }
+  for (const t of ['先不做多模态', '改天再说', '这个先放一放', '暂时不加导出了', '算了不做了']) {
+    assert.equal(coordinator.explicitTaskRoute(t, []), false, t);
+  }
+  for (const t of ['请问改好了吗？', '能跑了吗？', '帮我查查进度？', '请问做完了吗', '可以查一下现在怎么样了吗？']) {
+    assert.equal(coordinator.isPoliteRequest(t), false, t);
+  }
+  for (const t of ['这样对不对', '你说的不对称性那段挺好']) {
+    assert.equal(coordinator.classifyCoordinatorTurn(t, { turns: 3 }).tier, 'fast', t);
+  }
+  assert.equal(coordinator.classifyCoordinatorTurn('不对，我要的是按月汇总', { turns: 3 }).tier, 'deep');
+  // the AI the person picked keeps its usual model on the fast tier
+  const pool = [{ id: 'claude', models: [{ model: 'sonnet' }, { model: 'haiku' }] }];
+  const mine = coordinator.pickCoordinatorJob(pool, { provider: 'claude' }, null, { tier: 'fast', preferFast: true });
+  assert.equal(mine.model, 'sonnet');
+});

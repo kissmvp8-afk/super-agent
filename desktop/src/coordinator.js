@@ -123,20 +123,25 @@ function bareGoOn(text) {
 // Polite requests phrased as questions ("能不能帮我把按钮改成蓝色？", "可以加个导出吗？") are actionable asks when the
 // coordinator AI classifies them as create_request, unlike pure status questions ("还在跑吗？", "为什么没动").
 const POLITE_REQUEST_RE = /^(?:请问|麻烦(?:你)?|可以|能|能不能|可不可以|帮我|请帮我).{0,10}(?:帮我|给我)?(?:把|将|给|加|添|新增|增加|改|修改|修|修复|做|实现|写|删|删除|去掉|优化|调整|换|生成|导出|跑|查|调研)/;
+// "请问改好了吗？" / "能跑了吗？" / "帮我查查进度？" ask how things stand, not for new work.
+const STATUS_ASK_RE = /(?:了(?:吗|么|没|没有)|好没|完没|进度|怎么样|如何了)[？?！!。.~～\s]*$|进度/;
 function isPoliteRequest(text) {
-  return POLITE_REQUEST_RE.test(String(text || '').trim());
+  const input = String(text || '').trim();
+  return POLITE_REQUEST_RE.test(input) && !STATUS_ASK_RE.test(input);
 }
 // Opinions, background clues, discussion prompts, and corrections belong to the coordinator AI's 4-way chat, never to the
 // zero-reply direct-ticket shortcut.
 const DISCUSSION_OR_CLUE_RE = /(?:我觉得|我认为|感觉|貌似|好像|听说|先聊聊|聊一?聊|讨论|商量|建议|思路|怎么看|合不合适|可行吗|行不行|是不是|数据源|数据集(?:来源|是|在|有)|参考(?:资料|论文|仓库)|不是(?:怎么算|这个意思|要你|让你))/;
-const EXPLICIT_ACTION_RE = /^(?:请|帮我|麻烦(?:你)?|先|再|把|将|给|做|做一个|做个|加|加一个|新增|增加|改|修改|修|修复|实现|开发|写|删|删除|去掉|优化|调整|换|生成|导出|调研|跑|训练|实验|继续把|接着把|刚才那个|上次那个)/;
+// Putting something off or dropping it ("先不做多模态", "改天再说", "先放一放") is not a new task.
+const DEFER_RE = /(?:先不|暂(?:时|且)不|不用做|不要做|别做|改天|以后再|回头再|再说(?:吧|了)?[。！!~～.\s]*$|放一放|先放着|算了)/;
+// The zero-reply direct-ticket shortcut: a plain request (routeCandidate, e.g. "另外采集附近气温"), a #id, or an open task's title,
+// minus opinions, clues, discussion and deferrals, which go to the coordinator AI's 4-way chat instead.
 function explicitTaskRoute(text, open = [], tuning = null) {
   const input = String(text || '').trim();
   if (!input || !routeCandidate(input, tuning || parseTuning(input), open.length)) return false;
   if (/#[\w-]+/.test(input)) return true;
   if (open.some(r => { const t = titleOf(r); return t.length >= 2 && input.includes(t); })) return true;
-  if (DISCUSSION_OR_CLUE_RE.test(input)) return false;
-  return EXPLICIT_ACTION_RE.test(input);
+  return !DISCUSSION_OR_CLUE_RE.test(input) && !DEFER_RE.test(input);
 }
 // A request title said inside 「」: its first line, cut with "…", with its own 「」 turned into “” so the brackets still pair up.
 function quoteTitle(text, max = 30) {
@@ -330,7 +335,7 @@ const COORDINATOR_DEFAULT = Object.freeze({ provider: 'antigravity', model: 'gem
 // Fast Q&A ranking for routine coordinator turns (low latency & quota-friendly).
 const FAST_COORDINATOR_RANKING = Object.freeze(['antigravity', 'deepseek', 'claude', 'glm', 'codex', 'kimi', 'grok']);
 const DEEP_REASON_RE = /(?:方案对比|对比.{0,12}方案|权衡|架构|技术路线|研究思路|实验设计|怎么设计|选哪个|可行性|根因|推导|证明|收敛|消融|基线设计|论文结构|投稿|拆解成|拆分一下|风险评估|利弊|优缺点)/;
-const CORRECTION_ESCALATE_RE = /(?:不是这个意思|理解错了|没理解|不对|不是怎么算|别把.{1,16}当成|说反了|答非所问|改错了|不是让你|不是要你)/;
+const CORRECTION_ESCALATE_RE = /(?:不是这个意思|理解错了|没理解|(?<!对)不对(?![称劲齐等])|不是怎么算|别把.{1,16}当成|说反了|答非所问|改错了|不是让你|不是要你)/;
 const FLOOR_SIGNAL_RES = [
   /调研|查资料|文献|综述|竞品/,
   /实验|训练|调参|消融|基线/,
@@ -370,7 +375,8 @@ function pickCoordinatorJob(availableAgents, preference = null, plannerId = null
     if (pref.model !== undefined && pref.model !== null && pref.model !== '' && (chosen.models || []).some(m => m.model === pref.model)) {
       return { provider: chosen.id, model: pref.model, level: pref.level || 'fast', tier };
     }
-    const level = pref.level === 'hard' ? 'hard' : tier === 'deep' ? 'normal' : preferFast ? 'light' : 'normal';
+    // the AI the person picked for this project keeps its usual model; only the tier is recorded
+    const level = pref.level === 'hard' ? 'hard' : 'normal';
     return { provider: chosen.id, model: providers.modelFor(chosen.id, level), level: pref.level || 'fast', tier };
   }
 

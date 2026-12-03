@@ -2172,8 +2172,12 @@ function registerActions() {
       const job = coordinatorJobFor(folder, [], routeOpts);
       if (!job) return null;
       // Fast Q&A by default; automatically escalates to a strong model on corrections, complex trade-offs, or multi-floor asks.
+      // An answer on a card is filed into it, not thought about anew: on the fast tier, the light model of the same AI, unless the person
+      // picked this project's coordinator model themselves (2026-12-02, user: the 小区总管 answers too slowly).
+      const chosen = folder && projectStore.get(folder)?.coordinatorModel;
+      const modelOf = j => (light && turnRoute.tier === 'fast' && !chosen ? providers.modelFor(j.provider,'light') || j.model : j.model);
       const ask = async j => {
-        const out = (await runAI(j.provider,prompt,{folder,mode:lightMode(j.provider),model:j.model,secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'})).tail;
+        const out = (await runAI(j.provider,prompt,{folder,mode:lightMode(j.provider),model:modelOf(j),secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'})).tail;
         return out && readable(out) ? out : null;
       };
       const got = await replyWithRelay(job, failed => coordinatorJobFor(folder, [failed], routeOpts), ask);
