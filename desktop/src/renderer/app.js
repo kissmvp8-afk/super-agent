@@ -172,6 +172,21 @@
     ui.toast.hidden = false;
     toastTimer = setTimeout(() => { ui.toast.hidden = true; }, 2600);
   }
+  // Enter sends, Shift+Enter is a new line. While an input method (拼音、日文…) is still composing, Enter only commits the
+  // characters: isComposing covers most cases, keyCode 229 covers WebKit/Chromium on macOS, where the committing Enter's keydown
+  // can arrive with isComposing already false.
+  function enterSends(ta, submit) {
+    let composing = false;
+    ta.addEventListener('compositionstart', () => { composing = true; });
+    ta.addEventListener('compositionend', () => { setTimeout(() => { composing = false; }, 0); });
+    ta.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.shiftKey || event.altKey) return;
+      if (event.isComposing || composing || event.keyCode === 229) return;
+      event.preventDefault();
+      submit();
+    });
+  }
+
   function autoGrow(ta, maxHeight = 160) {
     if (!ta) return;
     ta.style.height = 'auto';
@@ -756,9 +771,7 @@
     helperUi.send.disabled = !helperUi.input.value.trim();
     autoGrow(helperUi.input, 200);
   });
-  helperUi.input.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); helperUi.form.requestSubmit(); }
-  });
+  enterSends(helperUi.input, () => helperUi.form.requestSubmit());
   helperUi.form.addEventListener('submit', event => {
     event.preventDefault();
     const text = helperUi.input.value.trim();
@@ -6453,9 +6466,8 @@
   let projectDoing = null;
   api.onCoordinatorDoing?.(now => { if (projectDoing && now && now.folder === state.project?.folder) projectDoing.set(now); });
   ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 160); renderEmptyQuick(); });
-  ui.input.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); ui.composer.requestSubmit(); }
-  });
+  // (2026-12-03, user) Enter sends, as in every chat app; Shift+Enter starts a new line. Ctrl/⌘+Enter still sends.
+  enterSends(ui.input, () => { if (!ui.send.disabled) ui.composer.requestSubmit(); });
   ui.composer.addEventListener('submit', async event => {
     event.preventDefault();
     const text = ui.input.value;

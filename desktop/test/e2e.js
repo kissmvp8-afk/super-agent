@@ -1277,8 +1277,17 @@ read answer
     await page.locator('#input').fill('最多同时跑 2 个模块，只在卡住或完工时叫我');
     await page.getByRole('button', { name: '发送' }).click();
     await page.locator('#project-hub .hub-chip', { hasText: '最多同时做 2 个' }).waitFor();
+    // Enter sends and Shift+Enter is a new line (2026-12-03, user); while an input method composes, Enter only commits the characters.
+    await page.locator('#input').fill('现在进度');
+    await page.locator('#input').press('Shift+Enter');
+    assert.equal(await page.locator('#input').inputValue(), '现在进度\n', 'Shift+Enter starts a new line');
+    await page.locator('#input').evaluate(ta => ta.dispatchEvent(new CompositionEvent('compositionstart')));
+    await page.locator('#input').press('Enter');
+    assert.notEqual(await page.locator('#input').inputValue(), '', 'Enter while composing does not send');
+    await page.locator('#input').evaluate(ta => ta.dispatchEvent(new CompositionEvent('compositionend')));
     await page.locator('#input').fill('现在进度怎么样');
-    await page.getByRole('button', { name: '发送' }).click();
+    await page.waitForTimeout(20);
+    await page.locator('#input').press('Enter');
     await page.locator('#project-hub .hub-msg.coordinator', { hasText: '当前项目' }).waitFor();
     assert.equal((await page.evaluate(() => window.superAgent.listRequests())).length, requestsBefore, 'no request was made of either');
     assert.equal(await page.locator('#project-overview').isVisible(), false, 'what waits on you is only in 待你处理');
