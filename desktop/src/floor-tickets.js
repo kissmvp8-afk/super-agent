@@ -50,6 +50,53 @@ function sharedData(f, request, research) {
   }
   return hits.length === 1 ? hits[0] : null;
 }
+// What the approving lead needs to pick a room and its approved commands: not just the office ids (2026-12-03: a baseline order
+// stopped with "两间办公室仅提供了 ID"), but each office's goal, confirmed roadmap commands, protocol with its seeds, and the
+// rounds it has measured, so an order the records already answer is answered from them without running again.
+const clip = (v, n) => (typeof v === 'string' ? words(v, n) || undefined : undefined);
+function numbers(metrics) {
+  return Object.fromEntries(Object.entries(metrics || {}).filter(([k, v]) => /^[\w.\-/]{1,60}$/.test(k) && Number.isFinite(v)).slice(0, 12));
+}
+function officeBrief(f, id, s) {
+  const meta = f.roomMeta?.[id] || {}, rm = s?.roadmap, p = s?.protocol;
+  const rounds = (s?.rounds || []).filter((r) => r.run?.ok && r.data?.metrics && !r.sharedResult).slice(-3).map((r) => ({
+    round: r.n,
+    title: clip(r.title, 40),
+    metrics: numbers(r.data.metrics),
+    mode: r.data.mode == null ? undefined : clip(String(r.data.mode), 40),
+    precision: r.data.precision || undefined,
+    seed: Number.isFinite(r.trace?.seed) ? r.trace.seed : undefined,
+    checkpoint: r.checkpoint ? clip(String(r.checkpoint), 200) : undefined,
+    config: r.config ? words(JSON.stringify(r.config), 300) : undefined,
+    protocol: r.protocol?.id,
+    decided: r.step === 'decided',
+    conclusion: r.conclusion?.text ? clip(r.conclusion.text.split(/[。！？\n]/)[0], 120) : undefined,
+  }));
+  const brief = {
+    id,
+    direction: clip(meta.direction, 40) || clip(s?.goal, 60),
+    goal: clip(s?.goal, 300),
+    status: s?.status,
+    confirmed: s ? !!s.confirmed : undefined,
+    machine: s ? !!s.machine : undefined,
+    roadmap: rm ? { goal: clip(rm.goal, 200), thresholds: rm.thresholds, train: clip(rm.train, 500), eval: clip(rm.eval, 500),
+      notes: clip(rm.notes, 300), checkpoint: rm.checkpoint ? clip(String(rm.checkpoint), 200) : undefined } : undefined,
+    protocol: p ? { id: p.id, type: p.type, scope: p.scope, checkpoints: p.checkpoints, groups: p.groups?.slice(0, 20),
+      trainingSeed: p.trainingSeed, evaluationSeed: p.evaluationSeed, steps: p.steps } : undefined,
+    rounds: rounds.length ? rounds : undefined,
+    delivered: clip(f.deliveries?.[id]?.text, 600),
+  };
+  return JSON.parse(JSON.stringify(brief));
+}
+// A direct answer counts only when every number in it is one the office records hold: the lead may quote them, not invent.
+const NUM = /\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi;
+function grounded(answer, records) {
+  const text = words(answer, 1200);
+  const said = text.match(NUM) || [];
+  if (!said.length) return null;
+  const known = new Set((JSON.stringify(records).match(NUM) || []).map(Number));
+  return said.every((n) => known.has(Number(n))) ? text : null;
+}
 // The approval must be a decision the floor can act on: a status it knows and a reason. {} or null is no answer at all and goes on to
 // the next lead (offices.draft check) instead of leaving the person an empty to-do (2026-12-01 review).
 function ticketJson(text) {
@@ -180,6 +227,23 @@ class FloorTickets {
     await this.prepare(folder, t, to);
     return publicTicket(t);
   }
+  brief(folder, t, to) {
+    const from = this.floors.floor(folder, t.from), research = to.template === 'research' ? this.research() : null;
+    return {
+      text: t.text,
+      why: t.why,
+      kind: t.kind,
+      requester: from ? { floor: from.name, template: from.template, goal: clip(from.goal, 300), handoff: clip(from.handoff, 600) } : undefined,
+      receiver: { floor: to.name, template: to.template, goal: clip(to.goal, 300) },
+      available: to.handoff,
+      below: clip(this.floors.stairs?.(folder, to.id), 1500),
+      offices: to.requests.map((id) => officeBrief(to, id, research?.get(id))),
+      scope: t.scope,
+      room: t.room,
+      metric: t.metric,
+      clarification: t.clarification,
+    };
+  }
   change(folder) {
     this.floors.save();
     this.changed(folder);
@@ -192,23 +256,11 @@ class FloorTickets {
     this.resume?.(folder, t.source);
   }
   async prepare(folder, t, to, attempts = 2) {
+    const brief = this.brief(folder, t, to), offices = brief.offices;
     const prompt =
-      '你是收单层的拍板方。需要的实验写清配置、步数、评测和精度；文献优先复用已有原文，否则给出两组不同的公开检索词（可换同义词、上位主题、英文术语）。limit 是最多读几篇，minimum 是为回答问题至少需要的独立来源数。用户指定篇数时照办，没有指定时按证据需要决定，单篇直接对照也可以。已有合法资料也可用 [[项目或笔记库内的相对文献路径]]。执行员只做列出的步骤。用 JSON {"status":"accept|decline|unsure","reason":"理由","steps":["具体动作"],"room":"使用哪间研究办公室的已批准命令和协议，无法复用时留空","sources":["公开链接"],"search":"首选检索词","alternative":"换个角度的检索词","limit":6,"minimum":1,"paid":false}。现有交接和申请：' +
-      JSON.stringify({
-        text: t.text,
-        why: t.why,
-        kind: t.kind,
-        available: to.handoff,
-        offices: to.requests.map((id) => ({
-          id,
-          direction: to.roomMeta?.[id]?.direction,
-          thresholds: to.template === 'research' ? this.research().get(id)?.roadmap?.thresholds : undefined,
-        })),
-        scope: t.scope,
-        room: t.room,
-        metric: t.metric,
-        clarification: t.clarification,
-      });
+      '你是收单层的拍板方。需要的实验写清配置、步数、评测和精度；文献优先复用已有原文，否则给出两组不同的公开检索词（可换同义词、上位主题、英文术语）。limit 是最多读几篇，minimum 是为回答问题至少需要的独立来源数。用户指定篇数时照办，没有指定时按证据需要决定，单篇直接对照也可以。已有合法资料也可用 [[项目或笔记库内的相对文献路径]]。执行员只做列出的步骤。用 JSON {"status":"accept|decline|unsure","reason":"理由","steps":["具体动作"],"room":"使用哪间研究办公室的已批准命令和协议，无法复用时留空","sources":["公开链接"],"search":"首选检索词","alternative":"换个角度的检索词","limit":6,"minimum":1,"paid":false,"answer":"已有记录能回答时直接写结果，否则留空"}。' +
+      '下面 offices 是收单层每间办公室的目标、已确认的训练/评估命令、协议（含种子）和已跑出的实测记录，按这些资料选办公室和命令，不要因为只看到 ID 就停下。如果已有记录已经能回答这张单，在 answer 里直接写出结果（注明办公室、轮次、指标和数值，数值只能照抄记录），steps 写「引用已有实测记录」。真缺资料时才 unsure，并在 reason 里写清缺哪一项。现有交接和申请：' +
+      JSON.stringify(brief);
     try {
       for (let i = 0; i < attempts; i++) {
         // An answer that is not JSON at all goes on to the next lead at once (offices.draft check) instead of putting the ticket in
@@ -243,6 +295,13 @@ class FloorTickets {
           v.steps.some((s) => !words(s))
         )
           continue;
+        const answer = t.kind !== 'literature' && v.status === 'accept' && grounded(v.answer, offices.map((x) => [x.rounds, x.protocol]));
+        if (answer) {
+          if (to.requests.includes(v.room)) t.room = v.room;
+          t.order = { steps: [{ text: '引用已有实测记录', done: false }], sources: [] };
+          this.delivered(folder, t.id, answer);
+          return;
+        }
         if (t.kind === 'experiment' && !countedRun(v.steps.join(' '))) continue;
         const sources = [], unresolved = [];
         for (const label of Array.isArray(v.sources) ? v.sources.slice(0, 10) : []) {
@@ -403,4 +462,4 @@ class FloorTickets {
     this.receipt(folder, this.floors.floor(folder, t.from), t);
   }
 }
-module.exports = { countedRun, FloorTickets, publicTicket, sharedData, measurement };
+module.exports = { countedRun, FloorTickets, publicTicket, sharedData, measurement, officeBrief, grounded };
