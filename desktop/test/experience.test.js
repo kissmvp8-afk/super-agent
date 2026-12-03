@@ -32,32 +32,34 @@ test('sanitizeLesson scrubs private paths, blocks secrets/noise, and keeps porta
   assert.equal(paperLesson.portable, true);
 });
 
-test('extractFromModuleSteps filters one-off syntax typos, keeps reusable/repeated preflight, rescue, review, and user lessons', () => {
+test('extractFromModuleSteps keeps only problems that came back in two or more rounds, never one-off slips', () => {
+  const banner = '自动体检未通过（已直接退回修改，未消耗检查 AI 额度）：\n';
   const mod = {
     name: '导出表格',
     steps: [
-      { round: 1, outcome: 'changes', summary: '自动体检未通过（已直接退回修改，未消耗检查 AI 额度）：\n脚本 export.js 有语法错误：Unexpected token }' },
-      { round: 2, outcome: 'changes', summary: '自动体检未通过（已直接退回修改，未消耗检查 AI 额度）：\n自动测试（pytest）没有通过：AssertionError UTF-8 BOM missing' },
-      { round: 3, outcome: 'changes', summary: '金额列未保留两位小数' },
+      { round: 1, outcome: 'changes', summary: banner + '脚本 export.js 有语法错误：Unexpected token }' },
+      { round: 2, outcome: 'changes', summary: banner + '脚本 export.js 有语法错误：Unexpected token }' },
+      { round: 2, outcome: 'changes', summary: banner + '自动测试（pytest）没有通过：AssertionError UTF-8 BOM missing' },
+      { round: 3, outcome: 'changes', summary: banner + '自动测试（pytest）没有通过：AssertionError UTF-8 BOM missing' },
+      { round: 3, outcome: 'changes', summary: banner + 'TypeScript 类型检查没有通过：ExportRow 缺少 currency 字段' },
       { round: 4, outcome: 'changes', summary: '金额列未保留两位小数' },
-      { round: 5, outcome: 'changes', rescue: true, summary: 'TypeScript 编译失败：tsc 报 ExportRow 缺少 currency 字段' },
-      { round: 6, outcome: 'changes', kind: 'user', summary: '导出文件名必须带当日日期前缀' },
+      { round: 5, outcome: 'changes', summary: '金额列未保留两位小数' },
+      { round: 6, outcome: 'changes', summary: '导出文件名必须带当日日期前缀' },
       { round: 7, outcome: 'ok', summary: '全部通过' },
     ],
   };
   const lessons = exp.extractFromModuleSteps(mod);
-  // One-off syntax typo is ignored
+  // Syntax typos are never lessons, even when repeated
   assert.ok(!lessons.some(l => /Unexpected token/.test(l.text)));
-  // Reusable preflight finding (UTF-8 BOM) is kept and strips multiline banner cleanly
+  // A preflight line seen once (type check) or a remark seen once is not a lesson
+  assert.ok(!lessons.some(l => /ExportRow/.test(l.text)));
+  assert.ok(!lessons.some(l => /日期前缀/.test(l.text)));
+  // A preflight line seen in two rounds is kept, without the banner
   const preflightLesson = lessons.find(l => l.source === 'preflight-fixed');
   assert.ok(preflightLesson && /UTF-8 BOM/.test(preflightLesson.text));
   assert.doesNotMatch(preflightLesson.text, /已直接退回修改/);
   assert.ok(lessons.some(l => l.source === 'verified' && /两位小数/.test(l.text)));
-  assert.ok(lessons.some(l => l.source === 'rescue-fixed' && /ExportRow/.test(l.text)));
-  const userLesson = lessons.find(l => l.source === 'user-fixed');
-  assert.ok(userLesson);
-  assert.equal(userLesson.category, 'user');
-  assert.equal(userLesson.portable, false);
+  assert.equal(lessons.length, 2);
 });
 
 test('extractFromResearchRound distills failure->recovery, breakthroughs, and negative-result dead ends', () => {
@@ -159,7 +161,7 @@ test('Documents loop distills resolved review feedback, injects into later draft
       changed() {},
       publish: async () => {},
       experienceFor: (folder, query, cat) => exp.formatForPrompt(mem.matchGotchas(folder, query, { category: cat, limit: 4 })),
-      onExperience: doc => mem.noteGotchas(doc.folder, exp.extractFromDocumentReview(doc)),
+      onExperience: doc => { for (const lesson of exp.extractFromDocumentReview(doc)) mem.noteGotcha(doc.folder, lesson, lesson.source); },
       runAI: async (pid, prompt) => {
         if (pid === 'codex') {
           seenDraftPrompts.push(prompt);

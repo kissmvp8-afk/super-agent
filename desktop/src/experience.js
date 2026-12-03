@@ -1,7 +1,7 @@
 'use strict';
 // 全链路经验自动积累与闭环复用引擎 (2026-12-03):
 // Automatically distills concrete, verified, secret-scrubbed lessons from real failure→recovery loops across:
-//   1. Development modules (preflight catches, multi-round review fixes, rescue/failover recoveries, user rejection fixes);
+//   1. Development modules (checker objections or preflight lines that came back in two or more rounds, then fixed);
 //   2. Scientific research rounds (OOM/CUDA/NaN/env recovery, verified breakthroughs, negative-result dead ends);
 //   3. Survey & paper reviews (evidence/citation/comparison objections resolved in later revisions).
 // Zero extra AI tokens by default (deterministic distillers), with semantic near-duplicate merging and relevance-ranked retrieval.
@@ -37,8 +37,7 @@ const PAPER_RE = /\b(?:bibtex|latex|citation|cite|arxiv|doi|openreview|table|fig
 const PORTABLE_TECH_RE = /\b(?:cuda|oom|out of memory|vram|cudnn|nccl|pytorch|torch|slurm|pytest|typescript|tsc|utf-?8|bom|sqlite|electron|node-pty|bibtex|latex|openreview|gradient|checkpoint|batch[_ ]?size|circular)\b|显存溢出|梯度累积|循环依赖|编码乱码|随机种子/i;
 // One-off typo errors that should only enter memory if repeated across >= 2 rounds.
 const ONE_OFF_TYPO_RE = /有语法错误|合并冲突标记|是空的，像是没写完|JSON 文件 .+ 格式有语法错误/;
-// Reusable preflight findings worth retaining even after a single fix.
-const REUSABLE_PREFLIGHT_RE = /项目硬门禁拦截|微实验探针|TypeScript 类型检查|Go 静态检查|Rust 编译检查|自动打开网页试跑|UTF-?8|BOM|循环依赖|ModuleNotFoundError|ImportError|CUDA|OOM/i;
+const PREFLIGHT_RE = /自动体检未通过|自动测试（|有语法错误|合并冲突标记|微实验探针|类型检查|自动打开网页试跑|项目硬门禁拦截/;
 
 function cleanLine(text, limit = 160) {
   return String(text || '')
@@ -150,101 +149,45 @@ function extractSignalLines(summary) {
 }
 
 // 1. Development module distiller: runs after a module reaches accepting/done.
-// Captures:
-//   - Preflight failures that were actually fixed on a later round (even in 1 rework round!);
-//   - Review objections repeated across >= 2 rounds OR resolved via rescue/failover;
-//   - User acceptance rejection feedback that was fixed and subsequently passed.
+// A lesson is a problem — a checker's objection, or a concrete line of the zero-token preflight report — that came back in at
+// least two rounds and was then fixed. A one-off slip is not a lesson, and every lesson takes a place in later prompts of this
+// project. The user's own rejection reasons are not repeated here: rememberFeedback (main.js) already keeps them.
 function extractFromModuleSteps(mod) {
   if (!mod || !Array.isArray(mod.steps) || !mod.steps.length) return [];
   const name = cleanLine(mod.name || '模块', 32);
-  const steps = mod.steps;
   const lessons = [];
   const push = item => {
     const s = sanitizeLesson(item, { module: name });
     if (s && !lessons.some(x => isNearDuplicate(x.text, s.text))) lessons.push(s);
   };
-
-  // (a) Preflight catches resolved in later rounds: ignore one-off syntax/conflict typos unless repeated across >= 2 rounds;
-  // retain reusable project-gate / probe / environment / test rules once fixed.
-  const preflightRounds = new Map();
-  for (const s of steps) {
+  const seen = new Map();
+  for (const s of mod.steps) {
     if (s.outcome !== 'changes') continue;
     const summary = String(s.summary || '');
-    const isPreflight = /自动体检未通过|自动测试（|有语法错误|合并冲突标记|微实验探针|类型检查|自动打开网页试跑|项目硬门禁拦截/.test(summary);
-    if (!isPreflight) continue;
-    const lines = extractSignalLines(summary);
-    for (const line of lines.slice(0, 2)) {
-      const key = line.toLowerCase().slice(0, 60);
-      const entry = preflightRounds.get(key) || { line, rounds: new Set() };
+    const preflight = PREFLIGHT_RE.test(summary);
+    for (const line of extractSignalLines(summary).slice(0, preflight ? 2 : 1)) {
+      if (preflight && ONE_OFF_TYPO_RE.test(line)) continue;
+      const key = line.replace(/\s+/g, '').toLowerCase().slice(0, 60);
+      if (key.length < 6) continue;
+      const entry = seen.get(key) || { line, preflight, rounds: new Set() };
       entry.rounds.add(Number(s.round) || 1);
-      preflightRounds.set(key, entry);
+      seen.set(key, entry);
     }
   }
-  for (const { line, rounds } of preflightRounds.values()) {
-    const repeated = rounds.size >= 2;
-    const reusable = !ONE_OFF_TYPO_RE.test(line) && REUSABLE_PREFLIGHT_RE.test(line);
-    if (!repeated && !reusable) continue;
-    push({
-      text: `「${name}」体检曾拦截：${line.slice(0, 95)}（后续已修复通过）`,
+  for (const { line, preflight, rounds } of seen.values()) {
+    if (rounds.size < 2) continue;
+    push(preflight ? {
+      text: `「${name}」体检反复拦截：${line.slice(0, 95)}（后续已修复通过）`,
       trigger: line.slice(0, 85),
       fix: `在「${name}」返工修复并通过自动体检`,
       source: 'preflight-fixed',
+    } : {
+      text: `「${name}」曾踩坑：${line.slice(0, 95)}`,
+      trigger: line.slice(0, 85),
+      fix: '多轮返工修复后通过复核',
+      source: 'verified',
     });
   }
-
-  // (b) Repeated review objections across >= 2 distinct rounds, OR rescued/failover recovery
-  const seenReview = new Map();
-  for (const s of steps) {
-    if (s.outcome !== 'changes') continue;
-    const summary = String(s.summary || '');
-    if (/^自动体检未通过/.test(summary.trim())) continue;
-    const line = extractSignalLines(summary)[0] || '';
-    if (!line) continue;
-    const key = line.replace(/\s+/g, '').toLowerCase().slice(0, 60);
-    if (key.length < 6) continue;
-    const entry = seenReview.get(key) || { line, rounds: new Set(), userFeedback: false, rescued: false };
-    entry.rounds.add(Number(s.round) || 1);
-    if (s.rescue || s.failover || s.helper) entry.rescued = true;
-    if (s.kind === 'user' || s.source === 'user' || /^用户(?:验收|退回|反馈)/.test(line)) entry.userFeedback = true;
-    seenReview.set(key, entry);
-  }
-  for (const { line, rounds, userFeedback, rescued } of seenReview.values()) {
-    if (userFeedback) {
-      push({
-        text: `「${name}」用户退回要求：${line.slice(0, 95)}`,
-        trigger: line.slice(0, 85),
-        fix: '按用户验收要求修正并通过',
-        category: 'user',
-        source: 'user-fixed',
-        portable: false,
-      });
-    } else if (rounds.size >= 2 || (rescued && (ENV_RE.test(line) || TEST_RE.test(line) || BUILD_RE.test(line)))) {
-      push({
-        text: `「${name}」曾踩坑：${line.slice(0, 95)}`,
-        trigger: line.slice(0, 85),
-        fix: rescued ? '换思路/接力修复后通过验收' : '多轮返工修复后通过复核',
-        source: rescued && rounds.size < 2 ? 'rescue-fixed' : 'verified',
-      });
-    }
-  }
-
-  // (c) Explicit user acceptance rejection note on module state (if present and module later passed)
-  if (Array.isArray(mod.userRejections)) {
-    for (const note of mod.userRejections.slice(-2)) {
-      const cleaned = cleanLine(note, 100);
-      if (cleaned.length >= 6 && !GENERIC_NOISE.test(cleaned)) {
-        push({
-          text: `「${name}」用户要求：${cleaned}`,
-          trigger: cleaned.slice(0, 85),
-          fix: '返工满足用户要求',
-          category: 'user',
-          source: 'user-fixed',
-          portable: false,
-        });
-      }
-    }
-  }
-
   return lessons.slice(0, 4);
 }
 

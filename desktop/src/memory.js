@@ -100,7 +100,7 @@ class Memory {
     this.now = now;
     const loaded = load(file);
     this.items = loaded.items;     // [{kind, text, source, at, times}]
-    this.gotchas = loaded.gotchas; // { [projectFolder]: [{ text, at, source, category, trigger, fix, module, count, hits, portable, pinned }] }
+    this.gotchas = loaded.gotchas; // { [projectFolder]: [{ text, at, source, category, trigger, fix, module, count, hits, portable }] }
   }
 
   list() { return this.items.map(({ kind, text, source, times }) => ({ kind, text, source, times })); }
@@ -240,14 +240,6 @@ class Memory {
     this.gotchas[folder] = list.slice(0, MAX_GOTCHAS);
     this.save();
     return true;
-  }
-
-  noteGotchas(folder, entries = [], source = 'verified') {
-    let added = 0;
-    for (const entry of Array.isArray(entries) ? entries : []) {
-      if (this.noteGotcha(folder, entry, source)) added += 1;
-    }
-    return added;
   }
 
   forgetGotcha(folder, text) {
