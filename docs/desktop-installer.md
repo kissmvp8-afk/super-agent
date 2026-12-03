@@ -33,8 +33,8 @@ CI 的 `desktop-installer`：打包 → 静默安装（`/S /D=…`）→ 用 Pla
 ## 还没做
 
 * 代码签名：没有签名证书，Windows 第一次打开时可能提示“未知发布者”，需要点“仍要运行”。
-* 自动更新。
-* macOS 安装包。
+* 软件内更新：桌面端已能检查新版本并做 SHA-256 校验下载，但仍需用户手动运行安装包（不会静默替换）。
+* macOS 正式签名与公证：CI 与发布流水线已有 macOS 打包任务和 `desktop/build/entitlements.mac.plist`，等提供苹果开发者证书后再启用。
 
 ## Mac
 
@@ -42,7 +42,7 @@ CI 的 `desktop-installer`：打包 → 静默安装（`/S /D=…`）→ 用 Pla
 
     xcode-select --install          # 已经装过会提示，跳过
     brew install node@24 python@3.12 git
-    git clone --branch claude/kind-mayer-3ruiks https://github.com/kissmvp8-afk/super-agent.git
+    git clone https://github.com/kissmvp8-afk/super-agent.git
     cd super-agent/desktop
     ./build/build-mac.sh            # 装依赖、跑测试、打包，得到 dist/SuperAgent-<版本>-mac-<arm64 或 x64>.dmg
 

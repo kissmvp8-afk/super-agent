@@ -1,4 +1,26 @@
-# Super Agent 开发工作台（框架原型）
+# Super Agent
+
+Super Agent 是一个**桌面端 AI 多智能体工作台**（Electron + 本地 Python 后端）：用「楼层」组织需求，由总管拆分任务，调度 Claude / Codex / Gemini 等助手协作，并自动积累经验。公开安装包见 [super-agent-releases](https://github.com/kissmvp8-afk/super-agent-releases)，桌面端自带版本检查与 SHA-256 校验下载。
+
+## 快速开始（桌面端）
+
+    cd desktop && npm ci && npm start       # 需要 Node 24+、Python 3.10+、git
+    cd desktop && npm test                  # 桌面端测试（在 desktop 目录里跑）
+    python3 -m unittest discover -s tests -v
+
+安装与打包（Windows / macOS）见 [docs/desktop-installer.md](docs/desktop-installer.md)，开发约定见 [CLAUDE.md](CLAUDE.md) 与 [desktop/README.md](desktop/README.md)。
+
+## 代码地图：哪些在用，哪些搁置
+
+| 区域 | 状态 | 说明 |
+| --- | --- | --- |
+| `desktop/src/`（主进程、`*-actions.js` 领域 IPC、`diagnostics.js`、`app-update.js`）与 `desktop/src/renderer/` | 活跃 | 桌面端本体 |
+| `super_agent/local_*.py` | 活跃 | 桌面端调用的本地 Python 后端 |
+| 其余 `super_agent/`（服务器账本、交接队列、Hub、飞书、派发桥接等） | **搁置（HOLD）** | 早期服务器原型，仅保留测试与文档，不属于桌面产品 |
+
+下面的「早期服务器原型」一节描述的是搁置部分，不代表桌面端能力。
+
+## 早期服务器原型（搁置）
 
 本仓库是开发者自己使用的 Agent 开发与交付工作台的早期可运行骨架，不是交给客户使用的平台，也不是生产版。当前 Python 标准库实现不依赖外部网络或模型。
 

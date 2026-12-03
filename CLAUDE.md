@@ -119,3 +119,10 @@ Python（仓库根目录，Python 3.10+）：
 - **macOS 从 Finder 启动 PATH 很短**：`shell-env.js` 会补；改 AI 程序探测逻辑时注意。
 - 版本号分散在：`desktop/package.json`（桌面）、`desktop/android/AndroidManifest.xml`（安卓，当前写 0.5.1，但公开发布的 apk 是 0.5.0）、`super-agent-releases/README.md`（对外说明）。
 - 改了界面/功能，对外更新记录写在 `super-agent-releases/README.md`，格式看 `CHANGELOG-GUIDE.md`。
+
+## 近期新增模块（桌面端）
+
+* `desktop/src/diagnostics.js`：全局崩溃兜底、脱敏滚动日志、一键导出诊断包（渲染端 `renderer/diagnostics.js`）。
+* `desktop/src/app-update.js`：软件自身版本检查与 SHA-256 校验下载（只认 `desktop-v*` 标签）。
+* `desktop/src/{permit,role,github,preview}-actions.js`：从 `main.js` 拆出的领域 IPC；渲染端对应 `permits-drawer.js`、`phone-drawer.js`、`quick-palette.js`、`code-viewer.js`。
+* CI / 发布流水线已含 macOS 打包任务（签名与公证待证书）。
