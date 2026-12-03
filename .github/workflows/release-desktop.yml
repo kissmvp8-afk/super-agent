@@ -75,4 +75,45 @@ jobs:
           Other systems and an AI-assistant install guide: docs/install-for-agents.md
           "@
           gh release create "desktop-v$version" "dist/$($setup.Name)" "dist/$($setup.Name).sha256" `
-            --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Super Agent desktop $version (Windows)" --notes $notes
+            --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Super Agent desktop $version" --notes $notes
+
+  macos:
+    needs: windows
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: '24'
+      - name: Install locked dependencies and verify tests
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          node test/e2e.js
+      - name: Build Tailscale helper and macOS .dmg
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          node build/build-tailnet.js
+          npx electron-builder --mac --publish never
+      - name: Compute sha256 and upload macOS .dmg to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          dmg=$(ls dist/SuperAgent-*-mac-*.dmg | head -n 1)
+          base=$(basename "$dmg")
+          hash=$(shasum -a 256 "$dmg" | awk '{print $1}')
+          printf "%s  %s\n" "$hash" "$base" > "dist/${base}.sha256"
+          gh release upload "desktop-v${version}" "$dmg" "dist/${base}.sha256" --repo "$GITHUB_REPOSITORY" --clobber
