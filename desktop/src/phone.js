@@ -651,7 +651,9 @@ class PhoneLink {
         if (key.startsWith('patrol:')) previous.add('patrol:' + patrolId(key.slice(7)));
         else if (/^[0-9a-f]{16}:/.test(key)) oldRooms.add(key.slice(0,key.lastIndexOf(':')));
       }
-      for (const it of districtView(projects, s).items) {
+      const view = districtView(projects, s);
+      for (const id of view.held || []) now.add(id);   // set aside (request-snooze.js): told by its own reminder, not as news
+      for (const it of view.items) {
         if (muted.has(it.project)) continue;
         now.add(it.id);
         if (previous && !previous.has(it.id) && !oldRooms.has([it.project,it.request,it.kind].join(':'))) fresh.push({
@@ -671,6 +673,13 @@ class PhoneLink {
       return messages;
     })();
     try { return await this.checking; } finally { this.checking = null; }
+  }
+
+  // A reminder the app says on its own (「先放几天」 whose day has come, request-snooze.js): { title, body, url, tag } to every phone
+  // that turned notifications on, and to the Android app's inbox.
+  remind(message) {
+    if (!message || typeof message.title !== 'string') return Promise.resolve([]);
+    return this._tell({ title: message.title.slice(0, 80), body: String(message.body || '').slice(0, 200), url: String(message.url || '/'), tag: String(message.tag || 'remind') });
   }
 
   // one message to every phone that turned notifications on; a phone whose subscription is gone is forgotten for this

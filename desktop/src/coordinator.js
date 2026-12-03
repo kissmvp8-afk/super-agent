@@ -7,6 +7,7 @@
 //   - 3-way Coordinator triage prompt & strict JSON parser (answer / route_existing / propose / create_request)
 
 const providers = require('./providers');
+const { dayLabel: snoozeDay } = require('./request-snooze');
 
 const COORD_START = '<<<COORD_JSON';
 const COORD_END = 'COORD_JSON>>>';
@@ -217,8 +218,10 @@ async function routeRequest(text, requests, messages, classify) {
 }
 
 // Group every request in the project into 4 human-attention Overview buckets (with 7-day auto-archive for applied items).
-function buildOverview(requests, { workByRequest = {}, runningSet = new Set(), planningSet = new Set(), now = Date.now() } = {}) {
-  const buckets = { waiting: [], review: [], working: [], done: [], archived: [] };
+// snoozed: request id -> the time it comes back (「这条先放 3 天」, request-snooze.js); such a request waits in 「先放着」, not in
+// waiting or review, until then. Running work stays under working, and a finished one under done.
+function buildOverview(requests, { workByRequest = {}, runningSet = new Set(), planningSet = new Set(), snoozed = {}, now = Date.now() } = {}) {
+  const buckets = { waiting: [], review: [], working: [], done: [], archived: [], snoozed: [] };
 
   for (const item of requests || []) {
     const id = item.id || item.request;
@@ -246,7 +249,10 @@ function buildOverview(requests, { workByRequest = {}, runningSet = new Set(), p
       finishedAt: w ? (w.finished_at || w.finishedAt || null) : null,
     };
 
-    if (accepting || failed) {
+    const until = Object.hasOwn(snoozed, id) ? Number(snoozed[id]) : 0;
+    if (until > now && !base.applied && !isRunning && !isPlanning) {
+      buckets.snoozed.push({ ...base, kind: 'snoozed', until, badge: '先放着 · ' + snoozeDay(until) + '提醒你' });
+    } else if (accepting || failed) {
       const detail = accepting && failed
         ? `${accepting} 个等你验收，${failed} 个卡住需看`
         : accepting ? `${accepting} 个模块等你验收`
@@ -281,6 +287,7 @@ function buildOverview(requests, { workByRequest = {}, runningSet = new Set(), p
     activeCount: buckets.working.length,
     doneCount: buckets.done.length,
     archivedCount: buckets.archived.length,
+    snoozedCount: buckets.snoozed.length,
     totalCount: (requests || []).length,
   };
 }

@@ -192,6 +192,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
     ...(data.removeTopicId ? { removeTopicId: String(data.removeTopicId) } : {}),
   } : {}),
   saveProjectPacing: patch => ipcRenderer.invoke('project:pacing-save', patch && typeof patch === 'object' ? patch : null),
+  unsnoozeRequest: request => ipcRenderer.invoke('project:unsnooze', String(request || '')),
   sendCoordinator: (text, images, floor, ref = null) => ipcRenderer.invoke('coordinator:send', String(text || ''),
     Array.isArray(images) ? images.slice(0, 4).map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : null,
     typeof floor === 'string' ? floor : null, ref),

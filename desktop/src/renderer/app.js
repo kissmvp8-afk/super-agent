@@ -6959,7 +6959,29 @@
       c.append(link('×', () => updatePacing({ proposeFirst: false })));
       chips.append(c);
     }
+    // 「这条先放 3 天」: each request set aside, with the day it comes back; × brings it back now.
+    for (const s of hub.snoozes || []) {
+      const d = new Date(s.until);
+      const title = Array.from(s.title || '').length > 14 ? Array.from(s.title).slice(0, 13).join('') + '…' : (s.title || '一条需求');
+      const c = el('span', 'hub-chip', '先放着：「' + title + '」· ' + (d.getMonth() + 1) + '月' + d.getDate() + '日提醒');
+      if (api.unsnoozeRequest) c.append(link('×', () => unsnooze(s.id)));
+      chips.append(c);
+    }
     return chips;
+  }
+
+  async function unsnooze(id) {
+    hubError = '';
+    hubNote = '';
+    try {
+      projectHub = await api.unsnoozeRequest(id);
+      hubNote = '拿回来了。';
+      renderProjectOverview();
+      renderProjectHub();
+    } catch (error) {
+      hubError = plainError(error);
+      renderProjectHub();
+    }
   }
 
   async function updatePacing(patch) {

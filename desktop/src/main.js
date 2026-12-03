@@ -68,6 +68,7 @@ const requestScope = require('./request-scope');
 const intents = require('./assistant-intents');
 const ideaGuide = require('./idea-guide');
 const contextRules = require('./context-rules');
+const snooze = require('./request-snooze');   // 「这条先放 3 天」
 const riskClassifier = require('./risk-classifier');
 const { Notifier } = require('./notify');
 const reportDigest = require('./report-digest');
@@ -403,7 +404,7 @@ function districtInputs() {
     triggers: Array.isArray(d.triggers) ? d.triggers.slice(0, 4).map(t => String(t).slice(0, 40)) : [],
     checks: Array.isArray(d.checks) ? d.checks.slice(0, 4).map(c => ({ level: c.level === 'must' ? 'must' : 'advice', text: String(c.text || '').slice(0, 80) })) : [],
   }));
-  return { seen: seenStore().data, districtName:settings.districtName, budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null, expertDrafts,
+  return { seen: seenStore().data, snoozed: projectStore ? projectStore.snoozedNow() : {}, districtName:settings.districtName, budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null, expertDrafts,
     planningNow:[...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]) };
 }
 
@@ -3132,9 +3133,10 @@ function registerActions() {
     try { requests = await requireBackend().request('request.list', { folder }); } catch { return { requests: [], overview: null }; }
     const runningSet = new Set(worker ? worker.current().map(a => a.request) : []);
     const planningSet = new Set([...planning.keys()].map(k => k.split('\u0000')[0]));
+    const snoozed = Object.fromEntries((projectStore?.get(folder).snoozes || []).map(x => [x.id, x.until]));
     return {
       requests,
-      overview: coordinator.buildOverview(requests, { runningSet, planningSet }),
+      overview: coordinator.buildOverview(requests, { runningSet, planningSet, snoozed }),
     };
   }
 
@@ -3182,6 +3184,17 @@ function registerActions() {
     }
     send('coordinator:changed', { folder: project.folder });
     return { ...(await projectHubView(project.folder)), compacted: saved.compacted, archivedTopic: saved.archivedTopic };
+  });
+
+  // × on a 「先放着」 chip: back now.
+  handle('project:unsnooze', async request => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    if (typeof request !== 'string') throw new Error('请求格式不对');
+    projectStore.unsnooze(project.folder, request);
+    send('coordinator:changed', { folder: project.folder });
+    tellPhone('district');
+    return projectHubView(project.folder);
   });
 
   handle('project:pacing-save', async patch => {
@@ -3271,6 +3284,36 @@ function registerActions() {
       if (res?.created) await offerPrep(project, cleanText, res.created).catch(() => {});
       return res;
     } finally { routing.delete(project.folder); }
+  }
+
+  // 「这条先放 3 天」/「取消先放」(request-snooze.js): said to the project assistant, answered without any AI.
+  async function snoozeTurn(project, cleanText, aside, floor) {
+    const folder = project.folder;
+    projectStore.appendMessage(folder, { role: 'user', text: cleanText });
+    const all = await callIn(folder, 'request.list', { all: true });
+    const open = openForRouting(folder, all).filter(r => !floor || floorFor(folder, r.id) === floor);
+    const p = projectStore.get(folder);
+    // 「取消先放」 with no title: the one set aside, when there is only one
+    const asideNow = open.filter(r => p.snoozes.some(x => x.id === r.id));
+    const target = snooze.pickTarget(aside, aside.cancel && !aside.id && !aside.title && asideNow.length ? asideNow : open, p.messages);
+    let text, requestId = null;
+    if (target.ask) text = target.ask;
+    else {
+      const r = target.request, title = snooze.shortTitle(r.text, 24);
+      requestId = r.id;
+      if (aside.cancel) {
+        text = projectStore.unsnooze(folder, r.id) ? '好，「' + title + '」不放了，有要你处理的会照常出现在待你处理里。' : '「' + title + '」没有在先放着。';
+      } else {
+        const saved = projectStore.snooze(folder, r.id, { until: snooze.untilFor(aside.days), days: aside.days, title: r.text });
+        const busy = (worker && worker.busy(r.id)) || [...planning.keys()].some(k => k.split('\u0000')[0] === r.id);
+        text = '好，「' + title + '」先放 ' + aside.days + ' 天，' + snooze.dayLabel(saved.until) + '上午 9 点在这里和手机上提醒你。这期间它不出现在待你处理里'
+          + (busy ? '；它手上的活还会做完，做完也不打扰你' : '') + '。想提前拿回来，点上面「先放着」旁边的 ×，或者说「取消先放」。';
+      }
+    }
+    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'snooze', text, ...(requestId ? { requestId } : {}) });
+    send('coordinator:changed', { folder });
+    tellPhone('district');
+    return { hub: await projectHubView(folder), reply, created: null, state: appState() };
   }
 
   // ---- the project assistant doing what buttons used to do ---------------------------------------------------------------
@@ -3451,6 +3494,8 @@ function registerActions() {
     if (!images?.length) {
       const acted = await assistantIntent(project, cleanText, floor);
       if (acted) return acted;
+      const aside = snooze.parse(cleanText);
+      if (aside) return snoozeTurn(project, cleanText, aside, floor);
     }
     // 「放到 GitHub 上」 is said to the project assistant, not a button on the page (user, 2026-12-01). Creating the repository is
     // still the user's own yes: the reply carries the button that does it (github:publish), with the name it will use.
@@ -4107,6 +4152,24 @@ function tellPhone(kind, request) {
   if (phone) phone.notify(kind, request);
 }
 
+// 「先放几天」 whose day has come (request-snooze.js): said once in the project chat and on the phone, then it is back in 待你处理.
+// One finished or dropped in the meantime is let go without a word. A computer that slept through the day says it on waking.
+async function remindSnoozed() {
+  if (!projectStore) return;
+  for (const due of projectStore.takeDueSnoozes()) {
+    let item = null;
+    try { item = (await requireBackend().request('request.list', { folder: due.folder, all: true })).find(r => r.id === due.id); } catch { /* folder gone */ }
+    if (!item || item.work?.applied) continue;
+    const title = snooze.shortTitle(item.text || due.title, 24);
+    projectStore.appendMessage(due.folder, { role: 'coordinator', kind: 'snooze-due', requestId: due.id,
+      text: '「' + title + '」' + (due.days ? '放了 ' + due.days + ' 天，' : '') + '到日子了，提醒你一下。它已回到待你处理里，点开就能接着做；还想再放，就说「这条再放 3 天」。' });
+    send('coordinator:changed', { folder: due.folder });
+    tellPhone('district');
+    if (phone) phone.remind({ title: '到日子了：' + title, body: path.basename(due.folder) + ' · 先放着的需求回来了',
+      url: '/#open=' + projectId(due.folder) + ':' + due.id, tag: 'snooze' + due.id }).catch(() => {});
+  }
+}
+
 // While any request is being worked on, the computer is kept from sleeping (the screen may still turn off); released when all stop.
 function stayAwake() {
   const busy = Boolean((worker && worker.busy()) || (building && building.busy()));
@@ -4670,7 +4733,8 @@ app.whenReady().then(async () => {
   const clean = () => cleaner.tick().catch(() => {});
   setInterval(clean, 60000).unref();
   setInterval(()=>building?.maintain?.().catch(()=>{}),60000).unref();
-  clean(); check();
+  setInterval(() => remindSnoozed().catch(() => {}), 60000).unref();
+  clean(); check(); remindSnoozed().catch(() => {});
   createWindow();
   budget.update();
   resumeWork();
