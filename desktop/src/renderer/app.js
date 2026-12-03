@@ -3722,7 +3722,8 @@
 
   // ---- 授权记录 & 用手机连接 (permits-drawer.js, phone-drawer.js) ---------------------------------------------------------------
   const { openPermits } = window.createPermitsDrawer({
-    ui, api, el, button, glide, dayTime, plainError,
+    ui, api, el, button, glide, plainError,
+    dayTime: ms => dayTime(ms),   // dayTime is defined further down: looked up when used, not here
     getRequest: id => requestsById.get(id),
     closeOver, refreshHeader, showToast,
   });
