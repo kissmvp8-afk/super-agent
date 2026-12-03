@@ -255,6 +255,31 @@ class LedgerTests(unittest.TestCase):
         self.assertIn('保存后不会提示', recheck['prompt'])
         self.assertEqual((recheck['since'], recheck['commit']), (first, second))   # the app shows the checker this diff
 
+    def test_the_same_writer_can_go_on_in_its_own_session_with_a_shorter_prompt(self):
+        self.start()
+        write = self.begin()
+        follow = write['followup']   # offered from the first round: the desktop only uses it when it holds a session to go on with
+        self.assertIn('接着上一轮的会话', follow)
+        self.assertNotIn('做一个记账小工具', follow)   # the request is already in that session
+        self.assertIn(local_work.RESULT_START, follow)   # still reports in the marked format
+        self.ledger.finish('r1', write['step'], 'ok', output=result(), commit='a' * 40, files=['modules/ledger-entry/app.js'])
+        check = self.begin()
+        self.assertNotIn('followup', check)   # a checker always starts afresh
+        self.ledger.finish('r1', check['step'], 'ok', output=review('changes', ['保存后不会提示'], ('pass',)))
+        again = self.begin()
+        self.assertIn('这是返工', again['followup'])
+        self.assertIn('保存后不会提示', again['followup'])
+        self.assertIn('modules/ledger-entry/', again['followup'])   # the folder rule is said every round
+        self.assertLess(len(again['followup']), len(again['prompt']))
+
+    def test_an_ai_taking_a_module_over_gets_no_session_to_go_on_with(self):
+        self.start()
+        helpers = [{'provider': 'claude', 'model': 'opus'}, {'provider': 'codex', 'model': None}, {'provider': 'antigravity', 'model': 'g'}]
+        self.fail_three_rounds(helpers)
+        rescue = self.ledger.next('r1', '做一个记账小工具', helpers=helpers, now=T0 + 5)
+        self.assertEqual(rescue['action'], 'write')
+        self.assertNotIn('followup', rescue)
+
     def fail_three_rounds(self, helpers=()):
         for _ in range(3):
             write = self.ledger.next('r1', '做一个记账小工具', helpers=helpers, now=T0 + 1)

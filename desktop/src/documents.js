@@ -33,9 +33,9 @@ function handoff(template, data) {
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, handsOff = () => 'watch' }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch' }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, handsOff });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff });
   }
   _handsOff() {
     const level = typeof this.handsOff === 'function' ? this.handsOff() : this.handsOff;
@@ -333,10 +333,13 @@ class Documents extends FloorRuns {
         const extraNotes = s.userNotes?.length
           ? await require('./floor-materials').formatNotesPrompt(s.folder, s.userNotes, this.vaultOf?.(s.folder))
           : '';
+        const exp = s.step === 'draft' && typeof this.experienceFor === 'function'
+          ? (this.experienceFor(s.folder, s.goal, s.paper ? 'paper' : 'review') || '')
+          : '';
         const prompt = templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
           feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + extraNotes + this.manager.context(s.folder, id)
           + (records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '')
-          + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) : '')
+          + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
         const exclude = s.step === 'review' ? [s.author] : [];
         const run=async(job,extra='')=>{
@@ -379,7 +382,14 @@ class Documents extends FloorRuns {
             else { parsed.pass = false; parsed.note = '请逐个方案给出可核对的原句和适用范围，再判断是否值得投入'; }
           }
           s.feedback = words(parsed.note); s.reviewer = provider;
+          if (!parsed.pass && s.feedback) {
+            (s.reviewHistory ??= []).push({ draft: s.drafts, note: s.feedback, at: Date.now() });
+            if (s.reviewHistory.length > 6) s.reviewHistory = s.reviewHistory.slice(-6);
+          }
           s.step = parsed.pass ? 'publish' : 'draft';
+          if (parsed.pass && s.reviewHistory?.length && typeof this.onExperience === 'function') {
+            Promise.resolve().then(() => this.onExperience(s)).catch(() => {});
+          }
           if (!parsed.pass && s.drafts >= 3) { s.drafts = 0; throw new Error('三稿仍未通过复核：' + s.feedback); }
         }
         if (parsed.expertCandidate) this.manager.suggest?.(s.folder, id, parsed.expertCandidate);

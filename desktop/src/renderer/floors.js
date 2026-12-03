@@ -793,11 +793,18 @@
         if (f.routine) {
           const r = f.routine, box = el('div', 'fl-banner'), body = el('div', 'fl-banner-text');
           const words = { scheduled: '已排好时间', skipped: '检查过，没有新变化', checking: '正在查有没有变化', working: '正在整理简报',
-            paused: '已暂停', done: '报告已更新', waiting: '等待重试' };
+            paused: '已暂停', done: '报告已更新', waiting: '等待重试', started: '已按时开工' };
+          const work = r.schedule?.action === 'work';
           body.append(el('div', '', window.RoutineSchedule.words(r.schedule)),
             ...(r.note ? [el('p', 'note', '补充关注：' + r.note)] : []),
             el('p', 'note',
             (words[r.status] || '') + (r.checked ? ' · ' + new Date(r.checked).toLocaleString() : '') + (r.error ? ' · ' + r.error : '')));
+          if (work) {
+            const last = r.runs?.at(-1);
+            body.append(el('p', 'note', r.authorized ? '已批准例行授权：到点自动开工，做完只开合并请求。'
+              : '还没批准：进这一层说「批准例行任务」，批准一次后到点自动开工。'));
+            if (last) body.append(el('p', 'note', '上次：' + new Date(last.at).toLocaleString() + (last.blocked ? ' · 没有开工：' + last.blocked : ' · 已新建需求并开工')));
+          }
           if (r.reports?.length) {
             const last = r.reports.at(-1), details = el('details'); details.append(el('summary', '', '查看最近报告'), el('pre', 'tech-text', last.body + (last.note ? '\n\n' + last.note : '')));
             body.append(details);

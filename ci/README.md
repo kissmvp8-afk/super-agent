@@ -1,6 +1,6 @@
 # CI
 
-`.github/workflows/ci.yml` runs on every pull request and on pushes to `main` and `feat/**`. It needs no secrets and
+`.github/workflows/ci.yml` runs on every pull request targeting `main` and on pushes to `main`. It needs no secrets and
 has read-only repository permission.
 
 - Python dependencies come from `requirements/ci.txt`, a hash-pinned lock generated from `requirements/ci.in`, and are

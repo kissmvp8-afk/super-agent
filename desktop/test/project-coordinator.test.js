@@ -409,10 +409,10 @@ test('request routing uses open titles first, then one bounded call to the selec
   };
   const route = (text, items = open) => coordinator.routeRequest(text, items, [], model);
   assert.deepEqual(await route('一句需求', []), { choice: 'new' });
-  for (const text of ['#invoice 再加日期', '请在「按月导出发票」里加日期']) {
-    assert.deepEqual(await route(text), { choice: 'add', request: 'invoice' });
-  }
-  assert.deepEqual(await route('接着改一下'), { choice: 'add', request: 'map' });
+  assert.deepEqual(await route('#invoice 再加日期'), { choice: 'add', request: 'invoice', by: 'named' });
+  assert.deepEqual(await route('请在「按月导出发票」里加日期'), { choice: 'add', request: 'invoice', by: 'quoted' });
+  // only a follow-up word: main.js checks it against that request's scope before adding it (一条需求只做一件事)
+  assert.deepEqual(await route('接着改一下'), { choice: 'add', request: 'map', by: 'followup' });
   assert.deepEqual(await route('另外做个停车计时器'), { choice: 'new' });
   assert.equal(calls, 0);
   for (const result of ['new', 'add:invoice', 'unsure', 'add:not-open', new Error('预算已到上限')]) {
@@ -421,7 +421,7 @@ test('request routing uses open titles first, then one bounded call to the selec
     const decision = await route('导出的数据也带上颜色');
     assert.equal(calls, before + 1);
     if (result === 'new') assert.equal(decision.choice, 'new');
-    else if (result === 'add:invoice') assert.deepEqual(decision, { choice: 'add', request: 'invoice' });
+    else if (result === 'add:invoice') assert.deepEqual(decision, { choice: 'add', request: 'invoice', by: 'ai' });
     else assert.deepEqual(decision, { choice: 'ask', request: 'invoice', title: '按月导出发票' });
   }
   assert.equal(coordinator.routeCandidate('现在进度怎么样', {pureCommand:false}, 2), false);

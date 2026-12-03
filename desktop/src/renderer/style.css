@@ -496,6 +496,11 @@ body { background: var(--bg); letter-spacing: .1px; }
 .decision-link.failed { border-color: var(--fail-line); background: var(--fail-bg); }
 .decision-link .what { font-size: 14px; font-weight: 600; color: var(--wait-line); }
 .decision-link.failed .what { color: var(--fail-line); }
+.decision-card { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--wait-line); background: var(--wait-bg); color: var(--text); border-radius: 12px; padding: 14px 18px; }
+.decision-card .question { font-weight: 600; }
+.decision-card .evidence, .decision-option .consequence, .decision-hint { font-size: 13px; color: var(--muted); }
+.decision-option { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.decision-option input { flex: 1 1 220px; min-width: 0; }
 .detail.decision { border: 2px solid var(--wait-line); font-size: 16px; padding: 18px 22px; }
 .detail.decision .decision-banner { font-size: 13px; font-weight: 600; color: var(--wait-line); letter-spacing: .5px; }
 .detail.decision h3 { font-size: 20px; }

@@ -5,7 +5,9 @@ const { writeStateJson } = require('./state-json');
 //   start approvals   one per "开工" the user confirmed in a native dialog, for the scope they picked there:
 //                       hours    2 hours (the app asks again after that, as before);
 //                       request  until this request is finished;
-//                       project  every request of this project folder for 7 days.
+//                       project  every request of this project folder for 7 days;
+//                       routine  例行授权: the requests one routine floor opens by itself at its time (routine-work.js), until the
+//                                person revokes it or the routine's words change. Only ever delivered as a pull request.
 //                     Within a request or project approval, continuing after a stop (or after the app was closed) asks nothing.
 //   habits            every native question the app asks is recorded (category, project, yes or no; never the request's words or the
 //                     AI's). A category that may be learned, approved LEARN_AFTER times in a row in the same project, becomes a rule:
@@ -47,7 +49,8 @@ const LEARNABLE = Object.freeze({
   commands: 'AI 在工作副本里运行其他命令',
 });
 
-const KINDS = Object.freeze({ hours: '先做 2 小时', request: '这条需求做完为止', project: '这个项目 7 天内' });
+const KINDS = Object.freeze({ hours: '先做 2 小时', request: '这条需求做完为止', project: '这个项目 7 天内',
+  routine: '例行任务（到点开工，只开合并请求）' });
 
 function category(name) {
   if (!Object.prototype.hasOwnProperty.call(RED, name) && !Object.prototype.hasOwnProperty.call(LEARNABLE, name)) {
@@ -97,7 +100,7 @@ class PermitStore {
   // A new approval the user just confirmed. Returns it ({id, kind, folder, request, createdAt, until}); until is null for "until the
   // request is finished".
   grant(kind, folder, request) {
-    if (!KINDS[kind] || !isText(folder) || !isText(request, 200)) throw new Error('refused');
+    if (!KINDS[kind] || kind === 'routine' || !isText(folder) || !isText(request, 200)) throw new Error('refused');
     const now = this.now();
     const permit = { id: id('p'), kind, folder, request: kind === 'project' ? null : request, firstRequest: request, createdAt: now,
       until: kind === 'hours' ? now + HOURS_MS : kind === 'project' ? now + PROJECT_MS : null, endedAt: null, endReason: null };
@@ -113,7 +116,46 @@ class PermitStore {
   covering(folder, request) {
     const now = this.now();
     return this.data.permits.find(p => this.live(p, now) && ((p.kind === 'request' && p.request === request && p.folder === folder)
-      || (p.kind === 'project' && p.folder === folder))) || null;
+      || (p.kind === 'project' && p.folder === folder)
+      || (p.kind === 'routine' && p.folder === folder && Array.isArray(p.requests) && p.requests.includes(request)))) || null;
+  }
+
+  // 例行授权: the person approved, in a native dialog, what one routine floor may start by itself (task: routine-work.taskKey of its
+  // words). A new one for the same floor replaces the old one.
+  grantRoutine(folder, floor, task, goal) {
+    if (!isText(folder) || !isText(floor, 100) || !isText(task, 100)) throw new Error('refused');
+    const now = this.now();
+    for (const p of this.data.permits) {
+      if (p.kind === 'routine' && p.folder === folder && p.floor === floor && !p.endedAt) { p.endedAt = now; p.endReason = 'replaced'; }
+    }
+    const permit = { id: id('p'), kind: 'routine', folder, request: null, firstRequest: null, floor, task,
+      goal: String(goal || '').slice(0, 200), requests: [], createdAt: now, until: null, endedAt: null, endReason: null };
+    this.data.permits.push(permit);
+    this.note({ category: 'start', folder, request: null, decision: 'approved', words: '例行授权：' + permit.goal });
+    this.save();
+    return permit;
+  }
+
+  routineFor(folder, floor) {
+    const now = this.now();
+    return this.data.permits.find(p => p.kind === 'routine' && p.folder === folder && p.floor === floor && this.live(p, now)) || null;
+  }
+
+  // A request the routine opened under its approval: continuing it later asks nothing either.
+  adopt(permitId, request) {
+    const p = this.data.permits.find(x => x.id === permitId && x.kind === 'routine');
+    if (!p || !this.live(p) || !isText(request, 200)) throw new Error('refused');
+    p.requests = [...(Array.isArray(p.requests) ? p.requests : []), request].slice(-50);
+    this.note({ category: 'start', folder: p.folder, request, decision: 'auto', words: '例行任务按时开工（在例行授权范围内）' });
+    this.save();
+    return p;
+  }
+
+  // What the work ledger is told for a grant under this approval (its SCOPES have no 'routine': one routine request lasts until it is
+  // finished, like 'request').
+  static ledger(permit, now = Date.now()) {
+    if (permit.kind === 'project') return { scope: 'project', seconds: PermitStore.seconds(permit, now) };
+    return { scope: permit.kind === 'routine' ? 'request' : permit.kind };
   }
 
   // How many seconds the work ledger's grant may last under this approval (the ledger caps it again).

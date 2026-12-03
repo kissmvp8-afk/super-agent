@@ -31,6 +31,8 @@ const PAGE_FILES = new Map([
   '../renderer/building.js', '../renderer/building.css', '../renderer/idea-box.js', '../renderer/neighborhood.js',
   '../renderer/city-street.js', '../renderer/city-model.js', '../renderer/neighborhood.css', '../renderer/professional-view.js', '../renderer/mascots.js',
   '../renderer/floor-steps.js', '../renderer/floor-steps.css',   // a floor's step checklist, as on the computer
+  '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
+  '../renderer/thread-links.js', '../renderer/thread-links.css',   // requests hung under the coordinator's words, and its blue pills
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
 const PAGE_TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -40,6 +42,7 @@ const PAIR_MINUTES = 5;
 const MAX_BODY = 16 * 1024;
 const MAX_PHONES = 8;
 const MAX_STREAMS = 16;
+const FLOOR_TAG = Object.freeze({ survey: '【调研层】', research: '【研究层】', writing: '【写作层】' });
 const MAX_SUGGESTIONS = 5;   // coordinator.js and the backend accept up to five tasks on a card
 const MAX_TEXT = 4000;
 const MAX_SEEN = 3000;
@@ -112,6 +115,7 @@ function lanAddress(interfaces = os.networkInterfaces()) {
 
 // ---- what the phone sees ------------------------------------------------------------------------------------------------------
 
+const { openCards } = require('./decision-cards');
 const MODULE_TONE = { waiting: 'todo', reviewing: 'todo', accepting: 'wait', done: 'done', failed: 'need' };
 
 const needOf = (item, planning) => requestNeeds(item, planning)[0] || null;
@@ -229,6 +233,7 @@ function workView(state, shots = {}) {
     messages: (state.messages || []).slice(-50).map(x => ({ number: x.number, from: x.from, to: x.to })),
     assistant: typeof state.assistant === 'string' ? state.assistant : null,   // the gatekeeper: the project assistant's AI
     github: githubView(state.github),
+    decisions: openCards(state),   // 决定卡片 still open (docs/desktop-decision-cards.md)
     modules: (state.modules || []).map(m => ({
       index: m.index, name: String(m.name || ''), what: String(m.what || ''), state: m.state, tone: MODULE_TONE[m.state] || 'todo',
       words: String(m.plain || ''), working: Boolean(m.working), reason: m.reason ? String(m.reason) : null,
@@ -649,7 +654,9 @@ class PhoneLink {
         if (key.startsWith('patrol:')) previous.add('patrol:' + patrolId(key.slice(7)));
         else if (/^[0-9a-f]{16}:/.test(key)) oldRooms.add(key.slice(0,key.lastIndexOf(':')));
       }
-      for (const it of districtView(projects, s).items) {
+      const view = districtView(projects, s);
+      for (const id of view.held || []) now.add(id);   // set aside (request-snooze.js): told by its own reminder, not as news
+      for (const it of view.items) {
         if (muted.has(it.project)) continue;
         now.add(it.id);
         if (previous && !previous.has(it.id) && !oldRooms.has([it.project,it.request,it.kind].join(':'))) fresh.push({
@@ -669,6 +676,13 @@ class PhoneLink {
       return messages;
     })();
     try { return await this.checking; } finally { this.checking = null; }
+  }
+
+  // A reminder the app says on its own (「先放几天」 whose day has come, request-snooze.js): { title, body, url, tag } to every phone
+  // that turned notifications on, and to the Android app's inbox.
+  remind(message) {
+    if (!message || typeof message.title !== 'string') return Promise.resolve([]);
+    return this._tell({ title: message.title.slice(0, 80), body: String(message.body || '').slice(0, 200), url: String(message.url || '/'), tag: String(message.tag || 'remind') });
   }
 
   // one message to every phone that turned notifications on; a phone whose subscription is gone is forgotten for this
@@ -934,21 +948,23 @@ class PhoneLink {
         }).reverse();
         return b.floor ? { items: views, floor: floors.find(f => f.id === b.floor) || null } : views;
       }
-      case 'messages': {   // the project coordinator's side of the conversation: what was asked and its answers (no reports, no paths)
+      case 'messages': {   // the project coordinator's side of the conversation: what was asked and its answers (no paths); of the
+        // reports only the one summary of the time away (the phone already had a notification for each single one)
         if (!a.listMessages) return [];
         const folder = await folderOf();
         const list = await a.listMessages(folder);
-        return (list || []).filter(m => m && (m.role === 'user' || m.role === 'coordinator') && m.text).slice(-80).map(m => {
+        return (list || []).filter(m => m && (m.role === 'user' || m.role === 'coordinator' || (m.role === 'report' && m.kind === 'digest')) && m.text).slice(-80).map(m => {
           const suggestions = Array.isArray(m.suggestions) ? m.suggestions : [];
           const actionable = a.launchSuggestions && m.role === 'coordinator' && suggestions.length > 0 && suggestions.length <= MAX_SUGGESTIONS
             && suggestions.every(s => s && typeof s.text === 'string' && s.text.trim());
           return {
-            id: String(m.id), role: m.role, text: String(m.text).slice(0, 2000), at: Number(m.at) || 0,
+            id: String(m.id), role: m.role === 'report' ? 'coordinator' : m.role, text: String(m.text).slice(0, 2000), at: Number(m.at) || 0,
             ...(m.ideaRef ? {ideaRef:m.ideaRef} : {}),
             ...(m.routeAsk ? { routeAsk: { message: m.routeAsk.message, request: m.routeAsk.request, title: m.routeAsk.title } } : {}),
             ...(m.routeAnswered ? { routeAnswered: m.routeAnswered } : {}),
             kind: typeof m.kind === 'string' ? m.kind.slice(0, 20) : null, request: typeof m.requestId === 'string' ? m.requestId : null,
-            choices: suggestions.slice(0, 8).map(x => String((x && (x.text || x.title)) || x || '').slice(0, 500)).filter(Boolean),
+            // 总管拆出来、标了层的建议，手机上也写明放到哪一层（request-split.js）
+            choices: suggestions.slice(0, 8).map(x => { const t = String((x && (x.text || x.title)) || x || '').slice(0, 500); return t && (FLOOR_TAG[x?.floor] || '') + t; }).filter(Boolean),
             ...(actionable ? { createdIndices: suggestions.flatMap((s, i) => s.launched && s.requestId ? [i] : []) } : {}),
           };
         });
@@ -1205,6 +1221,12 @@ class PhoneLink {
         const reason = typeof b.reason === 'string' ? b.reason.slice(0, 1000) : null;
         if (!b.passed && !(reason && reason.trim())) throw new PhoneLinkError(400, '请说一句哪里不对');
         return workView(await scoped(a.decide, request(), index('module'), index('criterion'), b.passed, reason));
+      }
+      case 'answer': {   // 决定卡片: an option of a card; any option but the first needs a sentence of why
+        if (!Number.isSafeInteger(b.card) || !Number.isInteger(b.choice) || typeof a.answer !== 'function') throw new PhoneLinkError(400, '请求格式不对');
+        const reason = typeof b.reason === 'string' ? b.reason.slice(0, 1000) : null;
+        if (b.choice !== 0 && !(reason && reason.trim())) throw new PhoneLinkError(400, '请说一句哪里不对');
+        return workView(await scoped(a.answer, request(), b.card, b.choice, reason));
       }
       case 'merge': {   // 「合并」 on the phone: its own confirm card asked first (like the start approval)
         if (!this.allowStart) throw new PhoneLinkError(403, '合并请在电脑上确认');

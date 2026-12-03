@@ -31,10 +31,9 @@ const { writeProgressBrief } = require('./progress-brief');
 const { Experts } = require('./experts');
 const { expertActions } = require('./expert-actions');
 
-const RESEARCHY = /训练|实验|调参|超参|奖励函数|奖励曲线|reward|收敛|强化学习|\bRL\b|仿真|isaac|\bppo\b|消融|ablation|sim2real|策略网络/i;
-const looksLikeResearch = text => RESEARCHY.test(String(text || ''));
-const SURVEYISH = /调研|文献|综述|相关工作|查资料|找资料|方案对比|对比.{0,6}方案|选型|\bsurvey\b|literature/i;
-const WRITINGISH = /写论文|论文写作|撰写|写作|章节|摘要|投稿|润色/;
+// 调研 / 研究 / 写作 的关键词和先后顺序只在 request-split.js 定义一次；AI 判断不了时才按它们放层。
+const requestSplit = require('./request-split');
+const { looksLikeResearch, kindOf } = requestSplit;
 // Light work hands over cheapest-fast first (tier, then price); hard work keeps the quality order it was given.
 // Light work handed over: same level first; within it, one whose already-paid subscription covers it (no new money: Gemini Hydrogen,
 // then Claude Haiku) before a pay-as-you-go one (2026-11-30: when DeepSeek Flash cannot take it, Hydrogen does, on the plan's quota).
@@ -46,24 +45,22 @@ function relayOrder(ids, level) {
 }
 
 // The building's own floor for words said in the building (not inside a floor), or null for the build floor / the usual placing.
+// The words pick one kind of floor (request-split.js kindOf, the same order neededFloor uses); when the building has no floor of
+// that kind it is null here, and placed() adds one. Only words that name no kind fall back to the active floor of a building
+// without a build floor.
 function floorForWords(all, text) {
   const real = all.filter(f => f.state !== 'done');
   const of = t => real.find(f => f.template === t && f.state === 'active') || real.find(f => f.template === t);
-  const words = String(text || '');
-  const named = (SURVEYISH.test(words) && of('survey')) || (WRITINGISH.test(words) && of('writing'))
-    || (looksLikeResearch(words) && of('research'));
-  if (named) return named;
+  const kind = kindOf(text);
+  if (kind) return of(kind) || null;
   if (!real.length || all.some(f => f.template === 'build')) return null;
   return real.find(f => f.state === 'active') || real[0];
 }
 
 // Which kind of floor an ask needs when it is not plain building work, and why in one sentence (shown to the user). null = build.
 function neededFloor(text) {
-  const words = String(text || '');
-  if (WRITINGISH.test(words)) return { template: 'writing', why: '这件事是写成文，放在写作层会按章节写、每句话都对上证据' };
-  if (SURVEYISH.test(words)) return { template: 'survey', why: '这件事要先查资料、比较方案再下结论，放在调研层会带出处交一份结论，而不是当成代码去写' };
-  if (looksLikeResearch(words)) return { template: 'research', why: '这件事要靠反复做实验、看数字来判断，放在研究层会先拟一张实验路线图，按门槛自动判断过没过' };
-  return null;
+  const kind = kindOf(text);
+  return kind ? { template: kind, why: requestSplit.WHY[kind] } : null;
 }
 
 function plain(error) {
@@ -81,7 +78,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -96,6 +93,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   const routines = require('./routines');
   const recurring = new routines.Routines({
     store:floors, changed:folder=>send('floors:changed',{folder}), notify,
+    work:routineWork ? (folder,floor,options)=>routineWork.start(folder,floor,options) : null,
     read:(folder, source, floor)=>{
       if (source === 'external') {
         if (expertServices.offline?.()) return { findings: [], ids: floor?.routine?.known || [], alert: '' };
@@ -216,7 +214,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       }
     }).catch(() => {}).finally(() => pendingNotes.delete(key));
   }
-  const externalFetch=(...args)=>{if(expertServices.offline?.())throw Error('当前处于离线模式');return fetch(...args);};
+  const externalFetch=(...args)=>{if(expertServices.offline?.())throw Error('当前处于离线模式');return fetcher(...args);};
   const drive=new (require('./model-drive').DriveVerification)({keys:credentials,open:openBrowser,fetcher:externalFetch,client:settings.value?.driveClientId || process.env.SUPER_AGENT_DRIVE_CLIENT_ID});
   drive.folder=()=>settings.modelStore.folder;drive.binding=settings.value?.driveBinding;
   const models=new (require('./model-files').ModelFiles)({floors,settings,machines,drive,changed,confirmWrite:allowWrite,chooseFolder:pickFolder,onlineOnly:require('./drive-desktop').onlyOnline,notify,
@@ -698,9 +696,31 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       return true;
     },
   });
+  const experienceMod = require('./experience');
+  const experienceFor = (folder, query, category = null) => {
+    if (!memory || !folder) return '';
+    const matched = memory.matchGotchas(folder, query, { category, limit: 5, recordHit: true });
+    return experienceMod.formatForPrompt(matched);
+  };
+  const recordLessons = (folder, request, kind, moduleName, lessons) => {
+    if (!memory || !folder || !Array.isArray(lessons) || !lessons.length) return;
+    let vault = null;
+    try { vault = vaultOf(folder); } catch { vault = null; }
+    for (const lesson of lessons) {
+      try {
+        if (!memory.noteGotcha(folder, lesson, lesson.source || 'verified')) continue;
+        for (const expert of experts.match(folder, request, kind, moduleName || '')) {
+          try { experts.learn(expert.id, lesson.text); } catch { /* ignore */ }
+        }
+        if (vault) try { obsidian.writeLesson(vault, path.basename(folder), lesson.text); } catch { /* vault unwritable */ }
+      } catch { /* experience persistence must never interrupt a floor */ }
+    }
+  };
   const surveyTexts=(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.() ? null : require('./literature-order').readSurveySource);
   const documents = new Documents({
     dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff,
+    experienceFor,
+    onExperience: doc => recordLessons(doc.folder, doc.request, doc.paper ? 'paper' : 'survey', doc.goal, experienceMod.extractFromDocumentReview(doc)),
     paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
     paperReference: async (id, label) => {
       const url = require('./source-link').linkIn(label);
@@ -919,6 +939,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   });
   const research = new Research({
     manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff,
+    experienceFor,
+    onExperience: (state, round) => recordLessons(state.folder, state.request, 'research', round?.title || state.goal, experienceMod.extractFromResearchRound(state, round)),
     dir: path.join(dataDir, 'research'),
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
@@ -1144,7 +1166,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         const office = officeViews.get(f.id);
         const {samples,published,talkNo,talk,joint,roomMeta,jointHistory,startedRooms,deliveries,orders,runnerOrder,...visible}=f;
         return { ...visible, ...(f.routine ? {routine:{enabled:f.routine.enabled,schedule:f.routine.schedule,status:f.routine.status,
-          checked:f.routine.checked,error:f.routine.error,reports:f.routine.reports,...(f.routine.note?{note:f.routine.note}:{}), vault:Boolean(vaultOf(p.folder))}} : {}), ...offices.view(f), ...office, rooms: office?.rooms || [], experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
+          checked:f.routine.checked,error:f.routine.error,reports:f.routine.reports,...(f.routine.note?{note:f.routine.note}:{}), vault:Boolean(vaultOf(p.folder)),
+          ...(f.routine.schedule?.action==='work'?{runs:f.routine.runs||[],authorized:Boolean(routineWork?.authorized(p.folder,f))}:{})}} : {}), ...offices.view(f), ...office, rooms: office?.rooms || [], experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
           research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null };
       }),
     };
@@ -1153,6 +1176,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     const {folder}=project(), f=floors.floor(folder,id(floor)), r=f.routine;
     if (!r) throw new Error('这里没有例行任务');
     if (action==='run') await recurring.run(folder,f,true);
+    else if (action==='authorize') { if (!routineWork || r.schedule.action!=='work') throw new Error('这条例行任务只出报告，不用批准开工'); await routineWork.authorize(folder,f); }
     else if (action==='pause' || action==='resume') {r.enabled=action==='resume';if (!r.enabled) recurring.cancel(folder,f);r.status=r.enabled?'scheduled':'paused';floors.save();}
     else if (action==='note') {
       const vault=vaultOf(folder), last=r.reports.at(-1);
@@ -1321,20 +1345,25 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }
   }
   // After main.js stored a new request: put it on its floor. Returns {floor, template, auto}.
-  async function placed(folder, item, floorId, words = item.text) {
+  // kind: the kind of floor the coordinator's AI judged it needs ('build' | 'survey' | 'research' | 'writing', request-split.js);
+  // it wins over the keywords, and a building without that floor gets one. null = the keywords decide, as before.
+  async function placed(folder, item, floorId, words = item.text, kind = null) {
+    kind = requestSplit.normalizeKind(kind);
     // The virtual ground floor already contains every unassigned build request.
     if (floorId === 'f-default') {
       await prepareTaste(folder, item, null, words);
       return { floor: floorId, template: 'build', auto: false };
     }
     const ids = await requestIds(folder);
-    let floor = null, auto = false;
+    let floor = null, auto = false, added = null;
     if (floorId) floor = floors.floor(folder, id(floorId));
+    else if (kind && kind !== 'build') { ({ floor, added } = floorOfKind(folder, ids, item, kind)); auto = true; }
     else if (floors.data.projects[folder]?.topic) floor = floors.data.projects[folder].floors.find(f=>f.state==='active');
+    // kind 'build': the AI judged it plain building work, so it stays on the build floor whatever the words say (below is skipped)
     // Said in the building rather than inside a floor: a survey or writing ask goes to that floor when the building has one; a
     // building with no build floor (调研层 → 研究层 → 写作层) keeps it on its own floors, never on a build floor made up for it, where
     // it would be planned as code (2026-11-28: a survey ask was written and checked as code, all by Claude).
-    if (!floor && !floorId) {
+    if (!floor && !floorId && !kind) {
       floor = floorForWords(floors.data.projects[folder]?.floors || [], item.text);
       if (floor) auto = true;
     }
@@ -1343,18 +1372,10 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     // way: 调研层 reads sources and ends in a conclusion with references, 研究层 runs experiments against numbers (astra decides
     // the direction), 写作层 writes chapters from the evidence, 运营层 repeats on a schedule (that one is set up by its own words, not grown from an ask). An ask of that kind done on a build
     // floor would be planned and checked as code, so it gets its own floor; the reply says why in one sentence and it can be undone.
-    let added = null;
-    if (!floor && !floorId) {
+    if (!floor && !floorId && !kind) {
       const need = neededFloor(item.text);
       if (need) {
-        const all = floors.list(folder, ids);
-        floor = all.find(f => f.template === need.template && f.state !== 'done' && !f.virtual) || null;
-        if (!floor) {
-          const goal = String(item.text).slice(0, 120);
-          const [made] = floors.add(folder, [{ template: need.template, goal }], { requestIds: ids.filter(r => r !== item.id) });
-          floor = floors.floor(folder, made);
-          added = need;
-        }
+        ({ floor, added } = floorOfKind(folder, ids, item, need.template));
         auto = true;
       }
     }
@@ -1366,6 +1387,16 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     await startFloor(folder, floor, item, words);
     send('floors:changed', { folder });
     return { floor: floor.id, template: floor.template, auto, ...(added ? { added: { why: added.why, name: floor.name } } : {}) };
+  }
+
+  // This building's floor of one kind (the active one first, never a finished one); none yet: one is added, and added says why.
+  function floorOfKind(folder, ids, item, template) {
+    const all = floors.list(folder, ids).filter(f => f.template === template && f.state !== 'done' && !f.virtual);
+    const have = all.find(f => f.state === 'active') || all[0];
+    if (have) return { floor: floors.floor(folder, have.id), added: null };
+    const goal = String(item.text).slice(0, 120);
+    const [made] = floors.add(folder, [{ template, goal }], { requestIds: ids.filter(r => r !== item.id) });
+    return { floor: floors.floor(folder, made), added: { template, why: requestSplit.WHY[template] } };
   }
 
   async function startFloor(folder, floor, item, words = item.text) {
