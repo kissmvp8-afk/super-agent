@@ -78,7 +78,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, memory = null, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -696,9 +696,31 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       return true;
     },
   });
+  const experienceMod = require('./experience');
+  const experienceFor = (folder, query, category = null) => {
+    if (!memory || !folder) return '';
+    const matched = memory.matchGotchas(folder, query, { category, limit: 5, recordHit: true });
+    return experienceMod.formatForPrompt(matched);
+  };
+  const recordLessons = (folder, request, kind, moduleName, lessons) => {
+    if (!memory || !folder || !Array.isArray(lessons) || !lessons.length) return;
+    let vault = null;
+    try { vault = vaultOf(folder); } catch { vault = null; }
+    for (const lesson of lessons) {
+      try {
+        if (!memory.noteGotcha(folder, lesson, lesson.source || 'verified')) continue;
+        for (const expert of experts.match(folder, request, kind, moduleName || '')) {
+          try { experts.learn(expert.id, lesson.text); } catch { /* ignore */ }
+        }
+        if (vault) try { obsidian.writeLesson(vault, path.basename(folder), lesson.text); } catch { /* vault unwritable */ }
+      } catch { /* experience persistence must never interrupt a floor */ }
+    }
+  };
   const surveyTexts=(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.() ? null : require('./literature-order').readSurveySource);
   const documents = new Documents({
     dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff,
+    experienceFor,
+    onExperience: doc => recordLessons(doc.folder, doc.request, doc.paper ? 'paper' : 'survey', doc.goal, experienceMod.extractFromDocumentReview(doc)),
     paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
     paperReference: async (id, label) => {
       const url = require('./source-link').linkIn(label);
@@ -917,6 +939,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   });
   const research = new Research({
     manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff,
+    experienceFor,
+    onExperience: (state, round) => recordLessons(state.folder, state.request, 'research', round?.title || state.goal, experienceMod.extractFromResearchRound(state, round)),
     dir: path.join(dataDir, 'research'),
     pollMs: Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) > 0 ? Number(process.env.SUPER_AGENT_RESEARCH_POLL_MS) : 20000,
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
