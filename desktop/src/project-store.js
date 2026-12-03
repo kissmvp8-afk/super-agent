@@ -62,6 +62,7 @@ function defaultProject() {
     pastRouteChoices: {},   // original message id -> choice; offline phones can replay a button after chat rolls over
     supplements: {},   // request id -> original messages, retained after the chat log rolls over
     fastLanes: {},     // request id -> true: a small change that goes straight to 小改动快车道 (no outline)
+    snoozes: {},       // request id -> { until, at, days, title }: set aside by 「这条先放 3 天」 (request-snooze.js)
     rollingSummary: '',
     messages: [],                 // [{ id, role: 'user'|'coordinator'|'report', text, at, kind?, route?, suggestions?, requestId?, dedupeKey? }]
   };
@@ -214,7 +215,53 @@ class ProjectStore {
       coordinatorModel: { ...p.coordinatorModel },
       rollingSummary: p.rollingSummary || '',
       messages: p.messages.map(m => ({ ...m })),
+      snoozes: Object.entries(p.snoozes || {}).map(([id, s]) => ({ id, ...s })).sort((a, b) => a.until - b.until),
     };
+  }
+
+  // 「这条先放 3 天」(request-snooze.js): set aside until a time, then told once. Saying it again moves the day.
+  snooze(folder, request, { until, days, title = '' }) {
+    if (typeof request !== 'string' || !/^[a-z0-9][\w-]{0,79}$/i.test(request) || Object.hasOwn(Object.prototype, request))
+      throw new ProjectStoreError('需求编号不对');
+    if (!Number.isFinite(until) || until <= this.now()) throw new ProjectStoreError('提醒时间不对');
+    const p = this._ensure(folder);
+    p.snoozes[request] = { until, at: this.now(), days: Number(days) || null, title: clean(title, 60) };
+    this.save();
+    return { id: request, ...p.snoozes[request] };
+  }
+
+  // Back now (× on the chip, 「取消先放」): the entry it had, or null when it was not set aside.
+  unsnooze(folder, request) {
+    const p = this.projects[folder];
+    const entry = p && Object.hasOwn(p.snoozes, request) ? p.snoozes[request] : null;
+    if (!entry) return null;
+    delete p.snoozes[request];
+    this.save();
+    return { id: request, ...entry };
+  }
+
+  // Requests of every project still set aside at this time: folder -> [request id] (what 待你处理 leaves out).
+  snoozedNow(at = this.now()) {
+    const out = {};
+    for (const [folder, p] of Object.entries(this.projects)) {
+      const ids = Object.entries(p.snoozes || {}).filter(([, s]) => s.until > at).map(([id]) => id);
+      if (ids.length) out[folder] = ids;
+    }
+    return out;
+  }
+
+  // The ones whose day has come, taken off so each is told once: [{ folder, id, title, days, at, until }].
+  takeDueSnoozes(at = this.now()) {
+    const due = [];
+    for (const [folder, p] of Object.entries(this.projects)) {
+      for (const [id, s] of Object.entries(p.snoozes || {})) {
+        if (s.until > at) continue;
+        due.push({ folder, id, ...s });
+        delete p.snoozes[id];
+      }
+    }
+    if (due.length) this.save();
+    return due;
   }
 
   upgrade(folder, { goal = null, redlines = null } = {}) {
@@ -579,6 +626,10 @@ function load(file) {
     }
     for (const [id, on] of Object.entries(entry.fastLanes || {})) {
       if (on === true && /^[a-z0-9-]{1,80}$/i.test(id) && !Object.hasOwn(Object.prototype, id)) base.fastLanes[id] = true;
+    }
+    for (const [id, sn] of Object.entries(entry.snoozes || {})) {
+      if (!sn || !Number.isFinite(sn.until) || !/^[a-z0-9][\w-]{0,79}$/i.test(id) || Object.hasOwn(Object.prototype, id)) continue;
+      base.snoozes[id] = { until: sn.until, at: Number(sn.at) || null, days: Number(sn.days) || null, title: clean(sn.title || '', 60) };
     }
     base.rollingSummary = clean(entry.rollingSummary || '', MAX_ROLLING_SUMMARY);
     base.messages = (Array.isArray(entry.messages) ? entry.messages : [])

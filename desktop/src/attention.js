@@ -91,9 +91,13 @@ function districtView(projects, state) {
       ...extra,
     });
   }
+  // Requests set aside by 「这条先放 3 天」 (request-snooze.js): folder -> [request id]. What they wait for leaves the list until the
+  // day; its ids are kept apart (held) so the phone does not take it for news when it comes back (the reminder says it once).
+  const held = [];
   for (const p of projects) {
     const project = projectId(p.folder),
-      place = { project, projectName: p.name };
+      place = { project, projectName: p.name },
+      aside = new Set(state.snoozed?.[p.folder] || []);
     places.set(p.folder, { place, rooms: new Map() });
     const rooms = places.get(p.folder).rooms,
       raw = new Map((p.items || []).map((r) => [r.id, r]));
@@ -101,7 +105,8 @@ function districtView(projects, state) {
       const at = { ...place, ...floor, request: room.id };
       rooms.set(room.id, at);
       for (const need of needs)
-        add([project, room.id, need.kind, need.item ?? need.pivot ?? need.module ?? need.round ?? ''].join(':'), need.kind, need.words, at, {
+        if (aside.has(room.id)) held.push([project, room.id, need.kind, need.item ?? need.pivot ?? need.module ?? need.round ?? ''].join(':'));
+        else add([project, room.id, need.kind, need.item ?? need.pivot ?? need.module ?? need.round ?? ''].join(':'), need.kind, need.words, at, {
           text: need.text || (need.issues?.length ? need.issues.join('；') : String(room.text || '').slice(0, 180)),
           module: need.module ?? null,
           mobile: ['choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split', 'paper-proof', 'field-verdict'].includes(need.kind),
@@ -202,7 +207,8 @@ function districtView(projects, state) {
   return {
     items: shown,
     unseen: shown.filter(it => !it.seen).length,
-    ids: items.map(it => it.id),
+    ids: [...items.map(it => it.id), ...held],
+    held,
     name: state.districtName || '我的小区',
     patrolAt: state.patrolAt || null,
     cleaning: state.cleaner?.last || null,
