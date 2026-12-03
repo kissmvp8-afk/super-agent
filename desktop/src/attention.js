@@ -4,6 +4,7 @@
 const { createHash } = require('node:crypto');
 const { pending } = require('./planning-review');
 const { PROVIDERS } = require('./providers');
+const { goingNeeds } = require('./decision-cards');
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const projectId = (folder) => hash('project\u0000' + String(folder)).slice(0, 16);
 const patrolId = (key) => hash(key).slice(0, 24);
@@ -37,12 +38,13 @@ function requestNeeds(item, planning = false) {
   const work = item.work,
     attention = item.attention || {};
   if (work?.applied) return item.pr?.state === 'open' ? [{ kind: 'merge', words: 'GitHub 上的改动等你合并' }] : [];
+  const cards = goingNeeds(item);   // 决定卡片 that went on as recommended: nothing stopped, but the person still has the say
   if (item.waitingModules?.length)
-    return item.waitingModules.map((m) => ({
+    return [...cards, ...item.waitingModules.map((m) => ({
       kind: m.state,
       module: m.index,
       words: m.state === 'failed' ? '请查看「' + m.name + '」的失败原因' : '请验收「' + m.name + '」',
-    }));
+    }))];
   const needs = [];
   if (attention.failed) needs.push({ kind: 'failed', words: attention.failed + ' 个模块需要你看一下' });
   if (attention.accepting)
@@ -50,7 +52,7 @@ function requestNeeds(item, planning = false) {
       kind: 'accepting',
       words: attention.accepting > 1 ? attention.accepting + ' 个模块等你验收' : '做好了，等你验收',
     });
-  if (needs.length) return needs;
+  if (needs.length || cards.length) return [...cards, ...needs];
   if (work?.finished) return [{ kind: 'finished', words: '全部做好了，在电脑上放进项目' }];
   if (!work && !item.outline?.approved) {
     const splits = splitNeeds(item.outline?.review);
@@ -105,11 +107,12 @@ function districtView(projects, state) {
       const at = { ...place, ...floor, request: room.id };
       rooms.set(room.id, at);
       for (const need of needs)
-        if (aside.has(room.id)) held.push([project, room.id, need.kind, need.item ?? need.pivot ?? need.module ?? need.round ?? ''].join(':'));
-        else add([project, room.id, need.kind, need.item ?? need.pivot ?? need.module ?? need.round ?? ''].join(':'), need.kind, need.words, at, {
+        if (aside.has(room.id)) held.push([project, room.id, need.kind, need.card ?? need.item ?? need.pivot ?? need.module ?? need.round ?? ''].join(':'));
+        else add([project, room.id, need.kind, need.card ?? need.item ?? need.pivot ?? need.module ?? need.round ?? ''].join(':'), need.kind, need.words, at, {
           text: need.text || (need.issues?.length ? need.issues.join('；') : String(room.text || '').slice(0, 180)),
           module: need.module ?? null,
-          mobile: ['choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split', 'paper-proof', 'field-verdict'].includes(need.kind),
+          ...(need.card ? { card: need.card, options: need.options, recommended: need.recommended } : {}),
+          mobile: ['decision', 'choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split', 'paper-proof', 'field-verdict'].includes(need.kind),
           ...(need.verdict ? { verdict: need.verdict } : {}),
           ...(need.pivot ? { pivot: need.pivot } : {}),
           ...(need.identity ? { chapter: need.chapter, identity: need.identity, issues: need.issues || [] } : {}),

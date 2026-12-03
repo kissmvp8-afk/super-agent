@@ -4557,11 +4557,15 @@
     } else {
       const waiting = w.modules.find(m => m.state === 'accepting');
       const blocked = w.modules.find(m => m.state === 'failed');
+      const going = (w.decisions || []).filter(c => c.going);
+      const confirm = !waiting && !blocked && going.length && w.modules.every(m => m.done);
       const ended = w.grant.ended === 'expired' ? '2 小时到了，已停下。' : w.grant.ended ? '已停下。' : '';
       status.push(el('div', 'goal', waiting ? '模块 ' + (waiting.index + 1) + '「' + waiting.name + '」等你验收，请在下面验收。'
         : blocked ? '模块 ' + (blocked.index + 1) + '「' + blocked.name + '」需要你看一下。'
-          : ended + '已完成 ' + done + ' / ' + w.modules.length + ' 个模块。'));
-      if (!waiting && !blocked) main = button('继续做', 'primary', () => act(() => api.continueWork(current.id)));
+          : confirm ? '都做完了。有 ' + going.length + ' 个决定是按推荐先做的，确认后就能放进项目。'
+            : ended + '已完成 ' + done + ' / ' + w.modules.length + ' 个模块。'));
+      if (confirm) main = button('都按推荐', 'primary', () => act(() => api.answerRecommended(current.id)));
+      else if (!waiting && !blocked) main = button('继续做', 'primary', () => act(() => api.continueWork(current.id)));
     }
     const row = el('div', 'status-row');
     const words = el('div', 'status-words');
@@ -4703,18 +4707,52 @@
     return box;
   }
 
+  // 决定卡片 that went on as recommended (docs/desktop-decision-cards.md): the work did not stop for them; each option says what
+  // happens, the recommended one is marked, and any other option first asks one sentence of why. What is typed stays across redraws.
+  const cardDrafts = new Map();
+  function goingCard(c) {
+    const request = current.id, key = request + '|' + c.number;
+    const box = el('div', 'decision-card going');
+    box.append(el('div', 'tag', '已按推荐先做了 · 还没放进项目，可以改'), el('div', 'question', c.question), el('div', 'evidence', c.why));
+    const draft = cardDrafts.get(key);
+    c.options.forEach((o, i) => {
+      const row = el('div', 'decision-option' + (i === c.recommended ? ' recommended' : ''));
+      const pick = button(o.label + (i === c.recommended ? '（推荐）' : ''), i === c.recommended ? 'primary small' : 'secondary small', () => {
+        if (i === 0) return act(() => api.answerDecision(request, c.number, 0, null));
+        const text = (cardDrafts.get(key)?.text || '').trim();
+        if (cardDrafts.get(key)?.choice !== i || !text) { cardDrafts.set(key, { choice: i, text: cardDrafts.get(key)?.text || '' }); return renderDecisions(); }
+        act(async () => { await api.answerDecision(request, c.number, i, text); cardDrafts.delete(key); });
+      });
+      row.append(pick, el('span', 'consequence', o.consequence));
+      if (draft && draft.choice === i) {
+        const why = document.createElement('input');
+        why.placeholder = '哪里不行？说一句就好，再点一次按钮就退回';
+        why.maxLength = 500;
+        why.value = draft.text;
+        why.dataset.draftKey = 'card:' + key;
+        why.setAttribute('aria-label', '哪里不行');
+        why.addEventListener('input', () => { draft.text = why.value; });
+        row.append(why);
+      }
+      box.append(row);
+    });
+    return box;
+  }
+
   // What waits for the user, besides the module shown below: each one a big button that opens it.
   function renderDecisions() {
     const waiting = workState.modules.filter(m => (m.state === 'accepting' || m.state === 'failed') && m.index !== selected);
     const allAccepting = workState.modules.filter(m => m.state === 'accepting');
-    show(ui.decisions, waiting.length > 0);
-    if (!waiting.length) { ui.decisions.replaceChildren(); return; }
+    const going = (workState.decisions || []).filter(c => c.going);
+    show(ui.decisions, waiting.length > 0 || going.length > 0);
+    if (!waiting.length && !going.length) { ui.decisions.replaceChildren(); return; }
     const head = el('div', 'decisions-head');
-    head.append(el('div', 'tag', '还有 ' + waiting.length + ' 处等你决定'));
+    head.append(el('div', 'tag', waiting.length ? '还有 ' + waiting.length + ' 处等你决定' : going.length + ' 个决定按推荐先做了，等你确认'));
+    if (going.length >= 2) head.append(button('都按推荐（' + going.length + ' 个）', 'secondary small', () => act(() => api.answerRecommended(current.id))));
     if (allAccepting.length >= 2) {
       head.append(button('全部待验收一键通过（' + allAccepting.length + ' 个模块）', 'primary small', () => act(() => api.decideAll(current.id, null))));
     }
-    ui.decisions.replaceChildren(head, ...waiting.map(m => {
+    ui.decisions.replaceChildren(head, ...going.map(goingCard), ...waiting.map(m => {
       const b = el('button', 'decision-link ' + m.state);
       b.append(el('span', 'name', '模块 ' + (m.index + 1) + '「' + m.name + '」'), el('span', 'what', m.state === 'accepting' ? '等你验收' : '需要你看一下'));
       b.addEventListener('click', () => { selected = m.index; userChose = true; renderWork(); });
@@ -4915,6 +4953,8 @@
     ui.detail.classList.toggle('decision', deciding);
     const parts = [];
     if (deciding) parts.push(el('div', 'decision-banner', m.state === 'accepting' ? '需要你决定：验收这个模块' : '需要你决定：这个模块没做成'));
+    const asked = m.state === 'accepting' && (workState.decisions || []).find(c => c.module === m.index && c.status === 'waiting');
+    if (asked) parts.push(el('div', 'note decision-hint', '推荐「' + asked.options[asked.recommended].label + '」：' + asked.why));
     parts.push(el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name), el('div', 'text', m.what));
     const facts = [
       el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
