@@ -37,6 +37,8 @@ const normFact = (s) =>
     .replace(/百分之\s*(\d+(?:\.\d+)?)/g, '$1%')
     .replace(/[\s，,。；;、：:「」“”""''()（）]/g, '')
     .toLowerCase();
+// Characters whose change turns a requirement around: negation, comparison, direction, amount.
+const MEANING_CHARS = '不没无非否未别勿莫低高少多小大超过减增降升前后上下内外快慢早晚长短强弱必须可能仅只最';
 // Allow minor typo/format cleanup (e.g. 「精读高于百分之90」→「精度高于90%」) while rejecting invented requirements.
 function closeToQuote(val, quote) {
   const q = normFact(quote);
@@ -46,17 +48,18 @@ function closeToQuote(val, quote) {
     const v = normFact(s);
     if (!v) return false;
     if (q.includes(v)) return true;
-    if (v.length > q.length + 4 || q.length < 4) return false;
-    const qChars = [...q];
-    let hit = 0;
+    // Only a near-same-length rewrite counts as a typo fix, and the characters that differ may not flip the meaning
+    // (2026-12-03 review: 「高于」→「低于」 and an added or dropped 「不」 passed the overlap check).
+    if (Math.abs(v.length - q.length) > 2 || q.length < 4) return false;
+    const qChars = [...q],
+      extra = [];
     for (const ch of v) {
       const idx = qChars.indexOf(ch);
-      if (idx >= 0) {
-        hit++;
-        qChars.splice(idx, 1);
-      }
+      if (idx >= 0) qChars.splice(idx, 1);
+      else extra.push(ch);
     }
-    return hit / v.length >= 0.7;
+    if ([...extra, ...qChars].some((ch) => MEANING_CHARS.includes(ch))) return false;
+    return (v.length - extra.length) / v.length >= 0.7;
   });
 }
 const SOURCE_CUE =

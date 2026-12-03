@@ -447,3 +447,16 @@ test('无 AI 或模型整句照抄时，仍能把数据集线索从怎么算成�
   assert.match(c.seed.sources, /IEEE sensor/);
   assert.match(c.seed.sources, /Kaggle 疲劳驾驶数据集/);
 });
+test('笔误纠正可以放行，但改掉意思（高于↔低于、多一个或少一个「不」）的改写退回用户原话', () => {
+  const guide = require('../src/idea-guide');
+  const fresh = () => ({ originals: [], facts: {}, guesses: {}, extra: {}, corrections: [], related: [], experts: [], asked: 'success', missing: ['success'] });
+  const run = (value, quote) => {
+    const c = fresh();
+    guide.apply(c, quote, { kind: 'idea', facts: { success: { value: [value], quote } } }, { checks: [] }, [], null, []);
+    return c.facts.success.value;
+  };
+  assert.deepEqual(run('精度高于90%', '精读高于百分之90'), ['精度高于90%']);
+  assert.deepEqual(run('精度低于90%', '精度高于90%'), ['精度高于90%']);
+  assert.deepEqual(run('精度低于90%', '精度不低于90%'), ['精度不低于90%']);
+  assert.deepEqual(run('不支持离线使用', '支持离线使用'), ['支持离线使用']);
+});
