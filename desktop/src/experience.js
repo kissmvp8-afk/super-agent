@@ -136,8 +136,8 @@ function extractSignalLines(summary) {
   for (const line of lines) {
     if (line.length < 6 || GENERIC_NOISE.test(line)) continue;
     if (/^（相同体检报错已连续出现/.test(line)) continue;
-    // Strip the generic prefix so the actual concrete error stands out.
-    const body = line.replace(/^自动体检未通过[:：]?\s*/, '').trim();
+    // Strip the local_work.py banner header ("自动体检未通过（已直接退回修改，未消耗检查 AI 额度）：") so concrete error lines stand out.
+    const body = line.replace(/^自动体检未通过(?:（[^）]*）)?[:：]?\s*/, '').trim();
     if (body.length >= 6 && !GENERIC_NOISE.test(body)) out.push(body);
   }
   return out;

@@ -32,7 +32,7 @@ test('extractFromModuleSteps captures preflight fixes, rescue fixes, repeated re
   const mod = {
     name: '导出表格',
     steps: [
-      { round: 1, outcome: 'changes', summary: '自动体检未通过：自动测试（pytest）没有通过：AssertionError UTF-8 BOM missing' },
+      { round: 1, outcome: 'changes', summary: '自动体检未通过（已直接退回修改，未消耗检查 AI 额度）：\n自动测试（pytest）没有通过：AssertionError UTF-8 BOM missing' },
       { round: 2, outcome: 'changes', summary: '金额列未保留两位小数' },
       { round: 3, outcome: 'changes', summary: '金额列未保留两位小数' },
       { round: 4, outcome: 'changes', rescue: true, summary: 'TypeScript 编译失败：tsc 报 ExportRow 缺少 currency 字段' },
@@ -41,7 +41,9 @@ test('extractFromModuleSteps captures preflight fixes, rescue fixes, repeated re
     ],
   };
   const lessons = exp.extractFromModuleSteps(mod);
-  assert.ok(lessons.some(l => l.source === 'preflight-fixed' && /UTF-8 BOM/.test(l.text)));
+  const preflightLesson = lessons.find(l => l.source === 'preflight-fixed');
+  assert.ok(preflightLesson && /UTF-8 BOM/.test(preflightLesson.text));
+  assert.doesNotMatch(preflightLesson.text, /已直接退回修改/);
   assert.ok(lessons.some(l => l.source === 'verified' && /两位小数/.test(l.text)));
   assert.ok(lessons.some(l => l.source === 'rescue-fixed' && /ExportRow/.test(l.text)));
   const userLesson = lessons.find(l => l.source === 'user-fixed');

@@ -2203,8 +2203,10 @@ function registerActions() {
     if (typeof request !== 'string' || !Number.isInteger(module) || !Number.isInteger(criterion) || typeof passed !== 'boolean') throw new Error('refused');
     await backendCall('work.decide', { request, module, criterion, passed, reason: typeof reason === 'string' ? reason : null });
     if (!passed && typeof reason === 'string') {
-      await rememberFeedback(projectInfo().folder, request, reason);
+      const folder = projectInfo()?.folder;
+      await rememberFeedback(folder, request, reason);
       habitStore.note(reason, 'reject', request);
+      if (memory && folder) memory.noteGotcha(folder, { text: '用户验收要求：' + reason.trim(), trigger: reason.trim(), category: 'user', source: 'user-reject', portable: false });
     }
     return goOn(request);
   });
