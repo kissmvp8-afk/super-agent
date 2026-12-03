@@ -6971,6 +6971,23 @@
     }
   }
 
+  // The requests this coordinator message opened (one it wrote down, or the suggestions you ticked), each with where it stands now.
+  function threadStateOf(id) {
+    const item = requestsById.get(id);
+    if ((state.working || []).some(w => String(w.request) === String(id)) || item?.planning) return 'live';
+    const w = item?.work, o = item?.outline;
+    if (w && (w.applied || w.finished)) return 'done';
+    if ((w && w.defer_person) || (o && o.versions && !o.approved)) return 'ask';
+    return 'idle';
+  }
+  function openedThreads(m) {
+    const rows = [];
+    const add = (id, title, index) => { if (id && !rows.some(r => r.id === String(id))) rows.push({ id: String(id), title: requestsById.get(id)?.text || title, state: threadStateOf(id), index }); };
+    if (m.kind === 'created' && m.route?.requestId) add(m.route.requestId, m.route.title);
+    (Array.isArray(m.suggestions) ? m.suggestions : []).forEach((s, i) => { if (s.launched && s.requestId) add(s.requestId, s.title || s.text, i); });
+    return rows;
+  }
+
   const routingChoices = new Set();   // route-ask cards being answered
   let githubPublishing = false;
   const actingOn = new Set();
@@ -6980,7 +6997,11 @@
     const who = m.role === 'user' ? '你' : m.role === 'report' ? '进展简报' : '项目总管';
     const head = el('div', 'hub-msg-head');
     head.append(el('span', null, who));
-    box.append(head, el('div', 'hub-msg-text', m.text));
+    // the requests it names in 「」 are blue pills; the ones it just opened hang under its words (thread-links.js)
+    const threads = window.ThreadLinks;
+    box.append(head, threads && m.role !== 'user' ? threads.textNode(m.text, [...requestsById.values()], openById) : el('div', 'hub-msg-text', m.text));
+    const opened = threads && m.role === 'coordinator' ? openedThreads(m) : [];
+    if (opened.length) box.append(threads.listNode(opened, openById));
 
     // 项目总管拿不准这句话是补进没做完的需求还是另起一条：问一句，两个按钮
     if (m.kind === 'route-ask' && m.routeAsk) {
@@ -7041,7 +7062,7 @@
       if (m.prep.done) box.append(el('div', 'note route-done', m.prep.done));
       else if (api.assistantPrep) box.append(prepCard(m));
     }
-    if (m.route && m.route.requestId) {
+    if (m.route && m.route.requestId && !(opened.length && m.kind === 'created')) {
       const row = el('div', 'hub-suggest-actions');
       row.append(button(m.kind === 'route' ? '打开原任务处理' : '打开这条任务', 'secondary', () => openById(m.route.requestId)));
       box.append(row);
@@ -7058,6 +7079,7 @@
       const list = el('div', 'hub-suggest-list');
       const boxes = [];
       m.suggestions.forEach((s, idx) => {
+        if (opened.some(t => t.index === idx)) return;   // already opened: it hangs under the words above instead
         const label = el('label', 'hub-suggest-item' + (s.launched ? ' launched' : ''));
         const cb = document.createElement('input');
         cb.type = 'checkbox';
@@ -7076,7 +7098,7 @@
         label.append(cb, meta);
         list.append(label);
       });
-      box.append(list);
+      if (list.children.length) box.append(list);
       const hasPending = m.suggestions.some(s => !s.launched);
       if (hasPending) {
         const actions = el('div', 'hub-suggest-actions');

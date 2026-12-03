@@ -405,7 +405,9 @@
     for (const m of thread) {
       const r = m.kind === 'created' && m.request && byId.get(m.request);
       if (r) placed.add(r.id);
-      items.push({ at: m.at, said: m, html: said(m) + (r ? requestTurn(r, false) : '') });
+      // a request the coordinator just opened hangs under its words, as in the computer's conversation (thread-links.js)
+      const hang = r && m.role !== 'user' && window.ThreadLinks;
+      items.push({ at: m.at, said: m, html: hang ? said(m, r) : said(m) + (r ? requestTurn(r, false) : '') });
     }
     for (const r of visible.slice().reverse()) if (!placed.has(r.id)) items.push({ at: r.at || 0, html: requestTurn(r, true) });
     // what was said to this floor itself and its answers (floor-talk.js on the computer), in the same conversation
@@ -453,11 +455,16 @@
   }
 
   // one thing said in the project's conversation: yours on the right, the coordinator's as plain text
-  function said(m) {
+  // (the requests it names in 「」 are blue pills; opened: the request it just wrote down, hung under its words)
+  function said(m, opened) {
     if (m.role === 'user') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
-    const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
-    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + suggestionChoices(m) + routeAsk(m) + '</div></div>';
+    const links = window.ThreadLinks;
+    const line = l => (links ? links.textHtml(l, requests) : esc(l));
+    const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + line(l) + '</p>').join('');
+    const hung = opened && links ? links.listHtml([{ id: opened.id, title: opened.text, state: threadState(opened) }]) : '';
+    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + hung + suggestionChoices(m) + routeAsk(m) + '</div></div>';
   }
+  const threadState = r => ({ turning: 'live', need: 'ask', ask: 'ask', done: 'done' })[iconOf(r)] || 'idle';
 
   // 项目总管拿不准一句话是补进没做完的需求，还是另起一条：问一句，两个按钮
   const routing = new Set();
