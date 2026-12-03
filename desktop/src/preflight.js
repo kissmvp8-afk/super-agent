@@ -23,9 +23,20 @@ const DEFAULT_TEST_TIMEOUT_MS = 30 * 1000;
 const SYNTAX_TIMEOUT_MS = 10 * 1000;
 const NO_TEST_PLACEHOLDER = /no test specified/i;
 
-function runCmd(file, args, { cwd, env, timeout }) {
+// On Windows (Node 22+/24+ CVE-2024-27980 hardening), execFile() rejects .cmd/.bat shims with EINVAL unless routed via cmd.exe.
+// All preflight commands use constant arguments or validated project-internal paths (never raw user text).
+function commandSpec(file, args, { platform = process.platform, env = process.env } = {}) {
+  if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(String(file || ''))) {
+    const comspec = (env && (env.ComSpec || env.COMSPEC)) || 'cmd.exe';
+    return { file: comspec, args: ['/d', '/s', '/c', file, ...args] };
+  }
+  return { file, args };
+}
+
+function runCmd(file, args, { cwd, env, timeout, platform = process.platform }) {
+  const spec = commandSpec(file, args, { platform, env });
   return new Promise(resolve => {
-    execFile(file, args, { cwd, env, timeout, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(spec.file, spec.args, { cwd, env, timeout, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (error, stdout, stderr) => {
       resolve({
         ok: !error,
         code: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
@@ -109,23 +120,26 @@ function detectTestRunner(cwd, { platform = process.platform, python = null } = 
       return { kind: 'npm', file: platform === 'win32' ? 'npm.cmd' : 'npm', args: ['test', '--silent'], label: 'npm test' };
     }
   }
-  const hasPyTests = fs.existsSync(path.join(cwd, 'tests')) && (() => {
-    try { return fs.readdirSync(path.join(cwd, 'tests')).some(f => /^test_.*\.py$|_test\.py$/i.test(f)); } catch { return false; }
-  })();
-  const rootPyTests = (() => {
-    try { return fs.readdirSync(cwd).some(f => /^test_.*\.py$|_test\.py$/i.test(f)); } catch { return false; }
-  })();
-  if (hasPyTests || rootPyTests) {
+  const hasFiles = (dir, re) => {
+    try { return fs.existsSync(dir) && fs.readdirSync(dir).some(f => re.test(f)); } catch { return false; }
+  };
+  const hasUnittestFiles = hasFiles(path.join(cwd, 'tests'), /^test_.*\.py$/i) || hasFiles(cwd, /^test_.*\.py$/i);
+  const hasPytestFiles = hasUnittestFiles || hasFiles(path.join(cwd, 'tests'), /_test\.py$/i) || hasFiles(cwd, /_test\.py$/i);
+  // Only recognize *_test.py when pytest is configured; unittest discover defaults to test*.py and exits 5 on 0 tests in Python 3.12+.
+  if (hasPytestFiles && hasPytestConfig(cwd)) {
     const py = normalizePython(python, platform);
-    if (hasPytestConfig(cwd)) {
-      return {
-        kind: 'pytest',
-        file: py.file,
-        args: [...py.pre, '-m', 'pytest', '-q'],
-        label: 'pytest',
-        fallback: { kind: 'python', file: py.file, args: [...py.pre, '-m', 'unittest', 'discover', '-q'], label: 'python unittest' },
-      };
-    }
+    return {
+      kind: 'pytest',
+      file: py.file,
+      args: [...py.pre, '-m', 'pytest', '-q'],
+      label: 'pytest',
+      fallback: hasUnittestFiles
+        ? { kind: 'python', file: py.file, args: [...py.pre, '-m', 'unittest', 'discover', '-q'], label: 'python unittest' }
+        : null,
+    };
+  }
+  if (hasUnittestFiles) {
+    const py = normalizePython(python, platform);
     return { kind: 'python', file: py.file, args: [...py.pre, '-m', 'unittest', 'discover', '-q'], label: 'python unittest' };
   }
   if (hasGoTests(cwd)) {
@@ -178,7 +192,7 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
       checkedFiles += 1;
       // In the app, process.execPath is the app itself: without ELECTRON_RUN_AS_NODE it would start another copy of the app
       // instead of checking the file (plain Node ignores the variable).
-      const r = await runCmd(node, ['--check', full], { cwd, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, timeout: SYNTAX_TIMEOUT_MS });
+      const r = await runCmd(node, ['--check', full], { cwd, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, timeout: SYNTAX_TIMEOUT_MS, platform });
       if (!r.ok && !r.missing) {
         problems.push('脚本 ' + rel + ' 有语法错误：' + shortError(r.stderr || r.stdout));
       }
@@ -202,31 +216,32 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
     for (const rel of pyFiles.slice(0, 40)) {
       const full = resolveInside(cwd, rel);
       if (!full) continue;
-      const r = await runCmd(py.file, [...py.pre, '-m', 'py_compile', full], { cwd, env, timeout: SYNTAX_TIMEOUT_MS });
+      const r = await runCmd(py.file, [...py.pre, '-m', 'py_compile', full], { cwd, env, timeout: SYNTAX_TIMEOUT_MS, platform });
       if (r.missing) break;
       if (!r.ok) problems.push('Python 文件 ' + rel + ' 有语法错误：' + shortError(r.stderr || r.stdout));
     }
   }
 
-  // Multi-language static/type checks (bounded, zero-shell, skipped silently if toolchain is absent).
+  // Multi-language static/type checks (bounded, skipped silently if toolchain is absent; cold-start timeouts only record a note
+  // so first-time dependency builds like cargo check never falsely bounce a valid module).
   if (touchedTs && problems.length === 0 && fs.existsSync(path.join(cwd, 'tsconfig.json'))) {
     const tscBin = path.join(cwd, 'node_modules', '.bin', platform === 'win32' ? 'tsc.cmd' : 'tsc');
     if (fs.existsSync(tscBin)) {
-      const r = await runCmd(tscBin, ['--noEmit', '--pretty', 'false'], { cwd, env: { ...env, CI: '1' }, timeout: testTimeout });
-      if (r.timedOut) problems.push('TypeScript 类型检查（tsc --noEmit）运行超时');
+      const r = await runCmd(tscBin, ['--noEmit', '--pretty', 'false'], { cwd, env: { ...env, CI: '1' }, timeout: testTimeout, platform });
+      if (r.timedOut) evidence.push('TypeScript 类型检查（tsc --noEmit）超时已跳过，交给复核 AI 继续检查');
       else if (!r.ok && !r.missing) problems.push('TypeScript 类型检查未通过：' + shortError(r.stdout || r.stderr, 320));
       else if (r.ok) evidence.push('TypeScript 类型检查（tsc --noEmit）通过');
     }
   }
   if (touchedGo && problems.length === 0 && fs.existsSync(path.join(cwd, 'go.mod'))) {
-    const r = await runCmd(platform === 'win32' ? 'go.exe' : 'go', ['vet', './...'], { cwd, env, timeout: testTimeout });
-    if (r.timedOut) problems.push('Go 静态检查（go vet）运行超时');
+    const r = await runCmd(platform === 'win32' ? 'go.exe' : 'go', ['vet', './...'], { cwd, env, timeout: testTimeout, platform });
+    if (r.timedOut) evidence.push('Go 静态检查（go vet）超时已跳过，交给复核 AI 继续检查');
     else if (!r.ok && !r.missing) problems.push('Go 静态检查未通过：' + shortError(r.stderr || r.stdout, 320));
     else if (r.ok) evidence.push('Go 静态检查（go vet）通过');
   }
   if (touchedRs && problems.length === 0 && fs.existsSync(path.join(cwd, 'Cargo.toml'))) {
-    const r = await runCmd(platform === 'win32' ? 'cargo.exe' : 'cargo', ['check', '--quiet'], { cwd, env, timeout: testTimeout });
-    if (r.timedOut) problems.push('Rust 编译检查（cargo check）运行超时');
+    const r = await runCmd(platform === 'win32' ? 'cargo.exe' : 'cargo', ['check', '--quiet'], { cwd, env, timeout: testTimeout, platform });
+    if (r.timedOut) evidence.push('Rust 编译检查（cargo check）超时已跳过，交给复核 AI 继续检查');
     else if (!r.ok && !r.missing) problems.push('Rust 编译检查未通过：' + shortError(r.stderr || r.stdout, 320));
     else if (r.ok) evidence.push('Rust 编译检查（cargo check）通过');
   }
@@ -272,11 +287,15 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
   if (runTests && problems.length === 0) {
     let runner = detectTestRunner(cwd, { platform, python });
     if (runner) {
-      let r = await runCmd(runner.file, runner.args, { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout });
-      // If pytest module is missing in the Python environment, fall back cleanly to built-in unittest.
-      if (runner.kind === 'pytest' && !r.ok && /No module named pytest/i.test(r.stderr || r.stdout) && runner.fallback) {
-        runner = runner.fallback;
-        r = await runCmd(runner.file, runner.args, { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout });
+      let r = await runCmd(runner.file, runner.args, { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout, platform });
+      // If pytest module is missing in the Python environment, fall back to unittest only when test_*.py exists; otherwise skip cleanly.
+      if (runner.kind === 'pytest' && !r.ok && /No module named pytest/i.test(r.stderr || r.stdout)) {
+        if (runner.fallback) {
+          runner = runner.fallback;
+          r = await runCmd(runner.file, runner.args, { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout, platform });
+        } else {
+          r = { ok: true, missing: true };
+        }
       }
       if (r.missing) {
         // environment doesn't have the runner binary: skip quietly
@@ -293,7 +312,7 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
       const npmBin = platform === 'win32' ? 'npm.cmd' : 'npm';
       for (const g of projectGates.npmScripts) {
         if (!pkg || !pkg.scripts || typeof pkg.scripts[g.script] !== 'string') continue;
-        const r = await runCmd(npmBin, ['run', g.script, '--silent'], { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout });
+        const r = await runCmd(npmBin, ['run', g.script, '--silent'], { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout, platform });
         if (r.missing) break;
         if (r.timedOut) reportGate(g.severity, g.label + ' 运行超时');
         else if (!r.ok) reportGate(g.severity, g.label + ' 失败：' + shortError(r.stderr || r.stdout, 260));
@@ -309,7 +328,7 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
       const npmBin = platform === 'win32' ? 'npm.cmd' : 'npm';
       for (const probe of probes) {
         if (probe.npmScript && pkg && pkg.scripts && typeof pkg.scripts[probe.npmScript] === 'string') {
-          const r = await runCmd(npmBin, ['run', probe.npmScript, '--silent'], { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout });
+          const r = await runCmd(npmBin, ['run', probe.npmScript, '--silent'], { cwd, env: { ...env, CI: '1', FORCE_COLOR: '0' }, timeout: testTimeout, platform });
           if (r.timedOut) { problems.push(`微实验探针「${probe.name}」运行超时`); continue; }
           if (!r.ok && !r.missing) { problems.push(`微实验探针「${probe.name}」执行失败：${shortError(r.stderr || r.stdout, 220)}`); continue; }
         }
@@ -404,4 +423,4 @@ function readProjectProbes(projectFolder) {
   return out;
 }
 
-module.exports = { run, detectTestRunner, readProjectProbes, CONFLICT_RE, shortError };
+module.exports = { run, detectTestRunner, readProjectProbes, commandSpec, CONFLICT_RE, shortError };

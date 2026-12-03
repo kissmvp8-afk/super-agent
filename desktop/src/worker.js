@@ -20,6 +20,7 @@ const { PlannerError } = require('./planner');
 const { Workspace } = require('./workspace');
 const { verifyReview } = require('./professional-report');
 const { scanExports } = require('./exports');
+const scope = require('./request-scope');
 
 const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked']);
 const IDLE_WAIT_MS = 30 * 1000;   // nothing can begin only because a held-back provider is busy elsewhere: look again at the latest then
@@ -33,16 +34,18 @@ class Worker {
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
     held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null,
-    maxParallelFor = null, floorManager = null, onModuleVerified = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
+    maxParallelFor = null, floorManager = null, onModuleVerified = null, onOutOfScope = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
-      gotchasFor, briefFor, layeredContextFor, maxParallelFor, floorManager, onModuleVerified, workspaceOptions, retryDelayMs,
+      gotchasFor, briefFor, layeredContextFor, maxParallelFor, floorManager, onModuleVerified, onOutOfScope, workspaceOptions, retryDelayMs,
     });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
     this.recoveries = new SingleFlight();
     this.gateFingerprints = new Map();   // "request:module" -> { fp, count } for Auto-fix loop dedupe (#21)
+    // The writers' own AI sessions (ai-sessions.js, set by main.js), so the same AI goes on in its session round after round; null: never.
+    this.sessions = null;
   }
 
   // busy(): is anything being worked on; busy(request): is this request.
@@ -222,7 +225,7 @@ class Worker {
         continue;
       }
       if (STOPPING_ACTIONS.has(step.action)) {
-        this.onEvent('paused', { request, action: step.action });
+        this.onEvent('paused', { request, action: step.action, ...(step.decisions ? { decisions: step.decisions } : {}) });
         return;
       }
       throw new Error('不认识的下一步：' + step.action);
@@ -242,6 +245,7 @@ class Worker {
     const { request, folder } = active;
     let snapshot = null, executed = false;
     const manager = this.floorManager?.();
+    let followPrompt = null;   // the shorter prompt when the writer goes on in its own session
     const report = async (outcome, extra = {}) => {
       const mail = manager && extra.output ? splitReport(extra.output) : null;
       if (mail && manager.buildReport) mail.clean = manager.buildReport(folder, request, step, mail.clean);
@@ -275,6 +279,8 @@ class Worker {
       }
       let prompt = step.prompt + (manager ? manager.context(folder, request, step.name, step.professional === true) : '');
       let before = null;
+      // 一条需求只做一件事：发现的别的事不动手，写进「范围外」，由总管合成勾选卡片（request-scope.js）
+      if (step.action === 'write' && typeof this.onOutOfScope === 'function') prompt += scope.WRITER_NOTE;
       if (step.action === 'write') {
         options.cwd = await ws.lane(step.module);
         await ws.laneRefresh(step.module).catch(() => false);   // other modules' merged work, when it merges cleanly
@@ -286,9 +292,17 @@ class Worker {
           ws.placeBoard(options.cwd, step.live);
           (active.boards || (active.boards = new Map())).set(step.step, options.cwd);
         }
+        // the same AI going on in its own session (ai-sessions.js): the ledger's shorter prompt, without the project context it has
+        if (this.sessions && typeof step.followup === 'string' && step.followup) {
+          const id = this.sessions.find(request, step.module, { provider: step.provider, cwd: options.cwd });
+          if (id) {
+            options.resume = id;
+            followPrompt = step.followup + (manager ? manager.context(folder, request, step.name, step.professional === true) : '');
+          }
+        }
         if (typeof this.stageRefs === 'function') {
           const add = this.stageRefs(request, options.cwd, step.prompt, step.module);
-          if (typeof add === 'string' && add) prompt += add;
+          if (typeof add === 'string' && add) { prompt += add; if (followPrompt !== null) followPrompt += add; }
         }
         if (typeof this.layeredContextFor === 'function') {
           const folderMatch = /^这个模块的文件夹：(modules\/[a-z0-9-]+)\/$/m.exec(step.prompt || '');
@@ -317,26 +331,57 @@ class Worker {
           if (diff.trim()) prompt += '\n\n上一版到这一版的改动（git diff）：\n```diff\n' + diff + '\n```';
         }
       }
-      const runWithTransientRetry = async () => {
+      if (options.resume) this.onEvent('progress', { request, module: step.module, kind: step.action, text: '（接着上一轮的 AI 会话，只发这一轮新的内容）\n' });
+      const runOrStartAfresh = async () => {
+        if (!options.resume) return this.run(step.provider, prompt, options);
         try {
-          return await this.run(step.provider, prompt, options);
+          return await this.run(step.provider, followPrompt, options);
         } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
-          if ((error instanceof PlannerError && error.aborted) || active.controller.signal.aborted || !TRANSIENT_ERROR.test(msg)) throw error;
-          if (step.action === 'write') {
-            await ws.laneReset(step.module).catch(() => {});
-            ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);
-            if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
-            if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd, step.prompt, step.module);   // the reset removed the reference images
-          }
-          if (this.retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.retryDelayMs));
-          if (active.controller.signal.aborted) throw error;
+          if (!error?.resumeMissing || active.controller.signal.aborted) throw error;
+          // the program no longer has that session: once more from the beginning, with the whole prompt
+          this.sessions.forget(request, step.module);
+          delete options.resume;
+          await restage();
           return this.run(step.provider, prompt, options);
         }
       };
+      const restage = async () => {
+        await ws.laneReset(step.module).catch(() => {});
+        ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);
+        if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
+        if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd, step.prompt, step.module);   // the reset removed the reference images
+      };
+      const runWithTransientRetry = async () => {
+        try {
+          return await runOrStartAfresh();
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          if ((error instanceof PlannerError && error.aborted) || active.controller.signal.aborted || !TRANSIENT_ERROR.test(msg)) throw error;
+          if (step.action === 'write') await restage();
+          if (options.resume) {   // the session went on past what was thrown away: start afresh rather than go on with it
+            this.sessions.forget(request, step.module);
+            delete options.resume;
+          }
+          if (this.retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.retryDelayMs));
+          if (active.controller.signal.aborted) throw error;
+          return runOrStartAfresh();
+        }
+      };
       const result = await runWithTransientRetry();
+      if (step.action === 'write' && typeof this.onOutOfScope === 'function') {
+        const found = scope.parseOutOfScope(result.tail);
+        if (found.items.length) {
+          result.tail = found.clean;
+          Promise.resolve(this.onOutOfScope({ request, folder, module: step.module, name: step.name, items: found.items }))
+            .catch(e => this.onEvent('error', { request, message: e.message }));
+        }
+      }
       if (step.action === 'write') {
         const commit = await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（第 ' + step.round + ' 轮）');
+        if (this.sessions) {   // the next round of this module may go on in this session
+          if (result?.session) this.sessions.remember(request, step.module, { provider: step.provider, cwd: options.cwd, id: result.session });
+          else this.sessions.forget(request, step.module);
+        }
         const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
         let gateExtra = {};
         if (typeof this.preflight === 'function') {
@@ -370,6 +415,7 @@ class Worker {
         }
       }
     } catch (error) {
+      if (step.action === 'write') this.sessions?.forget(request, step.module);   // its changes are thrown away: the session no longer matches
       if (step.action === 'write') await ws.laneReset(step.module).catch(() => {});
       if (error?.aborted) await report('stopped').catch(() => {});
       else await report('failed', { message: error instanceof Error ? error.message : String(error) }).catch(() => {});

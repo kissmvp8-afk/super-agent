@@ -71,6 +71,18 @@ test('preflight.detectTestRunner detects pnpm, yarn, pytest (with unittest fallb
     assert.equal(pyRunner.kind, 'pytest');
     assert.equal(pyRunner.fallback.kind, 'python');
 
+    // *_test.py without pytest config must NOT trigger unittest discover (exits 5 on 0 tests in Python 3.12+)
+    const pySuffixOnly = path.join(root, 'py-suffix-only');
+    fs.mkdirSync(path.join(pySuffixOnly, 'tests'), { recursive: true });
+    fs.writeFileSync(path.join(pySuffixOnly, 'tests', 'foo_test.py'), 'def test_one(): assert True\n');
+    assert.equal(preflight.detectTestRunner(pySuffixOnly, { platform: 'linux' }), null);
+
+    // *_test.py WITH pytest config has fallback: null (no test_*.py files for unittest)
+    fs.writeFileSync(path.join(pySuffixOnly, 'pytest.ini'), '[pytest]\n');
+    const suffixPytest = preflight.detectTestRunner(pySuffixOnly, { platform: 'linux' });
+    assert.equal(suffixPytest.kind, 'pytest');
+    assert.equal(suffixPytest.fallback, null);
+
     const goDir = path.join(root, 'go-app');
     fs.mkdirSync(goDir);
     fs.writeFileSync(path.join(goDir, 'go.mod'), 'module demo\n');
@@ -86,7 +98,18 @@ test('preflight.detectTestRunner detects pnpm, yarn, pytest (with unittest fallb
   }
 });
 
-test('preflight.run runs local tsc --noEmit for TypeScript projects and reports type errors at zero token cost', { skip: process.platform === 'win32' }, async () => {
+test('preflight.commandSpec routes Windows .cmd/.bat shims via cmd.exe to avoid Node EINVAL', () => {
+  const winCmd = preflight.commandSpec('npm.cmd', ['test', '--silent'], { platform: 'win32', env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' } });
+  assert.equal(winCmd.file, 'C:\\Windows\\System32\\cmd.exe');
+  assert.deepEqual(winCmd.args, ['/d', '/s', '/c', 'npm.cmd', 'test', '--silent']);
+  const winExe = preflight.commandSpec('go.exe', ['vet', './...'], { platform: 'win32', env: {} });
+  assert.equal(winExe.file, 'go.exe');
+  assert.deepEqual(winExe.args, ['vet', './...']);
+  const unixNpm = preflight.commandSpec('npm', ['test'], { platform: 'linux', env: {} });
+  assert.equal(unixNpm.file, 'npm');
+});
+
+test('preflight.run runs local tsc --noEmit, catches type errors, and treats slow static check timeouts as non-blocking notes', { skip: process.platform === 'win32' }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-preflight-ts-'));
   try {
     fs.mkdirSync(path.join(dir, 'node_modules', '.bin'), { recursive: true });
@@ -99,6 +122,14 @@ exit 2
     const res = await preflight.run({ cwd: dir, files: ['index.ts'], runTests: false });
     assert.equal(res.ok, false);
     assert.ok(res.problems.some(p => /TypeScript 类型检查未通过/.test(p) && /TS2322/.test(p)));
+
+    // Cold-start timeout on static checker records a soft evidence note rather than rejecting the module
+    fs.writeFileSync(path.join(dir, 'node_modules', '.bin', 'tsc'), `#!/bin/sh
+sleep 2
+`, { mode: 0o755 });
+    const timed = await preflight.run({ cwd: dir, files: ['index.ts'], runTests: false, testTimeout: 100 });
+    assert.equal(timed.ok, true);
+    assert.ok(timed.evidence.some(e => /超时已跳过/.test(e)));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

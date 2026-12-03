@@ -40,7 +40,7 @@
   // What may wait on this phone while the computer is away, and be sent when it is back: answers to what was asked, stopping,
   // a 递单, a line of material. Never what spends money or cannot be taken back (开工 approval, 合并, a paid round): those need the
   // computer there at the moment they are given. Answers bound to a version the computer checks are refused there if things moved on.
-  const KEEPABLE = new Set(['decide', 'retry', 'review-choice', 'ticket-decide', 'expert-draft', 'field-verdict', 'research-pivot', 'research-joint',
+  const KEEPABLE = new Set(['decide', 'answer', 'retry', 'review-choice', 'ticket-decide', 'expert-draft', 'field-verdict', 'research-pivot', 'research-joint',
     'stop', 'research-stop', 'stop-joint', 'attention-seen', 'redo-synthesis', 'paper-confirm']);
   const keepable = (name, body) => KEEPABLE.has(name) || (name === 'floor-document' && body.action && body.action !== 'view')
     || (name === 'research-choice' && body.option !== 'pay');
@@ -405,7 +405,9 @@
     for (const m of thread) {
       const r = m.kind === 'created' && m.request && byId.get(m.request);
       if (r) placed.add(r.id);
-      items.push({ at: m.at, said: m, html: said(m) + (r ? requestTurn(r, false) : '') });
+      // a request the coordinator just opened hangs under its words, as in the computer's conversation (thread-links.js)
+      const hang = r && m.role !== 'user' && window.ThreadLinks;
+      items.push({ at: m.at, said: m, html: hang ? said(m, r) : said(m) + (r ? requestTurn(r, false) : '') });
     }
     for (const r of visible.slice().reverse()) if (!placed.has(r.id)) items.push({ at: r.at || 0, html: requestTurn(r, true) });
     // what was said to this floor itself and its answers (floor-talk.js on the computer), in the same conversation
@@ -453,11 +455,16 @@
   }
 
   // one thing said in the project's conversation: yours on the right, the coordinator's as plain text
-  function said(m) {
+  // (the requests it names in 「」 are blue pills; opened: the request it just wrote down, hung under its words)
+  function said(m, opened) {
     if (m.role === 'user') return '<div class="turn" data-id="' + esc(m.id) + '"><div class="me">' + esc(m.text) + '</div></div>';
-    const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
-    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + suggestionChoices(m) + routeAsk(m) + '</div></div>';
+    const links = window.ThreadLinks;
+    const line = l => (links ? links.textHtml(l, requests) : esc(l));
+    const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + line(l) + '</p>').join('');
+    const hung = opened && links ? links.listHtml([{ id: opened.id, title: opened.text, state: threadState(opened) }]) : '';
+    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + hung + suggestionChoices(m) + routeAsk(m) + '</div></div>';
   }
+  const threadState = r => ({ turning: 'live', need: 'ask', ask: 'ask', done: 'done' })[iconOf(r)] || 'idle';
 
   // 项目总管拿不准一句话是补进没做完的需求，还是另起一条：问一句，两个按钮
   const routing = new Set();
@@ -503,14 +510,16 @@
     let selected = 0;
     const rows = m.choices.map((text, i) => {
       const created = m.createdIndices.includes(i);
-      const checked = !created && !uncheckedChoices.has(card + ':' + i);
+      // 写代码时发现的范围外的事默认不勾（和电脑上一样）；uncheckedChoices 记的是人改过的勾
+      const toggled = uncheckedChoices.has(card + ':' + i);
+      const checked = !created && (m.kind === 'scope-propose' ? toggled : !toggled);
       if (checked) selected++;
       return '<label><input type="checkbox" value="' + i + '"' + (checked ? ' checked' : '') + (created || busy ? ' disabled' : '') + '>'
         + '<span>' + esc(text) + (created ? '<small>已创建</small>' : '') + '</span></label>';
     });
     const button = m.createdIndices.length < rows.length ? '<button type="button" class="primary" data-create' + (!online || busy || !selected ? ' disabled' : '')
       + '>' + (busy ? '正在创建…' : '创建所选任务') + '</button>' : '';
-    return '<fieldset class="suggestions" data-suggestions="' + esc(m.id) + '" aria-label="建议任务">' + rows.join('') + button + '</fieldset>';
+    return '<fieldset class="suggestions" data-suggestions="' + esc(m.id) + '"' + (m.kind === 'scope-propose' ? ' data-opt-in' : '') + ' aria-label="建议任务">' + rows.join('') + button + '</fieldset>';
   }
 
   function updateCreateButton(group) {
@@ -522,7 +531,7 @@
     const group = event.target.closest('[data-suggestions]');
     if (!group) return;
     const key = viewing + ':' + group.dataset.suggestions + ':' + event.target.value;
-    if (event.target.checked) uncheckedChoices.delete(key); else uncheckedChoices.add(key);
+    if (event.target.checked === group.hasAttribute('data-opt-in')) uncheckedChoices.add(key); else uncheckedChoices.delete(key);
     updateCreateButton(group);
   });
 
@@ -1323,8 +1332,9 @@
     html += '<div class="event">开始做了</div>';
     const done = work.modules.filter(m => m.state === 'done').length;
     html += '<div class="dcard checklist"><div class="q">进度 ' + done + '/' + work.modules.length + '</div><ol class="steps inline">' + stepRows(steps()) + '</ol></div>';
+    for (const c of (work.decisions || []).filter(c => c.going)) html += goingCard(c);
     for (const m of work.modules) {
-      if (m.state === 'accepting') html += acceptCard(m);
+      if (m.state === 'accepting') html += acceptCard(m, (work.decisions || []).find(c => c.module === m.index && c.status === 'waiting'));
       else if (m.state === 'failed') html += card('「' + m.name + '」遇到了问题', m.reason, [['retry:' + m.index, '再试一次', '也可以在下面补一句提示', true]], false, 'card-m' + m.index);
     }
     const g = work.github;
@@ -1352,6 +1362,8 @@
       html += '<div class="ai"><p class="muted">做了 ' + done + ' / ' + work.modules.length + ' 个模块' + (now ? '，正在做「' + esc(now.name) + '」' : '') + '。</p></div>' + typing();
     } else if (work.other) {
       html += '<div class="event">电脑正在做另一条需求，等它停下再继续</div>';
+    } else if ((work.decisions || []).some(c => c.going) && work.modules.every(m => m.state === 'done')) {
+      html += '<div class="event">都做完了，确认上面按推荐先做的决定后，就能放进项目</div>';
     } else if (!work.modules.some(m => m.state === 'accepting' || m.state === 'failed')) {
       html += allow ? card('暂停了，做了 ' + done + ' / ' + work.modules.length + ' 个模块。要接着做吗？', '', [['start-work', '继续做', '随时可以停下', true]])
         : '<div class="event">在电脑上点「继续做」就能接着做</div>';
@@ -1410,12 +1422,20 @@
         + (decided ? TICK : '') + '</button>').join('') + '</div>';
   }
 
-  function acceptCard(m) {
+  // 决定卡片 that went on as recommended: the work did not stop; the person may still pick the other option
+  function goingCard(c) {
+    return card(c.question, '已按推荐先做了：' + c.why + '。选别的也来得及，东西还没放进项目。',
+      c.options.map((o, i) => ['answer:' + c.number + ':' + i, o.label + (i === c.recommended ? '（推荐）' : ''), o.consequence, i === c.recommended]),
+      false, 'card-d' + c.number);
+  }
+
+  function acceptCard(m, waiting) {
     const rows = m.criteria.map(c => '<div class="crow"><span class="ct">' + esc(c.text) + '</span>'
       + (c.result === true ? '<span class="yes">通过</span>' : c.result === false ? '<span class="no">不对</span>'
         : '<span class="judge"><button class="ok" type="button" data-pass="' + m.index + ':' + c.index + '">通过</button>'
           + '<button type="button" data-fail="' + m.index + ':' + c.index + '">不对</button></span>') + '</div>').join('');
-    return '<div class="dcard" id="card-m' + m.index + '"><div class="q">「' + esc(m.name) + '」做好了，按这几条验收一下</div>' + rows + '</div>';
+    const hint = waiting ? '<div class="reason">推荐「' + esc(waiting.options[waiting.recommended].label) + '」：' + esc(waiting.why) + '</div>' : '';
+    return '<div class="dcard" id="card-m' + m.index + '"><div class="q">「' + esc(m.name) + '」做好了，按这几条验收一下</div>' + hint + rows + '</div>';
   }
 
   function outlineModule(m) {
@@ -1831,6 +1851,13 @@
     if (d.act === 'start-outline') return startFlow('outline');
     if (d.act === 'start-work') return startFlow('work');
     if (d.act === 'say') { say.focus(); return; }
+    if (d.act && d.act.startsWith('answer:')) {
+      const [card, choice] = d.act.slice(7).split(':').map(Number);
+      if (choice === 0) return act(() => requestApi('answer', { request: open, card, choice }), '好，就按这个');
+      const answer = await confirmSheet({ title: '哪里不对？', words: '说一句就行，会退回让 AI 照着改。', yes: '退回重做', note: '比如：数字太小看不清' });
+      if (answer.ok && open === targetRequest && viewing === targetProject) act(() => requestApi('answer', { request: targetRequest, card, choice, reason: answer.note }, targetProject), '已经退回了');
+      return;
+    }
     if (d.act && d.act.startsWith('retry:')) return act(() => requestApi('retry', { request: open, module: Number(d.act.slice(6)), note: '' }), '在重新做了');
     if (d.pass || d.fail) {
       const [module, criterion] = (d.pass || d.fail).split(':').map(Number);
