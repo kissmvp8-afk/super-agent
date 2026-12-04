@@ -114,6 +114,7 @@ function districtView(projects, state) {
           ...(need.card ? { card: need.card, options: need.options, recommended: need.recommended } : {}),
           mobile: ['decision', 'choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split', 'paper-proof', 'field-verdict'].includes(need.kind),
           ...(need.verdict ? { verdict: need.verdict } : {}),
+          ...(need.kind === 'field-verdict' ? { reason: need.reason || '', suggestion: need.suggestion || '', ...(need.criticNote ? { criticNote: need.criticNote } : {}) } : {}),
           ...(need.pivot ? { pivot: need.pivot } : {}),
           ...(need.identity ? { chapter: need.chapter, identity: need.identity, issues: need.issues || [] } : {}),
           // No complete recommendation yet: the only valid answer is to carry on as planned.
@@ -122,6 +123,7 @@ function districtView(projects, state) {
             plannerBy: need.plannerBy, criticBy: need.criticBy } : {}),
         });
     }
+    const floorNames = new Map((p.brief?.floors || []).map((f) => [f.id, f.level + ' 楼 · ' + f.name]));
     for (const f of p.brief?.floors || []) {
       const floor = { floor: f.id, floorName: f.level + ' 楼 · ' + f.name };
       for (const r of f.rooms) {
@@ -139,7 +141,7 @@ function districtView(projects, state) {
       }
       if(f.synthesisPending)add(project+':synthesis:'+f.id,'synthesis','跨方向综合还没写成',{...place,...floor},
         {text:f.synthesisPending==='stale'?'综合时一直有新结果进来，各方向的结论先交了。点「重做综合」会用现在的结论重写，不重跑实验。':f.synthesisPending==='stopped'?'各方向都交了，综合被你停下了。点「重做综合」会用已交的结论重写，不重跑实验。':f.synthesisPending==='unfinished'?'各方向都做完了，但跨方向综合还没写，上一层还在等。点「重做综合」会用已交的结论写综合并交上去，不重跑实验。':'各方向都交了，但综合没写成。点「重做综合」会用已交的结论重写，不重跑实验。',mobile:true});
-      for(const t of f.tickets||[])if(t.to===f.id && t.needsUser)add(project+':'+t.id,'ticket','请确认这张递单', {...place,...floor},{ticket:t.id,text:t.text,mobile:true,...(t.needsDetail?{needsDetail:true}:{}),...(t.needsMaterial?{needsMaterial:true}:{})});
+      for(const t of f.tickets||[])if(t.to===f.id && t.needsUser)add(project+':'+t.id,'ticket','请确认这张递单', {...place,...floor},{ticket:t.id,text:t.text,mobile:true,fromName:floorNames.get(t.from)||'',ticketKind:t.kind||'',why:t.why||'',...(t.needsDetail?{needsDetail:true}:{}),...(t.needsMaterial?{needsMaterial:true}:{})});
       for(const r of f.rooms)if(r.modelError)add(project+':model:'+r.id,'model-copy-failed','有一份模型未能取回',{...place,...floor,request:r.id},{text:r.modelError,mobile:true});
       for(const m of f.releases||[])if(!items.some(x=>x.kind==='machine-release' && x.machine===m.machine && x.project===project))add(project+':release:'+m.machine,'machine-release','释放前还有模型未取回',place,{machine:m.machine,left:m.left,text:'还有 '+m.left+' 份模型保存在训练机',mobile:true});
       for (const t of f.reopenTickets || [])

@@ -1288,3 +1288,18 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .fl-win-agent { pointer-events: none; }
 .fl-lobby-strip { cursor: default; }
 .fl-roof:empty { display: none; }
+
+/* 待你处理 cards in the project assistant's conversation (pending-cards.js), 2026-12-04: the user found the blue-slate card with its big
+   bold paragraph out of place. Same warm paper as the rest of the chat: a glass panel, a thin clay rule on the left for "needs you",
+   one short bold line, quiet secondary text, and the long original under 「看完整内容」. */
+.needs-cards { gap: var(--sp-3); }
+.needs-cards .decision-card { background: var(--glass-strong); border: 1px solid var(--line); border-left: 3px solid color-mix(in srgb, var(--accent) 65%, var(--line));
+  border-radius: var(--r-m); box-shadow: var(--shadow-1); padding: 12px 16px; gap: var(--sp-2); font-size: var(--fs-m); }
+.needs-cards .decision-card .tag { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.needs-cards .decision-card .question { font-size: var(--fs-m); font-weight: 600; line-height: 1.55; color: var(--text); }
+.needs-cards .decision-card .evidence { font-size: var(--fs-s); color: var(--muted); line-height: 1.5; }
+.needs-cards .decision-option { gap: 6px 10px; }
+.needs-cards .decision-option .consequence { font-size: var(--fs-s); color: var(--muted); flex: 1 1 200px; min-width: 0; }
+.needs-cards .decision-card.done { background: transparent; box-shadow: none; border-left-width: 1px; border-style: dashed; }
+.need-detail-body { margin-top: var(--sp-2); padding: 10px 12px; border-radius: var(--r-s); background: color-mix(in srgb, var(--soft) 60%, transparent);
+  white-space: pre-wrap; word-break: break-word; line-height: 1.6; max-height: 320px; overflow: auto; }

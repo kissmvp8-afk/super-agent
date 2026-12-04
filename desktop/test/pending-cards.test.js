@@ -66,3 +66,28 @@ test('what is kept in the conversation is cleaned', () => {
   assert.equal(pending.mentionsPending('目前有 2 件事等你处理：……'), true);
   assert.equal(pending.mentionsPending('都在跑，没什么事。'), false);
 });
+
+test('a long card says it in a line or two and keeps the whole of it to open (2026-12-04)', () => {
+  const reason = '在公开驾驶视频上训练 YOLO 并报出高分已有直接先例。更有论文价值的问题是跨人员能否保持。\n（核对提示：调研判断中的「95.69%」在对应出处未找到可核对的实测值）';
+  const suggestion = '建议题目改为《YOLO 哈欠检测的跨被试与遮挡评估》。先验收 YawDD+ 的嘴框、原视频和人员映射；固定 YOLO11n、通用预训练权重和训练预算。';
+  const v = pending.cardFor({ id: 'p:r1:field-verdict:', kind: 'field-verdict', floorName: '1 楼 · 调研层', verdict: 'pivot',
+    label: '读完 20 篇最新论文，建议换个角度再做，要继续吗', reason, suggestion, text: 'cut…' });
+  assert.equal(v.question, '读完 20 篇最新论文，建议换个角度再做。新角度：建议题目改为《YOLO 哈欠检测的跨被试与遮挡评估》。（有 1 处数字待核对，见详情）');
+  assert.equal(v.why, '在公开驾驶视频上训练 YOLO 并报出高分已有直接先例。');
+  assert.match(v.detail, /评估理由：.*跨人员能否保持/s);
+  assert.match(v.detail, /95\.69%/);
+  assert.match(v.detail, /新角度：.*固定 YOLO11n/s);
+
+  // a ticket in plain words: who found what, who is asked to do what, and what happens on yes; the jargon goes to the detail
+  const t = pending.cardFor({ id: 'p:t1', kind: 'ticket', label: '请确认这张递单', floorName: '1 楼 · 调研层', fromName: '2 楼 · 实验层',
+    ticketKind: 'check', why: '论文报的分数没给复现条件，没法比。', text: '请向申请方索取基线名称、代码版本、数据集版本与划分、硬件、种子。' });
+  assert.equal(t.question, '「2 楼 · 实验层」做事时发现：论文报的分数没给复现条件，没法比。想请「1 楼 · 调研层」核对一份结果，要同意吗？');
+  assert.match(t.options[0].consequence, /结果自动送回「2 楼 · 实验层」/);
+  assert.match(t.detail, /^递单原文：请向申请方索取基线名称/);
+
+  // any other long question: the first sentence on the card, the whole under the detail; the detail survives being stored
+  const long = pending.cardFor({ id: 'p:x', kind: 'pivot', label: '会审建议回头', text: '第三轮的数字说明原假设不成立。' + '细节'.repeat(80) });
+  assert.equal(long.question, '会审建议回头');
+  assert.match(long.detail, /原假设不成立/);
+  assert.equal(pending.cleanCards([long])[0].detail, long.detail);
+});

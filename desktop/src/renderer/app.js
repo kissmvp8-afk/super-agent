@@ -6677,7 +6677,7 @@
   // 待你处理 as cards under the assistant's words (pending-cards.js): one question, each option with what it does, the recommended one
   // marked. A card whose entry has left 待你处理 (answered here, on the board or on the phone) folds to one line. An option that needs a
   // sentence of why first opens a box for it, like the cards on the request page.
-  const needsAnswered = new Map(), needDrafts = new Map(), needsBusy = new Set();
+  const needsAnswered = new Map(), needDrafts = new Map(), needsBusy = new Set(), needOpen = new Set();
   function needsCards(m) {
     const list = el('div', 'needs-cards');
     for (const c of m.needs) {
@@ -6689,6 +6689,15 @@
       card.append(el('div', 'question', c.question));
       if (done) { card.append(el('div', 'note route-done', done)); list.append(card); continue; }
       if (c.why) card.append(el('div', 'evidence', (c.recommended === null ? '' : '为什么推荐：') + c.why));
+      // 卡片上只放一两句；原文（论文评估的理由、递单的一串要求……）点开看（2026-12-04 用户：太长显示不全又点不开）
+      if (c.detail) {
+        const more = document.createElement('details');
+        more.className = 'more need-detail';
+        if (needOpen.has(c.id)) more.open = true;
+        more.addEventListener('toggle', () => { if (more.open) needOpen.add(c.id); else needOpen.delete(c.id); });
+        more.append(el('summary', '', '看完整内容'), el('div', 'need-detail-body', c.detail));
+        card.append(more);
+      }
       const draft = needDrafts.get(c.id);
       c.options.forEach((o, i) => {
         const rec = i === c.recommended;
