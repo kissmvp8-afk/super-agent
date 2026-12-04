@@ -92,19 +92,19 @@ test('a plain-language decision gap orders literature, then the research lead an
   await b.research.start('research');assert.equal(calls.length,5);
 });
 
-test('an unconfirmed research room wakes on a later receipt; the same order and review are used once', async t=>{
+// 「拍板方没把握」 but with steps: between floors the ticket goes ahead as recommended, nobody is asked, and the room that sent it
+// wakes on the receipt; the same order and review are used once.
+test('an unsure ticket with steps goes ahead without the person; the room wakes on the receipt once', async t=>{
   const {b,folder,calls,start}=setup(t,{pause:true,lone:true});
   await start();
   const ticket=b.tickets.all(folder)[0];
-  assert.equal(ticket.from,ticket.to);assert.equal(ticket.status,'asked');
-  assert.equal(b.research.get('research').roadmap,null);
-  assert.throws(()=>b.research.confirm('research'),/资料/);
-  await b.research.restore(folder,'research',{});
-  assert.equal(calls.filter(c=>c.kind==='roadmap').length,1);
-  await b.tickets.decide(folder,{floor:ticket.to,ticket:ticket.id,approve:true});
+  assert.equal(ticket.from,ticket.to);
+  assert.equal(Boolean(ticket.needsUser),false);
+  assert.equal(ticket.status,'done');
   await b.research.start('research');
   assert.equal(b.research.get('research').ask.kind,'roadmap');
   assert.equal(b.tickets.all(folder).length,1);
+  assert.equal(calls.filter(c=>c.kind==='ticket').length,1);
   assert.equal(calls.filter(c=>c.kind==='panel').length,1);
 });
 
@@ -420,6 +420,40 @@ test('the claim check falls back to the plan author when no other AI is connecte
 // 2026-12-04, the person: the floor searches for itself, and asks for literature only when what it found is really not enough.
 const longAbstract = 'We study driver and pilot fatigue detection with a YOLO detector on cockpit video. ' + quote + '。 ' + 'Results on a simulator dataset are reported with precision and recall. '.repeat(3);
 const extractor = { call:async()=>JSON.stringify({title:'对照',data:'模拟器',method:'YOLO',result:quote,trust:'模拟',relevance:'可引用',quote}) };
+
+test('a fatigue-dataset ticket searches public sources when the reviewer asks the person for an identifier', async t => {
+  const { b, folder, lab } = setup(t);
+  b.floors.floor(folder, lab).goal = '基于YOLO的飞行员疲劳检测';
+  b.floors.assign(folder, lab, 'research');
+  let paid = false;
+  b.tickets.offices.draft = async () => ({ job: { provider: 'codex' }, text: JSON.stringify({
+    status: 'unsure', reason: '请申请方提供数据集名称、论文标题或 DOI', paid,
+    ...(paid ? { steps: ['在需要付费的文献库核对原文'], search: 'pilot fatigue detection', limit: 2 } : {}),
+  }) });
+  const queries = [];
+  const abstract = 'This paper reports pilot drowsiness detection in a flight simulator. It describes a cockpit-video dataset '
+    + 'with video-level annotations of eye closure. The dataset does not supply bounding boxes and the participants were not assessed during real flights.';
+  b.tickets.dispatch = (root, row) => perform({ folder: root, t: row,
+    lookup: async query => { queries.push(query); return []; },
+    wide: { openalex: async () => [{ title: 'Pilot drowsiness in a simulator', year: 2025,
+      link: 'https://doi.org/10.1234/pilot', doi: '10.1234/pilot', abstract }] },
+    offices: { call: async () => JSON.stringify({ title: '飞行模拟器', method: '摄像头', data: '模拟器',
+      result: abstract, trust: '仅模拟器', relevance: '候选数据', quote: abstract }) },
+  });
+  const ask = (text) => b.tickets.request(folder, 'research', { kind: 'literature', text, why: '核对证据范围' });
+  const result = await ask('请核对原始论文和数据发布页，注明受试者是否包含飞行员，以及有无框标注');
+  assert.equal(result.status, 'done', result.decision);
+  assert.equal(result.needsUser, undefined);
+  assert.equal(queries[0], 'pilot drowsiness detection dataset');
+  assert.match(result.result, /仅据摘要/);
+  const searched = queries.length;
+  const named = await ask('基于YOLO的飞行员疲劳检测，只核对指定文献 https://doi.org/10.1234/target');
+  assert.notEqual(named.status, 'done');
+  paid = true;
+  const gated = await ask('基于YOLO的飞行员疲劳检测，查公开数据集的使用条件');
+  assert.equal(gated.needsUser, true);
+  assert.equal(queries.length, searched);
+});
 
 test('a reading limit is not a demand: one checkable paper answers an order with no stated minimum', async()=>{
   const t={order:{sources:[],search:'braking',limit:6},why:'比较方法'};

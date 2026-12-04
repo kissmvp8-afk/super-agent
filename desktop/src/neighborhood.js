@@ -9,6 +9,7 @@ const { pivotNeeds, splitNeeds } = require('./attention');
 const { occupants, roomState } = require('./floor-office');
 const { waitingSection } = require('./paper-proof');
 const { floorSteps } = require('./floor-steps');
+const intents = require('./assistant-intents');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看',
@@ -110,36 +111,56 @@ function districtBrief(brief) {
   }) };
 }
 
+// Did the person ask about one floor (「研究层怎么样了」「2楼卡在哪」, a floor's own name)? { asked, floor }: asked is false when no floor is
+// named (the whole project is meant); floor is null when one is named but this project has none.
+const FLOOR_REF = /(?:调研|写作|研究|运营|运维|开发)\s*[层楼]/;
+function floorScope(text, floors) {
+  const words = String(text || '');
+  const asked = Boolean(words) && (floors.some(f => f.name && words.includes(f.name)) || intents.levelOf(words) || FLOOR_REF.test(words));
+  return { asked: Boolean(asked), floor: asked ? intents.floorIn(words, floors) : null };
+}
+
 // The supervisor only reports what the project's own floors say. Its links lead back to that decision.
-function briefAnswer(projects, named) {
+// `ask` is the person's words: naming a floor narrows the answer to that floor (every project that has one, when no project is named).
+function briefAnswer(projects, named, ask = '') {
   const lines = [], waiting = [], others = [];
-  let total = 0, done = 0, working = 0, unknown = 0;
+  let total = 0, done = 0, working = 0, unknown = 0, scopedTo = null, anyFloor = false, asked = false;
   for (const p of projects) {
     const b = p.brief;
     if (b.unavailable) { unknown++; lines.push('「' + p.name + '」的进度暂时读不到。'); continue; }
-    total += b.total; done += b.done; working += b.working;
-    if (named && b.goal) lines.push(b.goal);
+    const sc = floorScope(ask, b.floors);
+    if (sc.asked) asked = true;
+    if (sc.asked && !sc.floor) { if (named) lines.push('「' + p.name + '」里还没有你说的那一层。'); continue; }
+    const floors = sc.asked ? [sc.floor] : b.floors;
+    if (sc.asked) { anyFloor = true; scopedTo = sc.floor.level + ' 楼 · ' + sc.floor.name; }
+    const rooms = floors.flatMap(f => f.rooms);
+    const waitNow = sc.asked ? rooms.filter(r => r.need).length : b.waiting;
+    total += sc.asked ? rooms.length : b.total;
+    done += sc.asked ? rooms.filter(r => r.done).length : b.done;
+    working += sc.asked ? rooms.filter(r => r.running).length : b.working;
+    if (named && b.goal && !sc.asked) lines.push(b.goal);
     const otherCount = others.length;
-    for (const f of b.floors) {
+    for (const f of floors) {
       const prefix = f.level + ' 楼 · ' + f.name;
       const link = { project: p.id, name: p.name, floor: f.id, floorName: prefix };
       for (const r of f.rooms.filter(r => r.need)) waiting.push({ ...link, request: r.id, text: r.text, words: r.need.words });
-      if (named || (!b.waiting && (f.rooms.some(r => r.running) || f.handoff))) {
+      if (named || (!waitNow && (f.rooms.some(r => r.running) || f.handoff))) {
         const live = f.rooms.find(r => r.running);
         const words = f.handoff || live?.words || f.rooms.find(r => r.need)?.need.words || (f.state === 'done' ? '已完成' : f.state === 'shell' ? '待开工' : f.rooms[0]?.words || '等待开始');
         if (named) lines.push(prefix + '：' + words + (f.goal && !f.handoff ? '。目标是' + f.goal : ''));
         if (!f.rooms.some(r => r.need)) others.push({ ...link, request: live?.id || null, text: '', words });
       }
     }
-    if (!named && !b.waiting && others.length === otherCount) {
+    if (!named && !sc.asked && !b.waiting && others.length === otherCount) {
       const f = b.floors.find(f => f.state === 'active') || b.floors.at(-1);
       others.push({ project: p.id, name: p.name, floor: f?.id || null, request: null, text: b.goal,
         words: b.complete ? '已交付' : f?.rooms[0]?.words || '待开工' });
     }
   }
   if (unknown === projects.length) return { kind: 'summary', reply: lines.join('\n'), links: [] };
-  const summary = (named ? '「' + projects[0].name + '」' : projects.length + ' 个项目，') + (unknown ? '已读到的 ' : '') + total + ' 条需求里已交付 ' + done + ' 条。'
-    + (working ? '有 ' + working + ' 条正在做。' : '') + (waiting.length ? '有 ' + waiting.length + ' 件事等你看一眼。' : unknown ? '' : '目前没有要你处理的事。');
+  if (asked && !anyFloor) return { kind: 'summary', reply: lines.length ? lines.join('\n') : '没有找到你说的那一层。', links: [] };
+  const summary = (named ? '「' + projects[0].name + '」' : projects.length + ' 个项目，') + (scopedTo ? scopedTo + ' ：' : '') + (unknown ? '已读到的 ' : '') + total + ' 条需求里已交付 ' + done + ' 条。'
+    + (working ? '有 ' + working + ' 条正在做。' : '') + (waiting.length ? '有 ' + waiting.length + ' 件事等你看一眼。' : unknown ? '' : scopedTo ? '这一层目前没有要你处理的事。' : '目前没有要你处理的事。');
   return { kind: 'summary', reply: [summary, ...lines].join('\n'), links: [...waiting, ...others] };
 }
 function experimentCharts(state) {
@@ -202,4 +223,4 @@ function answerExperiment(engine, folder, request, version, option) {
   else throw new Error('这轮实验现在没有这个选项');
   engine.resume(request);
 }
-module.exports = { buildingBrief, districtBrief, briefAnswer, experimentCard, answerExperiment };
+module.exports = { buildingBrief, districtBrief, briefAnswer, floorScope, experimentCard, answerExperiment };

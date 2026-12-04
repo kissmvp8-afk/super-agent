@@ -323,7 +323,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       return require('./planning-review').convene({planner:job.provider,...offices.panel(job,s.folder),proposal,
         context:[s.goal,s.stairs,rooms.context(floors.floorOf(s.folder,s.request),s.request),receipts.length ? '刚收到的文献原文和取舍：'+JSON.stringify(receipts) : ''].filter(Boolean).join('\n'),
         run:(provider,prompt,step)=>offices.call(provider===job.provider?job:{provider,model:providers.modelFor(provider,'hard')},prompt,s.folder,s.request,'实验路线图会审',signal,step),
-        apply: (_, p) => normalizeRoadmap(p),
+        apply: (_, p) => normalizeRoadmap(p), arbitrate: ['easy', 'full'].includes(settings?.handsOff),
         validate: p => { try { normalizeRoadmap(p); return true; } catch { return false; } } });
     },
     receiveOffice:s=>offices.receive(s),
@@ -805,8 +805,10 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const runner = offices.job('runner');
       const light = prompt => offices.call(runner, prompt, s.folder, s.request, '读论文', signal, 'draft');
       onStage({ stage: 'find' });
-      const queries = fp.queriesFrom(await light(fp.queryPrompt(s.goal)));
-      if (!queries.length) throw new Error('没能写出论文检索词，请重试');
+      let queries = fp.queriesFrom(await light(fp.queryPrompt(s.goal)).catch(() => {
+        signal.throwIfAborted();
+        return '';
+      }));
       signal.throwIfAborted();
       // Code and dataset hosts match names, not paper phrases: the topic's kind decides what to look for, and they get short
       // keywords of their own (written alongside the counter queries, so the survey does not wait longer).
@@ -818,6 +820,21 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       signal.throwIfAborted();
       const counterQueries = fp.queriesFrom(counterText);
       const platformQueries = surveySources.platformQueriesFrom(platformText);
+      const currentFloor = floors.floorOf(s.folder, s.request);
+      if (!queries.length) {
+        const topicText = [s.goal, currentFloor?.goal, path.basename(s.folder)].join(' ');
+        queries = [...new Set([...fp.fatigueQueries(topicText), ...counterQueries,
+          ...(platformQueries.dataset || []), ...(platformQueries.code || [])])].slice(0, 6);
+      }
+      if (!queries.length) {
+        const relay = await offices.draft('research', fp.queryPrompt(s.goal), s.folder, s.request, '生成论文检索词', signal, {
+          exclude: [runner.provider],
+          check: text => {
+            if (!fp.queriesFrom(text).length) throw new Error('没有交回可搜索的学术关键词');
+          },
+        });
+        queries = fp.queriesFrom(relay.text);
+      }
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
       signal.throwIfAborted();
       const fetcher = (url, opts = {}) => {
@@ -883,7 +900,6 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (!notes.some(n => !n.retracted && n.excerpt) && !platformResult.items.some(i =>
         ['code', 'dataset', 'model', 'official_doc'].includes(i.kind) && i.abstract && !i.report
       )) throw new Error('只有检索线索，缺少可核对的一手资料。请补充论文原文、摘要或官方资料后重试');
-      const currentFloor = floors.floorOf(s.folder, s.request);
       const projectContext = [currentFloor ? briefFor(s.folder, currentFloor) : '', takeover.context(s.folder, 'survey')].filter(Boolean).join('\n').slice(0, 2000);
       const read = notes.filter(n => n.depth !== '未读到').length;
       onStage({ stage: 'judge', total: notes.length, read });
@@ -1820,6 +1836,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           else await models.verify(folder,r);
         }
         await tickets.retryDue(folder,expertServices.offline?.());
+        await tickets.settleWaiting(folder);
         if(releaseTickets(folder).length) floors.save();   // a move interrupted before its 递单 were handed back
         for(const t of (p.tickets||[]).filter(t=>t.status==='accepted' || t.status==='running' && !t.work && !t.reopen)) await tickets.execute(folder,t);
       }

@@ -91,3 +91,21 @@ test('a long card says it in a line or two and keeps the whole of it to open (20
   assert.match(long.detail, /原假设不成立/);
   assert.equal(pending.cleanCards([long])[0].detail, long.detail);
 });
+
+test('asking about one floor only lists what waits on that floor, not the whole project', () => {
+  const floors = [{ id: 'f1', level: 1, name: '调研层', template: 'survey', state: 'active' }, { id: 'f2', level: 2, name: '研究层', template: 'research', state: 'active' }];
+  const ask = '研究层在等我决定什么？';
+  assert.equal(pending.isPendingAsk(ask), true);
+  const scope = intents.floorIn(ask, floors, null);
+  assert.equal(scope.id, 'f2');
+  const items = [{ id: 'a', floor: 'f1' }, { id: 'b', floor: 'f2' }, { id: 'c', floor: 'f1' }, { id: 'd', floor: null }];
+  assert.deepEqual(pending.onFloor(items, scope).map(i => i.id), ['b']);
+  assert.deepEqual(pending.onFloor(items, intents.floorIn('2楼有什么要我处理的', floors, null)).map(i => i.id), ['b']);
+  // no floor named: still the whole project
+  assert.equal(intents.floorIn('有什么要我处理的？', floors, null), null);
+  assert.equal(pending.onFloor(items, null).length, 4);
+  // the reply says which floor it is about
+  const c = pending.cardFor({ id: 'x', kind: 'review-split', label: '请决定', text: 't', planner: 'p', critic: 'c' });
+  assert.match(pending.replyFor([c], 1, '', '2 楼「研究层」'), /^2 楼「研究层」 有 1 件事等你处理/);
+  assert.match(pending.replyFor([], 0, '', '2 楼「研究层」'), /2 楼「研究层」这一层现在没有要你处理的事/);
+});

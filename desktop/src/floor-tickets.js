@@ -259,6 +259,7 @@ class FloorTickets {
     const brief = this.brief(folder, t, to), offices = brief.offices;
     const prompt =
       '你是收单层的拍板方。需要的实验写清配置、步数、评测和精度；文献优先复用已有原文，否则给出两组不同的英文学术检索词（文献库基本只认英文；第二组换同义词或上位主题，放宽范围），由执行员先自己去各文献库检索，不要让用户提供文献。limit 是最多读几篇，minimum 是为回答问题至少需要的独立来源数。用户指定篇数时照办，没有指定时按证据需要决定，单篇直接对照也可以。已有合法资料也可用 [[项目或笔记库内的相对文献路径]]。执行员只做列出的步骤。用 JSON {"status":"accept|decline|unsure","reason":"理由","steps":["具体动作"],"room":"使用哪间研究办公室的已批准命令和协议，无法复用时留空","sources":["公开链接"],"search":"首选检索词","alternative":"换个角度的检索词","limit":6,"minimum":1,"paid":false,"answer":"已有记录能回答时直接写结果，否则留空"}。' +
+      '文献单已给出研究对象或使用场景、但未指定数据集名称、论文标题或 DOI 时，先搜索符合条件的公开候选并核对来源，不能仅因没有名称就停下。若明确只核对指定的一份资料，保留它的名称或链接，不能拿其他资料替代。' +
       '下面 offices 是收单层每间办公室的目标、已确认的训练/评估命令、协议（含种子）和已跑出的实测记录，按这些资料选办公室和命令，不要因为只看到 ID 就停下。如果已有记录已经能回答这张单，在 answer 里直接写出结果（注明办公室、轮次、指标和数值，数值只能照抄记录），steps 写「引用已有实测记录」。真缺资料时才 unsure，并在 reason 里写清缺哪一项。现有交接和申请：' +
       JSON.stringify(brief);
     try {
@@ -267,7 +268,8 @@ class FloorTickets {
         // front of the person; a JSON answer missing steps gets one more try below, as before.
         const result = await this.offices.draft(
           to.template === 'writing' ? 'algorithm' : 'research',
-          prompt + (i ? ' 请补全缺少的执行步骤、范围和交付位置。' : ''),
+          prompt + (i ? (t.kind === 'literature' ? ' 请给出可直接搜索的英文关键词和查证步骤。找候选不需要先指定论文名。'
+            : ' 请补全缺少的执行步骤、范围和交付位置。') : ''),
           folder,
           t.source,
           '审批跨层递单',
@@ -282,6 +284,23 @@ class FloorTickets {
           t.status = 'declined';
           this.receipt(folder, this.floors.floor(folder, t.from), t);
           return;
+        }
+        if (t.kind === 'literature' && !(Array.isArray(v.sources) && v.sources.some(s => words(s))) && v.paid !== true) {
+          const steps = Array.isArray(v.steps) ? v.steps : [];
+          const needsName = /数据集名称|论文标题|DOI|发布页链接|dataset name|paper title/i.test([v.reason, ...steps].join(' '));
+          const exactSource = /https?:\/\/|\b10\.\d{4,9}\/|《[^》]+》|这(?:一)?篇|这(?:一)?份|该数据集|这个数据集|指定文献|只(?:读|用|查)(?:本地|已有)|私有数据/i.test(t.text);
+          if (!exactSource && (v.status === 'accept' ? !words(v.search) : needsName)) {
+            const fp = require('./field-papers');
+            const queries = fp.queriesFrom(JSON.stringify([v.search, v.alternative]));
+            if (!queries.length) queries.push(...fp.fatigueQueries([t.text, brief.requester?.goal, brief.receiver.goal,
+              require('node:path').basename(folder)].join(' ')));
+            if (queries.length) {
+              const limit = Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10 ? v.limit : 6;
+              Object.assign(v, { status: 'accept', search: queries[0], alternative: queries[1], limit,
+                steps: ['在公开论文库里查找相关候选，核对原论文或官方公开资料，并明确哪些要求还缺证据'] });
+              t.decision = '按课题先检索公开论文和数据集线索';
+            }
+          }
         }
         if (v.status === 'unsure' && !v.steps?.length) {
           if (!i) continue;
@@ -324,25 +343,56 @@ class FloorTickets {
           limit: Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10 ? v.limit : undefined,
           ...(Number.isInteger(v.minimum) && v.minimum >= 1 && v.minimum <= v.limit ? { minimum: v.minimum } : {}),
         };
-        const hands = typeof this.handsOff === 'function' ? this.handsOff() : (this.handsOff || 'watch');
-        if (
-          (t.clarification && hands === 'watch') ||
-          v.status === 'unsure' ||
-          v.paid === true ||
-          this.rental?.(folder, t, to) ||
-          /租机|租用训练机/.test(t.text)
-        )
-          break;
+        // Between floors the floors settle it themselves, whatever the 托管 level (the person's words: 层之间自己解决): a ticket with
+        // steps goes ahead as its approver recommends. Only money (a paid call, renting a training machine) waits for the person.
+        if (v.paid === true || this.rental?.(folder, t, to) || /租机|租用训练机/.test(t.text)) {
+          t.paid = true;
+          t.needsUser = true;
+          this.change(folder);
+          return;
+        }
         t.status = 'accepted';
         this.change(folder);
         await this.execute(folder, t);
         return;
       }
     } catch (e) {
+      // The approving AI could not answer now (no AI free, out of quota…): try again a little later instead of asking the person.
       t.decision = words(e.message);
+      if ((t.prepareTries = (t.prepareTries || 0) + 1) < 4) {
+        t.retryAt = Date.now() + 10 * 60000;
+        t.needsUser = false;
+        this.change(folder);
+        return;
+      }
     }
-    t.needsUser = true;
-    this.change(folder);
+    this.sendBack(folder, t);
+  }
+  // A ticket the receiving floor cannot do as written (it lacks a name, a version, a path the asking floor has): it goes back to
+  // the floor that asked, with what is missing, and that floor fills it in and asks again. Never a question for the person.
+  sendBack(folder, t, why = t.decision) {
+    t.status = 'declined';
+    t.needsUser = false;
+    t.returned = true;
+    delete t.retryAt;
+    delete t.needsMaterial;
+    t.decision = '收单层退回补齐：' + (words(why) || '没能定出可执行的步骤') + '。请申请层补上所缺信息后重新递单。';
+    this.receipt(folder, this.floors.floor(folder, t.from), t);
+  }
+  // Tickets an earlier version put in front of the person (确认递单 / 补充说明 / 导入文献): settled between the floors now. One
+  // with steps goes ahead as recommended; one without goes back to the floor that asked. A paid one still waits for the person.
+  async settleWaiting(folder) {
+    for (const t of this.all(folder)) {
+      if (t.status !== 'asked' || !t.needsUser || t.chosen) continue;
+      if (t.paid || /预算|超支|付费|租机|租用训练机/.test((t.decision || '') + t.text)) continue;
+      if (t.order?.steps?.length && !t.needsMaterial) {
+        t.chosen = true;
+        t.needsUser = false;
+        t.status = 'accepted';
+        this.change(folder);
+        await this.execute(folder, t);
+      } else this.sendBack(folder, t);
+    }
   }
   async decide(folder, { floor, ticket, approve, detail, files }) {
     const t = this.all(folder).find((t) => t.id === ticket && t.to === floor);
@@ -420,14 +470,14 @@ class FloorTickets {
         t.decision = words(e.message);
         if (t.kind === 'literature' && !e.aborted && (e.needsMaterial ||
             /开放许可|开放全文|离线时无法下载|未能从开放原文|没有找到符合单子范围的开放全文|文献单需要/.test(t.decision))) {
-          t.status = 'asked';
-          t.needsUser = true;
-          t.needsMaterial = true;
-          t.chosen = false;
+          // No open full text: try once more a minute later (a network blip), else the asking floor hears it and goes on with
+          // what it has. The person is not asked to find papers (层之间自己解决).
           if (e.retryable && !t.autoRetried) {
+            t.status = 'asked';
+            t.needsUser = false;
+            t.chosen = false;
             t.retryAt = Date.now() + 60000;
-            t.needsUser = /离线/.test(t.decision);
-          }
+          } else this.sendBack(folder, t, t.decision + '（没找到能合法读取的开放全文，请申请层换检索方向或先用已有资料推进）');
         } else if (!t.chosen && !e.aborted && !/取消|拒绝/.test(t.decision) && /预算|超支|批准|付费|租机/.test(t.decision)) {
           t.status = 'asked';
           t.needsUser = true;
@@ -445,6 +495,12 @@ class FloorTickets {
     for (const t of this.all(folder)) {
       if (t.status !== 'asked' || !t.retryAt || t.retryAt > now) continue;
       delete t.retryAt;
+      if (!t.order) {   // its approver could not answer earlier: ask it again
+        const to = this.floors.floor(folder, t.to);
+        if (to) await this.prepare(folder, t, to);
+        else this.sendBack(folder, t);
+        continue;
+      }
       t.autoRetried = true;
       t.status = 'accepted';
       this.change(folder);

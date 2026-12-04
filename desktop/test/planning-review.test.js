@@ -97,3 +97,29 @@ test('conflicting edits cannot overwrite each other; private data and extra fiel
   }
   assert.throws(() => amendOutline(proposal,{path:['goal'],value:'新目标',prompt:'hidden prompt'}),/修改不完整/);
 });
+
+// 托管: a key split is settled without the person. A stricter threshold/protocol takes the critic's check; a disputed change of
+// direction keeps the plan's course. Nothing is left waiting, and the record says it was 托管仲裁.
+test('托管 arbitration settles key splits by the steadier side and leaves nothing for the person', async () => {
+  const split = [
+    {point:'门槛',topic:'threshold',stance:'disagree',reason:'需要更严',amendment:{path:['goal'],value:'通过统一协议验证'}},
+    {point:'方向',topic:'direction',stance:'disagree',reason:'换个方向',amendment:{path:['modules',0,'what'],value:'改做别的'}},
+  ];
+  const run = async (_, prompt) => JSON.stringify(prompt.includes('PANEL_CRITIC_JSON') ? {items:split}
+    : {replies:[{n:1,reply:'reject',replyReason:'原门槛够用'},{n:2,reply:'reject',replyReason:'方向已验证'}]});
+  const result = await convene({...options,run,arbitrate:true});
+  assert.equal(result.review.items.filter(pending).length,0);
+  assert.deepEqual(Object.keys(result.changes),[]);
+  const [gate, course] = result.review.items;
+  assert.equal(gate.arbitrated,'critic');
+  assert.equal(gate.reply,'adopt');
+  assert.match(gate.replyReason,/^托管仲裁：采纳点评意见.*原门槛够用/);
+  assert.equal(result.proposal.goal,'通过统一协议验证');
+  assert.equal(course.arbitrated,'planner');
+  assert.equal(course.key,false);
+  assert.match(course.replyReason,/^托管仲裁：维持原方案/);
+  assert.equal(result.proposal.modules[0].what,'记录日期');
+  // 我盯着: the same split still waits for the person.
+  const watched = await convene({...options,run});
+  assert.equal(watched.review.items.filter(pending).length,2);
+});
