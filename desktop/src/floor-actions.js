@@ -323,7 +323,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       return require('./planning-review').convene({planner:job.provider,...offices.panel(job,s.folder),proposal,
         context:[s.goal,s.stairs,rooms.context(floors.floorOf(s.folder,s.request),s.request),receipts.length ? '刚收到的文献原文和取舍：'+JSON.stringify(receipts) : ''].filter(Boolean).join('\n'),
         run:(provider,prompt,step)=>offices.call(provider===job.provider?job:{provider,model:providers.modelFor(provider,'hard')},prompt,s.folder,s.request,'实验路线图会审',signal,step),
-        apply: (_, p) => normalizeRoadmap(p),
+        apply: (_, p) => normalizeRoadmap(p), arbitrate: ['easy', 'full'].includes(settings?.handsOff),
         validate: p => { try { normalizeRoadmap(p); return true; } catch { return false; } } });
     },
     receiveOffice:s=>offices.receive(s),
@@ -1796,6 +1796,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           else await models.verify(folder,r);
         }
         await tickets.retryDue(folder,expertServices.offline?.());
+        await tickets.settleWaiting(folder);
         if(releaseTickets(folder).length) floors.save();   // a move interrupted before its 递单 were handed back
         for(const t of (p.tickets||[]).filter(t=>t.status==='accepted' || t.status==='running' && !t.work && !t.reopen)) await tickets.execute(folder,t);
       }

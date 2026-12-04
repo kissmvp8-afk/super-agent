@@ -92,19 +92,19 @@ test('a plain-language decision gap orders literature, then the research lead an
   await b.research.start('research');assert.equal(calls.length,5);
 });
 
-test('an unconfirmed research room wakes on a later receipt; the same order and review are used once', async t=>{
+// 「拍板方没把握」 but with steps: between floors the ticket goes ahead as recommended, nobody is asked, and the room that sent it
+// wakes on the receipt; the same order and review are used once.
+test('an unsure ticket with steps goes ahead without the person; the room wakes on the receipt once', async t=>{
   const {b,folder,calls,start}=setup(t,{pause:true,lone:true});
   await start();
   const ticket=b.tickets.all(folder)[0];
-  assert.equal(ticket.from,ticket.to);assert.equal(ticket.status,'asked');
-  assert.equal(b.research.get('research').roadmap,null);
-  assert.throws(()=>b.research.confirm('research'),/资料/);
-  await b.research.restore(folder,'research',{});
-  assert.equal(calls.filter(c=>c.kind==='roadmap').length,1);
-  await b.tickets.decide(folder,{floor:ticket.to,ticket:ticket.id,approve:true});
+  assert.equal(ticket.from,ticket.to);
+  assert.equal(Boolean(ticket.needsUser),false);
+  assert.equal(ticket.status,'done');
   await b.research.start('research');
   assert.equal(b.research.get('research').ask.kind,'roadmap');
   assert.equal(b.tickets.all(folder).length,1);
+  assert.equal(calls.filter(c=>c.kind==='ticket').length,1);
   assert.equal(calls.filter(c=>c.kind==='panel').length,1);
 });
 

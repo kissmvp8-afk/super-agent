@@ -1482,7 +1482,7 @@ function registerActions() {
       }
       return planningReview.amendOutline(plan, change);
     };
-    const result = await planningReview.convene({ planner:plannerId, ...seat, proposal, context, outline:true,
+    const result = await planningReview.convene({ planner:plannerId, ...seat, proposal, context, outline:true, arbitrate:settings.autopilot,
       validate: plan => Array.isArray(plan?.modules) && plan.modules.length > 0, apply,
       run: async (provider, prompt) => (await runAI(provider, prompt, {
         folder, signal, secret:secretOf(provider), model:provider===plannerId ? job.model : providers.modelFor(provider,'hard'),

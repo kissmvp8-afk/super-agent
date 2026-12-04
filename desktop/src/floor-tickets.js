@@ -324,25 +324,56 @@ class FloorTickets {
           limit: Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10 ? v.limit : undefined,
           ...(Number.isInteger(v.minimum) && v.minimum >= 1 && v.minimum <= v.limit ? { minimum: v.minimum } : {}),
         };
-        const hands = typeof this.handsOff === 'function' ? this.handsOff() : (this.handsOff || 'watch');
-        if (
-          (t.clarification && hands === 'watch') ||
-          v.status === 'unsure' ||
-          v.paid === true ||
-          this.rental?.(folder, t, to) ||
-          /租机|租用训练机/.test(t.text)
-        )
-          break;
+        // Between floors the floors settle it themselves, whatever the 托管 level (the person's words: 层之间自己解决): a ticket with
+        // steps goes ahead as its approver recommends. Only money (a paid call, renting a training machine) waits for the person.
+        if (v.paid === true || this.rental?.(folder, t, to) || /租机|租用训练机/.test(t.text)) {
+          t.paid = true;
+          t.needsUser = true;
+          this.change(folder);
+          return;
+        }
         t.status = 'accepted';
         this.change(folder);
         await this.execute(folder, t);
         return;
       }
     } catch (e) {
+      // The approving AI could not answer now (no AI free, out of quota…): try again a little later instead of asking the person.
       t.decision = words(e.message);
+      if ((t.prepareTries = (t.prepareTries || 0) + 1) < 4) {
+        t.retryAt = Date.now() + 10 * 60000;
+        t.needsUser = false;
+        this.change(folder);
+        return;
+      }
     }
-    t.needsUser = true;
-    this.change(folder);
+    this.sendBack(folder, t);
+  }
+  // A ticket the receiving floor cannot do as written (it lacks a name, a version, a path the asking floor has): it goes back to
+  // the floor that asked, with what is missing, and that floor fills it in and asks again. Never a question for the person.
+  sendBack(folder, t, why = t.decision) {
+    t.status = 'declined';
+    t.needsUser = false;
+    t.returned = true;
+    delete t.retryAt;
+    delete t.needsMaterial;
+    t.decision = '收单层退回补齐：' + (words(why) || '没能定出可执行的步骤') + '。请申请层补上所缺信息后重新递单。';
+    this.receipt(folder, this.floors.floor(folder, t.from), t);
+  }
+  // Tickets an earlier version put in front of the person (确认递单 / 补充说明 / 导入文献): settled between the floors now. One
+  // with steps goes ahead as recommended; one without goes back to the floor that asked. A paid one still waits for the person.
+  async settleWaiting(folder) {
+    for (const t of this.all(folder)) {
+      if (t.status !== 'asked' || !t.needsUser || t.chosen) continue;
+      if (t.paid || /预算|超支|付费|租机|租用训练机/.test((t.decision || '') + t.text)) continue;
+      if (t.order?.steps?.length && !t.needsMaterial) {
+        t.chosen = true;
+        t.needsUser = false;
+        t.status = 'accepted';
+        this.change(folder);
+        await this.execute(folder, t);
+      } else this.sendBack(folder, t);
+    }
   }
   async decide(folder, { floor, ticket, approve, detail, files }) {
     const t = this.all(folder).find((t) => t.id === ticket && t.to === floor);
@@ -420,14 +451,14 @@ class FloorTickets {
         t.decision = words(e.message);
         if (t.kind === 'literature' && !e.aborted && (e.needsMaterial ||
             /开放许可|开放全文|离线时无法下载|未能从开放原文|没有找到符合单子范围的开放全文|文献单需要/.test(t.decision))) {
-          t.status = 'asked';
-          t.needsUser = true;
-          t.needsMaterial = true;
-          t.chosen = false;
+          // No open full text: try once more a minute later (a network blip), else the asking floor hears it and goes on with
+          // what it has. The person is not asked to find papers (层之间自己解决).
           if (e.retryable && !t.autoRetried) {
+            t.status = 'asked';
+            t.needsUser = false;
+            t.chosen = false;
             t.retryAt = Date.now() + 60000;
-            t.needsUser = /离线/.test(t.decision);
-          }
+          } else this.sendBack(folder, t, t.decision + '（没找到能合法读取的开放全文，请申请层换检索方向或先用已有资料推进）');
         } else if (!t.chosen && !e.aborted && !/取消|拒绝/.test(t.decision) && /预算|超支|批准|付费|租机/.test(t.decision)) {
           t.status = 'asked';
           t.needsUser = true;
@@ -445,6 +476,12 @@ class FloorTickets {
     for (const t of this.all(folder)) {
       if (t.status !== 'asked' || !t.retryAt || t.retryAt > now) continue;
       delete t.retryAt;
+      if (!t.order) {   // its approver could not answer earlier: ask it again
+        const to = this.floors.floor(folder, t.to);
+        if (to) await this.prepare(folder, t, to);
+        else this.sendBack(folder, t);
+        continue;
+      }
       t.autoRetried = true;
       t.status = 'accepted';
       this.change(folder);

@@ -463,6 +463,7 @@ class ResearchOffices {
           ),
         apply: (current, p) => amendJoint(current, plan, p, rooms),
         projectAlternative: (_, p) => jointPlan(p, rooms),
+        arbitrate: ['easy', 'full'].includes(this.settings?.handsOff),
       });
       j.plan = await this.designStages(folder, structuredClone(res.proposal), plan);
       j.review = res.review;

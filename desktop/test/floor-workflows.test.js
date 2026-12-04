@@ -193,7 +193,7 @@ test('documents.supply() injects materials/notes and re-runs failed or finished 
   assert.ok(prompts.some(p => p.includes('SAC-Lagrangian 相比 PPO')));
 });
 
-test('literature FloorTickets pause as needsMaterial when offline/missing open-access and resume after local file attachment', async (t) => {
+test('literature FloorTickets without an open full text go back to the asking floor instead of asking the person', async (t) => {
   const dir = tmpDir(t, 'ticket-mat-');
   const project = path.join(dir, 'proj');
   fs.mkdirSync(project, { recursive: true });
@@ -256,17 +256,25 @@ test('literature FloorTickets pause as needsMaterial when offline/missing open-a
     text: '查闭源论文的奖励缩放公式',
     why: '下一轮调整奖励权重',
   });
-  assert.equal(created.needsUser, true);
-  assert.equal(created.needsMaterial, true);
+  // No open full text: the person is not asked to find the paper; the ticket goes back to the floor that asked, saying why.
+  // Offline is retryable: it waits a minute by itself (nobody is asked), then goes back if it still cannot be read.
+  assert.equal(Boolean(created.needsUser), false);
   const raw = tickets.all(project)[0];
-  assert.equal(publicTicket(raw).needsMaterial, true);
+  assert.equal(publicTicket(raw).needsMaterial, undefined);
   assert.equal(raw.status, 'asked');
-
-  // Now user imports local file and decides to resume the ticket
-  await tickets.decide(project, { floor: surveyId, ticket: raw.id, approve: true, files: [imported.relPath] });
-  assert.equal(raw.status, 'done');
-  assert.equal(raw.needsMaterial, undefined);
-  assert.match(deliveredText, /Private Brake Control Paper/);
+  assert.ok(raw.retryAt);
+  await tickets.retryDue(project, false, raw.retryAt + 1);
+  assert.equal(raw.status, 'declined');
+  assert.equal(raw.returned, true);
+  assert.match(deliveredText, /收单层退回补齐/);
+  assert.match(deliveredText, /开放全文/);
+  // An earlier version left such tickets waiting for the person: they are settled between the floors now.
+  Object.assign(raw, { status: 'asked', needsUser: true, needsMaterial: true, returned: false });
+  await tickets.settleWaiting(project);
+  assert.equal(raw.status, 'declined');
+  assert.equal(raw.needsUser, false);
+  assert.equal(raw.returned, true);
+  void imported;
 });
 
 test('floor-talk keeps ops routine floors in answer mode and blocks request creation', () => {
