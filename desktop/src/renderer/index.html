@@ -313,7 +313,8 @@
         <label for="papers-count">最多读
           <select id="papers-count"></select> 篇
         </label>
-        <label><input type="checkbox" id="papers-scholar"> 也在浏览器小窗里搜 Google Scholar（没有官方接口，搜得太频繁可能要做人机验证）</label>
+        <label><input type="checkbox" id="papers-scholar"> 也在浏览器小窗里搜 Google Scholar（没有官方接口，搜得太频繁可能要做人机验证；每次调研最多查 3 次，失败一次就停用）</label>
+        <p id="papers-scholar-stopped" class="muted" hidden></p>
         <p class="muted">下面三个库要你自己的钥匙，不填就跳过。钥匙存在系统钥匙串里，只发给对应的论文库。</p>
         <div id="papers-keys"></div>
         <div class="row"><button type="button" id="papers-diagnose" class="link">检测调研网络与代理连通性</button></div>

@@ -2408,6 +2408,8 @@
     count.replaceChildren(...v.counts.map(n => new Option(String(n), String(n))));
     count.value = String(v.count);
     $('papers-scholar').checked = v.scholar;
+    $('papers-scholar-stopped').hidden = !v.scholarStopped;
+    $('papers-scholar-stopped').textContent = v.scholarStopped ? '自动查 Google Scholar 已停用：' + v.scholarStopped + '。重新勾选上面这项即可恢复。' : '';
     $('papers-keys').replaceChildren(...Object.entries(PAPER_KEYS).map(([id, [name, note]]) => {
       const row = el('div', 'row');
       if (v.keys[id]) row.append(el('span', '', name + '：已填钥匙'), button('删除钥匙', 'link', () => papersDo('key-remove', id)));

@@ -78,7 +78,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, scholarGuard = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -267,7 +267,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         // every scholarly library the floor's own paper search uses, and what the floor already holds, before the person is asked
         const fp=require('./field-papers');
         const keyOf=id=>{try{return credentials?.get('papers-'+id)||null;}catch{return null;}};
-        const wide=fp.indexesFor({keyOf,scholar:settings.scholarSearch&&searchScholar?(q,n,from)=>searchScholar(q,n,from,undefined,()=>{}):null});
+        const wide=fp.indexesFor({keyOf,scholar:scholarForRun(undefined,()=>{})});
         return orders.exclusive(folder,target.id,()=>require('./literature-order').perform({folder,t,vault,offices,allow:()=>allowWrite(folder,vault),offline:expertServices.offline?.(),persist:()=>floors.save(),
           fetcher:externalFetch,wide,seeds:literatureSeeds(folder,target)}));
       }
@@ -840,7 +840,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const [found, platformResult] = await Promise.all([
         fp.find({
           queries: [...new Set([...queries, ...counterQueries])], reportLinks: linkCheck.live, seedPapers, limit: settings.surveyPapers, fetcher, snowball: require('./deep-research').DEPTH_TIERS[settings.surveyDepth]?.snowball !== false, allowUnavailable: true, cache, signal,
-          indexes: fp.indexesFor({ keyOf, scholar: settings.scholarSearch && searchScholar ? (q, n, from) => searchScholar(q, n, from, signal, () => documents.stop(s.request)) : null }),
+          indexes: fp.indexesFor({ keyOf, scholar: scholarForRun(signal, () => documents.stop(s.request)) }),
         }),
         surveySources.searchMultiPlatform({
           goal: s.goal, queries, counterQueries, platformQueries, fetcher, cache, signal,
@@ -1047,16 +1047,23 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       step: last ? last.step : v.roadmap ? null : 'roadmap', passed: Boolean(last && last.passed) };
   }
 
+  // Google Scholar for one 调研 run (scholar-guard.js): only when the person turned it on and it has not been stopped by a failure,
+  // and at most RUN_PAGES pages in the run.
+  function scholarForRun(signal, stopFloor) {
+    if (!settings.scholarSearch || !searchScholar || scholarGuard?.()?.stoppedReason()) return null;
+    return require('./scholar-guard').limitPerRun((q, n, from) => searchScholar(q, n, from, signal, stopFloor));
+  }
+
   // 调研层读论文的设置: how many papers, Google Scholar (browser window) on/off, the optional keys of CORE / IEEE / Springer.
   // A key goes to the system keychain (secrets.js) and never back to the page.
-  const papersView = () => ({ count: settings.surveyPapers, depth: settings.surveyDepth, engine: settings.surveyEngine, counts: require('./settings').SURVEY_PAPERS, scholar: settings.scholarSearch,
+  const papersView = () => ({ count: settings.surveyPapers, depth: settings.surveyDepth, engine: settings.surveyEngine, counts: require('./settings').SURVEY_PAPERS, scholar: settings.scholarSearch && !scholarGuard?.()?.stoppedReason(), scholarStopped: settings.scholarSearch ? scholarGuard?.()?.stoppedReason() || null : null,
     keys: Object.fromEntries(require('./field-papers').KEY_IDS.map(id => [id, credentials?.has('papers-' + id) === true])), keychain: credentials?.available?.() !== false });
   handle('papers:settings', guard(async (action, value, key) => {
     const ids = require('./field-papers').KEY_IDS;
     if (action === 'count') settings.setSurveyPapers(Number(value));
     else if (action === 'depth') settings.setSurveyDepth(value);
     else if (action === 'engine') settings.setSurveyEngine(value);
-    else if (action === 'scholar') settings.setScholarSearch(value === true);
+    else if (action === 'scholar') { settings.setScholarSearch(value === true); if (value === true) scholarGuard?.()?.resume(); }
     else if (action === 'key-save') { if (!ids.includes(value)) throw new Error('refused'); credentials.set('papers-' + value, key); }
     else if (action === 'key-remove') { if (!ids.includes(value)) throw new Error('refused'); credentials.remove('papers-' + value); }
     else if (action === 'diagnose') {
