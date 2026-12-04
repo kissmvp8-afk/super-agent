@@ -61,7 +61,7 @@ const { MonthlyBudget } = require('./budget');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
 const RoutineWork = require('./routine-work');
-const { buildingBrief, districtBrief, experimentCard, answerExperiment } = require('./neighborhood');
+const { buildingBrief, districtBrief, experimentCard, answerExperiment, floorScope } = require('./neighborhood');
 const { PhoneLink, PhoneLinkError, askAssistant, foundProject, projectId, requestView } = require('./phone');
 const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const launch = require('./launch');
@@ -2971,11 +2971,11 @@ function registerActions() {
   }
   // The floor these words name, if any: { floor } found, { missing } named but not in this building, {} no floor named.
   async function pendingScopeOf(folder, text, here = null) {
-    const named = intents.levelOf(text) || intents.kindOf(text) || /这一?层|当前(?:这)?层|这层楼/.test(text);
     const floors = await intentFloors(folder).catch(() => []);
-    const f = intents.floorIn(text, floors, here);
-    if (f) return { floor: { id: f.id, label: f.level + ' 楼「' + f.name + '」' } };
-    return named ? { missing: true } : {};
+    const mark = f => ({ floor: { id: f.id, label: f.level + ' 楼「' + f.name + '」' } });
+    if (here && /这一?层|当前(?:这)?层|这层楼/.test(text)) { const f = floors.find(x => x.id === here); if (f) return mark(f); }
+    const sc = floorScope(text, floors);
+    return sc.asked ? (sc.floor ? mark(sc.floor) : { missing: true }) : {};
   }
   async function pendingTurn(project, cleanText) {
     const folder = project.folder;
