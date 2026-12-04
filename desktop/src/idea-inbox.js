@@ -312,7 +312,7 @@ class IdeaInbox {
           scope,
           // an answer that cannot be read goes on to the next coordinator at once (main.js model), not back to the same one
           (output) => guide.parse(output, !active),
-          { light: Boolean(active) },
+          { light: Boolean(active), text, hasCard: Boolean(active), turns: active ? active.originals.length : 0 },
         );
         if (!result) break;
         model = guide.parse(result.output, !active);

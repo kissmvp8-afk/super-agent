@@ -460,3 +460,124 @@ test('笔误纠正可以放行，但改掉意思（高于↔低于、多一个�
   assert.deepEqual(run('精度低于90%', '精度不低于90%'), ['精度不低于90%']);
   assert.deepEqual(run('不支持离线使用', '支持离线使用'), ['支持离线使用']);
 });
+test('纠正已保存的旧卡片（引用先前原话精简、或仅补充资料线索、或清空字段）都能真正改掉卡片并保留模型回复', async (t) => {
+  const { inbox, services } = fixture(t);
+  // Seed a legacy ready card whose success field already mixed in the dataset clue (like cards saved before #178)
+  const seedLegacy = (id) => {
+    inbox.cards[id] = {
+      id,
+      scope: null,
+      floor: null,
+      version: 2,
+      status: 'open',
+      title: '基于YOLO的飞行员疲劳检测研究',
+      file: id + '.md',
+      originals: [
+        '基于YOLO的飞行员疲劳检测研究，写论文',
+        '精读高于百分之90，貌似数据集IEEE sensor貌似是有的',
+      ],
+      facts: {
+        who: { value: '写论文', source: '用户说的', quote: '写论文' },
+        problem: { value: '基于YOLO的飞行员疲劳检测研究', source: '用户说的', quote: '基于YOLO的飞行员疲劳检测研究' },
+        first: { value: '用公开数据集跑通 YOLO 检测基线', source: '总管定的，可改' },
+        skip: { value: '先不做真实航班部署', source: '总管定的，可改' },
+        success: {
+          value: ['精读高于百分之90，貌似数据集IEEE sensor貌似是有的'],
+          source: '用户说的',
+          quote: '精读高于百分之90，貌似数据集IEEE sensor貌似是有的',
+        },
+      },
+      guesses: {},
+      sources: [],
+      extra: {},
+      corrections: [],
+      related: [],
+      experts: [],
+      missing: [],
+      asked: null,
+      research: true,
+      created: Date.now(),
+      updated: Date.now(),
+    };
+    return { id, version: 2 };
+  };
+
+  // Case A: User says "ieee sensor是数据集来源"; model trims success by quoting the earlier turn's kept words
+  const refA = seedLegacy('legacy-a');
+  services.model = async () =>
+    marked({
+      kind: 'idea',
+      reply: '改好了，已把 IEEE Sensor 移到资料线索，成功标准只保留精度高于 90%。你看一眼，合适就建。',
+      facts: {
+        success: { value: ['精度高于90%'], quote: '精读高于百分之90' },
+      },
+      sources: [{ value: 'IEEE Sensor 数据集（待核实）', quote: 'ieee sensor是数据集来源' }],
+    });
+  const resA = await inbox.turn({ text: 'ieee sensor是数据集来源', ref: refA });
+  assert.equal(resA.seed.success, '精度高于90%');
+  assert.equal(resA.seed.sources, 'IEEE Sensor 数据集（待核实）');
+  assert.match(resA.reply, /移到资料线索/, 'must keep contextual AI reply instead of repeating canned ready text');
+
+  // Case B: Model forgets to resend facts.success and only returns sources; existing polluted success is still cleaned
+  const refB = seedLegacy('legacy-b');
+  services.model = async () =>
+    marked({
+      kind: 'idea',
+      reply: '记下了，已放到资料线索里。',
+      sources: [{ value: 'IEEE Sensor 数据集（待核实）', quote: 'ieee sensor是数据集来源' }],
+    });
+  const resB = await inbox.turn({ text: 'ieee sensor是数据集来源', ref: refB });
+  assert.equal(resB.seed.success, '精读高于百分之90');
+  assert.doesNotMatch(resB.seed.success, /IEEE|数据集/);
+  assert.equal(resB.seed.sources, 'IEEE Sensor 数据集（待核实）');
+
+  // Case C: User says "不是怎么算成功" and model explicitly clears success with null -> card re-asks instead of auto-guessing
+  const refC = seedLegacy('legacy-c');
+  services.model = async () =>
+    marked({
+      kind: 'idea',
+      reply: '明白，已清掉原来的成功标准。那交回什么结果，你就觉得这次做成了？',
+      ask: 'success',
+      facts: { success: null },
+    });
+  const resC = await inbox.turn({ text: '不是怎么算成功', ref: refC });
+  assert.equal(resC.card.ready, false);
+  assert.deepEqual(resC.card.missing, ['怎么算成功']);
+  assert.match(resC.reply, /交回什么结果/);
+});
+test('小区总管松绑：允许模型按自然顺序问缺项、直接回答中途疑问，并把原文和轮次传给模型路由', async (t) => {
+  const { inbox, services } = fixture(t);
+  const seenOpts = [];
+  const replies = [
+    {
+      kind: 'idea',
+      title: '飞行员疲劳检测',
+      // Ask `success` directly instead of rigidly forcing `who` first
+      reply: '听起来像偏研究的论文项目。你大概希望检测精度或评估指标做到什么程度才算成功？',
+      ask: 'success',
+      research: true,
+    },
+    {
+      kind: 'idea',
+      // User asks a question mid-conversation; AI answers directly without a question mark -> must NOT be discarded
+      reply: 'IEEE Sensors 和 IEEE DataPort 上有几套驾驶/飞行员眼动与面部疲劳公开数据集，建好项目后调研层会自动去查并核对下载链接。',
+      ask: null,
+    },
+  ];
+  services.model = async (p, scope, readable, opts) => {
+    seenOpts.push(opts);
+    return marked(replies.shift());
+  };
+  const a = await inbox.turn({ text: '想研究基于 YOLO 的飞行员疲劳检测' });
+  assert.match(a.reply, /精度或评估指标/, 'must keep AI reply even when ask order differs from default field order');
+  assert.equal(inbox.cards[a.card.id].asked, 'success');
+  assert.equal(seenOpts[0].text, '想研究基于 YOLO 的飞行员疲劳检测');
+  assert.equal(seenOpts[0].turns, 0);
+
+  const b = await inbox.turn({ text: 'IEEE Sensor 上一般有什么疲劳数据集？', ref: a.card });
+  assert.match(b.reply, /调研层会自动去查/, 'must preserve direct answer to user question instead of boilerplate');
+  assert.equal(seenOpts[1].hasCard, true);
+  assert.equal(seenOpts[1].turns, 1);
+});
+
+
