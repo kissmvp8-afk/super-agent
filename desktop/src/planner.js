@@ -95,7 +95,16 @@ const TEXT = Object.freeze({
     '-c', 'web_search="disabled"', '-'], input: 'stdin' },
   kimi: { args: ['--print', '--agent-file', 'agent.yaml'], input: 'stdin' },
 });
-const MODES = Object.freeze({ plan: HEADLESS, write: WRITE, review: REVIEW, text: TEXT });
+// The 调研层's AI web search (ai-web-search.js): read-only like plan mode, in a new empty folder, with each program's own web search
+// turned on. Claude may use WebSearch only (Anthropic's search backend), not WebFetch, which would fetch pages from this computer;
+// Codex's hosted web_search is set to live; Antigravity and Kimi search on their own in their plan/print modes.
+const SEARCH = Object.freeze({
+  claude: { args: ['-p', ...CLAUDE_STREAM, '--permission-mode', 'plan', '--allowedTools', 'WebSearch'], input: 'stdin' },
+  codex: { args: ['exec', '--skip-git-repo-check', '-s', 'read-only', '-c', 'web_search="live"', '-'], input: 'stdin' },
+  antigravity: HEADLESS.antigravity,
+  kimi: HEADLESS.kimi,
+});
+const MODES = Object.freeze({ plan: HEADLESS, write: WRITE, review: REVIEW, text: TEXT, search: SEARCH });
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
 
 const { SESSION_ID, RESUME_MISSING, canResume, codexSession } = require('./session-ids');
@@ -359,7 +368,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   resume = null } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
-  if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : '这一家暂时不能用来写代码或检查');
+  if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : mode === 'search' ? '这一家没有自带的联网搜索' : '这一家暂时不能用来写代码或检查');
   let args = argsFor(id, mode, model, effort, resume);
   const sentEffort = effortOf(id, model, effort);
   // The 浏览器小窗 (browser-bridge.js): one more MCP server for this run, only in write mode and only for a program that takes it.
@@ -370,7 +379,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
     args = id === 'codex' ? [args[0], ...expanded, ...args.slice(1)] : [...expanded, ...args];
   }
   if (typeof prompt !== 'string' || !prompt) throw new PlannerError('没有要发给 AI 的内容');
-  const isolated = mode === 'plan' || mode === 'text';
+  const isolated = mode === 'plan' || mode === 'text' || mode === 'search';
   if (!isolated && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory())) throw new PlannerError('工作文件夹不对');
   const checkCancelled = () => { if (signal?.aborted) throw stoppedError('已取消', true); };
   checkCancelled();
@@ -380,7 +389,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   if (id === 'claude' && mode === 'write' && !where.shell && !browserArgs) args = [...args, '--allowedTools', ...CLAUDE_TEST_COMMANDS];   // last: the option takes several values
   const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '', ...(browserArgs && id === 'claude' ? { MCP_TOOL_TIMEOUT: '1000000' } : {}) };
   const dir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
-  const file = path.join(dir, mode === 'plan' ? PROMPT_FILE : TASK_FILE);
+  const file = path.join(dir, mode === 'plan' || mode === 'search' ? PROMPT_FILE : TASK_FILE);
   const limit = timeoutFor(mode, timeout);
   let stagingPrompt = false;
   let mcpConfigFile = null;
@@ -505,4 +514,4 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   }
 }
 
-module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, run, resolve: resolveProgram, PlannerError };
+module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, SEARCH, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, run, resolve: resolveProgram, PlannerError };

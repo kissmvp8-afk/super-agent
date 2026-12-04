@@ -62,7 +62,9 @@ function fieldLines(d) {
   const f = d?.field;
   if (!f || f.followup) return [];
   if (f.offline) return [line('读最新论文 · 离线模式，没法查论文库', 'done')];
-  const reading = f.stage === 'read' && f.total ? '读最新论文 · 已读 ' + (f.read || 0) + ' / ' + f.total + ' 篇' : '读最新论文 · 在几个论文库里找';
+  const searching = Object.entries(f.ai || {}).filter(([, state]) => state === 'start').map(([name]) => name.replace(/（.*$|联网搜索$/, '').trim());
+  const reading = f.stage === 'read' && f.total ? '读最新论文 · 已读 ' + (f.read || 0) + ' / ' + f.total + ' 篇'
+    : '读最新论文 · 在几个论文库里找' + (searching.length ? '，' + searching.join('、') + ' 在联网搜' : '');
   if (f.status === 'running') return f.stage === 'judge'
     ? [line('读最新论文 · 实际读了 ' + (f.read ?? f.total ?? 0) + ' 篇', 'done'), line('判断值不值得做', 'doing')]
     : [line(reading, 'doing'), line('判断值不值得做', 'todo')];
