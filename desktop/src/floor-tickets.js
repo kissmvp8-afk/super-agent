@@ -259,6 +259,7 @@ class FloorTickets {
     const brief = this.brief(folder, t, to), offices = brief.offices;
     const prompt =
       '你是收单层的拍板方。需要的实验写清配置、步数、评测和精度；文献优先复用已有原文，否则给出两组不同的英文学术检索词（文献库基本只认英文；第二组换同义词或上位主题，放宽范围），由执行员先自己去各文献库检索，不要让用户提供文献。limit 是最多读几篇，minimum 是为回答问题至少需要的独立来源数。用户指定篇数时照办，没有指定时按证据需要决定，单篇直接对照也可以。已有合法资料也可用 [[项目或笔记库内的相对文献路径]]。执行员只做列出的步骤。用 JSON {"status":"accept|decline|unsure","reason":"理由","steps":["具体动作"],"room":"使用哪间研究办公室的已批准命令和协议，无法复用时留空","sources":["公开链接"],"search":"首选检索词","alternative":"换个角度的检索词","limit":6,"minimum":1,"paid":false,"answer":"已有记录能回答时直接写结果，否则留空"}。' +
+      '文献单已给出研究对象或使用场景、但未指定数据集名称、论文标题或 DOI 时，先搜索符合条件的公开候选并核对来源，不能仅因没有名称就停下。若明确只核对指定的一份资料，保留它的名称或链接，不能拿其他资料替代。' +
       '下面 offices 是收单层每间办公室的目标、已确认的训练/评估命令、协议（含种子）和已跑出的实测记录，按这些资料选办公室和命令，不要因为只看到 ID 就停下。如果已有记录已经能回答这张单，在 answer 里直接写出结果（注明办公室、轮次、指标和数值，数值只能照抄记录），steps 写「引用已有实测记录」。真缺资料时才 unsure，并在 reason 里写清缺哪一项。现有交接和申请：' +
       JSON.stringify(brief);
     try {
@@ -267,7 +268,8 @@ class FloorTickets {
         // front of the person; a JSON answer missing steps gets one more try below, as before.
         const result = await this.offices.draft(
           to.template === 'writing' ? 'algorithm' : 'research',
-          prompt + (i ? ' 请补全缺少的执行步骤、范围和交付位置。' : ''),
+          prompt + (i ? (t.kind === 'literature' ? ' 请给出可直接搜索的英文关键词和查证步骤。找候选不需要先指定论文名。'
+            : ' 请补全缺少的执行步骤、范围和交付位置。') : ''),
           folder,
           t.source,
           '审批跨层递单',
@@ -282,6 +284,23 @@ class FloorTickets {
           t.status = 'declined';
           this.receipt(folder, this.floors.floor(folder, t.from), t);
           return;
+        }
+        if (t.kind === 'literature' && !(Array.isArray(v.sources) && v.sources.some(s => words(s))) && v.paid !== true) {
+          const steps = Array.isArray(v.steps) ? v.steps : [];
+          const needsName = /数据集名称|论文标题|DOI|发布页链接|dataset name|paper title/i.test([v.reason, ...steps].join(' '));
+          const exactSource = /https?:\/\/|\b10\.\d{4,9}\/|《[^》]+》|这(?:一)?篇|这(?:一)?份|该数据集|这个数据集|指定文献|只(?:读|用|查)(?:本地|已有)|私有数据/i.test(t.text);
+          if (!exactSource && (v.status === 'accept' ? !words(v.search) : needsName)) {
+            const fp = require('./field-papers');
+            const queries = fp.queriesFrom(JSON.stringify([v.search, v.alternative]));
+            if (!queries.length) queries.push(...fp.fatigueQueries([t.text, brief.requester?.goal, brief.receiver.goal,
+              require('node:path').basename(folder)].join(' ')));
+            if (queries.length) {
+              const limit = Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10 ? v.limit : 6;
+              Object.assign(v, { status: 'accept', search: queries[0], alternative: queries[1], limit,
+                steps: ['在公开论文库里查找相关候选，核对原论文或官方公开资料，并明确哪些要求还缺证据'] });
+              t.decision = '按课题先检索公开论文和数据集线索';
+            }
+          }
         }
         if (v.status === 'unsure' && !v.steps?.length) {
           if (!i) continue;

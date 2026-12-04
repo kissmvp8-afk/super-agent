@@ -7,6 +7,19 @@ const fp = require('../src/field-papers');
 
 const jsonResp = (body, status = 200) => ({ ok: status < 400, status, headers: { get: () => null }, json: async () => body, text: async () => JSON.stringify(body) });
 
+test('scholarly queries accept plain and fenced arrays; domain fallback only emits public terms', () => {
+  const query = 'pilot drowsiness detection';
+  const array = JSON.stringify([query, query, null, { text: 'not a query' }, 'notes /private/source.md', 'mail demo@example.net']);
+  assert.deepEqual(fp.queriesFrom(array), [query]);
+  assert.deepEqual(fp.queriesFrom('```json\n' + array + '\n```'), [query]);
+  assert.deepEqual(fp.queriesFrom('I will search for the paper'), []);
+  const fallback = fp.fatigueQueries('内部代号 ProjectOrchid：基于 YOLO 的飞行员疲劳检测，文件在 /private/data');
+  assert.equal(fallback[0], 'pilot drowsiness detection dataset');
+  assert.match(fallback.join(' '), /YOLO/);
+  assert.doesNotMatch(fallback.join(' '), /ProjectOrchid|private/);
+  assert.deepEqual(fp.fatigueQueries('材料耐疲劳裂纹试验'), []);
+});
+
 test('a YOLO fatigue-detection topic is an applied build: code, models, datasets and pitfalls are searched', () => {
   const t = ss.classifyTopic('基于 YOLO 的飞行员疲劳检测');
   assert.equal(t.kind, 'applied');

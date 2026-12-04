@@ -37,6 +37,7 @@ function fakeCli(bin, name, log, slow) {
     *OFFICE_ORDER_JSON*) echo '{"steps":[{"action":"按已批准的路线图完成本次任务并核对记录","result":"本轮评估或本章节"}],"files":["rewards.py"]}' ;;
     *"只做科研方向设计"*) echo '{"directions":[{"direction":"刹车","goal":"研究刹车控制","shared":[]}]}' ;;
     *"Deep Research（深度研究）"*) echo '【汇报】没开始：这个账号今天的 Deep Research 次数用完了【/汇报】' ;;
+    *"写 5 个互补的英文学术与工程检索词组"*) echo '好的，我会查最新论文。' ;;
     *QUERIES_JSON*) ${say(['<<<QUERIES_JSON', 'QUERIES_JSON>>>'], ['legged robot braking distance'])} ;;
     *PAPERS_JSON*) ${say(['<<<PAPERS_JSON', 'PAPERS_JSON>>>'], [1, 2, 3].map(n => ({ n, method: 'simulated braking', data: '2000 trials', result: 'stopping distance was 0.6 m', limits: 'level ground only' })))} ;;
     *FIELD_JSON*) ${say(['<<<FIELD_JSON', 'FIELD_JSON>>>'], FIELD)} ;;
