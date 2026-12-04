@@ -47,6 +47,11 @@ test('scholarPage detects Google Sorry block pages and find skips Scholar across
   )));
   assert.deepEqual(runScholarPage("We're sorry... but your computer or network may be sending automated queries. To protect our users, we can't process your request right now."), { blocked: true, items: [] });
   assert.deepEqual(runScholarPage('Google Scholar results...', 'Google Scholar', '/scholar'), { blocked: false, items: [] });
+  const consent = JSON.parse(JSON.stringify(vm.runInNewContext(`(${fp.scholarPage.toString()})()`, {
+    location: { pathname: '/m', hostname: 'consent.google.com' },
+    document: { title: 'Before you continue', body: { innerText: 'Before you continue to Google' }, querySelector: () => null, querySelectorAll: () => [] },
+  })));
+  assert.deepEqual(consent, { blocked: false, consent: true, items: [] });
 
   let scholarCalls = 0;
   const out = await fp.find({

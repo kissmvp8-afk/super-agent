@@ -31,6 +31,7 @@ const preflight = require('./preflight');
 const preview = require('./preview');
 const { BrowserPane, PARTITION: BROWSER_PARTITION } = require('./browser-pane');
 const { ChromePane, findSystemChrome } = require('./chrome-pane');
+const { ScholarGuard } = require('./scholar-guard');
 const { BrowserBridge } = require('./browser-bridge');
 const browserAgent = require('./browser-agent');
 const deepResearch = require('./deep-research');
@@ -4069,6 +4070,8 @@ function browserPane() {
     barPage: path.join(__dirname, 'renderer', 'browser-bar.html'), barPreload: path.join(__dirname, 'browser-bar-preload.js'),
     downloads: path.join(app.getPath('downloads'), 'Super Agent'),
     onStop: stopBrowserRun,
+    // The person met Google's robot page by hand: stop adding automatic Scholar searches to it for a while.
+    onGoogleBlock: () => { if (!browserRun?.scholar) scholarGuard().blocked(); },
   });
   return browser;
 }
@@ -4128,10 +4131,28 @@ async function browserTask(text) {
   return true;
 }
 // Google Scholar for the 调研层's paper search (field-papers.js): it has no API, so its result pages are opened in the 浏览器小窗
-// and read there, a page at a time with a pause between. A robot check (or the window busy with something else) skips Scholar
-// for this run; the other libraries go on.
+// and read there. scholar-guard.js keeps it slow (one page per query, a page at most every ~25–45 s, a few pages an hour) and,
+// once Google shows its robot check, stops automatic Scholar searches for hours so the person's own browsing is not blocked too.
+// A skipped or blocked Scholar never ends the search: field-papers.js goes on with the other libraries.
+let scholarGuardOne = null;
+function scholarGuard() {
+  scholarGuardOne ||= new ScholarGuard({ file: path.join(app.getPath('userData'), 'browser', 'scholar-guard.json') });
+  return scholarGuardOne;
+}
+function skipScholar(message) { return Object.assign(new Error(message), { stopIndex: true }); }
+async function waitAbortable(ms, signals) {
+  if (ms <= 0) return;
+  await new Promise(resolve => {
+    const timer = setTimeout(done, ms);
+    function done() { clearTimeout(timer); for (const s of signals) s?.removeEventListener?.('abort', done); resolve(); }
+    for (const s of signals) s?.addEventListener?.('abort', done, { once: true });
+  });
+}
 async function searchScholar(query, n, from, signal, stopFloor) {
   signal?.throwIfAborted();
+  const guard = scholarGuard();
+  const allowed = guard.check();
+  if (!allowed.ok) throw skipScholar(allowed.reason);
   if (browserRun) throw new Error('浏览器小窗正在做别的事');
   const fp = require('./field-papers');
   const pane = browserPane();
@@ -4139,21 +4160,31 @@ async function searchScholar(query, n, from, signal, stopFloor) {
   browserRun = { controller, scholar: true, stopFloor };
   try {
     await pane.show({ focus: false });
-    pane.set({ doing: '在 Google Scholar 搜论文：' + String(query).slice(0, 40) });
-    const items = [];
-    for (let start = 0; items.length < n && start < 30; start += 10) {
-      signal?.throwIfAborted();
-      if (controller.signal.aborted) throw Object.assign(new Error('已跳过 Google Scholar 检索'), { stopIndex: true });
-      await pane.load('https://scholar.google.com/scholar?hl=en&as_ylo=' + from + '&q=' + encodeURIComponent(query) + (start ? '&start=' + start : ''));
-      await pane.settle(2000 + Math.floor(Math.random() * 2000));
-      signal?.throwIfAborted();
-      if (controller.signal.aborted) throw Object.assign(new Error('已跳过 Google Scholar 检索'), { stopIndex: true });
-      const page = await pane.run(fp.scholarPage);
-      if (page?.blocked) throw Object.assign(new Error('Google Scholar 要人机验证，这次先跳过'), { stopIndex: true });
-      items.push(...(page?.items || []));
-      if ((page?.items || []).length < 10) break;
+    const wait = guard.waitMs();
+    if (wait > 0) {
+      pane.set({ doing: '等 ' + Math.ceil(wait / 1000) + ' 秒再查 Google Scholar（查太快会被谷歌拦）' });
+      await waitAbortable(wait, [signal, controller.signal]);
     }
-    return fp.fromScholar(items, from).slice(0, n);
+    signal?.throwIfAborted();
+    if (controller.signal.aborted) throw skipScholar('已跳过 Google Scholar 检索');
+    pane.set({ doing: '在 Google Scholar 搜论文：' + String(query).slice(0, 40) });
+    guard.opened();
+    await pane.load('https://scholar.google.com/scholar?hl=en&as_ylo=' + from + '&q=' + encodeURIComponent(query));
+    await pane.settle(2000 + Math.floor(Math.random() * 2000));
+    signal?.throwIfAborted();
+    if (controller.signal.aborted) throw skipScholar('已跳过 Google Scholar 检索');
+    const page = await pane.run(fp.scholarPage);
+    if (!page || page.consent) throw skipScholar('Google Scholar 要先在浏览器小窗里同意 Cookie 条款，这次先用其他论文库');
+    if (page.blocked) {
+      const until = guard.blocked();
+      // Never leave the person looking at Google's robot page, and never read it as results.
+      pane.view?.webContents.loadURL('about:blank').catch(() => {});
+      const hours = Math.max(1, Math.ceil((until - Date.now()) / 3600000));
+      pane.set({ result: 'Google Scholar 暂时把这台电脑的网络当成自动访问拦了。调研层已改用 OpenAlex、Semantic Scholar、arXiv 等其他论文库，' + hours + ' 小时内不再自动查 Scholar。' });
+      throw skipScholar('Google Scholar 要人机验证，' + hours + ' 小时内改用其他论文库');
+    }
+    guard.answered();
+    return fp.fromScholar(page.items || [], from).slice(0, n);
   } finally {
     pane.set({ doing: '' });
     browserRun = null;
@@ -4255,6 +4286,13 @@ function registerBrowser() {
     const saved = await pane.saveSnapshot(proj);
     pane.set({ result: '已存资料笔记：' + path.basename(saved.file) });
     return { ok: true, file: path.basename(saved.file), title: saved.title, chars: saved.chars };
+  });
+  // Google blocked this window: open the same page in the person's own browser (their usual sign-ins usually get through).
+  barHandle('browserbar:open-outside', async () => {
+    const url = browserPane().view?.webContents.getURL() || '';
+    if (!/^https?:\/\//i.test(url)) return false;
+    await shell.openExternal(url);
+    return true;
   });
   barHandle('browserbar:chrome-login', async () => {
     const res = await launchChromeGoogleLogin('https://gemini.google.com/app');

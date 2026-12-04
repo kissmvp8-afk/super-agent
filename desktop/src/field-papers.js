@@ -247,6 +247,8 @@ function scholarPage() {
   ) {
     return { blocked: true, items: [] };
   }
+  // Google's cookie consent page (some regions) comes before any result: not a block, but no results either.
+  if (typeof location !== 'undefined' && /^consent\./i.test(location.hostname || '')) return { blocked: false, consent: true, items: [] };
   const items = Array.from(document.querySelectorAll('.gs_r.gs_or')).map(r => {
     const a = r.querySelector('.gs_rt a');
     const cited = Array.from(r.querySelectorAll('.gs_fl a')).map(x => x.innerText).find(t => /Cited by|被引用次数/.test(t)) || '';

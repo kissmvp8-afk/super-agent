@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('browserBar', Object.freeze({
   reply: text => ipcRenderer.invoke('browserbar:reply', String(text || '')),
   openFolder: () => ipcRenderer.invoke('browserbar:folder'),
   saveSnapshot: () => ipcRenderer.invoke('browserbar:snapshot'),
+  openOutside: () => ipcRenderer.invoke('browserbar:open-outside'),
   chromeLogin: () => ipcRenderer.invoke('browserbar:chrome-login'),
   onState: fn => ipcRenderer.on('browser:state', (_event, state) => fn(state)),
 }));
