@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ScholarGuard, isGoogleBlock, MIN_GAP_MS, HOUR_PAGES, COOL_MS, COOL_MAX_MS } = require('../src/scholar-guard');
+const { ScholarGuard, isGoogleBlock, limitPerRun, MIN_GAP_MS, HOUR_PAGES, RUN_PAGES } = require('../src/scholar-guard');
 
 test('isGoogleBlock tells Google\'s robot page from normal pages', () => {
   assert.equal(isGoogleBlock('https://scholar.google.com/scholar?hl=en&q=x', 'Sorry...'), true);
@@ -33,29 +33,46 @@ test('pages are spaced out and capped per hour', () => {
   assert.equal(g.check().ok, true);
 });
 
-test('a block stops automatic searches for hours, doubling, remembered across restarts', () => {
+test('a failure stops automatic searches for good, across restarts, until the person resumes', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scholar-guard-'));
   const file = path.join(dir, 'nested', 'guard.json');
   let t = 5_000_000;
   const g = new ScholarGuard({ file, now: () => t });
-  assert.equal(g.blocked(), t + COOL_MS);
-  assert.equal(g.blocked(), t + COOL_MS, 'the same block seen again adds no strike');
-  const again = new ScholarGuard({ file, now: () => t + 1000 });
+  assert.equal(g.stoppedReason(), null);
+  g.blocked();
+  g.stop('another failure');
+  assert.match(g.stoppedReason(), /自动访问拦了/, 'the first failure is the one remembered');
+  t += 365 * 24 * 60 * 60 * 1000;
+  const again = new ScholarGuard({ file, now: () => t });
   const no = again.check();
   assert.equal(no.ok, false);
-  assert.equal(no.cooling, true);
-  assert.match(no.reason, /6 小时内不再自动查/);
-  t += COOL_MS + 1;
-  const g2 = new ScholarGuard({ file, now: () => t });
-  assert.equal(g2.check().ok, true);
-  assert.equal(g2.blocked(), t + 2 * COOL_MS);
-  t += 2 * COOL_MS + 1;
-  let span = 0;
-  for (let i = 0; i < 6; i++) { span = g2.blocked() - t; t += span + 1; }
-  assert.equal(span, COOL_MAX_MS);
-  g2.answered();
-  assert.equal(new ScholarGuard({ file, now: () => t }).state.strikes, 0);
+  assert.equal(no.stopped, true);
+  assert.match(no.reason, /已停用.*重新勾选/);
+  again.resume();
+  assert.equal(new ScholarGuard({ file, now: () => t }).check().ok, true);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a cooldown left by the older version becomes a stop', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scholar-guard-'));
+  const file = path.join(dir, 'guard.json');
+  fs.writeFileSync(file, JSON.stringify({ until: 2_000, strikes: 1, pages: [], last: 0 }));
+  assert.equal(new ScholarGuard({ file, now: () => 1_000 }).check().stopped, true);
+  assert.equal(new ScholarGuard({ file, now: () => 3_000 }).check().ok, true, 'an expired cooldown is not a stop');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('one research run asks Scholar at most three times', async () => {
+  let calls = 0;
+  const search = limitPerRun(async q => { calls++; return [q]; });
+  const got = [];
+  for (let i = 0; i < 6; i++) got.push(await search('q' + i));
+  assert.equal(RUN_PAGES, 3);
+  assert.equal(calls, 3);
+  assert.deepEqual(got, [['q0'], ['q1'], ['q2'], [], [], []]);
+  let next = 0;
+  const fresh = limitPerRun(async () => { next++; return []; });
+  await fresh(); assert.equal(next, 1, 'a new run gets its own three');
 });
 
 test('an unreadable state file starts clean', () => {
@@ -63,5 +80,28 @@ test('an unreadable state file starts clean', () => {
   const file = path.join(dir, 'guard.json');
   fs.writeFileSync(file, '{not json');
   assert.equal(new ScholarGuard({ file }).check().ok, true);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('设置 shows a stopped Scholar unticked with its reason, and ticking it again resumes', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scholar-guard-'));
+  const handlers = new Map();
+  const g = new ScholarGuard({ file: path.join(dir, 'guard.json') });
+  const settings = { roles: {}, projects: [], notesVault: () => null, surveyPapers: 20, surveyDepth: 'standard', surveyEngine: 'gemini',
+    scholarSearch: true, setScholarSearch(on) { this.scholarSearch = on; } };
+  require('../src/floor-actions').register({
+    dataDir: dir, projectInfo: () => null, handle: (name, action) => handlers.set(name, action),
+    settings, send() {}, notify() {}, agents: () => [], searchScholar: async () => [], scholarGuard: () => g,
+  });
+  const papers = (...a) => handlers.get('papers:settings')(...a);
+  assert.equal((await papers('view')).scholar, true);
+  g.blocked();
+  const off = await papers('view');
+  assert.equal(off.scholar, false);
+  assert.match(off.scholarStopped, /自动访问拦了/);
+  const on = await papers('scholar', true);
+  assert.equal(on.scholar, true);
+  assert.equal(on.scholarStopped, null);
+  assert.equal(g.check().ok, true);
   fs.rmSync(dir, { recursive: true, force: true });
 });

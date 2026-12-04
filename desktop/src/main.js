@@ -999,7 +999,7 @@ function registerActions() {
     }, f, { findings, signal }),
   };
   building = floorActions.register({
-    routineWork, reviewAvailable, researchInDepth, searchScholar, searchWithAIs, memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
+    routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
     pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
@@ -4071,7 +4071,7 @@ function browserPane() {
     barPage: path.join(__dirname, 'renderer', 'browser-bar.html'), barPreload: path.join(__dirname, 'browser-bar-preload.js'),
     downloads: path.join(app.getPath('downloads'), 'Super Agent'),
     onStop: stopBrowserRun,
-    // The person met Google's robot page by hand: stop adding automatic Scholar searches to it for a while.
+    // The person met Google's robot page by hand: stop adding automatic Scholar searches to it (until they turn it back on).
     onGoogleBlock: () => { if (!browserRun?.scholar) scholarGuard().blocked(); },
   });
   return browser;
@@ -4132,9 +4132,10 @@ async function browserTask(text) {
   return true;
 }
 // Google Scholar for the 调研层's paper search (field-papers.js): it has no API, so its result pages are opened in the 浏览器小窗
-// and read there. scholar-guard.js keeps it slow (one page per query, a page at most every ~25–45 s, a few pages an hour) and,
-// once Google shows its robot check, stops automatic Scholar searches for hours so the person's own browsing is not blocked too.
-// A skipped or blocked Scholar never ends the search: field-papers.js goes on with the other libraries.
+// and read there. scholar-guard.js keeps it slow (a page at most every ~25–45 s, at most 3 pages a 调研 run and a few an hour) and,
+// once a Scholar page fails (robot check, cookie page, will not load), stops automatic Scholar search for good — the person's own
+// browsing is not blocked too — until the person turns it back on in 设置. A skipped or failed Scholar never ends the search:
+// field-papers.js goes on with the other libraries.
 let scholarGuardOne = null;
 function scholarGuard() {
   scholarGuardOne ||= new ScholarGuard({ file: path.join(app.getPath('userData'), 'browser', 'scholar-guard.json') });
@@ -4170,21 +4171,30 @@ async function searchScholar(query, n, from, signal, stopFloor) {
     if (controller.signal.aborted) throw skipScholar('已跳过 Google Scholar 检索');
     pane.set({ doing: '在 Google Scholar 搜论文：' + String(query).slice(0, 40) });
     guard.opened();
-    await pane.load('https://scholar.google.com/scholar?hl=en&as_ylo=' + from + '&q=' + encodeURIComponent(query));
-    await pane.settle(2000 + Math.floor(Math.random() * 2000));
-    signal?.throwIfAborted();
-    if (controller.signal.aborted) throw skipScholar('已跳过 Google Scholar 检索');
-    const page = await pane.run(fp.scholarPage);
-    if (!page || page.consent) throw skipScholar('Google Scholar 要先在浏览器小窗里同意 Cookie 条款，这次先用其他论文库');
-    if (page.blocked) {
-      const until = guard.blocked();
+    // Any failure from here on stops automatic Scholar search until the person turns it back on in 设置.
+    const failed = (why, shown) => {
+      guard.stop(why);
+      pane.set({ result: shown + '调研层已改用 OpenAlex、Semantic Scholar、arXiv 等其他论文库，不再自动查 Scholar；要恢复请到设置「调研层读论文」里重新勾选。' });
+      return skipScholar(why + '，已停用自动查 Google Scholar，改用其他论文库');
+    };
+    let page;
+    try {
+      await pane.load('https://scholar.google.com/scholar?hl=en&as_ylo=' + from + '&q=' + encodeURIComponent(query));
+      await pane.settle(2000 + Math.floor(Math.random() * 2000));
+      signal?.throwIfAborted();
+      if (controller.signal.aborted) throw skipScholar('已跳过 Google Scholar 检索');
+      page = await pane.run(fp.scholarPage);
+    } catch (error) {
+      if (signal?.aborted || error?.stopIndex) throw error;
+      throw failed('Google Scholar 页面打不开', 'Google Scholar 页面打不开。');
+    }
+    if (page?.blocked) {
       // Never leave the person looking at Google's robot page, and never read it as results.
       pane.view?.webContents.loadURL('about:blank').catch(() => {});
-      const hours = Math.max(1, Math.ceil((until - Date.now()) / 3600000));
-      pane.set({ result: 'Google Scholar 暂时把这台电脑的网络当成自动访问拦了。调研层已改用 OpenAlex、Semantic Scholar、arXiv 等其他论文库，' + hours + ' 小时内不再自动查 Scholar。' });
-      throw skipScholar('Google Scholar 要人机验证，' + hours + ' 小时内改用其他论文库');
+      throw failed('Google Scholar 把这台电脑当成自动访问拦了', 'Google Scholar 把这台电脑的网络当成自动访问拦了。');
     }
-    guard.answered();
+    if (!page) throw failed('Google Scholar 页面读不出结果', 'Google Scholar 页面读不出结果。');
+    if (page.consent) throw failed('Google Scholar 要先在浏览器小窗里同意 Cookie 条款', 'Google Scholar 要先在浏览器小窗里同意 Cookie 条款。');
     return fp.fromScholar(page.items || [], from).slice(0, n);
   } finally {
     pane.set({ doing: '' });
