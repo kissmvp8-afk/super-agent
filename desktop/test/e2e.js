@@ -130,7 +130,7 @@ function fakeCli(bin, name, version, log, work) {
         msgs=', "messages": [{"to": "ledger-entry", "text": "我要按用途分组算总数，请在 saveEntry 里把用途去掉首尾空格再存"}]'; fi
       printf '<<<RESULT_JSON\n{"summary": "做好了这个模块", "how_to_try": "打开页面看看", "parts": [{"name": "Module%sView 组件", "what": "演示用的组成部分", "file": "%s/index.txt", "start": 1, "end": 1}]%s}\nRESULT_JSON>>>\n' "$n" "$d" "$msgs" ;;
     *) if [ -f '${work}/fail-plan' ]; then echo "API Error: 429 rate limit reached for requests" >&2; exit 1; fi
-       case "$input" in *灵感助手*) case "$input" in *吃药*) ${marked('<<<IDEA_JSON', IDEA_SEED, 'IDEA_JSON>>>')} ;; *) ${marked('<<<IDEA_JSON', IDEA_FOR_PROJECT, 'IDEA_JSON>>>')} ;; esac ;; *'已定背景（小区与项目总管交接）'*) ${marked('<<<OUTLINE_JSON', MEDICINE_OUTLINE, 'OUTLINE_JSON>>>')} ;; *「页面」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['页面'], 'OUTLINE_JSON>>>')} ;; *「导出」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['导出'], 'OUTLINE_JSON>>>')} ;; *认真的审查员*) ${marked('<<<SUGGESTIONS_JSON', CLAUDE_SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;; *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
+       case "$input" in *灵感助手*|*IDEA_JSON*) case "$input" in *吃药*) ${marked('<<<IDEA_JSON', IDEA_SEED, 'IDEA_JSON>>>')} ;; *) ${marked('<<<IDEA_JSON', IDEA_FOR_PROJECT, 'IDEA_JSON>>>')} ;; esac ;; *'已定背景（小区与项目总管交接）'*) ${marked('<<<OUTLINE_JSON', MEDICINE_OUTLINE, 'OUTLINE_JSON>>>')} ;; *「页面」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['页面'], 'OUTLINE_JSON>>>')} ;; *「导出」这部分的负责人*) ${marked('<<<OUTLINE_JSON', REFINED['导出'], 'OUTLINE_JSON>>>')} ;; *认真的审查员*) ${marked('<<<SUGGESTIONS_JSON', CLAUDE_SUGGESTIONS, 'SUGGESTIONS_JSON>>>')} ;; *整理助手*) ${marked('<<<TEAM_JSON', TEAM, 'TEAM_JSON>>>')} ;; *做了修改*) ${marked('<<<OUTLINE_JSON', REVISED, 'OUTLINE_JSON>>>')} ;; *) ${marked('<<<OUTLINE_JSON', DRAFT, 'OUTLINE_JSON>>>')} ;; esac ;;
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
@@ -140,7 +140,7 @@ function fakeCli(bin, name, version, log, work) {
     d=$(printf '%s\n' "$input" | sed -n 's/^这个模块的文件夹：\\(modules\\/[a-z0-9-]*\\)\\/$/\\1/p'); mkdir -p "$d"; echo "测试" >> "$d/index.txt"
     printf '<<<RESULT_JSON\n{"summary": "补好了测试", "how_to_try": "运行测试", "parts": []}\nRESULT_JSON>>>\n'; exit 0 ;; esac
   case "$input" in
-    *灵感助手*) case "$input" in *吃药*) ${marked('<<<IDEA_JSON', IDEA_SEED, 'IDEA_JSON>>>')} ;; *) ${marked('<<<IDEA_JSON', IDEA_FOR_PROJECT, 'IDEA_JSON>>>')} ;; esac ;;
+    *灵感助手*|*IDEA_JSON*) case "$input" in *吃药*) ${marked('<<<IDEA_JSON', IDEA_SEED, 'IDEA_JSON>>>')} ;; *) ${marked('<<<IDEA_JSON', IDEA_FOR_PROJECT, 'IDEA_JSON>>>')} ;; esac ;;
     *'已定背景（小区与项目总管交接）'*) ${marked('<<<OUTLINE_JSON', MEDICINE_OUTLINE, 'OUTLINE_JSON>>>')} ;;
     *负责“脱敏”*) printf '<<<REDACT_JSON\n{"replacements": [{"file": "modules/ledger-entry/index.txt", "find": "做好了", "replace": "完成了", "why": "演示：AI 找出的业务用语"}]}\nREDACT_JSON>>>\n' ;;
     *代码检查员*) count=$(printf '%s\n' "$input" | grep -c '（检查方式：')
