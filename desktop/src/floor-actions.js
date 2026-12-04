@@ -78,7 +78,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, searchWithAIs = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -837,8 +837,16 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           }
         }
       } catch { /* optional seed folder */ }
+      // AI 联网检索 (ai-web-search.js): the search each installed AI program carries itself, at the same time as the indexes. Its
+      // papers are merged into the index results; its other links join the platform findings below.
+      const aiRun = {};
+      const aiSearch = searchWithAIs ? searchWithAIs({ goal: s.goal, queries: [...queries.slice(0, 4), ...counterQueries.slice(0, 2)], signal,
+        check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence,
+        onEngine: e => { aiRun[e.name] = e.state; onStage({ ai: { ...aiRun } }); } }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
+      aiSearch.catch(() => {});   // read below; a stop while the indexes are searched must not leave it unhandled
       const [found, platformResult] = await Promise.all([
         fp.find({
+          extraGroups: aiSearch.then(r => r?.groups || [], () => []),
           queries: [...new Set([...queries, ...counterQueries])], reportLinks: linkCheck.live, seedPapers, limit: settings.surveyPapers, fetcher, snowball: require('./deep-research').DEPTH_TIERS[settings.surveyDepth]?.snowball !== false, allowUnavailable: true, cache, signal,
           indexes: fp.indexesFor({ keyOf, scholar: settings.scholarSearch && searchScholar ? (q, n, from) => searchScholar(q, n, from, signal, () => documents.stop(s.request)) : null }),
         }),
@@ -850,6 +858,10 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       // Merge verified non-paper links from Deep Research into platform findings so GitHub/HF/docs links are never discarded.
       const extraWeb = (found.webSources || []).filter(w => !platformResult.items.some(i => i.link === w.link));
       if (extraWeb.length) platformResult.items.push(...extraWeb);
+      const aiFound = await aiSearch;
+      signal.throwIfAborted();
+      const aiWeb = (aiFound?.items || []).filter(w => !platformResult.items.some(i => i.link === w.link));
+      if (aiWeb.length) platformResult.items.push(...aiWeb);
       // Read actual README excerpts for top 3 GitHub repos so engineering/CUDA/benchmark hurdles are visible to the research lead.
       const topRepos = platformResult.items.filter(i => i.kind === 'code' && /github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i.test(i.link || '')).slice(0, 3);
       await Promise.all(topRepos.map(async repoItem => {
@@ -935,7 +947,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       prefs.observe(platformResult.topic?.kind || 'hybrid', [...new Set(platformResult.items.map(i => i.source).filter(Boolean))]);
       const text = fp.landscapeMarkdown(s.goal, judged, critic && { ...critic, by: providers.provider(critic.by).name }, notes, {
         found: found.found, down: found.down, downDetails: found.downDetails, queries: [...queries, ...counterQueries],
-        platformResult, quality, deadLinks: linkCheck.dead || [],
+        platformResult, quality, deadLinks: linkCheck.dead || [], aiSearch: aiFound?.tried || [],
       });
       const file = path.join(dataDir, 'documents', s.request + '-领域现状.md');
       const snapshotFile = path.join(dataDir, 'documents', s.request + '-调研快照.json');

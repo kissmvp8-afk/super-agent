@@ -35,6 +35,7 @@ const { ScholarGuard } = require('./scholar-guard');
 const { BrowserBridge } = require('./browser-bridge');
 const browserAgent = require('./browser-agent');
 const deepResearch = require('./deep-research');
+const aiWebSearch = require('./ai-web-search');
 const attachmentsMod = require('./attachments');
 const arena = require('./arena');
 const library = require('./library');
@@ -998,7 +999,7 @@ function registerActions() {
     }, f, { findings, signal }),
   };
   building = floorActions.register({
-    routineWork, reviewAvailable, researchInDepth, searchScholar, memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
+    routineWork, reviewAvailable, researchInDepth, searchScholar, searchWithAIs, memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
     pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
@@ -4252,6 +4253,15 @@ async function researchInDepth(question, signal, onStage = () => {}, owner = {})
     run: (prompt, s) => runAI('antigravity', prompt, { mode: 'plan', level: 'light', model: providers.modelFor('antigravity', 'light'), signal: s,
       secret: secretOf('antigravity'), timeout: 15 * 60 * 1000, purpose: '调研层 · 联网调研' }) }) : null;
   return deepResearch.research({ question, [engine]: browse, agy, signal, onStage });
+}
+// AI 联网检索 for the 调研层 (ai-web-search.js): every installed AI program that carries its own web search searches once, at the
+// same time, on its light model. No 浏览器小窗, no search request from the person's own address.
+function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine } = {}) {
+  const usable = id => agents().some(a => a.id === id) && !coolingDown(id);
+  const engines = aiWebSearch.ENGINE_IDS.filter(usable).map(id => ({ id,
+    run: (prompt, s) => runAI(id, prompt, { mode: 'search', level: 'light', model: providers.modelFor(id, 'light'), signal: s,
+      secret: secretOf(id), timeout: aiWebSearch.TIMEOUT, purpose: '调研层 · ' + aiWebSearch.NAMES[id] }) }));
+  return aiWebSearch.search({ goal, queries, engines, signal, check, gradeEvidence, onEngine });
 }
 function stopBrowserRun() {
   const run = browserRun;

@@ -11,7 +11,7 @@ const path = require('node:path');
 
 const KEEP_DAYS = 60;
 const DAY = 24 * 3600 * 1000;
-const MODES = new Set(['plan', 'write', 'review', 'text']);
+const MODES = new Set(['plan', 'write', 'review', 'text', 'search']);
 
 class Usage {
   constructor(file, { now = () => Date.now() } = {}) {
