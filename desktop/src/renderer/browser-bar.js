@@ -51,6 +51,7 @@
       btn.disabled = false;
     }
   });
+  $('outside').addEventListener('click', () => api.openOutside());
   $('again').addEventListener('click', () => { state = { ...state, result: '' }; render(); $('task').focus(); });
 
   function render() {
@@ -61,7 +62,9 @@
     const asking = Boolean(state.ask);
     const live = Boolean(state.busy) && !asking;
     const result = !state.busy && Boolean(state.result);
-    $('ask').hidden = state.busy || result;
+    const blocked = !state.busy && !result && Boolean(state.googleBlocked);
+    $('ask').hidden = state.busy || result || blocked;
+    $('blocked').hidden = !blocked;
     $('live').hidden = !live;
     $('asking').hidden = !asking;
     $('result').hidden = !result;

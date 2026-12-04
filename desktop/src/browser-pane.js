@@ -11,6 +11,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { isGoogleBlock } = require('./scholar-guard');
 
 const PARTITION = 'persist:super-agent-browser';
 const BAR_HEIGHT = 92;
@@ -338,8 +339,9 @@ function webAddress(text) {
 class BrowserPane {
   // electron: { BaseWindow, WebContentsView, session, dialog, app }. barPage / barPreload: the bar's files. downloads: folder.
   // onTask(text): the person typed a task on the bar (main.js runs it). onStop(): the person pressed 停止.
-  constructor({ electron, barPage, barPreload, downloads, onTask = () => {}, onStop = () => {} }) {
-    Object.assign(this, { electron, barPage, barPreload, downloads, onTask, onStop });
+  // onGoogleBlock(): Google showed its "automated queries" page in this window.
+  constructor({ electron, barPage, barPreload, downloads, onTask = () => {}, onStop = () => {}, onGoogleBlock = () => {} }) {
+    Object.assign(this, { electron, barPage, barPreload, downloads, onTask, onStop, onGoogleBlock });
     this.win = null; this.bar = null; this.view = null;
     this.state = { busy: false, doing: '', held: false, ask: '', result: '', url: '', title: '', task: '' };
     this.queue = Promise.resolve();
@@ -404,7 +406,10 @@ class BrowserPane {
     const wc = this.view.webContents;
     // A link that opens a new tab opens here instead (one page at a time keeps it simple to watch).
     wc.setWindowOpenHandler(({ url }) => { if (webAddress(url)) wc.loadURL(url).catch(() => {}); return { action: 'deny' }; });
-    for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated']) wc.on(ev, () => this.tell());
+    for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated']) wc.on(ev, () => {
+      if (isGoogleBlock(wc.getURL(), wc.getTitle())) { try { this.onGoogleBlock(); } catch { /* never break the window */ } }
+      this.tell();
+    });
     await this.bar.webContents.loadFile(this.barPage);
     this.win.show();
     this.tell();
@@ -413,7 +418,7 @@ class BrowserPane {
   // What the bar shows.
   snapshot() {
     const wc = this.view && !this.view.webContents.isDestroyed() ? this.view.webContents : null;
-    return { ...this.state, url: wc ? wc.getURL() : '', title: wc ? wc.getTitle() : '', canBack: Boolean(wc && wc.navigationHistory.canGoBack()),
+    return { ...this.state, url: wc ? wc.getURL() : '', title: wc ? wc.getTitle() : '', googleBlocked: Boolean(wc && isGoogleBlock(wc.getURL(), wc.getTitle())), canBack: Boolean(wc && wc.navigationHistory.canGoBack()),
       canForward: Boolean(wc && wc.navigationHistory.canGoForward()), saved: this.saved.map(f => path.basename(f)), folder: this.downloads };
   }
   tell() {
