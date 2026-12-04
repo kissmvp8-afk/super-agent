@@ -723,19 +723,5 @@ function queriesFrom(text) {
     .map(q => clean(q, 120)).filter(q => /[a-z]/i.test(q)))].slice(0, 6);
 }
 
-// A small public vocabulary for a known subject when the model gives no usable keywords. Never send the raw project,
-// ticket, folder name, or an opaque identifier to a public index in this fallback.
-function fatigueQueries(goal) {
-  const text = String(goal || '');
-  if (!/疲劳|困倦|打瞌睡|drowsiness|fatigue|PERCLOS/i.test(text)) return [];
-  if (!/飞行员|驾驶员|驾驶舱|行车|pilot|driver|cockpit|YOLO/i.test(text)) return [];
-  const target = /飞行员|驾驶舱|pilot|cockpit/i.test(text) ? 'pilot' : 'driver';
-  return [
-    target + ' drowsiness detection dataset',
-    'driver drowsiness eye closure annotations',
-    /YOLO/i.test(text) ? 'YOLO drowsiness detection' : 'video-based drowsiness detection',
-  ];
-}
-
 module.exports = { VERDICTS, verdictPrompt, parseVerdict, critiquePrompt, parseCritique, landscapeMarkdown, forPrompt, scholarPage, fromScholar, indexesFor, KEY_IDS, KEYED, find, study, readOne, checkMeasurements, merge, rank, fromReport, webSourcesFromReport, verifyReportLinks, table, lines, queryPrompt, counterQueryPrompt, queriesFrom, abstractFrom, arxivId, doiOf,
-  INDEXES, INDEX_NAMES, YEARS, CLASSIC_MIN_CITES, fatigueQueries };
+  INDEXES, INDEX_NAMES, YEARS, CLASSIC_MIN_CITES };

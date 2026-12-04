@@ -292,8 +292,8 @@ class FloorTickets {
           if (!exactSource && (v.status === 'accept' ? !words(v.search) : needsName)) {
             const fp = require('./field-papers');
             const queries = fp.queriesFrom(JSON.stringify([v.search, v.alternative]));
-            if (!queries.length) queries.push(...fp.fatigueQueries([t.text, brief.requester?.goal, brief.receiver.goal,
-              require('node:path').basename(folder)].join(' ')));
+            if (!queries.length) queries.push(...require('./topic-keywords').topicQueries(
+              [t.text, brief.requester?.goal, brief.receiver.goal].join(' '), require('node:path').basename(folder)));
             if (queries.length) {
               const limit = Number.isInteger(v.limit) && v.limit >= 1 && v.limit <= 10 ? v.limit : 6;
               Object.assign(v, { status: 'accept', search: queries[0], alternative: queries[1], limit,
