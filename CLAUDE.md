@@ -17,7 +17,7 @@
 
 | 界面叫法 | 含义 | 主要代码 |
 | --- | --- | --- |
-| 小区 | 所有项目画成的首页 | `desktop/src/neighborhood.js`（简报投影）、`renderer/neighborhood.js`、`renderer/city-*.js`、`attention.js`（「待你处理」列表）、`pending-cards.js`（总管对话里把待你处理列成带推荐的卡片） |
+| 小区 | 所有项目画成的首页 | `desktop/src/neighborhood.js`（简报投影）、`renderer/neighborhood.js`、`renderer/city-*.js`、`attention.js`（「待你处理」列表）、`pending-cards.js`（总管对话里把待你处理列成带推荐的卡片）、`card-push.js`（新的待你处理一出现就单独发一张卡片） |
 | 小区总管 | 首页的助手，把零碎想法问清楚后变成项目 | `idea-inbox.js`（灵感卡）、`idea-guide.js`、`guide-experts.js`、`idea-actions.js`；`main.js` 约 2080–2120 行（`ideas:card`、`assistant:ask`） |
 | 楼 / 项目 | 一个项目文件夹 | `project-store.js`（项目常驻上下文、MEMORY.md 上限、总管对话，存在 `<userData>/projects-coord.json`）、`main.js` 的 `projects:list`/`project:switch`/`project:hub` |
 | 项目总管 | 每个项目一位，开机简报、分轻重、分派 | `coordinator.js`（分桶、通知策略、三分支 triage prompt + JSON 解析）、`assistant-intents.js`（一句话代替按钮）、`request-split.js`（一句话里几件事、各放哪类层；调研/研究/写作关键词与先后顺序只在这里定义，AI 不在时兜底）、`main.js` 约 3097–3700 行（`coordinator:send`、`assistant:prep`/`assistant:act`） |
