@@ -21,8 +21,8 @@ test('a YOLO fatigue-detection topic is an applied build: code, models, datasets
 
 test('platform keywords: the light AI writes short ones per need, and paper phrases are shortened when it gave none', () => {
   const prompt = ss.platformQueryPrompt('基于 YOLO 的飞行员疲劳检测');
-  assert.match(prompt, /模型\/视觉工程实现/);
-  assert.match(prompt, /公开数据集/);
+  assert.match(prompt, /初步猜的是 applied/);
+  assert.match(prompt, /dataset（公开数据集的叫法）/);
   const parsed = ss.platformQueriesFrom('<<<PLATFORM_JSON\n{"code":["yolov8 drowsiness","yolo fatigue detection"],"dataset":["drowsiness dataset","疲劳数据"],"pitfall":["low light false positive"],"model":[]}\nPLATFORM_JSON>>>');
   assert.deepEqual(parsed, { code: ['yolov8 drowsiness', 'yolo fatigue detection'], dataset: ['drowsiness dataset'], pitfall: ['low light false positive'] });
   assert.deepEqual(ss.platformQueriesFrom('nothing here'), {});
@@ -85,4 +85,23 @@ test('the research lead is told the topic kind and writes how to build it; the r
   assert.match(md, /## 怎么做出来（代码、模型、数据集）/);
   assert.match(md, /按课题类型要查的资料/);
   assert.match(fp.forPrompt({ ...judged, verdict: 'worth' }), /实现路线：用 a\/yolo-drowsy/);
+});
+
+test('other build topics are not read as literature reviews either, and the light AI reading of the kind wins', () => {
+  const kinds = {
+    '基于 BERT 的中文情感分析': 'applied', '用 Whisper 做会议语音转写': 'applied', '基于 PPO 的机械臂抓取强化学习': 'applied',
+    '用 LLM 做客服问答机器人': 'applied', '基于 LSTM 的股票价格预测': 'applied', '用 GNN 做推荐系统': 'applied', '做一个 RAG 知识库问答': 'applied',
+    '开发一个微信小程序记账工具': 'engineering', '用 Flutter 做跨平台记账 App': 'engineering', '基于 STM32 的智能温控系统': 'engineering', '用 Unity 做一个塔防小游戏': 'engineering',
+    '城市热岛效应的成因': 'hybrid',
+  };
+  for (const [goal, kind] of Object.entries(kinds)) assert.equal(ss.classifyTopic(goal).kind, kind, goal);
+  const told = ss.platformQueriesFrom('<<<PLATFORM_JSON\n{"kind":"applied","code":["heat island model"]}\nPLATFORM_JSON>>>');
+  assert.equal(told.kind, 'applied');
+  assert.equal(ss.platformQueriesFrom('<<<PLATFORM_JSON\n{"kind":"whatever"}\nPLATFORM_JSON>>>').kind, undefined);
+  const t = ss.classifyTopic('城市热岛效应的成因', { kind: told.kind });
+  assert.equal(t.kind, 'applied');
+  assert.ok(t.recommendedPlatforms.includes('hf_datasets'));
+  assert.match(ss.platformQueryPrompt('城市热岛效应的成因'), /"kind"/);
+  // Builds of any kind get the "how to make it" route; a pure literature topic does not.
+  assert.match(fp.verdictPrompt('小程序', [], '', { platformResult: { topic: ss.classifyTopic('开发一个微信小程序记账工具'), items: [] } }), /6\. route/);
 });

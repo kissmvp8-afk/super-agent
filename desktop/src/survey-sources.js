@@ -107,10 +107,10 @@ async function getJson(url, { fetcher = fetch, headers = {}, retries = 1, respec
 // ---- Topic classification & automatic source profile selection -------------------------------------------------------------
 const TOPIC_PATTERNS = {
   academic: /(?:论文|实验|消融|收敛|定理|证明|基准|训练|强化学习|微调|神经网络|模型架构|算法|sota|benchmark|ablation|dataset|paper|arxiv|rl|llm|robotics|sim2real|mpc|控制|传感器|医学|生物|临床|基因|物理|化学|数学)/i,
-  engineering: /(?:代码|仓库|开源|框架|库|sdk|api|插件|前端|后端|数据库|部署|性能|高并发|架构|重构|兼容|electron|react|vue|next\.?js|pytorch|ros|isaac|mujoco|docker|kubernetes|rust|go|python|typescript|工具|脚手架|报错|bug)/i,
+  engineering: /(?:代码|仓库|开源|框架|库|sdk|api|插件|前端|后端|数据库|部署|性能|高并发|架构|重构|兼容|electron|react|vue|next\.?js|pytorch|ros|isaac|mujoco|docker|kubernetes|rust|go|python|typescript|工具|脚手架|报错|bug|开发|搭建|小程序|网站|网页|爬虫|flutter|android|ios|unity|unreal|游戏|stm32|esp32|arduino|单片机|嵌入式|树莓派)/i,
   product: /(?:竞品|市场|商业|定价|用户痛点|增长|留存|运营|saas|产品|需求|客群|变现|专利|合规|法规|gdpr|财报|行业报告|推广|差异化|app\s*store|product\s*hunt)/i,
   // 模型/视觉/语音这类「做出一个能识别的东西」的课题：要查的是开源实现、预训练模型、公开数据集和实现上的坑，不只是论文。
-  applied: /(?:yolo|ultralytics|detectron|mmdet|mediapipe|dlib|opencv|目标检测|检测|识别|分割|跟踪|追踪|人脸|面部|眼部|眼睛|姿态|关键点|视觉|图像|视频|摄像头|红外|ocr|行人|车牌|缺陷|语音识别|声纹|预训练|权重|onnx|tensorrt|jetson|object\s*detection|segmentation|tracking|pose\s*estimation|face|vision|whisper|stable\s*diffusion|lora)/i,
+  applied: /(?:yolo|ultralytics|detectron|mmdet|mediapipe|dlib|opencv|目标检测|检测|识别|分割|跟踪|追踪|人脸|面部|眼部|眼睛|姿态|关键点|视觉|图像|视频|摄像头|红外|ocr|行人|车牌|缺陷|语音识别|声纹|预训练|权重|onnx|tensorrt|jetson|object\s*detection|segmentation|tracking|pose\s*estimation|face|vision|whisper|stable\s*diffusion|lora|深度学习|机器学习|神经网络|模型|强化学习|机器人|机械臂|大模型|llm|rag|bert|gpt|lstm|cnn|gnn|transformer|情感分析|文本分类|分类|问答|翻译|摘要|语音|合成|生成|推荐|预测|知识图谱|nlp|asr|tts|ppo|dqn)/i,
   chinese: /[\u4e00-\u9fff]/,
 };
 
@@ -138,7 +138,8 @@ const PLATFORM_ROLE = Object.freeze({
   github_issues: 'pitfall', stackoverflow: 'pitfall', reddit: 'pitfall', hn: 'pitfall',
 });
 
-function classifyTopic(goal = '') {
+// `kind` is the light AI's reading of the topic (platformQueriesFrom); keywords only guess when it gave none.
+function classifyTopic(goal = '', { kind: told = null } = {}) {
   const text = String(goal || '');
   const scores = {
     academic: (text.match(new RegExp(TOPIC_PATTERNS.academic.source, 'gi')) || []).length,
@@ -150,9 +151,10 @@ function classifyTopic(goal = '') {
   let kind = 'hybrid';
   if (active.length === 1) kind = active[0][0];
   else if (active.length >= 2 && active[0][1] >= active[1][1] * 2) kind = active[0][0];
-  else if (active.length === 0) kind = 'engineering';
-  // A detector/recogniser to build: code, weights and data matter as much as papers (unless it is mostly a market question).
+  // A model to build (detector, classifier, speech, LLM app, RL policy…): code, weights and data matter as much as papers,
+  // unless the words lean to papers ("论文/算法对比") or the market. Nothing recognised: look at every kind of source.
   if (applied && applied >= scores.academic && applied >= scores.product) kind = 'applied';
+  if (TOPIC_NEEDS[told]) kind = told;
   return {
     kind,
     label: TOPIC_LABELS[kind],
@@ -739,10 +741,10 @@ async function snowballCitations(seedPapers = [], fetcher = fetch, { limit = 8 }
 // checked here, with a deterministic shortening of the paper queries when the AI gave none.
 function platformQueryPrompt(goal, topic = classifyTopic(goal)) {
   return ['为下面的课题写在 GitHub、Hugging Face、Stack Overflow 这类平台上用的英文搜索关键词。这些平台按名字和简介匹配，每个只写 2 到 3 个词，用社区里常见的叫法（例如 drowsiness detection、yolov8 face、eye closure dataset），不要写成论文标题。',
-    '课题类型：' + (topic.label || topic.kind) + '。这类课题要查：' + (topic.needs || []).join('、') + '。',
+    '先判断课题类型 kind，只能是：applied（要训练或用一个模型做出东西：检测识别、NLP、语音、推荐、预测、大模型应用、强化学习控制等）、engineering（写软件、App、网站、嵌入式、游戏，不训练模型）、academic（以读论文、理论分析、算法对比为主）、product（市场、竞品、用户、商业）。按关键词初步猜的是 ' + topic.kind + '，以你对课题的理解为准。',
     '分四组，每组 2 到 3 个：code（开源实现、框架或预训练模型的名字）、model（Hugging Face 上的模型名关键词）、dataset（公开数据集的叫法）、pitfall（实现和部署时常见的问题，如 low light、false positive、jetson fps）。',
     '只写可公开的通用关键词，不带项目内部代号、人名、路径或原始需求句。目标：' + goal,
-    '只返回 JSON 对象 {"code":[],"model":[],"dataset":[],"pitfall":[]}，用 <<<PLATFORM_JSON 和 PLATFORM_JSON>>> 两行包住。'].join('\n');
+    '只返回 JSON 对象 {"kind":"","code":[],"model":[],"dataset":[],"pitfall":[]}，用 <<<PLATFORM_JSON 和 PLATFORM_JSON>>> 两行包住。'].join('\n');
 }
 function platformQueriesFrom(text) {
   const m = String(text || '').match(/<<<PLATFORM_JSON\s*([\s\S]+?)\s*PLATFORM_JSON>>>/);
@@ -754,6 +756,7 @@ function platformQueriesFrom(text) {
       .filter(q => /[a-z]/i.test(q) && !/[\u4e00-\u9fff]/.test(q)).map(q => q.split(' ').slice(0, 4).join(' '));
     if (list.length) out[role] = [...new Set(list)].slice(0, 3);
   }
+  if (['applied', 'engineering', 'academic', 'product'].includes(v?.kind)) out.kind = v.kind;
   return out;
 }
 const FILLER = /^(?:a|an|the|of|for|in|on|with|and|or|to|via|using|based|towards?|novel|approach|approaches|method|methods|study|analysis|review|survey|system|systems|framework|frameworks|evaluation|comparison|state|art|sota|benchmark|benchmarks|metrics?|performance|accuracy|real-time|realtime)$/i;
@@ -765,7 +768,7 @@ function shortQuery(q, role = 'code') {
 }
 
 async function searchMultiPlatform({ goal, queries = [], counterQueries = [], platformQueries = {}, platforms = null, limitPerPlatform = 6, from = new Date().getFullYear() - 3, fetcher = fetch, tokens = {}, cache = null, signal } = {}) {
-  const topic = classifyTopic(goal);
+  const topic = classifyTopic(goal, { kind: platformQueries.kind });
   const chosen = Array.isArray(platforms) && platforms.length ? platforms : topic.recommendedPlatforms;
   const unique = list => [...new Set(list.map(q => clean(q, 160)).filter(Boolean))];
   const main = unique(queries);

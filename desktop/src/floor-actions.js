@@ -844,7 +844,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         }),
         surveySources.searchMultiPlatform({
           goal: s.goal, queries, counterQueries, platformQueries, fetcher, cache, signal,
-        }).catch(() => ({ topic, items: [], diagnostics: [], vulnerabilities: [], platformQueries })),
+        }).catch(() => ({ topic: surveySources.classifyTopic(s.goal, { kind: platformQueries.kind }), items: [], diagnostics: [], vulnerabilities: [], platformQueries })),
       ]);
       signal.throwIfAborted();
       // Merge verified non-paper links from Deep Research into platform findings so GitHub/HF/docs links are never discarded.

@@ -538,7 +538,7 @@ function verdictPrompt(goal, notes, report = '', extra = {}) {
   const platformBlock = extra.platformResult ? surveySources.formatPlatformFindings(extra.platformResult, { paperCount: notes.filter(n => !n.retracted && n.depth !== '未读到').length }).slice(0, 8000) : '';
   const topic = extra.platformResult?.topic;
   // A detector or recogniser to build: the person needs a way to make it, not only a literature verdict.
-  const buildable = topic?.kind === 'applied' || topic?.kind === 'engineering';
+  const buildable = ['applied', 'engineering', 'hybrid'].includes(topic?.kind);
   const critiques = Array.isArray(extra.openReviewCritiques) && extra.openReviewCritiques.length
     ? 'OpenReview 真实审稿意见与缺点摘录：\n' + extra.openReviewCritiques.slice(0, 6).map(c => '- [' + (c.rating || '审稿') + '] ' + c.weaknesses + ' ' + c.link).join('\n')
     : '';
