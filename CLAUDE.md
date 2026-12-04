@@ -27,7 +27,7 @@
 | 对话分界线（带时间的波浪线） | 对话之间的分隔 | `renderer/talk-break.js/.css`（PR #157） |
 | 总管正在做什么 | 一行状态 | `doing.js`、`renderer/doing-line.js` |
 | 需求 | 用户说的一件事 → 大纲 → 模块 → 交付 | 见下面「需求的一生」 |
-| 研究层 / 论文 | 实验路线、训练机、文献 | `research*.js`、`paper*.js`、`field-papers.js`、`deep-research.js`、`survey-sources.js`、`machine*.js`、`training-*.js`、`patrol.js`、`live-metrics.js` |
+| 研究层 / 论文 | 实验路线、训练机、文献 | `research*.js`、`paper*.js`、`field-papers.js`、`deep-research.js`、`ai-web-search.js`（各家 AI 程序自带联网搜索，planner.js 的 search 模式）、`survey-sources.js`、`machine*.js`、`training-*.js`、`patrol.js`、`live-metrics.js` |
 | 浏览器小窗 | AI 可操作的可见浏览器 | `browser-pane.js`、`browser-bridge.js`、`browser-mcp.js`、`browser-agent.js`、`renderer/browser-bar.*` |
 | 专家 / 角色 / 团队规矩 | 用户自定义要求 | `experts.js`、`expert-*.js`、`custom-roles.js`、`habits.js` |
 

@@ -11,6 +11,7 @@
 // No account, key or e-mail address is sent to any index.
 
 const surveySources = require('./survey-sources');
+const aiWebSearch = require('./ai-web-search');
 
 const YEARS = 3;
 const CLASSIC_MIN_CITES = 200;
@@ -360,7 +361,7 @@ function rank(papers, nowYear) {
 }
 
 // Search every index with every query. A down index is noted with structured diagnostics, not fatal; all of them down is.
-async function find({ queries, reportLinks = [], seedPapers = [], limit = 30, fetcher = fetch, now = new Date(), indexes = INDEXES, snowball = false, cache = null, signal, allowUnavailable = false }) {
+async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = [], limit = 30, fetcher = fetch, now = new Date(), indexes = INDEXES, snowball = false, cache = null, signal, allowUnavailable = false }) {
   const nowYear = now.getFullYear(), from = nowYear - YEARS;
   const per = Math.min(50, Math.max(10, Math.ceil(limit * 1.5 / Math.max(1, queries.length))));
   const groups = [
@@ -393,6 +394,10 @@ async function find({ queries, reportLinks = [], seedPapers = [], limit = 30, fe
     }
     groups.push({ from: INDEX_NAMES[id] || id, items: items.filter(p => p.title) });
   }
+  // Papers other searches found (ai-web-search.js: the AI programs' own web search), possibly still on their way: merged like an index.
+  const extra = (await Promise.resolve(extraGroups).catch(() => [])) || [];
+  signal?.throwIfAborted();
+  for (const g of Array.isArray(extra) ? extra : []) if (g?.items?.length) { answered = true; groups.push({ from: g.from, items: g.items.filter(p => p.title || p.arxiv || p.doi) }); }
   if (!allowUnavailable && !answered && !groups[0].items.length && !seedPapers.length) throw new Error('论文检索都连不上，请检查网络后重试');
   let merged = merge(groups).filter(p => p.report || p.foundational || p.seed || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
   if (snowball && merged.length) {
@@ -657,7 +662,7 @@ function parseCritique(text) {
   } catch { /* below */ }
   return { agree: null, note: '点评没有给出明确结论' };
 }
-function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], downDetails = [], queries = [], platformResult = null, quality = null, deadLinks = [] } = {}) {
+function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], downDetails = [], queries = [], platformResult = null, quality = null, deadLinks = [], aiSearch = [] } = {}) {
   const read = notes.filter(n => n.depth === '全文').length, abs = notes.filter(n => n.depth === '摘要').length;
   const downText = downDetails.length
     ? downDetails.map(d => d.name + '（' + d.label + '）').join('、')
@@ -682,7 +687,7 @@ function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], downD
     ...(route.length ? ['## 怎么做出来（代码、模型、数据集）', '', ...route.map(x => '- ' + x), ''] : []),
     ...(platformMd ? [platformMd] : []),
     '## 读过的论文', '', '检索词：' + queries.join('；') + '。各库共找到 ' + found + ' 篇，实际读到 ' + (read + abs) + ' 篇：全文 ' + read + ' 篇，只有摘要 ' + abs + ' 篇，没读到 ' + (notes.length - read - abs) + ' 篇。'
-      + (downText ? '这次连不上：' + downText + '。' : ''), '', table(notes), ''].join('\n');
+      + (downText ? '这次连不上：' + downText + '。' : '') + (aiSearch.length ? aiWebSearch.summaryLine(aiSearch) : ''), '', table(notes), ''].join('\n');
 }
 // What the comparison step reads: the field in short, including verified repos/benchmarks/warnings so options build on real evidence.
 function forPrompt(field) {
