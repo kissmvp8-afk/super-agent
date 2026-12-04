@@ -707,11 +707,30 @@ function counterQueryPrompt(goal) {
     '只输出可公开的学术关键词，不带项目内部代号、人名、路径或原始需求句。目标：' + goal, '只返回 JSON 数组，用 <<<QUERIES_JSON 和 QUERIES_JSON>>> 两行包住。'].join('\n');
 }
 function queriesFrom(text) {
-  const m = String(text || '').match(/<<<QUERIES_JSON\s*([\s\S]+?)\s*QUERIES_JSON>>>/);
+  const raw = String(text || '').trim();
+  const marked = raw.match(/<<<QUERIES_JSON\s*([\s\S]+?)\s*QUERIES_JSON>>>/);
+  const fenced = raw.match(/^\x60{3}(?:json)?\s*([\s\S]+?)\s*\x60{3}$/i);
   let list = [];
-  try { list = m ? JSON.parse(m[1]) : []; } catch { list = []; }
-  return [...new Set((Array.isArray(list) ? list : []).map(q => clean(q, 120)).filter(q => /[a-z]/i.test(q)))].slice(0, 6);
+  try { list = JSON.parse(marked?.[1] ?? fenced?.[1] ?? raw); } catch { /* ordinary prose is not a list of queries */ }
+  const { scrubText } = require('./redaction');
+  return [...new Set((Array.isArray(list) ? list : []).filter(q => typeof q === 'string')
+    .filter(q => !/[\\/@]/.test(q) && scrubText(q)?.redactions.length === 0)
+    .map(q => clean(q, 120)).filter(q => /[a-z]/i.test(q)))].slice(0, 6);
+}
+
+// A small public vocabulary for a known subject when the model gives no usable keywords. Never send the raw project,
+// ticket, folder name, or an opaque identifier to a public index in this fallback.
+function fatigueQueries(goal) {
+  const text = String(goal || '');
+  if (!/疲劳|困倦|打瞌睡|drowsiness|fatigue|PERCLOS/i.test(text)) return [];
+  if (!/飞行员|驾驶员|驾驶舱|行车|pilot|driver|cockpit|YOLO/i.test(text)) return [];
+  const target = /飞行员|驾驶舱|pilot|cockpit/i.test(text) ? 'pilot' : 'driver';
+  return [
+    target + ' drowsiness detection dataset',
+    'driver drowsiness eye closure annotations',
+    /YOLO/i.test(text) ? 'YOLO drowsiness detection' : 'video-based drowsiness detection',
+  ];
 }
 
 module.exports = { VERDICTS, verdictPrompt, parseVerdict, critiquePrompt, parseCritique, landscapeMarkdown, forPrompt, scholarPage, fromScholar, indexesFor, KEY_IDS, KEYED, find, study, readOne, checkMeasurements, merge, rank, fromReport, webSourcesFromReport, verifyReportLinks, table, lines, queryPrompt, counterQueryPrompt, queriesFrom, abstractFrom, arxivId, doiOf,
-  INDEXES, INDEX_NAMES, YEARS, CLASSIC_MIN_CITES };
+  INDEXES, INDEX_NAMES, YEARS, CLASSIC_MIN_CITES, fatigueQueries };
