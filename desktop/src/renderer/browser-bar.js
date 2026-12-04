@@ -37,12 +37,27 @@
       btn.disabled = false;
     }
   });
+  $('chrome-login').addEventListener('click', async () => {
+    const btn = $('chrome-login');
+    btn.disabled = true;
+    try {
+      const res = await api.chromeLogin();
+      btn.textContent = res?.ok ? '已打开 Chrome' : '没打开，看下方说明';
+      setTimeout(() => { btn.textContent = '用 Chrome 登录'; }, 3000);
+    } catch {
+      btn.textContent = '打开失败';
+      setTimeout(() => { btn.textContent = '用 Chrome 登录'; }, 3000);
+    } finally {
+      btn.disabled = false;
+    }
+  });
   $('again').addEventListener('click', () => { state = { ...state, result: '' }; render(); $('task').focus(); });
 
   function render() {
     if (!editingUrl) $('url').value = state.url && state.url !== 'about:blank' ? state.url : '';
     $('back').disabled = !state.canBack;
     $('forward').disabled = !state.canForward;
+    $('chrome-login').hidden = !/(?:^https?:\/\/(?:accounts|gemini)\.google\.com\/)/i.test(state.url || '');
     const asking = Boolean(state.ask);
     const live = Boolean(state.busy) && !asking;
     const result = !state.busy && Boolean(state.result);
