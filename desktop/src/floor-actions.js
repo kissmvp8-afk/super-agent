@@ -808,7 +808,16 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const queries = fp.queriesFrom(await light(fp.queryPrompt(s.goal)));
       if (!queries.length) throw new Error('没能写出论文检索词，请重试');
       signal.throwIfAborted();
-      const counterQueries = fp.queriesFrom(await light(fp.counterQueryPrompt(s.goal)).catch(() => ''));
+      // Code and dataset hosts match names, not paper phrases: the topic's kind decides what to look for, and they get short
+      // keywords of their own (written alongside the counter queries, so the survey does not wait longer).
+      const topic = surveySources.classifyTopic(s.goal);
+      const [counterText, platformText] = await Promise.all([
+        light(fp.counterQueryPrompt(s.goal)).catch(() => ''),
+        light(surveySources.platformQueryPrompt(s.goal, topic)).catch(() => ''),
+      ]);
+      signal.throwIfAborted();
+      const counterQueries = fp.queriesFrom(counterText);
+      const platformQueries = surveySources.platformQueriesFrom(platformText);
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
       signal.throwIfAborted();
       const fetcher = (url, opts = {}) => {
@@ -834,8 +843,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           indexes: fp.indexesFor({ keyOf, scholar: settings.scholarSearch && searchScholar ? (q, n, from) => searchScholar(q, n, from, signal, () => documents.stop(s.request)) : null }),
         }),
         surveySources.searchMultiPlatform({
-          goal: s.goal, queries, counterQueries, fetcher, cache, signal,
-        }).catch(() => ({ topic: surveySources.classifyTopic(s.goal), items: [], diagnostics: [], vulnerabilities: [] })),
+          goal: s.goal, queries, counterQueries, platformQueries, fetcher, cache, signal,
+        }).catch(() => ({ topic: surveySources.classifyTopic(s.goal, { kind: platformQueries.kind }), items: [], diagnostics: [], vulnerabilities: [], platformQueries })),
       ]);
       signal.throwIfAborted();
       // Merge verified non-paper links from Deep Research into platform findings so GitHub/HF/docs links are never discarded.
@@ -921,6 +930,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         counterEvidenceCount: (platformResult.counterLinks?.length || 0) + openReviewCritiques.filter(c => c.weaknesses).length
           + notes.filter(n => !n.retracted && n.limits && n.limits !== '未知' && /fail|limit|不适用|失败|缺少|局限/i.test(n.limits)).length,
         diagnostics: [...(found.downDetails || []), ...(platformResult.diagnostics || [])],
+        topic: platformResult.topic,
       });
       prefs.observe(platformResult.topic?.kind || 'hybrid', [...new Set(platformResult.items.map(i => i.source).filter(Boolean))]);
       const text = fp.landscapeMarkdown(s.goal, judged, critic && { ...critic, by: providers.provider(critic.by).name }, notes, {

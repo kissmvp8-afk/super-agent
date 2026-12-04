@@ -535,13 +535,17 @@ function lines(notes) {
 // ---- the research lead's verdict and the critic's check -------------------------------------------------------------------
 const VERDICTS = Object.freeze({ worth: '值得做', pivot: '换个角度再做', drop: '不值得做' });
 function verdictPrompt(goal, notes, report = '', extra = {}) {
-  const platformBlock = extra.platformResult ? surveySources.formatPlatformFindings(extra.platformResult).slice(0, 8000) : '';
+  const platformBlock = extra.platformResult ? surveySources.formatPlatformFindings(extra.platformResult, { paperCount: notes.filter(n => !n.retracted && n.depth !== '未读到').length }).slice(0, 8000) : '';
+  const topic = extra.platformResult?.topic;
+  // A detector or recogniser to build: the person needs a way to make it, not only a literature verdict.
+  const buildable = ['applied', 'engineering', 'hybrid'].includes(topic?.kind);
   const critiques = Array.isArray(extra.openReviewCritiques) && extra.openReviewCritiques.length
     ? 'OpenReview 真实审稿意见与缺点摘录：\n' + extra.openReviewCritiques.slice(0, 6).map(c => '- [' + (c.rating || '审稿') + '] ' + c.weaknesses + ' ' + c.link).join('\n')
     : '';
   const localEnv = extra.projectContext ? '用户本地项目与硬件约束（可行性必须满足）：\n' + String(extra.projectContext).slice(0, 2000) : '';
   return ['你是这个课题的研究负责人。开工前先摸清学术、开源实现与真实工程社区的现状，判断还值不值得做。',
     '调研目标：' + goal, '',
+    ...(topic ? ['课题类型：' + (topic.label || topic.kind) + '。这类课题要查：' + (topic.needs || []).join('、') + '。论文只是其中一类，判断时同样看开源代码、预训练模型、数据集和社区踩坑。', ''] : []),
     ...(localEnv ? [localEnv, ''] : []),
     '下面是刚读过的相关论文摘录（已标出证据等级 L1–L4、读了全文还是摘要）：', lines(notes), '',
     ...(platformBlock ? [platformBlock, ''] : []),
@@ -553,8 +557,9 @@ function verdictPrompt(goal, notes, report = '', extra = {}) {
     '3. gaps：还空着、现有方案失效边界/反例、或结论相互矛盾的地方（每条带 [编号] 或说明判断依据）。',
     '实测量值必须在对应的原文出现，紧随 [编号]；请区分目标值与他人实测。4. verdict：worth（值得做，有明确空白或能明显做得更好）、pivot（原样做意义不大，但换个角度值得，写清楚换成什么）、drop（已经被做透了或做不成）。',
     '5. reason：一两句理由；suggestion：pivot 时写新的角度，其余可空。',
+    ...(buildable ? ['6. route：怎么把它做出来，3 到 6 条，每条一句：起步用哪个开源仓库或预训练模型、用哪个公开数据集（缺什么数据要自己采）、训练和部署要避开的坑。只写上面列出过的仓库/模型/数据集名，并带 [编号] 或链接；没查到的写「未查到，需要自己找」。'] : []),
     '没读到的论文和已撤稿文献不能当正向证据；如果存在 GPL/AGPL 等许可证或硬件算力瓶颈请明确指出。证据不够就直说，不要凑。',
-    '用 <<<FIELD_JSON 和 FIELD_JSON>>> 两行包住 JSON {landscape,done:[],gaps:[],verdict,reason,suggestion}。'].join('\n');
+    '用 <<<FIELD_JSON 和 FIELD_JSON>>> 两行包住 JSON {landscape,done:[],gaps:[],verdict,reason,suggestion' + (buildable ? ',route:[]' : '') + '}。'].join('\n');
 }
 function parseVerdict(text) {
   const m = String(text || '').match(/<<<FIELD_JSON\s*([\s\S]+?)\s*FIELD_JSON>>>/);
@@ -562,7 +567,7 @@ function parseVerdict(text) {
   const v = JSON.parse(m[1]);
   if (!VERDICTS[v.verdict] || !clean(v.landscape) || !clean(v.reason)) throw new Error('领域现状不完整，可从这一步重试');
   const list = a => (Array.isArray(a) ? a : []).map(x => clean(x, 400)).filter(Boolean).slice(0, 12);
-  return { landscape: clean(v.landscape, 4000), done: list(v.done), gaps: list(v.gaps), verdict: v.verdict, reason: clean(v.reason, 600), suggestion: clean(v.suggestion, 600) };
+  return { landscape: clean(v.landscape, 4000), done: list(v.done), gaps: list(v.gaps), route: list(v.route).slice(0, 6), verdict: v.verdict, reason: clean(v.reason, 600), suggestion: clean(v.suggestion, 600) };
 }
 // Check reported experimental quantities against the cited original, including the unit. Goals and proposals
 // have their own source (the person's question); a target is not a measured result.
@@ -663,7 +668,8 @@ function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], downD
       ...(deadLinks.length ? ['- ⚠ 深度研究报告中有 ' + deadLinks.length + ' 条链接不可达（已过滤）：' + deadLinks.slice(0, 5).join('、')] : []),
       '']
     : [];
-  const platformMd = platformResult ? surveySources.formatPlatformFindings(platformResult) : '';
+  const platformMd = platformResult ? surveySources.formatPlatformFindings(platformResult, { paperCount: notes.filter(n => !n.retracted && n.depth !== '未读到').length }) : '';
+  const route = Array.isArray(j.route) ? j.route : [];
   return ['# 领域现状：' + clean(goal, 80), '',
     '**结论：' + VERDICTS[j.verdict] + '**。' + j.reason + (j.suggestion ? '\n\n建议的新角度：' + j.suggestion : ''), '',
     ...(critic ? ['点评（' + critic.by + '）：' + (critic.agree === true ? '同意' : critic.agree === false ? '不同意' : '没有明确结论') + '。' + critic.note, ''] : []),
@@ -671,6 +677,7 @@ function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], downD
     '## 现在做到哪一步', '', j.landscape, '',
     '## 已经被做过的', '', ...(j.done.length ? j.done.map(x => '- ' + x) : ['- （没有列出）']), '',
     '## 还空着的', '', ...(j.gaps.length ? j.gaps.map(x => '- ' + x) : ['- （没有列出）']), '',
+    ...(route.length ? ['## 怎么做出来（代码、模型、数据集）', '', ...route.map(x => '- ' + x), ''] : []),
     ...(platformMd ? [platformMd] : []),
     '## 读过的论文', '', '检索词：' + queries.join('；') + '。各库共找到 ' + found + ' 篇，实际读到 ' + (read + abs) + ' 篇：全文 ' + read + ' 篇，只有摘要 ' + abs + ' 篇，没读到 ' + (notes.length - read - abs) + ' 篇。'
       + (downText ? '这次连不上：' + downText + '。' : ''), '', table(notes), ''].join('\n');
@@ -686,7 +693,7 @@ function forPrompt(field) {
     : '';
   return '\n\n【开工前的领域现状（已读 ' + (field.read ?? field.papers ?? 0) + ' 篇最新论文）】\n结论：' + VERDICTS[field.verdict] + '。' + field.reason
     + (field.suggestion ? '\n新角度：' + field.suggestion : '') + '\n现状：' + field.landscape + '\n已被做过：' + field.done.join('；')
-    + '\n空白：' + field.gaps.join('；') + repos + warns + '\n比较方案时围绕空白与真实开源/工程条件，不要重复别人已经做好的部分。【领域现状完】';
+    + '\n空白：' + field.gaps.join('；') + (Array.isArray(field.route) && field.route.length ? '\n实现路线：' + field.route.join('；') : '') + repos + warns + '\n比较方案时围绕空白与真实开源/工程条件，不要重复别人已经做好的部分。【领域现状完】';
 }
 
 function queryPrompt(goal) {

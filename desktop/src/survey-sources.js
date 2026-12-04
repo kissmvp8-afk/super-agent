@@ -107,26 +107,59 @@ async function getJson(url, { fetcher = fetch, headers = {}, retries = 1, respec
 // ---- Topic classification & automatic source profile selection -------------------------------------------------------------
 const TOPIC_PATTERNS = {
   academic: /(?:论文|实验|消融|收敛|定理|证明|基准|训练|强化学习|微调|神经网络|模型架构|算法|sota|benchmark|ablation|dataset|paper|arxiv|rl|llm|robotics|sim2real|mpc|控制|传感器|医学|生物|临床|基因|物理|化学|数学)/i,
-  engineering: /(?:代码|仓库|开源|框架|库|sdk|api|插件|前端|后端|数据库|部署|性能|高并发|架构|重构|兼容|electron|react|vue|next\.?js|pytorch|ros|isaac|mujoco|docker|kubernetes|rust|go|python|typescript|工具|脚手架|报错|bug)/i,
+  engineering: /(?:代码|仓库|开源|框架|库|sdk|api|插件|前端|后端|数据库|部署|性能|高并发|架构|重构|兼容|electron|react|vue|next\.?js|pytorch|ros|isaac|mujoco|docker|kubernetes|rust|go|python|typescript|工具|脚手架|报错|bug|开发|搭建|小程序|网站|网页|爬虫|flutter|android|ios|unity|unreal|游戏|stm32|esp32|arduino|单片机|嵌入式|树莓派)/i,
   product: /(?:竞品|市场|商业|定价|用户痛点|增长|留存|运营|saas|产品|需求|客群|变现|专利|合规|法规|gdpr|财报|行业报告|推广|差异化|app\s*store|product\s*hunt)/i,
+  // 模型/视觉/语音这类「做出一个能识别的东西」的课题：要查的是开源实现、预训练模型、公开数据集和实现上的坑，不只是论文。
+  applied: /(?:yolo|ultralytics|detectron|mmdet|mediapipe|dlib|opencv|目标检测|检测|识别|分割|跟踪|追踪|人脸|面部|眼部|眼睛|姿态|关键点|视觉|图像|视频|摄像头|红外|ocr|行人|车牌|缺陷|语音识别|声纹|预训练|权重|onnx|tensorrt|jetson|object\s*detection|segmentation|tracking|pose\s*estimation|face|vision|whisper|stable\s*diffusion|lora|深度学习|机器学习|神经网络|模型|强化学习|机器人|机械臂|大模型|llm|rag|bert|gpt|lstm|cnn|gnn|transformer|情感分析|文本分类|分类|问答|翻译|摘要|语音|合成|生成|推荐|预测|知识图谱|nlp|asr|tts|ppo|dqn)/i,
   chinese: /[\u4e00-\u9fff]/,
 };
 
-function classifyTopic(goal = '') {
+// What each kind of topic must cover, and which platforms answer each need. The report says how many sources each need got,
+// so a YOLO topic that found papers but no code or dataset says so instead of quietly reading like a literature review.
+const TOPIC_LABELS = Object.freeze({ academic: '学术研究', engineering: '软件工程', product: '产品与市场', applied: '模型/视觉工程实现', hybrid: '综合' });
+const NEEDS = Object.freeze({
+  code: Object.freeze({ label: '开源实现与预训练模型', kinds: ['code', 'model', 'package'] }),
+  dataset: Object.freeze({ label: '公开数据集', kinds: ['dataset'] }),
+  pitfall: Object.freeze({ label: '实现教程与已知坑', kinds: ['issue', 'community'] }),
+  paper: Object.freeze({ label: '论文与基准', kinds: ['paper'] }),
+  market: Object.freeze({ label: '竞品、用户反馈与专利', kinds: ['community', 'patent', 'sec_filing'] }),
+});
+const TOPIC_NEEDS = Object.freeze({
+  applied: ['code', 'dataset', 'pitfall', 'paper'],
+  engineering: ['code', 'pitfall', 'paper'],
+  academic: ['paper', 'code', 'dataset'],
+  product: ['market', 'code'],
+  hybrid: ['paper', 'code', 'dataset', 'pitfall'],
+});
+// Which need a platform serves. Code and dataset hosts match names, not prose: they get short keywords of their own.
+const PLATFORM_ROLE = Object.freeze({
+  github_repos: 'code', gitlab: 'code', github_awesome: 'code', pypi: 'code', npm: 'code', crates: 'code', hf_models: 'model',
+  hf_datasets: 'dataset', github_datasets: 'dataset', zenodo: 'dataset',
+  github_issues: 'pitfall', stackoverflow: 'pitfall', reddit: 'pitfall', hn: 'pitfall',
+});
+
+// `kind` is the light AI's reading of the topic (platformQueriesFrom); keywords only guess when it gave none.
+function classifyTopic(goal = '', { kind: told = null } = {}) {
   const text = String(goal || '');
   const scores = {
     academic: (text.match(new RegExp(TOPIC_PATTERNS.academic.source, 'gi')) || []).length,
     engineering: (text.match(new RegExp(TOPIC_PATTERNS.engineering.source, 'gi')) || []).length,
     product: (text.match(new RegExp(TOPIC_PATTERNS.product.source, 'gi')) || []).length,
   };
+  const applied = (text.match(new RegExp(TOPIC_PATTERNS.applied.source, 'gi')) || []).length;
   const active = Object.entries(scores).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
   let kind = 'hybrid';
   if (active.length === 1) kind = active[0][0];
   else if (active.length >= 2 && active[0][1] >= active[1][1] * 2) kind = active[0][0];
-  else if (active.length === 0) kind = 'engineering';
+  // A model to build (detector, classifier, speech, LLM app, RL policy…): code, weights and data matter as much as papers,
+  // unless the words lean to papers ("论文/算法对比") or the market. Nothing recognised: look at every kind of source.
+  if (applied && applied >= scores.academic && applied >= scores.product) kind = 'applied';
+  if (TOPIC_NEEDS[told]) kind = told;
   return {
     kind,
-    scores,
+    label: TOPIC_LABELS[kind],
+    needs: TOPIC_NEEDS[kind].map(id => NEEDS[id].label),
+    scores: { ...scores, applied },
     hasChinese: TOPIC_PATTERNS.chinese.test(text),
     recommendedPlatforms: platformBundleFor(kind, { hasChinese: TOPIC_PATTERNS.chinese.test(text) }),
   };
@@ -137,6 +170,7 @@ function platformBundleFor(kind, { hasChinese = false } = {}) {
   const map = {
     academic: ['crossref', 'biorxiv', 'github_repos', 'github_issues', 'hf_models', 'hf_datasets', 'hn', 'wikipedia', ...zh],
     engineering: ['github_repos', 'github_issues', 'github_awesome', 'hn', 'stackoverflow', 'npm', 'pypi', 'crates', 'gitlab', 'hf_models', 'crossref', ...zh],
+    applied: ['github_repos', 'hf_models', 'hf_datasets', 'github_datasets', 'zenodo', 'github_awesome', 'github_issues', 'stackoverflow', 'pypi', 'reddit', 'crossref', ...zh],
     product: ['github_repos', 'hn', 'reddit', 'uspto_patents', 'sec_edgar', 'wikipedia', ...zh],
     hybrid: ['crossref', 'github_repos', 'github_issues', 'hf_models', 'hf_datasets', 'hn', 'stackoverflow', 'reddit', 'uspto_patents', 'wikipedia', ...zh],
   };
@@ -314,6 +348,46 @@ const CONNECTORS = {
       };
       return { ...item, evidence: gradeEvidence(item) };
     });
+  },
+
+  // 5b. GitHub repositories that hold a dataset (many CV/fatigue/face datasets live only there)
+  async github_datasets(q, n, from, fetcher, { githubToken = null } = {}) {
+    const url = new URL('https://api.github.com/search/repositories');
+    url.search = new URLSearchParams({ q: q + ' dataset in:name,description,topics', sort: 'stars', order: 'desc', per_page: String(Math.min(n, 10)) }).toString();
+    const headers = githubToken ? { Authorization: 'Bearer ' + githubToken } : {};
+    const data = await getJson(url.href, { fetcher, headers });
+    return (data.items || []).map(r => {
+      const lic = licenseRisk(r.license?.spdx_id);
+      const item = {
+        kind: 'dataset', source: 'GitHub 数据集仓库',
+        title: clean(r.full_name + (r.description ? ' — ' + r.description : ''), 300),
+        repo: r.full_name, stars: r.stargazers_count || 0, health: repoHealth(r), license: lic,
+        year: Number(String(r.pushed_at || '').slice(0, 4)) || null,
+        abstract: sanitizeUntrustedText(clean(r.description, 800)).text,
+        link: r.html_url, venue: 'GitHub 数据集 (' + (r.stargazers_count || 0) + '★, ' + lic.spdx + ')',
+      };
+      return { ...item, evidence: gradeEvidence(item) };
+    });
+  },
+
+  // 5c. Zenodo datasets (citable research data with DOIs, no key needed)
+  async zenodo(q, n, from, fetcher) {
+    const url = new URL('https://zenodo.org/api/records');
+    url.search = new URLSearchParams({ q, type: 'dataset', sort: 'mostviewed', size: String(Math.min(n, 10)) }).toString();
+    const data = await getJson(url.href, { fetcher });
+    return (data.hits?.hits || []).map(r => {
+      const m = r.metadata || {};
+      const lic = licenseRisk(m.license?.id || m.license || '');
+      const item = {
+        kind: 'dataset', source: 'Zenodo 数据集',
+        title: clean(m.title, 300), year: Number(String(m.publication_date || r.created || '').slice(0, 4)) || null,
+        license: lic, doi: doiOf(r.doi || m.doi),
+        abstract: sanitizeUntrustedText(clean(String(m.description || '').replace(/<[^>]+>/g, ' '), 800)).text,
+        link: r.links?.html || r.links?.self_html || r.doi_url || (r.id ? 'https://zenodo.org/records/' + r.id : ''),
+        venue: 'Zenodo (' + lic.spdx + ')',
+      };
+      return { ...item, evidence: gradeEvidence(item) };
+    }).filter(d => d.title && d.link);
   },
 
   // 6. GitLab Public Projects (alternative open-source hosting)
@@ -661,32 +735,74 @@ async function snowballCitations(seedPapers = [], fetcher = fetch, { limit = 8 }
 }
 
 // ---- Multi-platform orchestrator -------------------------------------------------------------------------------------------
-async function searchMultiPlatform({ goal, queries = [], counterQueries = [], platforms = null, limitPerPlatform = 6, from = new Date().getFullYear() - 3, fetcher = fetch, tokens = {}, cache = null, signal } = {}) {
-  const topic = classifyTopic(goal);
+// ---- Platform keywords --------------------------------------------------------------------------------------------------
+// GitHub and Hugging Face match names and short descriptions: a six-word paper query ("YOLO pilot fatigue detection eye
+// closure PERCLOS") finds nothing there, so these platforms get short keywords per need, written by the light AI and
+// checked here, with a deterministic shortening of the paper queries when the AI gave none.
+function platformQueryPrompt(goal, topic = classifyTopic(goal)) {
+  return ['为下面的课题写在 GitHub、Hugging Face、Stack Overflow 这类平台上用的英文搜索关键词。这些平台按名字和简介匹配，每个只写 2 到 3 个词，用社区里常见的叫法（例如 drowsiness detection、yolov8 face、eye closure dataset），不要写成论文标题。',
+    '先判断课题类型 kind，只能是：applied（要训练或用一个模型做出东西：检测识别、NLP、语音、推荐、预测、大模型应用、强化学习控制等）、engineering（写软件、App、网站、嵌入式、游戏，不训练模型）、academic（以读论文、理论分析、算法对比为主）、product（市场、竞品、用户、商业）。按关键词初步猜的是 ' + topic.kind + '，以你对课题的理解为准。',
+    '分四组，每组 2 到 3 个：code（开源实现、框架或预训练模型的名字）、model（Hugging Face 上的模型名关键词）、dataset（公开数据集的叫法）、pitfall（实现和部署时常见的问题，如 low light、false positive、jetson fps）。',
+    '只写可公开的通用关键词，不带项目内部代号、人名、路径或原始需求句。目标：' + goal,
+    '只返回 JSON 对象 {"kind":"","code":[],"model":[],"dataset":[],"pitfall":[]}，用 <<<PLATFORM_JSON 和 PLATFORM_JSON>>> 两行包住。'].join('\n');
+}
+function platformQueriesFrom(text) {
+  const m = String(text || '').match(/<<<PLATFORM_JSON\s*([\s\S]+?)\s*PLATFORM_JSON>>>/);
+  let v = {};
+  try { v = m ? JSON.parse(m[1]) : {}; } catch { v = {}; }
+  const out = {};
+  for (const role of ['code', 'model', 'dataset', 'pitfall']) {
+    const list = (Array.isArray(v?.[role]) ? v[role] : []).map(q => clean(q, 60))
+      .filter(q => /[a-z]/i.test(q) && !/[\u4e00-\u9fff]/.test(q)).map(q => q.split(' ').slice(0, 4).join(' '));
+    if (list.length) out[role] = [...new Set(list)].slice(0, 3);
+  }
+  if (['applied', 'engineering', 'academic', 'product'].includes(v?.kind)) out.kind = v.kind;
+  return out;
+}
+const FILLER = /^(?:a|an|the|of|for|in|on|with|and|or|to|via|using|based|towards?|novel|approach|approaches|method|methods|study|analysis|review|survey|system|systems|framework|frameworks|evaluation|comparison|state|art|sota|benchmark|benchmarks|metrics?|performance|accuracy|real-time|realtime)$/i;
+const FAILURE_WORDS = /^(?:limitations?|failures?|failure|critique|weakness(?:es)?|challenges?|issues?|problems?|errors?)$/i;
+// Two or three words a code/dataset host can match. Failure words stay for the platforms that look for pitfalls.
+function shortQuery(q, role = 'code') {
+  const words = clean(q, 160).split(' ').filter(w => w && !FILLER.test(w) && (role === 'pitfall' || !FAILURE_WORDS.test(w)));
+  return words.slice(0, 3).join(' ');
+}
+
+async function searchMultiPlatform({ goal, queries = [], counterQueries = [], platformQueries = {}, platforms = null, limitPerPlatform = 6, from = new Date().getFullYear() - 3, fetcher = fetch, tokens = {}, cache = null, signal } = {}) {
+  const topic = classifyTopic(goal, { kind: platformQueries.kind });
   const chosen = Array.isArray(platforms) && platforms.length ? platforms : topic.recommendedPlatforms;
   const unique = list => [...new Set(list.map(q => clean(q, 160)).filter(Boolean))];
   const main = unique(queries);
   const counters = unique(counterQueries).filter(q => !main.includes(q)).slice(0, 2);
   const items = [], diagnostics = [], counterLinks = new Set();
+  const counterSet = new Set([...counters, ...counters.map(c => shortQuery(c, 'code')), ...counters.map(c => shortQuery(c, 'pitfall'))]);
+  const failureHit = hit => /fail|limit|weakness|regression|incompatib|not reproduc|false positive|失败|局限|无法复现|不兼容|误报/i.test(hit.title + ' ' + (hit.abstract || ''));
+  const search = async (id, q) => {
+    const cacheKey = 'v2:' + id + ':' + from + ':' + limitPerPlatform + ':' + q.toLowerCase();
+    const cached = cache?.get(cacheKey);
+    const found = cached || await CONNECTORS[id](q, limitPerPlatform, from, fetcher, tokens);
+    if (!cached && found.length) cache?.set(cacheKey, found);
+    return found;
+  };
   for (const [i, id] of chosen.entries()) {
     const fn = CONNECTORS[id];
     if (!fn) continue;
+    const role = PLATFORM_ROLE[id];
+    const own = role ? unique(platformQueries[role] || (role === 'model' ? platformQueries.code : null) || []) : [];
     // Keep the existing two-query budget per platform, reserving a slot for counterevidence.
-    const picks = main.length && counters.length ? [main[i % main.length], counters[i % counters.length]]
-      : [...main, ...counters].slice(0, 2);
+    let picks = own.length ? own.slice(0, 2)
+      : main.length && counters.length ? [main[i % main.length], counters[i % counters.length]]
+        : [...main, ...counters].slice(0, 2);
+    if (role && !own.length) picks = unique(picks.map(q => shortQuery(q, role === 'pitfall' ? 'pitfall' : 'code')));
     for (const q of picks) {
       signal?.throwIfAborted();
-      const cacheKey = 'v2:' + id + ':' + from + ':' + limitPerPlatform + ':' + q.toLowerCase();
       try {
-        const cached = cache?.get(cacheKey);
-        const found = cached || await fn(q, limitPerPlatform, from, fetcher, tokens);
-        if (!cached && found.length) cache?.set(cacheKey, found);
+        let found = await search(id, q);
+        // Name-matching hosts: one retry with the first two words before calling the platform empty.
+        const shorter = q.split(' ').slice(0, 2).join(' ');
+        if (role && !found.length && shorter !== q) { signal?.throwIfAborted(); found = await search(id, shorter); }
         items.push(...found);
-        if (counters.includes(q)) {
-          for (const hit of found) {
-            if (hit.link && /fail|limit|weakness|regression|incompatib|not reproduc|失败|局限|无法复现|不兼容/i.test(hit.title + ' ' + (hit.abstract || '')))
-              counterLinks.add(hit.link);
-          }
+        if (counterSet.has(q) || role === 'pitfall') {
+          for (const hit of found) if (hit.link && failureHit(hit)) counterLinks.add(hit.link);
         }
       } catch (error) {
         signal?.throwIfAborted();
@@ -704,7 +820,7 @@ async function searchMultiPlatform({ goal, queries = [], counterQueries = [], pl
   }
   const packages = deduped.filter(i => i.kind === 'package');
   const vulnerabilities = packages.length ? await checkVulnerabilities(packages, fetcher) : [];
-  return { topic, items: deduped, diagnostics, vulnerabilities, counterLinks: [...counterLinks] };
+  return { topic, items: deduped, diagnostics, vulnerabilities, counterLinks: [...counterLinks], platformQueries };
 }
 
 // ---- Error/Troubleshooting Lookup for Dev & Research Floors ---------------------------------------------------------------
@@ -813,7 +929,7 @@ class SourcePreferences {
 }
 
 // ---- Survey Quality Self-Audit & Reproducible Snapshot Manifest ------------------------------------------------------------
-function auditSurveyQuality({ papers = [], platformItems = [], deep = null, counterEvidenceCount = 0, diagnostics = [] } = {}) {
+function auditSurveyQuality({ papers = [], platformItems = [], deep = null, counterEvidenceCount = 0, diagnostics = [], topic = null } = {}) {
   const fullText = papers.filter(p => p.depth === '全文').length;
   const fullTextRatio = papers.length ? Math.round((fullText / papers.length) * 100) : 0;
   const kinds = new Set([
@@ -835,6 +951,9 @@ function auditSurveyQuality({ papers = [], platformItems = [], deep = null, coun
   if (counterEvidenceCount === 0) {
     warnings.push('缺少专门的反例、局限或失败案例核查，可能存在确认偏误');
   }
+  const usable = papers.filter(p => !p.retracted && p.depth !== '未读到').length;
+  const missing = topic ? coverageFor(topic, platformItems, usable).filter(c => !c.count && c.id !== 'paper') : [];
+  if (missing.length) warnings.push('这类课题（' + (topic.label || topic.kind) + '）要查的「' + missing.map(c => c.label).join('」「') + '」这次没找到');
   if (highRiskLicenses.length) warnings.push('发现强传染/非商用许可证风险：' + highRiskLicenses.slice(0, 3).join('；'));
   if (retracted.length) warnings.push('检测到已撤稿文献：' + retracted.join('；'));
   const score = Math.max(0, Math.min(100,
@@ -843,9 +962,10 @@ function auditSurveyQuality({ papers = [], platformItems = [], deep = null, coun
     + (deep?.text ? 15 : 0)
     + ((counterEvidenceCount > 0) ? 15 : 0)
     + (tiers.L1 + tiers.L2 >= 3 ? 10 : 0)
-    - (retracted.length * 15),
+    - (retracted.length * 15)
+    - (missing.length * 10),
   ));
-  return { score, kinds: [...kinds], fullTextRatio, tiers, highRiskLicenses, retracted, failedPlatforms: diagnostics.length, warnings };
+  return { score, kinds: [...kinds], coverage: topic ? coverageFor(topic, platformItems, usable) : [], fullTextRatio, tiers, highRiskLicenses, retracted, failedPlatforms: diagnostics.length, warnings };
 }
 
 function buildSurveySnapshot({ goal, topic, queries, counterQueries, papers, platformItems, deep, quality, now = Date.now() }) {
@@ -864,16 +984,50 @@ function buildSurveySnapshot({ goal, topic, queries, counterQueries, papers, pla
   return { ...payload, sha256: crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex') };
 }
 
-function formatPlatformFindings(platformResult) {
-  if (!platformResult || !platformResult.items?.length) return '';
+// How many sources each need of this kind of topic got (papers counted by the caller, they come from the paper libraries).
+function coverageFor(topic, items = [], paperCount = 0) {
+  const kind = TOPIC_NEEDS[topic?.kind] ? topic.kind : 'hybrid';
+  return TOPIC_NEEDS[kind].map(id => ({
+    id, label: NEEDS[id].label,
+    count: id === 'paper' ? paperCount : items.filter(i => NEEDS[id].kinds.includes(i.kind)).length,
+  }));
+}
+// Sites that need a sign-in to search: the person gets the search links instead of a silent gap.
+function manualSearchLinks(topic, platformQueries = {}) {
+  if (topic?.kind !== 'applied') return [];
+  const q = (platformQueries.dataset || platformQueries.code || [])[0];
+  if (!q) return [];
+  const e = encodeURIComponent(q.replace(/\s+dataset$/i, ''));
+  return [
+    { name: 'Roboflow Universe（标注好的检测数据集和模型）', link: 'https://universe.roboflow.com/search?q=' + e },
+    { name: 'Kaggle 数据集', link: 'https://www.kaggle.com/datasets?search=' + e },
+  ];
+}
+
+function formatPlatformFindings(platformResult, { paperCount = null } = {}) {
+  if (!platformResult) return '';
+  const topic = platformResult.topic;
+  const coverage = topic && paperCount != null ? coverageFor(topic, platformResult.items || [], paperCount) : [];
+  const manual = manualSearchLinks(topic, platformResult.platformQueries);
+  const head = [];
+  if (coverage.length) {
+    head.push('## 按课题类型要查的资料', '',
+      '课题类型：**' + (topic.label || topic.kind) + '**。' + coverage.map(c => c.label + ' ' + c.count + ' 条').join('，') + '。',
+      ...coverage.filter(c => !c.count).map(c => '- ⚠ 这次没找到「' + c.label + '」，结论里涉及这部分的内容要打折扣。'),
+      ...(manual.length ? ['- 下面这些站要登录才能搜，可以直接点开看：' + manual.map(m => '[' + m.name + '](' + m.link + ')').join('、')] : []),
+      '');
+  }
+  if (!platformResult.items?.length) return head.join('\n');
   const grouped = new Map();
   for (const it of platformResult.items) {
     const label = it.source || it.kind || '其他平台';
     if (!grouped.has(label)) grouped.set(label, []);
     grouped.get(label).push(it);
   }
-  const lines = ['## 多平台补充证据（代码 / 模型 / 社区 / 标准 / 专利）', ''];
-  for (const [source, list] of grouped) {
+  const lines = [...head, '## 多平台补充证据（代码 / 模型 / 数据集 / 社区 / 专利）', ''];
+  const order = ['code', 'model', 'package', 'dataset', 'issue', 'community'];
+  const rank = list => { const r = order.indexOf(list[0]?.kind); return r < 0 ? order.length : r; };
+  for (const [source, list] of [...grouped].sort((a, b) => rank(a[1]) - rank(b[1]))) {
     lines.push('### ' + source, '');
     for (const it of list.slice(0, 8)) {
       const tier = (it.evidence || gradeEvidence(it)).label;
@@ -971,6 +1125,13 @@ module.exports = {
   fetchOpenReviewCritiques,
   snowballCitations,
   searchMultiPlatform,
+  platformQueryPrompt,
+  platformQueriesFrom,
+  shortQuery,
+  coverageFor,
+  manualSearchLinks,
+  TOPIC_NEEDS,
+  PLATFORM_ROLE,
   lookupFailureSolutions,
   diagnoseConnectivity,
   fetchRepoReadme,
