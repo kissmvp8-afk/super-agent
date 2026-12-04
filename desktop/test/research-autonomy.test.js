@@ -370,7 +370,7 @@ test('survey fieldFirst auto-proceeds on single-AI worth under full mode, but al
   assert.equal(s2.field.status, 'asked');
 });
 
-test('ResearchOffices auto-starts zero-dispute non-paid joint plan in full mode, pauses when paid or disputed', async () => {
+test('ResearchOffices auto-starts a non-paid joint plan in full mode (a key split settled by 托管仲裁), pauses when paid', async () => {
   const dir = tmpDir('autonomy-joint-');
   const floors = new FloorStore(path.join(dir, 'floors.json'));
   const [fid] = floors.add(dir, [{ template: 'research', goal: '双方向' }]);
@@ -414,9 +414,17 @@ test('ResearchOffices auto-starts zero-dispute non-paid joint plan in full mode,
   assert.equal(auto.joint.status, 'running');
   assert.deepEqual(auto.woken, ['r1', 'r2']);
 
+  // A threshold split: 托管 takes the stricter gate (the critic's) and goes on, instead of asking 听谁的.
   const disputedCase = await runCase({ handsOff: 'full', paid: false, disputed: true });
-  assert.equal(disputedCase.joint.status, 'asked');
-  assert.equal(disputedCase.woken, null);
+  assert.equal(disputedCase.joint.status, 'running');
+  assert.deepEqual(disputedCase.woken, ['r1', 'r2']);
+  assert.equal(disputedCase.joint.review.items[0].arbitrated, 'critic');
+  assert.match(disputedCase.joint.review.items[0].replyReason, /^托管仲裁：采纳点评意见/);
+  assert.equal(floors.floor(dir, fid).joint.plan.stages[0].thresholds[0].target, 0.9);
+
+  const watchedSplit = await runCase({ handsOff: 'watch', paid: false, disputed: true });
+  assert.equal(watchedSplit.joint.status, 'asked');
+  assert.equal(watchedSplit.joint.review.items[0].choice, null);
 
   const paidCase = await runCase({ handsOff: 'full', paid: true, disputed: false });
   assert.equal(paidCase.joint.status, 'asked');
@@ -474,4 +482,78 @@ test('a replication only counts when the training script reports the seed it was
   assert.equal(nextAction(state, { paid: false }).kind, 'finish');
   delete state.rounds[0].seedIgnored;
   assert.equal(nextAction(state, { paid: false }).kind, 'replicate');
+});
+
+// 层之间自己解决, at every 托管 level: a ticket the receiving floor cannot do as written goes back to the floor that asked; an
+// approver that could not answer is asked again later; a ticket with steps goes ahead; only money waits for the person.
+test('FloorTickets settle between floors without the person, except for money', async () => {
+  const dir = tmpDir('ticket-settle-');
+  const floors = new FloorStore(path.join(dir, 'floors.json'));
+  const [fSurvey, fRes] = floors.add(dir, [{ template: 'survey', goal: '调研' }, { template: 'research', goal: '实验' }]);
+  floors.assign(dir, fSurvey, 's1');
+  floors.assign(dir, fRes, 'r1');
+  let answer = null, executed = 0;
+  const receipts = [];
+  const tickets = new FloorTickets({
+    floors,
+    handsOff: () => 'watch',
+    offices: {
+      job: () => ({ provider: 'codex', model: 'm' }),
+      draft: async () => {
+        if (answer instanceof Error) throw answer;
+        return { job: { provider: 'codex', model: 'm' }, text: JSON.stringify(answer) };
+      },
+    },
+    research: () => ({ get: () => null }),
+    changed() {},
+    dispatch: async () => { executed++; return '查到了'; },
+  });
+  const realReceipt = tickets.receipt.bind(tickets);
+  tickets.receipt = (folder, f, t) => { receipts.push(t.decision || t.result); realReceipt(folder, f, t); };
+  const to = floors.floor(dir, fSurvey);
+  const ticket = (id, extra = {}) => {
+    const t = { id, from: fRes, to: fSurvey, source: 'r1', kind: 'literature', text: '查刹车论文 ' + id, why: '核对基准', status: 'asked', ...extra };
+    (floors.data.projects[dir].tickets ??= []).push(t);
+    return t;
+  };
+
+  answer = { status: 'unsure', reason: '缺基线名称和数据集版本', steps: [] };
+  const missing = ticket('missing');
+  await tickets.prepare(dir, missing, to);
+  assert.equal(Boolean(missing.needsUser), false);
+  assert.equal(missing.status, 'declined');
+  assert.equal(missing.returned, true);
+  assert.match(receipts.at(-1), /退回补齐：缺基线名称和数据集版本/);
+
+  answer = { status: 'unsure', reason: '不太确定范围', steps: ['检索最新论文'], search: 'braking', limit: 3 };
+  const unsure = ticket('unsure');
+  await tickets.prepare(dir, unsure, to);
+  assert.equal(Boolean(unsure.needsUser), false);
+  assert.equal(unsure.status, 'done');
+
+  answer = { status: 'accept', reason: '要租机', steps: ['租机跑一轮'], search: 'x', limit: 1, paid: true };
+  const paid = ticket('paid');
+  await tickets.prepare(dir, paid, to);
+  assert.equal(paid.needsUser, true);
+  assert.equal(paid.status, 'asked');
+
+  answer = new Error('暂时没有能用的 AI');
+  const later = ticket('later');
+  await tickets.prepare(dir, later, to);
+  assert.equal(Boolean(later.needsUser), false);
+  assert.ok(later.retryAt);
+  answer = { status: 'accept', reason: '可以查', steps: ['检索'], search: 'braking', limit: 2 };
+  await tickets.retryDue(dir, false, later.retryAt + 1);
+  assert.equal(later.status, 'done');
+
+  // Left waiting by an earlier version: one with steps goes ahead, one without goes back; the paid one still waits.
+  const old = ticket('old', { needsUser: true, needsDetail: true, decision: '请补充', order: { steps: [{ text: '检索', done: false }], sources: [], limit: 2, search: 'b' } });
+  const bare = ticket('bare', { needsUser: true, decision: '请向申请方索取基线名称' });
+  const before = executed;
+  await tickets.settleWaiting(dir);
+  assert.equal(old.status, 'done');
+  assert.equal(executed, before + 1);
+  assert.equal(bare.status, 'declined');
+  assert.equal(bare.needsUser, false);
+  assert.equal(paid.needsUser, true);
 });

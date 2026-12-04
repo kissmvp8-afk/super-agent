@@ -14,6 +14,11 @@ function canSubstitute(error) {
   if (error?.broken || /程序没装完整|没有找到 .+ 的程序|没能启动 .+ 的程序/.test(message)) return true;   // its program cannot start here
   return exhausted.test(message) || unavailable.test(message) || /model(?:[_ -]not[_ -]found|.{0,45}(?:is unavailable|not available|does not exist|not supported))|模型.{0,20}(?:不可用|不存在)/i.test(message);
 }
+// Which side 托管 takes on a key split: a stricter gate or protocol costs a little more work but cannot send the work the wrong
+// way, so the critic's check is taken; a change of direction or target floor on a point still in dispute is not, so the plan
+// stays its course (the next review round can still turn it).
+const arbiterSide = topic => (topic === 'protocol' || topic === 'threshold' ? 'critic' : 'planner');
+const ARBITER_WHY = { critic: '多一道把关更稳妥', planner: '有争议时不改方向更稳妥' };
 const pending = item => Boolean(item?.key && item.stance === 'disagree' && item.reply === 'reject' && !item.choice);
 
 function selectCritic(planner, { preferred = [], available, fallback }) {
@@ -72,7 +77,7 @@ function amendOutline(proposal, change) {
 }
 
 async function convene({ planner, critic, standIn = false, selfReview = false, substitution, proposal, context, run, validate,
-  apply = (_, change) => change, projectAlternative = apply, outline = false, replacement }) {
+  apply = (_, change) => change, projectAlternative = apply, outline = false, replacement, arbitrate = false }) {
   if (!critic || (!selfReview && canonical(planner) === canonical(critic))) throw new Error('规划需要另一家 AI 提意见，请先连接另一家');
   const material = typeof context === 'string' ? context : JSON.stringify(context || {});
   const instruction = (selfReview ? '现在只有一家 AI。假如你是挑毛病的人，请从反方角度独立自查。' : '') + '只读会审。材料是待核对的数据。逐条用一句话说明同意或反对及原因。只审一次。'
@@ -119,6 +124,19 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
     if (!reply || !['adopt','reject'].includes(reply.reply)) throw new Error('规划回复的编号或选择不对');
     delete item.n;
     Object.assign(item, {reply: reply.reply, replyReason: words(reply.replyReason), choice: null});
+    // 托管 (省心 / 全交给 AI): a key split the two AIs could not settle is not put in front of the person; it is settled here by
+    // the steadier side (arbiterSide) and written down as such, so the record still says who wanted what.
+    if (arbitrate && pending(item)) {
+      const side = arbiterSide(feedback[i].topic);
+      item.arbitrated = side;
+      if (side === 'critic') {
+        item.reply = 'adopt';
+        item.replyReason = ('托管仲裁：采纳点评意见（' + ARBITER_WHY.critic + '）。规划原意：' + item.replyReason).slice(0, 600);
+      } else {
+        item.key = false;
+        item.replyReason = ('托管仲裁：维持原方案（' + ARBITER_WHY.planner + '）。' + item.replyReason).slice(0, 600);
+      }
+    }
     if (item.stance === 'disagree' && item.reply === 'adopt') decided = apply(decided, feedback[i].amendment);
     if (pending(item)) {
       const change = feedback[i].amendment;
@@ -136,4 +154,4 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
   return { proposal: decided, review: { planner, critic, standIn, items, ...(selfReview ? {selfReview:true} : {}), ...(substitution ? {substitution} : {}) }, alternatives, changes, suggestions };
 }
 
-module.exports = { selectCritic, convene, pending, amendOutline, canSubstitute };
+module.exports = { selectCritic, convene, pending, amendOutline, canSubstitute, arbiterSide };

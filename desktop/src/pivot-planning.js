@@ -106,6 +106,7 @@ async function judgePivot({ state, pivot, signal, floors, experts, settings, age
   if (!validate(proposal)) throw new Error('规划没有说清下一步，或写了无法接单的楼层');
   proposal = cleanVerdict(proposal);
   const result = await convene({ planner, ...panel, substitution:job.substitution, proposal, context: material, run, validate,
+    arbitrate: ['easy', 'full'].includes(settings?.handsOff),
     apply(current, raw) {
       if (!validate(raw)) throw new Error('点评的研究方向或目标楼层不可用');
       return applyChanges(current, changes(proposal, cleanVerdict(raw)), targets);
