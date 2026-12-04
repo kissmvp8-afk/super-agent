@@ -72,6 +72,10 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
           // for one card per floor when several surveys there ask at once (attention.js mergeFieldVerdicts)
           papers: d.field.read ?? d.field.papers ?? 0,
           brief: String(d.field.suggestion || d.field.reason || '').split(/[。！？\r\n]/, 1)[0].slice(0, 120),
+          // the card shows one line of each; the whole of it opens under 「看完整内容」 (pending-cards.js)
+          reason: String(d.field.reason || '').slice(0, 1200),
+          suggestion: String(d.field.suggestion || '').slice(0, 1200),
+          ...(d.field.critic?.agree === false && d.field.critic.note ? { criticNote: String(d.field.critic.note).slice(0, 600) } : {}),
         } : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
         const summary = done ? lessonText(d.handoff).slice(0, 240) : '';
         return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),

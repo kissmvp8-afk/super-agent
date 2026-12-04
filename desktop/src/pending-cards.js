@@ -13,6 +13,18 @@ const words = (value, max) => {
   return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : chars.join('');
 };
 
+// 一句话的要点（2026-12-04 用户：卡片总结不够精炼、太长显示不全又点不开）：去掉括号里的核对提示，取第一句，过长就截断。
+// 完整的原文放进卡片的 detail，页面上点「看完整内容」展开。
+const CHECK_RE = /[（(]核对提示[:：][^）)]*[）)]/g;
+function gist(value, max) {
+  const text = String(value ?? '').replace(CHECK_RE, '').replace(/\s+/g, ' ').trim();
+  const first = (text.match(/^[\s\S]*?[。；;！!？?](?=\s|$|[^」』”》）)])/) || [text])[0].replace(/[。；;]$/, '');
+  return words(first || text, max);
+}
+const checks = value => (String(value ?? '').match(CHECK_RE) || []).length;
+const SHORT_QUESTION = 90;
+const TICKET_KIND = { experiment: '补做一次实验', literature: '补查一批文献', data: '找一份数据', check: '核对一份结果' };
+
 // 「有什么要我处理的？」「待我处理的事情」「需要我拍板的有哪些」：问的是等我做的事，不是让总管去做一个这样的页面。
 const ASK_RE = /(?:待|等|需要|要)\s*(?:我|你)\s*(?:来|去)?\s*(?:处理|拍板|决定|做决定|验收|确认|看一?下|定)|(?:我|你)\s*(?:要|该|得|需要|还要|还得)\s*(?:处理|拍板|决定|验收|确认|做)\s*(?:什么|哪些|啥|的)|有\s*(?:什么|哪些|啥|几件|几个)\s*(?:事|事情|决定)?\s*(?:要|需要|等|在等|得)\s*(?:我|你)|待办|卡在我这/;
 const BUILD_RE = /(?:做一个|做个|加一个|加个|新增|页面|界面|按钮|功能|改成|修复|实现|开发|显示成|列表页|组件|接口)/;
@@ -33,8 +45,15 @@ const OPEN = { do: 'open' };
 function cardFor(it, raw) {
   const base = { id: it.id, kind: it.kind, request: it.request || null, module: Number.isInteger(it.module) ? it.module : null,
     where: [it.floorName, it.request ? words(raw?.text || '', 24) : ''].filter(Boolean).join(' · ') };
-  const make = (question, options, recommended, why) => ({ ...base, question: words(question, 300), options: options.slice(0, 4),
-    recommended: Number.isInteger(recommended) && recommended >= 0 && recommended < options.length ? recommended : null, why: words(why, 300) });
+  // 问题太长：卡片上只放第一句，全文进 detail（点开看）。自己写好摘要和详情的（detail 给了）不再截。
+  const make = (question, options, recommended, why, detail) => {
+    const full = String(question ?? '').trim();
+    const long = !detail && Array.from(full).length > SHORT_QUESTION;
+    const more = [long ? full : '', detail].filter(Boolean).join('\n\n');
+    return { ...base, question: long ? gist(full, SHORT_QUESTION) : words(full, 160), options: options.slice(0, 4),
+      recommended: Number.isInteger(recommended) && recommended >= 0 && recommended < options.length ? recommended : null, why: words(why, 300),
+      ...(more ? { detail: words(more, 3000) } : {}) };
+  };
   const ledgerCard = c => {
     const v = cardView(c);
     if (!v) return null;
@@ -76,12 +95,30 @@ function cardFor(it, raw) {
         opt('同意回头', '按会审的建议改方向，下一轮按新计划做。', { do: 'board', value: true }),
         opt('先照原样继续', '不改方向，按原计划接着做。', { do: 'board', value: false }),
       ], 0, '会审看了这几轮的数字后建议这样走。');
-    case 'field-verdict':
-      return make(it.label + '。' + (it.text || ''), [
-        opt(it.verdict === 'pivot' ? '按新角度继续' : it.verdict === 'mixed' ? '按各自的结论继续' : '还是继续做',
-          it.requests?.length > 1 ? '这一层 ' + it.requests.length + ' 项调研都按评估的结论接着做。' : '按评估的结论接着做。', { do: 'board', value: true }),
-        opt('先不做了', it.requests?.length > 1 ? '这几项调研都停下来，已做的留着。' : '这个课题停下来，已做的留着。', { do: 'board', value: false }),
-      ], 0, '这是评估给出的结论，照它走最省事。');
+    case 'field-verdict': {
+      // 同一层几项调研一起问（attention.js mergeFieldVerdicts）：一张卡、一次决定，每项一句新角度，全文在详情里。
+      if (it.requests?.length > 1) {
+        const head = String(it.label || '').replace(/[，,]?\s*要继续吗[？?]?$/, '');
+        const n = checks(it.detail || it.text);
+        return make(head + '。' + (n ? '（有 ' + n + ' 处数字待核对，见详情）' : ''), [
+          opt(it.verdict === 'pivot' ? '按新角度继续' : it.verdict === 'mixed' ? '按各自的结论继续' : '还是继续做',
+            '这一层 ' + it.requests.length + ' 项调研都按各自评估的结论接着做。', { do: 'board', value: true }),
+          opt('先不做了', '这几项调研都停下来，已做的留着。', { do: 'board', value: false }),
+        ], 0, '几项调研读的是同一个课题，一起定省得来回跑。', [it.text, it.detail].filter(Boolean).join('\n\n'));
+      }
+      // 一句结论 + 一句新角度；理由、新角度全文、点评、核对提示都在详情里。
+      const reason = it.reason ?? '', suggestion = it.suggestion ?? '';
+      const head = String(it.label || '').replace(/[，,]?\s*要继续吗[？?]?$/, '');
+      const pivot = it.verdict === 'pivot' && suggestion;
+      const n = checks(reason) + checks(suggestion);
+      const detail = (reason || suggestion || it.criticNote) ? [reason && '评估理由：' + reason, suggestion && '新角度：' + suggestion,
+        it.criticNote && '点评：' + it.criticNote].filter(Boolean).join('\n\n') : (it.text || '');
+      const question = head + '。' + (pivot ? '新角度：' + gist(suggestion, 60) + '。' : '') + (n ? '（有 ' + n + ' 处数字待核对，见详情）' : '');
+      return make(question, [
+        opt(pivot ? '按新角度继续' : '还是继续做', pivot ? '按上面的新角度改题，接着做。' : '按原来的方向接着做。', { do: 'board', value: true }),
+        opt('先不做了', '这个课题停下来，已做的留着。', { do: 'board', value: false }),
+      ], 0, reason ? gist(reason, 80) + '。' : '这是读完论文后评估给出的结论，照它走最省事。', detail);
+    }
     case 'review-split':
       return make('这条意见听谁的？' + (it.text ? '「' + it.text + '」' : ''), [
         opt('听 ' + (it.plannerBy || '规划') + ' 的', it.planner ? words(it.planner, 200) : '按写大纲的 AI 的意见改。', { do: 'board', value: 'planner' }),
@@ -96,10 +133,17 @@ function cardFor(it, raw) {
       if (it.needsDetail || it.needsMaterial) return make(it.label + '：' + (it.text || ''), [
         opt('去补一句再交给这一层', it.needsMaterial ? '打开这一层，补充文献链接或导入本地文献后继续。' : '打开这一层，补一句做到什么程度、结果放哪。', OPEN),
       ], 0, '这张递单还缺你的一句话，补上才能做。');
-      return make(it.label + '：' + (it.text || ''), [
-        opt('同意，去做', '交给这一层去做。', { do: 'board', value: { approve: true } }),
-        opt('不做', '这张递单作废。', { do: 'board', value: { approve: false } }),
-      ], 0, '是别的楼层做事时发现需要的，交过去能接上。');
+      {
+        // 大白话：哪一层发现了什么、要这一层做什么、同意后会怎样；递单原文（一串术语）放详情。
+        const from = it.fromName ? '「' + it.fromName + '」' : '另一层', here = it.floorName ? '「' + it.floorName + '」' : '这一层';
+        const task = TICKET_KIND[it.ticketKind] || '帮忙做一件事';
+        const question = from + (it.why ? '做事时发现：' + gist(it.why, 50) + '。' : '做事时卡住了，') + '想请' + here + task + '，要同意吗？';
+        const detail = ['递单原文：' + (it.text || '（没有写）'), it.why && '为什么要：' + it.why].filter(Boolean).join('\n\n');
+        return make(question, [
+          opt('同意，去做', '交给' + here + task + '，做完结果自动送回' + from + '。', { do: 'board', value: { approve: true } }),
+          opt('不做', '这张递单作废，' + from + '按手上已有的材料继续。', { do: 'board', value: { approve: false } }),
+        ], 0, from + '要用到这份结果才能接着往下做。', detail);
+      }
     case 'joint-plan':
       return make(it.label + '。' + (it.text || ''), [
         opt('同意联合训练', '几个方向按这份方案一起训练。', { do: 'board', value: true }),
@@ -169,7 +213,7 @@ function cleanCards(list) {
     return { id: c.id, kind: words(c.kind, 32), request: typeof c.request === 'string' ? words(c.request, 80) : null,
       module: Number.isInteger(c.module) ? c.module : null, where: words(c.where, 80), question: words(c.question, 300), options,
       recommended: Number.isInteger(c.recommended) && c.recommended >= 0 && c.recommended < options.length ? c.recommended : null,
-      why: words(c.why, 300) };
+      why: words(c.why, 300), ...(c.detail ? { detail: words(c.detail, 3000) } : {}) };
   }).filter(Boolean);
 }
 

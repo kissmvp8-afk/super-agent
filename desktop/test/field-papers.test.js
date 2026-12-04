@@ -253,6 +253,8 @@ test('two surveys on one floor that both ask 「要继续吗」 make one card, a
   const card = require('../src/pending-cards').cardsFor(cards, cards)[0];
   assert.equal(card.options[0].label, '按新角度继续');
   assert.match(card.options[0].consequence, /2 项调研/);
+  assert.match(card.question, /这一层 2 项调研共读完 41 篇/);
+  assert.match(card.detail, /①比较实现[\s\S]*②梳理已有/);
   // different conclusions still make one card, with a neutral 「继续」
   const mixed = districtView(floorWith({ id: 'a', text: 'x', need: need(5, '换') }, { id: 'b', text: 'y', need: need(6, '别做', 'drop') }), {})
     .items.filter(i => i.kind === 'field-verdict');
