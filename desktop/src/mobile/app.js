@@ -594,7 +594,7 @@
         else if (it.kind === 'expert-draft') await api('expert-draft', { draft: it.draft, keep: Boolean(value) });
         else if (it.kind === 'patrol' && value === 'stop') await api('research-stop', { project: it.project, request: it.request });
         else if (it.kind === 'ticket') await api('ticket-decide', { project: it.project, floor: it.floor, ticket: it.ticket, ...value });
-        else if (it.kind === 'field-verdict') await api('field-verdict', { project: it.project, request: it.request, go: value });
+        else if (it.kind === 'field-verdict') await api('field-verdict', { project: it.project, request: it.request, ...(it.requests ? { requests: it.requests } : {}), go: value });
         else if (it.kind === 'joint-plan') await api('research-joint', { project: it.project, floor: it.floor, joint: it.joint, approve: value });
         else if (it.kind === 'synthesis') {   // 重做综合: from the directions' delivered conclusions, no experiment runs again
           const res = await api('redo-synthesis', { project: it.project, floor: it.floor });

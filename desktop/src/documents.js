@@ -260,6 +260,13 @@ class Documents extends FloorRuns {
     }
     return s;
   }
+  // One card for several surveys on a floor (attention.js mergeFieldVerdicts): the answer reaches each of them still asking.
+  answerFields(folder, ids, go) {
+    const asking = [...new Set(ids)].filter(id => { const s = this.get(id); return s?.folder === folder && ['asked', 'stopped'].includes(s.field?.status); });
+    if (!asking.length) throw new Error('这一层现在不需要你决定');
+    for (const id of asking) this.answerField(folder, id, go);
+    return asking;
+  }
   researchText(s) {
     if (s.deep?.status !== 'done' || !s.deep.file) return '';
     let text = '';

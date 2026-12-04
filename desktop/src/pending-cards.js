@@ -96,6 +96,16 @@ function cardFor(it, raw) {
         opt('先照原样继续', '不改方向，按原计划接着做。', { do: 'board', value: false }),
       ], 0, '会审看了这几轮的数字后建议这样走。');
     case 'field-verdict': {
+      // 同一层几项调研一起问（attention.js mergeFieldVerdicts）：一张卡、一次决定，每项一句新角度，全文在详情里。
+      if (it.requests?.length > 1) {
+        const head = String(it.label || '').replace(/[，,]?\s*要继续吗[？?]?$/, '');
+        const n = checks(it.detail || it.text);
+        return make(head + '。' + (n ? '（有 ' + n + ' 处数字待核对，见详情）' : ''), [
+          opt(it.verdict === 'pivot' ? '按新角度继续' : it.verdict === 'mixed' ? '按各自的结论继续' : '还是继续做',
+            '这一层 ' + it.requests.length + ' 项调研都按各自评估的结论接着做。', { do: 'board', value: true }),
+          opt('先不做了', '这几项调研都停下来，已做的留着。', { do: 'board', value: false }),
+        ], 0, '几项调研读的是同一个课题，一起定省得来回跑。', [it.text, it.detail].filter(Boolean).join('\n\n'));
+      }
       // 一句结论 + 一句新角度；理由、新角度全文、点评、核对提示都在详情里。
       const reason = it.reason ?? '', suggestion = it.suggestion ?? '';
       const head = String(it.label || '').replace(/[，,]?\s*要继续吗[？?]?$/, '');

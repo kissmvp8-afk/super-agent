@@ -1071,7 +1071,9 @@ class PhoneLink {
         return a.researchRoom(folder, id);
       }
       case 'field-verdict': {
-        if (typeof b.request !== 'string' || !/^[\w-]{1,120}$/.test(b.request) || typeof b.go !== 'boolean') throw new PhoneLinkError(400, '请求格式不对');
+        if (typeof b.request !== 'string' || !/^[\w-]{1,120}$/.test(b.request) || typeof b.go !== 'boolean'
+          || (b.requests !== undefined && (!Array.isArray(b.requests) || b.requests.length > 20 || !b.requests.every(r => typeof r === 'string' && /^[\w-]{1,120}$/.test(r)))))
+          throw new PhoneLinkError(400, '请求格式不对');
         if (b.go && !this.allowStart) throw new PhoneLinkError(403, '需要开工权限');
         const folder = await folderOf() || (await a.appState()).project?.folder;
         if (!folder || !a.officeAction) throw new PhoneLinkError(404, '找不到这个项目');

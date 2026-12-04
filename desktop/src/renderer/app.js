@@ -101,7 +101,7 @@
   async function decideOnBoard(it, value) {
       try {
         if (it.kind === 'pivot') await api.researchPivot({ project: it.project, request: it.request, pivot: it.pivot, approve: value });
-        else if (it.kind === 'field-verdict') await api.fieldVerdict({ project: it.project, request: it.request, go: value });
+        else if (it.kind === 'field-verdict') await api.fieldVerdict({ project: it.project, request: it.request, ...(it.requests ? { requests: it.requests } : {}), go: value });
         else if (it.kind === 'expert-draft') await api.experts(value ? 'keep' : 'discard', { id: it.draft });
         else if (it.kind === 'patrol' && value === 'stop' && it.request) await api.researchStop(it.request);
         else if (it.kind === 'ticket') {
