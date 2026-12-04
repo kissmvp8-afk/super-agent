@@ -18,7 +18,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { briefAnswer, districtBrief } = require('./neighborhood');
+const { briefAnswer, districtBrief, floorScope } = require('./neighborhood');
 const { statusQueryScope } = require('./coordinator');
 const doing = require('./doing');
 const { Push, checkSubscription } = require('./push');
@@ -263,7 +263,7 @@ const ASKING = /[？?吗呢]\s*$|进度|做到|怎么样|多少|哪些|几个|�
 function statusQuestion(text) {
   const q = text.trim().replace(/[？?。！!]+$/, '').replace(/^(请|帮我|请帮我)?(看一下|看看|查一下|汇报一下)?/, '').trim();
   if (statusQueryScope(q)) return true;
-  return /^(?:(?:我|我的|现在|各个|各|所有|这个|这些|小区|项目|的|楼层|研究层|目前|最近)\s*)*(?:做到哪(?:一步|里)?了?|怎么样了?|有哪些进展|要我(?:看|处理|确认|决定)的(?:事)?|有什么(?:事)?(?:需要|要|等)我(?:看|处理|确认|决定|拍板)的?|哪些(?:事|项目)?(?:需要|要|等)我(?:看|处理|确认|决定|拍板)?|楼况|交接包|实验结果|几层|卡在哪(?:里|一步)?了?)$/.test(q);
+  return /^(?:(?:我|我的|现在|各个|各|所有|这个|这些|小区|项目|的|楼层|研究层|调研层|写作层|运营层|开发层|[1-9]\s*[楼层Ff]|目前|最近)\s*)*(?:做到哪(?:一步|里)?了?|怎么样了?|有哪些进展|要我(?:看|处理|确认|决定)的(?:事)?|有什么(?:事)?(?:需要|要|等)我(?:看|处理|确认|决定|拍板)的?|哪些(?:事|项目)?(?:需要|要|等)我(?:看|处理|确认|决定|拍板)?|楼况|交接包|实验结果|几层|卡在哪(?:里|一步)?了?)$/.test(q);
 }
 function assistantRoute(text, projects) {
   const matches = projects.filter(p => p.name && text.includes(p.name)).sort((a, b) => b.name.length - a.name.length);
@@ -273,13 +273,13 @@ function assistantRoute(text, projects) {
       choices: sameName.map((p, i) => ({ project: p.id, name: p.name + ' · ' + (p.brief?.goal || (p.current ? '电脑上打开的' : '项目 ' + (i+1))) })) };
   }
   const explicit = statusQuestion(named ? text.replace(named.name, '') : text);
-  if (named?.brief && explicit) return { ...briefAnswer([named], true), explicit };
+  if (named?.brief && explicit) return { ...briefAnswer([named], true, text), explicit };
   if (named) return { kind: 'project', project: named };
   const instruction = /^(请|帮我|给|做一个|做个|把|加|实现|新增|修改|开发|设计)/.test(text);
   if (!explicit && (!ASKING.test(text) || instruction)) {
     return { kind: 'ask', reply: '这件事要放进哪个项目？点一个，我交给那个项目的总管。', choices: projects.map(p => ({ project: p.id, name: p.name })) };
   }
-  if (projects.length && projects.every(p => p.brief)) return { ...briefAnswer(projects, false), explicit };
+  if (projects.length && projects.every(p => p.brief)) return { ...briefAnswer(projects, false, text), explicit };
   const links = [];
   let waits = 0, live = 0;
   for (const p of projects) {
@@ -337,7 +337,7 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
   if (byId || byFolder) {
     const chosen = list.find(p => (byId ? typeof body.project === 'string' && p.id === body.project : p.folder === body.folder));
     if (!chosen) throw fail(404, '这个项目在电脑上找不到了');
-    route = chosen.brief && statusQuestion(text.replace(chosen.name, '')) ? briefAnswer([chosen], true) : { kind: 'project', project: chosen };
+    route = chosen.brief && statusQuestion(text.replace(chosen.name, '')) ? briefAnswer([chosen], true, text) : { kind: 'project', project: chosen };
   } else route = assistantRoute(text, list);
   if (a.guideIdea) {
     const relay = await a.districtInquiry?.(list,text,route.kind === 'project' && (byId || byFolder) ? route.project.folder : null);
@@ -348,7 +348,8 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
       if (named.length <= 1) { doing.say('正在汇总花费'); return a.districtReport(named[0]?.id || null,buildings); }
     }
     const general = /^(?:(?:现在|各个|所有|各栋|项目|楼|小区|都|的)\s*)*(?:怎么样了?|进展如何|花了多少钱|花费多少|有什么要我看的)[？?。 ]*$/.test(text);
-    if (a.districtReport && (general || (route.explicit && !byId && !byFolder && !list.some(p=>text.includes(p.name)))))
+    const floorAsk = list.some(p => p.brief?.floors && floorScope(text, p.brief.floors).asked);   // 「研究层怎么样了」: that floor, not every project
+    if (a.districtReport && !floorAsk && (general || (route.explicit && !byId && !byFolder && !list.some(p=>text.includes(p.name)))))
       { doing.say('正在汇总各栋楼的进度'); return a.districtReport(null,buildings); }
     if (!byId && !byFolder && !route.explicit && route.kind !== 'select') {
       const explicitWork = route.kind === 'project' && !guide.intent(text) && !body.ref && !guide.casual(text);

@@ -63,7 +63,7 @@ const { MonthlyBudget } = require('./budget');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
 const RoutineWork = require('./routine-work');
-const { buildingBrief, districtBrief, experimentCard, answerExperiment } = require('./neighborhood');
+const { buildingBrief, districtBrief, experimentCard, answerExperiment, floorScope } = require('./neighborhood');
 const { PhoneLink, PhoneLinkError, askAssistant, foundProject, projectId, requestView } = require('./phone');
 const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const launch = require('./launch');
@@ -2991,15 +2991,31 @@ function registerActions() {
     const view = districtView([{ folder, name: path.basename(folder) || folder, items, brief: projectBrief(folder, items) }], districtInputs());
     return { items, mine: view.items.filter(i => i.project === projectId(folder)) };
   }
-  async function pendingCardsOf(folder) {
-    const { items, mine } = await pendingOf(folder);
+  // `scope`: the floor the person named (「研究层在等我决定什么」) — only what waits on that floor, not the whole project.
+  async function pendingCardsOf(folder, scope = null) {
+    const { items, mine: all } = await pendingOf(folder);
+    const mine = pendingCards.onFloor(all, scope);
     return { cards: pendingCards.cardsFor(mine, items), total: mine.length };
+  }
+  // The floor these words name, if any: { floor } found, { missing } named but not in this building, {} no floor named.
+  async function pendingScopeOf(folder, text, here = null) {
+    const floors = await intentFloors(folder).catch(() => []);
+    const mark = f => ({ floor: { id: f.id, label: f.level + ' 楼「' + f.name + '」' } });
+    if (here && /这一?层|当前(?:这)?层|这层楼/.test(text)) { const f = floors.find(x => x.id === here); if (f) return mark(f); }
+    const sc = floorScope(text, floors);
+    return sc.asked ? (sc.floor ? mark(sc.floor) : { missing: true }) : {};
   }
   async function pendingTurn(project, cleanText) {
     const folder = project.folder;
     projectStore.appendMessage(folder, { role: 'user', text: cleanText });
-    const { cards, total } = await pendingCardsOf(folder);
-    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'needs', text: pendingCards.replyFor(cards, total), needs: cards });
+    const scope = await pendingScopeOf(folder, cleanText);
+    if (scope.missing) {
+      const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', text: '这栋楼里还没有你说的那一层，所以没有它在等你的事。要看整个项目的，问我「有什么要我处理的」。' });
+      send('coordinator:changed', { folder });
+      return { hub: await projectHubView(folder), reply, created: null, state: appState() };
+    }
+    const { cards, total } = await pendingCardsOf(folder, scope.floor);
+    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'needs', text: pendingCards.replyFor(cards, total, '', scope.floor?.label || ''), needs: cards });
     send('coordinator:changed', { folder });
     return { hub: await projectHubView(folder), reply, created: null, state: appState() };
   }
@@ -3464,7 +3480,8 @@ function registerActions() {
       // A progress question, or an answer that says something waits for the person: what waits hangs under it as cards with a
       // recommendation each (the AI only writes words; 2026-12-03 the person saw a plain list and nothing to press).
       const pending = coordinator.statusQueryScope(cleanText) === 'project' || pendingCards.mentionsPending(decision.reply)
-        ? await pendingCardsOf(project.folder).catch(() => null) : null;
+        ? await pendingScopeOf(project.folder, cleanText, floor || null)
+          .then(sc => sc.missing ? null : pendingCardsOf(project.folder, sc.floor)).catch(() => null) : null;
       replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
         kind: 'answer',

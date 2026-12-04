@@ -158,3 +158,25 @@ test('floor offices show actual dispatches, active roles and experts seated for 
   assert.deepEqual(empty.experts, []);
   assert.ok(!Object.hasOwn(empty, 'gate') && !Object.hasOwn(empty.rooms[0], 'team'));
 });
+
+test('naming a floor narrows the supervisor to that floor, in one project or across all of them', async () => {
+  const b = brief(), p = { folder: '/a', name: '刹车', brief: b, items: [build, research] };
+  const actions = { appState: () => assert.fail('the brief is already loaded'), listProjects: async () => [p] };
+  const one = await askAssistant(actions, { text: '刹车的研究层做到哪了？' });
+  assert.match(one.reply, /2 楼 · 研究层/);
+  assert.doesNotMatch(one.reply, /开发层|1 楼/);
+  assert.deepEqual([...new Set(one.links.map(l => l.floor))], ['two']);
+  // no project named: still only that floor
+  const any = await askAssistant(actions, { text: '研究层怎么样了？' });
+  assert.deepEqual([...new Set(any.links.map(l => l.floor))], ['two']);
+  assert.match(any.reply, /1 条需求里已交付 0 条/);
+  assert.match((await askAssistant(actions, { text: '2楼怎么样了' })).reply, /2 楼 · 研究层/);
+  // a floor this building does not have is said so, not answered with the whole building
+  const none = await askAssistant(actions, { text: '刹车的运营层怎么样了？' });
+  assert.match(none.reply, /还没有你说的那一层/);
+  assert.deepEqual(none.links, []);
+  // no floor named: every floor, as before
+  const all = await askAssistant(actions, { text: '刹车做到哪了？' });
+  assert.match(all.reply, /1 楼 · 开发层/);
+  assert.match(all.reply, /2 楼 · 研究层/);
+});

@@ -176,10 +176,11 @@ function cardsFor(items, rawItems = []) {
 }
 
 // 卡片上面那句话；手机只看得到字，所以每件事和推荐也写进字里。
-function replyFor(cards, total = cards.length, lead = '') {
-  if (!cards.length) return (lead ? lead + '\n' : '') + '现在没有要你处理的事，有了我会在这里和「待你处理」里告诉你。';
+function replyFor(cards, total = cards.length, lead = '', where = '') {
+  const at = where ? where + '这一层' : '';
+  if (!cards.length) return (lead ? lead + '\n' : '') + (where ? at + '现在没有要你处理的事。' : '现在没有要你处理的事，有了我会在这里和「待你处理」里告诉你。');
   const lines = cards.map((c, i) => (i + 1) + '. ' + words(c.question, 60) + (c.recommended === null ? '（要你判断）' : '（推荐：' + c.options[c.recommended].label + '）'));
-  return [lead, '有 ' + total + ' 件事等你处理' + (total > cards.length ? '，先列最要紧的 ' + cards.length + ' 件' : '') + '，每件我都写了推荐，点按钮就行：', ...lines]
+  return [lead, (where ? where + ' ' : '') + '有 ' + total + ' 件事等你处理' + (total > cards.length ? '，先列最要紧的 ' + cards.length + ' 件' : '') + '，每件我都写了推荐，点按钮就行：', ...lines]
     .filter(Boolean).join('\n');
 }
 
@@ -217,4 +218,7 @@ function cleanCards(list) {
   }).filter(Boolean);
 }
 
-module.exports = { MAX_CARDS, isPendingAsk, cardFor, cardsFor, replyFor, mentionsPending, cleanCards };
+// 问的是某一层（「研究层在等我决定什么」）：只留这一层的；没点名哪一层（scope 为空）就是整个项目。
+const onFloor = (items, scope) => (items || []).filter(i => !scope || i.floor === scope.id);
+
+module.exports = { MAX_CARDS, isPendingAsk, onFloor, cardFor, cardsFor, replyFor, mentionsPending, cleanCards };
