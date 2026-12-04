@@ -1619,7 +1619,12 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     },
     'ticket-decide':(folder,input)=>tickets.decide(folder,input),
     // 领域现状 said 「换个角度」 or 「不值得做」 (or the critic disagreed): the person decides (documents.js answerField)
-    'field-verdict':(folder,input)=>{documents.answerField(folder,input.request,input.go===true);return {ok:true};},
+    // one card for several surveys on a floor (attention.js mergeFieldVerdicts): the answer goes to each of them that still asks
+    'field-verdict':(folder,input)=>{
+      const list=Array.isArray(input.requests)&&input.requests.length>1?input.requests.map(String).slice(0,20):null;
+      if(!list){documents.answerField(folder,input.request,input.go===true);return {ok:true};}
+      return {ok:true,answered:documents.answerFields(folder,list,input.go===true).length};
+    },
     'fetch-model':(folder,input)=>{
       const s=research.get(pivotRequest(folder,input.request));
       if(!Number.isSafeInteger(input.round) || input.round<0)throw Error('轮次不对');

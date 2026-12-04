@@ -234,6 +234,62 @@ test('the board shows the field verdict as a decision, on the phone too', () => 
   assert.equal(it.request, 'r');
 });
 
+test('two surveys on one floor that both ask 「要继续吗」 make one card, answered once for both', () => {
+  const need = (papers, brief, verdict = 'pivot') => ({ kind: 'field-verdict', words: '读完 ' + papers + ' 篇最新论文，建议换个角度再做，要继续吗',
+    text: '很长的理由', verdict, papers, brief });
+  const floorWith = (...rooms) => [{ folder: '/p', name: 'P', items: [], brief: { floors: [{ id: 'f', level: 1, name: '调研层', template: 'survey', rooms }] } }];
+  const view = districtView(floorWith(
+    { id: 'a', text: '比较实现「疲劳检测」的可行方向', need: need(20, '改做跨被试与遮挡评估') },
+    { id: 'b', text: '梳理已有疲劳检测方法与YOLO应用', need: need(21, '改做固定误报预算下的告警') },
+    { id: 'c', text: '别的事', need: { kind: 'stuck', words: '报告这一步停下了' } }), {});
+  const cards = view.items.filter(i => i.kind === 'field-verdict');
+  assert.equal(cards.length, 1);
+  assert.deepEqual(cards[0].requests, ['a', 'b']);
+  assert.equal(cards[0].request, 'a');
+  assert.equal(cards[0].verdict, 'pivot');
+  assert.match(cards[0].label, /2 项调研共读完 41 篇最新论文，都建议换个角度再做/);
+  assert.match(cards[0].text, /①比较实现.*改做跨被试与遮挡评估 ②梳理已有.*改做固定误报预算下的告警/);
+  assert.ok(view.items.some(i => i.kind === 'stuck' && i.request === 'c'));
+  const card = require('../src/pending-cards').cardsFor(cards, cards)[0];
+  assert.equal(card.options[0].label, '按新角度继续');
+  assert.match(card.options[0].consequence, /2 项调研/);
+  // different conclusions still make one card, with a neutral 「继续」
+  const mixed = districtView(floorWith({ id: 'a', text: 'x', need: need(5, '换') }, { id: 'b', text: 'y', need: need(6, '别做', 'drop') }), {})
+    .items.filter(i => i.kind === 'field-verdict');
+  assert.equal(mixed.length, 1);
+  assert.equal(mixed[0].verdict, 'mixed');
+  assert.match(mixed[0].label, /结论不一样/);
+  // one asking alone keeps its own card as before; a room set aside does not join the merged card
+  const alone = districtView(floorWith({ id: 'a', text: 'x', need: need(5, '换') }, { id: 'b', text: 'y', need: need(6, '换') }), { snoozed: { '/p': ['b'] } })
+    .items.filter(i => i.kind === 'field-verdict');
+  assert.equal(alone.length, 1);
+  assert.equal(alone[0].requests, undefined);
+  assert.equal(alone[0].request, 'a');
+});
+
+test('the floor-wide answer reaches every survey that still asks, each with its own angle', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'field-'));
+  try {
+    const { docs } = surveyDocs(root, judged('pivot'));
+    docs.create('/tmp/demo', 'g1', 'survey', '目标一');
+    docs.create('/tmp/demo', 'g2', 'survey', '目标二');
+    await docs.start('g1');
+    await docs.start('g2');
+    assert.equal(docs.get('g1').field.status, 'asked');
+    assert.equal(docs.get('g2').field.status, 'asked');
+    assert.deepEqual(docs.answerFields('/tmp/demo', ['g1', 'g2', 'missing', 'g1'], false), ['g1', 'g2']);
+    assert.equal(docs.get('g1').field.status, 'stopped');
+    assert.equal(docs.get('g2').field.status, 'stopped');
+    assert.throws(() => docs.answerFields('/elsewhere', ['g1', 'g2'], true), /不需要你决定/);
+    const resumed = [];
+    docs.resume = id => resumed.push(id);
+    docs.answerFields('/tmp/demo', ['g1', 'g2'], true);
+    assert.deepEqual(resumed, ['g1', 'g2']);
+    assert.match(docs.get('g1').feedback, /用户同意换角度：改做楼梯/);
+    assert.match(docs.get('g2').feedback, /用户同意换角度：改做楼梯/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a follow-up on a survey floor (a 补充 or a pivot\'s question) neither researches nor judges the direction again', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'field-'));
   try {

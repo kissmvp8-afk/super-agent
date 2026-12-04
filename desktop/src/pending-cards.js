@@ -78,8 +78,9 @@ function cardFor(it, raw) {
       ], 0, '会审看了这几轮的数字后建议这样走。');
     case 'field-verdict':
       return make(it.label + '。' + (it.text || ''), [
-        opt(it.verdict === 'pivot' ? '按新角度继续' : '还是继续做', '按评估的结论接着做。', { do: 'board', value: true }),
-        opt('先不做了', '这个课题停下来，已做的留着。', { do: 'board', value: false }),
+        opt(it.verdict === 'pivot' ? '按新角度继续' : it.verdict === 'mixed' ? '按各自的结论继续' : '还是继续做',
+          it.requests?.length > 1 ? '这一层 ' + it.requests.length + ' 项调研都按评估的结论接着做。' : '按评估的结论接着做。', { do: 'board', value: true }),
+        opt('先不做了', it.requests?.length > 1 ? '这几项调研都停下来，已做的留着。' : '这个课题停下来，已做的留着。', { do: 'board', value: false }),
       ], 0, '这是评估给出的结论，照它走最省事。');
     case 'review-split':
       return make('这条意见听谁的？' + (it.text ? '「' + it.text + '」' : ''), [

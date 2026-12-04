@@ -69,6 +69,9 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
           words: '读完 ' + (d.field.read ?? d.field.papers ?? 0) + ' 篇最新论文，' + ({ worth: (d.field.critic?.agree === false ? '点评对方向有不同意见' : '还缺独立点评'), pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' }[d.field.verdict] || '需要你决定') + '，要继续吗',
           text: [d.field.reason, d.field.suggestion && '新角度：' + d.field.suggestion, d.field.critic?.agree === false && '点评：' + d.field.critic.note].filter(Boolean).join(' ').slice(0, 400),
           verdict: d.field.verdict,
+          // for one card per floor when several surveys there ask at once (attention.js mergeFieldVerdicts)
+          papers: d.field.read ?? d.field.papers ?? 0,
+          brief: String(d.field.suggestion || d.field.reason || '').split(/[。！？\r\n]/, 1)[0].slice(0, 120),
         } : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
         const summary = done ? lessonText(d.handoff).slice(0, 240) : '';
         return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),

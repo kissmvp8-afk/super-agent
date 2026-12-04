@@ -63,6 +63,29 @@ function requestNeeds(item, planning = false) {
   return [];
 }
 
+// Several surveys on one floor read the papers for the same topic and each asked 「要继续吗」: one card, one answer for all of
+// them (the answer reaches every request in `requests`; each goes on with its own suggested angle). Rooms set aside stay apart.
+const FIELD_WORDS = { worth: '还缺独立点评', pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' };
+function mergeFieldVerdicts(rooms) {
+  const asking = rooms.filter(r => r.needs.some(n => n.kind === 'field-verdict'));
+  if (asking.length < 2) return rooms;
+  const needs = asking.map(r => ({ room: r.room, need: r.needs.find(n => n.kind === 'field-verdict') }));
+  const verdicts = new Set(needs.map(x => x.need.verdict));
+  const verdict = verdicts.size === 1 ? needs[0].need.verdict : 'mixed';
+  const papers = needs.reduce((sum, x) => sum + (Number(x.need.papers) || 0), 0);
+  const marks = '①②③④⑤⑥⑦⑧⑨⑩';
+  const merged = {
+    kind: 'field-verdict', verdict, merged: true,
+    requests: needs.map(x => x.room.id),
+    words: '这一层 ' + needs.length + ' 项调研' + (papers ? '共读完 ' + papers + ' 篇最新论文' : '都读完了论文') + '，'
+      + (verdict === 'mixed' ? '结论不一样' : '都' + (FIELD_WORDS[verdict] || '需要你决定')) + '，要继续吗',
+    text: needs.map((x, i) => (marks[i] || (i + 1) + '.') + String(x.room.text || '').slice(0, 24) + '：' + (x.need.brief || x.need.text || '').slice(0, 120))
+      .join(' ').slice(0, 400),
+  };
+  const first = asking[0];
+  return rooms.map(r => !asking.includes(r) ? r : { ...r, needs: [...r.needs.filter(n => n.kind !== 'field-verdict'), ...(r === first ? [merged] : [])] });
+}
+
 // Kinds that only tell the person something: seen once is enough. Everything else waits for an answer.
 const NOTICE_KINDS = new Set(['patrol', 'audit']);
 const REDLINE_KINDS = new Set(['paid', 'budget', 'machine-release']);
@@ -106,14 +129,16 @@ function districtView(projects, state) {
     function roomNeeds(room, floor, needs) {
       const at = { ...place, ...floor, request: room.id };
       rooms.set(room.id, at);
-      for (const need of needs)
-        if (aside.has(room.id)) held.push([project, room.id, need.kind, need.card ?? need.item ?? need.pivot ?? need.module ?? need.round ?? ''].join(':'));
-        else add([project, room.id, need.kind, need.card ?? need.item ?? need.pivot ?? need.module ?? need.round ?? ''].join(':'), need.kind, need.words, at, {
+      for (const need of needs) {
+        const key = [project, room.id, need.kind, need.card ?? need.item ?? need.pivot ?? need.module ?? need.round ?? (need.requests ? need.requests.join('+') : '')].join(':');
+        if (aside.has(room.id)) held.push(key);
+        else add(key, need.kind, need.words, at, {
           text: need.text || (need.issues?.length ? need.issues.join('；') : String(room.text || '').slice(0, 180)),
           module: need.module ?? null,
           ...(need.card ? { card: need.card, options: need.options, recommended: need.recommended } : {}),
           mobile: ['decision', 'choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split', 'paper-proof', 'field-verdict'].includes(need.kind),
           ...(need.verdict ? { verdict: need.verdict } : {}),
+          ...(need.requests ? { requests: need.requests } : {}),
           ...(need.pivot ? { pivot: need.pivot } : {}),
           ...(need.identity ? { chapter: need.chapter, identity: need.identity, issues: need.issues || [] } : {}),
           // No complete recommendation yet: the only valid answer is to carry on as planned.
@@ -121,16 +146,17 @@ function districtView(projects, state) {
           ...(need.item ? { item: need.item, planner: need.planner, critic: need.critic,
             plannerBy: need.plannerBy, criticBy: need.criticBy } : {}),
         });
+      }
     }
     for (const f of p.brief?.floors || []) {
       const floor = { floor: f.id, floorName: f.level + ' 楼 · ' + f.name };
-      for (const r of f.rooms) {
+      const floorRooms = f.rooms.map(r => {
         const item = raw.get(r.id);
-        const needs =
-          f.template === 'build' && item ? requestNeeds(item, planning.has(item.id)) : r.needs || (r.need ? [r.need] : []);
-        roomNeeds(r, floor, needs);
         raw.delete(r.id);
-      }
+        return { room: r, needs: f.template === 'build' && item ? requestNeeds(item, planning.has(item.id)) : r.needs || (r.need ? [r.need] : []) };
+      });
+      const open = mergeFieldVerdicts(floorRooms.filter(r => !aside.has(r.room.id)));
+      for (const r of floorRooms) roomNeeds(r.room, floor, aside.has(r.room.id) ? r.needs : open.find(x => x.room === r.room).needs);
       if(f.joint?.status==='asked'){
         const request=f.joint.rooms[0],extra={...place,...floor,request};
         const splits=splitNeeds(f.joint.review);
@@ -240,4 +266,4 @@ function districtReport(projects, state, spentFor, named = null) {
   }
   return {reply:lines.join('\n'),links,choices:[]};
 }
-module.exports = { NOTICE_KINDS, decisionTier, districtView, districtReport, requestNeeds, pivotNeeds, splitNeeds, projectId, patrolId };
+module.exports = { NOTICE_KINDS, decisionTier, mergeFieldVerdicts, districtView, districtReport, requestNeeds, pivotNeeds, splitNeeds, projectId, patrolId };
