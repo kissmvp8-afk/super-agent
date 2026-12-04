@@ -51,6 +51,7 @@ const { Patrol } = require('./patrol');
 const { districtView, districtReport, patrolId } = require('./attention');
 const decisionCards = require('./decision-cards');
 const pendingCards = require('./pending-cards');
+const cardPush = require('./card-push');
 const { IdeaInbox } = require('./idea-inbox');
 const doing = require('./doing');
 const ideaActions = require('./idea-actions');
@@ -470,8 +471,30 @@ let notifier = null;            // background OS notifications when work finishe
 const progressPending = new Map();   // key -> { timer, channel, payload } for coalescing high-frequency stdout progress chunks
 const PROGRESS_COALESCE_MS = 80;
 
+// 待你处理一有就发 (card-push.js): anything that can bring a new entry (these channels, and what tellPhone hears) looks again shortly
+// after; set up in registerActions.
+const CARD_PUSH_DELAY_MS = 1500;
+const CARD_PUSH_CHANNELS = new Set(['research:changed', 'floors:changed', 'work:event', 'patrol:changed', 'budget:changed', 'permits:changed']);
+let cardPushCheck = null;     // async () => void: every project, each new 待你处理 sent as its own card
+let cardPushTimer = null, cardPushRunning = false, cardPushAgain = false;
+function cardPushSoon() {
+  if (!cardPushCheck || cardPushTimer) return;
+  cardPushTimer = setTimeout(async () => {
+    cardPushTimer = null;
+    if (cardPushRunning) { cardPushAgain = true; return; }
+    cardPushRunning = true;
+    try { await cardPushCheck(); } catch { /* the next change or the minute tick looks again */ }
+    finally {
+      cardPushRunning = false;
+      if (cardPushAgain) { cardPushAgain = false; cardPushSoon(); }
+    }
+  }, CARD_PUSH_DELAY_MS);
+  cardPushTimer.unref?.();
+}
+
 function send(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
+  if (CARD_PUSH_CHANNELS.has(channel) && !(channel === 'work:event' && payload && payload.kind === 'progress')) cardPushSoon();
   if (channel === 'research:changed' || channel === 'floors:changed') tellPhone('requests', payload && payload.request);
   if (channel === 'coordinator:changed') tellPhone('messages', null);   // the project conversation on the phone too
 }
@@ -2962,10 +2985,13 @@ function registerActions() {
 
   // What waits for the person in this project: the same entries as 待你处理 (attention.js), each turned into a card with options and
   // the recommended one (pending-cards.js).
-  async function pendingCardsOf(folder) {
+  async function pendingOf(folder) {
     const items = await phoneActions.listRequests(folder);
     const view = districtView([{ folder, name: path.basename(folder) || folder, items, brief: projectBrief(folder, items) }], districtInputs());
-    const mine = view.items.filter(i => i.project === projectId(folder));
+    return { items, mine: view.items.filter(i => i.project === projectId(folder)) };
+  }
+  async function pendingCardsOf(folder) {
+    const { items, mine } = await pendingOf(folder);
     return { cards: pendingCards.cardsFor(mine, items), total: mine.length };
   }
   async function pendingTurn(project, cleanText) {
@@ -2976,6 +3002,22 @@ function registerActions() {
     send('coordinator:changed', { folder });
     return { hub: await projectHubView(folder), reply, created: null, state: appState() };
   }
+
+  // 待你处理一有就发 (2026-12-04): each new entry of a project's 待你处理 is said at once as its own card in the project conversation,
+  // instead of waiting to be listed with everything else when the person asks (card-push.js keeps which were already sent).
+  cardPushCheck = async () => {
+    if (!projectStore) return;
+    for (const folder of settings.projects.filter(directoryExists)) {
+      let now;
+      try { now = await pendingOf(folder); } catch { continue; }   // could not read it now: nothing is forgotten
+      const { items, mine } = now;
+      const { cards, record } = cardPush.fresh(mine, items, projectStore.cardsPushed(folder));
+      projectStore.setCardsPushed(folder, record);
+      if (!cards.length) continue;
+      for (const card of cards) projectStore.appendMessage(folder, { role: 'coordinator', kind: 'needs', text: cardPush.textFor(card), needs: [card] });
+      send('coordinator:changed', { folder });
+    }
+  };
 
   // ---- the project assistant doing what buttons used to do ---------------------------------------------------------------
   // Words → assistant-intents.parse → done here (adding a floor, lowering 托管), offered with a button when it cannot be taken back
@@ -3859,6 +3901,7 @@ const PHONE_PORT = 47613;   // the phone link's usual port (another free one whe
 
 function tellPhone(kind, request) {
   if (phone) phone.notify(kind, request);
+  if (kind === 'requests' || kind === 'outline' || kind === 'work' || kind === 'district') cardPushSoon();   // what the phone hears of may be new 待你处理
 }
 
 // 「先放几天」 whose day has come (request-snooze.js): said once in the project chat and on the phone, then it is back in 待你处理.
@@ -4480,7 +4523,8 @@ app.whenReady().then(async () => {
   setInterval(clean, 60000).unref();
   setInterval(()=>building?.maintain?.().catch(()=>{}),60000).unref();
   setInterval(() => remindSnoozed().catch(() => {}), 60000).unref();
-  clean(); check(); remindSnoozed().catch(() => {});
+  setInterval(cardPushSoon, 60000).unref();   // what no event announces (a floor's verdict written by itself) is still sent within a minute
+  clean(); check(); remindSnoozed().catch(() => {}); cardPushSoon();
   const appUpdateMod = require('./app-update');
   const appUpdater = new appUpdateMod.AppUpdater({
     currentVersion: app.getVersion(),

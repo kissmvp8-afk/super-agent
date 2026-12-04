@@ -66,6 +66,7 @@ function defaultProject() {
     snoozes: {},       // request id -> { until, at, days, title }: set aside by 「这条先放 3 天」 (request-snooze.js)
     rollingSummary: '',
     held: [],          // reports kept while the person is away; one summary when they are back (report-digest.js)
+    cardsPushed: null, // 待你处理 already sent as a card, id -> last seen (card-push.js); null until the project is first looked at
     messages: [],                 // [{ id, role: 'user'|'coordinator'|'report', text, at, kind?, route?, suggestions?, requestId?, dedupeKey? }]
   };
 }
@@ -420,6 +421,20 @@ class ProjectStore {
     return item;
   }
 
+  // 待你处理 already sent as a card in this conversation (card-push.js): null when the project was never looked at.
+  cardsPushed(folder) {
+    const r = this.projects[folder]?.cardsPushed;
+    return r ? { ids: { ...r.ids } } : null;
+  }
+
+  setCardsPushed(folder, record) {
+    const p = this._ensure(folder);
+    const clean = require('./card-push').cleanRecord(record);
+    if (JSON.stringify(clean) === JSON.stringify(p.cardsPushed)) return;
+    p.cardsPushed = clean;
+    this.save();
+  }
+
   heldFolders() {
     return Object.keys(this.projects).filter(f => this.projects[f].held?.length);
   }
@@ -709,6 +724,7 @@ function load(file) {
     base.held = (Array.isArray(entry.held) ? entry.held : [])
       .filter(h => h && typeof h.text === 'string' && typeof h.kind === 'string')
       .slice(-MAX_HELD);
+    base.cardsPushed = require('./card-push').cleanRecord(entry.cardsPushed);
     base.messages = (Array.isArray(entry.messages) ? entry.messages : [])
       .filter(m => m && typeof m.text === 'string' && typeof m.id === 'string')
       .slice(-MAX_MESSAGES);
