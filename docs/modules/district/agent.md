@@ -13,6 +13,8 @@
 | “为什么电脑、手机、楼门口的待办数不同” | [attention.js](../../../desktop/src/attention.js) 的 `requestNeeds` 将需求状态变成待办，`districtView` 统一按楼分组。待办在总管对话里的展示用 [pending-cards.js](../../../desktop/src/pending-cards.js) 的 `cardsFor`；新卡去重用 [card-push.js](../../../desktop/src/card-push.js) 的 `fresh`。决定卡片自身状态在 [decision-cards.js](../../../desktop/src/decision-cards.js)。 |
 | “总管正在干什么”“为什么离开后只收到一条简报” | [doing.js](../../../desktop/src/doing.js) 的 `track / watchRun` 把当前操作变成一行进度，[doing-line.js](../../../desktop/src/renderer/doing-line.js) 负责显示。[report-digest.js](../../../desktop/src/report-digest.js) 的 `describe / summarize` 整理模块汇报，[notify.js](../../../desktop/src/notify.js) 的 `Notifier` 处理桌面通知。 |
 
+**对话附件。** 桌面 `assistant:ask` 接受附件或私有句柄；有附件时必须交给可读文件的 AI。`IdeaInbox.turn` 保存附件句柄，`planter` 在开工前交给需求。文件字节不进消息历史或 localStorage，详见 [附件流程](../../desktop-chat-attachments.md) 与 `chat-attachments.test.js`。
+
 **数据归属。** 项目的简报、对话、补充和暂缓日期由 `ProjectStore` 存在桌面私有目录的 `projects-coord.json`。灵感卡在 `ideas.json`，由 `IdeaInbox.sync` 同步到用户的 Obsidian 灵感箱。公告栏是各项目状态的只读汇总，处理动作必须写回对应需求、楼层或预算账本。
 
 **排查例子。** 项目里的补充被当成新需求时，先在 `routeRequest` 看输入的未完成需求，再看 `coordinatorTurn` 选中的分支，最后核对 `ProjectStore` 中的提问是否仍绑定原消息。

@@ -14,6 +14,8 @@
 | 补资料、继续或停下一步 | [floor-materials.js](../../../desktop/src/floor-materials.js) 的 `importMaterial/stageMaterials` 处理用户选中的文件。[floor-runs.js](../../../desktop/src/floor-runs.js) 的 `FloorRuns.start/resume/stop/pause` 管理同一需求正在进行和排队的工作。恢复后重复执行时优先查这里。 |
 | 每周看一次变化，或按计划自动开工 | [routines.js](../../../desktop/src/routines.js) 的 `dueSlot` 计算时间槽，`Routines.check` 比较变化并生成简报。[routine-work.js](../../../desktop/src/routine-work.js) 的 `blockedBefore/blockedOutline/startRun` 检查授权并启动实际工作，控制入口为 `floors:routine`。 |
 
+**从对话带来的附件。** `research-topic.js` 的 `topicManager.install` 在首层启动前通过 `attachRefs` 将附件交给三层；`floor-actions.js` 的文稿 `runAI` 按 `activity.request` 暂存附件。不要把传递改到 `startFloor` 之后，否则自动开工会先拿到空资料。验证见 [附件流程](../../desktop-chat-attachments.md)。
+
 **数据归属。** `<userData>/floors.json` 由 `FloorStore` 保存楼层、需求 ID、楼层邮件和执行单。开发模块的工作步骤归 Python 的 [local_work.py](../../../super_agent/local_work.py) 管理；研究和文稿各有自己的需求状态。房间间的讨论在同一研究层内，与楼层邮件分开。
 
 **排查例子。** 写作层拿不到已交付的数据时，用源层和目标层 ID 找到 `FloorTickets.view` 中的单，再查 `sharedData` 是否已命中、`delivered` 有没有回填。如果问的是先前的重开补单，按补单 ID 查 `floor-mail.deliver` 读取了哪份回执。
