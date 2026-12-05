@@ -1069,11 +1069,17 @@
   // run a step that stopped on an error again, add a line and redo, rewrite one chapter. Files and templates stay on the computer.
   const who = id => ({ ...NAMES, antigravity: 'Gemini', opencode: 'OpenCode' })[id] || id || '';
   function drawReport(r, d) {
-    const can = Boolean(state?.allowStart) && online;
+    const memberReport = d.deep?.by === 'gemini-member' && d.deep.status === 'waiting';
+    const can = Boolean(state?.allowStart) && online && !memberReport;
     const running = d.status === 'running';
     const status = d.status === 'setup' ? '目录定好后开始分章写作（请在电脑上确认目录）'
       : d.status === 'queued' ? '等下层交付后自动开工'
       : d.status === 'done' ? '已完成独立复核'
+      : memberReport ? ({
+        running: 'Gemini 正在调研，报告完成后自动接着做。',
+        connect: '请在电脑上连接 Gemini 会员浏览器扩展，连接一次即可。',
+        blocked: 'Gemini 会员调研暂时无法继续，请在电脑上查看原因。',
+      }[d.deep.memberState] || '正在等 Gemini 网页会员的调研报告，请在电脑上处理。')
       : d.waitingForTicket ? '正在等其他楼层交来所需的资料或实验'
       : d.error ? '' : d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料';
     const p = (text, cls = '') => text ? '<p' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(text) + '</p>' : '';

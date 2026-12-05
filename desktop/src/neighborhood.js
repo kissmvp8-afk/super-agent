@@ -5,7 +5,7 @@
 const { createHash } = require('node:crypto');
 const { rentalQuote, STEP_WORDS } = require('./research');
 const { lessonText } = require('./redaction');
-const { pivotNeeds, splitNeeds } = require('./attention');
+const { memberReportState, memberReportNeed, pivotNeeds, splitNeeds } = require('./attention');
 const { occupants, roomState } = require('./floor-office');
 const { waitingSection } = require('./paper-proof');
 const { floorSteps } = require('./floor-steps');
@@ -57,7 +57,9 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
         const d = document?.(id), done = d?.status === 'done';
         lastActivity = Math.max(lastActivity, d?.updatedAt || 0);
         const sec = waitingSection(d);
-        raw.push({ id, text: v.text, document: d, running: d?.status === 'running' });
+        const member = memberReportState(d);
+        const working = d?.status === 'running' || member === 'running';
+        raw.push({ id, text: v.text, document: d, running: working });
         const need = sec ? {
           kind: 'paper-proof',
           words: '论文「' + sec.title + '」有几句需要你核对放行',
@@ -77,10 +79,10 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
           reason: String(d.field.reason || '').slice(0, 1200),
           suggestion: String(d.field.suggestion || '').slice(0, 1200),
           ...(d.field.critic?.agree === false && d.field.critic.note ? { criticNote: String(d.field.critic.note).slice(0, 600) } : {}),
-        } : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
+        } : member ? memberReportNeed(member) : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
         const summary = done ? lessonText(d.handoff).slice(0, 240) : '';
-        return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
-          need, running: d?.status === 'running', done, summary }, v, d);
+        return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : member === 'running' ? 'Gemini 正在调研，完成后自动接着做' : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
+          need, running: working, done, summary }, v, d);
       }
       lastActivity = Math.max(lastActivity, v.at || 0);
       raw.push({ id, text: v.text, view: v, running: running(id) });

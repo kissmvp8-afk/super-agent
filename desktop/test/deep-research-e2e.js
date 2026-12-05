@@ -55,19 +55,100 @@ function fakeCli(bin, name, log, slow) {
   fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "9.9.9 (fake)"; exit 0; fi\n${body}\necho "登录成功"\n`, { mode: 0o755 });
 }
 
+async function startTopic(page, name, goal) {
+  const item = page.locator('#projects-list').getByText(name, { exact: true });
+  await item.waitFor({ state: 'attached' });
+  if (!(await item.isVisible())) await page.locator('#left-toggle').click();
+  await item.click();
+  await page.locator('#input').fill('研究课题：' + goal);
+  await page.locator('#send').click();
+  await page.locator('.fl-add input').first().waitFor();
+  await page.getByRole('button', { name: '查看三层安排' }).click();
+  await page.getByRole('button', { name: '确认并从调研开始' }).click();
+  await page.locator('.fl-floor.t-writing').waitFor();
+}
+
+// Stand in for the paired extension using its HTTP protocol. The Electron window, pairing,
+// document persistence and survey continuation run normally; the paper library and model CLIs use fixtures.
+async function memberSurveys(page, names) {
+  const settings = page.locator('#settings-button');
+  if (!(await settings.isVisible())) await page.locator('#left-toggle').click();
+  await settings.click();
+  const papers = page.locator('#papers-settings');
+  await papers.locator('summary').click();
+  await papers.locator('#papers-engine').selectOption('gemini-member');
+  await papers.getByRole('button', { name: '连接浏览器扩展' }).click();
+  const code = await papers.locator('[aria-label^="六位配对码"]').innerText();
+  assert.match(code, /^\d{6}$/);
+  const { member } = await page.evaluate(() => window.superAgent.papers('view'));
+  const base = 'http://127.0.0.1:' + member.port;
+  async function post(action, body, token) {
+    const headers = { Origin: 'chrome-extension://' + 'a'.repeat(32), 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = 'Bearer ' + token;
+    const response = await fetch(base + '/v1/' + action, { method: 'POST', headers, body: JSON.stringify(body) });
+    assert.equal(response.status, 200, 'local extension action ' + action);
+    return response.json();
+  }
+  const { token } = await post('pair', { code });
+  await papers.getByText(/浏览器扩展已配对/).waitFor();
+  await page.locator('#settings-close').click();
+  const source = 'https://arxiv.org/abs/2501.01234';
+  let priorJob;
+  for (const [index, depth] of ['standard', 'deep'].entries()) {
+    await page.evaluate(depth => window.superAgent.papers('depth', depth), depth);
+    const surface = index ? '泥地' : '草地';
+    await startTopic(page, names[index], '比较 tita 在' + surface + '的刹车距离，并写成论文');
+    // Poll just as the paired extension does; no further desktop clicks or direct document actions.
+    let job;
+    const deadline = Date.now() + 30000;
+    while (!job && Date.now() < deadline) {
+      ({ job } = await post('next', {}, token));
+      if (!job) await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    assert.ok(job, 'paired browser receives the ' + depth + ' survey');
+    assert.notEqual(job.id, priorJob);
+    priorJob = job.id;
+    assert.equal(job.phase, 'queued');
+    assert.equal(job.mode, index ? 'deep' : 'normal');
+    assert.ok(job.question.includes(surface));
+    const url = 'https://gemini.google.com/app/fixture' + index;
+    const text = '本地测试报告：对照试验显示，初速度与路面条件左右制动距离。请分别比较相同初态并验证' + surface + '的结果。';
+    await post('event', { id: job.id, type: 'prepared' }, token);
+    await post('event', { id: job.id, type: 'started', url }, token);
+    await post('event', { id: job.id, type: 'report', url, text, links: [source] }, token);
+    await page.locator('.fsteps .fs-step.wait', { hasText: '建议换个角度，等你决定' }).waitFor({ timeout: 90000 });
+    const doc = await page.evaluate(async () => {
+      const { floors } = await window.superAgent.listFloors();
+      const floor = floors.find(f => f.template === 'survey');
+      return window.superAgent.floorDocument(floor.requests[0]);
+    });
+    assert.equal(doc.deep.by, 'gemini-member');
+    assert.equal(doc.deep.source, 'extension');
+    assert.equal(doc.deep.status, 'done');
+    assert.ok(doc.deep.links.includes(source));
+    assert.ok(fs.readFileSync(doc.deep.file, 'utf8').includes(text));
+    assert.equal(doc.field.read, 12, 'the research floor resumed reading independently');
+    assert.equal((await post('next', {}, token)).job, null, 'the completed task is not reissued');
+  }
+}
+
 async function main() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-deep-'));
   const home = path.join(work, 'home'); fs.mkdirSync(home);
   const bin = path.join(work, 'bin'); fs.mkdirSync(bin);
-  const project = path.join(work, 'tita-论文'); fs.mkdirSync(project);
-  fs.writeFileSync(path.join(project, 'rewards.py'), 'BRAKE = 1.0\n');
-  fs.writeFileSync(path.join(project, '制动周报.md'), '固定初速度可以比较制动效果。提高力矩受设备限制。\n');
+  const projects = ['tita-论文', 'tita-标准会员', 'tita-深入会员'].map(name => path.join(work, name));
+  const [project] = projects;
+  for (const folder of projects) {
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, 'rewards.py'), 'BRAKE = 1.0\n');
+    fs.writeFileSync(path.join(folder, '制动周报.md'), '固定初速度可以比较制动效果。提高力矩受设备限制。\n');
+  }
   const userData = path.join(work, 'user-data'); fs.mkdirSync(userData);
   const log = path.join(work, 'ai.log'), slow = path.join(work, 'slow');
   fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
   fakeCli(bin, 'claude', log, slow);
   fakeCli(bin, 'codex', log, slow);
-  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project], available: ['claude', 'codex'], scholarSearch: false,
+  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects, available: ['claude', 'codex'], scholarSearch: false, surveyEngine: 'gemini-browser',
     connected: { claude: true, codex: true }, roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' }, runner: { provider: 'claude', model: 'sonnet' } } }));
   const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
   const dark = Boolean(process.env.SUPER_AGENT_E2E_DARK), suffix = dark ? '-深色' : '-浅色';
@@ -105,17 +186,7 @@ async function main() {
     await page.setViewportSize({ width: 1120, height: 860 });
     const shot = async name => { if (!shots) return; await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name + suffix + '.png') }); };
     await page.getByText('有什么新想法？').waitFor();
-    const item = page.locator('#projects-list').getByText('tita-论文', { exact: true });
-    await item.waitFor({ state: 'attached' });
-    if (!(await item.isVisible())) await page.locator('#left-toggle').click();
-    await item.click();
-    // (2026-12-02) 研究课题 is said to the project assistant; it opens the three-floor form, filled in
-    await page.locator('#input').fill('研究课题：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
-    await page.locator('#send').click();
-    await page.locator('.fl-add input').first().waitFor();
-    await page.getByRole('button', { name: '查看三层安排' }).click();
-    await page.getByRole('button', { name: '确认并从调研开始' }).click();
-    await page.locator('.fl-floor.t-writing').waitFor();
+    await startTopic(page, 'tita-论文', '让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
     const steps = page.locator('.fsteps');
 
     // 1. The survey floor waits: Deep Research could not start, 12 papers read, 「换个角度」 waiting for you.
@@ -143,6 +214,7 @@ async function main() {
     const vault = fs.readdirSync(path.join(userData), { recursive: true }).find(f => String(f).endsWith('-领域现状.md'));
     assert.ok(vault, 'the field note is kept beside the floor');
     assert.match(fs.readFileSync(path.join(userData, vault), 'utf8'), /\*\*结论：换个角度再做\*\*[\s\S]*\| 1 \| (Learning to brake|Braking on|Reward design)/);
+    await memberSurveys(page, projects.slice(1).map(folder => path.basename(folder)));
     assert.deepEqual(errors, []);
     console.log('deep research e2e: ok');
   } catch (error) {

@@ -62,7 +62,7 @@ const SECURITY_HEADERS = Object.freeze({
 
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
 // a project folder as the phone knows it: a short id, never the path
-const { projectId, patrolId, requestNeeds, districtView } = require('./attention');
+const { projectId, patrolId, requestNeeds, memberReportState, districtView } = require('./attention');
 const PROJECT_ID = /^[0-9a-f]{16}$/;
 const token = bytes => crypto.randomBytes(bytes).toString('base64url');
 
@@ -204,9 +204,11 @@ function documentView(d) {
   const runStart = Number(d.runStartedAt) || 0;
   const relays = (Array.isArray(d.relays) ? d.relays : []).filter(r => r && (!runStart || r.at >= runStart));
   const last = relays.at(-1);
+  const member = memberReportState(d);
   return {
     goal: words(d.goal, 300), status: String(d.status || ''), step: String(d.step || ''), error: d.error ? words(d.error, 400) : null,
     waitingForTicket: Boolean(d.waitingForTicket), template: String(d.template || ''),
+    ...(member ? { deep: { by: 'gemini-member', status: 'waiting', memberState: member } } : {}),
     handoff: d.paper ? '' : words(d.handoff, 12000),
     author: d.author || null, reviewer: d.reviewer || null, feedback: words(d.feedback, 300),
     relay: last ? { step: words(last.step, 40), from: last.from || null, to: last.to || null, reason: words(last.reason, 160), count: relays.length } : null,
