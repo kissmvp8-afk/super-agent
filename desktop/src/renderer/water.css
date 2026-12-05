@@ -1303,3 +1303,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .needs-cards .decision-card.done { background: transparent; box-shadow: none; border-left-width: 1px; border-style: dashed; }
 .need-detail-body { margin-top: var(--sp-2); padding: 10px 12px; border-radius: var(--r-s); background: color-mix(in srgb, var(--soft) 60%, transparent);
   white-space: pre-wrap; word-break: break-word; line-height: 1.6; max-height: 320px; overflow: auto; }
+
+/* 插话（2026-12-05，talk-queue.js）：总管还在想时接着说的话——先淡一点排着，旁边一行小字和「撤回」 */
+.assistant-turn.me.queued, .hub-msg.user.pending.queued { opacity: .62; }
+.talk-queued-note { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 3px;
+  font-size: var(--fs-xs); color: var(--muted); }
+.talk-queued-note .link { font-size: inherit; padding: 0; }
+.composer-queue:not([hidden]) { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding: 6px 6px 2px; }
+.composer-queue .hub-msg.user { max-width: 92%; padding: 6px 12px; font-size: var(--fs-s, 13px); }

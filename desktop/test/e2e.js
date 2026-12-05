@@ -1064,6 +1064,18 @@ read answer
     await page.locator('#assistant-thread .assistant-turn.ai', { hasText: /\d+ 个项目，\d+ 条需求里已交付 \d+ 条/ }).waitFor();
     assert.equal(await page.locator('#assistant-hints').isVisible(), false, 'the examples go once you have asked');
     assert.equal(await page.locator('#home-hero').isVisible(), false, 'the conversation takes the page');
+    // 插话（talk-queue.js）：小区总管还在想时接着说，第二句不被吞掉——先排着，答完第一句接着答第二句
+    const aiBefore = await page.locator('#assistant-thread .assistant-turn.ai').count();
+    await page.locator('#assistant-input').fill('有什么要我看的？');
+    await page.locator('#assistant-input').press('Enter');
+    await page.locator('#assistant-input').fill('现在做到哪了？');
+    await page.locator('#assistant-input').press('Enter');
+    assert.equal(await page.locator('#assistant-input').inputValue(), '', 'the second sentence left the box');
+    await page.locator('#assistant-thread .assistant-turn.me', { hasText: '现在做到哪了？' }).waitFor();
+    await page.locator('#assistant-thread .assistant-turn.ai').nth(aiBefore + 1).waitFor();
+    assert.equal(await page.locator('#assistant-thread .assistant-turn.me.queued').count(), 0, 'nothing left waiting');
+    assert.deepEqual(await page.locator('#assistant-thread .assistant-turn').evaluateAll(ns => ns.slice(-4).map(n => n.className.includes(' me') ? 'me' : 'ai')),
+      ['me', 'ai', 'me', 'ai'], 'each answer follows its own question');
     await page.locator('#assistant-input').fill('加一个深色模式');
     await page.locator('#assistant-input').press('Enter');
     const where = page.locator('#assistant-thread .assistant-turn.ai', { hasText: '这是给「记账小工具」加的吧？' });
