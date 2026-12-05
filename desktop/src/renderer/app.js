@@ -1309,7 +1309,9 @@
       templates: floorsData.templates,
       selected: selectedFloor,
       lobby: floorsData.lobby || [],
-      gate: defaultPlan,
+      gate: defaultPlan,   // only when the assistant is unknown: the lobby bird is the project assistant (floorsData.assistant)
+      assistant: floorsData.assistant || null,
+      drivers: floorsData.drivers || {},
       defaultAi,
       customRoles: state.customRoles || [],
     });

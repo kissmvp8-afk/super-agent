@@ -446,6 +446,12 @@
     ],
   };
 
+  // What model drives a figure (main.js drivers): the one it runs now when the office knows, else its AI's usual model.
+  function usualDrive(data, provider) {
+    return data.drivers?.[provider] || null;
+  }
+  const driveLine = drive => drive || '开工时按派活规则选模型';
+
   function floorAgents(f, data) {
     const shellJobs = {
       build: ['搭开发工位', '待建开发与测试工作台'],
@@ -467,6 +473,7 @@
         working: true,
         cap: '施工待建',
         sub: ai + ' · ' + prep[0],
+        drive: usualDrive(data, fallbackProvider),
         tip: ai + ' · ' + (f.goal ? '毛坯待建：' + f.goal : prep[1]) + '（点此切换这一层，开工后自动建成正式办公室）',
       }];
     }
@@ -488,6 +495,7 @@
           requestId: room.id,
           requestText: room.text || '',
           needWords: room.need?.words || '',
+          drive: t.drive || usualDrive(data, t.provider),
           score,
         });
       }
@@ -544,6 +552,7 @@
         name: r.name,
         cap: r.name,
         sub: ai + ' · ' + (f.state === 'done' ? '已参与' : verb),
+        drive: fixed?.model ? '由 ' + ai + '（' + fixed.model + '）驱动' : usualDrive(data, provider),
         tip: r.name + '（' + ai + '）· ' + (r.summary || verb),
       });
     }
@@ -568,6 +577,7 @@
         name: d.role,
         cap: d.role,
         sub: ai + ' · ' + verb,
+        drive: usualDrive(data, provider),
         tip: d.role + '（' + ai + '）· ' + (researchAsk ? researchAsk.ask.words : f.state === 'done' ? '这一层已经做好' : verb),
       });
     }
@@ -585,6 +595,27 @@
     const root = el('section', 'fl');
     root.setAttribute('aria-label', '这栋楼的楼层');
     host.append(root);
+
+    // Hover card for figures (2026-12-05): who this is and which model drives it, in the app's own colours.
+    const tipCard = el('div', 'fl-model-tip');
+    tipCard.hidden = true;
+    tipCard.setAttribute('role', 'tooltip');
+    (document.body || host).append(tipCard);
+    function showTip(target) {
+      tipCard.replaceChildren(el('b', '', target.dataset.tipTitle || ''), el('span', '', target.dataset.tipDrive || ''));
+      tipCard.hidden = false;
+      const r = target.getBoundingClientRect(), w = tipCard.offsetWidth, h = tipCard.offsetHeight;
+      const left = Math.max(6, Math.min(window.innerWidth - w - 6, r.left + r.width / 2 - w / 2));
+      const top = r.top - h - 8 >= 6 ? r.top - h - 8 : r.bottom + 8;
+      tipCard.style.left = left + 'px';
+      tipCard.style.top = top + 'px';
+    }
+    root.addEventListener('mouseover', e => {
+      const target = e.target.closest?.('[data-tip-title]');
+      if (target && root.contains(target)) showTip(target); else tipCard.hidden = true;
+    });
+    root.addEventListener('mouseleave', () => { tipCard.hidden = true; });
+    root.addEventListener('scroll', () => { tipCard.hidden = true; }, true);
 
     function floorWords(f) {
       if (f.pendingReopen) return '下楼补单等你确认：' + f.pendingReopen.note;
@@ -764,9 +795,12 @@
           const btn = el('span', 'fl-win-agent' + (a.kind === 'worker' ? ' is-worker' : ' is-role') + (a.working ? ' is-working' : ''));
           btn.style.left = slots[idx] + '%';
           btn.dataset.roleKind = a.roleKind || a.kind || 'ai';
-          btn.title = a.tip;
+          // the hover card (showTip) says the role and the model behind it; title='' keeps the facade's own tooltip away
+          btn.title = '';
+          btn.dataset.tipTitle = a.tip;
+          btn.dataset.tipDrive = driveLine(a.drive);
           btn.setAttribute('role', 'img');
-          btn.setAttribute('aria-label', a.tip);
+          btn.setAttribute('aria-label', a.tip + '。' + driveLine(a.drive));
           if (a.provider) btn.style.setProperty('--bird', AI_COLOURS[a.provider] || 'var(--muted)');
           const bird = el('span', 'bird' + (a.working ? ' active' : ''));
           const sprite = a.kind === 'worker'
@@ -819,7 +853,8 @@
       // (2026-12-01) no 「查看大堂专家」 link on the roof any more: the lobby strip below already opens the same place
 
       const lobbyResidents = [...new Set([...(data.lobby || []), ...floors.flatMap(f => f.experts || [])].filter(Boolean))];
-      const gateProvider = data.gate || floors.find(f => f.gate?.provider)?.gate?.provider || data.defaultAi?.default || 'claude';
+      // the bird is the project assistant, coloured by the AI that answers routine turns now (not a floor's planner)
+      const gateProvider = data.assistant?.provider || data.gate || floors.find(f => f.gate?.provider)?.gate?.provider || data.defaultAi?.default || 'claude';
       // (2026-12-02) a picture too: 「叫个专家来」「看看专家席」 said to the assistant opens the experts
       const lobbyStrip = el('div', 'fl-lobby-strip');
       lobbyStrip.title = '想调整专家，跟项目助手说「叫个专家来」或「看看专家席」';
@@ -830,8 +865,19 @@
       gateBird.style.setProperty('--bird', AI_COLOURS[gateProvider] || 'var(--muted)');
       const gatePic = window.Mascots?.picture?.(gateProvider, 'front');
       if (gatePic) gateBird.append(gatePic);
+      gateBird.title = '';
+      gateBird.dataset.tipTitle = '项目助手';
+      gateBird.dataset.tipDrive = (data.assistant?.drive ? driveLine(data.assistant.drive) : driveLine(data.drivers?.[gateProvider])) +
+        '。日常问答走便宜快速档，只有纠错、方案权衡、带图时才临时换强模型';
       lGlass.append(gateBird);
-      for (const exp of lobbyResidents.slice(0, 4)) lGlass.append(personMiniSvg(exp));
+      for (const exp of lobbyResidents.slice(0, 4)) {
+        const seat = el('span', 'fl-lobby-seat');
+        seat.title = '';
+        seat.dataset.tipTitle = '专家「' + exp + '」';
+        seat.dataset.tipDrive = '专家本身不单独调用模型：TA 的清单写进干活 AI 的要求里，再由各层负责复核的 AI 逐项核对';
+        seat.append(personMiniSvg(exp));
+        lGlass.append(seat);
+      }
       lGlass.append(el('span', 'fl-lobby-count', lobbyResidents.length ? lobbyResidents.length + ' 位专家入席' : '按需从专家公寓入席'));
       lobbyStrip.append(lHead, lGlass);
       building.append(lobbyStrip);
@@ -896,7 +942,7 @@
           }
         }
         for (const f of next.floors || []) prevStates.set(f.id, f.state);
-        const stamp = JSON.stringify([next.folder, next.inventory, next.floors, next.templates, next.selected, next.lobby, next.gate, next.defaultAi, next.customRoles]);
+        const stamp = JSON.stringify([next.folder, next.inventory, next.floors, next.templates, next.selected, next.lobby, next.gate, next.defaultAi, next.customRoles, next.assistant, next.drivers]);
         if (stamp === signature && !constructing.size) return;
         signature = stamp;
         data = { ...data, ...next };

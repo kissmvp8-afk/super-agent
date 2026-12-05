@@ -65,6 +65,16 @@ test('the research office seats the planner, the algorithm designer, the runner 
   assert.deepEqual(drafting.team[0], { provider: 'claude', job: '算法', working: true });
 });
 
+test('a working seat keeps the model it runs, so hovering it in 整栋楼 can say which model drives it', () => {
+  const { occupants } = require('../src/floor-office');
+  const view = { activity: [{ provider: 'antigravity', step: 'draft', model: 'gemini-4-hydrogen-low' }, { provider: 'claude', step: 'review', model: { bad: 1 } }] };
+  const office = occupants('survey', view, {});
+  assert.deepEqual(office.team, [
+    { provider: 'antigravity', job: '调研', working: true, model: 'gemini-4-hydrogen-low' },
+    { provider: 'claude', job: '点评', working: true },
+  ]);
+});
+
 test('a saved bare "astra" is written back to the settings file as the real model id', (t) => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-settings-'));

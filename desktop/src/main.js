@@ -771,6 +771,7 @@ async function runAI(id, prompt, options = {}) {
   if (effort) options = { ...options, effort, model: planner.modelWithEffort(id, options.model ?? null, effort) };
   if (options.model) options = { ...options, model: await realModel(id, options.model) };
   options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
+  if (activity) activity.model = options.model ?? null;   // the office seats say which model drives them (hover in 整栋楼)
   const told = { ...options, onModelFallback: info => { tellModelFallback(info); options.onModelFallback?.(info); } };
   let monitored = activity ? { ...told,
     onStart: () => { activity.lastActivity = Date.now(); activeOfficeSteps.add(activity); options.onStart?.(); },
@@ -878,7 +879,10 @@ async function quickAnswer(prompt, { folder = null, purpose, timeout = 30000, fa
 
 const { replyWithRelay, isProgramFault, workPool } = require('./provider-relay');
 // The project coordinator for this folder, skipping an AI resting after two failures in a row (coolingDown) and any listed in exclude.
-function coordinatorJobFor(folder, exclude = [], { tier = 'fast', preferFast = false, vision = false } = {}) {
+// preferFast by default (2026-12-05, the user: 「助手不应该都是便宜模型吗」): when Gemini Hydrogen cannot answer, a routine turn and every
+// side job asked of the assistant (splitting a sentence, the fallback of a quick judgment) stand in with a fast, cheap model, never
+// the planner's ordinary one. Only tier 'deep' (corrections, trade-offs, pictures) reaches a strong model.
+function coordinatorJobFor(folder, exclude = [], { tier = 'fast', preferFast = true, vision = false } = {}) {
   const p = folder && projectStore ? projectStore.get(folder) : null;
   const all = agents().filter(a => !exclude.includes(a.id));
   const resting = all.map(a => a.id).filter(coolingDown);
@@ -998,7 +1002,16 @@ function registerActions() {
       approve: (request, permit) => approveWith(request, async () => permit, undefined, folder),
     }, f, { findings, signal }),
   };
+  // Who drives whom, said when the pointer rests on a figure in 整栋楼 (2026-12-05): the project assistant as it would answer a routine
+  // turn now, a seat by the model it really runs (or, idle, its provider's usual model).
+  const usualModel = id => { try { return providers.modelFor(id, 'normal'); } catch { return null; } };
+  const drivers = {
+    assistant: folder => { const job = coordinatorJobFor(folder); return job ? { provider: job.provider, drive: '由 ' + whoWords(job) + '驱动' } : null; },
+    words: (provider, model) => { try { return model ? '由 ' + whoWords({ provider, model }) + '驱动' : '平时由 ' + whoWords({ provider, model: usualModel(provider) }) + '驱动'; } catch { return null; } },
+    usual: () => Object.fromEntries(agents().map(a => [a.id, drivers.words(a.id, null)])),
+  };
   building = floorActions.register({
+    drivers,
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
