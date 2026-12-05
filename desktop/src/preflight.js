@@ -18,8 +18,9 @@ const CONFLICT_RE = /^(?:<{7}(?: .+)?|={7}|>{7}(?: .+)?)$/m;
 const CODE_EXT = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|html?|css|json)$/i;
 const JS_EXT = /\.(?:js|mjs|cjs)$/i;
 const TS_EXT = /\.(?:ts|tsx)$/i;
+const ALLOWED_EMPTY_RE = /(?:^|\/)(?:__init__\.py|py\.typed|\.gitkeep)$/i;
 const MAX_SCAN_BYTES = 2 * 1024 * 1024;
-const DEFAULT_TEST_TIMEOUT_MS = 30 * 1000;
+const DEFAULT_TEST_TIMEOUT_MS = 60 * 1000;
 const SYNTAX_TIMEOUT_MS = 10 * 1000;
 const NO_TEST_PLACEHOLDER = /no test specified/i;
 
@@ -59,12 +60,17 @@ function runCmd(file, args, { cwd, env, timeout, platform = process.platform }) 
   });
 }
 
-function shortError(text, limit = 260) {
+function shortError(text, limit = 600) {
   const clean = String(text || '').replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').trim();
   if (!clean) return '';
   const lines = clean.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  const picked = lines.slice(0, 4).join(' | ');
-  return picked.length > limit ? picked.slice(0, limit) + '…' : picked;
+  const picked = lines.length > 8
+    ? [...lines.slice(0, 2), '…', ...lines.slice(-6)].join(' | ')
+    : lines.join(' | ');
+  if (picked.length <= limit) return picked;
+  const head = Math.max(40, Math.floor(limit * 0.35));
+  const tail = Math.max(40, limit - head - 3);
+  return picked.slice(0, head) + ' … ' + picked.slice(-tail);
 }
 
 function readJsonSafe(file) {
@@ -180,7 +186,7 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
     const full = resolveInside(cwd, rel);
     if (!full) continue;
     const stat = fs.lstatSync(full);
-    if (stat.size === 0 && CODE_EXT.test(rel)) {
+    if (stat.size === 0 && CODE_EXT.test(rel) && !ALLOWED_EMPTY_RE.test(rel)) {
       problems.push('文件 ' + rel + ' 是空的，像是没写完，请补全后再提交');
       continue;
     }
@@ -312,7 +318,7 @@ async function run({ cwd, files = [], env = process.env, platform = process.plat
       } else if (r.timedOut) {
         problems.push('自动测试（' + runner.label + '）运行超时（超过 ' + Math.round(testTimeout / 1000) + ' 秒），请检查是否有死循环或未关闭的服务');
       } else if (!r.ok) {
-        problems.push('自动测试（' + runner.label + '）没有通过：' + shortError(r.stderr || r.stdout, 320));
+        problems.push('自动测试（' + runner.label + '）没有通过：' + shortError(r.stderr || r.stdout, 1200));
       } else {
         evidence.push('自动测试（' + runner.label + '）运行通过');
       }

@@ -10,21 +10,52 @@ Super Agent 是一个**桌面端 AI 多智能体工作台**（Electron + 本地 
 
 安装与打包（Windows / macOS）见 [docs/desktop-installer.md](docs/desktop-installer.md)，开发约定见 [CLAUDE.md](CLAUDE.md) 与 [desktop/README.md](desktop/README.md)。
 
-## 代码地图：哪些在用，哪些搁置
+## 代码地图
 
-| 区域 | 状态 | 说明 |
-| --- | --- | --- |
-| `desktop/src/`（主进程、`*-actions.js` 领域 IPC、`diagnostics.js`、`app-update.js`）与 `desktop/src/renderer/` | 活跃 | 桌面端本体 |
-| `super_agent/local_*.py` | 活跃 | 桌面端调用的本地 Python 后端 |
-| 其余 `super_agent/`（服务器账本、交接队列、Hub、飞书、派发桥接等） | **搁置（HOLD）** | 早期服务器原型，仅保留测试与文档，不属于桌面产品 |
+从你要改变的用户行为选一行。每个链接都打开该模块的 `agent.md`，里面按功能单元列出源码、可搜索的函数或动作名，以及验证该行为的测试。
 
-下面的「早期服务器原型」一节描述的是搁置部分，不代表桌面端能力。
+**划分依据**是“谁负责作决定、谁保存结果”。例如，调研层核对论文出处，研究层记录实验，写作层决定这些证据能支撑哪一句话。同一功能跨 Electron、Python 和页面时按一条调用链来读。遇到桌面和手机都显示错的数字，先查负责这个数字的模块；只有一端显示错，再看对应的客户端。
+
+例如，“没给 DOI 就停了”从「调研与文献」里找“没给 DOI 或检索词”；“实验做完了，论文却引用错数字”从「写作、论文证据与导出」里找“文献和实验数据从哪里来”。
+
+### 产品功能
+
+| 要找的功能 | 这个模块负责什么 |
+| --- | --- |
+| [小区、项目与总管](docs/modules/district/agent.md) | 首页提想法、灵感箱、补充或新建需求、项目简报、公告栏和待办 |
+| [楼层、交接与例行运营](docs/modules/floors/agent.md) | 建层、楼层对话、执行员、跨层递单、交接包、重开和定期任务 |
+| [开发、验收与交付](docs/modules/build/agent.md) | 接手代码、大纲、按模块做和审、工作副本、预览、交付与 GitHub PR |
+| [调研与文献](docs/modules/survey/agent.md) | 生成检索词、寻找论文和数据集、读取公开资料、评估来源与调研结论 |
+| [研究实验与训练](docs/modules/research/agent.md) | 一键建课题、方向办公室、实验协议、训练机槽位、轮次指标、回头调研与模型取回 |
+| [写作、论文证据与导出](docs/modules/writing/agent.md) | 逐章写审、核对主张与实验数字、处理证据不足、生成 Markdown、LaTeX 和 PDF |
+| [AI 派活、预算与授权](docs/modules/dispatch/agent.md) | 哪家 AI 规划、执行或点评，如何按难度选模型、续接会话、核算用量与处理授权 |
+| [专家、记忆与公共库](docs/modules/knowledge/agent.md) | 专家标准和口味、Obsidian 笔记、经验复用、保安巡查、清理归档与对外分享 |
+
+### 客户端与工程工具
+
+| 要找的功能 | 这个模块负责什么 |
+| --- | --- |
+| [桌面界面与交互](docs/modules/desktop-ui/agent.md) | 窗口页面、楼和办公室、浏览器小窗、终端、样式与动效 |
+| [手机端与远程连接](docs/modules/mobile/agent.md) | 手机页面、配对和动作、手机通知、Android 壳及 Tailscale 通道 |
+| [桌面启动与本地运行环境](docs/modules/desktop-runtime/agent.md) | 单主实例、页面到主进程的 IPC、Python 后台、私有设置、日志与诊断 |
+| [测试、安装与版本更新](docs/modules/release/agent.md) | 选测试入口、打包、检查已安装应用、应用内检查版本和下载 |
+| [部署与运维工具](docs/modules/operations/agent.md) | 服务端健康检查、清点部署内容、查日志、备份和恢复 |
+
+### 早期服务器原型（HOLD）
+
+| 要找的功能 | 这个模块负责什么 |
+| --- | --- |
+| [指令、规划与飞书审批](docs/modules/server-planning/agent.md) | Hermes 收指令、Athena 规划、Hub 交接、卡片身份与审批门禁 |
+| [资源收集、审核与入库](docs/modules/server-resources/agent.md) | 搜集候选、去重、审查队列与发布资源索引 |
+| [任务账本、制品与附件](docs/modules/server-workflow/agent.md) | 离线开发流程、交付件、Heracles 附件隔离、事件路由和派发 |
+
+桌面端通过标准输入输出调用的 Python 账本在「开发、验收与交付」。服务器原型也使用 `super_agent/` 下的代码，有独立的运行入口和测试。下文保留该原型的实现记录。
 
 ## 早期服务器原型（搁置）
 
 本仓库是开发者自己使用的 Agent 开发与交付工作台的早期可运行骨架，不是交给客户使用的平台，也不是生产版。当前 Python 标准库实现不依赖外部网络或模型。
 
-## 已实现
+### 已实现
 
 - 本地项目初始化流程：以模拟或显式注入的仓库提供者，将新需求、私有仓库绑定、模块化计划和开发任务登记串起来，跨步骤用固定标识恢复；显式启用后可建立隔离的本地空 Git 目录，不自动克隆、推送或运行开发。
 - 本地 SQLite 任务与审核账本：固定代码哈希、原文报告、幂等回执、审核记录；8 次正式审核上限是暂定口径。第 8 次未通过仅限制该任务继续送审，标记等待用户，不暂停不相关任务。
@@ -42,7 +73,7 @@ Super Agent 是一个**桌面端 AI 多智能体工作台**（Electron + 本地 
 - 开发、审核和视觉执行器接口：仅支持显式注入的模拟执行器，不启动真实模型。提供本地模拟全流程示例。
 - Python CLI 可登记任务、提交版本、记录人工/模拟审核报告和查询状态；并不运行 Claude、Codex 或 Gemini，也不会实际检查代码 SHA 是否存在。
 
-## 运行和测试
+### 运行和测试
 
 需要 Python 3.10+。在仓库目录执行：
 
@@ -62,13 +93,13 @@ CLI 示例（模拟哈希，不代表实际 Git 提交或真实审核）：
 
 避免在仓库内存储数据库、客户资料、密钥和审核私有报告。报告可能含敏感信息，SQLite 文件和制品目录需自行保护。作用域控制仅是库级检查，不提供登录认证、进程隔离或多租户安全保证。
 
-## 尚未实现
+### 尚未实现
 
 任务账本与交接队列跨数据库事务/恢复整合、真实 GitHub 建仓联调、自动认证克隆/推送、模块目录与实际模型工作流联动、真实 Agent 和端到端 agent-autoloop 联调、持久化跨进程跳数追踪、规则与 8 跳兼容性、真实 Claude/Codex/Gemini 会话、审阅身份认证、只读沙箱、Feishu、客户隔离的端到端访问控制、客户服务器部署与恢复、真实模型预设配置与用量记录、Windows/macOS 验证。未经这些工作，不得用于生产或处理客户真实资料。模拟报告可以标记 review_passed，它仅是账本状态，不是独立审核、产品验收或部署许可。
 
 8 轮的定义目前按“一个固定版本一次正式审核”实现，是尚待用户确认的设计假设；并非已确认的业务口径。8 次审核不等于 agent-autoloop 事件链的 8 hops，本项目的 adapter hop 是本地模拟协议而不是对上游行为的证明。
 
-## 架构
+### 架构
 
 通用 Athena 入口按任务精确取卡的接口、回归与部署边界，见 [docs/exact-task-card-selection.md](docs/exact-task-card-selection.md)。
 完整受保护证据读取与规则门禁接线，见 [docs/protected-runtime-installation.md](docs/protected-runtime-installation.md)。

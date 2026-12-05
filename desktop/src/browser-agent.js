@@ -40,8 +40,8 @@ function promptFor(task, folder) {
 function reportOf(output) {
   const text = String(output || '');
   const all = [...text.matchAll(new RegExp(REPORT.source, 'g'))];
-  const found = all.length ? all[all.length - 1][1] : text.slice(-600);
-  return found.replace(/\n{3,}/g, '\n\n').trim().slice(0, 600) || '做完了。';
+  const found = all.length ? all[all.length - 1][1] : text.slice(-1200);
+  return found.replace(/\n{3,}/g, '\n\n').trim().slice(0, 1200) || '做完了。';
 }
 
 // Who can do it now, in order. usable(provider): connected, installed and not failing just now.
@@ -59,17 +59,26 @@ const TOOL_BLOCKED = /(?:approval[_ ]policy|approval_mode|(?:mcp__browser|browse
 
 // Runs the task. run(provider, prompt, options): main.js runAI. onSwitch({ from, to, error }): one AI could not, the next takes over.
 // prompt: a whole prompt of the app's own (deep-research.js) in place of the person's task.
-async function runTask({ task, prompt = null, folder, usable, run, browser, secretOf = () => null, signal = null, onSwitch = () => {} }) {
+async function runTask({ task, prompt = null, folder, usable, run, browser, secretOf = () => null, signal = null, onSwitch = () => {}, getState = null }) {
   const jobs = chainFor(usable);
   if (!jobs.length) throw new Error('要操作浏览器，需要先在「AI 助手」里连上 Codex 或 Claude');
   fs.mkdirSync(folder, { recursive: true });
   let last = null;
+  const attempts = [];
   const fullPrompt = prompt ? prompt + '\n\n' + TOOL_HINT : promptFor(task, folder);
   try {
     for (let i = 0; i < jobs.length; i++) {
       const job = jobs[i];
+      let attemptPrompt = fullPrompt;
+      if (attempts.length) {
+        const snap = typeof getState === 'function' ? (() => { try { return getState(); } catch { return null; } })() : null;
+        const where = snap && (snap.url || snap.title) ? `当前窗口停在：${[snap.title, snap.url].filter(Boolean).join(' | ')}` : '';
+        attemptPrompt += '\n\n【接棒交接（重要）】\n前面一位助手未能完成，请先调用 browser_read 确认当前页面已经进行到哪一步，避免重复提交或重头再做。\n'
+          + (where ? where + '\n' : '')
+          + '前任记录：\n' + attempts.map(a => `- ${a.provider}/${a.model}：${a.reason}`).join('\n');
+      }
       try {
-        const result = await run(job.provider, fullPrompt, {
+        const result = await run(job.provider, attemptPrompt, {
           mode: 'write', cwd: folder, model: job.model, secret: secretOf(job.provider), browser, signal, timeout: TIMEOUT_MS, purpose: '浏览器小窗',
         });
         const report = reportOf(result.output);
@@ -78,6 +87,7 @@ async function runTask({ task, prompt = null, folder, usable, run, browser, secr
       } catch (error) {
         if (signal?.aborted || error?.aborted) throw error;
         last = error;
+        attempts.push({ provider: job.provider, model: job.model, reason: String(error && error.message || error).slice(0, 260) });
         if (jobs[i + 1]) onSwitch({ from: job, to: jobs[i + 1], error });
       }
     }

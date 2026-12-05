@@ -130,10 +130,18 @@ async function deliver({ floors, folder, request, messages, reopen, brief, deliv
     const room = floors.room(folder, null).find(f => f.floor === target.id);
     const lines = [room?.text, room?.package && JSON.stringify(room.package), brief(folder, target)].filter(Boolean)
       .flatMap(s => s.split(/[。\n]+/)).filter(s => s.trim());
-    const hit = lines.map(text => ({ text, score: overlapScore(tokens, text) })).filter(h => h.score >= 2)
-      .sort((a, b) => b.score - a.score)[0];
-    if (!hit) leave(floors, target, key, '「' + from.name + '」（' + from.id + '）问：' + m.text + '（问题编号 ' + key + '）', { askedBy: from.id, question: m.text });
-    leave(floors, from, key, hit ? '「' + target.name + '」的资料：' + hit.text.slice(0, 500)
+    const hits = lines
+      .map(text => ({ text: text.trim(), score: overlapScore(tokens, text) }))
+      .filter(h => h.score >= 2)
+      .sort((a, b) => b.score - a.score);
+    const picked = [];
+    for (const h of hits) {
+      if (!picked.includes(h.text)) picked.push(h.text);
+      if (picked.length >= 3) break;
+    }
+    const combined = picked.join('；').slice(0, 900);
+    if (!combined) leave(floors, target, key, '「' + from.name + '」（' + from.id + '）问：' + m.text + '（问题编号 ' + key + '）', { askedBy: from.id, question: m.text });
+    leave(floors, from, key, combined ? '「' + target.name + '」的资料：' + combined
       : '资料室暂无此答案，已转给「' + target.name + '」：' + m.text);
   }
 }

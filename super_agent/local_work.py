@@ -534,8 +534,8 @@ def review_prompt(request_text, outline, idx, summary, files=(), done=None, cont
     if role := _role_section(outline, idx, 'review'):
         parts.append(role)
     parts.append(step_templates.words('build', 'review', 'checks'))
-    parts.append('只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
-        REVIEW_START, '{"verdict": "ok", "problems": [], "criteria": [{"index": 1, "result": "pass", "evidence": "证据"}]}',
+    parts.append('只输出一个 JSON 对象，放在下面两行标记之间（verdict 为 "ok" 时，只有必须返工修复的阻断缺陷才放 problems，非阻断的优化建议请放可选字段 suggestions）：\n%s\n%s\n%s' % (
+        REVIEW_START, '{"verdict": "ok", "problems": [], "suggestions": [], "criteria": [{"index": 1, "result": "pass", "evidence": "证据"}]}',
         REVIEW_END) + (CHECK_MESSAGES_HINT if len(outline['modules']) > 1 else ''))
     if outline.get('professional'):
         parts.append(professional.REVIEW)
@@ -615,13 +615,17 @@ def parse_review(output, criteria_count, outline=None, idx=0):
         extra_problems, report = professional.review(value, outline, idx)
         value.pop('constraints', None)
         value.pop('report', None)
-    if type(value) is not dict or not {'verdict', 'problems', 'criteria'} <= set(value) <= {'verdict', 'problems', 'criteria', 'messages'} \
+    if type(value) is not dict or not {'verdict', 'problems', 'criteria'} <= set(value) <= {'verdict', 'problems', 'suggestions', 'criteria', 'messages'} \
             or value['verdict'] not in ('ok', 'changes'):
         raise WorkError('检查结果的格式不对')
     problems = value['problems']
     if type(problems) is not list or len(problems) > 10:
         raise WorkError('检查结果的格式不对')
     problems = [_text(p, 300, '问题') for p in problems]
+    raw_suggestions = value.get('suggestions', [])
+    if type(raw_suggestions) is not list or len(raw_suggestions) > 10:
+        raise WorkError('检查结果的格式不对')
+    suggestions = [_text(s, 300, '建议') for s in raw_suggestions]
     if value['verdict'] == 'changes' and not problems:
         raise WorkError('检查员要求修改，但没有写要改什么')
     if extra_problems:
@@ -637,7 +641,9 @@ def parse_review(output, criteria_count, outline=None, idx=0):
             raise WorkError('检查员没有逐条判断验收标准')
         seen[item['index']] = {'result': item['result'], 'evidence': _text(item['evidence'], 500, '证据')}
     return {'verdict': value['verdict'], 'problems': problems, 'criteria': [seen[n] for n in range(1, criteria_count + 1)],
-            'messages': _messages_out(value.get('messages', [])), **({'report': report} if report else {})}
+            'messages': _messages_out(value.get('messages', [])),
+            **({'suggestions': suggestions} if suggestions else {}),
+            **({'report': report} if report else {})}
 
 
 def _helpers(value):
@@ -1163,7 +1169,19 @@ class WorkLedger:
                     if begun['kind'] == 'write':
                         if type(commit) is not str or not COMMIT.match(commit):
                             raise WorkError('没能保存这一步的改动')
-                        parsed = parse_result(output)
+                        try:
+                            parsed = parse_result(output)
+                        except WorkError as err:
+                            if files and str(err) == 'AI 没有按要求的格式汇报' and isinstance(output, str) and output.strip():
+                                plain = re.sub(r'[\x00-\x1f\x7f]+', ' ', output).strip()
+                                summary = (plain[-600:] if plain else ('已完成代码改动：' + '、'.join(str(f) for f in files[:8])))[:950]
+                                parsed = {
+                                    'summary': summary,
+                                    'how_to_try': ('查看改动文件并运行自动测试验证：' + '、'.join(str(f) for f in files[:8]))[:950],
+                                    'question': None, 'parts': [], 'waiting_for': [], 'messages': [], 'handled': [], 'contract_changes': [],
+                                }
+                            else:
+                                raise
                         parsed['waiting_for'] = self._wanted(request_id, outline, begun, parsed['waiting_for'])
                     else:
                         if begun['role_id'] is None:
@@ -1218,7 +1236,7 @@ class WorkLedger:
                     self.db.execute('UPDATE work_steps SET parts=?, files=? WHERE request_id=? AND step_no=?',
                                     (json.dumps(parsed['parts'], ensure_ascii=False) if begun['role_id'] is None else None,
                                      json.dumps(files or [], ensure_ascii=False), request_id, step_no))
-                    self._send_back(request_id, module, cleaned_gate, now, last_commit=commit)
+                    self._send_back(request_id, module, cleaned_gate, now, last_commit=commit, from_gate=True)
                     return self._step_result(request_id, step_no)
                 self._deliver(request_id, outline, begun, parsed['messages'], now, handled=parsed['handled'])
                 if begun['role_id'] is None:
@@ -1282,7 +1300,10 @@ class WorkLedger:
                 self._close_step(request_id, step_no, 'changes', '\n'.join(problems)[:2000], None, now)
                 self._send_back(request_id, module, problems, now)
                 return self._step_result(request_id, step_no)
-            self._close_step(request_id, step_no, 'ok', '\n'.join(parsed['problems'])[:2000] or '没有发现问题', None, now)
+            ok_notes = '\n'.join(parsed['problems']) or (
+                ('没有发现阻断问题；建议：' + '；'.join(parsed['suggestions'])) if parsed.get('suggestions') else '没有发现问题'
+            )
+            self._close_step(request_id, step_no, 'ok', ok_notes[:2000], None, now)
             if parsed.get('report'):
                 self._module(request_id, begun['idx'], now, professional_report=json.dumps(parsed['report'], ensure_ascii=False))
             self.db.execute('DELETE FROM work_checks WHERE request_id=? AND idx=?', (request_id, begun['idx']))
@@ -1417,18 +1438,27 @@ class WorkLedger:
         joined = '|'.join(re.sub(r'\s+', ' ', str(p)).strip().lower()[:120] for p in (problems or []))
         return joined[:360]
 
-    def _send_back(self, request_id, module, problems, now, *, last_commit=None):
+    def _send_back(self, request_id, module, problems, now, *, last_commit=None, from_gate=False):
         """A check or preflight gate found problems: back to the writer for another round; after MAX_ROUNDS another AI takes it over
-        for at most MAX_RESCUES rounds (出错先自救); only then the user."""
+        for at most MAX_RESCUES rounds (出错先自救); only then the user. Up to 2 deterministic preflight gate bounces do not eat into
+        the logical review round budget before rescue."""
         extra = {'last_commit': last_commit} if last_commit is not None else {}
         prev_problems = json.loads(module['problems'])
         prev_sig = self._problem_sig(prev_problems) if prev_problems else None
         extra['last_problem_sig'] = prev_sig
         extra['gate_evidence'] = None
+        gate_bounces = 0
+        if module['rescues'] == 0:
+            gate_bounces = self.db.execute(
+                "SELECT count(*) FROM work_steps WHERE request_id=? AND idx=? AND kind='write' AND outcome='changes' "
+                "AND summary LIKE '自动体检未通过%'",
+                (request_id, module['idx']),
+            ).fetchone()[0]
+        effective_round = module['round'] - min(gate_bounces, 2)
         if module['rescues'] > 0 and module['rescues'] < MAX_RESCUES:   # the rescuer's next try
             self._module(request_id, module['idx'], now, state='waiting', failures=0, round=module['round'] + 1, problems=problems, phase=0,
                          rescues=module['rescues'] + 1, **extra)
-        elif module['rescues'] == 0 and module['round'] >= MAX_ROUNDS:   # first rescue: next() picks who takes it over
+        elif module['rescues'] == 0 and effective_round >= MAX_ROUNDS:   # first rescue: next() picks who takes it over
             self._module(request_id, module['idx'], now, state='waiting', failures=0, round=module['round'] + 1, problems=problems, phase=0,
                          rescues=1, rescue_provider=None, rescue_model=None, question=None, **extra)
         elif module['rescues'] >= MAX_RESCUES:
@@ -1678,11 +1708,12 @@ class WorkLedger:
         return {'name': module['name'], 'prompt': write_prompt(request_text, outline, idx, json.loads(module['problems']), done=done),
                 'reuse': [r['id'] for r in outline['modules'][idx]['reuse']]}
 
-    def adopt(self, request_id, idx, commit, provider, *, model=None, summary='', files=(), gate_evidence=None, now=None):
+    def adopt(self, request_id, idx, commit, provider, *, model=None, summary='', files=(), gate_evidence=None, helpers=(), now=None):
         """Adopt a winning Best-of-N arena candidate commit for module `idx` and hand it to the checking AI."""
         now = time.time() if now is None else now
         if type(idx) is not int or type(commit) is not str or not COMMIT.match(commit) or type(provider) is not str or not provider:
             raise WorkError('不支持的操作')
+        parsed_helpers = _helpers(helpers) if helpers else []
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             plan, outline = self._plan(request_id)
@@ -1692,8 +1723,17 @@ class WorkLedger:
             if module['state'] not in ('waiting', 'reviewing', 'accepting', 'failed') or any(r['idx'] == idx for r in self._running(request_id)):
                 raise WorkError('这个模块现在不能换方案（已经做好了，或正在做）')
             _, checker = self._job(outline, {**dict(module), 'phase': 0}, 'review')
-            if checker['provider'] == provider:   # the one who wrote it never checks it
-                raise WorkError('这一版是负责检查这个模块的 AI 写的，它不能检查自己写的东西，请选另一版')
+            review_override = {}
+            if checker['provider'] == provider:   # the one who wrote it never checks it; switch reviewer dynamically if another helper exists
+                alt = next((h for h in parsed_helpers if h['provider'] != provider), None)
+                if alt is None:
+                    raise WorkError('这一版是负责检查这个模块的 AI 写的，它不能检查自己写的东西，请选另一版')
+                review_override = {
+                    'rescue_provider': provider,
+                    'rescue_model': model,
+                    'rescue_review_provider': alt['provider'],
+                    'rescue_review_model': alt['model'],
+                }
             grant = self.db.execute('SELECT grant_no FROM work_grants WHERE request_id=? ORDER BY grant_no DESC LIMIT 1', (request_id,)).fetchone()
             grant_no = grant['grant_no'] if grant else 1
             number = self.db.execute('SELECT coalesce(max(step_no), 0) + 1 FROM work_steps WHERE request_id=?', (request_id,)).fetchone()[0]
@@ -1704,7 +1744,7 @@ class WorkLedger:
                              json.dumps(list(files or [])[:5000], ensure_ascii=False)))
             ev = gate_evidence.strip() if isinstance(gate_evidence, str) and gate_evidence.strip() else None
             self._module(request_id, idx, now, state='reviewing', failures=0, problems=[], last_commit=commit, phase=0,
-                         merged_commit=None, gate_evidence=ev, last_problem_sig=None)
+                         merged_commit=None, gate_evidence=ev, last_problem_sig=None, **review_override)
             if plan['finished_at'] is not None:
                 self.db.execute('UPDATE work_plans SET finished_at=NULL, applied_at=NULL WHERE request_id=?', (request_id,))
         return self.state(request_id, now=now)

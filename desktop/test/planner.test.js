@@ -243,7 +243,7 @@ test('Claude writing code may run the project tests and nothing else; planning a
     const argv = fs.readFileSync(box.log, 'utf8').match(/^argv:(.*)$/m)[1];
     const tail = ' [--allowedTools]' + planner.CLAUDE_TEST_COMMANDS.map(a => ` [${a}]`).join('');
     assert.ok(argv.endsWith(tail), argv);
-    assert.ok(planner.CLAUDE_TEST_COMMANDS.every(rule => /^Bash\((?:npm|pnpm|yarn|node --test|npx (?:vitest run|jest)|pytest|python3? -m pytest|uv run pytest)\b/.test(rule)));
+    assert.ok(planner.CLAUDE_TEST_COMMANDS.every(rule => /^Bash\((?:npm|pnpm|yarn|node --test|npx (?:tsc --noEmit|vitest run|jest)|pytest|python3? -m (?:pytest|unittest)|uv run pytest|go test|cargo (?:test|check))\b/.test(rule)));
     fs.writeFileSync(box.log, '');
     await planner.run('claude', 'x', { env: box.env });
     assert.ok(!fs.readFileSync(box.log, 'utf8').includes('--allowedTools'));

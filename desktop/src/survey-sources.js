@@ -687,11 +687,13 @@ async function fetchOpenReviewCritiques(forumId, fetcher = fetch) {
 // ---- Citation Snowballing (forward citing works & common foundational references via OpenAlex) -----------------------------
 async function snowballCitations(seedPapers = [], fetcher = fetch, { limit = 8 } = {}) {
   const out = [];
-  const seeds = seedPapers.filter(p => p.doi || p.arxiv).slice(0, 3);
+  const seeds = seedPapers.filter(p => p.doi || p.arxiv).slice(0, 4);
   for (const seed of seeds) {
     try {
-      const filter = seed.doi ? 'doi:https://doi.org/' + seed.doi : 'ids.openalex:*';
-      if (!seed.doi) continue;
+      const arxivId = !seed.doi && seed.arxiv ? String(seed.arxiv).replace(/^arXiv:/i, '').replace(/v\d+$/i, '').trim() : '';
+      const doi = seed.doi || (arxivId ? '10.48550/arXiv.' + arxivId : '');
+      if (!doi) continue;
+      const filter = 'doi:https://doi.org/' + doi;
       const meta = await getJson('https://api.openalex.org/works?filter=' + encodeURIComponent(filter) + '&per-page=1', { fetcher, retries: 0 });
       const work = meta.results?.[0];
       if (!work?.id) continue;
@@ -767,9 +769,15 @@ function shortQuery(q, role = 'code') {
   return words.slice(0, 3).join(' ');
 }
 
-async function searchMultiPlatform({ goal, queries = [], counterQueries = [], platformQueries = {}, platforms = null, limitPerPlatform = 6, from = new Date().getFullYear() - 3, fetcher = fetch, tokens = {}, cache = null, signal } = {}) {
+async function searchMultiPlatform({ goal, queries = [], counterQueries = [], platformQueries = {}, platforms = null, preferences = null, limitPerPlatform = 6, from = new Date().getFullYear() - 3, fetcher = fetch, tokens = {}, cache = null, signal } = {}) {
   const topic = classifyTopic(goal, { kind: platformQueries.kind });
-  const chosen = Array.isArray(platforms) && platforms.length ? platforms : topic.recommendedPlatforms;
+  const basePlatforms = Array.isArray(platforms) && platforms.length ? platforms : topic.recommendedPlatforms;
+  const preferred = preferences && typeof preferences.preferredFor === 'function'
+    ? preferences.preferredFor(topic.kind, 4).filter(id => CONNECTORS[id])
+    : [];
+  const chosen = preferred.length
+    ? [...new Set([...preferred, ...basePlatforms])].slice(0, Math.max(basePlatforms.length, 6))
+    : basePlatforms;
   const unique = list => [...new Set(list.map(q => clean(q, 160)).filter(Boolean))];
   const main = unique(queries);
   const counters = unique(counterQueries).filter(q => !main.includes(q)).slice(0, 2);
