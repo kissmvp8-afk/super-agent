@@ -1,0 +1,15 @@
+/* 已读小勾（read-ticks.js）：你发出的话右下角，很小，不抢眼。灰 = 已发出，蓝 = 总管已开始处理。 */
+.read-tick {
+  display: inline-flex; vertical-align: -1px; margin-left: 6px; width: 15px; height: 10px; flex: none;
+  color: color-mix(in srgb, var(--muted, #77726a) 75%, transparent);
+  transition: color var(--motion-base, 240ms) var(--ease-out, ease-out);
+  user-select: none;
+}
+.read-tick svg { width: 100%; height: 100%; overflow: visible; }
+.read-tick path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.read-tick .tick-two { opacity: 0; transform: translateX(-2px);
+  transition: opacity var(--motion-base, 240ms) var(--ease-out, ease-out), transform var(--motion-base, 240ms) var(--ease-out, ease-out); }
+.read-tick.seen { color: #4a9bd1; }
+.read-tick.seen .tick-two { opacity: 1; transform: none; }
+@media (prefers-color-scheme: dark) { .read-tick.seen { color: #6bb6e6; } }
+@media (prefers-reduced-motion: reduce) { .read-tick, .read-tick .tick-two { transition: none; } }
