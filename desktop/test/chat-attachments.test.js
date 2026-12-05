@@ -87,3 +87,43 @@ test('research topic references reach all three floors before the first survey s
   await manager.confirm(folder,{...topicPlan('研究刹车'),attachmentKey:key},{});
   assert.equal(started,true);
 });
+test('automatic cleanup removes unused copies but never one a request, message or card still names', t => {
+  const { root, store } = fixture(t);
+  const { idsIn } = require('../src/attachments');
+  const DAY = 24 * 3600 * 1000;
+  const age = (key, days) => { const dir = store.dirFor(key); const when = new Date(Date.now() - days * DAY);
+    for (const f of fs.readdirSync(dir)) fs.utimesSync(path.join(dir, f), when, when); fs.utimesSync(dir, when, when); };
+  const used = store.capture([png]);          // still on an idea card
+  const old = store.capture([png]);           // sent long ago, nobody mentions it
+  const fresh = store.capture([png]);         // sent just now, a reply may still be using it
+  store.attachFrom(old, 'req-live'); store.attachFrom(old, 'req-gone');
+  for (const k of [used, old, 'req-live', 'req-gone']) age(k, 30);
+  const keep = idsIn({ cards: { i1: { attachmentKey: used } } }, new Set(['req-live']));
+  // a request list that could not be read: only chat captures may go
+  let done = store.sweep({ keep, complete: false });
+  assert.equal(done.removed, 1);
+  assert.equal(store.list(old).length, 0); assert.equal(store.list('req-gone').length, 1);
+  done = store.sweep({ keep });
+  assert.equal(done.removed, 1);
+  assert.equal(store.list('req-gone').length, 0);
+  assert.equal(store.list(used).length, 1); assert.equal(store.list('req-live').length, 1); assert.equal(store.list(fresh).length, 1);
+  // sending a kept handle again counts as fresh use
+  age(fresh, 30); store.capture(fresh);
+  assert.equal(store.sweep({ keep: new Set() }).removed, 2, 'only the copies no one uses go (fresh is protected by its new use)');
+  assert.equal(store.list(fresh).length, 1);
+  // over the size limit: oldest unused first, recent ones and used ones stay
+  const a = store.capture([png]), b = store.capture([png]);
+  age(a, 3); age(b, 2); age(fresh, 1);
+  const c = store.capture([png]);
+  done = store.sweep({ keep: new Set([b]), maxBytes: 1 });
+  assert.equal(done.removed, 2, 'a and fresh are unused and quiet for over an hour');
+  assert.equal(store.list(a).length, 0); assert.equal(store.list(fresh).length, 0);
+  assert.equal(store.list(b).length, 1); assert.equal(store.list(c).length, 1, 'just sent: kept even over the limit');
+  // stray bytes no index names (a crash mid-save) are dropped from kept folders; foreign folders are never touched
+  fs.writeFileSync(path.join(store.dirFor(b), 'img-stray.png'), 'x'); age(b, 2);
+  fs.mkdirSync(path.join(root, 'attachments', 'not-ours'));
+  store.sweep({ keep: new Set([b]) });
+  assert.equal(fs.existsSync(path.join(store.dirFor(b), 'img-stray.png')), false);
+  assert.equal(fs.existsSync(path.join(root, 'attachments', 'not-ours')), true);
+  assert.equal(store.list(b).length, 1);
+});

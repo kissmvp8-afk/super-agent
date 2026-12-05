@@ -2246,6 +2246,24 @@ function registerActions() {
       settings,projectStore,attachReferences:(source,request)=>attachments?.attachFrom(source,request),log:(folder,m)=>projectStore.appendMessage(folder,m),notify:(folder,request)=>{ send('floors:changed',{folder,request});tellPhone('requests',request); },
       publish:async (folder,name,description)=>(await github.publish(folder,{name,description,readme:'# ' + path.basename(folder) + '\n\n' + description + '\n'})).link}),
   });
+  // Private copies of chat attachments (attachments.js) are cleaned up without asking: whatever a request, a chat message, an
+  // idea card or a research topic still names stays; the rest goes after 14 quiet days, oldest first while over 1 GiB.
+  async function sweepAttachments() {
+    if (!attachments) return;
+    const keep = new Set();
+    let complete = true;
+    for (const folder of settings.projects) {
+      try { for (const item of await callIn(folder, 'request.list', { all: true })) keep.add(item.id); }
+      catch { complete = false; }   // a request we cannot see might still use its files: only chat captures may go
+    }
+    attachmentsMod.idsIn(projectStore?.projects, keep);
+    attachmentsMod.idsIn(ideas.cards, keep);
+    attachmentsMod.idsIn(building?.floors?.data, keep);
+    const done = attachments.sweep({ keep, complete });
+    if (done.removed) diagnosticsLog.record('attachments_swept', { meta: done });
+  }
+  setTimeout(() => sweepAttachments().catch(() => {}), 5 * 60000).unref();
+  setInterval(() => sweepAttachments().catch(() => {}), 12 * 3600 * 1000).unref();
   function ideaAction(action,scope,ref,options) {
     if (scope != null && (typeof scope !== 'string' || !folderForIdea(scope))) throw new Error('项目暂未连接');
     if (!['list','read','archive','sync','confirm'].includes(action)) throw new Error('不支持的操作');

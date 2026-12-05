@@ -13,6 +13,11 @@ const TYPES = require('./attachment-types');
 const MAX_IMAGES = TYPES.maxFiles; // retained for existing callers
 const MAX_BYTES = TYPES.maxBytes;
 const REF_DIR = '.super-agent-refs';
+const OWNER_FILE = 'owner.json';   // which key a folder belongs to (folder names are hashes); written since automatic cleanup
+const DAY = 24 * 3600 * 1000;
+// Automatic cleanup (2026-12-05): every send with files leaves a private copy. Copies nobody refers to any more go after
+// 14 quiet days, and while the folder is over 1 GiB the oldest of them go first. Anything still referred to stays.
+const SWEEP = { idleMs: 14 * DAY, maxBytes: 1024 ** 3, graceMs: 3600 * 1000 };
 
 class AttachmentError extends Error {}
 
@@ -85,6 +90,7 @@ class AttachmentStore {
     if (files == null) return null;
     if (typeof files === 'string') {
       if (!/^chat-[0-9a-f-]{36}$/.test(files) || !this.readMeta(files).length) throw new AttachmentError('附件已找不到，请重新拖入');
+      this.touch(files);   // sent again: counts as fresh use, so cleanup leaves it alone
       return files;
     }
     validateAttachments(files);
@@ -110,6 +116,59 @@ class AttachmentStore {
     const dir = this.dirFor(request);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeStateJson(this.metaFile(request), list, 2);
+    const owner = path.join(dir, OWNER_FILE);
+    if (!fs.existsSync(owner)) writeStateJson(owner, { key: String(request) }, 2);
+  }
+
+  touch(request) {
+    const now = new Date();
+    try { fs.utimesSync(this.metaFile(request), now, now); } catch { /* nothing kept for it */ }
+  }
+
+  // Remove copies nobody refers to. keep: every id/key still in use (requests, chat messages, idea cards, topics...);
+  // complete=false means some of those could not be read, and then only chat captures (never a request's folder) may go.
+  // Folders touched within graceMs are never removed: a send may be using them right now.
+  sweep({ keep = [], complete = true, now = Date.now(), idleMs = SWEEP.idleMs, maxBytes = SWEEP.maxBytes, graceMs = SWEEP.graceMs } = {}) {
+    let names;
+    try { names = fs.readdirSync(this.root); } catch { return { removed: 0, bytes: 0 }; }
+    const kept = new Set([...keep].map(k => workKey(k)));
+    const folders = [];
+    let total = 0;
+    for (const name of names) {
+      if (!/^[0-9a-f]{24}$/.test(name)) continue;   // only folders this store made
+      const dir = path.join(this.root, name);
+      let stat;
+      try { stat = fs.lstatSync(dir); } catch { continue; }
+      if (!stat.isDirectory()) continue;
+      let size = 0, last = stat.mtimeMs;
+      let files = [];
+      try { files = fs.readdirSync(dir); } catch { continue; }
+      for (const f of files) {
+        try { const s = fs.lstatSync(path.join(dir, f)); size += s.size; last = Math.max(last, s.mtimeMs); } catch { /* gone */ }
+      }
+      let owner = null;
+      try { owner = JSON.parse(fs.readFileSync(path.join(dir, OWNER_FILE), 'utf8')).key; } catch { /* made before owners were written */ }
+      const used = kept.has(name);
+      if (used) this.dropStrays(dir, files, now - graceMs);
+      folders.push({ dir, size, last, used, removable: !used && (complete || /^chat-/.test(String(owner || ''))) });
+      total += size;
+    }
+    let removed = 0, bytes = 0;
+    const drop = f => { fs.rmSync(f.dir, { recursive: true, force: true }); removed += 1; bytes += f.size; total -= f.size; f.gone = true; };
+    const candidates = folders.filter(f => f.removable && now - f.last > graceMs).sort((a, b) => a.last - b.last);
+    for (const f of candidates) if (now - f.last > idleMs) drop(f);
+    for (const f of candidates) { if (total <= maxBytes) break; if (!f.gone) drop(f); }
+    return { removed, bytes };
+  }
+
+  // A crash between writing a file and its index leaves bytes the index never names.
+  dropStrays(dir, files, before) {
+    let named;
+    try { named = new Set(JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')).map(item => item.file)); } catch { return; }
+    for (const f of files) {
+      if (f === 'index.json' || f === OWNER_FILE || named.has(f)) continue;
+      try { if (fs.lstatSync(path.join(dir, f)).mtimeMs < before) fs.rmSync(path.join(dir, f), { force: true }); } catch { /* gone */ }
+    }
   }
 
   // Save one or more attachments ({ dataUrl, name, note }) for a request (keeping at most MAX_IMAGES newest).
@@ -208,4 +267,13 @@ class AttachmentStore {
   }
 }
 
-module.exports = { AttachmentStore, AttachmentError, detectImageExt, decodeDataUrl, validateAttachments, MAX_IMAGES, MAX_BYTES, REF_DIR };
+// Every short string inside saved app state (ids, keys), for sweep's keep list: whatever still mentions a key keeps it.
+function idsIn(value, out = new Set(), depth = 0) {
+  if (depth > 40 || value == null) return out;
+  if (typeof value === 'string') { if (value.length <= 200) out.add(value); }
+  else if (Array.isArray(value)) for (const v of value) idsIn(v, out, depth + 1);
+  else if (typeof value === 'object') for (const [k, v] of Object.entries(value)) { if (k.length <= 200) out.add(k); idsIn(v, out, depth + 1); }
+  return out;
+}
+
+module.exports = { AttachmentStore, idsIn, SWEEP, AttachmentError, detectImageExt, decodeDataUrl, validateAttachments, MAX_IMAGES, MAX_BYTES, REF_DIR };
