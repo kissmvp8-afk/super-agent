@@ -49,6 +49,11 @@
     ],
     "extraResources": [
       {
+        "from": "gemini-extension",
+        "to": "gemini-extension",
+        "filter": ["*.json", "*.js", "*.html"]
+      },
+      {
         "from": "tailnet/bin",
         "to": "tailnet"
       },
@@ -80,6 +85,7 @@
       ]
     },
     "nsis": {
+      "differentialPackage": false,
       "oneClick": false,
       "perMachine": false,
       "allowElevation": false,

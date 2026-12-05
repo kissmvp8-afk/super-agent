@@ -78,7 +78,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -737,6 +737,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }
   };
   const surveyTexts=(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.() ? null : require('./literature-order').readSurveySource);
+  let member;
   const documents = new Documents({
     dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff,
     experienceFor,
@@ -774,11 +775,16 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     },
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
     // 深度研究 before a survey's first comparison (deep-research.js): kept beside the floor's state and in the reading room.
-    deepResearch: researchInDepth ? async (s, signal, onStage) => {
+    deepResearch: (researchInDepth || memberExtensionFolder) ? async (s, signal, onStage) => {
       if (expertServices.offline?.()) return { by: null, offline: true, tried: [] };   // 离线模式: nothing goes out
       const dr = require('./deep-research');
       if (dr.DEPTH_TIERS[settings.surveyDepth]?.useDeepResearch === false) return { by: null, quick: true };
+      if (settings.surveyEngine === 'papers-only') return { by: null, papersOnly: true };
       const question = dr.questionFor(s.goal, (floors.stairs(s.folder, floors.floorOf(s.folder, s.request)?.id) || ''));
+      if (settings.surveyEngine === 'gemini-member') {
+        const safeQuestion = require('./redaction').lessonText(question, 4000);
+        return member.begin(s, safeQuestion, settings.surveyDepth === 'deep' ? 'deep' : 'normal');
+      }
       const result = await researchInDepth(question, signal, onStage, { folder: s.folder, request: s.request, stop: () => documents.stop(s.request) });
       if (!result?.text) return result;
       const text = dr.asMarkdown(s.goal, result);
@@ -992,9 +998,16 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     },
     context: (folder, id) => (floors.stairs(folder, floors.floorOf(folder, id)?.id)||'')+takeover.context(folder,floors.floorOf(folder,id)?.template),
     publish: async s => { if (!s.paper) syncDocument(s); await syncDelivery(s); await finishFloor(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff, s.request); },
-    changed: s => { send('floors:changed', { folder: s.folder, request: s.request });
-      if (s.status === 'waiting' && !s.waitingForTicket) notify(s.folder, '楼层需要你看一下', s.error); },
+    changed: s => {
+      member?.track(s);
+      send('floors:changed', { folder: s.folder, request: s.request });
+      if (s.status === 'waiting' && !s.waitingForTicket && s.deep?.status !== 'waiting') notify(s.folder, '楼层需要你看一下', s.error); },
   });
+  member = new (require('./gemini-member-surveys').GeminiMemberSurveys)({
+    dir: dataDir, documents, floors,
+    enabled: () => !expertServices.offline?.() && settings.surveyEngine === 'gemini-member' && settings.surveyDepth !== 'quick',
+  });
+  void member.startIfPaired().catch(() => {}); // Status and recovery remain available if the local port is busy.
   const research = new Research({
     manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff,
     experienceFor,
@@ -1084,11 +1097,20 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
 
   // 调研层读论文的设置: how many papers, Google Scholar (browser window) on/off, the optional keys of CORE / IEEE / Springer.
   // A key goes to the system keychain (secrets.js) and never back to the page.
-  const papersView = () => ({ count: settings.surveyPapers, depth: settings.surveyDepth, engine: settings.surveyEngine, counts: require('./settings').SURVEY_PAPERS, scholar: settings.scholarSearch && !scholarGuard?.()?.stoppedReason(), scholarStopped: settings.scholarSearch ? scholarGuard?.()?.stoppedReason() || null : null,
+  const papersView = () => ({ member: member.status(), count: settings.surveyPapers, depth: settings.surveyDepth, engine: settings.surveyEngine, counts: require('./settings').SURVEY_PAPERS, scholar: settings.scholarSearch && !scholarGuard?.()?.stoppedReason(), scholarStopped: settings.scholarSearch ? scholarGuard?.()?.stoppedReason() || null : null,
     keys: Object.fromEntries(require('./field-papers').KEY_IDS.map(id => [id, credentials?.has('papers-' + id) === true])), keychain: credentials?.available?.() !== false });
   handle('papers:settings', guard(async (action, value, key) => {
     const ids = require('./field-papers').KEY_IDS;
-    if (action === 'count') settings.setSurveyPapers(Number(value));
+    if (action === 'member-pair') {
+      if (expertServices.offline?.()) throw new Error('当前处于离线模式，请联网后连接 Gemini');
+      const { code, expiresAt } = await member.pair();
+      return { ...papersView(), pairing: { code, expiresAt } };
+    }
+    if (action === 'member-folder') {
+      if (!memberExtensionFolder) throw new Error('找不到随桌面版安装的浏览器扩展');
+      await openArtifact(memberExtensionFolder);
+    } else if (action === 'member-disconnect') await member.disconnect();
+    else if (action === 'count') settings.setSurveyPapers(Number(value));
     else if (action === 'depth') settings.setSurveyDepth(value);
     else if (action === 'engine') settings.setSurveyEngine(value);
     else if (action === 'scholar') { settings.setScholarSearch(value === true); if (value === true) scholarGuard?.()?.resume(); }
@@ -1100,6 +1122,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       return { ...papersView(), connectivity };
     }
     else if (action !== 'view') throw new Error('refused');
+    if (action === 'engine' || action === 'depth') member.refresh();
     return papersView();
   }));
   handle('experts:office',guard(async(action,input={})=>{
@@ -1375,6 +1398,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     // released before the move is saved, so both are written together
     const released = releaseTickets(p.folder, request, dest.id);
     floors.assign(p.folder, dest.id, request, { requestIds: await requestIds(p.folder) });
+    if (source?.template === 'survey' && dest.template !== 'survey') member.abandon(p.folder, request);
     for (const t of released) tickets.execute(p.folder, t).catch(e => notify(p.folder, '递单等待重新分派', e.message));
     const f = dest;
     if (isDocument(f.template)) {
@@ -1524,7 +1548,21 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (current?.anonymous && current.bundle && current.bundle.anonymousVersion !== 2)
         throw new Error('这份旧版匿名稿需要重新核对身份。请在论文模板旁填好要隐去的姓名和机构，再点「切换模板重编」。');
     }
-    if (['configure', 'revise-section', 'correct-evidence', 'confirm-evidence'].includes(action)) {
+    if (['member-import', 'member-retry', 'member-skip'].includes(action)) {
+      const state = documents.get(request);
+      if (state?.folder !== p.folder || state.template !== 'survey' ||
+          state.deep?.status !== 'waiting' || state.deep.by !== 'gemini-member') {
+        throw Object.assign(new Error('这份调研当前没有等 Gemini 报告'), { status: 409 });
+      }
+      if (action === 'member-skip') member.skip(p.folder, request);
+      else if (state.deep.memberState === 'running') throw new Error('Gemini 正在后台研究，完成后会自动交回报告');
+      else if (action === 'member-retry') await member.retry(p.folder, request);
+      else {
+        if (!memberClipboard) throw new Error('请在电脑上导入报告');
+        documents.acceptMemberReport(p.folder, request, memberClipboard.readText(), { jobId: state.deep.job });
+        member.abandon(p.folder, request);
+      }
+    } else if (['configure', 'revise-section', 'correct-evidence', 'confirm-evidence'].includes(action)) {
       documents.editPaper(p.folder, request, action, input || {});
     } else if (action === 'plan-rebuttal') {
       documents.planRebuttal(p.folder, request, input?.text || '');
@@ -1649,6 +1687,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if(!['view','start','supply','revise-section'].includes(input.action))throw Object.assign(new Error('这一步请在电脑上做'),{status:403});
       if(!isDocument(floors.floorOf(folder,id(input.request))?.template))throw Object.assign(new Error('这里没有这份报告'),{status:404});
       const d=documents.get(input.request);
+      if (input.action !== 'view' && d?.deep?.by === 'gemini-member' && d.deep.status === 'waiting') {
+        throw Object.assign(new Error('请在电脑上处理 Gemini 会员调研报告'), { status: 403 });
+      }
       // 「重新试一次」 is offered only where the computer offers it: the step stopped on an error
       if(input.action==='start' && (!d?.error || ['setup','queued','done'].includes(d.status)))throw Object.assign(new Error('现在没有出错的步骤'),{status:409});
       const extra=input.action==='supply'?{note:String(input.input?.note||'')}:input.action==='revise-section'?{index:input.input?.index,note:String(input.input?.note||'')}:null;
@@ -1847,7 +1888,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }finally{maintaining=false;}
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
-  return { machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { member, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };

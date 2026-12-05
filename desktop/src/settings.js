@@ -17,6 +17,11 @@ const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
 const HANDS_OFF = ['watch', 'easy', 'full'];
 const DISPATCH_MODES = ['save', 'balanced', 'quality'];   // 派活旋钮 (costs.js): 省钱 / 均衡 / 质量优先
 const { ENGINES, DEPTH_TIERS } = require('./deep-research');
+function surveyEngineId(id) {
+  if (typeof id !== 'string') return null;
+  if (id === 'gemini') return 'gemini-browser'; // saved before the member extension: keep the same browser profile
+  return ['gemini-member', 'gemini-browser', 'papers-only'].includes(id) || Object.hasOwn(ENGINES, id) ? id : null;
+}
 const SURVEY_PAPERS = [12, 30, 45, 50, 100];   // 调研开工前读多少篇论文 (field-papers.js)
 const CLEANING_FREQUENCIES = ['daily','weekly','monthly','off'];
 const CUSTOM_ROLE_ID = /^r-[0-9a-f]{16}$/;
@@ -183,14 +188,15 @@ class Settings {
   // 调研开工前读多少篇论文 (2026-11-30): the most recent related papers a survey floor reads before judging the direction.
   get surveyPapers() { return this.value.surveyPapers ?? DEPTH_TIERS[this.surveyDepth].paperLimit; }
   get surveyDepth() { return this.value.surveyDepth || 'standard'; }
-  get surveyEngine() { return this.value.surveyEngine || 'gemini'; }
+  get surveyEngine() { return this.value.surveyEngine || 'gemini-member'; }
   setSurveyDepth(depth) {
     if (!Object.hasOwn(DEPTH_TIERS, depth)) throw new Error('调研深度不对');
     this._save({ ...this.value, surveyDepth: depth });
   }
   setSurveyEngine(engine) {
-    if (!Object.hasOwn(ENGINES, engine)) throw new Error('调研服务不对');
-    this._save({ ...this.value, surveyEngine: engine });
+    const id = surveyEngineId(engine);
+    if (!id) throw new Error('调研服务不对');
+    this._save({ ...this.value, surveyEngine: id });
   }
   setSurveyPapers(n) {
     if (!SURVEY_PAPERS.includes(n)) throw new Error('refused');
@@ -279,8 +285,11 @@ function load(file) {
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}),
-    ...(Object.hasOwn(DEPTH_TIERS, raw.surveyDepth) ? { surveyDepth: raw.surveyDepth } : {}),
-    ...(Object.hasOwn(ENGINES, raw.surveyEngine) ? { surveyEngine: raw.surveyEngine } : {}),
+    ...(raw.surveyDepth == null || raw.surveyDepth === '' ? {} : {
+      surveyDepth: typeof raw.surveyDepth === 'string' && Object.hasOwn(DEPTH_TIERS, raw.surveyDepth) ? raw.surveyDepth : 'quick',
+    }),
+    // Only a new, unset profile uses the new default. An explicit unrecognized choice never opts anyone into an external account.
+    surveyEngine: raw.surveyEngine == null || raw.surveyEngine === '' ? 'gemini-member' : surveyEngineId(raw.surveyEngine) || 'papers-only',
     ...(SURVEY_PAPERS.includes(raw.surveyPapers) ? { surveyPapers: raw.surveyPapers } : {}),
     ...(typeof raw.scholarSearch === 'boolean' ? { scholarSearch: raw.scholarSearch } : {}) };
 }

@@ -70,7 +70,8 @@
   const roleShares = new Map();   // role id -> {busy} | {preview} | {error} | {url}: sharing a role
   let publicRoles = null;    // the roles other people shared (public library), when the user asked to see them
   let detected = null;
-  let picked = new Set();
+  const providerEdits = new Map();   // only the boxes the user touched in this drawer
+  let loadingProviderChoices = Promise.resolve();
   let editing = false;
   let term = null, fit = null, terminalId = null, terminalFor = null;
   let current = null;        // the request whose outline is open
@@ -1550,13 +1551,20 @@
         button('← 返回项目', 'link', () => { documentOpen = null; current = null; renderMain(); refresh(); }),
         el('span', 'note', d.paper ? '写作层 · 论文写作' : d.template === 'survey' ? '调研层 · 调研报告' : '写作层 · 楼层报告'),
       );
-      const statusText = d.status === 'setup' ? '确认目录后开始分章写作'
+      const memberReport = d.deep?.by === 'gemini-member' && d.deep.status === 'waiting';
+      const memberState = memberReport && (d.deep.memberState || 'blocked');
+      const statusText = memberReport ? ({
+        running: d.deep.reason || 'Gemini 会员研究助手正在处理这份课题。报告送回后会自动继续。',
+        connect: '首次使用需要连接常用浏览器。连接后，这份课题会自动继续。',
+        blocked: d.deep.reason || '还没收到这份会员报告，可以先核对上次的进度。',
+      }[memberState])
+        : d.status === 'setup' ? '确认目录后开始分章写作'
         : d.status === 'queued' ? '等下层交付后自动开工'
         : d.status === 'done' ? '已完成独立复核'
         : d.waitingForTicket ? '正在等待其他楼层交付所需资料或实验'
         : d.error || (d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料');
       const hero = el('section', 'card doc-hero');
-      const trouble = d.error && !['setup', 'queued', 'done'].includes(d.status)
+      const trouble = !memberReport && d.error && !['setup', 'queued', 'done'].includes(d.status)
         ? troubleCard(d.error, { key: 'doc:' + id, retry: () => renderDocument('start') }) : null;
       hero.append(el('h2', '', d.paper?.title || d.goal), trouble || el('p', d.error ? 'error' : 'muted', statusText));
       if (d.paper && Array.isArray(d.paper.sections) && d.paper.sections.length) {
@@ -1607,6 +1615,26 @@
         });
         return b;
       };
+
+      if (memberReport) {
+        const card = el('section', 'card');
+        if (memberState === 'connect') {
+          card.append(docMemberPanel, docAct('这次仅检索论文', 'link', 'member-skip'));
+          renderMemberPanel(docMemberPanel);
+        } else if (memberState === 'blocked') {
+          const actions = el('div', 'doc-actions');
+          actions.append(docAct('核对上次进度并继续', 'primary', 'member-retry'), docAct('跳过会员报告，继续查论文', 'link', 'member-skip'));
+          const manual = el('details', 'doc-revise');
+          manual.append(el('summary', '', '已有这份报告？'),
+            el('p', 'note', '在 Gemini 中复制这份课题的完整报告和引用链接，再从剪贴板导入。'),
+            docAct('从剪贴板导入这份报告', 'secondary', 'member-import'));
+          card.append(actions, manual);
+        }
+        const question = el('details', 'doc-revise');
+        question.append(el('summary', '', '查看交给 Gemini 的课题'), el('p', 'document-text', d.deep.question));
+        card.append(question);
+        shell.append(card);
+      }
 
       if (d.status === 'setup') {
         const setup = el('section', 'card doc-setup');
@@ -1822,8 +1850,8 @@
         }
         shell.append(supplied);
       }
-      const canSupplyDoc = (d.error && !['setup', 'queued', 'done'].includes(d.status))
-        || (!d.paper && ['waiting', 'idle', 'done'].includes(d.status) && !d.waitingForTicket);
+      const canSupplyDoc = !memberReport && ((d.error && !['setup', 'queued', 'done'].includes(d.status))
+        || (!d.paper && ['waiting', 'idle', 'done'].includes(d.status) && !d.waitingForTicket));
       if (canSupplyDoc) {
         const files = [];
         const wrap = d.error ? el('section', 'card') : el('details', 'doc-revise');
@@ -1868,11 +1896,12 @@
         shell.append(wrap);
       }
       const foot = el('div', 'doc-actions');
-      if (['waiting', 'idle'].includes(d.status) && !d.waitingForTicket) foot.append(docAct('继续这一步', 'primary', 'start'));
+      if (['waiting', 'idle'].includes(d.status) && !d.waitingForTicket && !memberReport) foot.append(docAct('继续这一步', 'primary', 'start'));
       if (d.status === 'done') foot.append(docAct(d.vault ? '同步到 Obsidian' : '存到我的 Obsidian', 'link', 'sync'));
       if (foot.childElementCount) shell.append(foot);
 
       box.replaceChildren(shell);
+      if (memberState === 'connect') refreshMemberConnection();
     } catch (e) { showToast(plainError(e)); }
     finally { if (isAct) docBusy = false; }
   }
@@ -1926,13 +1955,15 @@
     show(ui.summary, !open);
     ui.summaryText.textContent = '你有：' + have.map(p => p.name).join('、');
     ui.choices.replaceChildren(...state.providers.map(p => {
-      const label = el('label', 'choice' + (picked.has(p.id) ? ' on' : ''));
+      const checked = providerEdits.get(p.id) ?? p.chosen;
+      const label = el('label', 'choice' + (checked ? ' on' : ''));
       label.dataset.id = p.id;
       const box = document.createElement('input');
       box.type = 'checkbox';
-      box.checked = picked.has(p.id);
+      box.checked = checked;
       box.addEventListener('change', () => {
-        if (box.checked) picked.add(p.id); else picked.delete(p.id);
+        editing = true;
+        providerEdits.set(p.id, box.checked);
         label.classList.toggle('on', box.checked);
         ui.saveChoices.disabled = sameAsSaved();
       });
@@ -1945,13 +1976,15 @@
   }
 
   function sameAsSaved() {
-    const saved = chosen().map(p => p.id);
-    return saved.length === picked.size && saved.every(id => picked.has(id));
+    return state.providers.every(p => !providerEdits.has(p.id) || providerEdits.get(p.id) === p.chosen);
   }
 
   ui.editChoices.addEventListener('click', () => { editing = true; renderChoices(); });
   ui.saveChoices.addEventListener('click', async () => {
-    state = await api.chooseProviders([...picked]);
+    await loadingProviderChoices;   // include saved choices even if the user clicks before the opening IPC reply
+    const selected = state.providers.filter(p => providerEdits.get(p.id) ?? p.chosen).map(p => p.id);
+    state = await api.chooseProviders(selected);
+    providerEdits.clear();
     editing = false;
     renderAll();
     detected = await api.detectProviders();
@@ -2446,11 +2479,109 @@
   };
   // 调研层读论文的设置（floor-actions.js papers:settings）
   const PAPER_KEYS = { core: ['CORE', '开放全文最多'], ieee: ['IEEE Xplore', '电子、机器人方向'], springer: ['Springer Nature', 'Springer 旗下期刊'] };
-  function renderPapers(v) {
+  const docMemberPanel = el('div');
+  const memberSettingsPanel = $('papers-member-help');
+  let memberStatus = null, memberPairing = null, copiedPairing = false;
+  let memberPoll = null, memberReading = false, memberBusy = false, memberGeneration = 0;
+
+  function renderMemberPanel(box) {
+    const paired = memberStatus?.paired === true;
+    const valid = memberPairing && memberPairing.expiresAt > Date.now();
+    const key = JSON.stringify([paired, memberStatus?.listening, valid && memberPairing.expiresAt, Boolean(memberPairing), copiedPairing, memberBusy]);
+    if (box.dataset.memberView === key) return;
+    box.dataset.memberView = key;
+    const inSettings = box === memberSettingsPanel;
+    const row = el('div', 'doc-actions');
+    const nodes = [];
+    if (paired) {
+      nodes.push(el('p', 'muted', memberStatus.listening
+        ? '浏览器扩展已配对。保持已登录 Gemini 的浏览器打开，报告会自动送回。'
+        : '浏览器扩展已配对，电脑端的连接服务还未就绪。'));
+      if (inSettings) row.append(button('断开扩展连接', 'link', () => memberAction('member-disconnect'), memberBusy));
+    } else {
+      if (inSettings) nodes.push(el('p', 'muted', '连接一次常用浏览器，标准和深入调研会自动使用已登录的 Gemini 会员。'));
+      if (valid) {
+        const steps = el('ol', 'note');
+        for (const step of [
+          '在已登录 Gemini 的 Chrome 打开 chrome://extensions，或在 Edge 打开 edge://extensions，启用“开发者模式”。',
+          '选择“加载已解压的扩展程序”，选下方按钮打开的文件夹。',
+          '从浏览器的扩展菜单打开“Super Agent · Gemini 研究助手”，输入下方配对码。',
+        ]) steps.append(el('li', '', step));
+        const code = el('strong', '', memberPairing.code);
+        code.setAttribute('aria-label', '六位配对码 ' + memberPairing.code);
+        const line = el('p');
+        line.append('配对码 ', code, ' · ', new Date(memberPairing.expiresAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }), ' 到期');
+        nodes.push(steps, line);
+        row.append(button('打开扩展文件夹', 'secondary', () => memberAction('member-folder'), memberBusy),
+          button(copiedPairing ? '已复制配对码' : '复制配对码', 'link', async () => {
+            const value = memberPairing?.code;
+            if (!value) return;
+            try {
+              // The sandbox denies background clipboard access. This click copies the visible selection.
+              window.getSelection().selectAllChildren(code);
+              if (!document.execCommand('copy')) await navigator.clipboard.writeText(value);
+              if (value === memberPairing?.code) { copiedPairing = true; drawMemberConnection(); }
+            } catch { showToast('已选中配对码，请用系统的“复制”。'); }
+          }, memberBusy));
+      } else {
+        if (memberPairing) nodes.push(el('p', 'note', '配对码已过期。'));
+        row.append(button(memberPairing ? '获取新的配对码' : '连接浏览器扩展', 'secondary', () => memberAction('member-pair'), memberBusy));
+      }
+    }
+    if (row.childElementCount) nodes.push(row);
+    box.replaceChildren(...nodes);
+  }
+  function drawMemberConnection() {
+    renderMemberPanel(memberSettingsPanel);
+    if (docMemberPanel.isConnected) renderMemberPanel(docMemberPanel);
+    clearTimeout(memberPoll);
+    const visible = !document.hidden && [memberSettingsPanel, docMemberPanel].some(box => !box.hidden && box.getClientRects().length);
+    if (visible && memberPairing?.expiresAt > Date.now()) memberPoll = setTimeout(refreshMemberConnection, 2000);
+  }
+  function receiveMemberView(view) {
+    if (!view?.member) return;
+    const justPaired = view.member.paired && !memberStatus?.paired;
+    if (memberStatus && memberStatus.paired !== view.member.paired) ++memberGeneration;
+    memberStatus = view.member;
+    if (memberStatus.paired) { memberPairing = null; copiedPairing = false; }
+    else if (view.pairing) { memberPairing = view.pairing; copiedPairing = false; }
+    drawMemberConnection();
+    if (justPaired && documentOpen && docMemberPanel.isConnected) renderDocument();
+  }
+  async function refreshMemberConnection() {
+    if (memberReading || memberBusy || document.hidden) return;
+    memberReading = true;
+    const version = memberGeneration;
+    try {
+      const view = await api.papers('view');
+      if (version === memberGeneration) receiveMemberView(view);
+    } catch { /* An outstanding pairing is checked again while its code is visible. */ }
+    finally { memberReading = false; drawMemberConnection(); }
+  }
+  async function memberAction(action) {
+    if (memberBusy) return;
+    ++memberGeneration;
+    memberBusy = true;
+    drawMemberConnection();
+    try {
+      const view = await api.papers(action);
+      if (action === 'member-disconnect') { memberPairing = null; copiedPairing = false; }
+      receiveMemberView(view);
+    } catch (error) { showToast(plainError(error)); }
+    finally { memberBusy = false; drawMemberConnection(); }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && memberPairing && [memberSettingsPanel, docMemberPanel].some(box => box.getClientRects().length))
+      refreshMemberConnection();
+    else drawMemberConnection();
+  });
+  function renderPapers(v, memberCurrent) {
     if (!v) return;
     $('papers-depth').value = v.depth || 'standard';
-    $('papers-engine').value = v.engine || 'gemini';
+    $('papers-engine').value = v.engine || 'gemini-member';
     $('papers-engine-label').hidden = v.depth === 'quick';
+    memberSettingsPanel.hidden = v.depth === 'quick' || $('papers-engine').value !== 'gemini-member';
+    if (memberCurrent) receiveMemberView(v);
     const count = $('papers-count');
     count.replaceChildren(...v.counts.map(n => new Option(String(n), String(n))));
     count.value = String(v.count);
@@ -2472,7 +2603,11 @@
     }
   }
   async function papersDo(action, value, key) {
-    try { renderPapers(await api.papers(action, value, key)); } catch (error) { showToast(plainError(error)); }
+    const version = memberGeneration;
+    try {
+      const view = await api.papers(action, value, key);
+      renderPapers(view, version === memberGeneration && !memberBusy);
+    } catch (error) { showToast(plainError(error)); }
   }
   $('papers-settings').addEventListener('toggle', () => { if ($('papers-settings').open) papersDo('view'); });
   $('papers-depth').onchange = e => papersDo('depth', e.target.value);
@@ -3530,13 +3665,15 @@
   }
   async function openHelpers() {
     const seq = ++helpersOpenSeq;
-    picked = new Set(chosen().map(p => p.id));
-    renderDrawer();   // instant skip if already rendered with current state; otherwise paints before glide starts
+    const discardDraft = providerEdits.size > 0;
+    providerEdits.clear();
+    renderDrawer(discardDraft);
     glide(ui.helpers, true);
-    const [freshState, updateList] = await Promise.all([api.state(), api.listUpdates(), afterMotion(ui.helpers, 360)]);
+    loadingProviderChoices = api.state().then(fresh => {
+      if (seq === helpersOpenSeq && !ui.helpers.hidden) state = fresh;
+    });
+    const [, updateList] = await Promise.all([loadingProviderChoices, api.listUpdates(), afterMotion(ui.helpers, 360)]);
     if (seq !== helpersOpenSeq || ui.helpers.hidden) return;
-    state = freshState;
-    picked = new Set(chosen().map(p => p.id));
     updating.clear();
     for (const u of updateList) updating.set(u.id, u);
     renderDrawer();
@@ -3775,6 +3912,7 @@
   // ---- 设置: 派活和花钱, notes and papers, 高级 (2026-12-01: moved out of the AI 助手 drawer, where nobody looked for them) ------------
   async function openSettings() {
     glide(ui.settings, true);
+    if ($('papers-settings').open) papersDo('view');
     try { state = await api.state(); } catch {}
     renderCost();
     renderRoles();

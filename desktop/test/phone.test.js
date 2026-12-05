@@ -861,13 +861,20 @@ test('the report page of a survey or writing floor: the phone looks without path
     assert.deepEqual(calls[0].slice(0, 2), ['floor-document', { request: 'r1', action: 'view', input: null }]);
     assert.equal((await api({ action: 'start' })).status, 403);
     t.link.allowStart = true;
-    for (const bad of [{ action: 'configure' }, { action: 'pdf' }, { action: 'supply' }, { action: 'supply', note: 'x'.repeat(1300) },
+    for (const bad of [{ action: 'configure' }, { action: 'pdf' }, { action: 'member-open' }, { action: 'member-import' }, { action: 'member-skip' },
+      { action: 'supply' }, { action: 'supply', note: 'x'.repeat(1300) },
       { action: 'revise-section', note: '短一点' }, { action: 'revise-section', note: '短一点', index: -1 }, { request: '../x' }])
       assert.equal((await api(bad)).status, 400, JSON.stringify(bad));
     assert.equal((await api({ action: 'supply', note: '补上出处', files: ['/etc/passwd'] })).status, 200);
     assert.deepEqual(calls.at(-1)[1], { request: 'r1', action: 'supply', input: { note: '补上出处' } });
     assert.equal((await api({ action: 'revise-section', note: '精简', index: 0 })).status, 200);
     assert.deepEqual(calls.at(-1)[1], { request: 'r1', action: 'revise-section', input: { index: 0, note: '精简' } });
+    doc.template = 'survey';
+    doc.status = 'waiting';
+    doc.deep = { by: 'gemini-member', status: 'waiting', memberState: 'running', file: '/private/report.md', url: 'https://private.example/secret' };
+    const waiting = await api({ action: 'view' });
+    assert.deepEqual(waiting.json.deep, { by: 'gemini-member', status: 'waiting', memberState: 'running' });
+    assert.doesNotMatch(waiting.text, /private\.example|private\/report/);
   } finally { await t.cleanup(); }
 });
 
