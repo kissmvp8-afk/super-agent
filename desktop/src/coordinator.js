@@ -331,7 +331,9 @@ function shouldNotify({ eventKind, notifyMode = 'action_only', windowFocused = f
 // It reads every message of the project, sorts it and answers briefly, so it should be quick, cheap and good at Chinese rather than
 // the strongest coder; it writes no code, so the "writer and checker differ" rule does not apply. Model id from `agy models`
 // (gemini-4-hydrogen-low / -medium / -high / -xhigh), as reported for agy 1.5.8 and 1.5.16; not yet checked on the user's Mac.
-const COORDINATOR_DEFAULT = Object.freeze({ provider: 'antigravity', model: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen High' });
+// 2026-12-05 (the user: 总管思考时间莫名其妙地长): routine turns think at the Low level. High made every 「好」「进度呢」 a long think;
+// corrections, trade-offs, long asks and pictures still go to tier 'deep' (classifyCoordinatorTurn), and answers on a card used Low already.
+const COORDINATOR_DEFAULT = Object.freeze({ provider: 'antigravity', model: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen Low' });
 // Fast Q&A ranking for routine coordinator turns (low latency & quota-friendly).
 const FAST_COORDINATOR_RANKING = Object.freeze(['antigravity', 'deepseek', 'claude', 'glm', 'codex', 'kimi', 'grok']);
 const DEEP_REASON_RE = /(?:方案对比|对比.{0,12}方案|权衡|架构|技术路线|研究思路|实验设计|怎么设计|选哪个|可行性|根因|推导|证明|收敛|消融|基线设计|论文结构|投稿|拆解成|拆分一下|风险评估|利弊|优缺点)/;
@@ -409,6 +411,21 @@ function pickCoordinatorJob(availableAgents, preference = null, plannerId = null
     || availableAgents.find(a => !held.includes(a.id)) || availableAgents[0];
   return { provider: stand.id, model: providers.modelFor(stand.id, 'normal'), level: 'fast', tier: 'fast',
     switched: gemini ? 'Gemini 的额度快用完了' : 'Gemini 还没连上' };
+}
+
+// Small talk said to the project 总管 needs no AI (2026-12-05, the user: simple turns should be answered at once). A greeting always;
+// thanks or an 「好的」 only when the 总管's last words asked nothing (then it is an answer to that question and goes to the AI).
+const GREETING_RE = /^(?:你好|您好|哈喽|嗨|hi|hello|在吗|在不在|早上好|早安|中午好|下午好|晚上好)[呀啊吗呢～~。！!?？\s]*$/i;
+const THANKS_RE = /^(?:谢谢(?:你|啦|了)?|多谢|感谢|辛苦(?:了|啦)?|好的?(?:的|吧|嘞|啦)?|嗯+|嗯嗯|收到|知道了|明白(?:了)?|了解|ok|okay|行|可以|没问题|👍)[呀啊～~。！!\s]*$/i;
+function smallTalk(text, lastCoordinator = null) {
+  const s = String(text || '').trim();
+  if (!s || s.length > 12) return null;
+  if (GREETING_RE.test(s)) return '你好，我在。想做什么、想问进度，直接说就行。';
+  if (!THANKS_RE.test(s)) return null;
+  const last = lastCoordinator && typeof lastCoordinator === 'object' ? lastCoordinator : null;
+  const asked = last && (/[？?]/.test(String(last.text || '')) || ['propose', 'route-ask', 'prep', 'github-offer', 'needs'].includes(last.kind));
+  if (asked) return null;
+  return /谢|辛苦/.test(s) ? '不客气，有新情况我会在这里告诉你。' : '好，有新情况我会在这里告诉你。';
 }
 
 function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst }) {
@@ -676,6 +693,7 @@ module.exports = {
   cleanSeed,
   seedRequest,
   coordinatorPrompt,
+  smallTalk,
   parseCoordinatorOutput,
   statusQueryScope,
   heuristicTriage,
