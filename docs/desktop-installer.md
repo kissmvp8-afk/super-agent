@@ -18,6 +18,14 @@
 
 清单在 `desktop/build/runtimes.json`；`desktop/build/fetch-runtimes.js` 下载并逐个核对 sha256，**没固定或对不上就停止打包**。
 
+## Windows 下载体积与更新
+
+Windows 端每次更新都下载完整的 `.exe`，核对配套的 `.sha256` 后才交给用户安装。安装包内含可离线使用的 Python、Node.js、npm 和 Git Bash。[更新下载逻辑](../desktop/src/app-update.js)
+
+打包配置把 NSIS 的 `differentialPackage` 设为 `false`，让 7z 跨文件压缩。Git for Windows 中多个命令含有相同的程序代码，可以一起压缩；安装后各个命令仍有各自的文件。这样缩小的是下载量，代价是打包和解压可能需要更多时间或内存。[打包配置](../desktop/package.json)
+
+将来启用差分更新时，需要同时恢复差分打包、发布对应版本的块映射（`.blockmap`），并让更新器按映射下载差异、校验重建后的整包、失败时回退到完整下载。过渡版本的旧安装包可能没有块映射，必须保留整包更新路径。
+
 ## 装好之后
 
 * 软件只用自己带的这三样，不改电脑上已有的 Python、Node.js、Git，也不用它们。

@@ -34,6 +34,18 @@ function pivotNeeds(pivot) {
     text: [sentence(pivot.words), '规划建议' + action, sentence(pivot.verdict.reason)].filter(Boolean).join('，') + '。' }];
 }
 
+function memberReportState(document) {
+  if (document?.deep?.by !== 'gemini-member' || document.deep.status !== 'waiting') return null;
+  return ['running', 'connect', 'blocked'].includes(document.deep.memberState) ? document.deep.memberState : 'manual';
+}
+
+function memberReportNeed(state) {
+  if (state === 'connect') return { kind: 'gemini-member-connect', words: '请在电脑上连接 Gemini 会员浏览器扩展' };
+  if (state === 'blocked') return { kind: 'gemini-member-report', words: 'Gemini 会员调研暂时无法继续，请在电脑上查看原因' };
+  if (state === 'manual') return { kind: 'gemini-member-report', words: '请带回 Gemini 网页会员的调研报告' };
+  return null;
+}
+
 function requestNeeds(item, planning = false) {
   const work = item.work,
     attention = item.attention || {};
@@ -122,7 +134,7 @@ function districtView(projects, state) {
   }
   // Requests set aside by 「这条先放 3 天」 (request-snooze.js): folder -> [request id]. What they wait for leaves the list until the
   // day; its ids are kept apart (held) so the phone does not take it for news when it comes back (the reminder says it once).
-  const held = [];
+  const held = new Set();
   for (const p of projects) {
     const project = projectId(p.folder),
       place = { project, projectName: p.name },
@@ -134,9 +146,13 @@ function districtView(projects, state) {
       const at = { ...place, ...floor, request: room.id };
       rooms.set(room.id, at);
       for (const need of needs) {
-        const key = [project, room.id, need.kind, need.card ?? need.item ?? need.pivot ?? need.module ?? need.round ?? (need.requests ? need.requests.join('+') : '')].join(':');
-        if (aside.has(room.id)) held.push(key);
-        else add(key, need.kind, need.words, at, {
+        // Pairing the extension once unblocks every survey on this computer. Keep one stable notification linked to a waiting room.
+        const connection = need.kind === 'gemini-member-connect';
+        const key = connection ? need.kind : [project, room.id, need.kind, need.card ?? need.item ?? need.pivot ?? need.module ?? need.round ?? (need.requests ? need.requests.join('+') : '')].join(':');
+        if (connection && items.some(it => it.id === key)) continue;
+        if (aside.has(room.id)) { held.add(key); continue; }
+        held.delete(key);
+        add(key, need.kind, need.words, at, {
           text: need.text || (need.issues?.length ? need.issues.join('；') : String(room.text || '').slice(0, 180)),
           module: need.module ?? null,
           ...(need.card ? { card: need.card, options: need.options, recommended: need.recommended } : {}),
@@ -243,7 +259,7 @@ function districtView(projects, state) {
     items: shown,
     unseen: shown.filter(it => !it.seen).length,
     ids: [...items.map(it => it.id), ...held],
-    held,
+    held: [...held],
     name: state.districtName || '我的小区',
     patrolAt: state.patrolAt || null,
     cleaning: state.cleaner?.last || null,
@@ -272,4 +288,4 @@ function districtReport(projects, state, spentFor, named = null) {
   }
   return {reply:lines.join('\n'),links,choices:[]};
 }
-module.exports = { NOTICE_KINDS, decisionTier, mergeFieldVerdicts, districtView, districtReport, requestNeeds, pivotNeeds, splitNeeds, projectId, patrolId };
+module.exports = { NOTICE_KINDS, decisionTier, mergeFieldVerdicts, districtView, districtReport, requestNeeds, memberReportState, memberReportNeed, pivotNeeds, splitNeeds, projectId, patrolId };

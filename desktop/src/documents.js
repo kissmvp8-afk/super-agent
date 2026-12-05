@@ -3,6 +3,8 @@ const { writeStateJson } = require('./state-json');
 const { FloorRuns } = require('./floor-runs');
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
+const vaultFiles = require('./vault-files');
 const paperWork = require('./paper-work');
 const paper = require('./paper');
 const evidence = require('./research-evidence');
@@ -13,6 +15,12 @@ const deepResearch = require('./deep-research');
 const fieldPapers = require('./field-papers');
 
 const isDocument = id => id === 'survey' || id === 'writing';
+function memberJobId(id) {
+  if (id == null) return null;
+  if (typeof id !== 'string' || !id.trim() || id.length > 256 || /[\x00-\x1f]/.test(id))
+    throw Object.assign(new Error('会员调研任务编号无效'), { status: 400 });
+  return id;
+}
 function words(value, max = 1800) {
   if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error('报告内容不完整，请重新生成');
   return value.trim();
@@ -134,6 +142,10 @@ class Documents extends FloorRuns {
       delete s.surveySearch;
     }
     s.error = null;
+    if (s.deep?.status === 'waiting') {
+      this.save(s);
+      return s;
+    }
     s.status = 'idle';
     this.save(s);
     this.resume(id);
@@ -188,12 +200,72 @@ class Documents extends FloorRuns {
     return s;
   }
 
+  _awaitingMember(folder, id) {
+    const s = this._document(folder, id);
+    if (s.request !== id || s.template !== 'survey' || s.status !== 'waiting' ||
+        s.deep?.status !== 'waiting' || s.deep.by !== 'gemini-member')
+      throw Object.assign(new Error('这份调研现在没有等会员报告'), { status: 409 });
+    return s;
+  }
+
+  memberProgress(folder, id, memberState, reason = '', jobId = null) {
+    const s = this._awaitingMember(folder, id);
+    const job = memberJobId(jobId);
+    if (s.deep.job && job && s.deep.job !== job) throw Object.assign(new Error('会员调研任务已经变更'), { status: 409 });
+    if (!['running', 'connect', 'blocked'].includes(memberState)) throw Object.assign(new Error('会员调研状态无效'), { status: 400 });
+    const note = require('./redaction').lessonText(reason, 200);
+    if (s.deep.memberState !== memberState || (s.deep.reason || '') !== note || (job && s.deep.job !== job)) {
+      s.deep.memberState = memberState;
+      if (job) s.deep.job = job;
+      if (note) s.deep.reason = note;
+      else delete s.deep.reason;
+      this.save(s);
+    }
+    return s;
+  }
+
+  acceptMemberReport(folder, id, input, { source = 'clipboard', links = [], jobId = null } = {}) {
+    const s = this._awaitingMember(folder, id);
+    const job = memberJobId(jobId);
+    if (s.deep.job && s.deep.job !== job) throw Object.assign(new Error('这份报告不属于当前会员调研任务'), { status: 409 });
+    if (typeof input === 'string' && input.length <= deepResearch.MEMBER_REPORT_LIMIT &&
+        input.trim().replace(/\s+/g, ' ') === s.deep.question.trim().replace(/\s+/g, ' '))
+      throw Object.assign(new Error('剪贴板里还是课题，请先复制 Gemini 生成的报告正文'), { status: 400 });
+    const automatic = source === 'extension';
+    const report = deepResearch.memberReport(input, automatic ? links : []);
+    // Publish the complete private file before referencing it. A retry after a crash reuses
+    // identical content, and a later requested re-research cannot overwrite the earlier original.
+    const hash = createHash('sha256').update(report.text).digest('hex');
+    const parts = ['member-reports', id + '-' + hash + '.md'];
+    vaultFiles.write(this.dir, parts, report.text, { onlyMissing: true });
+    s.deep = { status: 'done', by: 'gemini-member', source: automatic ? 'extension' : 'clipboard', ...(job ? { job } : {}),
+      file: vaultFiles.locate(this.dir, parts), links: report.links, at: Date.now() };
+    return this._continueSurvey(s);
+  }
+
+  skipMemberReport(folder, id) {
+    const s = this._awaitingMember(folder, id);
+    s.deep = { status: 'none', by: 'gemini-member', skipped: true, ...(s.deep.job ? { job: s.deep.job } : {}), at: Date.now() };
+    return this._continueSurvey(s);
+  }
+
+  _continueSurvey(s) {
+    s.status = 'running';
+    s.error = null;
+    this.save(s);
+    this.resume(s.request);
+    return s;
+  }
+
   // 深度研究 (deep-research.js): once per survey, before its first comparison; a redraft reads the same report. s.deep keeps who
   // did it and where the report is, not the report itself (it can be long).
   async researchFirst(s, signal) {
-    if (s.template !== 'survey' || !this.deepResearch || s.step !== 'draft' || s.deep?.status === 'done' || s.deep?.status === 'none') return;
-    if (!s.reResearch && this.followup?.(s)) return;
-    s.deep = { status: 'running', by: null, at: Date.now() };
+    if (s.deep?.status === 'waiting') return false;
+    if (s.template !== 'survey' || !this.deepResearch || s.step !== 'draft' || s.deep?.status === 'done' || s.deep?.status === 'none') return true;
+    if (!s.reResearch && this.followup?.(s)) return true;
+    // Keep the generation if the app stopped after enqueue but before recording the waiting job.
+    const at = s.deep?.status === 'running' && Number.isFinite(s.deep.at) ? s.deep.at : Date.now();
+    s.deep = { status: 'running', by: null, at };
     this.save(s);
     let result;
     try {
@@ -203,11 +275,22 @@ class Documents extends FloorRuns {
       result = { by: null, tried: [{ by: s.deep.by, error: String(error?.message || error).slice(0, 200) }] };
     }
     signal.throwIfAborted();
+    if (result?.member) {
+      const memberState = ['blocked', 'connect'].includes(result.memberState) ? result.memberState : 'running';
+      const job = memberJobId(result.memberJob);
+      s.deep = { status: 'waiting', by: 'gemini-member', question: result.question, memberState, ...(job ? { job } : {}), at };
+      if (result.reason) s.deep.reason = require('./redaction').lessonText(result.reason, 200);
+      s.status = 'waiting';
+      this.save(s);
+      return false;
+    }
     s.deep = result?.text
       ? { status: 'done', by: result.by, file: result.file || null, note: result.note || null, url: result.url || '', links: (result.links || []).slice(0, 80),
         tried: result.tried || [], at: Date.now() }
-      : { status: 'none', by: null, tried: result?.tried || [], ...(result?.offline ? { offline: true } : {}), ...(result?.quick ? { quick: true } : {}), at: Date.now() };
+      : { status: 'none', by: null, tried: result?.tried || [], ...(result?.offline ? { offline: true } : {}), ...(result?.quick ? { quick: true } : {}),
+        ...(result?.papersOnly ? { papersOnly: true } : {}), at: Date.now() };
     this.save(s);
+    return true;
   }
   // 领域现状 (field-papers.js): after the deep research, before the first comparison. The newest related papers are read and the
   // research lead judges whether the direction is still worth doing. 「值得做」 that the critic does not dispute goes straight on;
@@ -220,8 +303,7 @@ class Documents extends FloorRuns {
     if (s.field?.status === 'asked' || s.field?.status === 'stopped') { s.status = 'waiting'; s.error = null; this.save(s); return false; }
     s.field = { status: 'running', stage: 'find', at: Date.now() };
     this.save(s);
-    let deep = null;
-    if (s.deep?.status === 'done' && s.deep.file) try { deep = { text: fs.readFileSync(s.deep.file, 'utf8'), links: s.deep.links || [] }; } catch { deep = null; }
+    const deep = this._reportForResearch(s);
     let r;
     try {
       r = await this.fieldReview(s, deep, signal, stage => { Object.assign(s.field, stage); this.save(s); });
@@ -267,11 +349,27 @@ class Documents extends FloorRuns {
     for (const id of asking) this.answerField(folder, id, go);
     return asking;
   }
+  _reportForResearch(s) {
+    if (s.deep?.status !== 'done' || !s.deep.file) return null;
+    let text;
+    try { text = fs.readFileSync(s.deep.file, 'utf8'); } catch { return null; }
+    let links = s.deep.links || [];
+    if (s.deep.by === 'gemini-member') {
+      const scrubbed = require('./redaction').scrubText(text);
+      text = require('./survey-sources').sanitizeUntrustedText(scrubbed?.text || '', deepResearch.MEMBER_REPORT_LIMIT).text;
+      // The report retains all its public citations. Send the automatic literature fetcher only
+      // canonical sources it already knows how to read, even when the clipboard supplied the URL.
+      const { openSource } = require('./literature-order');
+      links = links.flatMap(link => {
+        try { return [openSource(link).url]; } catch { return []; }
+      });
+    }
+    return { by: s.deep.by, source: s.deep.source, text, links };
+  }
+
   researchText(s) {
-    if (s.deep?.status !== 'done' || !s.deep.file) return '';
-    let text = '';
-    try { text = fs.readFileSync(s.deep.file, 'utf8'); } catch { return ''; }
-    return deepResearch.forPrompt({ by: s.deep.by, text, links: [] });
+    const report = this._reportForResearch(s);
+    return report ? deepResearch.forPrompt({ ...report, links: report.by === 'gemini-member' ? report.links : [] }) : '';
   }
 
   async restore(folder, id, template) {
@@ -307,14 +405,14 @@ class Documents extends FloorRuns {
 
   async advance(id, signal) {
     const s = this.get(id);
-    if (!s || s.status === 'done' || s.status === 'setup') return;
+    if (!s || s.status === 'done' || s.status === 'setup' || s.deep?.status === 'waiting') return;
     try {
       s.status = 'running'; s.error = null; s.runStartedAt = Date.now(); this.save(s);   // the page shows only this run's hand-overs
       if (s.paper) return await paperWork.advance(this,s,signal);
       const t = templates.load(s.template);
       const survey = s.template === 'survey';
       if (survey && s.step === 'publish' && !s.draft?.checks) s.step = 'review';
-      await this.researchFirst(s, signal);
+      if (!(await this.researchFirst(s, signal))) return;
       if (!(await this.fieldFirst(s, signal))) return;
       while (s.step !== 'publish') {
         if(this.manager.waitingTickets?.(s.folder,id)){s.waitingForTicket=true;s.status='waiting';this.save(s);return;}
