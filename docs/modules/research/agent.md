@@ -1,0 +1,27 @@
+# 研究层 · 办公室、实验与训练机
+
+[返回代码地图](../../../README.md#代码地图)
+
+一间方向办公室对应一条研究需求。[Research.advance](../../../desktop/src/research.js) 驱动这一间房的实验，[ResearchOffices](../../../desktop/src/research-offices.js) 协调同层多间房。桌面研究页的 [renderer/research.js](../../../desktop/src/renderer/research.js) 读取 `research:view`；调试流程是否继续，要看主进程对 `nextAction` 的处理。
+
+| 功能单元 | 从这里定位 |
+| --- | --- |
+| 一句话建三层、按方向分房、选择研究负责人 | [research-topic.js](../../../desktop/src/research-topic.js) 的 `topicPlan`、`topicManager` 建楼并依次派发。方向预览看 [ResearchOffices.preview](../../../desktop/src/research-offices.js)，研究、算法、执行的选人及替补看 [research-roles.js](../../../desktop/src/research-roles.js) 的 `selectJob`。 |
+| 制定路线图、确认门槛、一轮实验怎么走 | [research.js](../../../desktop/src/research.js) 的 `_roadmap`、`confirm`、`nextAction`、`advance` 配合 [research.json](../../../desktop/src/templates/research.json)。桌面 `research:view` 调 `Research.view`；手机的 `research` 动作走 [main.js](../../../desktop/src/main.js) 的 `phoneActions.researchRoom`，读取同一房间的状态，再由 [experimentCard](../../../desktop/src/neighborhood.js) 和 `manager.roomState` 整理给手机。接手前的实验由 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `startFloor` 调 [takeover.js](../../../desktop/src/takeover.js) 的 `importResearch`。 |
+| 缺文献暂停、收到回单后续跑 | [research.js](../../../desktop/src/research.js) 的 `recoverEvidence` 与 `_roadmap` 结合 [research-evidence.js](../../../desktop/src/research-evidence.js) 的 `ticketEvidence`、`decisions`，核对采用哪个来源、为什么改或保留路线。实际补查流程见 [调研层](../survey/agent.md)。 |
+| 门槛、实验清单、误差、种子与对照 | [research-protocol.js](../../../desktop/src/research-protocol.js) 的 `confirm`、`measure`、`manifest` 绑定事前协议与每次尝试，`compareAgainstBaseline` 计算基线比较。[research.js](../../../desktop/src/research.js) 的 `judge` 对照门槛，`best` 与 `handoff` 选出可交接的轮次。 |
+| 房间互相提醒、联合训练和全层综合 | [research-rooms.js](../../../desktop/src/research-rooms.js) 的 `record`、`context` 记配置变更与讨论；[research-offices.js](../../../desktop/src/research-offices.js) 的 `propose`、`decide`、`next`、`decided` 管联合方案，`synthesize` 汇总各方向。房间通信归该楼层的 `talk`，联合方案归 `joint`。 |
+| 多轮没有进展，要不要回调研层 | [research-cycles.js](../../../desktop/src/research-cycles.js) 的 `signal`、`cycles` 判方向停滞、分大循环；[pivot-planning.js](../../../desktop/src/pivot-planning.js) 的 `judgePivot` 会审。[research.js](../../../desktop/src/research.js) 的 `decidePivot`、`resumePivot` 处理决定与交付后的续跑。机器离线或命令报错走技术故障恢复。 |
+| 训练机连接、排队、租金和停机 | [machine.js](../../../desktop/src/machine.js) 的 `Machines.probe / claim / start / status / cancel` 与 [training-slots.js](../../../desktop/src/training-slots.js) 的 `SlotLedger`、`environment`、`shares` 管设备、占用和费用分摊；远端时限由 [training-lease.py](../../../desktop/src/training-lease.py) 执行。[research.js](../../../desktop/src/research.js) 的 `rentalQuote / approveRun` 处理授权，[machine-platform.js](../../../desktop/src/machine-platform.js) 管平台电源。 |
+| 训练曲线、权重在哪、取回失败 | [live-metrics.js](../../../desktop/src/live-metrics.js) 解析运行日志，[tensorboard-reader.js](../../../desktop/src/tensorboard-reader.js) 读取事件；[model-files.js](../../../desktop/src/model-files.js) 的 `record / fetch / verify` 登记、取回并校验 checkpoint，[model-drive.js](../../../desktop/src/model-drive.js) 核对网盘文件，[drive-desktop.js](../../../desktop/src/drive-desktop.js) 处理仅在线状态。 |
+
+**导出组会简报**　研究页的按钮用 `floors:document` 的 `export-brief` 动作，将当前轮次、指标与调研进度交给 [progress-brief.js](../../../desktop/src/progress-brief.js) 的 `writeProgressBrief` 生成 HTML。
+
+**排查「训练停下了」**　从 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `research:view` 看 `state.ask`、`pivot`、最近一轮和机器信息。方向判断查 `signal`，等待设备查 `SlotLedger.claim`，已开跑查 `Machines.status`；应用重启从 `Research.restore` 检查已有作业。每房轮次保存在应用数据目录的 `research/<需求 ID>.json`。修改轮次结构时一并检查 [写作的实测证据入口](../writing/agent.md)，让旧项目、失败尝试和接手前的记录都读得回来。
+
+从仓库根目录运行对应回归：
+
+```sh
+node --test desktop/test/research.test.js desktop/test/research-cycles.test.js desktop/test/research-offices.test.js desktop/test/research-literature.test.js
+node --test desktop/test/scientific-engine.test.js desktop/test/training-storage.test.js
+```
