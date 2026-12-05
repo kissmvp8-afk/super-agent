@@ -1,0 +1,38 @@
+# 开发层：从一条需求到交付
+
+[返回代码地图](../../../README.md#代码地图)
+
+开发层（`build`）接收已成型的需求。Electron 负责运行 AI、管理工作副本和展示结果，Python 账本决定下一步能做什么。研究实验有自己的[研究层引擎](../research/agent.md)。
+
+## 按用户动作定位
+
+| 用户在做什么 | 从哪读，改哪里 |
+| --- | --- |
+| 「提交需求」「直接改个小地方」 | [主进程](../../../desktop/src/main.js) 搜 `requests:submit` → `submitRequest`、`laneFor`。后者决定能否走快车道。[本地收件箱](../../../super_agent/local_channel.py) 的 `LocalChannel.submit` 登记需求。参考图的校验、暂存与放进工作副本在 [attachments.js](../../../desktop/src/attachments.js)。 |
+| 「出大纲」「改一下」「拆得再细些」 | 主进程搜 `runOutline`、`refineArea`、`outline:fast`。[local_planner.py](../../../super_agent/local_planner.py) 的 `draft_prompt`、`revise_prompt`、`parse_outline` 处理模型输入和输出。[planning-review.js](../../../desktop/src/planning-review.js) 的 `convene` 组织会审。[outline_plans.py](../../../super_agent/outline_plans.py) 的 `validate` 检查模块、依赖及接口，`OutlineLedger.approve` 把批准绑定到具体版本和指纹。 |
+| 「开工」「并行做」「卡住了，继续」 | 主进程搜 `outline:approve`、`work:start`、`work:state`。[Worker.begin / recover / nextStep](../../../desktop/src/worker.js) 准备工作副本并请求下一步。[WorkLedger.next / finish](../../../super_agent/local_work.py) 判断前置依赖、授权和模块状态，按步骤号收回执。`Worker.perform` 执行账本指定的岗位。 |
+| 「这个模块做完了吗」「为什么被退回」 | [workspace.js](../../../desktop/src/workspace.js) 的 `lane` 给每个模块独立目录，`snapshot` 给检查者固定版本，`integrate` 合入主工作副本。[preflight.run](../../../desktop/src/preflight.js) 收集本地检查证据。[local_work.py](../../../super_agent/local_work.py) 搜 `parse_review`、`_send_back`、`decide_many` 分辨机审退回和人工验收。专业模式的硬约束与报告分别在 [professional.py](../../../super_agent/professional.py) 和 [professional-report.js](../../../desktop/src/professional-report.js)。 |
+| 「给另一个模块递句话」「这个按钮要改」 | 模块收件箱、接口约定与回复编号在 `WorkLedger.post_message`、`_deliver`；代码实际导出的接口由 [scanExports](../../../desktop/src/exports.js) 提取。点图反馈从主进程 `preview:feedback` 进入 `WorkLedger.point_revision`，交付后追加修改走 `work:tweak`。 |
+| 「让我看一下」「给两个版本选」 | [preview-actions.js](../../../desktop/src/preview-actions.js) 注册 `preview:launch`、`preview:capture`、`arena:start`、`arena:adopt`。[preview.js](../../../desktop/src/preview.js) 保存截图并提供本地预览；[arena.js](../../../desktop/src/arena.js) 在隔离的候选工作副本跑两套方案。 |
+| 「放进项目」「撤回」「打开成果」 | 主进程搜 `work:apply`、`work:rollback`。交付风险分类在 [classifyDelivery](../../../desktop/src/risk-classifier.js)。`Workspace.apply` 在写入前对照原文件指纹并备份，`Workspace.rollback` 读取备份清单恢复。[launch.js](../../../desktop/src/launch.js) 的 `detect`、`writeLauncher` 负责找到和生成启动入口。 |
+| 「接手已有仓库」「建 PR」「处理 PR 意见」 | [github-actions.js](../../../desktop/src/github-actions.js) 注册 `github:take`、`github:deliver`、`github:merge`。[github.js](../../../desktop/src/github.js) 的 `clone`、`deliver`、`merge` 操作仓库；[PrFeedback.collect](../../../desktop/src/github-feedback.js) 读取评审意见。已有代码、分支、测试的盘点另走 [project-inventory.scan](../../../desktop/src/project-inventory.js) → [Takeover.preview / confirm / context](../../../desktop/src/takeover.js)。用户确认过的盘点才作为后续规划背景。 |
+| “已有的测试能不能跑”“怎么没把权重复制进去” | [inventory-tests.js](../../../desktop/src/inventory-tests.js) 的 `inspect` 在接手时检查测试；[project-assets.js](../../../desktop/src/project-assets.js) 的 `assetPath / largeProjectFile` 同时供盘点和工作副本使用。 |
+
+## 状态归属与排查
+
+页面点了「开工」却没有模块动起来时，可按这条链定位：
+
+1. 在 [preload.js](../../../desktop/src/preload.js) 查页面发的 IPC，在主进程查同名 `handle`。Electron 桌面入口先取 `app.requestSingleInstanceLock()`，取得锁的实例才会初始化工作进程。
+2. [Backend.request](../../../desktop/src/backend.js) 通过标准输入输出把请求交给 [local_backend.handle](../../../super_agent/local_backend.py)。这里 `request.*`、`outline.*`、`work.*` 分别落到私有数据目录 `<userData>/data/` 下的 `command-inbox.sqlite`、`outlines.sqlite` 和 `work.sqlite`。
+3. 查 `work.next` 返回的是正在运行、等人工、授权到期，还是有可执行步骤。工作文件在 `<userData>/work/`。恢复先清理对应工作副本，再对账本中原步骤号执行 `work.abandon`。改恢复逻辑时同时检查打开详情和开工两个入口。
+
+## 定向验证
+
+在仓库根目录用 Python 3.10+、Node 24+ 和 Git 执行：
+
+```sh
+python3 -m unittest tests.test_local_backend tests.test_outline_plans tests.test_local_work
+node --test desktop/test/work.test.js desktop/test/takeover.test.js desktop/test/github.test.js
+```
+
+前一条覆盖从本地请求到版本、状态流转，后一条覆盖真实 Python 账本与临时 Git 工作副本、模拟仓库接手和 PR。改窗口入口时再跑 [开发流程 E2E](../../../desktop/test/e2e.js) 和 [GitHub E2E](../../../desktop/test/github-e2e.js)。模型选错或超支停住，转到[派活与费用](../dispatch/agent.md)。
