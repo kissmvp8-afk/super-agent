@@ -150,7 +150,8 @@ function evidence(floors, folder, id, research) {
           '模式 初态 ' +
           unit.initial +
           ' 的最差窗口均值';
-        addFact(label + ' ' + key + ' 实测为 ' + value + (key === 'W' ? ' rad/s' : ' m/s'),
+        const unitText = (reg.units && reg.units[key]) || (unit.units && unit.units[key]) || (key === 'W' ? 'rad/s' : key === 'V' ? 'm/s' : '');
+        addFact(label + ' ' + key + ' 实测为 ' + value + (unitText ? ' ' + unitText : ''),
           { type: 'measurement', register: reg.protocol, key, scope: label, attempt: a.attempt });
       }
     }
@@ -204,6 +205,8 @@ const STRUCTURAL_NUMBERS = new RegExp([
   '\\(\\s*(?:19\\d{2}|20[0-3]\\d)[a-z]?\\s*\\)',
   '第\\s*[1-9]\\d*\\s*(?:章|节|部分|阶段|类|种|层|组|步)',
   '(?:图|表|式|附录|算法)\\s*[1-9]\\d*(?:\\.[1-9]\\d*)?',
+  '[1-9]\\d*\\s*(?:层\\s*(?:MLP|CNN|RNN|GRU|LSTM|Transformer|全连接|卷积|隐藏|网络)|维(?:向量|特征|空间|嵌入)|头注意力|折交叉验证)',
+  '\\b(?:[1-9]\\d*[-\\s]?(?:fold|shot|head|layer|dim)|K-?fold)\\b',
   '\\b(?:Section|Sec\\.|Fig\\.|Figure|Table|Eq\\.|Equation|Algorithm|Alg\\.|Step|Stage|Phase|Part|Chapter)\\s*[1-9]\\d*(?:\\.[1-9]\\d*)?\\b',
   '\\b(?:[1-4]D|[1-9]-?DoF|Top-[1-9]\\d*|L[12]|FP(?:16|32|64)|BF16|INT[48]|Sim2Real|RGB-?D|[A-Z][0-9]{2,3}|RTX\\s*[0-9]{4}|CUDA\\s*[0-9]{1,2}(?:\\.[0-9])?)\\b',
   '\\b(?:GPT|Llama|Qwen|Claude|Gemini|DeepSeek|GLM|ResNet|ViT|BERT|RoBERTa|PPO|SAC|TD3|DQN|A2C|A3C|MLP|CNN|RNN|GRU|LSTM|LoRA|RoPE|MoE)[-_]?[1-9][0-9]{0,2}(?:\\.[0-9])?(?:[-_](?:[1-9][0-9]{0,3}(?:\\.[0-9])?[BMK]|[A-Za-z][A-Za-z]+))*[a-z]?(?![0-9.%％])',
