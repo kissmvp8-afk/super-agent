@@ -71,6 +71,13 @@ class ChoiceConsumerTests(unittest.TestCase):
         with self.assertRaises(PlanningError):consumer.receive_sdk_callback(changed)
 
     def test_official_sdk_existing_builder_and_serialization(self):
+        # Same rule as the other Lark SDK tests: only the pinned SDK in
+        # requirements/ci.txt is supported; CI installs it, so CI never skips.
+        from importlib.metadata import PackageNotFoundError, version
+        try:
+            if version('lark-oapi') != '1.7.5': self.skipTest('compatible SDK unavailable')
+        except PackageNotFoundError:
+            self.skipTest('lark-oapi 1.7.5 not installed (pip install -r requirements/ci.txt)')
         import lark_oapi as lark
         from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTrigger
         calls=[]

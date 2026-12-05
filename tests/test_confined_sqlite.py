@@ -6,9 +6,26 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from super_agent.confined_sqlite import connect, database_uri
+from super_agent.confined_sqlite import connect, database_uri, require_vfs
 
 
+def vfs_unavailable_reason():
+    """Why this interpreter cannot register the directory-FD VFS, or None.
+
+    The VFS needs Linux /proc and an _sqlite3 extension that dynamically links
+    libsqlite3 3.31+. Interpreters with SQLite compiled into the binary (some
+    container and macOS builds) fail closed by design, so these tests cannot
+    run there. CI's Ubuntu setup-python build supports it and runs them all.
+    The desktop app never uses the VFS: it only opens ordinary paths.
+    """
+    try:
+        require_vfs()
+    except ValueError as error:
+        return 'confined SQLite VFS unsupported by this interpreter (%s)' % error
+    return None
+
+
+@unittest.skipIf(vfs_unavailable_reason(), vfs_unavailable_reason())
 class ConfinedSQLiteTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

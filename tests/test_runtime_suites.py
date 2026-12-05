@@ -12,6 +12,8 @@ import subprocess
 import sys
 import unittest
 
+from tests.test_confined_sqlite import vfs_unavailable_reason
+
 REPOSITORY = Path(__file__).resolve().parent.parent
 
 
@@ -37,6 +39,9 @@ class RuntimeSuiteTests(unittest.TestCase):
     def test_heracles_receiver(self):
         self.check('heracles', 61)
 
+    # The resource review runtime keeps its rehearsal databases behind the
+    # confined SQLite VFS and refuses to start without it (fail closed).
+    @unittest.skipIf(vfs_unavailable_reason(), vfs_unavailable_reason())
     def test_resource_review_queue(self):
         self.check('resource_review', 139)
 
