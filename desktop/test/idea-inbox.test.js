@@ -616,3 +616,14 @@ test('AI 判断是否另开想法；提问里出现“想做”不会自动换�
   assert.equal(d.card,undefined);
   assert.equal(inbox.list().length,2);
 });
+test('信息还没齐时，AI 回复里说「可以建成项目/开工」的句子被去掉，其余回答保留', () => {
+  const guide = require('../src/idea-guide');
+  const c = { originals: [], facts: {}, guesses: {}, extra: {}, corrections: [], related: [], experts: [], asked: null, missing: [] };
+  guide.apply(c, '做个记账工具', { kind: 'idea', reply: '记账工具挺实用。这个想法已经可以建成项目了。先说说给谁用？' }, { checks: [] }, [], null, []);
+  assert.ok(c.missing.length);
+  assert.equal(c.last, '记账工具挺实用。先说说给谁用？');
+  const d = { originals: [], facts: {}, guesses: {}, extra: {}, corrections: [], related: [], experts: [], asked: null, missing: [] };
+  guide.apply(d, '做个记账工具', { kind: 'idea', reply: '马上就能开工！' }, { checks: [] }, [], null, []);
+  assert.doesNotMatch(d.last, /开工|建成项目/);
+  assert.match(d.last, /还差/);
+});

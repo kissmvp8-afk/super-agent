@@ -266,7 +266,13 @@ function apply(card, text, model, guide, projects, scope, available) {
     .map((p) => ({ id: p.id, name: p.name }));
   card.missing = missing(card, guide.checks);
   card.asked = Object.hasOwn(fields, model.ask) && !card.facts[model.ask] ? model.ask : null;
-  card.last = short(model.reply, 1400);
+  let reply = short(model.reply, 1400);
+  // Still missing something: the AI's answer is kept, but not a sentence saying it can be built or started now (it cannot yet).
+  if (card.missing.length && /建成项目|建楼|开工/.test(reply)) {
+    reply = reply.split(/(?<=[。！!？?\n])/).filter((s) => !/建成项目|建楼|开工/.test(s)).join('').trim()
+      || '记下了。还差「' + card.missing.slice(0, 2).join('」「') + '」，说清楚就能往下走。';
+  }
+  card.last = reply;
 }
 
 function background(card) {
