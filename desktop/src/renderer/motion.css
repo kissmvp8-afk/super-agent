@@ -154,7 +154,8 @@ details[open]::details-content { height: auto; opacity: 1; }
 @keyframes rise { from { opacity: 0; translate: 0 8px; } }
 @keyframes surface { from { opacity: 0; translate: 0 8px; } }
 @keyframes unfold { from { opacity: 0; translate: 0 -4px; } }
-.message.fresh { animation: arrive var(--motion-slow) var(--ease-out) both; }
+/* a new line in a conversation (小区总管, 项目总管, a floor, a new request) unfolds from its bubble's corner while the rest glide up:
+   talk-in.js does it with the Web Animations API, so a redraw never replays it and settle.js leaves it alone */
 .home-hero > * { animation: arrive var(--motion-slow) var(--ease-out) both; }
 .home-hero > p { animation-delay: calc(var(--stagger) * 1); }
 .home-hero > .home-nudge { animation-delay: calc(var(--stagger) * 2); }
@@ -165,8 +166,6 @@ details[open]::details-content { height: auto; opacity: 1; }
 .outline-body > :nth-child(3) { animation-delay: calc(var(--stagger) * 2); }
 .outline-body > :nth-child(4) { animation-delay: calc(var(--stagger) * 3); }
 .outline-body > :nth-child(n+5) { animation-delay: calc(var(--stagger) * 4); }
-.assistant-turn { animation: arrive var(--motion-base) var(--ease-out) both; }
-.assistant-turn.thinking { animation: arrive-soft var(--motion-base) var(--ease-out) both; }
 /* 总管正在做什么: only the dot breathes (one slow breath, like the tide); the words stay still and readable */
 .doing-dot { animation: doing-breathe var(--motion-tide) var(--ease-flow) infinite; }
 .composer-doing:not([hidden]) { animation: arrive-soft var(--motion-base) var(--ease-out) both; }
