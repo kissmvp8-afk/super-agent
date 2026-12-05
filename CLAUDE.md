@@ -117,7 +117,7 @@ Python（仓库根目录，Python 3.10+）：
 - **安全底线不要动**：开工只能由原生对话框批准；AI 只在临时目录/工作副本里干活，写入项目文件夹要二次确认；API Key 只在 `secrets.js`（系统钥匙串），永不回传页面；`github.js` 不 force-push。
 - **AI 程序的模型名**要来自 `model-catalog.js` 的真实列表（曾因 "astra"、"deepseek-v4-flash" 这类名字全部失败），不要硬编码。
 - **macOS 从 Finder 启动 PATH 很短**：`shell-env.js` 会补；改 AI 程序探测逻辑时注意。
-- 版本号分散在：`desktop/package.json`（桌面）、`desktop/android/AndroidManifest.xml`（安卓，当前写 0.5.1，但公开发布的 apk 是 0.5.0）、`super-agent-releases/README.md`（对外说明）。
+- 版本号分散在：`desktop/package.json`（桌面）、`desktop/android/AndroidManifest.xml`（安卓，0.6.0 起与桌面版同号；之前公开的 apk 是 0.5.0）、`super-agent-releases/README.md`（对外说明）。
 - 改了界面/功能，对外更新记录写在 `super-agent-releases/README.md`，格式看 `CHANGELOG-GUIDE.md`。
 
 ## 近期新增模块（桌面端）
