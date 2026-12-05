@@ -253,6 +253,15 @@ async function main() {
     await page.locator('.fl-floor.t-research .fl-win-agent .mascot').first().waitFor();
     await page.locator('.fl-lobby-strip .fl-lobby-glass .mascot').waitFor();
     await shot('1-楼层.png');
+    // Hovering a figure shows which model drives it: the project assistant in the lobby, and a seat on a floor.
+    await page.locator('.fl-lobby-glass .bird[data-tip-title="项目助手"]').hover();
+    await page.locator('.fl-model-tip:not([hidden])', { hasText: '日常问答走便宜快速档' }).waitFor();
+    assert.match(await page.locator('.fl-model-tip').textContent(), /项目助手由 .+驱动/);
+    await shot('1-助手模型.png');
+    await page.locator('.fl-floor.t-research .fl-win-agent').first().hover();
+    await page.locator('.fl-model-tip:not([hidden])', { hasText: '驱动' }).waitFor();
+    await shot('1-角色模型.png');
+    await page.mouse.move(0, 0);
     // An unplugged project folder stays in the list, dimmed, without an error under it.
     const listed = await page.evaluate(() => window.superAgent.listProjects());
     assert.equal(listed.find(p => p.name === '离线项目').error, null);
@@ -313,7 +322,9 @@ async function main() {
     assert.deepEqual(card.cycles.find(c => c.n === 1).rounds, [0, 1]);
     const office = (await page.evaluate(() => window.superAgent.listFloors())).floors.find(f => f.id === lab.id);
     const phoneOffice = (await (await post('requests', { project: building.id, floor: lab.id }, token)).json()).floor;
-    assert.deepEqual(office.rooms[0].team, phoneOffice.rooms[0].team);
+    // the desktop seats also say which model drives them (hover in 整栋楼); the phone gets the same seats without the words
+    assert.deepEqual(office.rooms[0].team.map(({ drive, ...seat }) => seat), phoneOffice.rooms[0].team);
+    assert.ok(office.rooms[0].team.every(seat => /^(平时)?由 .+驱动$/.test(seat.drive || '')), JSON.stringify(office.rooms[0].team));
     const seats = office.rooms[0].team;
     const lastRound = desktopExperiment.rounds.at(-1);
     for (const [job, by] of [['规划', desktopExperiment.roadmap.by], ['实验', lastRound.change.by], ['点评', lastRound.critique.by]]) {

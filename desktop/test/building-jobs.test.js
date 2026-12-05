@@ -107,13 +107,16 @@ test('non-research floors render scenario role characters and customRoles inside
     folder: '/app',
     floors: [
       { id: 'f-b', level: 1, name: '开发层', template: 'build', templateName: '开发', state: 'active', goal: '前端样式', requests: ['r1'], rooms: [] },
-      { id: 'f-s', level: 2, name: '调研层', template: 'survey', templateName: '调研', state: 'active', goal: '技术选型', requests: ['r2'], rooms: [{ id: 'r2', team: [{ provider: 'codex', job: '调研' }, { provider: 'claude', job: '调研' }] }] },
+      { id: 'f-s', level: 2, name: '调研层', template: 'survey', templateName: '调研', state: 'active', goal: '技术选型', requests: ['r2'], rooms: [{ id: 'r2', team: [{ provider: 'codex', job: '调研', drive: '由 ChatGPT（gpt-6-luna）驱动' }, { provider: 'claude', job: '调研' }] }] },
       { id: 'f-w', level: 3, name: '写作层', template: 'writing', templateName: '写作', state: 'active', goal: '产品文档', requests: [], rooms: [] },
       { id: 'f-o', level: 4, name: '运维层', template: 'ops', templateName: '运营', state: 'active', goal: '每日巡检', requests: [], rooms: [] },
       { id: 'f-sh', level: 5, name: '待建层', template: 'research', templateName: '研究', state: 'shell', goal: '下一步研究', requests: [], rooms: [] },
     ],
     templates: { build: { name: '开发' }, survey: { name: '调研' }, writing: { name: '写作' }, ops: { name: '运营' }, research: { name: '研究' } },
     defaultAi: { build: 'claude', survey: 'codex', writing: 'claude', ops: 'deepseek', research: 'codex', default: 'claude' },
+    assistant: { provider: 'antigravity', drive: '由 Gemini（Gemini 4 Hydrogen High）驱动' },
+    drivers: { claude: '平时由 Claude（Sonnet · 思考强度 中）驱动', codex: '平时由 ChatGPT（gpt-6）驱动', deepseek: '平时由 DeepSeek（V4.1 Flash）驱动' },
+    lobby: ['实验严谨性'],
     customRoles: [
       { id: 'r-ui', name: '界面设计师', summary: '统一页面配色排版', steps: ['write'] },
       { id: 'r-qa', name: '测试员', summary: '补充回归测试', steps: ['act'] },
@@ -130,5 +133,17 @@ test('non-research floors render scenario role characters and customRoles inside
   assert.ok(labels.some(([k, txt]) => k === 'writer' && txt.includes('主笔作者')));
   assert.ok(labels.some(([k, txt]) => k === 'ops' && txt.includes('值班巡检')));
   assert.ok(labels.some(([k, txt]) => k === 'worker' && txt.includes('ChatGPT · 搭实验架台')));
+  // hovering any figure says which model drives it: the one it runs now, else its AI's usual model; no native title on top
+  const drives = agents.map(a => a.dataset.tipDrive);
+  assert.ok(drives.includes('由 ChatGPT（gpt-6-luna）驱动'));
+  assert.ok(drives.includes('平时由 Claude（Sonnet · 思考强度 中）驱动'));
+  assert.ok(agents.every(a => a.title === '' && a.dataset.tipTitle && a.dataset.tipDrive));
+  // the lobby bird is the project assistant (Gemini here), not a floor's planner, and says so on hover
+  const found = [];
+  const walk = x => { if (!x || typeof x !== 'object') return; if (x.dataset?.tipTitle) found.push(x); (x.children || []).forEach(walk); };
+  walk(host);
+  const assistant = found.find(x => x.dataset.tipTitle === '项目助手');
+  assert.match(assistant.dataset.tipDrive, /^由 Gemini（Gemini 4 Hydrogen High）驱动。日常问答走便宜快速档/);
+  assert.match(found.find(x => x.dataset.tipTitle === '专家「实验严谨性」').dataset.tipDrive, /不单独调用模型/);
 });
 

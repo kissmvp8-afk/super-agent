@@ -160,6 +160,16 @@
   background: color-mix(in srgb, var(--soft) 55%, var(--panel)); overflow: hidden; }
 .fl-lobby-glass .mascot.pixel { width: 28px; height: 21px; }
 .fl-lobby-person { width: 18px; height: 21px; image-rendering: pixelated; }
+.fl-lobby-seat { display: inline-flex; }
+
+/* hover card on a figure: who it is and which model drives it */
+.fl-model-tip { position: fixed; z-index: 60; display: grid; gap: 2px; max-width: 260px; padding: 6px 9px; pointer-events: none;
+  border-radius: var(--r-s, 10px); border: 1.5px solid color-mix(in srgb, var(--trunk) 70%, var(--line));
+  background: var(--panel); color: var(--text); font-size: 12px; line-height: 1.45;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--text) 14%, transparent); }
+.fl-model-tip[hidden] { display: none; }
+.fl-model-tip b { font-weight: 600; }
+.fl-model-tip span { color: var(--muted); }
 .fl-lobby-sofa { width: 28px; height: 14px; margin-left: auto; opacity: .88; image-rendering: pixelated; }
 .fl-lobby-count { font-size: 11px; color: var(--ink-soft); align-self: center; }
 
