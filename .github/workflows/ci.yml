@@ -71,6 +71,9 @@ jobs:
       - name: Idea intake conversation (Linux; scripted AI, no account)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/idea-intake-e2e.js
+      - name: Message motion and continuous sending (Linux; scripted AI)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/talk-in-e2e.js
       - name: GitHub window test (Linux; a fake gh, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/github-e2e.js
@@ -114,6 +117,9 @@ jobs:
       - name: Window test (macOS)
         if: runner.os == 'macOS'
         run: node test/e2e.js
+      - name: Message motion and continuous sending (macOS; scripted AI)
+        if: runner.os == 'macOS'
+        run: node test/talk-in-e2e.js
       - name: Package check (macOS .app zip)
         if: runner.os == 'macOS'
         env:
