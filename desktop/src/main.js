@@ -3245,6 +3245,15 @@ function registerActions() {
       if (aside) return snoozeTurn(project, cleanText, aside, floor);
       // 「有什么要我处理的？」: the 待你处理 of this project, one card each with a recommendation, no AI needed (pending-cards.js)
       if (!floor && pendingCards.isPendingAsk(cleanText)) return pendingTurn(project, cleanText);
+      // 「你好」「谢谢」「好的」: answered at once, no AI (coordinator.smallTalk; an 「好的」 to a question still goes to the AI)
+      const lastSaid = projectStore.get(project.folder).messages.filter(m => m.role === 'coordinator' && m.kind !== 'note').at(-1);
+      const small = floor ? null : coordinator.smallTalk(cleanText, lastSaid);
+      if (small) {
+        projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+        const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'answer', text: small });
+        send('coordinator:changed', { folder: project.folder });
+        return { hub: await projectHubView(project.folder), reply, created: null, state: appState() };
+      }
     }
     // 「放到 GitHub 上」 is said to the project assistant, not a button on the page (user, 2026-12-01). Creating the repository is
     // still the user's own yes: the reply carries the button that does it (github:publish), with the name it will use.
@@ -3325,7 +3334,11 @@ function registerActions() {
     if (withImages || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning))) {
       const p = pBefore;
       doing.say('正在判断这是补充还是新需求');
+      // When the AI has to say whether this adds to an open request, how many things the sentence holds is asked at the same time
+      // (two short runs side by side, not one after the other); its answer is only used if the sentence turns out to be new.
+      let splitEarly = null;
       const route = await coordinator.routeRequest(cleanText, open, p.messages, async prompt => {
+        if (!withImages && !floor) splitEarly = splitWords(project.folder, cleanText);
         const fallback = coordinatorJobFor(project.folder, [], { tier: 'fast', preferFast: true });
         const answer = await quickAnswer(prompt, { folder: project.folder, purpose: project.name + ' · 判断补充还是新需求', fallback });
         return answer === null ? 'unsure' : answer;
@@ -3333,7 +3346,7 @@ function registerActions() {
       if (route.choice === 'new') {
         // 一句话里可能有几件事、各属不同的层（request-split.js）：先让轻量 AI 看一眼。几件事就出勾选卡片，一件事照旧直接建，
         // 放到 AI 说的那类层；AI 不在或读不出来，按关键词放（和以前一样）。
-        const split = withImages || floor ? null : await splitWords(project.folder, cleanText);
+        const split = withImages || floor ? null : await (splitEarly || splitWords(project.folder, cleanText));
         if (split && split.length >= 2) {
           const ask = requestSplit.proposal(split);
           projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });

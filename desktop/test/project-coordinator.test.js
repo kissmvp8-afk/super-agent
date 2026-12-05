@@ -180,13 +180,13 @@ test('coordinator.shouldNotify respects focus and calm notifyMode, and pickCoord
   assert.equal(hardJob.model, 'deepseek/deepseek-flash');   // DeepSeek: V4.1 Flash only, at every level
 });
 
-test('the coordinator defaults to Gemini 4 Hydrogen High, keeps a chosen AI, and stands in with a reason when Gemini cannot', () => {
+test('the coordinator defaults to Gemini 4 Hydrogen (Low for routine turns), keeps a chosen AI, and stands in with a reason when Gemini cannot', () => {
   const avail = [
     { id: 'claude', models: [{ model: 'sonnet' }, { model: 'opus' }] },
     { id: 'antigravity', models: [{ model: 'gemini-4-neon-high' }] },
   ];
   const job = coordinator.pickCoordinatorJob(avail, null, 'claude');
-  assert.deepEqual([job.provider, job.model, job.switched], ['antigravity', 'gemini-4-hydrogen-high', undefined]);
+  assert.deepEqual([job.provider, job.model, job.switched], ['antigravity', 'gemini-4-hydrogen-low', undefined]);
   const chosen = coordinator.pickCoordinatorJob(avail, { provider: 'claude', model: null, level: 'fast' }, 'claude');
   assert.equal(chosen.provider, 'claude');
   const held = coordinator.pickCoordinatorJob(avail, null, 'claude', { held: ['antigravity'] });
