@@ -102,11 +102,12 @@ jobs:
         run: |
           xvfb-run -a npx electron --no-sandbox test/browser-trials-e2e.js
           xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
-      - name: Phone page test (Linux; a headless browser plays the phone)
+      - name: Phone page and Gemini browser extension (Linux, local fixtures)
         if: runner.os == 'Linux'
         run: |
           npx playwright install --with-deps chromium
           xvfb-run -a node test/phone-e2e.js
+          xvfb-run -a node test/gemini-extension-e2e.js
       - name: Window test (macOS)
         if: runner.os == 'macOS'
         run: node test/e2e.js

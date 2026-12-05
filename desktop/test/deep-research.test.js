@@ -8,6 +8,34 @@ const { floorSteps } = require('../src/floor-steps');
 
 const noSleep = async () => {};
 
+test('upgrading research preferences preserves the chosen service and never opts an unknown saved choice into a member account', t => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { Settings } = require('../src/settings');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'research-settings-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'settings.json');
+  assert.equal(new Settings(file).surveyEngine, 'gemini-member');
+  for (const [old, expected] of [
+    ['gemini', 'gemini-browser'], ['gemini-browser', 'gemini-browser'], ['gemini-member', 'gemini-member'],
+    ['chatgpt', 'chatgpt'], ['perplexity', 'perplexity'], ['papers-only', 'papers-only'],
+    ['domestic', 'papers-only'], ['off', 'papers-only'], [false, 'papers-only'],
+  ]) {
+    fs.writeFileSync(file, JSON.stringify({ surveyEngine: old, surveyDepth: 'quick', scholarSearch: false }));
+    const settings = new Settings(file);
+    assert.equal(settings.surveyEngine, expected);
+    assert.equal(settings.surveyDepth, 'quick');
+    assert.equal(settings.scholarSearch, false);
+    settings.setSurveyPapers(12);
+    assert.equal(new Settings(file).surveyEngine, expected);
+  }
+  fs.writeFileSync(file, JSON.stringify({ surveyDepth: 'off' }));
+  const legacy = new Settings(file);
+  assert.equal(legacy.surveyDepth, 'quick');
+  assert.throws(() => legacy.setSurveyEngine('unknown'), /调研服务/);
+  legacy.setSurveyEngine('papers-only');
+  assert.equal(new Settings(file).surveyEngine, 'papers-only');
+});
+
 function fakeClock() {
   let t = 0;
   return { now: () => t, sleep: async ms => { t += ms; } };

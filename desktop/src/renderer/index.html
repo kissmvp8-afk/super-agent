@@ -308,8 +308,9 @@
       <details id="papers-settings">
         <summary>调研层读论文</summary>
         <p class="muted">调研开工前会先读这个方向最新的相关论文，判断还值不值得做。会从 OpenAlex、Semantic Scholar、DBLP、arXiv、Europe PMC、PubMed、DOAJ、OpenReview、Hugging Face 论文、HAL、Zenodo 里找，也会核对深度研究报告引用的来源。</p>
-        <label>调研深度 <select id="papers-depth"><option value="quick">快速摸底</option><option value="standard">标准</option><option value="deep">深入调研</option></select></label>
-        <label id="papers-engine-label">用哪个服务做深度研究 <select id="papers-engine"><option value="gemini">Gemini</option><option value="chatgpt">ChatGPT</option><option value="perplexity">Perplexity</option></select></label>
+        <label>调研深度 <select id="papers-depth"><option value="quick">快速摸底（仅检索论文）</option><option value="standard">标准</option><option value="deep">深入调研</option></select></label>
+        <label id="papers-engine-label">调研服务 <select id="papers-engine"><option value="gemini-member">Gemini 会员（常用浏览器）</option><option value="gemini-browser">Gemini（自动操作浏览器小窗）</option><option value="chatgpt">ChatGPT</option><option value="perplexity">Perplexity</option><option value="papers-only">仅检索论文（关闭深度研究服务）</option></select></label>
+        <div id="papers-member-help" hidden></div>
         <label for="papers-count">最多读
           <select id="papers-count"></select> 篇
         </label>

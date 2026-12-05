@@ -1,15 +1,7 @@
 'use strict';
-// 深度研究 (2026-11-30, the person's choice): before the 调研层 compares options, the question is researched once in depth.
-//   1. Gemini Deep Research from the person's own Gemini membership, through the 浏览器小窗 (browser-pane.js): an AI from the
-//      browser chain (browser-agent.js) opens gemini.google.com, picks Deep Research, sends the question and starts the research.
-//      Google gives the membership's Deep Research no programming interface, so the page is used as the person would use it.
-//      While it researches (usually 10–20 minutes) no AI is running: the app only reads the page now and then until it stops
-//      changing, then takes the report's text and its links from the page.
-//   2. When that cannot be done (no Codex or Claude to drive the page, the window is busy or closed, not signed in, the day's
-//      Deep Research is used up, Google changed the page), Antigravity (agy, the person's own Google sign-in) searches the web
-//      and writes a shorter brief with sources. Gathering information is light work: agy's fast model (light level).
-//   3. When neither works, the floor goes on as before (the comparison is written without the report).
-// The report is material for the floor's AIs, not the floor's answer: only its checkable sources may be quoted.
+// The member extension hands completed reports to Documents through gemini-member-surveys.js.
+// The other browser engines use an AI to operate the browser pane and may fall back to an
+// Antigravity brief. Every route sends sources back to the survey floor for independent checking.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -159,8 +151,49 @@ function reportFrom(page) {
   return { text, links };
 }
 
+// A member report provides leads; the research floor checks them independently. Browser reports
+// often contain numbered citations whose actual href is present only in the DOM.
+const MEMBER_REPORT_LIMIT = 240000;
+const REPORT_URL = /https?:\/\/[^\s（）<>\[\]"'，。；、]+/gi;
+function memberReport(input, browserLinks = []) {
+  const bad = message => Object.assign(new Error(message), { status: 400 });
+  if (typeof input !== 'string' || input.length > MEMBER_REPORT_LIMIT)
+    throw bad('请提供不超过 24 万字的 Gemini 研究报告正文');
+  if (!input.isWellFormed() || /[\0-\x08\x0b\x0c\x0e-\x1f]/.test(input))
+    throw bad('请提供可读的报告正文');
+  const prose = input.replace(REPORT_URL, '').match(/\p{L}/gu) || [];
+  if (prose.length < 20) throw bad('请提供研究报告里的发现或结论，只有链接还不能继续');
+  const { blockingKinds } = require('./redaction');
+  if (blockingKinds(input).length) throw bad('报告里可能有账号或密钥，请移除后再提交');
+  const { linkIn } = require('./source-link');
+  const links = new Set();
+  function cite(raw, fromText) {
+    let url;
+    try { url = new URL(linkIn(raw)); } catch { return; }
+    if (url.username || url.password || [...url.searchParams.keys()].some(k => /password|passwd|token|signature|secret|api.?key|credential/i.test(k))) {
+      if (fromText) throw bad('报告链接里含有登录信息，请换成公开链接');
+      return;
+    }
+    if (url.port || !/^[a-z\d.-]+\.[a-z]{2,}$/i.test(url.hostname) ||
+        /\.(?:local|localhost|internal|lan|home|onion)$/i.test(url.hostname)) return;
+    url.hash = '';
+    if (links.size < 80) links.add(url.href);
+  }
+  for (const [raw] of input.matchAll(REPORT_URL)) cite(raw, true);
+  if (Array.isArray(browserLinks)) {
+    for (const raw of browserLinks.slice(0, 100)) {
+      if (typeof raw === 'string' && raw.length <= 2048 && /^https?:\/\//i.test(raw)) cite(raw, false);
+    }
+  }
+  return { ...reportFrom({ text: input, links: [...links] }), text: input };
+}
+
+function memberBy(source) {
+  return source === 'extension' ? 'Gemini Deep Research（会员浏览器扩展）' : 'Gemini Deep Research（用户提供的会员报告）';
+}
+
 function asMarkdown(question, result, now = Date.now()) {
-  const by = result.by === 'gemini'
+  const by = result.by === 'gemini-member' ? memberBy(result.source) : result.by === 'gemini'
     ? 'Gemini Deep Research（你的 Gemini 会员，经浏览器小窗）'
     : result.by === 'chatgpt'
       ? 'ChatGPT Deep Research（经浏览器小窗）'
@@ -175,7 +208,8 @@ function asMarkdown(question, result, now = Date.now()) {
 // What goes into the floor's prompt.
 function forPrompt(result) {
   if (!result?.text) return '';
-  const head = result.by === 'gemini' ? 'Gemini Deep Research 的调研报告' : '联网调研简报';
+  const head = result.by === 'gemini-member' ? memberBy(result.source)
+    : result.by === 'gemini' ? 'Gemini Deep Research 的调研报告' : '联网调研简报';
   const links = result.links?.length ? '\n报告引用的网页：\n' + result.links.slice(0, 40).join('\n') : '';
   return '\n\n【' + head + '，供参考】\n只引用其中你能确认的出处；报告和你的判断不一致时，以能复核的证据为准。\n'
     + result.text.slice(0, REPORT_LIMIT) + links + '\n【报告完】';
@@ -320,6 +354,6 @@ async function research({ question, gemini, chatgpt = null, perplexity = null, a
 module.exports = {
   research, viaGemini, viaAgy, questionFor, decomposeQuestion, settled, reportFrom, asMarkdown, forPrompt,
   startPrompt, startPromptFor, agyPrompt, sessionPath, readSession, saveSession, clearSession,
-  conversation, normalizeJitter, extractBrief,
+  conversation, normalizeJitter, extractBrief, memberReport, MEMBER_REPORT_LIMIT,
   ENGINES, DEPTH_TIERS, POLL_MS, FIRST_LOOK_MS, LONGEST_MS, MIN_REPORT, WORKING,
 };

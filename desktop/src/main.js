@@ -7,7 +7,7 @@ const { writeStateJson } = require('./state-json');
 // Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
 // of the one program that needs them. No key is ever returned to the page.
 
-const { app, BaseWindow, BrowserWindow, Menu, Notification, dialog, ipcMain, net, powerMonitor, powerSaveBlocker, safeStorage, session, shell, WebContentsView } = require('electron');
+const { app, BaseWindow, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, net, powerMonitor, powerSaveBlocker, safeStorage, session, shell, WebContentsView } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -1025,7 +1025,9 @@ function registerActions() {
   };
   building = floorActions.register({
     drivers,
-    routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
+    routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
+    memberExtensionFolder: app.isPackaged ? path.join(process.resourcesPath, 'gemini-extension') : path.join(__dirname, '..', 'gemini-extension'),
+    memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
     pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
@@ -4273,7 +4275,7 @@ async function searchScholar(query, n, from, signal, stopFloor) {
 // installed (so Google Sign-In never blocks with "This browser or app may not be secure"), falling back to Electron BrowserPane
 // or Antigravity searching the web. onStage(by): which way is being tried now.
 async function researchInDepth(question, signal, onStage = () => {}, owner = {}) {
-  const engine = settings?.surveyEngine || 'gemini';
+  const engine = settings.surveyEngine === 'gemini-browser' ? 'gemini' : settings.surveyEngine;
   const usable = id => agents().some(a => a.id === id) && !coolingDown(id);
   const browse = browserAgent.chainFor(usable).length ? async q => {
     if (browserRun) throw new Error('浏览器小窗正在做别的事');
@@ -4394,14 +4396,27 @@ function registerBrowser() {
 }
 
 function createWindow() {
+  const linux = process.platform === 'linux';
+  const backgroundColor = linux
+    ? (require('electron').nativeTheme.shouldUseDarkColors ? '#1f1d1a' : '#f7f5f0')
+    : '#f7f7f5';
   window = new BrowserWindow({
-    width: 1120, height: 760, minWidth: 820, minHeight: 560, title: 'Super Agent', show: false, backgroundColor: '#f7f7f5',
+    width: 1120, height: 760, minWidth: 820, minHeight: 560, title: 'Super Agent', show: false, backgroundColor,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false,
       webSecurity: true, spellcheck: false,
     },
   });
-  window.once('ready-to-show', () => { window.show(); budget?.update(); });
+  let shown = false;
+  const showMain = () => {
+    if (shown) return;
+    shown = true;
+    window.show();
+    budget?.update();
+  };
+  // On Linux the hidden compositor can delay ready-to-show after the home page already accepts input.
+  if (linux) window.webContents.once('dom-ready', showMain);
+  window.once('ready-to-show', showMain);
   window.on('close', event => holdUpdates(event) || holdClose(event));
   window.on('blur', () => { if (awaySince === null) awaySince = Date.now(); });
   window.on('focus', () => welcomeBack());
@@ -4683,6 +4698,7 @@ app.on('before-quit', event => {
   if (holdClose(event)) return;
   cleaner?.stop();
   building?.recurring?.stop();
+  building?.member?.close().catch(() => {});
   for (const key of [...progressPending.keys()]) clearProgress(key);
   for (const controller of planning.values()) controller.abort();
   for (const controller of arenaControllers.values()) controller.abort();

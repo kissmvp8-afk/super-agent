@@ -20,8 +20,10 @@ function fakeApp() {
     { id: 's1', text: '调研机器人强化学习里温度参数的最新做法', outline: { versions: 0, approved: false }, work: null },
     { id: 'w1', text: '把实验结果写成一篇论文', outline: { versions: 0, approved: false }, work: null },
     { id: 'x1', text: '温度方向：找到更稳的温度调度', outline: { versions: 0, approved: false }, work: null },
+    { id: 's2', text: '查找温度调度的对照研究' },
   ];
   const docs = {
+    s2: { template: 'survey', status: 'waiting', step: 'draft', deep: { by: 'gemini-member', status: 'waiting', memberState: 'running' } },
     s1: { request: 's1', template: 'survey', goal: requests[0].text, status: 'waiting', step: 'review', error: '复核的 AI 这次超时了，没有交回结论',
       handoff: '', relays: [{ at: 2, step: '复核', from: 'deepseek', to: 'antigravity', reason: '额度用完' }], userNotes: [], waitingTickets: [] },
     w1: { request: 'w1', template: 'writing', goal: requests[1].text, status: 'waiting', step: 'draft',
@@ -39,7 +41,7 @@ function fakeApp() {
     retry: (id, input) => { log.push(['retry', id, input]); stuck.ask = null; stuck.status = 'running'; }, choose() {}, resume() {} };
   function briefFor(folder, items) {
     const floors = [
-      { id: 'look', level: 1, name: '调研层', template: 'survey', state: 'active', requests: ['s1'] },
+      { id: 'look', level: 1, name: '调研层', template: 'survey', state: 'active', requests: ['s1', 's2'] },
       { id: 'lab', level: 2, name: '研究层', template: 'research', state: 'active', requests: ['x1'] },
       { id: 'pen', level: 3, name: '写作层', template: 'writing', state: 'active', requests: ['w1'] },
     ];
@@ -125,6 +127,10 @@ async function main() {
         await page.getByText('好，接着做了').waitFor();
         assert.deepEqual(app.log.find(l => l[1].action === 'start'), ['floor-document', { request: 's1', action: 'start', input: null }]);
       }
+
+      await visit('s2');
+      await stream.getByText(/Gemini 正在调研，报告完成后自动接着做/).waitFor();
+      assert.equal(await stream.locator('[data-doc]').count(), 0);
 
       // a stuck research round: 再试一次, with a line of what was missing
       await visit('x1');

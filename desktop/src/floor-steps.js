@@ -51,6 +51,16 @@ function deepLine(d) {
   if (!deep) return null;
   if (deep.status === 'running') return line(deep.by === 'gemini' ? '深度研究 · Gemini 在研究，一般 10 到 20 分钟'
     : deep.by === 'antigravity' ? '深度研究 · Deep Research 用不了，改用联网搜索' : '深度研究', 'doing');
+  if (deep.by === 'gemini-member' && deep.status === 'waiting') {
+    if (deep.memberState === 'connect') return line('连接 Gemini 会员浏览器扩展', 'wait');
+    if (deep.memberState === 'blocked') return line('Gemini 会员调研需要处理' + (deep.reason ? ' · ' + deep.reason : ''), 'wait');
+    return line('Gemini 会员调研 · ' + (deep.reason || '等网页返回报告'), 'doing');
+  }
+  if (deep.by === 'gemini-member' && deep.status === 'done') {
+    return line(deep.source === 'extension' ? '深度研究 · 扩展已取回 Gemini 会员报告' : '深度研究 · 用户提供的 Gemini 会员报告', 'done');
+  }
+  if (deep.skipped) return line('Gemini 会员研究报告 · 你已跳过', 'done');
+  if (deep.papersOnly) return line('按设置直接检索论文', 'done');
   if (deep.quick) return line('快速调研 · 直接检索文献', 'done');
   if (deep.status === 'done') return line('深度研究 · ' + (DEEP_BY[deep.by] || '已完成'), 'done');
   return line(deep.offline ? '深度研究 · 离线模式，跳过' : '深度研究 · 没做成，直接比较方案', 'done');

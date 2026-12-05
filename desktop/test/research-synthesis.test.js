@@ -112,6 +112,14 @@ test('the phone report page: only look, retry a step that stopped on an error, a
   await assert.rejects(act('view', null, path.join(path.dirname(env.folder), 'other')), /没有这份报告/);
   const s = env.b.documents.get('s1');
   s.status = 'waiting'; s.error = '复核超时'; env.b.documents.save(s);
+  s.deep = { by: 'gemini-member', status: 'waiting' };
+  env.b.documents.save(s);
+  assert.equal((await act('view')).deep.by, 'gemini-member');
+  for (const action of ['start', 'supply', 'revise-section', 'member-open', 'member-import', 'member-skip']) {
+    await assert.rejects(act(action, { note: '继续' }), { status: 403 });
+  }
+  delete s.deep;
+  env.b.documents.save(s);
   const supplied = await act('supply', { note: '补上 2025 年的论文', files: ['../../etc/passwd'] });
   assert.deepEqual(supplied.userNotes.at(-1).files, []);
   assert.equal(supplied.userNotes.at(-1).note, '补上 2025 年的论文');

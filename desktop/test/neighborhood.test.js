@@ -19,6 +19,42 @@ function brief(overrides) {
   ], views: [build, research].map(r => requestView(r)), running: () => false, research: () => state, ...overrides });
 }
 
+test('a waiting Gemini member report has one desktop action linked to its survey and clears after import or skip', () => {
+  const { districtView, projectId } = require('../src/attention');
+  const item = { id: 's1', text: '调研对照实验' };
+  const doc = { status: 'waiting', step: 'draft', deep: { by: 'gemini-member', status: 'waiting' } };
+  const survey = (items = [item]) => brief({
+    floors: [{ id: 'look', level: 1, name: '调研层', state: 'active', template: 'survey', requests: items.map(i => i.id) }],
+    views: items.map(i => requestView(i)), document: () => doc,
+  });
+  const board = (state = {}, items = [item]) => districtView([{ folder: '/a', name: '机器人', items, brief: survey(items) }], state).items;
+  const items = board();
+  assert.equal(items.length, 1);
+  const [it] = items;
+  assert.deepEqual([it.kind, it.project, it.floor, it.request, it.mobile], ['gemini-member-report', projectId('/a'), 'look', 's1', false]);
+  assert.match(it.label, /Gemini.*报告/);
+  assert.equal(board({ seen: { [it.id]: true } })[0].id, it.id);
+  for (const status of ['done', 'none']) {
+    doc.status = 'running'; doc.deep.status = status;
+    assert.equal(board().length, 0);
+  }
+  doc.status = 'waiting';
+  assert.equal(board()[0].kind, 'stuck');
+  doc.deep.status = 'waiting';
+  doc.deep.memberState = 'connect';
+  const pair = [item, { id: 's2', text: '调研不同的初态' }];
+  assert.equal(board({}, pair).length, 1);
+  const [connect] = board({ snoozed: { '/a': ['s1'] } }, pair);
+  assert.equal(connect.kind, 'gemini-member-connect');
+  assert.equal(connect.request, 's2');
+  assert.equal(connect.id, board({}, pair)[0].id);
+  doc.deep.memberState = 'running';
+  assert.deepEqual(board(), []);
+  assert.equal(survey().working, 1);
+  doc.deep.memberState = 'blocked';
+  assert.match(board()[0].label, /电脑上查看原因/);
+});
+
 test('the neighborhood reads each floor, keeps legacy and inactive buildings, and exposes only the brief', () => {
   const b = brief();
   assert.deepEqual(b.floors.map(f => f.state), ['done', 'active', 'shell']);

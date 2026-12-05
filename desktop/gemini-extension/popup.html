@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Super Agent · Gemini 会员连接</title>
+    <style>
+      :root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; }
+      body { margin: 0; padding: 18px; min-width: 260px; max-width: 330px; }
+      h1 { margin: 0 0 8px; font-size: 17px; }
+      p { margin: 6px 0 12px; }
+      label { display: block; margin-bottom: 6px; }
+      input, button { font: inherit; padding: 6px 10px; border-radius: 6px; }
+      input { width: 10em; }
+      button { margin-inline-start: 4px; cursor: pointer; }
+    </style>
+    <script src="popup.js" defer></script>
+  </head>
+  <body>
+    <h1>Gemini 会员连接</h1>
+    <p id="status" role="status">正在检查连接…</p>
+    <button id="reconnect" type="button" hidden>重新配对</button>
+    <form id="pair" hidden>
+      <label for="code">输入桌面端 Super Agent 设置里显示的配对码</label>
+      <input id="code" name="code" type="text" autocomplete="off" spellcheck="false" required>
+      <button type="submit">连接</button>
+    </form>
+  </body>
+</html>
