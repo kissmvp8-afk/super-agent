@@ -24,6 +24,7 @@
 | 直接和某层对话 | 跳过总管，省 token | `floor-talk.js`、`floor-mail.js`、`floor-orders.js`、`floor-runs.js` |
 | 对话里的步骤清单 | 每层「正在做什么」 | `floor-steps.js` + `renderer/floor-steps.js`（电脑和手机画同一份） |
 | 对话分界线（带时间的波浪线） | 对话之间的分隔 | `renderer/talk-break.js/.css`（PR #157） |
+| 对话气泡展开动画 | 新的一句从气泡角展开、其余上滑（WhatsApp 式） | `renderer/talk-in.js`（重画前 `snap`、重画后 `play`；只有新 id 才动） |
 | 总管正在做什么 | 一行状态 | `doing.js`、`renderer/doing-line.js` |
 | 需求 | 用户说的一件事 → 大纲 → 模块 → 交付 | 见下面「需求的一生」 |
 | 研究层 / 论文 | 实验路线、训练机、文献 | `research*.js`、`paper*.js`、`field-papers.js`、`deep-research.js`、`ai-web-search.js`（各家 AI 程序自带联网搜索，planner.js 的 search 模式）、`survey-sources.js`、`machine*.js`、`training-*.js`、`patrol.js`、`live-metrics.js` |
