@@ -33,7 +33,7 @@ CI 的 `desktop-installer`：打包 → 静默安装（`/S /D=…`）→ 用 Pla
 ## 还没做
 
 * 代码签名：没有签名证书，Windows 第一次打开时可能提示“未知发布者”，需要点“仍要运行”。
-* 软件内更新：桌面端已能检查新版本并做 SHA-256 校验下载，但仍需用户手动运行安装包（不会静默替换）。
+* 软件内更新：桌面端已能检查新版本并做 SHA-256 校验下载（Mac 上会自动解压出 .app），但仍需用户手动安装或替换（不会静默替换）。
 * macOS 正式签名与公证：CI 与发布流水线已有 macOS 打包任务和 `desktop/build/entitlements.mac.plist`，等提供苹果开发者证书后再启用。
 
 ## Mac
@@ -44,7 +44,12 @@ CI 的 `desktop-installer`：打包 → 静默安装（`/S /D=…`）→ 用 Pla
     brew install node@24 python@3.12 git
     git clone https://github.com/kissmvp8-afk/super-agent.git
     cd super-agent/desktop
-    ./build/build-mac.sh            # 装依赖、跑测试、打包，得到 dist/SuperAgent-<版本>-mac-<arm64 或 x64>.dmg
+    ./build/build-mac.sh            # 装依赖、跑测试、打包，得到 dist/SuperAgent-<版本>-mac-<arm64 或 x64>.zip 和 .zip.sha256
+                                    # 已装好依赖、测过了：./build/build-mac.sh --package-only 只打包
+
+Mac 版发的是 `.zip`（里面是 `Super Agent.app`，用 `ditto` 压的），不做 `.dmg`：不需要 `hdiutil`，在受限的环境里也能打。
+发版时把 zip 和 `.zip.sha256` 一起挂到 `super-agent-releases` 的 `desktop-v<版本>` 上。软件内“下载更新”会按芯片挑 zip，
+校验 SHA-256 后自动解压，在访达里定位 `Super Agent.app`，用户退出旧版、拖进“应用程序”替换即可。
 
 和 Windows 版的区别：
 

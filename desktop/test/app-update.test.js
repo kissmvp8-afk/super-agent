@@ -169,3 +169,65 @@ test('app-update: respects offline mode, caches for 12h, and verifies SHA-256 on
   });
   assert.equal(upgraded.view().hasUpdate, false);
 });
+
+test('app-update: on a Mac the zipped .app wins over a dmg, matches the chip, and never picks a Windows zip', () => {
+  const a = n => ({ name: n, browser_download_url: DL_BASE + n, size: 1 });
+  const assets = [
+    a('SuperAgent-Setup-1.0.0.exe'), a('SuperAgent-1.0.0-win-x64.zip'),
+    a('SuperAgent-1.0.0-mac-arm64.dmg'), a('SuperAgent-1.0.0-mac-arm64.dmg.sha256'),
+    a('SuperAgent-1.0.0-mac-x64.zip'), a('SuperAgent-1.0.0-mac-x64.zip.sha256'),
+    a('SuperAgent-1.0.0-mac-arm64.zip'), a('SuperAgent-1.0.0-mac-arm64.zip.sha256'),
+  ];
+  const arm = pickAssetForPlatform(assets, { platform: 'darwin', arch: 'arm64' });
+  assert.equal(arm.name, 'SuperAgent-1.0.0-mac-arm64.zip');
+  assert.equal(arm.sha256Url, DL_BASE + 'SuperAgent-1.0.0-mac-arm64.zip.sha256');
+  assert.equal(pickAssetForPlatform(assets, { platform: 'darwin', arch: 'x64' }).name, 'SuperAgent-1.0.0-mac-x64.zip');
+  // only the other chip's zip: fall back to this chip's dmg rather than a wrong-chip app
+  const armOnlyDmg = assets.filter(x => !x.name.includes('mac-arm64.zip'));
+  assert.equal(pickAssetForPlatform(armOnlyDmg, { platform: 'darwin', arch: 'arm64' }).name, 'SuperAgent-1.0.0-mac-arm64.dmg');
+  assert.equal(pickAssetForPlatform([a('SuperAgent-1.0.0-win-x64.zip')], { platform: 'darwin', arch: 'arm64' }), null);
+});
+
+test('app-update: a verified Mac zip is unpacked and its .app is what gets shown; a failed unpack keeps the zip', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-app-zip-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const name = 'SuperAgent-1.0.0-mac-arm64.zip';
+  const payload = Buffer.from('fake-zip');
+  const hash = crypto.createHash('sha256').update(payload).digest('hex');
+  const fetcher = async url => {
+    if (url.includes('/repos/')) {
+      return { ok: true, json: async () => ([{ tag_name: 'desktop-v1.0.0', draft: false, body: '1.0', assets: [
+        { name, browser_download_url: DL_BASE + name }, { name: name + '.sha256', browser_download_url: DL_BASE + name + '.sha256' },
+      ] }]) };
+    }
+    if (url.endsWith('.sha256')) return { ok: true, text: async () => `${hash}  ${name}\n` };
+    return { ok: true, arrayBuffer: async () => payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength) };
+  };
+  const unpacked = [];
+  let failUnpack = false;
+  const updater = new AppUpdater({
+    currentVersion: '0.6.0', fetcher, offline: () => false, platform: 'darwin', arch: 'arm64',
+    unpack: async (zip, dest) => {
+      unpacked.push([zip, dest]);
+      if (failUnpack) throw new Error('ditto failed');
+      fs.mkdirSync(path.join(dest, 'Super Agent.app', 'Contents'), { recursive: true });
+    },
+  });
+  assert.equal((await updater.check({ force: true })).canDownload, true);
+  const dl = path.join(dir, 'dl');
+  const res = await updater.downloadInstaller(dl);
+  assert.equal(res.unpacked, true);
+  assert.equal(res.file, 'Super Agent.app');
+  assert.equal(res.filePath, path.join(dl, 'SuperAgent-1.0.0-mac-arm64', 'Super Agent.app'));
+  assert.equal(res.archive, path.join(dl, name));
+  assert.deepEqual(unpacked[0], [path.join(dl, name), path.join(dl, 'SuperAgent-1.0.0-mac-arm64')]);
+  // a second download never unpacks over the first one
+  const again = await updater.downloadInstaller(dl);
+  assert.equal(again.filePath, path.join(dl, 'SuperAgent-1.0.0-mac-arm64 (2)', 'Super Agent.app'));
+  failUnpack = true;
+  const kept = await updater.downloadInstaller(dl);
+  assert.equal(kept.unpacked, undefined);
+  assert.equal(kept.filePath, path.join(dl, name));
+  assert.deepEqual(fs.readFileSync(kept.filePath), payload);
+  assert.equal(fs.existsSync(path.join(dl, 'SuperAgent-1.0.0-mac-arm64 (3)')), false);
+});
