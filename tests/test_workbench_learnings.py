@@ -119,5 +119,51 @@ class WorkbenchLearningsBackendTests(unittest.TestCase):
                                                                                   'commit': COMMIT_A, 'provider': 'gemini'}})
         self.assertIn('不能换方案', late['error']['message'])
 
+    def test_review_suggestions_dynamic_adopt_and_gate_budget(self):
+        req = self._call('request.submit', text='把设置页文案对齐')
+        fast = self._call('outline.fast', request=req['id'], agents=AGENTS,
+                          write={'provider': 'claude', 'model': 'sonnet'},
+                          review={'provider': 'codex', 'model': None})
+        self._call('outline.approve', request=req['id'], version=fast['version'], digest=fast['digest'])
+        self._call('work.start', request=req['id'], scope='request')
+
+        # Two deterministic gate bounces should not prematurely trigger rescue on round 3
+        for commit in (COMMIT_A, COMMIT_B):
+            step = self._call('work.next', request=req['id'])
+            self._call('work.finish', request=req['id'], step=step['step'], outcome='ok',
+                       output=_result(), commit=commit, files=['index.html'], gate_problems=['语法检查未通过'])
+        step3 = self._call('work.next', request=req['id'])
+        self.assertEqual(step3['provider'], 'claude', 'gate bounces should not burn rescue budget prematurely')
+        self._call('work.finish', request=req['id'], step=step3['step'], outcome='ok',
+                   output=_result(), commit=COMMIT_C, files=['index.html'])
+
+        # Review with verdict=ok + non-blocking suggestions passes without triggering RECHECK
+        rev = self._call('work.next', request=req['id'])
+        review_with_suggestions = (
+            f'{REVIEW_START}\n'
+            + json.dumps({
+                'verdict': 'ok',
+                'problems': [],
+                'suggestions': ['可以把颜色常量抽到顶部'],
+                'criteria': [
+                    {'index': 1, 'result': 'pass', 'evidence': '检查通过'},
+                    {'index': 2, 'result': 'pass', 'evidence': '界面正常'},
+                ],
+            }, ensure_ascii=False)
+            + f'\n{REVIEW_END}'
+        )
+        done = self._call('work.finish', request=req['id'], step=rev['step'], outcome='ok', output=review_with_suggestions)
+        self.assertEqual(done['outcome'], 'ok')
+        self.assertIn('可以把颜色常量抽到顶部', done['summary'])
+
+        # Arena adopt of the original reviewer's candidate succeeds when helpers provides another reviewer
+        adopted = self._call('work.adopt', request=req['id'], module=0, commit=COMMIT_B, provider='codex',
+                             summary='Codex 版本更简洁', files=['index.html'],
+                             helpers=[{'provider': 'claude', 'model': 'sonnet'}, {'provider': 'codex', 'model': None}])
+        self.assertEqual(adopted['modules'][0]['state'], 'reviewing')
+        rev2 = self._call('work.next', request=req['id'])
+        self.assertEqual((rev2['action'], rev2['provider'], rev2['commit']), ('review', 'claude', COMMIT_B))
+
+
 if __name__ == '__main__':
     unittest.main()

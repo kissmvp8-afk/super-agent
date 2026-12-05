@@ -352,19 +352,22 @@ class Worker {
         if (typeof this.stageRefs === 'function') this.stageRefs(request, options.cwd, step.prompt, step.module);   // the reset removed the reference images
       };
       const runWithTransientRetry = async () => {
-        try {
-          return await runOrStartAfresh();
-        } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
-          if ((error instanceof PlannerError && error.aborted) || active.controller.signal.aborted || !TRANSIENT_ERROR.test(msg)) throw error;
-          if (step.action === 'write') await restage();
-          if (options.resume) {   // the session went on past what was thrown away: start afresh rather than go on with it
-            this.sessions.forget(request, step.module);
-            delete options.resume;
+        const maxRetries = 2;
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            return await runOrStartAfresh();
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            if (attempt >= maxRetries || (error instanceof PlannerError && error.aborted) || active.controller.signal.aborted || !TRANSIENT_ERROR.test(msg)) throw error;
+            if (step.action === 'write') await restage();
+            if (options.resume) {   // the session went on past what was thrown away: start afresh rather than go on with it
+              this.sessions.forget(request, step.module);
+              delete options.resume;
+            }
+            const delay = this.retryDelayMs > 0 ? this.retryDelayMs * (attempt + 1) : 0;
+            if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+            if (active.controller.signal.aborted) throw error;
           }
-          if (this.retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.retryDelayMs));
-          if (active.controller.signal.aborted) throw error;
-          return runOrStartAfresh();
         }
       };
       const result = await runWithTransientRetry();
