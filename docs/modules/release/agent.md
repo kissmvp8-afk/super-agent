@@ -20,3 +20,5 @@ node --test desktop/test/app-update.test.js desktop/test/build-tailnet.test.js
 python3 -m unittest tests.test_run_ci_tests tests.test_build_release tests.test_release_provenance
 (cd desktop && xvfb-run -a node test/floors-e2e.js)
 ```
+
+在共享 Linux 工作机上，[模型目录测试](../../../desktop/test/model-catalog.test.js) 会受外部 `CODEX_HOME` 影响，[规划取消测试](../../../desktop/test/planner.test.js) 会检查系统临时目录里所有同前缀的文件夹。遇到这两项失败，可在 `desktop/` 用 `env -u CODEX_HOME TMPDIR="$(mktemp -d)" npm test` 单独跑全套，保留其他会话的缓存和文件。
