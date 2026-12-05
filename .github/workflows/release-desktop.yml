@@ -101,19 +101,14 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
           node test/e2e.js
-      - name: Build Tailscale helper and macOS .dmg
+      - name: Build Tailscale helper and macOS .app zip
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: |
-          node build/build-tailnet.js
-          npx electron-builder --mac --publish never
-      - name: Compute sha256 and upload macOS .dmg to release
+        run: ./build/build-mac.sh --package-only
+      - name: Upload macOS .app zip and its sha256 to release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(node -p "require('./package.json').version")
-          dmg=$(ls dist/SuperAgent-*-mac-*.dmg | head -n 1)
-          base=$(basename "$dmg")
-          hash=$(shasum -a 256 "$dmg" | awk '{print $1}')
-          printf "%s  %s\n" "$hash" "$base" > "dist/${base}.sha256"
-          gh release upload "desktop-v${version}" "$dmg" "dist/${base}.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          zip=$(ls dist/SuperAgent-*-mac-*.zip | head -n 1)
+          gh release upload "desktop-v${version}" "$zip" "${zip}.sha256" --repo "$GITHUB_REPOSITORY" --clobber

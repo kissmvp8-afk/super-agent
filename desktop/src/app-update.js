@@ -2,8 +2,10 @@
 // Super Agent desktop self-update checker & SHA-256 verified downloader.
 // Reads only the public release repository kissmvp8-afk/super-agent-releases (tags desktop-v<major>.<minor>.<patch>),
 // obeys SUPER_AGENT_OFFLINE=1, caches results for 12 hours, and verifies every downloaded installer against its .sha256 file.
+// On a Mac the release carries a .zip of Super Agent.app; once verified it is unpacked with ditto and the .app is shown in Finder.
 
 const crypto = require('node:crypto');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { writeStateJson } = require('./state-json');
@@ -68,12 +70,20 @@ function pickAssetForPlatform(assets, { platform = process.platform, arch = proc
   }
 
   if (platform === 'darwin') {
-    const archSuffix = `-${arch}.dmg`.toLowerCase();
-    const dmg = valid.find(a => a.name.toLowerCase().endsWith(archSuffix))
-      || valid.find(a => a.name.toLowerCase().includes('universal') && a.name.toLowerCase().endsWith('.dmg'))
-      || valid.find(a => a.name.toLowerCase().endsWith('.dmg') && !/-(arm64|x64)\.dmg$/i.test(a.name));
-    if (!dmg) return null;
-    return { name: dmg.name, url: dmg.url, size: dmg.size, sha256Url: findSha(dmg.name) };
+    // build/build-mac.sh ships SuperAgent-<v>-mac-<arch>.zip (the .app zipped with ditto); a .dmg is still taken if a release has one.
+    const lower = a => a.name.toLowerCase();
+    const ofType = ext => a => lower(a).endsWith(ext) && (ext === '.dmg' || /mac|darwin|universal/.test(lower(a)));
+    const archFree = a => !/-(arm64|x64)\.(zip|dmg)$/i.test(a.name);
+    let pkg = null;
+    for (const ext of ['.zip', '.dmg']) {
+      const mine = valid.filter(ofType(ext));
+      pkg = mine.find(a => lower(a).endsWith(`-${arch}${ext}`.toLowerCase()))
+        || mine.find(a => lower(a).includes('universal'))
+        || mine.find(archFree);
+      if (pkg) break;
+    }
+    if (!pkg) return null;
+    return { name: pkg.name, url: pkg.url, size: pkg.size, sha256Url: findSha(pkg.name) };
   }
 
   return null;
@@ -133,6 +143,7 @@ class AppUpdater {
     platform = process.platform,
     arch = process.arch,
     now = Date.now,
+    unpack = unpackWithDitto,
   } = {}) {
     this.currentVersion = String(currentVersion || '0.0.0');
     this.cacheFile = cacheFile;
@@ -141,6 +152,7 @@ class AppUpdater {
     this.platform = platform;
     this.arch = arch;
     this.now = now;
+    this.unpack = unpack;
     this.cached = this._loadCache();
   }
 
@@ -241,8 +253,36 @@ class AppUpdater {
     }
     fs.writeFileSync(partPath, bytes);
     fs.renameSync(partPath, finalPath);
-    return { ok: true, filePath: finalPath, file: name, sha256: actualHash };
+    const done = { ok: true, filePath: finalPath, file: name, sha256: actualHash };
+    if (this.platform === 'darwin' && /\.zip$/i.test(name)) {
+      const app = await this._unpackApp(finalPath, destDir, name.replace(/\.zip$/i, '')).catch(() => null);
+      // a failed unpack still leaves the verified zip in Downloads: a double-click in Finder unpacks it
+      if (app) return { ...done, filePath: app, file: path.basename(app), archive: finalPath, unpacked: true };
+    }
+    return done;
   }
+
+  async _unpackApp(zipPath, destDir, base) {
+    let dir = path.join(destDir, base);
+    for (let n = 2; fs.existsSync(dir); n++) dir = path.join(destDir, `${base} (${n})`);
+    fs.mkdirSync(dir, { recursive: true });
+    try {
+      await this.unpack(zipPath, dir);
+      const app = fs.readdirSync(dir).find(f => f.endsWith('.app') && fs.statSync(path.join(dir, f)).isDirectory());
+      if (!app) throw new Error('压缩包里没有 .app');
+      return path.join(dir, app);
+    } catch (err) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+      throw err;
+    }
+  }
+}
+
+// ditto keeps the .app's symlinks, permissions and resource forks, as Finder's own unpacking does.
+function unpackWithDitto(zipPath, destDir) {
+  return new Promise((resolve, reject) => {
+    execFile('/usr/bin/ditto', ['-x', '-k', zipPath, destDir], { timeout: 5 * 60 * 1000 }, err => (err ? reject(err) : resolve()));
+  });
 }
 
 function register({ updater, handle, send, shell, downloadsDir }) {

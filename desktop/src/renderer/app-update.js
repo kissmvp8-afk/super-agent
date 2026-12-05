@@ -57,7 +57,9 @@
       try {
         const res = await api.downloadAppUpdate();
         if (res && res.ok && noteEl) {
-          noteEl.textContent = `已下载并完成 SHA-256 校验：${res.file}（已在下载文件夹中定位，双击即可安装升级）。`;
+          noteEl.textContent = res.unpacked
+            ? `已下载并完成 SHA-256 校验，解压出 ${res.file}（已在访达里定位）。退出 Super Agent，把它拖进「应用程序」替换旧版，再打开即可。`
+            : `已下载并完成 SHA-256 校验：${res.file}（已在下载文件夹中定位，双击即可安装升级）。`;
         }
       } catch (err) {
         if (noteEl) noteEl.textContent = String(err?.message || err || '下载没有成功');

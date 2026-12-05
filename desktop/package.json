@@ -91,7 +91,7 @@
     "mac": {
       "target": [
         {
-          "target": "dmg"
+          "target": "dir"
         }
       ],
       "category": "public.app-category.developer-tools",

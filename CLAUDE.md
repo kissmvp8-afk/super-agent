@@ -101,7 +101,7 @@ Python（仓库根目录，Python 3.10+）：
   - `release-candidate`（Python 发布候选包：`tools/build_release.py build/verify/smoke`）
 - `.github/workflows/release-desktop.yml`：推 `release/desktop-<version>` 分支触发（版本必须等于 `desktop/package.json`），在 Windows 打包、安装检查后在**本仓库**建 pre-release `desktop-v<version>`。注意实际 0.4.0 / 0.5.1 是手动发到 `super-agent-releases` 的，没走这个 workflow。
 - Windows 安装包：`npm run dist:win`（只能在 Windows），产物 `dist/SuperAgent-Setup-<version>.exe`，自带 Python/Node/Git。
-- macOS：`desktop/build/build-mac.sh`（只能在 Mac；需 Xcode CLT、Node 24、Go），产物 `.dmg`，未签名。CI 里 macOS 只跑测试，不打包；还没发过 mac 版。
+- macOS：`desktop/build/build-mac.sh`（只能在 Mac；需 Xcode CLT、Node 24、Go），产物 `SuperAgent-<版本>-mac-<arch>.zip`（ditto 压的 .app）+ `.zip.sha256`，不做 dmg，未签名；`--package-only` 跳过 npm ci/测试。`app-update.js` 在 Mac 上认这个 zip（有 dmg 也认，zip 优先），校验后解压出 .app。CI 里 macOS 只跑测试，不打包；还没发过 mac 版。
 - 安卓：`desktop/android/build.sh`，需固定的 keystore（不在仓库里，每版必须同一个），升版改 `AndroidManifest.xml` 的 `versionCode`/`versionName`。
 - 所有 `uses:` 必须钉 40 位 commit SHA（`tests/test_run_ci_tests.py` 会检查）。
 - 现状（2026-12-03）：GitHub 账单/花费上限问题导致 2026-11-25 起所有 job 0 秒失败，不是代码问题；发版前要先解决。
