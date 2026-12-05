@@ -38,7 +38,12 @@ function read(raw, mark) {
   const text = typeof raw === 'string' ? raw : raw?.text || raw?.tail;
   if (!text || text.length > 200000) throw new Error('会审回复为空或太长');
   const tagged = text.match(new RegExp('<<<' + mark + '\\s*([\\s\\S]*?)\\s*' + mark + '>>>'));
-  try { return JSON.parse(tagged ? tagged[1] : text.trim()); }
+  let body = (tagged ? tagged[1] : text).trim();
+  if (body.startsWith('```')) {
+    const lines = body.split(/\r?\n/);
+    if (lines.length >= 2 && lines.at(-1).trim() === '```') body = lines.slice(1, -1).join('\n').trim();
+  }
+  try { return JSON.parse(body); }
   catch { throw new Error('会审回复的格式不对，请重试'); }
 }
 
@@ -112,8 +117,8 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
     }
     return { id: randomUUID(), n: i + 1, point: words(row.point), stance: row.stance, reason: words(row.reason), key: critical.has(row.topic) };
   });
-  const answer = read(await run(planner, '对下面的会审意见逐条拍板，只回复一次，按编号回答。采纳会把点评人给的改动应用到方案中。'
-    + '\n只输出 <<<PANEL_REPLY_JSON\n{"replies":[{"n":1,"reply":"adopt 或 reject","replyReason":"一句话理由"}]}\nPANEL_REPLY_JSON>>>'
+  const answer = read(await run(planner, '对下面的会审意见逐条拍板，只回复一次，按编号回答。采纳（adopt）会直接应用点评改动；折中（modify）可附带新的 amendment 折中修改；拒绝（reject）则维持原方案。'
+    + '\n只输出 <<<PANEL_REPLY_JSON\n{"replies":[{"n":1,"reply":"adopt、modify 或 reject","replyReason":"一句话理由","amendment":"仅 modify 时填写，格式与该条意见的 amendment 相同；其他情况省略"}]}\nPANEL_REPLY_JSON>>>'
     + '\n方案：' + JSON.stringify(proposal) + '\n材料：' + material.slice(0, 32000)
     + '\n意见：' + JSON.stringify(items.map((item,i) => ({...item, amendment: feedback[i].amendment}))), 'plan'), 'PANEL_REPLY_JSON')?.replies;
   if (!Array.isArray(answer) || answer.length !== items.length) throw new Error('规划还没有逐条回应点评');
@@ -121,9 +126,18 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
   const alternatives = {}, changes = {};
   for (const [i, item] of items.entries()) {
     const reply = answer.find(row => row?.n === item.n);
-    if (!reply || !['adopt','reject'].includes(reply.reply)) throw new Error('规划回复的编号或选择不对');
+    if (!reply || !['adopt', 'modify', 'reject'].includes(reply.reply)) throw new Error('规划回复的编号或选择不对');
     delete item.n;
-    Object.assign(item, {reply: reply.reply, replyReason: words(reply.replyReason), choice: null});
+    // 折中 (modify): the planner's own amendment counts only when it is as well-formed as the critic's (same apply + validate);
+    // otherwise it is a 维持原方案, never an unchecked change.
+    let isModify = false;
+    if (reply.reply === 'modify' && item.stance === 'disagree' && reply.amendment != null) {
+      try {
+        isModify = Boolean(validate(apply(decided, reply.amendment)))
+          && (!outline || reply.amendment.path.join('.') === feedback[i].amendment.path.join('.'));
+      } catch { isModify = false; }
+    }
+    Object.assign(item, { reply: isModify ? 'adopt' : (reply.reply === 'modify' ? 'reject' : reply.reply), replyReason: words(reply.replyReason), choice: null, ...(isModify ? { modified: true } : {}) });
     // 托管 (省心 / 全交给 AI): a key split the two AIs could not settle is not put in front of the person; it is settled here by
     // the steadier side (arbiterSide) and written down as such, so the record still says who wanted what.
     if (arbitrate && pending(item)) {
@@ -137,7 +151,10 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
         item.replyReason = ('托管仲裁：维持原方案（' + ARBITER_WHY.planner + '）。' + item.replyReason).slice(0, 600);
       }
     }
-    if (item.stance === 'disagree' && item.reply === 'adopt') decided = apply(decided, feedback[i].amendment);
+    if (item.stance === 'disagree' && item.reply === 'adopt') {
+      const appliedChange = isModify ? reply.amendment : feedback[i].amendment;
+      decided = apply(decided, appliedChange);
+    }
     if (pending(item)) {
       const change = feedback[i].amendment;
       changes[item.id] = outline ? {path:change.path, value:change.value} : change;

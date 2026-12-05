@@ -1,0 +1,28 @@
+# 专家、记忆、Obsidian 与公共库
+
+[返回代码地图](../../../README.md#代码地图)
+
+先看这条知识归谁。本项目的偏好、跨项目复用的经验、用户公开分享的内容和服务器端知识记录各有独立入口。
+
+| 用户说的功能 | 维护入口和功能单元 |
+| --- | --- |
+| 专家为什么出场、为什么退回、这次该用哪种口味 | [experts.js](../../../desktop/src/experts.js) 的 `Experts.match/prepare` 选择专家，`prompt` 将知识和标准交给模型，`inspect` 处理验收，`learn/sync` 登记教训并写回笔记。[expert-tastes.js](../../../desktop/src/expert-tastes.js) 的 `scenario/choose/apply` 按场合和项目读写偏好。[guide-experts.js](../../../desktop/src/guide-experts.js) 提供两位总管和规划的专家角色。 |
+| 专家公寓、自己的角色、习惯变规矩 | 公寓入口 `experts:office` 在 [floor-actions.js](../../../desktop/src/floor-actions.js)，[expert-actions.js](../../../desktop/src/expert-actions.js) 的 `expertActions` 处理草稿、留下及请走。可指定 AI 的角色由 [custom-roles.js](../../../desktop/src/custom-roles.js) 的 `RoleStore` 管理。[habits.js](../../../desktop/src/habits.js) 的 `HabitStore.note/suggestion/keep` 将反复出现的反馈送给用户确认。 |
+| “上次踩的坑怎么又踩了”，邻楼经验能否复用 | [experience.js](../../../desktop/src/experience.js) 的 `sanitizeLesson/rankLessons` 清理、排序条目；[memory.js](../../../desktop/src/memory.js) 的 `noteGotcha/matchGotchas` 存取本项目条目。[main.js](../../../desktop/src/main.js) 的 `guildLessons` 合并库内卡片与可携带的本地经验，[neighborhood-guild.js](../../../desktop/src/neighborhood-guild.js) 的 `collectGuildContext` 只选相关邻楼经验和本地模块供开工参考。项目目录中的规则怎样进入上下文查 [context-rules.js](../../../desktop/src/context-rules.js) 的 `composeLayeredContext`。 |
+| 实验笔记、看板和经验卡写到哪里 | [obsidian.js](../../../desktop/src/obsidian.js) 的 `writeNotes` 写开发模块笔记，`writeExperiment/writePackage/writeBoard` 写研究记录、楼层交接与看板，`readLessons/writeLesson` 读写经验。更新时 `merged` 保留标记外正文。[vault-files.js](../../../desktop/src/vault-files.js) 的 `locate/write` 检查笔记库路径并可在写入前重验旧内容。 |
+| 保安重复提醒、清洁工为何没改笔记 | [patrol.js](../../../desktop/src/patrol.js) 的 `findings` 检查停滞、心跳、磁盘、连续检查失败和额度，`Patrol.check` 对仍在持续的问题去重。[cleaner.js](../../../desktop/src/cleaner.js) 的 `Cleaner.tick/sweep` 负责时机、归档和复核；[cleaner-notes.js](../../../desktop/src/cleaner-notes.js) 的 `candidates/protectedFacts/valid` 检查可整理范围和必须保留的事实。通知汇总见[小区公告栏](../district/agent.md)。 |
+| 私有模块复用、向公共库分享、导入别人分享的专家 | [library.js](../../../desktop/src/library.js) 的 `LocalLibrary` 存本地模块，`PublicCatalog` 读公共索引并校验。分享前的脱敏和提交在 [share.js](../../../desktop/src/share.js) 的 `desensitize/submit`；角色进入 [role-actions.js](../../../desktop/src/role-actions.js) 的 `roles:share-prepare` 和 `roles:share-upload`，专家预览和采纳在 [expert-public.js](../../../desktop/src/expert-public.js) 的 `ExpertLibrary.prepare/adopt`。可发布的仓库模板和索引生成规则见 [module-library](../../../module-library/README.md)。 |
+| 服务器上谁能查什么知识 | [knowledge/README.md](../../../knowledge/README.md) 对照六类记录的 schema、状态与后端存储。[knowledge.py](../../../super_agent/knowledge.py) 的 `Scope/AccessContext/KnowledgeStore` 约束租户与授权范围。这一目录存放格式说明和合成样例，真实记录在服务器存储中。 |
+| 想分享的笔记被提示含隐私 | [redaction.js](../../../desktop/src/redaction.js) 的 `privateFile / scrubText / leftovers` 共用私密文件识别、文本脱敏和残留检查。要修改公共包的内容，再追到 `share.js` 的预览和确认。 |
+
+**维护边界。** 用户选中的 Obsidian 库里，专家有知识、出场条件、验收清单、口味和履历五份笔记。保留手写段落；清洁工先完整归档，再校验压缩结果。局部记忆或学习到的教训要走单独的脱敏、预览和用户确认流程，才能进入公共库。
+
+**排查例子。** B 项目的模块没收到 A 项目验证过的经验，先用 `readLessons`、`Memory.portableGotchas` 核对 A 项目的条目，再沿 `guildLessons → collectGuildContext` 核对 B 项目的查询文字与匹配结果。
+
+**定向验证。** 从仓库根目录按改动选择。
+
+```sh
+node --test desktop/test/contextual-experts.test.js desktop/test/expert-office.test.js desktop/test/habits.test.js
+node --test desktop/test/experience.test.js desktop/test/district-maintenance.test.js desktop/test/library.test.js
+python3 -m unittest tests.test_knowledge tests.test_knowledge_layout
+```

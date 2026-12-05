@@ -1,0 +1,30 @@
+# 桌面界面与交互
+
+[返回仓库代码地图](../../../README.md#代码地图) · [手机端与配对](../mobile/agent.md)
+
+桌面窗口从 [main.js](../../../desktop/src/main.js) 的 `createWindow` 打开 [index.html](../../../desktop/src/renderer/index.html)。页面脚本由 HTML 依次加载，[app.js](../../../desktop/src/renderer/app.js) 负责切换视图、拉取状态和绑定操作。找按钮的后端时，先从点击回调取 `api.*` 名，再到 [preload.js](../../../desktop/src/preload.js) 查 `window.superAgent` 对应的 IPC，最后按通道名找主进程的 `handle`。业务状态由主进程或 Python 账本保存。
+
+| 想找的功能单元 | 从这里开始 | 下一站 |
+| --- | --- | --- |
+| 首页、切项目、项目总管对话、快速跳转 | [app.js](../../../desktop/src/renderer/app.js) 的 `goHome`、`goTo`、`renderProjectHub`、`renderCoordinatorMessage` | [quick-palette.js](../../../desktop/src/renderer/quick-palette.js) 显示 Cmd/Ctrl+K 结果，`buildPaletteItems` 在 app.js 准备条目。[idea-box.js](../../../desktop/src/renderer/idea-box.js) 管灵感卡，[thread-links.js](../../../desktop/src/renderer/thread-links.js) 管对话里的需求链接。 |
+| 小区、公告栏、楼门旗子 | [neighborhood.js](../../../desktop/src/renderer/neighborhood.js) 的 `Neighborhood.mount`，顶部入口见 app.js 的 `renderAttention` | [city-model.js](../../../desktop/src/renderer/city-model.js) 画立体楼群，[city-street.js](../../../desktop/src/renderer/city-street.js) 画巡逻和旗子，[mascots.js](../../../desktop/src/renderer/mascots.js) 提供像素人物。待办的内容、去重和归属查主进程 [attention.js](../../../desktop/src/attention.js)。 |
+| 楼层办公室、模块房间、专家大堂 | app.js 的 `drawFloorOffice`、`renderOffice` → [building.js](../../../desktop/src/renderer/building.js) 的 `Building.mount` | [floors.js](../../../desktop/src/renderer/floors.js) 的 `FloorsView.mount` 组织楼层界面。[floor-steps.js](../../../desktop/src/renderer/floor-steps.js) 显示步骤。[office.js](../../../desktop/src/renderer/office.js) 画角色与消息。[expert-office.js](../../../desktop/src/renderer/expert-office.js) 的 `ExpertOffice.open` 打开专家公寓。 |
+| 大纲、开工、进度、验收和交付 | app.js 的 `openOutline`、`renderOutline`、`renderWork`、`renderDetail`、`renderDelivery` | [activity.js](../../../desktop/src/renderer/activity.js) 生成进度文字，[professional-view.js](../../../desktop/src/renderer/professional-view.js) 显示专业汇报，[friendly.js](../../../desktop/src/renderer/friendly.js) 解释错误与可选操作。 |
+| 调研报告、写作章节、研究实验与曲线 | app.js 的 `renderDocument` 处理调研和写作，`openResearch` 进入实验页 | [research.js](../../../desktop/src/renderer/research.js) 的 `ResearchView.mount` 和 [research-charts.js](../../../desktop/src/renderer/research-charts.js) 负责画页面。数据分别走 `floors:document` 和 `research:view`。 |
+| 代码对比、试玩、在截图上指出问题 | [code-viewer.js](../../../desktop/src/renderer/code-viewer.js) 的 `createCodeViewer`、app.js 的 `previewBar`、[point-feedback.js](../../../desktop/src/renderer/point-feedback.js) | [preview-actions.js](../../../desktop/src/preview-actions.js) 处理 `code:view`、`preview:launch` 和 `preview:capture`。[preview.js](../../../desktop/src/preview.js) 保存试玩制品。`preview:feedback` 在主进程接收，[preview-points.js](../../../desktop/src/preview-points.js) 整理标注。 |
+| 浏览器小窗、用户接管、AI 操作网页 | `api.openBrowser()` → `browser:open` → [main.js](../../../desktop/src/main.js) 的 `browserPane`。工具栏在 [browser-bar.js](../../../desktop/src/renderer/browser-bar.js) | [browser-bar-preload.js](../../../desktop/src/browser-bar-preload.js) 暴露小窗工具栏接口。[browser-pane.js](../../../desktop/src/browser-pane.js) 的 `BrowserPane.act` 处理页面操作和风险确认。[browser-bridge.js](../../../desktop/src/browser-bridge.js) 和 [browser-mcp.js](../../../desktop/src/browser-mcp.js) 把 AI 工具调用转交给它。系统 Chrome 登录另查 [chrome-pane.js](../../../desktop/src/chrome-pane.js)。 |
+| 登录终端、设置、权限抽屉 | app.js 的 `openTerminal`、`openSettings`。权限见 [permits-drawer.js](../../../desktop/src/renderer/permits-drawer.js) | `terminal:open` 在主进程校验服务与启动类型，[terminals.js](../../../desktop/src/terminals.js) 的 `Terminals` 处理输入、尺寸与退出。诊断与更新入口分别在 [diagnostics.js](../../../desktop/src/renderer/diagnostics.js)、[app-update.js](../../../desktop/src/renderer/app-update.js)。 |
+| 颜色、字号、页面切换和重复播放的动效 | [tokens.css](../../../desktop/src/renderer/tokens.css)、[style.css](../../../desktop/src/renderer/style.css)、[water.css](../../../desktop/src/renderer/water.css)、[motion.css](../../../desktop/src/renderer/motion.css) | [settle.js](../../../desktop/src/renderer/settle.js) 让重新渲染的已有元素保留动效状态。改办公室或小区时也查 [building.css](../../../desktop/src/renderer/building.css)、[neighborhood.css](../../../desktop/src/renderer/neighborhood.css) 和减少动态效果的分支。 |
+| 小窗选哪家 AI、试玩是否完成了点按步骤 | [browser-agent.js](../../../desktop/src/browser-agent.js) 的 `runTask` 接工具栏发出的任务。 | 预览里的试玩步骤走 [browser-trials.js](../../../desktop/src/browser-trials.js) 的 `inWindow`，步骤文字由 [trial-steps.js](../../../desktop/src/renderer/trial-steps.js) 生成。 |
+
+**定位例子**　两端研究曲线都不对，先查共用的 [research-charts.js](../../../desktop/src/renderer/research-charts.js)。只有桌面不对，则从 `openResearch` 跟到 `api.researchView` 检查收到的数据。手机也加载部分 renderer 脚本，替换共享文件或增加依赖时，同步核对 [phone.js](../../../desktop/src/phone.js) 的静态文件清单 `PAGE_FILES`。
+
+**定向验证**　从仓库根目录进入 `desktop`，使用 Node 24 和已安装的桌面依赖。Linux 真窗口测试通过 Xvfb 启动。
+
+```sh
+cd desktop
+node --test test/building-jobs.test.js test/thread-links.test.js test/talk-break.test.js
+xvfb-run -a node test/e2e.js
+xvfb-run -a npx electron --no-sandbox test/browser-pane-e2e.js
+xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
+```

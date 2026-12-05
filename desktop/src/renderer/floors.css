@@ -57,6 +57,23 @@
 .fl-floor.done .fl-state { color: var(--ok); }
 .fl-what { font-size: 12px; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* fold a floor (or the lobby) down to its title row (2026-12-05) */
+.fl-fold { flex: none; width: 24px; height: 24px; display: inline-grid; place-items: center; padding: 0; cursor: pointer;
+  border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted);
+  transition: color var(--motion-fast, .15s) var(--ease), border-color var(--motion-fast, .15s) var(--ease), background-color var(--motion-fast, .15s) var(--ease); }
+.fl-fold::before { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.6px 1.6px 0;
+  transform: translateY(-2px) rotate(45deg); transition: transform var(--motion-fast, .15s) var(--ease); }
+.fl-fold[aria-expanded="false"]::before { transform: translateX(-1px) rotate(-45deg); }
+.fl-fold:hover { color: var(--accent); border-color: var(--line); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.fl-fold:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.fl-floor.is-folded .fl-floor-head { border-bottom: 0; }
+.fl-floor.is-folded .fl-floor-head { padding-bottom: 7px; }
+.fl-fold-alert, .fl-fold-busy { flex: none; font-size: 11px; white-space: nowrap; border-radius: var(--r-pill); padding: 1px 7px;
+  border: 1px solid var(--line); background: var(--panel); }
+.fl-fold-alert { color: var(--wait); border-color: color-mix(in srgb, var(--wait) 45%, var(--line)); font-weight: 550; }
+.fl-fold-busy { color: var(--muted); }
+.fl-lobby-strip.is-folded { gap: 0; }
+
 /* cutaway glass facade showing themed workspace + working AI & scenario role characters */
 .fl-facade { position: relative; height: 92px; margin: 5px 7px 7px; border-radius: 6px; overflow: hidden; cursor: pointer;
   border: 2px solid color-mix(in srgb, var(--trunk) 85%, var(--line));
