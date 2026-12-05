@@ -564,7 +564,16 @@
     }
     return homeDoingLi;
   }
-  api.onAssistantDoing?.(now => homeDoing?.set(now));
+  // 小区总管一开始处理（电脑发来第一条「正在…」），你刚发的那句就从一个灰勾变成两个蓝勾（read-ticks.js）
+  function markHomeSeen() {
+    for (const m of talk) if (m.role === 'me' && m.seen === false && m.id === homeAsking) {
+      m.seen = true;
+      keepTalk();
+      window.ReadTicks?.mark(helperUi.thread.querySelector('li[data-id="' + CSS.escape(m.id) + '"] .read-tick'), true);
+    }
+  }
+  let homeAsking = null;
+  api.onAssistantDoing?.(now => { homeDoing?.set(now); markHomeSeen(); });
   const keepTalk = () => { talk = talk.slice(-30); try { localStorage.setItem('assistant.talk', JSON.stringify(talk)); } catch { /* not kept */ } };
   let resumedIdea = null, projectIdea = null;
   function openIdeas(scope, selected = null) {
@@ -689,7 +698,12 @@
   function talkTurn(m) {   // one thing said on the home page
       const li = el('li', 'assistant-turn ' + (m.role === 'me' ? 'me' : 'ai'));
       li.dataset.id = m.id;
-      if (m.role === 'me') { li.append(el('div', 'assistant-words', m.text)); return li; }
+      if (m.role === 'me') {
+        const words = el('div', 'assistant-words', m.text);
+        if (window.ReadTicks) words.append(window.ReadTicks.node(m.seen));
+        li.append(words);
+        return li;
+      }
       if (m.from) li.append(el('div', 'assistant-from', '「' + m.from + '」的总管'));
       else if (m.by) li.append(el('div', 'assistant-from', '小区总管 · ' + m.by));
       li.append(el('div', 'assistant-words', m.text));
@@ -728,7 +742,9 @@
   function queuedTurn(e) {   // said while the 总管 was still thinking: waits its turn, can be taken back
     const li = el('li', 'assistant-turn me queued');
     li.dataset.id = e.id;
-    li.append(el('div', 'assistant-words', e.item.text));
+    const words = el('div', 'assistant-words', e.item.text);
+    if (window.ReadTicks) words.append(window.ReadTicks.node(false));   // waiting: one grey tick (read-ticks.js)
+    li.append(words);
     const row = el('div', 'talk-queued-note');
     row.append(el('span', null, '等总管说完就接着处理'), link('撤回', () => {
       const back = homeQueue.drop(e.id);
@@ -739,7 +755,8 @@
   }
   async function askHelperNow(text, folder = null) {
     const history = talk.map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
-    if (!folder) talk.push({ role: 'me', id: 'm' + Date.now().toString(36), text });
+    homeAsking = null;
+    if (!folder) { homeAsking = 'm' + Date.now().toString(36); talk.push({ role: 'me', id: homeAsking, text, seen: false }); }
     thinking = true;
     homeDoing = window.DoingLine.make({ label: '小区总管' });
     keepTalk();
@@ -748,6 +765,7 @@
       const c = resumedIdea || talk.at(-2)?.card;
       const res = await api.askAssistant(text, folder, history,c && {id:c.id,version:c.version});
       resumedIdea = null;
+      markHomeSeen();
       talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
         card:res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text });
       if ((res.links || []).some(l => l.request)) refresh();
@@ -6488,7 +6506,15 @@
 
   const composerPlaceholder = ui.input.placeholder;
   let projectDoing = null;
-  api.onCoordinatorDoing?.(now => { if (projectDoing && now && now.folder === state.project?.folder) projectDoing.set(now); });
+  api.onCoordinatorDoing?.(now => {
+    if (!projectDoing || !now || now.folder !== state.project?.folder) return;
+    projectDoing.set(now);
+    const asking = projectQueue?.current();   // the 总管 has taken up what is being sent: its tick turns blue (read-ticks.js)
+    if (asking && !asking.seen) {
+      asking.seen = true;
+      window.ReadTicks?.mark(document.querySelector('.hub-msg.user.pending[data-id="sending"] .read-tick'), true);
+    }
+  });
   ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 160); renderEmptyQuick(); });
   // (2026-12-03, user) Enter sends, as in every chat app; Shift+Enter starts a new line. Ctrl/⌘+Enter still sends.
   enterSends(ui.input, () => { if (!ui.send.disabled) ui.composer.requestSubmit(); });
@@ -6510,7 +6536,9 @@
   function pendingCoordinatorBubble(entry, queued) {   // what the person said that the 总管 has not answered yet
     const box = el('div', 'hub-msg user pending' + (queued ? ' queued' : ''));
     box.dataset.id = entry.id || 'sending';
-    box.append(el('div', 'hub-msg-text', entry.item.text));
+    const words = el('div', 'hub-msg-text', entry.item.text);
+    if (window.ReadTicks) words.append(window.ReadTicks.node(queued ? false : Boolean(entry.item.seen)));
+    box.append(words);
     if (queued) {
       const row = el('div', 'talk-queued-note');
       row.append(el('span', null, '等总管说完就接着处理'), link('撤回', () => {
@@ -6838,6 +6866,8 @@
     // the requests it names in 「」 are blue pills; the ones it just opened hang under its words (thread-links.js)
     const threads = window.ThreadLinks;
     box.append(head, threads && m.role !== 'user' ? threads.textNode(m.text, [...requestsById.values()], openById) : el('div', 'hub-msg-text', m.text));
+    // 你说的话右下角一个小勾：记进项目对话的都已经交到项目总管手里，是两个蓝勾（read-ticks.js）
+    if (m.role === 'user' && window.ReadTicks) box.lastChild.append(window.ReadTicks.node(m.seen));
     const opened = threads && m.role === 'coordinator' ? openedThreads(m) : [];
     if (opened.length) box.append(threads.listNode(opened, openById));
 
