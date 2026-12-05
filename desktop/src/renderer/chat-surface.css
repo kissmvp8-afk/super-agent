@@ -1,0 +1,57 @@
+/* Shared chat backdrop: quiet daylight above, warm paper below. All colours come from the existing theme.
+   Paint on the desktop's fixed-size main pane / one phone viewport layer, never on the scrolling messages.
+   No image download, backdrop-filter, animated gradient or extra rendering loop. */
+:root {
+  --chat-backdrop:
+    radial-gradient(ellipse at 4% 0%, color-mix(in srgb, var(--wait-bg) 85%, transparent), transparent 64%),
+    radial-gradient(ellipse at 100% 100%, color-mix(in srgb, var(--soft) 90%, transparent), transparent 62%),
+    linear-gradient(145deg, var(--panel), var(--bg));
+  --chat-muted: color-mix(in srgb, var(--muted) 88%, var(--text));
+  --chat-input: color-mix(in srgb, var(--panel) 96%, transparent);
+}
+
+/* Desktop: only home / project / floor conversations. Reports, settings and sidebars keep their own surfaces. */
+.shell > main:has(> :is(.home, .chat):not([hidden])) {
+  background: var(--chat-backdrop) var(--bg);
+  --muted: var(--chat-muted);
+}
+
+/* Phone: one fixed decorative plane behind content; never intercepts a tap or creates document overflow.
+   The root stacking context keeps the negative layer above the body's plain background. */
+body:has(> .view) { isolation: isolate; }
+body:has(> :is(.start, .home):not([hidden])) {
+  --muted: var(--chat-muted);
+}
+body:has(> :is(.start, .home):not([hidden]))::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--chat-backdrop) var(--bg);
+}
+
+/* A small highlight separates the input from the content plane, without repeatedly blurring moving text.
+   Keep existing focus rings and layout; only the unfocused shadow is changed. */
+.assistant-form, .chat .composer, body > .composer .box { background: var(--chat-input); }
+.assistant-form:not(:focus-within), .chat .composer:not(:focus-within), body > .composer .box:not(:focus-within) {
+  box-shadow: var(--rim), var(--shadow-2);
+}
+.assistant-form textarea::placeholder, .composer textarea::placeholder { color: var(--chat-muted); }
+
+/* Follow accessibility settings without making the user configure another theme. */
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  :root { --chat-backdrop: none; --chat-input: var(--panel); }
+}
+@media (prefers-contrast: more) {
+  :root { --chat-muted: var(--text); }
+  .assistant-form, .chat .composer, body > .composer .box { border-color: var(--text); }
+}
+@media (forced-colors: active) {
+  .shell > main:has(> :is(.home, .chat):not([hidden])),
+  body:has(> :is(.start, .home):not([hidden]))::before { background: Canvas; }
+  .assistant-form, .chat .composer, body > .composer .box {
+    background: Field; border-color: ButtonText; box-shadow: none;
+  }
+  .assistant-form textarea::placeholder, .composer textarea::placeholder { color: GrayText; }
+}
