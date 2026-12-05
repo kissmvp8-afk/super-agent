@@ -560,6 +560,7 @@
   function homeDoingTurn() {
     if (!homeDoingLi || !homeDoingLi.contains(homeDoing.el)) {
       homeDoingLi = el('li', 'assistant-turn ai thinking');
+      homeDoingLi.dataset.id = 'thinking';   // its own bubble: it unfolds like a reply (talk-in.js)
       homeDoingLi.append(homeDoing.el);
     }
     return homeDoingLi;
@@ -681,9 +682,12 @@
     if ($('repo-take')) show($('repo-take'), !on);
     ui.home.classList.toggle('talking', on);
     const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
+    const before = window.TalkIn?.snap(helperUi.thread);   // where each bubble stood, so the new one unfolds and the rest glide up
     helperUi.thread.replaceChildren(...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
       ...(thinking && homeDoing ? [homeDoingTurn()] : []));
-    helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    // to the bottom at once: talk-in.js glides every bubble from where it stood, which is the scroll you see (WhatsApp-like)
+    if (window.TalkIn) { helperUi.thread.scrollTop = helperUi.thread.scrollHeight; window.TalkIn.play(helperUi.thread, before, 'home'); }
+    else helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
   function talkTurn(m) {   // one thing said on the home page
       const li = el('li', 'assistant-turn ' + (m.role === 'me' ? 'me' : 'ai'));
@@ -1059,6 +1063,8 @@
     messagesSig = sig;
     const firstDraw = seenMessages.size === 0;
     let arrived = false;
+    const hubStream = () => ui.projectHub?.querySelector('.hub-stream');
+    const before = window.TalkIn?.snap([ui.messages, hubStream()]);   // where each one stood (talk-in.js)
     ui.messages.replaceChildren(...items.map(item => {
       if (!seenMessages.has(item.id)) arrived = true;
       const li = el('li', 'message' + (seenMessages.has(item.id) ? '' : ' fresh'));
@@ -1112,8 +1118,10 @@
     syncChatEmpty();
     // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
     // they were, even when they scrolled up to read an older one.
+    // With talk-in.js the jump to the bottom is instant and every bubble glides from where it stood instead (the new one unfolds).
     if (firstDraw) scrollChatScroll(true);
-    else if (arrived) scrollChatScroll(false);
+    else if (arrived) scrollChatScroll(Boolean(window.TalkIn));
+    window.TalkIn?.play(ui.messages, before, 'chat:' + (state.project?.folder || '') + ':' + (talkFloor ? talkFloor.id : ''), [hubStream()]);
   }
 
   // 楼层办公室：一间房是这一层的一条需求，房里坐着在做它的 AI；点房间打开那条需求（它自己的模块办公室在需求页里）
@@ -6950,6 +6958,8 @@
     if (hubNote) nodes.push(el('div', 'note', hubNote));
 
     if (hubTab === 'chat') {
+      const oldStream = ui.projectHub.querySelector('.hub-stream');
+      const before = window.TalkIn?.snap([ui.messages, oldStream]);   // where each bubble stood (talk-in.js)
       const stream = el('div', 'hub-stream');
       if (!msgs.length) {
         stream.append(el('div', 'note', '在下面的输入框里说就行：新需求会直接记下；问进度、列一串待办、说“最多同时做 2 个”，会在这里回你。'));
@@ -6960,11 +6970,13 @@
       nodes.push(stream);
       ui.projectHub.replaceChildren(...nodes);
       const hubKey = projectHub.folder + ':' + (msgs.length ? msgs[msgs.length - 1].id : '');
+      const folder = projectHub.folder;
       if (hubKey !== lastHubKey) {
-        const isFirst = !lastHubKey || !lastHubKey.startsWith(projectHub.folder + ':');
+        const isFirst = !lastHubKey || !lastHubKey.startsWith(folder + ':');
         lastHubKey = hubKey;
-        requestAnimationFrame(() => scrollChatScroll(isFirst));
-      }
+        // instant with talk-in.js: the bubbles glide from where they stood, the new one unfolds from its corner
+        requestAnimationFrame(() => { scrollChatScroll(isFirst || Boolean(window.TalkIn)); window.TalkIn?.play(stream, before, 'hub:' + folder, [ui.messages]); });
+      } else window.TalkIn?.play(stream, before, 'hub:' + folder, [ui.messages]);
       return;
     }
 
