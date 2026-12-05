@@ -81,6 +81,9 @@
       <div class="home-bottom">
         <div id="repo-picker" class="repo-picker" hidden></div>
         <form id="assistant-form" class="assistant-form">
+          <div id="assistant-refs" class="ref-strip" hidden aria-label="附带的文件和图片"></div>
+          <input id="assistant-file-picker" type="file" multiple hidden>
+          <button id="assistant-file-add" type="button" class="link chat-file-add" aria-label="添加文件或图片" title="添加文件或图片">＋</button>
           <textarea id="assistant-input" rows="1" aria-keyshortcuts="Enter" maxlength="4000" placeholder="说个灵感，或者问问项目进度…"></textarea>
           <button id="assistant-send" class="assistant-send" type="submit" aria-label="问小区总管" disabled>↑</button>
         </form>
@@ -132,11 +135,12 @@
         <div id="quota-rings" class="quota-rings" aria-label="各家 AI 的剩余额度" hidden></div>
       </div>
       <form id="composer" class="composer">
-        <div id="composer-refs" class="ref-strip" hidden aria-label="附带的参考图"></div>
+        <div id="composer-refs" class="ref-strip" hidden aria-label="附带的文件和图片"></div>
         <span id="composer-doing" class="composer-doing" hidden></span>
         <div class="composer-row">
-          <input id="ref-picker" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-          <textarea id="input" rows="1" maxlength="20000" aria-keyshortcuts="Enter" placeholder="想做什么、问进度，直接说就行（图片可以直接粘贴）"></textarea>
+          <input id="ref-picker" type="file" multiple hidden>
+          <button id="ref-add" type="button" class="link chat-file-add" aria-label="添加文件或图片" title="添加文件或图片">＋</button>
+          <textarea id="input" rows="1" maxlength="20000" aria-keyshortcuts="Enter" placeholder="想做什么、问进度，直接说就行（可以拖入文件和图片）"></textarea>
           <button id="send" class="assistant-send composer-send" type="submit" title="发送（回车发送，Shift + 回车换行）" aria-label="发送" disabled>↑</button>
         </div>
         <span id="error" class="error" role="alert"></span>
@@ -478,6 +482,8 @@
   <script src="expert-office.js"></script>
   <script src="point-feedback.js"></script>
   <script src="app-update.js"></script>
+  <script src="../attachment-types.js"></script>
+  <script src="chat-attachments.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

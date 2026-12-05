@@ -203,10 +203,10 @@ class IdeaInbox {
     }
     this.save();
   }
-  async turn({ text, scope = null, floor = null, ref = null, classify = false, strict = false }) {
+  async turn({ text, scope = null, floor = null, ref = null, classify = false, strict = false, attachmentKey = null }) {
     if (typeof text !== 'string' || !(text = text.trim()) || text.length > 4000)
       throw new Error('请写一到四千字以内的想法');
-    if (guide.casual(text)) return { reply: '好，需要时我们再接着聊。', links: [], choices: [] };
+    if (!attachmentKey && guide.casual(text)) return { reply: '好，需要时我们再接着聊。', links: [], choices: [] };
     const open = Object.values(this.cards)
       .filter((c) => c.scope === scope && c.status === 'open')
       .sort((a, b) => b.updated - a.updated);
@@ -229,7 +229,7 @@ class IdeaInbox {
     if (!active && !fresh && !classify && !communication) return null;
     return this.locked(scope, async () => {
       if (
-        active?.status === 'open' &&
+        !attachmentKey && active?.status === 'open' &&
         active.originals.at(-1) === text &&
         (fresh || (ref?.id === active.id && ref.version === active.version - 1))
       ) {
@@ -243,11 +243,13 @@ class IdeaInbox {
         throw new Error('灵感卡有新进展，请重新打开再聊');
       const projects = await this.s.projects(scope),
         project = projects.find((p) => p.id === scope);
+      if (attachmentKey && active?.attachmentKey && attachmentKey !== active.attachmentKey)
+        attachmentKey = this.s.mergeReferences?.(active.attachmentKey,attachmentKey) || attachmentKey;
       const id = scope ? guides.PROJECT : guides.DISTRICT,
         experts = this.s.experts;
       const folder = scope && this.s.folderFor?.(scope);
       const projectLabel = folder ? experts.projectLabel(folder) : project?.name;
-      if (communication) {
+      if (communication && !attachmentKey) {
         experts.seat('小区', '沟通习惯', guides.DISTRICT);
         experts.rememberTaste(guides.DISTRICT, communication);
         if (!active && !fresh) {
@@ -297,7 +299,7 @@ class IdeaInbox {
       // user: the 小区总管 was slow and kept asking). Skip the shortcut when the card is already ready (the user is refining it
       // via 「再聊聊」) or when the reply mixes in dataset/reference clues or other fields that need AI parsing.
       let settled = false;
-      if (active && !fresh && active.missing.length && !guide.needsParsing(text, active.asked)) {
+      if (!attachmentKey && !active?.attachmentKey && active && !fresh && active.missing.length && !guide.needsParsing(text, active.asked)) {
         const trial = structuredClone(active);
         guide.apply(trial, text, {}, standards, projects, scope, everyone());
         settled = !trial.missing.length;
@@ -312,13 +314,14 @@ class IdeaInbox {
           scope,
           // an answer that cannot be read goes on to the next coordinator at once (main.js model), not back to the same one
           (output) => guide.parse(output, !active),
-          { light: Boolean(active), text, hasCard: Boolean(active), turns: active ? active.originals.length : 0 },
+          { attachmentKey: attachmentKey || active?.attachmentKey, light: Boolean(active), text, hasCard: Boolean(active), turns: active ? active.originals.length : 0 },
         );
         if (!result) break;
         model = guide.parse(result.output, !active);
         // only a read answer is signed: the plain fallback below was written by nobody (2026-12-01 review: it was signed Gemini)
         if (model) { by = result.by; break; }
       }
+      if ((attachmentKey || active?.attachmentKey) && !model) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
       if (!active && !fresh && model?.kind === 'route' && !scope) {
         const target = projects.find((p) => p.id === model.target || p.name === model.target);
         return {
@@ -354,6 +357,7 @@ class IdeaInbox {
             missing: [],
             created: Date.now(),
           };
+      if (attachmentKey) c.attachmentKey = attachmentKey;
       doing.say('正在整理灵感卡');
       guide.apply(
         c,

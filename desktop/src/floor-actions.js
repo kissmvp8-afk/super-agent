@@ -78,7 +78,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null }) {
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -153,7 +153,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }, 15000));
   }
 
-  const topics = topicManager({ floors, backend, startFloor, notify: folder => send('floors:changed', { folder }) });
+  const topics = topicManager({ floors, backend, startFloor, attachRefs, notify: folder => send('floors:changed', { folder }) });
   const experts = new Experts(path.join(dataDir,'experts.json'), {defaultVault:() => (settings.projects || []).map(vaultOf).find(Boolean) || null});
   const migratePlanners = () => require('./idea-actions').migratePlanRoles(experts,expertServices.planningRoles?.() || []);
   migratePlanners();
@@ -772,7 +772,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const checkerModel=checker?providers.modelFor(checker,levels.review):null;
       return {...w,model,checker,checkerModel};
     },
-    runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id) }),
+    runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id),
+      ...(stageRefs && options?.activity?.request && !options.stageRefs ? { stageRefs: dir => stageRefs(options.activity.request,dir) } : {}) }),
     // 深度研究 before a survey's first comparison (deep-research.js): kept beside the floor's state and in the reading room.
     deepResearch: researchInDepth ? async (s, signal, onStage) => {
       if (expertServices.offline?.()) return { by: null, offline: true, tried: [] };   // 离线模式: nothing goes out

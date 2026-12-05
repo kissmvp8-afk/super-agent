@@ -281,7 +281,9 @@
     renderAttention();
   }
 
+  let projectFiles = null, homeFiles = null;
   function renderMain() {
+    projectFiles?.render();
     renderTeamCard();
     const home = atHome || !state.project;
     glide(ui.home, home);
@@ -701,6 +703,7 @@
         const words = el('div', 'assistant-words', m.text);
         if (window.ReadTicks) words.append(window.ReadTicks.node(m.seen));
         li.append(words);
+        if (m.files?.length) li.append(el('div', 'note', '附件：' + m.files.join('、')));
         return li;
       }
       if (m.from) li.append(el('div', 'assistant-from', '「' + m.from + '」的总管'));
@@ -724,38 +727,45 @@
         for (const c of m.choices) {
           const b = el('button', 'chip', c.name);
           b.type = 'button';
-          b.addEventListener('click', () => { m.choices = []; askHelper(m.asked, c.folder); });
+          b.addEventListener('click', async () => {
+            if (await askHelper(m.asked, c.folder, m.attachmentKey || null)) { m.choices = []; keepTalk(); drawTalk(); }
+          });
           picks.append(b);
         }
         li.append(picks);
       }
       return li;
   }
-  async function askHelper(text, folder = null) {
+  async function askHelper(text, folder = null, files = null) {
     if (thinking || !text) return;
     const history = talk.map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
     homeAsking = null;
-    if (!folder) { homeAsking = 'm' + Date.now().toString(36); talk.push({ role: 'me', id: homeAsking, text, seen: false }); }
+    if (!folder) { homeAsking = 'm' + Date.now().toString(36); talk.push({ role: 'me', id: homeAsking, text, seen: false, files: Array.isArray(files) ? files.map(f => f.name) : [] }); }
     thinking = true;
+    homeFiles?.setBusy(true);
+    let sent = false;
     homeDoing = window.DoingLine.make({ label: '小区总管' });
     keepTalk();
     drawTalk();
     try {
       const c = resumedIdea || talk.at(-2)?.card;
-      const res = await api.askAssistant(text, folder, history,c && {id:c.id,version:c.version});
+      const res = await api.askAssistant(text, folder, history,c && {id:c.id,version:c.version}, files);
       resumedIdea = null;
       markHomeSeen();
       talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
-        card:res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text });
+        card:res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text, attachmentKey: res.attachmentKey || null });
+      sent = true;
       if ((res.links || []).some(l => l.request)) refresh();
     } catch (error) {
       talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: plainError(error), links: [], choices: [] });
     }
     thinking = false;
+    homeFiles?.setBusy(false);
     homeDoing?.stop();
     homeDoing = null;
     keepTalk();
     drawTalk();
+    return sent;
   }
   async function foundSeed(m) {
     if (founding) return;
@@ -783,18 +793,22 @@
       drawTalk();
     }
   }
-  helperUi.input.addEventListener('input', () => {
-    helperUi.send.disabled = !helperUi.input.value.trim();
-    autoGrow(helperUi.input, 200);
-  });
+  const updateHomeSend = () => { helperUi.send.disabled = thinking || homeFiles?.reading() || (!helperUi.input.value.trim() && !homeFiles?.items().length); };
+  homeFiles = window.ChatAttachments.bind({ form: helperUi.form, strip: $('assistant-refs'), input: helperUi.input,
+    picker: $('assistant-file-picker'), add: $('assistant-file-add'), changed: updateHomeSend,
+    error: showToast, preview: openShot });
+  helperUi.input.addEventListener('input', () => { updateHomeSend(); autoGrow(helperUi.input, 200); });
   enterSends(helperUi.input, () => helperUi.form.requestSubmit());
-  helperUi.form.addEventListener('submit', event => {
+  helperUi.form.addEventListener('submit', async event => {
     event.preventDefault();
-    const text = helperUi.input.value.trim();
-    if (!text) return;
-    helperUi.input.value = '';
-    helperUi.input.dispatchEvent(new Event('input'));
-    askHelper(text);
+    if (thinking || homeFiles.reading()) return;
+    const value = helperUi.input.value, files = homeFiles.items();
+    if (!value.trim() && !files.length) return;
+    if (await askHelper(value.trim() || '请看看这些附件，里面是什么内容？', null, files.length ? files : null)) {
+      homeFiles.clear();
+      if (helperUi.input.value === value) helperUi.input.value = '';
+      helperUi.input.dispatchEvent(new Event('input'));
+    }
   });
   helperUi.hints.addEventListener('click', event => {
     const b = event.target.closest('.assistant-hint');
@@ -806,7 +820,7 @@
       helperUi.input.setSelectionRange(b.dataset.say.length, b.dataset.say.length);
     } else askHelper(b.textContent);
   });
-  helperUi.clear.addEventListener('click', () => { resumedIdea = null; talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
+  helperUi.clear.addEventListener('click', () => { if (thinking) return; homeFiles.clear(); resumedIdea = null; talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
   drawTalk();
   loadGithub().then(drawTalk);
 
@@ -1266,6 +1280,7 @@
     }));
   }
   function renderFloors() {
+    projectFiles?.render();
     const slot = $('floors-slot');
     show(slot, Boolean(state.project));
     renderFloorNav();
@@ -6362,72 +6377,40 @@
     ui.memoryLine.replaceChildren(...nodes);
   }
 
-  // ---- 多模态参考图 (paste / drop / pick, max 4 images, <=5MB each) -----------------------------------------------------------
-  let pendingRefs = [];   // [{ dataUrl, name }]
-  function readImageFiles(fileList) {
-    const files = [...(fileList || [])].filter(f => f && /^image\/(?:png|jpeg|jpg|webp)$/i.test(f.type)).slice(0, 4);
-    return Promise.all(files.map(file => new Promise((resolve, reject) => {
-      if (file.size > 5 * 1024 * 1024) { reject(new Error('单张图片不能超过 5 MB')); return; }
-      const reader = new FileReader();
-      reader.onload = () => resolve({ dataUrl: String(reader.result || ''), name: file.name || '截图.png' });
-      reader.onerror = () => reject(new Error('读取图片失败'));
-      reader.readAsDataURL(file);
-    })));
-  }
-
-  function renderComposerRefs() {
-    if (!ui.composerRefs) return;
-    show(ui.composerRefs, pendingRefs.length > 0);
-    ui.composerRefs.replaceChildren(...pendingRefs.map((item, idx) => {
-      const box = el('span', 'ref-thumb');
-      const img = document.createElement('img');
-      img.src = item.dataUrl;
-      img.alt = item.name;
-      img.addEventListener('click', () => openShot(item.dataUrl, item.name));
-      const x = el('button', 'memory-x', '×');
-      x.type = 'button';
-      x.title = '移除这张图';
-      x.addEventListener('click', () => { pendingRefs.splice(idx, 1); renderComposerRefs(); });
-      box.append(img, el('span', 'ref-name', item.name), x);
-      return box;
-    }));
-  }
+  // ---- Files and photos: one bounded draft per project/floor conversation -------------------
+  const updateProjectSend = () => { ui.send.disabled = projectFiles?.busy() || projectFiles?.reading() || (!ui.input.value.trim() && !projectFiles?.items().length); };
+  projectFiles = window.ChatAttachments.bind({ form: ui.composer, strip: ui.composerRefs, input: ui.input,
+    picker: ui.refPicker, add: ui.refAdd, key: () => (state.project?.folder || '') + '\0' + (selectedFloor || ''),
+    changed: updateProjectSend, error: words => { ui.error.textContent = words; }, preview: openShot });
 
   function renderOutlineRefs(list) {
     if (!ui.outlineRefs) return;
     const items = Array.isArray(list) ? list : [];
     show(ui.outlineRefs, items.length > 0 || Boolean(current));
-    const nodes = items.map(item => {
-      const box = el('span', 'ref-thumb');
-      const img = document.createElement('img');
-      img.src = item.dataUrl;
-      img.alt = item.name;
-      img.addEventListener('click', () => openShot(item.dataUrl, item.name));
-      const x = el('button', 'memory-x', '×');
-      x.type = 'button';
-      x.title = '移除这张图';
-      x.addEventListener('click', async () => {
-        try {
-          const next = await api.removeAttachment(current.id, item.id);
-          if (outlineState) outlineState.attachments = next;
-          if (workState) workState.attachments = next;
-          renderOutlineRefs(next);
-        } catch (error) { ui.outlineError.textContent = plainError(error); }
-      });
-      box.append(img, el('span', 'ref-name', item.name), x);
-      return box;
-    });
+    const nodes = items.map(item => window.ChatAttachments.tile(item, async () => {
+      const request = current.id;
+      try {
+        const next = await api.removeAttachment(request, item.id);
+        if (current?.id !== request) return;
+        if (outlineState) outlineState.attachments = next;
+        if (workState) workState.attachments = next;
+        renderOutlineRefs(next);
+      } catch (error) { ui.outlineError.textContent = plainError(error); }
+    }, openShot));
     if (current && items.length < 4) {
-      const add = button('＋ 补充参考图/报错截图', 'link ref-add', () => {
+      const add = button('＋ 补充文件或图片', 'link ref-add', () => {
         const picker = document.createElement('input');
         picker.type = 'file';
-        picker.accept = 'image/png,image/jpeg,image/webp';
+        picker.accept = window.AttachmentTypes.accept;
         picker.multiple = true;
         picker.addEventListener('change', async () => {
           try {
-            const imgs = await readImageFiles(picker.files);
+            const request = current.id;
+            const imgs = await window.ChatAttachments.read(Array.from(picker.files));
+            if (items.length + imgs.length > 4) throw new Error('一次最多保留 4 个附件，请先移除多余的附件');
             if (!imgs.length) return;
-            const next = await api.addAttachments(current.id, imgs);
+            const next = await api.addAttachments(request, imgs);
+            if (current?.id !== request) return;
             if (outlineState) outlineState.attachments = next;
             if (workState) workState.attachments = next;
             renderOutlineRefs(next);
@@ -6440,37 +6423,6 @@
     }
     ui.outlineRefs.replaceChildren(...nodes);
   }
-
-  async function addComposerImages(files) {
-    try {
-      const imgs = await readImageFiles(files);
-      if (!imgs.length) return;
-      pendingRefs = [...pendingRefs, ...imgs].slice(-4);
-      renderComposerRefs();
-    } catch (error) { ui.error.textContent = plainError(error); }
-  }
-  if (ui.refAdd && ui.refPicker) {
-    ui.refAdd.addEventListener('click', () => ui.refPicker.click());
-    ui.refPicker.addEventListener('change', async () => {
-      await addComposerImages(ui.refPicker.files);
-      ui.refPicker.value = '';
-    });
-  }
-  ui.input.addEventListener('paste', event => {
-    const items = event.clipboardData && event.clipboardData.files;
-    if (items && items.length) {
-      const imgs = [...items].filter(f => /^image\/(?:png|jpeg|jpg|webp)$/i.test(f.type));
-      if (imgs.length) { event.preventDefault(); addComposerImages(imgs); }
-    }
-  });
-  ui.composer.addEventListener('dragover', event => { event.preventDefault(); });
-  ui.composer.addEventListener('drop', event => {
-    const files = event.dataTransfer && event.dataTransfer.files;
-    if (files && files.length) {
-      const imgs = [...files].filter(f => /^image\/(?:png|jpeg|jpg|webp)$/i.test(f.type));
-      if (imgs.length) { event.preventDefault(); addComposerImages(imgs); }
-    }
-  });
 
   // ---- project and requests ---------------------------------------------------------------------------------------------------
   // An existing folder made a project: chosen in the system's dialog, then opened.
@@ -6486,14 +6438,16 @@
   const composerPlaceholder = ui.input.placeholder;
   let projectDoing = null;
   api.onCoordinatorDoing?.(now => { if (projectDoing && now && now.folder === state.project?.folder) projectDoing.set(now); });
-  ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 160); renderEmptyQuick(); });
+  ui.input.addEventListener('input', () => { updateProjectSend(); ui.error.textContent = ''; autoGrow(ui.input, 160); renderEmptyQuick(); });
   // (2026-12-03, user) Enter sends, as in every chat app; Shift+Enter starts a new line. Ctrl/⌘+Enter still sends.
   enterSends(ui.input, () => { if (!ui.send.disabled) ui.composer.requestSubmit(); });
   ui.composer.addEventListener('submit', async event => {
     event.preventDefault();
-    const text = ui.input.value;
-    if (!text.trim()) return;
-    ui.send.disabled = true;
+    if (projectFiles.busy() || projectFiles.reading()) return;
+    const value = ui.input.value, files = projectFiles.items(), draftKey = projectFiles.key();
+    if (!value.trim() && !files.length) return;
+    const text = value.trim() || '请看看这些附件，里面是什么内容？';
+    projectFiles.setBusy(true);
     let sent = null;
     // The one input box is the project coordinator: a new request is written down at once; a setting, a question about progress,
     // a list of things or a follow-up on earlier work gets its answer in the coordinator's conversation above.
@@ -6504,15 +6458,15 @@
     const thinking = setTimeout(() => { ui.error.textContent = ''; doingBox.hidden = false; }, 400);
     try {
       const c = projectIdea?.scope === projectsCache.find(p=>p.folder === state.project?.folder)?.cityId ? projectIdea : null;
-      const res = await api.sendCoordinator(text, pendingRefs.length ? pendingRefs : null, selectedFloor,c && {id:c.id,version:c.version});
+      const res = await api.sendCoordinator(text, files.length ? files : null, selectedFloor,c && {id:c.id,version:c.version});
+      projectFiles.clear(draftKey);
+      if (projectFiles.key() !== draftKey) return; // response belongs to the conversation that sent it
       projectIdea = null;
       sent = res.created || null;
       if (res.state) state = res.state;
       if (res.hub) projectHub = res.hub;
-      ui.input.value = '';
+      if (ui.input.value === value) ui.input.value = '';
       ui.input.style.height = '';
-      pendingRefs = [];
-      renderComposerRefs();
       if (!sent && !res.floorReply) { hubOpen = true; hubTab = 'chat'; }
       // the assistant's answer to a sentence that used to be a button sits in the project conversation: show that one
       if (res.action && selectedFloor) { selectedFloor = null; messagesSig = null; }
@@ -6523,9 +6477,9 @@
       if (res.action?.auto) runAssistantAction(res.action, res.reply);
     } catch (error) {
       ui.error.textContent = plainError(error);
-      ui.send.disabled = false;
       return;
     } finally {
+      projectFiles.setBusy(false);
       clearTimeout(thinking);
       projectDoing?.stop();
       projectDoing = null;

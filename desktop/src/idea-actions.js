@@ -15,7 +15,7 @@ function handoff(c) {
 }
 
 // All paths and destinations come from the main process. The client confirms a revision, never a folder or a new seed.
-function planter({ building, backend, folderFor, home, settings, log, notify, publish, projectStore = null }) {
+function planter({ building, backend, folderFor, home, settings, log, notify, publish, projectStore = null, attachReferences = () => {} }) {
   return async (c, save) => {
     let folder = c.target && folderFor(c.target);
     if (c.target && !folder) throw new Error('原项目未连接，接回后可以继续交接');
@@ -48,6 +48,7 @@ function planter({ building, backend, folderFor, home, settings, log, notify, pu
     let request;
     if (c.research && !c.target) {
       const plan = topicPlan(c.facts.first.value);
+      if (c.attachmentKey) plan.attachmentKey = c.attachmentKey;
       for (const t of plan.tasks) t.text += '\n\n' + body;
       const result = await building.topics.confirm(folder, plan, paperOptions({}));
       request = floors.floor(folder, result.floors[0]).seed;
@@ -71,6 +72,7 @@ function planter({ building, backend, folderFor, home, settings, log, notify, pu
         suggestions: [{ index: 0, text: body }],
       });
       request = item.id;
+      if (c.attachmentKey) attachReferences(c.attachmentKey, request);
       if (!floors.floorOf(folder, request))
         await building.placed(folder, item, floor || (c.research ? null : 'f-default'));
     }

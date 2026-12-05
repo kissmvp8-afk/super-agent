@@ -51,7 +51,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   clearUpdates: () => ipcRenderer.invoke('updates:clear'),
   listRequests: () => ipcRenderer.invoke('requests:list'),
   submitRequest: (text, images, floor) => ipcRenderer.invoke('requests:submit', String(text),
-    Array.isArray(images) ? images.slice(0, 4).map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : null,
+    Array.isArray(images) ? images.map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : null,
     typeof floor === 'string' ? floor : null),
   // the building (floor-actions.js): floors, research floors, training machines
   researchTopic: (action, input) => ipcRenderer.invoke('floors:topic', action, input),
@@ -112,7 +112,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onResearchOutput: callback => ipcRenderer.on('research:output', (_event, message) => callback(message)),
   listAttachments: request => ipcRenderer.invoke('attachments:list', String(request)),
   addAttachments: (request, images) => ipcRenderer.invoke('attachments:add', String(request),
-    Array.isArray(images) ? images.slice(0, 4).map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : []),
+    Array.isArray(images) ? images.map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : []),
   removeAttachment: (request, id) => ipcRenderer.invoke('attachments:remove', String(request), String(id)),
   status: () => ipcRenderer.invoke('status:get'),
   outlineState: request => ipcRenderer.invoke('outline:state', String(request)),
@@ -201,7 +201,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   saveProjectPacing: patch => ipcRenderer.invoke('project:pacing-save', patch && typeof patch === 'object' ? patch : null),
   unsnoozeRequest: request => ipcRenderer.invoke('project:unsnooze', String(request || '')),
   sendCoordinator: (text, images, floor, ref = null) => ipcRenderer.invoke('coordinator:send', String(text || ''),
-    Array.isArray(images) ? images.slice(0, 4).map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : null,
+    Array.isArray(images) ? images.map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : null,
     typeof floor === 'string' ? floor : null, ref),
   assistantAct: (message, pick = null) => ipcRenderer.invoke('assistant:act', String(message || ''), pick === null || pick === undefined ? null : Number(pick)),
   assistantPrep: (message, pick) => ipcRenderer.invoke('assistant:prep', String(message || ''), pick && typeof pick === 'object' ? {
@@ -219,8 +219,9 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onArenaChanged: callback => ipcRenderer.on('arena:changed', (_event, message) => callback(message)),
   onNotifyOpen: callback => ipcRenderer.on('notify:open', (_event, message) => callback(message)),
   ideaCard: (action, scope, ref, options) => ipcRenderer.invoke('ideas:card', action, scope, ref, options),
-  askAssistant: (text, folder, history, ref = null) => ipcRenderer.invoke('assistant:ask', String(text), typeof folder === 'string' ? folder : null,
-    Array.isArray(history) ? history.slice(-10).map(m => ({ role: m && m.role === 'me' ? 'me' : 'ai', text: String((m && m.text) || '').slice(0, 1000), idea: Boolean(m && m.idea) })) : [], ref),
+  askAssistant: (text, folder, history, ref = null, files = null) => ipcRenderer.invoke('assistant:ask', String(text), typeof folder === 'string' ? folder : null,
+    Array.isArray(history) ? history.slice(-10).map(m => ({ role: m && m.role === 'me' ? 'me' : 'ai', text: String((m && m.text) || '').slice(0, 1000), idea: Boolean(m && m.idea) })) : [], ref,
+    Array.isArray(files) ? files.map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || '') })) : typeof files === 'string' ? files : null),
   foundProject: (seed, repo, topic = null) => ipcRenderer.invoke('assistant:found', seed && typeof seed === 'object' ? {
     name: String(seed.name || ''), who: String(seed.who || ''), core: String(seed.core || ''), skip: String(seed.skip || ''), size: String(seed.size || ''),
     repo: String(seed.repo || '') } : null, typeof repo === 'string' ? repo : null, topic),
