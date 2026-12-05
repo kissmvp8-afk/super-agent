@@ -1,0 +1,23 @@
+# 写作层 · 文稿、论文证据与交付
+
+[返回代码地图](../../../README.md#代码地图)
+
+写作入口是 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `floors:document → documentAction`。先看 [Documents.create / advance](../../../desktop/src/documents.js) 是否建立了 `s.paper`。普通文稿按 [writing.json](../../../desktop/src/templates/writing.json) 起草和复核；分章论文交给 [paper-work.js](../../../desktop/src/paper-work.js) 的 `advance`。
+
+| 功能单元 | 从这里定位 |
+| --- | --- |
+| 设置章节、会议模板、接手已有草稿、只重写一章 | [documents.js](../../../desktop/src/documents.js) 的 `editPaper`、`attachDrafts` 处理入口；[paper-work.js](../../../desktop/src/paper-work.js) 的 `configure`、`reviseSection`、`reformat` 维护章序、反馈与重写进度。格式默认值归 [paper.options](../../../desktop/src/paper.js)。 |
+| 文献和实验数据从哪里来 | [paper.js](../../../desktop/src/paper.js) 的 `evidence` 读取下层交付与研究轮次；[paper-sources.js](../../../desktop/src/paper-sources.js) 的 `resolveSources` 获取可核对的原文；[paper-work.js](../../../desktop/src/paper-work.js) 的 `evidenceFor` 汇成当轮证据。正文用 `[[S编号]]` 引来源，用 `{{F编号}}` 引实测。核对上游时分别看 [调研](../survey/agent.md) 和 [研究](../research/agent.md)。 |
+| 起草、独立审查、摘要或图注说过了头 | [paper-work.js](../../../desktop/src/paper-work.js) 的 `advance` 分章调度写与审、保留反馈。[paper.js](../../../desktop/src/paper.js) 的 `checkBody`、`checkReview` 校验正文与逐次引用；[paper-proof.js](../../../desktop/src/paper-proof.js) 的 `assess` 返回依据关系、原因及 `ALLOW / REVIEW / BLOCK`。生成文件时 `paper.filesFor` 会对当前证据再查一次。 |
+| 参考文献、真实曲线、对比表 | [paper-bib.js](../../../desktop/src/paper-bib.js) 的 `resolveMetadata`、`auditNumericConsistency` 负责书目与数字复查；[paper-figures.js](../../../desktop/src/paper-figures.js) 的 `figures` 从实测轮次组图。[paper.js](../../../desktop/src/paper.js) 的 `filesFor` 组合章节、表和引用，`preflightManuscript` 查投稿格式。 |
+| 导出 Markdown、LaTeX 工程、PDF 或 ZIP，重建、同步 Obsidian | [Documents.rebuildPaper](../../../desktop/src/documents.js) 调 [paper-work.buildBundle](../../../desktop/src/paper-work.js)；[paper.js](../../../desktop/src/paper.js) 的 `build` 生成分版本目录、尝试 XeLaTeX，`exportZip` 打包，`sync` 把制品写到所选笔记库。库外写入授权在 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `syncDelivery`。 |
+| 回应审稿人、补实验或补引用 | [paper-work.js](../../../desktop/src/paper-work.js) 的 `planRebuttal`、`updateRebuttalItem`、`rebuttalLetter` 建立逐条回复。[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `rebuttal-route` 动作把补实验、补文献请求交给 [FloorTickets.request](../../../desktop/src/floor-tickets.js)。 |
+| 匿名投稿、随稿证据清单、投稿压缩包 | [paper-bib.js](../../../desktop/src/paper-bib.js) 的 `anonymizeDoubleBlind` 处理匿名字段，`evidenceBundleManifest` 生成证据清单。投稿文件列表归 `paper.filesFor`，ZIP 由 [zip.js](../../../desktop/src/zip.js) 的 `createZip` 写入。 |
+
+**排查「审核过了，导出时被挡」**　先比对章节的 `sourceChecks`、`proofIdentity` 和当前证据。`filesFor` 依次调用 `checkBody`、`checkReview` 和 `proof.assess`，可据此找到出问题的句子或已失效的审核。若只有 PDF 缺失，从 `paper.build` 的编译结果查 XeLaTeX 与模板。章节状态存应用数据目录的 `documents/<需求 ID>.json`，本地工程是 `papers/<需求 ID>/<revision>/`，按版本同步时保护笔记库里的手写内容。
+
+从仓库根目录运行论文回归：
+
+```sh
+node --test desktop/test/paper-proof.test.js desktop/test/submission-paper.test.js desktop/test/research-topic-paper.test.js
+```

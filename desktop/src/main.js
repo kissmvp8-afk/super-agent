@@ -2237,7 +2237,7 @@ function registerActions() {
       return got ? {output:got.value,by:providers.provider(got.job.provider).name} : null;
     },
     plant:ideaActions.planter({building,backend:requireBackend,folderFor:folderForIdea,home:()=>path.join(app.getPath('documents'),'Super Agent 项目'),
-      settings,log:(folder,m)=>projectStore.appendMessage(folder,m),notify:(folder,request)=>{ send('floors:changed',{folder,request});tellPhone('requests',request); },
+      settings,projectStore,log:(folder,m)=>projectStore.appendMessage(folder,m),notify:(folder,request)=>{ send('floors:changed',{folder,request});tellPhone('requests',request); },
       publish:async (folder,name,description)=>(await github.publish(folder,{name,description,readme:'# ' + path.basename(folder) + '\n\n' + description + '\n'})).link}),
   });
   function ideaAction(action,scope,ref,options) {
@@ -3390,7 +3390,18 @@ function registerActions() {
     // A setting changes only when the whole message is a short setting command. A sentence that is mostly a task
     // ("做个页面，最多同时显示 3 个商品") goes to the coordinator as it is and changes nothing.
     const parsed = quickTuning;
-    const tuning = parsed.pureCommand ? parsed : { ...parsed, patch: {}, rules: [], memoryDecisions: [], descriptions: [] };
+    const tuning = parsed.pureCommand
+      ? parsed
+      : {
+          ...parsed,
+          patch: {},
+          descriptions: parsed.memoryDecisions.length || parsed.rules.length
+            ? [
+                ...parsed.memoryDecisions.map(d => '已记住项目决策：' + d),
+                ...parsed.rules.map(r => '已记住团队规矩：' + r),
+              ]
+            : [],
+        };
     if (Object.keys(tuning.patch).length) {
       projectStore.setPacing(project.folder, tuning.patch);
       if (worker) worker.wake();
@@ -3437,6 +3448,7 @@ function registerActions() {
           overview,
           rules: teamRules(),
           projectFiles: listProjectFilesShallow(project.folder),
+          gotchas: memory.matchGotchas(project.folder, cleanText, { limit: 4 }),
         });
         const expert = guideExperts.guidance(building.experts,guideExperts.PROJECT,building.experts.projectLabel(project.folder));
         const shared = guideExperts.guidance(building.experts,guideExperts.DISTRICT,null,true).tastes;
@@ -4177,9 +4189,21 @@ async function browserTask(text) {
       task, folder, browser: spec, signal: controller.signal, secretOf,
       usable: id => agents().some(a => a.id === id) && !coolingDown(id),
       run: (id, prompt, options) => runAI(id, prompt, options),
+      getState: () => ({ url: pane.view?.webContents?.getURL?.() || '', title: pane.view?.webContents?.getTitle?.() || '' }),
       onSwitch: ({ from, to }) => pane.set({ doing: providers.provider(from.provider).name + ' 没做成，换 ' + providers.provider(to.provider).name + ' 接着做' }),
     });
     pane.end(report);
+    try {   // hand the result to the project assistant; a failure here must not turn a finished task into 「没做成」
+      const activeProject = projectInfo();
+      if (activeProject && report) {
+        projectStore.appendMessage(activeProject.folder, {
+          role: 'report',
+          kind: 'browser-task',
+          text: '【浏览器小窗结果】' + task.slice(0, 80) + '：' + report.slice(0, 500),
+        });
+        send('coordinator:changed', { folder: activeProject.folder });
+      }
+    } catch { /* the pane already shows the result */ }
   } catch (error) {
     pane.end(controller.signal.aborted ? '已停止。' : '没做成：' + String(error && error.message || error).slice(0, 300));
   } finally {

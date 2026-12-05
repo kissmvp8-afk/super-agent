@@ -22,9 +22,13 @@ class MarkedReply:
         stop = output.find(end, at + len(start)) if at >= 0 else -1
         if at < 0 or stop < 0:
             raise self.error(self.missing)
+        body = output[at + len(start):stop].strip()
+        if body.startswith('```'):
+            lines = body.splitlines()
+            if len(lines) >= 2 and lines[-1].strip() == '```':
+                body = '\n'.join(lines[1:-1]).strip()
         try:
-            return json.loads(output[at + len(start):stop].strip(),
-                              object_pairs_hook=self._object, parse_constant=self._constant)
+            return json.loads(body, object_pairs_hook=self._object, parse_constant=self._constant)
         except self.error:
             raise
         except ValueError:

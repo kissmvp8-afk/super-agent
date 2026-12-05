@@ -594,7 +594,7 @@ class ProjectStore {
   }
 
   // Rolling bounded context for the Project Coordinator AI (never overflows context window).
-  buildRollingContext(folder, { query = '', overview = null, rules = [], projectFiles = [] } = {}) {
+  buildRollingContext(folder, { query = '', overview = null, rules = [], projectFiles = [], gotchas = [] } = {}) {
     const p = this.get(folder);
     const sections = [];
     const briefText = formatBrief(p.brief);
@@ -603,6 +603,14 @@ class ProjectStore {
     const matched = matchTopics(p.memory.topics, query, 2);
     if (matched.length) {
       sections.push('【按需加载的历史记忆主题】\n' + matched.map(t => `- ${t.title}：${t.content.slice(0, 1000)}`).join('\n'));
+    }
+    const gotchaTexts = (Array.isArray(gotchas) ? gotchas : [])
+      .map(g => (typeof g === 'string' ? g : g && g.text ? g.text : ''))
+      .map(t => clean(t, 200))
+      .filter(Boolean)
+      .slice(0, 6);
+    if (gotchaTexts.length) {
+      sections.push('【本项目已验证避坑经验】\n' + gotchaTexts.map(t => '- ' + t).join('\n'));
     }
     const pacingLines = [
       p.pacing.maxParallel ? `同时运行模块上限：${p.pacing.maxParallel}` : '同时运行模块上限：默认不限',

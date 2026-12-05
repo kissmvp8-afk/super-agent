@@ -1,0 +1,29 @@
+# 手机遥控、配对与通知
+
+[返回仓库代码地图](../../../README.md#代码地图) · [桌面界面](../desktop-ui/agent.md) · [手机产品说明](../../mobile.md)
+
+手机浏览器、PWA 和 Android 壳都打开由用户电脑提供的同一份 [index.html](../../../desktop/src/mobile/index.html)。[app.js](../../../desktop/src/mobile/app.js) 的 `api` 调用电脑上的 `/api/<动作>`。[phone.js](../../../desktop/src/phone.js) 的 `PhoneLink._serve` 处理 HTTP，`_act` 按动作检查参数，随后调用 [main.js](../../../desktop/src/main.js) 注入的 `phoneActions`。查手机功能先搜动作名。历史飞书问答适配器 [phone_approvals.py](../../../super_agent/phone_approvals.py) 的 `PhoneApprovals` 用于服务器任务审批，是另一条入口。
+
+| 想找的功能单元 | 页面或原生入口 | 权威数据或下一跳 |
+| --- | --- | --- |
+| 扫码配对、忘记设备、换地址 | 电脑 [phone-drawer.js](../../../desktop/src/renderer/phone-drawer.js) → `phone:pair`。手机 app.js 的 `pair`、`addresses`、`resume` | phone.js 的 `pairing`、`_pair`、`_handoff`、`_resume`、`forget`。初始配对码一次有效，电脑保存设备令牌摘要，受保护的 API 通过请求头认证。 |
+| 首页、小区公告栏、灵感箱、项目消息 | app.js 的 `refresh`、`drawStart`、`askAssistant`、`routeAsk` | `projects` 带 `district: true` 返回共用的 `district.items`。`state`、`ideas`、`messages`、`route-choice` 在 `_act` 查。共用的小区画面见 [neighborhood.js](../../../desktop/src/renderer/neighborhood.js)。 |
+| 看楼层、研究页、调研报告和论文 | app.js 的 `openRequest`、`loadDetail`、`drawReport`、`drawFloorOffice` | 按 `requests`、`research`、`floor-document`、`paper-confirm` 找处理分支。电脑在 phone.js 的 `documentView` 等函数挑选可发字段。实验图用 [research-charts.js](../../../desktop/src/renderer/research-charts.js)。 |
+| 开工、验收、改大纲、看模块和截图 | app.js 的 `startFlow`、`confirmSheet`、`drawModule`、`showShots` | phone.js 的 `outlineView`、`workView` 整理详情，动作包括 `approve`、`decide`、`answer`、`shot`、`point-feedback`。改写入动作时沿现有分支核对项目归属、`allowStart` 及后端确认。 |
+| 断线重连、状态更新和离线操作 | app.js 的 `listen` 用带令牌的 fetch 流接收 `/api/events`，再触发 `refresh` | phone.js 的 `notify`、`_stream` 发变更信号。app.js 的 `READS`、`KEEPABLE`、`keepable` 区分重试与暂存，`sendKept` 重放允许的操作。新需求队列走 `sendQueued`。开工确认、合并和租机批准需要即时连接。 |
+| 外网访问与固定 HTTPS 地址 | 电脑的 `phone:remote`、`phone:remote-open` → [tailnet.js](../../../desktop/src/tailnet.js) 的 `Tailnet.start` | [Go 程序](../../../desktop/tailnet/main.go) 通过 Tailscale Funnel 转发到电脑的手机服务。`PhoneLink.setPublic` 更新配对地址。[构建脚本](../../../desktop/build/build-tailnet.js) 决定打包哪份程序。 |
+| 网页推送与点击通知 | app.js 的 `turnOnNotify`、`openLink`。[sw.js](../../../desktop/src/mobile/sw.js) 的 `push`、`notificationclick` | `push-key`、`push-subscribe` 登记订阅，[push.js](../../../desktop/src/push.js) 的 `checkSubscription` 校验目标，`PhoneLink.checkNow` 筛选新待办。网页推送要求安全上下文。 |
+| Android 扫码、WebView、后台通知 | [setup.js](../../../desktop/android/assets/setup.js)、[MainActivity.java](../../../desktop/android/src/com/superagent/app/MainActivity.java) | WebView 加载已配对的手机页。原生后台走 `inbox-on`、`inbox`，由 [InboxJob.java](../../../desktop/android/src/com/superagent/app/InboxJob.java) 的 `check` 拉取消息。[AndroidManifest.xml](../../../desktop/android/AndroidManifest.xml) 声明权限与服务。 |
+| 手势、页面过渡、共享组件 | [style.css](../../../desktop/src/mobile/style.css)、app.js 的 `show`、`morph` 与手机自己的 [settle.js](../../../desktop/src/mobile/settle.js) | 手机直接使用的桌面绘图脚本要同时在 index.html 和 phone.js 的 `PAGE_FILES` 可用。新动作核对 `_act` 返回的数据是否适合发到手机。 |
+
+**定位例子**　电脑已出现调研报告而手机只看到标题，沿 `loadDetail` → `/api/floor-document` → `documentView` → `drawReport` 查字段在哪一步消失。手机能手动刷新、却收不到变更，则从 `notify` → `_stream` → `listen` 查。
+
+**定向验证**　从仓库根目录进入 `desktop`，使用 Node 24。浏览器测试使用 Playwright Chromium，也可用 `PW_CHROMIUM` 指向已有 Chromium。这几项验证手机网页和电脑服务，Android 后台通知另需真机验收。
+
+```sh
+cd desktop
+node --test test/phone.test.js test/push.test.js test/tailnet.test.js
+node test/phone-e2e.js
+node test/phone-remote-e2e.js
+node test/phone-report-e2e.js
+```
