@@ -751,6 +751,7 @@
     if (!text) return;
     homeQueue.push({ text, folder, files });
   }
+  const FILES_ONLY_QUESTION = '请看看这些附件，里面是什么内容？';   // what is asked when only files are sent
   const filesNote = files => Array.isArray(files) && files.length ? '（附 ' + files.length + ' 个文件）' : '';
   function queuedTurn(e) {   // said while the 总管 was still thinking: waits its turn, can be taken back
     const li = el('li', 'assistant-turn me queued');
@@ -785,7 +786,9 @@
       if ((res.links || []).some(l => l.request)) refresh();
     } catch (error) {
       talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: plainError(error), links: [], choices: [] });
-      if (Array.isArray(files) && files.length) homeFiles?.restore(files);   // not sent: the files go back for another try
+      // not sent: the words (unless the person is already typing something else) and the files go back for another try
+      if (!folder && !helperUi.input.value.trim() && text !== FILES_ONLY_QUESTION) { helperUi.input.value = text; helperUi.input.dispatchEvent(new Event('input')); }
+      if (Array.isArray(files) && files.length) homeFiles?.restore(files);
     }
     thinking = false;
     homeDoing?.stop();
@@ -834,7 +837,7 @@
     helperUi.input.value = '';
     homeFiles.clear();
     helperUi.input.dispatchEvent(new Event('input'));
-    askHelper(value.trim() || '请看看这些附件，里面是什么内容？', null, files.length ? files : null);
+    askHelper(value.trim() || FILES_ONLY_QUESTION, null, files.length ? files : null);
   });
   helperUi.hints.addEventListener('click', event => {
     const b = event.target.closest('.assistant-hint');
@@ -6625,7 +6628,7 @@
     if (projectFiles.reading() || !state.project) return;
     const value = ui.input.value, files = projectFiles.items(), draftKey = projectFiles.key();
     if (!value.trim() && !files.length) return;
-    const text = value.trim() || '请看看这些附件，里面是什么内容？';
+    const text = value.trim() || FILES_ONLY_QUESTION;
     projectQueue.push({ text, files, draftKey, floor: selectedFloor, folder: state.project.folder });
     ui.input.value = '';
     ui.input.style.height = '';
@@ -6702,7 +6705,7 @@
     } catch (error) {
       // not sent: the words go back into the box (unless the person is already typing something else) with what went wrong
       if (!ui.input.value.trim()) {
-        ui.input.value = text;
+        if (text !== FILES_ONLY_QUESTION) ui.input.value = text;
         ui.input.dispatchEvent(new Event('input'));
       }
       if (files?.length) projectFiles.restore(files, draftKey);   // the files too, into the draft they came from

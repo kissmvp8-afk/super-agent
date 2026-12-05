@@ -12,12 +12,13 @@ const DESKTOP = path.resolve(__dirname, '..');
   const bin = path.join(root,'bin'), home = path.join(root,'home'), data = path.join(root,'data'), project = path.join(root,'附件项目');
   for(const dir of [bin,home,data,project]) fs.mkdirSync(dir);
   fs.writeFileSync(path.join(home,'.profile'), `export PATH='${bin}':"$PATH"\n`);
-  const log = path.join(root,'read.jsonl'), fail = path.join(root,'fail');
+  const log = path.join(root,'read.jsonl'), fail = path.join(root,'fail'), hold = path.join(root,'hold');
   fs.writeFileSync(path.join(bin,'claude'), `#!${process.execPath}
 const fs = require('node:fs');
 if (!process.argv.includes('-p')) { console.log('9.9.9 (Claude Code, fake)'); process.exit(0); }
 const input=fs.readFileSync(0,'utf8');
 if(fs.existsSync(${JSON.stringify(fail)})) process.exit(1);
+while(fs.existsSync(${JSON.stringify(hold)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,100);
 const dir='.super-agent-refs';
 const files=fs.existsSync(dir)?fs.readdirSync(dir).map(name=>({name,bytes:fs.readFileSync(dir+'/'+name).toString('base64')})):[];
 fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({input,files})+'\\n');
@@ -68,6 +69,26 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     fs.unlinkSync(fail);
     await page.locator('#assistant-send').click();
     await expect(page.locator('#assistant-refs')).toBeHidden();
+    // 插话 with files: said while the 总管 is still thinking, the sentence and its file wait together; taken back, both return.
+    await expect(page.locator('#assistant-thread .assistant-turn.me.queued')).toHaveCount(0);
+    await expect(page.locator('#assistant-thread .assistant-turn.ai.thinking')).toHaveCount(0);
+    fs.writeFileSync(hold,'1');
+    await drop('#assistant-form',[{name:'第一份.txt',text:'先问的'}]);
+    await page.locator('#assistant-input').fill('先看第一份');
+    await page.locator('#assistant-send').click();
+    await drop('#assistant-form',[{name:'第二份.txt',text:'后问的'}]);
+    await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(1);
+    await page.locator('#assistant-input').fill('再看第二份');
+    await page.locator('#assistant-send').click();
+    await expect(page.locator('#assistant-thread .assistant-turn.me.queued')).toContainText('附 1 个文件');
+    await expect(page.locator('#assistant-refs')).toBeHidden();
+    await page.locator('#assistant-thread .assistant-turn.me.queued').getByText('撤回').click();
+    await expect(page.locator('#assistant-input')).toHaveValue('再看第二份');
+    await expect(page.locator('#assistant-refs')).toContainText('第二份.txt');
+    fs.unlinkSync(hold);
+    await expect(page.locator('#assistant-thread')).toContainText('已读附件：ref-1.txt');
+    await page.getByRole('button',{name:'移除 第二份.txt',exact:true}).click();
+    await page.locator('#assistant-input').fill('');
     // Unsupported files and exceeding the count never silently drop an already selected file.
     await drop('#assistant-form',[{name:'留下.txt'}]);
     await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(1);
@@ -86,7 +107,10 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     await expect(page.locator('#composer-refs .ref-thumb')).toHaveCount(1);
     await page.locator('#input').fill('这份数据是什么？');
     await page.locator('#send').click();
-    await expect(page.locator('#composer-refs')).toBeHidden();
+    await expect(page.locator('#composer-refs')).toBeHidden();   // 插话: the box empties at once, the files travel with the sentence
+    await expect.poll(()=>fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse).at(-1).files[0]?.name).toBe('ref-1.csv');
+    await expect(page.locator('#send')).toBeDisabled();
+    await expect(page.locator('.hub-msg.user.pending')).toHaveCount(0);
     reads=fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse);
     assert.equal(reads.at(-1).files[0].name,'ref-1.csv');
     assert.match(Buffer.from(reads.at(-1).files[0].bytes,'base64').toString(),/brake/);
@@ -118,5 +142,5 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     assert.equal((await page.evaluate(id=>window.superAgent.listAttachments(id),request.id))[0].name,'需求.md');
     assert.deepEqual(errors,[]);
     console.log('chat attachments e2e: ok; screenshot: '+path.join(root,'attachments.png'));
-  } finally { await app.close(); }
+  } finally { fs.rmSync(hold,{force:true}); await app.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});
