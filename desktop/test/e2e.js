@@ -89,7 +89,7 @@ const CLAUDE_SUGGESTIONS = { suggestions: [
 
 // The first page's idea assistant: an idea becomes a seed; a change for a project points to it.
 const IDEA_SEED = { kind:'idea',title:'吃药打卡',understanding:'老人拍药盒，让子女知道是不是忘了吃药',
-  facts:{who:{value:'老人和子女',quote:'我家老人'}},guesses:{first:'到点没拍照，30 分钟后发微信给子女',success:['忘了吃药能提醒子女'],skip:'识别药名、多位老人'},reply: '明白了。我把它理成一个雏形，你看看方向对不对：', seed: { name: '吃药打卡', who: '老人每天拍药盒；子女收提醒',
+  facts:{who:{value:'老人和子女',quote:'我家老人'},problem:{value:'忘了吃药能提醒子女',quote:'忘了吃药能提醒子女'}},accept:{mode:'delegate',fields:['first','success','skip'],quote:'你定吧'},guesses:{first:'到点没拍照，30 分钟后发微信给子女',success:['忘了吃药能提醒子女'],skip:'识别药名、多位老人'},reply: '明白了。我把它理成一个雏形，你看看方向对不对：', seed: { name: '吃药打卡', who: '老人每天拍药盒；子女收提醒',
   core: '到点没拍照，30 分钟后发微信给子女', skip: '识别药名、多位老人', size: '小项目，一个手机网页加一个提醒' }, project: null };
 const MEDICINE_OUTLINE = {goal:'让子女知道老人是否漏服',modules:[{name:'漏服提醒',what:'老人忘记拍照时通知子女',
   criteria:[{text:'忘了吃药能提醒子女',check:'auto'}],dispatch:SONNET}],questions:[]};

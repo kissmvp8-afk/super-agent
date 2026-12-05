@@ -2231,8 +2231,8 @@ function registerActions() {
       const job = coordinatorJobFor(folder, [], routeOpts);
       if (!job) return null;
       // Fast Q&A by default; automatically escalates to a strong model on corrections, complex trade-offs, or multi-floor asks.
-      // An answer on a card is filed into it, not thought about anew: on the fast tier, the light model of the same AI, unless the person
-      // picked this project's coordinator model themselves (2026-12-02, user: the 小区总管 answers too slowly).
+      // Follow-ups still need AI interpretation. Short context can use the same provider's light model on the fast tier,
+      // unless the person picked this project's coordinator model themselves.
       const chosen = folder && projectStore.get(folder)?.coordinatorModel;
       const modelOf = j => (light && turnRoute.tier === 'fast' && !chosen ? providers.modelFor(j.provider,'light') || j.model : j.model);
       const ask = async j => {

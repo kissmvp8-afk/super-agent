@@ -47,10 +47,15 @@ const technicalReview = valid => ({
   report: { added: 'POST /items', changed: '无', removed: '无', covered: '检查了返回对象', uncovered: '并发请求未测' },
 });
 
+const idea = { kind:'idea', title:'机器人上楼梯', research:true, reply:'先做上楼梯实验，记录是否稳定，你看这样可以吗？',
+  facts:{problem:{value:'机器人能不能自己上楼梯',quote:'机器人能不能自己上楼梯'}},
+  guesses:{who:'研究人员',first:'先在仿真里验证上楼梯',success:['完成一次上楼梯并记录稳定性'],skip:'先不做实机部署'},
+  accept:{mode:'delegate',fields:['who','first','success','skip'],quote:'你定吧'} };
 function fakeCli(bin, name, log) {
   const body = name === 'claude' ? `
 case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
   ${panelFixture(true)}
+  case "$input" in *IDEA_JSON*) ${say(['<<<IDEA_JSON','IDEA_JSON>>>'],idea)}; exit 0 ;; esac
   case " $* " in
     *" acceptEdits "*)
       case "$input" in *"已确认的专业约束"*)
@@ -85,6 +90,7 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
   exit 0 ;; esac` : `
 if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
   ${panelFixture(true)}
+  case "$input" in *IDEA_JSON*) ${say(['<<<IDEA_JSON','IDEA_JSON>>>'],idea)}; exit 0 ;; esac
   case "$input" in
     *"已确认的专业约束"*) if grep -q 'id: 1' modules/items/items.js; then ${say(M.review,technicalReview(true))}; else ${say(M.review,technicalReview(false))}; fi ;;
     *DOCUMENT_JSON*) case "$input" in

@@ -68,6 +68,9 @@ jobs:
       - name: Window test (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/e2e.js
+      - name: Idea intake conversation (Linux; scripted AI, no account)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/idea-intake-e2e.js
       - name: GitHub window test (Linux; a fake gh, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/github-e2e.js
