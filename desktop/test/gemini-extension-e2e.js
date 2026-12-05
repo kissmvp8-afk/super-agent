@@ -41,7 +41,7 @@ function fixturePage(scenario) {
     document.querySelector('#send').onclick = () => {
       clicks.send++;
       const question = root.querySelector('textarea').value;
-      history.replaceState({}, '', (scenario === 'switched' ? '/u/2/app' : location.pathname) + '/fixture_' + scenario);
+      history.replaceState({}, '', (scenario === 'switched' ? '/u/73/app' : location.pathname) + '/fixture_' + scenario);
       root.innerHTML = '<user-query><p class="query-text"></p></user-query><model-response><article>ordinary chat answer</article></model-response>';
       root.querySelector('.query-text').textContent = question;
       if (scenario === 'ordinary') return;
@@ -246,7 +246,15 @@ async function run() {
       await wait('second-account', 'done');
       assert.equal(secondAccount.url(), 'https://gemini.google.com/u/1/app/fixture_second-account');
       assert.equal(received.get('second-account').url, secondAccount.url());
+      const existing = await begin('inflight');
+      await wait('inflight', 'prepared');
+      adapter.activate('https://gemini.google.com/u/2/app');
+      await adapter.pair(bridge.pairing().code);
+      await wait('inflight', 'done');
+      assert.equal(received.get('inflight').url, 'https://gemini.google.com/u/1/app/fixture_inflight');
+      assert.equal(await existing.evaluate(() => clicks.send), 1);
       const switched = await begin('switched');
+      assert.equal(switched.url(), 'https://gemini.google.com/u/2/app');
       await wait('switched', 'blocked');
       assert.equal(await switched.evaluate(() => clicks.start), 0);
       assert.ok(!received.has('switched'));
