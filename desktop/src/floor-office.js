@@ -25,14 +25,15 @@ function jobFor(template, step) {
 function occupants(template, view, record, orderPlanner) {
   const team = [];
   let gate = null;
-  function seat(id, job, working = false, model = null) {
+  function seat(id, job, working = false, run = null) {
     const provider = known(id);
     if (!provider || !job || team.length >= 4 || team.some(p => p.provider === provider && p.job === job)) return;
-    team.push({ provider, job, working, ...(model ? { model } : {}) });
+    const str = k => (run && typeof run[k] === 'string' ? { [k]: run[k] } : {});
+    team.push({ provider, job, working, ...(str('model').model ? { ...str('model'), ...str('effort'), ...str('level') } : {}) });
   }
   for (const active of view.activity || []) {
     const job = jobFor(template, active.kind || active.step);
-    seat(active.provider, job, true, typeof active.model === 'string' ? active.model : null);
+    seat(active.provider, job, true, active);
     if (job === '规划' || job === '调研' || job === '写论文') gate = known(active.provider);
   }
   if (template === 'research') {

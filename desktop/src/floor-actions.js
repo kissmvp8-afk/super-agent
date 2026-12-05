@@ -1234,7 +1234,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         const {samples,published,talkNo,talk,joint,roomMeta,jointHistory,startedRooms,deliveries,orders,runnerOrder,...visible}=f;
         return { ...visible, ...(f.routine ? {routine:{enabled:f.routine.enabled,schedule:f.routine.schedule,status:f.routine.status,
           checked:f.routine.checked,error:f.routine.error,reports:f.routine.reports,...(f.routine.note?{note:f.routine.note}:{}), vault:Boolean(vaultOf(p.folder)),
-          ...(f.routine.schedule?.action==='work'?{runs:f.routine.runs||[],authorized:Boolean(routineWork?.authorized(p.folder,f))}:{})}} : {}), ...offices.view(f), ...office, rooms: (office?.rooms || []).map(room => drivers && room.team ? { ...room, team: room.team.map(t => ({ ...t, drive: drivers.words(t.provider, t.model || null) })) } : room), experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
+          ...(f.routine.schedule?.action==='work'?{runs:f.routine.runs||[],authorized:Boolean(routineWork?.authorized(p.folder,f))}:{})}} : {}), ...offices.view(f), ...office, rooms: (office?.rooms || []).map(room => drivers && room.team ? { ...room, team: room.team.map(t => ({ ...t, drive: drivers.words(t.provider, t.model || null, { effort: t.effort || null, level: t.level || null }) })) } : room), experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
           research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null };
       }),
     };
