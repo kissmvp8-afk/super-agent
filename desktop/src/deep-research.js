@@ -1,16 +1,7 @@
 'use strict';
-// 会员扩展任务由 Documents 保存等待状态；网页报告返回（或用户明确跳过）后继续。
-// 深度研究 (2026-11-30, the person's choice): before the 调研层 compares options, the question is researched once in depth.
-//   1. Gemini Deep Research from the person's own Gemini membership, through the 浏览器小窗 (browser-pane.js): an AI from the
-//      browser chain (browser-agent.js) opens gemini.google.com, picks Deep Research, sends the question and starts the research.
-//      Google gives the membership's Deep Research no programming interface, so the page is used as the person would use it.
-//      While it researches (usually 10–20 minutes) no AI is running: the app only reads the page now and then until it stops
-//      changing, then takes the report's text and its links from the page.
-//   2. When that cannot be done (no Codex or Claude to drive the page, the window is busy or closed, not signed in, the day's
-//      Deep Research is used up, Google changed the page), Antigravity (agy, the person's own Google sign-in) searches the web
-//      and writes a shorter brief with sources. Gathering information is light work: agy's fast model (light level).
-//   3. When neither works, the floor goes on as before (the comparison is written without the report).
-// The report is material for the floor's AIs, not the floor's answer: only its checkable sources may be quoted.
+// The member extension hands completed reports to Documents through gemini-member-surveys.js.
+// The other browser engines use an AI to operate the browser pane and may fall back to an
+// Antigravity brief. Every route sends sources back to the survey floor for independent checking.
 
 const fs = require('node:fs');
 const path = require('node:path');

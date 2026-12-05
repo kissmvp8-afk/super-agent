@@ -69,6 +69,10 @@ test('browser pairing activates only the current survey, accepts its receipt onc
   assert.match(docs.get('survey1').deep.reason, /浏览器/);
   const { job } = await http(service, 'next', {}, token);
   assert.deepEqual([job.id, job.mode, job.question], [docs.get('survey1').deep.job, 'normal', question]);
+  const envelope = { id: job.id, folder: env.project, request: 'survey1', question, text, links: [link] };
+  for (const wrong of [{ folder: env.project + '-other' }, { request: 'other' }, { question: '更改的课题' }, { id: 'stale' }])
+    assert.equal(service._deliver({ ...envelope, ...wrong }), false);
+  assert.equal(docs.get('survey1').deep.status, 'waiting');
   const event = (type, fields = {}) => http(service, 'event', { type, id: job.id, ...fields }, token);
   await event('prepared');
   await event('started', { url });
@@ -165,4 +169,23 @@ test('a saved pairing survives port contention; retry restarts the listener with
   assert.equal(docs.get('survey1').deep.memberState, 'running');
   assert.equal((await http(service, 'next', {}, token)).job.id, bound);
   assert.equal(env.state.calls, 1);
+});
+
+test('losing access to the bridge ledger preserves it and leaves the survey open for an explicit fallback', async t => {
+  const env = setup(t);
+  const file = path.join(env.dir, 'gemini-member-bridge.json');
+  fs.writeFileSync(file, '{unreadable');
+  const { service, docs } = env.open();
+  t.after(() => service.close());
+  docs.create(env.project, 'survey1', 'survey', question);
+  await service.startIfPaired();
+  await docs.start('survey1');
+  const s = docs.get('survey1');
+  assert.equal(s.deep.status, 'waiting');
+  assert.equal(s.deep.memberState, 'blocked');
+  assert.equal(service.status().available, false);
+  service.skip(env.project, 'survey1');
+  await docs.start('survey1');
+  assert.equal(docs.get('survey1').deep.skipped, true);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{unreadable');
 });

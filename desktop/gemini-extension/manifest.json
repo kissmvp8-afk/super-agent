@@ -10,7 +10,7 @@
   "background": { "service_worker": "background.js" },
   "action": { "default_popup": "popup.html" },
   "content_scripts": [{
-    "matches": ["https://gemini.google.com/app", "https://gemini.google.com/app/*"],
+    "matches": ["https://gemini.google.com/app", "https://gemini.google.com/app/*", "https://gemini.google.com/u/*/app", "https://gemini.google.com/u/*/app/*"],
     "js": ["content.js"],
     "run_at": "document_idle"
   }]

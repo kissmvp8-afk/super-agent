@@ -81,7 +81,7 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
           ...(d.field.critic?.agree === false && d.field.critic.note ? { criticNote: String(d.field.critic.note).slice(0, 600) } : {}),
         } : member ? memberReportNeed(member) : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
         const summary = done ? lessonText(d.handoff).slice(0, 240) : '';
-        return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : member === 'running' ? 'Gemini 正在调研，完成后自动接着做' : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
+        return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
           need, running: working, done, summary }, v, d);
       }
       lastActivity = Math.max(lastActivity, v.at || 0);

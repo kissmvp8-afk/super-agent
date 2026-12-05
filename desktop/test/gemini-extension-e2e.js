@@ -17,10 +17,13 @@ async function until(probe, explanation) {
   throw new Error(explanation);
 }
 function fixturePage(scenario) {
-  return `<main><div id="tools"><button aria-label="Tools">Tools</button></div>
-    <textarea aria-label="Ask Gemini"></textarea><button id="send" aria-label="Send">Send</button></main>
+  const official = { chinese: ['添加文件', '提交', '开始研究', '报告已就绪', '打开'],
+    traditional: ['新增檔案', '提交', '開始研究', '報告已準備就緒', '開啟'],
+    english: ['Add Files', 'Submit', 'Start research', 'Your report is ready', 'Open'] }[scenario];
+  return `<main><section data-test-id="composer"><div id="tools"><button aria-haspopup="menu">${official?.[0] || 'Tools'}</button></div>
+    <textarea aria-label="Ask Gemini"></textarea><button id="send">${official?.[1] || 'Send'}</button></section></main>
     <script>
-    const scenario = ${JSON.stringify(scenario)};
+    const scenario = ${JSON.stringify(scenario)}, official = ${JSON.stringify(official) || 'null'};
     const root = document.querySelector('main'), menu = document.querySelector('#tools');
     window.clicks = { tools: 0, deep: 0, send: 0, start: 0 };
     menu.querySelector('button').onclick = () => {
@@ -38,19 +41,19 @@ function fixturePage(scenario) {
     document.querySelector('#send').onclick = () => {
       clicks.send++;
       const question = root.querySelector('textarea').value;
-      history.replaceState({}, '', '/app/fixture_' + scenario);
+      history.replaceState({}, '', (scenario === 'switched' ? '/u/2/app' : location.pathname) + '/fixture_' + scenario);
       root.innerHTML = '<user-query><p class="query-text"></p></user-query><model-response><article>ordinary chat answer</article></model-response>';
       root.querySelector('.query-text').textContent = question;
       if (scenario === 'ordinary') return;
       const plan = document.createElement('deep-research-plan'), button = document.createElement('button');
-      button.textContent = scenario === 'chinese' ? '开始研究' : 'Start research'; plan.append(button); root.append(plan);
+      button.textContent = official?.[2] || 'Start research'; plan.append(button); root.append(plan);
       if (scenario === 'old') root.querySelector('.query-text').textContent = 'Old, unrelated conversation';
       button.onclick = () => {
         clicks.start++; plan.remove();
         const status = document.createElement('div'); status.setAttribute('role','status');
         status.textContent = 'Research in progress'; root.append(status);
         setTimeout(() => {
-          status.textContent = 'Research report is ready';
+          status.textContent = official?.[3] || 'Research report is ready';
           const result = document.createElement('research-report');
           const article = document.createElement('article'); article.textContent = 'Measured results with known limits. '.repeat(9);
           const a = document.createElement('a'); a.href = 'https://doi.org/10.5555/fixture'; a.textContent = 'Paper';
@@ -58,9 +61,9 @@ function fixturePage(scenario) {
           const citations = document.createElement('research-sources');
           citations.innerHTML = '<a href="https://www.google.com/url?q=https%3A%2F%2Farxiv.org%2Fabs%2F2401.00001">Source</a>';
           result.append(citations);
-          if (scenario === 'chinese') {
+          if (official) {
             const card = document.createElement('deep-research-card'), open = document.createElement('button');
-            open.textContent = '查看报告'; card.append(open); root.append(card);
+            open.textContent = official[4]; card.append(open); root.append(card);
             open.onclick = () => { open.remove(); root.append(result); };
           } else root.append(result);
         }, 150);
@@ -74,9 +77,11 @@ async function simulatedBrowser(context, port, loseAck) {
   const id = 'b'.repeat(32), origin = 'chrome-extension://' + id;
   const stored = {}, pages = new Map();
   const noop = { addListener() {} };
-  let inbox, worker, online = true;
-  const alarms = { create() {}, onAlarm: noop };
-  const runtime = { id, getURL: tail => origin + '/' + tail, onStartup: noop, onMessage: { addListener(fn) { inbox = fn; } } };
+  let inbox, worker, activeUrl, online = true;
+  let polling = false, startup;
+  const alarms = { create(name) { assert.equal(name, 'research'); polling = true; },
+    clear(name) { assert.equal(name, 'research'); polling = false; }, onAlarm: noop };
+  const runtime = { id, getURL: tail => origin + '/' + tail, onInstalled: noop, onStartup: { addListener(fn) { startup = fn; } }, onMessage: { addListener(fn) { inbox = fn; } } };
   const local = {
     async setAccessLevel({ accessLevel }) { assert.equal(accessLevel, 'TRUSTED_CONTEXTS'); },
     async set(value) { Object.assign(stored, structuredClone(value)); },
@@ -91,6 +96,10 @@ async function simulatedBrowser(context, port, loseAck) {
     new Function(source)();
   }, { id, source: fs.readFileSync(path.join(extension, 'content.js'), 'utf8') });
   const tabs = {
+    async query(filter) {
+      assert.equal(JSON.stringify(filter), JSON.stringify({ active: true, currentWindow: true, url: 'https://gemini.google.com/*' }));
+      return activeUrl ? [{ url: activeUrl }] : [];
+    },
     async create({ url }) {
       const page = await context.newPage();
       const id = pages.size + 1;
@@ -122,7 +131,7 @@ async function simulatedBrowser(context, port, loseAck) {
   }
   boot();
   const popup = message => new Promise(resolve => inbox(message, { id, url: runtime.getURL('popup.html') }, resolve));
-  return { tick: () => vm.runInContext('wake()', worker), reboot: boot, online(value) { online = value; }, status: () => popup({ type: 'status' }),
+  return { tick: () => vm.runInContext('wake()', worker), reboot: boot, restore: () => startup(), polling: () => polling, activate(url) { activeUrl = url; }, online(value) { online = value; }, status: () => popup({ type: 'status' }),
     pair: async code => { assert.deepEqual((await popup({ type: 'pair', code })).ok, true); } };
 }
 async function run() {
@@ -149,7 +158,7 @@ async function run() {
     }
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
-      if (url.origin === 'https://gemini.google.com' && url.pathname.startsWith('/app')) {
+      if (url.origin === 'https://gemini.google.com' && /^\/(?:u\/\d+\/)?app(?:\/|$)/.test(url.pathname)) {
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body: fixturePage(scenario) });
       }
       if (url.origin === 'http://127.0.0.1:' + port || url.protocol === 'chrome-extension:') return route.continue();
@@ -167,7 +176,9 @@ async function run() {
         await popup.locator('#pair').waitFor({ state: 'hidden' });
       } };
     }
+    if (shim) { await adapter.restore(); assert.equal(adapter.polling(), false); }
     await adapter.pair(bridge.pairing().code);
+    if (shim) assert.equal(adapter.polling(), true);
     const folder = '/synthetic/project';
     async function begin(kind, mode = 'deep') {
       scenario = kind;
@@ -180,7 +191,7 @@ async function run() {
     }
     const wait = (kind, phase) => until(async () => { await adapter.tick(); return bridge.job(folder, kind)?.phase === phase; },
       'expected ' + phase + ' for ' + kind);
-    for (const [kind, mode] of [['english', 'normal'], ['chinese', 'deep']]) {
+    for (const [kind, mode] of [['english', 'normal'], ['chinese', 'deep'], ['traditional', 'deep']]) {
       const page = await begin(kind, mode);
       await wait(kind, 'done');
       assert.deepEqual(await page.evaluate(() => clicks), { tools: 1, deep: 1, send: 1, start: 1 });
@@ -223,10 +234,22 @@ async function run() {
       bridge.disconnect();
       await adapter.tick();
       assert.equal((await adapter.status()).paired, false, 'a revoked identity may pair again');
+      assert.equal(adapter.polling(), false);
       await adapter.pair(bridge.pairing().code);
       await adapter.tick();
       assert.equal((await adapter.status()).paired, true);
       assert.equal(await lost.evaluate(() => clicks.send), 0, 're-pairing did not duplicate the ambiguous submission');
+      bridge.skip(folder, 'lost');
+      adapter.activate('https://gemini.google.com/u/1/app/existing?keep=private#ignored');
+      await adapter.pair(bridge.pairing().code);
+      const secondAccount = await begin('second-account');
+      await wait('second-account', 'done');
+      assert.equal(secondAccount.url(), 'https://gemini.google.com/u/1/app/fixture_second-account');
+      assert.equal(received.get('second-account').url, secondAccount.url());
+      const switched = await begin('switched');
+      await wait('switched', 'blocked');
+      assert.equal(await switched.evaluate(() => clicks.start), 0);
+      assert.ok(!received.has('switched'));
     }
     assert.deepEqual(unexpected, []);
     console.log((shim ? 'Chromium DOM + simulated chrome.* transport' : 'Native Chromium MV3 extension') +

@@ -1076,7 +1076,7 @@
       : d.status === 'queued' ? '等下层交付后自动开工'
       : d.status === 'done' ? '已完成独立复核'
       : memberReport ? ({
-        running: 'Gemini 正在调研，报告完成后自动接着做。',
+        running: d.deep.waitingForBrowser ? '等待已配对的浏览器，下次打开后会接着做。' : 'Gemini 正在调研，报告完成后自动接着做。',
         connect: '请在电脑上连接 Gemini 会员浏览器扩展，连接一次即可。',
         blocked: 'Gemini 会员调研暂时无法继续，请在电脑上查看原因。',
       }[d.deep.memberState] || '正在等 Gemini 网页会员的调研报告，请在电脑上处理。')

@@ -232,3 +232,20 @@ test('restoring a skipped question preserves the send boundary and its original 
   assert.equal(restore().phase, 'started');
   assert.deepEqual((await f.post('next', {})).data.job, { id: next.id, question: document.question, mode: 'deep', phase: 'started', url });
 });
+
+test('the exact account and conversation stay bound when resuming a multi-account Gemini tab', async t => {
+  const f = await fixture(t);
+  const { id } = f.bridge.enqueue(document);
+  await f.pair();
+  await f.post('next', {});
+  await f.event(id, 'prepared');
+  const account = 'https://gemini.google.com/u/1/app/abcd';
+  for (const wrong of [account.replace('/1/', '/other/'), account.replace('/1/', '/00/'), account + '/settings', account + '?auth=secret']) {
+    assert.equal((await f.event(id, 'started', { url: wrong })).code, 400);
+  }
+  assert.equal((await f.event(id, 'started', { url: account })).code, 200);
+  await f.restart();
+  assert.equal((await f.post('next', {})).data.job.url, account);
+  assert.equal((await f.event(id, 'report', { url: account.replace('/1/', '/2/'), text, links })).code, 400);
+  assert.equal((await f.event(id, 'report', { url: account, text, links })).code, 200);
+});

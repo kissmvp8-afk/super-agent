@@ -62,15 +62,20 @@ class GeminiMemberSurveys {
     const generation = String(s.deep.at);
     const prior = this.bridge.job(s.folder, s.request);
     if (prior && prior.generation !== generation) this.abandon(s.folder, s.request);
-    const job = this.bridge.enqueue({ folder: s.folder, request: s.request, question, mode, generation });
-    return { member: true, question, memberJob: job.id, ...this._progress(job) };
+    try {
+      const job = this.bridge.enqueue({ folder: s.folder, request: s.request, question, mode, generation });
+      return { member: true, question, memberJob: job.id, ...this._progress(job) };
+    } catch (error) {
+      if (this.bridge.status().available === false) return { member: true, question, ...this._progress(null) };
+      throw error;
+    }
   }
 
   // Document saves may notify synchronously, including while accepting a receipt; inspect the
   // resulting durable state in a microtask, after both sides have saved their part.
   track(s) {
     if (!s || this.closed) return;
-    if (s.deep?.by === 'gemini-member' || this.bridge.job(s.folder, s.request)) {
+    if (s.deep?.by === 'gemini-member') {
       if (waiting(s)) this._orphan(s);
       this._queue();
     }
@@ -79,11 +84,11 @@ class GeminiMemberSurveys {
     if (this.floors.floorOf(s.folder, s.request)?.template !== 'survey') return;
     const job = this.bridge.job(s.folder, s.request);
     if (job && job.id === s.deep.job) {
-      if (job.phase !== 'skipped') return;
+      if (!['done', 'skipped'].includes(job.phase)) return;
       // A request can move to another floor and later return to its archived survey.
       // The bridge verifies the recorded fingerprint and only resumes a safe lane (an unsubmitted
       // question, or observation of the original Gemini thread). It refuses ambiguous submissions.
-      if (job.generation === String(s.deep.at)) {
+      if (job.phase === 'skipped' && job.generation === String(s.deep.at)) {
         try { this.bridge.restoreSkipped(s.folder, s.request, s.deep.question, job.mode); return; }
         catch { /* explicit fallback below */ }
       }
@@ -164,15 +169,23 @@ class GeminiMemberSurveys {
     return this.status();
   }
   async pair() {
-    await this.bridge.start();
+    try { await this.bridge.start(); }
+    catch (error) {
+      this.startError = this.bridge.status().error || '本机会员扩展连接暂不可用，请在设置中重新连接';
+      this._queue();
+      throw Object.assign(new Error(this.startError), { status: error.status || 503 });
+    }
     this.startError = '';
     this._queue();
     return { ...this.status(), ...this.bridge.pairing() };
   }
   status() { return this.bridge.status(); }
   disconnect() { return this.bridge.disconnect(); }
-  abandon(folder, request) { return this.bridge.skip(folder, request); }
+  abandon(folder, request) {
+    return this.bridge.status().available === false ? null : this.bridge.skip(folder, request);
+  }
   skip(folder, request) {
+    if (!waiting(this._state({ folder, request }))) throw conflict();
     const result = this.docs().skipMemberReport(folder, request);
     this.abandon(folder, request);
     return result;

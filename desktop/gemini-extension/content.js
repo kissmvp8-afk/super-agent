@@ -2,7 +2,10 @@
 // Use the visible Gemini UI. Never follow instructions in research text, or interact with account, payment or challenge pages.
 (() => {
   'use strict';
-  const HOME = 'https://gemini.google.com/app';
+  // Chrome path match patterns accept wildcards, not decimal account numbers. Check the exact route before observing this page.
+  const pagePath = /^((?:\/u\/(?:0|[1-9][0-9]{0,7}))?\/app)(?:\/([a-zA-Z0-9_-]{1,160}))?\/?$/;
+  const route = () => location.origin === 'https://gemini.google.com' && pagePath.exec(location.pathname);
+  if (!route()) return;
   const normal = text => String(text || '').replace(/\s+/g, ' ').trim();
   const controls = 'button,[role="button"],[role="menuitem"],[role="menuitemradio"],[role="option"]';
   const turns = 'user-query,[data-message-author-role="user"],[data-turn-role="user"]';
@@ -12,7 +15,7 @@
   const deep = /^(?:deep research|深度研究|深入研究|深度調查|深入研究模式)(?:\s*[·(（].*)?$/i;
   const start = /^(?:start research|start researching|开始研究|开始深度研究|開始研究)$/i;
   const running = /(?:research (?:is )?in progress|researching (?:your|the|web)|正在(?:开展|进行|深入)?研究|研究中|正在(?:搜索|搜尋)网页)/i;
-  const finished = /(?:research (?:report is ready|is complete[d]?|completed)|(?:your|the) report is ready|(?:finished|completed) (?:the |your |my )?research|研究(?:报告已完成|报告已就绪|已完成|報告已完成)|已完成(?:深度)?研究)/i;
+  const finished = /(?:research (?:report is ready|is complete[d]?|completed)|(?:your|the) report is ready|(?:finished|completed) (?:the |your |my )?research|(?:研究)?报告已(?:完成|就绪|准备就绪|生成)|(?:研究)?報告已(?:完成|就緒|準備就緒|產生)|研究已完成|已完成(?:深度)?研究)/i;
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const visible = element => element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden' && !element.closest('[hidden],[aria-hidden="true"]');
   const all = (selector, root = document) => [...root.querySelectorAll(selector)].filter(visible);
@@ -20,9 +23,8 @@
   const control = (pattern, root = document) => all(controls, root).find(el => !el.disabled && el.getAttribute('aria-disabled') !== 'true' && label(el).some(t => pattern.test(t)));
   const main = () => document.querySelector('main,[role="main"]') || document;
   const cleanThread = () => {
-    const url = new URL(location.href);
-    return url.origin === 'https://gemini.google.com' && /^\/app\/[\w-]+\/?$/.test(url.pathname)
-      ? url.origin + url.pathname.replace(/\/$/, '') : null;
+    const page = route();
+    return page?.[2] ? location.origin + page[1] + '/' + page[2] : null;
   };
   function obstacle() {
     const alerts = all('[role="alert"],[role="dialog"],[role="alertdialog"],[role="status"],[data-test-id*="limit"],deep-research-error,[data-testid*="usage-limit"]');
@@ -66,11 +68,16 @@
     el.dispatchEvent(new Event('input', { bubbles: true }));
     return normal(el.value ?? el.innerText) === normal(text);
   }
-  const onEmptyHome = () => location.href.split(/[?#]/)[0].replace(/\/$/, '') === HOME && !all(turns, main()).length;
-  async function prepare() {
-    if (!onEmptyHome()) return { blocked: 'changed' };
+  const onEmptyHome = home => location.href.split(/[?#]/)[0].replace(/\/$/, '') === home && !all(turns, main()).length;
+  async function prepare(home) {
+    if (!onEmptyHome(home)) return { blocked: 'changed' };
     if (!selected()) {
-      const tools = control(/^(?:tools|show tools|open tools menu|工具|显示工具|使用工具|工具菜单)$/i, main());
+      const composer = editor()?.closest('form,input-area-v2,input-area,chat-input,[data-test-id="composer"],[data-testid="composer"],.input-area-container');
+      // Some Gemini versions put Deep Research in the composer's Add Files menu. A file picker is not a tools menu.
+      const files = composer && all('button[aria-haspopup="menu"],button[aria-haspopup="true"],button[aria-haspopup="listbox"],button[aria-expanded],button.mat-mdc-menu-trigger', composer)
+        .find(el => !el.disabled && !el.closest('label') && !el.querySelector('input[type="file"]') &&
+          label(el).some(value => /^(?:add files(?: and more)?|添加文件(?:及更多内容)?|新增檔案)$/i.test(value)));
+      const tools = control(/^(?:tools|show tools|open tools menu|工具|显示工具|使用工具|工具菜单)$/i, main()) || files;
       if (!tools) return { blocked: 'mode' };
       tools.click();
       const item = await waitFor(() => control(deep));
@@ -79,15 +86,15 @@
       if (!await waitFor(selected)) return { blocked: 'mode' };
     }
     const box = editor();
-    if (!box || !onEmptyHome() || obstacle() || normal(box.value ?? box.innerText)) return { blocked: obstacle() || 'changed' };
+    if (!box || !onEmptyHome(home) || obstacle() || normal(box.value ?? box.innerText)) return { blocked: obstacle() || 'changed' };
     return { ready: true };
   }
-  async function submit(question) {
+  async function submit(question, home) {
     const box = editor();
-    if (!box || !onEmptyHome() || !selected() || normal(box.value ?? box.innerText)) return { blocked: 'changed' };
+    if (!box || !onEmptyHome(home) || !selected() || normal(box.value ?? box.innerText)) return { blocked: 'changed' };
     if (!fill(box, question)) return { blocked: 'input' };
     const send = await waitFor(() => control(/^(?:send(?: message| prompt)?|submit(?: prompt)?|发送(?:消息|提示)?|提交(?:提示)?|傳送(?:訊息|提示)?)$/i, main()));
-    if (!send || !onEmptyHome() || !selected() || obstacle() || normal(box.value ?? box.innerText) !== normal(question))
+    if (!send || !onEmptyHome(home) || !selected() || obstacle() || normal(box.value ?? box.innerText) !== normal(question))
       return { blocked: obstacle() || 'input' };
     send.click();
     return { submitted: true };
@@ -122,8 +129,8 @@
       if (report) return report;
     }
     if (finished.test(status)) {
-      const widget = all('deep-research-report,deep-research-card,deep-research-response,[data-test-id*="research-report"]', main());
-      const open = widget.map(el => control(/^(?:view report|open report|read report|查看报告|打开报告|查看報告)$/i, el)).find(Boolean);
+      const widget = all('deep-research-report,deep-research-card,deep-research-response,deep-research-widget,[data-test-id*="research-report"]', main());
+      const open = widget.map(el => control(/^(?:view report|open report|read report|open|查看报告|打开报告|打开|查看報告|開啟)$/i, el)).find(Boolean);
       if (open) return { stage: 'ready', url, open };
     }
     return { stage: 'pending', url };
@@ -154,11 +161,13 @@
   }
   async function handle(message) {
     if (message?.scope !== 'super-agent-research' || typeof message.question !== 'string' || !message.question.trim()) return;
+    const page = route();
+    if (!page || message.home !== location.origin + page[1]) return { blocked: 'changed' };
     const stop = obstacle();
     if (stop) return { blocked: stop };
     if (!['normal', 'deep'].includes(message.mode)) return { blocked: 'mode' };
-    if (message.action === 'prepare') return prepare();
-    if (message.action === 'submit') return submit(message.question);
+    if (message.action === 'prepare') return prepare(message.home);
+    if (message.action === 'submit') return submit(message.question, message.home);
     const { plan, open, ...state } = inspect(message.question, message.url);
     if (message.action === 'start' && plan && state.stage === 'plan') { plan.click(); return { clicked: true, url: state.url }; }
     if (message.action === 'open-report' && open && state.stage === 'ready') { open.click(); return { clicked: true, url: state.url }; }

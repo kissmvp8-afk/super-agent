@@ -70,7 +70,8 @@
   const roleShares = new Map();   // role id -> {busy} | {preview} | {error} | {url}: sharing a role
   let publicRoles = null;    // the roles other people shared (public library), when the user asked to see them
   let detected = null;
-  let picked = new Set();
+  const providerEdits = new Map();   // only the boxes the user touched in this drawer
+  let loadingProviderChoices = Promise.resolve();
   let editing = false;
   let term = null, fit = null, terminalId = null, terminalFor = null;
   let current = null;        // the request whose outline is open
@@ -1508,7 +1509,7 @@
       const memberReport = d.deep?.by === 'gemini-member' && d.deep.status === 'waiting';
       const memberState = memberReport && (d.deep.memberState || 'blocked');
       const statusText = memberReport ? ({
-        running: 'Gemini 会员研究助手正在处理这份课题。报告送回后会自动继续。',
+        running: d.deep.reason || 'Gemini 会员研究助手正在处理这份课题。报告送回后会自动继续。',
         connect: '首次使用需要连接常用浏览器。连接后，这份课题会自动继续。',
         blocked: d.deep.reason || '还没收到这份会员报告，可以先核对上次的进度。',
       }[memberState])
@@ -1909,13 +1910,15 @@
     show(ui.summary, !open);
     ui.summaryText.textContent = '你有：' + have.map(p => p.name).join('、');
     ui.choices.replaceChildren(...state.providers.map(p => {
-      const label = el('label', 'choice' + (picked.has(p.id) ? ' on' : ''));
+      const checked = providerEdits.get(p.id) ?? p.chosen;
+      const label = el('label', 'choice' + (checked ? ' on' : ''));
       label.dataset.id = p.id;
       const box = document.createElement('input');
       box.type = 'checkbox';
-      box.checked = picked.has(p.id);
+      box.checked = checked;
       box.addEventListener('change', () => {
-        if (box.checked) picked.add(p.id); else picked.delete(p.id);
+        editing = true;
+        providerEdits.set(p.id, box.checked);
         label.classList.toggle('on', box.checked);
         ui.saveChoices.disabled = sameAsSaved();
       });
@@ -1928,13 +1931,15 @@
   }
 
   function sameAsSaved() {
-    const saved = chosen().map(p => p.id);
-    return saved.length === picked.size && saved.every(id => picked.has(id));
+    return state.providers.every(p => !providerEdits.has(p.id) || providerEdits.get(p.id) === p.chosen);
   }
 
   ui.editChoices.addEventListener('click', () => { editing = true; renderChoices(); });
   ui.saveChoices.addEventListener('click', async () => {
-    state = await api.chooseProviders([...picked]);
+    await loadingProviderChoices;   // include saved choices even if the user clicks before the opening IPC reply
+    const selected = state.providers.filter(p => providerEdits.get(p.id) ?? p.chosen).map(p => p.id);
+    state = await api.chooseProviders(selected);
+    providerEdits.clear();
     editing = false;
     renderAll();
     detected = await api.detectProviders();
@@ -3615,13 +3620,15 @@
   }
   async function openHelpers() {
     const seq = ++helpersOpenSeq;
-    picked = new Set(chosen().map(p => p.id));
-    renderDrawer();   // instant skip if already rendered with current state; otherwise paints before glide starts
+    const discardDraft = providerEdits.size > 0;
+    providerEdits.clear();
+    renderDrawer(discardDraft);
     glide(ui.helpers, true);
-    const [freshState, updateList] = await Promise.all([api.state(), api.listUpdates(), afterMotion(ui.helpers, 360)]);
+    loadingProviderChoices = api.state().then(fresh => {
+      if (seq === helpersOpenSeq && !ui.helpers.hidden) state = fresh;
+    });
+    const [, updateList] = await Promise.all([loadingProviderChoices, api.listUpdates(), afterMotion(ui.helpers, 360)]);
     if (seq !== helpersOpenSeq || ui.helpers.hidden) return;
-    state = freshState;
-    picked = new Set(chosen().map(p => p.id));
     updating.clear();
     for (const u of updateList) updating.set(u.id, u);
     renderDrawer();

@@ -12,7 +12,7 @@ const { memberReport, MEMBER_REPORT_LIMIT } = require('./deep-research');
 const HOST = '127.0.0.1';
 const PORT = 19483;
 const EXTENSION = /^chrome-extension:\/\/[a-p]{32}$/;
-const THREAD = /^https:\/\/gemini\.google\.com\/app\/[a-zA-Z0-9_-]{1,160}$/;
+const THREAD = /^https:\/\/gemini\.google\.com\/(?:u\/(?:0|[1-9][0-9]{0,7})\/)?app\/[a-zA-Z0-9_-]{1,160}$/;
 const ACTIVE = new Set(['claimed', 'prepared', 'started']);
 const TERMINAL = new Set(['done', 'blocked', 'skipped']);
 const hash = value => createHash('sha256').update(value).digest('hex');

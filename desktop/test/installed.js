@@ -12,6 +12,11 @@ const { _electron } = require('playwright');
 async function main() {
   const exe = process.argv[2];
   assert.ok(exe && fs.existsSync(exe), 'the installed app: ' + exe);
+  const extension = path.join(path.dirname(exe), 'resources', 'gemini-extension');
+  const manifest = JSON.parse(fs.readFileSync(path.join(extension, 'manifest.json'), 'utf8'));
+  for (const file of [manifest.background.service_worker, manifest.action.default_popup, 'popup.js', ...manifest.content_scripts.flatMap(script => script.js)]) {
+    assert.ok(fs.statSync(path.join(extension, file)).isFile(), 'installed browser extension includes ' + file);
+  }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-installed-'));
   const project = path.join(work, 'project');
   fs.mkdirSync(project);

@@ -10,8 +10,14 @@ const notes = {
   report: '网页报告未能核对，可能含有私人链接或缺少完整正文，请查看原研究页',
   page: 'Gemini 页面暂时无法识别，请检查原研究页', long: '研究报告超过了可接收的篇幅',
 };
-const threadUrl = url => typeof url === 'string' && /^https:\/\/gemini\.google\.com\/app\/[\w-]+$/.test(url) ? url : null;
-const isGemini = url => url === HOME || Boolean(threadUrl(url));
+const geminiPage = /^(https:\/\/gemini\.google\.com\/(?:u\/(?:0|[1-9][0-9]{0,7})\/)?app)(?:\/([a-zA-Z0-9_-]{1,160}))?$/;
+const homeFor = url => typeof url === 'string' && geminiPage.exec(url)?.[1];
+const threadUrl = url => typeof url === 'string' && geminiPage.exec(url)?.[2] ? url : null;
+async function pairingHome() {
+  // Only at the user's pairing click, ask for the active tab if it belongs to Gemini. Retain just its account path.
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true, url: 'https://gemini.google.com/*' });
+  return homeFor((tab?.url || '').split(/[?#]/)[0].replace(/\/$/, '')) || HOME;
+}
 const storage = chrome.storage.local;
 const privacy = storage.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 const save = cursor => storage.set({ cursor });
@@ -32,7 +38,10 @@ async function post(route, value, token) {
   if (!res.ok) {
     if (token && res.status === 401) {
       await updatePairing(async () => {
-        if ((await storage.get('token')).token === token) await storage.remove('token');
+        if ((await storage.get('token')).token === token) {
+          await storage.remove('token');
+          await chrome.alarms.clear('research');
+        }
       });
     }
     throw Object.assign(new Error('local'), { status: res.status });
@@ -41,7 +50,7 @@ async function post(route, value, token) {
 }
 async function drive() {
   await privacy;
-  const stored = await storage.get(['token', 'cursor']);
+  const stored = await storage.get(['token', 'cursor', 'accountHome']);
   if (!stored.token) { phase = 'idle'; return; }
   const { job } = await post('next', {}, stored.token);
   if (!job) { phase = 'idle'; problem = null; return; }
@@ -63,27 +72,37 @@ async function drive() {
   // On restoration only the server-pinned thread may be reopened after a submission. Never find/read other user tabs.
   if (!cursor) {
     if (job.phase !== 'queued' && !target) return block('ambiguous');
-    cursor = { id: job.id, url: target, tab: null, opened: Date.now(), attempted: job.phase !== 'queued' };
+    const home = homeFor(stored.accountHome) || HOME;
+    if (target && homeFor(target) !== home) return block('changed');
+    cursor = { id: job.id, home, url: target, tab: null, opened: Date.now(), attempted: job.phase !== 'queued' };
     await save(cursor);
   }
-  if (target && cursor.url && target !== cursor.url) return block('changed');
+  // Cursors created before multi-account pairing were opened at /app. Re-pairing changes only future tasks.
+  const home = cursor.home || HOME;
+  if (homeFor(home) !== home || (target && homeFor(target) !== home) ||
+      (cursor.url && (!threadUrl(cursor.url) || homeFor(cursor.url) !== home)) ||
+      (target && cursor.url && target !== cursor.url)) return block('changed');
   let tab = cursor.tab == null ? null : await chrome.tabs.get(cursor.tab).catch(() => null);
   if (!tab) {
     if (cursor.attempted && !(target || cursor.url)) return block('ambiguous');
-    tab = await chrome.tabs.create({ url: target || cursor.url || HOME, active: false });
+    tab = await chrome.tabs.create({ url: target || cursor.url || home, active: false });
     cursor.tab = tab.id;
     await save(cursor);
     setTimeout(wake, 700);
     return;
   }
-  if (tab.status !== 'complete') return;
+  if (tab.status !== 'complete') {
+    // Only poll the tab we just opened; ordinary browser navigation never wakes the extension.
+    if (Date.now() - cursor.opened < 10000) setTimeout(wake, 750);
+    return;
+  }
   const address = (tab.url || '').split(/[?#]/)[0].replace(/\/$/, '');
-  if (!isGemini(address)) return block(address.startsWith('https://accounts.google.com/') || !address ? 'signin' : 'changed');
+  if (homeFor(address) !== home) return block(address.startsWith('https://accounts.google.com/') || !address ? 'signin' : 'changed');
   const send = action => chrome.tabs.sendMessage(tab.id, {
-    scope: 'super-agent-research', action, question: job.question, url: target || cursor.url, mode: job.mode || 'deep',
+    scope: 'super-agent-research', action, home, question: job.question, url: target || cursor.url, mode: job.mode || 'deep',
   }, { frameId: 0 });
   if (job.phase === 'queued' && !cursor.attempted) {
-    if (address !== HOME) return block('changed');
+    if (address !== home) return block('changed');
     const ready = await send('prepare');
     if (!ready?.ready) return block(ready?.blocked || 'page');
     await event('prepared');
@@ -99,7 +118,7 @@ async function drive() {
   if (!observed) return;
   if (observed.blocked) return block(observed.blocked);
   if (observed.url) {
-    if (!threadUrl(observed.url) || (cursor.url && cursor.url !== observed.url)) return block('changed');
+    if (!threadUrl(observed.url) || homeFor(observed.url) !== home || (cursor.url && cursor.url !== observed.url)) return block('changed');
     if (!cursor.url) { cursor.url = observed.url; await save(cursor); }
   }
   if (observed.stage === 'pending') {
@@ -152,13 +171,21 @@ function wake() {
   }).finally(() => { inFlight = null; });
   return inFlight;
 }
-chrome.alarms.create('research', { periodInMinutes: 0.5 });
+async function restorePolling() {
+  const paired = await updatePairing(async () => {
+    await privacy;
+    if (!(await storage.get('token')).token) {
+      await chrome.alarms.clear('research');
+      return false;
+    }
+    await chrome.alarms.create('research', { periodInMinutes: 0.5 });
+    return true;
+  });
+  if (paired) wake();
+}
 chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'research') wake(); });
-chrome.runtime.onStartup.addListener(wake);
-chrome.tabs.onUpdated.addListener(async (id, change) => {
-  if (change.status !== 'complete') return;
-  if ((await storage.get('cursor')).cursor?.tab === id) wake();
-});
+chrome.runtime.onStartup.addListener(restorePolling);
+chrome.runtime.onInstalled.addListener(restorePolling);
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup.html')) return;
   const run = async () => {
@@ -167,9 +194,14 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       const code = String(message.code || '').trim();
       if (!code || code.length > 200) return { ok: false, error: '请填写电脑设置里显示的配对码' };
       try {
+        const accountHome = await pairingHome();
         const { token } = await post('pair', { code });
         if (typeof token !== 'string' || !token || token.length > 2048) throw new Error('pair');
-        await updatePairing(() => storage.set({ token })); problem = null; wake();
+        await updatePairing(async () => {
+          await storage.set({ token, accountHome });
+          await chrome.alarms.create('research', { periodInMinutes: 0.5 });
+        });
+        problem = null; wake();
         return { ok: true };
       } catch { return { ok: false, error: '配对未完成，请确认 Super Agent 已打开并核对配对码' }; }
     }

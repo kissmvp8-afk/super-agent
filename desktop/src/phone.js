@@ -208,7 +208,8 @@ function documentView(d) {
   return {
     goal: words(d.goal, 300), status: String(d.status || ''), step: String(d.step || ''), error: d.error ? words(d.error, 400) : null,
     waitingForTicket: Boolean(d.waitingForTicket), template: String(d.template || ''),
-    ...(member ? { deep: { by: 'gemini-member', status: 'waiting', memberState: member } } : {}),
+    ...(member ? { deep: { by: 'gemini-member', status: 'waiting', memberState: member,
+      ...(member === 'running' && d.deep.reason ? { waitingForBrowser: true } : {}) } } : {}),
     handoff: d.paper ? '' : words(d.handoff, 12000),
     author: d.author || null, reviewer: d.reviewer || null, feedback: words(d.feedback, 300),
     relay: last ? { step: words(last.step, 40), from: last.from || null, to: last.to || null, reason: words(last.reason, 160), count: relays.length } : null,
