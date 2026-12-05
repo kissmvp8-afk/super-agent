@@ -12,9 +12,9 @@ const { COORD_START, COORD_END, parseCoordinatorOutput } = require('./coordinato
 const leadKind = template => (template === 'research' || template === 'survey' ? 'research' : 'plan');
 
 function floorPrompt({ projectName, floor, view, open, userMessage }) {
-  const rooms = (view?.rooms || []).slice(-12).map(r => '- [' + r.id + '] ' + r.text.slice(0, 80) + '：' + (r.need?.words || r.words || ''));
+  const rooms = (view?.rooms || []).slice(-12).map(r => '- [' + r.id + '] ' + r.text.slice(0, 120) + '：' + (r.need?.words || r.words || ''));
   const steps = view?.steps ? (view.steps.title + '：' + view.steps.steps.map(s => s.name + '（' + ({ done: '已完成', doing: '在做', wait: '等用户', stuck: '卡住', todo: '未开始' }[s.state] || s.state) + '）').join('，')) : '';
-  const said = (floor.chat || []).slice(-8).map(m => (m.role === 'user' ? '用户：' : '你：') + m.text.slice(0, 300));
+  const said = (floor.chat || []).slice(-10).map(m => (m.role === 'user' ? '用户：' : '你：') + m.text.slice(0, 400));
   const isOps = floor.template === 'ops';
   const latestReport = isOps ? floor.routine?.reports?.at(-1) : null;
   return [
@@ -29,11 +29,11 @@ function floorPrompt({ projectName, floor, view, open, userMessage }) {
     ]),
     '这一层的目标：' + (floor.goal || '（没写）'),
     floor.routine?.note ? '用户补充关注：' + floor.routine.note : '',
-    latestReport ? '最近一次巡检简报：' + [latestReport.body, latestReport.note].filter(Boolean).join('\n').slice(0, 800) : '',
-    floor.handoff ? '下层交上来的结论：' + String(floor.handoff).slice(0, 800) : '',
+    latestReport ? '最近一次巡检简报：' + [latestReport.body, latestReport.note].filter(Boolean).join('\n').slice(0, 1200) : '',
+    floor.handoff ? '下层交上来的结论：' + String(floor.handoff).slice(0, 1600) : '',
     steps ? '这一层现在的步骤：' + steps : '',
     !isOps ? (rooms.length ? '这一层的需求：\n' + rooms.join('\n') : '这一层还没有需求。') : '',
-    !isOps && open.length ? '没做完的需求：' + open.map(r => '[' + r.id + '] ' + String(r.text).split('\n')[0].slice(0, 60)).join('；') : '',
+    !isOps && open.length ? '没做完的需求：' + open.map(r => '[' + r.id + '] ' + String(r.text).split('\n')[0].slice(0, 80)).join('；') : '',
     said.length ? '最近在这一层说过的话：\n' + said.join('\n') : '',
     `用户刚刚对这一层说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
     '请严格只输出一个 JSON 对象，放在下面两行标记之间，不要在标记外写任何文字：',
@@ -47,9 +47,12 @@ function parseFloorOutput(output, open, floor = null) {
   const d = parseCoordinatorOutput(output);
   if (!d) return null;
   if (floor?.template === 'ops') return { ...d, action: 'answer' };
-  if (d.action === 'propose') {   // a floor takes one thing at a time: the first suggestion becomes its new request
+  if (d.action === 'propose') {   // a floor takes one thing at a time: the first suggestion becomes its new request; keep the rest attached
     const first = d.suggestions[0];
-    return first ? { ...d, action: 'create_request', requestText: first.text, mode: first.mode } : { ...d, action: 'answer' };
+    const extraSuggestions = d.suggestions.slice(1);
+    return first
+      ? { ...d, action: 'create_request', requestText: first.text, mode: first.mode, ...(extraSuggestions.length ? { extraSuggestions } : {}) }
+      : { ...d, action: 'answer' };
   }
   if (d.action === 'route_existing' && !open.some(r => r.id === d.targetRequestId)) return { ...d, action: 'answer' };
   return d;

@@ -4138,9 +4138,19 @@ async function browserTask(text) {
       task, folder, browser: spec, signal: controller.signal, secretOf,
       usable: id => agents().some(a => a.id === id) && !coolingDown(id),
       run: (id, prompt, options) => runAI(id, prompt, options),
+      getState: () => ({ url: pane.view?.webContents?.getURL?.() || '', title: pane.view?.webContents?.getTitle?.() || '' }),
       onSwitch: ({ from, to }) => pane.set({ doing: providers.provider(from.provider).name + ' 没做成，换 ' + providers.provider(to.provider).name + ' 接着做' }),
     });
     pane.end(report);
+    const activeProject = projectInfo();
+    if (activeProject && report) {
+      projectStore.appendMessage(activeProject.folder, {
+        role: 'report',
+        kind: 'browser-task',
+        text: '【浏览器小窗结果】' + task.slice(0, 80) + '：' + report.slice(0, 500),
+      });
+      send('coordinator:changed', { folder: activeProject.folder });
+    }
   } catch (error) {
     pane.end(controller.signal.aborted ? '已停止。' : '没做成：' + String(error && error.message || error).slice(0, 300));
   } finally {
