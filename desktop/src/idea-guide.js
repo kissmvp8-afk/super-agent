@@ -431,7 +431,7 @@ function apply(card, text, model, guide, projects, scope, available) {
   if (card.missing.length) {
     const userAsked = /[?？]\s*$/.test(text) || /^(?:请问|为什么|为啥|怎么|是不是|有没有|能不能|推荐|对比)/.test(text);
     const stuckOnConfirmed = yes && prior[oldKey] && oldKey === card.asked;
-    if (!reply || /建成项目|建楼|开工/.test(reply) || stuckOnConfirmed) {
+    if (!reply || stuckOnConfirmed) {
       reply =
         (firstTurn ? '你想试试「' + card.understanding + '」。' : '记下了。') + question(card, card.asked, guide.checks);
       // Only offer an affirmative shortcut for a guess we actually showed.
@@ -449,7 +449,9 @@ function apply(card, text, model, guide, projects, scope, available) {
     const readyLine = name
       ? '可以把这个想法加进「' + name + '」，你点头后就交给这栋楼的总管。'
       : '这个想法已经可以建成项目了。你看一眼，合适就建。';
-    reply = wasReady && reply ? reply : readyLine;
+    if (wasReady && reply) reply = reply;
+    else if (reply) reply = /建成项目|加进「/.test(reply) ? reply : short(reply + '\n\n' + readyLine, 1400);
+    else reply = readyLine;
   }
   card.last = reply;
 }

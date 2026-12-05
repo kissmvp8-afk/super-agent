@@ -48,9 +48,10 @@ function fromWords(text) {
   const one = (kind, table) => {
     for (const [pattern, words] of table) {
       if (!pattern.test(t)) continue;
-      // "不要深色" / "别用 React": not a liking
+      // "不要深色" / "我不太想用那种深色" / "别用 React": not a liking
       const at = t.search(pattern);
-      if (/(?:不要|不用|别用|别|不想要|讨厌)\s*$/.test(t.slice(Math.max(0, at - 4), at))) continue;
+      const clausePrefix = t.slice(Math.max(0, at - 14), at).split(/[，,。；;！!？?\n]/).pop() || '';
+      if (/(?:不要|不用|别用|别做|别|不想要|不太想|不想|不喜欢|讨厌|避免|忌用|切勿|千万别)/.test(clausePrefix)) continue;
       out.push({ kind, text: words });
       if (kind !== 'tech' && kind !== 'look') return;   // one colour and one platform per sentence
     }
@@ -105,23 +106,29 @@ class Memory {
 
   list() { return this.items.map(({ kind, text, source, times }) => ({ kind, text, source, times })); }
 
-  // The words the planning AI reads: standing project brief/decisions (when present), then "配色：蓝色系" and project gotchas.
+  // The words the planning AI reads: standing project brief/decisions, reserved project gotchas, and cross-project preferences.
   forPlanning(folder = null, extraLines = [], { scopedTastes = false, query = '' } = {}) {
     const label = { colour: '配色', look: '风格', platform: '平台', tech: '常用技术', answer: '以前回答过' };
-    const out = [];
+    const extras = [];
     for (const line of Array.isArray(extraLines) ? extraLines : []) {
       const cleaned = clean(line, 190);
-      if (cleaned) out.push(cleaned);
+      if (cleaned) extras.push(cleaned);
     }
-    for (const i of this.items) {
-      if (scopedTastes && (['look', 'colour'].includes(i.kind) || (i.kind === 'answer' && /风格|配色|颜色|排版|口味/.test(i.text)))) continue;
-      out.push(label[i.kind] + '：' + i.text);
-    }
+    const gotchaLines = [];
     if (folder) {
       const picked = query ? this.matchGotchas(folder, query, { limit: 6 }) : this.listGotchas(folder);
-      for (const g of picked) out.push('本项目避坑经验：' + g.text);
+      for (const g of picked.slice(0, 4)) gotchaLines.push('本项目避坑经验：' + g.text);
     }
-    return out.slice(0, MAX);
+    const prefLines = [];
+    for (const i of this.items) {
+      if (scopedTastes && (['look', 'colour'].includes(i.kind) || (i.kind === 'answer' && /风格|配色|颜色|排版|口味/.test(i.text)))) continue;
+      prefLines.push(label[i.kind] + '：' + i.text);
+    }
+    // Guarantee project-specific brief (up to 5) and verified gotchas (up to 4) are never crowded out by global preferences.
+    const keepExtras = extras.slice(0, 5);
+    const keepGotchas = gotchaLines.slice(0, 4);
+    const prefBudget = Math.max(0, MAX - keepExtras.length - keepGotchas.length);
+    return [...keepExtras, ...prefLines.slice(0, prefBudget), ...keepGotchas].slice(0, MAX);
   }
 
   // Learn: [{kind, text}] from a source ('request', 'answer', 'project'). One colour and one platform at a time; tech and looks add up.
