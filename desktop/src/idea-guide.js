@@ -121,7 +121,7 @@ function prompt({ text, card, guide, shared, projects, otherCards, corrections, 
       '用户明说的各项放 facts，每项 {value,quote}，quote 必须逐字引用本轮或卡片原话中与该项对应的片段（不要把整句无关部分塞进 quote）；success 的 value 是一两条数组。' +
       '旧卡也可能分错了字段：发现错位时结合原话更正，写明 correction；若整个字段都错了且无保留内容，该字段填 null，把内容分到正确的字段或 sources。' +
       '如果一句话里同时提到目标与数据集/论文/仓库/链接等参考来源，必须拆开：目标放 success，数据集或资料线索放 sources（数组，每项 {value,quote}，不确定时保留“待核实/可能”），绝不要把数据集来源混进 success。' +
-      '合理默认建议放 guesses，在 reply 里向用户解释，不要伪称用户说过。用户明确让你决定时，补齐合理默认值，并返回 accept:{mode:"delegate",fields:[委托决定的字段],quote:本轮委托原话}；' +
+      '合理默认建议放 guesses，在 reply 里向用户解释，不要伪称用户说过；对已有字段提补充或修改建议时（如给 success 加第二条标准）也要写进 guesses。用户明确让你决定时，补齐合理默认值，并返回 accept:{mode:"delegate",fields:[委托决定的字段],quote:本轮委托原话}；' +
       '用户同意先前的建议时返回 accept:{mode:"confirm",fields:[本轮确认的字段],quote:本轮确认原话}。必须结合上下文理解确认/否定/委托，只提问不算确认；不能因为聊了几轮就自动采用猜测。' +
       '尽量少问，能猜的先提出建议，一次只问最关键的一两件。必须项未齐不声称已可建项目。若用户换聊一个无关的新想法，返回 new:true，不能覆盖原卡。纠正上次猜测时说明 correction。' +
       '用 extra 返回手写必须项的逐字依据，格式 {清单原文:本轮引文}。',
@@ -179,12 +179,41 @@ function fact(key, v) {
   }
   return short(v) || null;
 }
+function shownInPrev(val, prevReply, existingValues = []) {
+  const prevNorm = normFact(prevReply);
+  if (!prevNorm) return false;
+  const existingNorms = [existingValues].flat().filter(Boolean).map(normFact);
+  return [val].flat().every((s) => {
+    const sn = normFact(s);
+    if (!sn) return false;
+    if (existingNorms.some((en) => en === sn || en.includes(sn) || sn.includes(en))) return true;
+    const nums = s.match(/\d+(?:\.\d+)?/g) || [];
+    if (!nums.every((n) => prevReply.includes(n))) return false;
+    if (prevNorm.includes(sn)) return true;
+    const toks = [...tokenize(s)].filter((t) => t.length >= 2);
+    if (!toks.length) return false;
+    const hits = toks.filter((t) => prevNorm.includes(t.toLowerCase())).length;
+    return hits >= Math.max(2, Math.ceil(toks.length * 0.5));
+  });
+}
+function mergeSuccess(existing, incoming) {
+  const out = [];
+  for (const s of [...(Array.isArray(existing) ? existing : []), ...(Array.isArray(incoming) ? incoming : [])]) {
+    const clean = short(s, 400);
+    if (!clean) continue;
+    const n = normFact(clean);
+    if (out.some((x) => normFact(x) === n)) continue;
+    if (out.length < 3) out.push(clean);
+  }
+  return out.length ? out : null;
+}
 // AI owns meaning and field assignment. This reducer checks structure/provenance and never infers an answer
 // from a missing field, message length, keywords or turn count. Model failure must never call it with {}.
 function apply(card, text, model, guide, projects, scope, available) {
   if (!model || !['idea', 'chat'].includes(model.kind) || !short(model.reply, 1400))
     throw new Error('这次还没能理解完整，请重试；灵感卡没有改动');
   const prior = { ...card.guesses };
+  const prevLast = card.last || '';
   card.originals.push(text);
   card.sources ||= [];
   if (model.title) card.title = noteName(short(model.title, 32));
@@ -211,6 +240,13 @@ function apply(card, text, model, guide, projects, scope, available) {
         [val].flat().every((s) => (s.match(/\d+(?:\.\d+)?/g) || []).every((n) => item.quote.includes(n)))) {
       // Hard requirements retain the user's words if a proposed rewrite changes their meaning.
       card.facts[key] = { value: closeToQuote(val, item.quote) ? val : fact(key, item.quote), source: '用户说的', quote: item.quote };
+    } else if (val && quoted(text, item?.quote) && prevLast && shownInPrev(val, prevLast, card.facts[key]?.value)) {
+      if (key === 'success' && card.facts.success?.value) {
+        const merged = mergeSuccess(card.facts.success.value, val);
+        if (merged) card.facts.success = { value: merged, source: '用户确认', quote: item.quote };
+      } else {
+        card.facts[key] = { value: val, source: '用户确认', quote: item.quote };
+      }
     }
     const g = fact(key, model.guesses?.[key]);
     if (g) card.guesses[key] = g;
@@ -218,9 +254,27 @@ function apply(card, text, model, guide, projects, scope, available) {
   const accept = model.accept;
   if (['confirm', 'delegate'].includes(accept?.mode) && quoted(text, accept.quote) && Array.isArray(accept.fields)) {
     for (const key of accept.fields) {
-      if (!Object.hasOwn(fields, key) || card.facts[key] || (correction && model.facts?.[key] === null)) continue;
-      const value = (accept.mode === 'confirm' ? prior : card.guesses)[key];
-      if (value) card.facts[key] = { value, source: accept.mode === 'confirm' ? '用户确认' : '总管定的，可改', quote: accept.quote };
+      if (!Object.hasOwn(fields, key) || (correction && model.facts?.[key] === null)) continue;
+      if (accept.mode === 'delegate') {
+        if (card.facts[key]) continue;
+        const value = card.guesses[key];
+        if (value) card.facts[key] = { value, source: '总管定的，可改', quote: accept.quote };
+        continue;
+      }
+      // confirm: allow confirming a prior guess even when the field already has earlier items (e.g. appending a 2nd success criterion),
+      // or a suggestion explicitly shown to the user in the previous turn's reply (`prevLast`).
+      let candidate = prior[key] || null;
+      if (!candidate) {
+        const proposed = fact(key, model.facts?.[key]?.value) || card.guesses[key] || null;
+        if (proposed && shownInPrev(proposed, prevLast, card.facts[key]?.value)) candidate = proposed;
+      }
+      if (!candidate) continue;
+      if (key === 'success' && card.facts.success?.value) {
+        const merged = mergeSuccess(card.facts.success.value, candidate);
+        if (merged) card.facts.success = { value: merged, source: '用户确认', quote: accept.quote };
+      } else {
+        card.facts[key] = { value: candidate, source: '用户确认', quote: accept.quote };
+      }
     }
   }
   for (const rule of guide.checks.filter((r) => r.level === 'must' && !r.rule)) {
