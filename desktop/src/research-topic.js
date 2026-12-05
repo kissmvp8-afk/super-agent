@@ -22,7 +22,7 @@ function topicPlan(goal) {
 }
 
 // The intent is durable before the atomic inbox batch. A retry reuses the three request IDs.
-function topicManager({ floors, backend, startFloor, notify }) {
+function topicManager({ floors, backend, startFloor, notify, attachRefs = () => {} }) {
   const creating = new SingleFlight();
   const dispatching = new SingleFlight();
   async function install(folder, topic) {
@@ -59,6 +59,7 @@ function topicManager({ floors, backend, startFloor, notify }) {
           affects:row.affects.flatMap(a => {const j=offices.findIndex(other=>other.key===a.room || other.direction===a.room);
             return j>=0 && i!==j ? [{room:floor.requests[j],why:a.why}] : [];})}]));
       }
+      if (topic.attachmentKey) for (const id of [...items.map(item => item.id), ...extra]) attachRefs(topic.attachmentKey,id);
       topic.phase = 'ready';
       floors.save();
     }
