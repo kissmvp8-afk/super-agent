@@ -93,6 +93,17 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   padding-bottom: 8px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
 .building-side-title { font-family: var(--font-serif); font-size: var(--fs-m); font-weight: 600; color: var(--text); letter-spacing: .02em; }
 .building-side-actions { display: inline-flex; align-items: center; gap: 4px; }
+/* the building folded away into a thin strip on the right edge; one click brings it back (2026-12-05) */
+.building-close { flex: none; }
+.building-rail { flex: none; width: 30px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 0;
+  border: 0; border-left: 1px solid var(--line); border-radius: 0; background: var(--panel); color: var(--muted); cursor: pointer; font: inherit;
+  transition: color var(--motion-fast, .15s) var(--ease), background-color var(--motion-fast, .15s) var(--ease); }
+.building-rail[hidden] { display: none; }
+.building-rail:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+.building-rail:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.building-rail-arrow { font-size: 15px; line-height: 1; }
+.building-rail-text { display: flex; flex-direction: column; align-items: center; gap: 3px; font-family: var(--font-serif); font-size: 13px; line-height: 1.2; font-weight: 600; color: var(--text); }
+.building-rail:hover .building-rail-text { color: var(--accent); }
 .building-expand { width: auto; padding: 2px 9px; font-size: var(--fs-xs); font-weight: 500; color: var(--ink-soft);
   border: 1px solid var(--line); border-radius: var(--r-pill); }
 .building-expand[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
@@ -221,6 +232,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .ring-tip { border-radius: var(--r-m); background: var(--glass-strong); backdrop-filter: var(--blur); box-shadow: var(--shadow-3);
   display: flex; opacity: 0; transform: translateY(4px); visibility: hidden; }
 .ring:hover .ring-tip, .ring:focus-visible .ring-tip { opacity: 1; transform: none; visibility: visible; }
+/* a long line wraps inside the tip: unwrapped it ran out past the tip, and the hidden tip pushed the page sideways (2026-12-05) */
+.ring-tip { white-space: normal; overflow-wrap: anywhere; }
 .meter-bar { height: 6px; border: 0; border-radius: var(--r-pill); background: color-mix(in srgb, var(--off) 22%, transparent); }
 .meter-fill { border-radius: var(--r-pill); background: var(--ok); }
 .meter.mid .meter-fill { background: var(--wait); }

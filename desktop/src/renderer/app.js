@@ -33,7 +33,7 @@
     projectsChoose: $('projects-choose'), projectsList: $('projects-list'), projectsEmpty: $('projects-empty'), projectsError: $('projects-error'),
     projectsSearch: $('projects-search'),
     sideLeft: $('side-left'), leftToggle: $('left-toggle'), leftClose: $('left-close'),
-    sideBuilding: $('side-building'), buildingClose: $('building-close'), buildingExpand: $('building-expand'), buildingResizer: $('building-resizer'),
+    sideBuilding: $('side-building'), buildingClose: $('building-close'), buildingExpand: $('building-expand'), buildingResizer: $('building-resizer'), buildingRail: $('building-rail'),
     floorNote: $('floor-note'), emptyQuick: $('empty-quick'),
     decisions: $('decisions'), officeSlot: $('office-slot'),
     permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
@@ -333,6 +333,7 @@
       applyBuildingSize();
       glide(ui.sideBuilding, building);
       ui.sideBuilding.classList.toggle('over', narrow.matches);
+      if (ui.buildingRail) ui.buildingRail.hidden = building || !buildingAllowed();
       const navBtn = ui.floorNav && ui.floorNav.querySelector('.floor-nav-top');
       if (navBtn) {
         navBtn.setAttribute('aria-expanded', String(building));
@@ -396,6 +397,7 @@
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
   if (ui.buildingClose) ui.buildingClose.addEventListener('click', () => toggleBuilding(false));
+  if (ui.buildingRail) ui.buildingRail.addEventListener('click', () => toggleBuilding(true));
   function toggleBuildingWide() {
     const currentlyWide = buildingWidth >= 520 ? true : buildingWidth > 0 ? false : buildingWide;
     buildingWide = !currentlyWide;
