@@ -348,19 +348,18 @@ read answer
     await shot('2a-starters.png');
     await emptyTeam.getByRole('button', { name: '收起' }).click();
 
-    // 4. ① Which AI services the user has: Claude, DeepSeek and Antigravity.
+    // 4. ① Which AI services the user has: Claude, Codex, Antigravity and DeepSeek.
     await fromSide(page.locator('#settings-button'));
-    // Save two choices outside this drawer, then check another one during its very first paint, before the next IPC reply.
+    // The existing three cover the usual default roles. Add DeepSeek during the first paint, before the opening IPC reply.
     await page.evaluate(async () => {
-      await window.superAgent.chooseProviders(['claude', 'codex']);
+      await window.superAgent.chooseProviders(['claude', 'codex', 'antigravity']);
       document.querySelector('#helpers-button').click();
       document.querySelector('.choice[data-id="deepseek"] input').click();
     });
     await page.locator('.helper[data-id="codex"]').waitFor();   // the drawer has received the newer saved choices
-    for (const id of ['claude', 'codex', 'deepseek']) {
+    for (const id of ['claude', 'codex', 'antigravity', 'deepseek']) {
       assert.ok(await page.locator(`.choice[data-id="${id}"] input`).isChecked(), `kept the saved or just-checked ${id}`);
     }
-    await page.locator('.choice[data-id="antigravity"] input').check();
     await page.getByRole('button', { name: '好了' }).click();
 
     // ② Connect: found in the user's own PATH; DeepSeek runs through OpenCode with a key.
