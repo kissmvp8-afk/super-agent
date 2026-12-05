@@ -592,6 +592,26 @@
     let topic = null, loading = false, signature = '';
     const prevStates = new Map();
     const constructing = new Map();
+    // Folded floors (2026-12-05): each floor and the lobby can shrink to its title row; remembered per project folder.
+    // ids are floor ids plus 'lobby'.
+    let folded = new Set();
+    const foldKey = () => 'floors.folded.' + (data.folder || '');
+    function loadFolded() {
+      try { const v = JSON.parse(localStorage.getItem(foldKey()) || '[]'); folded = new Set(Array.isArray(v) ? v.map(String) : []); }
+      catch { folded = new Set(); }
+    }
+    function keepFolded() { try { localStorage.setItem(foldKey(), JSON.stringify([...folded])); } catch { /* only a convenience */ } }
+    function setFold(id, yes) { if (yes) folded.add(id); else folded.delete(id); keepFolded(); render(); }
+    function foldButton(id, label) {
+      const shut = folded.has(id);
+      const t = el('button', 'fl-fold');
+      t.type = 'button';
+      t.setAttribute('aria-expanded', String(!shut));
+      t.setAttribute('aria-label', (shut ? '展开' : '收起') + label);
+      t.title = shut ? '展开这一层' : '收起这一层';
+      t.addEventListener('click', e => { e.stopPropagation(); setFold(id, !shut); });
+      return t;
+    }
     const root = el('section', 'fl');
     root.setAttribute('aria-label', '这栋楼的楼层');
     host.append(root);
@@ -756,11 +776,19 @@
       // (2026-12-02) the building is a picture now: no buttons on the roof. 加一层、研究课题、接手已有进度 are said to the project
       // assistant (assistant-intents.js), which opens the same forms below (openAdd / openTopic / openInventory).
       const roof = el('div', 'fl-roof');
+      const foldIds = [...floors.map(f => String(f.id)), 'lobby'];
+      const allShut = foldIds.every(id => folded.has(id));
+      const all = el('button', 'fl-up fl-fold-all', allShut ? '全部展开' : '全部收起');
+      all.type = 'button';
+      all.setAttribute('aria-label', allShut ? '展开所有楼层' : '把所有楼层收起成一行');
+      all.addEventListener('click', () => { folded = allShut ? new Set() : new Set(foldIds); keepFolded(); render(); });
+      roof.append(all);
       building.append(roof);
       if (intake) building.append(intakeForm(intake, data, onInventory, () => { intake = null; render(); }));
       for (const f of [...floors].reverse()) {
         const isConstructing = constructing.has(f.id);
-        const row = el('div', 'fl-floor ' + f.state + ' t-' + f.template + (data.selected === f.id ? ' on' : '') + (isConstructing ? ' is-constructing' : ''));
+        const shut = folded.has(String(f.id));
+        const row = el('div', 'fl-floor ' + f.state + ' t-' + f.template + (data.selected === f.id ? ' on' : '') + (isConstructing ? ' is-constructing' : '') + (shut ? ' is-folded' : ''));
         row.dataset.floorId = f.id;
 
         const head = el('div', 'fl-floor-head');
@@ -775,14 +803,19 @@
         b.addEventListener('click', () => onSelect(data.selected === f.id ? null : f.id));
         head.append(b);
 
-        // 办公室 and 拆掉 are said to the assistant now (「看看研究层办公室」「拆掉写作层」)
-        row.append(head);
-
         // Wide cutaway glass facade: look through the panes at the themed room & live pixel role characters
         const floorRoles = rolesForFloor(f, data.customRoles);
         const agents = floorAgents(f, data);
         const hasAlert = agents.some(a => a.alert);
         const working = agents.some(a => a.working);
+        // folded: the picture is gone, so the head keeps the one thing not to miss
+        if (shut && hasAlert) head.append(el('span', 'fl-fold-alert', '等你确认'));
+        else if (shut && working && f.state !== 'shell') head.append(el('span', 'fl-fold-busy', '在做'));
+        head.append(foldButton(String(f.id), f.level + 'F ' + f.name));
+
+        // 办公室 and 拆掉 are said to the assistant now (「看看研究层办公室」「拆掉写作层」)
+        row.append(head);
+        if (shut) { building.append(row); continue; }
         const facade = el('div', 'fl-facade');
         facade.title = f.level + 'F ' + f.name + ' · 点楼层切换对话，点窗内角色查看或进入工作';
         facade.addEventListener('click', () => onSelect(data.selected === f.id ? null : f.id));
@@ -856,10 +889,11 @@
       // the bird is the project assistant, coloured by the AI that answers routine turns now (not a floor's planner)
       const gateProvider = data.assistant?.provider || data.gate || floors.find(f => f.gate?.provider)?.gate?.provider || data.defaultAi?.default || 'claude';
       // (2026-12-02) a picture too: 「叫个专家来」「看看专家席」 said to the assistant opens the experts
-      const lobbyStrip = el('div', 'fl-lobby-strip');
+      const lobbyShut = folded.has('lobby');
+      const lobbyStrip = el('div', 'fl-lobby-strip' + (lobbyShut ? ' is-folded' : ''));
       lobbyStrip.title = '想调整专家，跟项目助手说「叫个专家来」或「看看专家席」';
       const lHead = el('div', 'fl-lobby-head');
-      lHead.append(el('b', '', '1F 大堂 · 项目助手与专家席'));
+      lHead.append(el('b', '', '1F 大堂 · 项目助手与专家席'), foldButton('lobby', '1F 大堂'));
       const lGlass = el('div', 'fl-lobby-glass');
       const gateBird = el('span', 'bird');
       gateBird.style.setProperty('--bird', AI_COLOURS[gateProvider] || 'var(--muted)');
@@ -879,7 +913,7 @@
         lGlass.append(seat);
       }
       lGlass.append(el('span', 'fl-lobby-count', lobbyResidents.length ? lobbyResidents.length + ' 位专家入席' : '按需从专家公寓入席'));
-      lobbyStrip.append(lHead, lGlass);
+      lobbyStrip.append(lHead, ...(lobbyShut ? [] : [lGlass]));
       building.append(lobbyStrip);
 
       const banners = [];
@@ -946,6 +980,7 @@
         if (stamp === signature && !constructing.size) return;
         signature = stamp;
         data = { ...data, ...next };
+        if (!sameFolder) loadFolded();
         render();
       },
       openTopic: openTopicFlow,

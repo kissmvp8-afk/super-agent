@@ -868,7 +868,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           indexes: fp.indexesFor({ keyOf, scholar: scholarForRun(signal, () => documents.stop(s.request)) }),
         }),
         surveySources.searchMultiPlatform({
-          goal: s.goal, queries, counterQueries, platformQueries, fetcher, cache, signal,
+          goal: s.goal, queries, counterQueries, platformQueries, preferences: prefs, fetcher, cache, signal,
         }).catch(() => ({ topic: surveySources.classifyTopic(s.goal, { kind: platformQueries.kind }), items: [], diagnostics: [], vulnerabilities: [], platformQueries })),
       ]);
       signal.throwIfAborted();

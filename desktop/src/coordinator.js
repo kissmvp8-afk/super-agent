@@ -432,8 +432,8 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
       instruction: '仅 route_existing 时填写转交给该任务的修改说明，否则 null',
       request_text: '仅 create_request 时填写整理后的清晰需求文本，否则 null',
       mode: 'fast | plan（仅 create_request 时有效）',
-      floor: 'build | survey | research | writing（仅 create_request 时有效）',
-      suggestions: [{ title: '简短标题（<=24字）', text: '具体可执行的需求描述', mode: 'fast | plan', floor: 'build | survey | research | writing', reason: '一句话原因' }],
+      floor: 'build | survey | research | writing | ops（仅 create_request 时有效）',
+      suggestions: [{ title: '简短标题（<=24字）', text: '具体可执行的需求描述', mode: 'fast | plan', floor: 'build | survey | research | writing | ops', reason: '一句话原因' }],
       memory_note: '如果这次对话产生了必须长期记住的项目决策，写一句简短结论；没有就写 null',
     }),
     COORD_END,
@@ -533,26 +533,29 @@ function heuristicTriage({ text, overview, proposeFirst }) {
     return {
       action: 'propose',
       reply: `我把你说的拆成了 ${Math.min(lines.length, 5)} 条待办建议，勾选想先做的，点一键启动就行：`,
-      suggestions: lines.slice(0, 5).map(l => ({
-        title: l.slice(0, 24),
-        text: l,
-        mode: l.length <= 35 ? 'fast' : 'plan',
-        reason: l.length <= 35 ? '改动小，适合快车道' : '适合先出大纲再做',
-      })),
+      suggestions: lines.slice(0, 5).map(l => {
+        const fast = smallChange(l);
+        return {
+          title: l.slice(0, 24),
+          text: l,
+          mode: fast ? 'fast' : 'plan',
+          reason: fast ? '改动小，适合快车道' : '适合先出大纲再做',
+        };
+      }),
     };
   }
   if (proposeFirst) {
     return {
       action: 'propose',
       reply: '按你的习惯，我先把这条整理成建议任务，你勾选确认后再开跑：',
-      suggestions: [{ title: input.slice(0, 24), text: input, mode: input.length <= 35 ? 'fast' : 'plan', reason: '按你定的「先看建议再动手」规矩' }],
+      suggestions: [{ title: input.slice(0, 24), text: input, mode: smallChange(input) ? 'fast' : 'plan', reason: '按你定的「先看建议再动手」规矩' }],
     };
   }
   return {
     action: 'create_request',
     reply: '收到，这条是独立的新任务，我已经记进项目需求里了。',
     requestText: input,
-    mode: input.length <= 30 ? 'fast' : 'plan',
+    mode: smallChange(input) ? 'fast' : 'plan',
     suggestions: [],
   };
 }

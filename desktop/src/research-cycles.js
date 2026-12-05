@@ -99,19 +99,21 @@ function signal(state) {
   if (grouped) return grouped;
   const complete = r => comparable(r, state.protocol);
   if (!complete(current)) return null;
-  const t = state.roadmap?.thresholds?.[0];
-  if (!t || !Number.isFinite(current.data.metrics[t.key])) return null;
+  const thresholds = Array.isArray(state.roadmap?.thresholds) ? state.roadmap.thresholds : [];
   const recent = rounds.slice(-count);
-  const values = recent.map(r => complete(r) ? r.data.metrics[t.key] : null);
-  const scale = Math.abs(t.target) || Math.abs(values[0]) || 1;
-  if (distance(t, current.data.metrics[t.key]) > 0 && recent.length === count && values.every(Number.isFinite)) {
-    const gain = t.op === '<=' ? values[0] - Math.min(...values) : Math.max(...values) - values[0];
-    if (gain < improvement * scale) return { rule: 'plateau', key: t.key, words: '连续 ' + count + ' 轮' + (t.label || t.key) + '没有明显改善，最近实测 ' + values.at(-1) + (t.unit || '') };
+  for (const t of thresholds) {
+    if (!t || !Number.isFinite(current.data.metrics[t.key])) continue;
+    const values = recent.map(r => complete(r) ? r.data.metrics[t.key] : null);
+    const scale = Math.abs(t.target) || Math.abs(values[0]) || 1;
+    if (distance(t, current.data.metrics[t.key]) > 0 && recent.length === count && values.every(Number.isFinite)) {
+      const gain = t.op === '<=' ? values[0] - Math.min(...values) : Math.max(...values) - values[0];
+      if (gain < improvement * scale) return { rule: 'plateau', key: t.key, words: '连续 ' + count + ' 轮' + (t.label || t.key) + '没有明显改善，最近实测 ' + values.at(-1) + (t.unit || '') };
+    }
+    const recorded = rounds.filter(complete).map(r => r.data.metrics[t.key]).filter(Number.isFinite);
+    const gap = Math.min(...recorded.map(v => distance(t, v)));
+    if (t.target !== 0 && gap > Math.abs(t.target) * far) return { rule: 'far', key: t.key,
+      words: '最好一次的' + (t.label || t.key) + '离门槛还差 ' + Number(gap.toPrecision(4)) + (t.unit || '') };
   }
-  const recorded = rounds.filter(complete).map(r => r.data.metrics[t.key]).filter(Number.isFinite);
-  const gap = Math.min(...recorded.map(v => distance(t, v)));
-  if (t.target !== 0 && gap > Math.abs(t.target) * far) return { rule: 'far', key: t.key,
-    words: '最好一次的' + (t.label || t.key) + '离门槛还差 ' + Number(gap.toPrecision(4)) + (t.unit || '') };
   return null;
 }
 module.exports = { settings, cycles, signal, winner, comparable, covered };

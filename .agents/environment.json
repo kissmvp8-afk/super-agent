@@ -1,0 +1,3 @@
+{
+  "install": "sed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true; if [ \"$(node -p 'parseInt(process.versions.node, 10)' 2>/dev/null || echo 0)\" -lt 24 ]; then if [ -s /opt/nvm/nvm.sh ]; then . /opt/nvm/nvm.sh && nvm install 24 && nvm alias default 24 && ln -sfn \"$(nvm which 24 | sed 's|/bin/node$||')\" /opt/nvm/current; else echo 'Node.js >= 24 is required' >&2 && exit 1; fi; fi && python3 -m pip install --require-hashes --no-deps -r requirements/ci.txt && (cd desktop && npm ci --no-audit --no-fund)"
+}
