@@ -175,7 +175,7 @@ class Worker {
       const step = await this.call('work.next', {folder, request, skip, helpers,
         ...(this.helperOrders ? {helper_orders:this.helperOrders(helpers)} : {})});
       if (step.action === 'write' || step.action === 'review') {
-        active.steps.set(step.step, {name:step.name, module:step.module, provider:step.provider, model:step.model ?? null, kind:step.action});
+        active.steps.set(step.step, {name:step.name, module:step.module, provider:step.provider, model:step.model ?? null, level:step.level ?? null, kind:step.action});
       } else if (step.action === 'busy' && skip.length) {
         const stillRunning = this.runningProviders();
         if (skip.some(provider => !stillRunning.has(provider))) return null;

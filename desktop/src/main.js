@@ -82,6 +82,7 @@ const riskClassifier = require('./risk-classifier');
 const { Notifier } = require('./notify');
 const reportDigest = require('./report-digest');
 const floorActions = require('./floor-actions');
+const { driveWords } = require('./drive-words');
 const neighborhoodGuild = require('./neighborhood-guild');
 const diagnostics = require('./diagnostics');
 const { execFile } = require('node:child_process');
@@ -771,7 +772,7 @@ async function runAI(id, prompt, options = {}) {
   if (effort) options = { ...options, effort, model: planner.modelWithEffort(id, options.model ?? null, effort) };
   if (options.model) options = { ...options, model: await realModel(id, options.model) };
   options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
-  if (activity) activity.model = options.model ?? null;   // the office seats say which model drives them (hover in 整栋楼)
+  if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model drives them (hover in 整栋楼)
   const told = { ...options, onModelFallback: info => { tellModelFallback(info); options.onModelFallback?.(info); } };
   let monitored = activity ? { ...told,
     onStart: () => { activity.lastActivity = Date.now(); activeOfficeSteps.add(activity); options.onStart?.(); },
@@ -1005,9 +1006,21 @@ function registerActions() {
   // Who drives whom, said when the pointer rests on a figure in 整栋楼 (2026-12-05): the project assistant as it would answer a routine
   // turn now, a seat by the model it really runs (or, idle, its provider's usual model).
   const usualModel = id => { try { return providers.modelFor(id, 'normal'); } catch { return null; } };
+  // With the thinking strength too (drive-words.js): what a run really sent when known, else what its level of work asks for. The
+  // assistant's replies ask for no strength (runAI without level), so it shows what the model itself carries.
+  const driveOf = (provider, model, how) => driveWords(provider, model, { ...how, codex: provider === 'codex' ? codexDefaults() : null });
   const drivers = {
-    assistant: folder => { const job = coordinatorJobFor(folder); return job ? { provider: job.provider, drive: '由 ' + whoWords(job) + '驱动' } : null; },
-    words: (provider, model) => { try { return model ? '由 ' + whoWords({ provider, model }) + '驱动' : '平时由 ' + whoWords({ provider, model: usualModel(provider) }) + '驱动'; } catch { return null; } },
+    assistant: folder => {
+      const job = coordinatorJobFor(folder);
+      if (!job) return null;
+      try { return { provider: job.provider, drive: '由 ' + driveOf(job.provider, job.model, {}) + '驱动' }; } catch { return null; }
+    },
+    words: (provider, model, how = {}) => {
+      try {
+        return model ? '由 ' + driveOf(provider, model, how) + '驱动'
+          : '平时由 ' + driveOf(provider, usualModel(provider), { level: 'normal' }) + '驱动';
+      } catch { return null; }
+    },
     usual: () => Object.fromEntries(agents().map(a => [a.id, drivers.words(a.id, null)])),
   };
   building = floorActions.register({
