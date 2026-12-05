@@ -675,14 +675,15 @@
     return row;
   }
   function drawTalk() {
-    const on = talk.length > 0 || thinking;
+    const queued = homeQueue ? homeQueue.waiting() : [];
+    const on = talk.length > 0 || thinking || queued.length > 0;
     show(helperUi.clear, (atHome || !state.project) && talk.length > 0);
     show(helperUi.hints, !on);
     if ($('repo-take')) show($('repo-take'), !on);
     ui.home.classList.toggle('talking', on);
     const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
     helperUi.thread.replaceChildren(...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
-      ...(thinking && homeDoing ? [homeDoingTurn()] : []));
+      ...(thinking && homeDoing ? [homeDoingTurn()] : []), ...queued.map(queuedTurn));
     helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
   function talkTurn(m) {   // one thing said on the home page
@@ -717,8 +718,26 @@
       }
       return li;
   }
-  async function askHelper(text, folder = null) {
-    if (thinking || !text) return;
+  // 插话（2026-12-05，用户）：小区总管还在想的时候接着说，话不丢：先排在思考行下面，答完上一句按顺序接着问（talk-queue.js）
+  // var, not const: drawTalk may run before this line on start-up, and then there is simply nothing queued yet
+  var homeQueue = window.TalkQueue.make(({ text, folder }) => askHelperNow(text, folder), () => drawTalk());
+  function askHelper(text, folder = null) {
+    if (!text) return;
+    homeQueue.push({ text, folder });
+  }
+  function queuedTurn(e) {   // said while the 总管 was still thinking: waits its turn, can be taken back
+    const li = el('li', 'assistant-turn me queued');
+    li.dataset.id = e.id;
+    li.append(el('div', 'assistant-words', e.item.text));
+    const row = el('div', 'talk-queued-note');
+    row.append(el('span', null, '等总管说完就接着处理'), link('撤回', () => {
+      const back = homeQueue.drop(e.id);
+      if (back && !helperUi.input.value.trim()) { helperUi.input.value = back.text; helperUi.input.dispatchEvent(new Event('input')); helperUi.input.focus(); }
+    }));
+    li.append(row);
+    return li;
+  }
+  async function askHelperNow(text, folder = null) {
     const history = talk.map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
     if (!folder) talk.push({ role: 'me', id: 'm' + Date.now().toString(36), text });
     thinking = true;
@@ -6473,11 +6492,60 @@
   ui.input.addEventListener('input', () => { ui.send.disabled = !ui.input.value.trim(); ui.error.textContent = ''; autoGrow(ui.input, 160); renderEmptyQuick(); });
   // (2026-12-03, user) Enter sends, as in every chat app; Shift+Enter starts a new line. Ctrl/⌘+Enter still sends.
   enterSends(ui.input, () => { if (!ui.send.disabled) ui.composer.requestSubmit(); });
-  ui.composer.addEventListener('submit', async event => {
+  // 插话（2026-12-05，用户）：项目总管还在想的时候接着说，话不丢。按下发送就清空输入框、把这句画进对话（hub-stream 末尾的
+  // 临时气泡；选了某层时画在输入框上方），排在后面的标「等总管说完」，上一句答完按顺序接着发（talk-queue.js）。
+  // var, not const: renderProjectHub may run before this line on start-up, and then there is simply nothing queued yet
+  var projectQueue = window.TalkQueue.make(sendToCoordinator, () => { renderComposerQueue(); renderProjectHub(); });
+  ui.composer.addEventListener('submit', event => {
     event.preventDefault();
     const text = ui.input.value;
-    if (!text.trim()) return;
-    ui.send.disabled = true;
+    if (!text.trim() || !state.project) return;
+    projectQueue.push({ text, refs: pendingRefs, floor: selectedFloor, folder: state.project.folder });
+    ui.input.value = '';
+    ui.input.style.height = '';
+    ui.input.dispatchEvent(new Event('input'));
+    pendingRefs = [];
+    renderComposerRefs();
+  });
+  function pendingCoordinatorBubble(entry, queued) {   // what the person said that the 总管 has not answered yet
+    const box = el('div', 'hub-msg user pending' + (queued ? ' queued' : ''));
+    box.dataset.id = entry.id || 'sending';
+    box.append(el('div', 'hub-msg-text', entry.item.text));
+    if (queued) {
+      const row = el('div', 'talk-queued-note');
+      row.append(el('span', null, '等总管说完就接着处理'), link('撤回', () => {
+        const back = projectQueue.drop(entry.id);
+        if (back && !ui.input.value.trim()) { ui.input.value = back.text; ui.input.dispatchEvent(new Event('input')); ui.input.focus(); }
+      }));
+      box.append(row);
+    }
+    return box;
+  }
+  function pendingCoordinatorBubbles() {   // the one being answered, then the ones waiting — only this project's
+    if (!projectQueue) return [];
+    const folder = state.project?.folder;
+    const now = projectQueue.current();
+    return [...(now && !now.answered && now.folder === folder ? [pendingCoordinatorBubble({ item: now }, false)] : []),
+      ...projectQueue.waiting().filter(e => e.item.folder === folder).map(e => pendingCoordinatorBubble(e, true))];
+  }
+  function renderComposerQueue() {   // with a floor picked the 总管's conversation is hidden: show them above the box instead
+    let box = $('composer-queue');
+    if (!box) {
+      box = el('div', 'composer-queue');
+      box.id = 'composer-queue';
+      box.setAttribute('aria-label', '还没回的话');
+      ui.composer.prepend(box);
+    }
+    const bubbles = pickedFloor() ? pendingCoordinatorBubbles() : [];
+    box.hidden = !bubbles.length;
+    box.replaceChildren(...bubbles);
+  }
+  async function sendToCoordinator(item) {
+    const { text, refs, floor, folder } = item;
+    if (state.project?.folder !== folder) {   // the project was switched while this waited: give the words back, send nothing
+      if (!ui.input.value.trim()) { ui.input.value = text; ui.input.dispatchEvent(new Event('input')); }
+      return;
+    }
     let sent = null;
     // The one input box is the project coordinator: a new request is written down at once; a setting, a question about progress,
     // a list of things or a follow-up on earlier work gets its answer in the coordinator's conversation above.
@@ -6488,15 +6556,12 @@
     const thinking = setTimeout(() => { ui.error.textContent = ''; doingBox.hidden = false; }, 400);
     try {
       const c = projectIdea?.scope === projectsCache.find(p=>p.folder === state.project?.folder)?.cityId ? projectIdea : null;
-      const res = await api.sendCoordinator(text, pendingRefs.length ? pendingRefs : null, selectedFloor,c && {id:c.id,version:c.version});
+      const res = await api.sendCoordinator(text, refs.length ? refs : null, floor,c && {id:c.id,version:c.version});
+      item.answered = true;   // the conversation now has these words itself: no stand-in bubble any more
       projectIdea = null;
       sent = res.created || null;
       if (res.state) state = res.state;
       if (res.hub) projectHub = res.hub;
-      ui.input.value = '';
-      ui.input.style.height = '';
-      pendingRefs = [];
-      renderComposerRefs();
       if (!sent && !res.floorReply) { hubOpen = true; hubTab = 'chat'; }
       // the assistant's answer to a sentence that used to be a button sits in the project conversation: show that one
       if (res.action && selectedFloor) { selectedFloor = null; messagesSig = null; }
@@ -6506,8 +6571,13 @@
       if (sent) tellPlaced(sent);
       if (res.action?.auto) runAssistantAction(res.action, res.reply);
     } catch (error) {
+      // not sent: the words go back into the box (unless the person is already typing something else) with what went wrong
+      if (!ui.input.value.trim()) {
+        ui.input.value = text;
+        ui.input.dispatchEvent(new Event('input'));
+        if (!pendingRefs.length && refs.length) { pendingRefs = refs; renderComposerRefs(); }
+      }
       ui.error.textContent = plainError(error);
-      ui.send.disabled = false;
       return;
     } finally {
       clearTimeout(thinking);
@@ -6524,7 +6594,7 @@
         if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running) await startPlanning();
       }
     }
-  });
+  }
 
   // ---- Phase 1: Project Overview (attention buckets) & Project Coordinator Hub (standing brief, bounded memory, pacing) ----
   let projectHub = null;
@@ -6913,7 +6983,9 @@
     const msgs = (projectHub && projectHub.messages) || [];
     // Full-height conversation with the Project Assistant directly above the composer; hidden only when empty (on chat tab)
     // or while talking directly to a picked floor.
-    if (!state.project || !projectHub || (!msgs.length && (!hubOpen || hubTab === 'chat')) || pickedFloor()) {
+    renderComposerQueue();
+    const pend = pickedFloor() ? [] : pendingCoordinatorBubbles();   // said but not answered yet (插话)
+    if (!state.project || !projectHub || (!msgs.length && !pend.length && (!hubOpen || hubTab === 'chat')) || pickedFloor()) {
       show(ui.projectHub, false);
       ui.projectHub.replaceChildren();
       syncChatEmpty();
@@ -6951,15 +7023,16 @@
 
     if (hubTab === 'chat') {
       const stream = el('div', 'hub-stream');
-      if (!msgs.length) {
+      if (!msgs.length && !pend.length) {
         stream.append(el('div', 'note', '在下面的输入框里说就行：新需求会直接记下；问进度、列一串待办、说“最多同时做 2 个”，会在这里回你。'));
       } else {
         const opens = window.TalkBreak.walker();   // each new conversation starts under a thin wavy line with its time
         for (const m of msgs.slice(-40)) { const at = opens(m); if (at) stream.append(window.TalkBreak.node(at)); stream.append(renderCoordinatorMessage(m)); }
+        stream.append(...pend);
       }
       nodes.push(stream);
       ui.projectHub.replaceChildren(...nodes);
-      const hubKey = projectHub.folder + ':' + (msgs.length ? msgs[msgs.length - 1].id : '');
+      const hubKey = projectHub.folder + ':' + (msgs.length ? msgs[msgs.length - 1].id : '') + ':' + pend.length;
       if (hubKey !== lastHubKey) {
         const isFirst = !lastHubKey || !lastHubKey.startsWith(projectHub.folder + ':');
         lastHubKey = hubKey;
