@@ -112,8 +112,8 @@ function register({
     const raceKey = request + ':' + moduleIdx;
     if (arenaControllers.has(raceKey)) throw new Error('这个模块正在比选中，请稍等');
     const checkerId = mod.dispatch.review.provider;
-    const writers = list.filter(a => a.id !== checkerId);
-    if (writers.length < 2) throw new Error('双 AI 比选需要除了负责检查的 AI 之外，再连上两家 AI');
+    const nonCheckers = list.filter(a => a.id !== checkerId);
+    const writers = nonCheckers.length >= 2 ? nonCheckers : list;
     const firstId = writers.some(a => a.id === mod.dispatch.write.provider) ? mod.dispatch.write.provider : writers[0].id;
     const secondId = providers.RANKING.write.find(id => id !== firstId && writers.some(a => a.id === id))
       || writers.find(a => a.id !== firstId).id;
@@ -169,9 +169,11 @@ function register({
     if (previewLaunches) previewLaunches.stop(request + ':' + moduleIdx + '-' + tag);
     const ws = worker.workspace(request);
     await ws.adoptCandidate(moduleIdx, cand.commit);
+    const helpers = (agents() || []).map(a => ({ provider: a.id, model: providers.modelFor(a.id, 'normal') || null }));
     await backendCall('work.adopt', {
       request, module: moduleIdx, commit: cand.commit, provider: cand.provider, model: cand.model,
       summary: cand.summary, files: cand.files, gate_evidence: cand.gateOk ? cand.gateSummary : null,
+      helpers,
     });
     rec.picked = tag;
     arenaStore.set(request, moduleIdx, rec);

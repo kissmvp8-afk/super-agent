@@ -32,3 +32,9 @@ class ModelReplyTests(unittest.TestCase):
         self.assertEqual(local_planner.parse_suggestions(text), {'suggestions': []})
         with self.assertRaisesRegex(local_planner.OutlineError, 'AI 没有返回可用的内容'):
             local_planner.parse_suggestions('多' + text)
+
+    def test_markdown_fence_inside_markers_is_accepted(self):
+        start, end = local_planner.SUGGESTIONS_START, local_planner.SUGGESTIONS_END
+        fenced = f'{start}\n```json\n{{"suggestions": []}}\n```\n{end}'
+        self.assertEqual(local_planner.parse_suggestions(fenced), {'suggestions': []})
+

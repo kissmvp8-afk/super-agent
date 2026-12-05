@@ -360,7 +360,7 @@ def _work(channel, method, params):
         if method == 'work.adopt':
             return work.adopt(rid, _int(params.get('module')), params.get('commit'), params.get('provider'),
                               model=params.get('model'), summary=params.get('summary') or '', files=params.get('files') or (),
-                              gate_evidence=params.get('gate_evidence'))
+                              gate_evidence=params.get('gate_evidence'), helpers=params.get('helpers') or ())
         if method == 'work.unapplied':
             return work.unapplied(rid)
         if method == 'work.decide':
