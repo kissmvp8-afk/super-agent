@@ -309,7 +309,9 @@ async function main() {
         const {IdeaInbox} = require('../src/idea-inbox');
         const {Experts} = require('../src/experts');
         const experts = new Experts(path.join(dir,'experts.json'));
-        const inbox = new IdeaInbox(path.join(dir,'ideas.json'),{experts,vault:()=>null,projects:async()=>[],model:async()=>null});
+        const inbox = new IdeaInbox(path.join(dir,'ideas.json'),{experts,vault:()=>null,projects:async()=>[],model:async()=>({output:'<<<IDEA_JSON\n'+JSON.stringify({kind:'idea',title:'喝水记录',reply:'我猜你想先自己记录，看看一天喝了多少，对吗？',
+          facts:{problem:{value:'记录喝水',quote:'记录喝水'}}, guesses:{who:'你自己',first:'记录一杯水',success:['看到一天喝水记录'],skip:'暂不做提醒'},
+          accept:{mode:'delegate',fields:['who','first','success','skip'],quote:'你定吧'}})+'\nIDEA_JSON>>>'})});
         const desktop = await inbox.turn({text:'想做个记录喝水的东西'});
         app.guideIdea = input=>inbox.turn(input);
         app.ideas = (action,scope,ref)=>inbox.act(action,scope,ref);

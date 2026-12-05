@@ -206,7 +206,7 @@ class IdeaInbox {
   async turn({ text, scope = null, floor = null, ref = null, classify = false, strict = false, attachmentKey = null }) {
     if (typeof text !== 'string' || !(text = text.trim()) || text.length > 4000)
       throw new Error('请写一到四千字以内的想法');
-    if (!attachmentKey && guide.casual(text)) return { reply: '好，需要时我们再接着聊。', links: [], choices: [] };
+    if (!ref && !attachmentKey && guide.casual(text)) return { reply: '好，需要时我们再接着聊。', links: [], choices: [] };
     const open = Object.values(this.cards)
       .filter((c) => c.scope === scope && c.status === 'open')
       .sort((a, b) => b.updated - a.updated);
@@ -218,10 +218,10 @@ class IdeaInbox {
     const exact = close.find(
       (c) => c.originals.includes(text) || guide.compactGoal(text) === guide.compactGoal(c.originals[0]),
     );
-    let active = fresh
-      ? exact
-      : previous?.status === 'open'
-        ? previous
+    let active = previous?.status === 'open'
+      ? previous
+      : fresh
+        ? exact
         : guide.nextWords.test(text) || guide.delegated(text)
           ? open[0]
           : null;
@@ -295,16 +295,9 @@ class IdeaInbox {
       let model = null,
         by = null;
       const everyone = () => experts.ids().map((id) => experts.get(id));
-      // An answer that leaves nothing to ask needs no AI: the card is ready and the next step is the person's 「建」 (2026-12-02,
-      // user: the 小区总管 was slow and kept asking). Skip the shortcut when the card is already ready (the user is refining it
-      // via 「再聊聊」) or when the reply mixes in dataset/reference clues or other fields that need AI parsing.
-      let settled = false;
-      if (!attachmentKey && !active?.attachmentKey && active && !fresh && active.missing.length && !guide.needsParsing(text, active.asked)) {
-        const trial = structuredClone(active);
-        guide.apply(trial, text, {}, standards, projects, scope, everyone());
-        settled = !trial.missing.length;
-      }
-      for (let attempt = 0; attempt < 2 && !settled; attempt++) {
+      // Every new message is interpreted by AI, including short answers and seemingly complete cards.
+      // Only an exact delivery retry above can reuse the previous answer without a model call.
+      for (let attempt = 0; attempt < 2; attempt++) {
         doing.say(attempt ? '换个问法，再想一次' : active ? '正在把你的回答补进灵感卡' : '正在理解这个想法');
         const result = await this.s.model(
           guide.prompt({
@@ -318,11 +311,12 @@ class IdeaInbox {
         );
         if (!result) break;
         model = guide.parse(result.output, !active);
-        // only a read answer is signed: the plain fallback below was written by nobody (2026-12-01 review: it was signed Gemini)
+        // Only a successfully parsed answer can update the card or carry a provider's name.
         if (model) { by = result.by; break; }
       }
       if ((attachmentKey || active?.attachmentKey) && !model) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
-      if (!active && !fresh && model?.kind === 'route' && !scope) {
+      if (!model) throw new Error('这次还没能理解完整，请重试；灵感卡没有改动');
+      if (model.kind === 'route' && !scope) {
         const target = projects.find((p) => p.id === model.target || p.name === model.target);
         return {
           reply: model.reply,
@@ -332,10 +326,10 @@ class IdeaInbox {
           choices: (target ? [target] : projects).map((p) => ({ project: p.id, name: p.name })),
         };
       }
-      if (!active && !fresh && model?.kind !== 'idea')
-        return { reply: model?.reply || (model ? '我在。想继续之前的想法，可以打开灵感箱。'
-          : '这会儿没有 AI 能回上这句话，稍后再说一次就好。'), links: [], choices: [] };
-      if (!active && model?.match) active = open.find((c) => c.id === model.match);
+      if ((!active || model.new === true) && model.kind !== 'idea')
+        return { reply: model.reply, by, links: [], choices: [] };
+      if (model.new === true) active = null;
+      if (!active && model.match) active = open.find((c) => c.id === model.match);
       // For uncertain matches keep the originals on separate linked cards. An exact repeat already selected its card.
       const key = active?.id || randomUUID();
       const c = active
@@ -362,7 +356,7 @@ class IdeaInbox {
       guide.apply(
         c,
         text,
-        model || {},
+        model,
         standards,
         projects,
         scope,
