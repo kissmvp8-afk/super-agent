@@ -226,7 +226,7 @@ async function main() {
     // building itself or by a sentence to the project assistant
     await page.locator('#side-building .fl-floor').first().waitFor();
     assert.equal(await page.locator('#floor-nav').isHidden(), true, 'no floor strip');
-    assert.equal(await page.locator('#side-building button:not(.fl-floor-main)').count(), 0, 'the building has no buttons but its floors');
+    assert.equal(await page.locator('#side-building button:not(.fl-floor-main):not(.fl-fold):not(.fl-fold-all)').count(), 0, 'the building has no buttons but its floors and the fold arrows');
     assert.equal(await page.locator('.fl-floor').count(), 1);
     // 2. A research floor (with nothing built yet, it takes the place of the empty ground floor). Then a build floor on top of it, a
     //    shell for later (the tool that uses the results). Each in one sentence; the assistant guesses the kind from the words.
@@ -262,6 +262,21 @@ async function main() {
     await page.locator('.fl-model-tip:not([hidden])', { hasText: '驱动' }).waitFor();
     await shot('1-角色模型.png');
     await page.mouse.move(0, 0);
+    // (2026-12-05) each floor and the lobby fold down to their title row; the roof folds or opens them all; remembered per folder
+    await page.locator('.fl-floor.t-research .fl-fold').click();
+    await page.locator('.fl-floor.t-research.is-folded').waitFor();
+    assert.equal(await page.locator('.fl-floor.t-research .fl-facade').count(), 0, 'a folded floor keeps only its title row');
+    assert.equal(await page.locator('.fl-floor.t-build .fl-facade').count(), 1, 'the other floor stays open');
+    await page.locator('.fl-fold-all', { hasText: '全部收起' }).click();
+    await page.locator('.fl-fold-all', { hasText: '全部展开' }).waitFor();
+    assert.equal(await page.locator('.fl-facade').count(), 0);
+    assert.equal(await page.locator('.fl-lobby-glass').count(), 0, 'the lobby folds too');
+    assert.equal(await page.locator('.fl-floor-head').count(), 2, 'titles stay');
+    assert.match(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('floors.folded.')).map(k => localStorage.getItem(k)).join()), /lobby/);
+    await shot('1-楼层收起.png');
+    await page.locator('.fl-fold-all', { hasText: '全部展开' }).click();
+    await page.locator('.fl-lobby-glass').waitFor();
+    assert.equal(await page.locator('.fl-floor.is-folded').count(), 0);
     // An unplugged project folder stays in the list, dimmed, without an error under it.
     const listed = await page.evaluate(() => window.superAgent.listProjects());
     assert.equal(listed.find(p => p.name === '离线项目').error, null);

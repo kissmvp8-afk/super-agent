@@ -7,7 +7,7 @@
 //     「已有层里找」和「要不要新建一层」用的是同一个顺序（以前 floorForWords 先调研、neededFloor 先写作，同一句话会落到不同层）。
 // 这里只放判断和解析，不调用 AI、不读写数据；main.js / floor-actions.js 负责接线。
 
-const LABEL = Object.freeze({ build: '开发层', survey: '调研层', research: '研究层', writing: '写作层' });
+const LABEL = Object.freeze({ build: '开发层', survey: '调研层', research: '研究层', writing: '写作层', ops: '运营层' });
 const KINDS = Object.keys(LABEL);
 
 const RESEARCHY = /训练|实验|调参|超参|奖励函数|奖励曲线|reward|收敛|强化学习|\bRL\b|仿真|isaac|\bppo\b|消融|ablation|sim2real|策略网络/i;

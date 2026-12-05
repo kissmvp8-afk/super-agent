@@ -1,0 +1,26 @@
+# 桌面启动、本地后台与诊断
+
+[返回代码地图](../../../README.md#代码地图)
+
+从 [main.js](../../../desktop/src/main.js) 的 `app.whenReady` 找某个对象在哪里创建，从 `registerActions` 找页面动作交给哪个模块。单实例锁在这两步之前取得。要改一个按钮的显示，先看[桌面界面](../desktop-ui/agent.md)；要改一个决定的效果，先看保存该结果的业务模块。
+
+| 功能单元 | 维护入口、状态和边界 |
+| --- | --- |
+| 启动、再点一次图标、恢复未完成的任务 | [main.js](../../../desktop/src/main.js) 顶层的 `requestSingleInstanceLock` 按 `userData` 区分实例，`second-instance` 把已有窗口带回前台。打开需求详情也可能进入 [Worker.recover](../../../desktop/src/worker.js)。排查重启时先核对数据目录，再核对正在运行的请求和账本里待恢复的步骤。 |
+| 页面动作收不到、调用被拒绝 | 在 [preload.js](../../../desktop/src/preload.js) 搜页面调用的方法（例如 `exportDiagnostics`）或 IPC 名，在 [main.js](../../../desktop/src/main.js) 查 `handle`、`fromOurPage`、对应领域的 `register`。页面来源校验、`createWindow` 的隔离设置与 `harden` 属于此层。手机请求另查[手机动作入口](../mobile/agent.md)。 |
+| 打不开后台、Python 请求超时 | [backend.js](../../../desktop/src/backend.js) 的 `findPython` 找解释器，`Backend.request` 经子进程标准输入输出发送带 ID 的请求。[local_backend.py](../../../super_agent/local_backend.py) 的 `serve` 读取请求，`handle` 分派到具体账本。安装版用哪个解释器由主进程 `useBundledRuntimes` 决定。 |
+| 设置重启后丢了、密钥显示状态异常 | [settings.js](../../../desktop/src/settings.js) 的 `Settings` 与 `load` 读写 `userData/settings.json`。[secrets.js](../../../desktop/src/secrets.js) 的 `Secrets` 使用 Electron `safeStorage`，密文单独保存。页面可以检查有无密钥，读取明文的接口属于主进程。 |
+| 状态写到一半、多个调用同时到达 | [state-json.js](../../../desktop/src/state-json.js) 的 `writeStateJson` 写临时文件再替换快照。[single-flight.js](../../../desktop/src/single-flight.js) 的 `SingleFlight.run` 只合并进程内正在执行的同键操作；需要跨重启认出已经做过的动作时，查业务账本里的回执。 |
+| 桌面报错、导出诊断包 | 页面通过 `diagnostics:report` 上报，[diagnostics.js](../../../desktop/src/diagnostics.js) 的 `installCrashGuards` 接主进程异常，`DiagnosticLog` 写日志，`buildBundle` 构建脱敏报告。用户打开的导出入口是 `diagnostics:export`。 |
+| 终端能找到 AI，桌面却说没安装；安装进度一直不动 | [shell-env.js](../../../desktop/src/shell-env.js) 的 `adoptLoginEnv / resolveProgram` 处理桌面启动时的 PATH，[progress.js](../../../desktop/src/progress.js) 的 `watchDownload` 跟踪下载文件，[updates.js](../../../desktop/src/updates.js) 管 CLI 更新状态。 |
+
+**定位例子**　设置页能打开，点开需求却说后台没回应，从 `Backend.request` 的请求编号跟到 Python 的 `handle`。若问题只出在重启后丢改动，再沿[开发层](../build/agent.md)追到工作副本恢复。
+
+从仓库根目录运行：
+
+```sh
+python3 -m unittest tests.test_local_backend
+node --test desktop/test/architecture.test.js desktop/test/diagnostics.test.js
+# Linux，有显示环境并已安装 desktop 依赖
+(cd desktop && xvfb-run -a node test/ownership-e2e.js)
+```

@@ -1,0 +1,27 @@
+# 楼层、交接、执行单与例行运营
+
+[返回代码地图](../../../README.md#代码地图)
+
+这里处理一栋楼的层次、需求归属和层与层之间的往来。查某次实验、某篇调研或某个章节时，从各自的[研究](../research/agent.md)、[调研](../survey/agent.md)、[写作](../writing/agent.md)入口继续。
+
+| 用户说的功能 | 维护入口和功能单元 |
+| --- | --- |
+| 加层、改名、移动需求、取楼下成果 | [floors.js](../../../desktop/src/floors.js) 的 `FloorStore.add/assign/finish` 维护层序、归属和交付，`stairs` 与 `room` 提供楼梯交接和资料室。[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `register` 接入 `floors:list`、`floors:move` 等 IPC，`startFloor` 按模板启动。研究课题一次建三层查 [research-topic.js](../../../desktop/src/research-topic.js) 的 `topicManager`。 |
+| 修改某层的步骤、办公室人员和当前进度 | 调研、研究、写作的步骤与交接包定义在 [桌面模板](../../../desktop/src/templates/)，由 [templates.js](../../../desktop/src/templates.js) 的 `load` 校验。开发模板在 [build.json](../../../super_agent/templates/build.json)，由 [step_templates.py](../../../super_agent/step_templates.py) 读取。办公室的人员和状态在 [floor-office.js](../../../desktop/src/floor-office.js) 的 `occupants/roomState`，进度清单在 [floor-steps.js](../../../desktop/src/floor-steps.js) 的 `floorSteps`。 |
+| 悬停办公室人物，显示的模型和实际答话模型不同 | [main.js](../../../desktop/src/main.js) 的 `coordinatorJobFor` 选项目助手，`drivers` 生成驱动模型说明，一行「Claude（Sonnet · 思考强度 中）」由 [drive-words.js](../../../desktop/src/drive-words.js) 拼出。[floor-office.js](../../../desktop/src/floor-office.js) 的 `occupants` 取在岗人员和正在运行的型号，[renderer/floors.js](../../../desktop/src/renderer/floors.js) 的 `showTip` 展示提示。检查时区分当前正在用的型号和空闲时显示的常用型号。 |
+| 在某一层直接说话，或者让下层补做 | 层内对话由 [floor-talk.js](../../../desktop/src/floor-talk.js) 的 `floorPrompt/parseFloorOutput` 限定范围。上层汇报中的消息经 [floor-mail.js](../../../desktop/src/floor-mail.js) 的 `splitReport/deliver` 转交。重开从 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `reopen` 进入 `FloorStore.requestReopen`，需要人拍板的走 `floors:resolve-reopen`。 |
+| 写作层要数据、研究层要文献，本层执行员照单工作 | [floor-tickets.js](../../../desktop/src/floor-tickets.js) 的 `FloorTickets.request` 先查 `sharedData`，再由 `prepare/execute/delivered` 备单、执行、回交。电脑 `floor:ticket-decide` 和手机 `ticket-decide` 共用 `decide`。本层可执行步骤及允许改的文件由 [floor-orders.js](../../../desktop/src/floor-orders.js) 的 `validate`、`FloorOrders.prepare/run`、`applyFiles` 约束。 |
+| 补资料、继续或停下一步 | [floor-materials.js](../../../desktop/src/floor-materials.js) 的 `importMaterial/stageMaterials` 处理用户选中的文件。[floor-runs.js](../../../desktop/src/floor-runs.js) 的 `FloorRuns.start/resume/stop/pause` 管理同一需求正在进行和排队的工作。恢复后重复执行时优先查这里。 |
+| 每周看一次变化，或按计划自动开工 | [routines.js](../../../desktop/src/routines.js) 的 `dueSlot` 计算时间槽，`Routines.check` 比较变化并生成简报。[routine-work.js](../../../desktop/src/routine-work.js) 的 `blockedBefore/blockedOutline/startRun` 检查授权并启动实际工作，控制入口为 `floors:routine`。 |
+
+**数据归属。** `<userData>/floors.json` 由 `FloorStore` 保存楼层、需求 ID、楼层邮件和执行单。开发模块的工作步骤归 Python 的 [local_work.py](../../../super_agent/local_work.py) 管理；研究和文稿各有自己的需求状态。房间间的讨论在同一研究层内，与楼层邮件分开。
+
+**排查例子。** 写作层拿不到已交付的数据时，用源层和目标层 ID 找到 `FloorTickets.view` 中的单，再查 `sharedData` 是否已命中、`delivered` 有没有回填。如果问的是先前的重开补单，按补单 ID 查 `floor-mail.deliver` 读取了哪份回执。
+
+**定向验证。** 从仓库根目录按改动选择。
+
+```sh
+node --test desktop/test/floor-workflows.test.js desktop/test/floor-runner.test.js desktop/test/floor-recovery.test.js
+node --test desktop/test/floor-runs.test.js desktop/test/floor-steps.test.js desktop/test/routines.test.js desktop/test/routine-work.test.js
+python3 -m unittest tests.test_step_templates
+```
