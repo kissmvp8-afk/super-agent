@@ -77,13 +77,17 @@ function planter({ building, backend, folderFor, home, settings, log, notify, pu
     building.experts.seat(folder, c.id, PROJECT);
     for (const p of c.experts) building.experts.seat(folder, request, p.id);
     // Bridge 小区总管 -> 项目总管 so the project coordinator starts with full structured brief & pitfalls.
-    if (projectStore && typeof projectStore.saveBrief === 'function') {
+    // Only fields still blank are filled: a brief the person already wrote for an existing project stays as it is.
+    if (projectStore && typeof projectStore.setBrief === 'function') {
       try {
         const existingBrief = projectStore.get(folder)?.brief || {};
-        const goal = existingBrief.goal || [c.understanding, c.facts?.problem?.value].filter(Boolean).join('：');
-        const verify = existingBrief.verify || (Array.isArray(c.facts?.success?.value) ? c.facts.success.value.join('；') : '');
-        const redlines = existingBrief.redlines || (c.facts?.skip?.value ? '先不做：' + c.facts.skip.value : '');
-        if (goal || verify || redlines) projectStore.saveBrief(folder, { goal, verify, redlines });
+        const text = v => (Array.isArray(v) ? v.join('；') : typeof v === 'string' ? v : '').trim();
+        const goal = existingBrief.goal || [c.understanding, text(c.facts?.problem?.value)].filter(Boolean).join('：').slice(0, 300);
+        const verify = existingBrief.verify || text(c.facts?.success?.value).slice(0, 1000);
+        const redlines = existingBrief.redlines || (text(c.facts?.skip?.value) ? '先不做：' + text(c.facts.skip.value) : '');
+        if ((goal && !existingBrief.goal) || (verify && !existingBrief.verify) || (redlines && !existingBrief.redlines)) {
+          projectStore.setBrief(folder, { goal, verify, redlines, extra: existingBrief.extra || '' });
+        }
         if (typeof projectStore.saveMemory === 'function') {
           for (const src of (c.sources || []).slice(0, 6)) {
             projectStore.saveMemory(folder, { addDecision: '立项参考资料：' + src });

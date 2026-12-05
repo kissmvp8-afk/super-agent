@@ -118,7 +118,7 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
     return { id: randomUUID(), n: i + 1, point: words(row.point), stance: row.stance, reason: words(row.reason), key: critical.has(row.topic) };
   });
   const answer = read(await run(planner, '对下面的会审意见逐条拍板，只回复一次，按编号回答。采纳（adopt）会直接应用点评改动；折中（modify）可附带新的 amendment 折中修改；拒绝（reject）则维持原方案。'
-    + '\n只输出 <<<PANEL_REPLY_JSON\n{"replies":[{"n":1,"reply":"adopt、modify 或 reject","replyReason":"一句话理由"}]}\nPANEL_REPLY_JSON>>>'
+    + '\n只输出 <<<PANEL_REPLY_JSON\n{"replies":[{"n":1,"reply":"adopt、modify 或 reject","replyReason":"一句话理由","amendment":"仅 modify 时填写，格式与该条意见的 amendment 相同；其他情况省略"}]}\nPANEL_REPLY_JSON>>>'
     + '\n方案：' + JSON.stringify(proposal) + '\n材料：' + material.slice(0, 32000)
     + '\n意见：' + JSON.stringify(items.map((item,i) => ({...item, amendment: feedback[i].amendment}))), 'plan'), 'PANEL_REPLY_JSON')?.replies;
   if (!Array.isArray(answer) || answer.length !== items.length) throw new Error('规划还没有逐条回应点评');
@@ -128,7 +128,15 @@ async function convene({ planner, critic, standIn = false, selfReview = false, s
     const reply = answer.find(row => row?.n === item.n);
     if (!reply || !['adopt', 'modify', 'reject'].includes(reply.reply)) throw new Error('规划回复的编号或选择不对');
     delete item.n;
-    const isModify = reply.reply === 'modify' && reply.amendment != null;
+    // 折中 (modify): the planner's own amendment counts only when it is as well-formed as the critic's (same apply + validate);
+    // otherwise it is a 维持原方案, never an unchecked change.
+    let isModify = false;
+    if (reply.reply === 'modify' && item.stance === 'disagree' && reply.amendment != null) {
+      try {
+        isModify = Boolean(validate(apply(decided, reply.amendment)))
+          && (!outline || reply.amendment.path.join('.') === feedback[i].amendment.path.join('.'));
+      } catch { isModify = false; }
+    }
     Object.assign(item, { reply: isModify ? 'adopt' : (reply.reply === 'modify' ? 'reject' : reply.reply), replyReason: words(reply.replyReason), choice: null, ...(isModify ? { modified: true } : {}) });
     // 托管 (省心 / 全交给 AI): a key split the two AIs could not settle is not put in front of the person; it is settled here by
     // the steadier side (arbiterSide) and written down as such, so the record still says who wanted what.

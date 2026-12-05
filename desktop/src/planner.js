@@ -304,7 +304,7 @@ function failureWords(name, said, { broken = false } = {}) {
 
 // Run once. Returns {output, tail} (tail: what to hand to the backend). PlannerError with a plain message otherwise; `aborted` is
 // true on it when the run was cancelled (signal), so the caller can tell a stop from a failure.
-// The last resort: a model the program turned down is not asked for again for a week, and the program's own default model is used
+// The last resort: a model the program turned down is not asked for again for 6 hours (2026-12-05, was a week: an account upgraded meanwhile gets its model back the same day), and the program's own default model is used
 // meanwhile, said in one sentence (main.js). The person's choice comes back by itself after that. Kept in a small file when the app gives one.
 const MODEL_RETRY_MS = 6 * 3600 * 1000;
 const turnedDown = { file: null, data: {} };

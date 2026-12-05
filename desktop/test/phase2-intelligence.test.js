@@ -74,3 +74,18 @@ test('requestSplit.normalizeKind and coordinator accept ops floor consistently',
   );
   assert.equal(parsed.floor, 'ops');
 });
+
+test('memory.fromWords still learns a liking when 别 is part of another word (特别、分别、别忘了)', () => {
+  assert.deepEqual(fromWords('我特别喜欢蓝色'), [{ kind: 'colour', text: '蓝色系' }]);
+  assert.deepEqual(fromWords('别忘了用蓝色'), [{ kind: 'colour', text: '蓝色系' }]);
+  assert.deepEqual(fromWords('别用蓝色'), []);
+});
+
+test('idea handoff fills the new project brief through ProjectStore.setBrief, keeping what the person wrote', async () => {
+  const ideaActions = require('../src/idea-actions');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  assert.match(src, /ideaActions\.planter\(\{[^\n]*\n\s*settings,projectStore,/, 'main.js hands projectStore to the planter');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'idea-actions.js'), 'utf8'), /projectStore\.setBrief\(/);
+  assert.equal(typeof ProjectStore.prototype.setBrief, 'function');
+  assert.equal(typeof ideaActions.planter, 'function');
+});

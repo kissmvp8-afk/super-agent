@@ -111,3 +111,21 @@ test('paper.checkBody allows standard architecture/methodology structural tokens
   assert.match(ok, /3 层 MLP/);
   assert.throws(() => paper.checkBody('本文测得延迟为 12.5 ms [[S1]]。', data), /手写的数字/);
 });
+
+test('planning-review.convene keeps the original plan when a modify amendment is malformed or aims elsewhere', async () => {
+  for (const amendment of [{ path: ['modules', 0, 'provider'], value: '偷改分配' }, { path: ['goal'], value: '改了另一处' }, null]) {
+    const proposal = { goal: '原目标', notes: '原说明', technical: '原方案', modules: [] };
+    const result = await planningReview.convene({
+      planner: 'claude', critic: 'codex', proposal, context: '上下文', outline: true, validate: () => true,
+      apply: planningReview.amendOutline,
+      run: async (_provider, prompt) => prompt.includes('PANEL_CRITIC_JSON')
+        ? '<<<PANEL_CRITIC_JSON\n' + JSON.stringify({ items: [{ point: '技术方案', stance: 'disagree', reason: '需要考虑并发', topic: 'detail',
+          amendment: { path: ['technical'], value: '激进全量重写' } }] }) + '\nPANEL_CRITIC_JSON>>>'
+        : '<<<PANEL_REPLY_JSON\n' + JSON.stringify({ replies: [{ n: 1, reply: 'modify', replyReason: '折中', ...(amendment ? { amendment } : {}) }] })
+          + '\nPANEL_REPLY_JSON>>>',
+    });
+    assert.equal(result.proposal.technical, '原方案');
+    assert.equal(result.proposal.goal, '原目标');
+    assert.equal(result.review.items[0].reply, 'reject');
+  }
+});

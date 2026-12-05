@@ -2237,7 +2237,7 @@ function registerActions() {
       return got ? {output:got.value,by:providers.provider(got.job.provider).name} : null;
     },
     plant:ideaActions.planter({building,backend:requireBackend,folderFor:folderForIdea,home:()=>path.join(app.getPath('documents'),'Super Agent 项目'),
-      settings,log:(folder,m)=>projectStore.appendMessage(folder,m),notify:(folder,request)=>{ send('floors:changed',{folder,request});tellPhone('requests',request); },
+      settings,projectStore,log:(folder,m)=>projectStore.appendMessage(folder,m),notify:(folder,request)=>{ send('floors:changed',{folder,request});tellPhone('requests',request); },
       publish:async (folder,name,description)=>(await github.publish(folder,{name,description,readme:'# ' + path.basename(folder) + '\n\n' + description + '\n'})).link}),
   });
   function ideaAction(action,scope,ref,options) {
@@ -4180,15 +4180,17 @@ async function browserTask(text) {
       onSwitch: ({ from, to }) => pane.set({ doing: providers.provider(from.provider).name + ' 没做成，换 ' + providers.provider(to.provider).name + ' 接着做' }),
     });
     pane.end(report);
-    const activeProject = projectInfo();
-    if (activeProject && report) {
-      projectStore.appendMessage(activeProject.folder, {
-        role: 'report',
-        kind: 'browser-task',
-        text: '【浏览器小窗结果】' + task.slice(0, 80) + '：' + report.slice(0, 500),
-      });
-      send('coordinator:changed', { folder: activeProject.folder });
-    }
+    try {   // hand the result to the project assistant; a failure here must not turn a finished task into 「没做成」
+      const activeProject = projectInfo();
+      if (activeProject && report) {
+        projectStore.appendMessage(activeProject.folder, {
+          role: 'report',
+          kind: 'browser-task',
+          text: '【浏览器小窗结果】' + task.slice(0, 80) + '：' + report.slice(0, 500),
+        });
+        send('coordinator:changed', { folder: activeProject.folder });
+      }
+    } catch { /* the pane already shows the result */ }
   } catch (error) {
     pane.end(controller.signal.aborted ? '已停止。' : '没做成：' + String(error && error.message || error).slice(0, 300));
   } finally {

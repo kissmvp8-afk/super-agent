@@ -50,7 +50,9 @@ function fromWords(text) {
       if (!pattern.test(t)) continue;
       // "不要深色" / "我不太想用那种深色" / "别用 React": not a liking
       const at = t.search(pattern);
-      const clausePrefix = t.slice(Math.max(0, at - 14), at).split(/[，,。；;！!？?\n]/).pop() || '';
+      // 「特别喜欢」「分别」「区别」「别忘了」carry 别 without saying no, so they are taken out before looking for a no.
+      const clausePrefix = (t.slice(Math.max(0, at - 14), at).split(/[，,。；;！!？?\n]/).pop() || '')
+        .replace(/特别|分别|区别|差别|类别|级别|识别|个别|告别|别人|别的|别忘|别担心/g, '');
       if (/(?:不要|不用|别用|别做|别|不想要|不太想|不想|不喜欢|讨厌|避免|忌用|切勿|千万别)/.test(clausePrefix)) continue;
       out.push({ kind, text: words });
       if (kind !== 'tech' && kind !== 'look') return;   // one colour and one platform per sentence

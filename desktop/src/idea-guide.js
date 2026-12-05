@@ -431,6 +431,9 @@ function apply(card, text, model, guide, projects, scope, available) {
   if (card.missing.length) {
     const userAsked = /[?？]\s*$/.test(text) || /^(?:请问|为什么|为啥|怎么|是不是|有没有|能不能|推荐|对比)/.test(text);
     const stuckOnConfirmed = yes && prior[oldKey] && oldKey === card.asked;
+    // Still missing something: the AI's answer is kept, but not a sentence saying it is ready to build or start (it is not yet).
+    if (reply && /建成项目|建楼|开工/.test(reply))
+      reply = reply.split(/(?<=[。！!？?\n])/).filter((s) => !/建成项目|建楼|开工/.test(s)).join('').trim();
     if (!reply || stuckOnConfirmed) {
       reply =
         (firstTurn ? '你想试试「' + card.understanding + '」。' : '记下了。') + question(card, card.asked, guide.checks);
