@@ -13,11 +13,30 @@ test('scholarly queries accept plain and fenced arrays; domain fallback only emi
   assert.deepEqual(fp.queriesFrom(array), [query]);
   assert.deepEqual(fp.queriesFrom('```json\n' + array + '\n```'), [query]);
   assert.deepEqual(fp.queriesFrom('I will search for the paper'), []);
-  const fallback = fp.fatigueQueries('内部代号 ProjectOrchid：基于 YOLO 的飞行员疲劳检测，文件在 /private/data');
+});
+
+test('fallback keywords: any topic title becomes public English queries, with no internal names or paths', () => {
+  const { topicQueries } = require('../src/topic-keywords');
+  const fallback = topicQueries('内部代号 ProjectOrchid：基于 YOLO 的飞行员疲劳检测，文件在 /private/data');
   assert.equal(fallback[0], 'pilot drowsiness detection dataset');
-  assert.match(fallback.join(' '), /YOLO/);
-  assert.doesNotMatch(fallback.join(' '), /ProjectOrchid|private/);
-  assert.deepEqual(fp.fatigueQueries('材料耐疲劳裂纹试验'), []);
+  assert.match(fallback.join(' '), /YOLO pilot fatigue detection/);
+  assert.match(fallback.join(' '), /eye closure/);
+  assert.doesNotMatch(fallback.join(' '), /ProjectOrchid|private|data\b/);
+  assert.equal(topicQueries('基于 YOLO 的驾驶员疲劳检测')[0], 'driver drowsiness detection dataset');
+  // 疲劳 of a material is not drowsiness.
+  const material = topicQueries('材料耐疲劳裂纹试验');
+  assert.equal(material[0], 'material fatigue crack testing');
+  assert.doesNotMatch(material.join(' '), /drowsiness|pilot|driver/);
+  // Other subjects get their own words, from Chinese or English titles.
+  assert.equal(topicQueries('锂电池剩余寿命预测')[0], 'battery remaining useful life prediction dataset');
+  assert.equal(topicQueries('基于深度学习的焊缝缺陷检测')[0], 'weld defect detection dataset');
+  assert.match(topicQueries('基于强化学习的四足机器人双足站立控制论文算法对比').join(' '), /reinforcement learning quadruped locomotion control/);
+  assert.equal(topicQueries('lidar point cloud segmentation for autonomous driving')[0], 'LiDAR point cloud segmentation dataset');
+  assert.deepEqual(topicQueries('radar gesture recognition for smart watches')[0], 'gesture recognition dataset');
+  // The folder name only helps recognise the subject; its other words, links and mail addresses are never searched.
+  const ctx = topicQueries('see https://example.org/x and mail a@b.org', 'OrchidLab fatigue pilot');
+  assert.doesNotMatch(ctx.join(' '), /OrchidLab|example|mail|b\.org/);
+  assert.deepEqual(topicQueries('帮我写一首诗'), []);
 });
 
 test('a YOLO fatigue-detection topic is an applied build: code, models, datasets and pitfalls are searched', () => {

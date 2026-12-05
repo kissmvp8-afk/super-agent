@@ -822,8 +822,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const platformQueries = surveySources.platformQueriesFrom(platformText);
       const currentFloor = floors.floorOf(s.folder, s.request);
       if (!queries.length) {
-        const topicText = [s.goal, currentFloor?.goal, path.basename(s.folder)].join(' ');
-        queries = [...new Set([...fp.fatigueQueries(topicText), ...counterQueries,
+        const { topicQueries } = require('./topic-keywords');
+        queries = [...new Set([...topicQueries([s.goal, currentFloor?.goal].join(' '), path.basename(s.folder)), ...counterQueries,
           ...(platformQueries.dataset || []), ...(platformQueries.code || [])])].slice(0, 6);
       }
       if (!queries.length) {
