@@ -7,11 +7,12 @@
     const waiting = [];
     let current = null;
     let seq = 0;
+    const prefix = 'q' + crypto.randomUUID() + ':';   // a queued sentence keeps its identity when it starts, also after reload
     async function pump() {
       if (current || !waiting.length) return;
       current = waiting.shift();
       onChange();
-      try { await run(current.item); }
+      try { await run(current.item, current.id); }
       catch { /* run 自己把错误说给用户；这里只保证队伍继续往下走 */ }
       current = null;
       onChange();
@@ -20,7 +21,7 @@
     return {
       // 排进去；没有在想的就立刻发
       push(item) {
-        const entry = { id: 'q' + (++seq), item };
+        const entry = { id: prefix + (++seq), item };
         waiting.push(entry);
         if (current) onChange();
         pump();
@@ -36,6 +37,7 @@
       },
       busy: () => Boolean(current),
       current: () => (current ? current.item : null),
+      currentEntry: () => (current ? { id: current.id, item: current.item } : null),
       waiting: () => waiting.map(e => ({ id: e.id, item: e.item })),
     };
   }

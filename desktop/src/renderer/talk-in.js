@@ -1,19 +1,19 @@
 'use strict';
-// 对话气泡展开（2026-12-05）：和小区总管、项目总管、某一层说话时，新的一句不再「蹦」出来，而是像 WhatsApp 发消息那样：
-// 上面的话一起往上让出位置，新气泡从它的小尾巴那个角（你的话在右下、总管的话在左下）轻轻放大、淡入。
+// 对话气泡：短距离发出、轻轻停稳。文字先显现，位移稍后结束；历史消息一起让位。
 //
 // 用法（每处对话列表重画时各调一次）：
 //   const before = TalkIn.snap(list);          // 重画前：记下每个气泡（带 data-id 的直接子元素）在屏幕上的位置
 //   ... replaceChildren(...)、滚到底 ...
 //   TalkIn.play(list, before, scope);          // 重画后：老气泡从原位置滑到新位置，新气泡展开
 // scope 是这段对话是谁的（如 'home'、'hub:<文件夹>'）：同一个 scope 第一次画出来的都是老话（刚打开、切项目），一句也不动；
-// 之后才出现的 id 才算新的一句。重画（settle.js 也管的那种）不是新的一句，不重放。
+// 之后才出现的 id 才算新的一句。重画时把原动画转交给新节点，保留进度，不重放、不突然变亮。
 // 只用 Web Animations（不是 CSS 动画），settle.js 不会把它当成重画的入场去提前结束；系统要求「减少动态效果」时全部不动。
 (function () {
   const seenByScope = new Map();   // scope -> Set(id)
-  const SPEED = 320;               // ms，和 --motion-slow 差不多；气泡比整页的变化轻一点
-  const EASE = 'cubic-bezier(.16, 1, .3, 1)';   // --ease-out：来得快、落得稳，不弹
-  const STAGGER = 110;             // 同时来了几句（你的话和回答一起到）：一句接一句，不一起冒
+  const active = new Set();
+  const EASE = 'cubic-bezier(.22, .8, .24, 1)';
+  const owned = a => a.id === 'talk-in' || a.id === 'talk-shift';
+  const live = a => a.playState !== 'finished' && a.playState !== 'idle';
 
   // 哪些 id 是新的一句：这个 scope 第一次见 → 全是老话；之后没见过的才是新的（纯函数，单测用）
   function freshIds(scope, ids) {
@@ -34,45 +34,83 @@
   // 每个直接子元素的名字：气泡用 data-id；分界线这类没有 id 的用它的样子和字（同一时间的线不会有两条）
   const keyOf = n => (n.dataset && n.dataset.id) || '~' + n.className + '|' + n.textContent;
   const lists = x => (Array.isArray(x) ? x : [x]).filter(Boolean);
+  const children = x => [...new Set(lists(x).flatMap(l => [...l.children]))];
 
   // 重画前记下位置；可以一次记几张列表（同一个滚动区里上下挨着的，比如需求列表和项目总管的对话）
   function snap(list) {
     const at = new Map();
-    for (const l of lists(list)) for (const n of l.children) at.set(keyOf(n), n.getBoundingClientRect().top);
+    for (const n of children(list)) at.set(keyOf(n), {
+      top: n.getBoundingClientRect().top,
+      animations: n.getAnimations().filter(a => owned(a) && live(a)),
+    });
     return at;
+  }
+
+  function animate(n, frames, options) {
+    const a = n.animate(frames, options);
+    active.add(a);
+    const release = () => active.delete(a);
+    a.addEventListener('finish', release, { once: true });
+    a.addEventListener('cancel', release, { once: true });
+  }
+  function stop() { for (const a of active) a.cancel(); active.clear(); }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+    window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', e => { if (e.matches) stop(); });
+    window.addEventListener('pagehide', stop);
   }
 
   // 气泡的小尾巴在哪个角：你说的在右边，其余在左边
   const mine = n => n.classList.contains('me') || n.classList.contains('user') || n.classList.contains('message');
 
   // list 里没见过的 id 是新的一句；also（同一滚动区里的别的列表）里的只跟着滑，不算新话
-  function play(list, before, scope, also = []) {
-    const all = bubbles(list);
-    const fresh = new Set(freshIds(scope, all.map(n => n.dataset.id)));
-    if (calm() || !list || !list.isConnected || typeof Element === 'undefined' || !Element.prototype.animate) return [...fresh];
-    const view = window.innerHeight || 0;
-    // 老气泡（连同分界线）：从原来的位置滑到现在的位置（滚到底时整串话一起往上让）
-    let shift = 0;
-    for (const n of lists([list, ...lists(also)]).flatMap(l => [...l.children])) {
-      const key = keyOf(n);
-      if (fresh.has(key) || !before || !before.has(key)) continue;
-      const r = n.getBoundingClientRect();
-      const dy = before.get(key) - r.top;
-      if (Math.abs(dy) < 1 || r.bottom + Math.max(dy, 0) < 0 || r.top + Math.min(dy, 0) > view) continue;   // 看不见的不动
-      shift = dy;
-      for (const a of n.getAnimations()) if (a.id === 'talk-in') a.cancel();
-      n.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], { duration: SPEED, easing: EASE, id: 'talk-in' });
+  function play(list, before, scope, also = [], viewport = list) {
+    const all = new Set(bubbles(list));
+    const fresh = new Set(freshIds(scope, [...all].map(n => n.dataset.id)));
+    const nodes = children([list, ...lists(also)]);
+    if (calm() || document.hidden || !list?.isConnected || list.closest('[hidden]') || !Element.prototype.animate) {
+      for (const old of before?.values() || []) for (const a of old.animations) a.cancel();
+      for (const n of nodes) for (const a of n.getAnimations()) if (owned(a)) a.cancel();
+      return [...fresh];
     }
-    // 新气泡：跟着整串话一起上来，同时从小尾巴那个角展开
-    let i = 0;
-    for (const n of all) {
-      if (!fresh.has(n.dataset.id)) continue;
-      const rise = Math.max(8, Math.min(shift > 0 ? shift : 14, 60));
-      n.animate([
-        { opacity: 0, transform: 'translateY(' + rise + 'px) scale(.9)', transformOrigin: mine(n) ? '100% 100%' : '0 100%' },
-        { opacity: 1, transform: 'none', transformOrigin: mine(n) ? '100% 100%' : '0 100%' },
-      ], { duration: SPEED, delay: i * STAGGER, easing: EASE, fill: 'backwards', id: 'talk-in' });
-      i += 1;
+    // Transfer first, measure the whole list once, then animate. No per-bubble read/write layout loop.
+    const retained = new Set();
+    for (const n of nodes) for (const a of before?.get(keyOf(n))?.animations || []) {
+      if (!live(a)) continue;
+      a.effect.target = n;
+      retained.add(a);
+    }
+    for (const old of before?.values() || []) for (const a of old.animations) if (!retained.has(a)) a.cancel();
+    const clip = viewport.getBoundingClientRect();
+    const top = Math.max(0, clip.top), bottom = Math.min(window.innerHeight, clip.bottom);
+    const measured = nodes.map(n => {
+      const r = n.getBoundingClientRect(), old = before?.get(keyOf(n));
+      const style = getComputedStyle(n);
+      return { n, r, animations: n.getAnimations().filter(owned), dy: old ? old.top - r.top : 0,
+        y: parseFloat(style.translate.split(' ')[1]) || 0, opacity: Number(style.opacity) };
+    });
+    let incoming = 0;
+    for (const { n, r, animations, dy, y, opacity } of measured) {
+      // A hidden/offscreen reply is still recorded as seen; coming back must not replay a backlog.
+      if (!r.height || bottom <= top || r.bottom + Math.max(dy, 0) < top || r.top + Math.min(dy, 0) > bottom) {
+        for (const a of animations) a.cancel();
+        continue;
+      }
+      if (fresh.has(n.dataset.id) && all.has(n)) {
+        const sent = mine(n), delay = sent ? 0 : Math.min(incoming++ * 30, 60);
+        const origin = sent ? '100% 100%' : '0 100%';
+        animate(n, [
+          { transform: sent ? 'translateY(28px) scale(.985)' : 'translateY(12px)', transformOrigin: origin },
+          { transform: 'none', transformOrigin: origin },
+        ], { duration: sent ? 360 : 280, delay, easing: EASE, fill: 'backwards', id: 'talk-in' });
+        // Keep queued bubbles' subdued opacity. Long replies don't shrink the text while it is being read.
+        animate(n, [{ opacity: 0 }, { opacity }], { duration: 130, delay, easing: 'ease-out', fill: 'backwards', id: 'talk-in' });
+      } else if (Math.abs(dy) > .5) {
+        for (const a of animations) if (a.id === 'talk-shift') a.cancel();
+        // Separate translate from the entrance transform: a reply arriving mid-send can't interrupt the send.
+        animate(n, [{ translate: '0 ' + (y + dy) + 'px' }, { translate: '0 0' }],
+          { duration: 320, easing: EASE, id: 'talk-shift' });
+      }
     }
     return [...fresh];
   }

@@ -41,6 +41,22 @@ test('还没发出去的可以撤回；出错不卡住后面的', async () => {
   assert.ok(changes > 0);
 });
 
+test('排队、开始处理沿用同一个编号，不同队列不会把新消息当作旧气泡', async () => {
+  const sent = [], finish = [];
+  const q = make((item, id) => { sent.push({ item, id }); return new Promise(r => finish.push(r)); });
+  const first = q.push('first'), second = q.push('second');
+  assert.deepStrictEqual(q.currentEntry(), { id: first, item: 'first' });
+  assert.strictEqual(q.waiting()[0].id, second);
+  finish[0](); await tick();
+  assert.deepStrictEqual(q.currentEntry(), { id: second, item: 'second' });
+  assert.deepStrictEqual(sent.map(x => x.id), [first, second]);
+  finish[1](); await tick();
+  assert.strictEqual(q.currentEntry(), null);
+  const another = make(async () => {});
+  assert.notStrictEqual(another.push('first'), first);
+  await tick();
+});
+
 test('页面载入了 talk-queue.js，两处总管对话都走排队', () => {
   const src = p => fs.readFileSync(path.join(__dirname, '../src/renderer', p), 'utf8');
   assert.match(src('index.html'), /talk-queue\.js/);

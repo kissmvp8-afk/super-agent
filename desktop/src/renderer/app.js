@@ -691,18 +691,21 @@
   }
   function drawTalk() {
     const queued = homeQueue ? homeQueue.waiting() : [];
+    const before = window.TalkIn?.snap(helperUi.thread);
+    const scrollTop = helperUi.thread.scrollTop;
+    const follow = nearChatBottom(helperUi.thread) || talk.some(m => m.role === 'me' && !before?.has(m.id)) || queued.some(e => !before?.has(e.id));
     const on = talk.length > 0 || thinking || queued.length > 0;
     show(helperUi.clear, (atHome || !state.project) && talk.length > 0);
     show(helperUi.hints, !on);
     if ($('repo-take')) show($('repo-take'), !on);
     ui.home.classList.toggle('talking', on);
     const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
-    const before = window.TalkIn?.snap(helperUi.thread);   // where each bubble stood, so the new one unfolds and the rest glide up
     helperUi.thread.replaceChildren(...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
       ...(thinking && homeDoing ? [homeDoingTurn()] : []), ...queued.map(queuedTurn));
-    // to the bottom at once: talk-in.js glides every bubble from where it stood, which is the scroll you see (WhatsApp-like)
-    if (window.TalkIn) { helperUi.thread.scrollTop = helperUi.thread.scrollHeight; window.TalkIn.play(helperUi.thread, before, 'home'); }
-    else helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    // One scroll and one animation; an incoming reply leaves someone reading older messages in place.
+    if (follow) helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: window.TalkIn || reducedMotion() ? 'instant' : 'smooth' });
+    else helperUi.thread.scrollTop = scrollTop;
+    window.TalkIn?.play(helperUi.thread, before, 'home');
   }
   function talkTurn(m) {   // one thing said on the home page
       const li = el('li', 'assistant-turn ' + (m.role === 'me' ? 'me' : 'ai'));
@@ -748,10 +751,10 @@
   // 插话（2026-12-05，用户）：小区总管还在想的时候接着说，话不丢：先排在思考行下面，答完上一句按顺序接着问（talk-queue.js）
   // var, not const: drawTalk may run before this line on start-up, and then there is simply nothing queued yet
   // files: what was dropped or picked with this sentence (chat-attachments.js) travels with it through the queue
-  var homeQueue = window.TalkQueue.make(({ text, folder, files }) => askHelperNow(text, folder, files), () => drawTalk());
+  var homeQueue = window.TalkQueue.make(({ text, folder, files, at }, id) => askHelperNow(text, folder, files, id, at), () => drawTalk());
   function askHelper(text, folder = null, files = null) {
     if (!text) return;
-    homeQueue.push({ text, folder, files });
+    homeQueue.push({ text, folder, files, at: Date.now() });
   }
   const FILES_ONLY_QUESTION = '请看看这些附件，里面是什么内容？';   // what is asked when only files are sent
   const filesNote = files => Array.isArray(files) && files.length ? '（附 ' + files.length + ' 个文件）' : '';
@@ -770,10 +773,10 @@
     li.append(row);
     return li;
   }
-  async function askHelperNow(text, folder = null, files = null) {
+  async function askHelperNow(text, folder = null, files = null, id = 'm' + crypto.randomUUID(), at = Date.now()) {
     const history = talk.map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
     homeAsking = null;
-    if (!folder) { homeAsking = 'm' + Date.now().toString(36); talk.push({ role: 'me', id: homeAsking, text, seen: false, files: Array.isArray(files) ? files.map(f => f.name) : [] }); }
+    if (!folder) { homeAsking = id; talk.push({ role: 'me', id, at, text, seen: false, files: Array.isArray(files) ? files.map(f => f.name) : [] }); }
     thinking = true;
     homeDoing = window.DoingLine.make({ label: '小区总管' });
     keepTalk();
@@ -1122,6 +1125,7 @@
     let arrived = false;
     const hubStream = () => ui.projectHub?.querySelector('.hub-stream');
     const before = window.TalkIn?.snap([ui.messages, hubStream()]);   // where each one stood (talk-in.js)
+    const scrollTop = ui.chatScroll.scrollTop, follow = nearChatBottom(ui.chatScroll);
     ui.messages.replaceChildren(...items.map(item => {
       if (!seenMessages.has(item.id)) arrived = true;
       const li = el('li', 'message' + (seenMessages.has(item.id) ? '' : ' fresh'));
@@ -1175,10 +1179,10 @@
     syncChatEmpty();
     // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
     // they were, even when they scrolled up to read an older one.
-    // With talk-in.js the jump to the bottom is instant and every bubble glides from where it stood instead (the new one unfolds).
     if (firstDraw) scrollChatScroll(true);
-    else if (arrived) scrollChatScroll(Boolean(window.TalkIn));
-    window.TalkIn?.play(ui.messages, before, 'chat:' + (state.project?.folder || '') + ':' + (talkFloor ? talkFloor.id : ''), [hubStream()]);
+    else if (arrived && follow) scrollChatScroll(Boolean(window.TalkIn));
+    else ui.chatScroll.scrollTop = scrollTop;
+    window.TalkIn?.play(ui.messages, before, 'chat:' + (state.project?.folder || '') + ':' + (talkFloor ? talkFloor.id : ''), [hubStream()], ui.chatScroll);
   }
 
   // 楼层办公室：一间房是这一层的一条需求，房里坐着在做它的 AI；点房间打开那条需求（它自己的模块办公室在需求页里）
@@ -6615,7 +6619,8 @@
     const asking = projectQueue?.current();   // the 总管 has taken up what is being sent: its tick turns blue (read-ticks.js)
     if (asking && !asking.seen) {
       asking.seen = true;
-      window.ReadTicks?.mark(document.querySelector('.hub-msg.user.pending[data-id="sending"] .read-tick'), true);
+      const id = projectQueue.currentEntry()?.id;
+      if (id) window.ReadTicks?.mark(document.querySelector('.hub-msg.user.pending[data-id="' + CSS.escape(id) + '"] .read-tick'), true);
     }
   });
   ui.input.addEventListener('input', () => { updateProjectSend(); ui.error.textContent = ''; autoGrow(ui.input, 160); renderEmptyQuick(); });
@@ -6631,15 +6636,16 @@
     const value = ui.input.value, files = projectFiles.items(), draftKey = projectFiles.key();
     if (!value.trim() && !files.length) return;
     const text = value.trim() || FILES_ONLY_QUESTION;
-    projectQueue.push({ text, files, draftKey, floor: selectedFloor, folder: state.project.folder });
     ui.input.value = '';
     ui.input.style.height = '';
     ui.input.dispatchEvent(new Event('input'));
     projectFiles.clear(draftKey);
+    scrollChatScroll(true);   // their own send follows the conversation, even if they were reading history
+    projectQueue.push({ text, files, draftKey, floor: selectedFloor, folder: state.project.folder });
   });
   function pendingCoordinatorBubble(entry, queued) {   // what the person said that the 总管 has not answered yet
     const box = el('div', 'hub-msg user pending' + (queued ? ' queued' : ''));
-    box.dataset.id = entry.id || 'sending';
+    box.dataset.id = entry.id;
     const words = el('div', 'hub-msg-text', entry.item.text + filesNote(entry.item.files));
     if (window.ReadTicks) words.append(window.ReadTicks.node(queued ? false : Boolean(entry.item.seen)));
     box.append(words);
@@ -6657,8 +6663,8 @@
   function pendingCoordinatorBubbles() {   // the one being answered, then the ones waiting — only this project's
     if (!projectQueue) return [];
     const folder = state.project?.folder;
-    const now = projectQueue.current();
-    return [...(now && !now.answered && now.folder === folder ? [pendingCoordinatorBubble({ item: now }, false)] : []),
+    const entry = projectQueue.currentEntry(), now = entry?.item;
+    return [...(now && !now.answered && now.folder === folder ? [pendingCoordinatorBubble(entry, false)] : []),
       ...projectQueue.waiting().filter(e => e.item.folder === folder).map(e => pendingCoordinatorBubble(e, true))];
   }
   function renderComposerQueue() {   // with a floor picked the 总管's conversation is hidden: show them above the box instead
@@ -6670,8 +6676,13 @@
       ui.composer.prepend(box);
     }
     const bubbles = pickedFloor() ? pendingCoordinatorBubbles() : [];
+    const before = window.TalkIn?.snap(box);
+    const scope = 'queue:' + (state.project?.folder || '') + ':' + (selectedFloor || '');
+    if (!box.children.length) window.TalkIn?.freshIds(scope, []);
     box.hidden = !bubbles.length;
     box.replaceChildren(...bubbles);
+    if (bubbles.some(n => !before?.has(n.dataset.id))) scrollChatScroll(true);
+    window.TalkIn?.play(box, before, scope);
   }
   async function sendToCoordinator(item) {
     const { text, files, draftKey, floor, folder } = item;
@@ -6740,6 +6751,8 @@
   let lastHubKey = '';
   const uncheckedSuggestions = new Set();   // preserve the person's choices when a background report redraws the hub
   const submittingSuggestions = new Set();
+
+  function nearChatBottom(scroller) { return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140; }
 
   function syncScrollBottom() {
     const btn = ui.scrollBottom;
@@ -7121,6 +7134,7 @@
     // or while talking directly to a picked floor.
     renderComposerQueue();
     const pend = pickedFloor() ? [] : pendingCoordinatorBubbles();   // said but not answered yet (插话)
+    if (projectHub && !msgs.length && !pend.length) window.TalkIn?.freshIds('hub:' + projectHub.folder, []);
     if (!state.project || !projectHub || (!msgs.length && !pend.length && (!hubOpen || hubTab === 'chat')) || pickedFloor()) {
       show(ui.projectHub, false);
       ui.projectHub.replaceChildren();
@@ -7160,6 +7174,7 @@
     if (hubTab === 'chat') {
       const oldStream = ui.projectHub.querySelector('.hub-stream');
       const before = window.TalkIn?.snap([ui.messages, oldStream]);   // where each bubble stood (talk-in.js)
+      const scrollTop = ui.chatScroll.scrollTop, follow = nearChatBottom(ui.chatScroll);
       const stream = el('div', 'hub-stream');
       if (!msgs.length && !pend.length) {
         stream.append(el('div', 'note', '在下面的输入框里说就行：新需求会直接记下；问进度、列一串待办、说“最多同时做 2 个”，会在这里回你。'));
@@ -7175,9 +7190,12 @@
       if (hubKey !== lastHubKey) {
         const isFirst = !lastHubKey || !lastHubKey.startsWith(folder + ':');
         lastHubKey = hubKey;
-        // instant with talk-in.js: the bubbles glide from where they stood, the new one unfolds from its corner
-        requestAnimationFrame(() => { scrollChatScroll(isFirst || Boolean(window.TalkIn)); window.TalkIn?.play(stream, before, 'hub:' + folder, [ui.messages]); });
-      } else window.TalkIn?.play(stream, before, 'hub:' + folder, [ui.messages]);
+        const sent = pend.some(n => !before?.has(n.dataset.id));
+        if (isFirst || follow || sent) scrollChatScroll(isFirst || Boolean(window.TalkIn));
+        else ui.chatScroll.scrollTop = scrollTop;
+      } else ui.chatScroll.scrollTop = scrollTop;
+      // Finish the redraw before the next paint; a delayed frame could scroll a different project or flash an unanimated bubble.
+      window.TalkIn?.play(stream, before, 'hub:' + folder, [ui.messages], ui.chatScroll);
       return;
     }
 

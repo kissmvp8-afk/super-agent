@@ -33,6 +33,7 @@ const PAGE_FILES = new Map([
   '../renderer/floor-steps.js', '../renderer/floor-steps.css',   // a floor's step checklist, as on the computer
   '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
   '../renderer/thread-links.js', '../renderer/thread-links.css',   // requests hung under the coordinator's words, and its blue pills
+  '../renderer/chat-surface.css',   // shared, static conversation backdrop; theme/accessibility settings come from each page
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
 const PAGE_TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',

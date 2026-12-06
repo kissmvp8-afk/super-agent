@@ -74,6 +74,9 @@ jobs:
       - name: Disk file drops into chat (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/chat-attachments-e2e.js
+      - name: Message motion and continuous sending (Linux; scripted AI)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/talk-in-e2e.js
       - name: GitHub window test (Linux; a fake gh, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/github-e2e.js
@@ -120,6 +123,9 @@ jobs:
       - name: Disk file drops into chat (macOS)
         if: runner.os == 'macOS'
         run: node test/chat-attachments-e2e.js
+      - name: Message motion and continuous sending (macOS; scripted AI)
+        if: runner.os == 'macOS'
+        run: node test/talk-in-e2e.js
       - name: Package check (macOS .app zip)
         if: runner.os == 'macOS'
         env:
