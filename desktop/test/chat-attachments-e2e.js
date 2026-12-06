@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { _electron, expect } = require('playwright/test');
 const { Settings } = require('../src/settings');
 const DESKTOP = path.resolve(__dirname, '..');
@@ -11,6 +12,9 @@ const DESKTOP = path.resolve(__dirname, '..');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-drop-e2e-'));
   const bin = path.join(root,'bin'), home = path.join(root,'home'), data = path.join(root,'data'), project = path.join(root,'附件项目');
   for(const dir of [bin,home,data,project]) fs.mkdirSync(dir);
+  // Keep the fixture PATH isolated but use CI's configured Python, not macOS's possibly older system Python.
+  const python = execFileSync('python3',['-c','import sys; print(sys.executable)'],{encoding:'utf8'}).trim();
+  fs.symlinkSync(python,path.join(bin,'python3'));
   fs.writeFileSync(path.join(home,'.profile'), `export PATH='${bin}':"$PATH"\n`);
   const log = path.join(root,'read.jsonl'), fail = path.join(root,'fail'), hold = path.join(root,'hold');
   fs.writeFileSync(path.join(bin,'claude'), `#!${process.execPath}
@@ -46,7 +50,54 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
       node.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));
     },files);
     const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6uCEAAAAASUVORK5CYII=';
-    await drop('#assistant-form',[{name:'说明.md',text:'拖入的真实内容'},{name:'照片.png',base64:png,type:'image/png'}]);
+    // Chromium creates genuine disk-backed File objects and performs hit testing; no injected DOM drop events here.
+    const cdp = await page.context().newCDPSession(page);
+    await page.evaluate(() => {
+      window.nativeDrags = [];
+      for (const type of ['dragenter','dragleave','dragend','drop']) window.addEventListener(type, event => {
+        window.nativeDrags.push({type, trusted:event.isTrusted, files:event.dataTransfer?.files.length, target:event.target.id || event.target.tagName});
+      }, true);
+    });
+    const nativeHover = async (selector, files) => {
+      const target = page.locator(selector);
+      await target.scrollIntoViewIfNeeded();
+      const box = await target.boundingBox();
+      assert.ok(box, 'drop target is visible: ' + selector);
+      const data = {items:[], files, dragOperationsMask:1};
+      const drag = {x:box.x+box.width/2, y:box.y+box.height/2, data};
+      for (const type of ['dragEnter','dragOver']) await cdp.send('Input.dispatchDragEvent', {type,...drag});
+      return drag;
+    };
+    const nativeDrop = async (selector, files, accepted = true) => {
+      const drag = await nativeHover(selector, files);
+      if (accepted) await expect(page.locator('.chat-drop-hint:visible')).toHaveText('松开即可添加文件或图片');
+      await cdp.send('Input.dispatchDragEvent', {type:'drop',...drag});
+      await expect(page.locator('.chat-drop-hint:visible')).toHaveCount(0);
+    };
+    const nativeFolder = path.join(root,'拖入的文件 资料'); fs.mkdirSync(nativeFolder);
+    const nativeText = path.join(nativeFolder,'说明.md'), nativeImage = path.join(nativeFolder,'照片.png');
+    fs.writeFileSync(nativeText,'拖入的真实内容'); fs.writeFileSync(nativeImage,Buffer.from(png,'base64'));
+    await nativeDrop('#assistant-input',[nativeText,nativeImage]);
+    await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(2);
+    console.log('native disk files into textarea: ok');
+    await page.getByRole('button',{name:'移除 说明.md',exact:true}).click();
+    await page.getByRole('button',{name:'移除 照片.png',exact:true}).click();
+    const cancelled = await nativeHover('#home-hero p',[nativeText]);
+    await expect(page.locator('#home .chat-drop-hint')).toBeVisible();
+    await page.screenshot({path:path.join(root,'drop-hint.png')});
+    // Move off the conversation before cancelling. CDP dragCancel alone ends the source-side protocol
+    // without dispatching a target-side DOM dragleave (unlike leaving a window in Finder).
+    const outside = await page.locator('#page-title').boundingBox();
+    await cdp.send('Input.dispatchDragEvent',{type:'dragOver',x:outside.x+outside.width/2,y:outside.y+outside.height/2,data:cancelled.data});
+    await expect(page.locator('#home .chat-drop-hint')).toBeHidden();
+    await cdp.send('Input.dispatchDragEvent',{type:'dragCancel',...cancelled});
+    await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(0);
+    await nativeDrop('#home-hero p',[nativeText,nativeImage]);
+    await expect(page.locator('#assistant-input')).toBeFocused();
+    const drags = await page.evaluate(()=>window.nativeDrags);
+    assert.ok(drags.some(e=>e.type==='dragenter' && e.trusted && e.files===0),'native hover has a protected, empty FileList');
+    assert.ok(drags.some(e=>e.type==='drop' && e.trusted && e.files===2),'native drop supplies disk-backed files');
+
     await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(2);
     await expect(page.locator('#assistant-send')).toBeEnabled();
     await page.screenshot({path:path.join(root,'attachments.png')});
@@ -59,7 +110,23 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     assert.equal(reads.at(-1).files[1].bytes,png);
     assert.equal(await page.evaluate(()=>localStorage.getItem('assistant.talk').includes('base64')),false);
     assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0);
-    await drop('#assistant-form',[{name:'保留.txt',text:'重试时仍在'}]);
+    // The large message area is a drop target too. A header is not; dropping there must never navigate.
+    await nativeDrop('#assistant-thread .assistant-turn.ai',[nativeText]);
+    await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(1);
+    await page.getByRole('button',{name:'移除 说明.md',exact:true}).click();
+    const beforeUrl = page.url();
+    await nativeDrop('#page-title',[nativeText],false);
+    assert.equal(page.url(),beforeUrl);
+    await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(0);
+    await nativeDrop('#assistant-input',[nativeFolder]);
+    await expect(page.locator('.toast').last()).toContainText('暂不支持整个文件夹');
+    await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(0);
+    // Some sources expose files only through items; capture them before the event's data store closes.
+    await page.locator('#assistant-thread').evaluate(node=>{
+      const dt=new DataTransfer(); dt.items.add(new File(['重试时仍在'],'保留.txt',{type:'text/plain'}));
+      Object.defineProperty(dt,'files',{value:[]});
+      node.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));
+    });
     fs.writeFileSync(fail,'1');
     await page.locator('#assistant-input').fill('这份附件是什么？');
     await page.locator('#assistant-send').click();
@@ -103,6 +170,11 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     // The project input uses the same picker/drop pipeline; a pure question with an attachment reaches the AI.
     await page.locator('.project-open').filter({hasText:'附件项目'}).click();
     await expect(page.locator('#composer')).toBeVisible();
+    await nativeDrop('#status-note', [nativeImage]);
+    await expect(page.locator('#input')).toBeFocused();
+    await expect(page.locator('#composer-refs .ref-thumb')).toHaveCount(1);
+    await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(0);
+    await page.getByRole('button',{name:'移除 照片.png',exact:true}).click();
     await page.locator('#ref-picker').setInputFiles({name:'数据.csv',mimeType:'text/csv',buffer:Buffer.from('step,brake\n1,0.5')});
     await expect(page.locator('#composer-refs .ref-thumb')).toHaveCount(1);
     await page.locator('#input').fill('这份数据是什么？');
@@ -127,7 +199,9 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     await page.locator('.fl-floor.t-research .fl-floor-main').click();
     await page.evaluate(()=>window.finishChatRead());
     await expect(page.locator('#composer-refs')).toBeHidden();
-    await drop('#composer',[{name:'研究待发.txt',text:'只属于研究层'}]);
+    const floorFile = path.join(nativeFolder,'研究待发.txt'); fs.writeFileSync(floorFile,'只属于研究层');
+    await nativeDrop('#chat-scroll',[floorFile]);
+    await expect(page.locator('#input')).toBeFocused();
     await expect(page.locator('#composer-refs')).toContainText('研究待发.txt');
     await page.locator('.project-open').filter({hasText:'附件项目'}).click();
     await expect(page.locator('#composer-refs')).toContainText('项目待发.txt');
@@ -140,6 +214,8 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     assert.match(result.floorReply.text,/ref-1.png/);
     const request=await page.evaluate(()=>window.superAgent.submitRequest('做一个参考附件的小页面',[{name:'需求.md',dataUrl:'data:text/markdown;base64,'+btoa('requirements')} ]));
     assert.equal((await page.evaluate(id=>window.superAgent.listAttachments(id),request.id))[0].name,'需求.md');
+    assert.equal(fs.readFileSync(nativeText,'utf8'),'拖入的真实内容');
+    assert.equal(fs.readFileSync(nativeImage).toString('base64'),png);
     assert.deepEqual(errors,[]);
     console.log('chat attachments e2e: ok; screenshot: '+path.join(root,'attachments.png'));
   } finally { fs.rmSync(hold,{force:true}); await app.close(); }

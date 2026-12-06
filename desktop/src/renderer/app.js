@@ -825,7 +825,7 @@
     }
   }
   const updateHomeSend = () => { helperUi.send.disabled = homeFiles?.reading() || (!helperUi.input.value.trim() && !homeFiles?.items().length); };
-  homeFiles = window.ChatAttachments.bind({ form: helperUi.form, strip: $('assistant-refs'), input: helperUi.input,
+  homeFiles = window.ChatAttachments.bind({ form: helperUi.form, dropZone: $('home'), strip: $('assistant-refs'), input: helperUi.input,
     picker: $('assistant-file-picker'), add: $('assistant-file-add'), changed: updateHomeSend,
     error: showToast, preview: openShot });
   helperUi.input.addEventListener('input', () => { updateHomeSend(); autoGrow(helperUi.input, 200); });
@@ -6551,7 +6551,7 @@
 
   // ---- Files and photos: one bounded draft per project/floor conversation -------------------
   const updateProjectSend = () => { ui.send.disabled = projectFiles?.reading() || (!ui.input.value.trim() && !projectFiles?.items().length); };
-  projectFiles = window.ChatAttachments.bind({ form: ui.composer, strip: ui.composerRefs, input: ui.input,
+  projectFiles = window.ChatAttachments.bind({ form: ui.composer, dropZone: ui.chat, strip: ui.composerRefs, input: ui.input,
     picker: ui.refPicker, add: ui.refAdd, key: () => (state.project?.folder || '') + '\0' + (selectedFloor || ''),
     changed: updateProjectSend, error: words => { ui.error.textContent = words; }, preview: openShot });
 
