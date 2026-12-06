@@ -232,7 +232,7 @@ async function main() {
     // building itself or by a sentence to the project assistant
     await page.locator('#side-building .fl-floor').first().waitFor();
     assert.equal(await page.locator('#floor-nav').isHidden(), true, 'no floor strip');
-    assert.equal(await page.locator('#side-building button:not(.fl-floor-main):not(.fl-fold):not(.fl-fold-all)').count(), 0, 'the building has no buttons but its floors and the fold arrows');
+    assert.equal(await page.locator('#side-building button:not(.fl-floor-main):not(.fl-fold):not(.fl-fold-all):not(.building-close)').count(), 0, 'the building has no buttons but its floors, the fold arrows and its own close');
     assert.equal(await page.locator('.fl-floor').count(), 1);
     // 2. A research floor (with nothing built yet, it takes the place of the empty ground floor). Then a build floor on top of it, a
     //    shell for later (the tool that uses the results). Each in one sentence; the assistant guesses the kind from the words.
@@ -283,6 +283,18 @@ async function main() {
     await page.locator('.fl-fold-all', { hasText: '全部展开' }).click();
     await page.locator('.fl-lobby-glass').waitFor();
     assert.equal(await page.locator('.fl-floor.is-folded').count(), 0);
+    // (2026-12-05) the whole building is a side panel that folds away into a thin strip on the right edge, and comes back from it
+    await page.locator('#building-close').click();
+    await page.locator('#side-building').waitFor({ state: 'hidden' });
+    await page.locator('#building-rail').waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem('side.building.v2')), '0', 'remembered folded');
+    await page.mouse.move(400, 300);
+    await page.waitForTimeout(700);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no sideways scroll once folded');
+    await shot('1-整栋楼收起.png');
+    await page.locator('#building-rail').click();
+    await page.locator('#side-building .fl-floor').first().waitFor();
+    assert.equal(await page.locator('#building-rail').isHidden(), true);
     // An unplugged project folder stays in the list, dimmed, without an error under it.
     const listed = await page.evaluate(() => window.superAgent.listProjects());
     assert.equal(listed.find(p => p.name === '离线项目').error, null);
