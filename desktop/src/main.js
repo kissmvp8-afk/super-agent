@@ -2121,7 +2121,7 @@ function registerActions() {
     listMessages: async folder => {
       const at = folder || projectInfo()?.folder;
       if (at) sayHeldReports(at);   // the phone opened the conversation: what was kept while away is said now, as one summary
-      return at && projectStore ? projectStore.get(at).messages : [];
+      return at && projectStore ? projectMessages(at) : [];
     },
     routeChoice: (folder, message, choice) => routeChoice(folder || projectInfo()?.folder, message, choice),
     launchSuggestions: async (folder, messageId, indices) => {
@@ -2140,38 +2140,16 @@ function registerActions() {
     shot: async (request, module, which) => (artifacts ? artifacts.image(request, module, which) : null),
     muted: folder => Boolean(projectStore && folder && projectStore.get(folder).pacing.notifyMode === 'quiet'),
 
-    // A seed made a project: a new folder under 文稿/Super Agent 项目 (the user's choice, 2026-11-26), opened, with the seed as its
-    // first request; the planning happens there.
+    // Cached clients may still send a seed. It builds the project and hands the idea to its coordinator;
+    // only that coordinator's confirmed project card becomes the first planning request.
     // repo: the user said yes to 「在 GitHub 上建个私有仓库放代码」, with this name (null: no). A repository that could not be made does
     // not stop the project; it says why, and 「放到 GitHub」 on the project page tries again.
     foundProject: async (seed, { repo = null, topic = null } = {}) => {
-      const plan=topic ? {...(building.offices.previews?.get(seed.core) || require('./research-topic').topicPlan(seed.core)),...(topic.directions?{directions:topic.directions}:{})} : null;
-      const paper=plan ? require('./paper').options(topic) : null;
-      const home = path.join(app.getPath('documents'), 'Super Agent 项目');
-      fs.mkdirSync(home, { recursive: true });
-      let folder = path.join(home, seed.name);
-      for (let n = 2; fs.existsSync(folder); n++) folder = path.join(home, seed.name + ' ' + n);
-      fs.mkdirSync(folder);
-      settings.setProject(folder);
-      if (repo !== null) settings.setGithubRepo(true);
-      let link = null, githubError = null;
-      if (repo !== null) {
-        try {
-          link = (await github.publish(folder, { name: repo || seed.repo || seed.name, description: seed.core,
-            readme: '# ' + seed.name + '\n\n' + seed.core + '\n' + (seed.who ? '\n给谁用：' + seed.who + '\n' : '') + '\n由 Super Agent 建立。\n' })).link;
-        } catch (error) {
-          githubError = 'GitHub 仓库没建成：' + (error.message || error) + '。可以稍后在项目里点「放到 GitHub」再试。';
-        }
-      }
-      if (plan) {
-        const result=await building.topics.confirm(folder,plan,paper);
-        const request=building.floors.floor(folder,result.floors[0]).seed;
-        send('phone:changed',{kind:'requests',request});
-        return {folder,name:path.basename(folder),request,github:link,githubError};
-      }
-      const item = await submitRequest(folder, coordinator.seedRequest(seed), null);
-      send('phone:changed', { kind: 'requests', request: item.id });
-      return { folder, name: path.basename(folder), request: item.id, github: link, githubError };
+      const directions = topic && (topic.directions || building.offices.previews?.get(seed.core)?.directions);
+      const research = topic ? { ...require('./paper').options(topic),
+        ...(directions ? { directions: require('./research-rooms').directions(directions) } : {}) } : null;
+      const card = ideas.legacy(seed, research);
+      return ideaAction('confirm', null, {id:card.id,version:card.status === 'grown' ? ideas.cards[card.id].accepted : card.version}, {repo});
     },
     githubView: async () => ({ ...(await github.view()), repoDefault: settings.githubRepo }),
     mergePr: async request => mergeWith(request, async () => true),
@@ -2220,7 +2198,7 @@ function registerActions() {
       const folder = scope && folderForIdea(scope);
       const inside = folder && fs.realpathSync(folder);
       if (inside && roots.every(root => root === inside || root.startsWith(inside + path.sep))) return true;
-      return confirmExternal('允许这一次将灵感卡和总管笔记写入 Obsidian？',
+      return confirmExternal('允许这一次将卡片和总管笔记写入 Obsidian？',
         (card.status === 'archived' ? '把原卡移入归档：' : '同步：') + card.title + '\n' + roots.join('\n'));
     },
     model:async (prompt,scope,readable = () => true,{light = false, text = '', turns = 0, attachmentKey = null} = {}) => {
@@ -2244,7 +2222,15 @@ function registerActions() {
     },
     plant:ideaActions.planter({building,backend:requireBackend,folderFor:folderForIdea,home:()=>path.join(app.getPath('documents'),'Super Agent 项目'),
       settings,projectStore,attachReferences:(source,request)=>attachments?.attachFrom(source,request),log:(folder,m)=>projectStore.appendMessage(folder,m),notify:(folder,request)=>{ send('floors:changed',{folder,request});tellPhone('requests',request); },
+      receive:(card,folder,scope)=>ideas.receive(card,folder,scope),
       publish:async (folder,name,description)=>(await github.publish(folder,{name,description,readme:'# ' + path.basename(folder) + '\n\n' + description + '\n'})).link}),
+    projectCard:(card,userText)=>{
+      const folder=folderForIdea(card.scope);
+      if (!folder) return;
+      if (userText) projectStore.appendMessage(folder,{role:'user',text:userText});
+      projectStore.appendMessage(folder,{role:'coordinator',kind:'project-card',projectCard:card.id,text:card.reply || '项目卡已更新。'});
+      send('coordinator:changed',{folder});tellPhone('requests');
+    },
   });
   // Private copies of chat attachments (attachments.js) are cleaned up without asking: whatever a request, a chat message, an
   // idea card or a research topic still names stays; the rest goes after 14 quiet days, oldest first while over 1 GiB.
@@ -2264,10 +2250,28 @@ function registerActions() {
   }
   setTimeout(() => sweepAttachments().catch(() => {}), 5 * 60000).unref();
   setInterval(() => sweepAttachments().catch(() => {}), 12 * 3600 * 1000).unref();
-  function ideaAction(action,scope,ref,options) {
+  async function ideaAction(action,scope,ref,options) {
     if (scope != null && (typeof scope !== 'string' || !folderForIdea(scope))) throw new Error('项目暂未连接');
-    if (!['list','read','archive','sync','confirm'].includes(action)) throw new Error('不支持的操作');
-    return ideas.act(action,scope || null,ref,options);
+    if (!['list','read','archive','sync','confirm','prepare'].includes(action)) throw new Error('不支持的操作');
+    if (action === 'prepare') return ideas.prepare(scope,ref);
+    const result=await ideas.act(action,scope || null,ref,options);
+    if (action === 'confirm' && result.intake) {
+      const card=ideas.cards[result.intake.id];
+      await ideas.prepare(result.project,{id:card.id,version:card.version});
+    }
+    return result;
+  }
+  function projectMessages(folder) {
+    const messages=projectStore.get(folder).messages;
+    const last=new Map(messages.filter(m=>m.projectCard).map(m=>[m.projectCard,m.id]));
+    const scope=projectId(folder);
+    return messages.map(m=>{
+      if (!m.projectCard) return m;
+      const c=ideas.cards[m.projectCard];
+      const {projectCard,...rest}=m;
+      return last.get(projectCard)===m.id && c?.scope===scope
+        ? {...rest,projectCard:require('./idea-inbox').view(c)} : rest;
+    });
   }
   handle('ideas:card',ideaAction);
   // The project assistant above the projects list: the same answer as the phone's first page (phone.js askAssistant), with each
@@ -2888,6 +2892,7 @@ function registerActions() {
       folder,
       name: path.basename(folder) || folder,
       ...p,
+      messages: projectMessages(folder),
       busy: coordRunning.has(folder),
       overview,
       coordinatorJob,
@@ -3291,7 +3296,7 @@ function registerActions() {
       if (!floor && pendingCards.isPendingAsk(cleanText)) return pendingTurn(project, cleanText);
       // 「你好」「谢谢」「好的」: answered at once, no AI (coordinator.smallTalk; an 「好的」 to a question still goes to the AI)
       const lastSaid = projectStore.get(project.folder).messages.filter(m => m.role === 'coordinator' && m.kind !== 'note').at(-1);
-      const small = floor ? null : coordinator.smallTalk(cleanText, lastSaid);
+      const small = floor || ideas.pending(projectId(project.folder)) ? null : coordinator.smallTalk(cleanText, lastSaid);
       if (small) {
         projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
         const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'answer', text: small });
@@ -3354,6 +3359,13 @@ function registerActions() {
     offerProfessional(project.folder, floor, cleanText);
     const withImages = Array.isArray(images) && images.length > 0;
     const quickTuning = attachmentKey ? { pureCommand: false, patch: {}, rules: [], memoryDecisions: [], descriptions: [] } : coordinator.parseTuning(cleanText);
+    const intake = !floor && ideas.pending(projectId(project.folder));
+    if (intake && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
+      const selected=ref?.id ? ideas.card(ref.id,intake.scope,ref.version) : intake;
+      const result=await ideas.turn({text:cleanText,scope:intake.scope,ref:{id:selected.id,version:selected.version},attachmentKey});
+      send('coordinator:changed',{folder:project.folder});
+      return {hub:await projectHubView(project.folder),reply:result,created:null,state:appState()};
+    }
     // With a floor picked the user talks to that floor itself, not through the project 总管 (floor-talk.js). A short setting
     // command is still the project's and is handled below without any AI.
     if (targetFloor && !quickTuning.pureCommand) return floorTurn(project, targetFloor, cleanText, withImages ? images : null, quickTuning, attachmentKey);

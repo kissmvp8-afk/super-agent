@@ -11,11 +11,19 @@ const { roleTask } = require('./custom-roles');
 const { hash } = require('./experts');
 
 function handoff(c) {
-  return c.title + '：' + c.facts.first.value + '。\n\n' + background(c);
+  return c.title + '：' + (c.facts.first?.value || c.facts.problem?.value || c.understanding) + '。\n\n' + background(c);
 }
 
 // All paths and destinations come from the main process. The client confirms a revision, never a folder or a new seed.
-function planter({ building, backend, folderFor, home, settings, log, notify, publish, projectStore = null, attachReferences = () => {} }) {
+function planter({ building, backend, folderFor, home, settings, log, notify, publish, projectStore = null, attachReferences = () => {}, receive }) {
+  async function publishOnce(c, folder, save) {
+    if (c.options.repo === null || c.target || c.repoAttempted) return;
+    c.repoAttempted = true;
+    save();
+    try { c.github = await publish(folder, c.options.repo || c.repo || c.title, c.understanding); }
+    catch { c.githubError = '项目已建好。GitHub 仓库可以在项目里重新连接。'; }
+    save();
+  }
   return async (c, save) => {
     let folder = c.target && folderFor(c.target);
     if (c.target && !folder) throw new Error('原项目未连接，接回后可以继续交接');
@@ -43,14 +51,24 @@ function planter({ building, backend, folderFor, home, settings, log, notify, pu
         throw new Error('上次创建的项目位置已改变，请先在电脑核对');
       settings.setProject(folder);
     }
+    if (!c.scope) {
+      if (!receive) throw new Error('项目总管尚未连接，交接资料已保留，请稍后重试');
+      const card = receive(c, folder, projectId(folder));
+      building.experts.seat(folder, card.id, PROJECT);
+      await publishOnce(c, folder, save);
+      notify(folder, null);
+      return { folder, project: projectId(folder), name: path.basename(folder), request: null,
+        intake: { id: card.id, version: card.version }, github: c.github || null, githubError: c.githubError || null };
+    }
     const body = handoff(c);
     const floors = building.floors;
     let request;
-    if (c.research && !c.target) {
+    if (c.research && (!c.target || c.establish)) {
       const plan = topicPlan(c.facts.first.value);
+      if (c.topic?.directions) plan.directions = c.topic.directions;
       if (c.attachmentKey) plan.attachmentKey = c.attachmentKey;
       for (const t of plan.tasks) t.text += '\n\n' + body;
-      const result = await building.topics.confirm(folder, plan, paperOptions({}));
+      const result = await building.topics.confirm(folder, plan, paperOptions(c.topic || {}));
       request = floors.floor(folder, result.floors[0]).seed;
     } else {
       if (c.addFloor && !c.placedFloor) {
@@ -78,7 +96,7 @@ function planter({ building, backend, folderFor, home, settings, log, notify, pu
     }
     building.experts.seat(folder, c.id, PROJECT);
     for (const p of c.experts) building.experts.seat(folder, request, p.id);
-    // Bridge 小区总管 -> 项目总管 so the project coordinator starts with full structured brief & pitfalls.
+    // Only a project coordinator's confirmed card becomes the standing project brief and a planning request.
     // Only fields still blank are filled: a brief the person already wrote for an existing project stays as it is.
     if (projectStore && typeof projectStore.setBrief === 'function') {
       try {
@@ -112,16 +130,7 @@ function planter({ building, backend, folderFor, home, settings, log, notify, pu
       dedupeKey: 'idea:' + c.id,
     });
     // Publishing is an optional, separately selected action. An indeterminate remote result must not be replayed after a crash.
-    if (c.options.repo !== null && !c.target && !c.repoAttempted) {
-      c.repoAttempted = true;
-      save();
-      try {
-        c.github = await publish(folder, c.options.repo || c.repo || c.title, c.understanding);
-      } catch {
-        c.githubError = '项目已建好。GitHub 仓库可以在项目里重新连接。';
-      }
-      save();
-    }
+    await publishOnce(c, folder, save);
     notify(folder, request);
     return {
       folder,

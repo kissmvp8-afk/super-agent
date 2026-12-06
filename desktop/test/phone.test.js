@@ -680,6 +680,40 @@ test('the idea assistant: a passing thought is talked into a seed, an idea for a
   }
 });
 
+test('project cards reach the phone without private state; creating a project is distinct from starting its first request', async () => {
+  const t = await setup({ allowStart: false });
+  const folder = '/Users/someone/secret/记账', project = projectId(folder), calls = [];
+  const card = { id: 'project-idea-1', version: 2, title: '喝水记录', kind: 'project', prepared: true,
+    ready: true, status: 'open', scope: project, missing: [], action: '确认项目卡，交给规划', seed: { core: '记录每天喝水量' },
+    attachmentKey: 'private-reference', vault: '/private/notes', originals: ['private original'] };
+  Object.assign(t.actions, {
+    folderFor: id => id === project ? folder : null,
+    listMessages: async () => [{ id: 'm1', role: 'coordinator', kind: 'project-card', text: '项目卡整理好了。', projectCard: card }],
+    ideas: async (action, scope, ref) => {
+      calls.push({ action, scope, ref });
+      return action === 'confirm' ? { project, name: '喝水记录', request: scope ? 'new-request' : null } : card;
+    },
+  });
+  try {
+    const token = await t.pair(), api = (action, body) => t.call('POST', '/api/' + action, { token, body });
+    const shown = await api('messages', { project });
+    assert.equal(shown.json[0].projectCard.id, card.id);
+    assert.equal(shown.json[0].projectCard.seed.core, card.seed.core);
+    assert.doesNotMatch(shown.text, /private-reference|private\/notes|private original/);
+    const ref = { id: card.id, version: card.version };
+    assert.equal((await api('ideas', { action: 'confirm', ref: { id: 'idea-1', version: 1 } })).json.request, null);
+    assert.equal((await api('ideas', { action: 'prepare', project, ref })).status, 200);
+    const blocked = await api('ideas', { action: 'confirm', project, ref });
+    assert.equal(blocked.status, 403);
+    assert.equal(calls.length, 2, 'a phone without start permission cannot create the planning request');
+    assert.equal((await api('ideas', { action: 'prepare', project: 'another-project', ref })).status, 404);
+    t.link.allowStart = true;
+    const made = await api('ideas', { action: 'confirm', project, ref });
+    assert.equal(made.json.request, 'new-request');
+    assert.deepEqual(calls.at(-1), { action: 'confirm', scope: project, ref });
+  } finally { await t.cleanup(); }
+});
+
 test('an idea is read from the AI only between its marks, and a seed needs a name and its heart', () => {
   const coordinator = require('../src/coordinator');
   assert.equal(coordinator.parseIdeaOutput('no marks'), null);

@@ -460,15 +460,25 @@ async function main() {
     assert.ok(fs.existsSync(path.join(vault,'Super Agent','tita-论文','论文',topic[2].seed,paper.paper.bundle.revision,'chapters','05.tex')));
     const seedProject=await page.evaluate(()=>window.superAgent.foundProject({name:'新课题',core:'对比 tita 的制动方案',who:'研究人员'},null,{format:'markdown',chapters:['方法','实验']}));
     assert.equal(seedProject.name,'新课题');
+    assert.equal(seedProject.request,null);
+    assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0);
+    const seededRequest=await page.evaluate(async()=>{
+      const api=window.superAgent;await api.sendCoordinator('你定吧');
+      const card=(await api.projectHub()).messages.findLast(m=>m.projectCard)?.projectCard;
+      return api.ideaCard('confirm',card.scope,{id:card.id,version:card.version});
+    });
     const seeded=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
     assert.deepEqual(seeded.map(f=>f.template),['survey','research','writing']);
     assert.deepEqual(seeded.at(-1).paper,{format:'markdown',chapters:['方法','实验']});
-    assert.equal(seeded[0].seed,seedProject.request);
+    assert.equal(seeded[0].seed,seededRequest.request);
     // The district supervisor uses the same three-floor engine with the actual frozen request on each floor.
     const grown = await page.evaluate(async()=>{
       const api=window.superAgent, first=await api.askAssistant('想研究一台机器人能不能自己上楼梯');
       const ready=await api.askAssistant('你定吧',null,[],{id:first.card.id,version:first.card.version});
       const result=await api.ideaCard('confirm',null,{id:ready.card.id,version:ready.card.version});
+      if((await api.listRequests()).length)throw new Error('district handoff must not start work');
+      const card=(await api.projectHub()).messages.findLast(m=>m.projectCard)?.projectCard;
+      await api.ideaCard('confirm',card.scope,{id:card.id,version:card.version});
       return {result,known:ready.card.known,floors:(await api.listFloors()).floors,items:await api.listRequests(),hub:await api.projectHub()};
     });
     assert.deepEqual(grown.floors.map(f=>f.template),['survey','research','writing']);

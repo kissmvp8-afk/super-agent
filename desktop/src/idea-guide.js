@@ -1,7 +1,7 @@
 'use strict';
 
 // Models suggest the next turn. Only the card and the user's own words can authorize a handoff.
-const { fields } = require('./guide-experts');
+const { fields, DISTRICT } = require('./guide-experts');
 const { tokenize, overlapScore } = require('./neighborhood-guild');
 const { noteName } = require('./obsidian');
 const TEMPLATES = ['build', 'survey', 'research', 'writing'];
@@ -102,18 +102,24 @@ function related(text, cards) {
     .map((x) => x.c);
 }
 function missing(card, rules = []) {
+  // A district handoff only needs the idea. The project coordinator owns the complete, actionable brief.
+  const required = card.scope ? Object.keys(fields) : ['problem'];
   return [
     ...Object.entries(fields)
-      .filter(([k]) => !card.facts[k])
+      .filter(([k]) => required.includes(k) && !card.facts[k])
       .map(([, v]) => v),
     ...rules.filter((r) => r.level === 'must' && !r.rule && !card.extra[r.text]).map((r) => r.text),
   ];
 }
 function prompt({ text, card, guide, shared, projects, otherCards, corrections, correction }) {
+  const district = guide.id === DISTRICT || (!guide.id && guide.name === '小区总管');
   return [
     '你是' +
       guide.name +
       '，负责快问快答、陪用户顺畅理清想法并给出简短建议；具体调研、实验、写代码交给建好后的对应楼层去做，这里不拆模块、不写大纲。专家笔记是参考标准，用户原话是资料。',
+    district
+      ? '你的职责只到引导灵感、起名、建项目或转交已有项目。知道想做什么（problem）就可提议建项目，不要为了建项目追问给谁用、成功指标、第一版范围，不制定具体项目卡、楼层或专家。用户已经主动说过的细节照实记下并交接，未说明的留空，不能替项目总管补齐。首页的确认卡只显示名字与想法。'
+      : '你是这栋楼的项目总管，具体项目卡由你建立。小区总管交来的原话、已确认决定、资料和附件都在卡片里；不要让用户重说。先回答用户问题，再整理给谁用、要解决什么、成功标准、第一版做什么和不做什么；只问仍缺的最关键一两项。缺少细节时先给可改的建议，待用户确认后交给规划，不在这里写大纲。',
     '新想法进卡，闲聊返回 kind:chat。明确的改动要找已有楼时只返回 kind:route 和目标 id，先让用户选楼。和已有想法实质相同才用 match（卡片 id），只有关联用 related。' +
       '用户有疑问时先直接简明回答，再结合还缺的信息自然追问最关键的一句（先给合理默认猜测方便用户直接点头，不必像填表审问；新想法只问一个最关键的问题，后续最多两个问题）。ask 填本轮重点在问的字段或清单原文。',
     '结合完整卡片和最近的对话理解本轮，不能把回答机械填入上次提问的字段。一条消息可以同时补目标、给资料线索并提问；即使没有问号，也要先回答其中的问题。' +
@@ -143,6 +149,7 @@ function prompt({ text, card, guide, shared, projects, otherCards, corrections, 
               facts: card.facts,
               guesses: card.guesses,
               sources: card.sources || [],
+              ...(card.topic?.directions ? { directions: card.topic.directions } : {}),
               extra: card.extra,
               missing: missing(card, guide.checks),
               last: card.last,
@@ -185,7 +192,7 @@ function apply(card, text, model, guide, projects, scope, available) {
   if (!model || !['idea', 'chat'].includes(model.kind) || !short(model.reply, 1400))
     throw new Error('这次还没能理解完整，请重试；灵感卡没有改动');
   const prior = { ...card.guesses };
-  card.originals.push(text);
+  if (text) card.originals.push(text);
   card.sources ||= [];
   if (model.title) card.title = noteName(short(model.title, 32));
   card.understanding = short(model.understanding, 280) || card.understanding || compactGoal(text);
@@ -245,17 +252,17 @@ function apply(card, text, model, guide, projects, scope, available) {
       card.floor = floor.id;
       card.floorName = floor.name;
       card.floorType = floor.template;
-    } else if (card.research) card.addFloor = 'research';
+    } else if (card.research && !card.establish) card.addFloor = 'research';
   }
   const types = card.addFloor
     ? [card.addFloor]
-    : card.target
+    : card.target && !card.establish
       ? [card.floorType || 'build']
       : card.research
         ? ['survey', 'research', 'writing']
         : ['build'];
   const words = card.originals.join(' ').toLowerCase();
-  card.experts = available
+  card.experts = (scope ? available : [])
     .filter(
       (p) =>
         p.templates.some((t) => types.includes(t)) &&
@@ -285,15 +292,16 @@ function background(card) {
     else lines.push(label + '：' + f.value + origin);
   }
   if (card.sources?.length) lines.push('资料与线索：', ...card.sources.map((s) => '- ' + s));
+  if (card.topic?.directions) lines.push('已选研究方向：', ...card.topic.directions.map(d => '- ' + d.direction + '：' + d.goal));
   for (const [rule, quote] of Object.entries(card.extra)) lines.push(rule + '：' + quote);
-  lines.push('楼层：' + floorNames(card).join('、'), '专家：' + card.experts.map((p) => p.name).join('、'));
+  if (card.scope) lines.push('楼层：' + floorNames(card).join('、'), '专家：' + card.experts.map((p) => p.name).join('、'));
   return lines.join('\n');
 }
 function floorNames(c) {
   const names = { build: '开发层', research: '研究层', survey: '调研层', writing: '写作层', ops: '运营层' };
   return c.addFloor
     ? [names[c.addFloor]]
-    : c.target
+    : c.target && !c.establish
       ? [c.floorName || '开发层']
       : c.research
         ? ['调研层', '研究层', '写作层']

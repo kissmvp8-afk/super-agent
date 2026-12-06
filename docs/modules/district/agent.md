@@ -8,6 +8,7 @@
 | --- | --- |
 | “我的项目都怎么样了”，小区改名 | 桌面 `assistant:ask` 和手机首页共用 [phone.js](../../../desktop/src/phone.js) 的 `askAssistant`。[neighborhood.js](../../../desktop/src/neighborhood.js) 的 `buildingBrief` 汇总一栋楼，[attention.js](../../../desktop/src/attention.js) 的 `districtReport` 汇总各楼的进度、待办和花费。改名从 [main.js](../../../desktop/src/main.js) 的 `district:set-name` 到 [settings.js](../../../desktop/src/settings.js) 的 `setDistrictName`。 |
 | “记个想法，下次接着聊”，确认建楼或加到已有项目 | [idea-guide.js](../../../desktop/src/idea-guide.js) 的 `prompt / parse` 让 AI 理解上下文，`apply` 校验并保存结构化事实，`missing` 检查交接条件。[idea-inbox.js](../../../desktop/src/idea-inbox.js) 的 `IdeaInbox.turn` 保存对话，`act` 处理确认和归档。[idea-actions.js](../../../desktop/src/idea-actions.js) 的 `planter` 才把已定背景交到目标项目。桌面入口是 `ideas:card`，两端共用 [idea-box.js](../../../desktop/src/renderer/idea-box.js)。 |
+| “具体项目卡由项目总管建立” | 小区只需知道 `problem`，首页只显示名称和想法；`planter` 创建项目后经 `IdeaInbox.receive` 交原话、事实、来源和附件，不提交需求。`prepare` 使用项目总管 AI 整理 `kind:project` 卡片；`pending` 让项目续聊先补卡片。项目卡确认后才提交需求或创建研究课题三层。[main.js](../../../desktop/src/main.js) 的 `ideaAction / projectMessages` 负责接线，旧 `foundProject` 入口也必须经过此交接。 |
 | “这句话是补充，还是另开需求” | [main.js](../../../desktop/src/main.js) 的 `coordinator:send` → `coordinatorTurn`；[coordinator.js](../../../desktop/src/coordinator.js) 的 `routeRequest` 检查未完成需求，`pickCoordinatorJob` 选总管；需要用户选择时由 `coordinator:route-choice` 回到原消息。[project-store.js](../../../desktop/src/project-store.js) 的 `routeQuestion`、`attachSupplement` 管理这段关联。 |
 | “一口气说了几件事”“这件另外做”“先放三天” | [request-split.js](../../../desktop/src/request-split.js) 的 `parseSplit` 整理跨层需求；[request-scope.js](../../../desktop/src/request-scope.js) 的 `checkScope`、`parseOutOfScope` 识别范围外工作；[request-snooze.js](../../../desktop/src/request-snooze.js) 的 `pickTarget` 定位暂缓对象。记住选择用 `ProjectStore.snooze`。自然语言代替按钮的动作在 [assistant-intents.js](../../../desktop/src/assistant-intents.js)。 |
 | “为什么电脑、手机、楼门口的待办数不同” | [attention.js](../../../desktop/src/attention.js) 的 `requestNeeds` 将需求状态变成待办，`districtView` 统一按楼分组。待办在总管对话里的展示用 [pending-cards.js](../../../desktop/src/pending-cards.js) 的 `cardsFor`；新卡去重用 [card-push.js](../../../desktop/src/card-push.js) 的 `fresh`。决定卡片自身状态在 [decision-cards.js](../../../desktop/src/decision-cards.js)。 |
@@ -17,7 +18,9 @@
 
 **理解需求的边界。** 卡片续聊（包括“好”、混合回答和已齐全卡片的修改）都要调用总管 AI；重复投递同一条已处理消息可重用回执。`related` 只找关联候选，不靠关键词把句子填进 `asked`，也不按字数或轮数补满事实。AI 分别返回 `facts`、`sources`、`guesses`、`reply`；“你定吧”返回 `accept:{mode:'delegate',fields,quote}`，确认旧建议返回 `mode:'confirm'`。`apply` 校验字段和引文，只允许确认先前存在的建议；猜测不自动变事实。模型回复不合格式或离线时保留原卡和输入，走重试。旧卡更正用 `correction` + 明确的字段更新或 `null`，不做关键词批量迁移。`new:true` 明确另开卡；有 `ref` 时即使本轮含“想做”也先把原卡交给 AI 理解。最终建楼、权限和预算仍走原门禁。
 
-**数据归属。** 项目的简报、对话、补充和暂缓日期由 `ProjectStore` 存在桌面私有目录的 `projects-coord.json`。灵感卡在 `ideas.json`，由 `IdeaInbox.sync` 同步到用户的 Obsidian 灵感箱。公告栏是各项目状态的只读汇总，处理动作必须写回对应需求、楼层或预算账本。
+**数据归属。** 项目的简报、对话、补充和暂缓日期由 `ProjectStore` 存在桌面私有目录的 `projects-coord.json`。灵感卡和项目卡共用 `ideas.json`；项目卡 `scope` 是项目 id、`origin` 指原灵感，稳定 id 防止重试重复建卡。消息只存 `projectCard` id，`projectMessages` 只在最新一条消息附上实时卡片，不复制业务状态。`IdeaInbox.sync` 分别同步到 Obsidian 的 `Super Agent/灵感箱/` 和 `Super Agent/项目卡/`，只改标记内。项目卡不计入首页灵感数。公告栏是各项目状态的只读汇总，处理动作必须写回对应需求、楼层或预算账本。
+
+**交接门槛。** 小区不能用完整的项目清单阻止建项目；项目总管必须先整理项目卡，给谁用、问题、成功标准和第一版范围齐全且经用户确认后才交规划。`ideas:card` / 手机 `ideas` 的 `prepare` 只重试整理；`confirm` 在小区建项目，在项目内交规划。手机后者须有 `allowStart`。AI 离线保留已建项目和原卡，不提前开工；已有项目的手写简报不覆盖。
 
 **排查例子。** 项目里的补充被当成新需求时，先在 `routeRequest` 看输入的未完成需求，再看 `coordinatorTurn` 选中的分支，最后核对 `ProjectStore` 中的提问是否仍绑定原消息。
 
@@ -26,6 +29,7 @@
 ```sh
 node --test desktop/test/project-coordinator.test.js desktop/test/request-split.test.js desktop/test/request-scope.test.js desktop/test/request-snooze.test.js
 node --test desktop/test/idea-inbox.test.js desktop/test/neighborhood.test.js desktop/test/pending-cards.test.js desktop/test/card-push.test.js desktop/test/decision-cards.test.js
-# 真实窗口 + 测试模型：IEEE 来源 → 95% 目标 + FPS 提问；解析失败保留输入和原卡
+node --test desktop/test/project-intake.test.js desktop/test/phone.test.js
+# 真实窗口 + 测试模型：小区建楼 → 项目卡；IEEE 来源 → 95% 目标 + FPS 提问；解析失败保留输入和原卡
 cd desktop && xvfb-run -a node test/idea-intake-e2e.js
 ```
