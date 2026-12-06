@@ -154,8 +154,8 @@ details[open]::details-content { height: auto; opacity: 1; }
 @keyframes rise { from { opacity: 0; translate: 0 8px; } }
 @keyframes surface { from { opacity: 0; translate: 0 8px; } }
 @keyframes unfold { from { opacity: 0; translate: 0 -4px; } }
-/* a new line in a conversation (小区总管, 项目总管, a floor, a new request) unfolds from its bubble's corner while the rest glide up:
-   talk-in.js does it with the Web Animations API, so a redraw never replays it and settle.js leaves it alone */
+/* talk-in.js owns conversation entrances and layout shifts. It transfers the running Web Animations to replacement nodes;
+   keep CSS entrances off bubbles, so settle.js cannot restart or finish their motion during a redraw. */
 .home-hero > * { animation: arrive var(--motion-slow) var(--ease-out) both; }
 .home-hero > p { animation-delay: calc(var(--stagger) * 1); }
 .home-hero > .home-nudge { animation-delay: calc(var(--stagger) * 2); }

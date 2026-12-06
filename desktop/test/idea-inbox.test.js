@@ -627,3 +627,107 @@ test('信息还没齐时，AI 回复里说「可以建成项目/开工」的句�
   assert.doesNotMatch(d.last, /开工|建成项目/);
   assert.match(d.last, /还差/);
 });
+test('已有成功标准时，用户点头确认总管补充的第二条标准（如 ≥30 FPS）必须合并写入灵感卡', async (t) => {
+  const { inbox, services } = fixture(t);
+  // Seed a card that already has one confirmed success criterion and all other fields filled.
+  services.model = async () =>
+    marked({
+      kind: 'idea',
+      reply: '之前只把“检测准确率达到95%以上”记进了成功标准。你看直接把“实时检测帧率 ≥30 FPS（越高越好）”作为第二条成功标准，可以吗？',
+      facts: {
+        who: { value: '机组少人化改进', quote: '机组少人化改进' },
+        problem: { value: '飞行员疲劳检测', quote: '飞行员疲劳检测' },
+        first: { value: '基于YOLO跑通基础检测原型', quote: '基于YOLO跑通基础检测原型' },
+        skip: { value: '暂不涉及机载硬件适配', quote: '暂不涉及机载硬件适配' },
+        success: { value: ['检测准确率达到95%以上'], quote: '检测准确率达到95%以上' },
+      },
+      guesses: {
+        success: ['实时检测帧率 ≥30 FPS（越高越好）'],
+      },
+    });
+  const a = await inbox.turn({
+    text: '我想做个飞行员疲劳检测，给机组少人化改进用，基于YOLO跑通基础检测原型，暂不涉及机载硬件适配，检测准确率达到95%以上',
+  });
+  assert.equal(a.card.seed.success, '检测准确率达到95%以上');
+
+  // Case 1: Model uses accept.confirm on already-populated success field
+  services.model = async () =>
+    marked({
+      kind: 'idea',
+      reply: '好，已将“实时检测帧率 ≥30 FPS（越高越好）”正式记入成功标准。',
+      accept: { mode: 'confirm', fields: ['success'], quote: '好的' },
+    });
+  const b = await inbox.turn({ text: '好的', ref: a.card });
+  assert.match(b.card.seed.success, /检测准确率达到95%以上/);
+  assert.match(b.card.seed.success, /30 FPS/);
+  assert.match(b.card.known, /30 FPS/);
+
+  // Case 2: Previous reply proposed ≥30 FPS without writing guesses.success, and model puts it in facts with quote "好的"
+  const guide = require('../src/idea-guide');
+  const c = {
+    originals: ['检测准确率达到95%以上'],
+    facts: {
+      who: { value: '飞行员', source: '用户说的', quote: '飞行员' },
+      problem: { value: '疲劳检测', source: '用户说的', quote: '疲劳检测' },
+      first: { value: 'YOLO 原型', source: '用户说的', quote: 'YOLO 原型' },
+      skip: { value: '硬件适配', source: '用户说的', quote: '硬件适配' },
+      success: { value: ['检测准确率达到95%以上'], source: '用户说的', quote: '检测准确率达到95%以上' },
+    },
+    guesses: {},
+    sources: [],
+    extra: {},
+    corrections: [],
+    related: [],
+    experts: [],
+    asked: null,
+    missing: [],
+    last: '你看直接把“实时检测帧率 ≥30 FPS（越高越好）”作为第二条成功标准，可以吗？',
+  };
+  guide.apply(
+    c,
+    '好的',
+    {
+      kind: 'idea',
+      reply: '好，已将“实时检测帧率（FPS）达到 ≥30 FPS（越高越好）”正式记入成功标准。',
+      facts: {
+        success: {
+          value: ['检测准确率达到95%以上', '实时检测帧率（FPS）达到 ≥30 FPS（越高越好）'],
+          quote: '好的',
+        },
+      },
+    },
+    { checks: [] },
+    [],
+    null,
+    [],
+  );
+  assert.equal(c.facts.success.value.length, 2);
+  assert.match(c.facts.success.value[1], /30 FPS/);
+});
+
+test('用户点头确认时，旧的没再提过的猜测不能覆盖用户自己说过的答案', () => {
+  const guide = require('../src/idea-guide');
+  const base = () => ({
+    originals: ['给机组用'],
+    facts: { who: { value: '机组成员', source: '用户说的', quote: '机组' } },
+    guesses: { who: '航空公司运控' },
+    sources: [], extra: {}, corrections: [], related: [], experts: [], asked: null, missing: [],
+    last: '那第一步先跑通 YOLO 检测原型，可以吗？',
+  });
+  const c = base();
+  guide.apply(c, '可以', { kind: 'idea', reply: '好的。', accept: { mode: 'confirm', fields: ['who'], quote: '可以' } }, { checks: [] }, [], null, []);
+  assert.equal(c.facts.who.value, '机组成员');
+  // When the replacement was the suggestion shown last turn, agreeing does replace it.
+  const d = base();
+  d.last = '用的人改成“航空公司运控”更合适，可以吗？';
+  guide.apply(d, '可以', { kind: 'idea', reply: '好的。', accept: { mode: 'confirm', fields: ['who'], quote: '可以' } }, { checks: [] }, [], null, []);
+  assert.equal(d.facts.who.value, '航空公司运控');
+  // A value the user states in the same turn wins over the agreement.
+  const e = base();
+  e.last = '用的人改成“航空公司运控”更合适，可以吗？';
+  guide.apply(e, '可以，不过用的人是安全部门', {
+    kind: 'idea', reply: '好的。', facts: { who: { value: '安全部门', quote: '安全部门' } },
+    accept: { mode: 'confirm', fields: ['who'], quote: '可以' },
+  }, { checks: [] }, [], null, []);
+  assert.equal(e.facts.who.value, '安全部门');
+});

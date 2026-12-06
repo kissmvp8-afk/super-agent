@@ -3,6 +3,13 @@
 // One attachment draft per conversation. Reading files and sending are mutually exclusive.
 window.ChatAttachments = (() => {
   const types = window.AttachmentTypes;
+  // During a native Finder/Explorer drag, files is protected (empty) until drop. Inspect types/items
+  // while hovering, and snapshot the actual File objects synchronously when the drop arrives.
+  const fileDrag = event => {
+    const data = event.dataTransfer;
+    return Array.from(data?.types || []).includes('Files') ||
+      Array.from(data?.items || []).some(item => item.kind === 'file') || Boolean(data?.files?.length);
+  };
   function read(files) {
     if (files.length > types.maxFiles) throw new Error('一次最多附带 4 个文件或图片');
     for (const file of files) {
@@ -36,13 +43,21 @@ window.ChatAttachments = (() => {
     box.append(icon, name, x);
     return box;
   }
-  function bind({ form, strip, input, picker, add, key = () => 'home', changed, error, preview }) {
+  function bind({ form, dropZone = form, strip, input, picker, add, key = () => 'home', changed, error, preview }) {
     const drafts = new Map();
     let queue = Promise.resolve(), reading = 0, busy = false, dragDepth = 0;
+    const hint = document.createElement('div');
+    hint.className = 'chat-drop-hint'; hint.hidden = true;
+    hint.textContent = '松开即可添加文件或图片'; hint.setAttribute('role', 'status');
+    dropZone.classList.add('chat-drop-zone'); dropZone.append(hint);
+    function clearDrag() {
+      dragDepth = 0; hint.hidden = true; form.classList.remove('drop-ready');
+    }
     const empty = [];
     const items = () => drafts.get(key()) || empty;
     let rendered = null, locked = null;
     function render() {
+      if (busy || (dragDepth && !dropZone.getClientRects().length)) clearDrag();
       strip.hidden = !items().length;
       if (rendered !== items() || locked !== (busy || reading > 0)) {
         rendered = items(); locked = busy || reading > 0;
@@ -75,20 +90,40 @@ window.ChatAttachments = (() => {
     input.addEventListener('paste', event => {
       if (event.clipboardData?.files.length) { event.preventDefault(); attach(event.clipboardData.files); }
     });
-    const fileDrag = event => Array.from(event.dataTransfer?.types || []).includes('Files');
-    form.addEventListener('dragenter', event => {
+    dropZone.addEventListener('dragenter', event => {
       if (!fileDrag(event)) return;
-      event.preventDefault(); dragDepth++; if (!busy) form.classList.add('drop-ready');
+      event.preventDefault(); dragDepth++;
+      if (!busy) { form.classList.add('drop-ready'); hint.hidden = false; }
     });
-    form.addEventListener('dragover', event => {
+    dropZone.addEventListener('dragover', event => {
       if (!fileDrag(event)) return;
       event.preventDefault(); event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
     });
-    form.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; form.classList.remove('drop-ready'); } });
-    form.addEventListener('drop', event => {
-      if (!fileDrag(event)) return;
-      event.preventDefault(); dragDepth = 0; form.classList.remove('drop-ready'); attach(event.dataTransfer.files);
+    dropZone.addEventListener('dragleave', event => {
+      // Cancelling an external drag can deliver dragleave with an already-cleared data store.
+      if (!dragDepth) return;
+      if (--dragDepth <= 0 || (event.relatedTarget && !dropZone.contains(event.relatedTarget))) clearDrag();
     });
+    dropZone.addEventListener('drop', event => {
+      if (!fileDrag(event)) return;
+      event.preventDefault(); clearDrag();
+      if (busy) { error('正在发送，请稍后再拖入文件'); return; }
+      try {
+        const data = event.dataTransfer, entries = Array.from(data.items || []);
+        if (entries.some(item => item.webkitGetAsEntry?.()?.isDirectory)) {
+          error('请拖入文件或图片，暂不支持整个文件夹'); return;
+        }
+        const files = data.files?.length ? Array.from(data.files)
+          : entries.filter(item => item.kind === 'file').map(item => item.getAsFile());
+        if (!files.length || files.some(file => !file)) { error('这次没读到拖入的文件，请再拖一次'); return; }
+        attach(files);
+        input.focus({ preventScroll: true }); // add a caption without another click; never steal focus after an async read
+      } catch {
+        error('读不到拖入的文件，请确认文件已下载到这台电脑');
+      }
+    });
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('blur', clearDrag);
     const binding = { items, render, reading: () => reading > 0, busy: () => busy,
       setBusy(value) { busy = value; render(); }, clear(at = key()) { drafts.delete(at); render(); }, key,
       // a sentence taken back or not sent gives its files back, unless that conversation already has new ones
@@ -98,7 +133,10 @@ window.ChatAttachments = (() => {
   }
   // A misplaced file drop must not replace the app with the dropped document.
   for (const name of ['dragover', 'drop']) window.addEventListener(name, event => {
-    if (Array.from(event.dataTransfer?.types || []).includes('Files')) event.preventDefault();
+    if (!fileDrag(event)) return;
+    // Outside the active conversation show the forbidden cursor, rather than pretending we accepted the file.
+    if (!event.defaultPrevented) event.dataTransfer.dropEffect = 'none';
+    event.preventDefault();
   });
   return { bind, read, tile };
 })();

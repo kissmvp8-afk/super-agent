@@ -6,8 +6,10 @@
 
 | 想找的功能单元 | 从这里开始 | 下一站 |
 | --- | --- | --- |
-| 对话拖入文件、图片，预览与移除 | [chat-attachments.js](../../../desktop/src/renderer/chat-attachments.js) 的 `bind/read/tile`，app.js 的 `homeFiles/projectFiles` | [attachment-types.js](../../../desktop/src/attachment-types.js) 共用格式与上限；[attachments.js](../../../desktop/src/attachments.js) 校验、保存和 `stageInto`。失败保留草稿，切项目/楼层不串附件。完整接线见 [对话附件](../../desktop-chat-attachments.md)。 |
+| 对话拖入文件、图片，预览与移除 | [chat-attachments.js](../../../desktop/src/renderer/chat-attachments.js) 的 `bind/read/tile`；app.js 的 `homeFiles/projectFiles` 把 `dropZone` 绑到整个 `home/chat`，不能只绑底部 form | [attachment-types.js](../../../desktop/src/attachment-types.js) 共用格式与上限；[attachments.js](../../../desktop/src/attachments.js) 校验、保存和 `stageInto`。失败保留草稿，切项目/楼层不串附件。`chat-attachments-e2e.js` 用 Chromium 拖放协议传磁盘文件；只派发 DOM drop 不能证明原生文件拖放。完整接线见 [对话附件](../../desktop-chat-attachments.md)。 |
 | 首页、切项目、项目总管对话、快速跳转 | [app.js](../../../desktop/src/renderer/app.js) 的 `goHome`、`goTo`、`renderProjectHub`、`renderCoordinatorMessage` | [quick-palette.js](../../../desktop/src/renderer/quick-palette.js) 显示 Cmd/Ctrl+K 结果，`buildPaletteItems` 在 app.js 准备条目。[idea-box.js](../../../desktop/src/renderer/idea-box.js) 管灵感卡，[thread-links.js](../../../desktop/src/renderer/thread-links.js) 管对话里的需求链接。 |
+| 消息发出、连续发送、刷新时保持动画与阅读位置 | [talk-in.js](../../../desktop/src/renderer/talk-in.js) 的 `snap/play`；app.js 的 `drawTalk/renderMessages/renderProjectHub/renderComposerQueue` | `snap` 保存位置与正在播放的动画，`play` 转交动画到新节点，位移与淡入分开计时；先批量测量再播放。`play` 第五参是实际滚动视口，屏外、后台和减少动态效果时不播放。`nearChatBottom` 决定是否跟随回复。[talk-queue.js](../../../desktop/src/renderer/talk-queue.js) 的 `run(item, id)/currentEntry` 保持排队到开始处理的气泡身份，勿改回固定的临时编号。手机目前未加载 TalkIn。 |
+| 聊天背景、输入框层次、明暗与辅助功能 | [chat-surface.css](../../../desktop/src/renderer/chat-surface.css) | 电脑与手机共用，颜色来自各自已有主题变量；电脑画在主面板，手机画在不接收点按的固定背景层。不要把背景放到消息列表上，不加动态渐变或滚动模糊。增加对比度、减少透明度和强制颜色时退回纯色。两端 HTML 与 phone.js 的 `PAGE_FILES` 都需加载。 |
 | 小区、公告栏、楼门旗子 | [neighborhood.js](../../../desktop/src/renderer/neighborhood.js) 的 `Neighborhood.mount`，顶部入口见 app.js 的 `renderAttention` | [city-model.js](../../../desktop/src/renderer/city-model.js) 画立体楼群，[city-street.js](../../../desktop/src/renderer/city-street.js) 画巡逻和旗子，[mascots.js](../../../desktop/src/renderer/mascots.js) 提供像素人物。待办的内容、去重和归属查主进程 [attention.js](../../../desktop/src/attention.js)。 |
 | 楼层办公室、模块房间、专家大堂 | app.js 的 `drawFloorOffice`、`renderOffice` → [building.js](../../../desktop/src/renderer/building.js) 的 `Building.mount` | [floors.js](../../../desktop/src/renderer/floors.js) 的 `FloorsView.mount` 组织楼层界面。[floor-steps.js](../../../desktop/src/renderer/floor-steps.js) 显示步骤。[office.js](../../../desktop/src/renderer/office.js) 画角色与消息。[expert-office.js](../../../desktop/src/renderer/expert-office.js) 的 `ExpertOffice.open` 打开专家公寓。 |
 | 大纲、开工、进度、验收和交付 | app.js 的 `openOutline`、`renderOutline`、`renderWork`、`renderDetail`、`renderDelivery` | [activity.js](../../../desktop/src/renderer/activity.js) 生成进度文字，[professional-view.js](../../../desktop/src/renderer/professional-view.js) 显示专业汇报，[friendly.js](../../../desktop/src/renderer/friendly.js) 解释错误与可选操作。 |
@@ -27,7 +29,11 @@ cd desktop
 node --test test/chat-attachments.test.js
 xvfb-run -a node test/chat-attachments-e2e.js
 node --test test/building-jobs.test.js test/thread-links.test.js test/talk-break.test.js
+node --test test/talk-in.test.js test/talk-queue.test.js
+xvfb-run -a node test/talk-in-e2e.js
 xvfb-run -a node test/e2e.js
 xvfb-run -a npx electron --no-sandbox test/browser-pane-e2e.js
 xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 ```
+
+`talk-in-e2e.js` 使用本地替身 AI，冻结真实 Electron 动画的播放位置，检查重画时位置、缩放和透明度连续，以及排队、重复发送、历史阅读、视口裁剪、后台和减少动态效果。它不测真实设备帧率。动画节奏参考 [Apple HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)：短促、克制、可中断；不复刻系统私有的 iMessage 参数。
