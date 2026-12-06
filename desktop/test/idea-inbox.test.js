@@ -705,3 +705,29 @@ test('已有成功标准时，用户点头确认总管补充的第二条标准�
   assert.match(c.facts.success.value[1], /30 FPS/);
 });
 
+test('用户点头确认时，旧的没再提过的猜测不能覆盖用户自己说过的答案', () => {
+  const guide = require('../src/idea-guide');
+  const base = () => ({
+    originals: ['给机组用'],
+    facts: { who: { value: '机组成员', source: '用户说的', quote: '机组' } },
+    guesses: { who: '航空公司运控' },
+    sources: [], extra: {}, corrections: [], related: [], experts: [], asked: null, missing: [],
+    last: '那第一步先跑通 YOLO 检测原型，可以吗？',
+  });
+  const c = base();
+  guide.apply(c, '可以', { kind: 'idea', reply: '好的。', accept: { mode: 'confirm', fields: ['who'], quote: '可以' } }, { checks: [] }, [], null, []);
+  assert.equal(c.facts.who.value, '机组成员');
+  // When the replacement was the suggestion shown last turn, agreeing does replace it.
+  const d = base();
+  d.last = '用的人改成“航空公司运控”更合适，可以吗？';
+  guide.apply(d, '可以', { kind: 'idea', reply: '好的。', accept: { mode: 'confirm', fields: ['who'], quote: '可以' } }, { checks: [] }, [], null, []);
+  assert.equal(d.facts.who.value, '航空公司运控');
+  // A value the user states in the same turn wins over the agreement.
+  const e = base();
+  e.last = '用的人改成“航空公司运控”更合适，可以吗？';
+  guide.apply(e, '可以，不过用的人是安全部门', {
+    kind: 'idea', reply: '好的。', facts: { who: { value: '安全部门', quote: '安全部门' } },
+    accept: { mode: 'confirm', fields: ['who'], quote: '可以' },
+  }, { checks: [] }, [], null, []);
+  assert.equal(e.facts.who.value, '安全部门');
+});

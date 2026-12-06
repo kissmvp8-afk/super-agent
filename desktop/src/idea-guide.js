@@ -214,6 +214,7 @@ function apply(card, text, model, guide, projects, scope, available) {
     throw new Error('这次还没能理解完整，请重试；灵感卡没有改动');
   const prior = { ...card.guesses };
   const prevLast = card.last || '';
+  const factsBefore = { ...card.facts };
   card.originals.push(text);
   card.sources ||= [];
   if (model.title) card.title = noteName(short(model.title, 32));
@@ -269,6 +270,11 @@ function apply(card, text, model, guide, projects, scope, available) {
         if (proposed && shownInPrev(proposed, prevLast, card.facts[key]?.value)) candidate = proposed;
       }
       if (!candidate) continue;
+      const existing = card.facts[key];
+      // Never let an agreement overwrite what the user said in this same turn, and only replace or extend an
+      // existing answer with a suggestion that was actually shown in the previous reply (not a stale guess).
+      if (existing && existing !== factsBefore[key]) continue;
+      if (existing && !shownInPrev(candidate, prevLast, key === 'success' ? existing.value : [])) continue;
       if (key === 'success' && card.facts.success?.value) {
         const merged = mergeSuccess(card.facts.success.value, candidate);
         if (merged) card.facts.success = { value: merged, source: '用户确认', quote: accept.quote };
