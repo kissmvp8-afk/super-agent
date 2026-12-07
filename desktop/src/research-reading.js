@@ -28,18 +28,19 @@ async function readInPasses({ goal, papers, ai, study, summary, read, onRead, si
   const selected = papers.filter((_, i) => ['read', 'reconstruct'].includes(choices[i].action));
   const originals = new Map();
   const readNotes = await study({ goal, papers: selected, ai, read, onRead, signal,
-    onSource: (paper, source) => originals.set(paper.link, source.text) });
+    onSource: (paper, source) => originals.set(paper, source.text) });
   let at = 0;
   const notes = papers.map((p, i) => {
     const chosen = choices[i];
     const note = ['read', 'reconstruct'].includes(chosen.action) ? readNotes[at++] : { ...summary(p), depth: '未读到' };
     return { ...note, reading: { pass: note.excerpt ? 2 : 1, ...chosen } };
   });
-  for (const note of notes.filter(n => n.reading.action === 'reconstruct' && n.excerpt)) {
+  for (const [i, note] of notes.entries()) {
+    if (note.reading.action !== 'reconstruct' || !note.excerpt) continue;
     signal.throwIfAborted();
     const raw = block(await ai('第三遍：只对这篇关键材料做思想上的重构，不运行实验，不声称已复现。'
       + '写清原研究的隐含假设、复现步骤、能区分竞争解释的检查、仍缺什么。无法从摘录得知的保持未知。'
-      + '\n课题：' + goal + '\n材料：' + note.title + '\n实际读到的材料（' + note.depth + '）：\n' + originals.get(note.link)
+      + '\n课题：' + goal + '\n材料：' + note.title + '\n实际读到的材料（' + note.depth + '）：\n' + originals.get(papers[i])
       + '\n返回 <<<RECONSTRUCTION_JSON 和 RECONSTRUCTION_JSON>>> 包住 {assumptions,recipe,checks,gaps}，四项均为文字。'), 'RECONSTRUCTION_JSON');
     note.reading.reconstruction = Object.fromEntries(['assumptions', 'recipe', 'checks', 'gaps'].map(k => [k, words(raw[k])]));
     note.reading.pass = 3;

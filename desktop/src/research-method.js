@@ -81,7 +81,7 @@ const STUDY_PROMPT = '可在路线图或下一轮 options 的方案中附 study:
 function freeze(state, round, at) {
   // The initial roadmap can describe the first run. Later plans must say whether they still confirm it;
   // a new option after seeing data must not silently inherit the old "confirm" label.
-  const design = round.plan.study || (state.rounds.length <= 1 ? state.roadmap?.study : undefined);
+  const design = round.plan.study || (state.rounds.filter(r => !r.imported).length <= 1 ? state.roadmap?.study : undefined);
   const value = { mode: design ? design.mode : 'unspecified', ...(design ? { design: copy(design) } : {}),
     thresholds: copy(state.roadmap.thresholds), protocol: state.protocol ? digest(state.protocol) : null,
     plan: { title: words(round.plan.title), what: words(round.plan.what) }, at };

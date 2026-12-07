@@ -31,7 +31,7 @@ const notebook = () => method.survey({ question: '怎样缩短刹车距离', bas
 test('three-pass reading selects actual sources, records deferred work, and never calls a reconstruction a replication', async () => {
   const calls = [], read = [];
   const texts = [quote + 'a'.repeat(1700) + '原文末尾写明不能跨地面泛化。', '与刹车无关的图像研究。'];
-  const papers = [{ title: '原始刹车研究', link: source, pdf: source }, { title: '不相关', link: 'https://example.org/skip' }];
+  const papers = [{ title: '原始刹车研究', link: source, doi: '10.1234/controlled', pdf: source }, { title: '不相关', link: 'https://example.org/skip' }];
   const notes = await fp.studyInPasses({ goal: 'tita 刹车', papers, signal: signal(), read: async url => {
     read.push(url); return { text: texts[0] };
   }, ai: async prompt => {
@@ -44,6 +44,7 @@ test('three-pass reading selects actual sources, records deferred work, and neve
     return tag('RECONSTRUCTION_JSON', { assumptions: '地面条件相同', recipe: '固定初态再比较制动', checks: '另换地面作判别', gaps: '尚未实际复现' });
   } });
   assert.deepEqual(read, [source]);
+  assert.equal(notes[0].link, 'https://doi.org/10.1234/controlled', 'a canonical citation URL must retain its original reading text');
   assert.equal(calls.length, 3);
   assert.equal(notes[0].reading.pass, 3);
   assert.match(notes[0].reading.reconstruction.gaps, /尚未/);
@@ -86,6 +87,8 @@ test('the existing roadmap and next-option parsers retain design; a round freeze
   engine.save(state);
   assert.deepEqual(new Research({ dir }).get('r').rounds[0].method, frozen);
   assert.equal(frozen.mode, 'explore'); assert.equal(frozen.design.test, '固定地面，比较初速度');
+  const takenOver = { roadmap: { thresholds, study: study() }, rounds: [{ n: 0, imported: true }, { n: 1, imported: true }] };
+  assert.equal(method.freeze(takenOver, { plan: { title: '接着已有成果', what: '本次第一次实验' } }, 1).mode, 'explore');
   engine._begin(state, { n: 2, plan: { title: '看完数据再探索', what: '换个新想法' } });
   assert.equal(state.rounds.at(-1).method.mode, 'unspecified', 'later exploratory work cannot silently inherit confirmation');
   const old = { roadmap: { thresholds }, rounds: [] };
