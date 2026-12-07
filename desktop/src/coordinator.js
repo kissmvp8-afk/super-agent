@@ -9,6 +9,7 @@
 const providers = require('./providers');
 const { dayLabel: snoozeDay } = require('./request-snooze');
 const requestSplit = require('./request-split');
+const { role } = require('./roles');
 
 const COORD_START = '<<<COORD_JSON';
 const COORD_END = 'COORD_JSON>>>';
@@ -430,7 +431,7 @@ function smallTalk(text, lastCoordinator = null) {
 
 function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst }) {
   return [
-    `你是项目「${projectName}」的长驻项目总管（Coordinator / 幕僚长）。你负责快问快答与精准分流，不在这里写长篇代码或亲自执行；需要调研、实验、开发、写作的重活，通过分流交给对应楼层去做。`,
+    `你是项目「${projectName}」的项目总管。\n${role('project')}`,
     '替用户把输入精准分流为以下 4 种动作之一（只选最合适的一个）：',
     '1. "answer"：用户在问问题、查进度、聊方案思路、提意见或补充背景线索，还没有要求立刻新建或改任务——直接在 reply 里简明直接地回答，不要强行建新任务。',
     '2. "route_existing"：用户是在追改、补充或反馈某个已有任务（见总览里带 [id] 的任务）——给出 target_request_id 和简明改动说明 instruction，不要重复新开任务。',
