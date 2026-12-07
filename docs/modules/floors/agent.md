@@ -18,6 +18,8 @@
 
 **数据归属。** `<userData>/floors.json` 由 `FloorStore` 保存楼层、需求 ID、楼层邮件和执行单。开发模块的工作步骤归 Python 的 [local_work.py](../../../super_agent/local_work.py) 管理；研究和文稿各有自己的需求状态。房间间的讨论在同一研究层内，与楼层邮件分开。
 
+**新项目转回旧项目。** `floor-mail.transferIdea` 在源、目标项目的现有 `mail` 中记同一交接编号和目标项目卡 id；原话、已确认内容和附件仍由 `ideas.json` 的项目卡保存，不在邮件重复存一份。入口、用户确认及空项目归档见 [总管模块](../district/agent.md)，验证在 `project-intake.test.js`。
+
 **排查例子。** 写作层拿不到已交付的数据时，用源层和目标层 ID 找到 `FloorTickets.view` 中的单，再查 `sharedData` 是否已命中、`delivered` 有没有回填。如果问的是先前的重开补单，按补单 ID 查 `floor-mail.deliver` 读取了哪份回执。
 
 **定向验证。** 从仓库根目录按改动选择。

@@ -17,7 +17,7 @@ const marked = (v) => ({ output: '<<<IDEA_JSON\n' + JSON.stringify(v) + '\nIDEA_
 // A scripted model, not the production fallback: lifecycle tests exercise explicit structured decisions.
 const defaults = { who: '你自己', problem: '记录信息', first: '先记录一条并查看', success: ['能保存并查看记录'], skip: '暂不扩展其他功能' };
 function sample(text) {
-  return text === '今天天气好' ? { kind: 'chat', reply: '今天心情不错。' } : text === '你定吧'
+  return ['今天天气好','谢谢'].includes(text) ? { kind: 'chat', reply: '今天心情不错。' } : text === '你定吧'
     ? { kind: 'idea', reply: '先按这些可改的建议，你看一眼再建。', guesses: defaults,
         accept: { mode: 'delegate', fields: Object.keys(defaults), quote: text } }
     : { kind: 'idea', reply: '我猜你想先自己用，对吗？', ask: 'who', guesses: { who: '你自己' },
@@ -36,7 +36,7 @@ function fixture(t) {
     experts,
     vault: () => vault,
     allowNotes: async () => true,
-    projects: async (scope) => projects.filter((p) => !scope || scope === p.id),
+    projects: async () => projects,
     model: async (p, _scope, _readable, opts) => {
       inputs.push(p);
       return marked(sample(opts.text));
@@ -60,7 +60,7 @@ test('一句话先落卡，换设备补齐，只能确认当前版本，重复�
   assert.equal(a.reply.match(/[？?]/g).length, 1);
   const note = path.join(vault, 'Super Agent', '灵感箱', inbox.cards[a.card.id].file);
   assert.ok(fs.readFileSync(note, 'utf8').includes(raw));
-  assert.equal((await inbox.turn({ text: raw })).card.id, a.card.id);
+  assert.equal((await inbox.turn({ text: raw, ref: {id:a.card.id,version:a.card.version-1} })).card.id, a.card.id);
   const desktop = new IdeaInbox(file, services);
   const res = await askAssistant(
     { listProjects: async () => [], appState: async () => ({}), guideIdea: (i) => desktop.turn(i) },
@@ -153,7 +153,7 @@ test('手改专家笔记下次生效；问题过多就地只留第一个、不�
   assert.match(fs.readFileSync(archived, 'utf8'), /只有家人知情/);
   assert.equal(experts.get(DISTRICT).ideas.archived, 1);
 });
-test('沟通习惯跨楼，楼里的想法和手写场合只有本楼看得到', async (t) => {
+test('沟通习惯跨楼；其他楼的摘要仅供关系判断，手写口味不跨楼', async (t) => {
   const { inbox, projects, services, experts, vault } = fixture(t);
   const [a, b] = projects;
   const x = await inbox.turn({ scope: a.id, text: '想做个克制风格的工具' });
@@ -168,7 +168,10 @@ test('沟通习惯跨楼，楼里的想法和手写场合只有本楼看得到',
   };
   await inbox.turn({ scope: b.id, text: '想试试一个新的展板' });
   assert.ok(seen.includes(sharedSetting));
-  assert.doesNotMatch(seen, /大胆的橙色|克制风格/);
+  assert.doesNotMatch(seen, /大胆的橙色/);
+  assert.match(seen, /克制风格/);
+  const notes = JSON.parse(seen.split('工作笔记 ')[1].split('\n')[0]);
+  assert.doesNotMatch(JSON.stringify(notes), /克制风格/);
   await assert.rejects(inbox.act('read', b.id, x.card), /没有这张卡/);
   const again = await inbox.turn({ scope: a.id, text: '想研究机器人' });
   assert.ok(seen.includes('大胆的橙色'));
@@ -184,7 +187,7 @@ test('不把闲聊变成项目，离线或拒绝外写仍可续聊；相关新�
   assert.equal(a.card.research, true);
   assert.ok(!fs.existsSync(path.join(vault, 'Super Agent', '灵感箱')));
   services.model = async () =>
-    marked({ kind: 'idea', title: '稳定性', related: [a.card.id], reply: '上楼梯之后也要站稳，对吗？' });
+    marked({ kind: 'idea', title: '稳定性', new: true, related: [a.card.id], reason: '同一台机器人，但另研究站立稳定性。', reply: '上楼梯之后也要站稳，对吗？' });
   const b = await inbox.turn({ text: '想研究 tita 上楼梯后的稳定性' });
   assert.notEqual(a.card.id, b.card.id);
   assert.deepEqual(b.card.related, [a.card.id]);
@@ -613,7 +616,7 @@ test('AI 判断是否另开想法；提问里出现“想做”不会自动换�
   const b = await inbox.turn({text:'我想做这个是不是很难',ref:a.card});
   assert.equal(b.card.id,a.card.id);
   assert.equal(inbox.list().length,1);
-  services.model = async () => marked({kind:'idea',new:true,title:'天气提醒',reply:'这是另一个想法，先单独记下来。',facts:{problem:{value:'天气提醒',quote:'天气提醒'}}});
+  services.model = async () => marked({kind:'idea',new:true,reason:'天气提醒与记录喝水是两个不同方向。',title:'天气提醒',reply:'这是另一个想法，先单独记下来。',facts:{problem:{value:'天气提醒',quote:'天气提醒'}}});
   const c = await inbox.turn({text:'再想做个天气提醒',ref:b.card});
   assert.notEqual(c.card.id,a.card.id);
   assert.deepEqual(inbox.cards[a.card.id].originals,['想做个记录喝水的东西','我想做这个是不是很难']);
@@ -736,4 +739,153 @@ test('用户点头确认时，旧的没再提过的猜测不能覆盖用户自�
     accept: { mode: 'confirm', fields: ['who'], quote: '可以' },
   }, { checks: [] }, [], null, []);
   assert.equal(e.facts.who.value, '安全部门');
+});
+
+const promptJSON = (prompt, label) => JSON.parse(prompt.split(label + ' ')[1].split('\n')[0]);
+
+test('换说法的延伸由 AI 并回旧卡：摘要包含已确认要点和最近原话，不按第一句字词选择', async t => {
+  const { inbox, services } = fixture(t);
+  const first = await inbox.turn({text:'想做个记录喝水的东西'});
+  const raw = inbox.cards[first.card.id];
+  raw.facts.who = {value:'我的父亲',source:'用户说的',quote:'我的父亲'};
+  raw.originals.push('我的父亲', '他常常忘记补水');
+  const distractor = await inbox.turn({text:'想给宠物做相册'});
+  let calls = 0;
+  services.model = async (prompt, scope, validate) => {
+    calls++;
+    const old = promptJSON(prompt, '同一灵感箱里的其他想法').find(c => c.id === first.card.id);
+    assert.equal(old.known.who,'我的父亲');
+    assert.deepEqual(old.recent,['想做个记录喝水的东西','我的父亲','他常常忘记补水']);
+    assert.match(prompt, /延伸、补充和换一种说法默认并入旧卡/);
+    const answer = marked({kind:'idea',match:old.id,reason:'仍是帮父亲养成补水习惯，增加温柔提醒。',
+      reply:'这还是父亲的补水小工具，我把提醒补在原想法里。',facts:{first:{value:'渴之前轻轻提示一下',quote:'渴之前轻轻提示一下'}}});
+    assert.equal(validate(answer.output).match,old.id);
+    return answer;
+  };
+  const result = await inbox.turn({text:'渴之前轻轻提示一下',ref:distractor.card});
+  assert.equal(result.card.id,first.card.id);
+  assert.equal(result.card.version,first.card.version+1);
+  assert.equal(inbox.cards[first.card.id].facts.who.value,'我的父亲');
+  assert.equal(inbox.cards[first.card.id].facts.first.value,'渴之前轻轻提示一下');
+  assert.deepEqual(inbox.cards[distractor.card.id].originals,['想给宠物做相册']);
+  assert.equal(result.card.relationReason,'仍是帮父亲养成补水习惯，增加温柔提醒。');
+  assert.equal(inbox.list().length,2);
+  assert.equal(calls,1);
+});
+
+test('归档卡可被识别：拿不准先问一句，明确接着聊才重开，并保留笔记手写部分', async t => {
+  const { inbox, services, vault } = fixture(t);
+  const first = await inbox.turn({text:'想做个记录喝水的东西'});
+  const raw = inbox.cards[first.card.id];
+  const note = path.join(vault,'Super Agent','灵感箱',raw.file);
+  fs.appendFileSync(note,'\r\n手写：别改这一行。\t\r\n');
+  await inbox.act('archive',null,first.card);
+  const archived = path.join(path.dirname(note),'归档',raw.file);
+  const before = fs.readFileSync(archived);
+  const state = JSON.stringify(inbox.cards);
+  services.model = async (prompt, scope, validate) => {
+    const old = promptJSON(prompt,'同一灵感箱里的其他想法')[0];
+    assert.equal(old.status,'archived');
+    assert.equal(old.title,raw.title);
+    assert.equal(old.summary,raw.understanding);
+    assert.equal(old.recent,undefined);
+    const answer = marked({kind:'chat',uncertain:true,reason:'像之前放下的补水想法，但不清楚是否要重启。',
+      reply:'是接着之前归档的补水想法聊吗？'});
+    validate(answer.output);
+    return answer;
+  };
+  const question = await inbox.turn({text:'上回那件事能接着弄吗'});
+  assert.equal(question.card,undefined);
+  assert.equal(JSON.stringify(inbox.cards),state);
+  assert.equal(question.reply.match(/[?？]/g).length,1);
+  assert.deepEqual(fs.readFileSync(archived),before);
+  services.model = async prompt => {
+    assert.deepEqual(promptJSON(prompt,'首页最近的聊天（仅作上下文，AI 的话不是用户已确认的要求）'),[
+      {role:'me',text:'上回那件事能接着弄吗'},{role:'ai',text:question.reply},
+    ]);
+    return marked({kind:'idea',match:raw.id,reason:'用户明确要继续原来的补水工具。',reply:'好，接着原来的想法。'});
+  };
+  const resumed = await inbox.turn({text:'对，就是那个',history:[{role:'me',text:'上回那件事能接着弄吗'},{role:'ai',text:question.reply}]});
+  assert.equal(resumed.card.id,raw.id);
+  assert.equal(resumed.card.status,'open');
+  assert.equal(fs.existsSync(archived),false);
+  assert.ok(fs.readFileSync(note,'utf8').endsWith('\r\n手写：别改这一行。\t\r\n'));
+  assert.deepEqual(resumed.card.originals,['想做个记录喝水的东西','对，就是那个']);
+});
+
+test('完全无关的新想法即使用词高度重合也不硬挂相关，特别不会被当成否定', async t => {
+  const { inbox, services } = fixture(t);
+  const old = await inbox.turn({text:'想做个机器人刹车训练数据分析工具'});
+  services.model = async () => marked({kind:'idea',new:true,related:[],reason:'这是机器人主题电影海报，和实验分析工具是不同方向。',
+    reply:'特别大胆的电影海报，单独记下来。',facts:{problem:{value:'机器人刹车训练电影海报要特别大胆',quote:'机器人刹车训练电影海报要特别大胆'}}});
+  const next = await inbox.turn({text:'机器人刹车训练电影海报要特别大胆',ref:old.card});
+  assert.notEqual(next.card.id,old.card.id);
+  assert.deepEqual(next.card.related,[]);
+  assert.deepEqual(inbox.cards[old.card.id].related,[]);
+  assert.match(next.card.known,/特别大胆/);
+});
+
+test('已建项目的旧灵感仍可比对，归到已有项目不改旧卡、不额外建卡', async t => {
+  const { inbox, services, projects } = fixture(t);
+  const first = await inbox.turn({text:'想做个喝水提醒'});
+  services.plant = async c => ({project:projects[0].id,name:projects[0].name,request:null});
+  await inbox.act('confirm',null,first.card);
+  const before = JSON.stringify(inbox.cards);
+  services.model = async (prompt, scope, validate) => {
+    const old = promptJSON(prompt,'同一灵感箱里的其他想法')[0];
+    assert.equal(old.status,'grown');
+    assert.equal(old.project,projects[0].id);
+    assert.deepEqual(old.recent,['想做个喝水提醒']);
+    const answer = marked({kind:'route',target:old.project,reason:'提醒时间是已有喝水项目的补充。',reply:'这是原来喝水项目的补充，交给它的项目总管。'});
+    validate(answer.output);
+    return answer;
+  };
+  const out = await inbox.turn({text:'傍晚也要轻轻提醒'});
+  assert.deepEqual(out.choices,[{project:projects[0].id,name:projects[0].name}]);
+  assert.equal(JSON.stringify(inbox.cards),before);
+});
+
+test('闲聊只取最近 30 句且总长有上限；用户原话可作依据，AI 自己的话不能变成已确认要求', async t => {
+  const guide = require('../src/idea-guide');
+  const history = Array.from({length:40},(_,i) => ({role:i%2?'ai':'me',text:'第'+i+'句'}));
+  assert.equal(guide.conversation(history).length,30);
+  assert.deepEqual(guide.conversation(history)[0],history[10]);
+  const long = guide.conversation(history.map(m => ({...m,text:m.text+'甲'.repeat(2000)})));
+  assert.equal(long.reduce((n,m) => n+m.text.length,0),6000);
+  assert.ok(long.every(m => m.text.length<=800));
+  assert.ok(long.at(-1).text.startsWith('第39句'));
+  const { inbox, services } = fixture(t);
+  const last = [{role:'me',text:'给退休的父亲用'},{role:'ai',text:'那就必须用红色背景'}];
+  services.model = async prompt => {
+    assert.deepEqual(promptJSON(prompt,'首页最近的聊天（仅作上下文，AI 的话不是用户已确认的要求）'),last);
+    return marked({kind:'idea',reply:'记下给父亲用的补水工具。',facts:{who:{value:'给退休的父亲用',quote:'给退休的父亲用'},
+      first:{value:'必须用红色背景',quote:'必须用红色背景'},problem:{value:'做个补水工具',quote:'做个补水工具'}}});
+  };
+  const out = await inbox.turn({text:'做个补水工具',history:last});
+  assert.equal(inbox.cards[out.card.id].facts.who.value,'给退休的父亲用');
+  assert.equal(inbox.cards[out.card.id].facts.first,undefined);
+});
+
+test('不确定归属时不改事实、不自动开工；错误关联编号直接报错，原卡保持不变', async t => {
+  const { inbox, services } = fixture(t);
+  const first = await inbox.turn({text:'想做个喝水提醒'});
+  const facts = structuredClone(inbox.cards[first.card.id].facts);
+  services.model = async () => marked({kind:'idea',uncertain:true,reason:'不确定要延伸还是另开。',reply:'这次还接着原来的工具吗？',
+    facts:{problem:{value:'另做一个',quote:'另做一个'}},new:true,related:[]});
+  const question = await inbox.turn({text:'另做一个',ref:first.card});
+  assert.equal(question.card.id,first.card.id);
+  assert.equal(question.card.ready,false);
+  assert.deepEqual(inbox.cards[first.card.id].facts,facts);
+  await assert.rejects(inbox.act('confirm',null,question.card),/先回答/);
+  const before = JSON.stringify(inbox.cards);
+  for (const decision of [
+    {match:'nonexistent',reason:'不存在的卡'},
+    {new:true,related:['another-scope'],reason:'跨灵感箱编号'},
+    {kind:'route',target:'nonexistent',reason:'不存在的项目'},
+    {new:true},
+  ]) {
+    services.model = async () => marked({kind:'idea',reply:'记下了。',...decision});
+    await assert.rejects(inbox.turn({text:'先这样',ref:question.card}),/卡片|记录|项目|理由/);
+    assert.equal(JSON.stringify(inbox.cards),before);
+  }
 });

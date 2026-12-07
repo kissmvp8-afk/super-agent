@@ -983,3 +983,46 @@ test('the Android app\'s notifications: it turns them on, then fetches what was 
     assert.equal((await api('inbox', { after: 0 })).status, 403);
   } finally { await t.cleanup(); }
 });
+
+test('首页的普通聊天和同名项目也交给 AI 判断，历史原样交给共用的限长流程', async () => {
+  const { askAssistant } = require('../src/phone');
+  const history=[{role:'me',text:'上次的饮水工具'},{role:'ai',text:'想加什么？'}];
+  const seen=[];
+  const a={guideIdea:async input=>{seen.push(input);return{reply:'这是原想法的补充。',links:[],choices:[]};},
+    listProjects:async()=>{throw Error('不该先按项目名字路由');}};
+  for(const text of ['谢谢','喝水记录里再加一项','我觉得特别好']) await askAssistant(a,{text,history});
+  assert.equal(seen.length,3);
+  assert.ok(seen.every(x=>x.history===history));
+});
+
+test('手机项目卡可选转回或继续新建，转回不需要开工权限，也不泄露文件夹和资料句柄', async () => {
+  const t=await setup({allowStart:false});
+  const folder='/Users/someone/new', oldFolder='/Users/someone/old';
+  const project=projectId(folder), old=projectId(oldFolder), calls=[];
+  const card={id:'project-new',version:3,title:'急停研究',kind:'project',prepared:true,ready:false,status:'open',scope:project,missing:[],seed:{core:'补充研究'},
+    redirect:{project:old,name:'刹车研究',reason:'这是旧课题的延伸。',choice:null},attachmentKey:'private-files',vault:'/private/vault'};
+  Object.assign(t.actions,{
+    folderFor:id=>id===project?folder:id===old?oldFolder:null,
+    listProjects:async()=>[{folder,name:'急停研究',archived:true,items:[]},{folder:oldFolder,name:'刹车研究',items:[]}],
+    listMessages:async()=>[{id:'m',role:'coordinator',kind:'project-card',text:'选择项目去向。',projectCard:card}],
+    ideas:async(action,scope,ref)=>{calls.push({action,scope,ref});return action==='transfer'
+      ? {project:old,name:'刹车研究',folder:oldFolder,request:null,intake:{id:'private-card',version:0}} : {...card,redirect:{...card.redirect,choice:'stay'}};},
+  });
+  try {
+    const token=await t.pair();
+    const api=(name,body)=>t.call('POST','/api/'+name,{token,body});
+    const shown=await api('messages',{project});
+    assert.deepEqual(shown.json[0].projectCard.redirect,card.redirect);
+    assert.doesNotMatch(shown.text,/private-files|\/private\/vault/);
+    const list=await api('projects',{});
+    assert.equal(list.json.find(p=>p.id===project).archived,true);
+    const ref={id:card.id,version:card.version};
+    const moved=await api('ideas',{action:'transfer',project,ref});
+    assert.equal(moved.status,200);
+    assert.equal(moved.json.project,old);
+    assert.equal(moved.json.request,null);
+    assert.doesNotMatch(moved.text,/Users|private-card/);
+    assert.equal((await api('ideas',{action:'stay',project,ref})).json.redirect.choice,'stay');
+    assert.deepEqual(calls.map(c=>c.action),['transfer','stay']);
+  } finally {await t.cleanup();}
+});

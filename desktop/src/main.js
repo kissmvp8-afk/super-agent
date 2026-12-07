@@ -2014,7 +2014,7 @@ function registerActions() {
       const open = projectInfo();
       const folders = withItems ? settings.projects : settings.projects.filter(directoryExists);
       return Promise.all(folders.map(async folder => {
-        const p = { folder, name: path.basename(folder) || folder, current: open?.folder === folder };
+        const p = { folder, name: path.basename(folder) || folder, current: open?.folder === folder, archived: Boolean(ideas.archived(projectId(folder))) };
         if (!withItems) return p;
         if (!directoryExists(folder)) return { ...p, items: [], brief: { ...projectBrief(folder, [], true), dim: true, folderMissing: true } };
         try {
@@ -2190,8 +2190,9 @@ function registerActions() {
     experts:building.experts, folderFor:folderForIdea,
     mergeReferences:(previous,latest)=>{ attachments.attachFrom(latest,previous); return previous; },
     chooseVault:async()=>{ const d=await dialog.showOpenDialog(window,{title:'选一个放笔记的文件夹',message:NOTES_FOLDER_WORDS,...notesStart(),properties:['openDirectory','createDirectory']}); return d.canceled ? null : d.filePaths[0]; },
-    projects:async scope => settings.projects.filter(folder => !scope || projectId(folder) === scope)
+    projects:async () => settings.projects
       .map(folder => ({id:projectId(folder),name:path.basename(folder),brief:{goal:projectStore.get(folder).brief?.goal},
+        recent:projectStore.get(folder).messages.filter(m=>m.role==='user').slice(-3).map(m=>m.text.slice(0,300)),
         floors:building.floors.list(folder).map(f=>({id:f.id,name:f.name,template:f.template,state:f.state,ready:f.ready,queued:Boolean(f.seed && f.state==='shell' && !f.dispatched)}))})),
     vault:scope => (scope && settings.notesVault(folderForIdea(scope))) || building.experts.vault(),
     allowNotes:async (scope,roots,card) => {
@@ -2201,10 +2202,10 @@ function registerActions() {
       return confirmExternal('允许这一次将卡片和总管笔记写入 Obsidian？',
         (card.status === 'archived' ? '把原卡移入归档：' : '同步：') + card.title + '\n' + roots.join('\n'));
     },
-    model:async (prompt,scope,readable = () => true,{light = false, text = '', turns = 0, attachmentKey = null} = {}) => {
+    model:async (prompt,scope,readable = () => true,{light = false, text = '', turns = 0, attachmentKey = null, priorAttachmentKey = null} = {}) => {
       const folder = scope && folderForIdea(scope);
       const turnText = text || (/本轮用户原话\s+"([\s\S]*?)"(?:\n|$)/.exec(prompt)?.[1] || '');
-      const turnRoute = coordinator.classifyCoordinatorTurn(turnText, { hasImages: Boolean(attachmentKey && attachments.hasImages(attachmentKey)), turns: turns || (light ? 1 : 0) });
+      const turnRoute = coordinator.classifyCoordinatorTurn(turnText, { hasImages: [attachmentKey,priorAttachmentKey].some(key => key && attachments.hasImages(key)), turns: turns || (light ? 1 : 0) });
       const routeOpts = { tier: turnRoute.tier, preferFast: turnRoute.tier === 'fast', vision: turnRoute.vision };
       const job = coordinatorJobFor(folder, [], routeOpts);
       if (!job) return null;
@@ -2214,7 +2215,7 @@ function registerActions() {
       const chosen = folder && projectStore.get(folder)?.coordinatorModel;
       const modelOf = j => (light && turnRoute.tier === 'fast' && !chosen ? providers.modelFor(j.provider,'light') || j.model : j.model);
       const ask = async j => {
-        const out = (await runAI(j.provider,prompt,{folder,...chatReferenceOptions(attachmentKey,j.provider),model:modelOf(j),secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'})).tail;
+        const out = (await runAI(j.provider,prompt,{folder,...chatReferenceOptions(attachmentKey,j.provider,priorAttachmentKey),model:modelOf(j),secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'})).tail;
         return out && readable(out) ? out : null;
       };
       const got = await replyWithRelay(job, failed => coordinatorJobFor(folder, [failed], routeOpts), ask);
@@ -2224,6 +2225,8 @@ function registerActions() {
       settings,projectStore,attachReferences:(source,request)=>attachments?.attachFrom(source,request),log:(folder,m)=>projectStore.appendMessage(folder,m),notify:(folder,request)=>{ send('floors:changed',{folder,request});tellPhone('requests',request); },
       receive:(card,folder,scope)=>ideas.receive(card,folder,scope),
       publish:async (folder,name,description)=>(await github.publish(folder,{name,description,readme:'# ' + path.basename(folder) + '\n\n' + description + '\n'})).link}),
+    transfer:ideaActions.transfer({building,backend:requireBackend,folderFor:folderForIdea,settings,
+      receive:(card,folder,scope)=>ideas.receive(card,folder,scope)}),
     projectCard:(card,userText)=>{
       const folder=folderForIdea(card.scope);
       if (!folder) return;
@@ -2252,10 +2255,10 @@ function registerActions() {
   setInterval(() => sweepAttachments().catch(() => {}), 12 * 3600 * 1000).unref();
   async function ideaAction(action,scope,ref,options) {
     if (scope != null && (typeof scope !== 'string' || !folderForIdea(scope))) throw new Error('项目暂未连接');
-    if (!['list','read','archive','sync','confirm','prepare'].includes(action)) throw new Error('不支持的操作');
+    if (!['list','read','archive','sync','confirm','prepare','transfer','stay'].includes(action)) throw new Error('不支持的操作');
     if (action === 'prepare') return ideas.prepare(scope,ref);
     const result=await ideas.act(action,scope || null,ref,options);
-    if (action === 'confirm' && result.intake) {
+    if ((action === 'confirm' || action === 'transfer') && result.intake) {
       const card=ideas.cards[result.intake.id];
       await ideas.prepare(result.project,{id:card.id,version:card.version});
     }
@@ -2277,8 +2280,9 @@ function registerActions() {
   // The project assistant above the projects list: the same answer as the phone's first page (phone.js askAssistant), with each
   // link carrying the folder so the page can go straight there. folder: the project picked after "放进哪个项目？".
   // While it works, 「assistant:doing」 tells the page what the 小区总管 is doing now (doing.js).
-  function chatReferenceOptions(key, provider) {
-    return key ? { mode: 'plan', stageRefs: dir => attachments.stageInto(key,dir) } : { mode: lightMode(provider) };
+  function chatReferenceOptions(key, provider, prior = null) {
+    const keys = [...new Set([prior,key].filter(Boolean))];
+    return keys.length ? { mode: 'plan', stageRefs: dir => attachments.stageInto(keys,dir) } : { mode: lightMode(provider) };
   }
   handle('assistant:ask', async (text, folder, history, ref, files = null) => {
     const attachmentKey = attachments.capture(files);
@@ -2288,7 +2292,7 @@ function registerActions() {
     return doing.track(now => send('assistant:doing', now), async () => {
       // An attachment question must reach an AI, even when the ordinary text-only router can answer locally.
       const result = attachmentKey && !folder
-        ? await ideas.turn({ text: String(text || ''), ref, classify: true, attachmentKey })
+        ? await ideas.turn({ text: String(text || ''), ref, classify: true, attachmentKey, history })
         : await askAssistant(actions, { text: String(text || ''), folder: typeof folder === 'string' ? folder : null,
             history: Array.isArray(history) ? history : [], ref });
       if (attachmentKey) {
@@ -2707,7 +2711,7 @@ function registerActions() {
     for (const item of district.items) counts.set(item.project,(counts.get(item.project) || 0) + 1);
     const projects = await Promise.all(raw.map(async p => {
       const cityId = projectId(p.folder);
-      return { cityId, folder:p.folder, name:p.name, current:p.current, items:await requestsIn(p.folder,p.items),
+      return { cityId, folder:p.folder, name:p.name, current:p.current, archived:p.archived, items:await requestsIn(p.folder,p.items),
         brief:{...districtBrief(p.brief), waiting:counts.get(cityId) || 0},
         error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
     }));
@@ -2893,6 +2897,7 @@ function registerActions() {
       name: path.basename(folder) || folder,
       ...p,
       messages: projectMessages(folder),
+      archived: Boolean(ideas.archived(projectId(folder))),
       busy: coordRunning.has(folder),
       overview,
       coordinatorJob,
@@ -3362,7 +3367,9 @@ function registerActions() {
     const intake = !floor && ideas.pending(projectId(project.folder));
     if (intake && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
       const selected=ref?.id ? ideas.card(ref.id,intake.scope,ref.version) : intake;
-      const result=await ideas.turn({text:cleanText,scope:intake.scope,ref:{id:selected.id,version:selected.version},attachmentKey});
+      const history = projectStore.get(project.folder).messages.filter(m => ['user','coordinator'].includes(m.role))
+        .slice(-30).map(m => ({role:m.role === 'user' ? 'me' : 'ai',text:m.text}));
+      const result=await ideas.turn({text:cleanText,scope:intake.scope,ref:{id:selected.id,version:selected.version},attachmentKey,history});
       if (result) {
         // A card update logs both sides through projectCard. A plain answer (chat, a new topic, a remembered habit)
         // has no card, so it is written here; otherwise the person's message would vanish from the conversation.

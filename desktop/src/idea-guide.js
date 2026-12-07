@@ -2,7 +2,7 @@
 
 // Models suggest the next turn. Only the card and the user's own words can authorize a handoff.
 const { fields, DISTRICT } = require('./guide-experts');
-const { tokenize, overlapScore } = require('./neighborhood-guild');
+const { tokenize } = require('./neighborhood-guild');
 const { noteName } = require('./obsidian');
 const TEMPLATES = ['build', 'survey', 'research', 'writing'];
 const delegated = (text) =>
@@ -21,7 +21,6 @@ const intent = (text) =>
 // loose go to the building's idea corner.
 const tentative = (text) =>
   /灵感|点子|有个(?:想法|念头)|也许可以|或许可以|要是.{2,40}(?:就好|就好了)|随便想想|不知道能不能|还没想好/.test(text);
-const nextWords = /^(?:继续|接着|上次|之前|刚才|还是|可以|对[，,。！! ]|不是|先做|先不|给自己|成功标准|第一版)/;
 const short = (s, max = 160) =>
   typeof s === 'string'
     ? s
@@ -90,16 +89,52 @@ const compactGoal = (text) =>
   short(text, 120)
     .replace(/^(?:我有个(?:想法|点子)[：:，, ]*|(?:我)?想(?:要)?做(?:一?个)?)/, '')
     .replace(/[。?？!！]+$/, '') || '这个想法';
-function tokens(text) {
-  return tokenize(text.replace(/我有个|想做个|想做一个|东西|能不能|自己|我想要|我想做|一个/g, ' '));
+// Both coordinators use these summaries and the same relationship instructions. Nothing here scores similarity.
+function summary(card) {
+  const base = { id: card.id, title: card.title, status: card.status, project: card.scope || card.result?.project || card.target };
+  if (card.status === 'archived') return { ...base, summary: short(card.understanding || card.facts.problem?.value, 240) };
+  return { ...base, known: Object.fromEntries(Object.entries(card.facts).map(([k, f]) => [k,
+    Array.isArray(f.value) ? f.value.map(v => short(v, 160)) : short(f.value, 240)])),
+    recent: card.originals.slice(-3).map(s => short(s, 300)) };
 }
-function related(text, cards) {
-  const words = tokens(text);
-  return cards
-    .map((c) => ({ c, score: overlapScore(words, c.originals[0]) }))
-    .filter((x) => x.score >= 2 || (x.score && words.size <= 2))
-    .sort((a, b) => b.score - a.score)
-    .map((x) => x.c);
+function conversation(history) {
+  const out = [];
+  let left = 6000;
+  for (const m of history.slice(-30).reverse()) {
+    if (!['me', 'ai'].includes(m.role) || typeof m.text !== 'string') throw new Error('聊天记录格式不对');
+    const text = m.text.slice(0, Math.min(800, left));
+    if (text) out.unshift({ role: m.role, text });
+    left -= text.length;
+    if (!left) break;
+  }
+  return out;
+}
+// card: the card this turn talks on; inherited: the project coordinator's first pass over a district handoff.
+function validate(model, cards, projects, scope, card = null, inherited = false) {
+  const has = key => Object.hasOwn(model, key);
+  if (has('reason') && (typeof model.reason !== 'string' || !model.reason.trim() || model.reason.length > 240))
+    throw new Error('关系判断需要一句简短理由');
+  if (has('uncertain') && typeof model.uncertain !== 'boolean') throw new Error('关系判断格式不对');
+  if (has('new') && typeof model.new !== 'boolean') throw new Error('新想法的判断格式不对');
+  if (model.match && !cards.some(c => c.id === model.match)) throw new Error('关系判断引用了不可见的卡片');
+  if (inherited && model.match && model.match !== card.id)
+    throw new Error('请在收到的项目卡上整理交接内容；转到其他项目请返回 route');
+  if (has('related') && (!Array.isArray(model.related) || model.related.some(id => !cards.some(c => c.id === id))))
+    throw new Error('相关卡片不在本次可见记录里');
+  if (model.new && model.match) throw new Error('不能同时新建和并入旧卡');
+  if (model.uncertain || model.match || model.new || model.related?.length || model.kind === 'route') {
+    if (!model.reason) throw new Error('关系判断需要一句简短理由');
+  }
+  if (model.kind === 'route' && !projects.some(p => p.id === model.target && p.id !== scope))
+    throw new Error('请选择可见的其他项目');
+  // Inside a project only a fresh project card may suggest going back to an older project, and only until the person chose.
+  if (scope && model.kind === 'route' && !model.uncertain) {
+    if (card?.kind !== 'project' || !card.establish) throw new Error('转回旧项目需要在新项目的项目卡上确认');
+    if (card.redirect?.choice === 'stay') throw new Error('用户已选择继续新建，请按这个决定整理项目卡');
+  }
+  if (model.match && cards.find(c => c.id === model.match).status === 'grown' && model.kind !== 'route' && !model.uncertain)
+    throw new Error('已建项目的补充请转交项目总管');
+  return model;
 }
 function missing(card, rules = []) {
   // A district handoff only needs the idea. The project coordinator owns the complete, actionable brief.
@@ -111,7 +146,7 @@ function missing(card, rules = []) {
     ...rules.filter((r) => r.level === 'must' && !r.rule && !card.extra[r.text]).map((r) => r.text),
   ];
 }
-function prompt({ text, card, guide, shared, projects, otherCards, corrections, correction }) {
+function prompt({ text, card, guide, shared, projects, otherCards, history, corrections, correction }) {
   const district = guide.id === DISTRICT || (!guide.id && guide.name === '小区总管');
   return [
     '你是' +
@@ -120,11 +155,17 @@ function prompt({ text, card, guide, shared, projects, otherCards, corrections, 
     district
       ? '你的职责只到引导灵感、起名、建项目或转交已有项目。知道想做什么（problem）就可提议建项目，不要为了建项目追问给谁用、成功指标、第一版范围，不制定具体项目卡、楼层或专家。用户已经主动说过的细节照实记下并交接，未说明的留空，不能替项目总管补齐。首页的确认卡只显示名字与想法。'
       : '你是这栋楼的项目总管，具体项目卡由你建立。小区总管交来的原话、已确认决定、资料和附件都在卡片里；不要让用户重说。先回答用户问题，再整理给谁用、要解决什么、成功标准、第一版做什么和不做什么；只问仍缺的最关键一两项。缺少细节时先给可改的建议，待用户确认后交给规划，不在这里写大纲。',
-    '新想法进卡，闲聊返回 kind:chat。明确的改动要找已有楼时只返回 kind:route 和目标 id，先让用户选楼。和已有想法实质相同才用 match（卡片 id），只有关联用 related。' +
+    '先根据语义和聊天上下文判断新说法与已有卡片、项目的关系，不按用词重合判断。延伸、补充和换一种说法默认并入旧卡（match 填卡片 id），保留已确认要点，不要求两次说法实质相同。' +
+      '只有方向明显不同才另开：有关联用 new:true、related:[旧卡 id]；完全无关用 new:true、related:[]。已有项目的翻版或延伸用 kind:route、target:项目 id。每次判断附 reason（一句理由），在 reply 里用大白话说明。' +
+      '正在聊的卡片只是上下文，不是强制归属。归档卡也要识别；不确定用户是否想接着归档想法做时，返回 uncertain:true，在 reply 只问一句，不创建、不合并、不转交。用户明确接着归档想法聊才用 match。闲聊用 kind:chat，不建卡。' +
+      '项目总管接手新项目（正在聊的卡片 establish:true）时也核对其他项目（包括归档项目）。怀疑重复或延伸时同样用 kind:route，软件会让用户选择“转到旧项目”或“继续新建”，你不能自行转交。用户已选继续新建时尊重决定，不重复提议。' +
+      'establish:false 表示用户已经选择交到这个旧项目，只整理接到的补充，不再提议转回刚归档的新项目。' +
+      '首次接手时必须在收到的项目卡上整理原话和资料，同楼其他卡片只作已定背景，不更换这张交接卡的编号。' +
+      '其他项目的摘要只用来判断去向，不要把其中的口味、事实或标准套到当前项目。' +
       '用户有疑问时先直接简明回答，再结合还缺的信息自然追问最关键的一句（先给合理默认猜测方便用户直接点头，不必像填表审问；新想法只问一个最关键的问题，后续最多两个问题）。ask 填本轮重点在问的字段或清单原文。',
     '结合完整卡片和最近的对话理解本轮，不能把回答机械填入上次提问的字段。一条消息可以同时补目标、给资料线索并提问；即使没有问号，也要先回答其中的问题。' +
       'who 是使用者，problem 是要解决的问题，success 是成功标准，first/skip 是第一版做什么/不做什么；不要把指标当使用者，也不要把资料线索当成功标准。' +
-      '用户明说的各项放 facts，每项 {value,quote}，quote 必须逐字引用本轮或卡片原话中与该项对应的片段（不要把整句无关部分塞进 quote）；success 的 value 是一两条数组。' +
+      '用户明说的各项放 facts，每项 {value,quote}，quote 必须逐字引用本轮、卡片原话或最近聊天里用户说的对应片段（不要把整句无关部分塞进 quote）；success 的 value 是一两条数组。' +
       '旧卡也可能分错了字段：发现错位时结合原话更正，写明 correction；若整个字段都错了且无保留内容，该字段填 null，把内容分到正确的字段或 sources。' +
       '如果一句话里同时提到目标与数据集/论文/仓库/链接等参考来源，必须拆开：目标放 success，数据集或资料线索放 sources（数组，每项 {value,quote}，不确定时保留“待核实/可能”），绝不要把数据集来源混进 success。' +
       '合理默认建议放 guesses，在 reply 里向用户解释，不要伪称用户说过；对已有字段提补充或修改建议时（如给 success 加第二条标准）也要写进 guesses。用户明确让你决定时，补齐合理默认值，并返回 accept:{mode:"delegate",fields:[委托决定的字段],quote:本轮委托原话}；' +
@@ -134,8 +175,10 @@ function prompt({ text, card, guide, shared, projects, otherCards, corrections, 
     '目标楼只可选已有项目 id，新项目用 null。研究课题用 research:true。给现有楼另加一层时用 addFloor（模板），' +
       '仅确有需要时建议专家。项目之间只提供整理过的成果。红线和付费批准不会委托给总管。',
     '工作笔记 ' + JSON.stringify({ guide, shared, 本灵感箱曾猜错的地方: corrections }),
-    '本次可见的项目 ' + JSON.stringify(projects.map((p) => ({ id: p.id, name: p.name, goal: p.brief?.goal || '' }))),
-    '同一灵感箱里的其他想法 ' + JSON.stringify(otherCards.map((c) => ({ id: c.id, title: c.title })).slice(0, 30)),
+    '本次可见的项目 ' + JSON.stringify(projects.map((p) => ({ id: p.id, name: p.name, goal: p.brief.goal,
+      archived: p.archived, ideas: p.ideas, recent: p.recent }))),
+    '同一灵感箱里的其他想法 ' + JSON.stringify(otherCards.slice(0, 30).map(summary)),
+    '首页最近的聊天（仅作上下文，AI 的话不是用户已确认的要求） ' + JSON.stringify(history),
     '正在聊的卡片 ' +
       JSON.stringify(
         card
@@ -155,13 +198,15 @@ function prompt({ text, card, guide, shared, projects, otherCards, corrections, 
               last: card.last,
               asked: card.asked,
               recent: card.originals.slice(-10),
+              redirect: card.redirect,
+              establish: card.establish,
             }
           : null,
       ),
     '本轮用户原话 ' + JSON.stringify(text),
     correction || '',
     '只输出 <<<IDEA_JSON 和 IDEA_JSON>>> 之间的 JSON：{kind:"idea"、"route" 或 "chat",reply,title,understanding,facts,guesses,accept,sources,extra,correction,new,' +
-      'ask,match,related,target,research,addFloor,experts,repo}。facts 和 guesses 的字段为 who,problem,success,first,skip。',
+      'ask,match,related,target,reason,uncertain,research,addFloor,experts,repo}。facts 和 guesses 的字段为 who,problem,success,first,skip。',
   ]
     .filter(Boolean)
     .join('\n');
@@ -216,19 +261,30 @@ function mergeSuccess(existing, incoming) {
 }
 // AI owns meaning and field assignment. This reducer checks structure/provenance and never infers an answer
 // from a missing field, message length, keywords or turn count. Model failure must never call it with {}.
-function apply(card, text, model, guide, projects, scope, available) {
-  if (!model || !['idea', 'chat'].includes(model.kind) || !short(model.reply, 1400))
+function apply(card, text, model, guide, projects, scope, available, history = []) {
+  if (!model || !['idea', 'chat', 'route'].includes(model.kind) || !short(model.reply, 1400))
     throw new Error('这次还没能理解完整，请重试；灵感卡没有改动');
   const prior = { ...card.guesses };
   const prevLast = card.last || '';
   const factsBefore = { ...card.facts };
   if (text) card.originals.push(text);
+  card.uncertain = model.uncertain === true;
+  if (model.reason) card.relationReason = model.reason.trim();
+  if (card.uncertain) {
+    card.last = keepQuestions(model.reply, 1);
+    return;
+  }
   card.sources ||= [];
   if (model.title) card.title = noteName(short(model.title, 32));
   card.understanding = short(model.understanding, 280) || card.understanding || compactGoal(text);
   const correction = short(model.correction);
   if (correction && card.originals.length > 1) card.corrections.push(correction);
-  const quotedInCard = (q) => card.originals.some((line) => quoted(line, q));
+  const quotedInCard = (q) => card.originals.some((line) => quoted(line, q)) || history.some(m => m.role === 'me' && quoted(m.text, q));
+  if (model.related) card.related = [...new Set([...card.related, ...model.related.filter(id => id !== card.id)])];
+  if (scope && model.kind === 'route') {
+    const target = projects.find(p => p.id === model.target);
+    card.redirect = { project: target.id, name: target.name, reason: model.reason, choice: null };
+  }
   if (Array.isArray(model.sources)) {
     for (const item of model.sources) {
       const q = typeof item === 'string' ? item : item?.quote;
@@ -373,8 +429,9 @@ module.exports = {
   tentative,
   casual,
   delegated,
-  nextWords,
-  related,
+  summary,
+  conversation,
+  validate,
   prompt,
   parse,
   apply,

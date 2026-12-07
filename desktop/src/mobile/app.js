@@ -288,7 +288,7 @@
       const missing = p.brief?.folderMissing;
       const g = groupOf(p);
       const mark = '<span class="ring ' + (g === 'ask' ? 'ask' : g === 'work' ? 'turning' : '') + '" aria-hidden="true"></span>';
-      const line = missing ? '文件夹暂未连接' : p.total ? (p.done || 0) + ' / ' + p.total + ' 条做完' : '还没有需求';
+      const line = p.archived ? '已归档' : missing ? '文件夹暂未连接' : p.total ? (p.done || 0) + ' / ' + p.total + ' 条做完' : '还没有需求';
       const tags = (p.waiting ? '<span class="wait-tag">' + p.waiting + ' 件等你</span>' : '')
         + (p.working ? '<span class="tag">' + p.working + ' 条在做</span>' : '')
         + (p.current ? '<span class="tag">电脑上打开的</span>' : '');
@@ -472,6 +472,7 @@
     try {
       const made=await api('ideas',{action:b.dataset.intakeAction,project,ref:{id:b.dataset.projectIntake,version:Number(b.dataset.version)}});
       if (viewing!==project) return;
+      if (made.project && made.project !== project) await enterProject(made.project);
       if (made.request) await openRequest(made.request);
       await refresh();
     } catch(error) { if(viewing===project) toast(error.message); }
@@ -732,7 +733,7 @@
     saveChat();
     drawChat();
     try {
-      const history = chat.slice(0, -1).slice(-10).map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
+      const history = chat.slice(0, -1).slice(-30).map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
       const card = resumedIdea || chat.at(-2)?.card;
       const res = await api('assistant', project ? { text, project } : { text, history,ref:card && {id:card.id,version:card.version} });
       resumedIdea = null;

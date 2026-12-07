@@ -308,7 +308,7 @@ async function projectViews(a, projects, state) {
   const live = Array.isArray(state.working) ? state.working : state.working ? [state.working] : [];
   const working = new Set(live.map(w => String(w.request))), planning = new Set((state.planningNow || []).map(String));
   return projects.map(p => {
-    const project = { id: projectId(p.folder), folder: p.folder, name: String(p.name || ''), current: Boolean(p.current) };
+    const project = { id: projectId(p.folder), folder: p.folder, name: String(p.name || ''), current: Boolean(p.current), archived: Boolean(p.archived) };
     if (p.brief) return { ...project, brief: p.brief };
     const views = (p.items || []).map(item => requestView(item, { planning: planning.has(String(item.id)) }));
     return { ...project, views, working: views.filter(v => working.has(v.id)).length };
@@ -326,9 +326,9 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
   doing.say('正在理解你的意思');
   // A fragment or an answer on a card needs expert notes and project names, never every project's live ledger.
   const guide = require('./idea-guide');
-  if (a.guideIdea && body.project == null && body.folder == null && (guide.intent(text) || body.ref || guide.delegated(text)) &&
+  if (a.guideIdea && body.project == null && body.folder == null &&
       !statusQuestion(text) && !/(?:进度|怎么样了|花了多少|牵线|转交|借用|想用.{1,60}(?:成果|资料|数据))/.test(text)) {
-    const answer = await a.guideIdea({text,ref:body.ref || null,classify:true});
+    const answer = await a.guideIdea({text,ref:body.ref || null,classify:true,history:body.history});
     if (answer) {
       const choices = await Promise.all(answer.choices.map(async c=>({...c,folder:await a.folderFor?.(c.project)})));
       return {...answer,choices};
@@ -357,11 +357,8 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
     if (a.districtReport && !floorAsk && (general || (route.explicit && !byId && !byFolder && !list.some(p=>text.includes(p.name)))))
       { doing.say('正在汇总各栋楼的进度'); return a.districtReport(null,buildings); }
     if (!byId && !byFolder && !route.explicit && route.kind !== 'select') {
-      const explicitWork = route.kind === 'project' && !guide.intent(text) && !body.ref && !guide.casual(text);
-      if (!explicitWork) {
-        const answer = await a.guideIdea({text,ref:body.ref || null,classify:true});
-        if (answer) return {...answer,choices:answer.choices.map(c=>({...c,folder:folderOf(c.project)}))};
-      }
+      const answer = await a.guideIdea({text,ref:body.ref || null,classify:true,history:body.history});
+      if (answer) return {...answer,choices:answer.choices.map(c=>({...c,folder:folderOf(c.project)}))};
     }
   }
   // Anything that is not a question about how things stand, and every answer in a conversation about an idea, goes to the idea
@@ -929,9 +926,9 @@ class PhoneLink {
         const district = districtView(raw, state);
         const counts = new Map();
         for (const it of district.items) counts.set(it.project, (counts.get(it.project) || 0) + 1);
-        const list = (await projectViews(a, raw, state)).map(({ id, name, current, brief, views, working }) => {
-          if (brief) return { id, name, current, total: brief.total, done: brief.done, waiting: counts.get(id) || 0, working: brief.working, brief: { ...districtBrief(brief), waiting:counts.get(id) || 0 } };
-          return { id, name, current, total: views.length, done: views.filter(v => v.stage === 'finished' || v.stage === 'applied').length,
+        const list = (await projectViews(a, raw, state)).map(({ id, name, current, archived, brief, views, working }) => {
+          if (brief) return { id, name, current, archived, total: brief.total, done: brief.done, waiting: counts.get(id) || 0, working: brief.working, brief: { ...districtBrief(brief), waiting:counts.get(id) || 0 } };
+          return { id, name, current, archived, total: views.length, done: views.filter(v => v.stage === 'finished' || v.stage === 'applied').length,
             waiting: counts.get(id) || 0, working };
         });
         return b.district ? { projects: list, district } : list;
@@ -967,7 +964,7 @@ class PhoneLink {
           return {
             id: String(m.id), role: m.role === 'report' ? 'coordinator' : m.role, text: String(m.text).slice(0, 2000), at: Number(m.at) || 0,
             ...(m.ideaRef ? {ideaRef:m.ideaRef} : {}),
-            ...(m.projectCard ? {projectCard: Object.fromEntries(['id','version','title','kind','prepared','ready','action','scope','status','missing','seed'].map(k=>[k,m.projectCard[k]]))} : {}),
+            ...(m.projectCard ? {projectCard: Object.fromEntries(['id','version','title','kind','prepared','ready','action','scope','status','missing','seed','redirect'].map(k=>[k,m.projectCard[k]]))} : {}),
             ...(m.routeAsk ? { routeAsk: { message: m.routeAsk.message, request: m.routeAsk.request, title: m.routeAsk.title } } : {}),
             ...(m.routeAnswered ? { routeAnswered: m.routeAnswered } : {}),
             kind: typeof m.kind === 'string' ? m.kind.slice(0, 20) : null, request: typeof m.requestId === 'string' ? m.requestId : null,
@@ -997,7 +994,7 @@ class PhoneLink {
         if (scope !== null && (typeof scope !== 'string' || !await a.folderFor(scope))) throw new PhoneLinkError(404,'找不到这个项目');
         if (b.action === 'confirm' && scope && !this.allowStart) throw new PhoneLinkError(403,'交给规划请在电脑上确认');
         const result = await a.ideas(b.action,scope,b.ref,{repo:b.repo});
-        if (b.action === 'confirm') {
+        if (b.action === 'confirm' || b.action === 'transfer') {
           this.notify('requests',result.request);
           return {project:result.project,name:result.name,request:result.request,githubError:result.githubError || null};
         }

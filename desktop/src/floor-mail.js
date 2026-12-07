@@ -190,4 +190,14 @@ function districtInquiry(floors, projects, text, current = null, reopen = null) 
   leave(floors,dest,key,answer,{district:true});
   return answer;
 }
-module.exports = { splitReport, instructions, deliver, districtInquiry };
+// A confirmed project-card transfer uses the same district mail ledger as floor handoffs.
+// The card remains the authority for its full originals, facts and private attachment reference.
+function transferIdea(floors, from, to, card, received) {
+  const key = 'idea-transfer:' + card.id;
+  const source = floors._project(from, true), target = floors._project(to, true);
+  const detail = { district: true, idea: received.id, from, to };
+  const words = '项目总管经小区交接「' + card.title + '」：' + card.redirect.reason;
+  leave(floors, target, key, words, detail);
+  leave(floors, source, key, words, detail);
+}
+module.exports = { splitReport, instructions, deliver, districtInquiry, transferIdea };

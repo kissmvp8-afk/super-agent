@@ -93,7 +93,7 @@ const IDEA_SEED = { kind:'idea',title:'吃药打卡',understanding:'老人拍药
   core: '到点没拍照，30 分钟后发微信给子女', skip: '识别药名、多位老人', size: '小项目，一个手机网页加一个提醒' }, project: null };
 const MEDICINE_OUTLINE = {goal:'让子女知道老人是否漏服',modules:[{name:'漏服提醒',what:'老人忘记拍照时通知子女',
   criteria:[{text:'忘了吃药能提醒子女',check:'auto'}],dispatch:SONNET}],questions:[]};
-const IDEA_FOR_PROJECT = { kind:'route',target:'记账小工具',reply: '这是给「记账小工具」加的吧？点一下，我交给它的总管。', seed: null, project: '记账小工具' };
+const IDEA_FOR_PROJECT = { kind:'route',reason:'深色模式是记账工具的补充。',reply: '这是给「记账小工具」加的吧？点一下，我交给它的总管。', seed: null, project: '记账小工具' };
 
 function marked(start, value, end) {
   // A planner may correct itself before finishing. The hearing and the saved outline must both use the final draft.
@@ -178,6 +178,7 @@ async function main() {
   fs.writeFileSync(path.join(home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'oauth-e2e', subscriptionType: 'pro' } }));
   const bin = path.join(work, 'bin'); fs.mkdirSync(bin);
   const project = path.join(work, '记账小工具'); fs.mkdirSync(project);
+  IDEA_FOR_PROJECT.target = require('../src/attention').projectId(project);
   const userData = path.join(work, 'user-data');
   // A login shell rebuilds PATH from the system profile; like nvm or Homebrew, the test puts its fake programs first in ~/.profile, so a
   // real vendor CLI on this machine is never the one found or started.

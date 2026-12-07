@@ -9,9 +9,23 @@ const { PROJECT, PLANNER, guidance } = require('./guide-experts');
 const { noteName } = require('./obsidian');
 const { roleTask } = require('./custom-roles');
 const { hash } = require('./experts');
+const { transferIdea } = require('./floor-mail');
 
 function handoff(c) {
   return c.title + '：' + (c.facts.first?.value || c.facts.problem?.value || c.understanding) + '。\n\n' + background(c);
+}
+
+function transfer({ building, backend, folderFor, receive, settings }) {
+  return async c => {
+    const from = folderFor(c.scope), to = folderFor(c.redirect.project);
+    if (!from || !to || !fs.existsSync(to)) throw new Error('请先接回要转入的项目文件夹');
+    const items = await backend().request('request.list', { folder: from, all: true });
+    if (items.length) throw new Error('这个项目已经有任务，不能作为刚建的空项目归档');
+    const card = receive({ ...c, target: c.redirect.project }, to, c.redirect.project);
+    transferIdea(building.floors, from, to, c, card);
+    settings.setProject(to);
+    return { folder: to, project: c.redirect.project, name: path.basename(to), request: null, intake: { id: card.id, version: card.version } };
+  };
 }
 
 // All paths and destinations come from the main process. The client confirms a revision, never a folder or a new seed.
@@ -189,4 +203,4 @@ function plannerNotes(experts, folder, request, role) {
     '不要重新问给谁用、怎么算成功或第一版范围。每个模块职责独立，只问仍缺的事，一次最多两个问题。'
   );
 }
-module.exports = { handoff, planter, migratePlanRoles, plannerNotes };
+module.exports = { handoff, planter, transfer, migratePlanRoles, plannerNotes };
