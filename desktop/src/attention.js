@@ -266,18 +266,29 @@ function districtView(projects, state) {
     cleaningStatus: state.cleaner?.status || '',
   };
 }
-// The assistant reads precisely the same entries as the board, including decisions with no building.
+// The assistant reads precisely the same entries as the board, including decisions with no building. Buildings are grouped the
+// way the 小区总管 answers (roles/district.md): 需要你拍板 first, then 有风险, then 正常推进, and one suggestion at the end.
+const RISK_KINDS = new Set(['failed', 'stuck', 'patrol', 'audit']);
 function districtReport(projects, state, spentFor, named = null) {
   const entries = districtView(projects,state).items;
-  const links = [], lines = [];
+  const links = [], groups = { decide: [], risk: [], normal: [] };
   const selected = named ? projects.filter(p => projectId(p.folder) === named) : projects;
+  let first = null;
   for (const p of selected) {
     const id = projectId(p.folder), items = entries.filter(i => i.project === id), b = p.brief;
     const progress = b?.unavailable ? '进度暂时读不到' : (b?.total || 0) + ' 条需求，已交付 ' + (b?.done || 0) + ' 条，正在做 ' + (b?.working || 0) + ' 条';
-    lines.push('「' + p.name + '」' + progress + '，' + items.length + ' 件待处理，本月已记约 ¥' + spentFor(id).toFixed(2) + '。');
+    const decide = items.filter(i => !RISK_KINDS.has(i.kind)), risk = items.filter(i => RISK_KINDS.has(i.kind));
+    const group = decide.length ? 'decide' : risk.length || b?.unavailable ? 'risk' : 'normal';
+    const needs = [...decide, ...risk].slice(0, 3).map(i => i.label);
+    groups[group].push('- 「' + p.name + '」' + progress + '，' + items.length + ' 件待处理，本月已记约 ¥' + spentFor(id).toFixed(2) + '。' +
+      (needs.length ? '\n  ' + needs.join('；') : ''));
+    if (!first && decide.length) first = { name: p.name, label: decide[0].label };
     for (const i of items) links.push({project:id,folder:p.folder,name:p.name,request:i.request,floor:i.floor,floorName:i.floorName,words:i.label,text:i.text || ''});
     if (!items.length) links.push({project:id,folder:p.folder,name:p.name,request:null,words:progress,text:''});
   }
+  const lines = [];
+  for (const [key, title] of [['decide', '需要你拍板'], ['risk', '有风险'], ['normal', '正常推进']])
+    if (groups[key].length) lines.push(title + '：', ...groups[key]);
   if (!named) {
     const district = entries.filter(i => !i.project);
     const spent = state.budget?.spent || 0;
@@ -285,7 +296,10 @@ function districtReport(projects, state, spentFor, named = null) {
     const total = projects.reduce((n,p)=>n+(p.brief?.total || 0),0), done = projects.reduce((n,p)=>n+(p.brief?.done || 0),0);
     lines.unshift('共 ' + projects.length + ' 个项目，' + total + ' 条需求里已交付 ' + done + ' 条，有 ' + entries.length + ' 件事等你处理。本月合计约 ¥' + spent.toFixed(2) + '。');
     if (district.length || rest >= 0.01) lines.push('小区：' + [...district.map(i => i.label),...(rest >= 0.01 ? ['小区及尚未分到各楼的花费约 ¥' + rest.toFixed(2)] : [])].join('；'));
+    first ||= district.find(i => !RISK_KINDS.has(i.kind)) && { name: '小区', label: district.find(i => !RISK_KINDS.has(i.kind)).label };
   }
+  if (first) lines.push('建议先处理：「' + first.name + '」' + first.label + '。');
+  else if (groups.risk.length) lines.push('建议先看一眼有风险的项目。');
   return {reply:lines.join('\n'),links,choices:[]};
 }
 module.exports = { NOTICE_KINDS, decisionTier, mergeFieldVerdicts, districtView, districtReport, requestNeeds, memberReportState, memberReportNeed, pivotNeeds, splitNeeds, projectId, patrolId };

@@ -214,6 +214,20 @@ test('公告栏与总管的待处理相同，展示各楼和未归楼的账目',
   for (const p of projects) assert.ok(reply.reply.includes('「' + p.name + '」'));
   assert.match(reply.reply, /小区.*3.50/);
   assert.match(reply.reply, /本月合计约 ¥6.50/);
+  // 小区总管按「需要你拍板 / 有风险 / 正常推进」分组，最后给一条建议
+  assert.match(reply.reply, /有风险：\n- 「甲」/);
+  assert.doesNotMatch(reply.reply, /需要你拍板：/);
+  assert.match(reply.reply, /建议先处理：「小区」本月花钱已到上限/);
+});
+test('小区总管的设定来自 roles/district.md，维护注释不进提示词，项目总管看不到', () => {
+  const { prompt } = require('../src/idea-guide');
+  const base = { text: '我有个想法', card: null, shared: null, projects: [], otherCards: [], history: [], corrections: [] };
+  const district = prompt({ ...base, guide: { id: DISTRICT, name: '小区总管' } });
+  assert.match(district, /靠谱的项目顾问/);
+  assert.match(district, /不要为了建项目追问/);
+  assert.doesNotMatch(district, /<!--|改设定只改这里/);
+  const project = prompt({ ...base, guide: { id: PROJECT, name: '项目总管' } });
+  assert.doesNotMatch(project, /靠谱的项目顾问/);
 });
 test('跨楼只转交发布的成果，未找到的提问和回复均经小区总管，重复询问复用记录', (t) => {
   const { root } = fixture(t);
