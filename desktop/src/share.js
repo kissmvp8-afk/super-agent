@@ -285,10 +285,10 @@ async function resubmit(receipt, value, options) {
   if (remote.sha !== blobSha(receipt.item.content) && !alreadyUpdated) throw new ShareError('分享分支已被修改，请先在 GitHub 核对，避免覆盖你的改动');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-resubmit-'));
   try {
-    const file = path.join(dir, 'file.json'), body = path.join(dir, 'pr.md');
+    const file = path.join(dir, 'file.json'), body = path.join(dir, 'pr.json');
     fs.writeFileSync(file, JSON.stringify({ message: '补齐分享说明', branch: item.branch, sha: remote.sha, content: Buffer.from(item.content).toString('base64') }));
-    fs.writeFileSync(body, submission.prBody(item.file, info, item.description));
-    await run(['pr', 'edit', receipt.url, '--body-file', body]);
+    fs.writeFileSync(body, JSON.stringify({ body: submission.prBody(item.file, info, item.description) }));
+    await run(['api', '-X', 'PATCH', 'repos/' + PUBLIC.owner + '/' + PUBLIC.repo + '/pulls/' + receipt.url.split('/').pop(), '--input', body]);
     if (!alreadyUpdated) await run(['api', '-X', 'PUT', endpoint, '--input', file]);
     return { ...receipt, item };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

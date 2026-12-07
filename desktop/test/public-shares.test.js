@@ -31,11 +31,12 @@ s.calls.push(a);
 let result = '';
 if (a[0] === 'auth' || a[0] === 'repo') {}
 else if (a[0] === 'pr' && a[1] === 'create') { s.creates++; s.body=fs.readFileSync(a[a.indexOf('--body-file')+1],'utf8'); result='https://github.com/kissmvp8-afk/Yu-Gong/pull/7'; }
-else if (a[0] === 'pr' && a[1] === 'edit') s.body=fs.readFileSync(a[a.indexOf('--body-file')+1],'utf8');
+else if (a[0] === 'pr' && a[1] === 'edit') { console.error('Projects classic is deprecated'); process.exit(1); }
 else if (a[0] === 'api' && a[1] === 'user') result = 'alice';
 else if (a.includes('--paginate')) result = JSON.stringify([s.comments]);
 else if (a[0] === 'api' && a[1] === '-X') {
-  if(a[2] === 'POST') s.branch=a[a.indexOf('-f')+1].slice('ref=refs/heads/'.length);
+  if(a[2] === 'PATCH') s.body=JSON.parse(fs.readFileSync(a[a.indexOf('--input')+1])).body;
+  else if(a[2] === 'POST') s.branch=a[a.indexOf('-f')+1].slice('ref=refs/heads/'.length);
   else { const v=JSON.parse(fs.readFileSync(a[a.indexOf('--input')+1])); s.files[a[3]]={content:v.content,sha:require('node:crypto').createHash('sha1').update('blob '+Buffer.from(v.content,'base64').length+'\\0').update(Buffer.from(v.content,'base64')).digest('hex')}; s.head='b'.repeat(40); }
 } else if(a[1].includes('/git/ref/')) result='a'.repeat(40);
 else if(a[1].includes('/pulls/')) result=JSON.stringify({state:'open',merged_at:null,body:s.body,head:{sha:s.head,ref:s.branch,repo:{full_name:'alice/Yu-Gong'}}});
@@ -102,6 +103,8 @@ test('rejection -> AI explains and fills -> user approves -> same PR updated; re
   const restarted = new PublicShares(file, services); await restarted.refresh(); assert.equal(aiCalls, 1);
   assert.equal((await restarted.retry(record.url)).submitted, true);
   assert.equal(approvals, 1); assert.equal(gh.read().creates, 1);
+  assert.ok(gh.read().calls.some(c => c[0] === 'api' && c[2] === 'PATCH' && c[3].endsWith('/pulls/7')));
+  assert.ok(!gh.read().calls.some(c => c[0] === 'pr' && c[1] === 'edit'));
   const uploaded = JSON.parse(Buffer.from(gh.read().files[endpoint].content, 'base64').toString('utf8'));
   assert.deepEqual(uploaded, { ...role, submission: info('role') });
   assert.deepEqual(contract.blocks(gh.read().body)[0].submission, info('role'));
