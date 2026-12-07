@@ -104,14 +104,21 @@ function paperClaim(p) {
 }
 // The claims a plan must not rest on: each one marked 缺证据 or never checked, with its ticket and source.
 function unsupportedClaims(receipts) {
-  return receipts.flatMap(t => t.sources.flatMap(s => [s.gap, s.unverified].filter(Boolean)
-    .map(claim => ({ ticket: t.id, source: s.id, claim: claim.replace(/^(缺证据|未经核对)：/, '') }))));
+  return receipts.flatMap(t => !t.sources.some(s => s.text)
+    ? [{ ticket: t.id, source: null, claim: t.question }]
+    : t.sources.flatMap(s => [s.gap, s.unverified].filter(Boolean)
+      .map(claim => ({ ticket: t.id, source: s.id, claim: claim.replace(/^(缺证据|未经核对)：/, '') }))));
 }
 
 function decisions(raw, receipts) {
   return receipts.map(t => {
     const decision = Array.isArray(raw.evidenceDecisions) && raw.evidenceDecisions.find(d => d?.ticket === t.id);
     if (decision?.action === 'pause') throw Error('研究负责人建议先暂停：' + (words(decision.reason) || t.question));
+    if (decision?.action === 'test') {
+      if (!words(decision.reason) || !words(decision.hypothesis) || !words(decision.test))
+        throw Error('把缺口交给实验前，请写明待验证假设、验证办法和理由');
+      return { ticket: t.id, action: 'test', reason: words(decision.reason), hypothesis: words(decision.hypothesis), test: words(decision.test) };
+    }
     const source = decision && t.sources.find(s => s.id === decision.source);
     if (!['keep','change'].includes(decision?.action) || !words(decision.reason) || !quoted(source, decision.quote))
       throw Error('研究负责人还需对照回单原文说明保留或调整什么：' + t.question);

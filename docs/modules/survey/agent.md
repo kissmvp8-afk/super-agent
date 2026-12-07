@@ -7,15 +7,17 @@
 | 用户遇到的事 | 在哪里改 |
 | --- | --- |
 | 开工前要不要做深度研究，报告能否续读 | [documents.js](../../../desktop/src/documents.js) 的 `researchFirst` 管步骤，[deep-research.js](../../../desktop/src/deep-research.js) 的 `research` 选路径、`viaGemini` 轮询浏览器会话，`sessionPath` 定位断点。开关、离线判断与报告落盘在 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `deepResearch` 注入处。 |
+| AI 怎样选来源、补查几轮、何时收束 | [research-guidance.js](../../../desktop/src/research-guidance.js) 的 `METHODS` 是可取舍的方法提示，`planPrompt/parsePlan` 经现有 `offices.draft(check)` 让研究负责人选择可用索引、平台、年份和批次；`followups` 依据独立点评继续查新问题。`floor-actions.js` 的 `fieldReview` 执行计划、保留已读材料并重新核对；过程写在现有 `documents/<需求>.json` 的 `field.inquiry` 和领域现状报告里。没有新增授权或独立账本。 |
 | 调研交给浏览器里的 Gemini 会员（扩展配对、送题、收回报告） | [gemini-member-surveys.js](../../../desktop/src/gemini-member-surveys.js) 的 `GeminiMemberSurveys.begin/track/retry/skip` 把文稿状态和浏览器任务对上；[gemini-member-bridge.js](../../../desktop/src/gemini-member-bridge.js) 的 `GeminiMemberBridge` 在本机 127.0.0.1:19483 提供 `/v1/pair`、`/v1/next`、`/v1/event`，只认已配对扩展。扩展本身见 [gemini-extension/agent.md](../../../desktop/gemini-extension/agent.md)，设置入口是 `papers:settings` 的 `member-pair/member-folder/member-disconnect`。 |
-| 没给 DOI 或检索词，系统会先查什么 | [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `fieldReview` 生成正反检索词、组合学术库与平台检索；模型格式解析看 [field-papers.js](../../../desktop/src/field-papers.js) 的 `queriesFrom`，本地公开词兜底看 [topic-keywords.js](../../../desktop/src/topic-keywords.js) 的 `topicQueries`。 |
+| 没给 DOI 或检索词，系统会先查什么 | [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `fieldReview` 由研究负责人生成检索计划，调用 `research-guidance.parsePlan` 校验，再组合学术库与平台检索。跨层文献单仍由 [floor-tickets.js](../../../desktop/src/floor-tickets.js) 的 `prepare` 拟词，`topic-keywords.topicQueries` 只在那条既有路径辅助恢复公开检索词。 |
 | 找论文、代码、数据集或反例 | [field-papers.js](../../../desktop/src/field-papers.js) 的 `find` 合并学术索引并排序；[survey-sources.js](../../../desktop/src/survey-sources.js) 的 `classifyTopic`、`searchMultiPlatform` 选择相应平台，`snowballCitations` 追查引文。[ai-web-search.js](../../../desktop/src/ai-web-search.js) 的 `search` 汇入已连接 AI 的联网结果。Scholar 限频、遇阻暂停见 [ScholarGuard](../../../desktop/src/scholar-guard.js)。 |
 | 搜到了，但只读到摘要，或者给出不可靠的结论 | [public-document.js](../../../desktop/src/public-document.js) 的 `readOfficial`、`pdfText` 读公开材料；[field-papers.js](../../../desktop/src/field-papers.js) 的 `readOne`、`study` 和 `checkMeasurements` 处理逐篇证据。[survey-sources.js](../../../desktop/src/survey-sources.js) 的 `auditSurveyQuality` 记录覆盖和缺口。 |
+| AI 联网摘要能否直接当证据 | `survey-sources.readFoundSources` 读取实际网页后才替换搜索摘要；`ai-web-search.toPaper` 不把 AI 的概括填进论文摘要。来源覆盖分只是提示，不是科学结论的通过率或开工条件。 |
 | 调研报告要推荐哪个方向，下层收到哪些依据 | [documents.js](../../../desktop/src/documents.js) 的 `fieldFirst` 保存领域判断，`advance` 按 [survey.json](../../../desktop/src/templates/survey.json) 起草、独立复核、交付。[research-evidence.js](../../../desktop/src/research-evidence.js) 的 `surveyChecks`、`comparisonGap` 核对每个选项的引文与对照；`Documents.supplementSurvey` 负责缺材料时递单。 |
 | 研究或写作途中要求补查某篇论文、补一批文献 | [FloorTickets.request / prepare / execute](../../../desktop/src/floor-tickets.js) 受理、定单并调度；[literature-order.js](../../../desktop/src/literature-order.js) 的 `perform` 按单检索、读取、产出回单，`requiredSources` 识别必须核对的指定材料。[research-evidence.js](../../../desktop/src/research-evidence.js) 的 `ticketEvidence` 区分摘录、已核对结论和证据缺口。 |
 | 引用写的是 DOI 或带说明的链接，为什么读不到 | [source-link.js](../../../desktop/src/source-link.js) 的 `linkIn / doiOf` 识别输入中的来源。对照文献单中识别出的地址，再查 `public-document.js` 读取原文的结果。 |
 
-**排查「还没搜就让我补论文」**　先区分报告上的「开工前读论文」和执行员的「补文献」单。前者查 `Documents.fieldFirst → fieldReview → queriesFrom/topicQueries → find`；后者查 `FloorTickets.prepare → execute → perform`。可用 [survey-topic-needs.test.js](../../../desktop/test/survey-topic-needs.test.js) 检查公开关键词，以 [research-literature.test.js](../../../desktop/test/research-literature.test.js) 复现确实搜过而资料仍不足的情形。
+**排查「还没搜就让我补论文」**　先区分报告上的「开工前读论文」和执行员的「补文献」单。前者查 `Documents.fieldFirst → fieldReview → research-guidance.parsePlan → find`；后者查 `FloorTickets.prepare → execute → perform`。用 [research-guidance.test.js](../../../desktop/test/research-guidance.test.js) 检查动态选源和连续补查，以 [research-literature.test.js](../../../desktop/test/research-literature.test.js) 复现确实搜过而资料仍不足的情形。
 
 **状态与相邻模块**　需求状态在应用数据目录的 `documents/<需求 ID>.json`，`deep` 记录深度报告，`field` 记录领域判断，楼层递单另在楼层账本。项目资料、私人笔记和账户信息不能随检索词发送。到 [研究实验](../research/agent.md) 追踪路线图怎么采用文献，到 [写作发表](../writing/agent.md) 追踪引文怎么进入论文。
 
@@ -23,4 +25,7 @@
 
 ```sh
 node --test desktop/test/survey-topic-needs.test.js desktop/test/field-papers.test.js desktop/test/research-literature.test.js desktop/test/deep-research.test.js desktop/test/scholar-guard.test.js
+node --test desktop/test/research-guidance.test.js desktop/test/ai-web-search.test.js
 ```
+
+升级依据与边界见 [自主科研查证](../../desktop-research-autonomy.md)。新一批证据回来后要重新点评，不能拿上一批的同意替代；主动检索也不能解除费用、事实、协议与项目写入约束。

@@ -140,6 +140,7 @@ class Documents extends FloorRuns {
       s.step = 'draft';
       s.drafts = 0;
       delete s.surveySearch;
+      delete s.surveySearchHistory;
     }
     s.error = null;
     if (s.deep?.status === 'waiting') {
@@ -309,7 +310,7 @@ class Documents extends FloorRuns {
       r = await this.fieldReview(s, deep, signal, stage => { Object.assign(s.field, stage); this.save(s); });
     } catch (error) {
       if (signal.aborted) { delete s.field; this.save(s); throw error; }
-      s.field = { status: 'failed', error: String(error?.message || error).slice(0, 200), at: Date.now() };
+      s.field = { ...s.field, status: 'failed', error: String(error?.message || error).slice(0, 200), at: Date.now() };
       throw new Error('开工前读论文没做成：' + s.field.error);
     }
     signal.throwIfAborted();
@@ -320,7 +321,7 @@ class Documents extends FloorRuns {
     s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
       done: r.done, gaps: r.gaps, route: r.route || [], critic: r.critic || null, by: r.by, file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
-      repos: r.repos || [], quality: r.quality || null, at: Date.now() };
+      repos: r.repos || [], quality: r.quality || null, ...(r.inquiry ? { inquiry: r.inquiry } : {}), at: Date.now() };
     if (!worthy) { s.status = 'waiting'; s.error = null; }
     this.save(s);
     return worthy;
@@ -386,7 +387,14 @@ class Documents extends FloorRuns {
     });
   }
   async supplementSurvey(s, question) {
-    if (!this.manager.literature || s.surveySearch?.used) throw Error(question + '。请补充可核对的资料或调整要比较的问题');
+    const same = q => q.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!this.manager.literature) throw Error('调研层的文献递单入口未连接');
+    if (s.surveySearch?.used) {
+      (s.surveySearchHistory ??= []).push(s.surveySearch.question);
+      delete s.surveySearch;
+    }
+    if ((s.surveySearchHistory || []).some(q => same(q) === same(question)))
+      throw Error('已经补查过这个问题，仍缺少支持结论的证据：' + question + '。已保留原文和反馈，可调整查证方向或将其列为待实验验证');
     s.surveySearch ??= { question };
     this.save(s);
     const ticket = await this.manager.literature(s, { text: s.surveySearch.question, why: '核对调研方向后再交给下一层' });
@@ -398,7 +406,8 @@ class Documents extends FloorRuns {
       return false;
     }
     s.surveySearch.used = true;
-    s.feedback = s.surveySearch.question + '。请根据已经送达的原文重新比较，并引用回单里的出处。';
+    s.feedback = s.surveySearch.question + '。请根据已经送达的原文重新比较，并引用回单里的出处。已补查：' + JSON.stringify(s.surveySearchHistory || [])
+      + '。可以提出新的关键查证问题；不要换个说法重复索要同一份材料。';
     this.save(s);
     return true;
   }
@@ -441,7 +450,7 @@ class Documents extends FloorRuns {
         const exp = s.step === 'draft' && typeof this.experienceFor === 'function'
           ? (this.experienceFor(s.folder, s.goal, s.paper ? 'paper' : 'review') || '')
           : '';
-        const prompt = templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
+        const prompt = (survey ? require('./research-guidance').METHODS + '\n' : '') + templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
           feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + extraNotes + this.manager.context(s.folder, id)
           + (records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '')
           + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')

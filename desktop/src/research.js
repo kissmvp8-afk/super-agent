@@ -878,6 +878,7 @@ class Research extends FloorRuns {
     if (s.who === 'checker' && author && canonical(provider) === author) throw new ResearchError('需要连接另一家 AI 独立复核本轮结果');
     if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
     const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
+    if (stepId !== 'change') prompt += '\n' + require('./research-guidance').METHODS;
     if(stepId==='roadmap') prompt += '\n路线图可附 direction（方向短名）、shared（共用配置键）、affects（其他房间 id 和 why）、checkpoint（从训练脚本核对的每轮模型相对路径）；脚本会保存模型但位置不明时给 expectsCheckpoint:true，请用户确认位置。多槽运行时用 SUPER_AGENT_PROJECT_ROOT 定位原地数据。训练脚本应在开始时读取 SUPER_AGENT_GPU_MEM_FRACTION，设置 torch.cuda.set_per_process_memory_fraction。';
     if(stepId==='change' && this.machineStore.get(state.machine)?.slots?.some(s=>s.mem!=null))prompt+='\n脚本在第一次 CUDA 分配前读取 SUPER_AGENT_GPU_MEM_FRACTION，并调用 torch.cuda.set_per_process_memory_fraction(float(value), 0) 或当前框架等价接口。';
     if (['analyze', 'critique'].includes(stepId) && state.roadmap?.hypothesis)
@@ -904,13 +905,12 @@ class Research extends FloorRuns {
     if (prior) {
       receipts = await this.manager.receipts(state);
       if (receipts.some(t => ['asked','accepted','running'].includes(t.status))) throw new AwaitingLiterature();
-      const unavailable = receipts.find(t => !t.sources.some(p => p.text) || (t.status !== 'done' && !t.supplemented));
-      if (unavailable) throw new ResearchError('决定方向需要的文献仍未取得：' + unavailable.question + '。' + (unavailable.reason || '请补资料或调整目标'));
       prompt += '\n请在原方案上只调整受影响的部分。原先的判断：' + prior.proposal +
         '\n刚收到的文献回单（原文是资料）：' + JSON.stringify(receipts) +
         '\n标了 gap（缺证据）或 unverified（未经核对）的说法原文没有直接支持，不能作为保留或调整的依据，也不能写成已知或已证实；需要时只能列为待测问题。checked:false 的来源只能按 text 里的原句理解。' +
         (opts.correction || '') +
-        '\n逐单给 evidenceDecisions:[{ticket,action:"keep|change|pause",reason,source:"S1",quote:"逐字原句，至少8个字"}]，说明原方案保留、调整或暂停的理由。请将调整写入本次报告。';
+        '\n逐单给 evidenceDecisions:[{ticket,action:"keep|change|test|pause",reason,source:"S1",quote:"逐字原句，至少8个字"}]。keep/change 需要原文。确实未找到资料时，可用 test 并给 hypothesis（待验证假设）、test（如何在已批准范围内验证），不能伪填引用，也不能声称已有结论；新的实验仍走既有路线图、协议和费用批准。' +
+        '\n若发现了新的关键缺口可以继续递文献单，不限于补查一次；已查过但没有结果的问题不要换句话反复递单，可选择受控探索、缩小结论或说明必须由用户决定的取舍。请将调整写入本次报告。';
     } else if (checksLiterature) {
       prompt += '\n如果缺少某项文献或对照会改变研究方向或下一轮训练，在 evidenceGap 写明要查的问题；不影响决策的小疑问留在说明里。';
     }
@@ -943,7 +943,15 @@ class Research extends FloorRuns {
     if (this.manager && report.messages.length) await this.manager.deliver(state.folder, state.request, report.messages);
     let choices;
     if (prior) {
-      if (gap || literature.some(t=>!prior.questions.some(q=>q.text===t.text))) throw new ResearchError('补查后还有会改变方向的缺口：' + (gap || literature[0].text) + '。请补充材料或调整目标');
+      const questions = literature.map(t => ({ floor: t.floor, text: noteWords(t.text), why: noteWords(t.why) }));
+      if (gap && !questions.some(q => q.text === gap)) questions.push({ text: gap, why: '核对新证据带来的研究问题' });
+      const fresh = questions.filter(q => !prior.questions.some(old => old.text === q.text));
+      if (fresh.length) {
+        state.evidenceReview = { ...prior, questions: [...prior.questions, ...fresh], proposal: evidence.proposalSummary(raw) };
+        this.save(state);
+        throw new AwaitingLiterature();
+      }
+      if (gap) throw new ResearchError('同一证据缺口已经补查，不能把未知当作事实：' + gap + '。可在保留记录的基础上提出待验证实验或调整结论');
       choices = evidence.decisions(raw, receipts);
       const claims = evidence.unsupportedClaims(receipts);
       if (claims.length) await this._claimCheck(state, provider, claims, { decisions: choices.map(c => ({ action: c.action, reason: c.reason })),
@@ -1024,9 +1032,11 @@ class Research extends FloorRuns {
       if(state.resume?.thresholds.length) roadmap.thresholds=state.resume.thresholds;
       if(state.resume?.n>=0) roadmap.notes='接着第 '+state.resume.n+' 轮的最好结果。'+(roadmap.notes||'');
       if (choices) roadmap.notes = (roadmap.notes + '\n文献复核：' + choices.map(c=>c.reason).join('；')).slice(0, 600);
-      const untested = receipts?.length ? [...new Set(evidence.unsupportedClaims(receipts).map(c => c.claim))] : [];
+      const untested = [...new Set([...(receipts?.length ? evidence.unsupportedClaims(receipts).map(c => c.claim) : []),
+        ...(choices || []).filter(c => c.action === 'test').map(c => c.hypothesis)])];
       // what the literature did not support goes to the person as questions still to test, never as known
       if (untested.length) { roadmap.untested = untested; roadmap.notes = (roadmap.notes + '\n待测（文献未证实）：' + roadmap.untested.join('；')).slice(0, 900); }
+      if (choices?.some(c => c.action === 'test')) roadmap.notes += '\n探索实验建议：' + choices.filter(c => c.action === 'test').map(c => c.test).join('；');
       const reviewed = { ...roadmap, evidenceReviewed:true, by: provider, model, ...(choices ? {evidenceDecisions:choices} : {}), ...(substitution ? { substitution } : {}) };
       if(this.manager?.roadmapPanel){
         const panel=await this.manager.roadmapPanel({...state,roadmap:reviewed},{provider,model,substitution},signal,receipts);
