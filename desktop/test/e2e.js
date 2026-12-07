@@ -17,6 +17,7 @@ function playwright() {
 
 const DESKTOP = path.resolve(__dirname, '..');
 const library = require('../src/library');
+const submission = type => ({ type, problem: '避免重复输入', reproduction: '输入两次相同内容，检查只有一条结果。' });
 const customRoles = require('../src/custom-roles');
 
 // A module already in the public library (cached; the test never goes online): the planning AI reuses it for module 1.
@@ -112,6 +113,7 @@ function fakeCli(bin, name, version, log, work) {
   //          desensitizing a module before it is shared.
   const headless = name === 'claude'
     ? `case " $* " in *" -p "*) ${argv}; input=$(cat); { echo "claude cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
+  case "$input" in *SUBMISSION_JSON*) case "$input" in *'type 必须是 role'*) ${marked('<<<SUBMISSION_JSON', { submission: submission('role'), explanation: '分享核对方法。' }, 'SUBMISSION_JSON>>>')} ;; *) ${marked('<<<SUBMISSION_JSON', { submission: submission('module'), explanation: '分享稳定编号。' }, 'SUBMISSION_JSON>>>')} ;; esac; exit 0 ;; esac
   ${panelFixture('ledger')}
   while [ -f '${work}/hold-planner' ]; do sleep 0.05; done
   case " $* " in
@@ -134,6 +136,7 @@ function fakeCli(bin, name, version, log, work) {
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
+  case "$input" in *SUBMISSION_JSON*) case "$input" in *'type 必须是 role'*) ${marked('<<<SUBMISSION_JSON', { submission: submission('role'), explanation: '分享核对方法。' }, 'SUBMISSION_JSON>>>')} ;; *) ${marked('<<<SUBMISSION_JSON', { submission: submission('module'), explanation: '分享稳定编号。' }, 'SUBMISSION_JSON>>>')} ;; esac; exit 0 ;; esac
   ${panelFixture('ledger')}
   if [ -f '${work}/fail-plan' ]; then ${marked('<<<OUTLINE_JSON', {goal:'导出 PDF',modules:[{name:'导出 PDF',folder:'pdf-export',what:'手机用蓝色按钮保存 PDF',criteria:[{text:'打开导出的 PDF 能看到已记的账',check:'auto'}],dispatch:SONNET}],questions:[]}, 'OUTLINE_JSON>>>')}; exit 0; fi
   case " $* " in *" workspace-write "*)   # an extra job that changes the module (the tester adds its tests)
@@ -198,6 +201,7 @@ case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo "alice" ;;
   "pr create") echo "https://github.com/kissmvp8-afk/Yu-Gong/pull/7" ;;
+  "api repos/kissmvp8-afk/Yu-Gong/pulls/7") echo '{"state":"closed","merged_at":"today","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","repo":{"full_name":"alice/Yu-Gong"},"ref":"module-test"}}' ;;
   "api repos/kissmvp8-afk/Yu-Gong/git/ref/heads/main") echo "${'a'.repeat(40)}" ;;
 esac
 exit 0
@@ -214,12 +218,12 @@ exit 0
   offices.grade('tita', 'roadmap', 'research', { provider: 'codex', model: 'gpt-6.2-astra' }, 'success');
   offices.grade('tita', 'round-1', 'execution', { provider: 'deepseek', model: 'default' }, 'success');
   offices.grade('tita', 'round-1', 'result-review', { provider: 'antigravity', model: 'default' });
-  const bytes = Buffer.from(JSON.stringify(PUBLIC_MODULE));
+  const bytes = Buffer.from(JSON.stringify({ ...PUBLIC_MODULE, submission: submission('module') }));
   fs.writeFileSync(path.join(cached, 'modules', PUBLIC_MODULE.id + '.json'), bytes);
-  const roleBytes = Buffer.from(library.canonical(PUBLIC_ROLE));
+  const roleBytes = Buffer.from(library.canonical({ ...PUBLIC_ROLE, submission: submission('role') }));
   fs.mkdirSync(path.join(cached, 'roles'), { recursive: true });
   fs.writeFileSync(path.join(cached, 'roles', PUBLIC_ROLE.id + '.json'), roleBytes);
-  fs.writeFileSync(path.join(cached, 'index.json'), JSON.stringify({ format: 1, modules: [{ id: PUBLIC_MODULE.id, name: PUBLIC_MODULE.name,
+  fs.writeFileSync(path.join(cached, 'index.json'), JSON.stringify({ format: 1, lessons: [], modules: [{ id: PUBLIC_MODULE.id, name: PUBLIC_MODULE.name,
     summary: PUBLIC_MODULE.summary, tags: PUBLIC_MODULE.tags, path: 'modules/' + PUBLIC_MODULE.id + '.json', sha256: library.sha256(bytes) }],
   roles: [{ id: PUBLIC_ROLE.id, name: PUBLIC_ROLE.name, summary: PUBLIC_ROLE.summary, steps: PUBLIC_ROLE.steps, path: 'roles/' + PUBLIC_ROLE.id + '.json',
     sha256: library.sha256(roleBytes) }] }));
@@ -920,7 +924,7 @@ read answer
     await shot('10-share.png');
     await detail.locator('.agree input').check();
     await submit.click();
-    await detail.getByText('已提交，等仓库主人审核：').waitFor();
+    await detail.getByText('已提交，可在「你的团队 → 公共库」查看反馈：').waitFor();
     await detail.getByText('https://github.com/kissmvp8-afk/Yu-Gong/pull/7').waitFor();
     const shared = fs.readFileSync(plannerLog, 'utf8');
     assert.match(shared, /gh argv: \[pr\] \[create\] \[--repo\] \[kissmvp8-afk\/Yu-Gong\]/);
@@ -1218,7 +1222,7 @@ read answer
     await front.locator('.share pre', { hasText: '页面要符合无障碍标准' }).waitFor();
     await front.locator('.agree input').check();
     await front.getByRole('button', { name: '提交到公共库' }).click();
-    await front.getByText('已提交，等仓库主人审核：').waitFor();
+    await front.getByText('已提交，可在「你的团队 → 公共库」查看反馈：').waitFor();
     await shot('12-roles-share.png');
     const roleShared = fs.readFileSync(plannerLog, 'utf8');
     const sharedId = customRoles.normalize({ ...FRONT, ai: null }).id;
@@ -1287,7 +1291,7 @@ read answer
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
       'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
       'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
-      'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
+      'publicLibrary', 'publicLesson', 'publicShares', 'retryShare', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).

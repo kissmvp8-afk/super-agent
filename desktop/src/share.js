@@ -20,6 +20,7 @@ const path = require('node:path');
 
 const { PUBLIC, LibraryError, validatePackage, validateRole, roleFile, canonical } = require('./library');
 
+const submission = require('./public-submission');
 const { privateFile, scrub, leftovers, lessonText, blockingKinds } = require('./redaction');
 
 const REDACT_START = '<<<REDACT_JSON';
@@ -160,8 +161,9 @@ function gh(where, args, { env = process.env, timeout = 60000 } = {}) {
 async function upload(pkg, options) {
   const clean = validatePackage(pkg);
   if (leftovers(clean.files).length) throw new ShareError('里面还有像密钥或密码的内容，不能上传');
+  const info = checkedSubmission(options.submission, 'module');
   return submit({
-    file: 'modules/' + clean.id + '.json', branch: 'module-' + clean.id.slice(2), title: '新模块 ' + clean.id, content: canonical(clean),
+    file: 'modules/' + clean.id + '.json', branch: 'module-' + clean.id.slice(2), title: '新模块 ' + clean.id, content: canonical({ ...clean, submission: info }), submission: info,
     description: '## ' + clean.name + '\n\n' + clean.summary + '\n\n验收标准：\n' + clean.criteria.map(c => '- ' + c).join('\n')
       + '\n\n文件：\n' + Object.keys(clean.files).map(f => '- `' + f + '`').join('\n'),
   }, options);
@@ -172,9 +174,10 @@ async function uploadLesson(text, options) {
   if (!clean || clean !== text || blockingKinds(clean).length) {
     throw new ShareError('经验里还有私人信息，请重新检查');
   }
+  const info = checkedSubmission(options.submission, 'lesson');
   const id = require('node:crypto').createHash('sha256').update(clean).digest('hex').slice(0, 20);
   return submit({ file: 'lessons/' + id + '.md', branch: 'lesson-' + id, title: '已验证经验 ' + id,
-    content: clean + '\n', description: '已逐条确认公开的经验。' }, options);
+    content: submission.lessonFile(clean, info), submission: info, description: '已逐条确认公开的经验。' }, options);
 }
 
 async function uploadRole(role, options) {
@@ -182,10 +185,11 @@ async function uploadRole(role, options) {
   const fields = {};
   for (const [file, field] of Object.entries(ROLE_FIELDS)) fields[file] = Buffer.from(clean[field], 'utf8').toString('base64');
   if (leftovers(fields).length) throw new ShareError('里面还有像密钥或密码的内容，不能上传');
-  const words = { plan: '做规划', write: '写代码', review: '检查代码' };
+  const info = checkedSubmission(options.submission, 'role');
+  const words = { plan: '做规划', write: '写代码', review: '检查代码', act: '补充执行', check: '补充检查' };
   return submit({
     file: 'roles/' + clean.id + '.json', branch: 'role-' + clean.id.slice(2), title: '新角色 ' + clean.id,
-    content: canonical({ format: 1, ...clean }),
+    content: canonical({ format: 1, ...clean, submission: info }), submission: info,
     description: '## 角色：' + clean.name + '\n\n' + clean.summary + '\n\n用在：' + clean.steps.map(x => words[x]).join('、') + '\n\n要求：\n\n'
       + clean.prompt.split('\n').map(line => '> ' + line).join('\n'),
   }, options);
@@ -221,17 +225,74 @@ async function submit(item, { resolve, env = process.env, platform = process.pla
     fs.writeFileSync(body, JSON.stringify({ message: item.title, branch: item.branch, content: Buffer.from(item.content, 'utf8').toString('base64') }));
     await run(['api', '-X', 'PUT', 'repos/' + target + '/contents/' + item.file, '--input', body]);
     const description = path.join(dir, 'pr.md');
-    fs.writeFileSync(description, item.description
-      + '\n\n由 Super Agent 桌面软件提交：已自动脱敏，并经提交者本人审核。提交者同意按本仓库的 MIT 许可证公开。请仓库主人审核后再合并。\n');
+    fs.writeFileSync(description, submission.prBody(item.file, item.submission, item.description));
     const url = await run(['pr', 'create', '--repo', upstream, '--base', PUBLIC.branch, '--head', (own ? '' : login + ':') + item.branch,
       '--title', item.title, '--body-file', description]);
     const last = url.split('\n').pop().trim();
     if (!PR_URL.test(last)) throw new ShareError('提交了，但没有拿到合并请求的地址');
-    return { url: last };
+    return { url: last, target, item };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
-module.exports = { ShareError, privateFile, lessonText, uploadLesson, desensitize, desensitizeRole, scrub, leftovers, parseAi, aiPrompt, roleAiPrompt, preview, upload, uploadRole,
+function checkedSubmission(value, type) {
+  const clean = submission.validate(value, type);
+  if (blockingKinds(submission.words(clean)).length) throw new ShareError('提交说明里还有私人信息，请重新检查');
+  return clean;
+}
+
+async function githubRun(options) {
+  const where = await options.resolve('gh', { platform: process.platform, env: process.env });
+  if (!where || where.shell) throw new ShareError('请先安装并登录 GitHub 程序（gh）');
+  return args => gh(where, args);
+}
+
+async function inspect(receipt, options) {
+  if (!PR_URL.test(receipt.url)) throw new ShareError('公共库的合并请求地址不对');
+  const run = await githubRun(options), number = receipt.url.split('/').pop();
+  const root = 'repos/' + PUBLIC.owner + '/' + PUBLIC.repo;
+  const pr = JSON.parse(await run(['api', root + '/pulls/' + number]));
+  if (pr.state !== 'open') return { state: pr.merged_at ? 'merged' : 'closed', head: pr.head.sha, errors: [] };
+  if (pr.head.repo.full_name !== receipt.target || pr.head.ref !== receipt.item.branch) throw new ShareError('分享分支和记录对不上');
+  const comments = JSON.parse(await run(['api', '--paginate', '--slurp', root + '/issues/' + number + '/comments?per_page=100'])).flat();
+  const reports = comments.filter(c => c.user.login === 'github-actions[bot]' && c.user.type === 'Bot')
+    .flatMap(c => submission.blocks(c.body, submission.FEEDBACK)).filter(r => r.head === pr.head.sha && r.bodyHash === submission.bodyHash(pr.body));
+  const report = reports.at(-1);
+  if (!report) return { state: 'checking', head: pr.head.sha, errors: [] };
+  if (!['ready', 'rejected'].includes(report.state) || !Array.isArray(report.errors)) throw new ShareError('公共库返回的检查结果格式不对');
+  for (const error of report.errors) {
+    if (typeof error.file !== 'string' || typeof error.field !== 'string' || typeof error.reason !== 'string') throw new ShareError('公共库返回的缺项说明格式不对');
+  }
+  return report;
+}
+
+// Only replace the three public metadata fields. Check the remote content to avoid overwriting manual edits.
+async function resubmit(receipt, value, options) {
+  const info = checkedSubmission(value, receipt.item.submission.type);
+  const item = { ...receipt.item, submission: info };
+  item.content = info.type === 'lesson'
+    ? submission.lessonFile(submission.readLesson(item.content).text, info)
+    : canonical({ ...JSON.parse(item.content), submission: info });
+  const current = await inspect(receipt, options);
+  if (current.state !== 'rejected') throw new ShareError('这份分享已经不在待补充状态，请刷新');
+  const run = await githubRun(options);
+  const endpoint = 'repos/' + receipt.target + '/contents/' + item.file;
+  const remote = JSON.parse(await run(['api', endpoint + '?ref=' + encodeURIComponent(item.branch)]));
+  // Contents API omits content for files over 1 MB. The Git blob SHA still identifies all bytes.
+  const blobSha = text => require('node:crypto').createHash('sha1').update('blob ' + Buffer.byteLength(text) + '\0').update(text).digest('hex');
+  const alreadyUpdated = remote.sha === blobSha(item.content);
+  if (remote.sha !== blobSha(receipt.item.content) && !alreadyUpdated) throw new ShareError('分享分支已被修改，请先在 GitHub 核对，避免覆盖你的改动');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-resubmit-'));
+  try {
+    const file = path.join(dir, 'file.json'), body = path.join(dir, 'pr.md');
+    fs.writeFileSync(file, JSON.stringify({ message: '补齐分享说明', branch: item.branch, sha: remote.sha, content: Buffer.from(item.content).toString('base64') }));
+    fs.writeFileSync(body, submission.prBody(item.file, info, item.description));
+    await run(['pr', 'edit', receipt.url, '--body-file', body]);
+    if (!alreadyUpdated) await run(['api', '-X', 'PUT', endpoint, '--input', file]);
+    return { ...receipt, item };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+module.exports = { inspect, resubmit, checkedSubmission, ShareError, privateFile, lessonText, uploadLesson, desensitize, desensitizeRole, scrub, leftovers, parseAi, aiPrompt, roleAiPrompt, preview, upload, uploadRole,
   PR_URL, REDACT_START, REDACT_END };

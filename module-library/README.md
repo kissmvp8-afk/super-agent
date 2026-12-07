@@ -1,74 +1,65 @@
-# Yu-Gong：Super Agent 公共模块库
+# Yu-Gong 公共目录
 
-这是 Super Agent 桌面软件“公共模块库”的仓库模板。所有用户共享这一个仓库：软件在规划前会查这里有没有能复用的现成模块，用户做好的
-模块经脱敏、本人审核后，可以提交到这里，**由仓库主人（你）审核通过后才对所有人可见**。用户自己写的“角色”（给 AI 的工作要求，见
-`docs/desktop-roles.md`）也用同样的方式分享到这里的 `roles/`。说明见 `docs/desktop-module-library.md`。
+收录 Super Agent 用户主动公开的模块、角色 / 专家和经验。先由固定程序检查提交格式和密钥残留，再进入维护方审查；只有维护方合并后才进入 `index.json`，供所有用户读取。没有自动合并，也不在本仓库调用 AI。
 
-## 怎么建（只需要做一次）
+| 类别 | 文件 | 内容 | 目录 |
+| --- | --- | --- | --- |
+| 模块 | `modules/m-<16 位内容哈希>.json` | 代码文件、说明、验收条件 | `index.modules` |
+| 角色 / 专家 | `roles/r-<16 位内容哈希>.json` | 工作要求；专家五部分编码在角色提示中，不绑定模型 | `index.roles` |
+| 经验 | `lessons/<20 位正文哈希>.md` | 用户选中并确认公开的经验正文 | `index.lessons` |
 
-1. 仓库：`kissmvp8-afk/Yu-Gong`（公开，MIT 许可证）。软件里写死了这个地址：`desktop/src/library.js` 的 `PUBLIC`，以后要换，改那里。
-2. 把这个文件夹里的东西放进去：
-   * `build-index.mjs`、`index.json`、`modules/.gitkeep`、`roles/.gitkeep`、本说明，放在仓库根目录；
-   * `workflows/modules.yml` 放到 `.github/workflows/modules.yml`。
-3. 在仓库设置里打开 Actions；允许 GitHub Actions 推送到 main（index.json 由它在合并后自动更新）。如果你给 main 开了“必须通过合并请求”
-   的保护，需要把 `github-actions` 加进例外，或者改成合并后自己运行一次 `node build-index.mjs` 再提交 index.json。
+## 每次投稿都要有的三项
 
-## 许可证
+固定字段为 `submission.type`、`submission.problem`、`submission.reproduction`。类型分别是 `module`、`role`、`lesson`。三项必须非空；问题和复现步骤最多各 4000 字。格式齐全只表示可以送审，不代表技术效果经过验证。
 
-仓库是 MIT 许可证：模块一经合并，任何人都可以使用、修改和再分享。软件在分享前的页面和确认框里都会告诉用户这一点，合并请求的说明里也写明
-“提交者同意按本仓库的 MIT 许可证公开”。
-
-## 一个模块是怎么进来的
-
-1. 用户在软件里点“分享到公共模块库…”。软件先自动去掉不能公开的文件（`.env`、密钥、证书、数据库、二进制文件），替换掉密钥、密码、
-   邮箱、手机号、身份证号、IP 地址；再请检查代码的 AI 找出业务信息（人名、公司名、内部地址等）并替换；还像密钥的内容会阻止上传。
-2. 用户看过脱敏后的全部内容，勾选“我看过了”，再在系统对话框里确认。
-3. 软件用用户自己的 GitHub 账号，在这个仓库开一个合并请求，只新增一个文件 `modules/<编号>.json`。
-4. 自动检查（`workflows/modules.yml`）：只允许新增 `modules/m-<16 位>.json`；文件格式、编号（内容的 sha256）、路径、大小都要对；
-   不能有像密钥或密码的内容。
-5. **你审核**，通过后合并。合并后 index.json 自动重建，所有用户的软件在一小时内看到它。
-
-## 一个角色是怎么进来的
-
-和模块一样：用户在软件“④ 你的角色”里点“分享”，名称、说明和要求先自动脱敏、再由 AI 找业务信息，用户看过并确认后，开一个只新增
-`roles/r-<16 位>.json` 的合并请求。分享出来的角色**不带“由谁来做”**（每个人有的 AI 不一样）。别的用户在“从公共库找角色”里能看到它，
-点“加到我的角色”才会用。
-
-审核角色时看：要求里有没有让 AI 做危险的事（删除文件、上传数据、关掉检查、绕过确认、去别的网站下载执行程序），有没有漏掉的隐私。
-软件只把角色当作额外要求，改不了软件自己的规则，但写得坏的角色仍可能让 AI 写出坏代码，**宁可不收**。
-
-## 你审核时看什么
-
-* **自动检查只是帮手。** 外来的合并请求连检查本身（`.github/workflows/`）都能改，所以凡是改动了 `modules/`、`roles/` 以外任何文件的外来合并请求，
-  一律不要合并。从本仓库分支来的合并请求（只有有写权限的人才能开）可以改其他文件，但同样要通过模块检查。
-* 打开文件，看 `files` 里的代码（是 base64；GitHub 的“查看文件”看不了的话，用 `node -e` 解出来，或者在软件里分享前预览的就是同样内容）。
-* 有没有恶意代码：下载或执行外部程序、读取用户主目录、发网络请求到奇怪的地方、混淆过的代码。**这个仓库的代码会被所有用户的 AI 拿来参考，
-  宁可不收。**
-* 有没有漏掉的隐私：真实姓名、公司、客户、内部网址、业务数据。
-* 说明（name、summary）是否清楚，验收标准是否具体。
-
-不合适的直接关掉合并请求即可；已经合并的模块要撤下，删掉 `modules/` 里的文件再提交（index.json 会自动更新）。
-
-## 文件格式
-
-`modules/<id>.json`：
+模块、角色在 JSON 顶层增加 `submission`（不参与原内容 ID 的计算）。例如：
 
 ```json
-{"format": 1, "id": "m-<内容 sha256 的前 16 位>", "name": "模块名称", "summary": "做什么（最多 300 字）",
- "tags": ["标签"], "criteria": ["验收标准"], "files": {"相对路径": "<base64>"}}
+"submission": {
+  "type": "module",
+  "problem": "重复点击提交会产生重复记录。",
+  "reproduction": "使用相同输入连续提交两次，检查只保存一条记录；再改变输入，检查可以新增。"
+}
 ```
 
-`roles/<id>.json`：
+经验 Markdown 的开头使用固定标记，然后是正文：
 
-```json
-{"format": 1, "id": "r-<内容 sha256 的前 16 位>", "name": "角色名称", "summary": "适合做什么", "steps": ["write", "review"],
- "prompt": "要求（最多 4000 字）", "ai": null}
+```md
+<!-- super-agent-submission
+{"type":"lesson","problem":"重复提交会产生重复记录。","reproduction":"使用同一个编号提交两次，核对只保存一条记录。"}
+-->
+
+实际经验正文。
 ```
 
-`index.json`：`{"format": 1, "modules": [{"id", "name", "summary", "tags", "path": "modules/<id>.json", "sha256": "<文件的 sha256>"}],
-"roles": [{"id", "name", "summary", "steps", "path": "roles/<id>.json", "sha256"}]}`。软件下载模块或角色后核对 sha256，对不上就不用。
+PR 描述同时展示三项中文说明，并包含一个同名标记，其中是 `{"file":"文件路径","submission":{...三项...}}`。每个文件正好一份；文件与 PR 描述逐项一致。标记由客户端生成，用户不必填写 JSON。正文不在命令行上传递。
 
-## 本地检查
+## 检查、反馈与维护方审查入口
 
-    node build-index.mjs --check   # 只检查
-    node build-index.mjs           # 检查并重建 index.json
+- `submission.cjs`：客户端与公共库共用的格式。固定程序报告缺少的具体字段，不用 AI 判定是否填写。
+- `build-index.mjs`：校验三类文件、路径、大小、内容 ID 和密钥；生成带文件 SHA-256 的三类目录。提交说明也扫描密钥。
+- `review-submission.mjs`：从 GitHub API 读取 PR 文件字节与描述，逐项校验。给 PR 的当前提交写 `public-submission` 状态和一条可更新的机器人评论。失败指出具体缺项；客户端据此让 AI 补齐，经用户确认后在原 PR 重提。
+- 全部通过，且确有分享文件时，添加 `ready-for-maintainer-review` 标签。下一阶段的维护方 AI / 人工审查只从该标签接单；这次不实现审查。失败或不再有分享时撤下标签。
+- 投稿只允许新增规定的文件；不能修改已收录内容。维护者在本仓库的代码 PR 可以更新程序和文档，但不会因此得到“待审投稿”标签。
+- `pull_request_target` 只执行 **base SHA 的受信任程序**，不签出或执行投稿分支的代码；下载内容仅当作数据。普通 PR 测试只有只读令牌。所有 Actions 固定到 commit SHA。
+- 合并到 main 后重建 `index.json`。建议分支保护将 `public-submission` 设为必需检查，维护方合并前核对当前提交的成功状态，不能只看标签。
+
+## 安装与同步
+
+这是 `super-agent/module-library/` 的发布模板。同步到 Yu-Gong 时复制 `build-index.mjs`、`submission.cjs`、`review-submission.mjs`、`test/` 和三个内容目录；将 `workflows/modules.yml` 放到 `.github/workflows/modules.yml`。不从其他 PR 分支复制实现。
+
+先合并 Yu-Gong 的程序变更，再发布对应客户端。新的受信任检查要在工作流进入主分支后才会处理后续投稿。本次 Yu-Gong main 的三个目录没有已发布内容，因此不迁移旧投稿文件；客户端只一次性保留并失效没有 `lessons` 的旧目录缓存。
+
+工作流需要 `contents: read`、`pull-requests: write`、`issues: write`、`statuses: write`；索引任务单独使用 `contents: write`。若 Actions 被账号额度限制停用，自动反馈和打标签也会暂停，不能把本地验证视为远端检查已运行。
+
+## 本地验证（Node 24，无依赖、无真实 AI / GitHub 请求）
+
+```sh
+node --test test/*.test.mjs
+node build-index.mjs --check
+node build-index.mjs
+```
+
+在 super-agent 模板目录中运行时，命令路径改为 `module-library/...`。测试覆盖三类收录、各字段缺失 / 空白、PR 描述不一致、密钥、路径与覆盖拒绝、标签添加与撤销、旧提交检查不覆盖新提交。客户端额外测试真实 `gh` 参数 / 文件协议的替身、拒绝后 AI 补齐、同一个 PR 重提、重启去重和拒绝覆盖手工修改。
+
+公开内容采用 MIT 许可证。不要提交账号、密钥、私人项目路径和原始业务数据。

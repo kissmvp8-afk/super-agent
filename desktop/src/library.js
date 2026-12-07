@@ -18,6 +18,7 @@ const path = require('node:path');
 
 const { safeRelative } = require('./workspace');
 const customRoles = require('./custom-roles');
+const submission = require('./public-submission');
 
 const FORMAT = 1;
 const ID = /^m-[0-9a-f]{16}$/;
@@ -181,9 +182,19 @@ function validateRoleIndex(index) {
   });
 }
 
+function validateLessonIndex(index) {
+  if (!Array.isArray(index.lessons) || index.lessons.length > 5000) throw new LibraryError('公共经验目录格式不对');
+  return index.lessons.map(l => {
+    if (!/^[0-9a-f]{20}$/.test(l.id) || l.path !== 'lessons/' + l.id + '.md' || !/^[0-9a-f]{64}$/.test(l.sha256)) throw new LibraryError('公共经验目录格式不对');
+    return { id: l.id, name: text(l.name, 60, '经验名称'), summary: text(l.summary, 300, '经验说明'), path: l.path,
+      sha256: l.sha256, submission: submission.validate(l.submission, 'lesson') };
+  });
+}
+
 function validateIndex(index) {
   if (!index || index.format !== FORMAT || !Array.isArray(index.modules) || index.modules.length > 5000) throw new LibraryError('公共模块库的目录格式不对');
   validateRoleIndex(index);
+  validateLessonIndex(index);
   return index.modules.map(m => {
     if (!m || typeof m !== 'object' || !ID.test(m.id) || !PACKAGE_PATH.test(m.path) || m.path !== 'modules/' + m.id + '.json'
         || !/^[0-9a-f]{64}$/.test(m.sha256) || !Array.isArray(m.tags)) {
@@ -198,6 +209,14 @@ function validateIndex(index) {
 class PublicCatalog {
   constructor(dir, { fetch = globalThis.fetch, now = () => Date.now() } = {}) {
     Object.assign(this, { dir, fetch, now });
+    const cached = path.join(dir, 'index.json');
+    if (fs.existsSync(cached)) {
+      const index = JSON.parse(fs.readFileSync(cached, 'utf8'));
+      if (!Object.hasOwn(index, 'lessons')) {
+        // The old cache schema predates lessons; preserve it for diagnostics and fetch the new directory next time.
+        fs.renameSync(cached, path.join(dir, 'index-before-submissions.json'));
+      }
+    }
   }
 
   async download(url) {
@@ -240,6 +259,23 @@ class PublicCatalog {
     try { return validateRoleIndex(JSON.parse(fs.readFileSync(path.join(this.dir, 'index.json'), 'utf8'))); } catch { return []; }
   }
 
+  lessons() {
+    const file = path.join(this.dir, 'index.json');
+    if (!fs.existsSync(file)) return [];
+    return validateLessonIndex(JSON.parse(fs.readFileSync(file, 'utf8')));
+  }
+
+  async getLesson(id) {
+    const entry = this.lessons().find(e => e.id === id);
+    if (!entry) throw new LibraryError('公共库里没有这条经验');
+    const data = await this.download(RAW + entry.path);
+    if (data.length > MAX_ROLE_BYTES || sha256(data) !== entry.sha256) throw new LibraryError('经验内容和目录里的校验码对不上');
+    const parsed = submission.readLesson(data.toString('utf8'));
+    submission.validate(parsed.submission, 'lesson');
+    if (sha256(parsed.text).slice(0, 20) !== id) throw new LibraryError('经验的编号和内容对不上');
+    return parsed;
+  }
+
   // A shared role, downloaded (or cached) and used only if its bytes match the index and its id matches its content.
   async getRole(id) {
     const entry = this.roles().find(e => e.id === id);
@@ -252,7 +288,9 @@ class PublicCatalog {
       fs.mkdirSync(path.dirname(cached), { recursive: true, mode: 0o700 });
       fs.writeFileSync(cached, data, { mode: 0o600 });
     }
-    const role = validateRole(JSON.parse(data.toString('utf8')));
+    const { submission: info, ...payload } = JSON.parse(data.toString('utf8'));
+    submission.validate(info, 'role');
+    const role = validateRole(payload);
     if (role.id !== id) throw new LibraryError('角色的编号和目录对不上');
     return role;
   }
@@ -268,7 +306,9 @@ class PublicCatalog {
       fs.mkdirSync(path.dirname(cached), { recursive: true, mode: 0o700 });
       fs.writeFileSync(cached, data, { mode: 0o600 });
     }
-    const pkg = validatePackage(JSON.parse(data.toString('utf8')));
+    const { submission: info, ...payload } = JSON.parse(data.toString('utf8'));
+    submission.validate(info, 'module');
+    const pkg = validatePackage(payload);
     if (pkg.id !== id) throw new LibraryError('模块的编号和目录对不上');
     return pkg;
   }
@@ -300,4 +340,4 @@ function search(query, entries, limit = 10) {
 }
 
 module.exports = { FORMAT, PUBLIC, INDEX_URL, RAW, LIMITS, LibraryError, LocalLibrary, PublicCatalog, canonical, idOf, packageFromModule,
-  roleFile, search, sha256, validateIndex, validatePackage, validateRole, validateRoleIndex };
+  roleFile, search, sha256, validateIndex, validatePackage, validateRole, validateRoleIndex, validateLessonIndex };

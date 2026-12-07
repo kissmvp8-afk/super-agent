@@ -37,6 +37,10 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   exportRole: id => ipcRenderer.invoke('roles:export', String(id)),
   shareRolePrepare: id => ipcRenderer.invoke('roles:share-prepare', String(id)),
   shareRoleUpload: id => ipcRenderer.invoke('roles:share-upload', String(id)),
+  publicShares: () => ipcRenderer.invoke('shares:list'),
+  retryShare: url => ipcRenderer.invoke('shares:retry', url),
+  publicLibrary: () => ipcRenderer.invoke('library:public'),
+  publicLesson: id => ipcRenderer.invoke('library:lesson', id),
   publicRoles: () => ipcRenderer.invoke('roles:public'),
   adoptRole: id => ipcRenderer.invoke('roles:adopt', String(id)),
   setRole: (role, provider) => ipcRenderer.invoke('role:set', String(role), provider === null ? null

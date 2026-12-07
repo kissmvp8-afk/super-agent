@@ -60,3 +60,14 @@ AI。AI 觉得合适，就写进大纲对应模块的“复用”里；大纲上
 | `desktop/test/library.test.js` | 以上全部（假的下载、假的 `gh`，不联网） |
 
 开关：`SUPER_AGENT_OFFLINE=1`（测试用）——不下载公共模块库，只用已经缓存的。
+
+
+## 三类公共分享的固定说明与反馈
+
+模块、角色（含专家）、经验分别进入 `modules/`、`roles/`、`lessons/`，共用 `public-submission.js` 的 `type / problem / reproduction`。AI 根据已脱敏且本次选中的材料生成，用户在原分享确认里一起看；相同内容的 ID 不因说明修正而改变。文件和 PR 描述都带同一份固定说明。
+
+`public-shares.json` 仅保存用户批准公开的内容与 PR 回执，不含私有原文或凭证。「你的团队 → 公共库」显示三类目录和「我的分享与反馈」。刷新会读取当前提交上受信任机器人的固定检查结果；缺项时 AI 用一句话解释并准备补全，用户确认后更新原分支和原 PR，不再要求用户填表。不是缺项的错误保留原因，不让 AI 擅改代码 / 专家内容。重复刷新、重启不重复生成同一份修正；手工修改过远端内容则停止覆盖。AI 不可用、预算限制、GitHub 错误直接显示，不伪造说明或宣称已重交。
+
+新 IPC：`shares:list`、`shares:retry(url)`、`library:public`、`library:lesson(id)`；preload：`publicShares`、`retryShare`、`publicLibrary`、`publicLesson`。原三处分享入口不变。
+
+部署顺序与受信任程序见 [公共库模板](../module-library/README.md)。固定检查通过只添加 `ready-for-maintainer-review`，不自动审查或合并。

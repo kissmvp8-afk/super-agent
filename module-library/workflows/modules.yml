@@ -1,49 +1,60 @@
-# Copy to .github/workflows/modules.yml in the Yu-Gong repository (see README.md).
-#   pull requests from a fork (a shared module or role): may only ADD files under modules/ or roles/; every pull request must pass
-#   the checks;
-#   the owner still reviews every one. A pull request from a branch of this repository (only people with write access can push one)
-#   may change other files too, such as this workflow or the README.
-#   main: after a merge, index.json is rebuilt and committed, so every app sees the new module.
-name: modules
+# Install as .github/workflows/modules.yml in Yu-Gong.
+name: public-library
 on:
   pull_request:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 permissions:
   contents: read
 jobs:
-  check:
+  test:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - name: Only new module or role files (pull requests from a fork)
-        if: github.event.pull_request.head.repo.full_name != github.repository
-        run: |
-          changed=$(git diff --name-status "origin/${{ github.base_ref }}...HEAD")
-          echo "$changed"
-          if echo "$changed" | grep -vqE '^A[[:space:]]+(modules/m-[0-9a-f]{16}|roles/r-[0-9a-f]{16})\.json$'; then
-            echo "A shared module or role may only add files named modules/<id>.json or roles/<id>.json"; exit 1
-          fi
-      - name: Check every module and role
-        run: node build-index.mjs --check
+      - run: node --test test/*.test.mjs
+      - run: node build-index.mjs --check
+  submission:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: public-submission-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      statuses: write
+    steps:
+      # Always run the trusted base. Never execute anything from a contributor's branch with this token.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node review-submission.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
   index:
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - name: Rebuild index.json
-        run: node build-index.mjs
+      - run: node build-index.mjs
       - name: Commit index.json if it changed
         run: |
           git config user.name "module-index"
