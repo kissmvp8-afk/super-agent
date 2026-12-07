@@ -58,14 +58,15 @@ test('idea attachments survive short replies and reach planning before work begi
   const key = store.capture([file('需求.txt', '想做一个喝水记录')]);
   const inbox = new IdeaInbox(path.join(root, 'ideas.json'), { experts:new Experts(path.join(root, 'experts.json')), projects: async () => [], vault: () => null,
     mergeReferences:(previous,latest)=>{store.attachFrom(latest,previous);return previous;},
-    model: async (_p, _s, _r, options) => { seen.push(options.attachmentKey); return { output: '<<<IDEA_JSON\n' + JSON.stringify({kind:'idea',title:'喝水记录',understanding:'记饮水量',reply:'给自己记录喝水，对吗？'}) + '\nIDEA_JSON>>>', by:'假模型' }; },
+    model: async (_p, _s, _r, options) => { seen.push(options); return { output: '<<<IDEA_JSON\n' + JSON.stringify({kind:'idea',title:'喝水记录',understanding:'记饮水量',reply:'给自己记录喝水，对吗？'}) + '\nIDEA_JSON>>>', by:'假模型' }; },
   });
   const first = await inbox.turn({ text: '想做个记录喝水的东西', attachmentKey:key });
   await inbox.turn({ text: '给自己', ref:first.card });
-  assert.deepEqual(seen, [key,key]);
+  assert.deepEqual(seen.map(s => s.attachmentKey), [key,key]);
   const more = store.capture([png]);
   await inbox.turn({text:'还有这张图',ref:inbox.list()[0],attachmentKey:more});
-  assert.equal(seen.at(-1),key);
+  assert.equal(seen.at(-1).attachmentKey,more);
+  assert.equal(seen.at(-1).priorAttachmentKey,key);
   assert.equal(store.list(key).length,2);
   const card = inbox.cards[first.card.id]; assert.equal(card.attachmentKey, key);
   card.facts.first = {value:'记录喝水'}; card.options = {repo:null}; card.experts = []; card.addFloor = null;
@@ -126,4 +127,17 @@ test('automatic cleanup removes unused copies but never one a request, message o
   assert.equal(fs.existsSync(path.join(store.dirFor(b), 'img-stray.png')), false);
   assert.equal(fs.existsSync(path.join(root, 'attachments', 'not-ours')), true);
   assert.equal(store.list(b).length, 1);
+});
+
+test('关系未定时只暂存旧卡与本轮附件给 AI 看，不修改任何卡片的私有附件', t => {
+  const { root, store } = fixture(t);
+  const old=store.capture([file('已有资料.txt','原卡资料')]);
+  const fresh=store.capture([png]);
+  const oldMeta=structuredClone(store.readMeta(old)), freshMeta=structuredClone(store.readMeta(fresh));
+  const stage=path.join(root,'ai-stage');fs.mkdirSync(stage);
+  const prompt=store.stageInto([old,fresh,old],stage);
+  assert.match(prompt,/已有资料.txt/);
+  assert.equal(fs.readdirSync(path.join(stage,require('../src/attachments').REF_DIR)).length,2);
+  assert.deepEqual(store.readMeta(old),oldMeta);
+  assert.deepEqual(store.readMeta(fresh),freshMeta);
 });

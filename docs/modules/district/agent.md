@@ -14,9 +14,13 @@
 | “为什么电脑、手机、楼门口的待办数不同” | [attention.js](../../../desktop/src/attention.js) 的 `requestNeeds` 将需求状态变成待办，`districtView` 统一按楼分组。待办在总管对话里的展示用 [pending-cards.js](../../../desktop/src/pending-cards.js) 的 `cardsFor`；新卡去重用 [card-push.js](../../../desktop/src/card-push.js) 的 `fresh`。决定卡片自身状态在 [decision-cards.js](../../../desktop/src/decision-cards.js)。 |
 | “总管正在干什么”“为什么离开后只收到一条简报” | [doing.js](../../../desktop/src/doing.js) 的 `track / watchRun` 把当前操作变成一行进度，[doing-line.js](../../../desktop/src/renderer/doing-line.js) 负责显示。[report-digest.js](../../../desktop/src/report-digest.js) 的 `describe / summarize` 整理模块汇报，[notify.js](../../../desktop/src/notify.js) 的 `Notifier` 处理桌面通知。 |
 
-**对话附件。** 桌面 `assistant:ask` 接受附件或私有句柄；有附件时必须交给可读文件的 AI。`IdeaInbox.turn` 保存附件句柄，`planter` 在开工前交给需求。文件字节不进消息历史或 localStorage，详见 [附件流程](../../desktop-chat-attachments.md) 与 `chat-attachments.test.js`。
+**对话附件。** 桌面 `assistant:ask` 接受附件或私有句柄；有附件时必须交给可读文件的 AI。`attachments.stageInto` 支持去重暂存旧卡与本轮的多个句柄，AI 判断去向前不改旧卡附件；`IdeaInbox.turn` 在 `apply` 成功后才把新附件挂进选中的卡。`planter` 在开工前交给需求。文件字节不进消息历史或 localStorage，详见 [附件流程](../../desktop-chat-attachments.md) 与 `chat-attachments.test.js`。
 
-**理解需求的边界。** 卡片续聊（包括“好”、混合回答和已齐全卡片的修改）都要调用总管 AI；重复投递同一条已处理消息可重用回执。`related` 只找关联候选，不靠关键词把句子填进 `asked`，也不按字数或轮数补满事实。AI 分别返回 `facts`、`sources`、`guesses`、`reply`；“你定吧”返回 `accept:{mode:'delegate',fields,quote}`，确认旧建议返回 `mode:'confirm'`。`apply` 校验字段和引文，只允许确认先前存在的建议；猜测不自动变事实。模型回复不合格式或离线时保留原卡和输入，走重试。旧卡更正用 `correction` + 明确的字段更新或 `null`，不做关键词批量迁移。`new:true` 明确另开卡；有 `ref` 时即使本轮含“想做”也先把原卡交给 AI 理解。最终建楼、权限和预算仍走原门禁。
+**理解需求的边界。** 首页闲聊和卡片续聊（包括“好”、混合回答和已齐全卡片的修改）都交给总管 AI；带原版本 `ref` 的同一句投递重试可重用回执。两位总管共用 `idea-guide.summary / conversation / prompt / validate / apply`：在聊与已长成卡给标题、已确认要点、最近三句原话；归档卡只给标题和短摘要；项目列表包含所有项目的名字、目标及原话摘要。最近聊天最多 30 句、每句 800 字、总计 6000 字。其他项目的内容只作去向参考，不套用偏好。
+
+`match` 并入旧卡，`new:true + related` 另开有关联的卡，`kind:route + target` 提议归到已有项目，每次附 `reason`；没有字词重合度自动关联。`uncertain:true` 只问一句，不改事实、关系或目标，也不能确认开工。`validate` 检查可见编号及新字段，`apply` 才更新卡片；显式继续归档卡会恢复笔记并保留手写内容。AI 分别返回 `facts`、`sources`、`guesses`、`reply`；“你定吧”返回 `accept:{mode:'delegate',fields,quote}`，确认旧建议返回 `mode:'confirm'`。引文只可来自卡片原话、本轮或近期用户聊天，AI 的话不能自证；不按字数或轮数补满事实。旧卡更正用 `correction` + 明确字段或 `null`。最终建楼、权限和预算仍走原门禁。
+
+**项目总管托底。** 新项目卡 `establish:true` 首次整理也比对其他项目。AI 的 `route` 经同一 reducer 生成 `redirect`，两端 [project-card.js](../../../desktop/src/renderer/project-card.js) 显示理由及“转到旧项目 / 继续新建”。`ideas:card` / 手机 `ideas` 的 `transfer / stay` 按卡片版本确认；转交由 `idea-actions.transfer` 调用 `IdeaInbox.receive` 复制原话、事实、来源和附件句柄，再经 [floor-mail.js](../../../desktop/src/floor-mail.js) 的 `transferIdea` 在既有楼层邮件账本双向留据，完成才归档源项目卡。稳定编号可重试；已有任务的项目不走空项目归档。项目 `archived` 展示值从已转出的项目卡推导，不删除文件、不另建存储。`stay` 保留决定，旧项目接收卡 `establish:false` 不再反向建议转回。只有项目卡确认才交规划，手机沿用原 `allowStart` 门禁。编程错误和无效关系字段直接报错，只有 AI 不可用会保留待重试卡。
 
 **数据归属。** 项目的简报、对话、补充和暂缓日期由 `ProjectStore` 存在桌面私有目录的 `projects-coord.json`。灵感卡和项目卡共用 `ideas.json`；项目卡 `scope` 是项目 id、`origin` 指原灵感，稳定 id 防止重试重复建卡。消息只存 `projectCard` id，`projectMessages` 只在最新一条消息附上实时卡片，不复制业务状态。`IdeaInbox.sync` 分别同步到 Obsidian 的 `Super Agent/灵感箱/` 和 `Super Agent/项目卡/`，只改标记内。项目卡不计入首页灵感数。公告栏是各项目状态的只读汇总，处理动作必须写回对应需求、楼层或预算账本。
 

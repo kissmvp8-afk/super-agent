@@ -1001,6 +1001,7 @@
   // The left panel only finds the way (2026-11-26): every project in one line, a dot for how it stands (waits for you, being made,
   // all done) and how many things wait for you. What a project holds is in the project.
   function projectStanding(p) {
+    if (p.archived) return { kind: 'idle', waits: 0, words: '已归档' };
     if (p.brief?.folderMissing) return { kind: 'idle', waits: 0, words: '文件夹暂未连接' };
     const items = p.items || [];
     const waits = p.brief?.waiting || 0;
@@ -6985,8 +6986,9 @@
     const folder=projectHub.folder;
     try {
       const made=await api.ideaCard(b.dataset.intakeAction,c.scope,{id:c.id,version:Number(b.dataset.version)});
-      if (state.project?.folder!==folder) return;
-      if (made.request) {
+      if (state.project?.folder!==folder && state.project?.folder!==made.folder) return;
+      if (made.folder && made.project !== c.scope) await goTo(made.folder,null);
+      else if (made.request) {
         await goTo(folder,made.request);
         if (!c.research && outlineState?.planner && !outlineState.latest && !outlineState.running && state.providers.some(p=>p.chosen && p.ready))
           await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));

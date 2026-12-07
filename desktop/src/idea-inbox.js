@@ -23,6 +23,7 @@ function note(card, cards) {
     ),
     '## 总管的理解',
     card.understanding,
+    card.relationReason && '关系判断：' + card.relationReason,
     '## 已经知道',
     guide.background(card),
     '## 还缺的部分',
@@ -32,7 +33,8 @@ function note(card, cards) {
       .map((id) => cards[id])
       .filter(Boolean)
       .map((c) => '[[' + c.file.slice(0, -3) + '|' + c.title + ']]'),
-    card.result && (card.kind === 'project' ? '项目卡已确认，已交给规划。' : '已交给「' + card.result.name + '」的项目总管。'),
+    card.result && (card.redirect?.choice === 'transfer' ? '已转交「' + card.result.name + '」，原项目已归档。'
+      : card.kind === 'project' ? '项目卡已确认，已交给规划。' : '已交给「' + card.result.name + '」的项目总管。'),
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -54,6 +56,14 @@ function writeNote(root, card, cards) {
   const parts = ['Super Agent', card.kind === 'project' ? '项目卡' : '灵感箱', ...(card.scope ? ['项目', card.scope] : []), card.file];
   const file = vaultFiles.locate(root, parts);
   let original = originalNote(file);
+  if (card.reopened && !original) {
+    const archived = vaultFiles.locate(root, [...parts.slice(0, 2), '归档', ...parts.slice(2)]);
+    if (fs.existsSync(archived)) {
+      original = originalNote(archived);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.renameSync(archived, file);
+    }
+  }
   if (card.status === 'archived') {
     const archive = [...parts.slice(0, 2), '归档', ...parts.slice(2)];
     const dest = vaultFiles.locate(root, archive);
@@ -65,11 +75,13 @@ function writeNote(root, card, cards) {
     parts.splice(0, parts.length, ...archive);
   }
   vaultFiles.write(root, parts, note(card, cards), { managed: true, expected: original });
+  delete card.reopened;
 }
 function view(c, projects = []) {
   const name = projects.find((p) => p.id === c.target)?.name;
   const district = !c.scope;
-  const ready = ['open', 'planting'].includes(c.status) && !c.missing.length && (c.kind !== 'project' || c.prepared);
+  const ready = ['open', 'planting'].includes(c.status) && !c.missing.length && (c.kind !== 'project' || c.prepared)
+    && !c.uncertain && (!c.redirect || c.redirect.choice === 'stay');
   return {
     id: c.id,
     version: c.version,
@@ -85,6 +97,8 @@ function view(c, projects = []) {
     scope: c.scope,
     kind: c.kind || 'idea',
     prepared: c.prepared !== false,
+    ...(c.relationReason ? { relationReason: c.relationReason } : {}),
+    ...(c.redirect ? { redirect: c.redirect } : {}),
     action:
       c.status === 'planting'
         ? '继续上次交接'
@@ -144,7 +158,7 @@ class IdeaInbox {
         kind: 'project', origin: c.id, establish: !c.target, version: 0, status: 'open', prepared: false,
         originals: c.originals.slice(), last: '想法和已有资料已经交到这里。我来整理具体项目卡，你不用重新说一遍。',
         created: Date.now(), updated: Date.now(), experts: [] };
-      for (const key of ['folder','result','accepted','options','repoAttempted','github','githubError','file','vault','sync','placedFloor']) delete next[key];
+      for (const key of ['folder','result','accepted','options','repoAttempted','github','githubError','file','vault','sync','placedFloor','redirect']) delete next[key];
       next.file = noteName(next.title).slice(0, 38) + '-' + id + '.md';
       next.missing = guide.missing(next);
       this.cards[id] = next;
@@ -173,6 +187,11 @@ class IdeaInbox {
     return Object.values(this.cards).filter(c => c.scope === scope && c.kind === 'project' && c.status === 'open')
       .sort((a,b) => b.updated - a.updated)[0] || null;
   }
+  archived(scope) {
+    const cards = Object.values(this.cards).filter(c => c.scope === scope && c.kind === 'project');
+    if (cards.some(c => c.status !== 'archived')) return null;
+    return cards.find(c => c.redirect?.choice === 'transfer');
+  }
   async prepare(scope, ref) {
     const c = this.card(ref.id, scope, ref.version);
     if (c.kind !== 'project') throw new Error('这不是项目总管的项目卡');
@@ -184,6 +203,7 @@ class IdeaInbox {
       return out.card;
     } catch (err) {
       // The project and original handoff already exist. A missing AI must not make the person build them again.
+      if (err.code !== 'IDEA_UNAVAILABLE') throw err;
       const current = this.cards[c.id];
       if (current.prepared) return view(current);
       current.last = '项目已建好，交接资料也在。项目总管这次还没整理好项目卡，请重试；不会提前开工。';
@@ -270,48 +290,38 @@ class IdeaInbox {
     }
     this.save();
   }
-  async turn({ text, scope = null, floor = null, ref = null, classify = false, strict = false, attachmentKey = null, inherited = false }) {
+  async turn({ text, scope = null, floor = null, ref = null, classify = false, strict = false, attachmentKey = null, inherited = false, history = [] }) {
     if (typeof text !== 'string' || !(text = text.trim()) || text.length > 4000)
       throw new Error('请写一到四千字以内的想法');
-    if (!ref && !attachmentKey && guide.casual(text)) return { reply: '好，需要时我们再接着聊。', links: [], choices: [] };
-    const open = Object.values(this.cards)
-      .filter((c) => c.scope === scope && c.status === 'open')
+    const recent = guide.conversation(history);
+    if (scope && !ref && !attachmentKey && guide.casual(text)) return { reply: '好，需要时我们再接着聊。', links: [], choices: [] };
+    const visible = Object.values(this.cards)
+      .filter((c) => c.scope === scope && c.status !== 'planting')
       .sort((a, b) => b.updated - a.updated);
     const fresh = strict ? guide.tentative(text) : guide.intent(text);
     const previous = ref ? this.card(ref.id, scope) : null;
-    if (previous && previous.status !== 'open' && !fresh)
-      throw new Error('这张卡已经交接或归档，请打开灵感箱选另一张');
-    const close = fresh ? guide.related(text, open) : [];
-    const exact = close.find(
-      (c) => c.originals.includes(text) || guide.compactGoal(text) === guide.compactGoal(c.originals[0]),
-    );
-    let active = previous?.status === 'open'
-      ? previous
-      : fresh
-        ? exact
-        : guide.nextWords.test(text) || guide.delegated(text)
-          ? open[0]
-          : null;
+    if (previous?.status === 'planting') throw new Error('这张卡正在交接，请稍后再聊');
+    let active = previous;
     const communication = guides.conversationTaste(text);
-    if (!active && !fresh && !classify && !communication) return null;
+    if (scope && !active && !fresh && !classify && !communication) return null;
     return this.locked(scope, async () => {
       if (
         !attachmentKey && active?.status === 'open' &&
         active.originals.at(-1) === text &&
-        (fresh || (ref?.id === active.id && ref.version === active.version - 1))
+        ref?.id === active.id && ref.version === active.version - 1
       ) {
         const card = view(active);
         return { reply: active.last, idea: true, card, seed: card.seed, links: [], choices: [] };
       }
       if (
         active &&
-        (active.status !== 'open' || (previous === active && ref.version != null && active.version !== ref.version))
+        previous === active && ref.version != null && active.version !== ref.version
       )
         throw new Error('灵感卡有新进展，请重新打开再聊');
       const projects = await this.s.projects(scope),
         project = projects.find((p) => p.id === scope);
-      if (attachmentKey && active?.attachmentKey && attachmentKey !== active.attachmentKey)
-        attachmentKey = this.s.mergeReferences?.(active.attachmentKey,attachmentKey) || attachmentKey;
+      const projectSummaries = projects.map(p => ({ ...p, archived: Boolean(this.archived(p.id)),
+        ideas: Object.values(this.cards).filter(c => c.scope === p.id || (!c.scope && c.result?.project === p.id)).map(guide.summary) }));
       const id = scope ? guides.PROJECT : guides.DISTRICT,
         experts = this.s.experts;
       const folder = scope && this.s.folderFor?.(scope);
@@ -355,9 +365,10 @@ class IdeaInbox {
         card: active,
         guide: standards,
         shared,
-        projects,
+        projects: projectSummaries,
+        history: recent,
         corrections,
-        otherCards: open.filter((c) => c !== active),
+        otherCards: visible.filter((c) => c !== active),
       };
       let model = null,
         by = null;
@@ -374,31 +385,37 @@ class IdeaInbox {
           }),
           scope,
           // an answer that cannot be read goes on to the next coordinator at once (main.js model), not back to the same one
-          (output) => guide.parse(output, !active),
-          { attachmentKey: attachmentKey || active?.attachmentKey, light: Boolean(active), text, hasCard: Boolean(active), turns: active ? active.originals.length : 0 },
+          (output) => { const parsed = guide.parse(output, !active); return parsed && guide.validate(parsed, visible, projects, scope, inherited ? active : null); },
+          { attachmentKey: attachmentKey || active?.attachmentKey, priorAttachmentKey: active?.attachmentKey,
+            light: Boolean(active), text, hasCard: Boolean(active), turns: active ? active.originals.length : 0 },
         );
         if (!result) break;
         model = guide.parse(result.output, !active);
         // Only a successfully parsed answer can update the card or carry a provider's name.
-        if (model) { by = result.by; break; }
+        if (model) { guide.validate(model, visible, projects, scope, inherited ? active : null); by = result.by; break; }
       }
-      if ((attachmentKey || active?.attachmentKey) && !model) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
-      if (!model) throw new Error('这次还没能理解完整，请重试；灵感卡没有改动');
-      if (model.kind === 'route' && !scope) {
-        const target = projects.find((p) => p.id === model.target || p.name === model.target);
+      if ((attachmentKey || active?.attachmentKey) && !model)
+        throw Object.assign(new Error('这次还没能读完附件，请重试；附件保留在输入框里'), {code:'IDEA_UNAVAILABLE'});
+      if (!model) throw Object.assign(new Error('这次还没能理解完整，请重试；灵感卡没有改动'), {code:'IDEA_UNAVAILABLE'});
+      if (model.uncertain && (!active || active.status !== 'open'))
+        return { reply: guide.keepQuestions(model.reply, 1), reason: model.reason, by, links: [], choices: [] };
+      if (!model.uncertain && model.kind === 'route' && !scope) {
+        const target = projects.find((p) => p.id === model.target);
         return {
           reply: model.reply,
           idea: true,
           by,
           links: [],
-          choices: (target ? [target] : projects).map((p) => ({ project: p.id, name: p.name })),
+          reason: model.reason,
+          choices: [{ project: target.id, name: target.name }],
         };
       }
-      if ((!active || model.new === true) && model.kind !== 'idea')
-        return { reply: model.reply, by, links: [], choices: [] };
-      if (model.new === true && !inherited) active = null;
-      if (!active && model.match) active = open.find((c) => c.id === model.match);
-      // For uncertain matches keep the originals on separate linked cards. An exact repeat already selected its card.
+      if (!model.uncertain && model.kind === 'route' && (!active || active.kind !== 'project' || !active.establish))
+        throw new Error('转回旧项目需要在新项目的项目卡上确认');
+      if (!model.uncertain && model.new === true && !inherited) active = null;
+      if (!model.uncertain && model.match) active = visible.find((c) => c.id === model.match);
+      if (!active && model.kind !== 'idea') return { reply: model.reply, by, links: [], choices: [] };
+      if (active?.status === 'grown') return { reply: model.reply, by, links: [], choices: [] };
       const key = active?.id || randomUUID();
       const c = active
         ? structuredClone(active)
@@ -420,7 +437,7 @@ class IdeaInbox {
             created: Date.now(),
             ...(projectCard ? {kind:'project', prepared:false} : {}),
           };
-      if (attachmentKey) c.attachmentKey = attachmentKey;
+      if (c.status === 'archived') { c.status = 'open'; c.reopened = true; }
       doing.say('正在整理' + (c.kind === 'project' ? '项目卡' : '灵感卡'));
       guide.apply(
         c,
@@ -430,11 +447,12 @@ class IdeaInbox {
         projects,
         scope,
         everyone(),
+        recent,
       );
+      if (attachmentKey) c.attachmentKey = c.attachmentKey && c.attachmentKey !== attachmentKey
+        ? this.s.mergeReferences(c.attachmentKey, attachmentKey) : attachmentKey;
       c.file ||= noteName(c.title).slice(0, 38) + '-' + key + '.md';
       c.targetName = projects.find((p) => p.id === c.target)?.name || '';
-      const peers = [...close.map((x) => x.id), ...(Array.isArray(model?.related) ? model.related : [])];
-      c.related = [...new Set([...c.related, ...peers.filter((id) => id !== key && open.some((x) => x.id === id))])];
       c.version++;
       if (c.kind === 'project') c.prepared = true;
       c.updated = Date.now();
@@ -468,6 +486,7 @@ class IdeaInbox {
         return view(c);
       }
       if (action === 'confirm' && c.status === 'grown' && ref.version === c.accepted) return c.result;
+      if (action === 'transfer' && c.redirect?.choice === 'transfer' && ref.version === c.redirect.version) return c.result;
       this.card(ref.id, scope, ref.version);
       if (action === 'sync') {
         await this.sync(c, true);
@@ -482,10 +501,35 @@ class IdeaInbox {
         await this.sync(c);
         return view(c);
       }
+      if (['transfer', 'stay'].includes(action)) {
+        if (!Number.isInteger(ref.version)) throw new Error('请打开最新版项目卡再选择');
+        if (c.kind !== 'project' || !c.establish || !c.redirect || c.redirect.choice || c.status !== 'open')
+          throw new Error('这张项目卡现在不需要选择去向');
+        if (action === 'transfer') {
+          const result = await this.s.transfer(c);
+          c.result = result;
+          c.status = 'archived';
+          c.last = '原话、已确认内容和资料已交给「' + result.name + '」的项目总管，这个新项目已归档。';
+          const origin = this.cards[c.origin];
+          if (origin && origin.result.project === scope) origin.result = result;
+        } else c.last = '继续在这个新项目里整理，已保留你的选择。';
+        c.redirect.choice = action;
+        c.uncertain = false;
+        c.redirect.version = c.version;
+        c.version++;
+        c.updated = Date.now();
+        this.save();
+        this.history(c);
+        await this.sync(c);
+        this.s.projectCard(view(c));
+        return action === 'transfer' ? c.result : view(c);
+      }
       if (action !== 'confirm' || !Number.isInteger(ref.version) || !['open', 'planting'].includes(c.status))
         throw new Error('这张卡片目前不能交接');
       const expert = guides.guidance(this.s.experts, c.scope ? guides.PROJECT : guides.DISTRICT, c.targetName);
       if (c.kind === 'project' && !c.prepared) throw new Error('请先让项目总管整理项目卡');
+      if (c.uncertain) throw new Error('总管还在确认想法的去向，请先回答这一句');
+      if (c.redirect && !c.redirect.choice) throw new Error('请先选择转到旧项目，还是继续新建');
       if (guide.missing(c, expert.checks).length) throw new Error('想法还缺几项，先聊清楚再开始');
       if (c.status === 'open') {
         c.accepted = c.version;
