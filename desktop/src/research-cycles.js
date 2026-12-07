@@ -11,8 +11,9 @@ function settings(input = {}) {
   return { rounds: out.rounds, improvement: out.improvement, far: out.far };
 }
 const cycleOf = r => r.imported ? 0 : r.cycle || 1;
+function rejected(r) { return r.critique?.verdict === 'changes'; }
 function completed(r) {
-  return r.step === 'decided' && (r.imported || r.run?.ok === true);
+  return !rejected(r) && r.step === 'decided' && (r.imported || r.run?.ok === true);
 }
 function measured(r) {
   return completed(r) && Object.values(r.data?.metrics || {}).some(Number.isFinite);
@@ -35,7 +36,13 @@ function covered(r, protocol) {
   return expected(protocol).every(row => measuredKeys.has(key(row)));
 }
 const distance = (t, value) => Math.max(0, t.op === '<=' ? value - t.target : t.target - value);
-function winner(rounds, thresholds, protocol) {
+function winner(rounds, thresholds, protocol, state, cohort) {
+  if (state?.roadmap?.optimization) {
+    const win = require('./research-comparison').ranking(state, rounds, cohort);
+    if (!win) return null;
+    const metrics = win.round.data.metrics;
+    return { round: win.round.n, metrics, mean: win.mean, gap: Object.fromEntries(thresholds.map(t => [t.key, distance(t, metrics[t.key])])) };
+  }
   let top = null, topPassed = -1, topMiss = Infinity;
   for (const r of rounds.filter(r => comparable(r, protocol))) {
     const metrics = r.data.metrics;
@@ -58,8 +65,9 @@ function cycles(state) {
   }
   for (const r of state.rounds) (groups.get(cycleOf(r)) || []).push(r);
   const thresholds = state.roadmap?.thresholds || state.resume?.thresholds || [];
+  const currentCycle = state.cycleStarts?.at(-1)?.n || 1;
   return [...groups].map(([n, rounds]) => ({
-    n, rounds: rounds.map(r => r.n), best: winner(rounds, thresholds, state.protocol), reason: '', pivot: null,
+    n, rounds: rounds.map(r => r.n), best: winner(rounds, thresholds, state.protocol, state, n === currentCycle ? undefined : rounds.findLast(r => r.comparison)?.comparison.scope), reason: '', pivot: null,
     ...(state.cycleStarts || []).find(c => c.n === n),
   }));
 }
@@ -116,4 +124,4 @@ function signal(state) {
   }
   return null;
 }
-module.exports = { settings, cycles, signal, winner, comparable, covered };
+module.exports = { settings, cycles, signal, winner, rejected, comparable, covered };

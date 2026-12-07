@@ -83,6 +83,7 @@ function freeze(state, round, at) {
   // a new option after seeing data must not silently inherit the old "confirm" label.
   const design = round.plan.study || (state.rounds.filter(r => !r.imported).length <= 1 ? state.roadmap?.study : undefined);
   const value = { mode: design ? design.mode : 'unspecified', ...(design ? { design: copy(design) } : {}),
+    ...(round.comparison ? { optimization: copy(state.roadmap.optimization) } : {}),
     thresholds: copy(state.roadmap.thresholds), protocol: state.protocol ? digest(state.protocol) : null,
     plan: { title: words(round.plan.title), what: words(round.plan.what) }, at };
   return { ...value, identity: digest(value) };
@@ -124,6 +125,8 @@ function roundText(round) {
   return ['## 事前设计与事后认识', '- 记录于：' + new Date(m.at).toISOString(),
     '- 阶段：' + ({ explore: '探索', confirm: '验证', unspecified: '未声明，不能事后声称已经预注册' })[m.mode],
     '- 设计指纹：' + m.identity,
+    ...(m.optimization ? ['- 候选比较：' + m.optimization.key + '；每次 ' + m.optimization.budgetKey + ' = ' + m.optimization.budget,
+      ...(round.comparison?.mean !== undefined ? ['- 独立种子均值：' + round.comparison.mean] : [])] : []),
     ...(d ? ['- 要区分的问题：' + d.question, '- 判别实验：' + d.test,
       ...Object.keys(DESIGN).filter(k => d[k]).map(k => '- ' + DESIGN[k] + '：' + d[k]),
       ...d.hypotheses.map(h => '- ' + h.id + '：' + h.claim + '；推翻条件：' + h.falsification)] : []),
@@ -133,8 +136,26 @@ function roundText(round) {
     ...(round.data?.splits ? ['- 数据划分核对：' + JSON.stringify(round.data.splits)] : []),
     ...(round.conclusion?.surprises ? ['- 意外发现：' + round.conclusion.surprises] : [])].join('\n');
 }
+// Both sides see the same recorded points. Longer curves have bounded windows of retained samples.
+function measurements(round) {
+  const curves = Object.fromEntries(Object.entries(round.data?.curves || {}).map(([key, points]) => {
+    if (points.length <= 24) return [key, { points }];
+    const windows = [], width = Math.ceil(points.length / 8);
+    for (let i = 0; i < points.length; i += width) {
+      const chunk = points.slice(i, i + width);
+      windows.push({ firstStep: chunk[0][0], lastStep: chunk.at(-1)[0], count: chunk.length,
+        mean: chunk.reduce((sum, p) => sum + p[1], 0) / chunk.length });
+    }
+    return [key, { retainedPoints: points.length, retainedSampleWindows: windows }];
+  }));
+  return { plan: round.plan?.what, change: round.change?.summary, commit: round.trace?.commit,
+    seed: round.trace?.seed, metrics: round.data?.metrics, curves,
+    ...(round.expertTrials?.length ? { previousSeeds: round.expertTrials.filter(t => t.commit && t.commit === round.trace?.commit)
+      .slice(-5).map(({ seed, metrics }) => ({ seed, metrics })) } : {}) };
+}
 function ledger(state) {
   return state.rounds.map(r => ({ round: r.n, imported: Boolean(r.imported), status: r.step,
+    ...(r.comparison ? { comparison: copy(r.comparison) } : {}),
     ...(r.method ? { method: copy(r.method) } : {}),
     ...(r.trace ? { trace: { commit: r.trace.commit, seed: r.trace.seed, attempts: r.trace.attempts } } : {}),
     metrics: r.data?.metrics || {}, verdict: r.verdict, errors: (r.executionErrors || []).map(e => ({ attempt: e.attempt, phase: e.phase, exitCode: e.exit })),
@@ -162,5 +183,5 @@ function argumentText(sections) {
     ...Object.keys(names).filter(k => c.argument[k]).map(k => '- ' + names[k] + '：' + c.argument[k]),
     '- 证据：' + [...c.argument.sources, ...c.argument.facts].join('、')])].join('\n');
 }
-module.exports = { survey, surveyText, SURVEY_PROMPT, hypotheses, study, STUDY_PROMPT, freeze, outcomes, splitAudit, roundText, ledger,
+module.exports = { survey, surveyText, SURVEY_PROMPT, hypotheses, study, STUDY_PROMPT, freeze, outcomes, splitAudit, roundText, ledger, measurements,
   argument, ARGUMENT_PROMPT, argumentText, words };

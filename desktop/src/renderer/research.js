@@ -391,6 +391,16 @@
       auto.addEventListener('input', () => { draft.autoRounds = auto.value; });
       autoRow.append(document.createTextNode('没达标时，在自己的训练机上按推荐方案自动连跑 '), auto, document.createTextNode(' 轮再停下问你（租的机器每轮都先问，或在开跑时批一次预算包）'));
       card.append(autoRow);
+      if (rm.optimization) {
+        const o = rm.optimization;
+        const toggle = el('input'); toggle.type = 'checkbox'; toggle.checked = draft.optimization !== null; toggle.disabled = !draft.thresholds.length;
+        toggle.onchange = () => { draft.optimization = toggle.checked ? o : null; render(); };
+        const line = el('label', 'rs-auto');
+        line.append(toggle, document.createTextNode(' 在同样的训练量下比较 ' + o.rounds + ' 个方案（含基线），选 ' +
+          o.key + (o.direction === 'min' ? ' 最低' : ' 最高') + ' 的。每次 ' + o.budgetKey + ' = ' + o.budget +
+          (o.pilotBudget ? '，初筛减到 ' + o.pilotBudget : '') + '，先用同一种子初筛，再用独立种子确认。' + (draft.thresholds.length ? '取消勾选可改为达标即停。' : '')));
+        card.append(line);
+      }
       const seedRow = el('label', 'rs-auto');
       const seedBox = el('input'); seedBox.type = 'checkbox'; seedBox.checked = Number(draft.targetSeeds) >= 3;
       seedBox.addEventListener('change', () => { draft.targetSeeds = seedBox.checked ? 3 : 1; });
@@ -400,7 +410,7 @@
       go.type = 'button';
       go.disabled = !draft.machine || busy;
       go.addEventListener('click', () => act(() => api.researchConfirm(request, { thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
-        machine: draft.machine, autoRounds: Number(draft.autoRounds), targetSeeds: Number(draft.targetSeeds) || 1, professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
+        ...(draft.optimization === null ? { optimization: null } : {}), machine: draft.machine, autoRounds: Number(draft.autoRounds), targetSeeds: Number(draft.targetSeeds) || 1, professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
         hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/),
         ...(draft.braking?{protocol:brakingProtocol(draft.brakingValues)}:draft.groups?.trim()?{protocol:{type:'groups',groups:draft.groups.split(/[,，]/).map(g=>g.trim())}}:{}) })));
       const bar = el('div', 'rs-actions'); bar.append(go);
@@ -635,6 +645,7 @@
         more.append(el('summary', '', '路线图'), el('p', '', v.roadmap.goal),
           el('ul', '', ''));
         for (const t of v.roadmap.thresholds) more.lastChild.append(el('li', '', t.label + ' ' + op(t.op) + ' ' + num(t.target) + (t.unit ? ' ' + t.unit : '')));
+        if (v.roadmap.optimization) more.append(el('p', 'note', '固定训练量比较 · ' + v.roadmap.optimization.key + ' · 最多 ' + v.roadmap.optimization.rounds + ' 个方案（含基线）'));
         if (v.roadmap.hypothesis) more.append(el('p', 'note', '假设：' + v.roadmap.hypothesis.claim + '；推翻条件：' + v.roadmap.hypothesis.falsification));
         more.append(el('pre', 'log', v.roadmap.train + '\n' + v.roadmap.eval));
         parts.push(more);

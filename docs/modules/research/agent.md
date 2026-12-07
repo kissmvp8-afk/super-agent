@@ -6,6 +6,7 @@
 
 | 功能单元 | 从这里定位 |
 | --- | --- |
+| 固定训练量比较候选、初筛和独立种子复现 | [research-comparison.js](../../../desktop/src/research-comparison.js) 校验路线图，核对评估文件、训练量与种子，并从已确认的最好版本继续。短程初筛的测量只用于筛选。入口为 `Research.confirm / _change / _critique`。 |
 | 事前假设、探索/验证、事后解释与异常记录 | [research-method.js](../../../desktop/src/research-method.js) 的 `study/hypotheses/freeze/outcomes/ledger` 共用方法记录。`Research._begin` 在开跑前留设计，`_analyze` 保存结果解释，`_ai` 让独立复核同时看到二者，`obsidian.writeExperiment` 同步。后续方案未声明设计不会自动继承旧“验证”标签。 |
 | 核对训练、验证、测试清单是否重叠 | `machine.readMetrics` 调 `research-method.splitAudit`，评估文件可带 `splits:{unit,train,validation?,test}`。进入账本的是计数和指纹，不是原始标识；`_run` 保存、分析和复核读取。它只核对所报清单，不能保证没有泄漏；字段缺失不能补成已通过。测试 `research-method.test.js`。 |
 | 一句话建三层、按方向分房、选择研究负责人 | [research-topic.js](../../../desktop/src/research-topic.js) 的 `topicPlan`、`topicManager` 建楼并依次派发。方向预览看 [ResearchOffices.preview](../../../desktop/src/research-offices.js)，研究、算法、执行的选人及替补看 [research-roles.js](../../../desktop/src/research-roles.js) 的 `selectJob`。 |

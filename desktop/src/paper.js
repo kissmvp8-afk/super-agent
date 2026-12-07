@@ -86,16 +86,18 @@ function evidence(floors, folder, id, research) {
         if(r.sharedResult)continue;
         for(const [i,trial] of (r.expertTrials||[]).entries())
           attempts.push({request:req,round:r.n,attempt:i+1,status:'待复核',metrics:Object.fromEntries(Object.entries(trial.metrics||{}).filter(([,v])=>Number.isFinite(v)))});
-        for(const id of new Set(r.trace?.attempts||[]))attempts.push({request:req,round:r.n,attempt:id,status:r.executionErrors?.some(e=>e.attempt===id)?'运行出错':r.trace.attempts.at(-1)===id && r.step==='decided'?'已复核':'尚无最终判定'});
+        for(const id of new Set(r.trace?.attempts||[]))attempts.push({request:req,round:r.n,attempt:id,status:r.executionErrors?.some(e=>e.attempt===id)?'运行出错':r.trace.attempts.at(-1)===id && r.step==='decided' && r.critique?.verdict!=='changes'?'已复核':'尚无最终判定'});
         for (const err of r.executionErrors || []) executions.push({request:req, round:r.n, ...err});
       }
       if (state.protocol) registers.push({...protocol.manifest(state.protocol,state.rounds.flatMap(r=>(r.observations||[]).map(a=>({...a,round:r.n})))),request:req});
       if (state.status !== 'done') continue;
       const thresholds = state.roadmap?.thresholds || [];
       const rounds = state.rounds.filter(r=>!r.sharedResult)
-        .filter((r) => r.step === 'decided' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
+        .filter((r) => r.step === 'decided' && r.critique?.verdict !== 'changes' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
         .map((r) => ({
-          n: r.n, imported:r.imported===true, sources:r.sources||[], checkpoint:r.checkpoint || r.trace?.commit || null,
+          n: r.n, imported:r.imported===true, sources:r.sources||[],
+          ...(r.comparison ? { comparisonScope: ({ confirmed: '正式验证的单次实测', screened: '候选初筛', incomparable: '与正式比较条件不符' })[r.comparison.result] || '待确认候选的单次实测' } : {}),
+          checkpoint:r.checkpoint || r.trace?.commit || null,
           attempt:r.trace?.attempts?.at(-1) || null,
           metrics: Object.fromEntries(Object.entries(r.data.metrics).filter(([, v]) => Number.isFinite(v))),
           curves: r.data.curves || {},
@@ -109,8 +111,8 @@ function evidence(floors, folder, id, research) {
       for (const r of rounds)
         for (const [key, value] of Object.entries(r.metrics)) {
           const t = thresholds.find((t) => t.key === key);
-          const text = name + (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮的' + (t?.label || key) + '为 ' + value + (t?.unit || '');
-          addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: '',
+          const text = name + (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '') + '的' + (t?.label || key) + '为 ' + value + (t?.unit || '');
+          addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: r.comparisonScope || '',
             origin: r.imported ? 'takeover' : 'machine', sources: r.sources, checkpoint: r.checkpoint, attempt: r.attempt });
           const v = roundValue(r, key, thresholds);
           if (v?.seeds > 1) jointFacts.push([name + '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立种子的' + (t?.label || key) + '均值为 ' + Number(v.center.toPrecision(6)) + (t?.unit || '')

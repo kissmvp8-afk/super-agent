@@ -148,13 +148,14 @@ function numbers(r, thresholds) {
 function verdictOf(r, thresholds, protocol) {
   const n = numbers(r, thresholds);
   const complete = !protocol || require('./research-cycles').covered(r, protocol);
-  const returned = Boolean(r.expertProblems?.length);
+  const returned = Boolean(r.expertProblems?.length || r.critique?.verdict === 'changes');
   // the engine's own rule (research.js _analyze): with a protocol, every planned case has to pass, not only the summary number
   const caseMissed = protocol && complete && r.coverage?.planned > 0 && r.coverage.counts?.passed < r.coverage.planned;
-  const accepted = returned ? 'returned' : !complete ? 'incomplete' : caseMissed ? 'missed' : n;
+  const accepted = returned ? 'returned' : !complete || (r.comparison && r.comparison.result !== 'confirmed') ? 'incomplete' : caseMissed ? 'missed' : n;
   return { numbers: n, accepted, ...(protocol ? { protocol: complete ? 'complete' : 'incomplete', ...(r.coverage?.planned ? { cases: r.coverage.counts?.passed + '/' + r.coverage.planned } : {}) } : {}),
     ...(n === 'unclear' ? { summaryMissing: true } : {}),
-    ...(returned ? { expert: r.expertProblems.slice(0, 3).map((x) => words(typeof x === 'string' ? x : x?.text || x?.problem || JSON.stringify(x), 160)) } : {}) };
+    ...(r.critique?.verdict === 'changes' ? { review: r.critique.problems.slice(0, 3).map(x => words(x, 160)) } : {}),
+    ...(r.expertProblems?.length ? { expert: r.expertProblems.slice(0, 3).map((x) => words(typeof x === 'string' ? x : x?.text || x?.problem || JSON.stringify(x), 160)) } : {}) };
 }
 // The evidence one synthesis reads: each office's short handoff, its best and latest rounds with the settings they changed (ledger
 // names where the full record is), the joint stages' conditions and results (the latest three in full, older ones as one line), the

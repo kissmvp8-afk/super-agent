@@ -635,8 +635,8 @@ class Machines {
     } catch { /* CPU-only machines still work. */ }
     return check;
   }
-  async isolate(machine, ws, commit, token, signal) {
-    if(!machine.assigned || machine.assigned.gpu===null)return machine;
+  async isolate(machine, ws, commit, token, signal, dedicated = false) {
+    if (!dedicated && (!machine.assigned || machine.assigned.gpu === null)) return machine;
     if(!/^[a-z0-9-]{6,60}$/.test(token))throw Error('训练任务编号不对');
     const base=machine.folder || ws.files;
     const rel=JOB_DIR+'/'+token+'/work';

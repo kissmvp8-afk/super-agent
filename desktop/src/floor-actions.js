@@ -319,7 +319,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     grade: (...args) => offices.grade(...args),
     fallbackResearch:provider=>offices.job('research',[provider]),
     async roadmapPanel(s,job,signal,receipts=[]){
-      const {goal,thresholds,train,eval:evaluate,notes}=s.roadmap,proposal={goal,thresholds,train,eval:evaluate,notes};
+      const {goal,thresholds,train,eval:evaluate,notes}=s.roadmap,proposal={goal,thresholds,train,eval:evaluate,notes, ...(s.roadmap.optimization ? {optimization:s.roadmap.optimization} : {})};
       return require('./planning-review').convene({planner:job.provider,...offices.panel(job,s.folder),proposal,
         context:[s.goal,s.stairs,rooms.context(floors.floorOf(s.folder,s.request),s.request),receipts.length ? '刚收到的文献原文和取舍：'+JSON.stringify(receipts) : ''].filter(Boolean).join('\n'),
         run:(provider,prompt,step)=>offices.call(provider===job.provider?job:{provider,model:providers.modelFor(provider,'hard')},prompt,s.folder,s.request,'实验路线图会审',signal,step),
