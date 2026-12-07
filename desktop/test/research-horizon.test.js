@@ -107,8 +107,11 @@ test('shutdown cancels background reading, and an empty question list ends futur
   await ready; f.service.stop();
   await assert.rejects(result, { name: 'AbortError' });
   assert.equal(f.calls.decide, 0); assert.equal(f.floor.horizon.status, 'stopped');
+  f.floor.horizon.signals.push({ id: 'remember', title: '先前的线索', action: 'watch' });
   f.service.track(f.dir, f.floor, 'survey', [plan], [], { questions: [] });
-  assert.equal(f.floor.horizon, undefined);
+  assert.equal(f.floor.horizon.status, 'done'); assert.equal(f.floor.horizon.signals[0].id, 'remember');
+  f.service.find = () => assert.fail('closed tracking does not start again');
+  f.day(); await f.service.check(f.dir, f.floor, ['lab'], '');
 });
 
 test('desktop maintenance keeps training shutdown independent, excludes archived/offline projects, and passes current office progress', async t => {

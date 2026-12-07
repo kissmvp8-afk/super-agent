@@ -29,7 +29,10 @@ class ResearchHorizon {
   }
   track(folder, floor, request, plans, sources, method) {
     this.active.get(folder + '\0' + floor.id)?.controller.abort();
-    if (!method.questions.length) { delete floor.horizon; this.floors.save(); return; }
+    if (!method.questions.length) {
+      if (floor.horizon) Object.assign(floor.horizon, { questions: [], status: 'done' });
+      this.floors.save(); return;
+    }
     const prior = floor.horizon;
     sources = sources.filter(s => s.link || s.doi);
     floor.horizon = { request, questions: method.questions,
@@ -51,7 +54,7 @@ class ResearchHorizon {
   stop() { for (const run of this.active.values()) run.controller.abort(); }
   async _check(folder, floor, owners, context, signal) {
     const h = floor.horizon;
-    if (!h || !owners.length || this.now() < h.nextAt) return;
+    if (!h || !h.questions.length || !owners.length || this.now() < h.nextAt) return;
     h.nextAt = this.now() + DAY;
     h.status = 'checking';
     this.floors.save();
