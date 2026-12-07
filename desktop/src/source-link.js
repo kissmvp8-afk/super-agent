@@ -21,7 +21,7 @@ function doiOf(label) {
   return raw ? trimLink(raw).toLowerCase() : null;
 }
 function sourceKey(label) {
-  const name = (linkIn(label) || label).trim().replace(/^\[\[([^\]]+)\]\]$/, '$1');
+  const name = String(linkIn(label) || label || '').trim().replace(/^\[\[([^\]]+)\]\]$/, '$1');
   const arxiv = name.match(/^https:\/\/arxiv\.org\/(?:abs|pdf)\/([^?#]+?)(?:\.pdf)?(?:[?#].*)?$/i);
   if (arxiv) return 'arxiv:' + arxiv[1].replace(/v\d+$/i, '');
   const pmlr = name.match(/^https:\/\/proceedings\.mlr\.press\/(v\d+)\/([\w-]+)(?:\.html|\/\2\.pdf)$/i);

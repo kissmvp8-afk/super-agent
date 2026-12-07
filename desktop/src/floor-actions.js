@@ -814,7 +814,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const runner = offices.job('runner');
       const light = prompt => offices.call(runner, prompt, s.folder, s.request, '读论文', signal, 'draft');
       const inquiry = require('./research-guidance');
-      const keyOf = id => credentials?.get('papers-' + id) || null;
+      const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
       const indexes = fp.indexesFor({ keyOf, scholar: scholarForRun(signal, () => documents.stop(s.request)) });
       const catalogue = { indexes: Object.fromEntries(Object.keys(indexes).map(id => [id, fp.INDEX_NAMES[id]])), platforms: Object.keys(surveySources.CONNECTORS), web: Boolean(searchWithAIs) };
       const propose = async ({ remaining, critic = null, needsSources = false, history = [] }) => {
@@ -918,8 +918,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           const levels = costs.fastLevels(settings.dispatchMode);
           const out = await runAI(criticId, fp.critiquePrompt(s.goal, notes, judged, { platformResult }) + trail,
             { mode: 'plan', model: providers.modelFor(criticId, levels.review), secret: secretOf(criticId), signal,
-              purpose: path.basename(s.folder) + ' · 点评领域现状' });
-          critic = { by: criticId, ...fp.parseCritique(out.output || out.tail || '') };
+              purpose: path.basename(s.folder) + ' · 点评领域现状' }).catch(error => { if (signal.aborted) throw error; return null; });
+          critic = out ? { by: criticId, ...fp.parseCritique(out.output || out.tail || '') } : null;
         }
         // No original material yet: a failed first lookup should reach the next search plan, not send the user hunting papers.
         const needsSources = !notes.some(n => !n.retracted && n.excerpt) && !platformResult.items.some(i => !i.report && i.abstract);
@@ -936,13 +936,15 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           const web = searchWithAIs && plan.webQueries.length
             ? await searchWithAIs({ goal: s.goal, queries: plan.webQueries, signal,
               check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence })
+              .catch(error => { if (signal.aborted) throw error; return { groups: [], items: [], tried: [] }; })
             : { groups: [], items: [], tried: [] };
           const [extra, platforms] = await Promise.all([
             fp.find({ queries: [...plan.queries, ...plan.counterQueries], extraGroups: web.groups, exclude: notes.filter(n => n.excerpt).map(n => n.link || n.title), limit: plan.limit, since: plan.since,
               indexes: Object.fromEntries(plan.indexes.map(id => [id, indexes[id]])), fetcher, snowball: plan.snowball,
               allowUnavailable: true, cache, signal }),
             surveySources.searchMultiPlatform({ goal: s.goal, queries: plan.queries, counterQueries: plan.counterQueries,
-              platformQueries: plan.platformQueries, platforms: plan.platforms, from: plan.since, fetcher, cache, signal }),
+              platformQueries: plan.platformQueries, platforms: plan.platforms, from: plan.since, fetcher, cache, signal })
+              .catch(error => { if (signal.aborted) throw error; return { topic: platformResult.topic, items: [], diagnostics: [], counterLinks: [] }; }),
           ]);
           const fresh = extra.papers;
           watched.push(...fresh);
@@ -1083,20 +1085,28 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     floors,
     find: async (watch, signal) => {
       const fp = require('./field-papers');
-      const indexes = fp.indexesFor({ keyOf: id => credentials?.get('papers-' + id) || null, scholar: null });
+      const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
+      const indexes = fp.indexesFor({ keyOf, scholar: null });
       const selected = watch.indexes.filter(id => Object.hasOwn(indexes, id));
       if (!selected.length && !watch.pages.length) throw Error('此前选用的资料库现在未连接，恢复连接后再跟进');
       const out = await fp.find({ queries: watch.queries, indexes: Object.fromEntries(selected.map(id => [id, indexes[id]])),
         limit: 12, allowUnavailable: true, signal, fetcher: (url, opts) => externalFetch(url, { ...opts,
           signal: opts?.signal ? AbortSignal.any([signal, opts.signal]) : signal }) });
-      if (selected.length && out.down.length === selected.length && !out.papers.length && !watch.pages.length)
-        throw Error('本次跟进的资料库暂时都连不上，已有记录保留');
       const pages = [];
+      let pageErrors = 0;
       for (const page of watch.pages) {
         signal.throwIfAborted();
-        const doc = await require('./public-document').readOfficial(page.link, 0, true, signal);
-        pages.push({ ...page, text: require('./survey-sources').sanitizeUntrustedText(doc.text, 8000).text.trim() });
+        try {
+          const doc = await require('./public-document').readOfficial(page.link, 0, true, signal);
+          pages.push({ ...page, text: require('./survey-sources').sanitizeUntrustedText(doc.text, 8000).text.trim() });
+        } catch (error) {
+          if (signal.aborted || error?.name === 'AbortError') throw error;
+          pageErrors++;
+        }
       }
+      const allIndexesDown = !selected.length || (out.down.length === selected.length && !out.papers.length);
+      const allPagesFailed = !watch.pages.length || pageErrors === watch.pages.length;
+      if (allIndexesDown && allPagesFailed) throw Error('本次跟进的资料库和跟踪页面暂时都连不上，已有记录保留');
       return [...out.papers, ...pages];
     },
     decide: (folder, request, prompt, signal, check) => offices.draft('research', prompt, folder, request, '判断新资料是否影响研究', signal, { check }).then(r => r.text),
@@ -1106,12 +1116,19 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (expertServices.offline?.()) throw Error('离线模式已开启，新资料跟进尚未递单');
       return manager.literature({ folder, request: item.owner }, { text: item.question + '；核对新材料：' + item.link, why: item.reason });
     },
-    changed: async (folder, floor) => {
+    changed: async (folder, floor, { updated = true } = {}) => {
       send('floors:changed', { folder });
+      if (!updated) return;
       const vault = vaultOf(folder);
-      if (vault && await allowWrite(folder, vault)) require('./vault-files').write(vault,
-        ['Super Agent', obsidian.noteName(path.basename(folder)), '资料室', '新资料跟进-' + floor.id + '.md'],
-        require('./research-horizon').text(floor.horizon), { managed: true });
+      if (!vault) return;
+      try {
+        // Background follow-up must never pop an unsolicited external-write dialog; sync silently only inside the project folder.
+        const rel = path.relative(fs.realpathSync(folder), fs.realpathSync(vault));
+        if (path.isAbsolute(rel) || rel === '..' || rel.startsWith('..' + path.sep)) return;
+        require('./vault-files').write(vault,
+          ['Super Agent', obsidian.noteName(path.basename(folder)), '资料室', '新资料跟进-' + floor.id + '.md'],
+          require('./research-horizon').text(floor.horizon), { managed: true });
+      } catch { /* offline vault or unavailable folder */ }
     },
   });
 

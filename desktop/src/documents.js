@@ -388,7 +388,7 @@ class Documents extends FloorRuns {
     });
   }
   async supplementSurvey(s, question) {
-    const same = q => q.replace(/\s+/g, ' ').trim().toLowerCase();
+    const same = q => String(q || '').replace(/\s+/g, ' ').trim().toLowerCase();
     if (!this.manager.literature) throw Error('调研层的文献递单入口未连接');
     if (s.surveySearch?.used) {
       (s.surveySearchHistory ??= []).push(s.surveySearch.question);
@@ -396,6 +396,8 @@ class Documents extends FloorRuns {
     }
     if ((s.surveySearchHistory || []).some(q => same(q) === same(question)))
       throw Error('已经补查过这个问题，仍缺少支持结论的证据：' + question + '。已保留原文和反馈，可调整查证方向或将其列为待实验验证');
+    if ((s.surveySearchHistory || []).length >= 6)
+      throw Error('已连续补查 6 个问题仍缺少关键证据：' + question + '。已保留现有原文和反馈，请人工确认方向或先进入受控验证');
     s.surveySearch ??= { question };
     this.save(s);
     const ticket = await this.manager.literature(s, { text: s.surveySearch.question, why: '核对调研方向后再交给下一层' });

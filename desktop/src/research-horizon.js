@@ -55,9 +55,10 @@ class ResearchHorizon {
   async _check(folder, floor, owners, context, signal) {
     const h = floor.horizon;
     if (!h || !h.questions.length || !owners.length || this.now() < h.nextAt) return;
-    h.nextAt = this.now() + DAY;
+    const prevNextAt = h.nextAt, prevError = h.error, prevSignals = h.signals.length;
     h.status = 'checking';
     this.floors.save();
+    let updated = false;
     try {
       // A pending delivery is resumed before any new model call. Tickets themselves deduplicate the source/question.
       if (!h.pending) {
@@ -76,6 +77,7 @@ class ResearchHorizon {
         } else h.seen = { ...h.seen, ...Object.fromEntries(found.map(f => [identity(f), version(f)])) };
       }
       if (h.pending) {
+        const nextReview = this.now() + DAY;
         for (const item of h.pending.signals) {
           signal.throwIfAborted();
           if (item.owner && !item.ticket) {
@@ -87,17 +89,23 @@ class ResearchHorizon {
             }
             this.floors.save();
           }
-          if (!h.signals.some(s => s.id === item.id)) h.signals.push({ ...item, at: this.now(), nextReview: h.nextAt });
+          if (!h.signals.some(s => s.id === item.id)) h.signals.push({ ...item, at: this.now(), nextReview });
         }
         h.seen = { ...h.seen, ...h.pending.seen };
         delete h.pending;
       }
-      h.checked = this.now(); h.status = 'watching'; delete h.error;
+      h.checked = this.now(); h.nextAt = this.now() + DAY; h.status = 'watching'; delete h.error;
+      updated = h.signals.length !== prevSignals || Boolean(prevError);
     } catch (error) {
       h.status = signal.aborted ? 'stopped' : 'waiting';
       h.error = words(error.message);
+      h.nextAt = signal.aborted ? prevNextAt : this.now() + (h.pending ? 3600000 : DAY);
+      updated = !signal.aborted;
       throw error;
-    } finally { this.floors.save(); await this.changed(folder, floor); }
+    } finally {
+      this.floors.save();
+      if (!signal.aborted) await this.changed(folder, floor, { updated });
+    }
   }
 }
 function text(horizon) {

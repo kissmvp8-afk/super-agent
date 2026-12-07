@@ -207,3 +207,60 @@ test('different starting checkpoints are separate comparisons and earlier cycles
   assert.equal(best(s), null);
   assert.deepEqual(cycles(s).map(c => c.best?.round ?? null), [1, null]);
 });
+
+test('exhausted counts only the active scope, shortPilot enforces expert/evaluator gates, and round 0 can fix a newly added evaluator', async t => {
+  const s = measuredState();
+  s.roadmap.optimization.rounds = 2;
+  for (const r of s.rounds) r.comparison.scope = comparison.scope(s);
+  assert.equal(comparison.exhausted(s), true);
+  s.cycleStarts = [{ n: 2 }];
+  s.cycleResume = { commit: 'new-base', checkpoint: 'new.pt' };
+  assert.equal(comparison.exhausted(s), false, 'a new comparison scope must not be exhausted by prior cycle rounds');
+
+  const sp = measuredState();
+  sp.roadmap.optimization.pilotBudget = 5;
+  const pilotRound = sp.rounds.at(-1);
+  pilotRound.comparison.scope = comparison.scope(sp);
+  pilotRound.trace.seed = 42;
+  pilotRound.data.metrics.steps = 5;
+  pilotRound.data.metrics.distance = 0.2;
+  pilotRound.expertTrials = [];
+  assert.equal(comparison.needsConfirmation(sp, pilotRound), true);
+  pilotRound.expertProblems = ['需核对数据泄漏'];
+  assert.equal(comparison.needsConfirmation(sp, pilotRound), false);
+  delete pilotRound.expertProblems;
+  delete pilotRound.comparison.evaluator;
+  assert.equal(comparison.needsConfirmation(sp, pilotRound), false);
+
+  const dir = temp(t), project = path.join(dir, 'project');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'train.js'), '// trainer');
+  const ws = new Workspace(path.join(dir, 'work'));
+  const baseCommit = await ws.create(project);
+  fs.writeFileSync(path.join(ws.files, 'eval.js'), '// v1 buggy');
+  const commit1 = await ws.commit('add eval v1');
+  const engine = new Research({ dir: path.join(dir, 'research'), workspaceFor: () => ws, discard: Workspace.discard,
+    who: () => ({ maker: 'codex', checker: 'claude' }), runAI: async () => marked('review', { verdict: 'ok', problems: [] }) });
+  const state = engine.create('r0fix', project, roadmap.goal);
+  state.roadmap = structuredClone(roadmap);
+  const r0 = { n: 0, step: 'review', plan, problems: [], returns: 0, comparison: { scope: comparison.scope(state) },
+    baseCommit, change: { commit: commit1, summary: 'add eval v1', by: 'codex' } };
+  state.rounds.push(r0);
+  await engine._review(state, new AbortController().signal);
+  assert.equal(r0.step, 'run');
+  const stamp1 = r0.comparison.evaluator;
+  assert.ok(stamp1);
+  fs.writeFileSync(path.join(ws.files, 'eval.js'), '// v2 fixed bug');
+  r0.change.commit = await ws.commit('fix eval v2');
+  r0.step = 'review';
+  await engine._review(state, new AbortController().signal);
+  assert.equal(r0.step, 'run', 'round 0 fixing its newly created evaluator must not lock itself out');
+  assert.notEqual(r0.comparison.evaluator, stamp1);
+
+  const isolated = path.join(dir, 'run-work');
+  const tokenDir = path.join(isolated, '.super-agent-run', 'job-123456', 'work');
+  fs.mkdirSync(tokenDir, { recursive: true });
+  fs.writeFileSync(path.join(tokenDir, 'temp.txt'), 'tmp');
+  await new Machines().cleanupIsolated({ kind: 'local', sourceFolder: isolated }, 'job-123456');
+  assert.equal(fs.existsSync(tokenDir), false);
+});

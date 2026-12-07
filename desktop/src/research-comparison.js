@@ -67,7 +67,8 @@ function needsConfirmation(state, round) {
   const required = requiredSeeds(state);
   let pilotValue;
   if (shortPilot(state, round)) {
-    if (round.step !== 'decided' || round.critique?.verdict !== 'ok' || round.comparison.scope !== scope(state) ||
+    if (round.step !== 'decided' || round.critique?.verdict !== 'ok' || round.expertProblems?.length ||
+        !round.comparison?.evaluator || round.comparison.scope !== scope(state) ||
         round.trace?.seed !== required[0] || !eligibleRun(state, round)) return false;
     pilotValue = round.data.metrics[state.roadmap.optimization.key];
   } else {
@@ -80,7 +81,8 @@ function needsConfirmation(state, round) {
   return !incumbent || improves(pilotValue, incumbent.pilot, state.roadmap.optimization.direction);
 }
 function exhausted(state) {
-  return state.rounds.filter(r => r.comparison).length >= state.roadmap.optimization.rounds;
+  const cohort = scope(state);
+  return state.rounds.filter(r => r.comparison?.scope === cohort).length >= state.roadmap.optimization.rounds;
 }
 async function stamp(ws, commit, files) {
   const tree = await ws.git(['--literal-pathspecs', 'ls-tree', '-z', commit, '--', ...files]);

@@ -8,23 +8,33 @@ function block(text, tag) {
 }
 function screen(text, papers) {
   const rows = block(text, 'READING_JSON');
-  if (!Array.isArray(rows) || rows.length !== papers.length || new Set(rows.map(r => r.n)).size !== papers.length)
+  if (!Array.isArray(rows) || rows.length !== papers.length || new Set(rows.map(r => r?.n)).size !== papers.length)
     throw Error('初筛需要对每篇材料各记一次取舍');
   return papers.map((_, i) => {
-    const row = rows.find(r => r.n === i + 1);
+    const row = rows.find(r => r?.n === i + 1);
     if (!row || !['read', 'reconstruct', 'defer', 'skip'].includes(row.action)) throw Error('阅读取舍的编号或行动不对');
+    const overview = row.overview && typeof row.overview === 'object' && !Array.isArray(row.overview)
+      ? Object.fromEntries(['category', 'context', 'correctness', 'contribution', 'clarity']
+        .filter(k => row.overview[k] != null && (typeof row.overview[k] !== 'string' || row.overview[k].trim()))
+        .map(k => [k, words(row.overview[k])]))
+      : null;
     return { action: row.action, reason: words(row.reason),
-      ...(row.overview === undefined ? {} : { overview: Object.fromEntries(['category', 'context', 'correctness', 'contribution', 'clarity']
-        .filter(k => row.overview[k] !== undefined).map(k => [k, words(row.overview[k])])) }) };
+      ...(overview && Object.keys(overview).length ? { overview } : {}) };
   });
 }
 async function readInPasses({ goal, papers, ai, study, summary, read, onRead, signal }) {
   if (!papers.length) return [];
   signal.throwIfAborted();
-  const choices = screen(await ai('先做第一遍鸟瞰，决定哪些值得精读、哪些是值得重构的核心论文，哪些暂缓或不相关。不要凑阅读数量，也不要因为没被引或发表早就丢弃。'
-    + '没有摘要时可以读原文再判断。可按 5C 记类型、上下文、假设可信性、贡献、清晰度，只记看得到的内容，不确定或不适用就省略；初筛不是判真伪。\n课题：' + goal
-    + '\n返回 <<<READING_JSON 和 READING_JSON>>> 包住数组 [{n,action:"read|reconstruct|defer|skip",reason,overview?:{category,context,correctness,contribution,clarity}}]。'
-    + '\n' + JSON.stringify(papers.map((p, i) => ({ n: i + 1, title: p.title, year: p.year, abstract: p.abstract, link: p.link, retracted: p.retracted })))), papers);
+  let choices;
+  try {
+    choices = screen(await ai('先做第一遍鸟瞰，决定哪些值得精读、哪些是值得重构的核心论文，哪些暂缓或不相关。不要凑阅读数量，也不要因为没被引或发表早就丢弃。'
+      + '没有摘要时可以读原文再判断。可按 5C 记类型、上下文、假设可信性、贡献、清晰度，只记看得到的内容，不确定或不适用就省略；初筛不是判真伪。\n课题：' + goal
+      + '\n返回 <<<READING_JSON 和 READING_JSON>>> 包住数组 [{n,action:"read|reconstruct|defer|skip",reason,overview?:{category,context,correctness,contribution,clarity}}]。'
+      + '\n' + JSON.stringify(papers.map((p, i) => ({ n: i + 1, title: p.title, year: p.year, abstract: p.abstract, link: p.link, retracted: p.retracted })))), papers);
+  } catch (error) {
+    if (signal.aborted || error?.name === 'AbortError') throw error;
+    choices = papers.map(() => ({ action: 'read', reason: '初筛未按格式返回，直接精读原文' }));
+  }
   const selected = papers.filter((_, i) => ['read', 'reconstruct'].includes(choices[i].action));
   const originals = new Map();
   const readNotes = await study({ goal, papers: selected, ai, read, onRead, signal,
@@ -38,12 +48,17 @@ async function readInPasses({ goal, papers, ai, study, summary, read, onRead, si
   for (const [i, note] of notes.entries()) {
     if (note.reading.action !== 'reconstruct' || !note.excerpt) continue;
     signal.throwIfAborted();
-    const raw = block(await ai('第三遍：只对这篇关键材料做思想上的重构，不运行实验，不声称已复现。'
-      + '写清原研究的隐含假设、复现步骤、能区分竞争解释的检查、仍缺什么。无法从摘录得知的保持未知。'
-      + '\n课题：' + goal + '\n材料：' + note.title + '\n实际读到的材料（' + note.depth + '）：\n' + originals.get(papers[i])
-      + '\n返回 <<<RECONSTRUCTION_JSON 和 RECONSTRUCTION_JSON>>> 包住 {assumptions,recipe,checks,gaps}，四项均为文字。'), 'RECONSTRUCTION_JSON');
-    note.reading.reconstruction = Object.fromEntries(['assumptions', 'recipe', 'checks', 'gaps'].map(k => [k, words(raw[k])]));
-    note.reading.pass = 3;
+    try {
+      const raw = block(await ai('第三遍：只对这篇关键材料做思想上的重构，不运行实验，不声称已复现。'
+        + '写清原研究的隐含假设、复现步骤、能区分竞争解释的检查、仍缺什么。无法从摘录得知的保持未知。'
+        + '\n课题：' + goal + '\n材料：' + note.title + '\n实际读到的材料（' + note.depth + '）：\n' + String(originals.get(papers[i]) || '').slice(0, 16000)
+        + '\n返回 <<<RECONSTRUCTION_JSON 和 RECONSTRUCTION_JSON>>> 包住 {assumptions,recipe,checks,gaps}，四项均为文字。'), 'RECONSTRUCTION_JSON');
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('思想重构格式不对');
+      note.reading.reconstruction = Object.fromEntries(['assumptions', 'recipe', 'checks', 'gaps'].map(k => [k, words(raw[k])]));
+      note.reading.pass = 3;
+    } catch (error) {
+      if (signal.aborted || error?.name === 'AbortError') throw error;
+    }
   }
   return notes;
 }

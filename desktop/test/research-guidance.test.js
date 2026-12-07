@@ -200,3 +200,22 @@ test('missing literature may motivate a concrete experiment, but cannot support 
   assert.equal(result[0].quote, undefined);
   assert.equal(unsupportedClaims(receipts)[0].claim, receipts[0].question);
 });
+
+test('public technical queries with slashes and omitted platformQueries work, private paths/emails stay blocked, and supplementSurvey is bounded', async t => {
+  const parsed = parse({ ...rawPlan('sim/real CI/CD transfer'), webQueries: ['site:arxiv.org/abs BERT/RoBERTa'], platformQueries: null });
+  assert.deepEqual(parsed.queries, ['sim/real CI/CD transfer']);
+  assert.deepEqual(parsed.webQueries, ['site:arxiv.org/abs BERT/RoBERTa']);
+  assert.deepEqual(parsed.platformQueries.code, []);
+  assert.throws(() => parse(rawPlan('contact alice@corp.example for data')), /私人信息/);
+  assert.throws(() => parse(rawPlan('check C:\\Users\\alice\\notes.txt')), /私人信息/);
+  assert.equal(require('../src/source-link').sourceKey(undefined), '');
+  assert.equal(require('../src/source-link').sourceKey(null), '');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'survey-cap-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const docs = new Documents({ dir, changed() {}, manager: { literature: async () => ({ status: 'done' }) } });
+  docs.create(dir, 'survey', 'survey', 'tita 刹车');
+  const s = docs.get('survey');
+  for (let i = 1; i <= 6; i++) assert.equal(await docs.supplementSurvey(s, '独立问题 ' + i), true);
+  await assert.rejects(docs.supplementSurvey(s, '独立问题 7'), /已连续补查 6 个问题/);
+});

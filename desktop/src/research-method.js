@@ -12,17 +12,23 @@ function list(value) {
   if (!Array.isArray(value)) throw Error('科研记录的条目必须是列表');
   return value;
 }
+function record(value, label = '科研记录') {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error(label + '的格式不对');
+  return value;
+}
+const present = value => value != null && (typeof value !== 'string' || value.trim() !== '');
 function texts(value) { return list(value).map(words); }
 
 const BRIEF = { question: '要解决什么', significance: '谁需要它、为何重要', baseline: '目前怎样做', gap: '还不知道什么',
   approach: '新的切入点', risk: '风险与替代办法', resources: '时间和资源', milestones: '中期与最终怎样判断' };
 const DESIGN = { analysis: '怎样分析', sampling: '怎样取样', exclusions: '哪些情况不计入', stop: '何时停止', holdout: '留作独立验证', baseline: '与什么比较' };
 function hypotheses(value) {
-  const entries = list(value).map(h => {
+  const entries = list(value).map(item => {
+    const h = record(item, '假设记录');
     const claim = words(h.claim), falsification = words(h.falsification);
-    const details = { ...(h.mechanism === undefined ? {} : { mechanism: words(h.mechanism) }),
-      ...(h.prediction === undefined ? {} : { prediction: words(h.prediction) }),
-      controls: h.controls === undefined ? [] : texts(h.controls) };
+    const details = { ...(present(h.mechanism) ? { mechanism: words(h.mechanism) } : {}),
+      ...(present(h.prediction) ? { prediction: words(h.prediction) } : {}),
+      controls: h.controls == null ? [] : texts(h.controls) };
     const entry = registerHypothesis({ claim, falsificationRule: falsification,
       mechanism: details.mechanism, expectedOutcome: details.prediction, controlVars: details.controls });
     return { id: entry.id, claim, falsification, ...details };
@@ -32,11 +38,13 @@ function hypotheses(value) {
 }
 
 function survey(value, notes, items) {
-  const brief = Object.fromEntries(Object.keys(BRIEF).filter(k => value[k] !== undefined).map(k => [k, words(value[k])]));
+  record(value, '调研工作笔记');
+  const brief = Object.fromEntries(Object.keys(BRIEF).filter(k => present(value[k])).map(k => [k, words(value[k])]));
   const sources = [...notes.map(n => ({ link: n.link, text: n.excerpt, retracted: n.retracted })),
     ...items.map(i => ({ link: i.link, text: i.report ? '' : i.abstract, retracted: i.retracted }))];
-  const edges = value.evidence === undefined ? [] : list(value.evidence).map(e => {
-    const candidates = sources.filter(s => sourceKey(s.link) === sourceKey(words(e.source)));
+  const edges = value.evidence == null ? [] : list(value.evidence).map(item => {
+    const e = record(item, '证据图谱条目');
+    const candidates = sources.filter(s => s.link && sourceKey(s.link) === sourceKey(words(e.source)));
     const quote = words(e.quote);
     const source = candidates.find(s => s.text && s.text.replace(/\s+/g, ' ').includes(quote.replace(/\s+/g, ' ')));
     if (!source) throw Error('证据图谱的摘录没有出现在已读原文中');
@@ -46,8 +54,8 @@ function survey(value, notes, items) {
     return { claim: words(e.claim), source: source.link, quote, relation: e.relation, scope: words(e.scope),
       origin: sourceKey(source.link), ...(retracted ? { retracted: true } : {}) };
   });
-  return { brief, hypotheses: value.hypotheses === undefined ? [] : hypotheses(value.hypotheses), evidence: edges,
-    questions: value.questions === undefined ? [] : texts(value.questions) };
+  return { brief, hypotheses: value.hypotheses == null ? [] : hypotheses(value.hypotheses), evidence: edges,
+    questions: value.questions == null ? [] : texts(value.questions) };
 }
 
 const SURVEY_PROMPT = '可随 FIELD_JSON 返回 method：{question,significance,baseline,gap,approach,risk,resources,milestones,'
@@ -67,10 +75,11 @@ function surveyText(method) {
 
 // Optional research design chosen by the lead, not a universal checklist. A declaration is validated, never invented.
 function study(value) {
+  record(value, '实验设计');
   if (!['explore', 'confirm'].includes(value.mode)) throw Error('实验需要说明是探索还是验证');
   return { mode: value.mode, question: words(value.question), test: words(value.test),
-    hypotheses: value.hypotheses === undefined ? [] : hypotheses(value.hypotheses),
-    ...Object.fromEntries(['analysis', 'sampling', 'exclusions', 'stop', 'holdout', 'baseline'].filter(k => value[k] !== undefined).map(k => [k, words(value[k])])) };
+    hypotheses: value.hypotheses == null ? [] : hypotheses(value.hypotheses),
+    ...Object.fromEntries(['analysis', 'sampling', 'exclusions', 'stop', 'holdout', 'baseline'].filter(k => present(value[k])).map(k => [k, words(value[k])])) };
 }
 const STUDY_PROMPT = '可在路线图或下一轮 options 的方案中附 study:{mode:"explore|confirm",question,test,'
   + 'hypotheses:[{claim,prediction,falsification,controls:[]}],analysis,sampling,exclusions,stop,holdout,baseline}。'
@@ -90,17 +99,19 @@ function freeze(state, round, at) {
 }
 function outcomes(value, round) {
   const choices = round.method?.design?.hypotheses || [];
-  return list(value).map(o => {
+  return list(value).map(item => {
+    const o = record(item, '假设解释');
     if (!choices.some(h => h.id === o.hypothesis)) throw Error('实验解释引用了未登记的假设');
     if (!['supported', 'contradicted', 'inconclusive'].includes(o.status)) throw Error('请区分支持、反证和证据不足');
-    const metrics = texts(o.metrics);
-    if (metrics.some(k => !Number.isFinite(round.data?.metrics[k]))) throw Error('假设判断引用了本轮没有实测的指标');
+    const metrics = o.metrics == null ? [] : texts(o.metrics);
+    if (metrics.some(k => !Number.isFinite(round.data?.metrics?.[k]))) throw Error('假设判断引用了本轮没有实测的指标');
     if (o.status !== 'inconclusive' && !metrics.length) throw Error('支持或反证需要说明用到的实测指标');
     return { hypothesis: o.hypothesis, status: o.status, metrics, reason: words(o.reason) };
   });
 }
 // Audit only identifiers reported by the evaluation script; no raw subject / sample IDs leave this function.
 function splitAudit(value) {
+  record(value, '数据划分');
   if (!['sample', 'subject', 'group'].includes(value.unit)) throw Error('数据划分需说明按样本、受试者还是组核对');
   const names = ['train', 'validation', 'test'].filter(k => Object.hasOwn(value, k));
   if (!names.includes('train') || !names.includes('test')) throw Error('数据划分需同时提供训练与测试的标识清单');
@@ -167,11 +178,12 @@ function ledger(state) {
 
 // This table explains how a chapter argues. Citation/number/semantic gates still judge the final visible text separately.
 function argument(value, evidence) {
-  const links = texts(value.sources), facts = texts(value.facts);
+  record(value, '论证图');
+  const links = value.sources == null ? [] : texts(value.sources), facts = value.facts == null ? [] : texts(value.facts);
   if (links.some(id => !/^S[1-9]\d*$/.test(id) || !evidence.texts?.[id])) throw Error('论证图引用了尚未读到的来源');
   if (facts.some(id => !Object.hasOwn(evidence.facts, id))) throw Error('论证图引用了不存在的实测');
   return { claim: words(value.claim), reason: words(value.reason), warrant: words(value.warrant), qualification: words(value.qualification),
-    sources: links, facts, ...(value.counterargument === undefined ? {} : { counterargument: words(value.counterargument) }),
+    sources: links, facts, ...(present(value.counterargument) ? { counterargument: words(value.counterargument) } : {}),
     snapshot: digest([links.map(id => [id, evidence.texts[id]]), facts.map(id => [id, evidence.facts[id]])]) };
 }
 const ARGUMENT_PROMPT = '起草时同时整理 argument:{claim,reason,warrant,qualification,counterargument,sources:["S1"],facts:["F1"]}，说明本章的主张、理由、推理桥梁、适用边界和可能反驳。'

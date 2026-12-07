@@ -136,7 +136,7 @@ function normalizeRoadmap(v) {
     eval: text(String(v.eval || ''), 1000, '评估命令'), notes: text(String(v.notes || ''), 600, '说明'),
     ...(v.optimization == null ? {} : { optimization: comparison.objective(v.optimization) }),
     ...(hypothesis ? { hypothesis } : {}), ...(components.length ? { components } : {}),
-    ...(v.study === undefined ? {} : { study: require('./research-method').study(v.study) }) };
+    ...(v.study == null ? {} : { study: require('./research-method').study(v.study) }) };
 }
 
 // A falsifiable claim written down before the first run: what the method should show, and which result would prove it wrong.
@@ -171,7 +171,7 @@ function parseConclusion(output) {
   const v = between(output, MARKS.analyze);
   if (!v || typeof v.conclusion !== 'string' || !Array.isArray(v.options)) throw new ResearchError('结论的格式不对');
   const options = v.options.slice(0, 3).map(o => ({ title: text(String((o && o.title) || ''), 30, '方案名'), what: text(String((o && o.what) || ''), 400, '方案'),
-    ...(o.study === undefined ? {} : { study: require('./research-method').study(o.study) }) }))
+    ...(o?.study == null ? {} : { study: require('./research-method').study(o.study) }) }))
     .filter(o => o.title && o.what);
   if (!options.length) throw new ResearchError('结论里没有下一轮的方案');
   const rec = Number.isInteger(v.recommended) && v.recommended >= 0 && v.recommended < options.length ? v.recommended : 0;
@@ -346,7 +346,7 @@ function handoff(state) {
     thresholds: state.roadmap ? state.roadmap.thresholds : [],
     best: top ? { n: top.n, title: top.title, plan: top.plan?.what || top.title, change: top.change ? top.change.summary : '', metrics: top.data ? top.data.metrics : {},
       curves: top.data ? Object.keys(top.data.curves) : [], conclusion: top.conclusion ? top.conclusion.text : '' } : null,
-    deadEnds: state.rounds.filter(r => !r.comparison && r.verdict && !direction.rejected(r) && !r.expertProblems?.length && r !== top && r.n > 0).map(r => ({ n: r.n, title: r.title, why: r.conclusion ? r.conclusion.text.slice(0, 200) : '' })),
+    deadEnds: state.rounds.filter(r => (!r.comparison || r.comparison.result !== 'confirmed') && r.verdict && !direction.rejected(r) && !r.expertProblems?.length && r !== top && r.n > 0).map(r => ({ n: r.n, title: r.title, why: r.conclusion ? r.conclusion.text.slice(0, 200) : '' })),
     rounds: state.rounds.filter(r => r.verdict).length,
     method: require('./research-method').ledger(state),
   };
@@ -896,6 +896,10 @@ class Research extends FloorRuns {
     // The run just measured keeps the seed it reported (none stays none: it is never given one after the fact).
     if (!pilot) (r.expertTrials ??= []).push({ seed: Number.isInteger(r.trace?.seed) ? r.trace.seed : null, commit: r.trace?.commit, metrics: r.data?.metrics, replicated: true, ...(r.comparison ? { comparable: comparison.eligibleRun(state, r) } : {}) });
     if (!pilot) r.seedReplications = (r.seedReplications || 0) + 1;
+    const prevConfig = r.run?.config, prevToken = r.run?.job?.token;
+    if (r.comparison && prevConfig?.sourceFolder && prevToken && !r.checkpoint) {
+      void Promise.resolve(this.machines?.cleanupIsolated?.(prevConfig, prevToken)).catch(() => {});
+    }
     r.nextSeed = nextSeed;
     r.run = null;
     r.approvedRun = null;
@@ -1018,10 +1022,13 @@ class Research extends FloorRuns {
     if (this.manager && report.messages.length) await this.manager.deliver(state.folder, state.request, report.messages);
     let choices;
     if (prior) {
+      const same = q => String(q || '').replace(/\s+/g, ' ').trim().toLowerCase();
       const questions = literature.map(t => ({ floor: t.floor, text: noteWords(t.text), why: noteWords(t.why) }));
-      if (gap && !questions.some(q => q.text === gap)) questions.push({ text: gap, why: '核对新证据带来的研究问题' });
-      const fresh = questions.filter(q => !prior.questions.some(old => old.text === q.text));
+      if (gap && !questions.some(q => same(q.text) === same(gap))) questions.push({ text: gap, why: '核对新证据带来的研究问题' });
+      const fresh = questions.filter(q => !prior.questions.some(old => same(old.text) === same(q.text)));
       if (fresh.length) {
+        if (prior.questions.length + fresh.length > 8)
+          throw new ResearchError('已连续补查多批文献仍缺少关键证据：' + fresh[0].text + '。可在保留现有回单的基础上提出待验证实验或调整结论');
         state.evidenceReview = { ...prior, questions: [...prior.questions, ...fresh], proposal: evidence.proposalSummary(raw) };
         this.save(state);
         throw new AwaitingLiterature();
@@ -1144,6 +1151,8 @@ class Research extends FloorRuns {
       const commit = origin?.change?.commit || base?.commit || (base?.imported ? ws.base().commit : await ws.head());
       await comparison.startFrom(ws, r, commit);
       if (origin) r.comparison.from = origin.n;
+      r.baseCommit = await ws.head();
+      this.save(state);
     }
     const oldHead=(r.baseCommit??=await ws.head());
     await this.manager?.planMail?.(state,r,signal);
@@ -1223,7 +1232,7 @@ class Research extends FloorRuns {
       if (r.comparison && v.verdict === 'ok') {
         const files = state.roadmap.optimization.evaluationFiles;
         const fingerprint = await comparison.stamp(ws, r.change.commit, files);
-        const baseline = state.rounds.find(x => x.comparison?.scope === r.comparison.scope && x.comparison?.evaluator);
+        const baseline = state.rounds.find(x => x !== r && x.comparison?.scope === r.comparison.scope && x.comparison?.evaluator);
         // A pre-existing evaluator belongs to the baseline, including on the very first code change.
         const changedExisting = !baseline && changed.files.some(f => files.includes(f.path) && f.status !== 'A');
         if (!fingerprint || changedExisting || (baseline && baseline.comparison.evaluator !== fingerprint)) {
@@ -1498,8 +1507,11 @@ class Research extends FloorRuns {
     const { output, provider, model } = await this._ai('analyze', prompt, { signal, state });
     r.conclusion = { ...parseConclusion(output), by: provider, model };
     const interpretation = between(output, MARKS.analyze), method = require('./research-method');
-    if (interpretation.outcomes !== undefined) r.conclusion.outcomes = method.outcomes(interpretation.outcomes, r);
-    for (const k of ['deviations', 'surprises']) if (interpretation[k] !== undefined) r.conclusion[k] = method.words(interpretation[k]);
+    if (interpretation.outcomes != null) r.conclusion.outcomes = method.outcomes(interpretation.outcomes, r);
+    for (const k of ['deviations', 'surprises']) {
+      if (interpretation[k] != null && (typeof interpretation[k] !== 'string' || interpretation[k].trim()))
+        r.conclusion[k] = method.words(interpretation[k]);
+    }
     readMail?.();
     r.step = 'critique';
     this._log(state, { who: provider, step: 'analyze', text: r.conclusion.text.slice(0, 200) });
@@ -1859,7 +1871,9 @@ class Research extends FloorRuns {
   async _finish(state, why) {
     const accepted = state.rounds.filter(r => r.step==='decided' && r.verdict && !direction.rejected(r) && !r.expertProblems?.length);
     if ((this.manager?.inspect || state.rounds.some(direction.rejected)) && !accepted.some(r=>!r.imported)) {
-      throw new ResearchError('还没有经过专家验收的一轮结果。可以暂停训练，或完成本轮复核后交付。');
+      throw new ResearchError(state.rounds.some(direction.rejected) && !this.manager?.inspect
+        ? '还没有通过独立复核的一轮结果。可以暂停训练，或完成本轮复核后交付。'
+        : '还没有经过专家验收的一轮结果。可以暂停训练，或完成本轮复核后交付。');
     }
     if (state.pivotTransfer || ['asked', 'judging'].includes(state.pivot?.status)) {
       state.pivot.status = 'declined';

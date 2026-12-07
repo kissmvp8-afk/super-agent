@@ -168,7 +168,7 @@ function readMetrics(text) {
   }
   const precision = Object.fromEntries(Object.keys(metrics).filter(k => Number.isFinite(raw.precision?.[k]) && raw.precision[k] > 0).map(k => [k,raw.precision[k]]));
   return { metrics, curves, seed, ...assets,
-    ...(raw.splits === undefined ? {} : { splits: require('./research-method').splitAudit(raw.splits) }),
+    ...(raw.splits == null ? {} : { splits: require('./research-method').splitAudit(raw.splits) }),
     ...(Object.keys(precision).length ? {precision} : {}), ...(['D','S'].includes(raw.mode) ? {mode:raw.mode} : {}), ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
 }
 
@@ -659,6 +659,20 @@ class Machines {
     }
     await this.send(dest,files,{workCopy:ws.files,signal});
     return dest;
+  }
+  async cleanupIsolated(machine, token, signal) {
+    if (!machine?.sourceFolder || typeof token !== 'string' || !/^[a-z0-9-]{6,60}$/.test(token)) return;
+    const rel = JOB_DIR + '/' + token + '/work';
+    try {
+      if (machine.kind === 'local') {
+        const target = require('./vault-files').locate(machine.sourceFolder, rel.split('/'));
+        fs.rmSync(target, { recursive: true, force: true });
+      } else {
+        const clean = "from pathlib import Path;import shutil,sys;p=Path.cwd()\nfor name in sys.argv[1].split('/'):\n p=p/name;assert not p.is_symlink()\nif p.exists(): shutil.rmtree(p)";
+        const cmd = (machine.os === 'windows' ? 'python' : 'python3') + ' -c "import base64;exec(base64.b64decode(\'' + Buffer.from(clean).toString('base64') + '\'))" ' + rel;
+        await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, cmd)], { signal });
+      }
+    } catch { /* best-effort cleanup of superseded isolated worktree */ }
   }
   claim(machine, request, direction='', folder) {
     if(this.store) return Boolean(this.store.ledger.claim(machine,request,direction,folder));

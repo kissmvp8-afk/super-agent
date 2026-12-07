@@ -44,15 +44,18 @@ function parsePlan(text, { indexes, platforms, web, remaining }) {
     if (allowed && values.some(v => !allowed.includes(v))) throw Error('检索计划使用了未连接的来源');
     return [...new Set(values.map(v => v.trim()))];
   };
-  const queryList = values => list(values).map(q => {
+  const privatePattern = /(?:^|[\s"'`])(?:\/(?:Users|home|etc|var|tmp|private|opt|root)\/|[A-Za-z]:\\|\\\\)|\S+@\S+\.\S+/i;
+  const queryList = values => (values == null ? [] : list(values)).map(q => {
     const publicText = scrubText(q);
-    if (q.length > 160 || /[\\/@]/.test(q) || !publicText || publicText.redactions.length) throw Error('检索词含私人信息或过长，请改成公开检索词');
+    if (q.length > 160 || privatePattern.test(q) || !publicText || publicText.redactions.length) throw Error('检索词含私人信息或过长，请改成公开检索词');
     return q;
   });
   const queries = queryList(raw.queries), counterQueries = queryList(raw.counterQueries), webQueries = queryList(raw.webQueries);
   if (!web && webQueries.length) throw Error('本次没有可调用的 AI 联网搜索');
-  const selectedIndexes = list(raw.indexes, Object.keys(indexes)), selectedPlatforms = list(raw.platforms, platforms);
-  const platformQueries = Object.fromEntries(['code', 'model', 'dataset', 'pitfall'].map(k => [k, queryList(raw.platformQueries[k])]));
+  const selectedIndexes = list(raw.indexes ?? [], Object.keys(indexes)), selectedPlatforms = list(raw.platforms ?? [], platforms);
+  const rawPlatformQueries = raw.platformQueries == null ? {} : raw.platformQueries;
+  if (typeof rawPlatformQueries !== 'object' || Array.isArray(rawPlatformQueries)) throw Error('检索计划中的平台检索词格式不对');
+  const platformQueries = Object.fromEntries(['code', 'model', 'dataset', 'pitfall'].map(k => [k, queryList(rawPlatformQueries[k])]));
   if (!['applied', 'engineering', 'academic', 'product', 'hybrid'].includes(raw.kind) ||
     !Number.isInteger(raw.since) || raw.since < 1800 || raw.since > new Date().getFullYear() ||
     !Number.isInteger(raw.limit) || raw.limit < 1 || raw.limit > remaining || typeof raw.snowball !== 'boolean')

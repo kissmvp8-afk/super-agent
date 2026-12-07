@@ -4787,7 +4787,7 @@ app.on('before-quit', event => {
   if (holdClose(event)) return;
   cleaner?.stop();
   building?.recurring?.stop();
-  building?.horizon.stop();
+  building?.horizon?.stop();
   building?.member?.close().catch(() => {});
   for (const key of [...progressPending.keys()]) clearProgress(key);
   for (const controller of planning.values()) controller.abort();

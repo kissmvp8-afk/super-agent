@@ -119,6 +119,11 @@ test('analysis uses registered hypotheses and actual metrics; independent critiq
   assert.match(prompts.at(-1)[1], /overlap/); assert.doesNotMatch(prompts.at(-1)[1], /private-a/);
   assert.throws(() => method.outcomes([{ ...interpretation.outcomes[0], metrics: ['invented'] }], r), /没有实测/);
   assert.throws(() => method.outcomes([{ ...interpretation.outcomes[0], hypothesis: 'unregistered' }], r), /未登记/);
+  interpretation = { conclusion: '无额外偏离', options: [{ title: '继续', what: '保持对照' }], outcomes: null, deviations: '', surprises: null };
+  await engine._analyze(state, signal());
+  assert.equal(r.conclusion.outcomes, undefined);
+  assert.equal(r.conclusion.deviations, undefined);
+  assert.equal(r.conclusion.surprises, undefined);
 });
 
 test('dataset audit reports overlap, duplicates and missing coverage without retaining raw IDs or calling absent data safe', () => {
@@ -184,4 +189,65 @@ test('managed experiment notes include the design and leave handwritten content 
   round.conclusion = { text: '补充观察', options: [] };
   obsidian.writeExperiment(vault, args);
   assert.ok(fs.readFileSync(file, 'utf8').endsWith('我自己记下的摩擦条件。'));
+});
+
+test('double-blind JSON redacts Windows paths without corrupting keys, strips commits, and excludes internal notes from anonymous Overleaf ZIP', async t => {
+  const dir = temp(t);
+  const ev = { sources: [source], texts: { S1: quote }, facts: {}, factInfo: {}, experiments: [],
+    methods: [{ request: 'secret-room', rounds: [{ round: 1, status: 'decided',
+      trace: { commit: 'deadbeef1234567890abcdef1234567890abcdef', seed: 42, attempts: ['a1'] },
+      deviations: 'log saved at C:\\Users\\An\\secret\\run.log by MIT team' }] }],
+    researchNotes: [{ method: notebook() }] };
+  const state = { request: 'dbl', folder: dir, goal: '受控测量方法', status: 'done', step: 'publish',
+    paper: { format: 'neurips', title: '受控测量方法', chapters: ['方法'], anonymous: true, authorNames: ['An'], institutions: ['MIT'],
+      evidence: ev, sections: [{ title: '方法', body: quote + ' [[S1]]', author: 'claude', reviewer: 'codex', reviewPass: true, review: '逐条核对',
+        sourceChecks: [{ id: 'S1', supported: true, evidence: quote }],
+        argument: { claim: '采用受控测量', reason: '原文说明', warrant: '可比较', qualification: '受控', sources: ['S1'], facts: [] } }] } };
+  const files = paper.filesFor(state);
+  const parsed = JSON.parse(files.get('research-process.json'));
+  assert.equal(parsed.schema, 1);
+  assert.equal(parsed.methods[0].request, 'room-1');
+  assert.equal(parsed.methods[0].rounds[0].trace.commit, undefined);
+  assert.doesNotMatch(files.get('research-process.json'), /C:\\\\Users|run\.log|MIT team|deadbeef1234/);
+  assert.match(parsed.methods[0].rounds[0].deviations, /ONYMOUS_PATH|ANONYMIZED/);
+  const bundle = await paper.build(dir, state, async () => { throw Object.assign(new Error('no tex'), { code: 'ENOENT' }); });
+  state.paper.bundle = bundle;
+  const zip = paper.exportZip(dir, state);
+  assert.ok(!zip.files.includes('research-process.json'));
+  assert.ok(!zip.files.includes('argument-map.md'));
+});
+
+test('null/blank optional fields, pass-3 failure recovery, and legacy chapters without argument maps do not crash', async t => {
+  assert.equal(readMetrics('{"metrics":{"acc":0.9},"splits":null}').splits, undefined);
+  assert.equal(fp.parseVerdict(tag('FIELD_JSON', { landscape: 'ok', reason: 'worth', verdict: 'worth', method: null })).method, undefined);
+  assert.equal(method.survey({ question: '有效问题', risk: '', baseline: null, evidence: null, hypotheses: null, questions: null }, [], []).brief.question, '有效问题');
+  assert.equal(method.study({ mode: 'explore', question: 'q', test: 't', analysis: '', stop: null, hypotheses: null }).analysis, undefined);
+  assert.equal(method.argument({ claim: 'c', reason: 'r', warrant: 'w', qualification: 'q', counterargument: '', sources: [], facts: [] }, { texts: {}, facts: {} }).counterargument, undefined);
+  assert.equal(parseRoadmap(wrap(MARKS.roadmap, { goal: 'g', thresholds, train: 't', eval: 'e', study: null })).study, undefined);
+  assert.equal(parseConclusion(wrap(MARKS.analyze, { conclusion: 'c', options: [{ title: 'o', what: 'w', study: null }] })).options[0].study, undefined);
+
+  const notes = await fp.studyInPasses({ goal: 'tita', papers: [{ title: 'P1', link: source, pdf: source }], signal: signal(),
+    read: async () => ({ text: quote + 'a'.repeat(1700) }),
+    ai: async prompt => {
+      if (prompt.includes('READING_JSON')) return tag('READING_JSON', [{ n: 1, action: 'reconstruct', reason: '关键', overview: { category: '实验', clarity: '' } }]);
+      if (prompt.includes('PAPERS_JSON')) return tag('PAPERS_JSON', [{ n: 1, data: quote, result: quote, method: 'm', limits: 'l' }]);
+      return 'broken pass-3 reply without tags';
+    } });
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].reading.pass, 2, 'pass-3 failure must preserve pass-2 note');
+  assert.equal(notes[0].reading.overview.clarity, undefined);
+
+  const dir = temp(t), reviewPrompts = [];
+  const ev = { sources: [source], texts: { S1: quote }, facts: {}, factInfo: {}, experiments: [], methods: [], researchNotes: [] };
+  const engine = { paperRoot: dir, paperEvidence: async () => ev, context: () => '', manager: { context: () => '' }, save() {}, publish: async () => {},
+    who: () => ({ maker: 'claude', checker: 'codex' }), runAI: async (by, prompt) => {
+      if (by === 'codex') reviewPrompts.push(prompt);
+      return { output: tag('CHAPTER_JSON', by === 'claude' ? { body: quote + ' [[S1]]', argument: null }
+        : { pass: true, note: 'ok', sourceChecks: [{ id: 'S1', supported: true, evidence: quote }] }) };
+    } };
+  const state = { request: 'legacy', folder: dir, goal: '受控测量方法', status: 'idle', step: 'draft' };
+  work.configure(state, { format: 'markdown', chapters: ['方法'] });
+  await work.advance(engine, state, signal());
+  assert.equal(reviewPrompts.length, 1);
+  assert.doesNotMatch(reviewPrompts[0], /论证工作图.*undefined/);
 });

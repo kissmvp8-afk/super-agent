@@ -340,10 +340,31 @@ function filesFor(s) {
     markdown = ['# ' + title],
     insert = [];
   const redact = value => s.paper.anonymous ? bib.anonymizeDoubleBlind(String(value), s.paper) : String(value);
+  const redactJson = value => {
+    if (typeof value === 'string') return redact(value);
+    if (Array.isArray(value)) return value.map(redactJson);
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactJson(v)]));
+    return value;
+  };
   if (data.methods?.length || data.researchNotes?.length) {
-    const process = redact(JSON.stringify({ schema: 1, methods: data.methods, researchNotes: data.researchNotes,
+    const methods = s.paper.anonymous
+      ? (data.methods || []).map((entry, idx) => ({
+        ...entry,
+        request: 'room-' + (idx + 1),
+        rounds: (entry.rounds || []).map(r => {
+          if (!r?.trace) return r;
+          const { commit, ...restTrace } = r.trace;
+          return { ...r, trace: restTrace };
+        }),
+      }))
+      : data.methods;
+    const payload = redactJson({
+      schema: 1,
+      methods,
+      researchNotes: data.researchNotes,
       note: '实验设计与过程记录。AI 的解释不是实测事实；缺失信息不补造，探索不自动等于确认。',
-    }, null, 2));
+    });
+    const process = JSON.stringify(payload, null, 2);
     if (CLASSES[s.paper.format]) files.set('research-process.json', process);
     else files.set('research-process.md', '# 研究过程\n\n```json\n' + process + '\n```\n');
   }
@@ -657,7 +678,8 @@ function exportZip(root, s) {
     throw new Error('请等论文成品生成后再打包');
   }
   const dir = path.join(root, s.request, bundle.revision);
-  const included = bundle.files.filter((name) => name !== 'bundle.json' && !name.endsWith('.zip') && fs.existsSync(path.join(dir, name)));
+  const internal = s.paper.anonymous ? new Set(['research-process.json', 'research-process.md', 'argument-map.md']) : null;
+  const included = bundle.files.filter((name) => name !== 'bundle.json' && !name.endsWith('.zip') && !(internal && internal.has(name)) && fs.existsSync(path.join(dir, name)));
   if (!included.length) throw new Error('论文文件不完整，请重新生成后再打包');
   const { createZip } = require('./zip');
   const entries = included.map((name) => ({ name, data: fs.readFileSync(path.join(dir, name)) }));

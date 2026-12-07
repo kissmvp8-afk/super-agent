@@ -137,3 +137,37 @@ test('desktop maintenance keeps training shutdown independent, excludes archived
   archived = true; await b.maintain(); assert.equal(calls, 1);
   archived = false; offline = true; await b.maintain(); assert.equal(calls, 1);
 });
+
+test('unchanged checks pass updated=false, shutdown abort skips changed() and preserves nextAt, and background changed never pops external confirm', async t => {
+  const f = setup(t);
+  const events = [];
+  f.service.changed = async (_folder, _floor, info) => { events.push(info); };
+  f.day();
+  await f.service.check(f.dir, f.floor, ['lab'], '');
+  assert.deepEqual(events, [{ updated: false }]);
+
+  f.day();
+  const dueAt = f.floor.horizon.nextAt;
+  let started;
+  const ready = new Promise(resolve => { started = resolve; });
+  f.service.find = async (_watch, signal) => {
+    started(); await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  };
+  const aborted = f.service.check(f.dir, f.floor, ['lab'], '');
+  await ready; f.service.stop();
+  await assert.rejects(aborted, { name: 'AbortError' });
+  assert.equal(events.length, 1, 'abort must not invoke changed() during shutdown');
+  assert.equal(f.floor.horizon.nextAt, dueAt, 'abort must not delay the next check by 24h');
+
+  const outsideVault = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-vault-'));
+  t.after(() => fs.rmSync(outsideVault, { recursive: true, force: true }));
+  let prompted = 0;
+  const { register } = require('../src/floor-actions');
+  const b = register({ dataDir: f.dir, handle() {}, projectInfo: () => ({ folder: f.dir }),
+    backend: () => ({ request: async () => [] }), settings: { roles: { plan: 'claude' }, critics: [], notesVault: () => outsideVault },
+    confirmExternal: async () => { prompted++; return true; },
+    agents: () => [], critic: () => null, secretOf: () => null, notify() {}, send() {}, expertServices: { offline: () => false },
+    runAI: () => assert.fail('not expected here') });
+  await b.horizon.changed(f.dir, f.floor, { updated: true });
+  assert.equal(prompted, 0, 'background horizon sync must never pop an external-write modal dialog');
+});

@@ -584,7 +584,7 @@ function parseVerdict(text, { notes = [], items = [] } = {}) {
   if (!VERDICTS[v.verdict] || !clean(v.landscape) || !clean(v.reason)) throw new Error('领域现状不完整，可从这一步重试');
   const list = a => (Array.isArray(a) ? a : []).map(x => clean(x, 400)).filter(Boolean).slice(0, 12);
   return { landscape: clean(v.landscape, 4000), done: list(v.done), gaps: list(v.gaps), route: list(v.route).slice(0, 6), verdict: v.verdict, reason: clean(v.reason, 600), suggestion: clean(v.suggestion, 600),
-    ...(v.method === undefined ? {} : { method: require('./research-method').survey(v.method, notes, items) }) };
+    ...(v.method == null ? {} : { method: require('./research-method').survey(v.method, notes, items) }) };
 }
 // Check reported experimental quantities against the cited original, including the unit. Goals and proposals
 // have their own source (the person's question); a target is not a measured result.

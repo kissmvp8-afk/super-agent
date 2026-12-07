@@ -229,7 +229,7 @@ async function advance(engine, s, signal) {
       userNotesText +
       '\n' +
       instructions +
-      (reviewing ? '\n本章的论证工作图，请核对主张、推理桥梁和限定条件：' + JSON.stringify(c.argument)
+      (reviewing ? (c.argument ? '\n本章的论证工作图，请核对主张、推理桥梁和限定条件：' + JSON.stringify(c.argument) : '')
         : '\n' + require('./research-method').ARGUMENT_PROMPT) +
       engine.manager.context(s.folder, s.request) +
       '\n用 <<<CHAPTER_JSON 和 CHAPTER_JSON>>> 两行包住 JSON。';
@@ -259,7 +259,7 @@ async function advance(engine, s, signal) {
         c.author = provider;
         c.body = paper.checkBody(answer.body, p.evidence);
         delete c.argument;
-        if (answer.argument !== undefined) c.argument = require('./research-method').argument(answer.argument, p.evidence);
+        if (answer.argument != null) c.argument = require('./research-method').argument(answer.argument, p.evidence);
         if(Array.isArray(answer.captions)) c.captions=answer.captions.filter(t=>typeof t==='string'&&t.length<=300).slice(0,8);
         delete c.reviewPass; delete c.sourceChecks; delete c.expertProblems; delete c.signoff; delete c.reviewer; delete c.proofIdentity;
         c.proof=proof.assess(c,p.evidence,{draft:true,heading:p.title||s.goal});
