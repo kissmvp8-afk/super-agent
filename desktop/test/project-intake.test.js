@@ -285,6 +285,15 @@ test('用户选择继续新建后不归档、不转交，后续提示尊重决�
   assert.equal(next.card.id,prepared.id);
   assert.equal(next.card.redirect.choice,'stay');
   assert.equal(f.requests.length,0);
+  // A model that proposes the old project again breaks the contract: it is an unreadable answer, not a user-facing rule.
+  f.services.model=async (prompt,scope,validate)=>{
+    const result=answer({kind:'route',target:f.oldId,reason:'还是旧课题的延伸。',reply:'要转回旧项目吗？'});
+    assert.throws(()=>validate(result.output),/继续新建/);
+    return null;
+  };
+  const before=structuredClone(f.inbox.cards[prepared.id]);
+  await assert.rejects(f.inbox.turn({text:'再看看',scope:made.project,ref:next.card}),e=>e.code==='IDEA_UNAVAILABLE');
+  assert.deepEqual(f.inbox.cards[prepared.id],before);
 });
 
 test('转交必须成功才归档；断线、已开工和写交接记录失败时保留源卡，可按同一编号重试', async t=>{

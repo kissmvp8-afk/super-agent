@@ -220,7 +220,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onNotifyOpen: callback => ipcRenderer.on('notify:open', (_event, message) => callback(message)),
   ideaCard: (action, scope, ref, options) => ipcRenderer.invoke('ideas:card', action, scope, ref, options),
   askAssistant: (text, folder, history, ref = null, files = null) => ipcRenderer.invoke('assistant:ask', String(text), typeof folder === 'string' ? folder : null,
-    Array.isArray(history) ? history.slice(-10).map(m => ({ role: m && m.role === 'me' ? 'me' : 'ai', text: String((m && m.text) || '').slice(0, 1000), idea: Boolean(m && m.idea) })) : [], ref,
+    Array.isArray(history) ? history.slice(-30).map(m => ({ role: m && m.role === 'me' ? 'me' : 'ai', text: String((m && m.text) || '').slice(0, 1000), idea: Boolean(m && m.idea) })) : [], ref,
     Array.isArray(files) ? files.map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || '') })) : typeof files === 'string' ? files : null),
   foundProject: (seed, repo, topic = null) => ipcRenderer.invoke('assistant:found', seed && typeof seed === 'object' ? {
     name: String(seed.name || ''), who: String(seed.who || ''), core: String(seed.core || ''), skip: String(seed.skip || ''), size: String(seed.size || ''),

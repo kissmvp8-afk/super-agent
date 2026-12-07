@@ -109,14 +109,15 @@ function conversation(history) {
   }
   return out;
 }
-function validate(model, cards, projects, scope, handoff = null) {
+// card: the card this turn talks on; inherited: the project coordinator's first pass over a district handoff.
+function validate(model, cards, projects, scope, card = null, inherited = false) {
   const has = key => Object.hasOwn(model, key);
   if (has('reason') && (typeof model.reason !== 'string' || !model.reason.trim() || model.reason.length > 240))
     throw new Error('关系判断需要一句简短理由');
   if (has('uncertain') && typeof model.uncertain !== 'boolean') throw new Error('关系判断格式不对');
   if (has('new') && typeof model.new !== 'boolean') throw new Error('新想法的判断格式不对');
   if (model.match && !cards.some(c => c.id === model.match)) throw new Error('关系判断引用了不可见的卡片');
-  if (handoff && model.match && model.match !== handoff.id)
+  if (inherited && model.match && model.match !== card.id)
     throw new Error('请在收到的项目卡上整理交接内容；转到其他项目请返回 route');
   if (has('related') && (!Array.isArray(model.related) || model.related.some(id => !cards.some(c => c.id === id))))
     throw new Error('相关卡片不在本次可见记录里');
@@ -126,6 +127,11 @@ function validate(model, cards, projects, scope, handoff = null) {
   }
   if (model.kind === 'route' && !projects.some(p => p.id === model.target && p.id !== scope))
     throw new Error('请选择可见的其他项目');
+  // Inside a project only a fresh project card may suggest going back to an older project, and only until the person chose.
+  if (scope && model.kind === 'route' && !model.uncertain) {
+    if (card?.kind !== 'project' || !card.establish) throw new Error('转回旧项目需要在新项目的项目卡上确认');
+    if (card.redirect?.choice === 'stay') throw new Error('用户已选择继续新建，请按这个决定整理项目卡');
+  }
   if (model.match && cards.find(c => c.id === model.match).status === 'grown' && model.kind !== 'route' && !model.uncertain)
     throw new Error('已建项目的补充请转交项目总管');
   return model;
@@ -171,7 +177,7 @@ function prompt({ text, card, guide, shared, projects, otherCards, history, corr
     '工作笔记 ' + JSON.stringify({ guide, shared, 本灵感箱曾猜错的地方: corrections }),
     '本次可见的项目 ' + JSON.stringify(projects.map((p) => ({ id: p.id, name: p.name, goal: p.brief.goal,
       archived: p.archived, ideas: p.ideas, recent: p.recent }))),
-    '同一灵感箱里的其他想法 ' + JSON.stringify(otherCards.map(summary)),
+    '同一灵感箱里的其他想法 ' + JSON.stringify(otherCards.slice(0, 30).map(summary)),
     '首页最近的聊天（仅作上下文，AI 的话不是用户已确认的要求） ' + JSON.stringify(history),
     '正在聊的卡片 ' +
       JSON.stringify(
@@ -276,7 +282,6 @@ function apply(card, text, model, guide, projects, scope, available, history = [
   const quotedInCard = (q) => card.originals.some((line) => quoted(line, q)) || history.some(m => m.role === 'me' && quoted(m.text, q));
   if (model.related) card.related = [...new Set([...card.related, ...model.related.filter(id => id !== card.id)])];
   if (scope && model.kind === 'route') {
-    if (card.redirect?.choice === 'stay') throw new Error('用户已选择继续新建，请按这个决定整理项目卡');
     const target = projects.find(p => p.id === model.target);
     card.redirect = { project: target.id, name: target.name, reason: model.reason, choice: null };
   }

@@ -158,7 +158,7 @@ class IdeaInbox {
         kind: 'project', origin: c.id, establish: !c.target, version: 0, status: 'open', prepared: false,
         originals: c.originals.slice(), last: '想法和已有资料已经交到这里。我来整理具体项目卡，你不用重新说一遍。',
         created: Date.now(), updated: Date.now(), experts: [] };
-      for (const key of ['folder','result','accepted','options','repoAttempted','github','githubError','file','vault','sync','placedFloor','redirect']) delete next[key];
+      for (const key of ['folder','result','accepted','options','repoAttempted','github','githubError','file','vault','sync','placedFloor','redirect','uncertain','relationReason']) delete next[key];
       next.file = noteName(next.title).slice(0, 38) + '-' + id + '.md';
       next.missing = guide.missing(next);
       this.cards[id] = next;
@@ -321,7 +321,9 @@ class IdeaInbox {
       const projects = await this.s.projects(scope),
         project = projects.find((p) => p.id === scope);
       const projectSummaries = projects.map(p => ({ ...p, archived: Boolean(this.archived(p.id)),
-        ideas: Object.values(this.cards).filter(c => c.scope === p.id || (!c.scope && c.result?.project === p.id)).map(guide.summary) }));
+        // The newest few per project keep every turn's prompt bounded however many ideas a project collected.
+        ideas: Object.values(this.cards).filter(c => c.scope === p.id || (!c.scope && c.result?.project === p.id))
+          .sort((a, b) => b.updated - a.updated).slice(0, 3).map(guide.summary) }));
       const id = scope ? guides.PROJECT : guides.DISTRICT,
         experts = this.s.experts;
       const folder = scope && this.s.folderFor?.(scope);
@@ -385,14 +387,14 @@ class IdeaInbox {
           }),
           scope,
           // an answer that cannot be read goes on to the next coordinator at once (main.js model), not back to the same one
-          (output) => { const parsed = guide.parse(output, !active); return parsed && guide.validate(parsed, visible, projects, scope, inherited ? active : null); },
+          (output) => { const parsed = guide.parse(output, !active); return parsed && guide.validate(parsed, visible, projects, scope, active, inherited); },
           { attachmentKey: attachmentKey || active?.attachmentKey, priorAttachmentKey: active?.attachmentKey,
             light: Boolean(active), text, hasCard: Boolean(active), turns: active ? active.originals.length : 0 },
         );
         if (!result) break;
         model = guide.parse(result.output, !active);
         // Only a successfully parsed answer can update the card or carry a provider's name.
-        if (model) { guide.validate(model, visible, projects, scope, inherited ? active : null); by = result.by; break; }
+        if (model) { guide.validate(model, visible, projects, scope, active, inherited); by = result.by; break; }
       }
       if ((attachmentKey || active?.attachmentKey) && !model)
         throw Object.assign(new Error('这次还没能读完附件，请重试；附件保留在输入框里'), {code:'IDEA_UNAVAILABLE'});
@@ -410,8 +412,6 @@ class IdeaInbox {
           choices: [{ project: target.id, name: target.name }],
         };
       }
-      if (!model.uncertain && model.kind === 'route' && (!active || active.kind !== 'project' || !active.establish))
-        throw new Error('转回旧项目需要在新项目的项目卡上确认');
       if (!model.uncertain && model.new === true && !inherited) active = null;
       if (!model.uncertain && model.match) active = visible.find((c) => c.id === model.match);
       if (!active && model.kind !== 'idea') return { reply: model.reply, by, links: [], choices: [] };
