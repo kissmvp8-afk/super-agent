@@ -654,7 +654,7 @@ test('已有成功标准时，用户点头确认总管补充的第二条标准�
   const a = await inbox.turn({
     text: '我想做个飞行员疲劳检测，给机组少人化改进用，基于YOLO跑通基础检测原型，暂不涉及机载硬件适配，检测准确率达到95%以上',
   });
-  assert.equal(a.card.seed.success, '检测准确率达到95%以上');
+  assert.match(a.card.known, /检测准确率达到95%以上/);
 
   // Case 1: Model uses accept.confirm on already-populated success field
   services.model = async () =>
@@ -664,8 +664,8 @@ test('已有成功标准时，用户点头确认总管补充的第二条标准�
       accept: { mode: 'confirm', fields: ['success'], quote: '好的' },
     });
   const b = await inbox.turn({ text: '好的', ref: a.card });
-  assert.match(b.card.seed.success, /检测准确率达到95%以上/);
-  assert.match(b.card.seed.success, /30 FPS/);
+  // The district card only shows name + idea now; the full criteria live in the card's known facts.
+  assert.match(b.card.known, /检测准确率达到95%以上/);
   assert.match(b.card.known, /30 FPS/);
 
   // Case 2: Previous reply proposed ≥30 FPS without writing guesses.success, and model puts it in facts with quote "好的"

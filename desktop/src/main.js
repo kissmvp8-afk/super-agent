@@ -3363,8 +3363,16 @@ function registerActions() {
     if (intake && !quickTuning.pureCommand && !coordinator.statusQueryScope(cleanText)) {
       const selected=ref?.id ? ideas.card(ref.id,intake.scope,ref.version) : intake;
       const result=await ideas.turn({text:cleanText,scope:intake.scope,ref:{id:selected.id,version:selected.version},attachmentKey});
-      send('coordinator:changed',{folder:project.folder});
-      return {hub:await projectHubView(project.folder),reply:result,created:null,state:appState()};
+      if (result) {
+        // A card update logs both sides through projectCard. A plain answer (chat, a new topic, a remembered habit)
+        // has no card, so it is written here; otherwise the person's message would vanish from the conversation.
+        if (!result.card) {
+          projectStore.appendMessage(project.folder,{role:'user',text:cleanText});
+          if (result.reply) projectStore.appendMessage(project.folder,{role:'coordinator',kind:'answer',text:String(result.reply)});
+        }
+        send('coordinator:changed',{folder:project.folder});
+        return {hub:await projectHubView(project.folder),reply:result,created:null,state:appState()};
+      }
     }
     // With a floor picked the user talks to that floor itself, not through the project 总管 (floor-talk.js). A short setting
     // command is still the project's and is handled below without any AI.
