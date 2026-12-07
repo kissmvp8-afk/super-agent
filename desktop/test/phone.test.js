@@ -44,18 +44,19 @@ async function setup(options = {}) {
   const actions = fakeActions();
   const link = new PhoneLink({ dataDir: dir, actions, interfaces: LAN, now: () => clock, ...options });
   const { port } = await link.start(0, '127.0.0.1');
-  const call = (method, pathname, { body, token, host = '127.0.0.1:' + port, type = 'application/json' } = {}) => new Promise((resolve, reject) => {
+  const call = (method, pathname, { body, token, host = '127.0.0.1:' + port, type = 'application/json', encoding } = {}) => new Promise((resolve, reject) => {
     const data = body === undefined ? null : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
     const req = http.request({ host: '127.0.0.1', port, method, path: pathname, headers: {
-      Host: host, ...(data ? { 'Content-Type': type, 'Content-Length': data.length } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      Host: host, ...(encoding ? { 'Accept-Encoding': encoding } : {}), ...(data ? { 'Content-Type': type, 'Content-Length': data.length } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}),
     } }, res => {
       const chunks = [];
       res.on('data', c => chunks.push(c));
       res.on('end', () => {
-        const text = Buffer.concat(chunks).toString('utf8');
+        const bytes = Buffer.concat(chunks);
+        const text = bytes.toString('utf8');
         let json = null;
         try { json = JSON.parse(text); } catch { /* not json */ }
-        resolve({ status: res.statusCode, headers: res.headers, text, json });
+        resolve({ status: res.statusCode, headers: res.headers, bytes, text, json });
       });
     });
     req.on('error', reject);
@@ -122,6 +123,34 @@ test('the page is served with strict headers; a name in the Host header is refus
   } finally {
     await t.cleanup();
   }
+});
+
+test('only bundled public assets negotiate gzip and concurrent phones receive the original bytes', async (t) => {
+  const phone = await setup();
+  t.after(phone.cleanup);
+  for (const path of ['/', '/app.js', '/building.css', '/icon.svg']) {
+    const plain = await phone.call('GET', path);
+    const copies = await Promise.all(['br, GZIP;q=0.8', '*'].map(encoding => phone.call('GET', path, { encoding })));
+    for (const copy of copies) {
+      assert.equal(copy.headers['content-encoding'], 'gzip');
+      assert.equal(copy.headers.vary, 'Accept-Encoding');
+      assert.equal(copy.headers['content-length'], String(copy.bytes.length));
+      assert.deepEqual(require('node:zlib').gunzipSync(copy.bytes), plain.bytes);
+      for (const key of ['content-security-policy', 'cross-origin-resource-policy', 'cache-control', 'content-type'])
+        assert.equal(copy.headers[key], plain.headers[key]);
+    }
+  }
+  for (const encoding of ['*;q=1, gzip;q=0', 'gzip;q=0.1, identity;q=0.9', 'br']) {
+    const reply = await phone.call('GET', '/', { encoding });
+    assert.equal(reply.status, 200);
+    assert.equal(reply.headers['content-encoding'], undefined);
+  }
+  assert.equal((await phone.call('GET', '/', { encoding: '*;q=0' })).status, 406);
+  const token = await phone.pair();
+  const privateReply = await phone.call('POST', '/api/state', { body: {}, token, encoding: 'gzip' });
+  assert.equal(privateReply.status, 200);
+  assert.equal(privateReply.headers['content-encoding'], undefined);
+  assert.equal(privateReply.headers['cache-control'], 'no-store');
 });
 
 test('pairing: the code works once and for five minutes; only a hash of the token is kept; the API needs the token', async () => {

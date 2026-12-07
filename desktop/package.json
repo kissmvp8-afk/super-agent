@@ -42,7 +42,11 @@
     },
     "files": [
       "src/**",
-      "package.json"
+      "package.json",
+      "!node_modules/@xterm/*/{src,typings}/**",
+      "!node_modules/@xterm/*/lib/*.{map,mjs}",
+      "!node_modules/node-pty/lib/{*.map,*.test.js}",
+      "!node_modules/node-pty/src/**"
     ],
     "asarUnpack": [
       "node_modules/node-pty/**"

@@ -18,6 +18,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const gzip = require('node:util').promisify(require('node:zlib').gzip);
 const { briefAnswer, districtBrief, floorScope } = require('./neighborhood');
 const { statusQueryScope } = require('./coordinator');
 const doing = require('./doing');
@@ -26,7 +27,7 @@ const { Push, checkSubscription } = require('./push');
 const PAGE_DIR = path.join(__dirname, 'mobile');
 // Only these bundled files are public. The shared drawings have the same URL on either page.
 const PAGE_FILES = new Map([
-  '../renderer/project-card.js',
+  '../renderer/project-card.js', '../renderer/redraw.js',
   'index.html', 'app.js', 'settle.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'sw.js',
   '../renderer/research-charts.js', '../renderer/research-charts.css', '../renderer/point-feedback.js', '../renderer/point-feedback.css',
   '../renderer/building.js', '../renderer/building.css', '../renderer/idea-box.js', '../renderer/neighborhood.js',
@@ -40,6 +41,18 @@ const PAGE_TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
 };
+// Prefer gzip when offered. An explicit coding overrides the wildcard, including q=0.
+function pageEncoding(header = '') {
+  const weights = new Map();
+  for (const entry of header.toLowerCase().split(',')) {
+    const offer = /^\s*(gzip|identity|\*)\s*(?:;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/.exec(entry);
+    if (offer) weights.set(offer[1], offer[2] === undefined ? 1 : Number(offer[2]));
+  }
+  const compressed = weights.get('gzip') ?? weights.get('*') ?? 0;
+  const identity = weights.get('identity');
+  if (compressed > 0 && compressed >= (identity ?? 0)) return 'gzip';
+  return (identity ?? (weights.get('*') === 0 ? 0 : 1)) > 0 ? 'identity' : null;
+}
 const PAIR_MINUTES = 5;
 const MAX_BODY = 16 * 1024;
 const MAX_PHONES = 8;
@@ -456,6 +469,7 @@ class PhoneLink {
     this.interfaces = interfaces;
     this.pairCode = null;            // { hash, expires }
     this.streams = new Set();
+    this.compressedPages = new Map();
     this.submitted = new Map();      // phone-made id -> the stored request (a draft sent again after the computer was away)
     this.failures = 0;
     this.handoffs = new Map();       // one-time codes that carry a paired phone over to another of this computer's addresses
@@ -579,6 +593,7 @@ class PhoneLink {
     this.pushTimer = null;
     for (const s of this.streams) s.end();
     this.streams.clear();
+    this.compressedPages.clear();
     if (!this.server) return;
     const server = this.server;
     this.server = null;
@@ -749,6 +764,21 @@ class PhoneLink {
     return phone;
   }
 
+  async _compressedPage(file) {
+    const { size, mtimeMs, ctimeMs } = await fs.promises.stat(file);
+    const cached = this.compressedPages.get(file);
+    if (cached && cached.size === size && cached.mtimeMs === mtimeMs && cached.ctimeMs === ctimeMs) return cached.body;
+    // Share in-flight compression across phones. A failed read can be retried on the next request.
+    const body = fs.promises.readFile(file).then(bytes => gzip(bytes));
+    this.compressedPages.set(file, { size, mtimeMs, ctimeMs, body });
+    try {
+      return await body;
+    } catch (error) {
+      if (this.compressedPages.get(file)?.body === body) this.compressedPages.delete(file);
+      throw error;
+    }
+  }
+
   async _serve(req, res) {
     const from = req.socket.remoteAddress;
     const allowed = isLocalAddress(from) || (isTailnetAddress(from) && Boolean(tailnetAddress(this.interfaces)));
@@ -760,13 +790,21 @@ class PhoneLink {
     const url = new URL(req.url, 'http://local');
     const file = PAGE_FILES.get(url.pathname);
     if (req.method === 'GET' && file) {
-      const body = await fs.promises.readFile(path.join(PAGE_DIR, file));
+      const encoding = pageEncoding(req.headers['accept-encoding']);
+      const headers = { ...SECURITY_HEADERS, Vary: 'Accept-Encoding' };
+      if (!encoding) {
+        res.writeHead(406, headers);
+        return res.end();
+      }
+      const filename = path.join(PAGE_DIR, file);
+      const body = encoding === 'gzip' ? await this._compressedPage(filename) : await fs.promises.readFile(filename);
+      if (encoding === 'gzip') headers['Content-Encoding'] = encoding;
       // the page may load this computer's own icon from its other addresses: that is how it checks one answers before moving
       const csp = file === 'index.html' ? { 'Content-Security-Policy': SECURITY_HEADERS['Content-Security-Policy'].replace("img-src 'self' data:",
         ["img-src 'self' data:", ...this.addresses()].join(' ')) } : {};
       // the icon is the one thing another page may load (that is the check above, from this computer's other addresses)
       const icon = file === 'icon.svg' ? { 'Cross-Origin-Resource-Policy': 'cross-origin' } : {};
-      res.writeHead(200, { ...SECURITY_HEADERS, ...csp, ...icon, 'Content-Type': PAGE_TYPES[path.extname(file)] });
+      res.writeHead(200, { ...headers, ...csp, ...icon, 'Content-Length': body.length, 'Content-Type': PAGE_TYPES[path.extname(file)] });
       return res.end(body);
     }
     if (!url.pathname.startsWith('/api/')) {

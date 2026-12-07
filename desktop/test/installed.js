@@ -29,6 +29,19 @@ async function main() {
   try {
     const page = await app.firstWindow();
     await page.locator('#home #assistant-input').waitFor();
+    // The packaged terminal needs the browser bundles and their stylesheet.
+    assert.equal(await page.evaluate(() => {
+      const terminal = new window.Terminal(), fit = new window.FitAddon.FitAddon();
+      const host = document.createElement('div');
+      document.body.append(host);
+      terminal.loadAddon(fit);
+      terminal.open(host);
+      fit.fit();
+      const position = getComputedStyle(host.querySelector('.xterm')).position;
+      terminal.dispose();
+      host.remove();
+      return position;
+    }), 'relative');
     // the bundled runtimes, as the app's main process sees them
     const seen = await app.evaluate(({ app: electronApp }) => {
       const { execFileSync } = process.mainModule.require('node:child_process');

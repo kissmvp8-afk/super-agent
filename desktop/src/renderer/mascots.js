@@ -15,15 +15,23 @@
     w: 'px-white', P: 'px-p', Q: 'px-pd', g: 'px-glow', F: 'px-face', V: 'px-vest', N: 'px-denim', C: 'px-coral', T: 'px-teal', M: 'px-slate' };
   // layers: [x, y, rows]; later layers paint over earlier ones; '.' is empty
   function draw(layers) {
-    const cells = new Map();
+    const cells = new Array(W * H);
     for (const [x0, y0, rows] of layers) {
-      rows.forEach((row, y) => [...row].forEach((c, x) => {
-        const px = x0 + x, py = y0 + y;
-        if (c !== '.' && px >= 0 && px < W && py >= 0 && py < H) cells.set(px + ',' + py, c);
-      }));
+      for (let y = Math.max(0, -y0); y < rows.length && y + y0 < H; y++) {
+        const row = rows[y], start = (y + y0) * W + x0;
+        for (let x = Math.max(0, -x0); x < row.length && x + x0 < W; x++) {
+          if (row[x] !== '.') cells[start + x] = row[x];
+        }
+      }
     }
     const paths = {};
-    for (const [key, c] of cells) { const [x, y] = key.split(','); (paths[c] = paths[c] || []).push('M' + x + ' ' + y + 'h1v1h-1z'); }
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W;) {
+        const start = x, ink = cells[y * W + x++];
+        while (x < W && cells[y * W + x] === ink) x++;
+        if (ink) (paths[ink] ??= []).push('M' + start + ' ' + y + 'H' + x + 'v1H' + start + 'z');
+      }
+    }
     return Object.entries(paths).map(([c, d]) => '<path class="' + CLASS[c] + '" d="' + d.join('') + '"/>').join('');
   }
 
@@ -407,10 +415,13 @@
   // view: 'side' (at work, in the progress tree) or 'front' (the AI 助手 cards)
   function picture(provider, view = 'side') {
     const f = FIGURES[provider] && FIGURES[provider][view];
-    if (!f) return null;
+    return f ? figureSvg(f, f.timeline, 'mascot-' + provider + ' view-' + view) : null;
+  }
+
+  function figureSvg(f, timeline, classes) {
     const pic = document.createElementNS(SVG, 'svg');
     pic.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-    pic.setAttribute('class', 'bird-pic mascot pixel mascot-' + provider + ' view-' + view);
+    pic.setAttribute('class', 'bird-pic mascot pixel ' + classes);
     pic.setAttribute('shape-rendering', 'crispEdges');
     pic.setAttribute('aria-hidden', 'true');
     const keys = Object.keys(f.frames);
@@ -418,11 +429,11 @@
       + keys.map(k => '<g class="frame" data-frame="' + k + '" opacity="0">' + f.frames[k] + '</g>').join('') + '</g>';
     const groups = [...pic.querySelectorAll('.frame')];
     if (calm()) {
-      groups.find(g => g.dataset.frame === f.timeline[0][0]).setAttribute('opacity', '1');
+      groups.find(g => g.dataset.frame === timeline[0][0]).setAttribute('opacity', '1');
     } else {
       const now = Date.now() % LOOP;
       for (const g of groups) {
-        const animation = g.animate(keyframesFor(f.timeline, g.dataset.frame), { duration: LOOP, iterations: Infinity, easing: 'linear' });
+        const animation = g.animate(keyframesFor(timeline, g.dataset.frame), { duration: LOOP, iterations: Infinity, easing: 'linear' });
         animation.currentTime = now;
       }
     }
@@ -548,28 +559,11 @@
     ...repeat([['hammerA', 300], ['hammerB', 300]], 5),
   ];
 
+  const workers = new Map();
   function worker(provider = 'claude') {
     const id = FIGURES[provider] ? provider : 'claude';
-    const fig = workerSpec(id);
-    const pic = document.createElementNS(SVG, 'svg');
-    pic.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-    pic.setAttribute('class', 'bird-pic mascot pixel mascot-worker mascot-' + id);
-    pic.setAttribute('shape-rendering', 'crispEdges');
-    pic.setAttribute('aria-hidden', 'true');
-    const keys = Object.keys(fig.frames);
-    pic.innerHTML = '<g class="idle">' + fig.idle + '</g><g class="frames">'
-      + keys.map(k => '<g class="frame" data-frame="' + k + '" opacity="0">' + fig.frames[k] + '</g>').join('') + '</g>';
-    const groups = [...pic.querySelectorAll('.frame')];
-    if (calm()) {
-      groups.find(g => g.dataset.frame === builderTimeline[0][0]).setAttribute('opacity', '1');
-    } else {
-      const now = Date.now() % LOOP;
-      for (const g of groups) {
-        const animation = g.animate(keyframesFor(builderTimeline, g.dataset.frame), { duration: LOOP, iterations: Infinity, easing: 'linear' });
-        animation.currentTime = now;
-      }
-    }
-    return pic;
+    if (!workers.has(id)) workers.set(id, workerSpec(id));
+    return figureSvg(workers.get(id), builderTimeline, 'mascot-worker mascot-' + id);
   }
 
   // Scenario role pixel sprite: preserves our established AI mascot figures (claude/codex/antigravity/deepseek/kimi/grok/glm)
