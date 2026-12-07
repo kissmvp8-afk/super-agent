@@ -6,6 +6,8 @@
 
 | 功能单元 | 从这里定位 |
 | --- | --- |
+| 事前假设、探索/验证、事后解释与异常记录 | [research-method.js](../../../desktop/src/research-method.js) 的 `study/hypotheses/freeze/outcomes/ledger` 共用方法记录。`Research._begin` 在开跑前留设计，`_analyze` 保存结果解释，`_ai` 让独立复核同时看到二者，`obsidian.writeExperiment` 同步。后续方案未声明设计不会自动继承旧“验证”标签。 |
+| 核对训练、验证、测试清单是否重叠 | `machine.readMetrics` 调 `research-method.splitAudit`，评估文件可带 `splits:{unit,train,validation?,test}`。进入账本的是计数和指纹，不是原始标识；`_run` 保存、分析和复核读取。它只核对所报清单，不能保证没有泄漏；字段缺失不能补成已通过。测试 `research-method.test.js`。 |
 | 一句话建三层、按方向分房、选择研究负责人 | [research-topic.js](../../../desktop/src/research-topic.js) 的 `topicPlan`、`topicManager` 建楼并依次派发。方向预览看 [ResearchOffices.preview](../../../desktop/src/research-offices.js)，研究、算法、执行的选人及替补看 [research-roles.js](../../../desktop/src/research-roles.js) 的 `selectJob`。 |
 | 制定路线图、确认门槛、一轮实验怎么走 | [research.js](../../../desktop/src/research.js) 的 `_roadmap`、`confirm`、`nextAction`、`advance` 配合 [research.json](../../../desktop/src/templates/research.json)。桌面 `research:view` 调 `Research.view`；手机的 `research` 动作走 [main.js](../../../desktop/src/main.js) 的 `phoneActions.researchRoom`，读取同一房间的状态，再由 [experimentCard](../../../desktop/src/neighborhood.js) 和 `manager.roomState` 整理给手机。接手前的实验由 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `startFloor` 调 [takeover.js](../../../desktop/src/takeover.js) 的 `importResearch`。 |
 | 缺文献暂停、收到回单后续跑 | [research.js](../../../desktop/src/research.js) 的 `recoverEvidence` 与 `_roadmap` 结合 [research-evidence.js](../../../desktop/src/research-evidence.js) 的 `ticketEvidence`、`decisions`，核对采用哪个来源、为什么改或保留路线。实际补查流程见 [调研层](../survey/agent.md)。 |

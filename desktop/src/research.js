@@ -134,7 +134,8 @@ function normalizeRoadmap(v) {
   const components = componentsOf(v.components);
   return { goal: text(String(v.goal || ''), 300, '总目标'), thresholds, train: text(String(v.train || ''), 1000, '训练命令'),
     eval: text(String(v.eval || ''), 1000, '评估命令'), notes: text(String(v.notes || ''), 600, '说明'),
-    ...(hypothesis ? { hypothesis } : {}), ...(components.length ? { components } : {}) };
+    ...(hypothesis ? { hypothesis } : {}), ...(components.length ? { components } : {}),
+    ...(v.study === undefined ? {} : { study: require('./research-method').study(v.study) }) };
 }
 
 // A falsifiable claim written down before the first run: what the method should show, and which result would prove it wrong.
@@ -168,7 +169,8 @@ function parseVerdict(output, marks) {
 function parseConclusion(output) {
   const v = between(output, MARKS.analyze);
   if (!v || typeof v.conclusion !== 'string' || !Array.isArray(v.options)) throw new ResearchError('结论的格式不对');
-  const options = v.options.slice(0, 3).map(o => ({ title: text(String((o && o.title) || ''), 30, '方案名'), what: text(String((o && o.what) || ''), 400, '方案') }))
+  const options = v.options.slice(0, 3).map(o => ({ title: text(String((o && o.title) || ''), 30, '方案名'), what: text(String((o && o.what) || ''), 400, '方案'),
+    ...(o.study === undefined ? {} : { study: require('./research-method').study(o.study) }) }))
     .filter(o => o.title && o.what);
   if (!options.length) throw new ResearchError('结论里没有下一轮的方案');
   const rec = Number.isInteger(v.recommended) && v.recommended >= 0 && v.recommended < options.length ? v.recommended : 0;
@@ -331,6 +333,7 @@ function handoff(state) {
       curves: top.data ? Object.keys(top.data.curves) : [], conclusion: top.conclusion ? top.conclusion.text : '' } : null,
     deadEnds: state.rounds.filter(r => r.verdict && r !== top && r.n > 0).map(r => ({ n: r.n, title: r.title, why: r.conclusion ? r.conclusion.text.slice(0, 200) : '' })),
     rounds: state.rounds.filter(r => r.verdict).length,
+    method: require('./research-method').ledger(state),
   };
 }
 function handoffText(h) {
@@ -341,6 +344,8 @@ function handoffText(h) {
     if (h.best.conclusion) lines.push('结论：' + h.best.conclusion);
   }
   if (h.deadEnds.length) lines.push('走不通的路：' + h.deadEnds.map(d => '第 ' + d.n + ' 轮「' + d.title + '」').join('、'));
+  if (h.method?.length) lines.push('研究过程：' + h.method.map(r => '第 ' + r.round + ' 轮 ' + (r.method?.mode || '未声明阶段')
+    + (r.deviations ? '；偏离：' + r.deviations : '') + (r.surprises ? '；意外发现：' + r.surprises : '')).join('\n'));
   return lines.join('\n');
 }
 
@@ -471,6 +476,7 @@ class Research extends FloorRuns {
       }));
     }
     if (patch.hypothesis !== undefined) { const h = hypothesisOf(patch.hypothesis); if (h) rm.hypothesis = h; else delete rm.hypothesis; }
+    if (patch.study !== undefined) rm.study = require('./research-method').study(patch.study);
     if (patch.components !== undefined) rm.components = componentsOf(patch.components);
     if (patch.targetSeeds !== undefined) {
       const seeds = Number(patch.targetSeeds);
@@ -832,6 +838,8 @@ class Research extends FloorRuns {
   _begin(state, action) {
     state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, ...(action.joint?{joint:action.joint}:{}), ...(action.ticket?{ticket:action.ticket,...(action.ticketGen?{ticketGen:action.ticketGen}:{})}:{}), title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
       startedAt: this.now(), auto: action.auto });
+    const round = state.rounds.at(-1);
+    round.method = require('./research-method').freeze(state, round, this.now());
     if (action.auto) state.sinceUser += 1;
     this._log(state, { who: 'app', text: '开始第 ' + action.n + ' 轮：' + action.plan.title + (action.auto ? '（按推荐方案自动接着跑）' : '') });
   }
@@ -879,6 +887,18 @@ class Research extends FloorRuns {
     if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
     const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
     if (stepId !== 'change') prompt += '\n' + require('./research-guidance').METHODS;
+    if (['roadmap', 'analyze'].includes(stepId)) prompt += '\n' + require('./research-method').STUDY_PROMPT;
+    if (stepId === 'change') prompt += '\n涉及数据集时，可让评估脚本在指标 JSON 里报告 splits:{unit:"sample|subject|group",train:["匿名标识"],validation:[],test:[]}。'
+      + '软件仅保留清单指纹、交集与重复计数；按研究设计选择核对单位，取不到真实清单不要编造。';
+    if (['analyze', 'critique'].includes(stepId) && round?.data?.splits) prompt += '\n实际划分清单的核对：' + JSON.stringify(round.data.splits)
+      + '。有交集时说明是否影响当前结论，需要时提出修复实验；没有交集仅说明这些标识未重复，不能保证没有泄漏。';
+    if (['analyze', 'critique'].includes(stepId)) {
+      const round = state.rounds.at(-1);
+      prompt += '\n开跑前保存的实验设计（不得事后改写）：' + JSON.stringify(round.method)
+        + '\n可在结论里附 outcomes:[{hypothesis:"上述假设 id",status:"supported|contradicted|inconclusive",metrics:["本轮实测键"],reason}]、deviations（实际偏离）、surprises（意外发现）。'
+        + '这些是解释，必须结合本轮实测，由独立复核确认；不把运行报错当科学反例，也不把探索结果写成独立确认。';
+      if (stepId === 'critique') prompt += '\n待复核的假设解释：' + JSON.stringify(round.conclusion);
+    }
     if(stepId==='roadmap') prompt += '\n路线图可附 direction（方向短名）、shared（共用配置键）、affects（其他房间 id 和 why）、checkpoint（从训练脚本核对的每轮模型相对路径）；脚本会保存模型但位置不明时给 expectsCheckpoint:true，请用户确认位置。多槽运行时用 SUPER_AGENT_PROJECT_ROOT 定位原地数据。训练脚本应在开始时读取 SUPER_AGENT_GPU_MEM_FRACTION，设置 torch.cuda.set_per_process_memory_fraction。';
     if(stepId==='change' && this.machineStore.get(state.machine)?.slots?.some(s=>s.mem!=null))prompt+='\n脚本在第一次 CUDA 分配前读取 SUPER_AGENT_GPU_MEM_FRACTION，并调用 torch.cuda.set_per_process_memory_fraction(float(value), 0) 或当前框架等价接口。';
     if (['analyze', 'critique'].includes(stepId) && state.roadmap?.hypothesis)
@@ -1336,7 +1356,7 @@ class Research extends FloorRuns {
         throw new ResearchError(why + '：' + st.tail.trim().split('\n').slice(-3).join(' ').slice(0, 300));
       }
       const data = await this.machines.metrics(machine, { workCopy: ws.files, signal });
-      r.data = { metrics: data.metrics, curves: data.curves, ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}) };
+      r.data = { metrics: data.metrics, curves: data.curves, ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}) };
       if (state.protocol) r.protocol={id:state.protocol.id};
       // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
       r.checkpoint = data.checkpoint || state.roadmap.checkpoint;
@@ -1397,6 +1417,9 @@ class Research extends FloorRuns {
     const readMail=this.manager?.readMail?.(state);
     const { output, provider, model } = await this._ai('analyze', prompt, { signal, state });
     r.conclusion = { ...parseConclusion(output), by: provider, model };
+    const interpretation = between(output, MARKS.analyze), method = require('./research-method');
+    if (interpretation.outcomes !== undefined) r.conclusion.outcomes = method.outcomes(interpretation.outcomes, r);
+    for (const k of ['deviations', 'surprises']) if (interpretation[k] !== undefined) r.conclusion[k] = method.words(interpretation[k]);
     readMail?.();
     r.step = 'critique';
     this._log(state, { who: provider, step: 'analyze', text: r.conclusion.text.slice(0, 200) });

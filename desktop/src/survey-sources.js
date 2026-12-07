@@ -1003,7 +1003,8 @@ function buildSurveySnapshot({ goal, topic, queries, counterQueries, papers, pla
     counterQueries,
     quality,
     deep: deep ? { by: deep.by, url: deep.url || '', linkCount: (deep.links || []).length } : null,
-    papers: (papers || []).map(p => ({ title: p.title, year: p.year, venue: p.venue, doi: p.doi || null, arxiv: p.arxiv || null, depth: p.depth, tier: (p.evidence || gradeEvidence(p)).tier, link: p.link })),
+    papers: (papers || []).map(p => ({ title: p.title, year: p.year, venue: p.venue, doi: p.doi || null, arxiv: p.arxiv || null, depth: p.depth, tier: (p.evidence || gradeEvidence(p)).tier, link: p.link,
+      ...(p.reading ? { reading: p.reading } : {}) })),
     platformItems: (platformItems || []).map(i => ({ kind: i.kind, source: i.source, title: i.title, link: i.link, tier: (i.evidence || gradeEvidence(i)).tier, license: i.license?.spdx || null })),
   };
   return { ...payload, sha256: crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex') };

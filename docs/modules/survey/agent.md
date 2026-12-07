@@ -6,6 +6,8 @@
 
 | 用户遇到的事 | 在哪里改 |
 | --- | --- |
+| 哪些论文先读、哪些值得深究，研究假设怎样传到下一层 | [research-reading.js](../../../desktop/src/research-reading.js) 的 `screen/readInPasses` 记录第一遍取舍与可选 5C，经 `field-papers.studyInPasses` 精读，第三遍只重构关键材料。`field.method` 由 [research-method.js](../../../desktop/src/research-method.js) 的 `survey` 校验逐字摘录、来源与关系，再由 `floor-actions.researchNotebook` 与调研交接包传递。测试 `research-method.test.js`、`research-guidance.test.js`。 |
+| 做实验期间怎样跟进新论文、撤稿或页面变化 | [research-horizon.js](../../../desktop/src/research-horizon.js) 的 `track/check` 把已选来源、内容指纹、信号、归属和递单放在现有 `floor.horizon`。`floor-actions.maintain` 独立调度，`main.js` 退出时取消；只有变化才调用研究负责人，相关变化走既有文献单，不直接开实验。测试 `research-horizon.test.js`。 |
 | 开工前要不要做深度研究，报告能否续读 | [documents.js](../../../desktop/src/documents.js) 的 `researchFirst` 管步骤，[deep-research.js](../../../desktop/src/deep-research.js) 的 `research` 选路径、`viaGemini` 轮询浏览器会话，`sessionPath` 定位断点。开关、离线判断与报告落盘在 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `deepResearch` 注入处。 |
 | AI 怎样选来源、补查几轮、何时收束 | [research-guidance.js](../../../desktop/src/research-guidance.js) 的 `METHODS` 是可取舍的方法提示，`planPrompt/parsePlan` 经现有 `offices.draft(check)` 让研究负责人选择可用索引、平台、年份和批次；`followups` 依据独立点评继续查新问题。`floor-actions.js` 的 `fieldReview` 执行计划、保留已读材料并重新核对；过程写在现有 `documents/<需求>.json` 的 `field.inquiry` 和领域现状报告里。没有新增授权或独立账本。 |
 | 调研交给浏览器里的 Gemini 会员（扩展配对、送题、收回报告） | [gemini-member-surveys.js](../../../desktop/src/gemini-member-surveys.js) 的 `GeminiMemberSurveys.begin/track/retry/skip` 把文稿状态和浏览器任务对上；[gemini-member-bridge.js](../../../desktop/src/gemini-member-bridge.js) 的 `GeminiMemberBridge` 在本机 127.0.0.1:19483 提供 `/v1/pair`、`/v1/next`、`/v1/event`，只认已配对扩展。扩展本身见 [gemini-extension/agent.md](../../../desktop/gemini-extension/agent.md)，设置入口是 `papers:settings` 的 `member-pair/member-folder/member-disconnect`。 |
@@ -28,4 +30,4 @@ node --test desktop/test/survey-topic-needs.test.js desktop/test/field-papers.te
 node --test desktop/test/research-guidance.test.js desktop/test/ai-web-search.test.js
 ```
 
-升级依据与边界见 [自主科研查证](../../desktop-research-autonomy.md)。新一批证据回来后要重新点评，不能拿上一批的同意替代；主动检索也不能解除费用、事实、协议与项目写入约束。
+升级依据与边界见 [自主科研查证](../../desktop-research-autonomy.md) 和 [两份资料逐项落地](../../desktop-research-methods.md)。`source-link.sourceKey` 统一来源身份，`research-evidence` 仍重导出以供原调用方使用，避免形成循环依赖。新一批证据回来后要重新点评，不能拿上一批的同意替代；主动检索也不能解除费用、事实、协议与项目写入约束。

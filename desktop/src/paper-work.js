@@ -30,6 +30,7 @@ function reviseSection(s, index, note) {
   delete c.proof;
   delete c.proofIdentity;
   delete c.signoff;
+  delete c.argument;
   delete c.expertProblems;
   s.paper.index = i;
   s.step = 'draft';
@@ -50,6 +51,7 @@ function correctEvidence(s, input) {
   if (typeof input.title === 'string' && input.title.trim() && input.title.length <= 300) s.paper.title = input.title.trim();
   if (Array.isArray(input.captions) && input.captions.every(t => typeof t === 'string' && t.length <= 300)) c.captions = input.captions.slice(0, 8);
   c.body = body;
+  delete c.argument;
   delete c.sourceChecks;
   delete c.reviewPass;
   delete c.proof;
@@ -220,11 +222,15 @@ async function advance(engine, s, signal) {
       sourceList +
       '\n核准实测记录：\n' +
       JSON.stringify(p.evidence.facts) +
+      '\n研究过程与事前/事后记录（AI 判断不当作实测；失效和失败尝试同样保留）：\n' + JSON.stringify(p.evidence.methods || []).slice(0, 16000) +
+      '\n研究问题与证据地图：\n' + JSON.stringify(p.evidence.researchNotes || []).slice(0, 12000) +
       '\n上次意见：' +
       feedback + (c.previousBody ? '\n保留已经核实的部分，只修订指出的问题：'+c.previousBody : '') +
       userNotesText +
       '\n' +
       instructions +
+      (reviewing ? '\n本章的论证工作图，请核对主张、推理桥梁和限定条件：' + JSON.stringify(c.argument)
+        : '\n' + require('./research-method').ARGUMENT_PROMPT) +
       engine.manager.context(s.folder, s.request) +
       '\n用 <<<CHAPTER_JSON 和 CHAPTER_JSON>>> 两行包住 JSON。';
     const exclude = reviewing ? [c.author] : [];
@@ -252,6 +258,8 @@ async function advance(engine, s, signal) {
       if (!reviewing) {
         c.author = provider;
         c.body = paper.checkBody(answer.body, p.evidence);
+        delete c.argument;
+        if (answer.argument !== undefined) c.argument = require('./research-method').argument(answer.argument, p.evidence);
         if(Array.isArray(answer.captions)) c.captions=answer.captions.filter(t=>typeof t==='string'&&t.length<=300).slice(0,8);
         delete c.reviewPass; delete c.sourceChecks; delete c.expertProblems; delete c.signoff; delete c.reviewer; delete c.proofIdentity;
         c.proof=proof.assess(c,p.evidence,{draft:true,heading:p.title||s.goal});

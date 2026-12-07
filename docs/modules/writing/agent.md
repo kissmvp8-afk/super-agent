@@ -2,6 +2,8 @@
 
 [返回代码地图](../../../README.md#代码地图)
 
+科研方法贯通见 [逐项落地表](../../desktop-research-methods.md)：`paper.evidence` 接收调研 `method` 与研究层全部轮次的过程记录。`paper-work.advance` 在既有起草/复核中处理每章 `argument`；校验、文本与过程整理由 [research-method.js](../../../desktop/src/research-method.js) 的 `argument/argumentText/ledger` 负责。`filesFor` 生成 `argument-map.md` 和 `research-process.json`（纯 Markdown 格式输出 `.md`），遵循原匿名设置和 Obsidian 标记同步。论证图不能替代最终正文 S/F 核对，改章时旧图失效。对应测试 `research-method.test.js` 和原论文证据/恢复测试。
+
 写作入口是 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `floors:document → documentAction`。先看 [Documents.create / advance](../../../desktop/src/documents.js) 是否建立了 `s.paper`。普通文稿按 [writing.json](../../../desktop/src/templates/writing.json) 起草和复核；分章论文交给 [paper-work.js](../../../desktop/src/paper-work.js) 的 `advance`。
 
 | 功能单元 | 从这里定位 |

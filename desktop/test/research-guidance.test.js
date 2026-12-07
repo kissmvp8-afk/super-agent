@@ -128,7 +128,7 @@ test('the real survey entry uses the chosen sources, follows two new gaps, and p
     searches.push({ queries: args.queries, since: args.since, indexes: Object.keys(args.indexes) });
     return { papers: [{ title: args.queries[0], link: 'https://example.org/p' + searches.length }], found: 1, down: [], downDetails: [], webSources: [] };
   });
-  t.mock.method(fp, 'study', async ({ papers }) => papers.map(p => ({ ...p, depth: '全文', excerpt: 'Controlled initial conditions were measured.',
+  t.mock.method(fp, 'studyInPasses', async ({ papers }) => papers.map(p => ({ ...p, depth: '全文', excerpt: 'Controlled initial conditions were measured.',
     method: '原文对照', data: 'controlled starts', result: 'Controlled initial conditions were measured.', limits: '未测外部扰动', found: ['测试文献库'] })));
   t.mock.method(sources, 'searchMultiPlatform', async args => {
     assert.deepEqual(args.platforms, []);
@@ -146,7 +146,10 @@ test('the real survey entry uses the chosen sources, follows two new gaps, and p
         return marked('SURVEY_PLAN_JSON', rawPlan(['baseline', 'wet surface', 'sensor delay'][searches.length]));
       }
       if (prompt.includes('FIELD_JSON')) return marked('FIELD_JSON', { landscape: '目前只支持受控初态', done: [], gaps: ['外部扰动待测'],
-        verdict: 'worth', reason: '可以开展限定工况下的验证', suggestion: '' });
+        verdict: 'worth', reason: '可以开展限定工况下的验证', suggestion: '',
+        method: { question: '怎样区分滑移与控制延迟', hypotheses: [{ claim: '控制延迟影响制动', falsification: '固定初速缩短延迟仍无改善' }],
+          evidence: [{ claim: '资料采用受控初态', source: 'https://example.org/p' + searches.length,
+            quote: 'Controlled initial conditions were measured.', relation: 'mentions', scope: '受控初态' }], questions: ['湿地面下是否仍成立'] } });
       if (prompt.includes('CRITIQUE_JSON')) {
         reviews.push(provider);
         return marked('CRITIQUE_JSON', { agree: searches.length === 3, note: searches.length === 3 ? '已核对限定结论' : '需要进一步查证',
@@ -166,6 +169,12 @@ test('the real survey entry uses the chosen sources, follows two new gaps, and p
   assert.equal(state.field.read, 3);
   assert.equal(state.field.inquiry.history.length, 3);
   assert.match(fs.readFileSync(state.field.file, 'utf8'), /自主查证过程/);
+  assert.equal(state.field.method.hypotheses.length, 1);
+  const [lab] = b.floors.add(folder, [{ template: 'research' }]); b.floors.assign(folder, lab, 'lab');
+  b.research.create('lab', folder, '研究刹车');
+  assert.match(b.manager.context(folder, 'lab'), /怎样区分滑移与控制延迟/);
+  assert.match(b.manager.context(folder, 'lab'), /Controlled initial conditions/);
+  assert.deepEqual(b.floors.floor(folder, floor).horizon.questions, ['湿地面下是否仍成立']);
 });
 
 test('survey drafting can request more than one distinct supplement; repeated missing evidence remains visible', async t => {

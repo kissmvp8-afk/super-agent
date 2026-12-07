@@ -167,7 +167,9 @@ function readMetrics(text) {
     if (typeof raw[key] === 'string' && safeInventoryPath(raw[key]) && suffix.test(raw[key])) assets[key] = raw[key];
   }
   const precision = Object.fromEntries(Object.keys(metrics).filter(k => Number.isFinite(raw.precision?.[k]) && raw.precision[k] > 0).map(k => [k,raw.precision[k]]));
-  return { metrics, curves, seed, ...assets, ...(Object.keys(precision).length ? {precision} : {}), ...(['D','S'].includes(raw.mode) ? {mode:raw.mode} : {}), ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
+  return { metrics, curves, seed, ...assets,
+    ...(raw.splits === undefined ? {} : { splits: require('./research-method').splitAudit(raw.splits) }),
+    ...(Object.keys(precision).length ? {precision} : {}), ...(['D','S'].includes(raw.mode) ? {mode:raw.mode} : {}), ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
 }
 
 class MachineStore {

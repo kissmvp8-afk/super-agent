@@ -52,7 +52,7 @@ function options(input = {}) {
 function evidence(floors, folder, id, research) {
   const sources = [],
     experiments = [],
-    facts = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [];
+    facts = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [], methods = [], researchNotes = [];
   let factNumber = 0;
   function addFact(text, info) {
     const id = 'F' + (++factNumber);
@@ -61,6 +61,7 @@ function evidence(floors, folder, id, research) {
   }
   for (const item of floors.room(folder, id)) {
     if (item.template === 'survey') {
+      if (item.package?.method) researchNotes.push({ floor: item.floor, method: item.package.method });
       for (const source of item.package?.sources || [])
         if (typeof source === 'string' && !sources.includes(source)) sources.push(source);
     }
@@ -80,6 +81,7 @@ function evidence(floors, folder, id, research) {
     for (const req of researchFloor.requests) {
       const state = research.get(req);
       if (!state) continue;
+      methods.push({ request: req, rounds: require('./research-method').ledger(state) });
       for (const r of state.rounds || []) {
         if(r.sharedResult)continue;
         for(const [i,trial] of (r.expertTrials||[]).entries())
@@ -157,7 +159,7 @@ function evidence(floors, folder, id, research) {
     }
   }
   for (const [text, info] of jointFacts) addFact(text, info);
-  return { sources, experiments, facts, factInfo, registers, executions, attempts };
+  return { sources, experiments, facts, factInfo, registers, executions, attempts, methods, researchNotes };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
 const refs = (body) => Array.from(body.matchAll(/\[\[(S[1-9]\d*)\]\]/g), (m) => m[1]);
@@ -336,6 +338,14 @@ function filesFor(s) {
     markdown = ['# ' + title],
     insert = [];
   const redact = value => s.paper.anonymous ? bib.anonymizeDoubleBlind(String(value), s.paper) : String(value);
+  if (data.methods?.length || data.researchNotes?.length) {
+    const process = redact(JSON.stringify({ schema: 1, methods: data.methods, researchNotes: data.researchNotes,
+      note: '实验设计与过程记录。AI 的解释不是实测事实；缺失信息不补造，探索不自动等于确认。',
+    }, null, 2));
+    if (CLASSES[s.paper.format]) files.set('research-process.json', process);
+    else files.set('research-process.md', '# 研究过程\n\n```json\n' + process + '\n```\n');
+  }
+  if (sections.some(c => c.argument)) files.set('argument-map.md', redact(require('./research-method').argumentText(sections)));
   const escape = value => tex(redact(value));
   const citations = citedSources(sections, data).map(({ id, text }) => {
     const saved = s.paper.references?.[id];

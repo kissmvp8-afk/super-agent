@@ -1,0 +1,184 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const method = require('../src/research-method');
+const fp = require('../src/field-papers');
+const { Research, MARKS, parseRoadmap, parseConclusion } = require('../src/research');
+const { readMetrics } = require('../src/machine');
+const paper = require('../src/paper');
+const work = require('../src/paper-work');
+const tag = (name, data) => '<<<' + name + '\n' + JSON.stringify(data) + '\n' + name + '>>>';
+const wrap = (marks, data) => marks[0] + '\n' + JSON.stringify(data) + '\n' + marks[1];
+const signal = () => new AbortController().signal;
+function temp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'research-method-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+const source = 'https://example.org/controlled';
+const quote = '控制初速度以后再测量制动距离。';
+const thresholds = [{ key: 'brake', label: '距离', target: 0.5, op: '<=', unit: 'm' }];
+const hypothesis = { claim: '降低初速度会缩短制动距离', falsification: '同一地面下低初速仍没有改善', prediction: '低初速更短', controls: ['地面摩擦'] };
+const study = () => method.study({ mode: 'explore', question: '初速度还是摩擦主导', test: '固定地面，比较初速度', hypotheses: [hypothesis],
+  analysis: '先比较每种工况再汇总', holdout: '独立初态保留到验证轮', stop: '先查能否区分解释', baseline: '原控制器' });
+const notebook = () => method.survey({ question: '怎样缩短刹车距离', baseline: '已有控制器', hypotheses: [hypothesis],
+  evidence: [{ claim: '资料采用受控测量', source, quote, relation: 'mentions', scope: '受控初速度' }], questions: ['低附着地面下是否仍有效'] },
+  [{ link: source, excerpt: quote }], []);
+
+test('three-pass reading selects actual sources, records deferred work, and never calls a reconstruction a replication', async () => {
+  const calls = [], read = [];
+  const texts = [quote + 'a'.repeat(1700) + '原文末尾写明不能跨地面泛化。', '与刹车无关的图像研究。'];
+  const papers = [{ title: '原始刹车研究', link: source, pdf: source }, { title: '不相关', link: 'https://example.org/skip' }];
+  const notes = await fp.studyInPasses({ goal: 'tita 刹车', papers, signal: signal(), read: async url => {
+    read.push(url); return { text: texts[0] };
+  }, ai: async prompt => {
+    calls.push(prompt);
+    if (prompt.includes('READING_JSON')) return tag('READING_JSON', papers.map((p, i) => ({ n: i + 1,
+      action: i ? 'defer' : 'reconstruct', reason: i ? '当前目标不需要它' : '比较机制的关键文献',
+      overview: { category: '实验', context: '刹车', correctness: '未知', contribution: '对照', clarity: '待精读' } })));
+    if (prompt.includes('PAPERS_JSON')) return tag('PAPERS_JSON', [{ n: 1, data: quote, result: quote, method: '受控测量方法', limits: '不能跨地面泛化' }]);
+    assert.match(prompt, /原文末尾写明不能跨地面泛化/);
+    return tag('RECONSTRUCTION_JSON', { assumptions: '地面条件相同', recipe: '固定初态再比较制动', checks: '另换地面作判别', gaps: '尚未实际复现' });
+  } });
+  assert.deepEqual(read, [source]);
+  assert.equal(calls.length, 3);
+  assert.equal(notes[0].reading.pass, 3);
+  assert.match(notes[0].reading.reconstruction.gaps, /尚未/);
+  assert.equal(notes[1].depth, '未读到'); assert.equal(notes[1].excerpt, undefined);
+  const report = fp.landscapeMarkdown('tita', { verdict: 'worth', reason: '可探索', landscape: '未知边界', done: [], gaps: [] }, null, notes);
+  assert.match(report, /思想重构（尚未实际复现）/); assert.match(report, /当前目标不需要它/);
+  const snapshot = require('../src/survey-sources').buildSurveySnapshot({ goal: 'tita', papers: notes });
+  assert.equal(snapshot.papers[0].reading.pass, 3);
+});
+
+test('screening does not invent missing choices; cancellation prevents any reading', async () => {
+  const reading = require('../src/research-reading');
+  assert.throws(() => reading.screen(tag('READING_JSON', []), [{}]), /每篇/);
+  assert.equal(reading.screen(tag('READING_JSON', [{ n: 1, action: 'read', reason: '先读原文再判断' }]), [{}])[0].overview, undefined);
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(fp.studyInPasses({ papers: [{}], signal: controller.signal, ai: () => assert.fail('no model') }), { name: 'AbortError' });
+});
+
+test('survey notebook checks original excerpts, source identity and withdrawal without banning competing explanations', () => {
+  const n = notebook();
+  assert.match(method.surveyText(n), /推翻条件/);
+  const edge = { ...n.evidence[0] };
+  assert.throws(() => method.survey({ evidence: [{ ...edge, quote: '任意初态都稳定' }] }, [{ link: source, excerpt: quote }], []), /已读原文/);
+  assert.throws(() => method.survey({ evidence: [{ ...edge, relation: 'supports' }] }, [{ link: source, excerpt: quote }],
+    [{ link: source, retracted: true, abstract: '' }]), /撤稿/);
+  assert.equal(method.survey({ evidence: [edge] }, [{ link: source, excerpt: quote }], [{ link: source, abstract: '' }]).evidence.length, 1,
+    'an empty duplicate search result cannot erase the original text');
+  assert.throws(() => method.survey({ evidence: [edge] }, [], [{ link: source, abstract: quote, report: true }]), /原文/);
+  assert.throws(() => method.hypotheses([hypothesis, hypothesis]), /重复/);
+});
+
+test('the existing roadmap and next-option parsers retain design; a round freezes it before running and survives restart', t => {
+  const dir = temp(t), engine = new Research({ dir });
+  const road = parseRoadmap(wrap(MARKS.roadmap, { goal: '刹车', thresholds, train: 'python train.py', eval: 'python eval.py', study: study() }));
+  const state = engine.create('r', dir, 'tita'); state.roadmap = road;
+  const next = parseConclusion(wrap(MARKS.analyze, { conclusion: '区分两个解释', options: [{ title: '初速对照', what: '固定地面对照', study: study() }] }));
+  engine._begin(state, { n: 1, plan: next.options[0] });
+  const frozen = structuredClone(state.rounds[0].method);
+  state.roadmap.study.mode = 'confirm'; state.rounds[0].plan.study.test = '看过结果后换检查';
+  engine.save(state);
+  assert.deepEqual(new Research({ dir }).get('r').rounds[0].method, frozen);
+  assert.equal(frozen.mode, 'explore'); assert.equal(frozen.design.test, '固定地面，比较初速度');
+  engine._begin(state, { n: 2, plan: { title: '看完数据再探索', what: '换个新想法' } });
+  assert.equal(state.rounds.at(-1).method.mode, 'unspecified', 'later exploratory work cannot silently inherit confirmation');
+  const old = { roadmap: { thresholds }, rounds: [] };
+  const record = method.freeze(old, { plan: { title: '旧方案', what: '照旧验证' } }, 1);
+  assert.equal(record.mode, 'unspecified');
+  assert.match(method.roundText({ method: record }), /不能事后声称/);
+});
+
+test('analysis uses registered hypotheses and actual metrics; independent critique receives deviations and split audit', async t => {
+  const dir = temp(t), prompts = [];
+  let interpretation;
+  const engine = new Research({ dir, who: () => ({ maker: 'claude', checker: 'codex' }), runAI: async (by, prompt) => {
+    prompts.push([by, prompt]);
+    return { output: prompt.includes('CRITIQUE_JSON') ? wrap(MARKS.critique, { verdict: 'ok', problems: [] }) : wrap(MARKS.analyze, interpretation) };
+  } });
+  const state = engine.create('r', dir, '刹车'); state.roadmap = { thresholds, study: study() };
+  engine._begin(state, { n: 1, plan: { title: '试验', what: '固定地面对照' } });
+  const r = state.rounds[0];
+  r.data = readMetrics(JSON.stringify({ metrics: { brake: 0.6 }, splits: { unit: 'subject', train: ['private-a'], test: ['private-a'] } }));
+  interpretation = { conclusion: '初速度不足以解释差距', options: [{ title: '摩擦', what: '改查摩擦' }],
+    outcomes: [{ hypothesis: r.method.design.hypotheses[0].id, status: 'contradicted', metrics: ['brake'], reason: '该受控工况未改善' }],
+    deviations: '温度高时追加冷却等待', surprises: '低附着的差距更大' };
+  await engine._analyze(state, signal());
+  assert.equal(r.conclusion.outcomes[0].status, 'contradicted');
+  await engine._ai('critique', '<<<CRITIQUE_JSON', { state, signal: signal() });
+  assert.equal(prompts.at(-1)[0], 'codex');
+  assert.match(prompts.at(-1)[1], /温度高时追加冷却等待/);
+  assert.match(prompts.at(-1)[1], /overlap/); assert.doesNotMatch(prompts.at(-1)[1], /private-a/);
+  assert.throws(() => method.outcomes([{ ...interpretation.outcomes[0], metrics: ['invented'] }], r), /没有实测/);
+  assert.throws(() => method.outcomes([{ ...interpretation.outcomes[0], hypothesis: 'unregistered' }], r), /未登记/);
+});
+
+test('dataset audit reports overlap, duplicates and missing coverage without retaining raw IDs or calling absent data safe', () => {
+  const r = readMetrics(JSON.stringify({ metrics: { acc: 0.95 }, splits: { unit: 'subject', train: ['person-private', 'person-private'], validation: ['v'], test: ['person-private'] } }));
+  assert.equal(r.splits.status, 'overlap'); assert.equal(r.splits.duplicate.train, 1);
+  assert.equal(r.splits.overlap.find(x => x.a === 'train' && x.b === 'test').count, 1);
+  assert.doesNotMatch(JSON.stringify(r), /person-private/);
+  assert.equal(method.splitAudit({ unit: 'sample', train: ['a'], test: [] }).status, 'incomplete');
+  assert.equal(method.splitAudit({ unit: 'sample', train: ['a'], test: ['b'] }).status, 'disjoint');
+  assert.equal(readMetrics('{"metrics":{"acc":0.95}}').splits, undefined);
+  assert.throws(() => readMetrics('{"metrics":{"acc":0.95},"splits":{"unit":"subject","train":[]}}'), /训练与测试/);
+});
+
+test('paper evidence carries the notebook and all attempts while only accepted measured rounds become facts', () => {
+  const data = paper.evidence({ room: () => [{ template: 'survey', floor: 's', package: { method: notebook(), sources: [source] } },
+    { template: 'research', floor: 'r' }], floor: () => ({ requests: ['lab'] }) }, '/project', 'write', { get: () => ({
+    status: 'idle', goal: '尚未完成', rounds: [{ n: 1, step: 'run', executionErrors: [{ attempt: 'job', phase: 'train', exit: 2 }] }],
+  }) });
+  assert.equal(data.researchNotes[0].method.hypotheses.length, 1);
+  assert.deepEqual(data.methods[0].rounds[0].errors, [{ attempt: 'job', phase: 'train', exitCode: 2 }]);
+  assert.deepEqual(data.facts, {});
+});
+
+test('chapter drafting and independent review share an argument map; exports and revisions keep existing evidence gates', async t => {
+  const dir = temp(t), calls = [];
+  const ev = { sources: [source], texts: { S1: quote }, facts: {}, factInfo: {}, experiments: [],
+    methods: [{ request: 'r', rounds: [{ round: 1, status: 'run', errors: [{ exitCode: 2 }] }] }], researchNotes: [{ method: notebook() }] };
+  const argument = { claim: '采用受控测量', reason: '原文说明了方法', warrant: '控制初速可比较', qualification: '仅说明方法',
+    counterargument: '未说明其他初态', sources: ['S1'], facts: [] };
+  const engine = { paperRoot: dir, paperEvidence: async () => ev, context: () => '', manager: { context: () => '' }, save() {}, publish: async () => {},
+    who: () => ({ maker: 'claude', checker: 'codex' }), runAI: async (by, prompt) => {
+      calls.push([by, prompt]);
+      return { output: tag('CHAPTER_JSON', by === 'claude' ? { body: quote + ' [[S1]]', argument }
+        : { pass: true, note: '逐条核对', sourceChecks: [{ id: 'S1', supported: true, evidence: quote }] }) };
+    } };
+  const state = { request: 'p', folder: dir, goal: '受控测量方法', status: 'idle', step: 'draft' };
+  work.configure(state, { format: 'markdown', chapters: ['方法'] });
+  await work.advance(engine, state, signal());
+  assert.deepEqual(calls.map(c => c[0]), ['claude', 'codex']);
+  assert.match(calls[0][1], /exitCode/); assert.match(calls[1][1], /控制初速可比较/);
+  const files = paper.filesFor(state);
+  assert.match(files.get('argument-map.md'), /仅说明方法/);
+  assert.match(files.get('research-process.md'), /exitCode/);
+  assert.throws(() => method.argument({ ...argument, sources: ['S999'] }, ev), /尚未读到/);
+  state.paper.sections[0].sourceChecks[0].evidence = '伪造摘录';
+  assert.throws(() => paper.filesFor(state), /核|依据|原文|摘录/);
+  state.paper.sections[0].sourceChecks[0].evidence = quote;
+  state.paper.anonymous = true; state.paper.authorNames = ['控制初速可比较']; state.paper.institutions = [];
+  assert.doesNotMatch(paper.filesFor(state).get('argument-map.md'), /控制初速可比较/);
+  state.status = 'done'; work.reviseSection(state, 0, '说明边界');
+  assert.equal(state.paper.sections[0].argument, undefined); assert.match(state.paper.sections[0].previousBody, /控制初速度/);
+});
+
+test('managed experiment notes include the design and leave handwritten content untouched', t => {
+  const vault = temp(t), obsidian = require('../src/obsidian');
+  const round = { n: 1, title: '初速对照', step: 'decided', plan: { title: '初速对照', what: '改变初速' }, data: { metrics: { brake: 0.6 }, curves: {} } };
+  round.method = method.freeze({ roadmap: { thresholds, study: study() }, rounds: [round] }, round, 1);
+  const args = { project: 'tita', title: '刹车', round, state: { goal: '刹车', roadmap: { thresholds, goal: '刹车' }, rounds: [round] } };
+  const written = obsidian.writeExperiment(vault, args);
+  const file = path.join(written.dir, written.files[0]);
+  assert.match(fs.readFileSync(file, 'utf8'), /事前设计与事后认识/);
+  fs.appendFileSync(file, '\n我自己记下的摩擦条件。');
+  round.conclusion = { text: '补充观察', options: [] };
+  obsidian.writeExperiment(vault, args);
+  assert.ok(fs.readFileSync(file, 'utf8').endsWith('我自己记下的摩擦条件。'));
+});
