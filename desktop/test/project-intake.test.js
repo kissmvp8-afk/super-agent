@@ -63,6 +63,7 @@ test('district builds only the project; project coordinator receives originals a
   await assert.rejects(f.inbox.act('confirm',made.project,made.intake),/项目总管整理/);
   const prepared=await f.inbox.prepare(made.project,made.intake);
   assert.match(f.calls.at(-1).prompt,/具体项目卡由你建立/);
+  assert.ok(f.calls.at(-1).prompt.includes(require("../src/roles").role("project")));
   assert.match(f.calls.at(-1).prompt,/想做个喝水记录/);
   assert.equal(f.calls.at(-1).scope,made.project);
   assert.equal(f.calls.at(-1).attachmentKey,'private-files');
