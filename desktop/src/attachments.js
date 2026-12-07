@@ -245,15 +245,15 @@ class AttachmentStore {
 
   // Stage copies of a request's images into `<targetFolder>/.super-agent-refs/` and return a prompt addendum (or '').
   stageInto(request, targetFolder) {
-    const items = this.readMeta(request);
+    const items = new Map();
+    for (const key of [request].flat()) for (const item of this.readMeta(key))
+      items.set(item.id, { item, src: path.join(this.dirFor(key), item.file) });
     const dest = path.join(targetFolder, REF_DIR);
     fs.rmSync(dest, { recursive: true, force: true });
-    if (!items.length) return '';
-    const srcDir = this.dirFor(request);
+    if (!items.size) return '';
     const lines = [];
     let n = 0;
-    for (const item of items) {
-      const src = path.join(srcDir, item.file);
+    for (const { item, src } of items.values()) {
       if (!fs.existsSync(src)) continue;
       n += 1;
       fs.mkdirSync(dest, { recursive: true, mode: 0o700 });

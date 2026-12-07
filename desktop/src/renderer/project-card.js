@@ -8,10 +8,16 @@ window.ProjectCard = (() => {
     const grown = c.status === 'grown';
     const fields = rows.filter(([key]) => c.seed?.[key]).map(([key,label]) => '<dt>'+label+'</dt><dd>'+esc(c.seed[key])+'</dd>').join('');
     const action = c.ready ? 'confirm' : !c.prepared ? 'prepare' : null;
+    const button = (action, label, version = c.version) => '<button type="button" class="primary small" data-project-intake="'+esc(c.id)+'" data-version="'+version+'" data-intake-action="'+action+'"'+(disabled?' disabled':'')+'>'+label+'</button>';
+    const redirect = c.redirect;
+    const decision = redirect && !redirect.choice ? '<p>'+esc(redirect.reason)+' · 旧项目：「'+esc(redirect.name)+'」</p>'
+      +button('transfer','转到旧项目')+' '+button('stay','继续新建') : redirect?.choice === 'transfer'
+        ? '<p>已转到「'+esc(redirect.name)+'」，这个新项目已归档。</p>'+button('transfer','打开旧项目',redirect.version) : '';
     return '<section class="seed seed-card project-intake" aria-label="项目总管的项目卡"><div class="sh seed-head"><b class="seed-name">'+esc(c.title)+'</b>'
       +'<span class="seed-tag">'+(grown ? '已交给规划' : '项目卡')+'</span></div><dl class="seed-rows">'+fields+'</dl>'
       +(c.missing.length && !grown ? '<p class="note">还待明确：'+esc(c.missing.join('、'))+'。直接在下面接着聊就行。</p>' : '')
-      +(action && !grown ? '<button type="button" class="primary small" data-project-intake="'+esc(c.id)+'" data-version="'+c.version+'" data-intake-action="'+action+'"'+(disabled || computerOnly?' disabled':'')+'>'+(action==='prepare'?'请项目总管继续整理':esc(c.action))+'</button>' : '')
+      +decision
+      +(!decision && action && !grown ? '<button type="button" class="primary small" data-project-intake="'+esc(c.id)+'" data-version="'+c.version+'" data-intake-action="'+action+'"'+(disabled || computerOnly?' disabled':'')+'>'+(action==='prepare'?'请项目总管继续整理':esc(c.action))+'</button>' : '')
       +(computerOnly && !grown ? '<p class="note">请在电脑上确认，或先开启手机的开工权限。</p>' : '')+'</section>';
   }
   return { html };

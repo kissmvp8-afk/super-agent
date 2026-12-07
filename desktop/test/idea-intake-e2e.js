@@ -12,6 +12,7 @@ const first = '想研究飞行员疲劳检测，给飞行员用，先跑 YOLO �
 const source = '数据集ieee的sensor貌似是有的';
 const answer = '检测准确率达到百分之95以上，fps是什么意思';
 const receive = '接手小区总管交来的想法，整理项目卡，只问还缺的部分。';
+const duplicate = '想比较同一批飞行员资料的实时表现';
 const replies = {
   [first]: { kind:'idea', title:'飞行员疲劳检测', research:true, reply:'明白了，可以建项目，具体项目卡交给项目总管整理。',
     facts:{who:{value:'飞行员',quote:'给飞行员用'},problem:{value:'飞行员疲劳检测',quote:'飞行员疲劳检测'},
@@ -21,6 +22,8 @@ const replies = {
   [answer]: { kind:'idea', reply:'FPS 是每秒能处理多少帧画面，代表处理速度，和准确率不同。我先记下准确率至少 95%，具体评估口径仍要调研核实。',
     facts:{success:{value:['检测准确率达到百分之95以上'],quote:'检测准确率达到百分之95以上'}} },
   [receive]: {kind:'idea',reply:'原话和 IEEE Sensors 线索都收到了。你希望检测准确率达到什么水平？',ask:'success'},
+  [duplicate]: {kind:'idea',new:true,related:[],reason:'小区总管这次没有识别到旧课题。',title:'实时检测对比',reply:'先交给项目总管整理。',
+    facts:{problem:{value:duplicate,quote:duplicate}},sources:[{value:'同一批飞行员资料',quote:'同一批飞行员资料'}]},
 };
 (async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-intake-e2e-'));
@@ -28,7 +31,7 @@ const replies = {
   for (const dir of [bin,home,data]) fs.mkdirSync(dir);
   if(process.platform!=='win32') fs.symlinkSync(require('node:child_process').execFileSync('which',['python3'],{encoding:'utf8'}).trim(),path.join(bin,'python3'));
   fs.writeFileSync(path.join(home,'.profile'), `export PATH='${bin}':"$PATH"\n`);
-  const log = path.join(root,'calls.jsonl'), fail = path.join(root,'fail');
+  const log = path.join(root,'calls.jsonl'), fail = path.join(root,'fail'), route = path.join(root,'route');
   fs.writeFileSync(path.join(bin,'claude'), `#!${process.execPath}
 const fs = require('node:fs');
 if (!process.argv.includes('-p')) { console.log('9.9.9 (Claude Code, fake)'); process.exit(0); }
@@ -37,7 +40,15 @@ const line = input.split('\\n').find(line => line.startsWith('本轮用户原话
 const text = line && JSON.parse(line.slice('本轮用户原话 '.length));
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({text,project:input.includes('你是项目总管')})+'\\n');
 if (fs.existsSync(${JSON.stringify(fail)})) { console.log('没有完整的回答'); process.exit(0); }
-const reply = ${JSON.stringify(replies)}[text];
+let reply = ${JSON.stringify(replies)}[text];
+if (fs.existsSync(${JSON.stringify(route)}) && text === ${JSON.stringify(receive)}) {
+  const card = JSON.parse(input.split('\\n').find(line => line.startsWith('正在聊的卡片 ')).slice('正在聊的卡片 '.length));
+  const projects = JSON.parse(input.split('本次可见的项目 ')[1].split('\\n')[0]);
+  const old = projects.find(p => p.id !== card.target);
+  reply = card.establish
+    ? {kind:'route',target:old.id,reason:'同一批飞行员资料的实时表现是旧课题的补充。',reply:'这可以接着原来的飞行员疲劳检测做，要转回旧项目吗？'}
+    : {kind:'idea',reply:'已收到实时表现的补充和同一批飞行员资料，不用重新说明。'};
+}
 if (!reply) process.exit(1);
 console.log('<<<IDEA_JSON\\n'+JSON.stringify(reply)+'\\nIDEA_JSON>>>');
 `, {mode:0o755});
@@ -86,7 +97,27 @@ console.log('<<<IDEA_JSON\\n'+JSON.stringify(reply)+'\\nIDEA_JSON>>>');
     await expect(page.locator('#error')).toContainText('没有改动');
     await expect(page.locator('#input')).toHaveValue('目标改成准确率 96%');
     assert.deepEqual(fs.readFileSync(path.join(data,'ideas.json')),before);
+    fs.rmSync(fail);
+    fs.writeFileSync(route,'1');
+    const oldProject=await page.evaluate(async()=>(await window.superAgent.state()).project);
+    await page.locator('#nav-home').click();
+    await send(duplicate);
+    await expect(thread).toContainText('先交给项目总管整理');
+    await thread.locator('.seed-card').last().getByRole('button',{name:'建成项目'}).click();
+    await expect(project.getByRole('button',{name:'转到旧项目',exact:true})).toBeVisible();
+    await expect(project.getByRole('button',{name:'继续新建',exact:true})).toBeVisible();
+    await expect(project).toContainText('旧课题的补充');
+    const newProject=await page.evaluate(async()=>(await window.superAgent.state()).project);
+    await project.getByRole('button',{name:'转到旧项目',exact:true}).click();
+    await expect(project).toContainText('不用重新说明');
+    assert.equal((await page.evaluate(async()=>(await window.superAgent.state()).project)).folder,oldProject.folder);
+    const projects=await page.evaluate(()=>window.superAgent.listProjects());
+    assert.equal(projects.find(p=>p.folder===newProject.folder).archived,true);
+    assert.equal(projects.find(p=>p.folder===oldProject.folder).archived,false);
+    assert.equal(fs.existsSync(newProject.folder),true);
+    assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0);
+    await page.screenshot({path:path.join(shots,'idea-transfer.png')});
     assert.deepEqual(errors,[]);
-    console.log('PASS idea intake: district handoff, project-authored card, source + goal + question, failed retry preserves draft/card. Screenshot: '+path.join(shots,'idea-intake.png'));
+    console.log('PASS idea intake: district handoff, project-authored card, source + goal + question, failed retry, duplicate project transfer/archive. Screenshots: '+shots);
   } finally { await app.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
