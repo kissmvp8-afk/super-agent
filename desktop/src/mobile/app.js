@@ -462,8 +462,21 @@
     const line = l => (links ? links.textHtml(l, requests) : esc(l));
     const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + line(l) + '</p>').join('');
     const hung = opened && links ? links.listHtml([{ id: opened.id, title: opened.text, state: threadState(opened) }]) : '';
-    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + hung + suggestionChoices(m) + routeAsk(m) + '</div></div>';
+    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + hung + (window.ProjectCard?.html(m.projectCard,{disabled:!online,computerOnly:m.projectCard?.ready && !state?.allowStart}) || '') + suggestionChoices(m) + routeAsk(m) + '</div></div>';
   }
+  $('list').addEventListener('click', async event => {
+    const b=event.target.closest('[data-project-intake]');
+    if (!b || b.disabled) return;
+    const project=viewing;
+    b.disabled=true;
+    try {
+      const made=await api('ideas',{action:b.dataset.intakeAction,project,ref:{id:b.dataset.projectIntake,version:Number(b.dataset.version)}});
+      if (viewing!==project) return;
+      if (made.request) await openRequest(made.request);
+      await refresh();
+    } catch(error) { if(viewing===project) toast(error.message); }
+    finally { b.disabled=false; }
+  });
   const threadState = r => ({ turning: 'live', need: 'ask', ask: 'ask', done: 'done' })[iconOf(r)] || 'idle';
 
   // 项目总管拿不准一句话是补进没做完的需求，还是另起一条：问一句，两个按钮
@@ -653,7 +666,7 @@
   let resumedIdea = null, selectedProjectIdea = null;
   function openIdeas(scope, selected = null) {
     window.IdeaBox({scope,selected,call:(action,project,c)=>api('ideas',{action,project,ref:c && {id:c.id,version:c.version}}),
-      planted:r=>{enterProject(r.project); openRequest(r.request);},
+      planted:r=>{enterProject(r.project); if(r.request) openRequest(r.request);},
       resume:c=>{
         if (scope) { selectedProjectIdea = c; ask.placeholder = c.reply; }
         else {
@@ -687,8 +700,8 @@
     const lines = String(m.text).split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('');
     const from = m.from ? '<div class="from">「' + esc(m.from) + '」的总管</div>' : m.by ? '<div class="from">小区总管 · ' + esc(m.by) + '</div>' : '';
     // the seed of a project (the computer's first page has the same card): what it is, and the one decision
-    const seed = m.seed ? '<div class="seed"><div class="sh"><b>' + esc(m.seed.name) + '</b><span>' + (m.founded ? '已建成项目' : '雏形') + '</span></div><dl>'
-      + [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大'],['success','怎么算成功'],['sources','资料线索'],['floors','楼层'],['experts','专家']].filter(([k]) => m.seed[k]).map(([k, w]) => '<dt>' + w + '</dt><dd>' + esc(m.seed[k]) + '</dd>').join('')
+    const seed = m.seed ? '<div class="seed"><div class="sh"><b>' + esc(m.seed.name) + '</b><span>' + (m.founded ? '已建成项目' : '灵感') + '</span></div><dl>'
+      + (m.seed.core ? '<dt>想做什么</dt><dd>' + esc(m.seed.core) + '</dd>' : '')
       + '</dl>' + (m.card?.action === '建成项目' ? '<small>建在电脑文稿的「Super Agent 项目」文件夹</small>' : '') + (m.founded ? '' : (m.card?.action?.startsWith('加') ? '' : repoRow(m)) + '<button class="found" type="button" data-found="' + esc(m.id) + '">' + esc(m.card?.action || '建成项目') + '</button>') + '</div>' : '';
     const links = (m.links || []).map(l => '<button class="golink" type="button" data-goto="' + esc(l.project) + '"' + (l.floor ? ' data-floor="' + esc(l.floor) + '"' : '') + (l.request ? ' data-req="' + esc(l.request) + '"' : '') + '>'
       + '<span class="gn">' + esc(l.floorName ? l.name + ' · ' + l.floorName : l.name) + '</span><span class="gw">' + esc(l.text ? l.text + ' · ' + l.words : l.words) + '</span>' + CHEV + '</button>').join('');
@@ -750,11 +763,11 @@
       (m.card ? api('ideas',{action:'confirm',ref:{id:m.card.id,version:m.card.version},repo}) : api('assistant-found', { seed: m.seed, repo })).then(res => {
         m.founded = true;
         const where = res.github ? '代码放在 GitHub 的 ' + res.github.repo + '（私有），做好的改动会开成合并请求等你点「合并」。' : res.githubError || '';
-        chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + res.name + '」。' + where + '接下来在项目里规划怎么做。', links: [], choices: [] });
+        chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + res.name + '」。' + where + '原话和资料已交给项目总管，由它整理具体项目卡。', links: [], choices: [] });
         saveChat();
         drawChat();
         enterProject(res.project);
-        openRequest(res.request);
+        if(res.request) openRequest(res.request);
       }, error => { b.disabled = false; chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: error.message, links: [], choices: [] }); saveChat(); drawChat(); });
     } else if (b.dataset.pick) {
       const m = chat.find(x => x.id === b.dataset.for);

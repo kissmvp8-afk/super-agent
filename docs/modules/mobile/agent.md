@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 扫码配对、忘记设备、换地址 | 电脑 [phone-drawer.js](../../../desktop/src/renderer/phone-drawer.js) → `phone:pair`。手机 app.js 的 `pair`、`addresses`、`resume` | phone.js 的 `pairing`、`_pair`、`_handoff`、`_resume`、`forget`。初始配对码一次有效，电脑保存设备令牌摘要，受保护的 API 通过请求头认证。 |
 | 首页、小区公告栏、灵感箱、项目消息 | app.js 的 `refresh`、`drawStart`、`askAssistant`、`routeAsk` | `projects` 带 `district: true` 返回共用的 `district.items`。`state`、`ideas`、`messages`、`route-choice` 在 `_act` 查。共用的小区画面见 [neighborhood.js](../../../desktop/src/renderer/neighborhood.js)。 |
+| 项目总管的项目卡 | `messages.projectCard` → app.js 的 `said` → 共用 [project-card.js](../../../desktop/src/renderer/project-card.js) | `ideas` 的 `prepare` 重试项目总管整理，项目内 `confirm` 须有 `allowStart`。首页只建项目，返回 `request:null` 时进入项目对话，不能打开空需求。`phone.test.js` 验证权限和字段边界，`phone-e2e.js` 验证按钮与状态同步。 |
 | 看楼层、研究页、调研报告和论文 | app.js 的 `openRequest`、`loadDetail`、`drawReport`、`drawFloorOffice` | 按 `requests`、`research`、`floor-document`、`paper-confirm` 找处理分支。电脑在 phone.js 的 `documentView` 等函数挑选可发字段。实验图用 [research-charts.js](../../../desktop/src/renderer/research-charts.js)。 |
 | 开工、验收、改大纲、看模块和截图 | app.js 的 `startFlow`、`confirmSheet`、`drawModule`、`showShots` | phone.js 的 `outlineView`、`workView` 整理详情，动作包括 `approve`、`decide`、`answer`、`shot`、`point-feedback`。改写入动作时沿现有分支核对项目归属、`allowStart` 及后端确认。 |
 | 断线重连、状态更新和离线操作 | app.js 的 `listen` 用带令牌的 fetch 流接收 `/api/events`，再触发 `refresh` | phone.js 的 `notify`、`_stream` 发变更信号。app.js 的 `READS`、`KEEPABLE`、`keepable` 区分重试与暂存，`sendKept` 重放允许的操作。新需求队列走 `sendQueued`。开工确认、合并和租机批准需要即时连接。 |

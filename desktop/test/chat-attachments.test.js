@@ -69,7 +69,7 @@ test('idea attachments survive short replies and reach planning before work begi
   assert.equal(store.list(key).length,2);
   const card = inbox.cards[first.card.id]; assert.equal(card.attachmentKey, key);
   card.facts.first = {value:'记录喝水'}; card.options = {repo:null}; card.experts = []; card.addFloor = null;
-  const project = path.join(root,'project'); fs.mkdirSync(project); card.target = 'existing';
+  const project = path.join(root,'project'); fs.mkdirSync(project); card.target = 'existing'; card.scope = 'existing';
   const plant = planter({ home:()=>root, folderFor:()=>project, settings:{}, backend:()=>({request:async()=>[{id:'request'}]}),
     building:{checkFloor(){},floors:{floorOf:()=>null},placed:async()=>assert.equal(store.list('request').length,2), experts:{seat(){}}},
     attachReferences:(source,request)=>store.attachFrom(source,request),log(){},notify(){},publish(){} });

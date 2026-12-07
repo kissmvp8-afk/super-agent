@@ -55,7 +55,8 @@ test('一句话先落卡，换设备补齐，只能确认当前版本，重复�
   const raw = '想做个记录喝水的东西';
   const a = await inbox.turn({ text: raw });
   assert.equal(a.card.originals[0], raw);
-  assert.equal(a.seed, null);
+  assert.deepEqual(Object.keys(a.seed), ['name','core','repo']);
+  assert.equal(a.card.ready, true);
   assert.equal(a.reply.match(/[？?]/g).length, 1);
   const note = path.join(vault, 'Super Agent', '灵感箱', inbox.cards[a.card.id].file);
   assert.ok(fs.readFileSync(note, 'utf8').includes(raw));
@@ -108,8 +109,8 @@ test('三轮补齐标准和第一版范围，模型不能把没说过的数字�
   ];
   services.model = async () => marked(replies.shift());
   const a = await inbox.turn({ text: '想做个记录喝水的东西' });
-  assert.equal(a.card.seed, null);
-  assert.ok(a.card.missing.includes('怎么算成功'));
+  assert.equal(a.card.ready, true, 'knowing the idea is enough to build, without inventing the project brief');
+  assert.equal(inbox.cards[a.card.id].facts.success, undefined);
   const b = await inbox.turn({ text: '给我自己用，每天能看到总饮水量', ref: a.card });
   assert.match(b.reply, /第一版/);
   const c = await inbox.turn({ text: '一键记一杯，先不做提醒', ref: b.card });
@@ -333,7 +334,8 @@ test('模型把长回答换行引用仍能记下，未说明的字段不自动�
   services.model = async () => marked({ kind: 'idea', reply: '记下了。', facts: { who: { value: '给我和家人用', quote: '给我和家人\n用' } } });
   const b = await inbox.turn({ text: '给我和家人 用', ref: a.card });
   assert.match(b.card.known, /给我和家人/);
-  assert.equal(b.card.ready, false);
+  assert.equal(b.card.ready, true);
+  assert.equal(inbox.cards[b.card.id].facts.success, undefined);
 });
 test('一句话同时给成功指标和数据集来源：不跳过 AI、拆进资料线索、不把数据集混进怎么算成功', async (t) => {
   const { inbox, services, inputs, planted } = fixture(t);
@@ -371,13 +373,14 @@ test('一句话同时给成功指标和数据集来源：不跳过 AI、拆进�
     text: '我想做基于 YOLO 的飞行员疲劳检测研究用来写论文，第一版用公开数据集跑通 YOLO 检测基线，先不做真实航班部署',
     classify: true,
   });
-  assert.deepEqual(a.card.missing, ['怎么算成功']);
+  assert.deepEqual(a.card.missing, []);
+  assert.equal(inbox.cards[a.card.id].facts.success, undefined);
   const b = await inbox.turn({ text: '精读高于百分之90，貌似数据集IEEE sensor貌似是有的', ref: a.card });
   assert.equal(inputs.length, 2, 'mixed goal + dataset source answer must invoke AI instead of raw-dumping');
   assert.equal(b.card.ready, true);
-  assert.equal(b.seed.success, '精度高于90%');
-  assert.doesNotMatch(b.seed.success, /IEEE|数据集/);
-  assert.equal(b.seed.sources, 'IEEE sensor 数据集（待核实）');
+  assert.deepEqual(inbox.cards[b.card.id].facts.success.value, ['精度高于90%']);
+  assert.equal(b.seed.success, undefined, 'the district preview remains a short handoff');
+  assert.deepEqual(inbox.cards[b.card.id].sources, ['IEEE sensor 数据集（待核实）']);
   assert.match(b.card.known, /资料与线索：\n- IEEE sensor 数据集（待核实）/);
   await inbox.act('confirm', null, b.card);
   assert.match(planted[0], /资料与线索：\n- IEEE sensor 数据集（待核实）/);
@@ -413,7 +416,7 @@ test('笔误纠正可以放行，但改掉意思（高于↔低于、多一个�
   assert.deepEqual(run('精度低于90%', '精度不低于90%'), ['精度不低于90%']);
   assert.deepEqual(run('不支持离线使用', '支持离线使用'), ['支持离线使用']);
 });
-test('AI 能引用旧原话更正卡片，补来源不隐式重写目标，显式清空字段后不能交接', async (t) => {
+test('AI 能引用旧原话更正卡片，补来源不隐式重写目标，显式清空字段后项目总管仍需补齐', async (t) => {
   const { inbox, services } = fixture(t);
   // Seed a legacy ready card whose success field already mixed in the dataset clue (like cards saved before #178)
   const seedLegacy = (id) => {
@@ -467,8 +470,8 @@ test('AI 能引用旧原话更正卡片，补来源不隐式重写目标，显�
       sources: [{ value: 'IEEE Sensor 数据集（待核实）', quote: 'ieee sensor是数据集来源' }],
     });
   const resA = await inbox.turn({ text: 'ieee sensor是数据集来源', ref: refA });
-  assert.equal(resA.seed.success, '精度高于90%');
-  assert.equal(resA.seed.sources, 'IEEE Sensor 数据集（待核实）');
+  assert.deepEqual(inbox.cards[refA.id].facts.success.value, ['精度高于90%']);
+  assert.deepEqual(inbox.cards[refA.id].sources, ['IEEE Sensor 数据集（待核实）']);
   assert.match(resA.reply, /移到资料线索/, 'must keep contextual AI reply instead of repeating canned ready text');
 
   // Case B: Sources are independent updates; only an explicit AI correction can rewrite an existing goal.
@@ -480,8 +483,8 @@ test('AI 能引用旧原话更正卡片，补来源不隐式重写目标，显�
       sources: [{ value: 'IEEE Sensor 数据集（待核实）', quote: 'ieee sensor是数据集来源' }],
     });
   const resB = await inbox.turn({ text: 'ieee sensor是数据集来源', ref: refB });
-  assert.equal(resB.seed.success, '精读高于百分之90，貌似数据集IEEE sensor貌似是有的');
-  assert.equal(resB.seed.sources, 'IEEE Sensor 数据集（待核实）');
+  assert.deepEqual(inbox.cards[refB.id].facts.success.value, ['精读高于百分之90，貌似数据集IEEE sensor貌似是有的']);
+  assert.deepEqual(inbox.cards[refB.id].sources, ['IEEE Sensor 数据集（待核实）']);
 
   // Case C: User says "不是怎么算成功" and model explicitly clears success with null -> card re-asks instead of auto-guessing
   const refC = seedLegacy('legacy-c');
@@ -497,8 +500,9 @@ test('AI 能引用旧原话更正卡片，补来源不隐式重写目标，显�
       accept: { mode:'confirm', fields:['success'], quote:'不是怎么算成功' },
     });
   const resC = await inbox.turn({ text: '不是怎么算成功', ref: refC });
-  assert.equal(resC.card.ready, false);
-  assert.deepEqual(resC.card.missing, ['怎么算成功']);
+  assert.equal(resC.card.ready, true, 'the district may hand over the idea but cannot claim a completed project brief');
+  assert.equal(inbox.cards[refC.id].facts.success, undefined);
+  assert.ok(require('../src/idea-guide').missing({...inbox.cards[refC.id],scope:'project'}).includes('怎么算成功'));
   assert.match(resC.reply, /交回什么结果/);
 });
 test('小区总管松绑：允许模型按自然顺序问缺项、直接回答中途疑问，并把原文和轮次传给模型路由', async (t) => {
@@ -563,8 +567,9 @@ test('截图回归：资料线索、95% 目标和 FPS 疑问分别处理，三�
   assert.deepEqual(inbox.cards[a.card.id].facts.success.value,['检测准确率达到百分之95以上']);
   assert.match(c.card.known,/资料与线索：\n- IEEE Sensors 相关数据集（待核实）/);
   assert.equal(c.card.research,true);
-  assert.equal(c.card.ready,false);
-  assert.equal(c.seed,null);
+  assert.equal(c.card.ready,true);
+  assert.equal(c.seed.success,undefined);
+  assert.ok(require('../src/idea-guide').missing({...inbox.cards[c.card.id],scope:'project'}).includes('给谁用'));
 });
 test('AI 纠正已错位的旧卡：把源头从成功标准移走、把 95% 从使用者移回，不按轮数补空', async (t) => {
   const { inbox, services } = fixture(t);
@@ -597,7 +602,8 @@ test('短确认也交给 AI，只确认它所指的建议；新提议不能冒�
   services.model = async () => marked({kind:'chat',reply:'可以先想想，不需要现在决定。'});
   const c = await inbox.turn({text:'我不是让你定，我想知道还能怎么做',ref:b.card});
   assert.equal(c.card.id,a.card.id);
-  assert.equal(c.card.ready,false);
+  assert.equal(c.card.ready,true);
+  assert.ok(require('../src/idea-guide').missing({...inbox.cards[a.card.id],scope:'project'}).includes('第一版先不做'));
   assert.equal(inbox.cards[a.card.id].facts.skip,undefined);
 });
 test('AI 判断是否另开想法；提问里出现“想做”不会自动换卡或把闲聊建成项目', async (t) => {
@@ -648,7 +654,7 @@ test('已有成功标准时，用户点头确认总管补充的第二条标准�
   const a = await inbox.turn({
     text: '我想做个飞行员疲劳检测，给机组少人化改进用，基于YOLO跑通基础检测原型，暂不涉及机载硬件适配，检测准确率达到95%以上',
   });
-  assert.equal(a.card.seed.success, '检测准确率达到95%以上');
+  assert.match(a.card.known, /检测准确率达到95%以上/);
 
   // Case 1: Model uses accept.confirm on already-populated success field
   services.model = async () =>
@@ -658,8 +664,8 @@ test('已有成功标准时，用户点头确认总管补充的第二条标准�
       accept: { mode: 'confirm', fields: ['success'], quote: '好的' },
     });
   const b = await inbox.turn({ text: '好的', ref: a.card });
-  assert.match(b.card.seed.success, /检测准确率达到95%以上/);
-  assert.match(b.card.seed.success, /30 FPS/);
+  // The district card only shows name + idea now; the full criteria live in the card's known facts.
+  assert.match(b.card.known, /检测准确率达到95%以上/);
   assert.match(b.card.known, /30 FPS/);
 
   // Case 2: Previous reply proposed ≥30 FPS without writing guesses.success, and model puts it in facts with quote "好的"

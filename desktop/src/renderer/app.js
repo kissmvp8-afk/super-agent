@@ -624,13 +624,13 @@
       $('home-ideas').querySelector('em').textContent = n ? n + ' 个在聊' : '';
     } catch { /* later */ }
   }
-  const SEED_ROWS = [['who', '给谁用'], ['core', '最核心'], ['skip', '先不做'], ['size', '大概多大'], ['success','怎么算成功'], ['sources', '资料线索'], ['floors','楼层'], ['experts','专家']];
   function seedCard(m) {
     const card = el('div', 'seed-card' + (m.founded ? ' founded' : ''));
     const head = el('div', 'seed-head');
-    head.append(el('span', 'seed-name', m.seed.name), el('span', 'seed-tag', m.founded ? '已建成项目' : '雏形'));
+    head.append(el('span', 'seed-name', m.seed.name), el('span', 'seed-tag', m.founded ? '已建成项目' : '灵感'));
     const rows = el('dl', 'seed-rows');
-    for (const [key, label] of SEED_ROWS) if (m.seed[key]) rows.append(el('dt', null, label), el('dd', null, m.seed[key]));
+    // Older cached seeds may contain detailed fields; only the project coordinator displays a full project card.
+    if (m.seed.core) rows.append(el('dt', null, '想做什么'), el('dd', null, m.seed.core));
     card.append(head, rows);
     const act = el('div', 'seed-actions');
     if (m.founded) {
@@ -811,12 +811,12 @@
       m.founded = { folder: made.folder, request: made.request };
       const where = made.github ? '代码放在 GitHub 的 ' + made.github.owner + '/' + made.github.repo + '（私有）。以后每做好一件事，我会开一个合并请求，你看一眼点「合并」就行。'
         : made.githubError || '';
-      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + made.name + '」。' + where + (m.topic?'调研层已经开工，研究和写作会接着做。':'接下来在项目里和你一起规划怎么做。'), links: [], choices: [] });
+      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + made.name + '」。' + where + '原话和资料已交给项目总管，接下来由它整理具体项目卡。', links: [], choices: [] });
       founding = false;
       keepTalk();
       drawTalk();
       await goTo(made.folder, (m.topic || m.card?.research) ? null : made.request);
-      if(m.topic || m.card?.research) return;
+      if(!made.request || m.topic || m.card?.research) return;
       if (outlineState && outlineState.planner && !outlineState.latest && !outlineState.running && state.providers.some(p => p.chosen && p.ready)) {
         await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
       }
@@ -6976,6 +6976,25 @@
   const routingChoices = new Set();   // route-ask cards being answered
   let githubPublishing = false;
   const actingOn = new Set();
+  ui.projectHub.addEventListener('click', async event => {
+    const b=event.target.closest('[data-project-intake]');
+    if (!b || b.disabled) return;
+    const c=projectHub?.messages.find(m=>m.projectCard?.id===b.dataset.projectIntake)?.projectCard;
+    if (!c) return;
+    b.disabled=true;
+    const folder=projectHub.folder;
+    try {
+      const made=await api.ideaCard(b.dataset.intakeAction,c.scope,{id:c.id,version:Number(b.dataset.version)});
+      if (state.project?.folder!==folder) return;
+      if (made.request) {
+        await goTo(folder,made.request);
+        if (!c.research && outlineState?.planner && !outlineState.latest && !outlineState.running && state.providers.some(p=>p.chosen && p.ready))
+          await (state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
+      }
+      else await refresh();
+    } catch(error) { if(state.project?.folder===folder) {hubError=plainError(error);renderProjectHub();} }
+    finally { b.disabled=false; }
+  });
   function renderCoordinatorMessage(m) {
     const box = el('div', 'hub-msg ' + m.role);
     box.dataset.id = m.id;
@@ -6989,6 +7008,9 @@
     if (m.role === 'user' && window.ReadTicks) box.lastChild.append(window.ReadTicks.node(m.seen));
     const opened = threads && m.role === 'coordinator' ? openedThreads(m) : [];
     if (opened.length) box.append(threads.listNode(opened, openById));
+    if (m.projectCard && window.ProjectCard) {
+      const card=el('div');card.innerHTML=window.ProjectCard.html(m.projectCard);box.append(card);
+    }
 
     // 项目总管拿不准这句话是补进没做完的需求还是另起一条：问一句，两个按钮
     if (m.kind === 'route-ask' && m.routeAsk) {

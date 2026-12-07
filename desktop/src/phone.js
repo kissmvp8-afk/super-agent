@@ -26,6 +26,7 @@ const { Push, checkSubscription } = require('./push');
 const PAGE_DIR = path.join(__dirname, 'mobile');
 // Only these bundled files are public. The shared drawings have the same URL on either page.
 const PAGE_FILES = new Map([
+  '../renderer/project-card.js',
   'index.html', 'app.js', 'settle.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'sw.js',
   '../renderer/research-charts.js', '../renderer/research-charts.css', '../renderer/point-feedback.js', '../renderer/point-feedback.css',
   '../renderer/building.js', '../renderer/building.css', '../renderer/idea-box.js', '../renderer/neighborhood.js',
@@ -410,6 +411,7 @@ async function foundProject(a, seed, { repo = null, fail = (status, words) => Ob
   if (repo !== null && (typeof repo !== 'string' || !/^[A-Za-z0-9._-]{0,100}$/.test(repo))) throw fail(400, '仓库名只能用英文字母、数字和横线');
   const made = await a.foundProject(clean, { repo });
   return { folder: made.folder, project: projectId(made.folder), name: made.name, request: made.request,
+    ...(made.intake ? {intake:made.intake} : {}),
     github: made.github ? { url: made.github.url, repo: made.github.owner + '/' + made.github.repo } : null, githubError: made.githubError || null };
 }
 
@@ -965,6 +967,7 @@ class PhoneLink {
           return {
             id: String(m.id), role: m.role === 'report' ? 'coordinator' : m.role, text: String(m.text).slice(0, 2000), at: Number(m.at) || 0,
             ...(m.ideaRef ? {ideaRef:m.ideaRef} : {}),
+            ...(m.projectCard ? {projectCard: Object.fromEntries(['id','version','title','kind','prepared','ready','action','scope','status','missing','seed'].map(k=>[k,m.projectCard[k]]))} : {}),
             ...(m.routeAsk ? { routeAsk: { message: m.routeAsk.message, request: m.routeAsk.request, title: m.routeAsk.title } } : {}),
             ...(m.routeAnswered ? { routeAnswered: m.routeAnswered } : {}),
             kind: typeof m.kind === 'string' ? m.kind.slice(0, 20) : null, request: typeof m.requestId === 'string' ? m.requestId : null,
@@ -992,6 +995,7 @@ class PhoneLink {
         if (typeof a.ideas !== 'function') throw new PhoneLinkError(404,'不支持的操作');
         const scope = b.project ?? null;
         if (scope !== null && (typeof scope !== 'string' || !await a.folderFor(scope))) throw new PhoneLinkError(404,'找不到这个项目');
+        if (b.action === 'confirm' && scope && !this.allowStart) throw new PhoneLinkError(403,'交给规划请在电脑上确认');
         const result = await a.ideas(b.action,scope,b.ref,{repo:b.repo});
         if (b.action === 'confirm') {
           this.notify('requests',result.request);

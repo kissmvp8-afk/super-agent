@@ -368,6 +368,7 @@ class ProjectStore {
       at: this.now(),
       ...(entry.kind ? { kind: clean(entry.kind, 32) } : {}),
       ...(entry.ideaRef ? {ideaRef:entry.ideaRef} : {}),
+      ...(typeof entry.projectCard === 'string' ? {projectCard: clean(entry.projectCard, 120)} : {}),
       ...(entry.requestId ? { requestId: clean(entry.requestId, 80) } : {}),
       ...(entry.route ? { route: entry.route } : {}),
       ...(entry.routeAsk ? { routeAsk: entry.routeAsk, routeFloor: entry.routeFloor || null } : {}),
