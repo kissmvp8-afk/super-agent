@@ -26,7 +26,10 @@ const seeds = [
     knowledge: [
       { text: '做工具往往还差给谁用，做研究往往还差怎么算成功。先从一件能验证的小事开始。', source: '起步' },
     ],
-    checks: guideChecks,
+    checks: [
+      must('知道用户想做什么，把原话和已有线索交给项目总管', 'idea-goal'),
+      { level: 'advice', text: '只引导灵感和确认建项目；具体项目卡由项目总管整理', rule: 'handoff' },
+    ],
   },
   {
     id: PROJECT,
@@ -78,11 +81,14 @@ function guidance(experts, id, projectName, shared = false) {
     })
     .map(require('./expert-tastes').format);
   return {
+    id,
     name: p.name,
     when: p.triggers,
     knowledge: p.knowledge.map((k) => k.text),
     tastes,
-    checks: p.checks,
+    // Old managed notes may still carry the former shared checklist. Keep handwritten additions; move only the known
+    // built-in project-card requirements out of the district's remit without rewriting the person's notes.
+    checks: id === DISTRICT ? p.checks.filter(c => !['audience', 'success', 'scope', 'team'].includes(c.rule)) : p.checks,
     ...(p.ideas?.grown ? { 已引导的项目: { 总数: p.ideas.grown, 研究类: p.ideas.researchProjects || 0 } } : {}),
   };
 }

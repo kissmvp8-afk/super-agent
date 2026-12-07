@@ -545,6 +545,37 @@ async function main() {
         assert.deepEqual(app.log.at(-1), ['merge', 'r0']);
         await page.click('#back');
         await page.waitForFunction(() => !document.querySelector('#detail').classList.contains('open'));
+        // The project coordinator's card shares desktop data; confirmation needs start permission and opens its request.
+        const previousMessages = app.listMessages;
+        const project = projectId('/tmp/x');
+        const card = { id: 'project-incoming', version: 1, scope: project, kind: 'project', prepared: true,
+          title: '接手喝水记录', status: 'open', ready: true, missing: [], action: '确认项目卡，交给规划',
+          seed: { who: '自己', core: '记录每天喝水量', success: '能看每日总量' } };
+        app.listMessages = async folder => [...await previousMessages(folder), ...(folder === '/tmp/x'
+          ? [{ id: 'project-card-message', role: 'coordinator', text: '我已接到原话，项目卡整理好了。', at: Date.now(), projectCard: card }] : [])];
+        app.folderFor = id => id === project ? '/tmp/x' : id === projectId('/tmp/y') ? '/tmp/y' : null;
+        app.ideas = async (action, scope, ref) => {
+          assert.deepEqual([action, scope, ref], ['confirm', project, { id: card.id, version: card.version }]);
+          card.status = 'grown'; card.ready = false; card.version++;
+          app.log.push(['project-card', scope, ref.id]);
+          return { project, name: card.title, request: 'r1' };
+        };
+        link.allowStart = false;
+        link.notify('messages');
+        const intake = page.locator('#list .project-intake');
+        await intake.getByText('能看每日总量', { exact: true }).waitFor();
+        assert.equal(await intake.locator('button').isEnabled(), false);
+        await intake.getByText(/请在电脑上确认/).waitFor();
+        link.allowStart = true;
+        link.notify('messages');
+        await page.waitForFunction(() => !document.querySelector('#list [data-project-intake]').disabled);
+        await intake.locator('button').click();
+        await page.locator('#detail.open').waitFor();
+        assert.deepEqual(app.log.at(-1), ['project-card', project, card.id]);
+        await page.click('#back');
+        await page.waitForFunction(() => !document.querySelector('#detail').classList.contains('open'));
+        await intake.getByText('已交给规划', { exact: true }).waitFor();
+        assert.equal(await intake.locator('button').count(), 0);
         await link.stop();
         await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
         await page.locator('#link.off').waitFor();
