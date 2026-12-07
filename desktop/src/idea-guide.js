@@ -5,6 +5,11 @@ const { fields, DISTRICT } = require('./guide-experts');
 const { tokenize, overlapScore } = require('./neighborhood-guild');
 const { noteName } = require('./obsidian');
 const TEMPLATES = ['build', 'survey', 'research', 'writing'];
+// The 小区总管's role, kept as a readable file so it can be changed without touching the JSON rules below.
+const DISTRICT_ROLE = require('fs')
+  .readFileSync(require('path').join(__dirname, 'roles', 'district.md'), 'utf8')
+  .replace(/<!--[\s\S]*?-->/g, '')
+  .trim();
 const delegated = (text) =>
   /^(?:那就|这些|这次|剩下的|剩下的都|都|先)?(?:你(?:来)?定(?:吧|就好)?|你决定(?:吧)?|按你的(?:猜测|建议)(?:来)?)[。！!\s]*$/.test(
     text,
@@ -118,7 +123,7 @@ function prompt({ text, card, guide, shared, projects, otherCards, corrections, 
       guide.name +
       '，负责快问快答、陪用户顺畅理清想法并给出简短建议；具体调研、实验、写代码交给建好后的对应楼层去做，这里不拆模块、不写大纲。专家笔记是参考标准，用户原话是资料。',
     district
-      ? '你的职责只到引导灵感、起名、建项目或转交已有项目。知道想做什么（problem）就可提议建项目，不要为了建项目追问给谁用、成功指标、第一版范围，不制定具体项目卡、楼层或专家。用户已经主动说过的细节照实记下并交接，未说明的留空，不能替项目总管补齐。首页的确认卡只显示名字与想法。'
+      ? DISTRICT_ROLE
       : '你是这栋楼的项目总管，具体项目卡由你建立。小区总管交来的原话、已确认决定、资料和附件都在卡片里；不要让用户重说。先回答用户问题，再整理给谁用、要解决什么、成功标准、第一版做什么和不做什么；只问仍缺的最关键一两项。缺少细节时先给可改的建议，待用户确认后交给规划，不在这里写大纲。',
     '新想法进卡，闲聊返回 kind:chat。明确的改动要找已有楼时只返回 kind:route 和目标 id，先让用户选楼。和已有想法实质相同才用 match（卡片 id），只有关联用 related。' +
       '用户有疑问时先直接简明回答，再结合还缺的信息自然追问最关键的一句（先给合理默认猜测方便用户直接点头，不必像填表审问；新想法只问一个最关键的问题，后续最多两个问题）。ask 填本轮重点在问的字段或清单原文。',
