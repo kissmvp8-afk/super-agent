@@ -6,6 +6,9 @@
 
 | 用户遇到的事 | 在哪里改 |
 | --- | --- |
+| 怎样比较选题、保留反查依据 | [research-framing.js](../../../desktop/src/research-framing.js) 的 `validateFraming` 支持 PICO、SPIDER、SPICE、PCC 和工程构题。通过 `survey:framing-options/update` 读取字段、保存 FINER 五维、Miles 七类空白与跨词反查，也可登记草稿或跳过理由。状态在当前文稿的 `framing`。 |
+| 怎样重建检索与纳排过程 | [Documents.fieldFirst](../../../desktop/src/documents.js) 逐次持久化查询、成功或失败、缓存命中、筛选理由和各批次去重数。`survey:export-prisma-s` 导出同名 JSON 与 Markdown。库内总命中取自数据库响应，与本次取回条数分列。旧项目缺少历史或来源未返回总数时，导出保留为未知。 |
+| 如何配置学术库与核验文献 | [AcademicProviderRegistry](../../../desktop/src/survey-providers.js) 按[十家数据源规格](../../../desktop/src/data/academic-apis-spec.json)调度。`academic-keys:status/set/remove` 经系统钥匙串管理凭据，`survey:verify-source` 查 DOI、ISSN 或撤稿记录。WoS、Scopus、IEEE 需自备 Key，NCBI 和 Semantic Scholar 可匿名检索。收录与撤稿结论标明库名，没有肯定证据时保留未知。 |
 | 哪些论文先读、哪些值得深究，研究假设怎样传到下一层 | [research-reading.js](../../../desktop/src/research-reading.js) 的 `screen/readInPasses` 记录第一遍取舍与可选 5C，经 `field-papers.studyInPasses` 精读，第三遍只重构关键材料。`field.method` 由 [research-method.js](../../../desktop/src/research-method.js) 的 `survey` 校验逐字摘录、来源与关系，再由 `floor-actions.researchNotebook` 与调研交接包传递。测试 `research-method.test.js`、`research-guidance.test.js`。 |
 | 做实验期间怎样跟进新论文、撤稿或页面变化 | [research-horizon.js](../../../desktop/src/research-horizon.js) 的 `track/check` 把已选来源、内容指纹、信号、归属和递单放在现有 `floor.horizon`。`floor-actions.maintain` 独立调度，`main.js` 退出时取消；只有变化才调用研究负责人，相关变化走既有文献单，不直接开实验。测试 `research-horizon.test.js`。 |
 | 开工前要不要做深度研究，报告能否续读 | [documents.js](../../../desktop/src/documents.js) 的 `researchFirst` 管步骤，[deep-research.js](../../../desktop/src/deep-research.js) 的 `research` 选路径、`viaGemini` 轮询浏览器会话，`sessionPath` 定位断点。开关、离线判断与报告落盘在 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `deepResearch` 注入处。 |
@@ -28,6 +31,7 @@
 ```sh
 node --test desktop/test/survey-topic-needs.test.js desktop/test/field-papers.test.js desktop/test/research-literature.test.js desktop/test/deep-research.test.js desktop/test/scholar-guard.test.js
 node --test desktop/test/research-guidance.test.js desktop/test/ai-web-search.test.js
+node --test desktop/test/research-design-gates.test.js desktop/test/survey-providers.test.js
 ```
 
 升级依据与边界见 [自主科研查证](../../desktop-research-autonomy.md) 和 [两份资料逐项落地](../../desktop-research-methods.md)。`source-link.sourceKey` 统一来源身份，`research-evidence` 仍重导出以供原调用方使用，避免形成循环依赖。新一批证据回来后要重新点评，不能拿上一批的同意替代；主动检索也不能解除费用、事实、协议与项目写入约束。

@@ -1,0 +1,286 @@
+{
+  "schemaVersion": 1,
+  "updatedAsOf": "2026-12",
+  "providers": [
+    {
+      "id": "openalex",
+      "name": "OpenAlex",
+      "tier": "free",
+      "baseUrl": "https://api.openalex.org",
+      "authType": "mailto",
+      "authHeaderOrParam": "mailto（查询参数或 User-Agent）",
+      "keyRequired": false,
+      "rateLimit": {
+        "freeRps": 10,
+        "keyRps": null,
+        "dailyQuotaNote": "公开礼貌池每日约 100,000 次请求，商业/高频套餐以官方最新公告为准"
+      },
+      "maxPageSize": 200,
+      "supports": {
+        "booleanQuery": true,
+        "doiLookup": true,
+        "issnLookup": true,
+        "citations": true,
+        "retractionStatus": true,
+        "journalIndexStatus": false,
+        "fullText": false
+      },
+      "docHost": "docs.openalex.org",
+      "caveats": [
+        "免费全量开放元数据与引文网络，返回字段含 is_retracted 标记；不代表 WoS/Scopus 官方收录状态。"
+      ]
+    },
+    {
+      "id": "crossref",
+      "name": "Crossref REST API",
+      "tier": "free",
+      "baseUrl": "https://api.crossref.org",
+      "authType": "mailto",
+      "authHeaderOrParam": "mailto（查询参数或 User-Agent）",
+      "keyRequired": false,
+      "rateLimit": {
+        "freeRps": null,
+        "keyRps": null,
+        "dailyQuotaNote": "按礼貌池（Polite Pool）动态限频，响应头返回 X-Rate-Limit-Limit 与 X-Rate-Limit-Interval"
+      },
+      "maxPageSize": 1000,
+      "supports": {
+        "booleanQuery": false,
+        "doiLookup": true,
+        "issnLookup": true,
+        "citations": true,
+        "retractionStatus": true,
+        "journalIndexStatus": false,
+        "fullText": false
+      },
+      "docHost": "api.crossref.org",
+      "caveats": [
+        "DOI 权威注册机构元数据；支持通过 update-to / Crossmark 线索识别撤稿与勘误；原生不支持复杂布尔表达式检索。"
+      ]
+    },
+    {
+      "id": "semantic-scholar",
+      "name": "Semantic Scholar Academic Graph API",
+      "tier": "free",
+      "baseUrl": "https://api.semanticscholar.org/graph/v1",
+      "authType": "api_key_optional",
+      "authHeaderOrParam": "x-api-key（请求头，免费申请）",
+      "keyRequired": false,
+      "rateLimit": {
+        "freeRps": null,
+        "keyRps": 1,
+        "dailyQuotaNote": "无 Key 为共享限流池易触发 429；申请免费 Key 后常见起始限频约 1 RPS（可按需申请提额）"
+      },
+      "maxPageSize": 100,
+      "supports": {
+        "booleanQuery": true,
+        "doiLookup": true,
+        "issnLookup": false,
+        "citations": true,
+        "retractionStatus": false,
+        "journalIndexStatus": false,
+        "fullText": false
+      },
+      "docHost": "api.semanticscholar.org",
+      "caveats": [
+        "计算机与交叉学科引文图谱极强，支持 bulk search 布尔查询；无 Key 调用极易被限流，建议配置免费 Key。"
+      ]
+    },
+    {
+      "id": "arxiv",
+      "name": "arXiv API",
+      "tier": "free",
+      "baseUrl": "https://export.arxiv.org/api/query",
+      "authType": "none",
+      "authHeaderOrParam": "无需认证（建议设置规范 User-Agent）",
+      "keyRequired": false,
+      "rateLimit": {
+        "freeRps": 0.33,
+        "keyRps": null,
+        "dailyQuotaNote": "官方建议单连接每次请求间隔至少 3 秒（约 0.33 RPS）"
+      },
+      "maxPageSize": 2000,
+      "supports": {
+        "booleanQuery": true,
+        "doiLookup": false,
+        "issnLookup": false,
+        "citations": false,
+        "retractionStatus": false,
+        "journalIndexStatus": false,
+        "fullText": true
+      },
+      "docHost": "info.arxiv.org",
+      "caveats": [
+        "返回 Atom XML 格式；仅覆盖预印本且未经同行评议，引用前须核查是否已有正式期刊/顶会发表版本。"
+      ]
+    },
+    {
+      "id": "doaj",
+      "name": "DOAJ API（开放获取期刊目录）",
+      "tier": "free",
+      "baseUrl": "https://doaj.org/api",
+      "authType": "none",
+      "authHeaderOrParam": "公开只读检索无需 Key",
+      "keyRequired": false,
+      "rateLimit": {
+        "freeRps": 2,
+        "keyRps": null,
+        "dailyQuotaNote": "公开只读接口建议控制在 2 RPS 以内，大批量同步优先用官方数据快照"
+      },
+      "maxPageSize": 100,
+      "supports": {
+        "booleanQuery": true,
+        "doiLookup": true,
+        "issnLookup": true,
+        "citations": false,
+        "retractionStatus": false,
+        "journalIndexStatus": true,
+        "fullText": false
+      },
+      "docHost": "doaj.org",
+      "caveats": [
+        "可用于核验开放获取期刊是否通过 DOAJ 质量审核、APC 费用与 CC 许可；收录本身不替代目标单位目录核查。"
+      ]
+    },
+    {
+      "id": "retraction-watch",
+      "name": "Retraction Watch（经 Crossref 开放数据分发）",
+      "tier": "free",
+      "baseUrl": "https://api.labs.crossref.org/data/retractionwatch",
+      "authType": "none",
+      "authHeaderOrParam": "无需 Key（支持全量 CSV 离线下载或经 Crossref/OpenAlex 关联查询）",
+      "keyRequired": false,
+      "rateLimit": {
+        "freeRps": null,
+        "keyRps": null,
+        "dailyQuotaNote": "建议定期下载全量 CSV 本地建索引做 DOI 精确核查，避免高频拉取全量文件"
+      },
+      "maxPageSize": null,
+      "supports": {
+        "booleanQuery": false,
+        "doiLookup": true,
+        "issnLookup": false,
+        "citations": false,
+        "retractionStatus": true,
+        "journalIndexStatus": false,
+        "fullText": false
+      },
+      "docHost": "crossref.org",
+      "caveats": [
+        "撤稿核验的核心权威源；本地缓存后可毫秒级批量扫描参考文献 DOI 是否存在撤稿或关注声明。"
+      ]
+    },
+    {
+      "id": "pubmed-ncbi",
+      "name": "PubMed / NCBI E-utilities",
+      "tier": "free_with_key",
+      "baseUrl": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+      "authType": "api_key_optional",
+      "authHeaderOrParam": "api_key（查询参数，免费注册 NCBI 账号获取）",
+      "keyRequired": false,
+      "rateLimit": {
+        "freeRps": 3,
+        "keyRps": 10,
+        "dailyQuotaNote": "无 Key 限 3 RPS，带免费 NCBI API Key 提升至 10 RPS"
+      },
+      "maxPageSize": 10000,
+      "supports": {
+        "booleanQuery": true,
+        "doiLookup": true,
+        "issnLookup": true,
+        "citations": false,
+        "retractionStatus": true,
+        "journalIndexStatus": true,
+        "fullText": false
+      },
+      "docHost": "ncbi.nlm.nih.gov",
+      "caveats": [
+        "生物医学黄金检索库，原生支持 MeSH 受控词与 Retracted Publication 文献类型过滤；批量拉取摘要建议配合 WebEnv/query_key。"
+      ]
+    },
+    {
+      "id": "wos-clarivate",
+      "name": "Web of Science API（Clarivate）",
+      "tier": "institutional_or_paid",
+      "baseUrl": "https://api.clarivate.com/apis/wos-starter/v1",
+      "authType": "api_key",
+      "authHeaderOrParam": "X-ApiKey（请求头）",
+      "keyRequired": true,
+      "rateLimit": {
+        "freeRps": null,
+        "keyRps": null,
+        "dailyQuotaNote": "Starter/Expanded API 限频与日配额随机构订阅或开发者套餐而异（常见 Starter 为每秒数次、日配额数千次），以 Clarivate 开发者门户为准"
+      },
+      "maxPageSize": 50,
+      "supports": {
+        "booleanQuery": true,
+        "doiLookup": true,
+        "issnLookup": true,
+        "citations": true,
+        "retractionStatus": true,
+        "journalIndexStatus": true,
+        "fullText": false
+      },
+      "docHost": "developer.clarivate.com",
+      "caveats": [
+        "仅本机加密存储 X-ApiKey，严禁随检索日志或归档导出；期刊 On Hold 状态仍建议在 Web of Science Master Journal List 官方页面二次人工核验。"
+      ]
+    },
+    {
+      "id": "scopus-elsevier",
+      "name": "Scopus API（Elsevier Developer）",
+      "tier": "institutional_or_paid",
+      "baseUrl": "https://api.elsevier.com/content/search/scopus",
+      "authType": "api_key_and_insttoken",
+      "authHeaderOrParam": "X-ELS-APIKey（必填）与 X-ELS-Insttoken（机构完整视图可选）",
+      "keyRequired": true,
+      "rateLimit": {
+        "freeRps": null,
+        "keyRps": null,
+        "dailyQuotaNote": "配额按订阅等级动态分配（常以周配额计，如标准视图每周 20,000 次），具体以响应头 X-RateLimit-Remaining 为准"
+      },
+      "maxPageSize": 25,
+      "supports": {
+        "booleanQuery": true,
+        "doiLookup": true,
+        "issnLookup": true,
+        "citations": true,
+        "retractionStatus": false,
+        "journalIndexStatus": true,
+        "fullText": false
+      },
+      "docHost": "dev.elsevier.com",
+      "caveats": [
+        "校外访问通常需配置机构 Insttoken 或校园网代理；Scopus 标准免费 Key 仅返回受限字段，完整摘要与作者机构需机构订阅权限。"
+      ]
+    },
+    {
+      "id": "ieee-xplore",
+      "name": "IEEE Xplore Metadata API",
+      "tier": "institutional_or_paid",
+      "baseUrl": "https://ieeexploreapi.ieee.org/api/v1/search/articles",
+      "authType": "api_key",
+      "authHeaderOrParam": "apikey（查询参数）",
+      "keyRequired": true,
+      "rateLimit": {
+        "freeRps": null,
+        "keyRps": null,
+        "dailyQuotaNote": "开发者免费注册配额常见为每日数百次请求（如 200 次/日、10 RPS），机构或学术提额以 IEEE 开发者门户为准"
+      },
+      "maxPageSize": 200,
+      "supports": {
+        "booleanQuery": true,
+        "doiLookup": true,
+        "issnLookup": true,
+        "citations": true,
+        "retractionStatus": false,
+        "journalIndexStatus": false,
+        "fullText": false
+      },
+      "docHost": "developer.ieee.org",
+      "caveats": [
+        "覆盖 IEEE 期刊、会议与标准元数据；接口返回元数据与摘要，不包含受版权保护的全文 PDF 下载权限。"
+      ]
+    }
+  ]
+}

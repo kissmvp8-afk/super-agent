@@ -1610,6 +1610,10 @@
         hero.append(prog);
       }
       shell.append(head, hero);
+      if (d.template === 'survey' && api.surveyFramingOptions && window.ResearchDesign) {
+        shell.append(await window.ResearchDesign.survey(d,api,()=>renderDocument('view')));
+        if (documentOpen !== id) return;
+      }
 
       if (Array.isArray(d.waitingTickets) && d.waitingTickets.length) {
         const tCard = el('section', 'card doc-tickets');
@@ -2615,7 +2619,7 @@
     $('papers-scholar').checked = v.scholar;
     $('papers-scholar-stopped').hidden = !v.scholarStopped;
     $('papers-scholar-stopped').textContent = v.scholarStopped ? '自动查 Google Scholar 已停用：' + v.scholarStopped + '。重新勾选上面这项即可恢复。' : '';
-    $('papers-keys').replaceChildren(...Object.entries(PAPER_KEYS).map(([id, [name, note]]) => {
+    $('papers-keys').replaceChildren(...Object.entries(PAPER_KEYS).filter(([id]) => !v.academic || id !== 'ieee').map(([id, [name, note]]) => {
       const row = el('div', 'row');
       if (v.keys[id]) row.append(el('span', '', name + '：已填钥匙'), button('删除钥匙', 'link', () => papersDo('key-remove', id)));
       else {
@@ -2625,6 +2629,7 @@
       }
       return row;
     }));
+    if (v.academic) window.ResearchDesign?.keys($('papers-keys'),v.academic,api,()=>papersDo('view'),v.keychain);
     if (Array.isArray(v.connectivity)) {
       $('papers-connectivity').replaceChildren(...v.connectivity.map(c => el('div', '', (c.ok ? '✓ ' : '✗ ') + c.name + ' · ' + (c.ok ? c.ms + 'ms' : (c.diagnosis?.label || '不可达')))));
     }

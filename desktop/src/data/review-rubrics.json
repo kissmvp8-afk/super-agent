@@ -1,0 +1,518 @@
+{
+  "schemaVersion": 1,
+  "updatedAsOf": "2026-12",
+  "venues": [
+    {
+      "id": "neurips",
+      "name": "NeurIPS（2025–2026）",
+      "venueType": "conference",
+      "peerReviewModel": "double-blind",
+      "pageLimit": {
+        "mainPages": 9,
+        "excludesRefsAppendix": true,
+        "note": "仅支持官方 LaTeX 模板；Paper Checklist 与参考文献、附录不计入 9 页正文"
+      },
+      "overallScale": {
+        "type": "numeric",
+        "values": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "labels": {
+          "6": "Strong Accept",
+          "5": "Accept",
+          "4": "Borderline Accept",
+          "3": "Borderline Reject",
+          "2": "Reject",
+          "1": "Strong Reject"
+        }
+      },
+      "dimensions": [
+        {
+          "id": "quality",
+          "name": "Quality",
+          "scale": "1-4",
+          "description": "技术严谨性、理论/实验证据对核心论断的支撑程度"
+        },
+        {
+          "id": "clarity",
+          "name": "Clarity",
+          "scale": "1-4",
+          "description": "行文组织、符号定义与图表表达清晰度"
+        },
+        {
+          "id": "significance",
+          "name": "Significance",
+          "scale": "1-4",
+          "description": "对机器学习领域或相关学科的潜在影响力"
+        },
+        {
+          "id": "originality",
+          "name": "Originality",
+          "scale": "1-4",
+          "description": "问题视角、方法或分析洞察的新颖程度"
+        }
+      ],
+      "fatalRejectReasons": [
+        "缺少 Paper Checklist 或被查出系统性虚假勾选（直接触发桌面拒稿）",
+        "严重违反双盲匿名规范或嵌入隐藏 Prompt Injection 操控审稿",
+        "核心论断缺乏对照、基线过旧或关键消融缺失导致无法归因",
+        "存在明显数据泄露、数学证明硬伤或仅凭单随机种子得出不可复现结论"
+      ],
+      "notValidRejectReasons": [
+        "坦诚讨论研究局限性（官方明文不得因诚实写 Limitations 扣分）",
+        "Paper Checklist 某项如实回答 No（只要给出了正当合理说明）",
+        "未与投稿前 2 个月内刚挂出且未经同行评议的同期 arXiv 预印本逐一对比",
+        "负面结果或简洁有效方法（只要实证严谨且有清晰科学洞察）"
+      ],
+      "specialFlags": [
+        "confidence_1_5",
+        "limitations_box",
+        "ethics_flag",
+        "paper_checklist_16"
+      ],
+      "coverLetterRequired": false,
+      "coverLetterElements": [],
+      "rebuttalNotes": [
+        "Rebuttal 期间通常不可随意更换全新主表结论，应优先回应边缘分审稿人的核心质疑并提供精确补充消融或统计检验。",
+        "逐条编号回复并保持客观克制，聚焦决定录用的关键分歧点。"
+      ]
+    },
+    {
+      "id": "iclr-2026",
+      "name": "ICLR 2026",
+      "venueType": "conference",
+      "peerReviewModel": "double-blind-openreview",
+      "pageLimit": {
+        "mainPages": 10,
+        "excludesRefsAppendix": true,
+        "note": "初稿通常 9–10 页正文（以当年 CFP 为准，含 1 页讨论/致谢缓冲），参考文献与附录不计入"
+      },
+      "overallScale": {
+        "type": "numeric",
+        "values": [
+          0,
+          2,
+          4,
+          6,
+          8,
+          10
+        ],
+        "labels": {
+          "10": "Strong Accept",
+          "8": "Accept, good paper",
+          "6": "Marginally above acceptance threshold",
+          "4": "Marginally below acceptance threshold",
+          "2": "Reject, not good enough",
+          "0": "Strong Reject"
+        }
+      },
+      "dimensions": [
+        {
+          "id": "soundness",
+          "name": "Soundness",
+          "scale": "1-4",
+          "description": "理论推导、实验设计与分析论证的严密性"
+        },
+        {
+          "id": "presentation",
+          "name": "Presentation",
+          "scale": "1-4",
+          "description": "论文结构、语言可读性与图表质量"
+        },
+        {
+          "id": "contribution",
+          "name": "Contribution",
+          "scale": "1-4",
+          "description": "研究问题重要性与方法/洞见的实质推进"
+        }
+      ],
+      "fatalRejectReasons": [
+        "植入针对 LLM 的隐藏 Prompt Injection 或严重违反双盲匿名规则",
+        "实验设定与基线不公平、存在严重数据泄露或评测指标不可信",
+        "方法描述模糊到无法复现核心结果，且讨论期未能补齐关键证据"
+      ],
+      "notValidRejectReasons": [
+        "未在某一公开榜单刷新 SOTA（ICLR 官方强调科学洞见而非单纯刷榜）",
+        "未对比投稿截止前不久出现的未同行评审同期 arXiv 工作",
+        "使用高成本算力外的轻量分析或严谨的负向实证发现"
+      ],
+      "specialFlags": [
+        "confidence_1_5",
+        "ethics_flag",
+        "openreview_public_discussion",
+        "reproducibility_statement"
+      ],
+      "coverLetterRequired": false,
+      "coverLetterElements": [],
+      "rebuttalNotes": [
+        "ICLR 允许讨论期内上传修订版 PDF 并高亮改动，回复信须注明修订后精确章节与页码。",
+        "OpenReview 讨论全程公开，措辞应专业透明、面向审稿人与领域主席（AC）双向可读。"
+      ]
+    },
+    {
+      "id": "iclr-2027",
+      "name": "ICLR 2027（1–4 新刻度）",
+      "venueType": "conference",
+      "peerReviewModel": "double-blind-openreview",
+      "pageLimit": {
+        "mainPages": 9,
+        "excludesRefsAppendix": true,
+        "note": "以 ICLR 2027 官方 CFP 模板为准；参考文献与附录不计入正文"
+      },
+      "overallScale": {
+        "type": "numeric",
+        "values": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "labels": {
+          "4": "Clear Accept",
+          "3": "Leaning Accept",
+          "2": "Leaning Reject",
+          "1": "Clear Reject"
+        }
+      },
+      "dimensions": [
+        {
+          "id": "soundness",
+          "name": "Soundness",
+          "scale": "1-3",
+          "description": "1=存在难以解决的重大隐患，2=存在可修复的次要问题，3=无实质严谨性隐患"
+        },
+        {
+          "id": "presentation",
+          "name": "Presentation",
+          "scale": "1-3",
+          "description": "1=难以理解，2=大体可读但局部吃力，3=清晰流畅"
+        },
+        {
+          "id": "informativeness",
+          "name": "Informativeness",
+          "scale": "1-3",
+          "description": "替代旧版 Contribution：1=几乎无新知，2=有意思或有用的新知，3=显著深化对问题的理解"
+        }
+      ],
+      "fatalRejectReasons": [
+        "Soundness 存在难以在讨论期修复的结构性硬伤（如错误证明、严重泄露、核心假设不成立）",
+        "Informativeness 低：缺乏清晰科学洞察、仅堆砌增量技巧且无法解释为何有效",
+        "违反双盲、Prompt Injection 或未如实遵守 LLM 使用与学术诚信规则"
+      ],
+      "notValidRejectReasons": [
+        "未刷新特定榜单 SOTA，只要在 Informativeness 上提供扎实的机制理解或经验证据",
+        "未对比临近截稿的同期未评审 arXiv 预印本",
+        "诚实报告失败边界与局限性"
+      ],
+      "specialFlags": [
+        "confidence_1_4",
+        "ethics_flag",
+        "openreview_public_discussion",
+        "three_part_review_structure"
+      ],
+      "coverLetterRequired": false,
+      "coverLetterElements": [],
+      "rebuttalNotes": [
+        "新 1–4 刻度取消了旧版细颗粒中间档，大量稿件初始落在 2 分（Leaning Reject），Rebuttal 必须逐一击破 Critical Weaknesses 才可能推动 2→3。",
+        "重点提升 Soundness（修复可验证隐患）与 Informativeness（把核心洞察和实验结论讲透）。"
+      ]
+    },
+    {
+      "id": "cvpr",
+      "name": "CVPR（2025–2026）",
+      "venueType": "conference",
+      "peerReviewModel": "double-blind",
+      "pageLimit": {
+        "mainPages": 8,
+        "excludesRefsAppendix": true,
+        "note": "正文严格限 8 页（双栏），参考文献不计入，补充材料单独提交"
+      },
+      "overallScale": {
+        "type": "numeric",
+        "values": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "labels": {
+          "6": "Strong Accept",
+          "5": "Accept",
+          "4": "Borderline Accept",
+          "3": "Borderline Reject",
+          "2": "Reject",
+          "1": "Strong Reject"
+        }
+      },
+      "dimensions": [
+        {
+          "id": "technical_quality",
+          "name": "Technical Quality & Correctness",
+          "scale": "qualitative",
+          "description": "技术方案正确性、实验充分性与消融归因"
+        },
+        {
+          "id": "novelty",
+          "name": "Novelty & Significance",
+          "scale": "qualitative",
+          "description": "创新性、问题重要性及视觉领域潜在影响"
+        },
+        {
+          "id": "clarity",
+          "name": "Clarity & Reproducibility",
+          "scale": "qualitative",
+          "description": "写作清晰度、视觉对比真实性与实现细节完备度"
+        }
+      ],
+      "fatalRejectReasons": [
+        "超过 8 页正文硬限或擅自改动官方 LaTeX 间距/字号（直接 Desk Reject）",
+        "定性视觉对比图涉嫌不当剪裁、修图或与基线不在同一推理条件下对比",
+        "缺少核心消融实验、未在标准基准或真实场景验证泛化能力"
+      ],
+      "notValidRejectReasons": [
+        "投稿阶段未承诺开源代码（CVPR 官方明文规定不得仅因未提供代码一票否决）",
+        "未与投稿前近期未同行评审的 arXiv 预印本对比",
+        "未在全部榜单拿下第一名，但具有清晰方法洞见、效率优势或新问题定义"
+      ],
+      "specialFlags": [
+        "confidence_1_5",
+        "ethics_flag",
+        "strict_8_page_limit",
+        "one_page_rebuttal"
+      ],
+      "coverLetterRequired": false,
+      "coverLetterElements": [],
+      "rebuttalNotes": [
+        "CVPR Rebuttal 通常严控 1 页 PDF（含新图/表），必须高度凝练，先回应共性核心质疑再分点回复各审稿人。",
+        "补充新实验须保持与正文完全一致的评价指标与数据集划分，避免引入新口径混乱。"
+      ]
+    },
+    {
+      "id": "ieee-transactions",
+      "name": "IEEE Transactions 系列期刊",
+      "venueType": "journal",
+      "peerReviewModel": "single-blind-or-double-blind",
+      "pageLimit": {
+        "mainPages": null,
+        "excludesRefsAppendix": false,
+        "note": "各刊页数上限不同（常见初稿 12–16 页双栏，超页收超页费），以具体 Transactions 官网为准"
+      },
+      "overallScale": {
+        "type": "categorical",
+        "values": [
+          "Accept",
+          "Minor Revision",
+          "Major Revision",
+          "Reject and Resubmit",
+          "Reject"
+        ],
+        "labels": {
+          "Accept": "直接录用",
+          "Minor Revision": "小修",
+          "Major Revision": "大修",
+          "Reject and Resubmit": "拒稿重投",
+          "Reject": "拒稿"
+        }
+      },
+      "dimensions": [
+        {
+          "id": "originality",
+          "name": "Originality & Technical Depth",
+          "scale": "qualitative",
+          "description": "理论深度、工程创新与区别于既有会议版的实质增量"
+        },
+        {
+          "id": "validation",
+          "name": "Experimental / Theoretical Validation",
+          "scale": "qualitative",
+          "description": "数学推导完备度、统计显著性、复杂度与鲁棒性验证"
+        },
+        {
+          "id": "presentation",
+          "name": "Organization & Writing",
+          "scale": "qualitative",
+          "description": "符号体系一致性、图表规范与参考文献完备度"
+        }
+      ],
+      "fatalRejectReasons": [
+        "相对本人已发表会议论文缺乏实质新扩展（多数 IEEE 刊要求显著新增理论/实验内容并透明说明）",
+        "理论定理缺少完整证明或实验对比明显落后于近两年主流强基线",
+        "超出期刊征稿范围（Out of Scope）或存在重复发表/文本重叠超标"
+      ],
+      "notValidRejectReasons": [
+        "审稿人强制要求引用与本文无关的特定文献（违反 COPE 与 IEEE 出版伦理）",
+        "工程系统/实证研究未包含纯形式化定理（若目标刊明确接受系统实证类稿件）"
+      ],
+      "specialFlags": [
+        "response_letter_mandatory",
+        "tracked_changes_pdf",
+        "conference_extension_disclosure"
+      ],
+      "coverLetterRequired": true,
+      "coverLetterElements": [
+        "稿件标题、文章类型与 1–2 句核心科学发现摘要",
+        "与目标期刊定位、读者群及近期发表主题的契合度说明",
+        "原创性声明（未一稿多投、未在审、全体作者同意提交）",
+        "利益冲突、伦理审批、预印本/专利状态与生成式 AI 使用摘要",
+        "客观中立的推荐审稿人或合理回避审稿人名单及理由（可选）"
+      ],
+      "rebuttalNotes": [
+        "返修须提交自包含 Point-by-Point Response Letter 及高亮修订版稿件，逐条对应审稿人编号与页行号。",
+        "若为会议论文扩展版，须在 Cover Letter 与引言清晰列出新增贡献比例与具体章节。"
+      ]
+    },
+    {
+      "id": "nature-flagship",
+      "name": "Nature Portfolio 旗舰刊（Nature / Nature 子刊高选择性轨）",
+      "venueType": "journal",
+      "peerReviewModel": "single-blind-or-double-blind-optional-tpr",
+      "pageLimit": {
+        "mainPages": null,
+        "excludesRefsAppendix": true,
+        "note": "以字数与图数为主（如 Nature Article 正文常建议约 3,000–4,000 词、4–6 主图，具体以各子刊指南为准）"
+      },
+      "overallScale": {
+        "type": "categorical",
+        "values": [
+          "Accept",
+          "Accept in Principle",
+          "Minor Revision",
+          "Major Revision",
+          "Reject"
+        ],
+        "labels": {
+          "Accept": "正式录用",
+          "Accept in Principle": "原则性录用（待格式/合规定稿）",
+          "Minor Revision": "小修",
+          "Major Revision": "大修",
+          "Reject": "拒稿"
+        }
+      },
+      "dimensions": [
+        {
+          "id": "conceptual_advance",
+          "name": "Conceptual Advance & Broad Interest",
+          "scale": "qualitative",
+          "description": "跨学科重大概念突破与广泛读者吸引力"
+        },
+        {
+          "id": "rigor",
+          "name": "Methodological Rigor & Controls",
+          "scale": "qualitative",
+          "description": "对照完备性、统计效力、独立重复与因果证据链"
+        },
+        {
+          "id": "transparency",
+          "name": "Data, Code & Reporting Transparency",
+          "scale": "qualitative",
+          "description": "原始数据/代码公开程度、Reporting Summary 与伦理合规"
+        }
+      ],
+      "fatalRejectReasons": [
+        "仅属渐进式改进而缺乏跨学科广义意义或核心机制突破（常在编辑初审即 Desk Reject）",
+        "缺少独立验证队列/关键阴阳性对照，或存在原始图像合规硬伤与统计伪重复",
+        "数据与代码可用性不达标、伦理批件不完整或拒绝填写 Reporting Summary"
+      ],
+      "notValidRejectReasons": [
+        "审稿人提出超出研究核心范围的无限加实验要求（可与编辑沟通界定必要修回边界）",
+        "合理报告阴性亚组或方法适用边界"
+      ],
+      "specialFlags": [
+        "transparent_peer_review_2025",
+        "reporting_summary",
+        "source_data_required",
+        "editor_desk_triage"
+      ],
+      "coverLetterRequired": true,
+      "coverLetterElements": [
+        "稿件标题、文章类型与 1–2 句核心科学发现摘要",
+        "与目标期刊定位、读者群及近期发表主题的契合度说明",
+        "原创性声明（未一稿多投、未在审、全体作者同意提交）",
+        "利益冲突、伦理审批、预印本/专利状态与生成式 AI 使用摘要",
+        "客观中立的推荐审稿人或合理回避审稿人名单及理由（可选）"
+      ],
+      "rebuttalNotes": [
+        "Nature 主刊自 2025 年 6 月起对新投稿全面推行透明同行评议（Transparent Peer Review, TPR），录用论文将公开发表匿名/署名审稿意见与作者回复信。",
+        "撰写回复信须默认其未来会公开发表：全程保持专业克制、论据自包含、不得泄露未脱敏第三方隐私或发表情绪化抨击。"
+      ]
+    },
+    {
+      "id": "scientific-reports",
+      "name": "Scientific Reports（可靠性轨开放获取期刊）",
+      "venueType": "journal",
+      "peerReviewModel": "single-blind",
+      "pageLimit": {
+        "mainPages": null,
+        "excludesRefsAppendix": true,
+        "note": "无严格页数硬限（建议正文精炼可读，通常参考不超过约 4,500 词指导值）"
+      },
+      "overallScale": {
+        "type": "categorical",
+        "values": [
+          "Accept",
+          "Minor Revision",
+          "Major Revision",
+          "Reject"
+        ],
+        "labels": {
+          "Accept": "录用",
+          "Minor Revision": "小修",
+          "Major Revision": "大修",
+          "Reject": "拒稿"
+        }
+      },
+      "dimensions": [
+        {
+          "id": "scientific_validity",
+          "name": "Scientific Validity & Technical Soundness",
+          "scale": "qualitative",
+          "description": "实验设计、对照、统计方法与数据解读是否科学可靠"
+        },
+        {
+          "id": "ethics_compliance",
+          "name": "Ethics & Reporting Compliance",
+          "scale": "qualitative",
+          "description": "涉人/动物伦理审批、知情同意、数据可用性与报告规范"
+        },
+        {
+          "id": "clarity",
+          "name": "Clarity & Reproducibility",
+          "scale": "qualitative",
+          "description": "方法描述是否足以支撑同行独立复现"
+        }
+      ],
+      "fatalRejectReasons": [
+        "方法学或统计分析存在根本错误，导致数据无法支撑论文结论",
+        "缺少必要伦理审批声明、知情同意、动物实验 ARRIVE 信息或数据可用性说明",
+        "抄袭、图像操纵、编造文献或数据与结论严重矛盾"
+      ],
+      "notValidRejectReasons": [
+        "以主观“重要性不足”“创新度不够高”或“读者兴趣有限”为由拒稿（Scientific Reports 官方明文仅按科学可靠性评判）",
+        "发表严谨的阴性结果或重复验证性研究"
+      ],
+      "specialFlags": [
+        "soundness_only_track",
+        "data_availability_mandatory",
+        "ethics_statement_mandatory"
+      ],
+      "coverLetterRequired": true,
+      "coverLetterElements": [
+        "稿件标题、文章类型与 1–2 句核心科学发现摘要",
+        "与目标期刊定位、读者群及近期发表主题的契合度说明",
+        "原创性声明（未一稿多投、未在审、全体作者同意提交）",
+        "利益冲突、伦理审批、预印本/专利状态与生成式 AI 使用摘要",
+        "客观中立的推荐审稿人或合理回避审稿人名单及理由（可选）"
+      ],
+      "rebuttalNotes": [
+        "回复信应紧扣方法可靠性、统计严谨性与可复现细节；如遇审稿人以“创新度不高”要求拒稿，可礼貌援引期刊 Reliability-only 评审标准与编辑沟通。"
+      ]
+    }
+  ]
+}

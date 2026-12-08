@@ -24,9 +24,15 @@
 | 训练曲线、权重在哪、取回失败 | [live-metrics.js](../../../desktop/src/live-metrics.js) 解析运行日志，[tensorboard-reader.js](../../../desktop/src/tensorboard-reader.js) 读取事件；[model-files.js](../../../desktop/src/model-files.js) 的 `record / fetch / verify` 登记、取回并校验 checkpoint，[model-drive.js](../../../desktop/src/model-drive.js) 核对网盘文件，[drive-desktop.js](../../../desktop/src/drive-desktop.js) 处理仅在线状态。 |
 | 开跑前静态预检与评估结果契约校验 | [research-preflight.js](../../../desktop/src/research-preflight.js) 的 `checkSnapshot` 在 `Research._review` 拦截语法错误和冲突标记；`validateMetricsContract` 在 `Research._run` 校验门槛键、协议 `trials`、固定预算 `budgetKey` 和 `SUPER_AGENT_SEED`，契约不符或读取失败自动回退 `_recoverToChange` 修复（租机仍须二次批准）。测试 `research-preflight.test.js`。 |
 
+**立项前审查**　[research-compliance.js](../../../desktop/src/research-compliance.js) 的 `validateCompliance` 核对人体、动物、敏感个人数据和高风险算法四项声明。有风险时，`Research.confirm` 要求正式审批机构、批件号及方案版本，未完成的声明会保留以供补录。复用许可证提醒和功效估算存入研究状态。研究页可计算两组均值、两组比例、相关性的样本量与最小可检测效应；分配比按第二组除以第一组，脱落率按组上调人数。复杂设计需用专用统计软件复核。
+
+**预审与预注册**　[research-mock-review.js](../../../desktop/src/research-mock-review.js) 从[七套评分卡](../../../desktop/src/data/review-rubrics.json)生成预审要求并校验答复。`research:mock-review` 由路线图作者以外的 AI 执行，结果与方案身份保存在 `mockReviews`。`research:design-update` 可记录预审、功效或预注册的跳过理由；`research:power-calc` 保存参数与结果。`research:export-prereg` 基于 [research-method.freeze](../../../desktop/src/research-method.js) 生成 OSF / Registered Report Stage 1 的 JSON 和 Markdown，可导出匿名视图。正式注册需向目标平台提交，本地导出保留冻结时间和当时是否已有结果。应用的调研与研究界面见 [research-design.js](../../../desktop/src/renderer/research-design.js)。
+
 **导出组会简报**　研究页的按钮用 `floors:document` 的 `export-brief` 动作，将当前轮次、指标与调研进度交给 [progress-brief.js](../../../desktop/src/progress-brief.js) 的 `writeProgressBrief` 生成 HTML。
 
 **排查「训练停下了」**　从 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `research:view` 看 `state.ask`、`pivot`、最近一轮和机器信息。方向判断查 `signal`，等待设备查 `SlotLedger.claim`，已开跑查 `Machines.status`；应用重启从 `Research.restore` 检查已有作业。每房轮次保存在应用数据目录的 `research/<需求 ID>.json`。修改轮次结构时一并检查 [写作的实测证据入口](../writing/agent.md)，让旧项目、失败尝试和接手前的记录都读得回来。
+
+新入口的定向回归见 [research-design-gates.test.js](../../../desktop/test/research-design-gates.test.js) 与 [survey-providers.test.js](../../../desktop/test/survey-providers.test.js)。
 
 从仓库根目录运行对应回归：
 

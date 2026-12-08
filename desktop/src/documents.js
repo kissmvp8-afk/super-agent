@@ -296,6 +296,18 @@ class Documents extends FloorRuns {
   // 领域现状 (field-papers.js): after the deep research, before the first comparison. The newest related papers are read and the
   // research lead judges whether the direction is still worth doing. 「值得做」 that the critic does not dispute goes straight on;
   // anything else waits for the person on the board (answerField). Returns false while the floor waits.
+  updateFraming(folder,id,input) {
+    const state=this._document(folder,id);
+    if(state.template!=='survey' || this.running(id)) throw Error('请在调研暂停时登记选题压测');
+    state.framing={...require('./research-framing').validateFraming(input),at:Date.now()};
+    this.save(state);
+    return state;
+  }
+  exportPrismaSLog(folder,id) {
+    const state=this._document(folder,id);
+    if(state.template!=='survey') throw Error('这不是调研文稿');
+    return require('./research-framing').exportPrismaSLog(state);
+  }
   async fieldFirst(s, signal) {
     if (s.template !== 'survey' || !this.fieldReview || s.step !== 'draft' || s.paper) return true;
     if (s.field?.status === 'done') return true;
@@ -307,7 +319,13 @@ class Documents extends FloorRuns {
     const deep = this._reportForResearch(s);
     let r;
     try {
-      r = await this.fieldReview(s, deep, signal, stage => { Object.assign(s.field, stage); this.save(s); });
+      r = await this.fieldReview(s, deep, signal, stage => {
+        if(stage.searchEvent) (s.prismaSearch ??=[]).push(stage.searchEvent);
+        else if(stage.searchBatch) (s.prismaBatches ??=[]).push(stage.searchBatch);
+        else if(stage.screeningBatch) (s.prismaScreening ??=[]).push(...stage.screeningBatch);
+        else Object.assign(s.field,stage);
+        this.save(s);
+      });
     } catch (error) {
       if (signal.aborted) { delete s.field; this.save(s); throw error; }
       s.field = { ...s.field, status: 'failed', error: String(error?.message || error).slice(0, 200), at: Date.now() };

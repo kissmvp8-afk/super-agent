@@ -685,7 +685,20 @@ async function fetchOpenReviewCritiques(forumId, fetcher = fetch) {
 }
 
 // ---- Citation Snowballing (forward citing works & common foundational references via OpenAlex) -----------------------------
-async function snowballCitations(seedPapers = [], fetcher = fetch, { limit = 8 } = {}) {
+async function snowballCitations(seedPapers = [], fetcher = fetch, { limit = 8, onSearch, signal } = {}) {
+  const query = async (filter, n, sorted = false) => {
+    const url = new URL('https://api.openalex.org/works');
+    url.searchParams.set('filter', filter);
+    url.searchParams.set('per-page', String(n));
+    if (sorted) url.searchParams.set('sort','cited_by_count:desc');
+    const event = {date:new Date().toISOString(),database:'openalex',query:filter,limit:n,
+      requests:[{resource:url.pathname,params:Object.fromEntries(url.searchParams)}]};
+    let data;
+    try { data = await getJson(url.href, { fetcher, retries: 0 }); }
+    catch (error) { onSearch?.({...event,status:signal?.aborted?'cancelled':'failed',retrieved:null,totalHits:null});throw error; }
+    onSearch?.({...event,status:'searched',retrieved:data.results?.length ?? null,totalHits:data.meta?.count ?? null});
+    return data;
+  };
   const out = [];
   const seeds = seedPapers.filter(p => p.doi || p.arxiv).slice(0, 4);
   for (const seed of seeds) {
@@ -694,15 +707,12 @@ async function snowballCitations(seedPapers = [], fetcher = fetch, { limit = 8 }
       const doi = seed.doi || (arxivId ? '10.48550/arXiv.' + arxivId : '');
       if (!doi) continue;
       const filter = 'doi:https://doi.org/' + doi;
-      const meta = await getJson('https://api.openalex.org/works?filter=' + encodeURIComponent(filter) + '&per-page=1', { fetcher, retries: 0 });
+      const meta = await query(filter, 1);
       const work = meta.results?.[0];
       if (!work?.id) continue;
       const shortId = work.id.replace(/^https:\/\/openalex\.org\//, '');
       // Forward citations: newer papers citing this seed (most cited first)
-      const citing = await getJson(
-        'https://api.openalex.org/works?filter=' + encodeURIComponent('cites:' + shortId) + '&sort=cited_by_count:desc&per-page=' + Math.min(limit, 6),
-        { fetcher, retries: 0 },
-      );
+      const citing = await query('cites:' + shortId, Math.min(limit, 6), true);
       for (const w of citing.results || []) {
         out.push({
           kind: 'paper', relation: 'citing_seed', seedTitle: seed.title,
@@ -716,10 +726,7 @@ async function snowballCitations(seedPapers = [], fetcher = fetch, { limit = 8 }
       // Backward foundational references (top classic refs even if >3 years old)
       const refs = (work.referenced_works || []).slice(0, 5).map(r => r.replace(/^https:\/\/openalex\.org\//, '')).filter(Boolean);
       if (refs.length) {
-        const refWorks = await getJson(
-          'https://api.openalex.org/works?filter=' + encodeURIComponent('openalex_id:' + refs.join('|')) + '&sort=cited_by_count:desc&per-page=4',
-          { fetcher, retries: 0 },
-        );
+        const refWorks = await query('openalex_id:' + refs.join('|'), 4, true);
         for (const w of refWorks.results || []) {
           out.push({
             kind: 'paper', relation: 'foundational_ref', seedTitle: seed.title, foundational: true,
@@ -731,7 +738,7 @@ async function snowballCitations(seedPapers = [], fetcher = fetch, { limit = 8 }
           });
         }
       }
-    } catch { /* snowballing is additive and never blocks */ }
+    } catch { signal?.throwIfAborted(); /* snowballing is additive */ }
   }
   return out;
 }
@@ -769,7 +776,7 @@ function shortQuery(q, role = 'code') {
   return words.slice(0, 3).join(' ');
 }
 
-async function searchMultiPlatform({ goal, queries = [], counterQueries = [], platformQueries = {}, platforms = null, preferences = null, limitPerPlatform = 6, from = new Date().getFullYear() - 3, fetcher = fetch, tokens = {}, cache = null, signal } = {}) {
+async function searchMultiPlatform({ goal, queries = [], counterQueries = [], platformQueries = {}, platforms = null, preferences = null, limitPerPlatform = 6, from = new Date().getFullYear() - 3, fetcher = fetch, tokens = {}, cache = null, signal, onSearch } = {}) {
   const topic = classifyTopic(goal, { kind: platformQueries.kind });
   const basePlatforms = platforms === null ? topic.recommendedPlatforms : platforms;
   const preferred = preferences && typeof preferences.preferredFor === 'function'
@@ -787,7 +794,13 @@ async function searchMultiPlatform({ goal, queries = [], counterQueries = [], pl
   const search = async (id, q) => {
     const cacheKey = 'v2:' + id + ':' + from + ':' + limitPerPlatform + ':' + q.toLowerCase();
     const cached = cache?.get(cacheKey);
-    const found = cached || await CONNECTORS[id](q, limitPerPlatform, from, fetcher, tokens);
+    let found;
+    try {
+      found = cached || await CONNECTORS[id](q, limitPerPlatform, from, fetcher, tokens);
+    } finally {
+      onSearch?.({date:new Date().toISOString(),database:id,query:q,since:from,limit:limitPerPlatform,retrieved:found?.length ?? null,
+        status:cached?'cache':found?'searched':signal?.aborted?'cancelled':'failed'});
+    }
     if (!cached && found.length) cache?.set(cacheKey, found);
     return found;
   };

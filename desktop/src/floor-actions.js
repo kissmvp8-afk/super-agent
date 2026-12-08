@@ -231,6 +231,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     return seeds.slice(0,60);
   };
   const externalFetch=(...args)=>{if(expertServices.offline?.())throw Error('当前处于离线模式');return fetcher(...args);};
+  const academic = new (require('./survey-providers').AcademicProviderRegistry)({secrets:credentials,fetchImpl:externalFetch});
   const drive=new (require('./model-drive').DriveVerification)({keys:credentials,open:openBrowser,fetcher:externalFetch,client:settings.value?.driveClientId || process.env.SUPER_AGENT_DRIVE_CLIENT_ID});
   drive.folder=()=>settings.modelStore.folder;drive.binding=settings.value?.driveBinding;
   const models=new (require('./model-files').ModelFiles)({floors,settings,machines,drive,changed,confirmWrite:allowWrite,chooseFolder:pickFolder,onlineOnly:require('./drive-desktop').onlyOnline,notify,
@@ -816,7 +817,10 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const light = prompt => offices.call(runner, prompt, s.folder, s.request, '读论文', signal, 'draft');
       const inquiry = require('./research-guidance');
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
-      const indexes = fp.indexesFor({ keyOf, scholar: scholarForRun(signal, () => documents.stop(s.request)) });
+      const indexes = fp.indexesFor({ keyOf, academic, scholar: scholarForRun(signal, () => documents.stop(s.request)) });
+      const onSearch = event => onStage({searchEvent:event});
+      const onBatch = batch => onStage({searchBatch:batch});
+      const onScreen = notes => onStage({screeningBatch:notes.map(n=>({date:new Date().toISOString(),title:n.title,source:n.link,depth:n.depth,action:n.reading?.action || 'unrecorded',reason:n.reading?.reason || ''}))});
       const catalogue = { indexes: Object.fromEntries(Object.keys(indexes).map(id => [id, fp.INDEX_NAMES[id]])), platforms: Object.keys(surveySources.CONNECTORS), web: Boolean(searchWithAIs) };
       const propose = async ({ remaining, critic = null, needsSources = false, history = [] }) => {
         const context = { ...catalogue, remaining, critic, needsSources, history };
@@ -825,7 +829,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           if (!history.length && plan.action !== 'search') throw Error('首轮调研需要先查证，不能直接宣布结束');
           return plan;
         };
-        const out = await offices.draft('research', inquiry.planPrompt(s.goal, context), s.folder, s.request, '安排查证路线', signal,
+        const out = await offices.draft('research', inquiry.planPrompt(s.goal, context) + (s.framing ? '\n本项目已登记的构题与跨词反查：'+JSON.stringify(s.framing) : ''), s.folder, s.request, '安排查证路线', signal,
           { check });
         return check(out.text);
       };
@@ -855,18 +859,27 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       // AI 联网检索 (ai-web-search.js): the search each installed AI program carries itself, at the same time as the indexes. Its
       // papers are merged into the index results; its other links join the platform findings below.
       const aiRun = {};
+      function webSearchUpdate(queries, event) {
+        aiRun[event.name] = event.state;
+        onStage({ ai: { ...aiRun } });
+        if (event.state === 'done' || event.state === 'failed') {
+          onSearch({ date: new Date().toISOString(), database: 'AI 联网 · ' + event.name,
+            query: queries.join('\n'), retrieved: event.state === 'done' ? event.count : null,
+            totalHits: null, status: event.state === 'done' ? 'searched' : 'failed' });
+        }
+      }
       const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ goal: s.goal, queries: searchPlan.webQueries, signal,
         check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence,
-        onEngine: e => { aiRun[e.name] = e.state; onStage({ ai: { ...aiRun } }); } }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
+        onEngine: e => webSearchUpdate(searchPlan.webQueries, e) }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
       aiSearch.catch(() => {});   // read below; a stop while the indexes are searched must not leave it unhandled
       const [found, platformResult] = await Promise.all([
         fp.find({
           extraGroups: aiSearch.then(r => r?.groups || [], () => []),
-          queries: [...new Set([...queries, ...counterQueries])], reportLinks: linkCheck.live, seedPapers, limit: searchPlan.limit, since: searchPlan.since, fetcher, snowball: searchPlan.snowball, allowUnavailable: true, cache, signal,
+          queries: [...new Set([...queries, ...counterQueries])], reportLinks: linkCheck.live, seedPapers, limit: searchPlan.limit, since: searchPlan.since, fetcher, snowball: searchPlan.snowball, allowUnavailable: true, cache, signal, onSearch, onBatch,
           indexes: Object.fromEntries(searchPlan.indexes.map(id => [id, indexes[id]])),
         }),
         surveySources.searchMultiPlatform({
-          goal: s.goal, queries, counterQueries, platformQueries, platforms: searchPlan.platforms, from: searchPlan.since, preferences: prefs, fetcher, cache, signal,
+          goal: s.goal, queries, counterQueries, platformQueries, platforms: searchPlan.platforms, from: searchPlan.since, preferences: prefs, fetcher, cache, signal, onSearch,
         }).catch(() => ({ topic: surveySources.classifyTopic(s.goal, { kind: platformQueries.kind }), items: [], diagnostics: [], vulnerabilities: [], platformQueries })),
       ]);
       signal.throwIfAborted();
@@ -889,6 +902,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const notes = await fp.studyInPasses({ goal: s.goal, papers: found.papers, signal, ai: light,
         read: url => require('./public-document').readOfficial(url, 0, true, signal),
         onRead: (read, total) => onStage({ stage: 'read', found: found.found, total, read, down: found.down }) });
+      onScreen(notes);
       const watched = [...found.papers];
       // Fetch OpenReview peer-review weaknesses for top OpenReview hits to surface real experimental flaws.
       const openReviewCritiques = [];
@@ -935,22 +949,23 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         collect: async plan => {
           onStage({ stage: 'find', followup: [...plan.queries, ...plan.webQueries], inquiry: { history } });
           const web = searchWithAIs && plan.webQueries.length
-            ? await searchWithAIs({ goal: s.goal, queries: plan.webQueries, signal,
+            ? await searchWithAIs({ goal: s.goal, queries: plan.webQueries, signal, onEngine: e => webSearchUpdate(plan.webQueries, e),
               check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence })
               .catch(error => { if (signal.aborted) throw error; return { groups: [], items: [], tried: [] }; })
             : { groups: [], items: [], tried: [] };
           const [extra, platforms] = await Promise.all([
             fp.find({ queries: [...plan.queries, ...plan.counterQueries], extraGroups: web.groups, exclude: notes.filter(n => n.excerpt).map(n => n.link || n.title), limit: plan.limit, since: plan.since,
               indexes: Object.fromEntries(plan.indexes.map(id => [id, indexes[id]])), fetcher, snowball: plan.snowball,
-              allowUnavailable: true, cache, signal }),
+              allowUnavailable: true, cache, signal, onSearch, onBatch }),
             surveySources.searchMultiPlatform({ goal: s.goal, queries: plan.queries, counterQueries: plan.counterQueries,
-              platformQueries: plan.platformQueries, platforms: plan.platforms, from: plan.since, fetcher, cache, signal })
+              platformQueries: plan.platformQueries, platforms: plan.platforms, from: plan.since, fetcher, cache, signal, onSearch })
               .catch(error => { if (signal.aborted) throw error; return { topic: platformResult.topic, items: [], diagnostics: [], counterLinks: [] }; }),
           ]);
           const fresh = extra.papers;
           watched.push(...fresh);
           const more = await fp.studyInPasses({ goal: s.goal, papers: fresh, signal, ai: light,
             read: url => require('./public-document').readOfficial(url, 0, true, signal), onRead: () => {} });
+          onScreen(more);
           for (const note of more) {
             const key = require('./research-evidence').sourceKey(note.link || note.title);
             const i = notes.findIndex(n => require('./research-evidence').sourceKey(n.link || n.title) === key);
@@ -1039,6 +1054,20 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   void member.startIfPaired().catch(() => {}); // Status and recovery remain available if the local port is busy.
   const research = new Research({
     manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff,
+    surveyDesign:(folder,request)=>{
+      const current=floors.floorOf(folder,request);
+      const notes=[];
+      for(const floor of floors.list(folder)) {
+        if(!current || floor.id===current.id) break;
+        if(floor.template!=='survey') continue;
+        for(const id of floor.requests) {
+          const doc=documents.get(id);
+          if(doc?.folder!==folder || doc.template!=='survey') continue;
+          if(doc.framing || doc.field?.method) notes.push({framing:doc.framing,brief:doc.field?.method?.brief,gaps:doc.field?.gaps});
+        }
+      }
+      return notes;
+    },
     experienceFor,
     onExperience: (state, round) => recordLessons(state.folder, state.request, 'research', round?.title || state.goal, experienceMod.extractFromResearchRound(state, round)),
     dir: path.join(dataDir, 'research'),
@@ -1177,7 +1206,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   // 调研层读论文的设置: how many papers, Google Scholar (browser window) on/off, the optional keys of CORE / IEEE / Springer.
   // A key goes to the system keychain (secrets.js) and never back to the page.
   const papersView = () => ({ member: member.status(), count: settings.surveyPapers, depth: settings.surveyDepth, engine: settings.surveyEngine, counts: require('./settings').SURVEY_PAPERS, scholar: settings.scholarSearch && !scholarGuard?.()?.stoppedReason(), scholarStopped: settings.scholarSearch ? scholarGuard?.()?.stoppedReason() || null : null,
-    keys: Object.fromEntries(require('./field-papers').KEY_IDS.map(id => [id, credentials?.has('papers-' + id) === true])), keychain: credentials?.available?.() !== false });
+    academic:academic.listStatus(), keys: Object.fromEntries(require('./field-papers').KEY_IDS.map(id => [id, credentials?.has('papers-' + id) === true])), keychain: credentials?.available?.() !== false });
   handle('papers:settings', guard(async (action, value, key) => {
     const ids = require('./field-papers').KEY_IDS;
     if (action === 'member-pair') {
@@ -1757,6 +1786,34 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     if (!await research.decideRoadmapReview(owner, item, side)) await research.resolvePivotReview(owner, id(item), side);
     return {ok:true};
   }
+  const designExports=path.join(dataDir,'research-exports');
+  const writeDesignExport=async(request,files,options)=>{
+    const dir=require('./research-design-export').writeExport(designExports,request,files,options);
+    await openArtifact(dir);
+    return {files:[...files.keys()]};
+  };
+  handle('research:mock-review',guard((request,venue)=>research.runMockReview(pivotRequest(project().folder,request),venue)));
+  handle('research:design-update',guard((request,input)=>research.designAudit(pivotRequest(project().folder,request),input)));
+  handle('research:power-calc',guard((request,input)=>research.designAudit(pivotRequest(project().folder,request),{power:input})));
+  handle('research:export-prereg',guard(async(request,opts={})=>{
+    const owner=pivotRequest(project().folder,request);
+    const anonymous = opts.anonymous === true;
+    return writeDesignExport(owner,research.exportPreregistration(owner,{anonymous,extraSensitive:opts.extraSensitive}),{readOnly:anonymous});
+  }));
+  handle('survey:framing-options',guard(()=>{const {frameworks,finer,gaps}=require('./research-framing');return {frameworks,finer,gaps};}));
+  handle('survey:framing-update',guard((request,input)=>documents.updateFraming(project().folder,req(request),input)));
+  handle('survey:export-prisma-s',guard(request=>writeDesignExport(req(request),documents.exportPrismaSLog(project().folder,request))));
+  handle('survey:verify-source',guard(async(request,{provider,kind,value})=>{
+    const doc=documents.get(req(request));
+    if(!doc || doc.folder!==project().folder || doc.template!=='survey') throw Error('找不到本项目调研文稿');
+    if(kind==='issn') return academic.lookupIssn(provider,value);
+    if(kind==='doi') return academic.lookupDoi(provider,value);
+    if(kind==='retraction') return academic.retractionStatus(value);
+    throw Error('未知的核验类型');
+  }));
+  handle('academic-keys:status',guard(()=>academic.listStatus()));
+  handle('academic-keys:set',guard((id,key,options)=>academic.setKey(id,key,options)));
+  handle('academic-keys:remove',guard((id,options)=>academic.removeKey(id,options)));
   handle('research:view', guard(async request => research.view(req(request))));
   handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
   handle('research:start', guard(async request => { research.start(req(request)); return research.view(request); }));
@@ -1968,8 +2025,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     const project = floors.data.projects[folder];
     if (!project) return '';
     return project.floors.filter(f => f.template === 'survey').flatMap(f => f.requests.map(id => documents.get(id)))
-      .filter(s => s?.field?.status === 'done' && s.field.method)
-      .map(s => require('./research-method').surveyText(s.field.method)).join('\n\n').slice(0, 14000)
+      .filter(s => s && (s.field?.status === 'done' && s.field.method || s.framing))
+      .map(s => [s.field?.method ? require('./research-method').surveyText(s.field.method) : '', s.framing ? JSON.stringify(s.framing) : ''].filter(Boolean).join('\n')).join('\n\n').slice(0, 14000)
       + project.floors.filter(f => f.horizon).map(f => require('./research-horizon').text(f.horizon)).join('\n').slice(0, 6000);
   }
   let maintaining=false;
