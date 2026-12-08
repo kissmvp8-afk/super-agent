@@ -56,7 +56,7 @@ function validateFraming(input = {}) {
     crossChecks,
   };
 }
-function exportPrismaSLog(doc) {
+function exportPrismaSLog(doc, { scrub } = {}) {
   const history = doc.prismaSearch || doc.field?.prismaSearch || [];
   const searches = history.map((s) => ({
     date: s.date || null,
@@ -125,7 +125,7 @@ function exportPrismaSLog(doc) {
         '## 选题压测',
         JSON.stringify(r.framing, null, 2),
       ].join('\n\n'),
-    { extraSensitive: [doc.folder].filter(Boolean) }
+    { extraSensitive: [doc.folder].filter(Boolean), scrub }
   );
 }
 module.exports = { frameworks, finer, gaps, skip, validateFraming, exportPrismaSLog };

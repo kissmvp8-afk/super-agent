@@ -1,7 +1,7 @@
 'use strict';
 const { setTimeout: delay } = require('node:timers/promises');
 const { providers } = require('./data/academic-apis-spec.json');
-const { cleanText } = require('./research-design-export');
+const { cleanText, cleanRecord } = require('./research-design-export');
 const { classifyFetchError } = require('./survey-sources');
 const specs = new Map(providers.map((p) => [p.id, p]));
 const keyIds = {
@@ -37,6 +37,7 @@ function diagnostic(id, status, kind) {
         kind,
         label: {
           missing_key: '请先在论文库设置中配置钥匙',
+          keychain_locked: '系统钥匙串暂不可用，可解锁或使用免费数据源',
           invalid_response: '返回数据格式无效',
           network: '网络请求未完成',
           unsupported: '此来源不支持该查询',
@@ -47,7 +48,12 @@ function diagnostic(id, status, kind) {
   return Object.assign(error, {
     code: d.kind,
     diagnosis: d,
-    stopIndex: d.kind === 'missing_key' || status === 401 || status === 403 || status === 429,
+    stopIndex:
+      d.kind === 'keychain_locked' ||
+      d.kind === 'missing_key' ||
+      status === 401 ||
+      status === 403 ||
+      status === 429,
     status,
   });
 }
@@ -150,6 +156,23 @@ class AcademicProviderRegistry {
   listStatus(secrets = this.secrets) {
     return listStatus(secrets);
   }
+  // Used in the main process when queries, a historic log or free-text design are about to leave their source.
+  // Taking a snapshot keeps keychain reads out of the per-paper loop.
+  scrubber({ forExport = false } = {}) {
+    const privateTerms = [];
+    for (const slot of [...Object.values(keyIds), 'academic-scopus-insttoken', 'papers-ieee']) {
+      if (!this.secrets?.has?.(slot)) continue;
+      let key;
+      try {
+        key = this.secrets.get(slot);
+      } catch {
+        if (forExport) throw Error('系统钥匙串暂不可用，解锁后可核对并导出文稿');
+        continue;
+      }
+      if (key) privateTerms.push(key, encodeURIComponent(key), new URLSearchParams({ k: key }).toString().slice(2));
+    }
+    return (value) => cleanRecord(value, { extraSensitive: privateTerms });
+  }
   setKey(id, value, { institution = false } = {}) {
     const slot = institution && id === 'scopus-elsevier' ? 'academic-scopus-insttoken' : !institution && keyIds[id];
     if (!slot || !Object.hasOwn(keyIds, id) || !this.secrets) throw Error('此来源没有可用的钥匙串槽位');
@@ -167,9 +190,15 @@ class AcademicProviderRegistry {
     const p = specs.get(id);
     if (!p) throw Error('未知学术数据源');
     const vault = opts.secrets || this.secrets;
-    const key = keyIds[id] && (vault?.get(keyIds[id]) || (id === 'ieee-xplore' ? vault?.get('papers-ieee') : null));
+    let key, inst;
+    try {
+      key = keyIds[id] && (vault?.get(keyIds[id]) || (id === 'ieee-xplore' ? vault?.get('papers-ieee') : null));
+      inst = id === 'scopus-elsevier' && key ? vault?.get('academic-scopus-insttoken') : null;
+    } catch {
+      if (p.keyRequired) throw diagnostic(id, null, 'keychain_locked');
+      key = null;
+    }
     if (p.keyRequired && !key) throw diagnostic(id, null, 'missing_key');
-    const inst = id === 'scopus-elsevier' && key ? vault?.get('academic-scopus-insttoken') : null;
     const fetchImpl = opts.fetchImpl || this.fetchImpl,
       signal = opts.signal;
     const fetcher = async (address, init = {}) => {

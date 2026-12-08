@@ -283,7 +283,7 @@ function preregMarkdown(r) {
     section('伦理审批与复用许可', r.compliance),
   ].join('\n\n');
 }
-function exportPreregistration(state, { anonymous = false, extraSensitive = [], now = Date.now() } = {}) {
+function exportPreregistration(state, { anonymous = false, extraSensitive = [], now = Date.now(), scrub } = {}) {
   const saved = state.preregistration || preregSnapshot(state, now),
     { identity, ...design } = saved.design;
   const compliance = saved.compliance && validateCompliance(saved.compliance).compliance;
@@ -328,6 +328,7 @@ function exportPreregistration(state, { anonymous = false, extraSensitive = [], 
   return checkedPair('preregistration.json', 'preregistration-osf.md', record, preregMarkdown, {
     anonymous,
     extraSensitive: privateTerms,
+    scrub,
   });
 }
 module.exports = {

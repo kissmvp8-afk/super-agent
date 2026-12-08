@@ -447,6 +447,14 @@ test('桌面 IPC 只返回凭据状态，在当前项目导出匿名预注册和
     (await call('survey:verify-source', survey, { kind: 'doi', provider: 'crossref', value: doi })).doi,
     doi
   );
+  const legacy = app.documents.get(survey);
+  legacy.prismaSearch = [
+    { database: 'ieee', query: 'legacy ' + specimen('ieee-xplore'), status: 'searched', retrieved: 0 },
+  ];
+  app.documents.save(legacy);
+  const privatePlan = app.research.get(study);
+  privatePlan.roadmap.notes = '用户输入的凭据 ' + encodeURIComponent(specimen('ieee-xplore'));
+  app.research.save(privatePlan);
   await call('survey:framing-update', survey, { status: 'skipped', reason: '探索性检索' });
   await call('survey:export-prisma-s', survey);
   assert.deepEqual(fs.readdirSync(opened[0]).sort(), ['prisma-s-search-log.json', 'prisma-s-search-log.md']);
@@ -465,6 +473,9 @@ test('桌面 IPC 只返回凭据状态，在当前项目导出匿名预注册和
   if (process.platform !== 'win32')
     assert.equal(fs.statSync(path.join(opened[1], 'preregistration.json')).mode & 0o222, 0);
   assert.ok(JSON.parse(fs.readFileSync(path.join(opened[1], 'preregistration.json'))).anonymous);
+  for (const folder of opened)
+    for (const file of fs.readdirSync(folder))
+      assert.doesNotMatch(fs.readFileSync(path.join(folder, file), 'utf8'), /fixture-ieee/);
   await call('academic-keys:remove', 'ieee-xplore');
   assert.equal((await call('academic-keys:status')).find((p) => p.id === 'ieee-xplore').keyConfigured, false);
   folder = path.join(dir, 'other');

@@ -19,7 +19,7 @@ function cleanRecord(value, options) {
   return value;
 }
 function checkedPair(jsonName, mdName, record, markdown, options) {
-  const safe = cleanRecord(record, options);
+  const safe = cleanRecord(options?.scrub ? options.scrub(record) : record, options);
   const files = new Map([
     [jsonName, JSON.stringify(safe, null, 2) + '\n'],
     [mdName, markdown(safe) + '\n'],
@@ -42,4 +42,4 @@ function writeExport(root, request, files, { readOnly = false } = {}) {
     throw error;
   }
 }
-module.exports = { cleanText, checkedPair, writeExport };
+module.exports = { cleanText, cleanRecord, checkedPair, writeExport };

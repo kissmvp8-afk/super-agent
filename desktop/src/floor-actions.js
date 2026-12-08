@@ -818,14 +818,15 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const inquiry = require('./research-guidance');
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
       const indexes = fp.indexesFor({ keyOf, academic, scholar: scholarForRun(signal, () => documents.stop(s.request)) });
-      const onSearch = event => onStage({searchEvent:event});
+      const scrubSearch = academic.scrubber();
+      const onSearch = event => onStage({searchEvent:scrubSearch(event)});
       const onBatch = batch => onStage({searchBatch:batch});
-      const onScreen = notes => onStage({screeningBatch:notes.map(n=>({date:new Date().toISOString(),title:n.title,source:n.link,depth:n.depth,action:n.reading?.action || 'unrecorded',reason:n.reading?.reason || ''}))});
+      const onScreen = notes => onStage({screeningBatch:scrubSearch(notes.map(n=>({date:new Date().toISOString(),title:n.title,source:n.link,depth:n.depth,action:n.reading?.action || 'unrecorded',reason:n.reading?.reason || ''})))});
       const catalogue = { indexes: Object.fromEntries(Object.keys(indexes).map(id => [id, fp.INDEX_NAMES[id]])), platforms: Object.keys(surveySources.CONNECTORS), web: Boolean(searchWithAIs) };
       const propose = async ({ remaining, critic = null, needsSources = false, history = [] }) => {
         const context = { ...catalogue, remaining, critic, needsSources, history };
         const check = text => {
-          const plan = inquiry.parsePlan(text, context);
+          const plan = scrubSearch(inquiry.parsePlan(text, context));
           if (!history.length && plan.action !== 'search') throw Error('首轮调研需要先查证，不能直接宣布结束');
           return plan;
         };
@@ -1798,11 +1799,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   handle('research:export-prereg',guard(async(request,opts={})=>{
     const owner=pivotRequest(project().folder,request);
     const anonymous = opts.anonymous === true;
-    return writeDesignExport(owner,research.exportPreregistration(owner,{anonymous,extraSensitive:opts.extraSensitive}),{readOnly:anonymous});
+    return writeDesignExport(owner,research.exportPreregistration(owner,{anonymous,extraSensitive:opts.extraSensitive,scrub:academic.scrubber({forExport:true})}),{readOnly:anonymous});
   }));
   handle('survey:framing-options',guard(()=>{const {frameworks,finer,gaps}=require('./research-framing');return {frameworks,finer,gaps};}));
-  handle('survey:framing-update',guard((request,input)=>documents.updateFraming(project().folder,req(request),input)));
-  handle('survey:export-prisma-s',guard(request=>writeDesignExport(req(request),documents.exportPrismaSLog(project().folder,request))));
+  handle('survey:framing-update',guard((request,input)=>documents.updateFraming(project().folder,req(request),academic.scrubber()(input))));
+  handle('survey:export-prisma-s',guard(request=>writeDesignExport(req(request),documents.exportPrismaSLog(project().folder,request,{scrub:academic.scrubber({forExport:true})}))));
   handle('survey:verify-source',guard(async(request,{provider,kind,value})=>{
     const doc=documents.get(req(request));
     if(!doc || doc.folder!==project().folder || doc.template!=='survey') throw Error('找不到本项目调研文稿');

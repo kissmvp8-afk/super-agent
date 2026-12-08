@@ -303,10 +303,10 @@ class Documents extends FloorRuns {
     this.save(state);
     return state;
   }
-  exportPrismaSLog(folder,id) {
+  exportPrismaSLog(folder,id,options) {
     const state=this._document(folder,id);
     if(state.template!=='survey') throw Error('这不是调研文稿');
-    return require('./research-framing').exportPrismaSLog(state);
+    return require('./research-framing').exportPrismaSLog(state,options);
   }
   async fieldFirst(s, signal) {
     if (s.template !== 'survey' || !this.fieldReview || s.step !== 'draft' || s.paper) return true;
