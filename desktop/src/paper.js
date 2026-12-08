@@ -52,7 +52,7 @@ function options(input = {}) {
 function evidence(floors, folder, id, research) {
   const sources = [],
     experiments = [],
-    facts = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [];
+    facts = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [], methods = [], researchNotes = [];
   let factNumber = 0;
   function addFact(text, info) {
     const id = 'F' + (++factNumber);
@@ -61,6 +61,7 @@ function evidence(floors, folder, id, research) {
   }
   for (const item of floors.room(folder, id)) {
     if (item.template === 'survey') {
+      if (item.package?.method) researchNotes.push({ floor: item.floor, method: item.package.method });
       for (const source of item.package?.sources || [])
         if (typeof source === 'string' && !sources.includes(source)) sources.push(source);
     }
@@ -80,20 +81,23 @@ function evidence(floors, folder, id, research) {
     for (const req of researchFloor.requests) {
       const state = research.get(req);
       if (!state) continue;
+      methods.push({ request: req, rounds: require('./research-method').ledger(state) });
       for (const r of state.rounds || []) {
         if(r.sharedResult)continue;
         for(const [i,trial] of (r.expertTrials||[]).entries())
           attempts.push({request:req,round:r.n,attempt:i+1,status:'待复核',metrics:Object.fromEntries(Object.entries(trial.metrics||{}).filter(([,v])=>Number.isFinite(v)))});
-        for(const id of new Set(r.trace?.attempts||[]))attempts.push({request:req,round:r.n,attempt:id,status:r.executionErrors?.some(e=>e.attempt===id)?'运行出错':r.trace.attempts.at(-1)===id && r.step==='decided'?'已复核':'尚无最终判定'});
+        for(const id of new Set(r.trace?.attempts||[]))attempts.push({request:req,round:r.n,attempt:id,status:r.executionErrors?.some(e=>e.attempt===id)?'运行出错':r.trace.attempts.at(-1)===id && r.step==='decided' && r.critique?.verdict!=='changes'?'已复核':'尚无最终判定'});
         for (const err of r.executionErrors || []) executions.push({request:req, round:r.n, ...err});
       }
       if (state.protocol) registers.push({...protocol.manifest(state.protocol,state.rounds.flatMap(r=>(r.observations||[]).map(a=>({...a,round:r.n})))),request:req});
       if (state.status !== 'done') continue;
       const thresholds = state.roadmap?.thresholds || [];
       const rounds = state.rounds.filter(r=>!r.sharedResult)
-        .filter((r) => r.step === 'decided' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
+        .filter((r) => r.step === 'decided' && r.critique?.verdict !== 'changes' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
         .map((r) => ({
-          n: r.n, imported:r.imported===true, sources:r.sources||[], checkpoint:r.checkpoint || r.trace?.commit || null,
+          n: r.n, imported:r.imported===true, sources:r.sources||[],
+          ...(r.comparison ? { comparisonScope: ({ confirmed: '正式验证的单次实测', screened: '候选初筛', incomparable: '与正式比较条件不符' })[r.comparison.result] || '待确认候选的单次实测' } : {}),
+          checkpoint:r.checkpoint || r.trace?.commit || null,
           attempt:r.trace?.attempts?.at(-1) || null,
           metrics: Object.fromEntries(Object.entries(r.data.metrics).filter(([, v]) => Number.isFinite(v))),
           curves: r.data.curves || {},
@@ -107,8 +111,8 @@ function evidence(floors, folder, id, research) {
       for (const r of rounds)
         for (const [key, value] of Object.entries(r.metrics)) {
           const t = thresholds.find((t) => t.key === key);
-          const text = name + (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮的' + (t?.label || key) + '为 ' + value + (t?.unit || '');
-          addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: '',
+          const text = name + (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '') + '的' + (t?.label || key) + '为 ' + value + (t?.unit || '');
+          addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: r.comparisonScope || '',
             origin: r.imported ? 'takeover' : 'machine', sources: r.sources, checkpoint: r.checkpoint, attempt: r.attempt });
           const v = roundValue(r, key, thresholds);
           if (v?.seeds > 1) jointFacts.push([name + '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立种子的' + (t?.label || key) + '均值为 ' + Number(v.center.toPrecision(6)) + (t?.unit || '')
@@ -157,7 +161,7 @@ function evidence(floors, folder, id, research) {
     }
   }
   for (const [text, info] of jointFacts) addFact(text, info);
-  return { sources, experiments, facts, factInfo, registers, executions, attempts };
+  return { sources, experiments, facts, factInfo, registers, executions, attempts, methods, researchNotes };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
 const refs = (body) => Array.from(body.matchAll(/\[\[(S[1-9]\d*)\]\]/g), (m) => m[1]);
@@ -336,6 +340,35 @@ function filesFor(s) {
     markdown = ['# ' + title],
     insert = [];
   const redact = value => s.paper.anonymous ? bib.anonymizeDoubleBlind(String(value), s.paper) : String(value);
+  const redactJson = value => {
+    if (typeof value === 'string') return redact(value);
+    if (Array.isArray(value)) return value.map(redactJson);
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactJson(v)]));
+    return value;
+  };
+  if (data.methods?.length || data.researchNotes?.length) {
+    const methods = s.paper.anonymous
+      ? (data.methods || []).map((entry, idx) => ({
+        ...entry,
+        request: 'room-' + (idx + 1),
+        rounds: (entry.rounds || []).map(r => {
+          if (!r?.trace) return r;
+          const { commit, ...restTrace } = r.trace;
+          return { ...r, trace: restTrace };
+        }),
+      }))
+      : data.methods;
+    const payload = redactJson({
+      schema: 1,
+      methods,
+      researchNotes: data.researchNotes,
+      note: '实验设计与过程记录。AI 的解释不是实测事实；缺失信息不补造，探索不自动等于确认。',
+    });
+    const process = JSON.stringify(payload, null, 2);
+    if (CLASSES[s.paper.format]) files.set('research-process.json', process);
+    else files.set('research-process.md', '# 研究过程\n\n```json\n' + process + '\n```\n');
+  }
+  if (sections.some(c => c.argument)) files.set('argument-map.md', redact(require('./research-method').argumentText(sections)));
   const escape = value => tex(redact(value));
   const citations = citedSources(sections, data).map(({ id, text }) => {
     const saved = s.paper.references?.[id];
@@ -645,7 +678,8 @@ function exportZip(root, s) {
     throw new Error('请等论文成品生成后再打包');
   }
   const dir = path.join(root, s.request, bundle.revision);
-  const included = bundle.files.filter((name) => name !== 'bundle.json' && !name.endsWith('.zip') && fs.existsSync(path.join(dir, name)));
+  const internal = s.paper.anonymous ? new Set(['research-process.json', 'research-process.md', 'argument-map.md']) : null;
+  const included = bundle.files.filter((name) => name !== 'bundle.json' && !name.endsWith('.zip') && !(internal && internal.has(name)) && fs.existsSync(path.join(dir, name)));
   if (!included.length) throw new Error('论文文件不完整，请重新生成后再打包');
   const { createZip } = require('./zip');
   const entries = included.map((name) => ({ name, data: fs.readFileSync(path.join(dir, name)) }));

@@ -4,19 +4,8 @@ const { clean, fold } = require('./paper-sources');
 const { words } = require('./research-rooms');
 
 // Treat the abstract/PDF/catalogue URLs for a paper as one source. Local names are case sensitive.
-const { linkIn } = require('./source-link');
+const { linkIn, sourceKey } = require('./source-link');
 
-function sourceKey(label) {
-  const name = (linkIn(label) || label).trim().replace(/^\[\[([^\]]+)\]\]$/, '$1');
-  const arxiv = name.match(/^https:\/\/arxiv\.org\/(?:abs|pdf)\/([^?#]+?)(?:\.pdf)?(?:[?#].*)?$/i);
-  if (arxiv) return 'arxiv:' + arxiv[1].replace(/v\d+$/i, '');
-  const pmlr = name.match(/^https:\/\/proceedings\.mlr\.press\/(v\d+)\/([\w-]+)(?:\.html|\/\2\.pdf)$/i);
-  if (pmlr) return 'pmlr:' + pmlr[1] + '/' + pmlr[2];
-  const pmc = name.match(/^https:\/\/(?:europepmc\.org\/articles\/|www\.ebi\.ac\.uk\/europepmc\/webservices\/rest\/|pmc\.ncbi\.nlm\.nih\.gov\/articles\/)(PMC\d+)(?:\/|$)/i);
-  if (pmc) return pmc[1].toUpperCase();
-  if (/^https:\/\/doi\.org\//i.test(name)) return name.toLowerCase();
-  return /^https:/i.test(name) ? name : name.replace(/\.md$/i, '');
-}
 
 function proposalSummary({ goal, notes, thresholds, conclusion, options, verdict, problems }) {
   const { scrubText } = require('./redaction');
@@ -104,14 +93,21 @@ function paperClaim(p) {
 }
 // The claims a plan must not rest on: each one marked 缺证据 or never checked, with its ticket and source.
 function unsupportedClaims(receipts) {
-  return receipts.flatMap(t => t.sources.flatMap(s => [s.gap, s.unverified].filter(Boolean)
-    .map(claim => ({ ticket: t.id, source: s.id, claim: claim.replace(/^(缺证据|未经核对)：/, '') }))));
+  return receipts.flatMap(t => !t.sources.some(s => s.text)
+    ? [{ ticket: t.id, source: null, claim: t.question }]
+    : t.sources.flatMap(s => [s.gap, s.unverified].filter(Boolean)
+      .map(claim => ({ ticket: t.id, source: s.id, claim: claim.replace(/^(缺证据|未经核对)：/, '') }))));
 }
 
 function decisions(raw, receipts) {
   return receipts.map(t => {
     const decision = Array.isArray(raw.evidenceDecisions) && raw.evidenceDecisions.find(d => d?.ticket === t.id);
     if (decision?.action === 'pause') throw Error('研究负责人建议先暂停：' + (words(decision.reason) || t.question));
+    if (decision?.action === 'test') {
+      if (!words(decision.reason) || !words(decision.hypothesis) || !words(decision.test))
+        throw Error('把缺口交给实验前，请写明待验证假设、验证办法和理由');
+      return { ticket: t.id, action: 'test', reason: words(decision.reason), hypothesis: words(decision.hypothesis), test: words(decision.test) };
+    }
     const source = decision && t.sources.find(s => s.id === decision.source);
     if (!['keep','change'].includes(decision?.action) || !words(decision.reason) || !quoted(source, decision.quote))
       throw Error('研究负责人还需对照回单原文说明保留或调整什么：' + t.question);

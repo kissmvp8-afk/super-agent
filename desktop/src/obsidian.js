@@ -252,6 +252,8 @@ function writeSafe(projectDir, target, text) {
 function roundText(round, state) {
   const lines = [`# 第 ${round.n} 轮：${round.title}`, '', `所属：[[路线图]]　·　${round.endedAt ? day(round.endedAt / 1000) : ''}`, '',
     '## 这一轮试什么', '', quote(round.plan.what), ''];
+  const method = require('./research-method').roundText(round);
+  if (method) lines.push(method, '');
   if (round.pivotDecision) lines.push('研究方向：' + round.pivotDecision, '');
   if (round.change) lines.push('## 改了什么', '', quote(round.change.summary), '');
   if (round.verdict) {

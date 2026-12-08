@@ -321,7 +321,9 @@ async function main() {
         await box.getByRole('button',{name:'接着聊'}).click();
         await page.fill('#ask','你定吧');
         await page.click('#send');
-        await page.locator('#chat .found',{hasText:'建成项目'}).waitFor();
+        // The resumed turn can already show the same button. Check the reply to this new message.
+        const reply = page.locator('#chat .turn:has(.me:text-is("你定吧")) ~ .turn');
+        await reply.getByRole('button', { name: '建成项目', exact: true }).waitFor();
         assert.equal(inbox.list().length,1);
         assert.equal(inbox.list()[0].id,desktop.card.id);
         assert.match(inbox.list()[0].known,/总管定的，可改/);

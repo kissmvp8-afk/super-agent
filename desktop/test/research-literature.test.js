@@ -16,7 +16,7 @@ const quote = '低附着工况下传统控制器比改奖励的制动距离更�
 const answer = text => ({ output:text, tail:text });
 const tagged = (tag, data) => answer('<<<' + tag + '\n' + JSON.stringify(data) + '\n' + tag + '>>>');
 
-function setup(t, { pause = false, decline = false, lone = false, blind = false, widen = false, pushy = false, limited = false, stubborn = false, panelChange = null } = {}) {
+function setup(t, { pause = false, decline = false, lone = false, blind = false, widen = false, pushy = false, limited = false, stubborn = false, panelChange = null, twoGaps = false, explore = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'research-evidence-'));
   t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
   const folder = path.join(dir, 'tita'), vault = path.join(dir, 'vault');
@@ -63,11 +63,16 @@ function setup(t, { pause = false, decline = false, lone = false, blind = false,
       if (activity.step==='roadmap') {
         call('roadmap');
         if (!prompt.includes('刚收到的文献回单')) return tagged('ROADMAP_JSON',proposal);
+        const tickets = b.tickets.all(folder).filter(row => row.source === 'research');
+        if (explore) return tagged('ROADMAP_JSON', { ...proposal, notes: '公开资料未覆盖，先在已批准范围内做探索性对照',
+          evidenceDecisions: tickets.map(t => ({ ticket: t.id, action: 'test', reason: '没有取得对应工况原文，不能声称有效',
+            hypothesis: '降低初速度可能减少滑移', test: '先在本机仿真比较两档初速度，沿用已批准门槛与协议' })) });
+        if (twoGaps && tickets.length === 1) return tagged('ROADMAP_JSON', { ...proposal, notes: '还需核对控制延迟',
+          evidenceGap: '控制延迟是否改变基线的优势，需要查独立的延迟对照' });
         assert.match(prompt,new RegExp(quote));
-        const id=b.tickets.all(folder).find(row=>row.source==='research').id;
         const restate = pushy && (stubborn || !prompt.includes('上一版方案把这些没有证据'));
-        return tagged('ROADMAP_JSON',{...proposal,notes:'低附着工况先复测传统控制基线',evidenceDecisions:[
-          {ticket:id,action:'change',source:'S1',quote:blind?'从未出现在原文的句子':quote,reason:restate?'文献表明任何初态受外力扰动时都能稳定停车，保留原方案':'新增同初速的传统控制基线'}]});
+        return tagged('ROADMAP_JSON',{...proposal,notes:'低附着工况先复测传统控制基线',evidenceDecisions:tickets.map(t =>
+          ({ticket:t.id,action:'change',source:'S1',quote:blind?'从未出现在原文的句子':quote,reason:restate?'文献表明任何初态受外力扰动时都能稳定停车，保留原方案':'新增同初速的传统控制基线'}))});
       }
       throw Error('unexpected '+activity.step);
     }});
@@ -90,6 +95,31 @@ test('a plain-language decision gap orders literature, then the research lead an
   assert.equal(s.ask.kind,'roadmap');assert.equal(s.roadmap.evidenceDecisions[0].action,'change');
   assert.equal(s.rounds.length,0);
   await b.research.start('research');assert.equal(calls.length,5);
+});
+
+test('a new gap after a literature receipt is sent downstairs automatically and both receipts reach the roadmap', async t => {
+  const { b, folder, calls, start } = setup(t, { twoGaps: true });
+  await start();
+  const state = b.research.get('research');
+  assert.equal(state.ask.kind, 'roadmap');
+  assert.equal(state.rounds.length, 0);
+  assert.equal(b.tickets.all(folder).length, 2);
+  assert.equal(state.roadmap.evidenceDecisions.length, 2);
+  assert.equal(calls.filter(c => c.kind === 'roadmap').length, 3);
+  assert.equal(calls.filter(c => c.kind === 'ticket').length, 2);
+});
+
+test('unavailable literature can become a reviewed exploratory hypothesis without inventing evidence or starting training', async t => {
+  const { b, calls, start } = setup(t, { decline: true, explore: true });
+  await start();
+  const state = b.research.get('research');
+  assert.equal(state.ask.kind, 'roadmap');
+  assert.equal(state.roadmap.evidenceDecisions[0].action, 'test');
+  assert.ok(state.roadmap.untested.includes('降低初速度可能减少滑移'));
+  assert.equal(calls.filter(c => c.kind === 'claim-check').length, 1);
+  assert.equal(calls.filter(c => c.kind === 'panel').length, 1);
+  assert.equal(state.confirmed, false);
+  assert.equal(state.rounds.length, 0);
 });
 
 // 「拍板方没把握」 but with steps: between floors the ticket goes ahead as recommended, nobody is asked, and the room that sent it
@@ -223,7 +253,7 @@ test('a declined source stays unresolved after a text-only retry; a readable att
   await start();
   b.research.retry('research',{note:'再试一次'}); await b.research.start('research');
   assert.equal(b.research.get('research').ask.kind,'stuck');
-  assert.equal(calls.filter(c=>c.kind==='roadmap').length,1);
+  assert.equal(calls.filter(c=>c.kind==='roadmap').length,3, 'the lead may propose exploration, but this fixture still tries to cite the unavailable source');
   b.research.retry('research',{note:'补上对照原文',files:['低附着.md']}); await b.research.start('research');
   const s=b.research.get('research');
   assert.equal(s.ask.kind,'roadmap');assert.equal(s.roadmap.evidenceDecisions[0].quote,quote);

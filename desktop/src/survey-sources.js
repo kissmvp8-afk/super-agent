@@ -771,11 +771,11 @@ function shortQuery(q, role = 'code') {
 
 async function searchMultiPlatform({ goal, queries = [], counterQueries = [], platformQueries = {}, platforms = null, preferences = null, limitPerPlatform = 6, from = new Date().getFullYear() - 3, fetcher = fetch, tokens = {}, cache = null, signal } = {}) {
   const topic = classifyTopic(goal, { kind: platformQueries.kind });
-  const basePlatforms = Array.isArray(platforms) && platforms.length ? platforms : topic.recommendedPlatforms;
+  const basePlatforms = platforms === null ? topic.recommendedPlatforms : platforms;
   const preferred = preferences && typeof preferences.preferredFor === 'function'
     ? preferences.preferredFor(topic.kind, 4).filter(id => CONNECTORS[id])
     : [];
-  const chosen = preferred.length
+  const chosen = platforms === null && preferred.length
     ? [...new Set([...preferred, ...basePlatforms])].slice(0, Math.max(basePlatforms.length, 6))
     : basePlatforms;
   const unique = list => [...new Set(list.map(q => clean(q, 160)).filter(Boolean))];
@@ -829,6 +829,23 @@ async function searchMultiPlatform({ goal, queries = [], counterQueries = [], pl
   const packages = deduped.filter(i => i.kind === 'package');
   const vulnerabilities = packages.length ? await checkVulnerabilities(packages, fetcher) : [];
   return { topic, items: deduped, diagnostics, vulnerabilities, counterLinks: [...counterLinks], platformQueries };
+}
+
+// A search summary is only a lead. Fetch the selected public pages before the research lead can treat their text as a source.
+// report=false means the text came from the page, not that its claims have been proven.
+async function readFoundSources(items, { read, limit, signal, diagnostics }) {
+  for (const item of items.filter(i => i.report).slice(0, limit)) {
+    signal.throwIfAborted();
+    try {
+      const doc = await read(item.link);
+      const text = sanitizeUntrustedText(doc.text, 8000).text.trim();
+      if (!text) throw Error('网页没有可读正文');
+      Object.assign(item, { abstract: text, report: false, retrievedAt: Date.now() });
+    } catch (error) {
+      signal.throwIfAborted();
+      diagnostics.push({ platform: item.source, query: item.link, ...classifyFetchError(error) });
+    }
+  }
 }
 
 // ---- Error/Troubleshooting Lookup for Dev & Research Floors ---------------------------------------------------------------
@@ -986,7 +1003,8 @@ function buildSurveySnapshot({ goal, topic, queries, counterQueries, papers, pla
     counterQueries,
     quality,
     deep: deep ? { by: deep.by, url: deep.url || '', linkCount: (deep.links || []).length } : null,
-    papers: (papers || []).map(p => ({ title: p.title, year: p.year, venue: p.venue, doi: p.doi || null, arxiv: p.arxiv || null, depth: p.depth, tier: (p.evidence || gradeEvidence(p)).tier, link: p.link })),
+    papers: (papers || []).map(p => ({ title: p.title, year: p.year, venue: p.venue, doi: p.doi || null, arxiv: p.arxiv || null, depth: p.depth, tier: (p.evidence || gradeEvidence(p)).tier, link: p.link,
+      ...(p.reading ? { reading: p.reading } : {}) })),
     platformItems: (platformItems || []).map(i => ({ kind: i.kind, source: i.source, title: i.title, link: i.link, tier: (i.evidence || gradeEvidence(i)).tier, license: i.license?.spdx || null })),
   };
   return { ...payload, sha256: crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex') };
@@ -1133,6 +1151,7 @@ module.exports = {
   fetchOpenReviewCritiques,
   snowballCitations,
   searchMultiPlatform,
+  readFoundSources,
   platformQueryPrompt,
   platformQueriesFrom,
   shortQuery,

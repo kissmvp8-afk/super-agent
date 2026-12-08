@@ -1,0 +1,98 @@
+'use strict';
+// Guidance for research decisions, not additional approval gates. Search plans live in the existing document ledger.
+const { scrubText } = require('./redaction');
+
+const METHODS = [
+  '科研方法提示（按课题取用，不是必须逐项完成的清单）：先明确当前要判断的问题、已有办法的不足和成功标准；用户已说明的不要重复问。',
+  '探索阶段可以提出尚无证据的新假设，考虑竞争解释，优先设计能区分它们的小实验。正式验证沿用已经确认的指标、数据划分和协议；探索发现不能冒充验证结果。',
+  '按问题选择资料：前沿进展可看预印本、项目与标准草案；工程问题可看官方文档、源码、数据发布页和事故复盘；结论需要回到原始研究或记录。媒体与社区适合发现线索，不按网站名直接判真伪。',
+  '主动寻找可能改变判断的反例、复现失败和替代解释，区分真正独立的来源与同一材料的转载。引用多、发表新或来自名校都不等于结论正确。',
+  '是否继续检索由关键问题的证据覆盖和新增信息决定，不凑篇数、来源种类或覆盖评分。单篇直接证据也可能足够；没有论文也可以用可核验的官方数据或源码。',
+  '缺资料先自己换检索词、换来源、追原文或向调研层递单。检索没有结果不等于方向无价值；能在已批准范围内用小实验查清的，可明确列为待验证假设。',
+  '用户只处理目标取舍、授权和费用等确实需要他决定的事。查资料、整理证据和调整检索由 AI 完成；不能编造数字、出处或把未知写成已证实。',
+].join('\n');
+
+function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, needsSources = false, history = [] }) {
+  return [METHODS, '你是研究负责人，为本次查证选择下一步。目标：' + goal,
+    '可调用论文库：' + JSON.stringify(indexes), '可调用平台：' + platforms.join('、'),
+    web ? '未列出的官方库、注册库、监管机构、标准、负面结果和地方语言资料，可以把 site:域名 与问题写进 webQueries，交给已有 AI 联网搜索。不要编造网址。' : '本次没有已连接的 AI 联网搜索，webQueries 留空，从可调用的来源中选。',
+    '本次剩余查阅额度：' + remaining + '。limit 是这一批的上限，通常先读少量关键材料，再根据证据缺口继续，不必用满。空批次也消耗一次查阅机会，避免无结果地循环。',
+    '按课题选来源，不必每个库都搜。since 是最早年份，可为寻找经典或历史证据往前取；kind 只是展示分类，不限制选哪些来源。',
+    'queries/counterQueries 用适合所选论文库的检索词；platformQueries 给 code/model/dataset/pitfall 各自短词，可留空；webQueries 可用当地语言。只写可公开词，不发私人项目名、原话、路径、账号或密钥。',
+    '已经查过的批次（包括空结果）：' + JSON.stringify(history),
+    ...(needsSources ? ['资料读取结果：尚未取得可核对的原始材料。请考虑别的来源或检索范围；不要把搜索摘要当成原文。'] : []),
+    ...(critic ? ['独立点评：' + JSON.stringify(critic)] : []),
+    ...(history.length ? ['决定哪些缺口值得继续查。可以调整来源或范围；确实无需再搜时 action=finish，说明已有依据、仍未知什么或下一步如何实验，保留点评分歧。'] : ['这是首批查证，请先给 search 计划。']),
+    '只返回 <<<SURVEY_PLAN_JSON 和 SURVEY_PLAN_JSON>>> 之间的 JSON：',
+    '{"action":"search|finish","reason":"本批要解决的问题与选源理由","kind":"applied|engineering|academic|product|hybrid","queries":[],"counterQueries":[],"webQueries":[],"platformQueries":{"code":[],"model":[],"dataset":[],"pitfall":[]},"indexes":[],"platforms":[],"since":2020,"limit":5,"snowball":false}',
+    'finish 只需 action 和 reason。search 的三个查询数组至少一项非空；indexes/platforms 只填上面可调用的 id。',
+  ].join('\n');
+}
+
+function parsePlan(text, { indexes, platforms, web, remaining }) {
+  const match = text.match(/<<<SURVEY_PLAN_JSON\s*([\s\S]*?)\s*SURVEY_PLAN_JSON>>>/);
+  if (!match) throw Error('研究负责人没有交回检索计划');
+  const raw = JSON.parse(match[1]);
+  if (!['search', 'finish'].includes(raw.action) || typeof raw.reason !== 'string' || !raw.reason.trim())
+    throw Error('检索计划需要写明行动和理由');
+  const scrubbed = scrubText(raw.reason);
+  if (!scrubbed) throw Error('检索理由不是有效文本');
+  const reason = scrubbed.text.slice(0, 800);
+  if (raw.action === 'finish') return { action: raw.action, reason };
+  const list = (values, allowed = null) => {
+    if (!Array.isArray(values) || values.some(v => typeof v !== 'string' || !v.trim())) throw Error('检索计划中的列表格式不对');
+    if (allowed && values.some(v => !allowed.includes(v))) throw Error('检索计划使用了未连接的来源');
+    return [...new Set(values.map(v => v.trim()))];
+  };
+  const privatePattern = /(?:^|[\s"'`])(?:\/(?:Users|home|etc|var|tmp|private|opt|root)\/|[A-Za-z]:\\|\\\\)|\S+@\S+\.\S+/i;
+  const queryList = values => (values == null ? [] : list(values)).map(q => {
+    const publicText = scrubText(q);
+    if (q.length > 160 || privatePattern.test(q) || !publicText || publicText.redactions.length) throw Error('检索词含私人信息或过长，请改成公开检索词');
+    return q;
+  });
+  const queries = queryList(raw.queries), counterQueries = queryList(raw.counterQueries), webQueries = queryList(raw.webQueries);
+  if (!web && webQueries.length) throw Error('本次没有可调用的 AI 联网搜索');
+  const selectedIndexes = list(raw.indexes ?? [], Object.keys(indexes)), selectedPlatforms = list(raw.platforms ?? [], platforms);
+  const rawPlatformQueries = raw.platformQueries == null ? {} : raw.platformQueries;
+  if (typeof rawPlatformQueries !== 'object' || Array.isArray(rawPlatformQueries)) throw Error('检索计划中的平台检索词格式不对');
+  const platformQueries = Object.fromEntries(['code', 'model', 'dataset', 'pitfall'].map(k => [k, queryList(rawPlatformQueries[k])]));
+  if (!['applied', 'engineering', 'academic', 'product', 'hybrid'].includes(raw.kind) ||
+    !Number.isInteger(raw.since) || raw.since < 1800 || raw.since > new Date().getFullYear() ||
+    !Number.isInteger(raw.limit) || raw.limit < 1 || raw.limit > remaining || typeof raw.snowball !== 'boolean')
+    throw Error('检索计划的分类、年份或本批额度不对');
+  if ((!selectedIndexes.length && !selectedPlatforms.length && !webQueries.length) ||
+    (![...queries, ...counterQueries, ...webQueries, ...Object.values(platformQueries).flat()].length))
+    throw Error('请选可调用的来源并给出检索词');
+  if (selectedIndexes.length && !queries.length && !counterQueries.length) throw Error('论文检索缺少关键词');
+  return { action: 'search', reason, kind: raw.kind, queries, counterQueries, webQueries, platformQueries: { ...platformQueries, kind: raw.kind },
+    indexes: selectedIndexes, platforms: selectedPlatforms, since: raw.since, limit: raw.limit, snowball: raw.snowball };
+}
+
+function planKey(plan) {
+  return JSON.stringify([plan.since, plan.snowball, ...['indexes', 'platforms', 'queries', 'counterQueries', 'webQueries'].map(k =>
+    plan[k].map(x => x.toLowerCase()).sort()), ...['code', 'model', 'dataset', 'pitfall'].map(k => plan.platformQueries[k].map(x => x.toLowerCase()).sort())]);
+}
+
+// One decision loop; each genuinely new batch is re-read and independently reviewed. The existing per-survey allowance,
+// monthly budget, cancellation and duplicate-plan detection bound execution, not a fixed number of research turns.
+async function followups({ current, history, remaining, propose, collect, assess, save, signal }) {
+  const seen = new Set(history.map(h => planKey(h.plan)));
+  let reason = '';
+  while ((current.needsSources || current.critic?.missingQueries?.length) && remaining > 0) {
+    signal.throwIfAborted();
+    const plan = await propose({ critic: current.critic, needsSources: current.needsSources, history, remaining });
+    if (plan.action === 'finish') { reason = plan.reason; break; }
+    const key = planKey(plan);
+    if (seen.has(key)) { reason = '已查过同一组来源和检索词，保留现有证据及尚未解决的分歧'; break; }
+    seen.add(key);
+    const { added, read } = await collect(plan);
+    remaining -= Math.max(1, read);
+    history.push({ plan, added });
+    await save(history);
+    current = await assess(history);
+  }
+  if ((current.needsSources || current.critic?.missingQueries?.length) && remaining <= 0) reason = '本次查阅额度已用完，保留有依据的结论和仍需验证的问题';
+  return { ...current, history, reason };
+}
+
+module.exports = { METHODS, planPrompt, parsePlan, planKey, followups };

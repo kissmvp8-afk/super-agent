@@ -6,7 +6,7 @@
 //   Antigravity  Google Search grounding
 //   Kimi         its own WebSearch tool (Moonshot's search service)
 // None of them needs the 浏览器小窗, and none sends a search engine request from the person's own address, so Google Scholar's
-// robot check never sees them. Each installed one runs once per survey, all at the same time, on its light model (gathering
+// robot check never sees them. Each installed one runs once per requested search batch, all at the same time, on its light model (gathering
 // information is light work). planner.js 'search' mode holds their command lines.
 // What they hand back is a list of leads, not evidence: papers go into field-papers.find (merged with the indexes by DOI / arXiv id
 // / title, then read like any other paper), the other links go to the platform findings marked as found by an AI. Links that do not
@@ -28,12 +28,13 @@ function searchPrompt(goal, queries = []) {
   const qs = [...new Set((queries || []).map(q => clean(q, 160)).filter(Boolean))].slice(0, 6);
   return [
     '请用你自带的联网搜索工具，为下面的调研课题找一手资料线索。',
+    require('./research-guidance').METHODS,
     '',
     '课题：',
     clean(goal, 1500),
     '',
     ...(qs.length ? ['可以从这些检索词入手（也可以自己补充）：', ...qs.map(q => '- ' + q), ''] : []),
-    '要找的：近 3 年的相关论文（arXiv、会议、期刊页面），开源代码仓库，公开数据集和模型，官方文档或基准榜单，以及指出局限、失败案例的讨论。',
+    '按问题选来源和年份：可以是近期论文或经典研究、开源代码、数据、官方文档、注册和监管记录、标准草案、失败复盘。优先追原始出处；不必每类都找，也不限定近三年。地方性问题可用当地语言检索。',
     '',
     '要求：',
     '- 只列你这次搜索结果里真实出现的网址，不要凭记忆写，不要编造标题或网址。',
@@ -93,7 +94,8 @@ function parseSources(output) {
 // A lead as field-papers' paper.
 function toPaper(lead) {
   const ax = arxivId(lead.url);
-  return { title: lead.title, year: lead.year, cites: 0, authors: '', abstract: lead.summary, doi: ax ? null : doiOf(lead.url), arxiv: ax,
+  // The AI's summary is not the paper's abstract. Only an index record or the fetched original may fill that evidence slot.
+  return { title: lead.title, year: lead.year, cites: 0, authors: '', abstract: '', doi: ax ? null : doiOf(lead.url), arxiv: ax,
     link: ax ? 'https://arxiv.org/abs/' + ax : lead.url, pdf: ax ? 'https://arxiv.org/pdf/' + ax : (/\.pdf($|\?)/i.test(lead.url) ? lead.url : null), venue: '' };
 }
 

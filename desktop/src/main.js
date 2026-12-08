@@ -1025,6 +1025,7 @@ function registerActions() {
   };
   building = floorActions.register({
     drivers,
+    projectArchived: folder => Boolean(ideas.archived(projectId(folder))),
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
     memberExtensionFolder: app.isPackaged ? path.join(process.resourcesPath, 'gemini-extension') : path.join(__dirname, '..', 'gemini-extension'),
     memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
@@ -4786,6 +4787,7 @@ app.on('before-quit', event => {
   if (holdClose(event)) return;
   cleaner?.stop();
   building?.recurring?.stop();
+  building?.horizon?.stop();
   building?.member?.close().catch(() => {});
   for (const key of [...progressPending.keys()]) clearProgress(key);
   for (const controller of planning.values()) controller.abort();
