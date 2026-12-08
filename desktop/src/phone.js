@@ -18,7 +18,15 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const gzip = require('node:util').promisify(require('node:zlib').gzip);
+const zlib = require('node:zlib');
+const gzip = require('node:util').promisify(zlib.gzip);
+const brotli = require('node:util').promisify(zlib.brotliCompress);
+const BROTLI_OPTS = Object.freeze({
+  params: {
+    [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+    [zlib.constants.BROTLI_PARAM_QUALITY]: 7,
+  },
+});
 const { briefAnswer, districtBrief, floorScope } = require('./neighborhood');
 const { statusQueryScope } = require('./coordinator');
 const doing = require('./doing');
@@ -37,21 +45,52 @@ const PAGE_FILES = new Map([
   '../renderer/thread-links.js', '../renderer/thread-links.css',   // requests hung under the coordinator's words, and its blue pills
   '../renderer/chat-surface.css',   // shared, static conversation backdrop; theme/accessibility settings come from each page
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
+const BUNDLE_TYPES = Object.freeze({
+  '/mobile-kit.css': 'text/css; charset=utf-8',
+  '/mobile-kit.js': 'text/javascript; charset=utf-8',
+});
 const PAGE_TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
 };
-// Prefer gzip when offered. An explicit coding overrides the wildcard, including q=0.
+// Derive bundled stylesheets/helper scripts directly from mobile/index.html so disk HTML stays the single source of truth.
+function parseMobileBundles(html) {
+  const css = [], js = [];
+  let insertedCss = false;
+  const bundledHtml = html
+    .replace(/[ \t]*<link rel="stylesheet" href="([^"]+)">\r?\n?/g, (match, href) => {
+      const target = PAGE_FILES.get('/' + href);
+      if (!target) return match;
+      css.push(target);
+      if (insertedCss) return '';
+      insertedCss = true;
+      return '  <link rel="stylesheet" href="mobile-kit.css">\n';
+    })
+    .replace(/[ \t]*<script(?:\s+defer)?\s+src="([^"]+)"><\/script>\r?\n?/g, (match, src) => {
+      if (src === 'app.js') return '  <script src="mobile-kit.js"></script>\n' + match;
+      const target = PAGE_FILES.get('/' + src);
+      if (!target) return match;
+      js.push(target);
+      return '';
+    });
+  return { html: Buffer.from(bundledHtml, 'utf8'), css, js };
+}
+// Prefer br, then gzip, when offered. An explicit coding overrides the wildcard, including q=0.
 function pageEncoding(header = '') {
   const weights = new Map();
   for (const entry of header.toLowerCase().split(',')) {
-    const offer = /^\s*(gzip|identity|\*)\s*(?:;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/.exec(entry);
+    const offer = /^\s*(br|gzip|identity|\*)\s*(?:;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/.exec(entry);
     if (offer) weights.set(offer[1], offer[2] === undefined ? 1 : Number(offer[2]));
   }
-  const compressed = weights.get('gzip') ?? weights.get('*') ?? 0;
-  const identity = weights.get('identity');
-  if (compressed > 0 && compressed >= (identity ?? 0)) return 'gzip';
-  return (identity ?? (weights.get('*') === 0 ? 0 : 1)) > 0 ? 'identity' : null;
+  const star = weights.get('*');
+  const br = weights.has('br') ? weights.get('br') : (star ?? 0);
+  const gz = weights.has('gzip') ? weights.get('gzip') : (star ?? 0);
+  const explicitId = weights.has('identity') ? weights.get('identity') : (star ?? 0);
+  const ranked = [['br', br], ['gzip', gz], ['identity', explicitId]]
+    .filter(([, q]) => q > 0)
+    .sort((a, b) => b[1] - a[1]);
+  if (ranked.length) return ranked[0][0];
+  return (weights.get('identity') ?? (star === 0 ? 0 : 1)) > 0 ? 'identity' : null;
 }
 const PAIR_MINUTES = 5;
 const MAX_BODY = 16 * 1024;
@@ -764,17 +803,41 @@ class PhoneLink {
     return phone;
   }
 
-  async _compressedPage(file) {
-    const { size, mtimeMs, ctimeMs } = await fs.promises.stat(file);
-    const cached = this.compressedPages.get(file);
-    if (cached && cached.size === size && cached.mtimeMs === mtimeMs && cached.ctimeMs === ctimeMs) return cached.body;
-    // Share in-flight compression across phones. A failed read can be retried on the next request.
-    const body = fs.promises.readFile(file).then(bytes => gzip(bytes));
-    this.compressedPages.set(file, { size, mtimeMs, ctimeMs, body });
+  async _fileStamp(files) {
+    const stats = await Promise.all(files.map(f => fs.promises.stat(f)));
+    return stats.map((s, i) => files[i] + ':' + s.size + ':' + s.mtimeMs + ':' + s.ctimeMs).join(';');
+  }
+
+  async _mobileManifest() {
+    const indexFile = path.join(PAGE_DIR, 'index.html');
+    const stamp = await this._fileStamp([indexFile]);
+    const key = 'manifest:index.html';
+    const cached = this.compressedPages.get(key);
+    if (cached && cached.stamp === stamp) return cached.body;
+    const body = fs.promises.readFile(indexFile, 'utf8').then(parseMobileBundles);
+    this.compressedPages.set(key, { stamp, body });
     try {
       return await body;
     } catch (error) {
-      if (this.compressedPages.get(file)?.body === body) this.compressedPages.delete(file);
+      if (this.compressedPages.get(key)?.body === body) this.compressedPages.delete(key);
+      throw error;
+    }
+  }
+
+  async _encodedAsset(key, stamp, loadRaw, encoding) {
+    const cacheKey = key + ':' + encoding;
+    const cached = this.compressedPages.get(cacheKey);
+    if (cached && cached.stamp === stamp) return cached.body;
+    // Share in-flight read/compression across concurrent phones; a failed read is evicted so the next request retries.
+    const compress = encoding === 'br' ? bytes => brotli(bytes, BROTLI_OPTS)
+      : encoding === 'gzip' ? bytes => gzip(bytes)
+        : bytes => bytes;
+    const body = Promise.resolve().then(loadRaw).then(compress);
+    this.compressedPages.set(cacheKey, { stamp, body });
+    try {
+      return await body;
+    } catch (error) {
+      if (this.compressedPages.get(cacheKey)?.body === body) this.compressedPages.delete(cacheKey);
       throw error;
     }
   }
@@ -789,22 +852,51 @@ class PhoneLink {
     }
     const url = new URL(req.url, 'http://local');
     const file = PAGE_FILES.get(url.pathname);
-    if (req.method === 'GET' && file) {
+    const bundleType = BUNDLE_TYPES[url.pathname];
+    if (req.method === 'GET' && (file || bundleType)) {
       const encoding = pageEncoding(req.headers['accept-encoding']);
       const headers = { ...SECURITY_HEADERS, Vary: 'Accept-Encoding' };
       if (!encoding) {
         res.writeHead(406, headers);
         return res.end();
       }
-      const filename = path.join(PAGE_DIR, file);
-      const body = encoding === 'gzip' ? await this._compressedPage(filename) : await fs.promises.readFile(filename);
-      if (encoding === 'gzip') headers['Content-Encoding'] = encoding;
+      let body, contentType;
+      if (url.pathname === '/') {
+        const indexFile = path.join(PAGE_DIR, 'index.html');
+        const stamp = await this._fileStamp([indexFile]);
+        body = await this._encodedAsset('page:/', stamp, async () => (await this._mobileManifest()).html, encoding);
+        contentType = PAGE_TYPES['.html'];
+      } else if (bundleType) {
+        const manifest = await this._mobileManifest();
+        const rels = url.pathname === '/mobile-kit.css' ? manifest.css : manifest.js;
+        const filenames = rels.map(rel => path.join(PAGE_DIR, rel));
+        const sep = url.pathname === '/mobile-kit.css' ? Buffer.from('\n') : Buffer.from('\n;\n');
+        const stamp = await this._fileStamp(filenames);
+        body = await this._encodedAsset('bundle:' + url.pathname, stamp, async () => {
+          const parts = await Promise.all(filenames.map(f => fs.promises.readFile(f)));
+          const out = [];
+          for (let i = 0; i < parts.length; i++) {
+            if (i > 0) out.push(sep);
+            out.push(parts[i]);
+          }
+          return Buffer.concat(out);
+        }, encoding);
+        contentType = bundleType;
+      } else {
+        const filename = path.join(PAGE_DIR, file);
+        const stamp = await this._fileStamp([filename]);
+        body = encoding === 'identity'
+          ? await fs.promises.readFile(filename)
+          : await this._encodedAsset('file:' + filename, stamp, () => fs.promises.readFile(filename), encoding);
+        contentType = PAGE_TYPES[path.extname(file)];
+      }
+      if (encoding !== 'identity') headers['Content-Encoding'] = encoding;
       // the page may load this computer's own icon from its other addresses: that is how it checks one answers before moving
       const csp = file === 'index.html' ? { 'Content-Security-Policy': SECURITY_HEADERS['Content-Security-Policy'].replace("img-src 'self' data:",
         ["img-src 'self' data:", ...this.addresses()].join(' ')) } : {};
       // the icon is the one thing another page may load (that is the check above, from this computer's other addresses)
       const icon = file === 'icon.svg' ? { 'Cross-Origin-Resource-Policy': 'cross-origin' } : {};
-      res.writeHead(200, { ...headers, ...csp, ...icon, 'Content-Length': body.length, 'Content-Type': PAGE_TYPES[path.extname(file)] });
+      res.writeHead(200, { ...headers, ...csp, ...icon, 'Content-Length': body.length, 'Content-Type': contentType });
       return res.end(body);
     }
     if (!url.pathname.startsWith('/api/')) {

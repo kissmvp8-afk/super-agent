@@ -150,7 +150,7 @@ function measure(protocol, raw, thresholds = []) {
   if (!Array.isArray(raw.samples) || raw.samples.length !== 600) return missing('控制步数不足或多于 600，无法计算窗口均值');
   const rows = new Array(600);
   for (const r of raw.samples) {
-    if (!Number.isInteger(r.step) || r.step < 0 || r.step >= rows.length || rows[r.step])
+    if (!Number.isInteger(r?.step) || r.step < 0 || r.step >= rows.length || rows[r.step])
       return missing('控制步有重复、缺测或超出范围');
     rows[r.step] = r;
   }
@@ -164,7 +164,7 @@ function measure(protocol, raw, thresholds = []) {
     const target = win.target ?? 0;
     for (let i = win.from; i <= win.to; i++) {
       const r = rows[i];
-      if (!Number.isFinite(r.vx) || !Number.isFinite(r.vy) || !Number.isFinite(r.wz))
+      if (!r || !Number.isFinite(r.vx) || !Number.isFinite(r.vy) || !Number.isFinite(r.wz))
         return missing('窗口内有缺测，不能当作零');
       const n = i - win.from + 1;
       const x = Math.abs(r.vx), y = Math.abs(r.vy), w = Math.abs(r.wz), error = Math.abs(r.vx - target);

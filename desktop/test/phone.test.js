@@ -125,29 +125,43 @@ test('the page is served with strict headers; a name in the Host header is refus
   }
 });
 
-test('only bundled public assets negotiate gzip and concurrent phones receive the original bytes', async (t) => {
+test('only bundled public assets negotiate br/gzip and concurrent phones receive the original bytes', async (t) => {
   const phone = await setup();
   t.after(phone.cleanup);
-  for (const path of ['/', '/app.js', '/building.css', '/icon.svg']) {
-    const plain = await phone.call('GET', path);
-    const copies = await Promise.all(['br, GZIP;q=0.8', '*'].map(encoding => phone.call('GET', path, { encoding })));
-    for (const copy of copies) {
-      assert.equal(copy.headers['content-encoding'], 'gzip');
+  const zlib = require('node:zlib');
+  const root = await phone.call('GET', '/');
+  assert.match(root.text, /<link rel="stylesheet" href="mobile-kit\.css">/);
+  assert.match(root.text, /<script src="mobile-kit\.js"><\/script>/);
+  assert.match(root.text, /<script src="app\.js"><\/script>/);
+  for (const assetPath of ['/', '/mobile-kit.css', '/mobile-kit.js', '/app.js', '/building.css', '/icon.svg']) {
+    const plain = await phone.call('GET', assetPath);
+    assert.equal(plain.status, 200);
+    const brCopies = await Promise.all(['br, GZIP;q=0.8', '*'].map(encoding => phone.call('GET', assetPath, { encoding })));
+    for (const copy of brCopies) {
+      assert.equal(copy.headers['content-encoding'], 'br');
       assert.equal(copy.headers.vary, 'Accept-Encoding');
       assert.equal(copy.headers['content-length'], String(copy.bytes.length));
-      assert.deepEqual(require('node:zlib').gunzipSync(copy.bytes), plain.bytes);
+      assert.deepEqual(zlib.brotliDecompressSync(copy.bytes), plain.bytes);
       for (const key of ['content-security-policy', 'cross-origin-resource-policy', 'cache-control', 'content-type'])
         assert.equal(copy.headers[key], plain.headers[key]);
     }
+    const gzCopies = await Promise.all(['gzip', 'br;q=0.5, gzip;q=0.9', '*;q=1, br;q=0'].map(encoding => phone.call('GET', assetPath, { encoding })));
+    for (const copy of gzCopies) {
+      assert.equal(copy.headers['content-encoding'], 'gzip');
+      assert.equal(copy.headers.vary, 'Accept-Encoding');
+      assert.equal(copy.headers['content-length'], String(copy.bytes.length));
+      assert.deepEqual(zlib.gunzipSync(copy.bytes), plain.bytes);
+    }
   }
-  for (const encoding of ['*;q=1, gzip;q=0', 'gzip;q=0.1, identity;q=0.9', 'br']) {
+  for (const encoding of ['*;q=1, br;q=0, gzip;q=0', 'gzip;q=0.1, identity;q=0.9', 'br;q=0, gzip;q=0.5, *;q=0.8', 'deflate']) {
     const reply = await phone.call('GET', '/', { encoding });
     assert.equal(reply.status, 200);
     assert.equal(reply.headers['content-encoding'], undefined);
   }
   assert.equal((await phone.call('GET', '/', { encoding: '*;q=0' })).status, 406);
+  assert.equal((await phone.call('GET', '/', { encoding: 'identity;q=0' })).status, 406);
   const token = await phone.pair();
-  const privateReply = await phone.call('POST', '/api/state', { body: {}, token, encoding: 'gzip' });
+  const privateReply = await phone.call('POST', '/api/state', { body: {}, token, encoding: 'br, gzip' });
   assert.equal(privateReply.status, 200);
   assert.equal(privateReply.headers['content-encoding'], undefined);
   assert.equal(privateReply.headers['cache-control'], 'no-store');

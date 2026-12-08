@@ -357,6 +357,7 @@ class Research extends FloorRuns {
     this.loop = template.loop || {};
     this.deliveries = new SingleFlight();
     this.publications = new SingleFlight();
+    this._peekCache = new Map();
   }
 
   _handsOff() {
@@ -373,14 +374,36 @@ class Research extends FloorRuns {
     return path.join(this.dir, request + '.json');
   }
 
+  _hydrate(state) {
+    state.cycles = direction.cycles(state);
+    state.pivotSettings ??= direction.settings();
+    if(this.manager?.roomState){for(const key of ['models','slot','spent'])Object.defineProperty(state,key,{configurable:true,get:()=>this.manager.roomState(state)[key]});}
+    return state;
+  }
+
   get(request) {
     try {
-      const state = JSON.parse(fs.readFileSync(this.file(request), 'utf8'));
-      state.cycles = direction.cycles(state);
-      state.pivotSettings ??= direction.settings();
-      if(this.manager?.roomState){for(const key of ['models','slot','spent'])Object.defineProperty(state,key,{configurable:true,get:()=>this.manager.roomState(state)[key]});}
-      return state;
+      return this._hydrate(JSON.parse(fs.readFileSync(this.file(request), 'utf8')));
     } catch { return null; }
+  }
+
+  // Stat-validated read-only snapshot for view()/brief polling; callers must not mutate the returned state.
+  peek(request) {
+    try {
+      const file = this.file(request);
+      const st = fs.statSync(file);
+      const cached = this._peekCache.get(request);
+      if (cached && cached.mtimeMs === st.mtimeMs && cached.ctimeMs === st.ctimeMs && cached.size === st.size && cached.ino === st.ino) {
+        return cached.state;
+      }
+      const state = this._hydrate(JSON.parse(fs.readFileSync(file, 'utf8')));
+      if (this._peekCache.size >= 64) this._peekCache.clear();
+      this._peekCache.set(request, { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino, state });
+      return state;
+    } catch {
+      this._peekCache.delete(request);
+      return null;
+    }
   }
 
   save(state) {
@@ -389,6 +412,7 @@ class Research extends FloorRuns {
     fs.mkdirSync(this.dir, { recursive: true });
     const file = this.file(state.request);
     writeStateJson(file, state, 1);
+    this._peekCache.delete(state.request);
     this.onEvent('research:changed', { request: state.request });
   }
 
@@ -408,7 +432,7 @@ class Research extends FloorRuns {
 
   // What the page shows: the state, what happens next and the machines.
   view(request) {
-    const state = this.get(request);
+    const state = this.peek(request);
     if (!state) return null;
     const machine = state.machine ? this.machineStore.get(state.machine) : null;
     const envelopeOk = this._envelopeOk(state, machine);

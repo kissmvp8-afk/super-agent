@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import stat
 import threading
 from uuid import uuid4
@@ -104,8 +105,43 @@ def _request_item(row):
             'plain': PLAIN_STATES.get(row['state'], row['state'])}
 
 
+class _BorrowedLedger:
+    """Context manager for a persistent ledger cached on LocalChannel."""
+    __slots__ = ('_channel', '_key', '_ledger')
+
+    def __init__(self, channel, key, ledger):
+        self._channel, self._key, self._ledger = channel, key, ledger
+
+    def __enter__(self):
+        return self._ledger
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if exc_type is not None:
+            try:
+                if self._ledger.db.in_transaction:
+                    self._ledger.db.rollback()
+            except Exception:
+                pass
+            if issubclass(exc_type, sqlite3.Error):
+                self._channel._drop_ledger(self._key)
+
+
+class _TransientLedger:
+    """Context manager for a one-shot ledger opened and closed per call."""
+    __slots__ = ('_ledger',)
+
+    def __init__(self, ledger):
+        self._ledger = ledger
+
+    def __enter__(self):
+        return self._ledger
+
+    def __exit__(self, *exc):
+        self._ledger.close()
+
+
 class LocalChannel:
-    def __init__(self, data_dir):
+    def __init__(self, data_dir, *, keep_open=False):
         self.data_dir = Path(data_dir)
         if not self.data_dir.is_absolute():
             raise LocalChannelError('数据目录必须是绝对路径')
@@ -125,12 +161,88 @@ class LocalChannel:
         self.control_dir = self.data_dir / CONTROL_NAME
         self.verifier = LocalVerifier()
         self.owner = owner_name()
+        self._keep_open = bool(keep_open)
+        self._read_inbox = None   # (st_dev, st_ino, CommandInbox)
+        self._ledgers = {}        # (kind, name) -> (st_dev, st_ino, ledger)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        """Close any persistent SQLite connections held by this channel."""
+        if self._read_inbox is not None:
+            _, _, inbox = self._read_inbox
+            self._read_inbox = None
+            try:
+                inbox.close()
+            except Exception:
+                pass
+        for key in list(self._ledgers):
+            self._drop_ledger(key)
+
+    def _drop_ledger(self, key):
+        entry = self._ledgers.pop(key, None)
+        if entry is not None:
+            try:
+                entry[2].close()
+            except Exception:
+                pass
+
+    def _file_identity(self, path):
+        try:
+            st = path.stat()
+            return (st.st_dev, st.st_ino)
+        except OSError:
+            return None
+
+    def open_ledger(self, kind, name):
+        """Open a ledger next to the inbox, reusing the connection when keep_open is enabled and the file inode is unchanged."""
+        path = self.data_dir / name
+        if not self._keep_open:
+            return _TransientLedger(kind(path))
+        key = (kind, name)
+        entry = self._ledgers.get(key)
+        if entry is not None:
+            ident = self._file_identity(path)
+            if ident is not None and ident == (entry[0], entry[1]):
+                return _BorrowedLedger(self, key, entry[2])
+            self._drop_ledger(key)
+        ledger = kind(path)
+        ident = self._file_identity(path)
+        if ident is not None:
+            self._ledgers[key] = (ident[0], ident[1], ledger)
+            return _BorrowedLedger(self, key, ledger)
+        return _TransientLedger(ledger)
 
     def source(self, folder):
         return Source(TENANT, APP_ID, project_key(folder), self.owner)
 
     def _inbox(self, source):
         return CommandInbox(self.inbox_path, verifier=self.verifier, allowed_sources=[source])
+
+    def _read_db(self, source):
+        """Return (inbox, should_close) for read-only inbox queries."""
+        if not self._keep_open:
+            return self._inbox(source), True
+        ident = self._file_identity(self.inbox_path)
+        if self._read_inbox is not None:
+            dev, ino, inbox = self._read_inbox
+            if ident is not None and (dev, ino) == ident:
+                return inbox, False
+            self._read_inbox = None
+            try:
+                inbox.close()
+            except Exception:
+                pass
+        inbox = self._inbox(source)
+        ident = self._file_identity(self.inbox_path)
+        if ident is not None:
+            self._read_inbox = (ident[0], ident[1], inbox)
+            return inbox, False
+        return inbox, True
 
     def submit(self, folder, text):
         """Record one request as pending. Returns {id, text, state, plain}."""
@@ -179,14 +291,23 @@ class LocalChannel:
         source = self.source(folder)
         if not self.inbox_path.exists():
             return []
-        inbox = self._inbox(source)
+        inbox, should_close = self._read_db(source)
         try:
             rows = inbox.db.execute(
                 'SELECT command_id, text, state FROM command_intents WHERE tenant_id=? AND app_id=? AND conversation_id=? '
                 'AND actor_id=? ORDER BY rowid DESC LIMIT ?',
                 (source.tenant_id, source.app_id, source.conversation_id, source.actor_id, int(limit))).fetchall()
+        except sqlite3.Error:
+            if not should_close and self._read_inbox is not None:
+                self._read_inbox = None
+                try:
+                    inbox.close()
+                except Exception:
+                    pass
+            raise
         finally:
-            inbox.close()
+            if should_close:
+                inbox.close()
         return [_request_item(row) for row in reversed(rows)]
 
     def request(self, folder, request_id):
@@ -195,7 +316,7 @@ class LocalChannel:
             raise LocalChannelError('找不到这条需求')
         source = self.source(folder)
         if self.inbox_path.exists():
-            inbox = self._inbox(source)
+            inbox, should_close = self._read_db(source)
             try:
                 row = inbox.db.execute(
                     'SELECT command_id, text, state FROM command_intents WHERE command_id=? AND tenant_id=? AND app_id=? '
@@ -203,8 +324,17 @@ class LocalChannel:
                     (request_id, source.tenant_id, source.app_id, source.conversation_id, source.actor_id)).fetchone()
                 if row is not None:
                     return _request_item(row)
+            except sqlite3.Error:
+                if not should_close and self._read_inbox is not None:
+                    self._read_inbox = None
+                    try:
+                        inbox.close()
+                    except Exception:
+                        pass
+                raise
             finally:
-                inbox.close()
+                if should_close:
+                    inbox.close()
         raise LocalChannelError('找不到这条需求')
 
     def status(self):

@@ -44,6 +44,7 @@ class Documents extends FloorRuns {
   constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch' }) {
     super();
     Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff });
+    this._peekCache = new Map();
   }
   _handsOff() {
     const level = typeof this.handsOff === 'function' ? this.handsOff() : this.handsOff;
@@ -56,9 +57,28 @@ class Documents extends FloorRuns {
   get(id) {
     try { return JSON.parse(fs.readFileSync(this.file(id), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   }
+  // Stat-validated read-only snapshot for brief/status polling; callers must not mutate the returned document.
+  peek(id) {
+    const file = this.file(id);
+    try {
+      const st = fs.statSync(file);
+      const cached = this._peekCache.get(id);
+      if (cached && cached.mtimeMs === st.mtimeMs && cached.ctimeMs === st.ctimeMs && cached.size === st.size && cached.ino === st.ino) {
+        return cached.state;
+      }
+      const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (this._peekCache.size >= 64) this._peekCache.clear();
+      this._peekCache.set(id, { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino, state });
+      return state;
+    } catch (e) {
+      this._peekCache.delete(id);
+      if (e.code === 'ENOENT') return null;
+      throw e;
+    }
+  }
   // The handoff a request published on a floor of this kind: its state, or the copy archived when it moved to another kind.
   delivered(id, template) {
-    let s = this.get(id);
+    let s = this.peek(id);
     if (s && s.template !== template) {
       try { s = JSON.parse(fs.readFileSync(this.file(id) + '.' + template, 'utf8')); } catch { s = null; }
     }
@@ -68,6 +88,7 @@ class Documents extends FloorRuns {
     s.updatedAt = Date.now();
     fs.mkdirSync(this.dir, { recursive: true });
     writeStateJson(this.file(s.request), s);
+    this._peekCache.delete(s.request);
     this.changed(s);
   }
   create(folder, request, template, goal, options) {

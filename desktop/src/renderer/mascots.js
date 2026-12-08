@@ -14,21 +14,23 @@
   const CLASS = { B: 'px-b', D: 'px-d', E: 'px-e', K: 'px-k', k: 'px-kl', W: 'px-w', S: 'px-s', Y: 'px-y', G: 'px-g', R: 'px-r', L: 'px-l',
     w: 'px-white', P: 'px-p', Q: 'px-pd', g: 'px-glow', F: 'px-face', V: 'px-vest', N: 'px-denim', C: 'px-coral', T: 'px-teal', M: 'px-slate' };
   // layers: [x, y, rows]; later layers paint over earlier ones; '.' is empty
+  const CELLS = new Array(W * H);
   function draw(layers) {
-    const cells = new Array(W * H);
+    CELLS.fill(undefined);
     for (const [x0, y0, rows] of layers) {
       for (let y = Math.max(0, -y0); y < rows.length && y + y0 < H; y++) {
         const row = rows[y], start = (y + y0) * W + x0;
         for (let x = Math.max(0, -x0); x < row.length && x + x0 < W; x++) {
-          if (row[x] !== '.') cells[start + x] = row[x];
+          if (row[x] !== '.') CELLS[start + x] = row[x];
         }
       }
     }
     const paths = {};
     for (let y = 0; y < H; y++) {
+      const rowOffset = y * W;
       for (let x = 0; x < W;) {
-        const start = x, ink = cells[y * W + x++];
-        while (x < W && cells[y * W + x] === ink) x++;
+        const start = x, ink = CELLS[rowOffset + x++];
+        while (x < W && CELLS[rowOffset + x] === ink) x++;
         if (ink) (paths[ink] ??= []).push('M' + start + ' ' + y + 'H' + x + 'v1H' + start + 'z');
       }
     }
@@ -66,7 +68,7 @@
   const armUp = px([15, 9], [15, 8], [16, 7], [16, 6]);
 
   // Claude: types, thinks, sips tea, stretches and hops, types again
-  const claudeSide = {
+  const claudeSide = () => ({
     idle: critter(),
     frames: {
       typeA: critter({ extra: [keyboard, ...px([15, 9], [16, 10], [17, 11])] }),
@@ -87,7 +89,7 @@
       ...repeat([['stretch', 300], ['hop', 300]], 2),
       ...repeat([['typeA', 300], ['typeB', 300]], 2), ['typeA', 400],
     ],
-  };
+  });
   // the front view
   const claudeFront = (eyes, arms) => draw([
     [6, 5, ['DBBBBBBBBBBB', ...(eyes === 'shut' ? ['DBBBBBBBBBBB', 'DBBEBBBBEBBB'] : ['DBBEBBBBEBBB', 'DBBEBBBBEBBB']),
@@ -97,7 +99,7 @@
   ]);
   const claude = {
     side: claudeSide,
-    front: {
+    front: () => ({
       idle: claudeFront('open', [[18, 8, ['BB', 'BB']]]),
       frames: {
         ahead: claudeFront('open', [[18, 8, ['BB', 'BB']]]),
@@ -106,7 +108,7 @@
         wave2: claudeFront('open', [[18, 3, ['B.', 'B.', '.B', '.B', '.B', 'BB']]]),
       },
       timeline: frontTimeline,
-    },
+    }),
   };
 
   // ---- ChatGPT (Codex): the terminal robot ---------------------------------------------------------------------------
@@ -144,7 +146,7 @@
   const speech = n => [[17, 0, ['SSSSSSS', 'S.....S', 'S.....S', 'SSSSSSS', '.S.....']], ...[1, 2].slice(0, Math.min(n, 2)).map(i => [18, i, [['EEEE', 'EEE.', 'EE..'][(n + i) % 3]]])];
   const speed = a => (a ? [[0, 5, ['SSS']], [1, 8, ['SS']], [0, 11, ['SSS']]] : [[1, 6, ['SS']], [0, 9, ['SSS']], [1, 12, ['SS']]]);
   const codex = {
-    side: {
+    side: () => ({
       idle: robot(),
       frames: {
         typeA: robot({ face: 'prompt', arms: 'typeA', extra: laptop }),
@@ -164,12 +166,12 @@
         ['happy', 600], ['blink', 150], ['happy', 450],
         ...repeat([['typeA', 150], ['typeB', 150]], 6),
       ],
-    },
-    front: {
+    }),
+    front: () => ({
       idle: robot(),
       frames: { ahead: robot(), blink: robot({ face: 'blink' }), wave1: robot({ face: 'happy', arms: 'wave1' }), wave2: robot({ face: 'happy', arms: 'wave2' }) },
       timeline: frontTimeline,
-    },
+    }),
   };
 
   // ---- Gemini (Antigravity): the twins -------------------------------------------------------------------------------
@@ -193,7 +195,7 @@
   const camera = flash => [[0, 11, ['KKKK', 'KwgK', 'KKKK']], ...(flash ? [[0, 8, ['Y.Y', '.Y.']]] : [])];
   const pages = [[21, 11, ['SWW', 'SkW', 'SWW']]];
   const gemini = {
-    side: {
+    side: () => ({
       idle: twins(A(3, 9), Bt(13, 9)),
       frames: {
         lookA: twins(A(3, 9, { armL: 'mid' }), Bt(13, 9, { eyes: 'shut', armR: 'mid' }), [...camera(false), ...pages]),
@@ -215,8 +217,8 @@
         ...repeat([['orbit1', 300], ['orbit2', 300], ['orbit3', 300], ['orbit0', 300]], 2),
         ['ahead', 1200],
       ],
-    },
-    front: {
+    }),
+    front: () => ({
       idle: twins(A(3, 9), Bt(13, 9)),
       frames: {
         ahead: twins(A(3, 9), Bt(13, 9)),
@@ -225,7 +227,7 @@
         wave2: twins(A(3, 8, { eyes: 'happy', armL: 'up' }), Bt(13, 8, { eyes: 'happy', armR: 'up' })),
       },
       timeline: frontTimeline,
-    },
+    }),
   };
 
   // ---- four more, so every AI is told apart at a glance (2026-11-25) ------------------------------------------------------
@@ -255,7 +257,7 @@
   });
   const bubbles = a => (a ? [[21, 4, ['L']], [22, 1, ['L']]] : [[22, 3, ['L']], [20, 0, ['L']]]);
   const deepseek = {
-    side: {
+    side: () => ({
       idle: whale(),
       frames: {
         typeA: whale({ fin: 'mid', extra: kbd }), typeB: whale({ fin: 'down', extra: kbd }),
@@ -269,12 +271,12 @@
         ...repeat([['dive1', 300], ['dive2', 300]], 4), ['up', 400],
         ...repeat([['typeA', 200], ['typeB', 200]], 5), ['blink', 150], ['typeB', 450],
       ],
-    },
-    front: {
+    }),
+    front: () => ({
       idle: whale(),
       frames: { ahead: whale(), blink: whale({ eye: 'shut' }), wave1: whale({ eye: 'happy', fin: 'up' }), wave2: whale({ eye: 'happy', fin: 'mid', spout: 1 }) },
       timeline: frontTimeline,
-    },
+    }),
   };
 
   // Kimi: a round moon child with a crescent on its head
@@ -292,7 +294,7 @@
   const scroll = n => [[3, 12, ['WWWWWWWWWWWWWWWWWW'.slice(0, 18), 'WkWkkWkWkkWkWkkWkW'.slice(0, 18)]], [3 + n, 14, ['S']]];
   const zz = a => (a ? [[18, 2, ['SSS', '.S.', 'SSS']]] : [[19, 0, ['SS', 'S.', 'SS']], [17, 4, ['S']]]);
   const kimi = {
-    side: {
+    side: () => ({
       idle: moonKid(),
       frames: {
         read1: moonKid({ arms: 'read', eyes: 'shut', extra: scroll(2) }), read2: moonKid({ arms: 'read', extra: scroll(8) }),
@@ -307,12 +309,12 @@
         ...repeat([['glow1', 300], ['glow2', 300]], 3),
         ...repeat([['read1', 350], ['read2', 350], ['read3', 350]], 1), ['blink', 150], ['read2', 600],
       ],
-    },
-    front: {
+    }),
+    front: () => ({
       idle: moonKid(),
       frames: { ahead: moonKid(), blink: moonKid({ eyes: 'shut' }), wave1: moonKid({ eyes: 'happy', arms: 'wave' }), wave2: moonKid({ eyes: 'happy', arms: 'up', glow: true }) },
       timeline: frontTimeline,
-    },
+    }),
   };
 
   // Grok: an owl, big round eyes, ear tufts
@@ -330,7 +332,7 @@
     ], 0, dy + 3).concat(extra);
   });
   const grok = {
-    side: {
+    side: () => ({
       idle: owl(),
       frames: {
         typeA: owl({ wings: 'type', extra: kbd }), typeB: owl({ wings: 'down', extra: kbd }),
@@ -344,12 +346,12 @@
         ...repeat([['flapA', 200], ['flapB', 200]], 6),
         ...repeat([['typeA', 180], ['typeB', 180]], 5), ['blink', 200], ['typeB', 1200],
       ],
-    },
-    front: {
+    }),
+    front: () => ({
       idle: owl(),
       frames: { ahead: owl(), blink: owl({ eyes: 'shut' }), wave1: owl({ eyes: 'big', wings: 'up' }), wave2: owl({ eyes: 'big', wings: 'flap' }) },
       timeline: frontTimeline,
-    },
+    }),
   };
 
   // GLM: a panda (black and cream, the AI's colour on its notebook and scarf)
@@ -368,7 +370,7 @@
   const notebook = a => [[3, 14, ['BBBBBBB', 'BWWWWWB'.replace(a ? 'WW' : 'xx', 'kW')]], [a ? 6 : 8, 13, ['k']]];
   const bamboo = a => [[5, a ? 5 : 6, ['g', 'G', 'g', 'G', 'g']], [4, a ? 5 : 6, ['G']]];
   const glm = {
-    side: {
+    side: () => ({
       idle: panda(),
       frames: {
         writeA: panda({ arms: 'write', extra: notebook(true) }), writeB: panda({ arms: 'write', eyes: 'shut', extra: notebook(false) }),
@@ -382,24 +384,40 @@
         ['roll1', 600], ['roll2', 600], ['roll1', 600], ['roll2', 600],
         ...repeat([['writeA', 300], ['writeB', 300]], 2), ['blink', 200], ['writeA', 1400],
       ],
-    },
-    front: {
+    }),
+    front: () => ({
       idle: panda(),
       frames: { ahead: panda(), blink: panda({ eyes: 'shut' }), wave1: panda({ eyes: 'happy', arms: 'wave' }), wave2: panda({ eyes: 'happy', arms: 'up' }) },
       timeline: frontTimeline,
-    },
+    }),
   };
 
   const FIGURES = { claude, codex, antigravity: gemini, deepseek, kimi, grok, glm };
-  for (const [id, f] of Object.entries(FIGURES)) {
-    for (const view of ['side', 'front']) {
-      const total = f[view].timeline.reduce((n, [, ms]) => n + ms, 0);
-      if (total !== LOOP) throw new Error('mascot ' + id + ' ' + view + ' routine is ' + total + ' ms, not ' + LOOP);
+  const builtFigures = new Map();
+  function figureFor(provider, view) {
+    const build = FIGURES[provider] && FIGURES[provider][view];
+    if (!build) return null;
+    const key = provider + ':' + view;
+    let built = builtFigures.get(key);
+    if (!built) {
+      built = build();
+      const total = built.timeline.reduce((n, [, ms]) => n + ms, 0);
+      if (total !== LOOP) throw new Error('mascot ' + provider + ' ' + view + ' routine is ' + total + ' ms, not ' + LOOP);
+      builtFigures.set(key, built);
     }
+    return built;
   }
   // When each frame shows, as opacity keyframes over the loop (on at its start, off at its end).
+  const keyframeCache = new WeakMap();
   function keyframesFor(timeline, key) {
-    const frames = [{ offset: 0, opacity: 0 }];
+    let byKey = keyframeCache.get(timeline);
+    if (!byKey) {
+      byKey = new Map();
+      keyframeCache.set(timeline, byKey);
+    }
+    let frames = byKey.get(key);
+    if (frames) return frames;
+    frames = [{ offset: 0, opacity: 0 }];
     let t = 0;
     for (const [k, ms] of timeline) {
       if (k === key) frames.push({ offset: t / LOOP, opacity: 0 }, { offset: t / LOOP, opacity: 1 },
@@ -407,6 +425,7 @@
       t += ms;
     }
     frames.push({ offset: 1, opacity: 0 });
+    byKey.set(key, frames);
     return frames;
   }
 
@@ -414,7 +433,7 @@
 
   // view: 'side' (at work, in the progress tree) or 'front' (the AI 助手 cards)
   function picture(provider, view = 'side') {
-    const f = FIGURES[provider] && FIGURES[provider][view];
+    const f = figureFor(provider, view);
     return f ? figureSvg(f, f.timeline, 'mascot-' + provider + ' view-' + view) : null;
   }
 
@@ -448,17 +467,28 @@
     flag: ['.KK............','.KRRRRRRRRRRRR.','.KRRRRRRRRRRR..','.KRRRRRRRRRR...','.KRRRRRRRRRRR..','.KRRRRRRRRRRRR.','.KK............','.KK............','.KK............','.KK............','KKKK...........'],
   };
   const streetColors = { K:'#403c37', B:'#53637a', G:'#688775', Y:'#d3ad72', W:'#f6ecd9', S:'#d7ae89', R:'#a45b42' };
+  const streetPaths = new Map();
   function street(kind) {
     const rows = streetArt[kind], svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', '0 0 ' + Math.max(...rows.map(row => row.length)) + ' ' + rows.length);
     svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('shape-rendering', 'crispEdges');
-    const paths = {};
-    rows.forEach((row,y) => [...row].forEach((ink,x) => {
-      if (ink !== '.') (paths[ink] ??= []).push('M' + x + ' ' + y + 'h1v1h-1z');
-    }));
-    for (const [ink, cells] of Object.entries(paths)) {
+    let paths = streetPaths.get(kind);
+    if (!paths) {
+      paths = {};
+      for (let y = 0; y < rows.length; y++) {
+        const row = rows[y];
+        for (let x = 0; x < row.length;) {
+          const start = x, ink = row[x++];
+          while (x < row.length && row[x] === ink) x++;
+          if (ink !== '.') (paths[ink] ??= []).push('M' + start + ' ' + y + 'H' + x + 'v1H' + start + 'z');
+        }
+      }
+      paths = Object.entries(paths).map(([ink, cells]) => [streetColors[ink], cells.join('')]);
+      streetPaths.set(kind, paths);
+    }
+    for (const [fill, d] of paths) {
       const shape = document.createElementNS(SVG,'path');
-      shape.style.fill = streetColors[ink]; shape.setAttribute('d', cells.join('')); svg.append(shape);
+      shape.style.fill = fill; shape.setAttribute('d', d); svg.append(shape);
     }
     return svg;
   }
