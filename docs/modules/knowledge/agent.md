@@ -14,6 +14,7 @@
 | 保安重复提醒、清洁工为何没改笔记 | [patrol.js](../../../desktop/src/patrol.js) 的 `findings` 检查停滞、心跳、磁盘、连续检查失败和额度，`Patrol.check` 对仍在持续的问题去重。[cleaner.js](../../../desktop/src/cleaner.js) 的 `Cleaner.tick/sweep` 负责时机、归档和复核；[cleaner-notes.js](../../../desktop/src/cleaner-notes.js) 的 `candidates/protectedFacts/valid` 检查可整理范围和必须保留的事实。通知汇总见[小区公告栏](../district/agent.md)。 |
 | 私有模块复用、向公共库分享、导入别人分享的专家 | [library.js](../../../desktop/src/library.js) 的 `LocalLibrary` 存本地模块，`PublicCatalog` 读公共索引并校验。分享前的脱敏和提交在 [share.js](../../../desktop/src/share.js) 的 `desensitize/submit`；角色进入 [role-actions.js](../../../desktop/src/role-actions.js) 的 `roles:share-prepare` 和 `roles:share-upload`，专家预览和采纳在 [expert-public.js](../../../desktop/src/expert-public.js) 的 `ExpertLibrary.prepare/adopt`。可发布的仓库模板和索引生成规则见 [module-library](../../../module-library/README.md)。 |
 | 服务器上谁能查什么知识 | [knowledge/README.md](../../../knowledge/README.md) 对照六类记录的 schema、状态与后端存储。[knowledge.py](../../../super_agent/knowledge.py) 的 `Scope/AccessContext/KnowledgeStore` 约束租户与授权范围。这一目录存放格式说明和合成样例，真实记录在服务器存储中。 |
+| 公共分享缺项、拒绝反馈、AI 帮忙补齐 | [public-submission.js](../../../desktop/src/public-submission.js) 定义模块 / 角色 / 经验共用的三项协议（与模板 `submission.cjs` 逐字一致）；[public-shares.js](../../../desktop/src/public-shares.js) 的 `prepare/upload/refresh/retry` 自动写说明、保存已公开回执、读取固定检查反馈，经预览确认在原 PR 重提。IPC `shares:list/retry`、`library:public/lesson` 在 `role-actions.js`，入口在「你的团队 → 公共库」。模块和角色走原脱敏预览；专家在逐条勾选后生成说明；经验在公开确认前生成说明。 |
 | 想分享的笔记被提示含隐私 | [redaction.js](../../../desktop/src/redaction.js) 的 `privateFile / scrubText / leftovers` 共用私密文件识别、文本脱敏和残留检查。要修改公共包的内容，再追到 `share.js` 的预览和确认。 |
 
 **维护边界。** 用户选中的 Obsidian 库里，专家有知识、出场条件、验收清单、口味和履历五份笔记。保留手写段落；清洁工先完整归档，再校验压缩结果。局部记忆或学习到的教训要走单独的脱敏、预览和用户确认流程，才能进入公共库。
@@ -24,6 +25,8 @@
 
 ```sh
 node --test desktop/test/research-experts-seeds.test.js desktop/test/contextual-experts.test.js desktop/test/expert-office.test.js desktop/test/habits.test.js
+node --test desktop/test/public-shares.test.js
+node --test module-library/test/*.test.mjs
 node --test desktop/test/experience.test.js desktop/test/district-maintenance.test.js desktop/test/library.test.js
 python3 -m unittest tests.test_knowledge tests.test_knowledge_layout
 ```

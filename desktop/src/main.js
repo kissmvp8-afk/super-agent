@@ -174,6 +174,7 @@ let patrol = null;
 let cleaner = null;
 let scorecard = null;           // how each AI did on each kind of work here (costs.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
+let publicShares = null;
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
 let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
@@ -1059,7 +1060,8 @@ function registerActions() {
         if (!res.ok) throw new Error('公共库的作者和请用人数暂时读不到，请稍后重试');
         return res.json();
       },
-      upload: async role => (await share.uploadRole(role, { resolve: resolveProgram })).url, confirm: confirmExternal,
+      prepareSubmission: role => publicShares.prepare('role', role),
+      upload: async (role, submission) => (await publicShares.upload('role', role, submission)).url, confirm: confirmExternal,
       offline: () => process.env.SUPER_AGENT_OFFLINE === '1',
       chooseVault: async () => {
         const result=await dialog.showOpenDialog(window,{title:'选一个放笔记的文件夹',message:NOTES_FOLDER_WORDS,...notesStart(),properties:['openDirectory','createDirectory']});
@@ -2553,7 +2555,7 @@ function registerActions() {
   require('./role-actions').register({
     handle, app, dialog, shell, getWindow: () => window,
     settings, habitStore, roleStore, localLibrary, catalog,
-    roleDrafts, shareDrafts,
+    roleDrafts, shareDrafts, publicShares,
     appState, planningRole, roleProvider,
     requireBackend, backendCall, saveAccepted,
     runAI, secretOf, agents, critic, ready, resolveProgram,
@@ -2832,10 +2834,11 @@ function registerActions() {
     const p = projectInfo();
     const clean = lessonText(text);
     if (!p || !projectLessons(p.folder).some(g => g.text === clean)) throw new Error('请先将这条经验同步到你的 Obsidian');
+    const prepared = await publicShares.prepare('lesson', clean);
     const answer = await dialog.showMessageBox(window, { type: 'question', buttons: ['公开这条经验', '取消'], defaultId: 1, cancelId: 1,
-      message: '以你的 GitHub 账号提交这条经验到公共库？', detail: '已检查密钥。请确认这段文字可以公开：\n\n' + clean });
+      message: '以你的 GitHub 账号提交这条经验到公共库？', detail: '已检查密钥。请确认这段文字及说明可以公开：\n\n' + clean + '\n\n' + require('./public-submission').words(prepared.submission) });
     if (answer.response !== 0) return false;
-    return share.uploadLesson(clean, { resolve: resolveProgram });
+    return publicShares.upload('lesson', clean, prepared.submission);
   });
   handle('memory:forget-gotcha', async text => {
     if (typeof text !== 'string') throw new Error('refused');
@@ -4600,6 +4603,20 @@ app.whenReady().then(async () => {
   // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
   const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
   catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);
+  publicShares = new (require('./public-shares').PublicShares)(path.join(app.getPath('userData'), 'public-shares.json'), {
+    runAi: async prompt => {
+      const answer = await quickAnswer(prompt, { purpose: '填写公共分享说明', timeout: 60000 });
+      if (answer === null) throw new Error('请先连接一家 AI，自动填写分享说明');
+      return answer;
+    },
+    transport: {
+      upload: (type, content, submission) => ({ module: share.upload, role: share.uploadRole, lesson: share.uploadLesson })[type](content, { resolve: resolveProgram, submission }),
+      inspect: receipt => share.inspect(receipt, { resolve: resolveProgram }),
+      resubmit: (receipt, submission) => share.resubmit(receipt, submission, { resolve: resolveProgram }),
+    },
+    confirm: async (message, detail) => (await dialog.showMessageBox(window, { type: 'question', message, detail,
+      buttons: ['确认公开', '先不了'], defaultId: 1, cancelId: 1, noLink: true })).response === 0,
+  });
   permits = new PermitStore(path.join(app.getPath('userData'), 'permits.json'));
   notifier = new Notifier({
     Notification,

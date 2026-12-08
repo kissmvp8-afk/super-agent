@@ -1,4 +1,6 @@
 'use strict';
+const submission = type => ({ type, problem: '避免重复输入', reproduction: '输入相同内容两次，检查只生成一条结果。' });
+const withoutSubmission = ({ submission, ...body }) => body;
 // The module library and sharing (library.js, share.js). No network: the public library is a fake fetch, GitHub's program is a fake.
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
@@ -54,8 +56,8 @@ test('your library keeps packages on this computer, finds them by request and mo
 test('the public library: the index and each module are downloaded, checked against their sha256, and cached; nothing is sent', async () => {
   const dir = temp('sa-cat-');
   const pkg = sample();
-  const bytes = Buffer.from(JSON.stringify(pkg));
-  const index = { format: 1, modules: [{ id: pkg.id, name: pkg.name, summary: pkg.summary, tags: pkg.tags, path: 'modules/' + pkg.id + '.json',
+  const bytes = Buffer.from(JSON.stringify({ ...pkg, submission: submission('module') }));
+  const index = { format: 1, lessons: [], modules: [{ id: pkg.id, name: pkg.name, summary: pkg.summary, tags: pkg.tags, path: 'modules/' + pkg.id + '.json',
     sha256: library.sha256(bytes) }] };
   const asked = [];
   let served = { [library.INDEX_URL]: Buffer.from(JSON.stringify(index)), [library.RAW + 'modules/' + pkg.id + '.json']: bytes };
@@ -82,7 +84,7 @@ test('the public library: the index and each module are downloaded, checked agai
     assert.deepEqual(await catalog.refresh(), { refreshed: false, error: '公共模块库暂时连不上' });
     assert.equal(catalog.list().length, 1);
     // a bad index is refused, the old one kept
-    served = { [library.INDEX_URL]: Buffer.from(JSON.stringify({ format: 1, modules: [{ ...index.modules[0], path: '../x.json' }] })) };
+    served = { [library.INDEX_URL]: Buffer.from(JSON.stringify({ format: 1, lessons: [], modules: [{ ...index.modules[0], path: '../x.json' }] })) };
     assert.equal((await catalog.refresh({ force: true })).refreshed, false);
     assert.equal(catalog.list().length, 1);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -198,7 +200,7 @@ test('uploading: a pull request to the public library through GitHub\'s own prog
   try {
     const pkg = (await share.desensitize(sample({ 'src/ledger.js': b64('export const ledger = []; // 名字「星光」$(rm -rf /)\n') }))).package;
     fakeGh(bin, log);
-    const result = await share.upload(pkg, { resolve, sleep: async () => {} });
+    const result = await share.upload(pkg, { submission: submission('module'), resolve, sleep: async () => {} });
     assert.equal(result.url, 'https://github.com/kissmvp8-afk/Yu-Gong/pull/7');
     const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
     const branch = 'module-' + pkg.id.slice(2);
@@ -213,20 +215,20 @@ test('uploading: a pull request to the public library through GitHub\'s own prog
     ]);
     assert.ok(!calls.join('\n').includes('星光') && !calls.join('\n').includes('rm -rf'), 'nobody\'s words are on a command line');
     const sent = JSON.parse(fs.readFileSync(log + '.file.json', 'utf8'));
-    assert.deepEqual(library.validatePackage(JSON.parse(text(sent.content))), pkg, 'exactly the reviewed package is sent');
-    assert.match(fs.readFileSync(log + '.pr.md', 'utf8'), /请仓库主人审核后再合并/);
+    assert.deepEqual(library.validatePackage(withoutSubmission(JSON.parse(text(sent.content)))), pkg, 'exactly the reviewed package is sent');
+    assert.match(fs.readFileSync(log + '.pr.md', 'utf8'), /请维护方审查后再合并/);
     // the owner shares to their own repository without a fork; an existing branch is fine
     fs.writeFileSync(log, '');
     fakeGh(bin, log, { login: 'kissmvp8-afk', refExists: true });
-    await share.upload(pkg, { resolve, sleep: async () => {} });
+    await share.upload(pkg, { submission: submission('module'), resolve, sleep: async () => {} });
     const own = fs.readFileSync(log, 'utf8');
     assert.ok(!own.includes('[fork]') && own.includes('[--head] [' + branch + ']'));
     // not signed in, or no program at all: a plain message, nothing sent
     fakeGh(bin, log, { authed: false });
-    await assert.rejects(share.upload(pkg, { resolve, sleep: async () => {} }), /请先登录 GitHub/);
-    await assert.rejects(share.upload(pkg, { resolve: async () => null }), /没有找到 GitHub 的程序/);
+    await assert.rejects(share.upload(pkg, { submission: submission('module'), resolve, sleep: async () => {} }), /请先登录 GitHub/);
+    await assert.rejects(share.upload(pkg, { submission: submission('module'), resolve: async () => null }), /没有找到 GitHub 的程序/);
     fakeGh(bin, log, { login: 'bad login; rm' });
-    await assert.rejects(share.upload(pkg, { resolve, sleep: async () => {} }), /没能读出你的 GitHub 账号/);
+    await assert.rejects(share.upload(pkg, { submission: submission('module'), resolve, sleep: async () => {} }), /没能读出你的 GitHub 账号/);
     assert.ok(share.PR_URL.test('https://github.com/kissmvp8-afk/Yu-Gong/pull/12'));
     assert.ok(!share.PR_URL.test('https://evil.example/kissmvp8-afk/Yu-Gong/pull/12'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -236,9 +238,11 @@ test('the public library template: its index builder accepts what the app shares
   const dir = temp('sa-repo-');
   try {
     fs.copyFileSync(path.join(__dirname, '..', '..', 'module-library', 'build-index.mjs'), path.join(dir, 'build-index.mjs'));
-    fs.mkdirSync(path.join(dir, 'modules'));
+    fs.copyFileSync(path.join(__dirname, '..', '..', 'module-library', 'submission.cjs'), path.join(dir, 'submission.cjs'));
+    for (const name of ['modules', 'roles', 'lessons']) fs.mkdirSync(path.join(dir, name), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'modules'), { recursive: true });
     const pkg = sample();
-    fs.writeFileSync(path.join(dir, 'modules', pkg.id + '.json'), library.canonical(pkg));
+    fs.writeFileSync(path.join(dir, 'modules', pkg.id + '.json'), library.canonical({ ...pkg, submission: submission('module') }));
     execFileSync(process.execPath, ['build-index.mjs'], { cwd: dir });
     const entries = library.validateIndex(JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')));
     assert.equal(entries[0].id, pkg.id);
@@ -250,8 +254,8 @@ test('the public library template: its index builder accepts what the app shares
     ];
     for (const [name, value] of refused) {
       fs.rmSync(path.join(dir, 'modules'), { recursive: true });
-      fs.mkdirSync(path.join(dir, 'modules'));
-      fs.writeFileSync(path.join(dir, 'modules', name || value.id + '.json'), JSON.stringify(value));
+      fs.mkdirSync(path.join(dir, 'modules'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'modules', name || value.id + '.json'), JSON.stringify({ ...value, submission: submission(value.id.startsWith('m-') ? 'module' : 'role') }));
       assert.throws(() => execFileSync(process.execPath, ['build-index.mjs', '--check'], { cwd: dir, stdio: 'pipe' }), undefined, name);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -266,9 +270,9 @@ test('shared roles: listed in the public index, downloaded and checked like modu
   const file = library.roleFile(ROLE);
   assert.equal(file.ai, null, 'a shared role never fixes an AI');
   assert.equal(file.id, customRoles.normalize({ ...ROLE, ai: null }).id);
-  const bytes = Buffer.from(library.canonical(file));
+  const bytes = Buffer.from(library.canonical({ ...file, submission: submission('role') }));
   const entry = { id: file.id, name: file.name, summary: file.summary, steps: file.steps, path: 'roles/' + file.id + '.json', sha256: library.sha256(bytes) };
-  let served = { [library.INDEX_URL]: Buffer.from(JSON.stringify({ format: 1, modules: [], roles: [entry] })), [library.RAW + entry.path]: bytes };
+  let served = { [library.INDEX_URL]: Buffer.from(JSON.stringify({ format: 1, lessons: [], modules: [], roles: [entry] })), [library.RAW + entry.path]: bytes };
   const fetch = async url => (served[url] ? { ok: true, arrayBuffer: async () => served[url] } : { ok: false });
   try {
     const catalog = new library.PublicCatalog(dir, { fetch });
@@ -283,8 +287,8 @@ test('shared roles: listed in the public index, downloaded and checked like modu
     for (const bad of [{ ...file, ai: { provider: 'codex', model: null } }, { ...file, prompt: '改了' }, { ...file, extra: 1 }]) {
       assert.throws(() => library.validateRole(bad), library.LibraryError);
     }
-    assert.throws(() => library.validateIndex({ format: 1, modules: [], roles: [{ ...entry, path: '../x.json' }] }), /目录格式不对/);
-    assert.deepEqual(library.validateRoleIndex({ format: 1, modules: [] }), [], 'an index written before roles existed');
+    assert.throws(() => library.validateIndex({ format: 1, lessons: [], modules: [], roles: [{ ...entry, path: '../x.json' }] }), /目录格式不对/);
+    assert.deepEqual(library.validateRoleIndex({ format: 1, lessons: [], modules: [] }), [], 'an index written before roles existed');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -311,7 +315,7 @@ test('sharing a role: desensitized like a module, then uploaded as roles/<id>.js
     assert.deepEqual(result.blocked, []);
     assert.equal(result.role.id, customRoles.normalize(result.role).id);
     fakeGh(bin, log);
-    const uploaded = await share.uploadRole(result.role, { resolve, sleep: async () => {} });
+    const uploaded = await share.uploadRole(result.role, { submission: submission('role'), resolve, sleep: async () => {} });
     assert.equal(uploaded.url, 'https://github.com/kissmvp8-afk/Yu-Gong/pull/7');
     const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
     const branch = 'role-' + result.role.id.slice(2);
@@ -319,7 +323,7 @@ test('sharing a role: desensitized like a module, then uploaded as roles/<id>.js
     assert.ok(calls.some(c => c.includes(`[--head] [alice:${branch}] [--title] [新角色 ${result.role.id}]`)));
     assert.ok(!calls.join('\n').includes('安全审查员'), 'nobody\'s words are on a command line');
     const sent = JSON.parse(text(JSON.parse(fs.readFileSync(log + '.file.json', 'utf8')).content));
-    assert.deepEqual(library.validateRole(sent), customRoles.normalize(result.role), 'exactly the reviewed role is sent');
+    assert.deepEqual(library.validateRole(withoutSubmission(sent)), customRoles.normalize(result.role), 'exactly the reviewed role is sent');
     await assert.rejects(share.uploadRole({ ...library.roleFile(ROLE), prompt: 'token = "abcdefgh1234"' }, { resolve }), library.LibraryError);
     const raw = library.roleFile({ ...ROLE, prompt: 'api_key: "abcdefgh1234"' });
     await assert.rejects(share.uploadRole(raw, { resolve }), /还有像密钥或密码的内容/);
@@ -330,9 +334,11 @@ test('the public library template checks shared roles and lists them in the inde
   const dir = temp('sa-repo-roles-');
   try {
     fs.copyFileSync(path.join(__dirname, '..', '..', 'module-library', 'build-index.mjs'), path.join(dir, 'build-index.mjs'));
-    fs.mkdirSync(path.join(dir, 'roles'));
+    fs.copyFileSync(path.join(__dirname, '..', '..', 'module-library', 'submission.cjs'), path.join(dir, 'submission.cjs'));
+    for (const name of ['modules', 'roles', 'lessons']) fs.mkdirSync(path.join(dir, name), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'roles'), { recursive: true });
     const file = library.roleFile(ROLE);
-    fs.writeFileSync(path.join(dir, 'roles', file.id + '.json'), library.canonical(file));
+    fs.writeFileSync(path.join(dir, 'roles', file.id + '.json'), library.canonical({ ...file, submission: submission('role') }));
     execFileSync(process.execPath, ['build-index.mjs'], { cwd: dir });
     const index = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'));
     assert.deepEqual(index.modules, []);
@@ -345,8 +351,8 @@ test('the public library template checks shared roles and lists them in the inde
       [file.id + '.json', { ...file, steps: ['review', 'plan'] }],
     ]) {
       fs.rmSync(path.join(dir, 'roles'), { recursive: true });
-      fs.mkdirSync(path.join(dir, 'roles'));
-      fs.writeFileSync(path.join(dir, 'roles', name || value.id + '.json'), JSON.stringify(value));
+      fs.mkdirSync(path.join(dir, 'roles'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'roles', name || value.id + '.json'), JSON.stringify({ ...value, submission: submission(value.id.startsWith('m-') ? 'module' : 'role') }));
       assert.throws(() => execFileSync(process.execPath, ['build-index.mjs', '--check'], { cwd: dir, stdio: 'pipe' }), undefined, name);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

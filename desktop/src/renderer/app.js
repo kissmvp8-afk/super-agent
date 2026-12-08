@@ -3504,7 +3504,7 @@
     const st = roleShares.get(id);
     if (st.busy) { box.append(el('div', 'note', '正在脱敏：先自动去掉密钥、密码、联系方式，再请 AI 找出业务信息……')); return box; }
     if (st.error) { box.append(el('div', 'error', st.error), link('关闭', () => { roleShares.delete(id); renderCustomRoles(); })); return box; }
-    if (st.url) { box.append(el('div', 'note', '已提交，等仓库主人审核：'), link(st.url, () => api.openLink(st.url))); return box; }
+    if (st.url) { box.append(el('div', 'note', '已提交，可在「你的团队 → 公共库」查看反馈：'), link(st.url, () => api.openLink(st.url))); return box; }
     const v = st.preview;
     box.append(el('div', 'tag', '分享前请看一下（这是脱敏后的内容，就是会公开的内容；“由谁来做”不分享）'));
     const report = el('ul', 'share-report');
@@ -3513,6 +3513,7 @@
     if (v.ai.done) for (const it of v.ai.items) report.append(el('li', null, words[it.file] + '：' + it.why + '（' + v.ai.provider + ' 找出并替换）'));
     else report.append(el('li', 'vague', v.ai.error ? 'AI 脱敏检查没完成：' + v.ai.error + '。只做了自动检查，请自己多看一下。' : '没有可用的 AI 做脱敏检查，只做了自动检查。'));
     if (!report.children.length) report.append(el('li', null, '没有发现需要隐藏的内容。'));
+    box.append(submissionNotes(v.submission));
     box.append(report, el('div', 'name', v.role.name), el('div', 'sub', v.role.summary), el('pre', 'tech-text', v.role.prompt));
     if (v.blocked.length) {
       box.append(el('div', 'error', '里面还有像密钥或密码的内容，不能分享。'), link('关闭', () => { roleShares.delete(id); renderCustomRoles(); }));
@@ -3539,6 +3540,19 @@
     return box;
   }
 
+  function submissionNotes(info) {
+    const details = document.createElement('details');
+    details.append(el('summary', null, 'AI 填写的分享说明（会一起公开）'),
+      el('div', 'note', '提交类型：' + ({ module: '模块', role: '角色 / 专家', lesson: '经验' })[info.type]),
+      el('pre', 'tech-text', '解决了什么问题：\n' + info.problem + '\n\n怎么复现解决过程：\n' + info.reproduction));
+    return details;
+  }
+  async function loadPublicLibrary() {
+    const [directory, feedback] = await Promise.allSettled([api.publicLibrary(), api.publicShares()]);
+    if (directory.status === 'rejected') throw directory.reason;
+    return { ...directory.value, feedback };
+  }
+
   // The roles other people shared: add one to yours (it is then yours to change; it never fixes an AI).
   function publicRoleList() {
     const out = [el('div', 'tag', '公共库里的角色（别人分享的，仓库主人审核过）')];
@@ -3552,10 +3566,41 @@
       row.append(text, r.mine ? el('span', 'note', '已在你的团队里')
         : button('加到我的团队', 'secondary small', () => customAction(async () => {
           state = await api.adoptRole(r.id);
-          publicRoles = await api.publicRoles();
+          publicRoles = await loadPublicLibrary();
         })));
       out.push(row);
     }
+    out.push(el('div', 'tag', '公共模块'));
+    if (!publicRoles.modules.length) out.push(el('div', 'muted', '还没有收录模块。'));
+    for (const entry of publicRoles.modules) out.push(el('div', 'note', entry.name + ' · ' + entry.summary));
+    out.push(el('div', 'muted', '相关模块会在规划时供 AI 参考。'));
+    out.push(el('div', 'tag', '公共经验'));
+    if (!publicRoles.lessons.length) out.push(el('div', 'muted', '还没有收录经验。'));
+    for (const entry of publicRoles.lessons) {
+      const row = el('div', 'public-role');
+      row.append(el('div', 'name', entry.name), el('div', 'sub', entry.summary), button('阅读', 'secondary small', async () => {
+        try {
+          const lesson = await api.publicLesson(entry.id);
+          row.replaceChildren(el('div', 'name', entry.name), el('pre', 'tech-text', lesson.text), submissionNotes(lesson.submission));
+        } catch (error) { showToast(plainError(error)); }
+      }));
+      out.push(row);
+    }
+    out.push(el('div', 'tag', '我的分享与反馈'));
+    if (publicRoles.feedback.status === 'rejected') out.push(el('div', 'error', '分享反馈没读到：' + plainError(publicRoles.feedback.reason)));
+    else {
+      if (!publicRoles.feedback.value.length) out.push(el('div', 'muted', '还没有提交过分享。'));
+      for (const entry of publicRoles.feedback.value) {
+        const row = el('div', 'public-role');
+        row.append(el('div', 'note', entry.message), link('查看合并请求', () => api.openLink(entry.url)));
+        if (entry.repair) row.append(submissionNotes(entry.repair), button('补齐并重新提交', 'secondary small', () => customAction(async () => {
+          await api.retryShare(entry.url);
+          publicRoles = await loadPublicLibrary();
+        })));
+        out.push(row);
+      }
+    }
+    out.push(button('刷新目录与反馈', 'secondary small', () => customAction(async () => { publicRoles = await loadPublicLibrary(); })));
     out.push(link('收起', () => { publicRoles = null; renderCustomRoles(); }));
     return out;
   }
@@ -3657,7 +3702,7 @@
   ui.teamImport.addEventListener('click', () => { team = { text: '' }; roleDraft = null; ui.customError.textContent = ''; renderCustomRoles(); });
   let drawerStarters = false;
   ui.customStarters.addEventListener('click', () => { drawerStarters = !drawerStarters; renderCustomRoles(); });
-  ui.customPublic.addEventListener('click', () => customAction(async () => { publicRoles = await api.publicRoles(); }));
+  ui.customPublic.addEventListener('click', () => customAction(async () => { publicRoles = await loadPublicLibrary(); }));
 
   // ---- who does a module ---------------------------------------------------------------------------------------------------
   // The model and how hard it thinks, as the app knows it (model-info.js): "Opus · 思考强度 高"; Codex's default is named.
@@ -5138,7 +5183,7 @@
     }
     if (state.busy) { box.append(el('div', 'note', '正在脱敏：先自动去掉密钥、密码、联系方式，再请 AI 找出业务信息……')); return box; }
     if (state.error) { box.append(el('div', 'error', state.error)); shares.delete(m.index); return box; }
-    if (state.url) { box.append(el('div', 'note', '已提交，等仓库主人审核：'), link(state.url, () => api.openLink(state.url))); return box; }
+    if (state.url) { box.append(el('div', 'note', '已提交，可在「你的团队 → 公共库」查看反馈：'), link(state.url, () => api.openLink(state.url))); return box; }
     const v = state.preview;
     box.append(el('h3', null, '分享前请看一下（这是脱敏后的内容，就是会公开的内容）'));
     const report = el('ul', 'share-report');
@@ -5147,7 +5192,7 @@
     if (v.ai.done) for (const it of v.ai.items) report.append(el('li', null, it.file + '：' + it.why + '（' + v.ai.provider + ' 找出并替换）'));
     else report.append(el('li', 'vague', v.ai.error ? 'AI 脱敏检查没完成：' + v.ai.error + '。只做了自动检查，请自己多看一下。' : '没有可用的 AI 做脱敏检查，只做了自动检查。'));
     if (!report.children.length) report.append(el('li', null, '没有发现需要隐藏的内容。'));
-    box.append(report);
+    box.append(report, submissionNotes(v.submission));
     for (const f of v.files) {
       const details = document.createElement('details');
       details.append(el('summary', null, f.path), el('pre', 'tech-text', f.text));
@@ -6545,7 +6590,7 @@
         });
         chip.append(el('span', null, g.text), x);
         if (state.lessonVault) chip.append(button('分享', 'link', async () => {
-          try { const result = await api.shareLesson(g.text); if (result) showToast('已提交这条经验，等待公共库审核'); }
+          try { const result = await api.shareLesson(g.text); if (result) showToast('经验已提交；在「你的团队 → 公共库」可查看反馈，AI 会帮你补齐缺项'); }
           catch (e) { showToast(plainError(e)); }
         }));
         return chip;

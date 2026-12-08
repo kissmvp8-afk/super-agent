@@ -150,6 +150,7 @@ test('public transfer selects each rewritten item, records no private install an
   const services = {
     account: async () => ({ login: 'Owner' }),
     confirm: async () => true,
+    prepareSubmission: async () => ({ submission: { type: 'role', problem: '校准设备', reproduction: '按照检查清单校准，再重复测试。' } }),
     upload: async (r) => {
       role = r;
       records.set(r.id, r);

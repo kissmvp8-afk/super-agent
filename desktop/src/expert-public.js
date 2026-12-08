@@ -101,6 +101,7 @@ class ExpertLibrary {
       });
     const p = { ...d, knowledge: select(d.knowledge, input.knowledge), tastes: select(d.tastes, input.tastes) };
     const role = pack(p, d.metadata);
+    const prepared = await this.services.prepareSubmission(role);
     if (
       !(await this.services.confirm(
         '公开这份专家卡片？',
@@ -110,6 +111,7 @@ class ExpertLibrary {
           ...p.checks.map((c) => c.text),
           ...p.knowledge.map((k) => k.text),
           ...p.tastes,
+          require('./public-submission').words(prepared.submission),
           '请过 ' + p.used + ' 次，挡下 ' + p.blocked + ' 个问题',
         ].join('\n'),
       ))
@@ -122,7 +124,7 @@ class ExpertLibrary {
     this.previews.delete(input.token);
     let url;
     try {
-      url = await this.services.upload(role);
+      url = await this.services.upload(role, prepared.submission);
     } catch (e) {
       this.previews.set(input.token, d);
       throw e;

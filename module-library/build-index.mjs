@@ -17,10 +17,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import submission from './submission.cjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const DIR = path.join(ROOT, 'modules');
-const ROLES = path.join(ROOT, 'roles');
+
 const STEPS = ['plan', 'write', 'review', 'act', 'check'];
 const LIMITS = { files: 200, bytes: 2 * 1024 * 1024, name: 60, summary: 300, tags: 8, tag: 20, criteria: 10, criterion: 300 };
 const SECRETS = [
@@ -36,8 +36,7 @@ const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).joi
 const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
 
 function fail(file, why) {
-  console.error(file + ': ' + why);
-  process.exit(1);
+  throw new Error(file + ': ' + why);
 }
 
 function text(file, value, limit, what) {
@@ -50,13 +49,12 @@ function safe(rel) {
   return rel.split('/').every(p => p && p !== '.' && p !== '..' && !/^[A-Za-z]:/.test(p) && !/[<>:"|?*]/.test(p));
 }
 
-function check(name) {
+function check(name, raw) {
   const file = path.join('modules', name);
   if (!/^m-[0-9a-f]{16}\.json$/.test(name)) fail(file, 'the file name must be the module id');
-  const raw = fs.readFileSync(path.join(DIR, name));
   let pkg;
   try { pkg = JSON.parse(raw.toString('utf8')); } catch { fail(file, 'not JSON'); }
-  if (!pkg || Object.keys(pkg).sort().join() !== 'criteria,files,format,id,name,summary,tags' || pkg.format !== 1) fail(file, 'not a module file');
+  if (!pkg || Object.keys(pkg).sort().join() !== 'criteria,files,format,id,name,submission,summary,tags' || pkg.format !== 1) fail(file, 'not a module file');
   text(file, pkg.name, LIMITS.name, 'name');
   text(file, pkg.summary, LIMITS.summary, 'summary');
   if (!Array.isArray(pkg.tags) || pkg.tags.length > LIMITS.tags) fail(file, 'tags are not valid');
@@ -81,14 +79,13 @@ function check(name) {
   return { id, name: pkg.name, summary: pkg.summary, tags: pkg.tags, path: 'modules/' + name, sha256: sha256(raw) };
 }
 
-function checkRole(name) {
+function checkRole(name, raw) {
   const file = path.join('roles', name);
   if (!/^r-[0-9a-f]{16}\.json$/.test(name)) fail(file, 'the file name must be the role id');
-  const raw = fs.readFileSync(path.join(ROLES, name));
   if (raw.length > 64 * 1024) fail(file, 'larger than 64 KB');
   let role;
   try { role = JSON.parse(raw.toString('utf8')); } catch { fail(file, 'not JSON'); }
-  if (!role || Object.keys(role).sort().join() !== 'ai,format,id,name,prompt,steps,summary' || role.format !== 1) fail(file, 'not a role file');
+  if (!role || Object.keys(role).sort().join() !== 'ai,format,id,name,prompt,steps,submission,summary' || role.format !== 1) fail(file, 'not a role file');
   if (role.ai !== null) fail(file, 'a shared role must not fix an AI');
   for (const [key, limit] of [['name', 60], ['summary', 300], ['prompt', 4000]]) {
     text(file, role[key], limit, key);
@@ -105,13 +102,44 @@ function checkRole(name) {
   return { id, name: role.name, summary: role.summary, steps: role.steps, path: 'roles/' + name, sha256: sha256(raw) };
 }
 
-const names = fs.existsSync(DIR) ? fs.readdirSync(DIR).filter(n => !n.startsWith('.')).sort() : [];
-const modules = names.map(check);
-const roleNames = fs.existsSync(ROLES) ? fs.readdirSync(ROLES).filter(n => !n.startsWith('.')).sort() : [];
-const roles = roleNames.map(checkRole);
-if (process.argv.includes('--check')) {
-  console.log('ok: ' + modules.length + ' modules, ' + roles.length + ' roles');
-} else {
-  fs.writeFileSync(path.join(ROOT, 'index.json'), JSON.stringify({ format: 1, modules, roles }, null, 1) + '\n');
-  console.log('index.json: ' + modules.length + ' modules, ' + roles.length + ' roles');
+function checkLesson(name, raw) {
+  const { text, submission: info } = submission.readLesson(raw.toString('utf8'));
+  if (!text || raw.length > 64 * 1024) fail(name, '经验不能为空且不能超过 64 KB');
+  const id = sha256(text).slice(0, 20);
+  if (name !== id + '.md') fail(name, '经验的编号和内容对不上');
+  return { id, name: text.split('\n')[0].replace(/^#+\s*/, '').slice(0, 60), summary: info.problem.slice(0, 300),
+    path: 'lessons/' + name, sha256: sha256(raw) };
+}
+
+export function checkFile(file, raw) {
+  if (!submission.PATH.test(file)) fail(file, '只接受 modules/m-*.json、roles/r-*.json、lessons/*.md');
+  if (raw.length > 4 * 1024 * 1024) fail(file, '文件超过 4 MB');
+  const [directory, name] = file.split('/');
+  const type = { modules: 'module', roles: 'role', lessons: 'lesson' }[directory];
+  const info = type === 'lesson' ? submission.readLesson(raw.toString('utf8')).submission : JSON.parse(raw.toString('utf8')).submission;
+  submission.validate(info, type);
+  const visible = type === 'lesson' ? submission.readLesson(raw.toString('utf8')).text : JSON.parse(raw.toString('utf8'));
+  const strings = value => typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
+  for (const value of [...strings(visible), ...Object.values(info)]) {
+    for (const re of SECRETS) if (re.test(value)) fail(file, '仍含疑似密钥或密码');
+  }
+  const entry = { module: check, role: checkRole, lesson: checkLesson }[type](name, raw);
+  return { ...entry, submission: info };
+}
+
+export function build(root) {
+  const index = { format: 1, modules: [], roles: [], lessons: [] };
+  for (const directory of ['modules', 'roles', 'lessons']) {
+    for (const name of fs.readdirSync(path.join(root, directory)).filter(n => !n.startsWith('.')).sort()) {
+      const file = directory + '/' + name;
+      if (!fs.lstatSync(path.join(root, file)).isFile()) fail(file, '必须是普通文件，不能是目录或链接');
+      index[directory].push(checkFile(file, fs.readFileSync(path.join(root, file))));
+    }
+  }
+  return index;
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const index = build(ROOT);
+  if (!process.argv.includes('--check')) fs.writeFileSync(path.join(ROOT, 'index.json'), JSON.stringify(index, null, 1) + '\n');
+  console.log('ok: ' + index.modules.length + ' modules, ' + index.roles.length + ' roles, ' + index.lessons.length + ' lessons');
 }
