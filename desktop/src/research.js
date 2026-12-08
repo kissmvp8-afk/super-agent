@@ -190,6 +190,7 @@ function judge(thresholds, metrics) {
 const protocol = require('./research-protocol');
 const direction = require('./research-cycles');
 const comparison = require('./research-comparison');
+const preflight = require('./research-preflight');
 const fmt = n => (typeof n !== 'number' ? '—' : Math.abs(n) >= 1000 || Number.isInteger(n) ? String(Math.round(n * 100) / 100) : String(Number(n.toPrecision(4))));
 const opWord = op => (op === '<=' ? '≤' : '≥');
 const thresholdLines = ts => ts.map(t => '- ' + t.label + '（' + t.key + '）' + opWord(t.op) + ' ' + fmt(t.target) + (t.unit ? ' ' + t.unit : '')).join('\n');
@@ -1185,10 +1186,11 @@ class Research extends FloorRuns {
     }
     if (questions.length) state.evidenceReview = { step:'review', questions, proposal:result.summary };
     const commit = await ws.commit('第 ' + r.n + ' 轮：' + r.title);
+    delete r.seedReplications;
+    delete r.seedIgnored;
     if (r.comparison) {
       delete r.comparison.pilot;
       r.nextSeed = comparison.requiredSeeds(state)[0];
-      delete r.seedIgnored;
     }
     r.change = { ...result, commit, by: provider,...(model?{model}:{}) };
     const rooms=require('./research-rooms'), shared=state.roadmap.shared || [];
@@ -1239,6 +1241,13 @@ class Research extends FloorRuns {
           v.verdict = 'changes';
           v.problems.push((fingerprint ? '请恢复基线里已固定的评估文件：' : '请补齐路线图指定的普通评估文件：') + files.join('、'));
         } else r.comparison.evaluator = fingerprint;
+      }
+      if (v.verdict === 'ok') {
+        const pre = await preflight.checkSnapshot(snap, changed.files);
+        if (!pre.ok) {
+          v.verdict = 'changes';
+          v.problems.push(...pre.problems);
+        }
       }
       const key = state.request + '-round-' + r.n;
       if (!r.review && !r.returns) this.manager?.grade?.(state.folder, key, 'execution',
@@ -1444,17 +1453,58 @@ class Research extends FloorRuns {
         }
         throw new ResearchError(why + '：' + st.tail.trim().split('\n').slice(-3).join(' ').slice(0, 300));
       }
-      const data = await this.machines.metrics(machine, { workCopy: ws.files, signal });
+      const attempt = r.run.job.token;
+      let data;
+      try {
+        data = await this.machines.metrics(machine, { workCopy: ws.files, signal });
+      } catch (err) {
+        if (signal.aborted) throw err;
+        r.run.ok = false;
+        (r.executionErrors ??= []).push({ attempt, phase: 'metrics', exit: null, reason: String(err.message || err).slice(0, 200) });
+        r.run.job = null;
+        if (machine.assigned?.gpu == null && r.fixes < maxFixes) {
+          await this._recoverToChange(state, r, '评估结果读取失败（' + err.message + '），请检查评估脚本是否生成有效的 ' + METRICS_FILE, st.tail);
+          return;
+        }
+        throw err;
+      }
       r.data = { metrics: data.metrics, curves: data.curves, ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}) };
       if (state.protocol) r.protocol={id:state.protocol.id};
       // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
       r.checkpoint = data.checkpoint || state.roadmap.checkpoint;
       r.config = data.config;
       if (state.protocol) {
-        const attempt=r.run.job.token;
         const batch=(data.trials || []).map(raw=>({...protocol.measure(state.protocol,raw,state.roadmap.thresholds),attempt}));
         (r.observations ??= []).push(...batch);
         r.coverage=protocol.manifest(state.protocol, r.comparison ? batch : r.observations);
+      }
+      const contract = preflight.validateMetricsContract(data, {
+        thresholds: state.roadmap.thresholds,
+        protocol: state.protocol,
+        coverage: r.coverage,
+        expectedSeed: Number.isInteger(r.nextSeed) ? r.nextSeed : null,
+        optimization: r.comparison ? state.roadmap.optimization : null,
+        expectedBudget: r.comparison ? comparison.runBudget(state, r) : null,
+      });
+      if (!contract.ok) {
+        r.contractIssues = contract.issues;
+        const seedOnly = contract.issues.every(i => i.code === 'seed-mismatch');
+        const canAutoFixContract = machine.assigned?.gpu == null && r.fixes < maxFixes && !(r.comparison && r.n > 0 && seedOnly);
+        if (canAutoFixContract) {
+          r.run.ok = false;
+          (r.executionErrors ??= []).push({ attempt, phase: 'contract', exit: null, codes: contract.issues.map(i => i.code) });
+          r.run.job = null;
+          await this._recoverToChange(state, r, preflight.formatContractProblems(contract.issues), st.tail);
+          return;
+        }
+        if (!seedOnly) {
+          r.run.ok = false;
+          (r.executionErrors ??= []).push({ attempt, phase: 'contract', exit: null, codes: contract.issues.map(i => i.code) });
+          r.run.job = null;
+          throw new ResearchError('评估结果未满足已确认的实验契约：' + contract.issues.map(i => i.message).join('；'));
+        }
+      } else {
+        delete r.contractIssues;
       }
       // Only the seed the training script itself reports counts: a script that ignores SUPER_AGENT_SEED would otherwise be
       // credited with an independent run it never made.
