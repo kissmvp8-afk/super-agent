@@ -199,6 +199,12 @@ function experimentCard(state, machine, budget) {
   const terms = kind === 'paid' ? [machine, state.roadmap?.train, state.roadmap?.eval, rental?.version] : null;
   card.version = createHash('sha256').update(JSON.stringify([state.request, card, terms])).digest('hex');
   card.charts = experimentCharts(state);
+  const method = require('./research-method').methodology(state);
+  const scrub = value => require('./redaction').lessonText(value);
+  card.methodology = { ...method, deviations: scrub(method.deviations), surprises: scrub(method.surprises),
+    outcomes: method.outcomes.map(o => ({ hypothesis: scrub(o.hypothesis), status: o.status, reason: scrub(o.reason) })),
+    contractIssues: method.contractIssues.map(i => ({ code: i.code, message: scrub(i.message) })),
+    ...(method.ablation ? { ablation: { completed: method.ablation.completed, total: method.ablation.total, missing: method.ablation.missing } } : {}) };
   // The engine keeps transfer/approval bookkeeping separately from these public cycle records.
   if (Array.isArray(state.cycles)) card.cycles = state.cycles;
   if (state.pivot) card.pivot = state.pivot;

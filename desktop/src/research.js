@@ -1,4 +1,6 @@
 'use strict';
+const ablations = require('./research-ablation');
+const registry = require('./protocol-registry');
 const { isDeepStrictEqual } = require('node:util');
 const { assetPath, safeInventoryPath } = require('./project-assets');
 const { writeStateJson } = require('./state-json');
@@ -55,7 +57,7 @@ function rentalQuote(state, machine, budget) {
   const {power,queue,slots,gpus,tokenSaved,...rental}=machine;
   const layout=slots?.map(({busy,...s})=>({...s,other:busy && busy.request!==state.request?busy.request:null}));
   const version = crypto.createHash('sha256').update(JSON.stringify([state.request, r.n, r.change?.commit, rental,layout,gpus,
-    state.roadmap?.train, state.roadmap?.eval, terms.key, ...(r.comparison ? [r.comparison.scope, r.nextSeed, comparison.runBudget(state, r)] : []), ...(r.expertTrials?.length ? [r.expertTrials.length] : [])])).digest('hex');
+    state.roadmap?.train, state.roadmap?.eval, terms.key, ...(r.comparison ? [r.comparison.scope, r.nextSeed, comparison.runBudget(state, r)] : []), ...(r.ablationId ? [r.ablationId, r.nextSeed, state.ablation.evaluatorDigest] : []), ...(r.expertTrials?.length ? [r.expertTrials.length] : [])])).digest('hex');
   return { version, terms: terms.key, words: paidWords(state, r, machine) + terms.words };
 }
 
@@ -217,7 +219,7 @@ function best(state) {
   if (state.roadmap?.optimization) return comparison.ranking(state)?.round || null;
   let top = state.rounds.find(r=>r.imported && r.n===state.resume?.n) || null;
   for (const r of state.rounds) {
-    if (r.step && r.step !== 'decided') continue;
+    if (r.ablationId || (r.step && r.step !== 'decided')) continue;
     if (r.verdict && !direction.rejected(r) && !r.expertProblems?.length && (top === null || score(r) > score(top))) top = r;
   }
   return top;
@@ -313,6 +315,18 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
     case 'stuck': return { kind: 'ask', ask: 'stuck' };
     case 'decided': {
       if (direction.rejected(r)) return { kind: 'ask', ask: 'stuck' };
+      if (state.ablation && (state.ablation.status === 'running' || r.ablationId)) {
+        const variant = ablations.nextVariant(state.ablation);
+        if (!variant) return { kind: 'finish', why: '结构化消融的全部变体已完成独立复核' };
+        if (variant.round === r.n && variant.status === 'running') {
+          const values = ablations.measuredSeeds(r, state.ablation.primaryKey);
+          if (values.has(r.trace?.seed) && state.ablation.seeds.some(seed => !values.has(seed))) return { kind: 'replicate' };
+          return { kind: 'ask', ask: 'stuck' };
+        }
+        return { kind: 'begin', n: r.n + 1, auto: false, ablationId: variant.id,
+          plan: { title: variant.id + ' ' + variant.variant, what: '从完整方法 A0 仅移除「' + variant.disabled[0] +
+            '」。保持其余组件、训练量、评估脚本与种子不变，无论结果好坏均记录。' } };
+      }
       if (state.roadmap.optimization) {
         if (r.comparison && comparison.needsConfirmation(state, r)) return { kind: 'replicate' };
         if (comparison.exhausted(state)) return { kind: 'finish', why: best(state) ?
@@ -461,8 +475,30 @@ class Research extends FloorRuns {
     const office=this.manager?.roomState?.(state) || {};
     const last = state.rounds.at(-1);
     const who = { maker: state.roadmap?.by, checker: last?.critique?.by || last?.review?.by };
-    return { ...state,...office, ask, quote, envelopeActive: envelopeOk, envelopeRoundMax: bound?.roundMax ?? null, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who,
+    return { ...state,...office, methodology: require('./research-method').methodology(state),
+      availableProtocols: registry.matchGoal(state.goal).map(registry.metadata), ask, quote, envelopeActive: envelopeOk, envelopeRoundMax: bound?.roundMax ?? null, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who,
       steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS };
+  }
+
+  async startAblation(request, opts = {}) {
+    const state = this.get(request);
+    if (!state || this.running(request) || state.publicationPending || !state.confirmed || state.status !== 'done')
+      throw new ResearchError('请等获胜轮次复核并完成交付后启动消融');
+    const winner = best(state);
+    if (!winner || (opts.baseRound != null && opts.baseRound !== winner.n)) throw new ResearchError('消融必须从获胜轮次分叉');
+    const ws = await this._workspace(state);
+    const script = /^(?:(?:node|python3?|bash|sh)\s+)?(?:\.\/)?([\w./-]+\.(?:js|cjs|mjs|py|sh))$/.exec(state.roadmap.eval.trim());
+    const files = state.roadmap.optimization?.evaluationFiles ?? opts.evaluationFiles ?? (script ? [script[1]] : []);
+    if (!Array.isArray(files) || files.length > 8 || !files.every(safeInventoryPath)) throw new ResearchError('评估文件路径无效');
+    const digest = files.length ? await comparison.stamp(ws, winner.change.commit, [...new Set(files)].sort()) : null;
+    if (files.length && (!digest || (winner.comparison?.evaluator && winner.comparison.evaluator !== digest)))
+      throw new ResearchError('获胜版本的评估文件指纹无法核实');
+    if (this.running(request) || !isDeepStrictEqual(this.get(request), state)) throw new ResearchError('研究状态刚有变化，请刷新消融计划');
+    ablations.startPlan(state, { ...opts, baseRound: winner.n, evaluationFiles: files, evaluatorDigest: digest });
+    state.status = 'idle';
+    state.resumeAfterDecision = true;
+    this.save(state);
+    return state.ablation;
   }
 
   _log(state, entry) {
@@ -518,11 +554,17 @@ class Research extends FloorRuns {
     }
     if (patch.study !== undefined) rm.study = require('./research-method').study(patch.study);
     if (patch.components !== undefined) rm.components = componentsOf(patch.components);
+    if (patch.seeds !== undefined) {
+      if (!ablations.validSeeds(patch.seeds)) throw new ResearchError('请填写 1～5 个不同的整数种子');
+      rm.replicationSeeds = [...patch.seeds]; rm.targetSeeds = patch.seeds.length;
+    }
     if (patch.targetSeeds !== undefined) {
       const seeds = Number(patch.targetSeeds);
       if (!Number.isInteger(seeds) || seeds < 1 || seeds > 5) throw new ResearchError('自动复现种子数要在 1～5 之间');
       if (seeds > 1) rm.targetSeeds = seeds; else delete rm.targetSeeds;
     }
+    if (rm.optimization && rm.replicationSeeds?.length === 1) throw new ResearchError('固定训练量比较至少需要两个独立种子');
+    if (rm.replicationSeeds && rm.replicationSeeds.length !== (rm.targetSeeds || 1)) throw new ResearchError('种子数与指定清单不一致');
     if (patch.goal !== undefined) rm.goal = text(String(patch.goal), 300, '总目标');
     if (patch.thresholds !== undefined) {
       if (!Array.isArray(patch.thresholds) || (!rm.optimization && !patch.thresholds.length) || patch.thresholds.length > 6) throw new ResearchError('指标门槛要有 1～6 条');
@@ -558,7 +600,7 @@ class Research extends FloorRuns {
     }
     if (patch.protocol) {
       if (state.confirmed && !state.protocol) throw new ResearchError('这项实验已经开跑，请为下一项实验预先确认协议');
-      const chosen = protocol.confirm(patch.protocol);
+      const chosen = protocol.confirm({ ...patch.protocol, ...(rm.replicationSeeds ? { trainingSeeds: rm.replicationSeeds } : {}) });
       if (state.protocol && state.protocol.id !== chosen.id) throw new ResearchError('已确认的实验协议不能在同一组记录中更换');
       state.protocol = chosen;
     }
@@ -590,9 +632,9 @@ class Research extends FloorRuns {
     if (state.budgetEnvelope && (machineId !== state.machine || rm.train !== state.roadmap.train || rm.eval !== state.roadmap.eval)) {
       delete state.budgetEnvelope;
     }
-    if (state.rounds.some(r => r.comparison) && (!isDeepStrictEqual(rm.optimization, submitted.optimization) ||
+    if ((state.ablation || state.rounds.some(r => r.comparison)) && (!isDeepStrictEqual(rm.optimization, submitted.optimization) ||
         !isDeepStrictEqual(rm.thresholds, submitted.thresholds) || rm.train !== submitted.train || rm.eval !== submitted.eval ||
-        rm.targetSeeds !== submitted.targetSeeds || machineId !== state.machine))
+        !isDeepStrictEqual(rm.replicationSeeds, submitted.replicationSeeds) || rm.targetSeeds !== submitted.targetSeeds || machineId !== state.machine))
       throw new ResearchError('这组比较已经开跑，更换评估条件请新开一条研究需求');
     state.roadmap = rm;
     state.machine = machineId;
@@ -892,7 +934,13 @@ class Research extends FloorRuns {
     state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, ...(action.joint?{joint:action.joint}:{}), ...(action.ticket?{ticket:action.ticket,...(action.ticketGen?{ticketGen:action.ticketGen}:{})}:{}), title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
       startedAt: this.now(), auto: action.auto });
     const round = state.rounds.at(-1);
-    if (state.roadmap.optimization && !action.joint && !action.ticket) {
+    if (action.ablationId) {
+      const variant = ablations.nextVariant(state.ablation);
+      Object.assign(variant, { status: 'running', round: round.n });
+      round.ablationId = variant.id;
+      round.nextSeed = state.ablation.seeds[0];
+    } else if (state.roadmap.replicationSeeds) round.nextSeed = state.roadmap.replicationSeeds[0];
+    if (!action.ablationId && state.roadmap.optimization && !action.joint && !action.ticket) {
       round.comparison = { scope: comparison.scope(state) };
       round.nextSeed = comparison.requiredSeeds(state)[0];
     }
@@ -904,9 +952,9 @@ class Research extends FloorRuns {
   // Automatically replicate a passing round on the same code commit with a new deterministic seed to collect multi-seed evidence without user interruption.
   _replicate(state) {
     const r = state.rounds[state.rounds.length - 1];
-    const targetSeeds = r.comparison ? comparison.requiredSeeds(state).length : state.roadmap.targetSeeds || 3;
+    const targetSeeds = r.ablationId ? state.ablation.seeds.length : r.comparison ? comparison.requiredSeeds(state).length : state.roadmap.targetSeeds || 3;
     const used = new Set([r.trace?.seed, ...(r.expertTrials || []).filter(t => !r.comparison || (t.comparable && t.commit === r.trace?.commit)).map(t => t.seed)].filter(Number.isFinite));
-    const candidates = r.comparison ? comparison.requiredSeeds(state) : [42, 137, 256, 512, 1024, 2048, 4096];
+    const candidates = r.ablationId ? state.ablation.seeds : r.comparison ? comparison.requiredSeeds(state) : state.roadmap.replicationSeeds || [42, 137, 256, 512, 1024, 2048, 4096];
     const pilot = r.comparison && comparison.shortPilot(state, r);
     const nextSeed = pilot ? candidates[0] : candidates.find(seed => !used.has(seed)) ?? (5000 + (r.seedReplications || 0));
     if (pilot) {
@@ -916,7 +964,7 @@ class Research extends FloorRuns {
     if (!pilot) (r.expertTrials ??= []).push({ seed: Number.isInteger(r.trace?.seed) ? r.trace.seed : null, commit: r.trace?.commit, metrics: r.data?.metrics, replicated: true, ...(r.comparison ? { comparable: comparison.eligibleRun(state, r) } : {}) });
     if (!pilot) r.seedReplications = (r.seedReplications || 0) + 1;
     const prevConfig = r.run?.config, prevToken = r.run?.job?.token;
-    if (r.comparison && prevConfig?.sourceFolder && prevToken && !r.checkpoint) {
+    if ((r.comparison || r.ablationId) && prevConfig?.sourceFolder && prevToken && !r.checkpoint) {
       void Promise.resolve(this.machines?.cleanupIsolated?.(prevConfig, prevToken)).catch(() => {});
     }
     r.nextSeed = nextSeed;
@@ -983,8 +1031,7 @@ class Research extends FloorRuns {
       prompt += '\n开跑前登记的假设：' + state.roadmap.hypothesis.claim + '。推翻条件：' + state.roadmap.hypothesis.falsification
         + '。请对照实测说明这一轮是支持、推翻、还是还不能判断这个假设；被推翻时如实写出，不要改写假设去迁就结果。';
     if (stepId === 'change') prompt += '\n训练如产生权重，请让评估文件的 checkpoint 和 config 记录这一轮独有的相对文件路径，用于以后从这轮接续。若环境变量 SUPER_AGENT_SEED 已设置，请将其作为本次训练随机种子并写入指标文件的 seed 字段。';
-    if(state.protocol?.type==='groups')prompt+='\n按已确认实验清单逐组输出 trials:[{group,observations:{指标键:{type:"measurement",value,unit,decimals}}}]，不可略去不利的组。'+JSON.stringify(state.protocol.groups);
-    else if (state.protocol) prompt += '\n固定评测协议（窗口闭区间、步号从零起，速度 m/s、角速度 rad/s）。评估文件的 trials 应逐例包含 checkpoint、initial(1–10)、mode、trainingSeed、evaluationSeed、survived、taskPass、samples:[{step,vx,vy,wz}]。软件从每例控制步计算，不采信汇总替代。\\n'+JSON.stringify(state.protocol);
+    if (state.protocol) prompt += '\n固定评测协议：' + (registry.get(state.protocol.type)?.runInstructions || '') + '\n' + JSON.stringify(state.protocol);
     if (this.manager) prompt += this.manager.context(state.folder, state.request, state.goal, state.roadmap ? Boolean(state.roadmap.professional) : undefined);
     if (state.userNotes?.length) {
       const { formatNotesPrompt, stageMaterials } = require('./floor-materials');
@@ -1157,7 +1204,13 @@ class Research extends FloorRuns {
     const r = state.rounds[state.rounds.length - 1];
     const ws = await this._workspace(state);
     const base = state.cycleResume;
-    if (!r.comparison && base && !base.prepared && (base.commit || base.imported)) {
+    if (r.ablationId && !r.baseCommit) {
+      await comparison.startFrom(ws, r, state.ablation.baseCommit);
+      r.baseCommit = await ws.head();
+      if (r.baseCommit !== state.ablation.baseCommit) throw new ResearchError('消融分支与 A0 提交不一致');
+      this.save(state);
+    }
+    if (!r.ablationId && !r.comparison && base && !base.prepared && (base.commit || base.imported)) {
       const commit = base.commit || ws.base()?.commit;
       if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new ResearchError('找不到最好一轮记录的配置版本');
       // Restore tracked files from the recorded version inside the private work copy. Overlay leaves newer files intact.
@@ -1210,6 +1263,8 @@ class Research extends FloorRuns {
       delete r.comparison.pilot;
       r.nextSeed = comparison.requiredSeeds(state)[0];
     }
+    if (r.ablationId) r.nextSeed = state.ablation.seeds[0];
+    else if (state.roadmap.replicationSeeds) r.nextSeed = state.roadmap.replicationSeeds[0];
     r.change = { ...result, commit, by: provider,...(model?{model}:{}) };
     const rooms=require('./research-rooms'), shared=state.roadmap.shared || [];
     try {
@@ -1228,7 +1283,7 @@ class Research extends FloorRuns {
   async _review(state, signal) {
     const r = state.rounds[state.rounds.length - 1];
     const ws = await this._workspace(state);
-    const from = state.lastSent || ws.base().commit;
+    const from = r.ablationId ? r.baseCommit : state.lastSent || ws.base().commit;
     const changed = await ws.changesBetween(r.comparison ? r.baseCommit : from, r.change.commit);
     const snap = await ws.snapshot(r.change.commit);
     try {
@@ -1248,6 +1303,12 @@ class Research extends FloorRuns {
           r.professional = module.professional;
           r.professionalBase = r.comparison ? r.baseCommit : from;
         }
+      }
+      if (r.ablationId && v.verdict === 'ok') {
+        const plan = state.ablation;
+        const digest = plan.evaluationFiles.length ? await comparison.stamp(ws, r.change.commit, plan.evaluationFiles) : null;
+        if (digest !== plan.evaluatorDigest) { v.verdict = 'changes'; v.problems.push('请恢复 A0 固定的评估文件：' + plan.evaluationFiles.join('、')); }
+        else r.evaluatorDigest = digest;
       }
       if (r.comparison && v.verdict === 'ok') {
         const files = state.roadmap.optimization.evaluationFiles;
@@ -1368,7 +1429,7 @@ class Research extends FloorRuns {
 
         if (state.roadmap.optimization) train = train.replaceAll('{budget}', String(comparison.runBudget(state, r)));
         const commands = [{ name: 'train', command: train }, { name: 'eval', command: state.roadmap.eval }];
-        machine=this.machines.isolate ? await this.machines.isolate(machine,ws,r.change.commit,token,signal,Boolean(r.comparison)) : machine;
+        machine=this.machines.isolate ? await this.machines.isolate(machine,ws,r.change.commit,token,signal,Boolean(r.comparison || r.ablationId)) : machine;
         r.run.config={...machine};
         if(!machine.sourceFolder && (!machine.assigned || machine.assigned.gpu==null)) await this.machines.send(machine,files,{workCopy:ws.files,signal});
         state.lastSent=r.change.commit;
@@ -1381,7 +1442,7 @@ class Research extends FloorRuns {
         try {r.run.job = await this.machines.start(machine, { token, commands, workCopy: ws.files, signal, seed: Number.isInteger(r.nextSeed) ? r.nextSeed : null });}
         catch(e){if(signal.aborted){await this.machines.cancel(machine,r.run.job).catch(()=>{});r.run.job=null;}throw e;}
         // what a later reader (保安) needs to retrace the round: the version, the files sent, the commands, where the data is
-        r.trace = { commit: r.change.commit, sent: r.run.sent, commands: { train: r.comparison ? state.roadmap.train.replaceAll('{budget}', String(comparison.runBudget(state, r))) : state.roadmap.train, eval: state.roadmap.eval },
+        r.trace = { commit: r.change.commit, sent: r.run.sent, commands: { train: state.roadmap.optimization ? state.roadmap.train.replaceAll('{budget}', String(comparison.runBudget(state, r))) : state.roadmap.train, eval: state.roadmap.eval },
           machine: { name: machine.name, kind: machine.kind, host: machine.host, folder: r.run.job.folder }, job: r.run.job.dir,
           metricsFile: r.run.job.folder.replace(/\\/g, '/') + '/' + METRICS_FILE, attempts: [...((r.trace && r.trace.attempts) || []), token] };
         this._log(state, { who: 'machine', step: 'run', text: '在「' + machine.name + '」上开跑（后台任务 ' + token + '）' });
@@ -1489,29 +1550,34 @@ class Research extends FloorRuns {
         }
         throw err;
       }
-      r.data = { metrics: data.metrics, curves: data.curves, ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}) };
+      r.data = { metrics: data.metrics, curves: data.curves,
+        ...(data.controls !== undefined ? { controls: protocol.checkControls(data.controls) } : {}),
+        ...(data.replicates ? { replicates: data.replicates } : {}), ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}) };
       if (state.protocol) r.protocol = state.protocol;
       // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
       r.checkpoint = data.checkpoint || state.roadmap.checkpoint;
       r.config = data.config;
-      if (data.trials?.length) {
+      if (data.trials?.length && r.data.controls?.ok !== false) {
         paperRepro.recordRawTrials(this._trialsFile(state.request, attempt), data.trials, state.roadmap.thresholds, state.folder);
       }
-      if (state.protocol) {
-        const batch=(data.trials || []).map(raw=>({...protocol.measure(state.protocol,raw,state.roadmap.thresholds),attempt}));
+      if (state.protocol && r.data.controls?.ok !== false) {
+        if (state.protocol.trainingSeeds) (r.attemptSeeds ??= {})[attempt] = data.seed;
+        const batch=(data.trials || []).map(raw=>({...protocol.measure(state.protocol,raw,state.roadmap.thresholds, data.seed),attempt}));
         (r.observations ??= []).push(...batch);
-        r.coverage=protocol.manifest(state.protocol, r.comparison ? batch : r.observations);
+        r.coverage=protocol.manifest(state.protocol, r.comparison || r.ablationId || state.protocol.trainingSeeds ? batch : r.observations);
       }
       const contract = preflight.validateMetricsContract(data, {
         thresholds: state.roadmap.thresholds,
         protocol: state.protocol,
         coverage: r.coverage,
+        completeCoverage: Boolean(r.ablationId || state.protocol?.trainingSeeds),
         expectedSeed: Number.isInteger(r.nextSeed) ? r.nextSeed : null,
-        optimization: r.comparison ? state.roadmap.optimization : null,
-        expectedBudget: r.comparison ? comparison.runBudget(state, r) : null,
+        optimization: r.comparison || r.ablationId ? state.roadmap.optimization : null,
+        expectedBudget: state.roadmap.optimization && (r.comparison || r.ablationId) ? comparison.runBudget(state, r) : null,
       });
       if (!contract.ok) {
         r.contractIssues = contract.issues;
+        r.lastContractIssues = contract.issues;
         const seedOnly = contract.issues.every(i => i.code === 'seed-mismatch');
         const canAutoFixContract = machine.assigned?.gpu == null && r.fixes < maxFixes && !(r.comparison && r.n > 0 && seedOnly);
         if (canAutoFixContract) {
@@ -1693,6 +1759,11 @@ class Research extends FloorRuns {
     r.flaws = v.problems;
     r.step = 'decided';
     r.endedAt = this.now();
+    if (r.ablationId) {
+      ablations.recordResult(state.ablation, r);
+      await this.notes(state.request, r, state).catch(() => {});
+      return;
+    }
     // A pilot awaiting another seed is still the same candidate. Publish its office result only once.
     if (r.comparison) {
       const key = state.roadmap.optimization.key;
@@ -1963,6 +2034,7 @@ class Research extends FloorRuns {
       delete state.pivotTransfer;
       this._log(state, { who: 'user', text: '结束研究，已收起研究方向待办' });
     }
+    if (state.ablation?.status === 'running' && ablations.missingVariants(state.ablation).length) state.ablation.status = 'incomplete';
     const delivery = handoff({ ...state, rounds: accepted });
     delivery.method = require('./research-method').ledger(state);
     const doneAt = this.now();

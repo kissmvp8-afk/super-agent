@@ -79,6 +79,7 @@ function validateMetricsContract(data, {
   thresholds = [],
   protocol = null,
   coverage = null,
+  completeCoverage = false,
   expectedSeed = null,
   optimization = null,
   expectedBudget = null,
@@ -86,6 +87,8 @@ function validateMetricsContract(data, {
   const issues = [];
   const metrics = data?.metrics && typeof data.metrics === 'object' ? data.metrics : {};
   const metricKeys = Object.keys(metrics);
+  const controls = require('./research-protocol').checkControls(data?.controls);
+  if (!controls.ok) issues.push({ code: 'control-failed', message: '阳性或阴性对照未通过，整批实测无效：' + controls.failed.join('、') });
 
   // 1. Confirmed protocol checks (tita-braking-v1 or groups)
   if (protocol) {
@@ -96,6 +99,8 @@ function validateMetricsContract(data, {
       });
     } else if (coverage && coverage.planned > 0) {
       const validMeasured = (coverage.counts?.passed || 0) + (coverage.counts?.below || 0);
+      if (completeCoverage && validMeasured > 0 && validMeasured < coverage.planned)
+        issues.push({ code: 'incomplete-protocol-trials', message: '与 A0 比较须完成全部计划病例，当前实测 ' + validMeasured + '/' + coverage.planned });
       if (validMeasured === 0) {
         const reasons = [...new Set((coverage.rows || []).map(row => row.reason).filter(Boolean))].slice(0, 3);
         const unexpected = coverage.unexpected?.length ? '；另有 ' + coverage.unexpected.length + ' 条计划外条目' : '';

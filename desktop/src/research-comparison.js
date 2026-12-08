@@ -21,10 +21,10 @@ function scope(state) {
   const initial = start && [start.n, start.commit, start.machine, start.sourceFolder, start.checkpoint, start.config,
     start.remote?.machine, start.remote?.checkpoint, start.remote?.config];
   return createHash('sha256').update(JSON.stringify([optimization, thresholds, train, evaluate, targetSeeds || 1,
-    state.protocol?.id, state.machine, state.cycleStarts?.at(-1)?.n || 1, initial])).digest('hex');
+    state.protocol?.id, state.machine, state.cycleStarts?.at(-1)?.n || 1, initial, ...(state.roadmap.replicationSeeds ? [state.roadmap.replicationSeeds] : [])])).digest('hex');
 }
 function requiredSeeds(state) {
-  return seeds.slice(0, Math.max(2, state.roadmap.targetSeeds || 1));
+  return state.roadmap.replicationSeeds || seeds.slice(0, Math.max(2, state.roadmap.targetSeeds || 1));
 }
 function shortPilot(state, r) {
   return Boolean(r.comparison && state.roadmap.optimization.pilotBudget && !r.comparison.pilot);

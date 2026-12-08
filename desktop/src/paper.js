@@ -1,4 +1,5 @@
 'use strict';
+const registry = require('./protocol-registry');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
@@ -53,11 +54,13 @@ function evidence(floors, folder, id, research) {
   const sources = [],
     experiments = [],
     facts = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [], methods = [], researchNotes = [];
+  const ablations = [], plans = [];
   let factNumber = 0;
   function addFact(text, info) {
     const id = 'F' + (++factNumber);
     facts[id] = text;
     factInfo[id] = info;
+    return id;
   }
   for (const item of floors.room(folder, id)) {
     if (item.template === 'survey') {
@@ -91,9 +94,10 @@ function evidence(floors, folder, id, research) {
       }
       if (state.protocol) registers.push({...protocol.manifest(state.protocol,state.rounds.flatMap(r=>(r.observations||[]).map(a=>({...a,round:r.n})))),request:req});
       if (state.status !== 'done') continue;
+      if (state.ablation) plans.push({ req, state, plan: state.ablation });
       const thresholds = state.roadmap?.thresholds || [];
       const rounds = state.rounds.filter(r=>!r.sharedResult)
-        .filter((r) => r.step === 'decided' && r.critique?.verdict !== 'changes' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
+        .filter((r) => r.step === 'decided' && r.data?.controls?.ok !== false && r.critique?.verdict !== 'changes' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
         .map((r) => ({
           n: r.n, imported:r.imported===true, sources:r.sources||[],
           ...(r.comparison ? { comparisonScope: ({ confirmed: '正式验证的单次实测', screened: '候选初筛', incomparable: '与正式比较条件不符' })[r.comparison.result] || '待确认候选的单次实测' } : {}),
@@ -129,39 +133,35 @@ function evidence(floors, folder, id, research) {
       }
     }
   for (const reg of registers) {
-    const scope = '本次协议 ' + (reg.scope || '');
-    for (const [key, word] of reg.type === 'groups'
-      ? []
-      : [
-          ['survived', '存活'],
-          ['taskPassed', '任务通过'],
-        ]) {
-      addFact(scope + '计划 ' + reg.planned + ' 条轨迹，已测' + word + ' ' + reg[key] + ' 条',
-        { type: 'measurement', register: reg.protocol, key, scope, request: reg.request, round: reg.round });
-    }
-    for (const unit of reg.rows) {
-      const a = unit.history.find((h) => unit.chosen != null && h.attempt === unit.chosen);
-      if (!a || reg.type === 'groups') continue;
-      for (const [key, value] of Object.entries(a.metrics || {})) {
-        const label =
-          scope +
-          ' 第 ' +
-          a.round +
-          ' 轮 ' +
-          unit.checkpoint +
-          ' ' +
-          unit.mode +
-          '模式 初态 ' +
-          unit.initial +
-          ' 的最差窗口均值';
-        const unitText = (reg.units && reg.units[key]) || (unit.units && unit.units[key]) || (key === 'W' ? 'rad/s' : key === 'V' ? 'm/s' : '');
-        addFact(label + ' ' + key + ' 实测为 ' + value + (unitText ? ' ' + unitText : ''),
-          { type: 'measurement', register: reg.protocol, key, scope: label, attempt: a.attempt });
-      }
-    }
+    for (const [text, info] of registry.get(reg.type)?.paperFacts?.(reg) || []) addFact(text, info);
   }
   for (const [text, info] of jointFacts) addFact(text, info);
-  return { sources, experiments, facts, factInfo, registers, executions, attempts, methods, researchNotes };
+  for (const { req, state, plan } of plans) {
+    const { measuredSeeds, summaryTable } = require('./research-ablation');
+    const variants = plan.variants.map(v => {
+      const r = state.rounds.find(round => round.n === v.round);
+      const samples = measuredSeeds(r, plan.primaryKey);
+      const locked = v.role === 'full' ? r?.change?.commit === plan.baseCommit :
+        r?.ablationId === v.id && r.baseCommit === plan.baseCommit && r.evaluatorDigest === plan.evaluatorDigest;
+      if (v.status !== 'done' || !locked || !plan.seeds.every(s => samples.has(s))) return { ...v, status: 'pending' };
+      return { ...v, seedValues: plan.seeds.map(s => samples.get(s)) };
+    });
+    const table = summaryTable({ ...plan, variants });
+    const rows = table.rows.map(row => {
+      const cells = {};
+      for (const [key, label] of [['nSeeds', '独立种子数'], ['mean', '均值'], ['deltaFromA0', '相对 A0 的差值'], ['ci95', '95% CI'],
+        ['pValue', 'Welch p'], ['pHolm', 'Holm p'], ['pFdr', 'FDR q']]) {
+        if (row[key] == null) continue;
+        const value = Array.isArray(row[key]) ? row[key].map(n => Number(n.toPrecision(6))).join(' ～ ') : String(Number(row[key].toPrecision(6)));
+        const id = addFact(row.variant + ' 的 ' + plan.primaryKey + ' ' + label + '为 ' + value,
+          { type: 'measurement', request: req, round: variants.find(v => v.id === row.id).round, key, value, scope: row.id + ' 消融', origin: 'machine' });
+        cells[key] = id;
+      }
+      return { id: row.id, variant: row.variant, cells };
+    });
+    ablations.push({ request: req, primaryKey: plan.primaryKey, rows, missing: table.missing });
+  }
+  return { sources, experiments, facts, factInfo, registers, executions, attempts, methods, researchNotes, ablations };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
 const refs = (body) => Array.from(body.matchAll(/\[\[(S[1-9]\d*)\]\]/g), (m) => m[1]);
@@ -424,6 +424,24 @@ function filesFor(s) {
     });
   }
   const results = [...data.experiments.map(exp => tables(exp, escape)), ...technical];
+  for (const table of data.ablations || []) {
+    const labels = ['变体', '独立种子数', '均值', 'Δ vs A0', '95% CI', 'Welch p', 'Holm p', 'FDR q'];
+    const keys = ['nSeeds', 'mean', 'deltaFromA0', 'ci95', 'pValue', 'pHolm', 'pFdr'];
+    const rows = table.rows.map(row => [row.id + ' ' + row.variant, ...keys.map(key => {
+      const id = row.cells[key];
+      if (!id) return '—';
+      const fact = data.factInfo[id], label = key === 'deltaFromA0' ? '相对 A0 的差值' : labels[keys.indexOf(key) + 1];
+      if (fact?.key !== key || fact.request !== table.request || fact.scope !== row.id + ' 消融' ||
+          data.facts[id] !== row.variant + ' 的 ' + table.primaryKey + ' ' + label + '为 ' + fact.value)
+        throw Error('消融表的数字与实测事实不符');
+      return fact.value;
+    })]);
+    const title = '结构化消融 · ' + table.primaryKey;
+    const missing = table.missing.length ? '尚缺变体 ' + table.missing.join('、') : '';
+    const mdRow = cells => '| ' + cells.map(c => String(c).replaceAll('|', '\\|')).join(' | ') + ' |';
+    results.push({ md: [title, '', mdRow(labels), mdRow(labels.map(() => '---')), ...rows.map(mdRow), '', missing].join('\n'),
+      tex: [escape(title), '\\begin{tabular}{lrrrrrrr}', ...[labels, ...rows].map(cells => cells.map(escape).join(' & ') + ' \\\\'), '\\end{tabular}', escape(missing)].join('\n') });
+  }
   const statusNames = {
     passed: '已测通过',
     below: '已测未达标',
@@ -450,21 +468,7 @@ function filesFor(s) {
       reg.counts.missing +
       '，运行出错 ' +
       reg.counts.error;
-    for (const [id, g] of Object.entries(reg.checkpoints || {}))
-      if (reg.type === 'tita-braking-v1')
-        rows.unshift(
-          id +
-            ' · 计划 ' +
-            g.planned +
-            ' 条、' +
-            g.planned / 2 +
-            ' 对初态，存活 ' +
-            g.survived +
-            '，任务通过 ' +
-            g.taskPassed +
-            '，全部指标达标 ' +
-            g.passed
-        );
+    rows.unshift(...(registry.get(reg.type)?.paperSummary?.(reg) || []));
     results.push({
       md: [heading, ...rows.map((x) => '- ' + x)].join('\n'),
       tex: [escape(heading), ...rows.map(escape)].join('\n\n'),

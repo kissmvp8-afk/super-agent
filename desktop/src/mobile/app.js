@@ -988,12 +988,14 @@
     const experiment = detail.research || r.stage === 'research';
     const report = r.stage === 'survey' || r.stage === 'writing';
     const charts = experiment && detail.research?.charts;
-    const signature = charts ? JSON.stringify([open, charts]) : '';
+    const method = detail.research?.methodology;
+    const signature = charts || method ? JSON.stringify([open, charts, method]) : '';
     if (chartStamp !== signature) {
       chartStamp = signature;
       const panel = charts && window.ResearchCharts.panel(charts.thresholds, charts.rounds, detail.research?.cycles);
-      $('experiment-charts').replaceChildren(...(panel ? [panel] : []));
-      $('experiment-charts').hidden = !panel;
+      const summary = window.ResearchCharts.methodology(method);
+      $('experiment-charts').replaceChildren(...[summary, panel].filter(Boolean));
+      $('experiment-charts').hidden = !panel && !summary;
     }
     // 研究循环（大循环、为什么回头、会审记录）；太长时只露最近几个，更早的折起来
     const loopData = experiment && detail.research ? { cycles: detail.research.cycles, pivot: detail.research.pivot } : null;

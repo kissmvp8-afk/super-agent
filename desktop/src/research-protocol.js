@@ -1,256 +1,16 @@
 'use strict';
-const { createHash } = require('node:crypto');
-const digest = (data) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
-const LIMITS = { P: 0.04, W: 0.08, MAE: 0.08 };
-const UNITS = { 'm/s': ['speed', 1], 'cm/s': ['speed', 0.01], 'rad/s': ['angular', 1] };
-const token = (s) => typeof s === 'string' && /^[\w.-]{1,60}$/.test(s);
-function compare(sample, threshold) {
-  const same = sample.unit === threshold.unit && typeof sample.unit === 'string';
-  const from = UNITS[sample.unit] || (same ? ['same', 1] : null),
-    to = UNITS[threshold.unit] || (same ? ['same', 1] : null);
-  if (
-    !from ||
-    !to ||
-    from[0] !== to[0] ||
-    !Number.isFinite(sample.value) ||
-    !Number.isFinite(threshold.value) ||
-    !['<=', '>='].includes(threshold.op)
-  )
-    return 'unknown';
-  const places = sample.decimals;
-  if (places != null && (!Number.isInteger(places) || places < 0 || places > 15)) return 'unknown';
-  const half = places == null ? 0 : 0.5 * 10 ** -places;
-  const lo = (sample.value - half) * from[1],
-    hi = (sample.value + half) * from[1],
-    t = threshold.value * to[1];
-  return threshold.op === '<='
-    ? hi <= t
-      ? 'pass'
-      : lo > t
-        ? 'fail'
-        : 'unknown'
-    : lo >= t
-      ? 'pass'
-      : hi < t
-        ? 'fail'
-        : 'unknown';
+const registry = require('./protocol-registry');
+const { compare, digest, LIMITS } = registry;
+function plugin(type) {
+  const selected = registry.get(type);
+  if (!selected) throw Error('无法识别的实验协议');
+  return selected;
 }
-function confirm(input) {
-  if (input?.type === 'groups') {
-    if (
-      !Array.isArray(input.groups) ||
-      !input.groups.length ||
-      input.groups.length > 160 ||
-      input.groups.some((g) => !token(g)) ||
-      new Set(input.groups).size !== input.groups.length
-    )
-      throw Error('实验组名称须简短且不能重复');
-    const plan = { type: 'groups', groups: [...input.groups], selection: 'first-valid' };
-    return { ...plan, id: digest(plan) };
-  }
-  if (
-    !input ||
-    !Array.isArray(input.checkpoints) ||
-    !input.checkpoints.length ||
-    input.checkpoints.length > 8 ||
-    input.checkpoints.some((c) => !token(c)) ||
-    new Set(input.checkpoints).size !== input.checkpoints.length ||
-    !Number.isSafeInteger(input.trainingSeed) ||
-    !Number.isSafeInteger(input.evaluationSeed)
-  )
-    throw Error('请分别填写检查点、训练种子和评测种子');
-  if (
-    !Array.isArray(input.windows) ||
-    input.windows.length > 12 ||
-    input.windows.filter((w) => w.kind === 'stop').length < 2 ||
-    !input.windows.some((w) => w.kind === 'track')
-  )
-    throw Error('请按原评测脚本填写两个停车窗口和速度跟踪窗口');
-  const occupied = new Set();
-  const windows = input.windows.map(({ kind, from, to, target }) => {
-    if (
-      !['stop', 'track'].includes(kind) ||
-      !Number.isInteger(from) ||
-      !Number.isInteger(to) ||
-      from < 0 ||
-      to < from ||
-      to >= 600 ||
-      (kind === 'track' && !Number.isFinite(target))
-    )
-      throw Error('窗口须使用 0～599 的闭区间，跟踪窗口要有目标前向速度');
-    const id = [kind, from, to].join('/');
-    if (occupied.has(id)) throw Error('同一个控制步窗口重复');
-    occupied.add(id);
-    return kind === 'track' ? { kind, from, to, target } : { kind, from, to };
-  });
-  const plan = {
-    type: 'tita-braking-v1',
-    scope: [
-      input.platform === 'hardware' ? '实机' : input.platform === 'simulation' ? '仿真' : '',
-      input.environment === 'controlled' ? '受控' : input.environment === 'external' ? '外力' : '',
-    ]
-      .filter(Boolean)
-      .join(' · '),
-    checkpoints: [...input.checkpoints],
-    trainingSeed: input.trainingSeed,
-    evaluationSeed: input.evaluationSeed,
-    steps: 600,
-    windows,
-    limits: { ...LIMITS },
-    selection: 'first-valid',
-  };
-  return { ...plan, id: digest(plan) };
-}
-const caseKey = ({ checkpoint, initial, mode }) => JSON.stringify([checkpoint, initial, mode]);
-function expected(protocol) {
-  if (protocol.type === 'groups') return protocol.groups.map((checkpoint) => ({ checkpoint, initial: null, mode: null }));
-  return protocol.checkpoints.flatMap((checkpoint) =>
-    Array.from({ length: 10 }, (_, i) => ['D', 'S'].map((mode) => ({ checkpoint, initial: i + 1, mode }))).flat()
-  );
-}
-function measure(protocol, raw, thresholds = []) {
-  if (protocol.type === 'groups') {
-    const id = { checkpoint: token(raw?.group) ? raw.group : 'unknown', initial: null, mode: null, protocol: protocol.id };
-    if (!protocol.groups.includes(id.checkpoint)) return { ...id, status: 'missing', reason: '计划外实验组' };
-    if (raw.exitCode != null && raw.exitCode !== 0) return { ...id, status: 'error', reason: '运行出错，未得到实测' };
-    const metrics = {},
-      decisions = [];
-    for (const t of thresholds) {
-      const item = raw.observations?.[t.key];
-      if (item?.type !== 'measurement' || !Number.isFinite(item.value) || (t.statistic && t.statistic !== item.statistic))
-        return { ...id, status: 'missing', reason: '缺少该组实测值或指标口径' };
-      metrics[t.key] = item.value;
-      decisions.push(compare(item, { op: t.op, unit: t.unit, value: t.target }));
-    }
-    if (!decisions.length || decisions.includes('unknown'))
-      return { ...id, status: 'missing', reason: '单位、精度或指标定义不足' };
-    return { ...id, status: decisions.includes('fail') ? 'below' : 'passed', metrics };
-  }
-  if (!raw || typeof raw !== 'object') return { protocol: protocol.id, status: 'missing', reason: '试验记录不是有效数据' };
-  const { checkpoint, initial, mode, trainingSeed, evaluationSeed } = raw;
-  const id = { checkpoint, initial, mode, trainingSeed, evaluationSeed, protocol: protocol.id };
-  const missing = (reason) => ({ ...id, status: 'missing', reason });
-  if (
-    !protocol.checkpoints.includes(checkpoint) ||
-    !Number.isInteger(initial) ||
-    initial < 1 ||
-    initial > 10 ||
-    !['D', 'S'].includes(mode) ||
-    trainingSeed !== protocol.trainingSeed ||
-    evaluationSeed !== protocol.evaluationSeed
-  )
-    return missing('检查点、模式、初态或两种种子与协议不一致');
-  if (raw.exitCode != null && raw.exitCode !== 0) return { ...id, status: 'error', reason: '运行出错，没有得到有效测量' };
-  if (typeof raw.survived !== 'boolean' || typeof raw.taskPass !== 'boolean') return missing('缺少独立的存活或任务判定');
-  if (!Array.isArray(raw.samples) || raw.samples.length !== 600) return missing('控制步数不足或多于 600，无法计算窗口均值');
-  const rows = new Map(raw.samples.map((r) => [r?.step, r]));
-  if (rows.size !== 600 || [...rows.keys()].some((i) => !Number.isInteger(i) || i < 0 || i >= 600))
-    return missing('控制步有重复、缺测或超出范围');
-  const windows = [];
-  const decimals = raw.decimals;
-  if (decimals != null && (!Number.isInteger(decimals) || decimals < 0 || decimals > 15))
-    return missing('原始速度的精度不清楚');
-  const half = decimals == null ? 0 : 0.5 * 10 ** -decimals;
-  for (const win of protocol.windows) {
-    const means = [
-      { P: 0, W: 0, MAE: 0 },
-      { P: 0, W: 0, MAE: 0 },
-      { P: 0, W: 0, MAE: 0 },
-    ];
-    for (let i = win.from; i <= win.to; i++) {
-      const r = rows.get(i);
-      if (![r?.vx, r?.vy, r?.wz].every(Number.isFinite)) return missing('窗口内有缺测，不能当作零');
-      for (const [n, margin] of [-half, 0, half].entries()) {
-        const abs = (v) => Math.max(0, Math.abs(v) + margin);
-        const point = { P: Math.hypot(abs(r.vx), abs(r.vy)), W: abs(r.wz), MAE: abs(r.vx - (win.target ?? 0)) };
-        for (const k of Object.keys(LIMITS)) means[n][k] += (point[k] - means[n][k]) / (i - win.from + 1);
-      }
-    }
-    windows.push({ kind: win.kind, from: win.from, to: win.to, metrics: means[1], lo: means[0], hi: means[2] });
-  }
-  const metrics = {},
-    bounds = {};
-  for (const k of Object.keys(LIMITS)) {
-    const relevant = windows.filter((w) => w.kind === (k === 'MAE' ? 'track' : 'stop'));
-    metrics[k] = Math.max(...relevant.map((w) => w.metrics[k]));
-    bounds[k] = [Math.max(...relevant.map((w) => w.lo[k])), Math.max(...relevant.map((w) => w.hi[k]))];
-  }
-  const failed = !raw.survived || !raw.taskPass || Object.keys(LIMITS).some((k) => bounds[k][0] > LIMITS[k]);
-  const uncertain = Object.keys(LIMITS).some((k) => bounds[k][1] > LIMITS[k]);
-  const status = failed ? 'below' : uncertain ? 'missing' : 'passed';
-  return {
-    ...id,
-    status,
-    survived: raw.survived,
-    taskPass: raw.taskPass,
-    metrics,
-    windows,
-    ...(half ? { bounds } : {}),
-    ...(status === 'missing' ? { reason: '舍入区间跨过门槛，请核对原始精度' } : {}),
-  };
-}
-function manifest(protocol, attempts) {
-  if (!protocol) return null;
-  const rows = expected(protocol).map((unit) => {
-    const all = attempts.filter((r) => caseKey(r) === caseKey(unit) && r.protocol === protocol.id);
-    const byId = new Map();
-    let conflict = false;
-    for (const row of all) {
-      if (byId.has(row.attempt) && digest(byId.get(row.attempt)) !== digest(row)) conflict = true;
-      else byId.set(row.attempt, row);
-    }
-    const history = [...byId.values()];
-    const selected = history.find((r) => ['passed', 'below'].includes(r.status));
-    const last = history.at(-1);
-    return {
-      ...unit,
-      status: conflict ? 'missing' : selected?.status || last?.status || 'unrun',
-      chosen: conflict ? null : (selected?.attempt ?? null),
-      reason: conflict ? '同一尝试有冲突记录' : selected ? '采用第一份有效实测' : last?.reason || '计划中，尚未运行',
-      history,
-    };
-  });
-  const measured = rows.flatMap((r) => (r.chosen == null ? [] : [r.history.find((a) => a.attempt === r.chosen)]));
-  const checkpoints = Object.fromEntries(
-    [...new Set(rows.map((r) => r.checkpoint))].map((key) => {
-      const group = rows.filter((r) => r.checkpoint === key);
-      const valid = group.filter((r) => r.chosen != null).map((r) => r.history.find((a) => a.attempt === r.chosen));
-      return [
-        key,
-        {
-          planned: group.length,
-          measured: valid.length,
-          passed: group.filter((r) => r.status === 'passed').length,
-          survived: valid.filter((r) => r.survived).length,
-          taskPassed: valid.filter((r) => r.taskPass).length,
-        },
-      ];
-    })
-  );
-  const counts = Object.fromEntries(
-    ['passed', 'below', 'error', 'unrun', 'missing'].map((s) => [s, rows.filter((r) => r.status === s).length])
-  );
-  return {
-    protocol: protocol.id,
-    type: protocol.type,
-    scope: protocol.scope,
-    rows,
-    counts,
-    checkpoints,
-    planned: rows.length,
-    survived: measured.filter((r) => r.survived).length,
-    taskPassed: measured.filter((r) => r.taskPass).length,
-    unexpected: attempts
-      .filter((a) => a.protocol !== protocol.id || !rows.some((r) => caseKey(r) === caseKey(a)))
-      .map((a) => ({ checkpoint: a.checkpoint, mode: a.mode, initial: a.initial, attempt: a.attempt })),
-    worst: Object.fromEntries(
-      (protocol.type === 'groups' ? [] : Object.keys(LIMITS)).map((k) => [
-        k,
-        measured.length ? Math.max(...measured.map((r) => r.metrics[k])) : null,
-      ])
-    ),
-  };
-}
+function confirm(input) { return plugin(input?.type ?? 'tita-braking-v1').confirm(input); }
+function expected(protocol) { return plugin(protocol.type).expected?.(protocol) || []; }
+function measure(protocol, raw, thresholds = [], runSeed) { return plugin(protocol.type).measure(protocol, raw, thresholds, runSeed); }
+function manifest(protocol, attempts) { return protocol ? plugin(protocol.type).manifest(protocol, attempts) : null; }
+
 // Domain-agnostic statistical soundness check for any ML / CV / NLP / systems / robotics experiment:
 // verifies multi-seed replication (>= 3 seeds), computes mean / sample std / 95% CI, and flags potential overfitting or data leakage.
 function checkStatisticalSoundness(runs = [], { metric = 'score', minSeeds = 3, maxTrainEvalGap = 0.25 } = {}) {
@@ -334,11 +94,82 @@ function studentTwoSided(t, df) {
   return incompleteBeta(df / 2, 0.5, df / (df + t * t));
 }
 
+// Welch's two-sided interval for the signed treatment minus baseline difference.
+function welchInterval(delta, se, df) {
+  if (se === 0) return [delta, delta];
+  let lo = 0, hi = 1;
+  while (studentTwoSided(hi, df) > 0.05) hi *= 2;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (studentTwoSided(mid, df) > 0.05) lo = mid;
+    else hi = mid;
+  }
+  return [delta - hi * se, delta + hi * se];
+}
+function welchCI95(baseline, treatment) {
+  return compareAgainstBaseline(baseline, treatment).ci95;
+}
+function adjustedPValues(values, fdr) {
+  const result = Array(values.length).fill(null);
+  const sorted = values.map((p, index) => ({ p, index }))
+    .filter(({ p }) => Number.isFinite(p) && p >= 0 && p <= 1).sort((a, b) => a.p - b.p);
+  const m = sorted.length;
+  let bound = fdr ? 1 : 0;
+  for (let k = 0; k < m; k++) {
+    const i = fdr ? m - 1 - k : k;
+    const { p, index } = sorted[i];
+    bound = fdr ? Math.min(bound, m * p / (i + 1)) : Math.min(1, Math.max(bound, (m - i) * p));
+    result[index] = bound;
+  }
+  return result;
+}
+function holmBonferroni(pValues = []) { return adjustedPValues(pValues, false); }
+function benjaminiHochberg(pValues = []) { return adjustedPValues(pValues, true); }
+
+function checkControls(controls) {
+  if (controls === undefined) return { ok: true, passed: 0, failed: [] };
+  const rows = Array.isArray(controls) ? controls : [null];
+  const failed = [];
+  for (const [i, c] of rows.entries()) {
+    if (!['positive', 'negative'].includes(c?.kind) || c.passed !== true)
+      failed.push(typeof c?.name === 'string' ? c.name.slice(0, 80) : '对照 ' + (i + 1));
+  }
+  return { ok: !failed.length, passed: rows.length - failed.length, failed };
+}
+
+function aggregateReplicates(samples, key) {
+  const rows = Array.isArray(samples) ? samples : [];
+  const entityOf = row => row?.entityId ?? row?.subjectId ?? row?.biologicalReplicate;
+  const identified = rows.some(row => entityOf(row) != null);
+  const groups = new Map();
+  let usable = 0;
+  const mean = values => values.reduce((sum, x) => sum + x, 0) / values.length;
+  for (const row of rows) {
+    const value = row?.metrics?.[key] ?? row?.[key];
+    if (!Number.isFinite(value)) continue;
+    const seed = Number.isSafeInteger(row.seed) ? row.seed : null;
+    const id = identified ? entityOf(row) : seed;
+    if (identified && !(typeof id === 'string' && id.trim() || Number.isSafeInteger(id))) continue;
+    if (!groups.has(id)) groups.set(id, new Map());
+    const bySeed = groups.get(id);
+    if (!bySeed.has(seed)) bySeed.set(seed, []);
+    bySeed.get(seed).push(value);
+    usable++;
+  }
+  // Equal weight per entity, then equal weight per seed within that entity.
+  const values = [...groups.values()].map(seeds => mean([...seeds.values()].map(mean)));
+  const independentN = values.length;
+  return { independentN, totalRows: rows.length, technicalCollapseCount: usable - independentN,
+    omittedRows: rows.length - usable, values, mean: independentN ? mean(values) : null,
+    warning: rows.length > independentN ? '技术重复或未标明实体的记录不能增加独立样本量' : null };
+}
+
 // Welch's two-sample comparison against baseline: returns mean delta, % gain, Cohen's d, Welch t, two-sided p-value, and verdict.
-function compareAgainstBaseline(baselineValues = [], treatmentValues = [], { lowerIsBetter = false } = {}) {
-  const b = (Array.isArray(baselineValues) ? baselineValues : []).map(Number).filter(Number.isFinite);
-  const t = (Array.isArray(treatmentValues) ? treatmentValues : []).map(Number).filter(Number.isFinite);
-  if (!b.length || !t.length) return { ok: false, verdict: '缺少基线或实验组样本，无法检验显著性', significant: false };
+function compareAgainstBaseline(baselineValues = [], treatmentValues = [], { lowerIsBetter = false, preciseP = false } = {}) {
+  const numbers = values => (Array.isArray(values) ? values : [])
+    .filter(v => typeof v === 'number' || (typeof v === 'string' && v.trim())).map(Number).filter(Number.isFinite);
+  const b = numbers(baselineValues), t = numbers(treatmentValues);
+  if (!b.length || !t.length) return { ok: false, ci95: null, verdict: '缺少基线或实验组样本，无法检验显著性', significant: false };
   const mean = (arr) => arr.reduce((a, v) => a + v, 0) / arr.length;
   const variance = (arr, m) => arr.length > 1 ? arr.reduce((a, v) => a + (v - m) ** 2, 0) / (arr.length - 1) : 0;
   const mb = mean(b), mt = mean(t);
@@ -349,8 +180,8 @@ function compareAgainstBaseline(baselineValues = [], treatmentValues = [], { low
   const pooledSd = Math.sqrt(((b.length - 1) * vb + (t.length - 1) * vt) / Math.max(1, b.length + t.length - 2));
   const cohenD = pooledSd > 1e-12 ? improvement / pooledSd : null;
   const se = Math.sqrt(vb / b.length + vt / t.length);
-  let tStat = null, pValue = null;
-  if (b.length >= 2 && t.length >= 2 && se > 1e-12) {
+  let tStat = null, pValue = null, ci95 = b.length >= 2 && t.length >= 2 && se === 0 ? [delta, delta] : null;
+  if (b.length >= 2 && t.length >= 2 && se > 0) {
     tStat = delta / se;
     // Welch–Satterthwaite degrees of freedom, then the exact Student t tail. With two or three seeds a normal
     // approximation calls far too many differences "significant".
@@ -358,6 +189,7 @@ function compareAgainstBaseline(baselineValues = [], treatmentValues = [], { low
     const dfDen = (vb / b.length) ** 2 / (b.length - 1) + (vt / t.length) ** 2 / (t.length - 1);
     const df = dfDen > 0 ? dfNum / dfDen : (b.length + t.length - 2);
     pValue = Math.min(1, Math.max(0, studentTwoSided(tStat, df)));
+    ci95 = welchInterval(delta, se, df);
   }
   const significant = pValue != null ? pValue < 0.05 : false;
   const direction = improvement > 0 ? '提升' : improvement < 0 ? '退步' : '持平';
@@ -368,6 +200,7 @@ function compareAgainstBaseline(baselineValues = [], treatmentValues = [], { low
       : '差异未达到统计显著（p=' + Number(pValue.toFixed(4)) + '，可能属于随机波动）';
   return {
     ok: true,
+    ci95,
     nBaseline: b.length,
     nTreatment: t.length,
     baselineMean: Number(mb.toFixed(6)),
@@ -377,7 +210,7 @@ function compareAgainstBaseline(baselineValues = [], treatmentValues = [], { low
     relPct: relPct == null ? null : Number(relPct.toFixed(2)),
     cohenD: cohenD == null ? null : Number(cohenD.toFixed(4)),
     tStat: tStat == null ? null : Number(tStat.toFixed(4)),
-    pValue: pValue == null ? null : Number(pValue.toFixed(6)),
+    pValue: pValue == null || preciseP ? pValue : Number(pValue.toFixed(6)),
     significant,
     verdict,
   };
@@ -472,5 +305,5 @@ function registerHypothesis({ claim, mechanism = '', controlVars = [], expectedO
 module.exports = {
   confirm, compare, measure, manifest, expected, digest,
   checkStatisticalSoundness, compareAgainstBaseline, studentTwoSided, plainComparison, independentValues, planMultiSeedBatch, planAblationMatrix, registerHypothesis,
-  LIMITS,
+  LIMITS, welchCI95, welchInterval, adjustedPValues, holmBonferroni, benjaminiHochberg, checkControls, aggregateReplicates,
 };

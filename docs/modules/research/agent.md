@@ -14,6 +14,9 @@
 | 制定路线图、确认门槛、一轮实验怎么走 | [research.js](../../../desktop/src/research.js) 的 `_roadmap`、`confirm`、`nextAction`、`advance` 配合 [research.json](../../../desktop/src/templates/research.json)。桌面 `research:view` 调 `Research.view`；手机的 `research` 动作走 [main.js](../../../desktop/src/main.js) 的 `phoneActions.researchRoom`，读取同一房间的状态，再由 [experimentCard](../../../desktop/src/neighborhood.js) 和 `manager.roomState` 整理给手机。接手前的实验由 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `startFloor` 调 [takeover.js](../../../desktop/src/takeover.js) 的 `importResearch`。 |
 | 缺文献暂停、收到回单后续跑 | [research.js](../../../desktop/src/research.js) 的 `recoverEvidence` 与 `_roadmap` 结合 [research-evidence.js](../../../desktop/src/research-evidence.js) 的 `ticketEvidence`、`decisions`，核对采用哪个来源、为什么改或保留路线。实际补查流程见 [调研层](../survey/agent.md)。 |
 | 补查后发现新问题，或者公开资料确实没有 | `Research._ai` 将新问题追加到已有 `evidenceReview.questions`，经同一递单账本继续查。`research-evidence.decisions` 支持 `test`（理由、待验证假设、实验办法），在路线图标为待测并接受原有会审；不会因此确认路线图、修改协议或启动租机。共同的方法提示在 [research-guidance.js](../../../desktop/src/research-guidance.js)。 |
+| 对照失活、技术重复、时间泄漏 | [research-preflight.js](../../../desktop/src/research-preflight.js) 拦截 `control-failed`。[research-protocol.js](../../../desktop/src/research-protocol.js) 的 `aggregateReplicates` 先合并同一训练种子下的技术重复，再给独立实体等权重。[research-method.js](../../../desktop/src/research-method.js) 的 `splitAudit` 支持 ISO 时间或数值区间，`methodology` 为桌面和配对手机提供质量摘要。 |
+| 从获胜轮次重跑消融 | [research-ablation.js](../../../desktop/src/research-ablation.js) 的 `startPlan / recordResult / summaryTable` 记录 A0、各变体、实测种子与缺组。[research.js](../../../desktop/src/research.js) 的 `startAblation` 从 `research:ablation-start` 启动，各变体复用同一基线与评估文件指纹，统计给出 Welch 区间、Holm 和 BH 校正。 |
+| 扩展领域协议 | [protocol-registry.js](../../../desktop/src/protocol-registry.js) 的 `register / get / matchGoal / list` 管理协议确认、测量、覆盖、论文事实和表单元数据。旧的 groups 与制动协议继续使用原有实测口径。 |
 | 门槛、实验清单、误差、种子与对照 | [research-protocol.js](../../../desktop/src/research-protocol.js) 的 `confirm`、`measure`、`manifest` 绑定事前协议与每次尝试，`compareAgainstBaseline` 计算基线比较。[research.js](../../../desktop/src/research.js) 的 `judge` 对照门槛，`best` 与 `handoff` 选出可交接的轮次。 |
 | 房间互相提醒、联合训练和全层综合 | [research-rooms.js](../../../desktop/src/research-rooms.js) 的 `record`、`context` 记配置变更与讨论；[research-offices.js](../../../desktop/src/research-offices.js) 的 `propose`、`decide`、`next`、`decided` 管联合方案，`synthesize` 汇总各方向。房间通信归该楼层的 `talk`，联合方案归 `joint`。 |
 | 多轮没有进展，要不要回调研层 | [research-cycles.js](../../../desktop/src/research-cycles.js) 的 `signal`、`cycles` 判方向停滞、分大循环；[pivot-planning.js](../../../desktop/src/pivot-planning.js) 的 `judgePivot` 会审。[research.js](../../../desktop/src/research.js) 的 `decidePivot`、`resumePivot` 处理决定与交付后的续跑。机器离线或命令报错走技术故障恢复。 |
@@ -28,6 +31,7 @@
 从仓库根目录运行对应回归：
 
 ```sh
+node --test desktop/test/research-ablation-stats.test.js desktop/test/research-protocol-e2e.test.js
 node --test desktop/test/research.test.js desktop/test/research-cycles.test.js desktop/test/research-offices.test.js desktop/test/research-literature.test.js
 node --test desktop/test/scientific-engine.test.js desktop/test/training-storage.test.js desktop/test/research-preflight.test.js
 ```
