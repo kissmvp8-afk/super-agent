@@ -101,7 +101,11 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   researchStop: request => ipcRenderer.invoke('research:stop', String(request)),
   researchChoose: (request, pick) => ipcRenderer.invoke('research:choose', String(request), typeof pick === 'number' ? pick | 0
     : { title: String((pick && pick.title) || ''), what: String((pick && pick.what) || '') }),
-  floorDocument: (request, action = 'view', input = null) => ipcRenderer.invoke('floors:document', String(request), action, input),
+  floorDocument: (request, action = 'view', input = null) => {
+    // Disclosure and figure edits share the document channel and carry only JSON metadata.
+    const payload = ['ai-disclosure-update', 'figure-meta-update'].includes(action) ? JSON.parse(JSON.stringify(input || {})) : input;
+    return ipcRenderer.invoke('floors:document', String(request), action, payload);
+  },
   importFloorMaterial: (input = {}) => ipcRenderer.invoke('floors:import-material', { project: input?.project }),
   researchApproveRun: (request, version, options = null) => ipcRenderer.invoke('research:approve-run', String(request), version, options ? JSON.parse(JSON.stringify(options)) : null),
   researchRetry: (request, input = null) => ipcRenderer.invoke('research:retry', String(request), input ?? null),

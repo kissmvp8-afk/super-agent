@@ -1,7 +1,10 @@
 'use strict';
 const registry = require('./protocol-registry');
 const { digest } = require('./research-protocol');
+const { scanManuscript, detectStrengthDrift } = require('./paper-integrity');
 const messages = {
+  PROMPT_INJECTION: '稿件含隐藏控制字符、不可见排版或审稿诱导指令，请清除后重新核查',
+  STRENGTH_DRIFT: '润色后论断强度上升，未增加对应依据，请核对原句与改写句',
   OUTSIDE_SCOPE: '现有证据只覆盖较小的范围',
   COUNTEREXAMPLE: '同一范围内已有实测反例',
   NO_REGISTER: '缺少事前实验清单，无法确认全部实验',
@@ -54,11 +57,19 @@ function normalize(s) {
     .replace(/资料记载|资料指出|原文指出|文中记载|本研究|我们|在相同条件下/g, '');
 }
 function assess(
-  { title = '', body = '', sourceChecks = [], reviewPass = true, expertProblems = [], captions = [], rejectedBodies = [] },
+  section,
   data,
-  { draft = false, heading = '' } = {}
+  { draft = false, heading = '', references, appendix } = {}
 ) {
+  const { title = '', body = '', previousBody, sourceChecks = [], reviewPass = true, expertProblems = [], captions = [], rejectedBodies = [] } = section;
+  const injection = scanManuscript(section, data, heading, [references, appendix]);
+  if (!injection.clean) return { decision: 'BLOCK', reason: 'PROMPT_INJECTION', identity: digest(injection.findings),
+    results: injection.findings.map(f => ({ text: f.detail, relation: 'unsafe', decision: 'BLOCK', code: 'PROMPT_INJECTION', reason: messages.PROMPT_INJECTION })) };
+  const drift = detectStrengthDrift(previousBody, body);
+  const driftPair = drift.drifted ? digest([previousBody, body]) : null;
   const results = [];
+  if (driftPair && section.signoff?.driftPair !== driftPair)
+    for (const f of drift.findings) add(f.before + ' → ' + f.after, 'insufficient', 'REVIEW', 'STRENGTH_DRIFT');
   function add(text, relation, decision, code) {
     results.push({ text, relation, decision, code, reason: messages[code] || '' });
   }
@@ -187,6 +198,8 @@ function assess(
       : 'ALLOW';
   return {
     decision,
+    ...(decision === 'REVIEW' && results.some(r => r.code === 'STRENGTH_DRIFT') ? { reason: 'STRENGTH_DRIFT' } : {}),
+    ...(driftPair ? { driftPair } : {}),
     results,
     identity: digest([
       body,
@@ -199,6 +212,7 @@ function assess(
       data.registers,
       reviewPass,
       expertProblems,
+      ...(driftPair ? [driftPair] : []),
     ]),
   };
 }
@@ -227,11 +241,12 @@ function waitingSection(state) {
 }
 function signoff(c, gate, heading) {
   if (gate?.decision !== 'REVIEW') throw new Error('这一章没有待你核对的句子');
-  return { body: signed(c, heading), clauses: gate.results.filter((r) => r.decision === 'REVIEW').map((r) => r.text), at: Date.now() };
+  return { body: signed(c, heading), ...(gate.driftPair ? { driftPair: gate.driftPair } : {}), clauses: gate.results.filter((r) => r.decision === 'REVIEW').map((r) => r.text), at: Date.now() };
 }
 function accepted(c, gate, heading) {
   if (gate?.decision === 'ALLOW') return true;
   if (gate?.decision !== 'REVIEW' || !c.signoff || c.signoff.body !== signed(c, heading)) return false;
+  if (gate.driftPair && c.signoff.driftPair !== gate.driftPair) return false;
   return gate.results.filter((r) => r.decision === 'REVIEW').every((r) => c.signoff.clauses.includes(r.text));
 }
 module.exports = { assess, feedback, signoff, accepted, waitingSection };

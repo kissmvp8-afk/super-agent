@@ -1,13 +1,15 @@
 'use strict';
 const paper = require('./paper');
 const proof = require('./paper-proof');
+const disclosure = require('./ai-disclosure');
+const { assetKinds, scanPromptInjection } = require('./paper-integrity');
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
 function configure(s, value) {
   const opts = paper.options(value);
   if (s.paper?.sections?.some((c) => c.body) || s.status === 'running' || s.status === 'done')
     throw new Error('本稿已开始写作，请在开写前调整章节');
-  s.paper = { ...opts, sections: opts.chapters.map((title) => ({ title, attempt: 0 })), index: 0 };
+  s.paper = { ...(s.paper?.aiDisclosure ? { aiDisclosure: s.paper.aiDisclosure } : {}), ...opts, sections: opts.chapters.map((title) => ({ title, attempt: 0 })), index: 0 };
 }
 function reviseSection(s, index, note) {
   if (!s?.paper?.sections) throw new Error('这份文档不是分章论文');
@@ -18,7 +20,11 @@ function reviseSection(s, index, note) {
   if (!words || words.length > 1200) throw new Error('请用 1～1200 字说明这一章想怎么改');
   const c = s.paper.sections[i];
   if (!c.body && !c.previousBody) throw new Error('这一章还没有初稿');
-  c.previousBody = c.body || c.previousBody;
+  if (c.body) c.previousBody = c.body;
+  for (const [step, by, model, at] of [['draft', c.author, c.authorModel, c.authoredAt], ['review', c.reviewer || c.checker, c.checkerModel, c.reviewedAt]]) {
+    if (typeof by === 'string' && !(c.aiCalls || []).some(call => call.step === step && call.by === by))
+      (c.aiCalls ??= []).push({ step, by, model, at });
+  }
   c.feedback = '用户修改意见：' + words;
   c.body = null;
   c.attempt = 0;
@@ -47,9 +53,11 @@ function reformat(s, format) {
 function correctEvidence(s, input) {
   const c = s.paper?.sections[s.paper.index];
   if (!c?.proof || c.proof.decision === 'ALLOW' || s.status !== 'waiting') throw new Error('这一章没有待核实的正文');
+  if (!scanPromptInjection(input.body).clean) throw Error('PROMPT_INJECTION · 请先清除正文中的隐藏或诱导指令');
   const body = paper.checkBody(input.body, s.paper.evidence);
   if (typeof input.title === 'string' && input.title.trim() && input.title.length <= 300) s.paper.title = input.title.trim();
   if (Array.isArray(input.captions) && input.captions.every(t => typeof t === 'string' && t.length <= 300)) c.captions = input.captions.slice(0, 8);
+  c.previousBody ||= c.body;
   c.body = body;
   delete c.argument;
   delete c.sourceChecks;
@@ -72,6 +80,7 @@ function confirmEvidence(s, input) {
 
 async function evidenceFor(engine, s) {
   const evidence = await engine.paperEvidence(s.folder, s.request);
+  if (!evidence.customFigures) evidence.customFigures = s.paper?.evidence?.customFigures || s.paper?.customFigures || [];
   const { normalizeFiles } = require('./floor-materials');
   const { LOCAL_TEXT } = require('./paper-sources');
   const attachments = (s.userNotes || []).flatMap(n => normalizeFiles(n.files)).filter(file => LOCAL_TEXT.test(file));
@@ -133,7 +142,53 @@ function rebuttalLetter(s) {
   return s.paper.rebuttal.letter;
 }
 
+function refreshDisclosure(engine, s) {
+  const p = s.paper;
+  const config = p.aiDisclosure ??= {};
+  if (engine.disclosureSources) config.upstreamEntries = disclosure.collectLedger({
+    ...engine.disclosureSources(s.folder, s.request), paperDoc: { folder: s.folder, paper: {} } });
+  const route = disclosure.forPaper(s);
+  Object.assign(config, { ledger: route.entries, warnings: route.warnings, blockingViolations: route.blockingViolations,
+    placements: route.placements, statements: route.statements, effectiveVenue: route.venueId });
+  return config;
+}
+
+function updateDisclosure(engine, s, action, input = {}) {
+  if (!s.paper || s.status === 'running') throw Error('请在论文写作暂停后更新合规记录');
+  const config = refreshDisclosure(engine, s);
+  if (action === 'figure-meta-update') {
+    const figures = s.paper.evidence?.customFigures || s.paper.customFigures || [];
+    const fig = Number.isInteger(input.index) && figures[input.index];
+    if (!fig || !assetKinds.includes(input.assetKind) || typeof input.aiAssisted !== 'boolean')
+      throw Error('请选择有效的自定义图、类型以及 AI 辅助状态');
+    Object.assign(fig, { assetKind: input.assetKind, aiAssisted: input.aiAssisted, aiTool: String(input.aiTool || '').slice(0, 100) });
+  } else {
+    if (Object.hasOwn(input, 'venueId')) {
+      if (input.venueId !== '' && !disclosure.venues.has(input.venueId)) throw Error('目标刊会无效');
+      config.venueId = input.venueId;
+    }
+    const normalize = entry => disclosure.normalizeEntry(entry, { context: { extraSensitive: [s.folder] } });
+    if (Object.hasOwn(input, 'manualEntries')) {
+      if (!Array.isArray(input.manualEntries)) throw Error('手工台账格式不对');
+      config.manualEntries = input.manualEntries.map(normalize);
+    }
+    if (input.entry) {
+      const entry = normalize(input.entry);
+      config.manualEntries = [...(config.manualEntries || []).filter(e => e.id !== entry.id && e.id !== input.replaceId), entry];
+    }
+    if (input.removeId) config.manualEntries = (config.manualEntries || []).filter(e => e.id !== input.removeId);
+    if (input.confirmation) {
+      const c = input.confirmation, entry = config.ledger.find(e => e.id === c.id);
+      if (!entry || c.verificationKey && c.verificationKey !== entry.verificationKey) throw Error('AI 使用记录已更新，请刷新后核验');
+      const checked = normalize({ ...entry, humanVerification: c.humanVerification, privacyConfirmed: c.privacyConfirmed });
+      (config.confirmations ??= {})[entry.id] = { verificationKey: entry.verificationKey, humanVerification: checked.humanVerification, privacyConfirmed: checked.privacyConfirmed };
+    }
+  }
+  return refreshDisclosure(engine, s);
+}
+
 async function buildBundle(engine, s, retryPdf = false) {
+  refreshDisclosure(engine, s);
   const refs = {};
   for (const { id, text } of paper.citedSources(s.paper.sections, s.paper.evidence)) {
     const prior = s.paper.references?.[id];
@@ -154,6 +209,7 @@ async function buildBundle(engine, s, retryPdf = false) {
 async function advance(engine, s, signal) {
   const p = s.paper;
   p.evidence = await evidenceFor(engine, s);
+  paper.checkManuscript(s);
   const sourceList = p.evidence.sources
     .map((text, i) => {
       const id = 'S' + (i + 1);
@@ -200,6 +256,7 @@ async function advance(engine, s, signal) {
     const reviewing = Boolean(c.body);
     const { maker, checker, model, checkerModel } = engine.who(c.author,'writing',reviewing?'review':'draft');
     let provider = reviewing ? checker : maker;
+    let usedModel;
     const stepModel = reviewing ? checkerModel : model;
     if (!provider || (reviewing && provider === c.author)) throw new Error('需要连接另一家 AI 独立复核这一章');
     const instructions = reviewing
@@ -237,16 +294,21 @@ async function advance(engine, s, signal) {
     const run=async(job,extra='')=>{
       const relayCfg = engine.relay ? engine.relay({ exclude, level: job.level }) : { candidates: [], allow: () => false };
       const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
-        run:pid=>engine.runAI(pid,prompt+extra,{mode:'plan',model:pid===job.provider?job.model:relayCfg.modelFor?.(pid),signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
+        run:pid=>{
+          usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
+          return engine.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
           purpose:s.goal.slice(0,40)+' · '+c.title+' · '+(reviewing?'复核':'起草'),
           activity:{folder:s.folder,request:s.request,step:p.index+'-'+(reviewing?'review':'draft'),name:c.title}})
-          .then(r=>requireReport(r,'CHAPTER_JSON',pid)),
+          .then(r=>requireReport(r,'CHAPTER_JSON',pid));
+        },
         onRelay:info=>{(s.relays??=[]).push({step:c.title+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});engine.save(s);}});
-      provider=out.provider;if(out.relayed)c.relayed=out.relayed;return out.result;};
+      provider=out.provider;
+      if(out.relayed)c.relayed=out.relayed;return out.result;};
     const order=!reviewing && engine.manager.orders?await engine.manager.orders.prepare(s,s.request+'-chapter-'+p.index+'-'+c.attempt,'algorithm',
       JSON.stringify({goal:s.goal,chapter:c.title,chapterList:p.chapters,sources:p.evidence.sources,facts:p.evidence.facts,feedback}),{signal}):null;
     const result=order?await engine.manager.orders.run(s,order,run):await run({provider,model:stepModel});
     signal.throwIfAborted();
+    (c.aiCalls ??= []).push({ by: provider, model: usedModel || '', at: Date.now(), step: reviewing ? 'review' : 'draft' });
     const report = splitReport(result.tail || result.output || '');
     const match = report.clean.match(/<<<CHAPTER_JSON\s*([\s\S]+?)\s*CHAPTER_JSON>>>/);
     let issue = '';
@@ -257,7 +319,10 @@ async function advance(engine, s, signal) {
       for(const t of (answer.tickets || []).slice(0,3)) await engine.manager?.ticket?.(s.folder,s.request,t);
       if (!reviewing) {
         c.author = provider;
-        c.body = paper.checkBody(answer.body, p.evidence);
+        if (!c.previousBody && c.existing?.body) c.previousBody = c.existing.body;
+        // Keep the original bytes of an unsafe draft for the blocking verdict, before checkBody trims the text.
+        const unsafe = typeof answer.body === 'string' && !scanPromptInjection(answer.body).clean;
+        c.body = unsafe ? answer.body : paper.checkBody(answer.body, p.evidence);
         delete c.argument;
         if (answer.argument != null) c.argument = require('./research-method').argument(answer.argument, p.evidence);
         if(Array.isArray(answer.captions)) c.captions=answer.captions.filter(t=>typeof t==='string'&&t.length<=300).slice(0,8);
@@ -298,7 +363,7 @@ async function advance(engine, s, signal) {
     }
     if (issue) {
       c.feedback = issue;
-      c.previousBody = c.body || c.previousBody;
+      c.previousBody ||= c.body;
       c.body = null; delete c.proof;
       s.step = 'draft';
       if (c.attempt >= 3) {
@@ -311,7 +376,7 @@ async function advance(engine, s, signal) {
     if (!reviewing && !issue && c.proof?.decision === 'REVIEW' && hands !== 'watch' && (c.proofRetries || 0) < 2) {
       c.proofRetries = (c.proofRetries || 0) + 1;
       c.feedback = '以下句子缺少原文或实测支持，请改写为严格忠于 [[S编号]] 原文或 {{F编号}} 实测记录的表述，或删去无依据断言后重写本章：\n' + proof.feedback(c.proof);
-      c.previousBody = c.body;
+      c.previousBody ||= c.body;
       c.body = null;
       delete c.proof;
       s.step = 'draft';
@@ -337,4 +402,4 @@ async function advance(engine, s, signal) {
   s.status = 'done';
   engine.save(s);
 }
-module.exports = { configure, reviseSection, reformat, correctEvidence, confirmEvidence, planRebuttal, updateRebuttalItem, rebuttalLetter, evidenceFor, buildBundle, advance };
+module.exports = { updateDisclosure, refreshDisclosure, configure, reviseSection, reformat, correctEvidence, confirmEvidence, planRebuttal, updateRebuttalItem, rebuttalLetter, evidenceFor, buildBundle, advance };

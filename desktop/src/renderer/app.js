@@ -1559,6 +1559,95 @@
   function openExperts(tab = 'lobby') { return window.ExpertOffice.open(api.expertOffice,tab,()=>loadFloors()); }
   $('expert-apartment').onclick = () => openExperts('all');
 
+  function disclosureCard(doc, action) {
+    const p = doc.paper, info = p.aiDisclosure || {}, options = doc.disclosureOptions;
+    const card = el('details', 'card doc-revise');
+    card.append(el('summary', '', 'AI 合规台账与声明'));
+    card.open = Boolean(info.blockingViolations?.length);
+    const field = (parent, name, input) => {
+      input.setAttribute('aria-label', name);
+      const label = el('label', 'fl-field');
+      label.append(el('span', '', name), input);
+      parent.append(label);
+      return input;
+    };
+    const textField = (parent, name, value = '') => {
+      const input = el('input');
+      input.value = value;
+      return field(parent, name, input);
+    };
+    const checkbox = (parent, name, checked) => {
+      const input = el('input');
+      input.type = 'checkbox';
+      input.checked = !!checked;
+      return field(parent, name, input);
+    };
+    const select = (parent, name, choices, value) => {
+      const input = el('select');
+      for (const [key, title] of choices) input.add(new Option(title, key));
+      input.value = value || '';
+      return field(parent, name, input);
+    };
+    const place = { ai_statement: 'AI 声明', acknowledgments: '致谢', methods: '方法', figure_caption: '图注',
+      submission_form: '投稿表', checklist: '投稿清单' };
+    const names = options.categories;
+    const venue = select(card, '目标刊会', [['', '随论文模板'], ...options.venues], info.venueId);
+    card.append(action('保存目标刊会', 'link', 'ai-disclosure-update', () => ({ venueId: venue.value })));
+    for (const violation of info.blockingViolations || []) card.append(el('p', 'error', '禁止导出 · ' + names[violation.category][0] + ' · ' + (violation.note || '原始观测图禁止使用生成式 AI')));
+    for (const warning of info.warnings || []) card.append(el('p', 'note', warning));
+    if (info.placements?.length) card.append(el('p', 'note', '披露位置 · ' + info.placements.map(id => place[id] || id).join('、')));
+    const status = { allowed: '允许', restricted: '受限', forbidden: '禁止', unselected: '未选刊会' };
+    const categories = Object.entries(names).map(([id, name]) => [id, name[0]]);
+    function manualForm(parent, entry = {}) {
+      const form = el('details', 'doc-revise');
+      form.append(el('summary', '', entry.id ? '编辑外部工具记录' : '补录外部工具'));
+      const tool = textField(form, '工具名称', entry.tool);
+      const version = textField(form, '版本', entry.version);
+      const vendor = textField(form, '提供方', entry.vendor);
+      const dates = textField(form, '使用日期或区间', entry.dateRange);
+      const category = select(form, '用途', categories, entry.category || 'writing_rewrite');
+      const affected = textField(form, '涉及章节或环节（逗号分隔）', (entry.affected || []).join('、'));
+      const summary = textField(form, '用途摘要', entry.summary);
+      form.append(action('保存记录', 'secondary', 'ai-disclosure-update', () => ({ replaceId: entry.id,
+        entry: { tool: tool.value, version: version.value, vendor: vendor.value, dateRange: dates.value,
+          category: category.value, affected: affected.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean), summary: summary.value } })));
+      parent.append(form);
+    }
+    for (const entry of info.ledger || []) {
+      const row = el('details', 'doc-section');
+      row.append(el('summary', '', entry.tool + ' · ' + names[entry.category][0] + ' · ' + status[entry.status]));
+      row.append(el('p', 'note', [entry.vendor, entry.version, entry.dateRange, entry.affected.join('、'), entry.summary, entry.note].filter(Boolean).join(' · ')));
+      const verified = checkbox(row, '作者已核验此用途', entry.humanVerification);
+      const verification = textField(row, '核验说明', entry.humanVerification);
+      const privacy = checkbox(row, '已确认该条目的隐私信息', entry.privacyConfirmed);
+      row.append(action('保存核验', 'link', 'ai-disclosure-update', () => ({ confirmation: { id: entry.id, verificationKey: entry.verificationKey,
+        humanVerification: verified.checked ? verification.value.trim() || '作者已核验该项用途和对应输出' : '', privacyConfirmed: privacy.checked } })));
+      if (entry.source === 'manual') {
+        manualForm(row, entry);
+        row.append(action('移除记录', 'link', 'ai-disclosure-update', { removeId: entry.id }));
+      }
+      card.append(row);
+    }
+    manualForm(card);
+    for (const [index, fig] of (p.evidence?.customFigures || p.customFigures || []).entries()) {
+      const row = el('details', 'doc-section');
+      row.append(el('summary', '', '图 ' + (index + 1) + ' · ' + (fig.caption || fig.name || '自定义图')));
+      if (!fig.assetKind) row.append(el('p', 'note', '旧图暂按程序数据图处理，请补标图像类型。'));
+      const kind = select(row, '图像类型', [['data_plot', '程序数据图'], ['raw_observation', '原始观测图'], ['conceptual_diagram', '概念示意图']], fig.assetKind || 'data_plot');
+      const ai = checkbox(row, '使用过生成式 AI', fig.aiAssisted);
+      const tool = textField(row, '图像使用的 AI 工具', fig.aiTool);
+      row.append(action('保存图像标注', 'link', 'figure-meta-update', () => ({ index, assetKind: kind.value, aiAssisted: ai.checked, aiTool: tool.value })));
+      card.append(row);
+    }
+    if (info.statements?.zh) {
+      const preview = el('details', 'doc-revise');
+      preview.append(el('summary', '', '预览中英声明'), el('p', 'document-text', info.statements.zh), el('p', 'document-text', info.statements.en));
+      card.append(preview);
+    }
+    if (doc.status === 'done' && p.bundle) card.append(action('按当前台账重建稿件', 'secondary', 'retry-pdf'));
+    return card;
+  }
+
   let docBusy = false;
   async function renderDocument(action = 'view', input) {
     const id = documentOpen;
@@ -1690,6 +1779,7 @@
       if (d.exportedZip) showToast('已打包 Overleaf 压缩包：' + d.exportedZip);
       if (d.exportedReproZip) showToast('已导出可复现归档包 ' + d.exportedReproZip);
       if (d.paper) {
+        if (d.disclosureOptions) shell.append(disclosureCard(d, docAct));
         if (d.paper.preflight?.checklist?.length) {
           const pf = d.paper.preflight;
           const pfCard = el('section', 'card doc-preflight');

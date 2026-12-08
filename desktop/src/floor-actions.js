@@ -26,6 +26,8 @@ const floorMail = require('./floor-mail');
 const { topicPlan, topicManager } = require('./research-topic');
 const paper = require('./paper');
 const paperRepro = require('./paper-repro');
+const paperWork = require('./paper-work');
+const disclosure = require('./ai-disclosure');
 const costs = require('./costs');
 const providers = require('./providers');
 const { writeProgressBrief } = require('./progress-brief');
@@ -757,6 +759,20 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       return meta.doi || meta.arxiv || meta.booktitle || meta.journal || meta.note ? meta : null;
     },
     paperSources:(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.()?null:undefined),
+    disclosureSources: (folder, id) => {
+      const result = { surveyDocs: [], researchStates: [] };
+      const current = floors.floorOf(folder, id);
+      if (!current) return result;
+      for (const item of floors.list(folder)) {
+        if (item.id === current.id) break;
+        if (!['survey', 'research'].includes(item.template)) continue;
+        for (const req of item.requests) {
+          const state = item.template === 'survey' ? documents.recordFor(req, 'survey') : research.get(req);
+          if (state?.folder === folder) result[item.template === 'survey' ? 'surveyDocs' : 'researchStates'].push(state);
+        }
+      }
+      return result;
+    },
     paperEvidence:(folder,id)=>{
       const evidence=paper.evidence(floors,folder,floors.floorOf(folder,id).id,research);
       for(const t of tickets.all(folder).filter(t=>t.status==='done'))
@@ -1641,6 +1657,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         documents.acceptMemberReport(p.folder, request, memberClipboard.readText(), { jobId: state.deep.job });
         member.abandon(p.folder, request);
       }
+    } else if (action === 'ai-disclosure-update' || action === 'figure-meta-update') {
+      documents.updateDisclosure(p.folder, request, action, input || {});
     } else if (['configure', 'revise-section', 'correct-evidence', 'confirm-evidence'].includes(action)) {
       documents.editPaper(p.folder, request, action, input || {});
     } else if (action === 'plan-rebuttal') {
@@ -1694,11 +1712,13 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (action === 'reformat' && vaultOf(p.folder)) await syncDelivery(state, true);
     } else if (action === 'export-zip') {
       const s = documents.get(request);
+      paperWork.refreshDisclosure(documents, s);
       const zip = paper.exportZip(paperRoot, s);
       exportedZip = zip.name;
       await openArtifact(zip.file);
     } else if (action === 'export-repro-zip') {
       const s = documents.get(request), rooms = [];
+      paperWork.refreshDisclosure(documents, s);
       for (const item of floors.room(p.folder, f.id).filter(item => item.template === 'research')) {
         for (const req of floors.floor(p.folder, item.floor).requests) {
           const state = research.get(req), snapshot = research.reproSnapshot(req);
@@ -1714,6 +1734,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     else if (action === 'pdf' || action === 'files') {
       const s=documents.get(request), bundle=s.paper?.bundle;
       if (!bundle || (action==='pdf'&&!bundle.pdf)) throw new Error('这份论文还没有可用的文件');
+      paperWork.refreshDisclosure(documents, s);
+      paper.checkStoredBundle(paperRoot, s);
       await openArtifact(path.join(paperRoot,request,bundle.revision,...(action==='pdf'?['main.pdf']:[])));
     } else if (action === 'start') documents.start(request);
     else if (action === 'sync') {
@@ -1721,12 +1743,18 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (!s.handoff) throw new Error('这份报告还没有定稿');
       if (!vaultOf(p.folder) && !(await chooseVault(p.folder))) return s;
       if (!s.paper) syncDocument(s);
+      else paperWork.refreshDisclosure(documents, s);
       await syncDelivery(s,true); documents.save(s);
     } else if (action !== 'view') throw new Error('操作不对');
     const waitingTickets = tickets.all(p.folder)
       .filter(t => t.source === request && ['asked', 'accepted', 'running'].includes(t.status))
       .map(t => ({ ...require('./floor-tickets').publicTicket(t), to: t.to, toName: floors.floor(p.folder, t.to)?.name || '' }));
-    return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),
+    const currentDoc = documents.get(request);
+    if (currentDoc?.paper) {
+      paperWork.refreshDisclosure(documents, currentDoc);
+      currentDoc.disclosureOptions = { venues: disclosure.catalog.venues.map(v => [v.id, v.name]), categories: disclosure.labels };
+    }
+    return { ...currentDoc, vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),
       ...(exportedReproZip ? { exportedReproZip } : {}) };
   }
   handle('floors:document', guard((request, action, input) => documentAction(project(), request, action, input)));

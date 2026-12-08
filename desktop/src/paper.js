@@ -6,6 +6,8 @@ const { createHash } = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const proof = require('./paper-proof');
+const integrity = require('./paper-integrity');
+const disclosure = require('./ai-disclosure');
 const protocol = require('./research-protocol');
 const { figures, draw, drawBarComparison, roundValue } = require('./paper-figures');
 const notes = require('./obsidian');
@@ -332,7 +334,22 @@ function tables(exp, escape) {
   latex.push('\\bottomrule', '\\end{tabular}', '\\end{table}');
   return { md: md.join('\n'), tex: latex.join('\n') };
 }
+function checkManuscript(s) {
+  const p = s.paper, data = p.evidence || {}, heading = p.title || s.goal;
+  const scans = [integrity.scanManuscript(p, data, heading, [p.references, p.bibtex])];
+  for (const c of p.sections || []) scans.push(integrity.scanManuscript(c));
+  const finding = scans.flatMap(scan => scan.findings)[0];
+  if (finding) throw Error('PROMPT_INJECTION · 稿件含隐藏或诱导指令，请清除后重试（' + finding.detail + '）');
+  const route = disclosure.forPaper(s);
+  if (route.blockingViolations.length) {
+    const item = route.blockingViolations[0];
+    if (item.category === 'raw_experimental_image') throw Error('原始科学观测图像严禁使用生成式 AI 生成、补全或修饰');
+    throw Error('目标刊会禁止该 AI 用途：' + item.note);
+  }
+  return route;
+}
 function filesFor(s) {
+  const route = checkManuscript(s);
   const data = s.paper.evidence,
     title = s.paper.title || s.goal;
   const files = new Map(),
@@ -410,17 +427,13 @@ function filesFor(s) {
       tex: '\\begin{figure}[ht]\\centering\\includegraphics[width=\\linewidth]{' + stem + '.pdf}\\caption{' + escape(cap) + '}\\end{figure}',
     });
   }
-  for (const fig of data.customFigures || []) {
-    const ext = String(fig?.ext || path.extname(fig?.name || fig?.path || '')).toLowerCase().replace(/^\./, '');
-    if (!['png', 'pdf', 'svg', 'jpg', 'jpeg'].includes(ext)) continue;
-    const raw = Buffer.isBuffer(fig.data) ? fig.data : (fig.path && fs.existsSync(fig.path) ? fs.readFileSync(fig.path) : null);
-    if (!raw || raw.length > 10 * 1024 * 1024) continue;
-    const file = 'figures/custom-' + (++figIdx) + '.' + ext;
-    files.set(file, raw);
-    const cap = fig.caption || path.basename(fig.name || fig.path || file);
+  const audited = integrity.auditFigures(data.customFigures || s.paper.customFigures || [], disclosure.venues.get(route.venueId), figIdx);
+  for (const { ext, file, bytes, caption } of audited.figures) {
+    files.set(file, bytes);
+    const cap = redact(caption);
     technical.push({
       md: '![' + cap.replace(/[[\]]/g, '') + '](' + file + ')',
-      tex: ext === 'svg' ? '' : '\\begin{figure}[ht]\\centering\\includegraphics[width=\\linewidth]{' + file + '}\\caption{' + escape(cap) + '}\\end{figure}',
+      tex: ext === 'svg' ? (cap.includes('AI-assisted') ? '\\paragraph{Figure} ' + escape(cap) : '') : '\\begin{figure}[ht]\\centering\\includegraphics[width=\\linewidth]{' + file + '}\\caption{' + escape(cap) + '}\\end{figure}',
     });
   }
   const results = [...data.experiments.map(exp => tables(exp, escape)), ...technical];
@@ -514,7 +527,17 @@ function filesFor(s) {
     files.set(rel, lines.join('\n\n'));
     insert.push('\\input{' + rel + '}');
   }
-  const hasCJK = /[\u4e00-\u9fff]/.test([title, ...sections.map((c) => c.title + ' ' + readable(c.body, data) + ' ' + (c.captions || []).join(' ')), ...citations.map((c) => c.text + ' ' + (c.entry || '')), ...results.map((r) => r.tex || '')].join('\n'));
+  for (const [file, content] of disclosure.archiveFiles(route, s.paper)) files.set(file, content);
+  const statementLang = /[\u4e00-\u9fff]/.test(sections.map(c => c.body).join('')) ? 'zh' : 'en';
+  const manuscriptPlaces = { ai_statement: ['AI 使用声明', 'AI disclosure'], methods: ['方法中的 AI 使用', 'AI use in Methods'],
+    acknowledgments: ['致谢中的 AI 使用', 'Acknowledgments'] };
+  for (const place of route.placements.filter(p => Object.hasOwn(manuscriptPlaces, p))) {
+    const heading = manuscriptPlaces[place][statementLang === 'en' ? 1 : 0];
+    const statement = route.statements[statementLang];
+    markdown.push('## ' + heading, statement);
+    insert.push('\\section*{' + escape(heading) + '}\n' + escape(statement));
+  }
+  const hasCJK = /[\u4e00-\u9fff]/.test([title, ...sections.map((c) => c.title + ' ' + readable(c.body, data) + ' ' + (c.captions || []).join(' ')), ...citations.map((c) => c.text + ' ' + (c.entry || '')), ...results.map((r) => r.tex || ''), ...insert].join('\n'));
   if (citations.length) markdown.push(hasCJK ? '## 参考文献' : '## References', citations.map(({ id, text }) => '[' + id + '] ' + text).join('\n\n'));
   const style = s.paper.format,
     cls = CLASSES[style] || 'article';
@@ -555,29 +578,47 @@ function filesFor(s) {
   ];
   files.set('main.tex', main.join('\n'));
   if (CLASSES[style] === null)
-    for (const name of [...files.keys()]) if (!name.endsWith('.md') && !name.endsWith('.svg') && !name.endsWith('.png')) files.delete(name);
-  if (s.paper.includeManifest) {
-    files.set('evidence-manifest.json', JSON.stringify(bib.evidenceBundleManifest(files, { format: style, anonymous: Boolean(s.paper.anonymous) }), null, 2) + '\n');
+    for (const name of [...files.keys()]) {
+      if (!/\.(md|svg|png)$/.test(name) && name !== 'ai-disclosure-ledger.json' && !audited.figures.some(f => f.file === name)) files.delete(name);
+    }
+  for (const [name, content] of files) {
+    if ((/\.(md|tex|bbl|bib|svg)$/.test(name) || name === 'ai-disclosure-ledger.json') && !integrity.scanPromptInjection(content.toString()).clean)
+      throw Error('PROMPT_INJECTION · 导出内容含隐藏或诱导指令，请核对稿件和图注');
+  }
+  if (s.paper.includeManifest || audited.rawObservationDigests.length) {
+    const meta = { format: style, anonymous: Boolean(s.paper.anonymous) };
+    if (audited.rawObservationDigests.length) meta.rawObservationDigests = audited.rawObservationDigests;
+    files.set('evidence-manifest.json', JSON.stringify(bib.evidenceBundleManifest(files, meta), null, 2) + '\n');
   }
   return files;
 }
-async function build(root, s, compile = run, retryPdf = false) {
-  if (!/^[\w-]{1,80}$/.test(s.request)) throw new Error('论文编号不对');
-  const dir = path.join(root, s.request);
-  fs.mkdirSync(dir, { recursive: true });
-  const files = filesFor(s);
+function revisionFor(files, anonymous) {
   const hash = createHash('sha256');
-  if (s.paper.anonymous) hash.update('anonymous-export-v2');
+  if (anonymous) hash.update('anonymous-export-v2');
   for (const [name, content] of files) {
     hash.update(name);
     hash.update(content);
   }
-  const revision = hash.digest('hex').slice(0, 16),
-    target = path.join(dir, revision);
+  return hash.digest('hex').slice(0, 16);
+}
+async function build(root, s, compile = run, retryPdf = false) {
+  if (!/^[\w-]{1,80}$/.test(s.request)) throw new Error('论文编号不对');
+  const files = filesFor(s), revision = revisionFor(files, s.paper.anonymous);
+  const dir = path.join(root, s.request), target = path.join(dir, revision);
+  fs.mkdirSync(dir, { recursive: true });
   const manifest = path.join(target, 'bundle.json');
+  let repair = false;
   if (fs.existsSync(manifest)) {
-    const old = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-    if (!retryPdf || old.pdf || !files.has('main.tex')) return old;
+    try {
+      const old = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+      if (old.integrityVersion === 1) {
+        checkedMembers(target, old, files);
+        if (!retryPdf || old.pdf || !files.has('main.tex')) return old;
+      } else repair = true;
+    } catch {
+      // Regenerate the managed copy from checked input when its on-disk bytes have changed.
+      repair = true;
+    }
   }
   const staging = fs.mkdtempSync(path.join(dir, '.build-'));
   try {
@@ -612,11 +653,13 @@ async function build(root, s, compile = run, retryPdf = false) {
       const assets = new Map(files);
       assets.delete('evidence-manifest.json');
       assets.set('main.pdf', fs.readFileSync(path.join(staging, 'main.pdf')));
-      const contents = bib.evidenceBundleManifest(assets, { format: s.paper.format, anonymous: Boolean(s.paper.anonymous) });
+      const { files: sourceFiles, ...meta } = JSON.parse(files.get('evidence-manifest.json'));
+      const contents = bib.evidenceBundleManifest(assets, meta);
       fs.writeFileSync(path.join(staging, 'evidence-manifest.json'), JSON.stringify(contents, null, 2) + '\n');
     }
     const names = [...files.keys(), ...(pdf ? ['main.pdf'] : [])];
-    const result = { revision, files: names, pdf, reason, ...(s.paper.anonymous ? { anonymousVersion: 2 } : {}) };
+    const result = { revision, files: names, pdf, reason, integrityVersion: 1,
+      ...(pdf ? { pdfSha256: createHash('sha256').update(fs.readFileSync(path.join(staging, 'main.pdf'))).digest('hex') } : {}), ...(s.paper.anonymous ? { anonymousVersion: 2 } : {}) };
     const ready = fs.mkdtempSync(path.join(dir, '.ready-'));
     try {
       for (const name of names) {
@@ -625,9 +668,15 @@ async function build(root, s, compile = run, retryPdf = false) {
       }
       fs.writeFileSync(path.join(ready, 'bundle.json'), JSON.stringify(result));
       if (fs.existsSync(manifest)) {
-        const published = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-        if (published.pdf) return published;
-        if (pdf) {
+        const published = repair ? null : JSON.parse(fs.readFileSync(manifest, 'utf8'));
+        if (published?.pdf) return published;
+        if (repair) {
+          for (const name of names) {
+            fs.mkdirSync(path.dirname(path.join(target, name)), { recursive: true });
+            fs.renameSync(path.join(ready, name), path.join(target, name));
+          }
+          if (!pdf) fs.rmSync(path.join(target, 'main.pdf'), { force: true });
+        } else if (pdf) {
           fs.renameSync(path.join(ready, 'main.pdf'), path.join(target, 'main.pdf'));
           if (files.has('evidence-manifest.json'))
             fs.renameSync(path.join(ready, 'evidence-manifest.json'), path.join(target, 'evidence-manifest.json'));
@@ -648,8 +697,8 @@ function sync(root, vault, s) {
   const bundle = s.paper.bundle,
     local = path.join(root, s.request, bundle.revision);
   const base = ['Super Agent', notes.noteName(path.basename(s.folder)), '论文', s.request, bundle.revision];
-  for (const name of bundle.files) {
-    const content = fs.readFileSync(path.join(local, name));
+  const members = checkedMembers(local, bundle, validateBundle(s));
+  for (const { name, data: content } of members) {
     const parts = [...base, ...name.split('/')];
     if (name === 'evidence-manifest.json' && bundle.pdf) {
       const file = vaultFiles.locate(vault, parts);
@@ -675,24 +724,71 @@ function sync(root, vault, s) {
     { managed: true },
   );
 }
+function validateBundle(s, { requireCurrentRevision = true } = {}) {
+  const p = s.paper;
+  if (!Array.isArray(p.sections) || !p.evidence) {
+    const route = checkManuscript(s);
+    integrity.auditFigures(p.evidence?.customFigures || p.customFigures || [], disclosure.venues.get(route.venueId));
+    if (p.bundle?.integrityVersion || route.placements.length) throw Error('缺少已核验的论文正文，请重新生成');
+    return null;
+  }
+  const expected = filesFor(s);
+  if (requireCurrentRevision && p.bundle && revisionFor(expected, p.anonymous) !== p.bundle.revision)
+    throw Error('稿件、图像或 AI 披露已变更，请重新生成论文后再导出');
+  return expected;
+}
+function checkedMembers(dir, bundle, expected, { fresh = false, internal = new Set() } = {}) {
+  const included = (fresh ? [...expected.keys()] : bundle.files).filter(name => name !== 'bundle.json' && !name.endsWith('.zip') && !internal.has(name));
+  if (included.some(name => !/^(?:[\w-]+\/)*[\w.-]+$/.test(name) || name.includes('..') || (!fresh && !fs.existsSync(path.join(dir, name)))))
+    throw Error('论文文件不完整，请重新生成后再打包');
+  if (!included.length) throw new Error('论文文件不完整，请重新生成后再打包');
+  const entries = included.map(name => ({ name, data: fresh ? Buffer.from(expected.get(name)) : fs.readFileSync(path.join(dir, name)) }));
+  for (const entry of entries) {
+    if (/\.(tex|md|bbl|bib|svg|json)$/.test(entry.name) && !integrity.scanPromptInjection(entry.data.toString()).clean)
+      throw Error('PROMPT_INJECTION · 导出文件含隐藏或诱导指令');
+    if (entry.name.startsWith('ai-disclosure-')) require('./redaction').assertArchiveClean(new Map([[entry.name, entry.data]]));
+    if (expected && entry.name !== 'evidence-manifest.json' && (entry.name !== 'main.pdf' || bundle.pdfSha256)) {
+      const matches = entry.name === 'main.pdf'
+        ? bundle.pdfSha256 === createHash('sha256').update(entry.data).digest('hex')
+        : expected.has(entry.name) && entry.data.equals(Buffer.from(expected.get(entry.name)));
+      if (!matches) throw Error('导出文件与核验版本不一致，请重新生成论文');
+    }
+  }
+  if (expected && bundle.integrityVersion && [...expected.keys()].some(name => !internal.has(name) && !included.includes(name)))
+    throw Error('导出文件缺失，请重新生成论文');
+  const manifest = entries.find(e => e.name === 'evidence-manifest.json');
+  if (manifest && expected?.has(manifest.name)) {
+    const { files: originalFiles, ...meta } = JSON.parse(expected.get(manifest.name));
+    const assets = new Map(entries.filter(e => e !== manifest).map(e => [e.name, e.data]));
+    const checked = Buffer.from(JSON.stringify(bib.evidenceBundleManifest(assets, meta), null, 2) + '\n');
+    if (!internal.size && !manifest.data.equals(checked)) throw Error('图像或文件摘要清单与核验结果不一致，请重新生成论文');
+    manifest.data = checked;
+  }
+  return entries;
+}
+function checkStoredBundle(root, s) {
+  const b = s.paper.bundle;
+  return checkedMembers(path.join(root, s.request, b.revision), b, validateBundle(s));
+}
 function exportZip(root, s) {
   if (!/^[\w-]{1,80}$/.test(String(s?.request || ''))) throw new Error('论文编号不对');
   const bundle = s?.paper?.bundle;
-  if (!bundle?.revision || !Array.isArray(bundle.files) || !bundle.files.length) {
-    throw new Error('请等论文成品生成后再打包');
-  }
+  if (!bundle?.revision || !Array.isArray(bundle.files) || !bundle.files.length) throw Error('请等论文成品生成后再打包');
+  if (!/^[\w-]{1,80}$/.test(bundle.revision)) throw Error('论文版本编号不对');
+  const expected = validateBundle(s, { requireCurrentRevision: false });
+  const revision = expected ? revisionFor(expected, s.paper.anonymous) : bundle.revision;
   const dir = path.join(root, s.request, bundle.revision);
-  const internal = s.paper.anonymous ? new Set(['research-process.json', 'research-process.md', 'argument-map.md']) : null;
-  const included = bundle.files.filter((name) => name !== 'bundle.json' && !name.endsWith('.zip') && !(internal && internal.has(name)) && fs.existsSync(path.join(dir, name)));
-  if (!included.length) throw new Error('论文文件不完整，请重新生成后再打包');
+  const internal = s.paper.anonymous ? new Set(['research-process.json', 'research-process.md', 'argument-map.md', 'ai-disclosure-ledger.json']) : new Set();
+  const fresh = revision !== bundle.revision || Boolean(expected && bundle.pdf && !bundle.pdfSha256);
+  const entries = checkedMembers(dir, bundle, expected, { fresh, internal });
   const { createZip } = require('./zip');
-  const entries = included.map((name) => ({ name, data: fs.readFileSync(path.join(dir, name)) }));
-  const zipName = 'overleaf-' + bundle.revision + '.zip';
+  const zipName = 'overleaf-' + revision + '.zip';
   const target = path.join(dir, zipName);
   const buf = createZip(entries);
-  fs.writeFileSync(target + '.tmp', buf);
-  fs.renameSync(target + '.tmp', target);
-  return { file: target, name: zipName, files: included };
+  const tmp = target + '.' + require('node:crypto').randomUUID() + '.tmp';
+  try { fs.writeFileSync(tmp, buf); fs.renameSync(tmp, target); }
+  finally { fs.rmSync(tmp, { force: true }); }
+  return { file: target, name: zipName, files: entries.map(e => e.name) };
 }
 // Submission-readiness preflight check: page budget, math delimiter balance, missing citations, and venue checklist.
 function preflightManuscript(s, files = null) {
@@ -731,4 +827,4 @@ function preflightManuscript(s, files = null) {
   return { ok: warnings.length === 0, format, wordCount, estimatedPages, pageLimit, warnings, checklist };
 }
 
-module.exports = { DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip, preflightManuscript, bib };
+module.exports = { checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip, preflightManuscript, bib };

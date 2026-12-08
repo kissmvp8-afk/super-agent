@@ -41,9 +41,9 @@ function handoff(template, data) {
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch' }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch' }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff });
   }
   _handsOff() {
     const level = typeof this.handsOff === 'function' ? this.handsOff() : this.handsOff;
@@ -57,12 +57,16 @@ class Documents extends FloorRuns {
     try { return JSON.parse(fs.readFileSync(this.file(id), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   }
   // The handoff a request published on a floor of this kind: its state, or the copy archived when it moved to another kind.
-  delivered(id, template) {
+  recordFor(id, template) {
     let s = this.get(id);
     if (s && s.template !== template) {
       try { s = JSON.parse(fs.readFileSync(this.file(id) + '.' + template, 'utf8')); } catch { s = null; }
     }
-    return s?.template === template && s.status === 'done' && s.handoff ? s.handoff : null;
+    return s?.template === template ? s : null;
+  }
+  delivered(id, template) {
+    const s = this.recordFor(id, template);
+    return s?.status === 'done' && s.handoff ? s.handoff : null;
   }
   save(s) {
     s.updatedAt = Date.now();
@@ -181,6 +185,13 @@ class Documents extends FloorRuns {
     return s;
   }
 
+  updateDisclosure(folder, id, action, input) {
+    const s = this._document(folder, id);
+    paperWork.updateDisclosure(this, s, action, input);
+    this.save(s);
+    return s;
+  }
+
   async rebuildPaper(folder, id, options = {}) {
     const s = this._document(folder, id);
     const original = JSON.stringify(s);
@@ -286,7 +297,7 @@ class Documents extends FloorRuns {
       return false;
     }
     s.deep = result?.text
-      ? { status: 'done', by: result.by, file: result.file || null, note: result.note || null, url: result.url || '', links: (result.links || []).slice(0, 80),
+      ? { status: 'done', by: result.by, ...(result.model ? { model: result.model } : {}), file: result.file || null, note: result.note || null, url: result.url || '', links: (result.links || []).slice(0, 80),
         tried: result.tried || [], at: Date.now() }
       : { status: 'none', by: null, tried: result?.tried || [], ...(result?.offline ? { offline: true } : {}), ...(result?.quick ? { quick: true } : {}),
         ...(result?.papersOnly ? { papersOnly: true } : {}), at: Date.now() };
@@ -319,7 +330,7 @@ class Documents extends FloorRuns {
     const singleOk = this._handsOff() === 'full' && r.singleAI === true && !r.critic;
     const worthy = r.verdict === 'worth' && !r.measurementIssue && (criticOk || singleOk);
     s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
-      done: r.done, gaps: r.gaps, route: r.route || [], critic: r.critic || null, by: r.by, file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
+      done: r.done, gaps: r.gaps, route: r.route || [], critic: r.critic || null, by: r.by, ...(r.model ? { model: r.model } : {}), file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
       repos: r.repos || [], quality: r.quality || null, ...(r.inquiry ? { inquiry: r.inquiry } : {}),
       ...(r.method ? { method: r.method } : {}), ...(r.reading ? { reading: r.reading } : {}), at: Date.now() };
@@ -461,12 +472,18 @@ class Documents extends FloorRuns {
         const exclude = s.step === 'review' ? [s.author] : [];
         const run=async(job,extra='')=>{
           const relayCfg = this.relay ? this.relay({ exclude, level: job.level }) : { candidates: [], allow: () => false };
+          let usedModel;
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
-            run:pid=>this.runAI(pid,prompt+extra,{mode:'plan',model:pid===job.provider?job.model:relayCfg.modelFor?.(pid),signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
+            run:pid=>{
+              usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
+              return this.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
               activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName})
-              .then(r=>requireReport(r,'DOCUMENT_JSON',pid)),
+              .then(r=>requireReport(r,'DOCUMENT_JSON',pid));
+            },
             onRelay:info=>{(s.relays??=[]).push({step:stepName,from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});this.save(s);}});
-          provider=out.provider;return out.result;};
+          provider=out.provider;
+          if (survey) (s.aiCalls ??= []).push({ by: provider, model: usedModel || '', step: s.step, at: Date.now() });
+          return out.result;};
         const order=this.manager.orders && s.step==='draft'?await this.manager.orders.prepare(s,id+'-draft-'+s.drafts,s.template==='survey'?'research':'algorithm',
           JSON.stringify({goal:s.goal,context:this.context(s.folder,id),feedback:s.feedback}),{signal}):null;
         const result=order?await this.manager.orders.run(s,order,run):await run({provider,model:stepModel});

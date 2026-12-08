@@ -1,0 +1,745 @@
+{
+  "schemaVersion": 1,
+  "updatedAsOf": "2026-12",
+  "disclaimer": "本规则表基于各机构 2025–2026 公开政策要点整理，正式投稿前须以目标刊/会当年投稿系统最新原文为准。",
+  "usageCategories": [
+    "spelling_grammar",
+    "writing_rewrite",
+    "code_assist",
+    "core_method",
+    "conceptual_diagram",
+    "raw_experimental_image",
+    "synthetic_data"
+  ],
+  "venues": [
+    {
+      "id": "elsevier",
+      "name": "Elsevier（爱思唯尔期刊体系）",
+      "venueType": "publisher",
+      "policyVersion": "2025–2026 公开政策口径",
+      "policyHost": "elsevier.com",
+      "aiAuthorshipAllowed": false,
+      "reviewerUploadForbidden": true,
+      "promptInjectionForbidden": true,
+      "rules": {
+        "spelling_grammar": {
+          "status": "allowed",
+          "placement": [
+            "exempt"
+          ],
+          "note": "仅用于基础拼写、语法与标点纠错通常豁免披露"
+        },
+        "writing_rewrite": {
+          "status": "allowed",
+          "placement": [
+            "ai_statement"
+          ],
+          "note": "用于可读性与语言润色须在参考文献前单列独立 AI 声明节"
+        },
+        "code_assist": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "须说明工具版本与人工测试复验"
+        },
+        "core_method": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "作为研究方法组成部分须在 Methods 详述版本、参数与复现方式"
+        },
+        "conceptual_diagram": {
+          "status": "restricted",
+          "placement": [
+            "figure_caption",
+            "ai_statement"
+          ],
+          "note": "不允许生成式 AI 制作图文摘要或封面；概念图须严格遵守目标刊限定并披露"
+        },
+        "raw_experimental_image": {
+          "status": "forbidden",
+          "placement": [
+            "forbidden"
+          ],
+          "note": "严禁使用生成式 AI 创建、补全、擦除或修饰原始实验与显微图像"
+        },
+        "synthetic_data": {
+          "status": "restricted",
+          "placement": [
+            "methods"
+          ],
+          "note": "若研究设计显式包含合成数据须在 Methods 透明披露，严禁冒充实测数据"
+        }
+      },
+      "templates": {
+        "writing_only": {
+          "zh": "在准备本稿件过程中（Elsevier规范），作者于 {dateRange} 使用了 {vendor} 提供的 {tool}（{version}）用于 {scope}（涉及 {sections}）。全体作者已完成人工复核（{verification}），确认未用于生成原始实验数据或虚构文献，对最终内容承担全部责任。",
+          "en": "During the preparation of this manuscript (Elsevier policy), the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} ({sections}). After using this tool, the authors manually verified and edited all outputs ({verification}) and take full responsibility for the final publication."
+        },
+        "method_or_code": {
+          "zh": "依据Elsevier政策，本研究于 {dateRange} 在 {sections} 中使用 {vendor} 的 {tool}（{version}）执行 {scope}。关键模型配置、提示与版本信息已记入方法与补充材料，所有代码与输出均经人工独立验证（{verification}），作者对全部科学结论负全责。",
+          "en": "In accordance with Elsevier guidelines, {tool} ({version}, {vendor}) was used during {dateRange} in {sections} for {scope}. Model configurations and versions are documented in Methods/Supplementary Material, all code and outputs were independently verified ({verification}), and the authors assume full responsibility for all scientific claims."
+        },
+        "mixed": {
+          "zh": "依据Elsevier生成式 AI 披露要求，作者于 {dateRange} 使用 {vendor} 的 {tool}（{version}）辅助 {scope}（覆盖 {sections}）。作者未将 AI 列为共同作者，亦未用生成式 AI 创建或篡改原始观测图像；全部文本、代码与结果均已完成人工核验（{verification}），由全体作者承担最终责任。",
+          "en": "Following Elsevier generative AI disclosure rules, the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} across {sections}. No AI system is listed as an author and no generative AI was used to create or alter raw experimental images; all outputs were verified by the authors ({verification}), who take full responsibility for the work."
+        }
+      },
+      "notes": [
+        "必须在稿件正文参考文献之前放置独立声明节（Declaration of Generative AI and AI-assisted Technologies in the Writing Process）。",
+        "审稿人严禁将待审稿件上传至任何公有生成式 AI 工具。"
+      ]
+    },
+    {
+      "id": "springer-nature",
+      "name": "Springer Nature（Nature Portfolio 与 Springer 期刊）",
+      "venueType": "publisher",
+      "policyVersion": "2025–2026 公开政策口径",
+      "policyHost": "nature.com",
+      "aiAuthorshipAllowed": false,
+      "reviewerUploadForbidden": true,
+      "promptInjectionForbidden": true,
+      "rules": {
+        "spelling_grammar": {
+          "status": "allowed",
+          "placement": [
+            "exempt"
+          ],
+          "note": "基础拼写语法检查与常规润色通常无需单独声明"
+        },
+        "writing_rewrite": {
+          "status": "allowed",
+          "placement": [
+            "acknowledgments",
+            "methods"
+          ],
+          "note": "实质性 AI 辅助写作应在 Methods 或 Acknowledgments 如实说明"
+        },
+        "code_assist": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "须说明工具与版本并确保代码经人工审查与复现"
+        },
+        "core_method": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "核心科学方法中的大模型调用必须在 Methods 完整记录以便复现"
+        },
+        "conceptual_diagram": {
+          "status": "restricted",
+          "placement": [
+            "figure_caption",
+            "methods"
+          ],
+          "note": "除明确关于 AI 生成研究本身或获编辑特批外，原则上不接受生成式 AI 图像与插画"
+        },
+        "raw_experimental_image": {
+          "status": "forbidden",
+          "placement": [
+            "forbidden"
+          ],
+          "note": "严禁使用生成式 AI 生成、去噪重绘或篡改原始科研观测图像"
+        },
+        "synthetic_data": {
+          "status": "restricted",
+          "placement": [
+            "methods"
+          ],
+          "note": "必须显式区分合成数据与真实观测数据并交代生成管线"
+        }
+      },
+      "templates": {
+        "writing_only": {
+          "zh": "在准备本稿件过程中（Springer Nature规范），作者于 {dateRange} 使用了 {vendor} 提供的 {tool}（{version}）用于 {scope}（涉及 {sections}）。全体作者已完成人工复核（{verification}），确认未用于生成原始实验数据或虚构文献，对最终内容承担全部责任。",
+          "en": "During the preparation of this manuscript (Springer Nature policy), the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} ({sections}). After using this tool, the authors manually verified and edited all outputs ({verification}) and take full responsibility for the final publication."
+        },
+        "method_or_code": {
+          "zh": "依据Springer Nature政策，本研究于 {dateRange} 在 {sections} 中使用 {vendor} 的 {tool}（{version}）执行 {scope}。关键模型配置、提示与版本信息已记入方法与补充材料，所有代码与输出均经人工独立验证（{verification}），作者对全部科学结论负全责。",
+          "en": "In accordance with Springer Nature guidelines, {tool} ({version}, {vendor}) was used during {dateRange} in {sections} for {scope}. Model configurations and versions are documented in Methods/Supplementary Material, all code and outputs were independently verified ({verification}), and the authors assume full responsibility for all scientific claims."
+        },
+        "mixed": {
+          "zh": "依据Springer Nature生成式 AI 披露要求，作者于 {dateRange} 使用 {vendor} 的 {tool}（{version}）辅助 {scope}（覆盖 {sections}）。作者未将 AI 列为共同作者，亦未用生成式 AI 创建或篡改原始观测图像；全部文本、代码与结果均已完成人工核验（{verification}），由全体作者承担最终责任。",
+          "en": "Following Springer Nature generative AI disclosure rules, the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} across {sections}. No AI system is listed as an author and no generative AI was used to create or alter raw experimental images; all outputs were verified by the authors ({verification}), who take full responsibility for the work."
+        }
+      },
+      "notes": [
+        "Nature 系列对 AI 生成图像政策极为严格，提交前须核对目标子刊是否允许概念示意图使用 AI。",
+        "审稿人严禁向外部生成式 AI 工具输入任何审稿稿件内容。"
+      ]
+    },
+    {
+      "id": "ieee",
+      "name": "IEEE（电气电子工程师学会期刊与会议）",
+      "venueType": "publisher",
+      "policyVersion": "2025–2026 公开政策口径",
+      "policyHost": "ieee.org",
+      "aiAuthorshipAllowed": false,
+      "reviewerUploadForbidden": true,
+      "promptInjectionForbidden": true,
+      "rules": {
+        "spelling_grammar": {
+          "status": "allowed",
+          "placement": [
+            "exempt"
+          ],
+          "note": "常规拼写与语法检查豁免披露"
+        },
+        "writing_rewrite": {
+          "status": "allowed",
+          "placement": [
+            "acknowledgments"
+          ],
+          "note": "由 AI 生成或实质改写的文本须在 Acknowledgments 披露工具名称并标明受影响章节"
+        },
+        "code_assist": {
+          "status": "allowed",
+          "placement": [
+            "acknowledgments",
+            "methods"
+          ],
+          "note": "须在 Acknowledgments 或 Methods 注明所用工具与人工核验"
+        },
+        "core_method": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "作为算法或实验管线一部分须在 Methods 详述实现与复现细节"
+        },
+        "conceptual_diagram": {
+          "status": "restricted",
+          "placement": [
+            "figure_caption",
+            "acknowledgments"
+          ],
+          "note": "若含 AI 生成示意图须在图注与 Acknowledgments 明确标注"
+        },
+        "raw_experimental_image": {
+          "status": "forbidden",
+          "placement": [
+            "forbidden"
+          ],
+          "note": "严禁伪造或篡改原始实验与测量图像"
+        },
+        "synthetic_data": {
+          "status": "restricted",
+          "placement": [
+            "methods"
+          ],
+          "note": "须清楚界定合成测试数据来源与评测边界"
+        }
+      },
+      "templates": {
+        "writing_only": {
+          "zh": "在准备本稿件过程中（IEEE规范），作者于 {dateRange} 使用了 {vendor} 提供的 {tool}（{version}）用于 {scope}（涉及 {sections}）。全体作者已完成人工复核（{verification}），确认未用于生成原始实验数据或虚构文献，对最终内容承担全部责任。",
+          "en": "During the preparation of this manuscript (IEEE policy), the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} ({sections}). After using this tool, the authors manually verified and edited all outputs ({verification}) and take full responsibility for the final publication."
+        },
+        "method_or_code": {
+          "zh": "依据IEEE政策，本研究于 {dateRange} 在 {sections} 中使用 {vendor} 的 {tool}（{version}）执行 {scope}。关键模型配置、提示与版本信息已记入方法与补充材料，所有代码与输出均经人工独立验证（{verification}），作者对全部科学结论负全责。",
+          "en": "In accordance with IEEE guidelines, {tool} ({version}, {vendor}) was used during {dateRange} in {sections} for {scope}. Model configurations and versions are documented in Methods/Supplementary Material, all code and outputs were independently verified ({verification}), and the authors assume full responsibility for all scientific claims."
+        },
+        "mixed": {
+          "zh": "依据IEEE生成式 AI 披露要求，作者于 {dateRange} 使用 {vendor} 的 {tool}（{version}）辅助 {scope}（覆盖 {sections}）。作者未将 AI 列为共同作者，亦未用生成式 AI 创建或篡改原始观测图像；全部文本、代码与结果均已完成人工核验（{verification}），由全体作者承担最终责任。",
+          "en": "Following IEEE generative AI disclosure rules, the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} across {sections}. No AI system is listed as an author and no generative AI was used to create or alter raw experimental images; all outputs were verified by the authors ({verification}), who take full responsibility for the work."
+        }
+      },
+      "notes": [
+        "IEEE 要求明确标出稿件中哪些具体部分使用了 AI 生成内容，而非仅笼统致谢。",
+        "作者须对全部引文真实性与技术正确性负完全责任。"
+      ]
+    },
+    {
+      "id": "acm",
+      "name": "ACM（美国计算机协会期刊与会议）",
+      "venueType": "publisher",
+      "policyVersion": "2025–2026 公开政策口径",
+      "policyHost": "acm.org",
+      "aiAuthorshipAllowed": false,
+      "reviewerUploadForbidden": true,
+      "promptInjectionForbidden": true,
+      "rules": {
+        "spelling_grammar": {
+          "status": "allowed",
+          "placement": [
+            "exempt"
+          ],
+          "note": "基础拼写语法检查与轻度编辑豁免披露"
+        },
+        "writing_rewrite": {
+          "status": "allowed",
+          "placement": [
+            "acknowledgments",
+            "ai_statement"
+          ],
+          "note": "实质性文本生成或改写须披露所用工具、版本与使用范围"
+        },
+        "code_assist": {
+          "status": "allowed",
+          "placement": [
+            "methods",
+            "acknowledgments"
+          ],
+          "note": "辅助编码须人工核查正确性与开源许可证合规并酌情披露"
+        },
+        "core_method": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "作为研究方法一部分须完整说明模型版本、参数与可复现信息"
+        },
+        "conceptual_diagram": {
+          "status": "restricted",
+          "placement": [
+            "figure_caption",
+            "acknowledgments"
+          ],
+          "note": "AI 辅助生成的示意图须在图注或声明中标注并确认无版权侵权"
+        },
+        "raw_experimental_image": {
+          "status": "forbidden",
+          "placement": [
+            "forbidden"
+          ],
+          "note": "严禁生成或篡改原始实验截图、结果图与实测图像"
+        },
+        "synthetic_data": {
+          "status": "restricted",
+          "placement": [
+            "methods"
+          ],
+          "note": "须说明合成数据生成方法、偏差评估与许可限制"
+        }
+      },
+      "templates": {
+        "writing_only": {
+          "zh": "在准备本稿件过程中（ACM规范），作者于 {dateRange} 使用了 {vendor} 提供的 {tool}（{version}）用于 {scope}（涉及 {sections}）。全体作者已完成人工复核（{verification}），确认未用于生成原始实验数据或虚构文献，对最终内容承担全部责任。",
+          "en": "During the preparation of this manuscript (ACM policy), the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} ({sections}). After using this tool, the authors manually verified and edited all outputs ({verification}) and take full responsibility for the final publication."
+        },
+        "method_or_code": {
+          "zh": "依据ACM政策，本研究于 {dateRange} 在 {sections} 中使用 {vendor} 的 {tool}（{version}）执行 {scope}。关键模型配置、提示与版本信息已记入方法与补充材料，所有代码与输出均经人工独立验证（{verification}），作者对全部科学结论负全责。",
+          "en": "In accordance with ACM guidelines, {tool} ({version}, {vendor}) was used during {dateRange} in {sections} for {scope}. Model configurations and versions are documented in Methods/Supplementary Material, all code and outputs were independently verified ({verification}), and the authors assume full responsibility for all scientific claims."
+        },
+        "mixed": {
+          "zh": "依据ACM生成式 AI 披露要求，作者于 {dateRange} 使用 {vendor} 的 {tool}（{version}）辅助 {scope}（覆盖 {sections}）。作者未将 AI 列为共同作者，亦未用生成式 AI 创建或篡改原始观测图像；全部文本、代码与结果均已完成人工核验（{verification}），由全体作者承担最终责任。",
+          "en": "Following ACM generative AI disclosure rules, the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} across {sections}. No AI system is listed as an author and no generative AI was used to create or alter raw experimental images; all outputs were verified by the authors ({verification}), who take full responsibility for the work."
+        }
+      },
+      "notes": [
+        "ACM 政策强调区分“轻度语言润色”与“新内容生成”，后者须显式说明对应章节与工具。",
+        "使用 AI 生成代码时须核验潜在许可证冲突与归属问题。"
+      ]
+    },
+    {
+      "id": "neurips",
+      "name": "NeurIPS（神经信息处理系统大会）",
+      "venueType": "conference",
+      "policyVersion": "2025–2026 公开政策口径",
+      "policyHost": "neurips.cc",
+      "aiAuthorshipAllowed": false,
+      "reviewerUploadForbidden": true,
+      "promptInjectionForbidden": true,
+      "rules": {
+        "spelling_grammar": {
+          "status": "allowed",
+          "placement": [
+            "exempt"
+          ],
+          "note": "仅用于拼写语法与常规语言润色无需在 Checklist #16 填 Yes"
+        },
+        "writing_rewrite": {
+          "status": "allowed",
+          "placement": [
+            "exempt"
+          ],
+          "note": "纯文字润色与排版允许且不要求写入 Checklist #16，但作者须对全部内容与引文负全责"
+        },
+        "code_assist": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "常规编程辅助允许；若构成非标准核心实验流程须在方法或附录说明"
+        },
+        "core_method": {
+          "status": "allowed",
+          "placement": [
+            "methods",
+            "checklist"
+          ],
+          "note": "若 LLM 构成核心方法的重要、原创或非标准组件，必须在 Checklist 第 16 项与正文中详述"
+        },
+        "conceptual_diagram": {
+          "status": "restricted",
+          "placement": [
+            "figure_caption"
+          ],
+          "note": "示意图若由 AI 生成须准确反映方法且建议图注标注，严禁误导"
+        },
+        "raw_experimental_image": {
+          "status": "forbidden",
+          "placement": [
+            "forbidden"
+          ],
+          "note": "严禁伪造实验曲线、对比可视化或原始图像"
+        },
+        "synthetic_data": {
+          "status": "restricted",
+          "placement": [
+            "methods",
+            "checklist"
+          ],
+          "note": "合成数据管线须在 Methods 详述并在 Checklist 资产项交代许可与文档"
+        }
+      },
+      "templates": {
+        "writing_only": {
+          "zh": "在准备本稿件过程中（NeurIPS规范），作者于 {dateRange} 使用了 {vendor} 提供的 {tool}（{version}）用于 {scope}（涉及 {sections}）。全体作者已完成人工复核（{verification}），确认未用于生成原始实验数据或虚构文献，对最终内容承担全部责任。",
+          "en": "During the preparation of this manuscript (NeurIPS policy), the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} ({sections}). After using this tool, the authors manually verified and edited all outputs ({verification}) and take full responsibility for the final publication."
+        },
+        "method_or_code": {
+          "zh": "依据NeurIPS政策，本研究于 {dateRange} 在 {sections} 中使用 {vendor} 的 {tool}（{version}）执行 {scope}。关键模型配置、提示与版本信息已记入方法与补充材料，所有代码与输出均经人工独立验证（{verification}），作者对全部科学结论负全责。",
+          "en": "In accordance with NeurIPS guidelines, {tool} ({version}, {vendor}) was used during {dateRange} in {sections} for {scope}. Model configurations and versions are documented in Methods/Supplementary Material, all code and outputs were independently verified ({verification}), and the authors assume full responsibility for all scientific claims."
+        },
+        "mixed": {
+          "zh": "依据NeurIPS生成式 AI 披露要求，作者于 {dateRange} 使用 {vendor} 的 {tool}（{version}）辅助 {scope}（覆盖 {sections}）。作者未将 AI 列为共同作者，亦未用生成式 AI 创建或篡改原始观测图像；全部文本、代码与结果均已完成人工核验（{verification}），由全体作者承担最终责任。",
+          "en": "Following NeurIPS generative AI disclosure rules, the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} across {sections}. No AI system is listed as an author and no generative AI was used to create or alter raw experimental images; all outputs were verified by the authors ({verification}), who take full responsibility for the work."
+        }
+      },
+      "notes": [
+        "NeurIPS 2025–2026 Paper Checklist 第 16 项专门覆盖 LLM 作为核心方法重要/非标准组件的声明。",
+        "在论文中隐藏 Prompt Injection 操纵审稿系统将直接触发严重学术不端处理与拒稿。"
+      ]
+    },
+    {
+      "id": "iclr",
+      "name": "ICLR（国际学习表征会议）",
+      "venueType": "conference",
+      "policyVersion": "2026 公开政策口径",
+      "policyHost": "iclr.cc",
+      "aiAuthorshipAllowed": false,
+      "reviewerUploadForbidden": true,
+      "promptInjectionForbidden": true,
+      "rules": {
+        "spelling_grammar": {
+          "status": "allowed",
+          "placement": [
+            "exempt"
+          ],
+          "note": "基础拼写语法检查通常豁免"
+        },
+        "writing_rewrite": {
+          "status": "allowed",
+          "placement": [
+            "ai_statement",
+            "submission_form"
+          ],
+          "note": "若使用 LLM 辅助写作、构思或文献调研，须按当年投稿表单与正文声明节如实披露"
+        },
+        "code_assist": {
+          "status": "allowed",
+          "placement": [
+            "ai_statement",
+            "methods"
+          ],
+          "note": "须说明辅助范围并确认全部实验代码经人工验证"
+        },
+        "core_method": {
+          "status": "allowed",
+          "placement": [
+            "methods",
+            "submission_form"
+          ],
+          "note": "作为研究方法组成部分须完整记录模型快照、提示与复现细节"
+        },
+        "conceptual_diagram": {
+          "status": "restricted",
+          "placement": [
+            "figure_caption",
+            "ai_statement"
+          ],
+          "note": "须确保图表真实对应实验且注明 AI 辅助制图范围"
+        },
+        "raw_experimental_image": {
+          "status": "forbidden",
+          "placement": [
+            "forbidden"
+          ],
+          "note": "严禁生成或篡改实验结果图像与原始观测图"
+        },
+        "synthetic_data": {
+          "status": "restricted",
+          "placement": [
+            "methods"
+          ],
+          "note": "须披露合成数据生成过程、质量过滤与防污染核查"
+        }
+      },
+      "templates": {
+        "writing_only": {
+          "zh": "在准备本稿件过程中（ICLR规范），作者于 {dateRange} 使用了 {vendor} 提供的 {tool}（{version}）用于 {scope}（涉及 {sections}）。全体作者已完成人工复核（{verification}），确认未用于生成原始实验数据或虚构文献，对最终内容承担全部责任。",
+          "en": "During the preparation of this manuscript (ICLR policy), the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} ({sections}). After using this tool, the authors manually verified and edited all outputs ({verification}) and take full responsibility for the final publication."
+        },
+        "method_or_code": {
+          "zh": "依据ICLR政策，本研究于 {dateRange} 在 {sections} 中使用 {vendor} 的 {tool}（{version}）执行 {scope}。关键模型配置、提示与版本信息已记入方法与补充材料，所有代码与输出均经人工独立验证（{verification}），作者对全部科学结论负全责。",
+          "en": "In accordance with ICLR guidelines, {tool} ({version}, {vendor}) was used during {dateRange} in {sections} for {scope}. Model configurations and versions are documented in Methods/Supplementary Material, all code and outputs were independently verified ({verification}), and the authors assume full responsibility for all scientific claims."
+        },
+        "mixed": {
+          "zh": "依据ICLR生成式 AI 披露要求，作者于 {dateRange} 使用 {vendor} 的 {tool}（{version}）辅助 {scope}（覆盖 {sections}）。作者未将 AI 列为共同作者，亦未用生成式 AI 创建或篡改原始观测图像；全部文本、代码与结果均已完成人工核验（{verification}），由全体作者承担最终责任。",
+          "en": "Following ICLR generative AI disclosure rules, the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} across {sections}. No AI system is listed as an author and no generative AI was used to create or alter raw experimental images; all outputs were verified by the authors ({verification}), who take full responsibility for the work."
+        }
+      },
+      "notes": [
+        "ICLR 2026 明确禁止隐藏文本/白字/零宽字符等 Prompt Injection 行为，一经发现即桌面拒稿并可能追责。",
+        "投稿前须核对当年 OpenReview 表单中关于 LLM 使用的必填勾选字段。"
+      ]
+    },
+    {
+      "id": "icml",
+      "name": "ICML（国际机器学习会议）",
+      "venueType": "conference",
+      "policyVersion": "2025–2026 公开政策口径",
+      "policyHost": "icml.cc",
+      "aiAuthorshipAllowed": false,
+      "reviewerUploadForbidden": true,
+      "promptInjectionForbidden": true,
+      "rules": {
+        "spelling_grammar": {
+          "status": "allowed",
+          "placement": [
+            "exempt"
+          ],
+          "note": "轻度拼写语法润色允许"
+        },
+        "writing_rewrite": {
+          "status": "allowed",
+          "placement": [
+            "submission_form",
+            "acknowledgments"
+          ],
+          "note": "允许用 LLM 辅助编辑与润色作者自撰文本，须遵守当年投稿表单披露要求；禁止整段代写无人工把关"
+        },
+        "code_assist": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "允许辅助编码，作者须对全部算法实现与实验结果负责"
+        },
+        "core_method": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "作为研究方法一部分须在 Methods 详述版本、超参与复现设置"
+        },
+        "conceptual_diagram": {
+          "status": "restricted",
+          "placement": [
+            "figure_caption"
+          ],
+          "note": "示意图若借助 AI 制作须确保准确无误并建议标注"
+        },
+        "raw_experimental_image": {
+          "status": "forbidden",
+          "placement": [
+            "forbidden"
+          ],
+          "note": "严禁生成或篡改实验结果图与观测图像"
+        },
+        "synthetic_data": {
+          "status": "restricted",
+          "placement": [
+            "methods"
+          ],
+          "note": "须完整记录合成数据构造方式与评测局限"
+        }
+      },
+      "templates": {
+        "writing_only": {
+          "zh": "在准备本稿件过程中（ICML规范），作者于 {dateRange} 使用了 {vendor} 提供的 {tool}（{version}）用于 {scope}（涉及 {sections}）。全体作者已完成人工复核（{verification}），确认未用于生成原始实验数据或虚构文献，对最终内容承担全部责任。",
+          "en": "During the preparation of this manuscript (ICML policy), the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} ({sections}). After using this tool, the authors manually verified and edited all outputs ({verification}) and take full responsibility for the final publication."
+        },
+        "method_or_code": {
+          "zh": "依据ICML政策，本研究于 {dateRange} 在 {sections} 中使用 {vendor} 的 {tool}（{version}）执行 {scope}。关键模型配置、提示与版本信息已记入方法与补充材料，所有代码与输出均经人工独立验证（{verification}），作者对全部科学结论负全责。",
+          "en": "In accordance with ICML guidelines, {tool} ({version}, {vendor}) was used during {dateRange} in {sections} for {scope}. Model configurations and versions are documented in Methods/Supplementary Material, all code and outputs were independently verified ({verification}), and the authors assume full responsibility for all scientific claims."
+        },
+        "mixed": {
+          "zh": "依据ICML生成式 AI 披露要求，作者于 {dateRange} 使用 {vendor} 的 {tool}（{version}）辅助 {scope}（覆盖 {sections}）。作者未将 AI 列为共同作者，亦未用生成式 AI 创建或篡改原始观测图像；全部文本、代码与结果均已完成人工核验（{verification}），由全体作者承担最终责任。",
+          "en": "Following ICML generative AI disclosure rules, the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} across {sections}. No AI system is listed as an author and no generative AI was used to create or alter raw experimental images; all outputs were verified by the authors ({verification}), who take full responsibility for the work."
+        }
+      },
+      "notes": [
+        "ICML 允许使用 LLM 对作者已撰写的文本进行润色与编辑，但作者对抄袭、虚构引用与技术错误负全部责任。",
+        "审稿人与作者均须严格遵守保密与反 Prompt Injection 规范。"
+      ]
+    },
+    {
+      "id": "cvpr",
+      "name": "CVPR（IEEE/CVF 计算机视觉与模式识别会议）",
+      "venueType": "conference",
+      "policyVersion": "2025–2026 公开政策口径",
+      "policyHost": "cvpr.thecvf.com",
+      "aiAuthorshipAllowed": false,
+      "reviewerUploadForbidden": true,
+      "promptInjectionForbidden": true,
+      "rules": {
+        "spelling_grammar": {
+          "status": "allowed",
+          "placement": [
+            "exempt"
+          ],
+          "note": "常规拼写语法修正允许"
+        },
+        "writing_rewrite": {
+          "status": "allowed",
+          "placement": [
+            "acknowledgments",
+            "submission_form"
+          ],
+          "note": "允许辅助润色，须遵守 IEEE/CVF 当年披露声明与反抄袭审查"
+        },
+        "code_assist": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "允许编程辅助，须确保实现真实可复现"
+        },
+        "core_method": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "视觉/多模态生成模型作为研究对象须详述权重、采样设置与算力"
+        },
+        "conceptual_diagram": {
+          "status": "restricted",
+          "placement": [
+            "figure_caption"
+          ],
+          "note": "示意图若含 AI 生成视觉元素须清晰区分，不得与真实视觉实验结果混淆"
+        },
+        "raw_experimental_image": {
+          "status": "forbidden",
+          "placement": [
+            "forbidden"
+          ],
+          "note": "严禁篡改、美化或伪造定性视觉对比图与基准输出图像"
+        },
+        "synthetic_data": {
+          "status": "restricted",
+          "placement": [
+            "methods"
+          ],
+          "note": "合成训练或评测数据须明确标注来源、提示词管线与真实域泛化差异"
+        }
+      },
+      "templates": {
+        "writing_only": {
+          "zh": "在准备本稿件过程中（CVPR规范），作者于 {dateRange} 使用了 {vendor} 提供的 {tool}（{version}）用于 {scope}（涉及 {sections}）。全体作者已完成人工复核（{verification}），确认未用于生成原始实验数据或虚构文献，对最终内容承担全部责任。",
+          "en": "During the preparation of this manuscript (CVPR policy), the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} ({sections}). After using this tool, the authors manually verified and edited all outputs ({verification}) and take full responsibility for the final publication."
+        },
+        "method_or_code": {
+          "zh": "依据CVPR政策，本研究于 {dateRange} 在 {sections} 中使用 {vendor} 的 {tool}（{version}）执行 {scope}。关键模型配置、提示与版本信息已记入方法与补充材料，所有代码与输出均经人工独立验证（{verification}），作者对全部科学结论负全责。",
+          "en": "In accordance with CVPR guidelines, {tool} ({version}, {vendor}) was used during {dateRange} in {sections} for {scope}. Model configurations and versions are documented in Methods/Supplementary Material, all code and outputs were independently verified ({verification}), and the authors assume full responsibility for all scientific claims."
+        },
+        "mixed": {
+          "zh": "依据CVPR生成式 AI 披露要求，作者于 {dateRange} 使用 {vendor} 的 {tool}（{version}）辅助 {scope}（覆盖 {sections}）。作者未将 AI 列为共同作者，亦未用生成式 AI 创建或篡改原始观测图像；全部文本、代码与结果均已完成人工核验（{verification}），由全体作者承担最终责任。",
+          "en": "Following CVPR generative AI disclosure rules, the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} across {sections}. No AI system is listed as an author and no generative AI was used to create or alter raw experimental images; all outputs were verified by the authors ({verification}), who take full responsibility for the work."
+        }
+      },
+      "notes": [
+        "视觉定性对比图须使用真实模型输出原图，严禁后期人工修饰局部伪影。",
+        "同步遵循 IEEE 出版规范与 CVPR 当年作者指南中的匿名和算力披露要求。"
+      ]
+    },
+    {
+      "id": "plos",
+      "name": "PLOS（公共科学图书馆开放获取期刊群）",
+      "venueType": "publisher",
+      "policyVersion": "2025–2026 公开政策口径",
+      "policyHost": "journals.plos.org",
+      "aiAuthorshipAllowed": false,
+      "reviewerUploadForbidden": true,
+      "promptInjectionForbidden": true,
+      "rules": {
+        "spelling_grammar": {
+          "status": "allowed",
+          "placement": [
+            "exempt"
+          ],
+          "note": "基础拼写语法检查通常无需详述"
+        },
+        "writing_rewrite": {
+          "status": "allowed",
+          "placement": [
+            "acknowledgments",
+            "methods"
+          ],
+          "note": "AI 辅助起草或改写须在 Acknowledgments 或 Methods 透明披露工具名称与具体贡献"
+        },
+        "code_assist": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "须在 Methods 说明所用工具及代码验证过程"
+        },
+        "core_method": {
+          "status": "allowed",
+          "placement": [
+            "methods"
+          ],
+          "note": "作为研究分析或建模工具须在 Methods 详述版本、参数、日期与可复现细节"
+        },
+        "conceptual_diagram": {
+          "status": "restricted",
+          "placement": [
+            "figure_caption",
+            "methods"
+          ],
+          "note": "须遵循 CC BY 版权兼容要求并透明标注 AI 生成来源，避免第三方版权风险"
+        },
+        "raw_experimental_image": {
+          "status": "forbidden",
+          "placement": [
+            "forbidden"
+          ],
+          "note": "严禁生成或篡改原始实验数据、显微或凝胶图像"
+        },
+        "synthetic_data": {
+          "status": "restricted",
+          "placement": [
+            "methods"
+          ],
+          "note": "必须完整披露合成数据构建逻辑并与实测数据严格分离"
+        }
+      },
+      "templates": {
+        "writing_only": {
+          "zh": "在准备本稿件过程中（PLOS规范），作者于 {dateRange} 使用了 {vendor} 提供的 {tool}（{version}）用于 {scope}（涉及 {sections}）。全体作者已完成人工复核（{verification}），确认未用于生成原始实验数据或虚构文献，对最终内容承担全部责任。",
+          "en": "During the preparation of this manuscript (PLOS policy), the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} ({sections}). After using this tool, the authors manually verified and edited all outputs ({verification}) and take full responsibility for the final publication."
+        },
+        "method_or_code": {
+          "zh": "依据PLOS政策，本研究于 {dateRange} 在 {sections} 中使用 {vendor} 的 {tool}（{version}）执行 {scope}。关键模型配置、提示与版本信息已记入方法与补充材料，所有代码与输出均经人工独立验证（{verification}），作者对全部科学结论负全责。",
+          "en": "In accordance with PLOS guidelines, {tool} ({version}, {vendor}) was used during {dateRange} in {sections} for {scope}. Model configurations and versions are documented in Methods/Supplementary Material, all code and outputs were independently verified ({verification}), and the authors assume full responsibility for all scientific claims."
+        },
+        "mixed": {
+          "zh": "依据PLOS生成式 AI 披露要求，作者于 {dateRange} 使用 {vendor} 的 {tool}（{version}）辅助 {scope}（覆盖 {sections}）。作者未将 AI 列为共同作者，亦未用生成式 AI 创建或篡改原始观测图像；全部文本、代码与结果均已完成人工核验（{verification}），由全体作者承担最终责任。",
+          "en": "Following PLOS generative AI disclosure rules, the authors used {tool} ({version}, {vendor}) during {dateRange} for {scope} across {sections}. No AI system is listed as an author and no generative AI was used to create or alter raw experimental images; all outputs were verified by the authors ({verification}), who take full responsibility for the work."
+        }
+      },
+      "notes": [
+        "PLOS 全面采用 CC BY 开放许可，引入 AI 生成图示前须确认不违反 CC BY 许可兼容性。",
+        "PLOS 要求数据可用性声明严格落实，不得以 AI 或未公开脚本掩盖原始数据。"
+      ]
+    }
+  ]
+}
