@@ -1768,6 +1768,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     return research.view(request);
   }));
   handle('research:retry', guard(async (request, input = null) => { await research.retry(req(request), input); research.resume(request); return research.view(request); }));
+  handle('research:ablation-start', guard(async (request, opts) => {
+    await research.startAblation(req(request), opts || {}); research.resume(request); return research.view(request);
+  }));
   handle('research:supply', guard(async (request, input = null) => { research.supply(req(request), input); return research.view(request); }));
   handle('research:end', guard(async request => { await research.end(req(request)); return research.view(request); }));
 

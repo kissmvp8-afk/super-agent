@@ -217,5 +217,24 @@
     }
   }
 
-  window.ResearchCharts = { panel, thresholdChart, curveChart, cycles, review };
+  function methodology(m) {
+    if (!m || !(m.designIdentity || m.studyMode !== 'unspecified' || m.ablation || m.splits || m.controls || m.contractIssues.length || m.outcomes.length || m.deviations || m.surprises)) return null;
+    const card = el('section', 'card');
+    card.append(el('h3', '', '方法论与质量摘要'));
+    const line = (text, warn = false) => card.append(el('p', warn ? 'error' : 'note', text));
+    line(({ explore: '探索性研究', confirm: '验证性研究', unspecified: '研究模式未声明' })[m.studyMode] + (m.designIdentity ? ' · ' + m.designIdentity : ''));
+    if (m.splits) line('数据划分 · ' + ({ disjoint: '清单无交集', overlap: '存在重叠', incomplete: '清单不完整' })[m.splits.status] +
+      (m.splits.temporalLeak ? ' · 时间窗口交叉' : ''), m.splits.status === 'overlap');
+    if (m.controls) line('对照通过 ' + m.controls.passed + ' 项，失活 ' + m.controls.failed + ' 项', Boolean(m.controls.failed));
+    for (const [key, n] of Object.entries(m.replicates || {})) line(key + ' · ' + n.totalRows + ' 条观测，' + n.independentN + ' 个独立实体');
+    for (const o of m.outcomes) line(o.hypothesis + ' · ' + o.status + ' · ' + o.reason);
+    if (m.deviations) line('设计偏离 · ' + m.deviations);
+    if (m.surprises) line('意外发现 · ' + m.surprises);
+    for (const issue of m.contractIssues) line((m.contractActive ? '当前拦截 · ' : '最近一次拦截 · ') + issue.message, true);
+    if (m.ablation) line('消融已完成 ' + m.ablation.completed + ' / ' + m.ablation.total +
+      (m.ablation.missing.length ? ' · 尚缺 ' + m.ablation.missing.join('、') : ''));
+    return card;
+  }
+
+  window.ResearchCharts = { methodology, panel, thresholdChart, curveChart, cycles, review };
 })();

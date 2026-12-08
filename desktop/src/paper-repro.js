@@ -15,9 +15,10 @@ const json = value => JSON.stringify(value, null, 2) + '\n';
 const numbers = obj => Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => Number.isFinite(v)));
 const pick = (obj, keys) => Object.fromEntries(keys.filter(k => obj?.[k] != null).map(k => [k, obj[k]]));
 const commitId = id => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id || '') ? id : null;
+const { summaryTable } = require('./research-ablation');
 const contractValues = {
   type: ['groups', 'tita-braking-v1', 'measurement'], status: ['passed', 'below', 'error', 'unrun', 'missing',
-    'ok', 'empty', 'truncated', 'unavailable-legacy', 'no-workspace', 'no-commit'],
+    'ok', 'done', 'running', 'pending', 'empty', 'truncated', 'unavailable-legacy', 'no-workspace', 'no-commit'],
   kind: ['local', 'ssh', 'slurm', 'track', 'stop'], direction: ['min', 'max'], selection: ['first-valid'],
   mode: ['D', 'S'], op: ['<=', '>='], unit: ['m/s', 'cm/s', 'rad/s', 'subject', 'sample', 'group'],
 };
@@ -46,7 +47,7 @@ function archiveCleaner(options) {
   function tree(value, field) {
     if (typeof value === 'string') {
       if (['commit', 'headCommit', 'baseCommit', 'projectHead'].includes(field)) return options.anonymous ? null : commitId(value);
-      if (['key', 'budgetKey'].includes(field)) return metricName(value);
+      if (['key', 'primaryKey', 'budgetKey'].includes(field)) return metricName(value);
       // Preserve protocol discriminators even when a project or person has the same name.
       if (Object.hasOwn(contractValues, field) && contractValues[field].includes(value)) return value;
       const text = clean(value);
@@ -176,7 +177,8 @@ function splitCounts(data) {
   const sets = ['train', 'validation', 'test'];
   return { unit: audit.unit, counts: numbers(pick(audit.counts, sets)), duplicate: numbers(pick(audit.duplicate, sets)),
     overlap: (audit.overlap || []).filter(p => sets.includes(p.a) && sets.includes(p.b) && Number.isInteger(p.count))
-      .map(p => pick(p, ['a', 'b', 'count'])), status: audit.status };
+      .map(p => pick(p, ['a', 'b', 'count'])), status: audit.status,
+    ...(audit.temporalOverlap ? { temporalLeak: audit.temporalLeak, temporalOverlap: audit.temporalOverlap.map(p => pick(p, ['a', 'b'])) } : {}) };
 }
 
 function gpuCount(machine) {
@@ -223,7 +225,7 @@ function computeSummary(rounds, machine, accepted) {
     failedRuns, totalElapsedMs, missingElapsedRuns, estimatedGpuHours: unknownGpu || !totalRuns ? null : gpuMs / 3600000 };
 }
 
-function trialRound(r, accepted, attemptId, readTrials) {
+function trialRound(r, accepted, attemptId, readTrials, ablation) {
   const commit = r.trace?.commit || r.change?.commit;
   const latest = r.trace?.attempts?.at(-1) || r.run?.job?.token;
   const observations = (r.observations || []).map(row => ({
@@ -233,10 +235,13 @@ function trialRound(r, accepted, attemptId, readTrials) {
   const attempts = [...new Set([...(r.trace?.attempts || []), ...(r.observations || []).map(row => row.attempt)].filter(Boolean))];
   const raw = attempts.flatMap(id => {
     const record = readTrials?.(id);
-    return (record?.batches || (record ? [record] : [])).map(trials => ({ attempt: attemptId(id), trials }));
+    return (record?.batches || (record ? [record] : [])).map(trials => ({ attempt: attemptId(id), ...(r.attemptSeeds && Object.hasOwn(r.attemptSeeds, id) ? { seed: r.attemptSeeds[id] } : {}), trials }));
   });
   const c = r.comparison;
   return { n: r.n, title: r.title || '', accepted, imported: Boolean(r.imported), shared: Boolean(r.sharedResult),
+    ...(r.ablationId ? { ablationId: r.ablationId, fromA0: r.baseCommit === ablation?.baseCommit, evaluatorDigest: r.evaluatorDigest } : {}),
+    ...(r.data?.controls ? { controls: { passed: r.data.controls.passed, failed: r.data.controls.failed.length } } : {}),
+    ...(r.data?.replicates ? { replicates: Object.fromEntries(Object.entries(r.data.replicates).map(([k, s]) => [k, { independentN: s.independentN, totalRows: s.totalRows, technicalCollapseCount: s.technicalCollapseCount }])) } : {}),
     commit: commitId(commit), seed: r.trace?.seed ?? null, attempt: attemptId(latest),
     protocol: r.protocol?.id || r.coverage?.protocol || r.observations?.at(-1)?.protocol || null,
     comparison: c ? { ...pick(c, ['result', 'scope', 'mean']), ...(c.pilot ? { pilot: {
@@ -244,7 +249,7 @@ function trialRound(r, accepted, attemptId, readTrials) {
     metrics: numbers(r.data?.metrics), verdict: (r.verdict || []).map(t => ({ key: t.key, value: t.value ?? null, pass: t.pass })),
     passed: r.passed ?? null, observations, trials: raw,
     expertTrials: (r.expertTrials || []).map(t => ({ replicated: t.replicated === true, commit: commitId(t.commit),
-      sameVersion: Boolean(t.commit && t.commit === commit), seed: t.seed ?? null, metrics: numbers(t.metrics) })),
+      sameVersion: Boolean(t.commit && t.commit === commit), ...(t.comparable === false ? { comparable: false } : {}), seed: t.seed ?? null, metrics: numbers(t.metrics) })),
     splits: splitCounts(r.data?.splits), mode: r.data?.mode ?? null, precision: r.data?.precision ? numbers(r.data.precision) : null };
 }
 
@@ -278,7 +283,14 @@ async function captureResearchRepro({ state, accepted, ws, machine, legacy = fal
     const locked = r.verdict.map(t => pick(t, ['key', 'label', 'op', 'target', 'unit', 'statistic']));
     return locked.every(t => t.op && Number.isFinite(t.target)) && JSON.stringify(locked) !== JSON.stringify(thresholds) ? [[r.n, locked]] : [];
   }));
-  const trialsRaw = rounds.map(r => trialRound(r, accepted.includes(r), attemptId, readTrials));
+  const trialsRaw = rounds.map(r => trialRound(r, accepted.includes(r), attemptId, readTrials, state.ablation));
+  let ablation;
+  if (state.ablation) {
+    ablation = { ...pick(state.ablation, ['schema', 'status', 'baseRound', 'baseCommit', 'evaluationFiles', 'seeds', 'primaryKey', 'direction']),
+      evaluatorDigest: state.ablation.evaluatorDigest, variants: state.ablation.variants.map(v => ({
+        ...pick(v, ['id', 'variant', 'disabled', 'role', 'status']), round: v.round })) };
+    same(ablationChecks(ablation, trialsRaw), summaryTable(state.ablation), '消融实测汇总', 1e-9);
+  }
   const seedRounds = winner ? trialsRaw.filter(r => r.n === winner.n) : trialsRaw;
   const measuredSeeds = [...new Set(seedRounds.flatMap(r => [r.seed, ...r.expertTrials.filter(t => t.sameVersion).map(t => t.seed)])
     .filter(Number.isInteger))].sort((a, b) => a - b);
@@ -289,7 +301,7 @@ async function captureResearchRepro({ state, accepted, ws, machine, legacy = fal
     commands: { train: winner?.trace?.commands?.train || roadmap.train || '', eval: winner?.trace?.commands?.eval || roadmap.eval || '',
       optimization: roadmap.optimization ?? null, evaluationFiles: roadmap.optimization?.evaluationFiles || [],
       seeds: roadmap.optimization ? comparison.requiredSeeds(state) : measuredSeeds },
-    protocol: state.protocol ?? null, previousProtocols, thresholds, roundThresholds, trialsRaw,
+    protocol: state.protocol ?? null, previousProtocols, thresholds, roundThresholds, trialsRaw, ...(ablation ? { ablation } : {}),
     environment: { osPlatform: process.platform, osArch: process.arch, nodeVersion: process.version,
       machine: { kind: currentMachine?.kind || null, paid: Boolean(currentMachine?.paid),
         gpuModel: currentMachine?.gpuModel ?? currentMachine?.gpus?.[0]?.name ?? null, gpuCount: gpuCount(currentMachine) },
@@ -315,6 +327,23 @@ function recordRawTrials(file, trials, thresholds, folder) {
   batches.push(raw);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   require('./state-json').writeStateJson(file, { batches });
+}
+
+// Rebuild the comparison from accepted measurements. The plan contains only assignments and locked conditions.
+function ablationChecks(plan, rounds) {
+  const variants = plan.variants.map(v => {
+    if (v.status !== 'done') return { ...v, seedValues: [] };
+    const round = rounds.find(r => r.n === v.round);
+    if (!round?.accepted || round.controls?.failed || (v.role !== 'full' &&
+        (round.ablationId !== v.id || !round.fromA0 || round.evaluatorDigest !== plan.evaluatorDigest)) ||
+        (v.role === 'full' && (v.round !== plan.baseRound || round.commit !== plan.baseCommit))) throw Error(v.id + ' 消融轮次或条件不符');
+    const runs = [...round.expertTrials.filter(t => t.sameVersion && t.replicated && t.comparable !== false), round];
+    const values = new Map(runs.filter(t => Number.isSafeInteger(t.seed) && Number.isFinite(t.metrics?.[plan.primaryKey]))
+      .map(t => [t.seed, t.metrics[plan.primaryKey]]));
+    if (!plan.seeds.every(s => values.has(s))) throw Error(v.id + ' 缺少指定种子的实测');
+    return { ...v, seedValues: plan.seeds.map(s => values.get(s)) };
+  });
+  return summaryTable({ ...plan, variants });
 }
 
 function comparisonChecks(rounds, plan, winnerRound, independent, compare) {
@@ -404,7 +433,7 @@ function verifyRounds(room, rounds, plan, winnerRound, checks) {
       const batches = new Map();
       for (const batch of r.trials) {
         if (!batches.has(batch.attempt)) batches.set(batch.attempt, []);
-        batches.get(batch.attempt).push(...batch.trials.map(raw => measure(active, raw, thresholds)));
+        batches.get(batch.attempt).push(...batch.trials.map(raw => measure(active, raw, thresholds, batch.seed)));
       }
       const unique = rows => [...new Map(rows.map(row => [JSON.stringify(row), row])).values()];
       for (const [attempt, measurements] of batches) {
@@ -419,6 +448,7 @@ function verifyRounds(room, rounds, plan, winnerRound, checks) {
       }
     }
     if (!r.accepted) continue;
+    if (r.controls?.failed) throw Error(at + ' 对照失活');
     const replicated = r.expertTrials.filter(t => t.sameVersion && t.replicated);
     const verdict = thresholds.map(t => {
       const values = replicated.length ? independentValues([...replicated, r], t.key) : [];
@@ -427,7 +457,7 @@ function verifyRounds(room, rounds, plan, winnerRound, checks) {
       return { key: t.key, value, pass: value !== null && (t.op === '<=' ? value <= t.target : value >= t.target) };
     });
     same(verdict, r.verdict, at + ' verdict', 1e-10);
-    const measurements = r.comparison ? r.observations.filter(row => row.attempt === r.attempt) : r.observations;
+    const measurements = r.comparison || r.ablationId || active?.trainingSeeds ? r.observations.filter(row => row.attempt === r.attempt) : r.observations;
     const coverage = active ? manifest(active, measurements) : null;
     const passed = !r.imported && !r.shared && verdict.every(t => t.pass) &&
       (!coverage || (coverage.planned > 0 && coverage.counts.passed === coverage.planned));
@@ -435,6 +465,8 @@ function verifyRounds(room, rounds, plan, winnerRound, checks) {
   }
   same(comparisonChecks(rounds, plan, winnerRound, independentValues, compareAgainstBaseline), checks.comparisons[room],
     room + ' comparisons', 1e-5);
+  if (plan.ablation || checks.ablation?.[room])
+    same(ablationChecks(plan.ablation, rounds), checks.ablation?.[room], room + ' ablation', 1e-9);
   same(coverageChecks(plan.protocol, rounds, manifest), checks.protocol[room], room + ' protocol');
 }
 
@@ -528,8 +560,9 @@ function buildVerifierScript() {
     "const UNITS = { 'm/s': ['speed',1], 'cm/s': ['speed',0.01], 'rad/s': ['angular',1] };",
     "const token = s => typeof s === 'string' && /^[\\w.-]{1,60}$/.test(s);",
     'const caseKey = ({checkpoint, initial, mode}) => JSON.stringify([checkpoint, initial, mode]);',
-    redaction.archiveScannerSource(), protocol.compare, protocol.measure, protocol.expected, protocol.manifest,
-    protocol.independentValues, studentTwoSided, protocol.compareAgainstBaseline, comparisonChecks, coverageChecks,
+    redaction.archiveScannerSource(), protocol.compare, ...Object.values(require('./protocol-registry').portable),
+    protocol.independentValues, studentTwoSided, protocol.welchInterval, protocol.compareAgainstBaseline,
+    protocol.adjustedPValues, protocol.holmBonferroni, protocol.benjaminiHochberg, summaryTable, ablationChecks, comparisonChecks, coverageChecks,
     metricChecks, same, verifyRounds, runVerifier, 'runVerifier(path.dirname(fileURLToPath(import.meta.url)));\n'].join('\n\n');
 }
 
@@ -599,7 +632,7 @@ async function buildReproFiles(s, roomInputs, options = {}) {
     const trials = cleaner.tree(snapshot.trialsRaw), commands = cleaner.tree(snapshot.commands);
     const plan = cleaner.tree({ protocol: snapshot.protocol, previousProtocols: snapshot.previousProtocols || [],
       thresholds: snapshot.thresholds, roundThresholds: snapshot.roundThresholds,
-      optimization: snapshot.commands.optimization });
+      optimization: snapshot.commands.optimization, ...(snapshot.ablation ? { ablation: snapshot.ablation } : {}) });
     const environment = cleaner.tree(snapshot.environment);
     const room = { id, ...(anonymous ? {} : { request: cleaner.clean(snapshot.request) }), goal: cleaner.clean(snapshot.goal),
       frozenAt: snapshot.frozenAt, winner, codePatch: cleaner.tree(patch) };
@@ -626,6 +659,7 @@ async function buildReproFiles(s, roomInputs, options = {}) {
     }
     const winnerRound = winner?.round ?? null;
     expectedChecks.comparisons[id] = comparisonChecks(trials, plan, winnerRound, protocol.independentValues, protocol.compareAgainstBaseline);
+    if (plan.ablation) (expectedChecks.ablation ??= {})[id] = ablationChecks(plan.ablation, trials);
     expectedChecks.protocol[id] = coverageChecks(plan.protocol, trials, protocol.manifest);
     const facts = evidence ? (experiments.get(inputs[i].request) || []).map(r => ({ n: r.n, metrics: cleaner.tree(numbers(r.metrics), 'metrics') })) :
       trials.filter(r => r.accepted && !r.shared);

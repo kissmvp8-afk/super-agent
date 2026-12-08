@@ -126,8 +126,32 @@ function splitAudit(value) {
     const [a, b] = [names[i], names[j]];
     overlap.push({ a, b, count: [...sets[a]].filter(id => sets[b].has(id)).length });
   }
+  let temporalOverlap;
+  if (value.timeRanges !== undefined) {
+    const ranges = value.timeRanges;
+    const timestamp = input => {
+      if (Number.isFinite(input)) return input;
+      if (typeof input !== 'string' || !/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?$/.test(input)) return NaN;
+      const day = Date.parse(input.slice(0, 10));
+      if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== input.slice(0, 10)) return NaN;
+      return Date.parse(input.includes('T') && !/(?:Z|[+-]\d\d:\d\d)$/.test(input) ? input + 'Z' : input);
+    };
+    const ordered = ['train', 'validation', 'test'].filter(k => k !== 'validation' || ranges?.validation !== undefined);
+    const intervals = {};
+    for (const name of ordered) {
+      const pair = ranges?.[name];
+      if (!Array.isArray(pair) || pair.length !== 2) throw Error('训练、验证、测试时间范围需填写起止时间');
+      const [from, to] = pair.map(timestamp);
+      if (!Number.isFinite(from) || !Number.isFinite(to) || from > to) throw Error('时间范围须为有序的 ISO 日期或有限时间戳');
+      intervals[name] = [from, to];
+    }
+    temporalOverlap = [];
+    for (const [i, a] of ordered.entries()) for (const b of ordered.slice(i + 1))
+      if (intervals[a][1] > intervals[b][0]) temporalOverlap.push({ a, b });
+  }
   return { unit: value.unit, counts, duplicate, overlap, identity: digest(value),
-    status: overlap.some(x => x.count) ? 'overlap' : names.some(k => !counts[k]) ? 'incomplete' : 'disjoint',
+    ...(temporalOverlap ? { temporalOverlap, temporalLeak: temporalOverlap.length > 0 } : {}),
+    status: temporalOverlap?.length || overlap.some(x => x.count) ? 'overlap' : names.some(k => !counts[k]) ? 'incomplete' : 'disjoint',
     scope: '仅核对评估脚本报告的标识；未核实清单是否完整，不能据此证明没有数据泄漏。' };
 }
 function roundText(round) {
@@ -164,12 +188,40 @@ function measurements(round) {
     ...(round.expertTrials?.length ? { previousSeeds: round.expertTrials.filter(t => t.commit && t.commit === round.trace?.commit)
       .slice(-5).map(({ seed, metrics }) => ({ seed, metrics })) } : {}) };
 }
+function methodology(state) {
+  const rounds = state.rounds || [];
+  const method = rounds.findLast(r => r.method)?.method;
+  const analysis = rounds.findLast(r => r.conclusion)?.conclusion;
+  const report = rounds.findLast(r => r.data)?.data;
+  const contract = rounds.findLast(r => r.contractIssues?.length || r.lastContractIssues?.length);
+  const plan = state.ablation;
+  let splits = report?.splits || null;
+  if (splits) {
+    try {
+      if (!splits.counts) splits = splitAudit(splits);
+      const { unit, counts, duplicate, overlap, status, temporalOverlap, temporalLeak } = splits;
+      splits = { unit, counts, duplicate, overlap, status, ...(temporalOverlap ? { temporalOverlap, temporalLeak } : {}) };
+    } catch { splits = { status: 'incomplete' }; }
+  }
+  return { studyMode: method?.mode || state.roadmap?.study?.mode || 'unspecified',
+    designIdentity: method?.identity?.slice(0, 8) || null, splits,
+    controls: report?.controls ? { passed: report.controls.passed, failed: report.controls.failed.length } : null,
+    replicates: Object.fromEntries(Object.entries(report?.replicates || {}).map(([key, s]) =>
+      [key, { independentN: s.independentN, totalRows: s.totalRows, technicalCollapseCount: s.technicalCollapseCount }])),
+    outcomes: analysis?.outcomes || [], deviations: analysis?.deviations || '', surprises: analysis?.surprises || '',
+    contractIssues: contract?.contractIssues || contract?.lastContractIssues || [], contractActive: Boolean(contract?.contractIssues?.length),
+    ablation: plan ? { ...require('./research-ablation').summaryTable(plan), completed: plan.variants.filter(v => v.status === 'done').length,
+      total: plan.variants.length, status: plan.status } : null };
+}
 function ledger(state) {
   return state.rounds.map(r => ({ round: r.n, imported: Boolean(r.imported), status: r.step,
     ...(r.comparison ? { comparison: copy(r.comparison) } : {}),
     ...(r.method ? { method: copy(r.method) } : {}),
     ...(r.trace ? { trace: { commit: r.trace.commit, seed: r.trace.seed, attempts: r.trace.attempts } } : {}),
-    metrics: r.data?.metrics || {}, verdict: r.verdict, errors: (r.executionErrors || []).map(e => ({ attempt: e.attempt, phase: e.phase, exitCode: e.exit })),
+    metrics: r.data?.controls?.ok === false ? {} : r.data?.metrics || {}, verdict: r.verdict,
+    ...(r.data?.controls ? { controls: { passed: r.data.controls.passed, failed: r.data.controls.failed.length } } : {}),
+    ...(r.data?.replicates ? { replicates: Object.fromEntries(Object.entries(r.data.replicates).map(([key, n]) => [key, { independentN: n.independentN, totalRows: n.totalRows }])) } : {}),
+    errors: (r.executionErrors || []).map(e => ({ attempt: e.attempt, phase: e.phase, exitCode: e.exit })),
     ...(r.data?.splits ? { splits: r.data.splits } : {}),
     outcomes: r.conclusion?.outcomes || [], deviations: r.conclusion?.deviations || '', surprises: r.conclusion?.surprises || '',
     review: r.critique ? { by: r.critique.by, model: r.critique.model, verdict: r.critique.verdict } : null,
@@ -195,5 +247,5 @@ function argumentText(sections) {
     ...Object.keys(names).filter(k => c.argument[k]).map(k => '- ' + names[k] + '：' + c.argument[k]),
     '- 证据：' + [...c.argument.sources, ...c.argument.facts].join('、')])].join('\n');
 }
-module.exports = { survey, surveyText, SURVEY_PROMPT, hypotheses, study, STUDY_PROMPT, freeze, outcomes, splitAudit, roundText, ledger, measurements,
+module.exports = { methodology, survey, surveyText, SURVEY_PROMPT, hypotheses, study, STUDY_PROMPT, freeze, outcomes, splitAudit, roundText, ledger, measurements,
   argument, ARGUMENT_PROMPT, argumentText, words };

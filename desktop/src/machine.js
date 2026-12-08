@@ -160,6 +160,19 @@ function readMetrics(text) {
     const points = v.filter(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])).map(p => [p[0], p[1]]);
     if (points.length) curves[k] = thin(points);
   }
+  const replicates = {};
+  const samples = raw.replicates ?? raw.samples ?? raw.trials;
+  if (Array.isArray(samples) && samples.some(row => row && (row.entityId ?? row.subjectId ?? row.biologicalReplicate) != null)) {
+    const keys = new Set(samples.flatMap(row => Object.keys(row?.metrics || row || {}))
+      .filter(k => key(k) && !['entityId', 'biologicalReplicate', 'subjectId', 'seed'].includes(k)));
+    for (const k of [...keys].slice(0, 60)) {
+      const summary = require('./research-protocol').aggregateReplicates(samples, k);
+      if (summary.independentN) {
+        replicates[k] = summary;
+        metrics[k] = summary.mean;
+      }
+    }
+  }
   if (!Object.keys(metrics).length && !Object.keys(curves).length && !Array.isArray(raw.trials)) throw new MachineError(METRICS_FILE + ' 里没有指标数据');
   const seed = Number.isFinite(raw.seed) ? raw.seed : null;   // kept for the round's record, when the script says it
   const assets = {};
@@ -168,6 +181,8 @@ function readMetrics(text) {
   }
   const precision = Object.fromEntries(Object.keys(metrics).filter(k => Number.isFinite(raw.precision?.[k]) && raw.precision[k] > 0).map(k => [k,raw.precision[k]]));
   return { metrics, curves, seed, ...assets,
+    ...(Object.hasOwn(raw, 'controls') ? { controls: raw.controls } : {}),
+    ...(Object.keys(replicates).length ? { replicates } : {}),
     ...(raw.splits == null ? {} : { splits: require('./research-method').splitAudit(raw.splits) }),
     ...(Object.keys(precision).length ? {precision} : {}), ...(['D','S'].includes(raw.mode) ? {mode:raw.mode} : {}), ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
 }

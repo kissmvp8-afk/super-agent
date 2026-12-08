@@ -1,4 +1,5 @@
 'use strict';
+const registry = require('./protocol-registry');
 const { digest } = require('./research-protocol');
 const messages = {
   OUTSIDE_SCOPE: '现有证据只覆盖较小的范围',
@@ -90,7 +91,7 @@ function assess(
         /^(?:摘要|引言|相关工作|方法|方法设计|实验|实验设置|实验结果|消融实验|分析|讨论|结论|局限|局限性|背景|附录|致谢|参考文献|abstract|introduction|related work|background|methods?|methodology|experiments?|experimental setup|results?|ablation(?:\s+study)?|analysis|discussion|limitations?|conclusions?|appendix|acknowledgments?|references?)$/i;
       const goal =
         /^(?:根据调研出处和实测结果分章撰写论文，回答「[^」]+」|(?:请|目标是|旨在|如何|能否|探索|研究能否|写一篇|撰写).+)$/;
-      const topic = /^(?:(?:tita|sac|机器人)\s*)?(?:制动|刹车|停车|仿真|控制)(?:研究|评估|实验|协议|方法|分析)?$/i;
+      const topic = registry.list().some(plugin => plugin.descriptiveTitle?.(words));
       // Domain-agnostic descriptive academic title (no universal claims, no fabricated numbers, no outcome assertions)
       // Only for the paper and chapter titles: a figure caption describes results, so it still needs its evidence.
       const genericAcademicTitle = (location === 'title' || location === 'heading') && words.length >= 2 && words.length <= 100
@@ -98,7 +99,7 @@ function assess(
         && !/\p{Number}/u.test(words)
         && !/(?:优于|超越|提高|提升|降低|减少|达到|实现|证明|解决|稳定|鲁棒|安全|可靠|有效|高效|精确|准确|显著|更快|更好|最优|领先|outperform|achiev|improv|reduc|beat|sota|best|stable|robust|safe|reliabl|effective|efficient|accurate|significant|faster|better|superior|optimal)/i.test(words)
         && /(?:研究|分析|评估|方法|架构|框架|模型|算法|系统|设计|综述|调查|对比|基准|协议|study|analysis|method|framework|model|architecture|algorithm|survey|benchmark|evaluation|protocol|towards|for|on)\b|(?:研究|分析|评估|方法|架构|框架|模型|算法|系统|设计|综述|调查|对比|基准|协议)$/i.test(words);
-      if (label.test(words) || goal.test(words) || topic.test(words) || genericAcademicTitle) return;
+      if (label.test(words) || goal.test(words) || topic || genericAcademicTitle) return;
     }
     const evidence = [...quotes, ...facts.map((id) => data.facts[id] + ' ' + (data.factInfo?.[id]?.scope || ''))];
     let registers = (data.registers || []).filter(Boolean);
@@ -120,15 +121,9 @@ function assess(
         .filter(
           (r) => (!checkpoints.length || checkpoints.includes(r.checkpoint)) && (!modes.length || modes.includes(r.mode))
         );
-      const survival = /存活|surviv/i.test(words),
-        task = /任务通过|任务达标/.test(words);
-      const stopping = /停车|刹车|制动|达标|通过/.test(words);
-      const contrary = selected.some((r) => {
-        const a = r.history.find((h) => r.chosen != null && h.attempt === r.chosen);
-        if (!a || r.status !== 'below') return false;
-        if (survival || task) return (survival && a.survived === false) || (task && a.taskPass === false);
-        return stopping && (a.taskPass === false || /指标|达标/.test(words));
-      });
+      const decisions = compatible.map(reg => registry.get(reg.type)?.proofRule?.(words, reg, bindings,
+        selected.filter(row => reg.rows.includes(row))));
+      const contrary = decisions.includes('contradicted');
       if (contrary) return add(text, 'contradicted', 'BLOCK', 'COUNTEREXAMPLE');
       if (!compatible.length || !selected.length)
         return add(text, 'insufficient', 'REVIEW', registers.length ? 'OUTSIDE_SCOPE' : 'NO_REGISTER');
@@ -136,20 +131,7 @@ function assess(
         return add(text, 'insufficient', 'REVIEW', 'INCOMPLETE');
       if (!restricted.test(words) || /任何|任意|总是|无论/.test(words))
         return add(text, 'insufficient', 'REVIEW', 'OUTSIDE_SCOPE');
-      if (
-        /^(?:在)?(?:所测|已测|本次|这些|上述|协议内)(?:受控)?(?:初态|轨迹|实验|组|中|下|的|，|\s)*(?:全部|均)(?:存活|任务通过|任务达标)$/.test(
-          words
-        ) &&
-        compatible.length === 1 &&
-        (!survival || bindings.some((f) => f.key === 'survived')) &&
-        (!task || bindings.some((f) => f.key === 'taskPassed')) &&
-        bindings.some((f) => f.register === compatible[0].protocol) &&
-        (task || survival) &&
-        selected.every((r) => {
-          const a = r.history.find((h) => h.attempt === r.chosen);
-          return (!task || a?.taskPass) && (!survival || a?.survived);
-        })
-      )
+      if (decisions.length === 1 && decisions[0] === 'supported')
         return add(text, 'supported', 'ALLOW', '');
       return add(text, 'insufficient', 'REVIEW', 'UNCHECKED');
     }

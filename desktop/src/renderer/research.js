@@ -99,22 +99,22 @@
       return f;
     }
 
-    function brakingProtocol(v) {
-      const windows = [];
-      for (const kind of ['stop', 'track'])
-        for (const range of (v[kind] || '').split(/[,，]/)) {
-          const m = range.trim().match(/^(\d+)\s*-\s*(\d+)(?:\s*=\s*(-?\d+(?:\.\d+)?))?$/);
-          if (!m) throw new Error('请按起步号-末步号填写窗口，跟踪窗口还要填目标速度');
-          windows.push({ kind, from: +m[1], to: +m[2], target: m[3] === undefined ? null : +m[3] });
-        }
-      return {
-        checkpoints: (v.checkpoints || '').split(/[,，]/).map((x) => x.trim()),
-        trainingSeed: v.trainingSeed?.trim() ? Number(v.trainingSeed) : null,
-        evaluationSeed: v.evaluationSeed?.trim() ? Number(v.evaluationSeed) : null,
-        platform: v.platform,
-        environment: v.environment,
-        windows,
-      };
+    function protocolInput(plugin, values) {
+      const input = { type: plugin.id };
+      for (const field of plugin.uiFields) {
+        const value = (values[field.key] || '').trim();
+        if (field.kind === 'list') input[field.key] = value.split(/[,，]/).map(v => v.trim()).filter(Boolean);
+        else if (field.kind === 'integer') input[field.key] = value ? Number(value) : null;
+        else if (field.kind === 'windows') {
+          const windows = input[field.target] ||= [];
+          for (const range of value.split(/[,，]/)) {
+            const m = range.trim().match(/^(\d+)\s*-\s*(\d+)(?:\s*=\s*(-?\d+(?:\.\d+)?))?$/);
+            if (!m) throw Error('请核对窗口起止步号和跟踪目标速度');
+            windows.push({ kind: field.key, from: Number(m[1]), to: Number(m[2]), ...(m[3] ? { target: Number(m[3]) } : {}) });
+          }
+        } else input[field.key] = value;
+      }
+      return input;
     }
     let supplyDraft = { note: '', files: [] };
     function supplyBox({ placeholder, submitLabel, submitCls = 'secondary small', onSend }) {
@@ -228,80 +228,28 @@
       compField.append(el('span', '', '关键组成部分（用来排消融实验）'), compInput);
       hyp.append(compField);
       card.append(hyp);
-      const groups = el('details'),
-        groupNames = el('input');
-      groupNames.value = draft.groups || '';
-      groups.append(el('summary', '', '计划要测哪些组（可选）'));
-      groupNames.setAttribute('aria-label', '计划实验组');
-      groupNames.placeholder = '例如 baseline, variant-a';
-      groupNames.oninput = () => (draft.groups = groupNames.value);
-      groups.append(groupNames, el('p', 'note', '用逗号分开，确认后保留每组的所有尝试。'));
-      card.append(groups);
-      if (/tita|刹车|制动/i.test(v.goal)) {
-        const opts = el('details'),
-          enable = el('input');
-        enable.type = 'checkbox';
-        enable.checked = Boolean(draft.braking);
-        opts.append(el('summary', '', '刹车评测协议（可选）'));
-        const toggle = el('label');
-        toggle.append(enable, document.createTextNode('固定 10 对初态、D/S 两种模式、每条 600 步'));
-        opts.append(toggle);
-        const values = (draft.brakingValues ||= {});
-        for (const [key, name, hint] of [
-          ['checkpoints', '检查点（多个用逗号分开）', '例如：model_1000.pt, model_2000.pt'],
-          ['trainingSeed', '训练种子', '例如：42'],
-          ['evaluationSeed', '评测种子', '例如：0'],
-          ['stop', '两个停车窗口（起步号-末步号，用逗号分开）', '例如：0-150, 300-450'],
-          ['track', '跟踪窗口（起步号-末步号=目标速度 m/s）', '例如：150-300=1.0'],
-        ]) {
-          const l = el('label', 'rs-field'),
-            i = el('input');
-          i.value = values[key] || '';
-          i.placeholder = hint;
-          i.oninput = () => (values[key] = i.value);
-          l.append(el('span', '', name), i);
-          opts.append(l);
+      const protocols = v.availableProtocols || [];
+      const savedFields = draft.protocolFields ||= {};
+      for (const plugin of protocols) {
+        const opts = el('details'), toggle = el('input'), label = el('label');
+        toggle.type = 'checkbox';
+        toggle.checked = draft.protocolId === plugin.id;
+        toggle.onchange = () => { draft.protocolId = toggle.checked ? plugin.id : null; render(); };
+        label.append(toggle, document.createTextNode('启用' + plugin.label));
+        opts.open = toggle.checked;
+        opts.append(el('summary', '', plugin.label), label);
+        if (plugin.description) opts.append(el('p', 'note', plugin.description));
+        const values = savedFields[plugin.id] ||= {};
+        for (const field of plugin.uiFields) {
+          const row = el('label', 'rs-field'), input = el(field.choices ? 'select' : 'input');
+          if (field.choices) {
+            input.add(new Option('未注明', ''));
+            for (const [key, label] of field.choices) input.add(new Option(label, key));
+          } else input.placeholder = field.hint || '';
+          input.value = values[field.key] || '';
+          input.oninput = () => { values[field.key] = input.value; };
+          row.append(el('span', '', field.label), input); opts.append(row);
         }
-        const envRow = el('div', 'rs-row');
-        for (const [key, label, choices] of [
-          [
-            'platform',
-            '评测平台',
-            [
-              ['simulation', '仿真'],
-              ['hardware', '实机'],
-            ],
-          ],
-          [
-            'environment',
-            '环境',
-            [
-              ['controlled', '受控'],
-              ['external', '有外力'],
-            ],
-          ],
-        ]) {
-          const l = el('label', 'rs-field'),
-            menu = el('select');
-          menu.add(new Option('原协议未注明', ''));
-          for (const [value, name] of choices) menu.add(new Option(name, value));
-          menu.value = values[key] || '';
-          menu.onchange = () => (values[key] = menu.value);
-          l.append(el('span', '', label), menu);
-          envRow.append(l);
-        }
-        opts.append(envRow);
-        opts.append(
-          el('p', 'note', '每个检查点须存活 20/20、任务通过 20/20。最差窗口 P ≤ 0.04 m/s、W ≤ 0.08 rad/s、MAE ≤ 0.08 m/s。')
-        );
-        enable.onchange = () => (draft.braking = enable.checked);
-        opts.append(
-          el(
-            'p',
-            'note',
-            '步号从 0 开始，两端都计入。停车段取速度模长与绝对偏航角速度的窗口均值，跟踪段取前向速度绝对误差均值，每例取最差窗口。'
-          )
-        );
         card.append(opts);
       }
       if (v.resume) {
@@ -403,16 +351,24 @@
       }
       const seedRow = el('label', 'rs-auto');
       const seedBox = el('input'); seedBox.type = 'checkbox'; seedBox.checked = Number(draft.targetSeeds) >= 3;
-      seedBox.addEventListener('change', () => { draft.targetSeeds = seedBox.checked ? 3 : 1; });
+      seedBox.addEventListener('change', () => { draft.targetSeeds = seedBox.checked ? 3 : 1; draft.seedList = seedBox.checked ? '0, 1, 2' : ''; render(); });
       seedRow.append(seedBox, document.createTextNode(' 达标后自动换随机种子复现至 3 次（自动算均值与显著性，免手动点复跑）'));
       card.append(seedRow);
+      if (seedBox.checked) {
+        const label = el('label', 'rs-field'), input = el('input');
+        input.value = draft.seedList ?? (rm.replicationSeeds || [0, 1, 2]).join(', ');
+        draft.seedList = input.value;
+        input.oninput = () => { draft.seedList = input.value; };
+        label.append(el('span', '', '预先指定的训练种子'), input); card.append(label);
+      }
       const go = el('button', 'primary', '路线图没问题，开跑');
       go.type = 'button';
       go.disabled = !draft.machine || busy;
       go.addEventListener('click', () => act(() => api.researchConfirm(request, { thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
-        ...(draft.optimization === null ? { optimization: null } : {}), machine: draft.machine, autoRounds: Number(draft.autoRounds), targetSeeds: Number(draft.targetSeeds) || 1, professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
+        ...(draft.optimization === null ? { optimization: null } : {}), machine: draft.machine, autoRounds: Number(draft.autoRounds), targetSeeds: Number(draft.targetSeeds) || 1,
+        ...(draft.seedList ? { seeds: draft.seedList.split(/[,，]/).map(s => s.trim() ? Number(s) : null) } : {}), professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
         hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/),
-        ...(draft.braking?{protocol:brakingProtocol(draft.brakingValues)}:draft.groups?.trim()?{protocol:{type:'groups',groups:draft.groups.split(/[,，]/).map(g=>g.trim())}}:{}) })));
+        ...(draft.protocolId ? { protocol: protocolInput(protocols.find(p => p.id === draft.protocolId), savedFields[draft.protocolId]) } : {}) })));
       const bar = el('div', 'rs-actions'); bar.append(go);
       card.append(bar);
       return card;
@@ -525,20 +481,27 @@
 
     // Once the thresholds pass: switch each key part off in turn (everything else unchanged) to show what each one adds.
     function ablationCard() {
-      const comps = v.roadmap?.components || [];
-      const last = v.rounds[v.rounds.length - 1];
-      if (!comps.length || v.status === 'done' || !last?.passed || v.ask) return null;
+      const plan = v.ablation, summary = v.methodology?.ablation;
+      if (!plan && (!(v.roadmap?.components?.length) || v.status !== 'done' || v.best == null)) return null;
       const card = el('section', 'card rs-ablation');
-      card.append(el('div', 'tag', '写论文前：消融实验'), el('p', 'note', '门槛过了。审稿人通常会问「每个部分到底有没有用」。消融实验就是每次去掉一个部分、其余不变再跑一遍，看成绩掉多少。'));
-      const list = el('ul');
-      list.append(el('li', '', 'A0 完整方法（已有）'));
-      comps.forEach((c, i) => list.append(el('li', '', 'A' + (i + 1) + ' 去掉「' + c + '」')));
-      card.append(list);
-      const asked = (v.userNotes || []).some(n => n.note?.startsWith('排消融实验'));
-      card.append(asked ? el('p', 'note', '已记下。点上面的「接着做」就按这张表一个个跑（租的机器仍每轮先问你）。')
-        : button('按这张表排消融实验', 'secondary small', () => act(() => api.researchSupply(request, {
-          note: '排消融实验：以第 ' + (v.best ?? last.n) + ' 轮为完整方法 A0，接下来依次各跑一轮：' + comps.map((c, i) => 'A' + (i + 1) + ' 去掉「' + c + '」').join('；')
-            + '。每个变体其余设置、种子数和评估都与 A0 相同，轮次标题写明变体编号。' }))));
+      card.append(el('h3', '', '结构化消融'));
+      if (!plan) {
+        card.append(el('p', 'note', '从第 ' + v.best + ' 轮分别移除 ' + v.roadmap.components.join('、') + '，复用基线的实测种子。'),
+          button('启动结构化消融', 'secondary', () => act(() => api.researchAblationStart(request, { baseRound: v.best }))));
+        return card;
+      }
+      const table = el('table'), head = el('tr');
+      for (const h of ['变体', '状态', '种子数', 'Δ', '95% CI', 'Holm p', 'FDR q']) head.append(el('th', '', h));
+      table.append(head);
+      const show = x => Number.isFinite(x) ? String(Number(x.toPrecision(5))) : '—';
+      for (const variant of plan.variants) {
+        const row = summary.rows.find(r => r.id === variant.id), tr = el('tr');
+        for (const val of [variant.id + ' ' + variant.variant, ({ pending: '待运行', running: '运行中', done: '已完成' })[variant.status],
+          row?.nSeeds ?? '—', show(row?.deltaFromA0), row?.ci95?.map(show).join(' ～ ') || '—', show(row?.pHolm), show(row?.pFdr)]) tr.append(el('td', '', String(val)));
+        table.append(tr);
+      }
+      card.append(table);
+      if (summary.missing.length) card.append(el('p', 'note', '尚缺 ' + summary.missing.join('、')));
       return card;
     }
 
@@ -650,6 +613,8 @@
         more.append(el('pre', 'log', v.roadmap.train + '\n' + v.roadmap.eval));
         parts.push(more);
       }
+      const method = window.ResearchCharts.methodology(v.methodology);
+      if (method) parts.push(method);
       const ablation = ablationCard();
       if (ablation) parts.push(ablation);
       root.replaceChildren(...parts);
