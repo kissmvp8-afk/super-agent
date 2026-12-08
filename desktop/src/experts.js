@@ -12,49 +12,10 @@ const { cleanReportText } = require('./professional-report');
 const hash = (value) => createHash('sha256').update(String(value)).digest('hex').slice(0, 16);
 const checklist = (level, text, rule) => ({ level, text, rule });
 const guides = require('./guide-experts');
+const { RESEARCH_EXPERT_SEEDS } = require('./research-experts-seeds');
 const SEEDS = [
   ...guides.seeds,
-  {
-    id: 'survey-sources',
-    name: '调研取证',
-    templates: ['survey'],
-    triggers: [],
-    checks: [
-      checklist('must', '列出至少两个可比较的方案及可核查的出处', 'options'),
-      checklist('advice', '标明各方案的适用前提、成本与局限'),
-    ],
-  },
-  {
-    id: 'experiment-rigor',
-    name: '实验严谨性',
-    templates: ['research'],
-    triggers: [],
-    checks: [
-      checklist('must', '指标来自实际完成的评估', 'measured'),
-      checklist('advice', '保留基线或对照组', 'baseline'),
-      checklist('advice', '用多个随机种子复核结论', 'seeds'),
-    ],
-  },
-  {
-    id: 'reward-design',
-    name: '强化学习奖励设计',
-    templates: ['research'],
-    triggers: ['tita', '强化学习', '奖励', 'reward', 'Isaac Lab', 'IsaacLab'],
-    checks: [
-      checklist('must', '提供奖励指标或训练曲线', 'reward'),
-      checklist('advice', '把奖励变化与任务指标一起比较', 'comparison'),
-    ],
-  },
-  {
-    id: 'paper-standards',
-    name: '论文规范',
-    templates: ['writing'],
-    triggers: [],
-    checks: [
-      checklist('must', '结论标明出处，交由另一家 AI 核查', 'sources'),
-      checklist('advice', '区分实测结论与外部引用，关键术语保持一致'),
-    ],
-  },
+  ...RESEARCH_EXPERT_SEEDS,
   {
     id: 'delivery-review',
     name: '软件验收',
@@ -95,6 +56,7 @@ const SEEDS = [
     ],
   },
 ];
+const boundRules = new Map(SEEDS.flatMap(p => p.checks.filter(c => c.rule).map(c => [c.text, c.rule])));
 const sections = ['知识', '出场条件', '验收清单', '口味', '履历'];
 const short = (v, max = 400) => {
   if (typeof v !== 'string' || !v.trim() || v.length > max || /[\r\n\0]/.test(v)) throw new Error('专家卡片的文字为空或过长');
@@ -117,8 +79,8 @@ function profile(v) {
     if (!['must', 'advice'].includes(c?.level)) throw new Error('请标明必须或建议');
     const text = short(c.text);
     // Built-in checks retain a rule only while their criterion still says what that rule measures.
-    const seed = SEEDS.flatMap((x) => x.checks).find((s) => s.text === text);
-    return { level: c.level, text, ...(seed ? { rule: seed.rule } : {}) };
+    const rule = boundRules.get(text);
+    return { level: c.level, text, ...(rule ? { rule } : {}) };
   });
   if (!checks.length || !templates.length) throw new Error('专家需要出场模板和至少一条验收标准');
   return {
@@ -136,6 +98,19 @@ function lines(text) {
     .split(/\r?\n/)
     .map((l) => l.match(/^\s*[-*]\s+(.+?)\s*$/)?.[1])
     .filter(Boolean);
+}
+function selectKnowledge(items = [], goal = '', limit = 6) {
+  if (!Array.isArray(items) || !Number.isSafeInteger(limit) || limit <= 0) return [];
+  if (items.length <= limit) return items;
+  const pinnedCount = Math.min(2, limit);
+  const tokens = [...new Set(String(goal || '').toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}|[\u4e00-\u9fff]{2,}/g))];
+  const scored = items.slice(0, -pinnedCount).map((item, index) => {
+    const text = String(item?.text || '').toLowerCase();
+    return { item, index, hits: tokens.filter(token => text.includes(token)).length };
+  });
+  scored.sort((a, b) => b.hits - a.hits || b.index - a.index);
+  const chosen = scored.slice(0, limit - pinnedCount).sort((a, b) => a.index - b.index);
+  return [...chosen.map(row => row.item), ...items.slice(-pinnedCount)];
 }
 function measured(rule, d) {
   switch (rule) {
@@ -227,7 +202,7 @@ class Experts {
           return checklist(
             m[1] === '必须' ? 'must' : 'advice',
             m[2],
-            SEEDS.flatMap((s) => s.checks).find((c) => c.text === m[2])?.rule,
+            boundRules.get(m[2]),
           );
         });
     if (content['知识'])
@@ -379,8 +354,7 @@ class Experts {
               .map((c) => p.id + '.' + hash(c.text) + ' ' + (c.level === 'must' ? '必须' : '建议') + ' ' + c.text)
               .join('\n') +
             '\n' +
-            p.knowledge
-              .slice(-6)
+            selectKnowledge(p.knowledge, goal)
               .map((k) => k.text)
               .join('\n') +
             '\n' +
@@ -574,4 +548,4 @@ class Experts {
     this.save();
   }
 }
-module.exports = { Experts, SEEDS, profile, hash };
+module.exports = { Experts, SEEDS, profile, hash, selectKnowledge };

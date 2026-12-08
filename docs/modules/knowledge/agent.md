@@ -7,6 +7,7 @@
 | 用户说的功能 | 维护入口和功能单元 |
 | --- | --- |
 | 专家为什么出场、为什么退回、这次该用哪种口味 | [experts.js](../../../desktop/src/experts.js) 的 `Experts.match/prepare` 选择专家，`prompt` 将知识和标准交给模型，`inspect` 处理验收，`learn/sync` 登记教训并写回笔记。[expert-tastes.js](../../../desktop/src/expert-tastes.js) 的 `scenario/choose/apply` 按场合和项目读写偏好。[guide-experts.js](../../../desktop/src/guide-experts.js) 提供两位总管和规划的专家角色。 |
+| 科研专家如何出场、知识如何进入提示词 | [research-experts-seeds.js](../../../desktop/src/research-experts-seeds.js) 保存 13 份内置专家卡。五位常驻专家按楼层出场，八位专项专家按模板和关键词匹配。[experts.js](../../../desktop/src/experts.js) 的 `selectKnowledge` 按目标匹配知识，保留最近两条手写或学习记录。七条原有规则继续用证据验收。 |
 | 专家公寓、自己的角色、习惯变规矩 | 公寓入口 `experts:office` 在 [floor-actions.js](../../../desktop/src/floor-actions.js)，[expert-actions.js](../../../desktop/src/expert-actions.js) 的 `expertActions` 处理草稿、留下及请走。可指定 AI 的角色由 [custom-roles.js](../../../desktop/src/custom-roles.js) 的 `RoleStore` 管理。[habits.js](../../../desktop/src/habits.js) 的 `HabitStore.note/suggestion/keep` 将反复出现的反馈送给用户确认。 |
 | “上次踩的坑怎么又踩了”，邻楼经验能否复用 | [experience.js](../../../desktop/src/experience.js) 的 `sanitizeLesson/rankLessons` 清理、排序条目；[memory.js](../../../desktop/src/memory.js) 的 `noteGotcha/matchGotchas` 存取本项目条目。[main.js](../../../desktop/src/main.js) 的 `guildLessons` 合并库内卡片与可携带的本地经验，[neighborhood-guild.js](../../../desktop/src/neighborhood-guild.js) 的 `collectGuildContext` 只选相关邻楼经验和本地模块供开工参考。项目目录中的规则怎样进入上下文查 [context-rules.js](../../../desktop/src/context-rules.js) 的 `composeLayeredContext`。 |
 | 实验笔记、看板和经验卡写到哪里 | [obsidian.js](../../../desktop/src/obsidian.js) 的 `writeNotes` 写开发模块笔记，`writeExperiment/writePackage/writeBoard` 写研究记录、楼层交接与看板，`readLessons/writeLesson` 读写经验。更新时 `merged` 保留标记外正文。[vault-files.js](../../../desktop/src/vault-files.js) 的 `locate/write` 检查笔记库路径并可在写入前重验旧内容。 |
@@ -22,7 +23,7 @@
 **定向验证。** 从仓库根目录按改动选择。
 
 ```sh
-node --test desktop/test/contextual-experts.test.js desktop/test/expert-office.test.js desktop/test/habits.test.js
+node --test desktop/test/research-experts-seeds.test.js desktop/test/contextual-experts.test.js desktop/test/expert-office.test.js desktop/test/habits.test.js
 node --test desktop/test/experience.test.js desktop/test/district-maintenance.test.js desktop/test/library.test.js
 python3 -m unittest tests.test_knowledge tests.test_knowledge_layout
 ```
