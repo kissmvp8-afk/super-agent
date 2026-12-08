@@ -18,6 +18,7 @@
 | 多轮没有进展，要不要回调研层 | [research-cycles.js](../../../desktop/src/research-cycles.js) 的 `signal`、`cycles` 判方向停滞、分大循环；[pivot-planning.js](../../../desktop/src/pivot-planning.js) 的 `judgePivot` 会审。[research.js](../../../desktop/src/research.js) 的 `decidePivot`、`resumePivot` 处理决定与交付后的续跑。机器离线或命令报错走技术故障恢复。 |
 | 训练机连接、排队、租金和停机 | [machine.js](../../../desktop/src/machine.js) 的 `Machines.probe / claim / start / status / cancel` 与 [training-slots.js](../../../desktop/src/training-slots.js) 的 `SlotLedger`、`environment`、`shares` 管设备、占用和费用分摊；远端时限由 [training-lease.py](../../../desktop/src/training-lease.py) 执行。[research.js](../../../desktop/src/research.js) 的 `rentalQuote / approveRun` 处理授权，[machine-platform.js](../../../desktop/src/machine-platform.js) 管平台电源。 |
 | 训练曲线、权重在哪、取回失败 | [live-metrics.js](../../../desktop/src/live-metrics.js) 解析运行日志，[tensorboard-reader.js](../../../desktop/src/tensorboard-reader.js) 读取事件；[model-files.js](../../../desktop/src/model-files.js) 的 `record / fetch / verify` 登记、取回并校验 checkpoint，[model-drive.js](../../../desktop/src/model-drive.js) 核对网盘文件，[drive-desktop.js](../../../desktop/src/drive-desktop.js) 处理仅在线状态。 |
+| 开跑前静态预检与评估结果契约校验 | [research-preflight.js](../../../desktop/src/research-preflight.js) 的 `checkSnapshot` 在 `Research._review` 拦截语法错误和冲突标记；`validateMetricsContract` 在 `Research._run` 校验门槛键、协议 `trials`、固定预算 `budgetKey` 和 `SUPER_AGENT_SEED`，契约不符或读取失败自动回退 `_recoverToChange` 修复（租机仍须二次批准）。测试 `research-preflight.test.js`。 |
 
 **导出组会简报**　研究页的按钮用 `floors:document` 的 `export-brief` 动作，将当前轮次、指标与调研进度交给 [progress-brief.js](../../../desktop/src/progress-brief.js) 的 `writeProgressBrief` 生成 HTML。
 
@@ -27,5 +28,5 @@
 
 ```sh
 node --test desktop/test/research.test.js desktop/test/research-cycles.test.js desktop/test/research-offices.test.js desktop/test/research-literature.test.js
-node --test desktop/test/scientific-engine.test.js desktop/test/training-storage.test.js
+node --test desktop/test/scientific-engine.test.js desktop/test/training-storage.test.js desktop/test/research-preflight.test.js
 ```

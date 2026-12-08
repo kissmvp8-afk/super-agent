@@ -143,7 +143,7 @@ function measure(protocol, raw, thresholds = []) {
   if (raw.exitCode != null && raw.exitCode !== 0) return { ...id, status: 'error', reason: '运行出错，没有得到有效测量' };
   if (typeof raw.survived !== 'boolean' || typeof raw.taskPass !== 'boolean') return missing('缺少独立的存活或任务判定');
   if (!Array.isArray(raw.samples) || raw.samples.length !== 600) return missing('控制步数不足或多于 600，无法计算窗口均值');
-  const rows = new Map(raw.samples.map((r) => [r.step, r]));
+  const rows = new Map(raw.samples.map((r) => [r?.step, r]));
   if (rows.size !== 600 || [...rows.keys()].some((i) => !Number.isInteger(i) || i < 0 || i >= 600))
     return missing('控制步有重复、缺测或超出范围');
   const windows = [];
