@@ -6,6 +6,7 @@
 
 | 功能单元 | 从这里定位 |
 | --- | --- |
+| 结算冻结、获胜代码与全部运行耗时 | [Research._finish / reproSnapshot](../../../desktop/src/research.js) 在交付时原子写入研究目录的 `<request>.repro.json`。主状态的 `repro` 保存文件名、摘要和结算计数。每次实际开跑按尝试标识记账，固定协议的原始测量暂存于 `<request>.trials/`。[captureResearchRepro](../../../desktop/src/paper-repro.js) 冻结安全文本补丁、命令、种子、协议和环境，供[写作层](../writing/agent.md)导出。 |
 | 固定训练量比较候选、初筛和独立种子复现 | [research-comparison.js](../../../desktop/src/research-comparison.js) 校验路线图，核对评估文件、训练量与种子，并从已确认的最好版本继续。短程初筛的测量只用于筛选。入口为 `Research.confirm / _change / _critique`。 |
 | 事前假设、探索/验证、事后解释与异常记录 | [research-method.js](../../../desktop/src/research-method.js) 的 `study/hypotheses/freeze/outcomes/ledger` 共用方法记录。`Research._begin` 在开跑前留设计，`_analyze` 保存结果解释，`_ai` 让独立复核同时看到二者，`obsidian.writeExperiment` 同步。后续方案未声明设计不会自动继承旧“验证”标签。 |
 | 核对训练、验证、测试清单是否重叠 | `machine.readMetrics` 调 `research-method.splitAudit`，评估文件可带 `splits:{unit,train,validation?,test}`。进入账本的是计数和指纹，不是原始标识；`_run` 保存、分析和复核读取。它只核对所报清单，不能保证没有泄漏；字段缺失不能补成已通过。测试 `research-method.test.js`。 |
