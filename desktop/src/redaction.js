@@ -87,4 +87,111 @@ function lessonText(value, limit = 600) {
   return scrubText(text)?.text || '';
 }
 
-module.exports = { privateFile, scrubText, blockingKinds, scrub, leftovers, lessonText };
+// Archive rules also run in the exported offline verifier. Keep the patterns line-local.
+function archiveRules() {
+  return [
+    { kind: '远程主机', re: /(\bssh(?:[ \t]+-(?:[piloFJ][ \t]*[^\s"'|;&]+|(?![piloFJ])[A-Za-z]+))*[ \t]+)(?:[\w.-]+@)?(?!-)[\w.-]+(?::\d+)?/gi, replacement: '$1[REMOTE_HOST]' },
+    { kind: '远程主机', re: /\b(?:[\w.-]+@)?(?:[a-z0-9-]+\.)+(?:local|internal|lan|corp|autodl\.com|seetacloud\.com)\b(?::\d+)?/gi, replacement: '[REMOTE_HOST]' },
+    { kind: '环境变量凭据', re: /\b((?:[A-Z][A-Z0-9_]{0,40})?(?:TOKEN|SECRET|API_?KEY|ACCESS_?KEY|PASS(?:WD|WORD)?|PWD|CREDENTIALS?|AUTH))([ \t]*=[ \t]*)(?!\[REDACTED\](?=$|[\s"'\x60;|&,}]|\\[nrt"\\]))[^\s"'\x60;|&,}]{4,}/g, replacement: '$1$2[REDACTED]' },
+    { kind: '授权头', re: /\b(Bearer|Basic)[ \t]+[A-Za-z0-9._~+/=-]{12,}/gi, replacement: '$1 [REDACTED]' },
+    { kind: '本地路径', re: /(?<=["'])(?:file:\/\/|\/(?:Users|home|root|private|mnt|Volumes|tmp|var|workspace|scratch|data|opt|srv|media)\/|[A-Za-z]:[\\/])[^"'\r\n]*(?=["'])/gi, replacement: '[LOCAL_PATH]' },
+    { kind: '本地路径', re: /(?:\bfile:\/\/|(?<![\w/])\/(?:Users|home|root|private|mnt|Volumes|tmp|var|workspace|scratch|data|opt|srv|media)\/)(?:\\[ \t]|[^\s"'\x60<>|;,)\\])*/g, replacement: '[LOCAL_PATH]' },
+    { kind: '本地路径', re: /(?<![\\\w])[A-Za-z]:[\\/][^\s"'\x60<>|;,)]*/g, replacement: '[LOCAL_PATH]' },
+  ];
+}
+
+function scrubArchiveText(input, { extraSensitive = [], anonymous = false } = {}) {
+  const initial = scrubText(input);
+  if (!initial) return null;
+  const counts = new Map();
+  const add = (kind, n) => counts.set(kind, (counts.get(kind) || 0) + n);
+  const original = input.toString();
+  let text = original;
+  // Preserve diff prefixes and line counts when a PEM block spans several patch lines.
+  text = text.replace(RULES[0].re, block => {
+    add('私钥', 1);
+    return block.split(/(\r\n|\n|\r)/).map((line, i) => i % 2 || !line ? line :
+      (i ? line.match(/^[ +\-]?[ \t]*/)[0] : '') + '[已隐藏的私钥]').join('');
+  });
+  if (anonymous) {
+    // Remove Git metadata before a name or an abbreviated revision can change its syntax.
+    // A header inside a hunk still occupies one source line.
+    text = text.replace(/^(?:From|Author|Committer|Signed-off-by|Co-authored-by):[^\r\n]*(?:\r?\n|$)/gim, '')
+      .replace(/^([ +\-][ \t]*)(?:From|Author|Committer|Signed-off-by|Co-authored-by):[^\r\n]*/gim, '$1[REDACTED_IDENTITY]')
+      .replace(/^index [a-f0-9]+\.\.[a-f0-9]+/gim, 'index 0000000..0000000')
+      .replace(/(\b(?:commit|revision)[ /:=]+)[a-f0-9]{7,64}\b/gi, '$1[REDACTED_REVISION]')
+      .replace(/\b[a-f0-9]{40}\b/gi, '[REDACTED_REVISION]');
+  }
+  const rules = archiveRules();
+  // A path with spaces, or an SSH destination resembling an email, must be recognized in full.
+  const terms = [...new Set(extraSensitive.filter(s => typeof s === 'string' && s.trim().length >= 2))];
+  const isPath = term => /^(?:[a-z]:[\\/]|[\\/])/i.test(term);
+  function replaceTerms(list, kind, replacement) {
+    if (!list.length) return;
+    const literals = list.sort((a, b) => b.length - a.length).map(s => s.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'));
+    const markers = /(\[(?:LOCAL_PATH|REMOTE_HOST|REDACTED(?:_IDENTITY|_REVISION)?|已隐藏(?:的私钥|的密钥)?)\])/;
+    text = text.replace(new RegExp(markers.source + '|' + literals.join('|'), 'gi'), (match, marker) => {
+      if (marker) return match;
+      add(kind, 1);
+      return replacement;
+    });
+  }
+  replaceTerms(terms.filter(isPath), '本地路径', '[LOCAL_PATH]');
+  for (const { kind, re, replacement } of rules) {
+    const n = count(re, text);
+    if (n) { text = text.replace(re, replacement); add(kind, n); }
+  }
+  const clean = text === original ? initial : scrubText(text);
+  text = clean.text;
+  for (const { kind, count: n } of clean.redactions) add(kind, n);
+  // Mask identities last: a name can itself be "Bearer" or part of an environment variable name.
+  replaceTerms(terms.filter(term => !isPath(term)), '身份信息', '[REDACTED_IDENTITY]');
+  return { text, redactions: [...counts].map(([kind, count]) => ({ kind, count })) };
+}
+
+function archiveKinds(text) {
+  const kinds = blockingKinds(text);
+  if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text)) kinds.push('私钥');
+  for (const { kind, re } of archiveRules()) if (re.test(text)) kinds.push(kind);
+  return [...new Set(kinds)];
+}
+
+function fileKinds(name, text) {
+  const kinds = new Set(archiveKinds(text));
+  // JSON escaping may conceal a location in a string. Inspect decoded keys and values as well.
+  if (name.endsWith('.json')) {
+    const seen = new Set();
+    function inspect(s) {
+      if (seen.has(s)) return;
+      seen.add(s);
+      for (const kind of archiveKinds(s)) kinds.add(kind);
+    }
+    try {
+      JSON.parse(text, (key, v) => { inspect(key); if (typeof v === 'string') inspect(v); return v; });
+    } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  }
+  return [...kinds];
+}
+
+function assertArchiveClean(filesMap) {
+  const findings = [];
+  for (const [name, content] of filesMap) {
+    const text = content.toString();
+    const kinds = [...fileKinds(name, text), ...archiveKinds(name)];
+    if (privateFile(name.replace(/\\/g, '/'))) kinds.push('私密文件名');
+    if (!text.isWellFormed() || /[\0\ufffd]/.test(text)) kinds.push('非 UTF-8 文本');
+    // Only generated archive member names are safe to echo in diagnostics.
+    const label = /^(?:rooms\/room-\d+\/)?[\w-]+\.(?:json|md|mjs|patch)$/.test(name) && !privateFile(name) && !archiveKinds(name).length ? name : '归档成员';
+    for (const kind of kinds) findings.push(label + '（' + kind + '）');
+  }
+  if (findings.length) throw Error('可复现归档包未通过安全脱敏门禁：' + findings.join('；'));
+}
+
+// Embed the same blocking policy without an installed copy of this module.
+function archiveScannerSource() {
+  const rules = RULES.filter(r => r.blocking).map(r =>
+    '{kind:' + JSON.stringify(r.kind) + ',blocking:true,re:' + r.re + (r.present ? ',present:' + r.present : '') + '}');
+  return ['const RULES = [' + rules.join(',\n') + '];', count, blockingKinds, archiveRules, archiveKinds, fileKinds].join('\n');
+}
+
+module.exports = { privateFile, scrubText, blockingKinds, scrub, leftovers, lessonText, scrubArchiveText, assertArchiveClean, archiveScannerSource };

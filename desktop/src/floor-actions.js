@@ -17,7 +17,7 @@ const path = require('node:path');
 
 const { FloorStore, FloorError, TEMPLATES } = require('./floors');
 const { SingleFlight } = require('./single-flight');
-const { Research, ResearchError, normalizeRoadmap } = require('./research');
+const { Research, ResearchError, normalizeRoadmap, best: bestResearchRound } = require('./research');
 const { Machines, MachineStore, MachineError } = require('./machine');
 const { Workspace } = require('./workspace');
 const obsidian = require('./obsidian');
@@ -25,6 +25,7 @@ const { Documents, isDocument } = require('./documents');
 const floorMail = require('./floor-mail');
 const { topicPlan, topicManager } = require('./research-topic');
 const paper = require('./paper');
+const paperRepro = require('./paper-repro');
 const costs = require('./costs');
 const providers = require('./providers');
 const { writeProgressBrief } = require('./progress-brief');
@@ -1620,8 +1621,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const item = await backend().request('request.get', { folder: p.folder, request });
       documents.create(p.folder, request, f.template, item.text);
     }
-    let exportedZip = null;
-    if (['pdf', 'files', 'export-zip', 'sync', 'retry-pdf'].includes(action)) {
+    let exportedZip = null, exportedReproZip = null;
+    if (['pdf', 'files', 'export-zip', 'export-repro-zip', 'sync', 'retry-pdf'].includes(action)) {
       const current = documents.get(request)?.paper;
       if (current?.anonymous && current.bundle && current.bundle.anonymousVersion !== 2)
         throw new Error('这份旧版匿名稿需要重新核对身份。请在论文模板旁填好要隐去的姓名和机构，再点「切换模板重编」。');
@@ -1696,6 +1697,19 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const zip = paper.exportZip(paperRoot, s);
       exportedZip = zip.name;
       await openArtifact(zip.file);
+    } else if (action === 'export-repro-zip') {
+      const s = documents.get(request), rooms = [];
+      for (const item of floors.room(p.folder, f.id).filter(item => item.template === 'research')) {
+        for (const req of floors.floor(p.folder, item.floor).requests) {
+          const state = research.get(req), snapshot = research.reproSnapshot(req);
+          if (state || snapshot) rooms.push({ request: req, state, snapshot, evidenceName: item.name + ' · ' + (state?.goal ?? snapshot?.goal ?? ''),
+            winnerRound: !snapshot && !state.handoff ? bestResearchRound(state)?.n : undefined });
+        }
+      }
+      const zip = await paperRepro.exportReproZip(paperRoot, s, rooms, { anonymous: Boolean(s.paper?.anonymous),
+        evidence: Array.isArray(s.paper?.evidence?.experiments) ? s.paper.evidence : paper.evidence(floors, p.folder, f.id, research) });
+      exportedReproZip = zip.name;
+      await openArtifact(zip.file);
     }
     else if (action === 'pdf' || action === 'files') {
       const s=documents.get(request), bundle=s.paper?.bundle;
@@ -1712,7 +1726,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     const waitingTickets = tickets.all(p.folder)
       .filter(t => t.source === request && ['asked', 'accepted', 'running'].includes(t.status))
       .map(t => ({ ...require('./floor-tickets').publicTicket(t), to: t.to, toName: floors.floor(p.folder, t.to)?.name || '' }));
-    return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}) };
+    return { ...documents.get(request), vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),
+      ...(exportedReproZip ? { exportedReproZip } : {}) };
   }
   handle('floors:document', guard((request, action, input) => documentAction(project(), request, action, input)));
   handle('floors:import-material', guard(async (input = {}) => {

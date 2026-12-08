@@ -8,6 +8,7 @@
 
 | 功能单元 | 从这里定位 |
 | --- | --- |
+| 导出可复现归档、匿名代码与离线验算 | [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `export-repro-zip` 读取下层每个研究房间的冻结快照。[paper-repro.js](../../../desktop/src/paper-repro.js) 的 `buildReproFiles / exportReproZip` 执行脱敏门禁，按房间打包代码和实测值。解压后运行 `node verify_repro.mjs --json` 可核对摘要、隐私、种子统计、协议覆盖和论文实测数字。回归见 [paper-repro.test.js](../../../desktop/test/paper-repro.test.js)。 |
 | 设置章节、会议模板、接手已有草稿、只重写一章 | [documents.js](../../../desktop/src/documents.js) 的 `editPaper`、`attachDrafts` 处理入口；[paper-work.js](../../../desktop/src/paper-work.js) 的 `configure`、`reviseSection`、`reformat` 维护章序、反馈与重写进度。格式默认值归 [paper.options](../../../desktop/src/paper.js)。 |
 | 文献和实验数据从哪里来 | [paper.js](../../../desktop/src/paper.js) 的 `evidence` 读取下层交付与研究轮次；[paper-sources.js](../../../desktop/src/paper-sources.js) 的 `resolveSources` 获取可核对的原文；[paper-work.js](../../../desktop/src/paper-work.js) 的 `evidenceFor` 汇成当轮证据。正文用 `[[S编号]]` 引来源，用 `{{F编号}}` 引实测。核对上游时分别看 [调研](../survey/agent.md) 和 [研究](../research/agent.md)。 |
 | 起草、独立审查、摘要或图注说过了头 | [paper-work.js](../../../desktop/src/paper-work.js) 的 `advance` 分章调度写与审、保留反馈。[paper.js](../../../desktop/src/paper.js) 的 `checkBody`、`checkReview` 校验正文与逐次引用；[paper-proof.js](../../../desktop/src/paper-proof.js) 的 `assess` 返回依据关系、原因及 `ALLOW / REVIEW / BLOCK`。生成文件时 `paper.filesFor` 会对当前证据再查一次。 |
@@ -21,5 +22,5 @@
 从仓库根目录运行论文回归：
 
 ```sh
-node --test desktop/test/paper-proof.test.js desktop/test/submission-paper.test.js desktop/test/research-topic-paper.test.js
+node --test desktop/test/paper-proof.test.js desktop/test/submission-paper.test.js desktop/test/research-topic-paper.test.js desktop/test/paper-repro.test.js
 ```

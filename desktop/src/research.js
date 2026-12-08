@@ -191,6 +191,7 @@ const protocol = require('./research-protocol');
 const direction = require('./research-cycles');
 const comparison = require('./research-comparison');
 const preflight = require('./research-preflight');
+const paperRepro = require('./paper-repro');
 const fmt = n => (typeof n !== 'number' ? '—' : Math.abs(n) >= 1000 || Number.isInteger(n) ? String(Math.round(n * 100) / 100) : String(Number(n.toPrecision(4))));
 const opWord = op => (op === '<=' ? '≤' : '≥');
 const thresholdLines = ts => ts.map(t => '- ' + t.label + '（' + t.key + '）' + opWord(t.op) + ' ' + fmt(t.target) + (t.unit ? ' ' + t.unit : '')).join('\n');
@@ -394,6 +395,23 @@ class Research extends FloorRuns {
   file(request) {
     if (typeof request !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(request)) throw new ResearchError('需求不对');
     return path.join(this.dir, request + '.json');
+  }
+
+  reproFile(request) { return this.file(request).replace(/\.json$/, '.repro.json'); }
+
+  reproSnapshot(request) {
+    const file = this.reproFile(request);
+    let bytes;
+    try { bytes = fs.readFileSync(file); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+    const expected = this.get(request)?.repro?.sha256;
+    if (expected && crypto.createHash('sha256').update(bytes).digest('hex') !== expected)
+      throw new ResearchError('研究冻结快照的 SHA-256 与结算记录不符');
+    return JSON.parse(bytes);
+  }
+
+  _trialsFile(request, attempt) {
+    return path.join(this.file(request).replace(/\.json$/, '.trials'), crypto.createHash('sha256').update(String(attempt)).digest('hex') + '.json');
   }
 
   get(request) {
@@ -1300,6 +1318,7 @@ class Research extends FloorRuns {
     const assignment=this.machineStore.get(machine.id)?.slots?.find(s=>s.busy?.request===state.request);
     if(assignment) machine={...machine,assigned:{id:assignment.id,gpu:assignment.gpu,mem:assignment.mem,mig:assignment.mig}};
 
+    let runToken = r.run?.job?.token;
     try {
       const ws = await this._workspace(state);
       const liveMachine = this.machineStore.get(state.machine) || machine;
@@ -1357,6 +1376,7 @@ class Research extends FloorRuns {
         // Save the actual slot and token before launching. A restart may poll the same
         // process, but must never launch a second paid job to find out whether it started.
         r.run.job={token,folder:machine.folder || ws.files,dir:'.super-agent-run/'+token,launching:true};
+        runToken = token;
         this.save(state);
         try {r.run.job = await this.machines.start(machine, { token, commands, workCopy: ws.files, signal, seed: Number.isInteger(r.nextSeed) ? r.nextSeed : null });}
         catch(e){if(signal.aborted){await this.machines.cancel(machine,r.run.job).catch(()=>{});r.run.job=null;}throw e;}
@@ -1415,6 +1435,7 @@ class Research extends FloorRuns {
         }
         if (st.expired) {
           r.run.endedAt = this.now();
+          r.run.elapsedMs = st.elapsedMs;
           r.run.job = null;
           throw new ResearchError('这一轮已到批准的训练时长，训练机已停下本轮任务');
         }
@@ -1469,10 +1490,13 @@ class Research extends FloorRuns {
         throw err;
       }
       r.data = { metrics: data.metrics, curves: data.curves, ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}) };
-      if (state.protocol) r.protocol={id:state.protocol.id};
+      if (state.protocol) r.protocol = state.protocol;
       // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
       r.checkpoint = data.checkpoint || state.roadmap.checkpoint;
       r.config = data.config;
+      if (data.trials?.length) {
+        paperRepro.recordRawTrials(this._trialsFile(state.request, attempt), data.trials, state.roadmap.thresholds, state.folder);
+      }
       if (state.protocol) {
         const batch=(data.trials || []).map(raw=>({...protocol.measure(state.protocol,raw,state.roadmap.thresholds),attempt}));
         (r.observations ??= []).push(...batch);
@@ -1521,6 +1545,15 @@ class Research extends FloorRuns {
       if (machine.paid && machine.platform!=='autodl' && !this._envelopeOk(state, this.machineStore.get(state.machine)))
         this.remind('训练跑完了', '「' + machine.name + '」是租的训练机，不用的话记得关机，免得空转花钱。');
     } finally {
+      if (runToken && r.run && (!r.run.job || r.run.job.ended)) {
+        const elapsedMs = r.run.elapsedMs ?? Math.max(0, (r.run.endedAt ?? r.run.stopped ?? this.now()) - r.run.startedAt);
+        const entry = { attempt: runToken, elapsedMs, gpuCount: paperRepro.gpuCount(r.run.config), failed: r.run.ok !== true };
+        r.runHistory ??= [];
+        const existing = r.runHistory.find(a => a.attempt === runToken);
+        if (existing) Object.assign(existing, entry);
+        else r.runHistory.push(entry);
+        if (signal.aborted) this.save(state);
+      }
       const keepSlot=Boolean(r.run?.job && !r.run.job.ended && this.machines.store);
       if(!keepSlot){
         const share=this.machines.release(machine,state.request,r.run?.elapsedMs);
@@ -1930,12 +1963,26 @@ class Research extends FloorRuns {
       delete state.pivotTransfer;
       this._log(state, { who: 'user', text: '结束研究，已收起研究方向待办' });
     }
-    state.status = 'done';
-    state.publicationPending = true;
-    state.ask = null;
-    state.doneAt = this.now();
-    state.handoff = handoff({ ...state, rounds: accepted });
-    state.handoff.method = require('./research-method').ledger(state);
+    const delivery = handoff({ ...state, rounds: accepted });
+    delivery.method = require('./research-method').ledger(state);
+    const doneAt = this.now();
+    let ws;
+    try { ws = this.workspaceFor?.(state.request); if (!ws?.exists?.()) ws = null; }
+    catch { ws = null; }
+    const snapshot = await paperRepro.captureResearchRepro({ state: { ...state, doneAt, handoff: delivery }, accepted, ws,
+      machine: this.machineStore?.get(state.machine), readTrials: attempt => {
+        try { return JSON.parse(fs.readFileSync(this._trialsFile(state.request, attempt), 'utf8')); }
+        catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+      } });
+    const file = this.reproFile(state.request);
+    const serialized = JSON.stringify(snapshot);
+    require('./redaction').assertArchiveClean(new Map([['snapshot.json', serialized]]));
+    fs.mkdirSync(this.dir, { recursive: true });
+    writeStateJson(file, snapshot);
+    const { totalRuns, totalElapsedMs } = snapshot.environment.computeSummary;
+    Object.assign(state, { status: 'done', publicationPending: true, ask: null, doneAt, handoff: delivery });
+    state.repro = { schema: 1, file: path.basename(file), sha256: crypto.createHash('sha256').update(serialized).digest('hex'),
+      frozenAt: snapshot.frozenAt, winnerRound: snapshot.winner?.round ?? null, patchStatus: snapshot.codePatch.status, totalRuns, totalElapsedMs };
     this._log(state, { who: 'app', text: '这一层做完了：' + why });
     this.save(state);
     return this._publish(state);

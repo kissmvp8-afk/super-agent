@@ -1688,6 +1688,7 @@
       }
 
       if (d.exportedZip) showToast('已打包 Overleaf 压缩包：' + d.exportedZip);
+      if (d.exportedReproZip) showToast('已导出可复现归档包 ' + d.exportedReproZip);
       if (d.paper) {
         if (d.paper.preflight?.checklist?.length) {
           const pf = d.paper.preflight;
@@ -1780,6 +1781,7 @@
           if (bundle.pdf) bActs.append(docAct('预览 PDF', 'primary', 'pdf'));
           bActs.append(docAct('打开论文文件', 'secondary', 'files'));
           bActs.append(docAct('导出 Overleaf 压缩包', 'secondary', 'export-zip'));
+          bActs.append(docAct(d.paper.anonymous ? '导出匿名可复现包' : '导出可复现归档包', 'secondary', 'export-repro-zip'));
           if (bundle.reason) bActs.append(docAct('重新生成 PDF', 'link', 'retry-pdf'));
           bCard.append(bActs);
           if (d.status === 'done') {
