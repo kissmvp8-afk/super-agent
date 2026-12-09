@@ -203,7 +203,7 @@ class IdeaInbox {
       return out.card;
     } catch (err) {
       // The project and original handoff already exist. A missing AI must not make the person build them again.
-      if (err.code !== 'IDEA_UNAVAILABLE') throw err;
+      if (err.code !== 'IDEA_UNAVAILABLE' || err.invalidCard) throw err;
       const current = this.cards[c.id];
       if (current.prepared) return view(current);
       current.last = '项目已建好，交接资料也在。项目总管这次还没整理好项目卡，请重试；不会提前开工。';
@@ -378,27 +378,41 @@ class IdeaInbox {
       const projectCard = active?.kind === 'project';
       // Every new message is interpreted by AI, including short answers and seemingly complete cards.
       // Only an exact delivery retry above can reuse the previous answer without a model call.
+      let reason = '模型未返回有效结果', invalidCard = false;
+      const readable = output => {
+        const parsed = guide.parse(output, !active);
+        if (!parsed) { reason = 'JSON 格式不完整'; return null; }
+        try { return guide.validate(parsed, visible, projects, scope, active, inherited); }
+        catch (error) {
+          invalidCard = true;
+          reason = /简短理由/.test(error.message) ? '缺少 reason（关系判断理由）'
+            : /收到的项目卡/.test(error.message) ? '应在收到的项目卡上整理' : '卡片格式校验未通过';
+          return null;
+        }
+      };
       for (let attempt = 0; attempt < 2; attempt++) {
-        doing.say(attempt ? '换个问法，再想一次' : active ? '正在把你的回答补进灵感卡' : '正在理解这个想法');
-        const result = await this.s.model(
-          guide.prompt({
-            ...inputs,
-            correction: attempt ? '上次的格式或问题数量不合适，请重写，只问当前最重要的一句。' : '',
-          }),
-          scope,
-          // an answer that cannot be read goes on to the next coordinator at once (main.js model), not back to the same one
-          (output) => { const parsed = guide.parse(output, !active); return parsed && guide.validate(parsed, visible, projects, scope, active, inherited); },
-          { attachmentKey: attachmentKey || active?.attachmentKey, priorAttachmentKey: active?.attachmentKey,
-            light: Boolean(active), text, hasCard: Boolean(active), turns: active ? active.originals.length : 0 },
-        );
-        if (!result) break;
-        model = guide.parse(result.output, !active);
-        // Only a successfully parsed answer can update the card or carry a provider's name.
-        if (model) { guide.validate(model, visible, projects, scope, active, inherited); by = result.by; break; }
+        const correction = attempt ? '上次未能整理成功（' + reason + '），请更正格式，只问当前最重要的一句。' : '';
+        reason = '模型未返回有效结果';
+        doing.say(attempt ? '换主力模型，再整理一次' : active ? '正在把你的回答补进' + (projectCard ? '项目卡' : '灵感卡') : '正在理解这个想法');
+        try {
+          const result = await this.s.model(guide.prompt({ ...inputs, correction }), scope, readable, {
+            attachmentKey: attachmentKey || active?.attachmentKey, priorAttachmentKey: active?.attachmentKey,
+            light: Boolean(active), escalate: attempt === 1, text, hasCard: Boolean(active), turns: active ? active.originals.length : 0,
+          });
+          if (result && (model = readable(result.output))) { by = result.by; break; }
+        } catch (error) {
+          if (!/timeout|timed out|超时|太久/i.test(error?.message)) throw error;
+          reason = '模型超时';
+        }
+        this.s.parseDiagnostic?.({ attempt: attempt + 1, reason, projectCard });
       }
-      if ((attachmentKey || active?.attachmentKey) && !model)
-        throw Object.assign(new Error('这次还没能读完附件，请重试；附件保留在输入框里'), {code:'IDEA_UNAVAILABLE'});
-      if (!model) throw Object.assign(new Error('这次还没能理解完整，请重试；灵感卡没有改动'), {code:'IDEA_UNAVAILABLE'});
+      if (!model) {
+        const label = projectCard ? '项目卡' : '灵感卡';
+        const attachment = attachmentKey || active?.attachmentKey;
+        const message = (attachment ? '这次还没能读完附件' : projectCard ? '这次没能把补充整理进项目卡' : '这次还没能理解完整') +
+          '（' + reason + '），请重试；' + label + '没有改动' + (attachment ? '，附件保留在输入框里' : '');
+        throw Object.assign(new Error(message), { code: 'IDEA_UNAVAILABLE', invalidCard });
+      }
       if (model.uncertain && (!active || active.status !== 'open'))
         return { reply: guide.keepQuestions(model.reply, 1), reason: model.reason, by, links: [], choices: [] };
       if (!model.uncertain && model.kind === 'route' && !scope) {

@@ -18,7 +18,8 @@ window.ProjectCard = (() => {
       +(c.missing.length && !grown ? '<p class="note">还待明确：'+esc(c.missing.join('、'))+'。直接在下面接着聊就行。</p>' : '')
       +decision
       +(!decision && action && !grown ? '<button type="button" class="primary small" data-project-intake="'+esc(c.id)+'" data-version="'+c.version+'" data-intake-action="'+action+'"'+(disabled || computerOnly?' disabled':'')+'>'+(action==='prepare'?'请项目总管继续整理':esc(c.action))+'</button>' : '')
-      +(computerOnly && !grown ? '<p class="note">请在电脑上确认，或先开启手机的开工权限。</p>' : '')+'</section>';
+      +(computerOnly && !grown ? '<p class="note">请在电脑上确认，或先开启手机的开工权限。</p>' : '')
+      +(c.status === 'open' && c.missing.length ? '<p class="intake-pending">尚未交给规划（还差 '+c.missing.length+' 项）</p>' : '')+'</section>';
   }
   return { html };
 })();

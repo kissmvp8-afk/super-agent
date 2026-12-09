@@ -1,6 +1,7 @@
 'use strict';
 // Guidance for research decisions, not additional approval gates. Search plans live in the existing document ledger.
 const { scrubText } = require('./redaction');
+const privatePattern = /(?:^|[\s"'`])(?:\/(?:Users|home|etc|var|tmp|private|opt|root)\/|[A-Za-z]:\\|\\\\)|\S+@\S+\.\S+/i;
 
 const METHODS = [
   '科研方法提示（按课题取用，不是必须逐项完成的清单）：先明确当前要判断的问题、已有办法的不足和成功标准；用户已说明的不要重复问。',
@@ -44,7 +45,6 @@ function parsePlan(text, { indexes, platforms, web, remaining }) {
     if (allowed && values.some(v => !allowed.includes(v))) throw Error('检索计划使用了未连接的来源');
     return [...new Set(values.map(v => v.trim()))];
   };
-  const privatePattern = /(?:^|[\s"'`])(?:\/(?:Users|home|etc|var|tmp|private|opt|root)\/|[A-Za-z]:\\|\\\\)|\S+@\S+\.\S+/i;
   const queryList = values => (values == null ? [] : list(values)).map(q => {
     const publicText = scrubText(q);
     if (q.length > 160 || privatePattern.test(q) || !publicText || publicText.redactions.length) throw Error('检索词含私人信息或过长，请改成公开检索词');
@@ -95,4 +95,15 @@ async function followups({ current, history, remaining, propose, collect, assess
   return { ...current, history, reason };
 }
 
-module.exports = { METHODS, planPrompt, parsePlan, planKey, followups };
+// No AI could write a usable first plan: search the papers and platforms with topic words derived without AI, so the
+// survey still reads original material instead of failing at its first step. The queries are already public words.
+function fallbackPlan({ queries, indexes, platforms, remaining, since, snowball = false }) {
+  const clean = [...new Set((queries || []).filter(q => typeof q === 'string' && q.trim() && q.length <= 160 && !privatePattern.test(q) && scrubText(q)?.redactions.length === 0)
+    .map(q => q.trim()))].slice(0, 6);
+  if (!clean.length) return null;
+  return { action: 'search', reason: '检索计划暂不可用，先按课题关键词检索论文与平台', kind: 'hybrid', fallback: true,
+    queries: clean, counterQueries: [], webQueries: [], platformQueries: { code: [], model: [], dataset: [], pitfall: [], kind: 'hybrid' },
+    indexes: [...indexes], platforms: [...platforms], since, limit: Math.max(1, Math.min(remaining, 12)), snowball };
+}
+
+module.exports = { METHODS, planPrompt, parsePlan, planKey, followups, fallbackPlan };

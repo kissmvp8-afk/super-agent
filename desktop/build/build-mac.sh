@@ -28,5 +28,5 @@ ditto -c -k --sequesterRsrc --keepParent "$app" "dist/$zip"
 hash=$(shasum -a 256 "dist/$zip" | awk '{print $1}')
 printf "%s  %s\n" "$hash" "$zip" > "dist/$zip.sha256"
 ls -lh "dist/$zip" "dist/$zip.sha256"
-echo "打包好了：dist/$zip（里面是 Super Agent.app）和它的 .sha256，发版时把这两个文件一起挂到 Releases。"
+echo "打包好了：dist/${zip}（里面是 Super Agent.app）和它的 .sha256，发版时把这两个文件一起挂到 Releases。"
 echo "本机直接用：$app"

@@ -29,3 +29,5 @@ node test/phone-e2e.js
 node test/phone-remote-e2e.js
 node test/phone-report-e2e.js
 ```
+
+`projects` 返回各项目的 `liveProgress`。`outline` 在首稿入库前也可返回阶段、模型与计时，手机读取固定阶段说明。公开给手机的进度字段在桌面端汇总时限定。[手机接口](../../../desktop/src/phone.js) · [离线接口测试](../../../desktop/test/planning-progress.test.js)

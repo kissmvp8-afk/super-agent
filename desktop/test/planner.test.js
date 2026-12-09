@@ -118,6 +118,7 @@ test('cleaner subscription calls use stdin in an isolated folder without project
 });
 
 test('a failing, missing, slow or cancelled program ends with a plain message and nothing left behind', { skip: !unix }, async () => {
+  const before = new Set(fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('super-agent-plan-')));
   const box = sandbox();
   try {
     await assert.rejects(planner.run('claude', 'x', { env: { ...box.env, FAKE_FAIL: '1' } }), /没有正常完成/);
@@ -131,7 +132,7 @@ test('a failing, missing, slow or cancelled program ends with a plain message an
     await assert.rejects(running, /已取消/);
     await assert.rejects(planner.run('unknown', 'x', { env: box.env }), /不能用来做规划/);
     await assert.rejects(planner.run('deepseek', 'x', { env: box.env }), /missing key/);
-    const left = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('super-agent-plan-'));
+    const left = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('super-agent-plan-') && !before.has(n));
     assert.deepEqual(left, []);
   } finally { box.cleanup(); }
 });

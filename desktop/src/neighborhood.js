@@ -25,7 +25,7 @@ function researchRoom(item, state, running) {
   return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done };
 }
 
-function buildingBrief({ floors, views, goal, research, document, running, officeExperts, at = 0, unavailable = false, now = Date.now(), track = null }) {
+function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, at = 0, unavailable = false, now = Date.now(), track = null }) {
   const byId = new Map(views.map(v => [v.id, v]));
   let lastActivity = at;
   const levels = floors.map(f => {
@@ -50,8 +50,9 @@ function buildingBrief({ floors, views, goal, research, document, running, offic
       if (f.template === 'research') {
         const state = research(id);
         lastActivity = Math.max(lastActivity, state?.updatedAt || 0);
-        raw.push({ id, text: v.text, research: state, running: running(id) });
-        return office(researchRoom(v, state, running(id)), v, state);
+        const isRunning = researchRunning(id);
+        raw.push({ id, text: v.text, research: state, running: isRunning });
+        return office(researchRoom(v, state, isRunning), v, state);
       }
       if (f.template === 'survey' || f.template === 'writing') {
         const d = document?.(id), done = d?.status === 'done';

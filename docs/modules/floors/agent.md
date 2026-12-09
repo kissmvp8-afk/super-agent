@@ -29,3 +29,5 @@ node --test desktop/test/floor-workflows.test.js desktop/test/floor-runner.test.
 node --test desktop/test/floor-runs.test.js desktop/test/floor-steps.test.js desktop/test/routines.test.js desktop/test/routine-work.test.js
 python3 -m unittest tests.test_step_templates
 ```
+
+项目总管与手机从 `projectBrief` 取得相同的 `liveProgress`。它由本项目的大纲快照、各层 `floorSteps`、正在执行的预审和文稿动作组成。已有工作的开始时间未知时，界面将本次观测时长标为“已观察”。[楼层步骤](../../../desktop/src/floor-steps.js) · [项目进度汇总](../../../desktop/src/project-live-progress.js)

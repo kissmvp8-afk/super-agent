@@ -219,3 +219,17 @@ test('public technical queries with slashes and omitted platformQueries work, pr
   for (let i = 1; i <= 6; i++) assert.equal(await docs.supplementSurvey(s, '独立问题 ' + i), true);
   await assert.rejects(docs.supplementSurvey(s, '独立问题 7'), /已连续补查 6 个问题/);
 });
+
+test('没有 AI 交回检索计划时，按课题公开词兜底一批，且计划能进入去重记录', () => {
+  const { topicQueries } = require('../src/topic-keywords');
+  const queries = topicQueries('四足机器人爬楼梯的步态控制');
+  assert.ok(queries.length, '示例课题应能生成公开检索词');
+  const plan = guidance.fallbackPlan({ queries: [...queries, '/Users/someone/私人项目', ''], indexes: ['openalex'], platforms: ['github'], remaining: 30, since: 2023 });
+  assert.equal(plan.action, 'search');
+  assert.equal(plan.fallback, true);
+  assert.ok(plan.queries.every(q => queries.includes(q)), '只用课题生成的公开词');
+  assert.equal(plan.limit, 12);
+  assert.deepEqual(plan.webQueries, []);
+  assert.doesNotThrow(() => guidance.planKey(plan));
+  assert.equal(guidance.fallbackPlan({ queries: [], indexes: ['openalex'], platforms: [], remaining: 5, since: 2023 }), null);
+});

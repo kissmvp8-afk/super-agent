@@ -851,7 +851,15 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         return check(out.text);
       };
       onStage({ stage: 'find' });
-      const searchPlan = await propose({ remaining: settings.surveyPapers });
+      const searchPlan = await propose({ remaining: settings.surveyPapers }).catch(error => {
+        signal.throwIfAborted();
+        const { topicQueries } = require('./topic-keywords');
+        const plan = inquiry.fallbackPlan({ queries: topicQueries([s.goal, floors.floorOf(s.folder, s.request)?.goal].join(' '), path.basename(s.folder)),
+          indexes: Object.keys(indexes), platforms: surveySources.classifyTopic(s.goal).recommendedPlatforms,
+          remaining: settings.surveyPapers, since: new Date().getFullYear() - 3 });
+        if (!plan) throw error;
+        return plan;
+      });
       const queries = [...searchPlan.queries], counterQueries = [...searchPlan.counterQueries], platformQueries = searchPlan.platformQueries;
       const history = [];
       const currentFloor = floors.floorOf(s.folder, s.request);
@@ -1638,7 +1646,17 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   const briefRoot = path.join(dataDir, 'briefs');
   // A survey or writing floor's report: what it says, how far it is, and what can be done with it. The computer passes the open
   // project; the phone names its project (and may only look, retry, supply a line, or rewrite one chapter: see 'floor-document').
+  const documentActivity = new Set();
   async function documentAction(p, request, action, input) {
+    const operations = require('./project-live-progress').documentOperations;
+    if (!Object.hasOwn(operations, action)) return performDocumentAction(p, request, action, input);
+    const activity = { folder: p.folder, request, step: action, startedAt: Date.now() };
+    documentActivity.add(activity);
+    send('floors:changed', { folder: p.folder, request });
+    try { return await performDocumentAction(p, request, action, input); }
+    finally { documentActivity.delete(activity); send('floors:changed', { folder: p.folder, request }); }
+  }
+  async function performDocumentAction(p, request, action, input) {
     const f = floors.floorOf(p.folder, id(request));
     if (action === 'export-brief') {
       if (!f || (f.template !== 'research' && !isDocument(f.template))) throw new Error('这里没有可以导出的进展记录');
@@ -2175,7 +2193,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }finally{maintaining=false;}
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
-  return { member, horizon, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { member, horizon, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };
