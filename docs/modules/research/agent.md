@@ -26,6 +26,8 @@
 
 **立项前审查**　[research-compliance.js](../../../desktop/src/research-compliance.js) 的 `validateCompliance` 核对人体、动物、敏感个人数据和高风险算法四项声明。有风险时，`Research.confirm` 要求正式审批机构、批件号及方案版本，未完成的声明会保留以供补录。复用许可证提醒和功效估算存入研究状态。研究页可计算两组均值、两组比例、相关性的样本量与最小可检测效应；分配比按第二组除以第一组，脱落率按组上调人数。复杂设计需用专用统计软件复核。
 
+**关卡自动把关**　不靠人记得去点。路线图 prompt 附 `ETHICS_PROMPT`，作者 AI 逐项判断四项伦理标记并写依据；`screenEthics` 再按课题原文里的受试者、问卷、小鼠、病历等词独立判断，两者任一为真就勾上（`Research._prefillGates`，依据存 `roadmap.ethicsScreen`）。涉及任一项时卡片写明理由，没有正式批件号不能开跑；人取消 AI 勾选的项须写理由（`ethicsOverride`，记在 `ethicsScreen.override`）。作者给出效应量时自动估样本量（`suggestedPower`，`source:'ai'`），明说不适用则记为跳过。路线图卡片发给人之前，驱动循环先请作者以外的 AI 按 `roadmap.venue`（默认第一套评分卡）自动预审一次（`_autoMockReview`，每个方案身份只跑一次；没有另一家 AI 或答复不合格记为 `unavailable`，不挡流程），风险标题写进卡片。首次确认路线图时、尚无结果前自动冻结预注册稿（`designAudit.preregistration.auto`）。
+
 **预审与预注册**　[research-mock-review.js](../../../desktop/src/research-mock-review.js) 从[七套评分卡](../../../desktop/src/data/review-rubrics.json)生成预审要求并校验答复。`research:mock-review` 由路线图作者以外的 AI 执行，结果与方案身份保存在 `mockReviews`。`research:design-update` 可记录预审、功效或预注册的跳过理由；`research:power-calc` 保存参数与结果。`research:export-prereg` 基于 [research-method.freeze](../../../desktop/src/research-method.js) 生成 OSF / Registered Report Stage 1 的 JSON 和 Markdown，可导出匿名视图；落盘、文本清洗与勾选项配对在 [research-design-export.js](../../../desktop/src/research-design-export.js)。正式注册需向目标平台提交，本地导出保留冻结时间和当时是否已有结果。应用的调研与研究界面见 [research-design.js](../../../desktop/src/renderer/research-design.js)。
 
 **导出组会简报**　研究页的按钮用 `floors:document` 的 `export-brief` 动作，将当前轮次、指标与调研进度交给 [progress-brief.js](../../../desktop/src/progress-brief.js) 的 `writeProgressBrief` 生成 HTML。

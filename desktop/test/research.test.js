@@ -283,7 +283,9 @@ test('the whole loop with fake AIs and a local machine: baseline, two automatic 
   assert.deepEqual(calls('review'), Array(3).fill(reviewer));
   assert.deepEqual(calls('analyze'), Array(3).fill(lead));
   assert.deepEqual(calls('critique'), Array(3).fill(reviewer));
-  assert.equal(prompts.length, 13); // the three training runs did not call a model
+  assert.deepEqual(calls('mock-review').map(c => c[0]), [reviewer[0]]); // another AI reviewed the roadmap before the card
+  assert.equal(v.methodology.audit.mockReview.status, 'unavailable'); // its reply did not parse: recorded, the floor went on
+  assert.equal(prompts.length, 14); // the three training runs did not call a model
   assert.equal(v.who.maker, v.roadmap.by);
   assert.deepEqual([v.rounds[2].critique.by, v.rounds[2].critique.model], reviewer);
   const scores = Object.fromEntries(cells.report().map(c => [c.kind, c]));

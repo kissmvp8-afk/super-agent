@@ -944,7 +944,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const assess = async history => {
         const trail = '\n已执行的查证与结果（不要重复要求同一查询）：' + JSON.stringify(history);
         const prompt = fp.verdictPrompt(s.goal, notes, deep?.text || '', { platformResult, openReviewCritiques, projectContext }) + trail;
-        const material = { notes, items: platformResult.items };
+        const ran = [searchPlan, ...history.map(h => h.plan)].flatMap(p => ['queries', 'counterQueries', 'webQueries', 'platformQueries']
+          .flatMap(k => (Array.isArray(p?.[k]) ? p[k] : []))).filter(q => typeof q === 'string');
+        const material = { notes, items: platformResult.items, queries: ran };
         let judged = fp.parseVerdict(await offices.call(lead, prompt, s.folder, s.request, '判断值不值得做', signal, 'plan'), material);
         let issue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
         if (issue) {

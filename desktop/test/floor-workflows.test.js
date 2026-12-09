@@ -128,9 +128,12 @@ test('research.retry() with supplied notes and files unblocks stuck steps, stage
   view = research.view('req-1');
   assert.equal(view.ask.kind, 'roadmap');
   assert.equal(view.userNotes.length, 1);
-  assert.equal(prompts.at(-1).hasMaterialInCwd, true);
-  assert.match(prompts.at(-1).prompt, /数据集在 \/data\/tita_v2/);
-  assert.match(prompts.at(-1).prompt, /已附带参考图/);
+  // the roadmap card waits for the automatic mock review (another AI) before it reaches the person
+  assert.match(prompts.at(-1).prompt, /立项前模拟二号审稿人/);
+  const roadmapPrompt = prompts.findLast(p => p.prompt.includes('ROADMAP_JSON'));
+  assert.equal(roadmapPrompt.hasMaterialInCwd, true);
+  assert.match(roadmapPrompt.prompt, /数据集在 \/data\/tita_v2/);
+  assert.match(roadmapPrompt.prompt, /已附带参考图/);
 
   // User supplies extra notes and regenerates unconfirmed roadmap
   await research.retry('req-1', { note: '阈值改为 0.4m', regenRoadmap: true });
@@ -138,7 +141,7 @@ test('research.retry() with supplied notes and files unblocks stuck steps, stage
   view = research.view('req-1');
   assert.equal(view.ask.kind, 'roadmap');
   assert.equal(view.userNotes.length, 2);
-  assert.match(prompts.at(-1).prompt, /阈值改为 0\.4m/);
+  assert.match(prompts.findLast(p => p.prompt.includes('ROADMAP_JSON')).prompt, /阈值改为 0\.4m/);
 });
 
 test('documents.supply() injects materials/notes and re-runs failed or finished survey/writing documents', async (t) => {
