@@ -105,6 +105,8 @@ function checkRole(name, raw) {
 function checkLesson(name, raw) {
   const { text, submission: info } = submission.readLesson(raw.toString('utf8'));
   if (!text || raw.length > 64 * 1024) fail(name, '经验不能为空且不能超过 64 KB');
+  const shape = submission.lessonIssues(text);
+  if (shape.length) fail(name, shape.map(e => e.reason).join('；'));
   const id = sha256(text).slice(0, 20);
   if (name !== id + '.md') fail(name, '经验的编号和内容对不上');
   return { id, name: text.split('\n')[0].replace(/^#+\s*/, '').slice(0, 60), summary: info.problem.slice(0, 300),

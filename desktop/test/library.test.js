@@ -179,13 +179,12 @@ test('anything that still looks like a key blocks uploading; a package of only u
 function fakeGh(bin, log, { login = 'alice', authed = true, refExists = false } = {}) {
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
 { printf 'gh'; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >> '${log}'
-for a in "$@"; do case "$a" in */tmp/*/file.json|*super-agent-upload-*/file.json) cp "$a" '${log}.file.json' ;; *pr.md) cp "$a" '${log}.pr.md' ;; esac; done
+for a in "$@"; do case "$a" in */tmp/*/file.json|*super-agent-upload-*/file.json) cp "$a" '${log}.file.json' ;; *pr.json) cp "$a" '${log}.pr.json' ;; esac; done
 case "$1 $2" in
   "auth status") ${authed ? 'exit 0' : 'exit 1'} ;;
   "api user") echo "${login}" ;;
   "repo fork") exit 0 ;;
-  "pr create") echo "Creating pull request"; echo "https://github.com/kissmvp8-afk/Yu-Gong/pull/7" ;;
-  "api -X") case "$3" in POST) ${refExists ? 'echo "Reference already exists" >&2; exit 1' : 'exit 0'} ;; *) exit 0 ;; esac ;;
+  "api -X") case "$3 $4" in "POST repos/kissmvp8-afk/Yu-Gong/pulls") echo "https://github.com/kissmvp8-afk/Yu-Gong/pull/7" ;; POST*) ${refExists ? 'echo "Reference already exists" >&2; exit 1' : 'exit 0'} ;; *) exit 0 ;; esac ;;
   "api repos/kissmvp8-afk/Yu-Gong/git/ref/heads/main") echo "${'a'.repeat(40)}" ;;
 esac
 `, { mode: 0o755 });
@@ -211,18 +210,21 @@ test('uploading: a pull request to the public library through GitHub\'s own prog
       'gh [api] [repos/kissmvp8-afk/Yu-Gong/git/ref/heads/main] [--jq] [.object.sha]',
       `gh [api] [-X] [POST] [repos/alice/Yu-Gong/git/refs] [-f] [ref=refs/heads/${branch}] [-f] [sha=${'a'.repeat(40)}]`,
       `gh [api] [-X] [PUT] [repos/alice/Yu-Gong/contents/modules/${pkg.id}.json] [--input] [TMP/file.json]`,
-      `gh [pr] [create] [--repo] [kissmvp8-afk/Yu-Gong] [--base] [main] [--head] [alice:${branch}] [--title] [新模块 ${pkg.id}] [--body-file] [TMP/pr.md]`,
+      'gh [api] [-X] [POST] [repos/kissmvp8-afk/Yu-Gong/pulls] [--input] [TMP/pr.json] [--jq] [.html_url]',
     ]);
     assert.ok(!calls.join('\n').includes('星光') && !calls.join('\n').includes('rm -rf'), 'nobody\'s words are on a command line');
     const sent = JSON.parse(fs.readFileSync(log + '.file.json', 'utf8'));
     assert.deepEqual(library.validatePackage(withoutSubmission(JSON.parse(text(sent.content)))), pkg, 'exactly the reviewed package is sent');
-    assert.match(fs.readFileSync(log + '.pr.md', 'utf8'), /请维护方审查后再合并/);
+    const pr = JSON.parse(fs.readFileSync(log + '.pr.json', 'utf8'));
+    assert.match(pr.body, /请维护方审查后再合并/);
+    assert.deepEqual([pr.title, pr.head, pr.base], ['[模块] ' + pkg.name, 'alice:' + branch, 'main']);
     // the owner shares to their own repository without a fork; an existing branch is fine
     fs.writeFileSync(log, '');
     fakeGh(bin, log, { login: 'kissmvp8-afk', refExists: true });
     await share.upload(pkg, { submission: submission('module'), resolve, sleep: async () => {} });
     const own = fs.readFileSync(log, 'utf8');
-    assert.ok(!own.includes('[fork]') && own.includes('[--head] [' + branch + ']'));
+    assert.ok(!own.includes('[fork]'));
+    assert.equal(JSON.parse(fs.readFileSync(log + '.pr.json', 'utf8')).head, branch);
     // not signed in, or no program at all: a plain message, nothing sent
     fakeGh(bin, log, { authed: false });
     await assert.rejects(share.upload(pkg, { submission: submission('module'), resolve, sleep: async () => {} }), /请先登录 GitHub/);
@@ -320,7 +322,8 @@ test('sharing a role: desensitized like a module, then uploaded as roles/<id>.js
     const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
     const branch = 'role-' + result.role.id.slice(2);
     assert.ok(calls.some(c => c.includes(`[repos/alice/Yu-Gong/contents/roles/${result.role.id}.json]`)));
-    assert.ok(calls.some(c => c.includes(`[--head] [alice:${branch}] [--title] [新角色 ${result.role.id}]`)));
+    assert.deepEqual(JSON.parse(fs.readFileSync(log + '.pr.json', 'utf8')).title, '[角色] ' + result.role.name);
+    assert.equal(JSON.parse(fs.readFileSync(log + '.pr.json', 'utf8')).head, 'alice:' + branch);
     assert.ok(!calls.join('\n').includes('安全审查员'), 'nobody\'s words are on a command line');
     const sent = JSON.parse(text(JSON.parse(fs.readFileSync(log + '.file.json', 'utf8')).content));
     assert.deepEqual(library.validateRole(withoutSubmission(sent)), customRoles.normalize(result.role), 'exactly the reviewed role is sent');

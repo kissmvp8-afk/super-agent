@@ -7,8 +7,8 @@ import contract from './submission.cjs';
 export const LABEL = 'ready-for-maintainer-review';
 export const CONTEXT = 'public-submission';
 
-export function assess(files, body, fork) {
-  const errors = [], accepted = [];
+export function assess(files, body, fork, title) {
+  const errors = [], accepted = [], kinds = [];
   let descriptions;
   try { descriptions = contract.blocks(body); }
   catch { return { accepted, errors: [{ file: 'PR', field: 'submission', reason: 'PR 描述里的提交说明不是合法 JSON' }] }; }
@@ -20,6 +20,7 @@ export function assess(files, body, fork) {
     }
     if (status !== 'added') { errors.push({ file: filename, field: 'path', reason: '分享只能新增文件，不能覆盖或删除已收录的内容' }); continue; }
     const type = { modules: 'module', roles: 'role', lessons: 'lesson' }[filename.split('/')[0]];
+    kinds.push(type);
     let info;
     try {
       info = type === 'lesson' ? contract.readLesson(raw.toString('utf8')).submission : JSON.parse(raw.toString('utf8')).submission;
@@ -39,6 +40,8 @@ export function assess(files, body, fork) {
     try { accepted.push(checkFile(filename, raw)); }
     catch (error) { errors.push({ file: filename, field: 'content', reason: error.message }); }
   }
+  // Title and batch rules only apply to shares; a maintainer's code PR has no shared files.
+  if (kinds.length) errors.push(...contract.titleIssues(title, kinds).map(e => ({ file: 'PR', ...e })));
   return { accepted, errors };
 }
 
@@ -70,9 +73,9 @@ export async function review({ api, repo, number }) {
       file.raw = Buffer.from(blob.content, 'base64');
     }
   }
-  const result = assess(files, pr.body || '', pr.head.repo.full_name !== repo);
+  const result = assess(files, pr.body || '', pr.head.repo.full_name !== repo, pr.title);
   const current = await api(`/repos/${repo}/pulls/${number}`);
-  if (current.head.sha !== pr.head.sha || current.body !== pr.body || current.state !== 'open') return;
+  if (current.head.sha !== pr.head.sha || current.body !== pr.body || current.title !== pr.title || current.state !== 'open') return;
   const passed = result.errors.length === 0;
   const state = passed ? 'ready' : 'rejected';
   const report = { head: pr.head.sha, bodyHash: contract.bodyHash(pr.body), state, errors: result.errors };
