@@ -2,7 +2,6 @@
 
 // Models suggest the next turn. Only the card and the user's own words can authorize a handoff.
 const { fields, DISTRICT } = require('./guide-experts');
-const { tokenize } = require('./neighborhood-guild');
 const { noteName } = require('./obsidian');
 const TEMPLATES = ['build', 'survey', 'research', 'writing'];
 const { role } = require('./roles');
@@ -10,6 +9,18 @@ const delegated = (text) =>
   /^(?:那就|这些|这次|剩下的|剩下的都|都|先)?(?:你(?:来)?定(?:吧|就好)?|你决定(?:吧)?|按你的(?:猜测|建议)(?:来)?)[。！!\s]*$/.test(
     text,
   );
+const consentWords = /^(?:嗯+|好(?:的|吧)?|可以|行|同意|没问题|对|确认|就按(?:这个|你说的|上面|之前的)(?:来|定|办)|按你的建议(?:来|定)?|你(?:来)?定(?:吧)?|你决定(?:吧)?)(?:[，,、。\s！!]+|$)/;
+function agrees(text) {
+  const clean = String(text || '').trim();
+  return clean && !/[?？不没未别]|但|除非|等一等|取消|改成|改为|暂缓|而是/.test(clean.replace(/没问题/g, '')) &&
+    (delegated(clean) || consentWords.test(clean) || /(?:我(?:也)?同意|同意(?:上述|上面的|这个|你的)建议|(?:就|都)按(?:之前|上面|你说|你提议)的(?:来|定|办)|(?:交给你|由你)(?:来)?定)/.test(clean));
+}
+function supportedNumbers(value, evidence) {
+  const numbers = s => (String(s).replace(/百分之\s*(\d+(?:\.\d+)?)/g, '$1%')
+    .replace(/(\d)\s+%/g, '$1%').match(/[+-]?\d+(?:\.\d+)?%?/g) || []);
+  const available = new Set(numbers(evidence));
+  return [value].flat().every(v => numbers(v).every(n => available.has(n)));
+}
 const casual = (text) =>
   /^(?:嗯+|好(?:的|了)?|谢谢(?:你)?|辛苦了|你好|早上好|晚安|哈哈+|随口一说|先不聊了|回头再说)[。！!～\s]*$/.test(
     text,
@@ -171,7 +182,7 @@ function prompt({ text, card, guide, shared, projects, otherCards, history, corr
       '如果一句话里同时提到目标与数据集/论文/仓库/链接等参考来源，必须拆开：目标放 success，数据集或资料线索放 sources（数组，每项 {value,quote}，不确定时保留“待核实/可能”），绝不要把数据集来源混进 success。' +
       '合理默认建议放 guesses，在 reply 里向用户解释，不要伪称用户说过；对已有字段提补充或修改建议时（如给 success 加第二条标准）也要写进 guesses。用户明确让你决定时，补齐合理默认值，并返回 accept:{mode:"delegate",fields:[委托决定的字段],quote:本轮委托原话}；' +
       '用户同意先前的建议时返回 accept:{mode:"confirm",fields:[本轮确认的字段],quote:本轮确认原话}。必须结合上下文理解确认/否定/委托，只提问不算确认；不能因为聊了几轮就自动采用猜测。' +
-      '尽量少问，能猜的先提出建议，一次只问最关键的一两件。必须项未齐不声称已可建项目。若用户换聊一个无关的新想法，返回 new:true，不能覆盖原卡。纠正上次猜测时说明 correction。' +
+      '尽量少问，能猜的先提出建议，一次只问最关键的一两件。项目卡由用户点下方按钮交给规划，你不能宣称已经交给规划或正在出大纲。必须项未齐就说明真实缺项。若用户换聊一个无关的新想法，返回 new:true，不能覆盖原卡。纠正上次猜测时说明 correction。' +
       '用 extra 返回手写必须项的逐字依据，格式 {清单原文:本轮引文}。',
     '目标楼只可选已有项目 id，新项目用 null。研究课题用 research:true。给现有楼另加一层时用 addFloor（模板），' +
       '仅确有需要时建议专家。项目之间只提供整理过的成果。红线和付费批准不会委托给总管。',
@@ -233,21 +244,32 @@ function fact(key, v) {
   return short(v) || null;
 }
 function shownInPrev(val, prevReply, existingValues = []) {
-  const prevNorm = normFact(prevReply);
+  // Ignore a redundant parenthetical expansion and a redundant verb before a math sign.
+  // Matching the whole proposal preserves direction, units and hard requirements.
+  const normalize = s => normFact(String(s).replace(/[（(]([a-z]{2,8})[）)](?=[^。！？\n]{0,20}\1\b)/gi, ''))
+    .replace(/达到(?=[≥≤<>])/g, '');
+  const prevNorm = normalize(prevReply);
   if (!prevNorm) return false;
   const existingNorms = [existingValues].flat().filter(Boolean).map(normFact);
   return [val].flat().every((s) => {
-    const sn = normFact(s);
+    const sn = normalize(s);
     if (!sn) return false;
-    if (existingNorms.some((en) => en === sn || en.includes(sn) || sn.includes(en))) return true;
-    const nums = s.match(/\d+(?:\.\d+)?/g) || [];
-    if (!nums.every((n) => prevReply.includes(n))) return false;
-    if (prevNorm.includes(sn)) return true;
-    const toks = [...tokenize(s)].filter((t) => t.length >= 2);
-    if (!toks.length) return false;
-    const hits = toks.filter((t) => prevNorm.includes(t.toLowerCase())).length;
-    return hits >= Math.max(2, Math.ceil(toks.length * 0.5));
+    if (existingNorms.includes(normFact(s))) return true;
+    if (!supportedNumbers(s, prevReply)) return false;
+    const at = prevNorm.indexOf(sn);
+    return at >= 0 && !/(?:不|未|禁止|不得|无需|不可)$/.test(prevNorm.slice(0, at));
   });
+}
+function handoffReply(card, input) {
+  if (card.status && card.status !== 'open') return input;
+  const claim = /建成项目|建楼|开工|(?:交给|转交|转给)(?:了)?(?:大纲)?规划|出大纲|在规划|已(?:经)?规划|开始规划|进入规划|已(?:经)?齐|都齐(?:了)?/;
+  const parts = input.split(/(?<=[。！!？?；;\n])/);
+  const rest = parts.filter(s => !claim.test(s)).join('').trim();
+  if (rest === input.trim() && (card.missing.length || !card.scope || card.kind !== 'project' || card.uncertain || card.redirect && !card.redirect.choice || /点.*按钮/.test(input))) return input;
+  if (!card.scope && card.kind !== 'project') return rest || (card.missing.length ? '还差「' + card.missing.join('」「') + '」。' : '请点卡片下方的按钮确认。');
+  const cue = card.missing.length ? '项目卡还差「' + card.missing.join('」「') + '」，补齐后点卡片底部的按钮才会真正交给规划。'
+    : '项目卡 4 项已齐，点下方按钮即可正式交给规划。';
+  return [rest, cue].filter(Boolean).join('\n');
 }
 function mergeSuccess(existing, incoming) {
   const out = [];
@@ -272,7 +294,8 @@ function apply(card, text, model, guide, projects, scope, available, history = [
   card.uncertain = model.uncertain === true;
   if (model.reason) card.relationReason = model.reason.trim();
   if (card.uncertain) {
-    card.last = keepQuestions(model.reply, 1);
+    card.missing = missing(card, guide.checks);
+    card.last = handoffReply(card, keepQuestions(model.reply, 1));
     return;
   }
   card.sources ||= [];
@@ -290,7 +313,7 @@ function apply(card, text, model, guide, projects, scope, available, history = [
     for (const item of model.sources) {
       const q = typeof item === 'string' ? item : item?.quote;
       const v = short(typeof item === 'string' ? item : item?.value || q, 200);
-      if (v && quotedInCard(q) && (v.match(/\d+(?:\.\d+)?/g) || []).every((n) => q.includes(n)))
+      if (v && quotedInCard(q) && supportedNumbers(v, q))
         addSources(card, [v]);
     }
   }
@@ -301,50 +324,30 @@ function apply(card, text, model, guide, projects, scope, available, history = [
       continue;
     }
     const item = model.facts?.[key], val = fact(key, item?.value);
-    if (val && quotedInCard(item?.quote) &&
-        [val].flat().every((s) => (s.match(/\d+(?:\.\d+)?/g) || []).every((n) => item.quote.includes(n)))) {
-      // Hard requirements retain the user's words if a proposed rewrite changes their meaning.
+    if (val && quotedInCard(item?.quote) && !agrees(item.quote) && supportedNumbers(val, item.quote)) {
       card.facts[key] = { value: closeToQuote(val, item.quote) ? val : fact(key, item.quote), source: '用户说的', quote: item.quote };
-    } else if (val && quoted(text, item?.quote) && prevLast && shownInPrev(val, prevLast, card.facts[key]?.value)) {
-      if (key === 'success' && card.facts.success?.value) {
-        const merged = mergeSuccess(card.facts.success.value, val);
-        if (merged) card.facts.success = { value: merged, source: '用户确认', quote: item.quote };
-      } else {
-        card.facts[key] = { value: val, source: '用户确认', quote: item.quote };
-      }
     }
     const g = fact(key, model.guesses?.[key]);
     if (g) card.guesses[key] = g;
   }
   const accept = model.accept;
-  if (['confirm', 'delegate'].includes(accept?.mode) && quoted(text, accept.quote) && Array.isArray(accept.fields)) {
-    for (const key of accept.fields) {
-      if (!Object.hasOwn(fields, key) || (correction && model.facts?.[key] === null)) continue;
-      if (accept.mode === 'delegate') {
-        if (card.facts[key]) continue;
-        const value = card.guesses[key];
-        if (value) card.facts[key] = { value, source: '总管定的，可改', quote: accept.quote };
-        continue;
-      }
-      // confirm: allow confirming a prior guess even when the field already has earlier items (e.g. appending a 2nd success criterion),
-      // or a suggestion explicitly shown to the user in the previous turn's reply (`prevLast`).
-      let candidate = prior[key] || null;
-      if (!candidate) {
-        const proposed = fact(key, model.facts?.[key]?.value) || card.guesses[key] || null;
-        if (proposed && shownInPrev(proposed, prevLast, card.facts[key]?.value)) candidate = proposed;
-      }
-      if (!candidate) continue;
+  if (agrees(text)) {
+    const explicit = ['confirm', 'delegate'].includes(accept?.mode) && Array.isArray(accept.fields);
+    for (const key of Object.keys(fields)) {
+      const item = model.facts?.[key];
+      if (explicit ? !accept.fields.includes(key) : !quoted(text, item?.quote)) continue;
+      if (correction && item === null) continue;
       const existing = card.facts[key];
-      // Never let an agreement overwrite what the user said in this same turn, and only replace or extend an
-      // existing answer with a suggestion that was actually shown in the previous reply (not a stale guess).
-      if (existing && existing !== factsBefore[key]) continue;
-      if (existing && !shownInPrev(candidate, prevLast, key === 'success' ? existing.value : [])) continue;
-      if (key === 'success' && card.facts.success?.value) {
-        const merged = mergeSuccess(card.facts.success.value, candidate);
-        if (merged) card.facts.success = { value: merged, source: '用户确认', quote: accept.quote };
-      } else {
-        card.facts[key] = { value: candidate, source: '用户确认', quote: accept.quote };
-      }
+      if (existing !== factsBefore[key]) continue;
+      const proposed = fact(key, item?.value) || card.guesses[key];
+      const candidate = prior[key] || proposed;
+      if (!candidate) continue;
+      const newValues = [candidate].flat().filter(v => ![existing?.value].flat().includes(v));
+      if (!supportedNumbers(newValues, prevLast + '\n' + text)) continue;
+      if ((!prior[key] || existing) && !shownInPrev(candidate, prevLast, key === 'success' ? existing?.value : [])) continue;
+      const value = key === 'success' ? mergeSuccess(existing?.value, candidate) : candidate;
+      if (value) card.facts[key] = { value, source: accept?.mode === 'delegate' ? '总管定的，可改' : '用户确认',
+        quote: quoted(text, accept?.quote) ? accept.quote : text };
     }
   }
   for (const rule of guide.checks.filter((r) => r.level === 'must' && !r.rule)) {
@@ -390,13 +393,7 @@ function apply(card, text, model, guide, projects, scope, available, history = [
     .map((p) => ({ id: p.id, name: p.name }));
   card.missing = missing(card, guide.checks);
   card.asked = Object.hasOwn(fields, model.ask) && !card.facts[model.ask] ? model.ask : null;
-  let reply = short(model.reply, 1400);
-  // Still missing something: the AI's answer is kept, but not a sentence saying it can be built or started now (it cannot yet).
-  if (card.missing.length && /建成项目|建楼|开工/.test(reply)) {
-    reply = reply.split(/(?<=[。！!？?\n])/).filter((s) => !/建成项目|建楼|开工/.test(s)).join('').trim()
-      || '记下了。还差「' + card.missing.slice(0, 2).join('」「') + '」，说清楚就能往下走。';
-  }
-  card.last = reply;
+  card.last = handoffReply(card, short(model.reply, 1400));
 }
 
 function background(card) {

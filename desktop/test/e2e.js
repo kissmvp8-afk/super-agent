@@ -1285,7 +1285,7 @@ read answer
       'onPlannerProgress', 'onPreviewChanged', 'onProvidersBroken', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit',
       'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openPatrolDisk',
       'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
-      'phoneRemoteOpen', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'publicRoles',
+      'phoneRemoteOpen', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
       'redoSynthesis', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
       'reopenFloor', 'reportClientError', 'reportDiff', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',

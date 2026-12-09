@@ -157,6 +157,20 @@ let updateQueue = null;         // several installs and updates, at most three a
 // Updates still going: written down so that, if the app is closed part way, the next start checks those programs (updates.pendingStore).
 const updatesPending = updates.pendingStore(path.join(app.getPath('userData'), 'updates-pending.json'));
 let quittingMidUpdate = false;  // the person chose to quit while an update was running
+const { PlanningProgress, reviewRunner } = require('./planning-progress');
+const planningProgress = new PlanningProgress({
+  providerName: id => providers.provider(id).name,
+  emit: (payload, key, event) => {
+    if (event === 'output') sendProgress('outline:progress', key, payload);
+    else {
+      const pending = progressPending.get(key);
+      clearProgress(key);
+      if (pending) send('outline:progress', pending.payload);
+      send('outline:progress', payload);
+      tellPhone('outline', payload.request);
+    }
+  },
+});
 const planning = new Map();     // request id (or request id + NUL + AI id, for a second opinion) -> AbortController of the AI running for it
 let worker = null;              // the requests being worked on (worker.js), each with its modules side by side
 let permits = null;             // what the user approved, their habits and the quota throttle (permits.js)
@@ -381,7 +395,7 @@ function directoryExists(folder) {
 function projectInfo() {
   const folder = settings.project;
   if (!folder || !directoryExists(folder)) return null;
-  return { folder, name: path.basename(folder) || folder };
+  return { folder, id: projectId(folder), name: path.basename(folder) || folder };
 }
 
 function ready(id) {
@@ -506,6 +520,7 @@ function send(channel, payload) {
 function sendProgress(channel, key, payload) {
   const entry = progressPending.get(key);
   if (entry) {
+    if (channel === 'outline:progress' && entry.payload.text) payload = { ...payload, text: (entry.payload.text + (payload.text || '')).slice(-4000) };
     entry.channel = channel;
     entry.payload = payload;
     return;
@@ -776,7 +791,12 @@ async function runAI(id, prompt, options = {}) {
   if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model drives them (hover in 整栋楼)
   const told = { ...options, onModelFallback: info => { tellModelFallback(info); options.onModelFallback?.(info); } };
   let monitored = activity ? { ...told,
-    onStart: () => { activity.lastActivity = Date.now(); activeOfficeSteps.add(activity); options.onStart?.(); },
+    onStart: () => {
+      activity.startedAt = activity.lastActivity = Date.now();
+      activeOfficeSteps.add(activity);
+      if (activity.step === 'mock-review') send('floors:changed', { folder: activity.folder, request: activity.request });
+      options.onStart?.();
+    },
     onProgress: chunk => { activity.lastActivity = Date.now(); options.onProgress?.(chunk); },
   } : told;
   // A coordinator answering the person (doing.track): what this run does shows as its 「正在…」 line.
@@ -811,6 +831,7 @@ async function runAI(id, prompt, options = {}) {
     throw error;
   } finally {
     if (activity) activeOfficeSteps.delete(activity);
+    if (activity?.step === 'mock-review') send('floors:changed', { folder: activity.folder, request: activity.request });
     if (metering) {
       const how = { model: options.model ?? null, effort: options.effortRecord?.sent ?? null, mode: options.mode || 'plan', ok: ran };
       liveQuota.read(id).then(() => quotaUsage.end(metering, liveQuota.reading(id), how), () => quotaUsage.end(metering, null, how));
@@ -1522,16 +1543,18 @@ function registerActions() {
   }
   handle('outline:state', async request => {
     if (typeof request !== 'string') throw new Error('refused');
-    const state = await outlineFor(projectInfo().folder, request);
+    const folder = projectInfo().folder;
+    const state = await outlineFor(folder, request);
     const plan = settings.roles.plan;
     const planner = plan;
-    const critics = [...planning.keys()].filter(k => k.startsWith(request + '\u0000')).map(k => k.split('\u0000')[1]);
-    return { ...state, running: planning.has(request) || critics.length > 0, critics, planner, reviewer: plan ? critic(plan) : null,
+    const progress = planningProgress.snapshot(folder, request);
+    const critics = [...planning.keys()].filter(k => planning.get(k).folder === folder && k.startsWith(request + '\u0000')).map(k => k.split('\u0000')[1]);
+    return { ...state, running: Boolean(progress), progress, critics, planner, reviewer: plan ? critic(plan) : null,
       agents: agentsShown(), attachments: attachments ? attachments.list(request) : [],
-      lane: projectStore.fastLane(projectInfo().folder, request) ? 'fast' : 'plan' };
+      lane: projectStore.fastLane(folder, request) ? 'fast' : 'plan' };
   });
 
-  async function reviewOutline(folder, request, job, output, context, signal, area = null) {
+  async function reviewOutline(folder, request, job, output, context, signal, progress, area = null) {
     const plannerId=job.provider;
     const proposal = await callIn(folder, 'outline.review_input', { request, output });
     const seat = building.offices.panel(job,folder);
@@ -1543,10 +1566,10 @@ function registerActions() {
     };
     const result = await planningReview.convene({ planner:plannerId, ...seat, proposal, context, outline:true, arbitrate:settings.autopilot,
       validate: plan => Array.isArray(plan?.modules) && plan.modules.length > 0, apply,
-      run: async (provider, prompt) => (await runAI(provider, prompt, {
+      run: reviewRunner(runAI, progress, plannerId, provider => ({
         folder, signal, secret:secretOf(provider), model:provider===plannerId ? job.model : providers.modelFor(provider,'hard'),
         activity:{folder,request,step:'review',name:area ? '拆模块会审' : '大纲会审'}, purpose:area ? '拆模块会审' : '大纲会审',
-      })).tail,
+      })),
     });
     return {output:'<<<OUTLINE_JSON\n' + JSON.stringify(result.proposal) + '\nOUTLINE_JSON>>>',
       panel:{review:result.review, changes:result.changes,
@@ -1555,39 +1578,40 @@ function registerActions() {
 
   // Refine each area under its own lock. The project planner and an independent critic
   // settle its design before applying just those modules to the newest outline.
-  async function refineArea(request, area) {
+  async function refineArea(request, area, folder = projectInfo()?.folder) {
     if (typeof area !== 'string' || !area || area.length > 20) throw new Error('refused');
     if (planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
     const key = request + '\u0000refine:' + area;
     if (planning.has(key)) throw new Error('「' + area + '」正在细化，请稍等');
-    const state = await backendCall('outline.state', { request });
-    const outline = state && state.latest && state.latest.outline;
-    const part = outline && outline.scale && outline.scale.areas.find(a => a.name === area);
-    const first = part && outline.modules.find(m => m.folder === part.folders[0]);
-    if (!first || !first.dispatch) throw new Error('这部分还没分配由谁来写');
-    const folder = projectInfo().folder;
-    const ask = await callIn(folder, 'outline.prompt', { request, kind: 'refine', area });
     const controller = new AbortController();
-    controller.folder = projectInfo()?.folder;
+    controller.folder = folder;
     planning.set(key, controller);
+    const progress = planningProgress.begin(folder, request, key, 'refine');
     try {
+      const state = await callIn(folder, 'outline.state', { request });
+      const outline = state?.latest?.outline;
+      const part = outline?.scale?.areas.find(a => a.name === area);
+      const first = part && outline.modules.find(m => m.folder === part.folders[0]);
+      if (!first?.dispatch) throw new Error('这部分还没分配由谁来写');
+      const ask = await callIn(folder, 'outline.prompt', { request, kind: 'refine', area });
       const {job,result} = await building.offices.withLead('algorithm', job=>runAI(job.provider, ask.prompt, {
         folder, purpose: '细化大纲 · ' + area, secret: secretOf(job.provider), signal: controller.signal, model: job.model,
         stageRefs: dir => attachments ? attachments.stageInto(request, dir) : '',
-        onProgress: text => sendProgress('outline:progress', 'outline:' + request, { request, text: String(text).slice(-4000) }),
+        onProgress: progress.stage('refine', job.provider),
       }));
-      const reviewed = await reviewOutline(folder, request, job, result.tail, '本次细化分区：' + area + '\n' + JSON.stringify({goal:outline.goal, contracts:outline.contracts, area:part}), controller.signal, area);
+      const reviewed = await reviewOutline(folder, request, job, result.tail, '本次细化分区：' + area + '\n' + JSON.stringify({goal:outline.goal, contracts:outline.contracts, area:part}), controller.signal, progress, area);
+      progress.stage('store');
       return await callIn(folder, 'outline.store', { request, kind: 'refine', area, provider: job.provider, ...reviewed });
     } finally {
-      clearProgress('outline:' + request);
       planning.delete(key);
+      progress.finish();
     }
   }
 
   // Planning runs one at a time per request; second opinions ("挑毛病") can be asked of several AIs at once, each under its own key.
   async function runOutline(request, kind, note, who, folder, decisions, userWords = note) {
     if (typeof request !== 'string' || !['draft', 'revise', 'critique', 'refine'].includes(kind)) throw new Error('refused');
-    if (kind === 'refine') return refineArea(request, who);
+    if (kind === 'refine') return refineArea(request, who, folder || projectInfo()?.folder);
     const busy = planning.has(request) || [...planning.keys()].some(k => k.startsWith(request + '\u0000'));
     if (kind !== 'critique' && busy) throw new Error('这条需求正在规划中，请稍等');
     if (kind === 'critique' && planning.has(request)) throw new Error('这条需求正在规划中，请稍等');
@@ -1610,7 +1634,7 @@ function registerActions() {
     const controller = new AbortController();
     controller.folder = project.folder;
     planning.set(key, controller);   // taken before the preparation, so a second click cannot start a second planner
-    tellPhone('outline', request);
+    const progress = planningProgress.begin(project.folder, request, key, kind);
     try {
       if (kind === 'critique') {
         const latest = await callIn(project.folder, 'outline.state', {request});
@@ -1635,15 +1659,15 @@ function registerActions() {
       let usedJob, result;
       const activity = { folder: project.folder, request, step: kind, name: kind === 'critique' ? '审查大纲' : '拟定大纲' };
       const stageForPlan = dir => (attachments ? attachments.stageInto(request, dir) : '');
-      const run=job=>runAI(job.provider,ask.prompt,{
+      const run = (job, prompt = ask.prompt) => runAI(job.provider, prompt, {
         activity, secret:secretOf(job.provider),signal:controller.signal,model:job.model,
         purpose:path.basename(project.folder)+' · '+(kind==='critique'?'审查大纲':'拟定大纲')+' · '+request,stageRefs:stageForPlan,
-        onProgress:text=>sendProgress('outline:progress','outline:'+request,{request,text:String(text).slice(-4000)}),
+        onProgress: progress.stage(kind === 'critique' ? 'critique' : 'draft', job.provider),
       });
       if(kind==='critique') {
         usedJob={provider:id,model:providers.modelFor(id,'hard')};
         result=await run(usedJob);
-      } else ({job:usedJob,result}=await building.offices.withLead('algorithm',run,leadership));
+      } else ({job:usedJob,result}=await building.offices.withLead('algorithm', job => run(job), leadership));
       const usedId=usedJob.provider;
       const scoreFor = async output => {
         if (kind !== 'draft' && kind !== 'revise') return;
@@ -1667,18 +1691,16 @@ function registerActions() {
       const storeOutline = async output => {
         if (kind !== 'critique' && lists.professional !== modeFor(project.folder, request)) throw new Error('规划期间专业模式设置已变化，请重新规划');
         const reviewed = kind === 'critique' ? {output}
-          : await reviewOutline(project.folder, request, usedJob, output, item.text, controller.signal);
+          : await reviewOutline(project.folder, request, usedJob, output, item.text, controller.signal, progress);
         await scoreFor(reviewed.output);
+        progress.stage('store', null, kind === 'critique' ? '保存大纲点评' : undefined);
         return callIn(project.folder,'outline.store',{request,kind,provider:usedId,...reviewed,version:ask.version,...lists});
       };
       let stored;
       try { stored = await storeOutline(result.tail); }
       catch (error) {
         if (!['draft','revise'].includes(kind) || !/还没有给这条成功标准安排验收|总管已经问过|两个模块负责同一件事/.test(error.message)) throw error;
-        const repair = await runAI(usedId,ask.prompt + '\n上次的大纲需要改一处：' + error.message + '\n' + result.tail.slice(-12000),{
-          activity,secret:secretOf(usedId),signal:controller.signal,model:usedJob.model,
-          purpose:path.basename(project.folder) + ' · 按已定背景修正大纲',stageRefs:stageForPlan,
-        });
+        const repair = await run(usedJob, ask.prompt + '\n上次的大纲需要改一处：' + error.message + '\n' + result.tail.slice(-12000));
         stored = await storeOutline(repair.tail);
       }
       if (notifier) {
@@ -1687,9 +1709,8 @@ function registerActions() {
       }
       return usedId !== id ? { ...stored, switchedFrom: id, switchedTo: usedId } : stored;
     } finally {
-      clearProgress('outline:' + request);
       planning.delete(key);
-      tellPhone('outline', request);
+      progress.finish();
     }
   }
   handle('outline:run', (request, kind, note, who, decisions, userWords) => runOutline(request, kind, note, who, null, decisions, userWords));
@@ -2072,9 +2093,10 @@ function registerActions() {
     },
     answerResearch: (...args) => answerExperiment(building.research, ...args),
     outlineState: async (request, folder) => {
-      const state = await outlineFor(folder || projectInfo()?.folder, request);
-      const critics = [...planning.keys()].some(k => k.startsWith(request + '\u0000'));
-      return { ...state, running: planning.has(request) || critics };
+      folder ||= projectInfo()?.folder;
+      const state = await outlineFor(folder, request);
+      const progress = planningProgress.snapshot(folder, request);
+      return { ...state, running: Boolean(progress), progress };
     },
     startWords,
     approveOutline: async (request, { version, scope }, folder) => {
@@ -2205,7 +2227,8 @@ function registerActions() {
       return confirmExternal('允许这一次将卡片和总管笔记写入 Obsidian？',
         (card.status === 'archived' ? '把原卡移入归档：' : '同步：') + card.title + '\n' + roots.join('\n'));
     },
-    model:async (prompt,scope,readable = () => true,{light = false, text = '', turns = 0, attachmentKey = null, priorAttachmentKey = null} = {}) => {
+    parseDiagnostic: meta => diagnosticsLog.record('idea_parse_retry', { meta }),
+    model:async (prompt,scope,readable = () => true,{light = false, escalate = false, text = '', turns = 0, attachmentKey = null, priorAttachmentKey = null} = {}) => {
       const folder = scope && folderForIdea(scope);
       const turnText = text || (/本轮用户原话\s+"([\s\S]*?)"(?:\n|$)/.exec(prompt)?.[1] || '');
       const turnRoute = coordinator.classifyCoordinatorTurn(turnText, { hasImages: [attachmentKey,priorAttachmentKey].some(key => key && attachments.hasImages(key)), turns: turns || (light ? 1 : 0) });
@@ -2216,12 +2239,22 @@ function registerActions() {
       // Follow-ups still need AI interpretation. Short context can use the same provider's light model on the fast tier,
       // unless the person picked this project's coordinator model themselves.
       const chosen = folder && projectStore.get(folder)?.coordinatorModel;
-      const modelOf = j => (light && turnRoute.tier === 'fast' && !chosen ? providers.modelFor(j.provider,'light') || j.model : j.model);
+      const modelOf = j => (!escalate && light && turnRoute.tier === 'fast' && !chosen ? providers.modelFor(j.provider,'light') || j.model : j.model);
+      let timedOut = false, sawOutput = false;
       const ask = async j => {
-        const out = (await runAI(j.provider,prompt,{folder,...chatReferenceOptions(attachmentKey,j.provider,priorAttachmentKey),model:modelOf(j),secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000,purpose:scope ? '项目总管讨论想法' : '小区总管讨论想法'})).tail;
-        return out && readable(out) ? out : null;
+        try {
+          const { tail } = await runAI(j.provider, prompt, { folder, ...chatReferenceOptions(attachmentKey, j.provider, priorAttachmentKey),
+            model: modelOf(j), secret: secretOf(j.provider), timeout: turnRoute.tier === 'deep' ? 90000 : 60000,
+            purpose: scope ? '项目总管讨论想法' : '小区总管讨论想法' });
+          if (tail) sawOutput = true;
+          return tail && readable(tail) ? tail : null;
+        } catch (error) {
+          if (/timeout|timed out|超时|太久/i.test(error?.message)) timedOut = true;
+          throw error;
+        }
       };
       const got = await replyWithRelay(job, failed => coordinatorJobFor(folder, [failed], routeOpts), ask);
+      if (!got && timedOut && !sawOutput) throw new Error('模型超时');
       return got ? {output:got.value,by:providers.provider(got.job.provider).name} : null;
     },
     plant:ideaActions.planter({building,backend:requireBackend,folderFor:folderForIdea,home:()=>path.join(app.getPath('documents'),'Super Agent 项目'),
@@ -2661,7 +2694,7 @@ function registerActions() {
   const knownFolder = folder => typeof folder === 'string' && settings.projects.includes(folder) && directoryExists(folder);
 
   // Every request of a project folder, finished or not, with what the projects list shows of it.
-  function projectBrief(folder, items, unavailable = false, office = false) {
+  function projectBrief(folder, items, unavailable = false, office = false, enrich = true) {
     const live = office ? [...activeOfficeSteps].filter(s => s.folder === folder) : [];
     const views = items.map(item => ({
       ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
@@ -2674,8 +2707,11 @@ function registerActions() {
       ...projectStore.standing(folder), document: id => building.documents.get(id), research: id => {
         const state = building.research.get(id);
         return state?.folder === folder ? state : null;
-      }, running: id => Boolean(worker.current(id) || planning.has(id) || building.research.running(id)) });
-    brief.floors=brief.floors.map(view=>building.enrich(folder,floors.find(f=>f.id===view.id),view));
+      }, researchRunning: id => building.research.running(id),
+      running: id => Boolean(worker.current(id) || planning.has(id) || building.research.running(id)) });
+    const activities = [...activeOfficeSteps, ...building.documentActivity].filter(a => a.folder === folder);
+    brief.liveProgress = require('./project-live-progress').liveProgress(planningProgress.list(folder), brief.floors, activities);
+    if (enrich) brief.floors=brief.floors.map(view=>building.enrich(folder,floors.find(f=>f.id===view.id),view));
     return brief;
   }
   async function requestsIn(folder, items = null) {
@@ -2893,8 +2929,8 @@ function registerActions() {
   async function projectHubView(folder) {
     if (!folder || !projectStore) return null;
     const p = projectStore.get(folder);
-    const { overview } = await projectOverview(folder);
-    const avail = agents();
+    const { overview, requests } = await projectOverview(folder);
+    const { liveProgress } = projectBrief(folder, requests, false, false, false);
     const coordinatorJob = coordinatorJobFor(folder);
     return {
       folder,
@@ -2903,12 +2939,18 @@ function registerActions() {
       messages: projectMessages(folder),
       archived: Boolean(ideas.archived(projectId(folder))),
       busy: coordRunning.has(folder),
-      overview,
+      liveProgress, overview,
       coordinatorJob,
       agents: agentsShown(),
     };
   }
 
+  handle('project:live-progress', async () => {
+    const folder = projectInfo()?.folder;
+    if (!folder) return null;
+    const items = await phoneActions.listRequests(folder);
+    return { folder, liveProgress: projectBrief(folder, items, false, false, false).liveProgress };
+  });
   handle('project:hub', async () => {
     const project = projectInfo();
     if (!project) return null;

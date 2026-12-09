@@ -39,3 +39,5 @@
 ```sh
 node --test desktop/test/paper-submission-rebuttal.test.js desktop/test/paper-figures-checklists.test.js desktop/test/ai-disclosure-integrity.test.js desktop/test/paper-proof.test.js desktop/test/submission-paper.test.js desktop/test/research-topic-paper.test.js desktop/test/paper-repro.test.js
 ```
+
+总管在文稿起草、核稿、待核实证据和图表时显示当前步骤。`documentAction` 提供披露、报告清单及导出操作的起止状态，操作结束或失败即从进度条撤下。[文稿动作](../../../desktop/src/floor-actions.js) · [项目进度](../../../desktop/src/project-live-progress.js)

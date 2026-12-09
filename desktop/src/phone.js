@@ -142,10 +142,15 @@ const who = d => (d && typeof d.provider === 'string' ? { provider: d.provider, 
 const parts = list => (list || []).slice(0, 20).map(p => ({ name: String(p.name || ''), what: String(p.what || '') }));
 
 function outlineView(state) {
-  if (!state || !state.latest) return null;
+  const progress = state?.progress;
+  // The phone only needs the step, provider and clocks. Free-form model output stays on the computer.
+  const safe = progress && { phase: progress.phase, label: progress.label, providerName: progress.providerName,
+    stepIndex: progress.stepIndex, stepTotal: progress.stepTotal, startedAt: progress.startedAt,
+    phaseStartedAt: progress.phaseStartedAt, lastActivityAt: progress.lastActivityAt, summary: progress.label };
+  if (!state?.latest) return safe ? { running: true, version: null, modules: [], questions: [], progress: safe } : null;
   const o = state.latest.outline || {};
   return {
-    version: state.latest.version, approved: Boolean(state.approval), running: Boolean(state.running), goal: String(o.goal || ''),
+    ...(safe ? { progress: safe } : {}), version: state.latest.version, approved: Boolean(state.approval), running: Boolean(state.running), goal: String(o.goal || ''),
     ...(o.review ? { review: o.review } : {}),
     modules: (o.modules || []).map((m, i) => ({
       index: i, name: String(m.name || ''), what: String(m.what || ''),
@@ -927,7 +932,7 @@ class PhoneLink {
         const counts = new Map();
         for (const it of district.items) counts.set(it.project, (counts.get(it.project) || 0) + 1);
         const list = (await projectViews(a, raw, state)).map(({ id, name, current, archived, brief, views, working }) => {
-          if (brief) return { id, name, current, archived, total: brief.total, done: brief.done, waiting: counts.get(id) || 0, working: brief.working, brief: { ...districtBrief(brief), waiting:counts.get(id) || 0 } };
+          if (brief) return { id, name, current, archived, liveProgress: brief.liveProgress || [], total: brief.total, done: brief.done, waiting: counts.get(id) || 0, working: brief.working, brief: { ...districtBrief(brief), waiting:counts.get(id) || 0 } };
           return { id, name, current, archived, total: views.length, done: views.filter(v => v.stage === 'finished' || v.stage === 'applied').length,
             waiting: counts.get(id) || 0, working };
         });

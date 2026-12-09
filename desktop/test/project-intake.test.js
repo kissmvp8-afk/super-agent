@@ -289,7 +289,7 @@ test('用户选择继续新建后不归档、不转交，后续提示尊重决�
   // A model that proposes the old project again breaks the contract: it is an unreadable answer, not a user-facing rule.
   f.services.model=async (prompt,scope,validate)=>{
     const result=answer({kind:'route',target:f.oldId,reason:'还是旧课题的延伸。',reply:'要转回旧项目吗？'});
-    assert.throws(()=>validate(result.output),/继续新建/);
+    assert.equal(validate(result.output), null);
     return null;
   };
   const before=structuredClone(f.inbox.cards[prepared.id]);

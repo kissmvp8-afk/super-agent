@@ -270,6 +270,8 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onWorkEvent: callback => ipcRenderer.on('work:event', (_event, message) => callback(message)),
   onPermitsChanged: callback => ipcRenderer.on('permits:changed', (_event, message) => callback(message)),
   onWorkClosing: callback => ipcRenderer.on('work:closing', (_event, message) => callback(message)),
+  projectLiveProgress: () => ipcRenderer.invoke('project:live-progress'),
+  // Phase transitions and sanitized output share the existing planner subscription.
   onPlannerProgress: callback => ipcRenderer.on('outline:progress', (_event, message) => callback(message)),
   onTerminalData: callback => ipcRenderer.on('terminal:data', (_event, message) => callback(message)),
   onTerminalProgress: callback => ipcRenderer.on('terminal:progress', (_event, message) => callback(message)),

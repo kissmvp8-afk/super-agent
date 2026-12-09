@@ -35,3 +35,5 @@ node --test desktop/test/research-design-gates.test.js desktop/test/survey-provi
 ```
 
 升级依据与边界见 [自主科研查证](../../desktop-research-autonomy.md) 和 [两份资料逐项落地](../../desktop-research-methods.md)。`source-link.sourceKey` 统一来源身份，`research-evidence` 仍重导出以供原调用方使用，避免形成循环依赖。新一批证据回来后要重新点评，不能拿上一批的同意替代；主动检索也不能解除费用、事实、协议与项目写入约束。
+
+总管页和楼层页共用调研步骤，显示文献检索、方案比较、独立复核及待决定的环节。步骤编号随本次任务实际包含的深度调研与检索步骤计算。[楼层步骤](../../../desktop/src/floor-steps.js) · [项目进度](../../../desktop/src/project-live-progress.js)

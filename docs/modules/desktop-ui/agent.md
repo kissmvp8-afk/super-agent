@@ -40,3 +40,5 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 ```
 
 `talk-in-e2e.js` 使用本地替身 AI，冻结真实 Electron 动画的播放位置，检查重画时位置、缩放和透明度连续，以及排队、重复发送、历史阅读、视口裁剪、后台和减少动态效果。它不测真实设备帧率。动画节奏参考 [Apple HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)：短促、克制、可中断；不复刻系统私有的 iMessage 参数。
+
+大纲页用 `PlanningDisplay.outline` 显示实际阶段、模型、摘要与可折叠的脱敏日志。项目总管用 `PlanningDisplay.hub` 展示楼层决策和跳转入口。两处共用每秒刷新一次的时钟。用 `node desktop/test/planning-progress-e2e.js` 验证生产页面，系统安装的 Chromium 可通过 `CHROMIUM_PATH` 指定。[显示组件](../../../desktop/src/renderer/planning-progress.js) · [Chromium 验收](../../../desktop/test/planning-progress-e2e.js)

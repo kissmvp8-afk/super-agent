@@ -314,14 +314,14 @@ test('总管的回答读不懂时交给下一位；都失败时不生成卡片',
   const a = await inbox.turn({ text: '想做个记录喝水的东西' });
   assert.deepEqual(asked, ['Gemini', 'Claude']);
   assert.equal(a.by, 'Claude');
-  // nobody gave a readable answer: one round only, and the plain fallback is not signed by anyone
+  // Both the initial coordinator and the escalated retry must fail before reporting the card unchanged.
   asked.length = 0;
   services.model = async (p, scope, readable = () => true) => {
     asked.push('Gemini');
     return readable('好的，我想一想') ? { output: '好的，我想一想', by: 'Gemini' } : null;
   };
   await assert.rejects(inbox.turn({ text: '想做个记步数的东西' }), /请重试/);
-  assert.deepEqual(asked, ['Gemini']);
+  assert.deepEqual(asked, ['Gemini', 'Gemini']);
   assert.equal(inbox.list().length, 1);
 });
 test('详细需求的后续答案仍由 AI 理解，不再通过字数或两轮阈值凑齐卡片', async (t) => {
@@ -902,4 +902,97 @@ test('不确定归属时不改事实、不自动开工；错误关联编号直�
     await assert.rejects(inbox.turn({text:'先这样',ref:question.card}),/卡片|记录|项目|理由/);
     assert.equal(JSON.stringify(inbox.cards),before);
   }
+});
+
+function projectFixture(t) {
+  const f = fixture(t);
+  const seed = f.inbox.legacy({ name: '合成目录', core: '整理公开目录' });
+  const card = f.inbox.receive(f.inbox.cards[seed.id], '目录样本', f.projects[0].id);
+  return { ...f, card, scope: f.projects[0].id };
+}
+
+test('项目卡缺项或已齐但未确认时，回复不能声称已交给规划', t => {
+  const { inbox, card, scope } = projectFixture(t);
+  const raw = inbox.cards[card.id], guide = require('../src/idea-guide');
+  delete raw.facts.first;
+  const apply = reply => guide.apply(raw, '合成补充', { kind: 'idea', reply }, { checks: [] }, [], scope, []);
+  apply('参考目录已记下。我这就把项目卡交给规划去出大纲。');
+  assert.match(raw.last, /参考目录已记下/);
+  assert.match(raw.last, /项目卡还差「给谁用」/);
+  assert.doesNotMatch(raw.last, /我这就/);
+  for (const [key, value] of Object.entries(defaults)) raw.facts[key] = { value, source: '用户说的' };
+  apply('现在已经交给了规划，正在出大纲。');
+  assert.deepEqual(raw.missing, []);
+  assert.match(raw.last, /点下方按钮即可正式交给规划/);
+  assert.doesNotMatch(raw.last, /已经交给|正在出大纲/);
+  assert.equal(raw.status, 'open');
+});
+
+test('短确认/委托可恢复四项提议，改写的确认引文、遗漏引文和拒绝均按真实来源处理', t => {
+  const { inbox, card, scope } = projectFixture(t);
+  const guide = require('../src/idea-guide');
+  const guesses = { who:'读者', first:'浏览公开目录', skip:'个性推荐', success:['找到 3 条记录'] };
+  for (const mode of ['confirm', 'delegate']) {
+    const base = structuredClone(inbox.cards[card.id]);
+    delete base.facts.first;
+    base.guesses = guesses;
+    base.last = '给读者，先浏览公开目录，暂缓个性推荐，找到 3 条记录，可以吗？';
+    const text = mode === 'confirm' ? '好，就按这个定' : '你定吧';
+    const model = { kind:'idea', reply:'四项都齐了。', accept:{mode,fields:Object.keys(guesses),...(mode === 'confirm' ? {quote:'好的，就按这个定'} : {})},
+      facts:Object.fromEntries(Object.entries(guesses).map(([key,value]) => [key, {value,quote:text}])) };
+    const reduce = (c, words) => guide.apply(c, words, model, {checks:[]}, [], scope, []);
+    const no = structuredClone(base);
+    reduce(no,'好，但是先不要定'); assert.equal(no.facts.who, undefined);
+    const invented = structuredClone(base);
+    invented.guesses.success = ['找到 30 条记录'];
+    reduce(invented, text); assert.equal(invented.facts.success, undefined);
+    reduce(base,text);
+    for (const [key,value] of Object.entries(guesses)) {
+      assert.deepEqual(base.facts[key].value,value);
+      assert.equal(base.facts[key].source,mode === 'confirm' ? '用户确认' : '总管定的，可改');
+      assert.equal(base.facts[key].quote,text);
+    }
+  }
+});
+
+test('项目卡短资料补充在非法 JSON 后升档，第二次核验成功才写入来源', async t => {
+  const { services, inbox, card, scope } = projectFixture(t);
+  const options = [], reasons = [];
+  const text = '数据集来源在公开示例目录里';
+  services.parseDiagnostic = meta => reasons.push(meta);
+  services.model = async (prompt, _scope, readable, opts) => {
+    options.push(opts);
+    if (options.length === 1) { assert.equal(readable('broken synthetic output'), null); return null; }
+    assert.match(prompt, /JSON 格式不完整/);
+    return marked({ kind:'idea', reply:'已补入资料线索。', sources:[{value:'公开示例目录',quote:'公开示例目录'}] });
+  };
+  await inbox.turn({scope,text,ref:card});
+  assert.deepEqual(options.map(o=>[o.light,o.escalate]),[[true,false],[true,true]]);
+  assert.deepEqual(inbox.cards[card.id].sources,['公开示例目录']);
+  assert.deepEqual(reasons,[{attempt:1,reason:'JSON 格式不完整',projectCard:true}]);
+});
+
+test('两次结构校验失败只记录类别，项目卡的版本与内容保持完整', async t => {
+  const { services, inbox, card, scope } = projectFixture(t);
+  const before = structuredClone(inbox.cards[card.id]), reasons = [];
+  services.parseDiagnostic = meta => reasons.push(meta);
+  services.model = async (_prompt, _scope, readable) => {
+    const bad = marked({kind:'idea',new:true,reply:'这是合成示例。'}).output;
+    assert.equal(readable(bad),null); return null;
+  };
+  await assert.rejects(inbox.turn({scope,text:'一条简短补充',ref:card}), e =>
+    /项目卡.*缺少 reason.*项目卡没有改动/.test(e.message) && !/灵感卡/.test(e.message));
+  assert.deepEqual(inbox.cards[card.id],before);
+  assert.deepEqual(reasons.map(r => r.reason),['缺少 reason（关系判断理由）','缺少 reason（关系判断理由）']);
+});
+
+test('超时可重试，取消不会重新派给模型', async t => {
+  const { services, inbox, card, scope } = projectFixture(t);
+  let calls = 0;
+  services.model = async () => { calls++; throw Error('模型超时'); };
+  await assert.rejects(inbox.turn({scope,text:'公开目录补充',ref:card}), /项目卡.*模型超时.*项目卡没有改动/);
+  assert.equal(calls,2);
+  services.model = async () => { calls++; throw Error('已取消'); };
+  await assert.rejects(inbox.turn({scope,text:'公开目录补充',ref:card}), /已取消/);
+  assert.equal(calls,3);
 });

@@ -114,6 +114,7 @@
         </div>
         <div id="professional-offer-chat" class="habit-card" hidden></div>
         <div id="habit-chat" class="habit-card" hidden role="status"></div>
+        <section id="project-live-progress" class="project-live-progress" aria-label="正在推进" hidden></section>
         <div id="project-overview" class="project-overview" hidden aria-label="项目总览"></div>
         <div id="floor-note" class="fl-note" hidden></div>
         <ol id="messages" class="messages" aria-live="polite"></ol>
@@ -167,8 +168,9 @@
         </div>
       </div>
       <div id="outline-running" class="card running" hidden>
-        <span id="outline-running-text">正在规划……通常需要一到几分钟。</span>
-        <button id="outline-log-toggle" class="link">查看过程</button>
+        <strong id="outline-running-text">正在启动规划</strong>
+        <div id="outline-progress" hidden></div>
+        <button id="outline-log-toggle" class="link" aria-expanded="false" aria-controls="outline-log">查看原始过程</button>
         <button id="outline-cancel" class="link">取消</button>
         <pre id="outline-log" class="log" hidden></pre>
       </div>
@@ -492,6 +494,7 @@
   <script src="neighborhood.js"></script>
   <script src="idea-box.js"></script>
   <script src="project-card.js"></script>
+  <script src="planning-progress.js"></script>
   <script src="expert-office.js"></script>
   <script src="point-feedback.js"></script>
   <script src="app-update.js"></script>

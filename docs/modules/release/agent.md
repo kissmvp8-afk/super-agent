@@ -21,4 +21,4 @@ python3 -m unittest tests.test_run_ci_tests tests.test_build_release tests.test_
 (cd desktop && xvfb-run -a node test/floors-e2e.js)
 ```
 
-在共享 Linux 工作机上，[模型目录测试](../../../desktop/test/model-catalog.test.js) 会受外部 `CODEX_HOME` 影响，[规划取消测试](../../../desktop/test/planner.test.js) 会检查系统临时目录里所有同前缀的文件夹。遇到这两项失败，可在 `desktop/` 用 `env -u CODEX_HOME TMPDIR="$(mktemp -d)" npm test` 单独跑全套，保留其他会话的缓存和文件。
+共享 Linux 工作机可在 `desktop/` 用 `env -u CODEX_HOME TMPDIR="$(mktemp -d)" npm test` 执行全量回归。规划取消测试只检查本次新增的残留目录。macOS 打包脚本可先用 `sh -n desktop/build/build-mac.sh` 核对语法，实际打包在 Mac 上执行。[规划清理测试](../../../desktop/test/planner.test.js) · [Mac 打包脚本](../../../desktop/build/build-mac.sh)

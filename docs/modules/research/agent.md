@@ -41,3 +41,5 @@ node --test desktop/test/research-ablation-stats.test.js desktop/test/research-p
 node --test desktop/test/research.test.js desktop/test/research-cycles.test.js desktop/test/research-offices.test.js desktop/test/research-literature.test.js
 node --test desktop/test/scientific-engine.test.js desktop/test/training-storage.test.js desktop/test/research-preflight.test.js
 ```
+
+项目进度条读取实际运行的 Mock Review、待确认路线图的伦理声明、当前实验轮次与消融变体。需要个人批准花费或补齐正式伦理批件时，可从总管直接进入研究层。[楼层步骤](../../../desktop/src/floor-steps.js) · [项目进度](../../../desktop/src/project-live-progress.js)

@@ -28,7 +28,14 @@ function research(s, running) {
     const head = [STEP_WORDS.roadmap, '你确认路线图'];
     const at = s.roadmap ? 1 : 0;
     const now = ask === 'stuck' ? 'stuck' : s.roadmap || ask === 'roadmap' ? 'wait' : stuck || (running ? 'doing' : 'todo');
-    return { title: '实验路线图', steps: walk([...head, ...ROUND.map(k => STEP_WORDS[k])], at, now) };
+    const steps = walk([...head, ...ROUND.map(k => STEP_WORDS[k])], at, now);
+    if (at === 0) steps[at].progressLabel = '起草实验路线图';
+    else if (s.roadmap.compliance) {
+      try {
+        if (!require('./research-compliance').validateCompliance(s.roadmap.compliance).ok) steps[at].progressLabel = '伦理与合规门禁';
+      } catch { steps[at].progressLabel = '伦理与合规门禁'; } // An incomplete legacy declaration also needs a decision.
+    }
+    return { title: '实验路线图', steps };
   }
   const r = s.rounds?.at(-1);
   const names = ROUND.map(k => STEP_WORDS[k]).concat('定下一轮');
@@ -41,6 +48,11 @@ function research(s, running) {
     : ask === 'choose' || ask === 'transfer' || (step === 'decided' && ask) ? 'wait' : stuck || (running || s.status === 'running' ? 'doing' : step === 'decided' ? 'wait' : 'todo');
   const steps = walk(names, at, now);
   if (now === 'wait' && step === 'run') steps[at].name = STEP_WORDS.run + '（等你批准花费）';
+  const round = Number.isSafeInteger(r.n) && r.n > 0 ? '第 ' + r.n + ' 轮' : '基线';
+  const variants = s.ablation?.variants;
+  const variant = r.ablationId && Array.isArray(variants) ? variants.findIndex(v => v.id === r.ablationId) : -1;
+  const prefix = variant >= 0 ? '消融变体 ' + (variant + 1) + '/' + variants.length : round;
+  steps[at].progressLabel = prefix + ' · ' + steps[at].name;
   return { title: s.status === 'stopped' ? title + '（已暂停）' : title, steps };
 }
 
@@ -105,7 +117,9 @@ function documentSteps(template, d, running) {
     const c = p.sections[p.index];
     const now = d.status === 'waiting' ? (c?.proof?.decision === 'REVIEW' ? 'wait' : 'stuck') : busy ? 'doing' : 'todo';
     const steps = walk(all, Math.min(p.index, all.length - 1), now);
-    if (now === 'wait') steps[p.index].name += '（等你核对几句）';
+    const active = steps[Math.min(p.index, all.length - 1)];
+    if (now === 'wait') active.name += '（等你核对几句）';
+    active.progressLabel = now === 'wait' ? '证据与图表核查' : !c ? '汇总成稿' : c.body ? '核稿' : '起草定稿';
     return { title: '论文 · ' + p.sections.length + ' 章', steps };
   }
   if (d.status === 'done') return { title: template === 'writing' ? '写作' : '调研', steps: names.map(n => line(n, 'done')) };
@@ -197,7 +211,7 @@ function track(key, out, now) {
     names.add(b);
     let st = rec.steps[b];
     if (!st) {
-      st = rec.steps[b] = { state: step.state, since: first ? null : now, start: !first && LIVE.has(step.state) ? now : null, took: null };
+      st = rec.steps[b] = { state: step.state, observedAt: now, since: first ? null : now, start: !first && LIVE.has(step.state) ? now : null, took: null };
       if (!first && !restart) rec.fresh[b] = now;
     } else if (st.state !== step.state) {
       if (LIVE.has(step.state) && !st.start && st.state === 'todo') st.start = now;
@@ -208,6 +222,7 @@ function track(key, out, now) {
     }
     const extra = {};
     if (LIVE.has(step.state) && st.since != null) extra.since = st.since;
+    if (LIVE.has(step.state) && st.since == null && step.since == null) extra.observedAt = st.observedAt;
     if (step.state === 'done' && st.took != null) extra.took = Math.max(0, st.took);
     if (rec.fresh[b] && now - rec.fresh[b] < FRESH_MS) extra.fresh = true;
     return { ...step, ...extra };

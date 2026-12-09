@@ -1324,6 +1324,11 @@
     const { outline, work } = detail;
     const allow = state && state.allowStart;
     let html = '<div class="me">' + esc(r.text) + '</div>';
+    if (outline?.progress && !work) {
+      const p = outline.progress;
+      html += '<div class="event">' + esc(p.label) + ' · 第 ' + p.stepIndex + '/' + p.stepTotal + ' 步' + (p.providerName ? ' · ' + esc(p.providerName) : '') + '</div>';
+      if (outline.version == null) return html + typing();
+    }
     if (!outline && !work) return html + '<div class="ai"><p class="muted">电脑上的 AI 正在规划，大纲出来后会显示在这里。</p></div>' + typing();
 
     if (outline) {

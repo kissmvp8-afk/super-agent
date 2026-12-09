@@ -1228,7 +1228,11 @@
 
   // The floors of the open project; with more than one floor, the requests shown are those of the picked floor.
   async function loadFloors() {
-    try { floorsData = state.project ? await api.listFloors() : { floors: [], templates: {} }; } catch { floorsData = { floors: [], templates: {} }; }
+    const folder = state.project?.folder;
+    let result;
+    try { result = folder ? await api.listFloors() : null; } catch { /* the project may have closed */ }
+    if (folder !== state.project?.folder) return;
+    floorsData = result || { floors: [], templates: {} };
     floorOf.clear();
     for (const f of floorsData.floors) for (const r of f.requests) floorOf.set(r, f);
     if (selectedFloor && !floorsData.floors.some(f => f.id === selectedFloor)) selectedFloor = null;
@@ -4203,8 +4207,8 @@
   const CHECKS = { auto: '自动检查', screenshot: '截图给你看', person: '需要你亲自试' };
 
   let openOutlineSeq = 0;
-  async function openOutline(item, startDraft = false) {
-    const floor = floorOf.get(item.id);
+  async function openOutline(item, startDraft = false, planningOnly = false) {
+    const floor = planningOnly ? null : floorOf.get(item.id);
     documentOpen = null;
     if (floor?.template === 'survey' || floor?.template === 'writing') {
       ++openOutlineSeq; current = item; researchOpen = false; researchView?.close(); documentOpen = item.id;
@@ -4225,6 +4229,10 @@
     showFullOutline = false;
     workLogBuffer = '';
     outlineLogBuffer = '';
+    ui.outlineLog.hidden = true;
+    ui.outlineLogToggle.setAttribute('aria-expanded', 'false');
+    ui.outlineLogToggle.textContent = '查看原始过程';
+    ui.outlineRunningText.textContent = '正在读取规划状态';
     ui.workLog.textContent = '';
     ui.outlineRequest.textContent = item.text;
     ui.outlineError.textContent = '';
@@ -4290,6 +4298,7 @@
     const approved = Boolean(s.approval);
     const plannerName = nameOf(s.planner) || '负责规划的 AI';
     show(ui.outlineRunning, s.running);
+    renderPlanningProgress(s.running && s.progress);
     show(ui.outlineEmpty, !latest && !s.running);
     const connected = plannerConnected(s);
     ui.outlineEmptyText.textContent = connected ? plannerName + ' 会把你的需求拆成模块，并列出每个模块的验收标准。'
@@ -4908,7 +4917,7 @@
   function renderOffice() {
     const s = outlineState;
     const w = current ? workState : null;
-    const planningNow = Boolean(current && s && s.running && !w && /规划|整理|细化/.test(ui.outlineRunningText.textContent));
+    const planningNow = Boolean(current && s && s.running && !w && (s.progress?.kind !== 'critique' && (s.progress || /规划|整理|细化/.test(ui.outlineRunningText.textContent))));
     const place = w && w.modules && w.modules.length ? ui.officeSlot : planningNow ? ui.outlineRunning : null;
     show(ui.officeSlot, place === ui.officeSlot);
     if (!place || !window.Building) { officeHost.remove(); return; }
@@ -5493,9 +5502,11 @@
   let floorsTimer = null;
   const floorsSoon = () => { clearTimeout(floorsTimer); floorsTimer = setTimeout(() => { if (!atHome && state.project && !current) loadFloors(); loadProjects(); }, 400); };
   if (api.onFloorsChanged) api.onFloorsChanged(message => {
+    scheduleLiveProgress(message?.folder);
     floorsSoon(); if (documentOpen && message?.request === documentOpen) renderDocument();
   });
   if (api.onResearchChanged) api.onResearchChanged(message => {
+    scheduleLiveProgress(message?.folder);
     if (researchOpen && researchView && message && message.request === researchView.request) researchView.refresh();
     floorsSoon();
   });
@@ -6108,7 +6119,7 @@
     ui.outlineLog.textContent = '';
     outlineState = { ...outlineState, running: true };
     ui.outlineRunningText.textContent = kind === 'critique' ? '正在请 ' + nameOf(outlineState.reviewer) + ' 挑毛病……'
-      : '正在规划……通常需要一到几分钟。';
+      : '正在启动规划';
     renderOutline();
     try {
       await api.runPlanner(request, kind, kind === 'revise' ? revisionNote() : '', null, draftDecisions(), ui.outlineNote.value.trim());
@@ -6261,10 +6272,32 @@
     };
   }
 
-  api.onPlannerProgress(({ request, text }) => {
-    if (!current || request !== current.id) return;
-    outlineLogBuffer = (outlineLogBuffer + text).slice(-20000);
-    if (!ui.outlineLog.hidden && !outlineLogRaf) outlineLogRaf = requestAnimationFrame(flushOutlineLog);
+  function renderPlanningProgress(progress) {
+    window.PlanningDisplay.outline($('outline-progress'), progress);
+    if (progress) ui.outlineRunningText.textContent = progress.label;
+  }
+  setInterval(() => {
+    if (!document.hidden && (current && !ui.outlineRunning.hidden || !atHome && !$('project-live-progress').hidden))
+      window.PlanningDisplay.clocks();
+  }, 1000);
+  api.onPlannerProgress(message => {
+    const { request, text, ended, project } = message;
+    if (project && state.project?.id !== project) return;
+    if (!current) { if (!atHome) scheduleLiveProgress(); return; }
+    if (request !== current.id) return;
+    if (text) {
+      outlineLogBuffer = (outlineLogBuffer + text).slice(-20000);
+      if (!ui.outlineLog.hidden && !outlineLogRaf) outlineLogRaf = requestAnimationFrame(flushOutlineLog);
+    }
+    if (ended && !message.progress) {
+      renderPlanningProgress(null);
+      loadOutline();
+    } else if (outlineState && (message.phase || message.progress)) {
+      const progress = ended ? message.progress : message;
+      outlineState = { ...outlineState, running: true, progress };
+      show(ui.outlineRunning, true);
+      renderPlanningProgress(progress);
+    }
   });
   ui.outlineStart.addEventListener('click', () => !plannerConnected(outlineState) ? openHelpers()
     : state.autopilot ? runAutopilotPlan() : runPlanner('draft'));
@@ -6299,7 +6332,8 @@
   ui.outlineLogToggle.addEventListener('click', () => {
     ui.outlineLog.hidden = !ui.outlineLog.hidden;
     if (!ui.outlineLog.hidden) flushOutlineLog();
-    ui.outlineLogToggle.textContent = ui.outlineLog.hidden ? '查看过程' : '收起过程';
+    ui.outlineLogToggle.setAttribute('aria-expanded', String(!ui.outlineLog.hidden));
+    ui.outlineLogToggle.textContent = ui.outlineLog.hidden ? '查看原始过程' : '收起过程';
   });
   ui.outlineNote.addEventListener('input', () => { autoGrow(ui.outlineNote, 160); renderAdopted(); });
   ui.outlineApprove.addEventListener('click', async () => {
@@ -6895,12 +6929,42 @@
   }
 
   const shortTitle = text => { const t = Array.from(String(text || '').trim().split(/\r?\n/)[0]); return t.length ? (t.length > 12 ? t.slice(0, 11).join('') + '…' : t.join('')) : '这条任务'; };
-  function openById(requestId) {
-    const found = requestsById.get(requestId);
-    if (found) { openOutline(found); return; }
-    refresh().then(() => { const item = requestsById.get(requestId); if (item) openOutline(item); });
+  async function openById(requestId, planningOnly = false) {
+    const folder = state.project?.folder;
+    if (!requestsById.has(requestId)) await refresh();
+    const item = requestsById.get(requestId);
+    if (item && folder === state.project?.folder) return openOutline(item, false, planningOnly === true);
   }
 
+  let liveTimer = null, liveRevision = 0;
+  function scheduleLiveProgress(changedFolder) {
+    const folder = state.project?.folder;
+    if (!folder || current || atHome || changedFolder && changedFolder !== folder || !api.projectLiveProgress) return;
+    if (liveTimer) return;
+    liveTimer = setTimeout(async () => {
+      liveTimer = null;
+      const rev = ++liveRevision;
+      try {
+        const result = await api.projectLiveProgress();
+        if (rev !== liveRevision || !result || result.folder !== state.project?.folder || result.folder !== projectHub?.folder) return;
+        projectHub.liveProgress = result.liveProgress;
+        renderHubProgress();
+      } catch { /* A new project or a closing backend will publish its own snapshot. */ }
+    }, 180);
+  }
+  function renderHubProgress() {
+    const root = $('project-live-progress');
+    const folder = state.project?.folder;
+    const rows = !atHome && !current && folder && folder === projectHub?.folder && !pickedFloor() ? projectHub.liveProgress || [] : [];
+    const layers = new Set(floorsData.floors.map(f => f.template));
+    root.dataset.research = String(layers.has('research') && (layers.has('survey') || layers.has('writing')));
+    window.PlanningDisplay.hub(root, rows, async row => {
+      if (state.project?.folder !== folder) return;
+      if (row.template === 'planning') return openById(row.request, true);
+      if (!floorsData.floors.some(f => f.id === row.floor)) await loadFloors();
+      if (state.project?.folder === folder && floorsData.floors.some(f => f.id === row.floor)) selectFloor(row.floor);
+    });
+  }
   async function loadProjectHub() {
     loadRepoStrip();
     if (!state.project || !api.projectHub) {
@@ -6910,7 +6974,12 @@
       return;
     }
     try {
-      projectHub = await api.projectHub();
+      const folder = state.project.folder;
+      const rev = liveRevision;
+      const hub = await api.projectHub();
+      if (folder !== state.project?.folder || hub && hub.folder !== folder) return;
+      if (hub && projectHub?.folder === folder && rev !== liveRevision) hub.liveProgress = projectHub.liveProgress;
+      projectHub = hub;
       professionalOffer('professional-offer-chat', projectHub?.professional?.pending);
       renderProjectOverview();
       renderProjectHub();
@@ -7254,6 +7323,7 @@
 
   function renderProjectHub() {
     if (!ui.projectHub) return;
+    renderHubProgress();
     const msgs = (projectHub && projectHub.messages) || [];
     // Full-height conversation with the Project Assistant directly above the composer; hidden only when empty (on chat tab)
     // or while talking directly to a picked floor.

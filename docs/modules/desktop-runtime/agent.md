@@ -24,3 +24,5 @@ node --test desktop/test/architecture.test.js desktop/test/diagnostics.test.js
 # Linux，有显示环境并已安装 desktop 依赖
 (cd desktop && xvfb-run -a node test/ownership-e2e.js)
 ```
+
+`outline:progress` 在阶段切换时立即通知页面，并合并连续的输出事件。`project:live-progress` 仅读取当前项目的账本与运行中的工作。项目卡整理失败时，`idea_parse_retry` 只记录尝试次数、错误类别和卡片类型。[主进程](../../../desktop/src/main.js) · [规划快照](../../../desktop/src/planning-progress.js)

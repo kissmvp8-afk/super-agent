@@ -37,3 +37,5 @@ node --test desktop/test/project-intake.test.js desktop/test/phone.test.js
 # 真实窗口 + 测试模型：小区建楼 → 项目卡；IEEE 来源 → 95% 目标 + FPS 提问；解析失败保留输入和原卡
 cd desktop && xvfb-run -a node test/idea-intake-e2e.js
 ```
+
+项目卡由用户点确认按钮交给规划。`apply` 根据用户原话和上轮提议核对确认字段与数字，并按真实缺项修正交接文案。`IdeaInbox.turn` 在空回复、解析或校验失败后，以主力模型重试一次。[字段与引文](../../../desktop/src/idea-guide.js) · [整理与重试](../../../desktop/src/idea-inbox.js) · [项目卡回归](../../../desktop/test/project-intake.test.js)
