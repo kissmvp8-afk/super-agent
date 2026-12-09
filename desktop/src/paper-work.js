@@ -9,7 +9,7 @@ function configure(s, value) {
   const opts = paper.options(value);
   if (s.paper?.sections?.some((c) => c.body) || s.status === 'running' || s.status === 'done')
     throw new Error('本稿已开始写作，请在开写前调整章节');
-  s.paper = { ...Object.fromEntries(['aiDisclosure','reporting','highlights','authorship','figureColumns'].filter(k=>s.paper?.[k]!==undefined).map(k=>[k,s.paper[k]])), ...opts, sections: opts.chapters.map((title) => ({ title, attempt: 0 })), index: 0 };
+  s.paper = { ...Object.fromEntries(['aiDisclosure','reporting','highlights','authorship','figureColumns','submission'].filter(k=>s.paper?.[k]!==undefined).map(k=>[k,s.paper[k]])), ...opts, sections: opts.chapters.map((title) => ({ title, attempt: 0 })), index: 0 };
 }
 function reviseSection(s, index, note) {
   if (!s?.paper?.sections) throw new Error('这份文档不是分章论文');
@@ -21,6 +21,7 @@ function reviseSection(s, index, note) {
   const c = s.paper.sections[i];
   if (!c.body && !c.previousBody) throw new Error('这一章还没有初稿');
   if (c.body) c.previousBody = c.body;
+  if (s.paper.rebuttal) delete s.paper.rebuttal.letter;
   for (const [step, by, model, at] of [['draft', c.author, c.authorModel, c.authoredAt], ['review', c.reviewer || c.checker, c.checkerModel, c.reviewedAt]]) {
     if (typeof by === 'string' && !(c.aiCalls || []).some(call => call.step === step && call.by === by))
       (c.aiCalls ??= []).push({ step, by, model, at });
@@ -104,44 +105,10 @@ async function evidenceFor(engine, s) {
   return { ...evidence, texts: { ...evidence.texts, ...resolved } };
 }
 
-function planRebuttal(s, text) {
-  if (!s?.paper?.bundle) throw new Error('请等论文成品生成后再拆解审稿意见');
-  const raw = typeof text === 'string' ? text.trim() : '';
-  if (!raw || raw.length > 20000) throw new Error('请粘贴 1～20000 字的审稿意见');
-  const items = paper.bib.buildRebuttalPlan(raw);
-  if (!items.length) throw new Error('未能从输入中拆出具体的审稿意见条款');
-  s.paper.rebuttal = { at: Date.now(), items };
-  return s.paper.rebuttal;
-}
-
-function updateRebuttalItem(s, itemId, patch = {}) {
-  const list = s?.paper?.rebuttal?.items;
-  if (!Array.isArray(list)) throw new Error('还没有拆解审稿意见');
-  const item = list.find(x => x.id === itemId);
-  if (!item) throw new Error('找不到这条审稿意见');
-  if (patch.status && ['pending', 'in_progress', 'done'].includes(patch.status)) item.status = patch.status;
-  if (typeof patch.response === 'string') item.response = patch.response.trim().slice(0, 2000);
-  if (Array.isArray(patch.tickets)) item.tickets = patch.tickets.filter(t => typeof t === 'string').slice(0, 4);
-  return item;
-}
-
-// The reply to the reviewers, point by point, from what the user wrote for each comment. Nothing is invented:
-// a comment without an answer yet says so, so the letter is never sent with a silent gap.
-function rebuttalLetter(s) {
-  const items = s?.paper?.rebuttal?.items;
-  if (!Array.isArray(items) || !items.length) throw new Error('还没有拆解审稿意见');
-  const english = !/[\u4e00-\u9fff]/.test(items.map(x => x.comment).join(''));
-  const lines = english
-    ? ['Dear Reviewers,', '', 'We thank the reviewers for their careful reading and constructive comments. Below we respond to each point.', '']
-    : ['尊敬的审稿人：', '', '感谢各位审稿人的仔细审阅和宝贵意见。以下逐条回复。', ''];
-  for (const item of items) {
-    lines.push((english ? '**' + item.id + ' (Reviewer comment).** ' : '**' + item.id + '（审稿意见）** ') + item.comment, '');
-    lines.push((english ? '**Response.** ' : '**回复：** ') + (item.response || (english ? '[TODO: response not written yet]' : '【待补：这一条还没写回复】')), '');
-  }
-  lines.push(english ? 'Sincerely,' : '此致', english ? 'The Authors' : '作者');
-  s.paper.rebuttal.letter = { at: Date.now(), text: lines.join('\n'), missing: items.filter(x => !x.response).map(x => x.id) };
-  return s.paper.rebuttal.letter;
-}
+const rebuttal = require('./paper-rebuttal');
+function planRebuttal(s,text,options) { return rebuttal.planRebuttal(s,text,options); }
+function updateRebuttalItem(s,itemId,patch) { return rebuttal.updateRebuttalItem(s,itemId,patch); }
+function rebuttalLetter(s) { return rebuttal.buildNobleResponseLetter(s); }
 
 function refreshDisclosure(engine, s) {
   const p = s.paper;
