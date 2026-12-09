@@ -965,7 +965,7 @@ test('剩下的你定吧能补齐新字段，同时拦截无出处的数字指�
     const card = inbox.receive(inbox.cards[idea.card.id], '目录样本', scope);
     assert.deepEqual(inbox.cards[card.id].guesses, { who: '你自己' });
 
-    const guesses = { who: '访客', first: '列出公开条目', skip: '暂缓个性推荐',
+    const guesses = { who: '访客', first: withMetric ? '每 10 分钟同步一次公开条目' : '列出公开条目', skip: '暂缓个性推荐',
       success: [withMetric ? '检索耗时低于 3 秒' : '可以按名称找到条目'] };
     services.model = async () => marked({
       kind: 'idea', reply: '已整理可改的默认值。', guesses,

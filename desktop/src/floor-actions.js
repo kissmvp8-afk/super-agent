@@ -851,7 +851,15 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         return check(out.text);
       };
       onStage({ stage: 'find' });
-      const searchPlan = await propose({ remaining: settings.surveyPapers });
+      const searchPlan = await propose({ remaining: settings.surveyPapers }).catch(error => {
+        signal.throwIfAborted();
+        const { topicQueries } = require('./topic-keywords');
+        const plan = inquiry.fallbackPlan({ queries: topicQueries([s.goal, floors.floorOf(s.folder, s.request)?.goal].join(' '), path.basename(s.folder)),
+          indexes: Object.keys(indexes), platforms: surveySources.classifyTopic(s.goal).recommendedPlatforms,
+          remaining: settings.surveyPapers, since: new Date().getFullYear() - 3 });
+        if (!plan) throw error;
+        return plan;
+      });
       const queries = [...searchPlan.queries], counterQueries = [...searchPlan.counterQueries], platformQueries = searchPlan.platformQueries;
       const history = [];
       const currentFloor = floors.floorOf(s.folder, s.request);

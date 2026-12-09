@@ -268,7 +268,7 @@ function handoffReply(card, input) {
   if (rest === input.trim() && (card.missing.length || !card.scope || card.kind !== 'project' || card.uncertain || card.redirect && !card.redirect.choice || /点.*按钮/.test(input))) return input;
   if (!card.scope && card.kind !== 'project') return rest || (card.missing.length ? '还差「' + card.missing.join('」「') + '」。' : '请点卡片下方的按钮确认。');
   const cue = card.missing.length ? '项目卡还差「' + card.missing.join('」「') + '」，补齐后点卡片底部的按钮才会真正交给规划。'
-    : '项目卡 4 项已齐，点下方按钮即可正式交给规划。';
+    : '项目卡必须项已齐，点下方按钮即可正式交给规划。';
   return [rest, cue].filter(Boolean).join('\n');
 }
 function mergeSuccess(existing, incoming) {
@@ -344,7 +344,10 @@ function apply(card, text, model, guide, projects, scope, available, history = [
       const candidate = newDelegatedGuess ? guess : prior[key] || fact(key, item?.value) || guess;
       if (!candidate) continue;
       const newValues = [candidate].flat().filter(v => ![existing?.value].flat().includes(v));
-      if (!supportedNumbers(newValues, prevLast + '\n' + text)) continue;
+      // A delegated design default may carry its own number (e.g. remind after 30 minutes); a success metric may not, since it
+      // becomes an acceptance gate that nobody stated.
+      const delegated = explicit && accept.mode === 'delegate' && !existing;
+      if ((!delegated || key === 'success') && !supportedNumbers(newValues, prevLast + '\n' + text)) continue;
       if (!newDelegatedGuess && (!prior[key] || existing) && !shownInPrev(candidate, prevLast, key === 'success' ? existing?.value : [])) continue;
       const value = key === 'success' ? mergeSuccess(existing?.value, candidate) : candidate;
       if (value) card.facts[key] = { value, source: accept?.mode === 'delegate' ? '总管定的，可改' : '用户确认',
