@@ -41,16 +41,17 @@ PR 描述同时展示三项中文说明，并包含一个同名标记，其中�
 - `review-submission.mjs`：从 GitHub API 读取 PR 文件字节与描述，逐项校验。给 PR 的当前提交写 `public-submission` 状态和一条可更新的机器人评论。失败指出具体缺项；客户端据此让 AI 补齐，经用户确认后在原 PR 重提。
 - 全部通过，且确有分享文件时，添加 `ready-for-maintainer-review` 标签。下一阶段的维护方 AI / 人工审查只从该标签接单；这次不实现审查。失败或不再有分享时撤下标签。
 - 投稿只允许新增规定的文件；不能修改已收录内容。维护者在本仓库的代码 PR 可以更新程序和文档，但不会因此得到“待审投稿”标签。
-- `pull_request_target` 只执行 **base SHA 的受信任程序**，不签出或执行投稿分支的代码；下载内容仅当作数据。普通 PR 测试只有只读令牌。所有 Actions 固定到 commit SHA。
+- 投稿检查在 `submission.yml` 里用 `workflow_run`：`public-library` 对 PR 跑完（含 fork）后触发，只执行 **默认分支上的受信任程序**，不签出或执行投稿分支的代码；按该次运行的 head 提交找到对应的开放 PR，下载内容仅当作数据。普通 PR 测试只有只读令牌。所有 Actions 固定到 commit SHA。
+- 不用 `pull_request_target`：GitHub 自 2026-12-02 起在公开仓库默认拦截这个事件，运行会直接 startup_failure。
 - 合并到 main 后重建 `index.json`。建议分支保护将 `public-submission` 设为必需检查，维护方合并前核对当前提交的成功状态，不能只看标签。
 
 ## 安装与同步
 
-这是 `super-agent/module-library/` 的发布模板。同步到 Yu-Gong 时复制 `build-index.mjs`、`submission.cjs`、`review-submission.mjs`、`test/` 和三个内容目录；将 `workflows/modules.yml` 放到 `.github/workflows/modules.yml`。不从其他 PR 分支复制实现。
+这是 `super-agent/module-library/` 的发布模板。同步到 Yu-Gong 时复制 `build-index.mjs`、`submission.cjs`、`review-submission.mjs`、`test/` 和三个内容目录；将 `workflows/modules.yml`、`workflows/submission.yml` 放到 `.github/workflows/` 下同名文件。不从其他 PR 分支复制实现。
 
 先合并 Yu-Gong 的程序变更，再发布对应客户端。新的受信任检查要在工作流进入主分支后才会处理后续投稿。本次 Yu-Gong main 的三个目录没有已发布内容，因此不迁移旧投稿文件；客户端只一次性保留并失效没有 `lessons` 的旧目录缓存。
 
-工作流需要 `contents: read`、`pull-requests: write`、`issues: write`、`statuses: write`；索引任务单独使用 `contents: write`。若 Actions 被账号额度限制停用，自动反馈和打标签也会暂停，不能把本地验证视为远端检查已运行。
+投稿检查工作流需要 `contents: read`、`pull-requests: write`、`issues: write`、`statuses: write`；索引任务单独使用 `contents: write`；PR 测试只读。若 Actions 被账号额度限制停用，自动反馈和打标签也会暂停，不能把本地验证视为远端检查已运行。
 
 ## 本地验证（Node 24，无依赖、无真实 AI / GitHub 请求）
 

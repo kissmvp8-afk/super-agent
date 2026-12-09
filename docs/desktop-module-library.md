@@ -56,7 +56,7 @@ AI。AI 觉得合适，就写进大纲对应模块的“复用”里；大纲上
 | --- | --- |
 | `desktop/src/library.js` | 模块包格式与校验、你的模块库、公共模块库（下载、校验、缓存）、搜索、从工作副本生成模块包 |
 | `desktop/src/share.js` | 脱敏（自动 + AI + 复查）、预览、用 `gh` 提交合并请求 |
-| `module-library/` | 公共模块库仓库的模板：`build-index.mjs`（检查与生成目录）、`workflows/modules.yml`（合并请求检查、合并后更新目录）、README |
+| `module-library/` | 公共模块库仓库的模板：`build-index.mjs`（检查与生成目录）、`workflows/modules.yml`（合并请求只读检查、合并后更新目录）、`workflows/submission.yml`（workflow_run 投稿格式检查）、README |
 | `desktop/test/library.test.js` | 以上全部（假的下载、假的 `gh`，不联网） |
 
 开关：`SUPER_AGENT_OFFLINE=1`（测试用）——不下载公共模块库，只用已经缓存的。
