@@ -339,12 +339,13 @@ function apply(card, text, model, guide, projects, scope, available, history = [
       if (correction && item === null) continue;
       const existing = card.facts[key];
       if (existing !== factsBefore[key]) continue;
-      const proposed = fact(key, item?.value) || card.guesses[key];
-      const candidate = prior[key] || proposed;
+      const guess = card.guesses[key];
+      const newDelegatedGuess = explicit && accept.mode === 'delegate' && !existing && !prior[key] && Boolean(guess);
+      const candidate = newDelegatedGuess ? guess : prior[key] || fact(key, item?.value) || guess;
       if (!candidate) continue;
       const newValues = [candidate].flat().filter(v => ![existing?.value].flat().includes(v));
       if (!supportedNumbers(newValues, prevLast + '\n' + text)) continue;
-      if ((!prior[key] || existing) && !shownInPrev(candidate, prevLast, key === 'success' ? existing?.value : [])) continue;
+      if (!newDelegatedGuess && (!prior[key] || existing) && !shownInPrev(candidate, prevLast, key === 'success' ? existing?.value : [])) continue;
       const value = key === 'success' ? mergeSuccess(existing?.value, candidate) : candidate;
       if (value) card.facts[key] = { value, source: accept?.mode === 'delegate' ? '总管定的，可改' : '用户确认',
         quote: quoted(text, accept?.quote) ? accept.quote : text };

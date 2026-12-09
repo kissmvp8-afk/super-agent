@@ -955,6 +955,32 @@ test('短确认/委托可恢复四项提议，改写的确认引文、遗漏引�
   }
 });
 
+test('剩下的你定吧能补齐新字段，同时拦截无出处的数字指标', async t => {
+  const text = '剩下的你定吧';
+  const delegatedFact = value => ({ value, source: '总管定的，可改', quote: text });
+  for (const withMetric of [false, true]) {
+    const { inbox, services, projects } = fixture(t);
+    const idea = await inbox.turn({ text: '我想整理公开目录' });
+    const scope = projects[0].id;
+    const card = inbox.receive(inbox.cards[idea.card.id], '目录样本', scope);
+    assert.deepEqual(inbox.cards[card.id].guesses, { who: '你自己' });
+
+    const guesses = { who: '访客', first: '列出公开条目', skip: '暂缓个性推荐',
+      success: [withMetric ? '检索耗时低于 3 秒' : '可以按名称找到条目'] };
+    services.model = async () => marked({
+      kind: 'idea', reply: '已整理可改的默认值。', guesses,
+      facts: { first: { value: '开启个性推荐', quote: text } },
+      accept: { mode: 'delegate', fields: Object.keys(guesses), quote: text },
+    });
+    await inbox.turn({ scope, text, ref: card });
+    const { facts } = inbox.cards[card.id];
+    assert.deepEqual(facts.first, delegatedFact(guesses.first));
+    assert.deepEqual(facts.skip, delegatedFact(guesses.skip));
+    assert.deepEqual(facts.success, withMetric ? undefined : delegatedFact(guesses.success));
+    assert.deepEqual(facts.who, delegatedFact('你自己'));
+  }
+});
+
 test('项目卡短资料补充在非法 JSON 后升档，第二次核验成功才写入来源', async t => {
   const { services, inbox, card, scope } = projectFixture(t);
   const options = [], reasons = [];
