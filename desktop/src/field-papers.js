@@ -372,7 +372,9 @@ function rank(papers, nowYear) {
 // A down index is noted with structured diagnostics, not fatal; all of them down is.
 async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = [], exclude = [], limit = 30, fetcher = fetch, now = new Date(), since = now.getFullYear() - YEARS, indexes = INDEXES, snowball = false, cache = null, signal, allowUnavailable = false, onSearch, onBatch }) {
   const nowYear = now.getFullYear(), from = since;
-  const per = Math.min(50, Math.max(10, Math.ceil(limit * 1.5 / Math.max(1, queries.length))));
+  // Each query asks for at least the whole batch: close variants ("X" and "X review", the fallback plan's pair) mostly
+  // return the same papers, so splitting the batch between them left it short (12 asked, 10 read).
+  const per = Math.min(50, Math.max(10, limit, Math.ceil(limit * 1.5 / Math.max(1, queries.length))));
   const groups = [
     { from: 'Gemini 报告', items: fromReport(reportLinks) },
     ...(Array.isArray(seedPapers) && seedPapers.length ? [{ from: '个人文献库', items: seedPapers.map(p => ({ ...p, foundational: true, seed: true })) }] : []),
