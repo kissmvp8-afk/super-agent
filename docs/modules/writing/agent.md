@@ -22,10 +22,20 @@
 
 **出版图表与报告规范**　[paper-figures.js](../../../desktop/src/paper-figures.js) 按[九刊印刷规格](../../../desktop/src/data/figure-specs.json)绘制矢量 PDF/SVG。图上的样本点来自独立观测，消融区间与校正 p 值来自已核对的结果表。[checklist-engine.js](../../../desktop/src/checklist-engine.js) 读取[五份清单](../../../desktop/src/data/checklists)，`checklist-evaluate/update/export` 负责选用规则、记录人工页码与豁免原因、导出逐项证据。`highlights-update`、`authorship-update` 和 `figure-columns` 在论文页维护 Highlights、作者本人确认的四项资格、CRediT 与栏宽。[paper-compliance.js](../../../desktop/src/paper-compliance.js) 供预检与匿名导出共用。定向回归见 [paper-figures-checklists.test.js](../../../desktop/test/paper-figures-checklists.test.js)。
 
+**投稿与返修**　论文页的[投稿面板](../../../desktop/src/renderer/paper-submission.js)通过 `floors:document` 访问当前写作楼层。候选期刊、投稿信、拒稿判断与清样保存在 `paper.submission`，审稿原话、评分、子问、已提交稿基线与回复保存在 `paper.rebuttal`。
+
+| 入口 | 依据与产物 |
+| --- | --- |
+| `journal-audit`、`cover-letter` | [paper-submission.js](../../../desktop/src/paper-submission.js) 通过[学术库适配器](../../../desktop/src/survey-providers.js)按 ISSN 留存拟刊和提交前两份核查。DOAJ 收录、Crossref 元数据、WoS 检索与作者核对的官方 On Hold 状态分别列示。投稿信取已核实的论文实测记录或作者明确录入的发现、已读或指定文献、正式伦理号、预印本及目标刊的 AI 披露规则。 |
+| `plan-rebuttal`、`rebuttal-response`、`rebuttal-route`、`rebuttal-letter`、`rebuttal-diff` | [paper-rebuttal.js](../../../desktop/src/paper-rebuttal.js) 保留完整评论及独立子问。边缘档审稿人的核心问题优先派单。章节行号分别以提交时原稿和当前修订稿为基准。多处修改可选区块，未完成的回复保留待补项。导出 `response-letter.md`、`marked-diff.md`，有冲突取舍时附 `revision-cover-letter.md`。旧项目保留原回复字段。 |
+| `rejection-triage`、`galley-checklist` | 改投、级联和申诉供作者选择。申诉须有事实或技术错误、利益冲突、严重程序问题之一及可查出处。清样截止从实际接收时间计算 72 小时，核对作者身份、基金、图表、问询、OA 版本及通俗摘要。投稿、签署、向编辑发信及修改清样均由作者办理。 |
+
+[离线回归](../../../desktop/test/paper-submission-rebuttal.test.js)覆盖模拟学术库、原始评论与两个版本的章节、旧稿兼容、真实楼层的本地脱敏导出。
+
 **排查「审核过了，导出时被挡」**　先比对章节的 `sourceChecks`、`proofIdentity` 和当前证据。`filesFor` 依次调用 `checkBody`、`checkReview` 和 `proof.assess`，可据此找到出问题的句子或已失效的审核。若只有 PDF 缺失，从 `paper.build` 的编译结果查 XeLaTeX 与模板。章节状态存应用数据目录的 `documents/<需求 ID>.json`，本地工程是 `papers/<需求 ID>/<revision>/`，按版本同步时保护笔记库里的手写内容。
 
 从仓库根目录运行论文回归：
 
 ```sh
-node --test desktop/test/ai-disclosure-integrity.test.js desktop/test/paper-proof.test.js desktop/test/submission-paper.test.js desktop/test/research-topic-paper.test.js desktop/test/paper-repro.test.js
+node --test desktop/test/paper-submission-rebuttal.test.js desktop/test/paper-figures-checklists.test.js desktop/test/ai-disclosure-integrity.test.js desktop/test/paper-proof.test.js desktop/test/submission-paper.test.js desktop/test/research-topic-paper.test.js desktop/test/paper-repro.test.js
 ```
