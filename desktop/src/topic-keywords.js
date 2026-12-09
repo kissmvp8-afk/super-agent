@@ -4,6 +4,10 @@
 // it knows and adds the usual synonyms (e.g. 疲劳 of a person → drowsiness, of a material → fatigue); plain lowercase words of
 // an English topic are kept as they are. Only glossary terms and those plain words leave the computer: internal code names,
 // paths, links, mail addresses and the raw sentence never go to a public index.
+// No glossary knows every word (2026-12-09: 「新能源车刹车能量回收推荐方案调研」 became "recommendation market analysis"). So
+// an English query is only kept when it names what is studied (a who / what term, or a plain word of an English topic), and
+// when a Chinese topic still has words the glossary does not know, its own Chinese key words (fillers and private names
+// taken out) are searched too, so the subject is never dropped for a generic one.
 
 // [match, english, role, options]. `human`: the word to use when the topic is about people (and the plain one becomes the
 // alternative); `alt`: a synonym for the second query; `related` / `humanRelated`: a neighbouring term people search
@@ -21,7 +25,13 @@ const GLOSSARY = [
   G(/行人|\bpedestrians?\b/i, 'pedestrian', 'who', { person: true }),
   G(/人脸|面部|\bfaces?\b|\bfacial\b/i, 'face', 'who', { person: true }),
   G(/用户|\busers?\b/i, 'user', 'who', { person: true }),
+  G(/新能源(?:汽)?车|电动(?:汽)?车|\belectric vehicles?\b|\bEVs?\b/, 'electric vehicle', 'who'),
   G(/车辆|汽车|\bvehicles?\b/i, 'vehicle', 'who'),
+  G(/刹车|制动|\bbrak(?:e|es|ing)\b/i, 'brake', 'who'),
+  G(/轮胎|\btyres?\b|\btires?\b/i, 'tire', 'who'),
+  G(/发动机|内燃机|\bengines?\b/i, 'engine', 'who'),
+  G(/电机|马达|\bmotors?\b/i, 'motor', 'who'),
+  G(/齿轮|变速箱|\bgears?\b|\bgearbox(?:es)?\b/i, 'gear', 'who'),
   G(/无人机|\bdrones?\b|\bUAV\b/i, 'UAV', 'who'),
   G(/机器人|\brobots?\b/i, 'robot', 'who'),
   G(/四足|\bquadruped\b/i, 'quadruped', 'who'),
@@ -74,6 +84,11 @@ const GLOSSARY = [
   G(/缺陷|瑕疵|\bdefects?\b/i, 'defect', 'what'),
   G(/故障|\bfaults?\b/i, 'fault', 'what'),
   G(/腐蚀|\bcorrosion\b/i, 'corrosion', 'what'),
+  G(/磨损|\bwear\b/i, 'wear', 'what'),
+  G(/噪声|噪音|\bnoise\b/i, 'noise', 'what'),
+  G(/振动|震动|\bvibrations?\b/i, 'vibration', 'what'),
+  G(/能量回收|再生制动|\bregenerative braking\b|\benergy recovery\b/i, 'regenerative braking', 'what'),
+  G(/温度|热管理|\btemperature\b|\bthermal\b/i, 'temperature', 'what'),
   G(/病害|病虫害|\bdiseases?\b/i, 'disease', 'what'),
   G(/杂草|\bweeds?\b/i, 'weed', 'what'),
   G(/火灾|烟雾|火焰|\bfire\b|\bsmoke\b/i, 'fire', 'what'),
@@ -98,7 +113,8 @@ const GLOSSARY = [
   G(/摘要|\bsummari[sz]ation\b/i, 'summarization', 'what'),
   G(/翻译|\btranslation\b/i, 'machine translation', 'what'),
   G(/问答|\bquestion answering\b/i, 'question answering', 'what'),
-  G(/推荐|\brecommend(?:er|ation)s?\b/i, 'recommendation', 'what'),
+  // 推荐 alone is mostly 「推荐方案 / 推荐给」, a request word; only a recommender system is a subject.
+  G(/推荐(?:系统|算法|模型)|个性化推荐|\brecommender(?: systems?)?\b|\brecommendation (?:systems?|algorithms?)\b/i, 'recommender system', 'what'),
   G(/竞品|\bcompetitors?\b/i, 'competitor', 'what'),
   G(/定价|\bpricing\b/i, 'pricing', 'what'),
   G(/痛点|\bpain points?\b/i, 'user pain points', 'what'),
@@ -124,7 +140,8 @@ const GLOSSARY = [
   G(/仿真|模拟|\bsimulat(?:ion|or)\b/i, 'simulation', 'task'),
   G(/试验|测试|\btest(?:ing)?\b/i, 'testing', 'task'),
   G(/对比|比较|\bcompar(?:e|ison)\b/i, 'comparison', 'task'),
-  G(/调研|竞品分析|市场分析|\bmarket analysis\b/i, 'market analysis', 'task'),
+  // 调研 alone only says the floor should look things up; it is not the topic. Only a market study is one.
+  G(/竞品分析|市场分析|市场调研|\bmarket analysis\b/i, 'market analysis', 'task'),
   // method
   G(/\bYOLO(?:v\d{1,2})?\b/i, 'YOLO', 'method'),
   G(/Transformer/i, 'transformer', 'method'),
@@ -164,6 +181,9 @@ const STOP = new Set(('a an the of for in on at by with and or to from via using
   + 'internal codename code-name private draft version some any all more most other such each both only also than then '
   + 'see look send mail email link links url page help want need like just here there via etc').split(' '));
 const PERSON_ROLES = new Set(GLOSSARY.filter(g => g.person).map(g => g.en));
+// Chinese words that only say what to do with the topic or link its words; never a subject on their own.
+const FILLER_WORDS = /基于|关于|针对|面向|用于|有关|如何|怎么|怎样|怎样|帮我|帮忙|请你|请|一下|一个|一种|一些|进行|开展|实现|设计|研究|调研|调查|分析|综述|现状|进展|方案|方法|技术|系统|应用|问题|论文|算法|对比|比较|推荐|新型|新的|相关|以及|及其|还有|并且|主要|当前|目前|国内外|领域|方面|场景|情况|文件|资料|文档|项目|放在|位于/g;
+const FILLER = new RegExp(FILLER_WORDS.source + '|[的地得和与及或在中对把让给为是有要做用从下上里等]', 'g');
 
 // Take out what must never be searched: links, paths, mail addresses, and whatever follows an "internal code name" label.
 function publicText(text) {
@@ -193,6 +213,20 @@ function plainWords(text, known) {
   return [...new Set(words)].slice(0, 4);
 }
 
+// The Chinese words of the topic that no glossary entry or filler covers (two characters or more).
+function unknownChinese(text) {
+  let rest = text;
+  for (const g of GLOSSARY) rest = rest.replace(new RegExp(g.re.source, g.re.flags.includes('g') ? g.re.flags : g.re.flags + 'g'), ' ');
+  return (rest.replace(FILLER, ' ').match(/[一-鿿]{2,}/g) || []);
+}
+
+// The topic's own Chinese key words in order, with fillers taken out: e.g. 「基于深度学习的刹车片磨损检测」 → 「深度学习 刹车片磨损检测」.
+function chineseQuery(text) {
+  const words = (text.replace(FILLER_WORDS, ' ').replace(/[的和与及或、，。；：]/g, ' ').match(/[一-鿿]{2,}/g) || []).filter(w => w.length <= 12);
+  const query = [...new Set(words)].slice(0, 5).join(' ');
+  return query.length >= 2 && query.length <= 40 ? query : '';
+}
+
 const join = parts => [...new Set(parts.filter(Boolean).join(' ').split(' '))].join(' ').trim();
 
 // goal: the topic's own words (title, description, the ask). context: words only used to recognise the subject (e.g. the
@@ -203,15 +237,18 @@ function topicQueries(goal, context = '') {
   const pick = role => terms.filter(t => t.role === role);
   const who = pick('who'), what = pick('what'), task = pick('task'), method = pick('method'), extra = pick('extra');
   const plain = plainWords(own, terms.map(t => t.en.toLowerCase()));
-  if (!what.length && !task.length && plain.length + who.length + method.length < 2) return [];
+  const unknown = /[一-鿿]/.test(own) ? unknownChinese(own) : [];
+  if (!what.length && !task.length && plain.length + who.length + method.length < 2)
+    return unknown.length && terms.length ? [chineseQuery(own)].filter(Boolean) : [];
   const people = who.some(w => PERSON_ROLES.has(w.en));
   const main = what.slice(0, 2).map(w => (people && w.human) || w.en);
   const alt = what.slice(0, 2).map(w => (people && w.human) ? w.en : (w.alt || w.en));
-  const subject = join(who.slice(0, what.length ? 1 : 2).map(w => w.en));
+  // An English topic's own plain words (e.g. "radar", "smart watches") are its subject when the glossary names none.
+  const subject = join(who.length ? who.slice(0, 2).map(w => w.en) : plain.slice(0, 3));
   const related = what.slice(0, 1).map(w => (people && w.humanRelated) || w.related).filter(Boolean);
   const job = task[0]?.en;
   const wantsData = terms.some(t => t.data);
-  const core = join([subject, ...main, job, ...(what.length || job ? [] : plain)]);
+  const core = join([subject, ...main, job]);
   const queries = [
     join([core, wantsData ? 'dataset' : '']),
     join([method[0]?.en, subject, ...alt, job]),
@@ -219,7 +256,14 @@ function topicQueries(goal, context = '') {
     join([...main, job, method[0] && method[0].en !== 'YOLO' ? method[0].en : '']),
     join([core, ...plain.filter(w => !core.includes(w)).slice(0, 2)]),
   ];
-  return [...new Set(queries.map(q => q.split(' ').slice(0, 8).join(' ')).filter(q => q.split(' ').length >= 2))].slice(0, 4);
+  // A query must name what is studied: a task, method or "dataset" alone ("detection dataset") matches any field.
+  const named = [...who, ...what].flatMap(t => [t.en, t.human, t.alt, t.humanRelated]).filter(Boolean).map(n => n.toLowerCase()).concat(plain);
+  const english = queries.map(q => q.split(' ').slice(0, 8).join(' '))
+    .filter(q => q.split(' ').length >= 2 && named.some(n => q.toLowerCase().includes(n)));
+  const chinese = unknown.length ? chineseQuery(own) : '';
+  // With no known subject (e.g. 「光刻胶缺陷检测」 → only "defect detection"), the Chinese words lead, they name it.
+  const lead = who.length || plain.length ? 1 : 0;
+  return [...new Set([...english.slice(0, lead), chinese, ...english.slice(lead)].filter(Boolean))].slice(0, 4);
 }
 
 module.exports = { topicQueries, publicText, GLOSSARY };
