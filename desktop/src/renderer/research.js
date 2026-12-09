@@ -378,7 +378,7 @@
         input.oninput = () => { draft.seedList = input.value; };
         label.append(el('span', '', '预先指定的训练种子'), input); card.append(label);
       }
-      window.ResearchDesign?.compliance(card,draft,rm.compliance);
+      window.ResearchDesign?.compliance(card,draft,rm.compliance,rm.ethicsScreen);
       const go = el('button', 'primary', '路线图没问题，开跑');
       go.type = 'button';
       go.disabled = (!manual && !draft.machine) || busy;

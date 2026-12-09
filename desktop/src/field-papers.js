@@ -600,16 +600,18 @@ function verdictPrompt(goal, notes, report = '', extra = {}) {
     ...(buildable ? ['6. route：怎么把它做出来，每条一句：可复用的代码或数据、需要验证的假设和下一步实验。只把实际找到的仓库/模型/数据集写成已有资源，并带 [编号] 或链接；没查到的说明后续由哪个 AI 补查或怎样实测，不把搜资料交给用户。'] : []),
     '没读到的论文和已撤稿文献不能当正向证据；如果存在 GPL/AGPL 等许可证或硬件算力瓶颈请明确指出。证据不够就直说，不要凑。',
     require('./research-method').SURVEY_PROMPT,
+    require('./research-framing').FRAMING_PROMPT,
     '用 <<<FIELD_JSON 和 FIELD_JSON>>> 两行包住 JSON {landscape,done:[],gaps:[],verdict,reason,suggestion' + (buildable ? ',route:[]' : '') + '}。'].join('\n');
 }
-function parseVerdict(text, { notes = [], items = [] } = {}) {
+function parseVerdict(text, { notes = [], items = [], queries = [] } = {}) {
   const m = String(text || '').match(/<<<FIELD_JSON\s*([\s\S]+?)\s*FIELD_JSON>>>/);
   if (!m) throw new Error('研究负责人没有交回领域现状，可从这一步重试');
   const v = JSON.parse(m[1]);
   if (!VERDICTS[v.verdict] || !clean(v.landscape) || !clean(v.reason)) throw new Error('领域现状不完整，可从这一步重试');
   const list = a => (Array.isArray(a) ? a : []).map(x => clean(x, 400)).filter(Boolean).slice(0, 12);
   return { landscape: clean(v.landscape, 4000), done: list(v.done), gaps: list(v.gaps), route: list(v.route).slice(0, 6), verdict: v.verdict, reason: clean(v.reason, 600), suggestion: clean(v.suggestion, 600),
-    ...(v.method == null ? {} : { method: require('./research-method').survey(v.method, notes, items) }) };
+    ...(v.method == null ? {} : { method: require('./research-method').survey(v.method, notes, items) }),
+    ...(v.framing == null ? {} : (f => (f ? { framing: f } : {}))(require('./research-framing').fromAI(v.framing, queries))) };
 }
 // Check reported experimental quantities against the cited original, including the unit. Goals and proposals
 // have their own source (the person's question); a target is not a measured result.
