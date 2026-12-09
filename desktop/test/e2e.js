@@ -200,7 +200,7 @@ async function main() {
 case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo "alice" ;;
-  "pr create") echo "https://github.com/kissmvp8-afk/Yu-Gong/pull/7" ;;
+  "api -X") [ "$3 $4" = "POST repos/kissmvp8-afk/Yu-Gong/pulls" ] && echo "https://github.com/kissmvp8-afk/Yu-Gong/pull/7" ;;
   "api repos/kissmvp8-afk/Yu-Gong/pulls/7") echo '{"state":"closed","merged_at":"today","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","repo":{"full_name":"alice/Yu-Gong"},"ref":"module-test"}}' ;;
   "api repos/kissmvp8-afk/Yu-Gong/git/ref/heads/main") echo "${'a'.repeat(40)}" ;;
 esac
@@ -927,7 +927,7 @@ read answer
     await detail.getByText('已提交，可在「你的团队 → 公共库」查看反馈：').waitFor();
     await detail.getByText('https://github.com/kissmvp8-afk/Yu-Gong/pull/7').waitFor();
     const shared = fs.readFileSync(plannerLog, 'utf8');
-    assert.match(shared, /gh argv: \[pr\] \[create\] \[--repo\] \[kissmvp8-afk\/Yu-Gong\]/);
+    assert.match(shared, /gh argv: \[api\] \[-X\] \[POST\] \[repos\/kissmvp8-afk\/Yu-Gong\/pulls\] \[--input\] /);
     assert.ok(!shared.match(/gh argv:.*(hunter2|记一笔账)/), 'nothing the user or the AI wrote is on a command line');
     await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
     await page.getByText(/全部完成，已经放进你的项目文件夹（5 个文件）/).waitFor();
@@ -1287,7 +1287,7 @@ read answer
       'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
       'phoneRemoteOpen', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
       'redoSynthesis', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
-      'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint',
+      'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint', 'researchRecord',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',
       'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'routeChoice', 'routine',
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',

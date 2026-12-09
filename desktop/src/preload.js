@@ -114,6 +114,9 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   researchApproveRun: (request, version, options = null) => ipcRenderer.invoke('research:approve-run', String(request), version, options ? JSON.parse(JSON.stringify(options)) : null),
   researchRetry: (request, input = null) => ipcRenderer.invoke('research:retry', String(request), input ?? null),
   researchAblationStart: (request, options) => ipcRenderer.invoke('research:ablation-start', String(request), JSON.parse(JSON.stringify(options || {}))),
+  researchRecord: (request, input) => ipcRenderer.invoke('research:record', String(request), {
+    text: typeof input?.text === 'string' ? input.text : null, values: input?.values ? JSON.parse(JSON.stringify(input.values)) : null,
+    kind: String(input?.kind || ''), note: String(input?.note || ''), file: input?.file ? String(input.file) : null }),
   researchSupply: (request, input) => ipcRenderer.invoke('research:supply', String(request), JSON.parse(JSON.stringify(input || {}))),
   researchEnd: request => ipcRenderer.invoke('research:end', String(request)),
   researchMockReview: (id,venue) => ipcRenderer.invoke('research:mock-review',id,venue),

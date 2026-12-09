@@ -15,6 +15,8 @@
 const { STEP_WORDS } = require('./research');
 
 const ROUND = ['change', 'review', 'run', 'analyze', 'critique'];
+// A room whose data is collected by hand (research-records.js): the person enters each batch, then the same conclusion and critique.
+const MANUAL_ROUND = ['collect', 'analyze', 'critique'];
 const DOC_STEPS = { survey: ['比较方案', '独立复核', '交给上一层'], writing: ['起草定稿', '核稿', '交给上一层'] };
 const line = (name, state) => ({ name: String(name).slice(0, 80), state });
 // Steps before `at` are done, `at` has `now`, the rest are still to come.
@@ -28,7 +30,7 @@ function research(s, running) {
     const head = [STEP_WORDS.roadmap, '你确认路线图'];
     const at = s.roadmap ? 1 : 0;
     const now = ask === 'stuck' ? 'stuck' : s.roadmap || ask === 'roadmap' ? 'wait' : stuck || (running ? 'doing' : 'todo');
-    const steps = walk([...head, ...ROUND.map(k => STEP_WORDS[k])], at, now);
+    const steps = walk([...head, ...(s.roadmap?.collection === 'manual' ? MANUAL_ROUND : ROUND).map(k => STEP_WORDS[k])], at, now);
     if (at === 0) steps[at].progressLabel = '起草实验路线图';
     else if (s.roadmap.compliance) {
       try {
@@ -38,14 +40,15 @@ function research(s, running) {
     return { title: '实验路线图', steps };
   }
   const r = s.rounds?.at(-1);
-  const names = ROUND.map(k => STEP_WORDS[k]).concat('定下一轮');
+  const order = s.roadmap.collection === 'manual' ? MANUAL_ROUND : ROUND;
+  const names = order.map(k => STEP_WORDS[k]).concat('定下一轮');
   if (!r) return { title: '第 1 轮', steps: walk(names, 0, stuck || (running ? 'doing' : 'todo')) };
   const title = (r.n ? '第 ' + r.n + ' 轮' : '基线') + (r.title ? ' · ' + String(r.title).slice(0, 40) : '');
   if (s.status === 'done') return { title, steps: names.map(n => line(n, 'done')) };
   const step = r.step === 'stuck' ? r.stuckAt : r.step;
-  const at = step === 'decided' ? names.length - 1 : Math.max(0, ROUND.indexOf(step));
+  const at = step === 'decided' ? names.length - 1 : Math.max(0, order.indexOf(step));
   const now = r.step === 'stuck' || ask === 'stuck' ? 'stuck' : ask === 'paid' && step === 'run' ? 'wait'
-    : ask === 'choose' || ask === 'transfer' || (step === 'decided' && ask) ? 'wait' : stuck || (running || s.status === 'running' ? 'doing' : step === 'decided' ? 'wait' : 'todo');
+    : ask === 'choose' || ask === 'transfer' || ask === 'collect' || (step === 'decided' && ask) ? 'wait' : stuck || (running || s.status === 'running' ? 'doing' : step === 'decided' ? 'wait' : 'todo');
   const steps = walk(names, at, now);
   if (now === 'wait' && step === 'run') steps[at].name = STEP_WORDS.run + '（等你批准花费）';
   const round = Number.isSafeInteger(r.n) && r.n > 0 ? '第 ' + r.n + ' 轮' : '基线';
