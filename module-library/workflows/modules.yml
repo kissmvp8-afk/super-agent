@@ -1,8 +1,9 @@
 # Install as .github/workflows/modules.yml in Yu-Gong.
 name: public-library
+# Contributor branches only get this read-only run. The privileged share check is
+# submission.yml (workflow_run), because GitHub blocks pull_request_target in public repos.
 on:
   pull_request:
-  pull_request_target:
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
@@ -21,29 +22,6 @@ jobs:
           node-version: '24'
       - run: node --test test/*.test.mjs
       - run: node build-index.mjs --check
-  submission:
-    if: github.event_name == 'pull_request_target'
-    runs-on: ubuntu-24.04
-    concurrency:
-      group: public-submission-${{ github.event.pull_request.number }}
-      cancel-in-progress: false
-    permissions:
-      contents: read
-      pull-requests: write
-      issues: write
-      statuses: write
-    steps:
-      # Always run the trusted base. Never execute anything from a contributor's branch with this token.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '24'
-      - run: node review-submission.mjs
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
   index:
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04

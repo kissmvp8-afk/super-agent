@@ -96,6 +96,16 @@ export async function review({ api, repo, number }) {
   return report;
 }
 
+// The privileged check runs on workflow_run (pull_request_target is blocked by default in public repos since 2026-12-02).
+// Fork runs carry no pull_requests list, so match open PRs by the head commit GitHub recorded for the run.
+export async function pullsFor({ api, repo, event }) {
+  if (event.pull_request) return [event.pull_request.number];
+  const run = event.workflow_run;
+  if (!run || run.event !== 'pull_request' || !run.head_sha) return [];
+  const open = await allPages(api, `/repos/${repo}/pulls`);
+  return open.filter(p => p.head.sha === run.head_sha && p.base.repo.full_name === repo).map(p => p.number);
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
   const api = async (endpoint, method = 'GET', body) => {
@@ -105,6 +115,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (!response.ok) throw new Error(`GitHub ${method} ${endpoint}: ${response.status}`);
     return response.status === 204 ? null : response.json();
   };
-  const result = await review({ api, repo: process.env.GITHUB_REPOSITORY, number: event.pull_request.number });
-  if (result?.state === 'rejected') process.exitCode = 1;
+  const repo = process.env.GITHUB_REPOSITORY;
+  for (const number of await pullsFor({ api, repo, event })) {
+    const result = await review({ api, repo, number });
+    if (result?.state === 'rejected') process.exitCode = 1;
+  }
 }

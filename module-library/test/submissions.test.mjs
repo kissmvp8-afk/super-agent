@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { build, checkFile } from '../build-index.mjs';
-import { assess, review, LABEL } from '../review-submission.mjs';
+import { assess, review, pullsFor, LABEL } from '../review-submission.mjs';
 import c from '../submission.cjs';
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const canonical = v => Array.isArray(v) ? '[' + v.map(canonical).join(',') + ']' : v && typeof v === 'object'
@@ -103,13 +103,39 @@ test('trusted gate publishes structured reasons, marks the exact head, removes s
   assert.ok(calls.some(c => c.method === 'DELETE' && c.endpoint.endsWith('/' + LABEL)), 'a failed read removes a prior ready invitation');
   assert.ok(!calls.some(c => c.value?.state === 'success'));
 });
-test('workflow uses trusted base with no credentials persisted; untrusted tests have read-only token', () => {
-  const file = new URL('../workflows/modules.yml', import.meta.url);
-  const workflow = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : fs.readFileSync(new URL('../.github/workflows/modules.yml', import.meta.url), 'utf8');
-  assert.match(workflow, /ref: \$\{\{ github.event.pull_request.base.sha \}\}/);
-  assert.match(workflow, /persist-credentials: false/);
-  assert.match(workflow, /pull_request_target/);
-  assert.doesNotMatch(workflow, /pull_request.head.sha/);
+const workflowFile = name => {
+  const file = new URL('../workflows/' + name, import.meta.url);
+  const text = fs.readFileSync(fs.existsSync(file) ? file : new URL('../.github/workflows/' + name, import.meta.url), 'utf8');
+  return text.split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
+};
+test('share check runs from the trusted default branch via workflow_run; PR runs only get a read-only token', () => {
+  const tests = workflowFile('modules.yml');
+  const gate = workflowFile('submission.yml');
+  // GitHub blocks pull_request_target in public repositories by default (2026-12-02): every run was a startup_failure.
+  assert.doesNotMatch(tests + gate, /pull_request_target/);
+  assert.match(tests, /^name: public-library$/m);
+  assert.match(tests, /types: \[opened, synchronize, reopened, edited\]/);
+  assert.doesNotMatch(tests.slice(tests.indexOf('\n  test:'), tests.indexOf('\n  index:')), /write/, 'contributor code never gets a write token');
+  assert.match(gate, /workflows: \[public-library\]/);
+  assert.match(gate, /^permissions: \{\}$/m);
+  assert.match(gate, /ref: \$\{\{ github.event.repository.default_branch \}\}/);
+  assert.match(gate, /persist-credentials: false/);
+  assert.doesNotMatch(gate, /ref:.*head|head\.sha|repository:/, 'never check out the contributor head');
+});
+
+test('workflow_run finds the open PRs for the run head, including forks', async () => {
+  const repo = 'o/r';
+  const pulls = [
+    { number: 3, head: { sha: 'aaa' }, base: { repo: { full_name: repo } } },
+    { number: 4, head: { sha: 'bbb' }, base: { repo: { full_name: repo } } },
+    { number: 5, head: { sha: 'aaa' }, base: { repo: { full_name: 'other/r' } } },
+  ];
+  const seen = [];
+  const api = async endpoint => { seen.push(endpoint); return endpoint.startsWith('/repos/o/r/pulls?') ? pulls : []; };
+  assert.deepEqual(await pullsFor({ api, repo, event: { workflow_run: { event: 'pull_request', head_sha: 'aaa', pull_requests: [] } } }), [3]);
+  assert.deepEqual(await pullsFor({ api, repo, event: { workflow_run: { event: 'push', head_sha: 'aaa' } } }), []);
+  assert.deepEqual(await pullsFor({ api, repo, event: { pull_request: { number: 9 } } }), [9]);
+  assert.equal(seen.length, 1);
 });
 
 test('lesson body must be a # title plus the four fixed sections, in order and non-empty', () => {
