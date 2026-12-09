@@ -388,10 +388,10 @@ class Research extends FloorRuns {
   // workspaceFor(request): a Workspace (workspace.js). machines: machine.js Machines; machineStore: MachineStore.
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
-  constructor({ dir, runAI, who, relay = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
+  constructor({ dir, runAI, who, relay = null, surveyDesign = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
     finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
     super();
-    Object.assign(this, { dir, runAI, who, relay, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, template, now, pollMs });
     this.loop = template.loop || {};
     this.deliveries = new SingleFlight();
     this.publications = new SingleFlight();
@@ -475,7 +475,10 @@ class Research extends FloorRuns {
     const office=this.manager?.roomState?.(state) || {};
     const last = state.rounds.at(-1);
     const who = { maker: state.roadmap?.by, checker: last?.critique?.by || last?.review?.by };
-    return { ...state,...office, methodology: require('./research-method').methodology(state),
+    const design = require('./research-compliance').validateCompliance(state.roadmap?.compliance);
+    return { ...state,...office, methodology: { ...require('./research-method').methodology(state),
+      compliance:design, mockReview:state.mockReviews?.at(-1) || null, audit:state.designAudit || {} },
+      mockVenues:require('./research-mock-review').venues.map(v=>({ id:v.id, name:v.name })),
       availableProtocols: registry.matchGoal(state.goal).map(registry.metadata), ask, quote, envelopeActive: envelopeOk, envelopeRoundMax: bound?.roundMax ?? null, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who,
       steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS };
   }
@@ -525,6 +528,75 @@ class Research extends FloorRuns {
   }
 
   // The user confirms (or edits) the roadmap: thresholds, commands, machine, how many rounds run by themselves.
+  designAudit(request, input = {}) {
+    const state = this.get(request), compliance = require('./research-compliance');
+    if (!state?.roadmap || this.running(request)) throw new ResearchError('请在路线图可编辑时保存前置记录');
+    state.designAudit ||= {};
+    if (input.compliance !== undefined) {
+      if (state.confirmed) throw new ResearchError('已确认的路线图须保留原伦理声明');
+      const result = compliance.validateCompliance(input.compliance);
+      state.roadmap.compliance = result.compliance;
+      state.designAudit.licenseWarnings = result.licenseWarnings;
+    }
+    if (input.skip) {
+      if (!['mockReview','power','preregistration'].includes(input.skip.item)) throw new ResearchError('未知的柔性审计项');
+      state.designAudit[input.skip.item] = { ...require('./research-framing').skip(input.skip.reason), at:this.now() };
+    }
+    if (input.power) {
+      const result = input.power.mode === 'mde' ? compliance.estimateMDE(input.power) : compliance.estimateSampleSize(input.power);
+      const parameters = Object.fromEntries(['mode','kind','alpha','power','dropoutRate','allocationRatio','effectSize','p1','p2','direction','perGroup'].filter(k=>Object.hasOwn(input.power,k)).map(k=>[k,input.power[k]]));
+      state.designAudit.power = { status:'completed', at:this.now(), parameters, result };
+    }
+    this.save(state);
+    return this.view(request);
+  }
+
+  async runMockReview(request, venueId, signal) {
+    const mock = require('./research-mock-review'), state=this.get(request), author=state?.roadmap?.by;
+    if (!state?.roadmap || !author) throw new ResearchError('尚无可确认作者归属的路线图，预审可稍后进行');
+    if (this.running(request)) throw new ResearchError('请在研究暂停后进行立项预审');
+    const material=s=>({...s,surveyDesign:this.surveyDesign?.(s.folder,s.request) || []});
+    const input=material(state), identity=mock.identity(input), prompt=mock.buildPrompt(input,venueId);
+    const canonicalAuthor = canonical(author);
+    const reviewer = this.who(canonicalAuthor, 'critique')?.checker;
+    const cfg = this.relay?.({ exclude: [canonicalAuthor], level: 'hard' });
+    const by = [reviewer, ...(cfg?.candidates || [])].map(canonical)
+      .find(id => id && id !== canonicalAuthor && (!cfg?.allow || cfg.allow(id)));
+    if (!by) throw new ResearchError('当前没有另一家可用 AI，预审可记录理由后跳过');
+    const model=cfg?.modelFor?.(by);
+    const output=await this.runAI(by,prompt,{mode:'plan',model,level:'hard',signal,
+      activity:{folder:state.folder,request,step:'mock-review',name:'立项模拟预审'},purpose:'立项模拟预审'});
+    signal?.throwIfAborted();
+    const review=mock.parseMockReview(typeof output==='string'?output:(output?.output || output?.tail),venueId);
+    const latest=this.get(request);
+    if (!latest?.roadmap || this.running(request) || latest.roadmap.by!==author || mock.identity(material(latest))!==identity)
+      throw new ResearchError('路线图已更新，请重新预审');
+    const record={...review,by,model:model || null,at:this.now(),roadmapIdentity:identity};
+    (latest.mockReviews ??=[]).push(record);
+    (latest.designAudit ??={}).mockReview={status:'completed',at:record.at,venueId};
+    this.save(latest);
+    return this.view(request);
+  }
+
+  exportPreregistration(request, options = {}) {
+    const state=this.get(request), compliance=require('./research-compliance');
+    if (!state?.roadmap || this.running(request)) throw new ResearchError('请在研究暂停时导出预注册稿');
+    const previous = state.preregistration;
+    const candidate = compliance.preregSnapshot(state, previous?.preparedAt ?? this.now());
+    if (!previous) state.preregistration = { ...candidate, revision: 1 };
+    else if (candidate.timing === 'before-recorded-outcomes') {
+      const { revision = 1, ...original } = previous;
+      // JSON state omits optional fields. Compare the same persisted representation before making a new draft.
+      if (!isDeepStrictEqual(original, JSON.parse(JSON.stringify(candidate)))) {
+        state.preregistration = { ...compliance.preregSnapshot(state, this.now()), revision: revision + 1 };
+      }
+    }
+    const files=compliance.exportPreregistration(state,options);
+    (state.designAudit ??={}).preregistration={status:'prepared',at:state.preregistration.preparedAt};
+    this.save(state);
+    return files;
+  }
+
   confirm(request, patch = {}) {
     const state = this.get(request);
     if (this.recoverEvidence(state)) this.resume(request);
@@ -535,6 +607,20 @@ class Research extends FloorRuns {
     if (state.roadmap.review?.items.some(pendingOpinion)) throw new ResearchError('请先选定路线图会审中的关键分歧');
     if (patch.pivotSettings !== undefined) state.pivotSettings = direction.settings({ ...state.pivotSettings, ...patch.pivotSettings });
     const rm = { ...state.roadmap };
+    if (patch.compliance !== undefined || rm.compliance !== undefined) {
+      const submitted = patch.compliance;
+      if (submitted != null && (typeof submitted !== 'object' || Array.isArray(submitted))) throw new ResearchError('伦理声明格式无效');
+      const declared = { ...rm.compliance, ...submitted, ethics:{...rm.compliance?.ethics,...submitted?.ethics} };
+      const gate = require('./research-compliance').validateCompliance(declared);
+      if (state.confirmed && !isDeepStrictEqual(require('./research-compliance').validateCompliance(rm.compliance).compliance, gate.compliance)) throw new ResearchError('已确认的路线图须保留原伦理声明');
+      rm.compliance = gate.compliance;
+      (state.designAudit ??= {}).licenseWarnings = gate.licenseWarnings;
+      if (!gate.ok) {
+        state.roadmap.compliance = gate.compliance;
+        this.save(state);
+        throw new ResearchError(gate.reasons.join('。'));
+      }
+    }
     if (patch.checkpoint !== undefined) rm.checkpoint = require('./model-files').checkpoint(patch.checkpoint);
     if (rm.expectsCheckpoint && !rm.checkpoint) throw new ResearchError('请确认训练脚本保存模型的相对路径');
     const editRoom=['direction','shared','affects'].some(k=>Object.hasOwn(patch,k));
@@ -866,6 +952,12 @@ class Research extends FloorRuns {
         state.pivot.status = 'asked';
         state.pivot.words += '。上次会审中断了，你可以先按原方案继续';
         this.save(state);
+      }
+      if (!(activeRun?.job && !activeRun.job.ended && completed.step === 'run') && state.roadmap?.compliance &&
+          !require('./research-compliance').validateCompliance(state.roadmap.compliance).ok) {
+        state.confirmed=false; state.status='waiting';
+        state.ask={kind:'roadmap',words:'请补齐正式伦理批件后再确认路线图'};
+        this.save(state); return;
       }
       const envelopeOk = this._envelopeOk(state, machine);
       const normal = nextAction(state, { paid: Boolean(machine && machine.paid), handsOff: this._handsOff(), envelopeOk });

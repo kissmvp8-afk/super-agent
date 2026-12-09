@@ -116,7 +116,7 @@
       }
       return input;
     }
-    let supplyDraft = { note: '', files: [] };
+    let designForm = {}, supplyDraft = { note: '', files: [] };
     function supplyBox({ placeholder, submitLabel, submitCls = 'secondary small', onSend }) {
       const box = el('div', 'material-supply');
       const ta = el('textarea');
@@ -361,10 +361,11 @@
         input.oninput = () => { draft.seedList = input.value; };
         label.append(el('span', '', '预先指定的训练种子'), input); card.append(label);
       }
+      window.ResearchDesign?.compliance(card,draft,rm.compliance);
       const go = el('button', 'primary', '路线图没问题，开跑');
       go.type = 'button';
       go.disabled = !draft.machine || busy;
-      go.addEventListener('click', () => act(() => api.researchConfirm(request, { thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
+      go.addEventListener('click', () => act(() => api.researchConfirm(request, { ...window.ResearchDesign?.complianceValue(draft), thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
         ...(draft.optimization === null ? { optimization: null } : {}), machine: draft.machine, autoRounds: Number(draft.autoRounds), targetSeeds: Number(draft.targetSeeds) || 1,
         ...(draft.seedList ? { seeds: draft.seedList.split(/[,，]/).map(s => s.trim() ? Number(s) : null) } : {}), professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
         hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/),
@@ -613,6 +614,9 @@
         more.append(el('pre', 'log', v.roadmap.train + '\n' + v.roadmap.eval));
         parts.push(more);
       }
+      if (v.roadmap && api.researchMockReview && window.ResearchDesign) {
+        const design = el('div'); window.ResearchDesign.research(design,{v,api,request,act,state:designForm}); parts.push(design);
+      }
       const method = window.ResearchCharts.methodology(v.methodology);
       if (method) parts.push(method);
       const ablation = ablationCard();
@@ -629,7 +633,7 @@
     }
 
     return {
-      async open(it) { item = it; request = it.id; v = null; draft = null; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); addingMachine = false; render(); await refresh(); },
+      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); addingMachine = false; render(); await refresh(); },
       output(chunk, live) {
         const r = v?.rounds?.[v.rounds.length - 1];
         if (!r?.run) return;

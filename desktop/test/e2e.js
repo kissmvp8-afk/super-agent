@@ -1268,6 +1268,8 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
+      'academicKeyRemove', 'academicKeySet', 'academicKeyStatus', 'researchMockReview', 'researchDesignUpdate', 'researchPowerCalc', 'researchExportPrereg',
+      'surveyFramingOptions', 'surveyFramingUpdate', 'surveyExportPrisma', 'surveyVerifySource',
       'activateFloor', 'addAttachments', 'addFloors', 'adoptRole', 'answerBudget', 'answerDecision', 'answerRecommended', 'appUpdateStatus',
       'applyWork', 'approveOutline', 'arenaAdopt', 'arenaStart', 'askAssistant', 'assistantAct', 'assistantPrep', 'attentionSeen',
       'authorizeModelDrive', 'autoStartOutline', 'cancelPlanner', 'cancelUpdate', 'checkAppUpdate', 'checkMachine', 'checkQuota', 'chooseProject',

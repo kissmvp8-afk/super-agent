@@ -72,12 +72,13 @@ const INDEXES = {
         abstract: '', doi: doiOf(i.doi || ee.join(' ')), arxiv, link: ee[0] || i.url, pdf: arxiv ? 'https://arxiv.org/pdf/' + arxiv : null, venue: clean(i.venue, 120) };
     });
   },
-  async arxiv(q, n, from, fetcher) {
+  async arxiv(q, n, from, fetcher, _signal, reportTotal) {
     const url = new URL('https://export.arxiv.org/api/query');
     url.search = new URLSearchParams({ search_query: 'all:' + q, start: '0', max_results: String(n), sortBy: 'relevance' }).toString();
     const res = await fetcher(url.href, { signal: AbortSignal.timeout(TIMEOUT) });
     if (!res.ok) throw new Error('arXiv 暂时不可用');
     const atom = (await res.text()).slice(0, 2 * 1024 * 1024);
+    reportTotal?.(atom.match(/<(?:opensearch:)?totalResults>(\d+)<\//i)?.[1]);
     return [...atom.matchAll(/<entry>([\s\S]*?)<\/entry>/gi)].map(([, e]) => {
       const id = e.match(/<id>https?:\/\/arxiv\.org\/abs\/([\w./-]+?)(?:v\d+)?<\/id>/i)?.[1];
       const year = Number(e.match(/<published>(\d{4})/)?.[1]);
@@ -102,11 +103,14 @@ const INDEXES = {
 const strip = v => String(Array.isArray(v) ? v[0] || '' : v || '').replace(/<[^>]+>/g, ' ');
 Object.assign(INDEXES, {
   // PubMed (NCBI E-utilities): ids first, then their summaries. Abstracts are not in the summary; a PMC copy is free full text.
-  async pubmed(q, n, from, fetcher) {
+  async pubmed(q, n, from, fetcher, _signal, reportTotal) {
     const base = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/';
     const find = new URL(base + 'esearch.fcgi');
     find.search = new URLSearchParams({ db: 'pubmed', term: q, retmode: 'json', retmax: String(n), datetype: 'pdat', mindate: String(from), maxdate: '3000', sort: 'relevance' }).toString();
-    const ids = ((await getJson(fetcher, find.href)).esearchresult?.idlist || []).slice(0, n);
+    if (!from) for (const param of ['datetype', 'mindate', 'maxdate']) find.searchParams.delete(param);
+    const search = (await getJson(fetcher, find.href)).esearchresult;
+    reportTotal?.(search?.count);
+    const ids = (search?.idlist || []).slice(0, n);
     if (!ids.length) return [];
     const sum = new URL(base + 'esummary.fcgi');
     sum.search = new URLSearchParams({ db: 'pubmed', id: ids.join(','), retmode: 'json' }).toString();
@@ -116,14 +120,17 @@ Object.assign(INDEXES, {
       const pmc = idOf('pmc');
       return { title: clean(r.title, 300), year: Number(String(r.pubdate || '').slice(0, 4)) || null, cites: 0,
         authors: clean((r.authors || []).slice(0, 6).map(a => a.name).join('、'), 200), abstract: '', doi: doiOf(idOf('doi')),
+        retracted:Array.isArray(r.pubtype) ? r.pubtype.some(t=>/^retracted publication$/i.test(t)) : null,
         link: 'https://pubmed.ncbi.nlm.nih.gov/' + r.uid + '/', pdf: pmc ? 'https://www.ebi.ac.uk/europepmc/webservices/rest/' + pmc + '/fullTextXML' : null,
         venue: clean(r.fulljournalname || r.source, 120) };
     });
   },
   // DOAJ: open-access journals only, so every hit has free full text somewhere.
-  async doaj(q, n, from, fetcher) {
-    const url = 'https://doaj.org/api/search/articles/' + encodeURIComponent(q + ' AND bibjson.year:>=' + from) + '?pageSize=' + n;
-    return ((await getJson(fetcher, url)).results || []).map(r => r.bibjson || {}).map(b => {
+  async doaj(q, n, from, fetcher, _signal, reportTotal) {
+    const url = 'https://doaj.org/api/search/articles/' + encodeURIComponent(q + (from ? ' AND bibjson.year:>=' + from : '')) + '?pageSize=' + n;
+    const search = await getJson(fetcher, url);
+    reportTotal?.(search.total);
+    return (search.results || []).map(r => r.bibjson || {}).map(b => {
       const full = (b.link || []).find(l => l.type === 'fulltext')?.url;
       return { title: clean(b.title, 300), year: Number(b.year) || null, cites: 0, authors: clean((b.author || []).slice(0, 6).map(a => a.name).join('、'), 200),
         abstract: clean(b.abstract, 3000), doi: doiOf((b.identifier || []).find(i => String(i.type).toLowerCase() === 'doi')?.id),
@@ -222,14 +229,15 @@ const KEYED = {
 };
 const INDEX_NAMES = { openalex: 'OpenAlex', semanticscholar: 'Semantic Scholar', dblp: 'DBLP', arxiv: 'arXiv', europepmc: 'Europe PMC', pubmed: 'PubMed',
   doaj: 'DOAJ', openreview: 'OpenReview', huggingface: 'Hugging Face Papers', hal: 'HAL', zenodo: 'Zenodo', crossref: 'Crossref', biorxiv: 'bioRxiv/medRxiv',
-  core: 'CORE', ieee: 'IEEE Xplore', springer: 'Springer Nature', scholar: 'Google Scholar' };
+  'wos-clarivate':'Web of Science', 'scopus-elsevier':'Scopus', core: 'CORE', ieee: 'IEEE Xplore', springer: 'Springer Nature', scholar: 'Google Scholar' };
 const KEY_IDS = Object.freeze(['core', 'ieee', 'springer']);
 
 // Every library this run can search: the free ones, the keyed ones the person gave a key for, and Google Scholar (through the
 // 浏览器小窗) only when they turned it on. keyOf(id) -> key | null; scholar(q, n, from) or null.
-function indexesFor({ keyOf = () => null, scholar = null } = {}) {
+function indexesFor({ keyOf = () => null, scholar = null, academic = null } = {}) {
   const out = { ...INDEXES };
   for (const id of KEY_IDS) { const key = keyOf(id); if (key) out[id] = KEYED[id](key); }
+  if (academic) Object.assign(out, academic.indexes());
   if (scholar) out.scholar = (q, n, from) => scholar(q, n, from);
   return out;
 }
@@ -362,7 +370,7 @@ function rank(papers, nowYear) {
 
 // Search the caller's selected indexes with its queries and year range. Defaults retain the existing recent-paper lookup.
 // A down index is noted with structured diagnostics, not fatal; all of them down is.
-async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = [], exclude = [], limit = 30, fetcher = fetch, now = new Date(), since = now.getFullYear() - YEARS, indexes = INDEXES, snowball = false, cache = null, signal, allowUnavailable = false }) {
+async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = [], exclude = [], limit = 30, fetcher = fetch, now = new Date(), since = now.getFullYear() - YEARS, indexes = INDEXES, snowball = false, cache = null, signal, allowUnavailable = false, onSearch, onBatch }) {
   const nowYear = now.getFullYear(), from = since;
   const per = Math.min(50, Math.max(10, Math.ceil(limit * 1.5 / Math.max(1, queries.length))));
   const groups = [
@@ -378,13 +386,20 @@ async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = 
       signal?.throwIfAborted();
       const cacheKey = 'paper:v2:' + id + ':' + from + ':' + per + ':' + String(q).toLowerCase();
       const cached = cache?.get(cacheKey);
-      if (cached) { answered = true; items.push(...cached); continue; }
+      const record=(status, res, detail=res?.searchDetail) => onSearch?.({date:new Date().toISOString(),database:id,query:q,since:from,limit:per,
+        retrieved:res?.length ?? null,totalHits:detail?.totalHits ?? null,requests:detail?.requests || [],status});
+      if (cached) {
+        const rows = Array.isArray(cached) ? cached : cached.rows;
+        if (Array.isArray(rows)) { answered = true; items.push(...rows); record('cache', rows, cached.searchDetail); continue; }
+      }
       try {
-        const res = await search(q, per, from, fetcher);
+        const res = await search(q, per, from, fetcher,signal);
+        record('searched',res);
         answered = true;
-        if (cache && res.length) cache.set(cacheKey, res);
+        if (cache && res.length) cache.set(cacheKey, res.searchDetail ? {rows:res, searchDetail:res.searchDetail} : res);
         items.push(...res);
       } catch (error) {
+        record(signal?.aborted ? 'cancelled' : 'failed',null);
         signal?.throwIfAborted();
         if (!down.includes(id)) {
           down.push(id);
@@ -400,19 +415,27 @@ async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = 
   signal?.throwIfAborted();
   for (const g of Array.isArray(extra) ? extra : []) if (g?.items?.length) { answered = true; groups.push({ from: g.from, items: g.items.filter(p => p.title || p.arxiv || p.doi) }); }
   if (!allowUnavailable && !answered && !groups[0].items.length && !seedPapers.length) throw new Error('论文检索都连不上，请检查网络后重试');
-  let merged = merge(groups).filter(p => p.report || p.foundational || p.seed || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
+  let unique = merge(groups);
+  let merged = unique.filter(p => p.report || p.foundational || p.seed || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
   if (snowball && merged.length) {
     const seeds = rank(merged, nowYear).slice(0, 3);
-    const snow = await surveySources.snowballCitations(seeds, fetcher).catch(() => []);
+    const snow = await surveySources.snowballCitations(seeds, fetcher, {onSearch, signal}).catch(error => { signal?.throwIfAborted(); return []; });
     if (snow.length) {
-      merged = merge([...groups, { from: '引文追踪', items: snow }])
-        .filter(p => p.report || p.foundational || p.seed || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
+      groups.push({ from: '引文追踪', items: snow });
+      unique = merge(groups);
+      merged = unique.filter(p => p.report || p.foundational || p.seed || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
     }
   }
   const { sourceKey } = require('./research-evidence');
   const seen = new Set(exclude.map(sourceKey));
+  const fresh = rank(merged, nowYear).filter(p => !seen.has(sourceKey(summary(p).link || p.title)));
+  const papers = fresh.slice(0, limit);
+  const retrieved = groups.reduce((n, group) => n + group.items.length, 0);
+  onBatch?.({date: new Date().toISOString(), retrieved, duplicates: retrieved - unique.length, unique: unique.length,
+    afterYearFilter: merged.length, previouslyRead: merged.length - fresh.length,
+    beyondBatchLimit: fresh.length - papers.length, selectedForScreening: papers.length});
   return {
-    papers: rank(merged, nowYear).filter(p => !seen.has(sourceKey(summary(p).link || p.title))).slice(0, limit),
+    papers,
     found: merged.length,
     down: down.map(id => INDEX_NAMES[id] || id),
     downDetails,
