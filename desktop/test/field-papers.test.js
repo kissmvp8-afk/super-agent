@@ -341,6 +341,15 @@ test('larger literature budgets refill a small cache and keep usable results if 
   assert.ok((await fp.find({...options, queries:['brake','unavailable']})).papers.length);
 });
 
+test('overlapping queries still fill the batch: each query asks for the whole limit', async () => {
+  const asked = [];
+  const same = Array.from({length:12},(_,i) => paper('Braking study '+i,{doi:'10.5555/same'+i}));
+  const indexes = { synthetic:async (q,n) => { asked.push(n); return same.slice(0,n); } };
+  const out = await fp.find({queries:['legged braking','legged braking review'], indexes, limit:12});
+  assert.deepEqual(asked,[12,12]);
+  assert.equal(out.papers.length,12);
+});
+
 test('a missing independent field verdict waits even when the research lead is confident',async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'field-review-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
