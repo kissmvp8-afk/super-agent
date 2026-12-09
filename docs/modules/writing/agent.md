@@ -8,6 +8,8 @@
 
 | 功能单元 | 从这里定位 |
 | --- | --- |
+| 项目 AI 使用台账与声明 | [ai-disclosure.js](../../../desktop/src/ai-disclosure.js) 的 `collectLedger / routeDisclosure / renderStatement` 读取本写作层及同项目下方调研、研究层的实际调用记录，按[封板规则](../../../desktop/src/data/ai-disclosure-policies.json)逐项汇总披露位置。论文页通过 `ai-disclosure-update` 登记外部工具、目标刊会及逐项人工核验。未核验时显示中英草稿。双盲 ZIP 仅携带匿名声明。 |
+| 润色论断、隐藏内容和原图 | [paper-integrity.js](../../../desktop/src/paper-integrity.js) 的 `detectStrengthDrift / scanPromptInjection / auditFigures` 分别对照章节前稿、扫描稿件与引文、核查自定义图。`STRENGTH_DRIFT` 要求复核，`PROMPT_INJECTION` 禁止放行。用 `figure-meta-update` 补登记图像类型及 AI 辅助情况。原始观测图的字节摘要随 `evidence-manifest.json` 交付。定向测试见 [ai-disclosure-integrity.test.js](../../../desktop/test/ai-disclosure-integrity.test.js)。 |
 | 消融结果与领域事实 | [paper.js](../../../desktop/src/paper.js) 从复核过的同种子实测登记消融表的事实编号，标记缺组。领域事实与断言按 [protocol-registry.js](../../../desktop/src/protocol-registry.js) 的插件核对。[paper-repro.js](../../../desktop/src/paper-repro.js) 从归档各轮的种子数据分别重算差值、Welch 区间、Holm 与 FDR 校正。端到端验收见 [research-protocol-e2e.test.js](../../../desktop/test/research-protocol-e2e.test.js)。 |
 | 导出可复现归档、匿名代码与离线验算 | [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `export-repro-zip` 读取下层每个研究房间的冻结快照。[paper-repro.js](../../../desktop/src/paper-repro.js) 的 `buildReproFiles / exportReproZip` 执行脱敏门禁，按房间打包代码和实测值。解压后运行 `node verify_repro.mjs --json` 可核对摘要、隐私、种子统计、协议覆盖和论文实测数字。回归见 [paper-repro.test.js](../../../desktop/test/paper-repro.test.js)。 |
 | 设置章节、会议模板、接手已有草稿、只重写一章 | [documents.js](../../../desktop/src/documents.js) 的 `editPaper`、`attachDrafts` 处理入口；[paper-work.js](../../../desktop/src/paper-work.js) 的 `configure`、`reviseSection`、`reformat` 维护章序、反馈与重写进度。格式默认值归 [paper.options](../../../desktop/src/paper.js)。 |
@@ -23,5 +25,5 @@
 从仓库根目录运行论文回归：
 
 ```sh
-node --test desktop/test/paper-proof.test.js desktop/test/submission-paper.test.js desktop/test/research-topic-paper.test.js desktop/test/paper-repro.test.js
+node --test desktop/test/ai-disclosure-integrity.test.js desktop/test/paper-proof.test.js desktop/test/submission-paper.test.js desktop/test/research-topic-paper.test.js desktop/test/paper-repro.test.js
 ```

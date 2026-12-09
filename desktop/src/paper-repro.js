@@ -690,6 +690,8 @@ async function exportReproZip(root, s, roomInputs, options = {}) {
   if (!revision || !/^[\w-]{1,80}$/.test(revision)) throw Error('请等论文成品生成后再打包');
   const anonymous = Boolean(s.paper.anonymous || options.anonymous);
   if (anonymous && s.paper.bundle.anonymousVersion !== 2) throw Error('请重新核对匿名稿的身份设置并重编');
+  // Repro archives are rebuilt from current evidence, including legacy projects with named revisions.
+  require('./paper').validateBundle(s, { requireCurrentRevision: false });
   const files = await buildReproFiles(s, roomInputs, { ...options, anonymous });
   const name = 'repro-' + (anonymous ? 'anonymous-' : '') + revision + '.zip';
   const dir = path.join(root, s.request, revision), file = path.join(dir, name);
