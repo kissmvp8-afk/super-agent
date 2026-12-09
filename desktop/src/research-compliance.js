@@ -39,6 +39,75 @@ function validateCompliance(input) {
   };
 }
 
+// Which ethics flags a study needs, judged before anyone has to remember the checkboxes. The roadmap author answers
+// ETHICS_PROMPT; words in the goal that plainly name participants or animals are a second, independent signal, so a missing
+// or careless AI answer cannot leave a human study unflagged. Either one is enough to set a flag (the person can clear it
+// on the roadmap card, with a reason).
+const ETHICS_PROMPT =
+  '路线图须附 ethics:{involvesHuman,involvesAnimal,involvesSensitivePersonalData,involvesHighRiskAlgorithm,why}，四项均为布尔值：' +
+  '按课题和项目文件判断是否招募或测量人体受试者（含问卷、访谈、用户实验、人工标注者以外的被试）、是否使用实验动物、' +
+  '是否处理可识别个人或健康、生物特征等敏感数据、是否属于可能直接影响人身安全或权益的高风险算法。只用公开去标识数据集或纯仿真时写 false。' +
+  'why 用一两句话说明依据。' +
+  '可附 power：需要招募样本做组间比较或相关分析时给 {kind:"two-sample-mean|two-sample-proportion|correlation",effectSize 或 p1、p2,alpha,power,dropoutRate,source:"效应量出处"}；' +
+  '只跑计算实验、样本量由数据集决定时给 {applicable:false,why}。可附 venue（目标投稿轨道 id，取自：' +
+  require('./data/review-rubrics.json').venues.map((v) => v.id).join('、') + '）。';
+const RULES = [
+  ['involvesHuman', /受试者|被试|志愿者|患者|病人|临床试验|临床研究|问卷|访谈|招募|用户实验|用户研究|人体实验|participants?\b|human subjects?|volunteers?|patients?|clinical trial|questionnaire|survey respondents|interviews?\b|user stud(?:y|ies)/i],
+  ['involvesAnimal', /实验动物|动物实验|小鼠|大鼠|斑马鱼|果蝇|家兔|猕猴|比格犬|\bmice\b|mouse models?|\brats?\b|zebrafish|drosophila|primates?|animal (?:model|experiment|study)/i],
+  ['involvesSensitivePersonalData', /病历|电子病历|健康记录|基因组|人脸识别|指纹|声纹|身份证|住址|ehr\b|medical records?|health records?|genom(?:e|ic)|biometric|face recognition|personally identifiable/i],
+];
+function screenEthics({ goal = '', ai } = {}) {
+  const text = String(goal || '');
+  const hits = RULES.filter(([, re]) => re.test(text)).map(([k, re]) => [k, text.match(re)[0]]);
+  const answer =
+    ai && typeof ai === 'object' && !Array.isArray(ai) && flags.every((k) => typeof ai[k] === 'boolean') ? ai : null;
+  const set = Object.fromEntries(flags.map((k) => [k, answer?.[k] === true || hits.some(([h]) => h === k)]));
+  const why = [
+    answer && str(answer.why).slice(0, 300),
+    hits.length ? '课题里提到「' + [...new Set(hits.map(([, w]) => w))].join('」「') + '」' : '',
+  ].filter(Boolean);
+  return {
+    flags: set,
+    by: answer && hits.length ? 'ai+rules' : answer ? 'ai' : hits.length ? 'rules' : 'none',
+    why: why.join('；') || (answer ? '' : 'AI 没有给出伦理判断，按课题文字未发现人体或动物研究'),
+  };
+}
+// The person cleared a flag the screening set: allowed, with a reason that stays on record.
+function cleared(screen, compliance) {
+  return flags.filter((k) => screen?.flags?.[k] === true && compliance?.[k] !== true);
+}
+const labels = {
+  involvesHuman: '人体受试者',
+  involvesAnimal: '实验动物',
+  involvesSensitivePersonalData: '敏感个人数据',
+  involvesHighRiskAlgorithm: '高风险算法',
+};
+// A power suggestion from the roadmap: computed now when it is usable, an explicit not-applicable is recorded as skipped.
+function suggestedPower(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (raw.applicable === false) {
+    const why = str(raw.why).slice(0, 300);
+    return why ? { status: 'skipped', reason: 'AI 判断不适用：' + why, source: 'ai' } : null;
+  }
+  const input = Object.fromEntries(
+    ['kind', 'alpha', 'power', 'dropoutRate', 'allocationRatio', 'effectSize', 'p1', 'p2']
+      .filter((k) => raw[k] != null)
+      .map((k) => [k, k === 'kind' ? raw[k] : Number(raw[k])])
+  );
+  try {
+    const result = estimateSampleSize(input);
+    return {
+      status: 'completed',
+      source: 'ai',
+      basis: str(raw.source).slice(0, 300),
+      parameters: { mode: 'size', ...input },
+      result,
+    };
+  } catch {
+    return null;
+  }
+}
+
 // Acklam's approximation followed by one Newton correction using the lower-tail probability.
 const poly = (coefficients, x) => coefficients.reduce((sum, a) => sum * x + a, 0);
 function normalTail(x) {
@@ -333,6 +402,11 @@ function exportPreregistration(state, { anonymous = false, extraSensitive = [], 
 }
 module.exports = {
   flags,
+  labels,
+  ETHICS_PROMPT,
+  screenEthics,
+  cleared,
+  suggestedPower,
   validateCompliance,
   normInv,
   estimateSampleSize,

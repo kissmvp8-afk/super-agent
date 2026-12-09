@@ -56,6 +56,30 @@ function validateFraming(input = {}) {
     crossChecks,
   };
 }
+// The survey lead drafts the framing stress test with its verdict, so the person does not have to remember it. A cross-check
+// counts only when its query is one the survey actually ran; the rest is kept as a draft for the person to finish.
+const FRAMING_PROMPT =
+  '同时附 framing：选题压测 {framework:"' + Object.keys(frameworks).join('|') + '",fields:{按所选范式：' +
+  Object.entries(frameworks).map(([k, f]) => k + ' ' + Object.keys(f).join('/')).join('；') + '},finer:{' +
+  Object.keys(finer).join(',') + '（各一两句评估）},gap:{type:"' + Object.keys(gaps).join('|') + '",rationale},' +
+  'crossChecks:[{query:"上面已执行过的检索式原文",finding:"查到了什么",source:"链接或[编号]"}]}。工程类课题用 engineering。';
+function fromAI(value, ranQueries = []) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const ran = new Set(ranQueries.map((q) => String(q).trim().toLowerCase()).filter(Boolean));
+  const input = {
+    ...value,
+    crossChecks: (Array.isArray(value.crossChecks) ? value.crossChecks : []).filter(
+      (c) => c && ran.has(String(c.query || '').trim().toLowerCase())
+    ),
+  };
+  for (const status of ['completed', 'draft'])
+    try {
+      return validateFraming({ ...input, status });
+    } catch {
+      /* try the weaker status */
+    }
+  return null;
+}
 function exportPrismaSLog(doc, { scrub } = {}) {
   const history = doc.prismaSearch || doc.field?.prismaSearch || [];
   const searches = history.map((s) => ({
@@ -128,4 +152,4 @@ function exportPrismaSLog(doc, { scrub } = {}) {
     { extraSensitive: [doc.folder].filter(Boolean), scrub }
   );
 }
-module.exports = { frameworks, finer, gaps, skip, validateFraming, exportPrismaSLog };
+module.exports = { frameworks, finer, gaps, skip, validateFraming, exportPrismaSLog, FRAMING_PROMPT, fromAI };

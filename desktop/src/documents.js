@@ -352,6 +352,8 @@ class Documents extends FloorRuns {
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
       repos: r.repos || [], quality: r.quality || null, ...(r.inquiry ? { inquiry: r.inquiry } : {}),
       ...(r.method ? { method: r.method } : {}), ...(r.reading ? { reading: r.reading } : {}), at: Date.now() };
+    // The AI's framing draft fills an empty or AI-written slot; what the person saved stays theirs.
+    if (r.framing && (!s.framing || s.framing.by)) s.framing = { ...r.framing, by: r.by, at: Date.now() };
     if (!worthy) { s.status = 'waiting'; s.error = null; }
     this.save(s);
     return worthy;

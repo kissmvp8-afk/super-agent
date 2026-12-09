@@ -63,10 +63,30 @@
     box.append(b, message);
     return b;
   }
-  function compliance(box, draft, current = {}) {
+  const flagLabels = {
+    involvesHuman: '人体受试者',
+    involvesAnimal: '实验动物',
+    involvesSensitivePersonalData: '敏感个人数据',
+    involvesHighRiskAlgorithm: '高风险算法',
+  };
+  function compliance(box, draft, current = {}, screen = null) {
     const state = (draft.ethicsForm ||= structuredClone(current || {}));
     state.ethics ||= {};
-    const pane = details('伦理批件与资产许可', draft, 'openEthics');
+    const flagged = Object.keys(flagLabels).filter((k) => screen?.flags?.[k]);
+    const approved =
+      state.ethics.isFormalApproval && state.ethics.committee && state.ethics.approvalNumber && state.ethics.protocolVersion;
+    // The AI already judged the study: a pane that needs the approval number opens by itself.
+    if (draft.openEthics == null && flagged.length && !approved) draft.openEthics = true;
+    const pane = details('伦理批件与资产许可' + (flagged.length && !approved ? ' · 需要正式批件' : ''), draft, 'openEthics');
+    if (screen && screen.by !== 'none')
+      pane.append(
+        make(
+          'p',
+          (flagged.length ? 'AI 判断涉及' + flagged.map((k) => flagLabels[k]).join('、') : 'AI 判断不涉及人体、动物或敏感数据') +
+            (screen.why ? '：' + screen.why : '') +
+            (flagged.length ? '。已替你勾选，取消勾选须写明理由。' : '')
+        )
+      );
     for (const [key, label] of [
       ['involvesHuman', '涉及人体受试者'],
       ['involvesAnimal', '涉及实验动物'],
@@ -81,6 +101,10 @@
     input(pane, '正式批件号', state.ethics, 'approvalNumber');
     input(pane, '批准的方案版本', state.ethics, 'protocolVersion');
     input(pane, '已取得正式实施批件', state.ethics, 'isFormalApproval', { type: 'checkbox' });
+    if (flagged.length) {
+      draft.ethicsOverride ??= screen.override?.reason || '';
+      input(pane, '如取消了 AI 勾选的项目，请写明理由', draft, 'ethicsOverride');
+    }
     draft.licenseText ??= (state.licenses || []).map((l) => [l.asset, l.spdx, l.role].join(' | ')).join('\n');
     input(pane, '复用资产（每行填写名称 | 许可证 | 用途）', draft, 'licenseText', { area: true });
     box.append(pane);
@@ -94,7 +118,10 @@
         const [asset, spdx, role] = line.split('|').map((v) => v.trim());
         return { asset, spdx, role };
       });
-    return { compliance: { ...draft.ethicsForm, licenses } };
+    return {
+      compliance: { ...draft.ethicsForm, licenses },
+      ...(draft.ethicsOverride ? { ethicsOverride: draft.ethicsOverride } : {}),
+    };
   }
   function research(box, { v, api, request, act, state }) {
     const pane = details('立项预审、功效与预注册', state, 'openDesign'),
@@ -108,8 +135,12 @@
     );
     action(pane, '请另一家 AI 预审', () => act(() => api.researchMockReview(request, venue.value)));
     const review = v.methodology?.mockReview;
+    if (audit.mockReview?.status === 'unavailable')
+      pane.append(make('p', '自动预审没做成，可手动再试：' + audit.mockReview.reason));
     if (review) {
-      pane.append(make('p', review.venueId + ' · ' + review.by + ' · 总评 ' + review.overallScore));
+      pane.append(
+        make('p', (audit.mockReview?.auto ? '自动预审 · ' : '') + review.venueId + ' · ' + review.by + ' · 总评 ' + review.overallScore)
+      );
       for (const d of review.dimensions) pane.append(make('p', d.id + ' · ' + (d.score ?? '') + ' ' + d.note));
       for (const risk of review.fatalRisks)
         pane.append(make('p', risk.title + ' · ' + risk.why + ' · ' + risk.mitigation));
@@ -175,6 +206,8 @@
       )
     );
     const result = audit.power?.result;
+    if (audit.power?.source === 'ai')
+      power.append(make('p', 'AI 按路线图预填' + (audit.power.basis ? ' · 效应量出处：' + audit.power.basis : '') + '，可改参数重新估算'));
     if (result)
       power.append(
         make(
@@ -186,6 +219,8 @@
         make('p', result.disclaimer)
       );
     pane.append(power);
+    if (audit.preregistration?.auto)
+      pane.append(make('p', '确认路线图时已自动冻结预注册草稿（尚无实验结果），导出即可提交到 OSF'));
     const blind = input(pane, '导出匿名只读稿', state, 'anonymous', { type: 'checkbox' });
     const extra = input(pane, '匿名稿额外隐藏的姓名或机构（每行一项）', state, 'privateTerms', { area: true });
     extra.parentElement.hidden = !blind.checked;
@@ -291,6 +326,8 @@
           ]
         )
       );
+    if (doc.framing?.by)
+      pane.append(make('p', doc.framing.by + ' 已随领域判断起草压测，跨词反查只保留实际执行过的检索；核对后可直接完成'));
     action(pane, '导出 PRISMA-S 检索与纳排记录', () => api.surveyExportPrisma(id));
     const lookup = details('核验 DOI、ISSN 与撤稿记录', state, 'openLookup');
     const sources = await api.academicKeyStatus();

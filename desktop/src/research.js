@@ -205,6 +205,18 @@ const opWord = op => (op === '<=' ? '≤' : '≥');
 const thresholdLines = ts => ts.map(t => '- ' + t.label + '（' + t.key + '）' + opWord(t.op) + ' ' + fmt(t.target) + (t.unit ? ' ' + t.unit : '')).join('\n');
 const verdictLines = v => v.map(t => '- ' + t.label + '：' + fmt(t.value) + (t.unit ? ' ' + t.unit : '') + '（门槛 ' + opWord(t.op) + ' ' + fmt(t.target) + '）'
   + (t.value === null ? '，没有数据' : t.pass ? '，过了' : '，没过')).join('\n');
+// What the automatic gates found, appended to the roadmap card: the ethics judgement and the mock review's fatal risks.
+function gateWords(state) {
+  const c = require('./research-compliance'), rm = state.roadmap || {};
+  const set = c.flags.filter(k => rm.compliance?.[k]);
+  const parts = [];
+  if (set.length) parts.push('AI 判断涉及' + set.map(k => c.labels[k]).join('、') + (rm.ethicsScreen?.why ? '（' + rm.ethicsScreen.why + '）' : '')
+    + (c.validateCompliance(rm.compliance).ok ? '，已登记正式伦理批件' : '，开跑前请填写审批机构、正式批件号和方案版本'));
+  const review = state.mockReviews?.at(-1);
+  if (review && state.designAudit?.mockReview?.status === 'completed')
+    parts.push('另一家 AI 做了立项预审（总评 ' + review.overallScore + '）' + (review.fatalRisks?.length ? '，提出 ' + review.fatalRisks.length + ' 条风险：' + review.fatalRisks.map(r => r.title).join('；') : ''));
+  return parts.length ? '。' + parts.join('。') : '';
+}
 function curveLines(curves) {
   return Object.entries(curves || {}).map(([name, pts]) => {
     if (!pts.length) return null;
@@ -536,6 +548,40 @@ class Research extends FloorRuns {
     return true;
   }
 
+  // The gates nobody should have to remember. The new roadmap arrives with its ethics flags set (AI judgement plus the goal's own
+  // words), a power estimate when the author named an effect size (or a recorded not-applicable), and the review track.
+  _prefillGates(state, roadmap, raw = {}) {
+    const compliance = require('./research-compliance');
+    const screen = compliance.screenEthics({ goal: [state.goal, roadmap.goal].join('\n'), ai: raw.ethics });
+    const kept = state.roadmap?.compliance || {};
+    roadmap.compliance = compliance.validateCompliance({ ...screen.flags, ethics: kept.ethics, licenses: kept.licenses }).compliance;
+    roadmap.ethicsScreen = { ...screen, at: this.now() };
+    const venues = require('./research-mock-review').venues;
+    if (typeof raw.venue === 'string' && venues.some(v => v.id === raw.venue)) roadmap.venue = raw.venue;
+    const power = compliance.suggestedPower(raw.power);
+    const audit = (state.designAudit ??= {});
+    if (power && (!audit.power || audit.power.source === 'ai')) audit.power = { ...power, at: this.now() };
+  }
+
+  // Before the roadmap card goes to the person: another AI reviews the plan once per roadmap version, so the card already
+  // carries its fatal risks. No second AI, or a failed call, is recorded and never blocks the floor.
+  async _autoMockReview(state, signal) {
+    const mock = require('./research-mock-review'), audit = state.designAudit || {};
+    if (!state.roadmap?.by || state.confirmed || audit.mockReview?.status === 'skipped') return false;
+    const identity = mock.identity({ ...state, surveyDesign: this.surveyDesign?.(state.folder, state.request) || [] });
+    if (state.mockReviews?.at(-1)?.roadmapIdentity === identity || audit.mockReview?.identity === identity) return false;
+    const venueId = state.roadmap.venue || mock.venues[0].id;
+    try { await this._mockReview(state.request, venueId, signal, { auto: true }); }
+    catch (error) {
+      if (signal?.aborted) throw error;
+      const latest = this.get(state.request);
+      (latest.designAudit ??= {}).mockReview = { status: 'unavailable', auto: true, identity, venueId,
+        reason: String(error?.message || error).slice(0, 200), at: this.now() };
+      this.save(latest);
+    }
+    return true;
+  }
+
   // The user confirms (or edits) the roadmap: thresholds, commands, machine, how many rounds run by themselves.
   designAudit(request, input = {}) {
     const state = this.get(request), compliance = require('./research-compliance');
@@ -561,9 +607,13 @@ class Research extends FloorRuns {
   }
 
   async runMockReview(request, venueId, signal) {
+    if (this.running(request)) throw new ResearchError('请在研究暂停后进行立项预审');
+    return this._mockReview(request, venueId, signal);
+  }
+
+  async _mockReview(request, venueId, signal, { auto = false } = {}) {
     const mock = require('./research-mock-review'), state=this.get(request), author=state?.roadmap?.by;
     if (!state?.roadmap || !author) throw new ResearchError('尚无可确认作者归属的路线图，预审可稍后进行');
-    if (this.running(request)) throw new ResearchError('请在研究暂停后进行立项预审');
     const material=s=>({...s,surveyDesign:this.surveyDesign?.(s.folder,s.request) || []});
     const input=material(state), identity=mock.identity(input), prompt=mock.buildPrompt(input,venueId);
     const canonicalAuthor = canonical(author);
@@ -578,11 +628,11 @@ class Research extends FloorRuns {
     signal?.throwIfAborted();
     const review=mock.parseMockReview(typeof output==='string'?output:(output?.output || output?.tail),venueId);
     const latest=this.get(request);
-    if (!latest?.roadmap || this.running(request) || latest.roadmap.by!==author || mock.identity(material(latest))!==identity)
+    if (!latest?.roadmap || (!auto && this.running(request)) || latest.roadmap.by!==author || mock.identity(material(latest))!==identity)
       throw new ResearchError('路线图已更新，请重新预审');
     const record={...review,by,model:model || null,at:this.now(),roadmapIdentity:identity};
     (latest.mockReviews ??=[]).push(record);
-    (latest.designAudit ??={}).mockReview={status:'completed',at:record.at,venueId};
+    (latest.designAudit ??={}).mockReview={status:'completed',at:record.at,venueId,...(auto?{auto:true}:{})};
     this.save(latest);
     return this.view(request);
   }
@@ -624,6 +674,13 @@ class Research extends FloorRuns {
       if (state.confirmed && !isDeepStrictEqual(require('./research-compliance').validateCompliance(rm.compliance).compliance, gate.compliance)) throw new ResearchError('已确认的路线图须保留原伦理声明');
       rm.compliance = gate.compliance;
       (state.designAudit ??= {}).licenseWarnings = gate.licenseWarnings;
+      const cleared = state.confirmed ? [] : require('./research-compliance').cleared(rm.ethicsScreen, gate.compliance);
+      if (cleared.length) {
+        const reason = typeof patch.ethicsOverride === 'string' ? patch.ethicsOverride.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 300) : '';
+        const names = cleared.map(k => require('./research-compliance').labels[k]).join('、');
+        if (reason.length < 4) throw new ResearchError('AI 判断这个课题涉及' + names + '（' + (rm.ethicsScreen.why || '见路线图') + '）。如确实不涉及，请写明理由再取消勾选');
+        rm.ethicsScreen = { ...rm.ethicsScreen, override: { flags: cleared, reason, at: this.now() } };
+      } else if (rm.ethicsScreen?.override && !state.confirmed) rm.ethicsScreen = { ...rm.ethicsScreen, override: undefined };
       if (!gate.ok) {
         state.roadmap.compliance = gate.compliance;
         this.save(state);
@@ -751,6 +808,13 @@ class Research extends FloorRuns {
     state.machine = machineId;
     state.confirmed = true;
     state.sinceUser = 0;
+    // Frozen the moment the person confirms, before any outcome exists: the one timing a preregistration cannot recover later.
+    if (firstConfirmation && !state.preregistration && !state.rounds.length && state.designAudit?.preregistration?.status !== 'skipped') {
+      try {
+        state.preregistration = { ...require('./research-compliance').preregSnapshot(state, this.now()), revision: 1 };
+        (state.designAudit ??= {}).preregistration = { status: 'prepared', auto: true, at: state.preregistration.preparedAt };
+      } catch { /* an unusual roadmap the snapshot cannot read stays exportable by hand */ }
+    }
     this._recordAnswer(state, '确认了路线图');
     if (firstConfirmation && submitted.by) {
       const unchanged = ['goal', 'thresholds', 'train', 'eval', 'professional', 'direction', 'shared', 'affects', 'checkpoint', 'optimization']
@@ -1011,7 +1075,7 @@ class Research extends FloorRuns {
         state.pivot.words += '。上次会审中断了，你可以先按原方案继续';
         this.save(state);
       }
-      if (!(activeRun?.job && !activeRun.job.ended && completed.step === 'run') && state.roadmap?.compliance &&
+      if (state.confirmed && !(activeRun?.job && !activeRun.job.ended && completed?.step === 'run') && state.roadmap?.compliance &&
           !require('./research-compliance').validateCompliance(state.roadmap.compliance).ok) {
         state.confirmed=false; state.status='waiting';
         state.ask={kind:'roadmap',words:'请补齐正式伦理批件后再确认路线图'};
@@ -1022,6 +1086,8 @@ class Research extends FloorRuns {
       const action = normal.ask === 'stuck' ? normal : this.manager?.officeNext?.(state, normal) || normal;
       if(action.kind==='joint-wait') return;
       if (action.kind === 'done') return;
+      if (action.kind === 'ask' && action.ask === 'roadmap' && !state.pivotStop && !state.cycleCommandNeeded &&
+          await this._autoMockReview(state, signal)) continue;
       if (action.kind === 'ask') {
         delete state.resumeAfterDecision;
         const wasWaiting = state.status === 'waiting' && state.ask && state.ask.kind === action.ask;
@@ -1069,7 +1135,7 @@ class Research extends FloorRuns {
     if (ask === 'roadmap' && state.pivotStop) return '规划建议暂停，请重新确认指标门槛：' + state.pivot.verdict.reason;
     if (ask === 'roadmap' && state.cycleResume?.reusedCheckpoint) return '后来的训练用了同名权重，请确认最好一轮单独保存的文件';
     if (ask === 'roadmap' && state.cycleCommandNeeded) return '请确认能接着最好一轮权重和配置运行的训练命令';
-    if (ask === 'roadmap') return '路线图拟好了：看一下指标门槛、训练命令和用哪台训练机，没问题就开跑';
+    if (ask === 'roadmap') return '路线图拟好了：看一下指标门槛、训练命令和用哪台训练机，没问题就开跑' + gateWords(state);
     if (ask === 'paid') return paidWords(state, r, machine);
     if (ask === 'collect') {
       const what = r.n > 0 && r.plan?.what ? r.plan.what : state.roadmap.instrument;
@@ -1158,7 +1224,7 @@ class Research extends FloorRuns {
     if (stepId === 'roadmap') prompt += '\n如果目的是在固定训练量内尽量改善某个指标，可提出 optimization:{key,direction:"min|max",budgetKey,budget,rounds,evaluationFiles:["评估脚本的相对路径"]}。budgetKey 是评估文件中实际完成的训练量，budget 是每次约定值，rounds 含基线（2～10）。列出决定评估口径的脚本和固定配置。每个候选先跑相同种子，有希望再用其余指定种子确认。能用较短训练可靠初筛时可加 pilotBudget，小于 budget，训练命令用 {budget} 占位。初筛时也要满足登记的硬门槛；若这些门槛只有完整训练后才有意义，采用等训练量初筛。只需达标的任务按原路线图走。';
     if (state.roadmap?.optimization) prompt += '\n已确认的比较条件：' + JSON.stringify(state.roadmap.optimization)
       + '。各候选使用同一初始条件、训练量和评估口径；请由评估记录实际的训练量。可自由选择最值得验证的改动。外部数据和权重从 SUPER_AGENT_PROJECT_ROOT 读取。';
-    if (stepId === 'roadmap') prompt += '\n只比较优劣且没有硬门槛时，thresholds 可留空，无需自拟达标线。';
+    if (stepId === 'roadmap') prompt += '\n只比较优劣且没有硬门槛时，thresholds 可留空，无需自拟达标线。\n' + require('./research-compliance').ETHICS_PROMPT;
     if (round?.comparison && ['change', 'analyze', 'critique'].includes(stepId)) {
       const others = state.rounds.filter(r => r !== round && r.comparison?.scope === round.comparison.scope).slice(-5);
       prompt += '\n本候选的配置起点：' + (round.comparison.from == null ? '起始基线' : '第 ' + round.comparison.from + ' 轮')
@@ -1349,6 +1415,7 @@ class Research extends FloorRuns {
         Object.assign(reviewed, panel.proposal, { review: panel.review });
         state.roadmapAlternatives = panel.changes;
       }
+      this._prefillGates(state, reviewed, raw);
       state.roadmap = reviewed;
       this._log(state, { who: provider, step: 'roadmap', text: '拟好了路线图' });
     } finally { this.discard(snap); }
