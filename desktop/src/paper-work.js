@@ -9,7 +9,7 @@ function configure(s, value) {
   const opts = paper.options(value);
   if (s.paper?.sections?.some((c) => c.body) || s.status === 'running' || s.status === 'done')
     throw new Error('本稿已开始写作，请在开写前调整章节');
-  s.paper = { ...(s.paper?.aiDisclosure ? { aiDisclosure: s.paper.aiDisclosure } : {}), ...opts, sections: opts.chapters.map((title) => ({ title, attempt: 0 })), index: 0 };
+  s.paper = { ...Object.fromEntries(['aiDisclosure','reporting','highlights','authorship','figureColumns'].filter(k=>s.paper?.[k]!==undefined).map(k=>[k,s.paper[k]])), ...opts, sections: opts.chapters.map((title) => ({ title, attempt: 0 })), index: 0 };
 }
 function reviseSection(s, index, note) {
   if (!s?.paper?.sections) throw new Error('这份文档不是分章论文');
@@ -48,6 +48,7 @@ function reformat(s, format) {
   if (!s?.paper?.bundle || s.status !== 'done') throw new Error('请等论文交付后再切换模板');
   if (!Object.hasOwn(paper.CLASSES, format)) throw new Error('不支持这种论文模板');
   s.paper.format = format;
+  if(s.paper.figureColumns==='oneAndHalf' && !['nature','science','cell'].includes(format))s.paper.figureColumns='single';
   return s;
 }
 function correctEvidence(s, input) {
@@ -202,7 +203,8 @@ async function buildBundle(engine, s, retryPdf = false) {
   const secMap = Object.fromEntries((s.paper.sections || []).map(c => [c.title, c]));
   s.paper.numericAudit = paper.bib.auditNumericConsistency(secMap, s.paper.evidence);
   // Before submission: page budget, double-blind, formula delimiters, a limitations section (shown on the paper page).
-  s.paper.preflight = Object.hasOwn(paper.VENUE_PAGE_LIMITS, s.paper.format) ? paper.preflightManuscript(s) : null;
+  if(engine.reportingContext && s.paper.reporting) s.paper.reportingEvidence=engine.reportingContext(s.folder,s.request);
+  s.paper.preflight = paper.CLASSES[s.paper.format] ? paper.preflightManuscript(s) : null;
   return paper.build(engine.paperRoot, s, undefined, retryPdf);
 }
 

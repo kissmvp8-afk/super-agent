@@ -1,0 +1,363 @@
+{
+  "schemaVersion": 1,
+  "id": "prisma-2020-core",
+  "name": "PRISMA 2020（27 项）+ PRISMA-S 检索复现核心清单",
+  "version": "PRISMA 2020 (Page et al., 2021) + PRISMA-S (Rethlefsen et al., 2021)",
+  "applicableStudyTypes": [
+    "systematic-review",
+    "meta-analysis",
+    "evidence-synthesis"
+  ],
+  "items": [
+    {
+      "id": "P1",
+      "module": "PRISMA 2020 · 标题与摘要",
+      "title": "标题（Title）",
+      "requirement": "在标题中明确标示本报告为系统综述（及/或元分析）。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "检查标题是否含 Systematic Review / Meta-analysis 标识",
+      "naAllowed": false
+    },
+    {
+      "id": "P2",
+      "module": "PRISMA 2020 · 标题与摘要",
+      "title": "结构化摘要（Abstract）",
+      "requirement": "提供涵盖背景、目标、纳排标准、信息源、偏倚评估、合成方法、主要结果、局限与注册号的结构化摘要。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查摘要是否覆盖 PRISMA 2020 Abstract 要素",
+      "naAllowed": false
+    },
+    {
+      "id": "P3",
+      "module": "PRISMA 2020 · 引言",
+      "title": "立题依据（Rationale）",
+      "requirement": "结合既有证据说明开展本系统综述的科学背景与必要性。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查引言是否交代现有综述缺口或更新理由",
+      "naAllowed": false
+    },
+    {
+      "id": "P4",
+      "module": "PRISMA 2020 · 引言",
+      "title": "研究目标（Objectives）",
+      "requirement": "使用清晰框架（如 PICO）明确陈述综述拟回答的具体研究问题与目标。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查引言末段是否含结构化研究问题陈述",
+      "naAllowed": false
+    },
+    {
+      "id": "P5",
+      "module": "PRISMA 2020 · 方法",
+      "title": "纳排标准（Eligibility criteria）",
+      "requirement": "明确界定纳入与排除标准及各研究按何种维度分组进入证据合成。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否逐项写明研究对象、干预、对照、结局与设计纳排条件",
+      "naAllowed": false
+    },
+    {
+      "id": "P6",
+      "module": "PRISMA 2020 · 方法",
+      "title": "信息来源（Information sources）",
+      "requirement": "列出全部检索的数据库、注册平台、网站与参考来源及各自最后检索日期。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查检索日志是否列出 ≥2 个数据库及精确检索日期",
+      "naAllowed": false
+    },
+    {
+      "id": "P7",
+      "module": "PRISMA 2020 · 方法",
+      "title": "完整检索策略（Search strategy）",
+      "requirement": "给出所有检索数据库与平台的完整可复现检索式，含全部过滤与时间限制。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查附录是否含逐库完整布尔检索式而非仅列关键词",
+      "naAllowed": false
+    },
+    {
+      "id": "P8",
+      "module": "PRISMA 2020 · 方法",
+      "title": "文献筛选流程（Selection process）",
+      "requirement": "说明筛选决策方法、独立评阅人数、是否盲筛、分歧仲裁及是否使用自动化辅助工具。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否报告双人独立筛选与仲裁机制",
+      "naAllowed": false
+    },
+    {
+      "id": "P9",
+      "module": "PRISMA 2020 · 方法",
+      "title": "数据提取流程（Data collection process）",
+      "requirement": "说明从纳入报告中提取数据的方法、独立提取人数、核对机制及联系原作者补数过程。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查数据提取表设计、双人核对与补数记录",
+      "naAllowed": false
+    },
+    {
+      "id": "P10",
+      "module": "PRISMA 2020 · 方法",
+      "title": "数据条目定义（Data items）",
+      "requirement": "明确列出并定义所有提取的结局指标（含时间点与测量方式）及其他研究特征变量。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否列明主/次结局定义与缺失假设",
+      "naAllowed": false
+    },
+    {
+      "id": "P11",
+      "module": "PRISMA 2020 · 方法",
+      "title": "单个研究偏倚风险评估（Study risk of bias assessment）",
+      "requirement": "说明评估纳入研究偏倚风险所用工具（如 RoB 2、ROBINS-I、NOS）及独立评估流程。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否选用与研究设计匹配的标准化偏倚评估工具",
+      "naAllowed": false
+    },
+    {
+      "id": "P12",
+      "module": "PRISMA 2020 · 方法",
+      "title": "效应量指标（Effect measures）",
+      "requirement": "为每项结局明确规定合成与展示所用效应量（如 RR、OR、MD、SMD）。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查连续与二分类结局效应量指标定义",
+      "naAllowed": true
+    },
+    {
+      "id": "P13",
+      "module": "PRISMA 2020 · 方法",
+      "title": "证据合成方法（Synthesis methods）",
+      "requirement": "详述数据转换、列表/绘图展示、合并统计模型（随机/固定效应）、异质性探索（亚组/元回归）及敏感性分析方法。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查统计模型选择依据、异质性指标与敏感性分析预设",
+      "naAllowed": false
+    },
+    {
+      "id": "P14",
+      "module": "PRISMA 2020 · 方法",
+      "title": "报告偏倚评估（Reporting bias assessment）",
+      "requirement": "说明评估缺失结果/发表偏倚的方法（如漏斗图、Egger 检验等）。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查发表偏倚评估方法及研究数不足时的处理说明",
+      "naAllowed": true
+    },
+    {
+      "id": "P15",
+      "module": "PRISMA 2020 · 方法",
+      "title": "证据确定性评估（Certainty assessment）",
+      "requirement": "说明评估每项结局整体证据确定性的方法（如 GRADE 框架）。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否说明 GRADE 或同类证据分级标准",
+      "naAllowed": true
+    },
+    {
+      "id": "P16",
+      "module": "PRISMA 2020 · 结果",
+      "title": "文献筛选结果（Study selection）",
+      "requirement": "用 PRISMA 2020 流程图报告各阶段文献数，并说明进入全文评估但最终被排除文献的具体原因。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查 PRISMA 流程图计数自洽与全文排除原因明细表",
+      "naAllowed": false
+    },
+    {
+      "id": "P17",
+      "module": "PRISMA 2020 · 结果",
+      "title": "纳入研究特征（Study characteristics）",
+      "requirement": "引用每篇纳入文献并以表格呈现其核心研究特征（样本、设计、干预、随访等）。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查纳入研究特征总表完整性",
+      "naAllowed": false
+    },
+    {
+      "id": "P18",
+      "module": "PRISMA 2020 · 结果",
+      "title": "纳入研究偏倚风险结果（Risk of bias in studies）",
+      "requirement": "按评估维度呈现每篇纳入研究的偏倚风险评估结果（如交通灯图或汇总表）。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否逐篇分维度展示偏倚风险而非仅报总分",
+      "naAllowed": false
+    },
+    {
+      "id": "P19",
+      "module": "PRISMA 2020 · 结果",
+      "title": "单个研究结果（Results of individual studies）",
+      "requirement": "为每项纳入研究呈现各组汇总统计量与效应估计值及其精确度（如置信区间），常用森林图展示。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查森林图或结果表是否含单研究效应量与 95% CI",
+      "naAllowed": false
+    },
+    {
+      "id": "P20",
+      "module": "PRISMA 2020 · 结果",
+      "title": "证据合成结果（Results of syntheses）",
+      "requirement": "呈现每项合成的纳入特征与偏倚概要、合并效应量与 95% CI、异质性指标（I²/τ²）、亚组与敏感性分析结果。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查合并效应、异质性统计量与敏感性分析是否完整报告",
+      "naAllowed": false
+    },
+    {
+      "id": "P21",
+      "module": "PRISMA 2020 · 结果",
+      "title": "报告偏倚结果（Reporting biases）",
+      "requirement": "呈现每项合成的发表偏倚/小样本效应评估结果（纳入 ≥10 篇时附漏斗图与检验）。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查发表偏倚图表或不足 10 篇时的规范说明",
+      "naAllowed": true
+    },
+    {
+      "id": "P22",
+      "module": "PRISMA 2020 · 结果",
+      "title": "证据确定性结果（Certainty of evidence）",
+      "requirement": "呈现每项核心结局的证据确定性分级结果（如 GRADE 证据概要表）及升降级理由。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查 GRADE 汇总表与降级依据是否清晰",
+      "naAllowed": true
+    },
+    {
+      "id": "P23",
+      "module": "PRISMA 2020 · 讨论",
+      "title": "讨论与局限（Discussion）",
+      "requirement": "结合既有证据解释核心发现，分别讨论纳入证据本身局限、本综述流程局限以及对实践、政策与未来研究的启示。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查讨论是否区分证据局限与综述方法局限",
+      "naAllowed": false
+    },
+    {
+      "id": "P24",
+      "module": "PRISMA 2020 · 其他信息",
+      "title": "方案注册与修订（Registration and protocol）",
+      "requirement": "提供综述注册平台与注册号（如 PROSPERO/OSF）、方案获取链接，并透明报告与原方案的全部偏离。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查注册号、方案链接与偏离说明",
+      "naAllowed": false
+    },
+    {
+      "id": "P25",
+      "module": "PRISMA 2020 · 其他信息",
+      "title": "资金与支持（Support）",
+      "requirement": "披露本综述的资金与非资金支持来源及资助方在综述各阶段的角色。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查资助声明与资助方介入说明",
+      "naAllowed": false
+    },
+    {
+      "id": "P26",
+      "module": "PRISMA 2020 · 其他信息",
+      "title": "利益冲突（Competing interests）",
+      "requirement": "声明全部综述作者的潜在经济与学术利益冲突。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查利益冲突声明完整性",
+      "naAllowed": false
+    },
+    {
+      "id": "P27",
+      "module": "PRISMA 2020 · 其他信息",
+      "title": "数据、代码与材料可用性（Availability of data, code and other materials）",
+      "requirement": "公开模板提取表、提取原始数据、元分析脚本与检索文件及获取链接。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "检查提取数据与统计分析脚本是否附带公开链接或归档",
+      "naAllowed": false
+    },
+    {
+      "id": "S1",
+      "module": "PRISMA-S · 检索复现核心项",
+      "title": "多库与平台明确命名",
+      "requirement": "分别列出每个检索数据库名称及所用检索平台界面（如 PubMed、Ovid Embase、Clarivate WoS Core Collection）。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "核查检索日志是否区分数据库名与检索平台界面",
+      "naAllowed": false
+    },
+    {
+      "id": "S2",
+      "module": "PRISMA-S · 检索复现核心项",
+      "title": "完整可复制布尔检索式",
+      "requirement": "按实际运行原样提供每个数据库的完整布尔检索式，概念块内 OR、块间 AND 且显式加圆括号。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "检查附录检索式是否可直接复制粘贴复现",
+      "naAllowed": false
+    },
+    {
+      "id": "S3",
+      "module": "PRISMA-S · 检索复现核心项",
+      "title": "跨库词表与邻近算符转译",
+      "requirement": "说明受控词表（MeSH/Emtree 等）、字段限定与邻近算符（NEAR/N、W/N）在各库间的精确转译规则。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查各库检索式是否按目标库语法正确转译而非机械照抄",
+      "naAllowed": false
+    },
+    {
+      "id": "S4",
+      "module": "PRISMA-S · 检索复现核心项",
+      "title": "语言、时间与文献类型限制说明",
+      "requirement": "明确报告检索中施加的所有日期、语种、发表状态过滤条件及使用验证过的检索过滤器出处。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查过滤条件是否有明确理由并标注来源",
+      "naAllowed": false
+    },
+    {
+      "id": "S5",
+      "module": "PRISMA-S · 检索复现核心项",
+      "title": "逐库精确检索日期与更新日期",
+      "requirement": "记录每个数据库初次检索及正式投稿前补充更新检索的精确年月日。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "检查检索日志每库均含 YYYY-MM-DD 格式日期",
+      "naAllowed": false
+    },
+    {
+      "id": "S6",
+      "module": "PRISMA-S · 检索复现核心项",
+      "title": "逐库命中数与去重方法记录",
+      "requirement": "报告每个来源的原始命中记录数、去重所用软件/规则以及去重后进入初筛的精确条数。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "核查各库命中数之和与去重后数量是否与流程图一致",
+      "naAllowed": false
+    },
+    {
+      "id": "S7",
+      "module": "PRISMA-S · 检索复现核心项",
+      "title": "双向滚雪球与灰色文献补充",
+      "requirement": "记录参考文献后向追踪、施引文献前向追踪、临床注册库与灰色文献的补充检索方式与新增条数。",
+      "auditMode": "manual",
+      "severity": "recommended",
+      "autoCheckHint": "核查是否记录引文追踪与灰色文献来源",
+      "naAllowed": true
+    },
+    {
+      "id": "S8",
+      "module": "PRISMA-S · 检索复现核心项",
+      "title": "检索策略同行评议（PRESS）",
+      "requirement": "记录主检索式是否经信息专家或第二研究者按 PRESS 规范完成独立复核及修订摘要。",
+      "auditMode": "manual",
+      "severity": "recommended",
+      "autoCheckHint": "核查是否说明检索式复核人员与 PRESS 检查结果",
+      "naAllowed": true
+    }
+  ]
+}

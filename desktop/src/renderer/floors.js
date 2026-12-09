@@ -10,7 +10,7 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const STATE = { shell: '毛坯', active: '在做', done: '做完了' };
 
-  const paperFormats = { article: '通用论文', ieee: 'IEEE 会议', acm: 'ACM 会议', neurips: 'NeurIPS 版式', icml: 'ICML 版式',
+  const paperFormats = { article: '通用论文', nature:'Nature', science:'Science', cell:'Cell Press', ieee: 'IEEE 会议', acm: 'ACM 会议', neurips: 'NeurIPS 版式', icml: 'ICML 版式',
     iclr: 'ICLR 版式', cvpr: 'CVPR 版式', lncs: 'LNCS', markdown: '仅 Markdown',
     prd: '产品需求文档', adr: '架构决定记录', 'tech-selection': '技术选型', competitor: '竞品调研', weekly: '周报' };
 

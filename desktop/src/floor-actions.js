@@ -1687,6 +1687,25 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         documents.acceptMemberReport(p.folder, request, memberClipboard.readText(), { jobId: state.deep.job });
         member.abandon(p.folder, request);
       }
+    } else if (['checklist-evaluate','checklist-update','checklist-export','highlights-update','authorship-update','figure-columns'].includes(action)) {
+      const s=documents._document(p.folder,request);
+      if(!s.paper || documents.running(request))throw Error('请在论文暂停时填写出版材料');
+      const engine=require('./checklist-engine'),suite=require('./paper-compliance');
+      if(action.startsWith('checklist-')){
+        const key=input?.checklistId;engine.definition(key);
+        s.paper.reportingEvidence=reportingContext(p.folder,request);
+        paperWork.refreshDisclosure(documents,s);
+        if(action==='checklist-update')engine.updateChecklistItem(s,key,input.itemId,input);
+        else if(action==='checklist-evaluate'){
+          if(input.selected===false){if(s.paper.reporting)delete s.paper.reporting[key];}
+          else ((s.paper.reporting??={})[key]??={});
+        } else {await writeDesignExport(request,engine.exportChecklist(s,key));}
+      } else if(action==='authorship-update')s.paper.authorship=suite.validateAuthorship(input.authors).authors;
+      else if(action==='figure-columns') {
+        require('./paper-figures').venueCanvas(s.paper.format,input.cols);s.paper.figureColumns=input.cols;
+      } else {const h=suite.validateHighlights(input);if(!h.ok)throw Error(h.warnings.join('。'));s.paper.highlights={publisher:h.publisher,items:h.items};}
+      s.paper.preflight=paper.preflightManuscript(s);
+      documents.save(s);
     } else if (action === 'ai-disclosure-update' || action === 'figure-meta-update') {
       documents.updateDisclosure(p.folder, request, action, input || {});
     } else if (['configure', 'revise-section', 'correct-evidence', 'confirm-evidence'].includes(action)) {
@@ -1782,6 +1801,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     const currentDoc = documents.get(request);
     if (currentDoc?.paper) {
       paperWork.refreshDisclosure(documents, currentDoc);
+      const reporting=require('./checklist-engine'),suite=require('./paper-compliance');
+      currentDoc.reportingOptions={guides:reporting.listChecklists(),roles:suite.CREDIT_ROLES,icmje:suite.ICMJE,
+        reports:Object.keys(currentDoc.paper.reporting||{}).map(id=>reporting.evaluateChecklist(currentDoc,id))};
       currentDoc.disclosureOptions = { venues: disclosure.catalog.venues.map(v => [v.id, v.name]), categories: disclosure.labels };
     }
     return { ...currentDoc, vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),
@@ -1815,6 +1837,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     if (!await research.decideRoadmapReview(owner, item, side)) await research.resolvePivotReview(owner, id(item), side);
     return {ok:true};
   }
+  function reportingContext(folder,request) {
+    return require('./checklist-engine').projectEvidence(documents.disclosureSources(folder,request),req=>research.reproSnapshot(req));
+  }
+  documents.reportingContext=reportingContext;
+
   const designExports=path.join(dataDir,'research-exports');
   const writeDesignExport=async(request,files,options)=>{
     const dir=require('./research-design-export').writeExport(designExports,request,files,options);

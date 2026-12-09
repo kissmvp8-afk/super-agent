@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 1,
+  "id": "neurips-paper-checklist",
+  "name": "NeurIPS Paper Checklist（2025–2026 完整 16 项）",
+  "version": "2025–2026 Official 16-Item Checklist",
+  "applicableStudyTypes": [
+    "ml-methods",
+    "ai-benchmark",
+    "llm-research",
+    "computational-modeling"
+  ],
+  "items": [
+    {
+      "id": "1",
+      "module": "科学主张与局限",
+      "title": "Claims（核心主张与范围匹配）",
+      "requirement": "摘要与引言中的主要主张是否准确反映论文实际贡献、理论条件与实验验证范围，无夸大宣称。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查摘要/引言论断强度与结果表、润色漂移审计是否一致",
+      "naAllowed": false
+    },
+    {
+      "id": "2",
+      "module": "科学主张与局限",
+      "title": "Limitations（局限性与假设讨论）",
+      "requirement": "论文是否充分讨论了方法局限性、强假设违背时的鲁棒性以及潜在失效场景。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查正文或附录是否单列 Limitations 并给出具体边界",
+      "naAllowed": false
+    },
+    {
+      "id": "3",
+      "module": "理论与实验严谨性",
+      "title": "Theory Assumptions and Proofs（理论假设与完整证明）",
+      "requirement": "若包含理论结果，是否完整陈述全部假设并在正文或附录提供正确、完整的数学证明与前置引理引用。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "若含定理/命题，核查假设完备性与附录证明引用",
+      "naAllowed": true
+    },
+    {
+      "id": "4",
+      "module": "理论与实验严谨性",
+      "title": "Experimental Result Reproducibility（实验可复现性）",
+      "requirement": "是否充分公开算法、架构、数据集构造与实验步骤，使独立研究者能够复现主要实验结果。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查方法细节完备度及是否附带可复现归档包",
+      "naAllowed": true
+    },
+    {
+      "id": "5",
+      "module": "理论与实验严谨性",
+      "title": "Open Access to Data and Code（代码与数据开放获取）",
+      "requirement": "是否提供获取训练/评估数据与运行代码的匿名途径（投稿期）及复现指令说明。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "检查是否存在匿名代码/数据链接或补充材料复现包",
+      "naAllowed": true
+    },
+    {
+      "id": "6",
+      "module": "理论与实验严谨性",
+      "title": "Experimental Setting/Details（实验设置与超参细节）",
+      "requirement": "是否完整报告数据划分、全部超参数、调参方式、优化器与训练细节，确保实验结论清晰可懂。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "检查 commands.json 与方法/附录是否完整列出超参和切分",
+      "naAllowed": true
+    },
+    {
+      "id": "7",
+      "module": "理论与实验严谨性",
+      "title": "Experiment Statistical Significance（统计显著性与误差棒）",
+      "requirement": "实验结果是否报告定义清晰的误差棒（SD/SEM/CI）、多随机种子重复次数或统计检验信息。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "检查主图/主表与 trials-raw.json 是否含误差棒定义与多种子统计",
+      "naAllowed": true
+    },
+    {
+      "id": "8",
+      "module": "计算资源与伦理",
+      "title": "Experiments Compute Resources（全项目计算资源披露）",
+      "requirement": "是否完整披露计算基础设施（CPU/GPU 型号、内存、卡数）、单次运行耗时，以及包含调参、消融与探索失败在内的全项目估算算力。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "检查 environment.json 与 runHistory 全项目累计算力统计",
+      "naAllowed": true
+    },
+    {
+      "id": "9",
+      "module": "计算资源与伦理",
+      "title": "Code of Ethics（NeurIPS 伦理准则合规）",
+      "requirement": "研究全过程是否阅读并严格遵守 NeurIPS Code of Ethics；若存在特殊例外是否给出清晰说明。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查伦理合规自查记录与正文伦理声明",
+      "naAllowed": false
+    },
+    {
+      "id": "10",
+      "module": "计算资源与伦理",
+      "title": "Broader Impacts（正面与负面社会影响）",
+      "requirement": "是否讨论了本研究可能带来的正面与潜在负面社会影响及相应风险缓解措施。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否包含 Broader Impact 讨论及滥用缓解思路",
+      "naAllowed": true
+    },
+    {
+      "id": "11",
+      "module": "安全与资产合规",
+      "title": "Safeguards（高风险模型/数据发布安全护栏）",
+      "requirement": "若发布可能存在较高滥用风险的预训练模型或数据集，是否设置了分级访问、安全过滤或使用指南等防护措施。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查高风险资产发布是否附带安全护栏与使用限制说明",
+      "naAllowed": true
+    },
+    {
+      "id": "12",
+      "module": "安全与资产合规",
+      "title": "Licenses for Existing Assets（既有资产引用与许可核验）",
+      "requirement": "是否准确引用所用第三方代码、模型与数据集的原始文献，注明版本号并核验遵守其开源或数据许可条款。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查第三方数据/代码引用、版本及许可证合规台账",
+      "naAllowed": true
+    },
+    {
+      "id": "13",
+      "module": "安全与资产合规",
+      "title": "New Assets（新发布资产的文档与许可）",
+      "requirement": "若论文发布新的数据集、代码或模型，是否提供清晰的文档说明（如 Datasheet/Model Card）、许可证与匿名访问方式。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查新发布资产是否附带文档、许可证与局限性说明",
+      "naAllowed": true
+    },
+    {
+      "id": "14",
+      "module": "涉人研究与 LLM",
+      "title": "Crowdsourcing and Research with Human Subjects（众包与涉人研究规范）",
+      "requirement": "若涉及众包标注或人类受试者，是否完整提供参与者指导语/界面截图、合理报酬说明及潜在风险告知。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查涉人/众包实验是否附带指导语、报酬标准与同意流程",
+      "naAllowed": true
+    },
+    {
+      "id": "15",
+      "module": "涉人研究与 LLM",
+      "title": "Institutional Review Board (IRB) Approvals（伦理委员会审批）",
+      "requirement": "若涉及人类受试者或相关伦理风险，是否已获得机构 IRB 或同等伦理委员会正式批准或豁免证明。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "检查伦理门禁记录中是否已登记正式 IRB 批件号或豁免号",
+      "naAllowed": true
+    },
+    {
+      "id": "16",
+      "module": "涉人研究与 LLM",
+      "title": "Declaration of LLM Usage（核心方法 LLM 使用声明）",
+      "requirement": "若大语言模型构成核心方法的重要、原创或非标准组件，是否在正文中完整描述其使用方式、版本与角色（纯润色/排版不强制填 Yes）。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查 AI 使用合规台账中 core_method 记录与正文 Methods 披露一致性",
+      "naAllowed": true
+    }
+  ]
+}

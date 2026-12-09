@@ -1,0 +1,333 @@
+{
+  "schemaVersion": 1,
+  "id": "reforms-v1",
+  "name": "REFORMS Checklist（机器学习科学可复现清单）",
+  "version": "1.0 (Kapoor et al., 2024, Science Advances)",
+  "applicableStudyTypes": [
+    "ml-science",
+    "computational-modeling",
+    "ai-benchmark"
+  ],
+  "items": [
+    {
+      "id": "1a",
+      "module": "1. 研究目标（Study goals）",
+      "title": "声明科学主张所针对的总体或分布",
+      "requirement": "明确说明本研究所作科学结论适用的目标总体或数据分布，而非仅描述手头样本。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查引言与方法首段是否明确定义目标总体或适用分布",
+      "naAllowed": false
+    },
+    {
+      "id": "1b",
+      "module": "1. 研究目标（Study goals）",
+      "title": "论证选择该目标总体或分布的理由",
+      "requirement": "说明为何针对 1a 所定义的总体或分布开展研究及其科学意义。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否给出目标总体选择的领域背景或科学动机",
+      "naAllowed": false
+    },
+    {
+      "id": "1c",
+      "module": "1. 研究目标（Study goals）",
+      "title": "论证采用机器学习方法的必要性",
+      "requirement": "说明为何该科学问题适合使用机器学习建模，以及相较传统统计或机理模型的理由。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查引言或方法是否解释采用 ML 的依据而非盲目套用",
+      "naAllowed": false
+    },
+    {
+      "id": "2a",
+      "module": "2. 计算可复现性（Computational reproducibility）",
+      "title": "提供训练与评估数据集及唯一标识",
+      "requirement": "完整描述训练与评估所用数据集，并提供持久化链接或 DOI 以唯一标识数据版本；受限数据须说明合规获取路径。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "检查数据可用性声明或 reproSnapshot 是否含数据集 DOI/URL/校验和",
+      "naAllowed": true
+    },
+    {
+      "id": "2b",
+      "module": "2. 计算可复现性（Computational reproducibility）",
+      "title": "提供训练、评估与制图代码及版本标识",
+      "requirement": "提供用于训练模型、评估指标并生成论文全部结果的代码仓库链接、Commit 哈希或 DOI。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "检查归档包是否含 code.patch 或带版本标识的代码链接",
+      "naAllowed": false
+    },
+    {
+      "id": "2c",
+      "module": "2. 计算可复现性（Computational reproducibility）",
+      "title": "记录完整计算基础设施与耗时",
+      "requirement": "详细记录硬件（CPU/GPU/内存/磁盘）、操作系统、编程语言与全部依赖锁版本，以及生成结果所需计算时间。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "检查 environment.json 是否包含硬件、OS、依赖版本与总耗时",
+      "naAllowed": false
+    },
+    {
+      "id": "2d",
+      "module": "2. 计算可复现性（Computational reproducibility）",
+      "title": "提供可执行复现指南 README",
+      "requirement": "提供清晰 README，说明如何从公开数据与代码逐步复现论文中的主要结果。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "检查复现包根目录是否存在 README 及完整运行步骤",
+      "naAllowed": false
+    },
+    {
+      "id": "2e",
+      "module": "2. 计算可复现性（Computational reproducibility）",
+      "title": "提供一键复现脚本",
+      "requirement": "提供自动化复现脚本以生成论文报告的全部核心表格与指标；若因集群或数据受限无法提供须说明理由。",
+      "auditMode": "hybrid",
+      "severity": "recommended",
+      "autoCheckHint": "检查复现包是否含 commands.json 或自动化验算/复现脚本",
+      "naAllowed": true
+    },
+    {
+      "id": "3a",
+      "module": "3. 数据质量（Data quality）",
+      "title": "分别说明训练与评估数据来源及标注流程",
+      "requirement": "分别交代训练集与评估集的数据来源、采集时间、真值（ground-truth）标注来源与标注规程。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查数据章节是否分列训练/测试来源、采集时段与标签生成方式",
+      "naAllowed": false
+    },
+    {
+      "id": "3b",
+      "module": "3. 数据质量（Data quality）",
+      "title": "说明采样框（抽样总体）",
+      "requirement": "明确交代当前数据集是从哪个实际集合或分布（sampling frame）中抽取获得的。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否区分实际采样框（3b）与科学目标总体（1a）",
+      "naAllowed": false
+    },
+    {
+      "id": "3c",
+      "module": "3. 数据质量（Data quality）",
+      "title": "论证数据集对当前建模任务的适用性",
+      "requirement": "说明所选数据集的特征、粒度与标签质量为何足以支撑当前建模目标。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查方法或讨论是否评估数据适用性与潜在测量误差",
+      "naAllowed": false
+    },
+    {
+      "id": "3d",
+      "module": "3. 数据质量（Data quality）",
+      "title": "定义结局变量并提供描述统计",
+      "requirement": "清晰定义预测目标/结局变量，并给出类别比例或均值/中位数/方差及分布图等描述统计。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否包含目标变量定义、类别分布或连续值描述统计",
+      "naAllowed": false
+    },
+    {
+      "id": "3e",
+      "module": "3. 数据质量（Data quality）",
+      "title": "报告数据集总样本量及各子集规模",
+      "requirement": "准确报告数据集总样本量以及训练、验证、测试各切分的样本数。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "核查正文与 splits 记录中的总样本数与分集样本数是否一致",
+      "naAllowed": false
+    },
+    {
+      "id": "3f",
+      "module": "3. 数据质量（Data quality）",
+      "title": "报告缺失数据比例（分类任务按类别分列）",
+      "requirement": "报告各关键变量缺失比例；若结局变量为分类变量，须按类别分别报告缺失率。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查数据表或附录是否列出缺失率及分类分列统计",
+      "naAllowed": true
+    },
+    {
+      "id": "3g",
+      "module": "3. 数据质量（Data quality）",
+      "title": "论证采样分布对目标总体的代表性",
+      "requirement": "论证 3b 的采样框能否代表 1a 所宣称的科学目标总体，并讨论潜在抽样偏差。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否分析样本代表性与分布偏移风险",
+      "naAllowed": false
+    },
+    {
+      "id": "4a",
+      "module": "4. 数据预处理（Data preprocessing）",
+      "title": "披露样本排除情况与排除理由",
+      "requirement": "明确说明是否剔除了任何样本（如离群值或子集筛选），并给出客观排除标准与排除数量。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查样本筛选流程与排除前后样本量是否闭环",
+      "naAllowed": false
+    },
+    {
+      "id": "4b",
+      "module": "4. 数据预处理（Data preprocessing）",
+      "title": "说明异常或损坏样本处理方式",
+      "requirement": "交代对物理上不可能、格式损坏或明显录入错误记录的识别与处置规则。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查预处理说明是否涵盖脏数据与异常值处置策略",
+      "naAllowed": true
+    },
+    {
+      "id": "4c",
+      "module": "4. 数据预处理（Data preprocessing）",
+      "title": "完整描述从原始数据到建模输入的全部变换",
+      "requirement": "按步骤（建议配流程图）列出缺失插补、归一化、编码、降维等全部数据变换。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查方法或附录是否完整列出原始特征到输入特征的变换链路",
+      "naAllowed": false
+    },
+    {
+      "id": "5a",
+      "module": "5. 建模过程（Modeling）",
+      "title": "详述全部训练模型的特征、架构与损失函数",
+      "requirement": "列出所有尝试过的模型类型、使用的全部特征（含特征选择）以及训练所用损失函数。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查方法与配置文件是否完整记录模型架构、输入特征与损失函数",
+      "naAllowed": false
+    },
+    {
+      "id": "5b",
+      "module": "5. 建模过程（Modeling）",
+      "title": "论证所选模型族的合理性",
+      "requirement": "说明为何选择所实现的模型类型，以及它们与数据规模和结构特性的匹配度。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否解释模型选型依据而非仅罗列算法名称",
+      "naAllowed": false
+    },
+    {
+      "id": "5c",
+      "module": "5. 建模过程（Modeling）",
+      "title": "详述模型评估协议与数据切分方式",
+      "requirement": "完整说明训练/验证/测试划分比例、交叉验证折数及分组或时间切分策略。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "检查 splits 审计记录与正文评估章节是否明确切分策略",
+      "naAllowed": false
+    },
+    {
+      "id": "5d",
+      "module": "5. 建模过程（Modeling）",
+      "title": "说明最终报告模型的选择方法",
+      "requirement": "明确交代如何在多个候选模型或迭代轮次中选出正文最终报告的模型（严禁按测试集挑模型）。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查模型选择是否严格基于验证集或独立选择准则",
+      "naAllowed": false
+    },
+    {
+      "id": "5e",
+      "module": "5. 建模过程（Modeling）",
+      "title": "完整披露超参数调优细节",
+      "requirement": "报告超参搜索范围及设定依据、寻优方法，以及生成正文最终结果的全部精确超参值。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "检查配置文件与附录是否列出搜索范围、调优预算与最终超参",
+      "naAllowed": false
+    },
+    {
+      "id": "5f",
+      "module": "5. 建模过程（Modeling）",
+      "title": "论证对比基线的充分性与适当性",
+      "requirement": "说明所选基线模型（含简单强基线与领域主流方法）为何恰当且调参公平，避免仅与弱基线对比。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查对比表是否包含领域强基线且说明同等调优预算",
+      "naAllowed": false
+    },
+    {
+      "id": "6a",
+      "module": "6. 数据泄露防范（Data leakage）",
+      "title": "证明预处理与建模仅拟合训练集信息",
+      "requirement": "证明归一化、缺失插补、特征选择、过采样等全部数据依赖步骤均严格在训练集或交叉验证折内拟合，严禁触碰测试集。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "检查训练脚本是否存在全量 fit 后再 split，并核对 splits 审计",
+      "naAllowed": false
+    },
+    {
+      "id": "6b",
+      "module": "6. 数据泄露防范（Data leakage）",
+      "title": "处理训练与测试集间的样本依赖与重复",
+      "requirement": "说明如何识别并隔离跨集合的重复样本与非独立关联样本（如同一患者、设备或时间窗口归入同一划分）。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "检查是否存在去重步骤与 Group/Time 切分字段校验",
+      "naAllowed": false
+    },
+    {
+      "id": "6c",
+      "module": "6. 数据泄露防范（Data leakage）",
+      "title": "论证全部输入特征在真实预测场景下合法",
+      "requirement": "逐一核查输入特征不含未来信息或目标代理变量（Proxy），确保在真实部署时刻均可合法获取。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查特征清单是否存在标签后置信息或人工代理特征",
+      "naAllowed": false
+    },
+    {
+      "id": "7a",
+      "module": "7. 评价指标与不确定度（Metrics and uncertainty）",
+      "title": "列出全部评价指标并论证主选型指标适用性",
+      "requirement": "报告所有用于评估与比较模型的指标（如 Accuracy、PR-AUC、RMSE 等），并论证主选型指标匹配科学任务与类别分布。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查主结果表指标完整性及与任务不平衡/代价结构的匹配说明",
+      "naAllowed": false
+    },
+    {
+      "id": "7b",
+      "module": "7. 评价指标与不确定度（Metrics and uncertainty）",
+      "title": "报告不确定度估计及计算方法",
+      "requirement": "提供跨随机种子或重采样的标准差、置信区间等不确定度指标，并说明具体计算方式（如 bootstrap、多种子 t 区间）。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "检查 trials-raw.json 与结果表是否含多独立种子均值与不确定度",
+      "naAllowed": false
+    },
+    {
+      "id": "7c",
+      "module": "7. 评价指标与不确定度（Metrics and uncertainty）",
+      "title": "论证所用统计检验及前提假设核查",
+      "requirement": "若使用统计显著性检验比较模型，须说明检验方法（如配对检验、Welch t 检验、多重校正）并核验其分布与独立性假设。",
+      "auditMode": "hybrid",
+      "severity": "recommended",
+      "autoCheckHint": "核查显著性检验方法、校正方式与前提假设检验说明",
+      "naAllowed": true
+    },
+    {
+      "id": "8a",
+      "module": "8. 泛化性与局限性（Generalizability and limitations）",
+      "title": "报告外部效度证据",
+      "requirement": "报告跨机构、跨时间或外部独立测试集的泛化表现；若缺乏外部验证须如实说明。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否提供外部验证结果或明确交代外部效度局限",
+      "naAllowed": false
+    },
+    {
+      "id": "8b",
+      "module": "8. 泛化性与局限性（Generalizability and limitations）",
+      "title": "明确界定研究结论不成立的适用边界",
+      "requirement": "清晰列举作者预期当前结论可能失效的场景、人群、域偏移或前提违背条件。",
+      "auditMode": "manual",
+      "severity": "mandatory",
+      "autoCheckHint": "核查 Limitations 段落是否给出具体失效场景与适用边界",
+      "naAllowed": false
+    }
+  ]
+}

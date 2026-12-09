@@ -20,6 +20,8 @@
 | 回应审稿人、补实验或补引用 | [paper-work.js](../../../desktop/src/paper-work.js) 的 `planRebuttal`、`updateRebuttalItem`、`rebuttalLetter` 建立逐条回复。[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `rebuttal-route` 动作把补实验、补文献请求交给 [FloorTickets.request](../../../desktop/src/floor-tickets.js)。 |
 | 匿名投稿、随稿证据清单、投稿压缩包 | [paper-bib.js](../../../desktop/src/paper-bib.js) 的 `anonymizeDoubleBlind` 处理匿名字段，`evidenceBundleManifest` 生成证据清单。投稿文件列表归 `paper.filesFor`，ZIP 由 [zip.js](../../../desktop/src/zip.js) 的 `createZip` 写入。 |
 
+**出版图表与报告规范**　[paper-figures.js](../../../desktop/src/paper-figures.js) 按[九刊印刷规格](../../../desktop/src/data/figure-specs.json)绘制矢量 PDF/SVG。图上的样本点来自独立观测，消融区间与校正 p 值来自已核对的结果表。[checklist-engine.js](../../../desktop/src/checklist-engine.js) 读取[五份清单](../../../desktop/src/data/checklists)，`checklist-evaluate/update/export` 负责选用规则、记录人工页码与豁免原因、导出逐项证据。`highlights-update`、`authorship-update` 和 `figure-columns` 在论文页维护 Highlights、作者本人确认的四项资格、CRediT 与栏宽。[paper-compliance.js](../../../desktop/src/paper-compliance.js) 供预检与匿名导出共用。定向回归见 [paper-figures-checklists.test.js](../../../desktop/test/paper-figures-checklists.test.js)。
+
 **排查「审核过了，导出时被挡」**　先比对章节的 `sourceChecks`、`proofIdentity` 和当前证据。`filesFor` 依次调用 `checkBody`、`checkReview` 和 `proof.assess`，可据此找到出问题的句子或已失效的审核。若只有 PDF 缺失，从 `paper.build` 的编译结果查 XeLaTeX 与模板。章节状态存应用数据目录的 `documents/<需求 ID>.json`，本地工程是 `papers/<需求 ID>/<revision>/`，按版本同步时保护笔记库里的手写内容。
 
 从仓库根目录运行论文回归：

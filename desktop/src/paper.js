@@ -9,7 +9,7 @@ const proof = require('./paper-proof');
 const integrity = require('./paper-integrity');
 const disclosure = require('./ai-disclosure');
 const protocol = require('./research-protocol');
-const { figures, draw, drawBarComparison, roundValue } = require('./paper-figures');
+const { figures, draw, drawBarComparison, drawDistribution, drawAblationForest, venueCanvas, roundValue } = require('./paper-figures');
 const notes = require('./obsidian');
 const vaultFiles = require('./vault-files');
 const bib = require('./paper-bib');
@@ -23,7 +23,7 @@ const DELIVERABLE_DEFAULTS = Object.freeze({
   weekly: ['本周目标与结论', '关键进展与实测指标', '卡点与风险', '下周计划'],
 });
 const CLASSES = {
-  article: 'article', ieee: 'IEEEtran', acm: 'acmart',
+  article: 'article', nature:'article', science:'article', cell:'article', ieee: 'IEEEtran', acm: 'acmart',
   neurips: 'article', icml: 'article', iclr: 'article', cvpr: 'article', lncs: 'llncs',
   markdown: null, prd: null, adr: null, 'tech-selection': null, competitor: null, weekly: null,
 };
@@ -107,6 +107,11 @@ function evidence(floors, folder, id, research) {
           attempt:r.trace?.attempts?.at(-1) || null,
           metrics: Object.fromEntries(Object.entries(r.data.metrics).filter(([, v]) => Number.isFinite(v))),
           curves: r.data.curves || {},
+          independentValues: Object.fromEntries(thresholds.flatMap(({key})=>{
+            const units=r.data.replicates?.[key]?.values;
+            const seeds=r.trace?.commit ? [...require('./research-ablation').measuredSeeds(r,key).values()] : [];
+            return units?.length ? [[key,units]] : seeds.length>1 ? [[key,seeds]] : [];
+          })),
           seed: r.trace?.seed ?? null,
           ...(r.statistics ? { statistics: r.statistics } : {}),
           ...(r.statisticsByMetric ? { statisticsByMetric: r.statisticsByMetric } : {}),
@@ -340,6 +345,7 @@ function checkManuscript(s) {
   for (const c of p.sections || []) scans.push(integrity.scanManuscript(c));
   const finding = scans.flatMap(scan => scan.findings)[0];
   if (finding) throw Error('PROMPT_INJECTION · 稿件含隐藏或诱导指令，请清除后重试（' + finding.detail + '）');
+  if(p.highlights){const h=require('./paper-compliance').validateHighlights(p.highlights);if(!h.ok)throw Error(h.warnings.join('。'));}
   const route = disclosure.forPaper(s);
   if (route.blockingViolations.length) {
     const item = route.blockingViolations[0];
@@ -399,18 +405,22 @@ function filesFor(s) {
     ...citations.map(({ id, text }) => '\\bibitem{' + id + '} ' + escape(text)),
     '\\end{thebibliography}',
   ].join('\n');
-  const technical = figures(data.experiments).map((chart, i) => {
+  const figOpts={venue:s.paper.format, cols:s.paper.figureColumns || 'single'};
+  const canvas=venueCanvas(figOpts.venue,figOpts.cols);
+  const figureWidth=canvas.venueId?canvas.widthMm+'mm':'\\linewidth';
+  const technical = figures(data.experiments,figOpts).map((chart, i) => {
     const stem = 'figures/figure-' + (i + 1),
-      image = draw(chart.series, chart.target, { xLabel: chart.xLabel, yLabel: chart.yLabel });
+      options={...figOpts,xLabel:chart.xLabel,yLabel:chart.yLabel,title:redact(chart.title)},
+      image = chart.kind==='distribution'?drawDistribution(chart.groups,{...options,target:chart.target}):draw(chart.series,chart.target,options);
     files.set(stem + '.svg', image.svg);
     files.set(stem + '.pdf', image.pdf);
     return {
-      md: '![' + chart.title.replace(/[[\]]/g, '') + '](' + stem + '.svg)',
+      md: '![' + redact(chart.title).replace(/[[\]]/g, '') + '](' + stem + '.svg)',
       tex:
-        '\\begin{figure}[ht]\\centering\\includegraphics[width=\\linewidth]{' +
+        '\\begin{figure}[ht]\\centering\\includegraphics[width='+figureWidth+']{' +
         stem +
         '.pdf}\\caption{' +
-        escape(chart.title) +
+        escape(redact(chart.title)) +
         '}\\end{figure}',
     };
   });
@@ -418,13 +428,16 @@ function filesFor(s) {
   for (const barChart of data.barComparisons || []) {
     if (!Array.isArray(barChart?.bars) || !barChart.bars.length) continue;
     const stem = 'figures/figure-' + (++figIdx);
-    const image = drawBarComparison(barChart.bars, { yLabel: barChart.yLabel, target: barChart.target });
+    const barOptions={...figOpts,yLabel:redact(barChart.yLabel || ''),target:barChart.target};
+    const bars=barChart.bars.map(b=>({...b,label:redact(b.label || '')}));
+    const measured=barChart.bars.every(b=>Array.isArray(b.values) && b.values.length);
+    const image = measured && barChart.bars.some(b=>b.values.length<=20) ? drawDistribution(bars,barOptions) : drawBarComparison(bars,barOptions);
     files.set(stem + '.svg', image.svg);
     files.set(stem + '.pdf', image.pdf);
     const cap = barChart.title || '方案对比';
     technical.push({
       md: '![' + cap.replace(/[[\]]/g, '') + '](' + stem + '.svg)',
-      tex: '\\begin{figure}[ht]\\centering\\includegraphics[width=\\linewidth]{' + stem + '.pdf}\\caption{' + escape(cap) + '}\\end{figure}',
+      tex: '\\begin{figure}[ht]\\centering\\includegraphics[width='+figureWidth+']{' + stem + '.pdf}\\caption{' + escape(cap) + '}\\end{figure}',
     });
   }
   const audited = integrity.auditFigures(data.customFigures || s.paper.customFigures || [], disclosure.venues.get(route.venueId), figIdx);
@@ -449,6 +462,14 @@ function filesFor(s) {
         throw Error('消融表的数字与实测事实不符');
       return fact.value;
     })]);
+    const forestRows=table.rows.map((r,i)=>({id:r.id,deltaFromA0:r.cells.deltaFromA0 ? Number(rows[i][3]):null,
+      ci95:r.cells.ci95 ? String(rows[i][4]).split(' ～ ').map(Number):null,pHolm:r.cells.pHolm ? Number(rows[i][6]):null}));
+    if(forestRows.some(r=>r.id!=='A0' && Number.isFinite(r.deltaFromA0))) {
+      const stem='figures/ablation-'+(data.ablations.indexOf(table)+1), caption='消融效应量 · '+table.primaryKey+' · 相对 A0 的差值、Welch 95% CI 与 Holm 校正 p 值';
+      const chart=drawAblationForest({rows:forestRows},figOpts);
+      files.set(stem+'.pdf',chart.pdf);files.set(stem+'.svg',chart.svg);
+      results.push({md:'!['+caption+']('+stem+'.svg)',tex:'\\begin{figure}[ht]\\centering\\includegraphics[width='+figureWidth+']{'+stem+'.pdf}\\caption{'+escape(caption)+'}\\end{figure}'});
+    }
     const title = '结构化消融 · ' + table.primaryKey;
     const missing = table.missing.length ? '尚缺变体 ' + table.missing.join('、') : '';
     const mdRow = cells => '| ' + cells.map(c => String(c).replaceAll('|', '\\|')).join(' | ') + ' |';
@@ -581,6 +602,18 @@ function filesFor(s) {
     for (const name of [...files.keys()]) {
       if (!/\.(md|svg|png)$/.test(name) && name !== 'ai-disclosure-ledger.json' && !audited.figures.some(f => f.file === name)) files.delete(name);
     }
+  const compliance=require('./paper-compliance'), checklistEngine=require('./checklist-engine');
+  const scrubOptions={anonymous:!!s.paper.anonymous,extraSensitive:[s.folder,...(s.paper.anonymous?[...(s.paper.authorNames||[]),...(s.paper.institutions||[]),...(s.paper.authorship||[]).map(a=>a.name)]:[])].filter(Boolean)};
+  const clean=value=>require('./research-design-export').cleanText(value,scrubOptions);
+  if(s.paper.highlights)files.set('highlights.md',clean(s.paper.highlights.items.map(t=>'- '+t).join('\n'))+'\n');
+  if(s.paper.authorship?.length)files.set('credit-statement.md',clean(compliance.formatCreditStatement(s.paper.authorship,{anonymous:s.paper.anonymous}))+'\n');
+  const summaries=[];
+  for(const id of Object.keys(s.paper.reporting||{})){
+    const exported=checklistEngine.exportChecklist(s,id);
+    for(const [file,body] of exported)files.set(file,body);
+    summaries.push('- ['+checklistEngine.definition(id).name+'](reporting-checklist-'+id+'.md)');
+  }
+  if(summaries.length && !s.paper.anonymous)files.set('reporting-checklist.md','# 报告规范清单\n\n'+summaries.join('\n')+'\n');
   for (const [name, content] of files) {
     if ((/\.(md|tex|bbl|bib|svg)$/.test(name) || name === 'ai-disclosure-ledger.json') && !integrity.scanPromptInjection(content.toString()).clean)
       throw Error('PROMPT_INJECTION · 导出内容含隐藏或诱导指令，请核对稿件和图注');
@@ -824,7 +857,13 @@ function preflightManuscript(s, files = null) {
     { item: '数学公式分隔符配对', ok: !warnings.some((w) => w.includes('分隔符')) },
     { item: '局限性/伦理与可复现说明', ok: hasLimitations },
   ];
-  return { ok: warnings.length === 0, format, wordCount, estimatedPages, pageLimit, warnings, checklist };
+  const suite=require('./paper-compliance'), intro=sections.find(c=>/引言|绪论|introduction/i.test(c.title));
+  const cars=intro ? suite.checkIntroCARS(intro.body || '') : null;
+  const highlights=s?.paper?.highlights ? suite.validateHighlights(s.paper.highlights):null;
+  const authorship=suite.validateAuthorship(s?.paper?.authorship || []);
+  const reporting=Object.keys(s?.paper?.reporting || {}).map(id=>{const r=require('./checklist-engine').evaluateChecklist(s,id);return {id,name:r.name,done:r.done,total:r.total,complete:r.complete};});
+  warnings.push(...(cars?.warnings||[]),...(highlights?.warnings||[]),...authorship.warnings,...reporting.filter(r=>!r.complete).map(r=>r.name+' 已核对 '+r.done+' / '+r.total));
+  return { ok: warnings.length === 0, format, wordCount, estimatedPages, pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
 }
 
 module.exports = { checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip, preflightManuscript, bib };
