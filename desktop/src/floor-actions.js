@@ -257,8 +257,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         else offices.wake([id]);
       }
       const d=documents.get(id);if(d?.folder===folder && d.waitingForTicket) {
-        documents.resume(id);
-      }
+        documents.resume(id,()=>{followPaper(folder,id);return true;});
+      } else if(d?.folder===folder && d.paper) documents.resume(id,()=>followPaper(folder,id));
     },
     dispatch:async(folder,t)=>{
       if(t.kind==='literature') {
@@ -615,6 +615,69 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     const work = await backend().request('work.state', { folder, request }).catch(() => null);
     if (!work?.applied) return null;
     return (finalSummaries(work).join('\n') || (note ? '已交付补充需求「' + note + '」。' : '已交付并应用到项目。')).slice(0, 4000);
+  }
+  // A delivered paper takes in what came back later (paper-followup.js): a finished ablation below, the 回单 of its reviewer
+  // tickets. Returns true when chapters went back to be rewritten, so that documents.resume starts the writer.
+  function followPaper(folder, id) {
+    let s;
+    try { s = documents.get(id); } catch { return false; }
+    const f = s?.folder === folder && s.paper?.bundle && floors.floorOf(folder, id);
+    if (!f) return false;
+    const plans = [];
+    for (const item of floors.room(folder, f.id)) {
+      if (item.template !== 'research') continue;
+      for (const req of floors.floor(folder, item.floor)?.requests || []) {
+        const state = research.get(req);
+        if (state?.folder === folder && state.status === 'done' && state.ablation) plans.push({ request: req, plan: state.ablation });
+      }
+    }
+    const outcome = require('./paper-followup').follow(s, { plans, tickets: tickets.all(folder).filter(t => t.source === id) });
+    if (!outcome) return false;
+    if (outcome === 'revise') s.error = null;
+    documents.save(s);
+    return outcome === 'revise';
+  }
+  function followPapers(folder) {
+    for (const f of floors.data.projects[folder]?.floors || [])
+      if (f.template === 'writing') for (const id of f.requests) documents.resume(id, () => followPaper(folder, id));
+  }
+  // 补实验 to the research floor, 补文献 to the survey floor, as ordinary tickets: the receiving floor's lead still decides, and a
+  // run on a rented machine is still asked round by round. Sent as soon as the comments are split (层之间自己解决).
+  async function routeRebuttal(folder, request) {
+    const s = documents.get(request);
+    if (!s?.paper?.rebuttal) return;
+    const layers = floors.data.projects[folder]?.floors || [];
+    const lab = layers.find(x => x.template === 'research');
+    let sent = 0;
+    const skipped = [];
+    for (const item of require('./paper-rebuttal').routeItems(s)) {
+      const ids = new Set(item.tickets || []);
+      for (const a of item.actions || []) {
+        const kind = a.startsWith('research:') ? 'experiment' : a.startsWith('survey:') ? 'literature' : null;
+        if (!kind) continue;
+        if (kind === 'experiment' && !lab) { skipped.push(item.id + '：项目里还没有研究层'); continue; }
+        try {
+          const t = await tickets.request(folder, request, { kind, ...(kind === 'experiment' ? { floor: lab.id } : {}),
+            text: '审稿意见 ' + item.id + (kind === 'experiment' ? ' 要求补实验：' : ' 要求补文献对比：') + item.comment.slice(0, 300),
+            why: '回应审稿人，结果写进修改稿和回复信' });
+          if (t?.id) ids.add(t.id);
+          const current = documents._document(folder, request);
+          const plan = current.paper?.rebuttal;
+          if (plan?.at !== s.paper.rebuttal.at || plan?.originalText !== s.paper.rebuttal.originalText)
+            throw Error('审稿意见已更新，请在派单记录核对原意见');
+          if (!t?.id && t?.result) {   // the floor already held it: answered on the spot, no ticket
+            require('./paper-followup').recordInstant(current, item.id, kind, t.result);
+            documents.save(current);
+          }
+          documents.updateRebuttalItem(folder, request, item.id, {
+            status: 'in_progress', tickets: [...ids], sentActions: [a],
+          });
+          sent += 1;
+        } catch (error) { skipped.push(item.id + '：' + String(error.message || '没递出去').slice(0, 80)); }
+      }
+    }
+    documents.rebuttalRouted(folder, request, { sent, skipped });
+    documents.resume(request, () => followPaper(folder, request));
   }
   async function finishFloor(folder, floor, pkg, text, deliveredRequest) {
     // a 递单 that asked for a measurement is checked the same way whichever office ran it (its own, or one opened for it):
@@ -1069,6 +1132,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     publish: async s => {
       if (s.template === 'survey' && s.field?.method) s.draft.method = s.field.method;
       if (!s.paper) syncDocument(s); await syncDelivery(s); await finishFloor(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff, s.request);
+      // once this run has settled: replies to drafted revisions, and results that came back while it ran
+      if (s.paper) documents.resume(s.request, () => followPaper(s.folder, s.request));
     },
     changed: s => {
       member?.track(s);
@@ -1132,6 +1197,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (f?.template !== 'research') return;
       await syncDelivery(state); research.save(state);
       await finishFloor(state.folder, f.id, pkg, text, request);
+      followPapers(state.folder);
       const vault = vaultOf(state.folder);
       if (vault && (f.requests.length===1 || f.state==='done')) obsidian.writePackage(vault, { project: path.basename(state.folder), floor: f.name, text:f.handoff || text, pkg:f.package || pkg });
       send('floors:changed', { folder: state.folder });
@@ -1775,6 +1841,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         venueId: input?.venueId || documents.get(request)?.paper?.submission?.venueId,
         reviewers: input?.reviewers,
       });
+      await routeRebuttal(p.folder, request);
     } else if (action === 'rebuttal-status') {
       documents.updateRebuttalItem(p.folder, request, input?.id, { status: input?.status, response: input?.response });
     } else if (action === 'rebuttal-response') {
@@ -1783,35 +1850,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     } else if (action === 'rebuttal-letter') {
       documents.rebuttalLetter(p.folder, request);
     } else if (action === 'rebuttal-route') {
-      // "补实验" goes to the research floor and "补文献" to the survey floor as ordinary tickets: the receiving floor's lead
-      // still decides, and a run on a rented machine is still asked round by round.
-      const s = documents.get(request);
-      const layers = floors.data.projects[p.folder]?.floors || [];
-      const lab = layers.find(x => x.template === 'research');
-      let sent = 0;
-      const skipped = [];
-      for (const item of require('./paper-rebuttal').routeItems(s)) {
-        const ids = new Set(item.tickets || []);
-        for (const a of item.actions || []) {
-          const kind = a.startsWith('research:') ? 'experiment' : a.startsWith('survey:') ? 'literature' : null;
-          if (!kind) continue;
-          if (kind === 'experiment' && !lab) { skipped.push(item.id + '：项目里还没有研究层'); continue; }
-          try {
-            const t = await tickets.request(p.folder, request, { kind, ...(kind === 'experiment' ? { floor: lab.id } : {}),
-              text: '审稿意见 ' + item.id + (kind === 'experiment' ? ' 要求补实验：' : ' 要求补文献对比：') + item.comment.slice(0, 300),
-              why: '回应审稿人，结果写进修改稿和回复信' });
-            if (t?.id) ids.add(t.id);
-            const plan = documents._document(p.folder, request).paper?.rebuttal;
-            if (plan?.at !== s.paper.rebuttal.at || plan?.originalText !== s.paper.rebuttal.originalText)
-              throw Error('审稿意见已更新，请在派单记录核对原意见');
-            documents.updateRebuttalItem(p.folder, request, item.id, {
-              status: 'in_progress', tickets: [...ids], sentActions: [a],
-            });
-            sent += 1;
-          } catch (error) { skipped.push(item.id + '：' + String(error.message || '没递出去').slice(0, 80)); }
-        }
-      }
-      documents.rebuttalRouted(p.folder, request, { sent, skipped });
+      await routeRebuttal(p.folder, request);
     } else if (action === 'rebuttal-revise') {
       const s = documents.get(request);
       const item = require('./paper-rebuttal').allItems(s).find(x => x.id === input?.id);

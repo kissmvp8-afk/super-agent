@@ -1877,6 +1877,10 @@
           const bCard = el('section', 'card doc-bundle');
           bCard.append(el('div', 'tag', '论文成品'));
           if (['paper-local', 'later'].includes(d.syncDecision)) bCard.append(el('p', 'note', '论文已保存在这台电脑，需要时可以同步到自己的笔记库。'));
+          // results that came back after delivery and were written in on their own (paper-followup.js)
+          const followed = (d.paper.followLog || []).slice(-3).map(x => x.kind === 'ablation'
+            ? '消融结果已自动写入「' + x.section + '」' : '审稿意见 ' + x.item + ' 的回单已自动写入「' + x.section + '」');
+          if (followed.length) bCard.append(el('p', 'note', followed.join('；') + (d.status === 'done' ? '。' : '，正在重写并复核。')));
           if (d.syncDecision === 'experts-local') bCard.append(el('p', 'note', '论文已同步。专家经验库重新连接后，可在公寓里同步卡片。'));
           const bActs = el('div', 'doc-actions');
           if (bundle.pdf) bActs.append(docAct('预览 PDF', 'primary', 'pdf'));
