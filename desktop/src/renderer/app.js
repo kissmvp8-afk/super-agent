@@ -1783,6 +1783,7 @@
       if (d.exportedZip) showToast('已打包 Overleaf 压缩包：' + d.exportedZip);
       if (d.exportedReproZip) showToast('已导出可复现归档包 ' + d.exportedReproZip);
       if (d.paper) {
+        if (d.reportingOptions) shell.append(window.PaperReporting.reporting(d,docAct));
         if (d.disclosureOptions) shell.append(disclosureCard(d, docAct));
         if (d.paper.preflight?.checklist?.length) {
           const pf = d.paper.preflight;

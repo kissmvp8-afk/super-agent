@@ -1,0 +1,479 @@
+{
+  "schemaVersion": 1,
+  "updatedAsOf": "2026-12",
+  "palettes": {
+    "okabeIto": [
+      {
+        "name": "orange",
+        "hex": "#E69F00"
+      },
+      {
+        "name": "skyBlue",
+        "hex": "#56B4E9"
+      },
+      {
+        "name": "bluishGreen",
+        "hex": "#009E73"
+      },
+      {
+        "name": "yellow",
+        "hex": "#F0E442"
+      },
+      {
+        "name": "blue",
+        "hex": "#0072B2"
+      },
+      {
+        "name": "vermillion",
+        "hex": "#D55E00"
+      },
+      {
+        "name": "reddishPurple",
+        "hex": "#CC79A7"
+      },
+      {
+        "name": "black",
+        "hex": "#000000"
+      }
+    ],
+    "viridis5": [
+      "#440154",
+      "#3B528B",
+      "#21918C",
+      "#5EC962",
+      "#FDE725"
+    ],
+    "cividis5": [
+      "#00204C",
+      "#424D6B",
+      "#7C7B78",
+      "#B9AC70",
+      "#FFE945"
+    ]
+  },
+  "universalRules": [
+    "小样本连续变量禁止仅用柱状图加误差棒，优先散点叠加均值/中位数、配对连线或箱线图（Weissgerber 2015）",
+    "禁止红绿配色与彩虹（Jet）色带；强制颜色+线型/形状双重视觉编码并通过灰度核验",
+    "图注必须自包含：写清变量物理单位、独立样本量 n、误差棒定义（SD/SEM/95% CI/IQR）与统计检验方法",
+    "所有线图与统计图直接按目标期刊物理栏宽绘制并导出矢量格式，严禁画大图再硬缩放导致字号失真"
+  ],
+  "venues": [
+    {
+      "id": "nature",
+      "name": "Nature Portfolio 系列",
+      "widthsMm": {
+        "single": 89,
+        "oneAndHalf": 120,
+        "double": 183
+      },
+      "widthsPt": {
+        "single": 252.28,
+        "oneAndHalf": 340.16,
+        "double": 518.74
+      },
+      "maxHeightMm": 247,
+      "recommendedMaxHeightMm": 170,
+      "fonts": {
+        "preferred": [
+          "Arial",
+          "Helvetica"
+        ],
+        "bodyPtMin": 5,
+        "bodyPtMax": 7,
+        "panelLabelPt": 8,
+        "panelLabelCase": "lowercase",
+        "panelLabelBold": true
+      },
+      "formats": {
+        "vector": [
+          "pdf",
+          "eps",
+          "ai"
+        ],
+        "raster": [
+          "tiff",
+          "psd"
+        ],
+        "rasterMinDpi": 300,
+        "lineArtMinDpi": 1000,
+        "maxFileSizeMb": null,
+        "extendedDataLimits": {
+          "maxDpi": 300,
+          "maxFileSizeMb": 10
+        }
+      },
+      "colorSpace": "RGB",
+      "specialRules": [
+        "矢量线条图严禁转曲或栅格化",
+        "显微图须配独立可编辑标尺图层，禁用“×40”等放大倍数表述",
+        "主图须同步准备 Source Data 原始作图数据表"
+      ]
+    },
+    {
+      "id": "science",
+      "name": "Science（AAAS 期刊体系）",
+      "widthsMm": {
+        "single": 57,
+        "oneAndHalf": 121,
+        "double": 184
+      },
+      "widthsPt": {
+        "single": 161.57,
+        "oneAndHalf": 342.99,
+        "double": 521.57
+      },
+      "maxHeightMm": 234,
+      "recommendedMaxHeightMm": 180,
+      "fonts": {
+        "preferred": [
+          "Helvetica",
+          "Arial"
+        ],
+        "bodyPtMin": 6,
+        "bodyPtMax": 8,
+        "panelLabelPt": 8,
+        "panelLabelCase": "uppercase",
+        "panelLabelBold": true
+      },
+      "formats": {
+        "vector": [
+          "pdf",
+          "eps",
+          "ai"
+        ],
+        "raster": [
+          "tiff"
+        ],
+        "rasterMinDpi": 300,
+        "lineArtMinDpi": 600,
+        "maxFileSizeMb": null,
+        "extendedDataLimits": null
+      },
+      "colorSpace": "RGB",
+      "specialRules": [
+        "三栏版式对应 57 mm（1 栏）/ 121 mm（2 栏）/ 184 mm（3 栏），出图前直接锁死物理宽度",
+        "所有字体须嵌入 PDF 且避免细于 0.5 pt 的线条"
+      ]
+    },
+    {
+      "id": "cell",
+      "name": "Cell Press 系列",
+      "widthsMm": {
+        "single": 85,
+        "oneAndHalf": 114,
+        "double": 174
+      },
+      "widthsPt": {
+        "single": 240.94,
+        "oneAndHalf": 323.15,
+        "double": 493.23
+      },
+      "maxHeightMm": 230,
+      "recommendedMaxHeightMm": 180,
+      "fonts": {
+        "preferred": [
+          "Arial",
+          "Helvetica"
+        ],
+        "bodyPtMin": 6,
+        "bodyPtMax": 8,
+        "panelLabelPt": 8,
+        "panelLabelCase": "uppercase",
+        "panelLabelBold": true
+      },
+      "formats": {
+        "vector": [
+          "pdf",
+          "eps",
+          "ai"
+        ],
+        "raster": [
+          "tiff"
+        ],
+        "rasterMinDpi": 300,
+        "lineArtMinDpi": 1000,
+        "maxFileSizeMb": null,
+        "extendedDataLimits": null
+      },
+      "colorSpace": "RGB",
+      "specialRules": [
+        "彩图位图 ≥300 DPI、灰度/黑白照片 ≥500 DPI、纯线稿 ≥1000 DPI",
+        "Western blot 须标注分子量 Marker 且拼接泳道必须清晰分隔并说明"
+      ]
+    },
+    {
+      "id": "neurips",
+      "name": "NeurIPS（单栏 5.5 in 模板）",
+      "widthsMm": {
+        "single": 139.7,
+        "oneAndHalf": null,
+        "double": 139.7
+      },
+      "widthsPt": {
+        "single": 396.0,
+        "oneAndHalf": null,
+        "double": 396.0
+      },
+      "maxHeightMm": 228.6,
+      "recommendedMaxHeightMm": 150,
+      "fonts": {
+        "preferred": [
+          "Helvetica",
+          "Arial",
+          "Times New Roman"
+        ],
+        "bodyPtMin": 7,
+        "bodyPtMax": 10,
+        "panelLabelPt": 9,
+        "panelLabelCase": "lowercase",
+        "panelLabelBold": true
+      },
+      "formats": {
+        "vector": [
+          "pdf",
+          "eps"
+        ],
+        "raster": [
+          "png"
+        ],
+        "rasterMinDpi": 300,
+        "lineArtMinDpi": 600,
+        "maxFileSizeMb": null,
+        "extendedDataLimits": null
+      },
+      "colorSpace": "RGB",
+      "specialRules": [
+        "正文版心宽 5.5 in（139.7 mm）、高 9.0 in（228.6 mm），矢量 PDF 须嵌入全部 Type 1/TrueType 字体",
+        "图注置于图下方，严禁为省页数把图内文字缩到 6 pt 以下"
+      ]
+    },
+    {
+      "id": "iclr",
+      "name": "ICLR（单栏 5.5 in 模板）",
+      "widthsMm": {
+        "single": 139.7,
+        "oneAndHalf": null,
+        "double": 139.7
+      },
+      "widthsPt": {
+        "single": 396.0,
+        "oneAndHalf": null,
+        "double": 396.0
+      },
+      "maxHeightMm": 228.6,
+      "recommendedMaxHeightMm": 150,
+      "fonts": {
+        "preferred": [
+          "Helvetica",
+          "Arial",
+          "Times New Roman"
+        ],
+        "bodyPtMin": 7,
+        "bodyPtMax": 10,
+        "panelLabelPt": 9,
+        "panelLabelCase": "lowercase",
+        "panelLabelBold": true
+      },
+      "formats": {
+        "vector": [
+          "pdf",
+          "eps"
+        ],
+        "raster": [
+          "png"
+        ],
+        "rasterMinDpi": 300,
+        "lineArtMinDpi": 600,
+        "maxFileSizeMb": null,
+        "extendedDataLimits": null
+      },
+      "colorSpace": "RGB",
+      "specialRules": [
+        "版心宽 5.5 in（139.7 mm），优先输出无损矢量 PDF；多曲线图必须附误差阴影带或误差棒定义"
+      ]
+    },
+    {
+      "id": "icml",
+      "name": "ICML（双栏模板）",
+      "widthsMm": {
+        "single": 82.55,
+        "oneAndHalf": null,
+        "double": 171.45
+      },
+      "widthsPt": {
+        "single": 234.0,
+        "oneAndHalf": null,
+        "double": 486.0
+      },
+      "maxHeightMm": 228.6,
+      "recommendedMaxHeightMm": 160,
+      "fonts": {
+        "preferred": [
+          "Helvetica",
+          "Arial",
+          "Times New Roman"
+        ],
+        "bodyPtMin": 7,
+        "bodyPtMax": 9,
+        "panelLabelPt": 8,
+        "panelLabelCase": "lowercase",
+        "panelLabelBold": true
+      },
+      "formats": {
+        "vector": [
+          "pdf",
+          "eps"
+        ],
+        "raster": [
+          "png"
+        ],
+        "rasterMinDpi": 300,
+        "lineArtMinDpi": 600,
+        "maxFileSizeMb": null,
+        "extendedDataLimits": null
+      },
+      "colorSpace": "RGB",
+      "specialRules": [
+        "标准双栏约 3.25 in（82.55 mm）单栏、6.75 in（171.45 mm）通栏，避免跨栏溢出版心"
+      ]
+    },
+    {
+      "id": "cvpr",
+      "name": "CVPR（IEEE/CVF 双栏模板）",
+      "widthsMm": {
+        "single": 83.0,
+        "oneAndHalf": null,
+        "double": 174.6
+      },
+      "widthsPt": {
+        "single": 235.28,
+        "oneAndHalf": null,
+        "double": 494.93
+      },
+      "maxHeightMm": 225.4,
+      "recommendedMaxHeightMm": 160,
+      "fonts": {
+        "preferred": [
+          "Helvetica",
+          "Arial",
+          "Times New Roman"
+        ],
+        "bodyPtMin": 7,
+        "bodyPtMax": 9,
+        "panelLabelPt": 8,
+        "panelLabelCase": "lowercase",
+        "panelLabelBold": true
+      },
+      "formats": {
+        "vector": [
+          "pdf",
+          "eps"
+        ],
+        "raster": [
+          "png",
+          "jpg"
+        ],
+        "rasterMinDpi": 300,
+        "lineArtMinDpi": 600,
+        "maxFileSizeMb": null,
+        "extendedDataLimits": null
+      },
+      "colorSpace": "RGB",
+      "specialRules": [
+        "双栏正文单栏约 83 mm、通栏约 174.6 mm（6.875 in）；视觉定性对比图须保留无损局部放大框并控制 PDF 总大小符合投稿系统限额"
+      ]
+    },
+    {
+      "id": "ieee-double",
+      "name": "IEEE Transactions 双栏模板",
+      "widthsMm": {
+        "single": 88.9,
+        "oneAndHalf": null,
+        "double": 181.86
+      },
+      "widthsPt": {
+        "single": 252.0,
+        "oneAndHalf": null,
+        "double": 515.51
+      },
+      "maxHeightMm": 235.0,
+      "recommendedMaxHeightMm": 170,
+      "fonts": {
+        "preferred": [
+          "Times New Roman",
+          "Helvetica",
+          "Arial"
+        ],
+        "bodyPtMin": 8,
+        "bodyPtMax": 10,
+        "panelLabelPt": 8,
+        "panelLabelCase": "lowercase",
+        "panelLabelBold": false
+      },
+      "formats": {
+        "vector": [
+          "pdf",
+          "eps"
+        ],
+        "raster": [
+          "tiff",
+          "png"
+        ],
+        "rasterMinDpi": 300,
+        "lineArtMinDpi": 600,
+        "maxFileSizeMb": null,
+        "extendedDataLimits": null
+      },
+      "colorSpace": "RGB/Grayscale",
+      "specialRules": [
+        "IEEE 标准单栏 3.5 in（88.9 mm）、双栏 7.16 in（181.86 mm）；PDF 须通过 IEEE PDF eXpress 字体全嵌入校验"
+      ]
+    },
+    {
+      "id": "acm-sigconf",
+      "name": "ACM SIGCONF 双栏模板",
+      "widthsMm": {
+        "single": 84.67,
+        "oneAndHalf": null,
+        "double": 177.8
+      },
+      "widthsPt": {
+        "single": 240.01,
+        "oneAndHalf": null,
+        "double": 504.0
+      },
+      "maxHeightMm": 235.0,
+      "recommendedMaxHeightMm": 170,
+      "fonts": {
+        "preferred": [
+          "Helvetica",
+          "Arial",
+          "Linux Libertine"
+        ],
+        "bodyPtMin": 7,
+        "bodyPtMax": 9,
+        "panelLabelPt": 8,
+        "panelLabelCase": "lowercase",
+        "panelLabelBold": true
+      },
+      "formats": {
+        "vector": [
+          "pdf",
+          "eps"
+        ],
+        "raster": [
+          "png",
+          "tiff"
+        ],
+        "rasterMinDpi": 300,
+        "lineArtMinDpi": 600,
+        "maxFileSizeMb": null,
+        "extendedDataLimits": null
+      },
+      "colorSpace": "RGB",
+      "specialRules": [
+        "ACM SIGCONF 标准双栏宽约 3.33 in（84.67 mm）、通栏 7.0 in（177.8 mm）；提交 ACM 出版系统须为每张图提供无障碍替代文本（alt-text）"
+      ]
+    }
+  ]
+}

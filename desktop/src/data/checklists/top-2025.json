@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "id": "top-2025",
+  "name": "TOP 2025 Guidelines（透明与开放促进指南 2025）",
+  "version": "TOP 2025 (Grant et al., 2025 / Center for Open Science)",
+  "applicableStudyTypes": [
+    "empirical-science",
+    "ml-science",
+    "biomed-clinical",
+    "social-science",
+    "systematic-review"
+  ],
+  "items": [
+    {
+      "id": "T1",
+      "module": "TOP 2025 核心产出",
+      "title": "研究注册（Study Registration）",
+      "requirement": "在正文 Methods 的 Transparency and Openness 小节说明研究是否完成带时间戳的公开注册、注册时机及永久访问标识。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查 TOP 声明是否交代预注册状态、时间节点与注册号/DOI",
+      "naAllowed": false,
+      "levels": {
+        "1": "Disclosed（披露）：明确说明本研究是否经过公开注册；若已注册，给出查询路径与注册时机。",
+        "2": "Shared and Cited（共享并引用）：在受信任公开注册库（如 OSF、ClinicalTrials）完成注册，分配永久唯一标识符（PID/DOI）并在参考文献正式引用。",
+        "3": "Certified（独立核验）：由独立第三方（如期刊编辑或注册报告审稿流程）核验注册记录完整性、事前时间点及与成稿一致性。"
+      }
+    },
+    {
+      "id": "T2",
+      "module": "TOP 2025 核心产出",
+      "title": "研究方案（Study Protocol）",
+      "requirement": "说明详细研究实施方案（含背景、设计、抽样、纳排与操作规程）的公开共享状态与永久标识。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查是否公开独立研究方案文档及版本标识",
+      "naAllowed": false,
+      "levels": {
+        "1": "Disclosed（披露）：声明是否存在独立研究方案文档及是否对外可获取。",
+        "2": "Shared and Cited（共享并引用）：在可信仓储公开完整研究方案并分配 DOI/PID，在正文与参考文献规范引用。",
+        "3": "Certified（独立核验）：由独立第三方核查研究方案的完备性及实际执行与既定方案的偏离记录。"
+      }
+    },
+    {
+      "id": "T3",
+      "module": "TOP 2025 核心产出",
+      "title": "分析计划（Analysis Plan）",
+      "requirement": "说明统计与计算分析计划（主/次结局、模型设定、剔除规则与多重校正）是否事前锁定并公开。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "检查 study.freeze 快照与分析计划文档是否区分验证性与探索性分析",
+      "naAllowed": false,
+      "levels": {
+        "1": "Disclosed（披露）：说明是否存在事前分析计划及是否公开，标注事后探索性分析偏离。",
+        "2": "Shared and Cited（共享并引用）：公开共享带时间戳的分析计划文档及 PID/DOI，并在参考文献正式引用。",
+        "3": "Certified（独立核验）：由独立第三方核验正式结果是否严格按既定分析计划执行，并明确标记所有偏离项。"
+      }
+    },
+    {
+      "id": "T4",
+      "module": "TOP 2025 核心产出",
+      "title": "报告透明度（Reporting Transparency）",
+      "requirement": "按研究类型采用对应权威报告规范清单（如 EQUATOR、REFORMS、PRISMA），确保方法与结果无选择性遗漏。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "检查是否附带对应报告规范清单的逐项章节映射表",
+      "naAllowed": false,
+      "levels": {
+        "1": "Disclosed（披露）：声明本稿件遵循的报告规范指南及核查情况。",
+        "2": "Shared and Cited（共享并引用）：随稿件公开完整填写的报告规范清单（带页码/章节定位与 PID）并规范引用。",
+        "3": "Certified（独立核验）：由期刊编辑或独立审稿人逐项核验清单条目与正文披露完全吻合。"
+      }
+    },
+    {
+      "id": "T5",
+      "module": "TOP 2025 核心产出",
+      "title": "材料透明度（Materials Transparency）",
+      "requirement": "说明实验刺激物、问卷、试剂、软件环境或硬件配置等研究材料的公开可用性与访问限制。",
+      "auditMode": "hybrid",
+      "severity": "mandatory",
+      "autoCheckHint": "核查研究材料清单、版本及第三方/伦理受限豁免理由",
+      "naAllowed": false,
+      "levels": {
+        "1": "Disclosed（披露）：明确说明研究材料是否公开以及获取方式或受限原因。",
+        "2": "Shared and Cited（共享并引用）：在可信公开仓储共享全部可公开研究材料，分配持久化 PID/DOI 并在参考文献引用。",
+        "3": "Certified（独立核验）：由独立第三方核验共享材料完整可用，足以支撑独立重现实验条件。"
+      }
+    },
+    {
+      "id": "T6",
+      "module": "TOP 2025 核心产出",
+      "title": "数据透明度（Data Transparency）",
+      "requirement": "说明原始或脱敏分析数据集的公开仓储状态、数据字典与合规访问机制。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "检查归档包是否包含脱敏数据、数据字典与持久化链接/校验和",
+      "naAllowed": false,
+      "levels": {
+        "1": "Disclosed（披露）：明确声明分析数据是否可公开获取，受隐私/法律限制时写清合规申请路径（避免笼统“按需提供”）。",
+        "2": "Shared and Cited（共享并引用）：将脱敏分析数据与完整元数据/字典存入可信仓储（如 Zenodo、OSF、Dryad），分配 DOI 并在参考文献引用。",
+        "3": "Certified（独立核验）：由独立第三方核验数据文件可读、完整且与论文描述统计一致。"
+      }
+    },
+    {
+      "id": "T7",
+      "module": "TOP 2025 核心产出",
+      "title": "代码透明度（Code Transparency）",
+      "requirement": "说明用于数据清洗、模型训练、统计分析与图表生成的完整代码脚本公开与可运行验证状态。",
+      "auditMode": "auto",
+      "severity": "mandatory",
+      "autoCheckHint": "检查归档包是否包含完整代码、依赖锁文件及离线验算脚本 verify_repro.mjs",
+      "naAllowed": false,
+      "levels": {
+        "1": "Disclosed（披露）：声明是否使用分析/建模代码以及代码是否公开可获取。",
+        "2": "Shared and Cited（共享并引用）：在可信仓储公开锁定版本的完整分析与制图代码（含依赖环境与 PID/DOI）并在参考文献引用。",
+        "3": "Certified（独立核验）：由独立第三方在洁净环境中实际运行代码，成功复现论文核心数值与图表（计算可复现认证）。"
+      }
+    }
+  ]
+}

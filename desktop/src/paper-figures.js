@@ -1,190 +1,498 @@
 'use strict';
-
-// Both PDF (LaTeX) and SVG (Obsidian) are drawn from the exact same measured points.
-// Supports line curves, shaded multi-seed confidence bands, axis labels, subtle gridlines,
-// and bar comparison charts with ± std error bars for baselines & ablation studies.
-const colors = [
-  [0.14, 0.44, 0.7],
-  [0.7, 0.32, 0.19],
-  [0.17, 0.52, 0.41],
-  [0.51, 0.39, 0.64],
-  [0.76, 0.52, 0.14],
-];
-const n = (v) => Number(v.toFixed(2));
-const escPdf = (s) => String(s || '').replace(/[^\x20-\x7E]/g, ' ').replace(/([()\\])/g, '\\$1').slice(0, 60);
-const escSvg = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-function vectorPDF(commands) {
+const specs = require('./data/figure-specs.json');
+const { checkStatisticalSoundness } = require('./research-protocol');
+const palette = specs.palettes.okabeIto.map((c) => c.hex);
+const dashes = [[], [5, 3], [5, 2, 1, 2], [2, 2]];
+const aliases = { ieee: 'ieee-double', acm: 'acm-sigconf', 'nature-flagship': 'nature' };
+const ptPerMm = 72 / 25.4;
+const n = (v) => Number(v.toFixed(3));
+const xml = (v) =>
+  String(v).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
+function venueCanvas(venueId, cols = 'single', aspect = 0.55) {
+  const spec = specs.venues.find((v) => v.id === (aliases[venueId] || venueId));
+  if (
+    !spec &&
+    venueId &&
+    !['article', 'lncs', 'markdown', 'prd', 'adr', 'weekly', 'tech-selection', 'competitor'].includes(venueId)
+  )
+    throw Error('未知图表刊会');
+  if (!['single', 'oneAndHalf', 'double'].includes(cols) || !(Number.isFinite(aspect) && aspect > 0))
+    throw Error('图表栏宽或纵横比无效');
+  if (spec && !spec.widthsPt[cols]) throw Error('所选刊会没有该栏宽');
+  const widthPt = spec?.widthsPt[cols] ?? 380,
+    heightPt = n(Math.min(widthPt * aspect, (spec?.maxHeightMm ?? 250) * ptPerMm));
+  return {
+    venueId: spec?.id || null,
+    cols,
+    widthPt,
+    heightPt,
+    widthMm: spec?.widthsMm[cols] ?? n(widthPt / ptPerMm),
+    heightMm: n(heightPt / ptPerMm),
+    bodyPt: spec?.fonts.bodyPtMax ?? 8,
+    panelPt: spec?.fonts.panelLabelPt ?? 8,
+    uppercase: spec?.fonts.panelLabelCase === 'uppercase',
+    bold: spec?.fonts.panelLabelBold ?? true,
+  };
+}
+function vectorPDF(commands, { widthPt = 380, heightPt = 178 } = {}) {
   const stream = commands.join('\n') + '\n';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 380 178] /Resources << /Font << /F 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' +
+      widthPt +
+      ' ' +
+      heightPt +
+      '] /Resources << /Font << /F 4 0 R /B 5 0 R /U 7 0 R >> >> /Contents 6 0 R >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    '<< /Length ' + stream.length + ' >>\nstream\n' + stream + 'endstream',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>',
+    '<< /Length ' + Buffer.byteLength(stream, 'ascii') + ' >>\nstream\n' + stream + 'endstream',
+    '<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H /DescendantFonts [8 0 R] >>',
+    '<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> >>',
   ];
   let pdf = '%PDF-1.4\n';
   const offsets = [0];
-  objects.forEach((o, i) => {
+  for (const [i, obj] of objects.entries()) {
     offsets.push(pdf.length);
-    pdf += i + 1 + ' 0 obj\n' + o + '\nendobj\n';
-  });
+    pdf += i + 1 + ' 0 obj\n' + obj + '\nendobj\n';
+  }
   const start = pdf.length;
   pdf +=
-    'xref\n0 6\n0000000000 65535 f \n' +
+    'xref\n0 ' +
+    offsets.length +
+    '\n0000000000 65535 f \n' +
     offsets
       .slice(1)
-      .map((o) => String(o).padStart(10, '0') + ' 00000 n \n')
+      .map((x) => String(x).padStart(10, '0') + ' 00000 n \n')
       .join('') +
-    'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' +
+    'trailer\n<< /Size ' +
+    offsets.length +
+    ' /Root 1 0 R >>\nstartxref\n' +
     start +
     '\n%%EOF\n';
   return Buffer.from(pdf, 'ascii');
 }
-
-function draw(series, target, opts = {}) {
-  const xs = series.flatMap((s) => [...s.points.map((p) => p[0]), ...(s.band || []).map((b) => b[0])]);
-  const ys = series.flatMap((s) => [...s.points.map((p) => p[1]), ...(s.band || []).flatMap((b) => [b[1], b[2]])]);
-  if (Number.isFinite(target)) ys.push(target);
-  const minX = Math.min(...xs),
-    maxX = Math.max(...xs),
-    minY = Math.min(...ys),
-    maxY = Math.max(...ys);
-  const x = (v) => n(46 + ((v - minX) / (maxX - minX || 1)) * 314);
-  const y = (v) => n(31 + ((v - minY) / (maxY - minY || 1)) * 111);
+const rgb = (hex) => [1, 3, 5].map((i) => n(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ');
+function scene(opts = {}) {
+  const c = venueCanvas(opts.venue || opts.venueId, opts.cols, opts.aspect),
+    { widthPt: w, heightPt: h, bodyPt: font } = c;
   const pdf = [],
-    svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 178">'];
-
-  function line(points, rgb, dashed = false, width = 1.5) {
-    if (!points.length) return;
-    if (points.length === 1) points = [points[0], [points[0][0] + 1.5, points[0][1]]];
-    pdf.push(rgb.join(' ') + ' RG ' + (dashed ? '[4 3]' : '[]') + ' 0 d ' + width + ' w');
-    pdf.push(points.map(([a, b], i) => a + ' ' + b + (i ? ' l' : ' m')).join(' ') + ' S');
+    svg = [
+      '<svg xmlns="http://www.w3.org/2000/svg" role="img" width="' +
+        c.widthMm +
+        'mm" height="' +
+        c.heightMm +
+        'mm" viewBox="0 0 ' +
+        w +
+        ' ' +
+        h +
+        '"><title>' +
+        xml(opts.title || opts.yLabel || 'Measured data') +
+        '</title>',
+    ];
+  const path = (pts) => pts.map(([x, y], i) => n(x) + ' ' + n(h - y) + (i ? ' l' : ' m')).join(' ');
+  const pts = (ps) => ps.map(([x, y]) => n(x) + ',' + n(y)).join(' ');
+  function line(ps, color = '#222222', dash = [], width = 0.8) {
+    if (!ps.length) return;
+    pdf.push(rgb(color) + ' RG [' + dash.join(' ') + '] 0 d ' + width + ' w ' + path(ps) + ' S');
     svg.push(
-      '<polyline fill="none" stroke="rgb(' +
-        rgb.map((c) => Math.round(c * 255)).join(',') +
-        ')" stroke-width="' + width + '"' +
-        (dashed ? ' stroke-dasharray="4 3"' : '') +
+      '<polyline fill="none" stroke="' +
+        color +
+        '" stroke-width="' +
+        width +
+        '"' +
+        (dash.length ? ' stroke-dasharray="' + dash.join(' ') + '"' : '') +
         ' points="' +
-        points.map(([a, b]) => a + ',' + n(178 - b)).join(' ') +
-        '"/>',
+        pts(ps) +
+        '"/>'
     );
   }
-  function polygon(points, rgb) {
-    if (points.length < 3) return;
-    // Soft tinted fill for PDF (no transparency ExtGState needed) and translucent polygon for SVG.
-    const tint = rgb.map((c) => n(0.82 + c * 0.18));
-    pdf.push(tint.join(' ') + ' rg');
-    pdf.push(points.map(([a, b], i) => a + ' ' + b + (i ? ' l' : ' m')).join(' ') + ' h f');
+  function polygon(ps, color) {
+    pdf.push(rgb(color) + ' rg ' + path(ps) + ' h f');
+    svg.push('<polygon fill="' + color + '" points="' + pts(ps) + '"/>');
+  }
+  function rect(x, y, width, height, color) {
+    pdf.push(rgb(color) + ' rg ' + [x, h - y - height, width, height].map(n).join(' ') + ' re f');
     svg.push(
-      '<polygon fill="rgb(' + rgb.map((c) => Math.round(c * 255)).join(',') + ')" fill-opacity="0.18" points="' +
-        points.map(([a, b]) => a + ',' + n(178 - b)).join(' ') + '"/>',
+      '<rect x="' +
+        n(x) +
+        '" y="' +
+        n(y) +
+        '" width="' +
+        n(width) +
+        '" height="' +
+        n(height) +
+        '" fill="' +
+        color +
+        '"/>'
     );
   }
-  function label(a, b, value, size = 9) {
-    pdf.push('0 0 0 rg BT /F ' + size + ' Tf ' + a + ' ' + b + ' Td (' + escPdf(value) + ') Tj ET');
-    svg.push('<text x="' + a + '" y="' + (178 - b) + '" font-family="sans-serif" font-size="' + size + '">' + escSvg(value) + '</text>');
+  function marker(x, y, i, color, size = 2) {
+    const shapes = ['circle', 'square', 'triangle', 'diamond'];
+    const shape = shapes[i % 4];
+    if (shape === 'circle') {
+      const k = 0.55228475 * size,
+        py = h - y;
+      pdf.push(
+        rgb(color) +
+          ' rg ' +
+          [x + size, py].map(n).join(' ') +
+          ' m ' +
+          [
+            [x + size, py + k, x + k, py + size, x, py + size],
+            [x - k, py + size, x - size, py + k, x - size, py],
+            [x - size, py - k, x - k, py - size, x, py - size],
+            [x + k, py - size, x + size, py - k, x + size, py],
+          ]
+            .map((a) => a.map(n).join(' ') + ' c')
+            .join(' ') +
+          ' f'
+      );
+      svg.push('<circle cx="' + n(x) + '" cy="' + n(y) + '" r="' + n(size) + '" fill="' + color + '"/>');
+    } else if (shape === 'square') rect(x - size, y - size, size * 2, size * 2, color);
+    else
+      polygon(
+        shape === 'triangle'
+          ? [
+              [x, y - size],
+              [x + size, y + size],
+              [x - size, y + size],
+            ]
+          : [
+              [x, y - size],
+              [x + size, y],
+              [x, y + size],
+              [x - size, y],
+            ],
+        color
+      );
   }
-
-  // Subtle horizontal gridlines at 25%, 50%, 75%
-  for (const frac of [0.25, 0.5, 0.75]) {
-    const gy = n(31 + frac * 111);
-    line([[44, gy], [362, gy]], [0.89, 0.89, 0.89], true, 0.6);
+  function label(x, y, value, size = font, bold = false) {
+    const t = String(value),
+      ascii = /^[\x20-\x7e]*$/.test(t);
+    const raw = ascii
+      ? '(' + t.replace(/[()\\]/g, '\\$&') + ')'
+      : '<' + Buffer.from(t, 'utf16le').swap16().toString('hex') + '>';
+    pdf.push(
+      '0 0 0 rg BT /' +
+        (ascii ? (bold ? 'B' : 'F') : 'U') +
+        ' ' +
+        size +
+        ' Tf ' +
+        n(x) +
+        ' ' +
+        n(h - y) +
+        ' Td ' +
+        raw +
+        ' Tj ET'
+    );
+    svg.push(
+      '<text x="' +
+        n(x) +
+        '" y="' +
+        n(y) +
+        '" font-family="Helvetica, Arial, sans-serif" font-size="' +
+        size +
+        '"' +
+        (bold ? ' font-weight="bold"' : '') +
+        '>' +
+        xml(t) +
+        '</text>'
+    );
   }
-  line([[43, 148], [43, 26], [365, 26]], [0.64, 0.64, 0.64]);
-  label(4, 31, String(Number(minY.toPrecision(4))));
-  if (maxY !== minY) {
-    label(4, 86, String(Number(((minY + maxY) / 2).toPrecision(4))));
-    label(4, 142, String(Number(maxY.toPrecision(4))));
+  if (opts.panel != null) {
+    const l = typeof opts.panel === 'number' ? String.fromCharCode(97 + opts.panel) : String(opts.panel);
+    label(2, c.panelPt, c.uppercase ? l.toUpperCase() : l.toLowerCase(), c.panelPt, c.bold);
   }
-  label(44, 12, String(minX));
-  if (maxX !== minX) label(341, 12, String(maxX));
-  if (opts.xLabel) label(175, 4, opts.xLabel, 8);
-  if (opts.yLabel) label(4, 159, opts.yLabel, 8);
-
-  if (Number.isFinite(target)) {
-    line([[46, y(target)], [360, y(target)]], [0.34, 0.53, 0.38], true);
-  }
-  // Draw shaded CI bands first so lines sit cleanly on top
-  series.forEach((s, i) => {
-    if (!Array.isArray(s.band) || s.band.length < 2) return;
-    const color = colors[i % colors.length];
-    const upper = s.band.map(([bx, _lo, hi]) => [x(bx), y(hi)]);
-    const lower = [...s.band].reverse().map(([bx, lo]) => [x(bx), y(lo)]);
-    polygon([...upper, ...lower], color);
-  });
-  series.forEach((s, i) => {
-    const color = colors[i % colors.length];
-    line(s.points.map(([a, b]) => [x(a), y(b)]), color);
-    if (s.points.length === 1) {
-      const [a, b] = s.points[0], px = x(a), py = y(b);
-      line([[px - 2, py], [px + 2, py]], color);
-      line([[px, py - 2], [px, py + 2]], color);
-    }
-    const leg = s.label || (s.round != null ? 'Round ' + s.round : null);
-    if (leg) {
-      const lx = 48 + 77 * (i % 4);
-      line([[lx, 162], [lx + 10, 162]], color);
-      label(lx + 12, 159, leg, 8);
-    }
-  });
-  svg.push('</svg>');
-  return { pdf: vectorPDF(pdf), svg: svg.join('\n') };
+  return {
+    c,
+    w,
+    h,
+    font,
+    line,
+    rect,
+    polygon,
+    label,
+    marker,
+    finish: () => ({ pdf: vectorPDF(pdf, c), svg: svg.join('\n') + '\n</svg>', meta: c }),
+  };
 }
-
-// Vector PDF + SVG bar comparison chart with ± std error bars for Baselines vs Our Method & Ablations.
-function drawBarComparison(bars = [], opts = {}) {
-  const valid = bars.filter((b) => b && Number.isFinite(Number(b.value)));
-  if (!valid.length) return { pdf: vectorPDF([]), svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 178"></svg>' };
-  const highs = valid.map((b) => Number(b.value) + (Number.isFinite(Number(b.std)) ? Number(b.std) : 0));
-  const lows = valid.map((b) => Number(b.value) - (Number.isFinite(Number(b.std)) ? Number(b.std) : 0));
-  if (Number.isFinite(opts.target)) { highs.push(opts.target); lows.push(opts.target); }
-  const minY = Math.min(0, ...lows);
-  const maxY = Math.max(...highs, minY + 1e-6);
-  const y = (v) => n(31 + ((v - minY) / (maxY - minY || 1)) * 111);
-  const pdf = [], svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 178">'];
-
-  const line = (pts, rgb, dashed = false, width = 1.2) => {
-    pdf.push(rgb.join(' ') + ' RG ' + (dashed ? '[4 3]' : '[]') + ' 0 d ' + width + ' w');
-    pdf.push(pts.map(([a, b], i) => a + ' ' + b + (i ? ' l' : ' m')).join(' ') + ' S');
-    svg.push('<polyline fill="none" stroke="rgb(' + rgb.map((c) => Math.round(c * 255)).join(',') + ')" stroke-width="' + width + '"'
-      + (dashed ? ' stroke-dasharray="4 3"' : '') + ' points="' + pts.map(([a, b]) => a + ',' + n(178 - b)).join(' ') + '"/>');
-  };
-  const label = (a, b, value, size = 8) => {
-    pdf.push('0 0 0 rg BT /F ' + size + ' Tf ' + a + ' ' + b + ' Td (' + escPdf(value) + ') Tj ET');
-    svg.push('<text x="' + a + '" y="' + (178 - b) + '" font-family="sans-serif" font-size="' + size + '">' + escSvg(value) + '</text>');
-  };
-
-  line([[43, 148], [43, 26], [365, 26]], [0.64, 0.64, 0.64]);
-  label(4, 31, String(Number(minY.toPrecision(4))));
-  label(4, 142, String(Number(maxY.toPrecision(4))));
-  if (opts.yLabel) label(4, 159, opts.yLabel, 8);
-  if (Number.isFinite(opts.target)) line([[46, y(opts.target)], [360, y(opts.target)]], [0.34, 0.53, 0.38], true);
-
-  const slot = 310 / valid.length;
-  const barW = Math.min(36, Math.max(12, slot * 0.56));
-  const baseY = y(Math.max(0, minY));
-  valid.forEach((b, i) => {
-    const cx = n(50 + slot * (i + 0.5));
-    const bx = n(cx - barW / 2);
-    const val = Number(b.value);
-    const topY = y(val);
-    const h = n(Math.abs(topY - baseY));
-    const bottomY = Math.min(topY, baseY);
-    const rgb = colors[i % colors.length];
-    pdf.push(rgb.join(' ') + ' rg ' + bx + ' ' + bottomY + ' ' + n(barW) + ' ' + h + ' re f');
-    svg.push('<rect x="' + bx + '" y="' + n(178 - (bottomY + h)) + '" width="' + n(barW) + '" height="' + h + '" fill="rgb(' + rgb.map((c) => Math.round(c * 255)).join(',') + ')"/>');
-    if (Number.isFinite(Number(b.std)) && Number(b.std) > 0) {
-      const loY = y(val - Number(b.std)), hiY = y(val + Number(b.std));
-      line([[cx, loY], [cx, hiY]], [0.15, 0.15, 0.15], false, 1.0);
-      line([[cx - 4, hiY], [cx + 4, hiY]], [0.15, 0.15, 0.15], false, 1.0);
-      line([[cx - 4, loY], [cx + 4, loY]], [0.15, 0.15, 0.15], false, 1.0);
+const number = (v) => Number(v.toPrecision(3));
+function scale(values, a, b) {
+  let lo = Infinity,
+    hi = -Infinity;
+  for (const v of values)
+    if (Number.isFinite(v)) {
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
     }
-    label(n(bx), 12, String(b.label || ('M' + (i + 1))).slice(0, 10), 8);
-    label(n(bx), n(Math.min(156, topY + 4)), Number(val.toPrecision(3)), 8);
+  if (lo === Infinity) {
+    lo = 0;
+    hi = 1;
+  }
+  if (lo === hi) {
+    const gap = Math.abs(lo) * 0.05 || 0.5;
+    lo -= gap;
+    hi += gap;
+  }
+  return { lo, hi, at: (v) => a + ((v - lo) * (b - a)) / (hi - lo) };
+}
+function chartAxes(g, ys, opts, legendRows = 0) {
+  const left = g.font * 4.7,
+    right = g.w - g.font * 1.5,
+    top = g.font * (2.2 + legendRows * 1.3),
+    bottom = g.h - g.font * 3.1;
+  const y = scale(ys, bottom, top);
+  for (const v of [y.lo, (y.lo + y.hi) / 2, y.hi]) {
+    const py = y.at(v);
+    g.line(
+      [
+        [left, py],
+        [right, py],
+      ],
+      '#CCCCCC',
+      [2, 2],
+      0.5
+    );
+    g.label(2, py + 2, number(v));
+  }
+  g.line([
+    [left, top],
+    [left, bottom],
+    [right, bottom],
+  ]);
+  if (opts.yLabel) g.label(g.font * 2, g.font, opts.yLabel);
+  if (opts.xLabel) g.label((left + right) / 2 - g.font * 2, g.h - 1, opts.xLabel);
+  if (Number.isFinite(opts.target))
+    g.line(
+      [
+        [left, y.at(opts.target)],
+        [right, y.at(opts.target)],
+      ],
+      '#333333',
+      [3, 2],
+      1
+    );
+  return { left, right, top, bottom, y };
+}
+function draw(series = [], target, opts = {}) {
+  const g = scene(opts),
+    ss = series.map((s) => ({
+      ...s,
+      points: (s.points || []).filter((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)),
+      band: (s.band || []).filter((p) => p.length === 3 && p.every(Number.isFinite)),
+    }));
+  const axis = chartAxes(
+    g,
+    [target, ...ss.flatMap((s) => [...s.points.map((p) => p[1]), ...s.band.flatMap((p) => p.slice(1))])],
+    { ...opts, target },
+    Math.ceil(ss.filter((s) => s.label || s.round != null).length / 2)
+  );
+  const x = scale(
+      ss.flatMap((s) => [...s.points, ...s.band].map((p) => p[0])),
+      axis.left,
+      axis.right
+    ),
+    y = axis.y.at;
+  g.label(axis.left, axis.bottom + g.font, number(x.lo));
+  g.label(axis.right - g.font, axis.bottom + g.font, number(x.hi));
+  for (const [i, s] of ss.entries()) {
+    const color = palette[i % palette.length],
+      dash = dashes[i % 4];
+    if (s.band.length > 1) {
+      const tint =
+        '#' +
+        [1, 3, 5]
+          .map((k) => Math.round(210 + (45 * parseInt(color.slice(k, k + 2), 16)) / 255).toString(16))
+          .join('');
+      g.polygon(
+        [...s.band.map(([a, , hi]) => [x.at(a), y(hi)]), ...s.band.toReversed().map(([a, lo]) => [x.at(a), y(lo)])],
+        tint
+      );
+    }
+    const ps = s.points.map(([a, b]) => [x.at(a), y(b)]);
+    g.line(ps, color, dash, 1.1);
+    const step = Math.max(1, Math.ceil(ps.length / 24));
+    ps.forEach(([px, py], j) => {
+      if (j % step === 0 || j === ps.length - 1) g.marker(px, py, i, color);
+    });
+    const legend = s.label || (s.round != null ? 'Round ' + s.round : null);
+    if (legend) {
+      const lx = axis.left + ((i % 2) * (axis.right - axis.left)) / 2,
+        ly = (2 + Math.floor(i / 2) * 1.3) * g.font;
+      g.line(
+        [
+          [lx, ly],
+          [lx + 10, ly],
+        ],
+        color,
+        dash
+      );
+      g.marker(lx + 5, ly, i, color);
+      g.label(lx + 13, ly + 2, legend);
+    }
+  }
+  return g.finish();
+}
+function drawBarComparison(bars = [], opts = {}) {
+  const g = scene(opts),
+    rows = bars.filter((b) => b && b.value != null && b.value !== '' && Number.isFinite(Number(b.value)));
+  const ax = chartAxes(
+    g,
+    [
+      0,
+      opts.target,
+      ...rows.flatMap((b) => [Number(b.value) - (Number(b.std) || 0), Number(b.value) + (Number(b.std) || 0)]),
+    ],
+    opts
+  );
+  rows.forEach((b, i) => {
+    const slot = (ax.right - ax.left) / rows.length,
+      x = ax.left + (i + 0.5) * slot,
+      width = Math.min(slot * 0.54, 25),
+      val = Number(b.value),
+      y = ax.y.at(val),
+      base = ax.y.at(0),
+      color = palette[i % palette.length];
+    g.rect(x - width / 2, Math.min(y, base), width, Math.abs(y - base), color);
+    g.marker(x, y, i, '#222222');
+    if (Number.isFinite(Number(b.std)) && Number(b.std) > 0) {
+      const lo = ax.y.at(val - b.std),
+        hi = ax.y.at(val + Number(b.std));
+      g.line([
+        [x, lo],
+        [x, hi],
+      ]);
+      for (const p of [lo, hi])
+        g.line([
+          [x - 3, p],
+          [x + 3, p],
+        ]);
+    }
+    g.label(x - width / 2, ax.bottom + g.font, b.label || 'M' + (i + 1));
   });
-  svg.push('</svg>');
-  return { pdf: vectorPDF(pdf), svg: svg.join('\n') };
+  return g.finish();
+}
+function drawDistribution(groups = [], opts = {}) {
+  const rows = groups
+    .map((g) => ({ ...g, values: (g.values || []).filter(Number.isFinite) }))
+    .filter((g) => g.values.length);
+  const stats = rows.map((g) => checkStatisticalSoundness(g.values.map((score, seed) => ({ score, seed }))));
+  const g = scene(opts),
+    ax = chartAxes(
+      g,
+      [
+        opts.target,
+        ...rows.flatMap((r, i) => [
+          ...r.values,
+          stats[i].mean - (stats[i].ci95 || 0),
+          stats[i].mean + (stats[i].ci95 || 0),
+        ]),
+      ],
+      opts
+    );
+  rows.forEach((r, i) => {
+    const st = stats[i],
+      slot = (ax.right - ax.left) / rows.length,
+      cx = ax.left + (i + 0.5) * slot,
+      jitter = Math.min(slot * 0.38, 12),
+      color = palette[i % palette.length];
+    r.values.forEach((v, j) =>
+      g.marker(cx + jitter * (((j * 0.61803399 + 0.5) % 1) - 0.5) * 2, ax.y.at(v), i, color, 2)
+    );
+    g.line([
+      [cx - 4, ax.y.at(st.mean)],
+      [cx + 4, ax.y.at(st.mean)],
+    ]);
+    if (st.ci95 != null) {
+      const lo = ax.y.at(st.mean - st.ci95),
+        hi = ax.y.at(st.mean + st.ci95);
+      g.line([
+        [cx, lo],
+        [cx, hi],
+      ]);
+      for (const yy of [lo, hi])
+        g.line([
+          [cx - 3, yy],
+          [cx + 3, yy],
+        ]);
+    }
+    g.label(cx - slot * 0.42, ax.bottom + g.font, (r.label || '') + ' n=' + r.values.length);
+  });
+  g.label(ax.left, g.h - 1, 'Mean and 95% t CI (n > 1)');
+  return g.finish();
+}
+function drawAblationForest(table = {}, opts = {}) {
+  const rows = (table.rows || []).filter((r) => r.id !== 'A0' && Number.isFinite(r.deltaFromA0));
+  const canvas = venueCanvas(opts.venue || opts.venueId, opts.cols);
+  const g = scene({
+    ...opts,
+    aspect: Math.max(opts.aspect || 0.55, ((rows.length + 3) * canvas.bodyPt * 2) / canvas.widthPt),
+  });
+  const left = g.w * 0.17,
+    right = g.w * 0.65,
+    top = g.font * 2,
+    bottom = g.h - g.font * 2;
+  const x = scale([0, ...rows.flatMap((r) => [r.deltaFromA0, ...(r.ci95 || [])])], left, right);
+  g.line(
+    [
+      [x.at(0), top],
+      [x.at(0), bottom],
+    ],
+    '#555555',
+    [3, 2]
+  );
+  g.label(left, g.font, 'Delta vs A0 (95% CI)');
+  g.label(right + 3, g.font, 'Holm p');
+  rows.forEach((r, i) => {
+    const y = top + ((i + 0.5) * (bottom - top)) / rows.length;
+    g.label(2, y + 2, r.id);
+    if (Array.isArray(r.ci95) && r.ci95.length === 2 && r.ci95.every(Number.isFinite)) {
+      const [a, b] = r.ci95.map(x.at);
+      g.line([
+        [a, y],
+        [b, y],
+      ]);
+      for (const px of [a, b])
+        g.line([
+          [px, y - 2],
+          [px, y + 2],
+        ]);
+    }
+    g.marker(x.at(r.deltaFromA0), y, i, palette[i % palette.length], 3);
+    g.label(right + 3, y + 2, Number.isFinite(r.pHolm) ? number(r.pHolm) : 'NA');
+  });
+  g.label(left, bottom + g.font, number(x.lo));
+  g.label(right - 8, bottom + g.font, number(x.hi));
+  return g.finish();
+}
+function auditFigureSpec(meta = {}, venueId) {
+  const c = venueCanvas(venueId, meta.cols);
+  const v = specs.venues.find((v) => v.id === c.venueId);
+  if (!v) throw Error('请指定目标刊会');
+  const f = v.formats,
+    issues = [];
+  const check = (bad, code) => {
+    if (bad) issues.push(code);
+  };
+  const width = meta.widthPt ?? (meta.widthMm != null ? meta.widthMm * ptPerMm : NaN),
+    height = meta.heightMm ?? meta.heightPt / ptPerMm;
+  check(!Number.isFinite(width) || Math.abs(width - c.widthPt) > 0.1, 'width');
+  check(!Number.isFinite(height) || height <= 0 || height > v.maxHeightMm + 0.01, 'height');
+  const font = meta.bodyPt ?? meta.fontPt;
+  check(!Number.isFinite(font) || font < v.fonts.bodyPtMin || font > v.fonts.bodyPtMax, 'font-size');
+  if (meta.fontFamily) check(!v.fonts.preferred.includes(meta.fontFamily), 'font-family');
+  if (meta.fontType) check(/type\s*3/i.test(meta.fontType), 'type3');
+  const extended = meta.extendedData && f.extendedDataLimits,
+    raster = meta.raster === true || f.raster.includes(String(meta.format).toLowerCase());
+  if (extended) {
+    if (raster || meta.dpi != null)
+      check(!Number.isFinite(meta.dpi) || meta.dpi <= 0 || meta.dpi > extended.maxDpi, 'extended-dpi');
+    const mb = meta.fileSizeMb ?? meta.sizeBytes / 1e6;
+    check(!Number.isFinite(mb) || mb > extended.maxFileSizeMb, 'extended-file-size');
+  } else if (raster)
+    check(!Number.isFinite(meta.dpi) || meta.dpi < (meta.lineArt ? f.lineArtMinDpi : f.rasterMinDpi), 'raster-dpi');
+  return { ok: !issues.length, issues, venueId: v.id };
 }
 
 // One number per round and metric that the table, the bold best value, the curve and its band all share: the mean over
@@ -192,18 +500,40 @@ function drawBarComparison(bars = [], opts = {}) {
 function roundValue(r, key, thresholds = []) {
   const st = r?.statisticsByMetric?.[key] || (key === thresholds[0]?.key ? r?.statistics : null);
   if (st && (st.uniqueSeeds || 0) > 1 && Number.isFinite(st.mean))
-    return { center: st.mean, std: Number.isFinite(st.std) ? st.std : null, ci95: Number.isFinite(st.ci95) ? st.ci95 : null, seeds: st.uniqueSeeds };
+    return {
+      center: st.mean,
+      std: Number.isFinite(st.std) ? st.std : null,
+      ci95: Number.isFinite(st.ci95) ? st.ci95 : null,
+      seeds: st.uniqueSeeds,
+    };
   const v = r?.metrics?.[key];
   return Number.isFinite(v) ? { center: v, std: null, ci95: null, seeds: 1 } : null;
 }
-function figures(experiments) {
+function figures(experiments, opts = {}) {
   const out = [];
   for (const exp of experiments) {
     for (const t of exp.thresholds) {
       const values = exp.rounds.map((r) => [r.n, roundValue(r, t.key, exp.thresholds)]).filter(([, v]) => v);
       const points = values.map(([n, v]) => [n, v.center]);
-      if (points.length) {
-        const band = values.filter(([, v]) => v.ci95 != null).map(([n, v]) => [n, v.center - v.ci95, v.center + v.ci95]);
+      const groups = exp.rounds
+        .map((r) => ({
+          label: 'R' + r.n,
+          values: r.independentValues?.[t.key] || r.replicates?.[t.key]?.values || [],
+        }))
+        .filter((g) => g.values.length);
+      if (groups.some((g) => g.values.length <= 20)) {
+        out.push({
+          kind: 'distribution',
+          groups,
+          title: exp.name + ' · ' + (t.label || t.key) + ' · 独立观测、均值与双侧 95% t CI（n=1 时不估区间）',
+          target: t.target,
+          yLabel: [t.key, t.unit].filter(Boolean).join(' / '),
+          series: [{ points }],
+        });
+      } else if (points.length) {
+        const band = values
+          .filter(([, v]) => v.ci95 != null)
+          .map(([n, v]) => [n, v.center - v.ci95, v.center + v.ci95]);
         out.push({
           title: exp.name + ' · ' + t.label + '（门槛 ' + t.op + ' ' + t.target + ' ' + t.unit + '）',
           series: [{ points, ...(band.length >= 2 ? { band } : {}) }],
@@ -215,11 +545,23 @@ function figures(experiments) {
     }
     const names = new Set(exp.rounds.flatMap((r) => Object.keys(r.curves || {})));
     for (const key of names) {
-      const series = exp.rounds.filter((r) => r.curves?.[key]?.length).map((r) => ({ round: r.n, points: r.curves[key] }));
+      const series = exp.rounds
+        .filter((r) => r.curves?.[key]?.length)
+        .map((r) => ({ round: r.n, points: r.curves[key] }));
       for (let i = 0; i < series.length; i += 4)
         out.push({ title: exp.name + ' · ' + key + ' 曲线', series: series.slice(i, i + 4), yLabel: key });
     }
   }
   return out;
 }
-module.exports = { draw, drawBarComparison, figures, roundValue };
+module.exports = {
+  vectorPDF,
+  draw,
+  drawBarComparison,
+  drawDistribution,
+  drawAblationForest,
+  venueCanvas,
+  auditFigureSpec,
+  figures,
+  roundValue,
+};
