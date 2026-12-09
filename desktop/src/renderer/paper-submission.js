@@ -329,6 +329,15 @@
         if (q !== item) note(area, q.comment);
         if (q.actions?.length) note(area, q.actions.join(' / '));
         if (q.tickets?.length) note(area, '已递单 · ' + q.tickets.join('、'));
+        for (const r of q.returns || [])
+          note(area, (r.status === 'done' ? '回单 · ' : '没办成 · ') + (r.result || ''));
+        const auto = {
+          revising: '回单已到，正在按回单重写所定位的章节，复核通过后自动起草回复。',
+          drafted: '已按回单重写并复核章节，回复已自动起草，请过目后再导出。',
+          declined: '递单没有办成，这一条请手动回复。',
+          unchanged: '按回单重写后这一章没有可对照的改动，这一条请手动回复。',
+        }[q.autoReply?.status];
+        if (auto) note(area, auto);
         const stance = select(
             area,
             '回复立场',
