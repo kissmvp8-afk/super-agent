@@ -256,6 +256,7 @@ function roundText(round, state) {
   if (method) lines.push(method, '');
   if (round.pivotDecision) lines.push('研究方向：' + round.pivotDecision, '');
   if (round.change) lines.push('## 改了什么', '', quote(round.change.summary), '');
+  if (round.record) lines.push('## 实测记录', '', quote(require('./research-records').words(round.record)), '');
   if (round.verdict) {
     lines.push('## 数据（软件按门槛判的）', '', '| 指标 | 这一轮 | 门槛 | 过没过 |', '| --- | --- | --- | --- |');
     for (const t of round.verdict) lines.push(`| ${t.label} | ${num(t.value)}${t.unit ? ' ' + t.unit : ''} | ${opText(t.op)} ${num(t.target)} | ${t.value === null ? '没有数据' : t.pass ? '✓ 过了' : '✗ 没过'} |`);

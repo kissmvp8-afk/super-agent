@@ -43,6 +43,7 @@ const { updateLiveMetrics } = require('./live-metrics');
 const { maximum } = require('./budget');
 
 const evidence = require('./research-evidence');
+const records = require('./research-records');
 const { words: noteWords } = require('./research-rooms');
 class ResearchError extends Error {}
 class AwaitingLiterature extends Error {}
@@ -73,7 +74,8 @@ const FORMATS = {
   roadmap: '{"goal": "一句话总目标", "thresholds": [{"key": "brake_distance", "label": "刹车距离", "op": "<=", "target": 0.5, "unit": "米"}], '
     + '"train": "训练命令", "eval": "python super_agent_eval.py", "notes": "看懂了什么、要用户确认什么", '
     + '"hypothesis": {"claim": "这次要验证的核心主张（一句话）", "falsification": "出现什么实测结果就说明主张不成立"}, '
-    + '"components": ["方法里能单独去掉、用来做消融实验的关键部分（2～6 个短名）"]}',
+    + '"components": ["方法里能单独去掉、用来做消融实验的关键部分（2～6 个短名）"], '
+    + '"collection": "只有靠问卷、湿实验、人工测量采集数据时才写 manual，否则省略", "instrument": "manual 时写每轮采什么、怎么采、一份样本是什么"}',
   change: '{"summary": "改了什么、为什么（不超过 500 字）", "files": ["改过的文件的相对路径"]}',
   review: '{"verdict": "ok", "problems": []}',
   analyze: '{"conclusion": "数据支持的结论（不超过 600 字）", "options": [{"title": "方案名（不超过 20 字）", "what": "改什么、预期哪个指标怎么变（不超过 300 字）"}], "recommended": 0}',
@@ -85,7 +87,7 @@ const RULES = {
   write: '不要提交 git，不要读写当前文件夹以外的地方，不要删除和这一轮无关的文件，不要自己运行训练。',
   think: '只根据上面给出的数据回答，不要编造没给出的数字。',
 };
-const STEP_WORDS = { roadmap: '定路线图', change: '改配置', review: '审改动', run: '跑训练', analyze: '写结论', critique: '挑毛病', decided: '这一轮做完了', stuck: '卡住了' };
+const STEP_WORDS = { roadmap: '定路线图', collect: '等你录入实测', change: '改配置', review: '审改动', run: '跑训练', analyze: '写结论', critique: '挑毛病', decided: '这一轮做完了', stuck: '卡住了' };
 const MAX_OUTPUT = 400000;
 async function pause(ms, signal) {
   try {
@@ -134,9 +136,13 @@ function normalizeRoadmap(v) {
   if (new Set(thresholds.map(t => t.key)).size !== thresholds.length) throw new ResearchError('路线图里有重复的指标');
   const hypothesis = hypothesisOf(v.hypothesis);
   const components = componentsOf(v.components);
-  return { goal: text(String(v.goal || ''), 300, '总目标'), thresholds, train: text(String(v.train || ''), 1000, '训练命令'),
-    eval: text(String(v.eval || ''), 1000, '评估命令'), notes: text(String(v.notes || ''), 600, '说明'),
-    ...(v.optimization == null ? {} : { optimization: comparison.objective(v.optimization) }),
+  // Questionnaires, wet labs and hand measurements: no commands, each round waits for the person to enter a batch (research-records.js).
+  const manual = v.collection === 'manual';
+  if (manual && !thresholds.length) throw new ResearchError('实测录入的路线图要有指标门槛');
+  return { goal: text(String(v.goal || ''), 300, '总目标'), thresholds, train: manual ? '' : text(String(v.train || ''), 1000, '训练命令'),
+    eval: manual ? '' : text(String(v.eval || ''), 1000, '评估命令'), notes: text(String(v.notes || ''), 600, '说明'),
+    ...(manual ? { collection: 'manual', instrument: text(String(v.instrument || ''), 400, '采集方式') } : {}),
+    ...(v.optimization == null || manual ? {} : { optimization: comparison.objective(v.optimization) }),
     ...(hypothesis ? { hypothesis } : {}), ...(components.length ? { components } : {}),
     ...(v.study == null ? {} : { study: require('./research-method').study(v.study) }) };
 }
@@ -317,12 +323,14 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
   if (!state.roadmap) return state.ask && state.ask.kind === 'stuck' ? { kind: 'ask', ask: 'stuck' } : { kind: 'ai', step: 'roadmap' };
   if (!state.confirmed) return { kind: 'ask', ask: 'roadmap' };
   const r = state.rounds[state.rounds.length - 1];
-  if (!r) return { kind: 'begin', n: 0, plan: { title: '基线', what: '先不改训练配置，写好评估脚本，跑一次看现在的水平。' }, auto: false };
+  if (!r) return { kind: 'begin', n: 0, plan: state.roadmap.collection === 'manual' ? { title: '第一批实测', what: '按确认的采集方式录入第一批数据，看现在的水平。' }
+    : { title: '基线', what: '先不改训练配置，写好评估脚本，跑一次看现在的水平。' }, auto: false };
   if(r.step==='joint-stopped') return {kind:'begin',n:r.n+1,auto:false,plan:{title:'继续本房方向',what:'联合方案已停止，按本房已确认的目标继续。'}};
   if(r.imported) return {kind:'begin',n:r.n+1,auto:false,plan:{title:state.resume?.reproduce?'按用户要求复现':state.resume?.n>=0?'接着第 '+state.resume.n+' 轮的最好结果':'从已确认的进度继续',what:'使用已选配置与权重，验证尚未完成的目标。'}};
   const canAutoSpend = !paid || envelopeOk;
   switch (r.step) {
     case 'change': case 'review': case 'analyze': case 'critique': return { kind: 'ai', step: r.step };
+    case 'collect': return { kind: 'ask', ask: 'collect' };
     case 'run': return paid && !r.run?.job && typeof r.approvedRun !== 'string' && !envelopeOk ? { kind: 'ask', ask: 'paid' } : { kind: 'run' };
     case 'stuck': return { kind: 'ask', ask: 'stuck' };
     case 'decided': {
@@ -492,13 +500,14 @@ class Research extends FloorRuns {
       compliance:design, mockReview:state.mockReviews?.at(-1) || null, audit:state.designAudit || {} },
       mockVenues:require('./research-mock-review').venues.map(v=>({ id:v.id, name:v.name })),
       availableProtocols: registry.matchGoal(state.goal).map(registry.metadata), ask, quote, envelopeActive: envelopeOk, envelopeRoundMax: bound?.roundMax ?? null, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who,
-      steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS };
+      steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS, recordKinds: records.KINDS };
   }
 
   async startAblation(request, opts = {}) {
     const state = this.get(request);
     if (!state || this.running(request) || state.publicationPending || !state.confirmed || state.status !== 'done')
       throw new ResearchError('请等获胜轮次复核并完成交付后启动消融');
+    if (state.roadmap?.collection === 'manual') throw new ResearchError('实测录入的研究没有可重跑的代码，消融请另开一条研究需求，按各变体分别采集');
     const winner = best(state);
     if (!winner || (opts.baseRound != null && opts.baseRound !== winner.n)) throw new ResearchError('消融必须从获胜轮次分叉');
     const ws = await this._workspace(state);
@@ -678,6 +687,21 @@ class Research extends FloorRuns {
         throw new ResearchError(gate.reasons.join('。'));
       }
     }
+    if (patch.collection !== undefined) {
+      const wanted = patch.collection === 'manual' ? 'manual' : null;
+      if (wanted !== (rm.collection || null) && state.rounds.some(r => !r.imported)) throw new ResearchError('这项研究已经开始，换数据来源请新开一条研究需求');
+      if (wanted) Object.assign(rm, { collection: 'manual', train: '', eval: '' });
+      else delete rm.collection;
+      if (!wanted) delete rm.instrument;
+    }
+    const manual = rm.collection === 'manual';
+    if (manual && patch.instrument !== undefined) rm.instrument = text(String(patch.instrument), 400, '采集方式');
+    if (manual) {
+      // No commands, no machine: nothing here can be re-run by the app, so seed replication, fixed-budget comparison and code ablation do not apply.
+      for (const k of ['optimization', 'targetSeeds', 'replicationSeeds', 'checkpoint', 'expectsCheckpoint']) delete rm[k];
+      for (const k of ['optimization', 'seeds', 'targetSeeds', 'train', 'eval', 'checkpoint', 'remoteResume', 'cycleResume']) delete patch[k];
+      if (patch.protocol) throw new ResearchError('实测录入的研究不使用训练协议');
+    }
     if (patch.checkpoint !== undefined) rm.checkpoint = require('./model-files').checkpoint(patch.checkpoint);
     if (rm.expectsCheckpoint && !rm.checkpoint) throw new ResearchError('请确认训练脚本保存模型的相对路径');
     const editRoom=['direction','shared','affects'].some(k=>Object.hasOwn(patch,k));
@@ -716,7 +740,7 @@ class Research extends FloorRuns {
     }
     if (!rm.optimization && !rm.thresholds.length) throw new ResearchError('请先定一个达标门槛');
     for (const k of ['train', 'eval']) if (patch[k] !== undefined) rm[k] = text(String(patch[k]), 1000, k === 'train' ? '训练命令' : '评估命令');
-    const machineId = patch.machine !== undefined ? patch.machine : state.machine;
+    const machineId = manual ? null : patch.machine !== undefined ? patch.machine : state.machine;
     if (state.resume && patch.remoteResume && this.machineStore.get(machineId)?.kind==='ssh') {
       const refs={machine:machineId};
       for(const [key,ext] of [['checkpoint',/\.(pt|pth|ckpt|safetensors|onnx)$/i],['config',/\.(ya?ml|toml|json)$/i]]) {
@@ -727,15 +751,15 @@ class Research extends FloorRuns {
       }
       state.resume.remote=refs;
     }
-    if(state.resume && !state.cycleResume && !patch.reproduce) {
+    if(state.resume && !manual && !state.cycleResume && !patch.reproduce) {
       if(state.resume.n<0 || !(state.resume.checkpoint || state.resume.remote?.checkpoint)) throw new ResearchError('请选择有权重的接手实验，再确认路线图');
       if(!rm.train.includes('{checkpoint}') || ((state.resume.config || state.resume.remote?.config) && !rm.train.includes('{config}'))) throw new ResearchError('训练命令要用 {checkpoint} 引用原权重，有配置时还要用 {config}');
     }
     if (patch.optimization === null && state.roadmap.optimization) rm.train = rm.train.replaceAll('{budget}', String(state.roadmap.optimization.budget));
     if (rm.optimization?.pilotBudget && !rm.train.includes('{budget}')) throw new ResearchError('短程初筛和正式运行共用训练命令，请用 {budget} 指定训练量');
-    if (!rm.train) throw new ResearchError('请先写好训练命令');
-    if (!rm.eval) throw new ResearchError('请先写好评估命令');
-    if (!machineId || !this.machineStore.get(machineId)) throw new ResearchError('请先选一台训练机');
+    if (!manual && !rm.train) throw new ResearchError('请先写好训练命令');
+    if (!manual && !rm.eval) throw new ResearchError('请先写好评估命令');
+    if (!manual && (!machineId || !this.machineStore.get(machineId))) throw new ResearchError('请先选一台训练机');
     if (patch.autoRounds !== undefined) {
       const n = Number(patch.autoRounds);
       if (!Number.isInteger(n) || n < 0 || n > 10) throw new ResearchError('自动连跑的轮数要在 0～10 之间');
@@ -747,6 +771,7 @@ class Research extends FloorRuns {
       if (state.protocol && state.protocol.id !== chosen.id) throw new ResearchError('已确认的实验协议不能在同一组记录中更换');
       state.protocol = chosen;
     }
+    if (state.cycleCommandNeeded && manual) delete state.cycleCommandNeeded;
     if (state.cycleCommandNeeded) {
       const base = state.jointBase || state.cycleResume;
       const overrides = patch.cycleResume || patch.remoteResume || {};
@@ -876,6 +901,39 @@ class Research extends FloorRuns {
     if (!this._recordUserNotes(state, input)) return false;
     this.save(state);
     return true;
+  }
+
+  // A batch of measurements the person collected (questionnaire, wet lab, by hand) for the round that waits for it. The raw table is
+  // kept under <request>.records/<id>.csv in the app data folder; the round then goes on exactly like a machine round: the app
+  // judges the thresholds, an AI writes the conclusion and another one critiques it.
+  record(request, input = {}) {
+    const state = this.get(request);
+    if (!state) throw new ResearchError('找不到这一层');
+    const r = state.rounds.at(-1);
+    if (state.roadmap?.collection !== 'manual' || r?.step !== 'collect') throw new ResearchError('现在没有等你录入的实测');
+    if (this.running(request)) throw new ResearchError('请先等这一轮处理完');
+    let built;
+    try {
+      built = records.build({ text: typeof input?.text === 'string' ? input.text : null, values: input?.values ?? null, kind: input?.kind,
+        note: input?.note, file: input?.file, thresholds: state.roadmap.thresholds, round: r.n, request, now: this.now() });
+    } catch (error) {
+      if (error instanceof records.RecordError) throw new ResearchError(error.message);
+      throw error;
+    }
+    const folder = this.file(request).replace(/\.json$/, '.records');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, built.record.id + '.csv'), built.raw);
+    r.record = { ...built.record, path: path.basename(folder) + '/' + built.record.id + '.csv' };
+    r.data = built.data;
+    r.trace = { attempts: [built.record.id] };
+    r.step = 'analyze';
+    state.sinceUser = 0;
+    state.ask = null;
+    state.status = 'idle';
+    state.resumeAfterDecision = true;
+    this._log(state, { who: 'user', step: 'collect', text: records.words(r.record) });
+    this.save(state);
+    return state;
   }
 
   // Try the step that got stuck again (after the user fixed the machine, the command, supplied missing material or fixed the quota).
@@ -1079,6 +1137,10 @@ class Research extends FloorRuns {
     if (ask === 'roadmap' && state.cycleCommandNeeded) return '请确认能接着最好一轮权重和配置运行的训练命令';
     if (ask === 'roadmap') return '路线图拟好了：看一下指标门槛、训练命令和用哪台训练机，没问题就开跑' + gateWords(state);
     if (ask === 'paid') return paidWords(state, r, machine);
+    if (ask === 'collect') {
+      const what = r.n > 0 && r.plan?.what ? r.plan.what : state.roadmap.instrument;
+      return '第 ' + r.n + ' 轮「' + r.title + '」等你录入实测数据' + (what ? '：' + what.slice(0, 160) : '');
+    }
     if (ask === 'stuck' && r?.critique?.verdict === 'changes') return '结论仍待复核：' + r.critique.problems.join('；');
     if (ask === 'choose' && r?.comparison) return '本轮比较已记下，请选下一轮要试的方案';
     if (ask === 'choose') {
@@ -1089,7 +1151,7 @@ class Research extends FloorRuns {
   }
 
   _begin(state, action) {
-    state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, ...(action.joint?{joint:action.joint}:{}), ...(action.ticket?{ticket:action.ticket,...(action.ticketGen?{ticketGen:action.ticketGen}:{})}:{}), title: action.plan.title, plan: action.plan, step: 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
+    state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, ...(action.joint?{joint:action.joint}:{}), ...(action.ticket?{ticket:action.ticket,...(action.ticketGen?{ticketGen:action.ticketGen}:{})}:{}), title: action.plan.title, plan: action.plan, step: state.roadmap.collection === 'manual' ? 'collect' : 'change', returns: 0, critiques: 0, fixes: 0, problems: [],
       startedAt: this.now(), auto: action.auto });
     const round = state.rounds.at(-1);
     if (action.ablationId) {
@@ -1809,8 +1871,9 @@ class Research extends FloorRuns {
     r.verdict = judge(state.roadmap.thresholds, judgeMetrics);
     r.passed = (!state.protocol || (r.coverage?.planned > 0 && r.coverage.counts.passed===r.coverage.planned)) && r.verdict.every(t => t.pass);
     const problems = r.critique && r.critique.verdict === 'changes' ? '上一版结论被挑出了这些毛病，请改正后重写：\n' + r.critique.problems.map(p => '- ' + p).join('\n') : '';
-    const prompt = this._prompt('analyze', this._vars(state, r, { summary: r.change ? r.change.summary : '', verdict: verdictLines(r.verdict),
-      curves: curveLines(r.data.curves), problems }));
+    const groups = records.groupLines(r.data, state.roadmap.thresholds);
+    const prompt = this._prompt('analyze', this._vars(state, r, { summary: r.change ? r.change.summary : records.words(r.record), verdict: verdictLines(r.verdict)
+      + (groups ? '\n分组实测：\n' + groups : ''), curves: curveLines(r.data.curves), problems }));
     const readMail=this.manager?.readMail?.(state);
     const { output, provider, model } = await this._ai('analyze', prompt, { signal, state });
     r.conclusion = { ...parseConclusion(output), by: provider, model };
@@ -1828,8 +1891,9 @@ class Research extends FloorRuns {
   async _critique(state, signal) {
     const r = state.rounds[state.rounds.length - 1];
     const c = r.conclusion;
-    const trials = (r.expertTrials || []).filter(t => t.commit && t.commit === r.trace?.commit);
-    trials.push({ seed: r.trace?.seed, metrics: r.data?.metrics });
+    // A manual batch counts its independent units (people, specimens), the machine path its seeds on one code version.
+    const trials = r.record ? records.unitTrials(r) : (r.expertTrials || []).filter(t => t.commit && t.commit === r.trace?.commit);
+    if (!r.record) trials.push({ seed: r.trace?.seed, metrics: r.data?.metrics });
     const thresholds = state.roadmap?.thresholds || [];
     const objective = r.comparison && state.roadmap.optimization;
     const measured = objective ? [{ key: objective.key, op: objective.direction === 'min' ? '<=' : '>=' }, ...thresholds.filter(t => t.key !== objective.key)] : thresholds;
@@ -1856,7 +1920,7 @@ class Research extends FloorRuns {
       for (const t of measured) {
         // Each side is its own code version only (older attempts stay visible in the round, but never join the comparison),
         // and counts one sample per distinct training seed.
-        const baseTrials = [...(baseRound.expertTrials || []).filter(x => x.commit && x.commit === baseRound.trace?.commit),
+        const baseTrials = baseRound.record ? records.unitTrials(baseRound) : [...(baseRound.expertTrials || []).filter(x => x.commit && x.commit === baseRound.trace?.commit),
           { seed: baseRound.trace?.seed, metrics: baseRound.data?.metrics }];
         const bVals = protocol.independentValues(baseTrials, t.key);
         const tVals = protocol.independentValues(trials, t.key);
@@ -1869,7 +1933,9 @@ class Research extends FloorRuns {
     r.significance = main && r.baselineComparison?.[main.key] ? protocol.plainComparison(r.baselineComparison[main.key], main.label || main.key) : null;
     const prompt = this._prompt('critique', this._vars(state, r, { verdict: verdictLines(r.verdict), curves: curveLines(r.data.curves),
       conclusion: c.text + '\n下一轮方案：\n' + c.options.map((o, i) => (i + 1) + '. ' + o.title + '：' + o.what + (i === c.recommended ? '（推荐）' : '')).join('\n') }));
-    const statistics = r.statisticsByMetric ? '\n这一轮同代码版本的全指标实测统计：' + JSON.stringify(r.statisticsByMetric) : '';
+    const groups = records.groupLines(r.data, thresholds);
+    const statistics = (r.statisticsByMetric ? '\n这一轮' + (r.record ? '各独立样本' : '同代码版本') + '的全指标实测统计：' + JSON.stringify(r.statisticsByMetric) : '')
+      + (groups ? '\n分组实测：\n' + groups : '');
     const baseCmp = r.baselineComparison && Object.keys(r.baselineComparison).length
       ? '\n相对第 0 轮基线的统计显著性检验：' + JSON.stringify(r.baselineComparison)
       : '';
@@ -1880,7 +1946,7 @@ class Research extends FloorRuns {
       const parsed=between(output,MARKS.critique);
       const keys=Object.keys(r.data?.metrics || {});
       const gate=this.manager.inspect(state.folder,state.request,'round-'+r.n,r.critiques+1,{
-        measured:r.run?.ok===true && keys.length>0, baseline:state.rounds.some(b=>b.n===0 && b.data),
+        measured:(r.run?.ok===true || Boolean(r.record)) && keys.length>0, baseline:state.rounds.some(b=>b.n===0 && b.data),
         seeds:new Set(state.rounds.flatMap(x=>[x.trace?.seed,...(x.expertTrials || []).map(t=>t.seed)]).filter(Number.isFinite)).size,
         reward:[...keys,...Object.keys(r.data?.curves||{})].some(k=>/reward|奖励|return/i.test(k)),metrics:keys.length
       },parsed.expertChecks,state.goal);
@@ -1898,7 +1964,8 @@ class Research extends FloorRuns {
         if (gate.needsRun) {
           (r.expertTrials ??= []).push({seed:r.trace?.seed,commit:r.trace?.commit,metrics:r.data.metrics,problems:gate.problems});
           r.problems=gate.problems; r.critiques++; r.returns=0; r.run=null; r.approvedRun=null;
-          r.passed=false; r.verdict=null; r.step='change';
+          r.passed=false; r.verdict=null; r.step=r.record?'collect':'change';
+          if(r.record){(r.supersededRecords??=[]).push(r.record);delete r.record;delete r.data;}
           this._log(state,{who:'app',step:'critique',text:'专家要求补做评估：'+gate.problems.join('；')});
         }
         if (gate.needsRun && this.manager?.judgePivot && direction.signal(state)?.rule === 'same-must' && await this._considerPivot(state, signal)) return;

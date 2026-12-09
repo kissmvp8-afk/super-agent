@@ -323,7 +323,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     grade: (...args) => offices.grade(...args),
     fallbackResearch:provider=>offices.job('research',[provider]),
     async roadmapPanel(s,job,signal,receipts=[]){
-      const {goal,thresholds,train,eval:evaluate,notes}=s.roadmap,proposal={goal,thresholds,train,eval:evaluate,notes, ...(s.roadmap.optimization ? {optimization:s.roadmap.optimization} : {})};
+      const {goal,thresholds,train,eval:evaluate,notes}=s.roadmap,proposal={goal,thresholds,train,eval:evaluate,notes, ...(s.roadmap.optimization ? {optimization:s.roadmap.optimization} : {}),
+        ...(s.roadmap.collection ? {collection:s.roadmap.collection,instrument:s.roadmap.instrument} : {})};
       return require('./planning-review').convene({planner:job.provider,...offices.panel(job,s.folder),proposal,
         context:[s.goal,s.stairs,rooms.context(floors.floorOf(s.folder,s.request),s.request),receipts.length ? '刚收到的文献原文和取舍：'+JSON.stringify(receipts) : ''].filter(Boolean).join('\n'),
         run:(provider,prompt,step)=>offices.call(provider===job.provider?job:{provider,model:providers.modelFor(provider,'hard')},prompt,s.folder,s.request,'实验路线图会审',signal,step),
@@ -1952,6 +1953,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
   handle('research:start', guard(async request => { research.start(req(request)); return research.view(request); }));
   handle('research:stop', guard(async request => { const st=research.get(req(request)); if(st) stopSynthesis(st.folder,request); research.stop(request); return research.view(request); }));
+  handle('research:record', guard(async (request, input) => { research.record(req(request), input && typeof input === 'object' ? input : {}); research.resume(request); return research.view(request); }));
   handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.resume(request); return research.view(request); }));
   handle('research:approve-run', guard(async (request, version, options = null) => {
     research.approveRun(req(request), version, options);

@@ -233,13 +233,13 @@ function coverLetter(s, input = {}, context = {}) {
   const sources =
     input.factIds ??
     Object.keys(data.facts || {})
-      .filter((k) => data.factInfo?.[k]?.type === 'measurement' && data.factInfo[k].origin === 'machine')
+      .filter((k) => data.factInfo?.[k]?.type === 'measurement' && ['machine', 'manual'].includes(data.factInfo[k].origin))
       .slice(0, 2);
   if (!Array.isArray(sources) || sources.some((id) => typeof id !== 'string'))
     throw Error('请选择有效的实测发现编号');
   for (const id of [...new Set(sources)]) {
     const info = data.factInfo?.[id];
-    if (info?.type !== 'measurement' || info.origin !== 'machine' || typeof data.facts?.[id] !== 'string')
+    if (info?.type !== 'measurement' || !['machine', 'manual'].includes(info.origin) || typeof data.facts?.[id] !== 'string')
       throw Error('只能引用已核实的实测发现');
     const source = data.facts[id];
     findings.push(

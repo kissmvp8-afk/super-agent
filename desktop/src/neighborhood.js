@@ -12,7 +12,7 @@ const { floorSteps } = require('./floor-steps');
 const intents = require('./assistant-intents');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
-  paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看',
+  paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看', collect: '等你录入这一轮的实测数据',
 };
 function researchRoom(item, state, running) {
   const round = state && state.rounds.at(-1);

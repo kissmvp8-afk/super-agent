@@ -197,7 +197,7 @@
 
     function roadmapCard() {
       const rm = v.roadmap;
-      if (!draft) draft = { thresholds: rm.thresholds.map(t => ({ ...t })), train: rm.train, eval: rm.eval, machine: v.machine || (v.machines[0] && v.machines[0].id) || null, autoRounds: v.autoRounds, targetSeeds: rm.targetSeeds || 1 };
+      if (!draft) draft = { collection: rm.collection || null, instrument: rm.instrument || '', thresholds: rm.thresholds.map(t => ({ ...t })), train: rm.train, eval: rm.eval, machine: v.machine || (v.machines[0] && v.machines[0].id) || null, autoRounds: v.autoRounds, targetSeeds: rm.targetSeeds || 1 };
       const card = el('section', 'card rs-ask');
       card.append(el('div', 'tag', '实验路线图 · 等你确认'), el('h3', 'rs-goal', rm.goal || v.goal));
       if (rm.professional) {
@@ -228,7 +228,7 @@
       compField.append(el('span', '', '关键组成部分（用来排消融实验）'), compInput);
       hyp.append(compField);
       card.append(hyp);
-      const protocols = v.availableProtocols || [];
+      const protocols = draft.collection === 'manual' ? [] : v.availableProtocols || [];
       const savedFields = draft.protocolFields ||= {};
       for (const plugin of protocols) {
         const opts = el('details'), toggle = el('input'), label = el('label');
@@ -312,8 +312,22 @@
         table.append(row);
       });
       card.append(table);
+      // Questionnaires, wet labs and hand measurements: no commands or machine; each round waits for a batch of data entered below.
+      const manual = draft.collection === 'manual';
+      const sourceRow = el('label', 'rs-auto rs-collection');
+      const sourceBox = el('input'); sourceBox.type = 'checkbox'; sourceBox.checked = manual;
+      sourceBox.addEventListener('change', () => { draft.collection = sourceBox.checked ? 'manual' : null; render(); });
+      sourceRow.append(sourceBox, document.createTextNode(' 数据靠线下采集（问卷、湿实验、人工测量），每轮由我录入实测，不用训练机'));
+      card.append(sourceRow);
+      if (manual) {
+        const l = el('label', 'rs-field'), ta = el('textarea');
+        ta.rows = 3; ta.maxLength = 400; ta.value = draft.instrument; ta.placeholder = '每轮采什么、怎么采、一份样本是什么，例如：每位受试者填一份满意度问卷（1～5 分）';
+        ta.addEventListener('input', () => { draft.instrument = ta.value; });
+        l.append(el('span', '', '采集方式'), ta);
+        card.append(l);
+      }
       const cmds = el('details', 'rs-cmds');
-      cmds.hidden = !pro && Boolean(String(draft.train || '').trim() && String(draft.eval || '').trim());
+      cmds.hidden = manual || (!pro && Boolean(String(draft.train || '').trim() && String(draft.eval || '').trim()));
       cmds.append(el('summary', '', pro ? '训练和评估命令（之后每轮照这两条原样跑，AI 改不了）' : '还缺训练或评估的命令，补上才能开跑'));
       if (!pro && cmds.hidden === false) cmds.open = true;
       for (const [k, label] of [['train', '训练'], ['eval', '评估']]) {
@@ -322,8 +336,9 @@
         l.append(el('span', '', label), ta); cmds.append(l);
       }
       card.append(cmds);
-      card.append(el('div', 'rs-label', '在哪台电脑上训练'));
       const machines = el('div', 'rs-machines');
+      if (!manual) card.append(el('div', 'rs-label', '在哪台电脑上训练'));
+      machines.hidden = manual;
       for (const m of v.machines) {
         const b = el('button', 'rs-machine' + (draft.machine === m.id ? ' on' : ''));
         b.type = 'button';
@@ -333,13 +348,14 @@
       }
       if (!addingMachine) machines.append(el('span', 'note', '要加训练机，在上面说「加一台训练机」'));
       card.append(machines);
-      if (addingMachine) card.append(machineForm());
+      if (addingMachine && !manual) card.append(machineForm());
       const autoRow = el('label', 'rs-auto');
+      autoRow.hidden = manual;
       const auto = el('input'); auto.type = 'number'; auto.min = '0'; auto.max = '10'; auto.value = String(draft.autoRounds);
       auto.addEventListener('input', () => { draft.autoRounds = auto.value; });
       autoRow.append(document.createTextNode('没达标时，在自己的训练机上按推荐方案自动连跑 '), auto, document.createTextNode(' 轮再停下问你（租的机器每轮都先问，或在开跑时批一次预算包）'));
       card.append(autoRow);
-      if (rm.optimization) {
+      if (rm.optimization && !manual) {
         const o = rm.optimization;
         const toggle = el('input'); toggle.type = 'checkbox'; toggle.checked = draft.optimization !== null; toggle.disabled = !draft.thresholds.length;
         toggle.onchange = () => { draft.optimization = toggle.checked ? o : null; render(); };
@@ -350,11 +366,12 @@
         card.append(line);
       }
       const seedRow = el('label', 'rs-auto');
+      seedRow.hidden = manual;
       const seedBox = el('input'); seedBox.type = 'checkbox'; seedBox.checked = Number(draft.targetSeeds) >= 3;
       seedBox.addEventListener('change', () => { draft.targetSeeds = seedBox.checked ? 3 : 1; draft.seedList = seedBox.checked ? '0, 1, 2' : ''; render(); });
       seedRow.append(seedBox, document.createTextNode(' 达标后自动换随机种子复现至 3 次（自动算均值与显著性，免手动点复跑）'));
       card.append(seedRow);
-      if (seedBox.checked) {
+      if (seedBox.checked && !manual) {
         const label = el('label', 'rs-field'), input = el('input');
         input.value = draft.seedList ?? (rm.replicationSeeds || [0, 1, 2]).join(', ');
         draft.seedList = input.value;
@@ -364,8 +381,11 @@
       window.ResearchDesign?.compliance(card,draft,rm.compliance,rm.ethicsScreen);
       const go = el('button', 'primary', '路线图没问题，开跑');
       go.type = 'button';
-      go.disabled = !draft.machine || busy;
-      go.addEventListener('click', () => act(() => api.researchConfirm(request, { ...window.ResearchDesign?.complianceValue(draft), thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
+      go.disabled = (!manual && !draft.machine) || busy;
+      if (manual) go.textContent = '路线图没问题，开始录入实测';
+      go.addEventListener('click', () => act(() => api.researchConfirm(request, manual ? { ...window.ResearchDesign?.complianceValue(draft), collection: 'manual', instrument: draft.instrument,
+        thresholds: draft.thresholds, professional: draft.professional, hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/) }
+        : { ...window.ResearchDesign?.complianceValue(draft), ...(rm.collection ? { collection: null } : {}), thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
         ...(draft.optimization === null ? { optimization: null } : {}), machine: draft.machine, autoRounds: Number(draft.autoRounds), targetSeeds: Number(draft.targetSeeds) || 1,
         ...(draft.seedList ? { seeds: draft.seedList.split(/[,，]/).map(s => s.trim() ? Number(s) : null) } : {}), professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
         hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/),
@@ -399,10 +419,69 @@
       return card;
     }
 
+    // One batch of measurements for the round that waits for it: numbers typed per metric, or a CSV/TSV table (chosen or pasted).
+    let collect = null;
+    function collectCard(r) {
+      const rm = v.roadmap;
+      if (!collect || collect.round !== r.n) {
+        const guess = /问卷|量表|访谈|受试者|被试/.test(rm.instrument || '') ? 'survey' : /湿实验|样品|试剂|细胞|培养|滴定|PCR/i.test(rm.instrument || '') ? 'wetlab' : 'manual';
+        collect = { round: r.n, kind: guess, values: {}, text: '', file: null, note: '' };
+      }
+      const card = el('section', 'card rs-ask rs-collect');
+      card.append(el('div', 'tag', '等你录入实测'), el('p', '', v.ask.words));
+      const kind = el('select'); kind.setAttribute('aria-label', '数据类型');
+      for (const [k, t] of Object.entries(v.recordKinds || { survey: '问卷', wetlab: '湿实验', manual: '人工测量', field: '现场观测' })) kind.add(new Option(t, k, false, collect.kind === k));
+      kind.addEventListener('change', () => { collect.kind = kind.value; });
+      const kindRow = el('label', 'rs-field'); kindRow.append(el('span', '', '这批数据是'), kind); card.append(kindRow);
+      const typed = el('div', 'rs-collect-values');
+      typed.hidden = Boolean(collect.text);
+      for (const t of rm.thresholds) {
+        const l = el('label', 'rs-field'), ta = el('textarea');
+        ta.rows = 2; ta.value = collect.values[t.key] || ''; ta.placeholder = '每份样本一个数，用逗号、空格或换行分开（门槛 ' + op(t.op) + ' ' + t.target + (t.unit || '') + '）';
+        ta.dataset.key = t.key;
+        ta.addEventListener('input', () => { collect.values[t.key] = ta.value; });
+        l.append(el('span', '', t.label + (t.unit ? '（' + t.unit + '）' : '')), ta); typed.append(l);
+      }
+      card.append(typed);
+      const table = el('details', 'rs-cmds');
+      table.open = Boolean(collect.text);
+      table.append(el('summary', '', '或者导入整张表格（CSV / TSV，Excel 里「另存为 CSV」）'));
+      table.append(el('p', 'note', '第一行是表头：指标列写指标名（' + rm.thresholds.map(t => t.label).join('、') + '）或英文 key；'
+        + '可加「编号」列（同一编号的多次测量合成一个样本）和「组别」列（两组时自动比较差异）。空格、NA 当作缺失。'));
+      const file = el('input'); file.type = 'file'; file.accept = '.csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain';
+      file.setAttribute('aria-label', '选择实测表格');
+      file.addEventListener('change', async () => {
+        const f = file.files && file.files[0];
+        if (!f) return;
+        if (f.size > 2 * 1024 * 1024) { error = '表格太大了，一次最多 2 MB'; render(); return; }
+        collect.text = await f.text(); collect.file = f.name; render();
+      });
+      const paste = el('textarea', 'mono'); paste.rows = 5; paste.value = collect.text; paste.placeholder = '编号,组别,满意度\nP01,对照,3.8\nP02,干预,4.4';
+      paste.setAttribute('aria-label', '粘贴实测表格');
+      paste.addEventListener('input', () => { collect.text = paste.value; collect.file = null; typed.hidden = Boolean(paste.value.trim()); });
+      table.append(file, paste);
+      if (collect.file) table.append(el('p', 'muted', '已选：' + collect.file));
+      card.append(table);
+      const note = el('input'); note.maxLength = 400; note.value = collect.note; note.placeholder = '可选：这批怎么采的、有什么特殊情况（会写进实测记录）';
+      note.addEventListener('input', () => { collect.note = note.value; });
+      const noteRow = el('label', 'rs-field'); noteRow.append(el('span', '', '备注'), note); card.append(noteRow);
+      const go = el('button', 'primary', '录入这批实测'); go.type = 'button'; go.disabled = busy;
+      go.addEventListener('click', () => act(async () => {
+        const out = await api.researchRecord(request, collect.text.trim() ? { text: collect.text, kind: collect.kind, note: collect.note, file: collect.file }
+          : { values: collect.values, kind: collect.kind, note: collect.note });
+        collect = null;
+        return out;
+      }));
+      const bar = el('div', 'rs-actions'); bar.append(go, button('够了，这一层到这里为止', 'link', () => act(() => api.researchEnd(request))));
+      card.append(bar);
+      return card;
+    }
+
     function askCard() {
       const r = v.rounds[v.rounds.length - 1];
       if (v.ask.kind === 'roadmap' && v.roadmap) return roadmapCard();
       if (v.ask.kind === 'choose' && r) return chooseCard(r);
+      if (v.ask.kind === 'collect' && r) return collectCard(r);
       const card = el('section', 'card rs-ask' + (v.ask.kind === 'stuck' ? ' stuck' : ''));
       card.append(el('div', 'tag', v.ask.kind === 'paid' ? '要花钱，先问你' : '卡住了'), el('p', '', v.ask.words));
       const bar = el('div', 'rs-actions');
@@ -460,6 +539,9 @@
       const part = (title, text, who) => { if (!text) return; const p = el('div', 'rs-part'); p.append(el('div', 'rs-label', title + (who ? ' · ' + nameOf(who) : '')), el('p', '', text)); body.append(p); };
       part('这一轮试什么', r.plan?.what || r.title);
       if (r.change) part('实验准备', r.change.summary, r.change.by);
+      if (r.record) part('实测记录 ' + r.record.id, (({ survey: '问卷', wetlab: '湿实验', manual: '人工测量', field: '现场观测' })[r.record.kind] || '实测') + ' · '
+        + r.record.units + ' 个独立样本' + (r.record.file ? ' · ' + r.record.file : '') + (r.record.groups ? ' · 分组 ' + r.record.groups.join(' / ') : '')
+        + (r.record.ignored ? ' · 没用到的列：' + r.record.ignored.join('、') : '') + (r.record.note ? '\n' + r.record.note : ''));
       if (r.professional) body.append(window.ProfessionalView.report(r.professional, { part: 'round', index: r.n, read: (...args) => api.reportDiff(request, ...args) }));
       if (r.review) part('开跑前复核', r.review.problems.join('；') || '实验改动已通过复核。', r.review.by);
       if (r.conclusion) part('实验结论和下一步', r.conclusion.text, r.conclusion.by);
