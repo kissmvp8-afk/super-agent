@@ -52,6 +52,7 @@ function options(input = {}) {
     anonymous: true, authorNames: terms('authorNames'), institutions: terms('institutions'),
   } : {}), ...(input.includeManifest === true ? { includeManifest: true } : {}) };
 }
+const manualKinds = require('./research-records').KINDS;
 function evidence(floors, folder, id, research) {
   const sources = [],
     experiments = [],
@@ -102,6 +103,8 @@ function evidence(floors, folder, id, research) {
         .filter((r) => r.step === 'decided' && r.data?.controls?.ok !== false && r.critique?.verdict !== 'changes' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
         .map((r) => ({
           n: r.n, imported:r.imported===true, sources:r.sources||[],
+          ...(r.record ? { record: { id: r.record.id, kind: r.record.kind, units: r.record.units, sha256: r.record.sha256 } } : {}),
+          ...(r.data.groups ? { groups: r.data.groups, groupComparison: r.data.groupComparison || null } : {}),
           ...(r.comparison ? { comparisonScope: ({ confirmed: '正式验证的单次实测', screened: '候选初筛', incomparable: '与正式比较条件不符' })[r.comparison.result] || '待确认候选的单次实测' } : {}),
           checkpoint:r.checkpoint || r.trace?.commit || null,
           attempt:r.trace?.attempts?.at(-1) || null,
@@ -122,14 +125,36 @@ function evidence(floors, folder, id, research) {
       for (const r of rounds)
         for (const [key, value] of Object.entries(r.metrics)) {
           const t = thresholds.find((t) => t.key === key);
-          const text = name + (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '') + '的' + (t?.label || key) + '为 ' + value + (t?.unit || '');
+          // A manual batch names its record id in the fact itself, so a reader of the paper can find the raw table it came from.
+          const recordNote = r.record ? '（实测记录 ' + r.record.id + '，' + manualKinds[r.record.kind] + '，' + r.record.units + ' 个独立样本的均值）' : '';
+          const text = name + (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '') + '的' + (t?.label || key) + '为 ' + value + (t?.unit || '') + recordNote;
           addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: r.comparisonScope || '',
-            origin: r.imported ? 'takeover' : 'machine', sources: r.sources, checkpoint: r.checkpoint, attempt: r.attempt });
+            origin: r.imported ? 'takeover' : r.record ? 'manual' : 'machine', sources: r.sources, checkpoint: r.checkpoint, attempt: r.attempt,
+            ...(r.record ? { record: r.record.id } : {}) });
           const v = roundValue(r, key, thresholds);
-          if (v?.seeds > 1) jointFacts.push([name + '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立种子的' + (t?.label || key) + '均值为 ' + Number(v.center.toPrecision(6)) + (t?.unit || '')
+          if (v?.seeds > 1 && r.record) jointFacts.push([name + '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立样本的' + (t?.label || key) + '均值为 ' + Number(v.center.toPrecision(6)) + (t?.unit || '')
+            + (v.std != null ? '，标准差 ' + Number(v.std.toFixed(4)) + (t?.unit || '') : '') + '（实测记录 ' + r.record.id + '）',
+            { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: v.seeds + ' 个样本均值', origin: 'manual', record: r.record.id }]);
+          else if (v?.seeds > 1) jointFacts.push([name + '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立种子的' + (t?.label || key) + '均值为 ' + Number(v.center.toPrecision(6)) + (t?.unit || '')
             + (v.std != null ? '，标准差 ' + Number(v.std.toFixed(4)) + (t?.unit || '') : ''),
             { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: v.seeds + ' 个种子均值', origin: 'machine', checkpoint: r.checkpoint }]);
         }
+      for (const r of rounds) {
+        if (!r.record || !r.groups) continue;
+        const label = key => thresholds.find(t => t.key === key)?.label || key, unit = key => thresholds.find(t => t.key === key)?.unit || '';
+        const info = (key, scope) => ({ type: 'measurement', request: req, round: r.n, key, unit: unit(key), scope, origin: 'manual', record: r.record.id });
+        for (const [group, byKey] of Object.entries(r.groups))
+          for (const [key, s] of Object.entries(byKey))
+            jointFacts.push([name + '第 ' + r.n + ' 轮 ' + group + ' 组（n=' + s.n + '）的' + label(key) + '均值为 ' + Number(s.mean.toPrecision(6)) + unit(key)
+              + (s.sd != null ? '，标准差 ' + Number(s.sd.toPrecision(4)) + unit(key) : '') + '（实测记录 ' + r.record.id + '）', info(key, group + ' 组均值')]);
+        const cmp = r.groupComparison;
+        for (const [key, c] of Object.entries(cmp?.byKey || {})) {
+          if (!c.ok) continue;
+          jointFacts.push([name + '第 ' + r.n + ' 轮 ' + cmp.other + ' 组相对 ' + cmp.reference + ' 组的' + label(key) + '差值为 ' + c.delta + unit(key)
+            + (c.ci95 ? '，95% CI ' + c.ci95.map(x => Number(x.toPrecision(4))).join(' ～ ') : '') + (c.pValue != null ? '，Welch p = ' + Number(c.pValue.toPrecision(4)) : '')
+            + '（实测记录 ' + r.record.id + '）', info(key, cmp.other + ' 对 ' + cmp.reference + ' 组间比较')]);
+        }
+      }
     }
   }
   for (const exp of experiments)
