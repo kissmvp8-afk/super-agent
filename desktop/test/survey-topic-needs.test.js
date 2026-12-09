@@ -30,13 +30,38 @@ test('fallback keywords: any topic title becomes public English queries, with no
   // Other subjects get their own words, from Chinese or English titles.
   assert.equal(topicQueries('锂电池剩余寿命预测')[0], 'battery remaining useful life prediction dataset');
   assert.equal(topicQueries('基于深度学习的焊缝缺陷检测')[0], 'weld defect detection dataset');
-  assert.match(topicQueries('基于强化学习的四足机器人双足站立控制论文算法对比').join(' '), /reinforcement learning quadruped locomotion control/);
+  assert.match(topicQueries('基于强化学习的四足机器人双足站立控制论文算法对比').join(' '), /reinforcement learning quadruped robot locomotion control/);
   assert.equal(topicQueries('lidar point cloud segmentation for autonomous driving')[0], 'LiDAR point cloud segmentation dataset');
-  assert.deepEqual(topicQueries('radar gesture recognition for smart watches')[0], 'gesture recognition dataset');
+  // An English topic's own plain words stay its subject.
+  assert.deepEqual(topicQueries('radar gesture recognition for smart watches')[0], 'radar smart watches gesture recognition dataset');
   // The folder name only helps recognise the subject; its other words, links and mail addresses are never searched.
   const ctx = topicQueries('see https://example.org/x and mail a@b.org', 'OrchidLab fatigue pilot');
   assert.doesNotMatch(ctx.join(' '), /OrchidLab|example|mail|b\.org/);
   assert.deepEqual(topicQueries('帮我写一首诗'), []);
+});
+
+test('fallback keywords never drop the subject for generic words (2026-12-09: 刹车 became "recommendation market analysis")', () => {
+  const { topicQueries } = require('../src/topic-keywords');
+  const brake = topicQueries('新能源车刹车能量回收推荐方案调研');
+  assert.equal(brake[0], 'electric vehicle brake regenerative braking');
+  assert.doesNotMatch(brake.join(' '), /recommend|market analysis/);
+  // 推荐 is only a subject as a recommender system; 调研 alone is not a market study.
+  assert.match(topicQueries('个性化推荐系统冷启动').join(' '), /recommender system/);
+  assert.doesNotMatch(topicQueries('无人机电池寿命推荐方案调研').join(' '), /recommend|market/);
+  // A query with only a task or method in it ("detection dataset") is never searched.
+  for (const topic of ['刹车片磨损检测', '钢轨裂纹检测', '古籍修复的深度学习方法', '基于深度学习的光刻胶缺陷检测'])
+    for (const q of topicQueries(topic))
+      assert.doesNotMatch(q, /^(?:detection|recognition|deep learning)(?: dataset| review)?$/, topic + ' → ' + q);
+  // Words the glossary does not know keep the topic's own Chinese key words in the queries, fillers and private names out.
+  const rail = topicQueries('钢轨裂纹检测');
+  assert.ok(rail.includes('钢轨裂纹检测'), JSON.stringify(rail));
+  assert.ok(rail.some(q => /crack detection/.test(q)));
+  assert.deepEqual(topicQueries('古籍修复的深度学习方法'), ['古籍修复 深度学习']);
+  const leaky = topicQueries('内部代号 ProjectOrchid：基于深度学习的光刻胶缺陷检测，文件在 /private/data');
+  assert.equal(leaky[0], '深度学习 光刻胶缺陷检测', 'an unknown subject leads with its own words');
+  assert.doesNotMatch(leaky.join(' '), /ProjectOrchid|private|文件|基于/);
+  // Known topics are not given an extra Chinese query.
+  assert.ok(topicQueries('锂电池剩余寿命预测').every(q => !/[一-鿿]/.test(q)));
 });
 
 test('a YOLO fatigue-detection topic is an applied build: code, models, datasets and pitfalls are searched', () => {
