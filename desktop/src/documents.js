@@ -157,9 +157,9 @@ class Documents extends FloorRuns {
     return s;
   }
 
-  planRebuttal(folder, id, text) {
+  planRebuttal(folder, id, text, options) {
     const s = this._document(folder, id);
-    paperWork.planRebuttal(s, text);
+    paperWork.planRebuttal(s, text, options);
     this.save(s);
     return s;
   }

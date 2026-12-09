@@ -1710,12 +1710,55 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       documents.updateDisclosure(p.folder, request, action, input || {});
     } else if (['configure', 'revise-section', 'correct-evidence', 'confirm-evidence'].includes(action)) {
       documents.editPaper(p.folder, request, action, input || {});
+    } else if (['journal-audit', 'cover-letter', 'rebuttal-diff', 'rejection-triage', 'galley-checklist'].includes(action)) {
+      const submission = require('./paper-submission');
+      let state = documents._document(p.folder, request);
+      if (!state.paper || documents.running(request)) throw Error('请在分章论文暂停时更新投稿资料');
+      const draft = (state.paper.submission ??= {});
+      const data = input || {};
+      let files;
+      if (action === 'journal-audit') {
+        const previous = JSON.stringify(draft);
+        const preprint = submission.checkPreprintConflicts(data.preprint || draft.preprint);
+        if (data.venueId) submission.venue(data.venueId);
+        const journals = await submission.auditJournals(data.candidates, {
+          registry: academic, stage: data.stage, previous: draft.journals || [],
+        });
+        // The lookup may outlive a paper edit or a second audit. Re-read before writing the result.
+        state = documents._document(p.folder, request);
+        if (documents.running(request) || JSON.stringify(state.paper.submission || {}) !== previous)
+          throw Error('投稿资料已更新，请重试本次核查');
+        state.paper.submission = { ...draft, venueId: data.venueId || draft.venueId, preprint, journals };
+      } else if (action === 'cover-letter') {
+        paperWork.refreshDisclosure(documents, state);
+        const letter = submission.coverLetter(state, data, reportingContext(p.folder, request));
+        Object.assign(draft, { coverLetter: letter, coverInput: data, venueId: letter.venueId });
+        if (data.preprint) draft.preprint = submission.checkPreprintConflicts(data.preprint);
+        if (data.export === true) files = new Map([['cover-letter-' + letter.language + '.md', letter.text]]);
+      } else if (action === 'rebuttal-diff') {
+        const letter = require('./paper-rebuttal').buildNobleResponseLetter(state);
+        files = new Map([['response-letter.md', letter.text], ['marked-diff.md', letter.markedDiff]]);
+        if (letter.conflictCoverLetter) files.set('revision-cover-letter.md', letter.conflictCoverLetter);
+      } else if (action === 'rejection-triage') {
+        draft.rejection = submission.triageRejection(data);
+      } else {
+        draft.galley = submission.postAcceptanceChecklist(data, draft.galley);
+      }
+      documents.save(state);
+      if (files) {
+        const scrub = academic.scrubber({ forExport: true });
+        await writeDesignExport(request, new Map([...files].map(([name, text]) => [name, scrub(text)])));
+      }
     } else if (action === 'plan-rebuttal') {
-      documents.planRebuttal(p.folder, request, input?.text || '');
+      documents.planRebuttal(p.folder, request, input?.text || '', {
+        venueId: input?.venueId || documents.get(request)?.paper?.submission?.venueId,
+        reviewers: input?.reviewers,
+      });
     } else if (action === 'rebuttal-status') {
       documents.updateRebuttalItem(p.folder, request, input?.id, { status: input?.status, response: input?.response });
     } else if (action === 'rebuttal-response') {
-      documents.updateRebuttalItem(p.folder, request, input?.id, { response: String(input?.response || '') });
+      const { tickets: _tickets, sentActions: _sentActions, ...response } = input || {};
+      documents.updateRebuttalItem(p.folder, request, input?.id, response);
     } else if (action === 'rebuttal-letter') {
       documents.rebuttalLetter(p.folder, request);
     } else if (action === 'rebuttal-route') {
@@ -1726,8 +1769,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const lab = layers.find(x => x.template === 'research');
       let sent = 0;
       const skipped = [];
-      for (const item of (s?.paper?.rebuttal?.items || []).filter(x => x.status !== 'done' && !x.tickets?.length)) {
-        const ids = [];
+      for (const item of require('./paper-rebuttal').routeItems(s)) {
+        const ids = new Set(item.tickets || []);
         for (const a of item.actions || []) {
           const kind = a.startsWith('research:') ? 'experiment' : a.startsWith('survey:') ? 'literature' : null;
           if (!kind) continue;
@@ -1736,19 +1779,26 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
             const t = await tickets.request(p.folder, request, { kind, ...(kind === 'experiment' ? { floor: lab.id } : {}),
               text: '审稿意见 ' + item.id + (kind === 'experiment' ? ' 要求补实验：' : ' 要求补文献对比：') + item.comment.slice(0, 300),
               why: '回应审稿人，结果写进修改稿和回复信' });
-            if (t?.id) ids.push(t.id);
+            if (t?.id) ids.add(t.id);
+            const plan = documents._document(p.folder, request).paper?.rebuttal;
+            if (plan?.at !== s.paper.rebuttal.at || plan?.originalText !== s.paper.rebuttal.originalText)
+              throw Error('审稿意见已更新，请在派单记录核对原意见');
+            documents.updateRebuttalItem(p.folder, request, item.id, {
+              status: 'in_progress', tickets: [...ids], sentActions: [a],
+            });
             sent += 1;
           } catch (error) { skipped.push(item.id + '：' + String(error.message || '没递出去').slice(0, 80)); }
         }
-        if (ids.length) documents.updateRebuttalItem(p.folder, request, item.id, { status: 'in_progress', tickets: ids });
       }
       documents.rebuttalRouted(p.folder, request, { sent, skipped });
     } else if (action === 'rebuttal-revise') {
       const s = documents.get(request);
-      const item = s?.paper?.rebuttal?.items?.find(x => x.id === input?.id);
+      const item = require('./paper-rebuttal').allItems(s).find(x => x.id === input?.id);
       if (!item) throw new Error('找不到这条审稿意见');
+      documents.editPaper(p.folder, request, 'revise-section', {
+        index: Number(input?.index), note: ('回应审稿意见 ' + item.id + '：' + item.comment).slice(0, 1200),
+      });
       documents.updateRebuttalItem(p.folder, request, item.id, { status: 'in_progress' });
-      documents.editPaper(p.folder, request, 'revise-section', { index: Number(input?.index), note: '回应审稿意见 ' + item.id + '：' + item.comment });
     } else if (action === 'supply') {
       documents.supply(p.folder, request, input || {});
     } else if (action === 'reformat' || action === 'retry-pdf') {
@@ -1804,6 +1854,14 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const reporting=require('./checklist-engine'),suite=require('./paper-compliance');
       currentDoc.reportingOptions={guides:reporting.listChecklists(),roles:suite.CREDIT_ROLES,icmje:suite.ICMJE,
         reports:Object.keys(currentDoc.paper.reporting||{}).map(id=>reporting.evaluateChecklist(currentDoc,id))};
+      const submission = require('./paper-submission');
+      currentDoc.submissionOptions = {
+        venues: require('./research-mock-review').venues.map(v => [v.id, v.name]),
+        notice: submission.policyNotice, flags: submission.flags, diligence: submission.diligence,
+        appealKinds: submission.appealKinds, proofItems: submission.proofItems, redLine: submission.redLine,
+        hunks: currentDoc.paper.rebuttal ? require('./paper-rebuttal').changes(currentDoc)
+          .map(({ index, sectionIndex, beforeStart, afterStart }) => ({ index, sectionIndex, beforeStart, afterStart })) : [],
+      };
       currentDoc.disclosureOptions = { venues: disclosure.catalog.venues.map(v => [v.id, v.name]), categories: disclosure.labels };
     }
     return { ...currentDoc, vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),

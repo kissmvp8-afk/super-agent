@@ -102,8 +102,12 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   researchChoose: (request, pick) => ipcRenderer.invoke('research:choose', String(request), typeof pick === 'number' ? pick | 0
     : { title: String((pick && pick.title) || ''), what: String((pick && pick.what) || '') }),
   floorDocument: (request, action = 'view', input = null) => {
-    // Disclosure and figure edits share the document channel and carry only JSON metadata.
-    const payload = ['ai-disclosure-update', 'figure-meta-update','checklist-evaluate','checklist-update','checklist-export','authorship-update','highlights-update','figure-columns'].includes(action) ? JSON.parse(JSON.stringify(input || {})) : input;
+    const metadataActions = [
+      'ai-disclosure-update', 'figure-meta-update', 'checklist-evaluate', 'checklist-update', 'checklist-export',
+      'authorship-update', 'highlights-update', 'figure-columns', 'journal-audit', 'cover-letter', 'rebuttal-diff',
+      'rejection-triage', 'galley-checklist', 'plan-rebuttal', 'rebuttal-response',
+    ];
+    const payload = metadataActions.includes(action) ? JSON.parse(JSON.stringify(input || {})) : input;
     return ipcRenderer.invoke('floors:document', String(request), action, payload);
   },
   importFloorMaterial: (input = {}) => ipcRenderer.invoke('floors:import-material', { project: input?.project }),
