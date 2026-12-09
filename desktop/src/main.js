@@ -2870,11 +2870,13 @@ function registerActions() {
     const p = projectInfo();
     const clean = lessonText(text);
     if (!p || !projectLessons(p.folder).some(g => g.text === clean)) throw new Error('请先将这条经验同步到你的 Obsidian');
+    // The AI writes the one-line lesson out in the public library's four sections; the user confirms exactly that text.
     const prepared = await publicShares.prepare('lesson', clean);
     const answer = await dialog.showMessageBox(window, { type: 'question', buttons: ['公开这条经验', '取消'], defaultId: 1, cancelId: 1,
-      message: '以你的 GitHub 账号提交这条经验到公共库？', detail: '已检查密钥。请确认这段文字及说明可以公开：\n\n' + clean + '\n\n' + require('./public-submission').words(prepared.submission) });
+      message: '以你的 GitHub 账号提交这条经验到公共库？', detail: '已检查密钥。请确认这段文字及说明可以公开：\n\n' + prepared.lesson + '\n\n'
+        + require('./public-submission').words(prepared.submission) + '\n\n提交即确认：\n' + share.CHECKLIST.map(c => '· ' + c).join('\n') });
     if (answer.response !== 0) return false;
-    return publicShares.upload('lesson', clean, prepared.submission);
+    return publicShares.upload('lesson', prepared.lesson, prepared.submission);
   });
   handle('memory:forget-gotcha', async text => {
     if (typeof text !== 'string') throw new Error('refused');

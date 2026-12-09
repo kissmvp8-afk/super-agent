@@ -13,7 +13,7 @@ const canonical = v => Array.isArray(v) ? '[' + v.map(canonical).join(',') + ']'
 const info = type => ({ type, problem: '避免重复处理同一输入。', reproduction: '连续提交相同输入两次，检查只生成一条结果。' });
 function sample(type, submission = info(type)) {
   if (type === 'lesson') {
-    const text = '相同输入使用稳定编号，重复提交前先查询结果。';
+    const text = '# 重复提交的稳定编号\n\n## 触发场景\n同一输入被提交两次。\n\n## 常见误区\n- 每次生成新编号。\n\n## 正确做法\n1. 相同输入使用稳定编号，重复提交前先查询结果。\n\n## 验证标准\n- 连续提交两次只保存一条。';
     return { filename: 'lessons/' + sha(text).slice(0, 20) + '.md', status: 'added', raw: Buffer.from(c.block(submission) + '\n\n' + text + '\n') };
   }
   let base, id;
@@ -27,14 +27,15 @@ function sample(type, submission = info(type)) {
   }
   return { filename: (type === 'module' ? 'modules/' : 'roles/') + id + '.json', status: 'added', raw: Buffer.from(JSON.stringify({ ...base, id, submission })) };
 }
+const titled = (type, n = 1) => c.titleFor(type, n, '稳定编号');
 for (const type of Object.keys(c.TYPES)) {
   test(type + ': indexed with the submission; missing each required field names the field', () => {
     const file = sample(type);
     assert.deepEqual(checkFile(file.filename, file.raw).submission, info(type));
-    assert.equal(assess([file], c.prBody(file.filename, info(type), ''), true).errors.length, 0);
+    assert.deepEqual(assess([file], c.prBody(file.filename, info(type), ''), true, titled(type)).errors, []);
     for (const field of Object.keys(c.FIELDS)) for (const blank of [undefined, '', '   ']) {
       const incomplete = { ...info(type), [field]: blank }, bad = sample(type, incomplete);
-      const result = assess([bad], c.prBody(file.filename, incomplete, ''), true);
+      const result = assess([bad], c.prBody(file.filename, incomplete, ''), true, titled(type));
       assert.ok(result.errors.some(e => e.field === field && e.reason.includes(c.FIELDS[field])), field);
     }
     assert.ok(assess([file], '', true).errors.some(e => e.field === 'pr'));
@@ -47,7 +48,8 @@ test('all three kinds appear in the built directory; symlinks and malformed file
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'public-library-'));
   try {
     for (const dir of ['modules', 'roles', 'lessons']) fs.mkdirSync(path.join(root, dir));
-    for (const type of Object.keys(c.TYPES)) { const f = sample(type); fs.writeFileSync(path.join(root, f.filename), f.raw); }
+    const titled = (type, n = 1) => c.titleFor(type, n, '稳定编号');
+for (const type of Object.keys(c.TYPES)) { const f = sample(type); fs.writeFileSync(path.join(root, f.filename), f.raw); }
     const index = build(root);
     for (const directory of ['modules', 'roles', 'lessons']) assert.equal(index[directory].length, 1);
     fs.symlinkSync('../index.json', path.join(root, 'modules', 'm-0000000000000000.json'));
@@ -66,8 +68,8 @@ test('gate refuses unsafe paths, overwrites, bad content, secrets and PR text in
 });
 test('trusted gate publishes structured reasons, marks the exact head, removes stale review label; no AI or contributor code runs', async () => {
   const file = sample('module'), calls = [], head = 'a'.repeat(40);
-  let body = '', labels = [{ name: LABEL }], changedHead = false;
-  const pr = () => ({ state: 'open', head: { sha: changedHead ? 'b'.repeat(40) : head, repo: { full_name: 'alice/Yu-Gong' } }, body, changed_files: 1 });
+  let body = '', title = titled('module'), labels = [{ name: LABEL }], changedHead = false;
+  const pr = () => ({ state: 'open', title, head: { sha: changedHead ? 'b'.repeat(40) : head, repo: { full_name: 'alice/Yu-Gong' } }, body, changed_files: 1 });
   const api = async (endpoint, method = 'GET', value) => {
     calls.push({ endpoint, method, value });
     if (method !== 'GET') return {};
@@ -86,6 +88,10 @@ test('trusted gate publishes structured reasons, marks the exact head, removes s
   assert.equal(c.blocks(posted.value.body, c.FEEDBACK)[0].errors[0].field, 'pr');
   assert.ok(calls.some(c => c.endpoint.endsWith('/statuses/' + head) && c.value.state === 'failure'));
   calls.length = 0; labels = []; body = c.prBody(file.filename, info('module'), '');
+  title = '新模块 ' + file.filename;
+  assert.equal((await review(args)).state, 'rejected', 'the old app title is refused with the expected format');
+  assert.match(c.blocks(calls.filter(c => c.value?.body).pop().value.body, c.FEEDBACK)[0].errors[0].reason, /\[模块\] /);
+  calls.length = 0; title = titled('module');
   assert.equal((await review(args)).state, 'ready');
   assert.ok(calls.some(c => c.value?.labels?.includes(LABEL)));
   calls.length = 0;
@@ -104,4 +110,46 @@ test('workflow uses trusted base with no credentials persisted; untrusted tests 
   assert.match(workflow, /persist-credentials: false/);
   assert.match(workflow, /pull_request_target/);
   assert.doesNotMatch(workflow, /pull_request.head.sha/);
+});
+
+test('lesson body must be a # title plus the four fixed sections, in order and non-empty', () => {
+  const good = sample('lesson');
+  assert.doesNotThrow(() => checkFile(good.filename, good.raw));
+  const body = c.readLesson(good.raw.toString()).text;
+  const lesson = text => ({ filename: 'lessons/' + sha(text).slice(0, 20) + '.md', status: 'added', raw: Buffer.from(c.lessonFile(text, info('lesson'))) });
+  const cases = {
+    '没有标题': body.replace(/^# .*\n\n/, ''),
+    '缺一节': body.replace(/## 常见误区[\s\S]*?(?=## 正确做法)/, ''),
+    '顺序错': body.replace('## 触发场景', '## 临时').replace('## 验证标准', '## 触发场景').replace('## 临时', '## 验证标准'),
+    '多一节': body + '\n\n## 参考资料\n- 无',
+    '空节': body.replace('同一输入被提交两次。', ''),
+    '标题后有杂文': body.replace('\n\n## 触发场景', '\n\n前言\n\n## 触发场景'),
+    '纯文本': '相同输入使用稳定编号。',
+  };
+  for (const [name, text] of Object.entries(cases)) {
+    const f = lesson(text);
+    assert.throws(() => checkFile(f.filename, f.raw), /经验/, name);
+    const result = assess([f], c.prBody(f.filename, info('lesson'), ''), true, titled('lesson'));
+    assert.ok(result.errors.some(e => e.field === 'content'), name);
+  }
+  const fenced = lesson(body.replace('1. 相同输入', '```sh\n# 这是注释，不是标题\n```\n1. 相同输入'));
+  assert.doesNotThrow(() => checkFile(fenced.filename, fenced.raw), 'a # line inside a code block is not a heading');
+});
+test('one kind per PR, at most 20 files, title tag and count must match', () => {
+  const lessons = n => Array.from({ length: n }, (_, i) => {
+    const text = c.readLesson(sample('lesson').raw.toString()).text.replace('同一输入', '第 ' + i + ' 个输入');
+    return { filename: 'lessons/' + sha(text).slice(0, 20) + '.md', status: 'added', raw: Buffer.from(c.lessonFile(text, info('lesson'))) };
+  });
+  const bodyOf = files => files.map(f => c.prBody(f.filename, f.filename.startsWith('lessons/') ? info('lesson') : info('module'), '')).join('\n');
+  const three = lessons(3);
+  assert.deepEqual(assess(three, bodyOf(three), true, '[经验×3] 稳定编号').errors, []);
+  for (const bad of ['[经验] 稳定编号', '[经验×2] 稳定编号', '[模块×3] 稳定编号', '经验×3 稳定编号', '[经验×3]稳定编号', '', undefined, '[经验×3] ' + '长'.repeat(61)]) {
+    assert.ok(assess(three, bodyOf(three), true, bad).errors.some(e => e.field === 'title'), String(bad));
+  }
+  assert.ok(assess([three[0]], bodyOf([three[0]]), true, '[经验×1] 稳定编号').errors.some(e => e.field === 'title'), 'a single file has no ×1');
+  const mixed = [three[0], sample('module')];
+  assert.ok(assess(mixed, bodyOf(mixed), true, '[经验×2] 稳定编号').errors.some(e => e.field === 'kind'));
+  const many = lessons(21);
+  assert.ok(assess(many, bodyOf(many), true, '[经验×21] 稳定编号').errors.some(e => e.field === 'count'));
+  assert.deepEqual(assess([{ filename: 'README.md', status: 'modified', raw: Buffer.alloc(0) }], '', false, '改文档').errors, [], 'maintainer code PRs keep their own titles');
 });

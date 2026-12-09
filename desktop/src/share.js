@@ -11,7 +11,7 @@
 //      the app, never by the AI;
 //   3. automatic again: if anything that looks like a key or a password is still there, uploading is refused.
 // Uploading uses GitHub's own program (`gh`), signed in by the user inside the app. Its command lines are constant apart from
-// checked names (the user's GitHub login, the module id); the module and the description go in through files only.
+// checked names (the user's GitHub login, the module id); the module, the PR title and the description go in through files only.
 
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
@@ -29,6 +29,33 @@ const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const PR_URL = new RegExp('^https://github\\.com/' + PUBLIC.owner + '/' + PUBLIC.repo + '/pull/\\d+$', 'i');   // GitHub names ignore case
 
 class ShareError extends Error {}
+
+// Yu-Gong's contributor format (its CONTRIBUTING.md): the title is checked by its gate through the shared contract; the four
+// description sections and the privacy checklist are its PR template, which every share fills in the same way.
+const CHECKLIST = Object.freeze(['不含账号、密钥、令牌或密码', '不含私人路径、内网地址', '不含真实姓名、邮箱、电话', '不含受试者 / 患者信息',
+  '不含未发表的原始数据或业务数据', '同意按 MIT 许可证公开']);
+
+// One line of at most TITLE_LIMIT characters for a PR title topic or a lesson heading.
+function topic(value) {
+  const line = String(value || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  let out = '';
+  for (const ch of line) { if (out.length + ch.length > 60) break; out += ch; }   // the gate counts UTF-16 units
+  return out.trim();
+}
+
+function prBody(item) {
+  const label = submission.TAGS[item.submission.type];
+  return ['## 交了什么', label + ' 1 份：' + item.topic + '\n\n' + item.description,
+    '## 逐份说明', '### ' + item.topic + '\n\n' + submission.words(item.submission) + '\n\n' + submission.block({ file: item.file, submission: item.submission }),
+    '## 来源与许可', '由 Super Agent 从本人实际工作中整理并脱敏后提交，脱敏内容和提交说明已经本人确认；同意按 MIT 许可证公开，请维护方审查后再合并。',
+    '## 脱敏确认', CHECKLIST.map(c => '- [x] ' + c).join('\n')].join('\n\n') + '\n';
+}
+
+// A shared lesson is Markdown in the fixed four sections. Every line goes through the same scrubbing as a one-line lesson, so
+// a lesson that is already clean comes back unchanged and anything private is masked.
+function lessonMarkdown(text) {
+  return String(text || '').split(/\r?\n/).map(line => lessonText(line, 2000)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
 
 function aiPrompt(pkg) {
   return [
@@ -163,21 +190,24 @@ async function upload(pkg, options) {
   if (leftovers(clean.files).length) throw new ShareError('里面还有像密钥或密码的内容，不能上传');
   const info = checkedSubmission(options.submission, 'module');
   return submit({
-    file: 'modules/' + clean.id + '.json', branch: 'module-' + clean.id.slice(2), title: '新模块 ' + clean.id, content: canonical({ ...clean, submission: info }), submission: info,
-    description: '## ' + clean.name + '\n\n' + clean.summary + '\n\n验收标准：\n' + clean.criteria.map(c => '- ' + c).join('\n')
+    file: 'modules/' + clean.id + '.json', branch: 'module-' + clean.id.slice(2), topic: topic(clean.name), content: canonical({ ...clean, submission: info }), submission: info,
+    description: '### ' + clean.name + '\n\n' + clean.summary + '\n\n验收标准：\n' + clean.criteria.map(c => '- ' + c).join('\n')
       + '\n\n文件：\n' + Object.keys(clean.files).map(f => '- `' + f + '`').join('\n'),
   }, options);
 }
 
 async function uploadLesson(text, options) {
-  const clean = lessonText(text);
+  const clean = lessonMarkdown(text);
   if (!clean || clean !== text || blockingKinds(clean).length) {
     throw new ShareError('经验里还有私人信息，请重新检查');
   }
+  const shape = submission.lessonIssues(clean);
+  if (shape.length) throw new ShareError(shape.map(e => e.reason).join('；'));
   const info = checkedSubmission(options.submission, 'lesson');
   const id = require('node:crypto').createHash('sha256').update(clean).digest('hex').slice(0, 20);
-  return submit({ file: 'lessons/' + id + '.md', branch: 'lesson-' + id, title: '已验证经验 ' + id,
-    content: submission.lessonFile(clean, info), submission: info, description: '已逐条确认公开的经验。' }, options);
+  return submit({ file: 'lessons/' + id + '.md', branch: 'lesson-' + id, topic: topic(clean.split('\n')[0].replace(/^#\s*/, '')),
+    content: submission.lessonFile(clean, info), submission: info,
+    description: '经验正文按「触发场景 / 常见误区 / 正确做法 / 验证标准」四节写成，已由本人逐条确认公开。' }, options);
 }
 
 async function uploadRole(role, options) {
@@ -188,14 +218,17 @@ async function uploadRole(role, options) {
   const info = checkedSubmission(options.submission, 'role');
   const words = { plan: '做规划', write: '写代码', review: '检查代码', act: '补充执行', check: '补充检查' };
   return submit({
-    file: 'roles/' + clean.id + '.json', branch: 'role-' + clean.id.slice(2), title: '新角色 ' + clean.id,
+    file: 'roles/' + clean.id + '.json', branch: 'role-' + clean.id.slice(2), topic: topic(clean.name),
     content: canonical({ format: 1, ...clean, submission: info }), submission: info,
-    description: '## 角色：' + clean.name + '\n\n' + clean.summary + '\n\n用在：' + clean.steps.map(x => words[x]).join('、') + '\n\n要求：\n\n'
+    description: '### 角色：' + clean.name + '\n\n' + clean.summary + '\n\n用在：' + clean.steps.map(x => words[x]).join('、') + '\n\n要求：\n\n'
       + clean.prompt.split('\n').map(line => '> ' + line).join('\n'),
   }, options);
 }
 
-async function submit(item, { resolve, env = process.env, platform = process.platform, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
+async function submit(fields, { resolve, env = process.env, platform = process.platform, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
+  const item = { ...fields, title: submission.titleFor(fields.submission.type, 1, fields.topic) };
+  const problems = submission.titleIssues(item.title, [fields.submission.type]);
+  if (!fields.topic || problems.length) throw new ShareError('没能起好合并请求的标题：' + problems.map(e => e.reason).join('；'));
   const where = await resolve('gh', { platform, env });
   if (!where) throw new ShareError('没有找到 GitHub 的程序（gh），请先安装：cli.github.com');
   if (where.shell) throw new ShareError('GitHub 的程序位置不对，请重新安装：cli.github.com');
@@ -224,10 +257,10 @@ async function submit(item, { resolve, env = process.env, platform = process.pla
     const body = path.join(dir, 'file.json');
     fs.writeFileSync(body, JSON.stringify({ message: item.title, branch: item.branch, content: Buffer.from(item.content, 'utf8').toString('base64') }));
     await run(['api', '-X', 'PUT', 'repos/' + target + '/contents/' + item.file, '--input', body]);
-    const description = path.join(dir, 'pr.md');
-    fs.writeFileSync(description, submission.prBody(item.file, item.submission, item.description));
-    const url = await run(['pr', 'create', '--repo', upstream, '--base', PUBLIC.branch, '--head', (own ? '' : login + ':') + item.branch,
-      '--title', item.title, '--body-file', description]);
+    // The title carries the shared item's name, so it goes in through a file like the description: command lines stay constant.
+    const description = path.join(dir, 'pr.json');
+    fs.writeFileSync(description, JSON.stringify({ title: item.title, head: (own ? '' : login + ':') + item.branch, base: PUBLIC.branch, body: prBody(item) }));
+    const url = await run(['api', '-X', 'POST', 'repos/' + upstream + '/pulls', '--input', description, '--jq', '.html_url']);
     const last = url.split('\n').pop().trim();
     if (!PR_URL.test(last)) throw new ShareError('提交了，但没有拿到合并请求的地址');
     return { url: last, target, item };
@@ -270,7 +303,11 @@ async function inspect(receipt, options) {
 // Only replace the three public metadata fields. Check the remote content to avoid overwriting manual edits.
 async function resubmit(receipt, value, options) {
   const info = checkedSubmission(value, receipt.item.submission.type);
-  const item = { ...receipt.item, submission: info };
+  // Shares made before the fixed title have no topic: recover it from the old title, or from the content.
+  const oldTopic = receipt.item.topic || (info.type === 'lesson' ? submission.readLesson(receipt.item.content).text.split('\n')[0].replace(/^#\s*/, '')
+    : JSON.parse(receipt.item.content).name);
+  const item = { ...receipt.item, submission: info, topic: topic(oldTopic) };
+  item.title = submission.titleFor(info.type, 1, item.topic);
   item.content = info.type === 'lesson'
     ? submission.lessonFile(submission.readLesson(item.content).text, info)
     : canonical({ ...JSON.parse(item.content), submission: info });
@@ -287,12 +324,12 @@ async function resubmit(receipt, value, options) {
   try {
     const file = path.join(dir, 'file.json'), body = path.join(dir, 'pr.json');
     fs.writeFileSync(file, JSON.stringify({ message: '补齐分享说明', branch: item.branch, sha: remote.sha, content: Buffer.from(item.content).toString('base64') }));
-    fs.writeFileSync(body, JSON.stringify({ body: submission.prBody(item.file, info, item.description) }));
+    fs.writeFileSync(body, JSON.stringify({ title: item.title, body: prBody(item) }));
     await run(['api', '-X', 'PATCH', 'repos/' + PUBLIC.owner + '/' + PUBLIC.repo + '/pulls/' + receipt.url.split('/').pop(), '--input', body]);
     if (!alreadyUpdated) await run(['api', '-X', 'PUT', endpoint, '--input', file]);
     return { ...receipt, item };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-module.exports = { inspect, resubmit, checkedSubmission, ShareError, privateFile, lessonText, uploadLesson, desensitize, desensitizeRole, scrub, leftovers, parseAi, aiPrompt, roleAiPrompt, preview, upload, uploadRole,
+module.exports = { CHECKLIST, topic, prBody, lessonMarkdown, inspect, resubmit, checkedSubmission, ShareError, privateFile, lessonText, uploadLesson, desensitize, desensitizeRole, scrub, leftovers, parseAi, aiPrompt, roleAiPrompt, preview, upload, uploadRole,
   PR_URL, REDACT_START, REDACT_END };

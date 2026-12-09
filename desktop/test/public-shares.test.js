@@ -12,7 +12,9 @@ const contract = require('../src/public-submission');
 const info = type => ({ type, problem: '避免重复提交', reproduction: '使用相同输入提交两次，检查只生成一份结果。' });
 const role = lib.roleFile({ name: '核对员', summary: '查重复', steps: ['review'], prompt: '检查同一编号是否重复。', ai: null });
 const pkg = lib.validatePackage({ format: 1, name: '编号', summary: '稳定编号', tags: [], criteria: ['编号保持稳定'], files: { 'id.js': Buffer.from('export const id = x => x;').toString('base64') } }, { withId: false });
-const lesson = '相同输入使用相同编号，提交前先查已有结果。';
+const lesson = '# 重复提交产生两条结果\n\n## 触发场景\n同一输入被连续提交两次。\n\n## 常见误区\n- 每次提交都新建编号。\n\n## 正确做法\n1. 相同输入使用相同编号，提交前先查已有结果。\n\n## 验证标准\n- 连续提交两次只保存一份结果。';
+const lessonCard = '<<<LESSON_JSON\n' + JSON.stringify({ title: '重复提交产生两条结果', trigger: '同一输入被连续提交两次。', pitfalls: '- 每次提交都新建编号。',
+  practice: '1. 相同输入使用相同编号，提交前先查已有结果。', verify: '- 连续提交两次只保存一份结果。' }) + '\nLESSON_JSON>>>';
 const ai = (type, explanation = '缺少复现步骤，已根据分享内容补齐。') => '<<<SUBMISSION_JSON\n' + JSON.stringify({ submission: info(type), explanation }) + '\nSUBMISSION_JSON>>>';
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'public-shares-'));
@@ -22,7 +24,7 @@ function fixture(t) {
 // A fake gh executable exercises the actual argument/file transport with no network or credentials.
 function github(t) {
   const dir = fixture(t), stateFile = path.join(dir, 'state.json'), executable = path.join(dir, 'gh');
-  const state = { files: {}, head: 'a'.repeat(40), comments: [], body: '', branch: '', creates: 0, calls: [] };
+  const state = { files: {}, head: 'a'.repeat(40), comments: [], body: '', title: '', branch: '', creates: 0, calls: [] };
   fs.writeFileSync(stateFile, JSON.stringify(state));
   fs.writeFileSync(executable, `#!${process.execPath}
 const fs = require('node:fs'), stateFile = ${JSON.stringify(stateFile)};
@@ -30,12 +32,13 @@ const s = JSON.parse(fs.readFileSync(stateFile)), a = process.argv.slice(2);
 s.calls.push(a);
 let result = '';
 if (a[0] === 'auth' || a[0] === 'repo') {}
-else if (a[0] === 'pr' && a[1] === 'create') { s.creates++; s.body=fs.readFileSync(a[a.indexOf('--body-file')+1],'utf8'); result='https://github.com/kissmvp8-afk/Yu-Gong/pull/7'; }
+else if (a[0] === 'pr' && a[1] === 'create') { console.error('the title must not be on a command line'); process.exit(1); }
+else if (a[0] === 'api' && a[2] === 'POST' && a[3].endsWith('/pulls')) { s.creates++; const v=JSON.parse(fs.readFileSync(a[a.indexOf('--input')+1])); s.body=v.body; s.title=v.title; result='https://github.com/kissmvp8-afk/Yu-Gong/pull/7'; }
 else if (a[0] === 'pr' && a[1] === 'edit') { console.error('Projects classic is deprecated'); process.exit(1); }
 else if (a[0] === 'api' && a[1] === 'user') result = 'alice';
 else if (a.includes('--paginate')) result = JSON.stringify([s.comments]);
 else if (a[0] === 'api' && a[1] === '-X') {
-  if(a[2] === 'PATCH') s.body=JSON.parse(fs.readFileSync(a[a.indexOf('--input')+1])).body;
+  if(a[2] === 'PATCH') { const v=JSON.parse(fs.readFileSync(a[a.indexOf('--input')+1])); s.body=v.body; s.title=v.title; }
   else if(a[2] === 'POST') s.branch=a[a.indexOf('-f')+1].slice('ref=refs/heads/'.length);
   else { const v=JSON.parse(fs.readFileSync(a[a.indexOf('--input')+1])); s.files[a[3]]={content:v.content,sha:require('node:crypto').createHash('sha1').update('blob '+Buffer.from(v.content,'base64').length+'\\0').update(Buffer.from(v.content,'base64')).digest('hex')}; s.head='b'.repeat(40); }
 } else if(a[1].includes('/git/ref/')) result='a'.repeat(40);
@@ -71,8 +74,11 @@ for (const [type, content] of [['module', pkg], ['role', role], ['lesson', lesso
   const gh = github(t);
   const receipt = await ({ module: share.upload, role: share.uploadRole, lesson: share.uploadLesson })[type](content, { ...gh.options, submission: info(type) });
   const { assess } = await import(pathToFileURL(path.join(__dirname, '../../module-library/review-submission.mjs')));
-  const result = assess([{ filename: receipt.item.file, status: 'added', raw: Buffer.from(receipt.item.content) }], gh.read().body, true);
+  const result = assess([{ filename: receipt.item.file, status: 'added', raw: Buffer.from(receipt.item.content) }], gh.read().body, true, gh.read().title);
   assert.deepEqual(result.errors, []);
+  assert.equal(gh.read().title, '[' + contract.TAGS[type] + '] ' + { module: '编号', role: '核对员', lesson: '重复提交产生两条结果' }[type]);
+  assert.deepEqual(gh.read().body.match(/^## .+$/gm), ['## 交了什么', '## 逐份说明', '## 来源与许可', '## 脱敏确认']);
+  assert.equal((gh.read().body.match(/^- \[x\] /gm) || []).length, share.CHECKLIST.length);
   const index = { format: 1, modules: [], roles: [], lessons: [] };
   index[{ module: 'modules', role: 'roles', lesson: 'lessons' }[type]].push(result.accepted[0]);
   const catalogue = new lib.PublicCatalog(path.join(gh.dir, 'cache'), { fetch: async url => ({ ok: true, arrayBuffer: async () => Buffer.from(url.endsWith('index.json') ? JSON.stringify(index) : receipt.item.content) }) });
@@ -134,4 +140,55 @@ test('declining publication keeps the repair private; AI and transport errors pr
   assert.deepEqual(await manager.retry('test'), { submitted: false });
   await assert.rejects(manager.prepare('role', role), /budget exceeded/);
   assert.equal(manager.records[0].repair.type, 'role');
+});
+
+test('a one-line lesson is written out in the four fixed sections before sharing; bad AI output never reaches the dialog', async t => {
+  const dir = fixture(t), prompts = [];
+  const replies = [lessonCard, ai('lesson')];
+  const manager = new PublicShares(path.join(dir, 'shares.json'), { runAi: async p => { prompts.push(p); return replies.shift(); }, transport: {}, confirm: async () => true });
+  const prepared = await manager.prepare('lesson', '相同输入使用相同编号，提交前先查已有结果。');
+  assert.equal(prepared.lesson, lesson);
+  assert.deepEqual(contract.lessonIssues(prepared.lesson), []);
+  assert.deepEqual(prepared.submission, info('lesson'));
+  assert.match(prompts[0], /LESSON_JSON/); assert.match(prompts[1], /触发场景/);
+  // An already shaped lesson (a repair) is not rewritten.
+  manager.runAi = async () => ai('lesson');
+  assert.equal((await manager.prepare('lesson', lesson)).lesson, undefined);
+  const card = v => '<<<LESSON_JSON\n' + JSON.stringify(v) + '\nLESSON_JSON>>>';
+  const good = { title: '主题', trigger: '场景', pitfalls: '- 误区', practice: '1. 做法', verify: '- 标准' };
+  // Headings or fences written by the AI become plain text; private paths are masked; secrets and missing parts are refused.
+  manager.runAi = async p => p.includes('LESSON_JSON') ? card({ ...good, practice: '## 正确做法\n```\n1. 先查 /Users/alice/data/a.csv' }) : ai('lesson');
+  const masked = (await manager.prepare('lesson', '先查已有结果再提交。')).lesson;
+  assert.deepEqual(contract.lessonIssues(masked), []);
+  assert.doesNotMatch(masked, /alice|```/);
+  for (const bad of ['no card', card({ ...good, verify: '' }), card({ ...good, trigger: 'password="hunter2hunter2"' })]) {
+    manager.runAi = async () => bad;
+    await assert.rejects(manager.prepare('lesson', '先查已有结果再提交。'));
+  }
+  await assert.rejects(share.uploadLesson('相同输入使用相同编号。', { submission: info('lesson'), resolve: async () => null }), /经验正文|四节/);
+});
+
+test('a share made before the fixed title is repaired without the AI: same PR gets the new title and description', { skip: process.platform === 'win32' }, async t => {
+  const gh = github(t), file = path.join(gh.dir, 'shares.json');
+  let aiCalls = 0;
+  const services = { runAi: async () => { aiCalls++; return ai('lesson'); }, confirm: async () => true,
+    transport: { upload: (type, content, submission) => share.uploadLesson(content, { ...gh.options, submission }),
+      inspect: r => share.inspect(r, gh.options), resubmit: (r, v) => share.resubmit(r, v, gh.options) } };
+  const manager = new PublicShares(file, services);
+  await manager.upload('lesson', lesson, info('lesson'));
+  const record = manager.records[0];
+  delete record.item.topic; record.item.title = '已验证经验 ' + record.item.file.slice(8, 28); manager.save();
+  const remote = gh.read(); remote.title = record.item.title;
+  const { assess } = await import(pathToFileURL(path.join(__dirname, '../../module-library/review-submission.mjs')));
+  const errors = assess([{ filename: record.item.file, status: 'added', raw: Buffer.from(record.item.content) }], remote.body, true, remote.title).errors;
+  assert.deepEqual(errors.map(e => e.field), ['title']);
+  remote.comments = [{ user: { login: 'github-actions[bot]', type: 'Bot' }, body: contract.block({ head: remote.head, bodyHash: contract.bodyHash(remote.body), state: 'rejected', errors }, contract.FEEDBACK) }];
+  gh.write(remote);
+  assert.deepEqual((await manager.refresh())[0].repair, info('lesson'));
+  assert.equal(aiCalls, 0);
+  assert.equal((await manager.retry(record.url)).submitted, true);
+  const after = gh.read();
+  assert.equal(after.title, '[经验] 重复提交产生两条结果');
+  assert.deepEqual(assess([{ filename: record.item.file, status: 'added', raw: Buffer.from(record.item.content) }], after.body, true, after.title).errors, []);
+  assert.equal(after.creates, 1);
 });

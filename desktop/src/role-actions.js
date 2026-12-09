@@ -149,7 +149,8 @@ function register({
       type: 'question', buttons: ['提交', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
       message: '把角色「' + draft.role.name + '」提交到公共库？',
       detail: '提交的就是你刚才看到的脱敏后的内容，会以你的 GitHub 账号提交一个合并请求；“由谁来做”不会分享。\n'
-        + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。\n\n' + require('./public-submission').words(draft.submission),
+        + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。\n\n' + require('./public-submission').words(draft.submission)
+        + '\n\n提交即确认：\n' + share.CHECKLIST.map(c => '· ' + c).join('\n'),
     });
     if (answer.response !== 0) return { uploaded: false };
     const result = await publicShares.upload('role', draft.role, draft.submission);
@@ -207,7 +208,8 @@ function register({
       type: 'question', buttons: ['提交', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
       message: '把「' + draft.package.name + '」提交到公共模块库？',
       detail: '提交的就是你刚才看到的脱敏后的内容（' + Object.keys(draft.package.files).length + ' 个文件），会以你的 GitHub 账号提交一个合并请求。\n'
-        + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。你的项目文件不会被改动。\n\n' + require('./public-submission').words(draft.submission),
+        + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。你的项目文件不会被改动。\n\n' + require('./public-submission').words(draft.submission)
+        + '\n\n提交即确认：\n' + share.CHECKLIST.map(c => '· ' + c).join('\n'),
     });
     if (answer.response !== 0) return { uploaded: false };
     const result = await publicShares.upload('module', draft.package, draft.submission);
