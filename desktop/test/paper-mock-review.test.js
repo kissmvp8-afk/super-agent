@@ -6,6 +6,7 @@ const pmr = require('../src/paper-mock-review');
 const followup = require('../src/paper-followup');
 const rebuttal = require('../src/paper-rebuttal');
 const { getVenue } = require('../src/research-mock-review');
+const panel = require('../src/paper-review-panel');
 
 function paper() {
   return {
@@ -31,6 +32,9 @@ function answer(venueId, comments) {
     summary: '结论方向可信，证据还不够。',
     notViolatingOfficialExclusions: true,
   }) + '\nPAPER_REVIEW_JSON>>>';
+}
+function seatAnswer(seat, comments = []) {
+  return '<<<SEAT_REVIEW_JSON\n' + JSON.stringify({ seat, recommendation: comments.length ? 'major' : 'accept', comments, summary: '这个方向看过了。' }) + '\nSEAT_REVIEW_JSON>>>';
 }
 const COMMENTS = [
   { kind: 'experiment', section: '实验结果', comment: '请在第二个数据集上补一组对照实验。', severity: 'high' },
@@ -67,15 +71,71 @@ test('a delivered paper is reviewed once; a pasted real review is never replaced
   assert.equal(pmr.due(real), 'real-review');
 });
 
-test('the prompt carries the rubric, the whole text with measured facts spelled out, and the expert checks', () => {
+test('a seat reads the whole text for its own direction; the editor gets every seat, the rubric and the decision to make', () => {
   const s = doc();
-  const prompt = pmr.buildPrompt(s, 'nature-flagship', { context: '专家席检查项：统计功效' });
-  assert.match(prompt, /PAPER_REVIEW_JSON/);
-  assert.match(prompt, /"venueId":"nature-flagship"/);
+  const { seats, editor } = panel.compose([]);
+  const methods = seats.find((x) => x.id === 'methods');
+  const prompt = pmr.seatPrompt(s, 'nature-flagship', methods, { brief: panel.brief(methods), notes: '研究笔记：竞争解释' });
+  assert.match(prompt, /SEAT_REVIEW_JSON/);
+  assert.doesNotMatch(prompt, /PAPER_REVIEW_JSON/, 'a seat is not answered as the editor');
+  assert.match(prompt, /统计与方法学审稿人/);
+  assert.match(prompt, /效应量与不确定度/, 'the built-in brief stands in when the project has no reviewing expert');
   assert.match(prompt, /第 3 轮 acc 为 0\.91/);
   assert.doesNotMatch(prompt, /\{\{F1\}\}/);
   assert.match(prompt, /## 3\. 实验结果/);
-  assert.match(prompt, /专家席检查项/);
+  assert.match(prompt, /研究笔记：竞争解释/);
+  assert.doesNotMatch(prompt, /tickets:\[|expertCandidate/, 'no instructions meant for the working AI');
+  const seat = pmr.parseSeat(seatAnswer('methods', COMMENTS), 'nature-flagship', methods);
+  assert.equal(seat.comments.length, 3);
+  assert.equal(seat.recommendation, 'major');
+  const ed = pmr.editorPrompt(s, 'nature-flagship', [seat], { guide: panel.editorGuide(editor, [{ name: '修改建议分级', text: '大修的判据' }]) });
+  assert.match(ed, /责任编辑/);
+  assert.match(ed, /PAPER_REVIEW_JSON/);
+  assert.doesNotMatch(ed, /SEAT_REVIEW_JSON/);
+  assert.match(ed, /"venueId":"nature-flagship"/);
+  assert.match(ed, /请在第二个数据集上补一组对照实验/);
+  assert.match(ed, /大修的判据/);
+});
+
+test('the panel: the research floor\'s experts sit too, all their knowledge goes in, named reviewers take their seats', () => {
+  const { SEEDS } = require('../src/experts');
+  const stats = SEEDS.find((p) => p.id === 'research-design-stats');
+  const reviewer = { id: 'r-x', name: '论文审稿师', checks: [{ level: 'advice', text: '核对作者资格、利益冲突和 AI 使用声明' }],
+    knowledge: [{ text: '统计审查用《统计审查总纲》核对效应量；成稿用《审稿意见四段式》' }] };
+  const editor = { id: 'r-e', name: '责任编辑', checks: [{ level: 'advice', text: '分歧逐条裁决' }], knowledge: [] };
+  const repro = { id: 'r-r', name: '可复现性审稿人', checks: [{ level: 'advice', text: '看能不能一键复跑' }], knowledge: [] };
+  const { seats, editor: ed } = panel.compose([stats, reviewer, editor, repro], '一般的实验论文');
+  const by = Object.fromEntries(seats.map((x) => [x.id, x]));
+  assert.deepEqual(Object.keys(by), ['methods', 'domain', 'reproducibility', 'ethics', 'writing']);
+  assert.equal(stats.knowledge.length > 6, true);
+  for (const k of stats.knowledge) assert.ok(by.methods.lines.some((l) => l.includes(k.text)), 'every knowledge item, not six');
+  assert.ok(by.methods.modules.includes('统计审查总纲'), 'a module named by an expert line is read');
+  assert.ok(by.ethics.lines.some((l) => l.includes('利益冲突')));
+  assert.ok(by.reproducibility.lines.some((l) => l.includes('一键复跑')));
+  assert.ok(ed.lines.some((l) => l.includes('分歧逐条裁决')));
+  assert.ok(!seats.some((x) => x.lines.some((l) => l.includes('分歧逐条裁决'))));
+  assert.ok(panel.compose([], '本文用双重差分估计政策效果').seats.some((x) => x.id === 'causal'), 'the causal seat sits for causal claims');
+  // module titles resolve by full or short name, and their text is read SKILL.md first, within budget
+  const entries = [{ id: 'm-1', name: '统计审查总纲：ASA p 值六原则' }, { id: 'm-2', name: '其他' }];
+  assert.deepEqual(panel.resolve(['统计审查总纲', '不存在'], entries).map((e) => e.id), ['m-1']);
+  const pkg = { files: { 'references/a.md': Buffer.from('附表').toString('base64'), 'SKILL.md': Buffer.from('# 正文').toString('base64'),
+    'x.py': Buffer.from('code').toString('base64') } };
+  assert.equal(panel.moduleText(pkg), '# 正文\n\n附表');
+  assert.equal(panel.within([{ name: 'a', text: 'x'.repeat(900) }, { name: 'b', text: 'y'.repeat(900) }], 1300).map((m) => m.text.length).join(), '900,401');
+});
+
+test('with no editor answer the seats are merged by severity, duplicates once, and no score is made up', () => {
+  const s = doc();
+  const seats = [
+    { seat: 'methods', comments: [{ kind: 'experiment', section: '实验结果', comment: '请补一组对照实验。', severity: 'high' }] },
+    { seat: 'writing', comments: [{ kind: 'writing', section: '引言', comment: '引言边界不清。', severity: 'low' },
+      { kind: 'experiment', section: '实验结果', comment: '请补一组对照实验', severity: 'medium' }] },
+  ];
+  const merged = pmr.mergeSeats(seats, s.paper.sections);
+  assert.equal(merged.length, 2);
+  assert.deepEqual(merged[0].from, ['methods', 'writing']);
+  assert.equal(merged[0].section, 2);
+  assert.equal(pmr.reviewText({ overallScore: null, comments: merged }).split('\n')[0], 'Reviewer 1');
 });
 
 test('the answer is checked against the rubric; comments become rebuttal items with the reviewer\'s own kind and chapter', () => {
@@ -133,7 +193,7 @@ test('writing comments go straight back to their chapter once, and the reply is 
   assert.equal(followup.follow(real, { tickets: [] }), null);
 });
 
-function building(t, { agents = ['claude', 'codex'], reply }) {
+function building(t, { agents = ['claude', 'codex'], reply, seat = () => seatAnswer('x'), catalog = null }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-mock-review-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const folder = path.join(dir, 'proj');
@@ -144,12 +204,14 @@ function building(t, { agents = ['claude', 'codex'], reply }) {
     credentials: { has: () => false, get: () => null }, fetcher: async () => { throw Error('offline'); },
     agents: () => agents.map((id) => ({ id, name: id })), secretOf: () => null,
     runAI: async (id, prompt, options) => {
-      calls.push({ id, prompt, step: options.activity?.step });
-      if (options.activity?.step === 'paper-review') return reply(prompt);
+      const name = options.activity?.name || '';
+      calls.push({ id, prompt, step: options.activity?.step, name });
+      if (options.activity?.step === 'paper-review') return /责任编辑$/.test(name) ? reply(prompt, id) : seat(prompt, id, name);
       throw Error('this test runs only the paper review');
     },
     send() {}, notify() {}, openArtifact: async () => {},
     settings: { roles: {}, projects: [], notesVault: () => null },
+    expertServices: catalog ? { catalog: () => catalog } : {},
   });
   const [floor] = app.floors.add(folder, [{ template: 'writing' }]);
   app.floors.assign(folder, floor, 'ms');
@@ -169,14 +231,18 @@ const settle = async (app) => {
 };
 
 test('真实楼层：交付后另一家 AI 审整篇，写作意见直接退回重写，同一稿不再审第二次', async (t) => {
-  const { app, calls, call, folder } = building(t, { reply: () => answer('nature-flagship', [COMMENTS[2]]) });
+  const { app, calls, call, folder } = building(t, { reply: () => answer('nature-flagship', [{ ...COMMENTS[2], from: ['writing', 'nobody'] }]) });
   await call('paper-mock-review');
   const reviews = calls.filter((c) => c.step === 'paper-review');
-  assert.equal(reviews.length, 1);
-  assert.equal(reviews[0].id, 'codex', 'the reviewer is not the chapters\' author');
+  assert.equal(reviews.length, 6, 'five seats and the editor, nothing more');
+  assert.deepEqual(reviews.map((c) => c.name.split(' · ')[1]), ['统计与方法学审稿人', '领域审稿人', '可复现性审稿人', '伦理与合规审稿人', '学术语言与写作审稿人', '责任编辑']);
+  assert.ok(reviews.every((c) => c.id === 'codex'), 'no reviewer is the chapters\' author');
   const s = app.documents.get('ms');
   assert.equal(s.paper.mockReview.status, 'completed');
   assert.equal(s.paper.mockReview.by, 'codex');
+  assert.equal(s.paper.mockReview.editor, 'codex');
+  assert.equal(s.paper.mockReview.panel.length, 5);
+  assert.deepEqual(s.paper.mockReview.comments[0].from, ['writing']);
   assert.ok(s.paper.rebuttal.mock);
   assert.equal(s.paper.rebuttal.items[0].autoReply.status, 'revising');
   assert.match(s.paper.sections[0].feedback, /审稿意见 R1/);
@@ -192,6 +258,50 @@ test('真实楼层：交付后另一家 AI 审整篇，写作意见直接退回�
   app.documents.save(again);
   assert.equal(pmr.due(app.documents.get('ms')), 'reviewed');
   assert.ok(folder);
+});
+
+test('真实楼层：审稿人分到不同家的 AI；某位失败换一家再审，责任编辑答不上时合并各位意见、不编总分', async (t) => {
+  const failedOnce = new Set();
+  const { app, calls, call } = building(t, {
+    agents: ['claude', 'codex', 'deepseek'],
+    seat: (prompt, id, name) => {
+      if (/可复现性/.test(name) && !failedOnce.has(name)) { failedOnce.add(name); throw Error('超时'); }
+      return /统计与方法学/.test(name) ? seatAnswer('methods', [COMMENTS[0]]) : seatAnswer('x', /写作/.test(name) ? [COMMENTS[2]] : []);
+    },
+    reply: () => '不是 JSON',
+  });
+  await call('paper-mock-review');
+  const reviews = calls.filter((c) => c.step === 'paper-review');
+  const seats = reviews.filter((c) => !/责任编辑$/.test(c.name));
+  assert.deepEqual([...new Set(seats.map((c) => c.id))].sort(), ['codex', 'deepseek'], 'the directions are spread over the AIs');
+  assert.equal(seats.filter((c) => /可复现性/.test(c.name)).length, 2, 'a failed seat is tried once more');
+  const repro = seats.filter((c) => /可复现性/.test(c.name));
+  assert.notEqual(repro[0].id, repro[1].id, 'on another AI');
+  assert.equal(reviews.filter((c) => /责任编辑$/.test(c.name)).length, 2, 'a second editor, then no more');
+  assert.equal(reviews.length, 5 + 1 + 2);
+  const m = app.documents.get('ms').paper.mockReview;
+  assert.equal(m.status, 'completed');
+  assert.equal(m.editor, null);
+  assert.equal(m.overallScore, null);
+  assert.equal(m.comments.length, 2);
+  assert.equal(m.comments[0].severity, 'high');
+  assert.equal(m.panel.length, 5);
+  await settle(app);
+});
+
+test('真实楼层：审稿时读入公共库模块原文；研究层的统计专家也在席', async (t) => {
+  const skill = '# 统计审查总纲\n模块原文：先查效应量再看 p 值';
+  const catalog = {
+    refresh: async () => ({ refreshed: false }),
+    list: () => [{ id: 'm-aaaaaaaaaaaaaaaa', name: panel.SEATS[0].modules[0] }],
+    get: async () => ({ files: { 'SKILL.md': Buffer.from(skill).toString('base64') } }),
+  };
+  const { calls, call } = building(t, { catalog, reply: () => answer('nature-flagship', []) });
+  await call('paper-mock-review');
+  const methods = calls.find((c) => /统计与方法学/.test(c.name));
+  assert.match(methods.prompt, /模块原文：先查效应量再看 p 值/);
+  assert.match(methods.prompt, /科研设计与统计方法学/, 'the research floor\'s expert reviews too');
+  assert.doesNotMatch(calls.find((c) => /伦理/.test(c.name)).prompt, /模块原文/, 'each seat reads its own modules');
 });
 
 test('真实楼层：没有另一家 AI 时记下原因，不卡住论文也不问用户', async (t) => {

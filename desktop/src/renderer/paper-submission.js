@@ -282,13 +282,21 @@
     const m = paper.mockReview;
     if (m) {
       const head = {
-        completed: '专家团整篇审稿 · ' + (m.venueId || '') + ' · ' + (m.by || '') + ' · 总评 ' + m.overallScore +
+        completed: '专家团整篇审稿 · ' + (m.venueId || '') +
+          (m.panel?.length ? ' · ' + m.panel.length + ' 位审稿人' + (m.editor ? '，责任编辑 ' + m.editor : '，责任编辑未答，已合并各位意见') : ' · ' + (m.by || '')) +
+          (m.decision ? ' · ' + ({ accept: '接受', minor: '小修', major: '大修', reject: '拒稿' }[m.decision] || m.decision) : '') +
+          (m.overallScore != null ? ' · 总评 ' + m.overallScore : '') +
           (m.comments?.length ? ' · ' + m.comments.length + ' 条意见已自动交给返修' : ' · 没有需要返修的意见'),
         unavailable: '专家团整篇审稿没做成：' + (m.reason || ''),
         stale: '专家团审稿期间论文改过了，会在下次交付后重审',
       }[m.status];
       if (head) note(parent, head);
       if (m.summary) preview(parent, '审稿总结', m.summary);
+      if (m.panel?.length)
+        preview(parent, '各位审稿人', m.panel.map((r) => r.name + '（' + r.by + '）：' + (r.comments ? r.comments + ' 条意见' : '没有意见') +
+          (r.summary ? '。' + r.summary : '')).join('\n') + (m.missing?.length ? '\n没能答上：' + m.missing.join('、') : ''));
+      if (m.rulings?.length)
+        preview(parent, '责任编辑的裁决', m.rulings.map((r) => (r.decision === 'adopt' ? '采纳：' : '驳回：') + r.issue + '。' + r.why).join('\n'));
     }
     if (!r.originalText || r.mock)
       parent.append(act(m ? '请专家团再审一次' : '请专家团整篇审稿', 'link', 'paper-mock-review', {}));

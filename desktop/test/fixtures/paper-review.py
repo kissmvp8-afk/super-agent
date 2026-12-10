@@ -1,7 +1,13 @@
-# Fake reviewer for floors-e2e: answers the whole-paper mock review (paper-mock-review.js) on the rubric the prompt names,
-# with no comments, so the delivered paper is scored but not sent back.
+# Fake reviewer for floors-e2e: answers the whole-paper mock review (paper-mock-review.js) with no comments, so the delivered
+# paper is scored but not sent back: a seat of the panel says it found nothing, the editor scores the rubric the prompt names.
 import json, os, re, sys
 text = sys.stdin.read()
+if 'PAPER_REVIEW_JSON' not in text:
+    seat = re.search(r'\{seat:"([a-z]+)"', text).group(1)
+    print('<<<SEAT_REVIEW_JSON')
+    print(json.dumps({'seat': seat, 'recommendation': 'accept', 'comments': [], 'summary': '这个方向没有问题。'}, ensure_ascii=False))
+    print('SEAT_REVIEW_JSON>>>')
+    sys.exit(0)
 vid = re.search(r'"venueId":"([^"]+)"', text).group(1)
 rubrics = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src', 'data', 'review-rubrics.json')
 venue = next(v for v in json.load(open(rubrics, encoding='utf-8'))['venues'] if v['id'] == vid)

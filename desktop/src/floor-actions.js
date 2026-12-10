@@ -641,13 +641,40 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     for (const f of floors.data.projects[folder]?.floors || [])
       if (f.template === 'writing') for (const id of f.requests) documents.resume(id, () => followPaper(folder, id));
   }
-  // The expert panel reviews the delivered paper as a whole (paper-mock-review.js): another AI than the chapters' authors scores
-  // it on the venue's rubric and its comments enter the rebuttal flow by themselves (tickets below, writing comments straight back
-  // to the chapter). Once per paper; a review that finds the manuscript changed under it is tried once more. Never asks the
-  // person, never replaces a review they pasted. force: the person asked for another review from the paper page.
+  // The expert panel reviews the delivered paper as a whole (paper-mock-review.js, paper-review-panel.js): reviewers on AIs other
+  // than the chapters' authors each read it for one direction, a handling editor merges and rules and scores the venue's rubric,
+  // and the comments enter the rebuttal flow by themselves (tickets below, writing comments straight back to the chapter). Once
+  // per paper; a review that finds the manuscript changed under it is tried once more. Never asks the person, never replaces a
+  // review they pasted. force: the person asked for another review from the paper page.
+  // AI calls: one per seat (five, six for a paper with causal claims), one more for a seat whose AI failed (on another AI), and the editor (a second editor only
+  // when the first gave no usable answer).
   const paperReviews = new Set();
+  // The project's experts of the writing, research and survey floors for this paper: the research floor's statistics and rigour
+  // experts take part in the review too, not only the writing floor's.
+  function reviewExperts(folder, request, goal) {
+    const seen = new Map();
+    for (const template of ['writing', 'research', 'survey'])
+      for (const p of experts.match(folder, request, template, goal)) if (!p.problem && !seen.has(p.id)) seen.set(p.id, p);
+    return [...seen.values()];
+  }
+  // The public-library modules the panel names, read in full (library.js checks every download against the index); a library
+  // that cannot be reached only leaves them out. Returns name → text.
+  async function reviewModules(names) {
+    const texts = new Map();
+    const catalog = process.env.SUPER_AGENT_OFFLINE === '1' ? null : expertServices.catalog?.();
+    if (!catalog || !names.length) return texts;
+    try { await catalog.refresh?.(); } catch { /* the cached index still serves */ }
+    const panel = require('./paper-review-panel');
+    for (const entry of panel.resolve(names, catalog.list?.() || [])) {
+      try {
+        const pkg = await catalog.get(entry.id);
+        if (pkg) for (const n of names) if (n === entry.name || entry.name.split('：')[0] === n) texts.set(n, panel.moduleText(pkg));
+      } catch { /* a module that does not check out is not read */ }
+    }
+    return texts;
+  }
   async function reviewPaper(folder, request, { force = false } = {}) {
-    const pmr = require('./paper-mock-review');
+    const pmr = require('./paper-mock-review'), panel = require('./paper-review-panel');
     if (paperReviews.has(request)) { if (force) throw Error('专家团正在审这篇论文'); return null; }
     let s;
     try { s = documents.get(request); } catch { return null; }
@@ -670,6 +697,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       documents.save(latest);
       return latest;
     };
+    const textOf = output => typeof output === 'string' ? output : (output?.output || output?.tail || '');
     try {
       const f = floors.floorOf(folder, request);
       const plan = floors.room(folder, f.id).filter(x => x.template === 'research')
@@ -677,23 +705,77 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const venueId = pmr.venueFor(s, plan?.roadmap?.venue);
       const authors = [...new Set(s.paper.sections.map(c => c.author).filter(Boolean))];
       const counts = authors.map(a => [a, s.paper.sections.filter(c => c.author === a).length]).sort((a, b) => b[1] - a[1]);
-      let by = null, model = null;
+      // the reviewers: every AI that wrote no chapter; when each wrote some, every one but the main author
+      let pool = [];
       for (const exclude of [authors, counts.slice(0, 1).map(([a]) => a)]) {
         const cfg = relay({ exclude, level: 'hard' });
-        by = cfg.candidates.find(id => cfg.allow(id));
-        if (by) { model = cfg.modelFor(by); break; }
+        pool = cfg.candidates.filter(id => cfg.allow(id));
+        if (pool.length) break;
       }
-      if (!by) return record({ status: 'unavailable', venueId, reason: '没有另一家可用 AI 担任审稿人' });
-      const prompt = pmr.buildPrompt(s, venueId, { context: manager.context(folder, request) });
-      const output = await runAI(by, prompt, { mode: 'plan', model, level: 'hard', secret: secretOf(by), purpose: '整篇论文模拟审稿',
-        activity: { folder, request, step: 'paper-review', name: '专家团整篇审稿' } });
-      const latest = documents.get(request);
-      if (documents.running(request) || pmr.identity(latest) !== identity || (latest.paper.rebuttal && !latest.paper.rebuttal.mock))
-        return record({ status: 'stale', venueId, by, reason: '审稿期间论文改过了' });
-      const review = { ...pmr.parse(typeof output === 'string' ? output : (output?.output || output?.tail || ''), venueId, latest.paper.sections),
-        by, model: model || null, at: Date.now() };
-      const done = record({ status: 'completed', venueId, by, model: model || null, overallScore: review.overallScore,
-        dimensions: review.dimensions, comments: review.comments, dropped: review.dropped, summary: review.summary });
+      if (!pool.length) return record({ status: 'unavailable', venueId, reason: '没有另一家可用 AI 担任审稿人' });
+      const modelOf = id => relay({ level: 'hard' }).modelFor(id) || null;
+      const ask = (by, prompt, name) => runAI(by, prompt, { mode: 'plan', model: modelOf(by), level: 'hard', secret: secretOf(by),
+        purpose: '整篇论文模拟审稿 · ' + name, activity: { folder, request, step: 'paper-review', name: '专家团整篇审稿 · ' + name } });
+      // the reviewing experts come in on the words of a review, so a public reviewer with 审稿 among its triggers takes its seat
+      const goal = [s.goal, s.paper.title, '论文 审稿 评审 预审'].filter(Boolean).join(' ');
+      const { seats, editor: editorBrief } = panel.compose(reviewExperts(folder, request, goal),
+        [goal, ...s.paper.sections.map(c => c.title + ' ' + String(c.body || '').slice(0, 4000))].join('\n'));
+      const texts = await reviewModules([...new Set([...seats.flatMap(x => x.modules), ...editorBrief.modules])]);
+      const read = (names, budget) => panel.within(names.map(name => ({ name, text: texts.get(name) })), budget);
+      const notes = researchNotebook(folder).slice(0, panel.BUDGET.notes);
+      // one seat per AI in turn, so the directions are spread over different AIs; the seats of one AI run one after another
+      const run = async (seat, by) => {
+        const prompt = pmr.seatPrompt(s, venueId, seat, { brief: panel.brief(seat, read(seat.modules, panel.BUDGET.modules)), notes });
+        return { ...pmr.parseSeat(textOf(await ask(by, prompt, seat.name)), venueId, seat), by, model: modelOf(by) };
+      };
+      const lanes = new Map();
+      seats.forEach((seat, i) => { const by = pool[i % pool.length]; lanes.set(by, [...(lanes.get(by) || []), seat]); });
+      const failed = [];
+      const answers = (await Promise.all([...lanes].map(async ([by, list]) => {
+        const out = [];
+        for (const seat of list) {
+          try { out.push(await run(seat, by)); } catch (error) { failed.push({ seat, by, error }); }
+        }
+        return out;
+      }))).flat();
+      for (const { seat, by } of failed) {   // once more on another AI of the pool
+        const other = pool.find(id => id !== by);
+        if (!other) continue;
+        try { answers.push(await run(seat, other)); } catch { /* the panel goes on without this direction */ }
+      }
+      const order = seats.map(x => x.id);
+      answers.sort((a, b) => order.indexOf(a.seat) - order.indexOf(b.seat));
+      if (!answers.length) return record({ status: 'unavailable', venueId, reason: '专家团的审稿人都没能给出意见：' + String(failed[0]?.error?.message || '').slice(0, 160) });
+      const panelRecord = answers.map(r => ({ seat: r.seat, name: r.name, by: r.by, model: r.model, recommendation: r.recommendation,
+        comments: r.comments.length, summary: r.summary }));
+      const missing = seats.filter(x => !answers.some(r => r.seat === x.id)).map(x => x.name);
+      const changed = () => {
+        const latest = documents.get(request);
+        return documents.running(request) || pmr.identity(latest) !== identity || (latest.paper.rebuttal && !latest.paper.rebuttal.mock);
+      };
+      if (changed()) return record({ status: 'stale', venueId, by: pool[0], reason: '审稿期间论文改过了' });
+      // the handling editor: the first AI of the pool, another one when its answer is not usable
+      let review = null, editor = null;
+      {
+        const prompt = pmr.editorPrompt(s, venueId, answers, { guide: panel.editorGuide(editorBrief, read(editorBrief.modules, panel.BUDGET.editorModules)) });
+        for (const by of pool.slice(0, 2)) {
+          try {
+            const output = await ask(by, prompt, '责任编辑');
+            review = pmr.parse(textOf(output), venueId, documents.get(request).paper.sections, order);
+            editor = by;
+            break;
+          } catch (error) { console.warn('[paper-review] editor ' + by + ':', error?.message || error); }
+        }
+      }
+      if (changed()) return record({ status: 'stale', venueId, by: editor || pool[0], reason: '审稿期间论文改过了' });
+      if (!review) review = { venueId, overallScore: null, dimensions: [], decision: null, rulings: [], dropped: [],
+        comments: pmr.mergeSeats(answers, documents.get(request).paper.sections),
+        summary: '责任编辑没能给出汇总，按严重程度合并了各位审稿人的意见，没有打总分。' };
+      const by = editor || answers[0].by;
+      review = { ...review, by, model: modelOf(by), at: Date.now() };
+      const done = record({ status: 'completed', venueId, by, model: review.model, editor, overallScore: review.overallScore,
+        decision: review.decision, dimensions: review.dimensions, comments: review.comments, dropped: review.dropped,
+        rulings: review.rulings, summary: review.summary, panel: panelRecord, ...(missing.length ? { missing } : {}) });
       reviewed = true;
       if (!review.comments.length) return done;
       const lab = (floors.data.projects[folder]?.floors || []).some(x => x.template === 'research');
