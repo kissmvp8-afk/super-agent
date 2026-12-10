@@ -57,7 +57,7 @@ function liveProgress(plans, floors, activities = []) {
       (a) => f.rooms?.some((room) => room.id === a.request) && safeId(a.request)
     );
     for (const a of activityRows) {
-      const name = a.step === 'mock-review' ? '独立红队预审（Mock Review）' : documentOperations[a.step];
+      const name = a.step === 'mock-review' ? '独立红队预审（Mock Review）' : a.step === 'paper-review' ? '专家团整篇审稿' : documentOperations[a.step];
       if (!name) continue;
       rows.push({
         template: f.template,

@@ -641,6 +641,75 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     for (const f of floors.data.projects[folder]?.floors || [])
       if (f.template === 'writing') for (const id of f.requests) documents.resume(id, () => followPaper(folder, id));
   }
+  // The expert panel reviews the delivered paper as a whole (paper-mock-review.js): another AI than the chapters' authors scores
+  // it on the venue's rubric and its comments enter the rebuttal flow by themselves (tickets below, writing comments straight back
+  // to the chapter). Once per paper; a review that finds the manuscript changed under it is tried once more. Never asks the
+  // person, never replaces a review they pasted. force: the person asked for another review from the paper page.
+  const paperReviews = new Set();
+  async function reviewPaper(folder, request, { force = false } = {}) {
+    const pmr = require('./paper-mock-review');
+    if (paperReviews.has(request)) { if (force) throw Error('专家团正在审这篇论文'); return null; }
+    let s;
+    try { s = documents.get(request); } catch { return null; }
+    if (s?.folder !== folder || !floors.floorOf(folder, request) || documents.running(request)) {
+      if (force) throw Error('请在论文暂停时请专家团审稿');
+      return null;
+    }
+    const why = pmr.due(s);
+    if (why && !(force && ['reviewed'].includes(why) && s.status === 'done')) {
+      if (force) throw Error(why === 'real-review' ? '已导入真实审稿意见，不再模拟审稿' : '论文成品生成后才能审稿');
+      return null;
+    }
+    paperReviews.add(request);
+    const identity = pmr.identity(s), attempts = (s.paper.mockReview?.attempts || 0) + 1;
+    let reviewed = false;
+    const record = (patch) => {
+      const latest = documents.get(request);
+      if (!latest?.paper) return null;
+      latest.paper.mockReview = { identity, attempts, at: Date.now(), ...patch };
+      documents.save(latest);
+      return latest;
+    };
+    try {
+      const f = floors.floorOf(folder, request);
+      const plan = floors.room(folder, f.id).filter(x => x.template === 'research')
+        .flatMap(x => floors.floor(folder, x.floor)?.requests || []).map(id => research.get(id)).find(r => r?.folder === folder && r.roadmap?.venue);
+      const venueId = pmr.venueFor(s, plan?.roadmap?.venue);
+      const authors = [...new Set(s.paper.sections.map(c => c.author).filter(Boolean))];
+      const counts = authors.map(a => [a, s.paper.sections.filter(c => c.author === a).length]).sort((a, b) => b[1] - a[1]);
+      let by = null, model = null;
+      for (const exclude of [authors, counts.slice(0, 1).map(([a]) => a)]) {
+        const cfg = relay({ exclude, level: 'hard' });
+        by = cfg.candidates.find(id => cfg.allow(id));
+        if (by) { model = cfg.modelFor(by); break; }
+      }
+      if (!by) return record({ status: 'unavailable', venueId, reason: '没有另一家可用 AI 担任审稿人' });
+      const prompt = pmr.buildPrompt(s, venueId, { context: manager.context(folder, request) });
+      const output = await runAI(by, prompt, { mode: 'plan', model, level: 'hard', secret: secretOf(by), purpose: '整篇论文模拟审稿',
+        activity: { folder, request, step: 'paper-review', name: '专家团整篇审稿' } });
+      const latest = documents.get(request);
+      if (documents.running(request) || pmr.identity(latest) !== identity || (latest.paper.rebuttal && !latest.paper.rebuttal.mock))
+        return record({ status: 'stale', venueId, by, reason: '审稿期间论文改过了' });
+      const review = { ...pmr.parse(typeof output === 'string' ? output : (output?.output || output?.tail || ''), venueId, latest.paper.sections),
+        by, model: model || null, at: Date.now() };
+      const done = record({ status: 'completed', venueId, by, model: model || null, overallScore: review.overallScore,
+        dimensions: review.dimensions, comments: review.comments, dropped: review.dropped, summary: review.summary });
+      reviewed = true;
+      if (!review.comments.length) return done;
+      const lab = (floors.data.projects[folder]?.floors || []).some(x => x.template === 'research');
+      const current = documents._document(folder, request);
+      require('./paper-rebuttal').planRebuttal(current, pmr.reviewText(review), { venueId });
+      pmr.shapeItems(current.paper.rebuttal, review, { lab });
+      current.paper.followLog = [...(current.paper.followLog || []), { kind: 'mock-review', by, comments: review.comments.length, at: Date.now() }].slice(-30);
+      documents.save(current);
+      await routeRebuttal(folder, request);
+      return documents.get(request);
+    } catch (error) {
+      if (force && !reviewed) throw error;
+      if (reviewed) { console.warn('[paper-review] routing failed:', error?.message || error); return documents.get(request); }
+      return record({ status: 'unavailable', reason: String(error?.message || error).slice(0, 200) });
+    } finally { paperReviews.delete(request); }
+  }
   // 补实验 to the research floor, 补文献 to the survey floor, as ordinary tickets: the receiving floor's lead still decides, and a
   // run on a rented machine is still asked round by round. Sent as soon as the comments are split (层之间自己解决).
   async function routeRebuttal(folder, request) {
@@ -1133,7 +1202,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (s.template === 'survey' && s.field?.method) s.draft.method = s.field.method;
       if (!s.paper) syncDocument(s); await syncDelivery(s); await finishFloor(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff, s.request);
       // once this run has settled: replies to drafted revisions, and results that came back while it ran
-      if (s.paper) documents.resume(s.request, () => followPaper(s.folder, s.request));
+      // and, once nothing came back to rewrite, the whole-paper mock review (once per paper)
+      if (s.paper) documents.resume(s.request, () => followPaper(s.folder, s.request) || (void reviewPaper(s.folder, s.request), false));
     },
     changed: s => {
       member?.track(s);
@@ -1836,6 +1906,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         const scrub = academic.scrubber({ forExport: true });
         await writeDesignExport(request, new Map([...files].map(([name, text]) => [name, scrub(text)])));
       }
+    } else if (action === 'paper-mock-review') {
+      await reviewPaper(p.folder, request, { force: true });
     } else if (action === 'plan-rebuttal') {
       documents.planRebuttal(p.folder, request, input?.text || '', {
         venueId: input?.venueId || documents.get(request)?.paper?.submission?.venueId,

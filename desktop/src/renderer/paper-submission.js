@@ -279,6 +279,20 @@
       note(parent, '论文成品生成后可导入审稿意见。');
       return;
     }
+    const m = paper.mockReview;
+    if (m) {
+      const head = {
+        completed: '专家团整篇审稿 · ' + (m.venueId || '') + ' · ' + (m.by || '') + ' · 总评 ' + m.overallScore +
+          (m.comments?.length ? ' · ' + m.comments.length + ' 条意见已自动交给返修' : ' · 没有需要返修的意见'),
+        unavailable: '专家团整篇审稿没做成：' + (m.reason || ''),
+        stale: '专家团审稿期间论文改过了，会在下次交付后重审',
+      }[m.status];
+      if (head) note(parent, head);
+      if (m.summary) preview(parent, '审稿总结', m.summary);
+    }
+    if (!r.originalText || r.mock)
+      parent.append(act(m ? '请专家团再审一次' : '请专家团整篇审稿', 'link', 'paper-mock-review', {}));
+    if (r.mock) note(parent, '下面是专家团模拟审稿的意见；收到真实审稿意见后粘贴进来，会替换这些模拟意见。');
     const original = field(parent, '审稿意见原文', r.originalText || '', true);
     const scores = Object.fromEntries((r.items || []).filter((x) => x.score).map((x) => [x.reviewer, x.score]));
     const ratings = field(

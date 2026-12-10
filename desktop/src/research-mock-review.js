@@ -72,16 +72,22 @@ function excludedReason(text, venue) {
     });
   });
 }
-function parseMockReview(rawText, venue) {
-  const v = typeof venue === 'string' ? getVenue(venue) : venue;
+function parseJson(rawText, what) {
   const raw =
     typeof rawText === 'string' ? rawText.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, '') : rawText;
-  let o;
   try {
-    o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
   } catch {
-    throw Error('模拟预审未返回合法 JSON');
+    throw Error(what + '未返回合法 JSON');
   }
+}
+const words = (x) => {
+  if (typeof x !== 'string' || !x.trim()) throw Error('预审的说明字段缺失');
+  return cleanText(x.trim()).slice(0, 2500);
+};
+// The scores shared by the plan review and the whole-paper review (paper-mock-review.js): the venue, an overall value from the
+// track's own scale, every dimension in range, and no dimension marked down for a reason the track rules out.
+function checkScores(o, v) {
   if (
     !o ||
     o.venueId !== v.id ||
@@ -89,10 +95,6 @@ function parseMockReview(rawText, venue) {
     o.notViolatingOfficialExclusions !== true
   )
     throw Error('刊会、总评或排除条款声明不符合评分卡');
-  const words = (x) => {
-    if (typeof x !== 'string' || !x.trim()) throw Error('预审的说明字段缺失');
-    return cleanText(x.trim()).slice(0, 2500);
-  };
   if (!Array.isArray(o.dimensions) || o.dimensions.length !== v.dimensions.length)
     throw Error('预审缺少必需的评分维度');
   const dimensions = v.dimensions.map((d) => {
@@ -105,6 +107,12 @@ function parseMockReview(rawText, venue) {
     if (excludedReason(note, v)) throw Error('维度扣分使用了评分卡排除的理由');
     return { id: d.id, score: range ? row.score : row.score == null ? null : words(row.score), note };
   });
+  return { overallScore: o.overallScore, dimensions };
+}
+function parseMockReview(rawText, venue) {
+  const v = typeof venue === 'string' ? getVenue(venue) : venue;
+  const o = parseJson(rawText, '模拟预审');
+  const { dimensions } = checkScores(o, v);
   if (!Array.isArray(o.fatalRisks) || o.fatalRisks.length < 3 || o.fatalRisks.length > 5)
     throw Error('请返回最重要的 3～5 条拒稿风险');
   const risks = o.fatalRisks.map((r) => {
@@ -135,4 +143,4 @@ function parseMockReview(rawText, venue) {
     notViolatingOfficialExclusions: true,
   };
 }
-module.exports = { venues, getVenue, buildPrompt, material, identity, parseMockReview };
+module.exports = { venues, getVenue, buildPrompt, material, identity, parseMockReview, parseJson, checkScores, excludedReason, words };
