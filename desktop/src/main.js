@@ -794,7 +794,7 @@ async function runAI(id, prompt, options = {}) {
     onStart: () => {
       activity.startedAt = activity.lastActivity = Date.now();
       activeOfficeSteps.add(activity);
-      if (activity.step === 'mock-review') send('floors:changed', { folder: activity.folder, request: activity.request });
+      if (['mock-review', 'paper-review'].includes(activity.step)) send('floors:changed', { folder: activity.folder, request: activity.request });
       options.onStart?.();
     },
     onProgress: chunk => { activity.lastActivity = Date.now(); options.onProgress?.(chunk); },
@@ -831,7 +831,7 @@ async function runAI(id, prompt, options = {}) {
     throw error;
   } finally {
     if (activity) activeOfficeSteps.delete(activity);
-    if (activity?.step === 'mock-review') send('floors:changed', { folder: activity.folder, request: activity.request });
+    if (['mock-review', 'paper-review'].includes(activity?.step)) send('floors:changed', { folder: activity.folder, request: activity.request });
     if (metering) {
       const how = { model: options.model ?? null, effort: options.effortRecord?.sent ?? null, mode: options.mode || 'plan', ok: ran };
       liveQuota.read(id).then(() => quotaUsage.end(metering, liveQuota.reading(id), how), () => quotaUsage.end(metering, null, how));

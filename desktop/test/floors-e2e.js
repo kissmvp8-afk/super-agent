@@ -91,6 +91,7 @@ case " $* " in *" -p "*) input=$(cat); echo "claude $*" >> '${log}'
 if [ "$1" = "exec" ]; then input=$(cat); echo "codex $*" >> '${log}'
   ${panelFixture(true)}
   case "$input" in *IDEA_JSON*) ${say(['<<<IDEA_JSON','IDEA_JSON>>>'],idea)}; exit 0 ;; esac
+  case "$input" in *PAPER_REVIEW_JSON*) printf '%s' "$input" | python3 ${sq(path.join(__dirname, 'fixtures', 'paper-review.py'))}; exit 0 ;; esac
   case "$input" in
     *"已确认的专业约束"*) if grep -q 'id: 1' modules/items/items.js; then ${say(M.review,technicalReview(true))}; else ${say(M.review,technicalReview(false))}; fi ;;
     *DOCUMENT_JSON*) case "$input" in
@@ -452,6 +453,11 @@ async function main() {
     assert.equal(paper.paper.sections.length,6);
     assert.ok(paper.paper.sections.every(c=>(ALL_AI ? c.author && c.reviewer && c.author!==c.reviewer : c.author==='claude' && c.reviewer==='codex') && c.sourceChecks.length===1));
     assert.equal(paper.paper.sections.find(c=>c.title==='实验').attempt,2,'incorrect figure was rejected before delivery');
+    // the expert panel reviews the delivered paper once, by another AI than the chapters' author, on the venue's rubric
+    const reviewed=await waitState(id=>window.superAgent.floorDocument(id),topic[2].seed,v=>v.paper?.mockReview?.status && v.paper.mockReview.status!=='stale',30000);
+    assert.equal(reviewed.paper.mockReview.status,'completed',JSON.stringify(reviewed.paper.mockReview));
+    assert.ok(reviewed.paper.mockReview.by && reviewed.paper.sections.every(c=>c.author!==reviewed.paper.mockReview.by));
+    assert.equal(reviewed.status,'done');
     const bundle=path.join(userData,'papers',topic[2].seed,paper.paper.bundle.revision);
     const markdown=fs.readFileSync(path.join(bundle,'paper.md'),'utf8');
     assert.match(markdown,/0\.45 米/); assert.doesNotMatch(markdown,/99 米/);

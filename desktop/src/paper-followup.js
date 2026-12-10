@@ -3,7 +3,8 @@
 //   · a structured ablation finished on a research floor below → the chapter on results is rewritten with it, and the next
 //     build carries the ablation table and effect-size figure (paper.evidence already reads them);
 //   · the answers (回单) to the 补实验 / 补文献 tickets sent for reviewer comments → the chapter each comment points at is
-//     rewritten, and once that chapter has passed review again the reply to the comment is drafted in the response letter.
+//     rewritten, and once that chapter has passed review again the reply to the comment is drafted in the response letter;
+//   · a writing comment of the whole-paper mock review (paper-mock-review.js) → its chapter is rewritten straight away.
 // Every rewrite goes through the ordinary chapter loop of paper-work.advance (draft → another AI's independent review → proof
 // gate), so numbers still come only from {{F}} measured records and citations only from [[S]] sources with readable text.
 // The drafted reply carries no number of its own: the letter quotes the reviewed before/after excerpt of the revision.
@@ -15,6 +16,7 @@ const NOTE_MAX = 1200;
 const ABLATION = [/消融|ablation/i, /结果|results?|evaluation|评估|评测/i, /实验|experiments?/i, /讨论|分析|discussion|analysis/i];
 const EXPERIMENT = [/结果|results?|evaluation|评估|评测/i, /实验|experiments?/i, /消融|ablation/i, /讨论|分析|discussion|analysis/i];
 const LITERATURE = [/相关工作|相关研究|文献|related/i, /背景|background/i, /引言|绪论|introduction/i, /讨论|discussion/i];
+const WRITING = [/讨论|discussion/i, /方法|methods?/i, /引言|绪论|introduction/i];
 const FINAL = new Set(['done', 'declined']);
 const clip = (text, n) => {
   const t = String(text ?? '').replace(/\s+/g, ' ').trim();
@@ -98,7 +100,11 @@ function draftReplies(s) {
     const title = c.title,
       mine = !q.response;
     const reply =
-      auto.kind === 'experiment'
+      auto.kind === 'writing'
+        ? en
+          ? 'Thank you for this comment. We revised the section "' + title + '" accordingly; the before/after excerpt is quoted below.'
+          : '感谢审稿人的意见。我们按意见修订了「' + title + '」，修订前后对照见下文。'
+        : auto.kind === 'experiment'
         ? en
           ? 'Thank you for this suggestion. We ran the requested additional experiments and report the measured results in the revised section "' + title + '"; the before/after excerpt is quoted below.'
           : '感谢审稿人的建议。我们按意见补充了实验，实测结果已写入修订稿「' + title + '」，修订前后对照见下文。'
@@ -111,7 +117,7 @@ function draftReplies(s) {
       sectionIndex: auto.section,
       diffIndex: h.index,
       ...(q.sectionRef ? {} : { sectionRef: title }),
-      ...(q.revisionKind ? {} : { revisionKind: auto.kind === 'experiment' ? 'experiment' : 'citation' }),
+      ...(q.revisionKind ? {} : { revisionKind: { experiment: 'experiment', writing: 'structure' }[auto.kind] || 'citation' }),
       status: 'done',
     });
     Object.assign(auto, { status: 'drafted', at: Date.now(), byApp: mine });
@@ -146,6 +152,23 @@ function follow(s, { plans = [], tickets = [] } = {}) {
     followed.ablation[request] = key;
     add(i, ablationNote(request, plan));
     log.push({ kind: 'ablation', request, section: p.sections[i].title });
+    saved = true;
+  }
+  // writing comments of the whole-paper mock review (paper-mock-review.js) need nothing from another floor: straight back
+  // to their chapter, once
+  for (const q of p.rebuttal?.mock ? rebuttal.allItems(s) : []) {
+    if (!q.autoWrite || q.autoReply || q.status === 'done') continue;
+    const i = written(p.sections[q.sectionIndex]) ? q.sectionIndex : chapterFor(p.sections, WRITING);
+    if (i == null) continue;
+    add(i, '回应审稿意见 ' + q.id + '：' + clip(q.comment, 400) + '\n按意见修订本章的论证与表述；不新增没有 {{F编号}} 实测记录或 [[S编号]] 出处支持的论断，做不到的如实写进局限。');
+    q.autoReply = { status: 'revising', kind: 'writing', section: i, at: Date.now() };
+    if (q.sectionIndex !== i) {
+      q.sectionIndex = i;
+      delete q.diffIndex;
+      delete q.diffIdentity;
+    }
+    q.status = 'in_progress';
+    log.push({ kind: 'mock-review', item: q.id, section: p.sections[i].title });
     saved = true;
   }
   const byId = new Map(tickets.map((t) => [t.id, t]));
