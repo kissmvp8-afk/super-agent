@@ -1524,7 +1524,11 @@
   };
   function renderFloorSteps() {
     if (!window.FloorSteps) return;
-    if (!floorStepsView) floorStepsView = window.FloorSteps.mount($('floor-steps-slot'));
+    if (!floorStepsView) {
+      floorStepsView = window.FloorSteps.mount($('floor-steps-slot'));
+      // a stuck or waiting step whose request is not in the conversation: open that request's own view
+      floorStepsView.el.addEventListener('floor-steps:open', e => { if (e.detail?.request) { e.preventDefault(); void openById(e.detail.request); } });
+    }
     const f = state.project && !atHome ? pickedFloor() : null;
     const scroller = ui.chatScroll || $('chat-scroll');
     const nearBottom = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140 : false;

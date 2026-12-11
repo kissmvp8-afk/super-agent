@@ -191,6 +191,28 @@ function readMetrics(text) {
       }
     }
   }
+  // One run that trains several seeds itself writes a row per seed: {"runs": [{"seed": 0, "metrics": {...}}, ...]} (also under seeds,
+  // replicates or samples when the rows name no entity). Each row is one independent seed (2026-12-11 实测: 5 seeds in one run
+  // were counted as 0 seeds). A threshold key missing at the top level takes the mean over the seeds.
+  const seedRuns = [];
+  const entityRows = Array.isArray(samples) && samples.some(row => row && (row.entityId ?? row.subjectId ?? row.biologicalReplicate) != null);
+  const perSeed = raw.runs ?? raw.seeds ?? (entityRows ? null : raw.replicates ?? raw.samples);
+  if (Array.isArray(perSeed)) {
+    const seen = new Set();
+    for (const row of perSeed.slice(0, 40)) {
+      if (!row || typeof row !== 'object' || !Number.isSafeInteger(row.seed) || seen.has(row.seed)) continue;
+      const source = row.metrics && typeof row.metrics === 'object' ? row.metrics : row;
+      const m = {};
+      for (const [k, v] of Object.entries(source).slice(0, 60)) if (k !== 'seed' && key(k) && typeof v === 'number' && Number.isFinite(v)) m[k] = v;
+      if (!Object.keys(m).length) continue;
+      seen.add(row.seed);
+      seedRuns.push({ seed: row.seed, metrics: m });
+    }
+    for (const k of new Set(seedRuns.flatMap(r => Object.keys(r.metrics)))) {
+      const values = seedRuns.map(r => r.metrics[k]).filter(Number.isFinite);
+      if (!(k in metrics) && values.length === seedRuns.length) metrics[k] = values.reduce((a, b) => a + b, 0) / values.length;
+    }
+  }
   if (!Object.keys(metrics).length && !Object.keys(curves).length && !Array.isArray(raw.trials)) throw new MachineError(METRICS_FILE + ' 里没有指标数据');
   const seed = Number.isFinite(raw.seed) ? raw.seed : null;   // kept for the round's record, when the script says it
   const assets = {};
@@ -201,7 +223,7 @@ function readMetrics(text) {
   const precision = Object.fromEntries(Object.keys(metrics).filter(k => Number.isFinite(raw.precision?.[k]) && raw.precision[k] > 0).map(k => [k,raw.precision[k]]));
   return { metrics, curves, seed, ...assets, ...(settings ? { settings } : {}),
     ...(Object.hasOwn(raw, 'controls') ? { controls: raw.controls } : {}),
-    ...(Object.keys(replicates).length ? { replicates } : {}),
+    ...(Object.keys(replicates).length ? { replicates } : {}), ...(seedRuns.length > 1 ? { seedRuns } : {}),
     ...(raw.splits == null ? {} : { splits: require('./research-method').splitAudit(raw.splits) }),
     ...(Object.keys(precision).length ? {precision} : {}), ...(['D','S'].includes(raw.mode) ? {mode:raw.mode} : {}), ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
 }
