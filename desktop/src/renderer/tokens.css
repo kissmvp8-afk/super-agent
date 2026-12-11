@@ -9,9 +9,9 @@
      --ease --serif
    New:
      colour   --accent-2 --accent-grad --glass --glass-strong --glass-line --ink-soft --focus
-     shape    --r-xs --r-s --r-m --r-l --r-xl --r-pill
+     shape    --r-xs --r-s --r-m --r-pill (+ --r-l --r-xl, now the same as --r-m)
      depth    --shadow-1 --shadow-2 --shadow-3 --blur
-     type     --font-sans --font-mono --fs-xs --fs-s --fs-m --fs-l --fs-xl --fs-hero
+     type     --font-sans --font-mono --fs-2xs --fs-xs --fs-s --fs-m --fs-l --fs-hero (+ --fs-xl, now the same as --fs-l)
      space    --sp-1 .. --sp-6
      motion   --ease --ease-out --ease-in --ease-spring --ease-flow, --motion-press/fast/base/slow/exit/tide, --stagger
               (+ the outline whiteboard's --motion-float --motion-flow --motion-draw)
@@ -51,7 +51,10 @@
   --pool-1: #3f7fd0; --pool-2: #c0703f; --pool-3: #3d9a7a; --pool-4: #8a64c0;
 
   /* shape */
-  --r-xs: 6px; --r-s: 10px; --r-m: 14px; --r-l: 18px; --r-xl: 24px; --r-pill: 999px;
+  /* (2026-12-11, 简洁不简陋) three corners and the pill, instead of eighteen: --r-xs small controls and tags, --r-s buttons and
+     fields, --r-m cards, bubbles, the input box and panels. --r-l and --r-xl stay as names so older rules keep working.
+     A literal radius in a stylesheet is only allowed up to 5px, for bars, ticks and the parts of a drawing (type-tokens.test.js). */
+  --r-xs: 6px; --r-s: 10px; --r-m: 16px; --r-l: var(--r-m); --r-xl: var(--r-m); --r-pill: 999px;
 
   /* depth: soft and wide, warm, never black; barely there */
   --shadow-1: 0 1px 2px rgba(60, 45, 30, .04), 0 2px 6px rgba(60, 45, 30, .03);
@@ -61,13 +64,21 @@
   --glow-focus: 0 8px 26px -8px color-mix(in srgb, var(--accent) 22%, transparent);
   --blur: saturate(120%) blur(14px);
 
-  /* type: warm Songti/editorial serif for display titles (matching mobile), crisp sans for body & UI controls */
+  /* type: warm Songti/editorial serif for display titles (matching mobile), crisp sans for body & UI controls.
+     (2026-12-11, 简洁不简陋) five sizes instead of twenty-seven, so the hierarchy reads from weight and colour, not from half pixels:
+       --fs-xs   12px  notes, times, captions
+       --fs-s    13px  the interface: buttons, lists, labels (the macOS default)
+       --fs-m    15px  what you read: messages, answers, descriptions
+       --fs-l    18px  a heading: a page's, a dialog's, a request's title
+       --fs-hero 28px  the one display line (the home page's question, a big number)
+     and --fs-2xs 11px for the smallest print: badges, counts and the labels inside the building drawing. Nothing smaller in the interface.
+     Stylesheets take every font size from here (type-tokens.test.js). */
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     "Noto Sans CJK SC", "Segoe UI", sans-serif;
   --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "New York", "Iowan Old Style", Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --serif: var(--font-serif);
-  --fs-xs: 12px; --fs-s: 13px; --fs-m: 15px; --fs-l: 17px; --fs-xl: 22px; --fs-hero: 34px;
+  --fs-2xs: 11px; --fs-xs: 12px; --fs-s: 13px; --fs-m: 15px; --fs-l: 18px; --fs-xl: var(--fs-l); --fs-hero: 28px;
 
   /* space */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;

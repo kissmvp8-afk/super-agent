@@ -23,10 +23,24 @@
   <link rel="stylesheet" href="chat-surface.css">
   <link rel="stylesheet" href="room.css">
   <link rel="stylesheet" href="board.css">
+  <link rel="stylesheet" href="icons.css">
 </head>
 <body>
+  <!-- (2026-12-11, 简洁不简陋) one set of line icons instead of typed glyphs (☰ « » ＋ ↑ ↓ ×): drawn once here, used as
+       <svg class="ico"><use href="#i-name"/></svg> in this page and through Icon('name') (icons.js) in scripts. -->
+  <svg class="ico-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></symbol>
+    <symbol id="i-chevrons-left" viewBox="0 0 24 24"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></symbol>
+    <symbol id="i-chevrons-right" viewBox="0 0 24 24"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l7.8-7.8a3.3 3.3 0 0 1 4.7 4.7l-7.8 7.8a1.7 1.7 0 0 1-2.4-2.4l7.1-7.1"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l5 4.5 9-10"/></symbol>
+  </svg>
   <header class="bar">
-    <button id="left-toggle" class="icon-btn" aria-controls="side-left" title="展开或收起左栏" aria-label="展开或收起左栏">☰</button>
+    <button id="left-toggle" class="icon-btn" aria-controls="side-left" title="展开或收起左栏" aria-label="展开或收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
     <div class="brand">Super Agent</div>
     <div id="page-title" class="page-title" aria-live="polite">首页</div>
     <div class="spacer"></div>
@@ -53,11 +67,11 @@
   <aside id="side-left" class="side side-left" aria-label="首页和项目">
     <div class="side-head">
       <button id="nav-home" class="nav-item on" type="button" aria-current="page"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6 8 6v8H4z"/></svg>首页</button>
-      <button id="left-close" class="icon-btn" title="收起左栏" aria-label="收起左栏">«</button>
+      <button id="left-close" class="icon-btn" title="收起左栏" aria-label="收起左栏"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-left"/></svg></button>
     </div>
     <div class="side-label">
       <span>项目</span>
-      <button id="projects-choose" class="icon-btn" type="button" title="添加一个已有的文件夹" aria-label="添加一个已有的文件夹">＋</button>
+      <button id="projects-choose" class="icon-btn" type="button" title="添加一个已有的文件夹" aria-label="添加一个已有的文件夹"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
     </div>
     <div class="projects-tools" hidden>
       <input id="projects-search" class="projects-search" type="search" placeholder="搜索项目…" aria-label="搜索项目">
@@ -86,9 +100,9 @@
         <form id="assistant-form" class="assistant-form">
           <div id="assistant-refs" class="ref-strip" hidden aria-label="附带的文件和图片"></div>
           <input id="assistant-file-picker" type="file" multiple hidden>
-          <button id="assistant-file-add" type="button" class="link chat-file-add" aria-label="添加文件或图片" title="添加文件或图片">＋</button>
+          <button id="assistant-file-add" type="button" class="link chat-file-add" aria-label="添加文件或图片" title="添加文件或图片"><svg class="ico" aria-hidden="true"><use href="#i-paperclip"/></svg></button>
           <textarea id="assistant-input" rows="1" aria-keyshortcuts="Enter" maxlength="4000" placeholder="说个灵感，或者问问项目进度…"></textarea>
-          <button id="assistant-send" class="assistant-send" type="submit" aria-label="问小区总管" disabled>↑</button>
+          <button id="assistant-send" class="assistant-send" type="submit" aria-label="问小区总管" disabled><svg class="ico" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
         </form>
         <div id="assistant-hints" class="assistant-hints">
           <button type="button" class="assistant-hint" data-say="我有个点子：">我有个点子</button>
@@ -127,7 +141,7 @@
           <div id="empty-quick" class="empty-quick" hidden></div>
         </div>
       </div>
-      <button id="scroll-bottom" class="scroll-bottom" type="button" hidden title="回到底部最新消息" aria-label="回到底部最新消息">↓ 回到底部</button>
+      <button id="scroll-bottom" class="scroll-bottom" type="button" hidden title="回到底部最新消息" aria-label="回到底部最新消息"><svg class="ico" aria-hidden="true"><use href="#i-arrow-down"/></svg>回到底部</button>
       <!-- (2026-12-01) one rounded bar, like a message box on a phone: ＋ (a picture), the words, the round send. The habits the app
            keeps and each AI's remaining quota sit on one faint line above it instead of inside it. -->
       <!-- (2026-12-02) the assistant speaks first: one or two things you could say now, from what the project is waiting for -->
@@ -141,9 +155,9 @@
         <span id="composer-doing" class="composer-doing" hidden></span>
         <div class="composer-row">
           <input id="ref-picker" type="file" multiple hidden>
-          <button id="ref-add" type="button" class="link chat-file-add" aria-label="添加文件或图片" title="添加文件或图片">＋</button>
+          <button id="ref-add" type="button" class="link chat-file-add" aria-label="添加文件或图片" title="添加文件或图片"><svg class="ico" aria-hidden="true"><use href="#i-paperclip"/></svg></button>
           <textarea id="input" rows="1" maxlength="20000" aria-keyshortcuts="Enter" placeholder="想做什么直接说，句首打 @ 交给某一层"></textarea>
-          <button id="send" class="assistant-send composer-send" type="submit" title="发送（回车发送，Shift + 回车换行）" aria-label="发送" disabled>↑</button>
+          <button id="send" class="assistant-send composer-send" type="submit" title="发送（回车发送，Shift + 回车换行）" aria-label="发送" disabled><svg class="ico" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
         </div>
         <span id="error" class="error" role="alert"></span>
       </form>
@@ -215,7 +229,7 @@
     <div class="side-head building-side-head">
       <span class="building-side-title">现场</span>
       <button id="board-entry" class="wb-entry" type="button" aria-haspopup="dialog" aria-controls="board-full" title="打开白板：钉上来的卡片随手摆，能放大缩小">白板<span id="board-count" class="side-tab-count" hidden></span></button>
-      <button id="building-close" class="icon-btn building-close" type="button" aria-controls="side-building" title="收起现场" aria-label="收起现场">»</button>
+      <button id="building-close" class="icon-btn building-close" type="button" aria-controls="side-building" title="收起现场" aria-label="收起现场"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-right"/></svg></button>
     </div>
     <div id="side-building-scroll" class="side-building-scroll">
       <!-- the project's building: its floors, drawn by floors.js; a floor picked here switches conversation below -->
@@ -226,7 +240,7 @@
   </aside>
   <!-- the building folded away: a thin strip on the right edge brings it back (2026-12-05) -->
   <button id="building-rail" class="building-rail" type="button" hidden aria-controls="side-building" title="展开现场" aria-label="展开现场">
-    <span class="building-rail-arrow" aria-hidden="true">«</span><span class="building-rail-text"><span>现</span><span>场</span></span>
+    <span class="building-rail-arrow" aria-hidden="true"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-left"/></svg></span><span class="building-rail-text"><span>现</span><span>场</span></span>
   </button>
   </div>
 
@@ -466,7 +480,7 @@
     <div class="palette-panel">
       <div class="palette-head">
         <input id="palette-input" class="palette-input" type="search" placeholder="输入项目名、需求、模块或操作…" autocomplete="off" spellcheck="false">
-        <button id="palette-close" class="icon-btn" type="button" aria-label="收起搜索">×</button>
+        <button id="palette-close" class="icon-btn" type="button" aria-label="收起搜索"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
       <ul id="palette-list" class="palette-list" role="listbox"></ul>
       <div class="palette-foot">
@@ -482,6 +496,7 @@
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="motion.js"></script>
+  <script src="icons.js"></script>
   <script src="professional-view.js"></script>
   <script src="diagnostics.js"></script>
   <script src="mascots.js"></script>
