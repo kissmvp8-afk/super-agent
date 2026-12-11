@@ -972,12 +972,18 @@ class PhoneLink {
             ...(m.projectCard ? {projectCard: Object.fromEntries(['id','version','title','kind','prepared','ready','action','scope','status','missing','seed','redirect'].map(k=>[k,m.projectCard[k]]))} : {}),
             ...(m.routeAsk ? { routeAsk: { message: m.routeAsk.message, request: m.routeAsk.request, title: m.routeAsk.title } } : {}),
             ...(m.routeAnswered ? { routeAnswered: m.routeAnswered } : {}),
+            ...(m.role === 'coordinator' && typeof m.memoryOffer === 'string' ? { memoryOffer: m.memoryOffer.slice(0, 200), memoryKept: m.memoryKept === true } : {}),
             kind: typeof m.kind === 'string' ? m.kind.slice(0, 20) : null, request: typeof m.requestId === 'string' ? m.requestId : null,
             // 总管拆出来、标了层的建议，手机上也写明放到哪一层（request-split.js）
             choices: suggestions.slice(0, 8).map(x => { const t = String((x && (x.text || x.title)) || x || '').slice(0, 500); return t && (FLOOR_TAG[x?.floor] || '') + t; }).filter(Boolean),
             ...(actionable ? { createdIndices: suggestions.flatMap((s, i) => s.launched && s.requestId ? [i] : []) } : {}),
           };
         });
+      }
+      case 'remember': {   // 「记住」 under a coordinator reply (project-store.js keepOffer)
+        if (!a.rememberOffer) throw new PhoneLinkError(404, '不支持的操作');
+        if (typeof b.message !== 'string' || !b.message || b.message.length > 120) throw new PhoneLinkError(400, '请求格式不对');
+        return a.rememberOffer(await folderOf(), b.message);
       }
       case 'route-choice': {
         if (!a.routeChoice) throw new PhoneLinkError(404, '不支持的操作');

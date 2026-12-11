@@ -179,5 +179,5 @@ test('role prompts are domain-general and distinguish hard flaws from normal exp
     otherCards: [],
     corrections: [],
   });
-  assert.match(ideaText, /不必像填表审问/);
+  assert.match(ideaText, /像聊天而不是填表/);
 });

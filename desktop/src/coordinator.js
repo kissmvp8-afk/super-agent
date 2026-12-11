@@ -10,6 +10,7 @@ const providers = require('./providers');
 const { dayLabel: snoozeDay } = require('./request-snooze');
 const requestSplit = require('./request-split');
 const { role } = require('./roles');
+const replyDraft = require('./reply-draft');
 
 const COORD_START = '<<<COORD_JSON';
 const COORD_END = 'COORD_JSON>>>';
@@ -421,19 +422,27 @@ const THANKS_RE = /^(?:谢谢(?:你|啦|了)?|多谢|感谢|辛苦(?:了|啦)?|�
 function smallTalk(text, lastCoordinator = null) {
   const s = String(text || '').trim();
   if (!s || s.length > 12) return null;
-  if (GREETING_RE.test(s)) return '你好，我在。想做什么、想问进度，直接说就行。';
+  if (GREETING_RE.test(s)) return /早/.test(s) ? '早呀，我在。今天想先弄点什么？' : /晚上/.test(s) ? '晚上好，我在。还在忙呀？' : '你好呀，我在。想聊什么、想推进什么，随时说。';
   if (!THANKS_RE.test(s)) return null;
   const last = lastCoordinator && typeof lastCoordinator === 'object' ? lastCoordinator : null;
-  const asked = last && (/[？?]/.test(String(last.text || '')) || ['propose', 'route-ask', 'prep', 'github-offer', 'needs'].includes(last.kind));
+  const asked = last && (/[？?]/.test(String(last.text || '')) || (last.memoryOffer && !last.memoryKept)
+    || ['propose', 'route-ask', 'prep', 'github-offer', 'needs'].includes(last.kind));
   if (asked) return null;
-  return /谢|辛苦/.test(s) ? '不客气，有新情况我会在这里告诉你。' : '好，有新情况我会在这里告诉你。';
+  if (/辛苦/.test(s)) return '你也辛苦啦。这边我盯着，有新情况第一时间告诉你。';
+  return /谢|感谢/.test(s) ? '不客气～有新情况我第一时间告诉你。' : '好嘞，有新情况我在这儿告诉你。';
+}
+
+// 「好」「记住吧」「可以，记下来」: a yes to the coordinator's 「要我记住这条吗」 (memoryOffer), kept without an AI.
+const YES_REMEMBER_RE = /^(?:好(?:的|呀|啊|吧|嘞)?|嗯+|行|可以|对|是的?|没问题|ok|okay|要|记(?:住|下)(?:吧|来|它|这条)?)[，,、 ]*(?:记(?:住|下)(?:吧|来|它|这条)?)?[呀啊吧～~。！!\s]*$/i;
+function yesToRemember(text) {
+  return YES_REMEMBER_RE.test(String(text || '').trim());
 }
 
 function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst }) {
   return [
     `你是项目「${projectName}」的项目总管。\n${role('project')}`,
     '替用户把输入精准分流为以下 4 种动作之一（只选最合适的一个）：',
-    '1. "answer"：用户在问问题、查进度、聊方案思路、提意见或补充背景线索，还没有要求立刻新建或改任务——直接在 reply 里简明直接地回答，不要强行建新任务。',
+    '1. "answer"：用户在问问题、查进度、聊方案思路、提意见或补充背景线索，还没有要求立刻新建或改任务——直接回答或陪着聊，不用强行建新任务。',
     '2. "route_existing"：用户是在追改、补充或反馈某个已有任务（见总览里带 [id] 的任务）——给出 target_request_id 和简明改动说明 instruction，不要重复新开任务。',
     '3. "propose"：用户一次给了多项待办、或者任务比较大/有拆分空间、或者当前协作习惯要求「先列建议清单等确认」——在 suggestions 里列出 1 到 5 条可直接勾选启动的具体子任务（每条标明 mode："fast" 只用于一两处的小改动，比如改文字、颜色、按钮，修一个明显的小错；"plan" 适合多模块开发，拿不准就写 "plan"）。',
     '4. "create_request"：用户给了 1 条清晰明确的独立新需求（包括用“能不能帮我…”这类礼貌问法提出的具体改动），且不需要先列清单确认——给出 request_text 与推荐 mode（一两处的小改动写 "fast"，会直接写一次查一次、不拟大纲；拿不准就写 "plan"）。',
@@ -441,11 +450,10 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
     proposeFirst ? '【重要】用户当前设置了「先列建议清单，等勾选确认再开工」，凡是涉及动工的任务一律优先用 "propose"！' : '',
     rollingContext,
     `用户刚刚对总管说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
-    '请严格只输出一个 JSON 对象，放在下面两行标记之间，不要在标记外写任何文字：',
-    COORD_START,
+    // 先说话、后给动作（reply-draft.js）：话写在 JSON 外面，AI 一边写电脑和手机就一边显示
+    replyDraft.replyFormat(COORD_START, 'JSON 里不要再写 reply'),
     JSON.stringify({
       action: 'answer | route_existing | propose | create_request',
-      reply: '用大白话简短回复用户（2-4 句，不要堆砌技术术语）',
       target_request_id: '仅 route_existing 时填写已有任务 id，否则 null',
       instruction: '仅 route_existing 时填写转交给该任务的修改说明，否则 null',
       request_text: '仅 create_request 时填写整理后的清晰需求文本，否则 null',
@@ -471,7 +479,9 @@ function parseCoordinatorOutput(output) {
   }
   if (!parsed || typeof parsed !== 'object') return null;
   const action = ['answer', 'route_existing', 'propose', 'create_request'].includes(parsed.action) ? parsed.action : 'answer';
-  const reply = typeof parsed.reply === 'string' && parsed.reply.trim() ? parsed.reply.trim().slice(0, 2000) : '';
+  // the words written before the JSON (reply-draft.js); an older answer (or a stand-in AI) still puts them in the JSON as reply
+  const reply = replyDraft.replyOf(text, s)
+    || (typeof parsed.reply === 'string' && parsed.reply.trim() ? parsed.reply.trim().slice(0, 2000) : '');
   if (!reply) return null;
   const suggestions = Array.isArray(parsed.suggestions)
     ? parsed.suggestions
@@ -676,6 +686,7 @@ const GITHUB_ASK = /^(?:请|帮我|麻烦|把|将|我想|想)?\s*(?:这个项目
 function githubAsk(text) { return typeof text === 'string' && text.length <= 40 && GITHUB_ASK.test(text.trim()); }
 
 module.exports = {
+  yesToRemember,
   smallChange,
   fastAllowed,
   namedEmployee,

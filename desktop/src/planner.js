@@ -196,7 +196,9 @@ const timeoutFor = (mode, timeout) => timeout || (mode === 'write' ? WRITE_TIMEO
 // and the tokens of the run. A line that is not one of its events is kept as plain text, so an older program still works.
 // onStep (optional) hears what Claude is doing as it goes: { kind: 'tool', name, input } for a tool call, { kind: 'think' } and
 // { kind: 'text' } when it is thinking or writing again (doing.js turns these into the coordinator's 「正在…」 line).
-function claudeStream(onStep = null) {
+// onDelta (optional) hears each piece of text as Claude writes it (--include-partial-messages, asked for with run's onText): what a
+// coordinator says shows while it is still being written (reply-draft.js).
+function claudeStream(onStep = null, onDelta = null) {
   const step = event => { if (onStep) try { onStep(event); } catch { /* only a label */ } };
   let pending = '', result = null, usage = null, failed = false, session = null;
   const line = text => {
@@ -206,6 +208,12 @@ function claudeStream(onStep = null) {
     if (trimmed[0] === '{') try { event = JSON.parse(trimmed); } catch { event = null; }
     if (!event || typeof event.type !== 'string') return text + '\n';
     if (typeof event.session_id === 'string' && SESSION_ID.test(event.session_id)) session = event.session_id;
+    if (event.type === 'stream_event') {
+      const inner = event.event;
+      if (onDelta && inner?.type === 'content_block_delta' && inner.delta?.type === 'text_delta' && typeof inner.delta.text === 'string')
+        try { onDelta(inner.delta.text); } catch { /* only a preview */ }
+      return '';
+    }
     if (event.type === 'assistant' && Array.isArray(event.message?.content)) {
       for (const part of event.message.content) {
         if (part?.type === 'tool_use' && typeof part.name === 'string') step({ kind: 'tool', name: part.name, input: part.input && typeof part.input === 'object' ? part.input : {} });
@@ -367,11 +375,14 @@ function winShellArg(arg) {
 
 async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
   timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, effort = null, browser = null,
-  resume = null } = {}) {
+  resume = null, onText = null } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : mode === 'search' ? '这一家没有自带的联网搜索' : '这一家暂时不能用来写代码或检查');
   let args = argsFor(id, mode, model, effort, resume);
+  // onText: what the program writes (stdout only), as it writes it. Claude is asked for its text piece by piece for that.
+  const live = typeof onText === 'function';
+  if (live && id === 'claude' && args.includes('--verbose')) args.splice(args.indexOf('--verbose') + 1, 0, '--include-partial-messages');
   const sentEffort = effortOf(id, model, effort);
   // The 浏览器小窗 (browser-bridge.js): one more MCP server for this run, only in write mode and only for a program that takes it.
   const browserArgs = mode === 'write' ? mcpArgs(id, browser) : null;
@@ -430,7 +441,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       let received = 0;    // what the program printed, before turning Claude's events back into text
       let errors = '';     // the end of what it said on stderr: why it failed, when it says so
       let errorsHead = ''; // the start of it: a program that cannot start says why first
-      const stream = id === 'claude' ? claudeStream(onStep) : null;
+      const stream = id === 'claude' ? claudeStream(onStep, live ? onText : null) : null;
       let finished = false;
       const timer = setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止', false, { timedOut: true }), limit);
       const abort = () => stop('已取消', true);
@@ -456,6 +467,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
         const text = stream ? stream.push(chunk) : chunk;
         output += text;
         if (text) onProgress(text);
+        if (live && !stream && text) try { onText(text); } catch { /* only a preview */ }
       });
       child.stderr.on('data', chunk => {
         if (finished) return;

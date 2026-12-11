@@ -462,7 +462,7 @@
     const line = l => (links ? links.textHtml(l, requests) : esc(l));
     const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + line(l) + '</p>').join('');
     const hung = opened && links ? links.listHtml([{ id: opened.id, title: opened.text, state: threadState(opened) }]) : '';
-    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + hung + (window.ProjectCard?.html(m.projectCard,{disabled:!online,computerOnly:m.projectCard?.ready && !state?.allowStart}) || '') + suggestionChoices(m) + routeAsk(m) + '</div></div>';
+    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + hung + (window.ProjectCard?.html(m.projectCard,{disabled:!online,computerOnly:m.projectCard?.ready && !state?.allowStart}) || '') + suggestionChoices(m) + routeAsk(m) + memoryOffer(m) + '</div></div>';
   }
   $('list').addEventListener('click', async event => {
     const b=event.target.closest('[data-project-intake]');
@@ -504,6 +504,28 @@
       if (viewing === project) await refresh();
     } catch (error) { if (viewing === project) toast(error.message); }
     finally { routing.delete(key); if (viewing === project) drawHome(); }
+  });
+
+  // 总管觉得值得记住的一句：一个「记住」按钮，不用打字（2026-12-11）
+  const remembering = new Set();
+  function memoryOffer(m) {
+    if (!m.memoryOffer) return '';
+    if (m.memoryKept) return '<p class="muted route-done">已记住：' + esc(m.memoryOffer) + '</p>';
+    const busy = remembering.has(viewing + ':' + m.id) || !online ? ' disabled' : '';
+    return '<div class="route-ask" data-remember="' + esc(m.id) + '"><span class="muted">要我记住这条吗：' + esc(m.memoryOffer) + '</span>'
+      + '<button type="button" data-remember-go' + busy + '>记住</button></div>';
+  }
+  $('list').addEventListener('click', async event => {
+    const b = event.target.closest('[data-remember-go]'), box = b && b.closest('[data-remember]');
+    if (!box || b.disabled) return;
+    const project = viewing, key = project + ':' + box.dataset.remember;
+    if (remembering.has(key)) return;
+    remembering.add(key); drawHome();
+    try {
+      await api('remember', { project, message: box.dataset.remember });
+      if (viewing === project) await refresh();
+    } catch (error) { if (viewing === project) toast(error.message); }
+    finally { remembering.delete(key); if (viewing === project) drawHome(); }
   });
 
   // 大纲会审里两边说不到一起的那条：你选听谁的
@@ -1406,7 +1428,8 @@
   const doingTime = () => { const s = doingSecs(); return s < 4 ? '' : s < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 分' + (s % 60 ? ' ' + (s % 60) + ' 秒' : ''); };
   function doingHtml(label = '') {
     const d = doingNow || { words: '正在理解你的意思', who: '' };
-    return '<div class="doing">' + (label ? '<div class="from doing-from">' + esc(label + (d.who ? ' · ' + d.who : '')) + '</div>' : '')
+    return '<div class="doing' + (d.draft ? ' drafting' : '') + '">' + (label ? '<div class="from doing-from">' + esc(label + (d.who ? ' · ' + d.who : '')) + '</div>' : '')
+      + '<div class="doing-draft"' + (d.draft ? '' : ' hidden') + '>' + esc((d.draft || '').slice(0, d.shown || 0)) + '</div>'
       + '<div class="doing-row" role="status" aria-live="polite"><span class="doing-dot" aria-hidden="true"></span><span class="doing-words"><span class="doing-now">'
       + esc(d.words) + '</span></span><span class="doing-time">' + esc(doingTime()) + '</span></div></div>';
   }
@@ -1416,8 +1439,28 @@
     doingClock = setInterval(() => { for (const t of document.querySelectorAll('.doing-time')) t.textContent = doingTime(); }, 1000);
   }
   function doingEnd() { doingNow = null; clearInterval(doingClock); doingClock = null; }
+  // 总管边写边显示（2026-12-11，reply-draft.js）：它正在说的话一个字一个字打出来，落后得越多打得越快
+  let draftFrame = null;
+  function draftPace() {
+    draftFrame = null;
+    if (!doingNow || !doingNow.draft) return;
+    const left = doingNow.draft.length - (doingNow.shown || 0);
+    if (left <= 0) return;
+    doingNow.shown = (doingNow.shown || 0) + (calm() ? left : Math.max(1, Math.ceil(left / 14)));
+    for (const box of document.querySelectorAll('.doing-draft')) {
+      box.hidden = false;
+      box.textContent = doingNow.draft.slice(0, doingNow.shown);
+      box.parentElement?.classList.add('drafting');
+    }
+    draftFrame = requestAnimationFrame(draftPace);
+  }
   function doingSet(m) {
     if (!doingNow) return;
+    if (typeof m.draft === 'string' && m.draft && m.draft !== doingNow.draft) {
+      if (!m.draft.startsWith((doingNow.draft || '').slice(0, doingNow.shown || 0))) doingNow.shown = 0;
+      doingNow.draft = m.draft.slice(0, 2000);
+      if (!draftFrame) draftPace();
+    }
     const words = typeof m.words === 'string' && m.words.trim() ? m.words.trim().slice(0, 40) : doingNow.words;
     const who = typeof m.who === 'string' ? m.who.slice(0, 20) : doingNow.who;
     const changed = words !== doingNow.words;

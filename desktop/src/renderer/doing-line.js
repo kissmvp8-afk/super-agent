@@ -2,7 +2,10 @@
 // 「总管正在做什么」: one quiet line under the conversation while a coordinator works out its answer: a breathing dot, what it is
 // doing now in plain words (sent by the computer: doing.js, as assistant:doing / coordinator:doing) and, after a few seconds, how
 // long it has been. A new line slides in softly over the old one; the same line is never redrawn, so nothing flickers.
-// DoingLine.make({ label, words }) gives { el, set({ words, who }), stop() }; the element is kept and moved, never rebuilt.
+// DoingLine.make({ label, words }) gives { el, set({ words, who, draft }), stop() }; the element is kept and moved, never rebuilt.
+// draft: what the 总管 is saying, while it is still writing it (reply-draft.js). It shows above the line and types itself out, a
+// little behind the AI, so pieces arriving in bursts still read as one steady hand (2026-12-11).
+// Typing pace: the shown text catches up with what has arrived, faster the further behind it is.
 ((root, factory) => {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.DoingLine = factory();
@@ -16,7 +19,33 @@
     return Math.floor(s / 60) + ' 分' + (s % 60 ? ' ' + (s % 60) + ' 秒' : '');
   }
 
-  function make({ label = '', words = '正在理解你的意思', start = Date.now() } = {}) {
+  // typer(box) gives { set(text) }: box shows text as if typed, catching up with what has arrived (faster the further behind it is).
+  // set gives false when there is nothing new to show.
+  function typer(box) {
+    let target = '', shown = 0, frame = null;
+    const pace = () => {
+      frame = null;
+      const left = target.length - shown;
+      if (left <= 0) return;
+      shown += calm() ? left : Math.max(1, Math.ceil(left / 14));
+      box.textContent = target.slice(0, shown);
+      frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(pace) : setTimeout(pace, 16);
+    };
+    return {
+      set(text) {
+        const t = String(text || '');
+        if (!t || t === target) return false;
+        if (!t.startsWith(target.slice(0, shown))) shown = 0;   // the AI started over (a second try): type the new words afresh
+        target = t;
+        if (!frame) pace();
+        return true;
+      },
+      get text() { return target; },
+    };
+  }
+
+  // showDraft: false where the line sits by the input box (the project's 总管 types its answer into the conversation instead)
+  function make({ label = '', words = '正在理解你的意思', start = Date.now(), showDraft = true } = {}) {
     const doc = document;
     const el = doc.createElement('div');
     el.className = 'doing';
@@ -40,7 +69,16 @@
     const time = doc.createElement('span');
     time.className = 'doing-time';
     row.append(dot, box, time);
-    el.append(from, row);
+    const draftBox = doc.createElement('div');
+    draftBox.className = 'doing-draft';
+    draftBox.hidden = true;
+    el.append(from, ...(showDraft ? [draftBox] : []), row);
+    const typing = typer(draftBox);
+    function draft(text) {
+      if (!showDraft || !typing.set(text)) return;
+      draftBox.hidden = false;
+      el.classList.add('drafting');
+    }
 
     let current = words, who = '', stopped = false;
     const tick = () => {
@@ -51,6 +89,7 @@
 
     function set(next = {}) {
       if (stopped) return;
+      if (typeof next.draft === 'string' && next.draft) draft(next.draft);
       if (next.who && next.who !== who && label) {
         who = next.who;
         from.textContent = label + ' · ' + who;
@@ -76,5 +115,5 @@
     return { el, set, stop, get words() { return current; } };
   }
 
-  return { make, seconds };
+  return { make, seconds, typer };
 });

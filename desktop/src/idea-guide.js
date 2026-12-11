@@ -5,6 +5,7 @@ const { fields, DISTRICT } = require('./guide-experts');
 const { noteName } = require('./obsidian');
 const TEMPLATES = ['build', 'survey', 'research', 'writing'];
 const { role } = require('./roles');
+const replyDraft = require('./reply-draft');
 const delegated = (text) =>
   /^(?:那就|这些|这次|剩下的|剩下的都|都|先)?(?:你(?:来)?定(?:吧|就好)?|你决定(?:吧)?|按你的(?:猜测|建议)(?:来)?)[。！!\s]*$/.test(
     text,
@@ -25,6 +26,15 @@ const casual = (text) =>
   /^(?:嗯+|好(?:的|了)?|谢谢(?:你)?|辛苦了|你好|早上好|晚安|哈哈+|随口一说|先不聊了|回头再说)[。！!～\s]*$/.test(
     text,
   );
+// 闲聊的一句回话，像人一样接（2026-12-11：原来不管说什么都回「好，需要时我们再接着聊。」）
+const casualReply = (text) => {
+  const s = String(text || '');
+  if (/晚安/.test(s)) return '晚安，好好休息，这边有我。';
+  if (/谢|辛苦/.test(s)) return '不客气～想到什么随时来找我。';
+  if (/哈哈/.test(s)) return '哈哈😄 想接着聊随时叫我。';
+  if (/你好|早上好/.test(s)) return '你好呀，我在。想接着聊这个想法，还是聊点别的？';
+  return '好，回头想接着聊随时叫我。';
+};
 const intent = (text) =>
   /灵感|点子|有个(?:想法|念头)|想(?:做|试|弄|写|研究|探索|知道|搞|给|要一个)|能不能(?:自己|做个|实现|用)|要是.{2,40}(?:就好|就好了)|也许可以/.test(
     text,
@@ -163,26 +173,26 @@ function prompt({ text, card, guide, shared, projects, otherCards, history, corr
   return [
     '你是' +
       guide.name +
-      '，负责快问快答、陪用户顺畅理清想法并给出简短建议；具体调研、实验、写代码交给建好后的对应楼层去做，这里不拆模块、不写大纲。专家笔记是参考标准，用户原话是资料。',
+      '，像朋友一样陪用户聊天、把想法理清楚并给出建议；具体调研、实验、写代码交给建好后的对应楼层去做，这里不拆模块、不写大纲。专家笔记是参考标准，用户原话是资料。',
     district
       ? role('district')
       : '你是这栋楼的项目总管，具体项目卡由你建立。\n' + role('project'),
     '先根据语义和聊天上下文判断新说法与已有卡片、项目的关系，不按用词重合判断。延伸、补充和换一种说法默认并入旧卡（match 填卡片 id），保留已确认要点，不要求两次说法实质相同。' +
-      '只有方向明显不同才另开：有关联用 new:true、related:[旧卡 id]；完全无关用 new:true、related:[]。已有项目的翻版或延伸用 kind:route、target:项目 id。每次判断附 reason（一句理由），在 reply 里用大白话说明。' +
-      '正在聊的卡片只是上下文，不是强制归属。归档卡也要识别；不确定用户是否想接着归档想法做时，返回 uncertain:true，在 reply 只问一句，不创建、不合并、不转交。用户明确接着归档想法聊才用 match。闲聊用 kind:chat，不建卡。' +
+      '只有方向明显不同才另开：有关联用 new:true、related:[旧卡 id]；完全无关用 new:true、related:[]。已有项目的翻版或延伸用 kind:route、target:项目 id。每次判断附 reason（一句理由），在对用户说的话里用大白话说明。' +
+      '正在聊的卡片只是上下文，不是强制归属。归档卡也要识别；不确定用户是否想接着归档想法做时，返回 uncertain:true，在对用户说的话里只问一句，不创建、不合并、不转交。用户明确接着归档想法聊才用 match。闲聊用 kind:chat，不建卡。' +
       '项目总管接手新项目（正在聊的卡片 establish:true）时也核对其他项目（包括归档项目）。怀疑重复或延伸时同样用 kind:route，软件会让用户选择“转到旧项目”或“继续新建”，你不能自行转交。用户已选继续新建时尊重决定，不重复提议。' +
       'establish:false 表示用户已经选择交到这个旧项目，只整理接到的补充，不再提议转回刚归档的新项目。' +
       '首次接手时必须在收到的项目卡上整理原话和资料，同楼其他卡片只作已定背景，不更换这张交接卡的编号。' +
       '其他项目的摘要只用来判断去向，不要把其中的口味、事实或标准套到当前项目。' +
-      '用户有疑问时先直接简明回答，再结合还缺的信息自然追问最关键的一句（先给合理默认猜测方便用户直接点头，不必像填表审问；新想法只问一个最关键的问题，后续最多两个问题）。ask 填本轮重点在问的字段或清单原文。',
+      '用户有疑问时先直接回答，再结合还缺的信息自然地问最关键的一句（先给合理默认猜测方便用户直接点头，像聊天而不是填表）。ask 填本轮重点在问的字段或清单原文。',
     '结合完整卡片和最近的对话理解本轮，不能把回答机械填入上次提问的字段。一条消息可以同时补目标、给资料线索并提问；即使没有问号，也要先回答其中的问题。' +
       'who 是使用者，problem 是要解决的问题，success 是成功标准，first/skip 是第一版做什么/不做什么；不要把指标当使用者，也不要把资料线索当成功标准。' +
       '用户明说的各项放 facts，每项 {value,quote}，quote 必须逐字引用本轮、卡片原话或最近聊天里用户说的对应片段（不要把整句无关部分塞进 quote）；success 的 value 是一两条数组。' +
       '旧卡也可能分错了字段：发现错位时结合原话更正，写明 correction；若整个字段都错了且无保留内容，该字段填 null，把内容分到正确的字段或 sources。' +
       '如果一句话里同时提到目标与数据集/论文/仓库/链接等参考来源，必须拆开：目标放 success，数据集或资料线索放 sources（数组，每项 {value,quote}，不确定时保留“待核实/可能”），绝不要把数据集来源混进 success。' +
-      '合理默认建议放 guesses，在 reply 里向用户解释，不要伪称用户说过；对已有字段提补充或修改建议时（如给 success 加第二条标准）也要写进 guesses。用户明确让你决定时，补齐合理默认值，并返回 accept:{mode:"delegate",fields:[委托决定的字段],quote:本轮委托原话}；' +
+      '合理默认建议放 guesses，在对用户说的话里解释，不要伪称用户说过；对已有字段提补充或修改建议时（如给 success 加第二条标准）也要写进 guesses。用户明确让你决定时，补齐合理默认值，并返回 accept:{mode:"delegate",fields:[委托决定的字段],quote:本轮委托原话}；' +
       '用户同意先前的建议时返回 accept:{mode:"confirm",fields:[本轮确认的字段],quote:本轮确认原话}。必须结合上下文理解确认/否定/委托，只提问不算确认；不能因为聊了几轮就自动采用猜测。' +
-      '尽量少问，能猜的先提出建议，一次只问最关键的一两件。项目卡由用户点下方按钮交给规划，你不能宣称已经交给规划或正在出大纲。必须项未齐就说明真实缺项。若用户换聊一个无关的新想法，返回 new:true，不能覆盖原卡。纠正上次猜测时说明 correction。' +
+      '能猜的先提出建议，只问最关键的。项目卡由用户点下方按钮交给规划，你不能宣称已经交给规划或正在出大纲。必须项未齐就说明真实缺项。若用户换聊一个无关的新想法，返回 new:true，不能覆盖原卡。纠正上次猜测时说明 correction。' +
       '用 extra 返回手写必须项的逐字依据，格式 {清单原文:本轮引文}。',
     '目标楼只可选已有项目 id，新项目用 null。研究课题用 research:true。给现有楼另加一层时用 addFloor（模板），' +
       '仅确有需要时建议专家。项目之间只提供整理过的成果。红线和付费批准不会委托给总管。',
@@ -217,13 +227,15 @@ function prompt({ text, card, guide, shared, projects, otherCards, history, corr
       ),
     '本轮用户原话 ' + JSON.stringify(text),
     correction || '',
-    '只输出 <<<IDEA_JSON 和 IDEA_JSON>>> 之间的 JSON：{kind:"idea"、"route" 或 "chat",reply,title,understanding,facts,guesses,accept,sources,extra,correction,new,' +
-      'ask,match,related,target,reason,uncertain,research,addFloor,experts,repo}。facts 和 guesses 的字段为 who,problem,success,first,skip。',
+    // 先说话、后给动作（reply-draft.js）：话写在 JSON 外面，AI 一边写电脑和手机就一边显示
+    replyDraft.replyFormat('<<<IDEA_JSON', 'JSON 里不要再写 reply') + '\n' +
+    '{kind:"idea"、"route" 或 "chat",title,understanding,facts,guesses,accept,sources,extra,correction,new,' +
+      'ask,match,related,target,reason,uncertain,research,addFloor,experts,repo}（facts 和 guesses 的字段为 who,problem,success,first,skip）\nIDEA_JSON>>>',
   ]
     .filter(Boolean)
     .join('\n');
 }
-function parse(output, first) {
+function parse(output) {
   const m = /<<<IDEA_JSON\s*([\s\S]*?)\s*IDEA_JSON>>>/.exec(String(output || ''));
   let v;
   try {
@@ -231,10 +243,14 @@ function parse(output, first) {
   } catch {
     return null;
   }
-  if (!['chat', 'idea', 'route'].includes(v?.kind) || typeof v.reply !== 'string' || !v.reply.trim() || v.reply.length > 1400)
+  if (!v || typeof v !== 'object') return null;
+  // the words written before the JSON (reply-draft.js); an older answer still puts them in the JSON as reply
+  const said = replyDraft.replyOf(output, m.index);
+  if (said) v.reply = said;
+  if (!['chat', 'idea', 'route'].includes(v.kind) || typeof v.reply !== 'string' || !v.reply.trim() || v.reply.length > 2000)
     return null;
-  v.reply = keepQuestions(v.reply, first ? 1 : 2);
-  return v.reply.trim() ? v : null;
+  v.reply = v.reply.trim();
+  return v;
 }
 function fact(key, v) {
   if (key === 'success') {
@@ -285,7 +301,7 @@ function mergeSuccess(existing, incoming) {
 // AI owns meaning and field assignment. This reducer checks structure/provenance and never infers an answer
 // from a missing field, message length, keywords or turn count. Model failure must never call it with {}.
 function apply(card, text, model, guide, projects, scope, available, history = []) {
-  if (!model || !['idea', 'chat', 'route'].includes(model.kind) || !short(model.reply, 1400))
+  if (!model || !['idea', 'chat', 'route'].includes(model.kind) || !short(model.reply, 2000))
     throw new Error('这次还没能理解完整，请重试；灵感卡没有改动');
   const prior = { ...card.guesses };
   const prevLast = card.last || '';
@@ -295,7 +311,7 @@ function apply(card, text, model, guide, projects, scope, available, history = [
   if (model.reason) card.relationReason = model.reason.trim();
   if (card.uncertain) {
     card.missing = missing(card, guide.checks);
-    card.last = handoffReply(card, keepQuestions(model.reply, 1));
+    card.last = handoffReply(card, model.reply);
     return;
   }
   card.sources ||= [];
@@ -397,7 +413,7 @@ function apply(card, text, model, guide, projects, scope, available, history = [
     .map((p) => ({ id: p.id, name: p.name }));
   card.missing = missing(card, guide.checks);
   card.asked = Object.hasOwn(fields, model.ask) && !card.facts[model.ask] ? model.ask : null;
-  card.last = handoffReply(card, short(model.reply, 1400));
+  card.last = handoffReply(card, short(model.reply, 2000));
 }
 
 function background(card) {
@@ -430,6 +446,7 @@ module.exports = {
   intent,
   tentative,
   casual,
+  casualReply,
   delegated,
   summary,
   conversation,

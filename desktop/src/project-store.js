@@ -378,6 +378,7 @@ class ProjectStore {
       ...(Array.isArray(entry.suggestions) && entry.suggestions.length ? { suggestions: entry.suggestions } : {}),
       ...((n => n.length ? { needs: n } : {})(require('./pending-cards').cleanCards(entry.needs))),
       ...(Array.isArray(entry.tuningApplied) && entry.tuningApplied.length ? { tuningApplied: entry.tuningApplied } : {}),
+      ...(typeof entry.memoryOffer === 'string' && clean(entry.memoryOffer, 200) ? { memoryOffer: clean(entry.memoryOffer, 200) } : {}),
       ...(entry.dedupeKey ? { dedupeKey: clean(entry.dedupeKey, 120) } : {}),
       ...(cleanLinks(entry.links).length ? { links: cleanLinks(entry.links) } : {}),
       ...(Array.isArray(entry.covers) && entry.covers.length ? { covers: entry.covers.slice(0, 30).map(k => clean(String(k), 120)) } : {}),
@@ -561,6 +562,18 @@ class ProjectStore {
       text: cardText(title, adding.length), suggestions: adding.slice(0, maxCard) });
   }
 
+  // 「记住」pressed under a coordinator reply: what the AI offered to remember (memoryOffer) becomes a project decision, once.
+  // Gives the decision kept, or null when there is nothing (left) to keep.
+  keepOffer(folder, messageId) {
+    const p = this._ensure(folder);
+    const m = p.messages.find(x => x.id === messageId && x.role === 'coordinator');
+    if (!m || !m.memoryOffer || m.memoryKept) return null;
+    this.saveMemory(folder, { addDecision: m.memoryOffer });
+    m.memoryKept = true;
+    this.save();
+    return m.memoryOffer;
+  }
+
   // Concise lines for local_planner.py preferences injection (each <= 190 chars, total compact).
   planningLines(folder, maxLines = 4) {
     const p = this.projects[folder];
@@ -643,13 +656,15 @@ class ProjectStore {
     if (p.rollingSummary) {
       sections.push('【更早对话的滚动摘要】\n' + p.rollingSummary);
     }
-    const recentChat = p.messages.filter(m => m.role !== 'report').slice(-14);
+    // Enough of the recent conversation that the coordinator remembers what it just said and asked (2026-12-11: replies cut at
+    // 300 characters made it lose its own last answer and ask again).
+    const recentChat = p.messages.filter(m => m.role !== 'report').slice(-20);
     const recentReports = p.messages.filter(m => m.role === 'report').slice(-8);
     if (recentReports.length) {
       sections.push('【近期工人汇报】\n' + recentReports.map(m => '- ' + clean(m.text, 160)).join('\n'));
     }
     if (recentChat.length) {
-      sections.push('【近期项目总管对话】\n' + recentChat.map(m => (m.role === 'user' ? '用户：' : '总管：') + clean(m.text, 300)).join('\n'));
+      sections.push('【近期项目总管对话】\n' + recentChat.map(m => (m.role === 'user' ? '用户：' + clean(m.text, 500) : '总管：' + clean(m.text, 800))).join('\n'));
     }
     return sections.join('\n\n');
   }

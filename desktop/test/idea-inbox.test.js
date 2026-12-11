@@ -120,7 +120,7 @@ test('三轮补齐标准和第一版范围，模型不能把没说过的数字�
   await inbox.act('confirm', null, c.card);
   assert.deepEqual(planted.length, 1);
 });
-test('手改专家笔记下次生效；问题过多就地只留第一个、不再重问；漏了手写必须项不能建；归档保留整份手写正文', async (t) => {
+test('手改专家笔记下次生效；AI 怎么问就怎么说给用户（2026-12-11 松绑，不再剪掉多的问题）、不重问；漏了手写必须项不能建；归档保留整份手写正文', async (t) => {
   const { inbox, services, vault, experts } = fixture(t);
   experts.sync(vault);
   const expertDir = path.join(vault, ...experts.folder(DISTRICT, '小区总管'));
@@ -133,9 +133,9 @@ test('手改专家笔记下次生效；问题过多就地只留第一个、不�
     return marked({ ...sample(text), reply: '给谁？做啥？还有呢？' });
   };
   const a = await inbox.turn({ text: '想做个记录喝水的东西' });
-  assert.equal(prompts.length, 1, 'one AI run: the extra questions are cut, not asked for again');
+  assert.equal(prompts.length, 1, 'one AI run, not asked for again');
   assert.match(prompts[0], /我喜欢先看一张草图/);
-  assert.equal((a.reply.match(/[?？]/g) || []).length, 1);
+  assert.equal(a.reply, '给谁？做啥？还有呢？');
   const c = inbox.cards[a.card.id];
   const file = path.join(vault, 'Super Agent', '灵感箱', c.file),
     personal = '\r\n手写的段落 \t \r\n';
@@ -224,7 +224,7 @@ test('小区总管的设定来自 roles/district.md，维护注释不进提示�
   const base = { text: '我有个想法', card: null, shared: null, projects: [], otherCards: [], history: [], corrections: [] };
   const district = prompt({ ...base, guide: { id: DISTRICT, name: '小区总管' } });
   assert.match(district, /靠谱的项目顾问/);
-  assert.match(district, /不要为了建项目追问/);
+  assert.match(district, /留给项目总管去理/);
   assert.doesNotMatch(district, /<!--|改设定只改这里/);
   const project = prompt({ ...base, guide: { id: PROJECT, name: '项目总管' } });
   assert.doesNotMatch(project, /靠谱的项目顾问/);
