@@ -1349,6 +1349,82 @@
       return b;
     }));
   }
+  // ---- 白板（2026-12-11 用户：做一个入口，一点开可以自由放大）：现场标题旁一个「白板」按钮，点开铺满窗口（board.js） ----
+  let boardView = null;
+  const toneWords = { ask: '等你', active: '在做', done: '做完了', shell: '待建' };
+  const boardFull = $('board-full');
+  function openBoard() {
+    if (!boardFull || !state.project) return;
+    renderBoard();
+    const entry = $('board-entry')?.getBoundingClientRect();
+    boardFull.hidden = false;
+    // it grows out of the entry it was opened from
+    if (entry && !window.Motion?.calm()) {
+      boardFull.style.transformOrigin = Math.round(entry.left + entry.width / 2) + 'px ' + Math.round(entry.top + entry.height / 2) + 'px';
+      boardFull.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'scale(1)' }],
+        { duration: window.Motion?.ms('slow') || 400, easing: window.Motion?.ease('out') || 'ease-out' });
+    }
+    boardView?.focus();
+  }
+  function closeBoard() {
+    if (!boardFull || boardFull.hidden) return;
+    const done = () => { boardFull.hidden = true; $('board-entry')?.focus({ preventScroll: true }); };
+    if (window.Motion?.calm()) { done(); return; }
+    boardFull.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.96)' }],
+      { duration: window.Motion?.ms('exit') || 220, easing: window.Motion?.ease('in') || 'ease-in' }).onfinish = done;
+  }
+  $('board-entry')?.addEventListener('click', openBoard);
+  $('board-close')?.addEventListener('click', closeBoard);
+  $('board-in')?.addEventListener('click', () => boardView?.zoomBy(1.2));
+  $('board-out')?.addEventListener('click', () => boardView?.zoomBy(1 / 1.2));
+  $('board-zoom')?.addEventListener('click', () => boardView?.zoomTo(1));
+  $('board-fit')?.addEventListener('click', () => boardView?.fit());
+  boardFull?.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closeBoard(); } });
+  function renderBoard() {
+    if (!state.project && boardFull) boardFull.hidden = true;
+    if (!window.Board || !state.project) return;
+    if (!boardView) boardView = window.Board.mount($('board-slot'), { onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; }, onOpen: item => {
+      closeBoard();
+      const n = item.ref && ui.projectHub.querySelector('[data-id="' + CSS.escape(item.ref) + '"]');
+      if (!n) { showToast('聊天里已经找不到这一条了'); return; }
+      n.scrollIntoView({ block: 'center', behavior: window.Motion?.calm() ? 'auto' : 'smooth' });
+      n.classList.remove('room-flash'); void n.offsetWidth; n.classList.add('room-flash');
+    } });
+    const floors = (floorsData.floors || []).filter(f => !f.virtual);
+    boardView.update(state.project.folder, {
+      floors: [...floors].reverse().map(f => ({ name: f.name, template: f.template, tone: floorNavTone(f), words: toneWords[floorNavTone(f)] || '' })),
+      working: floors.filter(f => floorNavTone(f) === 'active').map(f => f.level + 'F ' + f.name + ' 在做' + (f.steps?.lead ? '：' + f.steps.lead : '')),
+    });
+    const count = $('board-count');
+    if (count) { const n = boardView.pins.length; count.hidden = !n; count.textContent = String(n); }
+  }
+  // 钉到白板: a small card flies from the message to the 白板 tab and lands there
+  function pinToBoard(node, item) {
+    if (!boardView) renderBoard();
+    if (!boardView) return;
+    boardView.pin(item);
+    renderBoard();
+    const tab = $('board-entry'), from = node.getBoundingClientRect(), to = tab?.getBoundingClientRect();
+    if (tab && to && to.width && !window.Motion?.calm()) {
+      const ghost = el('div', 'pin-ghost', item.text.slice(0, 40));
+      ghost.style.left = from.left + 'px'; ghost.style.top = from.top + 'px'; ghost.style.width = Math.min(from.width, 260) + 'px';
+      document.body.append(ghost);
+      const dx = to.left + to.width / 2 - (from.left + Math.min(from.width, 260) / 2), dy = to.top + to.height / 2 - (from.top + 20);
+      const run = ghost.animate([{ transform: 'translate(0,0) scale(1)', opacity: 1 },
+        { transform: 'translate(' + dx * .55 + 'px,' + (dy * .55 - 40) + 'px) scale(.6)', opacity: .9, offset: .55 },
+        { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.12)', opacity: 0 }],
+        { duration: window.Motion?.ms('slow', 1.6) || 640, easing: window.Motion?.ease('') || 'ease' });
+      run.onfinish = () => { ghost.remove(); tab.classList.remove('got-pin'); void tab.offsetWidth; tab.classList.add('got-pin'); };
+    } else tab?.classList.add('got-pin');
+  }
+  function pinButton(node, item) {
+    const b = el('button', 'room-pin', '📌');
+    b.type = 'button';
+    b.title = '钉到白板';
+    b.setAttribute('aria-label', '把这条钉到白板');
+    b.addEventListener('click', e => { e.stopPropagation(); pinToBoard(node, item()); b.classList.add('done'); });
+    return b;
+  }
   function renderFloors() {
     projectFiles?.render();
     const slot = $('floors-slot');
@@ -1413,6 +1489,7 @@
       defaultAi,
       customRoles: state.customRoles || [],
     });
+    renderBoard();
     renderSides();
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
@@ -7528,6 +7605,16 @@
             node.querySelector('.hub-msg-text')?.append(stamp);
           }
           last = plain ? { who, when } : null;
+          // what the 总管 or a floor said, and a card waiting on you, can be pinned to the 白板
+          if (node.classList.contains('has-ava') && node.dataset.id) {
+            node.append(pinButton(node, () => {
+              const q = node.querySelector('.decision-card .question');
+              const text = q ? q.textContent : (node.querySelector('.hub-msg-text')?.textContent || '').replace(/\d{2}:\d{2}$/, '');
+              const name = node.querySelector('.room-name')?.textContent || node.querySelector('.hub-msg-head span')?.textContent || '';
+              return { id: 'msg:' + node.dataset.id, ref: node.dataset.id, kind: q ? 'decision' : 'note', title: q ? name + ' · 等你定' : name, text,
+                tone: e.floor ? 't-' + (e.floor.template || 'build') : '' };
+            }));
+          }
           stream.append(node);
         }
         roomLast = room.length ? room[room.length - 1].key + ':' + (room[room.length - 1].ticket?.status || '') : '';

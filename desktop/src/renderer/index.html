@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="point-feedback.css">
   <link rel="stylesheet" href="chat-surface.css">
   <link rel="stylesheet" href="room.css">
+  <link rel="stylesheet" href="board.css">
 </head>
 <body>
   <header class="bar">
@@ -213,6 +214,7 @@
     <div id="building-resizer" class="side-resizer" aria-hidden="true" title="左右拖动调整整栋楼宽度"></div>
     <div class="side-head building-side-head">
       <span class="building-side-title">现场</span>
+      <button id="board-entry" class="wb-entry" type="button" aria-haspopup="dialog" aria-controls="board-full" title="打开白板：钉上来的卡片随手摆，能放大缩小">白板<span id="board-count" class="side-tab-count" hidden></span></button>
       <button id="building-close" class="icon-btn building-close" type="button" aria-controls="side-building" title="收起现场" aria-label="收起现场">»</button>
     </div>
     <div id="side-building-scroll" class="side-building-scroll">
@@ -229,6 +231,22 @@
   </div>
 
   <div id="scrim" class="scrim" hidden></div>
+  <!-- (2026-12-11) 白板: an entry beside 现场 opens it over the whole window; what you pin from the chat room is dragged anywhere,
+       the board zooms (wheel, ＋/－) and pans (drag the empty space). board.js -->
+  <section id="board-full" class="wb-full" role="dialog" aria-modal="true" aria-labelledby="board-title" hidden>
+    <header class="wb-bar">
+      <b id="board-title" class="wb-title">白板</b>
+      <span class="wb-hint">拖空白处移动 · 滚轮缩放 · 拖卡片摆放</span>
+      <div class="wb-tools">
+        <button id="board-out" class="wb-tool" type="button" aria-label="缩小">－</button>
+        <button id="board-zoom" class="wb-tool wb-zoom" type="button" title="回到 100%" aria-label="回到 100%">100%</button>
+        <button id="board-in" class="wb-tool" type="button" aria-label="放大">＋</button>
+        <button id="board-fit" class="wb-tool" type="button">全部看见</button>
+        <button id="board-close" class="wb-tool wb-close" type="button" aria-label="关上白板">×</button>
+      </div>
+    </header>
+    <div id="board-slot" class="wb-slot"></div>
+  </section>
 
   <aside id="permits" class="drawer" hidden aria-label="授权记录">
     <div class="drawer-head">
@@ -503,6 +521,7 @@
   <script src="../attachment-types.js"></script>
   <script src="chat-attachments.js"></script>
   <script src="room.js"></script>
+  <script src="board.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

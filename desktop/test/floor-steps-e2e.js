@@ -128,6 +128,25 @@ async function main() {
     assert.equal(await answer.locator('.room-ava').innerText(), '2F', 'the floor speaks with its own face');
     await page.locator('#project-hub .hub-msg.user.to-floor', { hasText: '现在进展到哪了？' }).locator('.room-at', { hasText: '@2F研究层' }).waitFor();
     assert.match(await page.locator('#input').inputValue(), /^@2F研究层 $/, 'the next sentence goes to the same floor');
+    // (2026-12-11) 白板: 📌 on the floor's answer pins it; the entry beside 现场 opens the board over the window, zooms, Esc closes
+    await answer.hover();
+    await answer.locator('.room-pin').click();
+    await page.locator('#board-count', { hasText: '1' }).waitFor();
+    await page.locator('#board-entry').click();
+    const boardCard = page.locator('#board-full .wb-card:not(.is-live)', { hasText: '实验路线图拟好了' });
+    await boardCard.waitFor();
+    await page.waitForTimeout(600);   // let it finish opening
+    assert.equal(await page.locator('#board-full .wb-card.is-live').count(), 2, 'progress and who is working are always there');
+    const before = await boardCard.boundingBox();
+    await page.mouse.move(before.x + 40, before.y + 12); await page.mouse.down();
+    await page.mouse.move(before.x + 240, before.y + 92, { steps: 6 }); await page.mouse.up();
+    const after = await boardCard.boundingBox();
+    assert.ok(after.x - before.x > 150 && after.y - before.y > 50, 'the card moved with the mouse');
+    await page.locator('#board-in').click();
+    assert.equal(await page.locator('#board-zoom').innerText(), '120%');
+    await page.waitForFunction(() => /"s":1\.2/.test(Object.entries(localStorage).filter(([k]) => k.startsWith('board.')).map(([, v]) => v).join()), null, { timeout: 3000 });
+    await page.keyboard.press('Escape');
+    await page.locator('#board-full').waitFor({ state: 'hidden' });
     const layout = await page.evaluate(() => {
       const scroller = document.getElementById('chat-scroll');
       const slot = document.getElementById('floor-steps-slot');
