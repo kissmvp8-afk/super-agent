@@ -31,6 +31,8 @@
 
 **预审与预注册**　[research-mock-review.js](../../../desktop/src/research-mock-review.js) 从[七套评分卡](../../../desktop/src/data/review-rubrics.json)生成预审要求并校验答复。`research:mock-review` 由路线图作者以外的 AI 执行，结果与方案身份保存在 `mockReviews`。`research:design-update` 可记录预审、功效或预注册的跳过理由；`research:power-calc` 保存参数与结果。`research:export-prereg` 基于 [research-method.freeze](../../../desktop/src/research-method.js) 生成 OSF / Registered Report Stage 1 的 JSON 和 Markdown，可导出匿名视图；落盘、文本清洗与勾选项配对在 [research-design-export.js](../../../desktop/src/research-design-export.js)。正式注册需向目标平台提交，本地导出保留冻结时间和当时是否已有结果。应用的调研与研究界面见 [research-design.js](../../../desktop/src/renderer/research-design.js)。
 
+**换种子复现与结束这一层**　结论里的方案可带 `newSeed:true`（代码不动、只换随机种子）或 `stop:true`（到此为止）。`newSeed` 的一轮由 [research.js](../../../desktop/src/research.js) 的 `freshSeed` 取这一层没用过的种子，经 `SUPER_AGENT_SEED` 交给训练机，`validateMetricsContract` 核对脚本回报的 seed；指标和更早一轮逐位相同、种子也相同时记 `sameAs`，结论和复核提示会说明这是重跑。`stop` 方案自动模式不会开跑，研究页选它就调用 `research:end`；停着或卡住时只要有做完的一轮（`view().canEnd`），页面也给出「够了，这一层到这里为止」。结束时的脱敏门禁 [redaction.js](../../../desktop/src/redaction.js) 对能解析的 JSON 只检查解码后的字符串，避免把补丁里 Python 的文件读写换行误判成盘符路径。测试 `research-fresh-seeds.test.js`。
+
 **导出组会简报**　研究页的按钮用 `floors:document` 的 `export-brief` 动作，将当前轮次、指标与调研进度交给 [progress-brief.js](../../../desktop/src/progress-brief.js) 的 `writeProgressBrief` 生成 HTML。
 
 **排查「训练停下了」**　从 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `research:view` 看 `state.ask`、`pivot`、最近一轮和机器信息。方向判断查 `signal`，等待设备查 `SlotLedger.claim`，已开跑查 `Machines.status`；应用重启从 `Research.restore` 检查已有作业。每房轮次保存在应用数据目录的 `research/<需求 ID>.json`。修改轮次结构时一并检查 [写作的实测证据入口](../writing/agent.md)，让旧项目、失败尝试和接手前的记录都读得回来。
