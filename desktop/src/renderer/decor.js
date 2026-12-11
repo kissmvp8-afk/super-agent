@@ -1,7 +1,7 @@
 'use strict';
 // (2026-12-11) 装饰：让界面不再是一片白。每个项目有一块自己的「门牌」，图案由名字算出来，所以同一个项目
 // 永远是同一块：窗格、条纹、拱门、水纹、圆点、屋顶六种图案，配四种颜色之一（--pool-1..4，深色模式跟着变）。
-// 只画形状，不放字；状态点仍是原来那颗，叠在门牌右下角。纯 SVG，不依赖外部文件，符合 CSP。
+// 只画形状，不放字；状态点仍是原来那颗，叠在门牌右下角。纯 SVG，不依赖外部文件，符合 CSP。手机端用同一份（tileHTML）。
 (function () {
   const NS = 'http://www.w3.org/2000/svg';
   const MOTIFS = ['windows', 'stripes', 'arches', 'waves', 'dots', 'roofs'];
@@ -68,7 +68,16 @@
     return svg;
   }
 
-  const api = { hash, motif, pool, shapes, tile, MOTIFS };
+  // 同一块门牌的 HTML 字符串，给用字符串拼页面的手机端用（mobile/app.js）
+  function tileHTML(name) {
+    const kind = motif(name);
+    const parts = shapes(kind, hash(name)).map(([tag, attrs, stroked]) => '<' + tag
+      + Object.entries(attrs).map(([k, v]) => ' ' + k + '="' + v + '"').join('')
+      + (stroked ? ' fill="none" stroke="currentColor" stroke-linecap="round"' : ' fill="currentColor"') + '/>').join('');
+    return '<svg class="deco-tile pool-' + pool(name) + '" viewBox="0 0 24 24" aria-hidden="true" data-motif="' + kind + '">' + parts + '</svg>';
+  }
+
+  const api = { hash, motif, pool, shapes, tile, tileHTML, MOTIFS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Decor = api;
 })();

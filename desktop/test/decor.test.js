@@ -48,3 +48,19 @@ test('the page loads decor.js before app.js and links decor.css', () => {
   assert.ok(at('decor.js') > 0 && at('decor.js') < at('app.js'));
   assert.ok(html.includes('<link rel="stylesheet" href="decor.css">'));
 });
+
+test('the phone gets the same tile as a string, and is served decor.js and its own decor.css', () => {
+  for (const name of ['记账小工具', 'tita 训练']) {
+    const html = Decor.tileHTML(name);
+    assert.match(html, new RegExp('^<svg class="deco-tile pool-' + Decor.pool(name) + '"'));
+    assert.ok(html.includes('data-motif="' + Decor.motif(name) + '"'));
+    assert.equal((html.match(/<(rect|path|circle) /g) || []).length, Decor.shapes(Decor.motif(name), Decor.hash(name)).length);
+  }
+  const phone = fs.readFileSync(path.join(__dirname, '../src/phone.js'), 'utf8');
+  assert.ok(phone.includes("'../renderer/decor.js'") && phone.includes("'decor.css'"));
+  const page = fs.readFileSync(path.join(__dirname, '../src/mobile/index.html'), 'utf8');
+  assert.ok(page.indexOf('<script src="decor.js"></script>') > 0 && page.indexOf('<script src="decor.js"></script>') < page.indexOf('<script src="app.js"></script>'));
+  assert.ok(page.includes('<link rel="stylesheet" href="decor.css">'));
+  const css = fs.readFileSync(path.join(__dirname, '../src/mobile/decor.css'), 'utf8');
+  for (const u of css.match(/url\([^)]*\)/g) || []) assert.match(u, /^url\("data:image\/svg\+xml,/);
+});

@@ -35,6 +35,7 @@ const PAGE_FILES = new Map([
   '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
   '../renderer/thread-links.js', '../renderer/thread-links.css',   // requests hung under the coordinator's words, and its blue pills
   '../renderer/motion.js',   // the shared motion times and curves for scripts (Web Animations), read from the page's tokens
+  '../renderer/decor.js', 'decor.css',   // each project's tile, the same pattern as on the computer; the phone's own drawings
   '../renderer/chat-surface.css',   // shared, static conversation backdrop; theme/accessibility settings come from each page
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
 const PAGE_TYPES = {

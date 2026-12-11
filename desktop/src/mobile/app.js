@@ -287,7 +287,9 @@
     const row = p => {
       const missing = p.brief?.folderMissing;
       const g = groupOf(p);
-      const mark = '<span class="ring ' + (g === 'ask' ? 'ask' : g === 'work' ? 'turning' : '') + '" aria-hidden="true"></span>';
+      const ring = '<span class="ring ' + (g === 'ask' ? 'ask' : g === 'work' ? 'turning' : '') + '" aria-hidden="true"></span>';
+      // (2026-12-11) the project's own tile, the same pattern as on the computer (renderer/decor.js), with the status ring on its corner
+      const mark = window.Decor ? '<span class="pmark" aria-hidden="true">' + window.Decor.tileHTML(p.name) + ring + '</span>' : ring;
       const line = p.archived ? '已归档' : missing ? '文件夹暂未连接' : p.total ? (p.done || 0) + ' / ' + p.total + ' 条做完' : '还没有需求';
       const tags = (p.waiting ? '<span class="wait-tag">' + p.waiting + ' 件等你</span>' : '')
         + (p.working ? '<span class="tag">' + p.working + ' 条在做</span>' : '')
@@ -396,6 +398,7 @@
     const visible = floor ? requests.filter(r => r.floor === floor.id || floor.rooms.some(room => room.id === r.id)) : requests;
     const thread = floor ? messages.filter(m => visible.some(r => r.id === m.request)) : messages;
     $('project').textContent = p ? p.name : state && state.projectId === viewing && state.project ? state.project : '项目';
+    if (window.Decor && $('project-tile')) $('project-tile').innerHTML = p ? window.Decor.tileHTML(p.name) : '';
     const queued = store.get('queue', []).filter(q => q.project === viewing && (!floor || q.floor === floor.id));
     const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
     const before = $('list').children.length;

@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="talk-break.css">
   <link rel="stylesheet" href="thread-links.css">
   <link rel="stylesheet" href="chat-surface.css">
+  <link rel="stylesheet" href="decor.css">
   <script defer src="point-feedback.js"></script>
 </head>
 <body>
@@ -72,7 +73,7 @@
     <header class="tbar hbar">
       <button id="to-projects" class="round" type="button" aria-label="所有项目"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div class="htitle">
-        <div class="hname" id="project">项目</div>
+        <div class="hrow"><span id="project-tile" class="htile" aria-hidden="true"></span><div class="hname" id="project">项目</div></div>
         <div class="link" id="link"><i></i><span>正在连接电脑…</span></div>
       </div>
       <button id="home-overview" class="round" type="button" aria-label="概览"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg></button>
@@ -154,6 +155,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="motion.js"></script>
+  <script src="decor.js"></script>
   <script src="professional-view.js"></script>
   <script src="mascots.js"></script>
   <script src="building.js"></script>
