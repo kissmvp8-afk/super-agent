@@ -273,15 +273,13 @@ window.HomeSky = (() => {
     const deckZone = el('section', 'hs-deckzone'); deckZone.setAttribute('aria-label', '等你拿主意的事');
     const deckHead = el('div', 'hs-zone-head');
     const deckTitle = el('h2', '', '等你拿主意'), deckCount = el('span', 'hs-count'), keys = el('span', 'hs-keys');
-    keys.innerHTML = '<kbd>→</kbd> 照推荐办 <kbd>←</kbd> 稍后 <kbd>↓</kbd> 展开';
+    keys.innerHTML = '<kbd>↑</kbd> 打出＝照推荐办 <kbd>↓</kbd> 稍后 <kbd>←</kbd><kbd>→</kbd> 换一张 点牌看详情';
     deckHead.append(deckTitle, deckCount, keys);
-    const deck = el('div', 'hs-deck'); deck.tabIndex = 0;
-    const swipeHint = el('div', 'hs-swipe');
-    swipeHint.append(el('span', 'l', '稍后再说'), el('span', 'r', '照推荐办'));
-    deckZone.append(deckHead, swipeHint, deck);
+    const deck = el('div', 'hs-deck hs-hand'); deck.tabIndex = 0;
+    deckZone.append(deckHead, deck);
     const liveZone = el('section', 'hs-livezone'); liveZone.setAttribute('aria-label', '正在干活');
     const liveHead = el('div', 'hs-zone-head'); liveHead.append(el('h2', '', '正在干活'), el('span', 'hs-count'));
-    const live = el('ol', 'hs-live');
+    const live = el('div', 'hs-live');
     liveZone.append(liveHead, live);
     table.append(deckZone, liveZone);
     root.append(stage, table);
@@ -337,9 +335,21 @@ window.HomeSky = (() => {
       lightTop();
       fit();
       // the city rises once, on the first drawing; later drawings (new data) only change what changed
-      if (list.length) requestAnimationFrame(() => setTimeout(() => root.classList.add('risen'), 1600));
+      if (list.length) requestAnimationFrame(() => setTimeout(() => { root.classList.add('risen'); dodge(); }, 1600));
     }
     // more buildings than fit: the whole row steps back a little (smaller), never off the edge
+    // a bell that would sit on the headline moves down beside its roof instead
+    function dodge() {
+      const words = [title, sub, tools].map(n => n.getBoundingClientRect()).filter(r => r.width);
+      for (const t of byProject.values()) {
+        const b = t.bell; if (!b) continue;
+        b.classList.remove('beside'); b.style.bottom = (t.g.H + 10) + 'px';
+        const r = b.getBoundingClientRect();
+        if (words.some(w => r.left < w.right + 8 && r.right > w.left - 8 && r.top < w.bottom + 6 && r.bottom > w.top - 6)) {
+          b.classList.add('beside'); b.style.bottom = Math.max(20, t.g.H - 40) + 'px';
+        }
+      }
+    }
     function fit() {
       for (const row of [front, back]) {
         row.style.setProperty('--k', 1);
@@ -348,8 +358,15 @@ window.HomeSky = (() => {
         for (const n of row.children) { const m = getComputedStyle(n); need += n.offsetWidth + parseFloat(m.marginLeft) + parseFloat(m.marginRight); }
         need += Math.max(0, row.children.length - 1) * (parseFloat(cs.columnGap) || 0);
         const room = row.clientWidth - pad;
-        if (need > room && room > 0) row.style.setProperty('--k', (room / need).toFixed(3));
+        let k = need > room && room > 0 ? room / need : 1;
+        // and the tallest building, with its bell, stays under the top of the sky
+        let tall = 0;
+        for (const n of row.children) { const svg = n.querySelector('svg'); if (svg) tall = Math.max(tall, Number(svg.getAttribute('height')) * (row === back ? .7 : 1) + (n.querySelector('.hs-bell') ? 44 : 12)); }
+        const up = row.getBoundingClientRect().bottom - stage.getBoundingClientRect().top;
+        if (tall > up && up > 0) k = Math.min(k, up / tall);
+        if (k < 1) row.style.setProperty('--k', k.toFixed(3));
       }
+      if (root.classList.contains('risen')) dodge();
     }
     let lastRoom = 0;
     new ResizeObserver(() => {
@@ -458,23 +475,30 @@ window.HomeSky = (() => {
         rows.push({ p, f, done, total: steps.length, doing: doing?.progressLabel || doing?.name || f.steps?.lead || f.rooms.find(r => r.running)?.words || '在做', since });
       }
       liveHead.querySelector('.hs-count').textContent = rows.length ? rows.length + ' 层' : '';
-      if (!rows.length) { live.replaceChildren(el('li', 'hs-quiet', projects.length ? '这会儿没有楼层在干活。' : '盖好楼，这里会列出每层正在做的事。')); return; }
-      live.replaceChildren(...rows.slice(0, 6).map(({ p, f, done, total, doing, since }) => {
-        const li = el('li', 'hs-lv');
-        const b = el('button', 'hs-lv-row'); b.type = 'button';
-        const dot = el('span', 'hs-lv-dot s-' + styleOf(p.name));
-        const where = el('span', 'hs-lv-where'); where.append(el('b', '', p.name), el('span', '', (f.level ? f.level + 'F ' : '') + f.name));
-        const what = el('span', 'hs-lv-what', doing);
-        const bar = el('span', 'hs-lv-bar'); const fill = el('i'); fill.style.setProperty('--p', total ? Math.max(.06, done / total) : .3); bar.append(fill);
-        const meta = el('span', 'hs-lv-meta', total ? done + ' / ' + total + ' 步' + (since ? ' · ' + (since < 60 ? since + ' 分钟' : Math.round(since / 60) + ' 小时') : '') : (since ? since + ' 分钟' : ''));
-        b.append(dot, where, what, bar, meta);
+      if (!rows.length) { live.replaceChildren(el('div', 'hs-quiet', projects.length ? '这会儿没有楼层在干活。' : '盖好楼，这里会列出每层正在做的事。')); return; }
+      live.replaceChildren(...rows.slice(0, 6).map(({ p, f, done, total, doing, since }, k) => {
+        // a card in play: face up on the table, a ring for how far along it is
+        const b = el('button', 'lv-card s-' + styleOf(p.name)); b.type = 'button';
+        b.style.setProperty('--tilt', (((hashOf(p.name + f.id) >> 5) % 5) - 2) * .5 + 'deg');
+        b.style.setProperty('--k', k);
+        const ring = sv('svg', { viewBox: '0 0 36 36', class: 'lv-ring', 'aria-hidden': 'true' });
+        sv('circle', { cx: 18, cy: 18, r: 15, pathLength: 100, class: 'lv-track' }, ring);
+        const arc = sv('circle', { cx: 18, cy: 18, r: 15, pathLength: 100, class: 'lv-arc' }, ring);
+        arc.style.setProperty('--p', total ? Math.max(.04, done / total) : .25);
+        const face = el('span', 'lv-num', total ? done + '/' + total : '…');
+        const dial = el('span', 'lv-dial'); dial.append(ring, face);
+        const top = el('span', 'lv-top'); top.append(el('span', 'lv-chip'), el('b', '', p.name));
+        const floor = el('span', 'lv-floor', (f.level ? f.level + 'F ' : '') + f.name);
+        const what = el('span', 'lv-what', doing);
+        const meta = el('span', 'lv-meta', since ? '已做 ' + (since < 60 ? since + ' 分钟' : Math.round(since / 60) + ' 小时') : '正在做');
+        b.append(top, floor, dial, what, meta);
+        b.setAttribute('aria-label', p.name + ' ' + floor.textContent + '：' + doing + (total ? '，' + done + ' / ' + total + ' 步' : ''));
         b.addEventListener('click', () => hooks.onVisit?.(p, f));
         const glow = on => { const t = byProject.get(idOf(p)); if (!t) return; t.node.classList.toggle('lifted', on); t.node.querySelector(`[data-floor="${CSS.escape(f.id)}"]`)?.classList.toggle('hover', on); };
         b.addEventListener('pointerenter', () => glow(true)); b.addEventListener('pointerleave', () => glow(false));
         b.addEventListener('focus', () => glow(true)); b.addEventListener('blur', () => glow(false));
-        li.append(b);
-        return li;
-      }), ...(rows.length > 6 ? [el('li', 'hs-quiet', '还有 ' + (rows.length - 6) + ' 层在干活')] : []));
+        return b;
+      }), ...(rows.length > 6 ? [el('div', 'hs-quiet', '还有 ' + (rows.length - 6) + ' 层在干活')] : []));
     }
 
     // ---- the deck ----
@@ -488,31 +512,41 @@ window.HomeSky = (() => {
       order = [...order.filter(id => ids.includes(id) && !later.has(id)), ...ids.filter(id => !order.includes(id) && !later.has(id)), ...[...later].filter(id => ids.includes(id))];
       for (const id of [...later]) if (!ids.includes(id)) later.delete(id);
     }
-    function cardNode(c, depth) {
-      const node = el('article', 'dk-card' + (depth ? ' under' : ' top'));
-      node.dataset.card = c.id;
-      node.style.setProperty('--depth', depth);
+    // the opened card: the big card on top, its options dealt out under it like a hand of their own
+    function sheetNodes(c) {
       const t = byProject.get(c.project);
+      const big = el('article', 'dk-big s-' + (t?.g.style || 'brick'));
+      big.append(art(c, t, true));
+      const body = el('div', 'dk-big-body');
       const tag = el('div', 'dk-tag');
-      const chip = el('span', 'dk-chip s-' + (t?.g.style || 'brick'));
-      tag.append(chip, el('b', '', c.projectName || ''), el('span', '', c.where || ''));
-      node.append(tag, el('h3', 'dk-q', c.question));
-      if (depth) return node;
+      tag.append(el('b', '', c.projectName || ''), el('span', '', c.where || ''));
+      const foot = el('div', 'dk-foot');
+      const laterBtn = el('button', 'dk-later', '稍后再说'); laterBtn.type = 'button'; laterBtn.addEventListener('click', () => putLater(c));
+      const close = el('button', 'dk-close', '收起'); close.type = 'button'; close.addEventListener('click', () => closeSheet());
+      foot.append(laterBtn, close);
+      tag.append(foot);
+      body.append(tag, el('h3', 'dk-q', c.question));
       const rec = Number.isInteger(c.recommended) && c.options[c.recommended] ? c.recommended : null;
       const why = el('div', 'dk-why');
       if (rec !== null) why.append(el('b', '', '推荐「' + c.options[rec].label + '」'), document.createTextNode(c.why ? '：' + c.why : ''));
       else why.textContent = c.why || '这件事要你判断，我不替你推荐。';
-      node.append(why);
-      const list = el('div', 'dk-options');
+      body.append(why);
+      if (c.detail) body.append(el('div', 'dk-detail', c.detail));
       const state = busy.get(c.id);
+      if (state?.error) body.append(el('div', 'dk-error', state.error));
+      big.append(body);
+      const fan = el('div', 'dk-fan');
+      const n = c.options.length;
+      fan.style.setProperty('--n', n);
       c.options.forEach((o, i) => {
         const row = el('div', 'dk-opt' + (i === rec ? ' recommended' : '') + (state?.i === i ? ' ' + state.phase : '') + (state?.phase === 'chosen' && state.i !== i ? ' faded' : ''));
+        row.style.setProperty('--r', ((i - (n - 1) / 2) * 2.2).toFixed(2) + 'deg');
+        row.style.setProperty('--i', i);
         const b = el('button', 'dk-pick'); b.type = 'button';
-        b.disabled = Boolean(state);
+        b.disabled = Boolean(state) && state.phase !== 'error';
         const w = el('span', 'dk-words');
-        const lab = el('span', 'dk-label', o.label);
-        if (i === rec) lab.append(el('span', 'dk-badge', '推荐'));
-        w.append(lab);
+        if (i === rec) w.append(el('span', 'dk-badge', '推荐'));
+        w.append(el('span', 'dk-label', o.label));
         if (o.consequence) w.append(el('span', 'dk-cons', o.consequence));
         const tick = el('span', 'dk-tick'); tick.append(mark());
         b.append(w, tick);
@@ -529,40 +563,113 @@ window.HomeSky = (() => {
           form.append(input, go); row.append(form);
           requestAnimationFrame(() => input.focus());
         }
-        list.append(row);
+        fan.append(row);
       });
-      node.append(list);
-      const foot = el('div', 'dk-foot');
-      const laterBtn = el('button', 'dk-later', '稍后再说'); laterBtn.type = 'button'; laterBtn.addEventListener('click', () => putLater(c));
-      const more = el('button', 'dk-more', c.detail ? '看完整内容' : '展开'); more.type = 'button'; more.addEventListener('click', () => expand(c));
-      foot.append(laterBtn, more);
-      tag.append(foot);   // up by the name, so the whole card fits above the input box
+      return [big, fan];
+    }
+    // ---- the hand: every decision is a playing card, fanned out on the table (2026-12-11 用户：卡牌，不是列表) ----
+    // A card's face: whose it is (the building's colour and floor, in two corners like a playing card), the question, and the
+    // recommended answer as the one thing to play. Tap the card to open it (every option, what each does, the whole story).
+    let sel = 0;
+    // the card's picture: the building it is about, standing in its own little dusk, the floor that asks lit up
+    function art(c, t, big = false) {
+      const a = el('div', 'dk-art');
+      a.append(el('i', 'dk-art-glow'), el('i', 'dk-art-stars'));
+      if (t?.g?.svg) {
+        const pic = t.g.svg.cloneNode(true);
+        pic.removeAttribute('width'); pic.removeAttribute('height');
+        pic.classList.add('dk-art-b');
+        const lv = Number((/(\d+)F/.exec(c.where || '') || [])[1]);
+        const band = Number.isFinite(lv) ? t.g.bands.find(b => b.f.level === lv) : null;
+        if (band?.f.id) pic.querySelector(`[data-floor="${CSS.escape(band.f.id)}"]`)?.classList.add('asked');
+        a.append(pic);
+      }
+      const idx = (/\d+F/.exec(c.where || '') || [''])[0];
+      if (idx) { a.append(el('b', 'dk-idx', idx)); if (!big) a.append(el('b', 'dk-idx flip', idx)); }
+      a.append(el('i', 'dk-foil'));
+      return a;
+    }
+    function faceNode(c, i, n) {
+      const t = byProject.get(c.project);
+      const node = el('article', 'dk-face s-' + (t?.g.style || 'brick') + (i === sel ? ' sel' : ''));
+      node.dataset.card = c.id;
+      const off = i - (n - 1) / 2;
+      node.style.setProperty('--off', off);
+      node.style.setProperty('--abs', Math.abs(off));
+      node.style.setProperty('--z', i === sel ? 50 : 20 - Math.round(Math.abs(off) * 2));
+      const who = el('div', 'dk-face-who');
+      who.append(el('b', '', c.projectName || ''), el('span', '', String(c.where || '').replace(/^\d+F\s*/, '')));
+      const q = el('h3', 'dk-face-q', c.question);
+      node.append(art(c, t), who, q);
+      const rec = Number.isInteger(c.recommended) && c.options[c.recommended] ? c.recommended : null;
+      const state = busy.get(c.id);
+      const play = el('div', 'dk-opt dk-play-row' + (rec !== null ? ' recommended' : '') + (state && state.i === rec ? ' ' + state.phase : ''));
+      const b = el('button', 'dk-play'); b.type = 'button';
+      b.disabled = Boolean(state) && state.phase !== 'error';
+      const words = el('span', 'dk-play-words');
+      if (rec !== null) words.append(el('small', '', '推荐'), el('b', '', c.options[rec].label));
+      else words.append(el('small', '', '要你判断'), el('b', '', '看看各个选项'));
+      const tick = el('span', 'dk-tick'); tick.append(mark());
+      b.append(words, tick);
+      b.setAttribute('aria-label', rec !== null ? '照推荐办：' + c.options[rec].label : '打开看选项');
+      b.addEventListener('click', e => { e.stopPropagation(); if (rec !== null) choose(c, rec); else expand(c); });
+      play.append(b);
+      node.append(play);
       if (state?.error) node.append(el('div', 'dk-error', state.error));
+      node.addEventListener('click', () => { if (!node.classList.contains('dragged')) expand(c); });
+      node.addEventListener('pointerenter', () => { if (sel !== i && !flying) { sel = i; markSel(); } });
       grab(node, c);
       return node;
     }
+    function markSel() {
+      [...deck.querySelectorAll('.dk-face')].forEach((n, i) => {
+        n.classList.toggle('sel', i === sel);
+        n.style.setProperty('--z', i === sel ? 50 : 20 - Math.round(Math.abs(Number(n.style.getPropertyValue('--off'))) * 2));
+      });
+      lightTop();
+    }
     function drawDeck(entering = false) {
-      const list = visible();
-      deckCount.textContent = list.length ? list.length + ' 件' : '';
+      const list = visible().slice(0, 7);
+      deckCount.textContent = visible().length ? visible().length + ' 张' : '';
       keys.hidden = !list.length;
       if (!list.length) {
         const empty = el('div', 'dk-empty');
-        empty.append(el('span', 'dk-empty-mark'), el('b', '', '都处理好了'), el('span', '', '有新的事要你拿主意，会在这里出现。'));
+        empty.append(el('span', 'dk-empty-mark'), el('b', '', '手里没有牌了'), el('span', '', '有新的事要你拿主意，会发到这里。'));
         deck.replaceChildren(empty);
+        lightTop();
         return;
       }
-      const nodes = list.slice(0, 3).map((c, i) => cardNode(c, i)).reverse();
-      deck.replaceChildren(...nodes);
-      if (sheet) {   // the opened card stands in for its place in the deck
-        const here = deck.querySelector(`.dk-card[data-card="${CSS.escape(sheet.id)}"]`);
+      sel = Math.min(sel, list.length - 1);
+      const before = new Map([...deck.querySelectorAll('.dk-face')].map(n => [n.dataset.card, n.getBoundingClientRect()]));
+      deck.style.setProperty('--n', list.length);
+      deck.replaceChildren(...list.map((c, i) => faceNode(c, i, list.length)));
+      if (sheet) {   // the opened card stands in for its place in the hand
+        const here = deck.querySelector(`[data-card="${CSS.escape(sheet.id)}"]`);
         if (here) { here.style.visibility = 'hidden'; sheet.from = here; }
       }
-      if (entering) M()?.animate(deck.querySelector('.dk-card.top'), [{ opacity: 0, transform: 'translateY(16px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 'slow', easing: 'spring' });
+      // the hand closes up: each card glides from where it was; a card new to the hand is dealt in from below
+      if (!calm()) [...deck.querySelectorAll('.dk-face')].forEach((n, i) => {
+        const was = before.get(n.dataset.card), now = n.getBoundingClientRect();
+        if (was) {
+          const dx = was.left - now.left, dy = was.top - now.top;
+          if (Math.abs(dx) + Math.abs(dy) > 1) n.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], { duration: M().ms('slow', 1.2), easing: M().ease('spring') });
+        } else if (before.size) {   // one new card joins the hand
+          n.animate([{ opacity: 0, translate: '0 60px', rotate: '6deg' }, { opacity: 1, translate: '0 0', rotate: getComputedStyle(n).rotate }],
+            { duration: M().ms('slow', 1.4), easing: M().ease('spring'), fill: 'backwards' });
+        } else if (entering) {      // the hand is dealt: the cards come up as one squared stack, then spread into a fan
+          const dx = deck.clientWidth / 2 - (n.offsetLeft + n.offsetWidth / 2);
+          n.animate([
+            { opacity: 0, translate: `${dx}px 90px`, rotate: '0deg', offset: 0 },
+            { opacity: 1, translate: `${dx}px 0px`, rotate: '0deg', offset: .38 },
+            { opacity: 1, translate: '0 0', rotate: getComputedStyle(n).rotate, offset: 1 },
+          ], { duration: M().ms('slow', 2.6), delay: M().ms('slow') + i * M().ms('stagger'), easing: M().ease('flow'), fill: 'backwards' });
+        }
+      });
       lightTop();
     }
-    // the building of the card on top gets a soft light: this is the one the card is about
+    // the building of the card in hand gets a soft light: this is the one the card is about
     function lightTop() {
-      const top = visible()[0];
+      const top = visible()[sel];
       for (const [id, t] of byProject) t.node.classList.toggle('asked', Boolean(top) && id === top.project);
     }
 
@@ -595,7 +702,7 @@ window.HomeSky = (() => {
     function redraw(entering = false) { if (sheet) fillSheet(); drawDeck(entering); }
     // the card goes home: it shrinks into the bell of its building, the bell rings once
     async function flyHome(c) {
-      const node = (sheet && sheet.box) || deck.querySelector(`.dk-card[data-card="${CSS.escape(c.id)}"]`);
+      const node = (sheet && sheet.box) || deck.querySelector(`[data-card="${CSS.escape(c.id)}"]`);
       const t = byProject.get(c.project);
       if (!node || calm()) return;
       if (sheet) {   // the city comes back into focus first, so the card is seen landing on its roof
@@ -619,47 +726,50 @@ window.HomeSky = (() => {
       }
     }
     async function putLater(c) {
-      const node = deck.querySelector(`.dk-card[data-card="${CSS.escape(c.id)}"]`);
-      if (node && !calm()) await node.animate([{ transform: node.style.transform || 'none', opacity: 1 }, { transform: 'translate(-110%, 10px) rotate(-8deg)', opacity: 0 }], { duration: M().ms('slow'), easing: M().ease('in'), fill: 'forwards' }).finished.catch(() => {});
+      const node = deck.querySelector(`[data-card="${CSS.escape(c.id)}"]`);
+      if (node && !calm()) await node.animate([{ translate: '0 0', opacity: 1 }, { translate: '0 90px', opacity: 0 }], { duration: M().ms('exit'), easing: M().ease('in'), fill: 'forwards' }).finished.catch(() => {});
       later.add(c.id); order = order.filter(id => id !== c.id); order.push(c.id);
       hooks.onLater?.(c);
       drawDeck(true);
     }
-    // swipe: right = the recommended answer, left = later
+    // drag a card: up out of the hand plays it (the recommended answer), down puts it to the back for later.
+    // It follows the finger 1:1; let go, and the distance or a flick decides.
     function grab(node, c) {
-      let start = null, dx = 0, id = null, lastX = 0, lastT = 0, v = 0;
+      let sx = 0, sy = 0, dy = 0, id = null, lastY = 0, lastT = 0, v = 0, on = false;
       node.addEventListener('pointerdown', e => {
-        if (e.button !== 0 || e.target.closest('button, input, a, details')) return;
-        start = e.clientX; dx = 0; v = 0; lastX = e.clientX; lastT = e.timeStamp; id = e.pointerId; node.setPointerCapture(id); node.classList.add('dragging');
+        if (e.button !== 0 || e.target.closest('button, input, a')) return;
+        sx = e.clientX; sy = e.clientY; dy = 0; v = 0; lastY = e.clientY; lastT = e.timeStamp; id = e.pointerId; on = true; node.classList.remove('dragged');
+        node.setPointerCapture(id);
       });
       node.addEventListener('pointermove', e => {
-        if (start === null || e.pointerId !== id) return;
-        dx = e.clientX - start;
-        if (e.timeStamp > lastT) { v = (e.clientX - lastX) / (e.timeStamp - lastT); lastX = e.clientX; lastT = e.timeStamp; }
-        node.style.transform = `translateX(${dx}px) rotate(${dx / 24}deg)`;
-        swipeHint.style.setProperty('--l', Math.max(0, Math.min(1, -dx / 120)));
-        swipeHint.style.setProperty('--r', Math.max(0, Math.min(1, dx / 120)));
+        if (!on || e.pointerId !== id) return;
+        dy = e.clientY - sy;
+        const dx = e.clientX - sx;
+        if (e.timeStamp > lastT) { v = (e.clientY - lastY) / (e.timeStamp - lastT); lastY = e.clientY; lastT = e.timeStamp; }
+        if (Math.abs(dy) + Math.abs(dx) > 6) node.classList.add('dragging', 'dragged');
+        node.style.translate = `${dx}px ${dy}px`;
       });
       const end = e => {
-        if (start === null || e.pointerId !== id) return;
-        start = null; node.classList.remove('dragging');
-        swipeHint.style.setProperty('--l', 0); swipeHint.style.setProperty('--r', 0);
+        if (!on || e.pointerId !== id) return;
+        on = false; node.classList.remove('dragging');
         const rec = Number.isInteger(c.recommended) ? c.recommended : null;
-        if ((dx > 120 || (dx > 40 && v > .6)) && rec !== null && !actOpens(c.options[rec])) { node.style.transform = ''; choose(c, rec, true); return; }
-        if (dx < -120 || (dx < -40 && v < -.6)) { putLater(c); return; }
-        const from = node.style.transform; node.style.transform = '';
-        M()?.animate(node, [{ transform: from }, { transform: 'none' }], { duration: 'slow', easing: 'spring' });
+        const from = node.style.translate; node.style.translate = '';
+        if ((dy < -110 || (dy < -40 && v < -.6)) && rec !== null) { choose(c, rec, true); return; }
+        if (dy > 90 || (dy > 30 && v > .6)) { putLater(c); return; }
+        if (from) M()?.animate(node, [{ translate: from }, { translate: '0 0' }], { duration: 'slow', easing: 'spring' });
+        setTimeout(() => node.classList.remove('dragged'), 0);
       };
       node.addEventListener('pointerup', end);
       node.addEventListener('pointercancel', end);
     }
     deck.addEventListener('keydown', e => {
-      const c = visible()[0];
+      const list = visible().slice(0, 7), c = list[sel];
       if (!c || e.target.closest('input')) return;
       const rec = Number.isInteger(c.recommended) ? c.recommended : null;
-      if (e.key === 'ArrowRight' && rec !== null) { e.preventDefault(); choose(c, rec); }
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); putLater(c); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); expand(c); }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); sel = (sel + (e.key === 'ArrowRight' ? 1 : -1) + list.length) % list.length; markSel(); }
+      else if (e.key === 'ArrowUp' && rec !== null) { e.preventDefault(); choose(c, rec); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); putLater(c); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); expand(c); }
     });
 
     // ---- the card opened up: it grows from where it lies into a large card; the city behind goes soft ----
@@ -670,20 +780,17 @@ window.HomeSky = (() => {
       if (!sheet) return;
       const c = cards.find(x => x.id === sheet.id);
       if (!c) { closeSheet(true); return; }
-      const inner = cardNode(c, 0);
-      inner.classList.add('open');
-      inner.querySelector('.dk-more')?.remove();
-      if (c.detail) { const d = el('div', 'dk-detail', c.detail); inner.insertBefore(d, inner.querySelector('.dk-options')); }
-      const close = el('button', 'dk-close', '收起'); close.type = 'button'; close.addEventListener('click', () => closeSheet());
-      inner.querySelector('.dk-foot').append(close);
-      sheet.box.replaceChildren(...inner.childNodes);
-      sheet.box.className = inner.className + ' sheet';
+      sheet.box.replaceChildren(...sheetNodes(c));
       sheet.box.dataset.card = c.id;
     }
-    function expand(c) {
+    const P = 'perspective(1600px) ';
+    const centre = r => [r.left + r.width / 2, r.top + r.height / 2];
+    // open a card the way a card is turned over: it lifts out of the hand, turns as it travels to the middle and grows,
+    // and comes face up as the big card; then its options are dealt out from under it
+    async function expand(c) {
       if (sheet || flying) return;
-      const from = deck.querySelector(`.dk-card[data-card="${CSS.escape(c.id)}"]`);
-      const box = el('article', 'dk-card top open sheet');
+      const from = deck.querySelector(`[data-card="${CSS.escape(c.id)}"]`);
+      const box = el('div', 'dk-sheet');
       box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', c.question);
       sheet = { id: c.id, box, from };
       fillSheet();
@@ -691,19 +798,41 @@ window.HomeSky = (() => {
       box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSheet(); } });
       veil.hidden = false; root.classList.add('sheeted');
       for (const [id, t] of byProject) t.node.classList.toggle('focus', id === c.project);
-      if (from) from.style.visibility = 'hidden';
       box.tabIndex = -1; box.focus({ preventScroll: true });
-      if (!from || calm()) return;
-      const a = from.getBoundingClientRect(), b = box.getBoundingClientRect();
-      const sx = a.width / b.width, sy = a.height / b.height;
-      box.animate([
-        { transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${sx}, ${sy})`, borderRadius: '18px', transformOrigin: 'top left' },
-        { transform: 'none', transformOrigin: 'top left' },
-      ], { duration: M().ms('slow', 1.25), easing: M().ease('spring') });
-      // the content does not stretch: it fades up once the card has nearly arrived
-      [...box.children].forEach((n, i) => n.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }],
-        { duration: M().ms('base'), delay: M().ms('fast') + i * M().ms('stagger'), easing: M().ease('out'), fill: 'backwards' }));
+      if (!from || calm()) { if (from) from.style.visibility = 'hidden'; return; }
+      const big = box.querySelector('.dk-big'), opts = [...box.querySelectorAll('.dk-fan > .dk-opt')];
       veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: M().ms('slow'), easing: M().ease('out') });
+      // the card in hand becomes a loose card in the air
+      const a = from.getBoundingClientRect(), w = from.offsetWidth, h = from.offsetHeight, cs = getComputedStyle(from);
+      const fly = from.cloneNode(true);
+      fly.classList.add('dk-flyer'); fly.classList.remove('sel');
+      const [ax, ay] = centre(a);
+      Object.assign(fly.style, { left: ax - w / 2 + 'px', top: ay - h / 2 + 'px', width: w + 'px', height: h + 'px', rotate: '0deg', translate: '0 0', scale: '1' });
+      document.body.append(fly);
+      from.style.visibility = 'hidden';
+      big.style.visibility = 'hidden'; opts.forEach(o => { o.style.visibility = 'hidden'; });
+      const bb = big.getBoundingClientRect(), [bx, by] = centre(bb), k = bb.height / h;
+      const r0 = cs.rotate === 'none' ? '0deg' : cs.rotate, s0 = cs.scale === 'none' ? 1 : Number(cs.scale) || 1;
+      const turn = M().ms('slow', 1.7);
+      await fly.animate([
+        { transform: `${P}translate(0, -26px) rotate(${r0}) scale(${s0})`, offset: 0 },
+        { transform: `${P}translate(0, -70px) rotate(0deg) scale(${s0 * 1.08})`, offset: .32 },
+        { transform: `${P}translate(${bx - ax}px, ${by - ay}px) rotateY(90deg) scale(${k})`, offset: 1 },
+      ], { duration: turn, easing: M().ease('flow'), fill: 'forwards' }).finished.catch(() => {});
+      fly.remove();
+      if (sheet?.box !== box) return;
+      const bigNow = box.querySelector('.dk-big'); bigNow.style.visibility = '';
+      bigNow.animate([{ transform: `${P}rotateY(-90deg)` }, { transform: `${P}rotateY(0deg)` }], { duration: M().ms('slow', 1.5), easing: M().ease('spring') });
+      bigNow.querySelector('.dk-foil')?.animate([{ translate: '-120% 0', opacity: 1 }, { translate: '220% 0', opacity: 1 }], { duration: M().ms('slow', 2), delay: M().ms('base'), easing: M().ease('out'), fill: 'backwards' });
+      // the options fan out from under the big card, one after another
+      const bc = bigNow.getBoundingClientRect();
+      [...box.querySelectorAll('.dk-fan > .dk-opt')].forEach((o, i) => {
+        o.style.visibility = '';
+        const r = o.getBoundingClientRect(), [ox, oy] = centre(r);
+        o.animate([{ translate: `${bc.left + bc.width / 2 - ox}px ${bc.bottom - 60 - oy}px`, rotate: '0deg', scale: .8, opacity: 0 },
+          { translate: '0 0', rotate: getComputedStyle(o).rotate, scale: 1, opacity: 1 }],
+        { duration: M().ms('slow', 1.3), delay: M().ms('base', .6) + i * M().ms('stagger') * 2, easing: M().ease('spring'), fill: 'backwards' });
+      });
     }
     async function closeSheet(now = false) {
       if (!sheet) return;
@@ -711,13 +840,22 @@ window.HomeSky = (() => {
       sheet = null;
       root.classList.remove('sheeted');
       for (const t of byProject.values()) t.node.classList.remove('focus');
-      const target = deck.querySelector(`.dk-card[data-card="${CSS.escape(box.dataset.card || '')}"]`) || from;
+      const target = deck.querySelector(`[data-card="${CSS.escape(box.dataset.card || '')}"]`) || from;
       if (!now && !calm() && target && target.isConnected) {
-        const a = target.getBoundingClientRect(), b = box.getBoundingClientRect();
-        veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: M().ms('exit'), easing: M().ease('in') });
-        await box.animate([{ transform: 'none', transformOrigin: 'top left' },
-          { transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width}, ${a.height / b.height})`, transformOrigin: 'top left', opacity: .6 }],
-        { duration: M().ms('slow'), easing: M().ease('out') }).finished.catch(() => {});
+        // the reverse: options gathered up, the card turns face down, and drops back into its place in the hand
+        const big = box.querySelector('.dk-big');
+        veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: M().ms('slow'), easing: M().ease('in'), fill: 'forwards' });
+        const bc = big.getBoundingClientRect();
+        [...box.querySelectorAll('.dk-fan > .dk-opt')].forEach(o => {
+          const [ox, oy] = centre(o.getBoundingClientRect());
+          o.animate([{ opacity: 1 }, { translate: `${bc.left + bc.width / 2 - ox}px ${bc.bottom - 60 - oy}px`, rotate: '0deg', scale: .8, opacity: 0 }], { duration: M().ms('exit'), easing: M().ease('in'), fill: 'forwards' });
+        });
+        await big.animate([{ transform: `${P}rotateY(0deg)` }, { transform: `${P}rotateY(90deg)` }], { duration: M().ms('exit'), delay: M().ms('fast'), easing: M().ease('in'), fill: 'forwards' }).finished.catch(() => {});
+        const [bx, by] = centre(bc), [tx, ty] = centre(target.getBoundingClientRect()), k = bc.height / target.offsetHeight;
+        box.remove();
+        target.style.visibility = '';
+        target.animate([{ transform: `${P}translate(${bx - tx}px, ${by - ty}px) rotateY(-90deg) scale(${k})` }, { transform: `${P}translate(0, 0) rotateY(0deg) scale(1)` }],
+          { duration: M().ms('slow', 1.2), easing: M().ease('out') });
       }
       box.remove(); veil.hidden = true;
       for (const a of veil.getAnimations()) a.cancel();
