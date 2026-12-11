@@ -1,0 +1,35 @@
+/* (2026-12-11, 简洁不简陋) the line icons (sprite in index.html, Icon() in icons.js): one stroke, sized by the text around them.
+   Loaded last, so these sizes win over the old glyph font sizes that are still in the older sheets. */
+.ico-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.ico { width: 16px; height: 16px; flex: none; display: inline-block; vertical-align: -3px; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+
+/* icon-only buttons: grey at rest, the text colour and a soft ground on hover (the clay accent is for where you are and the main action) */
+.icon-btn { display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px; line-height: 1; }
+.icon-btn:hover { background: var(--soft); color: var(--text); }
+.side-label .icon-btn { min-width: 24px; height: 24px; padding: 0 4px; }
+.side-label .icon-btn .ico { width: 14px; height: 14px; }
+
+/* the send arrow and the attach clip in both input boxes */
+.assistant-send .ico { width: 16px; height: 16px; stroke-width: 2; }
+.chat-file-add { display: inline-grid; place-items: center; color: var(--muted); background-image: none; }
+.chat-file-add:hover { color: var(--text); }
+.chat-file-add .ico { width: 18px; height: 18px; }
+
+/* the small × on chips and attachments */
+.memory-x, .chip-x, .floor-nav-x { display: inline-grid; place-items: center; }
+.memory-x .ico, .chip-x .ico, .floor-nav-x .ico { width: 12px; height: 12px; stroke-width: 2; }
+.chip-x { border: 0; background: none; padding: 0 2px; color: var(--muted); cursor: pointer; }
+.chip-x:hover { color: var(--text); }
+
+/* a tick in front of a delivered module */
+.delivery-check .ico { width: 14px; height: 14px; stroke-width: 2.2; vertical-align: -2px; }
+
+/* arrows that open and close the side panels */
+.building-rail-arrow .ico { width: 14px; height: 14px; }
+.scroll-bottom { display: inline-flex; align-items: center; gap: 4px; }
+.scroll-bottom .ico { width: 14px; height: 14px; }
+
+/* the 托管 status dot: a drawn dot, not a ● character that changes size with the font */
+.chip.autopilot .auto-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; font-size: 0;
+  vertical-align: 1px; }

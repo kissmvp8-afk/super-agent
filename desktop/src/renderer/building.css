@@ -2,7 +2,7 @@
    Colours come from the page's own tokens (both pages define --panel --line --text --ink-soft --muted --off --soft --accent --ok
    --wait --danger --wait-line), with the wood and skin of the pixel office kept as they are. */
 .bd-wrap { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.bd-view { position: relative; overflow: hidden; border-radius: 14px; width: 100%;
+.bd-view { position: relative; overflow: hidden; border-radius: var(--r-m); width: 100%;
   border: 1px solid color-mix(in srgb, var(--line, #e6e1d8) 85%, transparent);
   background: color-mix(in srgb, var(--soft, #f1ebe2) 70%, var(--bg, #f7f5f0));
   box-shadow: var(--rim, inset 0 1px 0 rgba(255, 255, 255, .45));
@@ -10,7 +10,7 @@
 .bd-view.instant, .bd.instant { transition: none; }
 .bd { position: absolute; left: 0; top: 0; width: 868px; transform-origin: 0 0; transition: transform var(--motion-slow, 400ms) var(--ease, ease); }
 
-.bd-room { position: absolute; border: 2px solid color-mix(in srgb, var(--line, #e6e1d8) 60%, #c9b49a); border-radius: 9px; cursor: pointer;
+.bd-room { position: absolute; border: 2px solid color-mix(in srgb, var(--line, #e6e1d8) 60%, #c9b49a); border-radius: var(--r-s); cursor: pointer;
   background: repeating-conic-gradient(color-mix(in srgb, var(--soft, #f1ebe2) 55%, var(--panel, #fdfcfa)) 0 25%, var(--panel, #fdfcfa) 0 50%) 0 26px / 16px 16px, var(--panel, #fdfcfa);
   box-shadow: 0 1px 3px rgba(60, 45, 30, .05);
   transition: border-color var(--motion-base, 280ms) var(--ease, ease), box-shadow var(--motion-base, 280ms) var(--ease, ease); }
@@ -21,9 +21,9 @@
 .bd-lobby, .bd-experts, .bd-meeting { cursor: default; }
 .zoomable .bd-lobby, .zoomable .bd-experts { cursor: pointer; }
 .bd-head { position: absolute; inset: 0 0 auto; height: 26px; display: flex; align-items: center; gap: 7px; padding: 0 10px; overflow: hidden;
-  background: color-mix(in srgb, var(--accent, #b5583a) 7%, var(--panel, #fdfcfa)); border-bottom: 1px solid var(--line, #e6e1d8); border-radius: 7px 7px 0 0; }
-.bd-head b { font-size: 13px; font-weight: 600; color: var(--text, #2b2926); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
-.bd-words { font-size: 11px; color: var(--muted, #77726a); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
+  background: color-mix(in srgb, var(--accent, #b5583a) 7%, var(--panel, #fdfcfa)); border-bottom: 1px solid var(--line, #e6e1d8); border-radius: var(--r-xs) var(--r-xs) 0 0; }
+.bd-head b { font-size: var(--fs-s); font-weight: 600; color: var(--text, #2b2926); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
+.bd-words { font-size: var(--fs-2xs); color: var(--muted, #77726a); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
 .bd-room[data-state="ask"] .bd-words { color: var(--wait-line, #6d87a6); }
 .bd-room[data-state="failed"] .bd-words { color: var(--danger, #a8402f); }
 .bd-lamp { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; background: var(--off, #a39e95);
@@ -54,25 +54,25 @@
 .bd-desk.away .bd-body { visibility: hidden; }
 .bd-slab { width: 60px; height: 8px; margin-top: -13px; border-radius: 2px; background: #a77f5b; box-shadow: 0 2px 0 #8a6a4a; pointer-events: none; position: relative; z-index: 0; }
 .bd-fig { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; border: 0; background: none; padding: 2px 3px; font: inherit;
-  color: inherit; cursor: pointer; border-radius: 6px; transition: background var(--motion-fast, 180ms) var(--ease, ease); }
+  color: inherit; cursor: pointer; border-radius: var(--r-xs); transition: background var(--motion-fast, 180ms) var(--ease, ease); }
 .bd-fig:hover, .bd-fig.picked { background: color-mix(in srgb, var(--accent, #b5583a) 10%, transparent); }
 .bd-fig:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #b5583a) 45%, transparent); outline-offset: 1px; }
 .bd-body { position: relative; display: grid; place-items: end center; width: 48px; height: 38px; }
 .bd-body .mascot.pixel { width: 48px; height: 36px; }
 .bd-person { width: 27px; height: 32px; }
-.bd-tag { position: relative; top: 9px; max-width: 96px; font-size: 11px; line-height: 1.3; color: var(--ink-soft, #4a4640); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.bd-tag { position: relative; top: 9px; max-width: 96px; font-size: var(--fs-2xs); line-height: 1.3; color: var(--ink-soft, #4a4640); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   padding: 0 5px; border-radius: 3px; background: color-mix(in srgb, var(--panel, #fdfcfa) 85%, transparent); }
 .bd-fig.working .bd-tag { color: var(--wait, #a77a2c); }
 .bd-room.crowded .bd-body { width: 40px; height: 32px; }
 .bd-room.crowded .bd-body .mascot.pixel { width: 40px; height: 30px; }
 .bd-room.crowded .bd-slab { width: 46px; }
-.bd-room.crowded .bd-tag { max-width: 70px; font-size: 10px; }
+.bd-room.crowded .bd-tag { max-width: 70px; font-size: var(--fs-2xs); }
 .bd-alert { position: absolute; top: -14px; left: 50%; margin-left: -8px; width: 16px; height: 16px; border-radius: 3px; display: grid; place-items: center;
-  font-size: 12px; font-weight: 700; color: #fff; background: var(--wait, #a77a2c);
+  font-size: var(--fs-xs); font-weight: 700; color: var(--accent-text, #fffaf5); background: var(--wait, #a77a2c);
   animation: bd-pop var(--motion-slow, 400ms) var(--ease-out, ease-out), bd-bob 1.6s var(--ease-flow, ease-in-out) var(--motion-slow, 400ms) infinite; }
 @keyframes bd-pop { 0% { transform: translateY(4px) scale(.5); opacity: 0; } 60% { transform: translateY(-2px) scale(1.08); opacity: 1; } 100% { transform: none; } }
 @keyframes bd-bob { 50% { transform: translateY(-2px); } }
-.bd-empty { font-size: 12px; color: var(--muted, #77726a); }
+.bd-empty { font-size: var(--fs-xs); color: var(--muted, #77726a); }
 
 /* the meeting room before the plan is approved */
 .bd-meeting .bd-table { position: absolute; left: 50%; top: 84px; width: 300px; height: 24px; margin-left: -150px; border-radius: 4px; background: #a77f5b; box-shadow: inset 0 -4px 0 #8a6a4a; }
@@ -85,16 +85,16 @@
 .bd-links { position: absolute; left: 0; top: 0; pointer-events: none; }
 .bd-links path { fill: none; stroke: var(--off, #a39e95); stroke-width: 1.5; stroke-dasharray: 4 4; }
 .bd-links path.head { fill: var(--off, #a39e95); stroke: none; }
-.bd-hall-name { position: absolute; left: 18px; font-size: 11px; color: var(--muted, #77726a); letter-spacing: 1px; pointer-events: none; }
+.bd-hall-name { position: absolute; left: 18px; font-size: var(--fs-2xs); color: var(--muted, #77726a); letter-spacing: 1px; pointer-events: none; }
 .bd-exit { position: absolute; bottom: -2px; left: 50%; width: 56px; height: 6px; margin-left: -28px; border-radius: 3px 3px 0 0;
   background: color-mix(in srgb, var(--soft, #f1ebe2) 70%, var(--bg, #f7f5f0)); }
-.bd-exit-name { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); font-size: 10px; color: var(--muted, #77726a); white-space: nowrap; }
+.bd-exit-name { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); font-size: var(--fs-2xs); color: var(--muted, #77726a); white-space: nowrap; }
 
 /* walking, talking, flying: over the rooms, in the building's own coordinates */
 .bd-walker { position: absolute; left: 0; top: 0; z-index: 8; pointer-events: none; }
 .bd-flip { display: block; }
-.bd-bubble { position: absolute; z-index: 9; max-width: 180px; padding: 5px 9px; font-size: 12px; line-height: 1.45; color: var(--text, #2b2926);
-  background: var(--panel, #fdfcfa); border: 1px solid var(--line, #e6e1d8); border-radius: 10px; box-shadow: 0 4px 14px rgba(60, 45, 30, .08);
+.bd-bubble { position: absolute; z-index: 9; max-width: 180px; padding: 5px 9px; font-size: var(--fs-xs); line-height: 1.45; color: var(--text, #2b2926);
+  background: var(--panel, #fdfcfa); border: 1px solid var(--line, #e6e1d8); border-radius: var(--r-s); box-shadow: 0 4px 14px rgba(60, 45, 30, .08);
   pointer-events: none; transform: translate(-50%, -100%); animation: bd-bubble var(--motion-base, 280ms) var(--ease-out, ease-out); }
 .bd-bubble.knock { font-weight: 600; color: #8a6a4a; background: color-mix(in srgb, #a77f5b 14%, var(--panel, #fdfcfa)); }
 .bd-bubble.out { opacity: 0; transition: opacity var(--motion-exit, 260ms) var(--ease-in, ease-in); }
@@ -105,13 +105,13 @@
 
 /* the phone: zoom chips over the building, what a tap says under it */
 .bd-chips { position: absolute; bottom: 10px; right: 10px; z-index: 10; display: flex; gap: 6px; }
-.bd-chip { border: 1px solid var(--line, #e6e1d8); background: var(--panel, #fdfcfa); color: var(--ink-soft, #4a4640); font: inherit; font-size: 12px;
+.bd-chip { border: 1px solid var(--line, #e6e1d8); background: var(--panel, #fdfcfa); color: var(--ink-soft, #4a4640); font: inherit; font-size: var(--fs-xs);
   padding: 4px 11px; border-radius: 999px; cursor: pointer; box-shadow: var(--rim, inset 0 1px 0 rgba(255, 255, 255, .45)), 0 2px 8px rgba(60, 45, 30, .08);
   transition: transform var(--motion-fast, 180ms) var(--ease, ease), background-color var(--motion-fast, 180ms) var(--ease, ease), border-color var(--motion-fast, 180ms) var(--ease, ease); }
 .bd-chip:active { transform: scale(.95); }
 .bd-chip.main { background: var(--text, #2b2926); color: var(--panel, #fdfcfa); border-color: var(--text, #2b2926); }
 .bd-chip:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #b5583a) 45%, transparent); outline-offset: 2px; }
-.bd-info { font-size: 13px; line-height: 1.6; color: var(--ink-soft, #4a4640); }
+.bd-info { font-size: var(--fs-s); line-height: 1.6; color: var(--ink-soft, #4a4640); }
 
 /* a page's own rules for its icons (the phone draws line icons: no fill, a stroke, 22px) do not reach these drawings */
 .bd svg { stroke: none; stroke-width: 0; }

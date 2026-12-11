@@ -139,7 +139,8 @@
       const drawChips = () => {
         filesRow.replaceChildren(...supplyDraft.files.map((rel, idx) => {
           const chip = el('span', 'material-chip', rel);
-          const del = button('×', '', () => { supplyDraft.files.splice(idx, 1); drawChips(); syncSubmit(); });
+          const del = button('', 'chip-x', () => { supplyDraft.files.splice(idx, 1); drawChips(); syncSubmit(); });
+          del.append(window.Icon ? window.Icon('x') : '×');
           del.setAttribute('aria-label', '移除 ' + rel);
           chip.append(del);
           return chip;

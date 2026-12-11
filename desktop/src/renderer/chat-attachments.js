@@ -37,7 +37,7 @@ window.ChatAttachments = (() => {
     const name = document.createElement('span');
     name.className = 'ref-name'; name.textContent = item.name; name.title = item.name;
     const x = document.createElement('button');
-    x.type = 'button'; x.className = 'memory-x'; x.textContent = '×';
+    x.type = 'button'; x.className = 'memory-x'; x.append(window.Icon ? window.Icon('x') : '×');
     x.setAttribute('aria-label', '移除 ' + item.name);
     x.addEventListener('click', remove);
     box.append(icon, name, x);

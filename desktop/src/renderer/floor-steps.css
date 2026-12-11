@@ -43,7 +43,7 @@
 /* (2026-12-03) the plan in one sentence, how long each step took, steps the plan gained, a click to the request */
 .fsteps-lead { margin: 6px 0 2px; font-size: var(--fs-m, 14px); line-height: 1.55; color: var(--text); overflow-wrap: anywhere; }
 .fsteps-lead[hidden] { display: none; }
-.fsteps-changed { flex: none; margin-left: auto; padding: 0 8px; border-radius: var(--r-pill, 999px); font-size: 11px; line-height: 18px;
+.fsteps-changed { flex: none; margin-left: auto; padding: 0 8px; border-radius: var(--r-pill, 999px); font-size: var(--fs-2xs); line-height: 18px;
   color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .fsteps-changed[hidden] { display: none; }
 .fsteps-changed:not([hidden]) + .fsteps-count { margin-left: 0; }
@@ -51,12 +51,12 @@
 .fs-time:empty { display: none; }
 .fs-step.wait .fs-time { color: var(--accent); }
 .fs-step.stuck .fs-time { color: var(--danger); }
-.fs-new { display: none; margin-left: 6px; padding: 0 6px; border-radius: var(--r-pill, 999px); font-size: 11px; line-height: 17px;
+.fs-new { display: none; margin-left: 6px; padding: 0 6px; border-radius: var(--r-pill, 999px); font-size: var(--fs-2xs); line-height: 17px;
   vertical-align: 1px; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); text-decoration: none; }
 .fs-step.fresh .fs-new { display: inline-block; }
 .fs-step.fresh:not(.done) .fs-text { animation: fs-arrive 1.2s var(--ease-out, ease) 1; }
 .fsteps-list:has(.can-jump) { margin-inline: -6px; padding-inline: 6px 2px; overflow-x: hidden; }
-.fs-step.can-jump { cursor: pointer; border-radius: 8px; margin: 0 -6px; padding: 2px 6px;
+.fs-step.can-jump { cursor: pointer; border-radius: var(--r-s); margin: 0 -6px; padding: 2px 6px;
   transition: background-color var(--motion-fast, .15s) var(--ease, ease), color var(--motion-base, .24s) var(--ease, ease); }
 .fs-step.can-jump:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
 .fs-step.can-jump:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
@@ -82,15 +82,15 @@
 
 /* the decision buttons on a floor's conversation and in 待你处理 (the board's own, neighborhood.css, are inside its dialog) */
 .city-decide { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 0 10px; }
-.city-decide p { flex-basis: 100%; margin: 0; font-size: 13px; line-height: 1.55; color: var(--ink-soft, var(--text)); }
+.city-decide p { flex-basis: 100%; margin: 0; font-size: var(--fs-s); line-height: 1.55; color: var(--ink-soft, var(--text)); }
 :is(.floor-said, .attention-list) .city-decide-btn { min-height: 32px; padding: 4px 14px; border: 1px solid var(--line); border-radius: 999px;
-  background: var(--panel); color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+  background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-s); cursor: pointer;
   transition: background-color var(--motion-fast, .15s) var(--ease, ease), border-color var(--motion-fast, .15s) var(--ease, ease); }
 :is(.floor-said, .attention-list) .city-decide-btn:hover { border-color: color-mix(in srgb, var(--text) 30%, var(--line)); }
 :is(.floor-said, .attention-list) .city-decide-btn.main { background: var(--text); color: var(--panel); border-color: var(--text); }
 :is(.floor-said, .attention-list) .city-decide-btn:disabled { opacity: .5; cursor: default; }
 .city-decide-input { flex: 1 1 220px; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 4px 12px; border: 1px solid var(--line);
-  border-radius: 999px; background: var(--bg, var(--panel)); color: var(--text); font: inherit; font-size: 13px; }
+  border-radius: 999px; background: var(--bg, var(--panel)); color: var(--text); font: inherit; font-size: var(--fs-s); }
 .city-decide-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus, transparent); }
 .attention-list li > .city-decide { padding: 2px 12px 10px; }
 
@@ -109,10 +109,10 @@
 /* actions and lobby link layout inside the right-side building drawer */
 .fl-acts { display: flex; gap: 8px; align-items: center; flex: none; opacity: .72; transition: opacity var(--motion-fast, .15s) var(--ease, ease); }
 .fl-floor:hover .fl-acts, .fl-floor:focus-within .fl-acts, .fl-floor.on .fl-acts { opacity: 1; }
-.fl-acts .link { font-size: 12px; white-space: nowrap; }
+.fl-acts .link { font-size: var(--fs-xs); white-space: nowrap; }
 .fl-acts .fl-remove { color: var(--muted); }
 .fl-acts .fl-remove:hover { color: var(--danger); }
-.fl-roof .fl-lobby-link { margin-right: auto; font-size: 12px; color: var(--muted); }
+.fl-roof .fl-lobby-link { margin-right: auto; font-size: var(--fs-xs); color: var(--muted); }
 .fl-roof .fl-lobby-link:hover { color: var(--accent); }
 
 /* pinned one-line floor switcher: always visible above the scroll without squeezing the conversation */
