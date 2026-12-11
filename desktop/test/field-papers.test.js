@@ -325,6 +325,10 @@ test('experimental figures must occur with their unit in the cited original; one
   assert.match(fp.checkMeasurements({...judged(''),suggestion:'已测 0.6 米，因此建议调参'},notes,''), /0.6 米/);
   assert.equal(fp.checkMeasurements({...judged(''),suggestion:'建议设 0.6 米的门槛'},notes,''), '');
   assert.match(fp.checkMeasurements(judged('行程 5 cm [1]'),[{excerpt:'Speed was 5 cm/s.'}],' '), /5 cm/);
+  // a figure the person gave in the goal, or one that stands in a read source when the sentence names none, is traceable
+  assert.equal(fp.checkMeasurements(judged('每集最多 500 步'),notes,'CartPole 每集最多 500 步，要达到 475 分'), '');
+  assert.equal(fp.checkMeasurements(judged('受外力时制动距离为 2.80 米'),notes,''), '');
+  assert.match(fp.checkMeasurements(judged('制动距离为 3.1 米'),notes,''), /3\.1 米/);
 });
 
 test('larger literature budgets refill a small cache and keep usable results if another query fails', async () => {

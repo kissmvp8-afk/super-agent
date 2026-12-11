@@ -457,8 +457,17 @@ class Documents extends FloorRuns {
     this.save(s);
     const ticket = await this.manager.literature(s, { text: s.surveySearch.question, why: '核对调研方向后再交给下一层' });
     s.step = 'draft';
+    if (ticket.status === 'declined') {
+      // The floor's own lookup came back empty (a site it could not read, nothing found). That is a finding, not a dead end:
+      // the comparison goes on with what was read and marks the point as unverified (2026-12-11 实测: the survey sent itself a
+      // 文献单, turned it down because a link could not be opened, and then stopped).
+      s.surveySearch.used = true;
+      s.feedback = '补查「' + s.surveySearch.question + '」没有拿到可读的原文（' + String(ticket.decision || '没有找到').slice(0, 200) + '）。'
+        + '请只用已经读到的材料重新比较，把这一点写成「待验证」，不要据此下结论，也不要再换个说法索要同一份材料。已补查：' + JSON.stringify(s.surveySearchHistory || []);
+      this.save(s);
+      return true;
+    }
     if (ticket.status !== 'done') {
-      if (ticket.status === 'declined') throw Error('调研还缺资料：' + ticket.decision);
       s.status = 'waiting'; s.waitingForTicket = true;
       this.save(s);
       return false;

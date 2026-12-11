@@ -159,11 +159,13 @@ function validateMetricsContract(data, {
   }
 
   // 4. Independent seed echo contract when SUPER_AGENT_SEED was explicitly assigned
-  if (Number.isInteger(expectedSeed) && data?.seed !== expectedSeed) {
+  // A run that trained several seeds itself (seedRuns) answers for the assigned one when that seed is among them.
+  const reportedSeeds = Array.isArray(data?.seedRuns) && data.seedRuns.length ? data.seedRuns.map(s => s.seed) : [data?.seed];
+  if (Number.isInteger(expectedSeed) && !reportedSeeds.includes(expectedSeed)) {
     issues.push({
       code: 'seed-mismatch',
       message: '本轮指定随机种子 SUPER_AGENT_SEED=' + expectedSeed + '，但评估结果报告的 seed 为 '
-        + (data?.seed ?? '空') + '。请让训练与评估脚本读取 SUPER_AGENT_SEED 并写入 super_agent_metrics.json 的 seed 字段。',
+        + (reportedSeeds.filter(x => x != null).join('、') || '空') + '。请让训练与评估脚本读取 SUPER_AGENT_SEED 并写入 super_agent_metrics.json 的 seed 字段。',
     });
   }
 

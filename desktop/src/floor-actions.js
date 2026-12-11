@@ -1139,9 +1139,22 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         if (readme?.excerpt) repoItem.abstract = [repoItem.abstract, 'README 节选：' + readme.excerpt].filter(Boolean).join('\n').slice(0, 2400);
       }));
       onStage({ stage: 'read', found: found.found, total: found.papers.length, read: 0, down: found.down });
-      const notes = await fp.studyInPasses({ goal: s.goal, papers: found.papers, signal, ai: light,
-        read: url => require('./public-document').readOfficial(url, 0, true, signal),
-        onRead: (read, total) => onStage({ stage: 'read', found: found.found, total, read, down: found.down }) });
+      // Papers this survey already read in an earlier try are not read again (2026-12-11 实测: 「继续这一步」 started the reading
+      // over and the earlier batch was lost). The notes are kept per request beside its documents, read ones only.
+      const readFile = path.join(dataDir, 'documents', s.request + '-已读论文.json');
+      const paperKey = p => require('./research-evidence').sourceKey(p.link || p.title);
+      let earlier = {};
+      try { earlier = JSON.parse(fs.readFileSync(readFile, 'utf8')) || {}; } catch { /* nothing read yet */ }
+      const studyOnce = async (papers, extra) => {
+        const reuse = papers.filter(p => earlier[paperKey(p)]).map(p => earlier[paperKey(p)]);
+        const fresh = papers.filter(p => !earlier[paperKey(p)]);
+        const got = await fp.studyInPasses({ goal: s.goal, papers: fresh, signal, ai: light,
+          read: url => require('./public-document').readOfficial(url, 0, true, signal), ...extra });
+        for (const n of got) if (n.depth !== '未读到' && (n.link || n.title)) earlier[paperKey(n)] = n;
+        try { fs.mkdirSync(path.dirname(readFile), { recursive: true }); writeStateJson(readFile, Object.fromEntries(Object.entries(earlier).slice(-120))); } catch { /* best-effort */ }
+        return [...reuse, ...got];
+      };
+      const notes = await studyOnce(found.papers, { onRead: (read, total) => onStage({ stage: 'read', found: found.found, total, read, down: found.down }) });
       onScreen(notes);
       const watched = [...found.papers];
       // Fetch OpenReview peer-review weaknesses for top OpenReview hits to surface real experimental flaws.
@@ -1205,8 +1218,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
           ]);
           const fresh = extra.papers;
           watched.push(...fresh);
-          const more = await fp.studyInPasses({ goal: s.goal, papers: fresh, signal, ai: light,
-            read: url => require('./public-document').readOfficial(url, 0, true, signal), onRead: () => {} });
+          const more = await studyOnce(fresh, { onRead: () => {} });
           onScreen(more);
           for (const note of more) {
             const key = require('./research-evidence').sourceKey(note.link || note.title);

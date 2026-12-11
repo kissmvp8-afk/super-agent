@@ -638,6 +638,12 @@
     root.addEventListener('mouseleave', () => { tipCard.hidden = true; });
     root.addEventListener('scroll', () => { tipCard.hidden = true; }, true);
 
+    // A topic's three floors each carry the whole 课题 in their goal (research-topic.js): on the card the quoted 课题 reads 「课题」
+    // and the rest is cut to a line, so the cards do not repeat one long paragraph (2026-12-11 实测).
+    function shortGoal(goal) {
+      const g = String(goal || '').replace(/「[^」]{12,}」/g, '「课题」').trim();
+      return g.length > 30 ? g.slice(0, 29) + '…' : g;
+    }
     function floorWords(f) {
       if (f.pendingReopen) return '下楼补单等你确认：' + f.pendingReopen.note;
       if (f.relayDraft && !f.requests.length) return '已从「' + f.relayDraft.fromFloorName + '」接棒，点下面即可直接开干';
@@ -649,9 +655,9 @@
         if (run) return run.step === 'run' ? '训练在跑' : '在做';
         if (items.length) return '做了 ' + items.reduce((s, x) => s + x.rounds, 0) + ' 轮实验';
       }
-      if (f.state === 'shell') return f.goal || '还没开工';
+      if (f.state === 'shell') return shortGoal(f.goal) || '还没开工';
       const n = f.requests.length;
-      return (f.goal ? f.goal + ' · ' : '') + (n ? n + ' 条需求' : '还没有需求');
+      return (f.goal ? shortGoal(f.goal) + ' · ' : '') + (n ? n + ' 条需求' : '还没有需求');
     }
 
     function addForm() {
@@ -798,7 +804,9 @@
         const text = el('span', 'fl-text');
         const name = el('span', 'fl-name');
         name.append(el('b', '', f.name), el('span', 'fl-chip', f.templateName), el('span', 'fl-state', STATE[f.state] || ''));
-        text.append(name, el('span', 'fl-what', floorWords(f)));
+        const what = el('span', 'fl-what', floorWords(f));
+        if (f.goal) what.title = f.goal;
+        text.append(name, what);
         b.append(el('span', 'fl-level', f.level + 'F'), text);
         b.addEventListener('click', () => onSelect(data.selected === f.id ? null : f.id));
         head.append(b);

@@ -43,6 +43,8 @@
 /* (2026-12-03) the plan in one sentence, how long each step took, steps the plan gained, a click to the request */
 .fsteps-lead { margin: 6px 0 2px; font-size: var(--fs-m, 14px); line-height: 1.55; color: var(--text); overflow-wrap: anywhere; }
 .fsteps-lead[hidden] { display: none; }
+.fsteps-go { margin-left: 8px; font-size: var(--fs-s, 13px); }
+.fsteps-go[hidden] { display: none; }
 .fsteps-changed { flex: none; margin-left: auto; padding: 0 8px; border-radius: var(--r-pill, 999px); font-size: var(--fs-2xs); line-height: 18px;
   color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .fsteps-changed[hidden] { display: none; }

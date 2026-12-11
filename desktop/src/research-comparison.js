@@ -48,7 +48,8 @@ function samples(state, r, cohort) {
   if (r.step !== 'decided' || r.critique?.verdict !== 'ok' || r.expertProblems?.length || shortPilot(state, r) ||
       !r.comparison?.evaluator || r.comparison.scope !== cohort || !eligibleRun(state, r)) return new Map();
   const trials = (r.expertTrials || []).filter(t => t.comparable && t.commit === r.trace.commit);
-  return new Map([...trials, { seed: r.trace.seed, metrics: r.data.metrics }]
+  const own = r.data.seedRuns?.length ? r.data.seedRuns : [{ seed: r.trace.seed, metrics: r.data.metrics }];
+  return new Map([...trials, ...own]
     .map(t => [t.seed, t.metrics[state.roadmap.optimization.key]]));
 }
 const improves = (candidate, incumbent, direction) => direction === 'min' ? candidate < incumbent : candidate > incumbent;
