@@ -175,6 +175,18 @@ function cardsFor(items, rawItems = []) {
   return (items || []).slice(0, MAX_CARDS).map(it => cardFor(it, byId.get(it.request))).filter(c => c && c.options.length);
 }
 
+// 首页牌桌（renderer/home-sky.js）：所有项目里待你处理的事，每件一张卡片，带上是哪个项目（看板已按要紧程度排好）。
+// raw 是 listProjects 的项目（带 items），用来找每件事那条需求里的决定卡片。最多 MAX_HOME 张。
+const MAX_HOME = 12;
+function homeCards(items, raw = []) {
+  const byId = new Map();
+  for (const p of raw || []) for (const r of p.items || []) byId.set(r.id, r);
+  return (items || []).slice(0, MAX_HOME).map(it => {
+    const c = cardFor(it, byId.get(it.request));
+    return c && c.options.length ? { ...c, project: it.project || null, projectName: words(it.projectName || '', 40) } : null;
+  }).filter(Boolean);
+}
+
 // 卡片上面那句话；手机只看得到字，所以每件事和推荐也写进字里。
 function replyFor(cards, total = cards.length, lead = '', where = '') {
   const at = where ? where + '这一层' : '';
@@ -221,4 +233,4 @@ function cleanCards(list) {
 // 问的是某一层（「研究层在等我决定什么」）：只留这一层的；没点名哪一层（scope 为空）就是整个项目。
 const onFloor = (items, scope) => (items || []).filter(i => !scope || i.floor === scope.id);
 
-module.exports = { MAX_CARDS, isPendingAsk, onFloor, cardFor, cardsFor, replyFor, mentionsPending, cleanCards };
+module.exports = { MAX_CARDS, MAX_HOME, isPendingAsk, onFloor, cardFor, cardsFor, homeCards, replyFor, mentionsPending, cleanCards };

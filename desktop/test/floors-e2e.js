@@ -181,7 +181,7 @@ async function main() {
     };
 
     // 1. The project page: a building with one floor (everything as before), 「加高一层」 on the roof.
-    await page.getByText('有什么新想法？').waitFor();
+    await page.locator('#home .hs-title').waitFor();
     // Both clients read the live ledgers. Clearing one ticket removes only its building's flag.
     await page.evaluate(() => window.superAgent.setBudget(0));
     const top=page.locator('#attention-button');
@@ -220,7 +220,7 @@ async function main() {
     await shot('三栋楼的旗子.png');
     await districtDialog.locator('.city-flag[title^="乙楼"]').click();
     const group=page.locator('.city-group:focus'); assert.match(await group.innerText(),/乙楼/);
-    await group.locator('button.city-entry').click(); await page.getByRole('button',{name:'暂不重开'}).first().click();
+    await group.locator('button.city-entry').click(); await page.getByRole('button',{name:'暂不重开'}).and(page.locator(':visible')).first().click();   // the home deck has one too, hidden now
     await page.getByRole('button',{name:'待你处理 3',exact:true}).waitFor();
     assert.equal((await sameEntries()).length,3);
     await page.locator('#nav-home').click(); await page.locator('.city-preview').click();

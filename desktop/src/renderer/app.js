@@ -126,6 +126,35 @@
     onRename: api.setDistrictName ? name => api.setDistrictName(name) : null,   // 小区改名：存在电脑上，手机同步
     // 公告栏上直接拍板（研究回头、会审分歧、专家草稿、失联训练止损）；答完条目由电脑撤下
     onDecide: api.researchPivot && api.reviewChoice ? decideOnBoard : null });
+  // The home page is the city (home-sky.js): the skyline of every project and the deck of what waits for you, one card each with
+  // the recommended answer (pending-cards.js homeCards, in projects:list). It draws whatever the district draws, so it rides on
+  // neighborhood.update.
+  const homeSky = window.HomeSky ? window.HomeSky.mount(ui.homeHero, {
+    onVisit(p, f) { const room = (f?.roomCount ?? f?.rooms?.length) === 1 ? f.rooms[0] : null; goTo(p.folder || p.id, room?.id, f?.id); },
+    onDecide: decideHome,
+    onLater: c => { if (district.items.some(x => x.id === c.id)) markSeen([c.id]); },
+  }) : null;
+  if (homeSky) {
+    homeSky.tools.append($('neighborhood'), $('home-ideas'), ui.homeNudge);
+    const drawCity = neighborhood.update;
+    neighborhood.update = (list, snap) => { drawCity(list, snap); homeSky.update({ projects: list, cards: snap?.cards || [] }); };
+  }
+  // A card answered on the home deck: the same three ways as the cards in the 总管's conversation (chooseNeed).
+  async function decideHome(c, i, reason) {
+    const o = c.options[i], a = o?.act, live = district.items.find(x => x.id === c.id);
+    if (!a || a.do === 'open') {
+      if (live) { markSeen([live.id]); await openAttention(live); }
+      else if (c.request) openById(c.request);
+      return 'open';
+    }
+    if (a.do === 'answer' && a.why && !reason) return 'reason';
+    if (a.do === 'answer') await api.answerDecision(c.request, a.card, a.choice, reason);
+    else if (!live) throw new Error('这件事已经变了，打开「待你处理」看看现在的样子');
+    else { await decideOnBoard(live, a.value); return 'done'; }   // decideOnBoard refreshes by itself
+    await refresh();
+    await loadProjects();
+    return 'done';
+  }
   if (api.onDistrictName) api.onDistrictName(name => { district = { ...district, name }; neighborhood.update(projectsCache, district); });
   let projectsCache = [];
   let projectsLoaded = false;
