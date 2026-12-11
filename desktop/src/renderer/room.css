@@ -10,7 +10,7 @@
 /* who said it: the floor's number in its colour, then its name (and which AI) */
 .room-floor { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .room-level { display: inline-grid; place-items: center; min-width: 22px; height: 18px; padding: 0 4px; border-radius: var(--r-xs);
-  font: 700 11px/1 var(--font-mono); color: var(--panel); background: var(--floor-c); }
+  font: 700 var(--fs-2xs)/1 var(--font-mono); color: var(--panel); background: var(--floor-c); }
 .hub-msg.floor { align-self: flex-start; padding: 2px 2px; }
 .hub-msg.floor .hub-msg-head { justify-content: flex-start; }
 .hub-msg.floor.asks { align-self: stretch; max-width: none; }
@@ -35,7 +35,7 @@
 .mention-item { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0;
   border-radius: var(--r-s); background: none; color: var(--text); font: inherit; font-size: var(--fs-s); text-align: left; cursor: pointer; }
 .mention-item.on, .mention-item:hover { background: color-mix(in srgb, var(--floor-c) 11%, var(--soft)); }
-.mention-badge { display: grid; place-items: center; height: 22px; border-radius: var(--r-xs); font: 700 11px/1 var(--font-mono); color: var(--panel); background: var(--floor-c); }
+.mention-badge { display: grid; place-items: center; height: 22px; border-radius: var(--r-xs); font: 700 var(--fs-2xs)/1 var(--font-mono); color: var(--panel); background: var(--floor-c); }
 .mention-note { font-size: var(--fs-xs); color: var(--muted); }
 
 /* the decision card (2026-12-11 用户：照 Claude 的决定卡片；推荐也标清楚). One line per option: the option in bold, what happens
@@ -56,7 +56,7 @@
 .decision-card.room-card:not(.done) .decision-option:not(.picking) .decision-pick:disabled { opacity: .7; }   /* busy: the answer is on its way */
 .decision-words { display: grid; gap: 2px; min-width: 0; }
 .decision-label { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: var(--fs-m); }
-.decision-badge { padding: 0 7px; border-radius: var(--r-pill); font-size: 11px; font-weight: 600; line-height: 18px; color: var(--ok);
+.decision-badge { padding: 0 7px; border-radius: var(--r-pill); font-size: var(--fs-2xs); font-weight: 600; line-height: 18px; color: var(--ok);
   background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .decision-card.room-card .consequence { font-size: var(--fs-s); line-height: 1.5; color: var(--muted); }
 .decision-option.recommended .decision-pick { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
@@ -121,9 +121,9 @@
 .room-face { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-left: -3px; padding: 0; border: 0;
   border-radius: var(--r-pill); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-s); cursor: pointer; }
 .room-face:first-child { margin-left: 0; }
-.room-face-pic { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font: 700 11px/1 var(--font-mono);
+.room-face-pic { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font: 700 var(--fs-2xs)/1 var(--font-mono);
   color: var(--panel); background: var(--floor-c, var(--ink-soft)); box-shadow: 0 0 0 2px var(--bg); }
-.room-face.coord .room-face-pic { font: 600 13px/1 var(--font-serif, serif); }
+.room-face.coord .room-face-pic { font: 600 var(--fs-s)/1 var(--font-serif, serif); }
 .room-face.on { margin-left: 4px; padding-right: 10px; background: color-mix(in srgb, var(--floor-c) 12%, transparent); }
 .room-face.on:first-child { margin-left: 0; }
 .room-face.on .room-face-pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--floor-c); }
@@ -136,9 +136,9 @@
 .room-face:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* a speaker's face on the left of its words */
-.room-ava { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font: 700 12px/1 var(--font-mono);
+.room-ava { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font: 700 var(--fs-xs)/1 var(--font-mono);
   color: var(--panel); background: var(--floor-c, var(--ink-soft)); }
-.room-ava.coord { font: 600 15px/1 var(--font-serif, serif); }
+.room-ava.coord { font: 600 var(--fs-m)/1 var(--font-serif, serif); }
 .hub-msg.has-ava { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 12px; align-content: start; max-width: 88%; }
 .hub-msg.has-ava > * { grid-column: 2; }
 .hub-msg.has-ava > .room-ava { grid-column: 1; grid-row: 1 / span 12; align-self: start; margin-top: 2px; }
@@ -170,13 +170,13 @@
 #side-building .fl-floor.is-folded { border-width: 1px; box-shadow: none; background: var(--panel); }
 #side-building .fl-floor.is-folded .fl-what, #side-building .fl-floor.is-folded .fl-chip, #side-building .fl-floor.is-folded .fl-state { display: none; }
 #side-building .fl-floor.is-folded .fl-floor-head { background: transparent; padding: 8px 10px; }
-.fl-fold-done { flex: none; font-size: 11px; color: var(--ok); white-space: nowrap; }
-.fl-fold-idle { flex: none; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.fl-fold-done { flex: none; font-size: var(--fs-2xs); color: var(--ok); white-space: nowrap; }
+.fl-fold-idle { flex: none; font-size: var(--fs-2xs); color: var(--muted); white-space: nowrap; }
 #side-building .fl-lobby-strip.is-folded { border-width: 1px; background: var(--panel); }
 #side-building .floor-steps-slot .fsteps { margin-top: 10px; }
 /* 现场's floor numbers are the same round faces as in the chat room's head */
 #side-building .fl-floor-main { grid-template-columns: 26px 1fr; }
-#side-building .fl-level { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 50%; font-size: 11px;
+#side-building .fl-level { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 50%; font-size: var(--fs-2xs);
   color: var(--panel); background: var(--floor-c, var(--ink-soft)); }
 #side-building .fl-floor.shell .fl-level { color: var(--floor-c, var(--muted)); background: transparent; box-shadow: inset 0 0 0 1.5px var(--floor-c, var(--muted)); }
 #side-building .fl-floor.on .fl-level { color: var(--panel); background: var(--floor-c, var(--accent)); }
@@ -203,7 +203,7 @@
 .hub-msg.has-ava.cont > .hub-msg-text { border-top-left-radius: var(--r-l); }
 .hub-msg.user.cont { border-top-right-radius: var(--r-l); }
 /* the time, inside the bubble at the bottom right */
-.room-time { float: right; margin: 6px 0 -4px 12px; font-size: 11px; line-height: 1.6; color: var(--muted); font-variant-numeric: tabular-nums; opacity: .8; }
+.room-time { float: right; margin: 6px 0 -4px 12px; font-size: var(--fs-2xs); line-height: 1.6; color: var(--muted); font-variant-numeric: tabular-nums; opacity: .8; }
 .hub-msg.user .room-time { margin-left: 8px; }
 .talk-break { margin: 18px 0 4px; }
 
