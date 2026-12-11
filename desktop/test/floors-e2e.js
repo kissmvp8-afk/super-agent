@@ -175,7 +175,7 @@ async function main() {
     const say = async words => {
       await page.locator('#input').fill(words);
       await page.locator('#send').click();
-      await page.waitForFunction(() => document.querySelector('#input').value === '' && !document.querySelector('#composer-doing:not([hidden])'));
+      await page.waitForFunction(() => !/\S/.test(document.querySelector('#input').value.replace(/^@\S+\s*/, '')) && !document.querySelector('#composer-doing:not([hidden])'));
     };
 
     // 1. The project page: a building with one floor (everything as before), 「加高一层」 on the roof.
@@ -315,8 +315,9 @@ async function main() {
       await api.setProfessional(folder, data.floors.find(f => f.template === 'research').id, false);
     }, project);
     await page.locator('.fl-floor.t-research .fl-floor-main').click();
-    assert.match(await page.locator('#input').getAttribute('placeholder'), /直接和「研究层」说/);
-    await page.locator('#input').fill('让 tita 在 1 米/秒下刹车距离小于 0.5 米');
+    // (2026-12-11) one chat room: picking a floor puts its @ at the start of the box, and what follows goes to that floor
+    assert.match(await page.locator('#input').inputValue(), /^@\d+F研究层 $/);
+    await page.locator('#input').fill(await page.locator('#input').inputValue() + '让 tita 在 1 米/秒下刹车距离小于 0.5 米');
     await page.locator('#send').click();
     await page.locator('.message .text', { hasText: '1 米/秒下刹车距离' }).waitFor();
     await page.locator('.message button').first().click();
@@ -392,7 +393,7 @@ async function main() {
     }
     async function submitOn(template, goal) {
       await page.locator('.fl-floor.t-' + template + ' .fl-floor-main').first().click();
-      await page.locator('#input').fill(goal);
+      await page.locator('#input').fill(await page.locator('#input').inputValue() + goal);
       await page.locator('#send').click();
       await page.locator('.message').filter({ has: page.getByText(goal, { exact: true }) }).getByRole('button').first().click();
     }
@@ -559,7 +560,7 @@ async function main() {
     const intakeFloors=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
     assert.deepEqual(intakeFloors.map(f=>f.template),['survey','research','writing']);
     await page.locator('.fl-floor.t-research .fl-floor-main').click();
-    const nextGoal='接着做下一次距离评估';await page.locator('#input').fill(nextGoal);await page.locator('#send').click();
+    const nextGoal='接着做下一次距离评估';await page.locator('#input').fill(await page.locator('#input').inputValue()+nextGoal);await page.locator('#send').click();
     await page.locator('.message .text',{hasText:nextGoal}).waitFor();
     const req=await page.evaluate(async goal=>(await window.superAgent.listRequests()).find(r=>r.text===goal),nextGoal);
     const live=await waitState(id=>window.superAgent.researchView(id),req.id,v=>v.ask?.kind==='roadmap');

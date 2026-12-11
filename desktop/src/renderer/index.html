@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="research-charts.css">
   <link rel="stylesheet" href="point-feedback.css">
   <link rel="stylesheet" href="chat-surface.css">
+  <link rel="stylesheet" href="room.css">
 </head>
 <body>
   <header class="bar">
@@ -142,7 +143,7 @@
         <div class="composer-row">
           <input id="ref-picker" type="file" multiple hidden>
           <button id="ref-add" type="button" class="link chat-file-add" aria-label="添加文件或图片" title="添加文件或图片">＋</button>
-          <textarea id="input" rows="1" maxlength="20000" aria-keyshortcuts="Enter" placeholder="想做什么、问进度，直接说就行（可以拖入文件和图片）"></textarea>
+          <textarea id="input" rows="1" maxlength="20000" aria-keyshortcuts="Enter" placeholder="想做什么直接说，句首打 @ 交给某一层"></textarea>
           <button id="send" class="assistant-send composer-send" type="submit" title="发送（回车发送，Shift + 回车换行）" aria-label="发送" disabled>↑</button>
         </div>
         <span id="error" class="error" role="alert"></span>
@@ -501,6 +502,7 @@
   <script src="app-update.js"></script>
   <script src="../attachment-types.js"></script>
   <script src="chat-attachments.js"></script>
+  <script src="room.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

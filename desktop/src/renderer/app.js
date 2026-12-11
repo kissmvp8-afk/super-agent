@@ -987,6 +987,8 @@
     ui.projectsError.textContent = '';
     try {
       if (!state.project || state.project.folder !== folder) await api.switchProject(folder);
+      // the @ typed for the last project's floor does not carry over
+      if (!floor && window.Room.parse(ui.input.value, floorsData.floors).mention) ui.input.value = window.Room.address(ui.input.value, null, floorsData.floors);
       selectedFloor = floor;
       if (!floor) { hubOpen = true; hubTab = 'chat'; lastHubKey = ''; }
       atHome = false;
@@ -1117,10 +1119,8 @@
 
   const seenMessages = new Set();   // only a message that is new rises in; redrawing the list must not replay it (no flicker)
   function renderMessages(items) {
-    const talkFloor = state.project && !atHome ? pickedFloor() : null;
-    const turns = floorTurns(talkFloor);
-    const sig = JSON.stringify([items.map(i => [i.id, i.text, i.plain, i.outline, i.work, (floorOf.get(i.id) || {}).research ? floorOf.get(i.id).research[i.id] : null]),
-      talkFloor ? talkFloor.id : null, turns.map(t => [t.key, t.ticket && t.ticket.needsDetail, t.ticket && t.ticket.needsMaterial, t.ticket && t.ticket.decision])]);
+    // (2026-12-11) what is said to a floor is in the project's one chat room now (renderProjectHub), not under its requests
+    const sig = JSON.stringify([items.map(i => [i.id, i.text, i.plain, i.outline, i.work, (floorOf.get(i.id) || {}).research ? floorOf.get(i.id).research[i.id] : null])]);
     if (sig === messagesSig) return;
     messagesSig = sig;
     const firstDraw = seenMessages.size === 0;
@@ -1170,21 +1170,14 @@
       }
       li.append(el('div', 'text', item.text), el('div', 'state', item.plain), planRow);
       return li;
-    }), ...(opens => turns.flatMap(t => {
-      const fresh = !seenMessages.has(t.key);
-      if (fresh) arrived = true;
-      const node = floorTurnNode(talkFloor, t, fresh);
-      seenMessages.add(t.key);
-      const at = t.said ? opens(t.said) : 0;   // what was said to this floor: a wavy line with the time above each new conversation
-      return at ? [window.TalkBreak.node(at, 'li'), node] : [node];
-    }))(window.TalkBreak.walker()));
+    }));
     syncChatEmpty();
     // A new message is brought into view (gliding, unless the system asks for less motion); a redraw leaves the reader where
     // they were, even when they scrolled up to read an older one.
     if (firstDraw) scrollChatScroll(true);
     else if (arrived && follow) scrollChatScroll(Boolean(window.TalkIn));
     else ui.chatScroll.scrollTop = scrollTop;
-    window.TalkIn?.play(ui.messages, before, 'chat:' + (state.project?.folder || '') + ':' + (talkFloor ? talkFloor.id : ''), [hubStream()], ui.chatScroll);
+    window.TalkIn?.play(ui.messages, before, 'chat:' + (state.project?.folder || '') + ':' + (selectedFloor || ''), [hubStream()], ui.chatScroll);
   }
 
   // 楼层办公室：一间房是这一层的一条需求，房里坐着在做它的 AI；点房间打开那条需求（它自己的模块办公室在需求页里）
@@ -1237,9 +1230,16 @@
     floorOf.clear();
     for (const f of floorsData.floors) for (const r of f.requests) floorOf.set(r, f);
     if (selectedFloor && !floorsData.floors.some(f => f.id === selectedFloor)) selectedFloor = null;
+    // a floor opened from elsewhere (a card, 「去研究层」, a new topic): its @ goes at the start of the box, so the next sentence goes there
+    const focused = selectedFloor && floorsData.floors.find(f => f.id === selectedFloor);
+    if (focused && window.Room.parse(ui.input.value, floorsData.floors).floor !== focused.id) {
+      ui.input.value = window.Room.address(ui.input.value, focused, floorsData.floors);
+      ui.input.dispatchEvent(new Event('input'));
+    }
     renderFloors();
     drawFloorOffice();
     renderProfessionalSettings();
+    renderProjectHub();
   }
   function floorNavTone(f) {
     if (f.pendingReopen || (f.tickets || []).some(t => t.to === f.id && t.needsUser) || f.joint?.status === 'asked') return 'ask';
@@ -1248,7 +1248,16 @@
     if (f.state === 'shell') return 'shell';
     return 'active';
   }
+  // (2026-12-11) Picking a floor in the building (or 「去研究层」) puts its @ at the start of the box; the @ in the box is what the
+  // next sentence goes to, and the floor it names is the one shown (its requests, its step checklist). × or deleting the @ goes back
+  // to the project 总管.
   function selectFloor(id) {
+    const f = id && floorsData.floors.find(x => x.id === id);
+    const next = window.Room.address(ui.input.value, f || null, floorsData.floors);
+    if (next !== ui.input.value) { ui.input.value = next; updateProjectSend(); autoGrow(ui.input, 160); }
+    focusFloor(id);
+  }
+  function focusFloor(id) {
     selectedFloor = id;
     if (!id) { hubOpen = true; hubTab = 'chat'; }
     renderFloors();
@@ -1281,9 +1290,9 @@
     if (!here) { nav.replaceChildren(); return; }
     const back = el('button', 'floor-nav-pill on floor-nav-here');
     back.type = 'button';
-    back.title = '回到项目助手';
-    back.setAttribute('aria-label', '正在跟 ' + here.level + ' 楼' + here.name + '说，点一下回到项目助手');
-    back.append(el('span', 'floor-nav-dot ' + floorNavTone(here)), el('span', null, '在跟 ' + here.level + 'F ' + here.name + ' 说'), el('span', 'floor-nav-x', '×'));
+    back.title = '不 @ 了，跟项目总管说';
+    back.setAttribute('aria-label', '下一句交给 ' + here.level + ' 楼' + here.name + '，点一下改成跟项目总管说');
+    back.append(el('span', 'floor-nav-dot ' + floorNavTone(here)), el('span', null, '@' + here.level + 'F ' + here.name), el('span', 'floor-nav-x', '×'));
     back.addEventListener('click', () => selectFloor(null));
     nav.replaceChildren(back);
   }
@@ -1333,14 +1342,11 @@
     floorNote = ui.floorNote;
     if (!floorsView) {
       floorsView = window.FloorsView.mount(slot, {
-        onSelect: id => { selectedFloor = id; if (!id) { hubOpen = true; hubTab = 'chat'; } renderFloors(); messagesSig = null; if (lastItems) renderMessages(floorItems(lastItems)); },
+        onSelect: id => selectFloor(id),
         onAgentClick: (f, a) => {
           if (a.requestId && requestsById.has(a.requestId)) { openById(a.requestId); return; }
           if (f.state !== 'shell' && f.requests.length) { openFloorOffice(f.id); return; }
-          selectedFloor = f.id;
-          renderFloors();
-          messagesSig = null;
-          if (lastItems) renderMessages(floorItems(lastItems));
+          selectFloor(f.id);
         },
         onOffice: id => openFloorOffice(id),
         onInventory: async(action,input)=>{const result=await api.takeover(action,input);if(action==='confirm') await loadFloors();return result;},
@@ -1420,35 +1426,89 @@
     if (f && nearBottom && scroller) scroller.scrollTop = scroller.scrollHeight;
     requestAnimationFrame(syncScrollBottom);
   }
-  function floorTurns(f) {
-    if (!f) return [];
+  // (2026-12-11) The project's one chat room: what the project 总管 said, what every floor said (floor-talk.js), a 递单 or joint plan
+  // waiting for you as a decision card, and the 递单 floors settled between themselves as one quiet line (层之间自己解决：看得见，不打扰你).
+  const ticketWords = { asked: '已递出', accepted: '在办', running: '在办', working: '在办', waiting: '在等', done: '办完了', declined: '没接' };
+  const floorAnswered = new Map();   // a floor's card answered here: which option, until the floor's own data moves on
+  function roomFloorEntries() {
     const out = [];
-    const waiting = (f.tickets || []).filter(t => t.to === f.id && t.needsUser);
-    for (const t of waiting) out.push({ key: 'ticket:' + t.id, ticket: t });
-    if (f.joint && f.joint.status === 'asked') out.push({ key: 'joint:' + f.joint.id, joint: f.joint });
-    for (const m of (f.chat || []).slice(-30)) out.push({ key: m.id, said: m });
+    for (const f of floorsData.floors || []) {
+      for (const m of (f.chat || []).slice(-30)) out.push({ at: m.at || 0, key: m.id, floor: f, said: m });
+      for (const t of f.tickets || []) {
+        if (t.to !== f.id) continue;
+        out.push(t.needsUser ? { at: t.at || 0, key: 'ticket:' + t.id, floor: f, ticket: t } : { at: t.at || 0, key: 'handoff:' + t.id, floor: f, handoff: t });
+      }
+      if (f.joint && f.joint.status === 'asked') out.push({ at: f.joint.at || Date.now(), key: 'joint:' + f.joint.id, floor: f, joint: f.joint });
+    }
     return out;
   }
-  function floorTurnNode(f, turn, fresh) {
+  const floorTag = (f, extra) => {
+    const tag = el('span', 'room-floor t-' + (f.template || 'build'));
+    tag.append(el('span', 'room-level', f.level ? f.level + 'F' : '层'), el('span', null, f.name + (extra ? ' · ' + extra : '')));
+    return tag;
+  };
+  function roomFloorNode(e) {
+    const f = e.floor;
+    if (e.said) {
+      const m = e.said;
+      if (m.role === 'user') {   // what you said to this floor: your bubble, with the @ it went to
+        const box = el('div', 'hub-msg user to-floor');
+        box.dataset.id = m.id;
+        const text = el('div', 'hub-msg-text');
+        text.append(el('span', 'room-at t-' + (f.template || 'build'), window.Room.floorToken(f)), document.createTextNode(' ' + m.text));
+        box.append(text);
+        return box;
+      }
+      const box = el('div', 'hub-msg floor');
+      box.dataset.id = m.id;
+      const head = el('div', 'hub-msg-head');
+      head.append(floorTag(f, m.who));
+      box.append(head, el('div', 'hub-msg-text', m.text));
+      return box;
+    }
+    if (e.handoff) {   // a 递单 between floors: you see it, it does not ask you
+      const t = e.handoff, from = (floorsData.floors || []).find(x => x.id === t.from);
+      const box = el('div', 'room-handoff');
+      box.dataset.id = e.key;
+      box.append(el('span', 'room-handoff-tag', '层间递单 · 不用你管'),
+        el('span', 'room-handoff-text', (from ? window.Room.floorLabel(from) + ' → ' : '') + window.Room.floorLabel(f) + '：' + String(t.text || '').split('\n')[0]),
+        el('span', 'room-handoff-state', ticketWords[t.status] || ''));
+      return box;
+    }
+    // a 递单 or a joint plan waiting for you: the floor asks, in a decision card
     const project = projectsCache.find(p => p.folder === state.project?.folder);
     const place = { project: project ? project.cityId : undefined, floor: f.id };
-    if (turn.said) {
-      const m = turn.said, li = el('li', 'floor-said ' + (m.role === 'user' ? 'me' : 'ai') + (fresh ? ' fresh' : ''));
-      li.dataset.id = m.id;
-      if (m.role !== 'user') li.append(el('div', 'floor-said-who', f.name + (m.who ? ' · ' + m.who : '')));
-      li.append(el('div', 'text', m.text));
-      return li;
+    const box = el('div', 'hub-msg floor asks');
+    box.dataset.id = e.key;
+    const head = el('div', 'hub-msg-head');
+    head.append(floorTag(f, '@你'));
+    box.append(head);
+    const t = e.ticket;
+    const it = t ? { kind: 'ticket', ...place, ticket: t.id, needsDetail: Boolean(t.needsDetail), needsMaterial: Boolean(t.needsMaterial) }
+      : { kind: 'joint-plan', ...place, joint: e.joint.id };
+    if (t && (t.needsDetail || t.needsMaterial)) {   // these need a sentence or a file first: the row with its input box
+      box.append(el('div', 'hub-msg-text', (t.needsMaterial ? '文献递单等你补资料：' : '递单等你补一句：') + t.text));
+      if (t.needsMaterial && t.decision) box.append(el('p', 'note', t.decision));
+      if (window.Neighborhood?.decisionRow) box.append(window.Neighborhood.decisionRow(it, decideOnBoard));
+      return box;
     }
-    const li = el('li', 'floor-said ask');
-    li.dataset.id = turn.key;
-    const it = turn.ticket
-      ? { kind: 'ticket', ...place, ticket: turn.ticket.id, needsDetail: Boolean(turn.ticket.needsDetail), needsMaterial: Boolean(turn.ticket.needsMaterial) }
-      : { kind: 'joint-plan', ...place, joint: turn.joint.id };
-    li.append(el('div', 'floor-said-who', turn.ticket ? (turn.ticket.needsMaterial ? '文献递单等你补资料' : '递单等你确认') : '联合训练方案等你确认'),
-      el('div', 'text', turn.ticket ? turn.ticket.text : turn.joint.why || ''));
-    if (turn.ticket?.needsMaterial && turn.ticket.decision) li.append(el('p', 'note', turn.ticket.decision));
-    if (window.Neighborhood?.decisionRow) li.append(window.Neighborhood.decisionRow(it, decideOnBoard));
-    return li;
+    const from = t && (floorsData.floors || []).find(x => x.id === t.from);
+    const options = t
+      ? [{ label: '同意，去做', consequence: '交给' + f.name + '按这张递单去做，做完结果递回' + (from ? from.name : '上一层') + '。', value: { approve: true } },
+        { label: '不做', consequence: '递单退回，两层都照原计划继续。', value: { approve: false } }]
+      : [{ label: '同意联合训练', consequence: '几间办公室按这份方案一起训练，共用一套设置和对照。', value: true },
+        { label: '先不', consequence: '各自照原计划训练，方案留着以后再说。', value: false }];
+    const answered = floorAnswered.get(e.key);
+    box.append(window.Room.card({ id: e.key, tag: t ? (from ? from.name + ' 递来的单' : '递单') : '联合训练方案',
+      question: t ? t.text : '几间办公室一起训练？', why: (t ? t.why : e.joint.why) || '', options, recommended: 0,
+      chosen: answered ? answered.choice : null, busy: answered === 'busy',
+      onChoose: async i => {
+        floorAnswered.set(e.key, 'busy'); renderProjectHub();
+        try { await decideOnBoard(it, options[i].value); floorAnswered.set(e.key, { choice: i }); }
+        catch { floorAnswered.delete(e.key); }
+        await loadFloors();
+      } }));
+    return box;
   }
   let lastItems = null;
   const floorItems = items => {
@@ -6695,7 +6755,8 @@
   }
 
   // ---- Files and photos: one bounded draft per project/floor conversation -------------------
-  const updateProjectSend = () => { ui.send.disabled = projectFiles?.reading() || (!ui.input.value.trim() && !projectFiles?.items().length); };
+  const updateProjectSend = () => { ui.send.disabled = projectFiles?.reading()
+    || (!window.Room.parse(ui.input.value, floorsData.floors).text && !projectFiles?.items().length); };
   projectFiles = window.ChatAttachments.bind({ form: ui.composer, dropZone: ui.chat, strip: ui.composerRefs, input: ui.input,
     picker: ui.refPicker, add: ui.refAdd, key: () => (state.project?.folder || '') + '\0' + (selectedFloor || ''),
     changed: updateProjectSend, error: words => { ui.error.textContent = words; }, preview: openShot });
@@ -6770,7 +6831,7 @@
   api.onCoordinatorDoing?.(now => {
     if (!projectDoing || !now || now.folder !== state.project?.folder) return;
     projectDoing.set(now);
-    if (typeof now.draft === 'string' && now.draft && !pickedFloor()) {
+    if (typeof now.draft === 'string' && now.draft) {
       const fresh = !projectDraft;
       projectDraftBubble(now.folder).typing.set(now.draft);
       const scroller = ui.chatScroll || $('chat-scroll') || ui.messages;
@@ -6785,7 +6846,15 @@
       if (id) window.ReadTicks?.mark(document.querySelector('.hub-msg.user.pending[data-id="' + CSS.escape(id) + '"] .read-tick'), true);
     }
   });
-  ui.input.addEventListener('input', () => { updateProjectSend(); ui.error.textContent = ''; autoGrow(ui.input, 160); renderEmptyQuick(); });
+  ui.input.addEventListener('input', () => {
+    updateProjectSend(); ui.error.textContent = ''; autoGrow(ui.input, 160); renderEmptyQuick();
+    // the floor the leading @ names is the one shown; no @ is the whole project (2026-12-11: one chat room)
+    const to = window.Room.parse(ui.input.value, floorsData.floors).floor;
+    if (state.project && !atHome && (to || null) !== (selectedFloor || null)) focusFloor(to);
+  });
+  // 打 @ 弹出整栋楼：项目总管和各层，带着各层现在的样子（room.js）
+  const floorWord = f => ({ ask: '等你', done: '做完了', shell: '待建', active: '在做' })[floorNavTone(f)] || '';
+  window.Room.picker(ui.input, { list: () => window.Room.targets(floorsData.floors, floorWord), anchor: ui.composer });
   // (2026-12-03, user) Enter sends, as in every chat app; Shift+Enter starts a new line. Ctrl/⌘+Enter still sends.
   enterSends(ui.input, () => { if (!ui.send.disabled) ui.composer.requestSubmit(); });
   // 插话（2026-12-05，用户）：项目总管还在想的时候接着说，话不丢。按下发送就清空输入框、把这句画进对话（hub-stream 末尾的
@@ -6796,24 +6865,30 @@
     event.preventDefault();
     if (projectFiles.reading() || !state.project) return;
     const value = ui.input.value, files = projectFiles.items(), draftKey = projectFiles.key();
-    if (!value.trim() && !files.length) return;
-    const text = value.trim() || FILES_ONLY_QUESTION;
-    ui.input.value = '';
+    // (2026-12-11) a leading @ says who this goes to: a floor (floor-talk.js) or, with none, the project 总管
+    const to = window.Room.parse(value, floorsData.floors);
+    if (!to.text && !files.length) return;
+    const text = to.text || FILES_ONLY_QUESTION;
+    const toFloor = to.floor && floorsData.floors.find(f => f.id === to.floor);
+    ui.input.value = toFloor ? window.Room.floorToken(toFloor) + ' ' : '';   // the next sentence goes to the same place
     ui.input.style.height = '';
     ui.input.dispatchEvent(new Event('input'));
     projectFiles.clear(draftKey);
     scrollChatScroll(true);   // their own send follows the conversation, even if they were reading history
-    projectQueue.push({ text, files, draftKey, floor: selectedFloor, folder: state.project.folder });
+    projectQueue.push({ text, files, draftKey, floor: toFloor ? toFloor.id : null, folder: state.project.folder });
   });
   function pendingCoordinatorBubble(entry, queued) {   // what the person said that the 总管 has not answered yet
     const box = el('div', 'hub-msg user pending' + (queued ? ' queued' : ''));
     box.dataset.id = entry.id;
-    const words = el('div', 'hub-msg-text', entry.item.text + filesNote(entry.item.files));
+    const words = el('div', 'hub-msg-text');
+    const toFloor = entry.item.floor && floorsData.floors.find(f => f.id === entry.item.floor);
+    if (toFloor) words.append(el('span', 'room-at t-' + (toFloor.template || 'build'), window.Room.floorToken(toFloor)), document.createTextNode(' '));
+    words.append(document.createTextNode(entry.item.text + filesNote(entry.item.files)));
     if (window.ReadTicks) words.append(window.ReadTicks.node(queued ? false : Boolean(entry.item.seen)));
     box.append(words);
     if (queued) {
       const row = el('div', 'talk-queued-note');
-      row.append(el('span', null, '等总管说完就接着处理'), link('撤回', () => {
+      row.append(el('span', null, '等上一句答完就接着处理'), link('撤回', () => {
         const back = projectQueue.drop(entry.id);
         if (back && !ui.input.value.trim()) { ui.input.value = back.text; ui.input.dispatchEvent(new Event('input')); ui.input.focus(); }
         if (back?.files?.length) projectFiles.restore(back.files, back.draftKey);
@@ -6827,7 +6902,7 @@
     const folder = state.project?.folder;
     const entry = projectQueue.currentEntry(), now = entry?.item;
     return [...(now && !now.answered && now.folder === folder ? [pendingCoordinatorBubble(entry, false)] : []),
-      ...(projectDraft && projectDraft.folder === folder && !pickedFloor() ? [projectDraft.el] : []),
+      ...(projectDraft && projectDraft.folder === folder ? [projectDraft.el] : []),
       ...projectQueue.waiting().filter(e => e.item.folder === folder).map(e => pendingCoordinatorBubble(e, true))];
   }
   function renderComposerQueue() {   // with a floor picked the 总管's conversation is hidden: show them above the box instead
@@ -6838,7 +6913,7 @@
       box.setAttribute('aria-label', '还没回的话');
       ui.composer.prepend(box);
     }
-    const bubbles = pickedFloor() ? pendingCoordinatorBubbles() : [];
+    const bubbles = [];   // (2026-12-11) one chat room: what is waiting shows in the room itself, whoever it went to
     const before = window.TalkIn?.snap(box);
     const scope = 'queue:' + (state.project?.folder || '') + ':' + (selectedFloor || '');
     if (!box.children.length) window.TalkIn?.freshIds(scope, []);
@@ -6873,7 +6948,7 @@
       if (res.hub) projectHub = res.hub;
       if (!sent && !res.floorReply) { hubOpen = true; hubTab = 'chat'; }
       // the assistant's answer to a sentence that used to be a button sits in the project conversation: show that one
-      if (res.action && selectedFloor) { selectedFloor = null; messagesSig = null; }
+      if (res.action && selectedFloor) { selectFloor(null); messagesSig = null; }
       if (res.floorReply || (sent && selectedFloor) || res.action) await loadFloors();
       await refresh();
       renderProjectHub();
@@ -6913,7 +6988,7 @@
   let hubTab = 'chat';         // 'chat' | 'brief'
   let hubError = '';
   let hubNote = '';
-  let lastHubKey = '';
+  let lastHubKey = '', roomLast = '';
   const uncheckedSuggestions = new Set();   // preserve the person's choices when a background report redraws the hub
   const submittingSuggestions = new Set();
 
@@ -6948,12 +7023,10 @@
   }
 
   function syncChatEmpty() {
-    const talkFloor = state.project && !atHome ? pickedFloor() : null;
     const items = lastItems ? floorItems(lastItems) : [];
-    const turns = floorTurns(talkFloor);
     const msgs = (projectHub && projectHub.messages) || [];
-    const hasHub = Boolean(state.project && projectHub && !talkFloor && (msgs.length || (hubOpen && hubTab === 'brief')));
-    show(ui.empty, items.length === 0 && !turns.length && !talkFloor && !hasHub);
+    const hasHub = Boolean(state.project && projectHub && (msgs.length || roomFloorEntries().length || (hubOpen && hubTab === 'brief')));
+    show(ui.empty, items.length === 0 && !selectedFloor && !hasHub);
     requestAnimationFrame(syncScrollBottom);
   }
 
@@ -7101,45 +7174,40 @@
   const needsAnswered = new Map(), needDrafts = new Map(), needsBusy = new Set(), needOpen = new Set();
   function needsCards(m) {
     const list = el('div', 'needs-cards');
-    for (const c of m.needs) {
-      const live = district.items.find(x => x.id === c.id);
-      const done = needsAnswered.get(c.id) || (district.ids && !live ? '已处理' : null);
-      const card = el('div', 'decision-card need' + (done ? ' done' : ''));
-      card.dataset.need = c.id;
-      if (c.where) card.append(el('div', 'tag', c.where));
-      card.append(el('div', 'question', c.question));
-      if (done) { card.append(el('div', 'note route-done', done)); list.append(card); continue; }
-      if (c.why) card.append(el('div', 'evidence', (c.recommended === null ? '' : '为什么推荐：') + c.why));
-      // 卡片上只放一两句；原文（论文评估的理由、递单的一串要求……）点开看（2026-12-04 用户：太长显示不全又点不开）
-      if (c.detail) {
-        const more = document.createElement('details');
-        more.className = 'more need-detail';
-        if (needOpen.has(c.id)) more.open = true;
-        more.addEventListener('toggle', () => { if (more.open) needOpen.add(c.id); else needOpen.delete(c.id); });
-        more.append(el('summary', '', '看完整内容'), el('div', 'need-detail-body', c.detail));
-        card.append(more);
-      }
-      const draft = needDrafts.get(c.id);
-      c.options.forEach((o, i) => {
-        const rec = i === c.recommended;
-        const row = el('div', 'decision-option' + (rec ? ' recommended' : ''));
-        row.append(button(o.label + (rec ? '（推荐）' : ''), rec ? 'primary' : 'secondary', () => chooseNeed(c, i), needsBusy.has(c.id)),
-          el('span', 'consequence', o.consequence));
-        if (draft && draft.choice === i) {
-          const why = document.createElement('input');
-          why.placeholder = '哪里不行？说一句就好，再点一次按钮就退回';
-          why.maxLength = 500;
-          why.value = draft.text;
-          why.dataset.draftKey = 'need:' + c.id;
-          why.setAttribute('aria-label', '哪里不行');
-          why.addEventListener('input', () => { draft.text = why.value; });
-          row.append(why);
-        }
-        card.append(row);
-      });
-      list.append(card);
-    }
+    for (const c of m.needs) list.append(needCard(c));
     return list;
+  }
+  // One 待你处理 card (pending-cards.js), drawn as a decision card (room.js): options one per line with what happens, the
+  // recommended one marked with its reason, one tap decides, and once decided the chosen line keeps its tick (2026-12-11 用户).
+  function needCard(c) {
+    const live = district.items.find(x => x.id === c.id);
+    const answer = needsAnswered.get(c.id);
+    const doneText = answer ? null : (district.ids && !live ? '已处理' : null);
+    // 卡片上只放一两句；原文（论文评估的理由、递单的一串要求……）点开看（2026-12-04 用户：太长显示不全又点不开）
+    let more = null;
+    if (c.detail && !answer && !doneText) {
+      more = document.createElement('details');
+      more.className = 'more need-detail';
+      if (needOpen.has(c.id)) more.open = true;
+      more.addEventListener('toggle', () => { if (more.open) needOpen.add(c.id); else needOpen.delete(c.id); });
+      more.append(el('summary', '', '看完整内容'), el('div', 'need-detail-body', c.detail));
+    }
+    const draft = needDrafts.get(c.id);
+    let draftNode = null;
+    if (draft) {
+      draftNode = el('div', 'decision-draft');
+      const why = document.createElement('input');
+      why.placeholder = '哪里不行？说一句就好，再点一次这个选项就退回';
+      why.maxLength = 500;
+      why.value = draft.text;
+      why.dataset.draftKey = 'need:' + c.id;
+      why.setAttribute('aria-label', '哪里不行');
+      why.addEventListener('input', () => { draft.text = why.value; });
+      draftNode.append(why);
+    }
+    return window.Room.card({ id: c.id, tag: c.where, question: c.question, why: c.why, options: c.options,
+      recommended: Number.isInteger(c.recommended) ? c.recommended : null, chosen: answer ? answer.choice : null, doneText,
+      busy: needsBusy.has(c.id), more, draft: draft ? { choice: draft.choice, node: draftNode } : null, onChoose: i => chooseNeed(c, i) });
   }
   async function chooseNeed(c, i) {
     const o = c.options[i], a = o.act, live = district.items.find(x => x.id === c.id);
@@ -7165,7 +7233,7 @@
       if (a.do === 'answer') await api.answerDecision(c.request, a.card, a.choice, reason);
       else if (!live) throw new Error('这件事已经变了，打开「待你处理」看看现在的样子');
       else await decideOnBoard(live, a.value);
-      needsAnswered.set(c.id, '已选「' + o.label + '」');
+      needsAnswered.set(c.id, { choice: i, label: o.label });
       needDrafts.delete(c.id);
       await refresh();
       await loadProjects();
@@ -7371,9 +7439,10 @@
     // Full-height conversation with the Project Assistant directly above the composer; hidden only when empty (on chat tab)
     // or while talking directly to a picked floor.
     renderComposerQueue();
-    const pend = pickedFloor() ? [] : pendingCoordinatorBubbles();   // said but not answered yet (插话)
-    if (projectHub && !msgs.length && !pend.length) window.TalkIn?.freshIds('hub:' + projectHub.folder, []);
-    if (!state.project || !projectHub || (!msgs.length && !pend.length && (!hubOpen || hubTab === 'chat')) || pickedFloor()) {
+    const pend = pendingCoordinatorBubbles();   // said but not answered yet (插话)
+    const floorSaid = state.project && projectHub && !atHome ? roomFloorEntries() : [];
+    if (projectHub && !msgs.length && !pend.length && !floorSaid.length) window.TalkIn?.freshIds('hub:' + projectHub.folder, []);
+    if (!state.project || !projectHub || (!msgs.length && !pend.length && !floorSaid.length && (!hubOpen || hubTab === 'chat'))) {
       show(ui.projectHub, false);
       ui.projectHub.replaceChildren();
       syncChatEmpty();
@@ -7385,7 +7454,7 @@
       ui.projectHub.className = 'project-hub compact';
       const last = msgs[msgs.length - 1];
       const left = el('div', 'hub-title-row');
-      left.append(el('span', 'hub-title', '项目总管'), el('span', 'note', last ? last.text.slice(0, 40) : ''));
+      left.append(el('span', 'hub-title', '聊天室'), el('span', 'note', last ? last.text.slice(0, 40) : ''));
       ui.projectHub.replaceChildren(left, button('展开', 'secondary', () => { hubOpen = true; renderProjectHub(); }));
       return;
     }
@@ -7393,7 +7462,7 @@
     ui.projectHub.className = 'project-hub' + (hubTab === 'brief' ? ' in-brief' : '');
     const head = el('div', 'hub-head');
     const titleRow = el('div', 'hub-title-row');
-    titleRow.append(el('span', 'hub-title', '项目总管'));
+    titleRow.append(el('span', 'hub-title', '聊天室'));
     const tabs = el('div', 'hub-tabs');
     for (const [id, label] of [['chat', '对话'], ['brief', '项目简报']]) {
       const t = el('button', 'hub-tab' + (hubTab === id ? ' on' : ''), label);
@@ -7414,16 +7483,24 @@
       const before = window.TalkIn?.snap([ui.messages, oldStream]);   // where each bubble stood (talk-in.js)
       const scrollTop = ui.chatScroll.scrollTop, follow = nearChatBottom(ui.chatScroll);
       const stream = el('div', 'hub-stream');
-      if (!msgs.length && !pend.length) {
-        stream.append(el('div', 'note', '在下面的输入框里说就行：新需求会直接记下；问进度、列一串待办、说“最多同时做 2 个”，会在这里回你。'));
+      if (!msgs.length && !pend.length && !floorSaid.length) {
+        stream.append(el('div', 'note', '在下面的输入框里说就行：新需求会直接记下；问进度、列一串待办，项目总管会在这里回你。句首打 @ 可以直接交给某一层。'));
       } else {
+        // the 总管's words and every floor's, in the order they were said (2026-12-11: one chat room)
+        const room = [...msgs.slice(-40).map(m => ({ at: window.TalkBreak.timeOf(m), key: m.id, coord: m })), ...floorSaid]
+          .map((e, i) => ({ ...e, i })).sort((a, b) => (a.at || 0) - (b.at || 0) || a.i - b.i).slice(-60);
         const opens = window.TalkBreak.walker();   // each new conversation starts under a thin wavy line with its time
-        for (const m of msgs.slice(-40)) { const at = opens(m); if (at) stream.append(window.TalkBreak.node(at)); stream.append(renderCoordinatorMessage(m)); }
+        for (const e of room) {
+          const at = opens(e.coord || { at: e.at });
+          if (at) stream.append(window.TalkBreak.node(at));
+          stream.append(e.coord ? renderCoordinatorMessage(e.coord) : roomFloorNode(e));
+        }
+        roomLast = room.length ? room[room.length - 1].key + ':' + (room[room.length - 1].ticket?.status || '') : '';
         stream.append(...pend);
       }
       nodes.push(stream);
       ui.projectHub.replaceChildren(...nodes);
-      const hubKey = projectHub.folder + ':' + (msgs.length ? msgs[msgs.length - 1].id : '') + ':' + pend.length;
+      const hubKey = projectHub.folder + ':' + roomLast + ':' + pend.length;
       const folder = projectHub.folder;
       if (hubKey !== lastHubKey) {
         const isFirst = !lastHubKey || !lastHubKey.startsWith(folder + ':');
