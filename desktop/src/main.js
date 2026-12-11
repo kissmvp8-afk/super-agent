@@ -2711,8 +2711,8 @@ function registerActions() {
     const floors=building.floors.list(folder,views.map(v=>v.id));
     const brief=buildingBrief({ floors, views, unavailable, track: folder,   // track: the floor steps' timings (floor-steps.js)
       officeExperts: office ? ids => building.experts.residents(folder, ids) : null,
-      ...projectStore.standing(folder), document: id => building.documents.get(id), research: id => {
-        const state = building.research.get(id);
+      ...projectStore.standing(folder), document: id => building.documents.peek(id), research: id => {
+        const state = building.research.peek(id);
         return state?.folder === folder ? state : null;
       }, researchRunning: id => building.research.running(id),
       running: id => Boolean(worker.current(id) || planning.has(id) || building.research.running(id)) });

@@ -130,17 +130,9 @@ def handle(channel, request):
     return {'id': ident, 'result': result}
 
 
-class _ledger:
-    """A ledger next to the inbox (outlines.sqlite, work.sqlite), opened per request (one connection per call; SQLite serializes writers)."""
-
-    def __init__(self, channel, kind=OutlineLedger, name='outlines.sqlite'):
-        self.ledger = kind(channel.data_dir / name)
-
-    def __enter__(self):
-        return self.ledger
-
-    def __exit__(self, *exc):
-        self.ledger.close()
+def _ledger(channel, kind=OutlineLedger, name='outlines.sqlite'):
+    """A ledger next to the inbox (outlines.sqlite, work.sqlite); reuses connections when the backend runs persistently."""
+    return channel.open_ledger(kind, name)
 
 
 def _offered(params, outline=None):
@@ -420,13 +412,14 @@ def main(argv=None):
     parser.add_argument('--data-dir', required=True)
     arguments = parser.parse_args(argv)
     try:
-        channel = LocalChannel(arguments.data_dir)
+        channel = LocalChannel(arguments.data_dir, keep_open=True)
     except LocalChannelError as error:
         print('local_backend: ' + str(error), file=sys.stderr)
         return 2
     stdin = open(sys.stdin.fileno(), 'r', encoding='utf-8', errors='replace', newline='\n', closefd=False)
     stdout = open(sys.stdout.fileno(), 'w', encoding='utf-8', newline='\n', closefd=False)
-    return serve(channel, stdin, stdout)
+    with channel:
+        return serve(channel, stdin, stdout)
 
 
 if __name__ == '__main__':

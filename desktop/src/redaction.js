@@ -3,20 +3,41 @@
 const DROP = [/^\.env(\..*)?$/i, /\.(pem|key|p12|pfx|keystore|jks|crt|cer)$/i, /^id_(rsa|dsa|ecdsa|ed25519)/i, /\.(sqlite3?|db)$/i,
   /^\.(npmrc|pypirc|netrc|git-credentials)$/i, /credential/i, /secret/i];
 const RULES = [
-  { kind: '私钥', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, with: () => '[已隐藏的私钥]', blocking: true },
+  { kind: '私钥', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+    might: s => s.includes('PRIVATE KEY-----'), with: () => '[已隐藏的私钥]', blocking: true },
   { kind: '密钥', re: /\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g,
+    might: s => s.includes('sk-') || s.includes('ghp_') || s.includes('github_pat_') || s.includes('xox') || s.includes('AKIA') || s.includes('AIza'),
     with: () => '[已隐藏的密钥]', blocking: true },
   { kind: '密码或口令', re: /((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|auth|密码)["']?\s*[:=]\s*["'])([^"'\n]{4,})(["'])/gi,
+    might: s => (s.includes(':') || s.includes('=')) && (s.includes('"') || s.includes("'")),
     with: (m, a, b, c) => (b === '[已隐藏]' ? m : a + '[已隐藏]' + c), blocking: true, present: m => !m.includes('[已隐藏]') },
-  { kind: '网址里的账号密码', re: /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^\s:/@]+:[^\s@/]+@/gi, with: (m, a) => a, blocking: true },
-  { kind: '邮箱', re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@(?!example\.com)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, with: () => 'user@example.com' },
-  { kind: '身份证号', re: /(?<!\d)\d{17}[\dXx](?!\d)/g, with: () => '[已隐藏]' },
-  { kind: '手机号', re: /(?<!\d)1[3-9]\d{9}(?!\d)/g, with: m => (m === '13800000000' ? m : '13800000000') , present: m => m !== '13800000000' },
-  { kind: 'IP 地址', re: /(?<![\d.])(?!127\.|0\.0\.0\.0|192\.0\.2\.1(?![\d]))(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g, with: () => '192.0.2.1' },
+  { kind: '网址里的账号密码', re: /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^\s:/@]+:[^\s@/]+@/gi,
+    might: s => s.includes('://') && s.includes('@'), with: (m, a) => a, blocking: true },
+  { kind: '邮箱', re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@(?!example\.com)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
+    might: s => s.includes('@'), with: () => 'user@example.com' },
+  { kind: '身份证号', re: /(?<!\d)\d{17}[\dXx](?!\d)/g,
+    might: s => s.length >= 18, with: () => '[已隐藏]' },
+  { kind: '手机号', re: /(?<!\d)1[3-9]\d{9}(?!\d)/g,
+    might: s => s.length >= 11, with: m => (m === '13800000000' ? m : '13800000000'), present: m => m !== '13800000000' },
+  { kind: 'IP 地址', re: /(?<![\d.])(?!127\.|0\.0\.0\.0|192\.0\.2\.1(?![\d]))(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g,
+    might: s => s.includes('.'), with: () => '192.0.2.1' },
 ];
+const LOCATIONS_RE = /(?<=["'「“‘])(?:file:\/\/\/?|[a-z]:[\\/]|~[\\/]|\/)[^"'」”’\n]*(?=["'」”’])|https?:\/\/[^\s，。；、"'<>\x60]+|(?:file:\/\/\/?|[a-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|(?<![\w/])\/(?=[\w.~-]+[\\/]|[^\s/\\，。；、]+[\\/][^\s，。；、]*\.[a-z\d]{1,12}(?![a-z\d]))|(?<=^|[\s"'(（:：=「【])\/(?=[^\s/\\，。；、]+[\\/]))(?:[^\s，。；、"'<>()\x60]|[ \t](?=[^\s，。；、"'<>()\x60]*[\\/]))*|(?<![\w.\\/-])(?:Users|home|Desktop|Documents|Downloads|OneDrive|桌面|文档|下载)[\\/][^\s，。；、"'<>()\x60]+/gi;
+const INLINE_SECRET_RE = /(?:token|password|passwd|api[_-]?key|secret|密码)\s*[:=]\s*[^\s，。；]+/gi;
+const LINEBREAK_RE = /[\r\n]+/g;
+const HTML_COMMENT_RE = /<!--|-->/g;
+const HTTP_PREFIX_RE = /^https?:/i;
+const LOCAL_HOST_RE = /^(?:\d+\.|\[)|\.(?:local|localhost|internal)$/i;
 
-function count(re, value, present) {
-  return (value.match(re) || []).filter(m => !present || present(m)).length;
+function count(re, value, present, might) {
+  if (might && !might(value)) return 0;
+  let n = 0;
+  re.lastIndex = 0;
+  let match;
+  while ((match = re.exec(value)) !== null) {
+    if (!present || present(match[0])) n++;
+  }
+  return n;
 }
 
 function privateFile(rel) {
@@ -29,9 +50,14 @@ function scrubText(input) {
   if (!text.isWellFormed() || text.includes('\0') || text.includes('\ufffd')) return null;
   const redactions = [];
   for (const rule of RULES) {
-    const n = count(rule.re, text, rule.present);
+    if (rule.might && !rule.might(text)) continue;
+    let n = 0;
+    const replaced = text.replace(rule.re, (...args) => {
+      if (!rule.present || rule.present(args[0])) n++;
+      return rule.with(...args);
+    });
     if (n) {
-      text = text.replace(rule.re, rule.with);
+      text = replaced;
       redactions.push({ kind: rule.kind, count: n });
     }
   }
@@ -39,7 +65,11 @@ function scrubText(input) {
 }
 
 function blockingKinds(text) {
-  return RULES.filter(rule => rule.blocking && count(rule.re, text, rule.present)).map(rule => rule.kind);
+  const kinds = [];
+  for (const rule of RULES) {
+    if (rule.blocking && count(rule.re, text, rule.present, rule.might)) kinds.push(rule.kind);
+  }
+  return kinds;
 }
 
 function scrub(pkg) {
@@ -75,17 +105,16 @@ function leftovers(files) {
 // machine and stays as written (2026-12-11 实测), unless it starts at a home folder (Users/me/…, Desktop/…, 桌面/…): that one
 // still says whose computer it came from.
 function lessonText(value, limit = 600) {
-  const locations = /(?<=["'「“‘])(?:file:\/\/\/?|[a-z]:[\\/]|~[\\/]|\/)[^"'」”’\n]*(?=["'」”’])|https?:\/\/[^\s，。；、"'<>\x60]+|(?:file:\/\/\/?|[a-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|(?<![\w/])\/(?=[\w.~-]+[\\/]|[^\s/\\，。；、]+[\\/][^\s，。；、]*\.[a-z\d]{1,12}(?![a-z\d]))|(?<=^|[\s"'(（:：=「【])\/(?=[^\s/\\，。；、]+[\\/]))(?:[^\s，。；、"'<>()\x60]|[ \t](?=[^\s，。；、"'<>()\x60]*[\\/]))*|(?<![\w.\\/-])(?:Users|home|Desktop|Documents|Downloads|OneDrive|桌面|文档|下载)[\\/][^\s，。；、"'<>()\x60]+/gi;
-  const text = String(value || '').replace(locations, location => {
-    if (!/^https?:/i.test(location)) return '[本地路径]';
+  const text = String(value || '').replace(LOCATIONS_RE, location => {
+    if (!HTTP_PREFIX_RE.test(location)) return '[本地路径]';
     try {
       const url = new URL(location);
-      if (!url.hostname.includes('.') || /^(?:\d+\.|\[)|\.(?:local|localhost|internal)$/i.test(url.hostname)) return '[本地链接]';
+      if (!url.hostname.includes('.') || LOCAL_HOST_RE.test(url.hostname)) return '[本地链接]';
       return url.origin + url.pathname;
     } catch { return '[链接]'; }
   })
-    .replace(/(?:token|password|passwd|api[_-]?key|secret|密码)\s*[:=]\s*[^\s，。；]+/gi, '[已隐藏]')
-    .replace(/[\r\n]+/g, ' ').replace(/<!--|-->/g, '').trim().slice(0, limit);
+    .replace(INLINE_SECRET_RE, '[已隐藏]')
+    .replace(LINEBREAK_RE, ' ').replace(HTML_COMMENT_RE, '').trim().slice(0, limit);
   return scrubText(text)?.text || '';
 }
 
