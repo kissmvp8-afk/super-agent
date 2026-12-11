@@ -2761,7 +2761,8 @@ function registerActions() {
         brief:{...districtBrief(p.brief), waiting:counts.get(cityId) || 0},
         error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
     }));
-    return withDistrict ? { projects, district } : projects;
+    // the home page's deck of cards (renderer/home-sky.js): what waits for you, each with options and the recommended one
+    return withDistrict ? { projects, district: { ...district, cards: pendingCards.homeCards(district.items, raw) } } : projects;
   });
 
   // The person opened 待你处理 (or an entry of it): what they saw is marked, so notices leave and decisions show as seen.

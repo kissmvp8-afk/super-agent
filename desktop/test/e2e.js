@@ -304,7 +304,7 @@ read answer
     };
 
     // 1. First start: the first page, a conversation with the project assistant; with no AI yet, one line says to connect one.
-    await page.getByText('有什么新想法？').waitFor();
+    await page.locator('#home .hs-title').waitFor();
     await page.locator('#home-nudge', { hasText: '先连上一个 AI' }).waitFor();
     assert.equal(await page.locator('#hands-wrap').isVisible(), false, 'nothing of a project on the first page');
     assert.equal(await page.locator('#page-title').textContent(), '首页');

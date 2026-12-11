@@ -185,7 +185,7 @@ async function main() {
     if (dark) await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1120, height: 860 });
     const shot = async name => { if (!shots) return; await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name + suffix + '.png') }); };
-    await page.getByText('有什么新想法？').waitFor();
+    await page.locator('#home .hs-title').waitFor();
     await startTopic(page, 'tita-论文', '让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
     const steps = page.locator('.fsteps');
 

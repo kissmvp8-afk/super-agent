@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="motion.css">
   <link rel="stylesheet" href="building.css">
   <link rel="stylesheet" href="neighborhood.css">
+  <link rel="stylesheet" href="home-sky.css">
   <link rel="stylesheet" href="floors.css">
   <link rel="stylesheet" href="floor-steps.css">
   <link rel="stylesheet" href="talk-break.css">
@@ -70,10 +71,10 @@
   <main>
     <!-- the first page (2026-11-26): a conversation with the project assistant. A passing idea is talked through until it is the
          seed of a project; the person decides whether it becomes one. It also says how any project stands. -->
-    <section id="home" class="home" aria-label="首页">
+    <section id="home" class="home sky-home" aria-label="首页">
+      <!-- 2026-12-11: the city is the home page (home-sky.js): a skyline of every project and the day's deck of decisions; the head line,
+           the 3D district (#neighborhood), 灵感箱 and the nudge move into its sky -->
       <div id="home-hero" class="home-hero">
-        <h1>有什么新想法？</h1>
-        <p>随口说一句也行，我陪你把它想清楚；也可以问我任何项目做到哪了。</p>
         <div id="neighborhood" class="city-host"></div>
         <button id="home-ideas" class="assistant-hint idea-pill" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></svg><span>灵感箱</span><em></em></button>
         <button id="home-nudge" class="home-nudge" type="button" hidden></button>
@@ -493,6 +494,7 @@
   <script src="city-model.js"></script>
   <script src="city-street.js"></script>
   <script src="neighborhood.js"></script>
+  <script src="home-sky.js"></script>
   <script src="idea-box.js"></script>
   <script src="project-card.js"></script>
   <script src="planning-progress.js"></script>

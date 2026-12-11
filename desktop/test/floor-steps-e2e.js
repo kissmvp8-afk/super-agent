@@ -77,7 +77,7 @@ async function main() {
     if (dark) await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1120, height: 860 });
     const shot = async name => { if (!shots) return; await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name + suffix + '.png') }); };
-    await page.getByText('有什么新想法？').waitFor();
+    await page.locator('#home .hs-title').waitFor();
     const item = page.locator('#projects-list').getByText('tita-论文', { exact: true });
     await page.waitForTimeout(800);
     if (!(await item.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(800); }
