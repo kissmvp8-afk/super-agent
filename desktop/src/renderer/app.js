@@ -1070,7 +1070,11 @@
       if (p.current && !atHome) open.setAttribute('aria-current', 'page');
       const dot = el('span', 'project-dot ' + st.kind);
       dot.setAttribute('aria-hidden', 'true');
-      open.append(dot, el('span', 'project-name', p.name));
+      // (2026-12-11) the dot sits on the project's own tile, a pattern made from its name (decor.js)
+      const mark = el('span', 'project-mark');
+      if (window.Decor) mark.append(window.Decor.tile(p.name));
+      mark.append(dot);
+      open.append(mark, el('span', 'project-name', p.name));
       if (st.waits) open.append(el('span', 'project-count', String(st.waits)));
       open.setAttribute('aria-label', p.name + '，' + st.words);
       open.addEventListener('click', () => goTo(p.folder));
