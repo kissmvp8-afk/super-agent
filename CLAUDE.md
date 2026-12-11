@@ -23,6 +23,7 @@
 | 项目总管 | 每个项目一位，开机简报、分轻重、分派 | `coordinator.js`（分桶、通知策略、三分支 triage prompt + JSON 解析）、`assistant-intents.js`（一句话代替按钮）、`request-split.js`（一句话里几件事、各放哪类层；调研/研究/写作关键词与先后顺序只在这里定义，AI 不在时兜底）、`main.js` 约 3097–3700 行（`coordinator:send`、`assistant:prep`/`assistant:act`） |
 | 层 | 楼里的一段工作（build / research / survey / writing / ops） | `floors.js`、`floor-actions.js`（`floors:*`、`research:*`、`machines:*` 全部 IPC）、`templates.js` + `src/templates/*.json`、`super_agent/step_templates.py` + `super_agent/templates/` |
 | 项目聊天室（@ 某层） | 一个项目一条对话：总管、各层的话、层间递单都在里面；句首 @ 某层就交给那层。头部是成员头像（`#floor-nav.room-head`），右边「现场」只展开被 @ 的层，步骤清单也在现场（2026-12-11） | `renderer/room.js/.css`（认 @、@ 选择器、决定卡片）、`renderer/app.js` 的 `renderProjectHub`/`roomFloorNode` |
+| 聊天室风格 | 按项目类型自动换：探究型「实验记录本」、设计型「工作室」、开发型「蓝图」、写作型「手稿」，头部「风格」按钮可手动换（localStorage `room.theme.<文件夹>`）；只作用于项目里的 main 和现场，首页不变（2026-12-12） | `renderer/room-theme.js`（判断、记住、头部小画、对话第一页、圆形展开切换）、`renderer/room-themes.css`（`.shell[data-room-theme]` 下重定义颜色变量 + 各风格的纸面/气泡/头像） |
 | 白板 | 现场标题旁的「白板」入口，点开铺满窗口：聊天里 📌 钉上去的卡片和两张常驻卡（进度、谁在干活）自由拖动，滚轮缩放、拖空白平移，按项目记在 localStorage `board.<文件夹>`（2026-12-11） | `renderer/board.js/.css`（类名用 `wb-` 前缀，`.board*` 是大纲白板的）、`app.js` 的 `openBoard`/`renderBoard`/`pinToBoard` |
 | 直接和某层对话 | @ 某层时由这层拍板的 AI 回答，省 token | `floor-talk.js`、`floor-mail.js`、`floor-orders.js`、`floor-runs.js` |
 | 对话里的步骤清单 | 每层「正在做什么」 | `floor-steps.js` + `renderer/floor-steps.js`（电脑和手机画同一份） |
