@@ -36,7 +36,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
 .live, .result { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; animation: rise var(--motion-base, 240ms) var(--ease-out, ease-out); }
 .doing, #result-text, #blocked-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); }
 #result-text, #blocked-text { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; animation: breathe 1.6s ease-in-out infinite; }
+.pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; animation: breathe 1.6s var(--ease-flow, ease-in-out) infinite; }
 .held .pulse { background: var(--ok); animation: none; }
 .asking .doing { color: var(--text); }
 [hidden] { display: none !important; }

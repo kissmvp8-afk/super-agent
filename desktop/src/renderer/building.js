@@ -24,6 +24,9 @@
   const COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff', kimi: '#5b6b8a', grok: '#5a554e', glm: '#2e6fd8' };
   const NAMES = { claude: 'Claude', codex: 'ChatGPT', antigravity: 'Gemini', deepseek: 'DeepSeek', kimi: 'Kimi', grok: 'Grok', glm: 'GLM' };
   const calm = () => Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  // times and curves come from the shared motion tokens (motion.js); a page without it still moves, on the same defaults
+  const motionMs = (name, k = 1) => (window.Motion ? window.Motion.ms(name, k) : Math.round(({ fast: 180, base: 280, slow: 400, stagger: 40 }[name] || 0) * k));
+  const motionEase = name => (window.Motion ? window.Motion.ease(name) : 'cubic-bezier(.33, 1, .68, 1)');
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const aiName = p => NAMES[p] || p || 'AI';
@@ -568,7 +571,7 @@
       if (calm()) return;
       const rooms = m.modules.map(x => refs.rooms[x.index].room);
       rooms.forEach((r, i) => r.animate([{ opacity: 0, transform: 'translateY(6px) scale(.98)' }, { opacity: 1, transform: 'none' }],
-        { duration: 420, delay: 80 + i * 60, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' }));
+        { duration: motionMs('slow', 1.1), delay: motionMs('fast') / 2 + i * motionMs('stagger', 1.5), easing: motionEase('out'), fill: 'backwards' }));
     }
 
     // what changed since the last picture of the same request, acted out

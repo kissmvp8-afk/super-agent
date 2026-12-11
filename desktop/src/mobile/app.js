@@ -789,14 +789,15 @@
     requestAnimationFrame(() => requestAnimationFrame(() => { d.style.opacity = ''; play(); }));
     function play() {
     const to = d.getBoundingClientRect(), r = from.height / 2;
-    const ease = 'cubic-bezier(.16, 1, .3, 1)';
+    const ease = Motion.ease('out');
     // 一段连续的展开：位置、大小、圆角一起从胶囊过渡到卡片，中间不停顿
     d.animate([
       { clipPath: 'inset(' + (from.top - to.top) + 'px ' + (to.right - from.right) + 'px ' + (to.bottom - from.bottom) + 'px ' + (from.left - to.left) + 'px round ' + r + 'px)' },
       { clipPath: 'inset(0px 0px 0px 0px round 22px)' },
-    ], { duration: 340, easing: ease });
-    for (const c of d.children) c.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, delay: 110, easing: ease, fill: 'backwards' });
-    try { d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, easing: ease, pseudoElement: '::backdrop' }); } catch {}
+    ], { duration: Motion.ms('slow', 1.1), easing: ease });
+    [...d.children].forEach((c, i) => c.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
+      { duration: Motion.ms('base'), delay: Motion.ms('fast') + Math.min(i, 4) * Motion.ms('stagger'), easing: ease, fill: 'backwards' }));
+    try { d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: Motion.ms('slow'), easing: ease, pseudoElement: '::backdrop' }); } catch {}
     }
   }
   $('nudge').addEventListener('click', () => unfold($('nudge'), () => neighborhood.board()));
@@ -903,7 +904,7 @@
       page.classList.add('morphing');
       page.classList.add('open');
       morph(from, $('pill'));
-      animateThread(page, [{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: EASE_OUT });
+      animateThread(page, [{ opacity: 0 }, { opacity: 1 }], { duration: Motion.ms('base'), easing: EASE_OUT });
       animateThread($('pill'), [{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }], { duration: MORPH_MS });
       requestAnimationFrame(() => requestAnimationFrame(() => page.classList.remove('morphing')));
     }
@@ -933,7 +934,7 @@
     if (seen && seen.bottom > 0 && seen.top < window.innerHeight) {
       page.classList.add('morphing');
       morph($('pill'), card);
-      const fade = animateThread(page, [{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_IN, fill: 'forwards' });
+      const fade = animateThread(page, [{ opacity: 1 }, { opacity: 0 }], { duration: Motion.ms('exit', .75), easing: EASE_IN, fill: 'forwards' });
       fade.onfinish = () => {
         if (open === null) page.classList.remove('open');
         fade.cancel();
@@ -1683,7 +1684,7 @@
 
   // choices: [{ value, label }] shows one button each (the first stands out) in place of the single yes; the answer carries the value
   let sheets = 0;   // which sheet is showing: a closing one must not hide the next (the scope sheet is followed by another at once)
-  const SHEET_EASE = 'cubic-bezier(.22, 1, .36, 1)';
+  const SHEET_EASE = Motion.ease('out');
   function sheetIn() {
     const veil = $('veil'), sheet = $('confirm'), was = !sheet.hidden;
     for (const el of [veil, sheet]) { for (const a of el.getAnimations()) a.cancel(); el.hidden = false; }
@@ -1692,16 +1693,16 @@
     sheet.style.transform = 'translate3d(0, 100%, 0)'; veil.style.opacity = '0';
     requestAnimationFrame(() => requestAnimationFrame(() => {
       sheet.style.transform = ''; veil.style.opacity = '';
-      veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, easing: 'ease-out' });
-      sheet.animate([{ transform: 'translate3d(0, 100%, 0)' }, { transform: 'translate3d(0, 0, 0)' }], { duration: 460, easing: SHEET_EASE });
+      veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: Motion.ms('slow'), easing: Motion.ease('out') });
+      sheet.animate([{ transform: 'translate3d(0, 100%, 0)' }, { transform: 'translate3d(0, 0, 0)' }], { duration: Motion.ms('slow', 1.15), easing: SHEET_EASE });
     }));
   }
   function sheetOut(mine) {
     const veil = $('veil'), sheet = $('confirm');
     const hide = () => { if (sheets === mine) { veil.hidden = true; sheet.hidden = true; } };
     if (calm() || !sheet.animate) return hide();
-    veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'ease-in', fill: 'forwards' });
-    sheet.animate([{ transform: 'translate3d(0, 0, 0)' }, { transform: 'translate3d(0, 100%, 0)' }], { duration: 260, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
+    veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: Motion.ms('exit'), easing: Motion.ease('in'), fill: 'forwards' });
+    sheet.animate([{ transform: 'translate3d(0, 0, 0)' }, { transform: 'translate3d(0, 100%, 0)' }], { duration: Motion.ms('exit'), easing: Motion.ease('in'), fill: 'forwards' })
       .onfinish = () => { hide(); for (const el of [veil, sheet]) for (const a of el.getAnimations()) a.cancel(); };
   }
   function confirmSheet({ title, words, yes, note, noteOptional = false, no = '先不了', choices = null }) {
@@ -1896,9 +1897,10 @@
   $('back').addEventListener('click', () => closeRequest(false, true));
 
   // ---- the card and the pill: a plain shape of the one flies to the other (only opacity and a small fixed box move) ---------
-  const MORPH_MS = 300;
-  const EASE_OUT = 'cubic-bezier(.16, 1, .3, 1)';
-  const EASE_IN = 'cubic-bezier(.4, 0, 1, 1)';
+  // times and curves: the page's motion tokens (renderer/motion.js reads them from style.css)
+  const MORPH_MS = Motion.ms('base', 1.15);
+  const EASE_OUT = Motion.ease('out');
+  const EASE_IN = Motion.ease('in');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const calm = () => reducedMotion.matches;
   const threadAnimations = new Set();
@@ -1974,7 +1976,7 @@
       if (page === $('module')) closeModule(false); else if (page === $('overview')) closeOverview(false); else closeRequest(false);
     } else if (!calm()) {
       animateThread(page, [{ transform: 'translateX(' + dx + 'px)' }, { transform: 'none' }],
-        { duration: 210, easing: EASE_OUT });
+        { duration: Motion.ms('base', .75), easing: EASE_OUT });
     }
   }
   document.addEventListener('touchend', () => letGo(true));

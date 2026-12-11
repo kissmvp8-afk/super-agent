@@ -216,19 +216,21 @@ window.Neighborhood = (() => {
       requestAnimationFrame(() => requestAnimationFrame(() => { dialog.style.opacity = ''; play(); }));
       function play() {
       const to = dialog.getBoundingClientRect(), at = stage.getBoundingClientRect();
-      const ease = 'cubic-bezier(.16, 1, .3, 1)';
+      const M = window.Motion;
+      if (!M) return;
+      const ease = M.ease('out'), span = M.ms('slow', 1.1);
       dialog.animate([
         { clipPath: 'inset(' + (from.top - to.top) + 'px ' + (to.right - from.right) + 'px ' + (to.bottom - from.bottom) + 'px ' + (from.left - to.left) + 'px round 16px)', background: 'transparent', borderColor: 'transparent', boxShadow: 'none' },
         { clipPath: 'inset(0px 0px 0px 0px round 22px)' },
-      ], { duration: 380, easing: ease });
+      ], { duration: span, easing: ease });
       const k = from.width / at.width;
       stage.animate([
         { transform: 'translate(' + (from.left + from.width / 2 - (at.left + at.width / 2)) + 'px,' + (from.top + from.height / 2 - (at.top + at.height / 2)) + 'px) scale(' + k + ')' },
         { transform: 'none' },
-      ], { duration: 380, easing: ease });
+      ], { duration: span, easing: ease });
       [bar, hint, card, directory, pages].filter(e => !e.hidden).forEach((e, i) =>
-        e.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 240, delay: 140 + i * 35, easing: ease, fill: 'backwards' }));
-      try { dialog.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: ease, pseudoElement: '::backdrop' }); } catch {}
+        e.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: M.ms('base'), delay: M.ms('fast') + i * M.ms('stagger'), easing: ease, fill: 'backwards' }));
+      try { dialog.animate([{ opacity: 0 }, { opacity: 1 }], { duration: M.ms('slow'), easing: ease, pseudoElement: '::backdrop' }); } catch {}
       }
     }
     function turn(step) { page += step; draw(); }
