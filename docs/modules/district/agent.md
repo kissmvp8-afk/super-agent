@@ -16,6 +16,8 @@
 
 **对话附件。** 桌面 `assistant:ask` 接受附件或私有句柄；有附件时必须交给可读文件的 AI。`attachments.stageInto` 支持去重暂存旧卡与本轮的多个句柄，AI 判断去向前不改旧卡附件；`IdeaInbox.turn` 在 `apply` 成功后才把新附件挂进选中的卡。`planter` 在开工前交给需求。文件字节不进消息历史或 localStorage，详见 [附件流程](../../desktop-chat-attachments.md) 与 `chat-attachments.test.js`。
 
+**先说话、后给动作。** 两位总管的提示词让 AI 先把对用户说的话写在 `<<<REPLY` 与 `REPLY>>>` 之间，再写动作 JSON。[reply-draft.js](../../../desktop/src/reply-draft.js) 的 `replyFormat` 写格式说明，`replyOf` 取出写完的话（没有就退回 JSON 里的 `reply`），`draftOf` 在 AI 还在写时取出已写的部分，交给 [doing.js](../../../desktop/src/doing.js) 显示成正在打字的气泡。
+
 **理解需求的边界。** 首页闲聊和卡片续聊（包括“好”、混合回答和已齐全卡片的修改）都交给总管 AI；带原版本 `ref` 的同一句投递重试可重用回执。两位总管共用 `idea-guide.summary / conversation / prompt / validate / apply`：在聊与已长成卡给标题、已确认要点、最近三句原话；归档卡只给标题和短摘要；项目列表包含所有项目的名字、目标及原话摘要。最近聊天最多 30 句、每句 800 字、总计 6000 字。其他项目的内容只作去向参考，不套用偏好。
 
 `match` 并入旧卡，`new:true + related` 另开有关联的卡，`kind:route + target` 提议归到已有项目，每次附 `reason`；没有字词重合度自动关联。`uncertain:true` 只问一句，不改事实、关系或目标，也不能确认开工。`validate` 检查可见编号及新字段，`apply` 才更新卡片；显式继续归档卡会恢复笔记并保留手写内容。AI 分别返回 `facts`、`sources`、`guesses`、`reply`；“你定吧”返回 `accept:{mode:'delegate',fields,quote}`，确认旧建议返回 `mode:'confirm'`。引文只可来自卡片原话、本轮或近期用户聊天，AI 的话不能自证；不按字数或轮数补满事实。旧卡更正用 `correction` + 明确字段或 `null`。最终建楼、权限和预算仍走原门禁。
@@ -24,7 +26,7 @@
 
 **数据归属。** 项目的简报、对话、补充和暂缓日期由 `ProjectStore` 存在桌面私有目录的 `projects-coord.json`。灵感卡和项目卡共用 `ideas.json`；项目卡 `scope` 是项目 id、`origin` 指原灵感，稳定 id 防止重试重复建卡。消息只存 `projectCard` id，`projectMessages` 只在最新一条消息附上实时卡片，不复制业务状态。`IdeaInbox.sync` 分别同步到 Obsidian 的 `Super Agent/灵感箱/` 和 `Super Agent/项目卡/`，只改标记内。项目卡不计入首页灵感数。公告栏是各项目状态的只读汇总，处理动作必须写回对应需求、楼层或预算账本。
 
-**交接门槛。** 小区不能用完整的项目清单阻止建项目；项目总管必须先整理项目卡，给谁用、问题、成功标准和第一版范围齐全且经用户确认后才交规划。`ideas:card` / 手机 `ideas` 的 `prepare` 只重试整理；`confirm` 在小区建项目，在项目内交规划。手机后者须有 `allowStart`。AI 离线保留已建项目和原卡，不提前开工；已有项目的手写简报不覆盖。
+**交接门槛。** 小区不能用完整的项目清单阻止建项目；项目总管必须先整理项目卡，给谁用、问题、成功标准和第一版范围齐全且经用户确认后才交规划；研究课题（`research:true`）只需问题和成功标准（`idea-guide.missing`）。`ideas:card` / 手机 `ideas` 的 `prepare` 只重试整理；`confirm` 在小区建项目，在项目内交规划。手机后者须有 `allowStart`。AI 离线保留已建项目和原卡，不提前开工；已有项目的手写简报不覆盖。
 
 **排查例子。** 项目里的补充被当成新需求时，先在 `routeRequest` 看输入的未完成需求，再看 `coordinatorTurn` 选中的分支，最后核对 `ProjectStore` 中的提问是否仍绑定原消息。
 

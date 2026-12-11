@@ -570,7 +570,9 @@ class Research extends FloorRuns {
     if (!state.roadmap?.by || state.confirmed || audit.mockReview?.status === 'skipped') return false;
     const identity = mock.identity({ ...state, surveyDesign: this.surveyDesign?.(state.folder, state.request) || [] });
     if (state.mockReviews?.at(-1)?.roadmapIdentity === identity || audit.mockReview?.identity === identity) return false;
-    const venueId = state.roadmap.venue || mock.venues[0].id;
+    // No venue named: judge soundness on the reliability track, not novelty at a top venue (2026-12-11 实测: a practice report was
+    // scored by NeurIPS rules).
+    const venueId = state.roadmap.venue || (mock.venues.find(v => v.id === 'scientific-reports') || mock.venues[0]).id;
     try { await this._mockReview(state.request, venueId, signal, { auto: true }); }
     catch (error) {
       if (signal?.aborted) throw error;

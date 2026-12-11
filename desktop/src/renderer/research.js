@@ -77,9 +77,14 @@
       sshPart.append(row('地址', input('host', '用户名@机器名，比如 me@gpu-pc')), row('系统', os), row('训练项目在那台电脑上的文件夹', input('folder', '比如 C:/Users/me/tita')), slurmRow, slurmPart);
       const localPart = el('div'); localPart.hidden = true;
       localPart.append(row('训练文件夹（空着就在软件的工作副本里跑）', input('localFolder', '完整路径，可不填')));
-      kind.addEventListener('change', () => { sshPart.hidden = kind.value !== 'ssh'; localPart.hidden = kind.value === 'ssh'; });
-      f.append(row('名字', input('name', '比如 家里的 Windows 显卡')), row('怎么连', kind), sshPart, localPart, paidRow, money, earlyRow,
-        el('p', 'note', '软件用你电脑上已经配好的 SSH 钥匙连（不问密码，也不保存密码和钥匙）。网页版终端（WebShell）不能自动操作，不支持。'));
+      const sshNote = el('p', 'note', '软件用你电脑上已经配好的 SSH 钥匙连（不问密码，也不保存密码和钥匙）。网页版终端（WebShell）不能自动操作，不支持。');
+      // 就是这台电脑: nothing is rented and there is no SSH key, so neither question is asked (2026-12-11 实测).
+      kind.addEventListener('change', () => {
+        const ssh = kind.value === 'ssh';
+        sshPart.hidden = !ssh; localPart.hidden = ssh; paidRow.hidden = !ssh; sshNote.hidden = !ssh;
+        if (!ssh) { paid.checked = false; money.hidden = true; }
+      });
+      f.append(row('名字', input('name', '比如 家里的 Windows 显卡')), row('怎么连', kind), sshPart, localPart, paidRow, money, earlyRow, sshNote);
       const save = el('button', 'secondary small', '保存训练机'); save.type = 'submit';
       const cancel = button('取消', 'link', () => { addingMachine = false; render(); });
       const bar = el('div', 'rs-actions'); bar.append(save, cancel);
@@ -327,9 +332,11 @@
         card.append(l);
       }
       const cmds = el('details', 'rs-cmds');
-      cmds.hidden = manual || (!pro && Boolean(String(draft.train || '').trim() && String(draft.eval || '').trim()));
-      cmds.append(el('summary', '', pro ? '训练和评估命令（之后每轮照这两条原样跑，AI 改不了）' : '还缺训练或评估的命令，补上才能开跑'));
-      if (!pro && cmds.hidden === false) cmds.open = true;
+      // Always there to look at (2026-12-11 实测: with both commands filled in, the roadmap showed neither); opened when one is missing.
+      const hasBoth = Boolean(String(draft.train || '').trim() && String(draft.eval || '').trim());
+      cmds.hidden = manual;
+      cmds.append(el('summary', '', hasBoth || pro ? '训练和评估命令（之后每轮照这两条原样跑，AI 改不了）' : '还缺训练或评估的命令，补上才能开跑'));
+      if (!hasBoth && !manual) cmds.open = true;
       for (const [k, label] of [['train', '训练'], ['eval', '评估']]) {
         const l = el('label', 'rs-field'); const ta = el('textarea', 'mono'); ta.rows = 2; ta.value = draft[k];
         ta.addEventListener('input', () => { draft[k] = ta.value; });
