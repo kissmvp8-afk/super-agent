@@ -391,7 +391,7 @@ class Machines {
     return { token, folder: machine.folder, dir };
   }
 
-  // How a job stands: {done, exits: {name: code}, tail}.
+  // How a job stands: {done, alive, gone, exits: {name: code}, tail}.
   async status(machine, job, { signal } = {}) {
     let text;
     if (machine.kind === 'local') {
@@ -404,7 +404,7 @@ class Machines {
       if (fs.existsSync(path.join(d, 'lease-error'))) lines.push('LEASE_ERROR');
       if (fs.existsSync(path.join(d, 'elapsed'))) lines.push('ELAPSED ' + fs.readFileSync(path.join(d, 'elapsed'), 'utf8').trim());
       if (Number.isInteger(job.pid) && job.pid > 1) {
-        try { process.kill(job.pid, 0); lines.push('ALIVE'); } catch (e) { if (e.code === 'EPERM') lines.push('ALIVE'); }
+        try { process.kill(job.pid, 0); lines.push('ALIVE'); } catch (e) { if (e.code === 'EPERM') lines.push('ALIVE'); else lines.push('GONE'); }
       }
       for (const n of ['eval', 'train']) {
         const f = path.join(d, n + '.log');
@@ -424,7 +424,7 @@ class Machines {
         : '';
       const look = machine.os === 'windows'
         ? 'powershell -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-ScheduledTask -TaskName SuperAgent-' + job.token + " -ErrorAction SilentlyContinue).State -eq 'Running') { 'ALIVE' }; & '.super-agent-run\\" + job.token + "\\status.ps1'\""
-        : slurmCheck + 'p=$(cat ' + job.dir + '/pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo ALIVE; fi; sh ' + job.dir + '/status.sh';
+        : slurmCheck + 'p=$(cat ' + job.dir + '/pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo ALIVE; ' + (slurmCheck ? '' : 'elif [ -n "$p" ]; then echo GONE; ') + 'fi; sh ' + job.dir + '/status.sh';
       const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, look)], { signal });
       if (r.code !== 0) { const e = new MachineError('暂时连不上训练机：' + sshWords(r.tail)); e.unreachable = true; throw e; }
       text = r.tail;
@@ -436,7 +436,9 @@ class Machines {
     const elapsed = header.match(/^ELAPSED (\d+)\s*$/m);
     const oom = header.match(/^OOM (train|eval)\s*$/m)?.[1];
     const slurmState = parseSlurmState(header.match(/^SLURM (\S+)\s*$/m)?.[1] || '');
-    return { ...(oom ? {oom} : {}), ...(slurmState ? { slurmState } : {}), done: /^DONE\s*$/m.test(header), alive: /^ALIVE\s*$/m.test(header), expired: /^EXPIRED\s*$/m.test(header), leaseError: /^LEASE_ERROR\s*$/m.test(header),
+    const done = /^DONE\s*$/m.test(header), alive = /^ALIVE\s*$/m.test(header);
+    // gone: the job's own process is known and no longer running, yet it never wrote done. A restart or crash killed it.
+    return { ...(oom ? {oom} : {}), ...(slurmState ? { slurmState } : {}), ...(!done && !alive && /^GONE\s*$/m.test(header) ? { gone: true } : {}), done, alive, expired: /^EXPIRED\s*$/m.test(header), leaseError: /^LEASE_ERROR\s*$/m.test(header),
       elapsedMs: elapsed ? Number(elapsed[1]) : null, exits, tail: at >= 0 ? text.slice(at + 6).replace(/^\r?\n/, '').slice(-MAX_TAIL) : '' };
   }
 

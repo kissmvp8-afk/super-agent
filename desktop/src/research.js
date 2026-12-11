@@ -1243,7 +1243,10 @@ class Research extends FloorRuns {
       prompt += '\n本轮共同核对的实测记录：' + JSON.stringify(require('./research-method').measurements(round))
         + '\n若几种解释都说得通，可以优先提出一个成本低且能区分它们的对照，说明观察到什么会改变判断。读数不足时缩小结论。'
         + '\n开跑前保存的实验设计（不得事后改写）：' + JSON.stringify(round.method)
-        + '\n可在结论里附 outcomes:[{hypothesis:"上述假设 id",status:"supported|contradicted|inconclusive",metrics:["本轮实测键"],reason}]、deviations（实际偏离）、surprises（意外发现）。'
+        + (round.method?.design?.hypotheses?.length
+          ? '\n可在结论里附 outcomes:[{hypothesis:"假设 id，只能是 ' + round.method.design.hypotheses.map(h => h.id).join(' / ') + ' 之一",status:"supported|contradicted|inconclusive",metrics:["本轮实测键"],reason}]。'
+          : '')
+        + '\n可附 deviations（实际偏离，一段文字）、surprises（意外发现，一段文字）。'
         + '这些是解释，必须结合本轮实测，由独立复核确认；不把运行报错当科学反例，也不把探索结果写成独立确认。';
       if (stepId === 'critique') prompt += '\n待复核的假设解释：' + JSON.stringify(round.conclusion);
     }
@@ -1686,6 +1689,21 @@ class Research extends FloorRuns {
           throw error;
         }
         if(r.run.job.launching && !st.done && !st.alive && !st.tail && this.now()-r.run.startedAt>120000)throw new ResearchError('无法确认训练是否已启动，请检查本轮后台任务后再继续');
+        // The job's process is gone without finishing (the computer or the app restarted under it). Two looks in a row,
+        // so a job that ends between the checks is not mistaken for a lost one.
+        r.run.goneLooks = st.gone ? (r.run.goneLooks || 0) + 1 : 0;
+        if (r.run.goneLooks >= 2) {
+          r.run.endedAt = this.now();
+          r.run.lost = true;
+          r.run.job = null;
+          r.lostRuns = (r.lostRuns || 0) + 1;
+          this.save(state);
+          if (!machine.paid && r.lostRuns <= 1) {
+            this._log(state, { who: 'app', step: 'run', text: '「' + machine.name + '」上的训练进程已经不在了（没跑完就被关掉），自动重跑这一轮' });
+            return;
+          }
+          throw new ResearchError('「' + machine.name + '」上的训练进程已经不在了，这一轮没跑完（可能电脑重启或软件退出时被一起关掉）。点「接着做」会重新跑这一轮');
+        }
         const tail = st.tail.slice(-1500), phase = st.exits.train === undefined ? '训练' : '评估';
         if (st.alive || st.done || (tail && tail !== r.run.tail) || phase !== r.run.phase) r.run.checkedAt = this.now();
         r.run.tail = tail;
@@ -1881,11 +1899,24 @@ class Research extends FloorRuns {
     const { output, provider, model } = await this._ai('analyze', prompt, { signal, state });
     r.conclusion = { ...parseConclusion(output), by: provider, model };
     const interpretation = between(output, MARKS.analyze), method = require('./research-method');
-    if (interpretation.outcomes != null) r.conclusion.outcomes = method.outcomes(interpretation.outcomes, r);
-    for (const k of ['deviations', 'surprises']) {
-      if (interpretation[k] != null && (typeof interpretation[k] !== 'string' || interpretation[k].trim()))
-        r.conclusion[k] = method.words(interpretation[k]);
+    // outcomes / deviations / surprises are optional notes on the conclusion. One that is malformed is left out with a line in the
+    // log, instead of failing the whole step (2026-12-11 实测: a deviations list and an outcome for an unregistered hypothesis
+    // each stopped the round with a message the person could not act on).
+    const skipped = [];
+    if (interpretation.outcomes != null) {
+      const kept = [];
+      for (const item of Array.isArray(interpretation.outcomes) ? interpretation.outcomes : [interpretation.outcomes]) {
+        try { kept.push(...method.outcomes([item], r)); } catch (e) { skipped.push('假设解释' + (item?.hypothesis ? '「' + String(item.hypothesis).slice(0, 40) + '」' : '') + '：' + e.message); }
+      }
+      if (kept.length) r.conclusion.outcomes = kept;
     }
+    for (const k of ['deviations', 'surprises']) {
+      let value = interpretation[k];
+      if (Array.isArray(value)) value = value.map(v => typeof v === 'string' ? v : v && typeof v === 'object' ? Object.values(v).filter(x => typeof x === 'string').join('：') : '').filter(v => v.trim()).join('；');
+      if (value == null || (typeof value === 'string' && !value.trim())) continue;
+      try { r.conclusion[k] = method.words(value); } catch (e) { skipped.push((k === 'deviations' ? '实际偏离' : '意外发现') + '：' + e.message); }
+    }
+    if (skipped.length) this._log(state, { who: 'app', step: 'analyze', text: '结论里有几项附加说明格式不对，已略过（结论本身照常记下）：' + skipped.join('；') });
     readMail?.();
     r.step = 'critique';
     this._log(state, { who: provider, step: 'analyze', text: r.conclusion.text.slice(0, 200) });

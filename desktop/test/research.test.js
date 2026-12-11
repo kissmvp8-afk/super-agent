@@ -426,3 +426,40 @@ test('only the job process and its status files attest liveness and completion',
   assert.deepEqual(missing.exits, {});
   assert.equal((await machines.status(own, { ...job, pid: process.pid })).alive, true);
 });
+
+test('a job whose process died without writing done is reported gone, not running', { skip: !unix }, async t => {
+  const folder = temp('sa-gone-');
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const machines = new machine.Machines();
+  const own = machine.normalize({ kind: 'local', name: '本机', folder });
+  const dir = '.super-agent-run/lost-job';
+  fs.mkdirSync(path.join(folder, dir), { recursive: true });
+  const dead = require('node:child_process').spawnSync('sh', ['-c', 'echo $$']).stdout.toString().trim();
+  const st = await machines.status(own, { token: 'lost-job', dir, folder, pid: Number(dead) });
+  assert.equal(st.alive, false);
+  assert.equal(st.gone, true);
+  fs.writeFileSync(path.join(folder, dir, 'done'), 'done\n');
+  assert.equal((await machines.status(own, { token: 'lost-job', dir, folder, pid: Number(dead) })).gone, undefined);
+});
+
+test('a training process that vanished is rerun once on an own machine, and stops with a plain reason after that', async t => {
+  const dir = temp('training-gone-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const own = { id: 'g', name: '这台电脑' };
+  const engine = new research.Research({
+    dir, pollMs: 1, machineStore: { get: () => own },
+    machines: { claim: () => true, release() {}, async status() { return { alive: false, gone: true, done: false, exits: {}, tail: '' }; }, async cancel() {} },
+  });
+  const state = engine.create('g1', dir, '进程丢了');
+  Object.assign(state, { confirmed: true, machine: own.id, roadmap: { thresholds: [] },
+    rounds: [{ n: 1, step: 'run', fixes: 0, run: { startedAt: 0, job: { token: 'lost-1' }, config: own } }] });
+  engine._workspace = async () => ({});
+  await engine._run(state, own, new AbortController().signal);
+  const r = state.rounds[0];
+  assert.equal(r.run.job, null);
+  assert.equal(r.step, 'run');   // the loop starts the round again
+  assert.match(state.log.at(-1).text, /训练进程已经不在了.*自动重跑/);
+  r.run.job = { token: 'lost-2' };
+  await assert.rejects(engine._run(state, own, new AbortController().signal), /训练进程已经不在了.*接着做/);
+  assert.equal(r.run.job, null);
+});

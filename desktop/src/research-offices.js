@@ -9,9 +9,10 @@ const { words } = room;
 const { modelFor } = providers;
 
 // Said to the person when two leads in a row handed back something that could not be used: who, what, and what to do now.
-function unusableWords(ids, purpose) {
+function unusableWords(ids, purpose, why = '') {
   const names = [...new Set(ids)].map((id) => { try { return providers.provider(id).name; } catch { return id; } });
-  return names.join(' 和 ') + (names.length > 1 ? ' 都' : '') + '没有按要求交回「' + purpose + '」，这一步先停下。可以点「再试一次」，或在「AI 助手」里换一家来拍板。';
+  return names.join(' 和 ') + (names.length > 1 ? ' 都' : '') + '没有按要求交回「' + purpose + '」' + (why ? '（' + why + '）' : '') +
+    '，这一步先停下。如果是要求本身做不到，可以写补充说明后点「带着补充再试」；只是格式没交对的话，点「再试一次」或在「AI 助手」里换一家来拍板。';
 }
 function parsed(text, tag) {
   const match = String(text).match(new RegExp('<<<' + tag + '\\s*([\\s\\S]*?)\\s*' + tag + '>>>'));
@@ -321,8 +322,8 @@ class ResearchOffices {
       const again = await ask([...new Set([...exclude, ...down, out.job.provider])], '\n上一位的回答没法用（' + why + '）。请严格按上面要求的格式，只交回结果。');
       try {
         check(again.text);
-      } catch {
-        throw Object.assign(Error(unusableWords([out.job.provider, again.job.provider], purpose)), { unusableAnswer: true });
+      } catch (e2) {
+        throw Object.assign(Error(unusableWords([out.job.provider, again.job.provider], purpose, room.words(e2.message).slice(0, 80))), { unusableAnswer: true });
       }
       const { substitution, ...job } = again.job;
       const serviceDown = substitution && down.has(substitution.expected);
