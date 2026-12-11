@@ -1,0 +1,330 @@
+/* 聊天室随项目类型换风格（2026-12-12，room-theme.js）。用户：「符合项目主题，例如探究性、设计型」「允许华丽一点，不能太过单调」。
+   .shell[data-room-theme] 只在项目里才有（回首页就去掉），作用到 main 和右边「现场」；左边项目列表和首页不变。
+   每种风格不只是换颜色：纸面（墙纸）、字体、气泡的形状、头像的形状、分界线、头部的一小幅画都跟着项目的行当走。
+     lab       探究型 · 实验记录本：坐标纸 + 左侧红色页边线，记录编号 No.07、等宽的时间，头部一条逐渐收敛到目标线的实验曲线
+     studio    设计型 · 工作室：几团慢慢漂的色块，便签式的气泡（微微歪一点），你的话是渐变色块，圆角方头像，头部一把色卡
+     workshop  开发型 · 蓝图：蓝图纸网格，气泡四角有裁切标记，六边形节点头像，等宽字，头部一把带游标的尺子
+     press     写作型 · 手稿：横格稿纸 + 双页边线，正文用宋体、行距放宽，分界线是花饰，头部一笔花体
+   颜色都在各自的作用域里重新定义 tokens.css 的同名变量，所以决定卡片、@ 选择器、现场、白板入口自动跟着换，样子和别处保持一致。 */
+
+/* ---------- shared: what every style re-derives from its own colours (the :root ones were computed from the plain palette) ---------- */
+.shell[data-room-theme] > :is(main, #side-building) {
+  --focus: color-mix(in srgb, var(--accent) 24%, transparent);
+  --accent-grad: linear-gradient(180deg, var(--accent-2) 0%, var(--accent) 100%);
+  --rim: inset 0 1px 0 var(--glass-line);
+  --glow-focus: 0 8px 26px -8px color-mix(in srgb, var(--accent) 28%, transparent);
+  --chat-muted: var(--muted);
+  --chat-input: color-mix(in srgb, var(--panel) 94%, transparent);
+  --glass: color-mix(in srgb, var(--panel) 80%, transparent);
+  --glass-strong: color-mix(in srgb, var(--panel) 92%, transparent);
+  --chat-backdrop: linear-gradient(180deg, var(--bg-top, var(--bg)), var(--bg));
+  color: var(--text);
+}
+.shell[data-room-theme] > main { position: relative; isolation: isolate; overflow: clip; }
+.shell[data-room-theme] #chat:has(#project-hub:not([hidden])) > .chat-scroll { background-image: none; }
+.room-head-title b { flex: none; white-space: nowrap; }
+
+/* the head: room for the style's own drawing behind the title */
+#floor-nav.room-head { position: relative; z-index: 6; }
+.shell[data-room-theme] #floor-nav.room-head { isolation: isolate; min-height: 46px; }
+.room-motif { position: absolute; z-index: -1; pointer-events: none; }
+.room-motif svg { display: block; width: 100%; height: 100%; overflow: visible; }
+
+/* the style button beside 「聊天室」 and its menu */
+.room-head-title { position: relative; align-items: center; }
+.room-style { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px 0 5px; border: 1px solid var(--line);
+  border-radius: var(--r-pill); background: color-mix(in srgb, var(--panel) 80%, transparent); color: var(--ink-soft); font: inherit;
+  font-size: var(--fs-xs); cursor: pointer; white-space: nowrap; }
+.room-style:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); color: var(--text); }
+.room-style:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.room-style-chip { flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent); }
+.room-style-chip.s-plain { background: conic-gradient(#b5583a 0 50%, #f7f5f0 0); }
+.room-style-chip.s-lab { background: repeating-linear-gradient(0deg, #2b59a8 0 1px, transparent 1px 3.5px), repeating-linear-gradient(90deg, #2b59a8 0 1px, #eef3ec 1px 3.5px); }
+.room-style-chip.s-studio { background: conic-gradient(#ff6b5b 0 20%, #ffc24b 0 40%, #3ccf91 0 60%, #4aa3ff 0 80%, #8b5cf6 0); }
+.room-style-chip.s-workshop { background: radial-gradient(circle at 50% 50%, transparent 3px, #8fd3ff 3px 4px, transparent 4px), #123a6b; }
+.room-style-chip.s-press { background: repeating-linear-gradient(180deg, #f6f1e7 0 2.5px, #8a2a35 2.5px 3.3px); }
+.room-style-menu { position: absolute; top: calc(100% - 4px); left: 0; z-index: 40; display: grid; gap: 2px; width: 260px; padding: 6px;
+  border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow-3); }
+.room-style-head { padding: 4px 8px 6px; font-size: var(--fs-xs); color: var(--muted); }
+.room-style-item { display: grid; grid-template-columns: 18px auto 1fr; align-items: center; gap: 8px; width: 100%; padding: 8px; border: 0;
+  border-radius: var(--r-s); background: none; color: var(--text); font: inherit; font-size: var(--fs-s); text-align: left; cursor: pointer; }
+.room-style-item .room-style-chip { width: 18px; height: 18px; }
+.room-style-item b { font-weight: 600; }
+.room-style-item span { justify-self: end; font-size: var(--fs-xs); color: var(--muted); }
+.room-style-item:hover, .room-style-item:focus-visible { background: var(--soft); outline: none; }
+.room-style-item.on { background: color-mix(in srgb, var(--accent) 10%, var(--soft)); }
+.room-style-item.on b::after { content: ' ✓'; color: var(--accent); }
+
+/* ============================================================ lab · 实验记录本 ============================================================ */
+.shell[data-room-theme="lab"] > :is(main, #side-building) {
+  --bg: #f1f4ef; --bg-top: #f4f7f2; --panel: #fbfcf9; --text: #1b2729; --ink-soft: #2f4246; --muted: #63736f; --off: #9aa7a2;
+  --line: #d3ddd5; --soft: #e5ece4; --glass-line: rgba(255, 255, 255, .75);
+  --accent: #2b59a8; --accent-2: #3b6cc0; --accent-text: #f4f7ff; --ok: #337a58; --wait: #a7801f;
+  --grid: rgba(54, 130, 104, .10); --grid-bold: rgba(54, 130, 104, .18); --margin-line: rgba(205, 80, 80, .38);
+  --font-note: var(--font-mono);
+}
+.shell[data-room-theme="lab"] > main:has(> .chat:not([hidden])) {
+  background-image:
+    linear-gradient(90deg, transparent 17px, var(--margin-line) 17px 18px, transparent 18px 21px, var(--margin-line) 21px 22px, transparent 22px),
+    linear-gradient(var(--grid-bold) 1px, transparent 1px), linear-gradient(90deg, var(--grid-bold) 1px, transparent 1px),
+    linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 100% 100%, 50px 50px, 50px 50px, 10px 10px, 10px 10px;
+  background-position: 0 0, -1px -1px, -1px -1px, -1px -1px, -1px -1px;
+}
+/* every entry is numbered like a lab notebook, its time in a fixed-width hand */
+.shell[data-room-theme="lab"] #project-hub .hub-stream { counter-reset: entry; padding-left: 14px; }
+.shell[data-room-theme="lab"] .hub-stream > .hub-msg { counter-increment: entry; }
+.shell[data-room-theme="lab"] .hub-msg.has-ava .hub-msg-head::before { content: 'No.' counter(entry, decimal-leading-zero); margin-right: 8px;
+  font: 600 var(--fs-2xs)/1 var(--font-mono); color: var(--accent); letter-spacing: .04em; }
+.shell[data-room-theme="lab"] :is(.room-time, .room-who, .talk-break, .room-handoff-tag, .room-head-note) { font-family: var(--font-mono); }
+.shell[data-room-theme="lab"] .hub-msg.has-ava:not(.asks) > .hub-msg-text { border-radius: var(--r-xs); border: 1px solid var(--line);
+  border-left: 3px solid var(--floor-c, var(--ink-soft)); box-shadow: 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent); background: var(--panel); }
+.shell[data-room-theme="lab"] .hub-msg.coordinator.has-ava:not(.asks) > .hub-msg-text { border-left-color: var(--text); }
+.shell[data-room-theme="lab"] .hub-msg.user { border-radius: var(--r-xs); border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel)); box-shadow: none; }
+.shell[data-room-theme="lab"] :is(.room-ava, .room-face-pic) { border-radius: var(--r-xs); }
+.shell[data-room-theme="lab"] .talk-break::before, .shell[data-room-theme="lab"] .talk-break::after { height: 1px; -webkit-mask: none; mask: none;
+  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--accent) 45%, transparent) 0 4px, transparent 4px 8px); }
+.shell[data-room-theme="lab"] .talk-break > span { padding: 2px 8px; border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); border-radius: var(--r-xs);
+  color: var(--accent); background: var(--panel); }
+.shell[data-room-theme="lab"] .decision-card.room-card { border-radius: var(--r-xs); border-top: 3px solid var(--accent); }
+.shell[data-room-theme="lab"] .room-head-title b { font-family: var(--font-serif); }
+/* a measured curve settling onto its target (dashed), with the readings on it */
+.room-motif.m-lab { inset: 0 0 6px 34%; opacity: .6; }
+.m-lab .mt-target { stroke: var(--ok); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; opacity: .7; }
+.m-lab .mt-curve { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.m-lab .mt-dot { fill: var(--panel); stroke: var(--accent); stroke-width: 1.3; vector-effect: non-scaling-stroke; }
+
+/* ============================================================ studio · 工作室 ============================================================ */
+.shell[data-room-theme="studio"] > :is(main, #side-building) {
+  --bg: #f4f2f8; --bg-top: #f7f5fb; --panel: #ffffff; --text: #211f2a; --ink-soft: #3b3848; --muted: #6f6a80; --off: #a6a1b5;
+  --line: #e3dfec; --soft: #eeeaf6; --glass-line: rgba(255, 255, 255, .85);
+  --accent: #6b4cf5; --accent-2: #e0529c; --accent-text: #ffffff; --ok: #2f9e6e; --wait: #d18a12;
+  --sw-1: #ff6b5b; --sw-2: #ffc24b; --sw-3: #3ccf91; --sw-4: #4aa3ff; --sw-5: #8b5cf6;
+  --blob-a: 16%; --blob-b: 13%;
+}
+/* a few soft colour fields drifting behind the room (one layer, moved on the compositor) */
+.shell[data-room-theme="studio"] > main::before { content: ''; position: absolute; inset: -12%; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(closest-side at 18% 22%, color-mix(in srgb, var(--sw-5) var(--blob-a), transparent), transparent),
+    radial-gradient(closest-side at 82% 16%, color-mix(in srgb, var(--sw-1) var(--blob-b), transparent), transparent),
+    radial-gradient(closest-side at 70% 78%, color-mix(in srgb, var(--sw-4) var(--blob-b), transparent), transparent),
+    radial-gradient(closest-side at 24% 84%, color-mix(in srgb, var(--sw-2) var(--blob-b), transparent), transparent); }
+.shell[data-room-theme="studio"] > main { background: var(--bg); }
+.shell[data-room-theme="studio"] > main:has(> .chat:not([hidden])) {
+  background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text) 9%, transparent) 1px, transparent 1.5px); background-size: 18px 18px; }
+.shell[data-room-theme="studio"] :is(.room-ava, .room-face-pic) { border-radius: var(--r-s); }
+.shell[data-room-theme="studio"] .room-face-pic { border-radius: var(--r-xs); }
+/* the others' words are notes stuck on the wall: their floor's colour, a little lift, never quite straight */
+.shell[data-room-theme="studio"] .hub-msg.has-ava:not(.asks) > .hub-msg-text { border-radius: var(--r-xs) var(--r-m) var(--r-m) var(--r-m);
+  background: color-mix(in srgb, var(--floor-c, var(--sw-5)) 12%, var(--panel)); box-shadow: 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
+  0 10px 22px -14px color-mix(in srgb, var(--floor-c, var(--sw-5)) 70%, transparent); }
+.shell[data-room-theme="studio"] .hub-msg.coordinator.has-ava:not(.asks) > .hub-msg-text { --floor-c: var(--sw-5); }
+.shell[data-room-theme="studio"] .hub-stream > .hub-msg.has-ava:nth-child(odd):not(.asks) > .hub-msg-text { rotate: -.35deg; }
+.shell[data-room-theme="studio"] .hub-stream > .hub-msg.has-ava:nth-child(even):not(.asks) > .hub-msg-text { rotate: .3deg; }
+.shell[data-room-theme="studio"] .hub-msg.user { color: #fff; border-radius: var(--r-m) var(--r-xs) var(--r-m) var(--r-m);
+  background: linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 55%, var(--accent-2)) 60%, var(--accent-2) 100%);
+  box-shadow: 0 12px 24px -14px color-mix(in srgb, var(--accent) 80%, transparent); }
+.shell[data-room-theme="studio"] .hub-msg.user :is(.room-time, .hub-msg-head, .read-tick) { color: rgba(255, 255, 255, .78); }
+.shell[data-room-theme="studio"] .hub-msg.user .room-at { color: #fff; background: rgba(255, 255, 255, .2); }
+.shell[data-room-theme="studio"] .room-head-title b { font-family: var(--font-sans); font-weight: 800; letter-spacing: -.01em;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.shell[data-room-theme="studio"] .talk-break::before, .shell[data-room-theme="studio"] .talk-break::after { height: 6px; -webkit-mask: none; mask: none;
+  background: radial-gradient(circle, var(--line) 1.5px, transparent 2px) 0 50% / 10px 6px repeat-x; }
+.shell[data-room-theme="studio"] .talk-break > span { padding: 3px 10px; border-radius: var(--r-pill); background: var(--panel); color: var(--ink-soft);
+  box-shadow: 0 0 0 1px var(--line), 0 4px 12px -8px color-mix(in srgb, var(--accent) 60%, transparent); }
+.shell[data-room-theme="studio"] .decision-card.room-card { border: 0; box-shadow: 0 0 0 1px var(--line), 0 18px 40px -24px color-mix(in srgb, var(--accent) 60%, transparent); }
+.shell[data-room-theme="studio"] .decision-card.room-card::before { content: ''; display: block; height: 4px; margin: -14px -16px 6px; border-radius: var(--r-m) var(--r-m) 0 0;
+  background: linear-gradient(90deg, var(--sw-1), var(--sw-2), var(--sw-3), var(--sw-4), var(--sw-5)); }
+.shell[data-room-theme="studio"] .decision-card.room-card { overflow: hidden; }
+/* the head's bottom edge becomes a strip of the studio's swatches */
+.shell[data-room-theme="studio"] #floor-nav.room-head { border-bottom-color: transparent; }
+.room-motif.m-studio { left: 0; right: 0; bottom: -2px; height: 3px; display: flex; gap: 4px; }
+.m-studio .mt-swatch { flex: 1; height: 3px; border-radius: 2px; background: var(--sw); transform-origin: 0 50%; }
+
+/* ============================================================ workshop · 蓝图 ============================================================ */
+.shell[data-room-theme="workshop"] > :is(main, #side-building) {
+  --bg: #edf2f8; --bg-top: #f1f5fa; --panel: #f9fbfe; --text: #12233a; --ink-soft: #233a5c; --muted: #5a6d8c; --off: #9aa9bf;
+  --line: #cdd9e8; --soft: #e0e9f4; --glass-line: rgba(255, 255, 255, .8);
+  --accent: #1c64d4; --accent-2: #0f9bd1; --accent-text: #f4f8ff; --ok: #1f8a6a; --wait: #b67a12;
+  --grid: rgba(28, 100, 212, .07); --grid-bold: rgba(28, 100, 212, .14); --crop: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.shell[data-room-theme="workshop"] > main:has(> .chat:not([hidden])) {
+  background-image: linear-gradient(var(--grid-bold) 1px, transparent 1px), linear-gradient(90deg, var(--grid-bold) 1px, transparent 1px),
+    linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 60px 60px, 60px 60px, 12px 12px, 12px 12px; background-position: -1px -1px; }
+.shell[data-room-theme="workshop"] :is(.room-time, .room-who, .hub-msg-head, .talk-break, .room-handoff, .room-head-note, .room-head-title b, .room-style-name) { font-family: var(--font-mono); }
+.shell[data-room-theme="workshop"] .room-head-title b { font-size: var(--fs-m); letter-spacing: 0; }
+.shell[data-room-theme="workshop"] .room-head-title b::before { content: '~/'; color: var(--accent); }
+/* nodes, not faces */
+.shell[data-room-theme="workshop"] :is(.room-ava, .room-face-pic) { border-radius: 0; clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
+.shell[data-room-theme="workshop"] .room-face-pic { box-shadow: none; }
+/* the others' words sit in drafted frames: square corners and crop marks */
+.shell[data-room-theme="workshop"] .hub-msg.has-ava:not(.asks) > .hub-msg-text { border-radius: 2px; border: 1px solid var(--line); box-shadow: none;
+  background:
+    linear-gradient(var(--crop), var(--crop)) 0 0 / 9px 1.5px, linear-gradient(var(--crop), var(--crop)) 0 0 / 1.5px 9px,
+    linear-gradient(var(--crop), var(--crop)) 100% 100% / 9px 1.5px, linear-gradient(var(--crop), var(--crop)) 100% 100% / 1.5px 9px,
+    color-mix(in srgb, var(--floor-c, var(--accent)) 5%, var(--panel));
+  background-repeat: no-repeat; }
+.shell[data-room-theme="workshop"] .hub-msg.user { border-radius: 2px; color: var(--accent-text); background: var(--accent);
+  box-shadow: 4px 4px 0 color-mix(in srgb, var(--accent) 22%, transparent); }
+.shell[data-room-theme="workshop"] .hub-msg.user :is(.room-time, .hub-msg-head, .read-tick) { color: color-mix(in srgb, var(--accent-text) 75%, transparent); }
+.shell[data-room-theme="workshop"] .hub-msg.user .room-at { color: var(--accent-text); background: rgba(255, 255, 255, .18); }
+/* a dimension line instead of a wave */
+.shell[data-room-theme="workshop"] .talk-break::before, .shell[data-room-theme="workshop"] .talk-break::after { height: 9px; -webkit-mask: none; mask: none;
+  background: linear-gradient(var(--crop), var(--crop)) 0 50% / 100% 1px no-repeat, linear-gradient(var(--crop), var(--crop)) 0 0 / 1px 100% no-repeat; }
+.shell[data-room-theme="workshop"] .talk-break::after { background-position: 0 50%, 100% 0; }
+.shell[data-room-theme="workshop"] .talk-break > span { color: var(--accent); }
+.shell[data-room-theme="workshop"] .decision-card.room-card { border-radius: 2px; border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.shell[data-room-theme="workshop"] .decision-pick { border-radius: 2px; }
+/* a ruler under the head with a cursor gliding along it */
+.room-motif.m-workshop { left: 0; right: 0; bottom: -1px; height: 14px; opacity: .8; }
+.m-workshop .mt-tick { stroke: color-mix(in srgb, var(--accent) 40%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.m-workshop .mt-tick.mid { stroke: color-mix(in srgb, var(--accent) 55%, transparent); }
+.m-workshop .mt-tick.big { stroke: var(--accent); }
+.m-workshop svg { transform: scaleY(-1); }
+.m-workshop .mt-cursor { position: absolute; bottom: 0; left: 0; width: 2px; height: 14px; background: var(--accent-2);
+  box-shadow: 0 0 8px 1px color-mix(in srgb, var(--accent-2) 60%, transparent); }
+
+/* ============================================================ press · 手稿 ============================================================ */
+.shell[data-room-theme="press"] > :is(main, #side-building) {
+  --bg: #f5f0e6; --bg-top: #f8f4eb; --panel: #fffcf6; --text: #26211c; --ink-soft: #3d352d; --muted: #7a6f62; --off: #ab9f90;
+  --line: #e4dacb; --soft: #eee5d5; --glass-line: rgba(255, 252, 245, .8);
+  --accent: #8a2a35; --accent-2: #a8873a; --accent-text: #fff8f0; --ok: #56794a; --wait: #a8873a;
+  --rule: rgba(112, 92, 70, .11); --margin-line: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.shell[data-room-theme="press"] > main:has(> .chat:not([hidden])) {
+  background-image: linear-gradient(90deg, transparent 15px, var(--margin-line) 15px 16px, transparent 16px 19px, var(--margin-line) 19px 20px, transparent 20px),
+    linear-gradient(transparent 31px, var(--rule) 31px 32px);
+  background-size: 100% 100%, 100% 32px; }
+.shell[data-room-theme="press"] :is(.hub-msg-text, .hub-msg.user, .decision-card .question, .room-head-title b, .room-name) { font-family: var(--font-serif); }
+.shell[data-room-theme="press"] :is(.hub-msg-text, .hub-msg.user) { line-height: 1.86; letter-spacing: .02em; }
+.shell[data-room-theme="press"] .hub-msg.has-ava:not(.asks) > .hub-msg-text { border-radius: 2px; border: 1px solid var(--line); background: var(--panel);
+  box-shadow: 0 1px 0 var(--line), 0 6px 16px -12px rgba(80, 60, 40, .45); }
+.shell[data-room-theme="press"] .hub-msg.coordinator.has-ava .hub-msg-head span:first-child { font-family: var(--font-serif); font-style: italic; }
+.shell[data-room-theme="press"] .hub-msg.user { border-radius: 2px; background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); box-shadow: none; }
+.shell[data-room-theme="press"] :is(.room-ava, .room-face-pic) { font-family: var(--font-serif); box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px color-mix(in srgb, var(--accent-2) 55%, transparent); }
+.shell[data-room-theme="press"] .room-ava { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px color-mix(in srgb, var(--accent-2) 55%, transparent); }
+/* a printer's ornament between conversations */
+.shell[data-room-theme="press"] .talk-break::before, .shell[data-room-theme="press"] .talk-break::after { height: 1px; -webkit-mask: none; mask: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent-2) 60%, transparent)); }
+.shell[data-room-theme="press"] .talk-break::after { background: linear-gradient(90deg, color-mix(in srgb, var(--accent-2) 60%, transparent), transparent); }
+.shell[data-room-theme="press"] .talk-break > span { font-family: var(--font-serif); font-style: italic; color: var(--accent-2); }
+.shell[data-room-theme="press"] .talk-break > span::before { content: '❧ '; font-style: normal; }
+.shell[data-room-theme="press"] .talk-break > span::after { content: ' ☙'; font-style: normal; }
+.shell[data-room-theme="press"] .decision-card.room-card { border-radius: 2px; border-color: color-mix(in srgb, var(--accent-2) 45%, var(--line));
+  box-shadow: inset 0 0 0 3px var(--panel), inset 0 0 0 4px color-mix(in srgb, var(--accent-2) 30%, transparent), var(--shadow-1); }
+.shell[data-room-theme="press"] .decision-pick { border-radius: 2px; }
+/* one stroke of the pen under the title */
+.room-motif.m-press { inset: 4px 0 8px 18%; opacity: .7; }
+.m-press .mt-flourish { fill: none; stroke: var(--accent-2); stroke-width: 1.4; stroke-linecap: round; opacity: .85; }
+
+
+/* ============================================================ the first page (room-theme.js cover) ============================================================ */
+.room-cover { position: relative; align-self: center; width: min(100%, 560px); margin: 4px 0 6px; color: var(--text); }
+.room-cover .rc-row { display: grid; grid-template-columns: 4em 1fr; gap: 10px; align-items: baseline; }
+.room-cover .rc-k { color: var(--muted); font-size: var(--fs-xs); }
+.room-cover .rc-v { min-width: 0; font-size: var(--fs-s); }
+/* lab: the label on a notebook's cover */
+.room-cover.c-lab { padding: 16px 20px 14px; border: 1.5px solid var(--text); border-radius: 2px; background: var(--panel);
+  box-shadow: 4px 4px 0 color-mix(in srgb, var(--accent) 18%, transparent); overflow: hidden; }
+.c-lab .rc-tag { display: inline-block; padding: 1px 8px; margin-bottom: 8px; border-radius: 2px; font: 600 var(--fs-2xs)/1.7 var(--font-mono); letter-spacing: .12em;
+  color: var(--accent-text); background: var(--accent); }
+.c-lab .rc-title { font: 600 var(--fs-hero)/1.2 var(--font-serif); letter-spacing: .01em; margin-bottom: 10px; }
+.c-lab .rc-rows { display: grid; gap: 4px; padding-top: 10px; border-top: 1px dashed color-mix(in srgb, var(--text) 30%, transparent); }
+.c-lab .rc-v { font-family: var(--font-mono); }
+.c-lab .room-motif.m-lab { position: absolute; inset: 14px 16px auto 52%; height: 46px; opacity: .55; z-index: 0; }
+/* studio: the top of a mood board */
+.room-cover.c-studio { padding: 20px 22px 18px; border-radius: var(--r-m); background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line), 0 24px 48px -30px color-mix(in srgb, var(--accent) 70%, transparent); }
+.c-studio .rc-title { font: 800 var(--fs-hero)/1.15 var(--font-sans); letter-spacing: -.02em;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.c-studio .rc-goal { margin-top: 6px; font-size: var(--fs-s); color: var(--muted); }
+.c-studio .rc-swatches { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 16px; }
+.c-studio .rc-swatch { display: grid; gap: 5px; font-size: var(--fs-2xs); color: var(--muted); }
+.c-studio .rc-swatch i { height: 44px; border-radius: var(--r-xs); background: var(--sw); box-shadow: inset 0 -10px 0 color-mix(in srgb, #000 8%, transparent); }
+/* workshop: a drawing's title block */
+.room-cover.c-workshop { display: grid; grid-template-columns: 1fr auto; gap: 4px 18px; align-items: end; padding: 14px 16px; border: 1.5px solid var(--accent);
+  border-radius: 2px; background: color-mix(in srgb, var(--panel) 85%, transparent); font-family: var(--font-mono); }
+.c-workshop .rc-title { grid-column: 1; font: 700 var(--fs-l)/1.3 var(--font-mono); color: var(--accent); }
+.c-workshop .rc-goal { grid-column: 1; font-size: var(--fs-xs); color: var(--muted); font-family: var(--font-sans); }
+.c-workshop .rc-block { grid-column: 2; grid-row: 1 / span 2; display: grid; border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent); }
+.c-workshop .rc-block .rc-row { grid-template-columns: 3.4em 7.5em; gap: 0; }
+.c-workshop .rc-block .rc-row + .rc-row { border-top: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.c-workshop .rc-k, .c-workshop .rc-v { padding: 3px 7px; font-size: var(--fs-2xs); }
+.c-workshop .rc-k { border-right: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.c-workshop .rc-v { color: var(--text); }
+/* press: a manuscript's title page */
+.room-cover.c-press { display: grid; justify-items: center; gap: 6px; padding: 18px 20px 14px; text-align: center; }
+.c-press .rc-tag { font: italic var(--fs-xs)/1.4 var(--font-serif); letter-spacing: .3em; color: var(--accent-2); }
+.c-press .rc-title { font: 600 var(--fs-hero)/1.3 var(--font-serif); letter-spacing: .08em; color: var(--text); }
+.c-press .rc-goal { max-width: 30em; font: var(--fs-s)/1.8 var(--font-serif); color: var(--ink-soft); }
+.c-press .room-motif.m-press { position: relative; inset: auto; width: 220px; height: 26px; opacity: .9; }
+.c-press .rc-date { font: italic var(--fs-xs)/1.4 var(--font-serif); color: var(--muted); }
+.shell[data-room-theme="lab"] .room-cover { counter-increment: none; }
+
+/* ============================================================ night ============================================================ */
+@media (prefers-color-scheme: dark) {
+  .shell[data-room-theme="lab"] > :is(main, #side-building) {
+    --bg: #131a1b; --bg-top: #151d1e; --panel: #1a2324; --text: #dde8e4; --ink-soft: #bfd0cb; --muted: #8b9e99; --off: #64756f;
+    --line: #2b3a39; --soft: #213030; --glass-line: rgba(220, 255, 240, .05);
+    --accent: #7fa8f5; --accent-2: #93b6f7; --accent-text: #0f1520; --ok: #7cc39c; --wait: #d8b25e;
+    --grid: rgba(120, 210, 180, .05); --grid-bold: rgba(120, 210, 180, .10); --margin-line: rgba(240, 120, 120, .30);
+  }
+  .shell[data-room-theme="studio"] > :is(main, #side-building) {
+    --bg: #16131d; --bg-top: #19151f; --panel: #201c29; --text: #efeaf8; --ink-soft: #d4cde4; --muted: #a29bb5; --off: #6e6880;
+    --line: #332e41; --soft: #2a2536; --glass-line: rgba(240, 230, 255, .06);
+    --accent: #9d86ff; --accent-2: #ff6fb4; --accent-text: #ffffff; --ok: #5fd3a0; --wait: #f2b84b;
+    --blob-a: 22%; --blob-b: 15%;
+  }
+  .shell[data-room-theme="workshop"] > :is(main, #side-building) {
+    --bg: #0c1d35; --bg-top: #0e213c; --panel: #112849; --text: #e2edff; --ink-soft: #c3d5f1; --muted: #8aa3c8; --off: #5d769b;
+    --line: #23416c; --soft: #17325a; --glass-line: rgba(180, 220, 255, .07);
+    --accent: #5cc8ff; --accent-2: #8fe3ff; --accent-text: #08182e; --ok: #63d6a7; --wait: #f0b958;
+    --grid: rgba(150, 205, 255, .07); --grid-bold: rgba(150, 205, 255, .14);
+  }
+  .shell[data-room-theme="press"] > :is(main, #side-building) {
+    --bg: #18161a; --bg-top: #1b181c; --panel: #221e22; --text: #ece3d4; --ink-soft: #d3c8b6; --muted: #a49886; --off: #756c60;
+    --line: #3a332e; --soft: #2b2522; --glass-line: rgba(255, 240, 215, .05);
+    --accent: #e08a8c; --accent-2: #d6b46a; --accent-text: #1b1517; --ok: #a7c48f; --wait: #d6b46a;
+    --rule: rgba(214, 180, 106, .07);
+  }
+  .shell[data-room-theme="press"] .hub-msg.has-ava:not(.asks) > .hub-msg-text { box-shadow: 0 1px 0 var(--line), 0 8px 18px -12px rgba(0, 0, 0, .6); }
+}
+
+/* ============================================================ motion ============================================================ */
+@media (prefers-reduced-motion: no-preference) {
+  /* the head's drawing draws itself when the room opens or changes style */
+  .m-lab .mt-target { stroke-dashoffset: 0; animation: mt-fade calc(var(--motion-slow) * 2) var(--ease-out) both; }
+  .m-lab .mt-curve { stroke-dasharray: 100; animation: mt-draw calc(var(--motion-slow) * 3.5) var(--ease-out) both; animation-delay: var(--motion-base); }
+  .m-lab .mt-dot { transform-box: fill-box; transform-origin: center;
+    animation: mt-pop var(--motion-slow) var(--ease-spring) both; animation-delay: calc(var(--motion-base) + var(--i) * 140ms + 160ms); }
+  .m-studio .mt-swatch { animation: mt-grow calc(var(--motion-slow) * 1.6) var(--ease-out) both; animation-delay: calc(var(--i) * var(--stagger) * 3); }
+  .m-workshop .mt-cursor { animation: mt-scan 9s var(--ease-flow) infinite alternate; }
+  .m-workshop .mt-tick { animation: mt-fade var(--motion-slow) var(--ease-out) both; }
+  .m-press .mt-flourish { stroke-dasharray: 100; animation: mt-draw calc(var(--motion-slow) * 4) var(--ease) both; animation-delay: var(--motion-base); }
+  .m-press .mt-loop { animation-delay: calc(var(--motion-base) + var(--motion-slow) * 2); }
+  .shell[data-room-theme="studio"] > main::before { animation: studio-drift 28s var(--ease-flow) infinite alternate; }
+  .room-style-menu { animation: mt-menu var(--motion-fast) var(--ease-out) both; }
+  .room-style-chip { transition: rotate var(--motion-base) var(--ease-spring); }
+  .room-style:hover .room-style-chip { rotate: 90deg; }
+  .shell[data-room-theme="studio"] .hub-msg.has-ava:not(.asks) > .hub-msg-text { transition: rotate var(--motion-base) var(--ease-spring), box-shadow var(--motion-fast) var(--ease); }
+  .shell[data-room-theme="studio"] .hub-msg.has-ava:not(.asks) > .hub-msg-text:hover { rotate: 0deg; }
+}
+@keyframes mt-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes mt-fade { from { opacity: 0; } }
+@keyframes mt-pop { from { scale: 0; opacity: 0; } to { scale: 1; opacity: 1; } }
+@keyframes mt-grow { from { scale: 0 1; opacity: 0; } }
+@keyframes mt-scan { from { translate: 0 0; } to { translate: calc(100cqw - 2px) 0; } }
+@keyframes mt-menu { from { opacity: 0; translate: 0 -4px; } }
+@keyframes studio-drift { from { translate: 0 0; scale: 1; } to { translate: 3% -2%; scale: 1.06; } }
+.room-motif.m-workshop { container-type: inline-size; }
+
+/* changing style: the new one spreads out from the button as a circle (room-theme.js apply(), View Transitions) */
+html.room-restyling::view-transition-old(root), html.room-restyling::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html.room-restyling::view-transition-new(root) { animation: style-spread calc(var(--motion-slow) * 2) var(--ease-out) both; }
+@keyframes style-spread {
+  from { clip-path: circle(0 at var(--style-x, 50%) var(--style-y, 0)); }
+  to { clip-path: circle(var(--style-r, 150vmax) at var(--style-x, 50%) var(--style-y, 0)); }
+}

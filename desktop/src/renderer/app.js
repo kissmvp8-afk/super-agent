@@ -289,6 +289,7 @@
     projectFiles?.render();
     renderTeamCard();
     const home = atHome || !state.project;
+    if (home) window.RoomTheme?.apply('');
     glide(ui.home, home);
     glide(ui.chat, !home && !current);
     glide(ui.outline, !home && Boolean(current) && !researchOpen && !documentOpen);
@@ -1280,6 +1281,10 @@
       }, { passive: false });
     }
     const floors = floorsData.floors || [];
+    // (2026-12-12) the room dresses for the kind of project it is (room-theme.js, room-themes.css); the home page never does
+    const styled = { name: state.project?.name || '', goal: projectHub?.brief?.goal || '', floors };
+    const theme = window.RoomTheme && state.project && !atHome ? window.RoomTheme.resolve(state.project.folder, styled) : '';
+    window.RoomTheme?.apply(theme);
     if (!state.project || !floors.length) {
       show(nav, false);
       nav.replaceChildren();
@@ -1291,11 +1296,18 @@
     show(nav, true);
     nav.classList.add('room-head');
     // redraw only when who is in the room or who is @'ed changed: the name sliding in and the dots breathing should not restart
-    const headSig = JSON.stringify([here?.id || '', floors.map(f => [f.id, f.level, f.name, f.template, f.virtual, floorNavTone(f)])]);
+    const headSig = JSON.stringify([theme, window.RoomTheme?.choice(state.project.folder), here?.id || '', floors.map(f => [f.id, f.level, f.name, f.template, f.virtual, floorNavTone(f)])]);
     if (nav.dataset.sig === headSig && nav.childElementCount) return;
     nav.dataset.sig = headSig;
     const title = el('div', 'room-head-title');
-    title.append(el('b', null, '聊天室'), el('span', 'room-head-note', here ? '下一句交给 @' + here.level + 'F ' + here.name : '不 @ 就是跟项目总管说'));
+    title.append(el('b', null, '聊天室'));
+    if (window.RoomTheme) {
+      const folder = state.project.folder;
+      title.append(window.RoomTheme.button(folder, styled, (id, from) => {
+        window.RoomTheme.apply(window.RoomTheme.resolve(folder, styled), from, () => { nav.dataset.sig = ''; renderFloorNav(); renderProjectHub(); });
+      }));
+    }
+    title.append(el('span', 'room-head-note', here ? '下一句交给 @' + here.level + 'F ' + here.name : '不 @ 就是跟项目总管说'));
     const faces = el('div', 'room-faces');
     faces.setAttribute('role', 'group');
     faces.setAttribute('aria-label', '这个聊天室里的成员，点一下 @ TA');
@@ -1312,7 +1324,7 @@
       return b;
     };
     faces.append(face(null), ...[...floors].filter(f => !f.virtual).reverse().map(face));
-    nav.replaceChildren(title, faces);
+    nav.replaceChildren(...(theme && window.RoomTheme ? [window.RoomTheme.motif(theme)] : []), title, faces);
   }
   // (2026-12-02) no quick buttons under the empty page: the assistant offers one or two things worth saying now, above the box.
   // A chip ending in 「：」 only starts the sentence; any other is sent as if typed.
@@ -7631,6 +7643,11 @@
           }
           stream.append(node);
         }
+        // (2026-12-12) a project dressed in a style opens its conversation on that style's first page (room-theme.js cover)
+        const theme = document.querySelector('.shell')?.dataset.roomTheme;
+        const first = theme && window.RoomTheme?.cover(theme, { name: state.project?.name, goal: projectHub.brief?.goal,
+          floors: floorsData.floors || [], count: room.length, since: room[0]?.at });
+        if (first) stream.prepend(first);
         roomLast = room.length ? room[room.length - 1].key + ':' + (room[room.length - 1].ticket?.status || '') : '';
         stream.append(...pend);
       }
