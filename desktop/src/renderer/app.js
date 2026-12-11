@@ -1288,6 +1288,10 @@
     const here = selectedFloor && floors.find(f => f.id === selectedFloor);
     show(nav, true);
     nav.classList.add('room-head');
+    // redraw only when who is in the room or who is @'ed changed: the name sliding in and the dots breathing should not restart
+    const headSig = JSON.stringify([here?.id || '', floors.map(f => [f.id, f.level, f.name, f.template, f.virtual, floorNavTone(f)])]);
+    if (nav.dataset.sig === headSig && nav.childElementCount) return;
+    nav.dataset.sig = headSig;
     const title = el('div', 'room-head-title');
     title.append(el('b', null, '聊天室'), el('span', 'room-head-note', here ? '下一句交给 @' + here.level + 'F ' + here.name : '不 @ 就是跟项目总管说'));
     const faces = el('div', 'room-faces');
@@ -7507,10 +7511,24 @@
         const room = [...msgs.slice(-40).map(m => ({ at: window.TalkBreak.timeOf(m), key: m.id, coord: m })), ...floorSaid]
           .map((e, i) => ({ ...e, i })).sort((a, b) => (a.at || 0) - (b.at || 0) || a.i - b.i).slice(-60);
         const opens = window.TalkBreak.walker();   // each new conversation starts under a thin wavy line with its time
+        // (2026-12-11, like the chat apps people use every day) the same speaker saying several things in a row is one group:
+        // face and name on the first, the rest tuck under it; a new speaker, a card or a few minutes' pause starts a new group
+        let last = null;
         for (const e of room) {
           const at = opens(e.coord || { at: e.at });
-          if (at) stream.append(window.TalkBreak.node(at));
-          stream.append(e.coord ? renderCoordinatorMessage(e.coord) : roomFloorNode(e));
+          if (at) { stream.append(window.TalkBreak.node(at)); last = null; }
+          const node = e.coord ? renderCoordinatorMessage(e.coord) : roomFloorNode(e);
+          const who = e.coord ? (e.coord.role === 'user' ? 'user' : e.coord.role === 'coordinator' ? 'coord' : null)
+            : e.said ? (e.said.role === 'user' ? 'user' : 'floor:' + e.floor.id) : null;
+          const when = e.coord ? window.TalkBreak.timeOf(e.coord) : e.at;
+          const plain = who && !node.querySelector('.decision-card, .hub-suggest, .city-decide, .project-card');
+          if (plain && last && last.who === who && when && last.when && when - last.when < 5 * 60e3) node.classList.add('cont');
+          if (plain && when) {
+            const t = new Date(when), stamp = el('span', 'room-time', String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0'));
+            node.querySelector('.hub-msg-text')?.append(stamp);
+          }
+          last = plain ? { who, when } : null;
+          stream.append(node);
         }
         roomLast = room.length ? room[room.length - 1].key + ':' + (room[room.length - 1].ticket?.status || '') : '';
         stream.append(...pend);

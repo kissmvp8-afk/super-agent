@@ -590,7 +590,7 @@
     let adding = false, pick = 'research', error = '';
     let intake = null;
     let topic = null, loading = false, signature = '';
-    let prevSelected = null;
+    let prevSelected = null, opening = null, openingTimer = null;
     const prevStates = new Map();
     const constructing = new Map();
     // 现场 (2026-12-11, was 整栋楼 with every floor open): a floor opens when it is @'ed in the chat room (data.selected) or, with
@@ -788,7 +788,7 @@
         const working = agents.some(a => a.working);
         const byHand = manual.get(String(f.id));
         const shut = !(data.selected === f.id || (byHand ?? (!data.selected && hasAlert)));
-        const row = el('div', 'fl-floor ' + f.state + ' t-' + f.template + (data.selected === f.id ? ' on' : '') + (isConstructing ? ' is-constructing' : '') + (shut ? ' is-folded' : ''));
+        const row = el('div', 'fl-floor ' + f.state + ' t-' + f.template + (data.selected === f.id ? ' on' : '') + (isConstructing ? ' is-constructing' : '') + (shut ? ' is-folded' : '') + (!shut && opening === f.id ? ' is-opening' : ''));
         row.dataset.floorId = f.id;
 
         const head = el('div', 'fl-floor-head');
@@ -978,7 +978,13 @@
         signature = stamp;
         data = { ...data, ...next };
         if (!sameFolder) loadFolded();
-        if (next.selected && next.selected !== prevSelected) { manual.delete(String(next.selected)); keepFolded(); }
+        if (next.selected && next.selected !== prevSelected) {
+          manual.delete(String(next.selected)); keepFolded();
+          // the floor just @'ed unrolls its room once (room.css .is-opening); later redraws show it still
+          opening = next.selected;
+          clearTimeout(openingTimer);
+          openingTimer = setTimeout(() => { opening = null; root.querySelectorAll('.fl-floor.is-opening').forEach(n => n.classList.remove('is-opening')); }, 600);
+        }
         prevSelected = next.selected || null;
         render();
       },
