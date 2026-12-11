@@ -43,7 +43,10 @@
       else words = '停着';
       line.append(el('span', 'rs-dot-live' + (v.running ? ' on' : v.ask ? ' ask' : '')), el('span', '', words));
       if (v.running) line.append(button('停下', 'link', () => act(() => api.researchStop(request))));
-      else if (v.status !== 'done' && !v.ask && (!v.evidenceReview || v.status === 'stopped')) line.append(button('接着做', 'link', () => act(() => api.researchStart(request))));
+      else if (v.status !== 'done' && !v.ask && (!v.evidenceReview || v.status === 'stopped')) {
+        line.append(button('接着做', 'link', () => act(() => api.researchStart(request))));
+        if (v.canEnd) line.append(endButton());
+      }
       return line;
     }
 
@@ -395,6 +398,10 @@
       return card;
     }
 
+    function endButton() {
+      return button('够了，这一层到这里为止', 'link', () => act(() => api.researchEnd(request)));
+    }
+
     function chooseCard(r) {
       const card = el('section', 'card rs-ask');
       card.append(el('div', 'tag', '等你选下一轮'), el('p', '', v.ask.words));
@@ -405,7 +412,9 @@
           const b = el('button', 'rs-option' + (i === c.recommended ? ' rec' : ''));
           b.type = 'button';
           b.append(el('b', '', o.title + (i === c.recommended ? '（推荐）' : '')), el('span', '', o.what));
-          b.addEventListener('click', () => act(() => api.researchChoose(request, i)));
+          if (o.stop) b.append(el('span', 'muted', '选这个就结束这一层，把现有结果交给下一层'));
+          // "Stop here" ends the floor; it never starts another round.
+          b.addEventListener('click', () => act(() => o.stop ? api.researchEnd(request) : api.researchChoose(request, i)));
           opts.append(b);
         });
         card.append(opts);
@@ -415,7 +424,7 @@
       const send = el('button', 'secondary small', '按我说的试'); send.type = 'submit';
       own.append(ta, send);
       own.addEventListener('submit', e => { e.preventDefault(); if (ta.value.trim()) act(() => api.researchChoose(request, { title: '你的方案', what: ta.value })); });
-      card.append(own, button('够了，这一层到这里为止', 'link', () => act(() => api.researchEnd(request))));
+      card.append(own, endButton());
       return card;
     }
 
@@ -472,7 +481,7 @@
         collect = null;
         return out;
       }));
-      const bar = el('div', 'rs-actions'); bar.append(go, button('够了，这一层到这里为止', 'link', () => act(() => api.researchEnd(request))));
+      const bar = el('div', 'rs-actions'); bar.append(go, endButton());
       card.append(bar);
       return card;
     }
@@ -503,6 +512,7 @@
         again.type = 'button';
         again.addEventListener('click', () => act(() => api.researchRetry(request)));
         bar.append(again);
+        if (v.canEnd) bar.append(endButton());
       }
       if (v.ask.kind === 'paid' && !v.quote) {
         bar.firstChild.disabled = true;
