@@ -31,7 +31,7 @@
 /* The little neighborhood uses the paper, clay and type of its host. */
 .city-host { width: min(100%, 390px); margin-inline: auto; }
 .city-preview { display: grid; justify-items: center; width: 100%; min-height: 44px; padding: 4px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer; border-radius: 16px;
-  transition: transform var(--motion-fast, 150ms) var(--ease-spring, ease), background-color var(--motion-fast, 150ms) ease; }
+  transition: transform var(--motion-fast, 150ms) var(--ease-spring, ease), background-color var(--motion-fast, 180ms) var(--ease, ease); }
 .city-preview:hover { background: color-mix(in srgb, var(--soft, #f1ebe2) 55%, transparent); }
 .city-preview:active { transform: scale(.985); }
 .city-mini { width: 100%; height: 118px; }
@@ -43,12 +43,12 @@
 .idea-box button { margin-inline-end: 8px; }
 .idea-box > div > button { display: block; text-align: start; }
 .city-dialog::backdrop { background: rgba(42,38,34,.32); }
-.city-dialog[open] { animation: city-arrive 230ms cubic-bezier(.2,.8,.2,1); }
+.city-dialog[open] { animation: city-arrive var(--motion-base, 280ms) var(--ease-out, ease-out); }
 @keyframes city-arrive { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
 .city-bar,.city-pages { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .city-bar h2 { font: 500 23px/1.3 var(--font-serif, serif); margin: 0; letter-spacing: .015em; }
 .city-dialog button,.city-levels summary { min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 9px;
-  transition: background-color var(--motion-fast, 150ms) ease, color var(--motion-fast, 150ms) ease; }
+  transition: background-color var(--motion-fast, 180ms) var(--ease, ease), color var(--motion-fast, 180ms) var(--ease, ease); }
 .city-dialog button:focus-visible,.city-preview:focus-visible,.city-levels summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .city-close,.city-pages button { padding: 4px 12px; color: var(--accent) !important; }
 .city-scene { display: block; width: 100%; height: clamp(180px, 35dvh, 300px); cursor: grab; touch-action: pan-y pinch-zoom; }

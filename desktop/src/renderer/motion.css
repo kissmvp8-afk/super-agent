@@ -25,7 +25,7 @@
 :root {
   --t-feedback: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease),
     box-shadow var(--motion-base) var(--ease), filter var(--motion-fast) var(--ease), transform var(--motion-base) var(--ease),
-    scale var(--motion-base) var(--ease-spring), background-size var(--motion-base) var(--ease);
+    scale var(--motion-base) var(--ease-spring), translate var(--motion-base) var(--ease), background-size var(--motion-base) var(--ease);
 }
 button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .tree-root, .project-item, .decision-link,
 .message, .composer, .critic-choice, .role-chip, .step-chip, .team-draft, .team-job,
@@ -49,9 +49,11 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 /* the pages in the middle: the new one rises a little, the old one lifts away over it */
 .home, .chat, .outline, .research-page {
   transition: opacity var(--motion-slow) var(--ease-out), translate var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
-@starting-style { .home, .chat, .outline, .research-page { opacity: 0; translate: 0 10px; } }
+/* the new page starts a beat after the old one starts leaving, so the two never stand on top of each other half-faded */
+.home:not([hidden]), .chat:not([hidden]), .outline:not([hidden]), .research-page:not([hidden]) { transition-delay: calc(var(--motion-exit) * .45); }
+@starting-style { .home, .chat, .outline, .research-page { opacity: 0; translate: 0 12px; } }
 .home[hidden], .chat[hidden], .outline[hidden], .research-page[hidden] { position: absolute; inset: 0; margin: 0 auto; opacity: 0; translate: 0 -6px;
-  transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+  transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); transition-delay: 0s; }
 
 /* the side panels open from their edge: the width grows, the content keeps its width and is uncovered */
 .side { transition: width var(--motion-slow) var(--ease), padding var(--motion-slow) var(--ease), opacity var(--motion-base) var(--ease),
@@ -158,7 +160,16 @@ details[open]::details-content { height: auto; opacity: 1; }
    keep CSS entrances off bubbles, so settle.js cannot restart or finish their motion during a redraw. */
 .home-hero > * { animation: arrive var(--motion-slow) var(--ease-out) both; }
 .home-hero > p { animation-delay: calc(var(--stagger) * 1); }
-.home-hero > .home-nudge { animation-delay: calc(var(--stagger) * 2); }
+.home-hero > .city-host { animation-delay: calc(var(--stagger) * 2); }
+.home-hero > .idea-pill { animation-delay: calc(var(--stagger) * 3); }
+.home-hero > .home-nudge { animation-delay: calc(var(--stagger) * 4); }
+/* the composer and its suggestions follow the hero up (2026-12-11) */
+.home-bottom > .assistant-form { animation: arrive var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--stagger) * 3); }
+.assistant-hints > .assistant-hint { animation: arrive var(--motion-base) var(--ease-out) both; }
+.assistant-hints > .assistant-hint:nth-child(1) { animation-delay: calc(var(--stagger) * 5); }
+.assistant-hints > .assistant-hint:nth-child(2) { animation-delay: calc(var(--stagger) * 6); }
+.assistant-hints > .assistant-hint:nth-child(n+3) { animation-delay: calc(var(--stagger) * 7); }
+.home-bottom > .repo-take { animation: arrive-soft var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--stagger) * 8); }
 .seed-card { animation: arrive var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--stagger) * 2); }
 .outline-body > .card, .tree, .helper, .permits-body > *, .team-focus-duty, .trouble, .who-form, .form:not([id]) {
   animation: arrive var(--motion-base) var(--ease-out) both; }
@@ -238,6 +249,30 @@ details[open]::details-content { height: auto; opacity: 1; }
 
 /* ---- 6. the AI 助手 drawer and the team cards keep their own looks, on the shared clock ----------------------------- */
 .role-chip, .step-chip { transition-property: background-color, border-color, color, box-shadow, transform, scale; }
+
+/* ---- 7. a little life (2026-12-11): the page answers the hand, quietly ------------------------------------------------ */
+/* what you can pick lifts a hair towards the pointer (only with a real pointer: a touch screen has no hover) */
+@media (hover: hover) and (pointer: fine) {
+  :is(.assistant-hint, .idea-pill, .home-nudge, .seed-card, .decision-link):not(:disabled):hover { translate: 0 -1px; }
+  :is(.assistant-hint, .idea-pill, .home-nudge, .seed-card, .decision-link):not(:disabled):hover { box-shadow: var(--shadow-2); }
+  :is(.assistant-hint, .idea-pill, .home-nudge, .seed-card, .decision-link):not(:disabled):active { translate: 0 0; }
+}
+/* the send arrow wakes up once there is something to send */
+@keyframes send-ready { from { scale: .78; opacity: .6; } }
+:is(.assistant-send, #send):not(:disabled) { animation: send-ready var(--motion-base) var(--ease-spring); }
+/* the clay bar beside the page you are on grows out of its middle when you arrive */
+@keyframes bar-in { from { scale: 1 .2; opacity: 0; } }
+.nav-item.on::before, .project-row.on .project-open::before { animation: bar-in var(--motion-base) var(--ease-out) both; }
+/* a new project in the left panel slides in from the edge (a redraw of the list is not an arrival: settle.js) */
+.project-row { animation: arrive-right var(--motion-base) var(--ease-out) both; }
+/* a drawer's contents follow it in, one after another, instead of arriving as one slab */
+.drawer > :not(.drawer-head, .helper) { animation: arrive var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--motion-fast) * .6 + var(--stagger) * 3); }
+.drawer > :nth-child(2):not(.helper) { animation-delay: calc(var(--motion-fast) * .6); }
+.drawer > :nth-child(3):not(.helper) { animation-delay: calc(var(--motion-fast) * .6 + var(--stagger)); }
+.drawer > :nth-child(4):not(.helper) { animation-delay: calc(var(--motion-fast) * .6 + var(--stagger) * 2); }
+/* the quick switcher's first rows fall into place under the search box (a new search does not replay them: settle.js) */
+.palette:not([hidden]) .palette-panel > * { animation: arrive-soft var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--stagger) * 2); }
+.palette:not([hidden]) .palette-panel > :first-child { animation: none; }
 
 /* ---- reduce motion: no movement at all; changes are instant ---------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {

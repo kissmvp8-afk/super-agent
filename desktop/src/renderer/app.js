@@ -608,9 +608,10 @@
       d.animate([
         { clipPath: 'inset(' + (from.top - to.top) + 'px ' + (to.right - from.right) + 'px ' + (to.bottom - from.bottom) + 'px ' + (from.left - to.left) + 'px round ' + r + 'px)' },
         { clipPath: 'inset(0px 0px 0px 0px round 22px)' },
-      ], { duration: 340, easing: 'cubic-bezier(.16, 1, .3, 1)' });
-      for (const c of d.children) c.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, delay: 110, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' });
-      try { d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, easing: 'cubic-bezier(.16, 1, .3, 1)', pseudoElement: '::backdrop' }); } catch { /* no backdrop animation */ }
+      ], { duration: Motion.ms('slow', 1.1), easing: Motion.ease('out') });
+      [...d.children].forEach((c, i) => c.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
+        { duration: Motion.ms('base'), delay: Motion.ms('fast') + Math.min(i, 4) * Motion.ms('stagger'), easing: Motion.ease('out'), fill: 'backwards' }));
+      try { d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: Motion.ms('slow'), easing: Motion.ease('out'), pseudoElement: '::backdrop' }); } catch { /* no backdrop animation */ }
     }));
   }
   $('home-ideas').onclick = ()=>unfold($('home-ideas'), ()=>openIdeas(null));

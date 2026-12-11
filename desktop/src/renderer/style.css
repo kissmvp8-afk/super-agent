@@ -157,7 +157,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .plan-step.done .plan-dot { color: var(--ok); }
 .plan-step.skipped { opacity: .7; }
 @keyframes plan-pulse { 50% { opacity: .42; } }
-@media (prefers-reduced-motion: no-preference) { .plan-step.current .plan-dot { animation: plan-pulse 1.5s ease-in-out infinite; } }
+@media (prefers-reduced-motion: no-preference) { .plan-step.current .plan-dot { animation: plan-pulse 1.5s var(--ease-flow, ease-in-out) infinite; } }
 .plan-summary { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .plan-time, .progress-row { display: flex; align-items: baseline; gap: .35rem .7rem; flex-wrap: wrap; }
 .plan-time { margin-top: .35rem; }

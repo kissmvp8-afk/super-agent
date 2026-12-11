@@ -87,7 +87,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .side-resizer { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; min-width: 0; max-width: 8px; flex-shrink: 0; cursor: ew-resize; z-index: 9; touch-action: none; }
 .side[hidden] .side-resizer { display: none; pointer-events: none; }
 .side-resizer::after { content: ''; position: absolute; left: 1px; top: 50%; transform: translateY(-50%); width: 2px; height: 34px; border-radius: 2px;
-  background: color-mix(in srgb, var(--muted) 40%, transparent); opacity: 0; transition: opacity .15s ease, background-color .15s ease; }
+  background: color-mix(in srgb, var(--muted) 40%, transparent); opacity: 0; transition: opacity var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease); }
 .side-resizer:hover::after, .side-building.is-resizing .side-resizer::after { opacity: 1; background: var(--accent); }
 .building-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding-bottom: 8px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
@@ -1303,7 +1303,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 /* the assistant speaks first: one or two things you could say now (2026-12-02) */
 .say-ideas { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 2px 6px; }
 .say-idea { font: inherit; font-size: 12px; color: var(--ink-soft, var(--muted)); background: transparent; border: 1px solid var(--line);
-  border-radius: 999px; padding: 3px 10px; cursor: pointer; transition: background-color .18s ease, color .18s ease; }
+  border-radius: 999px; padding: 3px 10px; cursor: pointer; transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
 .say-idea:hover { background: var(--soft); color: var(--text); }
 .floor-nav-here { gap: 6px; }
 .floor-nav-x { margin-left: 4px; color: var(--muted); }
