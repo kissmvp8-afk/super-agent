@@ -155,6 +155,8 @@
   // that mean "this one moves".
   const glide = (node, yes) => { node.hidden = !yes; };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  // (2026-12-11) a line icon from icons.js; the old typed glyph only if that script is missing
+  const ico = (name, glyph) => (window.Icon ? window.Icon(name) : document.createTextNode(glyph));
   const plainError = error => String(error && error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   const chosen = () => state.providers.filter(p => p.chosen);
   const nameOf = id => (state.providers.find(p => p.id === id) || {}).name || '';
@@ -1305,7 +1307,7 @@
       b.title = f ? (on ? '不 @ 了，跟项目总管说' : '@' + f.level + 'F ' + f.name) : '跟项目总管说';
       b.setAttribute('aria-label', b.title);
       b.append(el('span', 'room-face-pic', f ? f.level + 'F' : '总'));
-      if (f && on) b.append(el('span', 'room-face-name', f.name), el('span', 'floor-nav-x', '×'));
+      if (f && on) b.append(el('span', 'room-face-name', f.name), (() => { const s = el('span', 'floor-nav-x'); s.append(ico('x', '×')); return s; })());
       b.addEventListener('click', () => selectFloor(f && !on ? f.id : null));
       return b;
     };
@@ -2113,7 +2115,8 @@
         const drawDocChips = () => {
           chipsRow.replaceChildren(...files.map((rel, i) => {
             const chip = el('span', 'material-chip', rel);
-            const del = button('×', '', () => { files.splice(i, 1); drawDocChips(); syncDocSupply(); });
+            const del = button('', 'chip-x', () => { files.splice(i, 1); drawDocChips(); syncDocSupply(); });
+            del.append(ico('x', '×'));
             del.setAttribute('aria-label', '移除 ' + rel);
             chip.append(del);
             return chip;
@@ -6136,6 +6139,15 @@
     b.addEventListener('click', onClick);
     return b;
   }
+  // the × on a chip: an icon, with its spoken name saying what pressing it does
+  function undoX(label, onClick) {
+    const b = link('', onClick);
+    b.classList.add('chip-x');
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.append(ico('x', '×'));
+    return b;
+  }
 
   function editLink(onClick) {
     const b = link('改', onClick);
@@ -6632,7 +6644,7 @@
     const changed = el('ul', 'delivery-list');
     for (const m of sum.modules) {
       const li = el('li');
-      li.append(el('span', 'delivery-check', '✓'), el('span', 'delivery-name', m.name), el('span', 'delivery-what', m.what || ''),
+      li.append((() => { const s = el('span', 'delivery-check'); s.append(ico('check', '✓')); return s; })(), el('span', 'delivery-name', m.name), el('span', 'delivery-what', m.what || ''),
         ...(m.files ? [el('span', 'delivery-files', m.files + ' 个文件')] : []));
       changed.append(li);
     }
@@ -6645,7 +6657,7 @@
     const history = el('ul', 'delivery-list tweak-history');
     for (const t of tweaks.slice(-5)) {
       const li = el('li');
-      li.append(el('span', 'delivery-check', '✓'), el('span', 'delivery-name', '“' + t.text + '”'),
+      li.append((() => { const s = el('span', 'delivery-check'); s.append(ico('check', '✓')); return s; })(), el('span', 'delivery-name', '“' + t.text + '”'),
         el('span', 'delivery-what', w.modules[t.module] ? '「' + w.modules[t.module].name + '」' : ''), el('span', 'delivery-files', t.files.length + ' 个文件'));
       history.append(li);
     }
@@ -6814,7 +6826,8 @@
     if (prefs.length) {
       nodes.push(el('span', 'memory-title', '记得你的习惯'), ...prefs.slice(0, 6).map(p => {
         const chip = el('span', 'memory-chip');
-        const x = el('button', 'memory-x', '×');
+        const x = el('button', 'memory-x');
+        x.append(ico('x', '×'));
         x.type = 'button';
         x.title = '忘掉这一条';
         x.setAttribute('aria-label', '忘掉「' + p.text + '」');
@@ -6828,7 +6841,8 @@
     if (gotchas.length) {
       nodes.push(el('span', 'memory-title', '本项目避坑'), ...gotchas.slice(0, 4).map(g => {
         const chip = el('span', 'memory-chip gotcha-chip');
-        const x = el('button', 'memory-x', '×');
+        const x = el('button', 'memory-x');
+        x.append(ico('x', '×'));
         x.type = 'button';
         x.title = '删掉这条避坑经验';
         x.setAttribute('aria-label', '删掉「' + g.text + '」');
@@ -7193,17 +7207,17 @@
     const p = hub.pacing || {};
     if (p.maxParallel) {
       const c = el('span', 'hub-chip', '最多同时做 ' + p.maxParallel + ' 个');
-      c.append(link('×', () => updatePacing({ maxParallel: null })));
+      c.append(undoX('不再限制', () => updatePacing({ maxParallel: null })));
       chips.append(c);
     }
     if (p.notifyMode === 'quiet') {
       const c = el('span', 'hub-chip', '不弹提醒');
-      c.append(link('×', () => updatePacing({ notifyMode: 'action_only' })));
+      c.append(undoX('恢复提醒', () => updatePacing({ notifyMode: 'action_only' })));
       chips.append(c);
     }
     if (p.proposeFirst) {
       const c = el('span', 'hub-chip', '先列建议再开工');
-      c.append(link('×', () => updatePacing({ proposeFirst: false })));
+      c.append(undoX('不用先列建议', () => updatePacing({ proposeFirst: false })));
       chips.append(c);
     }
     // 「这条先放 3 天」: each request set aside, with the day it comes back; × brings it back now.
@@ -7211,7 +7225,7 @@
       const d = new Date(s.until);
       const title = Array.from(s.title || '').length > 14 ? Array.from(s.title).slice(0, 13).join('') + '…' : (s.title || '一条需求');
       const c = el('span', 'hub-chip', '先放着：「' + title + '」· ' + (d.getMonth() + 1) + '月' + d.getDate() + '日提醒');
-      if (api.unsnoozeRequest) c.append(link('×', () => unsnooze(s.id)));
+      if (api.unsnoozeRequest) c.append(undoX('现在就拿回来', () => unsnooze(s.id)));
       chips.append(c);
     }
     return chips;

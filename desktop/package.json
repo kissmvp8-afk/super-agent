@@ -42,7 +42,17 @@
     },
     "files": [
       "src/**",
-      "package.json"
+      "package.json",
+      "!node_modules/@xterm/*/{src,typings}/**",
+      "!node_modules/@xterm/*/lib/*.{map,mjs}",
+      "!node_modules/@xterm/*/README.md",
+      "!node_modules/node-pty/lib/**/*.{map,test.js}",
+      "!node_modules/node-pty/{src,deps,third_party,node-addon-api,scripts,typings}/**",
+      "!node_modules/node-pty/prebuilds/**/*.pdb",
+      "!node_modules/node-pty/prebuilds/win32-arm64/**",
+      "!node_modules/node-pty/build/{Makefile,binding.Makefile,config.gypi,*.mk}",
+      "!node_modules/node-pty/{binding.gyp,README.md}",
+      "!node_modules/qrcode-generator/{test/**,sample.*,README.md,*.d.ts}"
     ],
     "asarUnpack": [
       "node_modules/node-pty/**"

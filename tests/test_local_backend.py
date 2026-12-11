@@ -327,6 +327,36 @@ class ProtocolTests(Base):
                                  env=dict(os.environ, PYTHONPATH=str(ROOT)))
         self.assertEqual((process.returncode, process.stdout), (2, ''))
 
+    def test_persistent_channel_reuses_connections_and_recovers_on_file_replacement(self):
+        from super_agent.local_work import WorkLedger
+        from super_agent.outline_plans import OutlineLedger
+
+        folder = str(self.project)
+        with LocalChannel(str(self.data), keep_open=True) as persistent:
+            sub = handle(persistent, {'id': 1, 'method': 'request.submit', 'params': {'folder': folder, 'text': '第一条需求'}})
+            rid = sub['result']['id']
+            first = handle(persistent, {'id': 2, 'method': 'request.list', 'params': {'folder': folder, 'office': True, 'waiting_modules': True}})
+            self.assertEqual([r['id'] for r in first['result']], [rid])
+            inbox_conn_1 = persistent._read_inbox[2]
+            outline_entry_1 = persistent._ledgers[(OutlineLedger, 'outlines.sqlite')]
+            work_entry_1 = persistent._ledgers[(WorkLedger, 'work.sqlite')]
+            second = handle(persistent, {'id': 3, 'method': 'request.list', 'params': {'folder': folder, 'office': True, 'waiting_modules': True}})
+            self.assertEqual(second['result'], first['result'])
+            self.assertIs(persistent._read_inbox[2], inbox_conn_1)
+            self.assertIs(persistent._ledgers[(OutlineLedger, 'outlines.sqlite')][2], outline_entry_1[2])
+            self.assertIs(persistent._ledgers[(WorkLedger, 'work.sqlite')][2], work_entry_1[2])
+            # Replacing the underlying outlines.sqlite file with a new inode invalidates and reopens cleanly.
+            outlines_path = self.data / 'outlines.sqlite'
+            replacement = self.data / 'outlines-new.sqlite'
+            fresh_ledger = OutlineLedger(replacement)
+            fresh_ledger.close()
+            os.replace(replacement, outlines_path)
+            third = handle(persistent, {'id': 4, 'method': 'outline.state', 'params': {'folder': folder, 'request': rid}})
+            self.assertIn('result', third)
+            self.assertIsNot(persistent._ledgers[(OutlineLedger, 'outlines.sqlite')][2], outline_entry_1[2])
+        self.assertIsNone(persistent._read_inbox)
+        self.assertEqual(persistent._ledgers, {})
+
 
 if __name__ == '__main__':
     unittest.main()

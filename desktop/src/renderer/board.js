@@ -40,6 +40,7 @@
     return { x: 12 + (index % 3) * (W + 24), y: 180 + Math.floor(index / 3) * 150 };
   }
 
+  const icon = (name, glyph) => (typeof window !== 'undefined' && window.Icon ? window.Icon(name) : document.createTextNode(glyph));
   function el(tag, cls, text) {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -136,12 +137,14 @@
       head.append(el('span', 'wb-card-title', item.title || ''));
       if (item.kind !== 'live') {
         if (item.ref) {
-          const go = el('button', 'wb-card-act', '↗');
+          const go = el('button', 'wb-card-act');
+          go.append(icon('arrow-up-right', '↗'));
           go.type = 'button'; go.title = '在聊天里看'; go.setAttribute('aria-label', '在聊天里看这条');
           go.addEventListener('click', e => { e.stopPropagation(); onOpen(item); });
           head.append(go);
         }
-        const x = el('button', 'wb-card-act', '×');
+        const x = el('button', 'wb-card-act');
+        x.append(icon('x', '×'));
         x.type = 'button'; x.title = '从白板上取下'; x.setAttribute('aria-label', '从白板上取下');
         x.addEventListener('click', e => { e.stopPropagation(); remove(item.id, c); });
         head.append(x);

@@ -29,17 +29,32 @@ async function main() {
   try {
     const page = await app.firstWindow();
     await page.locator('#home #assistant-input').waitFor();
+    // The packaged terminal needs the browser bundles and their stylesheet.
+    assert.equal(await page.evaluate(() => {
+      const terminal = new window.Terminal(), fit = new window.FitAddon.FitAddon();
+      const host = document.createElement('div');
+      document.body.append(host);
+      terminal.loadAddon(fit);
+      terminal.open(host);
+      fit.fit();
+      const position = getComputedStyle(host.querySelector('.xterm')).position;
+      terminal.dispose();
+      host.remove();
+      return position;
+    }), 'relative');
     // the bundled runtimes, as the app's main process sees them
     const seen = await app.evaluate(({ app: electronApp }) => {
       const { execFileSync } = process.mainModule.require('node:child_process');
+      const pty = process.mainModule.require('node-pty');
       const run = (file, args) => execFileSync(file, args, { windowsHide: true }).toString().trim();
-      return { packaged: electronApp.isPackaged, python: run(process.env.SUPER_AGENT_PYTHON, ['--version']),
+      return { packaged: electronApp.isPackaged, pty: typeof pty.spawn === 'function', python: run(process.env.SUPER_AGENT_PYTHON, ['--version']),
         node: run('node', ['--version']), npm: run(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npm --version']),
         git: run('git', ['--version']),
         bash: process.env.CLAUDE_CODE_GIT_BASH_PATH || null, prefix: process.env.NPM_CONFIG_PREFIX };
     });
     console.log(JSON.stringify(seen));
     assert.equal(seen.packaged, true);
+    assert.equal(seen.pty, true, 'packaged node-pty loads cleanly');
     assert.match(seen.python, /^Python 3\.12\./);
     assert.match(seen.node, /^v24\./);
     assert.match(seen.npm, /^\d+\./);

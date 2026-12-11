@@ -260,3 +260,29 @@ test('a sentence the software cannot verify waits for the person once; their sig
   const blocked = assess({ body: broad, sourceChecks: [ref] }, data([P.manifest(config, failObs)]));
   assert.throws(() => proof.signoff({ body: broad }, blocked));
 });
+
+test('shuffled trajectories preserve independent window metrics and rounding bounds', () => {
+  const raw = trial(units[0]);
+  raw.samples[0].vx = -0.03;
+  raw.samples[0].vy = 0.04;
+  raw.samples[0].wz = -0.06;
+  for (const decimals of [undefined, 2]) {
+    const measured = P.measure(config, { ...raw, decimals });
+    assert.deepEqual(P.measure(config, { ...raw, decimals, samples: [...raw.samples].reverse() }), measured);
+    const first = measured.windows[0];
+    assert.deepEqual(first.metrics, { P: 0.025, W: 0.03, MAE: 0.015 });
+    assert.notEqual(first.lo, first.metrics);
+    assert.notEqual(first.hi, first.metrics);
+    if (decimals === undefined) assert.deepEqual(first.lo, first.hi);
+    else assert.ok(first.lo.P < first.metrics.P && first.metrics.P < first.hi.P);
+  }
+});
+
+test('the manifest keeps off-plan attempts in arrival order and distinguishes old protocols', () => {
+  const stale = { ...observations[0], protocol: 'older', attempt: 'old' };
+  const extra = { ...observations[0], checkpoint: 'other', attempt: 'outside' };
+  const report = P.manifest(config, [extra, observations[0], stale, observations[0]]);
+  assert.deepEqual(report.unexpected.map(a => a.attempt), ['outside', 'old']);
+  assert.equal(report.rows[0].history.length, 1);
+  assert.equal(report.counts.unrun, units.length - 1);
+});

@@ -23,7 +23,7 @@
   background: linear-gradient(180deg, color-mix(in srgb, var(--done-bg) 34%, var(--panel)) 0%, var(--panel) 54%);
   animation: surface var(--motion-slow) var(--ease) both; }
 .delivery[hidden] { display: none; }
-.delivery h3 { margin: 0; font-family: var(--font-serif); font-size: 20px; font-weight: 600; letter-spacing: .015em; }
+.delivery h3 { margin: 0; font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 600; letter-spacing: .015em; }
 .delivery-goal { color: var(--ink-soft); line-height: 1.7; margin-bottom: var(--sp-1); }
 .delivery .tag { margin-top: var(--sp-2); }
 .delivery-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -89,7 +89,7 @@
 .memory-title { margin-right: 2px; }
 .memory-chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 10px; border-radius: var(--r-pill); background: var(--soft);
   color: var(--ink-soft); }
-.memory-x { border: 0; background: transparent; color: var(--off); cursor: pointer; font-size: 13px; line-height: 1; padding: 0 4px; border-radius: var(--r-pill);
+.memory-x { border: 0; background: transparent; color: var(--off); cursor: pointer; font-size: var(--fs-s); line-height: 1; padding: 0 4px; border-radius: var(--r-pill);
   opacity: .55; transition: opacity var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
 .memory-chip:hover .memory-x, .memory-x:focus-visible { opacity: 1; color: var(--danger); }
 .memory-note { margin-left: auto; }

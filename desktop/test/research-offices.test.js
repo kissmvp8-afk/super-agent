@@ -921,5 +921,7 @@ test('第十四轮: a measurement for a named office is not taken from another o
 test('lessonText keeps a bare relative path such as a public repository file', () => {
   const { lessonText } = require('../src/redaction');
   assert.equal(lessonText('Zoo 的参数在 hyperparams/ppo.yml 里'), 'Zoo 的参数在 hyperparams/ppo.yml 里');
+  assert.equal(lessonText('数据在 Users/wang/实验/a.csv 和 桌面/草稿/b.txt'), '数据在 [本地路径] 和 [本地路径]');
+  assert.equal(lessonText('改了 src/home/page.js'), '改了 src/home/page.js');
   assert.equal(lessonText('日志在 /home/kiss/tita/run.log'), '日志在 [本地路径]');
 });

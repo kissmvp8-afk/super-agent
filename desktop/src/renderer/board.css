@@ -9,7 +9,7 @@
 .wb-entry:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .wb-entry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .building-side-head .building-close { margin-left: 2px; }
-.side-tab-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill); font: 600 10px/16px var(--font-mono); text-align: center;
+.side-tab-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill); font: 600 var(--fs-2xs)/16px var(--font-mono); text-align: center;
   color: var(--panel); background: var(--accent); }
 .side-tab-count[hidden] { display: none; }
 
@@ -26,7 +26,7 @@
 .wb-tool:hover { background: var(--panel); color: var(--text); box-shadow: var(--rim); }
 .wb-tool:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .wb-zoom { min-width: 56px; font-variant-numeric: tabular-nums; }
-.wb-close { font-size: 18px; }
+.wb-close { font-size: var(--fs-l); }
 .wb-slot { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .wb { position: absolute; inset: 0; overflow: hidden; cursor: grab; outline: none;
   background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text) 14%, transparent) 1px, transparent 1.5px); background-size: 18px 18px; }
@@ -44,8 +44,8 @@
 .wb-card.is-decision::before { background: var(--accent); }
 .wb-card-head { display: flex; align-items: center; gap: 6px; min-height: 22px; }
 .wb-card-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); font-weight: 600; color: var(--ink-soft); }
-.wb-card-act { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent;
-  color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; opacity: .55; }
+.wb-card-act { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent;
+  color: var(--muted); font: inherit; font-size: var(--fs-s); cursor: pointer; opacity: .55; }
 .wb-card:hover .wb-card-act, .wb-card:focus-within .wb-card-act { opacity: 1; }
 .wb-card-act:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .wb-card-text { margin: 0; font-size: var(--fs-s); line-height: 1.6; color: var(--text); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
@@ -62,7 +62,7 @@
 /* the 📌 on a message: shows when you are near it */
 .hub-msg.has-ava { position: relative; }
 .room-pin { position: absolute; top: 18px; right: -30px; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0;
-  border-radius: 50%; background: var(--panel); box-shadow: var(--rim); font-size: 12px; cursor: pointer; opacity: 0; }
+  border-radius: 50%; background: var(--panel); box-shadow: var(--rim); font-size: var(--fs-xs); cursor: pointer; opacity: 0; }
 .hub-msg.has-ava:hover .room-pin, .room-pin:focus-visible { opacity: 1; }
 .room-pin.done { opacity: .5; }
 .hub-msg.asks .room-pin { top: 0; right: 0; }
