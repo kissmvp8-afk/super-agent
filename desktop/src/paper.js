@@ -57,7 +57,7 @@ function evidence(floors, folder, id, research) {
   const sources = [],
     experiments = [],
     facts = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [], methods = [], researchNotes = [];
-  const ablations = [], plans = [];
+  const ablations = [], plans = [], settingFacts = [];
   let factNumber = 0;
   function addFact(text, info) {
     const id = 'F' + (++factNumber);
@@ -122,6 +122,12 @@ function evidence(floors, folder, id, research) {
       if (!rounds.length) continue;
       const name = item.name + ' · ' + state.goal;
       experiments.push({ name, thresholds, rounds });
+      // The set-up of the last accepted round, as its evaluation script reported it: cited in the method section like any
+      // measurement, numbered after every older fact so the chapters already written keep their F numbers.
+      const setUp = [...state.rounds].reverse().find(r => rounds.some(x => x.n === r.n) && r.data?.settings);
+      for (const [key, v] of Object.entries(setUp?.data.settings || {}))
+        settingFacts.push([name + '的实验设定：' + (v.label || key) + '为 ' + v.value + (v.unit || ''),
+          { type: 'setting', request: req, round: setUp.n, key, unit: v.unit || '', scope: '实验设定', origin: 'machine' }]);
       for (const r of rounds)
         for (const [key, value] of Object.entries(r.metrics)) {
           const t = thresholds.find((t) => t.key === key);
@@ -193,6 +199,7 @@ function evidence(floors, folder, id, research) {
     });
     ablations.push({ request: req, primaryKey: plan.primaryKey, rows, missing: table.missing });
   }
+  for (const [text, info] of settingFacts) addFact(text, info);
   return { sources, experiments, facts, factInfo, registers, executions, attempts, methods, researchNotes, ablations };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
@@ -272,7 +279,7 @@ function checkBody(body, data) {
       proseCheck,
     )
   ) {
-    throw new Error('发现手写的数字或无效引用。请把实验数值改为对应的 {{F编号}} 实测记录');
+    throw new Error('发现手写的数字或无效引用。请把实验数值改为对应的 {{F编号}} 实测记录；样本数、折数、超参数等设定用「实验设定」类的 {{F编号}}');
   }
   if (data.sources.length && !refs(body).length) throw new Error('本章需要引用调研层的出处');
   return body.trim();

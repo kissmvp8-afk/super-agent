@@ -54,7 +54,16 @@ const INDEXES = {
   async semanticscholar(q, n, from, fetcher) {
     const url = new URL('https://api.semanticscholar.org/graph/v1/paper/search');
     url.search = new URLSearchParams({ query: q, limit: String(n), year: from + '-', fields: 'title,year,authors,abstract,citationCount,openAccessPdf,externalIds,url,venue' }).toString();
-    return ((await getJson(fetcher, url.href)).data || []).map(p => ({
+    // Without a key it allows about one request a second (2026-12-11: three queries back to back were all refused with 429).
+    // Spaced and retried like the platform searches; still refused, the remaining queries are not sent.
+    let res;
+    try {
+      res = await surveySources.throttledFetch(url.href, { headers: { Accept: 'application/json', 'User-Agent': 'Super-Agent' } }, { fetcher, retries: 2 });
+    } catch (error) {
+      if (error?.diagnosis?.kind === 'rate_limited') error.stopIndex = true;
+      throw error;
+    }
+    return ((await res.json()).data || []).map(p => ({
       title: clean(p.title, 300), year: p.year, cites: p.citationCount || 0,
       authors: clean((p.authors || []).slice(0, 6).map(a => a.name).join('、'), 200), abstract: clean(p.abstract, 3000),
       doi: doiOf(p.externalIds?.DOI), arxiv: p.externalIds?.ArXiv || null, link: p.url, pdf: p.openAccessPdf?.url || null, venue: clean(p.venue, 120),
@@ -368,6 +377,25 @@ function rank(papers, nowYear) {
   return [...papers].sort((a, b) => score(b) - score(a));
 }
 
+// A coarse relevance screen before any AI reads a paper (2026-12-11, a real run: a Chinese query brought back essays on philosophy
+// and a Tibetan chronicle, each read with an AI call). A paper whose title and abstract share no word of any query (Latin words of
+// three letters or more, Chinese two-character pieces) goes after all the others, so it is read only when the batch has room.
+// Reports, seeds and foundational papers are never moved; nothing is dropped.
+const STOP = new Set(['the', 'and', 'for', 'with', 'from', 'using', 'based', 'study', 'analysis', 'review', 'dataset', 'data', 'model', 'models', 'method', 'methods', 'approach', 'comparison', 'via', 'new', 'its', 'are', 'how']);
+function termsOf(text) {
+  const t = String(text || '').toLowerCase();
+  const latin = (t.match(/[a-z][a-z0-9-]{2,}/g) || []).filter(w => !STOP.has(w));
+  const cjk = (t.match(/[\u4e00-\u9fff]{2,}/g) || []).flatMap(run => Array.from({ length: run.length - 1 }, (_, i) => run.slice(i, i + 2)));
+  return new Set([...latin, ...cjk]);
+}
+function relevantFirst(papers, queries) {
+  const wanted = termsOf((queries || []).join(' '));
+  if (!wanted.size) return papers;
+  const hits = p => { const own = termsOf([p.title, p.abstract].join(' ')); return [...wanted].some(w => own.has(w)); };
+  const keep = p => p.report || p.seed || p.foundational || hits(p);
+  return [...papers.filter(keep), ...papers.filter(p => !keep(p))];
+}
+
 // Search the caller's selected indexes with its queries and year range. Defaults retain the existing recent-paper lookup.
 // A down index is noted with structured diagnostics, not fatal; all of them down is.
 async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = [], exclude = [], limit = 30, fetcher = fetch, now = new Date(), since = now.getFullYear() - YEARS, indexes = INDEXES, snowball = false, cache = null, signal, allowUnavailable = false, onSearch, onBatch }) {
@@ -430,7 +458,7 @@ async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = 
   }
   const { sourceKey } = require('./research-evidence');
   const seen = new Set(exclude.map(sourceKey));
-  const fresh = rank(merged, nowYear).filter(p => !seen.has(sourceKey(summary(p).link || p.title)));
+  const fresh = relevantFirst(rank(merged, nowYear), queries).filter(p => !seen.has(sourceKey(summary(p).link || p.title)));
   const papers = fresh.slice(0, limit);
   const retrieved = groups.reduce((n, group) => n + group.items.length, 0);
   onBatch?.({date: new Date().toISOString(), retrieved, duplicates: retrieved - unique.length, unique: unique.length,
@@ -767,5 +795,5 @@ function queriesFrom(text) {
     .map(q => clean(q, 120)).filter(q => /[a-z]/i.test(q)))].slice(0, 6);
 }
 
-module.exports = { VERDICTS, verdictPrompt, parseVerdict, critiquePrompt, parseCritique, landscapeMarkdown, forPrompt, scholarPage, fromScholar, indexesFor, KEY_IDS, KEYED, find, study, studyInPasses, readOne, checkMeasurements, merge, rank, fromReport, webSourcesFromReport, verifyReportLinks, table, lines, queryPrompt, counterQueryPrompt, queriesFrom, abstractFrom, arxivId, doiOf,
+module.exports = { relevantFirst, VERDICTS, verdictPrompt, parseVerdict, critiquePrompt, parseCritique, landscapeMarkdown, forPrompt, scholarPage, fromScholar, indexesFor, KEY_IDS, KEYED, find, study, studyInPasses, readOne, checkMeasurements, merge, rank, fromReport, webSourcesFromReport, verifyReportLinks, table, lines, queryPrompt, counterQueryPrompt, queriesFrom, abstractFrom, arxivId, doiOf,
   INDEXES, INDEX_NAMES, YEARS, CLASSIC_MIN_CITES };

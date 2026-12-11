@@ -59,6 +59,12 @@ test('validateMetricsContract catches all 6 contract violations without misclass
   assert.equal(missKey.ok, false);
   assert.deepEqual(missKey.issues.map(i => i.code), ['missing-thresholds']);
 
+  // 1b. Some threshold keys missing (2026-12-11, a real run on the UCI heart data: brier_rf never written, the round read as 未达标)
+  const two = [...thresholds, { key: 'reward', label: '奖励', op: '>=', target: 1, unit: '' }];
+  const missSome = preflight.validateMetricsContract({ metrics: { brake_distance: 0.4 } }, { thresholds: two });
+  assert.deepEqual(missSome.issues.map(i => i.code), ['missing-some-thresholds']);
+  assert.match(missSome.issues[0].message, /reward/);
+
   // Valid scientific miss (brake_distance > target) MUST pass contract validation
   const sciMiss = preflight.validateMetricsContract({ metrics: { brake_distance: 0.85 } }, { thresholds });
   assert.equal(sciMiss.ok, true);

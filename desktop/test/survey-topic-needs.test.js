@@ -62,6 +62,9 @@ test('fallback keywords never drop the subject for generic words (2026-12-09: �
   assert.doesNotMatch(leaky.join(' '), /ProjectOrchid|private|文件|基于/);
   // Known topics are not given an extra Chinese query.
   assert.ok(topicQueries('锂电池剩余寿命预测').every(q => !/[一-鿿]/.test(q)));
+  // 2026-12-11, a real run: 「…心脏病…逻辑回归和随机森林预测冠心病…」 had no English query, and the Chinese one found essays
+  const heart = topicQueries('用 UCI 克利夫兰心脏病公开数据，比较逻辑回归和随机森林预测冠心病的效果');
+  assert.ok(heart.some(q => /heart disease/.test(q)) && heart.some(q => /logistic regression/.test(q)), heart.join(' | '));
 });
 
 test('a YOLO fatigue-detection topic is an applied build: code, models, datasets and pitfalls are searched', () => {

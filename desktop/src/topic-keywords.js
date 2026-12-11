@@ -55,6 +55,10 @@ const GLOSSARY = [
   G(/医学影像|医疗影像|\bmedical imag(?:e|es|ing)\b/i, 'medical image', 'who'),
   G(/肿瘤|癌症|\btumou?rs?\b|\bcancer\b/i, 'tumor', 'who'),
   G(/心电|\bECG\b|\bEKG\b/i, 'ECG', 'who'),
+  G(/冠心病|冠状动脉|\bcoronary\b/i, 'coronary artery disease', 'who'),
+  G(/心脏病|心血管|心衰|心力衰竭|\bheart disease\b|\bcardiovascular\b|\bheart failure\b/i, 'heart disease', 'who'),
+  G(/糖尿病|\bdiabet(?:es|ic)\b/i, 'diabetes', 'who'),
+  G(/卒中|中风|\bstroke\b/i, 'stroke', 'who'),
   G(/脑电|\bEEG\b/i, 'EEG', 'who'),
   G(/蛋白质|\bproteins?\b/i, 'protein', 'who'),
   G(/分子|\bmolecules?\b|\bmolecular\b/i, 'molecule', 'who'),
@@ -149,6 +153,9 @@ const GLOSSARY = [
   G(/强化学习|\breinforcement learning\b/i, 'reinforcement learning', 'method'),
   G(/深度学习|\bdeep learning\b/i, 'deep learning', 'method'),
   G(/机器学习|\bmachine learning\b/i, 'machine learning', 'method'),
+  G(/逻辑回归|逻辑斯蒂回归|\blogistic regression\b/i, 'logistic regression', 'method'),
+  G(/随机森林|\brandom forests?\b/i, 'random forest', 'method'),
+  G(/梯度提升|\bXGBoost\b|\bLightGBM\b|\bgradient boosting\b/i, 'gradient boosting', 'method'),
   G(/卷积|\bCNN\b|\bconvolutional\b/i, 'CNN', 'method'),
   G(/图神经网络|\bGNN\b|\bgraph neural networks?\b/i, 'graph neural network', 'method'),
   G(/扩散模型|\bdiffusion models?\b/i, 'diffusion model', 'method'),
@@ -246,7 +253,8 @@ function topicQueries(goal, context = '') {
   // An English topic's own plain words (e.g. "radar", "smart watches") are its subject when the glossary names none.
   const subject = join(who.length ? who.slice(0, 2).map(w => w.en) : plain.slice(0, 3));
   const related = what.slice(0, 1).map(w => (people && w.humanRelated) || w.related).filter(Boolean);
-  const job = task[0]?.en;
+  // 「比较」 says how, not what: a real task named anywhere in the topic (预测、检测…) leads the queries instead.
+  const job = (task.find(t => t.en !== 'comparison') || task[0])?.en;
   const wantsData = terms.some(t => t.data);
   const core = join([subject, ...main, job]);
   const queries = [

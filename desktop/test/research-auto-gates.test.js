@@ -32,6 +32,10 @@ test('ethics screening: the AI answer and the goal words each set a flag; a miss
   assert.equal(human.flags.involvesHuman, true);
   assert.equal(human.by, 'ai+rules');
   assert.match(human.why, /招募/);
+  // 2026-12-11, a real run: secondary use of a public clinical table set nothing, so nothing was on record
+  const clinical = compliance.screenEthics({ goal: '用 UCI 心脏病公开数据检验哪些临床指标最有预测价值' });
+  assert.equal(clinical.flags.involvesSensitivePersonalData, true);
+  assert.match(clinical.why, /临床指标/);
   const mice = compliance.screenEthics({ goal: '给小鼠喂高脂饲料看体重' });
   assert.deepEqual([mice.flags.involvesAnimal, mice.by], [true, 'rules']);
   const ai = compliance.screenEthics({ goal: '比较两种推荐算法', ai: { ...noFlags, involvesSensitivePersonalData: true, why: '用到用户浏览记录' } });

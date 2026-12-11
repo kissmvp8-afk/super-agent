@@ -31,6 +31,15 @@ const SEATS = Object.freeze([
     ],
     experts: ['research-design-stats', 'experiment-rigor', 'ml-leakage-benchmark', 'systematic-review-meta'],
     words: /统计|方法学|设计|功效|样本|对照|基线|消融|效应|置信|p ?值|多重比较|偏倚|预注册|泄露|过拟合|显著/i,
+    // modules for what this paper actually does (missing data, a regression model, Bayesian analysis, reported summary
+    // statistics): read before the general ones when the paper's words name them, at most TOPICAL_MAX of them
+    topical: [
+      { when: /缺失|插补|填补|完整个案|missing|imput/i, name: '缺失数据与敏感性分析审查：机制、多重插补与敏感性核查' },
+      { when: /混合效应|随机效应|广义线性|\bGLMM?\b|逻辑回归|logistic|泊松|负二项|生存分析|\bCox\b|残差|多层模型|重复测量/i,
+        name: '模型选择与诊断审查：混合效应、GLM 与残差诊断核查' },
+      { when: /贝叶斯|后验|先验分布|\bMCMC\b|bayes/i, name: '贝叶斯分析报告审查：BARG 先验、收敛与后验报告核查' },
+      { when: /问卷|量表|李克特|likert|t ?检验|卡方|方差分析|\bANOVA\b|标准差/i, name: '数字一致性与可疑数据审查：GRIM、statcheck 与 SPRITE 核查' },
+    ],
     modules: [
       '统计审查总纲：ASA p 值六原则与效应量、区间、多重比较核查',
       'p-hacking 审查：研究者自由度与未披露灵活性的 21 点核查',
@@ -126,6 +135,7 @@ const EDITOR_MODULES = Object.freeze([
 
 const BUDGET = Object.freeze({ experts: 6000, modules: 9000, module: 3500, editorModules: 4000, notes: 4000 });
 const KNOWLEDGE_PER_EXPERT = 16;
+const TOPICAL_MAX = 2;
 
 const clip = (text, max) => (text.length > max ? text.slice(0, max) + '…' : text);
 
@@ -154,7 +164,8 @@ function seatsFor(profile, line) {
 function compose(profiles = [], text = '') {
   const sitting = SEATS.filter((s) => !s.when || s.when.test(text));
   const seats = Object.fromEntries([...sitting, { ...EDITOR, modules: EDITOR_MODULES }]
-    .map((s) => [s.id, { experts: new Set(), lines: [], modules: [...s.modules] }]));
+    .map((s) => [s.id, { experts: new Set(), lines: [],
+      modules: [...(s.topical || []).filter((m) => m.when.test(text)).slice(0, TOPICAL_MAX).map((m) => m.name), ...s.modules] }]));
   for (const p of profiles) {
     if (!p || !Array.isArray(p.checks)) continue;
     const rows = [
@@ -176,7 +187,8 @@ function compose(profiles = [], text = '') {
     let used = 0;
     const lines = [...seat.lines.filter((l) => l.check), ...seat.lines.filter((l) => !l.check)].map((l) => l.text)
       .filter((l) => (used += l.length + 1) <= BUDGET.experts);
-    return { ...s, experts: [...seat.experts], lines, modules: seat.modules };
+    const { topical: _topical, ...rest } = s;   // the regexes stay here; a seat carries only module names
+    return { ...rest, experts: [...seat.experts], lines, modules: seat.modules };
   };
   return { seats: sitting.map(finish), editor: finish({ ...EDITOR, modules: EDITOR_MODULES }) };
 }
