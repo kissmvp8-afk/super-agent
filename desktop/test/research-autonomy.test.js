@@ -368,6 +368,14 @@ test('survey fieldFirst auto-proceeds on single-AI worth under full mode, but al
   const s2 = dPivot.get('s2');
   assert.equal(await dPivot.fieldFirst(s2, new AbortController().signal), false);
   assert.equal(s2.field.status, 'asked');
+
+  // 「值得做」 with no paper read is a guess: it waits for the person, marked thin.
+  const dThin = makeDocs('full', async () => ({ verdict: 'worth', singleAI: true, critic: null, by: 'a', reason: '有价值', papers: 3, read: 0, fulltext: 0, found: 3 }));
+  dThin.create(dir, 's3', 'survey', '调研方向');
+  const s3 = dThin.get('s3');
+  assert.equal(await dThin.fieldFirst(s3, new AbortController().signal), false);
+  assert.equal(s3.field.status, 'asked');
+  assert.equal(s3.field.thin, true);
 });
 
 test('ResearchOffices auto-starts a non-paid joint plan in full mode (a key split settled by 托管仲裁), pauses when paid', async () => {

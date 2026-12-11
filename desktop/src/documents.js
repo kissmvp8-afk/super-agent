@@ -346,11 +346,13 @@ class Documents extends FloorRuns {
     if (r?.offline) { s.field = { status: 'done', offline: true, at: Date.now() }; this.save(s); return true; }
     const criticOk = r.critic?.agree === true && r.critic.by !== r.by && Boolean(r.critic.note?.trim());
     const singleOk = this._handsOff() === 'full' && r.singleAI === true && !r.critic;
-    const worthy = r.verdict === 'worth' && !r.measurementIssue && (criticOk || singleOk);
+    // 「值得做」 on zero papers read is a guess, not a finding (2026-12-11 实测: 读了 0 篇 still went straight on): the person decides.
+    const thin = Number.isFinite(r.read) && r.read === 0;
+    const worthy = r.verdict === 'worth' && !r.measurementIssue && !thin && (criticOk || singleOk);
     s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
       done: r.done, gaps: r.gaps, route: r.route || [], critic: r.critic || null, by: r.by, ...(r.model ? { model: r.model } : {}), file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
-      repos: r.repos || [], quality: r.quality || null, ...(r.inquiry ? { inquiry: r.inquiry } : {}),
+      repos: r.repos || [], quality: r.quality || null, ...(r.inquiry ? { inquiry: r.inquiry } : {}), ...(thin ? { thin: true } : {}),
       ...(r.method ? { method: r.method } : {}), ...(r.reading ? { reading: r.reading } : {}), at: Date.now() };
     // The AI's framing draft fills an empty or AI-written slot; what the person saved stays theirs.
     if (r.framing && (!s.framing || s.framing.by)) s.framing = { ...r.framing, by: r.by, at: Date.now() };

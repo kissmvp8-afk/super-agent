@@ -917,3 +917,9 @@ test('第十四轮: a measurement for a named office is not taken from another o
   assert.ok(measurement({ request: 'roomA' }, r, { metric: 'calibration', room: 'roomA' }));
   assert.equal(measurement({ request: 'roomB' }, r, { metric: 'calibration', room: 'roomA' }), null);
 });
+
+test('lessonText keeps a bare relative path such as a public repository file', () => {
+  const { lessonText } = require('../src/redaction');
+  assert.equal(lessonText('Zoo 的参数在 hyperparams/ppo.yml 里'), 'Zoo 的参数在 hyperparams/ppo.yml 里');
+  assert.equal(lessonText('日志在 /home/kiss/tita/run.log'), '日志在 [本地路径]');
+});

@@ -95,7 +95,7 @@ function fieldLines(d) {
     : [line(reading, 'doing'), line('判断值不值得做', 'todo')];
   if (f.status === 'failed') return [line('读最新论文', 'stuck'), line('判断值不值得做', 'todo')];
   const read = line('读最新论文 · 读了 ' + (f.read ?? f.papers ?? 0) + ' 篇（全文 ' + (f.fulltext || 0) + ' 篇）', 'done');
-  if (f.status === 'asked') return [read, line('判断值不值得做 · ' + (VERDICT[f.verdict] || '') + '，等你决定', 'wait')];
+  if (f.status === 'asked') return [read, line('判断值不值得做 · ' + (f.thin ? '没读到论文，证据不足' : VERDICT[f.verdict] || '') + '，等你决定', 'wait')];
   if (f.status === 'stopped') return [read, line('判断值不值得做 · 你决定先不做', 'done')];
   return [read, line('判断值不值得做 · ' + (f.answer === 'go' ? '你决定继续' : VERDICT[f.verdict] || '已判断'), 'done')];
 }

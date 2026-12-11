@@ -71,9 +71,10 @@ function leftovers(files) {
 // when another separator follows an ASCII folder name (/Users/x), when a file with an extension ends it (/实验记录/曲线.csv), or when it
 // starts after a space or quote (" /实验记录/日志"): 米/秒, km/h, 1 米/秒下 and 速度/角速度/加速度 are words, kept as said. A path ends at
 // a space unless the next word goes on with a separator ("/Users/me/My Project/a"), so the sentence after it stays; a quoted
-// path is hidden up to its closing quote, spaces and all.
+// path is hidden up to its closing quote, spaces and all. A bare relative path (hyperparams/ppo.yml in a public repository) names no
+// machine and stays as written (2026-12-11 实测).
 function lessonText(value, limit = 600) {
-  const locations = /(?<=["'「“‘])(?:file:\/\/\/?|[a-z]:[\\/]|~[\\/]|\/)[^"'」”’\n]*(?=["'」”’])|https?:\/\/[^\s，。；、"'<>\x60]+|(?:file:\/\/\/?|[a-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|(?<![\w/])\/(?=[\w.~-]+[\\/]|[^\s/\\，。；、]+[\\/][^\s，。；、]*\.[a-z\d]{1,12}(?![a-z\d]))|(?<=^|[\s"'(（:：=「【])\/(?=[^\s/\\，。；、]+[\\/]))(?:[^\s，。；、"'<>()\x60]|[ \t](?=[^\s，。；、"'<>()\x60]*[\\/]))*|\b[\w.-]+(?:[\\/][\w.-]+)+\.[a-z\d]{1,12}\b/gi;
+  const locations = /(?<=["'「“‘])(?:file:\/\/\/?|[a-z]:[\\/]|~[\\/]|\/)[^"'」”’\n]*(?=["'」”’])|https?:\/\/[^\s，。；、"'<>\x60]+|(?:file:\/\/\/?|[a-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|(?<![\w/])\/(?=[\w.~-]+[\\/]|[^\s/\\，。；、]+[\\/][^\s，。；、]*\.[a-z\d]{1,12}(?![a-z\d]))|(?<=^|[\s"'(（:：=「【])\/(?=[^\s/\\，。；、]+[\\/]))(?:[^\s，。；、"'<>()\x60]|[ \t](?=[^\s，。；、"'<>()\x60]*[\\/]))*/gi;
   const text = String(value || '').replace(locations, location => {
     if (!/^https?:/i.test(location)) return '[本地路径]';
     try {
