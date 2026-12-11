@@ -157,9 +157,13 @@ function archiveKinds(text) {
 }
 
 function fileKinds(name, text) {
-  const kinds = new Set(archiveKinds(text));
-  // JSON escaping may conceal a location in a string. Inspect decoded keys and values as well.
+  // JSON escaping may conceal a location in a string, and it can also fake one: in serialized Python source, a line that
+  // ends in "as f" plus a colon is followed by the two characters of an escaped newline, which the drive-letter rule
+  // mistakes for a Windows drive. Valid JSON holds all its text in keys and string values, so those decoded strings are
+  // checked instead of the serialized text; anything that does not parse is checked as plain text.
+  // (This source is embedded in the offline verifier and scanned by these rules, so it spells no such sequence itself.)
   if (name.endsWith('.json')) {
+    const kinds = new Set();
     const seen = new Set();
     function inspect(s) {
       if (seen.has(s)) return;
@@ -168,9 +172,10 @@ function fileKinds(name, text) {
     }
     try {
       JSON.parse(text, (key, v) => { inspect(key); if (typeof v === 'string') inspect(v); return v; });
+      return [...kinds];
     } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
   }
-  return [...kinds];
+  return archiveKinds(text);
 }
 
 function assertArchiveClean(filesMap) {

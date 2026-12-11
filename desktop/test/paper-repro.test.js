@@ -160,6 +160,38 @@ test('真实 Git 工作副本在 _finish 原子冻结获胜补丁，排除私密
   assert.equal(engine.reproSnapshot('missing'), null);
 });
 
+// 2026-12-11 实测：Python 补丁里常见的 "with open(p) as f:" 换行后，序列化成 JSON 会变成 "f:\\n"，被当作 Windows 盘符路径，
+// 研究层因此永远交不出去。门禁要看 JSON 解码后的文字，真正的本地路径仍然拦住。
+test('Python 补丁里的 "as f:" 换行不会被当成盘符路径，真实路径仍被拦住', async t => {
+  const root = temp(t), folder = path.join(root, 'source');
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, 'train.py'), 'value = 1\n');
+  const ws = new Workspace(path.join(root, 'ws'));
+  await ws.create(folder);
+  const code = ['import json', 'with open("runs/manifest.json") as f:', '    manifest = json.load(f)',
+    'with open("super_agent_metrics.json", "w") as f:', '    json.dump(manifest, f)', ''].join('\n');
+  fs.writeFileSync(path.join(ws.files, 'train.py'), code);
+  const head = await ws.commit('synthetic python io');
+  const engine = new Research({ dir: path.join(root, 'state'), workspaceFor: () => ws });
+  const state = syntheticState(folder);
+  state.rounds[1].change.commit = head;
+  await engine._finish(state, '合成交付');
+  const snapshot = engine.reproSnapshot(request);
+  assert.match(snapshot.codePatch.patchText, /^\+with open\("runs\/manifest\.json"\) as f:$/m);
+  const files = await repro.buildReproFiles(document(state), [{ state, snapshot }]);
+  const dir = path.join(root, 'verify');
+  for (const [name, bytes] of files) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), bytes);
+  }
+  verify(dir);
+  const check = value => redaction.assertArchiveClean(new Map([['snapshot.json', JSON.stringify({ patchText: value })]]));
+  check(code);
+  for (const leak of ['open("/home/alice/data.csv")', String.raw`open("C:\Users\Bob\run.py")`, 'see file:///srv/x'])
+    assert.throws(() => check(leak), /本地路径/, leak);
+  assert.throws(() => redaction.assertArchiveClean(new Map([['snapshot.json', '{"broken": "/home/alice/x"']])), /本地路径/);
+});
+
 test('运行记账覆盖同轮失败、初筛和正式验证，重复读取同一任务不增加耗时', async t => {
   const root = temp(t), state = syntheticState(root);
   const machine = { id: 'sim', kind: 'local', name: 'synthetic-host', host: '10.1.2.3', folder: root, gpuCount: 2, paid: false };

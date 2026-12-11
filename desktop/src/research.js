@@ -78,7 +78,7 @@ const FORMATS = {
     + '"collection": "只有靠问卷、湿实验、人工测量采集数据时才写 manual，否则省略", "instrument": "manual 时写每轮采什么、怎么采、一份样本是什么"}',
   change: '{"summary": "改了什么、为什么（不超过 500 字）", "files": ["改过的文件的相对路径"]}',
   review: '{"verdict": "ok", "problems": []}',
-  analyze: '{"conclusion": "数据支持的结论（不超过 600 字）", "options": [{"title": "方案名（不超过 20 字）", "what": "改什么、预期哪个指标怎么变（不超过 300 字）"}], "recommended": 0}',
+  analyze: '{"conclusion": "数据支持的结论（不超过 600 字）", "options": [{"title": "方案名（不超过 20 字）", "what": "改什么、预期哪个指标怎么变（不超过 300 字）", "newSeed": false, "stop": false}], "recommended": 0}',
   critique: '{"verdict": "ok", "problems": []}',
 };
 // What the app always adds for each mode, whatever the template says.
@@ -179,7 +179,8 @@ function parseConclusion(output) {
   const v = between(output, MARKS.analyze);
   if (!v || typeof v.conclusion !== 'string' || !Array.isArray(v.options)) throw new ResearchError('结论的格式不对');
   const options = v.options.slice(0, 3).map(o => ({ title: text(String((o && o.title) || ''), 30, '方案名'), what: text(String((o && o.what) || ''), 400, '方案'),
-    ...(o?.study == null ? {} : { study: require('./research-method').study(o.study) }) }))
+    ...(o?.study == null ? {} : { study: require('./research-method').study(o.study) }),
+    ...(o?.stop === true ? { stop: true } : o?.newSeed === true ? { newSeed: true } : {}) }))
     .filter(o => o.title && o.what);
   if (!options.length) throw new ResearchError('结论里没有下一轮的方案');
   const rec = Number.isInteger(v.recommended) && v.recommended >= 0 && v.recommended < options.length ? v.recommended : 0;
@@ -362,11 +363,24 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
       const rec = r.conclusion && r.conclusion.options[r.conclusion.recommended];
       const softCap = handsOff === 'full' ? Math.max(state.autoRounds, 12) : handsOff === 'easy' ? Math.max(state.autoRounds, 8) : state.autoRounds;
       const withinAuto = state.sinceUser < state.autoRounds || (handsOff !== 'watch' && state.sinceUser < softCap && isImproving(state));
-      if (rec && canAutoSpend && withinAuto) return { kind: 'begin', n: r.n + 1, plan: rec, auto: true };
+      // "Stop here" is the user's call: it waits on the choose card, whose button ends the floor.
+      if (rec && !rec.stop && canAutoSpend && withinAuto) return { kind: 'begin', n: r.n + 1, plan: rec, auto: true };
       return { kind: 'ask', ask: 'choose' };
     }
     default: return { kind: 'ask', ask: 'stuck' };
   }
+}
+
+// A seed no earlier round of this floor was run or replicated with, for a round that only re-measures with new seeds.
+function freshSeed(state, round = null) {
+  const used = new Set(state.rounds.flatMap(r => [r === round ? null : r.nextSeed, r.trace?.seed,
+    ...(r.expertTrials || []).map(t => t.seed), ...Object.values(r.attemptSeeds || {})]).filter(Number.isInteger));
+  const pool = [...(state.roadmap?.replicationSeeds || []), 42, 137, 256, 512, 1024, 2048, 4096].filter(Number.isInteger);
+  const seed = pool.find(x => !used.has(x));
+  if (seed !== undefined) return seed;
+  let next = 5000;
+  while (used.has(next)) next += 1;
+  return next;
 }
 
 // The handoff package this floor gives the floors above (docs: 楼梯 / 交接包): the best round's change, its numbers and curves'
@@ -499,7 +513,10 @@ class Research extends FloorRuns {
     return { ...state,...office, methodology: { ...require('./research-method').methodology(state),
       compliance:design, mockReview:state.mockReviews?.at(-1) || null, audit:state.designAudit || {} },
       mockVenues:require('./research-mock-review').venues.map(v=>({ id:v.id, name:v.name })),
-      availableProtocols: registry.matchGoal(state.goal).map(registry.metadata), ask, quote, envelopeActive: envelopeOk, envelopeRoundMax: bound?.roundMax ?? null, running: this.running(request), next, best: top ? top.n : null, machineInfo: machine, machines: this.machineStore.list(), who,
+      availableProtocols: registry.matchGoal(state.goal).map(registry.metadata), ask, quote, envelopeActive: envelopeOk, envelopeRoundMax: bound?.roundMax ?? null, running: this.running(request), next, best: top ? top.n : null,
+      // Ending is offered whenever the floor is paused with a finished round to hand over; _finish still checks the review.
+      canEnd: state.status !== 'done' && !state.publicationPending && state.rounds.some(r => r.step === 'decided' && r.verdict),
+      machineInfo: machine, machines: this.machineStore.list(), who,
       steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS, recordKinds: records.KINDS };
   }
 
@@ -833,6 +850,7 @@ class Research extends FloorRuns {
     if (typeof pick === 'number') {
       plan = r.conclusion && r.conclusion.options[pick];
       if (!plan) throw new ResearchError('没有这个方案');
+      if (plan.stop) throw new ResearchError('这个方案是到此为止，请点「够了，这一层到这里为止」');
     } else if (pick && typeof pick.what === 'string' && pick.what.trim()) {
       plan = { title: text(String(pick.title || '你的方案'), 30, '方案名') || '你的方案', what: text(pick.what, 400, '方案') };
     } else throw new ResearchError('请选一个方案，或写下你想试的');
@@ -1159,7 +1177,8 @@ class Research extends FloorRuns {
       Object.assign(variant, { status: 'running', round: round.n });
       round.ablationId = variant.id;
       round.nextSeed = state.ablation.seeds[0];
-    } else if (state.roadmap.replicationSeeds) round.nextSeed = state.roadmap.replicationSeeds[0];
+    } else if (action.plan.newSeed) round.nextSeed = freshSeed(state, round);
+    else if (state.roadmap.replicationSeeds) round.nextSeed = state.roadmap.replicationSeeds[0];
     if (!action.ablationId && state.roadmap.optimization && !action.joint && !action.ticket) {
       round.comparison = { scope: comparison.scope(state) };
       round.nextSeed = comparison.requiredSeeds(state)[0];
@@ -1253,6 +1272,13 @@ class Research extends FloorRuns {
       prompt += '\n开跑前登记的假设：' + state.roadmap.hypothesis.claim + '。推翻条件：' + state.roadmap.hypothesis.falsification
         + '。请对照实测说明这一轮是支持、推翻、还是还不能判断这个假设；被推翻时如实写出，不要改写假设去迁就结果。';
     if (stepId === 'change') prompt += '\n训练如产生权重，请让评估文件的 checkpoint 和 config 记录这一轮独有的相对文件路径，用于以后从这轮接续。若环境变量 SUPER_AGENT_SEED 已设置，请将其作为本次训练随机种子并写入指标文件的 seed 字段。';
+    if (stepId === 'change' && round?.plan?.newSeed && Number.isInteger(round.nextSeed))
+      prompt += '\n本轮是换随机种子复现：软件会设置 SUPER_AGENT_SEED=' + round.nextSeed + '。请确认训练和评估脚本用它'
+        + '（一次跑多个种子时以它为第一个种子依次往后取），并把它写进指标文件的 seed 字段；不要改训练命令，脚本已经这样做就不用改代码。';
+    if (['analyze', 'critique'].includes(stepId) && Number.isInteger(round?.sameAs))
+      prompt += '\n注意：本轮指标和第 ' + round.sameAs + ' 轮逐位相同、随机种子也一样，是同一个实验的重跑，不能当作新的独立证据或复现。';
+    if (stepId === 'analyze') prompt += '\n方案只是换随机种子重跑、代码和参数都不动时写 newSeed:true，软件会给那一轮一个之前没用过的随机种子'
+      + '（环境变量 SUPER_AGENT_SEED），不要在方案里自己指定种子号。建议到此为止、把现有结果交给下一层时写 stop:true，由用户决定是否结束。';
     if (state.protocol) prompt += '\n固定评测协议：' + (registry.get(state.protocol.type)?.runInstructions || '') + '\n' + JSON.stringify(state.protocol);
     if (this.manager) prompt += this.manager.context(state.folder, state.request, state.goal, state.roadmap ? Boolean(state.roadmap.professional) : undefined);
     if (state.userNotes?.length) {
@@ -1461,7 +1487,8 @@ class Research extends FloorRuns {
       try {
         const names=(await ws.git(['ls-tree','-r','--name-only',head])).split('\n').filter(p=>safeInventoryPath(p)).slice(0,250);
         const order=await this.manager.orders.prepare(state,[state.request,r.n,r.returns,r.critiques,r.fixes].join('-'),'algorithm',
-          JSON.stringify({plan:r.plan,files:names,train:state.roadmap.train,eval:state.roadmap.eval,problems:r.problems}),{filesNeeded:true,signal});
+          JSON.stringify({plan:r.plan,files:names,train:state.roadmap.train,eval:state.roadmap.eval,problems:r.problems,
+            ...(r.plan?.newSeed && Number.isInteger(r.nextSeed) ? {seed:r.nextSeed} : {})}),{filesNeeded:true,signal});
         report=await this.manager.orders.run(state,order,async(job,instructions)=>{
           const output=await this._ai('change',prompt+instructions+'\n允许改动的文件：'+JSON.stringify(order.files),{cwd:snapshot,signal,state,job});
           signal.throwIfAborted();
@@ -1487,6 +1514,7 @@ class Research extends FloorRuns {
       r.nextSeed = comparison.requiredSeeds(state)[0];
     }
     if (r.ablationId) r.nextSeed = state.ablation.seeds[0];
+    else if (r.plan?.newSeed && !r.comparison) r.nextSeed = Number.isInteger(r.nextSeed) ? r.nextSeed : freshSeed(state, r);
     else if (state.roadmap.replicationSeeds) r.nextSeed = state.roadmap.replicationSeeds[0];
     r.change = { ...result, commit, by: provider,...(model?{model}:{}) };
     const rooms=require('./research-rooms'), shared=state.roadmap.shared || [];
@@ -1827,6 +1855,13 @@ class Research extends FloorRuns {
         r.seedIgnored = true;   // replicating again would only repeat the same seed (and, on a rented machine, cost again)
         this._log(state, { who: 'app', step: 'run', text: '复现时给了随机种子 ' + r.nextSeed + '，但训练脚本报告的是 ' + (data.seed ?? '没有种子') + '，这次不算新的独立种子。请让脚本读取 SUPER_AGENT_SEED 并写进指标文件的 seed' });
       }
+      // Same seed and bit-identical numbers as an earlier round: the run repeated that experiment, it is not new evidence.
+      const twin = state.rounds.find(x => x !== r && x.data?.metrics && (x.trace?.seed ?? null) === (data.seed ?? null)
+        && isDeepStrictEqual(x.data.metrics, data.metrics));
+      if (twin) {
+        r.sameAs = twin.n;
+        this._log(state, { who: 'app', step: 'run', text: '这一轮的指标和第 ' + twin.n + ' 轮逐位相同，随机种子也一样，多半只是把同一个实验重跑了一遍，不能当作新的证据' });
+      } else delete r.sameAs;
       delete r.nextSeed;
       r.run.ok = true;
       r.run.phase = null;
@@ -2315,5 +2350,5 @@ class Research extends FloorRuns {
   }
 }
 
-module.exports = { hypothesisOf, componentsOf, isImproving, independentSeedCount, envelopeVersion, envelopeValid, Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, normalizeRoadmap, parseConclusion, parseVerdict,
+module.exports = { freshSeed, hypothesisOf, componentsOf, isImproving, independentSeedCount, envelopeVersion, envelopeValid, Research, ResearchError, nextAction, judge, best, score, handoff, handoffText, parseRoadmap, normalizeRoadmap, parseConclusion, parseVerdict,
   verdictLines, curveLines, thresholdLines, paidWords, rentalQuote, MARKS, STEP_WORDS };
