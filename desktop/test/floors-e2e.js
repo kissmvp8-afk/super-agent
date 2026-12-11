@@ -232,8 +232,9 @@ async function main() {
     // (2026-12-02) no floor strip and no buttons on the building: it is shown beside the chat, a picture; floors are added by the
     // building itself or by a sentence to the project assistant
     await page.locator('#side-building .fl-floor').first().waitFor();
-    assert.equal(await page.locator('#floor-nav').isHidden(), true, 'no floor strip');
-    assert.equal(await page.locator('#side-building button:not(.fl-floor-main):not(.fl-fold):not(.fl-fold-all):not(.building-close)').count(), 0, 'the building has no buttons but its floors, the fold arrows and its own close');
+    // (2026-12-11) the chat room's head: who is in the room, the 总管 first; no floor @'ed, so the 总管's face is ringed
+    await page.locator('#floor-nav.room-head .room-face.coord.on').waitFor();
+    assert.equal(await page.locator('#side-building .fl button:not(.fl-floor-main):not(.fl-fold)').count(), 0, '现场 has no buttons but its floors and the fold arrows');
     assert.equal(await page.locator('.fl-floor').count(), 1);
     // 2. A research floor (with nothing built yet, it takes the place of the empty ground floor). Then a build floor on top of it, a
     //    shell for later (the tool that uses the results). Each in one sentence; the assistant guesses the kind from the words.
@@ -256,9 +257,16 @@ async function main() {
     await offer.locator('.route-done', { hasText: '已拆掉「开发层」' }).waitFor();
     await say('加一层开发层：把调好的刹车做成遥控器上的一个按钮');
     await page.locator('.fl-floor.shell.t-build').waitFor();
+    // (2026-12-11) 现场: with nobody @'ed and nothing waiting, every floor and the lobby are one line; ▾ opens one by hand
+    assert.equal(await page.locator('.fl-facade').count(), 0, 'one line each until @ or ▾');
+    assert.equal(await page.locator('.fl-floor-head').count(), 2, 'titles stay');
+    await page.locator('.fl-floor.t-build .fl-fold').click();
+    await page.locator('.fl-floor.t-research .fl-fold').click();
+    await page.locator('.fl-lobby-strip .fl-fold').click();
     await page.locator('.fl-floor.shell.t-build .fl-win-agent.is-worker .mascot-worker').waitFor();
     await page.locator('.fl-floor.t-research .fl-win-agent .mascot').first().waitFor();
     await page.locator('.fl-lobby-strip .fl-lobby-glass .mascot').waitFor();
+    assert.match(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('floors.scene.')).map(k => localStorage.getItem(k)).join()), /"lobby":true/);
     await shot('1-楼层.png');
     // Hovering a figure shows which model drives it: the project assistant in the lobby, and a seat on a floor.
     await page.locator('.fl-lobby-glass .bird[data-tip-title="项目助手"]').hover();
@@ -269,21 +277,18 @@ async function main() {
     await page.locator('.fl-model-tip:not([hidden])', { hasText: '驱动' }).waitFor();
     await shot('1-角色模型.png');
     await page.mouse.move(0, 0);
-    // (2026-12-05) each floor and the lobby fold down to their title row; the roof folds or opens them all; remembered per folder
+    // folding by hand: that floor keeps only its title row, the other stays open
     await page.locator('.fl-floor.t-research .fl-fold').click();
     await page.locator('.fl-floor.t-research.is-folded').waitFor();
     assert.equal(await page.locator('.fl-floor.t-research .fl-facade').count(), 0, 'a folded floor keeps only its title row');
     assert.equal(await page.locator('.fl-floor.t-build .fl-facade').count(), 1, 'the other floor stays open');
-    await page.locator('.fl-fold-all', { hasText: '全部收起' }).click();
-    await page.locator('.fl-fold-all', { hasText: '全部展开' }).waitFor();
-    assert.equal(await page.locator('.fl-facade').count(), 0);
-    assert.equal(await page.locator('.fl-lobby-glass').count(), 0, 'the lobby folds too');
-    assert.equal(await page.locator('.fl-floor-head').count(), 2, 'titles stay');
-    assert.match(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('floors.folded.')).map(k => localStorage.getItem(k)).join()), /lobby/);
     await shot('1-楼层收起.png');
-    await page.locator('.fl-fold-all', { hasText: '全部展开' }).click();
-    await page.locator('.fl-lobby-glass').waitFor();
-    assert.equal(await page.locator('.fl-floor.is-folded').count(), 0);
+    // @'ing a floor always opens it in 现场
+    await page.locator('.room-faces .room-face.t-research').click();
+    await page.locator('.fl-floor.t-research.on:not(.is-folded) .fl-facade').waitFor();
+    assert.match(await page.locator('#input').inputValue(), /^@1F研究层 $/);
+    await page.locator('.room-faces .room-face.t-research.on').click();
+    assert.equal(await page.locator('#input').inputValue(), '');
     // (2026-12-05) the whole building is a side panel that folds away into a thin strip on the right edge, and comes back from it
     await page.locator('#building-close').click();
     await page.locator('#side-building').waitFor({ state: 'hidden' });
@@ -601,6 +606,9 @@ async function main() {
     assert.equal(imported.canceled, false);
     assert.equal(imported.relPath, '资料室/extra_research_note.md');
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
+    // (2026-12-11) 现场 keeps a floor one line until it is @'ed or opened by hand
+    await page.locator('.fl-floor.t-ops').waitFor();
+    if (await page.locator('.fl-floor.t-ops.is-folded').count()) await page.locator('.fl-floor.t-ops .fl-fold').click();
     await page.locator('.fl-floor.t-ops .fl-scene').waitFor();
     await page.locator('.fl-banner', { hasText: '补充关注：重点关注刹车距离退步' }).waitFor();
     await page.locator('.fl-floor.t-ops .fl-win-agent .mascot-role-ops').waitFor();

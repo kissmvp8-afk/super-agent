@@ -1393,7 +1393,8 @@ read answer
     await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();
     await shot('12-project-coordinator.png');
-    await page.locator('#project-hub').getByRole('button', { name: '收起' }).click();
+    // (2026-12-11) the room has no 收起 any more: 对话 brings the chat back
+    await page.locator('#project-hub .hub-tab[data-tab="chat"]').click();
     // The actual submission route distinguishes a cosmetic change, a hard second task, and a named assignee.
     const lanes = await page.evaluate(async () => {
       const results = [];

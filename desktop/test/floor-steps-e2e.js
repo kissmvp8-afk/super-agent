@@ -124,7 +124,8 @@ async function main() {
     await page.locator('#send').click();
     const answer = page.locator('#project-hub .hub-msg.floor', { hasText: '实验路线图拟好了' });
     await answer.waitFor();
-    assert.match(await answer.locator('.room-floor').innerText(), /2F\s*研究层/);
+    assert.match(await answer.locator('.room-floor').innerText(), /研究层/);
+    assert.equal(await answer.locator('.room-ava').innerText(), '2F', 'the floor speaks with its own face');
     await page.locator('#project-hub .hub-msg.user.to-floor', { hasText: '现在进展到哪了？' }).locator('.room-at', { hasText: '@2F研究层' }).waitFor();
     assert.match(await page.locator('#input').inputValue(), /^@2F研究层 $/, 'the next sentence goes to the same floor');
     const layout = await page.evaluate(() => {
@@ -137,14 +138,15 @@ async function main() {
       const mr = msgs.getBoundingClientRect();
       const cr = composer.getBoundingClientRect();
       return {
-        slotInsideScroller: scroller.contains(slot),
-        slotBelowMessages: lr.top >= mr.bottom - 2,
+        slotInScene: Boolean(document.getElementById('side-building')?.contains(slot)) && !scroller.contains(slot),
+        slotShown: lr.height > 0,
         composerHeight: Math.round(cr.height),
         chatScrollHeight: Math.round(sr.height),
       };
     });
-    assert.equal(layout.slotInsideScroller, true, 'steps slot sits inside #chat-scroll');
-    assert.equal(layout.slotBelowMessages, true, 'steps slot sits below #messages at the bottom of the conversation');
+    // (2026-12-11) the steps live in 现场 on the right, under the @'ed floor, not in the chat room
+    assert.equal(layout.slotInScene, true, 'steps slot sits in 现场, not in the chat');
+    assert.equal(layout.slotShown, true, 'the steps are shown');
     assert.ok(layout.composerHeight <= 140, 'composer stays compact, got ' + layout.composerHeight);
     assert.ok(layout.chatScrollHeight >= 350, 'conversation keeps generous room, got ' + layout.chatScrollHeight);
     const said = fs.readFileSync(log, 'utf8');

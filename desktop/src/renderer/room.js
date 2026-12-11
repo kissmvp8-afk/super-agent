@@ -132,14 +132,41 @@
   //   tag, question, why (the reason for the recommendation), options [{label, consequence}], recommended (index or null: no
   //   recommendation, say it is yours to judge), chosen (index, once answered), doneText (answered, but which one is not known),
   //   busy, onChoose(i), more (a node shown folded under the question), draft {choice, node} (a row that needs a sentence first).
+  // Choosing (2026-12-11 用户：选中要有令人眼前一亮的动效，像刷脸支付那样连贯): the tap starts a ring of segments spinning beside the
+  // option; when the answer lands the spin slows, the segments close into one ring, it fills and the tick draws itself — one
+  // movement (room.css .decision-mark). The card is redrawn often, so where the movement is lives here, not in the element:
+  // a redraw mid-way carries on from the same moment (a negative delay) instead of starting over or snapping to the end.
+  const picking = new Map();   // card id -> the option tapped, until the answer lands
+  const landed = new Map();    // card id -> when the answer landed
+  const LAND_MS = 1100;
+  const SVG = 'http://www.w3.org/2000/svg';
+  function mark() {
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'decision-mark');
+    svg.setAttribute('aria-hidden', 'true');
+    const ring = document.createElementNS(SVG, 'circle');
+    for (const [k, v] of Object.entries({ cx: 12, cy: 12, r: 10, pathLength: 100, class: 'dm-ring' })) ring.setAttribute(k, v);
+    const tick = document.createElementNS(SVG, 'path');
+    for (const [k, v] of Object.entries({ d: 'M7.4 12.3l3.1 3.1 6.1-6.5', pathLength: 100, class: 'dm-tick' })) tick.setAttribute(k, v);
+    svg.append(ring, tick);
+    return svg;
+  }
   function card(spec) {
     const answered = Number.isInteger(spec.chosen) || Boolean(spec.doneText);
+    const id = spec.id || null;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (id && answered && picking.has(id)) { landed.set(id, now); picking.delete(id); }
+    if (id && !answered && !spec.busy) picking.delete(id);   // it came back without an answer (an error, or a sentence first)
+    const since = id && landed.has(id) ? now - landed.get(id) : Infinity;
+    if (since >= LAND_MS) landed.delete(id);
     const box = el('div', 'decision-card need room-card' + (answered ? ' done' : ''));
     if (spec.id) box.dataset.need = spec.id;
     if (spec.tag) box.append(el('div', 'tag', spec.tag));
     box.append(el('div', 'question', spec.question));
     const rec = Number.isInteger(spec.recommended) && spec.options[spec.recommended] ? spec.recommended : null;
-    if (!answered && spec.why) {
+    // the reason stays once answered (quieter): taking it away would jump the options up while the tick is drawing
+    if (spec.why && (!answered || rec !== null)) {
       const why = el('div', 'evidence decision-why');
       if (rec !== null) why.append(el('b', null, '推荐「' + spec.options[rec].label + '」'), document.createTextNode('：' + spec.why));
       else why.textContent = spec.why;
@@ -149,7 +176,9 @@
     const list = el('div', 'decision-options');
     spec.options.forEach((o, i) => {
       const chosen = spec.chosen === i;
-      const row = el('div', 'decision-option' + (i === rec ? ' recommended' : '') + (chosen ? ' chosen' : '') + (answered && !chosen ? ' faded' : ''));
+      const row = el('div', 'decision-option' + (i === rec ? ' recommended' : '') + (chosen ? ' chosen' : '') + (answered && !chosen ? ' faded' : '')
+        + (!answered && id && picking.get(id) === i ? ' picking' : '') + (since < LAND_MS && (chosen || answered) ? ' landing' : ''));
+      if (since < LAND_MS) row.style.setProperty('--land-at', -Math.round(since) + 'ms');
       const b = el('button', 'decision-pick');
       b.type = 'button';
       b.disabled = answered || Boolean(spec.busy);
@@ -158,10 +187,15 @@
       if (i === rec) head.append(el('span', 'decision-badge', '推荐'));
       words.append(head);
       if (o.consequence) words.append(el('span', 'consequence', o.consequence));
-      b.append(words, el('span', 'decision-tick', chosen ? '✓' : ''));
+      const tick = el('span', 'decision-tick');
+      tick.append(mark());
+      b.append(words, tick);
       b.setAttribute('aria-pressed', String(chosen));
       b.setAttribute('aria-label', o.label + (i === rec ? '（推荐）' : '') + (o.consequence ? '：' + o.consequence : ''));
-      if (!answered) b.addEventListener('click', () => spec.onChoose?.(i));
+      if (!answered) b.addEventListener('click', () => {
+        if (id) { picking.set(id, i); row.classList.add('picking'); }
+        spec.onChoose?.(i);
+      });
       row.append(b);
       if (!answered && spec.draft && spec.draft.choice === i && spec.draft.node) row.append(spec.draft.node);
       list.append(row);
@@ -171,7 +205,15 @@
     return box;
   }
 
-  const api = { parse, address, targets, floorLabel, floorToken, picker, card };
+  // who said it, as a round face at the left of the message: 总 for the project 总管, the floor's number in its colour for a floor
+  function avatar(floor) {
+    const a = document.createElement('span');
+    a.className = 'room-ava ' + (floor ? 't-' + (floor.template || 'build') : 'coord');
+    a.setAttribute('aria-hidden', 'true');
+    a.textContent = floor ? (floor.level ? floor.level + 'F' : '层') : '总';
+    return a;
+  }
+  const api = { parse, address, targets, floorLabel, floorToken, picker, card, avatar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Room = api;
 })();

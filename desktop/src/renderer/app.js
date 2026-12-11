@@ -1283,18 +1283,30 @@
       nav.replaceChildren();
       return;
     }
-    // (2026-12-02) no floor strip: a floor is entered from the building on the right or by saying 「去研究层」. While talking to a
-    // floor one quiet chip says so; its × (or 「回到项目助手」) comes back to the project assistant.
+    // (2026-12-11) the chat room's own head: who is in this room — the project 总管 and every floor, one round face each. The face
+    // the next sentence goes to (the @ at the start of the box) is ringed; a tap @'s it, a tap on the ringed one goes back to the 总管.
     const here = selectedFloor && floors.find(f => f.id === selectedFloor);
-    show(nav, Boolean(here));
-    if (!here) { nav.replaceChildren(); return; }
-    const back = el('button', 'floor-nav-pill on floor-nav-here');
-    back.type = 'button';
-    back.title = '不 @ 了，跟项目总管说';
-    back.setAttribute('aria-label', '下一句交给 ' + here.level + ' 楼' + here.name + '，点一下改成跟项目总管说');
-    back.append(el('span', 'floor-nav-dot ' + floorNavTone(here)), el('span', null, '@' + here.level + 'F ' + here.name), el('span', 'floor-nav-x', '×'));
-    back.addEventListener('click', () => selectFloor(null));
-    nav.replaceChildren(back);
+    show(nav, true);
+    nav.classList.add('room-head');
+    const title = el('div', 'room-head-title');
+    title.append(el('b', null, '聊天室'), el('span', 'room-head-note', here ? '下一句交给 @' + here.level + 'F ' + here.name : '不 @ 就是跟项目总管说'));
+    const faces = el('div', 'room-faces');
+    faces.setAttribute('role', 'group');
+    faces.setAttribute('aria-label', '这个聊天室里的成员，点一下 @ TA');
+    const face = (f) => {
+      const on = f ? here === f : !here;
+      const b = el('button', 'room-face' + (on ? ' on' : '') + (f ? ' t-' + (f.template || 'build') + ' ' + floorNavTone(f) : ' coord'));
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(on));
+      b.title = f ? (on ? '不 @ 了，跟项目总管说' : '@' + f.level + 'F ' + f.name) : '跟项目总管说';
+      b.setAttribute('aria-label', b.title);
+      b.append(el('span', 'room-face-pic', f ? f.level + 'F' : '总'));
+      if (f && on) b.append(el('span', 'room-face-name', f.name), el('span', 'floor-nav-x', '×'));
+      b.addEventListener('click', () => selectFloor(f && !on ? f.id : null));
+      return b;
+    };
+    faces.append(face(null), ...[...floors].filter(f => !f.virtual).reverse().map(face));
+    nav.replaceChildren(title, faces);
   }
   // (2026-12-02) no quick buttons under the empty page: the assistant offers one or two things worth saying now, above the box.
   // A chip ending in 「：」 only starts the sentence; any other is sent as if typed.
@@ -1442,9 +1454,10 @@
     }
     return out;
   }
+  // who said it: the floor's face on the left (Room.avatar), its name and which AI on the line above the words
   const floorTag = (f, extra) => {
     const tag = el('span', 'room-floor t-' + (f.template || 'build'));
-    tag.append(el('span', 'room-level', f.level ? f.level + 'F' : '层'), el('span', null, f.name + (extra ? ' · ' + extra : '')));
+    tag.append(el('span', 'room-level', f.level ? f.level + 'F' : '层'), el('b', 'room-name', f.name), ...(extra ? [el('span', 'room-who', extra)] : []));
     return tag;
   };
   function roomFloorNode(e) {
@@ -1459,11 +1472,11 @@
         box.append(text);
         return box;
       }
-      const box = el('div', 'hub-msg floor');
+      const box = el('div', 'hub-msg floor has-ava');
       box.dataset.id = m.id;
       const head = el('div', 'hub-msg-head');
       head.append(floorTag(f, m.who));
-      box.append(head, el('div', 'hub-msg-text', m.text));
+      box.append(window.Room.avatar(f), head, el('div', 'hub-msg-text', m.text));
       return box;
     }
     if (e.handoff) {   // a 递单 between floors: you see it, it does not ask you
@@ -1478,11 +1491,11 @@
     // a 递单 or a joint plan waiting for you: the floor asks, in a decision card
     const project = projectsCache.find(p => p.folder === state.project?.folder);
     const place = { project: project ? project.cityId : undefined, floor: f.id };
-    const box = el('div', 'hub-msg floor asks');
+    const box = el('div', 'hub-msg floor asks has-ava');
     box.dataset.id = e.key;
     const head = el('div', 'hub-msg-head');
-    head.append(floorTag(f, '@你'));
-    box.append(head);
+    head.append(floorTag(f), el('span', 'room-at-you', '@你'));
+    box.append(window.Room.avatar(f), head);
     const t = e.ticket;
     const it = t ? { kind: 'ticket', ...place, ticket: t.id, needsDetail: Boolean(t.needsDetail), needsMaterial: Boolean(t.needsMaterial) }
       : { kind: 'joint-plan', ...place, joint: e.joint.id };
@@ -6819,12 +6832,12 @@
   let projectDraft = null;   // { folder, el, typing }
   function projectDraftBubble(folder) {
     if (projectDraft?.folder === folder) return projectDraft;
-    const box = el('div', 'hub-msg coordinator drafting');
+    const box = el('div', 'hub-msg coordinator drafting has-ava');
     box.dataset.id = 'drafting';
     const head = el('div', 'hub-msg-head');
     head.append(el('span', null, '项目总管'));
     const text = el('div', 'hub-msg-text');
-    box.append(head, text);
+    box.append(window.Room.avatar(null), head, text);
     projectDraft = { folder, el: box, typing: window.DoingLine.typer(text) };
     return projectDraft;
   }
@@ -7265,14 +7278,18 @@
     finally { b.disabled=false; }
   });
   function renderCoordinatorMessage(m) {
-    const box = el('div', 'hub-msg ' + m.role);
+    const box = el('div', 'hub-msg ' + m.role + (m.role === 'user' ? '' : ' has-ava'));
     box.dataset.id = m.id;
     const who = m.role === 'user' ? '你' : m.role === 'report' ? '进展简报' : '项目总管';
     const head = el('div', 'hub-msg-head');
     head.append(el('span', null, who));
+    if (m.role !== 'user' && window.Room) box.append(window.Room.avatar(null));
     // the requests it names in 「」 are blue pills; the ones it just opened hang under its words (thread-links.js)
     const threads = window.ThreadLinks;
-    box.append(head, threads && m.role !== 'user' ? threads.textNode(m.text, [...requestsById.values()], openById) : el('div', 'hub-msg-text', m.text));
+    // a card pushed on its own (card-push.js) says its question in words too, for the phone and the notification; here the card
+    // right under it already says it, so the words keep only their first clause (2026-12-11 减负)
+    const words = Array.isArray(m.needs) && m.needs.length && /^新来.{0,8}等你处理：/.test(m.text || '') ? m.text.split('：')[0] + '。' : m.text;
+    box.append(head, threads && m.role !== 'user' ? threads.textNode(words, [...requestsById.values()], openById) : el('div', 'hub-msg-text', words));
     // 你说的话右下角一个小勾：记进项目对话的都已经交到项目总管手里，是两个蓝勾（read-ticks.js）
     if (m.role === 'user' && window.ReadTicks) box.lastChild.append(window.ReadTicks.node(m.seen));
     const opened = threads && m.role === 'coordinator' ? openedThreads(m) : [];
@@ -7462,7 +7479,7 @@
     ui.projectHub.className = 'project-hub' + (hubTab === 'brief' ? ' in-brief' : '');
     const head = el('div', 'hub-head');
     const titleRow = el('div', 'hub-title-row');
-    titleRow.append(el('span', 'hub-title', '聊天室'));
+    // the room's name and who is in it sit in its head above (renderFloorNav); here only 对话 / 项目简报, small
     const tabs = el('div', 'hub-tabs');
     for (const [id, label] of [['chat', '对话'], ['brief', '项目简报']]) {
       const t = el('button', 'hub-tab' + (hubTab === id ? ' on' : ''), label);
@@ -7472,7 +7489,7 @@
       tabs.append(t);
     }
     titleRow.append(tabs);
-    head.append(titleRow, link('收起', () => { hubOpen = false; renderProjectHub(); }));
+    head.append(titleRow);
 
     const nodes = [head, pacingChips(projectHub)];
     if (hubError) nodes.push(el('div', 'error', hubError));

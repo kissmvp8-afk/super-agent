@@ -83,7 +83,9 @@ test('non-research floors render scenario role characters and customRoles inside
     createTextNode: (t) => String(t),
   };
   const win = { matchMedia: () => ({ matches: true }), RoutineSchedule: { words: () => '每天' } };
-  const ctx = { window: win, document: doc, performance: { now: () => 0 }, setTimeout, clearTimeout, requestAnimationFrame: () => 0, CSS: { escape: (x) => x } };
+  const ctx = { window: win, document: doc, performance: { now: () => 0 }, setTimeout, clearTimeout, requestAnimationFrame: () => 0, CSS: { escape: (x) => x },
+    // (2026-12-11) 现场 opens a floor only when @'ed or opened by hand: open every one, as a person would with ▾
+    localStorage: { getItem: k => k === 'floors.scene./app' ? JSON.stringify({ 'f-b': true, 'f-s': true, 'f-w': true, 'f-o': true, 'f-sh': true, lobby: true }) : null, setItem() {} } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/renderer/mascots.js'), 'utf8'), ctx);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/renderer/floors.js'), 'utf8'), ctx);
   for (const kind of ['designer', 'dev', 'tester', 'security', 'writer', 'surveyor', 'ops', 'planner', 'researcher']) {
