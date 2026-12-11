@@ -1,0 +1,89 @@
+/* 右栏两页（现场 / 白板）与白板（board.js，2026-12-11）。颜色、圆角、动效都取 tokens.css；动效只动 transform 和 opacity，
+   拖起来轻轻抬起、松手落下回弹一下，钉上来的卡片从上方落位；系统要求减少动态时都不动。 */
+/* the entry beside 现场 */
+.wb-entry { position: relative; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 4px 12px 4px 30px; border: 1px solid var(--line);
+  border-radius: var(--r-pill); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-s); font-weight: 600; cursor: pointer; box-shadow: var(--rim); }
+.wb-entry::before { content: ''; position: absolute; left: 11px; top: 50%; width: 12px; height: 10px; translate: 0 -50%; border-radius: 2px;
+  background: radial-gradient(circle at 1px 1px, currentColor 0.8px, transparent 1.2px) 0 0 / 4px 4px, color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent); }
+.wb-entry:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.wb-entry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.building-side-head .building-close { margin-left: 2px; }
+.side-tab-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill); font: 600 10px/16px var(--font-mono); text-align: center;
+  color: var(--panel); background: var(--accent); }
+.side-tab-count[hidden] { display: none; }
+
+/* the board over the whole window */
+.wb-full { position: fixed; inset: 10px; z-index: 80; display: flex; flex-direction: column; border-radius: var(--r-l); overflow: hidden;
+  background: color-mix(in srgb, var(--soft) 40%, var(--bg)); box-shadow: var(--rim), var(--shadow-3), 0 0 0 100vmax color-mix(in srgb, var(--text) 18%, transparent); }
+.wb-full[hidden] { display: none; }
+.wb-bar { display: flex; align-items: center; gap: 14px; padding: 10px 14px 10px 20px; border-bottom: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  background: color-mix(in srgb, var(--panel) 86%, transparent); backdrop-filter: blur(8px); }
+.wb-title { font-family: var(--font-serif); font-size: var(--fs-l, 17px); font-weight: 600; color: var(--text); }
+.wb-hint { font-size: var(--fs-xs); color: var(--muted); }
+.wb-tools { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 3px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--soft) 80%, transparent); }
+.wb-tool { min-width: 30px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ink-soft); font: inherit; font-size: var(--fs-s); cursor: pointer; }
+.wb-tool:hover { background: var(--panel); color: var(--text); box-shadow: var(--rim); }
+.wb-tool:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.wb-zoom { min-width: 56px; font-variant-numeric: tabular-nums; }
+.wb-close { font-size: 18px; }
+.wb-slot { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.wb { position: absolute; inset: 0; overflow: hidden; cursor: grab; outline: none;
+  background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text) 14%, transparent) 1px, transparent 1.5px); background-size: 18px 18px; }
+.wb.is-panning { cursor: grabbing; }
+.wb-canvas { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.wb-empty { position: absolute; left: 12px; width: 480px; top: 190px; margin: 0; font-size: var(--fs-xs); line-height: 1.7; color: var(--muted); text-align: center; }
+
+.wb-card { position: absolute; display: grid; gap: 6px; padding: 10px 12px 12px; border-radius: var(--r-m); background: var(--panel);
+  box-shadow: var(--rim), 0 1px 2px color-mix(in srgb, var(--text) 7%, transparent), 0 6px 16px -10px color-mix(in srgb, var(--text) 22%, transparent);
+  cursor: grab; touch-action: none; user-select: none; }
+.wb-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wb-card.is-dragging { cursor: grabbing; z-index: 5; }
+.wb-card::before { content: ''; position: absolute; left: 12px; right: 12px; top: 0; height: 3px; border-radius: 0 0 3px 3px; background: var(--floor-c, var(--line)); opacity: .9; }
+.wb-card.is-live::before { background: var(--ok); }
+.wb-card.is-decision::before { background: var(--accent); }
+.wb-card-head { display: flex; align-items: center; gap: 6px; min-height: 22px; }
+.wb-card-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); font-weight: 600; color: var(--ink-soft); }
+.wb-card-act { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent;
+  color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; opacity: .55; }
+.wb-card:hover .wb-card-act, .wb-card:focus-within .wb-card-act { opacity: 1; }
+.wb-card-act:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.wb-card-text { margin: 0; font-size: var(--fs-s); line-height: 1.6; color: var(--text); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.wb-progress { display: flex; flex-wrap: wrap; gap: 5px; }
+.wb-step { display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 9px; border-radius: var(--r-pill); font-size: var(--fs-xs);
+  background: color-mix(in srgb, var(--floor-c, var(--line)) 12%, var(--panel)); color: var(--ink-soft); }
+.wb-step b { color: var(--text); font-weight: 600; }
+.wb-step.ask { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent); }
+.wb-step.done span { color: var(--ok); }
+.wb-who { display: grid; gap: 4px; font-size: var(--fs-xs); color: var(--ink-soft); }
+.wb-who-row { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-who-row::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--wait); vertical-align: 1px; }
+
+/* the 📌 on a message: shows when you are near it */
+.hub-msg.has-ava { position: relative; }
+.room-pin { position: absolute; top: 18px; right: -30px; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0;
+  border-radius: 50%; background: var(--panel); box-shadow: var(--rim); font-size: 12px; cursor: pointer; opacity: 0; }
+.hub-msg.has-ava:hover .room-pin, .room-pin:focus-visible { opacity: 1; }
+.room-pin.done { opacity: .5; }
+.hub-msg.asks .room-pin { top: 0; right: 0; }
+.pin-ghost { position: fixed; z-index: 90; padding: 8px 12px; border-radius: var(--r-m); background: var(--panel); color: var(--text);
+  font-size: var(--fs-xs); box-shadow: var(--rim), var(--shadow-3); pointer-events: none; transform-origin: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.room-flash > .hub-msg-text, .room-flash .decision-card { animation: room-flash calc(var(--motion-slow) * 3) var(--ease) 1; }
+@keyframes room-flash { 0%, 100% { box-shadow: var(--rim); } 25% { box-shadow: var(--rim), 0 0 0 4px color-mix(in srgb, var(--accent) 28%, transparent); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .wb-entry { transition: border-color var(--motion-fast) var(--ease), translate var(--motion-fast) var(--ease-spring); }
+  .wb-entry:hover { translate: 0 -1px; }
+  .wb-entry.got-pin .side-tab-count { animation: tab-got var(--motion-slow) var(--ease-spring) 1; }
+  .wb-card { transition: box-shadow var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring), rotate var(--motion-base) var(--ease-spring); }
+  .wb-card.is-dragging { scale: 1.03; rotate: -1deg; transition-duration: var(--motion-fast);
+    box-shadow: var(--rim), 0 18px 36px -16px color-mix(in srgb, var(--text) 38%, transparent); }
+  .wb-card.is-landing { animation: card-land var(--motion-base) var(--ease-spring) 1; }
+  .wb-card.is-arriving { animation: card-arrive calc(var(--motion-slow) * 1.2) var(--ease-out) both; }
+  .wb-card.is-leaving { opacity: 0; scale: .92; transition: opacity var(--motion-exit) var(--ease-in), scale var(--motion-exit) var(--ease-in); }
+  .room-pin { transition: opacity var(--motion-fast) var(--ease), scale var(--motion-fast) var(--ease-spring); }
+  .room-pin:hover { scale: 1.12; }
+}
+@keyframes tab-got { 0% { scale: 1; } 40% { scale: 1.35; } 100% { scale: 1; } }
+@keyframes card-land { 0% { scale: 1.03; } 60% { scale: .985; } 100% { scale: 1; } }
+@keyframes card-arrive { from { opacity: 0; translate: 0 -14px; scale: .96; } to { opacity: 1; translate: 0 0; scale: 1; } }

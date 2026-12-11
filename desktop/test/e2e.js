@@ -1327,7 +1327,8 @@ read answer
     assert.equal(await needsMsg.locator('.needs-cards .decision-card').count(), Math.min(waitingHere, 8), 'one card per thing that waits');
     for (const c of await needsMsg.locator('.needs-cards .decision-card').all()) {
       assert.equal(await c.locator('.decision-option .consequence').count() > 0, true, 'every option says what it does');
-      assert.equal(await c.getByRole('button', { name: /（推荐）$/ }).count() + await c.getByText('我不替你推荐').count(), 1);
+      // (2026-12-11) one line per option; the recommended one says 「推荐」 and why, or the card says it is yours to judge
+      assert.equal(await c.locator('.decision-option.recommended .decision-badge', { hasText: '推荐' }).count() + await c.getByText('我不替你推荐').count(), 1);
     }
     await needsMsg.scrollIntoViewIfNeeded();
     await shot('9b-needs-cards.png');
@@ -1392,7 +1393,8 @@ read answer
     await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();
     await shot('12-project-coordinator.png');
-    await page.locator('#project-hub').getByRole('button', { name: '收起' }).click();
+    // (2026-12-11) the room has no 收起 any more: 对话 brings the chat back
+    await page.locator('#project-hub .hub-tab[data-tab="chat"]').click();
     // The actual submission route distinguishes a cosmetic change, a hard second task, and a named assignee.
     const lanes = await page.evaluate(async () => {
       const results = [];

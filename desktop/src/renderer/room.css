@@ -1,0 +1,235 @@
+/* 项目聊天室（2026-12-11，room.js）：各层说的话、层间递单、@ 选择器和决定卡片。颜色、圆角、动效都取 tokens.css。
+   每类层一种颜色，只用在层号小方块和 @ 上：调研 金、研究 陶土、写作 蓝、开发 绿、运营 紫；项目总管用正文色。 */
+.room-floor, .room-at, .mention-item { --floor-c: var(--ink-soft); }
+.t-survey { --floor-c: var(--wait); }
+.t-research { --floor-c: var(--accent); }
+.t-writing { --floor-c: var(--pool-1); }
+.t-build { --floor-c: var(--pool-3); }
+.t-ops { --floor-c: var(--pool-4); }
+
+/* who said it: the floor's number in its colour, then its name (and which AI) */
+.room-floor { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.room-level { display: inline-grid; place-items: center; min-width: 22px; height: 18px; padding: 0 4px; border-radius: var(--r-xs);
+  font: 700 11px/1 var(--font-mono); color: var(--panel); background: var(--floor-c); }
+.hub-msg.floor { align-self: flex-start; padding: 2px 2px; }
+.hub-msg.floor .hub-msg-head { justify-content: flex-start; }
+.hub-msg.floor.asks { align-self: stretch; max-width: none; }
+.hub-msg.floor.asks .decision-card, .hub-msg.floor.asks .city-decide { margin-top: 6px; }
+
+/* an @ in what you said */
+.room-at { display: inline-block; padding: 0 6px; margin-right: 2px; border-radius: var(--r-xs); font-weight: 600; font-size: .92em;
+  color: var(--floor-c); background: color-mix(in srgb, var(--floor-c) 13%, transparent); }
+
+/* a 递单 the floors settled between themselves: one quiet line, it does not ask you */
+.room-handoff { align-self: stretch; display: flex; align-items: baseline; gap: 8px; padding: 2px 2px; font-size: var(--fs-xs); color: var(--muted); min-width: 0; }
+.room-handoff-tag { flex: none; padding: 0 7px; border: 1px solid var(--line); border-radius: var(--r-pill); }
+.room-handoff-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-handoff-state { flex: none; margin-left: auto; }
+
+/* the @ picker: above the box, the whole building */
+#composer { position: relative; }
+.mention-pop { position: absolute; left: 10px; bottom: calc(100% + 6px); z-index: 30; width: min(340px, calc(100% - 20px)); max-height: 320px; overflow-y: auto;
+  padding: 6px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow-3); }
+.mention-pop[hidden] { display: none; }
+.mention-head { padding: 4px 8px 4px; font-size: var(--fs-xs); color: var(--muted); }
+.mention-item { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0;
+  border-radius: var(--r-s); background: none; color: var(--text); font: inherit; font-size: var(--fs-s); text-align: left; cursor: pointer; }
+.mention-item.on, .mention-item:hover { background: color-mix(in srgb, var(--floor-c) 11%, var(--soft)); }
+.mention-badge { display: grid; place-items: center; height: 22px; border-radius: var(--r-xs); font: 700 11px/1 var(--font-mono); color: var(--panel); background: var(--floor-c); }
+.mention-note { font-size: var(--fs-xs); color: var(--muted); }
+
+/* the decision card (2026-12-11 用户：照 Claude 的决定卡片；推荐也标清楚). One line per option: the option in bold, what happens
+   under it; the recommended one carries 「推荐」 and the reason sits under the question; once chosen, that line keeps its tick. */
+.decision-card.room-card { gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--panel);
+  box-shadow: var(--rim), var(--shadow-1); }
+.decision-card.room-card .tag { font-size: var(--fs-xs); color: var(--muted); }
+.decision-card.room-card .question { font-size: var(--fs-m); font-weight: 600; line-height: 1.55; color: var(--text); }
+.decision-card.room-card .decision-why { font-size: var(--fs-s); line-height: 1.55; color: var(--muted); }
+.decision-card.room-card .decision-why b { color: var(--ok); font-weight: 600; }
+.decision-options { display: grid; gap: 6px; margin-top: 2px; }
+.decision-card.room-card .decision-option { display: block; }
+.decision-pick { display: grid; grid-template-columns: 1fr 22px; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; text-align: left;
+  border: 1px solid var(--line); border-radius: var(--r-m); background: color-mix(in srgb, var(--soft) 55%, var(--panel)); color: var(--text);
+  font: inherit; cursor: pointer; }
+.decision-pick:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--panel); }
+.decision-card.room-card .decision-pick:disabled { cursor: default; opacity: 1; }
+.decision-card.room-card:not(.done) .decision-option:not(.picking) .decision-pick:disabled { opacity: .7; }   /* busy: the answer is on its way */
+.decision-words { display: grid; gap: 2px; min-width: 0; }
+.decision-label { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: var(--fs-m); }
+.decision-badge { padding: 0 7px; border-radius: var(--r-pill); font-size: 11px; font-weight: 600; line-height: 18px; color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.decision-card.room-card .consequence { font-size: var(--fs-s); line-height: 1.5; color: var(--muted); }
+.decision-option.recommended .decision-pick { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
+/* the mark beside an option (room.js mark()): nothing until it is tapped; then a ring of segments spins (picking), and when the
+   answer lands the spin slows, the segments close into one ring, it fills and the tick draws itself (landing) — then it stays. */
+.decision-tick { position: relative; display: grid; place-items: center; width: 24px; height: 24px; }
+.decision-mark { width: 24px; height: 24px; overflow: visible; }
+.decision-mark .dm-ring { fill: var(--accent); fill-opacity: 0; stroke: var(--accent); stroke-width: 2; stroke-linecap: round;
+  stroke-dasharray: 0 100; transform-origin: 12px 12px; opacity: 0; }
+.decision-mark .dm-tick { fill: none; stroke: var(--panel); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 100; stroke-dashoffset: 100; }
+.decision-option.picking .dm-ring { opacity: 1; stroke-dasharray: 5 7.5; }
+.decision-option.chosen .dm-ring { opacity: 1; stroke-dasharray: 100 0; fill-opacity: 1; }
+.decision-option.chosen .dm-tick { stroke-dashoffset: 0; }
+.decision-pick { position: relative; overflow: hidden; isolation: isolate; }
+.decision-pick::before { content: ''; position: absolute; inset: 0; z-index: -1; background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+  transform-origin: left center; scale: 0 1; opacity: 0; }
+.decision-option.chosen .decision-pick::before { scale: 1 1; opacity: 1; }
+.decision-option.chosen .decision-pick { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.decision-option.faded { opacity: .45; }
+.decision-card.room-card.done { background: var(--panel); border-style: solid; opacity: 1; }
+.decision-card.room-card.done .decision-why { opacity: .75; }
+.decision-draft { display: flex; gap: 8px; margin-top: 6px; }
+.decision-draft input { flex: 1; min-width: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .decision-pick { transition: border-color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), opacity var(--motion-base) var(--ease); }
+  .decision-option { transition: opacity var(--motion-base) var(--ease); }
+  .decision-pick:active:not(:disabled) { scale: .985; transition: scale var(--motion-press) var(--ease); }
+  /* waiting for the answer: the segments go round */
+  .decision-option.picking .dm-ring { animation: dm-scan calc(var(--motion-slow) * 2.5) linear infinite; }
+  /* the answer landed: one movement, carried on across redraws by --land-at (room.js) */
+  .decision-option.landing.chosen .dm-ring { animation: dm-close calc(var(--motion-slow) * 2) var(--ease-out) both; animation-delay: var(--land-at, 0ms); }
+  .decision-option.landing.chosen .dm-tick { animation: dm-draw var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--land-at, 0ms) + var(--motion-slow) * 1.2); }
+  .decision-option.landing.chosen .decision-tick { animation: dm-land calc(var(--motion-slow) * 1.2) var(--ease-spring) both; animation-delay: calc(var(--land-at, 0ms) + var(--motion-slow)); }
+  .decision-option.landing.chosen .decision-pick::before { animation: dm-wash calc(var(--motion-slow) * 1.6) var(--ease-out) both; animation-delay: calc(var(--land-at, 0ms) + var(--motion-base)); }
+  .decision-option.landing.faded { animation: dm-fade calc(var(--motion-slow) * 1.4) var(--ease) both; animation-delay: var(--land-at, 0ms); }
+  .mention-pop { transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out); }
+  @starting-style { .mention-pop { opacity: 0; translate: 0 6px; } }
+}
+@keyframes dm-scan { from { rotate: 0deg; } to { rotate: 360deg; } }
+@keyframes dm-close {
+  0%   { opacity: 1; rotate: 0deg; stroke-dasharray: 5 7.5; fill-opacity: 0; }
+  55%  { stroke-dasharray: 9 3.5; fill-opacity: 0; }
+  75%  { rotate: 300deg; stroke-dasharray: 100 0; fill-opacity: .15; }
+  100% { opacity: 1; rotate: 360deg; stroke-dasharray: 100 0; fill-opacity: 1; }
+}
+@keyframes dm-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes dm-land { 0% { scale: 1; } 40% { scale: 1.18; } 100% { scale: 1; } }
+@keyframes dm-wash { from { scale: 0 1; opacity: .2; } to { scale: 1 1; opacity: 1; } }
+@keyframes dm-fade { from { opacity: 1; } to { opacity: .45; } }
+
+/* ---- 2026-12-11 减负（用户：界面有些拥挤；还要一眼看出是聊天室）----
+   The room has a head of its own (who is in it), every message that is not yours starts with its speaker's round face, the
+   stream gets more air, and what only matters now and then (the room's 简报 tab, healthy quota rings) steps back until asked. */
+.room-face.coord, .room-ava.coord { --floor-c: var(--text); }
+#floor-nav.room-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 2px 2px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); overflow: visible; }
+.room-head-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.room-head-title b { font-family: var(--font-serif, serif); font-size: var(--fs-l, 17px); font-weight: 600; color: var(--text); letter-spacing: .02em; }
+.room-head-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--muted); }
+.room-faces { display: flex; align-items: center; flex: none; }
+.room-face { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-left: -3px; padding: 0; border: 0;
+  border-radius: var(--r-pill); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-s); cursor: pointer; }
+.room-face:first-child { margin-left: 0; }
+.room-face-pic { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font: 700 11px/1 var(--font-mono);
+  color: var(--panel); background: var(--floor-c, var(--ink-soft)); box-shadow: 0 0 0 2px var(--bg); }
+.room-face.coord .room-face-pic { font: 600 13px/1 var(--font-serif, serif); }
+.room-face.on { margin-left: 4px; padding-right: 10px; background: color-mix(in srgb, var(--floor-c) 12%, transparent); }
+.room-face.on:first-child { margin-left: 0; }
+.room-face.on .room-face-pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--floor-c); }
+.room-face.coord.on { padding-right: 0; background: transparent; }
+.room-face-name { font-weight: 600; color: var(--floor-c); }
+.room-face .floor-nav-x { margin-left: 0; }
+.room-face.ask::after { content: ''; position: absolute; top: -1px; left: 21px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
+.room-face:hover .room-face-pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px color-mix(in srgb, var(--floor-c) 55%, transparent); }
+.room-face:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* a speaker's face on the left of its words */
+.room-ava { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font: 700 12px/1 var(--font-mono);
+  color: var(--panel); background: var(--floor-c, var(--ink-soft)); }
+.room-ava.coord { font: 600 15px/1 var(--font-serif, serif); }
+.hub-msg.has-ava { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 12px; align-content: start; max-width: 88%; }
+.hub-msg.has-ava > * { grid-column: 2; }
+.hub-msg.has-ava > .room-ava { grid-column: 1; grid-row: 1 / span 12; align-self: start; margin-top: 2px; }
+.hub-msg.has-ava.asks { max-width: min(100%, 640px); }
+.hub-msg.has-ava .hub-msg-head { justify-content: flex-start; margin-bottom: 1px; }
+.hub-msg.coordinator.has-ava .hub-msg-head span:first-child { color: var(--ink-soft); font-weight: 600; }
+/* with the face saying which floor, the name line drops its badge: the name, then which AI in grey */
+.hub-msg.has-ava .room-floor .room-level { display: none; }
+.room-name { color: var(--ink-soft); font-weight: 600; }
+.room-who { color: var(--muted); }
+.room-at-you { padding: 0 6px; border-radius: var(--r-xs); font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+#project-hub .hub-stream { gap: 22px; padding-top: 6px; }
+.room-handoff { padding-left: 46px; }
+
+/* 对话 / 项目简报: two small words at the top right, not a header block */
+#project-hub .hub-head { justify-content: flex-end; margin-bottom: 4px; }
+#project-hub .hub-tab { border-color: transparent; background: transparent; color: var(--muted); padding: 2px 8px; font-size: var(--fs-xs); }
+#project-hub .hub-tab.on { border-color: transparent; background: color-mix(in srgb, var(--soft) 80%, transparent); color: var(--ink-soft); }
+
+/* quota rings: the one running low stays; the rest wait until you are at the box */
+#chat .composer-aux .ring:not(.low) { opacity: 0; transition: opacity var(--motion-base) var(--ease); }
+#chat:has(#composer:focus-within, #composer:hover, .composer-aux:hover) .composer-aux .ring { opacity: 1; }
+
+/* 现场 (floors.js): the @'ed floor open with its room, every other floor one line, the lobby one line */
+#side-building .fl-building { gap: 6px; padding: 4px 0 0; border: 0; background: transparent; box-shadow: none; }
+#side-building .fl-building::before { display: none; }
+#side-building .fl-roof { justify-content: flex-start; min-height: 0; margin: 0 0 4px; padding: 0 2px; border: 0; }
+.fl-scene-hint { font-size: var(--fs-xs); color: var(--muted); }
+#side-building .fl-floor.is-folded { border-width: 1px; box-shadow: none; background: var(--panel); }
+#side-building .fl-floor.is-folded .fl-what, #side-building .fl-floor.is-folded .fl-chip, #side-building .fl-floor.is-folded .fl-state { display: none; }
+#side-building .fl-floor.is-folded .fl-floor-head { background: transparent; padding: 8px 10px; }
+.fl-fold-done { flex: none; font-size: 11px; color: var(--ok); white-space: nowrap; }
+.fl-fold-idle { flex: none; font-size: 11px; color: var(--muted); white-space: nowrap; }
+#side-building .fl-lobby-strip.is-folded { border-width: 1px; background: var(--panel); }
+#side-building .floor-steps-slot .fsteps { margin-top: 10px; }
+/* 现场's floor numbers are the same round faces as in the chat room's head */
+#side-building .fl-floor-main { grid-template-columns: 26px 1fr; }
+#side-building .fl-level { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 50%; font-size: 11px;
+  color: var(--panel); background: var(--floor-c, var(--ink-soft)); }
+#side-building .fl-floor.shell .fl-level { color: var(--floor-c, var(--muted)); background: transparent; box-shadow: inset 0 0 0 1.5px var(--floor-c, var(--muted)); }
+#side-building .fl-floor.on .fl-level { color: var(--panel); background: var(--floor-c, var(--accent)); }
+
+/* ---- 2026-12-11 质感（用户：还是简陋，参考热门聊天软件；动效多一点但要克制、舒服）----
+   Borrowed from the chat apps people live in: the other side speaks in bubbles too, a speaker's run of messages is one group
+   (face and name once, tails only on the first), the time sits quietly inside the bubble, the room has a faint wallpaper of its
+   own (tiny lit windows, this app's pixel buildings), and who is in the room shows whether they are busy. */
+#chat:has(#project-hub:not([hidden])) > .chat-scroll {
+  background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text) 7%, transparent) 1px, transparent 1.6px),
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--accent) 9%, transparent) 1px, transparent 1.6px);
+  background-size: 26px 26px, 78px 78px; background-position: 0 0, 13px 13px; background-attachment: local; }
+
+/* the other side's words: a bubble with a small tail at the top left, like everyone else's */
+.hub-msg.has-ava:not(.asks) > .hub-msg-text { justify-self: start; max-width: 100%; padding: 9px 14px 8px; border-radius: var(--r-xs) var(--r-l) var(--r-l) var(--r-l);
+  background: var(--panel); box-shadow: var(--rim), 0 1px 2px color-mix(in srgb, var(--text) 6%, transparent); line-height: 1.68; }
+.hub-msg.floor.has-ava:not(.asks) > .hub-msg-text { background: color-mix(in srgb, var(--floor-c, var(--ink-soft)) 6%, var(--panel)); }
+.hub-msg.user { border-radius: var(--r-l) var(--r-xs) var(--r-l) var(--r-l); background: color-mix(in srgb, var(--accent) 11%, var(--panel));
+  box-shadow: var(--rim), 0 1px 2px color-mix(in srgb, var(--text) 6%, transparent); }
+/* one speaker, several lines in a row: one group */
+#project-hub .hub-stream > .hub-msg.cont { margin-top: -16px; }
+.hub-msg.has-ava.cont > .room-ava, .hub-msg.has-ava.cont > .hub-msg-head { visibility: hidden; height: 0; margin: 0; }
+.hub-msg.has-ava.cont > .room-ava { height: 0; }
+.hub-msg.has-ava.cont > .hub-msg-text { border-top-left-radius: var(--r-l); }
+.hub-msg.user.cont { border-top-right-radius: var(--r-l); }
+/* the time, inside the bubble at the bottom right */
+.room-time { float: right; margin: 6px 0 -4px 12px; font-size: 11px; line-height: 1.6; color: var(--muted); font-variant-numeric: tabular-nums; opacity: .8; }
+.hub-msg.user .room-time { margin-left: 8px; }
+.talk-break { margin: 18px 0 4px; }
+
+/* who is in the room: a small dot says whether they are busy (breathing), waiting on you, or done */
+.room-face.coord::after, .room-face.active::after, .room-face.done::after { content: ''; position: absolute; top: 20px; left: 20px; width: 7px; height: 7px;
+  border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); }
+.room-face.coord::after { background: var(--ok); }
+.room-face.active::after { background: var(--wait); }
+.room-face.done::after { background: var(--ok); opacity: .7; }
+.room-face.ask::after { top: 20px; left: 20px; width: 7px; height: 7px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .room-face-pic { transition: translate var(--motion-fast) var(--ease-spring), box-shadow var(--motion-base) var(--ease); }
+  .room-face:hover .room-face-pic { translate: 0 -2px; }
+  .room-face { transition: background-color var(--motion-base) var(--ease), padding var(--motion-base) var(--ease), margin var(--motion-base) var(--ease); }
+  .room-face-name { animation: room-name-in var(--motion-base) var(--ease-out) both; }
+  .room-face.active::after { animation: room-breathe var(--motion-tide) var(--ease-flow) infinite; }
+  .room-head-note { animation: room-note-in var(--motion-base) var(--ease-out) both; }
+  .hub-msg.has-ava:not(.asks) > .hub-msg-text, .hub-msg.user { transition: box-shadow var(--motion-fast) var(--ease); }
+  .hub-msg.has-ava:not(.asks) > .hub-msg-text:hover, .hub-msg.user:hover { box-shadow: var(--rim), 0 3px 10px color-mix(in srgb, var(--text) 8%, transparent); }
+  .decision-card.room-card { transition: box-shadow var(--motion-base) var(--ease), translate var(--motion-base) var(--ease); }
+  .decision-card.room-card:not(.done):hover { box-shadow: var(--rim), var(--shadow-2, var(--shadow-1)); }
+  #side-building .fl-floor.is-opening .fl-facade { animation: scene-open var(--motion-slow) var(--ease-out) both; }
+  .mention-item { transition: background-color var(--motion-fast) var(--ease); }
+}
+@keyframes room-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes room-name-in { from { opacity: 0; translate: -4px 0; } to { opacity: 1; translate: 0 0; } }
+@keyframes room-note-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes scene-open { from { opacity: 0; clip-path: inset(0 0 100% 0 round var(--r-s)); } to { opacity: 1; clip-path: inset(0 0 0 0 round var(--r-s)); } }

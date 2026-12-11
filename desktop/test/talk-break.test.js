@@ -49,6 +49,6 @@ test('every conversation on the computer and the phone draws the line, and the p
   }
   assert.match(read('phone.js'), /'\.\.\/renderer\/talk-break\.js', '\.\.\/renderer\/talk-break\.css'/);
   const app = read('renderer/app.js'), phone = read('mobile/app.js');
-  assert.equal((app.match(/TalkBreak\.walker\(\)/g) || []).length, 3);     // 小区总管, 项目总管, a floor's own conversation
+  assert.equal((app.match(/TalkBreak\.walker\(\)/g) || []).length, 2);     // 小区总管, the project's one chat room (总管 and floors, 2026-12-11)
   assert.equal((phone.match(/TalkBreak\.walker\(\)/g) || []).length, 2);   // 小区总管, the project / floor conversation
 });
