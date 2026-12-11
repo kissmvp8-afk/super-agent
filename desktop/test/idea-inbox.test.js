@@ -586,7 +586,9 @@ test('截图回归：资料线索、95% 目标和 FPS 疑问分别处理，三�
   assert.equal(c.card.research,true);
   assert.equal(c.card.ready,true);
   assert.equal(c.seed.success,undefined);
-  assert.ok(require('../src/idea-guide').missing({...inbox.cards[c.card.id],scope:'project'}).includes('给谁用'));
+  // a research topic needs its question and success test, not an audience or a first-version scope
+  assert.deepEqual(require('../src/idea-guide').missing({...inbox.cards[c.card.id],scope:'project'}), []);
+  assert.ok(require('../src/idea-guide').missing({...inbox.cards[c.card.id],research:false,scope:'project'}).includes('给谁用'));
 });
 test('AI 纠正已错位的旧卡：把源头从成功标准移走、把 95% 从使用者移回，不按轮数补空', async (t) => {
   const { inbox, services } = fixture(t);

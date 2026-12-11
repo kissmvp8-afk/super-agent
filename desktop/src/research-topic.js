@@ -14,7 +14,8 @@ function topicPlan(goal) {
       .replace(/[,，；;]?\s*(?:并|然后|最后)(?:将.*?结果)?(?:撰写|写成|整理成|写一篇).{0,20}(?:论文|报告)[。！]?$/u, '')
       .trim() || goal;
   const tasks = [
-    '比较实现「' + experiment + '」的可行方向，给出推荐、取舍和出处。',
+    // A goal that is itself a comparison would read 「比较实现「比较…」」 (2026-12-11 实测).
+    (/^(?:比较|对比)/.test(experiment) ? '调研「' + experiment + '」' : '比较实现「' + experiment + '」') + '的可行方向，给出推荐、取舍和出处。',
     '根据调研推荐设计对照实验，验证「' + experiment + '」，记录门槛、曲线和每轮结果。',
     '根据调研出处和实测结果分章撰写论文，回答「' + experiment + '」。',
   ];

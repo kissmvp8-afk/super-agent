@@ -70,7 +70,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
             .map(r => (r.reason ? r.reason + '：' : '') + String(r.text || '').slice(0, 140)),
         } : d?.field?.status === 'asked' ? {
           kind: 'field-verdict',
-          words: '读完 ' + (d.field.read ?? d.field.papers ?? 0) + ' 篇最新论文，' + ({ worth: (d.field.critic?.agree === false ? '点评对方向有不同意见' : '还缺独立点评'), pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' }[d.field.verdict] || '需要你决定') + '，要继续吗',
+          words: d.field.thin ? '一篇论文都没读到，「' + ({ worth: '值得做', pivot: '换个角度', drop: '不值得做' }[d.field.verdict] || '判断') + '」只是推测，证据不足，要继续吗' : '读完 ' + (d.field.read ?? d.field.papers ?? 0) + ' 篇最新论文，' + ({ worth: (d.field.critic?.agree === false ? '点评对方向有不同意见' : '还缺独立点评'), pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' }[d.field.verdict] || '需要你决定') + '，要继续吗',
           text: [d.field.reason, d.field.suggestion && '新角度：' + d.field.suggestion, d.field.critic?.agree === false && '点评：' + d.field.critic.note].filter(Boolean).join(' ').slice(0, 400),
           verdict: d.field.verdict,
           // for one card per floor when several surveys there ask at once (attention.js mergeFieldVerdicts)
