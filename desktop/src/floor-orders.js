@@ -17,6 +17,10 @@ function validate(raw, filesNeeded) {
     throw Error('请列出这次允许改的项目文件');
   return { steps, files };
 }
+// The person's own notes for this floor (「带着补充再试」), newest last, as plain lines.
+function userNotes(s) {
+  return (s.userNotes || []).map((n) => words(n?.note, 600)).filter(Boolean).slice(-5);
+}
 class FloorOrders {
   constructor({ floors, offices, changed }) {
     Object.assign(this, { floors, offices, changed });
@@ -26,17 +30,25 @@ class FloorOrders {
     const f = this.floors.floorOf(s.folder, s.request);
     if (!f) throw Error('找不到执行单所在的楼层');
     const orders = (f.orders ??= {});
+    // What the person added with 「带着补充再试」 belongs to this order too (2026-12-11 实测: the note reached the code step
+    // but not the order, so the order kept refusing). A new note makes a new order instead of reusing the one written before it.
+    const notes = userNotes(s);
+    if (notes.length) key += '-notes' + s.userNotes.length;
     if (orders[key]?.steps) return orders[key];
     const prompt =
-      '你是本层拍板方。只根据已确认的任务、资料和反馈写有限的执行单。代码怎么写和算法选择由你定；不要增添新实验、改变训练命令或预算。材料不足时列出缺什么。每步说清动作和结果的位置。' +
+      '你是本层拍板方。只根据已确认的任务、资料和反馈写有限的执行单。代码怎么写和算法选择由你定；不要增添新实验或预算。' +
+      '已确认的训练命令和评估命令由软件原样执行：方案要换随机种子、改超参数或步数时，在代码或配置文件里实现（训练脚本可读取环境变量 SUPER_AGENT_SEED）。' +
+      '确实只能改命令、或必须由用户先决定时，不写步骤，只返回 {"blocked":"一句话说明卡在哪、需要用户做什么"}。材料不足时列出缺什么。每步说清动作和结果的位置。' +
       (filesNeeded ? 'files 必须逐一列出允许改的相对文件名。' : '只写稿，不改项目文件。') +
       '\n只返回 <<<OFFICE_ORDER_JSON\n{"steps":[{"action":"具体动作","result":"交付位置"}],"files":[]}\nOFFICE_ORDER_JSON>>>\n' +
-      details;
+      details +
+      (notes.length ? '\n用户的补充说明（优先照此处理，和上面冲突时以用户为准）：\n' + notes.map((n) => '- ' + n).join('\n') : '');
     // An answer that is not a usable order goes to the next lead once (offices.draft check); only then does the floor stop.
     const read = (text) => {
       const match = text.match(/<<<OFFICE_ORDER_JSON\s*([\s\S]*?)\s*OFFICE_ORDER_JSON>>>/);
       let raw;
       try { raw = JSON.parse(match ? match[1] : text.trim()); } catch { throw Error('没有交回执行单，只回了一段话'); }
+      if (words(raw?.blocked) && !raw?.steps?.length) return { blocked: words(raw.blocked).slice(0, 300) };
       return validate(raw, filesNeeded);
     };
     let text, job;
@@ -48,7 +60,15 @@ class FloorOrders {
       this.floors.save();
       throw Error(e.message);
     }
-    orders[key] = { ...read(text), request: s.request, key, by: job, runner: this.offices.job('runner'), status: 'ready' };
+    const order = read(text);
+    if (order.blocked) {
+      // The lead says the confirmed task cannot be done as it stands: that is the person's call, not another AI's.
+      const problem = '拍板方说这一步按现在的设定做不了：' + order.blocked + '。可以在下面写补充说明（比如允许在代码里改种子或参数）后点「带着补充再试」。';
+      orders[key] = { key, request: s.request, status: 'waiting', problem, by: job };
+      this.floors.save();
+      throw Error(problem);
+    }
+    orders[key] = { ...order, request: s.request, key, by: job, runner: this.offices.job('runner'), status: 'ready' };
     this.floors.save();
     return orders[key];
   }

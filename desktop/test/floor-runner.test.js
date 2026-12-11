@@ -257,3 +257,27 @@ test('a lead that answers with a chat line instead of the order is replaced once
   assert.equal(calls.length, 2);
   assert.equal(f.orders.k2.status, 'waiting');
 });
+test('the order sees the person\'s notes, and a lead that cannot do the task as confirmed says so instead of failing as a bad answer', async () => {
+  const { ResearchOffices } = require('../src/research-offices');
+  const prompts = [];
+  const blocked = '<<<OFFICE_ORDER_JSON\n{"blocked":"方案要把种子换成 5–9，但训练命令里写死了 0–4"}\nOFFICE_ORDER_JSON>>>';
+  const order = '<<<OFFICE_ORDER_JSON\n{"steps":[{"action":"在 train_ppo.py 里把种子平移 5","result":"train_ppo.py"}],"files":["train_ppo.py"]}\nOFFICE_ORDER_JSON>>>';
+  let answer = blocked;
+  const offices = new ResearchOffices({
+    settings: { roles: { plan: 'claude' } }, agents: () => [{ id: 'claude' }, { id: 'codex' }], secretOf: () => null,
+    runAI: async (provider, prompt) => { prompts.push(prompt); return { output: answer }; },
+  });
+  const f = { id: 'lab' };
+  const orders = new FloorOrders({ floors: { floorOf: () => f, save() {} }, offices, changed() {} });
+  const s = { folder: '/p', request: 'r' };
+  await assert.rejects(orders.prepare(s, 'k', 'algorithm', '第 2 轮', { filesNeeded: true }), (e) =>
+    /做不了：方案要把种子换成 5–9/.test(e.message) && /带着补充再试/.test(e.message) && !/换一家/.test(e.message));
+  assert.equal(prompts.length, 1);   // the person decides; no second AI is asked the same thing
+  assert.match(prompts[0], /SUPER_AGENT_SEED/);
+  s.userNotes = [{ note: '允许在代码里把种子平移 5', files: [] }];
+  answer = order;
+  const ready = await orders.prepare(s, 'k', 'algorithm', '第 2 轮', { filesNeeded: true });
+  assert.equal(ready.status, 'ready');
+  assert.match(prompts.at(-1), /用户的补充说明[\s\S]*允许在代码里把种子平移 5/);
+  assert.equal(ready.key, 'k-notes1');
+});

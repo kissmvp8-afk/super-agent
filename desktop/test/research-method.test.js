@@ -251,3 +251,26 @@ test('null/blank optional fields, pass-3 failure recovery, and legacy chapters w
   assert.equal(reviewPrompts.length, 1);
   assert.doesNotMatch(reviewPrompts[0], /论证工作图.*undefined/);
 });
+
+test('a malformed optional note on the conclusion is left out with a log line instead of failing the round', async t => {
+  const dir = temp(t), prompts = [];
+  let interpretation;
+  const engine = new Research({ dir, who: () => ({ maker: 'claude', checker: 'codex' }), runAI: async (by, prompt) => {
+    prompts.push(prompt);
+    return { output: wrap(MARKS.analyze, interpretation) };
+  } });
+  const state = engine.create('r', dir, 'CartPole'); state.roadmap = { thresholds };   // no registered study design
+  engine._begin(state, { n: 1, plan: { title: '换种子', what: '用种子 5–9 复现' } });
+  const r = state.rounds[0];
+  r.data = readMetrics(JSON.stringify({ metrics: { brake: 0.6 } }));
+  interpretation = { conclusion: '默认参数全部达标', options: [{ title: '停止加轮', what: '交给写作层' }],
+    outcomes: [{ hypothesis: 'H1', status: 'contradicted', metrics: ['brake'], reason: '推翻' }],
+    deviations: ['步数取整到 28672', '每个种子评估 100 集'], surprises: { what: 'x' } };
+  await engine._analyze(state, signal());
+  assert.doesNotMatch(prompts[0], /outcomes:/);   // nothing registered, so the prompt does not invite references to it
+  assert.equal(r.step, 'critique');
+  assert.equal(r.conclusion.outcomes, undefined);
+  assert.equal(r.conclusion.deviations, '步数取整到 28672；每个种子评估 100 集');
+  assert.equal(r.conclusion.surprises, undefined);
+  assert.match(state.log.at(-2).text, /已略过[\s\S]*「H1」[\s\S]*未登记的假设[\s\S]*意外发现/);
+});

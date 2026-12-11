@@ -13,6 +13,7 @@ const hash = (value) => createHash('sha256').update(String(value)).digest('hex')
 const checklist = (level, text, rule) => ({ level, text, rule });
 const guides = require('./guide-experts');
 const { RESEARCH_EXPERT_SEEDS } = require('./research-experts-seeds');
+const { mentions } = require('./expert-triggers');
 const SEEDS = [
   ...guides.seeds,
   ...RESEARCH_EXPERT_SEEDS,
@@ -242,7 +243,7 @@ class Experts {
       const p = this.get(id);
       if (
         !p.templates.includes(template) ||
-        (p.triggers.length && !p.triggers.some((t) => String(goal).toLowerCase().includes(t.toLowerCase())))
+        (p.triggers.length && !p.triggers.some((t) => mentions(goal, t)))
       )
         continue;
       const ledger = (this.data.ledger[id] ??= { uses: {}, blocks: {}, learned: [], pending: {} });

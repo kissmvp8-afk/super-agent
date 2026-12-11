@@ -160,7 +160,9 @@ function validate(model, cards, projects, scope, card = null, inherited = false)
 }
 function missing(card, rules = []) {
   // A district handoff only needs the idea. The project coordinator owns the complete, actionable brief.
-  const required = card.scope ? Object.keys(fields) : ['problem'];
+  // A research topic has no audience or "not in the first version": it needs the question and how to tell it worked
+  // (2026-12-11 实测: a CartPole topic was asked 给谁用 and 第一版先不做, two extra rounds).
+  const required = !card.scope ? ['problem'] : card.research ? ['problem', 'success'] : Object.keys(fields);
   return [
     ...Object.entries(fields)
       .filter(([k]) => required.includes(k) && !card.facts[k])
@@ -407,7 +409,7 @@ function apply(card, text, model, guide, projects, scope, available, history = [
       (p) =>
         p.templates.some((t) => types.includes(t)) &&
         (!p.triggers.length ||
-          p.triggers.some((t) => words.includes(t.toLowerCase())) ||
+          p.triggers.some((t) => require('./expert-triggers').mentions(words, t)) ||
           (Array.isArray(model.experts) && model.experts.includes(p.id))),
     )
     .map((p) => ({ id: p.id, name: p.name }));
