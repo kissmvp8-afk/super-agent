@@ -590,25 +590,26 @@
     let adding = false, pick = 'research', error = '';
     let intake = null;
     let topic = null, loading = false, signature = '';
+    let prevSelected = null, opening = null, openingTimer = null;
     const prevStates = new Map();
     const constructing = new Map();
-    // Folded floors (2026-12-05): each floor and the lobby can shrink to its title row; remembered per project folder.
-    // ids are floor ids plus 'lobby'.
-    let folded = new Set();
-    const foldKey = () => 'floors.folded.' + (data.folder || '');
+    // 现场 (2026-12-11, was 整栋楼 with every floor open): a floor opens when it is @'ed in the chat room (data.selected) or, with
+    // nobody @'ed, when it waits on you; every other floor and the lobby stay one line. The ▾ on a row opens or shuts it by hand,
+    // remembered per project folder; @'ing a floor again always opens it. ids are floor ids plus 'lobby'.
+    let manual = new Map();
+    const foldKey = () => 'floors.scene.' + (data.folder || '');
     function loadFolded() {
-      try { const v = JSON.parse(localStorage.getItem(foldKey()) || '[]'); folded = new Set(Array.isArray(v) ? v.map(String) : []); }
-      catch { folded = new Set(); }
+      try { const v = JSON.parse(localStorage.getItem(foldKey()) || '{}'); manual = new Map(Object.entries(v && typeof v === 'object' ? v : {}).map(([k, x]) => [String(k), Boolean(x)])); }
+      catch { manual = new Map(); }
     }
-    function keepFolded() { try { localStorage.setItem(foldKey(), JSON.stringify([...folded])); } catch { /* only a convenience */ } }
-    function setFold(id, yes) { if (yes) folded.add(id); else folded.delete(id); keepFolded(); render(); }
-    function foldButton(id, label) {
-      const shut = folded.has(id);
+    function keepFolded() { try { localStorage.setItem(foldKey(), JSON.stringify(Object.fromEntries(manual))); } catch { /* only a convenience */ } }
+    function setFold(id, shut) { manual.set(id, !shut); keepFolded(); render(); }
+    function foldButton(id, label, shut) {
       const t = el('button', 'fl-fold');
       t.type = 'button';
       t.setAttribute('aria-expanded', String(!shut));
       t.setAttribute('aria-label', (shut ? '展开' : '收起') + label);
-      t.title = shut ? '展开这一层' : '收起这一层';
+      t.title = shut ? '展开看看' : '收成一行';
       t.addEventListener('click', e => { e.stopPropagation(); setFold(id, !shut); });
       return t;
     }
@@ -776,19 +777,18 @@
       // (2026-12-02) the building is a picture now: no buttons on the roof. 加一层、研究课题、接手已有进度 are said to the project
       // assistant (assistant-intents.js), which opens the same forms below (openAdd / openTopic / openInventory).
       const roof = el('div', 'fl-roof');
-      const foldIds = [...floors.map(f => String(f.id)), 'lobby'];
-      const allShut = foldIds.every(id => folded.has(id));
-      const all = el('button', 'fl-up fl-fold-all', allShut ? '全部展开' : '全部收起');
-      all.type = 'button';
-      all.setAttribute('aria-label', allShut ? '展开所有楼层' : '把所有楼层收起成一行');
-      all.addEventListener('click', () => { folded = allShut ? new Set() : new Set(foldIds); keepFolded(); render(); });
-      roof.append(all);
+      roof.append(el('span', 'fl-scene-hint', '@ 到哪，这里就亮到哪'));
       building.append(roof);
       if (intake) building.append(intakeForm(intake, data, onInventory, () => { intake = null; render(); }));
       for (const f of [...floors].reverse()) {
         const isConstructing = constructing.has(f.id);
-        const shut = folded.has(String(f.id));
-        const row = el('div', 'fl-floor ' + f.state + ' t-' + f.template + (data.selected === f.id ? ' on' : '') + (isConstructing ? ' is-constructing' : '') + (shut ? ' is-folded' : ''));
+        const floorRoles = rolesForFloor(f, data.customRoles);
+        const agents = floorAgents(f, data);
+        const hasAlert = agents.some(a => a.alert);
+        const working = agents.some(a => a.working);
+        const byHand = manual.get(String(f.id));
+        const shut = !(data.selected === f.id || (byHand ?? (!data.selected && hasAlert)));
+        const row = el('div', 'fl-floor ' + f.state + ' t-' + f.template + (data.selected === f.id ? ' on' : '') + (isConstructing ? ' is-constructing' : '') + (shut ? ' is-folded' : '') + (!shut && opening === f.id ? ' is-opening' : ''));
         row.dataset.floorId = f.id;
 
         const head = el('div', 'fl-floor-head');
@@ -803,15 +803,12 @@
         b.addEventListener('click', () => onSelect(data.selected === f.id ? null : f.id));
         head.append(b);
 
-        // Wide cutaway glass facade: look through the panes at the themed room & live pixel role characters
-        const floorRoles = rolesForFloor(f, data.customRoles);
-        const agents = floorAgents(f, data);
-        const hasAlert = agents.some(a => a.alert);
-        const working = agents.some(a => a.working);
-        // folded: the picture is gone, so the head keeps the one thing not to miss
+        // folded: the picture is gone, so the row keeps the one thing worth knowing at a glance
         if (shut && hasAlert) head.append(el('span', 'fl-fold-alert', '等你确认'));
         else if (shut && working && f.state !== 'shell') head.append(el('span', 'fl-fold-busy', '在做'));
-        head.append(foldButton(String(f.id), f.level + 'F ' + f.name));
+        else if (shut && f.state === 'done') head.append(el('span', 'fl-fold-done', '✓ 做完了'));
+        else if (shut && f.state === 'shell') head.append(el('span', 'fl-fold-idle', '待建'));
+        head.append(foldButton(String(f.id), f.level + 'F ' + f.name, shut));
 
         // 办公室 and 拆掉 are said to the assistant now (「看看研究层办公室」「拆掉写作层」)
         row.append(head);
@@ -889,11 +886,11 @@
       // the bird is the project assistant, coloured by the AI that answers routine turns now (not a floor's planner)
       const gateProvider = data.assistant?.provider || data.gate || floors.find(f => f.gate?.provider)?.gate?.provider || data.defaultAi?.default || 'claude';
       // (2026-12-02) a picture too: 「叫个专家来」「看看专家席」 said to the assistant opens the experts
-      const lobbyShut = folded.has('lobby');
+      const lobbyShut = !(manual.get('lobby') ?? false);
       const lobbyStrip = el('div', 'fl-lobby-strip' + (lobbyShut ? ' is-folded' : ''));
-      lobbyStrip.title = '想调整专家，跟项目助手说「叫个专家来」或「看看专家席」';
+      lobbyStrip.title = '想调整专家，跟项目总管说「叫个专家来」或「看看专家席」';
       const lHead = el('div', 'fl-lobby-head');
-      lHead.append(el('b', '', '1F 大堂 · 项目助手与专家席'), foldButton('lobby', '1F 大堂'));
+      lHead.append(el('b', '', '大堂 · 总管' + (lobbyResidents.length ? ' + ' + lobbyResidents.length + ' 位专家' : '')), foldButton('lobby', '大堂', lobbyShut));
       const lGlass = el('div', 'fl-lobby-glass');
       const gateBird = el('span', 'bird');
       gateBird.style.setProperty('--bird', AI_COLOURS[gateProvider] || 'var(--muted)');
@@ -981,6 +978,14 @@
         signature = stamp;
         data = { ...data, ...next };
         if (!sameFolder) loadFolded();
+        if (next.selected && next.selected !== prevSelected) {
+          manual.delete(String(next.selected)); keepFolded();
+          // the floor just @'ed unrolls its room once (room.css .is-opening); later redraws show it still
+          opening = next.selected;
+          clearTimeout(openingTimer);
+          openingTimer = setTimeout(() => { opening = null; root.querySelectorAll('.fl-floor.is-opening').forEach(n => n.classList.remove('is-opening')); }, 600);
+        }
+        prevSelected = next.selected || null;
         render();
       },
       openTopic: openTopicFlow,
