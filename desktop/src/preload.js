@@ -235,6 +235,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
     floors: Array.isArray(pick.floors) ? pick.floors.slice(0, 5).map(String) : [], hands: String(pick.hands || ''), dispatch: String(pick.dispatch || ''),
     budget: pick.budget === null ? null : Number(pick.budget), github: pick.github === true, paper: String(pick.paper || 'none') } : null),
   routeChoice: data => ipcRenderer.invoke('coordinator:route-choice', { message: data?.message, choice: data?.choice }),
+  rememberOffer: messageId => ipcRenderer.invoke('coordinator:remember', String(messageId || '')),
   launchSuggestions: (messageId, indices, fast) => ipcRenderer.invoke('coordinator:launch-suggestions',
     String(messageId || ''), indices, fast === true),
   onCoordinatorChanged: callback => ipcRenderer.on('coordinator:changed', (_event, message) => callback(message)),

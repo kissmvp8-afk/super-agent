@@ -47,7 +47,7 @@ test('district builds only the project; project coordinator receives originals a
   const first=await f.inbox.turn({text:'想做个喝水记录',attachmentKey:'private-files'});
   assert.equal(first.card.ready,true);
   assert.deepEqual(Object.keys(first.seed),['name','core','repo']);
-  assert.match(f.calls[0].prompt,/不要为了建项目追问/);
+  assert.match(f.calls[0].prompt,/留给项目总管去理/);
   const before=structuredClone(f.inbox.cards[first.card.id]);
   const made=await f.inbox.act('confirm',null,first.card);
   assert.equal(made.request,null);

@@ -239,6 +239,10 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 /* 「总管正在做什么」: a breathing dot and one plain line; a new line takes the old one's place in the same cell */
 .doing { align-self: flex-start; max-width: 100%; }
 .doing-from { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.doing-draft { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); line-height: 1.7; margin-bottom: 4px; }
+.doing.drafting .doing-draft::after { content: ''; display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -0.15em;
+  background: var(--accent); opacity: .7; animation: draft-caret 1s steps(1) infinite; }
+@keyframes draft-caret { 50% { opacity: 0; } }
 .doing-row { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; min-height: 24px; }
 .doing-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 70%, var(--muted));
   animation: doing-breathe var(--motion-tide) var(--ease-flow) infinite; }

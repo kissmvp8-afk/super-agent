@@ -925,6 +925,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .hub-suggest-item.launched { opacity: 0.72; }
 .hub-suggest-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .hub-suggest-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.hub-memory-offer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; font-size: var(--fs-s); color: var(--muted); }
+.hub-memory-offer-text { min-width: 0; overflow-wrap: anywhere; }
 .hub-compose { display: flex; gap: 8px; align-items: center; }
 .hub-compose input { flex: 1; min-width: 0; padding: 6px 10px; border-radius: var(--r-s); border: 1px solid var(--line);
   background: var(--panel); color: var(--text); font-size: var(--fs-s); }
@@ -1015,6 +1017,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .doing-time { flex: none; color: var(--off); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .doing-time:empty { display: none; }
 .composer-doing { flex: 1; min-width: 0; }
+/* 总管边写边显示（reply-draft.js）：它正在说的话，在状态行上方一个字一个字打出来 */
+.doing-draft { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); line-height: 1.75; margin-bottom: 4px; }
+.assistant-turn.thinking:has(.doing.drafting) { color: var(--text); }
+.hub-msg.drafting .hub-msg-text::after, .doing.drafting .doing-draft::after { content: ''; display: inline-block; width: 2px; height: 1em;
+  margin-left: 2px; vertical-align: -0.15em; background: var(--accent); opacity: .7; animation: draft-caret 1s steps(1) infinite; }
+@keyframes draft-caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .hub-msg.drafting .hub-msg-text::after, .doing.drafting .doing-draft::after { animation: none; } }
 .composer-doing .doing-row { min-height: 0; }
 .assistant-from { font-size: var(--fs-xs); color: var(--muted); margin-bottom: 4px; }
 .assistant-words { white-space: pre-wrap; overflow-wrap: anywhere; }

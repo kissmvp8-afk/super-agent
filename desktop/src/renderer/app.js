@@ -6753,9 +6753,30 @@
 
   const composerPlaceholder = ui.input.placeholder;
   let projectDoing = null;
+  // 项目总管边写边显示（2026-12-11）：它对你说的话一开始写，对话末尾就出现它的气泡，一个字一个字打出来；答完换成正式的那条
+  let projectDraft = null;   // { folder, el, typing }
+  function projectDraftBubble(folder) {
+    if (projectDraft?.folder === folder) return projectDraft;
+    const box = el('div', 'hub-msg coordinator drafting');
+    box.dataset.id = 'drafting';
+    const head = el('div', 'hub-msg-head');
+    head.append(el('span', null, '项目总管'));
+    const text = el('div', 'hub-msg-text');
+    box.append(head, text);
+    projectDraft = { folder, el: box, typing: window.DoingLine.typer(text) };
+    return projectDraft;
+  }
   api.onCoordinatorDoing?.(now => {
     if (!projectDoing || !now || now.folder !== state.project?.folder) return;
     projectDoing.set(now);
+    if (typeof now.draft === 'string' && now.draft && !pickedFloor()) {
+      const fresh = !projectDraft;
+      projectDraftBubble(now.folder).typing.set(now.draft);
+      const scroller = ui.chatScroll || $('chat-scroll') || ui.messages;
+      const follow = fresh || (scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80);
+      if (fresh) renderProjectHub();
+      if (follow) scrollChatScroll(true);
+    }
     const asking = projectQueue?.current();   // the 总管 has taken up what is being sent: its tick turns blue (read-ticks.js)
     if (asking && !asking.seen) {
       asking.seen = true;
@@ -6805,6 +6826,7 @@
     const folder = state.project?.folder;
     const entry = projectQueue.currentEntry(), now = entry?.item;
     return [...(now && !now.answered && now.folder === folder ? [pendingCoordinatorBubble(entry, false)] : []),
+      ...(projectDraft && projectDraft.folder === folder && !pickedFloor() ? [projectDraft.el] : []),
       ...projectQueue.waiting().filter(e => e.item.folder === folder).map(e => pendingCoordinatorBubble(e, true))];
   }
   function renderComposerQueue() {   // with a floor picked the 总管's conversation is hidden: show them above the box instead
@@ -6836,12 +6858,13 @@
     // a list of things or a follow-up on earlier work gets its answer in the coordinator's conversation above.
     // A quick answer needs no line; one that takes a moment says what the project's 总管 is doing now (doing.js).
     const doingBox = $('composer-doing');
-    projectDoing = window.DoingLine.make({});
+    projectDoing = window.DoingLine.make({ showDraft: false });
     doingBox.replaceChildren(projectDoing.el);
     const thinking = setTimeout(() => { ui.error.textContent = ''; doingBox.hidden = false; }, 400);
     try {
       const c = projectIdea?.scope === projectsCache.find(p=>p.folder === state.project?.folder)?.cityId ? projectIdea : null;
       const res = await api.sendCoordinator(text, files?.length ? files : null, floor,c && {id:c.id,version:c.version});
+      projectDraft = null;   // the answer itself takes the typed bubble's place
       item.answered = true;   // the conversation now has these words itself: no stand-in bubble any more
       projectIdea = null;
       sent = res.created || null;
@@ -6868,6 +6891,7 @@
       clearTimeout(thinking);
       projectDoing?.stop();
       projectDoing = null;
+      if (projectDraft) { projectDraft = null; renderProjectHub(); }
       doingBox.hidden = true;
       doingBox.replaceChildren();
       ui.input.placeholder = composerPlaceholder;
@@ -7264,6 +7288,20 @@
     }
 
     if (Array.isArray(m.needs) && m.needs.length) box.append(needsCards(m));
+    // 总管觉得值得记住的一句：一个「记住」按钮，不用打字（2026-12-11，原来要回一句「记住：……」）
+    if (m.role === 'coordinator' && m.memoryOffer) {
+      if (m.memoryKept) box.append(el('div', 'note route-done', '已记住：' + m.memoryOffer));
+      else if (api.rememberOffer) {
+        const row = el('div', 'hub-memory-offer');
+        row.append(el('span', 'hub-memory-offer-text', '要我记住这条吗：' + m.memoryOffer));
+        row.append(button('记住', 'secondary', async () => {
+          hubError = '';
+          try { await api.rememberOffer(m.id); await refresh(); }
+          catch (error) { hubError = plainError(error); renderProjectHub(); }
+        }));
+        box.append(row);
+      }
+    }
 
     if (Array.isArray(m.suggestions) && m.suggestions.length) {
       const folder = projectHub.folder;

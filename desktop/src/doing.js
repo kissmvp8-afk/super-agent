@@ -2,15 +2,19 @@
 // 「总管正在做什么」: while a coordinator (小区总管 or a project's 总管) works out an answer, one short plain line says what it is
 // doing right now: a stage of its own work (正在理解你的意思, 正在整理灵感卡) or what the AI is actually doing when its program says so
 // (Claude's stream-json tool events: 正在查资料：SAC 温度系数; other programs' printed tool lines where they are recognisable).
-// Nothing the AI writes as its answer is ever shown here, only these labels.
+// Besides these labels, one thing the AI writes is shown: what it is saying to the person (reply-draft.js), as `draft`, while it is
+// still being written, so the page shows the answer coming in (2026-12-11, user: talking to the 总管 should feel like a chat).
 //
 // track(report, fn) runs fn with a reporter; anything fn starts (also through awaits and child processes) can call say()/who()
-// without passing it around. report({ words, who }) is called at most every GAP ms, with the latest line.
+// without passing it around. report({ words, who }) is called at most every GAP ms, with the latest line; report({ words, who, draft })
+// at most every DRAFT_GAP ms while the answer is being written.
 const { AsyncLocalStorage } = require('async_hooks');
 const path = require('path');
+const replyDraft = require('./reply-draft');
 
 const store = new AsyncLocalStorage();
 const GAP = 600;
+const DRAFT_GAP = 120;
 
 function clip(text, max = 24) {
   const s = String(text || '').replace(/\s+/g, ' ').trim();
@@ -52,8 +56,15 @@ function fromLine(line) {
 
 // The reporter behind track(): keeps the stage (what the coordinator is on), the latest action (a tool of the AI, cleared when the AI
 // goes back to thinking) and who answers; tells report() the line to show, at most every GAP ms, never the same line twice.
-function reporter(report, { now = Date.now, gap = GAP } = {}) {
+function reporter(report, { now = Date.now, gap = GAP, draftGap = DRAFT_GAP } = {}) {
   let stage = '', action = '', name = '', sent = '', last = -Infinity, timer = null, ended = false;
+  let draft = '', draftSent = '', draftTimer = null;
+  function flushDraft() {
+    draftTimer = null;
+    if (ended || !draft || draft === draftSent) return;
+    draftSent = draft;
+    try { report({ words: line() || '', who: name || null, draft }); } catch { /* the page went away */ }
+  }
   const line = () => action || stage;
   function flush() {
     timer = null;
@@ -75,7 +86,13 @@ function reporter(report, { now = Date.now, gap = GAP } = {}) {
     act(words) { if (words) { action = clip(words, 40); soon(); } },
     think() { if (action) { action = ''; soon(); } },
     who(n) { name = clip(n, 20); soon(); },
-    end() { ended = true; clearTimeout(timer); },
+    draft(text) {
+      const t = String(text || '').slice(0, 2000);
+      if (ended || !t || t === draft) return;
+      draft = t;
+      if (!draftTimer) { draftTimer = setTimeout(flushDraft, draftGap); draftTimer.unref?.(); }
+    },
+    end() { ended = true; clearTimeout(timer); clearTimeout(draftTimer); },
   };
 }
 
@@ -91,11 +108,17 @@ const who = name => current()?.who(name);
 function watchRun(id) {
   const r = current();
   if (!r) return null;
-  let pending = '';
+  let pending = '', said = '';
   return {
     step(event) {
       if (event?.kind === 'tool') r.act(fromTool(event.name, event.input));
       else if (event?.kind === 'think' || event?.kind === 'text') r.think();
+    },
+    // what the program writes (planner.js onText): the words for the person, once it starts writing them (reply-draft.js)
+    text(chunk) {
+      said = (said + String(chunk || '')).slice(-200000);
+      const d = replyDraft.draftOf(said);
+      if (d) r.draft(d);
     },
     progress(chunk) {
       if (id === 'claude') return;   // Claude's own events come through step()
@@ -107,4 +130,4 @@ function watchRun(id) {
   };
 }
 
-module.exports = { track, current, say, who, watchRun, reporter, fromTool, fromLine, GAP };
+module.exports = { track, current, say, who, watchRun, reporter, fromTool, fromLine, GAP, DRAFT_GAP };

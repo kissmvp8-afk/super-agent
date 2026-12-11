@@ -294,7 +294,7 @@ class IdeaInbox {
     if (typeof text !== 'string' || !(text = text.trim()) || text.length > 4000)
       throw new Error('请写一到四千字以内的想法');
     const recent = guide.conversation(history);
-    if (scope && !ref && !attachmentKey && guide.casual(text)) return { reply: '好，需要时我们再接着聊。', links: [], choices: [] };
+    if (scope && !ref && !attachmentKey && guide.casual(text)) return { reply: guide.casualReply(text), links: [], choices: [] };
     const visible = Object.values(this.cards)
       .filter((c) => c.scope === scope && c.status !== 'planting')
       .sort((a, b) => b.updated - a.updated);
@@ -414,7 +414,7 @@ class IdeaInbox {
         throw Object.assign(new Error(message), { code: 'IDEA_UNAVAILABLE', invalidCard });
       }
       if (model.uncertain && (!active || active.status !== 'open'))
-        return { reply: guide.keepQuestions(model.reply, 1), reason: model.reason, by, links: [], choices: [] };
+        return { reply: model.reply, reason: model.reason, by, links: [], choices: [] };
       if (!model.uncertain && model.kind === 'route' && !scope) {
         const target = projects.find((p) => p.id === model.target);
         return {

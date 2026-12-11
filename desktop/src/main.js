@@ -807,6 +807,7 @@ async function runAI(id, prompt, options = {}) {
     monitored = { ...inner,
       onProgress: chunk => { watched.progress(chunk); inner.onProgress?.(chunk); },
       onStep: event => { watched.step(event); inner.onStep?.(event); },
+      onText: chunk => { watched.text(chunk); inner.onText?.(chunk); },
     };
   }
   // How much of the subscription this run takes (quota-value.js): the reading before, and a fresh one after, when they can be compared.
@@ -2149,6 +2150,12 @@ function registerActions() {
       return at && projectStore ? projectMessages(at) : [];
     },
     routeChoice: (folder, message, choice) => routeChoice(folder || projectInfo()?.folder, message, choice),
+    rememberOffer: (folder, message) => {
+      const f = folder || projectInfo()?.folder;
+      const kept = f ? projectStore.keepOffer(f, message) : null;
+      if (f) send('coordinator:changed', { folder: f });
+      return { kept };
+    },
     launchSuggestions: async (folder, messageId, indices) => {
       const created = await launchSuggestions(folder, messageId, indices);
       if (created.length) send('phone:changed', { kind: 'requests', request: created[0].id });
@@ -3068,6 +3075,14 @@ function registerActions() {
   }
 
   handle('coordinator:route-choice', data => routeChoice(projectInfo()?.folder, data?.message, data?.choice));
+  // 「记住」under a coordinator reply: what it offered to remember becomes a project decision (project-store.js keepOffer)
+  handle('coordinator:remember', messageId => {
+    const folder = projectInfo()?.folder;
+    if (!folder || typeof messageId !== 'string') throw new Error('请先选择一个项目文件夹');
+    const kept = projectStore.keepOffer(folder, messageId);
+    send('coordinator:changed', { folder });
+    return { kept };
+  });
 
   async function coordinatorTurn(project, text, images, floor = null, ref = null) {
     const cleanText = typeof text === 'string' ? text.trim() : '';
@@ -3349,6 +3364,14 @@ function registerActions() {
       if (!floor && pendingCards.isPendingAsk(cleanText)) return pendingTurn(project, cleanText);
       // 「你好」「谢谢」「好的」: answered at once, no AI (coordinator.smallTalk; an 「好的」 to a question still goes to the AI)
       const lastSaid = projectStore.get(project.folder).messages.filter(m => m.role === 'coordinator' && m.kind !== 'note').at(-1);
+      // 总管上一句问过「要我记住这条吗」，回一句「好」「记住吧」就记下，和按「记住」一样（2026-12-11）
+      if (!floor && lastSaid?.memoryOffer && !lastSaid.memoryKept && coordinator.yesToRemember(cleanText)) {
+        projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+        const kept = projectStore.keepOffer(project.folder, lastSaid.id);
+        const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'answer', text: '记下了：' + kept + '。以后都按这个来。' });
+        send('coordinator:changed', { folder: project.folder });
+        return { hub: await projectHubView(project.folder), reply, created: null, state: appState() };
+      }
       const small = floor || ideas.pending(projectId(project.folder)) ? null : coordinator.smallTalk(cleanText, lastSaid);
       if (small) {
         projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
@@ -3491,13 +3514,13 @@ function registerActions() {
         projectStore.attachSupplement(project.folder, target.id, source);
         await supplyFloor(project.folder, target.id, cleanText);
         reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'supplement', requestId: target.id,
-          text: '已补进「' + coordinator.quoteTitle(target.text) + '」。',
+          text: '好，这句补进「' + coordinator.quoteTitle(target.text) + '」了，那边会接着改。',
           route: { requestId: target.id, title: target.text.slice(0, 60), instruction: cleanText } });
         tellPhone('requests', target.id);
       } else {
         if (withImages) attachments?.save(source.id, images);
         reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'route-ask', routeFloor: floor,
-          text: '这句是补进「' + route.title + '」，还是另起一条新需求？',
+          text: '这句是接着「' + route.title + '」改，还是另起一件新事？',
           routeAsk: { message: source.id, request: target.id, title: route.title } });
       }
       send('coordinator:changed', { folder: project.folder });
@@ -3533,7 +3556,7 @@ function registerActions() {
       const replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
         kind: 'tuning',
-        text: '记住了，以后按这个节奏来：' + tuning.descriptions.join('；') + '。',
+        text: '好，' + tuning.descriptions.join('；') + '。',
         tuningApplied: tuning.descriptions,
       });
       send('coordinator:changed', { folder: project.folder });
@@ -3541,7 +3564,7 @@ function registerActions() {
     }
 
     // 2. Smart 3-way routing: fast local status / decoupled Coordinator AI triage / safe heuristic fallback.
-    doing.say('正在看这个项目的进度');
+    doing.say('我先看看项目现在到哪了');
     const { requests, overview } = await projectOverview(project.folder);
     if (!overview) throw new Error('暂时读不到这个项目的任务记录，请稍后重试');
     const pState = projectStore.get(project.folder);
@@ -3576,18 +3599,16 @@ function registerActions() {
           rollingContext,
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
-        }) + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared}) + '\n最多问两个问题。';
-        // One run per message: a reply with too many questions is cut here (the first ones are kept), not asked for again. When this AI
-        // cannot answer, the next coordinator answers the same message (replyWithRelay), and the person is told who did.
-        doing.say('正在想怎么回你');
+        }) + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
+        // One run per message. When this AI cannot answer, the next coordinator answers the same message (replyWithRelay), and the person is told who did.
+        doing.say('在想怎么回你');
         const got = await replyWithRelay(job, failed => coordinatorJobFor(project.folder, [failed], routeOpts), async j => {
           const result = await runAI(j.provider,prompt,{folder:project.folder,purpose:project.name + ' · 项目总管回复',...chatReferenceOptions(attachmentKey,j.provider),
             model:j.model,secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000});
-          doing.say('正在整理回复');
+          doing.say('马上好');
           return coordinator.parseCoordinatorOutput(result.tail);
         });
         decision = got ? got.value : null;
-        if (decision) decision.reply = ideaGuide.keepQuestions(decision.reply, decision.memoryNote ? 1 : 2);
         if (got?.from) projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'note',
           text: standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答。' });
       } finally {
@@ -3602,12 +3623,12 @@ function registerActions() {
     // are allowed through when the coordinator AI decides create_request.
     if (decision.action === 'create_request' && ((coordinator.isQuestion(cleanText) && !coordinator.isPoliteRequest(cleanText)) || coordinator.bareGoOn(cleanText))) {
       decision = /已(?:经)?(?:记下|记进|新建|新开|创建|加进|另起)/.test(decision.reply || '')
-        ? { ...decision, action: 'answer', reply: '这句我当成提问，没有记成新任务。想让我做什么，直接说要做的事就行。' }
+        ? { ...decision, action: 'answer', reply: '这句我先当成问题来答，没有新开任务。要我动手的话，直接说一声就行。' }
         : { ...decision, action: 'answer' };
     }
     // What the AI thinks is worth remembering goes into every later prompt of this project, so it is never saved on its own:
-    // the person sees it and keeps it with one line.
-    const memoryAsk = decision.memoryNote ? '\n\n要我记住这条吗？「' + decision.memoryNote + '」需要的话回我一句：记住：' + decision.memoryNote : '';
+    // the person sees it under the reply and keeps it with one press (「记住」, coordinator:remember), never by typing a command.
+    const memoryOffer = decision.memoryNote ? { memoryOffer: decision.memoryNote } : {};
 
     // 3. Execute the routed action cleanly.
     const tuningPrefix = tuning.descriptions.length ? '（已同步调整习惯：' + tuning.descriptions.join('；') + '）\n' : '';
@@ -3620,7 +3641,8 @@ function registerActions() {
           role: 'coordinator',
           kind: 'route',
           requestId: target.id,
-          text: tuningPrefix + decision.reply + memoryAsk,
+          text: tuningPrefix + decision.reply,
+          ...memoryOffer,
           route: { requestId: target.id, title: target.text.slice(0, 60), instruction: decision.instruction || cleanText },
           tuningApplied: tuning.descriptions,
         });
@@ -3630,7 +3652,8 @@ function registerActions() {
       replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
         kind: 'propose',
-        text: tuningPrefix + decision.reply + memoryAsk,
+        text: tuningPrefix + decision.reply,
+        ...memoryOffer,
         suggestions: decision.suggestions,
         tuningApplied: tuning.descriptions,
       });
@@ -3644,7 +3667,8 @@ function registerActions() {
         role: 'coordinator',
         kind: 'created',
         requestId: item.id,
-        text: tuningPrefix + decision.reply + memoryAsk,
+        text: tuningPrefix + decision.reply,
+        ...memoryOffer,
         route: { requestId: item.id, title: item.text.slice(0, 60), mode: item.lane === 'fast' ? 'fast' : 'plan' },
         tuningApplied: tuning.descriptions,
       });
@@ -3658,7 +3682,8 @@ function registerActions() {
       replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
         kind: 'answer',
-        text: tuningPrefix + decision.reply + memoryAsk,
+        text: tuningPrefix + decision.reply,
+        ...memoryOffer,
         tuningApplied: tuning.descriptions,
         ...(pending?.cards.length ? { needs: pending.cards } : {}),
       });
