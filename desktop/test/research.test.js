@@ -463,3 +463,15 @@ test('a training process that vanished is rerun once on an own machine, and stop
   await assert.rejects(engine._run(state, own, new AbortController().signal), /训练进程已经不在了.*接着做/);
   assert.equal(r.run.job, null);
 });
+
+test('a metrics file with one row per seed counts each seed, and fills a missing top-level metric with their mean', () => {
+  const data = machine.readMetrics(JSON.stringify({ runs: [
+    { seed: 0, metrics: { mean_reward: 500 } }, { seed: 1, metrics: { mean_reward: 498.2 } }, { seed: 2, mean_reward: 488 },
+    { seed: 2, mean_reward: 1 }, { seed: 'x', mean_reward: 3 } ] }));
+  assert.deepEqual(data.seedRuns.map(s => s.seed), [0, 1, 2]);
+  assert.equal(Math.round(data.metrics.mean_reward * 10) / 10, 495.4);
+  const preflight = require('../src/research-preflight');
+  assert.equal(preflight.validateMetricsContract(data, { thresholds: [], expectedSeed: 2 }).issues.some(i => i.code === 'seed-mismatch'), false);
+  assert.equal(preflight.validateMetricsContract(data, { thresholds: [], expectedSeed: 7 }).issues.some(i => i.code === 'seed-mismatch'), true);
+  assert.equal(machine.readMetrics(JSON.stringify({ metrics: { a: 1 }, seed: 3 })).seedRuns, undefined);
+});

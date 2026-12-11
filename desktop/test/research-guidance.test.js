@@ -190,6 +190,18 @@ test('survey drafting can request more than one distinct supplement; repeated mi
   assert.equal(asked.length, 3);
 });
 
+test('a supplement the floor could not find goes on as unverified instead of stopping the survey', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'survey-declined-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const docs = new Documents({ dir, changed() {}, manager: { literature: async () => ({ status: 'declined', decision: '引用的网址读不到' }) } });
+  docs.create(dir, 'survey', 'survey', 'CartPole PPO');
+  const s = docs.get('survey');
+  assert.equal(await docs.supplementSurvey(s, 'RL Zoo 的 PPO 参数'), true);
+  assert.match(s.feedback, /没有拿到可读的原文（引用的网址读不到）[\s\S]*待验证/);
+  assert.equal(s.waitingForTicket, undefined);
+  await assert.rejects(docs.supplementSurvey(s, 'RL Zoo 的 PPO 参数'), /已经补查/);
+});
+
 test('missing literature may motivate a concrete experiment, but cannot support a claim that it already works', () => {
   const receipts = [{ id: 't1', question: '湿地面能否稳定停车', sources: [], status: 'declined' }];
   assert.throws(() => decisions({ evidenceDecisions: [{ ticket: 't1', action: 'keep', reason: '已经能做到', quote: '不存在的原文' }] }, receipts), /对照回单原文/);

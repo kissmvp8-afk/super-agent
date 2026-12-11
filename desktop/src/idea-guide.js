@@ -18,7 +18,8 @@ function agrees(text) {
 }
 function supportedNumbers(value, evidence) {
   const numbers = s => (String(s).replace(/百分之\s*(\d+(?:\.\d+)?)/g, '$1%')
-    .replace(/(\d)\s+%/g, '$1%').match(/[+-]?\d+(?:\.\d+)?%?/g) || []);
+    .replace(/(\d)\s+%/g, '$1%').match(/(?<![A-Za-z0-9_.\-])[+-]?\d+(?:\.\d+)?%?/g) || []);
+  // digits inside a name (CartPole-v1, SB3, YOLOv8) are part of the name, not a number anyone has to back up (2026-12-11 实测)
   const available = new Set(numbers(evidence));
   return [value].flat().every(v => numbers(v).every(n => available.has(n)));
 }
@@ -415,7 +416,8 @@ function apply(card, text, model, guide, projects, scope, available, history = [
     .map((p) => ({ id: p.id, name: p.name }));
   card.missing = missing(card, guide.checks);
   card.asked = Object.hasOwn(fields, model.ask) && !card.facts[model.ask] ? model.ask : null;
-  card.last = handoffReply(card, short(model.reply, 2000));
+  // Keep the AI's paragraphs and lists: only other control characters go (2026-12-11 实测: a reply was squashed into one paragraph).
+  card.last = handoffReply(card, String(model.reply || '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000));
 }
 
 function background(card) {

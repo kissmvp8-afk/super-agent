@@ -701,6 +701,12 @@ function checkMeasurements(judged, notes, goal, items = []) {
             + wider.join('、') + '」写成待验证';
           continue;
         }
+        // A number the person stated in the goal is their premise, and one that stands in a source this survey read (an official
+        // registry page the person imported, say) is traceable even when the sentence forgot its [n] (2026-12-11 实测: CartPole's
+        // 500-step limit was refused for want of a citation).
+        // A sentence that cites the wrong source still fails: one report cannot certify another.
+        const uncited = !/\[\d+\]/.test(clause);
+        if (target.has(value.key) || (uncited && (paperValues.some(v => v.has(value.key)) || items.some(i => i.abstract && quantities(i.abstract).some(v => v.key === value.key))))) continue;
         const proposed = /目标|门槛|拟测|计划|建议|拟设|target|threshold|propos|aim to/i.test(clause);
         const observed = /实测|已测|测得|结果表明|已经达到|observed|measured|achieved/i.test(clause);
         if (proposed && !observed && (line === judged.suggestion || target.has(value.key))) continue;

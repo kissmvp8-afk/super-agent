@@ -80,6 +80,16 @@
     head.append(title, changed, count);
     const leadLine = document.createElement('p');
     leadLine.className = 'fsteps-lead';
+    const leadText = document.createElement('span');
+    // a step waiting for the user or stuck gets a way to act right in the list (2026-12-11 实测: after a restart the floor said
+    // 卡住了 with nothing to press)
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'link fsteps-go';
+    go.textContent = '去处理';
+    go.hidden = true;
+    go.addEventListener('click', () => { if (request && !jump(request, box)) open(); });
+    leadLine.append(leadText, go);
     const list = document.createElement('ol');
     list.className = 'fsteps-list';
     box.append(head, leadLine, list);
@@ -101,7 +111,13 @@
       if (!li || !list.contains(li) || !request) return;
       if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
       if (event.type === 'keydown') event.preventDefault();
-      if (!jump(request, box)) li.title = '这条需求在上面的对话里没有显示';
+      if (!jump(request, box)) open();
+    }
+    // The request is not drawn in the conversation (a restart, an older request): open it where it can be dealt with instead.
+    // The page that mounted the list decides how (app.js opens the request's own view; the phone has none and keeps the title hint).
+    function open() {
+      const handled = !box.dispatchEvent(new CustomEvent('floor-steps:open', { detail: { request }, bubbles: true, cancelable: true }));
+      if (!handled) list.title = '这条需求在上面的对话里没有显示';
     }
     list.addEventListener('click', pick);
     list.addEventListener('keydown', pick);
@@ -129,8 +145,9 @@
       box.hidden = false;
       title.textContent = data.title || '这一层的步骤';
       request = typeof data.request === 'string' ? data.request : null;
-      leadLine.textContent = typeof data.lead === 'string' ? data.lead : '';
-      leadLine.hidden = !leadLine.textContent;
+      leadText.textContent = typeof data.lead === 'string' ? data.lead : '';
+      leadLine.hidden = !leadText.textContent;
+      go.hidden = !request || !steps.some(s => s.state === 'stuck' || s.state === 'wait');
       changed.hidden = !data.changed;
       shown = steps;
       const done = steps.filter(s => s.state === 'done').length;

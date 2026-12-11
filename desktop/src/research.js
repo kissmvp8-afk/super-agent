@@ -253,12 +253,19 @@ function isImproving(state) {
   return prev !== null && last !== null && last > prev + 1e-9;
 }
 
+// The round's own run as trials: one per seed when the run trained several seeds itself (data.seedRuns), else the one run.
+function ownTrials(round) {
+  if (!round?.data?.metrics) return [];
+  if (round.data.seedRuns?.length) return round.data.seedRuns.map(s => ({ seed: s.seed, metrics: s.metrics }));
+  return [{ seed: round.trace?.seed, metrics: round.data.metrics }];
+}
+
 // Count distinct independent seeds already measured on the round's current commit.
 function independentSeedCount(round) {
   if (!round) return 0;
   const commit = round.trace?.commit;
   const trials = [...(round.expertTrials || []).filter(t => !commit || t.commit === commit)];
-  if (round.data?.metrics) trials.push({ seed: round.trace?.seed, metrics: round.data.metrics });
+  trials.push(...ownTrials(round));
   const seeds = new Set(trials.map(t => t.seed).filter(s => Number.isFinite(s)));
   return seeds.size || (trials.length ? 1 : 0);
 }
@@ -1848,7 +1855,7 @@ class Research extends FloorRuns {
       r.data = { metrics: data.metrics, curves: data.curves,
         ...(data.controls !== undefined ? { controls: protocol.checkControls(data.controls) } : {}),
         ...(data.replicates ? { replicates: data.replicates } : {}), ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}),
-        ...(data.settings ? { settings: data.settings } : {}) };
+        ...(data.settings ? { settings: data.settings } : {}), ...(data.seedRuns ? { seedRuns: data.seedRuns } : {}) };
       if (state.protocol) r.protocol = state.protocol;
       // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
       r.checkpoint = data.checkpoint || state.roadmap.checkpoint;
@@ -1895,7 +1902,7 @@ class Research extends FloorRuns {
       // Only the seed the training script itself reports counts: a script that ignores SUPER_AGENT_SEED would otherwise be
       // credited with an independent run it never made.
       r.trace.seed = data.seed;
-      if (Number.isInteger(r.nextSeed) && data.seed !== r.nextSeed) {
+      if (Number.isInteger(r.nextSeed) && !(data.seedRuns ? data.seedRuns.map(x => x.seed) : [data.seed]).includes(r.nextSeed)) {
         r.seedIgnored = true;   // replicating again would only repeat the same seed (and, on a rented machine, cost again)
         this._log(state, { who: 'app', step: 'run', text: '复现时给了随机种子 ' + r.nextSeed + '，但训练脚本报告的是 ' + (data.seed ?? '没有种子') + '，这次不算新的独立种子。请让脚本读取 SUPER_AGENT_SEED 并写进指标文件的 seed' });
       }
@@ -1942,7 +1949,7 @@ class Research extends FloorRuns {
     let judgeMetrics = r.data.metrics;
     const sameCommit = (r.expertTrials || []).filter(t => t.replicated && t.commit && t.commit === r.trace?.commit);
     if (sameCommit.length) {
-      const allTrials = [...sameCommit, { seed: r.trace?.seed, metrics: r.data.metrics }];
+      const allTrials = [...sameCommit, ...ownTrials(r)];
       const aggregated = { ...r.data.metrics };
       for (const t of state.roadmap.thresholds || []) {
         const vals = protocol.independentValues(allTrials, t.key);
@@ -1988,7 +1995,7 @@ class Research extends FloorRuns {
     const c = r.conclusion;
     // A manual batch counts its independent units (people, specimens), the machine path its seeds on one code version.
     const trials = r.record ? records.unitTrials(r) : (r.expertTrials || []).filter(t => t.commit && t.commit === r.trace?.commit);
-    if (!r.record) trials.push({ seed: r.trace?.seed, metrics: r.data?.metrics });
+    if (!r.record) trials.push(...(r.data?.metrics ? ownTrials(r) : [{ seed: r.trace?.seed, metrics: r.data?.metrics }]));
     const thresholds = state.roadmap?.thresholds || [];
     const objective = r.comparison && state.roadmap.optimization;
     const measured = objective ? [{ key: objective.key, op: objective.direction === 'min' ? '<=' : '>=' }, ...thresholds.filter(t => t.key !== objective.key)] : thresholds;
@@ -2016,7 +2023,7 @@ class Research extends FloorRuns {
         // Each side is its own code version only (older attempts stay visible in the round, but never join the comparison),
         // and counts one sample per distinct training seed.
         const baseTrials = baseRound.record ? records.unitTrials(baseRound) : [...(baseRound.expertTrials || []).filter(x => x.commit && x.commit === baseRound.trace?.commit),
-          { seed: baseRound.trace?.seed, metrics: baseRound.data?.metrics }];
+          ...ownTrials(baseRound)];
         const bVals = protocol.independentValues(baseTrials, t.key);
         const tVals = protocol.independentValues(trials, t.key);
         if (bVals.length && tVals.length) {
