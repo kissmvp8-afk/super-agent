@@ -115,6 +115,13 @@ test('the panel: the research floor\'s experts sit too, all their knowledge goes
   assert.ok(ed.lines.some((l) => l.includes('分歧逐条裁决')));
   assert.ok(!seats.some((x) => x.lines.some((l) => l.includes('分歧逐条裁决'))));
   assert.ok(panel.compose([], '本文用双重差分估计政策效果').seats.some((x) => x.id === 'causal'), 'the causal seat sits for causal claims');
+  // the statistics seat reads the public modules for what the paper does first (2026-12-11: UCI heart data, logistic regression,
+  // six rows with missing values), at most two of them, and the seat carries no regexes
+  const heart = panel.compose([], '对缺失值做中位数插补后，用逻辑回归和随机森林预测冠心病').seats.find((x) => x.id === 'methods');
+  assert.deepEqual(heart.modules.slice(0, 3), ['缺失数据与敏感性分析审查：机制、多重插补与敏感性核查',
+    '模型选择与诊断审查：混合效应、GLM 与残差诊断核查', '统计审查总纲：ASA p 值六原则与效应量、区间、多重比较核查']);
+  assert.equal(heart.topical, undefined);
+  assert.equal(by.methods.modules[0], '统计审查总纲：ASA p 值六原则与效应量、区间、多重比较核查', 'a paper naming none reads the general ones');
   // module titles resolve by full or short name, and their text is read SKILL.md first, within budget
   const entries = [{ id: 'm-1', name: '统计审查总纲：ASA p 值六原则' }, { id: 'm-2', name: '其他' }];
   assert.deepEqual(panel.resolve(['统计审查总纲', '不存在'], entries).map((e) => e.id), ['m-1']);

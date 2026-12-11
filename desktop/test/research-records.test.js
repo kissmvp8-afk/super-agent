@@ -29,6 +29,13 @@ test('tables: CSV with quotes and a BOM, TSV, full-width commas; bad tables are 
   assert.throws(() => records.summarize(records.parseTable('编号,身高\nP1,170'), T), /找不到要判断的指标列/);
 });
 
+test('missing marks of public tables: ? (UCI) and . (SAS/Stata) are blanks, not a refused row', () => {
+  const t = [{ key: 'ca', label: '血管数', op: '<=', target: 1, unit: '' }];
+  const r = records.build({ text: 'age,ca,thal\n63,0,6\n53,?,3\n57,.,？\n', thresholds: t, request: 'r' });
+  assert.equal(r.record.blanks, 3);
+  assert.equal(r.data.metrics.ca, 0);
+});
+
 test('summaries: label headers, one value per unit (repeats of one id are averaged), blanks are missing, two groups are compared', () => {
   const table = records.parseTable([
     '受试者,组别,满意度,等待时间（分钟）,备注',

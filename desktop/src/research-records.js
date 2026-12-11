@@ -89,7 +89,7 @@ function fromValues(values, thresholds) {
 
 function number(cell) {
   const s = String(cell).trim().replace(/[−－]/g, '-');
-  if (!s || /^(na|n\/a|nan|null|-|—|缺失|无)$/i.test(s)) return null;
+  if (!s || /^(na|n\/a|nan|null|-|—|\?|？|\.|缺失|无)$/i.test(s)) return null;   // ? and . : the missing marks of UCI and SAS/Stata tables
   if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?%?$/.test(s)) return undefined;
   const v = Number(s.replace(/%$/, ''));
   return Number.isFinite(v) ? v : undefined;

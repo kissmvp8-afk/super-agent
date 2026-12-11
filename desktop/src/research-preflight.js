@@ -124,6 +124,14 @@ function validateMetricsContract(data, {
         code: 'missing-thresholds',
         message: '评估结果缺少已确认的全部门槛指标（期望：' + expected + '；实际输出：' + actual + '），请检查评估脚本写入 super_agent_metrics.json 的 metrics 键名。',
       });
+    } else if (present.length < thresholds.length) {
+      // A metric the script never wrote is not a result below target: without this the round reads as 未达标 and the next
+      // round changes the method to chase a number that is simply missing.
+      const missing = thresholds.filter(t => !Number.isFinite(metrics[t.key])).map(t => t.key).join('、');
+      issues.push({
+        code: 'missing-some-thresholds',
+        message: '评估结果缺少门槛指标 ' + missing + '（已输出：' + present.map(t => t.key).join('、') + '），请让评估脚本把它们写入 super_agent_metrics.json 的 metrics。',
+      });
     }
   }
 
