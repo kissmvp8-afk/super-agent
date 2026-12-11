@@ -1232,7 +1232,9 @@ class Research extends FloorRuns {
           mean: r.comparison.mean, measured: r.data?.metrics?.[state.roadmap.optimization.key] })))
         + '。初筛落选只能说明这个条件下没有领先。';
     }
-    if (stepId === 'change') prompt += '\n涉及数据集时，可让评估脚本在指标 JSON 里报告 splits:{unit:"sample|subject|group",train:["匿名标识"],validation:[],test:[]}。'
+    if (stepId === 'change') prompt += '\n让评估脚本在指标 JSON 里同时写 settings:{键:{value,label,unit}}，列出论文方法部分要写的实验设定'
+      + '（样本数、特征数、折数与重复次数、关键超参数、显著性水平、软件与版本），值取脚本实际用的，不要另抄一份。'
+      + '\n涉及数据集时，可让评估脚本在指标 JSON 里报告 splits:{unit:"sample|subject|group",train:["匿名标识"],validation:[],test:[]}。'
       + '软件仅保留清单指纹、交集与重复计数；按研究设计选择核对单位，取不到真实清单不要编造。';
     if (['analyze', 'critique'].includes(stepId) && round?.data?.splits) prompt += '\n实际划分清单的核对：' + JSON.stringify(round.data.splits)
       + '。有交集时说明是否影响当前结论，需要时提出修复实验；没有交集仅说明这些标识未重复，不能保证没有泄漏。';
@@ -1773,7 +1775,8 @@ class Research extends FloorRuns {
       }
       r.data = { metrics: data.metrics, curves: data.curves,
         ...(data.controls !== undefined ? { controls: protocol.checkControls(data.controls) } : {}),
-        ...(data.replicates ? { replicates: data.replicates } : {}), ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}) };
+        ...(data.replicates ? { replicates: data.replicates } : {}), ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}),
+        ...(data.settings ? { settings: data.settings } : {}) };
       if (state.protocol) r.protocol = state.protocol;
       // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
       r.checkpoint = data.checkpoint || state.roadmap.checkpoint;

@@ -143,6 +143,24 @@ function thin(points) {
   return out;
 }
 
+// How the experiment was set up, as the evaluation script itself states it: {key: value} or {key: {value, label, unit}}. The
+// paper cites these numbers ({{F}} 设定 facts) in its method section — features, folds, trees, alpha, versions — instead of
+// writing them by hand, which the evidence gate refuses. A number or a short text; anything else is dropped.
+const SETTINGS_MAX = 30;
+function readSettings(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const plain = (v, max) => typeof v === 'string' && v.trim() && v.length <= max && !/[\u0000-\u001f\u007f{}\[\]$\\]|https?:/i.test(v) ? v.trim() : null;
+  const out = {};
+  for (const [k, entry] of Object.entries(raw).slice(0, SETTINGS_MAX)) {
+    if (!/^[A-Za-z][A-Za-z0-9_.\-]{0,59}$/.test(k)) continue;
+    const e = entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : { value: entry };
+    const value = typeof e.value === 'number' ? (Number.isFinite(e.value) ? e.value : null) : plain(e.value, 60);
+    if (value == null) continue;
+    out[k] = { value, ...(plain(e.label, 40) ? { label: plain(e.label, 40) } : {}), ...(plain(e.unit, 12) ? { unit: plain(e.unit, 12) } : {}) };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 // The metrics file the evaluation script writes: {"metrics": {key: number}, "curves": {name: [[step, value], ...]}}. Anything else
 // in it is dropped; numbers only.
 function readMetrics(text) {
@@ -179,8 +197,9 @@ function readMetrics(text) {
   for (const [key, suffix] of [['checkpoint', /\.(pt|pth|ckpt|safetensors|onnx)$/i], ['config', /\.(ya?ml|toml|json)$/i]]) {
     if (typeof raw[key] === 'string' && safeInventoryPath(raw[key]) && suffix.test(raw[key])) assets[key] = raw[key];
   }
+  const settings = readSettings(raw.settings);
   const precision = Object.fromEntries(Object.keys(metrics).filter(k => Number.isFinite(raw.precision?.[k]) && raw.precision[k] > 0).map(k => [k,raw.precision[k]]));
-  return { metrics, curves, seed, ...assets,
+  return { metrics, curves, seed, ...assets, ...(settings ? { settings } : {}),
     ...(Object.hasOwn(raw, 'controls') ? { controls: raw.controls } : {}),
     ...(Object.keys(replicates).length ? { replicates } : {}),
     ...(raw.splits == null ? {} : { splits: require('./research-method').splitAudit(raw.splits) }),

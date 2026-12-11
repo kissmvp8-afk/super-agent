@@ -360,3 +360,13 @@ test('a missing independent field verdict waits even when the research lead is c
     assert.equal(s.field.status,'asked');
   }
 });
+
+test('papers sharing no word with any query are read last, never dropped (2026-12-11: essays and a chronicle came back for a heart-disease topic)', () => {
+  const fp = require('../src/field-papers');
+  const papers = [{ title: '《拉达克王统记》' }, { title: 'Heart disease prediction with random forest' }, { title: '中医经济学', report: true },
+    { title: 'Unrelated', abstract: 'a logistic regression model of coronary artery disease' }];
+  const out = fp.relevantFirst(papers, ['heart disease prediction', 'logistic regression coronary']);
+  assert.deepEqual(out.map(p => p.title), ['Heart disease prediction with random forest', '中医经济学', 'Unrelated', '《拉达克王统记》']);
+  assert.deepEqual(fp.relevantFirst(papers, []), papers);
+  assert.equal(fp.relevantFirst([{ title: '冠心病风险预测模型' }, { title: '藏文史书' }], ['冠心病 预测'])[0].title, '冠心病风险预测模型');
+});

@@ -231,7 +231,7 @@ async function advance(engine, s, signal) {
     const instructions = reviewing
       ? '按正文顺序逐处核对引用。同一出处提到两次也要分别核对所支持的论断，给出逐字原文依据。只有在引用与原文不符、实测陈述失真或存在逻辑硬伤时才退回（pass:false）；忠于原意的正常学术衔接与概括应放行。返回 {pass,note,sourceChecks:[{id:"S1",supported:true,evidence:"逐字引用能支持该论断的一段原文"}],expertChecks:[]}。\n待审正文：' +
         [c.body,...(c.captions||[])].join('\n')
-      : '写这一章连贯规范的学术正文。外部文献引用用 [[S编号]]，实测数字只能用 {{F编号}}（每个 F 会展开成含轮次、指标和单位的实测短句），不要手写实验结果数字；年份、章节/图表编号、模型名和符号公式可正常书写。软件会自动插入实测图表。材料不足处如实说明局限，无需过度堆砌免责套话。返回 {body:"正文"}。';
+      : '写这一章连贯规范的学术正文。外部文献引用用 [[S编号]]，实测数字只能用 {{F编号}}（每个 F 会展开成含轮次、指标和单位的实测短句），不要手写实验结果数字；样本数、折数、超参数、显著性水平、软件版本等实验设定也用「实验设定」类的 {{F编号}}，没有对应记录就用文字描述，不要换成中文数字绕开；年份、章节/图表编号、模型名和符号公式可正常书写。软件会自动插入实测图表。材料不足处如实说明局限，无需过度堆砌免责套话。返回 {body:"正文"}。';
     const userNotesText = s.userNotes?.length
       ? await require('./floor-materials').formatNotesPrompt(s.folder, s.userNotes, engine.vaultOf?.(s.folder))
       : '';

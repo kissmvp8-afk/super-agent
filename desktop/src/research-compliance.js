@@ -54,7 +54,7 @@ const ETHICS_PROMPT =
 const RULES = [
   ['involvesHuman', /受试者|被试|志愿者|患者|病人|临床试验|临床研究|问卷|访谈|招募|用户实验|用户研究|人体实验|participants?\b|human subjects?|volunteers?|patients?|clinical trial|questionnaire|survey respondents|interviews?\b|user stud(?:y|ies)/i],
   ['involvesAnimal', /实验动物|动物实验|小鼠|大鼠|斑马鱼|果蝇|家兔|猕猴|比格犬|\bmice\b|mouse models?|\brats?\b|zebrafish|drosophila|primates?|animal (?:model|experiment|study)/i],
-  ['involvesSensitivePersonalData', /病历|电子病历|健康记录|基因组|人脸识别|指纹|声纹|身份证|住址|ehr\b|medical records?|health records?|genom(?:e|ic)|biometric|face recognition|personally identifiable/i],
+  ['involvesSensitivePersonalData', /病历|电子病历|健康记录|临床数据|临床指标|病例数据|医疗数据|诊疗数据|体检数据|clinical (?:data|records?|variables)|patient data|health data|基因组|人脸识别|指纹|声纹|身份证|住址|ehr\b|medical records?|health records?|genom(?:e|ic)|biometric|face recognition|personally identifiable/i],
 ];
 function screenEthics({ goal = '', ai } = {}) {
   const text = String(goal || '');

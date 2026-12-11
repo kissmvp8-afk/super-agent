@@ -253,7 +253,8 @@ function topicQueries(goal, context = '') {
   // An English topic's own plain words (e.g. "radar", "smart watches") are its subject when the glossary names none.
   const subject = join(who.length ? who.slice(0, 2).map(w => w.en) : plain.slice(0, 3));
   const related = what.slice(0, 1).map(w => (people && w.humanRelated) || w.related).filter(Boolean);
-  const job = task[0]?.en;
+  // 「比较」 says how, not what: a real task named anywhere in the topic (预测、检测…) leads the queries instead.
+  const job = (task.find(t => t.en !== 'comparison') || task[0])?.en;
   const wantsData = terms.some(t => t.data);
   const core = join([subject, ...main, job]);
   const queries = [
