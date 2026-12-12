@@ -203,6 +203,9 @@ class FloorStore {
     const f = this.floor(folder, id);
     const msg = { id: 'fc-' + crypto.randomBytes(6).toString('hex'), role: entry.role === 'user' ? 'user' : 'floor',
       text: String(entry.text || '').slice(0, entry.role === 'user' ? 20000 : 4000), at: Date.now(),
+      ...(require('./design-archive').ref(entry.design) ? {design: require('./design-archive').ref(entry.design), kind: String(entry.kind || '').slice(0, 32)} : {}),
+      ...(typeof entry.dedupeKey === 'string' ? {dedupeKey: entry.dedupeKey.slice(0, 120)} : {}),
+      ...(typeof entry.attachmentKey === 'string' && /^chat-[0-9a-f-]{36}$/.test(entry.attachmentKey) ? {attachmentKey: entry.attachmentKey} : {}),
       ...(entry.who ? { who: String(entry.who).slice(0, 40) } : {}), ...(entry.request ? { request: String(entry.request).slice(0, 80) } : {}) };
     f.chat = [...(f.chat || []), msg].slice(-60);
     this.save();

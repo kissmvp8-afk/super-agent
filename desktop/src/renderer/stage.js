@@ -12,6 +12,7 @@
   const VIEWS = {
     lab: { label: '实验曲线', template: 'research', fc: 'var(--accent)' },
     paper: { label: '稿件', template: 'writing', fc: 'var(--pool-1)' },
+    design: { label: '版本墙', template: 'build', fc: 'var(--accent)' },
     build: { label: '模块', template: 'build', fc: 'var(--pool-3)' },
   };
   const LINE_COLORS = ['var(--accent)', 'var(--pool-1)', 'var(--pool-3)', 'var(--pool-4)', 'var(--pool-2)'];
@@ -21,7 +22,11 @@
   // Which views this project can show, in the order its type puts them: a research floor makes it 探究型 (curves first), a writing
   // floor 写作型, otherwise 开发型. A view only counts when there is something to draw (a research request, a started paper or
   // build work), so a brand-new project keeps the plain chat.
-  function available(floors, items) {
+  function designFirst(floors, designs, hint = false) {
+    return (hint === true || (Array.isArray(designs) && designs.length > 0)) && !(Array.isArray(floors) ? floors : []).some(f => f && !f.virtual && ['research', 'writing'].includes(f.template));
+  }
+
+  function available(floors, items, designs = [], designHint = false) {
     floors = (floors || []).filter(f => f && !f.virtual);
     items = items || [];
     const out = [];
@@ -38,6 +43,10 @@
       const open = build.filter(i => !i.work.applied);
       const shown = (open.length ? open : build.slice().sort((a, b) => (b.work.finished_at || 0) - (a.work.finished_at || 0)).slice(0, 1)).slice(0, 4);
       out.push({ id: 'build', floor: placed.get(shown[0].id) || floors.find(f => f.template === 'build') || null, requests: shown.map(i => i.id) });
+    }
+    if ((Array.isArray(designs) && designs.some(d => d && typeof d.id === 'string')) || designHint === true) {
+      const wall = {id: 'design', floor: null, requests: []};
+      if (designFirst(floors, designs, designHint)) out.unshift(wall); else out.push(wall);
     }
     for (const v of out) v.requests = v.requests.filter((r, i, a) => a.indexOf(r) === i);
     return out;
@@ -193,16 +202,16 @@
     host.replaceChildren(head, dock, body);
     host.addEventListener('keydown', e => { if (e.key === 'Escape' && caps.current) { e.stopPropagation(); caps.close(caps.current); } });
 
-    const keyOf = () => 'stage.' + (snap && snap.folder);
-    const saved = () => { try { return localStorage.getItem(keyOf()); } catch { return null; } };
+    const keyOf = () => 'stage.view.' + (snap && snap.folder);
+    const saved = () => { try { const v = localStorage.getItem(keyOf()) ?? localStorage.getItem('stage.' + snap?.folder); return v === 'off' || Object.hasOwn(VIEWS, v) ? v : null; } catch { return null; } };
     const save = v => { try { localStorage.setItem(keyOf(), v); } catch { /* private mode */ } };
 
     function update(next) {
       snap = next;
       if (!next) { show(false); return; }
-      list = available(next.floors, next.items);
+      list = available(next.floors, next.items, next.designs, next.designHint);
       const want = pick(list, saved());
-      const nextSig = next.folder + '|' + list.map(v => v.id + ':' + v.requests.join(',')).join(';');
+      const nextSig = next.folder + '|' + list.map(v => v.id + ':' + v.requests.join(',')).join(';') + '|' + JSON.stringify(next.designs || []);
       const changedProject = !sig.startsWith(next.folder + '|');
       if (changedProject) { data.lab = data.paper = data.build = null; lab.reset(); caps.reset(); }
       const viewChanged = want !== viewId;
@@ -296,8 +305,15 @@
       } catch { /* a project that closed mid-way draws nothing */ }
       if (!snap || current() !== v) return;
       drawHead();
+      body.classList.toggle('dw-body', v.id === 'design');
+      if (v.id !== 'design') body._dwClean?.();
       if (v.id === 'lab') lab.draw(body, data.lab || [], force);
       else if (v.id === 'build') caps.draw(body, data.build || []);
+      else if (v.id === 'design') {
+        if (body.querySelector('.dw-pin-editor:focus-within')) return;
+        body.classList.add('dw-body');
+        window.DesignWall.draw(body, {...ctx.designContext(), api: ctx.api}, snap.designs || [], ctx.designFocus?.());
+      }
       else paper.draw(body, data.paper);
     }
     function refresh(kind) {
@@ -930,11 +946,11 @@
     return {
       update, refresh, choose, dock,
       get shown() { return !host.hidden; },
-      close() { closed = true; },
+      close() { closed = true; body._dwClean?.(); },
     };
   }
 
-  const api = { available, pick, labLine, domain, ticks, sameMetric, capsules, capsuleMeta, stopOf, paperModel, plain, mount };
+  const api = { designFirst, available, pick, labLine, domain, ticks, sameMetric, capsules, capsuleMeta, stopOf, paperModel, plain, mount };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Stage = api;
 })();

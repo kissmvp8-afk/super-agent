@@ -368,6 +368,8 @@ class ProjectStore {
       at: this.now(),
       ...(entry.kind ? { kind: clean(entry.kind, 32) } : {}),
       ...(entry.ideaRef ? {ideaRef:entry.ideaRef} : {}),
+      ...(require('./design-archive').ref(entry.design) ? { design: require('./design-archive').ref(entry.design) } : {}),
+      ...(typeof entry.attachmentKey === 'string' && /^chat-[0-9a-f-]{36}$/.test(entry.attachmentKey) ? {attachmentKey: entry.attachmentKey} : {}),
       ...(typeof entry.projectCard === 'string' ? {projectCard: clean(entry.projectCard, 120)} : {}),
       ...(entry.requestId ? { requestId: clean(entry.requestId, 80) } : {}),
       ...(entry.route ? { route: entry.route } : {}),

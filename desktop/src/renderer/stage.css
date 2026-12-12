@@ -350,3 +350,73 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .shell:has(> main.staged) > .side-building.over.is-resized { --side-w: min(var(--side-building-custom, 420px), 60vw); }
 .shell:has(> main.staged) > .side-building.over:not([hidden]) { box-shadow: -18px 0 40px -18px rgba(30, 26, 22, .35); }
 .shell:has(> main.staged) > .side-building.over[hidden] { width: 0; box-shadow: none; border: 0; }
+
+/* ---- 设计版本墙：每一版是一张有边注的稿，最新版在同一条水平时间线上放大 ---- */
+.dw-body { overflow: auto; min-height: 0; padding: 0 24px 24px; }
+.dw-toolbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 12px 0; background: var(--bg); }
+.dw-toolbar select { min-width: 110px; max-width: 210px; margin-right: auto; }
+.dw-toolbar .primary { margin-left: auto; white-space: nowrap; }
+.dw-tab { border: 0; background: transparent; color: var(--muted); padding: 8px; font-size: var(--fs-s); }
+.dw-tab.on { color: var(--text); border-bottom: 2px solid var(--accent); }
+.dw-rail { display: flex; align-items: flex-start; gap: 28px; overflow-x: auto; padding: 26px 8px 24px; scroll-snap-type: x proximity; }
+.dw-version { flex: 0 0 240px; min-width: 0; opacity: .76; scroll-snap-align: start; transition: opacity var(--motion-fast) var(--ease); }
+.dw-version:hover, .dw-version:focus-within { opacity: 1; }
+.dw-version.latest { flex-basis: 390px; opacity: 1; }
+.dw-version-head { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 12px 0 10px; }
+.dw-version-head b { font: 600 var(--fs-l)/1 var(--font-num); }
+.dw-version-head input { margin-left: auto; width: 18px; height: 18px; accent-color: var(--accent); }
+.dw-figure { margin: 0 0 12px; }
+.dw-picture { position: relative; width: 100%; background: var(--panel); box-shadow: var(--shadow-1); cursor: crosshair; }
+.dw-picture > img:not(.dw-loupe) { width: 100%; height: auto; display: block; min-height: 30px; }
+.dw-figure figcaption { margin-top: 8px; color: var(--muted); font-size: var(--fs-xs); }
+.dw-pin { position: absolute; z-index: 1; width: 30px; height: 30px; padding: 0; display: grid; place-items: center; transform: translate(-50%,-50%); border: 2px solid var(--panel); border-radius: 50%; color: var(--accent-text); background: var(--accent); box-shadow: var(--shadow-2); font-size: var(--fs-xs); }
+.dw-pin.floor { background: var(--floor-c, var(--pool-3)); }
+.dw-notes { list-style: decimal; padding-left: 22px; margin: 10px 0; font-size: var(--fs-s); }
+.dw-notes li { color: var(--accent); padding: 4px 0; }
+.dw-note-link { text-align: left; border: 0; background: transparent; color: var(--ink-soft); padding: 0; font-size: var(--fs-s); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dw-chat-link { background: transparent; border: 0; color: var(--accent); font-size: var(--fs-xs); padding: 8px 0; }
+.dw-error { color: var(--danger); font-size: var(--fs-s); }
+.dw-pin-editor { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-s); }
+.dw-pin-editor textarea { width: 100%; min-height: 80px; resize: vertical; }
+.dw-loupe { position: absolute; pointer-events: none; right: 10px; bottom: 10px; width: 160px; height: 140px; object-fit: none; border: 2px solid var(--panel); box-shadow: var(--shadow-2); background: var(--panel); }
+.dw-specs { padding: 24px 6px; }
+.dw-specs p { border-bottom: 1px solid var(--line); padding: 12px 0; }
+.dw-assets .dw-version, .dw-assets .dw-version.latest { flex-basis: 180px; opacity: 1; }
+.dw-assets .dw-notes { display: none; }
+.dw-dialog, .dw-compare-dialog, .dw-full-dialog { color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: var(--shadow-3); max-height: 90vh; overflow: auto; }
+.dw-dialog::backdrop, .dw-compare-dialog::backdrop, .dw-full-dialog::backdrop { background: color-mix(in srgb,var(--text) 30%,transparent); }
+.dw-dialog { width: min(460px, 90vw); padding: 24px; }
+.dw-import { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dw-import h2, .dw-import input, .dw-import select, .dw-import p, .dw-import > div { grid-column: 1/-1; }
+.dw-import [hidden] { display: none; }
+.dw-import h2 { font-size: var(--fs-l); margin: 0 0 12px; }
+.dw-full-dialog { width: min(1100px,94vw); }
+.dw-compare-dialog { width: min(1000px,94vw); padding: 20px; }
+.dw-compare-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dw-compare-head h2 { font-size: var(--fs-l); margin: 4px 0; }
+.dw-compare-tabs { display: flex; gap: 8px; margin: 12px 0; }
+.dw-compare { position: relative; height: min(52vh,560px); overflow: hidden; background: var(--soft); }
+.dw-compare-pane { position: absolute; inset: 0; }
+.dw-compare-pane .dw-picture { height: 100%; box-shadow: none; cursor: default; }
+.dw-compare-pane .dw-picture > img { height: 100%; width: 100%; object-fit: contain; }
+.dw-compare-label { position: absolute; top: 8px; left: 10px; padding: 4px 8px; color: var(--text); background: var(--panel); border-radius: var(--r-xs); font-size: var(--fs-xs); }
+.dw-compare.split .dw-compare-pane:nth-child(2) { clip-path: inset(0 0 0 var(--split)); }
+.dw-compare.split .dw-compare-pane:nth-child(2) .dw-compare-label { left: auto; right: 10px; }
+.dw-slider { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; appearance: none; background: transparent; cursor: ew-resize; }
+.dw-slider::-webkit-slider-runnable-track { height: 100%; background: transparent; }
+.dw-slider::-webkit-slider-thumb { appearance: none; width: 4px; height: 100%; background: var(--accent); box-shadow: 0 0 0 1px var(--panel); }
+.dw-slider:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.dw-compare.side { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dw-compare.side .dw-compare-pane { position: relative; min-width: 0; }
+.dw-compare.blink .dw-compare-pane:nth-child(2) { animation: dw-blink calc(var(--motion-slow) * 4) steps(1,end) infinite; }
+.dw-compare-dialog > .room-card { margin: 16px auto 0; max-width: 520px; }
+.dw-chat-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.dw-chat-image { flex: 0 1 180px; display: flex; flex-direction: column; gap: 8px; }
+.dw-chat-image img { width: 100%; max-height: 180px; object-fit: contain; }
+.dw-highlight { animation: dw-focus calc(var(--motion-slow) * 3) var(--ease) both; }
+@keyframes dw-focus { from { outline: 3px solid var(--accent); outline-offset: 4px; } to { outline: 3px solid transparent; outline-offset: 8px; } }
+@keyframes dw-blink { 0%,100% { opacity: 1; } 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .dw-highlight, .dw-compare.blink .dw-compare-pane:nth-child(2) { animation: none; } .dw-compare.blink .dw-compare-pane:nth-child(2) { opacity: 0; } .dw-compare.blink.held .dw-compare-pane:nth-child(2) { opacity: 1; } }
+@media (max-width: 700px) { .dw-toolbar { flex-wrap: wrap; } .dw-version.latest { flex-basis: min(340px,76vw); } .dw-body { padding: 0 12px 12px; } }
+
+.dw-compare:not(.side) { width: min(100%, calc(52vh * var(--dw-ratio, 1.6))); margin-inline: auto; }

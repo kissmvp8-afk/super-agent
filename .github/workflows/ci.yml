@@ -100,6 +100,9 @@ jobs:
         env:
           FLOORS_E2E_ALL_AI: '1'
           FLOORS_E2E_FAIL: 'opencode:Error: File not found: .super-agent-task.md'
+      - name: Design archive and version wall (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/design-wall-e2e.js
       - name: Floor steps, ownership (Linux)
         if: runner.os == 'Linux'
         run: |

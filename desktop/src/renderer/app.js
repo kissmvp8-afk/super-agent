@@ -308,13 +308,14 @@
   // In a project the main area shows what matters most in its kind of work (experiment curves, module capsules, the manuscript) and
   // the chat room becomes a rail on its right. Only in a window wide enough for both, and only when there is something to draw.
   // var, not let: renderMain runs before the lines below on start-up
-  var stageView = null, stageItems = [], stageOn = false;
+  var stageView = null, stageItems = [], stageOn = false, designData = [], designFolder = null, designFocus = null, designIssue = null;
   var stageRoom = window.matchMedia('(min-width: 1100px)');
   function syncStage() {
     if (!window.Stage || !$('stage')) return;
     if (!stageView) {
       stageView = window.Stage.mount($('stage'), {
         api, reopenHost: ui.chat,
+        designContext, designFocus: () => designFocus,
         open: id => openById(id),
         toast: e => showToast(typeof e === 'string' ? e : plainError(e)),
         say: (floorId, words) => {
@@ -325,7 +326,7 @@
           ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length);
         },
         // the 白板 entry rides in the main area's head while 现场 is folded away
-        headExtras: () => (stageOn && $('board-entry') ? [$('board-entry')] : []),
+        headExtras: () => (stageOn && $('board-entry') ? [$('design-entry'), $('board-entry')].filter(Boolean) : []),
         onLayout: on => {
           if (on === stageOn) return;
           stageOn = on;
@@ -336,16 +337,46 @@
           if (on) stageView.dock.append(steps);
           else {
             $('side-building-scroll').append(steps);
-            if (entry && ui.buildingClose) ui.buildingClose.before(entry);
+            if (entry && ui.buildingClose) ui.buildingClose.before($('design-entry'), entry);
           }
           renderSides();
         },
       });
     }
     const on = !atHome && Boolean(state.project) && !current && stageRoom.matches;
-    stageView.update(on ? { folder: state.project.folder, floors: floorsData.floors || [], items: stageItems } : null);
+    stageView.update(on ? { folder: state.project.folder, floors: floorsData.floors || [], items: stageItems, designs: designFolder === state.project.folder ? designData : [],
+      designHint: Boolean(designFolder === state.project.folder && designIssue) || /设计|海报|标志|画册|界面/.test(state.project.name || '') } : null);
   }
   stageRoom.addEventListener('change', () => syncStage());
+  function designContext() {
+    const folder = state.project?.folder;
+    return {api, folder, designs: designFolder === folder ? designData : [], issue: designFolder === folder ? designIssue : null,
+      valid: () => state.project?.folder === folder,
+      floorTemplate: id => (floorsData?.floors || []).find(f => f.id === id)?.template,
+      error: e => { if (state.project?.folder === folder) showToast(plainError(e)); },
+      changed: async () => { if (state.project?.folder === folder) await loadProjectHub(); },
+      jump: id => {
+        if (!id || state.project?.folder !== folder) return;
+        const node = ui.projectHub.querySelector('[data-id="' + CSS.escape(id) + '"]');
+        if (!node) { showToast('这句已不在最近的对话里，图钉上的文字仍保留着。'); return; }
+        node.scrollIntoView({block: 'center'});node.classList.remove('dw-highlight');void node.offsetWidth;node.classList.add('dw-highlight');
+      }, open: ref => { if (state.project?.folder === folder) openDesign(ref); },
+    };
+  }
+  function openDesign(ref = null) {
+    if (!state.project) return;
+    designFocus = ref;syncStage();
+    if (stageRoom.matches && designData.length) { stageView.choose('design'); return; }
+    const dialog = el('dialog', 'dw-full-dialog'), host = el('div', 'dw-body');
+    dialog.append(button('关闭', 'secondary', () => dialog.close()), host);
+    document.body.append(dialog);dialog.showModal();
+    const folder=state.project.folder;
+    const ctx=designContext();
+    ctx.changed=async()=>{if(state.project?.folder!==folder)return;await loadProjectHub();if (state.project?.folder===folder && dialog.open) window.DesignWall.draw(host,ctx,designData,designFocus);};
+    window.DesignWall.draw(host,ctx,designData,ref);dialog.addEventListener('close',()=>{host._dwClean?.();dialog.remove();},{once:true});
+  }
+  $('design-entry')?.addEventListener('click', () => openDesign());
+
 
   // In a narrow window the projects panel would squeeze the page to a strip: there it slides over the page instead, only when
   // asked for, and goes away again when the user turns back to the page (a click beside it, Esc, or going to a project).
@@ -1662,6 +1693,7 @@
         const text = el('div', 'hub-msg-text');
         text.append(el('span', 'room-at t-' + (f.template || 'build'), window.Room.floorToken(f)), document.createTextNode(' ' + m.text));
         box.append(text);
+        window.DesignWall?.chat(box, m, designContext());
         return box;
       }
       const box = el('div', 'hub-msg floor has-ava');
@@ -1669,6 +1701,7 @@
       const head = el('div', 'hub-msg-head');
       head.append(floorTag(f, m.who));
       box.append(window.Room.avatar(f), head, el('div', 'hub-msg-text', m.text));
+      window.DesignWall?.chat(box, m, designContext());
       return box;
     }
     if (e.handoff) {   // a 递单 between floors: you see it, it does not ask you
@@ -7343,6 +7376,12 @@
       if (folder !== state.project?.folder || hub && hub.folder !== folder) return;
       if (hub && projectHub?.folder === folder && rev !== liveRevision) hub.liveProgress = projectHub.liveProgress;
       projectHub = hub;
+      const nextDesigns = Array.isArray(hub?.designs) ? hub.designs : [], nextIssue = hub?.designError || null;
+      const designChanged = designFolder !== folder || JSON.stringify(nextDesigns) !== JSON.stringify(designData) || nextIssue !== designIssue;
+      const hadDesign = designData.length > 0;
+      designFolder = folder; designData = nextDesigns; designIssue = nextIssue;
+      // An unrelated chat refresh must not invalidate a curve/manuscript fetch already in flight.
+      if (designChanged && (hadDesign || designData.length || designIssue || /设计|海报|标志|画册|界面/.test(state.project?.name || ''))) syncStage();
       professionalOffer('professional-offer-chat', projectHub?.professional?.pending);
       renderProjectOverview();
       renderProjectHub();
@@ -7545,6 +7584,8 @@
     if (m.projectCard && window.ProjectCard) {
       const card=el('div');card.innerHTML=window.ProjectCard.html(m.projectCard);box.append(card);
     }
+
+    window.DesignWall?.chat(box, m, designContext());
 
     // 项目总管拿不准这句话是补进没做完的需求还是另起一条：问一句，两个按钮
     if (m.kind === 'route-ask' && m.routeAsk) {
