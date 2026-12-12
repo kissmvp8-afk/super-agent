@@ -714,7 +714,7 @@ function whoWords(job) {
   const preset = providers.MODELS[job.provider];
   const option = preset && preset.options.find(([value]) => value === job.model);
   const label = option ? option[1].replace(/（.*）$/, '')
-    : job.model === coordinator.COORDINATOR_DEFAULT.model ? coordinator.COORDINATOR_DEFAULT.label : job.model;
+    : job.model === coordinator.COORDINATOR_DEFAULT.model ? coordinator.COORDINATOR_DEFAULT.label : coordinator.chatLabel(job.model) || job.model;
   return p.name + '（' + modelInfo.describe(job.provider, job.model, { label, codex: job.provider === 'codex' ? codexDefaults() : null }) + '）';
 }
 
@@ -2239,7 +2239,7 @@ function registerActions() {
       const folder = scope && folderForIdea(scope);
       const turnText = text || (/本轮用户原话\s+"([\s\S]*?)"(?:\n|$)/.exec(prompt)?.[1] || '');
       const turnRoute = coordinator.classifyCoordinatorTurn(turnText, { hasImages: [attachmentKey,priorAttachmentKey].some(key => key && attachments.hasImages(key)), turns: turns || (light ? 1 : 0) });
-      const routeOpts = { tier: turnRoute.tier, preferFast: turnRoute.tier === 'fast', vision: turnRoute.vision };
+      const routeOpts = { tier: turnRoute.tier, preferFast: turnRoute.tier !== 'deep', vision: turnRoute.vision };
       const job = coordinatorJobFor(folder, [], routeOpts);
       if (!job) return null;
       // Fast Q&A by default; automatically escalates to a strong model on corrections, complex trade-offs, or multi-floor asks.
@@ -2257,6 +2257,7 @@ function registerActions() {
           return tail && readable(tail) ? tail : null;
         } catch (error) {
           if (/timeout|timed out|超时|太久/i.test(error?.message)) timedOut = true;
+          coordinator.noteRefusal(j, error);   // a model its program turned down (Claude 4.6 once retired) is not asked for again
           throw error;
         }
       };
@@ -3570,7 +3571,7 @@ function registerActions() {
     const pState = projectStore.get(project.folder);
     const avail = agents();
     const turnRoute = coordinator.classifyCoordinatorTurn(cleanText, { hasImages: Boolean(attachmentKey && attachments.hasImages(attachmentKey)), turns: pState.messages.length });
-    const routeOpts = { tier: turnRoute.tier, preferFast: turnRoute.tier === 'fast', vision: turnRoute.vision };
+    const routeOpts = { tier: turnRoute.tier, preferFast: turnRoute.tier !== 'deep', vision: turnRoute.vision };
     const job = !attachmentKey && coordinator.statusQueryScope(cleanText) === 'project' ? null
       : coordinatorJobFor(project.folder, [], routeOpts);
     // Standing in for Gemini (not connected, or its quota nearly used up): said once per project and reason while the app runs.
@@ -3604,7 +3605,8 @@ function registerActions() {
         doing.say('在想怎么回你');
         const got = await replyWithRelay(job, failed => coordinatorJobFor(project.folder, [failed], routeOpts), async j => {
           const result = await runAI(j.provider,prompt,{folder:project.folder,purpose:project.name + ' · 项目总管回复',...chatReferenceOptions(attachmentKey,j.provider),
-            model:j.model,secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000});
+            model:j.model,secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000})
+            .catch(error => { coordinator.noteRefusal(j, error); throw error; });
           doing.say('马上好');
           return coordinator.parseCoordinatorOutput(result.tail);
         });

@@ -1315,7 +1315,7 @@ read answer
     await page.locator('#input').fill('现在进度怎么样');
     await page.waitForTimeout(20);
     await page.locator('#input').press('Enter');
-    await page.locator('#project-hub .hub-msg.coordinator', { hasText: '当前项目' }).waitFor();
+    await page.locator('#project-hub .hub-msg.coordinator', { hasText: /先说要紧的|眼下没有要你拍板|还没有在做的事/ }).waitFor();
     // (2026-12-03) 「有什么要我处理的？」: what waits in 待你处理 comes back as cards under the words, each with what every option does
     // and the recommended one marked; asked of no AI.
     await page.locator('#input').fill('有什么要我处理的？');
