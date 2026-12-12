@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="chat-surface.css">
   <link rel="stylesheet" href="room.css">
   <link rel="stylesheet" href="board.css">
+  <link rel="stylesheet" href="stage.css">
   <link rel="stylesheet" href="icons.css">
 </head>
 <body>
@@ -115,6 +116,9 @@
       </div>
     </section>
 
+    <!-- (2026-12-12) the project's main area: what matters most in this kind of project (curves, module capsules, the manuscript),
+         drawn by stage.js; the chat room becomes a rail on its right -->
+    <section id="stage" class="stage" hidden aria-label="项目主区"></section>
     <section id="chat" class="chat" hidden>
       <div id="connect-hint" class="hint" hidden>
         还没有连接 AI 助手。<button id="connect-now" class="link">去连接</button>
@@ -540,6 +544,7 @@
   <script src="chat-attachments.js"></script>
   <script src="room.js"></script>
   <script src="board.js"></script>
+  <script src="stage.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

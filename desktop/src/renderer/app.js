@@ -300,8 +300,43 @@
     ui.pageTitle.textContent = home ? '首页' : state.project.name;
     show(helperUi.clear, home && talk.length > 0);
     renderNudge();
+    syncStage();
     renderSides();
   }
+
+  // ---- the project's main area (stage.js, 2026-12-12) --------------------------------------------------------------------------
+  // In a project the main area shows what matters most in its kind of work (experiment curves, module capsules, the manuscript) and
+  // the chat room becomes a rail on its right. Only in a window wide enough for both, and only when there is something to draw.
+  // var, not let: renderMain runs before the lines below on start-up
+  var stageView = null, stageItems = [], stageOn = false;
+  var stageRoom = window.matchMedia('(min-width: 1100px)');
+  function syncStage() {
+    if (!window.Stage || !$('stage')) return;
+    if (!stageView) {
+      stageView = window.Stage.mount($('stage'), {
+        api, reopenHost: ui.chat,
+        open: id => openById(id),
+        toast: e => showToast(typeof e === 'string' ? e : plainError(e)),
+        say: (floorId, words) => {
+          const f = floorId && (floorsData.floors || []).find(x => x.id === floorId);
+          ui.input.value = window.Room.address(words, f || null, floorsData.floors || []);
+          ui.input.dispatchEvent(new Event('input'));
+          ui.input.focus();
+          ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length);
+        },
+        onLayout: on => {
+          if (on === stageOn) return;
+          stageOn = on;
+          document.querySelector('.shell > main').classList.toggle('staged', on);
+          if (on) buildingOver = false;
+          renderSides();
+        },
+      });
+    }
+    const on = !atHome && Boolean(state.project) && !current && stageRoom.matches;
+    stageView.update(on ? { folder: state.project.folder, floors: floorsData.floors || [], items: stageItems } : null);
+  }
+  stageRoom.addEventListener('change', () => syncStage());
 
   // In a narrow window the projects panel would squeeze the page to a strip: there it slides over the page instead, only when
   // asked for, and goes away again when the user turns back to the page (a click beside it, Esc, or going to a project).
@@ -311,7 +346,9 @@
   let buildingPeek = false;
   const leftShown = () => (narrow.matches ? leftOver : leftOpen);
   const buildingAllowed = () => !atHome && Boolean(state.project) && !current && (floorsData.floors || []).length > 0;
-  const buildingShown = () => buildingAllowed() && (narrow.matches ? buildingOver : (buildingOpen || buildingPeek));
+  // with the main area up there is no room for 现场 beside the chat: it slides over the page when asked for, like in a narrow window
+  const buildingFloats = () => narrow.matches || stageOn;
+  const buildingShown = () => buildingAllowed() && (buildingFloats() ? buildingOver : (buildingOpen || buildingPeek));
   function applyBuildingSize() {
     if (!ui.sideBuilding) return;
     const wide = buildingWidth >= 520 ? true : buildingWidth > 0 ? false : buildingWide;
@@ -334,7 +371,7 @@
       const building = buildingShown();
       applyBuildingSize();
       glide(ui.sideBuilding, building);
-      ui.sideBuilding.classList.toggle('over', narrow.matches);
+      ui.sideBuilding.classList.toggle('over', buildingFloats());
       if (ui.buildingRail) ui.buildingRail.hidden = building || !buildingAllowed();
       const navBtn = ui.floorNav && ui.floorNav.querySelector('.floor-nav-top');
       if (navBtn) {
@@ -364,7 +401,7 @@
     if (!buildingAllowed()) return;
     const next = typeof force === 'boolean' ? force : !buildingShown();
     if (!persist) {
-      if (narrow.matches) {
+      if (buildingFloats()) {
         buildingOver = next;
         if (buildingOver) leftOver = false;
       } else {
@@ -372,7 +409,7 @@
       }
     } else {
       buildingPeek = false;
-      if (narrow.matches) {
+      if (buildingFloats()) {
         buildingOver = next;
         if (buildingOver) leftOver = false;
       } else {
@@ -387,10 +424,10 @@
     }
   };
   const closeOver = e => {
-    if (!narrow.matches) return;
+    if (!narrow.matches && !stageOn) return;
     if (e && e.target && e.target.closest && e.target.closest('.floor-nav-top, #empty-quick')) return;
     let changed = false;
-    if (leftOver) { leftOver = false; changed = true; }
+    if (leftOver && narrow.matches) { leftOver = false; changed = true; }
     if (buildingOver) { buildingOver = false; changed = true; }
     if (changed) renderSides();
   };
@@ -1242,6 +1279,9 @@
     drawFloorOffice();
     renderProfessionalSettings();
     renderProjectHub();
+    syncStage();
+    stageView?.refresh();
+    loadBackstage();
   }
   function floorNavTone(f) {
     if (f.pendingReopen || (f.tickets || []).some(t => t.to === f.id && t.needsUser) || f.joint?.status === 'asked') return 'ask';
@@ -1539,7 +1579,61 @@
       }
       if (f.joint && f.joint.status === 'asked') out.push({ at: f.joint.at || Date.now(), key: 'joint:' + f.joint.id, floor: f, joint: f.joint });
     }
+    // 幕后 (2026-12-12): what floors, AIs and experts said among themselves, one quiet line each
+    for (const t of backstage.threads) {
+      const f = (floorsData.floors || []).find(x => x.id === t.floor);
+      if (f) out.push({ at: t.at || 0, key: 'bs:' + t.id, floor: f, backstage: t });
+    }
     return out;
+  }
+  // var: renderProjectHub may run before this line on start-up
+  var backstage = { folder: null, threads: [], open: new Set(), seq: 0 };
+  async function loadBackstage() {
+    const folder = state.project?.folder;
+    if (!folder || !api.backstage) return;
+    const seq = ++backstage.seq;
+    let threads = [];
+    try { threads = await api.backstage() || []; } catch { return; }
+    if (seq !== backstage.seq || folder !== state.project?.folder) return;
+    if (backstage.folder !== folder) backstage.open = new Set();
+    const sig = JSON.stringify(threads.map(t => [t.id, t.lines.length, t.at]));
+    const same = backstage.folder === folder && sig === backstage.sig;
+    backstage.folder = folder; backstage.threads = threads; backstage.sig = sig;
+    if (!same) renderProjectHub();
+  }
+  // one faint line: who talked to whom and how much; a click unfolds what they said, in small quiet bubbles
+  function backstageNode(e) {
+    const t = e.backstage, f = e.floor, open = backstage.open.has(t.id);
+    const box = el('div', 'room-backstage k-' + t.kind + (open ? ' open' : ''));
+    box.dataset.id = e.key;
+    const line = el('button', 'room-bs-line');
+    line.type = 'button';
+    line.setAttribute('aria-expanded', String(open));
+    line.title = window.Room.floorLabel(f) + ' · ' + t.title;
+    const what = { lines: '聊了 ' + t.lines.length + ' 句', checks: '复核意见', panel: '审稿意见', modules: '互相留言 ' + t.lines.length + ' 条' }[t.kind] || t.lines.length + ' 条';
+    line.append(el('span', 'room-bs-tag', '幕后'), el('span', 'room-bs-floor t-' + (f.template || 'build'), f.level ? f.level + 'F' : f.name),
+      el('span', 'room-bs-title', t.title), el('span', 'room-bs-count', what), el('span', 'room-bs-chev'));
+    line.addEventListener('click', () => {
+      const was = backstage.open.has(t.id);
+      if (was) backstage.open.delete(t.id); else backstage.open.add(t.id);
+      const fresh = backstageNode(e);
+      box.replaceWith(fresh);
+      const body = fresh.querySelector('.room-bs-body');
+      if (body && !was) window.Motion?.animate(body, [{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }], { duration: 'base', easing: 'out' });
+    });
+    box.append(line);
+    if (open) {
+      const body = el('div', 'room-bs-body');
+      for (const l of t.lines) {
+        const row = el('div', 'room-bs-said');
+        const head = el('div', 'room-bs-who');
+        head.append(el('b', '', l.who), ...(l.to ? [el('span', '', '→ ' + l.to)] : []), ...(l.tone ? [el('em', '', l.tone)] : []));
+        row.append(head, el('p', '', l.text));
+        body.append(row);
+      }
+      box.append(body);
+    }
+    return box;
   }
   // who said it: the floor's face on the left (Room.avatar), its name and which AI on the line above the words
   const floorTag = (f, extra) => {
@@ -1549,6 +1643,7 @@
   };
   function roomFloorNode(e) {
     const f = e.floor;
+    if (e.backstage) return backstageNode(e);
     if (e.said) {
       const m = e.said;
       if (m.role === 'user') {   // what you said to this floor: your bubble, with the @ it went to
@@ -2215,6 +2310,7 @@
     if (state.project && items) {
       try {
         requestsById = new Map(items.map(i => [i.id, i]));
+        stageItems = items;
         renderHeader();
         await loadFloors();
         lastItems = items;
@@ -5710,6 +5806,7 @@
   if (api.onResearchChanged) api.onResearchChanged(message => {
     scheduleLiveProgress(message?.folder);
     if (researchOpen && researchView && message && message.request === researchView.request) researchView.refresh();
+    stageView?.refresh('lab');
     floorsSoon();
   });
   if (api.onResearchOutput) api.onResearchOutput(message => {
@@ -5725,6 +5822,7 @@
       return;
     }
     const prev = workSyncQueued || { request: message.request, paused: false, reloadProjects: false, error: null };
+    stageView?.refresh('build');
     if (message.kind === 'error') prev.error = message.message;
     if (message.kind === 'paused') prev.paused = true;
     if (message.kind !== 'step') prev.reloadProjects = true;
