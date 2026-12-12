@@ -77,7 +77,7 @@ function confirmEvidence(s, input) {
   if (Object.hasOwn(input, 'identity') && (typeof input.identity !== 'string' || input.identity !== c.proof.identity)) {
     throw Object.assign(new Error('正文或材料已更新，请看最新的一版再确认'), { status: 409 });
   }
-  c.signoff = proof.signoff(c, c.proof, s.paper.title || s.goal);
+  c.signoff = proof.signoff(c, c.proof, paper.proofHeading(s));
 }
 
 async function evidenceFor(engine, s) {
@@ -188,13 +188,13 @@ async function advance(engine, s, signal) {
   for(let i=0;i<p.index;i++) {
     const old=p.sections[i];
     if(!old.proofIdentity)continue;
-    const gate=proof.assess(old,p.evidence,{heading:p.title||s.goal});
-    if(gate.identity!==old.proofIdentity || !proof.accepted(old,gate,p.title||s.goal)) {
+    const gate=proof.assess(old,p.evidence,{heading:paper.proofHeading(s)});
+    if(gate.identity!==old.proofIdentity || !proof.accepted(old,gate,paper.proofHeading(s))) {
       p.index=i;
       old.proof=gate;
       delete old.proofIdentity;
       engine.save(s);
-      if(!proof.accepted(old,gate,p.title||s.goal))throw new Error(proof.feedback(gate));
+      if(!proof.accepted(old,gate,paper.proofHeading(s)))throw new Error(proof.feedback(gate));
       break;
     }
   }
@@ -205,15 +205,15 @@ async function advance(engine, s, signal) {
     const c = p.sections[p.index],
       feedback = c.feedback || '';
     if(c.body && c.proof?.decision && c.proof.decision!=='ALLOW') {
-      c.proof=proof.assess(c,p.evidence,{draft:!c.sourceChecks,heading:p.title||s.goal});
-      if(!proof.accepted(c,c.proof,p.title||s.goal)) throw new Error(proof.feedback(c.proof));
+      c.proof=proof.assess(c,p.evidence,{draft:!c.sourceChecks,heading:paper.proofHeading(s)});
+      if(!proof.accepted(c,c.proof,paper.proofHeading(s))) throw new Error(proof.feedback(c.proof));
       // Signed off after the independent review: the chapter is done, no second review call.
       if(c.reviewer && c.proofIdentity===c.proof.identity) { p.index++; s.step='draft'; engine.save(s); continue; }
     }
     // When revising an earlier chapter, skip subsequent chapters that are already independently reviewed and still valid.
     if (c.body && c.reviewer && c.author && c.reviewer !== c.author) {
-      const gate = proof.assess(c, p.evidence, { heading: p.title || s.goal });
-      if ((!c.proofIdentity || c.proofIdentity === gate.identity) && proof.accepted(c, gate, p.title || s.goal)) {
+      const gate = proof.assess(c, p.evidence, { heading: paper.proofHeading(s) });
+      if ((!c.proofIdentity || c.proofIdentity === gate.identity) && proof.accepted(c, gate, paper.proofHeading(s))) {
         c.proof = gate;
         c.proofIdentity = gate.identity;
         p.index++;
@@ -296,7 +296,7 @@ async function advance(engine, s, signal) {
         if (answer.argument != null) c.argument = require('./research-method').argument(answer.argument, p.evidence);
         if(Array.isArray(answer.captions)) c.captions=answer.captions.filter(t=>typeof t==='string'&&t.length<=300).slice(0,8);
         delete c.reviewPass; delete c.sourceChecks; delete c.expertProblems; delete c.signoff; delete c.reviewer; delete c.proofIdentity;
-        c.proof=proof.assess(c,p.evidence,{draft:true,heading:p.title||s.goal});
+        c.proof=proof.assess(c,p.evidence,{draft:true,heading:paper.proofHeading(s)});
         s.step = 'review';
       } else {
         issue = paper.checkReview(answer, [c.body,...(c.captions||[])].join('\n'), p.evidence);
@@ -321,9 +321,9 @@ async function advance(engine, s, signal) {
           c.reviewer = provider;
           c.sourceChecks = answer.sourceChecks;
           c.review = answer.note;
-          c.proof=proof.assess(c,p.evidence,{heading:p.title||s.goal});
+          c.proof=proof.assess(c,p.evidence,{heading:paper.proofHeading(s)});
           c.proofIdentity=c.proof.identity;
-          if(proof.accepted(c,c.proof,p.title||s.goal)) p.index++;
+          if(proof.accepted(c,c.proof,paper.proofHeading(s))) p.index++;
           s.step = 'draft';
         }
       }
@@ -353,13 +353,13 @@ async function advance(engine, s, signal) {
       continue;
     }
     engine.save(s);
-    if(c.proof && !proof.accepted(c,c.proof,p.title||s.goal)) throw new Error(proof.feedback(c.proof));
+    if(c.proof && !proof.accepted(c,c.proof,paper.proofHeading(s))) throw new Error(proof.feedback(c.proof));
     if (report.messages.length) await engine.manager.deliver(s.folder, s.request, report.messages);
   }
   s.step = 'publish';
   p.bundle = await buildBundle(engine, s);
   s.draft = {
-    title: s.goal,
+    title: paper.paperTitle(s),
     chapters: p.chapters,
     sources: paper.citedSources(p.sections, p.evidence).map((s) => s.text),
     revision: p.bundle.revision,

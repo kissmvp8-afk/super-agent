@@ -25,7 +25,7 @@ test('the paper cites the last accepted round\'s settings, after every other fac
     '/p', 'w', { get: () => state });
   const ids = Object.keys(data.facts);
   const settings = ids.filter(id => data.factInfo[id].type === 'setting');
-  assert.deepEqual(settings.map(id => data.facts[id]), ['心脏病 · 比较 LR 与 RF的实验设定：树的数量为 500棵', '心脏病 · 比较 LR 与 RF的实验设定：alpha为 0.05']);
+  assert.deepEqual(settings.map(id => data.facts[id]), ['心脏病的实验设定：树的数量为 500棵', '心脏病的实验设定：alpha为 0.05']);
   assert.deepEqual(ids.slice(-2), settings, 'numbered last, so chapters already written keep their F numbers');
   assert.equal(data.factInfo[settings[0]].round, 2);
   const body = '随机森林使用{{' + settings[0] + '}}，显著性水平见{{' + settings[1] + '}}。';

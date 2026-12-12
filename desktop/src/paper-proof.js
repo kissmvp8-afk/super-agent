@@ -48,6 +48,14 @@ function tags(text) {
     )
   );
 }
+// A short lead-in that only says which measurement the cited fact is (基线实验中、Zoo 组的结果是、复现实验换用新种子后) makes no
+// claim of its own: the fact carries the number. A real run (2026-12-11) stopped every chapter on such clauses. Anything that
+// compares, concludes, generalises or explains still goes to the person.
+const claim = /优于|劣于|好于|差于|胜过|超越|超过|超出|高于|低于|不如|提高|提升|增加|增长|降低|减少|下降|改善|达到|达标|未达|没有|没|不|未|无|非|证明|说明|表明|显示|反证|证实|支持|推翻|稳定|显著|明显|可靠|有效|更|最|较|因为|由于|导致|因此|所以|如果|可能|应该|必须|均|都|全|所有|只|仅|才|首次|唯一|better|worse|more|less|higher|lower|than|\bnot?\b|only|because|prove|show|suggest|stable|significant/i;
+function factLabel(words) {
+  const lead = String(words).replace(/[\s（）()，,、：:；;。.]/g, '');
+  return lead.length <= 16 && !/\p{Number}/u.test(lead) && !claim.test(lead) && !universal.test(lead);
+}
 function normalize(s) {
   return clean(s)
     .replace(/(?:固定|控制|限定)(?:机器人的)?(?:起始速度|初始速度|初速度)/g, '控初速')
@@ -154,6 +162,7 @@ function assess(
         /^(?:按同样的条件评估|评估记录显示|实测记录显示|实验记录显示|结果为|结果|实测|记录|其中|本轮|，|,|\s)*$/.test(words))
     )
       return add(text, 'supported', 'ALLOW', '');
+    if (facts.length && !refs.length && factLabel(words)) return add(text, 'supported', 'ALLOW', '');
     if (evidence.some((q) => fold(q).text.split(/[。！？]/).some((sentence) => normalize(sentence) === normalize(fold(words).text))))
       return add(text, 'supported', 'ALLOW', '');
     if (

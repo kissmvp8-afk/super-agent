@@ -300,7 +300,7 @@ function coverLetter(s, input = {}, context = {}) {
     'iclr-2027': 'ICLR',
     cvpr: 'CVPR',
   }[guide.id];
-  const title = p.title || s.goal,
+  const title = require('./paper').paperTitle(s),
     target = str(input.journal) || exactVenue || pick('【具体目标期刊】', '[target journal]'),
     type = str(input.articleType) || pick('研究论文', 'research article');
   const lines = [
