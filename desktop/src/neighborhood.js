@@ -7,7 +7,7 @@ const { rentalQuote, STEP_WORDS } = require('./research');
 const { lessonText } = require('./redaction');
 const { memberReportState, memberReportNeed, pivotNeeds, splitNeeds } = require('./attention');
 const { occupants, roomState } = require('./floor-office');
-const { waitingSection } = require('./paper-proof');
+const { waitingSection, spelled } = require('./paper-proof');
 const { floorSteps } = require('./floor-steps');
 const intents = require('./assistant-intents');
 const RESEARCH_NEEDS = {
@@ -67,7 +67,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
           chapter: sec.title,
           identity: sec.proof.identity,
           issues: (sec.proof.results || []).filter(r => r.decision !== 'ALLOW').slice(0, 4)
-            .map(r => (r.reason ? r.reason + '：' : '') + String(r.text || '').slice(0, 140)),
+            .map(r => (r.reason ? r.reason + '：' : '') + spelled(r.text, d.paper?.evidence).slice(0, 140)),
         } : d?.field?.status === 'asked' ? {
           kind: 'field-verdict',
           words: d.field.thin ? '一篇论文都没读到，「' + ({ worth: '值得做', pivot: '换个角度', drop: '不值得做' }[d.field.verdict] || '判断') + '」只是推测，证据不足，要继续吗' : '读完 ' + (d.field.read ?? d.field.papers ?? 0) + ' 篇最新论文，' + ({ worth: (d.field.critic?.agree === false ? '点评对方向有不同意见' : '还缺独立点评'), pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' }[d.field.verdict] || '需要你决定') + '，要继续吗',

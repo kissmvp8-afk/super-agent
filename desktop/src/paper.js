@@ -76,13 +76,17 @@ function researchRequests(floors, folder, id) {
 function evidence(floors, folder, id, research) {
   const sources = [],
     experiments = [],
-    facts = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [], methods = [], researchNotes = [];
+    facts = {}, prose = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [], methods = [], researchNotes = [];
   const ablations = [], plans = [], settingFacts = [];
   let factNumber = 0;
   const many = new Set(researchRequests(floors, folder, id)).size > 1;
-  function addFact(text, info) {
+  // text is what the writer and the checks read (which experiment, which round, which metric); words, when given, is how the
+  // fact reads inside the paper's own sentences, without the room's name or the set-up label (a real run, 2026-12-12, printed
+  // 「研究层第 0 轮的default_min_seed_return为 498.2」 in the abstract).
+  function addFact(text, info, words) {
     const id = 'F' + (++factNumber);
     facts[id] = text;
+    if (words && words !== text) prose[id] = words;
     factInfo[id] = info;
     return id;
   }
@@ -100,7 +104,7 @@ function evidence(floors, folder, id, research) {
       for (const jr of j.results || []) {
         for (const [k, v] of Object.entries(jr.metrics || {})) {
           if (!Number.isFinite(v)) continue;
-          jointFacts.push(['联合实验 ' + (j.id || '') + '（' + (jr.stage || '联合') + '）的 ' + k + ' 实测为 ' + v,
+          jointFacts.push(['', '联合实验 ' + (j.id || '') + '（' + (jr.stage || '联合') + '）的 ' + k + ' 实测为 ' + v,
             { type: 'measurement', joint: j.id, room: jr.room, round: jr.round, key: k, scope: '联合实验' }]);
         }
       }
@@ -130,6 +134,7 @@ function evidence(floors, folder, id, research) {
           checkpoint:r.checkpoint || r.trace?.commit || null,
           attempt:r.trace?.attempts?.at(-1) || null,
           metrics: Object.fromEntries(Object.entries(r.data.metrics).filter(([, v]) => Number.isFinite(v))),
+          ...(r.data.labels ? { labels: r.data.labels } : {}),
           curves: r.data.curves || {},
           independentValues: Object.fromEntries(thresholds.flatMap(({key})=>{
             const units=r.data.replicates?.[key]?.values;
@@ -148,36 +153,39 @@ function evidence(floors, folder, id, research) {
       const setUp = [...state.rounds].reverse().find(r => rounds.some(x => x.n === r.n) && r.data?.settings);
       for (const [key, v] of Object.entries(setUp?.data.settings || {}))
         settingFacts.push([name + '的实验设定：' + (v.label || key) + '为 ' + v.value + (v.unit || ''),
-          { type: 'setting', request: req, round: setUp.n, key, unit: v.unit || '', scope: '实验设定', origin: 'machine' }]);
+          { type: 'setting', request: req, round: setUp.n, key, unit: v.unit || '', scope: '实验设定', origin: 'machine' },
+          (many ? name + '的' : '') + (v.label || key) + '为 ' + v.value + (v.unit || '')]);
       for (const r of rounds)
         for (const [key, value] of Object.entries(r.metrics)) {
-          const t = thresholds.find((t) => t.key === key);
+          const t = thresholds.find((t) => t.key === key), named = r.labels?.[key];
+          const metricLabel = t?.label || named?.label || key, metricUnit = t?.unit || named?.unit || '';
           // A manual batch names its record id in the fact itself, so a reader of the paper can find the raw table it came from.
           const recordNote = r.record ? '（实测记录 ' + r.record.id + '，' + manualKinds[r.record.kind] + '，' + r.record.units + ' 个独立样本的均值）' : '';
-          const text = name + (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '') + '的' + (t?.label || key) + '为 ' + value + (t?.unit || '') + recordNote;
-          addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: r.comparisonScope || '',
+          const round = (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '');
+          const text = name + round + '的' + metricLabel + '为 ' + value + metricUnit + recordNote;
+          addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: metricUnit, scope: r.comparisonScope || '',
             origin: r.imported ? 'takeover' : r.record ? 'manual' : 'machine', sources: r.sources, checkpoint: r.checkpoint, attempt: r.attempt,
-            ...(r.record ? { record: r.record.id } : {}) });
+            ...(r.record ? { record: r.record.id } : {}) }, (many ? name : '') + round.replace(/^（接手前）/, '接手前') + '的' + metricLabel + '为 ' + value + metricUnit + recordNote);
           const v = roundValue(r, key, thresholds);
-          if (v?.seeds > 1 && r.record) jointFacts.push([name + '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立样本的' + (t?.label || key) + '均值为 ' + Number(v.center.toPrecision(6)) + (t?.unit || '')
-            + (v.std != null ? '，标准差 ' + Number(v.std.toFixed(4)) + (t?.unit || '') : '') + '（实测记录 ' + r.record.id + '）',
+          if (v?.seeds > 1 && r.record) jointFacts.push([name, '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立样本的' + metricLabel + '均值为 ' + Number(v.center.toPrecision(6)) + metricUnit
+            + (v.std != null ? '，标准差 ' + Number(v.std.toFixed(4)) + metricUnit : '') + '（实测记录 ' + r.record.id + '）',
             { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: v.seeds + ' 个样本均值', origin: 'manual', record: r.record.id }]);
-          else if (v?.seeds > 1) jointFacts.push([name + '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立种子的' + (t?.label || key) + '均值为 ' + Number(v.center.toPrecision(6)) + (t?.unit || '')
-            + (v.std != null ? '，标准差 ' + Number(v.std.toFixed(4)) + (t?.unit || '') : ''),
+          else if (v?.seeds > 1) jointFacts.push([name, '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立种子的' + metricLabel + '均值为 ' + Number(v.center.toPrecision(6)) + metricUnit
+            + (v.std != null ? '，标准差 ' + Number(v.std.toFixed(4)) + metricUnit : ''),
             { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: v.seeds + ' 个种子均值', origin: 'machine', checkpoint: r.checkpoint }]);
         }
       for (const r of rounds) {
         if (!r.record || !r.groups) continue;
-        const label = key => thresholds.find(t => t.key === key)?.label || key, unit = key => thresholds.find(t => t.key === key)?.unit || '';
+        const label = key => thresholds.find(t => t.key === key)?.label || r.labels?.[key]?.label || key, unit = key => thresholds.find(t => t.key === key)?.unit || r.labels?.[key]?.unit || '';
         const info = (key, scope) => ({ type: 'measurement', request: req, round: r.n, key, unit: unit(key), scope, origin: 'manual', record: r.record.id });
         for (const [group, byKey] of Object.entries(r.groups))
           for (const [key, s] of Object.entries(byKey))
-            jointFacts.push([name + '第 ' + r.n + ' 轮 ' + group + ' 组（n=' + s.n + '）的' + label(key) + '均值为 ' + Number(s.mean.toPrecision(6)) + unit(key)
+            jointFacts.push([name, '第 ' + r.n + ' 轮 ' + group + ' 组（n=' + s.n + '）的' + label(key) + '均值为 ' + Number(s.mean.toPrecision(6)) + unit(key)
               + (s.sd != null ? '，标准差 ' + Number(s.sd.toPrecision(4)) + unit(key) : '') + '（实测记录 ' + r.record.id + '）', info(key, group + ' 组均值')]);
         const cmp = r.groupComparison;
         for (const [key, c] of Object.entries(cmp?.byKey || {})) {
           if (!c.ok) continue;
-          jointFacts.push([name + '第 ' + r.n + ' 轮 ' + cmp.other + ' 组相对 ' + cmp.reference + ' 组的' + label(key) + '差值为 ' + c.delta + unit(key)
+          jointFacts.push([name, '第 ' + r.n + ' 轮 ' + cmp.other + ' 组相对 ' + cmp.reference + ' 组的' + label(key) + '差值为 ' + c.delta + unit(key)
             + (c.ci95 ? '，95% CI ' + c.ci95.map(x => Number(x.toPrecision(4))).join(' ～ ') : '') + (c.pValue != null ? '，Welch p = ' + Number(c.pValue.toPrecision(4)) : '')
             + '（实测记录 ' + r.record.id + '）', info(key, cmp.other + ' 对 ' + cmp.reference + ' 组间比较')]);
         }
@@ -194,7 +202,7 @@ function evidence(floors, folder, id, research) {
   for (const reg of registers) {
     for (const [text, info] of registry.get(reg.type)?.paperFacts?.(reg) || []) addFact(text, info);
   }
-  for (const [text, info] of jointFacts) addFact(text, info);
+  for (const [prefix, rest, info] of jointFacts) addFact(prefix + rest, info, many ? null : rest.trimStart());
   for (const { req, state, plan } of plans) {
     const { measuredSeeds, summaryTable } = require('./research-ablation');
     const variants = plan.variants.map(v => {
@@ -220,8 +228,8 @@ function evidence(floors, folder, id, research) {
     });
     ablations.push({ request: req, primaryKey: plan.primaryKey, rows, missing: table.missing });
   }
-  for (const [text, info] of settingFacts) addFact(text, info);
-  return { sources, experiments, facts, factInfo, registers, executions, attempts, methods, researchNotes, ablations };
+  for (const [text, info, words] of settingFacts) addFact(text, info, words);
+  return { sources, experiments, facts, ...(Object.keys(prose).length ? { prose } : {}), factInfo, registers, executions, attempts, methods, researchNotes, ablations };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
 const refs = (body) => Array.from(body.matchAll(/\[\[(S[1-9]\d*)\]\]/g), (m) => m[1]);
@@ -335,8 +343,10 @@ function checkReview(review, body, data) {
   }
   return review.pass ? '' : review.note;
 }
+// How a fact reads inside the paper: its prose words when the evidence has them, else the fact itself (papers made before).
+const factWords = (data, id) => data.prose?.[id] ?? data.facts[id];
 function readable(body, data) {
-  return body.replace(/\{\{(F\d+)\}\}/g, (_, id) => data.facts[id]).replace(/\[\[(S\d+)\]\]/g, (_, id) => '[' + id + ']');
+  return body.replace(/\{\{(F\d+)\}\}/g, (_, id) => factWords(data, id)).replace(/\[\[(S\d+)\]\]/g, (_, id) => '[' + id + ']');
 }
 const token = /(\$\$[\s\S]{1,1200}?\$\$|\$(?!\s)[^$\n]{1,400}?(?<!\s)\$|\{\{F\d+\}\}|\[\[S\d+\]\])/g;
 const texChars = {
@@ -362,7 +372,7 @@ function texBody(body, data, escape = tex) {
     .split(token)
     .map((part) => {
       if (part.startsWith('[[')) return '\\cite{' + part.slice(2, -2) + '}';
-      if (part.startsWith('{{')) return escape(data.facts[part.slice(2, -2)]);
+      if (part.startsWith('{{')) return escape(factWords(data, part.slice(2, -2)));
       if (part.startsWith('$') && part.endsWith('$') && safeMathSpan(part)) {
         return part.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
       }
@@ -388,11 +398,12 @@ function tables(exp, escape) {
   for (const r of exp.rounds)
     for (const key of keys) {
       const t = exp.thresholds.find((t) => t.key === key),
-        label = t?.label || key;
+        label = t?.label || r.labels?.[key]?.label || exp.rounds.find((x) => x.labels?.[key])?.labels[key].label || key,
+        unit = t?.unit || exp.rounds.find((x) => x.labels?.[key])?.labels[key].unit || '';
       // Mean ± spread over independent seeds (the same number the curve and the bold best use), or the one measurement.
       const v = roundValue(r, key, exp.thresholds);
       const rawVal = v
-        ? String(v.seeds > 1 ? Number(v.center.toPrecision(6)) : v.center) + (v.std != null ? ' ± ' + Number(v.std.toFixed(4)) : '') + (t?.unit ? ' ' + t.unit : '') + (v.seeds > 1 ? '（' + v.seeds + ' 个种子均值）' : '')
+        ? String(v.seeds > 1 ? Number(v.center.toPrecision(6)) : v.center) + (v.std != null ? ' ± ' + Number(v.std.toFixed(4)) : '') + (unit ? ' ' + unit : '') + (v.seeds > 1 ? '（' + v.seeds + ' 个种子均值）' : '')
         : '—';
       const isBest = Boolean(v) && bestByKey[key] === v.center;
       md.push('| ' + r.n + ' | ' + label.replace(/\|/g, '\\|') + ' | ' + (isBest ? '**' + rawVal + '**' : rawVal) + ' |');

@@ -1815,6 +1815,10 @@
 
   let docBusy = false;
   // A floor goal carries the project hand-off below its first line; the page shows the question, not that block.
+  // A sentence as the person reads it: {{F}} spelled out as the paper prints it, [[S]] as [S]; a fact the evidence lacks stays visible.
+  function spellFacts(text, ev) {
+    return String(text || '').replace(/\{\{(F\d+)\}\}/g, (m, id) => ev?.prose?.[id] ?? ev?.facts?.[id] ?? m).replace(/\[\[(S\d+)\]\]/g, '[$1]');
+  }
   function docTitle(d) {
     if (d.paper?.title) return d.paper.title;
     const line = String(d.goal || '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
@@ -1993,13 +1997,13 @@
           row.append(sum);
           const body = el('div', 'doc-section-body');
           if (c.existing && !c.body) body.append(el('p', 'note', '接手前已有初稿 · ' + c.existing.path));
-          if (c.body) body.append(el('p', 'document-text', c.body.replace(/\{\{(F\d+)\}\}/g, (_, fid) => d.paper.evidence.facts[fid]).replace(/\[\[(S\d+)\]\]/g, '[$1]')));
+          if (c.body) body.append(el('p', 'document-text', spellFacts(c.body, d.paper.evidence)));
           if (needsReview) {
             row.open = true;
             const proof = el('div', 'doc-proof');
             for (const issue of c.proof.results.filter(r => r.decision !== 'ALLOW')) {
               proof.append(el('p', 'doc-proof-issue',
-                (issue.relation === 'contradicted' ? '实测有反例' : issue.decision === 'BLOCK' ? '格式或审核未通过' : '材料还不够') + ' · ' + issue.reason + ' ' + issue.text));
+                (issue.relation === 'contradicted' ? '实测有反例' : issue.decision === 'BLOCK' ? '格式或审核未通过' : '材料还不够') + ' · ' + issue.reason + ' ' + spellFacts(issue.text, d.paper.evidence)));
             }
             const tLabel = el('label', 'fl-field');
             const title = el('input'); title.value = d.paper.title || ''; title.placeholder = docTitle(d); title.setAttribute('aria-label', '论文标题');
@@ -2059,7 +2063,8 @@
           bCard.append(el('div', 'tag', '论文成品'));
           if (['paper-local', 'later'].includes(d.syncDecision)) bCard.append(el('p', 'note', '论文已保存在这台电脑，需要时可以同步到自己的笔记库。'));
           // results that came back after delivery and were written in on their own (paper-followup.js)
-          const followed = (d.paper.followLog || []).slice(-3).map(x => x.kind === 'ablation'
+          // a mock review's own entry (floor-actions.js) names no chapter: only the replies written into one are listed here
+          const followed = (d.paper.followLog || []).filter(x => x.section).slice(-3).map(x => x.kind === 'ablation'
             ? '消融结果已自动写入「' + x.section + '」' : '审稿意见 ' + x.item + ' 的回单已自动写入「' + x.section + '」');
           if (followed.length) bCard.append(el('p', 'note', followed.join('；') + (d.status === 'done' ? '。' : '，正在重写并复核。')));
           if (d.syncDecision === 'experts-local') bCard.append(el('p', 'note', '论文已同步。专家经验库重新连接后，可在公寓里同步卡片。'));

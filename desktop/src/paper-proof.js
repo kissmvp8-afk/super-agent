@@ -165,6 +165,13 @@ function assess(
     if (facts.length && !refs.length && factLabel(words)) return add(text, 'supported', 'ALLOW', '');
     if (evidence.some((q) => fold(q).text.split(/[。！？]/).some((sentence) => normalize(sentence) === normalize(fold(words).text))))
       return add(text, 'supported', 'ALLOW', '');
+    // 「我们做了两轮实验」 only says how the study ran: allowed when the count is the number of rounds an experiment kept
+    // (a real run, 2026-12-12, sent it to the person to sign off).
+    const ran = !facts.length && !refs.length && /^(?:我们|本文|本研究|本实验)?(?:一共|总共|共|先后)?(?:做|进行|开展|跑|完成)了?\s*([一二两三四五六七八九十]|\d{1,2})\s*(?:轮|次)(?:对照|独立)?(?:实验|训练|测试)?$/.exec(words);
+    if (ran) {
+      const n = /\d/.test(ran[1]) ? Number(ran[1]) : ' 一二三四五六七八九十'.indexOf(ran[1].replace('两', '二'));
+      if ((data.experiments || []).some((exp) => exp.rounds?.length === n)) return add(text, 'supported', 'ALLOW', '');
+    }
     if (
       !facts.length &&
       !refs.length &&
@@ -258,4 +265,11 @@ function accepted(c, gate, heading) {
   if (gate.driftPair && c.signoff.driftPair !== gate.driftPair) return false;
   return gate.results.filter((r) => r.decision === 'REVIEW').every((r) => c.signoff.clauses.includes(r.text));
 }
-module.exports = { assess, feedback, signoff, accepted, waitingSection };
+// A sentence as the person reads it: each {{F}} spelled out as it reads in the paper, each [[S]] as [S]. A fact the evidence
+// does not hold stays as written, so a broken placeholder is still visible (the to-do card showed 「{{F25}」, 2026-12-12).
+function spelled(text, data = {}) {
+  return String(text || '')
+    .replace(/\{\{(F\d+)\}\}/g, (m, id) => data.prose?.[id] ?? data.facts?.[id] ?? m)
+    .replace(/\[\[(S\d+)\]\]/g, '[$1]');
+}
+module.exports = { assess, feedback, signoff, accepted, waitingSection, spelled };

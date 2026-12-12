@@ -638,10 +638,11 @@
     root.addEventListener('mouseleave', () => { tipCard.hidden = true; });
     root.addEventListener('scroll', () => { tipCard.hidden = true; }, true);
 
-    // A topic's three floors each carry the whole 课题 in their goal (research-topic.js): on the card the quoted 课题 reads 「课题」
-    // and the rest is cut to a line, so the cards do not repeat one long paragraph (2026-12-11 实测).
+    // A topic's three floors each carry the whole 课题 in their goal (research-topic.js): on the card the quoted 课题 reads 本课题
+    // and the rest is cut to a line, so the cards do not repeat one long paragraph (2026-12-11 实测). Quoted 「课题」 read as a
+    // placeholder left unfilled (2026-12-12 实测).
     function shortGoal(goal) {
-      const g = String(goal || '').replace(/「[^」]{12,}」/g, '「课题」').trim();
+      const g = String(goal || '').replace(/「[^」]{12,}」/g, '本课题').trim();
       return g.length > 30 ? g.slice(0, 29) + '…' : g;
     }
     function floorWords(f) {

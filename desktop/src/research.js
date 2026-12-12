@@ -1338,6 +1338,7 @@ class Research extends FloorRuns {
     }
     if (stepId === 'change') prompt += '\n让评估脚本在指标 JSON 里同时写 settings:{键:{value,label,unit}}，列出论文方法部分要写的实验设定'
       + '（样本数、特征数、折数与重复次数、关键超参数、显著性水平、软件与版本），值取脚本实际用的，不要另抄一份。'
+      + '\n再写 labels:{指标键:{label,unit}}，给 metrics 里每个指标一个读者看得懂的中文名称和单位（如「默认组最低种子回报」），论文正文会用它代替键名。'
       + '\n涉及数据集时，可让评估脚本在指标 JSON 里报告 splits:{unit:"sample|subject|group",train:["匿名标识"],validation:[],test:[]}。'
       + '软件仅保留清单指纹、交集与重复计数；按研究设计选择核对单位，取不到真实清单不要编造。';
     if (['analyze', 'critique'].includes(stepId) && round?.data?.splits) prompt += '\n实际划分清单的核对：' + JSON.stringify(round.data.splits)
@@ -1907,7 +1908,7 @@ class Research extends FloorRuns {
       r.data = { metrics: data.metrics, curves: data.curves,
         ...(data.controls !== undefined ? { controls: protocol.checkControls(data.controls) } : {}),
         ...(data.replicates ? { replicates: data.replicates } : {}), ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}),
-        ...(data.settings ? { settings: data.settings } : {}), ...(data.seedRuns ? { seedRuns: data.seedRuns } : {}) };
+        ...(data.settings ? { settings: data.settings } : {}), ...(data.labels ? { labels: data.labels } : {}), ...(data.seedRuns ? { seedRuns: data.seedRuns } : {}) };
       if (state.protocol) r.protocol = state.protocol;
       // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
       r.checkpoint = data.checkpoint || state.roadmap.checkpoint;
