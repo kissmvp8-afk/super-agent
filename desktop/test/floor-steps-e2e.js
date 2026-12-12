@@ -91,7 +91,16 @@ async function main() {
     await page.locator('.fl-floor.t-writing').waitFor();
     await page.waitForTimeout(1500);
     // picking a floor that is already picked unpicks it (the survey floor is picked when the topic is confirmed)
+    // (2026-12-12) with the stage up, 现场 floats folded; open it before touching a floor
+    const scene = async () => {
+      await page.waitForTimeout(500);
+      if (await page.locator('#side-building').isHidden() && await page.locator('#building-rail').isVisible()) {
+        await page.locator('#building-rail').click();
+        await page.locator('#side-building .fl-floor').first().waitFor();
+      }
+    };
     const pick = async (template, on = true) => {
+      await scene();
       const row = page.locator('.fl-floor.t-' + template);
       if ((await row.evaluate(n => n.classList.contains('on'))) !== on) await row.locator('.fl-floor-main').click();
     };
@@ -157,7 +166,8 @@ async function main() {
       const mr = msgs.getBoundingClientRect();
       const cr = composer.getBoundingClientRect();
       return {
-        slotInScene: Boolean(document.getElementById('side-building')?.contains(slot)) && !scroller.contains(slot),
+        // in 现场, or under the head of the project's main area while that is up (2026-12-12)
+        slotInScene: Boolean(document.getElementById('side-building')?.contains(slot) || document.getElementById('stage')?.contains(slot)) && !scroller.contains(slot),
         slotShown: lr.height > 0,
         composerHeight: Math.round(cr.height),
         chatScrollHeight: Math.round(sr.height),

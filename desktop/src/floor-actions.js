@@ -1635,6 +1635,25 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       }),
     };
   }));
+  // 幕后 (backstage.js, 2026-12-12): what floors, AIs and experts said among themselves, for one quiet line each in the chat room.
+  // Read only: stored records, no AI call. Module notes need the work ledger, so only build requests still being worked on are read.
+  handle('floors:backstage', guard(async () => {
+    const p = projectInfo();
+    if (!p) return [];
+    const items = await backend().request('request.list', { folder: p.folder, all: true });
+    const list = floors.list(p.folder, items.map(r => r.id));
+    const names = Object.fromEntries(items.map(i => [i.id, String(i.text || '').split(/[\n。！？!?；;]/)[0].trim().slice(0, 16)]));
+    const lines = {}, docs = {}, work = {};
+    for (const f of list) for (const r of f.requests || []) {
+      if (f.template === 'research') lines[r] = research.peek(r);
+      if (f.template === 'writing') docs[r] = documents.get(r) || null;
+    }
+    const building = items.filter(i => i.work && !i.work.applied && i.work.total > 0).slice(0, 4);
+    for (const i of building) {
+      try { work[i.id] = (await backend().request('work.state', { folder: p.folder, request: i.id }))?.messages || []; } catch { /* that request's notes stay out */ }
+    }
+    return require('./backstage').collect({ floors: list, names, research: lines, docs, work });
+  }));
   handle('floors:routine', guard(async (floor,action)=>{
     const {folder}=project(), f=floors.floor(folder,id(floor)), r=f.routine;
     if (!r) throw new Error('这里没有例行任务');
@@ -1896,6 +1915,24 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     try { return await performDocumentAction(p, request, action, input); }
     finally { documentActivity.delete(activity); send('floors:changed', { folder: p.folder, request }); }
   }
+  // What the manuscript view needs and nothing more: chapters with their text, the reviewer's note, the sentences the proof check
+  // wants a person to read, and what the user asked to change.
+  function peekDocument(d) {
+    if (!d) return null;
+    const cut = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+    const flagged = c => (c.proof?.results || []).filter(r => r.text && r.decision !== 'ALLOW').slice(0, 8)
+      .map(r => ({ text: cut(r.text, 400), decision: r.decision, reason: cut(r.reason, 200) }));
+    return {
+      template: d.template, goal: cut(d.goal, 400), status: d.status, step: d.step, error: cut(d.error, 300), feedback: cut(d.feedback, 1200),
+      title: d.paper ? cut(d.paper.title || '', 200) : cut(d.draft?.title, 200),
+      index: d.paper ? d.paper.index : null,
+      sections: d.paper ? (d.paper.sections || []).map((c, i) => ({ index: i, title: cut(c.title, 120), body: cut(c.body, 40000),
+        review: cut(c.review, 1200), reviewPass: c.reviewPass ?? null, feedback: cut(c.feedback, 1200), flagged: flagged(c),
+        author: typeof c.author === 'string' ? c.author : null })) : null,
+      document: d.paper ? null : cut(d.draft?.document, 40000),
+      reviews: (d.reviewHistory || []).slice(-3).map(r => ({ note: cut(r.note, 1200), at: r.at })),
+    };
+  }
   async function performDocumentAction(p, request, action, input) {
     const f = floors.floorOf(p.folder, id(request));
     if (action === 'export-brief') {
@@ -1917,6 +1954,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       return { ok: true, brief: { name: out.name } };
     }
     if (!f || !isDocument(f.template)) throw new Error('这里没有这份报告');
+    // (2026-12-12) the writing floor's manuscript drawn in the project's main area: read only, never creates the document
+    if (action === 'peek') return peekDocument(documents.get(request));
     if (f.seed===request && !f.dispatched && f.state==='shell') {
       if (action==='view') return {goal:f.goal,status:'queued',step:'queued'};
       throw new Error('下层交付后再开工');

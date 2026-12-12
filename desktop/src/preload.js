@@ -81,6 +81,8 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   } : {}),
   resolveFloorReopen: (targetFloor, approve, ticket) => ipcRenderer.invoke('floors:resolve-reopen', String(targetFloor), approve === true, ticket),
   researchView: request => ipcRenderer.invoke('research:view', String(request)),
+  // 幕后: what floors, AIs and experts said among themselves (backstage.js), one quiet line each in the chat room
+  backstage: () => ipcRenderer.invoke('floors:backstage'),
   researchJoint: input => ipcRenderer.invoke('research:joint', input),
   papers: (action, value, key) => ipcRenderer.invoke('papers:settings', String(action), value, key),
   fieldVerdict: input => ipcRenderer.invoke('floor:field-verdict', input),

@@ -73,9 +73,14 @@
        --fs-hero 28px  the one display line (the home page's question, a big number)
      and --fs-2xs 11px for the smallest print: badges, counts and the labels inside the building drawing. Nothing smaller in the interface.
      Stylesheets take every font size from here (type-tokens.test.js). */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+  /* (2026-12-12, 愚公前端设计师「中文排版纪律」「字体资产」) Chinese stays on the system face (苹方 / 微软雅黑, nothing to download);
+     letters and figures come from one bundled Latin face (fonts.css, Latin range only, so it never touches a Chinese glyph).
+     Figures in charts, counts and badges use it with tabular-nums instead of a code font. */
+  --font-latin: "SA Latin";
+  --font-sans: var(--font-latin), -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     "Noto Sans CJK SC", "Segoe UI", sans-serif;
-  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "New York", "Iowan Old Style", Georgia, serif;
+  --font-num: var(--font-sans);
+  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "SimSun", "New York", "Iowan Old Style", Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --serif: var(--font-serif);
   --fs-2xs: 11px; --fs-xs: 12px; --fs-s: 13px; --fs-m: 15px; --fs-l: 18px; --fs-xl: var(--fs-l); --fs-hero: 28px;

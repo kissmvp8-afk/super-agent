@@ -157,7 +157,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .warning { background: color-mix(in srgb, var(--wait) 12%, var(--glass-strong)); color: color-mix(in srgb, var(--wait) 80%, var(--text)); border-radius: var(--r-s); }
 
 /* ---- the big progress bar: fills smoothly; the part being worked on breathes slowly ---- */
-.big-progress-percent { font-family: var(--font-sans); font-size: var(--fs-hero); font-weight: 300; letter-spacing: -1px;
+.big-progress-percent { font-family: var(--font-sans); font-size: var(--fs-hero); font-weight: 400; letter-spacing: -1px;
   color: var(--text); }
 .big-progress-bar { gap: 5px; height: 14px; padding: 3px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--soft) 70%, transparent);
   box-shadow: inset 0 1px 2px rgba(60, 45, 30, .06); }

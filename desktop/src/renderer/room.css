@@ -10,7 +10,7 @@
 /* who said it: the floor's number in its colour, then its name (and which AI) */
 .room-floor { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .room-level { display: inline-grid; place-items: center; min-width: 22px; height: 18px; padding: 0 4px; border-radius: var(--r-xs);
-  font: 700 var(--fs-2xs)/1 var(--font-mono); color: var(--panel); background: var(--floor-c); }
+  font: 700 var(--fs-2xs)/1 var(--font-num); color: var(--panel); background: var(--floor-c); }
 .hub-msg.floor { align-self: flex-start; padding: 2px 2px; }
 .hub-msg.floor .hub-msg-head { justify-content: flex-start; }
 .hub-msg.floor.asks { align-self: stretch; max-width: none; }
@@ -35,7 +35,7 @@
 .mention-item { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0;
   border-radius: var(--r-s); background: none; color: var(--text); font: inherit; font-size: var(--fs-s); text-align: left; cursor: pointer; }
 .mention-item.on, .mention-item:hover { background: color-mix(in srgb, var(--floor-c) 11%, var(--soft)); }
-.mention-badge { display: grid; place-items: center; height: 22px; border-radius: var(--r-xs); font: 700 var(--fs-2xs)/1 var(--font-mono); color: var(--panel); background: var(--floor-c); }
+.mention-badge { display: grid; place-items: center; height: 22px; border-radius: var(--r-xs); font: 700 var(--fs-2xs)/1 var(--font-num); color: var(--panel); background: var(--floor-c); }
 .mention-note { font-size: var(--fs-xs); color: var(--muted); }
 
 /* the decision card (2026-12-11 用户：照 Claude 的决定卡片；推荐也标清楚). One line per option: the option in bold, what happens
@@ -43,8 +43,8 @@
 .decision-card.room-card { gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--panel);
   box-shadow: var(--rim), var(--shadow-1); }
 .decision-card.room-card .tag { font-size: var(--fs-xs); color: var(--muted); }
-.decision-card.room-card .question { font-size: var(--fs-m); font-weight: 600; line-height: 1.55; color: var(--text); }
-.decision-card.room-card .decision-why { font-size: var(--fs-s); line-height: 1.55; color: var(--muted); }
+.decision-card.room-card .question { font-size: var(--fs-m); font-weight: 600; line-height: 1.6; color: var(--text); }
+.decision-card.room-card .decision-why { font-size: var(--fs-s); line-height: 1.6; color: var(--muted); }
 .decision-card.room-card .decision-why b { color: var(--ok); font-weight: 600; }
 .decision-options { display: grid; gap: 6px; margin-top: 2px; }
 .decision-card.room-card .decision-option { display: block; }
@@ -121,7 +121,7 @@
 .room-face { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-left: -3px; padding: 0; border: 0;
   border-radius: var(--r-pill); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-s); cursor: pointer; }
 .room-face:first-child { margin-left: 0; }
-.room-face-pic { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font: 700 var(--fs-2xs)/1 var(--font-mono);
+.room-face-pic { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font: 700 var(--fs-2xs)/1 var(--font-num);
   color: var(--panel); background: var(--floor-c, var(--ink-soft)); box-shadow: 0 0 0 2px var(--bg); }
 .room-face.coord .room-face-pic { font: 600 var(--fs-s)/1 var(--font-serif, serif); }
 .room-face.on { margin-left: 4px; padding-right: 10px; background: color-mix(in srgb, var(--floor-c) 12%, transparent); }
@@ -136,7 +136,7 @@
 .room-face:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* a speaker's face on the left of its words */
-.room-ava { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font: 700 var(--fs-xs)/1 var(--font-mono);
+.room-ava { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font: 700 var(--fs-xs)/1 var(--font-num);
   color: var(--panel); background: var(--floor-c, var(--ink-soft)); }
 .room-ava.coord { font: 600 var(--fs-m)/1 var(--font-serif, serif); }
 .hub-msg.has-ava { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 12px; align-content: start; max-width: 88%; }
@@ -233,3 +233,27 @@
 @keyframes room-name-in { from { opacity: 0; translate: -4px 0; } to { opacity: 1; translate: 0 0; } }
 @keyframes room-note-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes scene-open { from { opacity: 0; clip-path: inset(0 0 100% 0 round var(--r-s)); } to { opacity: 1; clip-path: inset(0 0 0 0 round var(--r-s)); } }
+
+/* 幕后（2026-12-12）：各层内部、AI 和 AI、专家和专家之间的来往。一行淡色的线，点开才看全文；不是在问你，所以没有头像、没有气泡色 */
+.room-backstage { align-self: stretch; min-width: 0; padding-left: 46px; }
+.room-bs-line { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; padding: 3px 8px 3px 0; border: 0; border-radius: var(--r-xs); background: transparent;
+  color: var(--muted); font-size: var(--fs-xs); text-align: left; cursor: pointer; transition: color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease); }
+.room-bs-line:hover { color: var(--ink-soft); background: color-mix(in srgb, var(--soft) 60%, transparent); }
+.room-bs-line:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.room-bs-tag { flex: none; padding: 0 7px; border: 1px dashed var(--line); border-radius: var(--r-pill); }
+.room-bs-floor { flex: none; color: var(--floor-c); font-weight: 600; }
+.room-bs-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); }
+.room-bs-count { flex: none; margin-left: auto; }
+.room-bs-chev { flex: none; width: 6px; height: 6px; margin: 0 2px 2px 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg); transition: transform var(--motion-base) var(--ease); }
+.room-backstage.open .room-bs-chev { transform: rotate(225deg); margin-bottom: -2px; }
+.room-bs-body { display: grid; gap: 8px; margin: 6px 0 2px 2px; padding: 4px 0 4px 12px; border-left: 1.5px dashed color-mix(in srgb, var(--floor-c, var(--line)) 45%, var(--line)); }
+.room-backstage .room-bs-body { --floor-c: var(--line); }
+.room-backstage:has(.t-research) .room-bs-body { --floor-c: var(--accent); }
+.room-backstage:has(.t-writing) .room-bs-body { --floor-c: var(--pool-1); }
+.room-backstage:has(.t-build) .room-bs-body { --floor-c: var(--pool-3); }
+.room-bs-said { min-width: 0; font-size: var(--fs-xs); line-height: 1.6; color: var(--ink-soft); }
+.room-bs-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; color: var(--muted); }
+.room-bs-who b { color: var(--ink-soft); font-weight: 600; }
+.room-bs-who em { padding: 0 6px; border-radius: var(--r-pill); font-style: normal; font-size: var(--fs-2xs); background: var(--soft); }
+.room-bs-said p { margin: 1px 0 0; overflow-wrap: anywhere; }
