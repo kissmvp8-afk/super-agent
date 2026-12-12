@@ -55,7 +55,7 @@ test('a short lead-in before a cited fact passes; a comparison or a conclusion s
 
 test('environment and library names with digits pass the writing check; a refusal quotes the spot', () => {
   const data = { facts: { F1: 'x' }, factInfo: {}, sources: [] };
-  const ok = '本文以 PPO 在 CartPole-v1 上训练，比较 SB3、Stable-Baselines3 与 RL Baselines3 Zoo，做了两轮实验（{{F1}}），另见 LunarLander-v2。';
+  const ok = '本文以 PPO 在 CartPole-v1 上训练，比较 SB3、Stable-Baselines3 与 RL Baselines3 Zoo，做了两轮实验（{{F1}}），第一轮和第二轮都用同一脚本，两轮都达标，另见 LunarLander-v2。';
   assert.equal(paper.checkBody(ok, data), ok);
   assert.throws(() => paper.checkBody('学习率为 0.0003。', data), /「学习率为 0\.0003。」里的「0\.0003」/);
   assert.throws(() => paper.checkBody('一共训练了五十轮。', data), /「五十轮」/);

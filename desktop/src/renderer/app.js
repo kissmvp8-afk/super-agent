@@ -1821,6 +1821,14 @@
     const quoted = d.paper ? line.match(/「([^」]{2,120})」/) : null;
     return quoted ? quoted[1] : line;
   }
+  // A chapter the person already signed off keeps its REVIEW verdict (the sign-off covers exactly those sentences), so it is no
+  // longer waiting for them; before this every finished chapter still read 等你核对.
+  function docNeedsReview(c) {
+    const decision = c.proof?.decision;
+    if (!decision || decision === 'ALLOW') return false;
+    if (decision !== 'REVIEW' || !c.signoff) return true;
+    return !c.proof.results.filter(r => r.decision === 'REVIEW').every(r => (c.signoff.clauses || []).includes(r.text));
+  }
   async function renderDocument(action = 'view', input) {
     const id = documentOpen;
     if (!id) return;
@@ -1856,7 +1864,7 @@
       if (d.paper && Array.isArray(d.paper.sections) && d.paper.sections.length) {
         const total = d.paper.sections.length;
         const doneCount = d.paper.sections.filter(c => c.reviewer).length;
-        const needCount = d.paper.sections.filter(c => c.proof?.decision && c.proof.decision !== 'ALLOW').length;
+        const needCount = d.paper.sections.filter(docNeedsReview).length;
         const prog = el('div', 'doc-progress');
         const meta = el('div', 'doc-progress-meta');
         meta.append(
@@ -1976,7 +1984,7 @@
         }
         const secWrap = el('div', 'doc-sections');
         for (const [idx, c] of d.paper.sections.entries()) {
-          const needsReview = Boolean(c.proof?.decision && c.proof.decision !== 'ALLOW');
+          const needsReview = docNeedsReview(c);
           const row = el('details', 'doc-section' + (needsReview ? ' needs-review' : ''));
           const sum = el('summary');
           const badgeText = needsReview ? '等你核对' : c.reviewer ? '已复核' : c.body ? '待独立复核' : '待写作';

@@ -278,8 +278,9 @@ const STRUCTURAL_NUMBERS = new RegExp([
   // (SB3, Stable-Baselines3, RL Baselines3 Zoo). A real run (2026-12-11) had its abstract refused three times for these.
   '\\b[A-Z][A-Za-z0-9]*(?:-[A-Z][A-Za-z0-9]*)*-v[0-9]{1,2}\\b',
   '\\b(?:SB3|Stable-?Baselines3|Baselines3|Python\\s?3|MuJoCo\\s?[23]|Atari\\s?2600)\\b',
-  // A count of experiment runs (两轮实验、一轮复现) names the study's structure; the runs' results are still {{F}} facts.
-  '[一两二三四五六七八九十]\\s*(?:轮|次)\\s*(?=实验|测试|复现|对照|评估|训练|运行)',
+  // Which run and how many runs (第一轮、两轮实验、两轮都) name the study's structure; the runs' results are still {{F}} facts.
+  '第\\s*[一二三四五六七八九十]+\\s*(?:章|节|部分|阶段|类|种|层|组|步|轮|次)',
+  '[一两二三四五]\\s*(?:轮|次)\\s*(?=实验|测试|复现|对照|评估|训练|运行|都|中|里|的)',
 ].join('|'), 'g');
 
 function checkBody(body, data) {
@@ -585,8 +586,9 @@ function filesFor(s) {
     if (!c.author || !c.reviewer || c.author === c.reviewer) throw new Error('「' + c.title + '」还没有完成独立复核');
     const problem = checkReview({ pass: c.reviewPass ?? c.pass ?? true, note: c.review, sourceChecks: c.sourceChecks }, [c.body,...(c.captions||[])].join('\n'), data);
     if (problem) throw new Error('「' + c.title + '」的引文需要重新核查：' + problem);
-    const gate=proof.assess({...c,reviewPass:c.reviewPass ?? c.pass,captions:[...(c.captions||[]),...(s.paper.captions||[])]},data,{heading:title});
-    if (!proof.accepted(c,gate,title)) throw new Error(proof.feedback(gate));
+    // The gate reads the same heading the chapter was signed off against (the goal's first line), not the printed title.
+    const gate=proof.assess({...c,reviewPass:c.reviewPass ?? c.pass,captions:[...(c.captions||[]),...(s.paper.captions||[])]},data,{heading:proofHeading(s)});
+    if (!proof.accepted(c,gate,proofHeading(s))) throw new Error(proof.feedback(gate));
     if (c.proofIdentity && c.proofIdentity!==gate.identity) throw new Error('材料有变动，请按当前证据重新核查这一章');
     const isAbstract = /^(?:摘要|abstract)$/i.test(c.title.trim()) && i === 0;
     const isAppendix = /^(?:附录|appendix)/i.test(c.title.trim());
