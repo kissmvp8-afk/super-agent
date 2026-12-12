@@ -108,10 +108,16 @@
   const button = (text, cls, onClick, disabled = false) => { const b = el('button', cls, text); b.type = 'button'; b.disabled = disabled; b.addEventListener('click', onClick); return b; };
   const VERDICT = { tune: '留在这一层接着调', survey: '回调研层', floor: '回到别的楼层', stop: '先停下，重新定目标' };
   const span = rounds => { const a = Math.min(...rounds), b = Math.max(...rounds); return a === b ? '第 ' + a + ' 轮' : '第 ' + a + '–' + b + ' 轮'; };
-  const bestWords = best => {
+  // The acceptance thresholds name the round, not whichever metric the script wrote first (the 3rd CartPole run headed its best
+  // round with the default group's number while the gate was on another metric).
+  const bestWords = (best, thresholds = []) => {
     if (!best) return '还没有成绩';
-    const keys = Object.keys(best.metrics || {}).slice(0, 2);
-    const vals = keys.map(k => k + ' ' + num(best.metrics[k]) + (best.gap && typeof best.gap[k] === 'number' ? (best.gap[k] > 0 ? '（离门槛差 ' + num(best.gap[k]) + '）' : '（过了门槛）') : ''));
+    const metrics = best.metrics || {};
+    const gated = (thresholds || []).filter(t => t && Object.hasOwn(metrics, t.key));
+    const keys = gated.length ? gated.map(t => t.key).slice(0, 2) : Object.keys(best.gap || {}).filter(k => Object.hasOwn(metrics, k)).slice(0, 2);
+    const label = k => (gated.find(t => t.key === k) || {}).label || k;
+    if (!keys.length) keys.push(...Object.keys(metrics).slice(0, 2));
+    const vals = keys.map(k => label(k) + ' ' + num(metrics[k]) + (best.gap && typeof best.gap[k] === 'number' ? (best.gap[k] > 0 ? '（离门槛差 ' + num(best.gap[k]) + '）' : '（过了门槛）') : ''));
     return '最好是第 ' + best.round + ' 轮' + (vals.length ? '：' + vals.join('，') : '');
   };
 
@@ -204,7 +210,7 @@
       const row = el('div', 'rs-cycle' + (c === list[list.length - 1] ? ' now' : ''));
       const top = el('div', 'rs-cycle-top');
       top.append(el('b', '', c.n === 0 ? '接手前' : '第 ' + c.n + ' 个大循环'), el('span', 'muted', c.rounds.length ? span(c.rounds) : '还没开始'));
-      row.append(top, el('p', '', bestWords(c.best)));
+      row.append(top, el('p', '', bestWords(c.best, v.roadmap?.thresholds)));
       if (c.reason || c.verdict || c.review) {
         const why = el('details', 'rs-cycle-more');
         why.append(el('summary', '', '为什么回头：' + (c.reason || '看会审记录')));

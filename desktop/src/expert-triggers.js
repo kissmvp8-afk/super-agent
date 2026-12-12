@@ -25,4 +25,18 @@ function mentions(text, trigger) {
   return false;
 }
 
-module.exports = { mentions };
+// An advice item tied to a situation (submitting a paper, human subjects…) is a reminder only where that situation is in play.
+// The 3rd CartPole run listed 伦理批件 and 双盲 among a training round's delivery advice. Each topic: the words that mark an
+// item as belonging to it, and the words in the goal (or the floor) that bring it in.
+const SITUATIONS = [
+  { item: /双盲|匿名化|投稿|顶会|期刊|署名|预印本|审稿|Paper Checklist|OpenReview|截止时间|Broader Impact|利益冲突/i,
+    goal: ['论文', '投稿', '期刊', '顶会', '稿件', '发表', '审稿', 'paper', 'NeurIPS', 'ICLR', 'ICML', 'CVPR', 'ACL'], templates: ['writing'] },
+  { item: /伦理|批件|受试者|动物实验|知情同意|隐私|涉密|脱敏|DUA/i,
+    goal: ['伦理', '受试者', '患者', '病人', '临床', '医院', '医疗', '动物', '人类', '志愿者', '问卷', '访谈', '隐私', '个人数据', '个人信息', '用户数据', '敏感数据', 'IRB', 'IACUC'] },
+];
+function adviceApplies(text, { goal = '', template = '' } = {}) {
+  const tied = SITUATIONS.filter(s => s.item.test(String(text || '')));
+  return !tied.length || tied.some(s => (s.templates || []).includes(template) || s.goal.some(w => mentions(goal, w)));
+}
+
+module.exports = { mentions, adviceApplies };

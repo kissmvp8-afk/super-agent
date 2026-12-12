@@ -13,7 +13,8 @@ function manifest(protocol, attempts) { return protocol ? plugin(protocol.type).
 
 // Domain-agnostic statistical soundness check for any ML / CV / NLP / systems / robotics experiment:
 // verifies multi-seed replication (>= 3 seeds), computes mean / sample std / 95% CI, and flags potential overfitting or data leakage.
-function checkStatisticalSoundness(runs = [], { metric = 'score', minSeeds = 3, maxTrainEvalGap = 0.25 } = {}) {
+// declaredSeeds: how many seeds a number the script already summed up stands for (it wrote "seeds": [...] but no row per seed).
+function checkStatisticalSoundness(runs = [], { metric = 'score', minSeeds = 3, maxTrainEvalGap = 0.25, declaredSeeds = 0 } = {}) {
   const numeric = v => (typeof v === 'number' || (typeof v === 'string' && v.trim())) && Number.isFinite(Number(v));
   const rows = Array.isArray(runs) ? runs : [];
   const valid = rows.filter(r => r && numeric(r[metric]));
@@ -28,7 +29,9 @@ function checkStatisticalSoundness(runs = [], { metric = 'score', minSeeds = 3, 
     bySeed.get(seed).push(Number(r[metric]));
   }
   if (valid.some(r => !numeric(r.seed) || !Number.isInteger(Number(r.seed)))) warnings.push('部分实验没有可核对的随机种子');
-  if (bySeed.size < minSeeds) warnings.push('随机种子数偏少（仅 ' + bySeed.size + ' 个，建议至少 ' + minSeeds + ' 个独立随机种子以评估方差）');
+  if (bySeed.size < minSeeds && declaredSeeds >= minSeeds)
+    warnings.push('这个指标是 ' + declaredSeeds + ' 个种子汇总后的值，没有每个种子各自的数值，算不出方差和置信区间（评估脚本在 metrics.json 的 runs 里逐个种子写出即可）');
+  else if (bySeed.size < minSeeds) warnings.push('随机种子数偏少（仅 ' + bySeed.size + ' 个，建议至少 ' + minSeeds + ' 个独立随机种子以评估方差）');
   const average = xs => xs.reduce((a,b) => a + b, 0) / xs.length;
   const means = [...bySeed.values()].map(average);
   const mean = means.length ? average(means) : average(valid.map(r => Number(r[metric])));
@@ -46,6 +49,7 @@ function checkStatisticalSoundness(runs = [], { metric = 'score', minSeeds = 3, 
     ok: warnings.length === 0,
     n: valid.length,
     uniqueSeeds: bySeed.size,
+    ...(declaredSeeds > bySeed.size ? { declaredSeeds } : {}),
     mean: Number(mean.toFixed(6)),
     std: std == null ? null : Number(std.toFixed(6)),
     ci95: ci95 == null ? null : Number(ci95.toFixed(6)),

@@ -378,13 +378,14 @@ class FloorTickets {
   }
   // A ticket the receiving floor cannot do as written (it lacks a name, a version, a path the asking floor has): it goes back to
   // the floor that asked, with what is missing, and that floor fills it in and asks again. Never a question for the person.
-  sendBack(folder, t, why = t.decision) {
+  sendBack(folder, t, why = t.decision, next = '请补上缺的信息再递一次') {
     t.status = 'declined';
     t.needsUser = false;
     t.returned = true;
     delete t.retryAt;
     delete t.needsMaterial;
-    t.decision = '收单层退回补齐：' + (words(why) || '没能定出可执行的步骤') + '。请申请层补上所缺信息后重新递单。';
+    const reason = (words(why) || '没能定出可执行的步骤').replace(/[。.；;，,\s]+$/, '');
+    t.decision = (t.from === t.to ? '没查成，' : '先退回来，') + reason + '。' + next + '。';
     this.receipt(folder, this.floors.floor(folder, t.from), t);
   }
   // Tickets an earlier version put in front of the person (确认递单 / 补充说明 / 导入文献): settled between the floors now. One
@@ -485,7 +486,7 @@ class FloorTickets {
             t.needsUser = false;
             t.chosen = false;
             t.retryAt = Date.now() + 60000;
-          } else this.sendBack(folder, t, t.decision + '（没找到能合法读取的开放全文，请申请层换检索方向或先用已有资料推进）');
+          } else this.sendBack(folder, t, t.decision, '可以换个检索方向，或先用手头的资料往下做');
         } else if (!t.chosen && !e.aborted && !/取消|拒绝/.test(t.decision) && /预算|超支|批准|付费|租机/.test(t.decision)) {
           t.status = 'asked';
           t.needsUser = true;
