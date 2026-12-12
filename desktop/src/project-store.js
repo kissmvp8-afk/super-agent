@@ -8,6 +8,7 @@ const { writeStateJson } = require('./state-json');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const designChat = require('./design-chat');
 
 const MAX_BRIEF_CHARS = 16000;
 const MAX_MEMORY_LINES = 200;
@@ -64,6 +65,7 @@ function defaultProject() {
     supplements: {},   // request id -> original messages, retained after the chat log rolls over
     fastLanes: {},     // request id -> true: a small change that goes straight to 小改动快车道 (no outline)
     snoozes: {},       // request id -> { until, at, days, title }: set aside by 「这条先放 3 天」 (request-snooze.js)
+    designReceipts: [], // unacknowledged design outbox operations; never evicted with the rolling conversation
     rollingSummary: '',
     held: [],          // reports kept while the person is away; one summary when they are back (report-digest.js)
     cardsPushed: null, // 待你处理 already sent as a card, id -> last seen (card-push.js); null until the project is first looked at
@@ -356,8 +358,24 @@ class ProjectStore {
     return this.get(folder);
   }
 
+  pendingDesign(folder, op) { return designChat.receipt(this._ensure(folder), op); }
+
+  acknowledgeDesign(folder, op) {
+    if (!this.pendingDesign(folder, op)) return;
+    designChat.acknowledge(this._ensure(folder), op);
+    this.save(true);
+  }
+
   appendMessage(folder, entry) {
+    const original = designChat.original(folder, entry);
+    if (original) return original;
     const p = this._ensure(folder);
+    const op = designChat.operation(entry.designOperation);
+    if (op) {
+      const receipt = designChat.receipt(p, op);
+      if (receipt) { this.save(true); return p.messages.find(m => m.id === receipt.id) || {id: receipt.id}; }
+      designChat.reserve(p, op);
+    }
     const text = cleanMultiline(entry.text || '', entry.role === 'user' ? 20000 : 4000);
     if (!text) return null;
     if (entry.dedupeKey && p.messages.some(m => m.dedupeKey === entry.dedupeKey || m.covers?.includes(entry.dedupeKey))) return null;
@@ -386,6 +404,7 @@ class ProjectStore {
       ...(Array.isArray(entry.covers) && entry.covers.length ? { covers: entry.covers.slice(0, 30).map(k => clean(String(k), 120)) } : {}),
     };
     p.messages.push(msg);
+    if (op) designChat.remember(p, op, msg.id);
     // Rolling self-preserving context: compress oldest messages into rollingSummary when exceeding MAX_MESSAGES.
     if (p.messages.length > MAX_MESSAGES) {
       const protectedIds = new Set(p.messages.filter(m => m.routeAsk && !m.routeAnswered).flatMap(m => [m.id, m.routeAsk.message]));
@@ -402,7 +421,7 @@ class ProjectStore {
       const merged = [p.rollingSummary, snippets].filter(Boolean).join(' | ');
       p.rollingSummary = merged.length > MAX_ROLLING_SUMMARY ? '……' + merged.slice(-(MAX_ROLLING_SUMMARY - 2)) : merged;
     }
-    this.save();
+    this.save(Boolean(op));
     return msg;
   }
 
@@ -746,6 +765,7 @@ function load(file) {
       if (!sn || !Number.isFinite(sn.until) || !/^[a-z0-9][\w-]{0,79}$/i.test(id) || Object.hasOwn(Object.prototype, id)) continue;
       base.snoozes[id] = { until: sn.until, at: Number(sn.at) || null, days: Number(sn.days) || null, title: clean(sn.title || '', 60) };
     }
+    base.designReceipts = designChat.clean(entry.designReceipts);
     base.rollingSummary = clean(entry.rollingSummary || '', MAX_ROLLING_SUMMARY);
     base.held = (Array.isArray(entry.held) ? entry.held : [])
       .filter(h => h && typeof h.text === 'string' && typeof h.kind === 'string')

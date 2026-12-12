@@ -28,7 +28,7 @@ function setup(t, extra = {}) {
     floors = new FloorStore(path.join(dir, 'floors.json')),
     attachments = new AttachmentStore(path.join(dir, 'attachments'));
   let picks = 0;
-  const result = register({
+  const options = {
     handle: (key, fn) => {
       handlers[key] = fn;
     },
@@ -53,9 +53,11 @@ function setup(t, extra = {}) {
     floors,
     attachments,
     send: () => {},
+    turn: async () => {},
     ...extra,
-  });
-  return { ...result, dir, folder, other, image, handlers, projectStore, floors, attachments, picks: () => picks };
+  };
+  const result = register(options);
+  return { ...result, dir, folder, other, image, handlers, projectStore, floors, attachments, picks: () => picks, options };
 }
 const add = (x, op = 'add-first', rest = {}) =>
   x.handlers['design:add']({ folder: x.folder, source: 'file', name: '海报', op, ...rest });
@@ -308,4 +310,94 @@ test('chat previews return bounded thumbnails while archiving keeps the complete
     op: 'full-original',
   });
   assert.equal(saved.designs[0].versions[0].options[0].image, inspect(original).image);
+});
+for (const owner of ['coordinator', 'floor']) test(`${owner} outbox survives a failed link, 65 newer messages and a restart`, async t => {
+  const x = setup(t);
+  const id = owner === 'floor' ? x.floors.add(x.folder, [{template: 'build', name: '设计层'}])[0] : null;
+  x.archive.add(x.folder, {op: 'crash-publication', name: '海报'}, PNG, id ? 'floor:' + id : 'user');
+  x.archive.link = () => { throw new Error('interrupted after durable chat save'); };
+  assert.match(x.recover(x.folder).issue, /暂未同步/);
+  const oldId = (id ? x.floors.floor(x.folder, id).chat : x.projectStore.get(x.folder).messages)[0].id;
+  for (let n = 0; n < 65; n++) {
+    if (id) x.floors.say(x.folder, id, {role: 'user', text: '普通话 ' + n});
+    else x.projectStore.appendMessage(x.folder, {role: 'user', text: '普通话 ' + n});
+  }
+  const projectStore = new ProjectStore(x.projectStore.file), floors = new FloorStore(x.floors.file);
+  const restored = register({...x.options, projectStore, floors});
+  // Exactly the recovery entry called by project:hub; no design:list action is necessary.
+  const view = restored.recover(x.folder);
+  assert.equal(view.issue, undefined);
+  assert.equal(restored.archive.read(x.folder).events[0].messageId, oldId);
+  assert.equal((id ? floors.floor(x.folder, id).chat : projectStore.get(x.folder).messages).length, 60);
+  assert.equal(projectStore.pendingDesign(x.folder, 'crash-publication'), undefined);
+  assert.equal(floors.pendingDesign(x.folder, 'crash-publication'), undefined);
+  restored.recover(x.folder);
+  assert.equal(restored.archive.read(x.folder).events[0].messageId, oldId);
+});
+test('pin feedback calls the normal turn once with its owning floor and durable original message', async t => {
+  const calls = [];
+  const x = setup(t, {turn: async input => {
+    calls.push(input);
+    return require('../src/design-chat').run(input.folder, input.message, async () => {
+      await Promise.resolve();
+      const mine = x.floors.say(input.folder, input.floor, {role: 'user', text: input.text});
+      assert.equal(mine.id, input.message.id);
+      x.floors.say(input.folder, input.floor, {role: 'floor', text: '这一层已收到意见'});
+    });
+  }});
+  const [id] = x.floors.add(x.folder, [{template: 'build', name: '设计层'}]);
+  const r = x.archive.add(x.folder, {op: 'owned-design', name: '海报'}, PNG, 'floor:' + id).result;
+  x.recover(x.folder);
+  const input = {folder: x.folder, ...r, op: 'owned-opinion', x: .2, y: .3, text: '留白足够吗？'};
+  await Promise.all([x.handlers['design:pin'](input), x.handlers['design:pin'](input)]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].floor, id);
+  assert.equal(x.floors.floor(x.folder, id).chat.filter(m => m.role === 'user').length, 1);
+  assert.equal(x.floors.floor(x.folder, id).chat.at(-1).text, '这一层已收到意见');
+  assert.equal(x.archive.read(x.folder).events.at(-1).turn, 'done');
+});
+test('reopening dispatches unclaimed feedback; claimed or failed feedback is explained without replaying actions', async t => {
+  let calls = 0;
+  const x = setup(t, {turn: async () => { calls++; throw new Error('/private/secret native failure'); }});
+  const r = (await add(x)).result;
+  x.archive.pin(x.folder, {...r, op: 'pending-feedback', x: 0, y: 0, text: '意见'});
+  const restored = register(x.options);
+  restored.recover(x.folder);
+  for (let n = 0; n < 30 && restored.archive.read(x.folder).events.at(-1).turn !== 'failed'; n++) await new Promise(setImmediate);
+  assert.equal(calls, 1);
+  assert.equal(restored.archive.read(x.folder).events.at(-1).turn, 'failed');
+  assert.match(restored.recover(x.folder).issue, /回到对话/);
+  assert.ok(!restored.recover(x.folder).issue.includes('private'));
+  x.archive.pin(x.folder, {...r, op: 'claimed-feedback', x: 0, y: 0, text: '可能已经执行'});
+  x.archive.link(x.folder, 'claimed-feedback', 'c-123456789012');
+  x.archive.turn(x.folder, 'claimed-feedback', 'running');
+  const restarted = register(x.options);
+  assert.match(restarted.recover(x.folder).issue, /回到对话/);
+  await new Promise(setImmediate);
+  assert.equal(calls, 1, 'a crashed claimed turn must not repeat permissioned or other consequential actions');
+});
+test('automatic capture surfaces archive quota/write failures to its caller while preserving delivery', async t => {
+  const x = setup(t, {worker: {workspace: () => ({base: () => ({commit: 'a'.repeat(40)}),
+    changesBetween: async () => ({files: [{status: 'A', path: 'poster.png'}]}), blob: async () => PNG})}});
+  x.archive.add = () => { throw new Error('此项目已达到容量上限'); };
+  await assert.rejects(x.captureModule({folder: x.folder, request: 'req', module: 0,
+    model: {commit: 'b'.repeat(40), files: ['poster.png']}}), /没有存好.*容量/);
+  assert.deepEqual(fs.readdirSync(x.folder), []);
+});
+test('recovery can retry after a full 16-operation queue drains; admission failure does not latch scheduling', async t => {
+  let release, calls = 0;
+  const gate = new Promise(resolve => { release = resolve; });
+  const x = setup(t, {dialog: {showOpenDialog: async () => { await gate; return {canceled: true, filePaths: []}; }},
+    turn: async () => { calls++; }});
+  const r = x.archive.add(x.folder, {op: 'queue-design', name: '海报'}, PNG).result;
+  x.archive.pin(x.folder, {...r, op: 'queue-feedback', x: 0, y: 0, text: '意见'});
+  const queued = Array.from({length: 16}, (_, n) => add(x, 'waiting-file-' + n));
+  assert.doesNotThrow(() => x.recover(x.folder));
+  assert.equal(calls, 0);
+  release();
+  await Promise.all(queued);
+  x.recover(x.folder);
+  for (let n = 0; n < 30 && !calls; n++) await new Promise(setImmediate);
+  assert.equal(calls, 1);
+  assert.equal(x.archive.read(x.folder).events.find(e => e.op === 'queue-feedback').turn, 'done');
 });

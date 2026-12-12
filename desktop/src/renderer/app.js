@@ -308,7 +308,7 @@
   // In a project the main area shows what matters most in its kind of work (experiment curves, module capsules, the manuscript) and
   // the chat room becomes a rail on its right. Only in a window wide enough for both, and only when there is something to draw.
   // var, not let: renderMain runs before the lines below on start-up
-  var stageView = null, stageItems = [], stageOn = false, designData = [], designFolder = null, designFocus = null, designIssue = null;
+  var stageView = null, stageItems = [], stageOn = false, designData = [], designFolder = null, designFocus = null, designIssue = null, designJump = null;
   var stageRoom = window.matchMedia('(min-width: 1100px)');
   function syncStage() {
     if (!window.Stage || !$('stage')) return;
@@ -359,6 +359,7 @@
         if (!id || state.project?.folder !== folder) return;
         const node = ui.projectHub.querySelector('[data-id="' + CSS.escape(id) + '"]');
         if (!node) { showToast('这句已不在最近的对话里，图钉上的文字仍保留着。'); return; }
+        designJump = {folder, id, until: performance.now() + window.Motion.ms('slow', 3)};
         node.scrollIntoView({block: 'center'});node.classList.remove('dw-highlight');void node.offsetWidth;node.classList.add('dw-highlight');
       }, open: ref => { if (state.project?.folder === folder) openDesign(ref); },
     };
@@ -7841,6 +7842,12 @@
       } else ui.chatScroll.scrollTop = scrollTop;
       // Finish the redraw before the next paint; a delayed frame could scroll a different project or flash an unanimated bubble.
       window.TalkIn?.play(stream, before, 'hub:' + folder, [ui.messages], ui.chatScroll);
+      const focusedDesignMessage = window.DesignWall?.focusTarget(designJump, folder, performance.now());
+      if (focusedDesignMessage) {
+        const target = stream.querySelector('[data-id="' + CSS.escape(focusedDesignMessage) + '"]');
+        target?.classList.add('dw-highlight');
+        target?.scrollIntoView({block: 'center'});
+      }
       return;
     }
 

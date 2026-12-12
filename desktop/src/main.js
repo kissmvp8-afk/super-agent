@@ -2702,6 +2702,7 @@ function registerActions() {
   const knownFolder = folder => typeof folder === 'string' && settings.projects.includes(folder) && directoryExists(folder);
   designs = require('./design-actions').register({handle, root: path.join(app.getPath('userData'), 'designs'), nativeImage,
     projectInfo, knownFolder, dialog, getWindow: () => window, projectStore, floors: building.floors, attachments, send, worker, artifacts,
+    turn: ({folder, text, floor, message}) => coordinatorTurn({folder, name: path.basename(folder)}, text, null, floor, null, message),
     log: (kind, meta) => diagnosticsLog.record(kind, {meta})});
 
   // Every request of a project folder, finished or not, with what the projects list shows of it.
@@ -2950,7 +2951,7 @@ function registerActions() {
       name: path.basename(folder) || folder,
       ...p,
       messages: projectMessages(folder),
-      ...(() => { try { return {designs: designs?.archive.read(folder).designs || []}; } catch { return {designs: [], designError: '设计稿暂时读不到，请重开项目后再试。'}; } })(),
+      ...(() => { try { const recovered = designs?.recover(folder); return {designs: recovered?.designs || [], designError: recovered?.issue || null}; } catch { return {designs: [], designError: '设计稿暂时读不到，请重开项目后再试。'}; } })(),
       archived: Boolean(ideas.archived(projectId(folder))),
       busy: coordRunning.has(folder),
       liveProgress, overview,
@@ -3089,7 +3090,7 @@ function registerActions() {
     return { kept };
   });
 
-  async function coordinatorTurn(project, text, images, floor = null, ref = null) {
+  async function coordinatorTurn(project, text, images, floor = null, ref = null, originalMessage = null) {
     const cleanText = typeof text === 'string' ? text.trim() : '';
     if (!cleanText) throw new Error('请先写下你想做什么');
     if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
@@ -3097,7 +3098,8 @@ function registerActions() {
     routing.add(project.folder);
     try {
       projectStore.skipRouteQuestions(project.folder);
-      const res = await processTurn(project, cleanText, images, floor, ref, attachmentKey);
+      const res = await require('./design-chat').run(project.folder, originalMessage,
+        () => processTurn(project, cleanText, images, floor, ref, attachmentKey));
       if (res?.created) await offerPrep(project, cleanText, res.created).catch(() => {});
       return res;
     } finally { routing.delete(project.folder); }
@@ -3478,7 +3480,8 @@ function registerActions() {
     // A message typed inside a floor office is already addressed to that floor.
     const open = openForRouting(project.folder, before).filter(r => !floor || floorFor(project.folder, r.id) === floor);
     const pBefore = projectStore.get(project.folder);
-    if ((withImages && !coordinator.isQuestion(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning))) {
+    // A pinned opinion discusses an existing design. Let the usual AI decide its meaning instead of the no-AI new-ticket shortcut.
+    if (!require('./design-chat').feedback(project.folder) && ((withImages && !coordinator.isQuestion(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
       const p = pBefore;
       doing.say('正在判断这是补充还是新需求');
       // When the AI has to say whether this adds to an open request, how many things the sentence holds is asked at the same time
@@ -3763,7 +3766,7 @@ function registerActions() {
       changed();
       return { created: null, reply: null, floorReply, state: appState(), fromMessage: mine };
     }
-    if (!open.length && coordinator.explicitTaskRoute(cleanText, [], quickTuning)) {
+    if (!require('./design-chat').feedback(folder) && !open.length && coordinator.explicitTaskRoute(cleanText, [], quickTuning)) {
       const item = await submitRequest(folder, cleanText, images, f.id, cleanText, null, 'auto');
       changed();
       return { created: item, reply: null, floorReply: null, state: appState() };

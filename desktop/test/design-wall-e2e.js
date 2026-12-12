@@ -7,7 +7,9 @@ const assert = require('node:assert/strict'),
 const { execFileSync, spawn } = require('node:child_process'),
   { _electron, expect } = require('playwright/test');
 const { Settings } = require('../src/settings'),
-  { ProjectStore } = require('../src/project-store');
+  { ProjectStore } = require('../src/project-store'),
+  { FloorStore } = require('../src/floors'),
+  { DesignArchive, inspect } = require('../src/design-archive');
 const DESKTOP = path.resolve(__dirname, '..');
 (async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'design-wall-e2e-')),
@@ -26,7 +28,8 @@ const DESKTOP = path.resolve(__dirname, '..');
     `#!${process.execPath}
 const fs=require('node:fs');if(!process.argv.includes('-p')){console.log('9.9.9 (fake)');process.exit(0);}
 const p=fs.readFileSync(0,'utf8');const marker=p.includes('IDEA_JSON')?'IDEA_JSON':'COORD_JSON';
-console.log('<<<'+marker);console.log(JSON.stringify(marker==='IDEA_JSON'?{kind:'chat',reply:'图片已经收好，可以存成设计稿。'}:{action:'answer',reply:'图片已经收好，可以存成设计稿。'}));console.log(marker+'>>>');
+const reply=p.includes('这一层拍板的 AI')?'设计层已读到图钉意见：留白足够，建议保留当前间距。':'图片已经收好，可以存成设计稿。';
+console.log('<<<'+marker);console.log(JSON.stringify(marker==='IDEA_JSON'?{kind:'chat',reply}:{action:'answer',reply}));console.log(marker+'>>>');
 `,
     { mode: 0o755 }
   );
@@ -207,8 +210,15 @@ console.log('<<<'+marker);console.log(JSON.stringify(marker==='IDEA_JSON'?{kind:
     await page.getByLabel('设计意见', { exact: true }).fill('标题再大一点，保留留白。');
     await page.getByRole('button', { name: '钉上意见', exact: true }).click();
     await expect(page.locator('#project-hub')).toContainText('标题再大一点，保留留白。');
+    await expect(page.locator('.dw-pin-editor')).toHaveCount(0);
+    assert.equal((await page.evaluate(() => window.superAgent.listRequests())).length, 0,
+      'a design opinion must reach the normal AI instead of the direct new-ticket shortcut');
     await expect(page.locator('.dw-pin')).toHaveCount(1);
     await page.locator('.dw-pin').click();
+    await expect(page.locator('#project-hub .dw-highlight')).toContainText('标题再大一点');
+    const highlighted = await page.locator('#project-hub .dw-highlight').elementHandle();
+    await app.evaluate(({BrowserWindow}, folder) => BrowserWindow.getAllWindows()[0].webContents.send('coordinator:changed', {folder}), project);
+    await page.waitForFunction(node => !node.isConnected, highlighted);
     await expect(page.locator('#project-hub .dw-highlight')).toContainText('标题再大一点');
     await page.locator('#project-hub').getByRole('button', { name: '查看 春日海报 v1', exact: true }).last().click();
     await expect(page.locator('.dw-pin.dw-highlight')).toHaveCount(1);
@@ -278,6 +288,42 @@ console.log('<<<'+marker);console.log(JSON.stringify(marker==='IDEA_JSON'?{kind:
     const after = await page.evaluate(async (folder) => window.superAgent.designList({ folder }), project);
     assert.deepEqual(after.designs, before.designs);
     await expect(page.locator('.dw-pin')).toHaveCount(1);
+    assert.deepEqual(fs.readdirSync(project), []);
+    assert.deepEqual(errors, []);
+    phase = '楼层图钉与打开项目恢复';
+    const requestIdsBefore = await page.evaluate(async () => (await window.superAgent.listRequests()).map(r => r.id));
+    assert.deepEqual(await page.evaluate(async () => (await window.superAgent.state()).working), [], 'earlier actionable feedback still waits for native work approval');
+    await app.close();
+    // A delivered floor-owned design and an unclaimed opinion are disk fixtures from BEFORE this process starts. Opening the
+    // project, rather than calling design:list, must publish the opinion and run the actual normal floor AI turn exactly once.
+    const floorStore = new FloorStore(path.join(data, 'floors.json'));
+    const [floorId] = floorStore.add(project, [{template: 'build', name: '设计层'}]);
+    const archive = new DesignArchive(path.join(data, 'designs'), {nativeImage: {createFromBuffer: b => ({
+      isEmpty: () => false, getSize: () => ({width: inspect(b).w, height: inspect(b).h}),
+      resize: () => ({toPNG: () => fs.readFileSync(archive.file(project, inspect(fs.readFileSync(file1)).image + '.thumb.png'))}),
+    })}});
+    const owned = archive.add(project, {op: 'floor-delivery-fixture', name: '楼层海报'}, fs.readFileSync(file1), 'floor:' + floorId).result;
+    const pin = archive.pin(project, {...owned, op: 'pin-before-restart', x: .2, y: .3, text: '留白足够吗？'}).result;
+    await launch();
+    await page.waitForFunction(async () => (await window.superAgent.listFloors()).floors.some(f =>
+      f.chat?.some(m => m.role === 'floor' && m.text.includes('设计层已读到图钉意见'))));
+    let current = new FloorStore(path.join(data, 'floors.json')).floor(project, floorId);
+    assert.equal(current.chat.filter(m => m.role === 'user' && m.design?.pinId === pin.pinId).length, 1);
+    assert.equal(current.chat.filter(m => m.text.includes('设计层已读到图钉意见')).length, 1);
+    assert.equal(archive.read(project).events.find(e => e.op === 'pin-before-restart').turn, 'done');
+    assert.deepEqual(await page.evaluate(async () => (await window.superAgent.listRequests()).map(r => r.id)), requestIdsBefore, 'this floor feedback is a question; it must not create another task');
+    assert.deepEqual(await page.evaluate(async () => (await window.superAgent.state()).working), [], 'no native approval was granted: work must stay stopped');
+    await app.close();
+    await launch();
+    await page.evaluate(() => window.superAgent.projectHub());
+    current = new FloorStore(path.join(data, 'floors.json')).floor(project, floorId);
+    assert.equal(current.chat.filter(m => m.text.includes('设计层已读到图钉意见')).length, 1);
+    assert.equal(current.chat.filter(m => m.role === 'user' && m.design?.pinId === pin.pinId).length, 1);
+    phase = '正常显式任务仍走原路';
+    const normal = await page.evaluate(id => window.superAgent.sendCoordinator('请新增一个离线日历页面', null, id), floorId);
+    assert.ok(normal.created?.id, 'ordinary explicit @floor work still takes the existing direct request path');
+    assert.equal((await page.evaluate(() => window.superAgent.listRequests())).length, requestIdsBefore.length + 1);
+    assert.deepEqual(await page.evaluate(async () => (await window.superAgent.state()).working), [], 'new work still needs native approval');
     assert.deepEqual(fs.readdirSync(project), []);
     assert.deepEqual(errors, []);
     console.log('design-wall-e2e: PASS; 发图 → 存档 → 图钉与聊天互跳 → v2 A/B → 拖拽/键盘对比 → 共用选择 → 重开恢复');

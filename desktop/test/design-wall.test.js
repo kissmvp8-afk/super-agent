@@ -2,7 +2,7 @@
 // DOM-independent wall helpers and the one decision boundary shared by chat, comparison and wall cards.
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const { versions, selection, candidates, choose } = require('../src/renderer/design-wall');
+const { focusTarget, versions, selection, candidates, choose } = require('../src/renderer/design-wall');
 test('version and selection helpers tolerate empty, malformed and oversized records', () => {
   for (const value of [null, undefined, {}, [], { versions: null }]) assert.deepEqual(versions(value), []);
   assert.equal(
@@ -72,4 +72,13 @@ test('all decision entry points share the same in-flight guard and release it af
   delete ctx.busy;
   await choose(ctx, d, v, 'A');
   assert.equal(calls, 4);
+});
+
+test('chat pin focus survives asynchronous redraw only in the same project and within the design motion interval', () => {
+  const target = {folder: 'fiction', id: 'c-1234', until: 100};
+  assert.equal(focusTarget(target, 'fiction', 99), 'c-1234');
+  assert.equal(focusTarget(target, 'fiction', 101), null);
+  assert.equal(focusTarget(target, 'other', 99), null);
+  for (const bad of [null, {}, {...target, until: Infinity}, {...target, id: 'x'.repeat(101)}, {...target, id: '"bad'}])
+    assert.equal(focusTarget(bad, 'fiction', 99), null);
 });

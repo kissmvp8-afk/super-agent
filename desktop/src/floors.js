@@ -18,6 +18,7 @@ const { writeStateJson } = require('./state-json');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const designChat = require('./design-chat');
 
 class FloorError extends Error {}
 
@@ -199,8 +200,24 @@ class FloorStore {
   }
 
   // The floor's own conversation (floor-talk.js): what the user said to this floor and its answers, the last 60 kept.
+  pendingDesign(folder, op) { return designChat.receipt(this._project(folder), op); }
+
+  acknowledgeDesign(folder, op) {
+    if (!this.pendingDesign(folder, op)) return;
+    const p = this._project(folder);
+    if (p) { designChat.acknowledge(p, op); this.save(); }
+  }
+
   say(folder, id, entry) {
-    const f = this.floor(folder, id);
+    const original = designChat.original(folder, entry);
+    if (original) return original;
+    const f = this.floor(folder, id), p = this._project(folder);
+    const op = designChat.operation(entry.designOperation);
+    if (op) {
+      const receipt = designChat.receipt(p, op);
+      if (receipt) { this.save(); return (f.chat || []).find(m => m.id === receipt.id) || {id: receipt.id}; }
+      designChat.reserve(p, op);
+    }
     const msg = { id: 'fc-' + crypto.randomBytes(6).toString('hex'), role: entry.role === 'user' ? 'user' : 'floor',
       text: String(entry.text || '').slice(0, entry.role === 'user' ? 20000 : 4000), at: Date.now(),
       ...(require('./design-archive').ref(entry.design) ? {design: require('./design-archive').ref(entry.design), kind: String(entry.kind || '').slice(0, 32)} : {}),
@@ -208,6 +225,7 @@ class FloorStore {
       ...(typeof entry.attachmentKey === 'string' && /^chat-[0-9a-f-]{36}$/.test(entry.attachmentKey) ? {attachmentKey: entry.attachmentKey} : {}),
       ...(entry.who ? { who: String(entry.who).slice(0, 40) } : {}), ...(entry.request ? { request: String(entry.request).slice(0, 80) } : {}) };
     f.chat = [...(f.chat || []), msg].slice(-60);
+    if (op) designChat.remember(p, op, msg.id);
     this.save();
     return msg;
   }

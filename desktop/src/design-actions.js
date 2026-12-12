@@ -1,6 +1,6 @@
 'use strict';
 // Design IPC, chat outbox and read-only delivery capture. UI never receives an on-disk filename.
-// No action starts work or changes the user's project directory.
+// Pin feedback uses the existing chat turn and its native permission flow. Archive operations never write project files.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -22,6 +22,7 @@ function register({
   send,
   worker,
   artifacts,
+  turn,
   log = () => {},
 }) {
   const archive = new DesignArchive(root, { nativeImage, log });
@@ -152,22 +153,30 @@ function register({
       ...floors.list(folder).flatMap((f) => (f.chat || []).map((m) => ({ ...m, floor: f.id }))),
     ];
   }
+  function targetFloor(folder, event) {
+    const version = archive.read(folder).designs.find(d => d.id === event.design.id)?.versions.find(v => v.n === event.design.n);
+    const target = version?.from?.startsWith('floor:') ? version.from.slice(6) : null;
+    return target && floors.list(folder).find(f => f.id === target && !f.virtual);
+  }
   function publish(folder) {
     let changed = false;
+    for (const event of archive.read(folder).events.filter(e => e.messageId)) {
+      projectStore.acknowledgeDesign(folder, event.op);
+      floors.acknowledgeDesign(folder, event.op);
+    }
     for (const event of archive.read(folder).events.filter((e) => !e.messageId)) {
-      const design = archive.read(folder).designs.find((d) => d.id === event.design.id),
-        version = design?.versions.find((v) => v.n === event.design.n);
-      const target = version?.from?.startsWith('floor:') ? version.from.slice(6) : null;
-      const floor = target && floors.list(folder).find((f) => f.id === target && !f.virtual);
+      const floor = targetFloor(folder, event);
       const entry = {
         role: event.from === 'user' ? 'user' : 'coordinator',
         kind: event.kind,
         text: event.text,
         design: event.design,
         dedupeKey: 'design-' + event.op,
+        designOperation: event.op,
       };
       // A stable outbox receipt makes retries after a crash safe; mutation is already durable before chat publication.
-      let msg = messages(folder).find((m) => m.dedupeKey === entry.dedupeKey);
+      const projectReceipt = projectStore.pendingDesign(folder, event.op), floorReceipt = floors.pendingDesign(folder, event.op);
+      let msg = projectReceipt || floorReceipt;
       if (!msg) {
         msg = floor
           ? floors.say(folder, floor.id, { ...entry, role: event.from === 'user' ? 'user' : 'floor' })
@@ -175,9 +184,11 @@ function register({
       }
       if (msg) {
         // appendMessage historically swallows I/O errors; the outbox must only mark a durable chat receipt.
-        if (floor) floors.save();
+        if (floorReceipt || (!projectReceipt && floor)) floors.save();
         else projectStore.save(true);
         archive.link(folder, event.op, msg.id);
+        projectStore.acknowledgeDesign(folder, event.op);
+        floors.acknowledgeDesign(folder, event.op);
         changed = true;
       }
     }
@@ -186,18 +197,53 @@ function register({
       send('floors:changed', { folder });
     }
   }
+  const activeTurns = new Set(), scheduled = new Set();
+  const turnKey = (folder, op) => folder + '\u0000' + op;
+  async function dispatch(folder) {
+    for (const event of archive.read(folder).events.filter(e => e.messageId && e.turn === 'pending')) {
+      if (!archive.turn(folder, event.op, 'running')) continue;
+      const key = turnKey(folder, event.op);
+      activeTurns.add(key);
+      try {
+        if (typeof turn !== 'function') throw new Error('暂时无法处理意见');
+        await turn({folder, text: event.text, floor: targetFloor(folder, event)?.id || null,
+          message: {id: event.messageId, role: 'user', text: event.text, design: event.design}});
+        archive.turn(folder, event.op, 'done');
+      } catch (error) {
+        log('design-feedback-failed', {message: '意见已保存，回应未完成'});
+        archive.turn(folder, event.op, 'failed');
+      } finally {
+        activeTurns.delete(key);
+        send('coordinator:changed', {folder});
+        send('floors:changed', {folder});
+      }
+    }
+  }
   const view = (folder) => {
     const state = archive.read(folder);
-    return { folder, version: state.version, designs: state.designs };
+    const interrupted = state.events.some(e => e.turn === 'failed' || (e.turn === 'running' && !activeTurns.has(turnKey(folder, e.op))));
+    const unpublished = state.events.some(e => !e.messageId);
+    return { folder, version: state.version, designs: state.designs,
+      ...(interrupted ? {issue: '意见已保存，但有一条回应没有完成。请回到对话确认处理进度，再补充说明。'}
+        : unpublished ? {issue: '设计记录已保存，对话暂未同步。请重新打开项目后再试。'} : {}) };
   };
-  action('design:list', (input) => {
-    const folder = folderOf(input);
-    try {
-      publish(folder);
-    } catch (e) {
-      log('design-chat-retry', { message: '设计记录已保存，对话暂未同步' });
+  // Used by project:hub as well as design:list: reopening a project is sufficient to recover a durable outbox.
+  // A claimed turn is never automatically replayed after a crash; it may already have changed a request or opened a native approval.
+  function recover(folder) {
+    try { publish(folder); } catch { log('design-chat-retry', {message: '设计记录已保存，对话暂未同步'}); }
+    if (!scheduled.has(folder) && archive.read(folder).events.some(e => e.messageId && e.turn === 'pending')) {
+      try {
+        const pending = queue(folder, () => dispatch(folder));
+        scheduled.add(folder);
+        pending.catch(() => log('design-feedback-retry', {message: '意见回应暂未完成'}))
+          .finally(() => scheduled.delete(folder));
+      } catch { log('design-feedback-busy', {message: '正在保存设计，稍后继续处理意见'}); }
     }
     return view(folder);
+  }
+  action('design:list', (input) => {
+    const folder = folderOf(input);
+    return recover(folder);
   });
   action('design:image', (input) => {
     const folder = folderOf(input);
@@ -250,7 +296,7 @@ function register({
   action('design:pin', (input) => {
     const folder = folderOf(input);
     mutation(input);
-    return queue(folder, () => {
+    return queue(folder, async () => {
       let by = 'user';
       if (input.messageId !== undefined) {
         const message = messages(folder).find((m) => m.id === input.messageId);
@@ -268,6 +314,7 @@ function register({
       }
       const saved = archive.pin(folder, input, by);
       publish(folder);
+      await dispatch(folder);
       return { ...view(folder), result: saved.result };
     });
   });
@@ -331,6 +378,7 @@ function register({
         }
       }
       const source = floors.list(folder, [request]).find((f) => f.requests.includes(request));
+      let failed = false;
       for (const c of candidates) {
         const name = (
           (typeof model.name === 'string' && model.name.trim() ? model.name : '模块 ' + (module + 1)) +
@@ -350,12 +398,14 @@ function register({
             source ? 'floor:' + source.id : 'user'
           );
         } catch (e) {
+          failed = true;
           log('design-capture-failed', { message: e.message });
         }
       }
       publish(folder);
+      if (failed) throw new Error('有设计稿没有存好，请检查版本墙的容量，再点「加一版」重试');
     });
   }
-  return { archive, captureModule };
+  return { archive, captureModule, recover };
 }
 module.exports = { register };

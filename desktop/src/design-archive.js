@@ -180,6 +180,7 @@ function normalize(raw) {
       from: matches(FROM, e.from) ? e.from : 'user',
       kind: ['design-version', 'design-pin', 'design-choice'].includes(e.kind) ? e.kind : 'design-version',
       ...(matches(MESSAGE, e.messageId) ? { messageId: e.messageId } : {}),
+      ...(['pending', 'running', 'done', 'failed'].includes(e.turn) ? {turn: e.turn} : {}),
     }));
   return out;
 }
@@ -331,7 +332,7 @@ class DesignArchive {
   }
   event(state, event) {
     // Never discard an unpublished chat receipt to make space. A local failure remains visible and retryable.
-    if (state.events.length >= LIMITS.events) state.events = state.events.filter((e) => !e.messageId);
+    if (state.events.length >= LIMITS.events) state.events = state.events.filter((e) => !e.messageId || ['pending', 'running'].includes(e.turn));
     if (state.events.length >= LIMITS.events) throw new Error('还有设计意见没有同步到对话，请重开项目后再试');
     state.events.push(event);
   }
@@ -483,6 +484,7 @@ class DesignArchive {
           op: input.op,
           design: result,
           kind: 'design-pin',
+          ...(by === 'user' ? {turn: 'pending'} : {}),
           from: by,
           text: d.name + ' v' + v.n + ' ' + o.key + '：' + text,
         });
@@ -511,6 +513,15 @@ class DesignArchive {
       });
       return r;
     });
+  }
+  turn(folder, op, status) {
+    if (!matches(OP, op) || !['running', 'done', 'failed'].includes(status)) throw new Error('意见状态不对');
+    const state = this.read(folder), event = state.events.find(e => e.op === op);
+    if (!event?.messageId || (status === 'running' ? event.turn !== 'pending' : event.turn !== 'running')) return false;
+    event.turn = status;
+    state.version++;
+    this.publish(folder, state);
+    return true;
   }
   link(folder, op, messageId) {
     if (!matches(OP, op) || !matches(MESSAGE, messageId)) return;

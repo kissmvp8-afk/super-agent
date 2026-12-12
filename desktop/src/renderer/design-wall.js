@@ -26,6 +26,10 @@
     n.setAttribute('role', 'alert');
     into.append(n);
   };
+  function focusTarget(value, folder, now) {
+    return value?.folder === folder && typeof value.id === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value.id) &&
+      Number.isFinite(value.until) && Number.isFinite(now) && value.until >= now ? value.id : null;
+  }
   function versions(d) {
     return (Array.isArray(d?.versions) ? d.versions : [])
       .slice(-100)
@@ -580,7 +584,7 @@
         );
     }
   }
-  const api = { versions, selection, candidates, choose, card, picture, importer, draw, chat };
+  const api = { focusTarget, versions, selection, candidates, choose, card, picture, importer, draw, chat };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.DesignWall = api;
 })();
