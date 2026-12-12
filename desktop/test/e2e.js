@@ -1289,7 +1289,7 @@ read answer
       'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
       'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint', 'researchRecord',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',
-      'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'routeChoice', 'routine',
+      'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
       'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
       'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',

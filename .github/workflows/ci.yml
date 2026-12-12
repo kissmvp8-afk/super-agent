@@ -106,6 +106,9 @@ jobs:
           xvfb-run -a node test/floor-steps-e2e.js
           xvfb-run -a node test/deep-research-e2e.js
           xvfb-run -a node test/ownership-e2e.js
+      - name: Room history migration and pagination (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/room-log-e2e.js
       - name: Browser trials, point feedback (Linux)
         if: runner.os == 'Linux'
         run: |

@@ -1270,11 +1270,14 @@
   }
 
   // The floors of the open project; with more than one floor, the requests shown are those of the picked floor.
+  var roomRefreshSeq = 0;
   async function loadFloors() {
     const folder = state.project?.folder;
-    let result;
-    try { result = folder ? await api.listFloors() : null; } catch { /* the project may have closed */ }
-    if (folder !== state.project?.folder) return;
+    const seq = roomRefreshSeq = (roomRefreshSeq || 0) + 1;
+    let result, room;
+    try { [result, room] = folder ? await Promise.all([api.listFloors(), api.roomPage?.(folder, { limit: 60 }).catch(() => null)]) : []; } catch { /* the project may have closed */ }
+    if (folder !== state.project?.folder || seq !== roomRefreshSeq) return;
+    if (room && projectHub?.folder === folder && (room.version || 0) >= (projectHub.room?.version || 0)) projectHub.room = room;
     floorsData = result || { floors: [], templates: {} };
     floorOf.clear();
     for (const f of floorsData.floors) for (const r of f.requests) floorOf.set(r, f);
@@ -1579,16 +1582,41 @@
   // waiting for you as a decision card, and the 递单 floors settled between themselves as one quiet line (层之间自己解决：看得见，不打扰你).
   const ticketWords = { asked: '已递出', accepted: '在办', running: '在办', working: '在办', waiting: '在等', done: '办完了', declined: '没接' };
   const floorAnswered = new Map();   // a floor's card answered here: which option, until the floor's own data moves on
-  function roomFloorEntries() {
-    const out = [];
-    for (const f of floorsData.floors || []) {
-      for (const m of (f.chat || []).slice(-30)) out.push({ at: m.at || 0, key: m.id, floor: f, said: m });
-      for (const t of f.tickets || []) {
-        if (t.to !== f.id) continue;
-        out.push(t.needsUser ? { at: t.at || 0, key: 'ticket:' + t.id, floor: f, ticket: t } : { at: t.at || 0, key: 'handoff:' + t.id, floor: f, handoff: t });
+  var roomHistory;
+  function roomHistoryFor() {
+    const folder = state.project?.folder;
+    if (!roomHistory || roomHistory.folder !== folder) roomHistory = { folder, entries: [], before: null, hasMore: false, loaded: false, busy: false, error: '' };
+    return roomHistory;
+  }
+  function roomRecords() {
+    if (projectHub?.folder !== state.project?.folder) return [];
+    return window.RoomRecords.merge(roomHistoryFor().entries, projectHub?.room?.entries);
+  }
+  async function loadOlderRoom() {
+    const h = roomHistoryFor(), folder = h.folder;
+    if (!folder || h.busy || !api.roomPage) return;
+    const before = h.loaded ? h.before : projectHub?.room?.before;
+    if (!before) return;
+    if (h.entries.length >= window.RoomRecords.LIMIT - 200) { h.error = '这一页消息已经很多了，请重新打开项目再查看近期对话'; renderProjectHub(); return; }
+    h.busy = true; h.error = ''; renderProjectHub();
+    const height = ui.chatScroll.scrollHeight, top = ui.chatScroll.scrollTop;
+    try {
+      const page = await api.roomPage(folder, { before, limit: 100 });
+      if (h !== roomHistory || folder !== state.project?.folder) return;
+      h.entries = window.RoomRecords.merge(page.entries, roomRecords());
+      h.before = page.before; h.hasMore = page.hasMore; h.loaded = true;
+      window.TalkIn?.freshIds('hub:' + folder, page.entries.map(m => m.id));
+    } catch { if (h === roomHistory) h.error = '更早的消息暂时读不到，点一下再试'; }
+    finally {
+      h.busy = false;
+      if (h === roomHistory && folder === state.project?.folder) {
+        renderProjectHub();
+        ui.chatScroll.scrollTop = top + ui.chatScroll.scrollHeight - height;
       }
-      if (f.joint && f.joint.status === 'asked') out.push({ at: f.joint.at || Date.now(), key: 'joint:' + f.joint.id, floor: f, joint: f.joint });
     }
+  }
+  function roomFloorEntries() {
+    const out = roomRecords().map(m => window.RoomRecords.floorEntry(m, floorsData.floors)).filter(Boolean);
     // 幕后 (2026-12-12): what floors, AIs and experts said among themselves, one quiet line each
     for (const t of backstage.threads) {
       const f = (floorsData.floors || []).find(x => x.id === t.floor);
@@ -7748,12 +7776,18 @@
       const before = window.TalkIn?.snap([ui.messages, oldStream]);   // where each bubble stood (talk-in.js)
       const scrollTop = ui.chatScroll.scrollTop, follow = nearChatBottom(ui.chatScroll);
       const stream = el('div', 'hub-stream');
+      const history = roomHistoryFor();
+      if (history.loaded ? history.hasMore : projectHub.room?.hasMore) {
+        const more = button(history.busy ? '正在读取更早的消息…' : '加载更早的消息', 'secondary room-load-earlier', loadOlderRoom);
+        more.disabled = history.busy; stream.append(more);
+      }
+      if (history.error || projectHub.room?.error) stream.append(el('div', 'note', history.error || projectHub.room.error));
       if (!msgs.length && !pend.length && !floorSaid.length) {
         stream.append(el('div', 'note', '在下面的输入框里说就行：新需求会直接记下；问进度、列一串待办，项目总管会在这里回你。句首打 @ 可以直接交给某一层。'));
       } else {
         // the 总管's words and every floor's, in the order they were said (2026-12-11: one chat room)
-        const room = [...msgs.slice(-40).map(m => ({ at: window.TalkBreak.timeOf(m), key: m.id, coord: m })), ...floorSaid]
-          .map((e, i) => ({ ...e, i })).sort((a, b) => (a.at || 0) - (b.at || 0) || a.i - b.i).slice(-60);
+        const room = [...roomRecords().filter(m => m.to === null).map(m => ({ at: window.TalkBreak.timeOf(m), seq: m.seq, key: m.id, coord: m })), ...floorSaid]
+          .map((e, i) => ({ ...e, i })).sort((a, b) => (a.at || 0) - (b.at || 0) || (a.seq || 0) - (b.seq || 0) || a.i - b.i);
         const opens = window.TalkBreak.walker();   // each new conversation starts under a thin wavy line with its time
         // (2026-12-11, like the chat apps people use every day) the same speaker saying several things in a row is one group:
         // face and name on the first, the rest tuck under it; a new speaker, a card or a few minutes' pause starts a new group

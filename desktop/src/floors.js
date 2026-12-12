@@ -1,5 +1,6 @@
 'use strict';
 const { writeStateJson } = require('./state-json');
+const { RoomLog, eventEntries } = require('./room-log');
 // The floors of a project's building (docs/desktop-floors-research.md): each floor is one template's stretch of the work (build,
 // research, ...). The project assistant decides how many floors and what each is for; only the floor being worked on is planned in
 // detail, the ones above are shells (a name, a template, a one-line goal). When a floor is done its conclusions go up the stairs
@@ -30,6 +31,7 @@ const TEMPLATES = Object.freeze({
 });
 const STATES = ['shell', 'active', 'done'];
 const MAX_FLOORS = 12;
+const MAX_FLOOR_REQUESTS = 2000;
 // The 楼梯口 draft an empty floor offers to start with: its goal and the floor below's handoff (opening lines).
 function relay(f, next) {
   return {
@@ -63,16 +65,39 @@ const newId = () => 'f-' + crypto.randomBytes(6).toString('hex');
 class FloorStore {
   constructor(file) {
     this.file = file;   // packages are kept inside it (the reading room of every building)
-    this.data = { projects: {} };
+    this.data = { projects: Object.create(null) };
+    this.roomLog = new RoomLog(path.dirname(file), { floorFile: file });
+    this.legacyChats = new Map();
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (raw && typeof raw === 'object' && raw.projects && typeof raw.projects === 'object') this.data = raw;
+      if (raw && typeof raw === 'object' && raw.projects && typeof raw.projects === 'object' && !Array.isArray(raw.projects)) {
+        this.data = { ...raw, projects: Object.create(null) };
+        for (const [folder, p] of Object.entries(raw.projects)) {
+          if (!p || typeof p !== 'object' || Array.isArray(p) || !Array.isArray(p.floors)) continue;
+          this.data.projects[folder] = { ...p, floors: p.floors.slice(0, MAX_FLOORS).filter(f => f && typeof f.id === 'string' && f.id.length <= 120)
+            .map(f => ({ ...f, template: Object.hasOwn(TEMPLATES, f.template) ? f.template : 'build',
+              requests: (Array.isArray(f.requests) ? f.requests : []).filter(id => typeof id === 'string' && id.length <= 120).slice(0, MAX_FLOOR_REQUESTS),
+              name: typeof f.name === 'string' ? f.name.slice(0, 30) : '楼层', goal: typeof f.goal === 'string' ? f.goal.slice(0, 300) : '',
+              handoff: typeof f.handoff === 'string' ? f.handoff.slice(0, 4000) : '' })) };
+        }
+      }
     } catch { /* no file yet, or unreadable: start empty */ }
+    for (const [folder, p] of Object.entries(this.data.projects)) for (const f of p.floors || [])
+      if (Array.isArray(f.chat)) this.legacyChats.set(folder + '\0' + f.id, structuredClone(f.chat));
   }
 
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    writeStateJson(this.file, this.data, 1);
+    this.roomLog.preserveLegacy();
+    // Events are append-once references. Re-saving a ticket's live business state
+    // cannot move its position in the room or replace its original timestamp.
+    for (const [folder, p] of Object.entries(this.data.projects))
+      for (const event of eventEntries(p)) this.roomLog.append(folder, event);
+    const projects = Object.fromEntries(Object.entries(this.data.projects).map(([folder, p]) => [folder, {
+      ...p, floors: (p.floors || []).map(f => ({ ...f,
+        ...(this.legacyChats.has(folder + '\0' + f.id) ? { chat: this.legacyChats.get(folder + '\0' + f.id) } : { chat: [] }) })),
+    }]));
+    writeStateJson(this.file, { ...this.data, projects }, 1);
   }
 
   _project(folder, create = false) {
@@ -98,13 +123,15 @@ class FloorStore {
       }
       home.requests.push(...loose);
     }
-    return floors.map((f, i) => ({ ...f, level: i + 1, templateName: TEMPLATES[f.template].name, ready: TEMPLATES[f.template].ready }));
+    return floors.map((f, i) => ({ ...f, chat: this.roomLog.recent(folder, { to: 'floor:' + f.id, limit: 60 }).filter(m => !['ticket', 'joint'].includes(m.kind)),
+      level: i + 1, templateName: TEMPLATES[f.template].name, ready: TEMPLATES[f.template].ready }));
   }
 
   floor(folder, id) {
     const p = this._project(folder);
     const f = p && p.floors.find(x => x.id === id);
     if (!f) throw new FloorError('这一层找不到了');
+    f.chat = this.roomLog.recent(folder, { to: 'floor:' + id, limit: 60 }).filter(m => !['ticket', 'joint'].includes(m.kind));
     return f;
   }
 
@@ -198,15 +225,14 @@ class FloorStore {
     return next ? next.id : null;
   }
 
-  // The floor's own conversation (floor-talk.js): what the user said to this floor and its answers, the last 60 kept.
+  // The floor's own scope in the shared room (floor-talk.js); chat is a read-only
+  // compatibility projection. New words are never mirrored into floors.json.
   say(folder, id, entry) {
     const f = this.floor(folder, id);
     const msg = { id: 'fc-' + crypto.randomBytes(6).toString('hex'), role: entry.role === 'user' ? 'user' : 'floor',
       text: String(entry.text || '').slice(0, entry.role === 'user' ? 20000 : 4000), at: Date.now(),
       ...(entry.who ? { who: String(entry.who).slice(0, 40) } : {}), ...(entry.request ? { request: String(entry.request).slice(0, 80) } : {}) };
-    f.chat = [...(f.chat || []), msg].slice(-60);
-    this.save();
-    return msg;
+    return this.roomLog.append(folder, { ...msg, from: msg.role === 'user' ? 'user' : 'floor:' + id, to: 'floor:' + id });
   }
 
   dismissRelay(folder, id) {

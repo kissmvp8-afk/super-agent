@@ -101,8 +101,10 @@ async function main() {
     };
     const pick = async (template, on = true) => {
       await scene();
-      const row = page.locator('.fl-floor.t-' + template);
-      if ((await row.evaluate(n => n.classList.contains('on'))) !== on) await row.locator('.fl-floor-main').click();
+      // The stage can appear while survey finishes and fold the floating scene.
+      // Its room member remains visible and invokes the same selectFloor action.
+      const face = page.locator('#floor-nav .room-face.t-' + template);
+      if ((await face.getAttribute('aria-pressed') === 'true') !== on) await face.click();
     };
     if (process.env.SUPER_AGENT_E2E_BEFORE) { await pick('research'); await shot('改前-项目页'); fs.rmSync(slow, { force: true }); return; }
 

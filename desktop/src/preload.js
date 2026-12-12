@@ -218,6 +218,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   shareLesson: text => ipcRenderer.invoke('memory:share-lesson', String(text)),
   forgetGotcha: text => ipcRenderer.invoke('memory:forget-gotcha', String(text)),
   projectHub: () => ipcRenderer.invoke('project:hub'),
+  roomPage: (folder, options) => ipcRenderer.invoke('room:page', folder, options),
   saveProjectBrief: brief => ipcRenderer.invoke('project:brief-save', brief && typeof brief === 'object' ? {
     goal: String(brief.goal || ''), verify: String(brief.verify || ''),
     redlines: String(brief.redlines || ''), extra: String(brief.extra || ''),

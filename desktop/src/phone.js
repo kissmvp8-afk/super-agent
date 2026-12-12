@@ -1111,6 +1111,18 @@ class PhoneLink {
           };
         });
       }
+      case 'room-page': {
+        if (!a.roomPage) throw new PhoneLinkError(404, '不支持的操作');
+        let options;
+        try { options = require('./room-log').pageOptions({ before: b.before ?? null, limit: b.limit ?? 60, filter: b.filter ?? null }); }
+        catch (error) { throw new PhoneLinkError(400, error.message); }
+        const page = await a.roomPage(await folderOf(), options);
+        // Explicit public projection: private paths / arbitrary historical metadata
+        // never leave the computer. Existing messages/floors remain compatible.
+        return { before: page.before, hasMore: page.hasMore, version: page.version,
+          entries: page.entries.map(m => Object.fromEntries(['id', 'at', 'seq', 'from', 'to', 'kind', 'text', 'role', 'who', 'request', 'requestId', 'ticketId', 'jointId']
+            .filter(k => typeof m[k] === 'string' || typeof m[k] === 'number' || m[k] === null).map(k => [k, m[k]]))) };
+      }
       case 'remember': {   // 「记住」 under a coordinator reply (project-store.js keepOffer)
         if (!a.rememberOffer) throw new PhoneLinkError(404, '不支持的操作');
         if (typeof b.message !== 'string' || !b.message || b.message.length > 120) throw new PhoneLinkError(400, '请求格式不对');

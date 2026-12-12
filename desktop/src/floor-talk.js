@@ -11,10 +11,11 @@ const { COORD_START, COORD_END, parseCoordinatorOutput } = require('./coordinato
 
 const leadKind = template => (template === 'research' || template === 'survey' ? 'research' : 'plan');
 
-function floorPrompt({ projectName, floor, view, open, userMessage }) {
+function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = null, folder = null }) {
   const rooms = (view?.rooms || []).slice(-12).map(r => '- [' + r.id + '] ' + r.text.slice(0, 120) + '：' + (r.need?.words || r.words || ''));
   const steps = view?.steps ? (view.steps.title + '：' + view.steps.steps.map(s => s.name + '（' + ({ done: '已完成', doing: '在做', wait: '等用户', stuck: '卡住', todo: '未开始' }[s.state] || s.state) + '）').join('，')) : '';
-  const said = (floor.chat || []).slice(-10).map(m => (m.role === 'user' ? '用户：' : '你：') + m.text.slice(0, 400));
+  const chat = roomLog && folder ? roomLog.recent(folder, { to: 'floor:' + floor.id, limit: 60 }).filter(m => !['ticket', 'joint'].includes(m.kind)) : floor.chat || [];
+  const said = chat.slice(-10).map(m => (m.role === 'user' ? '用户：' : '你：') + m.text.slice(0, 400));
   const isOps = floor.template === 'ops';
   const latestReport = isOps ? floor.routine?.reports?.at(-1) : null;
   return [
