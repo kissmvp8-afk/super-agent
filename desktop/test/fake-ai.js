@@ -7,6 +7,8 @@
 //   <work>/garbage-<program>  it answers with a chat line instead of the marked report (its content: a regex of report markers)
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), { spawnSync } = require('node:child_process');
+const { identify, isReview } = require('./fixtures/research-chain/answers');
+const { respond } = require('./fixtures/research-chain/respond');
 const [, , provider, ...argv] = process.argv;
 const bin = process.env.SIM_BIN;
 const logFile = process.env.SIM_LOG;
@@ -65,9 +67,10 @@ if (provider === 'claude' || provider === 'codex') {
   const f = val('--prompt-file'); if (!f || !fs.existsSync(f)) die('grok: prompt file missing ' + f);
   input = fs.readFileSync(f, 'utf8'); write = val('--permission-mode') === 'acceptEdits'; model = val('-m');
 } else die('unknown fake ' + provider);
-const marker = (input.match(/<<<([A-Z_]+)/) || [])[1] || (input.match(/\b([A-Z]+_JSON)\b/) || [])[1] || null;
-const review = !write && (/\{pass|"pass"|pass:|REVIEW_JSON|CRITIQUE_JSON/.test(input) || /已确认的专业约束/.test(input) && /constraints/.test(input))
-  && !/ROADMAP_JSON|OUTLINE_JSON|OFFICE_ORDER_JSON|CONCLUSION_JSON/.test(marker || '');
+const answer = identify(input);
+if (!answer) die('fake-ai: 未识别的提示词（前 300 字）\n' + input.slice(0, 300));
+const marker = answer.marker;
+const review = isReview(input, marker, write);
 const head = input.slice(0, 160).replace(/\s+/g, ' ');
 if (fs.existsSync(failFlag)) {
   const how = fs.readFileSync(failFlag, 'utf8').trim() || 'Error: 429 rate limit reached';
@@ -79,6 +82,13 @@ if (fs.existsSync(garbage) && (!fs.readFileSync(garbage, 'utf8').trim() || new R
 }
 const target = review ? ['codex', ['exec', '--skip-git-repo-check', '-s', 'read-only', '-']]
   : ['claude', ['-p', '--permission-mode', write ? 'acceptEdits' : 'plan']];
+if (process.env.SIM_SCENARIO === 'research-chain' || ['FIELD_JSON','SURVEY_PLAN_JSON','plan-review','ticket-plan'].includes(marker)) {
+  try {
+    const output = respond(answer, { input, review, write, work: path.dirname(bin) });
+    log({ ok:true, marker, write, review, model, head, fixture:true });
+    process.stdout.write(output); process.exit(0);
+  } catch(error) { die('fake-ai fixture: ' + error.message); }
+}
 const r = spawnSync(path.join(bin, target[0] + '-real'), target[1], { input, encoding: 'utf8', env: process.env });
 log({ ok: r.status === 0, marker, write, review, model, effort: val('--effort'), via: target[0], head, out: String(r.stdout || '').slice(-200) });
 process.stdout.write(String(r.stdout || ''));
