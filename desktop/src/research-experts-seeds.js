@@ -286,7 +286,7 @@ const RESEARCH_EXPERT_SEEDS = Object.freeze([
     id: "biomed-clinical",
     name: "临床与生物医学研究",
     templates: ["research", "writing"],
-    triggers: ["临床", "受试者", "患者", "RCT", "队列", "动物实验", "细胞", "Western blot", "显微", "伦理", "IRB", "IACUC", "CONSORT", "ARRIVE"],
+    triggers: ["临床", "受试者", "患者", "RCT", "队列研究", "动物实验", "细胞", "Western blot", "显微", "医学伦理", "IRB", "IACUC", "CONSORT", "ARRIVE"],
     checks: [
       { level: "advice", text: "【硬红线】临床/涉人研究须提供 IRB 伦理批号、知情同意与临床试验注册号（如适用）；动物实验须提供 IACUC 批号与 3Rs 说明" },
       { level: "advice", text: "【硬红线】按研究类型严格对齐对应医学报告规范（RCT 用 CONSORT 2025、观察性用 STROBE、动物用 ARRIVE 2.0、临床 AI 用 TRIPOD+AI）" },

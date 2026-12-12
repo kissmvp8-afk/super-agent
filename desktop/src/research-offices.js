@@ -220,7 +220,7 @@ class ResearchOffices {
   job(kind, exclude = []) {
     const job = selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, exclude });
     // the quota view of this seat next to the real choice (quota-value.js); recorded only
-    const level = job.level || 'hard', mode = kind === 'runner' || kind === 'execution' ? 'write' : 'plan';
+    const level = job.level || 'hard', mode = ['runner', 'execution', 'coder'].includes(kind) ? 'write' : 'plan';
     try {
       this.shadow?.('research:' + kind, job, (this.agents?.() || []).map((a) => a.id).filter((id) => !exclude.includes(id))
         .map((provider) => ({ provider, model: provider === job.provider ? job.model : modelFor(provider, level), mode })), { task: { role: kind, level } });
@@ -234,7 +234,7 @@ class ResearchOffices {
       if (seat.selfReview) throw Error('请再连接一家有额度的 AI，才能独立复核这一轮');
       return { checker: seat.critic, model: modelFor(seat.critic, 'hard'), level: 'hard' };
     }
-    const job = this.job(step === 'change' ? 'runner' : 'research');
+    const job = this.job(step === 'change' ? 'coder' : 'research');
     return { maker: job.provider, model: job.model, level: job.level, substitution: job.substitution };
   }
   grade(folder, id, kind, job, outcome = 'unknown') {

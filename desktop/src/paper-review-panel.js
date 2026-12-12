@@ -158,6 +158,12 @@ function seatsFor(profile, line) {
   return byWords.length ? byWords : ['domain'];
 }
 
+// A reviewer for any paper (a seat's own name, the handling editor, the general 论文审稿师), as against one for a field.
+function generalReviewer(name) {
+  const n = String(name || '').trim();
+  return n === EDITOR.name || SEATS.some((s) => s.name === n) || /^论文审稿/.test(n);
+}
+
 // Every seat's brief from the project's experts: their checks and knowledge (one shared budget per seat, checks first), and the
 // modules named by the seat itself or by those lines. profiles: experts.match results, already deduplicated.
 // text: the paper's words, for the seats that sit only for some papers. Returns {seats, editor}.
@@ -245,4 +251,4 @@ function editorGuide(editor, modules = []) {
   ].filter(Boolean).join('\n');
 }
 
-module.exports = { SEATS, EDITOR, EDITOR_MODULES, editorGuide, BUDGET, cited, seatsFor, compose, resolve, moduleText, within, brief };
+module.exports = { generalReviewer, SEATS, EDITOR, EDITOR_MODULES, editorGuide, BUDGET, cited, seatsFor, compose, resolve, moduleText, within, brief };

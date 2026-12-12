@@ -39,8 +39,13 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   const research = settings.roles.research || DEFAULT_RESEARCH;
   const plan = { provider: settings.roles.plan || 'claude', model: modelFor(settings.roles.plan || 'claude', 'hard') };
   // 执行员 and routine briefs (execution): light work, fast and cheap first (2026-11-29: the user, "信息搜集…重点是快")
-  const runner = kind === 'runner' || kind === 'execution';
-  const preferred = runner ? settings.roles.runner : kind === 'research' ? research : plan;
+  // coder: the research floor's code change (the experiment itself). Chosen like the 执行员, but never on a light model: the
+  // second CartPole run (2026-12-12) had Haiku rewriting the training code. It works on the normal level (Sonnet, Neon High…).
+  const coder = kind === 'coder';
+  const runner = kind === 'runner' || kind === 'execution' || coder;
+  const preferredRunner = settings.roles.runner && coder && settings.roles.runner.model === modelFor(settings.roles.runner.provider, 'light')
+    ? { ...settings.roles.runner, model: modelFor(settings.roles.runner.provider, 'normal') } : settings.roles.runner;
+  const preferred = runner ? preferredRunner : kind === 'research' ? research : plan;
   const fallback = runner ? null : kind === 'research' ? plan : research;
   const job = [preferred, fallback].find((j) => j && eligible.includes(j.provider));
   if (job) return assignment(job);
@@ -50,9 +55,9 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   const pickFrom = runner || !strong.length ? eligible : strong;
   // When DeepSeek is connected but cannot take light work now, Gemini Hydrogen takes it first (2026-11-30, the user).
   const heir = runner && connected.includes('deepseek') && !eligible.includes('deepseek') && eligible.includes('antigravity') ? 'antigravity' : null;
-  if (heir) return assignment({ provider: heir, model: modelFor(heir, 'light') });
+  if (heir) return assignment({ provider: heir, model: modelFor(heir, coder ? 'normal' : 'light') });
   const candidates = pickFrom.map((provider, idx) => {
-    const model = modelFor(provider, runner ? 'light' : 'hard');
+    const model = modelFor(provider, coder ? 'normal' : runner ? 'light' : 'hard');
     const actingModel = provider === research.provider && !runner ? research.model : model;
     const cell =
       cells?.available === false
@@ -84,7 +89,7 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   return assignment(pool[0]);
 
   function assignment({ provider, model }) {
-    const level = runner ? 'light' : 'hard';
+    const level = coder ? 'normal' : runner ? 'light' : 'hard';
     const effort = effortFor(provider, level, model);   // what runAI asks of the program for this level (main.js), kept with the grade
     const result = { provider, model, level, ...(effort ? { effort } : {}) };
     if (preferred && provider !== preferred.provider)

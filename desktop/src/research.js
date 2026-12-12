@@ -234,12 +234,28 @@ function score(round) {
   const miss = round.verdict.reduce((s, t) => s + (t.value === null ? 1 : t.pass ? 0 : Math.abs(t.value - t.target) / (Math.abs(t.target) || 1)), 0);
   return met * 1000 - miss;
 }
+// Which of two rounds is better: more thresholds met and a smaller miss first; when they tie (typically every threshold met), the
+// main metric of the roadmap (the first threshold) in its own direction decides, then the next ones (2026-12-12 实测: every round
+// passed, the score tied at the top and 「目前最好」 stayed on the first passing round whatever the reward of later ones).
+function better(a, b, thresholds = []) {
+  const sa = score(a), sb = score(b);
+  if (sa === null) return false;
+  if (sb === null) return true;
+  if (Math.abs(sa - sb) > 1e-9) return sa > sb;
+  const value = (r, t) => r.verdict.find(v => v.key === t.key)?.value;
+  for (const t of thresholds) {
+    const x = value(a, t), y = value(b, t);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x - y) <= 1e-12 * Math.max(1, Math.abs(x), Math.abs(y))) continue;
+    return t.op === '<=' ? x < y : x > y;
+  }
+  return false;
+}
 function best(state) {
   if (state.roadmap?.optimization) return comparison.ranking(state)?.round || null;
   let top = state.rounds.find(r=>r.imported && r.n===state.resume?.n) || null;
   for (const r of state.rounds) {
     if (r.ablationId || (r.step && r.step !== 'decided')) continue;
-    if (r.verdict && !direction.rejected(r) && !r.expertProblems?.length && (top === null || score(r) > score(top))) top = r;
+    if (r.verdict && !direction.rejected(r) && !r.expertProblems?.length && (top === null || better(r, top, state.roadmap?.thresholds || []))) top = r;
   }
   return top;
 }
@@ -258,6 +274,34 @@ function ownTrials(round) {
   if (!round?.data?.metrics) return [];
   if (round.data.seedRuns?.length) return round.data.seedRuns.map(s => ({ seed: s.seed, metrics: s.metrics }));
   return [{ seed: round.trace?.seed, metrics: round.data.metrics }];
+}
+
+// One line per threshold metric with every seed's own value, then mean ± sd over the seeds (2026-12-12 实测: five seeds in one run
+// were reported as one number). Empty when there is only one seed: the verdict already says it.
+function seedLines(thresholds, trials) {
+  const bySeed = new Map();
+  for (const t of trials) if (Number.isFinite(t?.seed) && t.metrics && !bySeed.has(t.seed)) bySeed.set(t.seed, t.metrics);
+  if (bySeed.size < 2) return '';
+  return (thresholds || []).map(t => {
+    const rows = [...bySeed].filter(([, m]) => Number.isFinite(m[t.key]));
+    if (rows.length < 2) return null;
+    const values = rows.map(([, m]) => m[t.key]);
+    const mean = values.reduce((a, b) => a + b, 0) / values.length;
+    const sd = Math.sqrt(values.reduce((a, v) => a + (v - mean) ** 2, 0) / (values.length - 1));
+    return '- ' + t.label + '（' + t.key + '）：' + rows.map(([seed, m]) => '种子 ' + seed + ' = ' + fmt(m[t.key])).join('，')
+      + '；均值 ' + fmt(mean) + '，标准差 ' + fmt(sd) + '，' + rows.length + ' 个种子';
+  }).filter(Boolean).join('\n');
+}
+
+// The best round's seeds for the handoff: every seed measured on its code version with its own numbers, and the lines above.
+function seedSummary(thresholds, r) {
+  const trials = [...(r.expertTrials || []).filter(t => t.replicated && t.commit && t.commit === r.trace?.commit), ...ownTrials(r)];
+  const lines = seedLines(thresholds, trials);
+  if (!lines) return {};
+  const seen = new Set();
+  const seeds = trials.filter(t => Number.isFinite(t.seed) && !seen.has(t.seed) && seen.add(t.seed))
+    .map(t => ({ seed: t.seed, metrics: Object.fromEntries((thresholds || []).filter(x => Number.isFinite(t.metrics?.[x.key])).map(x => [x.key, t.metrics[x.key]])) }));
+  return { seeds, seedLines: lines };
 }
 
 // Count distinct independent seeds already measured on the round's current commit.
@@ -402,7 +446,8 @@ function handoff(state) {
     goal: state.roadmap ? state.roadmap.goal : state.goal,
     thresholds: state.roadmap ? state.roadmap.thresholds : [],
     best: top ? { n: top.n, title: top.title, plan: top.plan?.what || top.title, change: top.change ? top.change.summary : '', metrics: top.data ? top.data.metrics : {},
-      curves: top.data ? Object.keys(top.data.curves) : [], conclusion: top.conclusion ? top.conclusion.text : '' } : null,
+      curves: top.data ? Object.keys(top.data.curves) : [], conclusion: top.conclusion ? top.conclusion.text : '',
+      ...(top.record ? {} : seedSummary(state.roadmap?.thresholds, top)) } : null,
     deadEnds: state.rounds.filter(r => (!r.comparison || r.comparison.result !== 'confirmed') && r.verdict && !direction.rejected(r) && !r.expertProblems?.length && r !== top && r.n > 0).map(r => ({ n: r.n, title: r.title, why: r.conclusion ? r.conclusion.text.slice(0, 200) : '' })),
     rounds: state.rounds.filter(r => r.verdict).length,
     method: require('./research-method').ledger(state),
@@ -413,6 +458,7 @@ function handoffText(h) {
   if (h.best) {
     lines.push('最好的一轮：第 ' + h.best.n + ' 轮「' + h.best.title + '」——' + h.best.plan);
     lines.push('指标：' + Object.entries(h.best.metrics).map(([k, v]) => k + ' = ' + fmt(v)).join('，'));
+    if (h.best.seeds?.length) lines.push('按种子分别实测：\n' + h.best.seedLines);
     if (h.best.conclusion) lines.push('结论：' + h.best.conclusion);
   }
   if (h.comparison) lines.push(h.comparison.mean === null ? '本次比较没有已确认的优胜方案。' :
@@ -620,7 +666,7 @@ class Research extends FloorRuns {
     if (state.mockReviews?.at(-1)?.roadmapIdentity === identity || audit.mockReview?.identity === identity) return false;
     // No venue named: judge soundness on the reliability track, not novelty at a top venue (2026-12-11 实测: a practice report was
     // scored by NeurIPS rules).
-    const venueId = state.roadmap.venue || (mock.venues.find(v => v.id === 'scientific-reports') || mock.venues[0]).id;
+    const venueId = state.roadmap.venue || mock.DEFAULT_VENUE;
     try { await this._mockReview(state.request, venueId, signal, { auto: true }); }
     catch (error) {
       if (signal?.aborted) throw error;
@@ -1225,7 +1271,8 @@ class Research extends FloorRuns {
   _replicate(state) {
     const r = state.rounds[state.rounds.length - 1];
     const targetSeeds = r.ablationId ? state.ablation.seeds.length : r.comparison ? comparison.requiredSeeds(state).length : state.roadmap.targetSeeds || 3;
-    const used = new Set([r.trace?.seed, ...(r.expertTrials || []).filter(t => !r.comparison || (t.comparable && t.commit === r.trace?.commit)).map(t => t.seed)].filter(Number.isFinite));
+    const used = new Set([r.trace?.seed, ...(r.data?.seedRuns || []).map(x => x.seed),
+      ...(r.expertTrials || []).filter(t => !r.comparison || (t.comparable && t.commit === r.trace?.commit)).map(t => t.seed)].filter(Number.isFinite));
     const candidates = r.ablationId ? state.ablation.seeds : r.comparison ? comparison.requiredSeeds(state) : state.roadmap.replicationSeeds || [42, 137, 256, 512, 1024, 2048, 4096];
     const pilot = r.comparison && comparison.shortPilot(state, r);
     const nextSeed = pilot ? candidates[0] : candidates.find(seed => !used.has(seed)) ?? (5000 + (r.seedReplications || 0));
@@ -1233,7 +1280,12 @@ class Research extends FloorRuns {
       r.comparison.pilot = { commit: r.trace.commit, seed: r.trace.seed, metrics: r.data.metrics, attempt: r.run.job.token };
     }
     // The run just measured keeps the seed it reported (none stays none: it is never given one after the fact).
-    if (!pilot) (r.expertTrials ??= []).push({ seed: Number.isInteger(r.trace?.seed) ? r.trace.seed : null, commit: r.trace?.commit, metrics: r.data?.metrics, replicated: true, ...(r.comparison ? { comparable: comparison.eligibleRun(state, r) } : {}) });
+    // A run that trained several seeds itself keeps one trial per seed (not their mean under one seed).
+    if (!pilot) {
+      const comparable = r.comparison ? { comparable: comparison.eligibleRun(state, r) } : {};
+      const runs = r.data?.seedRuns?.length ? r.data.seedRuns : [{ seed: Number.isInteger(r.trace?.seed) ? r.trace.seed : null, metrics: r.data?.metrics }];
+      for (const x of runs) (r.expertTrials ??= []).push({ seed: x.seed, commit: r.trace?.commit, metrics: x.metrics, replicated: true, ...comparable });
+    }
     if (!pilot) r.seedReplications = (r.seedReplications || 0) + 1;
     const prevConfig = r.run?.config, prevToken = r.run?.job?.token;
     if ((r.comparison || r.ablationId) && prevConfig?.sourceFolder && prevToken && !r.checkpoint) {
@@ -1524,7 +1576,7 @@ class Research extends FloorRuns {
         const names=(await ws.git(['ls-tree','-r','--name-only',head])).split('\n').filter(p=>safeInventoryPath(p)).slice(0,250);
         const order=await this.manager.orders.prepare(state,[state.request,r.n,r.returns,r.critiques,r.fixes].join('-'),'algorithm',
           JSON.stringify({plan:r.plan,files:names,train:state.roadmap.train,eval:state.roadmap.eval,problems:r.problems,
-            ...(r.plan?.newSeed && Number.isInteger(r.nextSeed) ? {seed:r.nextSeed} : {})}),{filesNeeded:true,signal});
+            ...(r.plan?.newSeed && Number.isInteger(r.nextSeed) ? {seed:r.nextSeed} : {})}),{filesNeeded:true,signal,runnerKind:'coder'});
         report=await this.manager.orders.run(state,order,async(job,instructions)=>{
           const output=await this._ai('change',prompt+instructions+'\n允许改动的文件：'+JSON.stringify(order.files),{cwd:snapshot,signal,state,job});
           signal.throwIfAborted();
@@ -1948,7 +2000,8 @@ class Research extends FloorRuns {
     const r = state.rounds[state.rounds.length - 1];
     let judgeMetrics = r.data.metrics;
     const sameCommit = (r.expertTrials || []).filter(t => t.replicated && t.commit && t.commit === r.trace?.commit);
-    if (sameCommit.length) {
+    // A run that trained several seeds itself is judged on the mean over its seeds too, not on whatever it put at the top level.
+    if (sameCommit.length || r.data.seedRuns?.length > 1) {
       const allTrials = [...sameCommit, ...ownTrials(r)];
       const aggregated = { ...r.data.metrics };
       for (const t of state.roadmap.thresholds || []) {
@@ -1961,7 +2014,9 @@ class Research extends FloorRuns {
     r.passed = (!state.protocol || (r.coverage?.planned > 0 && r.coverage.counts.passed===r.coverage.planned)) && r.verdict.every(t => t.pass);
     const problems = r.critique && r.critique.verdict === 'changes' ? '上一版结论被挑出了这些毛病，请改正后重写：\n' + r.critique.problems.map(p => '- ' + p).join('\n') : '';
     const groups = records.groupLines(r.data, state.roadmap.thresholds);
+    const seeds = r.record ? '' : seedLines(state.roadmap.thresholds, [...sameCommit, ...ownTrials(r)]);
     const prompt = this._prompt('analyze', this._vars(state, r, { summary: r.change ? r.change.summary : records.words(r.record), verdict: verdictLines(r.verdict)
+      + (seeds ? '\n按种子分别实测（上面的数值是这些种子的均值）：\n' + seeds : '')
       + (groups ? '\n分组实测：\n' + groups : ''), curves: curveLines(r.data.curves), problems }));
     const readMail=this.manager?.readMail?.(state);
     const { output, provider, model } = await this._ai('analyze', prompt, { signal, state });
@@ -2049,7 +2104,7 @@ class Research extends FloorRuns {
       const keys=Object.keys(r.data?.metrics || {});
       const gate=this.manager.inspect(state.folder,state.request,'round-'+r.n,r.critiques+1,{
         measured:(r.run?.ok===true || Boolean(r.record)) && keys.length>0, baseline:state.rounds.some(b=>b.n===0 && b.data),
-        seeds:new Set(state.rounds.flatMap(x=>[x.trace?.seed,...(x.expertTrials || []).map(t=>t.seed)]).filter(Number.isFinite)).size,
+        seeds:new Set(state.rounds.flatMap(x=>[x.trace?.seed,...(x.data?.seedRuns || []).map(t=>t.seed),...(x.expertTrials || []).map(t=>t.seed)]).filter(Number.isFinite)).size,
         reward:[...keys,...Object.keys(r.data?.curves||{})].some(k=>/reward|奖励|return/i.test(k)),metrics:keys.length
       },parsed.expertChecks,state.goal);
       r.expertAdvice=gate.advice; r.expertProblems=gate.problems;
@@ -2064,7 +2119,8 @@ class Research extends FloorRuns {
         v.verdict='changes'; v.problems=[...gate.problems,...v.problems];
         const exhausted=r.critiques >= (this.loop.critique_returns || 2);
         if (gate.needsRun) {
-          (r.expertTrials ??= []).push({seed:r.trace?.seed,commit:r.trace?.commit,metrics:r.data.metrics,problems:gate.problems});
+          for (const x of r.data.seedRuns?.length ? r.data.seedRuns : [{seed:r.trace?.seed,metrics:r.data.metrics}])
+            (r.expertTrials ??= []).push({seed:x.seed,commit:r.trace?.commit,metrics:x.metrics,problems:gate.problems});
           r.problems=gate.problems; r.critiques++; r.returns=0; r.run=null; r.approvedRun=null;
           r.passed=false; r.verdict=null; r.step=r.record?'collect':'change';
           if(r.record){(r.supersededRecords??=[]).push(r.record);delete r.record;delete r.data;}

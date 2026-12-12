@@ -26,7 +26,7 @@ class FloorOrders {
     Object.assign(this, { floors, offices, changed });
     this.work = new Map();
   }
-  async prepare(s, key, kind, details, { filesNeeded = false, signal } = {}) {
+  async prepare(s, key, kind, details, { filesNeeded = false, signal, runnerKind = 'runner' } = {}) {
     const f = this.floors.floorOf(s.folder, s.request);
     if (!f) throw Error('找不到执行单所在的楼层');
     const orders = (f.orders ??= {});
@@ -34,7 +34,7 @@ class FloorOrders {
     // but not the order, so the order kept refusing). A new note makes a new order instead of reusing the one written before it.
     const notes = userNotes(s);
     if (notes.length) key += '-notes' + s.userNotes.length;
-    if (orders[key]?.steps) return orders[key];
+    if (orders[key]?.steps) { orders[key].runnerKind = runnerKind; return orders[key]; }
     const prompt =
       '你是本层拍板方。只根据已确认的任务、资料和反馈写有限的执行单。代码怎么写和算法选择由你定；不要增添新实验或预算。' +
       '已确认的训练命令和评估命令由软件原样执行：方案要换随机种子、改超参数或步数时，在代码或配置文件里实现（训练脚本可读取环境变量 SUPER_AGENT_SEED）。' +
@@ -68,7 +68,8 @@ class FloorOrders {
       this.floors.save();
       throw Error(problem);
     }
-    orders[key] = { ...order, request: s.request, key, by: job, runner: this.offices.job('runner'), status: 'ready' };
+    // runnerKind 'coder': the research floor's code change is carried out on a normal model, never a light one (research-roles.js).
+    orders[key] = { ...order, request: s.request, key, by: job, runnerKind, runner: this.offices.job(runnerKind), status: 'ready' };
     this.floors.save();
     return orders[key];
   }
@@ -77,7 +78,7 @@ class FloorOrders {
     return this.exclusive(s.folder, f.id, async () => {
       // The runner is chosen again for every run (2026-11-30: an order prepared on 11-29 kept DeepSeek without its level, so when
       // DeepSeek failed the step went to Claude instead of the fast, cheap one): the roles and who can work now may have changed.
-      try { order.runner = this.offices.job('runner'); } catch { /* none free now: the one chosen before stays */ }
+      try { order.runner = this.offices.job(order.runnerKind || 'runner'); } catch { /* none free now: the one chosen before stays */ }
       order.status = 'working';
       delete order.problem;
       f.runnerOrder = order.key;
