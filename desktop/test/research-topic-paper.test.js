@@ -25,8 +25,10 @@ test('published fact IDs keep their order and provenance when two rounds report 
   assert.deepEqual([data.factInfo.F1.origin, data.factInfo.F1.checkpoint, data.factInfo.F1.sources], ['takeover', 'pretrained', ['日志甲']]);
   assert.deepEqual([data.factInfo.F2.round, data.factInfo.F2.checkpoint, data.factInfo.F2.attempt], [2, 'new', 'run-2']);
   assert.equal(data.factInfo.F3.type, 'threshold');
+  assert.deepEqual([data.facts.F1, data.facts.F2], ['实验（接手前）第 0 轮的距离为 0.45m', '实验第 2 轮的距离为 0.45m']);
+  // One experiment: the paper's own sentences leave its room name out (paper-reading-text.test.js).
   assert.equal(paper.readable('{{F1}}，{{F2}}；{{F3}}', data),
-    '实验（接手前）第 0 轮的距离为 0.45m，实验第 2 轮的距离为 0.45m；距离的验收门槛为 <= 0.5m');
+    '接手前第 0 轮的距离为 0.45m，第 2 轮的距离为 0.45m；距离的验收门槛为 <= 0.5m');
 });
 
 function temp(t) {

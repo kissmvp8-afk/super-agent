@@ -160,6 +160,19 @@ function readSettings(raw) {
   }
   return Object.keys(out).length ? out : null;
 }
+// What the evaluation script calls each metric, for readers of the paper: {key: {label, unit}}, only for metrics it reported.
+function readLabels(raw, metrics) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const plain = (v, max) => typeof v === 'string' && v.trim() && v.length <= max && !/[\u0000-\u001f\u007f{}\[\]$\\]|https?:/i.test(v) ? v.trim() : null;
+  const out = {};
+  for (const [k, entry] of Object.entries(raw).slice(0, 60)) {
+    if (!Object.hasOwn(metrics, k)) continue;
+    const e = typeof entry === 'string' ? { label: entry } : entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : {};
+    const label = plain(e.label, 40);
+    if (label) out[k] = { label, ...(plain(e.unit, 12) ? { unit: plain(e.unit, 12) } : {}) };
+  }
+  return Object.keys(out).length ? out : null;
+}
 
 // The metrics file the evaluation script writes: {"metrics": {key: number}, "curves": {name: [[step, value], ...]}}. Anything else
 // in it is dropped; numbers only.
@@ -220,8 +233,9 @@ function readMetrics(text) {
     if (typeof raw[key] === 'string' && safeInventoryPath(raw[key]) && suffix.test(raw[key])) assets[key] = raw[key];
   }
   const settings = readSettings(raw.settings);
+  const labels = readLabels(raw.labels, metrics);
   const precision = Object.fromEntries(Object.keys(metrics).filter(k => Number.isFinite(raw.precision?.[k]) && raw.precision[k] > 0).map(k => [k,raw.precision[k]]));
-  return { metrics, curves, seed, ...assets, ...(settings ? { settings } : {}),
+  return { metrics, curves, seed, ...assets, ...(settings ? { settings } : {}), ...(labels ? { labels } : {}),
     ...(Object.hasOwn(raw, 'controls') ? { controls: raw.controls } : {}),
     ...(Object.keys(replicates).length ? { replicates } : {}), ...(seedRuns.length > 1 ? { seedRuns } : {}),
     ...(raw.splits == null ? {} : { splits: require('./research-method').splitAudit(raw.splits) }),
