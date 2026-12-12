@@ -48,6 +48,22 @@ test('research and algorithm decision makers, independent fallback, and single-p
   };
   assert.equal(selectJob('research', noDefault).provider, 'glm');
 });
+test('the research code change never runs on a light model, even when the 执行员 is set to one', () => {
+  // 2026-12-12 实测: Haiku rewrote the CartPole training code
+  const claudeOnly = { ...deps, agents: () => [{ id: 'claude' }] };
+  assert.deepEqual(selectJob('coder', claudeOnly), { provider: 'claude', model: 'sonnet', level: 'normal', effort: 'medium' });
+  assert.equal(selectJob('runner', claudeOnly).model, 'haiku');
+  const pinned = { ...claudeOnly, settings: { roles: { plan: 'claude', runner: { provider: 'claude', model: 'haiku' } } } };
+  assert.equal(selectJob('coder', pinned).model, 'sonnet');
+  assert.equal(selectJob('runner', pinned).model, 'haiku');
+  const opus = { ...claudeOnly, settings: { roles: { plan: 'claude', runner: { provider: 'claude', model: 'opus' } } } };
+  assert.equal(selectJob('coder', opus).model, 'opus');
+  const gemini = { ...deps, agents: () => [{ id: 'antigravity' }] };
+  assert.equal(selectJob('coder', gemini).model, 'gemini-4-neon-high');
+  const offices = new ResearchOffices(claudeOnly);
+  assert.equal(offices.roundJob(null, 'change').model, 'sonnet');
+  assert.equal(offices.roundJob(null, 'change').level, 'normal');
+});
 test('an experiment respects the chosen critic, the actual author and the reviewer’s own model', () => {
   const offices = new ResearchOffices({ ...deps, settings: { ...deps.settings, critics: ['claude'] } });
   assert.deepEqual(offices.roundJob('codex', 'critique'), { checker: 'claude', model: 'opus', level: 'hard' });
@@ -924,4 +940,27 @@ test('lessonText keeps a bare relative path such as a public repository file', (
   assert.equal(lessonText('数据在 Users/wang/实验/a.csv 和 桌面/草稿/b.txt'), '数据在 [本地路径] 和 [本地路径]');
   assert.equal(lessonText('改了 src/home/page.js'), '改了 src/home/page.js');
   assert.equal(lessonText('日志在 /home/kiss/tita/run.log'), '日志在 [本地路径]');
+});
+test('the survey floor looking a point up itself is never declined by its own lead and is not shown as a 递单', async (t) => {
+  // 2026-12-12 实测: 「规划方把单子递给了自己」
+  const { folder, floors, survey } = building(t);
+  const prompts = [], ran = [];
+  const offices = {
+    job: () => ({ provider: 'glm' }),
+    draft: async (_kind, prompt, _f, _r, purpose) => {
+      prompts.push([prompt, purpose]);
+      return { job: { provider: 'claude' }, text: JSON.stringify({ status: 'decline', reason: '本层不接自己的单' }) };
+    },
+  };
+  const tickets = new FloorTickets({ floors, offices, research: () => null, changed() {},
+    dispatch: async (_, tk) => { ran.push(tk.order); return '读到 2 篇原文'; } });
+  const out = await tickets.request(folder, 's', { kind: 'literature', text: '核对 CartPole PPO 的奖励塑形对照', why: '补证据' });
+  assert.equal(out.status, 'done');
+  assert.equal(out.self, true);
+  assert.equal(ran.length, 1);
+  assert.ok(ran[0].search && ran[0].steps.length);
+  assert.match(prompts[0][0], /本层自己要补查/);
+  assert.equal(prompts[0][1], '本层补查文献');
+  assert.equal(tickets.view(folder, survey).length, 0);
+  assert.match(survey.mail.at(-1).text, /^本层补查「/);
 });

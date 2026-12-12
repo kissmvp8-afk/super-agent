@@ -49,6 +49,8 @@ function checkStatisticalSoundness(runs = [], { metric = 'score', minSeeds = 3, 
     mean: Number(mean.toFixed(6)),
     std: std == null ? null : Number(std.toFixed(6)),
     ci95: ci95 == null ? null : Number(ci95.toFixed(6)),
+    // each seed's own value (the mean of its runs when a seed ran more than once), so a summary can show them one by one
+    perSeed: [...bySeed].slice(0, 40).map(([seed, xs]) => ({ seed, value: Number(average(xs).toFixed(6)), runs: xs.length })),
     warnings,
   };
 }

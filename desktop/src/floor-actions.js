@@ -651,10 +651,16 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   const paperReviews = new Set();
   // The project's experts of the writing, research and survey floors for this paper: the research floor's statistics and rigour
   // experts take part in the review too, not only the writing floor's.
-  function reviewExperts(folder, request, goal) {
-    const seen = new Map();
-    for (const template of ['writing', 'research', 'survey'])
+  // review: the words that call the reviewing experts in (审稿 …). An expert they alone bring in takes part only when it is a
+  // general reviewer (a seat's name, 责任编辑, 论文审稿…); one for a field (医学审稿人, say) must match the paper's own words
+  // (2026-12-12 实测: a medical reviewer sat on the panel of a CartPole paper only because its triggers held 审稿).
+  function reviewExperts(folder, request, goal, review = '') {
+    const seen = new Map(), general = require('./paper-review-panel').generalReviewer;
+    for (const template of ['writing', 'research', 'survey']) {
       for (const p of experts.match(folder, request, template, goal)) if (!p.problem && !seen.has(p.id)) seen.set(p.id, p);
+      if (review) for (const p of experts.match(folder, request, template, goal + ' ' + review))
+        if (!p.problem && !seen.has(p.id) && general(p.name)) seen.set(p.id, p);
+    }
     return [...seen.values()];
   }
   // The public-library modules the panel names, read in full (library.js checks every download against the index); a library
@@ -701,8 +707,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     try {
       const f = floors.floorOf(folder, request);
       const plan = floors.room(folder, f.id).filter(x => x.template === 'research')
-        .flatMap(x => floors.floor(folder, x.floor)?.requests || []).map(id => research.get(id)).find(r => r?.folder === folder && r.roadmap?.venue);
-      const venueId = pmr.venueFor(s, plan?.roadmap?.venue);
+        .flatMap(x => floors.floor(folder, x.floor)?.requests || []).map(id => research.get(id))
+        .find(r => r?.folder === folder && require('./research-mock-review').planVenue(r));
+      const venueId = pmr.venueFor(s, plan && require('./research-mock-review').planVenue(plan));
       const authors = [...new Set(s.paper.sections.map(c => c.author).filter(Boolean))];
       const counts = authors.map(a => [a, s.paper.sections.filter(c => c.author === a).length]).sort((a, b) => b[1] - a[1]);
       // the reviewers: every AI that wrote no chapter; when each wrote some, every one but the main author
@@ -717,8 +724,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const ask = (by, prompt, name) => runAI(by, prompt, { mode: 'plan', model: modelOf(by), level: 'hard', secret: secretOf(by),
         purpose: '整篇论文模拟审稿 · ' + name, activity: { folder, request, step: 'paper-review', name: '专家团整篇审稿 · ' + name } });
       // the reviewing experts come in on the words of a review, so a public reviewer with 审稿 among its triggers takes its seat
-      const goal = [s.goal, s.paper.title, '论文 审稿 评审 预审'].filter(Boolean).join(' ');
-      const { seats, editor: editorBrief } = panel.compose(reviewExperts(folder, request, goal),
+      const goal = [s.goal, s.paper.title].filter(Boolean).join(' ');
+      const { seats, editor: editorBrief } = panel.compose(reviewExperts(folder, request, goal, '论文 审稿 评审 预审'),
         [goal, ...s.paper.sections.map(c => c.title + ' ' + String(c.body || '').slice(0, 4000))].join('\n'));
       const texts = await reviewModules([...new Set([...seats.flatMap(x => x.modules), ...editorBrief.modules])]);
       const read = (names, budget) => panel.within(names.map(name => ({ name, text: texts.get(name) })), budget);
@@ -2073,7 +2080,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     } else if (action !== 'view') throw new Error('操作不对');
     const waitingTickets = tickets.all(p.folder)
       .filter(t => t.source === request && ['asked', 'accepted', 'running'].includes(t.status))
-      .map(t => ({ ...require('./floor-tickets').publicTicket(t), to: t.to, toName: floors.floor(p.folder, t.to)?.name || '' }));
+      .map(t => ({ ...require('./floor-tickets').publicTicket(t), to: t.to, toName: t.from === t.to ? '' : floors.floor(p.folder, t.to)?.name || '' }));
     const currentDoc = documents.get(request);
     if (currentDoc?.paper) {
       paperWork.refreshDisclosure(documents, currentDoc);

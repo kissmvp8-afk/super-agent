@@ -45,7 +45,8 @@ function venueFor(s, planVenue) {
     [/neurips|nips/, 'neurips'],
     [/scientific|srep/, 'scientific-reports'],
   ].find(([re, id]) => re.test(format) && ids.includes(id));
-  return byFormat ? byFormat[1] : ids[0];
+  // the same default as the plan review (research-mock-review.DEFAULT_VENUE), not the first venue on the list
+  return byFormat ? byFormat[1] : mock.DEFAULT_VENUE;
 }
 
 // Whether a delivered paper should be reviewed now. Returns null when it should, otherwise why not.

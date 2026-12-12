@@ -48,7 +48,15 @@ test('the venue follows the submission, then the plan, then the paper format', (
   assert.equal(pmr.venueFor(s, 'cvpr'), 'cvpr');
   s.paper.submission = { venueId: 'neurips' };
   assert.equal(pmr.venueFor(s, 'cvpr'), 'neurips');
-  assert.equal(pmr.venueFor({ paper: { format: 'plain' } }), require('../src/research-mock-review').venues[0].id);
+  // no venue anywhere: the plan review's default (Scientific Reports), not the first venue on the list (2026-12-12 实测)
+  const mock = require('../src/research-mock-review');
+  assert.equal(pmr.venueFor({ paper: { format: 'plain' } }), mock.DEFAULT_VENUE);
+  assert.equal(mock.DEFAULT_VENUE, 'scientific-reports');
+  // the plan's venue is the one its review used when the roadmap names none
+  assert.equal(mock.planVenue({ roadmap: {}, mockReviews: [{ venueId: 'scientific-reports' }] }), 'scientific-reports');
+  assert.equal(mock.planVenue({ roadmap: { venue: 'cvpr' }, mockReviews: [{ venueId: 'neurips' }] }), 'cvpr');
+  assert.equal(mock.planVenue({ roadmap: {}, designAudit: { mockReview: { venueId: 'iclr-2026' } } }), 'iclr-2026');
+  assert.equal(mock.planVenue({ roadmap: {} }), null);
 });
 
 test('a delivered paper is reviewed once; a pasted real review is never replaced', () => {
@@ -326,4 +334,10 @@ test('真实楼层：用户粘贴了真实审稿意见后，不再模拟审稿',
   await call('plan-rebuttal', { text: 'Reviewer 1: The introduction is unclear.' });
   await assert.rejects(call('paper-mock-review'), /真实审稿意见/);
   assert.equal(calls.length, 0);
+});
+
+test('only general reviewers come in on the review words; a field reviewer must match the paper', () => {
+  const { generalReviewer } = require('../src/paper-review-panel');
+  for (const name of ['统计与方法学审稿人', '责任编辑', '论文审稿师', '领域审稿人']) assert.equal(generalReviewer(name), true, name);
+  for (const name of ['医学审稿人', '临床与生物医学研究专家', '']) assert.equal(generalReviewer(name), false, name);
 });

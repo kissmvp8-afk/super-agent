@@ -8,6 +8,9 @@ const NEGATION = new RegExp(NOT + '\\s*$', 'i');
 // 「不涉及受试者、伦理」: the negation can sit before an earlier item of the same list.
 const NEGATED_LIST = new RegExp(NOT + '\\s*(?:[^、，,。；;！？\\s]{1,10}\\s*[、,和与或及]\\s*)+$', 'i');
 
+// 「伦理：不涉及」「受试者：无」: a field answered no right after the word does not count either.
+const ANSWERED_NO = /^\s*(?:审批|审查)?\s*[：:]\s*(?:无|否|不涉及|不需要|无需|没有|N\/?A\b|none\b|no\b)/i;
+
 function mentions(text, trigger) {
   const hay = String(text || ''), word = String(trigger || '').trim();
   if (!word) return false;
@@ -16,7 +19,8 @@ function mentions(text, trigger) {
   const re = new RegExp(ascii ? '(?<![A-Za-z0-9_])' + escaped + '(?![A-Za-z0-9_])' : escaped, 'gi');
   for (const m of hay.matchAll(re)) {
     const before = hay.slice(Math.max(0, m.index - 24), m.index);
-    if (!NEGATION.test(before) && !NEGATED_LIST.test(before)) return true;
+    const after = hay.slice(m.index + m[0].length, m.index + m[0].length + 16);
+    if (!NEGATION.test(before) && !NEGATED_LIST.test(before) && !ANSWERED_NO.test(after)) return true;
   }
   return false;
 }

@@ -9,7 +9,7 @@ const active = (t) => ['asked', 'accepted', 'running'].includes(t.status);
 function publicTicket(t) {
   const { id, from, to, kind, text, why, status, decision, result, at } = t;
   return {
-    id, from, to, kind, text, why, status, decision, result, at,
+    id, from, to, kind, text, why, status, decision, result, at, ...(from === to ? { self: true } : {}),
     ...(t.needsUser ? { needsUser: true, ...(t.needsMaterial ? { needsMaterial: true } : !t.order ? { needsDetail: true } : {}) } : {}),
   };
 }
@@ -132,9 +132,11 @@ class FloorTickets {
   all(folder) {
     return this.floors.data.projects[folder]?.tickets || [];
   }
+  // A floor's own lookup (from === to: the survey floor checking a point itself) is its own work, not a hand-off between floors:
+  // the page does not show it as a 递单 (2026-12-12 实测: 「规划方把单子递给了自己」), unless it waits for the person (money).
   view(folder, f) {
     return this.all(folder)
-      .filter((t) => t.to === f.id || t.from === f.id)
+      .filter((t) => (t.to === f.id || t.from === f.id) && (t.from !== t.to || t.needsUser))
       .map(publicTicket);
   }
   runner(folder, f) {
@@ -249,7 +251,7 @@ class FloorTickets {
     this.changed(folder);
   }
   receipt(folder, f, t) {
-    const line = '递单「' + t.text + '」：' + (t.result || t.decision);
+    const line = (t.from && t.from === t.to ? '本层补查「' : '递单「') + t.text + '」：' + (t.result || t.decision);
     if (!f.mail?.some((m) => m.key === t.id && m.text === line))
       (f.mail ??= []).push({ key: t.id, text: line, at: Date.now() });
     this.change(folder);
@@ -257,7 +259,10 @@ class FloorTickets {
   }
   async prepare(folder, t, to, attempts = 2) {
     const brief = this.brief(folder, t, to), offices = brief.offices;
+    // The floor looking a point up for itself: its own lead only writes the search, there is nothing to accept or decline.
+    const self = t.from === to.id && t.kind === 'literature';
     const prompt =
+      (self ? '这不是别层递来的单子，而是本层自己要补查的文献：你是本层拍板方，status 一律写 accept，只需写好检索词和查证步骤。' : '') +
       '你是收单层的拍板方。需要的实验写清配置、步数、评测和精度；文献优先复用已有原文，否则给出两组不同的英文学术检索词（文献库基本只认英文；第二组换同义词或上位主题，放宽范围），由执行员先自己去各文献库检索，不要让用户提供文献。limit 是最多读几篇，minimum 是为回答问题至少需要的独立来源数。用户指定篇数时照办，没有指定时按证据需要决定，单篇直接对照也可以。已有合法资料也可用 [[项目或笔记库内的相对文献路径]]。执行员只做列出的步骤。用 JSON {"status":"accept|decline|unsure","reason":"理由","steps":["具体动作"],"room":"使用哪间研究办公室的已批准命令和协议，无法复用时留空","sources":["公开链接"],"search":"首选检索词","alternative":"换个角度的检索词","limit":6,"minimum":1,"paid":false,"answer":"已有记录能回答时直接写结果，否则留空"}。' +
       '文献单已给出研究对象或使用场景、但未指定数据集名称、论文标题或 DOI 时，先搜索符合条件的公开候选并核对来源，不能仅因没有名称就停下。若明确只核对指定的一份资料，保留它的名称或链接，不能拿其他资料替代。' +
       '下面 offices 是收单层每间办公室的目标、已确认的训练/评估命令、协议（含种子）和已跑出的实测记录，按这些资料选办公室和命令，不要因为只看到 ID 就停下。如果已有记录已经能回答这张单，在 answer 里直接写出结果（注明办公室、轮次、指标和数值，数值只能照抄记录），steps 写「引用已有实测记录」。真缺资料时才 unsure，并在 reason 里写清缺哪一项。现有交接和申请：' +
@@ -272,7 +277,7 @@ class FloorTickets {
             : ' 请补全缺少的执行步骤、范围和交付位置。') : ''),
           folder,
           t.source,
-          '审批跨层递单',
+          self ? '本层补查文献' : '审批跨层递单',
           undefined,
           { check: (text) => ticketJson(text) },
         );
@@ -280,6 +285,9 @@ class FloorTickets {
         t.director = result.job;
         t.decision = words(v.reason);
         if (!t.decision) continue;
+        // its own lookup is never turned down by the same floor: without usable search words it falls back to the topic's words
+        if (self && v.status !== 'accept') Object.assign(v, { status: 'accept', search: words(v.search) || '' });
+        if (self && !(Array.isArray(v.steps) && v.steps.some((x) => words(x)))) v.steps = ['用检索词在公开论文库里查找相关原文，核对后摘出与问题有关的证据'];
         if (v.status === 'decline') {
           t.status = 'declined';
           this.receipt(folder, this.floors.floor(folder, t.from), t);

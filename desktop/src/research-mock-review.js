@@ -7,6 +7,14 @@ const getVenue = (id) => {
   if (!v) throw Error('未知的模拟预审轨道');
   return v;
 };
+// No venue named: soundness on the reliability track, not novelty at a top venue (2026-12-11). The plan review and the review
+// of the finished paper use the same venue (2026-12-12 实测: the plan was reviewed for Scientific Reports, the paper for NeurIPS).
+const DEFAULT_VENUE = (venues.find((v) => v.id === 'scientific-reports') || venues[0]).id;
+// The venue a research floor's plan was reviewed for: the one named on the roadmap, else the one its plan review used.
+function planVenue(state) {
+  const ids = venues.map((v) => v.id);
+  return [state?.roadmap?.venue, state?.mockReviews?.at(-1)?.venueId, state?.designAudit?.mockReview?.venueId].find((id) => ids.includes(id)) || null;
+}
 function material(state) {
   const r = state.roadmap || {};
   return {
@@ -143,4 +151,4 @@ function parseMockReview(rawText, venue) {
     notViolatingOfficialExclusions: true,
   };
 }
-module.exports = { venues, getVenue, buildPrompt, material, identity, parseMockReview, parseJson, checkScores, excludedReason, words };
+module.exports = { DEFAULT_VENUE, planVenue, venues, getVenue, buildPrompt, material, identity, parseMockReview, parseJson, checkScores, excludedReason, words };

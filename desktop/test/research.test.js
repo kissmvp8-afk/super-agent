@@ -475,3 +475,36 @@ test('a metrics file with one row per seed counts each seed, and fills a missing
   assert.equal(preflight.validateMetricsContract(data, { thresholds: [], expectedSeed: 7 }).issues.some(i => i.code === 'seed-mismatch'), true);
   assert.equal(machine.readMetrics(JSON.stringify({ metrics: { a: 1 }, seed: 3 })).seedRuns, undefined);
 });
+
+test('「目前最好」: when every threshold passes the main metric decides; seeds stay one trial each and reach the handoff', t => {
+  // 2026-12-12 实测: every round passed, the score tied, and the first passing round stayed 「目前最好」
+  const thresholds = [{ key: 'mean_reward', label: '平均奖励', op: '>=', target: 475 }, { key: 'steps', label: '训练步数', op: '<=', target: 1e6 }];
+  const round = (n, reward, steps) => ({ n, step: 'decided', verdict: research.judge(thresholds, { mean_reward: reward, steps }) });
+  const state = { roadmap: { thresholds }, rounds: [round(0, 480, 5e5), round(1, 499, 8e5), round(2, 490, 2e5), round(3, 300, 1e5)] };
+  assert.equal(research.best(state).n, 1);
+  state.rounds[2] = round(2, 499, 2e5);   // same reward: fewer steps wins
+  assert.equal(research.best(state).n, 2);
+  state.rounds.push(round(4, 520, 2e6));  // misses the steps threshold: never above a round that meets both
+  assert.equal(research.best(state).n, 2);
+
+  const seedRuns = [{ seed: 0, metrics: { mean_reward: 500, steps: 1e5 } }, { seed: 1, metrics: { mean_reward: 470, steps: 1e5 } },
+    { seed: 2, metrics: { mean_reward: 490, steps: 1e5 } }];
+  const dir = temp('sa-seeds-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const engine = new research.Research({ dir, runAI: async () => '', who: () => ({}) });
+  const s = { request: 'r', goal: 'g', log: [], roadmap: { thresholds, targetSeeds: 5 },
+    rounds: [{ n: 1, step: 'decided', trace: { seed: 0, commit: 'c1' }, data: { metrics: { mean_reward: 486.7, steps: 1e5 }, seedRuns, curves: {} },
+      run: { ok: true, job: { token: 'a' } }, verdict: research.judge(thresholds, { mean_reward: 486.7, steps: 1e5 }), title: 't' }] };
+  engine._replicate(s);
+  const r = s.rounds[0];
+  assert.deepEqual(r.expertTrials.map(x => [x.seed, x.metrics.mean_reward]), [[0, 500], [1, 470], [2, 490]]);
+  assert.equal([0, 1, 2].includes(r.nextSeed), false);
+  r.step = 'decided'; r.verdict = research.judge(thresholds, { mean_reward: 486.7, steps: 1e5 });
+  r.data = { metrics: { mean_reward: 480, steps: 1e5 }, curves: {} }; r.trace.seed = r.nextSeed;
+  const h = research.handoff(s);
+  assert.deepEqual(h.best.seeds.map(x => x.seed), [0, 1, 2, r.nextSeed]);
+  assert.match(h.best.seedLines, /种子 0 = 500，种子 1 = 470，种子 2 = 490，种子 \d+ = 480；均值 485，标准差 12\.91，4 个种子/);
+  assert.match(research.handoffText(h), /按种子分别实测/);
+  const stat = require('../src/research-protocol').checkStatisticalSoundness(seedRuns.map(x => ({ seed: x.seed, mean_reward: x.metrics.mean_reward })), { metric: 'mean_reward' });
+  assert.deepEqual(stat.perSeed.map(x => [x.seed, x.value]), [[0, 500], [1, 470], [2, 490]]);
+});
