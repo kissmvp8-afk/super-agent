@@ -53,12 +53,33 @@ function options(input = {}) {
   } : {}), ...(input.includeManifest === true ? { includeManifest: true } : {}) };
 }
 const manualKinds = require('./research-records').KINDS;
+// A floor's goal carries the project hand-off below its first line (who it is for, the local Python path, the floor list…).
+// That block is context for the AI that writes, never text of the paper: a real run (2026-12-11, PPO on CartPole) printed it
+// 45 times into the exported paper, local path included, because every fact and the title were built from the whole goal.
+const goalLine = goal => String(goal || '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
+// The question the user asked, as the floor goal quotes it: 「…」 in 根据…回答「…」 or 验证「…」.
+function goalTopic(goal) {
+  const line = goalLine(goal);
+  const quoted = line.match(/「([^」]{2,120})」/);
+  return (quoted ? quoted[1] : line).trim().slice(0, 120);
+}
+// The paper's own title: the one the person typed, else the question the floor was asked.
+const paperTitle = s => (typeof s?.paper?.title === 'string' && s.paper.title.trim()) || goalTopic(s?.goal) || '论文';
+// What the evidence gate reads as the paper's heading: the typed title, else the goal's first line (never the hand-off block).
+const proofHeading = s => (typeof s?.paper?.title === 'string' && s.paper.title.trim()) || goalLine(s?.goal);
+// How a fact names its experiment: the room alone when the paper rests on one experiment, the room and its question otherwise.
+const experimentName = (room, goal, many) => many ? room + ' · ' + goalTopic(goal).slice(0, 40) : String(room);
+function researchRequests(floors, folder, id) {
+  return floors.room(folder, id).filter(item => item.template === 'research')
+    .flatMap(item => floors.floor(folder, item.floor)?.requests || []);
+}
 function evidence(floors, folder, id, research) {
   const sources = [],
     experiments = [],
     facts = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [], methods = [], researchNotes = [];
   const ablations = [], plans = [], settingFacts = [];
   let factNumber = 0;
+  const many = new Set(researchRequests(floors, folder, id)).size > 1;
   function addFact(text, info) {
     const id = 'F' + (++factNumber);
     facts[id] = text;
@@ -120,8 +141,8 @@ function evidence(floors, folder, id, research) {
           ...(r.statisticsByMetric ? { statisticsByMetric: r.statisticsByMetric } : {}),
         }));
       if (!rounds.length) continue;
-      const name = item.name + ' · ' + state.goal;
-      experiments.push({ name, thresholds, rounds });
+      const name = experimentName(item.name, state.goal, many);
+      experiments.push({ request: req, name, thresholds, rounds });
       // The set-up of the last accepted round, as its evaluation script reported it: cited in the method section like any
       // measurement, numbered after every older fact so the chapters already written keep their F numbers.
       const setUp = [...state.rounds].reverse().find(r => rounds.some(x => x.n === r.n) && r.data?.settings);
@@ -253,6 +274,13 @@ const STRUCTURAL_NUMBERS = new RegExp([
   '\\b(?:Section|Sec\\.|Fig\\.|Figure|Table|Eq\\.|Equation|Algorithm|Alg\\.|Step|Stage|Phase|Part|Chapter)\\s*[1-9]\\d*(?:\\.[1-9]\\d*)?\\b',
   '\\b(?:[1-4]D|[1-9]-?DoF|Top-[1-9]\\d*|L[12]|FP(?:16|32|64)|BF16|INT[48]|Sim2Real|RGB-?D|[A-Z][0-9]{2,3}|RTX\\s*[0-9]{4}|CUDA\\s*[0-9]{1,2}(?:\\.[0-9])?)\\b',
   '\\b(?:GPT|Llama|Qwen|Claude|Gemini|DeepSeek|GLM|ResNet|ViT|BERT|RoBERTa|PPO|SAC|TD3|DQN|A2C|A3C|MLP|CNN|RNN|GRU|LSTM|LoRA|RoPE|MoE)[-_]?[1-9][0-9]{0,2}(?:\\.[0-9])?(?:[-_](?:[1-9][0-9]{0,3}(?:\\.[0-9])?[BMK]|[A-Za-z][A-Za-z]+))*[a-z]?(?![0-9.%％])',
+  // Names that carry digits but no measurement: gym/gymnasium environment ids (CartPole-v1, HalfCheetah-v4) and library names
+  // (SB3, Stable-Baselines3, RL Baselines3 Zoo). A real run (2026-12-11) had its abstract refused three times for these.
+  '\\b[A-Z][A-Za-z0-9]*(?:-[A-Z][A-Za-z0-9]*)*-v[0-9]{1,2}\\b',
+  '\\b(?:SB3|Stable-?Baselines3|Baselines3|Python\\s?3|MuJoCo\\s?[23]|Atari\\s?2600)\\b',
+  // Which run and how many runs (第一轮、两轮实验、两轮都) name the study's structure; the runs' results are still {{F}} facts.
+  '第\\s*[一二三四五六七八九十]+\\s*(?:章|节|部分|阶段|类|种|层|组|步|轮|次)',
+  '[一两二三四五]\\s*(?:轮|次)\\s*(?=实验|测试|复现|对照|评估|训练|运行|都|中|里|的)',
 ].join('|'), 'g');
 
 function checkBody(body, data) {
@@ -274,12 +302,15 @@ function checkBody(body, data) {
     });
   if (/https?:\/\/|\[[^\]\n]+\]|\bdoi:/i.test(plain)) throw new Error('请把引用改为调研交接中的 [[S编号]]');
   const proseCheck = plain.replace(STRUCTURAL_NUMBERS, ' ');
-  if (
-    /\p{Number}|[{}]|\[\[|\]\]|[零〇一二两三四五六七八九十百千万亿半点]+\s*(?:[毫厘千微]?[米秒克瓦安伏帕赫]|倍|个百分点|分贝|小时|轮|次试验|摄氏度|[％%])|百分之[零〇一二两三四五六七八九十百千万亿半点]+|(?:为|等于|达到|测得|降至|升至)\s*[负零〇一二两三四五六七八九十百千万亿半点]+(?=[。，、；\s]|$)/u.test(
+  const handwritten = /\p{Number}|[{}]|\[\[|\]\]|[零〇一二两三四五六七八九十百千万亿半点]+\s*(?:[毫厘千微]?[米秒克瓦安伏帕赫]|倍|个百分点|分贝|小时|轮|次试验|摄氏度|[％%])|百分之[零〇一二两三四五六七八九十百千万亿半点]+|(?:为|等于|达到|测得|降至|升至)\s*[负零〇一二两三四五六七八九十百千万亿半点]+(?=[。，、；\s]|$)/u.exec(
       proseCheck,
-    )
-  ) {
-    throw new Error('发现手写的数字或无效引用。请把实验数值改为对应的 {{F编号}} 实测记录；样本数、折数、超参数等设定用「实验设定」类的 {{F编号}}');
+    );
+  if (handwritten) {
+    // Name the spot: a writer told only "a number somewhere" rewrites the whole chapter and often keeps the same token.
+    const at = handwritten.index;
+    const token = (/^\p{Number}$/u.test(handwritten[0]) && proseCheck.slice(at).match(/^\p{Number}[\p{Number}.,]*[%％]?/u)?.[0]) || handwritten[0];
+    const spot = proseCheck.slice(Math.max(0, at - 8), at + token.length + 8).replace(/\s+/g, ' ').trim();
+    throw new Error('发现手写的数字或无效引用：「' + spot + '」里的「' + token.trim() + '」。请把实验数值改为对应的 {{F编号}} 实测记录；样本数、折数、超参数等设定用「实验设定」类的 {{F编号}}');
   }
   if (data.sources.length && !refs(body).length) throw new Error('本章需要引用调研层的出处');
   return body.trim();
@@ -372,7 +403,7 @@ function tables(exp, escape) {
   return { md: md.join('\n'), tex: latex.join('\n') };
 }
 function checkManuscript(s) {
-  const p = s.paper, data = p.evidence || {}, heading = p.title || s.goal;
+  const p = s.paper, data = p.evidence || {}, heading = proofHeading(s);
   const scans = [integrity.scanManuscript(p, data, heading, [p.references, p.bibtex])];
   for (const c of p.sections || []) scans.push(integrity.scanManuscript(c));
   const finding = scans.flatMap(scan => scan.findings)[0];
@@ -389,7 +420,7 @@ function checkManuscript(s) {
 function filesFor(s) {
   const route = checkManuscript(s);
   const data = s.paper.evidence,
-    title = s.paper.title || s.goal;
+    title = paperTitle(s);
   const files = new Map(),
     sections = s.paper.sections,
     markdown = ['# ' + title],
@@ -555,8 +586,9 @@ function filesFor(s) {
     if (!c.author || !c.reviewer || c.author === c.reviewer) throw new Error('「' + c.title + '」还没有完成独立复核');
     const problem = checkReview({ pass: c.reviewPass ?? c.pass ?? true, note: c.review, sourceChecks: c.sourceChecks }, [c.body,...(c.captions||[])].join('\n'), data);
     if (problem) throw new Error('「' + c.title + '」的引文需要重新核查：' + problem);
-    const gate=proof.assess({...c,reviewPass:c.reviewPass ?? c.pass,captions:[...(c.captions||[]),...(s.paper.captions||[])]},data,{heading:title});
-    if (!proof.accepted(c,gate,title)) throw new Error(proof.feedback(gate));
+    // The gate reads the same heading the chapter was signed off against (the goal's first line), not the printed title.
+    const gate=proof.assess({...c,reviewPass:c.reviewPass ?? c.pass,captions:[...(c.captions||[]),...(s.paper.captions||[])]},data,{heading:proofHeading(s)});
+    if (!proof.accepted(c,gate,proofHeading(s))) throw new Error(proof.feedback(gate));
     if (c.proofIdentity && c.proofIdentity!==gate.identity) throw new Error('材料有变动，请按当前证据重新核查这一章');
     const isAbstract = /^(?:摘要|abstract)$/i.test(c.title.trim()) && i === 0;
     const isAppendix = /^(?:附录|appendix)/i.test(c.title.trim());
@@ -781,7 +813,7 @@ function sync(root, vault, s) {
     vault,
     base.slice(0, -1).concat('论文.md'),
     '# ' +
-      (s.paper.anonymous ? bib.anonymizeDoubleBlind(s.goal, s.paper) : s.goal) +
+      (s.paper.anonymous ? bib.anonymizeDoubleBlind(paperTitle(s), s.paper) : paperTitle(s)) +
       '\n\n[阅读论文](' +
       bundle.revision +
       '/paper.md)' +
@@ -898,4 +930,4 @@ function preflightManuscript(s, files = null) {
   return { ok: warnings.length === 0, format, wordCount, estimatedPages, pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
 }
 
-module.exports = { checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip, preflightManuscript, bib };
+module.exports = { goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip, preflightManuscript, bib };

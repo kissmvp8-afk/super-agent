@@ -26,7 +26,7 @@ test('published fact IDs keep their order and provenance when two rounds report 
   assert.deepEqual([data.factInfo.F2.round, data.factInfo.F2.checkpoint, data.factInfo.F2.attempt], [2, 'new', 'run-2']);
   assert.equal(data.factInfo.F3.type, 'threshold');
   assert.equal(paper.readable('{{F1}}，{{F2}}；{{F3}}', data),
-    '实验 · 刹车（接手前）第 0 轮的距离为 0.45m，实验 · 刹车第 2 轮的距离为 0.45m；距离的验收门槛为 <= 0.5m');
+    '实验（接手前）第 0 轮的距离为 0.45m，实验第 2 轮的距离为 0.45m；距离的验收门槛为 <= 0.5m');
 });
 
 function temp(t) {

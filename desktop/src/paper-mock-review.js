@@ -10,7 +10,7 @@
 // a real review the person pasted is never replaced.
 const { createHash } = require('node:crypto');
 const mock = require('./research-mock-review');
-const { readable } = require('./paper');
+const { readable, paperTitle } = require('./paper');
 const { cleanText } = require('./research-design-export');
 
 const KINDS = {
@@ -70,7 +70,7 @@ function manuscript(s, budget = BODY_BUDGET) {
     return '## ' + (i + 1) + '. ' + c.title + '\n' + cut + (cut.length < text.length ? '\n（篇幅所限，后文略）' : '');
   });
   return [
-    '论文标题：' + (p.title || s.goal),
+    '论文标题：' + paperTitle(s),
     '待审全文：\n' + cleanText(chapters.join('\n\n'), { extraSensitive: [s.folder].filter(Boolean) }),
     '引用出处：' + JSON.stringify((data.sources || []).slice(0, 60)).slice(0, 12000),
   ].join('\n');

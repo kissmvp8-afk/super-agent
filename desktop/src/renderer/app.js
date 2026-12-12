@@ -1814,6 +1814,21 @@
   }
 
   let docBusy = false;
+  // A floor goal carries the project hand-off below its first line; the page shows the question, not that block.
+  function docTitle(d) {
+    if (d.paper?.title) return d.paper.title;
+    const line = String(d.goal || '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
+    const quoted = d.paper ? line.match(/「([^」]{2,120})」/) : null;
+    return quoted ? quoted[1] : line;
+  }
+  // A chapter the person already signed off keeps its REVIEW verdict (the sign-off covers exactly those sentences), so it is no
+  // longer waiting for them; before this every finished chapter still read 等你核对.
+  function docNeedsReview(c) {
+    const decision = c.proof?.decision;
+    if (!decision || decision === 'ALLOW') return false;
+    if (decision !== 'REVIEW' || !c.signoff) return true;
+    return !c.proof.results.filter(r => r.decision === 'REVIEW').every(r => (c.signoff.clauses || []).includes(r.text));
+  }
   async function renderDocument(action = 'view', input) {
     const id = documentOpen;
     if (!id) return;
@@ -1845,11 +1860,11 @@
       const hero = el('section', 'card doc-hero');
       const trouble = !memberReport && d.error && !['setup', 'queued', 'done'].includes(d.status)
         ? troubleCard(d.error, { key: 'doc:' + id, retry: () => renderDocument('start') }) : null;
-      hero.append(el('h2', '', d.paper?.title || d.goal), trouble || el('p', d.error ? 'error' : 'muted', statusText));
+      hero.append(el('h2', '', docTitle(d)), trouble || el('p', d.error ? 'error' : 'muted', statusText));
       if (d.paper && Array.isArray(d.paper.sections) && d.paper.sections.length) {
         const total = d.paper.sections.length;
         const doneCount = d.paper.sections.filter(c => c.reviewer).length;
-        const needCount = d.paper.sections.filter(c => c.proof?.decision && c.proof.decision !== 'ALLOW').length;
+        const needCount = d.paper.sections.filter(docNeedsReview).length;
         const prog = el('div', 'doc-progress');
         const meta = el('div', 'doc-progress-meta');
         meta.append(
@@ -1969,7 +1984,7 @@
         }
         const secWrap = el('div', 'doc-sections');
         for (const [idx, c] of d.paper.sections.entries()) {
-          const needsReview = Boolean(c.proof?.decision && c.proof.decision !== 'ALLOW');
+          const needsReview = docNeedsReview(c);
           const row = el('details', 'doc-section' + (needsReview ? ' needs-review' : ''));
           const sum = el('summary');
           const badgeText = needsReview ? '等你核对' : c.reviewer ? '已复核' : c.body ? '待独立复核' : '待写作';
@@ -1987,7 +2002,7 @@
                 (issue.relation === 'contradicted' ? '实测有反例' : issue.decision === 'BLOCK' ? '格式或审核未通过' : '材料还不够') + ' · ' + issue.reason + ' ' + issue.text));
             }
             const tLabel = el('label', 'fl-field');
-            const title = el('input'); title.value = d.paper.title || d.goal; title.setAttribute('aria-label', '论文标题');
+            const title = el('input'); title.value = d.paper.title || ''; title.placeholder = docTitle(d); title.setAttribute('aria-label', '论文标题');
             tLabel.append(el('span', '', '论文标题'), title);
             const eLabel = el('label', 'fl-field');
             const edit = el('textarea'); edit.rows = 6; edit.value = c.body; edit.setAttribute('aria-label', '核对后的正文');
@@ -1999,11 +2014,16 @@
               capLabel.append(el('span', '', '图注（每行一条）'), captions);
               proof.append(capLabel);
             }
-            if (c.proof.decision === 'REVIEW') {
+            // Only the chapter the writing stopped at can be signed off: the main process checks that one chapter, so a button on any
+            // other chapter could only fail (a real run, 2026-12-11, showed six such buttons and five of them did nothing).
+            const signable = c.proof.decision === 'REVIEW' && d.status === 'waiting' && idx === d.paper.index;
+            if (signable) {
               proof.append(el('p', 'note', '这些句子软件没法自己核实。你看过觉得没问题，可以直接放行；也可以改好再核对。'));
+            } else if (c.proof.decision === 'REVIEW') {
+              proof.append(el('p', 'note', d.status === 'waiting' ? '前面的章节核对完，写到这一章时再来确认这几句。' : '写作暂停在这一章时，再来确认这几句。'));
             }
             const pActs = el('div', 'doc-actions');
-            if (c.proof.decision === 'REVIEW') pActs.append(docAct('这几句我看过，没问题', 'primary', 'confirm-evidence', () => (typeof c.proof.identity === 'string' ? { identity: c.proof.identity } : {})));
+            if (signable) pActs.append(docAct('这几句我看过，没问题', 'primary', 'confirm-evidence', () => (typeof c.proof.identity === 'string' ? { identity: c.proof.identity } : {})));
             pActs.append(docAct('用修订稿重新核对', 'secondary', 'correct-evidence', () => ({ body: edit.value, title: title.value, captions: captions.value.split('\n').filter(Boolean) })));
             proof.append(pActs);
             body.append(proof);
@@ -2044,12 +2064,18 @@
           if (followed.length) bCard.append(el('p', 'note', followed.join('；') + (d.status === 'done' ? '。' : '，正在重写并复核。')));
           if (d.syncDecision === 'experts-local') bCard.append(el('p', 'note', '论文已同步。专家经验库重新连接后，可在公寓里同步卡片。'));
           const bActs = el('div', 'doc-actions');
-          if (bundle.pdf) bActs.append(docAct('预览 PDF', 'primary', 'pdf'));
-          bActs.append(docAct('打开论文文件', 'secondary', 'files'));
-          bActs.append(docAct('导出 Overleaf 压缩包', 'secondary', 'export-zip'));
-          bActs.append(docAct(d.paper.anonymous ? '导出匿名可复现包' : '导出可复现归档包', 'secondary', 'export-repro-zip'));
-          if (bundle.reason) bActs.append(docAct('重新生成 PDF', 'link', 'retry-pdf'));
+          // While a chapter is being rewritten the exports check the new text, which is not finished: they could only fail. The
+          // delivered version stays readable (a real run, 2026-12-11, had three export buttons fail with nothing on screen).
+          const revising = d.status !== 'done';
+          if (bundle.pdf) bActs.append(docAct(revising ? '预览上一版 PDF' : '预览 PDF', 'primary', 'pdf'));
+          bActs.append(docAct(revising ? '打开上一版论文文件' : '打开论文文件', 'secondary', 'files'));
+          if (!revising) {
+            bActs.append(docAct('导出 Overleaf 压缩包', 'secondary', 'export-zip'));
+            bActs.append(docAct(d.paper.anonymous ? '导出匿名可复现包' : '导出可复现归档包', 'secondary', 'export-repro-zip'));
+            if (bundle.reason) bActs.append(docAct('重新生成 PDF', 'link', 'retry-pdf'));
+          }
           bCard.append(bActs);
+          if (revising) bCard.append(el('p', 'note', '论文正在修订。改完的章节都复核通过后，才能导出压缩包、可复现包和重新生成 PDF。'));
           if (d.status === 'done') {
             const fmtRow = el('div', 'doc-reformat');
             const fmtSel = el('select');
@@ -2152,7 +2178,17 @@
 
       box.replaceChildren(shell);
       if (memberState === 'connect') refreshMemberConnection();
-    } catch (e) { showToast(plainError(e)); }
+    } catch (e) {
+      showToast(plainError(e));
+      // A toast is gone in under three seconds. A refused action (an export while a chapter is being rewritten, a sign-off that
+      // came too late) also stays written at the top of the page until the next action.
+      const shell = isAct && documentOpen === id ? $('document-page')?.querySelector('.doc-shell') : null;
+      if (shell) {
+        let note = shell.querySelector('.doc-act-error');
+        if (!note) { note = el('p', 'error doc-act-error'); note.setAttribute('role', 'alert'); shell.prepend(note); }
+        note.textContent = plainError(e);
+      }
+    }
     finally { if (isAct) docBusy = false; }
   }
   async function openResearch(item, floor) {

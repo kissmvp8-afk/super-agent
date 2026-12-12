@@ -2051,10 +2051,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     } else if (action === 'export-repro-zip') {
       const s = documents.get(request), rooms = [];
       paperWork.refreshDisclosure(documents, s);
+      const many = new Set(paper.researchRequests(floors, p.folder, f.id)).size > 1;
       for (const item of floors.room(p.folder, f.id).filter(item => item.template === 'research')) {
         for (const req of floors.floor(p.folder, item.floor).requests) {
           const state = research.get(req), snapshot = research.reproSnapshot(req);
-          if (state || snapshot) rooms.push({ request: req, state, snapshot, evidenceName: item.name + ' · ' + (state?.goal ?? snapshot?.goal ?? ''),
+          if (state || snapshot) rooms.push({ request: req, state, snapshot, evidenceName: paper.experimentName(item.name, state?.goal ?? snapshot?.goal ?? '', many),
             winnerRound: !snapshot && !state.handoff ? bestResearchRound(state)?.n : undefined });
         }
       }
