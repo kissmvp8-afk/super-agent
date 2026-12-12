@@ -187,8 +187,10 @@
     if (ctx.reopenHost) ctx.reopenHost.prepend(reopen);
 
     const head = h('header', 'stage-head');
+    // the @'ed floor's step checklist sits here, under the head, while the main area is up (app.js moves it in from 现场)
+    const dock = h('div', 'stage-dock');
     const body = h('div', 'stage-body');
-    host.replaceChildren(head, body);
+    host.replaceChildren(head, dock, body);
     host.addEventListener('keydown', e => { if (e.key === 'Escape' && caps.current) { e.stopPropagation(); caps.close(caps.current); } });
 
     const keyOf = () => 'stage.' + (snap && snap.folder);
@@ -249,7 +251,7 @@
       hide.type = 'button'; hide.title = '收起主区，只看聊天'; hide.setAttribute('aria-label', '收起主区，只看聊天');
       hide.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-chevrons-right"/></svg>';
       hide.addEventListener('click', () => choose(null));
-      head.replaceChildren(who, title, sub, tabs, hide);
+      head.replaceChildren(who, title, sub, tabs, ...((ctx.headExtras && ctx.headExtras()) || []), hide);
       if (list.length < 2) tabs.hidden = true;
     }
     function subline(v) {
@@ -270,7 +272,7 @@
 
     async function load(force) {
       const v = current();
-      if (!v || closed) return;
+      if (!v || closed || !snap) return;
       const folder = snap.folder;
       try {
         if (v.id === 'lab') {
@@ -292,7 +294,7 @@
           data.paper = { request: r, doc, pick: keep, model: paperModel(doc, keep) };
         }
       } catch { /* a project that closed mid-way draws nothing */ }
-      if (current() !== v) return;
+      if (!snap || current() !== v) return;
       drawHead();
       if (v.id === 'lab') lab.draw(body, data.lab || [], force);
       else if (v.id === 'build') caps.draw(body, data.build || []);
@@ -377,12 +379,18 @@
         const ats = lines.flatMap(l => l.points.map(p => p.at)).filter(Boolean);
         const t0 = ats.length ? Math.min(...ats) : now - 864e5, t1 = Math.max(lines.some(l => l.live) ? now : 0, ...(ats.length ? ats : [now]));
         const span = Math.max(t1 - t0, 36e5);
+        // one line, or rounds that all ran within a couple of hours: rounds side by side (第 n 轮) read better than clock time
+        const ns = lines.flatMap(l => l.points.map(p => p.n).concat(l.live ? [l.live.n] : []));
+        const ordinal = lines.length === 1 || (ats.length > 1 && Math.max(...ats) - Math.min(...ats) < 2 * 36e5);
+        const n0 = ns.length ? Math.min(...ns) : 0, n1 = Math.max(n0 + 1, ...(ns.length ? ns : [1]));
         const askOpen = L && L.ask;
         // the card at the tip needs its own column; when that would leave the chart too thin it docks over the top-right corner
         const gutter = askOpen ? 268 : lines.some(l => l.live) ? 124 : 36;
         const dock = askOpen && W - gutter < 330;
         const X0 = 52, X1 = W - (dock ? 36 : gutter);
-        const x = t => X0 + 12 + (t - t0) / span * (X1 - X0 - 24);
+        const xt = t => X0 + 12 + (t - t0) / span * (X1 - X0 - 24);
+        const xn = n => X0 + 24 + (n - n0) / (n1 - n0) * (X1 - X0 - 48);
+        const xp = p => (ordinal ? xn(p.n) : xt(p.at));
         const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'lab-svg' + (mode === 'over' && lines.length > 1 ? ' focus' : '') });
         let tip = null;
         const panel = (top, ph, set, labels) => {
@@ -404,7 +412,7 @@
             const on = l.id === focus, shown = on || mode === 'split';
             const g = s('g', { class: 'ser' + (on ? ' on' : '') });
             g.style.setProperty('--c', l.color);
-            const P = l.points.map(p => [x(p.at), Y(p.value)]);
+            const P = l.points.map(p => [xp(p), Y(p.value)]);
             const key = l.id + ':' + l.points.length + ':' + mode;
             const fresh = !quiet && !drawn.has(key) && !calm();
             drawn.add(key);
@@ -433,7 +441,7 @@
             });
             const last = P[P.length - 1];
             if (l.live) {
-              const lx = Math.min(x(now), X1 - 8), ly = last ? last[1] : top + ph / 2;
+              const lx = Math.min(ordinal ? xn(l.live.n) : xt(now), X1 - 8), ly = last ? last[1] : top + ph / 2;
               if (last) g.append(s('path', { class: 'tail', d: 'M' + last[0] + ' ' + last[1] + ' L' + lx + ' ' + ly }));
               const live = s('g', { class: 'live' });
               const C = 2 * Math.PI * 7;
@@ -464,10 +472,18 @@
           lines.forEach((l, i) => panel(36 + i * (ph + gap), ph, [l], ph > 150 ? 3 : 2));
         }
         // time along the bottom
-        const days = span > 2 * 864e5;
-        for (let i = 0; i <= 4; i++) {
-          const t = t0 + span * i / 4, tx = s('text', { class: 'lbl', x: x(t), y: H - 4, 'text-anchor': 'middle' });
-          tx.textContent = days ? ago(t) : clock(t); svg.append(tx);
+        if (ordinal) {
+          const every = Math.max(1, Math.ceil((n1 - n0 + 1) / 6));
+          for (let n = n0; n <= n1; n += every) {
+            const tx = s('text', { class: 'lbl', x: xn(n), y: H - 4, 'text-anchor': 'middle' });
+            tx.textContent = '第 ' + n + ' 轮'; svg.append(tx);
+          }
+        } else {
+          const days = span > 2 * 864e5;
+          for (let i = 0; i <= 4; i++) {
+            const t = t0 + span * i / 4, tx = s('text', { class: 'lbl', x: xt(t), y: H - 4, 'text-anchor': 'middle' });
+            tx.textContent = days ? ago(t) : clock(t); svg.append(tx);
+          }
         }
         plot.querySelectorAll('svg, .lab-ask').forEach(n => n.remove());
         plot.prepend(svg);
@@ -912,7 +928,7 @@
       return e;
     }
     return {
-      update, refresh, choose,
+      update, refresh, choose, dock,
       get shown() { return !host.hidden; },
       close() { closed = true; },
     };

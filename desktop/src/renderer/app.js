@@ -324,11 +324,20 @@
           ui.input.focus();
           ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length);
         },
+        // the 白板 entry rides in the main area's head while 现场 is folded away
+        headExtras: () => (stageOn && $('board-entry') ? [$('board-entry')] : []),
         onLayout: on => {
           if (on === stageOn) return;
           stageOn = on;
           document.querySelector('.shell > main').classList.toggle('staged', on);
           if (on) buildingOver = false;
+          // what the @'ed floor is doing stays in sight: its step checklist moves under the main area's head, and back to 现场 after
+          const steps = $('floor-steps-slot'), entry = $('board-entry');
+          if (on) stageView.dock.append(steps);
+          else {
+            $('side-building-scroll').append(steps);
+            if (entry && ui.buildingClose) ui.buildingClose.before(entry);
+          }
           renderSides();
         },
       });
@@ -372,7 +381,8 @@
       applyBuildingSize();
       glide(ui.sideBuilding, building);
       ui.sideBuilding.classList.toggle('over', buildingFloats());
-      if (ui.buildingRail) ui.buildingRail.hidden = building || !buildingAllowed();
+      // beside the main area the strip stays while 现场 floats over the page, so closing it never shifts the chat under a click
+      if (ui.buildingRail) ui.buildingRail.hidden = (building && !stageOn) || !buildingAllowed();
       const navBtn = ui.floorNav && ui.floorNav.querySelector('.floor-nav-top');
       if (navBtn) {
         navBtn.setAttribute('aria-expanded', String(building));
@@ -436,7 +446,7 @@
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
   if (ui.buildingClose) ui.buildingClose.addEventListener('click', () => toggleBuilding(false));
-  if (ui.buildingRail) ui.buildingRail.addEventListener('click', () => toggleBuilding(true));
+  if (ui.buildingRail) ui.buildingRail.addEventListener('click', () => toggleBuilding(stageOn ? undefined : true));
   function toggleBuildingWide() {
     const currentlyWide = buildingWidth >= 520 ? true : buildingWidth > 0 ? false : buildingWide;
     buildingWide = !currentlyWide;

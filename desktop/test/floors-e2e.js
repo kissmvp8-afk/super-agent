@@ -170,6 +170,8 @@ async function main() {
     page.on('pageerror', e => errors.push(e.message));
     if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1120, height: 820 });
+    // 现场 floats over the page while the project's main area is up: open it from its strip on the right when it is folded away
+    const scene = async () => { await page.waitForTimeout(500); if (await page.locator('#side-building').isHidden() && await page.locator('#building-rail').isVisible()) { await page.locator('#building-rail').click(); await page.locator('#side-building .fl-floor').first().waitFor(); } };
     const shot = async name => { if (!shots) return; await page.waitForTimeout(500); await page.screenshot({ path: path.join(shots, name) }); };
     // what used to be a button is said to the project assistant (2026-12-02)
     const say = async words => {
@@ -380,6 +382,12 @@ async function main() {
     await shot('4-达标.png');
     // 6. Back in the project: the research floor is done; its package is in the reading room and in Obsidian.
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
+    // (2026-12-12) a project with a research floor opens on its experiment curves; the chat is the rail beside them and 现场
+    // slides over the page when asked for
+    await page.locator('#stage .lab-line').first().waitFor({ timeout: 10000 });
+    assert.match(await page.locator('#stage .stage-head').textContent(), /研究层/);
+    await page.locator('#stage .lab-svg circle.p').nth(1).waitFor({ timeout: 5000 }).catch(async () => { console.log(await page.locator('#stage').innerHTML()); throw new Error('the finished rounds are points on the curve'); });
+    await scene();
     await page.locator('.fl-floor.done').waitFor({ timeout: 10000 });
     await page.locator('.message button', { hasText: '做完了，看实验' }).waitFor();
     await shot('5-做完的楼.png');
@@ -397,6 +405,7 @@ async function main() {
       await page.waitForFunction(n => document.querySelectorAll('.fl-floor').length > n, before);
     }
     async function submitOn(template, goal) {
+      await scene();
       await page.locator('.fl-floor.t-' + template + ' .fl-floor-main').first().click();
       await page.locator('#input').fill(await page.locator('#input').inputValue() + goal);
       await page.locator('#send').click();
@@ -432,6 +441,7 @@ async function main() {
     await page.getByRole('button',{name:'确认并从调研开始'}).waitFor();
     assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0,'preview does not start work');
     await page.getByRole('button',{name:'确认并从调研开始'}).click();
+    await scene();
     await page.locator('.fl-floor.t-writing').waitFor();
     async function waitState(read,id,predicate,timeout=60000) {
       const until=Date.now()+timeout;
@@ -450,6 +460,7 @@ async function main() {
     const lobby=page.getByRole('dialog',{name:'专家公寓'});
     await lobby.locator('summary',{hasText:'强化学习奖励设计'}).waitFor();
     await lobby.getByRole('button',{name:'关闭'}).click();
+    await scene();
     await page.locator('.fl-floor.t-research .fl-floor-main').click();
     await page.locator('.message button').first().click();
     await page.locator('.rs-ask .tag',{hasText:'实验路线图'}).waitFor();
@@ -564,6 +575,7 @@ async function main() {
     await page.locator('.fl-intake').waitFor({ state: 'detached' });
     const intakeFloors=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
     assert.deepEqual(intakeFloors.map(f=>f.template),['survey','research','writing']);
+    await scene();
     await page.locator('.fl-floor.t-research .fl-floor-main').click();
     const nextGoal='接着做下一次距离评估';await page.locator('#input').fill(await page.locator('#input').inputValue()+nextGoal);await page.locator('#send').click();
     await page.locator('.message .text',{hasText:nextGoal}).waitFor();
@@ -607,6 +619,7 @@ async function main() {
     assert.equal(imported.relPath, '资料室/extra_research_note.md');
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
     // (2026-12-11) 现场 keeps a floor one line until it is @'ed or opened by hand
+    await scene();
     await page.locator('.fl-floor.t-ops').waitFor();
     if (await page.locator('.fl-floor.t-ops.is-folded').count()) await page.locator('.fl-floor.t-ops .fl-fold').click();
     await page.locator('.fl-floor.t-ops .fl-scene').waitFor();
@@ -620,7 +633,8 @@ async function main() {
     // Interaction polish: command palette exposes floor/building actions & Expert Office, arrow nav stays visible
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
     await page.locator('#palette').waitFor();
-    await page.locator('#palette-list .palette-item', { hasText: '收起整栋楼' }).waitFor();
+    // 收起 while 现场 is docked; beside the project's main area it floats and is folded away until asked for (展开)
+    await page.locator('#palette-list .palette-item', { hasText: /(收起|展开)整栋楼/ }).waitFor();
     await page.locator('#palette-list .palette-item', { hasText: '加宽整栋楼' }).waitFor();
     await page.locator('#palette-list .palette-item', { hasText: '浏览器小窗' }).waitFor();
     await page.locator('#palette-list .palette-item', { hasText: '切到 ' }).first().waitFor();
