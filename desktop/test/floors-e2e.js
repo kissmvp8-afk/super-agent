@@ -172,6 +172,13 @@ async function main() {
     await page.setViewportSize({ width: 1120, height: 820 });
     // 现场 floats over the page while the project's main area is up: open it from its strip on the right when it is folded away
     const scene = async () => { await page.waitForTimeout(500); if (await page.locator('#side-building').isHidden() && await page.locator('#building-rail').isVisible()) { await page.locator('#building-rail').click(); await page.locator('#side-building .fl-floor').first().waitFor(); } };
+    const pickFloor = async template => {
+      // The stage may fold the floating scene while an automatic floor starts.
+      // Room members stay visible and call the same selectFloor action.
+      const face = page.locator('#floor-nav .room-face.t-' + template).first();
+      await face.waitFor();
+      if (await face.getAttribute('aria-pressed') !== 'true') await face.click();
+    };
     const shot = async name => { if (!shots) return; await page.waitForTimeout(500); await page.screenshot({ path: path.join(shots, name) }); };
     // what used to be a button is said to the project assistant (2026-12-02)
     const say = async words => {
@@ -321,7 +328,7 @@ async function main() {
       await api.setProfessional(folder, null, true);
       await api.setProfessional(folder, data.floors.find(f => f.template === 'research').id, false);
     }, project);
-    await page.locator('.fl-floor.t-research .fl-floor-main').click();
+    await pickFloor('research');
     // (2026-12-11) one chat room: picking a floor puts its @ at the start of the box, and what follows goes to that floor
     assert.match(await page.locator('#input').inputValue(), /^@\d+F研究层 $/);
     await page.locator('#input').fill(await page.locator('#input').inputValue() + '让 tita 在 1 米/秒下刹车距离小于 0.5 米');
@@ -406,7 +413,7 @@ async function main() {
     }
     async function submitOn(template, goal) {
       await scene();
-      await page.locator('.fl-floor.t-' + template + ' .fl-floor-main').first().click();
+      await pickFloor(template);
       await page.locator('#input').fill(await page.locator('#input').inputValue() + goal);
       await page.locator('#send').click();
       await page.locator('.message').filter({ has: page.getByText(goal, { exact: true }) }).getByRole('button').first().click();
@@ -442,7 +449,7 @@ async function main() {
     assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0,'preview does not start work');
     await page.getByRole('button',{name:'确认并从调研开始'}).click();
     await scene();
-    await page.locator('.fl-floor.t-writing').waitFor();
+    await page.locator('#floor-nav .room-face.t-writing').waitFor();
     async function waitState(read,id,predicate,timeout=60000) {
       const until=Date.now()+timeout;
       let value;
@@ -461,7 +468,7 @@ async function main() {
     await lobby.locator('summary',{hasText:'强化学习奖励设计'}).waitFor();
     await lobby.getByRole('button',{name:'关闭'}).click();
     await scene();
-    await page.locator('.fl-floor.t-research .fl-floor-main').click();
+    await pickFloor('research');
     await page.locator('.message button').first().click();
     await page.locator('.rs-ask .tag',{hasText:'实验路线图'}).waitFor();
     await page.locator('.rs-machine',{hasText:'这台电脑'}).click();
@@ -576,7 +583,7 @@ async function main() {
     const intakeFloors=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
     assert.deepEqual(intakeFloors.map(f=>f.template),['survey','research','writing']);
     await scene();
-    await page.locator('.fl-floor.t-research .fl-floor-main').click();
+    await pickFloor('research');
     const nextGoal='接着做下一次距离评估';await page.locator('#input').fill(await page.locator('#input').inputValue()+nextGoal);await page.locator('#send').click();
     await page.locator('.message .text',{hasText:nextGoal}).waitFor();
     const req=await page.evaluate(async goal=>(await window.superAgent.listRequests()).find(r=>r.text===goal),nextGoal);
@@ -626,7 +633,7 @@ async function main() {
     await page.locator('.fl-banner', { hasText: '补充关注：重点关注刹车距离退步' }).waitFor();
     await page.locator('.fl-floor.t-ops .fl-win-agent .mascot-role-ops').waitFor();
     // the figures in the windows are pictures: the floor itself is the way in, and its request opens the research page
-    await page.locator('.fl-floor.t-research .fl-floor-main').first().click();
+    await pickFloor('research');
     await page.locator('.message button').first().click();
     await page.locator('#research-page .rs-round').first().waitFor();
     await page.locator('#research-page button', { hasText: '返回项目' }).click();

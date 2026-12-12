@@ -3,6 +3,7 @@
 (function (root) {
   'use strict';
   const LIMIT = 4000;
+  const REFRESH_BATCH = 200;
   function merge(older, current) {
     const map = new Map();
     for (const list of [older, current]) for (const m of Array.isArray(list) ? list.slice(-LIMIT) : []) {
@@ -27,7 +28,20 @@
     }
     return { ...base, said: { ...m, role: m.from === 'user' ? 'user' : 'floor' } };
   }
-  const api = { LIMIT, merge, floorEntry };
+  // Refresh only IDs already on screen: at most twenty bounded reads, without
+  // changing the earlier-page cursor or fetching an unbounded history range.
+  async function refresh(rows, read, valid = () => true) {
+    const saved = merge([], rows), ids = saved.map(m => m.id), fresh = [];
+    for (let n = 0; n < ids.length; n += REFRESH_BATCH) {
+      if (!valid()) return null;
+      const batch = ids.slice(n, n + REFRESH_BATCH), wanted = new Set(batch);
+      const page = await read({ limit: REFRESH_BATCH, filter: { ids: batch } });
+      if (!valid()) return null;
+      fresh.push(...merge([], page?.entries).filter(m => wanted.has(m.id)));
+    }
+    return merge(saved, fresh);
+  }
+  const api = { LIMIT, REFRESH_BATCH, merge, floorEntry, refresh };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RoomRecords = api;
 })(typeof window !== 'undefined' ? window : globalThis);

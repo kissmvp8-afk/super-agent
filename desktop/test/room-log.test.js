@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { DatabaseSync } = require('node:sqlite');
 const { RoomLog, LIMITS } = require('../src/room-log');
 const { ProjectStore } = require('../src/project-store');
 const { FloorStore } = require('../src/floors');
@@ -227,4 +229,88 @@ test('non-chat saves before opening a room preserve even malformed original lega
   projects.save(); floors.save();
   assert.equal(fs.readFileSync(pf + '.bak-room-v1', 'utf8'), '{broken-coordinator');
   assert.equal(fs.readFileSync(ff + '.bak-room-v1', 'utf8'), '{broken-floors');
+});
+test('normal tuningApplied strings survive both old-message migration and new-message append', t => {
+  const { dir } = setup(t);
+  legacy(dir, { [folder]: { messages: [msg(1, { tuningApplied: ['同时只做一条需求', null, {}] })] } }, {});
+  const store = new ProjectStore(path.join(dir, 'projects-coord.json'));
+  assert.deepEqual(store.get(folder).messages[0].tuningApplied, ['同时只做一条需求']);
+  const row = store.appendMessage(folder, { role: 'coordinator', text: '已经调整', tuningApplied: ['先确认再安排'] });
+  assert.deepEqual(store.roomLog.find(folder, row.id).tuningApplied, ['先确认再安排']);
+});
+test('bounded ID refresh finds archived card updates and rejects bad, oversized or foreign ID sets', t => {
+  const { log } = setup(t, { active: 5, block: 3 });
+  for (let n = 1; n <= 66; n++) log.append(folder, msg(n));
+  log.update(folder, msg(1).id, { action: { do: 'floor', done: '已经选定' } });
+  assert.equal(log.page(folder, { filter: { ids: [msg(1).id, msg(66).id] } }).entries[0].action.done, '已经选定');
+  assert.deepEqual(log.page(folder, { filter: { ids: [] } }).entries, []);
+  for (const ids of ['bad', ['../bad'], Array(201).fill(msg(1).id), ['fc-foreign']])
+    assert.throws(() => log.page(folder, { filter: { ids } }));
+});
+test('SQLite lock is exclusive, survives a killed holder, and two recovery writers retain both records', async t => {
+  const { dir, log } = setup(t);
+  log.append(folder, msg(1));
+  const modulePath = require.resolve('../src/room-log');
+  const holder = spawn(process.execPath, ['-e', `const {RoomLog}=require(process.argv[1]);const log=new RoomLog(process.argv[2]);log._lock(log.file('fixture-project'),()=>{process.send('locked');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10000);});`, modulePath, dir], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+  t.after(() => { if (holder.exitCode === null && holder.signalCode === null) holder.kill('SIGKILL'); });
+  const locked = once(holder, 'message');
+  assert.equal((await locked)[0], 'locked');
+  const check = new DatabaseSync(log.file(folder) + '.lock.sqlite');
+  try { assert.throws(() => check.exec('BEGIN IMMEDIATE'), /locked/); } finally { check.close(); }
+  const exited = once(holder, 'exit'); holder.kill('SIGKILL');
+  assert.equal((await exited)[1], 'SIGKILL');
+  const append = n => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['-e', `const {RoomLog}=require(process.argv[1]);const log=new RoomLog(process.argv[2]);log.append('fixture-project',{id:process.argv[3],text:'恢复后',at:2,from:'user',to:null});`, modulePath, dir, msg(n).id], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let error = ''; child.stderr.on('data', b => error += b); child.once('error', reject);
+    child.once('exit', code => code === 0 ? resolve() : reject(new Error(error)));
+  });
+  await Promise.all([append(2), append(3)]);
+  assert.deepEqual(new Set(log.page(folder).entries.map(m => m.id)), new Set([1, 2, 3].map(n => msg(n).id)));
+  assert.ok(!fs.readdirSync(log.dir).some(n => /-journal$|-wal$|-shm$/.test(n)), 'mutex uses no disk journal side files');
+});
+test('corrupt or linked SQLite mutex files fail closed without replacing the lock or room', t => {
+  const { dir, log } = setup(t);
+  log.append(folder, msg(1));
+  const file = log.file(folder), original = fs.readFileSync(file), lock = file + '.lock.sqlite';
+  fs.writeFileSync(lock, 'corrupt lock database');
+  assert.throws(() => log.append(folder, msg(2)), /暂时无法/);
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'corrupt lock database');
+  assert.deepEqual(fs.readFileSync(file), original);
+  fs.rmSync(lock);
+  const outside = path.join(dir, 'outside'); fs.writeFileSync(outside, 'private');
+  fs.symlinkSync(outside, lock);
+  assert.throws(() => log.append(folder, msg(2)), /不安全|暂时无法/);
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'private');
+  fs.rmSync(lock);
+  fs.symlinkSync(outside, lock + '-journal');
+  assert.throws(() => log.append(folder, msg(2)), /不安全|暂时无法/);
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'private');
+  assert.deepEqual(fs.readFileSync(file), original);
+});
+test('failed archival publication removes new chunks; crash leftovers are swept without deleting published or backup references', t => {
+  const { log } = setup(t, { active: 3, block: 2 });
+  for (let n = 1; n <= 3; n++) log.append(folder, msg(n));
+  const file = log.file(folder), original = fs.readFileSync(file), rename = fs.renameSync;
+  fs.renameSync = (from, to) => { if (to === file) throw new Error('index publication failed'); return rename(from, to); };
+  try { for (let n = 0; n < 3; n++) assert.throws(() => log.append(folder, msg(4)), /publication failed/); }
+  finally { fs.renameSync = rename; }
+  assert.deepEqual(fs.readFileSync(file), original);
+  assert.equal(fs.readdirSync(log.dir).filter(n => n.includes('.archive-')).length, 0);
+  const prefix = path.basename(file, '.json') + '.archive-';
+  const orphan = prefix + 'a'.repeat(32) + '.json', backupOnly = prefix + 'b'.repeat(32) + '.json';
+  for (const name of [orphan, backupOnly]) fs.writeFileSync(path.join(log.dir, name), JSON.stringify({ entries: [msg(99)] }));
+  const backup = JSON.parse(fs.readFileSync(file)); backup.archives = [backupOnly];
+  fs.writeFileSync(file + '.bak', JSON.stringify(backup));
+  log.append(folder, msg(4));
+  assert.equal(fs.existsSync(path.join(log.dir, orphan)), false);
+  assert.equal(fs.existsSync(path.join(log.dir, backupOnly)), true, 'backup reference is protected during collection');
+  const published = JSON.parse(fs.readFileSync(file)).archives;
+  assert.ok(published.every(name => fs.existsSync(path.join(log.dir, name))));
+  assert.deepEqual(log.page(folder, { limit: 100 }).entries.map(m => m.id), [1, 2, 3, 4].map(n => msg(n).id));
+  log.append(folder, msg(5));
+  fs.renameSync = (from, to) => { const result = rename(from, to); if (to === file) throw new Error('reported after rename'); return result; };
+  try { assert.throws(() => log.append(folder, msg(6)), /reported after rename/); }
+  finally { fs.renameSync = rename; }
+  assert.ok(JSON.parse(fs.readFileSync(file)).archives.every(name => fs.existsSync(path.join(log.dir, name))), 'a visible committed index keeps every referenced block even when publication reports an error');
+  assert.equal(log.page(folder, { limit: 100 }).entries.length, 6);
 });

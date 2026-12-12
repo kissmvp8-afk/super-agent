@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { _electron } = require('playwright');
+const { RoomLog } = require('../src/room-log');
 const DESKTOP = path.resolve(__dirname, '..');
 
 async function main() {
@@ -18,6 +19,7 @@ async function main() {
   for (let n = 1; n <= 90; n++) {
     const m = { id: (n % 2 ? 'c-' : 'fc-') + String(n).padStart(12, '0'), at: 1700000000000 + n * 1000,
       role: n % 2 ? 'coordinator' : 'floor', text: (n % 2 ? '总管' : '研究层') + ' · 旧对话第 ' + n + ' 句' };
+    if (n === 1) m.action = { do: 'floor', confirm: true, label: '确认旧卡片' };
     (n % 2 ? messages : chat).push(m);
   }
   const legacy = { [project]: { messages } };
@@ -70,6 +72,19 @@ async function main() {
       assert.equal(new Set(all).size, 90);
       assert.equal(all[0], 'c-000000000001');
       assert.equal(all.at(-1), 'fc-000000000090');
+      const oldCard = page.locator('.hub-stream [data-id="c-000000000001"]');
+      if (!run) {
+        await oldCard.getByRole('button', { name: '确认旧卡片', exact: true }).waitFor();
+        // A second process updates a loaded card outside the recent 60 messages.
+        new RoomLog(userData).update(project, 'c-000000000001', {
+          action: { do: 'floor', confirm: true, label: '确认旧卡片', done: '已同步选择' },
+        });
+        await app.evaluate(({ BrowserWindow }, folder) => {
+          for (const window of BrowserWindow.getAllWindows()) window.webContents.send('coordinator:changed', { folder });
+        }, project);
+      }
+      await oldCard.getByText('已同步选择', { exact: true }).waitFor();
+      assert.deepEqual(await page.locator('.hub-stream [data-id]').evaluateAll(nodes => nodes.map(n => n.dataset.id)), all);
       const room = await page.evaluate(async folder => window.superAgent.roomPage(folder, { limit: 200 }), project);
       assert.equal(room.entries.length, 90);
       assert.equal(room.hasMore, false);
@@ -81,7 +96,7 @@ async function main() {
         await page.emulateMedia({ colorScheme: 'dark' });
         await page.screenshot({ path: path.join(outputs, 'room-history-dark.png') });
       }
-      console.log('迁移窗口第 ' + (run + 1) + ' 次：90 条旧消息完整、顺序相同、翻页不重复，坏游标拒绝');
+      console.log('迁移窗口第 ' + (run + 1) + ' 次：90 条旧消息完整、顺序相同、翻页不重复、旧卡片实时更新，坏游标拒绝');
       await stopRecording();
       await app.close(); app = null;
     }

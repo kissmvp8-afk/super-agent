@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
+const { DatabaseSync } = require('node:sqlite');
 const { writeStateJson } = require('./state-json');
 const { DiagnosticLog } = require('./diagnostics');
 const { cleanAction, cleanPrep } = require('./assistant-intents');
@@ -14,7 +15,8 @@ const { cleanCards } = require('./pending-cards');
 
 const LIMITS = Object.freeze({ active: 2000, protected: 4000, block: 250, archives: 512,
   page: 200, text: 20000, fields: 80, depth: 8, list: 100, json: 60000, file: 64 * 1024 * 1024,
-  legacy: 20000, folder: 4096, lockAttempts: 200 });
+  legacy: 20000, folder: 4096, lockTimeout: 2000, lockBytes: 1024 * 1024,
+  directoryEntries: 100000, physicalArchives: 1536 });
 const ID = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,119}$/;
 const FLOOR = /^floor:f-[A-Za-z0-9-]{1,80}$/;
 const PATCH = new Set(['text', 'at', 'route', 'routeAsk', 'routeFloor', 'routeAnswered', 'creatingRequest',
@@ -57,7 +59,8 @@ function cleanEntry(raw, fallbackAt = 0) {
   if (own(v, 'action')) v.action = cleanAction(v.action);
   if (own(v, 'prep')) v.prep = cleanPrep(v.prep);
   if (own(v, 'needs')) v.needs = cleanCards(v.needs);
-  for (const k of ['suggestions', 'links', 'tuningApplied']) if (own(v, k)) v[k] = (Array.isArray(v[k]) ? v[k] : []).filter(plain);
+  for (const k of ['suggestions', 'links']) if (own(v, k)) v[k] = (Array.isArray(v[k]) ? v[k] : []).filter(plain);
+  if (own(v, 'tuningApplied')) v.tuningApplied = (Array.isArray(v.tuningApplied) ? v.tuningApplied : []).filter(x => typeof x === 'string');
   if (own(v, 'covers')) v.covers = (Array.isArray(v.covers) ? v.covers : []).filter(x => typeof x === 'string');
   for (const k of ['route', 'routeAsk', 'githubOffer']) if (own(v, k) && !plain(v[k])) delete v[k];
   if (own(v, 'projectCard') && typeof v.projectCard !== 'string') delete v.projectCard;
@@ -79,10 +82,11 @@ function pageOptions(raw = {}) {
   const { before = null, limit = 60, filter = null } = raw;
   if (before !== null && !validId(before)) throw new RoomLogError('消息编号不对');
   if (!Number.isInteger(limit) || limit < 1 || limit > LIMITS.page) throw new RoomLogError('每次最多读取 200 条消息');
-  if (filter !== null && (!plain(filter) || Object.keys(filter).some(k => !['to', 'from', 'kind'].includes(k))
+  if (filter !== null && (!plain(filter) || Object.keys(filter).some(k => !['to', 'from', 'kind', 'ids'].includes(k))
       || own(filter, 'to') && filter.to !== null && !FLOOR.test(filter.to)
       || own(filter, 'from') && !['user', 'coord', 'system'].includes(filter.from) && !FLOOR.test(filter.from)
-      || own(filter, 'kind') && (typeof filter.kind !== 'string' || !/^[a-z][a-z0-9-]{0,39}$/.test(filter.kind))))
+      || own(filter, 'kind') && (typeof filter.kind !== 'string' || !/^[a-z][a-z0-9-]{0,39}$/.test(filter.kind))
+      || own(filter, 'ids') && (!Array.isArray(filter.ids) || filter.ids.length > LIMITS.page || filter.ids.some(id => !validId(id)))))
     throw new RoomLogError('聊天筛选条件不对');
   return { before, limit, filter };
 }
@@ -155,33 +159,27 @@ class RoomLog {
       archives: (Array.isArray(raw.archives) ? raw.archives : []).filter(n => typeof n === 'string' && /^[a-f0-9]{64}\.archive-[a-f0-9]{32}\.json$/.test(n) && n.startsWith(path.basename(file, '.json') + '.')).slice(0, LIMITS.archives) };
   }
   _lock(file, fn) {
-    const lock = this._safe(file + '.lock');
-    // Publish a fully-written owner record with an atomic hard link. A process
-    // killed between exclusive-create and writing its PID must not leave an
-    // ownerless permanent lock that blocks the next migration.
-    const ownerFile = this._safe(file + '.writer-' + process.pid + '-' + crypto.randomBytes(8).toString('hex'));
-    writeStateJson(ownerFile, { pid: process.pid });
-    let locked = false;
+    const lock = this._safe(file + '.lock.sqlite');
+    // SQLite supplies an OS-backed transaction lock, released even on SIGKILL.
+    // The database stores no messages or business state. Never unlink a stale
+    // lock: check-then-unlink can remove another process's newly acquired lock.
+    let db;
     try {
-      for (let n = 0; n < LIMITS.lockAttempts; n++) {
-        try { fs.linkSync(ownerFile, lock); locked = true; break; }
-        catch (e) {
-          if (e.code !== 'EEXIST') throw e;
-          try {
-            const owner = this._read(lock);
-            if (Number.isInteger(owner?.pid) && owner.pid > 0) {
-              try { process.kill(owner.pid, 0); } catch (err) { if (err.code === 'ESRCH') { fs.unlinkSync(lock); continue; } }
-            }
-          } catch { /* owner may have just released its lock */ }
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-        }
-      }
-      if (!locked) throw new RoomLogError('聊天记录正忙，请稍后再试');
-      return fn();
-    } finally {
-      if (locked) fs.unlinkSync(lock);
-      fs.unlinkSync(ownerFile);
+      for (const suffix of ['-journal', '-wal', '-shm']) this._safe(lock + suffix);
+      try { fs.closeSync(fs.openSync(lock, 'wx', 0o600)); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+      const stat = fs.lstatSync(this._safe(lock));
+      if (!stat.isFile() || stat.size > LIMITS.lockBytes) throw new Error('lock size');
+      db = new DatabaseSync(lock);
+      db.exec('PRAGMA busy_timeout=' + LIMITS.lockTimeout);
+      db.exec('PRAGMA journal_mode=MEMORY');
+      db.exec('BEGIN IMMEDIATE');
+    } catch {
+      db?.close();
+      this.log.record('room.lock-failed', { message: '聊天记录未能取得写入锁，原记录未改动' });
+      throw new RoomLogError('聊天记录暂时无法读写，请稍后重试；仍不行时请重启应用并检查存储目录');
     }
+    try { return fn(); }
+    finally { try { db.exec('ROLLBACK'); } finally { db.close(); } }
   }
   _legacy(file) {
     const backup = file + '.bak-room-v1';
@@ -254,16 +252,57 @@ class RoomLog {
     if (bytes > LIMITS.file - 1024 * 1024) throw new RoomLogError('待处理卡片内容太多，请先处理一些再发话');
     if (state.entries.length - moving.length > LIMITS.protected) throw new RoomLogError('待处理卡片太多，请先处理一些再发话');
     if (state.archives.length + Math.ceil(moving.length / this.block) > LIMITS.archives) throw new RoomLogError('聊天存档已满，请先导出历史记录');
-    for (let n = 0; n < moving.length; n += this.block) {
-      const name = path.basename(file, '.json') + '.archive-' + crypto.randomUUID().replaceAll('-', '') + '.json';
-      writeStateJson(this._safe(path.join(this.dir, name)), { entries: moving.slice(n, n + this.block) }, 1);
-      state.archives.push(name);
+    const created = [];
+    if (moving.length) this._collectArchives(file, state, Math.ceil(moving.length / this.block));
+    try {
+      for (let n = 0; n < moving.length; n += this.block) {
+        const name = path.basename(file, '.json') + '.archive-' + crypto.randomUUID().replaceAll('-', '') + '.json';
+        created.push(name);
+        writeStateJson(this._safe(path.join(this.dir, name)), { entries: moving.slice(n, n + this.block) }, 1);
+        state.archives.push(name);
+      }
+      const removed = new Set(moving.map(m => m.id));
+      state.entries = state.entries.filter(m => !removed.has(m.id)).sort(compare);
+      state.version++;
+      if (fs.existsSync(file)) writeStateJson(this._safe(file + '.bak'), this._read(file), 1);
+      writeStateJson(file, state, 1);
+    } catch (error) {
+      // An ordinary publication failure must not leak newly written chunks.
+      // Re-read the published index before deleting: never remove a block that
+      // a completed rename may already have made visible.
+      try {
+        const live = this._read(file), referenced = new Set(live?.archives || []);
+        for (const name of created) if (!referenced.has(name)) fs.rmSync(this._safe(path.join(this.dir, name)), { force: true });
+      } catch { /* keep uncertain files; the next archiving transaction rechecks them */ }
+      throw error;
     }
-    const removed = new Set(moving.map(m => m.id));
-    state.entries = state.entries.filter(m => !removed.has(m.id)).sort(compare);
-    state.version++;
-    if (fs.existsSync(file)) writeStateJson(this._safe(file + '.bak'), this._read(file), 1);
-    writeStateJson(file, state, 1);
+  }
+  _collectArchives(file, state, adding) {
+    // Runs only while holding the SQLite transaction. A killed writer can leave
+    // unpublished blocks, but cannot leave another writer concurrently publishing
+    // a reference while this bounded sweep decides which files are unreachable.
+    const keep = new Set(state.archives), prefix = path.basename(file, '.json') + '.archive-';
+    let mayRemove = true;
+    for (const source of [file, this._safe(file + '.bak')]) {
+      try {
+        const raw = this._read(source);
+        if (!raw) continue;
+        if (raw.format !== 1 || !Array.isArray(raw.archives) || raw.archives.length > LIMITS.archives) throw new Error('uncertain references');
+        for (const name of raw.archives) keep.add(name);
+      } catch { mayRemove = false; }
+    }
+    const dir = fs.opendirSync(this.dir);
+    let seen = 0, retained = 0;
+    try {
+      for (let entry; (entry = dir.readSync());) {
+        if (++seen > LIMITS.directoryEntries) throw new RoomLogError('聊天存档文件太多，请先整理存储目录');
+        const name = entry.name;
+        if (!name.startsWith(prefix) || !/^[a-f0-9]{64}\.archive-[a-f0-9]{32}\.json$/.test(name)) continue;
+        if (mayRemove && !keep.has(name)) fs.unlinkSync(this._safe(path.join(this.dir, name)));
+        else retained++;
+      }
+    } finally { dir.closeSync(); }
+    if (retained + adding > LIMITS.physicalArchives) throw new RoomLogError('聊天存档需要整理，请先恢复损坏的索引再继续');
   }
   _scan(state, visit) {
     // New overlays win without materialising the whole archive. Memory is one
@@ -314,8 +353,13 @@ class RoomLog {
     return this._with(folder, state => {
       const cursor = before ? this._findState(state, before) : null;
       if (before && !cursor) throw new RoomLogError('这条消息不属于当前项目');
-      const { rows: selected, count } = this._select(state, limit, m => (!cursor || compare(m, cursor) < 0)
-        && (!filter || Object.entries(filter).every(([k, v]) => m[k] === v)));
+      const ids = filter && own(filter, 'ids') ? new Set(filter.ids) : null, found = new Set();
+      const { rows: selected, count } = this._select(state, limit, m => {
+        if (ids?.has(m.id)) found.add(m.id);
+        return (!cursor || compare(m, cursor) < 0) && (!ids || ids.has(m.id))
+          && (!filter || Object.entries(filter).every(([k, v]) => k === 'ids' || m[k] === v));
+      });
+      if (ids && found.size !== ids.size) throw new RoomLogError('这条消息不属于当前项目');
       return { entries: copy(selected), before: selected[0]?.id || null, hasMore: count > limit, version: state.version };
     });
   }

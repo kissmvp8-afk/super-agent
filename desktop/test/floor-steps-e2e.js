@@ -79,8 +79,8 @@ async function main() {
     const shot = async name => { if (!shots) return; await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name + suffix + '.png') }); };
     await page.getByText('有什么新想法？').waitFor();
     const item = page.locator('#projects-list').getByText('tita-论文', { exact: true });
-    await page.waitForTimeout(800);
-    if (!(await item.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(800); }
+    if (await page.locator('#left-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#left-toggle').click();
+    await item.waitFor({ state: 'visible' });
     await item.click();
     // (2026-12-02) 研究课题 is said to the project assistant; it opens the same form, filled in
     await page.locator('#input').fill('研究课题：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
@@ -88,7 +88,7 @@ async function main() {
     await page.locator('.fl-add input').first().waitFor();
     await page.getByRole('button', { name: '查看三层安排' }).click();
     await page.getByRole('button', { name: '确认并从调研开始' }).click();
-    await page.locator('.fl-floor.t-writing').waitFor();
+    await page.locator('#floor-nav .room-face.t-writing').waitFor();
     await page.waitForTimeout(1500);
     // picking a floor that is already picked unpicks it (the survey floor is picked when the topic is confirmed)
     // (2026-12-12) with the stage up, 现场 floats folded; open it before touching a floor

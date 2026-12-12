@@ -1585,12 +1585,29 @@
   var roomHistory;
   function roomHistoryFor() {
     const folder = state.project?.folder;
-    if (!roomHistory || roomHistory.folder !== folder) roomHistory = { folder, entries: [], before: null, hasMore: false, loaded: false, busy: false, error: '' };
+    if (!roomHistory || roomHistory.folder !== folder) roomHistory = { folder, entries: [], before: null, hasMore: false, loaded: false, busy: false, version: 0, refreshTried: null, refreshing: false, error: '' };
     return roomHistory;
+  }
+  function refreshRoomHistory(h) {
+    const version = projectHub?.room?.version;
+    if (!api.roomPage || !h.loaded || !h.entries.length || h.busy || h.refreshing || !Number.isSafeInteger(version) || h.version === version || h.refreshTried === version) return;
+    h.refreshing = true; h.refreshTried = version;
+    const valid = () => h === roomHistory && h.folder === state.project?.folder && version === projectHub?.room?.version && !h.busy;
+    window.RoomRecords.refresh(h.entries, options => api.roomPage(h.folder, options), valid).then(rows => {
+      if (!rows || !valid()) return;
+      h.entries = rows; h.version = version; h.error = '';
+    }).catch(() => {
+      if (valid()) h.error = '旧消息的最新状态暂时读不到，请重新打开项目再试';
+    }).finally(() => {
+      h.refreshing = false;
+      if (h === roomHistory && h.folder === state.project?.folder) renderProjectHub();
+    });
   }
   function roomRecords() {
     if (projectHub?.folder !== state.project?.folder) return [];
-    return window.RoomRecords.merge(roomHistoryFor().entries, projectHub?.room?.entries);
+    const h = roomHistoryFor();
+    refreshRoomHistory(h);
+    return window.RoomRecords.merge(h.entries, projectHub?.room?.entries);
   }
   async function loadOlderRoom() {
     const h = roomHistoryFor(), folder = h.folder;
@@ -1605,6 +1622,7 @@
       if (h !== roomHistory || folder !== state.project?.folder) return;
       h.entries = window.RoomRecords.merge(page.entries, roomRecords());
       h.before = page.before; h.hasMore = page.hasMore; h.loaded = true;
+      h.version = 0; h.refreshTried = null;
       window.TalkIn?.freshIds('hub:' + folder, page.entries.map(m => m.id));
     } catch { if (h === roomHistory) h.error = '更早的消息暂时读不到，点一下再试'; }
     finally {
