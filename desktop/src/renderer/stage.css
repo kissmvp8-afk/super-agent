@@ -12,7 +12,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .stage-head { display: flex; align-items: center; gap: 12px; padding: 16px 24px 10px 28px; min-width: 0; }
 .stage-head.t-research { --fc: var(--accent); } .stage-head.t-writing { --fc: var(--pool-1); } .stage-head.t-build { --fc: var(--pool-3); }
 .stage-who { flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
-  font: 700 var(--fs-2xs)/1 var(--font-mono); color: var(--panel); background: var(--fc, var(--ink-soft));
+  font: 700 var(--fs-2xs)/1 var(--font-num); color: var(--panel); background: var(--fc, var(--ink-soft));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--fc) 16%, transparent); }
 .stage-head h2 { margin: 0; font-size: var(--fs-l); font-weight: 600; white-space: nowrap; }
 .stage-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-s); }
@@ -61,7 +61,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .lab-line:hover { transform: translateY(-1px); }
 .lab-line::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 2px 2px 0; background: var(--c); }
 .lab-line b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); font-weight: 600; }
-.lab-line .best { grid-row: 1 / span 2; grid-column: 2; align-self: center; text-align: right; font: 600 var(--fs-l)/1 var(--font-mono); color: var(--c); font-variant-numeric: tabular-nums; }
+.lab-line .best { grid-row: 1 / span 2; grid-column: 2; align-self: center; text-align: right; font: 600 var(--fs-l)/1 var(--font-num); letter-spacing: -.01em; color: var(--c); font-variant-numeric: tabular-nums; }
 .lab-line .best small { display: block; margin-top: 3px; font: 400 var(--fs-2xs) var(--font-sans); color: var(--muted); }
 .lab-line .st { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-xs); color: var(--muted); }
 .lab-line .st.ask { color: var(--accent); font-weight: 600; }
@@ -82,7 +82,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .lab-svg .grid { stroke: color-mix(in srgb, var(--line) 70%, transparent); stroke-dasharray: 2 4; }
 .lab-svg .band { fill: color-mix(in srgb, var(--ok) 8%, transparent); }
 .lab-svg .band-line { stroke: var(--ok); stroke-dasharray: 5 4; stroke-width: 1.2; }
-.lab-svg .lbl { font: var(--fs-2xs) var(--font-mono); fill: var(--muted); }
+.lab-svg .lbl { font: var(--fs-2xs) var(--font-num); font-variant-numeric: tabular-nums; fill: var(--muted); }
 .lab-svg .lbl.ok { fill: var(--ok); font-family: var(--font-sans); }
 .lab-svg .ser { transition: opacity var(--motion-base) var(--ease); }
 .lab-svg.focus .ser:not(.on) { opacity: .24; }
@@ -95,7 +95,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .lab-svg .ser circle.p { fill: var(--panel); stroke: var(--c); stroke-width: 2; }
 .lab-svg .ser circle.p.pass { fill: color-mix(in srgb, var(--c) 30%, var(--panel)); }
 .lab-svg .ser circle.p.best { fill: var(--c); }
-.lab-svg .ser text.v { font: 700 var(--fs-2xs) var(--font-mono); fill: var(--c); }
+.lab-svg .ser text.v { font: 700 var(--fs-2xs) var(--font-num); font-variant-numeric: tabular-nums; fill: var(--c); }
 .lab-svg .ser .small-t { font: 600 var(--fs-xs) var(--font-sans); fill: var(--ink-soft); }
 .lab-svg .tail { fill: none; stroke: var(--c); stroke-width: 1.8; stroke-dasharray: 3 5; animation: stage-march 1s linear infinite; }
 .lab-svg .live .halo { fill: none; stroke: var(--c); stroke-width: 1.4; transform-box: fill-box; transform-origin: center; animation: stage-halo var(--motion-tide) var(--ease-flow) infinite; }
@@ -138,7 +138,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
   animation: stage-rise var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--i, 0) * var(--stagger) * 2); }
 .lab-rec .h { display: flex; justify-content: space-between; gap: 6px; font-size: var(--fs-2xs); color: var(--muted); }
 .lab-rec > b { display: block; margin: 3px 0 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); }
-.lab-rec .r { font: 600 var(--fs-m)/1.3 var(--font-mono); font-variant-numeric: tabular-nums; }
+.lab-rec .r { font: 600 var(--fs-m)/1.3 var(--font-num); font-variant-numeric: tabular-nums; }
 .lab-rec .r small { margin-left: 4px; font: 400 var(--fs-xs) var(--font-sans); color: var(--muted); }
 .lab-rec .delta { font-size: var(--fs-xs); color: var(--muted); }
 .lab-rec .delta.up { color: var(--ok); } .lab-rec .delta.down { color: var(--danger); }
@@ -149,7 +149,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 /* ---- 开发型：模块胶囊 ---- */
 .caps { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-rows: auto auto; align-content: start; gap: 14px; padding: 2px 24px 24px 28px; }
 .caps-sum { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: var(--r-m); background: var(--panel); box-shadow: var(--rim), var(--shadow-1); }
-.caps-sum b { font: 600 var(--fs-l)/1 var(--font-mono); }
+.caps-sum b { font: 600 var(--fs-l)/1 var(--font-num); font-variant-numeric: tabular-nums; }
 .caps-sum .k { font-size: var(--fs-xs); color: var(--muted); }
 .caps-sum .seg { flex: 1; display: flex; gap: 3px; height: 8px; min-width: 60px; }
 .caps-sum .seg i { flex: 1; border-radius: 3px; background: var(--soft); transition: background var(--motion-slow) var(--ease); }
@@ -164,7 +164,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .caps-flow::after { content: ''; position: absolute; left: 9px; top: 24px; width: 6px; height: 40px; border-radius: 3px; background: linear-gradient(transparent, var(--pool-3), transparent);
   animation: stage-down calc(var(--motion-tide) * 1.5) var(--ease-flow) infinite; opacity: .7; }
 .caps-stop { position: relative; display: flex; align-items: flex-start; gap: 10px; padding-top: 12px; font-size: var(--fs-xs); color: var(--muted); }
-.caps-stop i { position: relative; z-index: 1; flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font: 600 var(--fs-2xs)/1 var(--font-mono);
+.caps-stop i { position: relative; z-index: 1; flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font: 600 var(--fs-2xs)/1 var(--font-num);
   font-style: normal; color: var(--muted); background: var(--bg); box-shadow: inset 0 0 0 2px var(--line); }
 .caps-stop b { display: block; margin-top: 2px; font-size: var(--fs-s); font-weight: 600; color: var(--ink-soft); }
 .caps-stop.s-gate i { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); }
@@ -265,7 +265,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .pap-sheet h2 { margin: 8px 0 20px; font: 600 var(--fs-hero)/1.3 var(--font-serif); }
 .pap-sheet h3 { margin: 22px 0 8px; font: 600 var(--fs-l)/1.4 var(--font-serif); }
 .pap-sheet p { margin: 0 0 16px; text-indent: 2em; }
-.pap-sheet sup { margin: 0 1px; font: 600 var(--fs-2xs)/1 var(--font-mono); text-indent: 0; color: var(--pool-1); }
+.pap-sheet sup { margin: 0 1px; font: 600 var(--fs-2xs)/1 var(--font-num); text-indent: 0; color: var(--pool-1); }
 .pap-sheet sup.fact { color: var(--accent); }
 .pap-sheet .hl { padding: 0; color: inherit; border-radius: 2px; transition: background var(--motion-fast) var(--ease); background: linear-gradient(transparent 60%, color-mix(in srgb, var(--wait) 26%, transparent) 60%); }
 .pap-sheet .hl.k-block { background: linear-gradient(transparent 60%, color-mix(in srgb, var(--danger) 22%, transparent) 60%); }

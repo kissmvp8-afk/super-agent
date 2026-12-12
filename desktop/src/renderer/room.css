@@ -10,7 +10,7 @@
 /* who said it: the floor's number in its colour, then its name (and which AI) */
 .room-floor { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .room-level { display: inline-grid; place-items: center; min-width: 22px; height: 18px; padding: 0 4px; border-radius: var(--r-xs);
-  font: 700 var(--fs-2xs)/1 var(--font-mono); color: var(--panel); background: var(--floor-c); }
+  font: 700 var(--fs-2xs)/1 var(--font-num); color: var(--panel); background: var(--floor-c); }
 .hub-msg.floor { align-self: flex-start; padding: 2px 2px; }
 .hub-msg.floor .hub-msg-head { justify-content: flex-start; }
 .hub-msg.floor.asks { align-self: stretch; max-width: none; }
@@ -35,7 +35,7 @@
 .mention-item { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0;
   border-radius: var(--r-s); background: none; color: var(--text); font: inherit; font-size: var(--fs-s); text-align: left; cursor: pointer; }
 .mention-item.on, .mention-item:hover { background: color-mix(in srgb, var(--floor-c) 11%, var(--soft)); }
-.mention-badge { display: grid; place-items: center; height: 22px; border-radius: var(--r-xs); font: 700 var(--fs-2xs)/1 var(--font-mono); color: var(--panel); background: var(--floor-c); }
+.mention-badge { display: grid; place-items: center; height: 22px; border-radius: var(--r-xs); font: 700 var(--fs-2xs)/1 var(--font-num); color: var(--panel); background: var(--floor-c); }
 .mention-note { font-size: var(--fs-xs); color: var(--muted); }
 
 /* the decision card (2026-12-11 用户：照 Claude 的决定卡片；推荐也标清楚). One line per option: the option in bold, what happens
@@ -43,8 +43,8 @@
 .decision-card.room-card { gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--panel);
   box-shadow: var(--rim), var(--shadow-1); }
 .decision-card.room-card .tag { font-size: var(--fs-xs); color: var(--muted); }
-.decision-card.room-card .question { font-size: var(--fs-m); font-weight: 600; line-height: 1.55; color: var(--text); }
-.decision-card.room-card .decision-why { font-size: var(--fs-s); line-height: 1.55; color: var(--muted); }
+.decision-card.room-card .question { font-size: var(--fs-m); font-weight: 600; line-height: 1.6; color: var(--text); }
+.decision-card.room-card .decision-why { font-size: var(--fs-s); line-height: 1.6; color: var(--muted); }
 .decision-card.room-card .decision-why b { color: var(--ok); font-weight: 600; }
 .decision-options { display: grid; gap: 6px; margin-top: 2px; }
 .decision-card.room-card .decision-option { display: block; }
@@ -121,7 +121,7 @@
 .room-face { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-left: -3px; padding: 0; border: 0;
   border-radius: var(--r-pill); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-s); cursor: pointer; }
 .room-face:first-child { margin-left: 0; }
-.room-face-pic { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font: 700 var(--fs-2xs)/1 var(--font-mono);
+.room-face-pic { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font: 700 var(--fs-2xs)/1 var(--font-num);
   color: var(--panel); background: var(--floor-c, var(--ink-soft)); box-shadow: 0 0 0 2px var(--bg); }
 .room-face.coord .room-face-pic { font: 600 var(--fs-s)/1 var(--font-serif, serif); }
 .room-face.on { margin-left: 4px; padding-right: 10px; background: color-mix(in srgb, var(--floor-c) 12%, transparent); }
@@ -136,7 +136,7 @@
 .room-face:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* a speaker's face on the left of its words */
-.room-ava { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font: 700 var(--fs-xs)/1 var(--font-mono);
+.room-ava { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font: 700 var(--fs-xs)/1 var(--font-num);
   color: var(--panel); background: var(--floor-c, var(--ink-soft)); }
 .room-ava.coord { font: 600 var(--fs-m)/1 var(--font-serif, serif); }
 .hub-msg.has-ava { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 12px; align-content: start; max-width: 88%; }
