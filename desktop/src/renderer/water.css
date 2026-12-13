@@ -1349,7 +1349,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 /* ---- 2026-12-13 出发大屏（学 Flighty 和机场大屏：一班一行）：左栏每个项目一行，名字下面一条小线路，每层一站，走过的涂色，
    正在干活或等你的那站在呼吸；再下面一行小字说它在哪层、在干什么。左栏平时稍淡一点，鼠标进来才变实（学 Linear：导航让位给内容）。 */
-.project-row.has-route .project-open { flex-direction: column; align-items: stretch; gap: 0; padding: 9px 10px 9px; border-radius: 12px; }
+.project-row.has-route .project-open { flex-direction: column; align-items: stretch; gap: 0; padding: 9px 10px 9px; border-radius: var(--r-s); }
 .project-top { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .project-state { flex: none; padding: 0 7px; border-radius: var(--r-pill); font-size: var(--fs-2xs); font-weight: 600; line-height: 18px; }
 .project-state.work { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
@@ -1395,7 +1395,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .g-pace { stroke: var(--accent); stroke-opacity: .28; }
 .g-spent { stroke: var(--ok); stroke-dashoffset: var(--g-to); }
 .g-spent.over { stroke: var(--danger); }
-.g-num { position: absolute; left: 0; right: 0; top: 40px; text-align: center; font: 600 26px/1.1 var(--font-num); letter-spacing: -.02em; color: var(--text); font-variant-numeric: tabular-nums; }
+.g-num { position: absolute; left: 0; right: 0; top: 40px; text-align: center; font: 600 var(--fs-hero)/1.1 var(--font-num); letter-spacing: -.02em; color: var(--text); font-variant-numeric: tabular-nums; }
 .g-num small { display: block; margin-top: 3px; font: 400 var(--fs-2xs)/1.3 var(--font-sans); letter-spacing: 0; color: var(--muted); }
 .g-say p { margin: 0; font-size: var(--fs-s); line-height: 1.7; color: var(--ink-soft); }
 .g-say p + p { margin-top: 4px; font-size: var(--fs-xs); }

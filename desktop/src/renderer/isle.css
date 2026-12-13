@@ -6,7 +6,7 @@
   --isle-bg: #1f1c19; --isle-fg: #f4efe7; --isle-dim: rgba(244, 239, 231, .58); --isle-line: rgba(255, 255, 255, .1);
   position: absolute; left: 50%; top: 50%; translate: -50% -50%; z-index: 30;
   display: flex; align-items: center; gap: 2px; height: 32px; max-width: min(560px, calc(100vw - 420px)); padding: 0 4px;
-  border-radius: 18px; background: var(--isle-bg); color: var(--isle-fg);
+  border-radius: var(--r-pill); background: var(--isle-bg); color: var(--isle-fg);
   box-shadow: 0 10px 28px -12px rgba(30, 20, 10, .5), inset 0 1px 0 rgba(255, 255, 255, .07);
   font-size: var(--fs-xs);
   /* spring k=260 c=24 m=1 (愚公 motion-presets「enter」区间), sampled; about 3% overshoot, settles in ~0.5s */
@@ -24,7 +24,7 @@
 
 /* the parts: plain words on ink, a hairline between them */
 .isle > .chip, .isle .attention-wrap > .chip.attention, .isle .status-chip {
-  height: 24px; padding: 0 10px; border: 0; border-radius: 13px; background: transparent; color: var(--isle-fg);
+  height: 24px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--isle-fg);
   font-size: var(--fs-xs); font-weight: 500; box-shadow: none; white-space: nowrap; animation: none; }
 .isle > .chip.working { display: inline-block; max-width: 240px; padding-left: 24px; overflow: hidden; text-overflow: ellipsis; line-height: 24px; }
 .isle > .chip.working[hidden] { display: none; }
@@ -56,13 +56,13 @@
 /* opened: the list grows out of the capsule, in the same ink */
 .isle .attention-pop {
   position: absolute; top: -4px; left: 50%; right: auto; translate: -50% 0; z-index: 40; width: 520px; max-width: calc(100vw - 48px);
-  padding: 16px 16px 12px; gap: 6px; border: 0; border-radius: 24px; background: var(--isle-bg); color: var(--isle-fg); clip-path: inset(0 round 24px);
+  padding: 16px 16px 12px; gap: 6px; border: 0; border-radius: calc(var(--r-m) * 1.5); background: var(--isle-bg); color: var(--isle-fg); clip-path: inset(0 round 24px);
   box-shadow: 0 24px 60px -18px rgba(20, 12, 5, .55), inset 0 1px 0 rgba(255, 255, 255, .07); }
 .isle .attention-head .tag { color: #fff; font-size: var(--fs-m); font-weight: 600; }
 .isle .attention-head .note { color: var(--isle-dim); }
 .isle .attention-list { max-height: 360px; gap: 2px; }
 .isle .attention-item, .isle .attention-item.accepting, .isle .attention-item.failed, .isle .attention-item.finished {
-  padding: 9px 10px 9px 30px; position: relative; border: 0; border-radius: 12px; background: transparent; color: var(--isle-fg); box-shadow: none; }
+  padding: 9px 10px 9px 30px; position: relative; border: 0; border-radius: var(--r-s); background: transparent; color: var(--isle-fg); box-shadow: none; }
 .isle .attention-item::before { content: ''; position: absolute; left: 11px; top: 14px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .isle .attention-item.failed::before { background: #ff9a76; }
 .isle .attention-item.finished::before { background: #79d0b0; }
@@ -79,7 +79,7 @@
 .isle-sec { margin: 10px 0 2px 10px; font-size: var(--fs-2xs); letter-spacing: .14em; color: var(--isle-dim); }
 .isle-working { display: grid; gap: 2px; }
 .isle-working[hidden] { display: none; }
-.isle-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: 12px; background: transparent;
+.isle-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-s); background: transparent;
   color: var(--isle-fg); font: inherit; text-align: left; cursor: pointer; }
 .isle-row:hover { background: rgba(255, 255, 255, .07); }
 .isle-row-dot { flex: none; width: 8px; height: 8px; margin-left: 1px; border-radius: 50%; background: #79d0b0; }
