@@ -1081,6 +1081,26 @@
     const words = { ask: waits + ' 件等你处理', work: '正在做', done: '都做完了', todo: items.filter(i => !i.finished).length + ' 条还没做完', idle: '还没有需求' }[kind];
     return { kind, waits, words };
   }
+  // a project's floors as stops on a line (2026-12-13, the left panel as a departure board): done, being worked on / waiting for you,
+  // or not reached yet; the colour is the floor the project is on now; where = that floor and what it is doing
+  const ROUTE_COLOR = { survey: 'var(--wait)', research: 'var(--accent)', writing: 'var(--pool-1)', build: 'var(--pool-3)', ops: 'var(--pool-4)' };
+  function projectRoute(p) {
+    const floors = [...(p.brief?.floors || [])].filter(Boolean).sort((a, b) => (a.level || 0) - (b.level || 0));
+    const stops = floors.map(f => {
+      const rooms = f.rooms || [];
+      const need = rooms.some(r => r.need), running = rooms.some(r => r.running);
+      const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : need ? 'ask' : running ? 'now' : rooms.some(r => r.done) ? 'now' : 'todo';
+      return { name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template || 'build', state, rooms, floor: f };
+    });
+    const at = stops.find(x => x.state === 'ask') || stops.find(x => x.state === 'now') || [...stops].reverse().find(x => x.state === 'done') || stops[0];
+    const total = stops.reduce((n, x) => n + x.rooms.length, 0), done = stops.reduce((n, x) => n + x.rooms.filter(r => r.done).length, 0);
+    const reached = at ? stops.indexOf(at) : 0;
+    const progress = !stops.length ? 0 : stops.every(x => x.state === 'done') ? 1
+      : stops.length === 1 ? (total ? done / total : 0) : (reached + (at && at.rooms.length ? at.rooms.filter(r => r.done).length / at.rooms.length : 0)) / (stops.length - 1);
+    const words = !at ? '' : at.state === 'done' ? '交付了' : at.state === 'ask' ? '等你' : at.rooms.filter(r => r.running).length > 1 ? at.rooms.filter(r => r.running).length + ' 件在跑' : at.state === 'now' ? '在干活' : '还没开始';
+    return { stops: stops.map(({ name, template, state }) => ({ name, template, state })), color: ROUTE_COLOR[at?.template] || 'var(--ink-soft)',
+      progress: Math.max(0, Math.min(1, progress)), where: at ? at.floor.name + ' · ' + words : '', total, done };
+  }
   const folded = new Set((rememberedText('projects.folded', '') || '').split(',').filter(Boolean));
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
@@ -1096,7 +1116,7 @@
     renderAttention();
     if (atHome || !state.project) renderNudge();
     const q = projectQuery.trim().toLowerCase();
-    const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', projectStanding(p)]));
+    const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', projectStanding(p), projectRoute(p)]));
     if (!force && sig === projectsSig) return;
     projectsSig = sig;
     const rows = [];
@@ -1138,8 +1158,31 @@
       if (p.current && !atHome) open.setAttribute('aria-current', 'page');
       const dot = el('span', 'project-dot ' + st.kind);
       dot.setAttribute('aria-hidden', 'true');
-      open.append(dot, el('span', 'project-name', p.name));
-      if (st.waits) open.append(el('span', 'project-count', String(st.waits)));
+      const top = el('span', 'project-top');
+      top.append(dot, el('span', 'project-name', p.name));
+      if (st.waits) top.append(el('span', 'project-count', String(st.waits)));
+      else if (st.kind === 'work' || st.kind === 'done') top.append(el('span', 'project-state ' + st.kind, st.kind === 'work' ? '在干活' : '已交付'));
+      open.append(top);
+      // (2026-12-13, 出发大屏) under the name, the project's line: one stop per floor, the travelled part coloured, the stop being
+      // worked on breathing; and one quiet line saying where it is
+      const route = projectRoute(p);
+      if (route.stops.length) {
+        const line = el('span', 'project-route');
+        line.setAttribute('aria-hidden', 'true');
+        line.style.setProperty('--route-c', route.color);
+        const fill = el('span', 'project-route-fill');
+        fill.style.width = Math.round(route.progress * 100) + '%';
+        line.append(el('span', 'project-route-rail'), fill, ...route.stops.map((stop, i) => {
+          const n = el('span', 'project-stop ' + stop.state + ' t-' + stop.template);
+          n.style.left = (route.stops.length === 1 ? Math.round(route.progress * 100) : i / (route.stops.length - 1) * 100) + '%';
+          n.title = stop.name;
+          return n;
+        }));
+        const sub = el('span', 'project-sub');
+        sub.append(el('span', 'project-sub-where', route.where), el('span', 'project-sub-count', route.total ? route.done + ' / ' + route.total : ''));
+        open.append(line, sub);
+        li.classList.add('has-route');
+      }
       open.setAttribute('aria-label', p.name + '，' + st.words);
       open.addEventListener('click', () => goTo(p.folder));
       li.append(open);

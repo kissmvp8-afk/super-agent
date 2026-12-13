@@ -1346,3 +1346,34 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   pointer-events: none; white-space: nowrap; padding: 10px 18px; border: 1px solid var(--accent);
   border-radius: var(--r-l); background: var(--panel); color: var(--accent); box-shadow: var(--shadow-1); }
 .reading-files { cursor: progress; }
+
+/* ---- 2026-12-13 出发大屏（学 Flighty 和机场大屏：一班一行）：左栏每个项目一行，名字下面一条小线路，每层一站，走过的涂色，
+   正在干活或等你的那站在呼吸；再下面一行小字说它在哪层、在干什么。左栏平时稍淡一点，鼠标进来才变实（学 Linear：导航让位给内容）。 */
+.project-row.has-route .project-open { flex-direction: column; align-items: stretch; gap: 0; padding: 9px 10px 9px; border-radius: 12px; }
+.project-top { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.project-state { flex: none; padding: 0 7px; border-radius: var(--r-pill); font-size: var(--fs-2xs); font-weight: 600; line-height: 18px; }
+.project-state.work { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.project-state.done { color: var(--muted); background: var(--soft); }
+.project-count { background: var(--accent); color: #fff; }
+.project-route { position: relative; display: block; height: 12px; margin: 8px 6px 0 18px; }
+.project-route-rail, .project-route-fill { position: absolute; left: 0; top: 5px; height: 2px; border-radius: 2px; }
+.project-route-rail { right: 0; background: var(--line); }
+.project-route-fill { background: var(--route-c); transition: width var(--motion-slow) var(--ease); }
+.project-stop { position: absolute; top: 1px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--panel); box-shadow: inset 0 0 0 2px var(--line); }
+.project-stop.done { background: var(--floor-c, var(--route-c)); box-shadow: none; }
+.project-stop.now, .project-stop.ask { background: var(--panel); box-shadow: inset 0 0 0 2px var(--floor-c, var(--route-c)), 0 0 0 3px color-mix(in srgb, var(--floor-c, var(--route-c)) 18%, transparent); }
+.project-stop.ask { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.project-stop.t-survey { --floor-c: var(--wait); } .project-stop.t-research { --floor-c: var(--accent); } .project-stop.t-writing { --floor-c: var(--pool-1); }
+.project-stop.t-build { --floor-c: var(--pool-3); } .project-stop.t-ops { --floor-c: var(--pool-4); }
+.project-sub { display: flex; justify-content: space-between; gap: 8px; margin: 4px 0 0 18px; font-size: var(--fs-2xs); font-weight: 400; color: var(--muted); }
+.project-sub-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); }
+.project-sub-count { flex: none; font-variant-numeric: tabular-nums; }
+.project-row.on .project-open { background: var(--panel); box-shadow: var(--shadow-1), inset 0 0 0 1px var(--line); }
+.side-left .projects-list .project-row:not(.on) { opacity: .82; transition: opacity var(--motion-fast) var(--ease); }
+.side-left:hover .projects-list .project-row:not(.on) { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .project-stop.now::after, .project-stop.ask::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 1.5px solid var(--floor-c, var(--route-c));
+    animation: route-breathe var(--motion-tide) var(--ease-flow) infinite; }
+  .project-stop.ask::after { border-color: var(--accent); }
+}
+@keyframes route-breathe { 0% { opacity: .7; scale: .8; } 100% { opacity: 0; scale: 1.4; } }
