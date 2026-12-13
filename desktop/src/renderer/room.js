@@ -289,7 +289,61 @@
     return box;
   }
 
-  const api = { parse, address, targets, floorLabel, floorToken, picker, card, avatar, spark, sparkModel };
+  // @ 快捷签（2026-12-13）：输入框上方一排小签，项目总管和各层各一个，点一下就把这句话交给它（句首写上 @），再点一次收回给总管。
+  // 签子跟着句首的 @ 亮：手打 @2F 也会亮到 2F 那个签上。亮的那块底色从上一个签滑到这一个（Motion，减少动效时直接到位）。
+  // `list()` 和 Room.targets 一样；`active` 是现在交给谁（层 id，或 null = 总管）；`onPick(id)` 由页面写进输入框。
+  function chips(box, { list, active, onPick }) {
+    if (!box) return;
+    const items = list() || [];
+    const floors = items.filter(t => t.id);
+    box.hidden = !floors.length;   // 只有总管时不用选
+    const sig = JSON.stringify(items.map(t => [t.id, t.label, t.template || '', t.note || '']));
+    if (box.dataset.sig !== sig) {
+      box.dataset.sig = sig;
+      const glide = el('span', 'mention-chip-glide');
+      glide.setAttribute('aria-hidden', 'true');
+      box.replaceChildren(glide, ...items.map(t => {
+        const b = el('button', 'mention-chip ' + (t.template ? 't-' + t.template : 't-coord'));
+        b.type = 'button';
+        b.dataset.target = t.id || '';
+        b.title = (t.id ? '交给' + t.label : '跟项目总管说') + (t.note ? '（' + t.note + '）' : '');
+        b.append(el('span', 'mention-chip-badge', t.level), el('span', 'mention-chip-name', t.id ? t.label.replace(/^\d+F\s*/, '') : '总管'));
+        // mousedown keeps the caret in the box; the click itself does the picking
+        b.addEventListener('mousedown', e => e.preventDefault());
+        b.addEventListener('click', () => onPick?.(t.id && b.classList.contains('on') ? null : t.id));
+        return b;
+      }));
+      box._at = undefined;
+    }
+    const want = active || '';
+    const on = [...box.querySelectorAll('.mention-chip')].find(b => b.dataset.target === want) || null;
+    for (const b of box.querySelectorAll('.mention-chip')) {
+      b.classList.toggle('on', b === on);
+      b.setAttribute('aria-pressed', String(b === on));
+    }
+    const glide = box.querySelector('.mention-chip-glide');
+    if (!glide || box.hidden || !on) { if (glide) glide.hidden = !on; box._at = want; return; }
+    glide.hidden = false;
+    const was = box._at;
+    const from = was !== undefined && was !== want ? { x: parseFloat(glide.style.left) || 0, w: parseFloat(glide.style.width) || 0 } : null;
+    const to = { x: on.offsetLeft, w: on.offsetWidth };
+    glide.className = 'mention-chip-glide ' + [...on.classList].find(c => c.startsWith('t-'));
+    glide.style.left = to.x + 'px';
+    glide.style.width = to.w + 'px';
+    box._at = want;
+    const motion = typeof window !== 'undefined' ? window.Motion : null;
+    if (from && from.w && motion) {
+      // 先拉长到两个签之间、再收到新签上：像一滴水滑过去，不是瞬移
+      motion.animate(glide, [
+        { left: from.x + 'px', width: from.w + 'px' },
+        { left: Math.min(from.x, to.x) + 'px', width: Math.abs(to.x - from.x) + (to.x > from.x ? to.w : from.w) + 'px', offset: .45 },
+        { left: to.x + 'px', width: to.w + 'px' },
+      ], { duration: 'slow', easing: 'spring' });
+      motion.animate(on, [{ scale: .94 }, { scale: 1 }], { duration: 'base', easing: 'spring' });
+    }
+  }
+
+  const api = { parse, address, targets, floorLabel, floorToken, picker, card, avatar, chips, spark, sparkModel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Room = api;
 })();

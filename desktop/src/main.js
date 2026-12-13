@@ -2252,13 +2252,13 @@ function registerActions() {
       const ask = async j => {
         try {
           const { tail } = await runAI(j.provider, prompt, { folder, ...chatReferenceOptions(attachmentKey, j.provider, priorAttachmentKey),
-            model: modelOf(j), secret: secretOf(j.provider), timeout: turnRoute.tier === 'deep' ? 90000 : 60000,
+            model: modelOf(j), ...(j.effort ? { effort: j.effort } : {}), secret: secretOf(j.provider), timeout: turnRoute.tier === 'deep' ? 90000 : 60000,
             purpose: scope ? '项目总管讨论想法' : '小区总管讨论想法' });
           if (tail) sawOutput = true;
           return tail && readable(tail) ? tail : null;
         } catch (error) {
           if (/timeout|timed out|超时|太久/i.test(error?.message)) timedOut = true;
-          coordinator.noteRefusal(j, error);   // a model its program turned down (Claude 4.6 once retired) is not asked for again
+          coordinator.noteRefusal(j, error);   // a model its program turned down (Claude Sonnet 4.6 once retired) is not asked for again
           throw error;
         }
       };
@@ -2767,7 +2767,8 @@ function registerActions() {
         brief:{...districtBrief(p.brief), waiting:counts.get(cityId) || 0, ...(eta ? { eta } : {})},
         error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
     }));
-    return withDistrict ? { projects, district } : projects;
+    // the home page's deck of cards (renderer/home-sky.js): what waits for you, each with options and the recommended one
+    return withDistrict ? { projects, district: { ...district, cards: pendingCards.homeCards(district.items, raw) } } : projects;
   });
 
   // The person opened 待你处理 (or an entry of it): what they saw is marked, so notices leave and decisions show as seen.
@@ -3610,7 +3611,7 @@ function registerActions() {
         doing.say('在想怎么回你');
         const got = await replyWithRelay(job, failed => coordinatorJobFor(project.folder, [failed], routeOpts), async j => {
           const result = await runAI(j.provider,prompt,{folder:project.folder,purpose:project.name + ' · 项目总管回复',...chatReferenceOptions(attachmentKey,j.provider),
-            model:j.model,secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000})
+            model:j.model,...(j.effort ? {effort:j.effort} : {}),secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000})
             .catch(error => { coordinator.noteRefusal(j, error); throw error; });
           doing.say('马上好');
           return coordinator.parseCoordinatorOutput(result.tail);

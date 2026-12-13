@@ -126,6 +126,35 @@
     onRename: api.setDistrictName ? name => api.setDistrictName(name) : null,   // 小区改名：存在电脑上，手机同步
     // 公告栏上直接拍板（研究回头、会审分歧、专家草稿、失联训练止损）；答完条目由电脑撤下
     onDecide: api.researchPivot && api.reviewChoice ? decideOnBoard : null });
+  // The home page is the city (home-sky.js): the skyline of every project and the deck of what waits for you, one card each with
+  // the recommended answer (pending-cards.js homeCards, in projects:list). It draws whatever the district draws, so it rides on
+  // neighborhood.update.
+  const homeSky = window.HomeSky ? window.HomeSky.mount(ui.homeHero, {
+    onVisit(p, f) { const room = (f?.roomCount ?? f?.rooms?.length) === 1 ? f.rooms[0] : null; goTo(p.folder || p.id, room?.id, f?.id); },
+    onDecide: decideHome,
+    onLater: c => { if (district.items.some(x => x.id === c.id)) markSeen([c.id]); },
+  }) : null;
+  if (homeSky) {
+    homeSky.tools.append($('neighborhood'), $('home-ideas'), ui.homeNudge);
+    const drawCity = neighborhood.update;
+    neighborhood.update = (list, snap) => { drawCity(list, snap); homeSky.update({ projects: list, cards: snap?.cards || [] }); };
+  }
+  // A card answered on the home deck: the same three ways as the cards in the 总管's conversation (chooseNeed).
+  async function decideHome(c, i, reason) {
+    const o = c.options[i], a = o?.act, live = district.items.find(x => x.id === c.id);
+    if (!a || a.do === 'open') {
+      if (live) { markSeen([live.id]); await openAttention(live); }
+      else if (c.request) openById(c.request);
+      return 'open';
+    }
+    if (a.do === 'answer' && a.why && !reason) return 'reason';
+    if (a.do === 'answer') await api.answerDecision(c.request, a.card, a.choice, reason);
+    else if (!live) throw new Error('这件事已经变了，打开「待你处理」看看现在的样子');
+    else { await decideOnBoard(live, a.value); return 'done'; }   // decideOnBoard refreshes by itself
+    await refresh();
+    await loadProjects();
+    return 'done';
+  }
   if (api.onDistrictName) api.onDistrictName(name => { district = { ...district, name }; neighborhood.update(projectsCache, district); });
   let projectsCache = [];
   let projectsLoaded = false;
@@ -272,26 +301,61 @@
       return dot;
     }));
     show(ui.connectHint, Boolean(state.project) && !state.providers.some(p => p.chosen && p.ready));
-    const working = state.working || [];
-    show(ui.working, working.length > 0);
-    if (working.length) {
-      const first = working[0];
-      const item = requestsById.get(first.request);
-      ui.working.textContent = working.length > 1 ? '正在同时做 ' + working.length + ' 条需求'
-        : (first.stopping ? '做完这一步就停：' : '正在做：') + (item ? item.text.slice(0, 16) : '一条需求');
-      ui.working.title = working.map(a => { const i = requestsById.get(a.request); return (i ? i.text.slice(0, 30) : '一条需求') + (a.stopping ? '（做完这一步就停）' : ''); }).join('\n');
-    }
     renderAttention();
   }
-  // 灵动岛 (isle.js): the capsule shows when one of its parts does; opened, it lists what is being worked on under 待你处理
+  // 灵动岛 (isle.js): the capsule shows when one of its parts does. 「正在做」 counts every project, not only the one open now
+  // (2026-12-13); opened, the sheet lists what waits for you, what is being worked on anywhere, and every project with where it stands.
+  // The open project's build work comes from state.working (live); the rest from each project's brief (projects:list), refreshed
+  // whenever the projects are read again.
+  function isleWorking() {
+    const here = state.project?.folder || null;
+    const rows = [], seen = new Set();
+    for (const a of state.working || []) {
+      const item = requestsById.get(a.request);
+      seen.add(a.request);
+      rows.push({ label: item ? item.text.slice(0, 30) : '一条需求', project: state.project?.name || '', mine: true,
+        sub: (state.project ? state.project.name + ' · ' : '') + (a.stopping ? '做完这一步就停' : '正在做'), stopping: Boolean(a.stopping),
+        onOpen: () => { closeAttention(); if (item) openOutline(item); } });
+    }
+    for (const p of projectsCache) {
+      if (p.archived || p.error) continue;
+      for (const f of p.brief?.floors || []) for (const r of f.rooms || []) {
+        // the open project's build work is state.working (live), so its brief (read a while ago) does not repeat or outlive it
+        if (!r.running || seen.has(r.id) || (p.folder === here && !['survey', 'writing', 'research'].includes(f.template))) continue;
+        seen.add(r.id);
+        const floor = (f.level ? f.level + 'F ' : '') + f.name;
+        rows.push({ label: String(r.text || '一条需求').slice(0, 30), project: p.name, mine: p.folder === here,
+          sub: p.name + ' · ' + floor + (r.words && r.words !== '已交付' ? ' · ' + String(r.words).slice(0, 24) : ' · 正在做'),
+          onOpen: () => { closeAttention(); goTo(p.folder, null, f.id); } });
+      }
+    }
+    return rows.sort((a, b) => Number(b.mine) - Number(a.mine));   // the open project's first
+  }
+  function isleProjects() {
+    const here = state.project?.folder || null;
+    const order = { ask: 0, work: 1, todo: 2, done: 3, idle: 4 };
+    return projectsCache.filter(p => !p.archived).map(p => {
+      const st = projectStanding(p);
+      const route = p.brief?.floors?.length ? projectRoute(p) : null;
+      const working = p.brief?.working || 0;
+      return { label: p.name, kind: st.kind, here: p.folder === here, rank: order[st.kind] ?? 5,
+        sub: route?.where || st.words, tail: st.waits ? '等你 ' + st.waits : working ? working + ' 件在做' : st.kind === 'done' ? '做完了' : '',
+        onOpen: () => { closeAttention(); if (p.folder !== here || atHome) goTo(p.folder); } };
+    }).sort((a, b) => a.rank - b.rank || Number(b.here) - Number(a.here)).slice(0, 12);
+  }
   function renderIsle() {
     const root = $('isle');
     if (!root || !window.Isle) return;
-    window.Isle.working($('isle-working'), (state.working || []).map(a => {
-      const item = requestsById.get(a.request);
-      return { label: item ? item.text.slice(0, 30) : '一条需求', sub: (state.project ? state.project.name + ' · ' : '') + (a.stopping ? '做完这一步就停' : '正在做'),
-        stopping: Boolean(a.stopping), onOpen: () => { closeAttention(); if (item) openOutline(item); } };
-    }));
+    const rows = isleWorking();
+    show(ui.working, rows.length > 0);
+    if (rows.length) {
+      const places = new Set(rows.map(r => r.project).filter(Boolean));
+      ui.working.textContent = rows.length === 1 ? (rows[0].stopping ? '做完这一步就停：' : '正在做：') + rows[0].label.slice(0, 16)
+        : places.size > 1 ? places.size + ' 个项目在做 ' + rows.length + ' 件事' : '正在同时做 ' + rows.length + ' 件事';
+      ui.working.title = rows.map(r => r.label + '（' + r.sub + '）').join('\n');
+    }
+    window.Isle.working($('isle-working'), rows);
+    window.Isle.projects($('isle-projects'), projectsCache.length > 1 ? isleProjects() : []);
     window.Isle.sync(root);
   }
   let isleFresh = null;   // how many unseen things waited last time: one more flares the capsule
@@ -560,6 +624,7 @@
     if (!ui.attentionPop || ui.attentionPop.hidden) return;
     glide(ui.attentionPop, false);
     if (ui.attentionButton) ui.attentionButton.setAttribute('aria-expanded', 'false');
+    ui.working?.setAttribute('aria-expanded', 'false');
     settleSeen();
   }
 
@@ -568,7 +633,15 @@
     const items = collectAttention();
     show(ui.attentionButton, items.length > 0);
     renderIsle();
-    if (!items.length) { if (performance.now() > 5000) isleFresh = 0; closeAttention(); return; }
+    // nothing waits: the sheet can still be open from 「正在做」, with only what is being worked on and the projects
+    show(ui.attentionPop.querySelector('.attention-head'), items.length > 0);
+    show(ui.attentionList, items.length > 0);
+    if (!items.length) {
+      if (performance.now() > 5000) isleFresh = 0;
+      ui.attentionList.replaceChildren();
+      if (ui.working.hidden) closeAttention();
+      return;
+    }
     const fresh = items.filter(it => !it.seen).length;
     if (isleFresh !== null && fresh > isleFresh && performance.now() > 5000) {   // not in the first seconds after opening the app
       const it = items.find(x => !x.seen);
@@ -594,18 +667,20 @@
     }));
   }
 
+  // 「待你处理」 and 「正在做」 both open the same sheet (the island growing); a second tap on either closes it
+  function toggleIsle(event, from) {
+    event.stopPropagation();
+    if (!ui.attentionPop.hidden) { closeAttention(); return; }
+    glide(ui.attentionPop, true);
+    from.setAttribute('aria-expanded', 'true');
+    renderAttention();
+    markSeen(collectAttention().map(it => it.id));
+    if (window.Isle) window.Isle.sync($('isle'));
+  }
   if (ui.attentionButton) {
-    ui.attentionButton.addEventListener('click', event => {
-      event.stopPropagation();
-      const open = ui.attentionPop.hidden;
-      if (!open) { closeAttention(); return; }
-      glide(ui.attentionPop, true);
-      ui.attentionButton.setAttribute('aria-expanded', 'true');
-      renderAttention();
-      markSeen(collectAttention().map(it => it.id));
-    });
+    ui.attentionButton.addEventListener('click', event => toggleIsle(event, ui.attentionButton));
     document.addEventListener('pointerdown', event => {
-      if (!ui.attentionPop.hidden && !event.target.closest('.attention-wrap')) closeAttention();
+      if (!ui.attentionPop.hidden && !event.target.closest('.attention-wrap, #working-chip')) closeAttention();
     });
   }
 
@@ -1366,6 +1441,7 @@
     drawFloorOffice();
     renderProfessionalSettings();
     renderProjectHub();
+    renderMentionChips();
     syncStage();
     stageView?.refresh();
     loadBackstage();
@@ -1385,6 +1461,7 @@
     const next = window.Room.address(ui.input.value, f || null, floorsData.floors);
     if (next !== ui.input.value) { ui.input.value = next; updateProjectSend(); autoGrow(ui.input, 160); }
     focusFloor(id);
+    renderMentionChips();
   }
   function focusFloor(id) {
     selectedFloor = id;
@@ -6017,11 +6094,8 @@
   });
   api.onWorkClosing(() => show(ui.workClosing, true));
   ui.outlineToggle.addEventListener('click', () => { showFullOutline = !showFullOutline; renderOutline(); });
-  ui.working.addEventListener('click', async () => {
-    const first = (state.working || [])[0];
-    const item = first && requestsById.get(first.request);
-    if (item) await openOutline(item);
-  });
+  // 「正在做」 opens the island: what is being worked on in every project, and every project (2026-12-13)
+  ui.working.addEventListener('click', event => toggleIsle(event, ui.working));
 
   // The outline, kept light: the goal, the whiteboard (which is the list of modules), the one module picked on it, the questions,
   // and the other AIs' suggestions in one list.
@@ -7286,6 +7360,15 @@
   // 打 @ 弹出整栋楼：项目总管和各层，带着各层现在的样子（room.js）
   const floorWord = f => ({ ask: '等你', done: '做完了', shell: '待建', active: '在做' })[floorNavTone(f)] || '';
   window.Room.picker(ui.input, { list: () => window.Room.targets(floorsData.floors, floorWord), anchor: ui.composer });
+  // @ 快捷签：输入框上方一排，亮着的跟着句首的 @ 走（room.js chips）
+  function renderMentionChips() {
+    // floorNavTone, not floorWord: this may run from loadFloors before the const above is reached on start-up
+    const word = f => ({ ask: '等你', done: '做完了', shell: '待建', active: '在做' })[floorNavTone(f)] || '';
+    window.Room.chips($('mention-chips'), { list: () => window.Room.targets(floorsData.floors, word),
+      active: state.project ? window.Room.parse(ui.input.value, floorsData.floors).floor : null,
+      onPick: id => { selectFloor(id); ui.input.focus(); ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length); } });
+  }
+  ui.input.addEventListener('input', renderMentionChips);
   // (2026-12-03, user) Enter sends, as in every chat app; Shift+Enter starts a new line. Ctrl/⌘+Enter still sends.
   enterSends(ui.input, () => { if (!ui.send.disabled) ui.composer.requestSubmit(); });
   // 插话（2026-12-05，用户）：项目总管还在想的时候接着说，话不丢。按下发送就清空输入框、把这句画进对话（hub-stream 末尾的

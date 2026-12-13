@@ -30,6 +30,7 @@
 .isle > .chip.working[hidden] { display: none; }
 .isle > .chip.working::before { content: ''; position: absolute; left: 10px; top: 8.5px; width: 7px; height: 7px; border-radius: 50%; background: #79d0b0;
   box-shadow: 0 0 0 0 rgba(121, 208, 176, .6); }
+.isle > .chip.working { cursor: pointer; }
 .isle > .chip.working:hover, .isle .status-chip:hover { background: rgba(255, 255, 255, .07); }
 .isle .attention-wrap { position: static; }
 .isle .attention-wrap > .chip.attention { background: var(--accent); color: #fff; font-weight: 600; }
@@ -88,14 +89,26 @@
   color: var(--isle-fg); font: inherit; text-align: left; cursor: pointer; }
 .isle-row:hover { background: rgba(255, 255, 255, .07); }
 .isle-row-dot { flex: none; width: 8px; height: 8px; margin-left: 1px; border-radius: 50%; background: #79d0b0; }
-.isle-row.stopping .isle-row-dot { background: #e6c27a; }
+.isle-row.k-stopping .isle-row-dot { background: #e6c27a; }
+.isle-row.k-ask .isle-row-dot { background: var(--accent); }
+.isle-row.k-done .isle-row-dot { background: rgba(121, 208, 176, .45); }
+.isle-row.k-todo .isle-row-dot, .isle-row.k-idle .isle-row-dot { background: rgba(255, 255, 255, .28); }
+.isle-row-tail { flex: none; margin-left: auto; padding: 0 8px; border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 20px;
+  color: var(--isle-dim); background: rgba(255, 255, 255, .07); }
+.isle-row.k-ask .isle-row-tail { color: #fff; background: color-mix(in srgb, var(--accent) 70%, transparent); }
+.isle-row.here .isle-row-words b::after { content: '当前'; margin-left: 8px; padding: 0 6px; border-radius: var(--r-pill); font-size: var(--fs-2xs);
+  font-weight: 500; vertical-align: 1px; color: var(--isle-dim); box-shadow: inset 0 0 0 1px var(--isle-line); }
+.isle-row-words b { display: block; }
+.isle-projects { display: grid; gap: 2px; max-height: 260px; overflow-y: auto; }
+.isle-projects[hidden] { display: none; }
+.isle .attention-head[hidden], .isle .attention-list[hidden] { display: none; }
 .isle-row-words { display: grid; min-width: 0; }
 .isle-row-words b { font-size: var(--fs-s); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .isle-row-words small { font-size: var(--fs-xs); color: var(--isle-dim); }
 
 @media (prefers-reduced-motion: no-preference) {
   .isle { transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
-  .isle > .chip.working::before, .isle-row-dot { animation: isle-ping var(--motion-tide) var(--ease-flow) infinite; }
+  .isle > .chip.working::before, .isle-row.k-work .isle-row-dot { animation: isle-ping var(--motion-tide) var(--ease-flow) infinite; }
   .isle.flaring .isle-pulse { animation: isle-pulse 1.4s var(--ease-out) infinite; }
   /* opening (愚公 Motion 模块：入场用弹簧，刚度 260、阻尼 24，允许一次轻微过冲；只动 transform、透明度和裁剪，不动宽高):
      the ink shape grows out of the capsule's exact outline (clip-path, paint only), the whole sheet settles with a small spring

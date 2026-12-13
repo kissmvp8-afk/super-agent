@@ -125,14 +125,17 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     await page.reload(); await install();
     await page.locator('.project-open').filter({ hasText: '对话测试' }).click();
     await page.locator('.fl-floor.t-research .fl-floor-main').click();
+    // (2026-12-11) one chat room: picking a floor puts its @ in the box, and the waiting words show in the room itself.
+    await expect(page.locator('#input')).toHaveValue(/^@\S*消息实验 $/);
     fs.writeFileSync(hold, '1');
     assert.ok(await page.evaluate(() => {
-      sendMotion('这一步是什么？', true);
-      return document.querySelector('#composer-queue .pending')?.getAnimations().some(a => a.id === 'talk-in');
+      sendMotion(document.querySelector('#input').value + '这一步是什么？', true);
+      return document.querySelector('.hub-stream .user.pending')?.getAnimations().some(a => a.id === 'talk-in');
     }), 'a floor conversation animates its outgoing message too');
     fs.unlinkSync(hold);
-    await expect(page.locator('#composer-queue .pending')).toHaveCount(0);
-    await expect(page.locator('#messages')).toContainText('这一步是什么？');
+    await expect(page.locator('.hub-stream .user.pending')).toHaveCount(0);
+    await expect(page.locator('.hub-stream .user.to-floor').last()).toContainText('这一步是什么？');
+    await expect(page.locator('.hub-stream .hub-msg.floor').last()).toContainText('消息实验');
 
     // Focused compositor checks with a clipped viewport, using the production TalkIn + Settle scripts.
     await page.evaluate(() => {
