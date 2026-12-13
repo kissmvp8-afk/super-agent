@@ -10,6 +10,7 @@ const { occupants, roomState } = require('./floor-office');
 const { waitingSection, spelled } = require('./paper-proof');
 const { floorSteps } = require('./floor-steps');
 const intents = require('./assistant-intents');
+const deliveryEta = require('./renderer/delivery-eta');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看', collect: '等你录入这一轮的实测数据',
@@ -28,6 +29,7 @@ function researchRoom(item, state, running) {
 function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, at = 0, unavailable = false, now = Date.now(), track = null }) {
   const byId = new Map(views.map(v => [v.id, v]));
   let lastActivity = at;
+  const timing = [];   // when each request started and finished, for 预计交付 (renderer/delivery-eta.js)
   const levels = floors.map(f => {
     lastActivity = Math.max(lastActivity, f.doneAt || f.createdAt || 0);
     let gate = null;
@@ -52,7 +54,13 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         lastActivity = Math.max(lastActivity, state?.updatedAt || 0);
         const isRunning = researchRunning(id);
         raw.push({ id, text: v.text, research: state, running: isRunning });
-        return office(researchRoom(v, state, isRunning), v, state);
+        const room = researchRoom(v, state, isRunning);
+        // a roadmap that fixed how many rounds to compare says how far along it is
+        const planned = Number(state?.roadmap?.optimization?.rounds) || 0;
+        const decided = (state?.rounds || []).filter(r => r.step === 'decided' && !r.ablationId).length;
+        timing.push({ level: f.level, template: 'research', startedAt: state?.startedAt || state?.createdAt, doneAt: state?.doneAt,
+          done: room.done, running: isRunning, need: Boolean(room.need), progress: planned > 1 ? decided / planned : null });
+        return office(room, v, state);
       }
       if (f.template === 'survey' || f.template === 'writing') {
         const d = document?.(id), done = d?.status === 'done';
@@ -82,11 +90,14 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
           ...(d.field.critic?.agree === false && d.field.critic.note ? { criticNote: String(d.field.critic.note).slice(0, 600) } : {}),
         } : member ? memberReportNeed(member) : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
         const summary = done ? lessonText(d.handoff).slice(0, 240) : '';
+        timing.push({ level: f.level, template: f.template, startedAt: d?.createdAt, doneAt: d?.doneAt, done, running: working, need: Boolean(need) });
         return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
           need, running: working, done, summary }, v, d);
       }
       lastActivity = Math.max(lastActivity, v.at || 0);
       raw.push({ id, text: v.text, view: v, running: running(id) });
+      timing.push({ level: f.level, template: f.template || 'build', startedAt: v.startedAt, doneAt: v.finishedAt, done: v.stage === 'applied' || v.stage === 'finished' || v.stage === 'merge',
+        running: running(id), need: Boolean(v.need), progress: v.total ? v.done / v.total : null });
       return office({ id, text: v.text.slice(0, 120), words: v.words, need: v.need, running: running(id), done: v.stage === 'applied' }, v);
     });
     const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : f.state;
@@ -103,12 +114,13 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
   const complete = levels.length > 0 && levels.every(f => f.state === 'done');
   const dim = !working && !waiting && lastActivity > 0 && now - lastActivity > 30 * 86400000;
   return { goal: (goal || '').slice(0, 180), floors: levels, total: rooms.length, done: rooms.filter(r => r.done).length,
-    waiting, working, complete, dim, unavailable };
+    waiting, working, complete, dim, unavailable, pace: deliveryEta.pace(timing) };
 }
 
 // The skyline needs the floor count and all live decisions. Older rooms are loaded when that floor opens.
 function districtBrief(brief) {
-  return { ...brief, floors: brief.floors.map(({ chat, ...f }) => {
+  const { pace, ...rest } = brief;
+  return { ...rest, floors: rest.floors.map(({ chat, ...f }) => {
     const active = f.rooms.filter(room => room.need || room.running);
     return { ...f, roomCount: f.rooms.length, rooms: active.length ? active : f.rooms.slice(0, 1) };
   }) };

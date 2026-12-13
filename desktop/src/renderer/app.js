@@ -1101,6 +1101,12 @@
     return { stops: stops.map(({ name, template, state }) => ({ name, template, state })), color: ROUTE_COLOR[at?.template] || 'var(--ink-soft)',
       progress: Math.max(0, Math.min(1, progress)), where: at ? at.floor.name + ' · ' + words : '', total, done };
   }
+  // 预计交付 (2026-12-13): main.js works it out from how long finished work took (renderer/delivery-eta.js); nothing when there is
+  // nothing to go on, or nothing left to do
+  function projectEta(p) {
+    if (p.archived || p.brief?.complete || !p.brief?.eta || !window.DeliveryEta) return null;
+    return window.DeliveryEta.label(p.brief.eta);
+  }
   const folded = new Set((rememberedText('projects.folded', '') || '').split(',').filter(Boolean));
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
@@ -1116,7 +1122,7 @@
     renderAttention();
     if (atHome || !state.project) renderNudge();
     const q = projectQuery.trim().toLowerCase();
-    const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', projectStanding(p), projectRoute(p)]));
+    const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', projectStanding(p), projectRoute(p), projectEta(p)]));
     if (!force && sig === projectsSig) return;
     projectsSig = sig;
     const rows = [];
@@ -1169,7 +1175,7 @@
       if (route.stops.length) {
         const line = el('span', 'project-route');
         line.setAttribute('aria-hidden', 'true');
-        line.style.setProperty('--route-c', route.color);
+        open.style.setProperty('--route-c', route.color);   // the line and the 预计 tag share it
         const fill = el('span', 'project-route-fill');
         fill.style.width = Math.round(route.progress * 100) + '%';
         line.append(el('span', 'project-route-rail'), fill, ...route.stops.map((stop, i) => {
@@ -1179,7 +1185,16 @@
           return n;
         }));
         const sub = el('span', 'project-sub');
-        sub.append(el('span', 'project-sub-where', route.where), el('span', 'project-sub-count', route.total ? route.done + ' / ' + route.total : ''));
+        const right = el('span', 'project-sub-right');
+        if (route.total) right.append(el('span', 'project-sub-count', route.done + ' / ' + route.total));
+        const eta = projectEta(p);
+        if (eta) {
+          const at = el('span', 'project-eta' + (p.brief.eta.paused ? ' paused' : ''), eta.text);
+          at.title = eta.title;
+          right.append(at);
+          open.title += '\n' + eta.title;
+        }
+        sub.append(el('span', 'project-sub-where', route.where), right);
         open.append(line, sub);
         li.classList.add('has-route');
       }
@@ -1713,6 +1728,37 @@
     tag.append(el('span', 'room-level', f.level ? f.level + 'F' : '层'), el('b', 'room-name', f.name), ...(extra ? [el('span', 'room-who', extra)] : []));
     return tag;
   };
+  // (2026-12-13) a research round's report: the first sentence (which round, the number, how far from the target) as the headline,
+  // its number in the floor's colour; the small curve and a few facts under it; the floor's conclusion last; a tap opens the round
+  function roundReportCard(m, f) {
+    const rep = m.report, text = String(m.text || '');
+    const cut = text.indexOf('。');
+    const lead = cut > 0 ? text.slice(0, cut + 1) : text, rest = cut > 0 ? text.slice(cut + 1).trim() : '';
+    const card = el('div', 'rep-card round t-' + (f.template || 'research'));
+    const headline = el('div', 'rep-head');
+    // the latest number stands out: it follows the metric's name in the headline
+    const at = rep.metric?.label ? lead.indexOf(rep.metric.label + ' ') : -1;
+    const hit = at >= 0 && lead.slice(at + rep.metric.label.length + 1).match(/^-?[\d.]+(?:\s?[^\s，。、]+)?/);
+    if (hit) {
+      const from = at + rep.metric.label.length + 1;
+      headline.append(document.createTextNode(lead.slice(0, from)), el('em', null, hit[0].trim()), document.createTextNode(lead.slice(from + hit[0].length)));
+    } else headline.textContent = lead;
+    card.append(headline);
+    const viz = window.Room.spark?.(rep, m.id);
+    if (viz) card.append(viz);
+    if (rep.facts?.length) {
+      const facts = el('div', 'rep-facts');
+      for (const x of rep.facts) facts.append(el('span', null, x));
+      card.append(facts);
+    }
+    if (rest) card.append(el('div', 'hub-msg-text', rest));
+    if (rep.request && requestsById.has(rep.request)) {
+      const row = el('div', 'rep-act');
+      row.append(el('span', 'rep-act-note', '每一轮的数和改动都在实验记录里'), button('看这一轮', 'secondary', () => openById(rep.request)));
+      card.append(row);
+    }
+    return card;
+  }
   function roomFloorNode(e) {
     const f = e.floor;
     if (e.backstage) return backstageNode(e);
@@ -1730,7 +1776,9 @@
       box.dataset.id = m.id;
       const head = el('div', 'hub-msg-head');
       head.append(floorTag(f, m.who));
-      box.append(window.Room.avatar(f), head, el('div', 'hub-msg-text', m.text));
+      box.append(window.Room.avatar(f), head);
+      if (m.report) box.append(roundReportCard(m, f));
+      else box.append(el('div', 'hub-msg-text', m.text));
       return box;
     }
     if (e.handoff) {   // a 递单 between floors: you see it, it does not ask you

@@ -216,3 +216,14 @@ test('naming a floor narrows the supervisor to that floor, in one project or acr
   assert.match(all.reply, /1 楼 · 开发层/);
   assert.match(all.reply, /2 楼 · 研究层/);
 });
+
+test('the brief carries each request\'s timing for 预计交付, and the district copy leaves it out', () => {
+  const b = buildingBrief({ floors: [
+    { id: 'one', level: 1, name: '开发层', state: 'active', template: 'build', requests: ['a', 'b'] },
+    { id: 'two', level: 2, name: '研究层', state: 'active', template: 'research', requests: ['c'] },
+  ], views: [{ id: 'a', text: 'a', stage: 'applied', startedAt: 1000, finishedAt: 1000 + 3600e3 }, { id: 'b', text: 'b', stage: 'working', startedAt: 5000, done: 1, total: 4 },
+    { id: 'c', text: 'c' }], running: id => id === 'b', research: () => ({ createdAt: 7000, rounds: [], roadmap: { optimization: { rounds: 4 } } }) });
+  assert.deepEqual(b.pace.done, [{ t: 'build', ms: 3600e3 }]);
+  assert.deepEqual(b.pace.open.map(r => [r.t, r.level, r.startedAt, r.progress, r.running]), [['build', 1, 5000, 0.25, true], ['research', 2, 7000, 0, false]]);
+  assert.equal(districtBrief(b).pace, undefined);
+});

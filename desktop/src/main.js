@@ -65,6 +65,7 @@ const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
 const RoutineWork = require('./routine-work');
 const { buildingBrief, districtBrief, experimentCard, answerExperiment, floorScope } = require('./neighborhood');
+const deliveryEta = require('./renderer/delivery-eta');
 const { PhoneLink, PhoneLinkError, askAssistant, foundProject, projectId, requestView } = require('./phone');
 const { Tailnet, LOGIN_PREFIX: TAILSCALE_LOGIN } = require('./tailnet');
 const launch = require('./launch');
@@ -2706,6 +2707,7 @@ function registerActions() {
     const live = office ? [...activeOfficeSteps].filter(s => s.folder === folder) : [];
     const views = items.map(item => ({
       ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
+      startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
       ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0,
         activity: [...(worker.current(item.id)?.steps || []), ...live.filter(s => s.request === item.id)] } : {}),
     }));
@@ -2756,10 +2758,13 @@ function registerActions() {
     const district = districtView(raw, districtInputs());
     const counts = new Map();
     for (const item of district.items) counts.set(item.project,(counts.get(item.project) || 0) + 1);
+    // 预计交付 (renderer/delivery-eta.js): a project that has not finished something of a kind yet borrows how long it took elsewhere
+    const paceAll = deliveryEta.history(raw.map(p => p.brief.pace));
     const projects = await Promise.all(raw.map(async p => {
       const cityId = projectId(p.folder);
+      const eta = p.archived || p.brief.unavailable ? null : deliveryEta.estimate(p.brief.pace, paceAll);
       return { cityId, folder:p.folder, name:p.name, current:p.current, archived:p.archived, items:await requestsIn(p.folder,p.items),
-        brief:{...districtBrief(p.brief), waiting:counts.get(cityId) || 0},
+        brief:{...districtBrief(p.brief), waiting:counts.get(cityId) || 0, ...(eta ? { eta } : {})},
         error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
     }));
     return withDistrict ? { projects, district } : projects;

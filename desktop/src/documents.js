@@ -104,7 +104,7 @@ class Documents extends FloorRuns {
     if (previous) fs.copyFileSync(file, file + '.' + previous.template);
     const archived = file + '.' + template;
     const fresh = fs.existsSync(archived) ? JSON.parse(fs.readFileSync(archived, 'utf8')) :
-      { folder, request, template, goal, step: 'draft', drafts: 0, feedback: '', status: 'idle' };
+      { folder, request, template, goal, step: 'draft', drafts: 0, feedback: '', status: 'idle', createdAt: Date.now() };
     if (template === 'writing' && !fresh.paper && (options || /论文|research paper/i.test(goal))) {
       paperWork.configure(fresh, options);
       if (!options && this._handsOff() === 'watch') fresh.status = 'setup';
@@ -587,7 +587,7 @@ class Documents extends FloorRuns {
       delete s.waitingForTicket;
       s.handoff = handoff(s.template, s.draft);
       await this.publish(s);
-      s.status = 'done'; this.save(s);
+      s.status = 'done'; s.doneAt = Date.now(); this.save(s);
     } catch (e) {
       s.status = signal.aborted ? 'idle' : 'waiting';
       s.error = signal.aborted ? null : e instanceof SyntaxError ? '报告格式不完整，请从这一步重试' : e.message;

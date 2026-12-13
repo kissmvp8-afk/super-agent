@@ -204,6 +204,9 @@ class FloorStore {
     const msg = { id: 'fc-' + crypto.randomBytes(6).toString('hex'), role: entry.role === 'user' ? 'user' : 'floor',
       text: String(entry.text || '').slice(0, entry.role === 'user' ? 20000 : 4000), at: Date.now(),
       ...(entry.who ? { who: String(entry.who).slice(0, 40) } : {}), ...(entry.request ? { request: String(entry.request).slice(0, 80) } : {}) };
+    // a research round's report card (research-report.js): the small curve and a few numbers under the words
+    const report = entry.report && require('./research-report').cleanReport(entry.report);
+    if (report) msg.report = report;
     f.chat = [...(f.chat || []), msg].slice(-60);
     this.save();
     return msg;

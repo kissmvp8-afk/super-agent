@@ -368,7 +368,7 @@ async function advance(engine, s, signal) {
   s.handoff = s.goal + '\n' + p.chapters.join('、') + '\n参考文献：' + s.draft.sources.join('、');
   s.advice = [...new Set(p.sections.flatMap((c) => c.advice || []))];
   await engine.publish(s);
-  s.status = 'done';
+  s.status = 'done'; s.doneAt = Date.now();
   engine.save(s);
 }
 module.exports = { updateDisclosure, refreshDisclosure, configure, reviseSection, reformat, correctEvidence, confirmEvidence, planRebuttal, updateRebuttalItem, rebuttalLetter, evidenceFor, buildBundle, advance };
