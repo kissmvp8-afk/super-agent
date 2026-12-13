@@ -330,6 +330,10 @@ async function main() {
     await page.locator('.message button').first().click();
     await page.locator('.rs-ask .tag', { hasText: '实验路线图' }).waitFor({ timeout: 30000 });
     assert.equal(await page.locator('.rs-th').count(), 2);
+    // (2026-12-13) no training machine yet: the grey 开跑 says why and offers to add one (3rd CartPole run: it went grey silently)
+    assert.equal(await page.locator('.rs-ask button.primary', { hasText: '开跑' }).isDisabled(), true);
+    assert.match(await page.locator('.rs-ask .rs-why').innerText(), /还没有训练机，加一台才能开跑/);
+    assert.equal(await page.locator('.rs-ask .rs-actions button', { hasText: '加一台训练机' }).count(), 1);
     // 4. A training machine: this computer (the commands run in the floor's own work copy).
     // (2026-12-02) said in the roadmap's box, not a button
     await page.locator('.rs-ask .material-supply textarea').fill('加一台训练机');
@@ -338,6 +342,7 @@ async function main() {
     await page.locator('.rs-machine-form select[name=kind]').selectOption('local');
     await page.locator('.rs-machine-form button[type=submit]').click();
     await page.locator('.rs-machine.on', { hasText: '这台电脑' }).waitFor();
+    assert.equal(await page.locator('.rs-ask .rs-why').count(), 0, 'the reason goes once a machine is picked');
     await page.locator('.rs-auto input[type="number"]').fill('1');
     await shot('2-路线图.png');
     await page.locator('.rs-ask button.primary', { hasText: '开跑' }).click();

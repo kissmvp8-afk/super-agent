@@ -233,12 +233,45 @@ function readMetrics(text) {
       if (!(k in metrics) && values.length === seedRuns.length) metrics[k] = values.reduce((a, b) => a + b, 0) / values.length;
     }
   }
+  // The seeds a script lists ("seeds": [...], or in settings, also as {"value": [...]} like every other setting).
+  const seedList = v => Array.isArray(v) && v.length && v.every(Number.isSafeInteger) ? v : null;
+  const listed = [raw.seeds, raw.seed_list, raw.settings?.seeds, raw.settings?.seeds?.value].map(seedList).find(Boolean);
+  // Per-seed numbers as tables (3rd CartPole run): "per_seed_eval_mean": {"default": {"42": 498.2, ...}, "tuned": {...}}, or a group's
+  // list in the order of the listed seeds, or one table with no groups. Each becomes one row per seed, under "<group>_<metric>".
+  if (seedRuns.length < 2) {
+    const tables = [raw, raw.metrics].flatMap(o => o && typeof o === 'object' && !Array.isArray(o)
+      ? Object.entries(o).filter(([k, v]) => /^per_seed_[A-Za-z0-9_.-]{1,50}$/.test(k) && v && typeof v === 'object') : []).slice(0, 12);
+    const bySeed = new Map();
+    const seedOf = s => { const n = Number(String(s).replace(/^seed[_-]?/i, '')); return Number.isSafeInteger(n) ? n : null; };
+    const pairs = t => Array.isArray(t) ? (listed && t.length === listed.length ? t.map((v, i) => [listed[i], v]) : []) : Object.entries(t).map(([s, v]) => [seedOf(s), v]);
+    for (const [name, table] of tables) {
+      const metric = name.slice('per_seed_'.length);
+      const flat = Array.isArray(table) || Object.values(table).every(v => typeof v === 'number');
+      for (const [group, t] of flat ? [[null, table]] : Object.entries(table).slice(0, 12)) {
+        if (!t || typeof t !== 'object' || (group !== null && !/^[A-Za-z0-9_.-]{1,30}$/.test(group))) continue;
+        const k = group ? group + '_' + metric : metric;
+        if (!key(k)) continue;
+        for (const [seed, v] of pairs(t)) {
+          if (seed === null || typeof v !== 'number' || !Number.isFinite(v)) continue;
+          if (!bySeed.has(seed)) { if (bySeed.size >= 40) continue; bySeed.set(seed, {}); }
+          bySeed.get(seed)[k] = v;
+        }
+      }
+    }
+    if (bySeed.size >= 2) {
+      seedRuns.length = 0;
+      for (const [seed, m] of [...bySeed].sort((a, b) => a[0] - b[0])) seedRuns.push({ seed, metrics: m });
+      for (const k of new Set(seedRuns.flatMap(r => Object.keys(r.metrics)))) {
+        const values = seedRuns.map(r => r.metrics[k]).filter(Number.isFinite);
+        if (!(k in metrics) && values.length === seedRuns.length) metrics[k] = values.reduce((a, b) => a + b, 0) / values.length;
+      }
+    }
+  }
   if (!Object.keys(metrics).length && !Object.keys(curves).length && !Array.isArray(raw.trials)) throw new MachineError(METRICS_FILE + ' 里没有指标数据');
   const seed = Number.isFinite(raw.seed) ? raw.seed : null;   // kept for the round's record, when the script says it
   // Numbers already summed up over several seeds ({"seeds": [0,1,2,3,4], "metrics": {"default_min_seed_return": ...}}): the seeds
   // still count as independent runs even though their own values were not written (3rd CartPole run: five seeds per group read
   // as one, and the statistics asked for more seeds).
-  const listed = [raw.seeds, raw.seed_list, raw.settings?.seeds].find(v => Array.isArray(v) && v.length && v.every(Number.isSafeInteger));
   const seedsDeclared = listed && seedRuns.length < 2 ? [...new Set(listed)].slice(0, 40) : [];
   const assets = {};
   for (const [key, suffix] of [['checkpoint', /\.(pt|pth|ckpt|safetensors|onnx)$/i], ['config', /\.(ya?ml|toml|json)$/i]]) {

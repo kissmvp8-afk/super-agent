@@ -245,6 +245,13 @@ function plainComparison(cmp, label = '主要指标') {
   const p = cmp.pValue == null ? '' : cmp.pValue < 0.001 ? 'p<0.001' : 'p=' + Number(cmp.pValue.toFixed(3));
   const counts = '第 0 轮有 ' + cmp.nBaseline + ' 个独立种子，这一轮有 ' + cmp.nTreatment + ' 个';
   const dir = cmp.improvement > 0 ? '比第 0 轮好' : cmp.improvement < 0 ? '比第 0 轮差' : '和第 0 轮一样';
+  if (cmp.pValue == null && cmp.summed) {
+    // one side only reported a number summed up over its seeds: running more seeds the same way would not help
+    const side = (n, name) => n > 1 ? name + '只给了 ' + n + ' 个种子汇总后的一个数' : '';
+    const sides = [side(cmp.summed.baseline, '第 0 轮'), side(cmp.summed.treatment, '这一轮')].filter(Boolean).join('，');
+    return { tone: 'unsure', moreSeeds: 0,
+      words: label + dir + pct + '，但' + sides + '，没有每个种子各自的数值，分不清是方法起作用还是运气。让评估脚本在指标 JSON 的 runs 里逐个种子写出数值，就能判断。' };
+  }
   if (cmp.pValue == null) {
     const more = Math.max(0, 2 - cmp.nTreatment) + Math.max(0, 2 - cmp.nBaseline);
     return { tone: 'unsure', moreSeeds: Math.max(2, more),
