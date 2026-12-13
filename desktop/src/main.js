@@ -4656,6 +4656,8 @@ app.whenReady().then(async () => {
       if (!res.ok) throw new Error('下载没有成功');
       return Buffer.from(await res.arrayBuffer());
     } });
+  // a private GitHub repository named as reading material opens through the account signed in to here (github-source.js)
+  require('./github-source').useAccount(args => github.api(args));
   quotaStarts = { file: path.join(app.getPath('userData'), 'quota-start.json'), data: {} };
   try { quotaStarts.data = JSON.parse(fs.readFileSync(quotaStarts.file, 'utf8')) || {}; } catch { quotaStarts.data = {}; }
   launches = new launch.Launches({

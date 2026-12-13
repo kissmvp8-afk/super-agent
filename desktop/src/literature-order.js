@@ -207,40 +207,18 @@ function openSource(address) {
     return { url: url.href, download: url.href };
   throw Error('这个链接不是能直接读取的公开原文（能读 arXiv、DOI、PubMed Central、OpenReview、ACL、PMLR 和 GitHub 仓库）');
 }
-// A GitHub link is read from GitHub's plain-text copy, not the web page (the page is mostly menus and scripts, and the 3rd CartPole
-// run saw a repository link sent back unread). A repository or folder link reads its README; a file link reads that file.
-const GH_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
-const README_NAMES = ['README.md', 'readme.md', 'README.rst', 'README.txt', 'README'];
-function githubSource(url) {
-  if (url.hostname === 'raw.githubusercontent.com') {
-    const parts = url.pathname.split('/').filter(Boolean);
-    if (parts.length < 4 || !parts.every(p => GH_NAME.test(p))) throw Error('请提供有效的 GitHub 文件链接');
-    return { url: 'https://github.com/' + parts[0] + '/' + parts[1] + '/blob/' + parts.slice(2).join('/'), download: 'https://raw.githubusercontent.com/' + parts.join('/'), title: parts[0] + '/' + parts[1] + ' ' + parts.slice(3).join('/'), github: parts[0] + '/' + parts[1] };
-  }
-  if (url.hostname !== 'github.com' && url.hostname !== 'www.github.com') return null;
-  const parts = url.pathname.split('/').filter(Boolean);
-  if (parts[1]) parts[1] = parts[1].replace(/\.git$/i, '');
-  if (parts.length < 2 || !parts.every(p => GH_NAME.test(p))) throw Error('请提供有效的 GitHub 仓库链接');
-  const [owner, name, kind, ref, ...rest] = parts;
-  const repo = owner + '/' + name, raw = 'https://raw.githubusercontent.com/' + repo + '/';
-  if (kind === 'blob' && ref && rest.length)
-    return { url: 'https://github.com/' + parts.join('/'), download: raw + ref + '/' + rest.join('/'), title: repo + ' ' + rest.join('/'), github: repo };
-  if (!kind || (kind === 'tree' && ref)) {
-    const dir = (kind ? ref : 'HEAD') + '/' + (rest.length ? rest.join('/') + '/' : '');
-    const [download, ...fallbacks] = README_NAMES.map(n => raw + dir + n);
-    return { url: 'https://github.com/' + parts.join('/'), download, fallbacks, title: repo + (rest.length ? ' ' + rest.join('/') : ''), github: repo };
-  }
-  // an issue, pull request, release or discussion: the page itself
-  return { url: 'https://github.com/' + parts.join('/'), download: 'https://github.com/' + parts.join('/'), github: repo };
-}
+// A GitHub link: github-source.js (README, file, issue or pull request, release; a private repository through the person's account).
+const { githubSource, readGithub } = require('./github-source');
 // The first of a source's copies that opens. A GitHub repository's README has a few possible names.
-async function readFirst(read, s) {
+async function readFirst(read, s, fetcher = fetch) {
+  if (!s.download && s.github) return readGithub(s, { fetcher });
   let last;
   for (const link of [s.download, ...(s.fallbacks || [])]) {
     try { return await read(link, 0, true); }
     catch (error) { last = error; if (error?.aborted || error?.retryable) break; }
   }
-  if (s.github && !last?.retryable) throw Object.assign(Error('GitHub 上的「' + s.github + '」没读到说明文件（仓库可能是私有的、已改名或没有 README）'), { retryable: false });
+  // GitHub's public copy did not open: a private repository can still open through the account signed in to in the app
+  if (s.github && !last?.retryable && (s.readme || s.file)) return readGithub(s, { fetcher });
   throw last;
 }
 // Keep safe identifiers for a catalogue lookup. Never pass an unverified publisher URL to the downloader.
@@ -348,11 +326,11 @@ async function perform({
     let s, doc, abstractOnly = false;
     try {
       if (offline && !record.local) throw missing('离线时无法下载新文献，已保留读到的资料', true);
-      if (record.download || record.doi || record.local) {
+      if (record.download || record.doi || record.local || record.github) {
         s = record.doi ? await openDoi(record, fetcher) : record;
         doc = s.local
           ? { text: (await require('./paper-sources').resolveSources({ sources: [s.url] }, [folder, vault], null)).S1 || '' }
-          : await readFirst(read, s);
+          : await readFirst(read, s, fetcher);
       }
     } catch (error) {
       // a paper found in a scholarly index still has its abstract: read that instead of giving the paper up
@@ -581,6 +559,6 @@ async function readSurveySource(label) {
     return readOfficial(link);
   }
   if (source.doi) source = await openDoi(source);
-  return (await readFirst(readOfficial, { ...source, download: source.download || link })).text;
+  return (await readFirst(readOfficial, source.github ? source : { ...source, download: source.download || link })).text;
 }
 module.exports = { perform, search, openSource, sourceHint, openDoi, readSurveySource, requiredSources };
