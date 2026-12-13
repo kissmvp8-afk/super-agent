@@ -1,0 +1,134 @@
+/* 灵动岛（2026-12-13，isle.js）：顶栏正中一颗墨色胶囊。平时一行：在干活的（呼吸的点）、待你处理几件（陶土色小胶囊）、托管档位（淡字）。
+   有新的事等你：胶囊变宽，左边一个跳动的点，说一句是什么，几秒后收回。点「待你处理」：清单从胶囊里长出来，同样的墨色。
+   颜色只在这一处用深墨：浅色模式里它是整页最重的一块，所以别的地方不要再用这么深的底。 */
+.bar { position: relative; }
+.isle {
+  --isle-bg: #1f1c19; --isle-fg: #f4efe7; --isle-dim: rgba(244, 239, 231, .58); --isle-line: rgba(255, 255, 255, .1);
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%; z-index: 30;
+  display: flex; align-items: center; gap: 2px; height: 32px; max-width: min(560px, calc(100vw - 420px)); padding: 0 4px;
+  border-radius: var(--r-pill); background: var(--isle-bg); color: var(--isle-fg);
+  box-shadow: 0 10px 28px -12px rgba(30, 20, 10, .5), inset 0 1px 0 rgba(255, 255, 255, .07);
+  font-size: var(--fs-xs);
+  /* spring k=260 c=24 m=1 (愚公 motion-presets「enter」区间), sampled; about 3% overshoot, settles in ~0.5s */
+  --isle-spring: linear(0, 0.011, 0.042, 0.087, 0.142, 0.205, 0.272, 0.34, 0.409, 0.477, 0.542, 0.603, 0.66, 0.713, 0.761, 0.804, 0.843, 0.877,
+    0.906, 0.932, 0.953, 0.972, 0.987, 0.999, 1.009, 1.016, 1.022, 1.026, 1.028, 1.03, 1.03, 1.03, 1.029, 1.028, 1.026, 1.024, 1.022, 1.02, 1.018,
+    1.016, 1.014, 1.012, 1.01, 1.009, 1.007, 1.006, 1.005, 1.004, 1);
+  --isle-open: 520ms;
+  /* the capsule's outline, seen from inside the open sheet (the sheet sits 4px above it, centred): where it grows from */
+  --isle-shut: inset(4px calc((100% - var(--isle-w, 280px)) / 2) calc(100% - 36px) calc((100% - var(--isle-w, 280px)) / 2) round 16px);
+}
+@media (prefers-color-scheme: dark) {
+  .isle { --isle-bg: #0d0c0b; box-shadow: 0 10px 28px -12px #000, inset 0 0 0 1px rgba(255, 255, 255, .08); }
+}
+.isle[hidden] { display: none; }
+
+/* the parts: plain words on ink, a hairline between them */
+.isle > .chip, .isle .attention-wrap > .chip.attention, .isle .status-chip {
+  height: 24px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--isle-fg);
+  font-size: var(--fs-xs); font-weight: 500; box-shadow: none; white-space: nowrap; animation: none; }
+.isle > .chip.working { display: inline-block; max-width: 240px; padding-left: 24px; overflow: hidden; text-overflow: ellipsis; line-height: 24px; }
+.isle > .chip.working[hidden] { display: none; }
+.isle > .chip.working::before { content: ''; position: absolute; left: 10px; top: 8.5px; width: 7px; height: 7px; border-radius: 50%; background: #79d0b0;
+  box-shadow: 0 0 0 0 rgba(121, 208, 176, .6); }
+.isle > .chip.working:hover, .isle .status-chip:hover { background: rgba(255, 255, 255, .07); }
+.isle .attention-wrap { position: static; }
+.isle .attention-wrap > .chip.attention { background: var(--accent); color: #fff; font-weight: 600; }
+.isle .attention-wrap > .chip.attention:hover { background: var(--accent-2); }
+.isle .attention-wrap > .chip.attention.all-seen { background: rgba(255, 255, 255, .12); color: var(--isle-fg); }
+.isle .chip.attention[hidden] { display: none; }
+.isle .hands-wrap { position: relative; }
+.isle .status-chip { color: var(--isle-dim); }
+.isle .status-chip .auto-dot { color: var(--isle-dim); }
+.isle .status-chip.on, .isle .status-chip.on .auto-dot { color: #9fd6b4; }
+.isle > .chip.working:not([hidden]) ~ .attention-wrap:has(> .chip:not([hidden])),
+.isle > :is(.chip.working:not([hidden]), .attention-wrap:has(> .chip:not([hidden]))) ~ .hands-wrap:not([hidden]) {
+  padding-left: 5px; background: linear-gradient(var(--isle-line), var(--isle-line)) left center / 1px 14px no-repeat; }
+.isle > .chip, .isle .hands-wrap { position: relative; }
+/* the capsule's own row stays on top of the open sheet, as its first line (like the island keeping its compact words when it
+   expands): a second tap on 待你处理 closes it again */
+.isle > .chip, .isle > .isle-flash, .isle .attention-wrap > .chip, .isle .hands-wrap { z-index: 41; }
+.isle .attention-wrap > .chip { position: relative; }
+
+/* the flare: something new needs you */
+.isle-flash { display: none; align-items: center; gap: 8px; padding: 0 12px 0 8px; min-width: 0; font-weight: 500; }
+.isle-flash-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.isle-pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #ff9a76; }
+.isle.flaring { --isle-bg: #3a1a10; }
+.isle.flaring .isle-flash { display: inline-flex; }
+.isle.flaring > .chip.working, .isle.flaring .hands-wrap { display: none; }
+
+/* opened: the list grows out of the capsule, in the same ink */
+.isle .attention-pop {
+  position: absolute; top: -4px; left: 50%; right: auto; translate: -50% 0; z-index: 40; width: 520px; max-width: calc(100vw - 48px);
+  padding: 46px 16px 12px; gap: 6px; border: 0; border-radius: calc(var(--r-m) * 1.5); background: var(--isle-bg); color: var(--isle-fg); clip-path: inset(0 round 24px);
+  box-shadow: 0 24px 60px -18px rgba(20, 12, 5, .55), inset 0 1px 0 rgba(255, 255, 255, .07); }
+.isle .attention-head { padding: 0 10px; }
+.isle .attention-head .tag { color: #fff; font-size: var(--fs-m); font-weight: 600; }
+.isle .attention-head .note { color: var(--isle-dim); }
+.isle .attention-list { max-height: 360px; gap: 2px; }
+.isle .attention-item, .isle .attention-item.accepting, .isle .attention-item.failed, .isle .attention-item.finished {
+  padding: 9px 10px 9px 30px; position: relative; border: 0; border-radius: var(--r-s); background: transparent; color: var(--isle-fg); box-shadow: none; }
+.isle .attention-item::before { content: ''; position: absolute; left: 11px; top: 14px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.isle .attention-item.failed::before { background: #ff9a76; }
+.isle .attention-item.finished::before { background: #79d0b0; }
+.isle .attention-item.accepting::before { background: #8fb0d6; }
+.isle .attention-item.seen::before { background: rgba(255, 255, 255, .3); }
+.isle .attention-item:hover { background: rgba(255, 255, 255, .07); border: 0; box-shadow: none; }
+.isle .attention-item.seen { opacity: .75; background: transparent; }
+.isle .attention-title { color: #fff; font-weight: 600; }
+.isle .attention-meta, .isle .attention-seen { color: var(--isle-dim); }
+.isle .attention-list li > :not(.attention-item) { margin: 2px 0 8px 30px; }
+.isle .attention-list .note { color: var(--isle-dim); }
+.isle .attention-list button:not(.attention-item) { border-color: rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .08); color: var(--isle-fg); }
+.isle .attention-list button.primary:not(.attention-item) { background: var(--isle-fg); color: var(--isle-bg); border-color: transparent; }
+.isle-sec { margin: 10px 0 2px 10px; font-size: var(--fs-2xs); letter-spacing: .14em; color: var(--isle-dim); }
+.isle-working { display: grid; gap: 2px; }
+.isle-working[hidden] { display: none; }
+.isle-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-s); background: transparent;
+  color: var(--isle-fg); font: inherit; text-align: left; cursor: pointer; }
+.isle-row:hover { background: rgba(255, 255, 255, .07); }
+.isle-row-dot { flex: none; width: 8px; height: 8px; margin-left: 1px; border-radius: 50%; background: #79d0b0; }
+.isle-row.stopping .isle-row-dot { background: #e6c27a; }
+.isle-row-words { display: grid; min-width: 0; }
+.isle-row-words b { font-size: var(--fs-s); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.isle-row-words small { font-size: var(--fs-xs); color: var(--isle-dim); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .isle { transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
+  .isle > .chip.working::before, .isle-row-dot { animation: isle-ping var(--motion-tide) var(--ease-flow) infinite; }
+  .isle.flaring .isle-pulse { animation: isle-pulse 1.4s var(--ease-out) infinite; }
+  /* opening (愚公 Motion 模块：入场用弹簧，刚度 260、阻尼 24，允许一次轻微过冲；只动 transform、透明度和裁剪，不动宽高):
+     the ink shape grows out of the capsule's exact outline (clip-path, paint only), the whole sheet settles with a small spring
+     overshoot, and only then the rows fade up one after another, so it reads as one object changing shape, not a menu dropping.
+     Closing runs the same path back, quicker (exit always faster than entry). */
+  .isle .attention-pop {
+    transform-origin: 50% 20px;
+    transition: clip-path var(--isle-open) var(--isle-spring), scale var(--isle-open) var(--isle-spring), opacity var(--motion-fast) var(--ease-out),
+      display var(--isle-open) allow-discrete, overlay var(--isle-open) allow-discrete; }
+  @starting-style { .isle .attention-pop:not([hidden]) { clip-path: var(--isle-shut); scale: .97; opacity: 1; } }
+  .isle .attention-pop[hidden] { clip-path: var(--isle-shut); scale: .985; opacity: 0; translate: -50% 0;
+    transition: clip-path var(--motion-exit) var(--ease-in), scale var(--motion-exit) var(--ease-in), opacity var(--motion-exit) var(--ease-in) 60ms,
+      display var(--motion-exit) allow-discrete; }
+  .isle .attention-pop:not([hidden]) > * { animation: isle-row-in var(--motion-slow) var(--ease-out) both; animation-delay: 140ms; }
+  .isle .attention-list > li, .isle-row { animation: isle-row-in var(--motion-slow) var(--ease-out) both; animation-delay: 170ms; }
+  .isle .attention-list > li:nth-child(2) { animation-delay: calc(170ms + var(--stagger) * 1); }
+  .isle .attention-list > li:nth-child(3) { animation-delay: calc(170ms + var(--stagger) * 2); }
+  .isle .attention-list > li:nth-child(n+4), .isle-row { animation-delay: calc(170ms + var(--stagger) * 3); }
+  /* the flare widens the capsule the same way: a spring on the text's reveal */
+  .isle.flaring .isle-flash { animation: isle-flare var(--motion-float, 560ms) var(--isle-spring) both; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .isle .attention-pop { transition: opacity 120ms linear, display 120ms allow-discrete; }
+  @starting-style { .isle .attention-pop:not([hidden]) { opacity: 0; } }
+  .isle .attention-pop[hidden] { opacity: 0; translate: -50% 0; }
+}
+@keyframes isle-ping { 0% { box-shadow: 0 0 0 0 rgba(121, 208, 176, .55); } 70%, 100% { box-shadow: 0 0 0 6px rgba(121, 208, 176, 0); } }
+@keyframes isle-pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 154, 118, .7); } 100% { box-shadow: 0 0 0 9px rgba(255, 154, 118, 0); } }
+@keyframes isle-flare { from { opacity: 0; clip-path: inset(0 100% 0 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
+@keyframes isle-row-in { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
+
+/* narrow windows: the capsule leaves the centre and sits at the right like before */
+@media (max-width: 900px) {
+  .isle { position: static; translate: none; margin-left: auto; max-width: none; }
+  .isle .attention-pop { left: auto; right: 12px; translate: none; top: calc(100% + 6px); position: fixed; }
+}

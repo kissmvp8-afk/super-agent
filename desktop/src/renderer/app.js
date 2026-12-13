@@ -283,6 +283,18 @@
     }
     renderAttention();
   }
+  // 灵动岛 (isle.js): the capsule shows when one of its parts does; opened, it lists what is being worked on under 待你处理
+  function renderIsle() {
+    const root = $('isle');
+    if (!root || !window.Isle) return;
+    window.Isle.working($('isle-working'), (state.working || []).map(a => {
+      const item = requestsById.get(a.request);
+      return { label: item ? item.text.slice(0, 30) : '一条需求', sub: (state.project ? state.project.name + ' · ' : '') + (a.stopping ? '做完这一步就停' : '正在做'),
+        stopping: Boolean(a.stopping), onOpen: () => { closeAttention(); if (item) openOutline(item); } };
+    }));
+    window.Isle.sync(root);
+  }
+  let isleFresh = null;   // how many unseen things waited last time: one more flares the capsule
 
   let projectFiles = null, homeFiles = null;
   function renderMain() {
@@ -295,6 +307,7 @@
     glide($('document-page'), !home && Boolean(current) && Boolean(documentOpen));
     glide($('research-page'), !home && Boolean(current) && researchOpen);
     show(ui.handsWrap, !home);
+    renderIsle();
     ui.navHome.classList.toggle('on', home);
     if (home) ui.navHome.setAttribute('aria-current', 'page'); else ui.navHome.removeAttribute('aria-current');
     ui.pageTitle.textContent = home ? '首页' : state.project.name;
@@ -554,8 +567,14 @@
     if (!ui.attentionButton || !ui.attentionPop) return;
     const items = collectAttention();
     show(ui.attentionButton, items.length > 0);
-    if (!items.length) { closeAttention(); return; }
+    renderIsle();
+    if (!items.length) { if (performance.now() > 5000) isleFresh = 0; closeAttention(); return; }
     const fresh = items.filter(it => !it.seen).length;
+    if (isleFresh !== null && fresh > isleFresh && performance.now() > 5000) {   // not in the first seconds after opening the app
+      const it = items.find(x => !x.seen);
+      if (it) window.Isle?.flash($('isle'), [it.projectName, it.label].filter(Boolean).join(' · '));
+    }
+    if (isleFresh !== null || performance.now() > 5000 || items.length) isleFresh = fresh;
     // all seen, only decisions left: the button stays, quieter, so it no longer looks like something new
     ui.attentionButton.textContent = '待你处理 ' + items.length;
     ui.attentionButton.classList.toggle('all-seen', fresh === 0);
@@ -1062,6 +1081,26 @@
     const words = { ask: waits + ' 件等你处理', work: '正在做', done: '都做完了', todo: items.filter(i => !i.finished).length + ' 条还没做完', idle: '还没有需求' }[kind];
     return { kind, waits, words };
   }
+  // a project's floors as stops on a line (2026-12-13, the left panel as a departure board): done, being worked on / waiting for you,
+  // or not reached yet; the colour is the floor the project is on now; where = that floor and what it is doing
+  const ROUTE_COLOR = { survey: 'var(--wait)', research: 'var(--accent)', writing: 'var(--pool-1)', build: 'var(--pool-3)', ops: 'var(--pool-4)' };
+  function projectRoute(p) {
+    const floors = [...(p.brief?.floors || [])].filter(Boolean).sort((a, b) => (a.level || 0) - (b.level || 0));
+    const stops = floors.map(f => {
+      const rooms = f.rooms || [];
+      const need = rooms.some(r => r.need), running = rooms.some(r => r.running);
+      const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : need ? 'ask' : running ? 'now' : rooms.some(r => r.done) ? 'now' : 'todo';
+      return { name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template || 'build', state, rooms, floor: f };
+    });
+    const at = stops.find(x => x.state === 'ask') || stops.find(x => x.state === 'now') || [...stops].reverse().find(x => x.state === 'done') || stops[0];
+    const total = stops.reduce((n, x) => n + x.rooms.length, 0), done = stops.reduce((n, x) => n + x.rooms.filter(r => r.done).length, 0);
+    const reached = at ? stops.indexOf(at) : 0;
+    const progress = !stops.length ? 0 : stops.every(x => x.state === 'done') ? 1
+      : stops.length === 1 ? (total ? done / total : 0) : (reached + (at && at.rooms.length ? at.rooms.filter(r => r.done).length / at.rooms.length : 0)) / (stops.length - 1);
+    const words = !at ? '' : at.state === 'done' ? '交付了' : at.state === 'ask' ? '等你' : at.rooms.filter(r => r.running).length > 1 ? at.rooms.filter(r => r.running).length + ' 件在跑' : at.state === 'now' ? '在干活' : '还没开始';
+    return { stops: stops.map(({ name, template, state }) => ({ name, template, state })), color: ROUTE_COLOR[at?.template] || 'var(--ink-soft)',
+      progress: Math.max(0, Math.min(1, progress)), where: at ? at.floor.name + ' · ' + words : '', total, done };
+  }
   const folded = new Set((rememberedText('projects.folded', '') || '').split(',').filter(Boolean));
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
@@ -1077,7 +1116,7 @@
     renderAttention();
     if (atHome || !state.project) renderNudge();
     const q = projectQuery.trim().toLowerCase();
-    const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', projectStanding(p)]));
+    const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', projectStanding(p), projectRoute(p)]));
     if (!force && sig === projectsSig) return;
     projectsSig = sig;
     const rows = [];
@@ -1119,8 +1158,31 @@
       if (p.current && !atHome) open.setAttribute('aria-current', 'page');
       const dot = el('span', 'project-dot ' + st.kind);
       dot.setAttribute('aria-hidden', 'true');
-      open.append(dot, el('span', 'project-name', p.name));
-      if (st.waits) open.append(el('span', 'project-count', String(st.waits)));
+      const top = el('span', 'project-top');
+      top.append(dot, el('span', 'project-name', p.name));
+      if (st.waits) top.append(el('span', 'project-count', String(st.waits)));
+      else if (st.kind === 'work' || st.kind === 'done') top.append(el('span', 'project-state ' + st.kind, st.kind === 'work' ? '在干活' : '已交付'));
+      open.append(top);
+      // (2026-12-13, 出发大屏) under the name, the project's line: one stop per floor, the travelled part coloured, the stop being
+      // worked on breathing; and one quiet line saying where it is
+      const route = projectRoute(p);
+      if (route.stops.length) {
+        const line = el('span', 'project-route');
+        line.setAttribute('aria-hidden', 'true');
+        line.style.setProperty('--route-c', route.color);
+        const fill = el('span', 'project-route-fill');
+        fill.style.width = Math.round(route.progress * 100) + '%';
+        line.append(el('span', 'project-route-rail'), fill, ...route.stops.map((stop, i) => {
+          const n = el('span', 'project-stop ' + stop.state + ' t-' + stop.template);
+          n.style.left = (route.stops.length === 1 ? Math.round(route.progress * 100) : i / (route.stops.length - 1) * 100) + '%';
+          n.title = stop.name;
+          return n;
+        }));
+        const sub = el('span', 'project-sub');
+        sub.append(el('span', 'project-sub-where', route.where), el('span', 'project-sub-count', route.total ? route.done + ' / ' + route.total : ''));
+        open.append(line, sub);
+        li.classList.add('has-route');
+      }
       open.setAttribute('aria-label', p.name + '，' + st.words);
       open.addEventListener('click', () => goTo(p.folder));
       li.append(open);
@@ -2586,6 +2648,7 @@
     const shown = ringProviders().filter(p => liveQuota.has(p.id));
     show(ui.rings, shown.length > 0);
     ui.rings.replaceChildren(...shown.flatMap(p => ringsOf(p, liveQuota.get(p.id)).map(ringView)));
+    renderCrew();
   }
 
   // Read each connected AI's quota (the app keeps it 5 minutes; a failed read waits for "刷新额度"), then draw the rings.
@@ -2822,6 +2885,7 @@
       input.value = v.limit ?? '';
       input.dataset.saved = String(v.limit);
     }
+    renderSpendGauge(v);
     $('budget-total').textContent = v.error || '本月已用约 ¥' + v.spent + (v.limit === null ? '' : ' / ¥' + v.limit)
       + (v.reserved ? ' · 运行中最多还会用 ¥' + v.reserved : '') + (v.reached ? ' · 已到上限' : '');
     $('budget-pending').replaceChildren(...v.pending.map(p => {
@@ -2835,6 +2899,61 @@
       box.append(button(p.words ? '仅本次允许超支' : '批准这一次', 'primary', () => answer(true)),
         button('取消这次调用', 'link', () => answer(false)));
       return box;
+    }));
+  }
+  // (2026-12-13 控制室, 学 Bevel：数字旁边直接给一句建议) this month's spend as a half dial: the solid arc is spent, the dotted one is
+  // where it will be at the month's end at the pace so far; beside it, that pace in one plain sentence
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function renderSpendGauge(v) {
+    const box = $('spend-gauge');
+    if (!box) return;
+    if (!v || v.error || typeof v.spent !== 'number') { box.hidden = true; return; }
+    box.hidden = false;
+    const now = new Date(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), today = Math.max(1, now.getDate());
+    const pace = v.spent / today * days;
+    const cap = v.limit > 0 ? v.limit : Math.max(pace, v.spent, 1) * 1.25;
+    const share = x => Math.max(0, Math.min(1, x / cap));
+    const R = 62, L = Math.PI * R, arc = 'M13 80 A62 62 0 0 1 137 80';
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 150 92');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = (cls, extra = {}) => { const n = document.createElementNS(SVG_NS, 'path'); n.setAttribute('d', arc); n.setAttribute('class', cls);
+      for (const [k, x] of Object.entries(extra)) n.setAttribute(k, x); return n; };
+    const spent = share(v.spent), later = share(pace);
+    svg.append(path('g-track'),
+      ...(later > spent + .01 ? [path('g-pace', { 'stroke-dasharray': '0 ' + (L * spent).toFixed(1) + ' ' + (L * (later - spent)).toFixed(1) + ' ' + L.toFixed(1) })] : []),
+      path('g-spent' + (v.reached ? ' over' : ''), { 'stroke-dasharray': L.toFixed(1), style: '--g-len:' + L.toFixed(1) + ';--g-to:' + (L * (1 - spent)).toFixed(1) }));
+    const dial = el('div', 'g-dial');
+    const num = el('div', 'g-num', '¥' + yuan(v.spent));
+    num.append(el('small', null, '这个月' + (v.limit === null ? ' · 不设上限' : ' · 上限 ¥' + v.limit)));
+    dial.append(svg, num);
+    const sentence = v.reached ? '已经到上限了，再花钱的活会一件件先问你。'
+      : today < 3 ? '月初刚开始，过几天再看走势。'
+      : '照这几天的速度，月底大约 ¥' + yuan(pace) + (v.limit > 0 ? (pace > v.limit ? '，会超过上限，到八成时我先提醒你。' : '，离上限还远。') : '。');
+    const say = el('div', 'g-say');
+    say.append(el('p', null, sentence), ...(v.reserved ? [el('p', 'muted', '正在跑的活最多还会用 ¥' + v.reserved + '。')] : []));
+    box.replaceChildren(dial, say);
+  }
+  // your AI crew (2026-12-13 控制室): each connected AI, the share it has left (tightest window), tap for the details
+  function renderCrew() {
+    const box = $('crew');
+    if (!box) return;
+    const shown = ringProviders().filter(p => liveQuota.has(p.id));
+    box.hidden = !shown.length;
+    if (!shown.length) { box.replaceChildren(); return; }
+    box.replaceChildren(el('div', 'crew-head', '你的 AI 班底'), ...shown.map(p => {
+      const q = liveQuota.get(p.id), name = p.name.replace(/（.*）$/, '');
+      const ok = q && q.status === 'ok' && q.windows.length;
+      const left = ok ? 100 - tightest(q.windows).usedPercent : null;
+      const b = el('button', 'mate' + (left !== null && left < 10 ? ' low' : left !== null && left < 30 ? ' mid' : ''));
+      b.type = 'button';
+      const bar = el('span', 'mate-bar');
+      const fill = el('i');
+      fill.style.width = (left ?? 0) + '%';
+      bar.append(fill);
+      b.append(el('b', 'mate-name', name), bar, el('small', null, ok ? '还剩 ' + left + '%' + '（' + tightest(q.windows).label + '）' : (q?.message || '暂时读不到额度')));
+      b.addEventListener('click', () => openHelpers());
+      return b;
     }));
   }
   $('budget-form').addEventListener('submit', async e => {
@@ -7540,7 +7659,13 @@
     // a card pushed on its own (card-push.js) says its question in words too, for the phone and the notification; here the card
     // right under it already says it, so the words keep only their first clause (2026-12-11 减负)
     const words = Array.isArray(m.needs) && m.needs.length && /^新来.{0,8}等你处理：/.test(m.text || '') ? m.text.split('：')[0] + '。' : m.text;
-    box.append(head, threads && m.role !== 'user' ? threads.textNode(words, [...requestsById.values()], openById) : el('div', 'hub-msg-text', words));
+    // (2026-12-13) a progress report is a card: its first sentence, in plain words, is the headline; the rest sits under it
+    const cut = m.role === 'report' ? String(words || '').search(/[。！？!?]/) : -1;
+    const lead = cut > 0 && cut < 80 && String(words).slice(cut + 1).trim() ? String(words).slice(0, cut + 1) : '';
+    const body = lead ? String(words).slice(lead.length).trim() : words;
+    const said = threads && m.role !== 'user' ? threads.textNode(body, [...requestsById.values()], openById) : el('div', 'hub-msg-text', body);
+    if (lead) { const card = el('div', 'rep-card'); card.append(el('div', 'rep-head', lead), said); box.append(head, card); }
+    else box.append(head, said);
     // 你说的话右下角一个小勾：记进项目对话的都已经交到项目总管手里，是两个蓝勾（read-ticks.js）
     if (m.role === 'user' && window.ReadTicks) box.lastChild.append(window.ReadTicks.node(m.seen));
     const opened = threads && m.role === 'coordinator' ? openedThreads(m) : [];

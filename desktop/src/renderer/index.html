@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="board.css">
   <link rel="stylesheet" href="stage.css">
   <link rel="stylesheet" href="icons.css">
+  <link rel="stylesheet" href="isle.css">
 </head>
 <body>
   <!-- (2026-12-11, 简洁不简陋) one set of line icons instead of typed glyphs (☰ « » ＋ ↑ ↓ ×): drawn once here, used as
@@ -49,21 +50,27 @@
     <div id="page-title" class="page-title" aria-live="polite">首页</div>
     <div class="spacer"></div>
     <button id="assistant-clear" class="chip" type="button" hidden>新的对话</button>
-    <button id="working-chip" class="chip working" hidden></button>
-    <div class="attention-wrap">
-      <button id="attention-button" class="chip attention" aria-expanded="false" aria-controls="attention-pop" title="跨项目等待你验收或处理的事项" hidden></button>
-      <div id="attention-pop" class="attention-pop" hidden role="dialog" aria-label="待你处理">
-        <div class="attention-head">
-          <span class="tag">待你处理</span>
-          <span id="attention-sub" class="note"></span>
+    <!-- (2026-12-13) 灵动岛: what is working, what waits for you and how much you hand over, in one ink capsule at the top centre.
+         It flares for a moment when something new needs you, and 待你处理 opens it into the whole list (isle.js / isle.css). -->
+    <div id="isle" class="isle" hidden>
+      <span class="isle-flash" aria-live="polite"><span class="isle-pulse" aria-hidden="true"></span><span class="isle-flash-text"></span></span>
+      <button id="working-chip" class="chip working" hidden></button>
+      <div class="attention-wrap">
+        <button id="attention-button" class="chip attention" aria-expanded="false" aria-controls="attention-pop" title="跨项目等待你验收或处理的事项" hidden></button>
+        <div id="attention-pop" class="attention-pop" hidden role="dialog" aria-label="待你处理">
+          <div class="attention-head">
+            <span class="tag">待你处理</span>
+            <span id="attention-sub" class="note"></span>
+          </div>
+          <ul id="attention-list" class="attention-list"></ul>
+          <div id="isle-working" class="isle-working" hidden></div>
         </div>
-        <ul id="attention-list" class="attention-list"></ul>
       </div>
-    </div>
-    <div id="hands-wrap" class="hands-wrap" hidden>
-      <!-- (2026-12-02) a status, not a menu: say 「全交给 AI」「省心托管」「我盯着」 to the project assistant (raising it asks for one tap) -->
-      <span id="autopilot-button" class="chip compact autopilot status-chip" role="status"
-        title="托管档位。要改就跟项目助手说「全交给 AI」「省心托管」或「我盯着」；删文件、写到项目外、花钱联网、碰账号密钥，任何一档都会先问你"><span class="auto-dot" aria-hidden="true">●</span> <span class="hands-prefix">托管 · </span><span id="hands-label">我盯着</span></span>
+      <div id="hands-wrap" class="hands-wrap" hidden>
+        <!-- (2026-12-02) a status, not a menu: say 「全交给 AI」「省心托管」「我盯着」 to the project assistant (raising it asks for one tap) -->
+        <span id="autopilot-button" class="chip compact autopilot status-chip" role="status"
+          title="托管档位。要改就跟项目助手说「全交给 AI」「省心托管」或「我盯着」；删文件、写到项目外、花钱联网、碰账号密钥，任何一档都会先问你"><span class="auto-dot" aria-hidden="true">●</span> <span class="hands-prefix">托管 · </span><span id="hands-label">我盯着</span></span>
+      </div>
     </div>
   </header>
 
@@ -331,12 +338,19 @@
     </section>
     <section id="cost-step" class="step" hidden aria-label="派活和花钱">
       <h3>派活和花钱</h3>
+      <!-- (2026-12-13 控制室) this month's spend as a gauge, with one sentence of advice beside it (renderBudget) -->
+      <div id="spend-gauge" class="spend-gauge" hidden></div>
+      <div class="dial-wrap">
       <div id="dispatch-dial" class="dial" role="radiogroup" aria-label="派活偏好" aria-describedby="dispatch-words">
         <label class="dial-option"><input type="radio" name="dispatch-mode" value="save">省钱</label>
         <label class="dial-option"><input type="radio" name="dispatch-mode" value="balanced" checked>均衡</label>
         <label class="dial-option"><input type="radio" name="dispatch-mode" value="quality">质量优先</label>
+        <span class="dial-knob" aria-hidden="true"></span>
       </div>
       <p id="dispatch-words" class="muted"></p>
+      </div>
+      <!-- your AI crew: how much each connected AI has left (the same reading as the rings by the input box) -->
+      <div id="crew" class="crew" hidden></div>
       <form id="budget-form" class="row setting-row">
         <label for="budget-limit">每月花钱上限（元）</label>
         <input id="budget-limit" type="number" min="0" step="0.01" placeholder="不设上限">
@@ -546,6 +560,7 @@
   <script src="room.js"></script>
   <script src="board.js"></script>
   <script src="stage.js"></script>
+  <script src="isle.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
