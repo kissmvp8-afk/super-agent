@@ -7537,7 +7537,13 @@
     // a card pushed on its own (card-push.js) says its question in words too, for the phone and the notification; here the card
     // right under it already says it, so the words keep only their first clause (2026-12-11 减负)
     const words = Array.isArray(m.needs) && m.needs.length && /^新来.{0,8}等你处理：/.test(m.text || '') ? m.text.split('：')[0] + '。' : m.text;
-    box.append(head, threads && m.role !== 'user' ? threads.textNode(words, [...requestsById.values()], openById) : el('div', 'hub-msg-text', words));
+    // (2026-12-13) a progress report is a card: its first sentence, in plain words, is the headline; the rest sits under it
+    const cut = m.role === 'report' ? String(words || '').search(/[。！？!?]/) : -1;
+    const lead = cut > 0 && cut < 80 && String(words).slice(cut + 1).trim() ? String(words).slice(0, cut + 1) : '';
+    const body = lead ? String(words).slice(lead.length).trim() : words;
+    const said = threads && m.role !== 'user' ? threads.textNode(body, [...requestsById.values()], openById) : el('div', 'hub-msg-text', body);
+    if (lead) { const card = el('div', 'rep-card'); card.append(el('div', 'rep-head', lead), said); box.append(head, card); }
+    else box.append(head, said);
     // 你说的话右下角一个小勾：记进项目对话的都已经交到项目总管手里，是两个蓝勾（read-ticks.js）
     if (m.role === 'user' && window.ReadTicks) box.lastChild.append(window.ReadTicks.node(m.seen));
     const opened = threads && m.role === 'coordinator' ? openedThreads(m) : [];
