@@ -468,8 +468,8 @@ test('a question or a bare 继续 is never added to an open request as a supplem
   const overview = { buckets: { waiting: [], review: [], working: [{ text: '比较实现「先调研文献」' }], done: [], archived: [] } };
   const d = coordinator.heuristicTriage({ text: '再继续吗', overview, proposeFirst: false });
   assert.equal(d.action, 'answer');
-  assert.match(d.reply, /没有 AI/);
-  assert.match(d.reply, /后台正在推进 1 条/);
+  assert.match(d.reply, /连不上 AI/);
+  assert.match(d.reply, /1 件还在后台做着/);
 });
 
 test('a request title quoted in 「」 is cut with … and its own brackets still pair up', () => {
@@ -503,11 +503,13 @@ test('总管两档模型路由：常规对话走 fast 快答，纠错/方案权�
     { id: 'claude', models: [{ model: 'sonnet' }, { model: 'opus' }] },
     { id: 'antigravity', models: [{ model: 'gemini-4-neon-high' }] },
   ];
-  // fast + preferFast: Gemini Hydrogen first; if Gemini is held, DeepSeek Flash before Claude
+  // fast + preferFast: Gemini Hydrogen first; if Gemini is held, Claude (light) before DeepSeek Flash (2026-12-12: warmer models first)
   const fast1 = coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'fast', preferFast: true });
   assert.deepEqual([fast1.provider, fast1.model], ['antigravity', coordinator.COORDINATOR_DEFAULT.model]);
   const fast2 = coordinator.pickCoordinatorJob(pool, null, 'claude', { held: ['antigravity'], tier: 'fast', preferFast: true });
-  assert.deepEqual([fast2.provider, fast2.model], ['deepseek', 'deepseek/deepseek-flash']);
+  assert.deepEqual([fast2.provider, fast2.model], ['claude', 'haiku']);
+  const fast2b = coordinator.pickCoordinatorJob(pool, null, 'claude', { held: ['antigravity', 'claude'], tier: 'fast', preferFast: true });
+  assert.deepEqual([fast2b.provider, fast2b.model], ['deepseek', 'deepseek/deepseek-flash']);
   const fast3 = coordinator.pickCoordinatorJob([pool[1]], null, 'claude', { tier: 'fast', preferFast: true });
   assert.deepEqual([fast3.provider, fast3.model], ['claude', 'haiku']);
 
@@ -558,4 +560,58 @@ test('总管路由补丁：明说的新需求仍走直建，推迟/搁置不建�
   const pool = [{ id: 'claude', models: [{ model: 'sonnet' }, { model: 'haiku' }] }];
   const mine = coordinator.pickCoordinatorJob(pool, { provider: 'claude' }, null, { tier: 'fast', preferFast: true });
   assert.equal(mine.model, 'sonnet');
+});
+
+test('闲聊谈心走更有人味的模型：Claude Sonnet 4.6 优先，没有就 Gemini Neon；干活的话不变；模型被拒后不再用', () => {
+  for (const t of ['今天被导师骂了，啥也不想干', '哈哈哈笑死我了', '你会讲笑话吗', '最近好累，感觉做啥都没意思', '晚安啦', '周末去哪玩好呢']) {
+    assert.equal(coordinator.classifyCoordinatorTurn(t, { turns: 2 }).tier, 'chat', t);
+  }
+  for (const t of ['现在进度怎么样', '帮我把按钮改成蓝色', '哈哈这个 bug 终于修好了，帮我合并一下', '好累，登录页改好了吗', '把标题改成蓝色', '先不做多模态']) {
+    assert.notEqual(coordinator.classifyCoordinatorTurn(t, { turns: 2 }).tier, 'chat', t);
+  }
+  assert.equal(coordinator.classifyCoordinatorTurn('好烦啊'.repeat(30), { turns: 2 }).tier, 'fast');   // a long outpouring is not a chat turn by words alone
+
+  const pool = [
+    { id: 'deepseek', models: [{ model: 'deepseek/deepseek-flash' }] },
+    { id: 'claude', models: [{ model: 'sonnet' }, { model: 'opus' }] },
+    { id: 'antigravity', models: [{ model: 'gemini-4-neon-high' }] },
+  ];
+  const chat = coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'chat', preferFast: true });
+  assert.deepEqual([chat.provider, chat.model, chat.tier, chat.label], ['claude', 'claude-sonnet-4-6', 'chat', 'Claude Sonnet 4.6']);
+  // Claude resting or out of quota: Gemini Neon
+  const noClaude = coordinator.pickCoordinatorJob(pool, null, 'claude', { held: ['claude'], tier: 'chat', preferFast: true });
+  assert.deepEqual([noClaude.provider, noClaude.model], ['antigravity', 'gemini-4-neon-high']);
+  // neither connected: answered like a routine turn, with the fast ranking
+  const neither = coordinator.pickCoordinatorJob([pool[0]], null, 'claude', { tier: 'chat', preferFast: true });
+  assert.deepEqual([neither.provider, neither.model, neither.tier], ['deepseek', 'deepseek/deepseek-flash', 'fast']);
+  // the AI the person picked for this project keeps answering, chat or not
+  const mine = coordinator.pickCoordinatorJob(pool, { provider: 'deepseek' }, 'claude', { tier: 'chat', preferFast: true });
+  assert.equal(mine.provider, 'deepseek');
+  assert.equal(coordinator.chatLabel('gemini-4-neon-high'), 'Gemini 4 Neon High');
+  assert.equal(coordinator.chatLabel('sonnet'), null);
+
+  // an ordinary failure (quota, timeout) does not retire the model; Claude saying it does not know the model does
+  assert.equal(coordinator.noteRefusal(chat, new Error('usage limit reached')), false);
+  assert.equal(coordinator.noteRefusal(null, new Error('not_found_error')), false);
+  assert.equal(coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'chat' }).model, 'claude-sonnet-4-6');
+  assert.equal(coordinator.noteRefusal(chat, Object.assign(new Error('Claude Code 出错'),
+    { detail: "There's an issue with the selected model (claude-sonnet-4-6). It may not exist or you may not have access to it." })), true);
+  const after = coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'chat', preferFast: true });
+  assert.deepEqual([after.provider, after.model], ['antigravity', 'gemini-4-neon-high']);
+  // Claude itself still answers its other turns with its usual models
+  assert.equal(coordinator.pickCoordinatorJob(pool, null, 'deepseek', { tier: 'deep' }).provider, 'claude');
+});
+
+test('问进度的零 token 回答说成人话：先说等你拍板的，再一句带过其余', () => {
+  const t = text => ({ text });
+  const overview = { buckets: { waiting: [t('支付接口选哪家'), t('首页配色'), t('导出格式')], review: [t('登录页')], working: [t('a'), t('b')], done: [t('c')] } };
+  const a = coordinator.heuristicTriage({ text: '现在进度怎么样', overview, proposeFirst: false });
+  assert.equal(a.action, 'answer');
+  assert.equal(a.reply, '先说要紧的：有 3 件等你拍板，「支付接口选哪家」、「首页配色」等。另外 1 件做好了等你试一下，2 件还在后台做着，最近做完了 1 件。');
+  const calm = coordinator.heuristicTriage({ text: '进度呢', overview: { buckets: { waiting: [], review: [], working: [t('a')], done: [] } }, proposeFirst: false });
+  assert.equal(calm.reply, '眼下没有要你拍板的事。1 件还在后台做着。');
+  const empty = coordinator.heuristicTriage({ text: '进度呢', overview: { buckets: { waiting: [], review: [], working: [], done: [] } }, proposeFirst: false });
+  assert.match(empty.reply, /还没有在做的事/);
+  const odd = coordinator.heuristicTriage({ text: '进度呢', overview: { buckets: {} }, proposeFirst: false });
+  assert.match(odd.reply, /还没有在做的事/);
 });
