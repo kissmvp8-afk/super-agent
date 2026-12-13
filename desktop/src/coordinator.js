@@ -337,7 +337,34 @@ function shouldNotify({ eventKind, notifyMode = 'action_only', windowFocused = f
 // corrections, trade-offs, long asks and pictures still go to tier 'deep' (classifyCoordinatorTurn), and answers on a card used Low already.
 const COORDINATOR_DEFAULT = Object.freeze({ provider: 'antigravity', model: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen Low' });
 // Fast Q&A ranking for routine coordinator turns (low latency & quota-friendly).
-const FAST_COORDINATOR_RANKING = Object.freeze(['antigravity', 'deepseek', 'claude', 'glm', 'codex', 'kimi', 'grok']);
+// 2026-12-12 (community word on which models sound most human, project memory model-human-tone): Claude before Kimi and Codex, the
+// Flash models (DeepSeek, GLM) and Grok last.
+const FAST_COORDINATOR_RANKING = Object.freeze(['antigravity', 'claude', 'kimi', 'codex', 'deepseek', 'glm', 'grok']);
+// Chatting, joking or talking about how one feels (tier 'chat', classifyCoordinatorTurn) goes to the model people find warmest
+// (2026-12-12, the user agreed): Claude Sonnet 4.6 through Claude Code when Claude is connected, else Gemini 4 Neon. Sonnet 4.6 is an
+// older Claude model, retiring not sooner than 2027-02-17 (platform.claude.com model-deprecations); once Claude turns it down, the app
+// stops asking for it until restarted (noteRefusal) and that turn is answered by the next entry. Neon needs a paid Google plan;
+// model-catalog.js swaps it for the closest model agy lists. Working turns keep their own models.
+const CHAT_MODELS = Object.freeze([
+  Object.freeze({ provider: 'claude', model: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' }),
+  Object.freeze({ provider: 'antigravity', model: 'gemini-4-neon-high', label: 'Gemini 4 Neon High' }),
+]);
+const refusedModels = new Set();   // provider + ' ' + model, turned down by its program while the app runs
+// A program that says it does not know a model, or that this account cannot use it (Claude Code: "There's an issue with the selected
+// model (...). It may not exist or you may not have access to it"; the API: not_found_error).
+const MODEL_REFUSED_RE = /not_found_error|issue with the selected model|may not exist or you may not have access|model[^\n]{0,60}(?:not found|does not exist|has been retired|is retired|no longer available|not available|deprecated)|模型[^\n]{0,20}(?:不存在|已下线|已停用|不可用)/i;
+function noteRefusal(job, error) {
+  if (!job || typeof job.provider !== 'string' || typeof job.model !== 'string' || !job.model) return false;
+  const text = error && typeof error === 'object' ? [error.message, error.detail].filter(x => typeof x === 'string').join(' ') : String(error || '');
+  if (!MODEL_REFUSED_RE.test(text)) return false;
+  refusedModels.add(job.provider + ' ' + job.model);
+  return true;
+}
+const modelRefused = (provider, model) => refusedModels.has(provider + ' ' + model);
+function chatLabel(model) {
+  const hit = CHAT_MODELS.find(m => m.model === model);
+  return hit ? hit.label : null;
+}
 const DEEP_REASON_RE = /(?:方案对比|对比.{0,12}方案|权衡|架构|技术路线|研究思路|实验设计|怎么设计|选哪个|可行性|根因|推导|证明|收敛|消融|基线设计|论文结构|投稿|拆解成|拆分一下|风险评估|利弊|优缺点)/;
 const CORRECTION_ESCALATE_RE = /(?:不是这个意思|理解错了|没理解|(?<!对)不对(?![称劲齐等])|不是怎么算|别把.{1,16}当成|说反了|答非所问|改错了|不是让你|不是要你)/;
 const FLOOR_SIGNAL_RES = [
@@ -359,7 +386,20 @@ function classifyCoordinatorTurn(text, { hasImages = false, turns = 0 } = {}) {
   if (s.length >= 14 && !statusQueryScope(s) && DEEP_REASON_RE.test(s)) return { tier: 'deep', vision: false, reason: '方案与深度分析' };
   if (s.length >= 14 && HIGH_STAKES.test(s)) return { tier: 'deep', vision: false, reason: '高风险决策' };
   if (s.length >= 24 && FLOOR_SIGNAL_RES.filter(re => re.test(s)).length >= 2) return { tier: 'deep', vision: false, reason: '跨楼层统筹' };
+  if (chatTurn(s)) return { tier: 'chat', vision: false, reason: '闲聊谈心' };
   return { tier: 'fast', vision: false, reason: '快问快答' };
+}
+
+// Chatting, joking, venting, talking about one's day or feelings: answered by a warmer model (CHAT_MODELS). A sentence that also
+// asks for work, names a task or asks after progress stays a working turn. A wrong guess either way only changes which model
+// answers: every model gets the same prompt and can still route the work.
+const CHAT_RE = /(?:哈哈|嘿嘿|嘻嘻|hhh|笑死|😂|🤣|😭|😅|累死|好累|太累|有点累|累了|烦死|好烦|心烦|烦躁|难受|难过|伤心|郁闷|焦虑|紧张|压力好?大|崩溃|心情|开心|高兴|无聊|孤独|寂寞|睡不着|失眠|\bemo\b|生气|好气|委屈|想哭|哭了|没意思|不想干|不想动|摸鱼|吐槽|被.{0,6}骂|聊聊天|陪我|谈心|谈谈心|讲个笑话|说个笑话|笑话|你是谁|你叫什么|你喜欢|你觉得我|你会不会累|吃了吗|吃饭了|晚安|下班了|放假|周末|过节|生日)/i;
+const WORK_RE = /(?:进度|任务|需求|模块|代码|bug|报错|接口|页面|按钮|部署|上线|合并|提交|PR\b|大纲|开工|楼层|开发层|调研层|研究层|写作层|(?:改|做|弄|修|跑|写)(?:好|完)|帮我(?:改|加|做|写|查|建|修|删|跑|弄)|给我(?:改|加|做|写|查|建|修|弄)|改成|加一个|加个|新建|做一个|做个)/i;
+function chatTurn(text) {
+  const s = String(text || '').trim();
+  if (!s || s.length > 80) return false;
+  if (!CHAT_RE.test(s) || WORK_RE.test(s) || statusQueryScope(s)) return false;
+  return !FLOOR_SIGNAL_RES.some(re => re.test(s));
 }
 
 // Who answers as the coordinator:
@@ -382,6 +422,13 @@ function pickCoordinatorJob(availableAgents, preference = null, plannerId = null
     // the AI the person picked for this project keeps its usual model; only the tier is recorded
     const level = pref.level === 'hard' ? 'hard' : 'normal';
     return { provider: chosen.id, model: providers.modelFor(chosen.id, level), level: pref.level || 'fast', tier };
+  }
+
+  if (tier === 'chat') {
+    const warm = CHAT_MODELS.find(m => usable(m.provider) && !modelRefused(m.provider, m.model));
+    if (warm) return { provider: warm.provider, model: warm.model, level: 'chat', tier: 'chat', label: warm.label };
+    // neither is connected (or both turned the model down): a chatting turn is answered the way a routine one is
+    return pickCoordinatorJob(availableAgents, null, plannerId, { held, tier: 'fast', preferFast: true, vision });
   }
 
   if (tier === 'deep') {
@@ -527,31 +574,35 @@ function heuristicTriage({ text, overview, proposeFirst }) {
   const input = String(text || '').trim();
   const statusScope = statusQueryScope(input);
   if (statusScope && overview) {
-    const b = overview.buckets;
-    const parts = [];
-    if (b.waiting.length) parts.push(`等你拍板/处理 ${b.waiting.length} 条（${b.waiting.slice(0, 2).map(x => x.text.slice(0, 18)).join('、')}）`);
-    if (b.review.length) parts.push(`已完工待试玩/放进项目 ${b.review.length} 条`);
-    if (b.working.length) parts.push(`后台正在推进 ${b.working.length} 条`);
-    if (b.done.length) parts.push(`近期已完成 ${b.done.length} 条`);
-    return {
-      action: 'answer',
-      reply: parts.length ? (statusScope === 'specific' ? '目前能确认的项目整体进度：' : '当前项目总览：') + parts.join('；') + '。'
-        : '当前项目里还没有正在跑的任务，直接把想做的事发给我就行。',
-      suggestions: [],
-    };
+    // Said the way a colleague would tell it (2026-12-12, the user: 汇报也要说人话): what waits for the person first, then the rest
+    // in one plain sentence; no counters read off a dashboard.
+    const b = overview.buckets || {};
+    const count = list => (Array.isArray(list) ? list.length : 0);
+    const titles = list => list.slice(0, 2).map(x => '「' + quoteTitle(x.text, 18) + '」').join('、');
+    const rest = [];
+    if (count(b.review)) rest.push(count(b.review) + ' 件做好了等你试一下');
+    if (count(b.working)) rest.push(count(b.working) + ' 件还在后台做着');
+    if (count(b.done)) rest.push('最近做完了 ' + count(b.done) + ' 件');
+    const lead = statusScope === 'specific' ? '那一条我先不乱说，说说项目整体进度吧。' : '';
+    let reply;
+    if (!count(b.waiting) && !rest.length) reply = '项目里现在还没有在做的事。想做什么直接跟我说，我来安排。';
+    else if (count(b.waiting)) reply = lead + '先说要紧的：有 ' + count(b.waiting) + ' 件等你拍板，' + titles(b.waiting)
+      + (count(b.waiting) > 2 ? '等' : '') + '。' + (rest.length ? '另外 ' + rest.join('，') + '。' : '');
+    else reply = lead + '眼下没有要你拍板的事。' + rest.join('，') + '。';
+    return { action: 'answer', reply, suggestions: [] };
   }
   // No AI could answer and this is a question or a bare "继续": it is never written down as a new task. The person gets what can be
   // read without an AI, and is told plainly that nobody read the question itself.
   if (isQuestion(input) || bareGoOn(input)) {
     const b = overview?.buckets || {};
     const parts = [];
-    if (b.waiting?.length) parts.push(`等你处理 ${b.waiting.length} 条（${b.waiting.slice(0, 2).map(x => '「' + quoteTitle(x.text, 18) + '」').join('、')}）`);
-    if (b.working?.length) parts.push(`后台正在推进 ${b.working.length} 条（${b.working.slice(0, 2).map(x => '「' + quoteTitle(x.text, 18) + '」').join('、')}）`);
-    if (b.review?.length) parts.push(`已完工待试玩 ${b.review.length} 条`);
+    if (b.waiting?.length) parts.push(`有 ${b.waiting.length} 件等你处理（${b.waiting.slice(0, 2).map(x => '「' + quoteTitle(x.text, 18) + '」').join('、')}）`);
+    if (b.working?.length) parts.push(`${b.working.length} 件还在后台做着（${b.working.slice(0, 2).map(x => '「' + quoteTitle(x.text, 18) + '」').join('、')}）`);
+    if (b.review?.length) parts.push(`${b.review.length} 件做好了等你试一下`);
     return {
       action: 'answer',
-      reply: '这会儿没有 AI 能回答这句话，先把能直接看到的告诉你：' + (parts.length ? parts.join('；') + '。' : '项目里没有正在跑的任务。')
-        + (bareGoOn(input) ? '想让某条任务接着做，打开它点继续，或者在它所在的楼层里说。' : '稍后再问一次就能得到具体回答。'),
+      reply: '我这会儿连不上 AI，没法细看你这句话，先把能直接看到的告诉你：' + (parts.length ? parts.join('，') + '。' : '项目里现在没有在做的事。')
+        + (bareGoOn(input) ? '想让某条任务接着做，打开它点继续，或者在它所在的楼层里说。' : '过一会儿再问我一次，我就能好好回你。'),
       suggestions: [],
     };
   }
@@ -700,6 +751,10 @@ module.exports = {
   classifyCoordinatorTurn,
   COORDINATOR_DEFAULT,
   FAST_COORDINATOR_RANKING,
+  CHAT_MODELS,
+  chatTurn,
+  chatLabel,
+  noteRefusal,
   ideaPrompt,
   parseIdeaOutput,
   cleanSeed,

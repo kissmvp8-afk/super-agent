@@ -3257,6 +3257,9 @@
     renderRoles();
     renderCustomRoles();
     if (state.project && !atHome && floorsView) renderFloors();
+    // the home line under the question follows the AI list too: connecting one in the drawer (key saved, login done, picked)
+    // only re-renders the drawer and the header, and 「先连上一个 AI」 stayed after the 3rd CartPole run had connected one
+    if (atHome || !state.project) renderNudge();
     helpersDrawerSig = drawerSig();
   }
 

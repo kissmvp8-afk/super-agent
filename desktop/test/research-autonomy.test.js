@@ -531,7 +531,7 @@ test('FloorTickets settle between floors without the person, except for money', 
   assert.equal(Boolean(missing.needsUser), false);
   assert.equal(missing.status, 'declined');
   assert.equal(missing.returned, true);
-  assert.match(receipts.at(-1), /退回补齐：缺基线名称和数据集版本/);
+  assert.match(receipts.at(-1), /先退回来，缺基线名称和数据集版本。请补上缺的信息再递一次。/);
 
   answer = { status: 'unsure', reason: '不太确定范围', steps: ['检索最新论文'], search: 'braking', limit: 3 };
   const unsure = ticket('unsure');

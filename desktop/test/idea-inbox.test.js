@@ -213,11 +213,17 @@ test('公告栏与总管的待处理相同，展示各楼和未归楼的账目',
   assert.match(reply.reply, new RegExp('有 ' + board.items.length + ' 件事'));
   for (const p of projects) assert.ok(reply.reply.includes('「' + p.name + '」'));
   assert.match(reply.reply, /小区.*3.50/);
-  assert.match(reply.reply, /本月合计约 ¥6.50/);
-  // 小区总管按「需要你拍板 / 有风险 / 正常推进」分组，最后给一条建议
-  assert.match(reply.reply, /有风险：\n- 「甲」/);
-  assert.doesNotMatch(reply.reply, /需要你拍板：/);
-  assert.match(reply.reply, /建议先处理：「小区」本月花钱已到上限/);
+  assert.match(reply.reply, /一共花了约 ¥6.50/);
+  // 小区总管按「要你拍板 / 有风险 / 顺利在做」分组，说成人话，最后给一条建议
+  assert.match(reply.reply, /有点风险的：\n- 「甲」/);
+  assert.doesNotMatch(reply.reply, /要你拍板的：/);
+  assert.match(reply.reply, /我建议先处理「小区」这件：本月花钱已到上限/);
+  assert.match(reply.reply, /^你手上一共 3 个项目，6 条需求里已交付 3 条/);
+  assert.match(reply.reply, /「甲」1 条需求交付了 0 条，1 条在做，这个月花了约 ¥1.00/);
+  const quiet = districtReport([{ name: '丁', folder: '丁', brief: { total: 2, done: 2, working: 0 }, items: [] }], {}, () => 0);
+  assert.match(quiet.reply, /眼下没有要你处理的事/);
+  assert.match(quiet.reply, /「丁」2 条需求都交付了/);
+  assert.match(quiet.reply, /都在正常推进/);
 });
 test('小区总管的设定来自 roles/district.md，维护注释不进提示词，项目总管看不到', () => {
   const { prompt } = require('../src/idea-guide');

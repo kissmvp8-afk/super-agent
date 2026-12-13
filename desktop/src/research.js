@@ -310,7 +310,7 @@ function independentSeedCount(round) {
   const commit = round.trace?.commit;
   const trials = [...(round.expertTrials || []).filter(t => !commit || t.commit === commit)];
   trials.push(...ownTrials(round));
-  const seeds = new Set(trials.map(t => t.seed).filter(s => Number.isFinite(s)));
+  const seeds = new Set([...trials.map(t => t.seed), ...(round.data?.seedsDeclared || [])].filter(s => Number.isFinite(s)));
   return seeds.size || (trials.length ? 1 : 0);
 }
 
@@ -457,7 +457,11 @@ function handoffText(h) {
   const lines = ['研究目标：' + h.goal];
   if (h.best) {
     lines.push('最好的一轮：第 ' + h.best.n + ' 轮「' + h.best.title + '」——' + h.best.plan);
-    lines.push('指标：' + Object.entries(h.best.metrics).map(([k, v]) => k + ' = ' + fmt(v)).join('，'));
+    // the acceptance thresholds first, by their names; the other metrics the script wrote follow
+    const gate = (h.thresholds || []).filter(t => Object.hasOwn(h.best.metrics, t.key));
+    const rest = Object.entries(h.best.metrics).filter(([k]) => !gate.some(t => t.key === k));
+    lines.push('指标：' + [...gate.map(t => (t.label && t.label !== t.key ? t.label + '（' + t.key + '）' : t.key) + ' = ' + fmt(h.best.metrics[t.key])),
+      ...rest.map(([k, v]) => k + ' = ' + fmt(v))].join('，'));
     if (h.best.seeds?.length) lines.push('按种子分别实测：\n' + h.best.seedLines);
     if (h.best.conclusion) lines.push('结论：' + h.best.conclusion);
   }
@@ -1908,7 +1912,8 @@ class Research extends FloorRuns {
       r.data = { metrics: data.metrics, curves: data.curves,
         ...(data.controls !== undefined ? { controls: protocol.checkControls(data.controls) } : {}),
         ...(data.replicates ? { replicates: data.replicates } : {}), ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}),
-        ...(data.settings ? { settings: data.settings } : {}), ...(data.labels ? { labels: data.labels } : {}), ...(data.seedRuns ? { seedRuns: data.seedRuns } : {}) };
+        ...(data.settings ? { settings: data.settings } : {}), ...(data.labels ? { labels: data.labels } : {}), ...(data.seedRuns ? { seedRuns: data.seedRuns } : {}),
+        ...(data.seedsDeclared ? { seedsDeclared: data.seedsDeclared } : {}) };
       if (state.protocol) r.protocol = state.protocol;
       // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
       r.checkpoint = data.checkpoint || state.roadmap.checkpoint;
@@ -2059,13 +2064,18 @@ class Research extends FloorRuns {
     const byMetric = {};
     for (const t of measured) {
       const k = t.key;
-      byMetric[k] = protocol.checkStatisticalSoundness(trials.map(tr => ({
+      // A metric the script summed up over the seeds it ran (a minimum or a mean over seeds) is in the round's metrics but in no
+      // seed's own row: it is one number standing for all those seeds, not one seed.
+      const summed = !r.record && Number.isFinite(r.data?.metrics?.[k]) && !trials.some(tr => Number.isFinite(tr.metrics?.[k]));
+      const rows = summed ? [{ seed: r.trace?.seed, metrics: { [k]: r.data.metrics[k] } }] : trials;
+      const declaredSeeds = r.record ? 0 : r.data?.seedsDeclared?.length || (summed ? r.data?.seedRuns?.length || 0 : 0);
+      byMetric[k] = protocol.checkStatisticalSoundness(rows.map(tr => ({
         seed: tr.seed,
         [k]: tr.metrics?.[k],
         // Only the same metric measured on training data can be compared with it (never a loss against metres).
         train: tr.metrics?.['train_' + k],
         eval: tr.metrics?.['train_' + k] == null ? undefined : tr.metrics?.['val_' + k] ?? tr.metrics?.['eval_' + k] ?? tr.metrics?.[k],
-      })), { metric: k });
+      })), { metric: k, declaredSeeds });
     }
     if (metric) {
       r.statistics = byMetric[metric];
@@ -2105,7 +2115,7 @@ class Research extends FloorRuns {
       const keys=Object.keys(r.data?.metrics || {});
       const gate=this.manager.inspect(state.folder,state.request,'round-'+r.n,r.critiques+1,{
         measured:(r.run?.ok===true || Boolean(r.record)) && keys.length>0, baseline:state.rounds.some(b=>b.n===0 && b.data),
-        seeds:new Set(state.rounds.flatMap(x=>[x.trace?.seed,...(x.data?.seedRuns || []).map(t=>t.seed),...(x.expertTrials || []).map(t=>t.seed)]).filter(Number.isFinite)).size,
+        seeds:new Set(state.rounds.flatMap(x=>[x.trace?.seed,...(x.data?.seedRuns || []).map(t=>t.seed),...(x.data?.seedsDeclared || []),...(x.expertTrials || []).map(t=>t.seed)]).filter(Number.isFinite)).size,
         reward:[...keys,...Object.keys(r.data?.curves||{})].some(k=>/reward|奖励|return/i.test(k)),metrics:keys.length
       },parsed.expertChecks,state.goal);
       r.expertAdvice=gate.advice; r.expertProblems=gate.problems;
