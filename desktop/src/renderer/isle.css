@@ -44,6 +44,10 @@
 .isle > :is(.chip.working:not([hidden]), .attention-wrap:has(> .chip:not([hidden]))) ~ .hands-wrap:not([hidden]) {
   padding-left: 5px; background: linear-gradient(var(--isle-line), var(--isle-line)) left center / 1px 14px no-repeat; }
 .isle > .chip, .isle .hands-wrap { position: relative; }
+/* the capsule's own row stays on top of the open sheet, as its first line (like the island keeping its compact words when it
+   expands): a second tap on 待你处理 closes it again */
+.isle > .chip, .isle > .isle-flash, .isle .attention-wrap > .chip, .isle .hands-wrap { z-index: 41; }
+.isle .attention-wrap > .chip { position: relative; }
 
 /* the flare: something new needs you */
 .isle-flash { display: none; align-items: center; gap: 8px; padding: 0 12px 0 8px; min-width: 0; font-weight: 500; }
@@ -56,8 +60,9 @@
 /* opened: the list grows out of the capsule, in the same ink */
 .isle .attention-pop {
   position: absolute; top: -4px; left: 50%; right: auto; translate: -50% 0; z-index: 40; width: 520px; max-width: calc(100vw - 48px);
-  padding: 16px 16px 12px; gap: 6px; border: 0; border-radius: calc(var(--r-m) * 1.5); background: var(--isle-bg); color: var(--isle-fg); clip-path: inset(0 round 24px);
+  padding: 46px 16px 12px; gap: 6px; border: 0; border-radius: calc(var(--r-m) * 1.5); background: var(--isle-bg); color: var(--isle-fg); clip-path: inset(0 round 24px);
   box-shadow: 0 24px 60px -18px rgba(20, 12, 5, .55), inset 0 1px 0 rgba(255, 255, 255, .07); }
+.isle .attention-head { padding: 0 10px; }
 .isle .attention-head .tag { color: #fff; font-size: var(--fs-m); font-weight: 600; }
 .isle .attention-head .note { color: var(--isle-dim); }
 .isle .attention-list { max-height: 360px; gap: 2px; }
@@ -109,10 +114,6 @@
   .isle .attention-list > li:nth-child(2) { animation-delay: calc(170ms + var(--stagger) * 1); }
   .isle .attention-list > li:nth-child(3) { animation-delay: calc(170ms + var(--stagger) * 2); }
   .isle .attention-list > li:nth-child(n+4), .isle-row { animation-delay: calc(170ms + var(--stagger) * 3); }
-  /* while it is open the capsule's own words step back: the sheet is the capsule now */
-  .isle > .chip, .isle .attention-wrap > .chip, .isle .hands-wrap { transition: opacity var(--motion-fast) var(--ease); }
-  .isle:has(.attention-pop:not([hidden])) > .chip, .isle:has(.attention-pop:not([hidden])) .attention-wrap > .chip,
-  .isle:has(.attention-pop:not([hidden])) .hands-wrap { opacity: 0; }
   /* the flare widens the capsule the same way: a spring on the text's reveal */
   .isle.flaring .isle-flash { animation: isle-flare var(--motion-float, 560ms) var(--isle-spring) both; }
 }
