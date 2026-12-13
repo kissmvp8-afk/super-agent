@@ -16,7 +16,7 @@
 
 | 界面叫法 | 含义 | 主要代码 |
 | --- | --- | --- |
-| 小区 | 所有项目画成的首页 | `desktop/src/neighborhood.js`（简报投影）、`renderer/neighborhood.js`、`renderer/city-*.js`、`attention.js`（「待你处理」列表）、`pending-cards.js`（总管对话里把待你处理列成带推荐的卡片）、`card-push.js`（新的待你处理一出现就单独发一张卡片） |
+| 小区 | 所有项目画成的首页：上半屏天际线（每个项目一栋楼，亮灯=在干活，铃铛=等你），下半屏「等你拿主意」扇形手牌（点开翻面、选项扇开）和「正在干活」（2026-12-13） | `renderer/home-sky.js/.css`（牌来自 `pending-cards.js` 的 `homeCards`，经 `projects:list` 的 `district.cards`）、`desktop/src/neighborhood.js`（简报投影）、`renderer/neighborhood.js`、`renderer/city-*.js`、`attention.js`（「待你处理」列表）、`pending-cards.js`（总管对话里把待你处理列成带推荐的卡片）、`card-push.js`（新的待你处理一出现就单独发一张卡片） |
 | 对话附件 | 首页、项目与楼层对话拖入文件或照片 | `attachments.js`（校验、私有存储、AI 临时副本）、`attachment-types.js`（两端共用限制）、`renderer/chat-attachments.js`（草稿与拖拽）；接线见 `docs/desktop-chat-attachments.md` |
 | 小区总管 | 首页的助手，把零碎想法问清楚后变成项目 | `idea-inbox.js`（灵感卡）、`idea-guide.js`、`guide-experts.js`、`idea-actions.js`；`main.js` 约 2080–2120 行（`ideas:card`、`assistant:ask`） |
 | 楼 / 项目 | 一个项目文件夹 | `project-store.js`（项目常驻上下文、MEMORY.md 上限、总管对话，存在 `<userData>/projects-coord.json`）、`main.js` 的 `projects:list`/`project:switch`/`project:hub` |
