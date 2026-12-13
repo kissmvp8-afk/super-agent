@@ -283,6 +283,18 @@
     }
     renderAttention();
   }
+  // 灵动岛 (isle.js): the capsule shows when one of its parts does; opened, it lists what is being worked on under 待你处理
+  function renderIsle() {
+    const root = $('isle');
+    if (!root || !window.Isle) return;
+    window.Isle.working($('isle-working'), (state.working || []).map(a => {
+      const item = requestsById.get(a.request);
+      return { label: item ? item.text.slice(0, 30) : '一条需求', sub: (state.project ? state.project.name + ' · ' : '') + (a.stopping ? '做完这一步就停' : '正在做'),
+        stopping: Boolean(a.stopping), onOpen: () => { closeAttention(); if (item) openOutline(item); } };
+    }));
+    window.Isle.sync(root);
+  }
+  let isleFresh = null;   // how many unseen things waited last time: one more flares the capsule
 
   let projectFiles = null, homeFiles = null;
   function renderMain() {
@@ -295,6 +307,7 @@
     glide($('document-page'), !home && Boolean(current) && Boolean(documentOpen));
     glide($('research-page'), !home && Boolean(current) && researchOpen);
     show(ui.handsWrap, !home);
+    renderIsle();
     ui.navHome.classList.toggle('on', home);
     if (home) ui.navHome.setAttribute('aria-current', 'page'); else ui.navHome.removeAttribute('aria-current');
     ui.pageTitle.textContent = home ? '首页' : state.project.name;
@@ -554,8 +567,14 @@
     if (!ui.attentionButton || !ui.attentionPop) return;
     const items = collectAttention();
     show(ui.attentionButton, items.length > 0);
-    if (!items.length) { closeAttention(); return; }
+    renderIsle();
+    if (!items.length) { if (performance.now() > 5000) isleFresh = 0; closeAttention(); return; }
     const fresh = items.filter(it => !it.seen).length;
+    if (isleFresh !== null && fresh > isleFresh && performance.now() > 5000) {   // not in the first seconds after opening the app
+      const it = items.find(x => !x.seen);
+      if (it) window.Isle?.flash($('isle'), [it.projectName, it.label].filter(Boolean).join(' · '));
+    }
+    if (isleFresh !== null || performance.now() > 5000 || items.length) isleFresh = fresh;
     // all seen, only decisions left: the button stays, quieter, so it no longer looks like something new
     ui.attentionButton.textContent = '待你处理 ' + items.length;
     ui.attentionButton.classList.toggle('all-seen', fresh === 0);
