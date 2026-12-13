@@ -338,12 +338,19 @@
     </section>
     <section id="cost-step" class="step" hidden aria-label="派活和花钱">
       <h3>派活和花钱</h3>
+      <!-- (2026-12-13 控制室) this month's spend as a gauge, with one sentence of advice beside it (renderBudget) -->
+      <div id="spend-gauge" class="spend-gauge" hidden></div>
+      <div class="dial-wrap">
       <div id="dispatch-dial" class="dial" role="radiogroup" aria-label="派活偏好" aria-describedby="dispatch-words">
         <label class="dial-option"><input type="radio" name="dispatch-mode" value="save">省钱</label>
         <label class="dial-option"><input type="radio" name="dispatch-mode" value="balanced" checked>均衡</label>
         <label class="dial-option"><input type="radio" name="dispatch-mode" value="quality">质量优先</label>
+        <span class="dial-knob" aria-hidden="true"></span>
       </div>
       <p id="dispatch-words" class="muted"></p>
+      </div>
+      <!-- your AI crew: how much each connected AI has left (the same reading as the rings by the input box) -->
+      <div id="crew" class="crew" hidden></div>
       <form id="budget-form" class="row setting-row">
         <label for="budget-limit">每月花钱上限（元）</label>
         <input id="budget-limit" type="number" min="0" step="0.01" placeholder="不设上限">

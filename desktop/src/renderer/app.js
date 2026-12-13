@@ -2648,6 +2648,7 @@
     const shown = ringProviders().filter(p => liveQuota.has(p.id));
     show(ui.rings, shown.length > 0);
     ui.rings.replaceChildren(...shown.flatMap(p => ringsOf(p, liveQuota.get(p.id)).map(ringView)));
+    renderCrew();
   }
 
   // Read each connected AI's quota (the app keeps it 5 minutes; a failed read waits for "刷新额度"), then draw the rings.
@@ -2884,6 +2885,7 @@
       input.value = v.limit ?? '';
       input.dataset.saved = String(v.limit);
     }
+    renderSpendGauge(v);
     $('budget-total').textContent = v.error || '本月已用约 ¥' + v.spent + (v.limit === null ? '' : ' / ¥' + v.limit)
       + (v.reserved ? ' · 运行中最多还会用 ¥' + v.reserved : '') + (v.reached ? ' · 已到上限' : '');
     $('budget-pending').replaceChildren(...v.pending.map(p => {
@@ -2897,6 +2899,61 @@
       box.append(button(p.words ? '仅本次允许超支' : '批准这一次', 'primary', () => answer(true)),
         button('取消这次调用', 'link', () => answer(false)));
       return box;
+    }));
+  }
+  // (2026-12-13 控制室, 学 Bevel：数字旁边直接给一句建议) this month's spend as a half dial: the solid arc is spent, the dotted one is
+  // where it will be at the month's end at the pace so far; beside it, that pace in one plain sentence
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function renderSpendGauge(v) {
+    const box = $('spend-gauge');
+    if (!box) return;
+    if (!v || v.error || typeof v.spent !== 'number') { box.hidden = true; return; }
+    box.hidden = false;
+    const now = new Date(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), today = Math.max(1, now.getDate());
+    const pace = v.spent / today * days;
+    const cap = v.limit > 0 ? v.limit : Math.max(pace, v.spent, 1) * 1.25;
+    const share = x => Math.max(0, Math.min(1, x / cap));
+    const R = 62, L = Math.PI * R, arc = 'M13 80 A62 62 0 0 1 137 80';
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 150 92');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = (cls, extra = {}) => { const n = document.createElementNS(SVG_NS, 'path'); n.setAttribute('d', arc); n.setAttribute('class', cls);
+      for (const [k, x] of Object.entries(extra)) n.setAttribute(k, x); return n; };
+    const spent = share(v.spent), later = share(pace);
+    svg.append(path('g-track'),
+      ...(later > spent + .01 ? [path('g-pace', { 'stroke-dasharray': '0 ' + (L * spent).toFixed(1) + ' ' + (L * (later - spent)).toFixed(1) + ' ' + L.toFixed(1) })] : []),
+      path('g-spent' + (v.reached ? ' over' : ''), { 'stroke-dasharray': L.toFixed(1), style: '--g-len:' + L.toFixed(1) + ';--g-to:' + (L * (1 - spent)).toFixed(1) }));
+    const dial = el('div', 'g-dial');
+    const num = el('div', 'g-num', '¥' + yuan(v.spent));
+    num.append(el('small', null, '这个月' + (v.limit === null ? ' · 不设上限' : ' · 上限 ¥' + v.limit)));
+    dial.append(svg, num);
+    const sentence = v.reached ? '已经到上限了，再花钱的活会一件件先问你。'
+      : today < 3 ? '月初刚开始，过几天再看走势。'
+      : '照这几天的速度，月底大约 ¥' + yuan(pace) + (v.limit > 0 ? (pace > v.limit ? '，会超过上限，到八成时我先提醒你。' : '，离上限还远。') : '。');
+    const say = el('div', 'g-say');
+    say.append(el('p', null, sentence), ...(v.reserved ? [el('p', 'muted', '正在跑的活最多还会用 ¥' + v.reserved + '。')] : []));
+    box.replaceChildren(dial, say);
+  }
+  // your AI crew (2026-12-13 控制室): each connected AI, the share it has left (tightest window), tap for the details
+  function renderCrew() {
+    const box = $('crew');
+    if (!box) return;
+    const shown = ringProviders().filter(p => liveQuota.has(p.id));
+    box.hidden = !shown.length;
+    if (!shown.length) { box.replaceChildren(); return; }
+    box.replaceChildren(el('div', 'crew-head', '你的 AI 班底'), ...shown.map(p => {
+      const q = liveQuota.get(p.id), name = p.name.replace(/（.*）$/, '');
+      const ok = q && q.status === 'ok' && q.windows.length;
+      const left = ok ? 100 - tightest(q.windows).usedPercent : null;
+      const b = el('button', 'mate' + (left !== null && left < 10 ? ' low' : left !== null && left < 30 ? ' mid' : ''));
+      b.type = 'button';
+      const bar = el('span', 'mate-bar');
+      const fill = el('i');
+      fill.style.width = (left ?? 0) + '%';
+      bar.append(fill);
+      b.append(el('b', 'mate-name', name), bar, el('small', null, ok ? '还剩 ' + left + '%' + '（' + tightest(q.windows).label + '）' : (q?.message || '暂时读不到额度')));
+      b.addEventListener('click', () => openHelpers());
+      return b;
     }));
   }
   $('budget-form').addEventListener('submit', async e => {

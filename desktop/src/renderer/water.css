@@ -1377,3 +1377,68 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   .project-stop.ask::after { border-color: var(--accent); }
 }
 @keyframes route-breathe { 0% { opacity: .7; scale: .8; } 100% { opacity: 0; scale: 1.4; } }
+
+/* ---- 2026-12-13 设置变控制室 ----
+   学 Bevel（数字旁边直接一句建议）、(Not Boring) Camera（实体拨轮）、Things 3（克制）：花钱是一块半圆表盘，派活偏好是一颗能拨的旋钮，
+   各家 AI 剩多少是一排小卡。旋钮仍是三个单选框（键盘、读屏都照旧），只是摆在旋钮一圈。 */
+#settings { width: min(560px, 100vw); }
+#settings .settings-more { display: flex; flex-wrap: wrap; gap: 6px; }
+#settings .settings-more .nav-item { display: inline-flex; flex-direction: row; align-items: center; width: auto; min-height: 0; height: auto; padding: 6px 12px; border-radius: var(--r-pill); background: var(--soft); font-size: var(--fs-xs); gap: 6px; }
+#settings .settings-more .nav-item .nav-icon { width: 15px; height: 15px; }
+.spend-gauge { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 18px; padding: 16px 18px; border-radius: var(--r-m);
+  background: var(--panel); box-shadow: var(--shadow-1), inset 0 0 0 1px var(--line); }
+.spend-gauge[hidden] { display: none; }
+.g-dial { position: relative; width: 150px; height: 92px; }
+.g-dial svg { width: 150px; height: 92px; overflow: visible; }
+.g-track, .g-pace, .g-spent { fill: none; stroke-width: 12; stroke-linecap: round; }
+.g-track { stroke: var(--soft); }
+.g-pace { stroke: var(--accent); stroke-opacity: .28; }
+.g-spent { stroke: var(--ok); stroke-dashoffset: var(--g-to); }
+.g-spent.over { stroke: var(--danger); }
+.g-num { position: absolute; left: 0; right: 0; top: 40px; text-align: center; font: 600 26px/1.1 var(--font-num); letter-spacing: -.02em; color: var(--text); font-variant-numeric: tabular-nums; }
+.g-num small { display: block; margin-top: 3px; font: 400 var(--fs-2xs)/1.3 var(--font-sans); letter-spacing: 0; color: var(--muted); }
+.g-say p { margin: 0; font-size: var(--fs-s); line-height: 1.7; color: var(--ink-soft); }
+.g-say p + p { margin-top: 4px; font-size: var(--fs-xs); }
+
+.dial-wrap { display: grid; grid-template-columns: 190px 1fr; align-items: center; gap: 18px; padding: 12px 18px 12px 12px; border-radius: var(--r-m);
+  background: var(--panel); box-shadow: var(--shadow-1), inset 0 0 0 1px var(--line); }
+#settings .dial-wrap #dispatch-words { margin: 0; font-size: var(--fs-s); line-height: 1.7; color: var(--ink-soft); }
+.dial-wrap .dial { --turn: 0deg; position: relative; display: block; width: 190px; height: 168px; padding: 0; border-radius: 50%; background: none; box-shadow: none; }
+.dial-wrap .dial:has(input[value="save"]:checked) { --turn: -60deg; }
+.dial-wrap .dial:has(input[value="quality"]:checked) { --turn: 60deg; }
+.dial-knob { position: absolute; left: 50%; top: 54%; width: 92px; height: 92px; margin: -46px 0 0 -46px; border-radius: 50%; pointer-events: none; rotate: var(--turn);
+  background: radial-gradient(circle at 35% 28%, #fff, var(--soft) 72%);
+  box-shadow: 0 8px 22px -6px rgba(60, 40, 20, .28), inset 0 -3px 6px rgba(0, 0, 0, .06), inset 0 2px 1px #fff; }
+.dial-knob::before { content: ''; position: absolute; left: 50%; top: 8px; width: 4px; height: 20px; margin-left: -2px; border-radius: 2px; background: var(--accent); }
+.dial-knob::after { content: ''; position: absolute; inset: 0; border-radius: 50%;
+  background: repeating-conic-gradient(from 0deg, transparent 0 6deg, rgba(0, 0, 0, .045) 6deg 7deg);
+  -webkit-mask: radial-gradient(circle, transparent 62%, #000 63%); mask: radial-gradient(circle, transparent 62%, #000 63%); }
+@media (prefers-color-scheme: dark) {
+  .dial-knob { background: radial-gradient(circle at 35% 28%, #3b3732, #24211e 72%); box-shadow: 0 8px 22px -6px #000, inset 0 1px 1px rgba(255, 255, 255, .08); }
+}
+.dial-wrap .dial .dial-option { --at: 0deg; position: absolute; left: 50%; top: 54%; padding: 3px 6px; border-radius: var(--r-pill); font-size: var(--fs-xs);
+  translate: -50% -50%; transform: rotate(var(--at)) translateY(-66px) rotate(calc(-1 * var(--at))); white-space: nowrap; background: transparent; box-shadow: none; }
+.dial-wrap .dial .dial-option:nth-child(1) { --at: -60deg; }
+.dial-wrap .dial .dial-option:nth-child(3) { --at: 60deg; }
+.dial-wrap .dial .dial-option:has(:checked) { color: var(--accent); background: transparent; box-shadow: none; font-weight: 600; }
+.dial-wrap .dial .dial-option:nth-child(1) { margin-left: -14px; margin-top: 8px; }
+.dial-wrap .dial .dial-option:nth-child(3) { margin-left: 18px; margin-top: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+  .dial-knob { transition: rotate var(--motion-float, 560ms) var(--ease-spring); }
+  .g-spent { animation: gauge-in var(--motion-draw, 700ms) var(--ease-out) both; }
+}
+@keyframes gauge-in { from { stroke-dashoffset: var(--g-len); } }
+
+.crew { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.crew[hidden] { display: none; }
+.crew-head { grid-column: 1 / -1; font-size: var(--fs-2xs); letter-spacing: .14em; color: var(--muted); }
+.mate { display: grid; gap: 8px; padding: 12px; border: 0; border-radius: var(--r-s); background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+  color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.mate:hover { background: var(--soft); }
+.mate-name { font-size: var(--fs-s); }
+.mate-bar { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.mate-bar i { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
+.mate.mid .mate-bar i { background: var(--wait); }
+.mate.low .mate-bar i { background: var(--danger); }
+.mate small { font-size: var(--fs-2xs); color: var(--muted); }
+#settings label[for="cleaner-frequency"] select { padding: 3px 10px; border-radius: var(--r-pill); background: var(--soft); border: 0; font-weight: 600; }
