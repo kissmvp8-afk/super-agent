@@ -1,6 +1,7 @@
 'use strict';
 // 灵动岛（2026-12-13，学 Flighty 和 iPhone 的灵动岛）：顶栏正中一颗墨色胶囊，装着「正在做」「待你处理」和托管档位，
-// 平时一行；有新的事等你时，它变宽、亮一下、说一句是什么，几秒后收回；点「待你处理」它长成整张清单（待你处理 + 正在干活）。
+// 平时一行；有新的事等你时，它变宽、亮一下、说一句是什么，几秒后收回；点「待你处理」或「正在做」它长成整张清单
+// （待你处理 + 所有项目里正在干活的 + 全部项目，2026-12-13 起不只看眼前这个项目）。
 // 这里只管胶囊自己：有没有东西可显示、闪一下、画「正在干活」那几行。数据和点击后去哪都由 app.js 给。
 (function () {
   const FLASH_MS = 5200;
@@ -25,17 +26,18 @@
     flashTimer = setTimeout(() => root.classList.remove('flaring'), FLASH_MS);
   }
 
-  // 「正在干活」 rows under the list: what, where, and a tap to go there
-  function working(box, rows) {
+  // a section of the open sheet: a small heading, then one row per thing — what, where, and a tap to go there.
+  // row: { label, sub, kind ('work' | 'ask' | 'done' | 'todo' | 'idle' | 'stopping'), tail (a few words at the right), here, onOpen }
+  function section(box, title, rows) {
     if (!box) return;
     box.hidden = !rows.length;
     const head = document.createElement('div');
     head.className = 'isle-sec';
-    head.textContent = '正在干活';
+    head.textContent = title;
     box.replaceChildren(...(rows.length ? [head] : []), ...rows.map(r => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'isle-row' + (r.stopping ? ' stopping' : '');
+      b.className = 'isle-row k-' + (r.stopping ? 'stopping' : r.kind || 'work') + (r.here ? ' here' : '');
       const dot = document.createElement('span');
       dot.className = 'isle-row-dot';
       dot.setAttribute('aria-hidden', 'true');
@@ -47,12 +49,22 @@
       s.textContent = r.sub || '';
       words.append(t, s);
       b.append(dot, words);
+      if (r.tail) {
+        const tail = document.createElement('span');
+        tail.className = 'isle-row-tail';
+        tail.textContent = r.tail;
+        b.append(tail);
+      }
       if (r.onOpen) b.addEventListener('click', r.onOpen);
       return b;
     }));
   }
+  // 「正在干活」: everything being worked on, in every project
+  const working = (box, rows) => section(box, '正在干活', rows);
+  // 「全部项目」 (2026-12-13): every project with where it stands, the one open now first
+  const projects = (box, rows) => section(box, '全部项目', rows);
 
-  const api = { sync, flash, working, FLASH_MS };
+  const api = { sync, flash, section, working, projects, FLASH_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Isle = api;
 })();
