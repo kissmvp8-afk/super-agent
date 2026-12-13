@@ -341,14 +341,23 @@ const COORDINATOR_DEFAULT = Object.freeze({ provider: 'antigravity', model: 'gem
 // Flash models (DeepSeek, GLM) and Grok last.
 const FAST_COORDINATOR_RANKING = Object.freeze(['antigravity', 'claude', 'kimi', 'codex', 'deepseek', 'glm', 'grok']);
 // Chatting, joking or talking about how one feels (tier 'chat', classifyCoordinatorTurn) goes to the model people find warmest
-// (2026-12-12, the user agreed): Claude Sonnet 4.6 through Claude Code when Claude is connected, else Gemini 4 Neon. Sonnet 4.6 is an
-// older Claude model, retiring not sooner than 2027-02-17 (platform.claude.com model-deprecations); once Claude turns it down, the app
-// stops asking for it until restarted (noteRefusal) and that turn is answered by the next entry. Neon needs a paid Google plan;
-// model-catalog.js swaps it for the closest model agy lists. Working turns keep their own models.
+// (2026-12-12, the user agreed): Claude Sonnet 4.6 through Claude Code when Claude is connected. Sonnet 4.6 is an older Claude model:
+// Claude Code drops it from its model list on 2026-12-17 for Pro / Max / Ultra (support.claude.com article 18537562) and the API retires
+// it not sooner than 2027-02-17 (platform.claude.com model-deprecations, checked 2026-12-13). Its successor (2026-12-13) is Claude Opus 5.5
+// at the Low effort: a side-by-side vibe check found it the closest to Opus 4.6 on casual and cheering-up prompts, while Sonnet 5 / 5.5
+// read as cooler and more reserved; Opus 5.5 stays at least until 2027-09-22. Gemini 4 Neon comes after both (needs a paid Google plan;
+// model-catalog.js swaps it for the closest model agy lists). An entry is skipped from its retiresOn day on, and once its program turns
+// the model down the app stops asking for it until restarted (noteRefusal), so the next entry answers. Working turns keep their models.
 const CHAT_MODELS = Object.freeze([
-  Object.freeze({ provider: 'claude', model: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' }),
+  Object.freeze({ provider: 'claude', model: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', retiresOn: '2027-02-17' }),
+  Object.freeze({ provider: 'claude', model: 'claude-opus-5-5', label: 'Claude Opus 5.5', effort: 'low', retiresOn: '2027-09-22' }),
   Object.freeze({ provider: 'antigravity', model: 'gemini-4-neon-high', label: 'Gemini 4 Neon High' }),
 ]);
+// Retired on that day or later (UTC). A missing or malformed date never retires an entry.
+function chatModelRetired(entry, now = Date.now()) {
+  const day = entry && typeof entry.retiresOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.retiresOn) ? Date.parse(entry.retiresOn + 'T00:00:00Z') : NaN;
+  return Number.isFinite(day) && Number.isFinite(now) && now >= day;
+}
 const refusedModels = new Set();   // provider + ' ' + model, turned down by its program while the app runs
 // A program that says it does not know a model, or that this account cannot use it (Claude Code: "There's an issue with the selected
 // model (...). It may not exist or you may not have access to it"; the API: not_found_error).
@@ -406,7 +415,7 @@ function chatTurn(text) {
 // - Explicit project preference is respected (unless vision is needed and the preferred provider cannot see images).
 // - `tier === 'deep'` escalates to a strong reasoning model (skipping Flash-only providers when a stronger one is connected).
 // - `tier === 'fast'` defaults to Gemini Hydrogen; with `preferFast: true`, stands in with fast/light models for low latency.
-function pickCoordinatorJob(availableAgents, preference = null, plannerId = null, { held = [], tier = 'fast', preferFast = false, vision = false } = {}) {
+function pickCoordinatorJob(availableAgents, preference = null, plannerId = null, { held = [], tier = 'fast', preferFast = false, vision = false, now = Date.now() } = {}) {
   if (!Array.isArray(availableAgents) || !availableAgents.length) return null;
   const pref = preference && typeof preference === 'object' ? preference : {};
   const byId = id => availableAgents.find(a => a.id === id) || null;
@@ -425,9 +434,9 @@ function pickCoordinatorJob(availableAgents, preference = null, plannerId = null
   }
 
   if (tier === 'chat') {
-    const warm = CHAT_MODELS.find(m => usable(m.provider) && !modelRefused(m.provider, m.model));
-    if (warm) return { provider: warm.provider, model: warm.model, level: 'chat', tier: 'chat', label: warm.label };
-    // neither is connected (or both turned the model down): a chatting turn is answered the way a routine one is
+    const warm = CHAT_MODELS.find(m => usable(m.provider) && !modelRefused(m.provider, m.model) && !chatModelRetired(m, now));
+    if (warm) return { provider: warm.provider, model: warm.model, level: 'chat', tier: 'chat', label: warm.label, ...(warm.effort ? { effort: warm.effort } : {}) };
+    // none is connected (or each turned its model down or has retired): a chatting turn is answered the way a routine one is
     return pickCoordinatorJob(availableAgents, null, plannerId, { held, tier: 'fast', preferFast: true, vision });
   }
 
@@ -752,6 +761,7 @@ module.exports = {
   COORDINATOR_DEFAULT,
   FAST_COORDINATOR_RANKING,
   CHAT_MODELS,
+  chatModelRetired,
   chatTurn,
   chatLabel,
   noteRefusal,
