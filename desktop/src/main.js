@@ -2083,6 +2083,7 @@ function registerActions() {
       return { created: res.created || null, reply: res.reply ? String(res.reply.text || '') : '' };
     },
     briefFor: (folder, items, office) => folder ? projectBrief(folder, items, false, office) : null,
+    backstageFor: folder => folder && building ? building.backstage(folder) : [],   // 幕后, for the phone's chat room
     ownsRequest: async (folder, request) => Boolean(await callIn(folder, 'request.get', { request }).catch(() => null)),
     researchRoom: (folder, request) => {
       const state = building.research.get(request);

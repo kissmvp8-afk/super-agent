@@ -1637,11 +1637,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   }));
   // 幕后 (backstage.js, 2026-12-12): what floors, AIs and experts said among themselves, for one quiet line each in the chat room.
   // Read only: stored records, no AI call. Module notes need the work ledger, so only build requests still being worked on are read.
-  handle('floors:backstage', guard(async () => {
-    const p = projectInfo();
-    if (!p) return [];
-    const items = await backend().request('request.list', { folder: p.folder, all: true });
-    const list = floors.list(p.folder, items.map(r => r.id));
+  // The phone's chat room reads the same, for the project it shows (phone.js 'requests' with room: true).
+  async function backstageOf(folder) {
+    if (!folder) return [];
+    const items = await backend().request('request.list', { folder, all: true });
+    const list = floors.list(folder, items.map(r => r.id));
     const names = Object.fromEntries(items.map(i => [i.id, String(i.text || '').split(/[\n。！？!?；;]/)[0].trim().slice(0, 16)]));
     const lines = {}, docs = {}, work = {};
     for (const f of list) for (const r of f.requests || []) {
@@ -1650,10 +1650,11 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }
     const building = items.filter(i => i.work && !i.work.applied && i.work.total > 0).slice(0, 4);
     for (const i of building) {
-      try { work[i.id] = (await backend().request('work.state', { folder: p.folder, request: i.id }))?.messages || []; } catch { /* that request's notes stay out */ }
+      try { work[i.id] = (await backend().request('work.state', { folder, request: i.id }))?.messages || []; } catch { /* that request's notes stay out */ }
     }
     return require('./backstage').collect({ floors: list, names, research: lines, docs, work });
-  }));
+  }
+  handle('floors:backstage', guard(async () => backstageOf(projectInfo()?.folder)));
   handle('floors:routine', guard(async (floor,action)=>{
     const {folder}=project(), f=floors.floor(folder,id(floor)), r=f.routine;
     if (!r) throw new Error('这里没有例行任务');
@@ -2449,7 +2450,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }finally{maintaining=false;}
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
-  return { member, horizon, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };

@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="talk-break.css">
   <link rel="stylesheet" href="thread-links.css">
   <link rel="stylesheet" href="chat-surface.css">
+  <link rel="stylesheet" href="room.css">
   <script defer src="point-feedback.js"></script>
 </head>
 <body>
@@ -77,15 +78,30 @@
       </div>
       <button id="home-overview" class="round" type="button" aria-label="概览"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg></button>
     </header>
-    <section id="floor-office" class="floor-office" hidden></section>
-    <section id="list" class="stream feed" aria-label="需求"></section>
-    <!-- the floor's step checklist (renderer/floor-steps.js), under its conversation, only with a floor open -->
-    <section id="floor-steps" class="floor-steps-slot"></section>
-    <p id="empty" class="empty" hidden>还没有需求。在下面用大白话写一句你想做的事，每条需求会有自己的讨论串。</p>
+    <!-- the project chat room (phone-room.js, 2026-12-13): who is in the room — tap a face to @ that floor, again to take it off -->
+    <nav id="members" class="m-faces" aria-label="聊天室成员"></nav>
+    <!-- the stage card: what this kind of project is about (curves, module capsules, the manuscript), folds away -->
+    <section id="stage-card" class="stage-card" aria-label="项目主区" hidden></section>
+    <section id="list" class="stream feed room-feed" aria-label="聊天室"></section>
+    <p id="empty" class="empty" hidden>聊天室还是空的。在下面用大白话说一句想做什么；句首打 @ 可以直接交给某一层。</p>
   </main>
+
+  <!-- 现场: pulled up from the bottom. Half: the floor you @ (or the ones waiting on you) with its steps; full: every floor -->
+  <section id="scene" class="sheet scene-sheet" aria-label="现场" hidden>
+    <div class="sheet-grab" data-grab><i></i><span id="scene-title">现场</span>
+      <button id="scene-close" class="sheet-x" type="button" aria-label="收起现场"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div id="scene-body" class="sheet-body"></div>
+  </section>
+  <!-- the whole of a 递单, a 幕后 thread or the stage, rising from the bottom; pull it down to close -->
+  <div id="sheet-veil" class="veil sheet-veil" hidden></div>
+  <section id="reader" class="sheet reader-sheet" role="dialog" aria-modal="true" aria-label="详情" hidden>
+    <div class="sheet-grab" data-grab><i></i></div>
+    <div id="reader-body" class="sheet-body"></div>
+  </section>
 
   <form id="composer" class="composer" hidden autocomplete="off">
     <div id="queued" class="queued" hidden></div>
+    <button id="scene-peek" class="scene-peek" type="button" aria-controls="scene" aria-expanded="false" hidden><i></i><span>现场</span></button>
     <div class="box">
       <textarea id="ask" rows="1" maxlength="4000" placeholder="想做点什么？用大白话说就行" aria-label="新需求"></textarea>
       <button id="send" class="send" type="submit" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
@@ -168,6 +184,9 @@
   <script src="floor-steps.js"></script>
   <script src="talk-break.js"></script>
   <script src="thread-links.js"></script>
+  <script src="room.js"></script>
+  <script src="stage.js"></script>
+  <script src="phone-room.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

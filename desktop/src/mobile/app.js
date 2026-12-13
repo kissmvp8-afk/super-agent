@@ -19,7 +19,9 @@
   let refreshSeq = 0;
   let projects = store.get('projects', []);         // [{ id, name, current, total, done, waiting, working }]
   let viewing = null;                             // the project whose requests are shown (its id), null on the project list
-  let floorOffice = null;
+  let officeFloor = null;                        // the floor whose office the overview page shows (看这一层的办公室)
+  let roomFloors = [];                            // the project's floors as the chat room shows them (phone.js roomView)
+  let backstage = [];                             // 幕后: what floors, AIs and experts said among themselves
   let requests = [];
   let messages = [];                              // the project coordinator's conversation: what you asked and its answers
   let asking = null;                              // what you just asked, while its answer is on the way
@@ -67,7 +69,7 @@
     setOnline(true);
     const data = await res.json().catch(() => null);
     if (res.status === 401 && name !== 'pair' && name !== 'resume') { forgetToken(); throw new Error(data && data.error || '需要重新连接'); }
-    if (!res.ok) throw new Error(data && data.error || '没能完成，请再试一次');
+    if (!res.ok) { const error = new Error(data && data.error || '没能完成，请再试一次'); error.status = res.status; throw error; }
     return data;
   }
 
@@ -228,7 +230,7 @@
     $('home').hidden = view !== 'home';
     $('composer').hidden = view !== 'home' && view !== 'start';
     $('composer').classList.toggle('on-start', view === 'start');
-    ask.placeholder = view === 'start' ? '问问各个项目做到哪了' : '想做点什么？用大白话说就行';
+    ask.placeholder = view === 'start' ? '问问各个项目做到哪了' : ROOM_PLACEHOLDER;
     if (view !== 'start') drawer(false, true);
     scrolled();
     if (view === 'start') drawStart();
@@ -246,9 +248,9 @@
 
   async function refresh() {
     const seq = ++refreshSeq;
-    const at = viewing, level = floorOffice?.id;
+    const at = viewing;
     try {
-      const [s, list, said] = await Promise.all([api('state'), at ? api('requests', { project: at, floor: level }) : api('projects', { district: true }),
+      const [s, list, said] = await Promise.all([api('state'), at ? api('requests', { project: at, room: true }) : api('projects', { district: true }),
         at ? api('messages', { project: at }) : null]);
       if (seq !== refreshSeq) return;
       state = s;
@@ -257,12 +259,13 @@
       store.set('state', state);
       store.set('seenAt', seenAt);
       if (!at) { projects = list.projects; district = list.district; store.set('projects', projects); store.set('district', district); }
-      else if (viewing === at && floorOffice?.id === level) {
-        requests = level ? list.items : list;
-        if (level) floorOffice = list.floor;
+      else if (viewing === at) {
+        takeRoom(list);
         messages = said || [];
         store.set('requests.' + at, requests);
+        store.set('room.' + at, { floors: roomFloors, backstage });
         store.set('messages.' + at, messages);
+        refreshStage();
       }
     } catch (error) {
       if (!(error instanceof Away)) toast(error.message);
@@ -336,16 +339,22 @@
   });
 
   function enterProject(id, floor = null) {
-    floorOffice = floor;
     const fromDrawer = drawerOpen;   // the drawer's place in the history becomes the project's
     drawer(false, true);
     viewing = id;
     store.set('lastProject', id);
     requests = store.get('requests.' + id, []);
     messages = store.get('messages.' + id, []);
+    const kept = store.get('room.' + id, null);
+    roomFloors = Array.isArray(kept?.floors) ? kept.floors : [];
+    backstage = Array.isArray(kept?.backstage) ? kept.backstage : [];
+    stageModel = null; stageFor = null;
     for (const r of requests) known.add(r.id);
     homeFirst = true;
     show('home', 'forward');
+    ask.value = '';
+    if (floor && floor.id) atFloor(floor.id, floor);   // came for a floor (the city, a link): the box starts with 「@那层」
+    else ask.dispatchEvent(new Event('input'));
     drawHome();
     if (fromDrawer) history.replaceState({ project: id }, ''); else history.pushState({ project: id }, '');
     refresh();
@@ -354,9 +363,11 @@
   function leaveProject(fromHistory) {
     if (!viewing) return;
     viewing = null;
-    floorOffice = null;
+    officeFloor = null;
     requests = [];
     messages = [];
+    roomFloors = []; backstage = [];
+    sceneSheet.close(); reader.close(); $('scene').classList.remove('docked'); $('scene').hidden = true; $('scene-peek').hidden = true;
     if (overviewOpen) { overviewOpen = false; $('overview').classList.remove('open'); $('overview').setAttribute('aria-hidden', 'true'); }
     show('start', 'back');
     drawProjects();
@@ -379,64 +390,270 @@
     return isLive(r.id) ? '正在做 · ' + r.words : r.words;
   }
 
-  // One conversation per project: oldest first, each request as what you said and the card of its own thread under it, so the
-  // latest is at the bottom by the box, as in a chat. Each turn keeps its request's id (data-id), so a redraw moves nothing.
-  // The project coordinator's answers sit in the same conversation, in the order things were said: a request it wrote down for
-  // you comes right under its answer (your words are already above it).
+  // ---- the project chat room (2026-12-13: the phone gets the computer's one room + @, laid out for a phone) ----------------
+  // One conversation per project, oldest first: what you said, the 总管's answers with the requests it opened, every floor's own
+  // words, the 递单 between floors (one quiet line; a card when it waits for you) and the 幕后 lines, in the order they were said.
+  // A leading @ in the box says who a sentence goes to (renderer/room.js, the computer's own); the faces at the top and the
+  // 现场 drawer follow it. Each turn keeps its id (data-id), so a redraw moves nothing.
+  const ROOM_PLACEHOLDER = '想做点什么？句首 @ 可以交给某一层';
+  const PR = window.PhoneRoom;
+  function takeRoom(list) {   // phone.js 'requests' with room: { items, floors, backstage }; an older computer answers a plain list
+    if (Array.isArray(list)) { requests = list; return; }
+    requests = Array.isArray(list && list.items) ? list.items : [];
+    roomFloors = Array.isArray(list && list.floors) ? list.floors : [];
+    backstage = Array.isArray(list && list.backstage) ? list.backstage : [];
+  }
+  const atNow = () => (window.Room ? window.Room.parse(ask.value, roomFloors).floor : null);
+  // put 「@这层」 at the start of the box (null: take the @ off); what was typed after it stays
+  function atFloor(id, fallback = null) {
+    if (!window.Room) return;
+    const f = (id && (roomFloors.find(x => x.id === id) || (fallback && fallback.id === id ? fallback : null))) || null;
+    const floors = f && !roomFloors.includes(f) ? [...roomFloors, f] : roomFloors;
+    ask.value = window.Room.address(ask.value, f, floors);
+    ask.dispatchEvent(new Event('input'));
+  }
+
   function drawHome() {
     const p = projects.find(x => x.id === viewing);
-    const floor = floorOffice;
-    const office = $('floor-office');
-    office.hidden = !floor;
-    if (viewing) $('composer').hidden = Boolean(floor && (floor.state === 'done' || floor.ready === false));
-    if (floor) {
-      paint(office, '<div><b>' + esc(floor.level + ' 楼 · ' + floor.name) + '</b><p>' + esc(floor.handoff || floor.goal || (floor.state === 'shell' ? '这一层还没开工' : '')) + '</p></div><button type="button" class="to-office" data-floor-office><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V8l8-4 8 4v12M9 20v-5h6v5M8 11h2M14 11h2"/></svg>办公室</button>');
-      ask.placeholder = '直接和这一层说：要做什么、问进度都行';
-    }
-    const visible = floor ? requests.filter(r => r.floor === floor.id || floor.rooms.some(room => room.id === r.id)) : requests;
-    const thread = floor ? messages.filter(m => visible.some(r => r.id === m.request)) : messages;
     $('project').textContent = p ? p.name : state && state.projectId === viewing && state.project ? state.project : '项目';
-    const queued = store.get('queue', []).filter(q => q.project === viewing && (!floor || q.floor === floor.id));
+    const at = atNow();
+    $('members').hidden = !roomFloors.length;
+    if (roomFloors.length) paint($('members'), PR.facesHtml(roomFloors, at));
+    const queued = store.get('queue', []).filter(q => q.project === viewing);
     const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
     const before = $('list').children.length;
-    const byId = new Map(visible.map(r => [r.id, r]));
+    const byId = new Map(requests.map(r => [r.id, r]));
     const placed = new Set();
     const items = [];
-    for (const m of thread) {
+    const when = m => window.TalkBreak.timeOf(m);
+    for (const m of messages) {
       const r = m.kind === 'created' && m.request && byId.get(m.request);
       if (r) placed.add(r.id);
       // a request the coordinator just opened hangs under its words, as in the computer's conversation (thread-links.js)
       const hang = r && m.role !== 'user' && window.ThreadLinks;
-      items.push({ at: m.at, said: m, html: hang ? said(m, r) : said(m) + (r ? requestTurn(r, false) : '') });
+      items.push({ at: when(m), said: m, who: m.role === 'user' ? 'me' : 'coord', html: hang ? said(m, r) : said(m) + (r ? requestTurn(r, false) : '') });
     }
-    for (const r of visible.slice().reverse()) if (!placed.has(r.id)) items.push({ at: r.at || 0, html: requestTurn(r, true) });
-    // what was said to this floor itself and its answers (floor-talk.js on the computer), in the same conversation
-    for (const m of (floor && floor.chat) || []) items.push({ at: m.at, said: m, html: m.role === 'user' ? said(m)
-      : '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai"><p class="muted">' + esc(floor.name + (m.who ? ' · ' + m.who : '')) + '</p>'
-        + m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + esc(l) + '</p>').join('') + '</div></div>' });
-    items.sort((x, y) => x.at - y.at);   // stable: what came together keeps its order
+    for (const r of requests.slice().reverse()) if (!placed.has(r.id)) items.push({ at: when({ at: r.at }), html: requestTurn(r, true) });
+    const entries = PR.floorEntries(roomFloors, backstage);
+    for (const e of entries) items.push({ at: when({ at: e.at }), said: { at: e.at }, entry: e, who: e.said ? (e.said.role === 'user' ? 'me' : 'floor:' + e.floor.id) : null });
+    items.sort((x, y) => (x.at || 0) - (y.at || 0));   // stable: what came together keeps its order
     // the computer may already show what you asked (a live update came first): then only the dots wait under it
     const echoed = asking && (messages.some(m => m.role === 'user' && !asking.known.has(m.id) && m.text === asking.text)
-      || ((floor && floor.chat) || []).some(m => m.role === 'user' && !asking.known.has(m.id) && m.text === asking.text));
+      || roomFloors.some(f => (f.chat || []).some(m => m.role === 'user' && !asking.known.has(m.id) && m.text === asking.text)));
     const opens = window.TalkBreak.walker();   // what was said opens a new conversation after a long pause: a wavy line with its time
-    paint($('list'), items.map(x => { const at = x.said ? opens(x.said) : 0; return (at ? window.TalkBreak.html(at) : '') + x.html; }).join('')
-      + (asking ? '<div class="turn" data-id="asking">' + (echoed ? '' : '<div class="me">' + esc(asking.text) + '</div>') + doingHtml() + '</div>' : '')
-      + queued.map(q => '<div class="turn" data-id="' + esc(q.draft) + '"><div class="me">' + esc(q.text) + '</div><div class="event">等电脑上线后发送</div></div>').join(''));
+    let last = null;
+    const html = items.map(x => {
+      const open = x.said ? opens(x.said) : 0;
+      if (open) last = null;
+      // the same floor saying several things in a row is one group: face and name on the first only
+      const cont = Boolean(x.entry && x.entry.said && x.who && last && last.who === x.who && x.at - last.at < 5 * 60e3);
+      last = x.who ? { who: x.who, at: x.at } : null;
+      return (open ? window.TalkBreak.html(open) : '') + (x.entry ? PR.entryHtml(x.entry, { cont }) : x.html);
+    }).join('');
+    const toWhom = q => { const f = q.floor && roomFloors.find(x => x.id === q.floor); return f ? '<span class="room-at t-' + esc(f.template || 'build') + '">' + esc(window.Room.floorToken(f)) + '</span> ' : ''; };
+    paint($('list'), html
+      + (asking ? '<div class="turn" data-id="asking">' + (echoed ? '' : '<div class="me">' + toWhom(asking) + esc(asking.text) + '</div>') + doingHtml() + '</div>' : '')
+      + queued.map(q => '<div class="turn" data-id="' + esc(q.draft) + '"><div class="me">' + toWhom(q) + esc(q.text) + '</div><div class="event">等电脑上线后发送</div></div>').join(''));
+    fillCards(entries);
     for (const r of requests) known.add(r.id);
-    $('empty').hidden = Boolean(floor || visible.length || thread.length || queued.length || asking);
-    if (window.FloorSteps) {   // the floor's steps under its conversation; none for the project as a whole
-      floorSteps = floorSteps || window.FloorSteps.mount($('floor-steps'));
-      floorSteps.update(floor && floor.steps ? floor.steps : null, floor ? viewing + ':' + floor.id : null);
-    }
+    $('empty').hidden = Boolean(requests.length || messages.length || entries.length || queued.length || asking);
     $('queued').hidden = !queued.length;
-    $('queued').textContent = queued.length ? queued.length + ' 条需求等电脑上线后自动发送' : '';
+    $('queued').textContent = queued.length ? queued.length + ' 句话等电脑上线后自动发送' : '';
+    drawStage();
+    drawScene();
     if (homeFirst || (atBottom && $('list').children.length > before)) {
       homeFirst = false;
       requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
     }
     drawOverview();
   }
-  let homeFirst = false, floorSteps = null;
+  let homeFirst = false;
+
+  // A 递单 waiting for you: the computer's own decision card (renderer/room.js). One that needs a sentence or a file first gets
+  // the board's row with its box. Without the start permission (allowStart), 「同意」 is refused by the computer: the card says so
+  // and nothing changes there.
+  const ticketAnswers = new Map();   // card key -> 'busy' | { choice } | { kept } | { computer: true }
+  function fillCards(entries) {
+    for (const slot of $('list').querySelectorAll('[data-card]')) {
+      const e = entries.find(x => x.key === slot.dataset.card);
+      if (!e || !e.ticket || !window.Room) continue;
+      slot.replaceChildren(ticketCard(e));
+    }
+  }
+  function ticketCard(e) {
+    const t = e.ticket, f = e.floor, project = viewing;
+    const from = roomFloors.find(x => x.id === t.from);
+    const it = { kind: 'ticket', project, floor: f.id, ticket: t.id, needsDetail: Boolean(t.needsDetail), needsMaterial: Boolean(t.needsMaterial) };
+    if ((t.needsDetail || t.needsMaterial) && window.Neighborhood && window.Neighborhood.decisionRow) {
+      const box = document.createElement('div');
+      box.className = 'm-ticket-row';
+      const words = document.createElement('p');
+      words.textContent = (t.needsMaterial ? '文献递单等你补资料：' : '递单等你补一句：') + t.text;
+      box.append(words, window.Neighborhood.decisionRow(it, async (x, value) => {
+        try { await api('ticket-decide', { project, floor: f.id, ticket: t.id, ...value }); toast(value.approve ? '好，交给这一层去做' : '好，这张递单不做了'); }
+        catch (error) { toast(error.status === 403 ? '这一步要在电脑上确认' : error.message); throw error; }
+        refresh();
+      }));
+      return box;
+    }
+    const options = [{ label: '同意，去做', consequence: '交给' + f.name + '按这张递单去做，做完结果递回' + (from ? from.name : '上一层') + '。', approve: true },
+      { label: '不做', consequence: '递单退回，两层都照原计划继续。', approve: false }];
+    const answer = ticketAnswers.get(e.key);
+    let more = null;
+    if (answer && answer.computer) { more = document.createElement('p'); more.className = 'm-computer-only'; more.textContent = '这一步要在电脑上确认：手机没有开工权限，电脑上点「同意」才算数。'; }
+    return window.Room.card({ id: e.key, tag: from ? from.name + ' 递来的单' : '递单', question: t.text, why: t.why || '', options, recommended: 0, more,
+      chosen: answer && Number.isInteger(answer.choice) ? answer.choice : null, busy: answer === 'busy' || !online,
+      doneText: answer && Number.isInteger(answer.kept) ? '已经记下「' + options[answer.kept].label + '」，电脑上线后发送' : '',
+      onChoose: async i => {
+        if (ticketAnswers.get(e.key) === 'busy') return;   // a second tap while the first is on its way does nothing
+        ticketAnswers.set(e.key, 'busy'); fillCards(PR.floorEntries(roomFloors, backstage));
+        try {
+          await api('ticket-decide', { project, floor: f.id, ticket: t.id, approve: options[i].approve });
+          ticketAnswers.set(e.key, { choice: i });
+        } catch (error) {
+          if (error instanceof Kept) ticketAnswers.set(e.key, { kept: i });
+          else if (error.status === 403) ticketAnswers.set(e.key, { computer: true });
+          else { ticketAnswers.delete(e.key); toast(error.message); }
+        }
+        if (viewing === project) { fillCards(PR.floorEntries(roomFloors, backstage)); refresh(); }
+      } });
+  }
+
+  // tapping a face: 「@这层」 at the start of the box, tapped again: off (the 总管's face takes any @ off)
+  function onFace(id) {
+    atFloor(id && atNow() !== id ? id : null);
+    drawHome();
+  }
+  $('members').addEventListener('click', event => {
+    const b = event.target.closest('[data-face]');
+    if (b) onFace(b.dataset.face || null);
+  });
+
+  // ---- the stage card: the project's main thing, by its type (renderer/stage.js's pure functions turn the data into it) -------
+  let stageModel = null, stageFor = null, stageAt = 0, stageSeq = 0;
+  const STAGE_EVERY = 15000;
+  async function refreshStage(force = false) {
+    const project = viewing;
+    const S = window.Stage;
+    const pick = S && PR.stageKind(roomFloors, requests);
+    if (!project || !pick) { stageModel = null; stageFor = project; if (project) drawStage(); return; }
+    const key = project + ':' + pick.kind + ':' + pick.requests.join(',');
+    if (!force && stageFor === key && Date.now() - stageAt < STAGE_EVERY) return;
+    const seq = ++stageSeq;
+    stageAt = Date.now();
+    let model = null;
+    try {
+      if (pick.kind === 'lab') {
+        const cards = await Promise.all(pick.requests.map(id => api('research', { project, request: id }).catch(() => null)));
+        const name = id => { const r = (pick.floor.rooms || []).find(x => x.id === id); return r ? String(r.direction || r.text || '').slice(0, 24) : ''; };
+        const lines = cards.map((c, i) => c && S.labLine(PR.labView(c, pick.requests[i]), name(pick.requests[i]))).filter(Boolean);
+        // the run going on now: the experiment card's live training, as a ring that fills with the round's steps
+        cards.forEach((c, i) => { const l = lines.find(x => x.id === pick.requests[i]); if (c && c.live && l && !l.live) l.live = { word: c.live.phase || '在跑', progress: 0.5 }; });
+        model = lines.some(l => l.points.length || l.live) ? { kind: 'lab', floor: pick.floor, lines } : null;
+      } else if (pick.kind === 'build') {
+        const states = await Promise.all(pick.requests.map(id => api('work', { project, request: id }).then(w => ({ request: id, label: (requests.find(r => r.id === id) || {}).text || '', state: w }), () => null)));
+        const capsules = S.capsules(states.filter(Boolean));
+        model = capsules.length ? { kind: 'build', floor: pick.floor, capsules } : null;
+      } else if (pick.kind === 'paper') {
+        const doc = await api('floor-document', { project, request: pick.requests[0], action: 'view' }).catch(() => null);
+        const paper = doc && S.paperModel(doc.paper ? { ...doc, sections: doc.paper.sections } : doc);
+        model = paper ? { kind: 'paper', floor: pick.floor, paper } : null;
+      }
+    } catch { model = null; }   // the card just stays as it was: the chat goes on
+    if (seq !== stageSeq || viewing !== project) return;   // the page moved on meanwhile
+    stageModel = model; stageFor = key;
+    drawStage();
+  }
+  let stageFolded = new Set(store.get('stage.folded', []));
+  function drawStage() {
+    const card = $('stage-card');
+    card.hidden = !stageModel || !viewing;
+    if (card.hidden) return;
+    paint(card, PR.stageHtml(stageModel, { folded: stageFolded.has(viewing) }));
+  }
+  $('stage-card').addEventListener('click', event => {
+    const t = event.target;
+    const cap = t.closest('.m-cap[data-open]');
+    if (cap) return openRequest(cap.dataset.open);
+    if (t.closest('[data-stage-fold]')) {
+      if (stageFolded.has(viewing)) stageFolded.delete(viewing); else stageFolded.add(viewing);
+      store.set('stage.folded', [...stageFolded].slice(-50));
+      return drawStage();
+    }
+    if (t.closest('[data-stage-open]') && stageModel) openReader(PR.stageHtml(stageModel, { big: true }), 1);
+  });
+
+  // ---- 现场: the drawer pulled up from the bottom ----------------------------------------------------------------------------
+  const sceneSheet = PR.sheet($('scene'), { snaps: [0.5, 0.9], onSnap: () => { $('scene-peek').setAttribute('aria-expanded', 'true'); },
+    onClose: () => { $('scene-peek').setAttribute('aria-expanded', 'false'); if (history.state && history.state.sheet === 'scene') { skipPop = true; history.back(); } } });
+  const stepViews = new Map();   // floor id -> FloorSteps view in the drawer
+  const wide = () => window.matchMedia('(min-width: 820px)').matches;   // a tablet or a phone on its side: the drawer is a column
+  function drawScene() {
+    const peek = $('scene-peek');
+    peek.hidden = !viewing || !roomFloors.length;
+    if (peek.hidden) return;
+    const at = atNow();
+    paint(peek.querySelector('span'), esc(PR.scenePeek(roomFloors, at)));
+    peek.classList.toggle('waits', roomFloors.some(f => ['ask', 'stuck'].includes(PR.floorTone(f))));
+    if (!sceneSheet.isOpen && !wide() && !$('scene').classList.contains('docked')) return;
+    if (wide() && !$('scene').classList.contains('docked')) { $('scene').hidden = false; $('scene').classList.add('open', 'docked'); }
+    if (!wide() && $('scene').classList.contains('docked')) { $('scene').classList.remove('open', 'docked'); $('scene').hidden = true; return; }
+    $('scene-title').textContent = '现场';
+    if (paint($('scene-body'), PR.sceneHtml(roomFloors, at))) stepViews.clear();
+    if (!window.FloorSteps) return;
+    for (const slot of $('scene-body').querySelectorAll('[data-steps]')) {
+      const f = roomFloors.find(x => x.id === slot.dataset.steps);
+      if (!f) continue;
+      let view = stepViews.get(f.id);
+      if (!view) { view = window.FloorSteps.mount(slot); stepViews.set(f.id, view); }
+      view.update(f.steps || null, viewing + ':' + f.id);
+    }
+  }
+  function openScene() {
+    if (wide()) return;
+    sceneSheet.open(0);
+    history.pushState({ ...(history.state || {}), sheet: 'scene' }, '');
+    drawScene();
+  }
+  $('scene-peek').addEventListener('click', () => (sceneSheet.isOpen ? sceneSheet.close() : openScene()));
+  $('scene-close').addEventListener('click', () => sceneSheet.close());
+  // turned on its side (or a window resized): the drawer becomes the right-hand column, or back
+  window.matchMedia('(min-width: 820px)').addEventListener('change', () => { if (viewing) drawScene(); });
+  // a quick swipe up on the handle opens it too
+  { let y0 = null;
+    $('scene-peek').addEventListener('pointerdown', e => { y0 = e.clientY; });
+    $('scene-peek').addEventListener('pointerup', e => { if (y0 !== null && y0 - e.clientY > 24 && !sceneSheet.isOpen) openScene(); y0 = null; }); }
+  $('scene-body').addEventListener('click', event => {
+    const t = event.target;
+    const face = t.closest('[data-face]');
+    if (face) { onFace(face.dataset.face); return; }
+    const go = t.closest('[data-scene-go]');
+    if (go) { atFloor(go.dataset.sceneGo); drawHome(); $('scene-body').scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    const office = t.closest('[data-office]');
+    if (office) { officeFloor = roomFloors.find(f => f.id === office.dataset.office) || null; if (officeFloor) { sceneSheet.close(); openFloorOffice(); } return; }
+    const row = t.closest('[data-open]');
+    if (row) { sceneSheet.close(); openRequest(row.dataset.open); }
+  });
+
+  // ---- the reader: a 递单, a 幕后 thread or the stage, whole, on a sheet from the bottom; pull down (or tap outside) to close ---
+  const reader = PR.sheet($('reader'), { snaps: [0.6, 0.92], onClose: () => {
+    $('sheet-veil').hidden = true;
+    if (history.state && history.state.sheet === 'reader') { skipPop = true; history.back(); }
+  } });
+  function openReader(html, snap = 0) {
+    paint($('reader-body'), html);
+    $('reader-body').scrollTop = 0;
+    $('sheet-veil').hidden = false;
+    reader.open(snap);
+    history.pushState({ ...(history.state || {}), sheet: 'reader' }, '');
+  }
+  $('sheet-veil').addEventListener('click', () => reader.close());
+  $('list').addEventListener('click', event => {
+    const line = event.target.closest('[data-read]');
+    if (!line) return;
+    const e = PR.floorEntries(roomFloors, backstage).find(x => x.key === line.dataset.read);
+    if (e) openReader(PR.readerHtml(e, roomFloors));
+  });
 
   // what you asked, and under it a thin receipt of where it stands (tap it: the request's thread). A request the coordinator wrote
   // down for you has no words of yours right above it: it shows as a card with its own text.
@@ -661,11 +878,7 @@
     onOpen() { if (!history.state?.city) history.pushState({ city: true }, ''); },
     onDismiss(navigating) { if (!navigating && history.state?.city) history.back(); },
   });
-  $('floor-office').addEventListener('click', e => {
-    if (e.target.closest('[data-floor-office]')) return openFloorOffice();
-    if (!e.target.closest('[data-whole]')) return;
-    floorOffice = null; ask.placeholder = '想做点什么？用大白话说就行'; drawHome();
-  });
+
 
   function drawStart() {
     neighborhood.update(projects, district);
@@ -841,32 +1054,45 @@
   // ---- sending a request ---------------------------------------------------------------------------------------------------
 
   const ask = $('ask');
+  let lastAt = null;
   ask.addEventListener('input', () => {
-    $('send').disabled = !ask.value.trim();
+    const words = viewing && window.Room ? window.Room.parse(ask.value, roomFloors).text : ask.value.trim();
+    $('send').disabled = !words;   // 「@2F研究层 」 alone is not a sentence yet
     ask.style.height = 'auto';
     ask.style.height = Math.min(ask.scrollHeight, 140) + 'px';
+    if (!viewing) return;
+    const at = atNow();   // the faces and the 现场 follow the @ as it is typed
+    if (at !== lastAt) { lastAt = at; drawHome(); }
   });
+  // 句首打 @ 弹出成员（renderer/room.js 的选择器，和电脑同一个）：项目总管和各层，带着各层现在的样子
+  if (window.Room) window.Room.picker(ask, { list: () => (viewing ? window.Room.targets(roomFloors, f => PR.TONE_WORDS[PR.floorTone(f)] || '') : []), anchor: $('composer') });
   $('composer').addEventListener('submit', async event => {
     event.preventDefault();
-    const text = ask.value.trim();
-    if (!text) return;
+    const raw = ask.value;
+    if (!raw.trim()) return;
     if (!viewing) {   // the first page: the project assistant
+      const text = raw.trim();
       ask.value = '';
       ask.dispatchEvent(new Event('input'));
       return askAssistant(text);
     }
-    const draft = { draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, project: viewing, ...(selectedProjectIdea?.scope === viewing ? {ref:{id:selectedProjectIdea.id,version:selectedProjectIdea.version}} : {}), ...(floorOffice ? { floor: floorOffice.id } : {}) };
-    ask.value = '';
+    // (2026-12-11 on the computer, 2026-12-13 here) a leading @ says who this goes to: a floor (floor-talk.js) or, with none, the 总管
+    const to = window.Room ? window.Room.parse(raw, roomFloors) : { floor: null, text: raw.trim() };
+    const text = to.text;
+    if (!text) return;
+    const toFloor = to.floor && roomFloors.find(f => f.id === to.floor);
+    const draft = { draft: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, project: viewing, ...(selectedProjectIdea?.scope === viewing ? {ref:{id:selectedProjectIdea.id,version:selectedProjectIdea.version}} : {}), ...(toFloor ? { floor: toFloor.id } : {}) };
+    ask.value = toFloor ? window.Room.floorToken(toFloor) + ' ' : '';   // the next sentence goes to the same place, as on the computer
     ask.dispatchEvent(new Event('input'));
-    asking = { text, known: new Set([...messages, ...((floorOffice && floorOffice.chat) || [])].map(m => m.id)) };   // your words show at once, and the dots until the answer (or the new request's card) is there
+    asking = { text, floor: draft.floor || null, known: new Set([...messages, ...roomFloors.flatMap(f => f.chat || [])].map(m => m.id)) };   // your words show at once, and the dots until the answer (or the new request's card) is there
     doingStart();
     drawHome();
     try {
       await api('submit', draft).finally(doingEnd);
       selectedProjectIdea = null;
       if (viewing === draft.project) {
-        const [list, said2] = await Promise.all([api('requests', { project: viewing }), api('messages', { project: viewing })]).catch(() => [requests, messages]);
-        if (viewing === draft.project) { requests = list; messages = said2; }
+        const [list, said2] = await Promise.all([api('requests', { project: viewing, room: true }), api('messages', { project: viewing })]).catch(() => [null, messages]);
+        if (viewing === draft.project) { if (list) takeRoom(list); messages = said2; }
       }
       asking = null;
       drawHome();
@@ -878,7 +1104,7 @@
         toast('电脑不在线，等它上线后自动发送');
         drawHome();
       } else {
-        ask.value = text;
+        ask.value = raw;   // the @ too
         ask.dispatchEvent(new Event('input'));
         drawHome();
         toast(error.message);
@@ -1188,12 +1414,12 @@
 
   let floorMode = false, floorBuilding = null;
   function openFloorOffice() {
-    if (!floorOffice || !window.Building) return;
+    if (!officeFloor || !window.Building) return;
     floorMode = true;
     openOverview();
   }
   function drawFloorOffice() {
-    const f = floorOffice;
+    const f = officeFloor;
     if (!f) return;
     $('overview-title').textContent = f.level + ' 楼 · ' + f.name;
     $('overview-office').hidden = true;
@@ -1235,13 +1461,12 @@
       return [(f.roomCount ?? f.rooms.length) + ' 条需求', ''];
     };
     const rows = floors.slice().sort((a, b) => b.level - a.level).map(f => {
-      const [w, tone] = word(f), here = floorOffice?.id === f.id;
+      const [w, tone] = word(f), here = atNow() === f.id;
       return '<button type="button" class="ofloor' + (here ? ' here' : '') + '" data-floor-go="' + esc(f.id) + '"' + (here ? ' aria-current="true"' : '') + '>'
         + '<span class="lv">' + Number(f.level) + 'F</span><span class="t"><b>' + esc(f.name) + '</b><small>' + esc(f.handoff || f.goal || '') + '</small></span>'
         + '<em class="' + tone + '">' + esc(w) + '</em>' + CHEV + '</button>';
     }).join('');
-    return '<section class="ofloors" data-id="floors"><div class="hhead">楼层 <span>' + floors.length + ' 层 · 点一层直接去那层</span></div>' + rows
-      + (floorOffice ? '<button type="button" class="ofloor whole" data-floor-go=""><span class="lv">全</span><span class="t"><b>整个项目</b></span>' + CHEV + '</button>' : '') + '</section>';
+    return '<section class="ofloors" data-id="floors"><div class="hhead">楼层 <span>' + floors.length + ' 层 · 点一层就在聊天室里 @ 它</span></div>' + rows + '</section>';
   }
   function drawRequestsOverview() {
     const row = (r, kind, words, extra = '') => '<li><button class="orow' + extra + '" type="button" data-open="' + esc(r.id) + '">'
@@ -1870,10 +2095,10 @@
       }, d.doc === 'revise-section' ? '好，这一章重写后会再复核' : '好，接着做了');
     }
     if (d.floorGo !== undefined) {
+      // one chat room: a floor is not a page of its own, it is an @ in the box
       const p = projects.find(x => x.id === viewing);
-      floorOffice = d.floorGo ? p?.brief?.floors.find(f => f.id === d.floorGo) || null : null;
-      if (!floorOffice) ask.placeholder = '想做点什么？用大白话说就行';
-      closeOverview(false); drawHome(); window.scrollTo({ top: 0 }); refresh();
+      atFloor(d.floorGo || null, p?.brief?.floors.find(f => f.id === d.floorGo) || null);
+      closeOverview(false); drawHome(); ask.focus();
       return;
     }
     if (d.open) return openRequest(d.open, t);
@@ -2026,6 +2251,8 @@
   document.addEventListener('touchcancel', () => letGo(false));
   window.addEventListener('popstate', event => {
     if (skipPop) { skipPop = false; return; }
+    if (reader.isOpen) { reader.close(); return; }
+    if (sceneSheet.isOpen && !wide()) { sceneSheet.close(); return; }
     if (neighborhood.open) neighborhood.dismiss(false, true);
     else if (drawerOpen) drawer(false, true);
     else if (moduleOpen !== null) closeModule(true);

@@ -36,13 +36,15 @@ const PAGE_DIR = path.join(__dirname, 'mobile');
 // Only these bundled files are public. The shared drawings have the same URL on either page.
 const PAGE_FILES = new Map([
   '../renderer/project-card.js', '../renderer/redraw.js',
-  'index.html', 'app.js', 'settle.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'sw.js',
+  'index.html', 'app.js', 'phone-room.js', 'settle.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'sw.js',
   '../renderer/research-charts.js', '../renderer/research-charts.css', '../renderer/point-feedback.js', '../renderer/point-feedback.css',
   '../renderer/building.js', '../renderer/building.css', '../renderer/idea-box.js', '../renderer/neighborhood.js',
   '../renderer/city-street.js', '../renderer/city-model.js', '../renderer/neighborhood.css', '../renderer/professional-view.js', '../renderer/mascots.js',
   '../renderer/floor-steps.js', '../renderer/floor-steps.css',   // a floor's step checklist, as on the computer
   '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
   '../renderer/thread-links.js', '../renderer/thread-links.css',   // requests hung under the coordinator's words, and its blue pills
+  '../renderer/room.js', '../renderer/room.css',   // the project chat room: who a leading @ names, the @ picker, decision cards
+  '../renderer/stage.js',   // the project's main view's pure functions (curves, capsules, manuscript), for the phone's stage card
   '../renderer/motion.js',   // the shared motion times and curves for scripts (Web Animations), read from the page's tokens
   '../renderer/chat-surface.css',   // shared, static conversation backdrop; theme/accessibility settings come from each page
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
@@ -174,6 +176,32 @@ const { openCards } = require('./decision-cards');
 const MODULE_TONE = { waiting: 'todo', reviewing: 'todo', accepting: 'wait', done: 'done', failed: 'need' };
 
 const needOf = (item, planning) => requestNeeds(item, planning)[0] || null;
+
+// The phone's chat room (2026-12-13): the floors as the room needs them, every list capped and every word cut, so a project with a
+// long history cannot make the page heavy. Whatever is not a well-formed record is left out rather than shown broken.
+const ROOM_FLOORS = 16, ROOM_CHAT = 30, ROOM_TICKETS = 12, ROOM_THREADS = 40, ROOM_LINES = 12, ROOM_WORDS = 2000;
+const roomText = (t, n = ROOM_WORDS) => (typeof t === 'string' ? t.slice(0, n) : '');
+const roomId = v => (typeof v === 'string' || typeof v === 'number') && String(v).length <= 120 ? String(v) : null;
+const roomAt = v => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+function roomView(floors, backstage) {
+  const list = (Array.isArray(floors) ? floors : []).filter(f => f && roomId(f.id) && typeof f.name === 'string').slice(0, ROOM_FLOORS).map(f => ({
+    ...f, name: roomText(f.name, 40),
+    chat: (Array.isArray(f.chat) ? f.chat : []).filter(m => m && roomId(m.id) && typeof m.text === 'string' && m.text).slice(-ROOM_CHAT)
+      .map(m => ({ id: roomId(m.id), role: m.role === 'user' ? 'user' : 'floor', text: roomText(m.text), at: roomAt(m.at),
+        ...(typeof m.who === 'string' && m.who ? { who: m.who.slice(0, 40) } : {}) })),
+    tickets: (Array.isArray(f.tickets) ? f.tickets : []).filter(t => t && roomId(t.id) && t.to === f.id && !t.self).slice(-ROOM_TICKETS)
+      .map(t => ({ id: roomId(t.id), from: roomId(t.from), to: f.id, text: roomText(t.text, 1000), why: roomText(t.why, 600),
+        status: roomText(t.status, 20), at: roomAt(t.at), ...(t.needsUser ? { needsUser: true } : {}),
+        ...(t.needsDetail ? { needsDetail: true } : {}), ...(t.needsMaterial ? { needsMaterial: true } : {}) })),
+  }));
+  const known = new Set(list.map(f => f.id));
+  const threads = (Array.isArray(backstage) ? backstage : []).filter(t => t && roomId(t.id) && known.has(t.floor)).slice(-ROOM_THREADS).map(t => ({
+    id: roomId(t.id), floor: t.floor, kind: roomText(t.kind, 20), at: roomAt(t.at), title: roomText(t.title, 120),
+    lines: (Array.isArray(t.lines) ? t.lines : []).filter(l => l && typeof l.text === 'string').slice(-ROOM_LINES)
+      .map(l => ({ who: roomText(l.who, 40), to: roomText(l.to, 40), text: roomText(l.text, 600), at: roomAt(l.at), tone: roomText(l.tone, 20) })),
+  }));
+  return { floors: list, backstage: threads };
+}
 
 function requestView(item, { planning = false, at = 0 } = {}) {
   const work = item.work || null;
@@ -1086,6 +1114,11 @@ class PhoneLink {
           }
           return view;
         }).reverse();
+        if (b.room === true) {   // the project's chat room (mobile/room.js): every floor's words, its 递单 and the 幕后 lines
+          let backstage = [];
+          try { backstage = a.backstageFor ? await a.backstageFor(folder || s.project?.folder) : []; } catch { /* the room shows without them */ }
+          return { items: views, ...roomView(floors, backstage) };
+        }
         return b.floor ? { items: views, floor: floors.find(f => f.id === b.floor) || null } : views;
       }
       case 'messages': {   // the project coordinator's side of the conversation: what was asked and its answers (no paths); of the
@@ -1394,5 +1427,5 @@ class PhoneLink {
   }
 }
 
-module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, documentView, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, needOf, assistantRoute, askAssistant, foundProject,
+module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, documentView, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, roomView, needOf, assistantRoute, askAssistant, foundProject,
   outlineView, workView, shotsView, projectId, PAIR_MINUTES };
