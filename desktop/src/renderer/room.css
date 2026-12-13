@@ -1,6 +1,6 @@
 /* 项目聊天室（2026-12-11，room.js）：各层说的话、层间递单、@ 选择器和决定卡片。颜色、圆角、动效都取 tokens.css。
    每类层一种颜色，只用在层号小方块和 @ 上：调研 金、研究 陶土、写作 蓝、开发 绿、运营 紫；项目总管用正文色。 */
-.room-floor, .room-at, .mention-item { --floor-c: var(--ink-soft); }
+.room-floor, .room-at, .mention-item, .mention-chip, .mention-chip-glide { --floor-c: var(--ink-soft); }
 .t-survey { --floor-c: var(--wait); }
 .t-research { --floor-c: var(--accent); }
 .t-writing { --floor-c: var(--pool-1); }
@@ -37,6 +37,24 @@
 .mention-item.on, .mention-item:hover { background: color-mix(in srgb, var(--floor-c) 11%, var(--soft)); }
 .mention-badge { display: grid; place-items: center; height: 22px; border-radius: var(--r-xs); font: 700 var(--fs-2xs)/1 var(--font-num); color: var(--panel); background: var(--floor-c); }
 .mention-note { font-size: var(--fs-xs); color: var(--muted); }
+
+/* @ 快捷签（2026-12-13）：输入框上方一排，总管和各层各一个；亮着的那个是这句话交给谁，底色从上一个签滑过来 */
+.mention-chips { position: relative; display: flex; gap: 4px; padding: 0 2px 6px; overflow-x: auto; scrollbar-width: none; }
+.mention-chips::-webkit-scrollbar { display: none; }
+.mention-chips[hidden] { display: none; }
+.mention-chip { position: relative; z-index: 1; flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px 0 4px;
+  border: 1px solid var(--line); border-radius: var(--r-pill); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs);
+  cursor: pointer; white-space: nowrap; }
+.mention-chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--floor-c) 45%, var(--line)); }
+.mention-chip.on { color: var(--floor-c); border-color: transparent; font-weight: 600; }
+.mention-chip:focus-visible { outline: 2px solid var(--floor-c); outline-offset: 1px; }
+.mention-chip-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 3px; border-radius: var(--r-pill);
+  font: 700 var(--fs-2xs)/1 var(--font-num); color: var(--panel); background: var(--floor-c); }
+.mention-chip.t-coord .mention-chip-badge { background: var(--text); }
+.mention-chip-glide { position: absolute; z-index: 0; top: 0; height: 26px; border-radius: var(--r-pill); pointer-events: none;
+  background: color-mix(in srgb, var(--floor-c) 14%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--floor-c) 40%, transparent); }
+.mention-chip-glide[hidden] { display: none; }
+.mention-chip-glide.t-coord { --floor-c: var(--text); }
 
 /* the decision card (2026-12-11 用户：照 Claude 的决定卡片；推荐也标清楚). One line per option: the option in bold, what happens
    under it; the recommended one carries 「推荐」 and the reason sits under the question; once chosen, that line keeps its tick. */
@@ -228,6 +246,8 @@
   .decision-card.room-card:not(.done):hover { box-shadow: var(--rim), var(--shadow-2, var(--shadow-1)); }
   #side-building .fl-floor.is-opening .fl-facade { animation: scene-open var(--motion-slow) var(--ease-out) both; }
   .mention-item { transition: background-color var(--motion-fast) var(--ease); }
+  .mention-chip { transition: color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease); }
+  .mention-chip-glide { transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
 }
 @keyframes room-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @keyframes room-name-in { from { opacity: 0; translate: -4px 0; } to { opacity: 1; translate: 0 0; } }
