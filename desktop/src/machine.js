@@ -211,16 +211,23 @@ function readMetrics(text) {
   const entityRows = Array.isArray(samples) && samples.some(row => row && (row.entityId ?? row.subjectId ?? row.biologicalReplicate) != null);
   const perSeed = raw.runs ?? raw.seeds ?? (entityRows ? null : raw.replicates ?? raw.samples);
   if (Array.isArray(perSeed)) {
-    const seen = new Set();
-    for (const row of perSeed.slice(0, 40)) {
-      if (!row || typeof row !== 'object' || !Number.isSafeInteger(row.seed) || seen.has(row.seed)) continue;
+    // A row may also name its group ({"group": "tuned", "seed": 0, ...}): the same seed in two groups is one seed with both groups'
+    // numbers, each under "<group>_<metric>" (3rd CartPole run: five seeds per group, the second group's rows were dropped).
+    const bySeed = new Map();
+    for (const row of perSeed.slice(0, 160)) {
+      if (!row || typeof row !== 'object' || !Number.isSafeInteger(row.seed)) continue;
+      const group = typeof row.group === 'string' && /^[A-Za-z0-9_.-]{1,30}$/.test(row.group) ? row.group : null;
+      if (!group && bySeed.has(row.seed)) continue;
       const source = row.metrics && typeof row.metrics === 'object' ? row.metrics : row;
-      const m = {};
-      for (const [k, v] of Object.entries(source).slice(0, 60)) if (k !== 'seed' && key(k) && typeof v === 'number' && Number.isFinite(v)) m[k] = v;
-      if (!Object.keys(m).length) continue;
-      seen.add(row.seed);
-      seedRuns.push({ seed: row.seed, metrics: m });
+      const m = bySeed.get(row.seed) || {};
+      for (const [k, v] of Object.entries(source).slice(0, 60)) {
+        if (k === 'seed' || !key(k) || typeof v !== 'number' || !Number.isFinite(v)) continue;
+        const name = group && !k.startsWith(group + '_') ? group + '_' + k : k;
+        if (key(name) && !(name in m)) m[name] = v;
+      }
+      if (Object.keys(m).length && bySeed.size < 40) bySeed.set(row.seed, m);
     }
+    for (const [seed, m] of bySeed) seedRuns.push({ seed, metrics: m });
     for (const k of new Set(seedRuns.flatMap(r => Object.keys(r.metrics)))) {
       const values = seedRuns.map(r => r.metrics[k]).filter(Number.isFinite);
       if (!(k in metrics) && values.length === seedRuns.length) metrics[k] = values.reduce((a, b) => a + b, 0) / values.length;
@@ -228,6 +235,11 @@ function readMetrics(text) {
   }
   if (!Object.keys(metrics).length && !Object.keys(curves).length && !Array.isArray(raw.trials)) throw new MachineError(METRICS_FILE + ' 里没有指标数据');
   const seed = Number.isFinite(raw.seed) ? raw.seed : null;   // kept for the round's record, when the script says it
+  // Numbers already summed up over several seeds ({"seeds": [0,1,2,3,4], "metrics": {"default_min_seed_return": ...}}): the seeds
+  // still count as independent runs even though their own values were not written (3rd CartPole run: five seeds per group read
+  // as one, and the statistics asked for more seeds).
+  const listed = [raw.seeds, raw.seed_list, raw.settings?.seeds].find(v => Array.isArray(v) && v.length && v.every(Number.isSafeInteger));
+  const seedsDeclared = listed && seedRuns.length < 2 ? [...new Set(listed)].slice(0, 40) : [];
   const assets = {};
   for (const [key, suffix] of [['checkpoint', /\.(pt|pth|ckpt|safetensors|onnx)$/i], ['config', /\.(ya?ml|toml|json)$/i]]) {
     if (typeof raw[key] === 'string' && safeInventoryPath(raw[key]) && suffix.test(raw[key])) assets[key] = raw[key];
@@ -238,6 +250,7 @@ function readMetrics(text) {
   return { metrics, curves, seed, ...assets, ...(settings ? { settings } : {}), ...(labels ? { labels } : {}),
     ...(Object.hasOwn(raw, 'controls') ? { controls: raw.controls } : {}),
     ...(Object.keys(replicates).length ? { replicates } : {}), ...(seedRuns.length > 1 ? { seedRuns } : {}),
+    ...(seedsDeclared.length > 1 ? { seedsDeclared } : {}),
     ...(raw.splits == null ? {} : { splits: require('./research-method').splitAudit(raw.splits) }),
     ...(Object.keys(precision).length ? {precision} : {}), ...(['D','S'].includes(raw.mode) ? {mode:raw.mode} : {}), ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
 }

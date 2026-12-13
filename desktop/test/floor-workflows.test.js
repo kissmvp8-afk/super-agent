@@ -269,8 +269,9 @@ test('literature FloorTickets without an open full text go back to the asking fl
   await tickets.retryDue(project, false, raw.retryAt + 1);
   assert.equal(raw.status, 'declined');
   assert.equal(raw.returned, true);
-  assert.match(deliveredText, /收单层退回补齐/);
-  assert.match(deliveredText, /开放全文/);
+  assert.match(deliveredText, /先退回来/);
+  assert.match(deliveredText, /没读到原文：https:\/\/doi\.org\/10\.1000\/closed-paper，离线时无法下载/);
+  assert.match(deliveredText, /换个检索方向/);
   // An earlier version left such tickets waiting for the person: they are settled between the floors now.
   Object.assign(raw, { status: 'asked', needsUser: true, needsMaterial: true, returned: false });
   await tickets.settleWaiting(project);

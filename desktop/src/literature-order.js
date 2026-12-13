@@ -184,6 +184,8 @@ function openSource(address) {
     }
     throw Error('请提供有效的 OpenReview 论文链接');
   }
+  const repo = githubSource(url);
+  if (repo) return repo;
   if (url.search) throw Error('请选择不带账号信息的开放获取原文');
   if (url.hostname === 'aclanthology.org' && /^\/[A-Za-z0-9._-]+\/?$/.test(url.pathname)) {
     const slug = url.pathname.replace(/^\/|\/$/g, '').replace(/\.pdf$/i, '');
@@ -203,7 +205,43 @@ function openSource(address) {
     return { url: url.href, download: url.href.replace('/abs/', '/pdf/') };
   if (url.hostname === 'www.ebi.ac.uk' && /^\/europepmc\/webservices\/rest\/PMC\d+\/fullTextXML$/.test(url.pathname))
     return { url: url.href, download: url.href };
-  throw Error('请提供开放获取原文，或把有权限的文献放进项目资料室');
+  throw Error('这个链接不是能直接读取的公开原文（能读 arXiv、DOI、PubMed Central、OpenReview、ACL、PMLR 和 GitHub 仓库）');
+}
+// A GitHub link is read from GitHub's plain-text copy, not the web page (the page is mostly menus and scripts, and the 3rd CartPole
+// run saw a repository link sent back unread). A repository or folder link reads its README; a file link reads that file.
+const GH_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
+const README_NAMES = ['README.md', 'readme.md', 'README.rst', 'README.txt', 'README'];
+function githubSource(url) {
+  if (url.hostname === 'raw.githubusercontent.com') {
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts.length < 4 || !parts.every(p => GH_NAME.test(p))) throw Error('请提供有效的 GitHub 文件链接');
+    return { url: 'https://github.com/' + parts[0] + '/' + parts[1] + '/blob/' + parts.slice(2).join('/'), download: 'https://raw.githubusercontent.com/' + parts.join('/'), title: parts[0] + '/' + parts[1] + ' ' + parts.slice(3).join('/'), github: parts[0] + '/' + parts[1] };
+  }
+  if (url.hostname !== 'github.com' && url.hostname !== 'www.github.com') return null;
+  const parts = url.pathname.split('/').filter(Boolean);
+  if (parts[1]) parts[1] = parts[1].replace(/\.git$/i, '');
+  if (parts.length < 2 || !parts.every(p => GH_NAME.test(p))) throw Error('请提供有效的 GitHub 仓库链接');
+  const [owner, name, kind, ref, ...rest] = parts;
+  const repo = owner + '/' + name, raw = 'https://raw.githubusercontent.com/' + repo + '/';
+  if (kind === 'blob' && ref && rest.length)
+    return { url: 'https://github.com/' + parts.join('/'), download: raw + ref + '/' + rest.join('/'), title: repo + ' ' + rest.join('/'), github: repo };
+  if (!kind || (kind === 'tree' && ref)) {
+    const dir = (kind ? ref : 'HEAD') + '/' + (rest.length ? rest.join('/') + '/' : '');
+    const [download, ...fallbacks] = README_NAMES.map(n => raw + dir + n);
+    return { url: 'https://github.com/' + parts.join('/'), download, fallbacks, title: repo + (rest.length ? ' ' + rest.join('/') : ''), github: repo };
+  }
+  // an issue, pull request, release or discussion: the page itself
+  return { url: 'https://github.com/' + parts.join('/'), download: 'https://github.com/' + parts.join('/'), github: repo };
+}
+// The first of a source's copies that opens. A GitHub repository's README has a few possible names.
+async function readFirst(read, s) {
+  let last;
+  for (const link of [s.download, ...(s.fallbacks || [])]) {
+    try { return await read(link, 0, true); }
+    catch (error) { last = error; if (error?.aborted || error?.retryable) break; }
+  }
+  if (s.github && !last?.retryable) throw Object.assign(Error('GitHub 上的「' + s.github + '」没读到说明文件（仓库可能是私有的、已改名或没有 README）'), { retryable: false });
+  throw last;
 }
 // Keep safe identifiers for a catalogue lookup. Never pass an unverified publisher URL to the downloader.
 function sourceHint(label) {
@@ -314,7 +352,7 @@ async function perform({
         s = record.doi ? await openDoi(record, fetcher) : record;
         doc = s.local
           ? { text: (await require('./paper-sources').resolveSources({ sources: [s.url] }, [folder, vault], null)).S1 || '' }
-          : await read(s.download, 0, true);
+          : await readFirst(read, s);
       }
     } catch (error) {
       // a paper found in a scholarly index still has its abstract: read that instead of giving the paper up
@@ -490,7 +528,7 @@ async function perform({
   const pending = () => named.filter(label => !notes.some(p => [p.link, p.requested].filter(Boolean).some(x => sourceKey(x) === sourceKey(label))));
   const limit = Math.min(10, Number.isInteger(order.limit) && order.limit > 0 ? order.limit : required || 1);
   for (const label of pending()) {
-    try { await take([openSource(label)], limit); }
+    try { await take([{ ...openSource(label), requested: label }], limit); }
     catch (error) { failed(error); }
   }
   const queries = [...new Set([order.search, order.alternative || (order.search || '').replace(/\s+AND\s+.+$/i, '').replace(/^(\w+(?:[ -]+\w+){2,})\s+\w+$/, '$1')].filter(Boolean))];
@@ -527,9 +565,10 @@ async function perform({
   }
   // what was searched, so the person sees the floor looked for itself before asking
   const searchedNote = queries.length ? '已用「' + queries.join('」「') + '」在' + ([...searched].slice(0, 8).join('、') + (searched.size > 8 ? ' 等 ' + searched.size + ' 个库' : '') || '文献库') + '检索。' : '';
-  if (pending().length) throw missing('指定的文献仍有原文未能读取：' + pending().slice(0, 4).join('、') + '。' + (problems[0] || '请补充可读原文或检索词'), retryable);
-  if (!notes.length) throw missing(problems.length && !searched.size ? '全文或文献库暂时读不到。' + problems[0] : searchedNote + '没有找到能核对原句的相关文献，请补充检索词、开放全文链接或本地资料', retryable);
-  if (required && notes.length < required) throw missing('本单已读 ' + notes.length + ' 篇，尚缺 ' + (required - notes.length) + ' 篇可核对的原文。' + searchedNote + '已保留摘录，可换检索词或补本地资料', retryable);
+  const firstProblem = problems[0] ? problems[0].replace(/[。.；;\s]+$/, '') : '';
+  if (pending().length) throw missing('指定的资料没读到原文：' + pending().slice(0, 4).join('、') + (firstProblem ? '，' + firstProblem : ''), retryable);
+  if (!notes.length) throw missing(problems.length && !searched.size ? '文献库暂时连不上，' + firstProblem : searchedNote + '没找到能核对原句的相关文献', retryable);
+  if (required && notes.length < required) throw missing('读到 ' + notes.length + ' 篇，还差 ' + (required - notes.length) + ' 篇能核对的原文。' + searchedNote + '已读的摘录都留着', retryable);
   return '已读 ' + notes.length + ' 篇' + (order.limit ? '（检索上限 ' + order.limit + ' 篇）' : '') + '。\n'
     + notes.map(p => p.title + ' ' + p.link + ' ' + p.result + (p.depth === '摘要' ? '（仅据摘要）' : '') + (p.gap ? '（缺证据：' + p.gap + '）' : p.checkedBy ? '' : '（未经核对，只能按原句理解）')).join('\n');
 }
@@ -542,6 +581,6 @@ async function readSurveySource(label) {
     return readOfficial(link);
   }
   if (source.doi) source = await openDoi(source);
-  return (await readOfficial(source.download || link, 0, true)).text;
+  return (await readFirst(readOfficial, { ...source, download: source.download || link })).text;
 }
 module.exports = { perform, search, openSource, sourceHint, openDoi, readSurveySource, requiredSources };

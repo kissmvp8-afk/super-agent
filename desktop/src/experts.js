@@ -13,7 +13,7 @@ const hash = (value) => createHash('sha256').update(String(value)).digest('hex')
 const checklist = (level, text, rule) => ({ level, text, rule });
 const guides = require('./guide-experts');
 const { RESEARCH_EXPERT_SEEDS } = require('./research-experts-seeds');
-const { mentions } = require('./expert-triggers');
+const { mentions, adviceApplies } = require('./expert-triggers');
 const SEEDS = [
   ...guides.seeds,
   ...RESEARCH_EXPERT_SEEDS,
@@ -384,6 +384,8 @@ class Experts {
         const detail = typeof reply?.note === 'string' ? lessonText(reply.note).slice(0, 160) : '';
         const why = p.name + ' · ' + c.text + (professional && reply?.note ? '：' + cleanReportText(reply.note).slice(0, 240) : '');
         if (c.level === 'advice') {
+          // a situational reminder the reviewer did not raise is left out where the situation is not in play
+          if (!(reply && reply.pass === false) && !adviceApplies(c.text, { goal, template })) continue;
           advice.push(why);
           suggestions.push(why);
           continue;

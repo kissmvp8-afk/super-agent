@@ -174,7 +174,7 @@ test('alternative searches reuse papers across catalogues and keep partial work 
   const deps={t,folder:os.tmpdir(),lookup:async q=>{queries.push(q);return q==='broader'?[{...one,url:one.url.replace('/abs/','/pdf/')},...(enough?[two]:[])]:[one];},
     read:async addr=>{reads.push(addr);return {text:addr + " " + quote};},
     offices:{call:async()=>JSON.stringify({title:'对照',data:'合成',method:'对照',result:quote,trust:'合成',relevance:'考虑',quote})}};
-  await assert.rejects(perform(deps),e=>e.needsMaterial && /已读 1 篇/.test(e.message));
+  await assert.rejects(perform(deps),e=>e.needsMaterial && /读到 1 篇/.test(e.message));
   assert.deepEqual(queries,['specific','broader']);assert.deepEqual(reads,['one']);
   enough=true;assert.match(await perform(deps),/已读 2 篇/);assert.deepEqual(reads,['one','two']);
 });
@@ -203,7 +203,7 @@ test('two different catalogue records with identical original text count as one 
   const t={order:{sources:[],search:'braking',limit:2,minimum:2},why:'比较方法'};
   await assert.rejects(perform({t,folder:os.tmpdir(),lookup:async()=>[1,2].map(n=>({url:'https://arxiv.org/abs/0000.0000'+n,download:'paper'+n})),
     read:async()=>({text:quote}),offices:{call:async()=>{extractions++; return JSON.stringify({method:'对照',data:'实测',result:quote,relevance:'选方向',trust:'台架',quote});}}}),
-    e=>e.needsMaterial && /已读 1 篇，尚缺 1 篇/.test(e.message));
+    e=>e.needsMaterial && /读到 1 篇，还差 1 篇/.test(e.message));
   assert.equal(extractions,1);
 });
 

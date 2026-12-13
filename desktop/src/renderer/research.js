@@ -402,6 +402,13 @@
         hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/),
         ...(draft.protocolId ? { protocol: protocolInput(protocols.find(p => p.id === draft.protocolId), savedFields[draft.protocolId]) } : {}) })));
       const bar = el('div', 'rs-actions'); bar.append(go);
+      // A grey button says why (3rd CartPole run: no training machine set, the button went grey without a word).
+      if (!manual && !draft.machine && !busy) {
+        const why = v.machines.length ? '先在上面选一台训练机，才能开跑' : '还没有训练机，加一台才能开跑';
+        go.title = why;
+        bar.append(el('span', 'note rs-why', why));
+        if (!v.machines.length && !addingMachine) bar.append(button('加一台训练机', 'link', () => { addingMachine = true; render(); }));
+      }
       card.append(bar);
       return card;
     }

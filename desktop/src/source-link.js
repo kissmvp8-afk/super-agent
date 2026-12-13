@@ -29,6 +29,8 @@ function sourceKey(label) {
   const pmc = name.match(/^https:\/\/(?:europepmc\.org\/articles\/|www\.ebi\.ac\.uk\/europepmc\/webservices\/rest\/|pmc\.ncbi\.nlm\.nih\.gov\/articles\/)(PMC\d+)(?:\/|$)/i);
   if (pmc) return pmc[1].toUpperCase();
   if (/^https:\/\/doi\.org\//i.test(name)) return name.toLowerCase();
+  const github = name.match(/^https:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+?)(?:\.git)?(\/[^?#]*?)?\/?(?:[?#].*)?$/i);
+  if (github) return 'github:' + (github[1] + '/' + github[2]).toLowerCase() + (github[3] || '').replace(/\/+$/, '');
   return /^https:/i.test(name) ? name : name.replace(/\.md$/i, '');
 }
 module.exports = { linkIn, doiOf, sourceKey };
