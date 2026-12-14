@@ -45,6 +45,9 @@ const { maximum } = require('./budget');
 const evidence = require('./research-evidence');
 const records = require('./research-records');
 const { words: noteWords } = require('./research-rooms');
+// a plan that only runs the same settings again with other seeds (the analyze step's newSeed, or said in words)
+const RERUN = /换(?:一批|一组|几个|个|些)?(?:新的?)?(?:随机)?种子|(?:同样|相同|原)(?:的)?(?:设置|配置|代码).{0,8}重跑|只(?:是)?重跑|复现(?:一次|一遍|实验)?$/;
+const CHANGES = /学习率|超参|参数|步数|网络|结构|奖励|改(?!变不)|调(?:整|大|小|高|低)|加入|换成|替换/;
 class ResearchError extends Error {}
 class AwaitingLiterature extends Error {}
 
@@ -75,6 +78,7 @@ const FORMATS = {
     + '"train": "训练命令", "eval": "python super_agent_eval.py", "notes": "看懂了什么、要用户确认什么", '
     + '"hypothesis": {"claim": "这次要验证的核心主张（一句话）", "falsification": "出现什么实测结果就说明主张不成立"}, '
     + '"components": ["方法里能单独去掉、用来做消融实验的关键部分（2～6 个短名）"], '
+    + '"groups": ["这次要比较的实验组短名，只用英文字母、数字、下划线，例如 baseline、tuned（2～8 个）"], '
     + '"collection": "只有靠问卷、湿实验、人工测量采集数据时才写 manual，否则省略", "instrument": "manual 时写每轮采什么、怎么采、一份样本是什么"}',
   change: '{"summary": "改了什么、为什么（不超过 500 字）", "files": ["改过的文件的相对路径"]}',
   review: '{"verdict": "ok", "problems": []}',
@@ -136,6 +140,7 @@ function normalizeRoadmap(v) {
   if (new Set(thresholds.map(t => t.key)).size !== thresholds.length) throw new ResearchError('路线图里有重复的指标');
   const hypothesis = hypothesisOf(v.hypothesis);
   const components = componentsOf(v.components);
+  const groups = groupsOf(v.groups);
   // Questionnaires, wet labs and hand measurements: no commands, each round waits for the person to enter a batch (research-records.js).
   const manual = v.collection === 'manual';
   if (manual && !thresholds.length) throw new ResearchError('实测录入的路线图要有指标门槛');
@@ -144,6 +149,7 @@ function normalizeRoadmap(v) {
     ...(manual ? { collection: 'manual', instrument: text(String(v.instrument || ''), 400, '采集方式') } : {}),
     ...(v.optimization == null || manual ? {} : { optimization: comparison.objective(v.optimization) }),
     ...(hypothesis ? { hypothesis } : {}), ...(components.length ? { components } : {}),
+    ...(groups.length && !manual ? { groups } : {}),
     ...(v.study == null ? {} : { study: require('./research-method').study(v.study) }) };
 }
 
@@ -157,6 +163,13 @@ function hypothesisOf(h) {
   return { id: reg.id, claim: reg.claim, falsification: reg.falsificationRule };
 }
 // The parts of the method that can each be switched off, for the ablation study before writing.
+// The groups the plan compares, prefilled into 「计划要测哪些组」 (fifth CartPole run: the field stayed empty for the person to guess).
+// Names follow the protocol's own rule (protocol-registry token) so confirming the roadmap never trips on them.
+function groupsOf(list) {
+  const names = (Array.isArray(list) ? list : []).filter(g => typeof g === 'string')
+    .map(g => g.trim().replace(/[\s-]+/g, '_').slice(0, 60)).filter(g => /^[\w.-]{1,60}$/.test(g));
+  return [...new Set(names)].slice(0, 8);
+}
 function componentsOf(list) {
   return [...new Set((Array.isArray(list) ? list : []).filter(c => typeof c === 'string').map(c => c.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40)).filter(Boolean))].slice(0, 8);
 }
@@ -254,7 +267,8 @@ function best(state) {
   if (state.roadmap?.optimization) return comparison.ranking(state)?.round || null;
   let top = state.rounds.find(r=>r.imported && r.n===state.resume?.n) || null;
   for (const r of state.rounds) {
-    if (r.ablationId || (r.step && r.step !== 'decided')) continue;
+    // a re-run of the same settings with other seeds shows how much seeds move the number, it is not a better method
+    if (r.ablationId || r.seedOnly || (r.step && r.step !== 'decided')) continue;
     if (r.verdict && !direction.rejected(r) && !r.expertProblems?.length && (top === null || better(r, top, state.roadmap?.thresholds || []))) top = r;
   }
   return top;
@@ -594,6 +608,7 @@ class Research extends FloorRuns {
     return { ...state,...office, methodology: { ...require('./research-method').methodology(state),
       compliance:design, mockReview:state.mockReviews?.at(-1) || null, audit:state.designAudit || {} },
       mockVenues:require('./research-mock-review').venues.map(v=>({ id:v.id, name:v.name })),
+      mockVenue:require('./research-mock-review').planVenue(state) || require('./research-mock-review').DEFAULT_VENUE,
       availableProtocols: registry.matchGoal(state.goal).map(registry.metadata), ask, quote, envelopeActive: envelopeOk, envelopeRoundMax: bound?.roundMax ?? null, running: this.running(request), next, best: top ? top.n : null,
       // Ending is offered whenever the floor is paused with a finished round to hand over; _finish still checks the review.
       canEnd: state.status !== 'done' && !state.publicationPending && state.rounds.some(r => r.step === 'decided' && r.verdict),
@@ -1150,7 +1165,7 @@ class Research extends FloorRuns {
   }
 
   _stuck(state, error) {
-    const words = String((error && error.message) || error || '出错了').slice(0, 600);
+    const words = require('./plain-words').plainWords(String((error && error.message) || error || '出错了').slice(0, 600));
     const r = state.rounds[state.rounds.length - 1];
     if (r && r.step !== 'stuck' && r.step !== 'decided') { r.stuckAt = r.step; r.step = 'stuck'; r.stuck = words; }
     state.ask = { kind: 'stuck', words };
@@ -1436,12 +1451,12 @@ class Research extends FloorRuns {
       const fresh = questions.filter(q => !prior.questions.some(old => same(old.text) === same(q.text)));
       if (fresh.length) {
         if (prior.questions.length + fresh.length > 8)
-          throw new ResearchError('已连续补查多批文献仍缺少关键证据：' + fresh[0].text + '。可在保留现有回单的基础上提出待验证实验或调整结论');
+          throw new ResearchError('已连续补查多批文献仍缺少关键证据：' + String(fresh[0].text).replace(/[。.\s]+$/, '') + '。可在保留现有回单的基础上提出待验证实验或调整结论');
         state.evidenceReview = { ...prior, questions: [...prior.questions, ...fresh], proposal: evidence.proposalSummary(raw) };
         this.save(state);
         throw new AwaitingLiterature();
       }
-      if (gap) throw new ResearchError('同一证据缺口已经补查，不能把未知当作事实：' + gap + '。可在保留记录的基础上提出待验证实验或调整结论');
+      if (gap) throw new ResearchError('同一证据缺口已经补查，不能把未知当作事实：' + String(gap).replace(/[。.\s]+$/, '') + '。可在保留记录的基础上提出待验证实验或调整结论');
       choices = evidence.decisions(raw, receipts);
       const claims = evidence.unsupportedClaims(receipts);
       if (claims.length) await this._claimCheck(state, provider, claims, { decisions: choices.map(c => ({ action: c.action, reason: c.reason })),
@@ -1574,6 +1589,21 @@ class Research extends FloorRuns {
     const step = templates.step(this.template, 'change');
     const problems = r.problems.length ? '上一次发现了下面的问题，请先改好：\n' + r.problems.map(p => '- ' + p).join('\n') : '';
     const exp = typeof this.experienceFor === 'function' ? (this.experienceFor(state.folder, [state.goal, r.title, r.plan, ...r.problems].filter(Boolean).join(' '), 'research') || '') : '';
+    // (5th CartPole run) a round that only re-runs the same settings with new seeds has nothing to write: the software hands the
+    // seed to the training script (SUPER_AGENT_SEED). Asking a lead for an execution order made it answer 「没有交回执行单」 and the
+    // person had to press 再试一次 twice. Such a round goes straight to running, recorded as a re-run.
+    if (r.plan?.newSeed === true && r.n > 0 && !r.ablationId && !r.comparison && !r.problems.length) {
+      r.nextSeed = Number.isInteger(r.nextSeed) ? r.nextSeed : freshSeed(state, r);
+      const commit = await ws.commit('第 ' + r.n + ' 轮：' + r.title + '（换种子重跑）');
+      delete r.seedReplications; delete r.seedIgnored;
+      r.change = { summary: '设置和代码都不变，换随机种子 ' + r.nextSeed + ' 重跑', commit, by: 'app' };
+      r.seedOnly = true;
+      r.review = { verdict: 'ok', problems: [], by: 'app' };
+      r.problems = [];
+      r.step = 'run';
+      this._log(state, { who: 'app', step: 'change', text: r.change.summary });
+      return;
+    }
     const prompt = this._prompt('change', this._vars(state, r, { problems }), r.n === 0 ? step.say_baseline : null) + exp;
     let report;
     if(this.manager?.orders){
@@ -1601,6 +1631,22 @@ class Research extends FloorRuns {
     }
     if (questions.length) state.evidenceReview = { step:'review', questions, proposal:result.summary };
     const commit = await ws.commit('第 ' + r.n + ' 轮：' + r.title);
+    // (5th CartPole run) the AI said it changed two files and changed none; the reviewer only saw 「（没有改文件）」. A round that is
+    // meant to change something and changed no file goes straight back, and the review AI is not asked; a round that only re-runs
+    // with new seeds (newSeed) changes nothing by design and is marked as a re-run, never as progress.
+    const touched = String(await ws.git(['diff', '--name-only', oldHead, commit])).split('\n').filter(Boolean).length;
+    const planWords = [r.plan?.title, r.plan?.what, r.title].filter(Boolean).join(' ');
+    const rerun = r.plan?.newSeed === true || (RERUN.test(planWords) && !CHANGES.test(planWords.replace(RERUN, '')));
+    if (!touched && r.n > 0 && !r.ablationId && !rerun) {
+      this.manager?.grade?.(state.folder, state.request + '-round-' + r.n, 'execution', { provider, model }, 'failure');
+      r.returns += 1;
+      const said = noteWords(result.summary).slice(0, 120);
+      this._log(state, { who: 'app', step: 'change', text: '说改了文件，实际一个也没改，退回重写' });
+      if (r.returns >= (this.loop.review_returns || 3)) throw new ResearchError('改代码那一步交回了 ' + r.returns + ' 次，一个文件都没改' + (said ? '（AI 说：' + said + '）' : ''));
+      r.problems = ['上一次交回时说' + (said ? '「' + said + '」' : '改好了') + '，但工作副本里一个文件都没有变。请真正改动文件后再交回。'];
+      return;
+    }
+    if (!touched && rerun) r.seedOnly = true; else delete r.seedOnly;
     delete r.seedReplications;
     delete r.seedIgnored;
     if (r.comparison) {
@@ -2100,7 +2146,12 @@ class Research extends FloorRuns {
           // a side whose number is a sum over several seeds with no seed's own value: more seeds would not help, per-seed rows would
           const summedOver = (round, vals) => vals.length < 2 ? round.data?.seedsDeclared?.length || (round.data?.seedRuns?.length > 1 ? round.data.seedRuns.length : 0) : 0;
           const sb = summedOver(baseRound, bVals), st = summedOver(r, tVals);
-          if (r.baselineComparison[t.key].ok && (sb > 1 || st > 1)) r.baselineComparison[t.key].summed = { baseline: sb, treatment: st };
+          if (r.baselineComparison[t.key].ok && (sb > 1 || st > 1)) {
+            r.baselineComparison[t.key].summed = { baseline: sb, treatment: st };
+            // the verdict the critique and the paper read: not 「至少各需 2 个随机种子」 when both sides ran five
+            r.baselineComparison[t.key].verdict = '第 0 轮' + (sb > 1 ? '是 ' + sb + ' 个种子汇总后的一个数' : '只有 1 个种子') + '，这一轮'
+              + (st > 1 ? '是 ' + st + ' 个种子汇总后的一个数' : '只有 1 个种子') + '，没有逐种子数值，算不出统计显著性（差 ' + Number(Math.abs(r.baselineComparison[t.key].delta).toFixed(4)) + '）';
+          }
         }
       }
     }

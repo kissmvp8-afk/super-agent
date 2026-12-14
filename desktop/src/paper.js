@@ -142,6 +142,11 @@ function evidence(floors, folder, id, research) {
             return units?.length ? [[key,units]] : seeds.length>1 ? [[key,seeds]] : [];
           })),
           seed: r.trace?.seed ?? null,
+          // (5th CartPole run) the writing floor never saw the per-seed numbers nor the comparison with round 0
+          ...(r.data.seedRuns?.length > 1 ? { seedRuns: r.data.seedRuns.slice(0, 40) } : {}),
+          ...(r.data.seedsDeclared?.length > 1 ? { seedsDeclared: r.data.seedsDeclared } : {}),
+          ...(r.baselineComparison && Object.keys(r.baselineComparison).length ? { baselineComparison: r.baselineComparison } : {}),
+          ...(r.seedOnly ? { seedOnly: true } : {}),
           ...(r.statistics ? { statistics: r.statistics } : {}),
           ...(r.statisticsByMetric ? { statisticsByMetric: r.statisticsByMetric } : {}),
         }));
@@ -154,11 +159,12 @@ function evidence(floors, folder, id, research) {
       for (const [key, v] of Object.entries(setUp?.data.settings || {}))
         settingFacts.push([name + '的实验设定：' + (v.label || key) + '为 ' + v.value + (v.unit || ''),
           { type: 'setting', request: req, round: setUp.n, key, unit: v.unit || '', scope: '实验设定', origin: 'machine' },
-          (many ? name + '的' : '') + (v.label || key) + '为 ' + v.value + (v.unit || '')]);
+          // 「环境步预算 30000 步」 reads right both as 「采用…」 and as 「在…的限制下」
+          (many ? name + '的' : '') + (v.label || key) + ' ' + v.value + (v.unit ? ' ' + v.unit : '')]);
       for (const r of rounds)
         for (const [key, value] of Object.entries(r.metrics)) {
           const t = thresholds.find((t) => t.key === key), named = r.labels?.[key];
-          const metricLabel = t?.label || named?.label || key, metricUnit = t?.unit || named?.unit || '';
+          const metricLabel = t?.label || named?.label || key, metricUnit = require('./metric-names').unitOf(t?.unit || named?.unit || '', metricLabel);
           // A manual batch names its record id in the fact itself, so a reader of the paper can find the raw table it came from.
           const recordNote = r.record ? '（实测记录 ' + r.record.id + '，' + manualKinds[r.record.kind] + '，' + r.record.units + ' 个独立样本的均值）' : '';
           const round = (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '');
@@ -291,7 +297,10 @@ const STRUCTURAL_NUMBERS = new RegExp([
   '[一两二三四五]\\s*(?:轮|次)\\s*(?=实验|测试|复现|对照|评估|训练|运行|都|中|里|的)',
 ].join('|'), 'g');
 
-function checkBody(body, data) {
+// Chapters that build on other people's work must cite the survey floor; a chapter on this study's own experiments, results or
+// method reports measurements ({{F}}) and need not (5th CartPole run: 「实验」 was refused for having no survey citation).
+const OWN_WORK = /实验|结果|评估|方法|设置|设定|结论|摘要|消融|复现|experiment|result|evaluation|method|setup|conclusion|abstract|ablation/i;
+function checkBody(body, data, title = '') {
   if (typeof body !== 'string' || !body.trim() || body.length > 14000) throw new Error('本章正文缺失或过长');
   const withoutMath = body.replace(MATH_SPAN, (span, _m, at) => {
     if (!safeMathSpan(span)) throw new Error('公式里只能写符号和小整数（不能有实测数值、百分比或少见的 TeX 命令）；实验数值请用 {{F编号}} 引用');
@@ -320,7 +329,7 @@ function checkBody(body, data) {
     const spot = proseCheck.slice(Math.max(0, at - 8), at + token.length + 8).replace(/\s+/g, ' ').trim();
     throw new Error('发现手写的数字或无效引用：「' + spot + '」里的「' + token.trim() + '」。请把实验数值改为对应的 {{F编号}} 实测记录；样本数、折数、超参数等设定用「实验设定」类的 {{F编号}}');
   }
-  if (data.sources.length && !refs(body).length) throw new Error('本章需要引用调研层的出处');
+  if (data.sources.length && !refs(body).length && !OWN_WORK.test(String(title || ''))) throw new Error('本章需要引用调研层的出处');
   return body.trim();
 }
 function checkReview(review, body, data) {
@@ -345,8 +354,12 @@ function checkReview(review, body, data) {
 }
 // How a fact reads inside the paper: its prose words when the evidence has them, else the fact itself (papers made before).
 const factWords = (data, id) => data.prose?.[id] ?? data.facts[id];
+// (5th CartPole run) 「在 {{F3}} 的限制下」 read 「在 环境步预算为 30000步 的限制下」: a fact sits in a Chinese sentence without the
+// spaces the writer typed around its marker.
+const snug = body => String(body).replace(/([\u4e00-\u9fff，。、；：（])[ \t]+(\{\{F\d+\}\})/g, '$1$2')
+  .replace(/(\{\{F\d+\}\})[ \t]+(?=[\u4e00-\u9fff，。、；：）])/g, '$1');
 function readable(body, data) {
-  return body.replace(/\{\{(F\d+)\}\}/g, (_, id) => factWords(data, id)).replace(/\[\[(S\d+)\]\]/g, (_, id) => '[' + id + ']');
+  return snug(body).replace(/\{\{(F\d+)\}\}/g, (_, id) => factWords(data, id)).replace(/\[\[(S\d+)\]\]/g, (_, id) => '[' + id + ']');
 }
 const token = /(\$\$[\s\S]{1,1200}?\$\$|\$(?!\s)[^$\n]{1,400}?(?<!\s)\$|\{\{F\d+\}\}|\[\[S\d+\]\])/g;
 const texChars = {
@@ -368,7 +381,7 @@ const tex = (value) =>
     .replace(/[\\{}$&#%_~^<>]/g, (c) => texChars[c])
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
 function texBody(body, data, escape = tex) {
-  return body
+  return snug(body)
     .split(token)
     .map((part) => {
       if (part.startsWith('[[')) return '\\cite{' + part.slice(2, -2) + '}';
@@ -593,7 +606,7 @@ function filesFor(s) {
   const experiment = sections.findIndex((c) => /实验|结果|评估|experiment|results|evaluation/i.test(c.title));
   let appendixStarted = false;
   for (const [i, c] of sections.entries()) {
-    checkBody(c.body, data);
+    checkBody(c.body, data, c.title);
     if (!c.author || !c.reviewer || c.author === c.reviewer) throw new Error('「' + c.title + '」还没有完成独立复核');
     const problem = checkReview({ pass: c.reviewPass ?? c.pass ?? true, note: c.review, sourceChecks: c.sourceChecks }, [c.body,...(c.captions||[])].join('\n'), data);
     if (problem) throw new Error('「' + c.title + '」的引文需要重新核查：' + problem);

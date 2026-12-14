@@ -56,7 +56,7 @@ function correctEvidence(s, input) {
   const c = s.paper?.sections[s.paper.index];
   if (!c?.proof || c.proof.decision === 'ALLOW' || s.status !== 'waiting') throw new Error('这一章没有待核实的正文');
   if (!scanPromptInjection(input.body).clean) throw Error('PROMPT_INJECTION · 请先清除正文中的隐藏或诱导指令');
-  const body = paper.checkBody(input.body, s.paper.evidence);
+  const body = paper.checkBody(input.body, s.paper.evidence, c.title);
   if (typeof input.title === 'string' && input.title.trim() && input.title.length <= 300) s.paper.title = input.title.trim();
   if (Array.isArray(input.captions) && input.captions.every(t => typeof t === 'string' && t.length <= 300)) c.captions = input.captions.slice(0, 8);
   c.previousBody ||= c.body;
@@ -291,7 +291,7 @@ async function advance(engine, s, signal) {
         if (!c.previousBody && c.existing?.body) c.previousBody = c.existing.body;
         // Keep the original bytes of an unsafe draft for the blocking verdict, before checkBody trims the text.
         const unsafe = typeof answer.body === 'string' && !scanPromptInjection(answer.body).clean;
-        c.body = unsafe ? answer.body : paper.checkBody(answer.body, p.evidence);
+        c.body = unsafe ? answer.body : paper.checkBody(answer.body, p.evidence, c.title);
         delete c.argument;
         if (answer.argument != null) c.argument = require('./research-method').argument(answer.argument, p.evidence);
         if(Array.isArray(answer.captions)) c.captions=answer.captions.filter(t=>typeof t==='string'&&t.length<=300).slice(0,8);

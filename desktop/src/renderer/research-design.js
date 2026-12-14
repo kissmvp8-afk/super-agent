@@ -126,6 +126,7 @@
   function research(box, { v, api, request, act, state }) {
     const pane = details('立项预审、功效与预注册', state, 'openDesign'),
       audit = v.methodology?.audit || {};
+    if (state.venue == null && v.mockVenue) state.venue = v.mockVenue;
     const venue = select(
       pane,
       '预审轨道',

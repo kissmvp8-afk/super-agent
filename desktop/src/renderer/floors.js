@@ -804,11 +804,15 @@
         b.setAttribute('aria-pressed', String(data.selected === f.id));
         const text = el('span', 'fl-text');
         const name = el('span', 'fl-name');
-        name.append(el('b', '', f.name), el('span', 'fl-chip', f.templateName), el('span', 'fl-state', STATE[f.state] || ''));
-        const what = el('span', 'fl-what', floorWords(f));
+        // (5th CartPole run) a project with nothing in it yet keeps a placeholder floor; it read 「1F 开发层 待建」 before the project card
+        // was even confirmed, for a research project. Until a request lands, it is just the empty lot.
+        const lot = f.virtual && !(f.requests || []).length;
+        if (lot) name.append(el('b', '', '还没有楼层'));
+        else name.append(el('b', '', f.name), el('span', 'fl-chip', f.templateName), el('span', 'fl-state', STATE[f.state] || ''));
+        const what = el('span', 'fl-what', lot ? '跟项目总管说要做什么，楼层会自己建起来' : floorWords(f));
         if (f.goal) what.title = f.goal;
         text.append(name, what);
-        b.append(el('span', 'fl-level', f.level + 'F'), text);
+        b.append(el('span', 'fl-level', lot ? '' : f.level + 'F'), text);
         b.addEventListener('click', () => onSelect(data.selected === f.id ? null : f.id));
         head.append(b);
 
@@ -816,7 +820,7 @@
         if (shut && hasAlert) head.append(el('span', 'fl-fold-alert', '等你确认'));
         else if (shut && working && f.state !== 'shell') head.append(el('span', 'fl-fold-busy', '在做'));
         else if (shut && f.state === 'done') head.append(el('span', 'fl-fold-done', '✓ 做完了'));
-        else if (shut && f.state === 'shell') head.append(el('span', 'fl-fold-idle', '待建'));
+        else if (shut && f.state === 'shell' && !lot) head.append(el('span', 'fl-fold-idle', '待建'));
         head.append(foldButton(String(f.id), f.level + 'F ' + f.name, shut));
 
         // 办公室 and 拆掉 are said to the assistant now (「看看研究层办公室」「拆掉写作层」)

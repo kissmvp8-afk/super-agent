@@ -450,9 +450,9 @@ class Documents extends FloorRuns {
       delete s.surveySearch;
     }
     if ((s.surveySearchHistory || []).some(q => same(q) === same(question)))
-      throw Error('已经补查过这个问题，仍缺少支持结论的证据：' + question + '。已保留原文和反馈，可调整查证方向或将其列为待实验验证');
+      throw Error('已经补查过这个问题，仍缺少支持结论的证据：' + String(question).replace(/[。.\s]+$/, '') + '。已保留原文和反馈，可调整查证方向或将其列为待实验验证');
     if ((s.surveySearchHistory || []).length >= 6)
-      throw Error('已连续补查 6 个问题仍缺少关键证据：' + question + '。已保留现有原文和反馈，请人工确认方向或先进入受控验证');
+      throw Error('已连续补查 6 个问题仍缺少关键证据：' + String(question).replace(/[。.\s]+$/, '') + '。已保留现有原文和反馈，请人工确认方向或先进入受控验证');
     s.surveySearch ??= { question };
     this.save(s);
     const ticket = await this.manager.literature(s, { text: s.surveySearch.question, why: '核对调研方向后再交给下一层' });
@@ -473,7 +473,7 @@ class Documents extends FloorRuns {
       return false;
     }
     s.surveySearch.used = true;
-    s.feedback = s.surveySearch.question + '。请根据已经送达的原文重新比较，并引用回单里的出处。已补查：' + JSON.stringify(s.surveySearchHistory || [])
+    s.feedback = String(s.surveySearch.question).replace(/[。.\s]+$/, '') + '。请根据已经送达的原文重新比较，并引用回单里的出处。已补查：' + JSON.stringify(s.surveySearchHistory || [])
       + '。可以提出新的关键查证问题；不要换个说法重复索要同一份材料。';
     this.save(s);
     return true;
@@ -520,6 +520,7 @@ class Documents extends FloorRuns {
         const prompt = (survey ? require('./research-guidance').METHODS + '\n' : '') + templates.say(t, s.step, { goal: s.goal, stairs: this.context(s.folder, id),
           feedback: s.feedback, draft: JSON.stringify(s.draft || {}) }) + extraNotes + this.manager.context(s.folder, id)
           + (records.length ? '\n实际读到的原文，按 S 编号核对：' + JSON.stringify(records) : '')
+          + (s.step === 'review' && s.reviewRedo ? '\n上一次复核没有做完：' + s.reviewRedo + '。这次请补全再给结论。' : '')
           + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
         const exclude = s.step === 'review' ? [s.author] : [];
@@ -566,8 +567,16 @@ class Documents extends FloorRuns {
               continue;
             }
             if (checks) s.draft.checks = checks;
-            else { parsed.pass = false; parsed.note = '请逐个方案给出可核对的原句和适用范围，再判断是否值得投入'; }
+            else if ((s.reviewRedos || 0) < 2) {
+              // (5th CartPole run) the reviewer had not checked each option; that went back to the drafter as if the draft were
+              // wrong, three drafts later 「三稿仍未通过复核」. The reviewer finishes its own check; the draft is not rewritten.
+              s.reviewRedos = (s.reviewRedos || 0) + 1;
+              s.reviewRedo = '请逐个方案给出能在原文里核对的原句（checks 里每个方案一条）和适用范围';
+              this.save(s);
+              continue;
+            } else { parsed.pass = false; parsed.note = '复核两次都没能逐个方案核对原句，请起草方把每个方案的出处写得更具体'; }
           }
+          delete s.reviewRedo; delete s.reviewRedos;
           s.feedback = words(parsed.note); s.reviewer = provider;
           if (!parsed.pass && s.feedback) {
             (s.reviewHistory ??= []).push({ draft: s.drafts, note: s.feedback, at: Date.now() });
@@ -590,7 +599,7 @@ class Documents extends FloorRuns {
       s.status = 'done'; s.doneAt = Date.now(); this.save(s);
     } catch (e) {
       s.status = signal.aborted ? 'idle' : 'waiting';
-      s.error = signal.aborted ? null : e instanceof SyntaxError ? '报告格式不完整，请从这一步重试' : e.message;
+      s.error = signal.aborted ? null : e instanceof SyntaxError ? '报告格式不完整，请从这一步重试' : require('./plain-words').plainWords(e.message);
       this.save(s);
     }
   }

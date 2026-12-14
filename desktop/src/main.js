@@ -4398,6 +4398,10 @@ async function searchScholar(query, n, from, signal, stopFloor) {
   const fp = require('./field-papers');
   const pane = browserPane();
   const controller = new AbortController();
+  // Opened only for this background search: a Scholar page that fails must not leave an error window in front of the person
+  // mid-survey (fifth CartPole run). The floor's mail already says it switched to the other libraries.
+  const openedHere = !pane.isOpen();
+  let found = false;
   browserRun = { controller, scholar: true, stopFloor };
   try {
     await pane.show({ focus: false });
@@ -4434,9 +4438,11 @@ async function searchScholar(query, n, from, signal, stopFloor) {
     }
     if (!page) throw failed('Google Scholar 页面读不出结果', 'Google Scholar 页面读不出结果。');
     if (page.consent) throw failed('Google Scholar 要先在浏览器小窗里同意 Cookie 条款', 'Google Scholar 要先在浏览器小窗里同意 Cookie 条款。');
+    found = true;
     return fp.fromScholar(page.items || [], from).slice(0, n);
   } finally {
     pane.set({ doing: '' });
+    if (openedHere && !found && pane.isOpen() && !pane.state.busy) try { pane.win.close(); } catch { /* already closing */ }
     browserRun = null;
   }
 }

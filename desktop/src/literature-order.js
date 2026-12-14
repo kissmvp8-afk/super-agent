@@ -174,8 +174,11 @@ function openSource(address) {
   } catch {
     throw Error('文献单需要有效的网址');
   }
-  if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.port)
+  if (url.protocol !== 'https:' || url.username || url.password || url.port)
     throw Error('请选择不带账号信息的开放获取原文');
+  // GitHub before the hash and query checks: a link to lines (#L10-L40) or ?plain=1 is still the same file
+  if (/^(?:www\.)?github\.com$|^raw\.githubusercontent\.com$/.test(url.hostname)) return githubSource(url, address);
+  if (url.hash) throw Error('请选择不带账号信息的开放获取原文');
   if (url.hostname === 'openreview.net' && /^\/(?:forum|pdf)$/.test(url.pathname)) {
     const id = url.searchParams.get('id');
     const keys = [...url.searchParams.keys()];
@@ -184,8 +187,6 @@ function openSource(address) {
     }
     throw Error('请提供有效的 OpenReview 论文链接');
   }
-  const repo = githubSource(url);
-  if (repo) return repo;
   if (url.search) throw Error('请选择不带账号信息的开放获取原文');
   if (url.hostname === 'aclanthology.org' && /^\/[A-Za-z0-9._-]+\/?$/.test(url.pathname)) {
     const slug = url.pathname.replace(/^\/|\/$/g, '').replace(/\.pdf$/i, '');
@@ -208,13 +209,18 @@ function openSource(address) {
   throw Error('这个链接不是能直接读取的公开原文（能读 arXiv、DOI、PubMed Central、OpenReview、ACL、PMLR 和 GitHub 仓库）');
 }
 // A GitHub link: github-source.js (README, file, issue or pull request, release; a private repository through the person's account).
-const { githubSource, readGithub } = require('./github-source');
+const { githubSource, readGithub, fileText } = require('./github-source');
 // The first of a source's copies that opens. A GitHub repository's README has a few possible names.
 async function readFirst(read, s, fetcher = fetch) {
   if (!s.download && s.github) return readGithub(s, { fetcher });
   let last;
   for (const link of [s.download, ...(s.fallbacks || [])]) {
-    try { return await read(link, 0, true); }
+    try {
+      const doc = await read(link, 0, true);
+      // a GitHub file is read whole (not cut like a paper) and only then narrowed to the lines that matter
+      if (s.file && s.github) return { text: fileText(Buffer.isBuffer(doc?.body) ? doc.body.toString('utf8') : doc?.text ?? doc, s) };
+      return doc;
+    }
     catch (error) { last = error; if (error?.aborted || error?.retryable) break; }
   }
   // GitHub's public copy did not open: a private repository can still open through the account signed in to in the app

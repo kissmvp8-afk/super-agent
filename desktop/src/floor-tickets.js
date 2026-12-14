@@ -251,7 +251,7 @@ class FloorTickets {
     this.changed(folder);
   }
   receipt(folder, f, t) {
-    const line = (t.from && t.from === t.to ? '本层补查「' : '递单「') + t.text + '」：' + (t.result || t.decision);
+    const line = require('./plain-words').plainWords((t.from && t.from === t.to ? '本层补查「' : '递单「') + t.text + '」：' + (t.result || t.decision));
     if (!f.mail?.some((m) => m.key === t.id && m.text === line))
       (f.mail ??= []).push({ key: t.id, text: line, at: Date.now() });
     this.change(folder);

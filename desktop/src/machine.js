@@ -243,7 +243,11 @@ function readMetrics(text) {
       ? Object.entries(o).filter(([k, v]) => /^per_seed_[A-Za-z0-9_.-]{1,50}$/.test(k) && v && typeof v === 'object') : []).slice(0, 12);
     const bySeed = new Map();
     const seedOf = s => { const n = Number(String(s).replace(/^seed[_-]?/i, '')); return Number.isSafeInteger(n) ? n : null; };
-    const pairs = t => Array.isArray(t) ? (listed && t.length === listed.length ? t.map((v, i) => [listed[i], v]) : []) : Object.entries(t).map(([s, v]) => [seedOf(s), v]);
+    // a list entry may itself name its seed: [{"seed": 42, "value": 498.2}] (also "mean", or the metric's own name)
+    const entry = (v, metric) => v && typeof v === 'object' && !Array.isArray(v) ? [seedOf(v.seed), [v.value, v.mean, v[metric], v.eval_mean, v.return].find(x => typeof x === 'number')] : null;
+    const pairs = (t, metric) => Array.isArray(t)
+      ? (t.length && t.every(v => entry(v, metric)?.[0] != null) ? t.map(v => entry(v, metric)) : listed && t.length === listed.length ? t.map((v, i) => [listed[i], v]) : [])
+      : Object.entries(t).map(([s, v]) => [seedOf(s), v]);
     for (const [name, table] of tables) {
       const metric = name.slice('per_seed_'.length);
       const flat = Array.isArray(table) || Object.values(table).every(v => typeof v === 'number');
@@ -251,7 +255,7 @@ function readMetrics(text) {
         if (!t || typeof t !== 'object' || (group !== null && !/^[A-Za-z0-9_.-]{1,30}$/.test(group))) continue;
         const k = group ? group + '_' + metric : metric;
         if (!key(k)) continue;
-        for (const [seed, v] of pairs(t)) {
+        for (const [seed, v] of pairs(t, metric)) {
           if (seed === null || typeof v !== 'number' || !Number.isFinite(v)) continue;
           if (!bySeed.has(seed)) { if (bySeed.size >= 40) continue; bySeed.set(seed, {}); }
           bySeed.get(seed)[k] = v;
@@ -278,7 +282,10 @@ function readMetrics(text) {
     if (typeof raw[key] === 'string' && safeInventoryPath(raw[key]) && suffix.test(raw[key])) assets[key] = raw[key];
   }
   const settings = readSettings(raw.settings);
-  const labels = readLabels(raw.labels, metrics);
+  // a metric the script did not name gets a readable name when every part of its key is a known word (metric-names.js)
+  const named = readLabels(raw.labels, metrics) || {};
+  for (const k of Object.keys(metrics)) if (!named[k]) { const label = require('./metric-names').readableName(k); if (label) named[k] = { label }; }
+  const labels = Object.keys(named).length ? named : null;
   const precision = Object.fromEntries(Object.keys(metrics).filter(k => Number.isFinite(raw.precision?.[k]) && raw.precision[k] > 0).map(k => [k,raw.precision[k]]));
   return { metrics, curves, seed, ...assets, ...(settings ? { settings } : {}), ...(labels ? { labels } : {}),
     ...(Object.hasOwn(raw, 'controls') ? { controls: raw.controls } : {}),

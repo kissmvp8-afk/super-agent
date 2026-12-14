@@ -627,7 +627,7 @@
       s.venueId ||
         doc.paper.rebuttal?.venueId ||
         { nature: 'nature-flagship', ieee: 'ieee-transactions', iclr: 'iclr-2026' }[doc.paper.format] ||
-        doc.paper.format
+        (o.venues.some(([id]) => id === doc.paper.format) ? doc.paper.format : o.defaultVenue)
     );
     const journals = fold('选刊尽调与预印本', 'journals'),
       cover = fold('一页投稿信', 'cover'),
