@@ -50,20 +50,23 @@ class QuotaUsage {
     return token;
   }
 
-  // After the run: a reading taken after it started. Records one observation per window that can be attributed.
-  end(token, reading, { model = null, effort = null, mode = 'plan', ok = true } = {}) {
+  // After the run: a reading taken after it started. Records one observation per window that can be attributed, with how long the
+  // run took (finishedAt: when it ended, before the fresh reading was fetched; else now), so a run's share can be put per minute.
+  end(token, reading, { model = null, effort = null, mode = 'plan', ok = true, finishedAt = null } = {}) {
     if (!token) return [];
     this.open?.delete(token);
     this.active.set(token.provider, Math.max(0, (this.active.get(token.provider) || 1) - 1));
     const after = snapshot(reading);
     if (token.shared || !ok || !token.before || !after || !(after.at > token.startedAt)) return [];
     const added = [];
+    const end = Number.isFinite(finishedAt) && finishedAt >= token.startedAt ? finishedAt : this.now();
+    const minutes = Math.round((end - token.startedAt) / 6000) / 10;
     for (const [label, w] of Object.entries(after.windows)) {
       const b = token.before.windows[label];
       if (!b || b.resetsAt !== w.resetsAt || (w.resetsAt && w.resetsAt <= after.at)) continue;   // reset in between: not attributable
       const used = b.left - w.left;
       if (!(used >= -ROUNDING)) continue;   // a jump up without a reset: something else happened
-      added.push({ at: this.now(), provider: token.provider, model, effort, mode, label, used: Math.max(0, used) });
+      added.push({ at: this.now(), provider: token.provider, model, effort, mode, label, used: Math.max(0, used), ...(minutes > 0 ? { minutes } : {}) });
     }
     if (!added.length) return [];
     const oldest = this.now() - KEEP_DAYS * DAY;
@@ -85,6 +88,32 @@ class QuotaUsage {
     const at = q => seen[Math.min(seen.length - 1, Math.max(0, Math.round(q * (seen.length - 1))))];
     return { lo: Math.max(0, at(0.25) - ROUNDING), hi: at(0.75) + ROUNDING, n: seen.length };
   }
+
+  // Points of a window one MINUTE of this AI and model takes, whatever the effort or mode, for dispatch (costs.js quotaBurn): the
+  // middle of the runs that say how long they took, in the window that runs out fastest. null below MIN_OBSERVATIONS such runs.
+  // Observations from before runs were timed carry no minutes and are left out (that includes every one the 11-26 correction scales).
+  perMinute(provider, model = null) {
+    const byLabel = new Map();
+    for (const o of this.list) {
+      if (o.provider !== provider || (o.model ?? null) !== (model ?? null) || !(o.minutes > 0)) continue;
+      (byLabel.get(o.label) || byLabel.set(o.label, []).get(o.label)).push(o.used / o.minutes);
+    }
+    let best = null;
+    for (const values of byLabel.values()) {
+      if (values.length < MIN_OBSERVATIONS) continue;
+      values.sort((a, b) => a - b);
+      const mid = values.length % 2 ? values[(values.length - 1) / 2] : (values[values.length / 2 - 1] + values[values.length / 2]) / 2;
+      if (!best || mid > best.value) best = { value: mid, n: values.length };
+    }
+    return best;
+  }
+
+  // The AI and model pairs with a perMinute figure, for comparing them (costs.js).
+  measured() {
+    const seen = new Map();
+    for (const o of this.list) if (o.minutes > 0) seen.set(o.provider + ' ' + (o.model ?? ''), { provider: o.provider, model: o.model ?? null });
+    return [...seen.values()].map(m => ({ ...m, perMinute: this.perMinute(m.provider, m.model) })).filter(m => m.perMinute);
+  }
 }
 
 function snapshot(reading) {
@@ -100,7 +129,8 @@ function snapshot(reading) {
 function load(file) {
   try {
     const v = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return Array.isArray(v) ? v.filter(o => o && typeof o.provider === 'string' && typeof o.label === 'string' && Number.isFinite(o.used) && Number.isFinite(o.at)) : [];
+    return Array.isArray(v) ? v.filter(o => o && typeof o.provider === 'string' && typeof o.label === 'string' && Number.isFinite(o.used) && Number.isFinite(o.at))
+      .map(o => (o.minutes === undefined || (Number.isFinite(o.minutes) && o.minutes > 0) ? o : (({ minutes, ...rest }) => rest)(o))) : [];
   } catch { return []; }
 }
 

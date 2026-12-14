@@ -437,9 +437,9 @@ test('settings keep the project, the chosen services, sign-in marks and jobs; ne
     assert.throws(() => settings.setAvailable(['evil']), /unknown provider/);
     const again = new Settings(file);
     assert.deepEqual([again.project, again.available, again.connected('claude'), again.roles],
-      ['/some/folder', ['claude', 'glm'], true, { plan: null, write: 'claude', review: 'glm', ui: null, research:{provider:'codex',model:'gpt-6.2-astra'} }]);
+      ['/some/folder', ['claude', 'glm'], true, { plan: null, write: 'claude', review: 'glm', ui: null, research:{provider:'codex',model:'gpt-6.3-astra'} }]);
     again.setAvailable(['claude']);   // a job held by a service no longer chosen is cleared
-    assert.deepEqual(again.roles, { plan: null, write: 'claude', review: null, ui: null, research:{provider:'codex',model:'gpt-6.2-astra'} });
+    assert.deepEqual(again.roles, { plan: null, write: 'claude', review: null, ui: null, research:{provider:'codex',model:'gpt-6.3-astra'} });
     fs.writeFileSync(file, JSON.stringify({ project: 'relative', available: ['claude', 'x'], connected: { claude: 'yes', token: true },
       roles: { write: 'codex' }, apiKey: 'sk-should-not-survive' }));
     const cleaned = new Settings(file);
@@ -623,12 +623,13 @@ test('Codex is asked for Astra by its real id, and a saved bare "astra" is moved
   const roles = require('../src/research-roles');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-astra-'));
   try {
-    assert.equal(roles.codexModel('astra', { home: dir }), 'gpt-6.2-astra');            // no list on this computer: the known id
+    assert.equal(roles.codexModel('astra', { home: dir }), 'gpt-6.3-astra');            // no list on this computer: the known id
     fs.mkdirSync(path.join(dir, '.codex'));
     fs.writeFileSync(path.join(dir, '.codex', 'models_cache.json'), JSON.stringify({ models: [
-      { slug: 'gpt-6-astra' }, { slug: 'gpt-6.2-sol' }, { slug: 'gpt-6.10-astra', display_name: 'GPT-6.10-Astra' }, { slug: 'gpt-6.2-astra' }] }));
+      { slug: 'gpt-6-astra' }, { slug: 'gpt-6.2-sol' }, { slug: 'gpt-6.10-astra', display_name: 'GPT-6.10-Astra' }, { slug: 'gpt-6.3-astra' }] }));
     assert.equal(roles.codexModel('astra', { home: dir }), 'gpt-6.10-astra');          // the newest of the family Codex lists
     assert.equal(roles.codexModel('gpt-6-astra', { home: dir }), 'gpt-6-astra');       // already an id: kept
+    assert.equal(roles.codexModel('gpt-6.2-astra', { home: dir }), 'gpt-6.3-astra');   // the old default moves up to 6.3 (2026-12-14)
     assert.equal(roles.codexModel(null, { home: dir }), null);
     const file = path.join(dir, 'settings.json');
     fs.writeFileSync(file, JSON.stringify({ available: ['codex'], roles: { research: { provider: 'codex', model: 'astra' } } }));

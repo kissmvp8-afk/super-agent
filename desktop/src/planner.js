@@ -53,7 +53,7 @@ const HEADLESS = Object.freeze({
   kimi: { args: ['-p', READ_FILE], input: 'file' },
   grok: { args: ['--prompt-file', PROMPT_FILE, '--permission-mode', 'plan'], input: 'file' },
   deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, READ_ATTACHED, '-f', PROMPT_FILE], input: 'file' },
-  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', READ_ATTACHED, '-f', PROMPT_FILE], input: 'file' },
+  glm: { args: ['run', '-m', 'zhipuai/glm-5.4', READ_ATTACHED, '-f', PROMPT_FILE], input: 'file' },
 });
 
 // Claude writing code may run the project's own tests, and only those: in -p with acceptEdits every command is turned down, so a
@@ -74,7 +74,7 @@ const WRITE = Object.freeze({
   kimi: { args: ['-y', '-p', WRITE_FILE], input: 'file' },
   grok: { args: ['--prompt-file', TASK_FILE, '--permission-mode', 'acceptEdits'], input: 'file' },
   deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, WRITE_ATTACHED, '-f', TASK_FILE], input: 'file' },
-  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', WRITE_ATTACHED, '-f', TASK_FILE], input: 'file' },
+  glm: { args: ['run', '-m', 'zhipuai/glm-5.4', WRITE_ATTACHED, '-f', TASK_FILE], input: 'file' },
 });
 
 // Checking a version: read-only modes where the program has one; it always runs on a throwaway copy, so even a program without a
@@ -86,7 +86,7 @@ const REVIEW = Object.freeze({
   kimi: { args: ['-p', CHECK_FILE], input: 'file' },
   grok: { args: ['--prompt-file', TASK_FILE, '--permission-mode', 'plan'], input: 'file' },
   deepseek: { args: ['run', '-m', providers.DEEPSEEK_FLASH, CHECK_ATTACHED, '-f', TASK_FILE], input: 'file' },
-  glm: { args: ['run', '-m', 'zhipuai/glm-5.3', CHECK_ATTACHED, '-f', TASK_FILE], input: 'file' },
+  glm: { args: ['run', '-m', 'zhipuai/glm-5.4', CHECK_ATTACHED, '-f', TASK_FILE], input: 'file' },
 });
 
 // For memory maintenance the input is text, with no project, shell, plugins or model tools.

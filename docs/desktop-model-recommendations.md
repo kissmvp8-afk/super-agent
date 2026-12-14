@@ -43,7 +43,7 @@
 | --- | --- | --- | --- |
 | Claude | `sonnet` | `opus` | Claude Code `--help`：`--model` 接受“最新模型的别名，例如 'opus'、'sonnet'”（2.1.330） |
 | DeepSeek | `deepseek/deepseek-v4-flash` | `deepseek/deepseek-v4-pro` | models.dev 的 deepseek 定义里有这两个模型（2026-11-22 核实） |
-| 智谱 GLM | `zhipuai/glm-5.3-flash` | `zhipuai/glm-5.3` | models.dev 的 zhipuai 定义里有这两个模型（2026-11-22 核实） |
+| 智谱 GLM | `zhipuai/glm-5.3-flash` | `zhipuai/glm-5.4` | models.dev 的 zhipuai 定义里有这两个模型（2026-12-14 核实；GLM-5.4 没有 Flash 版，普通档仍用 5.3 Flash） |
 | Gemini（Antigravity） | `gemini-4-neon-high` | `gemini-4-neon-xhigh` | 2026-11-25 用户定：开发室默认由 Gemini 4 Neon High 写代码（写代码推荐排第一）。思考强度是模型名的一部分（antigravity.google/docs/models：`low`、`medium`、`high`、`xhigh`，`agy models` 列出账号能用的）；Neon 要 Google 付费方案，免费和 Plus 用不了 |
 | ChatGPT（Codex）、Kimi、Grok | 它自己的默认模型 | 它自己的默认模型 | 都有 `-m` / `--model` 参数，但模型名称这次没能核实，所以只用它自己的默认模型 |
 
@@ -74,7 +74,7 @@
 | Kimi | `kimi -p <固定说明：读 request.md>` | request.md | — |
 | Grok | `grok --prompt-file request.md` | request.md | `--permission-mode plan` |
 | DeepSeek | `opencode run -m deepseek/deepseek-v4-pro -f request.md <固定说明>` | 附件 request.md | `DEEPSEEK_API_KEY` |
-| 智谱 GLM | `opencode run -m zhipuai/glm-5.3 -f request.md <固定说明>` | 附件 request.md | `ZHIPU_API_KEY` |
+| 智谱 GLM | `opencode run -m zhipuai/glm-5.4 -f request.md <固定说明>` | 附件 request.md | `ZHIPU_API_KEY` |
 
 都在一个新建的空临时文件夹里运行（不是项目文件夹），用完删除；命令行是固定的，用户写的需求从不出现在命令行里。核实时的版本：
 codex-cli 0.171.0、gemini 0.70.0、opencode 1.19.6、kimi 2.7.2、grok 1.0.92、Claude Code 2.1.330。

@@ -76,7 +76,7 @@ test('Gemini Hydrogen takes DeepSeek Flash\'s light work first, on the plan\'s o
     { provider: 'antigravity', model: 'gemini-4-hydrogen-low', level: 'light' });
   const hard = selectJob('algorithm', { settings: { roles: { plan: 'kimi' } }, agents: () => [{ id: 'deepseek' }, { id: 'glm' }] });
   assert.equal(hard.provider, 'glm');
-  assert.equal(hard.model, 'zhipuai/glm-5.3');
+  assert.equal(hard.model, 'zhipuai/glm-5.4');
 });
 
 test('the reasoning effort is chosen per run, sent the way each program takes it, and kept apart in the scorecard', () => {

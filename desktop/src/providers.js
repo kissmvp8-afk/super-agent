@@ -120,8 +120,10 @@ const MODELS = Object.freeze({
   // light: Gemini 4 Hydrogen (fast, on every Google plan; model-catalog.js swaps to the closest id agy lists)
   antigravity: Object.freeze({ light: 'gemini-4-hydrogen-low', normal: 'gemini-4-neon-high', hard: 'gemini-4-neon-xhigh',
     options: Object.freeze([['gemini-4-neon-high', 'Gemini 4 Neon High'], ['gemini-4-neon-xhigh', 'Gemini 4 Neon Extra（质量最高）']]) }),
-  glm: Object.freeze({ light: 'zhipuai/glm-5.3-flash', normal: 'zhipuai/glm-5.3-flash', hard: 'zhipuai/glm-5.3',
-    options: Object.freeze([['zhipuai/glm-5.3-flash', 'GLM-5.3 Flash（便宜）'], ['zhipuai/glm-5.3', 'GLM-5.3（质量高）']]) }),
+  // 智谱: GLM-5.4 for hard work (2026-12-14, the user). There is no GLM-5.4 Flash (models.dev's zhipuai list, the one OpenCode reads,
+  // checked 2026-12-14), so light and normal work stays on GLM-5.3 Flash, a tenth of 5.4's price.
+  glm: Object.freeze({ light: 'zhipuai/glm-5.3-flash', normal: 'zhipuai/glm-5.3-flash', hard: 'zhipuai/glm-5.4',
+    options: Object.freeze([['zhipuai/glm-5.3-flash', 'GLM-5.3 Flash（便宜）'], ['zhipuai/glm-5.4', 'GLM-5.4（质量高）']]) }),
 });
 const LEVELS = Object.freeze(['light', 'normal', 'hard']);
 

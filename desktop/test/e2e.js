@@ -215,7 +215,7 @@ exit 0
   history.observe('上个项目', 'old-request', [{ index: 0, score_kind: 'docs', difficulty: 'hard',
     performance: [{ provider: 'claude', model: 'sonnet', role: 'write', first: 'success', accepted: 'pending', version: 1 }] }]);
   const offices = new (require('../src/research-offices').ResearchOffices)({ grades: () => history });
-  offices.grade('tita', 'roadmap', 'research', { provider: 'codex', model: 'gpt-6.2-astra' }, 'success');
+  offices.grade('tita', 'roadmap', 'research', { provider: 'codex', model: 'gpt-6.3-astra' }, 'success');
   offices.grade('tita', 'round-1', 'execution', { provider: 'deepseek', model: 'default' }, 'success');
   offices.grade('tita', 'round-1', 'result-review', { provider: 'antigravity', model: 'default' });
   const bytes = Buffer.from(JSON.stringify({ ...PUBLIC_MODULE, submission: submission('module') }));
@@ -1473,7 +1473,7 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.ok(settings.projects.includes(project));
   assert.deepEqual(settings.connected, { claude: true, codex: true });
   assert.deepEqual(settings.available, ['claude', 'codex', 'antigravity', 'deepseek']);
-  assert.deepEqual(settings.roles, { plan: 'claude', write: 'antigravity', review: 'codex', ui: 'antigravity', research:{provider:'codex',model:'gpt-6.2-astra'} });   // Gemini 4 Neon writes by default
+  assert.deepEqual(settings.roles, { plan: 'claude', write: 'antigravity', review: 'codex', ui: 'antigravity', research:{provider:'codex',model:'gpt-6.3-astra'} });   // Gemini 4 Neon writes by default
   const keysFile = path.join(userData, 'keys.json');
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);

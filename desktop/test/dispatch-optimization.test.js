@@ -82,8 +82,8 @@ test('2. score-cells keeps sonnet, opus, and haiku distinct while normalizing nu
 });
 
 test('3. marginal cost favors expiring subscriptions over out-of-pocket metered APIs and accounts for review rework penalty', t => {
-  assert.equal(costs.rateOf('codex', 'gpt-6.2-astra'), 1.8);
-  assert.equal(costs.tierOf('codex', 'gpt-6.2-astra'), 3);
+  assert.equal(costs.rateOf('codex', 'gpt-6.3-astra'), 3.29);
+  assert.equal(costs.tierOf('codex', 'gpt-6.3-astra'), 3);
 
   const expiring = { left: 85, hours: 3, label: '5 小时' };
   const nearlyOut = { left: 10, hours: 72, label: '本周' };
@@ -282,7 +282,7 @@ test('6. same-provider tier escalation upgrades normal -> hard on stagnant retry
   // Round 3 upgrades in all modes unless infeasible (budget/quota).
   assert.equal(
     costs.escalateWriteModel({ provider: 'glm', model: 'zhipuai/glm-5.3-flash', round: 3, prompt: '修 bug' }, { modelFor: providers.modelFor, mode: 'save' }),
-    'zhipuai/glm-5.3',
+    'zhipuai/glm-5.4',
   );
   assert.equal(
     costs.escalateWriteModel(

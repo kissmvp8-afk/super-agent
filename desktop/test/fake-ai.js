@@ -16,10 +16,10 @@ const die = (msg, code = 1) => { log({ ok: false, error: msg }); process.stderr.
 const stdinText = () => { try { return fs.readFileSync(0, 'utf8'); } catch { return ''; } };
 const val = flag => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
 if (argv[0] === '--version' || argv[0] === '-v') { console.log('9.9.9 (fake ' + provider + ')'); process.exit(0); }
-if (provider === 'codex' && argv[0] !== 'exec') { console.log('gpt-6.2-astra\ngpt-6.2'); process.exit(0); }
+if (provider === 'codex' && argv[0] !== 'exec') { console.log('gpt-6.3-astra\ngpt-6.2-astra\ngpt-6.2'); process.exit(0); }
 if (provider === 'agy' && argv[0] === 'models') { console.log('gemini-4-hydrogen-low\ngemini-4-neon-high\ngemini-4-neon-xhigh'); process.exit(0); }
 if (provider === 'agy' && val('-p') === '/usage') { console.log('{}'); process.exit(0); }
-if (provider === 'opencode' && argv[0] === 'models') { console.log('deepseek/deepseek-flash\nzhipuai/glm-5.3-flash\nzhipuai/glm-5.3'); process.exit(0); }
+if (provider === 'opencode' && argv[0] === 'models') { console.log('deepseek/deepseek-flash\nzhipuai/glm-5.3-flash\nzhipuai/glm-5.3\nzhipuai/glm-5.4'); process.exit(0); }
 const failFlag = path.join(bin, '..', 'fail-' + provider);
 let input = null, write = false, model = null;
 if (provider === 'claude' || provider === 'codex') {

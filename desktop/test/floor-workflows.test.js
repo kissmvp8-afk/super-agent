@@ -365,7 +365,7 @@ test('a literature order preserves both the annotated arXiv source and the open 
     floors, research: () => ({ get: () => null }), changed: () => {},
     offices: {
       job: () => ({ provider: 'antigravity', model: 'gemini-4-hydrogen-low', level: 'light' }),
-      draft: async () => ({ job: { provider: 'codex', model: 'gpt-6.2-astra' }, text: JSON.stringify({
+      draft: async () => ({ job: { provider: 'codex', model: 'gpt-6.3-astra' }, text: JSON.stringify({
         status: 'accept', reason: '读这两篇原文', steps: ['下载并摘录两篇原文'],
         sources: [written, 'https://proceedings.mlr.press/v80/haarnoja18b.html'], search: 'soft actor critic temperature', limit: 3 }) }),
     },
