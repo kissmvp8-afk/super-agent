@@ -513,9 +513,9 @@ class Research extends FloorRuns {
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, surveyDesign = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
-    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', swarmFor = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
     super();
-    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, swarmFor, template, now, pollMs });
     this.loop = template.loop || {};
     this.deliveries = new SingleFlight();
     this.publications = new SingleFlight();
@@ -1331,7 +1331,7 @@ class Research extends FloorRuns {
     }
     r.nextSeed = nextSeed;
     // The seeds still to run for this round (the one just measured counts): two or more can go side by side (research-seed-batch.js).
-    if (!pilot && !r.noBatch) {
+    if (!pilot && !r.noBatch && this._swarm(state) >= 2) {
       const counted = independentSeedCount(r);
       const pool = r.comparison ? candidates : [nextSeed, ...candidates];
       const rest = seedBatch.remaining([...new Set(pool)], used, targetSeeds - counted);
@@ -1805,7 +1805,7 @@ class Research extends FloorRuns {
       const canAutoFix = !machine.paid || this._envelopeOk(state, liveMachine);
       const baseFixes = this.loop.crash_fixes || 1;
       const maxFixes = this._handsOff() !== 'watch' && canAutoFix ? Math.max(baseFixes, 2) : baseFixes;
-      if (seedBatch.eligible(state, r, machine) && (!r.run || r.run.batch)) { await this._runBatch(state, r, machine, ws, signal, maxFixes); return; }
+      if (seedBatch.eligible(state, r, machine, this._swarm(state)) && (!r.run || r.run.batch)) { await this._runBatch(state, r, machine, ws, signal, maxFixes); return; }
       delete r.batchSeeds;
       if (!r.run || !r.run.job) {   // a new job: send what changed, start train + eval in the background on the machine
         const from = state.lastSent || ws.base().commit;
@@ -2011,11 +2011,14 @@ class Research extends FloorRuns {
     }
   }
 
+  // /swarm N on this request (swarm.js): how many at once, or null
+  _swarm(state) { const n = typeof this.swarmFor === 'function' ? this.swarmFor(state.request) : null; return Number.isInteger(n) ? n : null; }
+
   // The seeds still to run for this round, side by side, each in its own training folder (research-seed-batch.js). Survives a
   // restart: the jobs are saved under r.run.batch and polled again. A seed that fails sends the rest back to one-at-a-time runs.
   async _runBatch(state, r, machine, ws, signal, maxFixes) {
     const slots = this.machineStore.get(machine.id)?.slots?.length || 1;
-    const cap = seedBatch.capacity(machine, slots);
+    const cap = seedBatch.capacity(machine, slots, this._swarm(state));
     const extraKey = seed => state.request + '#seed-' + seed;
     let train = state.roadmap.train;
     if (state.roadmap.optimization) train = train.replaceAll('{budget}', String(comparison.runBudget(state, r)));

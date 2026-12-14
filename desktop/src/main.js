@@ -83,6 +83,10 @@ const riskClassifier = require('./risk-classifier');
 const { Notifier } = require('./notify');
 const reportDigest = require('./report-digest');
 const floorActions = require('./floor-actions');
+const slashCommands = require('./slash-commands');
+const { SwarmStore, targets: swarmTargets } = require('./swarm');
+let swarmStore = null;   // which requests were sent with /swarm, and how many at once (swarm.js)
+const swarmFor = id => (swarmStore ? swarmStore.get(id) : null);
 const { driveWords } = require('./drive-words');
 const neighborhoodGuild = require('./neighborhood-guild');
 const diagnostics = require('./diagnostics');
@@ -1049,7 +1053,8 @@ function registerActions() {
   };
   building = floorActions.register({
     drivers,
-    maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),   // chapters written at once (paper-work.js)
+    maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),   // the project's cap on work at once
+    swarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
     projectArchived: folder => Boolean(ideas.archived(projectId(folder))),
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
     memberExtensionFolder: app.isPackaged ? path.join(process.resourcesPath, 'gemini-extension') : path.join(__dirname, '..', 'gemini-extension'),
@@ -2710,6 +2715,7 @@ function registerActions() {
     const views = items.map(item => ({
       ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
       startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
+      ...(swarmFor(item.id) ? { swarm: swarmFor(item.id) } : {}),   // sent with /swarm N (floor-steps.js shows it)
       ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0,
         activity: [...(worker.current(item.id)?.steps || []), ...live.filter(s => s.request === item.id)] } : {}),
     }));
@@ -3065,6 +3071,8 @@ function registerActions() {
         catch (error) { if (!retrying) delete ask.creatingRequest; throw error; }
         const item = await submitRequest(folder, source.text, null, ask.routeFloor, source.text, message);
         request = item.id;
+        const swarmAsked = swarmPending.get(folder);
+        if (swarmAsked && Date.now() - swarmAsked.at < 30 * 60000) { swarmStore.set(item.id, swarmAsked.n); swarmPending.delete(folder); }
         attachments?.attachFrom(message, request);
         ask.routeAnswered = 'new';
         delete ask.creatingRequest;
@@ -3094,17 +3102,33 @@ function registerActions() {
   });
 
   async function coordinatorTurn(project, text, images, floor = null, ref = null) {
-    const cleanText = typeof text === 'string' ? text.trim() : '';
-    if (!cleanText) throw new Error('请先写下你想做什么');
+    // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话
+    const slash = slashCommands.expand(typeof text === 'string' ? text : '');
+    if (slash.panel) throw new Error('「/' + slash.command + '」只在电脑上用');
+    const cleanText = slash.text.trim();
+    if (!cleanText) throw new Error(slash.swarm ? '在 /swarm 后面写上要做的事，比如「/swarm 3 把论文写完」' : '请先写下你想做什么');
     if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
     const attachmentKey = attachments.capture(images);
     routing.add(project.folder);
     try {
       projectStore.skipRouteQuestions(project.folder);
+      const before = slash.swarm ? (await callIn(project.folder, 'request.list', { all: true }).catch(() => [])).map(r => r.id) : null;
       const res = await processTurn(project, cleanText, images, floor, ref, attachmentKey);
+      if (slash.swarm) await markSwarm(project.folder, slash.swarm, before, floor, res).catch(() => {});
       if (res?.created) await offerPrep(project, cleanText, res.created).catch(() => {});
       return res;
     } finally { routing.delete(project.folder); }
+  }
+  // The requests a /swarm sentence made (or, said to a floor, that floor's open ones) get N at once. One that waits on 「新开还是补充」
+  // picks it up when the answer comes (routeChoice), within half an hour.
+  const swarmPending = new Map();   // folder -> { n, at }
+  async function markSwarm(folder, n, before, floor, res) {
+    const all = await callIn(folder, 'request.list', { all: true });
+    const floorOpen = floor ? openForRouting(folder, all).filter(r => floorFor(folder, r.id) === floor).map(r => r.id) : [];
+    const ids = swarmTargets(before, [...all.map(r => r.id), ...(res?.created?.id ? [res.created.id] : [])], floorOpen);
+    for (const id of new Set(ids)) swarmStore.set(id, n);
+    if (!ids.length) swarmPending.set(folder, { n, at: Date.now() });
+    if (res && typeof res === 'object') res.swarm = { n, requests: ids.length };
   }
 
   // 「这条先放 3 天」/「取消先放」(request-snooze.js): said to the project assistant, answered without any AI.
@@ -4664,6 +4688,7 @@ app.whenReady().then(async () => {
   habitStore = new habits.HabitStore(path.join(app.getPath('userData'), 'habits.json'));
   memory = new Memory(path.join(app.getPath('userData'), 'memory.json'));
   projectStore = new ProjectStore(path.join(app.getPath('userData'), 'projects-coord.json'));
+  swarmStore = new SwarmStore(path.join(app.getPath('userData'), 'swarm.json'));
   for (const folder of settings.projects) { try { importVerifiedLessons(folder); } catch { /* a vault can be offline */ } }
   github = new GitHub({ toolsDir: path.join(app.getPath('userData'), 'tools'), store: path.join(app.getPath('userData'), 'github.json'),
     resolve: resolveProgram,
@@ -4760,6 +4785,7 @@ app.whenReady().then(async () => {
       return base + guild;
     },
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
+    swarmFor,   // /swarm N: N modules of one request at once; without it one at a time
     // 写代码的 AI 发现的别的事（request-scope.js）：不塞进这条需求，合成总管对话里的一张勾选卡片，人勾了才另开
     onOutOfScope: async ({ request, folder, name, items }) => {
       if (!folder || !projectStore) return;

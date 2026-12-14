@@ -1,5 +1,6 @@
 'use strict';
-// 分章并行：论文/PRD 等分章稿的各章同时起草和复核，摘要、结论等等其余章写完再写（paper-work.js writeChapters）。
+// 分章并行：用了 /swarm N 的论文/PRD 等分章稿，各章同时起草和复核，摘要、结论等其余章写完再写（paper-work.js writeChapters）。
+// 没用 /swarm 的一章一章写。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -12,13 +13,14 @@ const BODY = '资料指出，在仿真中固定起始速度后测量制动距离
 const REVIEW = { pass: true, note: '核对无误', sourceChecks: [{ id: 'S1', supported: true, evidence: '在仿真中固定起始速度后测量制动距离。' }], expertChecks: [] };
 const reply = (json) => ({ output: '<<<CHAPTER_JSON\n' + JSON.stringify(json) + '\nCHAPTER_JSON>>>' });
 
-function setup({ chapters, limit = null, draft = null }) {
+function setup({ chapters, swarm = 3, limit = null, draft = null }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-chapters-'));
   const log = [];
   let now = 0, most = 0;
   const engine = {
     handsOff: () => 'easy',
     maxParallelFor: () => limit,
+    swarmFor: (id) => (id === 'w1' ? swarm : null),
     paperEvidence: async () => ({
       sources: ['论文A'], texts: { S1: '在仿真中固定起始速度后测量制动距离。' },
       facts: { F1: '第 1 轮在受控条件下测得刹车距离为 0.42 米' }, factInfo: { F1: { key: 'brake_distance', scope: '受控条件' } },
@@ -49,7 +51,7 @@ test('chapters are drafted side by side; the abstract and conclusion wait for th
   assert.equal(t.s.status, 'done');
   assert.equal(t.s.paper.index, 5);
   assert.equal(t.s.paper.active, undefined);
-  assert.equal(t.most(), 3, 'three chapters at once by default');
+  assert.equal(t.most(), 3, 'three chapters at once with /swarm 3');
   // the body chapters all finish before the first summary chapter starts
   const lastBody = Math.max(...t.log.map((e, k) => (e.end && [1, 2, 3].includes(e.i) ? k : -1)));
   const firstSummary = t.log.findIndex((e) => e.start && [0, 4].includes(e.i));
@@ -60,14 +62,17 @@ test('chapters are drafted side by side; the abstract and conclusion wait for th
   for (const c of t.s.paper.sections) assert.ok(c.reviewer && c.proofIdentity, c.title + ' signed off');
 });
 
-test('the project limit on how many run at once also caps chapters', async () => {
-  const t = setup({ chapters: ['引言', '方法', '实验'], limit: 1 });
-  await paperWork.advance(t.engine, t.s, new AbortController().signal);
-  assert.equal(t.s.status, 'done');
-  assert.equal(t.most(), 1);
-  const t2 = setup({ chapters: ['引言', '方法', '实验', '讨论'], limit: 4 });
-  await paperWork.advance(t2.engine, t2.s, new AbortController().signal);
-  assert.equal(t2.most(), 4);
+test('without /swarm the chapters go one at a time; /swarm N sets how many, the project cap still holds', async () => {
+  const none = setup({ chapters: ['引言', '方法', '实验'], swarm: null });
+  await paperWork.advance(none.engine, none.s, new AbortController().signal);
+  assert.equal(none.s.status, 'done');
+  assert.equal(none.most(), 1);
+  const capped = setup({ chapters: ['引言', '方法', '实验'], swarm: 3, limit: 1 });
+  await paperWork.advance(capped.engine, capped.s, new AbortController().signal);
+  assert.equal(capped.most(), 1);
+  const four = setup({ chapters: ['引言', '方法', '实验', '讨论'], swarm: 4 });
+  await paperWork.advance(four.engine, four.s, new AbortController().signal);
+  assert.equal(four.most(), 4);
 });
 
 test('a chapter that cannot pass stops the run on that chapter; the others are kept', async () => {

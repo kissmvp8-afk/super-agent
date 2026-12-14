@@ -1,0 +1,67 @@
+'use strict';
+// 「/」命令（2026-12-14 用户：「就模仿反重力吧，输入/的时候弹出很多命令块，我们也搞一个英文名」）。聊天室输入框打 / 弹出一排命令块
+// （renderer/room.js slashPicker），主进程和手机发来的话也认同一份（main.js coordinatorTurn 先 expand）：
+//   /swarm [N] 要做的事   这件事让 N 个子代理同时干（默认 3，最多 6）；不写 /swarm 各层一件一件做（swarm.js 记在需求上）
+//   其余命令换成总管本来就听得懂的一句话（assistant-intents.js），或者只在电脑上开一个面板（/board）。
+// 两端共用：页面用 window.SlashCommands，主进程 require。
+(function (root) {
+  const SWARM_DEFAULT = 3, SWARM_MAX = 6;
+  // kind: swarm（带上要做的事）| say（直接换成一句话发出去）| lead（换成一句话的开头，后面接你写的内容）| panel（只在页面上打开）
+  const COMMANDS = [
+    { name: 'swarm', kind: 'swarm', title: '子代理同时干', hint: '/swarm 4 把论文写完', note: '几个子代理分头做同一件事：写作分章、研究多种子、开发多模块。默认 3 路，最多 6 路' },
+    { name: 'topic', kind: 'lead', say: '研究课题：', title: '开研究课题', hint: '/topic 让 tita 刹车更稳', note: '自动排好调研、研究、写作三层' },
+    { name: 'floor', kind: 'lead', say: '加一层：', title: '加一层', hint: '/floor 写作层 整理成周报', note: '给这栋楼加一层，冒号后写这层要做什么' },
+    { name: 'board', kind: 'panel', title: '白板', note: '打开现场白板，钉过的卡片都在上面' },
+    { name: 'building', kind: 'say', say: '看看整栋楼', title: '整栋楼', note: '展开这栋楼的每一层' },
+    { name: 'team', kind: 'say', say: '看看团队', title: '我的团队', note: '谁在哪层、用哪家 AI' },
+    { name: 'experts', kind: 'say', say: '专家席', title: '专家公寓', note: '请专家、看专家席' },
+    { name: 'inventory', kind: 'say', say: '盘点进度', title: '盘点进度', note: '接手已有的代码和进度' },
+    { name: 'report', kind: 'say', say: '导出进展页', title: '导出进展页', note: '做一页给别人看的进展' },
+    { name: 'watch', kind: 'say', say: '我盯着', title: '我盯着', note: '每一步都等你确认' },
+    { name: 'easy', kind: 'say', say: '省心托管', title: '省心托管', note: '小事 AI 自己定，大事问你' },
+    { name: 'full', kind: 'say', say: '全交给 AI', title: '全交给 AI', note: '除了花钱，都让 AI 定' },
+    { name: 'ai', kind: 'say', say: '打开AI助手', title: '连接 AI', note: '登录、连接各家 AI' },
+    { name: 'settings', kind: 'say', say: '打开设置', title: '设置', note: '花钱上限、派活方式' },
+  ];
+  const byName = new Map(COMMANDS.map(c => [c.name, c]));
+
+  // The command a sentence starts with: { command, args } or null. Only a leading /word that names a command counts.
+  function read(text) {
+    const m = /^\s*[/／]([A-Za-z]+)(?=\s|$)\s*([\s\S]*)$/.exec(String(text || ''));
+    if (!m) return null;
+    const command = byName.get(m[1].toLowerCase());
+    return command ? { command, args: m[2].trim() } : null;
+  }
+
+  // How many at once for /swarm's first word, when it is a number (2..6); otherwise the default and the words as they are.
+  function swarmArgs(args) {
+    const m = /^(\d{1,2})(?:\s*(?:路|个|x|×))?(?:\s+|$)([\s\S]*)$/i.exec(args);
+    if (!m) return { n: SWARM_DEFAULT, text: args };
+    return { n: Math.min(SWARM_MAX, Math.max(2, Number(m[1]))), text: m[2].trim() };
+  }
+
+  // What the main process does with a sentence: { text, swarm: n | null, panel: name | null, command: name | null }.
+  // A sentence without a command comes back as it is.
+  function expand(text) {
+    const raw = String(text || '');
+    const hit = read(raw);
+    if (!hit) return { text: raw.trim(), swarm: null, panel: null, command: null };
+    const c = hit.command;
+    if (c.kind === 'swarm') { const s = swarmArgs(hit.args); return { text: s.text, swarm: s.n, panel: null, command: c.name }; }
+    if (c.kind === 'lead') return { text: c.say + hit.args, swarm: null, panel: null, command: c.name };
+    if (c.kind === 'say') return { text: c.say, swarm: null, panel: null, command: c.name };
+    return { text: hit.args, swarm: null, panel: c.name, command: c.name };
+  }
+
+  // The blocks the picker shows for what is typed after /: names starting with it first, then names or titles containing it.
+  function match(query) {
+    const q = String(query || '').toLowerCase();
+    if (!q) return COMMANDS.slice();
+    const starts = COMMANDS.filter(c => c.name.startsWith(q));
+    return [...starts, ...COMMANDS.filter(c => !starts.includes(c) && (c.name.includes(q) || c.title.includes(q)))];
+  }
+
+  const api = { COMMANDS, SWARM_DEFAULT, SWARM_MAX, read, swarmArgs, expand, match };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.SlashCommands = api;
+})(typeof window !== 'undefined' ? window : globalThis);

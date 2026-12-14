@@ -1,27 +1,27 @@
 'use strict';
-// 多种子同时复现：一个方案达标后还要换几个随机种子再跑几遍（targetSeeds / 比较模式的 requiredSeeds）。原来一遍跑完、分析复核完
+// 多种子同时复现（只在这条需求用了 /swarm N 时，slash-commands.js / swarm.js）：一个方案达标后还要换几个随机种子再跑几遍（targetSeeds / 比较模式的 requiredSeeds）。原来一遍跑完、分析复核完
 // 才跑下一遍；现在剩下的种子在同一份代码版本上各开一个独立训练目录，能同时跑几个就同时跑几个，全部跑完后合成一份
 // 「一次跑了几个种子」的结果（data.seedRuns，machine.js readMetrics 认的同一种格式），只做一次分析和复核。
 // 哪里不合适就不走这里（租的训练机要算钱、实验协议要逐条观测、消融、接着旧权重跑、短程初筛），照旧一遍一遍跑；
 // 同时跑有一个种子失败，这一轮剩下的种子也改回一遍一遍跑（那条路有自动修复）。
 const os = require('node:os');
 
-const MAX_LOCAL = 3;
+const MAX_LOCAL = 6;
 
-// Whether the seeds still to run for this round can go side by side.
-function eligible(state, r, machine) {
-  return Boolean(machine && !machine.paid && machine.platform !== 'autodl' && Array.isArray(r.batchSeeds) && r.batchSeeds.length >= 2
+// Whether the seeds still to run for this round can go side by side: asked for with /swarm (n >= 2), and nothing that needs one run at a time.
+function eligible(state, r, machine, n) {
+  return Boolean(Number.isInteger(n) && n >= 2 && machine && !machine.paid && machine.platform !== 'autodl' && Array.isArray(r.batchSeeds) && r.batchSeeds.length >= 2
     && !r.noBatch && !r.ablationId && !state.protocol && !state.ablation && !state.jointBase && !state.cycleResume && !state.resume
     && !(r.comparison && state.roadmap.optimization?.pilotBudget && !r.comparison.pilot) && r.change?.commit);
 }
 
-// How many seeds run at once. A cluster queues them itself. A machine split into training slots runs one per free slot (the
-// slot ledger decides, see claim below). This computer without slots runs a few, by its cores. Another single machine: one at a time.
-function capacity(machine, slots = 1, cpus = os.cpus().length) {
-  if (machine.platform === 'slurm') return 4;
-  if (slots > 1) return slots;
-  if (machine.kind === 'local' && machine.assigned?.gpu == null) return Math.max(1, Math.min(MAX_LOCAL, Math.floor(cpus / 4)));
-  return 1;
+// How many seeds run at once: what /swarm asked for, as far as the machine allows. A cluster queues them itself. A machine split into
+// training slots runs one per free slot (the slot ledger decides, research.js _runBatch). This computer without slots: half its cores.
+// Another single machine (one card): one at a time — still one analysis for all the seeds instead of one per seed.
+function capacity(machine, slots = 1, n = 2, cpus = os.cpus().length) {
+  const room = machine.platform === 'slurm' ? n : slots > 1 ? slots
+    : machine.kind === 'local' && machine.assigned?.gpu == null ? Math.max(1, Math.min(MAX_LOCAL, Math.floor(cpus / 2))) : 1;
+  return Math.max(1, Math.min(n, room));
 }
 
 // Several runs, one per seed, read as one run that trained those seeds: one row per seed, and each metric as the mean over the

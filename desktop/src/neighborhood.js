@@ -102,6 +102,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
     });
     const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : f.state;
     rooms.forEach((r, i) => { if (raw[i]) Object.assign(raw[i], { need: r.need, done: r.done }); });
+    for (const r of raw) if (byId.get(r.id)?.swarm) r.swarm = byId.get(r.id).swarm;   // /swarm N (swarm.js)
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
       ...(track ? { key: track + '\n' + f.id, now } : {}) });
     return { id: f.id, level: f.level, name: f.name, template: f.template, ready: f.ready, goal: f.goal, ...(f.virtual ? { virtual: true } : {}), handoff: (f.handoff || '').slice(0, 200),
