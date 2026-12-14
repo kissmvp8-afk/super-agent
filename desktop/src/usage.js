@@ -20,11 +20,12 @@ class Usage {
     this.runs = load(file);
   }
 
-  record(provider, model, mode, ms, ok, budgetId = null, { tokens = null, promptChars = null, kind = null, detail = null, effort = null } = {}) {
+  record(provider, model, mode, ms, ok, budgetId = null, { tokens = null, promptChars = null, kind = null, detail = null, effort = null, request = null } = {}) {
     if (typeof provider !== 'string' || !MODES.has(mode)) return;
     const used = tokenCount(tokens);
     this.runs.push({ at: this.now(), provider, model: typeof model === 'string' ? model : null, mode,
       ms: Math.max(0, Math.round(Number(ms) || 0)), ok: ok === true, ...(budgetId ? { budgetId } : {}),
+      ...(typeof request === 'string' && request ? { request: request.slice(0, 100) } : {}),
       ...(used ? { tokens: used } : {}), ...(Number.isFinite(promptChars) && promptChars >= 0 ? { promptChars: Math.round(promptChars) } : {}),
       ...(typeof kind === 'string' && kind ? { kind: kind.slice(0, 40) } : {}),
       // the reasoning effort asked for and what was really sent (planner.effortOf); 'inherit' / 'unsupported' are kept as such
@@ -37,6 +38,32 @@ class Usage {
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
       writeStateJson(this.file, this.runs);
     } catch { /* counting is a convenience; it never stops the work */ }
+  }
+
+  // Aggregated AI usage for one request (including any research fork branches `<request>-r<n>c<i>`).
+  forRequest(request) {
+    if (typeof request !== 'string' || !request) return null;
+    const prefix = request + '-r';
+    let runs = 0, tokens = 0, input = 0, output = 0, cached = 0, counted = 0, ms = 0;
+    const byProvider = {};
+    for (const r of this.runs) {
+      if (r.request !== request && !(typeof r.request === 'string' && r.request.startsWith(prefix))) continue;
+      runs += 1;
+      ms += r.ms || 0;
+      const p = byProvider[r.provider] || (byProvider[r.provider] = { runs: 0, tokens: 0, counted: 0, ms: 0 });
+      p.runs += 1;
+      p.ms += r.ms || 0;
+      if (r.tokens && r.tokens.total > 0) {
+        tokens += r.tokens.total;
+        input += r.tokens.input || 0;
+        output += r.tokens.output || 0;
+        cached += r.tokens.cached || 0;
+        counted += 1;
+        p.tokens += r.tokens.total;
+        p.counted += 1;
+      }
+    }
+    return runs ? { runs, tokens, input, output, cached, counted, ms, byProvider } : null;
   }
 
   // The last 7 days by kind of work: runs, tokens where known (and how many runs they cover), most tokens first.

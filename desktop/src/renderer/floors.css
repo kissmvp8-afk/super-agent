@@ -55,6 +55,17 @@
 .fl-state { font-size: var(--fs-2xs); color: var(--muted); white-space: nowrap; }
 .fl-floor.active .fl-state { color: var(--wait); font-weight: 550; }
 .fl-floor.done .fl-state { color: var(--ok); }
+.fl-swarm { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-2xs); font-weight: 550; white-space: nowrap;
+  font-variant-numeric: tabular-nums; padding: 0 6px; border-radius: var(--r-pill); line-height: 17px;
+  color: var(--gold, var(--wait)); border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 48%, var(--line));
+  background: color-mix(in srgb, var(--gold, var(--wait)) 9%, var(--panel)); }
+.fl-swarm.s-active { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 42%, var(--gold, var(--wait)));
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.fl-swarm.s-done { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 38%, var(--line)); background: color-mix(in srgb, var(--ok) 7%, var(--panel)); }
+.fl-swarm.s-unsupported { color: var(--muted); border-style: dashed; border-color: var(--line); background: transparent; font-weight: 400; }
+.fl-swarm-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--accent);
+  animation: fs-swarm-pulse 1.8s var(--ease-flow, ease-in-out) infinite; }
+.fl-floor.has-swarm.s-active { box-shadow: inset 3px 0 0 var(--gold, var(--wait)); }
 .fl-what { font-size: var(--fs-xs); color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* fold a floor (or the lobby) down to its title row (2026-12-05) */

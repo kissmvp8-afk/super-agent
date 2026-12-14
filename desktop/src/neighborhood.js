@@ -9,6 +9,7 @@ const { memberReportState, memberReportNeed, pivotNeeds, splitNeeds } = require(
 const { occupants, roomState } = require('./floor-office');
 const { waitingSection, spelled } = require('./paper-proof');
 const { floorSteps } = require('./floor-steps');
+const { swarmView } = require('./swarm-view');
 const intents = require('./assistant-intents');
 const deliveryEta = require('./renderer/delivery-eta');
 const RESEARCH_NEEDS = {
@@ -26,7 +27,7 @@ function researchRoom(item, state, running) {
   return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done };
 }
 
-function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, at = 0, unavailable = false, now = Date.now(), track = null }) {
+function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null }) {
   const byId = new Map(views.map(v => [v.id, v]));
   let lastActivity = at;
   const timing = [];   // when each request started and finished, for 预计交付 (renderer/delivery-eta.js)
@@ -102,12 +103,33 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
     });
     const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : f.state;
     rooms.forEach((r, i) => { if (raw[i]) Object.assign(raw[i], { need: r.need, done: r.done }); });
-    for (const r of raw) if (byId.get(r.id)?.swarm) r.swarm = byId.get(r.id).swarm;   // /swarm N (swarm.js)
+    for (const r of raw) {
+      const v = byId.get(r.id);
+      if (v?.swarm) r.swarm = v.swarm;   // /swarm N (swarm.js)
+      if (v?.swarmUsage) r.swarmUsage = v.swarmUsage;
+      if (v?.tuning) r.tuning = v.tuning;   // /model /effort /plan (request-tuning.js)
+      if (v?.workerSteps?.length) r.workerSteps = v.workerSteps;
+    }
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
-      ...(track ? { key: track + '\n' + f.id, now } : {}) });
+      maxParallel, machineOf, ...(track ? { key: track + '\n' + f.id, now } : {}) });
+    let floorSwarm = steps?.swarmView ? { ...steps.swarmView, request: steps.request } : null;
+    if (!floorSwarm && f.state !== 'shell') {
+      const swRoom = raw.find(r => r.swarm && r.running) || raw.find(r => r.swarm && !r.done) || raw.find(r => r.swarm);
+      if (swRoom) {
+        const machine = f.template === 'research' && swRoom.research?.machine && typeof machineOf === 'function'
+          ? machineOf(swRoom.research.machine) : null;
+        const sv = swarmView({
+          template: f.template, swarm: swRoom.swarm, maxParallel, view: swRoom.view,
+          workerSteps: swRoom.workerSteps || [], document: swRoom.document,
+          research: swRoom.research, machine, running: swRoom.running,
+          usage: swRoom.swarmUsage || null,
+        });
+        if (sv) floorSwarm = { ...sv, request: swRoom.id };
+      }
+    }
     return { id: f.id, level: f.level, name: f.name, template: f.template, ready: f.ready, goal: f.goal, ...(f.virtual ? { virtual: true } : {}), handoff: (f.handoff || '').slice(0, 200),
       ...(officeExperts ? { experts: officeExperts(f.requests).slice(0, 12), ...(gate ? { gate } : {}) } : {}),
-      ...(f.pendingReopen ? { reopenTickets: [f.pendingReopen,...(f.reopenQueue || [])].map(t => ({ id:t.id, note:String(t.note).slice(0,160) })) } : {}), ...(steps ? { steps } : {}), ...(f.chat?.length ? { chat: f.chat.slice(-20) } : {}), ...(f.synthesisPending ? { synthesisPending: f.synthesisPending } : {}), state, rooms };
+      ...(f.pendingReopen ? { reopenTickets: [f.pendingReopen,...(f.reopenQueue || [])].map(t => ({ id:t.id, note:String(t.note).slice(0,160) })) } : {}), ...(steps ? { steps } : {}), ...(floorSwarm ? { swarm: floorSwarm } : {}), ...(f.chat?.length ? { chat: f.chat.slice(-20) } : {}), ...(f.synthesisPending ? { synthesisPending: f.synthesisPending } : {}), state, rooms };
   });
   const rooms = levels.flatMap(f => f.rooms);
   const waiting = rooms.filter(r => r.need).length;

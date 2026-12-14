@@ -7,7 +7,7 @@
 | 用户说的功能 | 维护入口和功能单元 |
 | --- | --- |
 | 加层、改名、移动需求、取楼下成果 | [floors.js](../../../desktop/src/floors.js) 的 `FloorStore.add/assign/finish` 维护层序、归属和交付，`stairs` 与 `room` 提供楼梯交接和资料室。[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `register` 接入 `floors:list`、`floors:move` 等 IPC，`startFloor` 按模板启动。研究课题一次建三层查 [research-topic.js](../../../desktop/src/research-topic.js) 的 `topicManager`。 |
-| 修改某层的步骤、办公室人员和当前进度 | 调研、研究、写作的步骤与交接包定义在 [桌面模板](../../../desktop/src/templates/)，由 [templates.js](../../../desktop/src/templates.js) 的 `load` 校验。开发模板在 [build.json](../../../super_agent/templates/build.json)，由 [step_templates.py](../../../super_agent/step_templates.py) 读取。办公室的人员和状态在 [floor-office.js](../../../desktop/src/floor-office.js) 的 `occupants/roomState`，进度清单在 [floor-steps.js](../../../desktop/src/floor-steps.js) 的 `floorSteps`。 |
+| 修改某层的步骤、办公室人员和当前进度 | 调研、研究、写作的步骤与交接包定义在 [桌面模板](../../../desktop/src/templates/)，由 [templates.js](../../../desktop/src/templates.js) 的 `load` 校验。开发模板在 [build.json](../../../super_agent/templates/build.json)，由 [step_templates.py](../../../super_agent/step_templates.py) 读取。办公室的人员和状态在 [floor-office.js](../../../desktop/src/floor-office.js) 的 `occupants/roomState`，进度清单在 [floor-steps.js](../../../desktop/src/floor-steps.js) 的 `floorSteps`。蜂群并行状态、各路轨道与额度消耗（token / 订阅额度，来源 [usage.js](../../../desktop/src/usage.js) 的 `Usage.forRequest` 与 `main.js` 的 `swarmUsageOf`）由 [swarm-view.js](../../../desktop/src/swarm-view.js) 的 `swarmView` 统一生成，经 [neighborhood.js](../../../desktop/src/neighborhood.js) 的 `buildingBrief` 挂到楼层与步骤上。 |
 | 悬停办公室人物，显示的模型和实际答话模型不同 | [main.js](../../../desktop/src/main.js) 的 `coordinatorJobFor` 选项目助手，`drivers` 生成驱动模型说明，一行「Claude（Sonnet · 思考强度 中）」由 [drive-words.js](../../../desktop/src/drive-words.js) 拼出。[floor-office.js](../../../desktop/src/floor-office.js) 的 `occupants` 取在岗人员和正在运行的型号，[renderer/floors.js](../../../desktop/src/renderer/floors.js) 的 `showTip` 展示提示。检查时区分当前正在用的型号和空闲时显示的常用型号。 |
 | 在某一层直接说话，或者让下层补做 | 层内对话由 [floor-talk.js](../../../desktop/src/floor-talk.js) 的 `floorPrompt/parseFloorOutput` 限定范围。上层汇报中的消息经 [floor-mail.js](../../../desktop/src/floor-mail.js) 的 `splitReport/deliver` 转交。重开从 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `reopen` 进入 `FloorStore.requestReopen`，需要人拍板的走 `floors:resolve-reopen`。 |
 | 写作层要数据、研究层要文献，本层执行员照单工作 | [floor-tickets.js](../../../desktop/src/floor-tickets.js) 的 `FloorTickets.request` 先查 `sharedData`，再由 `prepare/execute/delivered` 备单、执行、回交。电脑 `floor:ticket-decide` 和手机 `ticket-decide` 共用 `decide`。本层可执行步骤及允许改的文件由 [floor-orders.js](../../../desktop/src/floor-orders.js) 的 `validate`、`FloorOrders.prepare/run`、`applyFiles` 约束。 |
@@ -27,7 +27,7 @@
 
 ```sh
 node --test desktop/test/floor-workflows.test.js desktop/test/floor-runner.test.js desktop/test/floor-recovery.test.js
-node --test desktop/test/floor-runs.test.js desktop/test/floor-steps.test.js desktop/test/routines.test.js desktop/test/routine-work.test.js
+node --test desktop/test/floor-runs.test.js desktop/test/floor-steps.test.js desktop/test/swarm-view.test.js desktop/test/routines.test.js desktop/test/routine-work.test.js
 python3 -m unittest tests.test_step_templates
 ```
 

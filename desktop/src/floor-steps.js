@@ -13,6 +13,7 @@
 // steps already under way are unknown and left out rather than guessed.
 
 const { STEP_WORDS } = require('./research');
+const { swarmView } = require('./swarm-view');
 
 const ROUND = ['change', 'review', 'run', 'analyze', 'critique'];
 // A room whose data is collected by hand (research-records.js): the person enters each batch, then the same conclusion and critique.
@@ -252,7 +253,7 @@ function track(key, out, now) {
   return out;
 }
 
-function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.now() }) {
+function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.now(), maxParallel = null, machineOf = null }) {
   let out = null;
   if (template === 'ops' && r) out = { request: null, ...routine(r) };
   else {
@@ -263,9 +264,23 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
     else out = build(room.view, room.running);
     if (!out) return null;
     const text = String(room.text || '').replace(/\s+/g, ' ').trim();
-    // /swarm N 和 /model /effort /plan 的临时设定（request-tuning.js label）挂在标题上：「写代码 · high」一眼看出用在哪
-    out = { request: room.id, title: (out.title || (text.length > 24 ? text.slice(0, 23) + '…' : text)) + (room.swarm ? ' · swarm ×' + room.swarm : ''),
-      steps: out.steps, ...(room.swarm ? { swarm: room.swarm } : {}), ...(room.tuning ? { tuning: String(room.tuning).slice(0, 60) } : {}) };
+    const machine = template === 'research' && room.research?.machine && typeof machineOf === 'function'
+      ? machineOf(room.research.machine) : null;
+    const sv = swarmView({
+      template, swarm: room.swarm, maxParallel, view: room.view,
+      workerSteps: room.workerSteps || [], document: room.document,
+      research: room.research, machine, running: room.running,
+      usage: room.swarmUsage || null,
+    });
+    // /swarm N（swarm-view.js）和 /model /effort /plan（request-tuning.js label）由页面以徽章与并行轨道呈现
+    out = {
+      request: room.id,
+      title: out.title || (text.length > 24 ? text.slice(0, 23) + '…' : text),
+      steps: out.steps,
+      ...(room.swarm ? { swarm: room.swarm } : {}),
+      ...(sv ? { swarmView: sv } : {}),
+      ...(room.tuning ? { tuning: String(room.tuning).slice(0, 60) } : {}),
+    };
   }
   out.lead = lead(out.steps);
   return key ? track(String(key), out, now) : out;
