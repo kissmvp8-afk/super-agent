@@ -1,0 +1,122 @@
+/* ===================================================================================================================
+   古典 · 端庄 · 大气 (2026-12-14, 「让软件画面更精美」). Loaded last, after every other sheet, so it reads as one layer on top.
+   Style lock (愚公前端设计师 · 风格锁定): four words, each tied to what it changes here —
+     古典  a Song (宋体) display face for every title and big number, lettering spaced wide, a gold hairline with a ◆ in the middle
+           where a section begins; roman numerals for the project list
+     端庄  a centre axis: the stage's title and the chat room's title stand centred over what they head; corners smaller (tokens.css)
+     大气  the title is the one big line on the screen (--fs-hero), with air around it; boxes give way to thin frames
+     想用  depth stays soft; the gold is rare (hairlines, the picked thing, the recommended choice) so it keeps meaning "this one"
+   Colours, corners and shadows live in tokens.css (ivory, wine and brass by day; navy and gold at night). Sizes come only from the type
+   tokens (type-tokens.test.js). The Song face is 霞鹜新致宋 (fonts.css), an old movable-type Song with one weight. Nothing here moves or hides a control: buttons keep their place in the DOM and their ids.
+   =================================================================================================================== */
+
+/* the Song face (霞鹜新致宋) has one weight: never smear a fake bold over it */
+:root { font-synthesis-weight: none; }
+
+/* the ornament: a gold hairline broken by a small diamond. Used under centred titles. */
+:root { --ornament-w: 62%; }
+.stage-head::after, .room-head::after {
+  content: '◆'; position: absolute; left: 50%; bottom: 0; width: var(--ornament-w); transform: translateX(-50%);
+  font-size: var(--fs-2xs); line-height: 1; text-align: center; color: var(--gold); pointer-events: none;
+  background:
+    linear-gradient(var(--gold), var(--gold)) left center / calc(50% - 12px) 1px no-repeat,
+    linear-gradient(var(--gold), var(--gold)) right center / calc(50% - 12px) 1px no-repeat;
+}
+
+/* ---- top bar -------------------------------------------------------------------------------------------------- */
+.bar .page-title { font-family: var(--font-serif); font-weight: 600; letter-spacing: .08em; }
+
+/* ---- left column: the projects, numbered I, II, III like the chapters of a book --------------------------------- */
+.side-label, .project-group-head span { font-family: var(--font-serif); letter-spacing: .2em; }
+#projects-list { counter-reset: proj; }
+.project-row { counter-increment: proj; }
+.project-row.has-route .project-open { padding-left: 30px; }
+.project-row.has-route .project-open::after {
+  content: counter(proj, upper-roman); position: absolute; left: 4px; top: 10px; width: 22px; text-align: center;
+  font: 400 var(--fs-s)/1.4 var(--font-serif); letter-spacing: .04em; color: var(--gold);
+}
+.project-name { font-family: var(--font-serif); font-weight: 600; font-size: var(--fs-m); letter-spacing: .02em; }
+.project-row.on .project-open { background: var(--panel); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 40%, var(--line)); }
+.project-row.on .project-open::before { background: var(--gold); }
+.project-row.on .project-open::after { color: var(--accent); }
+
+/* a project at work: three short gold bars that rise and fall in turn, slowly, in place of the words 在干活 */
+.project-top .project-state.project-busy { display: inline-flex; flex-direction: row; align-items: flex-end; gap: 2px; height: 14px; padding: 0 2px; background: none; }
+.project-busy i { width: 3px; height: 14px; border-radius: 1px; background: var(--gold); transform-origin: 50% 100%; transform: scaleY(.45); }
+.project-busy i:nth-child(2) { transform: scaleY(.8); }
+.project-busy i:nth-child(3) { transform: scaleY(.6); }
+@media (prefers-reduced-motion: no-preference) {
+  .project-busy i { animation: classic-busy calc(var(--motion-tide) * .6) var(--ease-flow) infinite; }
+  .project-busy i:nth-child(2) { animation-delay: calc(var(--motion-tide) * -.2); }
+  .project-busy i:nth-child(3) { animation-delay: calc(var(--motion-tide) * -.4); }
+}
+@keyframes classic-busy { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
+
+/* ---- the stage: a centred title page for the floor being looked at -------------------------------------------- */
+.stage-head { position: relative; flex-direction: column; justify-content: center; gap: 4px; padding: 20px 120px 24px; text-align: center; }
+.stage-head .stage-who { width: auto; height: auto; padding: 0; border-radius: 0; background: none; box-shadow: none;
+  font: 500 var(--fs-xs)/1 var(--font-serif); letter-spacing: .5em; text-indent: .5em; color: var(--gold); }
+.stage-head h2 { font-family: var(--font-serif); font-size: var(--fs-hero); font-weight: 700; line-height: 1.25; letter-spacing: .16em; text-indent: .16em; }
+.stage-head .stage-sub { max-width: 100%; font-family: var(--font-serif); letter-spacing: .06em; }
+.stage-head .stage-tabs { margin-top: 6px; }
+.stage-head .wb-entry { position: absolute; right: 60px; top: 16px; }
+.stage-head .stage-hide { position: absolute; right: 18px; top: 16px; }
+
+/* what is being tested: an inscription under the title, not a box */
+.lab-claim { flex-direction: column; align-items: center; gap: 4px; padding: 4px 16px 12px; border-left: 0; background: none; box-shadow: none; text-align: center; }
+.lab-claim .k { font-family: var(--font-serif); letter-spacing: .45em; text-indent: .45em; color: var(--gold); }
+.lab-claim .v { max-width: 100%; font: 500 var(--fs-l)/1.5 var(--font-serif); letter-spacing: .04em; color: var(--text); }
+.lab-claim .goal { margin-left: 0; }
+
+/* experiment lines and rounds: thin frames, big Song numerals */
+.lab-line { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.lab-line.on { box-shadow: inset 0 0 0 1px var(--gold), 0 0 0 3px color-mix(in srgb, var(--gold) 16%, transparent), var(--shadow-2); }
+.lab-line b, .lab-rec b { font-family: var(--font-serif); font-weight: 600; }
+.lab-line .best { font: 600 var(--fs-hero)/1 var(--font-serif); letter-spacing: 0; }
+.lab-rec { text-align: center; box-shadow: inset 0 0 0 1px var(--line); }
+.lab-rec .h { justify-content: center; gap: 8px; letter-spacing: .06em; }
+.lab-rec .r { font: 600 var(--fs-hero)/1.2 var(--font-serif); }
+.lab-rec.best { box-shadow: inset 0 0 0 1px var(--gold); border-top-color: var(--gold); }
+.lab-ask { outline: 1px solid color-mix(in srgb, var(--gold) 45%, transparent); outline-offset: 3px; box-shadow: inset 0 0 0 1px var(--gold), var(--shadow-3); }
+.lab-ask .opt.rec { box-shadow: inset 0 0 0 1px var(--gold); }
+
+/* ---- the chat room: its name centred over the faces of who is in it ------------------------------------------- */
+.room-head.floor-nav { position: relative; flex-direction: column; align-items: center; gap: 6px; height: auto; padding: 8px 0 14px; }
+.room-head .room-head-title { flex-direction: column; align-items: center; gap: 2px; text-align: center; }
+.room-head .room-head-title b { font-weight: 700; letter-spacing: .3em; text-indent: .3em; }
+.room-face-pic, .room-ava { font-family: var(--font-serif); }
+.room-face .room-face-pic { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 2.5px color-mix(in srgb, var(--gold) 70%, transparent); }
+.room-ava { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 2.5px color-mix(in srgb, var(--gold) 55%, transparent); }
+.room-name { font-family: var(--font-serif); font-weight: 700; letter-spacing: .08em; }
+.rep-head { font-family: var(--font-serif); }
+.composer { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent), var(--shadow-2); }
+
+/* ---- drawers (settings, helpers, the scene panel): Song headings, a gold rule under the drawer's name -------------- */
+.drawer-head h2 { font-family: var(--font-serif); font-weight: 700; letter-spacing: .2em; }
+.drawer-head { box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--gold) 45%, transparent); }
+.drawer h3, .building-side-title { font-family: var(--font-serif); letter-spacing: .12em; }
+
+/* ---- home: the day's headline on the centre axis --------------------------------------------------------------- */
+.hs .hs-head { left: 50%; right: auto; max-width: min(46em, 70%); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; text-align: center; }
+.hs-when { font-family: var(--font-serif); letter-spacing: .2em; text-indent: .2em; color: color-mix(in srgb, var(--gold) 72%, var(--text)); }
+.hs .hs-title { letter-spacing: .08em; }
+.hs-sub { font-family: var(--font-serif); }
+.hs-tools { justify-content: center; }
+.hs-zone-head { justify-content: center; }
+.hs-zone-head h2 { letter-spacing: .3em; text-indent: .3em; }
+.assistant-form { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent), var(--shadow-2); }
+
+/* the unveiling: when a floor's title page is drawn, the hairline grows out from the diamond to both sides */
+@media (prefers-reduced-motion: no-preference) {
+  .stage-head::after, .room-head::after { animation: classic-unveil calc(var(--motion-slow) * 2) var(--ease-out) both; }
+  .stage-head h2, .stage-head .stage-who, .stage-head .stage-sub { animation: classic-rise calc(var(--motion-slow) * 1.5) var(--ease-out) both; }
+  .stage-head .stage-who { animation-delay: var(--stagger); }
+  .stage-head .stage-sub { animation-delay: calc(var(--stagger) * 3); }
+}
+@keyframes classic-unveil { from { background-size: 0 1px, 0 1px; color: transparent; } 30% { color: var(--gold); } }
+@keyframes classic-rise { from { opacity: 0; translate: 0 6px; } }
+
+@media (max-width: 760px) {
+  .stage-head { padding: 16px 56px 20px; }
+  .hs .hs-head { max-width: none; width: calc(100% - 40px); }
+}

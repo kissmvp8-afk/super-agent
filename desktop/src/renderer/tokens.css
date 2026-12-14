@@ -8,7 +8,7 @@
      --done-bg --done-line --todo-bg --todo-line --wait-bg --wait-line --fail-bg --fail-line --trunk --pool-1..4
      --ease --serif
    New:
-     colour   --accent-2 --accent-grad --glass --glass-strong --glass-line --ink-soft --focus
+     colour   --accent-2 --accent-grad --gold --glass --glass-strong --glass-line --ink-soft --focus
      shape    --r-xs --r-s --r-m --r-pill (+ --r-l --r-xl, now the same as --r-m)
      depth    --shadow-1 --shadow-2 --shadow-3 --blur
      type     --font-sans --font-mono --fs-2xs --fs-xs --fs-s --fs-m --fs-l --fs-hero (+ --fs-xl, now the same as --fs-l)
@@ -17,49 +17,51 @@
               (+ the outline whiteboard's --motion-float --motion-flow --motion-draw)
    =================================================================================================================== */
 :root {
-  /* warm, quiet paper; one clay accent. "如水" is about how it moves and feels, not about the colour */
-  --bg: #f7f5f0;
-  --bg-top: #f9f7f3;
-  --bg-bottom: #f3f0e9;
-  --panel: #fdfcfa;
-  --glass: rgba(251, 249, 245, .78);
-  --glass-strong: rgba(253, 252, 250, .92);
+  /* (2026-12-14, 古典端庄大气) ivory paper, ink with a little navy in it, one wine accent and a brass gold for hairlines and the
+     picked thing. Night is navy with gold (below). The neutrals carry a trace of the ink's hue, so nothing is a dead grey. */
+  --bg: #f4f1ea;
+  --bg-top: #f6f3ec;
+  --bg-bottom: #efebe2;
+  --panel: #fbf9f4;
+  --glass: rgba(249, 247, 241, .8);
+  --glass-strong: rgba(251, 249, 244, .93);
   --glass-line: rgba(255, 255, 255, .7);
-  --text: #2b2926;
-  --ink-soft: #4a4640;
-  --muted: #77726a;
-  --off: #a39e95;
-  --line: #e6e1d8;
-  --soft: #f1ebe2;
+  --text: #1c2230;
+  --ink-soft: #363d4c;
+  --muted: #696d76;
+  --off: #a3a29d;
+  --line: #ddd6c8;
+  --soft: #ece6da;
 
-  --accent: #b5583a;
-  --accent-2: #c0674a;
-  --accent-text: #fffaf5;
-  --accent-grad: linear-gradient(180deg, #ba5e40 0%, #b0543a 100%);
+  --accent: #7a2633;
+  --accent-2: #8a2e3c;
+  --accent-text: #fbf7ef;
+  --accent-grad: linear-gradient(180deg, #82293a 0%, #72222f 100%);
+  --gold: #a8874a;
   --focus: color-mix(in srgb, var(--accent) 22%, transparent);
 
-  --ok: #4f7a5a;
-  --wait: #a77a2c;
-  --danger: #a8402f;
+  --ok: #3d6b5a;
+  --wait: #9c7a38;
+  --danger: #a3382c;
 
   /* the progress colours the user knows: green done, yellow being worked on / not finished, blue waiting, red needs you */
   --done-bg: #eef3ec; --done-line: #6f9578;
   --todo-bg: #f8f0de; --todo-line: #c49a4a;
   --wait-bg: #e9eef5; --wait-line: #6d87a6;
-  --fail-bg: #f6e8e4; --fail-line: #b5583a;
+  --fail-bg: #f5e9ea; --fail-line: #7a2633;
   --trunk: #cfc5b6;
-  --pool-1: #3f7fd0; --pool-2: #c0703f; --pool-3: #3d9a7a; --pool-4: #8a64c0;
+  --pool-1: #2c4a6e; --pool-2: #b0703f; --pool-3: #3d6b5a; --pool-4: #6a527f;
 
   /* shape */
   /* (2026-12-11, 简洁不简陋) three corners and the pill, instead of eighteen: --r-xs small controls and tags, --r-s buttons and
      fields, --r-m cards, bubbles, the input box and panels. --r-l and --r-xl stay as names so older rules keep working.
      A literal radius in a stylesheet is only allowed up to 5px, for bars, ticks and the parts of a drawing (type-tokens.test.js). */
-  --r-xs: 6px; --r-s: 10px; --r-m: 16px; --r-l: var(--r-m); --r-xl: var(--r-m); --r-pill: 999px;
+  --r-xs: 4px; --r-s: 6px; --r-m: 10px; --r-l: var(--r-m); --r-xl: var(--r-m); --r-pill: 999px;
 
   /* depth: soft and wide, warm, never black; barely there */
-  --shadow-1: 0 1px 2px rgba(60, 45, 30, .04), 0 2px 6px rgba(60, 45, 30, .03);
-  --shadow-2: 0 4px 14px rgba(60, 45, 30, .07), 0 1px 3px rgba(60, 45, 30, .04);
-  --shadow-3: 0 18px 44px rgba(50, 38, 25, .14), 0 3px 10px rgba(50, 38, 25, .05);
+  --shadow-1: 0 1px 2px rgba(28, 34, 48, .05), 0 2px 6px rgba(28, 34, 48, .03);
+  --shadow-2: 0 6px 20px rgba(28, 34, 48, .07), 0 1px 3px rgba(28, 34, 48, .04);
+  --shadow-3: 0 24px 60px rgba(28, 34, 48, .16), 0 3px 10px rgba(28, 34, 48, .05);
   --rim: inset 0 1px 0 var(--glass-line);
   --glow-focus: 0 8px 26px -8px color-mix(in srgb, var(--accent) 22%, transparent);
   --blur: saturate(120%) blur(14px);
@@ -80,7 +82,7 @@
   --font-sans: var(--font-latin), -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     "Noto Sans CJK SC", "Segoe UI", sans-serif;
   --font-num: var(--font-sans);
-  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "SimSun", "New York", "Iowan Old Style", Georgia, serif;
+  --font-serif: "SA Retro Song", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "SimSun", "New York", "Iowan Old Style", Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --serif: var(--font-serif);
   --fs-2xs: 11px; --fs-xs: 12px; --fs-s: 13px; --fs-m: 15px; --fs-l: 18px; --fs-xl: var(--fs-l); --fs-hero: 28px;
@@ -119,40 +121,41 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    /* the same paper at night */
-    --bg: #1f1d1a;
-    --bg-top: #211f1c;
-    --bg-bottom: #1c1a17;
-    --panel: #262420;
-    --glass: rgba(36, 34, 30, .78);
-    --glass-strong: rgba(40, 37, 33, .92);
-    --glass-line: rgba(255, 245, 230, .05);
-    --text: #ece7de;
-    --ink-soft: #d2ccc1;
-    --muted: #a39d92;
-    --off: #7d776e;
-    --line: #3a3631;
-    --soft: #302c27;
+    /* night: navy with gold; the accent turns to the gold, so a pressed button reads as a gold leaf on dark */
+    --bg: #121722;
+    --bg-top: #141926;
+    --bg-bottom: #10141e;
+    --panel: #192030;
+    --glass: rgba(22, 28, 41, .8);
+    --glass-strong: rgba(25, 32, 48, .93);
+    --glass-line: rgba(230, 220, 190, .06);
+    --text: #ece6d8;
+    --ink-soft: #cfc8b8;
+    --muted: #9b9a96;
+    --off: #6f7279;
+    --line: #2e3747;
+    --soft: #202838;
 
-    --accent: #d9825f;
-    --accent-2: #e08f6c;
-    --accent-text: #1f1d1a;
-    --accent-grad: linear-gradient(180deg, #dc8764 0%, #d47d5a 100%);
+    --accent: #d4b06a;
+    --accent-2: #dcbb78;
+    --accent-text: #121722;
+    --accent-grad: linear-gradient(180deg, #d8b470 0%, #cca762 100%);
+    --gold: #c9a45e;
 
-    --ok: #8fb79a;
+    --ok: #86b3a0;
     --wait: #d6aa5c;
     --danger: #e08a78;
 
     --done-bg: #24302a; --done-line: #6f9578;
     --todo-bg: #352d1d; --todo-line: #b8913f;
     --wait-bg: #1f2a36; --wait-line: #8aa4c2;
-    --fail-bg: #3a2621; --fail-line: #d9825f;
+    --fail-bg: #33232a; --fail-line: #d98c8c;
     --trunk: #4d473f;
-    --pool-1: #6fa3e8; --pool-2: #e09464; --pool-3: #62c09c; --pool-4: #ad8ce0;
+    --pool-1: #86a6cf; --pool-2: #e09464; --pool-3: #86b3a0; --pool-4: #ad8ce0;
 
-    --shadow-1: 0 1px 2px rgba(0, 0, 0, .25);
-    --shadow-2: 0 6px 18px rgba(0, 0, 0, .28);
-    --shadow-3: 0 20px 54px rgba(0, 0, 0, .45);
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, .3);
+    --shadow-2: 0 6px 18px rgba(2, 6, 16, .34);
+    --shadow-3: 0 22px 56px rgba(2, 6, 16, .5);
     --rim: inset 0 1px 0 rgba(255, 245, 230, .06);
     --glow-focus: 0 10px 30px -8px color-mix(in srgb, var(--accent) 26%, transparent);
   }

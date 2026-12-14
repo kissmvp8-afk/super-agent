@@ -1243,7 +1243,13 @@
       const top = el('span', 'project-top');
       top.append(dot, el('span', 'project-name', p.name));
       if (st.waits) top.append(el('span', 'project-count', String(st.waits)));
-      else if (st.kind === 'work' || st.kind === 'done') top.append(el('span', 'project-state ' + st.kind, st.kind === 'work' ? '在干活' : '已交付'));
+      // (2026-12-14) working is shown by three little bars rising and falling in turn instead of the words; the words stay for screen readers
+      else if (st.kind === 'work') {
+        const busy = el('span', 'project-state work project-busy');
+        busy.setAttribute('role', 'img'); busy.setAttribute('aria-label', '在干活'); busy.title = '在干活';
+        for (let i = 0; i < 3; i++) busy.append(el('i'));
+        top.append(busy);
+      } else if (st.kind === 'done') top.append(el('span', 'project-state done', '已交付'));
       open.append(top);
       // (2026-12-13, 出发大屏) under the name, the project's line: one stop per floor, the travelled part coloured, the stop being
       // worked on breathing; and one quiet line saying where it is

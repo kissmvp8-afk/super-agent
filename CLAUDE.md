@@ -130,3 +130,4 @@ Python（仓库根目录，Python 3.10+）：
 * `desktop/src/app-update.js`：软件自身版本检查与 SHA-256 校验下载（只认 `desktop-v*` 标签）。
 * `desktop/src/{permit,role,github,preview}-actions.js`：从 `main.js` 拆出的领域 IPC；渲染端对应 `permits-drawer.js`、`phone-drawer.js`、`quick-palette.js`、`code-viewer.js`。
 * CI / 发布流水线已含 macOS 打包任务（签名与公证待证书）。
+* `desktop/src/renderer/classic.css`（2026-12-14，古典端庄大气）：最后加载的一层：居中卷首 + 金线菱形饰、罗马数字项目栏、宋体大数字、揭幕动效；配色在 `tokens.css`（白天象牙/酒红/黄铜，夜里藏青/金，`--gold`）。标题字体是自带的霞鹜新致宋（`fonts.css` 的 "SA Retro Song"，原样 .ttf，IPA 字体许可，只有一种粗细，所以关掉了假粗体）。
