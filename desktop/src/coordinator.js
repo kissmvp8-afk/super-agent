@@ -343,15 +343,18 @@ const FAST_COORDINATOR_RANKING = Object.freeze(['antigravity', 'claude', 'kimi',
 // Chatting, joking or talking about how one feels (tier 'chat', classifyCoordinatorTurn) goes to the model people find warmest
 // (2026-12-12, the user agreed): Claude Sonnet 4.6 through Claude Code when Claude is connected. Sonnet 4.6 is an older Claude model:
 // Claude Code drops it from its model list on 2026-12-17 for Pro / Max / Ultra (support.claude.com article 18537562) and the API retires
-// it not sooner than 2027-02-17 (platform.claude.com model-deprecations, checked 2026-12-13). Its successor (2026-12-13) is Claude Opus 5.5
-// at the Low effort: a side-by-side vibe check found it the closest to Opus 4.6 on casual and cheering-up prompts, while Sonnet 5 / 5.5
-// read as cooler and more reserved; Opus 5.5 stays at least until 2027-09-22. Gemini 4 Neon comes after both (needs a paid Google plan;
-// model-catalog.js swaps it for the closest model agy lists). An entry is skipped from its retiresOn day on, and once its program turns
-// the model down the app stops asking for it until restarted (noteRefusal), so the next entry answers. Working turns keep their models.
+// it not sooner than 2027-02-17 (platform.claude.com model-deprecations, checked 2026-12-13). Most people here sign in with a Pro / Max /
+// Ultra plan, so its retiresOn is the Claude Code day, 2026-12-17 (the user, 2026-12-14): from then on the successor answers at once
+// instead of after one refused run on every start. After it (2026-12-14, the user: Opus for chatting is too dear, mind the price): Gemini 4
+// Neon High, the warmest in the community's word and cheaper than Opus 5.5 ($3/$15 a million tokens against $4/$20, about $0.03
+// against $0.04 a chat turn); it needs a paid Google plan (model-catalog.js swaps it for the closest model agy lists). Without one,
+// Claude Sonnet 5.5 at the Low effort ($2/$10, about $0.02 a turn): read as a little cooler, but half Opus's price. An entry is
+// skipped from its retiresOn day on, and once its program turns the model down the app stops asking for it until restarted
+// (noteRefusal), so the next entry answers. Working turns keep their models.
 const CHAT_MODELS = Object.freeze([
-  Object.freeze({ provider: 'claude', model: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', retiresOn: '2027-02-17' }),
-  Object.freeze({ provider: 'claude', model: 'claude-opus-5-5', label: 'Claude Opus 5.5', effort: 'low', retiresOn: '2027-09-22' }),
+  Object.freeze({ provider: 'claude', model: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', retiresOn: '2026-12-17' }),
   Object.freeze({ provider: 'antigravity', model: 'gemini-4-neon-high', label: 'Gemini 4 Neon High' }),
+  Object.freeze({ provider: 'claude', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', effort: 'low' }),
 ]);
 // Retired on that day or later (UTC). A missing or malformed date never retires an entry.
 function chatModelRetired(entry, now = Date.now()) {

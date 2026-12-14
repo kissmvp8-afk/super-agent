@@ -576,7 +576,9 @@ test('闲聊谈心走更有人味的模型：Claude Sonnet 4.6 优先，没有�
     { id: 'claude', models: [{ model: 'sonnet' }, { model: 'opus' }] },
     { id: 'antigravity', models: [{ model: 'gemini-4-neon-high' }] },
   ];
-  const chat = coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'chat', preferFast: true });
+  // a day before Sonnet 4.6 leaves Claude Code (2026-12-17), so the test does not change with the calendar
+  const before = Date.parse('2026-12-14T00:00:00Z');
+  const chat = coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'chat', preferFast: true, now: before });
   assert.deepEqual([chat.provider, chat.model, chat.tier, chat.label], ['claude', 'claude-sonnet-4-6', 'chat', 'Claude Sonnet 4.6']);
   // Claude resting or out of quota: Gemini Neon
   const noClaude = coordinator.pickCoordinatorJob(pool, null, 'claude', { held: ['claude'], tier: 'chat', preferFast: true });
@@ -593,17 +595,18 @@ test('闲聊谈心走更有人味的模型：Claude Sonnet 4.6 优先，没有�
   // an ordinary failure (quota, timeout) does not retire the model; Claude saying it does not know the model does
   assert.equal(coordinator.noteRefusal(chat, new Error('usage limit reached')), false);
   assert.equal(coordinator.noteRefusal(null, new Error('not_found_error')), false);
-  assert.equal(coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'chat' }).model, 'claude-sonnet-4-6');
+  assert.equal(coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'chat', now: before }).model, 'claude-sonnet-4-6');
   assert.equal(coordinator.noteRefusal(chat, Object.assign(new Error('Claude Code 出错'),
     { detail: "There's an issue with the selected model (claude-sonnet-4-6). It may not exist or you may not have access to it." })), true);
-  // Sonnet 4.6 turned down (Claude Code drops it 2026-12-17): its successor Claude Opus 5.5, thinking at Low, answers chatting turns
-  const after = coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'chat', preferFast: true });
-  assert.deepEqual([after.provider, after.model, after.effort, after.label], ['claude', 'claude-opus-5-5', 'low', 'Claude Opus 5.5']);
-  assert.equal(coordinator.chatLabel('claude-opus-5-5'), 'Claude Opus 5.5');
-  // the successor turned down as well: Gemini Neon
-  assert.equal(coordinator.noteRefusal(after, new Error('not_found_error: model: claude-opus-5-5')), true);
-  const third = coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'chat', preferFast: true });
-  assert.deepEqual([third.provider, third.model, third.effort], ['antigravity', 'gemini-4-neon-high', undefined]);
+  // Sonnet 4.6 turned down (Claude Code drops it 2026-12-17): Gemini 4 Neon answers chatting turns (cheaper than Opus, the user)
+  const after = coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'chat', preferFast: true, now: before });
+  assert.deepEqual([after.provider, after.model, after.effort, after.label], ['antigravity', 'gemini-4-neon-high', undefined, 'Gemini 4 Neon High']);
+  // Neon turned down as well (no paid Google plan): Claude Sonnet 5.5 at Low; Opus never answers a chatting turn
+  assert.equal(coordinator.noteRefusal(after, new Error('not_found_error: model: gemini-4-neon-high')), true);
+  const third = coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'chat', preferFast: true, now: before });
+  assert.deepEqual([third.provider, third.model, third.effort, third.label], ['claude', 'claude-sonnet-5-5', 'low', 'Claude Sonnet 5.5']);
+  assert.equal(coordinator.chatLabel('claude-sonnet-5-5'), 'Claude Sonnet 5.5');
+  assert.ok(!coordinator.CHAT_MODELS.some(m => /opus/.test(m.model)));
   // Claude itself still answers its other turns with its usual models
   assert.equal(coordinator.pickCoordinatorJob(pool, null, 'deepseek', { tier: 'deep' }).provider, 'claude');
 });
@@ -615,11 +618,13 @@ test('闲聊模型到了下线那天就不再用，换接班的', () => {
   delete require.cache[file];
   const coordinator = require('../src/coordinator');
   require.cache[file] = kept;
-  const [sonnet, opus, neon] = coordinator.CHAT_MODELS;
-  assert.deepEqual([sonnet.model, opus.model, neon.model], ['claude-sonnet-4-6', 'claude-opus-5-5', 'gemini-4-neon-high']);
+  const [sonnet, neon, sonnet55] = coordinator.CHAT_MODELS;
+  assert.deepEqual([sonnet.model, neon.model, sonnet55.model], ['claude-sonnet-4-6', 'gemini-4-neon-high', 'claude-sonnet-5-5']);
   const day = s => Date.parse(s + 'T00:00:00Z');
-  assert.equal(coordinator.chatModelRetired(sonnet, day('2027-02-16')), false);
-  assert.equal(coordinator.chatModelRetired(sonnet, day('2027-02-17')), true);
+  // Claude Code drops Sonnet 4.6 for Pro / Max / Ultra on 2026-12-17: from that day on, the successor answers at once
+  assert.equal(sonnet.retiresOn, '2026-12-17');
+  assert.equal(coordinator.chatModelRetired(sonnet, day('2026-12-16')), false);
+  assert.equal(coordinator.chatModelRetired(sonnet, day('2026-12-17')), true);
   assert.equal(coordinator.chatModelRetired(neon, day('2030-01-01')), false);   // no date: never retired by the calendar
   assert.equal(coordinator.chatModelRetired({ retiresOn: 'soon' }, day('2030-01-01')), false);
   assert.equal(coordinator.chatModelRetired(null), false);
@@ -629,11 +634,12 @@ test('闲聊模型到了下线那天就不再用，换接班的', () => {
   ];
   const at = (when, more = {}) => coordinator.pickCoordinatorJob(pool, null, 'claude', { tier: 'chat', preferFast: true, now: day(when), ...more });
   assert.equal(at('2026-12-14').model, 'claude-sonnet-4-6');
-  assert.equal(at('2027-02-17').model, 'claude-opus-5-5');
-  assert.equal(at('2027-09-22').model, 'gemini-4-neon-high');
-  // all three retired and Gemini not connected: a routine fast turn
-  const late = coordinator.pickCoordinatorJob([pool[0]], null, 'claude', { tier: 'chat', preferFast: true, now: day('2027-09-22') });
-  assert.equal(late.tier, 'fast');
+  assert.equal(at('2026-12-16').model, 'claude-sonnet-4-6');
+  assert.equal(at('2026-12-17').model, 'gemini-4-neon-high');
+  assert.equal(at('2030-01-01').model, 'gemini-4-neon-high');
+  // Sonnet 4.6 gone and Gemini not connected: Claude Sonnet 5.5
+  const claudeOnly = coordinator.pickCoordinatorJob([pool[0]], null, 'claude', { tier: 'chat', preferFast: true, now: day('2026-12-17') });
+  assert.deepEqual([claudeOnly.model, claudeOnly.effort, claudeOnly.tier], ['claude-sonnet-5-5', 'low', 'chat']);
 });
 
 test('问进度的零 token 回答说成人话：先说等你拍板的，再一句带过其余', () => {
