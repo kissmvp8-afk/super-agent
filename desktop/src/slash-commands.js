@@ -9,7 +9,7 @@
 (function (root) {
   const SWARM_DEFAULT = 3, SWARM_MAX = 6;
   // kind: swarm（带上要做的事）| say（直接换成一句话发出去）| lead（换成一句话的开头，后面接你写的内容）| panel（只在页面上打开）
-  //       | action（主进程 slash-actions.js 直接做；args 原样带过去）。go: true 的不用接字，选了就发
+  //       | action（主进程 slash-actions.js 直接做；args 原样带过去）。go: true 的不用接字：下一级选项（next）里选一项就发
   const COMMANDS = [
     { name: 'swarm', kind: 'swarm', title: '子代理同时干', hint: '/swarm 4 把论文写完', note: '几个子代理分头做同一件事：写作分章、研究多种子、开发多模块。默认 3 路，最多 6 路' },
     { name: 'model', kind: 'action', title: '指定模型', hint: '/model opus 把登录页做完', note: '这条需求临时换个模型；不接需求就管这层手上那条' },
@@ -75,10 +75,84 @@
     return [...starts, ...COMMANDS.filter(c => !starts.includes(c) && (c.name.includes(q) || c.title.includes(q)))];
   }
 
-    // The commands a client can offer: the phone has no board, so panel commands are left out there.
+    // ---- 逐级选项（2026-12-14 用户：「/model 打出来之后下面应该给出来具体的任务模块」）------------------------------------------
+  // 选了命令以后，命令块换成下一级：/model 先选环节再选模型，/effort 先选环节再选档位，/swarm 选几路，/rerun 选怎么重跑，
+  // /stop /status /review 选哪一层。next(name, args, { floors }) -> { title, hint, items: [{ value, title, note, send?, at?, on? }] } | null
+  //   value: 选中后接在命令后面的字；send: 选了就发；at: 选了就把这句交给那一层（句首写 @，'' 是整个项目）；on: 推荐/默认那一项。
+  // 页面（renderer/room.js slashPicker）和手机共用；主进程认同样的字（request-tuning.js parseModel / parseEffort、slash-actions.js）。
+  const STAGES = [
+    { value: '规划', note: '拟大纲、定路线图' }, { value: '写代码', note: '开发层写模块' }, { value: '检查', note: '独立复核代码和大纲' },
+    { value: '实验', note: '研究层改代码、跑训练、写结论' }, { value: '写稿', note: '写作和调研层起草' }, { value: '审稿', note: '专家团整篇审' },
+  ];
+  const MODELS = [
+    { value: 'opus', title: 'Claude Opus', note: '最强，写代码和长推理' }, { value: 'sonnet', title: 'Claude Sonnet', note: '又快又稳，省额度' },
+    { value: 'haiku', title: 'Claude Haiku', note: '最快最省，适合杂活' }, { value: 'sol', title: 'Codex Sol', note: 'ChatGPT 写代码主力' },
+    { value: 'luna', title: 'Codex Luna', note: 'ChatGPT 轻量档' }, { value: 'astra', title: 'Codex Astra', note: '跨模块规划、调查' },
+    { value: 'neon', title: 'Gemini 4 Neon', note: '长上下文，读资料' }, { value: 'hydrogen', title: 'Gemini 4 Hydrogen', note: '快，谷歌免费档' },
+    { value: 'deepseek', title: 'DeepSeek V4.1 Flash', note: '按量付费，便宜' }, { value: 'glm', title: '智谱 GLM-5.3', note: '按量付费' },
+    { value: 'kimi', title: 'Kimi', note: '用 Kimi 自己的默认模型' }, { value: 'grok', title: 'Grok', note: '用 Grok 自己的默认模型' },
+  ];
+  const LEVELS = [
+    { value: 'low', title: 'low', note: '少想点，快、省额度' }, { value: 'medium', title: 'medium', note: '一般' },
+    { value: 'high', title: 'high', note: '多想一会儿' }, { value: 'xhigh', title: 'xhigh', note: '想得最久，最费额度' },
+  ];
+  const STAGE_SET = new Set(STAGES.map(x => x.value));
+  const MODEL_SET = new Set(MODELS.map(x => x.value));
+  const LEVEL_SET = new Set(LEVELS.map(x => x.value));
+  const ON_HAND = { value: '', title: '就管手上那条', note: '不接需求：这层（或项目里）最新那条在做的', send: true };
+  const FLOOR_KINDS = { review: ['build', 'writing'] };
+  function next(name, args, { floors = [] } = {}) {
+    const raw = String(args || '');
+    const done = raw.trim() ? raw.trim().split(/\s+/) : [];
+    const typing = /\s$/.test(raw) || !raw ? '' : done.pop();   // the word being typed filters the list
+    const pickFrom = (title, list, hint = '') => {
+      const q = typing.toLowerCase();
+      const items = list.filter(x => !q || String(x.value).toLowerCase().includes(q) || String(x.title || x.value).toLowerCase().includes(q));
+      return items.length ? { title, hint, items } : null;
+    };
+    if (name === 'model') {
+      if (!done.length) return pickFrom('用在哪一环', [{ value: '全部', title: '全部环节', note: '检查和审稿仍由另一家把关', on: true },
+        ...STAGES.map(x => ({ ...x, title: x.value }))]);
+      const stageFirst = done[0] === '全部' || STAGE_SET.has(done[0]);
+      if (stageFirst && done.length === 1) return pickFrom('换成哪个模型', MODELS);
+      if ((stageFirst && done.length === 2 && MODEL_SET.has(done[1])) || (!stageFirst && done.length === 1 && MODEL_SET.has(done[0])))
+        return typing ? null : { title: '接着写要做的事，或者', hint: '回车发出', items: [ON_HAND] };
+      return null;
+    }
+    if (name === 'effort') {
+      if (!done.length) return pickFrom('用在哪一环', [{ value: '默认', title: '最费脑那一环', note: '开发写代码、研究做实验、写作写稿', on: true },
+        ...STAGES.map(x => ({ ...x, title: x.value }))]);
+      if (done.length === 1 && (done[0] === '默认' || STAGE_SET.has(done[0]))) return pickFrom('多想点还是少想点', LEVELS);
+      if (done.length === 2 && LEVEL_SET.has(done[1])) return typing ? null : { title: '接着写要做的事，或者', hint: '回车发出', items: [ON_HAND] };
+      return null;
+    }
+    if (name === 'swarm') {
+      if (done.length) return null;
+      return pickFrom('几路同时干', [2, 3, 4, 5, 6].map(n => ({ value: String(n), title: n + ' 路', note: n === SWARM_DEFAULT ? '默认' : n === SWARM_MAX ? '最多' : '',
+        on: n === SWARM_DEFAULT })), '选完接着写要做的事');
+    }
+    if (name === 'rerun') {
+      if (done.length) return null;
+      return pickFrom('怎么重跑', [{ value: '', title: '看情况', note: '卡住就重跑那一步，跑完了就换种子复现', send: true, on: true },
+        { value: '换种子', title: '换种子复现', note: '代码和设置不动，换个没用过的随机种子', send: true },
+        { value: '卡住的那步', title: '重跑卡住的那步', note: '只重跑卡住的那一步', send: true }]);
+    }
+    if (['stop', 'status', 'review'].includes(name)) {
+      if (done.length) return null;
+      const kinds = FLOOR_KINDS[name];
+      const list = (floors || []).filter(f => f && f.token && (!kinds || kinds.includes(f.template)));
+      const whole = { value: '', at: '', title: name === 'review' ? '自动挑' : '整个项目', send: true, on: true,
+        note: { stop: '停这个项目里在跑的所有活', status: '每一层都说一句', review: '有论文先审论文，没有就查代码' }[name] };
+      return pickFrom(name === 'stop' ? '叫停哪一层' : name === 'status' ? '看哪一层' : '审哪一层',
+        [whole, ...list.map(f => ({ value: '', at: f.token, title: f.label, note: f.note || '', send: true, template: f.template }))]);
+    }
+    return null;
+  }
+
+  // The commands a client can offer: the phone has no board, so panel commands are left out there.
   const offered = (query, { panels = true } = {}) => match(query).filter(c => panels || c.kind !== 'panel');
 
-  const api = { COMMANDS, SWARM_DEFAULT, SWARM_MAX, read, swarmArgs, expand, match, offered };
+  const api = { COMMANDS, SWARM_DEFAULT, SWARM_MAX, STAGES, MODELS, LEVELS, read, swarmArgs, expand, match, offered, next };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.SlashCommands = api;
 })(typeof window !== 'undefined' ? window : globalThis);

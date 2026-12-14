@@ -350,65 +350,106 @@
   // 「/」命令块（2026-12-14 用户：模仿 Antigravity，输入 / 弹出一排命令块，用英文名）。句首（@ 某层之后也行）打 / 就弹出，
   // 接着打字筛选；↑↓←→ 挑、Enter 或 Tab 选、Esc 关。命令表在 ../slash-commands.js（主进程认同一份）。
   // onPick(command, input): 选中后做什么由页面定（/swarm 留在框里等你写事情，/team 这类直接发，/board 打开白板）。
-  function slashPicker(input, { onPick, anchor, commands = () => (typeof window !== 'undefined' ? window.SlashCommands : null) } = {}) {
+  // 逐级选项（2026-12-14 用户：「/model 打出来之后下面应该给出来具体的任务模块」）：命令写完、空一格，命令块就换成下一级
+  // （SlashCommands.next：/model 环节 → 模型，/effort 环节 → 档位，/swarm 几路，/rerun 怎么重跑，/stop /status /review 哪一层），
+  // 顶上一行面包屑写着走到哪了。选一项把字接在命令后面；带 send 的选了就发（onOption），带 at 的把这句交给那一层（句首写 @）。
+  // 接着打字就按字筛；打的字哪项都不是，命令块就收起，回车照常发出。floors() 给 /stop 这类列层：[{ token, label, note, template }]。
+  function slashPicker(input, { onPick, onOption, anchor, floors = () => [],
+    commands = () => (typeof window !== 'undefined' ? window.SlashCommands : null) } = {}) {
     const box = el('div', 'slash-pop');
     box.setAttribute('role', 'listbox');
     box.setAttribute('aria-label', '/ 命令');
     box.hidden = true;
     (anchor || input.parentElement).append(box);
-    let items = [], at = 0, lead = '', cols = 3;
+    let items = [], at = 0, lead = '', cols = 3, level = null;   // level: { name, args, title, hint } while showing a command's options
+    const before = () => input.value.slice(0, input.selectionStart ?? input.value.length);
     const query = () => {
-      const before = input.value.slice(0, input.selectionStart ?? input.value.length);
-      const m = before.match(/^(\s*(?:[@＠]\S+\s+)?)[/／]([A-Za-z]*)$/);
+      const m = before().match(/^(\s*(?:[@＠]\S+\s+)?)[/／]([A-Za-z]*)$/);
       if (!m) return null;
       lead = m[1];
       return m[2].toLowerCase();
     };
-    const close = () => { box.hidden = true; items = []; input.removeAttribute('aria-activedescendant'); };
-    const pick = i => {
-      const c = items[i];
-      if (!c) return;
-      const rest = input.value.slice(input.selectionStart ?? input.value.length).replace(/^\S*/, '').replace(/^\s+/, '');
-      input.value = lead + '/' + c.name + ' ' + rest;
-      const end = (lead + '/' + c.name + ' ').length;
-      input.setSelectionRange?.(end, end);
-      close();
+    // 「/model 写代码 op」: the command and what follows it, when the command is a known one and a space was typed after it
+    const deeper = () => {
+      const m = before().match(/^(\s*(?:[@＠]\S+\s+)?)[/／]([A-Za-z]+)\s([\s\S]*)$/);
+      return m ? { lead: m[1], name: m[2].toLowerCase(), args: m[3] } : null;
+    };
+    const close = () => { box.hidden = true; items = []; level = null; input.removeAttribute('aria-activedescendant'); };
+    const put = (value, caret) => {
+      input.value = value;
+      input.setSelectionRange?.(caret ?? value.length, caret ?? value.length);
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.focus();
+    };
+    const pickCommand = c => {
+      const rest = input.value.slice(input.selectionStart ?? input.value.length).replace(/^\S*/, '').replace(/^\s+/, '');
+      close();
+      put(lead + '/' + c.name + ' ' + rest, (lead + '/' + c.name + ' ').length);
       onPick?.(c, input);
     };
+    const pickOption = o => {
+      const { name, args } = level, kept = String(args).replace(/\S*$/, '');   // the word being typed is replaced by the choice
+      const head = o.at !== undefined ? (o.at ? o.at + ' ' : '') : lead;
+      close();
+      put(head + '/' + name + ' ' + kept + (o.value ? o.value + ' ' : ''));
+      if (o.send) onOption?.(o, input);
+    };
+    const pick = i => { const it = items[i]; if (!it) return; if (level) pickOption(it); else pickCommand(it); };
     const draw = () => {
-      const grid = el('div', 'slash-grid');
+      const grid = el('div', 'slash-grid' + (level ? ' slash-options' : ''));
       grid.append(...items.map((c, i) => {
-        const b = el('button', 'slash-item k-' + c.kind + (i === at ? ' on' : ''));
+        const b = el('button', 'slash-item ' + (level ? 'slash-opt' + (c.on ? ' rec' : '') + (c.template ? ' t-' + c.template : '') : 'k-' + c.kind) + (i === at ? ' on' : ''));
         b.type = 'button';
         b.id = 'slash-' + i;
         b.setAttribute('role', 'option');
         b.setAttribute('aria-selected', String(i === at));
-        b.append(el('span', 'slash-name', '/' + c.name), el('span', 'slash-title', c.title), el('span', 'slash-note', c.note || ''));
-        if (c.hint) b.title = '例：' + c.hint;
+        if (level) b.append(el('span', 'slash-title', c.title || c.value), el('span', 'slash-note', c.note || ''));
+        else {
+          b.append(el('span', 'slash-name', '/' + c.name), el('span', 'slash-title', c.title), el('span', 'slash-note', c.note || ''));
+          if (c.hint) b.title = '例：' + c.hint;
+        }
         b.addEventListener('mousedown', e => { e.preventDefault(); pick(i); });
         return b;
       }));
       const head = el('div', 'slash-head');
-      head.append(el('span', null, '命令'), el('span', 'slash-keys', '↑↓←→ 挑 · Enter 选 · Esc 关'));
+      if (level) {
+        const crumbs = el('span', 'slash-crumbs');
+        const said = String(level.args).trim().split(/\s+/).filter(Boolean);
+        if (!/\s$/.test(level.args) && level.args) said.pop();
+        crumbs.append(el('b', 'slash-crumb-cmd', '/' + level.name), ...said.flatMap(w => [el('i', 'slash-crumb-sep', '›'), el('span', 'slash-crumb', w)]),
+          el('i', 'slash-crumb-sep', '›'), el('span', 'slash-crumb-now', level.title));
+        head.append(crumbs, el('span', 'slash-keys', (level.hint ? level.hint + ' · ' : '') + '↑↓ 挑 · Enter 选 · Esc 关'));
+      } else head.append(el('span', null, '命令'), el('span', 'slash-keys', '↑↓←→ 挑 · Enter 选 · Esc 关'));
       box.replaceChildren(head, grid);
       input.setAttribute('aria-activedescendant', 'slash-' + at);
       cols = Math.max(1, Math.round(grid.clientWidth / (grid.firstElementChild?.offsetWidth || grid.clientWidth || 1)) || 1);
       grid.children[at]?.scrollIntoView?.({ block: 'nearest' });
     };
     const update = () => {
-      const q = query();
       const table = commands();
-      if (q === null || !table) { close(); return; }
-      items = table.match(q);
+      if (!table) { close(); return; }
+      const q = query();
+      if (q !== null) {
+        level = null;
+        items = table.match(q);
+      } else {
+        const d = deeper();
+        const step = d && typeof table.next === 'function' && table.match(d.name).some(c => c.name === d.name)
+          ? table.next(d.name, d.args, { floors: floors() || [] }) : null;
+        if (!step) { close(); return; }
+        lead = d.lead;
+        const was = level && level.name === d.name && level.title === step.title;
+        level = { name: d.name, args: d.args, title: step.title, hint: step.hint || '' };
+        items = step.items;
+        if (!was) at = Math.max(0, items.findIndex(x => x.on));
+      }
       if (!items.length) { close(); return; }
       at = Math.min(at, items.length - 1);
       box.hidden = false;
       draw();
     };
     let closing = null;
-    input.addEventListener('input', () => { clearTimeout(closing); at = 0; update(); });
+    input.addEventListener('input', () => { clearTimeout(closing); if (!level) at = 0; update(); });
     input.addEventListener('click', update);
     input.addEventListener('focus', () => clearTimeout(closing));
     input.addEventListener('blur', () => { clearTimeout(closing); closing = setTimeout(close, 120); });
