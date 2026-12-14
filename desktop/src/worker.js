@@ -32,11 +32,11 @@ class Worker {
   // native question when the approval ran out, which starts a new approval itself (true) or not (false); held(): the providers held back
   // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
-    held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, preflight = null, stageRefs = null, syncIncludes = null,
+    held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null,
     maxParallelFor = null, floorManager = null, onModuleVerified = null, onOutOfScope = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
-      call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel,
+      call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
       gotchasFor, briefFor, layeredContextFor, maxParallelFor, floorManager, onModuleVerified, onOutOfScope, workspaceOptions, retryDelayMs,
     });
@@ -267,15 +267,27 @@ class Worker {
           this.onEvent('progress', { request, module: step.module, kind: step.action, text: String(text).slice(-4000) });
         },
       };
+      // how hard it thinks (workEffort(provider, model, action, level): providers.workEffort; null sends nothing)
+      const baseEffort = model => (typeof this.workEffort === 'function' ? this.workEffort(step.provider, model, step.action, step.level ?? 'normal') : null);
+      const effort = baseEffort(options.model);
+      if (effort) options.effort = effort;
       if (step.action === 'write' && typeof this.escalateModel === 'function') {
+        // stuck: a thinking level up first, then a stronger model (costs.escalateWrite); an older hook returns only a model
         const upgraded = this.escalateModel({
           provider: step.provider,
           model: options.model,
+          effort: options.effort ?? null,
           round: Number(step.round) || 1,
           prompt: step.prompt || '',
           action: step.action,
         });
-        if (upgraded && upgraded !== options.model) options.model = upgraded;
+        const next = upgraded && typeof upgraded === 'object' ? upgraded : { model: upgraded, effort: null };
+        if (next.model && next.model !== options.model) {
+          options.model = next.model;
+          const fresh = baseEffort(next.model);
+          if (fresh) options.effort = fresh; else delete options.effort;
+        }
+        if (next.effort) options.effort = next.effort;
       }
       let prompt = step.prompt + (manager ? manager.context(folder, request, step.name, step.professional === true) : '');
       let before = null;

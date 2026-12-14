@@ -85,7 +85,7 @@ test('the reasoning effort is chosen per run, sent the way each program takes it
   assert.notDeepEqual(planner.argsFor('codex', 'plan', 'gpt-6.2-astra', 'low'), codex);   // same model, other effort: other command
   assert.deepEqual(planner.argsFor('codex', 'plan', 'gpt-6.2-astra').slice(0, 3), ['exec', '-m', 'gpt-6.2-astra']);   // none asked: none sent
   assert.deepEqual(planner.argsFor('claude', 'write', 'sonnet', 'high').slice(0, 4), ['--model', 'sonnet', '--effort', 'high']);
-  assert.deepEqual(planner.argsFor('claude', 'write', 'sonnet').slice(0, 4), ['--model', 'sonnet', '--effort', 'medium']);   // as before
+  assert.deepEqual(planner.argsFor('claude', 'write', 'sonnet').slice(0, 4), ['--model', 'sonnet', '--effort', 'high']);   // Claude's own default for the alias (model-info.js)
   assert.deepEqual(planner.argsFor('antigravity', 'plan', 'gemini-4-neon-high', 'xhigh').slice(0, 2), ['--model', 'gemini-4-neon-xhigh']);
   assert.throws(() => planner.argsFor('codex', 'plan', null, 'extreme'));
 

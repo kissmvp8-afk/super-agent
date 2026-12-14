@@ -99,3 +99,22 @@ test('runs recorded before timing carry no minutes and never make a per-minute f
     assert.deepEqual(usage.measured(), []);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('thinking effort in the main work flow: Claude and Codex write high, Codex checks and hard modules xhigh, Gemini hard is Neon High', () => {
+  assert.equal(providers.workEffort('claude', 'sonnet', 'write'), 'high');
+  assert.equal(providers.workEffort('claude', 'opus', 'review'), 'high');
+  assert.equal(providers.workEffort('claude', 'haiku', 'write'), null);
+  assert.equal(providers.workEffort('codex', null, 'write'), 'high');
+  assert.equal(providers.workEffort('codex', null, 'write', 'hard'), 'xhigh');
+  assert.equal(providers.workEffort('codex', null, 'review'), 'xhigh');
+  assert.equal(providers.workEffort('antigravity', 'gemini-4-neon-high', 'write'), null);   // the level is in the id
+  for (const id of ['claude', 'codex']) for (const action of ['write', 'review']) for (const level of ['normal', 'hard'])
+    assert.notEqual(providers.workEffort(id, 'sonnet', action, level), 'low');
+  assert.equal(providers.modelFor('antigravity', 'hard'), 'gemini-4-neon-high');
+  assert.equal(providers.hasHardModel('antigravity'), true);
+  assert.equal(providers.hasHardModel('deepseek'), false);
+  assert.equal(providers.raiseEffort('antigravity', 'gemini-4-neon-high'), 'xhigh');
+  assert.equal(providers.raiseEffort('codex', null, 'xhigh'), null);
+  assert.equal(providers.raiseEffort('claude', 'haiku', 'low'), null);
+  assert.equal(providers.raiseEffort('glm', 'zhipuai/glm-5.4', 'high'), null);
+});

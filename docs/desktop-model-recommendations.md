@@ -44,7 +44,7 @@
 | Claude | `sonnet` | `opus` | Claude Code `--help`：`--model` 接受“最新模型的别名，例如 'opus'、'sonnet'”（2.1.330） |
 | DeepSeek | `deepseek/deepseek-v4-flash` | `deepseek/deepseek-v4-pro` | models.dev 的 deepseek 定义里有这两个模型（2026-11-22 核实） |
 | 智谱 GLM | `zhipuai/glm-5.3-flash` | `zhipuai/glm-5.4` | models.dev 的 zhipuai 定义里有这两个模型（2026-12-14 核实；GLM-5.4 没有 Flash 版，普通档仍用 5.3 Flash） |
-| Gemini（Antigravity） | `gemini-4-neon-high` | `gemini-4-neon-xhigh` | 2026-11-25 用户定：开发室默认由 Gemini 4 Neon High 写代码（写代码推荐排第一）。思考强度是模型名的一部分（antigravity.google/docs/models：`low`、`medium`、`high`、`xhigh`，`agy models` 列出账号能用的）；Neon 要 Google 付费方案，免费和 Plus 用不了 |
+| Gemini（Antigravity） | `gemini-4-neon-high` | `gemini-4-neon-high` | 2026-12-14 用户同意：难模块也用 High（Extra 更慢更贵、分数还略低），卡住时才升到 Extra。2026-11-25 用户定：开发室默认由 Gemini 4 Neon High 写代码（写代码推荐排第一）。思考强度是模型名的一部分（antigravity.google/docs/models：`low`、`medium`、`high`、`xhigh`，`agy models` 列出账号能用的）；Neon 要 Google 付费方案，免费和 Plus 用不了 |
 | ChatGPT（Codex）、Kimi、Grok | 它自己的默认模型 | 它自己的默认模型 | 都有 `-m` / `--model` 参数，但模型名称这次没能核实，所以只用它自己的默认模型 |
 
 用订阅登录的服务（例如 Claude 订阅）：同一个账号下的模型都能用，不需要开多个窗口、也不需要多次登录；Opus 比 Sonnet 用额度更快。

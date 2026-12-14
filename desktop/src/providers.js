@@ -115,11 +115,13 @@ const MODELS = Object.freeze({
   // DeepSeek: V4.1 Flash only, at every level (2026-11-30, the user). Hard work goes to another qualified strong model instead.
   deepseek: Object.freeze({ light: DEEPSEEK_FLASH, normal: DEEPSEEK_FLASH, hard: DEEPSEEK_FLASH,
     options: Object.freeze([[DEEPSEEK_FLASH, 'V4.1 Flash（便宜）']]) }),
-  // Antigravity: Gemini 4 Neon at the High thinking level (the level is part of the id; antigravity.google/docs/models, `agy models`);
-  // 难 modules use the Extra level. Neon needs a paid Google plan.
+  // Antigravity: Gemini 4 Neon at the High thinking level (the level is part of the id; antigravity.google/docs/models, `agy models`).
+  // 难 modules too (2026-12-14, the user): on FrontierCode High scores 46.2% and Extra 44.8%, Extra costs about 75% more a run and
+  // takes half as long again, and Google calls High the default for most tasks. A module stuck in review still gets Extra
+  // (costs.escalateWrite raises the thinking level). Neon needs a paid Google plan.
   // light: Gemini 4 Hydrogen (fast, on every Google plan; model-catalog.js swaps to the closest id agy lists)
-  antigravity: Object.freeze({ light: 'gemini-4-hydrogen-low', normal: 'gemini-4-neon-high', hard: 'gemini-4-neon-xhigh',
-    options: Object.freeze([['gemini-4-neon-high', 'Gemini 4 Neon High'], ['gemini-4-neon-xhigh', 'Gemini 4 Neon Extra（质量最高）']]) }),
+  antigravity: Object.freeze({ light: 'gemini-4-hydrogen-low', normal: 'gemini-4-neon-high', hard: 'gemini-4-neon-high',
+    options: Object.freeze([['gemini-4-neon-high', 'Gemini 4 Neon High'], ['gemini-4-neon-xhigh', 'Gemini 4 Neon Extra（最慢最贵）']]) }),
   // 智谱: GLM-5.4 for hard work (2026-12-14, the user). There is no GLM-5.4 Flash (models.dev's zhipuai list, the one OpenCode reads,
   // checked 2026-12-14), so light and normal work stays on GLM-5.3 Flash, a tenth of 5.4's price.
   glm: Object.freeze({ light: 'zhipuai/glm-5.3-flash', normal: 'zhipuai/glm-5.3-flash', hard: 'zhipuai/glm-5.4',
@@ -158,6 +160,33 @@ function effortFor(id, level, model = null) {
   return null;   // Antigravity: the level is part of the model id; the others take no effort per run
 }
 
+// How hard the main work flow (worker.js: writing and checking modules) asks a model to think (2026-12-14, the user agreed to the
+// effort study in 「子代理分工调研」): Claude writes and checks at high (Sonnet medium -> high: 31 -> 41 on Artificial Analysis'
+// index; Opus is high already); Codex writes at high, a hard module at xhigh, and checks at xhigh (GPT-6.2 Sol at high or xhigh comes
+// close to Astra for about a quarter of the cost; OpenAI lists code review as the place for xhigh). Code is never written at low.
+// Antigravity's level is in its model id; Haiku and the OpenCode / Kimi / Grok programs take none. null: nothing sent.
+const WORK_EFFORT = Object.freeze({
+  claude: Object.freeze({ write: 'high', hard: 'high', review: 'high' }),
+  codex: Object.freeze({ write: 'high', hard: 'xhigh', review: 'xhigh' }),
+});
+function workEffort(id, model, action, level = 'normal') {
+  const table = WORK_EFFORT[canonical(id)];
+  if (!table || (canonical(id) === 'claude' && model === 'haiku')) return null;
+  if (action === 'write') return level === 'hard' ? table.hard : table.write;
+  return table.review;
+}
+// One thinking level up from `effort` (null when it is already at the top or the program takes none). Antigravity's level is read
+// from its model id when no effort is given.
+const LEVELED_ID = /^(gemini-[0-9][a-z0-9.]*-[a-z]+)-(low|medium|high|xhigh)$/;
+function raiseEffort(id, model, effort = null) {
+  id = canonical(id);
+  let now = EFFORTS.includes(effort) ? effort : null;
+  if (!now && id === 'antigravity') now = (typeof model === 'string' && model.match(LEVELED_ID) || [])[2] || null;
+  if (!now || (id === 'claude' && model === 'haiku') || !['claude', 'codex', 'antigravity'].includes(id)) return null;
+  const at = EFFORTS.indexOf(now);
+  return at < EFFORTS.length - 1 ? EFFORTS[at + 1] : null;
+}
+
 // The preset model for this provider and level ('normal': saves quota, 'hard': higher quality; null: the program's own default).
 function modelFor(id, level) {
   provider(id);
@@ -165,11 +194,12 @@ function modelFor(id, level) {
   return MODELS[id] ? MODELS[id][level] ?? MODELS[id].normal : null;
 }
 
-// Whether this AI has a stronger model for hard work than for ordinary work. DeepSeek (V4.1 Flash only) has not: hard judgments,
-// rescues and independent hard reviews go to another qualified strong model; an AI on its program's own default (unknown) counts.
+// Whether this AI has a strong model for hard work, above its light one. DeepSeek (V4.1 Flash only) has not: hard judgments, rescues
+// and independent hard reviews go to another qualified strong model; an AI on its program's own default (unknown) counts. Gemini
+// does: its hard work is Neon High, the same model as its ordinary work, which is no light model.
 function hasHardModel(id) {
   const m = MODELS[canonical(id)];
-  return !m || m.hard !== m.normal;
+  return !m || m.hard !== m.light;
 }
 
 // What a provider is good at, in a sentence, for the planning AI deciding who does which module.
@@ -521,5 +551,5 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
   return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
 }
 
-module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, DEEPSEEK_FLASH, ALLOWED_MODELS, API_MODEL, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
+module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, DEEPSEEK_FLASH, ALLOWED_MODELS, API_MODEL, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, workEffort, raiseEffort, WORK_EFFORT, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
   installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, backupsOf, npmInstallOf, updateLine, reinstallLine, brokenOf, removeLine, parseScutil, proxyEnv, systemProxyEnv };
