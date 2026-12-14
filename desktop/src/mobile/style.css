@@ -1,22 +1,23 @@
-/* The phone's page (docs/mobile.md). Same warm paper and clay as the desktop's "如水" tokens (desktop/src/renderer/tokens.css):
+/* The phone's page (docs/mobile.md). Same colours as the desktop's tokens (desktop/src/renderer/tokens.css):
    smooth and restrained; things glide in and settle, nothing bounces. Values copied here so the phone page stands alone. */
 :root {
-  --bg: #f7f5f0; --panel: #fdfcfa; --glass: rgba(251, 249, 245, .86);
-  --text: #2b2926; --ink-soft: #4a4640; --muted: #77726a; --off: #a39e95; --line: #e6e1d8; --soft: #f1ebe2;
-  --accent: #b5583a; --accent-text: #fffaf5;
-  --ok: #4f7a5a; --wait: #a77a2c; --danger: #a8402f;
+  /* (2026-12-14, 古典端庄大气) the computer's day colours (renderer/tokens.css): ivory paper, navy-tinted ink, wine, brass gold */
+  --bg: #f4f1ea; --panel: #fbf9f4; --glass: rgba(249, 247, 241, .86);
+  --text: #1c2230; --ink-soft: #363d4c; --muted: #696d76; --off: #a3a29d; --line: #ddd6c8; --soft: #ece6da;
+  --accent: #7a2633; --accent-text: #fbf7ef; --gold: #a8874a;
+  --ok: #3d6b5a; --wait: #9c7a38; --danger: #a3382c;
   --done-bg: #eef3ec; --done-line: #6f9578;
   --todo-bg: #f8f0de; --todo-line: #c49a4a;
   --wait-bg: #e9eef5; --wait-line: #6d87a6;
-  --need-bg: #f6e8e4; --need-line: #b5583a;
-  --pool-1: #3f7fd0; --pool-2: #c0703f; --pool-3: #3d9a7a; --pool-4: #8a64c0;   /* the floors' colours (tokens.css) */
+  --need-bg: #f5e9ea; --need-line: #7a2633;
+  --pool-1: #2c4a6e; --pool-2: #b0703f; --pool-3: #3d6b5a; --pool-4: #6a527f;   /* the floors' colours (tokens.css) */
   --font-num: var(--font-sans); --focus: color-mix(in srgb, var(--accent) 22%, transparent);
-  --r-xs: 6px; --r-s: 10px; --r-m: 14px; --r-l: 18px; --r-xl: 24px; --r-pill: 999px;
+  --r-xs: 4px; --r-s: 6px; --r-m: 10px; --r-l: 14px; --r-xl: 18px; --r-pill: 999px;   /* smaller corners, as on the computer (2026-12-14) */
   /* the computer's type scale (renderer/tokens.css): the drawings and lists this page shares with it take their sizes from these */
   --fs-2xs: 11px; --fs-xs: 12px; --fs-s: 13px; --fs-m: 15px; --fs-l: 18px; --fs-hero: 28px;
-  --shadow-1: 0 1px 2px rgba(60, 45, 30, .04), 0 2px 6px rgba(60, 45, 30, .03);
-  --shadow-2: 0 4px 14px rgba(60, 45, 30, .07), 0 1px 3px rgba(60, 45, 30, .04);
-  --shadow-3: 0 18px 44px rgba(50, 38, 25, .16), 0 3px 10px rgba(50, 38, 25, .06);
+  --shadow-1: 0 1px 2px rgba(28, 34, 48, .05), 0 2px 6px rgba(28, 34, 48, .03);
+  --shadow-2: 0 6px 20px rgba(28, 34, 48, .07), 0 1px 3px rgba(28, 34, 48, .04);
+  --shadow-3: 0 24px 60px rgba(28, 34, 48, .16), 0 3px 10px rgba(28, 34, 48, .05);
   /* titles only: the phone's own serif (Songti on an iPhone, Noto Serif on Android); body text stays sans (2026-11-26, 高级感) */
   --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
@@ -39,14 +40,16 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1c1b19; --panel: #252321; --glass: rgba(37, 35, 33, .86);
-    --text: #ece8e1; --ink-soft: #cfc9bf; --muted: #9c968c; --off: #6f6a62; --line: #36332f; --soft: #2d2a27;
-    --accent: #d07455; --accent-text: #1c1b19;
-    --done-bg: #25302a; --done-line: #7ea887;
-    --todo-bg: #33291a; --todo-line: #c9a35a;
-    --wait-bg: #232b35; --wait-line: #8aa3c0;
-    --need-bg: #3a2620; --need-line: #d07455;
-    --pool-1: #6fa3e8; --pool-2: #e09464; --pool-3: #62c09c; --pool-4: #ad8ce0;
+    /* night: navy with gold; the accent turns to the gold (tokens.css) */
+    --bg: #121722; --panel: #192030; --glass: rgba(22, 28, 41, .86);
+    --text: #ece6d8; --ink-soft: #cfc8b8; --muted: #9b9a96; --off: #6f7279; --line: #2e3747; --soft: #202838;
+    --accent: #d4b06a; --accent-text: #121722; --gold: #c9a45e;
+    --ok: #86b3a0; --wait: #d6aa5c; --danger: #e08a78;
+    --done-bg: #24302a; --done-line: #6f9578;
+    --todo-bg: #352d1d; --todo-line: #b8913f;
+    --wait-bg: #1f2a36; --wait-line: #8aa4c2;
+    --need-bg: #33232a; --need-line: #d98c8c;
+    --pool-1: #86a6cf; --pool-2: #e09464; --pool-3: #86b3a0; --pool-4: #ad8ce0;
     --shadow-1: 0 1px 2px rgba(0, 0, 0, .25); --shadow-2: 0 4px 14px rgba(0, 0, 0, .3); --shadow-3: 0 18px 44px rgba(0, 0, 0, .45);
     color-scheme: dark;
   }

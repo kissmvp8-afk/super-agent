@@ -36,7 +36,7 @@ const PAGE_DIR = path.join(__dirname, 'mobile');
 // Only these bundled files are public. The shared drawings have the same URL on either page.
 const PAGE_FILES = new Map([
   '../renderer/project-card.js', '../renderer/redraw.js',
-  'index.html', 'app.js', 'phone-room.js', 'settle.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'sw.js',
+  'index.html', 'app.js', 'phone-room.js', 'settle.js', 'style.css', 'classic.css', 'manifest.webmanifest', 'icon.svg', 'sw.js',
   '../renderer/research-charts.js', '../renderer/research-charts.css', '../renderer/point-feedback.js', '../renderer/point-feedback.css',
   '../renderer/building.js', '../renderer/building.css', '../renderer/idea-box.js', '../renderer/neighborhood.js',
   '../renderer/city-street.js', '../renderer/city-model.js', '../renderer/neighborhood.css', '../renderer/professional-view.js', '../renderer/mascots.js',

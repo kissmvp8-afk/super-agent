@@ -3,7 +3,7 @@
 // request a tapped one is about. No caching, no fetching: the page still always comes fresh from the computer.
 // VERSION goes up whenever the page changes shape (2026-12-13: the project page became one chat room), so a page already on the
 // home screen takes the new worker at once instead of running half old, half new.
-const VERSION = 'room-2026-12-13';
+const VERSION = 'classic-2026-12-14';   // 2026-12-14: the phone took the computer's classic look
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 self.addEventListener('message', event => { if (event.data === 'version' && event.source) event.source.postMessage({ version: VERSION }); });
