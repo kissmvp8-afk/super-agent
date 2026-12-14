@@ -2977,15 +2977,15 @@
     };
     const plan = state.roles.find(r => r.id === 'plan');
     const rec = state.recommendation.plan;
-    const research = state.research || { provider: 'codex', model: 'gpt-6.2-astra' };
-    const astraWords = model => String(model || 'gpt-6.2-astra').replace(/^gpt-/, 'GPT-').replace(/-([a-z])/g, (_, c) => '-' + c.toUpperCase());
+    const research = state.research || { provider: 'codex', model: 'gpt-6.3-astra' };
+    const astraWords = model => String(model || 'gpt-6.3-astra').replace(/^gpt-/, 'GPT-').replace(/-([a-z])/g, (_, c) => '-' + c.toUpperCase());
     const researchName = id => nameOf(id) + (id !== 'codex' ? '' : state.researchModelTurnedDown && research.provider === 'codex'
       ? ' · 默认模型（账号用不了 ' + astraWords(research.model) + '）' : ' · ' + astraWords(research.provider === 'codex' ? research.model : null));
     ui.roleList.replaceChildren(
       row('plan', '软件开发', plan && plan.provider || '', [...(plan && plan.provider ? [] : [['', '还没选']]), ...list.map(p => [p.id, p.name + (rec && rec.provider === p.id ? '（推荐）' : '')])],
         value => api.setRole('plan', value || null), rec && rec.provider ? '推荐 ' + nameOf(rec.provider) + '：' + rec.reason : ''),
       row('research', '研究课题', research.provider, [...new Set([research.provider, ...list.map(p => p.id)])].map(id => [id, researchName(id) + (id === 'codex' ? '（推荐）' : '')]),
-        value => api.setRole('research', { provider: value, model: value === 'codex' ? 'gpt-6.2-astra' : null }), '定方向、排实验、要不要回头'));
+        value => api.setRole('research', { provider: value, model: value === 'codex' ? 'gpt-6.3-astra' : null }), '定方向、排实验、要不要回头'));
   }
 
   // ---- 派活: one dial (省钱 / 均衡 / 质量优先) and the weekly bill (costs.js in the main process) ------------------------------------

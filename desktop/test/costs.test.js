@@ -40,8 +40,8 @@ test('a finished module becomes one sample: who wrote it, first-pass, rounds and
   assert.equal(s.kind, 'ui');
   assert.equal(s.firstPass, true);
   assert.equal(s.rounds, 1);
-  // 10 min of flash (0.05/min) + 2 min of opus (2.5/min)
-  assert.equal(s.cost, 5.5);
+  // 10 min of flash (0.37/min) + 2 min of opus (2.71/min)
+  assert.equal(s.cost, 9.12);
   const failedFirst = moduleState({ round: 2, steps: [
     ...moduleState().steps.slice(0, 1),
     { kind: 'review', round: 1, provider: 'claude', model: 'opus', started_at: 600, finished_at: 700, outcome: 'changes' },
@@ -83,8 +83,10 @@ test('the user\'s own record gradually outweighs the public ranking', () => {
 test('rescue goes up: the strong model first, a subscription about to reset preferred among near equals; 省钱 cheapest first', () => {
   const helpers = ['antigravity', 'claude', 'deepseek'].map(id => ({ provider: id, model: providers.modelFor(id, 'hard') }));
   const ranking = providers.RANKING.write;
-  assert.deepEqual(costs.orderHelpers(helpers, { mode: 'quality', ranking }).map(h => h.provider)[0], 'antigravity');
-  assert.equal(costs.orderHelpers(helpers, { mode: 'save', ranking })[0].provider, 'deepseek');
+  // 质量优先: Claude Opus first (Gemini's hard work is Neon High since 2026-12-14, a middle-tier model, not Extra)
+  assert.deepEqual(costs.orderHelpers(helpers, { mode: 'quality', ranking }).map(h => h.provider)[0], 'claude');
+  // 省钱: by marginal cost less a little for quality: DeepSeek's ¥0.37 first, then the already-paid Gemini plan, then Claude Opus.
+  assert.deepEqual(costs.orderHelpers(helpers, { mode: 'save', ranking }).map(h => h.provider), ['deepseek', 'antigravity', 'claude']);
   const nearlyOut = { antigravity: { left: 5, hours: 100, label: '本周' } };
   assert.notEqual(costs.orderHelpers(helpers, { mode: 'balanced', ranking, quotas: nearlyOut })[0].provider, 'antigravity');
 });
@@ -114,9 +116,9 @@ test('the weekly bill: pay-as-you-go spent, subscriptions counted, saved against
   card.record({ id: 'b', at: now - HOUR, provider: 'deepseek', kind: 'ui', firstPass: false, rounds: 2, cost: 1 });
   const bill = costs.weeklyBill(runs, card, { now, names: { deepseek: 'DeepSeek', claude: 'Claude' } });
   assert.equal(bill.runs, 2);
-  assert.equal(bill.spent, 1);                 // 20 min × 0.05
-  assert.equal(bill.equivalent, 11);           // + 4 min × 2.5
-  assert.equal(bill.saved, 49);                // 24 min × 2.5 − 11
+  assert.equal(bill.spent, 7.4);               // 20 min × 0.37
+  assert.equal(bill.equivalent, 18.24);        // + 4 min × 2.71
+  assert.equal(bill.saved, 46.8);              // 24 min × 2.71 (Opus) − 18.24
   assert.deepEqual(bill.subscriptions, [{ provider: 'claude', name: 'Claude', runs: 1, minutes: 4 }]);
   assert.deepEqual(bill.best, { provider: 'deepseek', name: 'DeepSeek', modules: 2, firstPass: 50, rounds: 1.5 });
   assert.equal(costs.weeklyBill([], null).best, null);

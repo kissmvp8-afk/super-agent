@@ -42,9 +42,12 @@ const { looksLikeResearch, kindOf } = requestSplit;
 // then Claude Haiku) before a pay-as-you-go one (2026-11-30: when DeepSeek Flash cannot take it, Hydrogen does, on the plan's quota).
 function relayOrder(ids, level) {
   if (level !== 'light') return ids;
-  const { modelFor } = require('./providers'), { tierOf, rateOf, billingOf } = require('./costs');
-  const at = id => ({ id, tier: tierOf(id, modelFor(id, 'light')), paid: billingOf(id) === 'metered' ? 1 : 0, rate: rateOf(id, modelFor(id, 'light')) });
-  return ids.map(at).sort((a, b) => a.tier - b.tier || a.paid - b.paid || a.rate - b.rate).map(x => x.id);
+  const { modelFor } = require('./providers'), { tierOf, rateOf, billingOf, pickQuickJob } = require('./costs');
+  // Hydrogen is named first by the person, whatever the price table says (since 2026-12-14 Haiku's minute is the cheaper one)
+  const heir = pickQuickJob.HANDOFF.deepseek;
+  const at = id => ({ id, tier: tierOf(id, modelFor(id, 'light')), paid: billingOf(id) === 'metered' ? 1 : 0, heir: id === heir ? 0 : 1,
+    rate: rateOf(id, modelFor(id, 'light')) });
+  return ids.map(at).sort((a, b) => a.tier - b.tier || a.paid - b.paid || a.heir - b.heir || a.rate - b.rate).map(x => x.id);
 }
 
 // The building's own floor for words said in the building (not inside a floor), or null for the build floor / the usual placing.

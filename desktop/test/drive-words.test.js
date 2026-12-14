@@ -5,7 +5,7 @@ const { driveWords } = require('../src/drive-words');
 
 test('the hover card names the model and the thinking strength really sent', () => {
   assert.equal(driveWords('antigravity', 'gemini-4-hydrogen-high'), 'Gemini（Gemini 4 Hydrogen · 思考强度 高）');
-  assert.equal(driveWords('claude', 'sonnet'), 'Claude（Sonnet · 思考强度 中）');
+  assert.equal(driveWords('claude', 'sonnet'), 'Claude（Sonnet · 思考强度 高）');
   assert.equal(driveWords('claude', 'opus', { level: 'hard' }), 'Claude（Opus · 思考强度 高）');
   assert.equal(driveWords('claude', 'sonnet', { effort: 'xhigh' }), 'Claude（Sonnet · 思考强度 很高）');
   assert.equal(driveWords('claude', 'haiku', { level: 'light' }), 'Claude（Haiku · 思考强度 不可调）');

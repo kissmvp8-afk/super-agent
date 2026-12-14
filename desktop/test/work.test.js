@@ -292,7 +292,7 @@ test('the worker does each module in turn, each step with the model the module w
       assert.deepEqual(state.modules[1].criteria.map(c => c.result), ['pass', 'pending']);
       const log = fs.readFileSync(box.log, 'utf8').trim().split('\n');
       assert.equal(log.length, 4);
-      assert.match(log[0], /^claude \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\] \[--allowedTools\] \[Bash\(npm test\)\] .* cwd:.*\/lanes\/0$/);   // it may run the tests
+      assert.match(log[0], /^claude \[--model\] \[sonnet\] \[--effort\] \[high\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\] \[--allowedTools\] \[Bash\(npm test\)\] .* cwd:.*\/lanes\/0$/);   // it may run the tests
       assert.match(log[1], /^codex \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\] cwd:.*super-agent-check-.* files:README.md,module1.txt,$/);
       assert.match(log[2], /^claude \[--model\] \[opus\] /, 'the hard module was dispatched to the hard model');
       assert.match(log[3], /^codex \[exec\] \[-m\] \[gpt-x\] /, 'and its check to the model chosen for it');

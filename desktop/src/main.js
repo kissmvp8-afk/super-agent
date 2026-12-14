@@ -859,7 +859,7 @@ async function runAI(id, prompt, options = {}) {
     if (activity) activeOfficeSteps.delete(activity);
     if (['mock-review', 'paper-review'].includes(activity?.step)) send('floors:changed', { folder: activity.folder, request: activity.request });
     if (metering) {
-      const how = { model: options.model ?? null, effort: options.effortRecord?.sent ?? null, mode: options.mode || 'plan', ok: ran };
+      const how = { model: options.model ?? null, effort: options.effortRecord?.sent ?? null, mode: options.mode || 'plan', ok: ran, finishedAt: Date.now() };
       liveQuota.read(id).then(() => quotaUsage.end(metering, liveQuota.reading(id), how), () => quotaUsage.end(metering, null, how));
     }
   }
@@ -4718,6 +4718,7 @@ app.whenReady().then(async () => {
   usage = new Usage(path.join(app.getPath('userData'), 'usage.json'));
   { const { QuotaUsage, ShadowLog } = require('./quota-value');
     quotaUsage = new QuotaUsage(path.join(app.getPath('userData'), 'quota-usage.json'));
+    costs.useQuotaUsage(quotaUsage);   // dispatch counts a model that eats a lot of quota as dearer (costs.quotaBurn)
     shadowLog = new ShadowLog(path.join(app.getPath('userData'), 'dispatch-shadow.jsonl')); }
   budget = new MonthlyBudget(path.join(app.getPath('userData'), 'budget.json'), {
     runs: () => usage.runs,
@@ -4801,11 +4802,13 @@ app.whenReady().then(async () => {
     held: throttledProviders,
     helpers: rescueHelpers,
     helperOrders: list => costs.helperOrders(list, scorecard?.cells, settings.dispatchMode, { quotas: liveQuota.forRouting(quota.LIVE) }),
-    escalateModel: step => costs.escalateWriteModel(step, {
+    escalateModel: step => costs.escalateWrite(step, {
       modelFor: providers.modelFor,
+      raiseEffort: providers.raiseEffort,
       feasible: job => feasibleJob(job, 'write'),
       mode: settings.dispatchMode,
     }),
+    workEffort: providers.workEffort,
     preflight: ({ request, module, cwd, files, commit, folder, trials }) => preflight.run({
       cwd, files, python, gatesFrom: folder, trials,
       webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials }),

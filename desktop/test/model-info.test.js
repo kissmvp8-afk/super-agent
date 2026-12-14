@@ -8,7 +8,7 @@ const info = require('../src/model-info');
 
 test('Claude: the model and the effort the app sets', () => {
   assert.equal(info.describe('claude', 'opus', { label: 'Opus' }), 'Opus · 思考强度 高');
-  assert.equal(info.describe('claude', 'sonnet', { label: 'Sonnet' }), 'Sonnet · 思考强度 中');
+  assert.equal(info.describe('claude', 'sonnet', { label: 'Sonnet' }), 'Sonnet · 思考强度 高');
 });
 
 test("Codex's default model and effort, from its settings or else its last session; plain words when unknown", () => {

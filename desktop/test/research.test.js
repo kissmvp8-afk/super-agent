@@ -277,7 +277,7 @@ test('the whole loop with fake AIs and a local machine: baseline, two automatic 
   assert.equal(finished[0].best.n, 2);
   assert.equal(finished[0].best.metrics.brake_distance, 0.45);
   const calls = step => prompts.filter(p => p.step === step).map(p => [p.provider, p.model]);
-  const lead = ['codex', 'gpt-6.2-astra'], reviewer = ['antigravity', modelFor('antigravity', 'hard')];
+  const lead = ['codex', 'gpt-6.3-astra'], reviewer = ['antigravity', modelFor('antigravity', 'hard')];
   assert.deepEqual(calls('roadmap'), [lead]);
   assert.deepEqual(calls('change'), Array(3).fill([runner.provider, runner.model]));
   assert.deepEqual(calls('review'), Array(3).fill(reviewer));

@@ -117,7 +117,7 @@ test('non-research floors render scenario role characters and customRoles inside
     templates: { build: { name: '开发' }, survey: { name: '调研' }, writing: { name: '写作' }, ops: { name: '运营' }, research: { name: '研究' } },
     defaultAi: { build: 'claude', survey: 'codex', writing: 'claude', ops: 'deepseek', research: 'codex', default: 'claude' },
     assistant: { provider: 'antigravity', drive: '由 Gemini（Gemini 4 Hydrogen High）驱动' },
-    drivers: { claude: '平时由 Claude（Sonnet · 思考强度 中）驱动', codex: '平时由 ChatGPT（gpt-6）驱动', deepseek: '平时由 DeepSeek（V4.1 Flash）驱动' },
+    drivers: { claude: '平时由 Claude（Sonnet · 思考强度 高）驱动', codex: '平时由 ChatGPT（gpt-6）驱动', deepseek: '平时由 DeepSeek（V4.1 Flash）驱动' },
     lobby: ['实验严谨性'],
     customRoles: [
       { id: 'r-ui', name: '界面设计师', summary: '统一页面配色排版', steps: ['write'] },
@@ -138,7 +138,7 @@ test('non-research floors render scenario role characters and customRoles inside
   // hovering any figure says which model drives it: the one it runs now, else its AI's usual model; no native title on top
   const drives = agents.map(a => a.dataset.tipDrive);
   assert.ok(drives.includes('由 ChatGPT（gpt-6-luna）驱动'));
-  assert.ok(drives.includes('平时由 Claude（Sonnet · 思考强度 中）驱动'));
+  assert.ok(drives.includes('平时由 Claude（Sonnet · 思考强度 高）驱动'));
   assert.ok(agents.every(a => a.title === '' && a.dataset.tipTitle && a.dataset.tipDrive));
   // the lobby bird is the project assistant (Gemini here), not a floor's planner, and says so on hover
   const found = [];

@@ -82,8 +82,8 @@ test('2. score-cells keeps sonnet, opus, and haiku distinct while normalizing nu
 });
 
 test('3. marginal cost favors expiring subscriptions over out-of-pocket metered APIs and accounts for review rework penalty', t => {
-  assert.equal(costs.rateOf('codex', 'gpt-6.2-astra'), 1.8);
-  assert.equal(costs.tierOf('codex', 'gpt-6.2-astra'), 3);
+  assert.equal(costs.rateOf('codex', 'gpt-6.3-astra'), 3.29);
+  assert.equal(costs.tierOf('codex', 'gpt-6.3-astra'), 3);
 
   const expiring = { left: 85, hours: 3, label: '5 小时' };
   const nearlyOut = { left: 10, hours: 72, label: '本周' };
@@ -262,7 +262,7 @@ test('4 & 5. pickQuickJob, research-roles runner, and Documents obey dispatchMod
   ]);
 });
 
-test('6. same-provider tier escalation upgrades normal -> hard on stagnant retry or round 3 within budget', async () => {
+test('6. same-provider escalation: a thinking level up in round 2, the hard model in round 3, within budget', async () => {
   const stagnantPrompt = '上次检查未通过。\n注意：上一轮排查后依然出现相同问题，请换思路。';
 
   // Round 1 normal stays normal.
@@ -270,11 +270,25 @@ test('6. same-provider tier escalation upgrades normal -> hard on stagnant retry
     costs.escalateWriteModel({ provider: 'claude', model: 'sonnet', round: 1, prompt: '写模块' }, { modelFor: providers.modelFor, mode: 'balanced' }),
     'sonnet',
   );
-  // Round 2 stagnant upgrades to opus in balanced, stays sonnet in save.
+  // Round 2 keeps the model (2026-12-14: think harder first, then a stronger model); the effort is raised by escalateWrite below.
   assert.equal(
     costs.escalateWriteModel({ provider: 'claude', model: 'sonnet', round: 2, prompt: stagnantPrompt }, { modelFor: providers.modelFor, mode: 'balanced' }),
-    'opus',
+    'sonnet',
   );
+  const up = (step, mode = 'balanced', more = {}) => costs.escalateWrite(step, { modelFor: providers.modelFor, raiseEffort: providers.raiseEffort, mode, ...more });
+  assert.deepEqual(up({ provider: 'claude', model: 'sonnet', effort: 'high', round: 1 }), { model: 'sonnet', effort: null });
+  assert.deepEqual(up({ provider: 'claude', model: 'sonnet', effort: 'high', round: 2, prompt: '修' }), { model: 'sonnet', effort: 'xhigh' });
+  assert.deepEqual(up({ provider: 'claude', model: 'sonnet', effort: 'high', round: 2, prompt: '修' }, 'save'), { model: 'sonnet', effort: null });
+  assert.deepEqual(up({ provider: 'claude', model: 'sonnet', effort: 'high', round: 2, prompt: stagnantPrompt }, 'save'), { model: 'sonnet', effort: 'xhigh' });
+  assert.deepEqual(up({ provider: 'claude', model: 'sonnet', effort: 'xhigh', round: 3 }), { model: 'opus', effort: null });
+  assert.deepEqual(up({ provider: 'claude', model: 'opus', effort: 'high', round: 4 }), { model: 'opus', effort: 'xhigh' });
+  // Gemini: Neon High is also its hard model, so being stuck goes to Extra (the level lives in the model id)
+  assert.deepEqual(up({ provider: 'antigravity', model: 'gemini-4-neon-high', round: 2, prompt: '修' }), { model: 'gemini-4-neon-high', effort: 'xhigh' });
+  assert.deepEqual(up({ provider: 'antigravity', model: 'gemini-4-neon-high', round: 3, prompt: '修' }), { model: 'gemini-4-neon-high', effort: 'xhigh' });
+  // Codex on its own default model: high -> xhigh; a program that takes no effort and has nothing above: unchanged
+  assert.deepEqual(up({ provider: 'codex', model: null, effort: 'high', round: 2 }), { model: null, effort: 'xhigh' });
+  assert.deepEqual(up({ provider: 'deepseek', model: 'deepseek/deepseek-flash', round: 3 }), { model: 'deepseek/deepseek-flash', effort: null });
+  assert.deepEqual(up({ provider: 'claude', model: 'sonnet', effort: 'high', round: 2 }, 'balanced', { feasible: () => false }), { model: 'sonnet', effort: null });
   assert.equal(
     costs.escalateWriteModel({ provider: 'claude', model: 'sonnet', round: 2, prompt: stagnantPrompt }, { modelFor: providers.modelFor, mode: 'save' }),
     'sonnet',
@@ -282,7 +296,7 @@ test('6. same-provider tier escalation upgrades normal -> hard on stagnant retry
   // Round 3 upgrades in all modes unless infeasible (budget/quota).
   assert.equal(
     costs.escalateWriteModel({ provider: 'glm', model: 'zhipuai/glm-5.3-flash', round: 3, prompt: '修 bug' }, { modelFor: providers.modelFor, mode: 'save' }),
-    'zhipuai/glm-5.3',
+    'zhipuai/glm-5.4',
   );
   assert.equal(
     costs.escalateWriteModel(
@@ -297,17 +311,18 @@ test('6. same-provider tier escalation upgrades normal -> hard on stagnant retry
     'deepseek/deepseek-flash',
   );
 
-  // Worker.perform invokes escalateModel on write steps and skips it on review steps.
+  // Worker.perform sends the work effort, invokes escalateModel on write steps and skips it on review steps.
   const observedModels = [];
   const worker = new Worker({
     call: async () => ({ outcome: 'ok' }),
     run: async (_provider, _prompt, options) => {
-      observedModels.push({ mode: options.mode, model: options.model });
+      observedModels.push({ mode: options.mode, model: options.model, effort: options.effort });
       return { tail: 'ok' };
     },
     workRoot: tmp('sa-worker-'),
     secretOf: () => null,
-    escalateModel: step => costs.escalateWriteModel(step, { modelFor: providers.modelFor, mode: 'balanced' }),
+    escalateModel: step => up(step),
+    workEffort: providers.workEffort,
   });
   const ws = {
     lane: async () => os.tmpdir(),
@@ -352,8 +367,19 @@ test('6. same-provider tier escalation upgrades normal -> hard on stagnant retry
     commit: 'head1',
     prompt: '请检查',
   });
+  await worker.perform(ws, active, {
+    step: 's1',
+    module: 0,
+    name: '核心模块',
+    action: 'write',
+    provider: 'claude',
+    model: 'sonnet',
+    round: 2,
+    prompt: '请修复',
+  });
   assert.deepEqual(observedModels, [
-    { mode: 'write', model: 'opus' },
-    { mode: 'review', model: 'sonnet' },
+    { mode: 'write', model: 'opus', effort: 'high' },
+    { mode: 'review', model: 'sonnet', effort: 'high' },
+    { mode: 'write', model: 'sonnet', effort: 'xhigh' },
   ]);
 });

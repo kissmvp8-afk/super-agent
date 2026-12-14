@@ -215,7 +215,7 @@ exit 0
   history.observe('上个项目', 'old-request', [{ index: 0, score_kind: 'docs', difficulty: 'hard',
     performance: [{ provider: 'claude', model: 'sonnet', role: 'write', first: 'success', accepted: 'pending', version: 1 }] }]);
   const offices = new (require('../src/research-offices').ResearchOffices)({ grades: () => history });
-  offices.grade('tita', 'roadmap', 'research', { provider: 'codex', model: 'gpt-6.2-astra' }, 'success');
+  offices.grade('tita', 'roadmap', 'research', { provider: 'codex', model: 'gpt-6.3-astra' }, 'success');
   offices.grade('tita', 'round-1', 'execution', { provider: 'deepseek', model: 'default' }, 'success');
   offices.grade('tita', 'round-1', 'result-review', { provider: 'antigravity', model: 'default' });
   const bytes = Buffer.from(JSON.stringify({ ...PUBLIC_MODULE, submission: submission('module') }));
@@ -664,7 +664,7 @@ read answer
     await page.locator('.card.module[data-index="2"] .module-body').waitFor();   // opens that module's full card
     // Each module says who does it and what it reuses; the technical details are folded away.
     const whoDoes = async i => { await pick(i); return page.locator(`.card.module[data-index="${i}"] .who-does`).textContent(); };
-    assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高）（按角色「账目核对员」） 检查/);
+    assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet · 思考强度 高） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高）（按角色「账目核对员」） 检查/);
     assert.match(await whoDoes(2), /^由谁来做：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
     assert.match(await whoDoes(2), /＋「测试员」补充（ChatGPT（Codex）（gpt-test-codex · 思考强度 很高））/);
     await pick(0);
@@ -697,7 +697,7 @@ read answer
     await page.getByRole('button', { name: '大纲没问题，开工' }).click();
     await page.locator('#office-slot .bd-room[data-index="0"]').waitFor();
     const startDetail = (await app.evaluate(() => globalThis.__details))[0];
-    assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高）（按角色「账目核对员」） 检查；复用 记账表格/);
+    assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet · 思考强度 高） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高）（按角色「账目核对员」） 检查；复用 记账表格/);
     assert.match(startDetail, /模块 2 按月看总数：Claude（Opus · 思考强度 高） 写/);
     assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
     assert.ok(!startDetail.includes('难') && !startDetail.includes('普通'), 'no difficulty any more');
@@ -759,7 +759,7 @@ read answer
     await branch(0).click();   // module 1's progress: written, sent back once, written again, passed
     await detail.getByText('模块 1：记一笔账（含删除）').waitFor();
     await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · gpt-test-codex · 思考强度 很高）：发现问题，退回修改/).waitFor();
-    await detail.getByText(/第 2 轮 · 写代码（Claude · Sonnet · 思考强度 中）：写好了/).waitFor();
+    await detail.getByText(/第 2 轮 · 写代码（Claude · Sonnet · 思考强度 高）：写好了/).waitFor();
     assert.equal(await detail.locator('.result.pass').count(), 2);
     await detail.locator('.steps').scrollIntoViewIfNeeded();
     await shot('8-module.png');
@@ -960,11 +960,11 @@ read answer
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
     assert.ok(runs.includes('\n- 请核对月末最后一笔是否计入'), 'the reviewer received its unresolved finding on the automatic recheck');
-    assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
+    assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[--effort\] \[(?:high|xhigh)\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
     assert.match(runs, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
-    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[medium\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 3,
+    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[(?:high|xhigh)\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 3,
       'Sonnet: module 1 (written twice, then once more for module 2\'s message)');
-    assert.equal((runs.match(/codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[workspace-write\] \[-\]/g) || []).length, 2,
+    assert.equal((runs.match(/codex argv: \[exec\] \[-c\] \[model_reasoning_effort="x?high"\] \[--skip-git-repo-check\] \[-s\] \[workspace-write\] \[-\]/g) || []).length, 2,
       'the tester on module 3 is another AI than the writer (twice: the user sent it back once)');
     // Modules talked through the work ledger: module 1 told module 3 (read in its first write), module 2 asked the finished module 1
     // (which went back to its writer once and read it there).
@@ -972,7 +972,7 @@ read answer
     assert.match(runs, /claude inbox:1:1/);
     assert.equal((runs.match(/你是这个开发团队里的「测试员」/g) || []).length, 2, 'the new job worked on module 3 after each write');
     assert.match(runs, /你是这个开发团队里的「测试员」[\s\S]*给每条验收标准补一个自动测试。/);
-    assert.match(runs, /codex argv: \[exec\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);
+    assert.match(runs, /codex argv: \[exec\] \[-c\] \[model_reasoning_effort="xhigh"\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);   // checks think at xhigh
     assert.match(runs, new RegExp('claude reuse:' + PUBLIC_MODULE.id + ','), 'the reused module was there to read while module 1 was written');
     assert.match(runs, /你看了以后说不行：要写明数据只存在这台电脑上/, 'the user\'s reason (on the Excel card) went to the writer');
     assert.match(runs, /这一步按用户定的角色「前端设计师」来做[\s\S]*页面要符合无障碍标准（WCAG AA），按钮文字至少 16px。/,
@@ -1473,7 +1473,7 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.ok(settings.projects.includes(project));
   assert.deepEqual(settings.connected, { claude: true, codex: true });
   assert.deepEqual(settings.available, ['claude', 'codex', 'antigravity', 'deepseek']);
-  assert.deepEqual(settings.roles, { plan: 'claude', write: 'antigravity', review: 'codex', ui: 'antigravity', research:{provider:'codex',model:'gpt-6.2-astra'} });   // Gemini 4 Neon writes by default
+  assert.deepEqual(settings.roles, { plan: 'claude', write: 'antigravity', review: 'codex', ui: 'antigravity', research:{provider:'codex',model:'gpt-6.3-astra'} });   // Gemini 4 Neon writes by default
   const keysFile = path.join(userData, 'keys.json');
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);

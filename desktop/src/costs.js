@@ -14,8 +14,8 @@ const { quotaOf } = require('./quota-readings');
 //
 // The user sees only a weekly bill (spent, saved, who did best) and one dial: 省钱 / 均衡 / 质量优先, default 均衡.
 //
-// Prices are ESTIMATES: a rough API-equivalent price per minute of an agent run, from public list prices (Nov 2026), used to compare
-// models and to show "about ¥x". The app never sees the real invoice; subscriptions cost nothing extra per run, only quota.
+// Prices are ESTIMATES: a rough API-equivalent price per minute of an agent run, used to compare models and to show "about ¥x". The
+// app never sees the real invoice; subscriptions cost nothing extra per run, only quota (and quotaBurn below counts that quota).
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -29,18 +29,32 @@ const BILLING = Object.freeze({
   deepseek: 'metered', glm: 'metered',
 });
 
-// tier: 1 cheap, 2 middle, 3 strong. rate: about how many yuan one minute of an agent run would cost at API prices.
+// tier: 1 cheap, 2 middle, 3 strong. rate: about how many yuan one minute of an agent run costs at the official API prices.
+// Recomputed 2026-12-14 from the December official prices (the user's 「模型评价核对与补全（2026-12）」): each model's cost of one task
+// and minutes per task on the Artificial Analysis leaderboard (both at the official list price and the highest thinking level, read
+// 2026-12-12), cost / minutes at ¥6.7 to the dollar. A minute costs about the same at every thinking level of a model (a higher
+// level takes more minutes, not dearer ones), so the levels of one model share a rate. Grok 4.7 is cheap per token but spends
+// many tokens: $12.43 a task against Opus 5.5's $10.04, so its minute is dearer than Opus's (the user). GLM-5.3 Flash is not on the
+// leaderboard: a tenth of GLM-5.4, as its official price is (¥0.8/¥2.8 against ¥8/¥28 per million tokens). Kimi K3.1's minute is
+// cheap but its plan's window empties in 10–20 minutes of work: quotaBurn counts that.
+//   claude   haiku 5.5 $1.87 / 14.6 min · sonnet 5.5 $10.02 / 32.4 · opus 5.5 $10.04 / 24.8
+//   codex    gpt-6-luna $0.20 / 8.4 · gpt-6.2-sol $1.01 / 12.2 · gpt-6.3-astra $6.13 / 12.5 (the program's default counts as Astra)
+//   gemini   hydrogen $3.16 / 13.6 · neon $6.44 / 20.7          kimi k3.1 pro $3.68 / 40.1          grok 4.7 $12.43 / 17.4
+//   deepseek v4.1 flash $0.60 / 10.9 · v4 pro $1.77 / 18.0 (its off-peak price: on weekdays 01–04 and 06–10 UTC, 9–12 and 14–18 in
+//            Malaysia, DeepSeek charges double; the rate stays at the off-peak one so a choice does not change with the hour)
+//   glm      5.4 $5.08 / 14.1
 const PRICES = Object.freeze({
-  claude: { haiku: { tier: 1, rate: 0.3 }, sonnet: { tier: 2, rate: 1.0 }, opus: { tier: 3, rate: 2.5 }, null: { tier: 2, rate: 1.0 } },
-  codex: { 'gpt-6-luna': { tier: 1, rate: 0.1 }, 'gpt-6.2-astra': { tier: 3, rate: 1.8 }, null: { tier: 3, rate: 1.5 } },
-  antigravity: { 'gemini-4-hydrogen-low': { tier: 1, rate: 0.2 }, 'gemini-4-hydrogen-high': { tier: 1, rate: 0.3 }, 'gemini-4-neon-high': { tier: 2, rate: 0.8 }, 'gemini-4-neon-xhigh': { tier: 3, rate: 1.6 }, null: { tier: 2, rate: 0.8 } },
-  kimi: { null: { tier: 2, rate: 0.3 } },
-  grok: { null: { tier: 2, rate: 0.8 } },
-  deepseek: { 'deepseek/deepseek-flash': { tier: 1, rate: 0.05 }, 'deepseek/deepseek-v4-pro': { tier: 2, rate: 0.2 }, null: { tier: 2, rate: 0.2 } },
-  glm: { 'zhipuai/glm-5.3-flash': { tier: 1, rate: 0.03 }, 'zhipuai/glm-5.3': { tier: 2, rate: 0.15 }, null: { tier: 2, rate: 0.15 } },
+  claude: { haiku: { tier: 1, rate: 0.86 }, sonnet: { tier: 2, rate: 2.07 }, opus: { tier: 3, rate: 2.71 }, null: { tier: 2, rate: 2.07 } },
+  codex: { 'gpt-6-luna': { tier: 1, rate: 0.16 }, 'gpt-6.2-sol': { tier: 2, rate: 0.55 }, 'gpt-6.3-astra': { tier: 3, rate: 3.29 }, null: { tier: 3, rate: 3.29 } },
+  antigravity: { 'gemini-4-hydrogen-low': { tier: 1, rate: 1.56 }, 'gemini-4-hydrogen-high': { tier: 1, rate: 1.56 }, 'gemini-4-neon-high': { tier: 2, rate: 2.08 }, 'gemini-4-neon-xhigh': { tier: 3, rate: 2.08 }, null: { tier: 2, rate: 2.08 } },
+  kimi: { null: { tier: 2, rate: 0.61 } },
+  grok: { null: { tier: 2, rate: 4.79 } },
+  deepseek: { 'deepseek/deepseek-flash': { tier: 1, rate: 0.37 }, 'deepseek/deepseek-v4-pro': { tier: 2, rate: 0.66 }, null: { tier: 2, rate: 0.66 } },
+  glm: { 'zhipuai/glm-5.3-flash': { tier: 1, rate: 0.24 }, 'zhipuai/glm-5.4': { tier: 2, rate: 2.41 }, null: { tier: 2, rate: 2.41 } },
 });
-const UNKNOWN_PRICE = Object.freeze({ tier: 2, rate: 1.0 });
-const TOP_RATE = 2.5;   // the most expensive model above: "saved" compares with running everything on it
+const UNKNOWN_PRICE = Object.freeze({ tier: 2, rate: 2.0 });
+// The strongest everyday model, Opus: "saved" compares with running everything on it, and a failed first pass is priced in its minutes.
+const TOP_RATE = PRICES.claude.opus.rate;
 
 function priceOf(provider, model) {
   const table = PRICES[provider];
@@ -51,18 +65,52 @@ const tierOf = (provider, model) => priceOf(provider, model).tier;
 const rateOf = (provider, model) => priceOf(provider, model).rate;
 const billingOf = provider => BILLING[provider] || 'subscription';
 
+// ---- quota burn: how fast a subscription model eats its plan ------------------------------------------------------------------
+// A subscription costs no new money per run, but one model can empty a window in a quarter of an hour (Kimi K3.1, 2026-12) while
+// another lasts all day. The burn is points of the window per minute of work: measured once quota-value.js has MIN_OBSERVATIONS
+// timed runs of that AI and model (QuotaUsage.perMinute); before that, estimated from the official API price, through "how many yuan
+// of API price one point of a window is worth" taken from what is measured: the same AI's other models first, then a known figure
+// for that plan (QUOTA_PRIOR), then the other subscriptions. With nothing to go on, no burn is counted.
+let quotaUsage = null;
+function useQuotaUsage(usage) { quotaUsage = usage || null; }
+// Kimi K3.1: its 5-hour window runs out after 10–20 minutes of agent work (HN, Kimi K3.1 Pro thread; 「模型评价核对与补全」): about
+// 15 minutes of its default model.
+const QUOTA_PRIOR = Object.freeze({ kimi: Object.freeze({ model: null, windowMinutes: 15 }) });
+const BURN_REF = 2;   // points a minute that make a subscription minute count double (a window gone in 50 minutes of work)
+const MAX_BURN = 50;
+const median = list => { const s = [...list].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+function quotaBurn(provider, model = null) {
+  if (billingOf(provider) === 'metered') return null;
+  const own = quotaUsage?.perMinute?.(provider, model ?? null);
+  if (own) return { perMinute: Math.min(MAX_BURN, own.value), source: 'measured', n: own.n };
+  const rate = rateOf(provider, model);
+  // yuan of API price per point of a window, for each measured pair
+  const worth = (quotaUsage?.measured?.() || []).filter(m => m.perMinute.value > 0)
+    .map(m => ({ provider: m.provider, yuan: rateOf(m.provider, m.model) / m.perMinute.value }));
+  const same = worth.filter(w => w.provider === provider);
+  const prior = QUOTA_PRIOR[provider];
+  const yuan = same.length ? median(same.map(w => w.yuan))
+    : prior ? rateOf(provider, prior.model) * prior.windowMinutes / 100
+    : worth.length ? median(worth.map(w => w.yuan)) : null;
+  if (!(yuan > 0)) return null;
+  return { perMinute: Math.min(MAX_BURN, rate / yuan), source: same.length ? 'same-plan' : prior ? 'prior' : 'other-plans' };
+}
+const burnFactor = (provider, model) => { const b = quotaBurn(provider, model); return b ? 1 + b.perMinute / BURN_REF : 1; };
+
 // Effective marginal cost per minute for routing decisions:
 //   - metered APIs cost real out-of-pocket cash at their API rate;
 //   - an already-paid subscription with >=50% quota resetting within 24h has near-zero marginal cost (use it or lose it);
-//   - a subscription running low is penalized to conserve scarce quota for high-judgment tasks.
+//   - a subscription running low is penalized to conserve scarce quota for high-judgment tasks;
+//   - a subscription model that eats its plan fast (quotaBurn) counts as dearer.
 function effectiveRate(provider, model, quota = null) {
   const rate = rateOf(provider, model);
   if (billingOf(provider) === 'metered') return rate;
   const urgency = quotaUrgency(quota);
   if (urgency > 0) return 0.01;
-  if (urgency === -2) return rate * 1.2;
-  if (urgency === -1) return rate * 0.6;
-  return rate * 0.3;
+  const burn = burnFactor(provider, model);
+  if (urgency === -2) return rate * 1.2 * burn;
+  if (urgency === -1) return rate * 0.6 * burn;
+  return rate * 0.3 * burn;
 }
 
 // ---- kinds of work ---------------------------------------------------------------------------------------------------------------
@@ -349,19 +397,29 @@ function pickQuickJob(availableIds, { mode = DEFAULT_MODE, quotas = {}, modelFor
   }
   return fallback;
 }
-// Same-provider tier escalation before burning all retries into an expensive cross-AI rescue.
+// Same-provider escalation before burning all retries into an expensive cross-AI rescue: think harder first, then a stronger model
+// (2026-12-14, the user agreed: Anthropic's advice is "missed a step: more effort; wrong with the context in hand: a bigger model",
+// and trying low first then one level up kept the success rate for less money). Round 2 (省钱: only when stuck on the same
+// problem) runs the same model one thinking level up; round 3 switches to the hard model at its usual effort, or, when there is none
+// (DeepSeek, Gemini Neon), goes one more level up. Returns { model, effort }; effort null: unchanged.
 const STAGNANT_RE = /注意：上一轮排查后依然出现相同问题|相同体检报错已连续出现/;
-function escalateWriteModel({ provider, model, round = 1, prompt = '' } = {}, { modelFor, feasible = () => true, mode = DEFAULT_MODE } = {}) {
-  if (!provider || typeof modelFor !== 'function') return model;
+function escalateWrite({ provider, model, effort = null, round = 1, prompt = '' } = {}, { modelFor, raiseEffort = null, feasible = () => true, mode = DEFAULT_MODE } = {}) {
+  const same = { model, effort: null };
+  if (!provider || typeof modelFor !== 'function' || round < 2) return same;
   const normal = modelFor(provider, 'normal');
   const hard = modelFor(provider, 'hard');
-  if (!hard || hard === normal || model !== normal) return model;
   const stagnant = STAGNANT_RE.test(String(prompt || ''));
-  const threshold = mode === 'save' ? 3 : 2;
-  if (round >= 3 || (stagnant && round >= threshold)) {
-    if (feasible({ provider, model: hard })) return hard;
-  }
-  return model;
+  const raise = (m, e) => (typeof raiseEffort === 'function' ? raiseEffort(provider, m, e) : null);
+  const upgradable = hard && hard !== normal && model === normal;
+  if (round >= 3 && upgradable && feasible({ provider, model: hard })) return { model: hard, effort: null };
+  if (round === 2 && mode === 'save' && !stagnant) return same;
+  const once = raise(model, effort);
+  const next = round >= 3 && once ? raise(model, once) || once : once;
+  return next && feasible({ provider, model, effort: next }) ? { model, effort: next } : same;
+}
+// The model alone (older callers): only a stronger model, never a thinking level.
+function escalateWriteModel(step = {}, options = {}) {
+  return escalateWrite(step, { ...options, raiseEffort: null }).model;
 }
 // 小改动快车道: which preset level writes and which checks, by the dial. Cheap ones do, expensive ones check.
 function fastLevels(mode = DEFAULT_MODE) {
@@ -444,4 +502,5 @@ function weeklyBill(runs, scorecard, { now = Date.now(), names = {} } = {}) {
 
 pickQuickJob.HANDOFF = HANDOFF;
 module.exports = { MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf, effectiveRate,
-  expectedCost, helperOrders, recommend, pickQuickJob, escalateWriteModel, classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };
+  useQuotaUsage, quotaBurn, QUOTA_PRIOR, BURN_REF,
+  expectedCost, helperOrders, recommend, pickQuickJob, escalateWrite, escalateWriteModel, classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };
