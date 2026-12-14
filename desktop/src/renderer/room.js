@@ -112,9 +112,12 @@
       box.hidden = false;
       draw();
     };
-    input.addEventListener('input', () => { at = 0; update(); });
+    // leaving the box closes the list a moment later (a tap on an item lands first); typing again in the meantime keeps it
+    let closing = null;
+    input.addEventListener('input', () => { clearTimeout(closing); at = 0; update(); });
     input.addEventListener('click', update);
-    input.addEventListener('blur', () => setTimeout(close, 120));
+    input.addEventListener('focus', () => clearTimeout(closing));
+    input.addEventListener('blur', () => { clearTimeout(closing); closing = setTimeout(close, 120); });
     // capture: this runs before the box's own Enter-sends handler, so Enter picks while the list is open
     input.addEventListener('keydown', e => {
       if (box.hidden || !items.length) return;

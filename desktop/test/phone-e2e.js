@@ -49,14 +49,23 @@ function fakeApp() {
     rounds: [{ n: 2, title: '测量专注时长', step: 'decided', verdict: [{ key: 'reward', value: 9 }],
       data: { curves: { reward: [[1, 4], [2, 9]] } },
       conclusion: { options: [{ title: '试 20 分钟', what: '缩短专注时长' }], recommended: 0 } }] };
+  // the chat room (2026-12-13): what was said to the lab floor itself, and a 递单 to it that waits for you, between the 总管's words
+  const T = 1795000000000;
+  const room = { ticketDone: false };
+  const labChat = [{ id: 'lc1', role: 'user', text: '先跑一轮基线', at: T + 60e3 }, { id: 'lc2', role: 'floor', text: '基线跑完了，平均奖励 4 分', at: T + 180e3, who: 'Claude' }];
   function briefFor(folder, items) {
     const floors = [{ id: 'ground', level: 1, name: '建造层', template: 'build', state: 'active', requests: items.filter(r => r !== experiment).map(r => r.id) }];
-    if (folder === '/tmp/y') floors.push({ id: 'lab', level: 2, name: '实验室', template: 'research', state: 'active', requests: ['q2'], goal: '比较两种专注时长' },
+    if (folder === '/tmp/y') floors.push({ id: 'lab', level: 2, name: '实验室', template: 'research', state: 'active', requests: ['q2'], goal: '比较两种专注时长', chat: labChat },
       { id: 'later', level: 3, name: '实验报告', template: 'build', state: 'shell', requests: [], goal: '整理结论' });
-    return buildingBrief({ floors, views: items.map(item => requestView(item)), research: () => experimentState,
+    const brief = buildingBrief({ floors, views: items.map(item => requestView(item)), research: () => experimentState,
       running: id => id === 'q1' || (id === 'r1' && work?.live) });
+    // floor-actions.js enrich: the 递单 of each floor
+    brief.floors = brief.floors.map(f => f.id !== 'lab' ? f : { ...f, tickets: [{ id: 'tk1', from: 'ground', to: 'lab', kind: 'ask', text: '请帮忙跑一组对照',
+      why: '对照组还没跑，结论站不住', status: room.ticketDone ? 'running' : 'open', at: T + 120e3, ...(room.ticketDone ? {} : { needsUser: true }) }] });
+    return brief;
   }
   const app = {
+    room,
     answerQuestion: answer.resolve,
     log, briefFor,
     researchRoom: () => experimentCard(experimentState),
@@ -129,7 +138,10 @@ function fakeApp() {
       for (const index of indices) Object.assign(tomatoCard.suggestions[index], { launched: true, requestId: 'q-pick-' + index });
       return indices.length;
     },
-    sendCoordinator: async text => {
+    officeAction: async (name, b) => { log.push(['office', name, b.ticket, b.approve]); if (name === 'ticket-decide') room.ticketDone = true; return {}; },
+    sendCoordinator: async (text, folder, floor) => {
+      log.push(['coordinator', text, floor || null]);
+      if (floor) return { created: null, reply: '' };   // floor-talk.js answers in that floor's chat
       if (!/[？?]$/.test(text)) return { created: await app.submitRequest(text), reply: '' };
       messages.push({ id: 'c-' + messages.length, role: 'user', text, at: Date.now() });
       await answer.promise;
@@ -200,8 +212,61 @@ async function main() {
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
-      page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED/.test(m.text())) errors.push(m.text() + ' ' + m.location().url); });   // the computer away on purpose
+      page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED/.test(m.text())   // the computer away on purpose
+        && !(/403/.test(m.text()) && /\/api\/ticket-decide$/.test(m.location().url))) errors.push(m.text() + ' ' + m.location().url); });   // 同意 without the start permission, on purpose
       const snap = async (name, target = page) => { if (shots) { await target.waitForTimeout(650); await target.screenshot({ path: path.join(shots, scheme + '-' + name + '.png') }); } };
+      // The project page is one chat room (2026-12-13), as on the computer: the 总管's words and every floor's in one stream, a
+      // face per floor that puts its @ in the box, the computer's own @ picker and decision cards, 现场 pulled up from the bottom.
+      const chatRoom = async () => {
+        app.room.ticketDone = false;
+        await page.fill('#ask', '');
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await page.locator('#list [data-id="fc:lab:lc2"]').waitFor();
+        const order = await page.locator('#list > [data-id]').evaluateAll(n => n.map(x => x.dataset.id));
+        const at = id => order.indexOf(id);
+        assert.ok(at('c-tomato') >= 0 && at('c-tomato') < at('fc:lab:lc1') && at('fc:lab:lc1') < at('ticket:tk1') && at('ticket:tk1') < at('fc:lab:lc2'), order.join(' '));
+        assert.match(await page.locator('#list [data-id="fc:lab:lc1"] .me').innerText(), /^@2F实验室 先跑一轮基线/);
+        // the faces: tap one, its @ goes at the start of the box; tap again, off
+        const face = page.locator('#members [data-face="lab"]');
+        await face.click();
+        assert.equal(await page.inputValue('#ask'), '@2F实验室 ');
+        assert.equal(await face.getAttribute('aria-pressed'), 'true');
+        await face.click();
+        assert.equal(await page.inputValue('#ask'), '');
+        // typing @ at the start lists who is in the room (the computer's picker), filtered by what follows
+        await page.locator('#ask').pressSequentially('@实验');
+        await page.locator('.mention-pop:not([hidden]) .mention-item', { hasText: '实验室' }).first().click();
+        assert.equal(await page.inputValue('#ask'), '@2F实验室 ');
+        await page.locator('#ask').pressSequentially('再跑一轮');
+        await page.click('#send');
+        await page.waitForFunction(() => document.querySelector('#ask').value === '@2F实验室 ');   // the @ stays, as on the computer
+        assert.deepEqual(app.log.filter(x => x[0] === 'coordinator').at(-1), ['coordinator', '再跑一轮', 'lab']);
+        await snap('room-1-stream');
+        // 现场: the floor the box's @ names, with its requests
+        await page.click('#scene-peek');
+        await page.locator('#scene.open [data-scene-floor="lab"]').waitFor();
+        await page.waitForTimeout(450);
+        await snap('room-3-scene');
+        await page.click('#scene-close');
+        await page.locator('#scene').waitFor({ state: 'hidden' });
+        // a 递单 waiting for you is the computer's decision card; without the start permission 同意 needs the computer
+        link.allowStart = false;
+        const ticket = page.locator('#list [data-id="ticket:tk1"]');
+        await ticket.getByRole('button', { name: /同意，去做/ }).click();
+        await ticket.locator('.m-computer-only').waitFor();
+        assert.ok(!app.log.some(x => x[0] === 'office'), 'nothing changed on the computer');
+        link.allowStart = true;
+        await ticket.getByRole('button', { name: /同意，去做/ }).click();
+        await page.waitForFunction(() => document.querySelector('#list [data-id="ticket:tk1"] .decision-option.chosen') || document.querySelector('#list [data-id="handoff:tk1"]'));
+        await snap('room-2-card');
+        assert.deepEqual(app.log.filter(x => x[0] === 'office').at(-1), ['office', 'ticket-decide', 'tk1', true]);
+        // once the computer has it, the card becomes a quiet line; tapped, the whole of it rises from the bottom
+        await page.locator('#list [data-read="handoff:tk1"]').click();
+        await page.locator('#reader.open').getByText('请帮忙跑一组对照').waitFor();
+        await page.click('#sheet-veil', { position: { x: 20, y: 20 } });
+        await page.locator('#reader').waitFor({ state: 'hidden' });
+        app.log.splice(0, app.log.length, ...app.log.filter(x => x[0] !== 'office'));
+      };
 
       await page.goto(link.pairing().url);
       // the first page: the neighborhood, one quiet line for what waits, and the box (the project assistant); the projects are in a drawer
@@ -280,10 +345,13 @@ async function main() {
         });
         assert.ok(litWindow, 'an active floor has lit windows');
         await page.mouse.click(litWindow.x, litWindow.y);
-        assert.match(await page.locator('#floor-office').textContent(), /1 楼 · 建造层/, await page.locator('body').innerText());
+        // one chat room (2026-12-13): a floor is an @ in the box, not a page of its own; its face at the top is ringed
+        assert.match(await page.inputValue('#ask'), /^@1F建造层 /, await page.locator('body').innerText());
+        assert.equal(await page.locator('#floor-office').count(), 0, 'no second way into a floor\'s chat');
         await page.locator('#detail.open').waitFor();
         assert.match(await page.locator('#project').textContent(), /番茄钟/);
         await page.click('#back'); await page.locator('#detail.open').waitFor({ state: 'hidden' });
+        await chatRoom();
         await page.click('#to-projects'); await city.waitFor();
         await city.getByRole('button', { name: '收起' }).click();
         // the assistant: a question about everything is answered at once, each thing with the way to it
@@ -578,15 +646,23 @@ async function main() {
         await page.waitForFunction(() => !document.querySelector('#detail').classList.contains('open'));
         await intake.getByText('已交给规划', { exact: true }).waitFor();
         assert.equal(await intake.locator('button').count(), 0);
+        const port = Number(new URL(page.url()).port);
         await link.stop();
         await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
         await page.locator('#link.off').waitFor();
         assert.match(await page.locator('#link').textContent(), /电脑不在线/);
-        await page.fill('#ask', '电脑不在时写的需求');
+        await page.fill('#ask', '@1F建造层 电脑不在时写的需求');
         await page.click('#send');
         await page.locator('#queued:not([hidden])').waitFor();
+        assert.match(await page.locator('#list .turn:last-child .me').innerText(), /^@1F建造层 电脑不在时写的需求/);
         await snap('7-offline');
-        await link.start(0, '127.0.0.1').catch(() => {});
+        await link.start(port, '127.0.0.1');
+        // back: the sentence goes to that floor, once
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await page.locator('#queued').waitFor({ state: 'hidden' });
+        await page.waitForTimeout(300);
+        assert.equal(app.log.filter(x => x[0] === 'coordinator' && x[1] === '电脑不在时写的需求').length, 1);
+        assert.deepEqual(app.log.filter(x => x[0] === 'coordinator').at(-1), ['coordinator', '电脑不在时写的需求', 'ground']);
       }
       assert.deepEqual(errors, []);
       await context.close();
