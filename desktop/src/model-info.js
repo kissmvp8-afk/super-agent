@@ -12,8 +12,10 @@ const os = require('node:os');
 const path = require('node:path');
 
 const EFFORT_WORDS = Object.freeze({ minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' });
-// How hard Claude thinks, set by the app with the model: the cheaper model for ordinary modules, the stronger for hard ones.
-const CLAUDE_EFFORT = Object.freeze({ sonnet: 'medium', opus: 'high' });
+// How hard Claude thinks when a run names no effort of its own: high for both (2026-12-14, the user agreed: Sonnet medium -> high
+// scores 31 -> 41 on Artificial Analysis' index; planning and checking spend few tokens, writing code is never done at low). The
+// main work flow names it anyway (providers.workEffort).
+const CLAUDE_EFFORT = Object.freeze({ sonnet: 'high', opus: 'high' });
 
 const effortWords = effort => (effort && EFFORT_WORDS[effort]) || effort || null;
 

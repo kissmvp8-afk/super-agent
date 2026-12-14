@@ -397,19 +397,29 @@ function pickQuickJob(availableIds, { mode = DEFAULT_MODE, quotas = {}, modelFor
   }
   return fallback;
 }
-// Same-provider tier escalation before burning all retries into an expensive cross-AI rescue.
+// Same-provider escalation before burning all retries into an expensive cross-AI rescue: think harder first, then a stronger model
+// (2026-12-14, the user agreed: Anthropic's advice is "missed a step: more effort; wrong with the context in hand: a bigger model",
+// and trying low first then one level up kept the success rate for less money). Round 2 (省钱: only when stuck on the same
+// problem) runs the same model one thinking level up; round 3 switches to the hard model at its usual effort, or, when there is none
+// (DeepSeek, Gemini Neon), goes one more level up. Returns { model, effort }; effort null: unchanged.
 const STAGNANT_RE = /注意：上一轮排查后依然出现相同问题|相同体检报错已连续出现/;
-function escalateWriteModel({ provider, model, round = 1, prompt = '' } = {}, { modelFor, feasible = () => true, mode = DEFAULT_MODE } = {}) {
-  if (!provider || typeof modelFor !== 'function') return model;
+function escalateWrite({ provider, model, effort = null, round = 1, prompt = '' } = {}, { modelFor, raiseEffort = null, feasible = () => true, mode = DEFAULT_MODE } = {}) {
+  const same = { model, effort: null };
+  if (!provider || typeof modelFor !== 'function' || round < 2) return same;
   const normal = modelFor(provider, 'normal');
   const hard = modelFor(provider, 'hard');
-  if (!hard || hard === normal || model !== normal) return model;
   const stagnant = STAGNANT_RE.test(String(prompt || ''));
-  const threshold = mode === 'save' ? 3 : 2;
-  if (round >= 3 || (stagnant && round >= threshold)) {
-    if (feasible({ provider, model: hard })) return hard;
-  }
-  return model;
+  const raise = (m, e) => (typeof raiseEffort === 'function' ? raiseEffort(provider, m, e) : null);
+  const upgradable = hard && hard !== normal && model === normal;
+  if (round >= 3 && upgradable && feasible({ provider, model: hard })) return { model: hard, effort: null };
+  if (round === 2 && mode === 'save' && !stagnant) return same;
+  const once = raise(model, effort);
+  const next = round >= 3 && once ? raise(model, once) || once : once;
+  return next && feasible({ provider, model, effort: next }) ? { model, effort: next } : same;
+}
+// The model alone (older callers): only a stronger model, never a thinking level.
+function escalateWriteModel(step = {}, options = {}) {
+  return escalateWrite(step, { ...options, raiseEffort: null }).model;
 }
 // 小改动快车道: which preset level writes and which checks, by the dial. Cheap ones do, expensive ones check.
 function fastLevels(mode = DEFAULT_MODE) {
@@ -493,4 +503,4 @@ function weeklyBill(runs, scorecard, { now = Date.now(), names = {} } = {}) {
 pickQuickJob.HANDOFF = HANDOFF;
 module.exports = { MODES, MODE_WORDS, DEFAULT_MODE, BILLING, PRICES, KINDS, KIND_NAME, TOP_RATE, MIN_SAMPLES, priceOf, tierOf, rateOf, billingOf, effectiveRate,
   useQuotaUsage, quotaBurn, QUOTA_PRIOR, BURN_REF,
-  expectedCost, helperOrders, recommend, pickQuickJob, escalateWriteModel, classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };
+  expectedCost, helperOrders, recommend, pickQuickJob, escalateWrite, escalateWriteModel, classify, sampleOf, Scorecard, quotaOf, quotaUrgency, quality, orderHelpers, fastLevels, costNote, policy, weeklyBill };

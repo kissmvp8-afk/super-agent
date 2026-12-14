@@ -4728,11 +4728,13 @@ app.whenReady().then(async () => {
     held: throttledProviders,
     helpers: rescueHelpers,
     helperOrders: list => costs.helperOrders(list, scorecard?.cells, settings.dispatchMode, { quotas: liveQuota.forRouting(quota.LIVE) }),
-    escalateModel: step => costs.escalateWriteModel(step, {
+    escalateModel: step => costs.escalateWrite(step, {
       modelFor: providers.modelFor,
+      raiseEffort: providers.raiseEffort,
       feasible: job => feasibleJob(job, 'write'),
       mode: settings.dispatchMode,
     }),
+    workEffort: providers.workEffort,
     preflight: ({ request, module, cwd, files, commit, folder, trials }) => preflight.run({
       cwd, files, python, gatesFrom: folder, trials,
       webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials }),
