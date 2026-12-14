@@ -1339,7 +1339,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   });
   void member.startIfPaired().catch(() => {}); // Status and recovery remain available if the local port is busy.
   const research = new Research({
-    manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff, swarmFor,
+    manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff, swarmFor, maxParallelFor,
     surveyDesign:(folder,request)=>{
       const current=floors.floorOf(folder,request);
       const notes=[];

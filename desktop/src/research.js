@@ -517,13 +517,27 @@ class Research extends FloorRuns {
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, surveyDesign = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
-    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', swarmFor = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', swarmFor = null, maxParallelFor = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
     super();
-    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, swarmFor, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, swarmFor, maxParallelFor, template, now, pollMs });
+    // A branch of a forked round (research-fork.js) is not on any floor: it never asks or notifies the user itself. Its changes show
+    // as a change of its main line (whose round.fork.children carry its progress).
+    this._branches = new Map();
+    this.onEvent = (kind, payload) => {
+      const parent = this._branchOf(payload?.request);
+      if (!parent) return onEvent(kind, payload);
+      if (kind === 'research:changed') onEvent(kind, { ...payload, request: parent });
+    };
     this.loop = template.loop || {};
     this.deliveries = new SingleFlight();
     this.publications = new SingleFlight();
     this._peekCache = new Map();
+  }
+
+  _branchOf(request) {
+    if (typeof request !== 'string' || !/-r\d+c\d+$/.test(request)) return null;
+    if (!this._branches.has(request)) this._branches.set(request, this.peek(request)?.forkOf?.parent || null);
+    return this._branches.get(request);
   }
 
   _handsOff() {
@@ -1129,6 +1143,12 @@ class Research extends FloorRuns {
     if (state.publicationPending) return this._publish(state);
     if (state.status === 'done') return;
     if (this.running(request)) throw new ResearchError('正在做，请先停下');
+    const r = state.rounds.at(-1);
+    if ((r?.step === 'fork' || r?.stuckAt === 'fork') && r.fork) {   // ended while trying several plans: those branches stop and go
+      await this._dropFork(r.fork.children);
+      state.rounds.pop();
+      this.save(state);
+    }
     await this._finish(state, '你决定到这里为止');
   }
 
@@ -2019,7 +2039,13 @@ class Research extends FloorRuns {
   }
 
   // /swarm N on this request (swarm.js): how many at once, or null
-  _swarm(state) { const n = typeof this.swarmFor === 'function' ? this.swarmFor(state.request) : null; return Number.isInteger(n) ? n : null; }
+  // How many at once this request asked for with /swarm, within the project's own limit on parallel work (pacing.maxParallel).
+  _swarm(state) {
+    const n = typeof this.swarmFor === 'function' ? this.swarmFor(state.request) : null;
+    if (!Number.isInteger(n)) return null;
+    const cap = Number(typeof this.maxParallelFor === 'function' ? this.maxParallelFor(state.folder) : null);
+    return Number.isInteger(cap) && cap >= 1 ? Math.min(n, cap) : n;
+  }
 
   // This round tries several plans side by side (research-fork.js): one hidden branch per plan, each a research state of its own on a
   // work copy forked from the main line's current version. The main line waits (round step 'fork', _forkWait).
@@ -2028,6 +2054,7 @@ class Research extends FloorRuns {
     const commit = await ws.head();
     const kids = fork.plans(state, action, this._swarm(state)).map((plan, i) => ({ id: fork.childId(state.request, action.n, i), title: plan.title, plan }));
     for (const k of kids) {
+      this._branches.set(k.id, state.request);
       if (this.get(k.id)) continue;
       this.save(fork.childState(state, k.plan, k.id, commit, this.now()));
     }
@@ -2035,7 +2062,10 @@ class Research extends FloorRuns {
       fork: { commit, children: kids.map(k => ({ id: k.id, title: k.title, plan: k.plan })) }, returns: 0, critiques: 0, fixes: 0, problems: [],
       startedAt: this.now(), auto: action.auto });
     if (action.auto) state.sinceUser += 1;
-    this._log(state, { who: 'app', text: '第 ' + action.n + ' 轮同时试 ' + kids.length + ' 个方案：' + kids.map(k => '「' + k.title + '」').join('、') + '，各用一份工作副本，做完挑最好的' });
+    const machine = state.machine ? this.machineStore.get(state.machine) : null;
+    const slots = machine?.platform === 'slurm' ? kids.length : this.machineStore.get(machine?.id)?.slots?.length || 1;
+    this._log(state, { who: 'app', text: '第 ' + action.n + ' 轮同时试 ' + kids.length + ' 个方案：' + kids.map(k => '「' + k.title + '」').join('、') + '，各用一份工作副本，做完挑最好的'
+      + (slots < kids.length ? '。改代码、审改动、写结论同时做；训练机「' + (machine?.name || '') + '」只有 ' + slots + ' 个槽位，训练按槽位排队' : '') });
   }
 
   // Keep the branches going until each has decided its round (or got stuck), then take the best one into the main line.
@@ -2045,6 +2075,8 @@ class Research extends FloorRuns {
     try {
       for (;;) {
         signal.throwIfAborted();
+        const now = this.get(state.request)?.rounds.at(-1);
+        if (now?.n !== r.n || now.step !== 'fork') { await this._dropFork(kids); return; }   // the main line moved on: its branches go
         let pending = 0;
         for (const c of kids) {
           if (c.done || c.failed) continue;
@@ -2064,6 +2096,18 @@ class Research extends FloorRuns {
       for (const c of kids) this.stop(c.id);
       throw error;
     }
+    const chosenId = await this._adoptFork(state, r, signal);
+    await this._dropFork(kids, chosenId);
+    if (chosenId) {
+      const adopted = state.rounds.at(-1);
+      if (!adopted.joint) await this._considerPivot(state, signal);
+      await this.notes(state.request, adopted, state).catch(() => {});
+    }
+  }
+
+  // The best branch's round becomes the main line's (its version too); the others are kept as one line each in round.fork.children.
+  async _adoptFork(state, r, signal) {
+    const kids = r.fork.children;
     const thresholds = state.roadmap.thresholds || [];
     const rounds = kids.filter(c => c.done).map(c => ({ c, round: this.get(c.id)?.rounds.at(-1) })).filter(x => x.round);
     for (const { c, round } of rounds) {
@@ -2076,8 +2120,8 @@ class Research extends FloorRuns {
       state.rounds.pop();
       state.noForkAt = r.n;
       this._log(state, { who: 'app', text: '同时试的方案都没做完（' + fork.summary(kids) + '），这一轮改回只做推荐的方案' });
-      this._cleanFork(kids);
-      return;
+      this.save(state);
+      return null;
     }
     const chosen = rounds.find(x => x.round === top).c;
     chosen.chosen = true;
@@ -2087,20 +2131,27 @@ class Research extends FloorRuns {
     state.rounds[state.rounds.length - 1] = { ...structuredClone(top), auto: r.auto, fork: { commit: r.fork.commit, children } };
     const words = '第 ' + r.n + ' 轮同时试的方案：' + fork.summary(children) + '。采用「' + chosen.title + '」';
     this._log(state, { who: 'app', step: 'critique', text: words });
-    this._cleanFork(kids);
     const adopted = state.rounds.at(-1);
     if (typeof this.onExperience === 'function') Promise.resolve().then(() => this.onExperience(state, adopted)).catch(() => {});
     if (this.manager?.roundDecided) adopted.publishingOffice = true;   // advance() reports it, as for any decided round
     this.save(state);
-    if (!adopted.joint) await this._considerPivot(state, signal);
-    await this.notes(state.request, adopted, state).catch(() => {});
+    return chosen.id;
   }
 
-  // The branches' work copies are not needed once the main line has its round (their records stay, for the page and the log).
-  _cleanFork(kids) {
+  // Branches are done with (adopted, compared, or the main line moved on): stopped, their work copies, their folders on the training
+  // machine (except the adopted one's: the main line may train on from its weights) and their records removed. What they found is in
+  // the main line's round.fork.children and its log.
+  async _dropFork(kids, keep = null) {
     for (const c of kids) {
-      if (this.running(c.id)) continue;
+      await this.pause(c.id).catch(() => {});
+      const s = this.get(c.id);
+      const run = s?.rounds.at(-1)?.run;
+      if (c.id !== keep && run?.config?.sourceFolder && run.job?.token)
+        await Promise.resolve(this.machines?.cleanupIsolated?.(run.config, run.job.token)).catch(() => {});
       try { this.workspaceFor(c.id)?.remove?.(); } catch { /* best-effort */ }
+      const file = this.file(c.id);
+      for (const f of [file, this.reproFile(c.id), file.replace(/\.json$/, '.records'), file.replace(/\.json$/, '.trials')]) fs.rmSync(f, { recursive: true, force: true });
+      this._branches.delete(c.id);
     }
   }
 

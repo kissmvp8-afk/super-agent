@@ -57,12 +57,15 @@ test('integration: /swarm tries the options of one round side by side and takes 
   const store = new MachineStore(path.join(root, 'machines.json'));
   const machine = store.put({ kind: 'local', name: '本机', folder: '' });
   const changes = [];
+  const events = [];
   const engine = new Research({
     dir: path.join(root, 'state'), who: () => ({ maker: 'claude', checker: 'codex' }),
     workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: Workspace.discard,
     machines: new Machines({ store }), machineStore: store, handsOff: () => 'easy', pollMs: 20,
-    swarmFor: id => (id === 'fk' ? 3 : null),
+    swarmFor: id => (id === 'fk' ? 4 : null), maxParallelFor: () => 3,
+    onEvent: (kind, payload) => events.push([kind, payload.request]),
     runAI: async (_p, prompt, { activity, cwd }) => {
+      if (activity.step === 'change' && /VALUE=0\.9(?!\d)/.test(prompt)) throw new Error('这个方案的 AI 调用失败了');
       if (activity.step === 'roadmap') return marked('roadmap', {
         goal: '刹车', thresholds: [{ key: 'brake', label: '刹车', op: '<=', target: 0.5, unit: 'm' }], train: 'true', eval: 'node eval.js', notes: '测试' });
       if (activity.step === 'change') {
@@ -75,7 +78,8 @@ test('integration: /swarm tries the options of one round side by side and takes 
       }
       if (activity.step === 'review') return marked('review', { verdict: 'ok', problems: [] });
       if (activity.step === 'analyze') return marked('analyze', { conclusion: '没达标', recommended: 0, options: [
-        { title: '方案甲', what: '调参 VALUE=0.45' }, { title: '方案乙', what: '换结构 VALUE=0.3' }, { title: '方案丙', what: '加数据 VALUE=0.9' }] });
+        { title: '方案甲', what: '调参 VALUE=0.45' }, { title: '方案乙', what: '换结构 VALUE=0.3' }, { title: '方案丙', what: '加数据 VALUE=0.9' },
+        { title: '方案丁', what: '换损失 VALUE=0.99' }] });
       return marked('critique', { verdict: 'ok', problems: [] });
     },
   });
@@ -85,18 +89,37 @@ test('integration: /swarm tries the options of one round side by side and takes 
   await engine.start('fk');
   const v = engine.view('fk');
   assert.equal(v.status, 'done', JSON.stringify(v.ask) + JSON.stringify(v.log.slice(-4)));
-  assert.deepEqual(changes.sort(), ['0.3', '0.45', '0.9'], 'each option was tried once, in its own work copy');
+  assert.deepEqual(changes.sort(), ['0.3', '0.45'], 'each option was tried once, in its own work copy (丙 failed before writing)');
   const r1 = v.rounds[1];
   assert.equal(r1.n, 1);
   assert.equal(r1.step, 'decided');
   assert.equal(r1.passed, true);
   assert.equal(r1.data.metrics.brake, 0.3, 'the best branch (smallest brake) is the main line\'s round');
-  assert.deepEqual(r1.fork.children.map(c => [c.title, Boolean(c.chosen), c.passed]), [['方案甲', false, true], ['方案乙', true, true], ['方案丙', false, false]]);
+  assert.deepEqual(r1.fork.children.map(c => [c.title, Boolean(c.chosen), c.passed]), [['方案甲', false, true], ['方案乙', true, true], ['方案丙', false, undefined]]);
+  assert.match(r1.fork.children[2].failed, /AI 调用失败/, 'a branch that got stuck is one line of the comparison, not a question to the user');
   const ws = Workspace.for(path.join(root, 'work'), 'fk');
   assert.equal(await ws.head(), r1.change.commit, 'the main line\'s work copy is at the chosen branch\'s version');
   assert.equal(fs.readFileSync(path.join(ws.files, 'value.txt'), 'utf8'), '0.3');
   assert.ok(!fs.existsSync(Workspace.for(path.join(root, 'work'), 'fk-r1c0').root), 'branch work copies are removed');
   assert.ok(v.log.some(l => /采用「方案乙」/.test(l.text)));
+  assert.equal(r1.fork.children.length, 3, '/swarm 4 within the project\'s limit of 3 at once');
+  assert.ok(!events.some(([kind, id]) => /-r1c/.test(id) || (kind === 'research:ask' && id !== 'fk')), 'branches never ask or notify the user themselves');
+  assert.deepEqual(fs.readdirSync(path.join(root, 'state')).filter(f => /-r1c/.test(f)), [], 'branch records are removed once the main line has its round');
+
+  // ended by the user while branches are still at work: they are stopped and removed, the main line ends with what it had
+  const fork = require('../src/research-fork');
+  const base = JSON.parse(fs.readFileSync(path.join(root, 'state', 'fk.json'), 'utf8'));
+  const head = await ws.head();
+  const parent = { ...base, request: 'fe', status: 'stopped', ask: null, rounds: base.rounds.slice(0, 1) };
+  const kids = [0, 1].map(i => ({ id: fork.childId('fe', 1, i), title: 'x' + i, plan: { title: 'x' + i, what: 'VALUE=0.45' } }));
+  parent.rounds.push({ n: 1, step: 'fork', title: '同时试 2 个方案', fork: { commit: head, children: kids } });
+  engine.save(parent);
+  for (const k of kids) engine.save(fork.childState(parent, k.plan, k.id, head, 1));
+  await engine.end('fe');
+  assert.deepEqual(fs.readdirSync(path.join(root, 'state')).filter(f => /^fe-r1c/.test(f)), []);
+  const ended = engine.view('fe');
+  assert.equal(ended.status, 'done');
+  assert.ok(ended.rounds.every(x => x.step !== 'fork'));
   const { floorSteps } = require('../src/floor-steps');
   const forking = { ...v, status: 'running', rounds: [v.rounds[0], { n: 1, step: 'fork', title: '同时试 3 个方案', fork: { children: [{ title: '方案甲', done: true }, { title: '方案乙' }, { title: '方案丙' }] } }] };
   const lines = floorSteps({ template: 'research', rooms: [{ id: 'fk', text: 'x', research: forking, running: true }] });
