@@ -38,6 +38,27 @@
 .mention-badge { display: grid; place-items: center; height: 22px; border-radius: var(--r-xs); font: 700 var(--fs-2xs)/1 var(--font-num); color: var(--panel); background: var(--floor-c); }
 .mention-note { font-size: var(--fs-xs); color: var(--muted); }
 
+/* 「/」命令块（2026-12-14 用户：模仿 Antigravity，输入 / 弹出一排命令块）：输入框上方一格一格，英文命令名在上，中文名和一句说明在下 */
+.slash-pop { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 6px); z-index: 31; max-height: 360px; overflow-y: auto;
+  padding: 8px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow-3); }
+.slash-pop[hidden] { display: none; }
+.slash-head { display: flex; justify-content: space-between; align-items: baseline; padding: 2px 6px 8px; font-size: var(--fs-xs); color: var(--muted); }
+.slash-keys { font-size: var(--fs-2xs); }
+.slash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 6px; }
+.slash-item { display: grid; grid-template-rows: auto auto 1fr; gap: 2px; min-height: 76px; padding: 9px 10px; text-align: left; cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--r-s); background: var(--soft); color: var(--text); font: inherit; }
+.slash-item:hover, .slash-item.on { border-color: color-mix(in srgb, var(--gold, var(--accent)) 60%, var(--line));
+  background: color-mix(in srgb, var(--gold, var(--accent)) 10%, var(--panel)); }
+.slash-item.on { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold, var(--accent)) 55%, transparent); }
+.slash-name { font: 600 var(--fs-s)/1.2 var(--font-mono, ui-monospace, monospace); color: var(--gold, var(--accent)); }
+.slash-item.k-swarm .slash-name::after { content: ' [N]'; font-weight: 400; color: var(--muted); }
+.slash-title { font-size: var(--fs-s); font-weight: 600; }
+.slash-note { font-size: var(--fs-xs); line-height: 1.35; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .slash-pop { transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out); }
+  @starting-style { .slash-pop { opacity: 0; translate: 0 6px; } }
+}
+
 /* @ 快捷签（2026-12-13）：输入框上方一排，总管和各层各一个；亮着的那个是这句话交给谁，底色从上一个签滑过来 */
 .mention-chips { position: relative; display: flex; gap: 4px; padding: 0 2px 6px; overflow-x: auto; scrollbar-width: none; }
 .mention-chips::-webkit-scrollbar { display: none; }

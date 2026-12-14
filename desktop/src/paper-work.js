@@ -340,15 +340,17 @@ async function chapterRound(engine, s, i, signal, sourceList) {
   return accepted;
 }
 
-// Chapters are written side by side (分章并行): each chapter runs its own draft → independent review loop, at most `limit` at once.
+// Chapters are written side by side (分章并行) when the request was sent with /swarm N (slash-commands.js, swarm.js): each chapter
+// runs its own draft → independent review loop, at most N at once (and not past the project's cap). Without /swarm: one at a time.
 // Summary chapters (摘要、结论…) wait for the others and get their text, so they sum up what was actually written.
 const SUMMARY = /^(?:摘要|内容提要|abstract|总结|结论|结语|结论与展望|总结与展望|conclusions?|summary)$/i;
-const DEFAULT_PARALLEL = 3;
 const MAX_PARALLEL = 6;
 const isSummary = (c) => SUMMARY.test(String(c.title || '').trim().replace(/^[一二三四五六七八九十\d]+[、.．\s]*/, ''));
 function chapterLimit(engine, s) {
-  const set = Number(typeof engine.maxParallelFor === 'function' ? engine.maxParallelFor(s.folder) : null);
-  return Number.isInteger(set) && set >= 1 ? Math.min(set, MAX_PARALLEL) : DEFAULT_PARALLEL;
+  const asked = Number(typeof engine.swarmFor === 'function' ? engine.swarmFor(s.request) : null);
+  if (!Number.isInteger(asked) || asked < 2) return 1;
+  const cap = Number(typeof engine.maxParallelFor === 'function' ? engine.maxParallelFor(s.folder) : null);
+  return Math.min(asked, MAX_PARALLEL, Number.isInteger(cap) && cap >= 1 ? cap : MAX_PARALLEL);
 }
 async function writeChapters(engine, s, signal, sourceList) {
   const p = s.paper;

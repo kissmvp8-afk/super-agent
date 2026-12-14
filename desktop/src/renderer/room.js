@@ -346,7 +346,86 @@
     }
   }
 
-  const api = { parse, address, targets, floorLabel, floorToken, picker, card, avatar, chips, spark, sparkModel };
+
+  // 「/」命令块（2026-12-14 用户：模仿 Antigravity，输入 / 弹出一排命令块，用英文名）。句首（@ 某层之后也行）打 / 就弹出，
+  // 接着打字筛选；↑↓←→ 挑、Enter 或 Tab 选、Esc 关。命令表在 ../slash-commands.js（主进程认同一份）。
+  // onPick(command, input): 选中后做什么由页面定（/swarm 留在框里等你写事情，/team 这类直接发，/board 打开白板）。
+  function slashPicker(input, { onPick, anchor, commands = () => (typeof window !== 'undefined' ? window.SlashCommands : null) } = {}) {
+    const box = el('div', 'slash-pop');
+    box.setAttribute('role', 'listbox');
+    box.setAttribute('aria-label', '/ 命令');
+    box.hidden = true;
+    (anchor || input.parentElement).append(box);
+    let items = [], at = 0, lead = '', cols = 3;
+    const query = () => {
+      const before = input.value.slice(0, input.selectionStart ?? input.value.length);
+      const m = before.match(/^(\s*(?:[@＠]\S+\s+)?)[/／]([A-Za-z]*)$/);
+      if (!m) return null;
+      lead = m[1];
+      return m[2].toLowerCase();
+    };
+    const close = () => { box.hidden = true; items = []; input.removeAttribute('aria-activedescendant'); };
+    const pick = i => {
+      const c = items[i];
+      if (!c) return;
+      const rest = input.value.slice(input.selectionStart ?? input.value.length).replace(/^\S*/, '').replace(/^\s+/, '');
+      input.value = lead + '/' + c.name + ' ' + rest;
+      const end = (lead + '/' + c.name + ' ').length;
+      input.setSelectionRange?.(end, end);
+      close();
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+      onPick?.(c, input);
+    };
+    const draw = () => {
+      const grid = el('div', 'slash-grid');
+      grid.append(...items.map((c, i) => {
+        const b = el('button', 'slash-item k-' + c.kind + (i === at ? ' on' : ''));
+        b.type = 'button';
+        b.id = 'slash-' + i;
+        b.setAttribute('role', 'option');
+        b.setAttribute('aria-selected', String(i === at));
+        b.append(el('span', 'slash-name', '/' + c.name), el('span', 'slash-title', c.title), el('span', 'slash-note', c.note || ''));
+        if (c.hint) b.title = '例：' + c.hint;
+        b.addEventListener('mousedown', e => { e.preventDefault(); pick(i); });
+        return b;
+      }));
+      const head = el('div', 'slash-head');
+      head.append(el('span', null, '命令'), el('span', 'slash-keys', '↑↓←→ 挑 · Enter 选 · Esc 关'));
+      box.replaceChildren(head, grid);
+      input.setAttribute('aria-activedescendant', 'slash-' + at);
+      cols = Math.max(1, Math.round(grid.clientWidth / (grid.firstElementChild?.offsetWidth || grid.clientWidth || 1)) || 1);
+      grid.children[at]?.scrollIntoView?.({ block: 'nearest' });
+    };
+    const update = () => {
+      const q = query();
+      const table = commands();
+      if (q === null || !table) { close(); return; }
+      items = table.match(q);
+      if (!items.length) { close(); return; }
+      at = Math.min(at, items.length - 1);
+      box.hidden = false;
+      draw();
+    };
+    let closing = null;
+    input.addEventListener('input', () => { clearTimeout(closing); at = 0; update(); });
+    input.addEventListener('click', update);
+    input.addEventListener('focus', () => clearTimeout(closing));
+    input.addEventListener('blur', () => { clearTimeout(closing); closing = setTimeout(close, 120); });
+    input.addEventListener('keydown', e => {
+      if (box.hidden || !items.length) return;
+      const step = { ArrowDown: cols, ArrowUp: -cols, ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (step) {
+        at = Math.min(items.length - 1, Math.max(0, at + step));
+        draw(); e.preventDefault(); e.stopImmediatePropagation();
+      } else if ((e.key === 'Enter' && !e.shiftKey && !e.isComposing) || e.key === 'Tab') {
+        pick(at); e.preventDefault(); e.stopImmediatePropagation();
+      } else if (e.key === 'Escape') { close(); e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+    return { close, update, isOpen: () => !box.hidden };
+  }
+
+  const api = { parse, address, targets, floorLabel, floorToken, picker, slashPicker, card, avatar, chips, spark, sparkModel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Room = api;
 })();

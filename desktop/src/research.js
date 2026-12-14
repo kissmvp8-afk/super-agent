@@ -214,6 +214,7 @@ function judge(thresholds, metrics) {
 const protocol = require('./research-protocol');
 const direction = require('./research-cycles');
 const comparison = require('./research-comparison');
+const seedBatch = require('./research-seed-batch');
 const preflight = require('./research-preflight');
 const paperRepro = require('./paper-repro');
 const fmt = n => (typeof n !== 'number' ? '—' : Math.abs(n) >= 1000 || Number.isInteger(n) ? String(Math.round(n * 100) / 100) : String(Number(n.toPrecision(4))));
@@ -512,9 +513,9 @@ class Research extends FloorRuns {
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, surveyDesign = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
-    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', swarmFor = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
     super();
-    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, swarmFor, template, now, pollMs });
     this.loop = template.loop || {};
     this.deliveries = new SingleFlight();
     this.publications = new SingleFlight();
@@ -1329,6 +1330,13 @@ class Research extends FloorRuns {
       void Promise.resolve(this.machines?.cleanupIsolated?.(prevConfig, prevToken)).catch(() => {});
     }
     r.nextSeed = nextSeed;
+    // The seeds still to run for this round (the one just measured counts): two or more can go side by side (research-seed-batch.js).
+    if (!pilot && !r.noBatch && this._swarm(state) >= 2) {
+      const counted = independentSeedCount(r);
+      const pool = r.comparison ? candidates : [nextSeed, ...candidates];
+      const rest = seedBatch.remaining([...new Set(pool)], used, targetSeeds - counted);
+      if (rest.length >= 2) r.batchSeeds = rest; else delete r.batchSeeds;
+    } else delete r.batchSeeds;
     r.run = null;
     r.approvedRun = null;
     r.passed = false;
@@ -1797,6 +1805,8 @@ class Research extends FloorRuns {
       const canAutoFix = !machine.paid || this._envelopeOk(state, liveMachine);
       const baseFixes = this.loop.crash_fixes || 1;
       const maxFixes = this._handsOff() !== 'watch' && canAutoFix ? Math.max(baseFixes, 2) : baseFixes;
+      if (seedBatch.eligible(state, r, machine, this._swarm(state)) && (!r.run || r.run.batch)) { await this._runBatch(state, r, machine, ws, signal, maxFixes); return; }
+      delete r.batchSeeds;
       if (!r.run || !r.run.job) {   // a new job: send what changed, start train + eval in the background on the machine
         const from = state.lastSent || ws.base().commit;
         const changed = await ws.changesBetween(from, r.change.commit);
@@ -1976,75 +1986,7 @@ class Research extends FloorRuns {
         }
         throw err;
       }
-      r.data = { metrics: data.metrics, curves: data.curves,
-        ...(data.controls !== undefined ? { controls: protocol.checkControls(data.controls) } : {}),
-        ...(data.replicates ? { replicates: data.replicates } : {}), ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}),
-        ...(data.settings ? { settings: data.settings } : {}), ...(data.labels ? { labels: data.labels } : {}), ...(data.seedRuns ? { seedRuns: data.seedRuns } : {}),
-        ...(data.seedsDeclared ? { seedsDeclared: data.seedsDeclared } : {}) };
-      if (state.protocol) r.protocol = state.protocol;
-      // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
-      r.checkpoint = data.checkpoint || state.roadmap.checkpoint;
-      r.config = data.config;
-      if (data.trials?.length && r.data.controls?.ok !== false) {
-        paperRepro.recordRawTrials(this._trialsFile(state.request, attempt), data.trials, state.roadmap.thresholds, state.folder);
-      }
-      if (state.protocol && r.data.controls?.ok !== false) {
-        if (state.protocol.trainingSeeds) (r.attemptSeeds ??= {})[attempt] = data.seed;
-        const batch=(data.trials || []).map(raw=>({...protocol.measure(state.protocol,raw,state.roadmap.thresholds, data.seed),attempt}));
-        (r.observations ??= []).push(...batch);
-        r.coverage=protocol.manifest(state.protocol, r.comparison || r.ablationId || state.protocol.trainingSeeds ? batch : r.observations);
-      }
-      const contract = preflight.validateMetricsContract(data, {
-        thresholds: state.roadmap.thresholds,
-        protocol: state.protocol,
-        coverage: r.coverage,
-        completeCoverage: Boolean(r.ablationId || state.protocol?.trainingSeeds),
-        expectedSeed: Number.isInteger(r.nextSeed) ? r.nextSeed : null,
-        optimization: r.comparison || r.ablationId ? state.roadmap.optimization : null,
-        expectedBudget: state.roadmap.optimization && (r.comparison || r.ablationId) ? comparison.runBudget(state, r) : null,
-      });
-      if (!contract.ok) {
-        r.contractIssues = contract.issues;
-        r.lastContractIssues = contract.issues;
-        const seedOnly = contract.issues.every(i => i.code === 'seed-mismatch');
-        const canAutoFixContract = machine.assigned?.gpu == null && r.fixes < maxFixes && !(r.comparison && r.n > 0 && seedOnly);
-        if (canAutoFixContract) {
-          r.run.ok = false;
-          (r.executionErrors ??= []).push({ attempt, phase: 'contract', exit: null, codes: contract.issues.map(i => i.code) });
-          r.run.job = null;
-          await this._recoverToChange(state, r, preflight.formatContractProblems(contract.issues), st.tail);
-          return;
-        }
-        if (!seedOnly) {
-          r.run.ok = false;
-          (r.executionErrors ??= []).push({ attempt, phase: 'contract', exit: null, codes: contract.issues.map(i => i.code) });
-          r.run.job = null;
-          throw new ResearchError('评估结果未满足已确认的实验契约：' + contract.issues.map(i => i.message).join('；'));
-        }
-      } else {
-        delete r.contractIssues;
-      }
-      // Only the seed the training script itself reports counts: a script that ignores SUPER_AGENT_SEED would otherwise be
-      // credited with an independent run it never made.
-      r.trace.seed = data.seed;
-      if (Number.isInteger(r.nextSeed) && !(data.seedRuns ? data.seedRuns.map(x => x.seed) : [data.seed]).includes(r.nextSeed)) {
-        r.seedIgnored = true;   // replicating again would only repeat the same seed (and, on a rented machine, cost again)
-        this._log(state, { who: 'app', step: 'run', text: '复现时给了随机种子 ' + r.nextSeed + '，但训练脚本报告的是 ' + (data.seed ?? '没有种子') + '，这次不算新的独立种子。请让脚本读取 SUPER_AGENT_SEED 并写进指标文件的 seed' });
-      }
-      // Same seed and bit-identical numbers as an earlier round: the run repeated that experiment, it is not new evidence.
-      const twin = state.rounds.find(x => x !== r && x.data?.metrics && (x.trace?.seed ?? null) === (data.seed ?? null)
-        && isDeepStrictEqual(x.data.metrics, data.metrics));
-      if (twin) {
-        r.sameAs = twin.n;
-        this._log(state, { who: 'app', step: 'run', text: '这一轮的指标和第 ' + twin.n + ' 轮逐位相同，随机种子也一样，多半只是把同一个实验重跑了一遍，不能当作新的证据' });
-      } else delete r.sameAs;
-      delete r.nextSeed;
-      r.run.ok = true;
-      r.run.phase = null;
-      r.step = 'analyze';
-      this._log(state, { who: 'machine', step: 'run', text: '跑完了，取回了指标' });
-      if (machine.paid && machine.platform!=='autodl' && !this._envelopeOk(state, this.machineStore.get(state.machine)))
-        this.remind('训练跑完了', '「' + machine.name + '」是租的训练机，不用的话记得关机，免得空转花钱。');
+      await this._accept(state, r, machine, data, { tail: st.tail, attempt, maxFixes });
     } finally {
       if (runToken && r.run && (!r.run.job || r.run.job.ended)) {
         const elapsedMs = r.run.elapsedMs ?? Math.max(0, (r.run.endedAt ?? r.run.stopped ?? this.now()) - r.run.startedAt);
@@ -2067,6 +2009,203 @@ class Research extends FloorRuns {
         }
       }
     }
+  }
+
+  // /swarm N on this request (swarm.js): how many at once, or null
+  _swarm(state) { const n = typeof this.swarmFor === 'function' ? this.swarmFor(state.request) : null; return Number.isInteger(n) ? n : null; }
+
+  // The seeds still to run for this round, side by side, each in its own training folder (research-seed-batch.js). Survives a
+  // restart: the jobs are saved under r.run.batch and polled again. A seed that fails sends the rest back to one-at-a-time runs.
+  async _runBatch(state, r, machine, ws, signal, maxFixes) {
+    const slots = this.machineStore.get(machine.id)?.slots?.length || 1;
+    const cap = seedBatch.capacity(machine, slots, this._swarm(state));
+    const extraKey = seed => state.request + '#seed-' + seed;
+    let train = state.roadmap.train;
+    if (state.roadmap.optimization) train = train.replaceAll('{budget}', String(comparison.runBudget(state, r)));
+    const commands = [{ name: 'train', command: train }, { name: 'eval', command: state.roadmap.eval }];
+    if (!r.run?.batch) {
+      r.run = { startedAt: this.now(), config: { ...machine }, machine: machine.name, paid: false, sent: [], phase: '训练',
+        batch: r.batchSeeds.map(seed => ({ seed })) };
+      this._log(state, { who: 'app', step: 'run', text: '同时复现 ' + r.batchSeeds.length + ' 个随机种子（' + r.batchSeeds.join('、') + '），最多 ' + cap + ' 个一起跑' });
+      this.save(state);
+    } else this._log(state, { who: 'machine', step: 'run', text: '重新接上同时复现的 ' + r.run.batch.length + ' 个种子' });
+    const items = r.run.batch;
+    const finished = it => Boolean(it.data || it.failed);
+    // The first seed holds the round's own claim; with training slots, each further seed claims a slot of its own.
+    const slotFor = it => {
+      if (it === items[0] || slots <= 1) return machine;
+      if (!this.machines.claim(machine, extraKey(it.seed), state.roadmap.direction || state.goal.slice(0, 12), state.folder)) return null;
+      it.claimed = true;
+      const a = this.machineStore.get(machine.id)?.slots?.find(x => x.busy?.request === extraKey(it.seed));
+      return a ? { ...machine, assigned: { id: a.id, gpu: a.gpu, mem: a.mem, mig: a.mig } } : machine;
+    };
+    const free = it => { if (it.claimed) { this.machines.release(machine, extraKey(it.seed), it.elapsedMs); delete it.claimed; } };
+    const fail = (it, phase, why) => {
+      it.failed = why;
+      (r.executionErrors ??= []).push({ attempt: it.token || null, phase, exit: null, reason: String(why).slice(0, 200) });
+      free(it);
+    };
+    try {
+      for (;;) {
+        signal.throwIfAborted();
+        // start what may start now
+        for (const it of items) {
+          if (it.job || finished(it) || items.filter(x => x.job && !finished(x)).length >= cap) continue;
+          const target = slotFor(it);
+          if (!target) continue;
+          const token = (String(state.request).toLowerCase().replace(/[^a-z0-9]/g, '').slice(-16) || 'floor') + '-' + r.n + '-s' + it.seed + '-' + crypto.randomBytes(3).toString('hex');
+          try {
+            const iso = await this.machines.isolate(target, ws, r.change.commit, token, signal, true);
+            it.token = token; it.config = { ...iso }; it.startedAt = this.now();
+            it.job = { token, folder: iso.folder, dir: '.super-agent-run/' + token, launching: true };
+            this.save(state);
+            it.job = await this.machines.start(iso, { token, commands, workCopy: ws.files, signal, seed: it.seed });
+            this.machines.store?.ledger.begin(machine, it === items[0] ? state.request : extraKey(it.seed));
+          } catch (e) {
+            if (signal.aborted) throw e;
+            fail(it, 'start', e.message || e);
+          }
+          this.save(state);
+        }
+        // look at what runs
+        for (const it of items.filter(x => x.job && !finished(x))) {
+          let st;
+          try { st = await this.machines.status(it.config, it.job, { signal }); it.misses = 0; } catch (e) {
+            if (signal.aborted) throw e;
+            if (e.unreachable && (it.misses = (it.misses || 0) + 1) < 60) continue;
+            fail(it, 'status', e.message || e); continue;
+          }
+          it.goneLooks = st.gone ? (it.goneLooks || 0) + 1 : 0;
+          if (it.goneLooks >= 2) { fail(it, 'lost', '训练进程没跑完就不在了'); continue; }
+          if (!st.done) continue;
+          it.elapsedMs = st.elapsedMs ?? (this.now() - it.startedAt);
+          const bad = ['train', 'eval'].find(name => st.exits[name] !== 0 || st.oom === name);
+          if (bad) { fail(it, bad, (bad === 'train' ? '训练' : '评估') + (st.oom === bad ? '显存不够' : '退出码 ' + st.exits[bad])); continue; }
+          try { it.data = await this.machines.metrics(it.config, { workCopy: ws.files, signal }); } catch (e) {
+            if (signal.aborted) throw e;
+            fail(it, 'metrics', e.message || e); continue;
+          }
+          it.job = { ...it.job, ended: true };
+          free(it);
+        }
+        const done = items.filter(x => x.data).length, failed = items.filter(x => x.failed).length;
+        r.run.phase = '训练';
+        r.run.words = '同时复现 ' + items.length + ' 个种子：' + items.filter(x => x.job && !finished(x)).length + ' 个在跑，' + done + ' 个跑完' + (failed ? '，' + failed + ' 个失败' : '');
+        this.save(state);
+        if (items.every(finished)) break;
+        this.onEvent('research:output', { request: state.request, chunk: r.run.words, live: null });
+        await pause(this.pollMs, signal);
+      }
+    } catch (e) {
+      for (const it of items) {
+        if (it.job && !finished(it)) await this.machines.cancel(it.config, it.job).catch(() => {});
+        free(it);
+      }
+      if (signal.aborted) { r.run.stopped = this.now(); this.save(state); const stop = new ResearchError('已停止'); stop.aborted = true; throw stop; }
+      throw e;
+    }
+    r.run.endedAt = this.now();
+    r.run.elapsedMs = Math.max(0, ...items.map(it => it.elapsedMs || 0));
+    r.runHistory ??= [];
+    for (const it of items.filter(x => x.token)) r.runHistory.push({ attempt: it.token, elapsedMs: it.elapsedMs || 0, gpuCount: paperRepro.gpuCount(it.config), failed: !it.data });
+    const ok = items.filter(x => x.data);
+    for (const it of items.filter(x => x.failed && x.config)) void Promise.resolve(this.machines.cleanupIsolated?.(it.config, it.token)).catch(() => {});
+    delete r.batchSeeds;
+    if (ok.length < items.length) {
+      r.noBatch = true;   // this round's other seeds go one at a time, through the run that can fix a broken script
+      this._log(state, { who: 'app', step: 'run', text: '同时复现时有 ' + (items.length - ok.length) + ' 个种子没跑成（' + items.filter(x => x.failed).map(x => x.seed + '：' + x.failed).join('；').slice(0, 200) + '），剩下的改回一个一个跑' });
+    }
+    if (!ok.length) {
+      r.nextSeed = items[0].seed;
+      r.run = null;
+      return;
+    }
+    const data = seedBatch.merge(ok.map(it => ({ seed: it.seed, data: it.data })));
+    // Keep the first finished seed's folder (its checkpoint is the round's); the others' copies go.
+    for (const it of ok.slice(1)) void Promise.resolve(this.machines.cleanupIsolated?.(it.config, it.token)).catch(() => {});
+    r.nextSeed = ok[0].seed;
+    r.run.config = { ...ok[0].config };
+    r.run.job = { ...ok[0].job, ended: true };
+    r.run.batch = items.map(({ seed, token, failed }) => ({ seed, token, ...(failed ? { failed } : {}) }));
+    r.trace = { commit: r.change.commit, sent: [], commands: { train, eval: state.roadmap.eval },
+      machine: { name: machine.name, kind: machine.kind, host: machine.host, folder: ok[0].job.folder }, job: ok[0].job.dir,
+      metricsFile: ok[0].job.folder.replace(/\\/g, '/') + '/' + METRICS_FILE, attempts: [...((r.trace && r.trace.attempts) || []), ...ok.map(it => it.token)] };
+    this._log(state, { who: 'machine', step: 'run', text: '同时复现跑完了：' + ok.map(it => '种子 ' + it.seed).join('、') + '，合在一起分析' });
+    await this._accept(state, r, machine, data, { tail: '', attempt: ok[0].token, maxFixes });
+  }
+
+  // A finished run's metrics become the round's data: contract check, seed and twin checks, then on to the analysis.
+  // (One job's metrics, or several seeds run side by side and merged: research-seed-batch.js.)
+  async _accept(state, r, machine, data, { tail = '', attempt, maxFixes }) {
+    r.data = { metrics: data.metrics, curves: data.curves,
+      ...(data.controls !== undefined ? { controls: protocol.checkControls(data.controls) } : {}),
+      ...(data.replicates ? { replicates: data.replicates } : {}), ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}),
+      ...(data.settings ? { settings: data.settings } : {}), ...(data.labels ? { labels: data.labels } : {}), ...(data.seedRuns ? { seedRuns: data.seedRuns } : {}),
+      ...(data.seedsDeclared ? { seedsDeclared: data.seedsDeclared } : {}) };
+    if (state.protocol) r.protocol = state.protocol;
+    // An expert rerun can replace this attempt's metrics. Its artifact references must travel with those measurements.
+    r.checkpoint = data.checkpoint || state.roadmap.checkpoint;
+    r.config = data.config;
+    if (data.trials?.length && r.data.controls?.ok !== false) {
+      paperRepro.recordRawTrials(this._trialsFile(state.request, attempt), data.trials, state.roadmap.thresholds, state.folder);
+    }
+    if (state.protocol && r.data.controls?.ok !== false) {
+      if (state.protocol.trainingSeeds) (r.attemptSeeds ??= {})[attempt] = data.seed;
+      const batch=(data.trials || []).map(raw=>({...protocol.measure(state.protocol,raw,state.roadmap.thresholds, data.seed),attempt}));
+      (r.observations ??= []).push(...batch);
+      r.coverage=protocol.manifest(state.protocol, r.comparison || r.ablationId || state.protocol.trainingSeeds ? batch : r.observations);
+    }
+    const contract = preflight.validateMetricsContract(data, {
+      thresholds: state.roadmap.thresholds,
+      protocol: state.protocol,
+      coverage: r.coverage,
+      completeCoverage: Boolean(r.ablationId || state.protocol?.trainingSeeds),
+      expectedSeed: Number.isInteger(r.nextSeed) ? r.nextSeed : null,
+      optimization: r.comparison || r.ablationId ? state.roadmap.optimization : null,
+      expectedBudget: state.roadmap.optimization && (r.comparison || r.ablationId) ? comparison.runBudget(state, r) : null,
+    });
+    if (!contract.ok) {
+      r.contractIssues = contract.issues;
+      r.lastContractIssues = contract.issues;
+      const seedOnly = contract.issues.every(i => i.code === 'seed-mismatch');
+      const canAutoFixContract = machine.assigned?.gpu == null && r.fixes < maxFixes && !(r.comparison && r.n > 0 && seedOnly);
+      if (canAutoFixContract) {
+        r.run.ok = false;
+        (r.executionErrors ??= []).push({ attempt, phase: 'contract', exit: null, codes: contract.issues.map(i => i.code) });
+        r.run.job = null;
+        await this._recoverToChange(state, r, preflight.formatContractProblems(contract.issues), tail);
+        return;
+      }
+      if (!seedOnly) {
+        r.run.ok = false;
+        (r.executionErrors ??= []).push({ attempt, phase: 'contract', exit: null, codes: contract.issues.map(i => i.code) });
+        r.run.job = null;
+        throw new ResearchError('评估结果未满足已确认的实验契约：' + contract.issues.map(i => i.message).join('；'));
+      }
+    } else {
+      delete r.contractIssues;
+    }
+    // Only the seed the training script itself reports counts: a script that ignores SUPER_AGENT_SEED would otherwise be
+    // credited with an independent run it never made.
+    r.trace.seed = data.seed;
+    if (Number.isInteger(r.nextSeed) && !(data.seedRuns ? data.seedRuns.map(x => x.seed) : [data.seed]).includes(r.nextSeed)) {
+      r.seedIgnored = true;   // replicating again would only repeat the same seed (and, on a rented machine, cost again)
+      this._log(state, { who: 'app', step: 'run', text: '复现时给了随机种子 ' + r.nextSeed + '，但训练脚本报告的是 ' + (data.seed ?? '没有种子') + '，这次不算新的独立种子。请让脚本读取 SUPER_AGENT_SEED 并写进指标文件的 seed' });
+    }
+    // Same seed and bit-identical numbers as an earlier round: the run repeated that experiment, it is not new evidence.
+    const twin = state.rounds.find(x => x !== r && x.data?.metrics && (x.trace?.seed ?? null) === (data.seed ?? null)
+      && isDeepStrictEqual(x.data.metrics, data.metrics));
+    if (twin) {
+      r.sameAs = twin.n;
+      this._log(state, { who: 'app', step: 'run', text: '这一轮的指标和第 ' + twin.n + ' 轮逐位相同，随机种子也一样，多半只是把同一个实验重跑了一遍，不能当作新的证据' });
+    } else delete r.sameAs;
+    delete r.nextSeed;
+    r.run.ok = true;
+    r.run.phase = null;
+    r.step = 'analyze';
+    this._log(state, { who: 'machine', step: 'run', text: '跑完了，取回了指标' });
+    if (machine.paid && machine.platform!=='autodl' && !this._envelopeOk(state, this.machineStore.get(state.machine)))
+      this.remind('训练跑完了', '「' + machine.name + '」是租的训练机，不用的话记得关机，免得空转花钱。');
   }
 
   async _analyze(state, signal) {

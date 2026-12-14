@@ -7367,6 +7367,20 @@
   // 打 @ 弹出整栋楼：项目总管和各层，带着各层现在的样子（room.js）
   const floorWord = f => ({ ask: '等你', done: '做完了', shell: '待建', active: '在做' })[floorNavTone(f)] || '';
   window.Room.picker(ui.input, { list: () => window.Room.targets(floorsData.floors, floorWord), anchor: ui.composer });
+  // 打 / 弹出命令块（2026-12-14，room.js slashPicker；命令表 slash-commands.js）：/swarm、/topic、/floor 留在框里等你接着写；
+  // 换成一句话的命令（/team …）选了就发给总管；/board 直接打开白板
+  window.Room.slashPicker(ui.input, { anchor: ui.composer, onPick: c => {
+    if (c.kind === 'panel') { runPanelCommand(c.name); return; }
+    if (c.kind !== 'say') return;
+    ui.input.value = '/' + c.name;
+    ui.input.dispatchEvent(new Event('input'));
+    if (!ui.send.disabled) ui.composer.requestSubmit();
+  } });
+  function runPanelCommand(name) {
+    ui.input.value = ui.input.value.replace(/[/／][A-Za-z]+\s*$/, '').replace(/^\s*[/／][A-Za-z]+\s*/, '');
+    ui.input.dispatchEvent(new Event('input'));
+    if (name === 'board') openBoard();
+  }
   // @ 快捷签：输入框上方一排，亮着的跟着句首的 @ 走（room.js chips）
   function renderMentionChips() {
     // floorNavTone, not floorWord: this may run from loadFloors before the const above is reached on start-up
@@ -7388,6 +7402,8 @@
     const value = ui.input.value, files = projectFiles.items(), draftKey = projectFiles.key();
     // (2026-12-11) a leading @ says who this goes to: a floor (floor-talk.js) or, with none, the project 总管
     const to = window.Room.parse(value, floorsData.floors);
+    const command = window.SlashCommands?.read(to.text)?.command;
+    if (command?.kind === 'panel') { runPanelCommand(command.name); return; }
     if (!to.text && !files.length) return;
     const text = to.text || FILES_ONLY_QUESTION;
     const toFloor = to.floor && floorsData.floors.find(f => f.id === to.floor);

@@ -34,11 +34,11 @@ class Worker {
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
     held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null,
-    maxParallelFor = null, floorManager = null, onModuleVerified = null, onOutOfScope = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
+    maxParallelFor = null, swarmFor = null, floorManager = null, onModuleVerified = null, onOutOfScope = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
-      gotchasFor, briefFor, layeredContextFor, maxParallelFor, floorManager, onModuleVerified, onOutOfScope, workspaceOptions, retryDelayMs,
+      gotchasFor, briefFor, layeredContextFor, maxParallelFor, swarmFor, floorManager, onModuleVerified, onOutOfScope, workspaceOptions, retryDelayMs,
     });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
@@ -159,8 +159,13 @@ class Worker {
     const cap = typeof this.maxParallelFor === 'function' ? this.maxParallelFor(folder) : null;
     const held = new Set(this.held() || []);
     const selecting = held.size > 0 && peers.find(a => a.claim);
-    const full = Number.isInteger(cap) && cap >= 1 &&
-      project.reduce((count, a) => count + a.steps.size + (a.claim ? 1 : 0), 0) >= cap;
+    // /swarm N (swarm.js): N modules of this request at once; a request sent without it does one module at a time.
+    // (A worker built without swarmFor, as in the tests, keeps the old unlimited default.)
+    const asked = typeof this.swarmFor === 'function' ? this.swarmFor(request) : undefined;
+    const own = asked === undefined ? null : Number.isInteger(asked) && asked >= 2 ? asked : 1;
+    const full = (Number.isInteger(cap) && cap >= 1 &&
+      project.reduce((count, a) => count + a.steps.size + (a.claim ? 1 : 0), 0) >= cap) ||
+      (own !== null && active.steps.size + (active.claim ? 1 : 0) >= own);
     if (selecting || full) {
       const previous = selecting || project.find(a => a.claim);
       await (previous?.claim || this.idle());
