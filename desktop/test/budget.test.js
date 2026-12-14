@@ -35,7 +35,7 @@ test('80% warns once across reads and restarts; at 100% only the explicitly appr
   assert.deepEqual(started, ['claude']);
   let p = b.view().pending[0];
   assert.match(p.words, /超出本月/);
-  assert.equal(p.amount, 0.2);
+  assert.equal(p.amount, 0.66);
   b.answer(p.id, true, p.version);
   await waiting;
   assert.deepEqual(started, ['claude', 'deepseek']);

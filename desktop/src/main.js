@@ -835,7 +835,7 @@ async function runAI(id, prompt, options = {}) {
     if (activity) activeOfficeSteps.delete(activity);
     if (['mock-review', 'paper-review'].includes(activity?.step)) send('floors:changed', { folder: activity.folder, request: activity.request });
     if (metering) {
-      const how = { model: options.model ?? null, effort: options.effortRecord?.sent ?? null, mode: options.mode || 'plan', ok: ran };
+      const how = { model: options.model ?? null, effort: options.effortRecord?.sent ?? null, mode: options.mode || 'plan', ok: ran, finishedAt: Date.now() };
       liveQuota.read(id).then(() => quotaUsage.end(metering, liveQuota.reading(id), how), () => quotaUsage.end(metering, null, how));
     }
   }
@@ -4646,6 +4646,7 @@ app.whenReady().then(async () => {
   usage = new Usage(path.join(app.getPath('userData'), 'usage.json'));
   { const { QuotaUsage, ShadowLog } = require('./quota-value');
     quotaUsage = new QuotaUsage(path.join(app.getPath('userData'), 'quota-usage.json'));
+    costs.useQuotaUsage(quotaUsage);   // dispatch counts a model that eats a lot of quota as dearer (costs.quotaBurn)
     shadowLog = new ShadowLog(path.join(app.getPath('userData'), 'dispatch-shadow.jsonl')); }
   budget = new MonthlyBudget(path.join(app.getPath('userData'), 'budget.json'), {
     runs: () => usage.runs,

@@ -3,8 +3,8 @@
 // (browser-bridge.js) until it is done, then says in a few plain sentences what it did.
 //
 // Who does it (2026-11-30, the person's choice): Codex with GPT-6 Luna first (fast and cheap, can operate web pages); when it cannot,
-// the same tier first (Claude Haiku), and only then up to Codex GPT-6.2 Astra (OpenAI's strongest at operating computers; the person
-// ruled out GPT-6.1 Sol as weaker). Only programs that take an extra MCP server are on the list (Claude, Codex). The model names go
+// the same tier first (Claude Haiku), and only then up to Codex GPT-6.3 Astra (OpenAI's strongest at operating computers, 6.2 until 2026-12-14;
+// the person ruled out GPT-6.1 Sol as weaker). Only programs that take an extra MCP server are on the list (Claude, Codex). The model names go
 // through model-catalog.js like every run, so a Codex without gpt-6-luna gets the closest model it lists and the person is told.
 
 const fs = require('node:fs');
@@ -13,7 +13,7 @@ const path = require('node:path');
 const CHAIN = Object.freeze([
   Object.freeze({ provider: 'codex', model: 'gpt-6-luna' }),
   Object.freeze({ provider: 'claude', model: 'haiku' }),
-  Object.freeze({ provider: 'codex', model: 'gpt-6.2-astra' }),
+  Object.freeze({ provider: 'codex', model: 'gpt-6.3-astra' }),
 ]);
 const REPORT = /【汇报】([\s\S]*?)(?:【\/汇报】|$)/;
 const TIMEOUT_MS = 40 * 60 * 1000;

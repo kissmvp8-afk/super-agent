@@ -6,10 +6,13 @@ const { selectCritic } = require('./planning-review');
 
 // GPT's Astra as Codex knows it. Codex has no model called just "astra": an early version of the app asked for that and every
 // research run failed with model_not_found. A bare family name is turned into the newest matching id Codex lists on this computer
-// (~/.codex/models_cache.json), else into the id known when this was written.
-const ASTRA = 'gpt-6.2-astra';
+// (~/.codex/models_cache.json), else into the id known when this was written. GPT-6.3 Astra came out on 2026-12-11 at the same price
+// as 6.2 and is OpenAI's strongest on the leaderboards (the user, 2026-12-14). A research role saved as 6.2 Astra, the default before,
+// is moved up to 6.3 when it is read; a Codex that does not list 6.3 yet gets the closest Astra it lists (model-catalog.js).
+const ASTRA = 'gpt-6.3-astra';
 const DEFAULT_RESEARCH = Object.freeze({ provider: 'codex', model: ASTRA });
 const KNOWN_CODEX = Object.freeze({ astra: ASTRA });
+const SUPERSEDED_CODEX = Object.freeze({ 'gpt-6.2-astra': ASTRA });
 
 function codexModelsOnDisk({ home = require('node:os').homedir(), fsImpl = require('node:fs') } = {}) {
   try {
@@ -19,8 +22,10 @@ function codexModelsOnDisk({ home = require('node:os').homedir(), fsImpl = requi
   } catch { return []; }
 }
 
-// 'astra' -> 'gpt-6.2-astra' (the highest version of that family in Codex's list); anything already an id is kept as it is.
+// 'astra' -> 'gpt-6.3-astra' (the highest version of that family in Codex's list); an old default ('gpt-6.2-astra') becomes the new
+// one; anything else already an id is kept as it is.
 function codexModel(model, options = {}) {
+  if (typeof model === 'string' && SUPERSEDED_CODEX[model]) return SUPERSEDED_CODEX[model];
   if (typeof model !== 'string' || !/^[a-z]+$/.test(model)) return model;
   const family = codexModelsOnDisk(options).filter(id => id.endsWith('-' + model));
   const version = id => id.slice(4, -(model.length + 1)).split('.').map(Number);

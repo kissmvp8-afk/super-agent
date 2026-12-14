@@ -55,7 +55,7 @@ test('只给 Claude 和 Codex 接浏览器，命令行带上 MCP 服务器与非
 });
 
 test('派活顺序：Codex Luna → Claude Haiku → Codex Astra，不用 Sol；连不上的跳过', () => {
-  assert.deepEqual(agent.CHAIN.map(j => j.provider + ' ' + j.model), ['codex gpt-6-luna', 'claude haiku', 'codex gpt-6.2-astra']);
+  assert.deepEqual(agent.CHAIN.map(j => j.provider + ' ' + j.model), ['codex gpt-6-luna', 'claude haiku', 'codex gpt-6.3-astra']);
   assert.ok(!agent.CHAIN.some(j => /sol/.test(j.model)));
   assert.deepEqual(agent.chainFor(id => id === 'claude').map(j => j.model), ['haiku']);
   assert.equal(agent.reportOf('…\n【汇报】已导出 12 条订单。【/汇报】'), '已导出 12 条订单。');
