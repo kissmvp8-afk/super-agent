@@ -82,7 +82,7 @@
   --font-sans: var(--font-latin), -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     "Noto Sans CJK SC", "Segoe UI", sans-serif;
   --font-num: var(--font-sans);
-  --font-serif: "Songti SC", "STSong", "SA Serif", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "SimSun", "New York", "Iowan Old Style", Georgia, serif;
+  --font-serif: "SA Retro Song", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "SimSun", "New York", "Iowan Old Style", Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --serif: var(--font-serif);
   --fs-2xs: 11px; --fs-xs: 12px; --fs-s: 13px; --fs-m: 15px; --fs-l: 18px; --fs-xl: var(--fs-l); --fs-hero: 28px;
