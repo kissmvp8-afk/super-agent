@@ -44,7 +44,7 @@ function make(deps) {
 
   // ---- /model /effort /plan --------------------------------------------------------------------------------------------------------
   function patchOf(action, args) {
-    if (action === 'model') { const p = tuning.parseModel(args); return p.error ? p : { patch: { model: p.model }, text: p.text }; }
+    if (action === 'model') { const p = tuning.parseModel(args); return p.error ? p : { patch: { model: p.model, stage: p.stage }, text: p.text }; }
     if (action === 'effort') {
       const p = tuning.parseEffort(args);
       return p.error ? p : { patch: { effort: { stage: p.stage, level: p.effort } }, text: p.text };
@@ -62,7 +62,8 @@ function make(deps) {
     if (patch.planOnly) return '只出方案：大纲出来先给你看，就算是「全交给 AI」也等你点开工。';
     if (patch.model) {
       const usable = deps.available ? deps.available().includes(patch.model.provider) : true;
-      return '这条改用 ' + patch.model.label + '，规划、写代码、实验、写稿都用它；检查和审稿仍由另一家把关。'
+      return (patch.stage ? '「' + tuning.STAGE_WORD[patch.stage] + '」这一环改用 ' + patch.model.label + '，其他环节照默认。'
+        : '这条改用 ' + patch.model.label + '，规划、写代码、实验、写稿都用它；检查和审稿仍由另一家把关。')
         + (usable ? '' : '不过它现在没连上，轮到时会照常换一家能用的，并在步骤里写明。');
     }
     const word = tuning.STAGE_WORD[patch.effort.stage];
@@ -175,8 +176,12 @@ function make(deps) {
     const round = r.st.rounds?.at(-1);
     if (!round) return answer(folder, ctx.raw, floorName(floor) + '的路线图还没开跑，没有上一轮可以重跑。');
     if (res.running(r.id) && !['stuck', 'decided'].includes(round.step)) return answer(folder, ctx.raw, '第 ' + round.n + ' 轮「' + round.title + '」还在跑，跑完再重跑。');
+    const how = /种子|seed/i.test(slash.text || '') ? 'seed' : /卡住|那一?步/.test(slash.text || '') ? 'stuck' : null;
+    const stuck = round.step === 'stuck' || (round.step === 'decided' && round.critique?.verdict === 'changes');
+    if (how === 'stuck' && !stuck) return answer(folder, ctx.raw, '第 ' + round.n + ' 轮「' + round.title + '」没有卡住的步骤。要换种子复现，用「/rerun 换种子」。');
+    if (how === 'seed' && stuck) return answer(folder, ctx.raw, '第 ' + round.n + ' 轮「' + round.title + '」还卡着，先「/rerun 卡住的那步」把它跑完，再换种子复现。');
     try {
-      if (round.step === 'stuck' || (round.step === 'decided' && round.critique?.verdict === 'changes')) {
+      if (stuck) {
         await res.retry(r.id, null);
         res.resume(r.id);
         return answer(folder, ctx.raw, '第 ' + round.n + ' 轮「' + round.title + '」卡住的那一步重跑了。');

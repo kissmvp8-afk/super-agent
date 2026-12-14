@@ -203,3 +203,56 @@ test('/rerun replays a finished round on a fresh seed, retries a stuck one, and 
   await go(f, '/rerun', 'f1');
   assert.match(lastSaid(f), /只用在研究层/);
 });
+
+test('options come level by level: /model stage → model, /effort stage → level, /stop which floor', () => {
+  const floors = [{ token: '@2F研究层', label: '2F 研究层', template: 'research' }, { token: '@1F开发层', label: '1F 开发层', template: 'build' },
+    { token: '@3F调研层', label: '3F 调研层', template: 'survey' }];
+  const m0 = slash.next('model', '');
+  assert.equal(m0.title, '用在哪一环');
+  assert.deepEqual(m0.items.map(x => x.value), ['全部', '规划', '写代码', '检查', '实验', '写稿', '审稿']);
+  assert.equal(slash.next('model', '写').items.length, 2, '写代码 and 写稿 while 写 is typed');
+  assert.equal(slash.next('model', '写代码 ').title, '换成哪个模型');
+  assert.deepEqual(slash.next('model', '写代码 op').items.map(x => x.value), ['opus']);
+  assert.equal(slash.next('model', '写代码 opus ').items[0].send, true, '就管手上那条 sends at once');
+  assert.equal(slash.next('model', '写代码 opus 做登'), null, 'writing the request closes the options');
+  assert.equal(slash.next('model', 'opus ').items[0].send, true, 'a model typed first is the whole request');
+  assert.deepEqual(slash.next('effort', '默认 ').items.map(x => x.value), ['low', 'medium', 'high', 'xhigh']);
+  assert.equal(slash.next('effort', '').items.find(x => x.on).value, '默认');
+  assert.equal(slash.next('swarm', '').items.find(x => x.on).value, String(slash.SWARM_DEFAULT));
+  assert.ok(slash.next('rerun', '').items.every(x => x.send));
+  const stop = slash.next('stop', '', { floors });
+  assert.deepEqual(stop.items.map(x => x.at), ['', '@2F研究层', '@1F开发层', '@3F调研层']);
+  assert.deepEqual(slash.next('review', '', { floors }).items.map(x => x.at), ['', '@1F开发层'], 'only floors that have something to review');
+  assert.equal(slash.next('remember', ''), null, 'free words: no options');
+  assert.equal(slash.next('stop', '整个').items[0].title, '整个项目');
+  assert.equal(slash.next('stop', '随便写'), null);
+});
+
+test('/model with a stage changes only that stage, check and review included; 默认 is the hardest stage for /effort', async () => {
+  assert.deepEqual(tuning.parseModel('写代码 opus 做登录页'), { model: { provider: 'claude', model: 'opus', label: 'Claude Opus' }, stage: 'code', text: '做登录页' });
+  assert.equal(tuning.parseModel('全部 sol').stage, null);
+  assert.equal(tuning.parseModel('全部 sol').model.provider, 'codex');
+  assert.deepEqual(tuning.parseEffort('默认 high 做'), { stage: null, effort: 'high', text: '做' });
+  const entry = { models: { check: { provider: 'antigravity', model: 'gemini-4-neon-high', label: 'Gemini 4 Neon' } } };
+  assert.equal(tuning.tuneRun({ id: 'claude', options: { mode: 'review', stage: 'check' }, entry }).id, 'antigravity');
+  assert.equal(tuning.tuneRun({ id: 'claude', options: { mode: 'write', stage: 'code', model: 'sonnet' }, entry }).id, 'claude');
+  const f = fixture();
+  await go(f, '/model 检查 neon');
+  assert.equal(f.tunings.get('r1').models.check.label, 'Gemini 4 Neon High');
+  assert.equal(f.tunings.get('r1').model, undefined);
+  assert.match(lastSaid(f), /「检查」这一环改用 Gemini 4 Neon High/);
+  assert.equal(tuning.label(f.tunings.get('r1')), '检查 · Gemini 4 Neon High');
+});
+
+test('/rerun 换种子 and /rerun 卡住的那步 do only what they say', async () => {
+  const f = fixture();
+  await go(f, '/rerun 卡住的那步');
+  assert.match(lastSaid(f), /没有卡住的步骤/);
+  assert.equal(f.research.chosen, null);
+  await go(f, '/rerun 换种子');
+  assert.equal(f.research.chosen.newSeed, true);
+  f.research.state.rounds[0].step = 'stuck';
+  await go(f, '/rerun 换种子');
+  assert.match(lastSaid(f), /先「\/rerun 卡住的那步」/);
+  assert.equal(f.research.retried, undefined);
+});
