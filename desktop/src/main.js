@@ -1049,6 +1049,7 @@ function registerActions() {
   };
   building = floorActions.register({
     drivers,
+    maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),   // chapters written at once (paper-work.js)
     projectArchived: folder => Boolean(ideas.archived(projectId(folder))),
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
     memberExtensionFolder: app.isPackaged ? path.join(process.resourcesPath, 'gemini-extension') : path.join(__dirname, '..', 'gemini-extension'),
