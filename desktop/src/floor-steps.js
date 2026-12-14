@@ -117,13 +117,26 @@ function documentSteps(template, d, running) {
   if (p?.sections?.length) {   // a paper: one line per chapter, then hand-over
     const all = [...p.sections.map(c => '写「' + c.title + '」'), '汇总成稿，交给上一层'];
     if (d.status === 'done') return { title: '论文', steps: all.map(n => line(n, 'done')) };
-    const c = p.sections[p.index];
-    const now = d.status === 'waiting' ? (c?.proof?.decision === 'REVIEW' ? 'wait' : 'stuck') : busy ? 'doing' : 'todo';
-    const steps = walk(all, Math.min(p.index, all.length - 1), now);
-    const active = steps[Math.min(p.index, all.length - 1)];
+    const now = d.status === 'waiting' ? (p.sections[p.index]?.proof?.decision === 'REVIEW' ? 'wait' : 'stuck') : busy ? 'doing' : 'todo';
+    // Chapters are written side by side (paper-work.js writeChapters): each line shows its own chapter, not just its place.
+    // While they run, the first chapter still to do may be one that waits (a summary waits for the others): lead with one being written.
+    const writing = new Set(busy && Array.isArray(p.active) ? p.active : []);
+    const first = Math.min(p.index, all.length - 1);
+    const at = now === 'doing' && writing.size && !writing.has(first) ? Math.min(...writing) : first;
+    const signed = sec => Boolean(sec.reviewer && sec.proofIdentity);
+    const steps = all.map((n, i) => {
+      if (i === first && i !== at) return line(n, 'todo');
+      const sec = p.sections[i];
+      if (i === at) return line(n, now);
+      if (sec ? signed(sec) : false) return line(n, 'done');
+      if (writing.has(i)) return Object.assign(line(n, 'doing'), { progressLabel: sec.body ? '核稿' : '起草定稿' });
+      return line(n, i < at ? 'done' : 'todo');
+    });
+    const active = steps[at], c = p.sections[at];
     if (now === 'wait') active.name += '（等你核对几句）';
     active.progressLabel = now === 'wait' ? '证据与图表核查' : !c ? '汇总成稿' : c.body ? '核稿' : '起草定稿';
-    return { title: '论文 · ' + p.sections.length + ' 章', steps };
+    const together = steps.filter(st => st.state === 'doing').length;
+    return { title: '论文 · ' + p.sections.length + ' 章' + (together > 1 ? ' · ' + together + ' 章同时在写' : ''), steps };
   }
   if (d.status === 'done') return { title: template === 'writing' ? '写作' : '调研', steps: names.map(n => line(n, 'done')) };
   const at = d.step === 'publish' ? 2 : d.step === 'review' ? 1 : 0;

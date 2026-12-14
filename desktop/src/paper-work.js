@@ -175,6 +175,254 @@ async function buildBundle(engine, s, retryPdf = false) {
   return paper.build(engine.paperRoot, s, undefined, retryPdf);
 }
 
+// One AI call for chapter i (a draft or its independent review). True once the chapter is reviewed and signed off.
+async function chapterRound(engine, s, i, signal, sourceList) {
+  const p = s.paper;
+  const c = p.sections[i],
+    feedback = c.feedback || '';
+  if(c.body && c.proof?.decision && c.proof.decision!=='ALLOW') {
+    c.proof=proof.assess(c,p.evidence,{draft:!c.sourceChecks,heading:paper.proofHeading(s)});
+    if(!proof.accepted(c,c.proof,paper.proofHeading(s))) throw new Error(proof.feedback(c.proof));
+    // Signed off after the independent review: the chapter is done, no second review call.
+    if(c.reviewer && c.proofIdentity===c.proof.identity) { s.step='draft'; engine.save(s); return true; }
+  }
+  // When revising an earlier chapter, skip subsequent chapters that are already independently reviewed and still valid.
+  if (c.body && c.reviewer && c.author && c.reviewer !== c.author) {
+    const gate = proof.assess(c, p.evidence, { heading: paper.proofHeading(s) });
+    if ((!c.proofIdentity || c.proofIdentity === gate.identity) && proof.accepted(c, gate, paper.proofHeading(s))) {
+      c.proof = gate;
+      c.proofIdentity = gate.identity;
+      s.step = 'draft';
+      engine.save(s);
+      return true;
+    }
+  }
+  const reviewing = Boolean(c.body);
+  let accepted = false;
+  const { maker, checker, model, checkerModel } = engine.who(c.author,'writing',reviewing?'review':'draft');
+  let provider = reviewing ? checker : maker;
+  let usedModel;
+  const stepModel = reviewing ? checkerModel : model;
+  if (!provider || (reviewing && provider === c.author)) throw new Error('需要连接另一家 AI 独立复核这一章');
+  const instructions = reviewing
+    ? '按正文顺序逐处核对引用。同一出处提到两次也要分别核对所支持的论断，给出逐字原文依据。只有在引用与原文不符、实测陈述失真或存在逻辑硬伤时才退回（pass:false）；忠于原意的正常学术衔接与概括应放行。返回 {pass,note,sourceChecks:[{id:"S1",supported:true,evidence:"逐字引用能支持该论断的一段原文"}],expertChecks:[]}。\n待审正文：' +
+      [c.body,...(c.captions||[])].join('\n')
+    : '写这一章连贯规范的学术正文。外部文献引用用 [[S编号]]，实测数字只能用 {{F编号}}（每个 F 在正文里会展开成「第 N 轮的某指标为 数值单位」这样的实测短句，句子要能接住这个短句），不要手写实验结果数字；样本数、折数、超参数、显著性水平、软件版本等实验设定也用「实验设定」类的 {{F编号}}，没有对应记录就用文字描述，不要换成中文数字绕开；年份、章节/图表编号、模型名和符号公式可正常书写。软件会自动插入实测图表。材料不足处如实说明局限，无需过度堆砌免责套话。返回 {body:"正文"}。';
+  const userNotesText = s.userNotes?.length
+    ? await require('./floor-materials').formatNotesPrompt(s.folder, s.userNotes, engine.vaultOf?.(s.folder))
+    : '';
+  const prompt =
+    '论文分章写作 · ' +
+    (reviewing ? '独立复核' : '起草') +
+    '\n目标：' +
+    s.goal + (engine.context?.(s.folder,s.request) || '') +
+    '\n本章：' +
+    c.title + (c.existing ? '\n用户确认过的本章初稿（'+c.existing.path+'）。沿用原文，核对证据，只补缺项：\n'+c.existing.body : '') +
+    '\n目录：' +
+    p.chapters.join('、') +
+    '\n调研出处：\n' +
+    sourceList +
+    '\n核准实测记录：\n' +
+    JSON.stringify(p.evidence.facts) +
+    // (6th CartPole run) every paragraph read 「第 0 轮的 X 为 Y。第 1 轮的 X 为 Y。」: say how a marker reads, and ask for variety
+    (p.evidence.prose && Object.keys(p.evidence.prose).length ? '\n正文里 {{F编号}} 会换成下面这句话（不要再自己重复一遍）：\n' + JSON.stringify(p.evidence.prose).slice(0, 8000) +
+      '\n同一段里别让「第 N 轮的 X 为 Y」一句接一句：几条数可以并进一句比较，或者只引关键的一两条，其余交给结果表。' : '') +
+    '\n研究过程与事前/事后记录（AI 判断不当作实测；失效和失败尝试同样保留）：\n' + JSON.stringify(p.evidence.methods || []).slice(0, 16000) +
+    '\n研究问题与证据地图：\n' + JSON.stringify(p.evidence.researchNotes || []).slice(0, 12000) +
+    (reviewing ? '' : siblingText(s, i)) +
+    '\n上次意见：' +
+    feedback + (c.previousBody ? '\n保留已经核实的部分，只修订指出的问题：'+c.previousBody : '') +
+    userNotesText +
+    '\n' +
+    instructions +
+    (reviewing ? (c.argument ? '\n本章的论证工作图，请核对主张、推理桥梁和限定条件：' + JSON.stringify(c.argument) : '')
+      : '\n' + require('./research-method').ARGUMENT_PROMPT) +
+    engine.manager.context(s.folder, s.request) +
+    '\n用 <<<CHAPTER_JSON 和 CHAPTER_JSON>>> 两行包住 JSON。';
+  const exclude = reviewing ? [c.author] : [];
+  const run=async(job,extra='')=>{
+    const relayCfg = engine.relay ? engine.relay({ exclude, level: job.level }) : { candidates: [], allow: () => false };
+    const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
+      run:pid=>{
+        usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
+        return engine.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
+        purpose:s.goal.slice(0,40)+' · '+c.title+' · '+(reviewing?'复核':'起草'),
+        activity:{folder:s.folder,request:s.request,step:i+'-'+(reviewing?'review':'draft'),name:c.title}})
+        .then(r=>requireReport(r,'CHAPTER_JSON',pid));
+      },
+      onRelay:info=>{(s.relays??=[]).push({step:c.title+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});engine.save(s);}});
+    provider=out.provider;
+    if(out.relayed)c.relayed=out.relayed;return out.result;};
+  const order=!reviewing && engine.manager.orders?await engine.manager.orders.prepare(s,s.request+'-chapter-'+i+'-'+c.attempt,'algorithm',
+    JSON.stringify({goal:s.goal,chapter:c.title,chapterList:p.chapters,sources:p.evidence.sources,facts:p.evidence.facts,feedback}),{signal}):null;
+  const result=order?await engine.manager.orders.run(s,order,run):await run({provider,model:stepModel});
+  signal.throwIfAborted();
+  (c.aiCalls ??= []).push({ by: provider, model: usedModel || '', at: Date.now(), step: reviewing ? 'review' : 'draft' });
+  const report = splitReport(result.tail || result.output || '');
+  const match = report.clean.match(/<<<CHAPTER_JSON\s*([\s\S]+?)\s*CHAPTER_JSON>>>/);
+  let issue = '';
+  if (!reviewing) c.attempt++;
+  try {
+    if (!match) throw new Error('本章报告格式不完整');
+    const answer = JSON.parse(match[1]);
+    for(const t of (answer.tickets || []).slice(0,3)) await engine.manager?.ticket?.(s.folder,s.request,t);
+    if (!reviewing) {
+      c.author = provider;
+      if (!c.previousBody && c.existing?.body) c.previousBody = c.existing.body;
+      // Keep the original bytes of an unsafe draft for the blocking verdict, before checkBody trims the text.
+      const unsafe = typeof answer.body === 'string' && !scanPromptInjection(answer.body).clean;
+      c.body = unsafe ? answer.body : paper.checkBody(answer.body, p.evidence, c.title);
+      delete c.argument;
+      if (answer.argument != null) c.argument = require('./research-method').argument(answer.argument, p.evidence);
+      if(Array.isArray(answer.captions)) c.captions=answer.captions.filter(t=>typeof t==='string'&&t.length<=300).slice(0,8);
+      delete c.reviewPass; delete c.sourceChecks; delete c.expertProblems; delete c.signoff; delete c.reviewer; delete c.proofIdentity;
+      c.proof=proof.assess(c,p.evidence,{draft:true,heading:paper.proofHeading(s)});
+      s.step = 'review';
+    } else {
+      issue = paper.checkReview(answer, [c.body,...(c.captions||[])].join('\n'), p.evidence);
+      c.reviewPass=answer.pass;
+      if (answer.expertCandidate) engine.manager.suggest?.(s.folder, s.request, answer.expertCandidate);
+      const assessed = engine.manager.inspect?.(
+        s.folder,
+        s.request,
+        'chapter-' + i,
+        c.attempt,
+        // (6th CartPole run) the reviewer let the 实验 chapter through without citations, then the must rule 「结论标明出处」 sent it
+        // back and the writer stuck a [S1] in: a chapter on this project's own measurements cites its facts, not the survey.
+        { sources: paper.refs(c.body), independent: true, ownWork: paper.ownWork(c.title) },
+        answer.expertChecks,
+      );
+      if (assessed) {
+        issue = [issue, ...assessed.problems].filter(Boolean).join('；');
+        c.advice = assessed.advice; c.expertProblems=assessed.problems;
+      }
+      if (answer.pass===false || c.expertProblems?.length) {
+        (c.rejectedBodies ??= []).push(require('./research-protocol').digest([c.body,c.captions||[]]));
+      }
+      if (!issue) {
+        c.reviewer = provider;
+        c.sourceChecks = answer.sourceChecks;
+        c.review = answer.note;
+        c.proof=proof.assess(c,p.evidence,{heading:paper.proofHeading(s)});
+        c.proofIdentity=c.proof.identity;
+        accepted = proof.accepted(c,c.proof,paper.proofHeading(s));
+        s.step = 'draft';
+      }
+    }
+  } catch (e) {
+    issue = e instanceof SyntaxError ? '本章报告格式不完整' : e.message;
+  }
+  if (issue) {
+    c.feedback = issue;
+    c.previousBody ||= c.body;
+    c.body = null; delete c.proof;
+    s.step = 'draft';
+    if (c.attempt >= 3) {
+      c.attempt = 0;
+      engine.save(s);
+      throw new Error('「' + c.title + '」三稿未通过：' + issue);
+    }
+  }
+  const hands = typeof engine.handsOff === 'function' ? engine.handsOff() : (engine.handsOff || 'watch');
+  if (!reviewing && !issue && c.proof?.decision === 'REVIEW' && hands !== 'watch' && (c.proofRetries || 0) < 2) {
+    c.proofRetries = (c.proofRetries || 0) + 1;
+    c.feedback = '以下句子缺少原文或实测支持，请改写为严格忠于 [[S编号]] 原文或 {{F编号}} 实测记录的表述，或删去无依据断言后重写本章：\n' + proof.feedback(c.proof);
+    c.previousBody ||= c.body;
+    c.body = null;
+    delete c.proof;
+    s.step = 'draft';
+    engine.save(s);
+    return false;
+  }
+  engine.save(s);
+  if(c.proof && !proof.accepted(c,c.proof,paper.proofHeading(s))) throw new Error(proof.feedback(c.proof));
+  if (report.messages.length) await engine.manager.deliver(s.folder, s.request, report.messages);
+  return accepted;
+}
+
+// Chapters are written side by side (分章并行): each chapter runs its own draft → independent review loop, at most `limit` at once.
+// Summary chapters (摘要、结论…) wait for the others and get their text, so they sum up what was actually written.
+const SUMMARY = /^(?:摘要|内容提要|abstract|总结|结论|结语|结论与展望|总结与展望|conclusions?|summary)$/i;
+const DEFAULT_PARALLEL = 3;
+const MAX_PARALLEL = 6;
+const isSummary = (c) => SUMMARY.test(String(c.title || '').trim().replace(/^[一二三四五六七八九十\d]+[、.．\s]*/, ''));
+function chapterLimit(engine, s) {
+  const set = Number(typeof engine.maxParallelFor === 'function' ? engine.maxParallelFor(s.folder) : null);
+  return Number.isInteger(set) && set >= 1 ? Math.min(set, MAX_PARALLEL) : DEFAULT_PARALLEL;
+}
+async function writeChapters(engine, s, signal, sourceList) {
+  const p = s.paper;
+  const total = p.sections.length;
+  const done = new Set();
+  // Every chapter goes through its round: one already signed off and still valid is recognised there without an AI call.
+  // (p.index can point past a chapter that is not done yet: a summary chapter waits for the others.)
+  const pending = [...Array(total).keys()];
+  const waves = [pending.filter((i) => !isSummary(p.sections[i])), pending.filter((i) => isSummary(p.sections[i]))];
+  const limit = chapterLimit(engine, s);
+  const active = new Set();
+  const failures = [];
+  let waiting = false;
+  const mark = () => {
+    p.active = [...active].sort((a, b) => a - b);
+    let first = 0;
+    while (done.has(first)) first++;
+    p.index = Math.min(first, total);
+  };
+  const ticketWait = () => Boolean(engine.manager?.waitingTickets?.(s.folder, s.request));
+  const one = async (i) => {
+    active.add(i); mark(); engine.save(s);
+    try {
+      while (!(await chapterRound(engine, s, i, signal, sourceList))) {
+        signal.throwIfAborted();
+        if (ticketWait()) { waiting = true; return; }
+      }
+      done.add(i);
+    } catch (e) {
+      failures.push({ i, e });
+    } finally {
+      active.delete(i); mark(); engine.save(s);
+    }
+  };
+  for (const wave of waves) {
+    const queue = [...wave];
+    const lanes = Array.from({ length: Math.min(limit, queue.length) }, async () => {
+      while (queue.length && !failures.length && !waiting && !signal.aborted) {
+        if (ticketWait()) { waiting = true; return; }
+        await one(queue.shift());
+      }
+    });
+    await Promise.all(lanes);
+    if (failures.length || waiting || signal.aborted) break;
+  }
+  delete p.active;
+  signal.throwIfAborted();
+  if (failures.length) {
+    // The page, the user's corrections and sign-offs all act on p.index: point it at the chapter that stopped.
+    const { i, e } = failures.reduce((a, b) => (b.i < a.i ? b : a));
+    p.index = i;
+    engine.save(s);
+    throw e;
+  }
+  if (waiting) { s.waitingForTicket = true; s.status = 'waiting'; engine.save(s); return false; }
+  delete s.waitingForTicket;
+  p.index = total;
+  return true;
+}
+// The other chapters as they stand, so a chapter written alongside them keeps the same terms, and a summary sums them up.
+function siblingText(s, i) {
+  const p = s.paper, summary = isSummary(p.sections[i]);
+  const each = summary ? 4000 : 1200, cap = summary ? 20000 : 8000;
+  let out = '', room = cap;
+  for (const [j, c] of p.sections.entries()) {
+    if (j === i || !c.body || room <= 0) continue;
+    const piece = '\n【' + c.title + '】' + String(c.body).slice(0, Math.min(each, room));
+    out += piece; room -= piece.length;
+  }
+  if (!out) return '';
+  return summary
+    ? '\n其他各章已经写好（本章要概括它们实际写了什么，不要引入正文没有的新结论）：' + out
+    : '\n其他章节正在同时写，已写好的部分节选如下（术语、符号和口吻保持一致，不要重复它们的内容）：' + out;
+}
 async function advance(engine, s, signal) {
   const p = s.paper;
   p.evidence = await evidenceFor(engine, s);
@@ -199,168 +447,7 @@ async function advance(engine, s, signal) {
     }
   }
   engine.save(s);
-  while (p.index < p.sections.length) {
-    if(engine.manager?.waitingTickets?.(s.folder,s.request)){s.waitingForTicket=true;s.status='waiting';engine.save(s);return;}
-    delete s.waitingForTicket;
-    const c = p.sections[p.index],
-      feedback = c.feedback || '';
-    if(c.body && c.proof?.decision && c.proof.decision!=='ALLOW') {
-      c.proof=proof.assess(c,p.evidence,{draft:!c.sourceChecks,heading:paper.proofHeading(s)});
-      if(!proof.accepted(c,c.proof,paper.proofHeading(s))) throw new Error(proof.feedback(c.proof));
-      // Signed off after the independent review: the chapter is done, no second review call.
-      if(c.reviewer && c.proofIdentity===c.proof.identity) { p.index++; s.step='draft'; engine.save(s); continue; }
-    }
-    // When revising an earlier chapter, skip subsequent chapters that are already independently reviewed and still valid.
-    if (c.body && c.reviewer && c.author && c.reviewer !== c.author) {
-      const gate = proof.assess(c, p.evidence, { heading: paper.proofHeading(s) });
-      if ((!c.proofIdentity || c.proofIdentity === gate.identity) && proof.accepted(c, gate, paper.proofHeading(s))) {
-        c.proof = gate;
-        c.proofIdentity = gate.identity;
-        p.index++;
-        s.step = 'draft';
-        engine.save(s);
-        continue;
-      }
-    }
-    const reviewing = Boolean(c.body);
-    const { maker, checker, model, checkerModel } = engine.who(c.author,'writing',reviewing?'review':'draft');
-    let provider = reviewing ? checker : maker;
-    let usedModel;
-    const stepModel = reviewing ? checkerModel : model;
-    if (!provider || (reviewing && provider === c.author)) throw new Error('需要连接另一家 AI 独立复核这一章');
-    const instructions = reviewing
-      ? '按正文顺序逐处核对引用。同一出处提到两次也要分别核对所支持的论断，给出逐字原文依据。只有在引用与原文不符、实测陈述失真或存在逻辑硬伤时才退回（pass:false）；忠于原意的正常学术衔接与概括应放行。返回 {pass,note,sourceChecks:[{id:"S1",supported:true,evidence:"逐字引用能支持该论断的一段原文"}],expertChecks:[]}。\n待审正文：' +
-        [c.body,...(c.captions||[])].join('\n')
-      : '写这一章连贯规范的学术正文。外部文献引用用 [[S编号]]，实测数字只能用 {{F编号}}（每个 F 在正文里会展开成「第 N 轮的某指标为 数值单位」这样的实测短句，句子要能接住这个短句），不要手写实验结果数字；样本数、折数、超参数、显著性水平、软件版本等实验设定也用「实验设定」类的 {{F编号}}，没有对应记录就用文字描述，不要换成中文数字绕开；年份、章节/图表编号、模型名和符号公式可正常书写。软件会自动插入实测图表。材料不足处如实说明局限，无需过度堆砌免责套话。返回 {body:"正文"}。';
-    const userNotesText = s.userNotes?.length
-      ? await require('./floor-materials').formatNotesPrompt(s.folder, s.userNotes, engine.vaultOf?.(s.folder))
-      : '';
-    const prompt =
-      '论文分章写作 · ' +
-      (reviewing ? '独立复核' : '起草') +
-      '\n目标：' +
-      s.goal + (engine.context?.(s.folder,s.request) || '') +
-      '\n本章：' +
-      c.title + (c.existing ? '\n用户确认过的本章初稿（'+c.existing.path+'）。沿用原文，核对证据，只补缺项：\n'+c.existing.body : '') +
-      '\n目录：' +
-      p.chapters.join('、') +
-      '\n调研出处：\n' +
-      sourceList +
-      '\n核准实测记录：\n' +
-      JSON.stringify(p.evidence.facts) +
-      // (6th CartPole run) every paragraph read 「第 0 轮的 X 为 Y。第 1 轮的 X 为 Y。」: say how a marker reads, and ask for variety
-      (p.evidence.prose && Object.keys(p.evidence.prose).length ? '\n正文里 {{F编号}} 会换成下面这句话（不要再自己重复一遍）：\n' + JSON.stringify(p.evidence.prose).slice(0, 8000) +
-        '\n同一段里别让「第 N 轮的 X 为 Y」一句接一句：几条数可以并进一句比较，或者只引关键的一两条，其余交给结果表。' : '') +
-      '\n研究过程与事前/事后记录（AI 判断不当作实测；失效和失败尝试同样保留）：\n' + JSON.stringify(p.evidence.methods || []).slice(0, 16000) +
-      '\n研究问题与证据地图：\n' + JSON.stringify(p.evidence.researchNotes || []).slice(0, 12000) +
-      '\n上次意见：' +
-      feedback + (c.previousBody ? '\n保留已经核实的部分，只修订指出的问题：'+c.previousBody : '') +
-      userNotesText +
-      '\n' +
-      instructions +
-      (reviewing ? (c.argument ? '\n本章的论证工作图，请核对主张、推理桥梁和限定条件：' + JSON.stringify(c.argument) : '')
-        : '\n' + require('./research-method').ARGUMENT_PROMPT) +
-      engine.manager.context(s.folder, s.request) +
-      '\n用 <<<CHAPTER_JSON 和 CHAPTER_JSON>>> 两行包住 JSON。';
-    const exclude = reviewing ? [c.author] : [];
-    const run=async(job,extra='')=>{
-      const relayCfg = engine.relay ? engine.relay({ exclude, level: job.level }) : { candidates: [], allow: () => false };
-      const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
-        run:pid=>{
-          usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
-          return engine.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
-          purpose:s.goal.slice(0,40)+' · '+c.title+' · '+(reviewing?'复核':'起草'),
-          activity:{folder:s.folder,request:s.request,step:p.index+'-'+(reviewing?'review':'draft'),name:c.title}})
-          .then(r=>requireReport(r,'CHAPTER_JSON',pid));
-        },
-        onRelay:info=>{(s.relays??=[]).push({step:c.title+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});engine.save(s);}});
-      provider=out.provider;
-      if(out.relayed)c.relayed=out.relayed;return out.result;};
-    const order=!reviewing && engine.manager.orders?await engine.manager.orders.prepare(s,s.request+'-chapter-'+p.index+'-'+c.attempt,'algorithm',
-      JSON.stringify({goal:s.goal,chapter:c.title,chapterList:p.chapters,sources:p.evidence.sources,facts:p.evidence.facts,feedback}),{signal}):null;
-    const result=order?await engine.manager.orders.run(s,order,run):await run({provider,model:stepModel});
-    signal.throwIfAborted();
-    (c.aiCalls ??= []).push({ by: provider, model: usedModel || '', at: Date.now(), step: reviewing ? 'review' : 'draft' });
-    const report = splitReport(result.tail || result.output || '');
-    const match = report.clean.match(/<<<CHAPTER_JSON\s*([\s\S]+?)\s*CHAPTER_JSON>>>/);
-    let issue = '';
-    if (!reviewing) c.attempt++;
-    try {
-      if (!match) throw new Error('本章报告格式不完整');
-      const answer = JSON.parse(match[1]);
-      for(const t of (answer.tickets || []).slice(0,3)) await engine.manager?.ticket?.(s.folder,s.request,t);
-      if (!reviewing) {
-        c.author = provider;
-        if (!c.previousBody && c.existing?.body) c.previousBody = c.existing.body;
-        // Keep the original bytes of an unsafe draft for the blocking verdict, before checkBody trims the text.
-        const unsafe = typeof answer.body === 'string' && !scanPromptInjection(answer.body).clean;
-        c.body = unsafe ? answer.body : paper.checkBody(answer.body, p.evidence, c.title);
-        delete c.argument;
-        if (answer.argument != null) c.argument = require('./research-method').argument(answer.argument, p.evidence);
-        if(Array.isArray(answer.captions)) c.captions=answer.captions.filter(t=>typeof t==='string'&&t.length<=300).slice(0,8);
-        delete c.reviewPass; delete c.sourceChecks; delete c.expertProblems; delete c.signoff; delete c.reviewer; delete c.proofIdentity;
-        c.proof=proof.assess(c,p.evidence,{draft:true,heading:paper.proofHeading(s)});
-        s.step = 'review';
-      } else {
-        issue = paper.checkReview(answer, [c.body,...(c.captions||[])].join('\n'), p.evidence);
-        c.reviewPass=answer.pass;
-        if (answer.expertCandidate) engine.manager.suggest?.(s.folder, s.request, answer.expertCandidate);
-        const assessed = engine.manager.inspect?.(
-          s.folder,
-          s.request,
-          'chapter-' + p.index,
-          c.attempt,
-          // (6th CartPole run) the reviewer let the 实验 chapter through without citations, then the must rule 「结论标明出处」 sent it
-          // back and the writer stuck a [S1] in: a chapter on this project's own measurements cites its facts, not the survey.
-          { sources: paper.refs(c.body), independent: true, ownWork: paper.ownWork(c.title) },
-          answer.expertChecks,
-        );
-        if (assessed) {
-          issue = [issue, ...assessed.problems].filter(Boolean).join('；');
-          c.advice = assessed.advice; c.expertProblems=assessed.problems;
-        }
-        if (answer.pass===false || c.expertProblems?.length) {
-          (c.rejectedBodies ??= []).push(require('./research-protocol').digest([c.body,c.captions||[]]));
-        }
-        if (!issue) {
-          c.reviewer = provider;
-          c.sourceChecks = answer.sourceChecks;
-          c.review = answer.note;
-          c.proof=proof.assess(c,p.evidence,{heading:paper.proofHeading(s)});
-          c.proofIdentity=c.proof.identity;
-          if(proof.accepted(c,c.proof,paper.proofHeading(s))) p.index++;
-          s.step = 'draft';
-        }
-      }
-    } catch (e) {
-      issue = e instanceof SyntaxError ? '本章报告格式不完整' : e.message;
-    }
-    if (issue) {
-      c.feedback = issue;
-      c.previousBody ||= c.body;
-      c.body = null; delete c.proof;
-      s.step = 'draft';
-      if (c.attempt >= 3) {
-        c.attempt = 0;
-        engine.save(s);
-        throw new Error('「' + c.title + '」三稿未通过：' + issue);
-      }
-    }
-    const hands = typeof engine.handsOff === 'function' ? engine.handsOff() : (engine.handsOff || 'watch');
-    if (!reviewing && !issue && c.proof?.decision === 'REVIEW' && hands !== 'watch' && (c.proofRetries || 0) < 2) {
-      c.proofRetries = (c.proofRetries || 0) + 1;
-      c.feedback = '以下句子缺少原文或实测支持，请改写为严格忠于 [[S编号]] 原文或 {{F编号}} 实测记录的表述，或删去无依据断言后重写本章：\n' + proof.feedback(c.proof);
-      c.previousBody ||= c.body;
-      c.body = null;
-      delete c.proof;
-      s.step = 'draft';
-      engine.save(s);
-      continue;
-    }
-    engine.save(s);
-    if(c.proof && !proof.accepted(c,c.proof,paper.proofHeading(s))) throw new Error(proof.feedback(c.proof));
-    if (report.messages.length) await engine.manager.deliver(s.folder, s.request, report.messages);
-  }
+  if (!(await writeChapters(engine, s, signal, sourceList))) return;
   s.step = 'publish';
   p.bundle = await buildBundle(engine, s);
   s.draft = {
