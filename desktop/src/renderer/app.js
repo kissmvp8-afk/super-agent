@@ -7371,8 +7371,8 @@
   // 换成一句话的命令（/team …）选了就发给总管；/board 直接打开白板
   window.Room.slashPicker(ui.input, { anchor: ui.composer, onPick: c => {
     if (c.kind === 'panel') { runPanelCommand(c.name); return; }
-    if (c.kind !== 'say') return;
-    ui.input.value = '/' + c.name;
+    if (c.kind !== 'say' && !c.go) return;   // /model /effort /plan /research /remember 留在框里等你接着写
+    if (c.kind === 'say') ui.input.value = '/' + c.name;   // a go command keeps the @ in front: 「@2F研究层 /stop」 stops that floor
     ui.input.dispatchEvent(new Event('input'));
     if (!ui.send.disabled) ui.composer.requestSubmit();
   } });
@@ -7380,6 +7380,11 @@
     ui.input.value = ui.input.value.replace(/[/／][A-Za-z]+\s*$/, '').replace(/^\s*[/／][A-Za-z]+\s*/, '');
     ui.input.dispatchEvent(new Event('input'));
     if (name === 'board') openBoard();
+    // /pin：聊天室里最近一条总管或楼层说的话（带 📌 的那条）钉到白板，和点它的 📌 一样
+    if (name === 'pin') {
+      const last = [...document.querySelectorAll('#project-hub .hub-stream .room-pin')].at(-1);
+      if (last) last.click(); else showToast('聊天室里还没有能钉的回答');
+    }
   }
   // @ 快捷签：输入框上方一排，亮着的跟着句首的 @ 走（room.js chips）
   function renderMentionChips() {

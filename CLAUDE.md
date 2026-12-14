@@ -131,3 +131,4 @@ Python（仓库根目录，Python 3.10+）：
 * `desktop/src/{permit,role,github,preview}-actions.js`：从 `main.js` 拆出的领域 IPC；渲染端对应 `permits-drawer.js`、`phone-drawer.js`、`quick-palette.js`、`code-viewer.js`。
 * CI / 发布流水线已含 macOS 打包任务（签名与公证待证书）。
 * `desktop/src/renderer/classic.css`（2026-12-14，古典端庄大气）：最后加载的一层：居中卷首 + 金线菱形饰、罗马数字项目栏、宋体大数字、揭幕动效；配色在 `tokens.css`（白天象牙/酒红/黄铜，夜里藏青/金，`--gold`）。标题字体是自带的霞鹜新致宋（`fonts.css` 的 "SA Retro Song"，原样 .ttf，IPA 字体许可，只有一种粗细，所以关掉了假粗体）。
+* 「/」命令（2026-12-14）：命令表 `desktop/src/slash-commands.js`（页面、手机、主进程共用），菜单 `renderer/room.js` 的 `slashPicker`；要真动手的 action 类（/model /effort /plan /research /review /rerun /status /stop /remember）在 `slash-actions.js`，一条需求的临时模型/强度/只出方案记在 `request-tuning.js`，跑 AI 时由 `main.js` 的 `tunedRun` 套上（只改说的那一环）。

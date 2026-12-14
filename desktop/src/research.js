@@ -969,7 +969,8 @@ class Research extends FloorRuns {
       if (!plan) throw new ResearchError('没有这个方案');
       if (plan.stop) throw new ResearchError('这个方案是到此为止，请点「够了，这一层到这里为止」');
     } else if (pick && typeof pick.what === 'string' && pick.what.trim()) {
-      plan = { title: text(String(pick.title || '你的方案'), 30, '方案名') || '你的方案', what: text(pick.what, 400, '方案') };
+      plan = { title: text(String(pick.title || '你的方案'), 30, '方案名') || '你的方案', what: text(pick.what, 400, '方案'),
+        ...(pick.newSeed === true ? { newSeed: true } : {}) };   // /rerun (slash-actions.js): the same round again on a fresh seed
     } else throw new ResearchError('请选一个方案，或写下你想试的');
     r.next = plan;
     state.sinceUser = 0;

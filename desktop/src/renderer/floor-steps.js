@@ -137,13 +137,21 @@
     function update(data, nextKey) {
       const steps = data && Array.isArray(data.steps) ? data.steps.filter(s => s && typeof s.name === 'string') : [];
       if (!steps.length) { box.hidden = true; key = nextKey || null; sig = ''; shown = []; tick(); return; }
-      const stamp = JSON.stringify([nextKey, data.title, steps]);
+      const stamp = JSON.stringify([nextKey, data.title, data.tuning || '', steps]);
       if (stamp === sig) return;
       sig = stamp;
       const fresh = nextKey !== key;
       key = nextKey;
       box.hidden = false;
       title.textContent = data.title || '这一层的步骤';
+      // /model /effort /plan 的临时设定：标题后一枚小签「写代码 · high」（request-tuning.js label）
+      if (typeof data.tuning === 'string' && data.tuning) {
+        const tag = document.createElement('span');
+        tag.className = 'fsteps-tune';
+        tag.textContent = data.tuning;
+        tag.title = '这条需求的临时设定（/model、/effort、/plan）';
+        title.append(' ', tag);
+      }
       request = typeof data.request === 'string' ? data.request : null;
       leadText.textContent = typeof data.lead === 'string' ? data.lead : '';
       leadLine.hidden = !leadText.textContent;

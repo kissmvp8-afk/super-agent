@@ -263,8 +263,9 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
     else out = build(room.view, room.running);
     if (!out) return null;
     const text = String(room.text || '').replace(/\s+/g, ' ').trim();
+    // /swarm N 和 /model /effort /plan 的临时设定（request-tuning.js label）挂在标题上：「写代码 · high」一眼看出用在哪
     out = { request: room.id, title: (out.title || (text.length > 24 ? text.slice(0, 23) + '…' : text)) + (room.swarm ? ' · swarm ×' + room.swarm : ''),
-      steps: out.steps, ...(room.swarm ? { swarm: room.swarm } : {}) };
+      steps: out.steps, ...(room.swarm ? { swarm: room.swarm } : {}), ...(room.tuning ? { tuning: String(room.tuning).slice(0, 60) } : {}) };
   }
   out.lead = lead(out.steps);
   return key ? track(String(key), out, now) : out;

@@ -12,19 +12,19 @@ const batch = require('../src/research-seed-batch');
 const { Worker } = require('../src/worker');
 
 test('/swarm takes how many and the task; the other commands become a sentence the assistant already understands', () => {
-  assert.deepEqual(slash.expand('/swarm 4 把论文写完'), { text: '把论文写完', swarm: 4, panel: null, command: 'swarm' });
+  assert.deepEqual(slash.expand('/swarm 4 把论文写完'), { text: '把论文写完', swarm: 4, panel: null, command: 'swarm', action: null });
   assert.equal(slash.expand('/swarm 写论文').swarm, slash.SWARM_DEFAULT);
   assert.equal(slash.expand('/swarm 9 写').swarm, slash.SWARM_MAX);
   assert.equal(slash.expand('/swarm 1 写').swarm, 2);
   assert.equal(slash.expand('/SWARM 3路 写').text, '写');
-  assert.deepEqual(slash.expand('/board'), { text: '', swarm: null, panel: 'board', command: 'board' });
+  assert.deepEqual(slash.expand('/board'), { text: '', swarm: null, panel: 'board', command: 'board', action: null });
   assert.equal(slash.expand('/xyz 你好').text, '/xyz 你好', 'an unknown command stays as typed');
   assert.equal(slash.expand('2/3 的人').command, null);
   assert.equal(slash.expand('/topic 刹车更稳').text, '研究课题：刹车更稳');
   for (const c of slash.COMMANDS.filter(c => c.kind === 'say')) assert.ok(intents.parse(slash.expand('/' + c.name).text), c.name + ' → ' + c.say);
   assert.equal(intents.parse(slash.expand('/topic 刹车').text).do, 'topic');
   assert.equal(intents.parse(slash.expand('/floor 写作层 周报').text).do, 'add-floor');
-  assert.deepEqual(slash.match('s').map(c => c.name).slice(0, 2), ['swarm', 'settings']);
+  assert.deepEqual(slash.match('s').map(c => c.name).slice(0, 4), ['swarm', 'status', 'stop', 'settings']);
   assert.equal(slash.match('').length, slash.COMMANDS.length);
   assert.ok(slash.COMMANDS.every(c => /^[a-z]+$/.test(c.name) && c.title && c.note));
 });

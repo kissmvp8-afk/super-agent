@@ -87,6 +87,9 @@ const slashCommands = require('./slash-commands');
 const { SwarmStore, targets: swarmTargets } = require('./swarm');
 let swarmStore = null;   // which requests were sent with /swarm, and how many at once (swarm.js)
 const swarmFor = id => (swarmStore ? swarmStore.get(id) : null);
+const requestTuning = require('./request-tuning');
+let tuningStore = null;   // /model /effort /plan on one request (request-tuning.js)
+const tuningOf = id => (tuningStore && typeof id === 'string' ? tuningStore.get(id) : null);
 const { driveWords } = require('./drive-words');
 const neighborhoodGuild = require('./neighborhood-guild');
 const diagnostics = require('./diagnostics');
@@ -779,10 +782,27 @@ function programSiblings(id) {
   return p.method === 'apikey' ? providers.PROVIDERS.filter(x => x.method === 'apikey' && x.id !== p.id).map(x => x.id) : [];
 }
 
+// The person's /model and /effort for the request a run belongs to. A model whose AI is not connected, cooling down, or (a resumed
+// session) bound to another program is left alone: the run goes on as planned. What was used is recorded as always (effortRecord).
+function tunedRun(id, options) {
+  const request = options.request || options.activity?.request;
+  const entry = tuningOf(request);
+  if (!entry) return { id, options };
+  let template = null;
+  try { template = building?.floors.floorOf(options.folder || options.activity?.folder, request)?.template || null; } catch { /* no floor */ }
+  const tuned = requestTuning.tuneRun({ id, options, entry, template,
+    canUse: p => (settings.available || []).includes(p) && !coolingDown(p),
+    presetFor: (p, level) => (providers.MODELS[p] ? providers.modelFor(p, level) : null) });
+  if (tuned.id !== id) tuned.options.secret = secretOf(tuned.id);
+  return { id: tuned.id, options: tuned.options };
+}
+
 // Every AI run the app starts goes through here, so it is counted (provider, model, purpose, time; never content).
 const activeOfficeSteps = new Set();
 async function runAI(id, prompt, options = {}) {
   id = providers.canonical(id);
+  // /model /effort on this request (request-tuning.js): only the stage it was asked for, only where it can be honoured
+  ({ id, options } = tunedRun(id, options));
   const activity = options.activity && { ...options.activity, provider: id, lastActivity: null };
   // Allowed models first (DeepSeek: V4.1 Flash only; an old Pro choice becomes Flash, said once), then this run's reasoning effort
   // (asked for directly, or from the level of the work), then the closest model the program really offers.
@@ -1668,7 +1688,8 @@ function registerActions() {
       const activity = { folder: project.folder, request, step: kind, name: kind === 'critique' ? '审查大纲' : '拟定大纲' };
       const stageForPlan = dir => (attachments ? attachments.stageInto(request, dir) : '');
       const run = (job, prompt = ask.prompt) => runAI(job.provider, prompt, {
-        activity, secret:secretOf(job.provider),signal:controller.signal,model:job.model,
+        activity, stage: kind === 'critique' ? 'check' : 'plan',   // /effort 规划 (request-tuning.js)
+        secret:secretOf(job.provider),signal:controller.signal,model:job.model,
         purpose:path.basename(project.folder)+' · '+(kind==='critique'?'审查大纲':'拟定大纲')+' · '+request,stageRefs:stageForPlan,
         onProgress: progress.stage(kind === 'critique' ? 'critique' : 'draft', job.provider),
       });
@@ -1851,6 +1872,7 @@ function registerActions() {
   // Without one nothing starts: the outline waits for 开工 like at the other levels, and that question offers the 7 days.
   handle('outline:auto-start', async request => {
     if (settings.handsOff !== 'full' || modeFor(projectInfo().folder, request)) return { approved: false };
+    if (tuningOf(request)?.planOnly) return { approved: false };   // /plan: the outline waits for 开工 even here
     return approveWith(request, async ({ covering }) => covering || null);
   });
 
@@ -2716,6 +2738,7 @@ function registerActions() {
       ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
       startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
       ...(swarmFor(item.id) ? { swarm: swarmFor(item.id) } : {}),   // sent with /swarm N (floor-steps.js shows it)
+      ...(tuningOf(item.id) ? { tuning: requestTuning.label(tuningOf(item.id)) } : {}),   // /model /effort /plan: 「写代码 · high」
       ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0,
         activity: [...(worker.current(item.id)?.steps || []), ...live.filter(s => s.request === item.id)] } : {}),
     }));
@@ -3071,6 +3094,7 @@ function registerActions() {
         catch (error) { if (!retrying) delete ask.creatingRequest; throw error; }
         const item = await submitRequest(folder, source.text, null, ask.routeFloor, source.text, message);
         request = item.id;
+        slashActions().adopt(folder, item.id);   // /model /effort /plan said with this sentence
         const swarmAsked = swarmPending.get(folder);
         if (swarmAsked && Date.now() - swarmAsked.at < 30 * 60000) { swarmStore.set(item.id, swarmAsked.n); swarmPending.delete(folder); }
         attachments?.attachFrom(message, request);
@@ -3105,6 +3129,18 @@ function registerActions() {
     // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话
     const slash = slashCommands.expand(typeof text === 'string' ? text : '');
     if (slash.panel) throw new Error('「/' + slash.command + '」只在电脑上用');
+    // /model /effort /review /status /stop …：主进程直接做（slash-actions.js），不经过 AI 猜意思
+    if (slash.action) {
+      if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
+      const attachmentKey = attachments.capture(images);
+      routing.add(project.folder);
+      try {
+        projectStore.skipRouteQuestions(project.folder);
+        const res = await slashActions().run(project, slash, { floor, images, ref, attachmentKey, raw: String(text).trim() });
+        if (res?.created && slash.action !== 'research') await offerPrep(project, slash.text, res.created).catch(() => {});
+        return res;
+      } finally { routing.delete(project.folder); }
+    }
     const cleanText = slash.text.trim();
     if (!cleanText) throw new Error(slash.swarm ? '在 /swarm 后面写上要做的事，比如「/swarm 3 把论文写完」' : '请先写下你想做什么');
     if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
@@ -3119,6 +3155,18 @@ function registerActions() {
       return res;
     } finally { routing.delete(project.folder); }
   }
+  let slashActs = null;
+  const slashActions = () => slashActs || (slashActs = require('./slash-actions').make({
+    projectStore, send, hubView: folder => projectHubView(folder), appState, callIn, openForRouting,
+    floorFor: (folder, id) => floorFor(folder, id), building, worker, submitRequest, processTurn: (...a) => processTurn(...a),
+    tunings: tuningStore, available: () => settings.available || [], runAI, secretOf,
+    // 预计交付: the same estimate as the project bar (projects:list)
+    etaOf: async folder => {
+      const raw = await phoneActions.listProjects({ allRooms: true });
+      const mine = raw.find(p => p.folder === folder);
+      return mine && !mine.archived && !mine.brief.unavailable ? deliveryEta.estimate(mine.brief.pace, deliveryEta.history(raw.map(p => p.brief.pace))) : null;
+    },
+  }));
   // The requests a /swarm sentence made (or, said to a floor, that floor's open ones) get N at once. One that waits on 「新开还是补充」
   // picks it up when the answer comes (routeChoice), within half an hour.
   const swarmPending = new Map();   // folder -> { n, at }
@@ -4689,6 +4737,7 @@ app.whenReady().then(async () => {
   memory = new Memory(path.join(app.getPath('userData'), 'memory.json'));
   projectStore = new ProjectStore(path.join(app.getPath('userData'), 'projects-coord.json'));
   swarmStore = new SwarmStore(path.join(app.getPath('userData'), 'swarm.json'));
+  tuningStore = new requestTuning.TuningStore(path.join(app.getPath('userData'), 'request-tuning.json'));
   for (const folder of settings.projects) { try { importVerifiedLessons(folder); } catch { /* a vault can be offline */ } }
   github = new GitHub({ toolsDir: path.join(app.getPath('userData'), 'tools'), store: path.join(app.getPath('userData'), 'github.json'),
     resolve: resolveProgram,
