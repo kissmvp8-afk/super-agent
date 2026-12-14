@@ -1,0 +1,69 @@
+'use strict';
+// 研究层多候选分叉（只在这条需求用了 /swarm N 时，slash-commands.js / swarm.js）：上一轮的结论给了几个下一步方案，原来只按推荐的
+// 那个往下做；现在同一轮把推荐的和其余几个一起试。每个方案是一条看不见的「分支研究」（research.js 的同一套流程：改配置 → 审改动 →
+// 跑训练 → 写结论 → 挑毛病），各有一份从主线当前版本分出来的工作副本（workspace.js forkFrom），训练在训练机上各自的独立目录里跑
+// （machine.js isolate），能同时跑几个由训练机的槽位决定。都做完后按门槛挑最好的一个，并回主线：主线的这一轮就是它，代码版本
+// 也接过来（workspace.js takeFrom）；其余方案的结果记在这一轮的 fork.children 里，供比较。
+// 哪里不合适就不分叉，照旧一个方案一个方案做：不是自动往下走的一轮（用户自己选的方案）、租的训练机（要算钱）、线下录入数据、
+// 比较模式 / 消融 / 实验协议 / 联合实验 / 递单 / 接着旧权重跑。分叉全失败时，这一轮改回只做推荐的方案。
+const { isDeepStrictEqual } = require('node:util');
+
+const MAX = 6;
+
+// Whether this round may try several plans side by side.
+function eligible(state, action, n, machine) {
+  if (!Number.isInteger(n) || n < 2 || action?.kind !== 'begin' || action.auto !== true) return false;
+  if (action.ablationId || action.joint || action.ticket || state.forkOf || state.noForkAt === action.n) return false;
+  if (!machine || machine.paid || machine.platform === 'autodl') return false;
+  if (state.roadmap?.collection === 'manual' || state.roadmap?.optimization || state.ablation || state.protocol || state.jointBase || state.cycleResume || state.resume) return false;
+  return plans(state, action, n).length >= 2;
+}
+
+// The plans to try: the one the round would take anyway first, then the other options of the last conclusion (not "stop here"), at most n.
+function plans(state, action, n) {
+  const last = state.rounds.at(-1);
+  const out = [action.plan];
+  for (const o of last?.conclusion?.options || []) {
+    if (out.length >= Math.min(n, MAX)) break;
+    if (!o || o.stop || typeof o.what !== 'string' || !o.what.trim()) continue;
+    if (out.some(p => isDeepStrictEqual(p, o) || (p.title === o.title && p.what === o.what))) continue;
+    out.push(o);
+  }
+  return out;
+}
+
+// A branch's own request id (research.js file(): letters, digits, _ and -; at most 80).
+function childId(parent, n, i) {
+  const id = String(parent).slice(0, 64) + '-r' + n + 'c' + i;
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new Error('分支研究的编号不对');
+  return id;
+}
+
+// A branch's state: the main line's history and roadmap, its last round told to try `plan` next. It never forks again, never finishes
+// the floor, never asks the user (research.js stops it once its round is decided).
+function childState(parent, plan, id, commit, now) {
+  const s = structuredClone(parent);
+  for (const k of ['budgetEnvelope', 'pivot', 'pivotLatch', 'pivotChoices', 'pivotTransfer', 'pivotStop', 'publicationPending', 'evidenceReview',
+    'resumeAfterDecision', 'waitingSlot', 'cycleCommandNeeded', 'noForkAt']) delete s[k];
+  for (const k of ['models', 'slot', 'spent']) delete s[k];
+  Object.assign(s, { request: id, forkOf: { parent: parent.request, n: parent.rounds.length ? parent.rounds.at(-1).n + 1 : 0, commit },
+    status: 'idle', ask: null, log: [], createdAt: now, sinceUser: 0 });
+  const last = s.rounds.at(-1);
+  if (last) { delete last.publishingOffice; last.next = plan; }
+  return s;
+}
+
+// The branch whose round did best: more thresholds met and the main metric, as research.js better() ranks rounds.
+function winner(rounds, better, thresholds = []) {
+  let top = null;
+  for (const r of rounds) if (r && (top === null || better(r, top, thresholds))) top = r;
+  return top;
+}
+
+// One line per branch for the log and the page.
+function summary(children) {
+  return children.map(c => '「' + c.title + '」' + (c.chosen ? '（采用）' : '') + '：' + (c.failed ? '没做完，' + String(c.failed).slice(0, 60)
+    : c.passed ? '全部达标' : (c.met ?? 0) + '/' + (c.total ?? 0) + ' 条达标')).join('；');
+}
+
+module.exports = { eligible, plans, childId, childState, winner, summary, MAX };

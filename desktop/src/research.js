@@ -91,7 +91,7 @@ const RULES = {
   write: '不要提交 git，不要读写当前文件夹以外的地方，不要删除和这一轮无关的文件，不要自己运行训练。',
   think: '只根据上面给出的数据回答，不要编造没给出的数字。',
 };
-const STEP_WORDS = { roadmap: '定路线图', collect: '等你录入实测', change: '改配置', review: '审改动', run: '跑训练', analyze: '写结论', critique: '挑毛病', decided: '这一轮做完了', stuck: '卡住了' };
+const STEP_WORDS = { fork: '同时试几个方案', roadmap: '定路线图', collect: '等你录入实测', change: '改配置', review: '审改动', run: '跑训练', analyze: '写结论', critique: '挑毛病', decided: '这一轮做完了', stuck: '卡住了' };
 const MAX_OUTPUT = 400000;
 async function pause(ms, signal) {
   try {
@@ -215,6 +215,7 @@ const protocol = require('./research-protocol');
 const direction = require('./research-cycles');
 const comparison = require('./research-comparison');
 const seedBatch = require('./research-seed-batch');
+const fork = require('./research-fork');
 const preflight = require('./research-preflight');
 const paperRepro = require('./paper-repro');
 const fmt = n => (typeof n !== 'number' ? '—' : Math.abs(n) >= 1000 || Number.isInteger(n) ? String(Math.round(n * 100) / 100) : String(Number(n.toPrecision(4))));
@@ -405,6 +406,8 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
   if (!state.roadmap) return state.ask && state.ask.kind === 'stuck' ? { kind: 'ask', ask: 'stuck' } : { kind: 'ai', step: 'roadmap' };
   if (!state.confirmed) return { kind: 'ask', ask: 'roadmap' };
   const r = state.rounds[state.rounds.length - 1];
+  // a branch of a round that tries several plans side by side (research-fork.js) stops once its round is decided
+  if (state.forkOf && r && r.n >= state.forkOf.n && r.step === 'decided') return { kind: 'done' };
   if (!r) return { kind: 'begin', n: 0, plan: state.roadmap.collection === 'manual' ? { title: '第一批实测', what: '按确认的采集方式录入第一批数据，看现在的水平。' }
     : { title: '基线', what: '先不改训练配置，写好评估脚本，跑一次看现在的水平。' }, auto: false };
   if(r.step==='joint-stopped') return {kind:'begin',n:r.n+1,auto:false,plan:{title:'继续本房方向',what:'联合方案已停止，按本房已确认的目标继续。'}};
@@ -415,6 +418,7 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
     case 'collect': return { kind: 'ask', ask: 'collect' };
     case 'run': return paid && !r.run?.job && typeof r.approvedRun !== 'string' && !envelopeOk ? { kind: 'ask', ask: 'paid' } : { kind: 'run' };
     case 'stuck': return { kind: 'ask', ask: 'stuck' };
+    case 'fork': return { kind: 'fork' };
     case 'decided': {
       if (direction.rejected(r)) return { kind: 'ask', ask: 'stuck' };
       if (state.ablation && (state.ablation.status === 'running' || r.ablationId)) {
@@ -1154,7 +1158,7 @@ class Research extends FloorRuns {
     const round = state.rounds.at(-1);
     const transfer = state.pivotTransfer && !state.pivotTransfer.floor;
     if ((state.evidenceReview && state.status !== 'stopped' && state.ask?.kind !== 'stuck') || round?.publishingOffice || state.resumeAfterDecision || state.pivot?.status === 'judging' || jointRunning ||
-        state.waitingSlot || (state.status === 'running' && round?.step === 'run' && round.run?.job)) {
+        state.waitingSlot || (state.status === 'running' && (round?.step === 'fork' || (round?.step === 'run' && round.run?.job)))) {
       await this.start(request);
     } else if (state.status === 'running') {
       // An interrupted AI turn has no confirmed result. Leave it for an explicit retry.
@@ -1238,7 +1242,9 @@ class Research extends FloorRuns {
       state.ask = null;
       this.save(state);
       try {
-        if (action.kind === 'begin') this._begin(state, action);
+        if (action.kind === 'begin' && fork.eligible(state, action, this._swarm(state), machine)) await this._fork(state, action);
+        else if (action.kind === 'begin') this._begin(state, action);
+        else if (action.kind === 'fork') await this._forkWait(state, signal);
         else if (action.kind === 'replicate') this._replicate(state);
         else if (action.kind === 'finish') { await this._finish(state, action.why || '全部指标达标'); return; }
         else if (action.kind === 'run') await this._run(state, machine, signal);
@@ -1533,7 +1539,8 @@ class Research extends FloorRuns {
 
   async _workspace(state) {
     const ws = this.workspaceFor(state.request);
-    if (!ws.exists()) await ws.create(state.folder);
+    if (!ws.exists() && state.forkOf) await ws.forkFrom(state.folder, await this._workspace(this.get(state.forkOf.parent) || { request: state.forkOf.parent, folder: state.folder }), state.forkOf.commit);
+    else if (!ws.exists()) await ws.create(state.folder);
     return ws;
   }
 
@@ -1850,7 +1857,7 @@ class Research extends FloorRuns {
 
         if (state.roadmap.optimization) train = train.replaceAll('{budget}', String(comparison.runBudget(state, r)));
         const commands = [{ name: 'train', command: train }, { name: 'eval', command: state.roadmap.eval }];
-        machine=this.machines.isolate ? await this.machines.isolate(machine,ws,r.change.commit,token,signal,Boolean(r.comparison || r.ablationId)) : machine;
+        machine=this.machines.isolate ? await this.machines.isolate(machine,ws,r.change.commit,token,signal,Boolean(r.comparison || r.ablationId || state.forkOf)) : machine;
         r.run.config={...machine};
         if(!machine.sourceFolder && (!machine.assigned || machine.assigned.gpu==null)) await this.machines.send(machine,files,{workCopy:ws.files,signal});
         state.lastSent=r.change.commit;
@@ -2013,6 +2020,89 @@ class Research extends FloorRuns {
 
   // /swarm N on this request (swarm.js): how many at once, or null
   _swarm(state) { const n = typeof this.swarmFor === 'function' ? this.swarmFor(state.request) : null; return Number.isInteger(n) ? n : null; }
+
+  // This round tries several plans side by side (research-fork.js): one hidden branch per plan, each a research state of its own on a
+  // work copy forked from the main line's current version. The main line waits (round step 'fork', _forkWait).
+  async _fork(state, action) {
+    const ws = await this._workspace(state);
+    const commit = await ws.head();
+    const kids = fork.plans(state, action, this._swarm(state)).map((plan, i) => ({ id: fork.childId(state.request, action.n, i), title: plan.title, plan }));
+    for (const k of kids) {
+      if (this.get(k.id)) continue;
+      this.save(fork.childState(state, k.plan, k.id, commit, this.now()));
+    }
+    state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, title: '同时试 ' + kids.length + ' 个方案', plan: action.plan, step: 'fork',
+      fork: { commit, children: kids.map(k => ({ id: k.id, title: k.title, plan: k.plan })) }, returns: 0, critiques: 0, fixes: 0, problems: [],
+      startedAt: this.now(), auto: action.auto });
+    if (action.auto) state.sinceUser += 1;
+    this._log(state, { who: 'app', text: '第 ' + action.n + ' 轮同时试 ' + kids.length + ' 个方案：' + kids.map(k => '「' + k.title + '」').join('、') + '，各用一份工作副本，做完挑最好的' });
+  }
+
+  // Keep the branches going until each has decided its round (or got stuck), then take the best one into the main line.
+  async _forkWait(state, signal) {
+    const r = state.rounds.at(-1);
+    const kids = r.fork.children;
+    try {
+      for (;;) {
+        signal.throwIfAborted();
+        let pending = 0;
+        for (const c of kids) {
+          if (c.done || c.failed) continue;
+          const s = this.get(c.id);
+          const last = s?.rounds.at(-1);
+          if (!s) c.failed = '分支记录不见了';
+          else if (last && last.n === r.n && last.step === 'decided') c.done = true;
+          else if (this.running(c.id)) pending++;
+          else if (s.status === 'waiting' && s.ask) c.failed = s.ask.words || '卡住了';
+          else { this.start(c.id); pending++; }
+        }
+        this.save(state);
+        if (!pending) break;
+        await pause(this.pollMs, signal);
+      }
+    } catch (error) {
+      for (const c of kids) this.stop(c.id);
+      throw error;
+    }
+    const thresholds = state.roadmap.thresholds || [];
+    const rounds = kids.filter(c => c.done).map(c => ({ c, round: this.get(c.id)?.rounds.at(-1) })).filter(x => x.round);
+    for (const { c, round } of rounds) {
+      const verdict = round.verdict || [];
+      Object.assign(c, { passed: Boolean(round.passed), met: verdict.filter(t => t.pass).length, total: verdict.length,
+        metrics: round.data?.metrics || null });
+    }
+    const top = fork.winner(rounds.filter(x => !direction.rejected(x.round)).map(x => x.round), better, thresholds);
+    if (!top) {
+      state.rounds.pop();
+      state.noForkAt = r.n;
+      this._log(state, { who: 'app', text: '同时试的方案都没做完（' + fork.summary(kids) + '），这一轮改回只做推荐的方案' });
+      this._cleanFork(kids);
+      return;
+    }
+    const chosen = rounds.find(x => x.round === top).c;
+    chosen.chosen = true;
+    const ws = await this._workspace(state);
+    if (top.change?.commit) await ws.takeFrom(this.workspaceFor(chosen.id), top.change.commit);
+    const children = kids.map(({ plan, ...c }) => ({ ...c, plan }));
+    state.rounds[state.rounds.length - 1] = { ...structuredClone(top), auto: r.auto, fork: { commit: r.fork.commit, children } };
+    const words = '第 ' + r.n + ' 轮同时试的方案：' + fork.summary(children) + '。采用「' + chosen.title + '」';
+    this._log(state, { who: 'app', step: 'critique', text: words });
+    this._cleanFork(kids);
+    const adopted = state.rounds.at(-1);
+    if (typeof this.onExperience === 'function') Promise.resolve().then(() => this.onExperience(state, adopted)).catch(() => {});
+    if (this.manager?.roundDecided) adopted.publishingOffice = true;   // advance() reports it, as for any decided round
+    this.save(state);
+    if (!adopted.joint) await this._considerPivot(state, signal);
+    await this.notes(state.request, adopted, state).catch(() => {});
+  }
+
+  // The branches' work copies are not needed once the main line has its round (their records stay, for the page and the log).
+  _cleanFork(kids) {
+    for (const c of kids) {
+      if (this.running(c.id)) continue;
+      try { this.workspaceFor(c.id)?.remove?.(); } catch { /* best-effort */ }
+    }
+  }
 
   // The seeds still to run for this round, side by side, each in its own training folder (research-seed-batch.js). Survives a
   // restart: the jobs are saved under r.run.batch and polled again. A seed that fails sends the rest back to one-at-a-time runs.
@@ -2364,7 +2454,7 @@ class Research extends FloorRuns {
           if(r.record){(r.supersededRecords??=[]).push(r.record);delete r.record;delete r.data;}
           this._log(state,{who:'app',step:'critique',text:'专家要求补做评估：'+gate.problems.join('；')});
         }
-        if (gate.needsRun && this.manager?.judgePivot && direction.signal(state)?.rule === 'same-must' && await this._considerPivot(state, signal)) return;
+        if (gate.needsRun && !state.forkOf && this.manager?.judgePivot && direction.signal(state)?.rule === 'same-must' && await this._considerPivot(state, signal)) return;
         if (exhausted) throw new ResearchError('专家连续三次未放行：'+gate.problems.join('；'));
         if (gate.needsRun) return;
       }
@@ -2396,6 +2486,8 @@ class Research extends FloorRuns {
       this._log(state, { who: 'app', text: confirmed ? key + ' 的独立种子均值：' + confirmed.mean :
         r.comparison.result === 'screened' ? '初筛未超过当前最好方案，保留实测，继续比较。' : '实测未满足这组比较的训练量、种子或门槛。' });
     }
+    // a branch of a forked round reports nothing itself: the main line takes the best branch's round and reports that one
+    if (state.forkOf) return;
     if (typeof this.onExperience === 'function') {
       Promise.resolve().then(() => this.onExperience(state, r)).catch(() => {});
     }
