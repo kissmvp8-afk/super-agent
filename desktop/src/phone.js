@@ -47,6 +47,7 @@ const PAGE_FILES = new Map([
   '../renderer/stage.js',   // the project's main view's pure functions (curves, capsules, manuscript), for the phone's stage card
   '../renderer/motion.js',   // the shared motion times and curves for scripts (Web Animations), read from the page's tokens
   '../renderer/chat-surface.css',   // shared, static conversation backdrop; theme/accessibility settings come from each page
+  '../renderer/fonts/LXGWNeoZhiSong.ttf',   // the title font (霞鹜新致宋), the same file the computer uses
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
 const BUNDLE_TYPES = Object.freeze({
   '/mobile-kit.css': 'text/css; charset=utf-8',
@@ -54,8 +55,10 @@ const BUNDLE_TYPES = Object.freeze({
 });
 const PAGE_TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
+  '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.ttf': 'font/ttf',
 };
+// the title font is ten megabytes and never changes under the same name, so the phone may keep it for a week
+const FONT_CACHE = Object.freeze({ 'Cache-Control': 'max-age=604800' });
 // Derive bundled stylesheets/helper scripts directly from mobile/index.html so disk HTML stays the single source of truth.
 function parseMobileBundles(html) {
   const css = [], js = [];
@@ -109,7 +112,7 @@ const INBOX = 30;             // what was told lately, for the Android app to fe
 const PUSH_DELAY = 4000;   // a change is looked at for notifications this long after it settles
 const HANDS_OFF = Object.freeze(['watch', 'easy', 'full']);   // 我盯着 / 省心托管 / 全交给 AI (settings.js)
 const SECURITY_HEADERS = Object.freeze({
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; "
     + "manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
@@ -930,7 +933,8 @@ class PhoneLink {
         ["img-src 'self' data:", ...this.addresses()].join(' ')) } : {};
       // the icon is the one thing another page may load (that is the check above, from this computer's other addresses)
       const icon = file === 'icon.svg' ? { 'Cross-Origin-Resource-Policy': 'cross-origin' } : {};
-      res.writeHead(200, { ...headers, ...csp, ...icon, 'Content-Length': body.length, 'Content-Type': contentType });
+      const font = path.extname(file || '') === '.ttf' ? FONT_CACHE : {};
+      res.writeHead(200, { ...headers, ...csp, ...icon, ...font, 'Content-Length': body.length, 'Content-Type': contentType });
       return res.end(body);
     }
     if (!url.pathname.startsWith('/api/')) {

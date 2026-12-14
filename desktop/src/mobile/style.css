@@ -19,7 +19,7 @@
   --shadow-2: 0 6px 20px rgba(28, 34, 48, .07), 0 1px 3px rgba(28, 34, 48, .04);
   --shadow-3: 0 24px 60px rgba(28, 34, 48, .16), 0 3px 10px rgba(28, 34, 48, .05);
   /* titles only: the phone's own serif (Songti on an iPhone, Noto Serif on Android); body text stays sans (2026-11-26, 高级感) */
-  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", serif;
+  --font-serif: "SA Retro Song", "Songti SC", "STSong", "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
   /* motion: the same language as the computer's page (desktop/src/renderer/tokens.css and motion.css, 2026-11-24):
      arrives --ease-out (--motion-slow a page or sheet, --motion-base a part); leaves --ease-in --motion-exit, quicker than it came;

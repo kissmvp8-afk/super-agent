@@ -2,10 +2,21 @@
    古典 · 端庄 · 大气 on the phone (2026-12-14). The phone's half of renderer/classic.css: the user asked for the phone to change
    together with the computer. Loaded last, after every other sheet, as one layer on top. Colours, corners and shadows are in
    style.css (the same values as renderer/tokens.css). Nothing here moves or hides a control: buttons keep their place and ids.
-     古典  Song (宋体) for titles and names, lettering spaced wide; a gold hairline broken by a ◆ under the project's name
+     古典  霞鹜新致宋 for titles and names, lettering spaced a little; a gold hairline broken by a ◆ under the project's name
      端庄  the project's name and the stage card's title stand centred; the projects in the drawer numbered I, II, III
      大气  the floors speak on the page, not in bubbles (as on the computer since 2026-12-13); only what you said sits in one
    =================================================================================================================== */
+
+/* the title face: 霞鹜新致宋 (LXGW Neo ZhiSong), the same file as the computer's renderer/fonts.css, served by phone.js at
+   /LXGWNeoZhiSong.ttf. One weight, so faked bold stays off; until it arrives the system Song shows (swap). */
+@font-face {
+  font-family: "SA Retro Song";
+  src: url(LXGWNeoZhiSong.ttf) format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+:root { font-synthesis-weight: none; }
 
 /* the ornament: a gold hairline with a small diamond in the middle, under a centred title */
 .hbar .htitle::after, .stage-top::after {
@@ -17,7 +28,7 @@
 }
 
 /* ---- the project page's top bar: the project's name, centred, in Song, spaced wide ---------------------------------- */
-.hname { font-weight: 700; font-size: 19px; letter-spacing: .16em; text-indent: .16em; }
+.hname { font-weight: 700; font-size: 19px; letter-spacing: .06em; text-indent: .06em; }
 .htitle .link { letter-spacing: .04em; }
 
 /* who is in the room: centred when they fit, each face ringed in gold */
@@ -29,7 +40,7 @@
 
 /* ---- the chat: the floors write on the page; who said it in Song above the words ---------------------------------- */
 .m-bubble { display: block; padding: 0 2px; border-radius: 0; background: none; box-shadow: none; }
-.m-who { font-family: var(--font-serif); font-weight: 600; font-size: 12.5px; letter-spacing: .06em; color: var(--ink-soft); }
+.m-who { font-family: var(--font-serif); font-weight: 600; font-size: 12.5px; letter-spacing: .02em; color: var(--ink-soft); }
 .m-time { margin-top: 4px; }
 .m-mine .me, .me { border-radius: var(--r-l) var(--r-l) var(--r-xs) var(--r-l); }
 
@@ -38,14 +49,14 @@
 .stage-top { flex-wrap: wrap; }
 .stage-top::after { flex-basis: 100%; margin-top: 2px; }
 .stage-open { flex-direction: column; align-items: center; gap: 2px; padding-left: 36px; text-align: center; }
-.stage-title { font-weight: 700; font-size: 17px; letter-spacing: .2em; text-indent: .2em; }
+.stage-title { font-weight: 700; font-size: 17px; letter-spacing: .08em; text-indent: .08em; }
 .stage-line { max-width: 100%; font-family: var(--font-serif); letter-spacing: .04em; }
 
 /* ---- the input box: a gold hairline instead of a grey one -------------------------------------------------------- */
 .composer .box { border-color: color-mix(in srgb, var(--gold) 55%, var(--line)); }
 
 /* ---- the drawer: 项目 spaced like a chapter heading, the projects numbered I, II, III ----------------------------- */
-.drawer .project { font-size: 28px; font-weight: 700; letter-spacing: .3em; }
+.drawer .project { font-size: 28px; font-weight: 700; letter-spacing: .12em; }
 .drawer #project-list { counter-reset: proj; }
 .drawer .prow { counter-increment: proj; }
 .drawer .prow .text { font-family: var(--font-serif); letter-spacing: .03em; }
