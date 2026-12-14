@@ -1,7 +1,7 @@
 'use strict';
 // 「/」命令（2026-12-14 用户：「就模仿反重力吧，输入/的时候弹出很多命令块，我们也搞一个英文名」）。聊天室输入框打 / 弹出一排命令块
 // （renderer/room.js slashPicker），主进程和手机发来的话也认同一份（main.js coordinatorTurn 先 expand）：
-//   /swarm [N] 要做的事   这件事让 N 个子代理同时干（默认 3，最多 6）；不写 /swarm 各层一件一件做（swarm.js 记在需求上）
+//   /swarm [N] 要做的事   这件事让 N 个子代理同时干（默认 3，最多 6）；/swarm off 改回一件一件做；不写 /swarm 各层一件一件做（swarm.js 记在需求上）
 //   其余命令换成总管本来就听得懂的一句话（assistant-intents.js），或者只在电脑上开一个面板（/board、/pin）。
 //   action 类（/model /effort /review /research /plan /rerun /remember /status /stop）由主进程 slash-actions.js 真的去做，
 //   不经过 AI 猜意思；/model /effort /plan 后面接需求时，这句需求照常交给总管，建出来的需求记上这次的临时设定（request-tuning.js）。
@@ -47,10 +47,14 @@
   }
 
   // How many at once for /swarm's first word, when it is a number (2..6); otherwise the default and the words as they are.
+  // 「/swarm off」「/swarm 关」「/swarm 1」「/swarm 0」: n 0, back to one thing at a time. A number past 6 is taken as 6, with a note.
   function swarmArgs(args) {
+    const off = /^(?:off|关|关掉|关闭|停|停掉|取消|0|1)(?:\s*(?:路|个))?(?:\s+|$)([\s\S]*)$/i.exec(args);
+    if (off) return { n: 0, text: off[1].trim(), note: null };
     const m = /^(\d{1,2})(?:\s*(?:路|个|x|×))?(?:\s+|$)([\s\S]*)$/i.exec(args);
-    if (!m) return { n: SWARM_DEFAULT, text: args };
-    return { n: Math.min(SWARM_MAX, Math.max(2, Number(m[1]))), text: m[2].trim() };
+    if (!m) return { n: SWARM_DEFAULT, text: args, note: null };
+    const asked = Number(m[1]);
+    return { n: Math.min(SWARM_MAX, asked), text: m[2].trim(), note: asked > SWARM_MAX ? '最多 ' + SWARM_MAX + ' 路，按 ' + SWARM_MAX + ' 路做' : null };
   }
 
   // What the main process does with a sentence: { text, swarm: n | null, panel: name | null, command: name | null, action: name | null }.
@@ -60,7 +64,7 @@
     const hit = read(raw);
     if (!hit) return { text: raw.trim(), swarm: null, panel: null, command: null, action: null };
     const c = hit.command;
-    if (c.kind === 'swarm') { const s = swarmArgs(hit.args); return { text: s.text, swarm: s.n, panel: null, command: c.name, action: null }; }
+    if (c.kind === 'swarm') { const s = swarmArgs(hit.args); return { text: s.text, swarm: s.n, panel: null, command: c.name, action: null, ...(s.note ? { swarmNote: s.note } : {}) }; }
     if (c.kind === 'lead') return { text: c.say + hit.args, swarm: null, panel: null, command: c.name, action: null };
     if (c.kind === 'say') return { text: c.say, swarm: null, panel: null, command: c.name, action: null };
     if (c.kind === 'action') return { text: hit.args, swarm: null, panel: null, command: c.name, action: c.name };
