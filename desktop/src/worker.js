@@ -265,6 +265,7 @@ class Worker {
         folder,
         purpose: path.basename(folder) + ' · ' + step.name + (step.action === 'write' ? ' · 编写' : ' · 检查'),
         mode: step.action, model: step.model, secret: this.secretOf(step.provider), signal: active.controller.signal, approvalSignal: active.approvals.signal,
+        request, stage: step.action === 'write' ? 'code' : 'check',   // /model /effort on this request (main.js tunedRun)
         onExecuted: () => { executed=true; },
         onStart: () => { active.steps.get(step.step).lastActivity = Date.now(); },
         onProgress: text => {

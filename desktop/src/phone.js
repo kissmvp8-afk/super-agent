@@ -43,6 +43,7 @@ const PAGE_FILES = new Map([
   '../renderer/floor-steps.js', '../renderer/floor-steps.css',   // a floor's step checklist, as on the computer
   '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
   '../renderer/thread-links.js', '../renderer/thread-links.css',   // requests hung under the coordinator's words, and its blue pills
+  '../slash-commands.js',   // the / command table, the same one the computer and the main process read
   '../renderer/room.js', '../renderer/room.css',   // the project chat room: who a leading @ names, the @ picker, decision cards
   '../renderer/stage.js',   // the project's main view's pure functions (curves, capsules, manuscript), for the phone's stage card
   '../renderer/motion.js',   // the shared motion times and curves for scripts (Web Animations), read from the page's tokens

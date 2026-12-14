@@ -1066,6 +1066,14 @@
   });
   // 句首打 @ 弹出成员（renderer/room.js 的选择器，和电脑同一个）：项目总管和各层，带着各层现在的样子
   if (window.Room) window.Room.picker(ask, { list: () => (viewing ? window.Room.targets(roomFloors, f => PR.TONE_WORDS[PR.floorTone(f)] || '') : []), anchor: $('composer') });
+  // 打 / 弹出命令块（和电脑同一张表 slash-commands.js、同一个 room.js slashPicker）。手机没有白板，/board /pin 这类不列；
+  // 不用接字的（/status /stop /review /rerun 和换成一句话的 /team 这类）选了就发，其余留在框里等你接着写
+  if (window.Room?.slashPicker && window.SlashCommands) window.Room.slashPicker(ask, { anchor: $('composer'),
+    commands: () => (viewing ? { match: q => window.SlashCommands.offered(q, { panels: false }) } : null),
+    onPick: c => {
+      if (c.kind !== 'say' && !c.go) return;
+      if (!$('send').disabled) $('composer').requestSubmit();
+    } });
   $('composer').addEventListener('submit', async event => {
     event.preventDefault();
     const raw = ask.value;
