@@ -2075,13 +2075,14 @@ class WorkLedger:
         if not request_ids:
             return {}
         rows = self.db.execute('''
-            SELECT p.request_id, p.finished_at, p.applied_at, COUNT(m.idx) AS total,
+            SELECT p.request_id, p.created_at, p.finished_at, p.applied_at, COUNT(m.idx) AS total,
                    COUNT(CASE WHEN m.state = 'done' THEN 1 END) AS done
             FROM work_plans p LEFT JOIN work_modules m ON m.request_id = p.request_id
             WHERE p.request_id IN (SELECT value FROM json_each(?))
             GROUP BY p.request_id''', (json.dumps(request_ids),))
         return {r['request_id']: {'done': r['done'], 'total': r['total'], 'finished': r['finished_at'] is not None,
-                                  'applied': r['applied_at'] is not None, 'finished_at': r['finished_at'], 'applied_at': r['applied_at']}
+                                  'applied': r['applied_at'] is not None, 'started_at': r['created_at'],
+                                  'finished_at': r['finished_at'], 'applied_at': r['applied_at']}
                 for r in rows}
 
     def attention(self, request_ids):

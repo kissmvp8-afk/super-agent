@@ -42,3 +42,19 @@ test('the picker lists the 总管 first, then the floors from the top down', () 
   assert.equal(t[2].note, '等你');
   assert.equal(t[2].token, '@2F研究层');
 });
+
+test('a round report\'s small curve: rounds left to right, the target inside, the best ringed only when it is not the latest', () => {
+  const rep = { metric: { label: '刹车距离', unit: 'm', op: '<=', target: 0.5 }, points: [{ n: 0, value: 0.8 }, { n: 1, value: 0.45 }, { n: 2, value: 0.6 }] };
+  const g = Room.sparkModel(rep, 300, 46);
+  assert.equal(g.line.split(/[ML]/).filter(Boolean).length, 3);
+  assert.ok(g.last[0] > 280 && g.last[0] <= 300);
+  assert.ok(g.goal > 4 && g.goal < 42);
+  assert.deepEqual(g.best, [141, g.best[1]]);
+  assert.ok(g.best[1] > g.last[1]);   // lower is better and drawn lower
+  assert.equal(g.goalWords, '目标 ≤ 0.5 m');
+  assert.equal(Room.sparkModel({ ...rep, points: [{ n: 1, value: 0.45 }, { n: 2, value: 0.4 }] }).best, null);
+  const one = Room.sparkModel({ metric: { op: '>=' }, points: [{ n: 0, value: 3 }] });
+  assert.equal(one.area, '');
+  assert.equal(one.goal, null);
+  assert.equal(Room.sparkModel({ points: [] }), null);
+});

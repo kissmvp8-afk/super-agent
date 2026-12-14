@@ -213,6 +213,82 @@
     a.textContent = floor ? (floor.level ? floor.level + 'F' : '层') : '总';
     return a;
   }
+  // A research round's report card (2026-12-13, research-report.js): the main number over the rounds as one small curve, the
+  // target as a dashed line, the latest round a dot, the best a ring. sparkModel is the arithmetic (test/room.test.js); spark
+  // draws it. The line is drawn once, the first time the card shows: the room is redrawn often, so a redraw mid-way carries on
+  // from the same moment (a negative delay) instead of starting over.
+  function sparkModel(rep, W = 300, H = 46) {
+    const pts = (rep && Array.isArray(rep.points) ? rep.points : []).filter(p => typeof p.value === 'number' && Number.isFinite(p.value));
+    if (!pts.length) return null;
+    const m = rep.metric || {}, target = typeof m.target === 'number' && Number.isFinite(m.target) ? m.target : null;
+    const vals = pts.map(p => p.value).concat(target === null ? [] : [target]);
+    let lo = Math.min(...vals), hi = Math.max(...vals);
+    if (lo === hi) { const d = Math.abs(lo) * 0.2 || 1; lo -= d; hi += d; }
+    const pad = (hi - lo) * 0.16, top = 4, bottom = H - 4;
+    lo -= pad; hi += pad;
+    const y = v => +(bottom - (v - lo) / (hi - lo) * (bottom - top)).toFixed(2);
+    const x = i => +(pts.length === 1 ? W * 0.94 : i / (pts.length - 1) * W * 0.94).toFixed(2);
+    const xy = pts.map((p, i) => [x(i), y(p.value)]);
+    const better = (a, b) => (m.op === '>=' ? b > a : b < a);
+    let best = 0;
+    pts.forEach((p, i) => { if (better(pts[best].value, p.value)) best = i; });
+    return { W, H, line: xy.map((q, i) => (i ? 'L' : 'M') + q[0] + ' ' + q[1]).join(' '),
+      area: pts.length > 1 ? 'M' + xy.map(q => q[0] + ' ' + q[1]).join(' L') + ' L' + xy[xy.length - 1][0] + ' ' + H + ' L0 ' + H + 'Z' : '',
+      goal: target === null ? null : y(target), last: xy[xy.length - 1], best: best === pts.length - 1 ? null : xy[best],
+      goalWords: target === null ? '' : '目标 ' + (m.op === '>=' ? '≥ ' : '≤ ') + fmtNum(target) + (m.unit ? ' ' + m.unit : '') };
+  }
+  const fmtNum = v => (Math.abs(v) >= 100 ? String(Math.round(v)) : String(+v.toFixed(Math.abs(v) >= 10 ? 1 : Math.abs(v) >= 1 ? 2 : 3)));
+  const sparkSeen = new Map();   // card id -> when its line was first drawn
+  let sparkCount = 0;
+  const SPARK_MS = 2200;
+  function spark(rep, id) {
+    const g = sparkModel(rep);
+    if (!g) return null;
+    const box = document.createElement('div');
+    box.className = 'rep-viz';
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (id && !sparkSeen.has(id)) sparkSeen.set(id, now);
+    const since = id ? now - sparkSeen.get(id) : Infinity;
+    if (since < SPARK_MS) { box.classList.add('drawing'); box.style.setProperty('--spark-at', -Math.round(since) + 'ms'); }
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + g.W + ' ' + g.H);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    const add = (tag, attrs) => { const n = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); svg.append(n); return n; };
+    if (g.area) {
+      // the area fades downwards, in the floor's colour
+      const fade = 'rep-fade-' + (++sparkCount);
+      const defs = add('defs', {}), grad = document.createElementNS(SVG, 'linearGradient');
+      for (const [k, v] of Object.entries({ id: fade, x1: 0, y1: 0, x2: 0, y2: 1 })) grad.setAttribute(k, v);
+      for (const [off, op] of [[0, 0.22], [1, 0]]) {
+        const stop = document.createElementNS(SVG, 'stop');
+        stop.setAttribute('offset', off); stop.setAttribute('stop-color', 'currentColor'); stop.setAttribute('stop-opacity', op);
+        grad.append(stop);
+      }
+      defs.append(grad);
+      add('path', { class: 'rep-area', d: g.area, fill: 'url(#' + fade + ')' });
+    }
+    if (g.goal !== null) add('line', { class: 'rep-goal-line', x1: 0, x2: g.W, y1: g.goal, y2: g.goal });
+    if (rep.points.length > 1) add('path', { class: 'rep-line', d: g.line });
+    box.append(svg);
+    // the dots are HTML, so they stay round however wide the card is
+    const dot = (q, cls) => { const d = document.createElement('span'); d.className = cls; d.style.left = (q[0] / g.W * 100) + '%'; d.style.top = q[1] + 'px'; box.append(d); };
+    if (g.best) dot(g.best, 'rep-best');
+    dot(g.last, 'rep-last');
+    if (g.goalWords) {
+      const w = document.createElement('span');
+      w.className = 'rep-goal' + (g.goal < g.H / 2 ? ' low' : '');
+      w.style.top = g.goal + 'px';
+      w.textContent = g.goalWords;
+      box.append(w);
+    }
+    const said = rep.points.map(p => (p.n ? '第 ' + p.n + ' 轮 ' : '基线 ') + fmtNum(p.value)).join('，');
+    box.setAttribute('role', 'img');
+    box.setAttribute('aria-label', (rep.metric?.label || '主指标') + '：' + said + (g.goalWords ? '；' + g.goalWords : ''));
+    box.title = said;
+    return box;
+  }
+
   // @ 快捷签（2026-12-13）：输入框上方一排小签，项目总管和各层各一个，点一下就把这句话交给它（句首写上 @），再点一次收回给总管。
   // 签子跟着句首的 @ 亮：手打 @2F 也会亮到 2F 那个签上。亮的那块底色从上一个签滑到这一个（Motion，减少动效时直接到位）。
   // `list()` 和 Room.targets 一样；`active` 是现在交给谁（层 id，或 null = 总管）；`onPick(id)` 由页面写进输入框。
@@ -267,7 +343,7 @@
     }
   }
 
-  const api = { parse, address, targets, floorLabel, floorToken, picker, card, avatar, chips };
+  const api = { parse, address, targets, floorLabel, floorToken, picker, card, avatar, chips, spark, sparkModel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Room = api;
 })();

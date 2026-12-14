@@ -335,6 +335,41 @@ main.staged > .chat { background: var(--panel); border-left: 1px solid color-mix
 .rep-card .rep-head { padding: 12px 15px 2px; font-size: var(--fs-m); font-weight: 650; line-height: 1.5; color: var(--text); }
 .rep-card .hub-msg-text { padding: 4px 15px 12px !important; font-size: var(--fs-s) !important; line-height: 1.7 !important; color: var(--ink-soft) !important; }
 
+/* 2026-12-13 a research round's report (research-report.js): headline with the number in the floor's colour, a small curve over
+   the rounds (the target dashed, the latest a dot, the best a ring), a few facts, the floor's conclusion, one way to the round */
+.hub-msg.floor:has(> .rep-card.round) { align-self: stretch; max-width: none; }
+.hub-msg.floor.has-ava > .rep-card.round { justify-self: stretch; }
+.rep-card.round { --c: var(--floor-c, var(--accent)); }
+.rep-card.round .rep-head { padding-top: 13px; letter-spacing: -.003em; }
+.rep-card.round .rep-head em { font-style: normal; color: var(--c); font-variant-numeric: tabular-nums; }
+.rep-viz { position: relative; height: 46px; margin: 10px 15px 4px; }
+.rep-viz svg { display: block; width: 100%; height: 46px; overflow: visible; color: var(--c); }
+.rep-goal-line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; opacity: .75; }
+.rep-area { stroke: none; }
+.rep-line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.rep-last, .rep-best { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; pointer-events: none; }
+.rep-last { background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 20%, transparent); }
+.rep-best { background: var(--bg); box-shadow: inset 0 0 0 1.5px var(--c); }
+.rep-goal { position: absolute; left: 0; transform: translateY(calc(-100% - 2px)); font-size: var(--fs-2xs); line-height: 1.2; color: var(--muted);
+  font-variant-numeric: tabular-nums; }
+.rep-goal.low { transform: translateY(3px); }
+.rep-facts { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 15px 2px; }
+.rep-facts span { padding: 2px 9px; border-radius: var(--r-s); font-size: var(--fs-2xs); line-height: 18px; color: var(--ink-soft); background: var(--panel);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 90%, transparent); font-variant-numeric: tabular-nums; }
+.rep-card.round > .hub-msg-text { padding-top: 8px !important; }
+.rep-act { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 15px; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); background: var(--panel); }
+.rep-act-note { flex: 1; min-width: 0; font-size: var(--fs-2xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rep-act button { flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  /* the curve is uncovered left to right (a clip, so it stays exact however wide the card is), then the area fades in */
+  .rep-viz.drawing svg { animation: rep-draw 1.1s var(--ease-out) both; animation-delay: calc(var(--spark-at, 0ms) + 200ms); }
+  .rep-viz.drawing .rep-area { animation: rep-fade .7s var(--ease) both; animation-delay: calc(var(--spark-at, 0ms) + 700ms); }
+  .rep-viz.drawing .rep-last, .rep-viz.drawing .rep-best { animation: rep-pop .45s var(--ease-spring) both; animation-delay: calc(var(--spark-at, 0ms) + 1150ms); }
+}
+@keyframes rep-draw { from { clip-path: inset(-6px 100% -6px 0); } to { clip-path: inset(-6px 0 -6px 0); } }
+@keyframes rep-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rep-pop { from { opacity: 0; scale: .3; } to { opacity: 1; scale: 1; } }
+
 /* 幕后 and 递单 lines: aligned under the words, a little quieter */
 .room-backstage, .room-handoff { padding-left: 39px; }
 .room-bs-tag, .room-handoff-tag { border-style: solid; border-color: color-mix(in srgb, var(--line) 80%, transparent); background: var(--panel); }

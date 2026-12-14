@@ -418,6 +418,7 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual((state['grant']['active'], state['grant']['ended']), (False, 'finished'))
         summary = self.ledger.summary('r1')
         self.assertIsInstance(summary.pop('finished_at'), float)
+        self.assertIsInstance(summary.pop('started_at'), float)
         self.assertEqual(summary, {'done': 2, 'total': 2, 'finished': True, 'applied': False, 'applied_at': None})
         with self.assertRaisesRegex(WorkError, '全部做完'):
             self.start(T0 + 9000)
@@ -886,6 +887,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual([row['outline'] for row in listed], [{'versions': 1, 'approved': True},
                                                                {'versions': 1, 'approved': False},
                                                                {'versions': 0, 'approved': False}])
+        self.assertIsInstance(listed[0]['work'].pop('started_at'), float)
         self.assertEqual(listed[0]['work'], {'done': 0, 'total': 2, 'finished': False, 'applied': False,
                                              'finished_at': None, 'applied_at': None})
         self.assertIsNone(listed[1]['work'])

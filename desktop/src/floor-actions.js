@@ -156,6 +156,19 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }, 15000));
   }
 
+  // A round just settled: the research floor says so in the chat room, once, with its small curve (research-report.js).
+  function reportRound(request) {
+    try {
+      const state = research.get(request);
+      const said = state && require('./research-report').roundReport(state);
+      if (!said) return;
+      const f = floors.floorOf(state.folder, request);
+      if (f?.template !== 'research' || (f.chat || []).some(m => m.report && m.report.request === request && m.report.round === said.round)) return;
+      floors.say(state.folder, f.id, { role: 'floor', text: said.text, request, report: said.report });
+      send('floors:changed', { folder: state.folder });
+    } catch { /* the report is a courtesy; the round itself is already saved */ }
+  }
+
   const topics = topicManager({ floors, backend, startFloor, attachRefs, notify: folder => send('floors:changed', { folder }) });
   const experts = new Experts(path.join(dataDir,'experts.json'), {defaultVault:() => (settings.projects || []).map(vaultOf).find(Boolean) || null});
   const migratePlanners = () => require('./idea-actions').migratePlanRoles(experts,expertServices.planningRoles?.() || []);
@@ -1343,7 +1356,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     machines, machineStore, budget,
     onEvent: (kind, payload) => {
       if (kind === 'research:output') send('research:output', payload);
-      else send('research:changed', payload);
+      else { send('research:changed', payload); reportRound(payload.request); }
       board(payload.request);
       if (kind === 'research:ask' && payload.ask?.kind !== 'transfer') {
         const state = research.get(payload.request);

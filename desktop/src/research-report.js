@@ -1,0 +1,85 @@
+'use strict';
+// 研究层的汇报卡（2026-12-13，第四轮界面升级没做完的那一块）：一轮实验做完（挑完毛病、定下来），研究层在聊天室里说一句，
+// 下面挂一条主指标的小曲线、几个关键数字。参照原型 ui-round4「一句大白话结论 + 小曲线 + 三个数字」。
+//   roundReport(state, now) -> null | { round, text, report }
+//     text   是给人看的一段话（手机、通知只看得到字，所以结论和数字都写进字里）；
+//     report 是聊天室画卡片用的：{ request, round, metric: { label, unit, op, target }, points: [{ n, value }], facts: [..] }。
+// 只报最近 6 小时里定下来的那一轮（软件升级后不会把老项目的每一轮都补报一遍）；消融实验、没有数的轮次不报。
+// 主指标：路线图的第一条达标线；没有达标线、只比优劣的（optimization）用它要比的那个指标。
+
+const RECENT_MS = 6 * 3600e3;
+const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const fmt = v => (v === null ? '—' : Math.abs(v) >= 100 ? String(Math.round(v)) : String(+v.toFixed(Math.abs(v) >= 10 ? 1 : Math.abs(v) >= 1 ? 2 : 3)));
+const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+
+// the metric the card draws: { key, label, unit, op ('<=' lower is better / '>='), target (null when only compared) }
+function primaryMetric(state) {
+  const t = Array.isArray(state?.roadmap?.thresholds) && state.roadmap.thresholds[0];
+  if (t && t.key) return { key: String(t.key), label: String(t.label || t.key), unit: String(t.unit || ''), op: t.op === '>=' ? '>=' : '<=', target: num(t.target) };
+  const o = state?.roadmap?.optimization;
+  if (o && o.key) return { key: String(o.key), label: String(o.label || o.key), unit: String(o.unit || ''), op: o.direction === 'max' ? '>=' : '<=', target: null };
+  return null;
+}
+
+// a round's number on that metric: the judged value (the mean over its seeds) when it was judged, else what it measured
+function valueOf(round, metric) {
+  const hit = Array.isArray(round.verdict) && round.verdict.find(x => x && x.key === metric.key);
+  return num(hit && hit.value) ?? num(round.comparison?.mean) ?? num(round.data?.metrics?.[metric.key]);
+}
+
+const better = (metric, a, b) => (metric.op === '>=' ? b > a : b < a);
+
+function roundReport(state, now = Date.now()) {
+  if (!state || !Array.isArray(state.rounds)) return null;
+  const metric = primaryMetric(state);
+  if (!metric) return null;
+  const decided = state.rounds.filter(r => r && r.step === 'decided' && !r.ablationId);
+  const r = decided[decided.length - 1];
+  if (!r || !num(r.endedAt) || now - r.endedAt > RECENT_MS || now < r.endedAt - 60e3) return null;
+  const value = valueOf(r, metric);
+  if (value === null) return null;
+  const points = decided.map(x => ({ n: x.n, value: valueOf(x, metric) })).filter(p => p.value !== null).slice(-24);
+  const prev = points.length > 1 ? points[points.length - 2] : null;
+  const best = points.reduce((b, p) => (!b || better(metric, b.value, p.value) ? p : b), null);
+  const unit = metric.unit ? ' ' + metric.unit : '';
+  const name = r.n ? '第 ' + r.n + ' 轮' : '基线';
+  const parts = [metric.label + ' ' + fmt(value) + unit];
+  if (prev && prev.value !== value) {
+    const pct = prev.value ? Math.abs((value - prev.value) / prev.value) * 100 : 0;
+    parts.push((better(metric, prev.value, value) ? '比上一轮好' : '比上一轮差') + (pct >= 1 ? ' ' + Math.round(pct) + '%' : ''));
+  }
+  const op = metric.op === '>=' ? '≥' : '≤';
+  if (metric.target !== null) {
+    const met = metric.op === '>=' ? value >= metric.target : value <= metric.target;
+    parts.push(met ? '已达到目标 ' + op + ' ' + fmt(metric.target) : '离目标 ' + op + ' ' + fmt(metric.target) + ' 还差 ' + fmt(Math.abs(metric.target - value)));
+  }
+  const lead = name + '做完了：' + parts.join('，') + '。';
+  const said = clip(r.conclusion && r.conclusion.text, 160);
+  const facts = [name];
+  if (best && best.n !== r.n) facts.push('最好 ' + fmt(best.value) + unit + ' · 第 ' + best.n + ' 轮');
+  else if (points.length > 1) facts.push('目前最好');
+  const verdict = Array.isArray(r.verdict) ? r.verdict : [];
+  if (verdict.length > 1) facts.push(verdict.filter(x => x && x.pass).length + ' / ' + verdict.length + ' 项达标');
+  const seeds = Array.isArray(r.data?.seedRuns) ? r.data.seedRuns.length : 0;
+  if (seeds > 1) facts.push(seeds + ' 个种子');
+  return {
+    round: r.n,
+    text: lead + (said ? said : ''),
+    report: { request: String(state.request || ''), round: r.n, metric: { label: clip(metric.label, 40), unit: clip(metric.unit, 12), op: metric.op, target: metric.target },
+      points, facts: facts.slice(0, 4) },
+  };
+}
+
+// what floors.js keeps of a report (the chat message carries it): known fields, numbers, short words
+function cleanReport(rep) {
+  if (!rep || typeof rep !== 'object') return null;
+  const points = (Array.isArray(rep.points) ? rep.points : []).map(p => ({ n: Number.isInteger(p?.n) ? p.n : 0, value: num(p?.value) }))
+    .filter(p => p.value !== null).slice(-24);
+  if (!points.length) return null;
+  const m = rep.metric || {};
+  return { request: clip(rep.request, 80), round: Number.isInteger(rep.round) ? rep.round : 0,
+    metric: { label: clip(m.label, 40), unit: clip(m.unit, 12), op: m.op === '>=' ? '>=' : '<=', target: num(m.target) },
+    points, facts: (Array.isArray(rep.facts) ? rep.facts : []).slice(0, 4).map(f => clip(f, 40)).filter(Boolean) };
+}
+
+module.exports = { roundReport, cleanReport, primaryMetric, RECENT_MS };
