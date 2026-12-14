@@ -27,7 +27,7 @@ test('a fact reads in the paper without the room name, the set-up label or the m
   const body = '第一轮中，{{' + f1 + '}}。在 {{' + setting + '}} 的限制下训练。';
   const md = paper.readable(body, data);
   // (5th CartPole run) the unit that only repeats the metric's name is dropped, and the set-up reads as a noun phrase.
-  assert.equal(md, '第一轮中，第 0 轮的默认组最低种子回报为 498.2。在环境步预算 30000 步的限制下训练。');
+  assert.equal(md, '第一轮中，第 0 轮的默认组最低种子回报为 498.2。在环境步预算为 30000 步的限制下训练。');
   assert.ok(!/default_min|研究层|实验设定/.test(md), md);
   // A paper on two experiments keeps their names in the prose too.
   const two = paper.evidence(floors(['a', 'b']), '/p', 'w', { get: () => state });

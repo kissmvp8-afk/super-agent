@@ -248,6 +248,9 @@ async function advance(engine, s, signal) {
       sourceList +
       '\n核准实测记录：\n' +
       JSON.stringify(p.evidence.facts) +
+      // (6th CartPole run) every paragraph read 「第 0 轮的 X 为 Y。第 1 轮的 X 为 Y。」: say how a marker reads, and ask for variety
+      (p.evidence.prose && Object.keys(p.evidence.prose).length ? '\n正文里 {{F编号}} 会换成下面这句话（不要再自己重复一遍）：\n' + JSON.stringify(p.evidence.prose).slice(0, 8000) +
+        '\n同一段里别让「第 N 轮的 X 为 Y」一句接一句：几条数可以并进一句比较，或者只引关键的一两条，其余交给结果表。' : '') +
       '\n研究过程与事前/事后记录（AI 判断不当作实测；失效和失败尝试同样保留）：\n' + JSON.stringify(p.evidence.methods || []).slice(0, 16000) +
       '\n研究问题与证据地图：\n' + JSON.stringify(p.evidence.researchNotes || []).slice(0, 12000) +
       '\n上次意见：' +
@@ -307,7 +310,9 @@ async function advance(engine, s, signal) {
           s.request,
           'chapter-' + p.index,
           c.attempt,
-          { sources: paper.refs(c.body), independent: true },
+          // (6th CartPole run) the reviewer let the 实验 chapter through without citations, then the must rule 「结论标明出处」 sent it
+          // back and the writer stuck a [S1] in: a chapter on this project's own measurements cites its facts, not the survey.
+          { sources: paper.refs(c.body), independent: true, ownWork: paper.ownWork(c.title) },
           answer.expertChecks,
         );
         if (assessed) {

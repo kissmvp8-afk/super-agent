@@ -1160,7 +1160,8 @@
   // or not reached yet; the colour is the floor the project is on now; where = that floor and what it is doing
   const ROUTE_COLOR = { survey: 'var(--wait)', research: 'var(--accent)', writing: 'var(--pool-1)', build: 'var(--pool-3)', ops: 'var(--pool-4)' };
   function projectRoute(p) {
-    const floors = [...(p.brief?.floors || [])].filter(Boolean).sort((a, b) => (a.level || 0) - (b.level || 0));
+    // (6th CartPole run) the empty placeholder floor of a project with nothing in it read 「开发层 · 还没开始」 before the project card was confirmed
+    const floors = [...(p.brief?.floors || [])].filter(f => f && !(f.virtual && !(f.rooms || []).length)).sort((a, b) => (a.level || 0) - (b.level || 0));
     const stops = floors.map(f => {
       const rooms = f.rooms || [];
       const need = rooms.some(r => r.need), running = rooms.some(r => r.running);

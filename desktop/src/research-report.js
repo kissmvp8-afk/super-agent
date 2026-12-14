@@ -14,7 +14,8 @@ const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); 
 
 // (5th CartPole run) a roadmap that wrote 「回报」 as the unit of 「最低种子回报」 made the card read 「188 回报」: a unit that only
 // repeats the metric's name is not a unit.
-const { unitOf } = require('./metric-names');
+const { unitOf, readableName } = require('./metric-names');
+const labelOf = (label, key) => (!label || label === key ? readableName(key) || key : label);
 // the end of a conclusion, cut at a sentence end rather than in the middle of a word (「两组实…」)
 function sentences(s, n) {
   const t = String(s || '').replace(/\s+/g, ' ').trim();
@@ -26,9 +27,12 @@ function sentences(s, n) {
 // the metric the card draws: { key, label, unit, op ('<=' lower is better / '>='), target (null when only compared) }
 function primaryMetric(state) {
   const t = Array.isArray(state?.roadmap?.thresholds) && state.roadmap.thresholds[0];
-  if (t && t.key) return { key: String(t.key), label: String(t.label || t.key), unit: unitOf(t.unit, t.label || t.key), op: t.op === '>=' ? '>=' : '<=', target: num(t.target) };
+  if (t && t.key) {
+    const label = labelOf(t.label, t.key);
+    return { key: String(t.key), label, unit: unitOf(t.unit, label), op: t.op === '>=' ? '>=' : '<=', target: num(t.target) };
+  }
   const o = state?.roadmap?.optimization;
-  if (o && o.key) return { key: String(o.key), label: String(o.label || o.key), unit: unitOf(o.unit, o.label || o.key), op: o.direction === 'max' ? '>=' : '<=', target: null };
+  if (o && o.key) return { key: String(o.key), label: labelOf(o.label, o.key), unit: unitOf(o.unit, labelOf(o.label, o.key)), op: o.direction === 'max' ? '>=' : '<=', target: null };
   return null;
 }
 

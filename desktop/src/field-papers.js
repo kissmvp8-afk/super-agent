@@ -273,7 +273,9 @@ function scholarPage() {
     return { title: text(r.querySelector('.gs_rt')).replace(/^\[[^\]]+\]\s*/, ''), link: a ? a.href : '', meta: text(r.querySelector('.gs_a')),
       snippet: text(r.querySelector('.gs_rs')), pdf: (r.querySelector('.gs_or_ggsm a') || {}).href || '', cites: Number((cited.match(/\d+/) || [0])[0]) };
   });
-  return { blocked: false, items };
+  // a real results page with no match says so; a blank or half-loaded page has neither results nor that sentence
+  const empty = !items.length && /did not match any articles|找不到和您的查询|没有找到符合/i.test(body);
+  return { blocked: false, items, ...(empty ? { empty: true } : {}) };
 }
 function fromScholar(items, from) {
   return (items || []).map(i => {

@@ -539,7 +539,7 @@
           const n = h('div', 'lab-rec' + (L.best && L.best.n === p.n ? ' best' : ''));
           n.style.setProperty('--i', i);
           const top = h('div', 'h'); top.append(h('span', 'mono', '第 ' + p.n + ' 轮'), h('span', '', p.met + '/' + p.of + ' 项达标'));
-          const val = h('div', 'r', fmt(p.value)); if (L.metric && L.metric.unit) val.append(h('small', '', L.metric.unit));
+          const val = h('div', 'r', fmt(p.value)); if (L.metric && L.metric.unit) val.append(' ', h('small', '', L.metric.unit));
           let delta = '起点';
           if (prev) {
             const d = p.value - prev.value, pct = prev.value ? Math.abs(d / prev.value * 100) : 0;

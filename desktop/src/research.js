@@ -140,7 +140,9 @@ function normalizeRoadmap(v) {
   if (new Set(thresholds.map(t => t.key)).size !== thresholds.length) throw new ResearchError('路线图里有重复的指标');
   const hypothesis = hypothesisOf(v.hypothesis);
   const components = componentsOf(v.components);
-  const groups = groupsOf(v.groups);
+  // (6th CartPole run) the roadmap gave no groups although every gate named one (default_…, zoo_…): read them off the keys
+  let groups = groupsOf(v.groups);
+  if (!groups.length) groups = require('./metric-names').groupsOfKeys(thresholds.map(t => t.key));
   // Questionnaires, wet labs and hand measurements: no commands, each round waits for the person to enter a batch (research-records.js).
   const manual = v.collection === 'manual';
   if (manual && !thresholds.length) throw new ResearchError('实测录入的路线图要有指标门槛');
@@ -284,6 +286,19 @@ function isImproving(state) {
 }
 
 // The round's own run as trials: one per seed when the run trained several seeds itself (data.seedRuns), else the one run.
+// (6th CartPole run) the gate was 「default_min_seed_return」 (the worst of five seeds), the seeds' own rows had 「default_return」:
+// the statistics stayed at one number. The per-seed metric a summary stands on is the same name without the summary words.
+const SUMMARY_WORDS = new Set(['min', 'max', 'mean', 'avg', 'average', 'median', 'worst', 'best', 'seed', 'seeds', 'over', 'across', 'per']);
+function perSeedKey(key, trials) {
+  const parts = String(key).split('_');
+  const bare = parts.filter(p => !SUMMARY_WORDS.has(p.toLowerCase())).join('_');
+  if (!bare || bare === key) return null;
+  const has = k => trials.filter(tr => Number.isFinite(tr.metrics?.[k])).length >= 2;
+  if (has(bare)) return bare;
+  const [first, last] = [parts[0], parts.at(-1)];
+  const near = [...new Set(trials.flatMap(tr => Object.keys(tr.metrics || {})))].filter(k => k.startsWith(first + '_') && k.endsWith('_' + last) && has(k));
+  return near.length === 1 ? near[0] : null;
+}
 function ownTrials(round) {
   if (!round?.data?.metrics) return [];
   if (round.data.seedRuns?.length) return round.data.seedRuns.map(s => ({ seed: s.seed, metrics: s.metrics }));
@@ -462,7 +477,9 @@ function handoff(state) {
     best: top ? { n: top.n, title: top.title, plan: top.plan?.what || top.title, change: top.change ? top.change.summary : '', metrics: top.data ? top.data.metrics : {},
       curves: top.data ? Object.keys(top.data.curves) : [], conclusion: top.conclusion ? top.conclusion.text : '',
       ...(top.record ? {} : seedSummary(state.roadmap?.thresholds, top)) } : null,
-    deadEnds: state.rounds.filter(r => (!r.comparison || r.comparison.result !== 'confirmed') && r.verdict && !direction.rejected(r) && !r.expertProblems?.length && r !== top && r.n > 0).map(r => ({ n: r.n, title: r.title, why: r.conclusion ? r.conclusion.text.slice(0, 200) : '' })),
+    deadEnds: state.rounds.filter(r => (!r.comparison || r.comparison.result !== 'confirmed') && r.verdict && !direction.rejected(r) && !r.expertProblems?.length && r !== top && r.n > 0 && !r.seedOnly).map(r => ({ n: r.n, title: r.title, why: r.conclusion ? r.conclusion.text.slice(0, 200) : '' })),
+    // a re-run with other seeds is a check of how much seeds move the number (6th CartPole run: it was listed as 「走不通的路」)
+    reruns: state.rounds.filter(r => r.seedOnly && r.step === 'decided').map(r => ({ n: r.n, title: r.title })),
     rounds: state.rounds.filter(r => r.verdict).length,
     method: require('./research-method').ledger(state),
   };
@@ -482,6 +499,7 @@ function handoffText(h) {
   if (h.comparison) lines.push(h.comparison.mean === null ? '本次比较没有已确认的优胜方案。' :
     '最好方案的 ' + h.comparison.key + ' 在种子 ' + h.comparison.seeds.join('、') + ' 上的均值为 ' + h.comparison.mean);
   if (h.deadEnds.length) lines.push('走不通的路：' + h.deadEnds.map(d => '第 ' + d.n + ' 轮「' + d.title + '」').join('、'));
+  if (h.reruns?.length) lines.push('换种子复现：' + h.reruns.map(d => '第 ' + d.n + ' 轮「' + d.title + '」').join('、') + '（设置不变，只看种子带来的起伏）');
   if (h.method?.length) lines.push('研究过程：' + h.method.map(r => '第 ' + r.round + ' 轮 ' + (r.method?.mode || '未声明阶段')
     + (r.deviations ? '；偏离：' + r.deviations : '') + (r.surprises ? '；意外发现：' + r.surprises : '')).join('\n'));
   return lines.join('\n');
@@ -1637,7 +1655,9 @@ class Research extends FloorRuns {
     const touched = String(await ws.git(['diff', '--name-only', oldHead, commit])).split('\n').filter(Boolean).length;
     const planWords = [r.plan?.title, r.plan?.what, r.title].filter(Boolean).join(' ');
     const rerun = r.plan?.newSeed === true || (RERUN.test(planWords) && !CHANGES.test(planWords.replace(RERUN, '')));
-    if (!touched && r.n > 0 && !r.ablationId && !rerun) {
+    // (6th CartPole run) round 0 was where it happened: a baseline may need no change, but one that names files it changed must have changed them
+    const claimed = (between(output, MARKS.change)?.files || []).filter(f => typeof f === 'string' && f.trim()).length;
+    if (!touched && !r.ablationId && !rerun && (r.n > 0 || claimed)) {
       this.manager?.grade?.(state.folder, state.request + '-round-' + r.n, 'execution', { provider, model }, 'failure');
       r.returns += 1;
       const said = noteWords(result.summary).slice(0, 120);
@@ -2114,6 +2134,11 @@ class Research extends FloorRuns {
       // A metric the script summed up over the seeds it ran (a minimum or a mean over seeds) is in the round's metrics but in no
       // seed's own row: it is one number standing for all those seeds, not one seed.
       const summed = !r.record && Number.isFinite(r.data?.metrics?.[k]) && !trials.some(tr => Number.isFinite(tr.metrics?.[k]));
+      const under = summed ? perSeedKey(k, trials) : null;
+      if (under) {
+        byMetric[k] = { ...protocol.checkStatisticalSoundness(trials.map(tr => ({ seed: tr.seed, [k]: tr.metrics?.[under] })), { metric: k }), perSeedOf: under };
+        continue;
+      }
       const rows = summed ? [{ seed: r.trace?.seed, metrics: { [k]: r.data.metrics[k] } }] : trials;
       const declaredSeeds = r.record ? 0 : r.data?.seedsDeclared?.length || (summed ? r.data?.seedRuns?.length || 0 : 0);
       byMetric[k] = protocol.checkStatisticalSoundness(rows.map(tr => ({
@@ -2139,10 +2164,15 @@ class Research extends FloorRuns {
           ...ownTrials(baseRound)];
         // a metric only reported summed over the seeds (in no seed's own row) still counts as the round's one number
         const own = (round, vals) => vals.length || !Number.isFinite(round.data?.metrics?.[t.key]) ? vals : [round.data.metrics[t.key]];
-        const bVals = own(baseRound, protocol.independentValues(baseTrials, t.key));
-        const tVals = own(r, protocol.independentValues(trials, t.key));
+        // a summary gate compares the seeds' own values when both rounds wrote them (perSeedKey)
+        const bKey = perSeedKey(t.key, baseTrials) && !baseTrials.some(x => Number.isFinite(x.metrics?.[t.key])) ? perSeedKey(t.key, baseTrials) : t.key;
+        const tKey = perSeedKey(t.key, trials) && !trials.some(x => Number.isFinite(x.metrics?.[t.key])) ? perSeedKey(t.key, trials) : t.key;
+        const same = bKey === tKey;
+        const bVals = own(baseRound, protocol.independentValues(baseTrials, same ? bKey : t.key));
+        const tVals = own(r, protocol.independentValues(trials, same ? tKey : t.key));
         if (bVals.length && tVals.length) {
           r.baselineComparison[t.key] = protocol.compareAgainstBaseline(bVals, tVals, { lowerIsBetter: t.op === '<=' });
+          if (same && bKey !== t.key) r.baselineComparison[t.key].perSeedOf = bKey;
           // a side whose number is a sum over several seeds with no seed's own value: more seeds would not help, per-seed rows would
           const summedOver = (round, vals) => vals.length < 2 ? round.data?.seedsDeclared?.length || (round.data?.seedRuns?.length > 1 ? round.data.seedRuns.length : 0) : 0;
           const sb = summedOver(baseRound, bVals), st = summedOver(r, tVals);

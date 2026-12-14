@@ -159,12 +159,12 @@ function evidence(floors, folder, id, research) {
       for (const [key, v] of Object.entries(setUp?.data.settings || {}))
         settingFacts.push([name + '的实验设定：' + (v.label || key) + '为 ' + v.value + (v.unit || ''),
           { type: 'setting', request: req, round: setUp.n, key, unit: v.unit || '', scope: '实验设定', origin: 'machine' },
-          // 「环境步预算 30000 步」 reads right both as 「采用…」 and as 「在…的限制下」
-          (many ? name + '的' : '') + (v.label || key) + ' ' + v.value + (v.unit ? ' ' + v.unit : '')]);
+          // 「环境步预算为 30000 步」: a whole statement (6th CartPole run: without 为, 「评估集数（确定性策略） 100 集」 read as missing a word)
+          (many ? name + '的' : '') + (v.label || key) + '为 ' + v.value + (v.unit ? ' ' + v.unit : '')]);
       for (const r of rounds)
         for (const [key, value] of Object.entries(r.metrics)) {
           const t = thresholds.find((t) => t.key === key), named = r.labels?.[key];
-          const metricLabel = t?.label || named?.label || key, metricUnit = require('./metric-names').unitOf(t?.unit || named?.unit || '', metricLabel);
+          const metricLabel = (t?.label && t.label !== key ? t.label : null) || named?.label || require('./metric-names').readableName(key) || key, metricUnit = require('./metric-names').unitOf(t?.unit || named?.unit || '', metricLabel);
           // A manual batch names its record id in the fact itself, so a reader of the paper can find the raw table it came from.
           const recordNote = r.record ? '（实测记录 ' + r.record.id + '，' + manualKinds[r.record.kind] + '，' + r.record.units + ' 个独立样本的均值）' : '';
           const round = (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '');
@@ -201,7 +201,8 @@ function evidence(floors, folder, id, research) {
   for (const exp of experiments)
     for (const t of exp.thresholds) {
       if (Number.isFinite(t.target)) {
-        addFact(t.label+'的验收门槛为 '+t.op+' '+t.target+(t.unit||''),
+        const unit = require('./metric-names').unitOf(t.unit, t.label);
+        addFact(t.label+'的验收门槛为 '+t.op+' '+t.target+unit,
           { type: 'threshold', key: t.key, unit: t.unit, scope: '门槛' });
       }
     }
@@ -299,6 +300,8 @@ const STRUCTURAL_NUMBERS = new RegExp([
 
 // Chapters that build on other people's work must cite the survey floor; a chapter on this study's own experiments, results or
 // method reports measurements ({{F}}) and need not (5th CartPole run: 「实验」 was refused for having no survey citation).
+// Chapters that report this project's own work (实验、结果…) stand on the measurements ({{F}}), not on survey sources.
+const ownWork = title => OWN_WORK.test(String(title || ''));
 const OWN_WORK = /实验|结果|评估|方法|设置|设定|结论|摘要|消融|复现|experiment|result|evaluation|method|setup|conclusion|abstract|ablation/i;
 function checkBody(body, data, title = '') {
   if (typeof body !== 'string' || !body.trim() || body.length > 14000) throw new Error('本章正文缺失或过长');
@@ -393,8 +396,9 @@ function texBody(body, data, escape = tex) {
     })
     .join('');
 }
-function tables(exp, escape) {
-  const title = exp.name,
+function tables(exp, escape, many = true) {
+  // (6th CartPole run) 「### 研究层」 in the paper: one experiment's table is just the results; the room name only tells several apart
+  const title = many ? exp.name : '实验结果',
     keys = [...new Set(exp.rounds.flatMap((r) => Object.keys(r.metrics)))];
   const md = [],
     latex = [];
@@ -411,8 +415,8 @@ function tables(exp, escape) {
   for (const r of exp.rounds)
     for (const key of keys) {
       const t = exp.thresholds.find((t) => t.key === key),
-        label = t?.label || r.labels?.[key]?.label || exp.rounds.find((x) => x.labels?.[key])?.labels[key].label || key,
-        unit = t?.unit || exp.rounds.find((x) => x.labels?.[key])?.labels[key].unit || '';
+        label = (t?.label && t.label !== key ? t.label : null) || r.labels?.[key]?.label || exp.rounds.find((x) => x.labels?.[key])?.labels[key].label || require('./metric-names').readableName(key) || key,
+        unit = require('./metric-names').unitOf(t?.unit || exp.rounds.find((x) => x.labels?.[key])?.labels[key].unit || '', label);
       // Mean ± spread over independent seeds (the same number the curve and the bold best use), or the one measurement.
       const v = roundValue(r, key, exp.thresholds);
       const rawVal = v
@@ -536,7 +540,7 @@ function filesFor(s) {
       tex: ext === 'svg' ? (cap.includes('AI-assisted') ? '\\paragraph{Figure} ' + escape(cap) : '') : '\\begin{figure}[ht]\\centering\\includegraphics[width=\\linewidth]{' + file + '}\\caption{' + escape(cap) + '}\\end{figure}',
     });
   }
-  const results = [...data.experiments.map(exp => tables(exp, escape)), ...technical];
+  const results = [...data.experiments.map(exp => tables(exp, escape, data.experiments.length > 1)), ...technical];
   for (const table of data.ablations || []) {
     const labels = ['变体', '独立种子数', '均值', 'Δ vs A0', '95% CI', 'Welch p', 'Holm p', 'FDR q'];
     const keys = ['nSeeds', 'mean', 'deltaFromA0', 'ci95', 'pValue', 'pHolm', 'pFdr'];
@@ -596,7 +600,13 @@ function filesFor(s) {
     });
   }
   if (data.attempts?.length) {
-    const rows = data.attempts.map((a) => '第 ' + a.round + ' 轮 · 尝试 ' + a.attempt + ' · ' + a.status);
+    // (6th CartPole run) 「尝试 a054a51f…-0-3b6173」: the reader gets the attempt's place in its round, not the internal id
+    const seen = new Map();
+    const rows = data.attempts.map((a) => {
+      const k = a.request + '\0' + a.round, i = (seen.get(k) || 0) + 1;
+      seen.set(k, i);
+      return '第 ' + a.round + ' 轮 · 第 ' + i + ' 次运行 · ' + a.status;
+    });
     results.push({ md: ['尝试记录', ...rows].join('\n'), tex: rows.map(escape).join('\n\n') });
   }
   if (data.executions?.length) {
@@ -954,4 +964,4 @@ function preflightManuscript(s, files = null) {
   return { ok: warnings.length === 0, format, wordCount, estimatedPages, pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
 }
 
-module.exports = { goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip, preflightManuscript, bib };
+module.exports = { ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip, preflightManuscript, bib };

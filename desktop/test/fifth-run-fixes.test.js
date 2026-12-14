@@ -147,7 +147,7 @@ test('没配对 Gemini 会员扩展时调研不等扩展；投稿下拉默认跟
   const { venueFor } = require('../src/paper-mock-review');
   assert.equal(venueFor({ paper: { format: 'article' } }), require('../src/research-mock-review').DEFAULT_VENUE);
   const main = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
-  assert.match(main, /openedHere && !found && pane\.isOpen\(\)/);
+  assert.match(main, /if \(openedHere && pane\.isOpen\(\) && !pane\.state\.busy\)/);
 });
 
 test('汇报卡不把「回报」当单位，结论在句号处截断；论文里实验设定读成名词短语', () => {
@@ -164,6 +164,6 @@ test('汇报卡不把「回报」当单位，结论在句号处截断；论文�
   assert.match(out.text, /稳定达标。/);
   assert.doesNotMatch(out.text, /…$/);
   const { readable } = require('../src/paper');
-  const data = { facts: { F3: '实验设定：环境步预算为 30000 步' }, prose: { F3: '环境步预算 30000 步' } };
-  assert.equal(readable('在 {{F3}} 的限制下', data), '在环境步预算 30000 步的限制下');
+  const data = { facts: { F3: '实验设定：环境步预算为 30000 步' }, prose: { F3: '环境步预算为 30000 步' } };
+  assert.equal(readable('在 {{F3}} 的限制下', data), '在环境步预算为 30000 步的限制下');
 });
