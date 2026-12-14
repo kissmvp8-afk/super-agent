@@ -64,7 +64,7 @@
       const value = num(hit && hit.value);
       if (value === null) continue;
       points.push({ n: r.n, title: String(r.title || ''), at: num(r.run && r.run.startedAt) || num(r.startedAt) || 0, value,
-        met: r.verdict.filter(x => x.pass).length, of: r.verdict.length, pass: Boolean(hit.pass) });
+        met: r.verdict.filter(x => x.pass).length, of: r.verdict.length, pass: Boolean(hit.pass), rerun: Boolean(r.seedOnly) });
     }
     points.sort((a, b) => a.at - b.at || a.n - b.n);
     const last = rounds[rounds.length - 1];
@@ -539,13 +539,15 @@
           const n = h('div', 'lab-rec' + (L.best && L.best.n === p.n ? ' best' : ''));
           n.style.setProperty('--i', i);
           const top = h('div', 'h'); top.append(h('span', 'mono', '第 ' + p.n + ' 轮'), h('span', '', p.met + '/' + p.of + ' 项达标'));
-          const val = h('div', 'r', fmt(p.value)); if (L.metric && L.metric.unit) val.append(h('small', '', L.metric.unit));
+          const val = h('div', 'r', fmt(p.value)); if (L.metric && L.metric.unit) val.append(' ', h('small', '', L.metric.unit));
           let delta = '起点';
           if (prev) {
             const d = p.value - prev.value, pct = prev.value ? Math.abs(d / prev.value * 100) : 0;
-            delta = d === 0 ? '和上一轮一样' : (better(L.metric, prev.value, p.value) ? '更好 ' : '变差 ') + (pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(d)));
+            // a re-run with other seeds only shows how much seeds move the number (5th CartPole run: 「更好 84%」 for one)
+            delta = p.rerun ? '换种子重跑 · 差 ' + (pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(d)))
+              : d === 0 ? '和上一轮一样' : (better(L.metric, prev.value, p.value) ? '更好 ' : '变差 ') + (pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(d)));
           }
-          const dl = h('div', 'delta' + (prev && better(L.metric, prev.value, p.value) ? ' up' : prev && p.value !== prev.value ? ' down' : ''), delta);
+          const dl = h('div', 'delta' + (prev && !p.rerun && better(L.metric, prev.value, p.value) ? ' up' : prev && !p.rerun && p.value !== prev.value ? ' down' : ''), delta);
           n.append(top, h('b', '', p.title || '这一轮'), val, dl);
           recs.append(n);
         });

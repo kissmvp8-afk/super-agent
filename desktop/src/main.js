@@ -4398,6 +4398,9 @@ async function searchScholar(query, n, from, signal, stopFloor) {
   const fp = require('./field-papers');
   const pane = browserPane();
   const controller = new AbortController();
+  // Opened only for this background search: a Scholar page that fails must not leave an error window in front of the person
+  // mid-survey (fifth CartPole run). The floor's mail already says it switched to the other libraries.
+  const openedHere = !pane.isOpen();
   browserRun = { controller, scholar: true, stopFloor };
   try {
     await pane.show({ focus: false });
@@ -4434,9 +4437,14 @@ async function searchScholar(query, n, from, signal, stopFloor) {
     }
     if (!page) throw failed('Google Scholar 页面读不出结果', 'Google Scholar 页面读不出结果。');
     if (page.consent) throw failed('Google Scholar 要先在浏览器小窗里同意 Cookie 条款', 'Google Scholar 要先在浏览器小窗里同意 Cookie 条款。');
+    // A page with no result list at all is not 「0 papers」: Scholar did not show its results (blank or half-loaded page).
+    if (!page.items?.length && !page.empty) throw failed('Google Scholar 页面是空白的', 'Google Scholar 页面是空白的。');
     return fp.fromScholar(page.items || [], from).slice(0, n);
   } finally {
     pane.set({ doing: '' });
+    // (6th CartPole run) a blank Scholar page read as 「0 results」 and the window stayed in front: a window this search opened is
+    // always closed when it ends, found or not; the person's own browsing window is left alone.
+    if (openedHere && pane.isOpen() && !pane.state.busy) try { pane.win.close(); } catch { /* already closing */ }
     browserRun = null;
   }
 }

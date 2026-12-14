@@ -12,12 +12,27 @@ const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const fmt = v => (v === null ? '—' : Math.abs(v) >= 100 ? String(Math.round(v)) : String(+v.toFixed(Math.abs(v) >= 10 ? 1 : Math.abs(v) >= 1 ? 2 : 3)));
 const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 
+// (5th CartPole run) a roadmap that wrote 「回报」 as the unit of 「最低种子回报」 made the card read 「188 回报」: a unit that only
+// repeats the metric's name is not a unit.
+const { unitOf, readableName } = require('./metric-names');
+const labelOf = (label, key) => (!label || label === key ? readableName(key) || key : label);
+// the end of a conclusion, cut at a sentence end rather than in the middle of a word (「两组实…」)
+function sentences(s, n) {
+  const t = String(s || '').replace(/\s+/g, ' ').trim();
+  if (t.length <= n) return t;
+  const cut = t.slice(0, n);
+  const end = Math.max(cut.lastIndexOf('。'), cut.lastIndexOf('；'), cut.lastIndexOf('！'), cut.lastIndexOf('？'));
+  return end > 0 ? cut.slice(0, end + 1) : clip(t, n);
+}
 // the metric the card draws: { key, label, unit, op ('<=' lower is better / '>='), target (null when only compared) }
 function primaryMetric(state) {
   const t = Array.isArray(state?.roadmap?.thresholds) && state.roadmap.thresholds[0];
-  if (t && t.key) return { key: String(t.key), label: String(t.label || t.key), unit: String(t.unit || ''), op: t.op === '>=' ? '>=' : '<=', target: num(t.target) };
+  if (t && t.key) {
+    const label = labelOf(t.label, t.key);
+    return { key: String(t.key), label, unit: unitOf(t.unit, label), op: t.op === '>=' ? '>=' : '<=', target: num(t.target) };
+  }
   const o = state?.roadmap?.optimization;
-  if (o && o.key) return { key: String(o.key), label: String(o.label || o.key), unit: String(o.unit || ''), op: o.direction === 'max' ? '>=' : '<=', target: null };
+  if (o && o.key) return { key: String(o.key), label: labelOf(o.label, o.key), unit: unitOf(o.unit, labelOf(o.label, o.key)), op: o.direction === 'max' ? '>=' : '<=', target: null };
   return null;
 }
 
@@ -38,15 +53,17 @@ function roundReport(state, now = Date.now()) {
   if (!r || !num(r.endedAt) || now - r.endedAt > RECENT_MS || now < r.endedAt - 60e3) return null;
   const value = valueOf(r, metric);
   if (value === null) return null;
-  const points = decided.map(x => ({ n: x.n, value: valueOf(x, metric) })).filter(p => p.value !== null).slice(-24);
+  const points = decided.map(x => ({ n: x.n, value: valueOf(x, metric), ...(x.seedOnly ? { rerun: true } : {}) })).filter(p => p.value !== null).slice(-24);
   const prev = points.length > 1 ? points[points.length - 2] : null;
-  const best = points.reduce((b, p) => (!b || better(metric, b.value, p.value) ? p : b), null);
+  // (5th CartPole run) a re-run of the same settings with other seeds was reported 「更好 84%」 and as the best: it is neither
+  const best = points.filter(p => !p.rerun).reduce((b, p) => (!b || better(metric, b.value, p.value) ? p : b), null);
   const unit = metric.unit ? ' ' + metric.unit : '';
   const name = r.n ? '第 ' + r.n + ' 轮' : '基线';
   const parts = [metric.label + ' ' + fmt(value) + unit];
   if (prev && prev.value !== value) {
     const pct = prev.value ? Math.abs((value - prev.value) / prev.value) * 100 : 0;
-    parts.push((better(metric, prev.value, value) ? '比上一轮好' : '比上一轮差') + (pct >= 1 ? ' ' + Math.round(pct) + '%' : ''));
+    if (r.seedOnly) parts.push('设置没变、只换了种子，和上一轮差 ' + (pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(value - prev.value))) + '，这是种子带来的起伏，不算进步');
+    else parts.push((better(metric, prev.value, value) ? '比上一轮好' : '比上一轮差') + (pct >= 1 ? ' ' + Math.round(pct) + '%' : ''));
   }
   const op = metric.op === '>=' ? '≥' : '≤';
   if (metric.target !== null) {
@@ -54,10 +71,10 @@ function roundReport(state, now = Date.now()) {
     parts.push(met ? '已达到目标 ' + op + ' ' + fmt(metric.target) : '离目标 ' + op + ' ' + fmt(metric.target) + ' 还差 ' + fmt(Math.abs(metric.target - value)));
   }
   const lead = name + '做完了：' + parts.join('，') + '。';
-  const said = clip(r.conclusion && r.conclusion.text, 160);
-  const facts = [name];
+  const said = sentences(r.conclusion && r.conclusion.text, 240);
+  const facts = [name + (r.seedOnly ? ' · 换种子重跑' : '')];
   if (best && best.n !== r.n) facts.push('最好 ' + fmt(best.value) + unit + ' · 第 ' + best.n + ' 轮');
-  else if (points.length > 1) facts.push('目前最好');
+  else if (points.length > 1 && !r.seedOnly) facts.push('目前最好');
   const verdict = Array.isArray(r.verdict) ? r.verdict : [];
   if (verdict.length > 1) facts.push(verdict.filter(x => x && x.pass).length + ' / ' + verdict.length + ' 项达标');
   const seeds = Array.isArray(r.data?.seedRuns) ? r.data.seedRuns.length : 0;

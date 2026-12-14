@@ -411,7 +411,10 @@ class BrowserPane {
       this.tell();
     });
     await this.bar.webContents.loadFile(this.barPage);
-    this.win.show();
+    // A background job (Google Scholar during a survey) opens the window without taking focus from the main window
+    // (6th CartPole run: it came up in front and stayed there).
+    if (focus || typeof this.win.showInactive !== 'function') this.win.show();
+    else this.win.showInactive();
     this.tell();
   }
 

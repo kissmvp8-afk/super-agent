@@ -104,7 +104,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
     rooms.forEach((r, i) => { if (raw[i]) Object.assign(raw[i], { need: r.need, done: r.done }); });
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
       ...(track ? { key: track + '\n' + f.id, now } : {}) });
-    return { id: f.id, level: f.level, name: f.name, template: f.template, ready: f.ready, goal: f.goal, handoff: (f.handoff || '').slice(0, 200),
+    return { id: f.id, level: f.level, name: f.name, template: f.template, ready: f.ready, goal: f.goal, ...(f.virtual ? { virtual: true } : {}), handoff: (f.handoff || '').slice(0, 200),
       ...(officeExperts ? { experts: officeExperts(f.requests).slice(0, 12), ...(gate ? { gate } : {}) } : {}),
       ...(f.pendingReopen ? { reopenTickets: [f.pendingReopen,...(f.reopenQueue || [])].map(t => ({ id:t.id, note:String(t.note).slice(0,160) })) } : {}), ...(steps ? { steps } : {}), ...(f.chat?.length ? { chat: f.chat.slice(-20) } : {}), ...(f.synthesisPending ? { synthesisPending: f.synthesisPending } : {}), state, rooms };
   });

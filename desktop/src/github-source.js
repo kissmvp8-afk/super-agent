@@ -15,13 +15,25 @@ const MAX_COMMENTS = 30;
 let account = null;   // (args) => parsed JSON of `gh api <args>`, or null when GitHub is not set up
 function useAccount(api) { account = typeof api === 'function' ? api : null; }
 
-function githubSource(url) {
+// A file link may point at lines (#L10-L40); the words around a link in a source label ("ppo.yml（CartPole-v1 那段）") say which
+// part of a long file matters (5th CartPole run: the writing floor got the top of ppo.yml, cut before CartPole's section).
+function linesOf(url) {
+  const m = /^#L(\d{1,6})(?:-L(\d{1,6}))?$/.exec(url.hash || '');
+  return m ? { from: Number(m[1]), to: Number(m[2] || m[1]) } : null;
+}
+function focusOf(address, url) {
+  const words = String(address || '').replace(/https?:\/\/\S+/g, ' ').match(/[A-Za-z][A-Za-z0-9_.-]{2,40}/g) || [];
+  return [...new Set(words.filter(w => !/^(?:https?|www|com|github|the|and|for|yml|yaml|json|py)$/i.test(w)))].slice(0, 6);
+}
+function githubSource(url, address = '') {
+  const lines = linesOf(url), focus = focusOf(address, url);
+  const extra = { ...(lines ? { lines } : {}), ...(focus.length ? { focus } : {}) };
   if (url.hostname === 'raw.githubusercontent.com') {
     const parts = url.pathname.split('/').filter(Boolean);
     if (parts.length < 4 || !parts.every(p => GH_NAME.test(p))) throw Error('请提供有效的 GitHub 文件链接');
     const [owner, name, ref, ...rest] = parts;
     return { url: 'https://github.com/' + owner + '/' + name + '/blob/' + parts.slice(2).join('/'), download: 'https://raw.githubusercontent.com/' + parts.join('/'),
-      title: owner + '/' + name + ' ' + rest.join('/'), github: owner + '/' + name, file: { ref, path: rest.join('/') } };
+      title: owner + '/' + name + ' ' + rest.join('/'), github: owner + '/' + name, file: { ref, path: rest.join('/') }, ...extra };
   }
   if (url.hostname !== 'github.com' && url.hostname !== 'www.github.com') return null;
   const parts = url.pathname.split('/').filter(Boolean);
@@ -30,7 +42,7 @@ function githubSource(url) {
   const [owner, name, kind, ref, ...rest] = parts;
   const repo = owner + '/' + name, raw = 'https://raw.githubusercontent.com/' + repo + '/', page = 'https://github.com/' + parts.join('/');
   if (kind === 'blob' && ref && rest.length)
-    return { url: page, download: raw + ref + '/' + rest.join('/'), title: repo + ' ' + rest.join('/'), github: repo, file: { ref, path: rest.join('/') } };
+    return { url: page, download: raw + ref + '/' + rest.join('/'), title: repo + ' ' + rest.join('/'), github: repo, file: { ref, path: rest.join('/') }, ...extra };
   if (!kind || (kind === 'tree' && ref)) {
     const dir = (kind ? ref : 'HEAD') + '/' + (rest.length ? rest.join('/') + '/' : '');
     const [download, ...fallbacks] = README_NAMES.map(n => raw + dir + n);
@@ -97,7 +109,24 @@ async function readGithub(s, { fetcher = fetch, signal } = {}) {
   } catch { file = null; }
   const text = decode(file);
   if (!text) throw Error('GitHub 上的「' + s.github + '」没读到' + (s.file ? '这个文件' : '说明文件') + '（你登录的 GitHub 账号也看不到，可能已改名或没有 README）');
-  return { text: text.slice(0, MAX_TEXT * 2) };
+  return { text: s.file ? fileText(text, s) : text.slice(0, MAX_TEXT * 2) };
 }
 
-module.exports = { githubSource, readGithub, useAccount, README_NAMES };
+// The part of a file worth reading: the linked lines with a little context, else (a file too long to give whole) the stretch
+// around the first line naming a focus word, else its beginning. Line breaks are kept: a config file means nothing flattened.
+function fileText(text, s, limit = 15000) {
+  const all = String(text || '').replace(/\r/g, '').split('\n');
+  if (s.lines) {
+    const a = Math.max(1, s.lines.from - 5), b = Math.min(all.length, Math.max(s.lines.to, s.lines.from) + 5);
+    return ('（' + (s.title || s.github) + ' 第 ' + a + '–' + b + ' 行）\n' + all.slice(a - 1, b).join('\n')).slice(0, limit);
+  }
+  const whole = all.join('\n');
+  if (whole.length <= limit) return whole;
+  const hit = (s.focus || []).map(w => all.findIndex(line => line.toLowerCase().includes(w.toLowerCase()))).filter(i => i >= 0);
+  const start = hit.length ? Math.max(0, Math.min(...hit) - 15) : 0;
+  let out = '', n = start;
+  while (n < all.length && out.length + all[n].length + 1 <= limit) out += all[n++] + '\n';
+  return (start ? '（' + (s.title || s.github) + ' 第 ' + (start + 1) + '–' + n + ' 行，全文 ' + all.length + ' 行）\n' : '') + out;
+}
+
+module.exports = { githubSource, readGithub, useAccount, fileText, README_NAMES };

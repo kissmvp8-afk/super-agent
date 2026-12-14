@@ -37,7 +37,7 @@ test('compare-only roadmaps use the metric they compare; what the chat keeps is 
   const s = { request: 'r', roadmap: { thresholds: [], optimization: { key: 'acc', direction: 'max' } },
     rounds: [{ n: 0, step: 'decided', endedAt: NOW - 1000, data: { metrics: { acc: 0.7 } } }, { n: 1, step: 'decided', endedAt: NOW, comparison: { mean: 0.75 } }] };
   const said = roundReport(s, NOW);
-  assert.equal(said.text, '第 1 轮做完了：acc 0.75，比上一轮好 7%。');
+  assert.equal(said.text, '第 1 轮做完了：准确率 0.75，比上一轮好 7%。');
   assert.equal(said.report.metric.op, '>=');
   assert.equal(said.report.metric.target, null);
   assert.equal(cleanReport({ points: [] }), null);

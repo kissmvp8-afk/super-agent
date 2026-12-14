@@ -5,6 +5,7 @@ const { createHash } = require('node:crypto');
 const { pending } = require('./planning-review');
 const { PROVIDERS } = require('./providers');
 const { goingNeeds } = require('./decision-cards');
+const { plainWords } = require('./plain-words');
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const projectId = (folder) => hash('project\u0000' + String(folder)).slice(0, 16);
 const patrolId = (key) => hash(key).slice(0, 24);
@@ -118,10 +119,12 @@ function districtView(projects, state) {
     places = new Map(),
     planning = new Set(state.planningNow || []);
   function add(id, kind, label, place = {}, extra = {}) {
+    // what the person reads: no [[S1]] / {{F2}} markers, no doubled stops
+    for (const k of ['text', 'words', 'detail', 'why']) if (typeof extra[k] === 'string') extra = { ...extra, [k]: plainWords(extra[k]) };
     items.push({
       id,
       kind,
-      label,
+      label: plainWords(label),
       project: null,
       projectName: '小区',
       floor: null,

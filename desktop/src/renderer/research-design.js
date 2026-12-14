@@ -77,7 +77,10 @@
       state.ethics.isFormalApproval && state.ethics.committee && state.ethics.approvalNumber && state.ethics.protocolVersion;
     // The AI already judged the study: a pane that needs the approval number opens by itself.
     if (draft.openEthics == null && flagged.length && !approved) draft.openEthics = true;
-    const pane = details('伦理批件与资产许可' + (flagged.length && !approved ? ' · 需要正式批件' : ''), draft, 'openEthics');
+    // (6th CartPole run) a pure-simulation study still showed 「伦理批件与资产许可」: when the AI judged nothing needs approval, the
+    // pane is about reused assets, and the approval fields fold away under one line (still there if the person disagrees)
+    const clear = !flagged.length && screen && screen.by !== 'none' && !approved;
+    const pane = details(clear ? '复用资产许可' : '伦理批件与资产许可' + (flagged.length && !approved ? ' · 需要正式批件' : ''), draft, 'openEthics');
     if (screen && screen.by !== 'none')
       pane.append(
         make(
@@ -87,20 +90,22 @@
             (flagged.length ? '。已替你勾选，取消勾选须写明理由。' : '')
         )
       );
+    const ethicsBox = clear ? details('其实涉及人体、动物或敏感数据？展开登记', draft, 'openEthicsFields') : pane;
     for (const [key, label] of [
       ['involvesHuman', '涉及人体受试者'],
       ['involvesAnimal', '涉及实验动物'],
       ['involvesSensitivePersonalData', '涉及敏感个人数据'],
       ['involvesHighRiskAlgorithm', '涉及高风险算法'],
     ])
-      input(pane, label, state, key, { type: 'checkbox' });
-    pane.append(
+      input(ethicsBox, label, state, key, { type: 'checkbox' });
+    ethicsBox.append(
       make('p', '任一项涉及伦理审批时，立项申报意见函不可替代正式伦理批件，须登记审批机构、正式批件号与方案版本。')
     );
-    input(pane, '审批机构', state.ethics, 'committee');
-    input(pane, '正式批件号', state.ethics, 'approvalNumber');
-    input(pane, '批准的方案版本', state.ethics, 'protocolVersion');
-    input(pane, '已取得正式实施批件', state.ethics, 'isFormalApproval', { type: 'checkbox' });
+    input(ethicsBox, '审批机构', state.ethics, 'committee');
+    input(ethicsBox, '正式批件号', state.ethics, 'approvalNumber');
+    input(ethicsBox, '批准的方案版本', state.ethics, 'protocolVersion');
+    input(ethicsBox, '已取得正式实施批件', state.ethics, 'isFormalApproval', { type: 'checkbox' });
+    if (ethicsBox !== pane) pane.append(ethicsBox);
     if (flagged.length) {
       draft.ethicsOverride ??= screen.override?.reason || '';
       input(pane, '如取消了 AI 勾选的项目，请写明理由', draft, 'ethicsOverride');
@@ -126,6 +131,7 @@
   function research(box, { v, api, request, act, state }) {
     const pane = details('立项预审、功效与预注册', state, 'openDesign'),
       audit = v.methodology?.audit || {};
+    if (state.venue == null && v.mockVenue) state.venue = v.mockVenue;
     const venue = select(
       pane,
       '预审轨道',

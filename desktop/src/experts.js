@@ -128,7 +128,7 @@ function measured(rule, d) {
     case 'comparison':
       return d.metrics >= 2;
     case 'sources':
-      return d.independent === true && d.sources?.length > 0;
+      return d.ownWork === true || (d.independent === true && d.sources?.length > 0);
     case 'review':
       return d.reviewed === true;
     default:
@@ -343,19 +343,30 @@ class Experts {
     if (!list.length) return '';
     const problem = list.find((p) => p.problem)?.problem;
     if (problem) throw new Error(problem);
+    // (6th CartPole run) a pure-simulation topic still read IRB, IACUC and the Declaration of Helsinki: a reminder or a piece of
+    // knowledge tied to a situation (human subjects, submission…) is left out where that situation is not in play, as in inspect.
+    const applies = (text) => adviceApplies(text, { goal, template });
+    // a piece of knowledge the goal itself names (「Prompt Injection」) is in play whatever its situation
+    const tokens = [...new Set(String(goal || '').toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}|[\u4e00-\u9fff]{2,}/g) || [])];
+    const named = (text) => tokens.some((w) => String(text || '').toLowerCase().includes(w));
+    const shown = list
+      .map((p) => ({ p, checks: p.checks.filter((c) => c.level === 'must' || applies(c.text)),
+        knowledge: selectKnowledge((p.knowledge || []).filter((k) => applies(k.text) || named(k.text)), goal) }))
+      .filter(({ checks, knowledge }) => checks.length || knowledge.length);
+    if (!shown.length) return '';
     return (
       '\n大堂专家的开工要求。复核时自定义清单须逐项返回 expertChecks 数组，每项为 {id,pass,note}。' +
-      list
+      shown
         .map(
-          (p) =>
+          ({ p, checks, knowledge }) =>
             '\n【' +
             p.name +
             '】\n' +
-            p.checks
+            checks
               .map((c) => p.id + '.' + hash(c.text) + ' ' + (c.level === 'must' ? '必须' : '建议') + ' ' + c.text)
               .join('\n') +
             '\n' +
-            selectKnowledge(p.knowledge, goal)
+            knowledge
               .map((k) => k.text)
               .join('\n') +
             '\n' +

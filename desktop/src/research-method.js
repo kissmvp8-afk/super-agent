@@ -216,7 +216,9 @@ function methodology(state) {
 function ledger(state) {
   return state.rounds.map(r => ({ round: r.n, imported: Boolean(r.imported), status: r.step,
     ...(r.comparison ? { comparison: copy(r.comparison) } : {}),
-    ...(r.method ? { method: copy(r.method) } : {}),
+    // the writing floor read 「第 0 轮 unspecified」 (6th CartPole run): the mode reads as words there
+    ...(r.method ? { method: { ...copy(r.method), ...(r.method.mode ? { mode: ({ explore: '探索性', confirm: '验证性', unspecified: '未声明探索还是验证' })[r.method.mode] || r.method.mode } : {}) } } : {}),
+    ...(r.seedOnly ? { rerun: '设置不变、只换随机种子的复现，不算方法改进' } : {}),
     ...(r.trace ? { trace: { commit: r.trace.commit, seed: r.trace.seed, attempts: r.trace.attempts } } : {}),
     metrics: r.data?.controls?.ok === false ? {} : r.data?.metrics || {}, verdict: r.verdict,
     ...(r.data?.controls ? { controls: { passed: r.data.controls.passed, failed: r.data.controls.failed.length } } : {}),

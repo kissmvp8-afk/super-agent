@@ -511,7 +511,10 @@ function roundValue(r, key, thresholds = []) {
 }
 function figures(experiments, opts = {}) {
   const out = [];
+  const { readableName } = require('./metric-names');
   for (const exp of experiments) {
+    // (6th CartPole run) a paper on one experiment captioned every figure 「研究层 · …」: the room name only tells experiments apart
+    const head = experiments.length > 1 ? exp.name + ' · ' : '';
     for (const t of exp.thresholds) {
       const values = exp.rounds.map((r) => [r.n, roundValue(r, t.key, exp.thresholds)]).filter(([, v]) => v);
       const points = values.map(([n, v]) => [n, v.center]);
@@ -525,7 +528,7 @@ function figures(experiments, opts = {}) {
         out.push({
           kind: 'distribution',
           groups,
-          title: exp.name + ' · ' + (t.label || t.key) + ' · 独立观测、均值与双侧 95% t CI（n=1 时不估区间）',
+          title: head + (t.label || t.key) + ' · 独立观测、均值与双侧 95% t CI（n=1 时不估区间）',
           target: t.target,
           yLabel: [t.key, t.unit].filter(Boolean).join(' / '),
           series: [{ points }],
@@ -535,7 +538,7 @@ function figures(experiments, opts = {}) {
           .filter(([, v]) => v.ci95 != null)
           .map(([n, v]) => [n, v.center - v.ci95, v.center + v.ci95]);
         out.push({
-          title: exp.name + ' · ' + t.label + '（门槛 ' + t.op + ' ' + t.target + ' ' + t.unit + '）',
+          title: head + t.label + '（门槛 ' + t.op + ' ' + t.target + (t.unit ? ' ' + t.unit : '') + '）',
           series: [{ points, ...(band.length >= 2 ? { band } : {}) }],
           target: t.target,
           xLabel: 'Round',
@@ -549,7 +552,7 @@ function figures(experiments, opts = {}) {
         .filter((r) => r.curves?.[key]?.length)
         .map((r) => ({ round: r.n, points: r.curves[key] }));
       for (let i = 0; i < series.length; i += 4)
-        out.push({ title: exp.name + ' · ' + key + ' 曲线', series: series.slice(i, i + 4), yLabel: key });
+        out.push({ title: head + (readableName(key) || key) + ' 曲线', series: series.slice(i, i + 4), yLabel: key });
     }
   }
   return out;

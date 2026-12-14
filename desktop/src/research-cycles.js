@@ -20,7 +20,7 @@ function measured(r) {
 }
 // Only compare complete measurements of the same frozen population. Partial measurements remain in the individual round.
 function comparable(r, protocol) {
-  if (!measured(r)) return false;
+  if (!measured(r) || r.seedOnly) return false;   // a re-run with other seeds is not a candidate for 最好
   return !protocol || covered(r, protocol);
 }
 // Every planned case of the confirmed protocol measured (passed or below), read from the per-case list alone: a run that only

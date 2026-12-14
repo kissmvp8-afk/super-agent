@@ -1037,11 +1037,17 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (dr.DEPTH_TIERS[settings.surveyDepth]?.useDeepResearch === false) return { by: null, quick: true };
       if (settings.surveyEngine === 'papers-only') return { by: null, papersOnly: true };
       const question = dr.questionFor(s.goal, (floors.stairs(s.folder, floors.floorOf(s.folder, s.request)?.id) || ''));
-      if (settings.surveyEngine === 'gemini-member') {
+      // The member engine waits for a paired browser extension. When this computer was never paired, waiting would only pop a
+      // 「请连接扩展」 todo in the middle of the survey (fifth CartPole run): carry on with AI web search and the paper libraries.
+      const unpaired = settings.surveyEngine === 'gemini-member' && !member.status().paired;
+      if (settings.surveyEngine === 'gemini-member' && !unpaired) {
         const safeQuestion = require('./redaction').lessonText(question, 4000);
         return member.begin(s, safeQuestion, settings.surveyDepth === 'deep' ? 'deep' : 'normal');
       }
-      const result = await researchInDepth(question, signal, onStage, { folder: s.folder, request: s.request, stop: () => documents.stop(s.request) });
+      const skipped = unpaired ? [{ by: 'gemini-member', error: '这台电脑没连接 Gemini 会员浏览器扩展，这次改用 AI 联网检索和论文库' }] : [];
+      if (!researchInDepth) return { by: null, tried: skipped };
+      const found = await researchInDepth(question, signal, onStage, { folder: s.folder, request: s.request, stop: () => documents.stop(s.request) });
+      const result = skipped.length ? { ...found, tried: [...skipped, ...(found?.tried || [])] } : found;
       if (!result?.text) return result;
       const text = dr.asMarkdown(s.goal, result);
       const file = path.join(dataDir, 'documents', s.request + '-深度研究.md');
@@ -2144,6 +2150,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const submission = require('./paper-submission');
       currentDoc.submissionOptions = {
         venues: require('./research-mock-review').venues.map(v => [v.id, v.name]),
+        // A paper with no named venue opens on the same track its own review used, not the first venue on the list.
+        defaultVenue: require('./paper-mock-review').venueFor(currentDoc),
         notice: submission.policyNotice, flags: submission.flags, diligence: submission.diligence,
         appealKinds: submission.appealKinds, proofItems: submission.proofItems, redLine: submission.redLine,
         hunks: currentDoc.paper.rebuttal ? require('./paper-rebuttal').changes(currentDoc)

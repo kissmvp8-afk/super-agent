@@ -249,6 +249,8 @@
         opts.append(el('summary', '', plugin.label), label);
         if (plugin.description) opts.append(el('p', 'note', plugin.description));
         const values = savedFields[plugin.id] ||= {};
+        // The roadmap's own groups fill 「计划要测哪些组」, so the person checks names instead of inventing them.
+        if (plugin.id === 'groups' && values.groups == null && rm.groups?.length) values.groups = rm.groups.join(', ');
         for (const field of plugin.uiFields) {
           const row = el('label', 'rs-field'), input = el(field.choices ? 'select' : 'input');
           if (field.choices) {
@@ -556,6 +558,7 @@
       if (r.verdict) for (const t of r.verdict) marks.append(el('span', 'rs-mark' + (t.pass ? ' pass' : ''), (t.pass ? '✓ ' : '✗ ') + t.label + ' ' + num(t.value)));
       else marks.append(el('span', 'muted', v.stepWords[r.step] || r.step));
       if (r.n === v.best) marks.append(el('span', 'rs-best', '目前最好'));
+      if (r.seedOnly) marks.append(el('span', 'muted', '换种子重跑，不比优劣'));
       head.append(marks);
       head.addEventListener('click', () => { if (open) openRounds.delete(r.n); else openRounds.add(r.n); render(); });
       card.append(head);

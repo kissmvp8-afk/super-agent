@@ -56,7 +56,7 @@ function correctEvidence(s, input) {
   const c = s.paper?.sections[s.paper.index];
   if (!c?.proof || c.proof.decision === 'ALLOW' || s.status !== 'waiting') throw new Error('这一章没有待核实的正文');
   if (!scanPromptInjection(input.body).clean) throw Error('PROMPT_INJECTION · 请先清除正文中的隐藏或诱导指令');
-  const body = paper.checkBody(input.body, s.paper.evidence);
+  const body = paper.checkBody(input.body, s.paper.evidence, c.title);
   if (typeof input.title === 'string' && input.title.trim() && input.title.length <= 300) s.paper.title = input.title.trim();
   if (Array.isArray(input.captions) && input.captions.every(t => typeof t === 'string' && t.length <= 300)) c.captions = input.captions.slice(0, 8);
   c.previousBody ||= c.body;
@@ -248,6 +248,9 @@ async function advance(engine, s, signal) {
       sourceList +
       '\n核准实测记录：\n' +
       JSON.stringify(p.evidence.facts) +
+      // (6th CartPole run) every paragraph read 「第 0 轮的 X 为 Y。第 1 轮的 X 为 Y。」: say how a marker reads, and ask for variety
+      (p.evidence.prose && Object.keys(p.evidence.prose).length ? '\n正文里 {{F编号}} 会换成下面这句话（不要再自己重复一遍）：\n' + JSON.stringify(p.evidence.prose).slice(0, 8000) +
+        '\n同一段里别让「第 N 轮的 X 为 Y」一句接一句：几条数可以并进一句比较，或者只引关键的一两条，其余交给结果表。' : '') +
       '\n研究过程与事前/事后记录（AI 判断不当作实测；失效和失败尝试同样保留）：\n' + JSON.stringify(p.evidence.methods || []).slice(0, 16000) +
       '\n研究问题与证据地图：\n' + JSON.stringify(p.evidence.researchNotes || []).slice(0, 12000) +
       '\n上次意见：' +
@@ -291,7 +294,7 @@ async function advance(engine, s, signal) {
         if (!c.previousBody && c.existing?.body) c.previousBody = c.existing.body;
         // Keep the original bytes of an unsafe draft for the blocking verdict, before checkBody trims the text.
         const unsafe = typeof answer.body === 'string' && !scanPromptInjection(answer.body).clean;
-        c.body = unsafe ? answer.body : paper.checkBody(answer.body, p.evidence);
+        c.body = unsafe ? answer.body : paper.checkBody(answer.body, p.evidence, c.title);
         delete c.argument;
         if (answer.argument != null) c.argument = require('./research-method').argument(answer.argument, p.evidence);
         if(Array.isArray(answer.captions)) c.captions=answer.captions.filter(t=>typeof t==='string'&&t.length<=300).slice(0,8);
@@ -307,7 +310,9 @@ async function advance(engine, s, signal) {
           s.request,
           'chapter-' + p.index,
           c.attempt,
-          { sources: paper.refs(c.body), independent: true },
+          // (6th CartPole run) the reviewer let the 实验 chapter through without citations, then the must rule 「结论标明出处」 sent it
+          // back and the writer stuck a [S1] in: a chapter on this project's own measurements cites its facts, not the survey.
+          { sources: paper.refs(c.body), independent: true, ownWork: paper.ownWork(c.title) },
           answer.expertChecks,
         );
         if (assessed) {

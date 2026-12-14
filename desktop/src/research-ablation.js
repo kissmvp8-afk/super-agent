@@ -12,8 +12,9 @@ function measuredSeeds(round, key) {
   const result = new Map();
   if (round?.step !== 'decided' || round.critique?.verdict !== 'ok' || round.expertProblems?.length ||
       round.contractIssues?.length || round.data?.controls?.ok === false || round.seedIgnored || !round.run?.ok || round.trace?.commit !== round.change?.commit) return result;
-  for (const t of [...(round.expertTrials || []).filter(t => t.replicated && t.commit === round.trace.commit && t.comparable !== false),
-    { seed: round.trace.seed, metrics: round.data?.metrics }]) {
+  // a run that trained several seeds itself counts each of them with its own number, not their mean under one seed
+  const own = round.data?.seedRuns?.length > 1 ? round.data.seedRuns : [{ seed: round.trace.seed, metrics: round.data?.metrics }];
+  for (const t of [...(round.expertTrials || []).filter(t => t.replicated && t.commit === round.trace.commit && t.comparable !== false), ...own]) {
     if (Number.isSafeInteger(t.seed) && Number.isFinite(t.metrics?.[key])) result.set(t.seed, t.metrics[key]);
   }
   return result;

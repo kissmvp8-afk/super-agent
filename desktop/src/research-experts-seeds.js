@@ -258,7 +258,9 @@ const RESEARCH_EXPERT_SEEDS = Object.freeze([
     id: "reward-design",
     name: "强化学习奖励设计",
     templates: ["research"],
-    triggers: ["tita", "强化学习", "奖励", "reward", "控制", "仿真", "机器人", "Isaac Lab", "IsaacLab", "MuJoCo", "Sim2Real"],
+    // (5th CartPole run) a standard environment with a fixed reward is not reward design: the expert comes in when the reward
+    // itself is designed or tuned, or for robots and physics simulators, not for any 强化学习 / 奖励 / 控制 / 仿真 in the brief
+    triggers: ["tita", "奖励设计", "奖励函数", "奖励塑形", "分项奖励", "reward shaping", "reward design", "reward function", "机器人", "足式", "Isaac Lab", "IsaacLab", "MuJoCo", "Sim2Real"],
     checks: [
       { level: "must", text: "提供奖励指标或训练曲线", rule: "reward" },
       { level: "advice", text: "【硬红线】同步给出与奖励解耦的真实任务指标（如成功率、跟踪误差、能耗、跌倒率或安全违约率），核查是否存在 Reward Hacking" },

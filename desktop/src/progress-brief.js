@@ -56,7 +56,7 @@ function buildProgressBriefHtml({ projectName, floorName = '研究层', goal, st
     const badge = passed === true ? '<span class="badge ok">已达标</span>' : passed === false ? '<span class="badge warn">未达标</span>' : '<span class="badge">待测</span>';
     return `<tr>
       <td>${escapeHtml(t.label || t.key)}</td>
-      <td class="num">${escapeHtml(fmtOp(t.op) + ' ' + fmtNum(t.target) + (t.unit || ''))}</td>
+      <td class="num">${escapeHtml(fmtOp(t.op) + ' ' + fmtNum(t.target) + (t.unit ? ' ' + t.unit : ''))}</td>
       <td class="num">${escapeHtml(fmtNum(measured) + (Number.isFinite(measured) && t.unit ? t.unit : ''))}</td>
       <td>${badge}</td>
     </tr>`;

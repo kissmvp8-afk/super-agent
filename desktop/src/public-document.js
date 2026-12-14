@@ -60,6 +60,13 @@ function readOfficial(address, redirects = 0, full = false, signal) {
   const keys = [...url.searchParams.keys()];
   if (keys.some((k) => /password|passwd|token|signature|secret|api.?key|credential/i.test(k)))
     throw new Error('请选择不带账号或密钥的公开文档链接');
+  // (6th CartPole run) a GitHub link read anywhere (writing floor, review prompts, survey platforms) gave the web page —
+  // 「Skip to content Navigation Menu…」 — not the file. A repository, folder or file link reads GitHub's plain-text copy instead.
+  if (redirects === 0 && (url.hostname === 'github.com' || url.hostname === 'www.github.com')) {
+    let source = null;
+    try { source = require('./github-source').githubSource(url, ''); } catch { source = null; }
+    if (source?.download && source.download !== source.url) return readGithubCopy(source, full, signal, url.href);
+  }
   return new Promise((resolve, reject) => {
     const req = https.get(
       url,
@@ -133,5 +140,19 @@ function readOfficial(address, redirects = 0, full = false, signal) {
     req.on('close', () => clearTimeout(timer));
     req.on('error', reject);
   });
+}
+// The plain-text copy of a GitHub source; the web page only when no copy opens.
+async function readGithubCopy(source, full, signal, page) {
+  const { fileText } = require('./github-source');
+  for (const link of [source.download, ...(source.fallbacks || [])]) {
+    try {
+      const doc = await readOfficial(link, 0, true, signal);
+      const text = source.file ? fileText(doc.body ? doc.body.toString('utf8') : doc.text, source) : doc.text;
+      return full ? { ...doc, text } : text;
+    } catch (error) {
+      if (signal?.aborted || error?.retryable) break;
+    }
+  }
+  return readOfficial(page, 1, full, signal);
 }
 module.exports = { readOfficial, pdfText, smartSliceDocument, MAX_PDF };
