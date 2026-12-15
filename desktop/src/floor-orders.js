@@ -27,7 +27,7 @@ class FloorOrders {
     this.work = new Map();
   }
   async prepare(s, key, kind, details, { filesNeeded = false, signal, runnerKind = 'runner' } = {}) {
-    const f = this.floors.floorOf(s.folder, s.request);
+    const f = this.floors.floorOf(s.folder, s.forkOf?.parent || s.request);
     if (!f) throw Error('找不到执行单所在的楼层');
     const orders = (f.orders ??= {});
     // What the person added with 「带着补充再试」 belongs to this order too (2026-12-11 实测: the note reached the code step
@@ -73,12 +73,22 @@ class FloorOrders {
     this.floors.save();
     return orders[key];
   }
-  async run(s, order, fn) {
-    const f = this.floors.floorOf(s.folder, s.request);
-    return this.exclusive(s.folder, f.id, async () => {
-      // The runner is chosen again for every run (2026-11-30: an order prepared on 11-29 kept DeepSeek without its level, so when
-      // DeepSeek failed the step went to Claude instead of the fast, cheap one): the roles and who can work now may have changed.
-      try { order.runner = this.offices.job(order.runnerKind || 'runner'); } catch { /* none free now: the one chosen before stays */ }
+  async run(s, order, fn, options = {}) {
+    const f = this.floors.floorOf(s.folder, s.forkOf?.parent || s.request);
+    if (!f) throw Error('找不到执行单所在的楼层');
+    const override = options && typeof options === 'object'
+      ? (options.jobOverride !== undefined ? options.jobOverride : (options.provider ? options : null))
+      : null;
+    const lockKey = f.id + ':' + (order.key || s.request);
+    return this.exclusive(s.folder, lockKey, async () => {
+      // Respect explicit jobOverride (chapter/branch difficulty & effort routing); otherwise choose the runner fresh for this run.
+      if (override && override.provider) {
+        order.runner = { ...override };
+      } else {
+        // The runner is chosen again for every run (2026-11-30: an order prepared on 11-29 kept DeepSeek without its level, so when
+        // DeepSeek failed the step went to Claude instead of the fast, cheap one): the roles and who can work now may have changed.
+        try { order.runner = this.offices.job(order.runnerKind || 'runner'); } catch { /* none free now: the one chosen before stays */ }
+      }
       order.status = 'working';
       delete order.problem;
       f.runnerOrder = order.key;
@@ -97,7 +107,7 @@ class FloorOrders {
         order.problem = words(e.message);
         throw e;
       } finally {
-        delete f.runnerOrder;
+        if (f.runnerOrder === order.key) delete f.runnerOrder;
         this.floors.save();
         this.changed(s.folder);
       }

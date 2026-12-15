@@ -1724,6 +1724,19 @@
     renderTeamCard();
     if (lastItems) renderMessages(floorItems(lastItems));
   }
+  let swarmSetting = false;
+  async function setSwarmCount(request, n) {
+    if (!request || !api.setSwarm || swarmSetting) return;
+    swarmSetting = true;
+    try {
+      await api.setSwarm(request, n);
+      await loadFloors();
+    } catch (error) {
+      if (ui.error) ui.error.textContent = plainError(error);
+    } finally {
+      swarmSetting = false;
+    }
+  }
   function renderSwarmOverview() {
     const slot = $('swarm-overview-slot');
     if (!slot) return;
@@ -1757,21 +1770,66 @@
 
     const list = el('div', 'swarm-ov-list');
     for (const { f, sv } of rows) {
-      const btn = el('button', 'swarm-ov-row s-' + (sv.status || 'armed') + (selectedFloor === f.id ? ' on' : ''));
-      btn.type = 'button';
-      btn.title = '点一下进入 ' + f.level + 'F ' + f.name + ' 查看详情' + (sv.cost?.detail ? '（' + sv.cost.detail + '）' : '');
-      btn.addEventListener('click', () => selectFloor(f.id));
+      const row = el('div', 'swarm-ov-row s-' + (sv.status || 'armed') + (selectedFloor === f.id ? ' on' : ''));
+      row.setAttribute('role', 'button');
+      row.tabIndex = 0;
+      const adjTip = Array.isArray(sv.adjustments) && sv.adjustments.length
+        ? ' · ' + sv.adjustments.map(a => a?.text).filter(Boolean).join('；') : '';
+      row.title = '点一下进入 ' + f.level + 'F ' + f.name + ' 查看详情' + (sv.cost?.detail ? '（' + sv.cost.detail + '）' : '') + adjTip;
+      row.addEventListener('click', event => {
+        if (event.target.closest && event.target.closest('.fs-swarm-ctrl')) return;
+        selectFloor(f.id);
+      });
+      row.addEventListener('keydown', event => {
+        if (event.target !== row) return;
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectFloor(f.id); }
+      });
 
       const top = el('div', 'swarm-ov-row-top');
       const fl = el('span', 'swarm-ov-floor');
       fl.append(document.createTextNode(f.level + 'F ' + f.name), el('span', 'swarm-ov-scope', sv.scope || ''));
+      const right = el('span', 'fs-swarm-right');
       const pill = el('span', 'swarm-ov-pill', window.FloorSteps?.swarmStat ? window.FloorSteps.swarmStat(sv)
         : (sv.status === 'active' ? sv.active + ' / ' + sv.limit + ' 路并行' : sv.limit + ' 路待命'));
-      top.append(fl, pill);
-      btn.append(top);
+      right.append(pill);
 
-      if (sv.summary) btn.append(el('span', 'swarm-ov-summary', sv.summary + (sv.capReason ? ' · ' + sv.capReason : '')));
-      if (sv.cost?.short) btn.append(el('span', 'swarm-ov-cost', '消耗：' + sv.cost.short));
+      const reqId = sv.request || f.steps?.request || null;
+      if (reqId && api.setSwarm && sv.status !== 'done' && sv.status !== 'unsupported') {
+        const cur = Math.max(2, Math.min(6, Number(sv.asked) || Number(sv.limit) || 3));
+        const ctrl = el('span', 'fs-swarm-ctrl');
+        ctrl.setAttribute('role', 'group');
+        ctrl.setAttribute('aria-label', '调整 ' + f.name + ' 并行路数');
+        const makeBtn = (label, cls, nextN, disabled, ariaLabel, tipText) => {
+          const b = el('button', 'fs-swarm-btn ' + cls, label);
+          b.type = 'button';
+          b.disabled = disabled;
+          b.setAttribute('aria-label', ariaLabel);
+          b.title = tipText;
+          b.addEventListener('click', e => {
+            e.stopPropagation();
+            void setSwarmCount(reqId, nextN);
+          });
+          return b;
+        };
+        ctrl.append(
+          makeBtn('−', 'is-step', cur - 1, cur <= 2, '减少一路并行', cur <= 2 ? '最少 2 路并行' : '改为 ' + (cur - 1) + ' 路并行'),
+          el('span', 'fs-swarm-num', cur + '路'),
+          makeBtn('+', 'is-step', cur + 1, cur >= 6, '增加一路并行', cur >= 6 ? '最多 6 路并行' : '改为 ' + (cur + 1) + ' 路并行'),
+          makeBtn('单路', 'is-off', 0, false, '关闭并行，改回单路', '关闭并行，改回单路'),
+        );
+        right.append(ctrl);
+      }
+
+      top.append(fl, right);
+      row.append(top);
+
+      if (sv.summary) row.append(el('span', 'swarm-ov-summary', sv.summary + (sv.capReason ? ' · ' + sv.capReason : '')));
+      const firstAdj = Array.isArray(sv.adjustments) ? sv.adjustments.find(a => a && typeof a.text === 'string' && a.text.trim()) : null;
+      if (firstAdj) {
+        const kind = ['quota', 'cap', 'slot', 'budget', 'fallback'].includes(firstAdj.kind) ? firstAdj.kind : 'cap';
+        row.append(el('p', 'fs-swarm-adj k-' + kind, firstAdj.text));
+      }
+      if (sv.cost?.short) row.append(el('span', 'swarm-ov-cost', '消耗：' + sv.cost.short));
 
       const lanes = Array.isArray(sv.lanes) ? sv.lanes.slice(0, 6) : [];
       if (lanes.length) {
@@ -1783,9 +1841,9 @@
           chip.append(cDot, el('span', 'swarm-ov-chip-txt', lane.label + (lane.detail ? ' · ' + lane.detail : '')));
           chips.append(chip);
         }
-        btn.append(chips);
+        row.append(chips);
       }
-      list.append(btn);
+      list.append(row);
     }
     card.append(head, list);
     slot.replaceChildren(card);
@@ -1804,6 +1862,13 @@
       floorStepsView = window.FloorSteps.mount($('floor-steps-slot'));
       // a stuck or waiting step whose request is not in the conversation: open that request's own view
       floorStepsView.el.addEventListener('floor-steps:open', e => { if (e.detail?.request) { e.preventDefault(); void openById(e.detail.request); } });
+      floorStepsView.el.addEventListener('floor-steps:swarm-set', e => {
+        const req = e.detail?.request;
+        const n = e.detail?.n;
+        if (!req || !Number.isInteger(n)) return;
+        e.preventDefault();
+        void setSwarmCount(req, n);
+      });
     }
     const f = state.project && !atHome ? pickedFloor() : null;
     const scroller = ui.chatScroll || $('chat-scroll');

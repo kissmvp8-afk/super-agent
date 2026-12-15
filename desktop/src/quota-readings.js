@@ -58,6 +58,16 @@ class QuotaReadings {
     return entry.pending;
   }
 
+  readFresh(id, minIntervalMs = 30000) {
+    const entry = this.#entries.get(id);
+    if (entry?.pending) return entry.pending;
+    if (!entry?.result) return this.read(id);
+    if (entry.result.status !== 'ok') return Promise.resolve(entry.result);
+    const interval = Number.isFinite(minIntervalMs) && minIntervalMs >= 0 ? minIntervalMs : 30000;
+    if (this.now() - entry.at >= interval) return this.read(id, true);
+    return Promise.resolve(entry.result);
+  }
+
   forRouting(ids) {
     const out = {};
     for (const id of ids) {
@@ -77,7 +87,9 @@ class QuotaReadings {
   }
 
   low(id) {
-    const w = tightestWindow(this.#entries.get(id)?.result, this.now());
+    const entry = this.#entries.get(id);
+    if (!entry || (Number.isFinite(entry.at) && this.now() - entry.at > STALE_MS)) return null;
+    const w = tightestWindow(entry.result, this.now());
     if (!w || 100 - w.usedPercent >= THROTTLE_BELOW) return null;
     return { left: 100 - w.usedPercent, resetsAt: w.resetsAt, label: w.label };
   }

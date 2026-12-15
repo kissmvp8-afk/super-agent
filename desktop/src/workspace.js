@@ -78,8 +78,11 @@ class Workspace {
   // Run git on this work copy (or, with workTree, on a module's lane). raw: resolve {code, stdout} instead of failing on a non-zero exit
   // (merge-tree says "conflict" that way).
   git(args, { env = {}, buffer = false, workTree = this.files, raw = false, maxBuffer = 256 * 1024 * 1024 } = {}) {
-    fs.mkdirSync(this.hooks, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(this.gitConfig, '', { mode: 0o600 });   // always empty, whatever was there
+    if (!fs.existsSync(this.hooks)) fs.mkdirSync(this.hooks, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(this.gitConfig)) {
+      try { fs.writeFileSync(this.gitConfig, '', { mode: 0o600, flag: 'wx' }); }
+      catch (e) { if (e?.code !== 'EEXIST') throw e; }
+    }
     const full = ['--git-dir=' + this.gitDir, '--work-tree=' + workTree, '-c', 'core.hooksPath=' + this.hooks, ...IDENTITY, ...args];
     return new Promise((resolve, reject) => {
       execFile(this.gitPath, full, { env: { ...this.env, ...env }, cwd: this.root, windowsHide: true, maxBuffer,
@@ -353,16 +356,23 @@ class Workspace {
   // it was there) and never applied.
   placeBoard(folder, live) {
     if (!live || typeof live.board !== 'string' || typeof live.inbox !== 'string') return;
-    const exclude = path.join(this.gitDir, 'info', 'exclude');
-    try {
-      const lines = fs.readFileSync(exclude, 'utf8').split(/\r?\n/);
-      if (!lines.includes('/.super-agent-board/')) fs.appendFileSync(exclude, '/.super-agent-board/\n');
-    } catch { /* made with EXCLUDE already, or no work copy yet */ }
+    if (!this._boardExcluded) {
+      const exclude = path.join(this.gitDir, 'info', 'exclude');
+      try {
+        const raw = fs.readFileSync(exclude, 'utf8');
+        const lines = raw.split(/\r?\n/);
+        if (!lines.includes('/.super-agent-board/')) {
+          const prefix = raw.length && !raw.endsWith('\n') ? '\n' : '';
+          fs.appendFileSync(exclude, prefix + '/.super-agent-board/\n');
+        }
+        this._boardExcluded = true;
+      } catch { /* made with EXCLUDE already, or no work copy yet */ }
+    }
     const root = path.join(folder, '.super-agent-board');
     fs.mkdirSync(root, { recursive: true });
     for (const [name, text] of [['board.md', live.board], ['inbox.md', live.inbox]]) {
       const target = path.join(root, name);
-      const temp = target + '.tmp';
+      const temp = target + '.' + process.pid + '.' + crypto.randomBytes(4).toString('hex') + '.tmp';
       fs.writeFileSync(temp, text, { mode: 0o600 });
       fs.renameSync(temp, target);   // the AI never reads half a file
     }

@@ -517,9 +517,9 @@ class Research extends FloorRuns {
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, surveyDesign = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
-    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', swarmFor = null, maxParallelFor = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', swarmFor = null, maxParallelFor = null, pickBranchJob = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
     super();
-    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, swarmFor, maxParallelFor, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, swarmFor, maxParallelFor, pickBranchJob, template, now, pollMs });
     // A branch of a forked round (research-fork.js) is not on any floor: it never asks or notifies the user itself. Its changes show
     // as a change of its main line (whose round.fork.children carry its progress).
     this._branches = new Map();
@@ -775,7 +775,8 @@ class Research extends FloorRuns {
       .find(id => id && id !== canonicalAuthor && (!cfg?.allow || cfg.allow(id)));
     if (!by) throw new ResearchError('当前没有另一家可用 AI，预审可记录理由后跳过');
     const model=cfg?.modelFor?.(by);
-    const output=await this.runAI(by,prompt,{mode:'plan',model,level:'hard',signal,
+    const output=await this.runAI(by,prompt,{mode:'plan',model,level:'hard',signal,rootRequest:state.forkOf?.parent || state.request,
+      ...(canonicalAuthor ? { excludeProviders: [canonicalAuthor] } : {}),
       activity:{folder:state.folder,request,step:'mock-review',name:'立项模拟预审'},purpose:'立项模拟预审'});
     signal?.throwIfAborted();
     const review=mock.parseMockReview(typeof output==='string'?output:(output?.output || output?.tail),venueId);
@@ -1168,18 +1169,49 @@ class Research extends FloorRuns {
     await this.publications.wait(request);
   }
 
+  _reclaimOrphanSeedSlots(state) {
+    if (!this.machineStore || !this.machines) return;
+    const prefix = state.request + '#seed-';
+    const round = state.rounds?.at(-1);
+    const willResumeBatch = state.status === 'running' && round?.step === 'run' && Array.isArray(round.run?.batch);
+    const liveKeys = new Set(
+      willResumeBatch
+        ? round.run.batch.filter(it => it.job && !it.data && !it.failed).map(it => prefix + it.seed)
+        : [],
+    );
+    const machines = typeof this.machineStore.list === 'function'
+      ? this.machineStore.list()
+      : (state.machine ? [this.machineStore.get(state.machine)].filter(Boolean) : []);
+    let dirty = false;
+    for (const m of machines) {
+      const heldKeys = new Set();
+      for (const slot of m.slots || []) if (slot.busy?.request?.startsWith(prefix)) heldKeys.add(slot.busy.request);
+      for (const q of m.queue || []) if (q.request?.startsWith(prefix)) heldKeys.add(q.request);
+      for (const key of heldKeys) {
+        if (liveKeys.has(key)) continue;
+        this.machines.release(m, key);
+        const seed = Number(key.slice(prefix.length));
+        const item = Array.isArray(round?.run?.batch) ? round.run.batch.find(it => it.seed === seed) : null;
+        if (item?.claimed) { delete item.claimed; dirty = true; }
+      }
+    }
+    if (dirty) this.save(state);
+  }
+
   async restore(folder, request, { jointRunning, projectAvailable }) {
     const state = this.get(request);
     if (!state && fs.existsSync(this.file(request))) throw new ResearchError('这条研究记录暂时读不到，请核对本地台账');
     if (!state || state.folder !== folder || state.request !== request) return;
+    this._reclaimOrphanSeedSlots(state);
     if (state.publicationPending) return this._publish(state);
     if (state.status === 'done') return;
 
     if (state.status !== 'stopped') this.recoverEvidence(state);
     const round = state.rounds.at(-1);
     const transfer = state.pivotTransfer && !state.pivotTransfer.floor;
+    const activeBatch = Boolean(round?.step === 'run' && Array.isArray(round.run?.batch) && round.run.batch.some(it => it.job && !it.data && !it.failed));
     if ((state.evidenceReview && state.status !== 'stopped' && state.ask?.kind !== 'stuck') || round?.publishingOffice || state.resumeAfterDecision || state.pivot?.status === 'judging' || jointRunning ||
-        state.waitingSlot || (state.status === 'running' && (round?.step === 'fork' || (round?.step === 'run' && round.run?.job)))) {
+        state.waitingSlot || (state.status === 'running' && (round?.step === 'fork' || (round?.step === 'run' && (round.run?.job || activeBatch))))) {
       await this.start(request);
     } else if (state.status === 'running') {
       // An interrupted AI turn has no confirmed result. Leave it for an explicit retry.
@@ -1386,12 +1418,68 @@ class Research extends FloorRuns {
     return parts.filter(Boolean).join('\n\n');
   }
 
+  _stepAttempt(stepId, round) {
+    if (!round) return 1;
+    if (stepId === 'change') return (round.returns || 0) + (round.fixes || 0) + 1;
+    if (stepId === 'review') return (round.returns || 0) + 1;
+    if (stepId === 'analyze' || stepId === 'critique') return (round.critiques || 0) + 1;
+    return 1;
+  }
+
+  _pickBranch(state, round, stepId, { author = null, exclude = [], defaultJob = null } = {}) {
+    if (typeof this.pickBranchJob !== 'function') return null;
+    if (!['change', 'review', 'analyze', 'critique'].includes(stepId)) return null;
+    const attempt = this._stepAttempt(stepId, round);
+    const picked = this.pickBranchJob({
+      state,
+      round,
+      stepId,
+      plan: round?.plan || null,
+      author,
+      attempt,
+      exclude,
+      defaultJob,
+    });
+    if (!picked || typeof picked !== 'object') return null;
+    if (picked.provider && exclude.includes(canonical(picked.provider))) {
+      const { provider: _drop, model: _dropModel, spreadFrom: _dropSpread, ...rest } = picked;
+      return Object.keys(rest).length ? rest : null;
+    }
+    return picked;
+  }
+
   async _ai(stepId, prompt, { cwd = null, signal, state, job, ...opts }) {
     const s = templates.step(this.template, stepId);
     const round=state.rounds.at(-1);
     const author = canonical(stepId === 'review' ? round?.change?.by : stepId === 'critique' ? round?.conclusion?.by : null);
-    let { maker, checker, model,substitution,level } = job?{maker:job.provider,model:job.model,level:job.level}:this.who(author,stepId);
+    const exclude = s.who === 'checker' && author ? [author] : [];
+    const attempt = this._stepAttempt(stepId, round);
+    let { maker, checker, model,substitution,level } = job?{maker:job.provider,model:job.model,level:job.level}:(this.who(author,stepId) || {});
     let provider = s.who === 'checker' ? checker : maker;
+    let effort = job?.effort;
+    let difficulty = job?.difficulty;
+    let reason = job?.reason;
+    let spreadFrom = job?.spreadFrom;
+    if (!job?._picked) {
+      const defaultLevel = level || (s.who === 'checker' ? 'hard' : undefined);
+      const defaultJob = { provider, model: model ?? null, ...(defaultLevel ? { level: defaultLevel } : {}) };
+      const picked = this._pickBranch(state, round, stepId, { author: author || null, exclude, defaultJob });
+      if (picked) {
+        if (picked.provider && !exclude.includes(canonical(picked.provider))) {
+          if (picked.provider !== provider && !picked.spreadFrom && provider) spreadFrom = provider;
+          provider = picked.provider;
+          if (picked.model !== undefined) model = picked.model;
+          else if (picked.provider !== defaultJob.provider) model = undefined;
+        } else if (!picked.provider && picked.model !== undefined) {
+          model = picked.model;
+        }
+        if (picked.level) level = picked.level;
+        if (picked.effort) effort = picked.effort;
+        if (picked.difficulty) difficulty = picked.difficulty;
+        if (picked.reason) reason = picked.reason;
+        if (picked.spreadFrom) spreadFrom = picked.spreadFrom;
+      }
+    }
     if (s.who === 'checker' && author && canonical(provider) === author) throw new ResearchError('需要连接另一家 AI 独立复核本轮结果');
     if (!provider) throw new ResearchError('还没有连上能用的 AI，请先在「AI 助手」里连接');
     const mode = s.mode === 'write' ? 'write' : s.mode === 'look' ? 'review' : 'plan';
@@ -1469,16 +1557,35 @@ class Research extends FloorRuns {
     } else if (checksLiterature) {
       prompt += '\n如果缺少某项文献或对照会改变研究方向或下一轮训练，在 evidenceGap 写明要查的问题；不影响决策的小疑问留在说明里。';
     }
-    const exclude = s.who === 'checker' && author ? [author] : [];
-    const relayCfg = this.relay ? this.relay({ exclude, level: s.who === 'checker' ? 'hard' : level }) : { candidates: [], allow: () => false };
+    const effectiveLevel = ['light', 'normal', 'hard'].includes(level) ? level : (s.who === 'checker' ? 'hard' : undefined);
+    const rootRequest = state.forkOf?.parent || state.request;
+    const relayCfg = this.relay ? this.relay({ exclude, level: effectiveLevel }) : { candidates: [], allow: () => false };
     const run=async()=>{
       const out=await runWithRelay({provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
-        run:pid=>this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},
-          purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:pid===provider?model:relayCfg.modelFor?.(pid),
-          ...(['light','normal','hard'].includes(s.who==='checker'?'hard':level)?{level:s.who==='checker'?'hard':level}:{})})
-          // A reading step (路线图、复核、结论、挑毛病) that hands back no marked report did not do the step: the next AI takes over, as on
-          // the survey and writing floors. The change step edits files, so a half-done edit is not handed to another AI.
-          .then(r=>mode!=='write' && MARKS[stepId] ? requireReport(r,MARKS[stepId][1].slice(0,-3),pid) : r),
+        run:pid=>{
+          const usedModel = pid === provider ? model : relayCfg.modelFor?.(pid);
+          const usedEffort = pid === provider ? effort : undefined;
+          if (round) {
+            round.runInfo = {
+              step: stepId,
+              provider: pid,
+              ...(usedModel ? { model: usedModel } : {}),
+              ...(effectiveLevel ? { level: effectiveLevel } : {}),
+              ...(usedEffort ? { effort: usedEffort } : {}),
+              ...(difficulty ? { difficulty } : {}),
+              ...(reason ? { reason } : {}),
+              ...(spreadFrom || pid !== provider ? { spread: true } : {}),
+              ...(attempt >= 2 ? { escalated: true } : {}),
+            };
+            this.save(state);
+          }
+          return this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},
+            purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:usedModel,rootRequest,
+            ...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{})})
+            // A reading step (路线图、复核、结论、挑毛病) that hands back no marked report did not do the step: the next AI takes over, as on
+            // the survey and writing floors. The change step edits files, so a half-done edit is not handed to another AI.
+            .then(r=>mode!=='write' && MARKS[stepId] ? requireReport(r,MARKS[stepId][1].slice(0,-3),pid) : r);
+        },
         onRelay:info=>{this._log(state,{who:info.to,step:stepId,text:info.from+' 这次用不了（'+String(info.reason||'').slice(0,60)+'），已自动交由 '+info.to+' 接着做（'+s.name+'）'+(info.detail?'。它自己报的错：'+info.detail.slice(0,200):'')});this.save(state);}});
       if(out.provider!==provider){provider=out.provider;model=relayCfg.modelFor?.(provider);}
       return out.result;};
@@ -1522,7 +1629,10 @@ class Research extends FloorRuns {
       this.save(state);
       throw new AwaitingLiterature();
     }
-    if (output && Object.hasOwn(output, 'model')) model = output.model;
+    if (output && Object.hasOwn(output, 'model')) {
+      model = output.model;
+      if (round?.runInfo && model) round.runInfo.model = model;
+    }
     return { output: report.clean, provider,model, receipts, choices, ...(substitution?{substitution}:{}) };
   }
 
@@ -1544,7 +1654,8 @@ class Research extends FloorRuns {
       let r = null;
       try {
         const out = await this.runAI(pid, prompt, { activity: { folder: state.folder, request: state.request, step: 'roadmap', name: '核对文献依据' },
-          purpose: path.basename(state.folder) + ' · 核对文献依据', mode: 'plan', signal, model: cfg.modelFor?.(pid), level: 'hard' });
+          purpose: path.basename(state.folder) + ' · 核对文献依据', mode: 'plan', signal, model: cfg.modelFor?.(pid), level: 'hard', rootRequest: state.forkOf?.parent || state.request,
+          ...(author && pid !== author ? { excludeProviders: [author] } : {}) });
         const text = typeof out === 'string' ? out : out?.output || out?.tail || '';
         try { r = JSON.parse(text.trim()); } catch { const m = text.match(/\{[\s\S]*\}/); try { r = m && JSON.parse(m[0]); } catch { r = null; } }
       } catch (e) { if (e?.aborted || signal?.aborted) throw e; continue; }
@@ -1667,12 +1778,34 @@ class Research extends FloorRuns {
         const order=await this.manager.orders.prepare(state,[state.request,r.n,r.returns,r.critiques,r.fixes].join('-'),'algorithm',
           JSON.stringify({plan:r.plan,files:names,train:state.roadmap.train,eval:state.roadmap.eval,problems:r.problems,
             ...(r.plan?.newSeed && Number.isInteger(r.nextSeed) ? {seed:r.nextSeed} : {})}),{filesNeeded:true,signal,runnerKind:'coder'});
+        const defaultRunner = order.runner
+          ? { provider: order.runner.provider, model: order.runner.model ?? null, ...(order.runner.level ? { level: order.runner.level } : {}) }
+          : (() => { const w = this.who(null, 'change') || {}; return { provider: w.maker, model: w.model ?? null, ...(w.level ? { level: w.level } : {}) }; })();
+        const picked = this._pickBranch(state, r, 'change', { author: null, exclude: [], defaultJob: defaultRunner });
+        const overrideProvider = picked?.provider || defaultRunner.provider;
+        const overrideModel = picked
+          ? (picked.model !== undefined ? picked.model : (picked.provider && picked.provider !== defaultRunner.provider ? undefined : defaultRunner.model))
+          : undefined;
+        const overrideLevel = picked?.level || defaultRunner.level;
+        const jobOverride = picked && overrideProvider
+          ? { provider: overrideProvider, ...(overrideModel !== undefined ? { model: overrideModel } : {}), ...(overrideLevel ? { level: overrideLevel } : {}), ...(picked.effort ? { effort: picked.effort } : {}) }
+          : null;
         report=await this.manager.orders.run(state,order,async(job,instructions)=>{
-          const output=await this._ai('change',prompt+instructions+'\n允许改动的文件：'+JSON.stringify(order.files),{cwd:snapshot,signal,state,job});
+          const enriched = picked
+            ? {
+                ...job,
+                ...(picked.effort ? { effort: picked.effort } : {}),
+                ...(picked.difficulty ? { difficulty: picked.difficulty } : {}),
+                ...(picked.reason ? { reason: picked.reason } : {}),
+                ...(picked.spreadFrom || (picked.provider && defaultRunner.provider && picked.provider !== defaultRunner.provider) ? { spreadFrom: picked.spreadFrom || defaultRunner.provider } : {}),
+                _picked: true,
+              }
+            : { ...job, _picked: true };
+          const output=await this._ai('change',prompt+instructions+'\n允许改动的文件：'+JSON.stringify(order.files),{cwd:snapshot,signal,state,job:enriched});
           signal.throwIfAborted();
           await require('./floor-orders').applyFiles(snapshot,ws.files,order.files,between(output.output,MARKS.change).files);
           return output;
-        });
+        }, jobOverride ? { jobOverride } : undefined);
       } finally{this.discard(snapshot);}
     } else report=await this._ai('change',prompt,{cwd:ws.files,signal,state});
     const {output,provider,model}=report;
@@ -2073,6 +2206,17 @@ class Research extends FloorRuns {
   async _forkWait(state, signal) {
     const r = state.rounds.at(-1);
     const kids = r.fork.children;
+    const syncChild = (c, last) => {
+      if (!last) return;
+      if (last.step) c.step = last.step;
+      if (last.runInfo && typeof last.runInfo === 'object') {
+        const info = last.runInfo;
+        for (const k of ['provider', 'model', 'level', 'effort', 'difficulty', 'reason', 'spread', 'escalated']) {
+          if (info[k] !== undefined && info[k] !== null && info[k] !== '') c[k] = info[k];
+          else delete c[k];
+        }
+      }
+    };
     try {
       for (;;) {
         signal.throwIfAborted();
@@ -2083,18 +2227,21 @@ class Research extends FloorRuns {
           if (c.done || c.failed) continue;
           const s = this.get(c.id);
           const last = s?.rounds.at(-1);
+          syncChild(c, last);
           if (!s) c.failed = '分支记录不见了';
           else if (last && last.n === r.n && last.step === 'decided') c.done = true;
           else if (this.running(c.id)) pending++;
-          else if (s.status === 'waiting' && s.ask) c.failed = s.ask.words || '卡住了';
-          else { this.start(c.id); pending++; }
+          else if (s.status === 'waiting') c.failed = s.ask?.words || '分支等待外部条件，无法自动继续';
+          else if (!c.started) { c.started = true; this.start(c.id); pending++; }
+          else if ((c.restarts || 0) >= 2) c.failed = '分支多次重启仍未推进，已中止';
+          else { c.restarts = (c.restarts || 0) + 1; this.start(c.id); pending++; }
         }
         this.save(state);
         if (!pending) break;
         await pause(this.pollMs, signal);
       }
     } catch (error) {
-      for (const c of kids) this.stop(c.id);
+      await Promise.allSettled(kids.map(c => this.pause(c.id)));
       throw error;
     }
     const chosenId = await this._adoptFork(state, r, signal);
@@ -2160,7 +2307,12 @@ class Research extends FloorRuns {
   // restart: the jobs are saved under r.run.batch and polled again. A seed that fails sends the rest back to one-at-a-time runs.
   async _runBatch(state, r, machine, ws, signal, maxFixes) {
     const slots = this.machineStore.get(machine.id)?.slots?.length || 1;
-    const cap = seedBatch.capacity(machine, slots, this._swarm(state));
+    const computeCap = () => {
+      const sw = this._swarm(state);
+      if (!Number.isInteger(sw) || sw < 2) return 1;
+      return seedBatch.capacity(machine, slots, sw);
+    };
+    let cap = computeCap();
     const extraKey = seed => state.request + '#seed-' + seed;
     let train = state.roadmap.train;
     if (state.roadmap.optimization) train = train.replaceAll('{budget}', String(comparison.runBudget(state, r)));
@@ -2178,6 +2330,7 @@ class Research extends FloorRuns {
       if (it === items[0] || slots <= 1) return machine;
       if (!this.machines.claim(machine, extraKey(it.seed), state.roadmap.direction || state.goal.slice(0, 12), state.folder)) return null;
       it.claimed = true;
+      this.save(state);
       const a = this.machineStore.get(machine.id)?.slots?.find(x => x.busy?.request === extraKey(it.seed));
       return a ? { ...machine, assigned: { id: a.id, gpu: a.gpu, mem: a.mem, mig: a.mig } } : machine;
     };
@@ -2190,6 +2343,7 @@ class Research extends FloorRuns {
     try {
       for (;;) {
         signal.throwIfAborted();
+        cap = computeCap();
         // start what may start now
         for (const it of items) {
           if (it.job || finished(it) || items.filter(x => x.job && !finished(x)).length >= cap) continue;
@@ -2240,7 +2394,14 @@ class Research extends FloorRuns {
       }
     } catch (e) {
       for (const it of items) {
-        if (it.job && !finished(it)) await this.machines.cancel(it.config, it.job).catch(() => {});
+        if (it.job && !finished(it)) {
+          await this.machines.cancel(it.config, it.job).catch(() => {});
+          if (signal.aborted) {
+            it.job = null;
+            delete it.goneLooks;
+            delete it.misses;
+          }
+        }
         free(it);
       }
       if (signal.aborted) { r.run.stopped = this.now(); this.save(state); const stop = new ResearchError('已停止'); stop.aborted = true; throw stop; }

@@ -261,7 +261,15 @@ function track(key, out, now) {
   return out;
 }
 
-function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.now(), maxParallel = null, machineOf = null }) {
+function mergeAdjustments(...lists) {
+  const out = [];
+  for (const list of lists) {
+    if (Array.isArray(list)) out.push(...list);
+  }
+  return out.length ? out : null;
+}
+
+function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.now(), maxParallel = null, machineOf = null, throttled = null, adjustments = null }) {
   let out = null;
   if (template === 'ops' && r) out = { request: null, ...routine(r) };
   else {
@@ -279,6 +287,8 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       workerSteps: room.workerSteps || [], document: room.document,
       research: room.research, machine, running: room.running,
       usage: room.swarmUsage || null,
+      throttled: room.swarmThrottled ?? room.throttled ?? throttled,
+      adjustments: mergeAdjustments(adjustments, room.swarmAdjustments, room.adjustments),
     });
     // /swarm N（swarm-view.js）和 /model /effort /plan（request-tuning.js label）由页面以徽章与并行轨道呈现
     out = {

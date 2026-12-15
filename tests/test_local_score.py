@@ -25,6 +25,28 @@ class ScoreLedgerTest(unittest.TestCase):
         proof = dict(word, what='调整观测器默认值并证明误差收敛', criteria=[{'text': '推导成立', 'check': 'auto'}])
         self.assertEqual(difficulty(proof), 'hard')
 
+    def test_light_difficulty_only_for_isolated_auto_checked_chores_and_docs(self):
+        doc_mod = {
+            'name': '补充 README 使用文档',
+            'what': '整理安装说明和命令行示例',
+            'after': [],
+            'criteria': [{'text': '文档包含完整安装步骤', 'check': 'auto'}],
+        }
+        self.assertEqual(difficulty(doc_mod), 'light')
+        chore_mod = {
+            'name': '配置格式化脚本',
+            'what': '整理 lint 和 format 配置',
+            'after': [],
+            'criteria': [{'text': 'npm run lint 通过', 'check': 'auto'}],
+        }
+        self.assertEqual(difficulty(chore_mod), 'light')
+        # Prerequisites, shared interface, human check, or core tech/UI disqualify 'light'
+        self.assertEqual(difficulty(dict(doc_mod, after=['core'])), 'normal')
+        self.assertEqual(difficulty(doc_mod, shared_interface=True), 'hard')
+        self.assertEqual(difficulty(dict(doc_mod, criteria=[{'text': '排版美观', 'check': 'person'}])), 'normal')
+        self.assertEqual(difficulty(dict(chore_mod, name='数据库迁移脚本', what='执行 SQL 表结构迁移')), 'normal')
+        self.assertEqual(difficulty(dict(chore_mod, what='整理配置并确保崩溃恢复不会丢失数据')), 'hard')
+
     def test_first_technical_verdict_separate_from_human(self):
         def step(n, kind, outcome, provider, extra=False):
             return dict(step_no=n, kind=kind, outcome=outcome, provider=provider, model=None,

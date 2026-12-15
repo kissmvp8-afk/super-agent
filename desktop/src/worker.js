@@ -24,7 +24,9 @@ const scope = require('./request-scope');
 
 const STOPPING_ACTIONS = new Set(['finished', 'stopped', 'wait_person', 'blocked']);
 const IDLE_WAIT_MS = 30 * 1000;   // nothing can begin only because a held-back provider is busy elsewhere: look again at the latest then
-const TRANSIENT_ERROR = /ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|\b502\b|\b503\b|\b504\b/i;
+const RATE_LIMIT_ERROR = /\b429\b|rate[\s_-]?limit|too many requests/i;
+const TRANSIENT_ERROR = /ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|\b429\b|\b502\b|\b503\b|\b504\b|rate[\s_-]?limit|too many requests/i;
+const LEVEL_DIFFICULTY = Object.freeze({ light: '轻', normal: '常规', hard: '重' });
 
 class Worker {
   // call(method, params): the backend (params carry the request's project folder); run: planner.run; workRoot: where work copies live;
@@ -32,11 +34,12 @@ class Worker {
   // native question when the approval ran out, which starts a new approval itself (true) or not (false); held(): the providers held back
   // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
-    held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, preflight = null, stageRefs = null, syncIncludes = null,
+    held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, pickJob = null, extraRunningProviders = null,
+    preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null,
     maxParallelFor = null, swarmFor = null, floorManager = null, onModuleVerified = null, onOutOfScope = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
-      call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort,
+      call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort, pickJob, extraRunningProviders,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
       gotchasFor, briefFor, layeredContextFor, maxParallelFor, swarmFor, floorManager, onModuleVerified, onOutOfScope, workspaceOptions, retryDelayMs,
     });
@@ -59,10 +62,14 @@ class Worker {
     return [...this.actives.values()].map(view);
   }
 
-  // The providers with a step running now, in any request.
+  // The providers with a step running now, in any request (plus any cross-layer active providers reported by the host).
   runningProviders() {
     const out = new Set();
-    for (const a of this.actives.values()) for (const s of a.steps.values()) out.add(s.provider);
+    for (const a of this.actives.values()) for (const s of a.steps.values()) if (s.provider) out.add(s.provider);
+    if (typeof this.extraRunningProviders === 'function') {
+      const extra = this.extraRunningProviders();
+      if (extra) for (const p of extra) if (p) out.add(p);
+    }
     return out;
   }
 
@@ -197,43 +204,50 @@ class Worker {
     const ws = this.workspace(request);
     await ws.create(folder);
     const running = new Map();   // step -> its promise
-    for (;;) {
-      if (active.controller.signal.aborted && !running.size) return;
-      const step = await this.nextStep(active);
-      if (!step) continue;
-      this.onEvent('changed', { request, running: true, stopping: active.stopping });
-      if (step.action === 'merge') {
-        await this.merge(ws, active, step);
-        continue;
+    try {
+      for (;;) {
+        if (active.controller.signal.aborted && !running.size) return;
+        const step = await this.nextStep(active);
+        if (!step) continue;
+        this.onEvent('changed', { request, running: true, stopping: active.stopping });
+        if (step.action === 'merge') {
+          await this.merge(ws, active, step);
+          continue;
+        }
+        if (step.action === 'write' || step.action === 'review') {
+          const promise = this.perform(ws, active, step).finally(() => {
+            running.delete(step.step);
+            active.steps.delete(step.step);
+            this.wake();
+          });
+          running.set(step.step, promise);
+          continue;
+        }
+        // nothing new can begin now
+        if (running.size) {
+          await Promise.race(running.values());
+          continue;
+        }
+        if (step.action === 'busy') {   // only held-back providers that are busy in another request
+          if (active.stopping) return;
+          await this.idle();
+          continue;
+        }
+        if (step.action === 'ask_again') {
+          if (active.stopping || !(await this.askAgain(request, folder))) return;
+          continue;
+        }
+        if (STOPPING_ACTIONS.has(step.action)) {
+          this.onEvent('paused', { request, action: step.action, ...(step.decisions ? { decisions: step.decisions } : {}) });
+          return;
+        }
+        throw new Error('不认识的下一步：' + step.action);
       }
-      if (step.action === 'write' || step.action === 'review') {
-        const promise = this.perform(ws, active, step).finally(() => {
-          running.delete(step.step);
-          active.steps.delete(step.step);
-          this.wake();
-        });
-        running.set(step.step, promise);
-        continue;
-      }
-      // nothing new can begin now
+    } finally {
       if (running.size) {
-        await Promise.race(running.values());
-        continue;
+        active.controller.abort();
+        await Promise.allSettled([...running.values()]);
       }
-      if (step.action === 'busy') {   // only held-back providers that are busy in another request
-        if (active.stopping) return;
-        await this.idle();
-        continue;
-      }
-      if (step.action === 'ask_again') {
-        if (active.stopping || !(await this.askAgain(request, folder))) return;
-        continue;
-      }
-      if (STOPPING_ACTIONS.has(step.action)) {
-        this.onEvent('paused', { request, action: step.action, ...(step.decisions ? { decisions: step.decisions } : {}) });
-        return;
-      }
-      throw new Error('不认识的下一步：' + step.action);
     }
   }
 
@@ -251,36 +265,101 @@ class Worker {
     let snapshot = null, executed = false;
     const manager = this.floorManager?.();
     let followPrompt = null;   // the shorter prompt when the writer goes on in its own session
+    let runProvider = step.provider;
+    let effectiveLevel = step.level ?? 'normal';
+    let actualModel = step.model ?? null;
+    let actualEffort = null;
     const report = async (outcome, extra = {}) => {
       const mail = manager && extra.output ? splitReport(extra.output) : null;
       if (mail && manager.buildReport) mail.clean = manager.buildReport(folder, request, step, mail.clean);
-      const done = await this.call('work.finish', { folder, request, step: step.step, outcome, executed, ...extra, ...(mail ? { output: mail.clean } : {}) });
+      const actual = {
+        ...(runProvider && runProvider !== step.provider ? { provider: runProvider } : {}),
+        ...(actualModel ? { model: actualModel } : {}),
+        ...(actualEffort ? { effort: actualEffort } : {}),
+      };
+      const done = await this.call('work.finish', { folder, request, step: step.step, outcome, executed, ...actual, ...extra, ...(mail ? { output: mail.clean } : {}) });
       if (mail?.messages.length && ['ok', 'changes'].includes(done?.outcome)) {
         await manager.deliver(folder, request, mail.messages).catch(e => this.onEvent('error', { request, message: e.message }));
       }
       return done;
     };
     try {
+      const fixedDispatch = Boolean(step.role || step.fixed_dispatch || step.fixedDispatch || step.pinned);
+      const canPick = typeof this.pickJob === 'function' && (step.action === 'write' || step.action === 'review') && !fixedDispatch;
+      const actualWriter = step.last_writer || active.moduleWriters?.get(step.module) || step.writer || step.author || step.write_provider;
+      const baseExclude = [...new Set((step.action === 'review'
+        ? [actualWriter]
+        : [step.review_provider, step.reviewer].filter(p => p && p !== step.provider)
+      ).filter(Boolean))];
+
       const options = {
         folder,
         purpose: path.basename(folder) + ' · ' + step.name + (step.action === 'write' ? ' · 编写' : ' · 检查'),
-        mode: step.action, model: step.model, secret: this.secretOf(step.provider), signal: active.controller.signal, approvalSignal: active.approvals.signal,
+        mode: step.action, model: step.model, secret: this.secretOf(runProvider), signal: active.controller.signal, approvalSignal: active.approvals.signal,
         request, stage: step.action === 'write' ? 'code' : 'check',   // /model /effort on this request (main.js tunedRun)
+        ...(baseExclude.length ? { excludeProviders: baseExclude } : {}),
         onExecuted: () => { executed=true; },
-        onStart: () => { active.steps.get(step.step).lastActivity = Date.now(); },
+        onStart: () => { const cur = active.steps.get(step.step); if (cur) cur.lastActivity = Date.now(); },
         onProgress: text => {
-          active.steps.get(step.step).lastActivity = Date.now();
+          const cur = active.steps.get(step.step);
+          if (cur) cur.lastActivity = Date.now();
           this.onEvent('progress', { request, module: step.module, kind: step.action, text: String(text).slice(-4000) });
         },
       };
+
+      let difficulty = step.difficulty || LEVEL_DIFFICULTY[effectiveLevel] || '常规';
+      let reason = null;
+      let escalated = false;
+      let spread = false;
+
+      if (canPick) {
+        const picked = this.pickJob({ step, active, exclude: baseExclude });
+        if (picked && typeof picked === 'object' && picked.provider && !baseExclude.includes(picked.provider)) {
+          if (picked.provider !== runProvider) {
+            runProvider = picked.provider;
+            options.secret = this.secretOf(runProvider);
+            spread = true;
+          }
+          if (picked.model !== undefined) options.model = picked.model;
+          if (picked.level) effectiveLevel = picked.level;
+          if (picked.effort) options.effort = picked.effort;
+          if (picked.difficulty) difficulty = picked.difficulty;
+          else if (picked.level) difficulty = LEVEL_DIFFICULTY[picked.level] || difficulty;
+          if (picked.reason) reason = picked.reason;
+          if (picked.spreadFrom) spread = true;
+        }
+      }
+
+      if (step.action === 'review' && !fixedDispatch && baseExclude.includes(runProvider)) {
+        const heldSet = new Set(this.held() || []);
+        const helperList = (this.helpers() || []).filter(h => h && h.provider && !baseExclude.includes(h.provider));
+        const fallback = helperList.find(h => !heldSet.has(h.provider))
+          || helperList[0]
+          || (step.write_provider && !baseExclude.includes(step.write_provider) ? { provider: step.write_provider, model: null } : null);
+        if (fallback) {
+          runProvider = fallback.provider;
+          options.model = fallback.model ?? null;
+          options.secret = this.secretOf(runProvider);
+          spread = true;
+          reason = '避免同源复核，改由独立 AI 检查';
+        } else if (canPick || (step.write_provider && step.review_provider && step.write_provider !== step.review_provider)) {
+          throw new Error('需要另一家独立 AI 复核，已拦截与编写方相同的 ' + runProvider);
+        }
+      }
+
       // how hard it thinks (workEffort(provider, model, action, level): providers.workEffort; null sends nothing)
-      const baseEffort = model => (typeof this.workEffort === 'function' ? this.workEffort(step.provider, model, step.action, step.level ?? 'normal') : null);
-      const effort = baseEffort(options.model);
-      if (effort) options.effort = effort;
+      const baseEffort = (prov, model, lvl = effectiveLevel) =>
+        (typeof this.workEffort === 'function' ? this.workEffort(prov, model, step.action, lvl ?? 'normal') : null);
+      if (!options.effort) {
+        const effort = baseEffort(runProvider, options.model);
+        if (effort) options.effort = effort;
+      }
       if (step.action === 'write' && typeof this.escalateModel === 'function') {
         // stuck: a thinking level up first, then a stronger model (costs.escalateWrite); an older hook returns only a model
+        const prevModel = options.model;
+        const prevEffort = options.effort ?? null;
         const upgraded = this.escalateModel({
-          provider: step.provider,
+          provider: runProvider,
           model: options.model,
           effort: options.effort ?? null,
           round: Number(step.round) || 1,
@@ -290,11 +369,39 @@ class Worker {
         const next = upgraded && typeof upgraded === 'object' ? upgraded : { model: upgraded, effort: null };
         if (next.model && next.model !== options.model) {
           options.model = next.model;
-          const fresh = baseEffort(next.model);
+          const fresh = baseEffort(runProvider, next.model);
           if (fresh) options.effort = fresh; else delete options.effort;
+          escalated = true;
         }
-        if (next.effort) options.effort = next.effort;
+        if (next.effort) {
+          options.effort = next.effort;
+          if (next.effort !== prevEffort) escalated = true;
+        }
+        if (escalated) {
+          const why = options.model !== prevModel ? '卡住升级模型' : '卡住提升思考强度';
+          reason = reason ? reason + ' · ' + why : why;
+        }
       }
+
+      const syncLiveStep = () => {
+        actualModel = options.model ?? null;
+        actualEffort = options.effort ?? null;
+        if (step.action === 'write') (active.moduleWriters ??= new Map()).set(step.module, runProvider);
+        const liveStep = active.steps.get(step.step);
+        if (liveStep) {
+          liveStep.provider = runProvider;
+          liveStep.model = actualModel;
+          liveStep.level = effectiveLevel ?? null;
+          liveStep.effort = actualEffort;
+          liveStep.difficulty = difficulty || LEVEL_DIFFICULTY[effectiveLevel] || '常规';
+          liveStep.reason = reason || null;
+          liveStep.escalated = escalated;
+          liveStep.spread = spread;
+        }
+        this.onEvent('changed', { request, running: true, stopping: active.stopping });
+      };
+      syncLiveStep();
+
       let prompt = step.prompt + (manager ? manager.context(folder, request, step.name, step.professional === true) : '');
       let before = null;
       // 一条需求只做一件事：发现的别的事不动手，写进「范围外」，由总管合成勾选卡片（request-scope.js）
@@ -312,7 +419,7 @@ class Worker {
         }
         // the same AI going on in its own session (ai-sessions.js): the ledger's shorter prompt, without the project context it has
         if (this.sessions && typeof step.followup === 'string' && step.followup) {
-          const id = this.sessions.find(request, step.module, { provider: step.provider, cwd: options.cwd });
+          const id = this.sessions.find(request, step.module, { provider: runProvider, cwd: options.cwd });
           if (id) {
             options.resume = id;
             followPrompt = step.followup + (manager ? manager.context(folder, request, step.name, step.professional === true) : '');
@@ -351,16 +458,16 @@ class Worker {
       }
       if (options.resume) this.onEvent('progress', { request, module: step.module, kind: step.action, text: '（接着上一轮的 AI 会话，只发这一轮新的内容）\n' });
       const runOrStartAfresh = async () => {
-        if (!options.resume) return this.run(step.provider, prompt, options);
+        if (!options.resume) return this.run(runProvider, prompt, options);
         try {
-          return await this.run(step.provider, followPrompt, options);
+          return await this.run(runProvider, followPrompt, options);
         } catch (error) {
           if (!error?.resumeMissing || active.controller.signal.aborted) throw error;
           // the program no longer has that session: once more from the beginning, with the whole prompt
           this.sessions.forget(request, step.module);
           delete options.resume;
           await restage();
-          return this.run(step.provider, prompt, options);
+          return this.run(runProvider, prompt, options);
         }
       };
       const restage = async () => {
@@ -371,6 +478,7 @@ class Worker {
       };
       const runWithTransientRetry = async () => {
         const maxRetries = 2;
+        const rateLimited = new Set();
         for (let attempt = 0; ; attempt += 1) {
           try {
             return await runOrStartAfresh();
@@ -382,13 +490,37 @@ class Worker {
               this.sessions.forget(request, step.module);
               delete options.resume;
             }
-            const delay = this.retryDelayMs > 0 ? this.retryDelayMs * (attempt + 1) : 0;
+            let rerouted = false;
+            if (canPick && RATE_LIMIT_ERROR.test(msg)) {
+              rateLimited.add(runProvider);
+              const altExclude = [...new Set([...baseExclude, ...rateLimited])];
+              const alt = this.pickJob({ step: { ...step, provider: runProvider, model: options.model, level: effectiveLevel }, active, exclude: altExclude });
+              if (alt && typeof alt === 'object' && alt.provider && !altExclude.includes(alt.provider)) {
+                const prev = runProvider;
+                runProvider = alt.provider;
+                options.secret = this.secretOf(runProvider);
+                if (alt.model !== undefined) options.model = alt.model;
+                if (alt.level) effectiveLevel = alt.level;
+                if (alt.effort) options.effort = alt.effort;
+                else {
+                  const fresh = baseEffort(runProvider, options.model);
+                  if (fresh) options.effort = fresh; else delete options.effort;
+                }
+                if (alt.difficulty) difficulty = alt.difficulty;
+                reason = alt.reason || (prev + ' 限流，分流至 ' + runProvider);
+                spread = true;
+                rerouted = true;
+                syncLiveStep();
+              }
+            }
+            const delay = rerouted ? Math.min(this.retryDelayMs, 200) : (this.retryDelayMs > 0 ? this.retryDelayMs * (attempt + 1) : 0);
             if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
             if (active.controller.signal.aborted) throw error;
           }
         }
       };
       const result = await runWithTransientRetry();
+      if (result && Object.hasOwn(result, 'model') && result.model) actualModel = result.model;
       if (step.action === 'write' && typeof this.onOutOfScope === 'function') {
         const found = scope.parseOutOfScope(result.tail);
         if (found.items.length) {
@@ -400,7 +532,7 @@ class Worker {
       if (step.action === 'write') {
         const commit = await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（第 ' + step.round + ' 轮）');
         if (this.sessions) {   // the next round of this module may go on in this session
-          if (result?.session) this.sessions.remember(request, step.module, { provider: step.provider, cwd: options.cwd, id: result.session });
+          if (result?.session) this.sessions.remember(request, step.module, { provider: runProvider, cwd: options.cwd, id: result.session });
           else this.sessions.forget(request, step.module);
         }
         const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder

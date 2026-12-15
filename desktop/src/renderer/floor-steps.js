@@ -75,7 +75,31 @@
     if (sv.status === 'unsupported') return '顺序执行';
     return sv.limit + ' 路待命';
   }
-  function renderSwarm(box, sv) {
+  function laneTagText(lane) {
+    if (!lane || typeof lane !== 'object') return '';
+    const head = [lane.difficulty, lane.modelLabel].filter(Boolean).join('·');
+    return [head, lane.effort].filter(Boolean).join(' ');
+  }
+  function laneFullModel(lane) {
+    if (!lane || typeof lane !== 'object') return '';
+    if (lane.model && lane.modelLabel && lane.model !== lane.modelLabel) return lane.modelLabel + '（' + lane.model + '）';
+    return lane.model || lane.modelLabel || '';
+  }
+  function laneNoteParts(lane) {
+    if (!lane || typeof lane !== 'object') return [];
+    const parts = [];
+    const fullModel = laneFullModel(lane);
+    if (fullModel) parts.push('模型 ' + fullModel);
+    if (lane.effort) parts.push('思考强度 ' + lane.effort);
+    if (lane.difficulty) parts.push('难度 ' + lane.difficulty);
+    if (lane.escalated) parts.push('↑升级');
+    if (lane.spread) parts.push('⇄分流');
+    if (lane.reason) parts.push(lane.reason);
+    return parts;
+  }
+  const laneKeyOf = (lane, idx) => String(lane.label || '') + '#' + idx;
+
+  function renderSwarm(box, sv, { request = null, hostBox = box, selectedLane = null, onSelectLane = null } = {}) {
     if (!sv || typeof sv !== 'object') { box.hidden = true; box.replaceChildren(); return; }
     box.hidden = false;
     const status = ['active', 'armed', 'done', 'idle', 'unsupported'].includes(sv.status) ? sv.status : 'armed';
@@ -88,10 +112,61 @@
     dot.className = 'fs-swarm-dot';
     dot.setAttribute('aria-hidden', 'true');
     left.append(dot, document.createTextNode('蜂群 · ' + (sv.scope || '并行')));
+    const right = document.createElement('span');
+    right.className = 'fs-swarm-right';
     const stat = document.createElement('span');
     stat.className = 'fs-swarm-stat';
     stat.textContent = swarmStat(sv);
-    top.append(left, stat);
+    right.append(stat);
+
+    if (request && status !== 'done' && status !== 'unsupported') {
+      const cur = Math.max(2, Math.min(6, Number(sv.asked) || Number(sv.limit) || 3));
+      const ctrl = document.createElement('span');
+      ctrl.className = 'fs-swarm-ctrl';
+      ctrl.setAttribute('role', 'group');
+      ctrl.setAttribute('aria-label', '调整并行路数');
+      const emit = (event, n) => {
+        event.stopPropagation();
+        hostBox.dispatchEvent(new CustomEvent('floor-steps:swarm-set', {
+          detail: { request, n },
+          bubbles: true,
+          cancelable: true,
+        }));
+      };
+      const minus = document.createElement('button');
+      minus.type = 'button';
+      minus.className = 'fs-swarm-btn is-step';
+      minus.textContent = '−';
+      minus.disabled = cur <= 2;
+      minus.setAttribute('aria-label', '减少一路并行');
+      minus.title = cur <= 2 ? '最少 2 路并行' : '改为 ' + (cur - 1) + ' 路并行';
+      minus.addEventListener('click', e => emit(e, cur - 1));
+
+      const num = document.createElement('span');
+      num.className = 'fs-swarm-num';
+      num.textContent = cur + '路';
+
+      const plus = document.createElement('button');
+      plus.type = 'button';
+      plus.className = 'fs-swarm-btn is-step';
+      plus.textContent = '+';
+      plus.disabled = cur >= 6;
+      plus.setAttribute('aria-label', '增加一路并行');
+      plus.title = cur >= 6 ? '最多 6 路并行' : '改为 ' + (cur + 1) + ' 路并行';
+      plus.addEventListener('click', e => emit(e, cur + 1));
+
+      const off = document.createElement('button');
+      off.type = 'button';
+      off.className = 'fs-swarm-btn is-off';
+      off.textContent = '单路';
+      off.setAttribute('aria-label', '关闭并行，改回单路');
+      off.title = '关闭并行，改回单路';
+      off.addEventListener('click', e => emit(e, 0));
+
+      ctrl.append(minus, num, plus, off);
+      right.append(ctrl);
+    }
+    top.append(left, right);
 
     const sub = document.createElement('p');
     sub.className = 'fs-swarm-sub';
@@ -105,6 +180,23 @@
 
     const parts = [top];
     if (sub.textContent) parts.push(sub);
+
+    const adjs = Array.isArray(sv.adjustments) ? sv.adjustments.filter(a => a && typeof a.text === 'string' && a.text.trim()) : [];
+    if (adjs.length) {
+      const adjWrap = document.createElement('div');
+      adjWrap.className = 'fs-swarm-adjs';
+      adjWrap.setAttribute('role', 'note');
+      adjWrap.setAttribute('aria-label', '调度与限流说明');
+      for (const a of adjs.slice(0, 4)) {
+        const kind = ['quota', 'cap', 'slot', 'budget', 'fallback'].includes(a.kind) ? a.kind : 'cap';
+        const line = document.createElement('p');
+        line.className = 'fs-swarm-adj k-' + kind;
+        line.textContent = a.text;
+        adjWrap.append(line);
+      }
+      parts.push(adjWrap);
+    }
+
     const costItems = Array.isArray(sv.cost?.items) ? sv.cost.items.filter(x => x && typeof x.text === 'string') : [];
     if (costItems.length) {
       const bar = document.createElement('div');
@@ -124,30 +216,123 @@
       const grid = document.createElement('ul');
       grid.className = 'fs-lanes';
       grid.setAttribute('aria-label', '蜂群各路状态');
-      for (const lane of lanes) {
+      let openLane = null;
+      lanes.forEach((lane, idx) => {
         const st = WORDS[lane.state] ? lane.state : 'todo';
         const item = document.createElement('li');
         item.className = 'fs-lane st-' + st;
+        const topRow = document.createElement('div');
+        topRow.className = 'fs-lane-top';
         const lDot = document.createElement('span');
         lDot.className = 'fs-lane-dot';
         lDot.setAttribute('aria-hidden', 'true');
-        const main = document.createElement('span');
-        main.className = 'fs-lane-main';
         const name = document.createElement('span');
         name.className = 'fs-lane-name';
         name.textContent = lane.label;
-        main.append(name);
-        if (lane.detail) {
-          const detail = document.createElement('span');
-          detail.className = 'fs-lane-detail';
-          detail.textContent = lane.detail;
-          main.append(detail);
+        topRow.append(lDot, name);
+        const tagText = laneTagText(lane);
+        if (tagText) {
+          const tag = document.createElement('span');
+          tag.className = 'fs-lane-tag';
+          tag.textContent = tagText;
+          topRow.append(tag);
         }
-        item.append(lDot, main);
-        item.setAttribute('aria-label', lane.label + '：' + (lane.detail || WORDS[st]));
+        item.append(topRow);
+
+        if (lane.detail || lane.escalated || lane.spread) {
+          const subRow = document.createElement('div');
+          subRow.className = 'fs-lane-sub';
+          if (lane.detail) {
+            const detail = document.createElement('span');
+            detail.className = 'fs-lane-detail';
+            detail.textContent = lane.detail;
+            subRow.append(detail);
+          }
+          if (lane.escalated) {
+            const up = document.createElement('span');
+            up.className = 'fs-lane-mark is-up';
+            up.textContent = '↑升级';
+            subRow.append(up);
+          }
+          if (lane.spread) {
+            const sp = document.createElement('span');
+            sp.className = 'fs-lane-mark is-spread';
+            sp.textContent = '⇄分流';
+            subRow.append(sp);
+          }
+          item.append(subRow);
+        }
+
+        const noteParts = laneNoteParts(lane);
+        const tip = [lane.label + (lane.detail ? '（' + lane.detail + '）' : ''), ...noteParts].filter(Boolean).join(' · ');
+        item.title = tip;
+        item.setAttribute('aria-label', tip || (lane.label + '：' + (lane.detail || WORDS[st])));
+
+        if (noteParts.length && typeof onSelectLane === 'function') {
+          const id = laneKeyOf(lane, idx);
+          const isOpen = selectedLane === id;
+          if (isOpen) openLane = lane;
+          item.classList.add('has-note');
+          if (isOpen) item.classList.add('is-open');
+          item.tabIndex = 0;
+          item.setAttribute('role', 'button');
+          item.setAttribute('aria-expanded', String(isOpen));
+          const toggle = event => {
+            if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
+            if (event.type === 'keydown') event.preventDefault();
+            event.stopPropagation();
+            onSelectLane(isOpen ? null : id);
+          };
+          item.addEventListener('click', toggle);
+          item.addEventListener('keydown', toggle);
+        }
         grid.append(item);
-      }
+      });
       parts.push(grid);
+
+      if (openLane) {
+        const note = document.createElement('div');
+        note.className = 'fs-lane-note';
+        note.setAttribute('role', 'region');
+        note.setAttribute('aria-label', '轨道选型注脚');
+        const nHead = document.createElement('div');
+        nHead.className = 'fs-lane-note-head';
+        const nTitle = document.createElement('b');
+        nTitle.textContent = openLane.label + (openLane.detail ? ' · ' + openLane.detail : '');
+        nHead.append(nTitle);
+        if (openLane.escalated) {
+          const up = document.createElement('span');
+          up.className = 'fs-lane-mark is-up';
+          up.textContent = '↑升级';
+          nHead.append(up);
+        }
+        if (openLane.spread) {
+          const sp = document.createElement('span');
+          sp.className = 'fs-lane-mark is-spread';
+          sp.textContent = '⇄分流';
+          nHead.append(sp);
+        }
+        note.append(nHead);
+
+        const metaBits = [];
+        const fullModel = laneFullModel(openLane);
+        if (fullModel) metaBits.push('模型：' + fullModel);
+        if (openLane.effort) metaBits.push('思考强度：' + openLane.effort);
+        if (openLane.difficulty) metaBits.push('难度：' + openLane.difficulty);
+        if (metaBits.length) {
+          const nMeta = document.createElement('p');
+          nMeta.className = 'fs-lane-note-meta';
+          nMeta.textContent = metaBits.join(' · ');
+          note.append(nMeta);
+        }
+        if (openLane.reason) {
+          const nReason = document.createElement('p');
+          nReason.className = 'fs-lane-note-reason';
+          nReason.textContent = openLane.reason;
+          note.append(nReason);
+        }
+        parts.push(note);
+      }
     }
     box.replaceChildren(...parts);
   }
@@ -191,7 +376,16 @@
     list.className = 'fsteps-list';
     box.append(head, leadLine, swarmBox, list);
     host.append(box);
-    let key = null, sig = '', request = null, shown = [], timer = null;
+    let key = null, sig = '', request = null, shown = [], timer = null, selectedLane = null, lastSv = null;
+
+    function paintSwarm() {
+      renderSwarm(swarmBox, lastSv, {
+        request,
+        hostBox: box,
+        selectedLane,
+        onSelectLane: nextId => { selectedLane = nextId; paintSwarm(); },
+      });
+    }
 
     // the times count up while something is under way; nothing ticks while the list is hidden or all is still
     function paintTimes() {
@@ -233,14 +427,18 @@
 
     function update(data, nextKey) {
       const steps = data && Array.isArray(data.steps) ? data.steps.filter(s => s && typeof s.name === 'string') : [];
-      if (!steps.length) { box.hidden = true; key = nextKey || null; sig = ''; shown = []; tick(); return; }
+      if (!steps.length) { box.hidden = true; key = nextKey || null; sig = ''; shown = []; selectedLane = null; lastSv = null; tick(); return; }
       const sv = data.swarmView || (Number.isInteger(data.swarm) && data.swarm >= 2
         ? { asked: data.swarm, limit: data.swarm, active: 0, status: 'armed', scope: '子代理并行', summary: data.swarm + ' 路已开启', lanes: [] } : null);
-      const stamp = JSON.stringify([nextKey, data.title, data.tuning || '', sv || null, steps]);
+      const nextReq = typeof data.request === 'string' ? data.request : null;
+      const stamp = JSON.stringify([nextKey, nextReq, data.title, data.tuning || '', sv || null, steps]);
       if (stamp === sig) return;
       sig = stamp;
       const fresh = nextKey !== key;
       key = nextKey;
+      if (fresh) selectedLane = null;
+      request = nextReq;
+      lastSv = sv;
       box.hidden = false;
       title.textContent = data.title || '这一层的步骤';
       // /model /effort /plan 的临时设定：标题后一枚小签「写代码 · high」（request-tuning.js label）
@@ -255,12 +453,13 @@
         swarmPill.hidden = false;
         swarmPill.textContent = swarmBadge(sv);
         swarmPill.className = 'fsteps-swarm-pill s-' + (sv.status || 'armed');
-        swarmPill.title = (sv.scope ? sv.scope + '：' : '') + (sv.summary || '');
+        const adjSummary = Array.isArray(sv.adjustments) && sv.adjustments.length
+          ? ' · ' + sv.adjustments.map(a => a && a.text).filter(Boolean).join('；') : '';
+        swarmPill.title = (sv.scope ? sv.scope + '：' : '') + (sv.summary || '') + adjSummary;
       } else {
         swarmPill.hidden = true;
       }
-      renderSwarm(swarmBox, sv);
-      request = typeof data.request === 'string' ? data.request : null;
+      paintSwarm();
       leadText.textContent = typeof data.lead === 'string' ? data.lead : '';
       leadLine.hidden = !leadText.textContent;
       go.hidden = !request || !steps.some(s => s.state === 'stuck' || s.state === 'wait');
@@ -296,5 +495,5 @@
     return { el: box, update };
   }
 
-  return { mount, swarmBadge, swarmStat };
+  return { mount, swarmBadge, swarmStat, laneTagText };
 });

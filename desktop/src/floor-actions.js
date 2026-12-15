@@ -30,6 +30,7 @@ const paperWork = require('./paper-work');
 const disclosure = require('./ai-disclosure');
 const costs = require('./costs');
 const providers = require('./providers');
+const { classifyChapterDifficulty, classifyResearchTask, SwarmRouter } = require('./swarm-router');
 const { writeProgressBrief } = require('./progress-brief');
 const { Experts } = require('./experts');
 const { expertActions } = require('./expert-actions');
@@ -84,7 +85,8 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null }) {
+  const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
   const machineStore = new MachineStore(path.join(dataDir, 'machines.json'));
@@ -944,22 +946,155 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   // Who takes over when an AI cannot go on, at the same level of work (2026-11-29): light work (执行员) goes to another fast, cheap
   // model first (Gemini Hydrogen, Claude Haiku, DeepSeek/GLM Flash), and only when none can, a stronger one; hard work keeps a strong
   // model. The one taking over runs on its own model for that level, not on its program's default.
-  const relay = ({ exclude = [], level = 'hard' } = {}) => ({
-    // agents() lists AIs as { id, name, ... }: the relay works with their ids
-    candidates: relayOrder((agents() || []).map(a => (a && typeof a === 'object' ? a.id : a)).filter(pid => typeof pid === 'string' && !exclude.includes(pid)), level),
-    modelFor: pid => require('./providers').modelFor(pid, level === 'light' ? 'light' : 'hard'),
-    note: level !== 'light' ? null : (from, to) => {
-      const { modelFor } = require('./providers'), { tierOf } = require('./costs');
-      return tierOf(to, modelFor(to, 'light')) > tierOf(from, modelFor(from, 'light')) ? '同样又快又便宜的都用不了，这次换了档次高一些的模型' : '';
-    },
-    allow: pid => {
-      if (!reviewAvailable(pid)) return false;
-      if (costs.billingOf(pid) === 'metered' && budget) {
-        if (budget.error || budget.terms(0).exceeds) return false;
+  const relay = ({ exclude = [], level = 'hard' } = {}) => {
+    const normLevel = ['light', 'normal', 'hard'].includes(level) ? level : 'hard';
+    return {
+      // agents() lists AIs as { id, name, ... }: the relay works with their ids
+      candidates: relayOrder((agents() || []).map(a => (a && typeof a === 'object' ? a.id : a)).filter(pid => typeof pid === 'string' && !exclude.includes(pid)), normLevel),
+      modelFor: pid => providers.modelFor(pid, normLevel),
+      note: normLevel !== 'light' ? null : (from, to) => {
+        const { modelFor } = require('./providers'), { tierOf } = require('./costs');
+        return tierOf(to, modelFor(to, 'light')) > tierOf(from, modelFor(from, 'light')) ? '同样又快又便宜的都用不了，这次换了档次高一些的模型' : '';
+      },
+      allow: pid => {
+        if (!reviewAvailable(pid)) return false;
+        if (costs.billingOf(pid) === 'metered' && budget) {
+          const model = providers.modelFor(pid, normLevel);
+          const estMinutes = normLevel === 'light' ? 2 : normLevel === 'normal' ? 5 : 10;
+          const exposure = Math.ceil(costs.rateOf(pid, model) * estMinutes * 100) / 100;
+          const totals = typeof budgetTotals === 'function' ? budgetTotals() : undefined;
+          if (budget.error || budget.terms(exposure, totals || undefined).exceeds) return false;
+        }
+        return true;
+      },
+    };
+  };
+  const SUMMARY_CHAPTER_RE = /^(?:摘要|内容提要|abstract|总结|结论|结语|结论与展望|总结与展望|conclusions?|summary)$/i;
+  const routingAvailable = () => (agents() || []).map(a => (a && typeof a === 'object' ? a.id : a)).filter(pid => typeof pid === 'string');
+  const jobFeasible = (job, mode) => {
+    if (!reviewAvailable(job.provider)) return false;
+    if (typeof feasibleJob === 'function') return feasibleJob(job, mode);
+    if (costs.billingOf(job.provider) === 'metered' && budget) {
+      const estMinutes = job.level === 'light' ? 2 : job.level === 'normal' ? 5 : 10;
+      const exposure = Math.ceil(costs.rateOf(job.provider, job.model) * estMinutes * 100) / 100;
+      const totals = typeof budgetTotals === 'function' ? budgetTotals() : undefined;
+      if (budget.error || budget.terms(exposure, totals || undefined).exceeds) return false;
+    }
+    return true;
+  };
+  const pickChapterJob = ({ section = null, index = 0, phase = 'draft', exclude = [], attempt = 1, defaultJob = null, document: doc = null } = {}) => {
+    const have = routingAvailable();
+    if (!have.length) return null;
+    const title = String(section?.title || ('第 ' + (Number(index) + 1) + ' 章'));
+    const cleanTitle = title.trim().replace(/^[一二三四五六七八九十\d]+[、.．\s]*/, '');
+    const isSummary = SUMMARY_CHAPTER_RE.test(cleanTitle);
+    const hasNumericFacts = Boolean(section?.facts?.length || /\{\{F\d+\}\}/.test(String(section?.body || section?.brief || '')));
+    const format = doc?.paper?.format || doc?.format || null;
+    const att = Math.max(1, Number(attempt) || 1);
+    const cls = classifyChapterDifficulty(title, { format, isSummary, hasNumericFacts, attempt: att });
+    const isReview = phase === 'review';
+    const level = isReview ? (cls.level === 'light' && att < 2 ? 'normal' : 'hard') : cls.level;
+    const stage = isReview ? 'review' : 'draft';
+    const role = isReview ? 'review' : 'write';
+    const mode = settings?.dispatchMode || 'balanced';
+    const heldSet = new Set((typeof held === 'function' ? held() : []) || []);
+    const coolSet = new Set(have.filter(pid => typeof coolingDown === 'function' && coolingDown(pid)));
+    const picked = router.pick({
+      role,
+      level,
+      stage,
+      exclude: Array.isArray(exclude) ? exclude : [],
+      preferred: defaultJob?.provider || null,
+      mode,
+      quotas: typeof quotas === 'function' ? (quotas() || {}) : {},
+      available: have,
+      coolingDown: coolSet,
+      held: heldSet,
+      modelFor: (pid, lvl) => providers.modelFor(pid, lvl),
+      feasible: job => jobFeasible(job, isReview ? 'review' : 'write'),
+    });
+    if (!picked) return null;
+    let { provider, model, effort } = picked;
+    let reason = picked.spreadFrom ? (cls.reason + ' · ' + picked.reason) : cls.reason;
+    if (!isReview && att >= 2) {
+      const upgraded = costs.escalateWrite(
+        { provider, model, effort, round: att },
+        { modelFor: providers.modelFor, raiseEffort: providers.raiseEffort, feasible: job => jobFeasible(job, 'write'), mode },
+      );
+      if (upgraded && typeof upgraded === 'object') {
+        let bumped = false;
+        if (upgraded.model && upgraded.model !== model) { model = upgraded.model; bumped = true; }
+        if (upgraded.effort && upgraded.effort !== effort) { effort = upgraded.effort; bumped = true; }
+        if (bumped) reason += ' · 返工升档';
       }
-      return true;
-    },
-  });
+    }
+    return {
+      provider,
+      model,
+      level: picked.level,
+      effort,
+      difficulty: cls.difficulty || picked.difficulty,
+      reason,
+      ...(picked.spreadFrom ? { spreadFrom: picked.spreadFrom } : {}),
+    };
+  };
+  const pickBranchJob = ({ state = null, round = null, stepId = 'change', plan = null, author = null, attempt = 1, exclude = [], defaultJob = null } = {}) => {
+    const have = routingAvailable();
+    if (!have.length) return null;
+    const step = String(stepId || 'change').toLowerCase();
+    const att = Math.max(1, Number(attempt) || 1);
+    const mode = settings?.dispatchMode || 'balanced';
+    const diffLines = Number.isFinite(round?.change?.diffLines) ? round.change.diffLines
+      : Number.isFinite(round?.diffLines) ? round.diffLines : null;
+    const isWinner = (step === 'analyze' || step === 'critique') && state?.forkOf
+      ? (round?.run?.ok === false ? false : round?.passed === true ? true : undefined)
+      : undefined;
+    const cls = classifyResearchTask(step, { plan: plan || round?.plan || null, diffLines, isWinner, attempt: att, mode });
+    const isReview = step === 'review' || step === 'critique';
+    const role = isReview ? 'review' : step === 'change' ? 'write' : 'plan';
+    const excludeList = Array.isArray(exclude) ? [...exclude] : [];
+    if (isReview && author && have.length > 1 && !excludeList.includes(author)) excludeList.push(author);
+    const heldSet = new Set((typeof held === 'function' ? held() : []) || []);
+    const coolSet = new Set(have.filter(pid => typeof coolingDown === 'function' && coolingDown(pid)));
+    const picked = router.pick({
+      role,
+      level: cls.level,
+      stage: step,
+      exclude: excludeList,
+      preferred: defaultJob?.provider || null,
+      mode,
+      quotas: typeof quotas === 'function' ? (quotas() || {}) : {},
+      available: have,
+      coolingDown: coolSet,
+      held: heldSet,
+      modelFor: (pid, lvl) => providers.modelFor(pid, lvl),
+      feasible: job => jobFeasible(job, isReview ? 'review' : 'write'),
+    });
+    if (!picked) return null;
+    let { provider, model, effort } = picked;
+    let reason = picked.spreadFrom ? (cls.reason + ' · ' + picked.reason) : cls.reason;
+    if (step === 'change' && att >= 2) {
+      const upgraded = costs.escalateWrite(
+        { provider, model, effort, round: att },
+        { modelFor: providers.modelFor, raiseEffort: providers.raiseEffort, feasible: job => jobFeasible(job, 'write'), mode },
+      );
+      if (upgraded && typeof upgraded === 'object') {
+        let bumped = false;
+        if (upgraded.model && upgraded.model !== model) { model = upgraded.model; bumped = true; }
+        if (upgraded.effort && upgraded.effort !== effort) { effort = upgraded.effort; bumped = true; }
+        if (bumped) reason += ' · 重试升档';
+      }
+    }
+    return {
+      provider,
+      model,
+      level: picked.level,
+      effort,
+      difficulty: cls.difficulty || picked.difficulty,
+      reason,
+      ...(picked.spreadFrom ? { spreadFrom: picked.spreadFrom } : {}),
+    };
+  };
   const experienceMod = require('./experience');
   const experienceFor = (folder, query, category = null) => {
     if (!memory || !folder) return '';
@@ -983,7 +1118,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   const surveyTexts=(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.() ? null : require('./literature-order').readSurveySource);
   let member;
   const documents = new Documents({
-    dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff, maxParallelFor, swarmFor,
+    dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff, maxParallelFor, swarmFor, pickChapterJob,
     experienceFor,
     onExperience: doc => recordLessons(doc.folder, doc.request, doc.paper ? 'paper' : 'survey', doc.goal, experienceMod.extractFromDocumentReview(doc)),
     paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
@@ -1339,7 +1474,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   });
   void member.startIfPaired().catch(() => {}); // Status and recovery remain available if the local port is busy.
   const research = new Research({
-    manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff, swarmFor, maxParallelFor,
+    manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff, swarmFor, maxParallelFor, pickBranchJob,
     surveyDesign:(folder,request)=>{
       const current=floors.floorOf(folder,request);
       const notes=[];
@@ -2474,7 +2609,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }finally{maintaining=false;}
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
-  return { relay, reviewPaper, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { relay, pickChapterJob, pickBranchJob, reviewPaper, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };

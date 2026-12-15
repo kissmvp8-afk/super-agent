@@ -816,7 +816,10 @@
           const label = window.FloorSteps?.swarmBadge ? window.FloorSteps.swarmBadge(sv)
             : (sv.status === 'active' ? '蜂群 ' + sv.active + '/' + sv.limit + '路' : '蜂群 ×' + sv.limit);
           badge.append(document.createTextNode(label));
-          badge.title = (sv.scope ? sv.scope + ' · ' : '') + (sv.summary || '') + (sv.capReason ? '（' + sv.capReason + '）' : '') + (sv.cost?.detail ? ' · ' + sv.cost.detail : '');
+          const adjText = Array.isArray(sv.adjustments) && sv.adjustments.length
+            ? ' · ' + sv.adjustments.map(a => a && a.text).filter(Boolean).join('；')
+            : '';
+          badge.title = (sv.scope ? sv.scope + ' · ' : '') + (sv.summary || '') + (sv.capReason ? '（' + sv.capReason + '）' : '') + adjText + (sv.cost?.detail ? ' · ' + sv.cost.detail : '');
           name.append(badge);
         }
         const what = el('span', 'fl-what', lot ? '跟项目总管说要做什么，楼层会自己建起来' : (sv && sv.status === 'active' ? sv.scope + ' · ' + sv.summary : floorWords(f)));

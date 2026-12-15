@@ -168,3 +168,362 @@ test('integration: without /swarm the same round tries only the recommended plan
   assert.deepEqual(changes, ['0.45']);
   assert.equal(v.rounds[1].fork, undefined);
 });
+
+test('forkWait: waiting child without ask fails immediately and silent-idle child stops after <= 2 restarts', { skip: process.platform === 'win32' }, async t => {
+  const { Research, MARKS } = require('../src/research');
+  const { Workspace } = require('../src/workspace');
+  const { MachineStore, Machines } = require('../src/machine');
+  const marked = (step, body) => MARKS[step][0] + '\n' + JSON.stringify(body) + '\n' + MARKS[step][1];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'research-fork-wait-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const project = path.join(root, 'project');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'eval.js'),
+    "const fs = require('fs'); const v = fs.existsSync('value.txt') ? Number(fs.readFileSync('value.txt', 'utf8')) : 0.8;\n"
+    + "fs.writeFileSync('super_agent_metrics.json', JSON.stringify({ metrics: { brake: v } }));\n");
+  const store = new MachineStore(path.join(root, 'machines.json'));
+  const machine = store.put({ kind: 'local', name: '本机', folder: '' });
+  const starts = new Map();
+  const engine = new Research({
+    dir: path.join(root, 'state'), who: () => ({ maker: 'claude', checker: 'codex' }),
+    workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: Workspace.discard,
+    machines: new Machines({ store }), machineStore: store, handsOff: () => 'easy', pollMs: 15,
+    swarmFor: id => (id === 'fw' ? 3 : null),
+    manager: {
+      context: () => '',
+      // Child 1 enters waiting without ask (simulating AwaitingLiterature); Child 2 stays idle via joint-wait
+      receipts: async () => [],
+      waitingTickets: (_folder, req) => req === 'fw-r1c1',
+      officeNext: (st, normal) => {
+        if (st.request === 'fw-r1c2') return { kind: 'joint-wait' };
+        return normal;
+      },
+    },
+    runAI: async (_p, prompt, { activity, cwd }) => {
+      if (activity.step === 'roadmap') return marked('roadmap', {
+        goal: '刹车', thresholds: [{ key: 'brake', label: '刹车', op: '<=', target: 0.5, unit: 'm' }], train: 'true', eval: 'node eval.js', notes: '测试' });
+      if (activity.step === 'change') {
+        const value = /VALUE=([0-9.]+)/.exec(prompt)?.[1];
+        if (value) fs.writeFileSync(path.join(cwd, 'value.txt'), value);
+        return marked('change', { summary: '改 ' + (value || '0') });
+      }
+      if (activity.step === 'review') return marked('review', { verdict: 'ok', problems: [] });
+      if (activity.step === 'analyze') return marked('analyze', { conclusion: '继续', recommended: 0, options: [
+        { title: '健康方案', what: 'VALUE=0.3' }, { title: '等文献方案', what: 'VALUE=0.4' }, { title: '静默空转方案', what: 'VALUE=0.45' }] });
+      return marked('critique', { verdict: 'ok', problems: [] });
+    },
+  });
+  const origStart = engine.start.bind(engine);
+  engine.start = (id) => {
+    starts.set(id, (starts.get(id) || 0) + 1);
+    if (id === 'fw-r1c1') {
+      // Put child 1 directly into status='waiting' with ask=null
+      const st = engine.get(id);
+      if (st) { st.status = 'waiting'; st.ask = null; engine.save(st); }
+      return Promise.resolve();
+    }
+    return origStart(id);
+  };
+  engine.create('fw', project, '刹车距离降到 0.5 米以内');
+  await engine.start('fw');
+  engine.confirm('fw', { machine: machine.id, autoRounds: 1 });
+  await engine.start('fw');
+  const v = engine.view('fw');
+  assert.equal(v.status, 'done');
+  const kids = v.rounds[1].fork.children;
+  assert.equal(kids[0].chosen, true);
+  assert.ok(kids[1].failed, 'waiting child without ask is marked failed');
+  assert.equal(starts.get('fw-r1c1') || 0, 1, 'waiting child without ask is never restarted in a loop');
+  assert.ok(kids[2].failed, 'silent-idle child is marked failed after restart cap');
+  assert.equal(kids[2].restarts, 2, 'restart counter caps at 2');
+  assert.equal(starts.get('fw-r1c2'), 3, '1 initial start + 2 restarts max');
+});
+
+test('forkWait: stopping parent awaits child pause, remote cancel, and slot release', { skip: process.platform === 'win32' }, async t => {
+  const { Research, MARKS } = require('../src/research');
+  const { Workspace } = require('../src/workspace');
+  const { MachineStore, Machines } = require('../src/machine');
+  const marked = (step, body) => MARKS[step][0] + '\n' + JSON.stringify(body) + '\n' + MARKS[step][1];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'research-fork-stop-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const project = path.join(root, 'project');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'eval.js'),
+    "const fs = require('fs'); fs.writeFileSync('super_agent_metrics.json', JSON.stringify({ metrics: { brake: 0.8 } }));\n");
+  const store = new MachineStore(path.join(root, 'machines.json'));
+  const machine = store.put({ kind: 'local', name: '本机', folder: '' });
+  const machines = new Machines({ store });
+  let childJobStartedResolve;
+  const childJobStarted = new Promise(r => { childJobStartedResolve = r; });
+  let cancelFinished = false;
+  const origStart = machines.start.bind(machines);
+  const origStatus = machines.status.bind(machines);
+  const origCancel = machines.cancel.bind(machines);
+  let holdChildJob = false;
+  machines.start = async (m, opts) => {
+    const job = await origStart(m, opts);
+    if (holdChildJob) childJobStartedResolve();
+    return job;
+  };
+  machines.status = async (m, job, opts) => {
+    if (holdChildJob) return { done: false, gone: false, alive: true, tail: '', exits: {} };
+    return origStatus(m, job, opts);
+  };
+  machines.cancel = async (m, job) => {
+    await new Promise(r => setTimeout(r, 60));
+    await origCancel(m, job).catch(() => {});
+    cancelFinished = true;
+  };
+  const engine = new Research({
+    dir: path.join(root, 'state'), who: () => ({ maker: 'claude', checker: 'codex' }),
+    workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: Workspace.discard,
+    machines, machineStore: store, handsOff: () => 'easy', pollMs: 15,
+    swarmFor: id => (id === 'fs' ? 2 : null),
+    runAI: async (_p, prompt, { activity, cwd }) => {
+      if (activity.step === 'roadmap') return marked('roadmap', {
+        goal: '刹车', thresholds: [{ key: 'brake', label: '刹车', op: '<=', target: 0.5, unit: 'm' }], train: 'true', eval: 'node eval.js', notes: '测试' });
+      if (activity.step === 'change') {
+        const value = /VALUE=([0-9.]+)/.exec(prompt)?.[1];
+        if (value) { fs.writeFileSync(path.join(cwd, 'value.txt'), value); holdChildJob = true; }
+        return marked('change', { summary: '改' });
+      }
+      if (activity.step === 'review') return marked('review', { verdict: 'ok', problems: [] });
+      if (activity.step === 'analyze') return marked('analyze', { conclusion: '继续', recommended: 0, options: [
+        { title: '方案甲', what: 'VALUE=0.4' }, { title: '方案乙', what: 'VALUE=0.3' }] });
+      return marked('critique', { verdict: 'ok', problems: [] });
+    },
+  });
+  engine.create('fs', project, '刹车距离降到 0.5 米以内');
+  await engine.start('fs');
+  engine.confirm('fs', { machine: machine.id, autoRounds: 1 });
+  const runPromise = engine.start('fs');
+  await childJobStarted;
+  await engine.pause('fs');
+  await runPromise;
+  assert.equal(cancelFinished, true, 'parent pause waited for async remote cancel to finish');
+  assert.equal(engine.running('fs-r1c0'), false, 'child 0 fully settled');
+  assert.equal(engine.running('fs-r1c1'), false, 'child 1 fully settled');
+  assert.equal(store.get(machine.id).slots.some(s => s.busy), false, 'training slot released before parent pause resolved');
+});
+
+test('seed batch: cancel clears job without setting noBatch, resume completes cleanly, and restore reclaims orphan seed slots', { skip: process.platform === 'win32' }, async t => {
+  const { Research, MARKS } = require('../src/research');
+  const { Workspace } = require('../src/workspace');
+  const { MachineStore, Machines } = require('../src/machine');
+  const marked = (step, body) => MARKS[step][0] + '\n' + JSON.stringify(body) + '\n' + MARKS[step][1];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'research-batch-cancel-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const project = path.join(root, 'project');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'eval.js'),
+    "const fs = require('fs'); const s = Number(process.env.SUPER_AGENT_SEED || 1);\n"
+    + "fs.writeFileSync('super_agent_metrics.json', JSON.stringify({ seed: s, metrics: { brake: 0.35 + (s % 5) * 0.01 } }));\n");
+  const store = new MachineStore(path.join(root, 'machines.json'));
+  const machine = store.put({ kind: 'local', name: '双槽机', folder: '' });
+  store.devices[machine.id] = { gpus: [{ index: 0, name: 'GPU0', memMB: 16000 }, { index: 1, name: 'GPU1', memMB: 16000 }], slots: [
+    { id: 'slot-0', gpu: 0, mem: null, mig: null }, { id: 'slot-1', gpu: 1, mem: null, mig: null }] };
+  store.save();
+
+  let holdBatch = true;
+  let batchRunningResolve;
+  const batchRunning = new Promise(r => { batchRunningResolve = r; });
+  let cancelledCount = 0;
+  let startedBatchSeeds = 0;
+  const machines = new Machines({ store });
+  const origStart = machines.start.bind(machines);
+  const origStatus = machines.status.bind(machines);
+  const origCancel = machines.cancel.bind(machines);
+  machines.start = async (m, opts) => {
+    const job = await origStart(m, opts);
+    if (Number.isInteger(opts.seed)) {
+      startedBatchSeeds++;
+      if (holdBatch && startedBatchSeeds >= 2) batchRunningResolve();
+    }
+    return job;
+  };
+  machines.status = async (m, job, opts) => {
+    if (holdBatch && job.token && /-s\d+-/.test(job.token)) return { done: false, gone: false, alive: true, tail: '', exits: {} };
+    return origStatus(m, job, opts);
+  };
+  machines.cancel = async (m, job) => {
+    cancelledCount++;
+    return origCancel(m, job).catch(() => {});
+  };
+
+  let swarmVal = 3;
+  const engine = new Research({
+    dir: path.join(root, 'state'), who: () => ({ maker: 'claude', checker: 'codex' }),
+    workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: Workspace.discard,
+    machines, machineStore: store, handsOff: () => 'easy', pollMs: 15,
+    swarmFor: id => (id === 'rb' ? swarmVal : null),
+    runAI: async (_p, _prompt, { activity }) => {
+      if (activity.step === 'roadmap') return marked('roadmap', {
+        goal: '刹车', thresholds: [{ key: 'brake', label: '刹车', op: '<=', target: 0.5, unit: 'm' }],
+        train: 'true', eval: 'node eval.js', notes: '测试' });
+      if (activity.step === 'change') return marked('change', { summary: '基线' });
+      if (activity.step === 'review') return marked('review', { verdict: 'ok', problems: [] });
+      if (activity.step === 'analyze') return marked('analyze', { conclusion: '达标', recommended: 0, options: [{ title: '继续', what: '优化' }] });
+      return marked('critique', { verdict: 'ok', problems: [] });
+    },
+  });
+  engine.create('rb', project, '多种子复现');
+  await engine.start('rb');
+  engine.confirm('rb', { machine: machine.id, autoRounds: 1, targetSeeds: 3 });
+  const firstRun = engine.start('rb');
+  await batchRunning;
+  await engine.pause('rb');
+  await firstRun;
+
+  const paused = engine.get('rb');
+  assert.equal(paused.status, 'stopped');
+  assert.ok(cancelledCount >= 1, 'running batch jobs were cancelled');
+  const batchAfterCancel = paused.rounds[0].run.batch;
+  assert.equal(paused.rounds[0].noBatch, undefined, 'cancel must not set noBatch');
+  for (const it of batchAfterCancel) {
+    assert.equal(it.job, null, 'cancelled batch item job cleared to null');
+    assert.equal(it.failed, undefined, 'cancelled batch item not marked failed');
+  }
+
+  // Resume cleanly without triggering goneLooks -> noBatch
+  holdBatch = false;
+  await engine.start('rb');
+  const doneState = engine.view('rb');
+  assert.equal(doneState.status, 'done');
+  assert.equal(doneState.rounds[0].noBatch, undefined, 'resumed batch did not degrade to noBatch');
+  assert.equal(doneState.rounds[0].data.seedRuns.length, 2, 'both batch seeds merged cleanly');
+
+  // Orphan slot reclamation on restore() when a crash happened after claim before it.job was saved
+  const orphanState = {
+    ...engine.get('rb'),
+    request: 'orb',
+    status: 'stopped',
+    rounds: [{
+      n: 0, step: 'run', title: '基线', plan: { title: '基线', what: '' },
+      run: { batch: [{ seed: 137, claimed: true }] },
+    }],
+  };
+  engine.save(orphanState);
+  assert.ok(machines.claim(store.get(machine.id), 'orb#seed-137', '刹车', project));
+  assert.ok(store.get(machine.id).slots.some(s => s.busy?.request === 'orb#seed-137'));
+  await engine.restore(project, 'orb', { jointRunning: false, projectAvailable: true });
+  assert.equal(store.get(machine.id).slots.some(s => s.busy?.request === 'orb#seed-137'), false, 'orphan #seed-* slot released on restore');
+  assert.equal(engine.get('orb').rounds[0].run.batch[0].claimed, undefined, 'orphan claimed flag cleared');
+});
+
+test('fork with real FloorOrders + pickBranchJob: no missing-floor crash, concurrent changes, rootRequest, and r.fork.children runInfo sync', { skip: process.platform === 'win32' }, async t => {
+  const { Research, MARKS } = require('../src/research');
+  const { Workspace } = require('../src/workspace');
+  const { MachineStore, Machines } = require('../src/machine');
+  const { FloorOrders } = require('../src/floor-orders');
+  const { swarmView } = require('../src/swarm-view');
+  const marked = (step, body) => MARKS[step][0] + '\n' + JSON.stringify(body) + '\n' + MARKS[step][1];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'research-fork-orders-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const project = path.join(root, 'project');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'value.txt'), '0.8');
+  fs.writeFileSync(path.join(project, 'eval.js'),
+    "const fs = require('fs'); const v = Number(fs.readFileSync('value.txt', 'utf8'));\n"
+    + "fs.writeFileSync('super_agent_metrics.json', JSON.stringify({ metrics: { brake: v } }));\n");
+  const store = new MachineStore(path.join(root, 'machines.json'));
+  const machine = store.put({ kind: 'local', name: '本机', folder: '' });
+
+  // Real FloorOrders whose floors.floorOf ONLY knows the parent request 'fko' (never child 'fko-r1c0' / 'fko-r1c1')
+  const floor = { id: 'f-lab', requests: ['fko'], orders: {} };
+  const floors = { floorOf: (_folder, req) => (req === 'fko' ? floor : null), save() {} };
+  const offices = {
+    job: () => ({ provider: 'deepseek', model: 'deepseek-flash', level: 'light' }),
+    draft: async () => ({
+      text: '<<<OFFICE_ORDER_JSON\n{"steps":[{"action":"修改参数文件","result":"value.txt"}],"files":["value.txt"]}\nOFFICE_ORDER_JSON>>>',
+      job: { provider: 'claude', model: 'claude-opus-4-6' },
+    }),
+  };
+  const orders = new FloorOrders({ floors, offices, changed() {} });
+
+  const pickCalls = [];
+  const aiCalls = [];
+  let branchChangeActive = 0, branchChangePeak = 0;
+  let liveParentDuringFork = null;
+  const engine = new Research({
+    dir: path.join(root, 'state'), who: () => ({ maker: 'claude', checker: 'codex' }),
+    workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: Workspace.discard,
+    machines: new Machines({ store }), machineStore: store, handsOff: () => 'easy', pollMs: 15,
+    swarmFor: id => (id === 'fko' ? 2 : null),
+    manager: { context: () => '', orders },
+    pickBranchJob: (ctx) => {
+      pickCalls.push({ req: ctx.state.request, stepId: ctx.stepId, planTitle: ctx.plan?.title, attempt: ctx.attempt, exclude: ctx.exclude });
+      if (ctx.stepId === 'change' && ctx.plan?.title === '方案甲') {
+        return { provider: 'codex', model: 'gpt-6.2-sol', level: 'normal', effort: 'medium', difficulty: '常规', reason: '超参微调分流', spreadFrom: 'claude' };
+      }
+      if (ctx.stepId === 'change' && ctx.plan?.title === '方案乙') {
+        return { provider: 'claude', model: 'claude-opus-4-6', level: 'hard', effort: 'high', difficulty: '重', reason: '核心网络改动' };
+      }
+      if (ctx.stepId === 'review') {
+        const rev = ctx.exclude.includes('antigravity') ? 'codex' : 'antigravity';
+        return { provider: rev, model: rev === 'antigravity' ? 'gemini-4-neon' : 'gpt-6.3-astra', level: 'hard', effort: 'high', difficulty: '重', reason: '独立代码复核' };
+      }
+      return { provider: ctx.exclude.includes('claude') ? 'codex' : 'claude', model: ctx.exclude.includes('claude') ? 'gpt-6.3-astra' : 'claude-opus-4-6', level: 'hard', effort: 'high', difficulty: '重', reason: '深度结论复核' };
+    },
+    runAI: async (pid, prompt, opts) => {
+      const { activity, cwd } = opts;
+      aiCalls.push({ req: activity.request, rootRequest: opts.rootRequest, step: activity.step, pid, model: opts.model, level: opts.level, effort: opts.effort });
+      if (activity.step === 'roadmap') return marked('roadmap', {
+        goal: '刹车', thresholds: [{ key: 'brake', label: '刹车', op: '<=', target: 0.5, unit: 'm' }], train: 'true', eval: 'node eval.js', notes: '测试' });
+      if (activity.step === 'change') {
+        const isBranch = /-r1c/.test(activity.request);
+        if (isBranch) {
+          branchChangeActive++;
+          branchChangePeak = Math.max(branchChangePeak, branchChangeActive);
+        }
+        await new Promise(r => setTimeout(r, isBranch ? 45 : 5));
+        if (isBranch && !liveParentDuringFork) {
+          const snap = engine.get('fko');
+          if (snap?.rounds.at(-1)?.fork?.children?.some(c => c.provider)) liveParentDuringFork = structuredClone(snap);
+        }
+        const value = /VALUE=([0-9.]+)/.exec(prompt)?.[1];
+        if (value) fs.writeFileSync(path.join(cwd, 'value.txt'), value);
+        if (isBranch) branchChangeActive--;
+        return marked('change', { summary: value ? '改到 ' + value : '基线', files: value ? ['value.txt'] : [] });
+      }
+      if (activity.step === 'review') return marked('review', { verdict: 'ok', problems: [] });
+      if (activity.step === 'analyze') return marked('analyze', { conclusion: '对比', recommended: 0, options: [
+        { title: '方案甲', what: '调参 VALUE=0.45' }, { title: '方案乙', what: '换网络结构 VALUE=0.3' }] });
+      return marked('critique', { verdict: 'ok', problems: [] });
+    },
+  });
+
+  engine.create('fko', project, '刹车距离降到 0.5 米以内');
+  await engine.start('fko');
+  engine.confirm('fko', { machine: machine.id, autoRounds: 1 });
+  await engine.start('fko');
+
+  const v = engine.view('fko');
+  assert.equal(v.status, 'done', JSON.stringify(v.ask));
+  assert.equal(branchChangePeak, 2, 'real FloorOrders lets forked branches run _change concurrently');
+  const branchCalls = aiCalls.filter(c => /-r1c/.test(c.req));
+  assert.ok(branchCalls.length >= 8, 'branches ran change/review/analyze/critique');
+  for (const c of branchCalls) {
+    assert.equal(c.rootRequest, 'fko', `branch call ${c.req}/${c.step} carries parent rootRequest`);
+  }
+  const c0Change = branchCalls.find(c => c.req === 'fko-r1c0' && c.step === 'change');
+  const c1Change = branchCalls.find(c => c.req === 'fko-r1c1' && c.step === 'change');
+  assert.deepEqual({ pid: c0Change.pid, model: c0Change.model, level: c0Change.level, effort: c0Change.effort }, { pid: 'codex', model: 'gpt-6.2-sol', level: 'normal', effort: 'medium' });
+  assert.deepEqual({ pid: c1Change.pid, model: c1Change.model, level: c1Change.level, effort: c1Change.effort }, { pid: 'claude', model: 'claude-opus-4-6', level: 'hard', effort: 'high' });
+
+  // Verify r.fork.children has synced step & runInfo fields for swarm-view
+  const kids = v.rounds[1].fork.children;
+  for (const kid of kids) {
+    assert.equal(kid.step, 'decided');
+    assert.ok(kid.provider, 'synced provider on fork child');
+    assert.ok(kid.model, 'synced model on fork child');
+    assert.ok(kid.effort, 'synced effort on fork child');
+    assert.ok(kid.difficulty, 'synced difficulty on fork child');
+    assert.ok(kid.reason, 'synced reason on fork child');
+  }
+  if (liveParentDuringFork) {
+    const sv = swarmView({ template: 'research', swarm: 2, research: liveParentDuringFork, running: true });
+    assert.equal(sv.scope, '多方案分叉');
+    assert.ok(sv.lanes.some(l => l.provider && l.difficulty && l.effort));
+  }
+});
+

@@ -63,7 +63,8 @@ test('models: the presets per level, and names that are refused on the command l
   assert.equal(providers.modelFor('claude', 'normal'), 'sonnet');
   assert.equal(providers.modelFor('claude', 'hard'), 'opus');
   assert.equal(providers.modelFor('deepseek', 'normal'), 'deepseek/deepseek-flash');
-  assert.equal(providers.modelFor('codex', 'hard'), null);   // not verified: the program's own default
+  assert.equal(providers.modelFor('codex', 'hard'), 'gpt-6.3-astra');
+  assert.equal(providers.modelFor('kimi', 'hard'), null);   // not verified: the program's own default
   assert.match(providers.strengths('claude'), /写代码/);
   assert.deepEqual(planner.argsFor('claude', 'write', 'opus'), ['--model', 'opus', '--effort', 'high', '-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits']);
   assert.deepEqual(planner.argsFor('codex', 'review', 'gpt-x'), ['exec', '-m', 'gpt-x', '--skip-git-repo-check', '-s', 'read-only', '-']);

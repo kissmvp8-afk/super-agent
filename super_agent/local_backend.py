@@ -340,7 +340,8 @@ def _work(channel, method, params):
                                executed=params.get('executed') is True,
                                commit=params.get('commit'), files=params.get('files'), message=params.get('message'),
                                gate_problems=params.get('gate_problems'), gate_evidence=params.get('gate_evidence'),
-                               exports=params.get('exports'))
+                               exports=params.get('exports'),
+                               provider=params.get('provider'), model=params.get('model'), effort=params.get('effort'))
         if method == 'work.live':
             if params.get('step') is not None:
                 return work.live(rid, _int(params.get('step')))

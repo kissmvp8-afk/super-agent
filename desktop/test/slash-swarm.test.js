@@ -215,3 +215,243 @@ test('integration: a seed that fails side by side sends the rest back to one-at-
   const seeds = new Set([r0.trace.seed, ...(r0.data.seedRuns || []).map(x => x.seed), ...(r0.expertTrials || []).filter(x => x.commit === r0.trace.commit).map(x => x.seed)]);
   assert.equal(seeds.size, 3);
 });
+
+test('/swarm without body expands for in-place tuning and slash.next exposes off + ON_HAND', () => {
+  const inPlace = slash.expand('/swarm 4');
+  assert.equal(inPlace.swarm, 4);
+  assert.equal(inPlace.text, '');
+  assert.equal(inPlace.command, 'swarm');
+
+  const firstLevel = slash.next('swarm', '');
+  assert.ok(firstLevel && firstLevel.items.some(i => i.value === 'off' && i.send === true), 'first level offers off');
+  const secondLevel = slash.next('swarm', '4 ');
+  assert.ok(secondLevel && secondLevel.items.some(i => i.value === '' && i.send === true), 'second level offers ON_HAND');
+});
+
+test('PhoneLink /api/swarm validates permissions, ownership, and concurrency range', async t => {
+  const { PhoneLink, projectId } = require('../src/phone');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-phone-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const proj = path.join(dir, 'demo');
+  fs.mkdirSync(proj);
+  const pid = projectId(proj);
+  const calls = [];
+  const actions = {
+    appState: async () => ({ project: { folder: proj, name: 'demo' }, working: [] }),
+    folderFor: id => (id === pid ? proj : null),
+    ownsRequest: async (folder, req) => folder === proj && req === 'req-1',
+    setSwarm: async (folder, req, n) => { calls.push({ folder, req, n }); return { request: req, n }; },
+  };
+  const link = new PhoneLink({ dataDir: path.join(dir, 'data'), actions, allowStart: true });
+  assert.deepEqual(await link._act('swarm', { project: pid, request: 'req-1', n: 4 }), { request: 'req-1', n: 4 });
+  assert.deepEqual(await link._act('swarm', { project: pid, request: 'req-1', n: 0 }), { request: 'req-1', n: 0 });
+  assert.deepEqual(calls, [
+    { folder: proj, req: 'req-1', n: 4 },
+    { folder: proj, req: 'req-1', n: 0 },
+  ]);
+  await assert.rejects(() => link._act('swarm', { project: pid, request: 'req-1', n: 1 }), err => err.status === 400);
+  await assert.rejects(() => link._act('swarm', { project: pid, request: 'req-1', n: 7 }), err => err.status === 400);
+  await assert.rejects(() => link._act('swarm', { project: pid, request: 'other', n: 3 }), err => err.status === 404);
+
+  const locked = new PhoneLink({ dataDir: path.join(dir, 'data2'), actions, allowStart: false });
+  await assert.rejects(() => locked._act('swarm', { project: pid, request: 'req-1', n: 3 }), err => err.status === 403);
+});
+
+test('floor-actions wires three-tier relay, realistic metered exposure check, pickChapterJob, and pickBranchJob', t => {
+  const floorActions = require('../src/floor-actions');
+  const { SwarmRouter } = require('../src/swarm-router');
+  const { MonthlyBudget } = require('../src/budget');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-fa-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const budget = new MonthlyBudget(path.join(root, 'budget.json'), { runs: () => [] });
+  budget.setLimit(0.01); // terms(0).exceeds is false, but estimated metered exposure exceeds ¥0.01
+  const router = new SwarmRouter();
+  const reg = floorActions.register({
+    handle: () => {},
+    dataDir: root,
+    projectInfo: () => null,
+    backend: () => ({ request: async () => [] }),
+    settings: {
+      roles: { plan: 'claude', write: 'claude', review: 'codex' },
+      critics: ['codex'],
+      dispatchMode: 'balanced',
+      handsOff: 'watch',
+      available: ['claude', 'codex', 'antigravity', 'deepseek'],
+      projects: [],
+      notesVault: () => null,
+      modelStore: {},
+      surveyPapers: 8,
+      surveyDepth: 'normal',
+      surveyEngine: 'default',
+      scholarSearch: false,
+      value: {},
+    },
+    runAI: async () => ({ tail: '' }),
+    secretOf: () => null,
+    agents: () => [{ id: 'claude' }, { id: 'codex' }, { id: 'antigravity' }, { id: 'deepseek' }],
+    critic: author => (author === 'claude' ? 'codex' : 'claude'),
+    reviewAvailable: () => true,
+    send: () => {},
+    notify: () => {},
+    budget,
+    quotas: () => ({ claude: { left: 80 }, codex: { left: 80 }, antigravity: { left: 80 } }),
+    swarmRouter: router,
+  });
+
+  // 1. relay preserves light / normal / hard instead of collapsing normal -> hard
+  assert.equal(reg.relay({ level: 'light' }).modelFor('claude'), 'haiku');
+  assert.equal(reg.relay({ level: 'normal' }).modelFor('claude'), 'sonnet');
+  assert.equal(reg.relay({ level: 'hard' }).modelFor('claude'), 'opus');
+  assert.equal(budget.terms(0).exceeds, false);
+  assert.equal(reg.relay({ level: 'hard' }).allow('deepseek'), false, 'relay.allow rejects metered provider when estimated exposure exceeds monthly limit');
+
+  // 2. pickChapterJob classifies chapter difficulty, spreads load, and preserves writer != reviewer
+  const lightCh = reg.pickChapterJob({ section: { title: '致谢' }, index: 4, phase: 'draft', exclude: [], attempt: 1, defaultJob: { provider: 'claude' } });
+  assert.equal(lightCh.level, 'light');
+  assert.equal(lightCh.difficulty, '轻');
+  const hardCh = reg.pickChapterJob({ section: { title: '方法与实验设计' }, index: 2, phase: 'draft', exclude: [], attempt: 1, defaultJob: { provider: 'claude' } });
+  assert.equal(hardCh.level, 'hard');
+  assert.equal(hardCh.difficulty, '重');
+  router.acquire('claude');
+  router.acquire('claude');
+  const spreadCh = reg.pickChapterJob({ section: { title: '实验分析' }, index: 3, phase: 'draft', exclude: [], attempt: 1, defaultJob: { provider: 'claude' } });
+  assert.notEqual(spreadCh.provider, 'claude', 'spreads away from saturated provider');
+  assert.equal(spreadCh.spreadFrom, 'claude');
+  router.release('claude');
+  router.release('claude');
+  const revCh = reg.pickChapterJob({ section: { title: '方法与实验设计' }, index: 2, phase: 'review', exclude: ['claude'], attempt: 1, defaultJob: { provider: 'claude' } });
+  assert.notEqual(revCh.provider, 'claude', 'review strictly excludes chapter author');
+
+  // 3. pickBranchJob classifies research steps and respects author exclusion
+  const tuneJob = reg.pickBranchJob({ stepId: 'change', plan: { title: '调整学习率与 batch size' }, attempt: 1, defaultJob: { provider: 'codex' } });
+  assert.equal(tuneJob.level, 'normal');
+  const coreJob = reg.pickBranchJob({ stepId: 'change', plan: { title: '重写注意力网络架构与奖励函数' }, attempt: 1, defaultJob: { provider: 'codex' } });
+  assert.equal(coreJob.level, 'hard');
+  const revBranch = reg.pickBranchJob({ stepId: 'review', round: { change: { diffLines: 12 } }, plan: { title: '调整学习率' }, author: 'codex', exclude: ['codex'] });
+  assert.equal(revBranch.level, 'normal');
+  assert.notEqual(revBranch.provider, 'codex');
+});
+
+test('Worker integrates with SwarmRouter pickJob & extraRunningProviders while preserving fixed_dispatch', async t => {
+  const { SwarmRouter } = require('../src/swarm-router');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-router-worker-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const project = path.join(dir, 'proj');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'a.txt'), 'init\n');
+  const router = new SwarmRouter();
+  router.acquire('claude');
+  router.acquire('claude'); // claude saturated in another layer
+  const seenByPrompt = new Map();
+  const liveSnapshots = [];
+  let idx = 0;
+  const steps = [
+    { action: 'write', step: 1, module: 0, name: '核心模块', round: 1, provider: 'claude', model: 'opus', level: 'hard', prompt: 'p1', reuse: [] },
+    { action: 'write', step: 2, module: 1, name: '固定模块', round: 1, provider: 'claude', model: 'sonnet', level: 'normal', fixed_dispatch: true, prompt: 'p2', reuse: [] },
+  ];
+  const worker = new Worker({
+    workRoot: path.join(dir, 'work'),
+    secretOf: () => null,
+    swarmFor: () => 2,
+    extraRunningProviders: () => router.activeProviders(),
+    pickJob: ({ step, exclude }) => router.pick({
+      role: step.action === 'review' ? 'review' : 'write',
+      level: step.level || 'normal',
+      stage: step.action,
+      exclude,
+      preferred: step.provider,
+      available: ['claude', 'codex'],
+    }),
+    call: async (method) => {
+      if (method === 'work.interrupted') return { steps: [] };
+      if (method === 'work.next') return idx < steps.length ? steps[idx++] : { action: 'finished' };
+      if (method === 'work.finish') return { outcome: 'ok' };
+      return {};
+    },
+    run: async (provider, prompt, opts) => {
+      seenByPrompt.set(prompt, { provider, model: opts.model, effort: opts.effort });
+      liveSnapshots.push(...(worker.current('req-w')?.steps || []).map(s => ({ ...s })));
+      fs.writeFileSync(path.join(opts.cwd, 'f-' + Math.random() + '.txt'), 'ok');
+      return { output: 'ok', tail: 'ok' };
+    },
+  });
+  assert.ok(worker.runningProviders().has('claude'), 'merges extraRunningProviders');
+  await worker.begin(project, 'req-w');
+  assert.equal(seenByPrompt.get('p1').provider, 'codex', 'non-fixed module spreads away from saturated claude');
+  assert.equal(seenByPrompt.get('p2').provider, 'claude', 'fixed_dispatch module stays on pinned provider');
+  assert.ok(liveSnapshots.some(s => s.name === '核心模块' && s.difficulty === '重' && typeof s.reason === 'string' && s.reason.length > 0), 'active.steps carries difficulty & reason');
+  router.release('claude');
+  router.release('claude');
+});
+
+test('ProjectStore persists swarmPending across restarts for propose and route-ask messages', t => {
+  const { ProjectStore } = require('../src/project-store');
+  const { effectiveParallel } = require('../src/swarm-router');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-pstore-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'projects-coord.json');
+  const folder = '/tmp/demo-proj';
+  const store = new ProjectStore(file);
+
+  // 1. route-ask keyed by user source message id survives reload and is found via either ask.id or ask.routeAsk.message
+  const userMsg = store.appendMessage(folder, { role: 'user', text: '加一个登录页' });
+  const askMsg = store.appendMessage(folder, {
+    role: 'coordinator',
+    kind: 'route-ask',
+    text: '补进还是新开？',
+    routeAsk: { message: userMsg.id, request: 'req-old', title: '旧需求' },
+  });
+  assert.ok(store.setSwarmPending(folder, userMsg.id, { n: 4, note: '4 路' }));
+
+  // 2. propose card keyed by propose message id supports partial launch (clear: false) then final clear
+  const propMsg = store.appendMessage(folder, {
+    role: 'coordinator',
+    kind: 'propose',
+    text: '建议拆成两件事',
+    suggestions: [{ text: '任务 A' }, { text: '任务 B' }],
+  });
+  assert.ok(store.setSwarmPending(folder, propMsg.id, { n: 5 }));
+
+  // Reload from disk to verify real persistence (not shallow-copy mutation)
+  const reloaded = new ProjectStore(file);
+  const takenRoute = reloaded.takeSwarmPending(folder, [askMsg.id, userMsg.id], { clear: true });
+  assert.equal(takenRoute?.n, 4);
+  assert.equal(takenRoute?.note, '4 路');
+  assert.equal(reloaded.takeSwarmPending(folder, [askMsg.id, userMsg.id], { clear: true }), null);
+
+  const peekProp = reloaded.takeSwarmPending(folder, propMsg.id, { clear: false });
+  assert.equal(peekProp?.n, 5);
+  const finalProp = reloaded.takeSwarmPending(folder, propMsg.id, { clear: true });
+  assert.equal(finalProp?.n, 5);
+  assert.equal(new ProjectStore(file).takeSwarmPending(folder, propMsg.id, { clear: false }), null);
+
+  // 3. effectiveParallel keeps parallel limit when >= 2 healthy subscription AIs exist despite tight metered budget
+  const subEnough = effectiveParallel({
+    asked: 3,
+    available: ['claude', 'codex', 'deepseek'],
+    quotas: { claude: { left: 85 }, codex: { left: 90 } },
+    budgetRatio: 0.92,
+    budgetExceeds: true,
+  });
+  assert.equal(subEnough.limit, 3);
+  assert.equal(subEnough.adjustments.some(a => a.kind === 'budget'), false);
+});
+
+test('main.js, preload.js, and renderer/app.js wire in-place /swarm, swarmOff refresh, propose inheritance, and swarm:set', () => {
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+
+  assert.match(mainSrc, /if\s*\(!cleanText\s*&&\s*slash\.swarm\)\s*return\s+swarmTuneInPlace\(/, 'bodyless /swarm N tunes in place');
+  assert.match(mainSrc, /function swarmMark[\s\S]*?worker\.wake\(\)/, 'swarmMark wakes worker');
+  assert.match(mainSrc, /function swarmOff[\s\S]*?send\('floors:changed',\s*\{\s*folder\s*\}\)[\s\S]*?swarm:\s*\{\s*n:\s*0,\s*requests:\s*ids\.length\s*\}/, 'swarmOff emits floors:changed and returns swarm flag');
+  assert.match(mainSrc, /res\?\.reply\?\.kind\s*===\s*'propose'[\s\S]*?rememberPendingSwarm\(/, 'propose card saves pending /swarm');
+  assert.match(mainSrc, /async function launchSuggestions[\s\S]*?takeSwarmPending\([\s\S]*?swarmMark\(/, 'launchSuggestions inherits /swarm N via takeSwarmPending');
+  assert.match(mainSrc, /handle\('swarm:set'/, 'registers swarm:set IPC');
+  assert.match(mainSrc, /setSwarm:\s*\(folder,\s*request,\s*n\)\s*=>\s*setRequestSwarm\(/, 'passes setSwarm to phoneActions');
+  assert.match(mainSrc, /liveQuota\.readFresh\(id,\s*30000\)/, 'refreshes quota with readFresh');
+  assert.match(preloadSrc, /setSwarm:\s*\(request,\s*n\)\s*=>\s*ipcRenderer\.invoke\('swarm:set'/, 'preload exposes setSwarm');
+  assert.match(appSrc, /addEventListener\('floor-steps:swarm-set'/, 'renderer/app.js handles floor-steps:swarm-set');
+  assert.match(appSrc, /api\.setSwarm\(request,\s*n\)/, 'renderer/app.js calls api.setSwarm');
+});
+

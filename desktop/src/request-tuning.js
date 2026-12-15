@@ -59,7 +59,7 @@ function resolveModel(word) {
   if (/^deepseek|^flash$/.test(w)) return { provider: 'deepseek', model: 'deepseek/deepseek-flash', label: 'DeepSeek V4.1 Flash' };
   if (/^(?:zhipuai\/)?glm/.test(w)) {
     const flash = /flash/.test(w);
-    return { provider: 'glm', model: flash ? 'zhipuai/glm-5.3-flash' : 'zhipuai/glm-5.3', label: flash ? 'GLM-5.3 Flash' : 'GLM-5.3' };
+    return { provider: 'glm', model: flash ? 'zhipuai/glm-5.3-flash' : 'zhipuai/glm-5.4', label: flash ? 'GLM-5.3 Flash' : 'GLM-5.4' };
   }
   if (/^kimi/.test(w)) return { provider: 'kimi', model: null, label: 'Kimi' };
   if (/^grok/.test(w)) return { provider: 'grok', model: null, label: 'Grok' };
@@ -80,8 +80,11 @@ function parseModel(args) {
 // Which stage a run is: what the caller said (worker: code / check; planning: plan), else from the step it records and the floor.
 function stageOfRun({ stage = null, step = null, template = null } = {}) {
   if (stage && STAGE_WORD[stage]) return stage;
-  if (step === 'paper-review' || step === 'mock-review') return 'review';
-  if (step === 'roadmap' || step === 'pivot') return 'plan';
+  if (typeof step === 'string') {
+    if (step === 'paper-review' || step === 'mock-review' || /-review$/.test(step) || step === 'critique') return 'review';
+    if (step === 'review') return template === 'research' ? 'check' : 'review';
+    if (step === 'roadmap' || step === 'pivot') return 'plan';
+  }
   if (template === 'research') return 'experiment';
   if (template === 'writing' || template === 'survey') return 'draft';
   return null;
@@ -108,7 +111,10 @@ function tuneRun({ id, options = {}, entry, template = null, canUse = () => true
     || (options.mode === 'write' ? 'code' : options.mode === 'review' ? 'check' : null);
   const want = overrideFor(entry, stage);
   const out = { ...options };
-  if (want.provider && !options.resume && (want.provider === id || canUse(want.provider))) {
+  const excluded = Array.isArray(options.excludeProviders)
+    ? options.excludeProviders
+    : (options.excludeProviders instanceof Set ? [...options.excludeProviders] : []);
+  if (want.provider && !options.resume && !excluded.includes(want.provider) && (want.provider === id || canUse(want.provider))) {
     id = want.provider;
     if (want.model) { out.model = want.model; delete out.level; }   // the model asked for stands; a level would pick the preset again
     else out.model = presetFor(id, ['light', 'normal', 'hard'].includes(options.level) ? options.level : 'normal');

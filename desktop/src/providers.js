@@ -112,6 +112,10 @@ const DEEPSEEK_FLASH = 'deepseek/deepseek-flash';
 const MODELS = Object.freeze({
   claude: Object.freeze({ light: 'haiku', normal: 'sonnet', hard: 'opus',
     options: Object.freeze([['sonnet', 'Sonnet（省额度）'], ['opus', 'Opus（质量高）']]) }),
+  // Codex: three verified tiers priced in costs.js (Luna fast/cheap, Sol everyday, Astra strong). ModelCatalog.choose maps to
+  // the closest id Codex lists on the user's machine and falls back cleanly when unlisted.
+  codex: Object.freeze({ light: 'gpt-6-luna', normal: 'gpt-6.2-sol', hard: 'gpt-6.3-astra',
+    options: Object.freeze([['gpt-6.2-sol', 'GPT-6.2 Sol（省额度）'], ['gpt-6.3-astra', 'GPT-6.3 Astra（质量高）']]) }),
   // DeepSeek: V4.1 Flash only, at every level (2026-11-30, the user). Hard work goes to another qualified strong model instead.
   deepseek: Object.freeze({ light: DEEPSEEK_FLASH, normal: DEEPSEEK_FLASH, hard: DEEPSEEK_FLASH,
     options: Object.freeze([[DEEPSEEK_FLASH, 'V4.1 Flash（便宜）']]) }),
@@ -175,6 +179,31 @@ function workEffort(id, model, action, level = 'normal') {
   if (action === 'write') return level === 'hard' ? table.hard : table.write;
   return table.review;
 }
+// Unified task-level effort mapping across build / writing / research layers.
+// Code writing never drops below 'medium'; hard code & review get 'high' (Codex gets 'xhigh'); light prose/chores get 'low'.
+const CODE_STAGES = new Set(['write', 'code', 'change']);
+const REVIEW_STAGES = new Set(['review', 'check', 'critique']);
+function effortForTask({ provider: id, model = null, stage = 'write', difficulty = 'normal', mode = 'balanced' } = {}) {
+  const canon = canonical(id);
+  if (canon !== 'claude' && canon !== 'codex') return null;
+  if (canon === 'claude' && model === 'haiku') return null;
+  const diff = LEVELS.includes(difficulty) ? difficulty : 'normal';
+  const st = typeof stage === 'string' ? stage.toLowerCase() : 'write';
+  const isCode = CODE_STAGES.has(st);
+  const isReview = REVIEW_STAGES.has(st);
+  if (diff === 'hard') {
+    if (canon === 'codex' && (isCode || isReview)) return 'xhigh';
+    return 'high';
+  }
+  if (diff === 'light') {
+    if (isCode || isReview) return 'medium';
+    return 'low';
+  }
+  // normal difficulty
+  if (st === 'write' || st === 'code') return mode === 'save' ? 'medium' : 'high';
+  if (isReview) return mode === 'save' ? 'medium' : 'high';
+  return mode === 'quality' ? 'high' : 'medium';
+}
 // One thinking level up from `effort` (null when it is already at the top or the program takes none). Antigravity's level is read
 // from its model id when no effort is given.
 const LEVELED_ID = /^(gemini-[0-9][a-z0-9.]*-[a-z]+)-(low|medium|high|xhigh)$/;
@@ -189,9 +218,9 @@ function raiseEffort(id, model, effort = null) {
 
 // The preset model for this provider and level ('normal': saves quota, 'hard': higher quality; null: the program's own default).
 function modelFor(id, level) {
-  provider(id);
+  const p = provider(id);
   if (!LEVELS.includes(level)) throw new Error('unknown level');
-  return MODELS[id] ? MODELS[id][level] ?? MODELS[id].normal : null;
+  return MODELS[p.id] ? MODELS[p.id][level] ?? MODELS[p.id].normal : null;
 }
 
 // Whether this AI has a strong model for hard work, above its light one. DeepSeek (V4.1 Flash only) has not: hard judgments, rescues
@@ -551,5 +580,5 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
   return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
 }
 
-module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, DEEPSEEK_FLASH, ALLOWED_MODELS, API_MODEL, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, workEffort, raiseEffort, WORK_EFFORT, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
+module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, DEEPSEEK_FLASH, ALLOWED_MODELS, API_MODEL, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, workEffort, effortForTask, raiseEffort, WORK_EFFORT, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
   installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, backupsOf, npmInstallOf, updateLine, reinstallLine, brokenOf, removeLine, parseScutil, proxyEnv, systemProxyEnv };

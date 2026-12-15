@@ -131,9 +131,19 @@
       return null;
     }
     if (name === 'swarm') {
-      if (done.length) return null;
-      return pickFrom('几路同时干', [2, 3, 4, 5, 6].map(n => ({ value: String(n), title: n + ' 路', note: n === SWARM_DEFAULT ? '默认' : n === SWARM_MAX ? '最多' : '',
-        on: n === SWARM_DEFAULT })), '选完接着写要做的事');
+      if (!done.length) {
+        const counts = [2, 3, 4, 5, 6].map(n => ({
+          value: String(n), title: n + ' 路',
+          note: n === SWARM_DEFAULT ? '默认' : n === SWARM_MAX ? '最多' : '',
+          on: n === SWARM_DEFAULT,
+        }));
+        counts.push({ value: 'off', title: '关闭并行', note: '改回一件一件做', send: true });
+        return pickFrom('几路同时干', counts, '选完可接着写要做的事，或原地改手上那条');
+      }
+      if (done.length === 1 && /^[2-6](?:路|个|x|×)?$/i.test(done[0])) {
+        return typing ? null : { title: '接着写要做的事，或者', hint: '回车发出', items: [ON_HAND] };
+      }
+      return null;
     }
     if (name === 'rerun') {
       if (done.length) return null;

@@ -86,6 +86,8 @@ const floorActions = require('./floor-actions');
 const slashCommands = require('./slash-commands');
 const swarmPlan = require('./swarm');
 const { SwarmStore } = swarmPlan;
+const { SwarmRouter, effectiveParallel } = require('./swarm-router');
+const swarmRouter = new SwarmRouter();
 let swarmStore = null;   // which requests were sent with /swarm, and how many at once (swarm.js)
 const swarmFor = id => (swarmStore ? swarmStore.get(id) : null);
 const requestTuning = require('./request-tuning');
@@ -218,7 +220,7 @@ const roleDrafts = new Map();   // role id -> the desensitized role the user is 
 
 // 出错先自救: the AIs that may take over a module whose checks keep failing, best writer first (connected, not held back).
 function feasibleJob(job, mode = 'write') {
-  if (liveQuota.low(job.provider)) return false;
+  if (nearlyOut(job.provider)) return false;
   if (costs.billingOf(job.provider) !== 'metered' || !budget) return true;
   const exposure = (costs.rateOf(job.provider, job.model) * planner.timeoutFor(mode)) / 60000;
   return !budget.terms(Math.ceil(exposure * 100) / 100).exceeds;
@@ -282,10 +284,16 @@ function openerOf(folder, request, files) {
 function throttledProviders() {
   if (!worker || !settings) return [];
   for (const id of worker.runningProviders()) {
-    if (quota.LIVE.includes(id) && settings.available.includes(id)) liveQuota.read(id).catch(() => {});
+    if (quota.LIVE.includes(id) && settings.available.includes(id)) liveQuota.readFresh(id, 30000).catch(() => {});
   }
   const available = quota.LIVE.filter(id => settings.available.includes(id));
   return liveQuota.throttled(available, id => permits.lifted(id), tellThrottled);
+}
+
+function broadcastThrottleChange() {
+  const folder = projectInfo()?.folder || null;
+  send('floors:changed', { folder });
+  tellPhone('requests', null);
 }
 
 function tellThrottled(id, low) {
@@ -295,8 +303,10 @@ function tellThrottled(id, low) {
       words: name + ' 额度剩 ' + Math.round(low.left) + '%（' + low.label + '），省心托管已静默降为一次一步' });
     permits.save();
     send('permits:changed', { quietThrottle: { provider: id, name, left: Math.round(low.left), label: low.label } });
+    broadcastThrottleChange();
     return;
   }
+  broadcastThrottleChange();
   if (!window || window.isDestroyed()) return;
   dialog.showMessageBox(window, {
     type: 'info', buttons: ['知道了', '解除限流'], defaultId: 0, cancelId: 0, noLink: true,
@@ -308,6 +318,7 @@ function tellThrottled(id, low) {
       if (worker) worker.wake();
     }
     send('permits:changed', {});
+    broadcastThrottleChange();
   }).catch(() => {});
 }
 
@@ -786,7 +797,7 @@ function programSiblings(id) {
 // The person's /model and /effort for the request a run belongs to. A model whose AI is not connected, cooling down, or (a resumed
 // session) bound to another program is left alone: the run goes on as planned. What was used is recorded as always (effortRecord).
 function tunedRun(id, options) {
-  const request = options.request || options.activity?.request;
+  const request = options.rootRequest || options.request || options.activity?.request;
   const entry = tuningOf(request);
   if (!entry) return { id, options };
   let template = null;
@@ -800,12 +811,24 @@ function tunedRun(id, options) {
 
 // Every AI run the app starts goes through here, so it is counted (provider, model, purpose, time; never content).
 const activeOfficeSteps = new Set();
+const swarmStartPushAt = new Map();
+function pushSwarmStart(folder, req) {
+  const key = (folder || '') + ':' + (req || '');
+  const now = Date.now();
+  if (now - (swarmStartPushAt.get(key) || 0) < 1500) return;
+  swarmStartPushAt.set(key, now);
+  if (swarmStartPushAt.size > 200) swarmStartPushAt.delete(swarmStartPushAt.keys().next().value);
+  send('floors:changed', { folder, request: req });
+}
 async function runAI(id, prompt, options = {}) {
   id = providers.canonical(id);
   // /model /effort on this request (request-tuning.js): only the stage it was asked for, only where it can be honoured
   ({ id, options } = tunedRun(id, options));
   const activity = options.activity && { ...options.activity, provider: id, lastActivity: null };
   const request = options.request || options.activity?.request || null;   // the request this run belongs to (/swarm refresh)
+  const rootReq = options.rootRequest || request;
+  const swFolder = options.folder || options.activity?.folder || null;
+  const isSwarmReq = Boolean(rootReq && swarmFor(rootReq));
   // Allowed models first (DeepSeek: V4.1 Flash only; an old Pro choice becomes Flash, said once), then this run's reasoning effort
   // (asked for directly, or from the level of the work), then the closest model the program really offers.
   const allowed = providers.allowedModel(id, options.model ?? null);
@@ -822,9 +845,15 @@ async function runAI(id, prompt, options = {}) {
       activity.startedAt = activity.lastActivity = Date.now();
       activeOfficeSteps.add(activity);
       if (['mock-review', 'paper-review'].includes(activity.step)) send('floors:changed', { folder: activity.folder, request: activity.request });
+      else if (isSwarmReq) pushSwarmStart(swFolder, rootReq);
       options.onStart?.();
     },
     onProgress: chunk => { activity.lastActivity = Date.now(); options.onProgress?.(chunk); },
+  } : isSwarmReq ? { ...told,
+    onStart: () => {
+      pushSwarmStart(swFolder, rootReq);
+      options.onStart?.();
+    },
   } : told;
   // A coordinator answering the person (doing.track): what this run does shows as its 「正在…」 line.
   const watched = doing.watchRun(id);
@@ -840,6 +869,7 @@ async function runAI(id, prompt, options = {}) {
   // How much of the subscription this run takes (quota-value.js): the reading before, and a fresh one after, when they can be compared.
   const metering = quotaUsage && quota.LIVE.includes(id) ? quotaUsage.begin(id, liveQuota.reading(id)) : null;
   let ran = false;
+  swarmRouter.acquire(id);
   try {
     const result = await budget.runAI(id, prompt, monitored, {
       name: providers.provider(id).name, timeout: planner.timeoutFor(options.mode, options.timeout), run: planner.run, usage,
@@ -858,17 +888,16 @@ async function runAI(id, prompt, options = {}) {
     if (programAtFault) for (const x of sharing) noteFailure(x);
     throw error;
   } finally {
+    swarmRouter.release(id);
     if (activity) activeOfficeSteps.delete(activity);
-    const swFolder = options.folder || options.activity?.folder || null;
-    const isSwarmReq = Boolean(request && swarmFor(request));
     if (['mock-review', 'paper-review'].includes(activity?.step) || isSwarmReq) {
-      send('floors:changed', { folder: swFolder, request: request || activity?.request });
+      send('floors:changed', { folder: swFolder, request: rootReq || request || activity?.request });
     }
     if (metering) {
       const how = { model: options.model ?? null, effort: options.effortRecord?.sent ?? null, mode: options.mode || 'plan', ok: ran, finishedAt: Date.now() };
-      liveQuota.read(id).then(() => {
+      liveQuota.readFresh(id, 30000).then(() => {
         quotaUsage.end(metering, liveQuota.reading(id), how);
-        if (isSwarmReq) send('floors:changed', { folder: swFolder, request });
+        if (isSwarmReq) send('floors:changed', { folder: swFolder, request: rootReq });
       }, () => quotaUsage.end(metering, null, how));
     }
   }
@@ -1084,6 +1113,11 @@ function registerActions() {
     drivers,
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),   // the project's cap on work at once
     swarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
+    swarmRouter,
+    held: throttledProviders,
+    coolingDown,
+    feasibleJob,
+    budgetTotals: () => (budget && !budget.error ? budget.totals() : null),
     projectArchived: folder => Boolean(ideas.archived(projectId(folder))),
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
     memberExtensionFolder: app.isPackaged ? path.join(process.resourcesPath, 'gemini-extension') : path.join(__dirname, '..', 'gemini-extension'),
@@ -2205,6 +2239,7 @@ function registerActions() {
       settings.setHandsOff(level);
       send('phone:changed', { kind: 'settings', request: null });
     },
+    setSwarm: (folder, request, n) => setRequestSwarm(folder || projectInfo()?.folder, request, n),
     pointFeedback: (request, module, step, at, points, allowFinished, folder) =>
       pointFeedback(request, module, step, at, points, folder, allowFinished),
     shots: async request => (artifacts ? artifacts.readAll(request) : {}),
@@ -2619,7 +2654,12 @@ function registerActions() {
   }
 
   require('./permit-actions').register({
-    handle, permits, permitsView, worker, dialog, getWindow: () => window, liveQuota,
+    handle: (channel, fn) => handle(channel, async (...args) => {
+      const res = await fn(...args);
+      if (channel === 'throttle:lift' || channel === 'throttle:restore') broadcastThrottleChange();
+      return res;
+    }),
+    permits, permitsView, worker, dialog, getWindow: () => window, liveQuota,
   });
 
   // ---- the team's rules, grown from what the user keeps asking for (habits.js) -------------------------------------------------
@@ -2772,16 +2812,55 @@ function registerActions() {
   // Every request of a project folder, finished or not, with what the projects list shows of it.
   function projectBrief(folder, items, unavailable = false, office = false, enrich = true) {
     const live = office ? [...activeOfficeSteps].filter(s => s.folder === folder) : [];
+    const maxParallel = projectStore ? projectStore.get(folder).pacing.maxParallel : null;
+    const heldIds = throttledProviders();
+    const throttledInfo = heldIds.map(id => {
+      const low = liveQuota.low(id);
+      return low ? { provider: id, left: low.left } : id;
+    });
+    const routingQuotas = liveQuota.forRouting(quota.LIVE);
+    const availableIds = agents().map(a => a.id);
+    const hasMetered = availableIds.some(id => costs.billingOf(id) === 'metered');
+    const bt = hasMetered && budget && !budget.error ? budget.totals() : null;
+    const budgetRatio = bt && Number.isFinite(bt.limit) && bt.limit > 0 ? (bt.spent + bt.reserved) / bt.limit : 0;
+    const budgetExceeds = hasMetered && (Boolean(budget?.error) || Boolean(bt && bt.limit !== null && (bt.reached || bt.spent + bt.reserved >= bt.limit)));
+    const activeByReq = new Map((worker ? worker.current() : []).filter(a => a.folder === folder).map(a => [a.request, a.steps.length]));
+    const totalActiveInProject = [...activeByReq.values()].reduce((sum, n) => sum + n, 0);
     const views = items.map(item => {
       const steps = worker.current(item.id)?.steps || [];
       const sw = swarmFor(item.id);
       const swUsage = sw ? swarmUsageOf(item.id) : null;
+      const otherActive = Math.max(0, totalActiveInProject - (activeByReq.get(item.id) || 0));
+      const eff = sw ? effectiveParallel({
+        asked: sw,
+        projectCap: maxParallel,
+        activeInProject: otherActive,
+        quotas: routingQuotas,
+        available: availableIds,
+        held: heldIds,
+        budgetRatio,
+        budgetExceeds,
+      }) : null;
       return {
         ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
         startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
         ...(sw ? { swarm: sw } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
         ...(swUsage ? { swarmUsage: swUsage } : {}),
-        ...(steps.length ? { workerSteps: steps.map(s => ({ name: s.name, module: s.module, provider: s.provider, kind: s.kind })) } : {}),
+        ...(eff?.adjustments?.length ? { swarmAdjustments: eff.adjustments } : {}),
+        ...(throttledInfo.length ? { swarmThrottled: throttledInfo } : {}),
+        ...(steps.length ? { workerSteps: steps.map(s => ({
+          name: s.name,
+          module: s.module,
+          provider: s.provider,
+          kind: s.kind,
+          model: s.model ?? null,
+          level: s.level ?? null,
+          effort: s.effort ?? null,
+          difficulty: s.difficulty ?? null,
+          reason: s.reason ?? null,
+          escalated: Boolean(s.escalated),
+          ...(s.spread ? { spread: true } : {}),
+        })) } : {}),
         ...(tuningOf(item.id) ? { tuning: requestTuning.label(tuningOf(item.id)) } : {}),   // /model /effort /plan: 「写代码 · high」
         ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0,
           activity: [...steps, ...live.filter(s => s.request === item.id)] } : {}),
@@ -2790,7 +2869,8 @@ function registerActions() {
     const floors=building.floors.list(folder,views.map(v=>v.id));
     const brief=buildingBrief({ floors, views, unavailable, track: folder,   // track: the floor steps' timings (floor-steps.js)
       officeExperts: office ? ids => building.experts.residents(folder, ids) : null,
-      maxParallel: projectStore ? projectStore.get(folder).pacing.maxParallel : null,
+      maxParallel,
+      throttled: throttledInfo.length ? throttledInfo : null,
       machineOf: id => building?.research?.machineStore?.get?.(id) || null,
       ...projectStore.standing(folder), document: id => building.documents.peek(id), research: id => {
         const state = building.research.peek(id);
@@ -3156,10 +3236,13 @@ function registerActions() {
         tellPhone('requests', request);
       }
       // a /swarm sentence that waited on this choice: the request it went to (new or supplemented) gets N at once
-      const swarmAsked = swarmPending.get(message);
+      const swarmKeys = [message, ask.id, ask.routeAsk?.message].filter(Boolean);
+      const swarmAsked = swarmKeys.map(k => swarmPending.get(k)).find(Boolean)
+        || projectStore.takeSwarmPending(folder, swarmKeys, { clear: true });
       if (swarmAsked) {
-        swarmPending.delete(message);
-        if (Date.now() - swarmAsked.at < 24 * 3600000) await swarmMark(folder, [request], swarmAsked.n, swarmAsked.note).catch(e => swarmSay(folder, '没有记下 /swarm：' + e.message));
+        for (const k of swarmKeys) swarmPending.delete(k);
+        projectStore.takeSwarmPending(folder, swarmKeys, { clear: true });
+        if (Date.now() - (swarmAsked.at || 0) < 24 * 3600000) await swarmMark(folder, [request], swarmAsked.n, swarmAsked.note).catch(e => swarmSay(folder, '没有记下 /swarm：' + e.message));
       }
       send('coordinator:changed', { folder });
       return { ok: true, request };
@@ -3194,7 +3277,8 @@ function registerActions() {
     }
     const cleanText = slash.text.trim();
     if (slash.swarm === 0) return swarmOff(project, String(text).trim(), floor);
-    if (!cleanText) throw new Error(slash.swarm ? '在 /swarm 后面写上要做的事，比如「/swarm 3 把论文写完」' : '请先写下你想做什么');
+    if (!cleanText && slash.swarm) return swarmTuneInPlace(project, String(text).trim(), slash.swarm, slash.swarmNote, floor);
+    if (!cleanText) throw new Error('请先写下你想做什么');
     if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
     const attachmentKey = attachments.capture(images);
     routing.add(project.folder);
@@ -3224,17 +3308,43 @@ function registerActions() {
   // floor, that floor's only open one. One that waits on 「新开还是补充」 gets it when the answer comes (routeChoice, keyed by that
   // sentence). The assistant always says what happened (swarmSay), so /swarm is never silently lost.
   const swarmPending = new Map();   // the /swarm sentence's message id -> { n, note, at }
+  function rememberPendingSwarm(folder, messageId, n, note) {
+    if (!messageId) return;
+    const entry = { n, note, at: Date.now() };
+    swarmPending.set(messageId, entry);
+    try { projectStore?.setSwarmPending?.(folder, messageId, entry); } catch { /* best-effort */ }
+  }
   function swarmSay(folder, text) {
-    projectStore.appendMessage(folder, { role: 'coordinator', kind: 'swarm', text });
+    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'swarm', text });
     send('coordinator:changed', { folder });
+    return reply;
   }
   async function swarmMark(folder, ids, n, note, why = null) {
-    for (const id of new Set(ids)) { swarmStore.set(id, n); noteQuotaStart(id); }   // 额度消耗从这里算起 (swarmUsageOf)
-    if (ids.length) send('floors:changed', { folder, request: ids[0] });
-    const all = ids.length ? await callIn(folder, 'request.list', { all: true }).catch(() => []) : [];
-    const titles = ids.map(id => String(all.find(r => r.id === id)?.text || '这件事').replace(/\s+/g, ' ').slice(0, 30));
-    swarmSay(folder, swarmPlan.words({ titles, n, note, cap: projectStore.get(folder).pacing.maxParallel, why }));
-    for (const id of ids) tellPhone('requests', id);
+    const unique = [...new Set(ids)];
+    for (const id of unique) { swarmStore.set(id, n); noteQuotaStart(id); }   // 额度消耗从这里算起 (swarmUsageOf)
+    if (unique.length) {
+      if (worker) worker.wake();
+      send('floors:changed', { folder, request: unique[0] });
+    }
+    const all = unique.length ? await callIn(folder, 'request.list', { all: true }).catch(() => []) : [];
+    const titles = unique.map(id => String(all.find(r => r.id === id)?.text || '这件事').replace(/\s+/g, ' ').slice(0, 30));
+    const reply = swarmSay(folder, swarmPlan.words({ titles, n, note, cap: projectStore.get(folder).pacing.maxParallel, why }));
+    for (const id of unique) tellPhone('requests', id);
+    return reply;
+  }
+  async function swarmTuneInPlace(project, said, n, note, floor) {
+    const folder = project.folder;
+    const all = await callIn(folder, 'request.list', { all: true });
+    const open = openForRouting(folder, all);
+    const targetOpen = floor ? open.filter(r => floorFor(folder, r.id) === floor).map(r => r.id) : open.map(r => r.id);
+    const plan = swarmPlan.pick({ floorOpen: targetOpen });
+    const why = !plan.ids.length && !floor
+      ? (targetOpen.length ? '项目里有 ' + targetOpen.length + ' 条没做完的需求，不知道要改哪一条。请先 @ 某一层再发「/swarm ' + n + '」，或直接用「/swarm ' + n + ' 要做的事」'
+        : '现在没有正在进行的需求。请用「/swarm ' + n + ' 要做的事」新开一条')
+      : plan.why;
+    projectStore.appendMessage(folder, { role: 'user', text: said });
+    const reply = await swarmMark(folder, plan.ids, n, note, why);
+    return { created: null, hub: await projectHubView(folder), reply, state: appState(), swarm: { n, requests: plan.ids.length } };
   }
   async function markSwarm(folder, n, note, before, floor, res) {
     const all = await callIn(folder, 'request.list', { all: true });
@@ -3242,9 +3352,14 @@ function registerActions() {
     const had = before ? new Set(before) : null;
     const created = had ? [...new Set([...all.map(r => r.id), ...(res?.created?.id ? [res.created.id] : [])])].filter(id => !had.has(id))
       : res?.created?.id ? [res.created.id] : [];
+    if (!created.length && res?.reply?.kind === 'propose' && res.reply.id) {
+      rememberPendingSwarm(folder, res.reply.id, n, note);
+      if (res && typeof res === 'object') res.swarm = { n, pending: true, requests: 0 };
+      return;
+    }
     const floorOpen = floor ? openForRouting(folder, all).filter(r => floorFor(folder, r.id) === floor).map(r => r.id) : null;
     const plan = swarmPlan.pick({ created, reply: res?.reply, floorOpen });
-    if (plan.pending) { swarmPending.set(plan.pending, { n, note, at: Date.now() }); return; }
+    if (plan.pending) { rememberPendingSwarm(folder, plan.pending, n, note); return; }
     await swarmMark(folder, plan.ids, n, note, plan.why);
     if (res && typeof res === 'object') res.swarm = { n, requests: plan.ids.length };
   }
@@ -3254,12 +3369,41 @@ function registerActions() {
     const open = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
     const ids = swarmPlan.offTargets(swarmStore, open.map(r => r.id), floor ? open.filter(r => floorFor(folder, r.id) === floor).map(r => r.id) : null);
     for (const id of ids) { swarmStore.forget(id); tellPhone('requests', id); }
+    if (!ids.length) tellPhone('requests', null);
+    send('floors:changed', { folder });
     projectStore.appendMessage(folder, { role: 'user', text: said });
     const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'swarm',
       text: ids.length ? '好，' + ids.length + ' 件事改回一件一件做，正在同时做的那一步做完就不再分路' : '现在没有分路同时做的事，本来就是一件一件做' });
     send('coordinator:changed', { folder });
-    return { created: null, hub: await projectHubView(folder), reply, state: appState() };
+    return { created: null, hub: await projectHubView(folder), reply, state: appState(), swarm: { n: 0, requests: ids.length } };
   }
+  // Unified direct swarm control (desktop UI / IPC swarm:set / phone /api/swarm): 0 or 'off' turns swarm off, 2..6 sets concurrency.
+  async function setRequestSwarm(folder, request, n) {
+    if (!folder) throw new Error('请先选择一个项目文件夹');
+    if (typeof request !== 'string' || !request || request.length > 200) throw new Error('请求格式不对');
+    const owns = (await phoneActions.ownsRequest(folder, request)) || Boolean(building?.floors?.floorOf(folder, request));
+    if (!owns) throw new Error('这个项目里找不到这条需求');
+    const off = n === 0 || n === 'off' || n === false || n === null;
+    if (!off && (!Number.isInteger(n) || n < 2 || n > swarmPlan.MAX)) {
+      throw new Error('并行路数请选 2 到 ' + swarmPlan.MAX + ' 路，或 0 关闭并行');
+    }
+    if (off) {
+      swarmStore.forget(request);
+    } else {
+      swarmStore.set(request, n);
+      noteQuotaStart(request);
+    }
+    if (worker) worker.wake();
+    send('floors:changed', { folder, request });
+    tellPhone('requests', request);
+    return { request, n: off ? 0 : n };
+  }
+  handle('swarm:set', async (request, n) => {
+    const project = projectInfo();
+    if (!project) throw new Error('请先选择一个项目文件夹');
+    const level = n === 'off' || n === 0 || n === false || n === null ? 0 : Number(n);
+    return setRequestSwarm(project.folder, request, level);
+  });
 
   // 「这条先放 3 天」/「取消先放」(request-snooze.js): said to the project assistant, answered without any AI.
   async function snoozeTurn(project, cleanText, aside, floor) {
@@ -4066,6 +4210,14 @@ function registerActions() {
       return { ...item, index, mode: fast ? 'fast' : msg.suggestions[index].mode };
     }));
     if (created.length) {
+      const swarmAsked = swarmPending.get(messageId) || projectStore.takeSwarmPending(folder, messageId, { clear: false });
+      const inheritSwarm = swarmAsked && (Date.now() - (swarmAsked.at || 0) < 24 * 3600000);
+      if (inheritSwarm) {
+        for (const item of created) {
+          swarmStore.set(item.id, swarmAsked.n);
+          noteQuotaStart(item.id);
+        }
+      }
       // 每条落到自己那一层：卡片上记了层的（总管拆出来的 floor，或从某层另开的 floorId）照它放，楼里没有就加一层；没记的按关键词。
       const grown = [];
       for (const item of created) {
@@ -4087,6 +4239,15 @@ function registerActions() {
         text: '已根据你的勾选创建 ' + created.length + ' 条任务：' + created.map(c => '「' + c.text.slice(0, 22) + '」→ ' + label(c)).join('、') + '。'
           + (grown.length ? '楼里原来没有' + [...new Set(grown)].join('、') + '，已经加上。' : ''),
       });
+      if (inheritSwarm) {
+        const latestMsg = projectStore.get(folder).messages.find(m => m.id === messageId);
+        if (!latestMsg || latestMsg.suggestions.every(s => s.launched && s.requestId)) {
+          swarmPending.delete(messageId);
+          projectStore.takeSwarmPending(folder, messageId, { clear: true });
+        }
+        await swarmMark(folder, created.map(c => c.id), swarmAsked.n, swarmAsked.note || null)
+          .catch(e => swarmSay(folder, '没有记下 /swarm：' + e.message));
+      }
     }
     send('coordinator:changed', { folder });
     return created;
@@ -4891,6 +5052,34 @@ app.whenReady().then(async () => {
       mode: settings.dispatchMode,
     }),
     workEffort: providers.workEffort,
+    extraRunningProviders: () => swarmRouter.activeProviders(),
+    pickJob: ({ step, exclude = [] }) => {
+      if (!step || step.role || step.fixed_dispatch || step.fixedDispatch || step.pinned) return null;
+      if (step.action !== 'write' && step.action !== 'review') return null;
+      const available = agents().map(a => a.id);
+      if (!available.length) return null;
+      const role = step.action === 'review' ? 'review' : 'write';
+      const level = providers.LEVELS.includes(step.level) ? step.level : 'normal';
+      const held = new Set(throttledProviders());
+      const cool = new Set(available.filter(id => coolingDown(id)));
+      const picked = swarmRouter.pick({
+        role,
+        level,
+        stage: role,
+        exclude: Array.isArray(exclude) ? exclude : [],
+        preferred: step.provider || null,
+        mode: settings.dispatchMode,
+        quotas: liveQuota.forRouting(quota.LIVE),
+        available,
+        coolingDown: cool,
+        held,
+        modelFor: (id, lvl) => providers.modelFor(id, lvl),
+        feasible: job => feasibleJob(job, role),
+      });
+      if (!picked) return null;
+      const keepPlannedModel = !picked.spreadFrom && step.provider && picked.provider === providers.canonical(step.provider) && step.model;
+      return keepPlannedModel ? { ...picked, model: step.model } : picked;
+    },
     preflight: ({ request, module, cwd, files, commit, folder, trials }) => preflight.run({
       cwd, files, python, gatesFrom: folder, trials,
       webCheck: (folder, touched) => artifacts.capture(request, module, folder, touched, { commit, trials }),

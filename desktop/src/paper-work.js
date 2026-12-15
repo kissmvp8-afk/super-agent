@@ -198,11 +198,53 @@ async function chapterRound(engine, s, i, signal, sourceList) {
     }
   }
   const reviewing = Boolean(c.body);
+  const phase = reviewing ? 'review' : 'draft';
+  const attempt = reviewing ? Math.max(1, Number(c.attempt) || 1) : (Number(c.attempt) || 0) + 1;
+  const exclude = reviewing && c.author ? [c.author] : [];
   let accepted = false;
-  const { maker, checker, model, checkerModel } = engine.who(c.author,'writing',reviewing?'review':'draft');
-  let provider = reviewing ? checker : maker;
+  const whoInfo = engine.who(c.author, 'writing', phase) || {};
+  let provider = reviewing ? whoInfo.checker : whoInfo.maker;
   let usedModel;
-  const stepModel = reviewing ? checkerModel : model;
+  let stepModel = reviewing ? whoInfo.checkerModel : whoInfo.model;
+  let jobLevel = reviewing ? whoInfo.checkerLevel : whoInfo.level;
+  let jobEffort;
+  let difficulty;
+  let reason;
+  let spreadFrom;
+  const defaultJob = { provider, model: stepModel ?? null, ...(jobLevel ? { level: jobLevel } : {}) };
+  let picked = null;
+  if (typeof engine.pickChapterJob === 'function') {
+    const raw = engine.pickChapterJob({
+      section: c,
+      index: i,
+      phase,
+      exclude,
+      attempt,
+      defaultJob,
+      document: s,
+    });
+    if (raw && typeof raw === 'object') picked = raw;
+  }
+  if (picked) {
+    if (picked.provider && !exclude.includes(picked.provider)) {
+      if (picked.provider !== provider && !picked.spreadFrom && provider) spreadFrom = provider;
+      provider = picked.provider;
+      if (picked.model !== undefined) stepModel = picked.model;
+      else if (picked.provider !== defaultJob.provider) stepModel = undefined;
+    } else if (!picked.provider && picked.model !== undefined) {
+      stepModel = picked.model;
+    }
+    if (picked.level) jobLevel = picked.level;
+    if (picked.effort) jobEffort = picked.effort;
+    if (picked.difficulty) difficulty = picked.difficulty;
+    if (picked.reason) reason = picked.reason;
+    if (picked.spreadFrom) spreadFrom = picked.spreadFrom;
+  }
+  if (!reviewing && attempt >= 2 && jobLevel !== 'hard') {
+    jobLevel = 'hard';
+    if (!difficulty) difficulty = '重';
+    if (!reason) reason = '第 ' + attempt + ' 稿返工重修，升至重度档位';
+  }
   if (!provider || (reviewing && provider === c.author)) throw new Error('需要连接另一家 AI 独立复核这一章');
   const instructions = reviewing
     ? '按正文顺序逐处核对引用。同一出处提到两次也要分别核对所支持的论断，给出逐字原文依据。只有在引用与原文不符、实测陈述失真或存在逻辑硬伤时才退回（pass:false）；忠于原意的正常学术衔接与概括应放行。返回 {pass,note,sourceChecks:[{id:"S1",supported:true,evidence:"逐字引用能支持该论断的一段原文"}],expertChecks:[]}。\n待审正文：' +
@@ -239,25 +281,52 @@ async function chapterRound(engine, s, i, signal, sourceList) {
       : '\n' + require('./research-method').ARGUMENT_PROMPT) +
     engine.manager.context(s.folder, s.request) +
     '\n用 <<<CHAPTER_JSON 和 CHAPTER_JSON>>> 两行包住 JSON。';
-  const exclude = reviewing ? [c.author] : [];
+  const chosenJob = {
+    provider,
+    model: stepModel,
+    ...(jobLevel ? { level: jobLevel } : {}),
+    ...(jobEffort ? { effort: jobEffort } : {}),
+  };
+  const useOverride = Boolean(picked || (!reviewing && attempt >= 2));
   const run=async(job,extra='')=>{
-    const relayCfg = engine.relay ? engine.relay({ exclude, level: job.level }) : { candidates: [], allow: () => false };
+    const effectiveLevel = ['light', 'normal', 'hard'].includes(job.level) ? job.level : undefined;
+    const relayCfg = engine.relay ? engine.relay({ exclude, level: effectiveLevel }) : { candidates: [], allow: () => false };
     const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
       run:pid=>{
         usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
-        return engine.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
+        const usedEffort = pid === job.provider ? job.effort : undefined;
+        c.runInfo = {
+          provider: pid,
+          ...(usedModel ? { model: usedModel } : {}),
+          ...(effectiveLevel ? { level: effectiveLevel } : {}),
+          ...(usedEffort ? { effort: usedEffort } : {}),
+          ...(difficulty ? { difficulty } : {}),
+          ...(reason ? { reason } : {}),
+          phase,
+          ...(spreadFrom || pid !== job.provider ? { spread: true } : {}),
+          ...(attempt >= 2 ? { escalated: true } : {}),
+        };
+        engine.save(s);
+        return engine.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
         purpose:s.goal.slice(0,40)+' · '+c.title+' · '+(reviewing?'复核':'起草'),
         activity:{folder:s.folder,request:s.request,step:i+'-'+(reviewing?'review':'draft'),name:c.title}})
         .then(r=>requireReport(r,'CHAPTER_JSON',pid));
       },
       onRelay:info=>{(s.relays??=[]).push({step:c.title+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});engine.save(s);}});
     provider=out.provider;
-    if(out.relayed)c.relayed=out.relayed;return out.result;};
+    if (out.result && Object.hasOwn(out.result, 'model') && out.result.model) {
+      usedModel = out.result.model;
+      if (c.runInfo) c.runInfo.model = usedModel;
+    }
+    if(out.relayed){ c.relayed=out.relayed; if (c.runInfo) c.runInfo.spread = true; }
+    return out.result;};
   const order=!reviewing && engine.manager.orders?await engine.manager.orders.prepare(s,s.request+'-chapter-'+i+'-'+c.attempt,'algorithm',
     JSON.stringify({goal:s.goal,chapter:c.title,chapterList:p.chapters,sources:p.evidence.sources,facts:p.evidence.facts,feedback}),{signal}):null;
-  const result=order?await engine.manager.orders.run(s,order,run):await run({provider,model:stepModel});
+  const result=order
+    ? await engine.manager.orders.run(s,order,run,useOverride?{jobOverride:chosenJob}:undefined)
+    : await run(chosenJob);
   signal.throwIfAborted();
-  (c.aiCalls ??= []).push({ by: provider, model: usedModel || '', at: Date.now(), step: reviewing ? 'review' : 'draft' });
+  (c.aiCalls ??= []).push({ by: provider, model: usedModel || '', at: Date.now(), step: phase });
   const report = splitReport(result.tail || result.output || '');
   const match = report.clean.match(/<<<CHAPTER_JSON\s*([\s\S]+?)\s*CHAPTER_JSON>>>/);
   let issue = '';
@@ -360,7 +429,6 @@ async function writeChapters(engine, s, signal, sourceList) {
   // (p.index can point past a chapter that is not done yet: a summary chapter waits for the others.)
   const pending = [...Array(total).keys()];
   const waves = [pending.filter((i) => !isSummary(p.sections[i])), pending.filter((i) => isSummary(p.sections[i]))];
-  const limit = chapterLimit(engine, s);
   const active = new Set();
   const failures = [];
   let waiting = false;
@@ -369,6 +437,8 @@ async function writeChapters(engine, s, signal, sourceList) {
     let first = 0;
     while (done.has(first)) first++;
     p.index = Math.min(first, total);
+    const cur = p.sections[p.index];
+    if (cur) s.step = cur.body && !cur.reviewer ? 'review' : 'draft';
   };
   const ticketWait = () => Boolean(engine.manager?.waitingTickets?.(s.folder, s.request));
   const one = async (i) => {
@@ -386,18 +456,29 @@ async function writeChapters(engine, s, signal, sourceList) {
     }
   };
   for (const wave of waves) {
+    if (!wave.length) continue;
     const queue = [...wave];
-    const lanes = Array.from({ length: Math.min(limit, queue.length) }, async () => {
-      while (queue.length && !failures.length && !waiting && !signal.aborted) {
+    const startLimit = chapterLimit(engine, s);
+    const lanes = Array.from({ length: Math.min(startLimit, queue.length) }, async () => {
+      while (queue.length && !waiting && !signal.aborted) {
         if (ticketWait()) { waiting = true; return; }
-        await one(queue.shift());
+        // Re-read concurrency cap before pulling the next chapter so /swarm off or lower maxParallel shrinks immediately.
+        if (active.size >= chapterLimit(engine, s)) return;
+        const next = queue.shift();
+        if (next === undefined) return;
+        await one(next);
       }
     });
     await Promise.all(lanes);
-    if (failures.length || waiting || signal.aborted) break;
+    if (failures.length || waiting || signal.aborted || wave.some((i) => !done.has(i))) break;
   }
   delete p.active;
   signal.throwIfAborted();
+  if (waiting) {
+    s.waitingForTicket = true;
+    s.status = 'waiting';
+    engine.save(s);
+  }
   if (failures.length) {
     // The page, the user's corrections and sign-offs all act on p.index: point it at the chapter that stopped.
     const { i, e } = failures.reduce((a, b) => (b.i < a.i ? b : a));
@@ -405,7 +486,7 @@ async function writeChapters(engine, s, signal, sourceList) {
     engine.save(s);
     throw e;
   }
-  if (waiting) { s.waitingForTicket = true; s.status = 'waiting'; engine.save(s); return false; }
+  if (waiting) return false;
   delete s.waitingForTicket;
   p.index = total;
   return true;

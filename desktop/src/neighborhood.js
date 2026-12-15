@@ -27,7 +27,7 @@ function researchRoom(item, state, running) {
   return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done };
 }
 
-function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null }) {
+function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null }) {
   const byId = new Map(views.map(v => [v.id, v]));
   let lastActivity = at;
   const timing = [];   // when each request started and finished, for 预计交付 (renderer/delivery-eta.js)
@@ -107,22 +107,33 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       const v = byId.get(r.id);
       if (v?.swarm) r.swarm = v.swarm;   // /swarm N (swarm.js)
       if (v?.swarmUsage) r.swarmUsage = v.swarmUsage;
+      if (v?.swarmAdjustments) r.swarmAdjustments = v.swarmAdjustments;
+      if (v?.swarmThrottled !== undefined) r.swarmThrottled = v.swarmThrottled;
+      if (v?.adjustments) r.adjustments = v.adjustments;
+      if (v?.throttled !== undefined) r.throttled = v.throttled;
       if (v?.tuning) r.tuning = v.tuning;   // /model /effort /plan (request-tuning.js)
       if (v?.workerSteps?.length) r.workerSteps = v.workerSteps;
     }
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
-      maxParallel, machineOf, ...(track ? { key: track + '\n' + f.id, now } : {}) });
+      maxParallel, machineOf, throttled, adjustments, ...(track ? { key: track + '\n' + f.id, now } : {}) });
     let floorSwarm = steps?.swarmView ? { ...steps.swarmView, request: steps.request } : null;
     if (!floorSwarm && f.state !== 'shell') {
       const swRoom = raw.find(r => r.swarm && r.running) || raw.find(r => r.swarm && !r.done) || raw.find(r => r.swarm);
       if (swRoom) {
         const machine = f.template === 'research' && swRoom.research?.machine && typeof machineOf === 'function'
           ? machineOf(swRoom.research.machine) : null;
+        const mergedAdj = [
+          ...(Array.isArray(adjustments) ? adjustments : []),
+          ...(Array.isArray(swRoom.swarmAdjustments) ? swRoom.swarmAdjustments : []),
+          ...(Array.isArray(swRoom.adjustments) ? swRoom.adjustments : []),
+        ];
         const sv = swarmView({
           template: f.template, swarm: swRoom.swarm, maxParallel, view: swRoom.view,
           workerSteps: swRoom.workerSteps || [], document: swRoom.document,
           research: swRoom.research, machine, running: swRoom.running,
           usage: swRoom.swarmUsage || null,
+          throttled: swRoom.swarmThrottled ?? swRoom.throttled ?? throttled,
+          adjustments: mergedAdj.length ? mergedAdj : null,
         });
         if (sv) floorSwarm = { ...sv, request: swRoom.id };
       }

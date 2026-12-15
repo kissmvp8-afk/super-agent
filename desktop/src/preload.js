@@ -229,6 +229,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   } : {}),
   saveProjectPacing: patch => ipcRenderer.invoke('project:pacing-save', patch && typeof patch === 'object' ? patch : null),
   unsnoozeRequest: request => ipcRenderer.invoke('project:unsnooze', String(request || '')),
+  setSwarm: (request, n) => ipcRenderer.invoke('swarm:set', String(request || ''), n === 'off' || n === 0 || n === false || n === null ? 0 : Number(n)),
   sendCoordinator: (text, images, floor, ref = null) => ipcRenderer.invoke('coordinator:send', String(text || ''),
     Array.isArray(images) ? images.map(i => ({ dataUrl: String(i.dataUrl || ''), name: String(i.name || ''), note: String(i.note || '') })) : null,
     typeof floor === 'string' ? floor : null, ref),

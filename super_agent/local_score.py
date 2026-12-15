@@ -17,10 +17,25 @@ def difficulty(module, *, shared_interface=False):
     # telling two explanations apart, a proof, or a guarantee about data is hard even with one check (2026-11-30 review).
     words = ' '.join(str(module.get(k) or '') for k in ('name', 'what', 'tech')) + ' ' + ' '.join(c['text'] for c in criteria)
     judgment = re.search(JUDGMENT, words)
-    return 'hard' if shared_interface or len(after) >= 2 or len({c['check'] for c in criteria}) >= 3 or cross or judgment else 'normal'
+    if shared_interface or len(after) >= 2 or len({c['check'] for c in criteria}) >= 3 or cross or judgment:
+        return 'hard'
+    # Pure chore/docs modules with no prerequisites, no shared interface, and only automated checks can run on fast/light models.
+    title_what = ' '.join(str(module.get(k) or '') for k in ('name', 'what'))
+    tech_text = technical if isinstance(technical, str) else ''
+    if (not after and {c['check'] for c in criteria} == {'auto'}
+            and not re.search(NON_LIGHT, tech_text, re.I | re.ASCII)
+            and (module.get('score_kind') in ('chore', 'docs')
+                 or (re.search(LIGHT_KIND, title_what, re.I | re.ASCII)
+                     and not re.search(NON_LIGHT, title_what, re.I | re.ASCII)))):
+        return 'light'
+    return 'normal'
 
 
 JUDGMENT = (r'证明|推导|论证|收敛|归因|因果|根因|区分.{0,12}(?:偏差|原因|解释)|混杂|一致性|并发|竞态|死锁|崩溃恢复|不会丢|数据丢失|丢失数据')
+LIGHT_KIND = (r'文档|说明|教程|注释|手册|配置|格式|整理|脚本|打包|部署|安装|日志|重命名'
+              r'|\b(?:readme|docs?|config|lint|format|script|build|deploy|ci)\b')
+NON_LIGHT = (r'界面|页面|前端|样式|布局|按钮|弹窗|网页|组件|动画|图表|数据库|数据表|存储|迁移|接口|协议|算法|模型|安全|认证|鉴权|支付|加密'
+             r'|\b(?:ui|css|html|react|vue|frontend|sql|database|schema|api|auth|oauth|algorithm)\b')
 
 
 def prepare_labels(outline, *, prospective):

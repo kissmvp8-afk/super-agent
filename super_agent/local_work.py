@@ -100,7 +100,7 @@ SCHEMA = '''
     expires_at REAL NOT NULL, ended_at REAL, end_reason TEXT CHECK(end_reason IN ('stopped', 'expired', 'closed', 'finished')),
     scope TEXT NOT NULL DEFAULT 'hours', PRIMARY KEY (request_id, grant_no));
   CREATE TABLE IF NOT EXISTS work_modules (
-    request_id TEXT NOT NULL, idx INTEGER NOT NULL, name TEXT NOT NULL, level TEXT NOT NULL CHECK(level IN ('normal', 'hard')),
+    request_id TEXT NOT NULL, idx INTEGER NOT NULL, name TEXT NOT NULL, level TEXT NOT NULL CHECK(level IN ('light', 'normal', 'hard')),
     write_provider TEXT NOT NULL, write_model TEXT, review_provider TEXT NOT NULL, review_model TEXT,
     state TEXT NOT NULL CHECK(state IN ('waiting', 'reviewing', 'accepting', 'done', 'failed')),
     round INTEGER NOT NULL DEFAULT 1, failures INTEGER NOT NULL DEFAULT 0, problems TEXT NOT NULL DEFAULT '[]', reason TEXT,
@@ -110,7 +110,7 @@ SCHEMA = '''
     request_id TEXT NOT NULL, step_no INTEGER NOT NULL, idx INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('write', 'review')),
     round INTEGER NOT NULL, grant_no INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT, started_at REAL NOT NULL,
     finished_at REAL, outcome TEXT CHECK(outcome IN ('ok', 'changes', 'failed', 'stopped')), summary TEXT, commit_id TEXT, parts TEXT, files TEXT,
-    role_id TEXT, PRIMARY KEY (request_id, step_no));
+    role_id TEXT, effort TEXT, PRIMARY KEY (request_id, step_no));
   CREATE TABLE IF NOT EXISTS work_checks (
     request_id TEXT NOT NULL, idx INTEGER NOT NULL, criterion INTEGER NOT NULL, check_kind TEXT NOT NULL,
     result TEXT NOT NULL CHECK(result IN ('pending', 'pass', 'fail')), evidence TEXT NOT NULL,
@@ -708,7 +708,7 @@ ADDED_COLUMNS = {
         'rescue_model TEXT', 'question TEXT', 'tweak TEXT', 'professional_report TEXT', 'gate_evidence TEXT',
         'last_problem_sig TEXT', 'failovers INTEGER NOT NULL DEFAULT 0', 'rescue_review_provider TEXT', 'rescue_review_model TEXT',
     ),
-    'work_steps': ('role_id TEXT', 'executed INTEGER', 'exports TEXT'),
+    'work_steps': ('role_id TEXT', 'executed INTEGER', 'exports TEXT', 'effort TEXT'),
     'work_plans': ("tweaks TEXT NOT NULL DEFAULT '[]'", 'defer_person INTEGER NOT NULL DEFAULT 0', 'go_ahead INTEGER NOT NULL DEFAULT 0'),
     'work_checks': ('ai_result TEXT',),
     'work_messages': ('reply_to INTEGER', 'from_role TEXT', 'seen_step INTEGER'),
@@ -743,6 +743,36 @@ class WorkLedger:
                         self.db.execute(f'ALTER TABLE {table} ADD COLUMN {declaration}')
                         if name == 'merged_commit':  # before lanes, completed work was already in the main work copy
                             self.db.execute("UPDATE work_modules SET merged_commit=coalesce(last_commit, 'none') WHERE state='done'")
+                ddl_row = self.db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='work_modules'").fetchone()
+                if ddl_row and "'light'" not in (ddl_row[0] or ''):
+                    self.db.execute('ALTER TABLE work_modules RENAME TO _work_modules_old')
+                    self.db.execute(
+                        "CREATE TABLE work_modules ("
+                        "request_id TEXT NOT NULL, idx INTEGER NOT NULL, name TEXT NOT NULL, "
+                        "level TEXT NOT NULL CHECK(level IN ('light', 'normal', 'hard')), "
+                        "write_provider TEXT NOT NULL, write_model TEXT, review_provider TEXT NOT NULL, review_model TEXT, "
+                        "state TEXT NOT NULL CHECK(state IN ('waiting', 'reviewing', 'accepting', 'done', 'failed')), "
+                        "round INTEGER NOT NULL DEFAULT 1, failures INTEGER NOT NULL DEFAULT 0, problems TEXT NOT NULL DEFAULT '[]', "
+                        "reason TEXT, last_commit TEXT, updated_at REAL NOT NULL, phase INTEGER NOT NULL DEFAULT 0, "
+                        "waits TEXT NOT NULL DEFAULT '[]', merged_commit TEXT, reopens INTEGER NOT NULL DEFAULT 0, "
+                        "rescues INTEGER NOT NULL DEFAULT 0, rescue_provider TEXT, rescue_model TEXT, question TEXT, tweak TEXT, "
+                        "professional_report TEXT, gate_evidence TEXT, last_problem_sig TEXT, failovers INTEGER NOT NULL DEFAULT 0, "
+                        "rescue_review_provider TEXT, rescue_review_model TEXT, PRIMARY KEY (request_id, idx))"
+                    )
+                    self.db.execute(
+                        'INSERT INTO work_modules ('
+                        'request_id, idx, name, level, write_provider, write_model, review_provider, review_model, '
+                        'state, round, failures, problems, reason, last_commit, updated_at, phase, waits, merged_commit, '
+                        'reopens, rescues, rescue_provider, rescue_model, question, tweak, professional_report, gate_evidence, '
+                        'last_problem_sig, failovers, rescue_review_provider, rescue_review_model) '
+                        'SELECT '
+                        'request_id, idx, name, level, write_provider, write_model, review_provider, review_model, '
+                        'state, round, failures, problems, reason, last_commit, updated_at, phase, waits, merged_commit, '
+                        'reopens, rescues, rescue_provider, rescue_model, question, tweak, professional_report, gate_evidence, '
+                        'last_problem_sig, failovers, rescue_review_provider, rescue_review_model '
+                        'FROM _work_modules_old'
+                    )
+                    self.db.execute('DROP TABLE _work_modules_old')
         except Exception:
             self.db.close()
             raise
@@ -806,9 +836,11 @@ class WorkLedger:
                                 (request_id, approval['version'], approval['digest'], canonical(clean), now, 1 if defer_person else 0,
                                  1 if go_ahead else 0))
                 for idx, (module, job) in enumerate(zip(clean['modules'], table)):
+                    raw_diff = module.get('difficulty')
+                    level = raw_diff if raw_diff in ('light', 'normal', 'hard') else module['level']
                     self.db.execute('INSERT INTO work_modules (request_id, idx, name, level, write_provider, write_model, review_provider, '
                                     'review_model, state, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-                                    (request_id, idx, module['name'], module['level'], job['write']['provider'], job['write']['model'],
+                                    (request_id, idx, module['name'], level, job['write']['provider'], job['write']['model'],
                                      job['review']['provider'], job['review']['model'], 'waiting', now))
             elif plan['outline_digest'] != approval['digest']:
                 raise WorkError('大纲和开工时的那一版对不上，不能继续')
@@ -1041,8 +1073,17 @@ class WorkLedger:
                                       messages=mod_messages, agreements=agreements)
             if kind == 'review' and (module['reason'] or '').startswith(RECHECK):   # only the note this reviewer left itself
                 prompt += '\n\n' + module['reason']
+            last_write = self.db.execute(
+                "SELECT provider FROM work_steps WHERE request_id=? AND idx=? AND kind='write' AND outcome='ok' "
+                "AND role_id IS NULL ORDER BY step_no DESC LIMIT 1",
+                (request_id, module['idx']),
+            ).fetchone()
+            last_writer = last_write['provider'] if last_write else None
         return {'action': kind, 'step': number, 'module': module['idx'], 'name': module['name'], 'level': module['level'],
                 'round': module['round'], 'provider': job['provider'], 'model': model, 'commit': module['last_commit'],
+                'write_provider': module['rescue_provider'] or module['write_provider'],
+                'review_provider': module['rescue_review_provider'] or module['review_provider'],
+                **({'last_writer': last_writer} if last_writer else {}),
                 **({'professional': True} if outline.get('professional') else {}),
                 **({'trials': [{'criterion': i, 'text': c['text'], 'steps': c['trial']}
                               for i, c in enumerate(outline['modules'][module['idx']]['criteria'], 1) if 'trial' in c]}
@@ -1131,7 +1172,8 @@ class WorkLedger:
         return '\n\n'.join(summaries), files
 
     def finish(self, request_id, step_no, outcome, *, output=None, commit=None, files=None, message=None,
-               gate_problems=None, gate_evidence=None, exports=None, executed=False, now=None):
+               gate_problems=None, gate_evidence=None, exports=None, executed=False,
+               provider=None, model=None, effort=None, now=None):
         """The app's report of a step that began: outcome 'ok' (with the program's output; for a write, the commit of the work copy
         after it and the files that step changed), 'failed' (the program did not finish; message: why, in plain words) or 'stopped'
         (the app stopped it). A write that changed another module's folder or failed the zero-token preflight gate is sent back
@@ -1143,6 +1185,12 @@ class WorkLedger:
                                           or any(type(p) is not str or not 0 < len(p) <= 1000 for p in gate_problems)):
             raise WorkError('不支持的操作')
         if gate_evidence is not None and (type(gate_evidence) is not str or len(gate_evidence) > 4000):
+            raise WorkError('不支持的操作')
+        if provider is not None and (type(provider) is not str or not 0 < len(provider) <= 40):
+            raise WorkError('不支持的操作')
+        if model is not None and (type(model) is not str or not 0 < len(model) <= 100):
+            raise WorkError('不支持的操作')
+        if effort is not None and (type(effort) is not str or effort not in ('low', 'medium', 'high', 'xhigh')):
             raise WorkError('不支持的操作')
         exports = _exports(exports)
         now = time.time() if now is None else now
@@ -1158,6 +1206,12 @@ class WorkLedger:
             criteria = outline['modules'][begun['idx']]['criteria']
             if executed:
                 self.db.execute('UPDATE work_steps SET executed=1 WHERE request_id=? AND step_no=?', (request_id, step_no))
+            if provider is not None:
+                self.db.execute('UPDATE work_steps SET provider=? WHERE request_id=? AND step_no=?', (provider, request_id, step_no))
+            if model is not None:
+                self.db.execute('UPDATE work_steps SET model=? WHERE request_id=? AND step_no=?', (model, request_id, step_no))
+            if effort is not None:
+                self.db.execute('UPDATE work_steps SET effort=? WHERE request_id=? AND step_no=?', (effort, request_id, step_no))
             if outcome == 'stopped':
                 self._close_step(request_id, step_no, 'stopped', '已停下，这一步的改动没有保留', None, now)
                 return self._step_result(request_id, step_no)
@@ -2143,7 +2197,7 @@ class WorkLedger:
         for check in self.db.execute('SELECT * FROM work_checks WHERE request_id=?', (request_id,)):
             checks_by_module[check['idx']][check['criterion']] = check
         records = self.db.execute(
-            """SELECT idx, step_no, kind, round, provider, model, started_at, finished_at, outcome, summary,
+            """SELECT idx, step_no, kind, round, provider, model, effort, started_at, finished_at, outcome, summary,
                       commit_id, role_id, parts, files, exports, executed FROM work_steps
                WHERE request_id=? ORDER BY idx, step_no DESC""", (request_id,))
         # Stream one module's full history at a time. The response retains only its last 30 display steps.
