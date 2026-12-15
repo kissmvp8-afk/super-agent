@@ -1249,7 +1249,7 @@
     const signature = charts || method ? JSON.stringify([open, charts, method]) : '';
     if (chartStamp !== signature) {
       chartStamp = signature;
-      const panel = charts && window.ResearchCharts.panel(charts.thresholds, charts.rounds, detail.research?.cycles);
+      const panel = charts && window.ResearchCharts.panel(charts.thresholds, charts.rounds, detail.research?.cycles, charts.curveLabels);
       const summary = window.ResearchCharts.methodology(method);
       $('experiment-charts').replaceChildren(...[summary, panel].filter(Boolean));
       $('experiment-charts').hidden = !panel && !summary;

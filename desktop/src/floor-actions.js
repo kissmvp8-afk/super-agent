@@ -742,7 +742,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       // the reviewing experts come in on the words of a review, so a public reviewer with 审稿 among its triggers takes its seat
       const goal = [s.goal, s.paper.title].filter(Boolean).join(' ');
       const { seats, editor: editorBrief } = panel.compose(reviewExperts(folder, request, goal, '论文 审稿 评审 预审'),
-        [goal, ...s.paper.sections.map(c => c.title + ' ' + String(c.body || '').slice(0, 4000))].join('\n'));
+        [goal, ...s.paper.sections.map(c => c.title + ' ' + String(c.body || '').slice(0, 4000))].join('\n'),
+        { goal: [goal, floors.floorOf(folder, request)?.goal].filter(Boolean).join(' ') });
       const texts = await reviewModules([...new Set([...seats.flatMap(x => x.modules), ...editorBrief.modules])]);
       const read = (names, budget) => panel.within(names.map(name => ({ name, text: texts.get(name) })), budget);
       const notes = researchNotebook(folder).slice(0, panel.BUDGET.notes);

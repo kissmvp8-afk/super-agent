@@ -691,7 +691,7 @@
         onChoice: api.reviewChoice ? (item, side) => act(() => api.reviewChoice({ request, item, side })) : null,
       });
       if (loop) parts.push(loop);
-      const charts = v.roadmap && window.ResearchCharts.panel(v.roadmap.thresholds, v.rounds, v.cycles);
+      const charts = v.roadmap && window.ResearchCharts.panel(v.roadmap.thresholds, v.rounds, v.cycles, v.curveLabels);
       if (charts) parts.push(charts);
       if (v.rounds.length) {
         const list = el('section', 'rs-rounds');

@@ -218,7 +218,9 @@ function experimentCharts(state) {
       row.data.curves[name] = done[i].data.curves[name];
     }
   }
-  return { thresholds: thresholds.map(({ key, label, op, target, unit }) => ({ key, label, op, target, unit })), rounds };
+  const labels = require('./metric-names').curveLabels(done);
+  return { thresholds: thresholds.map(({ key, label, op, target, unit }) => ({ key, label, op, target, unit })), rounds,
+    curveLabels: Object.fromEntries(names.filter(k => labels[k]).map(k => [k, labels[k]])) };
 }
 
 function experimentCard(state, machine, budget) {

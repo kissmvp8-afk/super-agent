@@ -60,18 +60,20 @@
   }
 
   // One curve (reward...) of the last few rounds over each other: at most four rounds, a fixed colour per round slot.
-  function curveChart(name, rounds) {
+  // label: the curve's readable name from the computer (metric-names.js curveLabels), else its key
+  function curveChart(name, rounds, label) {
     const series = rounds.filter(r => r.data && r.data.curves && r.data.curves[name]?.length).slice(-4).map((r, i) => ({ r, i, pts: r.data.curves[name] }));
     if (!series.length) return null;
     const box = el('figure', 'rs-chart rs-curve');
-    box.append(el('figcaption', 'rs-chart-title', name));
+    const title = typeof label === 'string' && label.trim() ? label.trim() : name;
+    box.append(el('figcaption', 'rs-chart-title', title));
     const W = 300, H = 140, L = 34, R = 10, T = 10, B = 22;
     const xs = series.flatMap(s => s.pts.map(p => p[0])), ys = series.flatMap(s => s.pts.map(p => p[1]));
     const x0 = Math.min(...xs), x1 = Math.max(...xs) || x0 + 1;
     let lo = Math.min(...ys), hi = Math.max(...ys); if (lo === hi) { lo -= 1; hi += 1; }
     const x = v => L + (v - x0) / ((x1 - x0) || 1) * (W - L - R);
     const y = v => T + (hi - v) / (hi - lo) * (H - T - B);
-    const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rs-svg', role: 'img', 'aria-label': name + ' 曲线，最近几轮叠在一起' });
+    const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rs-svg', role: 'img', 'aria-label': title + (/[\u4e00-\u9fff]$/.test(title) ? '' : ' ') + '曲线，最近几轮叠在一起' });
     s.append(svg('line', { x1: L, x2: W - R, y1: H - B, y2: H - B, class: 'rs-axis' }));
     for (const v of [lo, hi]) { const lab = svg('text', { x: L - 4, y: y(v) + 3, class: 'rs-tick', 'text-anchor': 'end' }); lab.textContent = num(v); s.append(lab); }
     const end = svg('text', { x: W - R, y: H - 6, class: 'rs-tick', 'text-anchor': 'end' }); end.textContent = num(x1) + ' 步'; s.append(end);
@@ -89,14 +91,14 @@
     return box;
   }
 
-  function panel(thresholds, rounds, cycles = []) {
+  function panel(thresholds, rounds, cycles = [], curveLabels = {}) {
     const done = rounds.filter(r => r.verdict);
     if (!done.length) return null;
     const charts = el('section', 'rs-charts');
     for (const t of thresholds) charts.append(thresholdChart(t, done, cycles));
     const names = [...new Set(done.flatMap(r => Object.keys(r.data?.curves || {})))].slice(0, 2);
     for (const name of names) {
-      const curve = curveChart(name, done);
+      const curve = curveChart(name, done, curveLabels && curveLabels[name]);
       if (curve) charts.append(curve);
     }
     return charts.childElementCount ? charts : null;
@@ -224,11 +226,14 @@
   }
 
   function methodology(m) {
-    if (!m || !(m.designIdentity || m.studyMode !== 'unspecified' || m.ablation || m.splits || m.controls || m.contractIssues.length || m.outcomes.length || m.deviations || m.surprises)) return null;
+    // (7th CartPole run) 「研究模式未声明 · 40bf635d」: neither an undeclared mode nor the design's internal fingerprint means
+    // anything to the reader, so the card says the mode only when one was declared and never shows the fingerprint
+    if (!m || !(m.studyMode && m.studyMode !== 'unspecified' || m.ablation || m.splits || m.controls || m.contractIssues.length || m.outcomes.length || m.deviations || m.surprises)) return null;
     const card = el('section', 'card');
     card.append(el('h3', '', '方法论与质量摘要'));
     const line = (text, warn = false) => card.append(el('p', warn ? 'error' : 'note', text));
-    line(({ explore: '探索性研究', confirm: '验证性研究', unspecified: '研究模式未声明' })[m.studyMode] + (m.designIdentity ? ' · ' + m.designIdentity : ''));
+    const mode = ({ explore: '探索性研究', confirm: '验证性研究' })[m.studyMode];
+    if (mode) line(mode);
     if (m.splits) line('数据划分 · ' + ({ disjoint: '清单无交集', overlap: '存在重叠', incomplete: '清单不完整' })[m.splits.status] +
       (m.splits.temporalLeak ? ' · 时间窗口交叉' : ''), m.splits.status === 'overlap');
     if (m.controls) line('对照通过 ' + m.controls.passed + ' 项，失活 ' + m.controls.failed + ' 项', Boolean(m.controls.failed));
