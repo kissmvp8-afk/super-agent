@@ -186,3 +186,30 @@
 @keyframes tab-got { 0% { scale: 1; } 40% { scale: 1.35; } 100% { scale: 1; } }
 @keyframes card-land { 0% { scale: 1.03; } 60% { scale: .985; } 100% { scale: 1; } }
 @keyframes card-arrive { from { opacity: 0; translate: 0 -14px; scale: .96; } to { opacity: 1; translate: 0 0; scale: 1; } }
+
+/* 蜂群分工（swarm-team.js）：层的节点上一排小头像；右边每层一张分工卡：层（上级）→ 协调者 → 执行者、检查者 */
+.wb-node-team { display: inline-flex; flex-wrap: wrap; gap: 2px; justify-self: start; margin-top: 2px; }
+.wb-av { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; font-size: 10px; font-weight: 600; line-height: 1;
+  font-family: var(--font-serif, inherit); color: var(--panel); background: var(--muted); box-shadow: 0 0 0 1.5px var(--panel); }
+.wb-av.r-coordinator { background: var(--gold, var(--wait)); }
+.wb-av.r-worker { background: var(--accent); }
+.wb-av.r-checker { background: color-mix(in srgb, var(--ok) 80%, var(--text)); }
+.wb-av.st-todo { opacity: .45; }
+.wb-av.st-doing { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent); }
+.wb-av.st-stuck { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px color-mix(in srgb, var(--danger) 55%, transparent); }
+.wb-team { display: grid; gap: 6px; font-size: var(--fs-xs, 12px); }
+.wb-team-floor { display: grid; gap: 1px; padding: 5px 8px; border-radius: var(--r-xs, 6px); border: 1px solid var(--line); text-align: center; }
+.wb-team-floor span { font-size: var(--fs-2xs, 11px); color: var(--muted); }
+.wb-team-boss { position: relative; display: flex; align-items: flex-start; gap: 7px; padding: 6px 8px; border-radius: var(--r-xs, 6px);
+  border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 45%, var(--line)); background: color-mix(in srgb, var(--gold, var(--wait)) 7%, var(--panel)); }
+.wb-team-boss::before, .wb-team-crew::before { content: ''; position: absolute; left: 50%; top: -7px; height: 6px; border-left: 1px solid var(--line); }
+.wb-team-boss .wb-av { width: 22px; height: 22px; font-size: 12px; }
+.wb-team-crew { position: relative; list-style: none; margin: 0; padding: 0 0 0 10px; display: grid; gap: 4px; border-left: 1px solid var(--line); margin-left: 18px; }
+.wb-team-m { position: relative; display: flex; align-items: flex-start; gap: 6px; }
+.wb-team-m::before { content: ''; position: absolute; left: -10px; top: 9px; width: 8px; border-top: 1px solid var(--line); }
+.wb-team-m.st-done { opacity: .72; }
+.wb-team-text { display: grid; min-width: 0; gap: 1px; }
+.wb-team-text b { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-team-text span { color: var(--muted); font-size: var(--fs-2xs, 11px); line-height: 1.4; overflow-wrap: anywhere; }
+.wb-node.k-leaf > .wb-av { grid-column: 1; grid-row: 1 / span 3; align-self: start; width: 16px; height: 16px; font-size: 9px; }
+.wb-band-roles .wb-av { margin-left: -3px; }

@@ -75,6 +75,53 @@
     if (sv.status === 'unsupported') return '顺序执行';
     return sv.limit + ' 路待命';
   }
+  // 蜂群分工（swarm-team.js）: the floor on top, its 协调者 under it, then one small avatar per member. The lanes below carry the same
+  // avatars, so a lane reads as 「执行者 2 在写第 3 章」.
+  const GLYPH = { coordinator: '协', worker: '执', checker: '检' };
+  const ROLE_WORDS = { coordinator: '协调者', worker: '执行者', checker: '检查者' };
+  function renderTeam(team) {
+    const members = Array.isArray(team?.members) ? team.members.filter(m => m && GLYPH[m.role]) : [];
+    const boss = members.find(m => m.role === 'coordinator');
+    if (!boss) return null;
+    const box = document.createElement('div');
+    box.className = 'fs-team';
+    box.setAttribute('aria-label', '蜂群分工：本层 → 协调者 → 执行者和检查者');
+    const lead = document.createElement('div');
+    lead.className = 'fs-team-lead';
+    const chain = document.createElement('span');
+    chain.className = 'fs-team-chain';
+    const floor = document.createElement('span');
+    floor.className = 'fs-team-floor';
+    floor.textContent = '本层';
+    floor.title = '层是上级：' + (team.lead?.says || '');
+    const arrow = document.createElement('span');
+    arrow.className = 'fs-team-arrow';
+    arrow.setAttribute('aria-hidden', 'true');
+    arrow.textContent = '›';
+    const av = document.createElement('span');
+    av.className = 'fs-av r-coordinator st-' + (boss.state || 'todo');
+    av.textContent = GLYPH.coordinator;
+    av.setAttribute('aria-hidden', 'true');
+    const who = document.createElement('b');
+    who.textContent = '协调者';
+    chain.append(floor, arrow, av, who);
+    const row = document.createElement('span');
+    row.className = 'fs-team-row';
+    for (const m of members) {
+      if (m.role === 'coordinator') continue;
+      const a = document.createElement('span');
+      a.className = 'fs-av r-' + m.role + ' st-' + (m.state || 'todo');
+      a.textContent = GLYPH[m.role];
+      a.title = m.name + (m.who ? '（' + m.who + '）' : '') + '：' + [m.task, m.doing].filter(Boolean).join(' · ');
+      row.append(a);
+    }
+    lead.append(chain, row);
+    const doing = document.createElement('p');
+    doing.className = 'fs-team-doing';
+    doing.textContent = boss.doing || '';
+    box.append(lead, doing);
+    return box;
+  }
   function renderSwarm(box, sv) {
     if (!sv || typeof sv !== 'object') { box.hidden = true; box.replaceChildren(); return; }
     box.hidden = false;
@@ -119,6 +166,8 @@
       }
       parts.push(bar);
     }
+    const crew = renderTeam(sv.team);
+    if (crew) parts.push(crew);
     const lanes = Array.isArray(sv.lanes) ? sv.lanes.filter(l => l && typeof l.label === 'string') : [];
     if (lanes.length) {
       const grid = document.createElement('ul');
@@ -128,8 +177,10 @@
         const st = WORDS[lane.state] ? lane.state : 'todo';
         const item = document.createElement('li');
         item.className = 'fs-lane st-' + st;
+        // the lane's member (swarm-team.js): 执 writes / trains, 检 checks; the ring takes the lane's state
         const lDot = document.createElement('span');
-        lDot.className = 'fs-lane-dot';
+        lDot.className = lane.role ? 'fs-av r-' + (lane.role === 'checker' ? 'checker' : 'worker') : 'fs-lane-dot';
+        if (lane.role) lDot.textContent = GLYPH[lane.role === 'checker' ? 'checker' : 'worker'];
         lDot.setAttribute('aria-hidden', 'true');
         const main = document.createElement('span');
         main.className = 'fs-lane-main';
@@ -137,14 +188,14 @@
         name.className = 'fs-lane-name';
         name.textContent = lane.label;
         main.append(name);
-        if (lane.detail) {
+        if (lane.detail || lane.who) {
           const detail = document.createElement('span');
           detail.className = 'fs-lane-detail';
-          detail.textContent = lane.detail;
+          detail.textContent = [lane.detail, lane.who && !String(lane.detail || '').includes(lane.who) ? lane.who : ''].filter(Boolean).join(' · ');
           main.append(detail);
         }
         item.append(lDot, main);
-        item.setAttribute('aria-label', lane.label + '：' + (lane.detail || WORDS[st]));
+        item.setAttribute('aria-label', (lane.role ? ROLE_WORDS[lane.role] + '，' : '') + lane.label + '：' + (lane.detail || WORDS[st]));
         grid.append(item);
       }
       parts.push(grid);
@@ -319,5 +370,5 @@
     return { el: box, update };
   }
 
-  return { mount, swarmBadge, swarmStat };
+  return { mount, swarmBadge, swarmStat, renderTeam };
 });

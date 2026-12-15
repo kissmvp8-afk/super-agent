@@ -1670,6 +1670,7 @@
     const badge = sv ? window.FloorSteps?.swarmBadge?.(sv) || '' : '';
     return { title: st.title || '', lead: st.lead || '', tuning: st.tuning || '', about: Array.isArray(st.about) ? st.about : [],
       swarm: sv ? badge + (sv.scope ? ' · ' + sv.scope : '') + (sv.summary ? '：' + sv.summary : '') : '', swarmShort: badge,
+      ...(sv?.team?.members?.length ? { team: sv.team } : {}),   // 协调者 / 执行者 / 检查者（swarm-team.js）
       steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, value: s.value || '', tag: s.tag || '', who: s.who || '',
         progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null,
         lane: Number.isInteger(s.swarm) ? s.swarm : 0 })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active',

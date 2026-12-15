@@ -5,6 +5,7 @@
 const seedBatch = require('./research-seed-batch');
 const { primaryMetric } = require('./research-report');
 const { result: forkResult } = require('./research-fork');
+const { team } = require('./swarm-team');
 
 const SUMMARY_CH = /^(?:摘要|内容提要|abstract|总结|结论|结语|结论与展望|总结与展望|conclusions?|summary)$/i;
 const isSummaryChapter = c => SUMMARY_CH.test(String(c?.title || '').trim().replace(/^[一二三四五六七八九十\d]+[、.．\s]*/, ''));
@@ -51,6 +52,8 @@ function buildSwarm({ asked, maxParallel, view, workerSteps = [], running = fals
       label: cut(s.name || (s.module != null ? '模块 ' + (Number(s.module) + 1) : '模块'), 24),
       state: 'doing',
       detail: who ? kind + ' · ' + who : kind,
+      role: s.kind === 'review' ? 'checker' : 'worker',   // swarm-team.js: who checks and who writes
+      ...(who ? { who } : {}),
       ...(s.provider ? { provider: String(s.provider) } : {}),
     };
   });
@@ -58,7 +61,7 @@ function buildSwarm({ asked, maxParallel, view, workerSteps = [], running = fals
   const remaining = Math.max(0, total - done);
   const idleSlots = running && active < limit ? Math.min(limit - active, Math.max(0, remaining - active)) : 0;
   for (let i = 0; i < idleSlots && lanes.length < MAX_LANES; i++) {
-    lanes.push({ label: '空闲槽位', state: 'todo', detail: '等待依赖就绪' });
+    lanes.push({ label: '空闲槽位', state: 'todo', detail: '等待依赖就绪', role: 'worker' });
   }
 
   if (total > 0 && done >= total && !active) {
@@ -126,7 +129,10 @@ function writingSwarm({ asked, maxParallel, document: d, running = false }) {
       state = 'doing';
       detail = sec.body ? '核稿中' : '起草中';
     }
-    return { label: cut(sec.title || ('第 ' + (i + 1) + ' 章'), 22), state, detail };
+    // 核稿 is the checker's (another AI than the one who wrote the chapter), the rest the writer's
+    const checking = state === 'doing' && Boolean(sec.body);
+    const who = aiLabel(checking ? sec.reviewer : sec.author);
+    return { label: cut(sec.title || ('第 ' + (i + 1) + ' 章'), 22), state, detail, role: checking ? 'checker' : 'worker', ...(who ? { who } : {}) };
   });
 
   const active = lanes.filter(l => l.state === 'doing').length;
@@ -151,6 +157,7 @@ function forkCap(machine, n) {
   if (!machine || machine.platform === 'slurm' || slots >= n) return null;
   return slots <= 1 ? '单槽训练机：AI 改审并行，训练按槽排队' : '训练机 ' + slots + ' 个槽位：AI 改审并行，训练按槽排队';
 }
+const FORK_STEP = { change: '改配置中', review: '审改动中', run: '训练中', analyze: '写结论中', critique: '挑毛病中' };
 function researchSwarm({ asked, research: s, machine = null, running = false }) {
   const paid = Boolean(machine && (machine.paid || machine.platform === 'autodl'));
   if (!s) {
@@ -172,7 +179,11 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
       const state = c.done ? 'done' : c.failed ? 'stuck' : isForking ? 'doing' : 'todo';
       const said = c.failed ? '未完成' : forkResult(c, metric);
       const detail = c.chosen ? '已采用' + (/\d/.test(said) ? ' · ' + said : '') : said;
-      return { label: cut(c.title || '候选方案', 22), state, detail };
+      // a plan whose branch is at 审改动 / 挑毛病 is being checked; otherwise it is being made (改配置、跑训练、写结论)
+      const checking = state === 'doing' && (c.step === 'review' || c.step === 'critique');
+      const who = aiLabel(c.who);
+      return { label: cut(c.title || '候选方案', 22), state, detail: state === 'doing' && FORK_STEP[c.step] && !c.chosen ? FORK_STEP[c.step] : detail,
+        role: checking ? 'checker' : 'worker', ...(who ? { who } : {}) };
     });
     const active = isForking ? lanes.filter(l => l.state === 'doing').length : 0;
     const done = kids.filter(c => c.done).length;
@@ -205,7 +216,7 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
     const lanes = items.slice(0, MAX_LANES).map(it => {
       const state = it.data ? 'done' : it.failed ? 'stuck' : it.job ? 'doing' : 'todo';
       const detail = it.data ? '已完成' : it.failed ? '失败改单跑' : it.job ? '训练中' : '排队中';
-      return { label: '种子 ' + it.seed, state, detail };
+      return { label: '种子 ' + it.seed, state, detail, role: 'worker', ...(machine?.name ? { who: String(machine.name).slice(0, 16) } : {}) };
     });
     const active = lanes.filter(l => l.state === 'doing').length;
     const done = items.filter(it => it.data).length;
@@ -323,6 +334,8 @@ function swarmView({ template, swarm, maxParallel = null, view = null, workerSte
     out = { ...out, scope: SCOPE_WORDS[scope], only: true,
       ...(out.status === 'armed' && kind === 'research' ? { summary: out.limit + ' 路待命 · 只并行「' + SCOPE_WORDS[scope] + '」这一步' } : {}) };
   }
+  const crew = team(out, kind);   // 协调者 / 执行者 / 检查者（swarm-team.js）
+  if (crew) out = { ...out, team: crew };
   const cost = formatCost(usage);
   return cost ? { ...out, cost } : out;
 }

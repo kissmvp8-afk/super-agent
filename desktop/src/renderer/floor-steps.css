@@ -288,3 +288,25 @@
   transition: border-color var(--motion-fast, .15s) var(--ease, ease), color var(--motion-fast, .15s) var(--ease, ease), transform var(--motion-fast, .15s) var(--ease, ease); }
 .scroll-bottom:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-1px); }
 .scroll-bottom[hidden] { display: none; }
+
+/* 蜂群分工（swarm-team.js）：本层 › 协调者，然后一排小头像；各路格子前面也是同样的头像（执 / 检） */
+.fs-team { margin-top: 7px; padding: 6px 8px; border-radius: var(--r-xs); border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 30%, var(--line));
+  background: color-mix(in srgb, var(--gold, var(--wait)) 5%, var(--panel)); }
+.fs-team-lead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.fs-team-chain { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); min-width: 0; }
+.fs-team-chain b { font-weight: 600; color: var(--text); }
+.fs-team-floor { padding: 0 6px; border-radius: 999px; font-size: var(--fs-2xs); color: var(--muted); border: 1px solid var(--line); line-height: 18px; cursor: help; }
+.fs-team-arrow { color: var(--muted); }
+.fs-team-row { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.fs-team-doing { margin: 4px 0 0; font-size: var(--fs-2xs); line-height: 1.45; color: var(--ink-soft, var(--muted)); overflow-wrap: anywhere; }
+.fs-av { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; font-size: 10px; font-weight: 600; line-height: 1;
+  font-family: var(--font-serif, inherit); color: var(--panel); background: var(--muted); box-shadow: 0 0 0 1.5px var(--panel); }
+.fs-av.r-coordinator { background: var(--gold, var(--wait)); width: 20px; height: 20px; font-size: 11px; }
+.fs-av.r-worker { background: var(--accent); }
+.fs-av.r-checker { background: color-mix(in srgb, var(--ok) 80%, var(--text)); }
+.fs-av.st-todo { opacity: .45; }
+.fs-av.st-doing { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent); }
+.fs-av.st-stuck { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px color-mix(in srgb, var(--danger) 55%, transparent); }
+.fs-lane .fs-av { margin-top: 1px; }
+.fs-lane.st-todo .fs-av { opacity: .5; }
+.fs-lane.st-done .fs-av { opacity: .7; }
