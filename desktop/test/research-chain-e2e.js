@@ -183,7 +183,7 @@ async function main() {
     page.setDefaultTimeout(20_000);
     page.on('pageerror', (error) => errors.push(error.message));
     await page.setViewportSize({ width: 1120, height: 860 });
-    await page.getByText('有什么新想法？').waitFor();
+    await page.locator('#projects-list').waitFor({ state: 'attached' });
     async function topic(index, extra = '') {
       const item = page.locator('#projects-list').getByText(path.basename(projects[index]), { exact: true });
       await item.waitFor({ state: 'attached' });
