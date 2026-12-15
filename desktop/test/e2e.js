@@ -1486,7 +1486,7 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
     ['claude:plan', 'claude:text', 'claude:write', 'codex:plan', 'codex:review', 'codex:text', 'codex:write'], 'every AI run is counted, including short text judgments');
   for (const run of runs) {
     // a failed run also keeps what the program itself said (planner.rawDetail)
-    assert.deepEqual(Object.keys(run).filter(k => !(k === 'detail' && run.ok === false && typeof run.detail === 'string') && k !== 'effort').sort(),   // effort: only when one was asked for (#133)
+    assert.deepEqual(Object.keys(run).filter(k => !(k === 'detail' && run.ok === false && typeof run.detail === 'string') && k !== 'effort' && k !== 'request').sort(),   // effort: only when one was asked for (#133); request: the id a run belongs to (Usage.forRequest)
       ['at', 'kind', 'mode', 'model', 'ms', 'ok', 'promptChars', 'provider']);
     assert.ok(Number.isSafeInteger(run.promptChars) && run.promptChars >= 0);
     assert.ok(typeof run.kind === 'string' && run.kind.length > 0 && run.kind.length <= 40);

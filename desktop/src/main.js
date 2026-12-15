@@ -804,6 +804,7 @@ async function runAI(id, prompt, options = {}) {
   // /model /effort on this request (request-tuning.js): only the stage it was asked for, only where it can be honoured
   ({ id, options } = tunedRun(id, options));
   const activity = options.activity && { ...options.activity, provider: id, lastActivity: null };
+  const request = options.request || options.activity?.request || null;   // the request this run belongs to (/swarm refresh)
   // Allowed models first (DeepSeek: V4.1 Flash only; an old Pro choice becomes Flash, said once), then this run's reasoning effort
   // (asked for directly, or from the level of the work), then the closest model the program really offers.
   const allowed = providers.allowedModel(id, options.model ?? null);
