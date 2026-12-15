@@ -3225,7 +3225,7 @@ function registerActions() {
       } finally { routing.delete(project.folder); }
     }
     const cleanText = slash.text.trim();
-    if (slash.swarm === 0) return swarmOff(project, String(text).trim(), floor);
+    if (slash.swarm === 0) return swarmOff(project, String(text).trim(), floor, slash.text);
     if (!cleanText && slash.swarm) return swarmOnHand(project, String(text).trim(), floor, slash);   // 「/swarm 3 分章」: the one on hand
     if (!cleanText) throw new Error(slash.swarm ? '在 /swarm 后面写上要做的事，比如「/swarm 3 把论文写完」' : '请先写下你想做什么');
     if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
@@ -3297,18 +3297,28 @@ function registerActions() {
       : swarmSay(folder, '没有记下 /swarm：' + (floor ? '这一层' : '项目里') + '现在没有在做的需求。请用「/swarm N 要做的事」写上要做什么');
     return { created: null, hub: await projectHubView(folder), reply, state: appState(), swarm: r ? { n: slash.swarm, requests: 1 } : null };
   }
-  // 「/swarm off」: back to one thing at a time, for this floor's requests or, in the project's room, every open one.
-  async function swarmOff(project, said, floor) {
+  // 「/swarm off」: back to one thing at a time. Each request sent with /swarm is one swarm (one 实验方向 or piece of work, with its own
+  // 协调者). Said to a floor: that floor's swarms; in the project's room: every one. With one swarm it stops; with several, the words
+  // after off say which (a number, a name, 「全部」), and without them the assistant lists them and stops none (swarm.js offPick).
+  async function swarmOff(project, said, floor, words = '') {
     const folder = project.folder;
     const open = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
     const ids = swarmPlan.offTargets(swarmStore, open.map(r => r.id), floor ? open.filter(r => floorFor(folder, r.id) === floor).map(r => r.id) : null);
-    for (const id of ids) { swarmStore.forget(id); tellPhone('requests', id); }
+    const floorName = id => { const f = building.floors.floorOf(folder, id); return f && !f.virtual ? (f.level ? f.level + 'F ' : '') + f.name : ''; };
+    const swarms = ids.map(id => { const r = open.find(x => x.id === id); return { id, title: String(r?.text || id).split('\n')[0].replace(/\s+/g, ' ').trim(), floor: floor ? '' : floorName(id), n: swarmStore.get(id) }; });
+    const chosen = swarmPlan.offPick(swarms, words);
+    for (const id of chosen.ids) { swarmStore.forget(id); tellPhone('requests', id); }
     projectStore.appendMessage(folder, { role: 'user', text: said });
+    const stopped = chosen.ids.map(id => swarms.find(x => x.id === id));
     const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'swarm',
-      text: ids.length ? '好，' + ids.length + ' 件事改回一件一件做，正在同时做的那一步做完就不再分路' : '现在没有分路同时做的事，本来就是一件一件做' });
+      text: chosen.ask || (stopped.length
+        ? '好，' + (stopped.length === 1 ? '「' + stopped[0].title.slice(0, 30) + '」' : stopped.length + ' 个蜂群') + '改回一件一件做，正在同时做的那一步做完就不再分路'
+          + (swarms.length > stopped.length ? '；其余 ' + (swarms.length - stopped.length) + ' 个照常分路' : '')
+        : '现在没有分路同时做的事，本来就是一件一件做') });
     send('coordinator:changed', { folder });
     return { created: null, hub: await projectHubView(folder), reply, state: appState() };
   }
+
 
   // 「这条先放 3 天」/「取消先放」(request-snooze.js): said to the project assistant, answered without any AI.
   async function snoozeTurn(project, cleanText, aside, floor) {

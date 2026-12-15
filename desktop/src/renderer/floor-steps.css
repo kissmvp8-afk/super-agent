@@ -310,3 +310,7 @@
 .fs-lane .fs-av { margin-top: 1px; }
 .fs-lane.st-todo .fs-av { opacity: .5; }
 .fs-lane.st-done .fs-av { opacity: .7; }
+/* 几个蜂群并列（一个方向一个，各有协调者） */
+.fsteps-swarms { display: grid; gap: 6px; margin: 6px 0; }
+.fsteps-swarms[hidden] { display: none; }
+.fsteps-swarms > .fsteps-swarm { margin: 0; }

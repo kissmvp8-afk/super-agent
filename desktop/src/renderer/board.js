@@ -140,13 +140,17 @@
   }
   const mapHasBand = f => (f?.steps?.steps || []).some(s => s && s.lane);
   // The 蜂群分工 card of one floor: the floor on top (it is the boss), its 协调者 under it, then a row per 执行者 and 检查者.
-  function teamCard(f, i) {
-    const members = teamOf(f);
+  // every swarm of a floor: one per request sent with /swarm (several 实验方向 → several swarms, each with its own 协调者)
+  const swarmsOf = f => (Array.isArray(f?.steps?.teams) && f.steps.teams.length ? f.steps.teams
+    : teamOf(f).length ? [{ request: '', title: '', current: true, team: f.steps.team }] : []);
+  function teamCard(f, i, sw = null) {
+    const g = sw && sw.team ? { ...f, steps: { ...f.steps, team: sw.team } } : f;
+    const members = teamOf(g);
     const boss = members.find(m => m.role === 'coordinator');
     if (!boss) return null;
     const body = el('div', 'wb-team');
     const top = el('div', 'wb-team-floor');
-    top.append(el('b', null, f.name), el('span', null, '上级 · ' + (f.steps.team.lead?.says || '')));
+    top.append(el('b', null, f.name + (sw?.title ? ' ·「' + sw.title + '」' : '')), el('span', null, '上级 · ' + (g.steps.team.lead?.says || '')));
     const co = el('div', 'wb-team-boss');
     const coText = el('span', 'wb-team-text');
     coText.append(el('b', null, '协调者 · 听本层的'), el('span', null, boss.doing || ''));
@@ -161,7 +165,7 @@
       crew.append(li);
     }
     body.append(top, co, crew);
-    return [{ id: 'live:team:' + f.id, kind: 'live', title: '蜂群分工 · ' + f.name, team: i }, body];
+    return [{ id: 'live:team:' + f.id + (sw?.request ? ':' + sw.request : ''), kind: 'live', title: '蜂群分工 · ' + f.name + (sw?.title ? ' · ' + sw.title : ''), team: i }, body];
   }
 
   function mount(host, { store = (typeof localStorage !== 'undefined' ? localStorage : null), onOpen = () => {}, onZoom = () => {}, onCommand = null } = {}) {
@@ -238,7 +242,7 @@
       const busy = live.working || [];
       if (!busy.length) list.append(el('span', 'note', '现在没有人在干活'));
       for (const w of busy.slice(0, 4)) list.append(el('div', 'wb-who-row', w));
-      const teams = [...live.floors].filter(f => !f.virtual && teamOf(f).length).map((f, i) => teamCard(f, i)).filter(Boolean);
+      const teams = [...live.floors].filter(f => !f.virtual).flatMap(f => swarmsOf(f).map(sw => [f, sw])).map(([f, sw], i) => teamCard(f, i, sw)).filter(Boolean);
       return [[prog, body], [who, list], ...teams];
     }
     // ---- 导图 ---------------------------------------------------------------------------------------------------------------------
@@ -301,6 +305,7 @@
       } else if (n.kind === 'floor') {
         b.append(el('span', 'wb-node-name', n.floor.name), el('span', 'wb-node-sub', (n.floor.steps.title ? n.floor.steps.title + ' · ' : '') + n.done + ' / ' + n.total));
         if (n.floor.steps.swarmShort) b.append(el('span', 'wb-node-swarm' + (n.floor.steps.swarmLive ? ' live' : ''), n.floor.steps.swarmShort));
+        if (swarmsOf(n.floor).length > 1) b.append(el('span', 'wb-node-swarm', '共 ' + swarmsOf(n.floor).length + ' 个蜂群，各有协调者'));
         if (n.floor.steps.swarmShort && !mapHasBand(n.floor)) {   // no 蜂群框 to carry the avatars: they go on the floor
           const crew = teamOf(n.floor);
           if (crew.length) { const row = el('span', 'wb-node-team'); for (const m of crew.slice(0, 8)) row.append(avatar(m)); b.append(row); }
@@ -363,7 +368,9 @@
         const st = n.floor.steps;
         head.append(el('b', null, n.floor.name + (st.title ? ' · ' + st.title : '')));
         body.append(...[row('现在', st.lead), row('进度', n.done + ' / ' + n.total + ' 步'), ...about(st), row('并行', st.swarm),
-          ...teamOf(n.floor).map(m => row(m.name, [m.who, m.task, m.doing].filter(Boolean).join(' · '))), row('整条设定', st.tuning)].filter(Boolean));
+          ...(swarmsOf(n.floor).length > 1
+            ? swarmsOf(n.floor).map((sw, k) => row('蜂群 ' + (k + 1), '「' + sw.title + '」' + (sw.current ? '（在看的这条）' : '') + '：' + (sw.team.members || []).map(m => m.name + (m.who ? '·' + m.who : '')).join('、')))
+            : teamOf(n.floor).map(m => row(m.name, [m.who, m.task, m.doing].filter(Boolean).join(' · ')))), row('整条设定', st.tuning)].filter(Boolean));
       } else {
         const st = n.step;
         head.append(el('span', 'wb-detail-state ' + n.state, STATE[n.state]), el('b', null, st.name));

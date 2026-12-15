@@ -64,3 +64,49 @@ test('the coordinator says what the floor told it: only one step, and the projec
   assert.match(sv.team.lead.says, /4 路 · 只并行「开发多模块」 · 受项目并行上限/);
   assert.equal(sv.team.members.filter(x => x.role === 'worker').length, 2);
 });
+
+// ---- 几个蜂群（2026-12-15 用户：「如果有多个方向，多个蜂群呢？多个 swarm 时一个 swarm off 该停下哪一个呢」）----
+const { offPick } = require('../src/swarm');
+const { floorSteps } = require('../src/floor-steps');
+const slash = require('../src/slash-commands');
+
+test('/swarm off: one swarm stops; several wait for a number, a name or 全部, and are listed otherwise', () => {
+  const two = [{ id: 'a', title: '加长预测视野这条线', floor: '2F 研究层', n: 3 }, { id: 'b', title: '换成 PPO 算法', floor: '2F 研究层', n: 2 }];
+  assert.deepEqual(offPick(two.slice(0, 1), ''), { ids: ['a'], ask: null });
+  const ask = offPick(two, '');
+  assert.deepEqual(ask.ids, []);
+  assert.match(ask.ask, /现在有 2 个蜂群[\s\S]*1\. 2F 研究层「加长预测视野这条线」，3 路[\s\S]*2\. 2F 研究层「换成 PPO 算法」，2 路[\s\S]*\/swarm off 全部/);
+  assert.deepEqual(offPick(two, '2').ids, ['b']);
+  assert.deepEqual(offPick(two, '第1个').ids, ['a']);
+  assert.deepEqual(offPick(two, 'PPO').ids, ['b']);
+  assert.deepEqual(offPick(two, '换成PPO算法').ids, ['b'], 'the picker sends the title without spaces');
+  assert.deepEqual(offPick(two, '全部').ids, ['a', 'b']);
+  const miss = offPick(two, '刹车');
+  assert.deepEqual(miss.ids, []);
+  assert.match(miss.ask, /没找到「刹车」/);
+  assert.deepEqual(offPick(two, '9').ids, [], 'a number past the list stops nothing');
+});
+
+test('a floor with two directions on /swarm lists both swarms, each with its own coordinator, the one on hand first', () => {
+  const fork = (t1, t2) => ({ status: 'running', roadmap: { thresholds: [] }, rounds: [{ n: 2, step: 'fork', fork: { children: [{ title: t1, step: 'run' }, { title: t2, step: 'change' }] } }] });
+  const out = floorSteps({ template: 'research', rooms: [
+    { id: 'a', text: '方向一：调 MPC 参数', running: true, swarm: 3, research: fork('加长视野', '加约束') },
+    { id: 'b', text: '方向二：换成强化学习', swarm: 2, research: fork('PPO', 'SAC') },
+    { id: 'c', text: '没开蜂群的方向', research: fork('x', 'y') }] });
+  assert.equal(out.swarms.length, 2);
+  assert.deepEqual(out.swarms.map(x => [x.request, x.title, Boolean(x.current)]), [['a', '方向一：调 MPC 参数', true], ['b', '方向二：换成强化学习', false]]);
+  for (const x of out.swarms) assert.equal(x.view.team.members[0].role, 'coordinator');
+  assert.deepEqual(out.swarms[1].view.team.members.filter(m => m.role !== 'coordinator').map(m => m.task).slice(0, 2), ['PPO', 'SAC']);
+});
+
+test('the command picker: /swarm off asks which swarm when there are several, and goes straight when there is one', () => {
+  const floors = [{ token: '@2F研究层', label: '2F 研究层', template: 'research', swarms: [{ title: '方向一：调 MPC 参数', n: 3, scope: '多方案分叉' }, { title: '方向二 换成强化学习', n: 2 }] }];
+  const many = slash.next('swarm', 'off ', { floors });
+  assert.equal(many.title, '停哪一个蜂群');
+  assert.deepEqual(many.items.map(x => x.value), ['方向一：调MPC参数', '方向二换成强化学习', '全部']);
+  assert.ok(many.items.every(x => x.send));
+  const one = slash.next('swarm', 'off ', { floors: [{ ...floors[0], swarms: floors[0].swarms.slice(0, 1) }] });
+  assert.equal(one.items.length, 1);
+  assert.match(one.items[0].title, /停掉「方向一/);
+  assert.ok(slash.next('swarm', '', { floors }).items.some(x => x.value === 'off'));
+});
