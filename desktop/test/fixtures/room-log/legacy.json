@@ -1,0 +1,23 @@
+{
+ "projects": {
+  "fixture-project": {
+   "rollingSummary": "更早的摘要保留",
+   "messages": [
+    {"id":"c-000000000001","role":"user","text":"先保留这句原话","at":100,"requestId":"req-a","route":{"request":"req-a"}},
+    {"id":"c-000000000002","role":"coordinator","text":"总管回答","at":300,"dedupeKey":"report-a","covers":["prior-a"]},
+    {"id":"c-000000000003","role":"coordinator","kind":"route-ask","text":"加到哪一条？","at":500,"routeAsk":{"message":"c-000000000001","request":"req-a","title":"旧任务"}}
+   ]
+  }
+ },
+ "floors": {
+  "projects": {
+   "fixture-project": {
+    "floors": [{"id":"f-study","name":"研究层","template":"research","requests":[],"state":"active","goal":"小课题","handoff":"","chat":[
+     {"id":"fc-000000000001","role":"user","text":"给研究层的话","at":200},
+     {"id":"fc-000000000002","role":"floor","text":"研究层回答","at":400,"who":"研究负责人","request":"req-a"}
+    ],"joint":{"id":"joint-one","status":"asked","at":700,"why":"一起比较","rooms":["req-a","req-b"]}}],
+    "tickets":[{"id":"ticket-one","from":"f-writing","to":"f-study","text":"补一个对照","at":600,"status":"asked","needsUser":true}]
+   }
+  }
+ }
+}

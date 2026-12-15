@@ -1,9 +1,11 @@
 'use strict';
 const { writeStateJson } = require('./state-json');
+const { RoomLog, protectedIds } = require('./room-log');
 // Ongoing Project Store (Claude Code Projects inspired):
 // Keeps per-project standing context, bounded project memory (MEMORY.md <= 200 lines / 25 KB + on-demand topic files),
 // conversational orchestration pacing rules, decoupled coordinator model preference, and a rolling coordinator conversation
-// with worker summary reports. Stored under <userData>/projects-coord.json (never pollutes the user's project folder).
+// with worker summary reports. Settings/summaries remain in projects-coord.json;
+// conversations are projections of room-log.js. Legacy message fields stay frozen for downgrade.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -150,12 +152,37 @@ class ProjectStore {
     this.file = file;
     this.now = now;
     this.projects = load(file);
+    this.roomLog = new RoomLog(path.dirname(file), { projectFile: file, now });
+    this.messageSnapshots = new Map();
+    this.legacyMessages = new Map();
+    try {
+      const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+      for (const [folder, p] of Object.entries(old || {})) if (Array.isArray(p?.messages)) this.legacyMessages.set(folder, p.messages);
+    } catch { /* RoomLog preserves and diagnoses damaged legacy files during migration. */ }
   }
 
-  _ensure(folder) {
-    if (typeof folder !== 'string' || !folder.trim()) throw new ProjectStoreError('项目文件夹不对');
+  _ensure(folder, refreshMessages = true) {
+    if (typeof folder !== 'string' || !folder.trim() || Object.hasOwn(Object.prototype, folder)) throw new ProjectStoreError('项目文件夹不对');
     if (!this.projects[folder]) this.projects[folder] = defaultProject();
+    if (refreshMessages) this._refreshMessages(folder);
     return this.projects[folder];
+  }
+
+  _refreshMessages(folder) {
+    const p = this.projects[folder];
+    const prior = this.messageSnapshots.get(folder);
+    // routeQuestion exposes a mutable card to the existing transaction. Do not
+    // replace a pending edit while a nested read obtains its original user message.
+    if (prior && JSON.stringify(p.messages) !== JSON.stringify(prior)) return;
+    const rows = this.roomLog.projection(folder);
+    const old = new Map((p.messages || []).map(m => [m.id, m]));
+    p.messages = rows.map(row => {
+      const obj = old.get(row.id);
+      if (!obj) return row;
+      for (const key of Object.keys(obj)) if (!(key in row)) delete obj[key];
+      return Object.assign(obj, row);
+    });
+    this.messageSnapshots.set(folder, structuredClone(p.messages));
   }
 
   professionalMode(folder, floor = null) {
@@ -192,12 +219,14 @@ class ProjectStore {
   // Read just what the neighborhood needs without copying conversation history or private memory.
   standing(folder) {
     const p = this.projects[folder];
+    if (p) { try { this._refreshMessages(folder); } catch { /* one room must not hide the other projects */ } }
     return { goal: p?.brief?.goal || '', at: p?.messages?.at(-1)?.at || p?.upgradedAt || 0 };
   }
 
   get(folder) {
     if (typeof folder !== 'string' || !folder.trim()) return defaultProject();
-    const p = this.projects[folder] || defaultProject();
+    const p = this._ensure(folder, false);
+    try { this._refreshMessages(folder); } catch { /* read-only fallback; project:hub.room exposes a local retry message */ }
     const index = p.memory.index || '';
     return {
       mode: p.mode,
@@ -383,11 +412,14 @@ class ProjectStore {
       ...(cleanLinks(entry.links).length ? { links: cleanLinks(entry.links) } : {}),
       ...(Array.isArray(entry.covers) && entry.covers.length ? { covers: entry.covers.slice(0, 30).map(k => clean(String(k), 120)) } : {}),
     };
+    // Persist before trimming the prompt projection. With many protected cards,
+    // even the newest ordinary line can fall outside its 60-message budget.
+    Object.assign(msg, this.roomLog.append(folder, msg));
     p.messages.push(msg);
     // Rolling self-preserving context: compress oldest messages into rollingSummary when exceeding MAX_MESSAGES.
     if (p.messages.length > MAX_MESSAGES) {
-      const protectedIds = new Set(p.messages.filter(m => m.routeAsk && !m.routeAnswered).flatMap(m => [m.id, m.routeAsk.message]));
-      const overflow = p.messages.filter(m => !protectedIds.has(m.id)).slice(0, p.messages.length - MAX_MESSAGES);
+      const protectedSet = protectedIds(p.messages);
+      const overflow = p.messages.filter(m => !protectedSet.has(m.id)).slice(0, p.messages.length - MAX_MESSAGES);
       for (const m of overflow) {
         if (m.routeAsk && m.routeAnswered) p.pastRouteChoices[m.routeAsk.message] = m.routeAnswered;
       }
@@ -454,6 +486,7 @@ class ProjectStore {
   routeQuestion(folder, message) {
     const p = this.projects[folder];
     if (!p) return null;
+    this._refreshMessages(folder);
     const question = p.messages.find(m => m.kind === 'route-ask' && m.routeAsk?.message === message);
     if (question) return question;
     return Object.hasOwn(p.pastRouteChoices, message) ? { routeAnswered: p.pastRouteChoices[message] } : null;
@@ -658,8 +691,9 @@ class ProjectStore {
     }
     // Enough of the recent conversation that the coordinator remembers what it just said and asked (2026-12-11: replies cut at
     // 300 characters made it lose its own last answer and ask again).
-    const recentChat = p.messages.filter(m => m.role !== 'report').slice(-20);
-    const recentReports = p.messages.filter(m => m.role === 'report').slice(-8);
+    const recent = this.roomLog.recent(folder, { to: null, limit: MAX_MESSAGES });
+    const recentChat = recent.filter(m => m.role !== 'report').slice(-20);
+    const recentReports = recent.filter(m => m.role === 'report').slice(-8);
     if (recentReports.length) {
       sections.push('【近期工人汇报】\n' + recentReports.map(m => '- ' + clean(m.text, 160)).join('\n'));
     }
@@ -669,10 +703,23 @@ class ProjectStore {
     return sections.join('\n\n');
   }
 
-  save(required = false) {
+  save(required = true) {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      writeStateJson(this.file, this.projects, 2);
+      this.roomLog.preserveLegacy();
+      for (const [folder, previous] of this.messageSnapshots) {
+        const rows = this.projects[folder]?.messages;
+        if (!rows) continue;
+        for (const m of rows) if (m.routeAsk && m.routeAnswered)
+          this.projects[folder].pastRouteChoices[m.routeAsk.message] = m.routeAnswered;
+        this.roomLog.reconcile(folder, rows, previous);
+        this.messageSnapshots.set(folder, structuredClone(rows));
+      }
+      // v1 keeps the exact legacy conversation for downgrade. No new messages are
+      // mirrored here. Removal needs an explicitly announced future migration.
+      const disk = Object.fromEntries(Object.entries(this.projects).map(([folder, p]) =>
+        [folder, { ...p, messages: this.legacyMessages.get(folder) || [] }]));
+      writeStateJson(this.file, disk, 2);
     } catch { if (required) throw new ProjectStoreError('这次选择还没能保存，请稍后再试'); }
   }
 }

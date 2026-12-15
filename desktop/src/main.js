@@ -2190,6 +2190,11 @@ function registerActions() {
       if (at) sayHeldReports(at);   // the phone opened the conversation: what was kept while away is said now, as one summary
       return at && projectStore ? projectMessages(at) : [];
     },
+    roomPage: (folder, options) => {
+      const at = folder || projectInfo()?.folder;
+      if (!at) throw new Error('请先选择一个项目');
+      return roomPageView(at, options);
+    },
     routeChoice: (folder, message, choice) => routeChoice(folder || projectInfo()?.folder, message, choice),
     rememberOffer: (folder, message) => {
       const f = folder || projectInfo()?.folder;
@@ -2349,8 +2354,7 @@ function registerActions() {
     }
     return result;
   }
-  function projectMessages(folder) {
-    const messages=projectStore.get(folder).messages;
+  function projectMessages(folder, messages = projectStore.get(folder).messages) {
     const last=new Map(messages.filter(m=>m.projectCard).map(m=>[m.projectCard,m.id]));
     const scope=projectId(folder);
     return messages.map(m=>{
@@ -2360,6 +2364,11 @@ function registerActions() {
       return last.get(projectCard)===m.id && c?.scope===scope
         ? {...rest,projectCard:require('./idea-inbox').view(c)} : rest;
     });
+  }
+  function roomPageView(folder, options = {}) {
+    const page = projectStore.roomLog.page(folder, options);
+    const messages = new Map(projectMessages(folder, page.entries.filter(m => m.to === null)).map(m => [m.id, m]));
+    return { ...page, entries: page.entries.map(m => messages.get(m.id) || m) };
   }
   handle('ideas:card',ideaAction);
   // The project assistant above the projects list: the same answer as the phone's first page (phone.js askAssistant), with each
@@ -3033,6 +3042,10 @@ function registerActions() {
       name: path.basename(folder) || folder,
       ...p,
       messages: projectMessages(folder),
+      room: (() => {
+        try { return roomPageView(folder); }
+        catch { return { entries: [], before: null, hasMore: false, error: '聊天记录暂时读不到，请稍后重试' }; }
+      })(),
       archived: Boolean(ideas.archived(projectId(folder))),
       busy: coordRunning.has(folder),
       liveProgress, overview,
@@ -3051,6 +3064,10 @@ function registerActions() {
     const project = projectInfo();
     if (!project) return null;
     return projectHubView(project.folder);
+  });
+  handle('room:page', async (folder, options) => {
+    if (typeof folder !== 'string' || folder !== projectInfo()?.folder) throw new Error('请先打开这个项目');
+    return roomPageView(folder, options);
   });
 
   handle('project:brief-save', async brief => {
@@ -3905,7 +3922,7 @@ function registerActions() {
         try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
         if (job) {
           doing.say('正在请这一层的 AI 回你');
-          const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view: null, open: [], userMessage: cleanText });
+          const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view: null, open: [], userMessage: cleanText, roomLog: projectStore.roomLog, folder });
           const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
             const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 例行对话',
               ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: 90000 });
@@ -3935,7 +3952,7 @@ function registerActions() {
     try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
     if (job) {
       doing.say('正在请这一层的 AI 回你');
-      const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view, open, userMessage: cleanText });
+      const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view, open, userMessage: cleanText, roomLog: projectStore.roomLog, folder });
       const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
         const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话',
           ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: 90000 });
