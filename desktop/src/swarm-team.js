@@ -33,7 +33,7 @@ function kindOf(sv, template) {
 function coordinatorDoing(sv, kind) {
   if (sv.status === 'done') return '已收拢，交回本层' + (sv.summary && /采用/.test(sv.summary) ? '：' + sv.summary.replace(/^分叉已完成，?/, '') : '');
   if (sv.status === 'active') {
-    const waiting = (sv.lanes || []).filter(l => l.state === 'todo').length;
+    const waiting = (sv.lanes || []).filter(l => l.state === 'todo' && l.label !== '空闲槽位').length;   // an idle slot is not a lane waiting
     return '分了 ' + sv.active + ' 路，盯着进度' + (waiting ? '，' + waiting + ' 路排队' : '') + '；' + GATHER[kind];
   }
   return '待命：层开工后按 ' + sv.limit + ' 路分活';

@@ -299,9 +299,9 @@
 .fs-team-arrow { color: var(--muted); }
 .fs-team-row { display: inline-flex; flex-wrap: wrap; gap: 3px; }
 .fs-team-doing { margin: 4px 0 0; font-size: var(--fs-2xs); line-height: 1.45; color: var(--ink-soft, var(--muted)); overflow-wrap: anywhere; }
-.fs-av { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; font-size: 10px; font-weight: 600; line-height: 1;
+.fs-av { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; font-size: var(--fs-2xs); font-weight: 600; line-height: 1;
   font-family: var(--font-serif, inherit); color: var(--panel); background: var(--muted); box-shadow: 0 0 0 1.5px var(--panel); }
-.fs-av.r-coordinator { background: var(--gold, var(--wait)); width: 20px; height: 20px; font-size: 11px; }
+.fs-av.r-coordinator { background: var(--gold, var(--wait)); width: 20px; height: 20px; font-size: var(--fs-2xs); }
 .fs-av.r-worker { background: var(--accent); }
 .fs-av.r-checker { background: color-mix(in srgb, var(--ok) 80%, var(--text)); }
 .fs-av.st-todo { opacity: .45; }
