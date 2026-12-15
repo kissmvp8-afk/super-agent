@@ -185,6 +185,13 @@
   background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
 .room-face:hover .room-face-pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px color-mix(in srgb, var(--floor-c) 55%, transparent); }
 .room-face:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.room-face.has-swarm .room-face-pic { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 3px color-mix(in srgb, var(--gold, var(--wait)) 72%, transparent); }
+.room-face.has-swarm.s-active .room-face-pic { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 3px var(--accent); }
+.room-face-swarm { position: absolute; top: -4px; left: 16px; z-index: 2; padding: 0 4px; border-radius: var(--r-pill);
+  font-size: var(--fs-2xs); line-height: 14px; font-weight: 600; font-variant-numeric: tabular-nums;
+  background: var(--panel); color: var(--gold, var(--wait)); border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 60%, var(--line));
+  pointer-events: none; }
+.room-face.s-active .room-face-swarm { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 
 /* a speaker's face on the left of its words */
 .room-ava { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font: 700 var(--fs-xs)/1 var(--font-num);

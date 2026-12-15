@@ -167,6 +167,7 @@ class MonthlyBudget {
           kind: purposeKind(options.purpose, options.activity?.folder || options.folder),
           detail: failure && !failure.aborted ? failure.detail : null,
           effort: result?.effort || options.effortRecord || null,
+          request: options.request || options.activity?.request || null,
         });
       } finally { if (charge) this.finish(charge); }
     }

@@ -155,6 +155,17 @@
       + '</div>';
   }
 
+  function swarmTag(f) {
+    const sv = f && (f.swarm || f.steps?.swarmView);
+    if (!sv) return '';
+    const text = sv.status === 'active' ? '蜂群 ' + sv.active + '/' + sv.limit + '路'
+      : sv.status === 'done' ? '蜂群完成'
+      : sv.status === 'unsupported' ? '蜂群 ×' + sv.asked + '（顺序）'
+      : '蜂群 ×' + sv.limit;
+    const st = ['active', 'armed', 'done', 'idle', 'unsupported'].includes(sv.status) ? sv.status : 'armed';
+    return '<span class="m-swarm-tag s-' + st + '">' + esc(text) + '</span>';
+  }
+
   // the 现场 drawer: the floors in focus with their requests and steps (FloorSteps mounts into [data-steps]), then every floor
   function sceneHtml(floors, at) {
     const all = roomFloors(floors);
@@ -165,17 +176,22 @@
       + '<span class="t"><b>' + esc(r.text) + '</b><span>' + esc(r.need ? r.need.words : r.words || '') + '</span></span></button></li>';
     const card = f => {
       const tone = floorTone(f);
-      return '<section class="sfloor t-' + esc(f.template || 'build') + '" data-scene-floor="' + esc(f.id) + '">'
+      const sv = f.swarm || f.steps?.swarmView;
+      return '<section class="sfloor t-' + esc(f.template || 'build') + (sv ? ' has-swarm s-' + esc(sv.status || 'armed') : '') + '" data-scene-floor="' + esc(f.id) + '">'
         + '<div class="sfloor-head"><span class="room-ava t-' + esc(f.template || 'build') + '" aria-hidden="true">' + esc(levelOf(f)) + '</span>'
-        + '<span class="sfloor-name"><b>' + esc(f.name) + '</b><span>' + esc(TONE_WORDS[tone] || (f.handoff || f.goal || '')) + '</span></span>'
+        + '<span class="sfloor-name"><b>' + esc(f.name) + swarmTag(f) + '</b><span>' + esc(sv && sv.status === 'active' ? sv.scope + ' · ' + sv.summary : (TONE_WORDS[tone] || (f.handoff || f.goal || ''))) + '</span></span>'
         + '<button type="button" class="sfloor-at" data-face="' + esc(f.id) + '">' + (at === f.id ? '取消 @' : '@ 它') + '</button></div>'
         + (f.goal ? '<p class="sfloor-goal">' + esc(f.goal) + '</p>' : '')
+        + (sv?.cost?.short ? '<p class="m-swarm-cost">本次消耗：' + esc(sv.cost.short) + '</p>' : '')
         + '<div class="floor-steps-slot" data-steps="' + esc(f.id) + '"></div>'
         + (list(f.rooms).length ? '<ul class="srooms">' + list(f.rooms).slice(0, 8).map(room).join('') + '</ul>' : '')
         + '<button type="button" class="sfloor-office" data-office="' + esc(f.id) + '">看这一层的办公室</button></section>';
     };
-    const line = f => '<button type="button" class="sline" data-scene-go="' + esc(f.id) + '"><span class="room-ava t-' + esc(f.template || 'build') + '" aria-hidden="true">' + esc(levelOf(f)) + '</span>'
-      + '<span class="t"><b>' + esc(f.name) + '</b><span>' + esc(TONE_WORDS[floorTone(f)] || (list(f.rooms).length ? list(f.rooms).length + ' 条需求' : '还没有需求')) + '</span></span>' + chevron + '</button>';
+    const line = f => {
+      const sv = f.swarm || f.steps?.swarmView;
+      return '<button type="button" class="sline" data-scene-go="' + esc(f.id) + '"><span class="room-ava t-' + esc(f.template || 'build') + '" aria-hidden="true">' + esc(levelOf(f)) + '</span>'
+        + '<span class="t"><b>' + esc(f.name) + swarmTag(f) + '</b><span>' + esc(sv && sv.status === 'active' ? sv.scope + ' · ' + sv.summary : (TONE_WORDS[floorTone(f)] || (list(f.rooms).length ? list(f.rooms).length + ' 条需求' : '还没有需求'))) + '</span></span>' + chevron + '</button>';
+    };
     const rest = all.filter(f => !focus.includes(f));
     return '<p class="scene-kicker">' + esc(head) + '</p>' + (focus.length ? focus.map(card).join('') : '<p class="muted scene-empty">各层都在等新的事。</p>')
       + (rest.length ? '<p class="scene-kicker">全部各层</p><div class="slines">' + rest.map(line).join('') + '</div>' : '');
@@ -185,9 +201,18 @@
     const all = roomFloors(floors);
     if (!all.length) return '现场';
     const named = at && all.find(f => f.id === at);
-    if (named) return '现场 · ' + named.name + (TONE_WORDS[floorTone(named)] ? ' ' + TONE_WORDS[floorTone(named)] : '');
+    if (named) {
+      const sv = named.swarm || named.steps?.swarmView;
+      const sw = sv && sv.status === 'active' ? ' · 蜂群 ' + sv.active + '/' + sv.limit + '路' : '';
+      return '现场 · ' + named.name + (TONE_WORDS[floorTone(named)] ? ' ' + TONE_WORDS[floorTone(named)] : '') + sw;
+    }
     const n = t => all.filter(f => floorTone(f) === t).length;
-    const parts = [n('ask') + n('stuck') && (n('ask') + n('stuck')) + ' 层等你', n('work') && n('work') + ' 层在干活'].filter(Boolean);
+    const swActive = all.reduce((sum, f) => { const sv = f.swarm || f.steps?.swarmView; return sum + (sv && sv.status === 'active' ? (sv.active || 0) : 0); }, 0);
+    const parts = [
+      swActive && '蜂群 ' + swActive + ' 路并行',
+      n('ask') + n('stuck') && (n('ask') + n('stuck')) + ' 层等你',
+      n('work') && n('work') + ' 层在干活',
+    ].filter(Boolean);
     return '现场 · ' + (parts.join('，') || all.length + ' 层');
   }
 

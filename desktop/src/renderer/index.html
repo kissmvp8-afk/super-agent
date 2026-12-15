@@ -251,6 +251,8 @@
       <button id="building-close" class="icon-btn building-close" type="button" aria-controls="side-building" title="收起现场" aria-label="收起现场"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-right"/></svg></button>
     </div>
     <div id="side-building-scroll" class="side-building-scroll">
+      <!-- project-wide Swarm overview: lights up whenever any floor has /swarm active or armed -->
+      <section id="swarm-overview-slot" class="swarm-overview-slot" hidden aria-label="蜂群并行总览"></section>
       <!-- the project's building: its floors, drawn by floors.js; a floor picked here switches conversation below -->
       <section id="floors-slot" class="floors-slot" hidden aria-label="楼层"></section>
       <!-- (2026-12-11) the @'ed floor's steps (floor-steps.js) live in 现场 under the floors, not in the chat room -->

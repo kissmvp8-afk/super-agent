@@ -1,0 +1,238 @@
+'use strict';
+// Swarm 可视化测试（swarm-view.js、floor-steps.js、neighborhood.js、mobile/phone-room.js）。
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { Usage } = require('../src/usage');
+const { swarmView, badgeText, formatTokens, formatCost } = require('../src/swarm-view');
+const { floorSteps } = require('../src/floor-steps');
+const { buildingBrief } = require('../src/neighborhood');
+const phoneRoom = require('../src/mobile/phone-room');
+
+test('swarmView returns null when /swarm is not set or < 2', () => {
+  assert.equal(swarmView({ template: 'build', swarm: null }), null);
+  assert.equal(swarmView({ template: 'build', swarm: 1 }), null);
+});
+
+test('build: shows armed before work, live concurrent lanes + idle slots during work, and cap reason when maxParallel clamps', () => {
+  const armed = swarmView({ template: 'build', swarm: 4, maxParallel: 2, view: { stage: 'outline', done: 0, total: 5 } });
+  assert.equal(armed.status, 'armed');
+  assert.equal(armed.limit, 2);
+  assert.match(armed.capReason, /2 路/);
+  assert.match(armed.summary, /2 路待命/);
+
+  const active = swarmView({
+    template: 'build', swarm: 3, running: true,
+    view: { stage: 'working', done: 1, total: 5 },
+    workerSteps: [
+      { name: '登录接口', module: 1, provider: 'claude', kind: 'write' },
+      { name: '权限校验', module: 2, provider: 'codex', kind: 'review' },
+    ],
+  });
+  assert.equal(active.status, 'active');
+  assert.equal(active.active, 2);
+  assert.equal(active.limit, 3);
+  assert.equal(active.scope, '开发多模块');
+  assert.equal(active.lanes.length, 3);   // 2 active + 1 idle slot
+  assert.equal(active.lanes[0].label, '登录接口');
+  assert.equal(active.lanes[0].detail, '写代码 · Claude');
+  assert.equal(active.lanes[1].detail, '复核 · Codex');
+  assert.equal(active.lanes[2].state, 'todo');
+  assert.equal(badgeText(active), '蜂群 2/3路');
+
+  const done = swarmView({ template: 'build', swarm: 3, view: { stage: 'applied', done: 5, total: 5 } });
+  assert.equal(done.status, 'done');
+  assert.equal(badgeText(done), '蜂群完成');
+});
+
+test('writing: shows per-chapter lanes (done / drafting / reviewing / summary waiting) and marks single-doc as unsupported', () => {
+  const paper = swarmView({
+    template: 'writing', swarm: 4, maxParallel: 3, running: true,
+    document: {
+      status: 'running',
+      paper: {
+        index: 1,
+        active: [1, 2],
+        sections: [
+          { title: '引言', body: 'ok', reviewer: 'codex', proofIdentity: 'p1' },
+          { title: '方法', body: '' },
+          { title: '实验', body: 'draft' },
+          { title: '结论', body: '' },
+        ],
+      },
+    },
+  });
+  assert.equal(paper.status, 'active');
+  assert.equal(paper.limit, 3);
+  assert.equal(paper.active, 2);
+  assert.equal(paper.done, 1);
+  assert.equal(paper.total, 4);
+  assert.deepEqual(paper.lanes.map(l => [l.label, l.state, l.detail]), [
+    ['引言', 'done', '已定稿'],
+    ['方法', 'doing', '起草中'],
+    ['实验', 'doing', '核稿中'],
+    ['结论', 'todo', '等前章汇总'],
+  ]);
+
+  const single = swarmView({ template: 'writing', swarm: 3, document: { status: 'running', step: 'draft' } });
+  assert.equal(single.status, 'unsupported');
+  assert.equal(single.limit, 1);
+  assert.match(single.summary, /单篇文稿/);
+});
+
+test('research: shows multi-seed lanes with machine slot cap, fork candidate lanes, and paid-machine unsupported notice', () => {
+  const seeds = swarmView({
+    template: 'research', swarm: 4, running: true,
+    machine: { kind: 'ssh', platform: 'linux', slots: [{ id: 's0' }, { id: 's1' }] },
+    research: {
+      confirmed: true, status: 'running',
+      rounds: [{
+        n: 2, step: 'run',
+        run: {
+          batch: [
+            { seed: 42, data: { metrics: { acc: 0.9 } } },
+            { seed: 7, job: { id: 'j1' } },
+            { seed: 13, job: { id: 'j2' } },
+            { seed: 99 },
+          ],
+        },
+      }],
+    },
+  });
+  assert.equal(seeds.status, 'active');
+  assert.equal(seeds.scope, '多种子复现');
+  assert.equal(seeds.limit, 2);
+  assert.equal(seeds.active, 2);
+  assert.equal(seeds.done, 1);
+  assert.match(seeds.capReason, /2 个槽位/);
+  assert.deepEqual(seeds.lanes.map(l => [l.label, l.state, l.detail]), [
+    ['种子 42', 'done', '已完成'],
+    ['种子 7', 'doing', '训练中'],
+    ['种子 13', 'doing', '训练中'],
+    ['种子 99', 'todo', '排队中'],
+  ]);
+
+  const fork = swarmView({
+    template: 'research', swarm: 3, running: true,
+    machine: { kind: 'local', slots: [{ id: 's0' }] },
+    research: {
+      confirmed: true, status: 'running',
+      rounds: [{
+        n: 2, step: 'fork',
+        fork: {
+          children: [
+            { id: 'c0', title: '方案甲', done: true, passed: true, met: 2, total: 2 },
+            { id: 'c1', title: '方案乙' },
+            { id: 'c2', title: '方案丙', failed: '出错' },
+          ],
+        },
+      }],
+    },
+  });
+  assert.equal(fork.status, 'active');
+  assert.equal(fork.scope, '多方案分叉');
+  assert.equal(fork.active, 1);
+  assert.equal(fork.done, 1);
+  assert.match(fork.capReason, /单槽训练机/);
+  assert.deepEqual(fork.lanes.map(l => [l.label, l.state]), [
+    ['方案甲', 'done'], ['方案乙', 'doing'], ['方案丙', 'stuck'],
+  ]);
+
+  const paid = swarmView({
+    template: 'research', swarm: 3,
+    machine: { kind: 'ssh', paid: true, platform: 'autodl' },
+    research: { confirmed: true, status: 'running', rounds: [{ n: 1, step: 'run' }] },
+  });
+  assert.equal(paid.status, 'unsupported');
+  assert.match(paid.summary, /计费训练机/);
+});
+
+test('survey and ops honestly explain that /swarm does not parallelize those floors', () => {
+  const s = swarmView({ template: 'survey', swarm: 3 });
+  assert.equal(s.status, 'unsupported');
+  assert.equal(s.scope, '调研层');
+  assert.match(s.summary, /开发多模块/);
+});
+
+test('floorSteps and buildingBrief propagate swarmView and floor-level swarm into mobile sceneHtml/scenePeek', () => {
+  const steps = floorSteps({
+    template: 'build',
+    maxParallel: 2,
+    rooms: [{
+      id: 'b1', text: '做登录', swarm: 4, running: true,
+      view: { stage: 'working', done: 1, total: 4 },
+      workerSteps: [
+        { name: '表单', module: 1, provider: 'claude', kind: 'write' },
+        { name: '接口', module: 2, provider: 'codex', kind: 'write' },
+      ],
+    }],
+  });
+  assert.equal(steps.swarm, 4);
+  assert.equal(steps.swarmView.status, 'active');
+  assert.equal(steps.swarmView.active, 2);
+  assert.equal(steps.swarmView.limit, 2);
+
+  const brief = buildingBrief({
+    floors: [{ id: 'f1', level: 1, name: '开发层', template: 'build', state: 'active', requests: ['b1'], ready: true }],
+    views: [{
+      id: 'b1', text: '做登录', stage: 'working', words: '做了 1 / 4 个模块', done: 1, total: 4, swarm: 3,
+      swarmUsage: {
+        runs: 5, tokens: 128000, input: 98000, output: 30000, counted: 5, ms: 180000,
+        quotas: [{ provider: 'claude', label: '5小时额度', used: 6, left: 72 }],
+      },
+      workerSteps: [
+        { name: '表单', module: 1, provider: 'claude', kind: 'write' },
+        { name: '接口', module: 2, provider: 'codex', kind: 'review' },
+      ],
+    }],
+    running: () => true,
+  });
+  const floor = brief.floors[0];
+  assert.equal(floor.swarm.status, 'active');
+  assert.equal(floor.swarm.active, 2);
+  assert.equal(floor.swarm.limit, 3);
+  assert.equal(floor.swarm.request, 'b1');
+  assert.equal(floor.swarm.cost.tokens, 128000);
+  assert.match(floor.swarm.cost.short, /13 万 token/);
+  assert.match(floor.swarm.cost.short, /Claude 5小时额度 -6%（剩 72%）/);
+
+  const html = phoneRoom.sceneHtml(brief.floors, null);
+  assert.match(html, /m-swarm-tag s-active/);
+  assert.match(html, /蜂群 2\/3路/);
+  assert.match(html, /m-swarm-cost/);
+  assert.match(html, /13 万 token/);
+  const peek = phoneRoom.scenePeek(brief.floors, null);
+  assert.match(peek, /蜂群 2 路并行/);
+});
+
+test('Usage.forRequest aggregates direct runs and research fork branches, and formatCost flags low quota', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-usage-'));
+  const u = new Usage(path.join(dir, 'usage.json'));
+  u.record('claude', 'sonnet', 'write', 40000, true, null, { tokens: { input: 30000, output: 12000 }, request: 'req-1' });
+  u.record('codex', 'astra', 'review', 20000, true, null, { tokens: { total: 18000 }, request: 'req-1-r2c0' });
+  u.record('claude', 'sonnet', 'write', 15000, true, null, { tokens: { total: 9000 }, request: 'other-req' });
+
+  const agg = u.forRequest('req-1');
+  assert.equal(agg.runs, 2);
+  assert.equal(agg.tokens, 60000);
+  assert.equal(agg.input, 30000);
+  assert.equal(agg.output, 12000);
+  assert.equal(agg.byProvider.claude.tokens, 42000);
+  assert.equal(agg.byProvider.codex.tokens, 18000);
+
+  assert.equal(formatTokens(4200), '4200 token');
+  assert.equal(formatTokens(60000), '6.0 万 token');
+
+  const lowCost = formatCost({
+    ...agg,
+    quotas: [{ provider: 'claude', label: '5小时额度', used: 14, left: 15 }],
+  });
+  assert.match(lowCost.short, /6\.0 万 token/);
+  assert.equal(lowCost.items.find(i => i.kind === 'quota').low, true);
+
+  const runsOnly = formatCost({ runs: 3, tokens: 0, ms: 120000, quotas: [] });
+  assert.equal(runsOnly.short, '已调用 3 次');
+  assert.match(runsOnly.detail, /约 2 分钟/);
+});

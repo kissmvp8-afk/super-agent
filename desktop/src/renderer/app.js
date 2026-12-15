@@ -1502,7 +1502,10 @@
     show(nav, true);
     nav.classList.add('room-head');
     // redraw only when who is in the room or who is @'ed changed: the name sliding in and the dots breathing should not restart
-    const headSig = JSON.stringify([here?.id || '', floors.map(f => [f.id, f.level, f.name, f.template, f.virtual, floorNavTone(f)])]);
+    const headSig = JSON.stringify([here?.id || '', floors.map(f => {
+      const sv = f.swarm || f.steps?.swarmView || null;
+      return [f.id, f.level, f.name, f.template, f.virtual, floorNavTone(f), sv ? [sv.status, sv.active, sv.limit] : null];
+    })]);
     if (nav.dataset.sig === headSig && nav.childElementCount) return;
     nav.dataset.sig = headSig;
     const title = el('div', 'room-head-title');
@@ -1512,12 +1515,19 @@
     faces.setAttribute('aria-label', '这个聊天室里的成员，点一下 @ TA');
     const face = (f) => {
       const on = f ? here === f : !here;
-      const b = el('button', 'room-face' + (on ? ' on' : '') + (f ? ' t-' + (f.template || 'build') + ' ' + floorNavTone(f) : ' coord'));
+      const sv = f ? (f.swarm || f.steps?.swarmView || null) : null;
+      const b = el('button', 'room-face' + (on ? ' on' : '') + (f ? ' t-' + (f.template || 'build') + ' ' + floorNavTone(f) : ' coord') + (sv ? ' has-swarm s-' + (sv.status || 'armed') : ''));
       b.type = 'button';
       b.setAttribute('aria-pressed', String(on));
-      b.title = f ? (on ? '不 @ 了，跟项目总管说' : '@' + f.level + 'F ' + f.name) : '跟项目总管说';
+      const swTip = sv ? ' · ' + (sv.scope || '蜂群') + '（' + (sv.summary || '') + '）' : '';
+      b.title = f ? (on ? '不 @ 了，跟项目总管说' : '@' + f.level + 'F ' + f.name) + swTip : '跟项目总管说';
       b.setAttribute('aria-label', b.title);
       b.append(el('span', 'room-face-pic', f ? f.level + 'F' : '总'));
+      if (sv && sv.status !== 'done') {
+        const tag = el('span', 'room-face-swarm', sv.status === 'active' ? sv.active + '/' + sv.limit : '×' + sv.limit);
+        tag.setAttribute('aria-hidden', 'true');
+        b.append(tag);
+      }
       if (f && on) b.append(el('span', 'room-face-name', f.name), (() => { const s = el('span', 'floor-nav-x'); s.append(ico('x', '×')); return s; })());
       b.addEventListener('click', () => selectFloor(f && !on ? f.id : null));
       return b;
@@ -1708,10 +1718,77 @@
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
     ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' : base;   // short enough to fit; examples live in the empty page
     $('chat').classList.toggle('on-floor', Boolean(f));
+    renderSwarmOverview();
     renderFloorSteps();
     renderProjectHub();
     renderTeamCard();
     if (lastItems) renderMessages(floorItems(lastItems));
+  }
+  function renderSwarmOverview() {
+    const slot = $('swarm-overview-slot');
+    if (!slot) return;
+    const rows = state.project && !atHome ? (floorsData.floors || [])
+      .map(f => ({ f, sv: f.swarm || f.steps?.swarmView || null }))
+      .filter(x => x.sv) : [];
+    if (!rows.length) {
+      slot.hidden = true;
+      slot.dataset.sig = '';
+      slot.replaceChildren();
+      return;
+    }
+    const sig = JSON.stringify([selectedFloor || '', rows.map(({ f, sv }) => [f.id, f.level, f.name, sv])]);
+    if (slot.dataset.sig === sig && slot.childElementCount) { slot.hidden = false; return; }
+    slot.dataset.sig = sig;
+    slot.hidden = false;
+
+    const totalActive = rows.reduce((n, x) => n + (x.sv.status === 'active' ? (x.sv.active || 0) : 0), 0);
+    const totalTokens = rows.reduce((n, x) => n + (Number(x.sv.cost?.tokens) || 0), 0);
+    const tokLabel = totalTokens >= 10000 ? (totalTokens / 10000).toFixed(totalTokens >= 100000 ? 0 : 1) + ' 万 token'
+      : totalTokens > 0 ? totalTokens + ' token' : '';
+    const card = el('div', 'swarm-ov');
+    const head = el('div', 'swarm-ov-head');
+    const title = el('span', 'swarm-ov-title');
+    const dot = el('span', 'fs-swarm-dot');
+    dot.setAttribute('aria-hidden', 'true');
+    title.append(dot, document.createTextNode('蜂群并行'));
+    const countText = (totalActive > 0 ? '正在并行 ' + totalActive + ' 路' : rows.length + ' 层已开启') + (tokLabel ? ' · ' + tokLabel : '');
+    const count = el('span', 'swarm-ov-count' + (totalActive > 0 ? '' : ' is-idle'), countText);
+    head.append(title, count);
+
+    const list = el('div', 'swarm-ov-list');
+    for (const { f, sv } of rows) {
+      const btn = el('button', 'swarm-ov-row s-' + (sv.status || 'armed') + (selectedFloor === f.id ? ' on' : ''));
+      btn.type = 'button';
+      btn.title = '点一下进入 ' + f.level + 'F ' + f.name + ' 查看详情' + (sv.cost?.detail ? '（' + sv.cost.detail + '）' : '');
+      btn.addEventListener('click', () => selectFloor(f.id));
+
+      const top = el('div', 'swarm-ov-row-top');
+      const fl = el('span', 'swarm-ov-floor');
+      fl.append(document.createTextNode(f.level + 'F ' + f.name), el('span', 'swarm-ov-scope', sv.scope || ''));
+      const pill = el('span', 'swarm-ov-pill', window.FloorSteps?.swarmStat ? window.FloorSteps.swarmStat(sv)
+        : (sv.status === 'active' ? sv.active + ' / ' + sv.limit + ' 路并行' : sv.limit + ' 路待命'));
+      top.append(fl, pill);
+      btn.append(top);
+
+      if (sv.summary) btn.append(el('span', 'swarm-ov-summary', sv.summary + (sv.capReason ? ' · ' + sv.capReason : '')));
+      if (sv.cost?.short) btn.append(el('span', 'swarm-ov-cost', '消耗：' + sv.cost.short));
+
+      const lanes = Array.isArray(sv.lanes) ? sv.lanes.slice(0, 6) : [];
+      if (lanes.length) {
+        const chips = el('div', 'swarm-ov-lanes');
+        for (const lane of lanes) {
+          const chip = el('span', 'swarm-ov-chip st-' + (lane.state || 'todo'));
+          const cDot = el('span', 'swarm-ov-chip-dot');
+          cDot.setAttribute('aria-hidden', 'true');
+          chip.append(cDot, el('span', 'swarm-ov-chip-txt', lane.label + (lane.detail ? ' · ' + lane.detail : '')));
+          chips.append(chip);
+        }
+        btn.append(chips);
+      }
+      list.append(btn);
+    }
+    card.append(head, list);
+    slot.replaceChildren(card);
   }
   // The picked floor's own conversation (floor-talk.js on the computer): what was said to it and its answers, under its requests;
   // a 递单 or joint plan waiting for you is answered right here. Above the box, the floor's step checklist (floor-steps.js).
@@ -6092,6 +6169,7 @@
     }
     const prev = workSyncQueued || { request: message.request, paused: false, reloadProjects: false, error: null };
     stageView?.refresh('build');
+    floorsSoon();
     if (message.kind === 'error') prev.error = message.message;
     if (message.kind === 'paused') prev.paused = true;
     if (message.kind !== 'step') prev.reloadProjects = true;
@@ -7495,7 +7573,7 @@
       if (!sent && !res.floorReply) { hubOpen = true; hubTab = 'chat'; }
       // the assistant's answer to a sentence that used to be a button sits in the project conversation: show that one
       if (res.action && selectedFloor) { selectFloor(null); messagesSig = null; }
-      if (res.floorReply || (sent && selectedFloor) || res.action) await loadFloors();
+      if (res.floorReply || (sent && selectedFloor) || res.action || res.swarm) await loadFloors();
       await refresh();
       renderProjectHub();
       if (sent) tellPlaced(sent);

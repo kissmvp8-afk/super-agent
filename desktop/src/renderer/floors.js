@@ -795,7 +795,8 @@
         const working = agents.some(a => a.working);
         const byHand = manual.get(String(f.id));
         const shut = !(data.selected === f.id || (byHand ?? (!data.selected && hasAlert)));
-        const row = el('div', 'fl-floor ' + f.state + ' t-' + f.template + (data.selected === f.id ? ' on' : '') + (isConstructing ? ' is-constructing' : '') + (shut ? ' is-folded' : '') + (!shut && opening === f.id ? ' is-opening' : ''));
+        const sv = f.swarm || f.steps?.swarmView || null;
+        const row = el('div', 'fl-floor ' + f.state + ' t-' + f.template + (data.selected === f.id ? ' on' : '') + (isConstructing ? ' is-constructing' : '') + (shut ? ' is-folded' : '') + (!shut && opening === f.id ? ' is-opening' : '') + (sv ? ' has-swarm s-' + (sv.status || 'armed') : ''));
         row.dataset.floorId = f.id;
 
         const head = el('div', 'fl-floor-head');
@@ -809,7 +810,16 @@
         const lot = f.virtual && !(f.requests || []).length;
         if (lot) name.append(el('b', '', '还没有楼层'));
         else name.append(el('b', '', f.name), el('span', 'fl-chip', f.templateName), el('span', 'fl-state', STATE[f.state] || ''));
-        const what = el('span', 'fl-what', lot ? '跟项目总管说要做什么，楼层会自己建起来' : floorWords(f));
+        if (!lot && sv) {
+          const badge = el('span', 'fl-swarm s-' + (sv.status || 'armed'));
+          if (sv.status === 'active') badge.append(el('span', 'fl-swarm-dot'));
+          const label = window.FloorSteps?.swarmBadge ? window.FloorSteps.swarmBadge(sv)
+            : (sv.status === 'active' ? '蜂群 ' + sv.active + '/' + sv.limit + '路' : '蜂群 ×' + sv.limit);
+          badge.append(document.createTextNode(label));
+          badge.title = (sv.scope ? sv.scope + ' · ' : '') + (sv.summary || '') + (sv.capReason ? '（' + sv.capReason + '）' : '') + (sv.cost?.detail ? ' · ' + sv.cost.detail : '');
+          name.append(badge);
+        }
+        const what = el('span', 'fl-what', lot ? '跟项目总管说要做什么，楼层会自己建起来' : (sv && sv.status === 'active' ? sv.scope + ' · ' + sv.summary : floorWords(f)));
         if (f.goal) what.title = f.goal;
         text.append(name, what);
         b.append(el('span', 'fl-level', lot ? '' : f.level + 'F'), text);

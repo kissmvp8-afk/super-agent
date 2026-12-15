@@ -61,6 +61,97 @@
     return svg;
   }
 
+  function swarmBadge(sv) {
+    if (!sv) return '';
+    if (sv.status === 'active') return '蜂群 ' + sv.active + '/' + sv.limit + '路';
+    if (sv.status === 'done') return '蜂群完成';
+    if (sv.status === 'unsupported') return '蜂群 ×' + sv.asked + '（顺序）';
+    return '蜂群 ×' + sv.limit;
+  }
+  function swarmStat(sv) {
+    if (!sv) return '';
+    if (sv.status === 'active') return sv.active + ' / ' + sv.limit + ' 路并行';
+    if (sv.status === 'done') return '已完成';
+    if (sv.status === 'unsupported') return '顺序执行';
+    return sv.limit + ' 路待命';
+  }
+  function renderSwarm(box, sv) {
+    if (!sv || typeof sv !== 'object') { box.hidden = true; box.replaceChildren(); return; }
+    box.hidden = false;
+    const status = ['active', 'armed', 'done', 'idle', 'unsupported'].includes(sv.status) ? sv.status : 'armed';
+    box.className = 'fsteps-swarm s-' + status;
+    const top = document.createElement('div');
+    top.className = 'fs-swarm-head';
+    const left = document.createElement('span');
+    left.className = 'fs-swarm-scope';
+    const dot = document.createElement('span');
+    dot.className = 'fs-swarm-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    left.append(dot, document.createTextNode('蜂群 · ' + (sv.scope || '并行')));
+    const stat = document.createElement('span');
+    stat.className = 'fs-swarm-stat';
+    stat.textContent = swarmStat(sv);
+    top.append(left, stat);
+
+    const sub = document.createElement('p');
+    sub.className = 'fs-swarm-sub';
+    sub.textContent = sv.summary || '';
+    if (sv.capReason) {
+      const cap = document.createElement('span');
+      cap.className = 'fs-swarm-cap';
+      cap.textContent = ' · ' + sv.capReason;
+      sub.append(cap);
+    }
+
+    const parts = [top];
+    if (sub.textContent) parts.push(sub);
+    const costItems = Array.isArray(sv.cost?.items) ? sv.cost.items.filter(x => x && typeof x.text === 'string') : [];
+    if (costItems.length) {
+      const bar = document.createElement('div');
+      bar.className = 'fs-swarm-cost';
+      bar.setAttribute('aria-label', '本次蜂群额度消耗');
+      for (const it of costItems) {
+        const chip = document.createElement('span');
+        chip.className = 'fs-cost-chip k-' + (it.kind || 'runs') + (it.low ? ' is-low' : '');
+        chip.textContent = it.text;
+        if (it.tip) chip.title = it.tip;
+        bar.append(chip);
+      }
+      parts.push(bar);
+    }
+    const lanes = Array.isArray(sv.lanes) ? sv.lanes.filter(l => l && typeof l.label === 'string') : [];
+    if (lanes.length) {
+      const grid = document.createElement('ul');
+      grid.className = 'fs-lanes';
+      grid.setAttribute('aria-label', '蜂群各路状态');
+      for (const lane of lanes) {
+        const st = WORDS[lane.state] ? lane.state : 'todo';
+        const item = document.createElement('li');
+        item.className = 'fs-lane st-' + st;
+        const lDot = document.createElement('span');
+        lDot.className = 'fs-lane-dot';
+        lDot.setAttribute('aria-hidden', 'true');
+        const main = document.createElement('span');
+        main.className = 'fs-lane-main';
+        const name = document.createElement('span');
+        name.className = 'fs-lane-name';
+        name.textContent = lane.label;
+        main.append(name);
+        if (lane.detail) {
+          const detail = document.createElement('span');
+          detail.className = 'fs-lane-detail';
+          detail.textContent = lane.detail;
+          main.append(detail);
+        }
+        item.append(lDot, main);
+        item.setAttribute('aria-label', lane.label + '：' + (lane.detail || WORDS[st]));
+        grid.append(item);
+      }
+      parts.push(grid);
+    }
+    box.replaceChildren(...parts);
+  }
+
   function mount(host) {
     const box = document.createElement('section');
     box.className = 'fsteps';
@@ -71,13 +162,16 @@
     head.className = 'fsteps-head';
     const title = document.createElement('span');
     title.className = 'fsteps-title';
+    const swarmPill = document.createElement('span');
+    swarmPill.className = 'fsteps-swarm-pill';
+    swarmPill.hidden = true;
     const changed = document.createElement('span');
     changed.className = 'fsteps-changed';
     changed.textContent = '规划有更新';
     changed.hidden = true;
     const count = document.createElement('span');
     count.className = 'fsteps-count';
-    head.append(title, changed, count);
+    head.append(title, swarmPill, changed, count);
     const leadLine = document.createElement('p');
     leadLine.className = 'fsteps-lead';
     const leadText = document.createElement('span');
@@ -90,9 +184,12 @@
     go.hidden = true;
     go.addEventListener('click', () => { if (request && !jump(request, box)) open(); });
     leadLine.append(leadText, go);
+    const swarmBox = document.createElement('div');
+    swarmBox.className = 'fsteps-swarm';
+    swarmBox.hidden = true;
     const list = document.createElement('ol');
     list.className = 'fsteps-list';
-    box.append(head, leadLine, list);
+    box.append(head, leadLine, swarmBox, list);
     host.append(box);
     let key = null, sig = '', request = null, shown = [], timer = null;
 
@@ -137,7 +234,9 @@
     function update(data, nextKey) {
       const steps = data && Array.isArray(data.steps) ? data.steps.filter(s => s && typeof s.name === 'string') : [];
       if (!steps.length) { box.hidden = true; key = nextKey || null; sig = ''; shown = []; tick(); return; }
-      const stamp = JSON.stringify([nextKey, data.title, data.tuning || '', steps]);
+      const sv = data.swarmView || (Number.isInteger(data.swarm) && data.swarm >= 2
+        ? { asked: data.swarm, limit: data.swarm, active: 0, status: 'armed', scope: '子代理并行', summary: data.swarm + ' 路已开启', lanes: [] } : null);
+      const stamp = JSON.stringify([nextKey, data.title, data.tuning || '', sv || null, steps]);
       if (stamp === sig) return;
       sig = stamp;
       const fresh = nextKey !== key;
@@ -152,6 +251,15 @@
         tag.title = '这条需求的临时设定（/model、/effort、/plan）';
         title.append(' ', tag);
       }
+      if (sv) {
+        swarmPill.hidden = false;
+        swarmPill.textContent = swarmBadge(sv);
+        swarmPill.className = 'fsteps-swarm-pill s-' + (sv.status || 'armed');
+        swarmPill.title = (sv.scope ? sv.scope + '：' : '') + (sv.summary || '');
+      } else {
+        swarmPill.hidden = true;
+      }
+      renderSwarm(swarmBox, sv);
       request = typeof data.request === 'string' ? data.request : null;
       leadText.textContent = typeof data.lead === 'string' ? data.lead : '';
       leadLine.hidden = !leadText.textContent;
@@ -188,5 +296,5 @@
     return { el: box, update };
   }
 
-  return { mount };
+  return { mount, swarmBadge, swarmStat };
 });

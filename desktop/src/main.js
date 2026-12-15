@@ -805,6 +805,7 @@ async function runAI(id, prompt, options = {}) {
   // /model /effort on this request (request-tuning.js): only the stage it was asked for, only where it can be honoured
   ({ id, options } = tunedRun(id, options));
   const activity = options.activity && { ...options.activity, provider: id, lastActivity: null };
+  const request = options.request || options.activity?.request || null;   // the request this run belongs to (/swarm refresh)
   // Allowed models first (DeepSeek: V4.1 Flash only; an old Pro choice becomes Flash, said once), then this run's reasoning effort
   // (asked for directly, or from the level of the work), then the closest model the program really offers.
   const allowed = providers.allowedModel(id, options.model ?? null);
@@ -858,10 +859,17 @@ async function runAI(id, prompt, options = {}) {
     throw error;
   } finally {
     if (activity) activeOfficeSteps.delete(activity);
-    if (['mock-review', 'paper-review'].includes(activity?.step)) send('floors:changed', { folder: activity.folder, request: activity.request });
+    const swFolder = options.folder || options.activity?.folder || null;
+    const isSwarmReq = Boolean(request && swarmFor(request));
+    if (['mock-review', 'paper-review'].includes(activity?.step) || isSwarmReq) {
+      send('floors:changed', { folder: swFolder, request: request || activity?.request });
+    }
     if (metering) {
       const how = { model: options.model ?? null, effort: options.effortRecord?.sent ?? null, mode: options.mode || 'plan', ok: ran, finishedAt: Date.now() };
-      liveQuota.read(id).then(() => quotaUsage.end(metering, liveQuota.reading(id), how), () => quotaUsage.end(metering, null, how));
+      liveQuota.read(id).then(() => {
+        quotaUsage.end(metering, liveQuota.reading(id), how);
+        if (isSwarmReq) send('floors:changed', { folder: swFolder, request });
+      }, () => quotaUsage.end(metering, null, how));
     }
   }
 }
@@ -2732,20 +2740,58 @@ function registerActions() {
   // ---- projects: every request (finished or not) of every project folder the user has chosen, and their folders ------------------
   const knownFolder = folder => typeof folder === 'string' && settings.projects.includes(folder) && directoryExists(folder);
 
+  function swarmUsageOf(id) {
+    const rec = usage ? usage.forRequest(id) : null;
+    const beforeMap = quotaStarts?.data?.[id]?.readings || {};
+    const seen = new Set([...Object.keys(rec?.byProvider || {}), ...Object.keys(beforeMap)]);
+    const quotas = [];
+    for (const p of seen) {
+      const after = liveQuota ? liveQuota.reading(p) : null;
+      if (!after || after.status !== 'ok' || !Array.isArray(after.windows) || !after.windows.length) continue;
+      const before = beforeMap[p];
+      if (before && before.status === 'ok' && Array.isArray(before.windows)) {
+        const deltas = after.windows.map(w => {
+          const old = before.windows.find(x => x.label === w.label);
+          if (!old || (old.resetsAt && w.resetsAt && old.resetsAt !== w.resetsAt)) return null;
+          const used = Math.round((w.usedPercent - old.usedPercent) * 10) / 10;
+          return used >= 0 ? { provider: p, label: w.label, used, left: Math.max(0, Math.round(100 - w.usedPercent)) } : null;
+        }).filter(Boolean).sort((a, b) => b.used - a.used);
+        if (deltas[0]) { quotas.push(deltas[0]); continue; }
+      }
+      if (rec?.byProvider?.[p]) {
+        const w = [...after.windows].sort((a, b) => b.usedPercent - a.usedPercent)[0];
+        if (w && Number.isFinite(w.usedPercent)) {
+          quotas.push({ provider: p, label: w.label, used: null, left: Math.max(0, Math.round(100 - w.usedPercent)) });
+        }
+      }
+    }
+    if (!rec && !quotas.length) return null;
+    return { ...(rec || { runs: 0, tokens: 0, input: 0, output: 0, cached: 0, counted: 0, ms: 0, byProvider: {} }), quotas };
+  }
+
   // Every request of a project folder, finished or not, with what the projects list shows of it.
   function projectBrief(folder, items, unavailable = false, office = false, enrich = true) {
     const live = office ? [...activeOfficeSteps].filter(s => s.folder === folder) : [];
-    const views = items.map(item => ({
-      ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
-      startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
-      ...(swarmFor(item.id) ? { swarm: swarmFor(item.id) } : {}),   // sent with /swarm N (floor-steps.js shows it)
-      ...(tuningOf(item.id) ? { tuning: requestTuning.label(tuningOf(item.id)) } : {}),   // /model /effort /plan: 「写代码 · high」
-      ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0,
-        activity: [...(worker.current(item.id)?.steps || []), ...live.filter(s => s.request === item.id)] } : {}),
-    }));
+    const views = items.map(item => {
+      const steps = worker.current(item.id)?.steps || [];
+      const sw = swarmFor(item.id);
+      const swUsage = sw ? swarmUsageOf(item.id) : null;
+      return {
+        ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
+        startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
+        ...(sw ? { swarm: sw } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
+        ...(swUsage ? { swarmUsage: swUsage } : {}),
+        ...(steps.length ? { workerSteps: steps.map(s => ({ name: s.name, module: s.module, provider: s.provider, kind: s.kind })) } : {}),
+        ...(tuningOf(item.id) ? { tuning: requestTuning.label(tuningOf(item.id)) } : {}),   // /model /effort /plan: 「写代码 · high」
+        ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0,
+          activity: [...steps, ...live.filter(s => s.request === item.id)] } : {}),
+      };
+    });
     const floors=building.floors.list(folder,views.map(v=>v.id));
     const brief=buildingBrief({ floors, views, unavailable, track: folder,   // track: the floor steps' timings (floor-steps.js)
       officeExperts: office ? ids => building.experts.residents(folder, ids) : null,
+      maxParallel: projectStore ? projectStore.get(folder).pacing.maxParallel : null,
+      machineOf: id => building?.research?.machineStore?.get?.(id) || null,
       ...projectStore.standing(folder), document: id => building.documents.peek(id), research: id => {
         const state = building.research.peek(id);
         return state?.folder === folder ? state : null;
@@ -3183,7 +3229,8 @@ function registerActions() {
     send('coordinator:changed', { folder });
   }
   async function swarmMark(folder, ids, n, note, why = null) {
-    for (const id of new Set(ids)) swarmStore.set(id, n);
+    for (const id of new Set(ids)) { swarmStore.set(id, n); noteQuotaStart(id); }   // 额度消耗从这里算起 (swarmUsageOf)
+    if (ids.length) send('floors:changed', { folder, request: ids[0] });
     const all = ids.length ? await callIn(folder, 'request.list', { all: true }).catch(() => []) : [];
     const titles = ids.map(id => String(all.find(r => r.id === id)?.text || '这件事').replace(/\s+/g, ' ').slice(0, 30));
     swarmSay(folder, swarmPlan.words({ titles, n, note, cap: projectStore.get(folder).pacing.maxParallel, why }));
