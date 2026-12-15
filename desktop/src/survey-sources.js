@@ -861,6 +861,24 @@ async function readFoundSources(items, { read, limit, signal, diagnostics }) {
   }
 }
 
+// ---- Optional keys of the platforms -------------------------------------------------------------------------------------
+// GitHub and PatentsView answer without a key, but GitHub's anonymous search allows only ~10 searches a minute (a survey
+// runs dozens) and PatentsView's current API asks for a key. Both are optional: kept in the system keychain beside the paper
+// keys ('papers-github', 'papers-patentsview'); a missing GitHub key falls back to the account signed in to in the app.
+const PLATFORM_KEY_IDS = Object.freeze(['github', 'patentsview']);
+const usableKey = value => {
+  const key = typeof value === 'string' ? value.trim() : '';
+  return key && key.length <= 512 && /^[\x21-\x7e]+$/.test(key) ? key : null;
+};
+async function platformTokens({ keyOf = () => null, signedIn = null } = {}) {
+  const read = id => { try { return usableKey(keyOf(id)); } catch { return null; } };
+  let githubToken = read('github');
+  if (!githubToken && typeof signedIn === 'function') {
+    try { githubToken = usableKey(await signedIn()); } catch { githubToken = null; }
+  }
+  return { githubToken, patentsKey: read('patentsview') };
+}
+
 // ---- Error/Troubleshooting Lookup for Dev & Research Floors ---------------------------------------------------------------
 async function lookupFailureSolutions(errorText, { fetcher = fetch, tokens = {} } = {}) {
   // The crash log leaves the computer as a search: keys, tokens and addresses are masked first, then paths and hex dropped.
@@ -1173,6 +1191,8 @@ module.exports = {
   TOPIC_NEEDS,
   PLATFORM_ROLE,
   lookupFailureSolutions,
+  PLATFORM_KEY_IDS,
+  platformTokens,
   diagnoseConnectivity,
   fetchRepoReadme,
   parseSeedBibtex,
