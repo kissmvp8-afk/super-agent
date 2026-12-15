@@ -1389,6 +1389,16 @@ read answer
     const picked = await choose(separate.reply.routeAsk.message, 'new');
     await assert.rejects(choose(separate.reply.routeAsk.message, 'new'), /已经选过了/);
     assert.equal((await page.evaluate(() => window.superAgent.listRequests())).find(r => r.id === picked.request).text, '导出按周统计');
+    // /swarm said where the assistant asks 「新开还是补充」: the request the answer picks gets it, and the assistant says so
+    const swarmAsk = await page.evaluate(() => window.superAgent.sendCoordinator('/swarm 9 导出也按月统计'));
+    assert.equal(swarmAsk.reply.kind, 'route-ask');
+    const swarmPicked = await choose(swarmAsk.reply.routeAsk.message, 'add');
+    const swarmSaid = (await page.evaluate(() => window.superAgent.projectHub())).messages.filter(m => m.kind === 'swarm').map(m => m.text);
+    assert.equal(swarmSaid.length, 1, JSON.stringify(swarmSaid));
+    assert.match(swarmSaid[0], /^好，「导出按周统计」分 \d 路同时做.*\/swarm off/);
+    assert.ok(swarmPicked.request);
+    const swarmOff = await page.evaluate(() => window.superAgent.sendCoordinator('/swarm off'));
+    assert.match(swarmOff.reply.text, /1 件事改回一件一件做/);
 
     await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();

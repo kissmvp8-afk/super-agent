@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const slash = require('../src/slash-commands');
 const intents = require('../src/assistant-intents');
-const { SwarmStore, targets } = require('../src/swarm');
+const { SwarmStore, pick, words, offTargets } = require('../src/swarm');
 const batch = require('../src/research-seed-batch');
 const { Worker } = require('../src/worker');
 
@@ -15,7 +15,10 @@ test('/swarm takes how many and the task; the other commands become a sentence t
   assert.deepEqual(slash.expand('/swarm 4 把论文写完'), { text: '把论文写完', swarm: 4, panel: null, command: 'swarm', action: null });
   assert.equal(slash.expand('/swarm 写论文').swarm, slash.SWARM_DEFAULT);
   assert.equal(slash.expand('/swarm 9 写').swarm, slash.SWARM_MAX);
-  assert.equal(slash.expand('/swarm 1 写').swarm, 2);
+  assert.match(slash.expand('/swarm 9 写').swarmNote, /最多 6 路/, 'a number past the limit is said, not silently cut');
+  assert.equal(slash.expand('/swarm 4 写').swarmNote, undefined);
+  for (const off of ['/swarm off', '/swarm 关', '/swarm 1 写', '/swarm 0']) assert.equal(slash.expand(off).swarm, 0, off);
+  assert.equal(slash.expand('/swarm off 论文那条').text, '论文那条');
   assert.equal(slash.expand('/SWARM 3路 写').text, '写');
   assert.deepEqual(slash.expand('/board'), { text: '', swarm: null, panel: 'board', command: 'board', action: null });
   assert.equal(slash.expand('/xyz 你好').text, '/xyz 你好', 'an unknown command stays as typed');
@@ -29,16 +32,34 @@ test('/swarm takes how many and the task; the other commands become a sentence t
   assert.ok(slash.COMMANDS.every(c => /^[a-z]+$/.test(c.name) && c.title && c.note));
 });
 
-test('swarm store remembers N per request across restarts; targets are the new requests, else the floor\'s open ones', () => {
+test('swarm store remembers N per request across restarts; which requests a /swarm sentence is about', () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-')), 'swarm.json');
   const a = new SwarmStore(file);
   a.set('r1', 4); a.set('r2', 1); a.set('r3', 7);
   assert.equal(new SwarmStore(file).get('r1'), 4);
   assert.equal(new SwarmStore(file).get('r2'), null);
   assert.equal(new SwarmStore(file).get('r3'), null);
-  assert.deepEqual(targets(['a'], ['a', 'b'], ['a']), ['b']);
-  assert.deepEqual(targets(['a'], ['a'], ['a']), ['a']);
-  assert.deepEqual(targets(['a'], ['a']), []);
+  // the requests it made
+  assert.deepEqual(pick({ created: ['b'], floorOpen: ['a'] }).ids, ['b']);
+  // added to an existing request: that one gets it (it used to get nothing)
+  assert.deepEqual(pick({ reply: { kind: 'supplement', requestId: 'a' } }).ids, ['a']);
+  // asked 「新开还是补充」: waits on that sentence, not on the whole project (it used to hang on the folder for 30 minutes)
+  assert.deepEqual(pick({ reply: { kind: 'route-ask', routeAsk: { message: 'c-1', request: 'a' } } }), { ids: [], pending: 'c-1', why: null });
+  // said to a floor: only when the floor has one open request (it used to mark every open one)
+  assert.deepEqual(pick({ floorOpen: ['a'] }).ids, ['a']);
+  const two = pick({ floorOpen: ['a', 'b'] });
+  assert.deepEqual(two.ids, []);
+  assert.match(two.why, /2 条没做完/);
+  assert.match(pick({}).why, /\/swarm N 要做的事/);
+  // the assistant always says what happened
+  assert.match(words({ titles: ['写论文'], n: 4 }), /「写论文」分 4 路同时做.*\/swarm off/);
+  assert.match(words({ titles: ['写论文'], n: 4, cap: 2 }), /分 2 路.*项目设了同时最多 2 件/);
+  assert.match(words({ titles: ['写论文'], n: 6, note: '最多 6 路，按 6 路做' }), /最多 6 路/);
+  assert.doesNotMatch(words({ titles: ['写论文'], n: 6, note: '最多 6 路，按 6 路做', cap: 2 }), /按 6 路做/, 'the project\'s limit is the one said');
+  assert.match(words({ titles: [], n: 3, why: '这一层有 2 条' }), /^没有记下 \/swarm：这一层有 2 条/);
+  // /swarm off: the floor's, else every open one, that has it
+  assert.deepEqual(offTargets(a, ['r1', 'x'], null), ['r1']);
+  assert.deepEqual(offTargets(a, ['r1', 'x'], ['x']), []);
 });
 
 test('seeds side by side: only with /swarm, as far as the machine allows, merged as one run of several seeds', () => {
