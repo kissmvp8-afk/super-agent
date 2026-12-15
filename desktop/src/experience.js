@@ -39,8 +39,11 @@ const PORTABLE_TECH_RE = /\b(?:cuda|oom|out of memory|vram|cudnn|nccl|pytorch|to
 const ONE_OFF_TYPO_RE = /有语法错误|合并冲突标记|是空的，像是没写完|JSON 文件 .+ 格式有语法错误/;
 const PREFLIGHT_RE = /自动体检未通过|自动测试（|有语法错误|合并冲突标记|微实验探针|类型检查|自动打开网页试跑|项目硬门禁拦截/;
 
+// An object pasted into a lesson by mistake shows as "[object Object]" (2026-12-15 第八次实测: 「…每次更新（[object Object]）」).
+const OBJECT_TEXT = /\s*[（(]?\[object Object\][）)]?/g;
 function cleanLine(text, limit = 160) {
   return String(text || '')
+    .replace(OBJECT_TEXT, '')
     .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -204,7 +207,8 @@ function extractFromResearchRound(state, round) {
     if (s && !lessons.some(x => isNearDuplicate(x.text, s.text))) lessons.push(s);
   };
 
-  const changeSummary = cleanLine(round.change?.summary || round.plan || round.title || '', 75);
+  const plan = typeof round.plan === 'object' && round.plan ? round.plan.title || round.plan.what : round.plan;
+  const changeSummary = cleanLine(round.change?.summary || plan || round.title || '', 75);
 
   // (a) Failure -> Recovery within this round
   const failures = Array.isArray(round.failureHistory) ? round.failureHistory : [];
@@ -233,7 +237,10 @@ function extractFromResearchRound(state, round) {
     const allBetter = cmpValues.length > 0 && cmpValues.every(c => c && c.direction === 'better');
     const regressed = cmpValues.some(c => c && c.direction === 'worse' && (c.significant || Math.abs(Number(c.deltaPct) || 0) >= 5));
     if (round.passed || sigBetter) {
-      const badge = round.significance ? `（${cleanLine(round.significance, 40)}）` : '（实测达标）';
+      // round.significance is protocol.plainComparison's { tone, words }: only a clear gain earns its own badge.
+      const sig = round.significance;
+      const badge = typeof sig === 'string' && sig.trim() ? `（${cleanLine(sig, 40)}）`
+        : sig?.tone === 'better' ? '（比第 0 轮显著更好）' : '（实测达标）';
       push({
         text: `有效实验策略：${changeSummary}${badge}`,
         trigger: cleanLine(round.title || state.goal || '实验优化', 60),
@@ -372,4 +379,5 @@ module.exports = {
   extractFailureSignature,
   rankLessons,
   formatForPrompt,
+  OBJECT_TEXT,
 };

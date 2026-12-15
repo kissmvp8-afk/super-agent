@@ -399,3 +399,17 @@ test('Drive volume discovery and verification require the selected account, exac
   assert.equal((await adapter.verify('Super Agent/model.pt', { size: 20, md5: 'ffff' })).confirmed, true);
   assert.equal(count, 4);
 });
+
+test('this computer without a checked graphics card trains on half its cores at once; other machines keep one slot', () => {
+  const { SlotLedger, cpuSlots } = require('../src/training-slots');
+  const store = { runtime: {}, save() {} };
+  const ledger = new SlotLedger(store, () => 1, () => 4);
+  const local = { id: 'here', kind: 'local' };
+  assert.deepEqual(ledger.view(local).slots.map(s => s.id), ['default', 'cpu-2'], '4 cores: two CPU slots');
+  assert.ok(ledger.claim(local, 'a-r1c0'));
+  assert.ok(ledger.claim(local, 'a-r1c1'), 'a second plan trains alongside the first');
+  assert.equal(ledger.claim(local, 'a-r1c2'), null, 'the third waits for a free slot');
+  assert.equal(ledger.view({ id: 'ssh', kind: 'ssh' }).slots.length, 1);
+  assert.equal(ledger.view({ ...local, id: 'gpu', gpus: [{ index: 0 }] }).slots.length, 1, 'a checked graphics card: one run unless split into slots');
+  assert.deepEqual([1, 2, 3, 8, 64].map(cpuSlots), [1, 1, 1, 4, 6]);
+});

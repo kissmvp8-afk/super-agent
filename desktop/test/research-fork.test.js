@@ -168,3 +168,65 @@ test('integration: without /swarm the same round tries only the recommended plan
   assert.deepEqual(changes, ['0.45']);
   assert.equal(v.rounds[1].fork, undefined);
 });
+
+// 2026-12-15 第八次实测：分支请求号不在任何楼层上，真实的执行单（floor-orders.js）按它找楼层，三个分支 20 秒内全部失败。
+// 这里用 floor-actions.js 的真实 manager 和执行单，不模拟执行单。
+test('integration: branches write their 执行单 on the main line\'s floor (real orders, not a stub)', { skip: process.platform === 'win32' }, async t => {
+  const { register } = require('../src/floor-actions');
+  const { MARKS } = require('../src/research');
+  const marked = (step, body) => MARKS[step][0] + '\n' + JSON.stringify(body) + '\n' + MARKS[step][1];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'research-fork-orders-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const project = path.join(root, 'project');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'eval.js'),
+    "const fs = require('fs'); const v = fs.existsSync('value.txt') ? Number(fs.readFileSync('value.txt', 'utf8')) : 0.8;\n"
+    + "fs.writeFileSync('super_agent_metrics.json', JSON.stringify({ metrics: { brake: v } }));\n");
+  const orderPrompts = [];
+  const building = register({
+    dataDir: path.join(root, 'data'), handle() {}, send() {}, notify() {}, secretOf: () => null,
+    settings: { roles: {}, handsOff: 'easy', notesVault: () => null },
+    agents: () => [{ id: 'claude' }, { id: 'codex' }], critic: p => (p === 'codex' ? 'claude' : 'codex'),
+    backend: () => ({ request: async () => ({}) }),
+    swarmFor: id => (id === 'fo' ? 3 : null), maxParallelFor: () => 3,
+    runAI: async (_p, prompt, { activity = {}, cwd } = {}) => {
+      if (/OFFICE_ORDER_JSON/.test(prompt) && !/只按下列执行单/.test(prompt)) {
+        orderPrompts.push(activity.request);
+        return '<<<OFFICE_ORDER_JSON\n' + JSON.stringify({ steps: [{ action: '照方案改 value.txt', result: 'value.txt' }], files: ['value.txt'] }) + '\nOFFICE_ORDER_JSON>>>';
+      }
+      if (/PANEL_REPLY_JSON/.test(prompt)) return '<<<PANEL_REPLY_JSON\n{"replies":[{"n":1,"reply":"adopt","replyReason":"好"}]}\nPANEL_REPLY_JSON>>>';
+      if (/PANEL_CRITIC_JSON/.test(prompt)) return '<<<PANEL_CRITIC_JSON\n{"items":[{"point":"门槛","stance":"agree","reason":"合理","topic":"detail"}]}\nPANEL_CRITIC_JSON>>>';
+      if (activity.step === 'roadmap') return marked('roadmap', {
+        goal: '刹车', thresholds: [{ key: 'brake', label: '刹车', op: '<=', target: 0.5, unit: 'm' }], train: 'true', eval: 'node eval.js', notes: '测试' });
+      if (activity.step === 'change') {
+        const value = /VALUE=([0-9.]+)/.exec(prompt)?.[1];
+        if (value) fs.writeFileSync(path.join(cwd, 'value.txt'), value);
+        return marked('change', { summary: value ? '刹车改到 ' + value : '评估脚本', files: value ? ['value.txt'] : [] });
+      }
+      if (activity.step === 'review') return marked('review', { verdict: 'ok', problems: [] });
+      if (activity.step === 'analyze') return marked('analyze', { conclusion: '没达标', recommended: 0, options: [
+        { title: '方案甲', what: '调参 VALUE=0.45' }, { title: '方案乙', what: '换结构 VALUE=0.3' }, { title: '方案丙', what: '加数据 VALUE=0.4' }] });
+      if (activity.step === 'critique') return marked('critique', { verdict: 'ok', problems: [] });
+      return '{}';
+    },
+  });
+  const [floorId] = building.floors.add(project, [{ template: 'research' }]);
+  building.floors.assign(project, floorId, 'fo');
+  const machine = building.machines.store.put({ kind: 'local', name: '本机', folder: '' });
+  const engine = building.research;
+  engine.pollMs = 20;
+  engine.create('fo', project, '刹车距离降到 0.5 米以内');
+  await engine.start('fo');
+  assert.ok(engine.view('fo').roadmap, JSON.stringify(engine.view('fo').ask) + JSON.stringify(engine.view('fo').log.slice(-4)));
+  engine.confirm('fo', { machine: machine.id, autoRounds: 1 });
+  await engine.start('fo');
+  const v = engine.view('fo');
+  const r1 = v.rounds[1];
+  assert.ok(r1?.fork, JSON.stringify(v.log.slice(-6)));
+  assert.deepEqual(r1.fork.children.map(c => c.failed || null), [null, null, null], JSON.stringify(r1.fork.children));
+  assert.ok(!v.log.some(l => /找不到执行单所在的楼层/.test(l.text)));
+  assert.ok(orderPrompts.some(id => /^fo-r1c\d$/.test(id)), 'each branch wrote its own order: ' + orderPrompts.join(','));
+  assert.equal(r1.data.metrics.brake, 0.3);
+  const f = building.floors.floor(project, floorId);
+  assert.ok(!Object.values(f.orders || {}).some(o => /-r1c/.test(o.request)), 'branch orders go with the branches');
+});

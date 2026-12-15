@@ -177,8 +177,12 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   const migratePlanners = () => require('./idea-actions').migratePlanRoles(experts,expertServices.planningRoles?.() || []);
   migratePlanners();
   const paperRoot = path.join(dataDir,'papers');
+  // A branch of a forked research round (research-fork.js) is on no floor itself: it works for its main line's floor, so its expert
+  // checks and orders follow that floor (2026-12-15 第八次实测: branches were checked as a build floor and never passed).
+  const branchParent = req => { try { return research.peek(req)?.forkOf?.parent || null; } catch { return null; } };   // research is set up below
+  const homeFloor = (folder,req) => floors.floorOf(folder,req) || (branchParent(req) && floors.floorOf(folder, branchParent(req))) || null;
   const identity = (folder,req,goal) => {
-    const f=floors.floorOf(folder,req);
+    const f=homeFloor(folder,req);
     return { template:f?.template || 'build', goal:[f?.goal,goal].filter(Boolean).join(' ') };
   };
   const prepareTaste = async (folder, item, floor, words = item.text, revision = false) => {
@@ -435,7 +439,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       if (result.declined) cancelHandoff(state.folder,origin);
       return { floor: target, request: result.followup?.request || null };
     },
-    professional: (folder, request) => expertServices.isProfessional?.(folder, floors.floorOf(folder, request)) === true,
+    professional: (folder, request) => expertServices.isProfessional?.(folder, homeFloor(folder, request)) === true,
     contract: (state, action, args = {}) => backend().request('professional.' + action, { folder: state.folder, request: state.request, ...args }),
     prepareTaste,
     context: (folder, req, goal='', pro = manager.professional(folder,req)) => {

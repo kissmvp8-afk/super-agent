@@ -236,13 +236,21 @@
       if (!steps.length) { box.hidden = true; key = nextKey || null; sig = ''; shown = []; tick(); return; }
       const sv = data.swarmView || (Number.isInteger(data.swarm) && data.swarm >= 2
         ? { asked: data.swarm, limit: data.swarm, active: 0, status: 'armed', scope: '子代理并行', summary: data.swarm + ' 路已开启', lanes: [] } : null);
-      const stamp = JSON.stringify([nextKey, data.title, data.tuning || '', sv || null, steps]);
+      const stamp = JSON.stringify([nextKey, data.title, data.floor || '', data.tuning || '', sv || null, steps]);
       if (stamp === sig) return;
       sig = stamp;
       const fresh = nextKey !== key;
       key = nextKey;
       box.hidden = false;
       title.textContent = data.title || '这一层的步骤';
+      // which floor these steps are: the card sits under the whole building, so the row just above it may be another floor
+      // (2026-12-15 第八次实测: the 写作层's steps read as if under 「2F 研究层」)
+      if (typeof data.floor === 'string' && data.floor) {
+        const tag = document.createElement('span');
+        tag.className = 'fsteps-floor';
+        tag.textContent = data.floor;
+        title.prepend(tag, ' ');
+      }
       // /model /effort /plan 的临时设定：标题后一枚小签「写代码 · high」（request-tuning.js label）
       if (typeof data.tuning === 'string' && data.tuning) {
         const tag = document.createElement('span');

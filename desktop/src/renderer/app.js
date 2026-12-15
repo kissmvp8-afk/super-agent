@@ -1808,7 +1808,7 @@
     const f = state.project && !atHome ? pickedFloor() : null;
     const scroller = ui.chatScroll || $('chat-scroll');
     const nearBottom = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140 : false;
-    floorStepsView.update(f && f.steps ? f.steps : null, f ? state.project.folder + ':' + f.id : null);
+    floorStepsView.update(f && f.steps ? { ...f.steps, floor: f.level + 'F ' + f.name } : null, f ? state.project.folder + ':' + f.id : null);
     // keep the bottom in view right away: waiting a frame could pull back someone who scrolled up in between
     if (f && nearBottom && scroller) scroller.scrollTop = scroller.scrollHeight;
     requestAnimationFrame(syncScrollBottom);
