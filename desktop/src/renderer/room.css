@@ -53,6 +53,18 @@
 .slash-name { font: 600 var(--fs-s)/1.2 var(--font-mono, ui-monospace, monospace); color: var(--gold, var(--accent)); }
 .slash-item.k-swarm .slash-name::after { content: ' [N]'; font-weight: 400; color: var(--muted); }
 .slash-title { font-size: var(--fs-s); font-weight: 600; }
+/* 逐级选项：面包屑「/model › 写代码 › 换成哪个模型」，选项格子矮一些；推荐/默认那项左侧一道金线 */
+.slash-crumbs { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; min-width: 0; }
+.slash-crumb-cmd { font: 600 var(--fs-s)/1.2 var(--font-mono, ui-monospace, monospace); color: var(--gold, var(--accent)); }
+.slash-crumb { color: var(--text); }
+.slash-crumb-sep { font-style: normal; color: color-mix(in srgb, var(--gold, var(--accent)) 70%, var(--muted)); }
+.slash-crumb-now { color: var(--muted); }
+.slash-options { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); }
+.slash-opt { min-height: 58px; grid-template-rows: auto 1fr; }
+.slash-opt.rec { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--gold, var(--accent)) 75%, transparent); }
+.slash-opt.rec.on { box-shadow: inset 3px 0 0 var(--gold, var(--accent)), inset 0 0 0 1px color-mix(in srgb, var(--gold, var(--accent)) 55%, transparent); }
+.slash-opt[class*=" t-"] .slash-title::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%;
+  background: var(--floor-c, var(--gold, var(--accent))); vertical-align: 1px; }
 .slash-note { font-size: var(--fs-xs); line-height: 1.35; color: var(--muted); }
 @media (prefers-reduced-motion: no-preference) {
   .slash-pop { transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out); }

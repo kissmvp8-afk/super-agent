@@ -46,6 +46,14 @@ function research(s, running) {
   if (!r) return { title: '第 1 轮', steps: walk(names, 0, stuck || (running ? 'doing' : 'todo')) };
   const title = (r.n ? '第 ' + r.n + ' 轮' : '基线') + (r.title ? ' · ' + String(r.title).slice(0, 40) : '');
   if (s.status === 'done') return { title, steps: names.map(n => line(n, 'done')) };
+  if (r.step === 'fork' && Array.isArray(r.fork?.children)) {   // several plans tried side by side (research-fork.js)
+    const kids = r.fork.children, over = kids.filter(c => c.done || c.failed).length;
+    const steps = [...kids.map(c => line('试「' + c.title + '」', c.done ? 'done' : c.failed ? 'stuck' : running || s.status === 'running' ? 'doing' : 'todo')),
+      line('挑出最好的一个', 'todo'), line('定下一轮', 'todo')];
+    const at = steps.findIndex(x => x.state === 'doing');
+    if (at >= 0) steps[at].progressLabel = (r.n ? '第 ' + r.n + ' 轮' : '基线') + ' · ' + kids.length + ' 个方案同时在试（做完 ' + over + ' 个）';
+    return { title: s.status === 'stopped' ? title + '（已暂停）' : title, steps };
+  }
   const step = r.step === 'stuck' ? r.stuckAt : r.step;
   const at = step === 'decided' ? names.length - 1 : Math.max(0, order.indexOf(step));
   const now = r.step === 'stuck' || ask === 'stuck' ? 'stuck' : ask === 'paid' && step === 'run' ? 'wait'

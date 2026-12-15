@@ -138,6 +138,38 @@ class Workspace {
 
   base() { return JSON.parse(fs.readFileSync(path.join(this.root, 'base.json'), 'utf8')); }
 
+  // ---- forks: a research round that tries several plans side by side (research-fork.js) -------------------------------------------
+  // Bring `commit` of another work copy's records into this one and move the work copy there (ignored files such as datasets stay).
+  async takeFrom(source, commit) {
+    if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(commit))) throw new WorkspaceError('要接过来的版本不对');
+    const ref = 'refs/super-agent/fork-' + crypto.randomBytes(4).toString('hex');
+    await source.git(['update-ref', ref, commit]);
+    try {
+      await this.git(['fetch', '-q', '--no-tags', source.gitDir, ref]);
+    } finally {
+      await source.git(['update-ref', '-d', ref]).catch(() => {});
+    }
+    await this.git(['reset', '-q', '--hard', commit]);
+    return commit;
+  }
+
+  // A new work copy for one of several plans tried side by side: copied from the project like any other (so the ignored data and
+  // weights are there too), then at `commit` of the main work copy with the same history, so commit ids mean the same in both.
+  async forkFrom(project, source, commit) {
+    if (this.exists()) return this.head();
+    await this.create(project);
+    try {
+      await this.takeFrom(source, commit);
+      fs.writeFileSync(path.join(this.root, 'base.json'), JSON.stringify(source.base()));
+    } catch (error) {
+      fs.rmSync(this.root, { recursive: true, force: true });
+      throw error;
+    }
+    return commit;
+  }
+
+  remove() { fs.rmSync(this.root, { recursive: true, force: true }); }
+
   // The version the project's own git is at (a project kept in git, for example on GitHub), or null. Read only: no hook runs.
   async projectHead(project) {
     if (!fs.existsSync(path.join(project, '.git'))) return null;

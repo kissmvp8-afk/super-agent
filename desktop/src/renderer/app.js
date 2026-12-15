@@ -7447,13 +7447,17 @@
   window.Room.picker(ui.input, { list: () => window.Room.targets(floorsData.floors, floorWord), anchor: ui.composer });
   // 打 / 弹出命令块（2026-12-14，room.js slashPicker；命令表 slash-commands.js）：/swarm、/topic、/floor 留在框里等你接着写；
   // 换成一句话的命令（/team …）选了就发给总管；/board 直接打开白板
-  window.Room.slashPicker(ui.input, { anchor: ui.composer, onPick: c => {
-    if (c.kind === 'panel') { runPanelCommand(c.name); return; }
-    if (c.kind !== 'say' && !c.go) return;   // /model /effort /plan /research /remember 留在框里等你接着写
-    if (c.kind === 'say') ui.input.value = '/' + c.name;   // a go command keeps the @ in front: 「@2F研究层 /stop」 stops that floor
-    ui.input.dispatchEvent(new Event('input'));
-    if (!ui.send.disabled) ui.composer.requestSubmit();
-  } });
+  // 命令后面逐级弹选项（/model 环节 → 模型、/stop 哪一层 …，slash-commands.js next）；选到带 send 的那一项就发
+  window.Room.slashPicker(ui.input, { anchor: ui.composer,
+    floors: () => window.Room.targets(floorsData.floors, floorWord).filter(t => t.id).map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template })),
+    onPick: c => {
+      if (c.kind === 'panel') { runPanelCommand(c.name); return; }
+      if (c.kind !== 'say') return;   // 其余命令留在框里，下面接着弹它的选项，或等你接着写
+      ui.input.value = '/' + c.name;
+      ui.input.dispatchEvent(new Event('input'));
+      if (!ui.send.disabled) ui.composer.requestSubmit();
+    },
+    onOption: () => { if (!ui.send.disabled) ui.composer.requestSubmit(); } });
   function runPanelCommand(name) {
     ui.input.value = ui.input.value.replace(/[/／][A-Za-z]+\s*$/, '').replace(/^\s*[/／][A-Za-z]+\s*/, '');
     ui.input.dispatchEvent(new Event('input'));
