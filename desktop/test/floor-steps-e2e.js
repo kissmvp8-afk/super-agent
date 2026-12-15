@@ -79,8 +79,8 @@ async function main() {
     const shot = async name => { if (!shots) return; await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name + suffix + '.png') }); };
     await page.locator('#home .hs-title').waitFor();
     const item = page.locator('#projects-list').getByText('tita-论文', { exact: true });
-    await page.waitForTimeout(800);
-    if (!(await item.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(800); }
+    if (await page.locator('#left-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#left-toggle').click();
+    await item.waitFor({ state: 'visible' });
     await item.click();
     // (2026-12-02) 研究课题 is said to the project assistant; it opens the same form, filled in
     await page.locator('#input').fill('研究课题：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
@@ -88,7 +88,7 @@ async function main() {
     await page.locator('.fl-add input').first().waitFor();
     await page.getByRole('button', { name: '查看三层安排' }).click();
     await page.getByRole('button', { name: '确认并从调研开始' }).click();
-    await page.locator('.fl-floor.t-writing').waitFor();
+    await page.locator('#floor-nav .room-face.t-writing').waitFor();
     await page.waitForTimeout(1500);
     // picking a floor that is already picked unpicks it (the survey floor is picked when the topic is confirmed)
     // (2026-12-12) with the stage up, 现场 floats folded; open it before touching a floor
@@ -101,8 +101,10 @@ async function main() {
     };
     const pick = async (template, on = true) => {
       await scene();
-      const row = page.locator('.fl-floor.t-' + template);
-      if ((await row.evaluate(n => n.classList.contains('on'))) !== on) await row.locator('.fl-floor-main').click();
+      // The stage can appear while survey finishes and fold the floating scene.
+      // Its room member remains visible and invokes the same selectFloor action.
+      const face = page.locator('#floor-nav .room-face.t-' + template);
+      if ((await face.getAttribute('aria-pressed') === 'true') !== on) await face.click();
     };
     if (process.env.SUPER_AGENT_E2E_BEFORE) { await pick('research'); await shot('改前-项目页'); fs.rmSync(slow, { force: true }); return; }
 
