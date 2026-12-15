@@ -11,6 +11,7 @@ const isSummaryChapter = c => SUMMARY_CH.test(String(c?.title || '').trim().repl
 const AI_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', grok: 'Grok', glm: 'GLM', kimi: 'Kimi', minimax: 'MiniMax', deepseek: 'DeepSeek' };
 const aiLabel = p => (p ? AI_NAMES[p] || String(p) : '');
 const cut = (s, n = 28) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+const { clause } = require('./text-cut');   // (10th CartPole run) 「采用「Zoo 组 n_steps 改成 …」」 stopped mid-sentence
 const MAX_LANES = 12;
 
 function clampCap(asked, maxParallel) {
@@ -184,7 +185,7 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
       capReason: forkCap(machine, kids.length),
       summary: isForking
         ? active + ' / ' + kids.length + ' 个方案同时在试（完成 ' + done + ' 个）'
-        : (chosen ? '分叉已完成，采用「' + cut(chosen.title, 18) + '」' : '分叉已完成'),
+        : (chosen ? '分叉已完成，采用「' + clause(chosen.title, 40) + '」' : '分叉已完成'),
       lanes,
     };
   }
