@@ -32,7 +32,18 @@ const walk = (names, at, now) => names.map((n, i) => line(n, i < at ? 'done' : i
 // ---- 研究层每一步的具体内容（2026-12-15 用户：「训练什么，分开的三路分别改了什么参数，这些都要展示」）---------------------------
 // facts: [{ k, v, full? }] under a step — v short for the 导图 and the line, full for the 详情. about: the same for the whole request.
 const clip = (t, n) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n - 1) + '…' : x; };
-const fact = (k, t) => { const full = clip(t, 600); return full ? { k, v: clip(full, 56), ...(full.length > 56 ? { full } : {}) } : null; };
+// data (optional): the same fact in a shape the 白板 详情 draws instead of a sentence (renderer/board-detail.js) —
+// pairs [[k, v]], chips [..], list [..] (bad: problems), ratio { n, of, round }, size { chars, refs, measured }, bars [{ label, value, target, op, pass }].
+const fact = (k, t, data) => { const full = clip(t, 600); return full ? { k, v: clip(full, 56), ...(full.length > 56 ? { full } : {}), ...(data ? { data } : {}) } : null; };
+const chips = list => { const items = (list || []).filter(x => x !== null && x !== undefined && x !== '').slice(0, 12).map(x => clip(x, 60)); return items.length ? { kind: 'chips', items } : null; };
+const listOf = (list, bad) => { const items = (list || []).filter(Boolean).slice(0, 6).map(x => clip(x, 160)); return items.length ? { kind: 'list', items, ...(bad ? { bad: true } : {}) } : null; };
+const numOf = v => (Number.isFinite(v) ? v : typeof v === 'string' && v.trim() && Number.isFinite(+v) ? +v : null);
+function verdictBars(v) {
+  if (!Array.isArray(v)) return null;
+  const items = v.filter(t => t && t.key && numOf(t.value) !== null).slice(0, 4).map(t => ({ label: clip(t.label || t.key, 24), value: numOf(t.value),
+    ...(numOf(t.target) !== null ? { target: numOf(t.target), op: String(t.op || '') } : {}), pass: Boolean(t.pass) }));
+  return items.length ? { kind: 'bars', items } : null;
+}
 // The settings a training run reported (metrics file 「settings」): 「lr 0.001 · gamma 0.99 · horizon 20」.
 function settingsWords(st) {
   if (!st || typeof st !== 'object') return '';
@@ -42,6 +53,16 @@ function settingsWords(st) {
     return k + ' ' + (Array.isArray(x) ? x.slice(0, 4).join('/') : x && typeof x === 'object' ? clip(JSON.stringify(x), 24) : String(x));
   }).join(' · ');
 }
+function settingsPairs(st) {
+  if (!st || typeof st !== 'object') return null;
+  const val = v => (v && typeof v === 'object' && !Array.isArray(v) && 'value' in v ? v.value : v);
+  const items = Object.entries(st).filter(([k]) => k !== 'seeds' && k !== 'seed').slice(0, 8).map(([k, v]) => {
+    const x = val(v);
+    return [clip(k, 24), Array.isArray(x) ? x.slice(0, 4).join('/') : x && typeof x === 'object' ? clip(JSON.stringify(x), 24) : clip(x, 24)];
+  });
+  return items.length ? { kind: 'pairs', items } : null;
+}
+const seedList = r => (Array.isArray(r?.batchSeeds) && r.batchSeeds.length ? r.batchSeeds : [r?.trace?.seed ?? r?.nextSeed].filter(x => x !== undefined && x !== null));
 const seedWords = r => {
   const list = Array.isArray(r?.batchSeeds) && r.batchSeeds.length ? r.batchSeeds : [r?.trace?.seed ?? r?.nextSeed].filter(x => x !== undefined && x !== null);
   return list.length ? (list.length > 1 ? list.length + ' 个种子同时跑：' : '种子 ') + list.join('、') : '';
@@ -61,20 +82,22 @@ function aboutResearch(s) {
 function roundFacts(id, r, s) {
   if (!r) return { facts: [] };
   const plan = r.plan && (r.plan.title || r.plan.what) ? [r.plan.title, r.plan.what].filter(Boolean).join('：') : '';
-  if (id === 'change') return { who: aiName(r.change?.by), facts: [fact('方案', plan), fact('改了', r.change?.summary), fact('文件', (r.change?.files || []).slice(0, 6).join('、'))].filter(Boolean) };
-  if (id === 'review') return { who: aiName(r.review?.by), facts: [fact('审出', problemsWords(r.review))].filter(Boolean) };
-  if (id === 'run') return { facts: [fact('方案', r.plan?.title || r.plan?.what), fact('种子', seedWords(r)), fact('参数', settingsWords(r.data?.settings)),
+  const problems = x => (x && x.verdict !== 'ok' ? listOf(x.problems, true) : null);
+  if (id === 'change') return { who: aiName(r.change?.by), facts: [fact('方案', plan), fact('改了', r.change?.summary), fact('文件', (r.change?.files || []).slice(0, 6).join('、'), chips(r.change?.files))].filter(Boolean) };
+  if (id === 'review') return { who: aiName(r.review?.by), facts: [fact('审出', problemsWords(r.review), problems(r.review))].filter(Boolean) };
+  if (id === 'run') return { facts: [fact('方案', r.plan?.title || r.plan?.what), fact('种子', seedWords(r), chips(seedList(r))), fact('参数', settingsWords(r.data?.settings), settingsPairs(r.data?.settings)),
     fact('指标', r.data?.metrics ? Object.entries(r.data.metrics).slice(0, 4).map(([k, v]) => k + ' ' + (Number.isFinite(v) ? +Number(v).toPrecision(4) : v)).join(' · ') : '')].filter(Boolean) };
-  if (id === 'analyze') return { who: aiName(r.conclusion?.by), facts: [fact('结果', verdictWords(r.verdict)), fact('结论', r.conclusion?.text)].filter(Boolean) };
-  if (id === 'critique') return { who: aiName(r.critique?.by), facts: [fact('挑出', problemsWords(r.critique))].filter(Boolean) };
+  if (id === 'analyze') return { who: aiName(r.conclusion?.by), facts: [fact('结果', verdictWords(r.verdict), verdictBars(r.verdict)), fact('结论', r.conclusion?.text)].filter(Boolean) };
+  if (id === 'critique') return { who: aiName(r.critique?.by), facts: [fact('挑出', problemsWords(r.critique), problems(r.critique))].filter(Boolean) };
   return { facts: [] };
 }
 // One plan tried side by side: what it was to change, what its branch really changed, the settings it ran with, how it did.
 function forkFacts(c, s) {
   const metric = (() => { try { return require('./research-report').primaryMetric(s); } catch { return null; } })();
-  const out = [fact('方案', c.plan?.what), fact('改了', c.change?.summary), fact('参数', settingsWords(c.settings)),
-    fact('种子', c.seed !== undefined && c.seed !== null ? '种子 ' + c.seed : ''),
-    fact('结果', c.done || c.failed ? require('./research-fork').result(c, metric) + (c.chosen ? '（采用）' : '') : c.step ? '做到「' + (STEP_WORDS[c.step] || c.step) + '」' : '')];
+  const out = [fact('方案', c.plan?.what), fact('改了', c.change?.summary), fact('参数', settingsWords(c.settings), settingsPairs(c.settings)),
+    fact('种子', c.seed !== undefined && c.seed !== null ? '种子 ' + c.seed : '', chips(c.seed !== undefined && c.seed !== null ? [c.seed] : [])),
+    fact('结果', c.done || c.failed ? require('./research-fork').result(c, metric) + (c.chosen ? '（采用）' : '') : c.step ? '做到「' + (STEP_WORDS[c.step] || c.step) + '」' : '',
+      c.done || c.failed ? verdictBars(c.verdict) : null)];
   return out.filter(Boolean).slice(0, 4);
 }
 
@@ -197,21 +220,23 @@ function chapterFacts(c) {
   const refs = new Set(body.match(/\[\[S\d+\]\]/g) || []).size, measured = new Set(body.match(/\{\{F\d+\}\}/g) || []).size;
   const size = body ? body.replace(/\[\[S\d+\]\]|\{\{F\d+\}\}|\s+/g, '').length + ' 字' + (refs ? ' · 引 ' + refs + ' 处文献' : '') + (measured ? ' · 用 ' + measured + ' 条实测' : '') : '';
   return [fact('写的', [c.author ? aiName(c.author) : '', c.attempt > 1 ? '第 ' + c.attempt + ' 稿' : ''].filter(Boolean).join(' · ')),
-    fact('篇幅', size), fact('审稿', c.reviewer ? aiName(c.reviewer) + (c.review ? '：' + c.review : ' 通过') : ''),
-    fact('退回', !c.reviewer && c.feedback ? c.feedback : ''),
-    fact('专家', Array.isArray(c.expertProblems) && c.expertProblems.length ? c.expertProblems.join('；') : '')].filter(Boolean).slice(0, 4);
+    fact('篇幅', size, body ? { kind: 'size', chars: body.replace(/\[\[S\d+\]\]|\{\{F\d+\}\}|\s+/g, '').length, refs, measured } : null),
+    fact('审稿', c.reviewer ? aiName(c.reviewer) + (c.review ? '：' + c.review : ' 通过') : ''),
+    fact('退回', !c.reviewer && c.feedback ? c.feedback : '', !c.reviewer && c.feedback ? listOf([c.feedback], true) : null),
+    fact('专家', Array.isArray(c.expertProblems) && c.expertProblems.length ? c.expertProblems.join('；') : '', listOf(c.expertProblems, true))].filter(Boolean).slice(0, 4);
 }
 // A survey or a plain document: what was compared and chosen, who checked it and what came back.
 function documentFacts(d, i) {
   if (!d) return [];
   const dr = d.draft || {};
-  if (i === 0) return [fact('方案', Array.isArray(dr.options) ? dr.options.map(o => o.title).join(' / ') : dr.title),
+  if (i === 0) return [fact('方案', Array.isArray(dr.options) ? dr.options.map(o => o.title).join(' / ') : dr.title,
+      Array.isArray(dr.options) && dr.options.length ? { kind: 'options', items: dr.options.slice(0, 4).map(o => ({ title: clip(o.title, 40), chosen: o.title === dr.chosen })) } : null),
     fact('推荐', dr.chosen ? dr.chosen + (dr.reason ? '：' + dr.reason : '') : ''),
-    fact('出处', Array.isArray(dr.sources) && dr.sources.length ? dr.sources.length + ' 条' : ''),
+    fact('出处', Array.isArray(dr.sources) && dr.sources.length ? dr.sources.length + ' 条' : '', Array.isArray(dr.sources) && dr.sources.length ? { kind: 'size', refs: dr.sources.length } : null),
     fact('写的', [d.author ? aiName(d.author) : '', d.drafts > 1 ? '第 ' + d.drafts + ' 稿' : ''].filter(Boolean).join(' · '))].filter(Boolean);
   if (i === 1) {
     const back = (d.reviewHistory || []).slice(-2).map(h => '第 ' + h.draft + ' 稿：' + h.note).join('；');
-    return [fact('复核', d.reviewer ? aiName(d.reviewer) + (d.step === 'publish' || d.status === 'done' ? ' 通过' : '') : ''), fact('意见', d.feedback), fact('退回过', back),
+    return [fact('复核', d.reviewer ? aiName(d.reviewer) + (d.step === 'publish' || d.status === 'done' ? ' 通过' : '') : ''), fact('意见', d.feedback), fact('退回过', back, listOf((d.reviewHistory || []).slice(-3).map(h => '第 ' + h.draft + ' 稿：' + h.note), true)),
       fact('核对', Array.isArray(dr.checks) && dr.checks.length ? dr.checks.length + ' 个方案逐条对过原文' : '')].filter(Boolean);
   }
   return [];
@@ -268,10 +293,11 @@ const moduleName = m => '做模块 ' + (m.index + 1) + (m.name ? '「' + String(
 function moduleFacts(m) {
   const problems = Array.isArray(m.problems) ? m.problems.filter(Boolean) : [];
   const checked = m.checked && m.checked.summary ? (m.checked.outcome === 'ok' ? '通过：' : '要改：') + m.checked.summary : '';
-  return [fact('要做', m.what), fact('改了', m.wrote), fact('文件', (m.files || []).slice(0, 6).join('、')),
-    fact('查出', problems.length ? problems.join('；') : checked),
+  return [fact('要做', m.what), fact('改了', m.wrote), fact('文件', (m.files || []).slice(0, 6).join('、'), chips(m.files)),
+    fact('查出', problems.length ? problems.join('；') : checked, problems.length ? listOf(problems, true) : null),
     fact('验收', Number.isInteger(m.criteria) && m.criteria ? (Number.isInteger(m.passed) ? m.passed + ' / ' + m.criteria + ' 条标准通过' : m.criteria + ' 条验收标准')
-      + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '') : '')].filter(Boolean);
+      + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '') : '',
+      Number.isInteger(m.criteria) && m.criteria ? { kind: 'ratio', n: Number.isInteger(m.passed) ? m.passed : null, of: m.criteria, round: Number.isInteger(m.round) ? m.round : 1 } : null)].filter(Boolean);
 }
 
 function moduleLines(v, running, workerSteps) {

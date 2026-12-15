@@ -402,6 +402,8 @@
           ui.input.focus();
           ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length);
         },
+        // 白板导图 as the main area's first view (2026-12-15 用户：「白板应该放在最显眼的位置」): its own map-only board, fed like the full one
+        drawMap: body => { const host = stageMapHost(); if (host.parentNode !== body) body.replaceChildren(host); renderBoard(); },
         // the 白板 entry rides in the main area's head while 现场 is folded away
         headExtras: () => (stageOn && $('board-entry') ? [$('design-entry'), $('board-entry')].filter(Boolean) : []),
         onLayout: on => {
@@ -1638,8 +1640,34 @@
   $('board-zoom')?.addEventListener('click', () => boardView?.zoomTo(1));
   $('board-fit')?.addEventListener('click', () => boardView?.fit());
   boardFull?.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closeBoard(); } });
+  // the main area's 导图 (stage.js 'map' view): one map-only board, moved into the main area when that view is up
+  let stageBoard = null, stageMapNode = null;
+  function stageMapHost() {
+    if (!stageMapNode) {
+      stageMapNode = el('div', 'stage-map');
+      // a small dock in the map's corner: smaller, larger, all of it, the whole window (with the pinned cards)
+      const dock = el('div', 'stage-map-dock');
+      for (const [word, label, go] of [['−', '缩小', () => stageBoard?.zoomBy(1 / 1.2)], ['＋', '放大', () => stageBoard?.zoomBy(1.2)],
+        ['全部看见', '全部看见', () => stageBoard?.fit()], ['铺满', '铺满窗口，还能摆钉上来的卡片', openBoard]]) {
+        const b = el('button', 'stage-map-act', word);
+        b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
+        b.addEventListener('click', go);
+        dock.append(b);
+      }
+      stageMapNode.append(dock);
+      stageBoard = window.Board.mount(stageMapNode, { mapOnly: true,
+        onCommand: text => { ui.input.value = text; ui.input.focus(); ui.input.setSelectionRange(text.length, text.length); ui.input.dispatchEvent(new Event('input', { bubbles: true })); } });
+    }
+    return stageMapNode;
+  }
+  function boardFloors() {
+    const floors = (floorsData.floors || []).filter(f => !f.virtual);
+    return { floors, live: [...floors].reverse().map(f => ({ id: f.id, name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template, tone: floorNavTone(f),
+      words: toneWords[floorNavTone(f)] || '', steps: boardSteps(f), token: window.Room?.floorToken?.(f) || '' })) };
+  }
   function renderBoard() {
     if (!state.project && boardFull) boardFull.hidden = true;
+    if (stageBoard && state.project && stageMapNode?.isConnected) stageBoard.update(state.project.folder, { floors: boardFloors().live, root: { name: state.project.name || '' }, working: [] });
     if (!window.Board || !state.project) return;
     if (!boardView) boardView = window.Board.mount($('board-slot'), { onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; },
       // 导图 详情「给这一步换模型」: the board closes, the chat box gets 「@层 /model 模块2 」 and the command picker goes on from there
@@ -1665,7 +1693,7 @@
   // What the board's 步骤 card of a floor shows: only plain words and states (the board draws them as they are).
   function boardSteps(f) {
     const st = f.steps;
-    if (!st || !Array.isArray(st.steps) || !st.steps.length || floorNavTone(f) === 'done') return null;
+    if (!st || !Array.isArray(st.steps) || !st.steps.length) return null;   // a finished floor stays on the map, all ticked (2026-12-15: the map is the main area's first view)
     const sv = st.swarmView;
     const badge = sv ? window.FloorSteps?.swarmBadge?.(sv) || '' : '';
     return { title: st.title || '', lead: st.lead || '', tuning: st.tuning || '', about: Array.isArray(st.about) ? st.about : [],
