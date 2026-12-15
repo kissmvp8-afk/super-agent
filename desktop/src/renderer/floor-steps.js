@@ -319,5 +319,5 @@
     return { el: box, update };
   }
 
-  return { mount, swarmBadge, swarmStat };
+  return { mount, swarmBadge, swarmStat, jump };
 });
