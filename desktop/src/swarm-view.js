@@ -176,25 +176,28 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
     // (9th CartPole run) a plan not taken showed only 「2/3 达标」: its main number is what tells how far off it was
     const metric = primaryMetric(s);
     const lanes = kids.slice(0, MAX_LANES).map(c => {
-      const state = c.done ? 'done' : c.failed ? 'stuck' : isForking ? 'doing' : 'todo';
-      const said = c.failed ? '未完成' : forkResult(c, metric);
+      // a branch waiting for a free lane (/swarm N over the whole tree, research.js _forkWait) is not running yet
+      const state = c.done ? 'done' : c.failed ? 'stuck' : isForking && !c.queued ? 'doing' : 'todo';
+      const said = c.failed ? '未完成' : c.queued && !c.done ? '排队中' : forkResult(c, metric);
       const detail = c.chosen ? '已采用' + (/\d/.test(said) ? ' · ' + said : '') : said;
       // a plan whose branch is at 审改动 / 挑毛病 is being checked; otherwise it is being made (改配置、跑训练、写结论)
       const checking = state === 'doing' && (c.step === 'review' || c.step === 'critique');
       const who = aiLabel(c.who);
       return { label: cut(c.title || '候选方案', 22), state, detail: state === 'doing' && FORK_STEP[c.step] && !c.chosen ? FORK_STEP[c.step] : detail,
-        role: checking ? 'checker' : 'worker', ...(who ? { who } : {}) };
+        role: checking ? 'checker' : 'worker', ...(who ? { who } : {}), ...(c.factor ? { group: String(c.factor) } : {}), ...(c.best ? { best: true } : {}) };
     });
     const active = isForking ? lanes.filter(l => l.state === 'doing').length : 0;
     const done = kids.filter(c => c.done).length;
     const chosen = kids.find(c => c.chosen);
+    const factors = Array.isArray(r.fork.factors) ? r.fork.factors.length : 0;
     return {
       asked, limit: Math.min(asked, kids.length), active, done, total: kids.length,
       status: isForking ? 'active' : 'done',
-      scope: '多方案分叉',
+      scope: factors ? '按影响因素分叉' : '多方案分叉',
       capReason: forkCap(machine, kids.length),
       summary: isForking
-        ? active + ' / ' + kids.length + ' 个方案同时在试（完成 ' + done + ' 个）'
+        ? (factors ? factors + ' 个因素、' + kids.length + ' 个方向，' + active + ' 路同时在试（完成 ' + done + ' 个，其余排队）'
+          : active + ' / ' + kids.length + ' 个方案同时在试（完成 ' + done + ' 个）')
         : (chosen ? '分叉已完成，采用「' + cut(chosen.title, 18) + '」' : '分叉已完成'),
       lanes,
     };

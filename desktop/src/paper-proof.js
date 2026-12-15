@@ -188,6 +188,8 @@ function assess(
       .split(/(?:[。！？；;\n]+|(?<!\d)\.(?=\s|$))/)
       .filter((x) => x.trim())) {
       const s = sentence.trim();
+      // a small section's heading (章 → 小节, swarm-tree.js mergeBody): a short title, not a claim
+      if (/^#{3,6}\s+[^\[{#]{1,40}$/.test(s)) continue;
       const sRefs = [...s.matchAll(/\[\[(S\d+)\]\]/g)].map((m) => m[1]);
       const sWords = s.replace(/\[\[S\d+\]\]|\{\{F\d+\}\}/g, '').trim();
       // Do not break a cited compound sentence on "并且/and/therefore" when the whole sentence already matches a cited source sentence.

@@ -20,7 +20,7 @@ class SwarmStore {
     this.items = {};
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (raw && typeof raw.items === 'object') for (const [id, v] of Object.entries(raw.items)) if (valid(v?.n)) this.items[id] = { n: v.n, at: v.at || 0, since: v.since || v.at || 0, ...(validScope(v.scope) ? { scope: v.scope } : {}) };
+      if (raw && typeof raw.items === 'object') for (const [id, v] of Object.entries(raw.items)) if (valid(v?.n)) this.items[id] = { n: v.n, at: v.at || 0, since: v.since || v.at || 0, ...(validScope(v.scope) ? { scope: v.scope } : {}), ...(cleanSplits(v.splits) ? { splits: cleanSplits(v.splits) } : {}) };
     } catch { /* first run */ }
   }
   // n for this request, or null when it was not asked to swarm. With a scope (the step asking: 'modules', 'chapters', 'forks',
@@ -36,16 +36,40 @@ class SwarmStore {
   since(id) { return typeof id === 'string' && this.items[id] ? this.items[id].since || this.items[id].at || 0 : 0; }
   set(id, n, at = Date.now(), scope = null) {
     if (typeof id !== 'string' || !id || !valid(n)) return;
-    this.items[id] = { n, at, since: this.items[id]?.since || this.items[id]?.at || at, ...(validScope(scope) ? { scope } : {}) };
+    this.items[id] = { n, at, since: this.items[id]?.since || this.items[id]?.at || at, ...(validScope(scope) ? { scope } : {}),
+      ...(this.items[id]?.splits ? { splits: this.items[id].splits } : {}) };
     const ids = Object.keys(this.items);
     if (ids.length > MAX_ENTRIES) for (const old of ids.sort((a, b) => this.items[a].at - this.items[b].at).slice(0, ids.length - MAX_ENTRIES)) delete this.items[old];
     this.save();
   }
+  // 层层细分（swarm-tree.js）：「/swarm 细分 温度」→ { 温度: 'more' }，「/swarm 不细分 温度」→ { 温度: 'none' }. Only on a request that
+  // swarms; the newest word wins, at most MAX_SPLITS words.
+  split(id, word, mode) {
+    const it = typeof id === 'string' ? this.items[id] : null;
+    const w = String(word || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!it || !w || (mode !== 'more' && mode !== 'none')) return false;
+    const next = { ...(it.splits || {}) };
+    delete next[w];
+    next[w] = mode;
+    const keys = Object.keys(next);
+    for (const k of keys.slice(0, Math.max(0, keys.length - MAX_SPLITS))) delete next[k];
+    it.splits = next;
+    this.save();
+    return true;
+  }
+  splits(id) { return typeof id === 'string' && this.items[id]?.splits ? { ...this.items[id].splits } : null; }
   forget(id) { if (this.items[id]) { delete this.items[id]; this.save(); } }
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     writeStateJson(this.file, { items: this.items });
   }
+}
+const MAX_SPLITS = 24;
+function cleanSplits(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out = {};
+  for (const [w, m] of Object.entries(v).slice(-MAX_SPLITS)) if (String(w).trim() && String(w).length <= 40 && (m === 'more' || m === 'none')) out[String(w).trim()] = m;
+  return Object.keys(out).length ? out : null;
 }
 const valid = n => Number.isInteger(n) && n >= 2 && n <= MAX;
 
@@ -79,6 +103,15 @@ function words({ titles = [], n, note = null, cap = null, why = null, scope = nu
     + (note && at === n ? '。' + note : '') + (at < n ? '。项目设了同时最多 ' + cap + ' 件，按 ' + cap + ' 路' : '') + '。说「/swarm off」改回一件一件做';
 }
 
+// What the assistant says to 「/swarm 细分 温度」 / 「/swarm 不细分 温度」 heard by `count` swarms.
+function splitWords(split, count) {
+  const w = '「' + String(split?.word || '').slice(0, 40) + '」';
+  if (!count) return '现在没有分路在做的事，' + w + '先不用分。用「/swarm N 要做的事」开一个蜂群，再说要细分哪一支';
+  return split.mode === 'none'
+    ? '好，' + w + '不再往下分，下一次拆分（下一章、下一轮）起照整块做' + (count > 1 ? '（' + count + ' 个蜂群都照这个来）' : '')
+    : '好，' + w + '会单独拆成一支、分得更细，下一次拆分（下一章、下一轮）起生效' + (count > 1 ? '（' + count + ' 个蜂群都照这个来）' : '');
+}
+
 // 「/swarm off」: the requests that go back to one thing at a time. Said to a floor: that floor's; else every open one of the project.
 function offTargets(store, open, floorOpen = null) {
   return (Array.isArray(floorOpen) ? floorOpen : open).filter(id => store.get(id));
@@ -110,4 +143,4 @@ function offPick(swarms, said = '') {
     + '\n说「/swarm off 1」按编号停，「/swarm off 」后面接方向的名字也行，「/swarm off 全部」都停' };
 }
 
-module.exports = { SwarmStore, SCOPES, SCOPE_FLOOR, pick, words, offTargets, offPick, shortTitle, MAX };
+module.exports = { SwarmStore, SCOPES, SCOPE_FLOOR, pick, words, splitWords, offTargets, offPick, shortTitle, MAX };

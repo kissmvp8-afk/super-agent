@@ -269,3 +269,63 @@
 /* the tag runs along the band's top edge: the team sits on the bottom edge, right */
 .wb-band-roles { top: auto; bottom: 0; translate: 0 55%; }
 .wb-detail .wb-team { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+
+/* 层层细分（2026-12-15 用户：「这些需要合理安排空间，哪些能折叠……但要能被发现、能被看见」）：
+   一步被拆成树时，步骤上一行摘要（几路 · 几在跑 · 最好：X）加一根细进度条，左边的小三角折叠/展开；
+   树里每一级缩进一点、矮一点；一支下超过 4 个叠成「+N」一摞，点开扇出；最好的那条路是金线、金边。 */
+.wb-tree-sum { display: flex; align-items: center; gap: 6px; position: relative; padding-bottom: 4px; min-width: 0; color: var(--muted); font-size: var(--fs-2xs, 11px); }
+.wb-tree-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-tree-bar { position: absolute; left: 18px; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: color-mix(in srgb, var(--gold, var(--accent)) 16%, transparent); overflow: hidden; }
+.wb-tree-bar::after { content: ''; position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--p, 0)); background: var(--gold, var(--accent)); transition: transform var(--motion-slow, .4s) var(--ease-out, ease); }
+.wb-fold { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 4px; cursor: pointer;
+  color: var(--gold, var(--accent)); background: color-mix(in srgb, var(--gold, var(--accent)) 10%, transparent); }
+.wb-fold::before { content: ''; width: 0; height: 0; border-left: 5px solid currentColor; border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent;
+  transition: transform var(--motion-fast, .15s) var(--ease, ease); }
+.wb-fold.is-open::before { transform: rotate(90deg); }
+.wb-fold:hover { background: color-mix(in srgb, var(--gold, var(--accent)) 22%, transparent); }
+.wb-node.k-sub .wb-fold { grid-column: 1; grid-row: 1 / span 2; }
+.wb-node.k-sub, .wb-node.k-pile { padding: 3px 9px; border-radius: var(--r-s, 8px); font-size: var(--fs-2xs, 11px); box-shadow: none;
+  background: color-mix(in srgb, var(--panel) 88%, var(--bg)); grid-template-columns: auto minmax(0, 1fr) auto; }
+.wb-node.k-sub > .wb-node-name { grid-column: 2; }
+.wb-node.k-sub > .wb-sub-detail { grid-column: 2; }
+.wb-sub-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-2xs, 11px); line-height: 1.2; }
+.wb-node.k-sub.d-2 { background: transparent; border-style: dashed; }
+.wb-node.k-sub.d-3 { background: transparent; border-color: transparent; }
+.wb-node.k-sub.done .wb-node-name { color: var(--muted); }
+.wb-node.k-sub.doing { border-color: color-mix(in srgb, var(--wait) 55%, transparent); }
+.wb-node.k-sub.stuck, .wb-node.k-sub.wait { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.wb-node.k-sub.is-best { border-color: var(--gold, var(--accent)); box-shadow: inset 2px 0 0 var(--gold, var(--accent)); }
+.wb-node.k-sub.is-best .wb-node-name { color: var(--text); }
+.wb-best { grid-column: 3 !important; grid-row: 1 / span 2; align-self: center; padding: 0 6px; border-radius: 999px; font-size: var(--fs-2xs, 11px); letter-spacing: .04em;
+  background: var(--gold, var(--accent)); color: var(--panel); }
+.wb-edge.sub { stroke-dasharray: none; stroke-width: 1; }
+.wb-edge.best { stroke: var(--gold, var(--accent)); stroke-width: 2; stroke-dasharray: none; }
+/* 一摞：后面错开两张卡的边，像叠着的牌 */
+.wb-node.k-pile { grid-template-columns: auto auto minmax(0, 1fr); column-gap: 8px; border-style: dashed; color: var(--muted); background: transparent; }
+.wb-node.k-pile > * { grid-column: auto; grid-row: 1; }
+.wb-pile-cards { position: relative; width: 16px; height: 12px; }
+.wb-pile-cards::before, .wb-pile-cards::after { content: ''; position: absolute; inset: 0; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 60%, transparent); border-radius: 3px; background: var(--panel); }
+.wb-pile-cards::before { translate: 3px -3px; }
+.wb-node.k-pile .wb-node-name { color: var(--gold, var(--accent)); font-weight: 600; }
+.wb-node.k-pile:hover .wb-pile-cards::before { translate: 5px -4px; transition: translate var(--motion-fast, .15s) var(--ease, ease); }
+/* 聚焦一层 */
+.wb-focus { position: absolute; left: 14px; top: 12px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; border-radius: 999px;
+  background: var(--ink, var(--text)); color: var(--panel); font-size: var(--fs-2xs, 11px); box-shadow: var(--shadow-s, 0 2px 8px rgba(0,0,0,.15)); }
+.wb-focus-back { padding: 2px 9px; border: 0; border-radius: 999px; background: var(--gold, var(--accent)); color: var(--panel); font: inherit; cursor: pointer; }
+/* 详情里的分支列表 */
+.wb-branches { margin-top: 12px; display: grid; gap: 4px; }
+.wb-branches h4 { margin: 0 0 4px; font-size: var(--fs-2xs, 11px); font-weight: 600; color: var(--gold, var(--accent)); letter-spacing: .06em; }
+.wb-branch { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'dot name more' 'dot sub more'; column-gap: 8px; align-items: center;
+  padding: 5px 8px; border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); border-radius: var(--r-s, 8px); background: transparent; color: var(--text);
+  font: inherit; font-size: var(--fs-2xs, 11px); text-align: left; cursor: pointer; }
+.wb-branch:hover { border-color: color-mix(in srgb, var(--gold, var(--accent)) 55%, transparent); }
+.wb-branch .wb-node-dot { grid-area: dot; grid-row: auto; }
+.wb-branch-name { grid-area: name; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-branch-sub { grid-area: sub; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-branch-more { grid-area: more; color: var(--gold, var(--accent)); }
+.wb-branch.done .wb-node-dot { background: var(--ok); border-color: var(--ok); }
+.wb-branch.doing .wb-node-dot { background: var(--wait); border-color: var(--wait); }
+.wb-branch.stuck .wb-node-dot, .wb-branch.wait .wb-node-dot { background: var(--accent); border-color: var(--accent); }
+.wb-branch.is-best { border-color: var(--gold, var(--accent)); box-shadow: inset 2px 0 0 var(--gold, var(--accent)); }
+.wb-detail-go.is-split { border-style: dashed; }
+@media (prefers-reduced-motion: reduce) { .wb-fold::before, .wb-tree-bar::after { transition: none; } }

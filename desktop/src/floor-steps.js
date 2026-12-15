@@ -124,11 +124,16 @@ function research(s, running) {
   const names = order.map(k => STEP_WORDS[k]).concat('定下一轮');
   if (!r) return { title: '第 1 轮', steps: walk(names, 0, stuck || (running ? 'doing' : 'todo')) };
   const title = (r.n ? '第 ' + r.n + ' 轮' : '基线') + (r.title ? ' · ' + String(r.title).slice(0, 40) : '');
-  if (s.status === 'done') return { title, steps: names.map(n => line(n, 'done')) };
+  if (s.status === 'done') return { title, steps: withFactors(r, s, names.map(n => line(n, 'done'))) };
   if (r.step === 'fork' && Array.isArray(r.fork?.children)) {   // several plans tried side by side (research-fork.js)
     const kids = r.fork.children, over = kids.filter(c => c.done || c.failed).length;
-    const steps = [...kids.map(c => Object.assign(line('试「' + c.title + '」', c.done ? 'done' : c.failed ? 'stuck' : running || s.status === 'running' ? 'doing' : 'todo'),
+    const going = running || s.status === 'running';
+    const kidState = c => (c.done ? 'done' : c.failed ? 'stuck' : going && !c.queued ? 'doing' : 'todo');
+    // 层层细分（swarm-tree.js）: the plans grouped by 影响因素, one line per factor with its directions as a tree under it
+    const plain = r.fork.factors ? kids.filter(c => !c.factor) : kids;
+    const steps = [...plain.map(c => Object.assign(line('试「' + c.title + '」', kidState(c)),
       { facts: forkFacts(c, s), ...(c.who ? { who: aiName(c.who) } : {}) })),
+      ...factorSteps(r.fork, s, kidState),
       line('挑出最好的一个', 'todo'), line('定下一轮', 'todo')];
     const at = steps.findIndex(x => x.state === 'doing');
     if (at >= 0) steps[at].progressLabel = (r.n ? '第 ' + r.n + ' 轮' : '基线') + ' · ' + kids.length + ' 个方案同时在试（做完 ' + over + ' 个）';
@@ -151,7 +156,58 @@ function research(s, running) {
   const variant = r.ablationId && Array.isArray(variants) ? variants.findIndex(v => v.id === r.ablationId) : -1;
   const prefix = variant >= 0 ? '消融变体 ' + (variant + 1) + '/' + variants.length : round;
   steps[at].progressLabel = prefix + ' · ' + steps[at].name;
-  return { title: s.status === 'stopped' ? title + '（已暂停）' : title, steps };
+  return { title: s.status === 'stopped' ? title + '（已暂停）' : title, steps: withFactors(r, s, steps) };
+}
+// a round already decided after trying the factors: one done line ahead of its steps keeps the tree, the best path in gold
+function withFactors(r, s, steps) {
+  const tried = r?.fork?.factors ? factorSteps(r.fork, s, c => (c.done ? 'done' : c.failed ? 'stuck' : 'todo')) : [];
+  if (!tried.length) return steps;
+  const kids = tried.flatMap(t => t.tree);
+  return [Object.assign(line('按影响因素分开试', 'done'), { tree: tried.map(t => ({ key: 'factor:' + t.factor, label: t.factor, state: t.state,
+    ...(t.detail ? { detail: t.detail } : {}), ...(t.best ? { best: true } : {}), children: t.tree })),
+    facts: [fact('因素', tried.map(t => t.factor).join('、')), fact('方向', kids.length + ' 个'),
+      fact('最好', kids.filter(k => k.best).map(k => k.label).join(' + ')), r.fork.combine ? fact('下一轮', r.fork.combine) : null].filter(Boolean) }), ...steps];
+}
+
+// 层层细分 · 研究（swarm-tree.js）：one step per 影响因素, its directions as tree nodes. A factor's state: stuck/doing wins, done once all
+// its directions are; its best direction (research.js _adoptFork c.best, or the one ahead so far) is marked for the gold path.
+const treeState = list => (list.some(x => x.state === 'stuck') ? 'stuck' : list.some(x => x.state === 'wait') ? 'wait' : list.some(x => x.state === 'doing') ? 'doing'
+  : list.length && list.every(x => x.state === 'done') ? 'done' : list.some(x => x.state === 'done') ? 'doing' : 'todo');
+function factorSteps(f, s, kidState) {
+  if (!Array.isArray(f?.factors)) return [];
+  const metric = (() => { try { return require('./research-report').primaryMetric(s); } catch { return null; } })();
+  return f.factors.map(fc => {
+    const kids = f.children.filter(c => c.factor === fc.name);
+    if (!kids.length) return null;
+    const tree = kids.map(c => ({ key: 'fork:' + c.id, label: c.title, state: kidState(c),
+      detail: c.done || c.failed ? require('./research-fork').result(c, metric) : c.queued ? '排队中' : c.step ? STEP_WORDS[c.step] || c.step : '',
+      ...(c.best || c.chosen ? { best: true } : {}), ...(c.chosen ? { chosen: true } : {}), facts: forkFacts(c, s), ...(c.who ? { who: aiName(c.who) } : {}) }));
+    const state = treeState(tree), best = tree.find(x => x.best);
+    const st = Object.assign(line('试「' + fc.name + '」', state), { tree, factor: fc.name,
+      facts: [fact('为什么', fc.why), fact('方向', kids.map(c => c.title).join(' / ')), best ? fact('最好', best.label + (best.detail ? '：' + best.detail : '')) : null].filter(Boolean) });
+    if (best) st.best = true;
+    st.detail = kids.length + ' 路' + (best ? ' · 最好：' + best.label : '');
+    return st;
+  }).filter(Boolean);
+}
+
+// 层层细分 · 写作（swarm-tree.js、paper-work.js draftSplit）：a split chapter's small sections as tree nodes under its line.
+function sectionTree(c, chapterState) {
+  const t = c?.tree;
+  if (!t || !Array.isArray(t.nodes) || !t.nodes.length) return null;
+  const whole = chapterState === 'done' || Boolean(c.body);
+  const walkNodes = (nodes, prefix) => nodes.map((x, i) => {
+    const key = prefix ? prefix + '.' + i : String(i);
+    if (x.children?.length) {
+      const children = walkNodes(x.children, key);
+      return { key: 'sec:' + key, label: x.title, state: treeState(children), detail: children.length + ' 小节', children, ...(x.brief ? { facts: [fact('要讲', x.brief)].filter(Boolean) } : {}) };
+    }
+    const raw = t.state?.[key];
+    const state = whole ? 'done' : raw === 'drafting' ? 'doing' : raw === 'done' ? 'done' : raw === 'failed' ? 'stuck' : 'todo';
+    return { key: 'sec:' + key, label: x.title, state, detail: { drafting: '起草中', done: '写好了', failed: '没写成', waiting: '排队中' }[raw] || (whole ? '合进本章' : ''),
+      ...(t.by?.[key] ? { who: aiName(t.by[key]) } : {}), ...(x.brief ? { facts: [fact('要讲', x.brief)].filter(Boolean) } : {}) };
+  });
+  return walkNodes(t.nodes, '');
 }
 
 // 深度研究 before a survey's comparison (documents.js researchFirst): one line ahead of the others while it is there.
@@ -252,7 +308,8 @@ function documentSteps(template, d, running) {
   const p = d.paper;
   if (p?.sections?.length) {   // a paper: one line per chapter, then hand-over
     const all = [...p.sections.map(c => '写「' + c.title + '」'), '汇总成稿，交给上一层'];
-    if (d.status === 'done') return { title: '论文', steps: all.map((n, i) => Object.assign(line(n, 'done'), chapterFacts(p.sections[i]).length ? { facts: chapterFacts(p.sections[i]) } : {})) };
+    if (d.status === 'done') return { title: '论文', steps: all.map((n, i) => Object.assign(line(n, 'done'), chapterFacts(p.sections[i]).length ? { facts: chapterFacts(p.sections[i]) } : {},
+      sectionTree(p.sections[i], 'done') ? { tree: sectionTree(p.sections[i], 'done') } : {})) };
     const now = d.status === 'waiting' ? (p.sections[p.index]?.proof?.decision === 'REVIEW' ? 'wait' : 'stuck') : busy ? 'doing' : 'todo';
     // Chapters are written side by side (paper-work.js writeChapters): each line shows its own chapter, not just its place.
     // While they run, the first chapter still to do may be one that waits (a summary waits for the others): lead with one being written.
@@ -273,7 +330,11 @@ function documentSteps(template, d, running) {
     const active = steps[at], c = p.sections[at];
     if (now === 'wait') active.name += '（等你核对几句）';
     active.progressLabel = now === 'wait' ? '证据与图表核查' : !c ? '汇总成稿' : c.body ? '核稿' : '起草定稿';
-    steps.forEach((st, i) => { const f = chapterFacts(p.sections[i]); if (f.length) st.facts = f; });
+    steps.forEach((st, i) => {
+      const f = chapterFacts(p.sections[i]); if (f.length) st.facts = f;
+      const tr = sectionTree(p.sections[i], st.state);
+      if (tr) { st.tree = tr; st.detail = require('./swarm-tree').count(p.sections[i].tree.nodes) + ' 小节分头写' + (p.sections[i].tree.fallback ? ' · 有一节没写成，整章重写' : ''); }
+    });
     const together = steps.filter(st => st.state === 'doing').length;
     return { title: '论文 · ' + p.sections.length + ' 章' + (together > 1 ? ' · ' + together + ' 章同时在写' : ''), steps };
   }

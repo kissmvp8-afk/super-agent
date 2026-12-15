@@ -87,7 +87,11 @@
     return hit ? { scope: hit.scope, text: m[2].trim() } : { scope: null, text };
   }
   const SWARM_OFF = /^(?:off|关|关掉|关闭|停|停掉|取消|0|1)$/i;
+  // 「/swarm 细分 温度」「/swarm 不细分 温度」（层层细分，swarm-tree.js）：给在分路做的蜂群说哪个分支再分细、哪个收回去
+  const SWARM_SPLIT = /^(再细分|细分|拆细|分细|不细分|别细分|不用细分|收回去|合并回去)\s+([\s\S]{1,40})$/;
   function swarmArgs(args) {
+    const split = SWARM_SPLIT.exec(args);
+    if (split) return { n: null, text: '', note: null, scope: null, split: { word: split[2].trim(), mode: /^(?:不|别|收|合)/.test(split[1]) ? 'none' : 'more' } };
     const off = /^(?:off|关|关掉|关闭|停|停掉|取消|0|1)(?:\s*(?:路|个))?(?:\s+|$)([\s\S]*)$/i.exec(args);
     if (off) return { n: 0, text: off[1].trim(), note: null, scope: null };
     const m = /^(\d{1,2})(?:\s*(?:路|个|x|×))?(?:\s+|$)([\s\S]*)$/i.exec(args);
@@ -105,7 +109,7 @@
     const c = hit.command;
     if (c.kind === 'swarm') {
       const s = swarmArgs(hit.args);
-      return { text: s.text, swarm: s.n, panel: null, command: c.name, action: null, ...(s.note ? { swarmNote: s.note } : {}), ...(s.scope ? { swarmScope: s.scope } : {}) };
+      return { text: s.text, swarm: s.n, panel: null, command: c.name, action: null, ...(s.split ? { swarmSplit: s.split } : {}), ...(s.note ? { swarmNote: s.note } : {}), ...(s.scope ? { swarmScope: s.scope } : {}) };
     }
     if (c.kind === 'lead') return { text: c.say + hit.args, swarm: null, panel: null, command: c.name, action: null };
     if (c.kind === 'say') return { text: c.say, swarm: null, panel: null, command: c.name, action: null };
