@@ -860,15 +860,17 @@ async function runAI(id, prompt, options = {}) {
   } finally {
     if (activity) activeOfficeSteps.delete(activity);
     const swFolder = options.folder || options.activity?.folder || null;
-    const isSwarmReq = Boolean(request && swarmFor(request));
+    // a branch of a forked research round (research-fork.js childId: <request>-r<n>c<i>) counts for its main line's /swarm
+    const swarmRequest = request && (swarmFor(request) ? request : /^(.+)-r\d+c\d+$/.exec(request)?.[1]);
+    const isSwarmReq = Boolean(swarmRequest && swarmFor(swarmRequest));
     if (['mock-review', 'paper-review'].includes(activity?.step) || isSwarmReq) {
-      send('floors:changed', { folder: swFolder, request: request || activity?.request });
+      send('floors:changed', { folder: swFolder, request: (isSwarmReq ? swarmRequest : request) || activity?.request });
     }
     if (metering) {
       const how = { model: options.model ?? null, effort: options.effortRecord?.sent ?? null, mode: options.mode || 'plan', ok: ran, finishedAt: Date.now() };
       liveQuota.read(id).then(() => {
         quotaUsage.end(metering, liveQuota.reading(id), how);
-        if (isSwarmReq) send('floors:changed', { folder: swFolder, request });
+        if (isSwarmReq) send('floors:changed', { folder: swFolder, request: swarmRequest });
       }, () => quotaUsage.end(metering, null, how));
     }
   }
@@ -2741,7 +2743,7 @@ function registerActions() {
   const knownFolder = folder => typeof folder === 'string' && settings.projects.includes(folder) && directoryExists(folder);
 
   function swarmUsageOf(id) {
-    const rec = usage ? usage.forRequest(id) : null;
+    const rec = usage ? usage.forRequest(id, swarmStore?.since(id) || 0) : null;
     const beforeMap = quotaStarts?.data?.[id]?.readings || {};
     const seen = new Set([...Object.keys(rec?.byProvider || {}), ...Object.keys(beforeMap)]);
     const quotas = [];

@@ -2191,6 +2191,7 @@ class Research extends FloorRuns {
     for (const c of kids) {
       await this.pause(c.id).catch(() => {});
       const s = this.get(c.id);
+      try { this.manager?.orders?.drop?.(s); } catch { /* best-effort */ }
       const run = s?.rounds.at(-1)?.run;
       if (c.id !== keep && run?.config?.sourceFolder && run.job?.token)
         await Promise.resolve(this.machines?.cleanupIsolated?.(run.config, run.job.token)).catch(() => {});

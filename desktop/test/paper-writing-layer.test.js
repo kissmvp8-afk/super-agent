@@ -59,5 +59,9 @@ test('environment and library names with digits pass the writing check; a refusa
   assert.equal(paper.checkBody(ok, data), ok);
   assert.throws(() => paper.checkBody('学习率为 0.0003。', data), /「学习率为 0\.0003。」里的「0\.0003」/);
   assert.throws(() => paper.checkBody('一共训练了五十轮。', data), /「五十轮」/);
+  // 2026-12-15 第八次实测：指的是哪一轮，不是数了几轮
+  for (const body of ['最后一轮还没有换新种子复现（{{F1}}）。', '上一轮和这一轮用同一脚本（{{F1}}）。', '同一轮里换了种子，下一轮再比较（{{F1}}）。'])
+    assert.equal(paper.checkBody(body, data), body);
+  assert.throws(() => paper.checkBody('最后一轮回报提高了一倍。', data), /一倍/);
   assert.throws(() => paper.checkBody('平均回报为 475。', data), /「475」/);
 });

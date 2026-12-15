@@ -296,6 +296,8 @@ const STRUCTURAL_NUMBERS = new RegExp([
   // Which run and how many runs (第一轮、两轮实验、两轮都) name the study's structure; the runs' results are still {{F}} facts.
   '第\\s*[一二三四五六七八九十]+\\s*(?:章|节|部分|阶段|类|种|层|组|步|轮|次)',
   '[一两二三四五]\\s*(?:轮|次)\\s*(?=实验|测试|复现|对照|评估|训练|运行|都|中|里|的)',
+  // Pointing at a run (最后一轮、上一轮、这一轮、同一轮) is not a count either (2026-12-15 第八次实测: 「最后一轮还没有换新种子复现」 was refused).
+  '(?:最后|上|这|那|此|本|下|同|每|任何|某)\\s*一\\s*(?:轮|次)',
 ].join('|'), 'g');
 
 // Chapters that build on other people's work must cite the survey floor; a chapter on this study's own experiments, results or
