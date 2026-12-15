@@ -1671,7 +1671,9 @@
     return { title: st.title || '', lead: st.lead || '', tuning: st.tuning || '', about: Array.isArray(st.about) ? st.about : [],
       swarm: sv ? badge + (sv.scope ? ' · ' + sv.scope : '') + (sv.summary ? '：' + sv.summary : '') : '', swarmShort: badge,
       steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, value: s.value || '', tag: s.tag || '', who: s.who || '',
-        progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null })) };
+        progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null,
+        lane: Number.isInteger(s.swarm) ? s.swarm : 0 })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active',
+      swarmRun: sv ? [sv.active || 0, sv.limit || sv.asked || 0] : null };
   }
   // 钉到白板: a small card flies from the message to the 白板 tab and lands there
   function pinToBoard(node, item) {

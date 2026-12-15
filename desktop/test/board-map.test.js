@@ -87,3 +87,24 @@ test('not only training: each module, chapter and survey step says what it was f
     draft: { options: [{ title: 'MPC' }, { title: 'PID' }], chosen: 'MPC', reason: '能提前看路况', sources: ['a', 'b', 'c'] } } }] });
   assert.deepEqual(words(survey.steps[0]), { 方案: 'MPC / PID', 推荐: 'MPC：能提前看路况', 出处: '3 条', 写的: 'Claude' });
 });
+
+test('蜂群: the steps it runs side by side are marked, boxed together on the 导图, and only the running ones flow', () => {
+  // 2026-12-15 用户：「哪里用了蜂群？应该标记得明显一点，然后就是可以加一点动效」
+  const view = { stage: 'working', done: 1, total: 3, modules: [{ index: 0, name: 'A', state: 'done' }, { index: 1, name: 'B', state: 'waiting' }, { index: 2, name: 'C', state: 'waiting' }] };
+  const s = floorSteps({ template: 'build', rooms: [{ id: 'b1', text: '记账', running: true, swarm: 2, swarmScope: 'modules', view,
+    workerSteps: [{ name: 'B', module: 1, provider: 'claude', kind: 'write' }] }] });
+  assert.deepEqual(s.steps.map(x => x.swarm || 0), [0, 0, 1, 2, 3, 0]);
+  const plain = floorSteps({ template: 'build', rooms: [{ id: 'b2', text: '记账', running: true, view }] });
+  assert.ok(plain.steps.every(x => !x.swarm), 'no /swarm, no marks');
+  const lay = Board.mapLayout([{ id: 'b', name: '开发层', steps: { swarmLive: true, swarmRun: [1, 2], swarmScope: '开发多模块',
+    steps: s.steps.map(x => ({ ...x, lane: x.swarm || 0 })) } }]);
+  assert.equal(lay.bands.length, 1);
+  const lanes = lay.nodes.filter(n => n.lane);
+  assert.equal(lanes.length, 3);
+  const band = lay.bands[0];
+  for (const l of lanes) assert.ok(l.y - l.h / 2 >= band.y && l.y + l.h / 2 <= band.y + band.h + 1, 'every lane sits inside its band');
+  const others = lay.nodes.filter(n => n.kind === 'leaf' && !n.lane);
+  for (const o of others) assert.ok(o.y + o.h / 2 <= band.y || o.y - o.h / 2 >= band.y + band.h, 'other steps stay outside the band');
+  assert.deepEqual(lay.edges.filter(e => e.swarm).map(e => e.live), [false, true, false]);
+  assert.equal(lay.nodes.find(n => n.kind === 'floor').swarm, 3);
+});

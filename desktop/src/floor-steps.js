@@ -180,6 +180,16 @@ function document(template, d, running) {
   return { ...out, steps: [...head, ...out.steps] };
 }
 
+// 哪几步在蜂群里（2026-12-15 用户：「哪里用了蜂群？应该标记得明显一点」）：/swarm 管的那一步的每一路标 swarm: n（第几路，从 1 起），
+// 白板导图把它们框成一组、连线流动。开发层是各模块、写作/调研是各章、研究是同一轮的几个方案或同时跑的几个种子（「跑训练」一行）。
+function markLanes(template, steps, sv) {
+  const seeds = sv.scope === '多种子复现';
+  const lane = st => template === 'research' ? (seeds ? st.name === STEP_WORDS.run : /^试「/.test(st.name))
+    : template === 'writing' || template === 'survey' ? /^chapter:\d+$/.test(st.part || '') : /^module:\d+$/.test(st.part || '');
+  let n = 0;
+  for (const st of steps) if (lane(st)) st.swarm = ++n;
+}
+
 // What one chapter holds and how its check went (paper-work.js chapterRound): 写的 / 篇幅 / 审稿 / 退回.
 function chapterFacts(c) {
   if (!c) return [];
@@ -452,6 +462,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       research: room.research, machine, running: room.running,
       usage: room.swarmUsage || null, scope: room.swarmScope || null,
     });
+    if (sv && sv.status !== 'unsupported') markLanes(template, out.steps, sv);
     // /swarm N（swarm-view.js）和 /model /effort /plan（request-tuning.js label）由页面以徽章与并行轨道呈现
     out = {
       request: room.id,

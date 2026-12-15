@@ -101,6 +101,39 @@
 .wb-node.k-fact > * { grid-column: auto; }
 .wb-fact-k { color: var(--gold, var(--accent)); font-weight: 600; white-space: nowrap; }
 .wb-fact-v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft, var(--text)); }
+/* 蜂群（2026-12-15 用户：「哪里用了蜂群？应该标记得明显一点，可以加一点动效」）：/swarm 管的那几路框成一块，
+   左上角挂牌「蜂群 · 3 路同时在跑」；每一路右上角标「第 N 路」；层上的蜂群徽章加粗；连到这几路的线换成蜂群色，在跑的那几路线上有光点流过去。 */
+.wb-map { --swarm: var(--accent); }
+.wb-band { position: absolute; border: 1.5px dashed color-mix(in srgb, var(--swarm) 55%, transparent); border-radius: var(--r-l, 14px);
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--swarm) 7%, transparent) 0 10px, color-mix(in srgb, var(--swarm) 3%, transparent) 10px 20px); }
+.wb-band.live { border-style: solid; }
+.wb-band-tag { position: absolute; left: 10px; top: 0; translate: 0 -55%; padding: 1px 9px 1px 7px; border-radius: 999px; background: var(--swarm); color: var(--panel);
+  font-size: var(--fs-2xs, 11px); font-weight: 600; white-space: nowrap; box-shadow: 0 2px 8px color-mix(in srgb, var(--swarm) 30%, transparent); }
+.wb-band-tag::before { content: '⬢'; margin-right: 5px; }
+.wb-band-roles { position: absolute; right: 10px; top: 0; translate: 0 -55%; display: flex; }
+.wb-band-role { display: grid; place-items: center; width: 18px; height: 18px; margin-left: -4px; border-radius: 50%; border: 1.5px solid var(--panel);
+  background: var(--swarm); color: var(--panel); font-size: var(--fs-2xs, 11px); font-weight: 600; }
+.wb-edge.swarm { stroke: color-mix(in srgb, var(--swarm) 60%, transparent); stroke-width: 2; }
+.wb-edge.swarm.live { stroke: var(--swarm); stroke-width: 2.4; stroke-dasharray: 2 9; }
+.wb-node.is-lane { border-color: color-mix(in srgb, var(--swarm) 45%, transparent); }
+.wb-node.is-lane.doing { border-color: var(--swarm); }
+.wb-lane { position: absolute; right: 8px; top: 0; translate: 0 -50%; padding: 0 6px; border-radius: 999px; background: var(--panel);
+  border: 1px solid var(--swarm); color: var(--swarm); font-size: var(--fs-2xs, 11px); font-weight: 600; line-height: 1.5; }
+.wb-lane.live { background: var(--swarm); color: var(--panel); }
+.wb-node.is-swarm { border-color: color-mix(in srgb, var(--swarm) 60%, transparent); border-left-color: var(--swarm); }
+.wb-node.is-swarm .wb-node-swarm { padding: 1px 8px; background: var(--swarm); color: var(--panel); font-weight: 600; }
+.wb-node.is-swarm .wb-node-swarm::before { content: '⬢ '; }
+@media (prefers-reduced-motion: no-preference) {
+  .wb-edge.swarm.live { animation: wb-swarm-flow var(--motion-flow) linear infinite; }
+  @keyframes wb-swarm-flow { to { stroke-dashoffset: -22; } }
+  .wb-node.is-lane.doing { animation: wb-lane-breathe var(--motion-tide) var(--ease-flow) infinite; }
+  @keyframes wb-lane-breathe { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--swarm) 16%, transparent), 0 0 18px color-mix(in srgb, var(--swarm) 22%, transparent); } }
+  .wb-band.live { animation: wb-band-glow var(--motion-tide) var(--ease-flow) infinite; }
+  @keyframes wb-band-glow { 50% { background-color: color-mix(in srgb, var(--swarm) 6%, transparent); border-color: color-mix(in srgb, var(--swarm) 80%, transparent); } }
+  .wb-node.is-swarm.live .wb-node-swarm { background-image: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--panel) 45%, transparent) 50%, transparent 70%);
+    background-size: 250% 100%; animation: wb-swarm-shine var(--motion-tide) var(--ease-flow) infinite; }
+  @keyframes wb-swarm-shine { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+}
 @media (prefers-reduced-motion: no-preference) {
   .wb-node.k-leaf.doing .wb-node-dot { animation: wb-step-pulse var(--motion-tide) var(--ease-flow) infinite; }
   @keyframes wb-step-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--wait) 25%, transparent); } }
