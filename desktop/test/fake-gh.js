@@ -17,6 +17,7 @@ const fail = (v, code = 1) => { process.stdout.write(JSON.stringify(v)); process
 const git = (repo, a) => execFileSync('git', ['--git-dir=' + repo, ...a], { encoding: 'utf8' }).trim();
 
 if (args[0] === 'auth' && args[1] === 'status') { save(); process.exit(state.loggedIn ? 0 : 1); }
+if (args[0] === 'auth' && args[1] === 'token') { if (state.loggedIn) process.stdout.write('gho_' + 'f'.repeat(36) + '\n'); save(); process.exit(state.loggedIn ? 0 : 1); }
 if (args[0] !== 'api') { save(); process.exit(2); }
 const route = args[1];
 let method = 'GET';

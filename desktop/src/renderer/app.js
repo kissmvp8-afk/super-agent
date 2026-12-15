@@ -3283,7 +3283,8 @@
     renderCleaning();
   };
   // 调研层读论文的设置（floor-actions.js papers:settings）
-  const PAPER_KEYS = { core: ['CORE', '开放全文最多'], ieee: ['IEEE Xplore', '电子、机器人方向'], springer: ['Springer Nature', 'Springer 旗下期刊'] };
+  const PAPER_KEYS = { core: ['CORE', '开放全文最多'], ieee: ['IEEE Xplore', '电子、机器人方向'], springer: ['Springer Nature', 'Springer 旗下期刊'],
+    github: ['GitHub', '查代码不限流；不填就用已登录的 GitHub 账号'], patentsview: ['PatentsView', '查美国专利'] };
   const docMemberPanel = el('div');
   const memberSettingsPanel = $('papers-member-help');
   let memberStatus = null, memberPairing = null, copiedPairing = false;
