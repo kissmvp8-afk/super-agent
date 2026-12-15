@@ -5,7 +5,13 @@
 // (renderer/floor-steps.js) and the phone draw the same list. The project 总管's conversation has no checklist.
 //
 //   floorSteps({ template, routine, rooms: [{ id, text, view?, research?, document?, running? }], key?, now? })
-//     -> null | { request, title, lead, changed?, steps: [{ name, state: 'done'|'doing'|'wait'|'stuck'|'todo', since?, took?, fresh? }] }
+//     -> null | { request, title, lead, changed?, steps: [{ name, state: 'done'|'doing'|'wait'|'stuck'|'todo', since?, took?, fresh?, part?, tag? }],
+//                 parts? }
+//
+// 具体步骤（2026-12-15 用户：「改代码这一块，改哪一个模块？……要细分到某一个步骤」）：开发层开工后一个模块一行（「做模块 2「登录页」」），
+// 论文一章一行，研究层每轮的改配置、审改动、写结论、挑毛病各一行。这些行带 part（request-tuning.js 的 key：module:1、chapter:2、
+// step:change），对这一步说过的 /model /effort 写在那一行的 tag 上；parts 列出这条需求能单独指定的步骤，/model /effort 的命令块
+// 第一级就列它们（slash-commands.js next）。大纲还没开工时，模块不进步骤清单（那时只有「写大纲」「你确认大纲」），但照样进 parts。
 //
 // With a `key` (project folder + floor), the computer also remembers, while it runs, when each step it saw change began (`since`,
 // for the step being done or waiting) and how long a finished one took (`took`, ms), and marks steps the plan gained since it was
@@ -159,10 +165,36 @@ function documentSteps(template, d, running) {
   return { title: template === 'writing' ? '写作' : '调研', steps };
 }
 
+// One line per module while the work runs: done, waiting for the user's acceptance, stuck, being written or checked, or to come.
+const AI_NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini', gemini: 'Gemini', grok: 'Grok', glm: 'GLM', kimi: 'Kimi', deepseek: 'DeepSeek' };
+const MODULE_STATE = { done: 'done', accepting: 'wait', failed: 'stuck' };
+const moduleName = m => '做模块 ' + (m.index + 1) + (m.name ? '「' + String(m.name).slice(0, 24) + '」' : '');
+function moduleLines(v, running, workerSteps) {
+  const live = new Map();
+  for (const w of workerSteps || []) if (Number.isInteger(w?.module) && !live.has(w.module)) live.set(w.module, w);
+  return v.modules.map(m => {
+    const w = live.get(m.index);
+    const l = line(moduleName(m), MODULE_STATE[m.state] || (w ? 'doing' : 'todo'));
+    if (l.state === 'wait') l.name += '（等你验收）';
+    if (w && l.state === 'doing') {
+      l.progressLabel = (w.kind === 'review' ? '检查' : '编写') + '模块 ' + (m.index + 1);
+      if (w.provider) l.who = (AI_NAMES[w.provider] || String(w.provider)) + (w.kind === 'review' ? ' 在查' : ' 在写');
+    }
+    else if (l.state === 'todo' && m.state === 'reviewing') l.name += '（写好了，等检查）';
+    l.part = 'module:' + m.index;
+    return l;
+  });
+}
+
 // A build request: outline, the user's OK, the modules, acceptance, into the project (or GitHub).
-function build(v, running) {
+function build(v, running, workerSteps = []) {
   if (!v) return null;
   const github = Boolean(v.pr) || v.stage === 'merge' || /GitHub/.test(v.words || '');
+  const started = Array.isArray(v.modules) && v.modules.length && v.modules.every(m => Number.isInteger(m?.index) && m.state !== 'planned');
+  if (v.stage === 'working' && started) {   // the modules themselves, each with its own state
+    return { steps: [line('写大纲', 'done'), line('你确认大纲', 'done'), ...moduleLines(v, running, workerSteps),
+      line(github ? '合并进 GitHub' : '放进项目', 'todo')] };
+  }
   const names = ['写大纲', '你确认大纲', v.total ? '写代码 · ' + v.done + ' / ' + v.total + ' 个模块' : '写代码', '检查和验收',
     github ? '合并进 GitHub' : '放进项目'];
   const need = v.need?.kind || '';
@@ -265,6 +297,42 @@ function track(key, out, now) {
   return out;
 }
 
+// Which line is which step (part), the /model /effort said for it (tag), and the steps of this request that can be named on their
+// own: [{ value, title, note, part, check? }] (value is what /model takes: 「模块2」「第3章」「改配置」).
+const RESEARCH_PARTS = { roadmap: STEP_WORDS.roadmap, change: STEP_WORDS.change, review: STEP_WORDS.review, analyze: STEP_WORDS.analyze, critique: STEP_WORDS.critique };
+const STATE_WORD = { done: '做完了', doing: '在做', wait: '等你', stuck: '卡住了', todo: '还没做' };
+function annotate(template, steps, room) {
+  const sections = room.document?.paper?.sections;
+  steps.forEach((st, i) => {
+    if (st.part) return;
+    if (template === 'research') {
+      const id = Object.keys(RESEARCH_PARTS).find(k => RESEARCH_PARTS[k] === base(st.name));
+      if (id) st.part = 'step:' + id;
+    } else if ((template === 'writing' || template === 'survey') && Array.isArray(sections) && i < sections.length && /^写「/.test(st.name)) st.part = 'chapter:' + i;
+  });
+  const tags = room.tuningParts || {};
+  const parts = [];
+  for (const st of steps) {
+    if (!st.part) continue;
+    const mine = [tags[st.part], tags[st.part + ':check'] ? '检查 ' + tags[st.part + ':check'] : ''].filter(Boolean).join(' · ');
+    if (mine) st.tag = mine.slice(0, 60);
+    const m = /^(module|chapter):(\d+)$/.exec(st.part);
+    parts.push({ part: st.part, value: m ? (m[1] === 'module' ? '模块' + (Number(m[2]) + 1) : '第' + (Number(m[2]) + 1) + '章') : base(st.name),
+      title: (m?.[1] === 'chapter' ? '第 ' + (Number(m[2]) + 1) + ' 章' + base(st.name).replace(/^写/, '') : base(st.name).replace(/^做/, '')).slice(0, 40), note: [STATE_WORD[st.state] || '', mine].filter(Boolean).join(' · '), ...(m ? { check: true } : {}) });
+  }
+  // modules of an outline not started yet (or still waiting for the OK): nameable before the work begins
+  const v = room.view;
+  if (template !== 'research' && template !== 'writing' && template !== 'survey' && !parts.length && Array.isArray(v?.modules)) {
+    for (const m of v.modules.slice(0, 40)) {
+      if (!Number.isInteger(m?.index)) continue;
+      const key = 'module:' + m.index;
+      const mine = [tags[key], tags[key + ':check'] ? '检查 ' + tags[key + ':check'] : ''].filter(Boolean).join(' · ');
+      parts.push({ part: key, value: '模块' + (m.index + 1), title: moduleName(m).replace(/^做/, ''), note: ['还没开工', mine].filter(Boolean).join(' · '), check: true });
+    }
+  }
+  return parts.slice(0, 40);
+}
+
 function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.now(), maxParallel = null, machineOf = null }) {
   let out = null;
   if (template === 'ops' && r) out = { request: null, ...routine(r) };
@@ -273,8 +341,9 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
     if (!room) return null;
     if (template === 'research') out = research(room.research, room.running);
     else if (template === 'survey' || template === 'writing') out = document(template, room.document, room.running);
-    else out = build(room.view, room.running);
+    else out = build(room.view, room.running, room.workerSteps);
     if (!out) return null;
+    const parts = annotate(template, out.steps, room);
     const text = String(room.text || '').replace(/\s+/g, ' ').trim();
     const machine = template === 'research' && room.research?.machine && typeof machineOf === 'function'
       ? machineOf(room.research.machine) : null;
@@ -282,7 +351,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       template, swarm: room.swarm, maxParallel, view: room.view,
       workerSteps: room.workerSteps || [], document: room.document,
       research: room.research, machine, running: room.running,
-      usage: room.swarmUsage || null,
+      usage: room.swarmUsage || null, scope: room.swarmScope || null,
     });
     // /swarm N（swarm-view.js）和 /model /effort /plan（request-tuning.js label）由页面以徽章与并行轨道呈现
     out = {
@@ -292,6 +361,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       ...(room.swarm ? { swarm: room.swarm } : {}),
       ...(sv ? { swarmView: sv } : {}),
       ...(room.tuning ? { tuning: String(room.tuning).slice(0, 60) } : {}),
+      ...(parts.length ? { parts } : {}),
     };
   }
   out.lead = lead(out.steps);

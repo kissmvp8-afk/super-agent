@@ -1,7 +1,8 @@
 'use strict';
 // 「/」命令里真要动手的那几条（slash-commands.js 的 kind: 'action'），手机和电脑发来的都走这里（main.js coordinatorTurn）。
 // 不经过 AI 猜意思：说了 /stop 就停，说了 /status 就数。每条都在项目聊天室里留下你那句命令和总管的一句回话。
-//   /model /effort /plan   这条需求的临时设定（request-tuning.js）。后面接需求：照常交给总管，建出来的需求记上；不接：管这层手上最新那条。
+//   /model /effort /plan   这条需求的临时设定（request-tuning.js）。后面接需求：照常交给总管，建出来的需求记上；不接：管这层手上那条。
+//                          可以只管某一步：「/model 模块2 opus」「/effort 第3章 检查 high」「/model 改配置 sol」。
 //   /research 要查的事      建在调研层（没有就加一层），带出处交结论。
 //   /review                写作层请审稿专家团整篇审；开发层叫另一家 AI 只读地把这条需求的代码再查一遍，问题列在聊天室里。
 //   /rerun [换种子]          研究层：卡住的那步重跑；上一轮已经跑完，就换一个没用过的随机种子再跑一次（记成复现，不算进步）。
@@ -36,30 +37,43 @@ function make(deps) {
     return building.floors.list(folder, ids);
   }
   const floorName = f => (f.level ? f.level + ' 楼' : '') + '「' + f.name + '」';
-  // The newest open request on this floor (or in the project): request.list is newest first.
-  async function latestOpen(folder, floor) {
-    const open = openForRouting(folder, await all(folder));
-    return open.find(r => !floor || floorFor(folder, r.id) === floor) || null;
+  // The newest open request on this floor (or in the project): request.list is newest first. For one step of it (busy: 「模块2」),
+  // one running now comes first, as on the floor's step list, so 「/model 模块2 opus」 lands on the module the person saw.
+  async function latestOpen(folder, floor, busyFirst = false) {
+    const open = openForRouting(folder, await all(folder)).filter(r => !floor || floorFor(folder, r.id) === floor);
+    const busy = id => Boolean(worker?.current?.(id) || building?.research?.running?.(id));
+    return (busyFirst && open.find(r => busy(r.id))) || open[0] || null;
   }
 
   // ---- /model /effort /plan --------------------------------------------------------------------------------------------------------
   function patchOf(action, args) {
-    if (action === 'model') { const p = tuning.parseModel(args); return p.error ? p : { patch: { model: p.model, stage: p.stage }, text: p.text }; }
+    if (action === 'model') {
+      const p = tuning.parseModel(args);
+      return p.error ? p : { patch: { model: p.model, stage: p.stage, ...(p.part ? { part: p.part } : {}) }, text: p.text };
+    }
     if (action === 'effort') {
       const p = tuning.parseEffort(args);
-      return p.error ? p : { patch: { effort: { stage: p.stage, level: p.effort } }, text: p.text };
+      return p.error ? p : { patch: { effort: { stage: p.stage, level: p.effort }, ...(p.part ? { part: p.part } : {}) }, text: p.text };
     }
     const text = String(args || '').trim();
     return text ? { patch: { planOnly: true }, text } : { error: '在 /plan 后面写要做的事，比如「/plan 给项目加一个登录页」。大纲出来先给你看，你点开工才动手。' };
   }
   // An effort said without a stage: the hardest stage of the floor the request is on.
   function fill(patch, folder, request) {
-    if (!patch.effort || patch.effort.stage) return patch;
+    if (!patch.effort || patch.effort.stage || patch.part) return patch;
     const template = building.floors.floorOf(folder, request)?.template || 'build';
     return { ...patch, effort: { ...patch.effort, stage: tuning.HARDEST[template] || 'code' } };
   }
   function saying(patch, entry) {
     if (patch.planOnly) return '只出方案：大纲出来先给你看，就算是「全交给 AI」也等你点开工。';
+    if (patch.part) {
+      const where = tuning.partName(patch.part);
+      const usable = !patch.model || (deps.available ? deps.available().includes(patch.model.provider) : true);
+      return where + (patch.model ? '改用 ' + patch.model.label : '的思考强度改成 ' + patch.effort.level) + '，别的模块、章节和步骤照旧。'
+        + (/:check$/.test(patch.part) ? '' : /^(?:module|chapter):/.test(patch.part) ? '它的检查仍由另一家把关。' : '')
+        + (usable ? '' : '不过它现在没连上，轮到时会照常换一家能用的，并在步骤里写明。')
+        + '步骤清单和白板上这一行会标出来。';
+    }
     if (patch.model) {
       const usable = deps.available ? deps.available().includes(patch.model.provider) : true;
       return (patch.stage ? '「' + tuning.STAGE_WORD[patch.stage] + '」这一环改用 ' + patch.model.label + '，其他环节照默认。'
@@ -76,7 +90,7 @@ function make(deps) {
     const p = patchOf(slash.action, slash.text);
     if (p.error) return answer(folder, said, p.error);
     if (!p.text) {   // no request named: the newest open one here
-      const r = await latestOpen(folder, ctx.floor);
+      const r = await latestOpen(folder, ctx.floor, Boolean(p.patch.part));
       if (!r) return answer(folder, said, (ctx.floor ? '这一层' : '项目里') + '现在没有在做的需求。在命令后面接上要做的事，比如「/' + slash.action + ' '
         + (slash.action === 'model' ? 'opus ' : slash.action === 'effort' ? 'high ' : '') + '把登录页做完」，新建的那条就用这个设定。');
       const patch = fill(p.patch, folder, r.id);

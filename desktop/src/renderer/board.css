@@ -33,6 +33,7 @@
 .wb.is-panning { cursor: grabbing; }
 .wb-canvas { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .wb-empty { position: absolute; left: 12px; width: 480px; top: 190px; margin: 0; font-size: var(--fs-xs); line-height: 1.7; color: var(--muted); text-align: center; }
+.wb-empty.below-steps { top: 790px; }
 
 .wb-card { position: absolute; display: grid; gap: 6px; padding: 10px 12px 12px; border-radius: var(--r-m); background: var(--panel);
   box-shadow: var(--rim), 0 1px 2px color-mix(in srgb, var(--text) 7%, transparent), 0 6px 16px -10px color-mix(in srgb, var(--text) 22%, transparent);
@@ -58,6 +59,33 @@
 .wb-who { display: grid; gap: 4px; font-size: var(--fs-xs); color: var(--ink-soft); }
 .wb-who-row { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-who-row::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--wait); vertical-align: 1px; }
+
+/* 一层的步骤卡（2026-12-15）：每个模块 / 章节 / 研究步骤一行，状态点、谁在做、只给这一步的 /model /effort */
+.wb-card.is-steps::before { background: var(--floor-c, var(--ok)); }
+.wb-steps { display: grid; gap: 6px; font-size: var(--fs-xs); color: var(--ink-soft); }
+.wb-steps-lead { margin: 0; color: var(--text); line-height: 1.5; }
+.wb-steps-swarm { margin: 0; padding: 3px 8px; border-radius: var(--r-xs); background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); }
+.wb-steps-tune { margin: 0; color: var(--gold, var(--accent)); }
+.wb-steps-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.wb-step-row { display: grid; grid-template-columns: 10px minmax(0, 1fr); align-items: center; column-gap: 7px; row-gap: 2px; padding: 3px 4px;
+  border-radius: var(--r-xs); }
+.wb-step-row.doing { background: color-mix(in srgb, var(--wait) 10%, transparent); }
+.wb-step-row.wait, .wb-step-row.stuck { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.wb-step-dot { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--muted); box-sizing: border-box; }
+.wb-step-row.done .wb-step-dot { background: var(--ok); border-color: var(--ok); }
+.wb-step-row.doing .wb-step-dot { background: var(--wait); border-color: var(--wait); }
+.wb-step-row.wait .wb-step-dot, .wb-step-row.stuck .wb-step-dot { background: var(--accent); border-color: var(--accent); }
+.wb-step-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.wb-step-row.done .wb-step-name { color: var(--muted); }
+.wb-step-sub { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.wb-step-who { color: var(--muted); font-size: var(--fs-2xs, 11px); }
+.wb-step-tag { padding: 0 6px; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 45%, transparent); border-radius: 999px;
+  color: var(--gold, var(--accent)); font-size: var(--fs-2xs, 11px); white-space: nowrap; }
+.wb-step-row.more { display: block; color: var(--muted); padding-left: 21px; }
+@media (prefers-reduced-motion: no-preference) {
+  .wb-step-row.doing .wb-step-dot { animation: wb-step-pulse var(--motion-tide) var(--ease-flow) infinite; }
+  @keyframes wb-step-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--wait) 25%, transparent); } }
+}
 
 /* the 📌 on a message: shows when you are near it */
 .hub-msg.has-ava { position: relative; }

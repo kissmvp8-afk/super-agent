@@ -2094,11 +2094,13 @@ class WorkLedger:
             (*ATTENTION_STATES, json.dumps(request_ids)))
         return {r['request_id']: {state: r[state] for state in ATTENTION_STATES} for r in rows}
 
-    def list_progress(self, request_ids, *, office=False, waiting_modules=False):
-        """Project list, offices and attention board. Read module details once when either surface needs them."""
+    def list_progress(self, request_ids, *, office=False, waiting_modules=False, modules=False):
+        """Project list, offices and attention board. Read module details once when either surface needs them.
+        modules: every started request also gets `modules` [{index, name, state}], one line per module in the floor's step list (and
+        what /model 模块2 can name)."""
         summaries = self.summaries(request_ids)
         views = {rid: {'work': summaries.get(rid), 'attention': dict.fromkeys(ATTENTION_STATES, 0)} for rid in request_ids}
-        if not office and not waiting_modules:
+        if not office and not waiting_modules and not modules:
             for rid, counts in self.attention(request_ids).items():
                 views[rid]['attention'] = counts
             return views
@@ -2106,7 +2108,7 @@ class WorkLedger:
             SELECT request_id, idx, name, state, COALESCE(rescue_provider, write_provider) AS writer,
                    COALESCE(rescue_review_provider, review_provider) AS reviewer
             FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?)) AND (? OR state IN (?, ?))
-            ORDER BY request_id, idx''', (json.dumps(request_ids), office, *ATTENTION_STATES))
+            ORDER BY request_id, idx''', (json.dumps(request_ids), office or modules, *ATTENTION_STATES))
         if waiting_modules:
             # open cards: the going ones are listed on the board, a waiting one gives its module's 等你验收 options and recommendation
             for card in self.db.execute("SELECT * FROM work_decisions WHERE request_id IN (SELECT value FROM json_each(?)) "
@@ -2114,6 +2116,8 @@ class WorkLedger:
                 views[card['request_id']].setdefault('decisions', []).append(_card(card))
         for row in rows:
             view = views[row['request_id']]
+            if modules:
+                view.setdefault('modules', []).append({'index': row['idx'], 'name': row['name'], 'state': row['state']})
             if row['state'] in ATTENTION_STATES:
                 view['attention'][row['state']] += 1
                 if waiting_modules:

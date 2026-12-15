@@ -18,6 +18,10 @@
   color: var(--muted); letter-spacing: .02em; }
 .fsteps-tune { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 45%, transparent);
   border-radius: 999px; font-size: var(--fs-2xs, 11px); line-height: 1.5; color: var(--gold, var(--accent)); letter-spacing: .04em; vertical-align: 1px; }
+/* 只给这一步的 /model /effort（模块、章节、研究步骤），和标题上的小签同一种样子 */
+.fs-tune { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 45%, transparent);
+  border-radius: 999px; font-size: var(--fs-2xs, 11px); line-height: 1.5; color: var(--gold, var(--accent)); letter-spacing: .04em; vertical-align: 1px;
+  text-decoration: none; white-space: nowrap; }
 .fsteps-floor { font-weight: 600; color: var(--ink-soft, var(--text)); letter-spacing: .04em; }
 .fsteps-count { flex: none; font-size: var(--fs-xs, 12px); color: var(--muted); font-variant-numeric: tabular-nums; }
 .fsteps-head:hover .fsteps-title { color: var(--ink-soft, var(--text)); }

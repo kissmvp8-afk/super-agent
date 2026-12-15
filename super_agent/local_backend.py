@@ -94,7 +94,18 @@ def handle(channel, request):
                     outlines = ledger.list_statuses(ids)
                     planners = ledger.office_planners(ids) if office else {}
                 with _ledger(channel, WorkLedger, 'work.sqlite') as work:
-                    progress = work.list_progress(ids, office=office, waiting_modules=params.get('waiting_modules') is True)
+                    progress = work.list_progress(ids, office=office, waiting_modules=params.get('waiting_modules') is True,
+                                                  modules=params.get('modules') is True)
+                if params.get('modules') is True:
+                    # an outline not started yet: its modules, so /model 模块2 can be set before the work begins
+                    unstarted = [rid for rid in ids if not progress[rid].get('work') and outlines[rid]['versions']]
+                    if unstarted:
+                        with _ledger(channel) as ledger:
+                            for rid in unstarted:
+                                latest = ledger.version(rid)
+                                listed = (latest or {}).get('outline', {}).get('modules') or []
+                                progress[rid]['modules'] = [{'index': n, 'name': str(m.get('name') or ''), 'state': 'planned'}
+                                                            for n, m in enumerate(listed[:200])]
                 for item in result:
                     rid = item['id']
                     item.update(progress[rid], outline=outlines[rid])

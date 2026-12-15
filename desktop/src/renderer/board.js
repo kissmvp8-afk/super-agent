@@ -1,11 +1,16 @@
 // 白板（2026-12-11 用户：要一块可以自由拖动的协调白板；做一个入口，一点开可以自由放大）. Opened from the 白板 entry beside 现场,
 // over the whole window: the board pans (drag the empty space) and zooms (wheel around the pointer, ＋/－, 0 for 100%). Whatever you
 // pin from the chat room (a floor's words, the 总管's, a decision card) lands here as a small card you can drag anywhere, plus two cards that
-// are always live — 进度 (each floor and where it stands) and 谁在干活. Positions and pins are kept per project folder in
+// are always live — 进度 (each floor and where it stands) and 谁在干活 — and, for every floor that has work on hand, its 步骤 card
+// (2026-12-15 用户：「某个模块的问题也应该应用到白板上，尽量让过程可视化」): the same step list as the room's 现场 (floor-steps.js),
+// one row per module / chapter / research step, its state, who is on it, the /model /effort said for that step only, and the
+// /swarm lanes running side by side. Positions and pins are kept per project folder in
 // localStorage ('board.<folder>'); nothing goes to the main process. Dragging works with the mouse and with the arrow keys.
 (function () {
   const STEP = 12;            // arrow keys move a card this far (Shift: four times)
   const W = 228;              // a card's width on the board
+  const WS = 300;             // a floor's 步骤 card: wider, the rows carry a name and a tag
+  const MAX_STEP_CARDS = 6, MAX_ROWS = 24;
   const MAX_PINS = 40;
   const ZMIN = 0.4, ZMAX = 2.5;
   const zoomOf = s => Math.min(ZMAX, Math.max(ZMIN, Math.round(Number(s) * 100) / 100 || 1));
@@ -33,11 +38,13 @@
   };
   const clamp = (x, y) => ({ x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)) });
   // where a card without a place goes: the two live cards on top, pins in a column under them
-  function placeOf(board, id, index) {
+  // the floors' 步骤 cards in a row under them, pins in a column below
+  function placeOf(board, id, index, steps = 0) {
     if (board.at[id]) return board.at[id];
     if (id === 'live:progress') return { x: 12, y: 12 };
     if (id === 'live:who') return { x: 12 + W + 24, y: 12 };
-    return { x: 12 + (index % 3) * (W + 24), y: 180 + Math.floor(index / 3) * 150 };
+    if (id.startsWith('live:steps:')) return { x: 12 + index * (WS + 24), y: 180 };
+    return { x: 12 + (index % 3) * (W + 24), y: (steps ? 780 : 180) + Math.floor(index / 3) * 150 };
   }
 
   const icon = (name, glyph) => (typeof window !== 'undefined' && window.Icon ? window.Icon(name) : document.createTextNode(glyph));
@@ -122,17 +129,49 @@
       const busy = live.working || [];
       if (!busy.length) list.append(el('span', 'note', '现在没有人在干活'));
       for (const w of busy.slice(0, 4)) list.append(el('div', 'wb-who-row', w));
-      return [[prog, body], [who, list]];
+      return [[prog, body], [who, list], ...stepCards()];
+    }
+    // One card per floor with work on hand: the title of the request, the step it is on, one row per step.
+    const STATE = { done: '做完了', doing: '在做', wait: '等你', stuck: '卡住了', todo: '还没做' };
+    function stepCards() {
+      return (live.floors || []).filter(f => f.id && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length).slice(0, MAX_STEP_CARDS).map(f => {
+        const st = f.steps;
+        const item = { id: 'live:steps:' + f.id, kind: 'live', wide: true, title: (f.name || '') + (st.title ? ' · ' + st.title : '') };
+        const body = el('div', 'wb-steps t-' + (f.template || 'build'));
+        if (st.lead) body.append(el('p', 'wb-steps-lead', st.lead));
+        if (st.swarm) body.append(el('p', 'wb-steps-swarm', st.swarm));
+        const rows = el('ol', 'wb-steps-list');
+        const shown = st.steps.slice(0, MAX_ROWS);
+        for (const s of shown) {
+          const state = STATE[s.state] ? s.state : 'todo';
+          const row = el('li', 'wb-step-row ' + state + (s.part ? ' is-part' : ''));
+          row.title = s.name + '：' + STATE[state] + (s.tag ? '，只给这一步的设定 ' + s.tag : '');
+          row.append(el('span', 'wb-step-dot'), el('span', 'wb-step-name', s.name));
+          const meta = [s.who, s.progressLabel && state === 'doing' ? s.progressLabel : ''].filter(Boolean).join(' · ');
+          if (meta || s.tag) {   // under the name: who is on it, then the setting said for this step only
+            const sub = el('span', 'wb-step-sub');
+            if (meta) sub.append(el('span', 'wb-step-who', meta));
+            if (s.tag) sub.append(el('span', 'wb-step-tag', s.tag));
+            row.append(sub);
+          }
+          rows.append(row);
+        }
+        if (st.steps.length > shown.length) rows.append(el('li', 'wb-step-row more', '还有 ' + (st.steps.length - shown.length) + ' 步'));
+        body.append(rows);
+        if (st.tuning) body.append(el('p', 'wb-steps-tune', '整条需求：' + st.tuning));
+        return [item, body];
+      });
     }
 
-    function card(item, body, index) {
+    function card(item, body, index, steps = 0) {
       const c = el('article', 'wb-card' + (item.kind === 'live' ? ' is-live' : '') + (item.kind === 'decision' ? ' is-decision' : '') + (item.tone ? ' ' + item.tone : ''));
       c.dataset.id = item.id;
       c.tabIndex = 0;
       c.setAttribute('aria-roledescription', '可拖动的卡片');
       c.setAttribute('aria-label', (item.title || '卡片') + '，按方向键挪动');
-      const p = placeOf(board, item.id, index);
-      c.style.left = p.x + 'px'; c.style.top = p.y + 'px'; c.style.width = W + 'px';
+      const p = placeOf(board, item.id, index, steps);
+      c.style.left = p.x + 'px'; c.style.top = p.y + 'px'; c.style.width = (item.wide ? WS : W) + 'px';
+      if (item.wide) c.classList.add('is-steps');
       const head = el('header', 'wb-card-head');
       head.append(el('span', 'wb-card-title', item.title || ''));
       if (item.kind !== 'live') {
@@ -210,13 +249,17 @@
     let fresh = null;   // the pin that just landed: it settles in once
     function render() {
       if (dragging) { stale = true; return; }
-      const nodes = liveCards().map(([item, body], i) => card(item, body, i));
+      const live = liveCards();
+      const stepsShown = live.filter(([item]) => item.id.startsWith('live:steps:')).length;
+      let k = 0;
+      const nodes = live.map(([item, body], i) => card(item, body, item.id.startsWith('live:steps:') ? k++ : i));
       board.pins.forEach((p, i) => {
-        const n = card(p, null, i);
+        const n = card(p, null, i, stepsShown);
         if (p.id === fresh) n.classList.add('is-arriving');
         nodes.push(n);
       });
       fresh = null;
+      empty.classList.toggle('below-steps', stepsShown > 0);   // the hint sits under the floors' 步骤 cards, not across them
       canvas.replaceChildren(...nodes, ...(board.pins.length ? [] : [empty]));
       paint();
     }

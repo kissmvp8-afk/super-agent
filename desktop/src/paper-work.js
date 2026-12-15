@@ -347,7 +347,7 @@ const SUMMARY = /^(?:摘要|内容提要|abstract|总结|结论|结语|结论与
 const MAX_PARALLEL = 6;
 const isSummary = (c) => SUMMARY.test(String(c.title || '').trim().replace(/^[一二三四五六七八九十\d]+[、.．\s]*/, ''));
 function chapterLimit(engine, s) {
-  const asked = Number(typeof engine.swarmFor === 'function' ? engine.swarmFor(s.request) : null);
+  const asked = Number(typeof engine.swarmFor === 'function' ? engine.swarmFor(s.request, 'chapters') : null);
   if (!Number.isInteger(asked) || asked < 2) return 1;
   const cap = Number(typeof engine.maxParallelFor === 'function' ? engine.maxParallelFor(s.folder) : null);
   return Math.min(asked, MAX_PARALLEL, Number.isInteger(cap) && cap >= 1 ? cap : MAX_PARALLEL);

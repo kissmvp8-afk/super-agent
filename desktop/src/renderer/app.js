@@ -1650,11 +1650,22 @@
     } });
     const floors = (floorsData.floors || []).filter(f => !f.virtual);
     boardView.update(state.project.folder, {
-      floors: [...floors].reverse().map(f => ({ name: f.name, template: f.template, tone: floorNavTone(f), words: toneWords[floorNavTone(f)] || '' })),
+      // each floor's step list (floor-steps.js), the same as 现场: modules / chapters / research steps, their tags and the swarm
+      floors: [...floors].reverse().map(f => ({ id: f.id, name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template, tone: floorNavTone(f),
+        words: toneWords[floorNavTone(f)] || '', steps: boardSteps(f) })),
       working: floors.filter(f => floorNavTone(f) === 'active').map(f => f.level + 'F ' + f.name + ' 在做' + (f.steps?.lead ? '：' + f.steps.lead : '')),
     });
     const count = $('board-count');
     if (count) { const n = boardView.pins.length; count.hidden = !n; count.textContent = String(n); }
+  }
+  // What the board's 步骤 card of a floor shows: only plain words and states (the board draws them as they are).
+  function boardSteps(f) {
+    const st = f.steps;
+    if (!st || !Array.isArray(st.steps) || !st.steps.length || floorNavTone(f) === 'done') return null;
+    const sv = st.swarmView;
+    return { title: st.title || '', lead: st.lead || '', tuning: st.tuning || '',
+      swarm: sv ? (window.FloorSteps?.swarmBadge?.(sv) || '') + (sv.scope ? ' · ' + sv.scope : '') + (sv.summary ? '：' + sv.summary : '') : '',
+      steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, tag: s.tag || '', who: s.who || '', progressLabel: s.progressLabel || '' })) };
   }
   // 钉到白板: a small card flies from the message to the 白板 tab and lands there
   function pinToBoard(node, item) {
@@ -7529,7 +7540,8 @@
   // 换成一句话的命令（/team …）选了就发给总管；/board 直接打开白板
   // 命令后面逐级弹选项（/model 环节 → 模型、/stop 哪一层 …，slash-commands.js next）；选到带 send 的那一项就发
   window.Room.slashPicker(ui.input, { anchor: ui.composer,
-    floors: () => window.Room.targets(floorsData.floors, floorWord).filter(t => t.id).map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template })),
+    floors: () => window.Room.targets(floorsData.floors, floorWord).filter(t => t.id).map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template,
+      parts: (floorsData.floors || []).find(f => f.id === t.id)?.steps?.parts || [] })),   // 模块、章节、研究步骤：/model 模块2
     onPick: c => {
       if (c.kind === 'panel') { runPanelCommand(c.name); return; }
       if (c.kind !== 'say') return;   // 其余命令留在框里，下面接着弹它的选项，或等你接着写
