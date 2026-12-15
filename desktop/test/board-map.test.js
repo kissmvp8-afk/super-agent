@@ -177,3 +177,41 @@ test('the main area reads the map top-down: a title plate, a column per floor, s
   assert.ok(lay.edges.every(e => typeof e.d === 'string' && e.to), 'every branch has its own path and target');
   assert.equal(Board.columnLayout([], {}), null);
 });
+
+// 2026-12-15 用户：「还是太挤了……让用户一眼能看出来哪些在干活，哪些在蜂群，在做什么，还有什么等待，还有几步要做」「横着来放」，
+// 「缩小到一定程度细小模块自动隐藏，放大到一定程度再展示出来」
+test('the main area reads across: four numbers on top, a row per floor from done to to-do, a swarm framed, and three zoom levels', () => {
+  const tree = [{ key: 'a', label: '升温', state: 'doing' }, { key: 'b', label: '降温', state: 'todo' }];
+  const floors = [
+    { id: 'r', name: '2F 研究层', template: 'research', steps: { swarmLive: true, steps: [
+      { name: '定路线图', state: 'done' }, { name: '改配置', state: 'done' }, { name: '跑基线', state: 'done' }, { name: '看结果', state: 'done' },
+      { name: '试「温度」', state: 'doing', lane: 1, tree }, { name: '试「环境」', state: 'wait', lane: 2 },
+      { name: '挑最好的', state: 'todo' }, { name: '定下一轮', state: 'todo' }, { name: '写结论', state: 'todo' }, { name: '交接', state: 'todo' }] } },
+    { id: 'w', name: '3F 写作层', template: 'writing', steps: { steps: [{ name: '写引言', state: 'doing' }, { name: '等你看大纲', state: 'wait' }] } },
+  ];
+  assert.equal(Board.levelOf(0.4), 'far'); assert.equal(Board.levelOf(0.9), 'mid'); assert.equal(Board.levelOf(1.4), 'near');
+  const mid = Board.laneLayout(floors, {}, { level: 'mid' });
+  assert.deepEqual({ ...mid.tally, waitOn: undefined }, { working: 2, floors: 2, lanes: 1, swarmLanes: 2, wait: 2, left: 8, done: 4, total: 12, waitOn: undefined });
+  assert.deepEqual(mid.labels.map(l => l.text), ['做完了', '正在干活', '等你拍板', '还要做']);
+  const x = c => mid.labels.find(l => l.col === c).x;
+  assert.ok(x('done') < x('now') && x('now') < x('wait') && x('wait') < x('todo'), 'left to right in the order of the work');
+  const leaves = mid.nodes.filter(n => n.kind === 'leaf' && n.floor.id === 'r');
+  assert.deepEqual(leaves.map(l => l.step.name), ['跑基线', '看结果', '试「温度」', '试「环境」', '挑最好的', '定下一轮']);
+  assert.equal(leaves.length, 6, 'four done and four to-do keep two each, the rest stack into 「+N」');
+  assert.deepEqual(mid.nodes.filter(n => n.kind === 'pile').map(n => [n.of, n.pile]), [['done:r', 2], ['todo:r', 2]]);
+  assert.ok(leaves.filter(l => l.cell).every(l => l.x >= x('now') && l.x < x('wait')), 'the swarm\'s lanes sit together in 正在干活');
+  assert.equal(mid.bands.length, 1);
+  assert.ok(!mid.nodes.some(n => n.kind === 'sub'), 'branches folded into their summary at 标准');
+  const w = mid.nodes.find(n => n.kind === 'leaf' && n.step.name === '等你看大纲');
+  assert.ok(w.x === x('wait'));
+  const near = Board.laneLayout(floors, {}, { level: 'near' });
+  assert.deepEqual(near.nodes.filter(n => n.kind === 'sub').map(n => n.node.label), ['升温', '降温'], 'zoomed in, the branches open');
+  assert.ok(!near.nodes.some(n => n.kind === 'pile'), 'and the piles fan out');
+  const far = Board.laneLayout(floors, {}, { level: 'far' });
+  assert.deepEqual(far.nodes.map(n => n.kind), ['floor', 'track', 'floor', 'track'], 'zoomed out, a bar per floor and nothing small');
+  assert.equal(far.nodes[1].segs.length, 10);
+  assert.equal(far.nodes[1].on.name, '试「环境」', 'the bar says what waits for you first');
+  // the steps keep the order of the work in the page (the chat's list, the e2e tests read them in order)
+  const order = mid.nodes.filter(n => n.kind === 'leaf' && n.floor.id === 'r').map(n => Number(n.id.split(':')[2]));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
