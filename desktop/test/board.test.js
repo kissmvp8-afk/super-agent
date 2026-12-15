@@ -34,7 +34,7 @@ test('taking a card off forgets where it was; a broken store reads as an empty b
 test('places and zoom stay in range', () => {
   assert.deepEqual(Board.clamp(-20, 33.6), { x: 0, y: 34 });
   assert.equal(Board.zoomOf(9), 2.5);
-  assert.equal(Board.zoomOf(0.01), 0.4);
+  assert.equal(Board.zoomOf(0.01), 0.25);
   assert.equal(Board.zoomOf('x'), 1);
   const b = { pins: [], at: {} };
   assert.notDeepEqual(Board.placeOf(b, 'live:progress', 0), Board.placeOf(b, 'live:who', 1), 'the two live cards do not overlap');

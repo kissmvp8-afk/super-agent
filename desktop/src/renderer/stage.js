@@ -10,6 +10,8 @@
 // research:view、work:state、floors:document 的 peek（只读，不会新建文档）。上面这些纯函数在 test/stage.test.js 里测。
 (function () {
   const VIEWS = {
+    // 2026-12-15 用户：「这个白板应该是放在最显眼的位置的」：有层在干活就先看导图（board.js mapOnly，app.js ctx.drawMap）
+    map: { label: '白板', template: 'build', fc: 'var(--gold, var(--accent))' },
     lab: { label: '实验曲线', template: 'research', fc: 'var(--accent)' },
     paper: { label: '稿件', template: 'writing', fc: 'var(--pool-1)' },
     design: { label: '版本墙', template: 'build', fc: 'var(--accent)' },
@@ -48,6 +50,7 @@
       const wall = {id: 'design', floor: null, requests: []};
       if (designFirst(floors, designs, designHint)) out.unshift(wall); else out.push(wall);
     }
+    if (floors.some(f => f.state !== 'shell' && Array.isArray(f.steps?.steps) && f.steps.steps.length)) out.unshift({ id: 'map', floor: null, requests: [] });
     for (const v of out) v.requests = v.requests.filter((r, i, a) => a.indexOf(r) === i);
     return out;
   }
@@ -286,6 +289,10 @@
       if (list.length < 2) tabs.hidden = true;
     }
     function subline(v) {
+      if (v.id === 'map') {
+        const fl = (snap?.floors || []).filter(f => !f.virtual && f.state !== 'shell' && f.steps?.steps?.length), all = fl.flatMap(f => f.steps.steps);
+        return fl.length + ' 层在干活 · ' + all.filter(x => x.state === 'done').length + ' / ' + all.length + ' 步做完 · 点任何一格看它在干什么';
+      }
       if (v.id === 'lab' && data.lab) {
         const n = data.lab.length, running = data.lab.filter(l => l.live).length, asks = data.lab.filter(l => l.ask).length;
         return n + ' 条实验线' + (running ? '，' + running + ' 条在跑' : '') + (asks ? '，' + asks + ' 条等你定' : '');
@@ -328,6 +335,9 @@
       if (!snap || current() !== v) return;
       drawHead();
       body.classList.toggle('dw-body', v.id === 'design');
+      body.classList.toggle('map-body', v.id === 'map');
+      host.classList.toggle('on-map', v.id === 'map');
+      if (v.id === 'map') { ctx.drawMap && ctx.drawMap(body); return; }
       if (v.id !== 'design') body._dwClean?.();
       if (v.id === 'lab') lab.draw(body, data.lab || [], force);
       else if (v.id === 'build') caps.draw(body, data.build || []);

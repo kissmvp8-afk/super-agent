@@ -424,3 +424,15 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
    所以这张卡单独标出来（2026-12-15 用户截图：标题「写作层」下面是研究层的多方案分叉，看着像串层） */
 .stage-dock .fsteps::before { content: '你 @ 的层在做什么'; display: block; margin-bottom: 4px; font-size: var(--fs-2xs); letter-spacing: .08em; color: var(--muted); }
 .stage-dock .fsteps-floor { font-weight: 600; color: var(--text); }
+
+/* 白板导图作主区第一个视图（2026-12-15 用户：「白板应该放在最显眼的位置」）：导图铺满主区；@ 某层时它的步骤清单仍在导图上方，矮一点、可滚动 */
+.stage.on-map .stage-dock { max-height: 28vh; overflow: auto; }
+.stage-body.map-body { padding: 0; }
+.stage-map { position: relative; flex: 1 1 auto; min-height: 0; margin: 0 16px 16px; border-radius: var(--r-l); overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); background: color-mix(in srgb, var(--panel) 55%, transparent); }
+.stage-map-dock { position: absolute; right: 12px; bottom: 12px; z-index: 9; display: flex; gap: 4px; padding: 4px; border-radius: var(--r-pill);
+  background: var(--panel); box-shadow: var(--rim, none), var(--shadow-2, 0 4px 14px rgba(0,0,0,.12)); }
+.stage-map-act { padding: 3px 10px; border: 0; border-radius: var(--r-pill); background: transparent;
+  color: var(--text); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.stage-map-act:hover { background: color-mix(in srgb, var(--gold, var(--accent)) 12%, transparent); color: var(--gold, var(--accent)); }
+.stage-map-act:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

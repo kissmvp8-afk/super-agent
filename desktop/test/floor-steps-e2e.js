@@ -105,6 +105,10 @@ async function main() {
       // Its room member remains visible and invokes the same selectFloor action.
       const face = page.locator('#floor-nav .room-face.t-' + template);
       if ((await face.getAttribute('aria-pressed') === 'true') !== on) await face.click();
+      // (2026-12-15) the 白板 map is the main area's first view once a floor has steps, so 现场 floats over the step dock: fold it again
+      await page.waitForTimeout(600);
+      if (await page.locator('.shell > main.staged').count() && await page.locator('#side-building').isVisible()) await page.locator('#building-close').evaluate(b => b.click());
+      await page.waitForTimeout(600);
     };
     if (process.env.SUPER_AGENT_E2E_BEFORE) { await pick('research'); await shot('改前-项目页'); fs.rmSync(slow, { force: true }); return; }
 
@@ -148,11 +152,14 @@ async function main() {
     await boardCard.waitFor();
     await page.waitForTimeout(600);   // let it finish opening
     assert.equal(await page.locator('#board-full .wb-card.is-live').count(), 2, 'progress and who is working are always there');
+    // (2026-12-15) finished floors stay on the map, so the pinned card can start beyond the window's edge: see everything first
+    await page.locator('#board-fit').click();
     const before = await boardCard.boundingBox();
     await page.mouse.move(before.x + 40, before.y + 12); await page.mouse.down();
     await page.mouse.move(before.x + 240, before.y + 92, { steps: 6 }); await page.mouse.up();
     const after = await boardCard.boundingBox();
     assert.ok(after.x - before.x > 150 && after.y - before.y > 50, 'the card moved with the mouse');
+    await page.locator('#board-zoom').click();
     await page.locator('#board-in').click();
     assert.equal(await page.locator('#board-zoom').innerText(), '120%');
     await page.waitForFunction(() => /"s":1\.2/.test(Object.entries(localStorage).filter(([k]) => k.startsWith('board.')).map(([, v]) => v).join()), null, { timeout: 3000 });

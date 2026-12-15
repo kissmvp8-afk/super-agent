@@ -124,6 +124,11 @@
 .wb-node.is-swarm .wb-node-swarm { padding: 1px 8px; background: var(--swarm); color: var(--panel); font-weight: 600; }
 .wb-node.is-swarm .wb-node-swarm::before { content: '⬢ '; }
 @media (prefers-reduced-motion: no-preference) {
+  .wb-canvas.is-easing { transition: transform var(--motion-slow) var(--ease-out); }
+  /* 一步刚做完：亮一下（board.js grow） */
+  .wb-node.just-done { animation: wb-just-done var(--motion-draw) var(--ease-out) 1; }
+  @keyframes wb-just-done { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); scale: 1; } 40% { scale: 1.04; }
+    100% { box-shadow: 0 0 0 12px color-mix(in srgb, var(--ok) 0%, transparent); scale: 1; } }
   .wb-edge.swarm.live { animation: wb-swarm-flow var(--motion-flow) linear infinite; }
   @keyframes wb-swarm-flow { to { stroke-dashoffset: -22; } }
   .wb-node.is-lane.doing { animation: wb-lane-breathe var(--motion-tide) var(--ease-flow) infinite; }

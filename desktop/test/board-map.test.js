@@ -108,3 +108,54 @@ test('蜂群: the steps it runs side by side are marked, boxed together on the �
   assert.deepEqual(lay.edges.filter(e => e.swarm).map(e => e.live), [false, true, false]);
   assert.equal(lay.nodes.find(n => n.kind === 'floor').swarm, 3);
 });
+
+// 2026-12-15 用户：「白板应该放在最显眼的位置……点层显示这一层在干什么，点下几级显示具体在干什么，要做好可视化……建层或加模块的时候应该是自然生长的动画」
+const Detail = require('../src/renderer/board-detail.js');
+const Stage = require('../src/renderer/stage.js');
+
+test('the 白板 is the main area\'s first view as soon as a floor has steps', () => {
+  const floors = [{ id: 'b', template: 'build', state: 'active', requests: ['b1'], steps: { steps: [{ name: '写大纲', state: 'done' }] } }];
+  assert.equal(Stage.available(floors, [])[0].id, 'map');
+  assert.ok(!Stage.available([{ id: 'b', template: 'build', state: 'active', requests: [] }], []).some(v => v.id === 'map'), 'nothing to draw, no 白板 view');
+});
+
+test('every node and branch carries a key that stays the same when a step is put in before it, so the 导图 can grow the new one', () => {
+  const one = Board.mapLayout([floor('b', [{ name: '模块 1', part: 'module:0' }, { name: '放进项目' }])]);
+  const two = Board.mapLayout([floor('b', [{ name: '模块 1', part: 'module:0' }, { name: '模块 2', part: 'module:1' }, { name: '放进项目' }])]);
+  const keys = lay => lay.nodes.map(n => n.key);
+  const added = keys(two).filter(k => !keys(one).includes(k));
+  assert.deepEqual(added, ['f:b|module:1']);
+  const leaf = two.nodes.find(n => n.key === 'f:b|module:1');
+  assert.equal(leaf.parent, 'f:b');
+  assert.ok(two.edges.some(e => e.to === 'f:b|module:1'), 'its branch is found by the same key');
+  assert.ok(two.edges.every(e => e.to), 'every branch says where it goes');
+});
+
+test('the 详情 draws settings against the other lanes, rings and bars from plain numbers', () => {
+  assert.deepEqual(Detail.paramDiff([['horizon', 20], ['dt', 0.05]], [[['horizon', 10], ['dt', 0.05]], [['horizon', 10], ['dt', 0.05]]]),
+    [{ k: 'horizon', v: '20', diff: true, else: '10' }, { k: 'dt', v: '0.05', diff: false }]);
+  assert.deepEqual(Detail.paramDiff([['lr', 1]], []), [{ k: 'lr', v: '1', diff: false }], 'no other lanes, nothing to set apart');
+  const r = Detail.ringDash(3, 4, 10);
+  assert.equal(r.c, 62.83);
+  assert.equal(r.on, 47.12);
+  assert.equal(Detail.ringDash(5, 0, 10).on, 0);
+  const b = Detail.barSpan(0.49, 0.5);
+  assert.ok(b.v < b.t && b.t < 1);
+  assert.equal(Detail.barSpan(3, undefined).t, null);
+});
+
+test('the facts carry their numbers too, so the 详情 can draw them', () => {
+  const view = { stage: 'working', done: 0, total: 1, modules: [{ index: 0, name: 'A', state: 'waiting', files: ['a.js'], criteria: 3, passed: 2, round: 2, problems: ['负数'] }] };
+  const s = floorSteps({ template: 'build', rooms: [{ id: 'b1', text: 'x', running: true, view }] });
+  const m = s.steps.find(x => /^做模块/.test(x.name));
+  const data = Object.fromEntries(m.facts.map(f => [f.k, f.data]));
+  assert.deepEqual(data.文件, { kind: 'chips', items: ['a.js'] });
+  assert.deepEqual(data.验收, { kind: 'ratio', n: 2, of: 3, round: 2 });
+  assert.deepEqual(data.查出, { kind: 'list', items: ['负数'], bad: true });
+  const research = { status: 'running', confirmed: true, roadmap: { goal: 'g', thresholds: [] }, rounds: [{ n: 2, step: 'fork', fork: { children: [
+    { title: 'A', settings: { horizon: 20 }, seed: 7, done: true, verdict: [{ key: 'dist', label: '刹车距离', value: 0.49, target: 0.5, op: '<=', pass: true }] }] } }] };
+  const r = floorSteps({ template: 'research', rooms: [{ id: 'r1', text: 'x', research, running: true }] });
+  const lane = Object.fromEntries(r.steps[0].facts.map(f => [f.k, f.data]));
+  assert.deepEqual(lane.参数, { kind: 'pairs', items: [['horizon', '20']] });
+  assert.deepEqual(lane.结果, { kind: 'bars', items: [{ label: '刹车距离', value: 0.49, target: 0.5, op: '<=', pass: true }] });
+});
