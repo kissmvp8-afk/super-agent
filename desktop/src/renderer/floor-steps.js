@@ -298,6 +298,14 @@
           tune.textContent = s.tag;
           tune.title = '只给这一步的设定（/model、/effort）';
         } else tune?.remove();
+        // 研究层这一步具体做了什么（改了什么、参数、种子、结果）：名字下面一行小字，最多两条，全部在白板导图的详情里
+        let facts = li.querySelector('.fs-facts');
+        const fx = Array.isArray(s.facts) ? s.facts.filter(f => f && f.v).slice(0, 2) : [];
+        if (fx.length) {
+          if (!facts) { facts = Object.assign(document.createElement('span'), { className: 'fs-facts' }); li.querySelector('.fs-name').append(facts); }
+          facts.textContent = fx.map(f => f.k + '：' + f.v).join('　');
+          facts.title = (s.facts || []).map(f => f.k + '：' + (f.full || f.v)).join('\n');
+        } else facts?.remove();
         const when = timeWords(s, Date.now());
         li.querySelector('.fs-time').textContent = when;
         li.setAttribute('aria-label', s.name + '：' + WORDS[state] + (when ? '，' + when : '') + (s.tag ? '，指定了 ' + s.tag : '') + (s.fresh ? '，新加的步骤' : ''));

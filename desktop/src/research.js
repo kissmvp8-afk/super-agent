@@ -2133,6 +2133,7 @@ class Research extends FloorRuns {
           if (c.done || c.failed) continue;
           const s = this.get(c.id);
           const last = s?.rounds.at(-1);
+          if (last && last.n === r.n) Object.assign(c, fork.snapshot(last));   // what this plan changed so far, for the steps and the board
           if (!s) c.failed = '分支记录不见了';
           else if (last && last.n === r.n && last.step === 'decided') c.done = true;
           else if (this.running(c.id)) pending++;
@@ -2163,7 +2164,7 @@ class Research extends FloorRuns {
     const rounds = kids.filter(c => c.done).map(c => ({ c, round: this.get(c.id)?.rounds.at(-1) })).filter(x => x.round);
     for (const { c, round } of rounds) {
       const verdict = round.verdict || [];
-      Object.assign(c, { passed: Boolean(round.passed), met: verdict.filter(t => t.pass).length, total: verdict.length,
+      Object.assign(c, fork.snapshot(round), { passed: Boolean(round.passed), met: verdict.filter(t => t.pass).length, total: verdict.length,
         metrics: round.data?.metrics || null,
         // the judged numbers too (a summed per-seed threshold such as the lowest seed's return is not in data.metrics)
         verdict: verdict.map(t => ({ key: t.key, value: Number.isFinite(t.value) ? t.value : null, pass: Boolean(t.pass) })) });

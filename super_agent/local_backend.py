@@ -104,7 +104,9 @@ def handle(channel, request):
                             for rid in unstarted:
                                 latest = ledger.version(rid)
                                 listed = (latest or {}).get('outline', {}).get('modules') or []
-                                progress[rid]['modules'] = [{'index': n, 'name': str(m.get('name') or ''), 'state': 'planned'}
+                                progress[rid]['modules'] = [{'index': n, 'name': str(m.get('name') or ''), 'state': 'planned',
+                                                             'what': ' '.join(str(m.get('what') or '').split())[:200],
+                                                             'criteria': len(m.get('criteria') or [])}
                                                             for n, m in enumerate(listed[:200])]
                 for item in result:
                     rid = item['id']

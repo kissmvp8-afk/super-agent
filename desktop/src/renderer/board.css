@@ -33,7 +33,6 @@
 .wb.is-panning { cursor: grabbing; }
 .wb-canvas { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .wb-empty { position: absolute; left: 12px; width: 480px; top: 190px; margin: 0; font-size: var(--fs-xs); line-height: 1.7; color: var(--muted); text-align: center; }
-.wb-empty.below-steps { top: 790px; }
 
 .wb-card { position: absolute; display: grid; gap: 6px; padding: 10px 12px 12px; border-radius: var(--r-m); background: var(--panel);
   box-shadow: var(--rim), 0 1px 2px color-mix(in srgb, var(--text) 7%, transparent), 0 6px 16px -10px color-mix(in srgb, var(--text) 22%, transparent);
@@ -60,32 +59,71 @@
 .wb-who-row { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-who-row::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--wait); vertical-align: 1px; }
 
-/* 一层的步骤卡（2026-12-15）：每个模块 / 章节 / 研究步骤一行，状态点、谁在做、只给这一步的 /model /effort */
-.wb-card.is-steps::before { background: var(--floor-c, var(--ok)); }
-.wb-steps { display: grid; gap: 6px; font-size: var(--fs-xs); color: var(--ink-soft); }
-.wb-steps-lead { margin: 0; color: var(--text); line-height: 1.5; }
-.wb-steps-swarm { margin: 0; padding: 3px 8px; border-radius: var(--r-xs); background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); }
-.wb-steps-tune { margin: 0; color: var(--gold, var(--accent)); }
-.wb-steps-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.wb-step-row { display: grid; grid-template-columns: 10px minmax(0, 1fr); align-items: center; column-gap: 7px; row-gap: 2px; padding: 3px 4px;
-  border-radius: var(--r-xs); }
-.wb-step-row.doing { background: color-mix(in srgb, var(--wait) 10%, transparent); }
-.wb-step-row.wait, .wb-step-row.stuck { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.wb-step-dot { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--muted); box-sizing: border-box; }
-.wb-step-row.done .wb-step-dot { background: var(--ok); border-color: var(--ok); }
-.wb-step-row.doing .wb-step-dot { background: var(--wait); border-color: var(--wait); }
-.wb-step-row.wait .wb-step-dot, .wb-step-row.stuck .wb-step-dot { background: var(--accent); border-color: var(--accent); }
-.wb-step-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.wb-step-row.done .wb-step-name { color: var(--muted); }
-.wb-step-sub { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
-.wb-step-who { color: var(--muted); font-size: var(--fs-2xs, 11px); }
-.wb-step-tag { padding: 0 6px; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 45%, transparent); border-radius: 999px;
-  color: var(--gold, var(--accent)); font-size: var(--fs-2xs, 11px); white-space: nowrap; }
-.wb-step-row.more { display: block; color: var(--muted); padding-left: 21px; }
+/* 导图（2026-12-15 用户：「做成那种思维导图一样的形式吧，然后点开能看详情」）：项目 → 各层 → 每一步 → 这一步做了什么。
+   节点和连线跟着状态上色：做完 --ok，在做 --wait，等你/卡住 --accent，还没做 --muted。 */
+.wb-map { position: absolute; }
+.wb-map-lines { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.wb-edge { fill: none; stroke: color-mix(in srgb, var(--muted) 45%, transparent); stroke-width: 1.6; stroke-linecap: round; }
+.wb-edge.thin { stroke-width: 1; stroke-dasharray: 2 3; }
+.wb-edge.done { stroke: color-mix(in srgb, var(--ok) 70%, transparent); }
+.wb-edge.doing { stroke: var(--wait); stroke-width: 2; }
+.wb-edge.wait, .wb-edge.stuck { stroke: var(--accent); stroke-width: 2; }
+.wb-node { position: absolute; transform: translateY(-50%); display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 7px;
+  padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); border-radius: var(--r-m, 10px); background: var(--panel);
+  color: var(--text); font: inherit; font-size: var(--fs-xs); text-align: left; cursor: pointer; box-shadow: var(--rim, none);
+  transition: box-shadow var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), transform var(--motion-fast) var(--ease); }
+.wb-node:hover { border-color: color-mix(in srgb, var(--gold, var(--accent)) 50%, transparent); }
+.wb-node:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wb-node.is-open { border-color: var(--gold, var(--accent)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold, var(--accent)) 18%, transparent); }
+.wb-node > * { grid-column: 2; min-width: 0; }
+.wb-node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.wb-node-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-2xs, 11px); }
+.wb-node-tag { justify-self: start; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 45%, transparent); border-radius: 999px;
+  color: var(--gold, var(--accent)); font-size: var(--fs-2xs, 11px); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.wb-node-swarm { justify-self: start; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); font-size: var(--fs-2xs, 11px); }
+.wb-node-dot { grid-column: 1; grid-row: 1 / span 3; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); box-sizing: border-box; }
+.wb-node.done .wb-node-dot { background: var(--ok); border-color: var(--ok); }
+.wb-node.doing .wb-node-dot { background: var(--wait); border-color: var(--wait); }
+.wb-node.wait .wb-node-dot, .wb-node.stuck .wb-node-dot { background: var(--accent); border-color: var(--accent); }
+.wb-node.k-leaf.done .wb-node-name { color: var(--muted); }
+.wb-node.k-leaf.doing { border-color: color-mix(in srgb, var(--wait) 55%, transparent); }
+.wb-node.k-leaf.wait, .wb-node.k-leaf.stuck { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+/* 项目和各层：大一号，宋体标题，左边一道层色 */
+.wb-node.k-root { padding: 12px 14px; border-radius: var(--r-l, 14px); background: var(--ink, var(--text)); color: var(--panel); border-color: transparent; }
+.wb-node.k-root .wb-node-name { font-family: var(--serif, inherit); font-size: var(--fs-m, 15px); font-weight: 600; }
+.wb-node.k-root .wb-node-sub { color: color-mix(in srgb, var(--panel) 70%, transparent); }
+.wb-node.k-floor { padding: 9px 12px; border-left: 3px solid var(--floor-c, var(--gold, var(--accent))); }
+.wb-node.k-floor .wb-node-name { font-family: var(--serif, inherit); font-size: var(--fs-s); font-weight: 600; }
+.wb-node.k-more { cursor: default; color: var(--muted); border-style: dashed; background: transparent; box-shadow: none; }
+/* 这一步做了什么：小一号、无边框的批注 */
+.wb-node.k-fact { grid-template-columns: auto minmax(0, 1fr); padding: 3px 8px; border: 0; border-radius: var(--r-xs, 6px); box-shadow: none;
+  background: color-mix(in srgb, var(--panel) 70%, transparent); font-size: var(--fs-2xs, 11px); }
+.wb-node.k-fact > * { grid-column: auto; }
+.wb-fact-k { color: var(--gold, var(--accent)); font-weight: 600; white-space: nowrap; }
+.wb-fact-v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft, var(--text)); }
 @media (prefers-reduced-motion: no-preference) {
-  .wb-step-row.doing .wb-step-dot { animation: wb-step-pulse var(--motion-tide) var(--ease-flow) infinite; }
+  .wb-node.k-leaf.doing .wb-node-dot { animation: wb-step-pulse var(--motion-tide) var(--ease-flow) infinite; }
   @keyframes wb-step-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--wait) 25%, transparent); } }
+  .wb-detail:not([hidden]) { animation: wb-detail-in var(--motion-base) var(--ease-out) both; }
+  @keyframes wb-detail-in { from { opacity: 0; transform: translateY(4px) scale(.98); } }
 }
+/* 点开节点的详情：贴在节点旁边，跟着窗口不跟着缩放 */
+.wb-detail { position: absolute; z-index: 8; width: 300px; max-height: 70%; overflow: auto; padding: 12px 14px; border-radius: var(--r-l, 14px);
+  background: var(--panel); color: var(--text); box-shadow: var(--rim, none), var(--shadow-3, 0 8px 30px rgba(0,0,0,.18)); cursor: default; }
+.wb-detail-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.wb-detail-head b { flex: 1; min-width: 0; font-family: var(--serif, inherit); font-size: var(--fs-s); }
+.wb-detail-state { padding: 1px 7px; border-radius: 999px; font-size: var(--fs-2xs, 11px); background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
+.wb-detail-state.done { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+.wb-detail-state.doing { background: color-mix(in srgb, var(--wait) 16%, transparent); color: var(--wait); }
+.wb-detail-state.wait, .wb-detail-state.stuck { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.wb-detail-body { display: grid; gap: 7px; font-size: var(--fs-xs); line-height: 1.6; }
+.wb-detail-row { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); gap: 8px; }
+.wb-detail-k { color: var(--muted); }
+.wb-detail-v { overflow-wrap: anywhere; }
+.wb-detail-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.wb-detail-go { padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 50%, transparent); border-radius: 999px; background: transparent;
+  color: var(--gold, var(--accent)); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.wb-detail-go:hover { background: color-mix(in srgb, var(--gold, var(--accent)) 10%, transparent); }
 
 /* the 📌 on a message: shows when you are near it */
 .hub-msg.has-ava { position: relative; }

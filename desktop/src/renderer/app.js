@@ -1641,7 +1641,10 @@
   function renderBoard() {
     if (!state.project && boardFull) boardFull.hidden = true;
     if (!window.Board || !state.project) return;
-    if (!boardView) boardView = window.Board.mount($('board-slot'), { onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; }, onOpen: item => {
+    if (!boardView) boardView = window.Board.mount($('board-slot'), { onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; },
+      // 导图 详情「给这一步换模型」: the board closes, the chat box gets 「@层 /model 模块2 」 and the command picker goes on from there
+      onCommand: text => { closeBoard(); ui.input.value = text; ui.input.focus(); ui.input.setSelectionRange(text.length, text.length); ui.input.dispatchEvent(new Event('input', { bubbles: true })); },
+      onOpen: item => {
       closeBoard();
       const n = item.ref && ui.projectHub.querySelector('[data-id="' + CSS.escape(item.ref) + '"]');
       if (!n) { showToast('聊天里已经找不到这一条了'); return; }
@@ -1652,7 +1655,8 @@
     boardView.update(state.project.folder, {
       // each floor's step list (floor-steps.js), the same as 现场: modules / chapters / research steps, their tags and the swarm
       floors: [...floors].reverse().map(f => ({ id: f.id, name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template, tone: floorNavTone(f),
-        words: toneWords[floorNavTone(f)] || '', steps: boardSteps(f) })),
+        words: toneWords[floorNavTone(f)] || '', steps: boardSteps(f), token: window.Room?.floorToken?.(f) || '' })),
+      root: { name: state.project.name || '' },
       working: floors.filter(f => floorNavTone(f) === 'active').map(f => f.level + 'F ' + f.name + ' 在做' + (f.steps?.lead ? '：' + f.steps.lead : '')),
     });
     const count = $('board-count');
@@ -1663,9 +1667,11 @@
     const st = f.steps;
     if (!st || !Array.isArray(st.steps) || !st.steps.length || floorNavTone(f) === 'done') return null;
     const sv = st.swarmView;
-    return { title: st.title || '', lead: st.lead || '', tuning: st.tuning || '',
-      swarm: sv ? (window.FloorSteps?.swarmBadge?.(sv) || '') + (sv.scope ? ' · ' + sv.scope : '') + (sv.summary ? '：' + sv.summary : '') : '',
-      steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, tag: s.tag || '', who: s.who || '', progressLabel: s.progressLabel || '' })) };
+    const badge = sv ? window.FloorSteps?.swarmBadge?.(sv) || '' : '';
+    return { title: st.title || '', lead: st.lead || '', tuning: st.tuning || '', about: Array.isArray(st.about) ? st.about : [],
+      swarm: sv ? badge + (sv.scope ? ' · ' + sv.scope : '') + (sv.summary ? '：' + sv.summary : '') : '', swarmShort: badge,
+      steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, value: s.value || '', tag: s.tag || '', who: s.who || '',
+        progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null })) };
   }
   // 钉到白板: a small card flies from the message to the 白板 tab and lands there
   function pinToBoard(node, item) {
