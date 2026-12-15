@@ -27,6 +27,12 @@ function readableName(key) {
     const group = passing[1] ? (GROUPS.has(passing[1].toLowerCase()) ? WORDS[passing[1].toLowerCase()] : null) : '';
     if (group !== null) return group + '达到 ' + passing[2] + ' 的种子数';
   }
+  // 「default_seeds_completed」: how many seeds finished -> 「默认组完成的种子数」 (7th CartPole run)
+  const done = /^(?:([a-z0-9]+)_)?(seeds?|runs?|episodes?|trials?)_(?:completed|complete|done|finished)$/i.exec(String(key || ''));
+  if (done && (!done[1] || GROUPS.has(done[1].toLowerCase()))) {
+    const what = { seed: '种子', run: '运行', episode: '回合', trial: '试验' }[done[2].toLowerCase().replace(/s$/, '')];
+    return (done[1] ? WORDS[done[1].toLowerCase()] : '') + '完成的' + what + '数';
+  }
   // 「default_max_env_steps」 is the step budget the run was allowed: 「默认组环境步数上限」
   const budget = /^(?:([a-z0-9]+)_)?max_(env_)?steps$/i.exec(String(key || ''));
   if (budget && (!budget[1] || GROUPS.has(budget[1].toLowerCase())))
@@ -50,4 +56,39 @@ function groupsOfKeys(keys) {
   const found = [...new Set((keys || []).map(k => String(k).split(/[_\-.]/)[0].toLowerCase()).filter(g => GROUPS.has(g)))];
   return found.length >= 2 ? found.slice(0, 8) : [];
 }
-module.exports = { readableName, unitOf, groupsOfKeys };
+// The groups a plan compares, read off its own words when neither the roadmap nor two gate keys name them (7th CartPole run: the
+// project card said 「SB3 默认超参数」 and 「RL Zoo 调优超参数」, the only gate was zoo_min_seed_return, and 「计划要测哪些组」 stayed
+// empty). Only a sentence that compares (对比、比较、相比、vs) is read; each side becomes one short name: a group already seen in
+// the metric keys, else a group word written in Latin letters (zoo, baseline), else the role it names in Chinese (默认 -> default).
+const ROLES = [[/默认|缺省|原始/, 'default'], [/基线|基准/, 'baseline'], [/对照/, 'control'], [/调优|调参|优化后|调好/, 'tuned'],
+  [/处理组|实验组/, 'treatment'], [/本方法|我们的方法|新方法/, 'ours']];
+const ALGORITHMS = new Set(['ppo', 'dqn', 'a2c', 'sac', 'td3']);
+function groupsOfText(text, keys = []) {
+  const known = [...new Set((keys || []).map(k => String(k).split(/[_\-.]/)[0].toLowerCase()).filter(g => GROUPS.has(g)))];
+  const side = (phrase) => {
+    const words = (phrase.toLowerCase().match(/[a-z][a-z0-9]*/g) || []).filter(w => GROUPS.has(w));
+    return words.find(w => known.includes(w)) || words.find(w => !ALGORITHMS.has(w))
+      || ROLES.find(([re]) => re.test(phrase))?.[1] || words[0] || null;
+  };
+  const out = [];
+  for (const clause of String(text || '').split(/[，,；;。\n！？!?]/)) {
+    if (!/对比|比较|相比|\bvs\.?(?![a-z])|versus/i.test(clause)) continue;
+    const names = clause.split(/对比|比较|相比|\bvs\.?(?![a-z])|versus|与|和|及|、/i).map(x => x.trim()).filter(Boolean).map(side).filter(Boolean);
+    for (const n of names) if (!out.includes(n)) out.push(n);
+    if (out.length >= 2) break;
+  }
+  return out.length >= 2 ? out.slice(0, 8) : [];
+}
+// Readable names for the curves a research floor drew (7th CartPole run: the research page titled its two plots
+// 「default_train_return」「zoo_train_return」): the script's own label, else readableName; a key with neither keeps no entry.
+function curveLabels(rounds) {
+  const out = {};
+  for (const r of Array.isArray(rounds) ? rounds : [])
+    for (const k of Object.keys(r?.data?.curves || {})) {
+      if (out[k]) continue;
+      const label = (rounds.find((x) => x?.data?.labels?.[k]?.label)?.data.labels[k].label) || readableName(k);
+      if (label) out[k] = String(label).slice(0, 60);
+    }
+  return out;
+}
+module.exports = { readableName, unitOf, groupsOfKeys, groupsOfText, curveLabels };

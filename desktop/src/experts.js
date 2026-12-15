@@ -13,7 +13,7 @@ const hash = (value) => createHash('sha256').update(String(value)).digest('hex')
 const checklist = (level, text, rule) => ({ level, text, rule });
 const guides = require('./guide-experts');
 const { RESEARCH_EXPERT_SEEDS } = require('./research-experts-seeds');
-const { mentions, adviceApplies } = require('./expert-triggers');
+const { mentions, adviceApplies, mustApplies } = require('./expert-triggers');
 const SEEDS = [
   ...guides.seeds,
   ...RESEARCH_EXPERT_SEEDS,
@@ -347,10 +347,12 @@ class Experts {
     // knowledge tied to a situation (human subjects, submission…) is left out where that situation is not in play, as in inspect.
     const applies = (text) => adviceApplies(text, { goal, template });
     // a piece of knowledge the goal itself names (「Prompt Injection」) is in play whatever its situation
-    const tokens = [...new Set(String(goal || '').toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}|[\u4e00-\u9fff]{2,}/g) || [])];
-    const named = (text) => tokens.some((w) => String(text || '').toLowerCase().includes(w));
+    // (7th CartPole run) short tokens (「rl」「sb3」) matched inside unrelated words and let the Helsinki and IACUC notes back in:
+    // a word of the goal names a piece of knowledge only when it is long enough to mean something and stands as a word there.
+    const tokens = [...new Set(String(goal || '').toLowerCase().match(/[a-z][a-z0-9_-]{3,}|[\u4e00-\u9fff]{4,}/g) || [])];
+    const named = (text) => tokens.some((w) => mentions(String(text || '').toLowerCase(), w));
     const shown = list
-      .map((p) => ({ p, checks: p.checks.filter((c) => c.level === 'must' || applies(c.text)),
+      .map((p) => ({ p, checks: p.checks.filter((c) => c.level === 'must' ? mustApplies(c.text, { goal, template }) : applies(c.text)),
         knowledge: selectKnowledge((p.knowledge || []).filter((k) => applies(k.text) || named(k.text)), goal) }))
       .filter(({ checks, knowledge }) => checks.length || knowledge.length);
     if (!shown.length) return '';
@@ -389,6 +391,8 @@ class Experts {
       for (const c of p.checks) {
         const id = p.id + '.' + hash(c.text),
           reply = Array.isArray(checks) && checks.find((a) => a?.id === id);
+        // a must about a topic the project does not touch (an IRB number for a simulation) is not shown, so it is not asked either
+        if (c.level === 'must' && !mustApplies(c.text, { goal, template })) continue;
         const result = measured(c.rule, evidence);
         if (result === true || (result === null && reply?.pass === true && typeof reply.note === 'string' && reply.note.trim()))
           continue;

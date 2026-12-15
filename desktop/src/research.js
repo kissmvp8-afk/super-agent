@@ -133,7 +133,9 @@ function parseRoadmap(output) {
   return normalizeRoadmap(between(output, MARKS.roadmap));
 }
 
-function normalizeRoadmap(v) {
+// context.text: the project's own words (the goal, the project card, the survey's recommendations), read for the groups the plan
+// compares when the roadmap and its gates do not name them.
+function normalizeRoadmap(v, context = {}) {
   if (!v || typeof v !== 'object') throw new ResearchError('路线图的格式不对');
   const thresholds = (Array.isArray(v.thresholds) ? v.thresholds : []).slice(0, 6).map(threshold);
   if (!thresholds.length && !v.optimization) throw new ResearchError('路线图里没有指标门槛');
@@ -143,6 +145,9 @@ function normalizeRoadmap(v) {
   // (6th CartPole run) the roadmap gave no groups although every gate named one (default_…, zoo_…): read them off the keys
   let groups = groupsOf(v.groups);
   if (!groups.length) groups = require('./metric-names').groupsOfKeys(thresholds.map(t => t.key));
+  // (7th CartPole run) one gate (zoo_…) and no groups in the roadmap: the project card's 「SB3 默认」对比「RL Zoo 调优」 names them
+  if (!groups.length) groups = require('./metric-names').groupsOfText([v.goal, v.hypothesis?.claim, v.notes, context.text].filter(x => typeof x === 'string').join('\n'),
+    [...thresholds.map(t => t.key), v.optimization?.key].filter(Boolean));
   // Questionnaires, wet labs and hand measurements: no commands, each round waits for the person to enter a batch (research-records.js).
   const manual = v.collection === 'manual';
   if (manual && !thresholds.length) throw new ResearchError('实测录入的路线图要有指标门槛');
@@ -290,16 +295,54 @@ function isImproving(state) {
 // The round's own run as trials: one per seed when the run trained several seeds itself (data.seedRuns), else the one run.
 // (6th CartPole run) the gate was 「default_min_seed_return」 (the worst of five seeds), the seeds' own rows had 「default_return」:
 // the statistics stayed at one number. The per-seed metric a summary stands on is the same name without the summary words.
-const SUMMARY_WORDS = new Set(['min', 'max', 'mean', 'avg', 'average', 'median', 'worst', 'best', 'seed', 'seeds', 'over', 'across', 'per']);
-function perSeedKey(key, trials) {
+const SUMMARY_WORDS = new Set(['min', 'max', 'mean', 'avg', 'average', 'median', 'worst', 'best', 'lowest', 'highest', 'seed', 'seeds', 'over', 'across', 'per']);
+// (7th CartPole run) the gate 「zoo_min_seed_return」 had no 「zoo_return」 under it: the seeds' own rows said 「zoo_eval_mean」. The
+// summary's own value then tells which per-seed metric it was taken from: the one of the same group whose minimum (maximum, mean,
+// median, as the key says) over the seeds is that value. Counts, budgets and spreads are never the metric a gate summed up.
+const AGGREGATES = { min: 'min', worst: 'min', lowest: 'min', max: 'max', best: 'max', highest: 'max', mean: 'mean', avg: 'mean', average: 'mean', median: 'median' };
+const NOT_PER_SEED = /(^|_)(std|sd|var|sem|ci|ci95|count|completed|done|steps|seconds|time|passing|n)(_|$)/i;
+function aggregate(how, xs) {
+  if (how === 'min') return Math.min(...xs);
+  if (how === 'max') return Math.max(...xs);
+  if (how === 'mean') return xs.reduce((a, b) => a + b, 0) / xs.length;
+  const sorted = [...xs].sort((a, b) => a - b), mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+function perSeedKey(key, trials, value) {
   const parts = String(key).split('_');
   const bare = parts.filter(p => !SUMMARY_WORDS.has(p.toLowerCase())).join('_');
   if (!bare || bare === key) return null;
   const has = k => trials.filter(tr => Number.isFinite(tr.metrics?.[k])).length >= 2;
   if (has(bare)) return bare;
   const [first, last] = [parts[0], parts.at(-1)];
-  const near = [...new Set(trials.flatMap(tr => Object.keys(tr.metrics || {})))].filter(k => k.startsWith(first + '_') && k.endsWith('_' + last) && has(k));
+  const keys = [...new Set(trials.flatMap(tr => Object.keys(tr.metrics || {})))].filter(k => k !== key && has(k));
+  // a training-curve number never stands in for a gate that is not about training
+  const train = /(^|_)train(ing)?(_|$)/i;
+  const near = keys.filter(k => k.startsWith(first + '_') && k.endsWith('_' + last) && (train.test(key) || !train.test(k)));
+  const how = parts.map(p => AGGREGATES[p.toLowerCase()]).find(Boolean);
+  if (how && Number.isFinite(value)) {
+    // the same group's keys (or every key when the summary names no group of a sibling), never a count or a spread
+    const group = keys.filter(k => k.startsWith(first + '_'));
+    const pool = (group.length ? group : keys).filter(k => !NOT_PER_SEED.test(k));
+    const close = k => {
+      const got = aggregate(how, trials.map(tr => tr.metrics?.[k]).filter(Number.isFinite));
+      // a script that rounds its numbers to two decimals still matches
+      return Math.abs(got - value) <= Math.max(1e-6 * Math.abs(value), 0.0051);
+    };
+    const hits = pool.filter(close);
+    // several per-seed metrics give the same value (an eval mean and a return written twice): the evaluation one, then the first
+    if (hits.length) return hits.find(k => /(^|_)eval/.test(k)) || hits[0];
+  }
   return near.length === 1 ? near[0] : null;
+}
+// In words, for the statistics, the critique and the paper: which per-seed metric a summary gate was taken from, and how.
+const HOW_WORDS = { min: '最小值', max: '最大值', mean: '平均值', median: '中位数' };
+function perSeedNote(key, under, seeds) {
+  const how = String(key).split('_').map(p => AGGREGATES[p.toLowerCase()]).find(Boolean);
+  const { readableName } = require('./metric-names');
+  const name = k => readableName(k) || k;
+  return name(key) + '是 ' + seeds + ' 个种子各自的' + name(under) + '取' + (HOW_WORDS[how] || '汇总') + '得出；下面的均值、标准差和置信区间按这 '
+    + seeds + ' 个逐种子数值算';
 }
 function ownTrials(round) {
   if (!round?.data?.metrics) return [];
@@ -649,7 +692,7 @@ class Research extends FloorRuns {
       availableProtocols: registry.matchGoal(state.goal).map(registry.metadata), ask, quote, envelopeActive: envelopeOk, envelopeRoundMax: bound?.roundMax ?? null, running: this.running(request), next, best: top ? top.n : null,
       // Ending is offered whenever the floor is paused with a finished round to hand over; _finish still checks the review.
       canEnd: state.status !== 'done' && !state.publicationPending && state.rounds.some(r => r.step === 'decided' && r.verdict),
-      machineInfo: machine, machines: this.machineStore.list(), who,
+      machineInfo: machine, machines: this.machineStore.list(), who, curveLabels: require('./metric-names').curveLabels(state.rounds),
       steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS, recordKinds: records.KINDS };
   }
 
@@ -1583,7 +1626,9 @@ class Research extends FloorRuns {
       }
       const { output, provider,model,substitution,receipts,choices } = got;
       const raw = between(output, MARKS.roadmap);
-      const roadmap = normalizeRoadmap(raw);
+      const flat = (x, depth = 0) => typeof x === 'string' ? x : x && typeof x === 'object' && depth < 3 ? Object.values(x).map(y => flat(y, depth + 1)).join('\n') : '';
+      const survey = (this.surveyDesign?.(state.folder, state.request) || []).map(n => flat([n.framing, n.brief]));
+      const roadmap = normalizeRoadmap(raw, { text: [state.goal, state.stairs, ...survey].filter(x => typeof x === 'string').join('\n').slice(0, 6000) });
       if(raw.checkpoint) roadmap.checkpoint=require('./model-files').checkpoint(raw.checkpoint);
       if(raw.expectsCheckpoint===true) roadmap.expectsCheckpoint=true;
       Object.assign(roadmap,this.manager?.roomMeta?.(state,raw));
@@ -2415,9 +2460,10 @@ class Research extends FloorRuns {
       // A metric the script summed up over the seeds it ran (a minimum or a mean over seeds) is in the round's metrics but in no
       // seed's own row: it is one number standing for all those seeds, not one seed.
       const summed = !r.record && Number.isFinite(r.data?.metrics?.[k]) && !trials.some(tr => Number.isFinite(tr.metrics?.[k]));
-      const under = summed ? perSeedKey(k, trials) : null;
+      const under = summed ? perSeedKey(k, trials, r.data.metrics[k]) : null;
       if (under) {
-        byMetric[k] = { ...protocol.checkStatisticalSoundness(trials.map(tr => ({ seed: tr.seed, [k]: tr.metrics?.[under] })), { metric: k }), perSeedOf: under };
+        const st = protocol.checkStatisticalSoundness(trials.map(tr => ({ seed: tr.seed, [k]: tr.metrics?.[under] })), { metric: k });
+        byMetric[k] = { ...st, perSeedOf: under, value: r.data.metrics[k], note: perSeedNote(k, under, st.uniqueSeeds) };
         continue;
       }
       const rows = summed ? [{ seed: r.trace?.seed, metrics: { [k]: r.data.metrics[k] } }] : trials;
@@ -2429,6 +2475,15 @@ class Research extends FloorRuns {
         train: tr.metrics?.['train_' + k],
         eval: tr.metrics?.['train_' + k] == null ? undefined : tr.metrics?.['val_' + k] ?? tr.metrics?.['eval_' + k] ?? tr.metrics?.[k],
       })), { metric: k, declaredSeeds });
+      // the seeds did write their own rows, only none of them is the metric this summary was taken from: say that, not 「没有每个
+      // 种子各自的数值」, and count the seeds that ran (7th CartPole run: seeds 0–4 were counted as 0)
+      const ran = summed && r.data?.seedRuns?.length > 1 ? r.data.seedRuns.filter(x => Number.isInteger(x?.seed)).length : 0;
+      if (ran > 1) {
+        const st = byMetric[k];
+        st.seedsRun = ran;
+        st.warnings = st.warnings.map(w => /没有每个种子各自的数值/.test(w)
+          ? '这个指标是 ' + ran + ' 个种子汇总后的一个数；每个种子写了自己的结果，但看不出它由其中哪个指标得出，算不出它的方差和置信区间（评估脚本逐种子写出同名指标即可）' : w);
+      }
     }
     if (metric) {
       r.statistics = byMetric[metric];
@@ -2446,8 +2501,9 @@ class Research extends FloorRuns {
         // a metric only reported summed over the seeds (in no seed's own row) still counts as the round's one number
         const own = (round, vals) => vals.length || !Number.isFinite(round.data?.metrics?.[t.key]) ? vals : [round.data.metrics[t.key]];
         // a summary gate compares the seeds' own values when both rounds wrote them (perSeedKey)
-        const bKey = perSeedKey(t.key, baseTrials) && !baseTrials.some(x => Number.isFinite(x.metrics?.[t.key])) ? perSeedKey(t.key, baseTrials) : t.key;
-        const tKey = perSeedKey(t.key, trials) && !trials.some(x => Number.isFinite(x.metrics?.[t.key])) ? perSeedKey(t.key, trials) : t.key;
+        const underOf = (round, list) => list.some(x => Number.isFinite(x.metrics?.[t.key])) ? null : perSeedKey(t.key, list, round.data?.metrics?.[t.key]);
+        const bKey = underOf(baseRound, baseTrials) || t.key;
+        const tKey = underOf(r, trials) || t.key;
         const same = bKey === tKey;
         const bVals = own(baseRound, protocol.independentValues(baseTrials, same ? bKey : t.key));
         const tVals = own(r, protocol.independentValues(trials, same ? tKey : t.key));

@@ -396,10 +396,33 @@ function texBody(body, data, escape = tex) {
     })
     .join('');
 }
+// (7th CartPole run) the results table listed 「平均回报」 and 「平均评估」, 「每组完成的种子数」 and 「默认组完成的种子数」: the
+// script wrote one number under two names. A metric is left out when another one of the same group (the first part of the key, a
+// group word or none) has the same value in every round, keeping a gated one, then one with a readable name, then the first.
+// A metric naming no group is also left out when every group has a metric with its values (「每组完成的种子数」 = 5 = 5).
+function distinctKeys(exp) {
+  const { readableName, groupsOfKeys } = require('./metric-names');
+  const keys = [...new Set(exp.rounds.flatMap((r) => Object.keys(r.metrics || {})))];
+  const groups = groupsOfKeys(keys);
+  const groupOf = (k) => groups.find((g) => k.toLowerCase().startsWith(g + '_')) || '';
+  const same = (a, b) => exp.rounds.every((r) => {
+    const x = r.metrics?.[a], y = r.metrics?.[b];
+    if (!Number.isFinite(x) && !Number.isFinite(y)) return true;
+    return Number.isFinite(x) && Number.isFinite(y) && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x));
+  }) && exp.rounds.some((r) => Number.isFinite(r.metrics?.[a]));
+  const rank = (k) => (exp.thresholds.some((t) => t.key === k) ? 0 : readableName(k) || exp.rounds.some((r) => r.labels?.[k]) ? 1 : 2);
+  const kept = [];
+  for (const k of [...keys].sort((a, b) => rank(a) - rank(b) || keys.indexOf(a) - keys.indexOf(b))) {
+    if (rank(k) > 0 && kept.some((o) => groupOf(o) === groupOf(k) && same(o, k))) continue;
+    if (rank(k) > 0 && !groupOf(k) && groups.length >= 2 && groups.every((g) => kept.some((o) => groupOf(o) === g && same(o, k)))) continue;
+    kept.push(k);
+  }
+  return keys.filter((k) => kept.includes(k));
+}
 function tables(exp, escape, many = true) {
   // (6th CartPole run) 「### 研究层」 in the paper: one experiment's table is just the results; the room name only tells several apart
   const title = many ? exp.name : '实验结果',
-    keys = [...new Set(exp.rounds.flatMap((r) => Object.keys(r.metrics)))];
+    keys = distinctKeys(exp);
   const md = [],
     latex = [];
   // Find best value per metric according to threshold direction (<= lower is better, >= higher is better)
@@ -964,4 +987,4 @@ function preflightManuscript(s, files = null) {
   return { ok: warnings.length === 0, format, wordCount, estimatedPages, pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
 }
 
-module.exports = { ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip, preflightManuscript, bib };
+module.exports = { ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };
