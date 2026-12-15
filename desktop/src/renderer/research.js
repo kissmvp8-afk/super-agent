@@ -559,6 +559,7 @@
       else marks.append(el('span', 'muted', v.stepWords[r.step] || r.step));
       if (r.n === v.best) marks.append(el('span', 'rs-best', '目前最好'));
       if (r.seedOnly) marks.append(el('span', 'muted', '换种子重跑，不比优劣'));
+      if (r.forkLines?.length) marks.append(el('span', 'muted', '同时试了 ' + (r.forkLines.length + 1) + ' 个方案，展开看其余'));
       head.append(marks);
       head.addEventListener('click', () => { if (open) openRounds.delete(r.n); else openRounds.add(r.n); render(); });
       card.append(head);
@@ -567,6 +568,7 @@
       const part = (title, text, who) => { if (!text) return; const p = el('div', 'rs-part'); p.append(el('div', 'rs-label', title + (who ? ' · ' + nameOf(who) : '')), el('p', '', text)); body.append(p); };
       part('这一轮试什么', r.plan?.what || r.title);
       if (r.change) part('实验准备', r.change.summary, r.change.by);
+      if (r.forkLines?.length) part('同一轮同时试的其他方案（没采用）', r.forkLines.join('\n'));
       if (r.record) part('实测记录 ' + r.record.id, (({ survey: '问卷', wetlab: '湿实验', manual: '人工测量', field: '现场观测' })[r.record.kind] || '实测') + ' · '
         + r.record.units + ' 个独立样本' + (r.record.file ? ' · ' + r.record.file : '') + (r.record.groups ? ' · 分组 ' + r.record.groups.join(' / ') : '')
         + (r.record.ignored ? ' · 没用到的列：' + r.record.ignored.join('、') : '') + (r.record.note ? '\n' + r.record.note : ''));

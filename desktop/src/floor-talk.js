@@ -11,7 +11,9 @@ const { COORD_START, COORD_END, parseCoordinatorOutput } = require('./coordinato
 
 const leadKind = template => (template === 'research' || template === 'survey' ? 'research' : 'plan');
 
-function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = null, folder = null }) {
+function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = null, folder = null, level = null }) {
+  // (9th CartPole run) floors.floor() has no level, so the prompt read 「（ 楼）」: the caller passes it, and with none nothing is said
+  const at = Number.isInteger(level ?? floor.level) ? '（' + (level ?? floor.level) + ' 楼）' : '';
   const rooms = (view?.rooms || []).slice(-12).map(r => '- [' + r.id + '] ' + r.text.slice(0, 120) + '：' + (r.need?.words || r.words || ''));
   const steps = view?.steps ? (view.steps.title + '：' + view.steps.steps.map(s => s.name + '（' + ({ done: '已完成', doing: '在做', wait: '等用户', stuck: '卡住', todo: '未开始' }[s.state] || s.state) + '）').join('，')) : '';
   const chat = roomLog && folder ? roomLog.recent(folder, { to: 'floor:' + floor.id, limit: 60 }).filter(m => !['ticket', 'joint'].includes(m.kind)) : floor.chat || [];
@@ -19,7 +21,7 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
   const isOps = floor.template === 'ops';
   const latestReport = isOps ? floor.routine?.reports?.at(-1) : null;
   return [
-    `你是项目「${projectName}」里「${floor.name}」（${floor.level || ''} 楼）这一层拍板的 AI。用户现在直接在这一层跟你说话，没有经过项目总管。`,
+    `你是项目「${projectName}」里「${floor.name}」${at}这一层拍板的 AI。用户现在直接在这一层跟你说话，没有经过项目总管。`,
     isOps
       ? '这一层是例行运营巡检层（没有需求工单），只管回答巡检进度、最近简报或确认重点。action 只能选 "answer"，用大白话简短回答（2-4 句）。'
       : '只管这一层的事，用大白话简短回答（2-4 句）。从下面三种动作里选一个：',

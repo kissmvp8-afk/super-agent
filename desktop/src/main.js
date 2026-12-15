@@ -60,6 +60,8 @@ const ideaActions = require('./idea-actions');
 const guideExperts = require('./guide-experts');
 const { districtInquiry } = require('./floor-mail');
 const floorTalk = require('./floor-talk');
+// a floor's level (1F, 2F…) as floors.list numbers them; floors.floor() returns the stored floor, which has none
+const floorLevel = (folder, f) => { try { return building.floors.list(folder).find(x => x.id === f.id)?.level ?? null; } catch { return null; } };
 const { MonthlyBudget } = require('./budget');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
@@ -3258,7 +3260,8 @@ function registerActions() {
     for (const id of new Set(ids)) { swarmStore.set(id, n); noteQuotaStart(id); }   // 额度消耗从这里算起 (swarmUsageOf)
     if (ids.length) send('floors:changed', { folder, request: ids[0] });
     const all = ids.length ? await callIn(folder, 'request.list', { all: true }).catch(() => []) : [];
-    const titles = ids.map(id => String(all.find(r => r.id === id)?.text || '这件事').replace(/\s+/g, ' ').slice(0, 30));
+    // (9th CartPole run) cut at a clause end, never inside a quote
+    const titles = ids.map(id => require('./text-cut').clause(String(all.find(r => r.id === id)?.text || '这件事').split('\n')[0], 30));
     swarmSay(folder, swarmPlan.words({ titles, n, note, cap: projectStore.get(folder).pacing.maxParallel, why }));
     for (const id of ids) tellPhone('requests', id);
   }
@@ -3930,7 +3933,7 @@ function registerActions() {
         try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
         if (job) {
           doing.say('正在请这一层的 AI 回你');
-          const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view: null, open: [], userMessage: cleanText, roomLog: projectStore.roomLog, folder });
+          const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view: null, open: [], userMessage: cleanText, roomLog: projectStore.roomLog, folder });
           const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
             const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 例行对话',
               ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: 90000 });
@@ -3960,7 +3963,7 @@ function registerActions() {
     try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
     if (job) {
       doing.say('正在请这一层的 AI 回你');
-      const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view, open, userMessage: cleanText, roomLog: projectStore.roomLog, folder });
+      const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, userMessage: cleanText, roomLog: projectStore.roomLog, folder });
       const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
         const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话',
           ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: 90000 });

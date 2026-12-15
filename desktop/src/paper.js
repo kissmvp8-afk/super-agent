@@ -77,7 +77,7 @@ function evidence(floors, folder, id, research) {
   const sources = [],
     experiments = [],
     facts = {}, prose = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [], methods = [], researchNotes = [];
-  const ablations = [], plans = [], settingFacts = [];
+  const ablations = [], plans = [], settingFacts = [], forkFacts = [];
   let factNumber = 0;
   const many = new Set(researchRequests(floors, folder, id)).size > 1;
   // text is what the writer and the checks read (which experiment, which round, which metric); words, when given, is how the
@@ -149,6 +149,8 @@ function evidence(floors, folder, id, research) {
           ...(r.seedOnly ? { seedOnly: true } : {}),
           ...(r.statistics ? { statistics: r.statistics } : {}),
           ...(r.statisticsByMetric ? { statisticsByMetric: r.statisticsByMetric } : {}),
+          // (9th CartPole run) the plans tried in the same round and not taken: only the swarm card knew them
+          ...(r.fork?.children?.length ? { alternatives: require('./research-fork').alternatives(r, require('./research-report').primaryMetric(state)) } : {}),
         }));
       if (!rounds.length) continue;
       const name = experimentName(item.name, state.goal, many);
@@ -156,6 +158,17 @@ function evidence(floors, folder, id, research) {
       // The set-up of the last accepted round, as its evaluation script reported it: cited in the method section like any
       // measurement, numbered after every older fact so the chapters already written keep their F numbers.
       const setUp = [...state.rounds].reverse().find(r => rounds.some(x => x.n === r.n) && r.data?.settings);
+      // the plans not taken, by their main number: numbered after every other fact (settings included), so chapters already written
+      // keep their F numbers
+      const metric = require('./research-report').primaryMetric(state);
+      for (const r of rounds)
+        for (const alt of r.alternatives || []) {
+          if (alt.value == null || !metric) continue;
+          const unit = require('./metric-names').unitOf(metric.unit || '', metric.label);
+          const words = '第 ' + r.n + ' 轮同时试的方案「' + alt.title.slice(0, 60) + '」（未采用）的' + metric.label + '为 ' + alt.value + unit;
+          forkFacts.push([name + words, { type: 'measurement', request: req, round: r.n, key: metric.key, unit, scope: '同轮未采用方案', origin: 'machine',
+            alternative: alt.title.slice(0, 60) }, (many ? name : '') + words]);
+        }
       for (const [key, v] of Object.entries(setUp?.data.settings || {}))
         settingFacts.push([name + '的实验设定：' + (v.label || key) + '为 ' + v.value + (v.unit || ''),
           { type: 'setting', request: req, round: setUp.n, key, unit: v.unit || '', scope: '实验设定', origin: 'machine' },
@@ -236,6 +249,7 @@ function evidence(floors, folder, id, research) {
     ablations.push({ request: req, primaryKey: plan.primaryKey, rows, missing: table.missing });
   }
   for (const [text, info, words] of settingFacts) addFact(text, info, words);
+  for (const [text, info, words] of forkFacts) addFact(text, info, words);
   return { sources, experiments, facts, ...(Object.keys(prose).length ? { prose } : {}), factInfo, registers, executions, attempts, methods, researchNotes, ablations };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;

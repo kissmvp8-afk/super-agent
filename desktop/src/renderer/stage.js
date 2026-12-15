@@ -100,6 +100,28 @@
   const better = (metric, a, b) => (metric && metric.op === '>=' ? b > a : b < a);
   const fmt = v => (v === null || v === undefined ? '—' : Math.abs(v) >= 100 ? String(Math.round(v)) : String(+v.toFixed(Math.abs(v) >= 10 ? 1 : 2)));
 
+  // (9th CartPole run) what the claim line says the line is at: a finished floor still said 「在验证」
+  function claimStatus(L) {
+    if (!L.done) return '在验证';
+    return L.best ? (L.best.pass ? '已验证 · 达标' : '已结束 · 没达标') : '已结束';
+  }
+
+  // A round's change on the record card: { words, tone: 'up' | 'down' | '' }. (9th CartPole run) a re-run with other seeds is not what
+  // the next round is compared with: the rounds after it go back to the usual seeds, so they (and the re-run itself) are compared with
+  // the last round run on those; and a re-run says which way its number moved (「差 84%」 did not), as seeds' noise, not progress.
+  function recDelta(L, p) {
+    const at = L.points.indexOf(p);
+    const prev = L.points.slice(0, at).filter(q => !q.rerun).at(-1);
+    if (!prev) return { words: p.rerun ? '换种子重跑' : '起点', tone: '' };
+    const d = p.value - prev.value, pct = prev.value ? Math.abs(d / prev.value * 100) : 0;
+    const by = pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(d));
+    const up = better(L.metric, prev.value, p.value);
+    const skipped = L.points[at - 1] !== prev;
+    if (p.rerun) return { words: d === 0 ? '换种子重跑 · 和第 ' + prev.n + ' 轮一样' : '换种子重跑 · 比第 ' + prev.n + ' 轮' + (up ? '好 ' : '差 ') + by + '（种子起伏，不算进退）', tone: '' };
+    if (d === 0) return { words: skipped ? '和第 ' + prev.n + ' 轮一样' : '和上一轮一样', tone: '' };
+    return { words: (up ? '更好 ' : '变差 ') + by + (skipped ? '（比第 ' + prev.n + ' 轮，同一组种子）' : ''), tone: up ? 'up' : 'down' };
+  }
+
   // y range for a set of lines, with the target inside and a little air
   function domain(lines) {
     const vals = [];
@@ -348,7 +370,9 @@
         root.replaceChildren();
         const claim = h('div', 'lab-claim');
         claim.style.setProperty('--c', L.color);
-        claim.append(h('span', 'k', '在验证'), h('span', 'v', L.claim || L.name));
+        // (9th CartPole run) a finished floor still said 「在验证」: once done, say how it ended (its best round against the target)
+        claim.classList.toggle('done', L.done);
+        claim.append(h('span', 'k', claimStatus(L)), h('span', 'v', L.claim || L.name));
         if (L.metric && num(L.metric.target) !== null)
           claim.append(h('span', 'goal', '目标 ' + (L.metric.label || L.metric.key) + ' ' + (L.metric.op === '>=' ? '≥ ' : '≤ ') + fmt(num(L.metric.target)) + (L.metric.unit ? ' ' + L.metric.unit : '')));
         const side = h('div', 'lab-lines' + (lines.length > 1 ? ' focusable' : ''));
@@ -551,19 +575,12 @@
         recs.append(head);
         const pts = L.points.slice(-3);
         pts.forEach((p, i) => {
-          const prev = L.points[L.points.indexOf(p) - 1];
           const n = h('div', 'lab-rec' + (L.best && L.best.n === p.n ? ' best' : ''));
           n.style.setProperty('--i', i);
           const top = h('div', 'h'); top.append(h('span', 'mono', '第 ' + p.n + ' 轮'), h('span', '', p.met + '/' + p.of + ' 项达标'));
           const val = h('div', 'r', fmt(p.value)); if (L.metric && L.metric.unit) val.append(' ', h('small', '', L.metric.unit));
-          let delta = '起点';
-          if (prev) {
-            const d = p.value - prev.value, pct = prev.value ? Math.abs(d / prev.value * 100) : 0;
-            // a re-run with other seeds only shows how much seeds move the number (5th CartPole run: 「更好 84%」 for one)
-            delta = p.rerun ? '换种子重跑 · 差 ' + (pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(d)))
-              : d === 0 ? '和上一轮一样' : (better(L.metric, prev.value, p.value) ? '更好 ' : '变差 ') + (pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(d)));
-          }
-          const dl = h('div', 'delta' + (prev && !p.rerun && better(L.metric, prev.value, p.value) ? ' up' : prev && !p.rerun && p.value !== prev.value ? ' down' : ''), delta);
+          const d = recDelta(L, p);
+          const dl = h('div', 'delta' + (d.tone ? ' ' + d.tone : ''), d.words);
           n.append(top, h('b', '', p.title || '这一轮'), val, dl);
           recs.append(n);
         });
@@ -952,7 +969,7 @@
     };
   }
 
-  const api = { designFirst, available, pick, labLine, domain, ticks, sameMetric, capsules, capsuleMeta, stopOf, paperModel, plain, mount };
+  const api = { designFirst, available, pick, labLine, claimStatus, recDelta, domain, ticks, sameMetric, capsules, capsuleMeta, stopOf, paperModel, plain, mount };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Stage = api;
 })();

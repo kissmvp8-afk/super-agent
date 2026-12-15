@@ -3,6 +3,8 @@
 // 压低、每一路子代理正在做什么，整理成电脑端（整栋楼、总览条、FloorSteps）和手机端（现场、FloorSteps）共用的纯数据。
 // 不依赖 DOM，也不调用 AI；只读各层已有的状态账本。
 const seedBatch = require('./research-seed-batch');
+const { primaryMetric } = require('./research-report');
+const { result: forkResult } = require('./research-fork');
 
 const SUMMARY_CH = /^(?:摘要|内容提要|abstract|总结|结论|结语|结论与展望|总结与展望|conclusions?|summary)$/i;
 const isSummaryChapter = c => SUMMARY_CH.test(String(c?.title || '').trim().replace(/^[一二三四五六七八九十\d]+[、.．\s]*/, ''));
@@ -164,11 +166,12 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
   if (r?.fork?.children?.length) {
     const kids = r.fork.children;
     const isForking = r.step === 'fork';
+    // (9th CartPole run) a plan not taken showed only 「2/3 达标」: its main number is what tells how far off it was
+    const metric = primaryMetric(s);
     const lanes = kids.slice(0, MAX_LANES).map(c => {
       const state = c.done ? 'done' : c.failed ? 'stuck' : isForking ? 'doing' : 'todo';
-      const detail = c.chosen ? '已采用' : c.failed ? '未完成' : c.done
-        ? (c.passed ? '全部达标' : (c.met ?? 0) + '/' + (c.total ?? 0) + ' 达标')
-        : '方案试验中';
+      const said = c.failed ? '未完成' : forkResult(c, metric);
+      const detail = c.chosen ? '已采用' + (/\d/.test(said) ? ' · ' + said : '') : said;
       return { label: cut(c.title || '候选方案', 22), state, detail };
     });
     const active = isForking ? lanes.filter(l => l.state === 'doing').length : 0;
