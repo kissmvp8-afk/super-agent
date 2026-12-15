@@ -89,6 +89,9 @@ jobs:
       - name: Building walk (Linux; research, survey and writing floors)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/floors-e2e.js
+      - name: Research chain, evidence gates and revision (Linux; offline fixtures)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/research-chain-e2e.js
       - name: Building walk with all seven AIs (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/floors-e2e.js
