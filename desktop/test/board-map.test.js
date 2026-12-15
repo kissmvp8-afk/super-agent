@@ -159,3 +159,21 @@ test('the facts carry their numbers too, so the 详情 can draw them', () => {
   assert.deepEqual(lane.参数, { kind: 'pairs', items: [['horizon', '20']] });
   assert.deepEqual(lane.结果, { kind: 'bars', items: [{ label: '刹车距离', value: 0.49, target: 0.5, op: '<=', pass: true }] });
 });
+
+test('the main area reads the map top-down: a title plate, a column per floor, steps down a spine, facts counted not drawn', () => {
+  const Board = require('../src/renderer/board.js');
+  const floors = [
+    { id: 'a', name: '1F 开发层', template: 'build', steps: { request: 'ra', steps: [{ name: '写大纲', state: 'done' }, { name: '做模块 1', state: 'doing', facts: [{ k: '文件', v: 'a.js' }, { k: '查出', v: '空值' }] }] } },
+    { id: 'b', name: '2F 研究层', template: 'research', steps: { steps: [{ name: '改配置', state: 'wait' }] } },
+  ];
+  const lay = Board.columnLayout(floors, { name: 'x' });
+  assert.equal(lay.columns, true);
+  const root = lay.nodes.find(n => n.kind === 'root'), fa = lay.nodes.find(n => n.key === 'f:a'), fb = lay.nodes.find(n => n.key === 'f:b');
+  assert.ok(fa.y > root.y && fa.y === fb.y && fb.x > fa.x, 'floors side by side under the title');
+  const leaves = lay.nodes.filter(n => n.kind === 'leaf' && n.floor.id === 'a');
+  assert.ok(leaves[1].y > leaves[0].y && leaves[0].x > fa.x, 'steps go down the column, set in from its edge');
+  assert.equal(leaves[1].facts, 2);
+  assert.ok(!lay.nodes.some(n => n.kind === 'fact'), 'no fact column in the main area');
+  assert.ok(lay.edges.every(e => typeof e.d === 'string' && e.to), 'every branch has its own path and target');
+  assert.equal(Board.columnLayout([], {}), null);
+});

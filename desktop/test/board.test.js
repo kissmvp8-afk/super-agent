@@ -37,6 +37,5 @@ test('places and zoom stay in range', () => {
   assert.equal(Board.zoomOf(0.01), 0.25);
   assert.equal(Board.zoomOf('x'), 1);
   const b = { pins: [], at: {} };
-  assert.notDeepEqual(Board.placeOf(b, 'live:progress', 0), Board.placeOf(b, 'live:who', 1), 'the two live cards do not overlap');
   assert.notDeepEqual(Board.placeOf(b, 'msg:a', 0), Board.placeOf(b, 'msg:b', 1));
 });
