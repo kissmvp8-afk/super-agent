@@ -54,7 +54,10 @@ function roundReport(state, now = Date.now()) {
   const value = valueOf(r, metric);
   if (value === null) return null;
   const points = decided.map(x => ({ n: x.n, value: valueOf(x, metric), ...(x.seedOnly ? { rerun: true } : {}) })).filter(p => p.value !== null).slice(-24);
-  const prev = points.length > 1 ? points[points.length - 2] : null;
+  // (9th CartPole run) a re-run with other seeds is not what the next round is compared with: the rounds after it go back to the usual
+  // seeds, so they (and the re-run itself) are compared with the last round run on those
+  const prev = points.slice(0, -1).filter(p => !p.rerun).at(-1) || null;
+  const prevName = !prev ? '' : prev === points[points.length - 2] ? '上一轮' : prev.n ? '第 ' + prev.n + ' 轮（同一组种子）' : '基线（同一组种子）';
   // (5th CartPole run) a re-run of the same settings with other seeds was reported 「更好 84%」 and as the best: it is neither
   const best = points.filter(p => !p.rerun).reduce((b, p) => (!b || better(metric, b.value, p.value) ? p : b), null);
   const unit = metric.unit ? ' ' + metric.unit : '';
@@ -62,8 +65,10 @@ function roundReport(state, now = Date.now()) {
   const parts = [metric.label + ' ' + fmt(value) + unit];
   if (prev && prev.value !== value) {
     const pct = prev.value ? Math.abs((value - prev.value) / prev.value) * 100 : 0;
-    if (r.seedOnly) parts.push('设置没变、只换了种子，和上一轮差 ' + (pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(value - prev.value))) + '，这是种子带来的起伏，不算进步');
-    else parts.push((better(metric, prev.value, value) ? '比上一轮好' : '比上一轮差') + (pct >= 1 ? ' ' + Math.round(pct) + '%' : ''));
+    const by = pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(value - prev.value));
+    const way = better(metric, prev.value, value) ? '好' : '差';
+    if (r.seedOnly) parts.push('设置没变、只换了种子，比' + prevName.replace('（同一组种子）', '') + way + ' ' + by + '，这是种子带来的起伏，不算进步也不算退步');
+    else parts.push('比' + prevName + way + (pct >= 1 ? ' ' + Math.round(pct) + '%' : ''));
   }
   const op = metric.op === '>=' ? '≥' : '≤';
   if (metric.target !== null) {

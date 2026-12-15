@@ -142,7 +142,7 @@ test('integration: /swarm on a research request runs the remaining seeds togethe
     who: () => ({ maker: 'claude', checker: 'codex' }),
     workspaceFor: id => Workspace.for(path.join(root, 'work'), id),
     discard: Workspace.discard,
-    machines: new Machines(), machineStore: store,
+    machines: new Machines({ store }), machineStore: store,
     handsOff: () => 'easy', pollMs: 20,
     swarmFor: id => (id === 'sw' ? 3 : null),
     runAI: async (_p, _prompt, { activity }) => {
@@ -194,7 +194,7 @@ test('integration: a seed that fails side by side sends the rest back to one-at-
   const engine = new Research({
     dir: path.join(root, 'state'), who: () => ({ maker: 'claude', checker: 'codex' }),
     workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: Workspace.discard,
-    machines: new Machines(), machineStore: store, handsOff: () => 'easy', pollMs: 20, swarmFor: () => 3,
+    machines: new Machines({ store }), machineStore: store, handsOff: () => 'easy', pollMs: 20, swarmFor: () => 3,
     runAI: async (_p, _prompt, { activity }) => {
       if (activity.step === 'roadmap') return marked('roadmap', {
         goal: '刹车', thresholds: [{ key: 'brake', label: '刹车', op: '<=', target: 0.5, unit: 'm' }], train: 'true', eval: 'node eval.js', notes: '测试' });

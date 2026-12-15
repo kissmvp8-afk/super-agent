@@ -225,7 +225,7 @@ function computeSummary(rounds, machine, accepted) {
     failedRuns, totalElapsedMs, missingElapsedRuns, estimatedGpuHours: unknownGpu || !totalRuns ? null : gpuMs / 3600000 };
 }
 
-function trialRound(r, accepted, attemptId, readTrials, ablation) {
+function trialRound(r, accepted, attemptId, readTrials, ablation, metric = null) {
   const commit = r.trace?.commit || r.change?.commit;
   const latest = r.trace?.attempts?.at(-1) || r.run?.job?.token;
   const observations = (r.observations || []).map(row => ({
@@ -250,7 +250,13 @@ function trialRound(r, accepted, attemptId, readTrials, ablation) {
     passed: r.passed ?? null, observations, trials: raw,
     expertTrials: (r.expertTrials || []).map(t => ({ replicated: t.replicated === true, commit: commitId(t.commit),
       sameVersion: Boolean(t.commit && t.commit === commit), ...(t.comparable === false ? { comparable: false } : {}), seed: t.seed ?? null, metrics: numbers(t.metrics) })),
-    splits: splitCounts(r.data?.splits), mode: r.data?.mode ?? null, precision: r.data?.precision ? numbers(r.data.precision) : null };
+    splits: splitCounts(r.data?.splits), mode: r.data?.mode ?? null, precision: r.data?.precision ? numbers(r.data.precision) : null,
+    // (9th CartPole run) the plans tried beside this one in the same round and not taken: their judged numbers, so the package
+    // shows what else was tried, not only the winner
+    ...(r.fork?.children?.length && r.step !== 'fork' ? { alternatives: r.fork.children.filter(c => !c.chosen).map(c => ({
+      title: String(c.title || '').slice(0, 120), finished: Boolean(c.done && !c.failed), passed: c.passed ?? null,
+      primary: metric ? { key: metric.key, value: require('./research-fork').valueOf(c, metric.key) } : null,
+      metrics: numbers(c.metrics), verdict: (c.verdict || []).map(t => ({ key: t.key, value: t.value ?? null, pass: Boolean(t.pass) })) })) } : {}) };
 }
 
 async function captureResearchRepro({ state, accepted, ws, machine, legacy = false, readTrials, winnerRound }) {
@@ -283,7 +289,8 @@ async function captureResearchRepro({ state, accepted, ws, machine, legacy = fal
     const locked = r.verdict.map(t => pick(t, ['key', 'label', 'op', 'target', 'unit', 'statistic']));
     return locked.every(t => t.op && Number.isFinite(t.target)) && JSON.stringify(locked) !== JSON.stringify(thresholds) ? [[r.n, locked]] : [];
   }));
-  const trialsRaw = rounds.map(r => trialRound(r, accepted.includes(r), attemptId, readTrials, state.ablation));
+  const metric = require('./research-report').primaryMetric(state);
+  const trialsRaw = rounds.map(r => trialRound(r, accepted.includes(r), attemptId, readTrials, state.ablation, metric));
   let ablation;
   if (state.ablation) {
     ablation = { ...pick(state.ablation, ['schema', 'status', 'baseRound', 'baseCommit', 'evaluationFiles', 'seeds', 'primaryKey', 'direction']),
@@ -619,7 +626,7 @@ async function buildReproFiles(s, roomInputs, options = {}) {
     missingElapsedRuns: 0, estimatedGpuHours: 0 };
   const readme = ['# 科研可复现归档', '', '解压到空目录，用 Node.js 运行以下命令。验算仅在本地读取归档内的文件。', '',
     '    node verify_repro.mjs', '    node verify_repro.mjs --json', '',
-    '每间房的 commands.json 记录训练、评估命令和种子，protocol.json 记录实验条件。trials-raw.json 收录各轮实测、重复测量与协议观测。',
+    '每间房的 commands.json 记录训练、评估命令和种子，protocol.json 记录实验条件。trials-raw.json 收录各轮实测、重复测量与协议观测，同一轮同时试过但没采用的方案记在该轮的 alternatives 里。',
     '准备相应的基线代码与数据，先运行 git apply --check rooms/room-1/code.patch 检查补丁，再应用补丁并执行锁定的命令。'
       + '按 seeds 中的每个值设置环境变量 SUPER_AGENT_SEED，依次执行 train 和 eval。脱敏占位符需要接收方填写本地值。模型权重和数据由接收方提供。',
     'environment.json 的系统、架构和 Node 版本来自冻结或恢复旧记录时的桌面进程。GPU 小时按记录的耗时与设备数估算，空值表示缺少测量。missingElapsedRuns 是缺少耗时记录的运行数。',

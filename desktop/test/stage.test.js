@@ -104,3 +104,23 @@ test('the manuscript opens on the chapter being written, with its notes in the m
   assert.equal(plainDoc.chapters.length, 1);
   assert.equal(plainDoc.paged, false);
 });
+
+test('a design-led project prefers its wall, other projects keep their research/writing view, saved choices are validated', () => {
+  const design=[{id:'d-abc',versions:[]}];
+  assert.equal(Stage.designFirst([],design),true);
+  assert.equal(Stage.designFirst([floor('r','research',[])],design),false);
+  assert.equal(Stage.available([],[],design)[0].id,'design');
+  assert.equal(Stage.available([],[],[],true)[0].id,'design','a named design project gets an empty wall');
+  assert.equal(Stage.available([],[],null).length,0);
+  assert.equal(Stage.pick(Stage.available([],[],design),'../evil'),'design');
+  assert.equal(Stage.pick(Stage.available([],[],design),{}),'design');
+});
+
+test('design chat references match exact version numbers and bounded text', () => {
+  const {candidates,selection}=require('../src/renderer/design-wall');
+  const design={id:'d-x',name:'海报',versions:[{n:1,options:[{key:'A'}]},{n:10,options:[{key:'A'}]}],chosen:{n:1,key:'A'}};
+  assert.deepEqual(candidates([design],'海报 v10，标题请再大一点').map(r=>r.n),[10]);
+  assert.deepEqual(candidates([design],null),[]);assert.deepEqual(candidates(null,'海报 v1'),[]);
+  assert.deepEqual(candidates([design],'x'.repeat(20001)),[]);
+  assert.equal(selection(design,1),'A');assert.equal(selection(design,10),null);
+});

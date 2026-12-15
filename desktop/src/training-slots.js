@@ -90,16 +90,26 @@ function shares(rows, start, end) {
   }
   return out;
 }
+// How many CPU trainings this computer takes at once: half its cores, at least one, at most six (research-seed-batch.js uses the same).
+const MAX_CPU_SLOTS = 6;
+function cpuSlots(cpus) {
+  return Math.max(1, Math.min(MAX_CPU_SLOTS, Math.floor((Number(cpus) || 1) / 2)));
+}
 class SlotLedger {
-  constructor(store, now = Date.now) {
+  constructor(store, now = Date.now, cpus = () => require('node:os').cpus().length) {
     this.store = store;
     this.now = now;
+    this.cpus = cpus;
   }
   data(m) {
     return ((this.store.runtime ??= {})[m.id] ??= { queue: [], active: [], history: [] });
   }
+  // Slots set up by the person win. Otherwise one, except this computer without a graphics card checked: training there runs on the
+  // CPU, so half its cores can each take a run (2026-12-15 第八次实测: on a 4-core computer three /swarm plans queued on one slot).
   slots(m) {
-    return m.slots?.length ? m.slots : [{ id: 'default', gpu: null, mem: null, mig: null }];
+    if (m.slots?.length) return m.slots;
+    const n = m.kind === 'local' && !m.gpus?.length ? cpuSlots(this.cpus()) : 1;
+    return Array.from({ length: n }, (_, i) => ({ id: i ? 'cpu-' + (i + 1) : 'default', gpu: null, mem: null, mig: null }));
   }
   claim(m, req, direction, folder) {
     const data = this.data(m),
@@ -182,4 +192,4 @@ class SlotLedger {
     };
   }
 }
-module.exports = { inventory, configure, environment, shares, SlotLedger };
+module.exports = { inventory, configure, environment, shares, cpuSlots, MAX_CPU_SLOTS, SlotLedger };

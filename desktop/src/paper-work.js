@@ -429,6 +429,9 @@ async function writeChapters(engine, s, signal, sourceList) {
   // (p.index can point past a chapter that is not done yet: a summary chapter waits for the others.)
   const pending = [...Array(total).keys()];
   const waves = [pending.filter((i) => !isSummary(p.sections[i])), pending.filter((i) => isSummary(p.sections[i]))];
+  // How many chapters this pass really writes at once: fixed per wave when it starts, so a /swarm raised later shows as waiting
+  // for the next pass (swarm-view.js), while /swarm off or lower maxParallel shrinks immediately before pulling the next chapter.
+  p.parallel = chapterLimit(engine, s);
   const active = new Set();
   const failures = [];
   let waiting = false;
@@ -459,6 +462,7 @@ async function writeChapters(engine, s, signal, sourceList) {
     if (!wave.length) continue;
     const queue = [...wave];
     const startLimit = chapterLimit(engine, s);
+    p.parallel = startLimit;
     const lanes = Array.from({ length: Math.min(startLimit, queue.length) }, async () => {
       while (queue.length && !waiting && !signal.aborted) {
         if (ticketWait()) { waiting = true; return; }
@@ -473,6 +477,7 @@ async function writeChapters(engine, s, signal, sourceList) {
     if (failures.length || waiting || signal.aborted || wave.some((i) => !done.has(i))) break;
   }
   delete p.active;
+  delete p.parallel;
   signal.throwIfAborted();
   if (waiting) {
     s.waitingForTicket = true;

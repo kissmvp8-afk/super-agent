@@ -118,6 +118,8 @@ function document(template, d, running) {
   return { ...out, steps: [...head, ...out.steps] };
 }
 
+// Summary chapters (摘要、结论…) are written last, from the others (paper-work.js SUMMARY): same list.
+const SUMMARY_CHAPTER = /^(?:摘要|内容提要|abstract|总结|结论|结语|结论与展望|总结与展望|conclusions?|summary)$/i;
 function documentSteps(template, d, running) {
   const names = DOC_STEPS[template] || DOC_STEPS.survey;
   const busy = running || d?.status === 'running';
@@ -139,7 +141,9 @@ function documentSteps(template, d, running) {
       if (i === at) return line(n, now);
       if (sec ? signed(sec) : false) return line(n, 'done');
       if (writing.has(i)) return Object.assign(line(n, 'doing'), { progressLabel: sec.body ? '核稿' : '起草定稿' });
-      return line(n, i < at ? 'done' : 'todo');
+      // A summary chapter before the current one is not done until signed off: it waits for the others even when a later chapter
+      // stopped (2026-12-15 第八次实测: 「写摘要」 was ticked while its lane said 「等前章汇总」).
+      return line(n, i < at && !(sec && SUMMARY_CHAPTER.test(String(sec.title || '').trim().replace(/^[一二三四五六七八九十\d]+[、.．\s]*/, ''))) ? 'done' : 'todo');
     });
     const active = steps[at], c = p.sections[at];
     if (now === 'wait') active.name += '（等你核对几句）';

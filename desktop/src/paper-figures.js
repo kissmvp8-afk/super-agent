@@ -499,6 +499,8 @@ function auditFigureSpec(meta = {}, venueId) {
 // independent seeds when there are several (with their spread), otherwise the single measurement. Seed order never matters.
 function roundValue(r, key, thresholds = []) {
   const st = r?.statisticsByMetric?.[key] || (key === thresholds[0]?.key ? r?.statistics : null);
+  // a summary gate (the lowest of five seeds) keeps its own value: its statistics describe the per-seed metric it was taken from
+  if (st && st.perSeedOf && Number.isFinite(r?.metrics?.[key])) return { center: r.metrics[key], std: null, ci95: null, seeds: 1 };
   if (st && (st.uniqueSeeds || 0) > 1 && Number.isFinite(st.mean))
     return {
       center: st.mean,
@@ -509,6 +511,8 @@ function roundValue(r, key, thresholds = []) {
   const v = r?.metrics?.[key];
   return Number.isFinite(v) ? { center: v, std: null, ci95: null, seeds: 1 } : null;
 }
+// 「默认组训练回报曲线」: no space between a Chinese name and 曲线 (7th CartPole run), one after a Latin name (「loss 曲线」).
+const curveTitle = name => String(name) + (/[\u4e00-\u9fff]$/.test(String(name)) ? '' : ' ') + '曲线';
 function figures(experiments, opts = {}) {
   const out = [];
   const { readableName } = require('./metric-names');
@@ -530,7 +534,7 @@ function figures(experiments, opts = {}) {
           groups,
           title: head + (t.label || t.key) + ' · 独立观测、均值与双侧 95% t CI（n=1 时不估区间）',
           target: t.target,
-          yLabel: [t.key, t.unit].filter(Boolean).join(' / '),
+          yLabel: [t.label || t.key, t.unit].filter(Boolean).join(' / '),
           series: [{ points }],
         });
       } else if (points.length) {
@@ -542,7 +546,7 @@ function figures(experiments, opts = {}) {
           series: [{ points, ...(band.length >= 2 ? { band } : {}) }],
           target: t.target,
           xLabel: 'Round',
-          yLabel: t.unit ? t.key + ' (' + t.unit + ')' : t.key,
+          yLabel: t.unit ? (t.label || t.key) + ' (' + t.unit + ')' : t.label || t.key,
         });
       }
     }
@@ -552,7 +556,7 @@ function figures(experiments, opts = {}) {
         .filter((r) => r.curves?.[key]?.length)
         .map((r) => ({ round: r.n, points: r.curves[key] }));
       for (let i = 0; i < series.length; i += 4)
-        out.push({ title: head + (readableName(key) || key) + ' 曲线', series: series.slice(i, i + 4), yLabel: key });
+        out.push({ title: head + curveTitle(readableName(key) || key), series: series.slice(i, i + 4), yLabel: readableName(key) || key });
     }
   }
   return out;

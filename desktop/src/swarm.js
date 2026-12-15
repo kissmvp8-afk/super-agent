@@ -14,14 +14,16 @@ class SwarmStore {
     this.items = {};
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (raw && typeof raw.items === 'object') for (const [id, v] of Object.entries(raw.items)) if (valid(v?.n)) this.items[id] = { n: v.n, at: v.at || 0 };
+      if (raw && typeof raw.items === 'object') for (const [id, v] of Object.entries(raw.items)) if (valid(v?.n)) this.items[id] = { n: v.n, at: v.at || 0, since: v.since || v.at || 0 };
     } catch { /* first run */ }
   }
   // n for this request, or null when it was not asked to swarm
   get(id) { return typeof id === 'string' && this.items[id] ? this.items[id].n : null; }
+  // when /swarm was first turned on for this request (a later /swarm N changes N, not when the swarm's cost is counted from)
+  since(id) { return typeof id === 'string' && this.items[id] ? this.items[id].since || this.items[id].at || 0 : 0; }
   set(id, n, at = Date.now()) {
     if (typeof id !== 'string' || !id || !valid(n)) return;
-    this.items[id] = { n, at };
+    this.items[id] = { n, at, since: this.items[id]?.since || this.items[id]?.at || at };
     const ids = Object.keys(this.items);
     if (ids.length > MAX_ENTRIES) for (const old of ids.sort((a, b) => this.items[a].at - this.items[b].at).slice(0, ids.length - MAX_ENTRIES)) delete this.items[old];
     this.save();

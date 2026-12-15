@@ -73,6 +73,29 @@ async function setup(options = {}) {
   return { dir, link, actions, call, pair, port, tick: ms => { clock += ms; }, cleanup };
 }
 
+test('room-page checks project/cursor/page limits and strips private metadata without start permission', async () => {
+  const folder = '/tmp/room-phone-project', project = projectId(folder);
+  const t = await setup();
+  try {
+    const { RoomLog } = require('../src/room-log');
+    const log = new RoomLog(t.dir);
+    log.append(folder, { id: 'fc-one', at: 1, from: 'floor:f-one', to: 'floor:f-one', role: 'floor', kind: 'message', text: '统一记录', privatePath: '/private/example' });
+    t.actions.folderFor = async id => id === project ? folder : null;
+    t.actions.roomPage = async (at, options) => log.page(at, options);
+    const token = await t.pair();
+    const api = body => t.call('POST', '/api/room-page', { token, body });
+    const result = await api({ project, limit: 20 });
+    assert.equal(result.status, 200);
+    assert.equal(result.json.entries[0].id, 'fc-one');
+    assert.equal(result.json.entries[0].seq, log.find(folder, 'fc-one').seq);
+    assert.equal(result.json.entries[0].privatePath, undefined);
+    for (const body of [{ project, before: '../bad' }, { project, limit: 201 }, { project, limit: '20' }, { project, filter: { to: 'f-one' } }]) assert.equal((await api(body)).status, 400);
+    assert.equal((await api({ project: projectId('missing') })).status, 404);
+    assert.notEqual((await api({ project, before: 'fc-foreign' })).status, 200);
+    assert.equal(log.page(folder).entries.length, 1);
+  } finally { await t.cleanup(); }
+});
+
 test('who may call: private and link-local addresses only; the Host header must be an address', () => {
   for (const a of ['192.168.0.5', '10.1.2.3', '172.16.0.1', '172.31.255.255', '127.0.0.1', '::1', '::ffff:192.168.1.9', 'fe80::1', 'fd12::1']) {
     assert.equal(isLocalAddress(a), true, a);

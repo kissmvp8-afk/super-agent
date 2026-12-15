@@ -60,10 +60,41 @@ function winner(rounds, better, thresholds = []) {
   return top;
 }
 
-// One line per branch for the log and the page.
-function summary(children) {
-  return children.map(c => '「' + c.title + '」' + (c.chosen ? '（采用）' : '') + '：' + (c.failed ? '没做完，' + String(c.failed).slice(0, 60)
-    : c.passed ? '全部达标' : (c.met ?? 0) + '/' + (c.total ?? 0) + ' 条达标')).join('；');
+// (9th CartPole run) the plans not taken were only on the swarm card: what each measured on the main metric travels with them into the
+// paper's facts, the reproduction package and the round list. A branch's number on a metric: its judged value (mean over its seeds, or
+// the summed per-seed figure a threshold asks for) when judged, else what it measured.
+const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+function valueOf(c, key) {
+  if (!c || !key) return null;
+  const hit = Array.isArray(c.verdict) && c.verdict.find(t => t && t.key === key);
+  return num(hit && hit.value) ?? num(c.metrics?.[key]);
+}
+const fmt = v => (Math.abs(v) >= 100 ? String(+v.toFixed(1)) : String(+v.toPrecision(4)));
+
+// The plans tried beside the adopted one: [{ title, key, value, passed, met, total }] (or { title, failed } when it did not finish).
+// `metric` is research-report.primaryMetric(state).
+function alternatives(round, metric) {
+  const kids = Array.isArray(round?.fork?.children) ? round.fork.children : [];
+  return kids.filter(c => !c.chosen).map(c => c.done && !c.failed
+    ? { title: String(c.title || ''), key: metric?.key || null, value: valueOf(c, metric?.key), passed: Boolean(c.passed), met: c.met ?? null, total: c.total ?? null }
+    : { title: String(c.title || ''), failed: String(c.failed || '没做完').slice(0, 120) });
 }
 
-module.exports = { eligible, plans, childId, childState, winner, summary, MAX };
+// How a branch did, in a few words: its main number first (「最低回报 103.1，1/3 达标」), as the swarm card and the log show it.
+function result(c, metric) {
+  if (c.failed) return '没做完';
+  if (!c.done) return '方案试验中';
+  const v = valueOf(c, metric?.key);
+  const reach = c.passed ? '全部达标' : (c.met ?? 0) + '/' + (c.total ?? 0) + ' 达标';
+  if (v === null) return reach;
+  const label = String(metric.label || metric.key);
+  return (label.length > 12 ? label.slice(0, 11) + '…' : label) + ' ' + fmt(v) + (metric.unit ? ' ' + metric.unit : '') + '，' + reach;
+}
+
+// One line per branch for the log and the page.
+function summary(children, metric = null) {
+  return children.map(c => '「' + c.title + '」' + (c.chosen ? '（采用）' : '') + '：' + (c.failed ? '没做完，' + String(c.failed).slice(0, 60)
+    : result(c, metric).replace(/ 达标$/, ' 条达标'))).join('；');
+}
+
+module.exports = { eligible, plans, childId, childState, winner, summary, alternatives, result, valueOf, MAX };

@@ -41,13 +41,16 @@ class Usage {
   }
 
   // Aggregated AI usage for one request (including any research fork branches `<request>-r<n>c<i>`).
-  forRequest(request) {
+  // since: count only runs from then on (the moment /swarm was turned on, swarm.js SwarmStore.since), so every place that shows
+  // a swarm's cost counts the same runs.
+  forRequest(request, since = 0) {
     if (typeof request !== 'string' || !request) return null;
     const prefix = request + '-r';
     let runs = 0, tokens = 0, input = 0, output = 0, cached = 0, counted = 0, ms = 0;
     const byProvider = {};
     for (const r of this.runs) {
       if (r.request !== request && !(typeof r.request === 'string' && r.request.startsWith(prefix))) continue;
+      if (since && r.at < since) continue;
       runs += 1;
       ms += r.ms || 0;
       const p = byProvider[r.provider] || (byProvider[r.provider] = { runs: 0, tokens: 0, counted: 0, ms: 0 });

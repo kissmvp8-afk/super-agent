@@ -499,6 +499,7 @@ class Worker {
                 const prev = runProvider;
                 runProvider = alt.provider;
                 options.secret = this.secretOf(runProvider);
+                options.excludeProviders = altExclude;
                 if (alt.model !== undefined) options.model = alt.model;
                 if (alt.level) effectiveLevel = alt.level;
                 if (alt.effort) options.effort = alt.effort;

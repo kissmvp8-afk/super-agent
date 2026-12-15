@@ -12,6 +12,7 @@
   const VIEWS = {
     lab: { label: '实验曲线', template: 'research', fc: 'var(--accent)' },
     paper: { label: '稿件', template: 'writing', fc: 'var(--pool-1)' },
+    design: { label: '版本墙', template: 'build', fc: 'var(--accent)' },
     build: { label: '模块', template: 'build', fc: 'var(--pool-3)' },
   };
   const LINE_COLORS = ['var(--accent)', 'var(--pool-1)', 'var(--pool-3)', 'var(--pool-4)', 'var(--pool-2)'];
@@ -21,7 +22,11 @@
   // Which views this project can show, in the order its type puts them: a research floor makes it 探究型 (curves first), a writing
   // floor 写作型, otherwise 开发型. A view only counts when there is something to draw (a research request, a started paper or
   // build work), so a brand-new project keeps the plain chat.
-  function available(floors, items) {
+  function designFirst(floors, designs, hint = false) {
+    return (hint === true || (Array.isArray(designs) && designs.length > 0)) && !(Array.isArray(floors) ? floors : []).some(f => f && !f.virtual && ['research', 'writing'].includes(f.template));
+  }
+
+  function available(floors, items, designs = [], designHint = false) {
     floors = (floors || []).filter(f => f && !f.virtual);
     items = items || [];
     const out = [];
@@ -38,6 +43,10 @@
       const open = build.filter(i => !i.work.applied);
       const shown = (open.length ? open : build.slice().sort((a, b) => (b.work.finished_at || 0) - (a.work.finished_at || 0)).slice(0, 1)).slice(0, 4);
       out.push({ id: 'build', floor: placed.get(shown[0].id) || floors.find(f => f.template === 'build') || null, requests: shown.map(i => i.id) });
+    }
+    if ((Array.isArray(designs) && designs.some(d => d && typeof d.id === 'string')) || designHint === true) {
+      const wall = {id: 'design', floor: null, requests: []};
+      if (designFirst(floors, designs, designHint)) out.unshift(wall); else out.push(wall);
     }
     for (const v of out) v.requests = v.requests.filter((r, i, a) => a.indexOf(r) === i);
     return out;
@@ -90,6 +99,28 @@
   // whether b is better than a on this metric (lower is better for <=)
   const better = (metric, a, b) => (metric && metric.op === '>=' ? b > a : b < a);
   const fmt = v => (v === null || v === undefined ? '—' : Math.abs(v) >= 100 ? String(Math.round(v)) : String(+v.toFixed(Math.abs(v) >= 10 ? 1 : 2)));
+
+  // (9th CartPole run) what the claim line says the line is at: a finished floor still said 「在验证」
+  function claimStatus(L) {
+    if (!L.done) return '在验证';
+    return L.best ? (L.best.pass ? '已验证 · 达标' : '已结束 · 没达标') : '已结束';
+  }
+
+  // A round's change on the record card: { words, tone: 'up' | 'down' | '' }. (9th CartPole run) a re-run with other seeds is not what
+  // the next round is compared with: the rounds after it go back to the usual seeds, so they (and the re-run itself) are compared with
+  // the last round run on those; and a re-run says which way its number moved (「差 84%」 did not), as seeds' noise, not progress.
+  function recDelta(L, p) {
+    const at = L.points.indexOf(p);
+    const prev = L.points.slice(0, at).filter(q => !q.rerun).at(-1);
+    if (!prev) return { words: p.rerun ? '换种子重跑' : '起点', tone: '' };
+    const d = p.value - prev.value, pct = prev.value ? Math.abs(d / prev.value * 100) : 0;
+    const by = pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(d));
+    const up = better(L.metric, prev.value, p.value);
+    const skipped = L.points[at - 1] !== prev;
+    if (p.rerun) return { words: d === 0 ? '换种子重跑 · 和第 ' + prev.n + ' 轮一样' : '换种子重跑 · 比第 ' + prev.n + ' 轮' + (up ? '好 ' : '差 ') + by + '（种子起伏，不算进退）', tone: '' };
+    if (d === 0) return { words: skipped ? '和第 ' + prev.n + ' 轮一样' : '和上一轮一样', tone: '' };
+    return { words: (up ? '更好 ' : '变差 ') + by + (skipped ? '（比第 ' + prev.n + ' 轮，同一组种子）' : ''), tone: up ? 'up' : 'down' };
+  }
 
   // y range for a set of lines, with the target inside and a little air
   function domain(lines) {
@@ -193,16 +224,16 @@
     host.replaceChildren(head, dock, body);
     host.addEventListener('keydown', e => { if (e.key === 'Escape' && caps.current) { e.stopPropagation(); caps.close(caps.current); } });
 
-    const keyOf = () => 'stage.' + (snap && snap.folder);
-    const saved = () => { try { return localStorage.getItem(keyOf()); } catch { return null; } };
+    const keyOf = () => 'stage.view.' + (snap && snap.folder);
+    const saved = () => { try { const v = localStorage.getItem(keyOf()) ?? localStorage.getItem('stage.' + snap?.folder); return v === 'off' || Object.hasOwn(VIEWS, v) ? v : null; } catch { return null; } };
     const save = v => { try { localStorage.setItem(keyOf(), v); } catch { /* private mode */ } };
 
     function update(next) {
       snap = next;
       if (!next) { show(false); return; }
-      list = available(next.floors, next.items);
+      list = available(next.floors, next.items, next.designs, next.designHint);
       const want = pick(list, saved());
-      const nextSig = next.folder + '|' + list.map(v => v.id + ':' + v.requests.join(',')).join(';');
+      const nextSig = next.folder + '|' + list.map(v => v.id + ':' + v.requests.join(',')).join(';') + '|' + JSON.stringify(next.designs || []);
       const changedProject = !sig.startsWith(next.folder + '|');
       if (changedProject) { data.lab = data.paper = data.build = null; lab.reset(); caps.reset(); }
       const viewChanged = want !== viewId;
@@ -296,8 +327,15 @@
       } catch { /* a project that closed mid-way draws nothing */ }
       if (!snap || current() !== v) return;
       drawHead();
+      body.classList.toggle('dw-body', v.id === 'design');
+      if (v.id !== 'design') body._dwClean?.();
       if (v.id === 'lab') lab.draw(body, data.lab || [], force);
       else if (v.id === 'build') caps.draw(body, data.build || []);
+      else if (v.id === 'design') {
+        if (body.querySelector('.dw-pin-editor:focus-within')) return;
+        body.classList.add('dw-body');
+        window.DesignWall.draw(body, {...ctx.designContext(), api: ctx.api}, snap.designs || [], ctx.designFocus?.());
+      }
       else paper.draw(body, data.paper);
     }
     function refresh(kind) {
@@ -332,7 +370,9 @@
         root.replaceChildren();
         const claim = h('div', 'lab-claim');
         claim.style.setProperty('--c', L.color);
-        claim.append(h('span', 'k', '在验证'), h('span', 'v', L.claim || L.name));
+        // (9th CartPole run) a finished floor still said 「在验证」: once done, say how it ended (its best round against the target)
+        claim.classList.toggle('done', L.done);
+        claim.append(h('span', 'k', claimStatus(L)), h('span', 'v', L.claim || L.name));
         if (L.metric && num(L.metric.target) !== null)
           claim.append(h('span', 'goal', '目标 ' + (L.metric.label || L.metric.key) + ' ' + (L.metric.op === '>=' ? '≥ ' : '≤ ') + fmt(num(L.metric.target)) + (L.metric.unit ? ' ' + L.metric.unit : '')));
         const side = h('div', 'lab-lines' + (lines.length > 1 ? ' focusable' : ''));
@@ -535,19 +575,12 @@
         recs.append(head);
         const pts = L.points.slice(-3);
         pts.forEach((p, i) => {
-          const prev = L.points[L.points.indexOf(p) - 1];
           const n = h('div', 'lab-rec' + (L.best && L.best.n === p.n ? ' best' : ''));
           n.style.setProperty('--i', i);
           const top = h('div', 'h'); top.append(h('span', 'mono', '第 ' + p.n + ' 轮'), h('span', '', p.met + '/' + p.of + ' 项达标'));
           const val = h('div', 'r', fmt(p.value)); if (L.metric && L.metric.unit) val.append(' ', h('small', '', L.metric.unit));
-          let delta = '起点';
-          if (prev) {
-            const d = p.value - prev.value, pct = prev.value ? Math.abs(d / prev.value * 100) : 0;
-            // a re-run with other seeds only shows how much seeds move the number (5th CartPole run: 「更好 84%」 for one)
-            delta = p.rerun ? '换种子重跑 · 差 ' + (pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(d)))
-              : d === 0 ? '和上一轮一样' : (better(L.metric, prev.value, p.value) ? '更好 ' : '变差 ') + (pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(d)));
-          }
-          const dl = h('div', 'delta' + (prev && !p.rerun && better(L.metric, prev.value, p.value) ? ' up' : prev && !p.rerun && p.value !== prev.value ? ' down' : ''), delta);
+          const d = recDelta(L, p);
+          const dl = h('div', 'delta' + (d.tone ? ' ' + d.tone : ''), d.words);
           n.append(top, h('b', '', p.title || '这一轮'), val, dl);
           recs.append(n);
         });
@@ -932,11 +965,11 @@
     return {
       update, refresh, choose, dock,
       get shown() { return !host.hidden; },
-      close() { closed = true; },
+      close() { closed = true; body._dwClean?.(); },
     };
   }
 
-  const api = { available, pick, labLine, domain, ticks, sameMetric, capsules, capsuleMeta, stopOf, paperModel, plain, mount };
+  const api = { designFirst, available, pick, labLine, claimStatus, recDelta, domain, ticks, sameMetric, capsules, capsuleMeta, stopOf, paperModel, plain, mount };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Stage = api;
 })();
