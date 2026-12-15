@@ -52,7 +52,7 @@ async function main() {
         recorder = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-video_size', '1280x960', '-framerate', '15', '-f', 'x11grab', '-i', process.env.DISPLAY,
           '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', path.join(outputs, 'room-migration.mp4')], { stdio: ['pipe', 'ignore', 'inherit'] });
       }
-      await page.getByText('有什么新想法？').waitFor();
+      await page.locator('#projects-list').waitFor({ state: 'attached' });
       const item = page.locator('#projects-list').getByText('旧课题', { exact: true });
       if (await page.locator('#left-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#left-toggle').click();
       await item.waitFor({ state: 'visible' });
