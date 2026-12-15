@@ -685,7 +685,11 @@ class Research extends FloorRuns {
     const last = state.rounds.at(-1);
     const who = { maker: state.roadmap?.by, checker: last?.critique?.by || last?.review?.by };
     const design = require('./research-compliance').validateCompliance(state.roadmap?.compliance);
-    return { ...state,...office, methodology: { ...require('./research-method').methodology(state),
+    // (9th CartPole run) the plans tried beside the adopted one, one line each with their main number, for the round list
+    const metric = require('./research-report').primaryMetric(state);
+    const rounds = state.rounds.map(r => (r.fork?.children?.length && r.step !== 'fork'
+      ? { ...r, forkLines: r.fork.children.filter(c => !c.chosen).map(c => '「' + c.title + '」：' + fork.result(c, metric)) } : r));
+    return { ...state,...office, rounds, methodology: { ...require('./research-method').methodology(state),
       compliance:design, mockReview:state.mockReviews?.at(-1) || null, audit:state.designAudit || {} },
       mockVenues:require('./research-mock-review').venues.map(v=>({ id:v.id, name:v.name })),
       mockVenue:require('./research-mock-review').planVenue(state) || require('./research-mock-review').DEFAULT_VENUE,
@@ -2159,13 +2163,15 @@ class Research extends FloorRuns {
     for (const { c, round } of rounds) {
       const verdict = round.verdict || [];
       Object.assign(c, { passed: Boolean(round.passed), met: verdict.filter(t => t.pass).length, total: verdict.length,
-        metrics: round.data?.metrics || null });
+        metrics: round.data?.metrics || null,
+        // the judged numbers too (a summed per-seed threshold such as the lowest seed's return is not in data.metrics)
+        verdict: verdict.map(t => ({ key: t.key, value: Number.isFinite(t.value) ? t.value : null, pass: Boolean(t.pass) })) });
     }
     const top = fork.winner(rounds.filter(x => !direction.rejected(x.round)).map(x => x.round), better, thresholds);
     if (!top) {
       state.rounds.pop();
       state.noForkAt = r.n;
-      this._log(state, { who: 'app', text: '同时试的方案都没做完（' + fork.summary(kids) + '），这一轮改回只做推荐的方案' });
+      this._log(state, { who: 'app', text: '同时试的方案都没做完（' + fork.summary(kids, require('./research-report').primaryMetric(state)) + '），这一轮改回只做推荐的方案' });
       this.save(state);
       return null;
     }
@@ -2175,7 +2181,7 @@ class Research extends FloorRuns {
     if (top.change?.commit) await ws.takeFrom(this.workspaceFor(chosen.id), top.change.commit);
     const children = kids.map(({ plan, ...c }) => ({ ...c, plan }));
     state.rounds[state.rounds.length - 1] = { ...structuredClone(top), auto: r.auto, fork: { commit: r.fork.commit, children } };
-    const words = '第 ' + r.n + ' 轮同时试的方案：' + fork.summary(children) + '。采用「' + chosen.title + '」';
+    const words = '第 ' + r.n + ' 轮同时试的方案：' + fork.summary(children, require('./research-report').primaryMetric(state)) + '。采用「' + chosen.title + '」';
     this._log(state, { who: 'app', step: 'critique', text: words });
     const adopted = state.rounds.at(-1);
     if (typeof this.onExperience === 'function') Promise.resolve().then(() => this.onExperience(state, adopted)).catch(() => {});

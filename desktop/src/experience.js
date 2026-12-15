@@ -1,4 +1,5 @@
 'use strict';
+const { clause } = require('./text-cut');
 // 全链路经验自动积累与闭环复用引擎 (2026-12-03):
 // Automatically distills concrete, verified, secret-scrubbed lessons from real failure→recovery loops across:
 //   1. Development modules (checker objections or preflight lines that came back in two or more rounds, then fixed);
@@ -41,14 +42,14 @@ const PREFLIGHT_RE = /自动体检未通过|自动测试（|有语法错误|合�
 
 // An object pasted into a lesson by mistake shows as "[object Object]" (2026-12-15 第八次实测: 「…每次更新（[object Object]）」).
 const OBJECT_TEXT = /\s*[（(]?\[object Object\][）)]?/g;
+// (9th CartPole run) a strategy on a lesson card stopped mid-clause: shortened at a sentence or clause end (text-cut.js)
 function cleanLine(text, limit = 160) {
-  return String(text || '')
+  return clause(String(text || '')
     .replace(OBJECT_TEXT, '')
     .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, limit);
+    .trim(), limit);
 }
 
 function scrubPrivatePaths(text) {
