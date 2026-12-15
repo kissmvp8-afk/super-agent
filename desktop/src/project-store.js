@@ -10,6 +10,7 @@ const { RoomLog, protectedIds } = require('./room-log');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const designChat = require('./design-chat');
 
 const MAX_BRIEF_CHARS = 16000;
 const MAX_MEMORY_LINES = 200;
@@ -385,18 +386,30 @@ class ProjectStore {
     return this.get(folder);
   }
 
+  // A design event already published to the coordinator's scope (design-actions.js), found by its operation's message id.
+  pendingDesign(folder, op) {
+    return designChat.operation(op) ? this.roomLog.find(folder, designChat.messageId('c', op)) || undefined : undefined;
+  }
+
   appendMessage(folder, entry) {
+    const original = designChat.original(folder, entry);
+    if (original) return original;
     const p = this._ensure(folder);
+    const op = designChat.operation(entry.designOperation);
+    const known = op && this.pendingDesign(folder, op);
+    if (known) return known;
     const text = cleanMultiline(entry.text || '', entry.role === 'user' ? 20000 : 4000);
     if (!text) return null;
     if (entry.dedupeKey && p.messages.some(m => m.dedupeKey === entry.dedupeKey || m.covers?.includes(entry.dedupeKey))) return null;
     const msg = {
-      id: 'c-' + crypto.randomBytes(6).toString('hex'),
+      id: op ? designChat.messageId('c', op) : 'c-' + crypto.randomBytes(6).toString('hex'),
       role: ['user', 'coordinator', 'report'].includes(entry.role) ? entry.role : 'coordinator',
       text,
       at: this.now(),
       ...(entry.kind ? { kind: clean(entry.kind, 32) } : {}),
       ...(entry.ideaRef ? {ideaRef:entry.ideaRef} : {}),
+      ...(require('./design-archive').ref(entry.design) ? { design: require('./design-archive').ref(entry.design) } : {}),
+      ...(typeof entry.attachmentKey === 'string' && /^chat-[0-9a-f-]{36}$/.test(entry.attachmentKey) ? {attachmentKey: entry.attachmentKey} : {}),
       ...(typeof entry.projectCard === 'string' ? {projectCard: clean(entry.projectCard, 120)} : {}),
       ...(entry.requestId ? { requestId: clean(entry.requestId, 80) } : {}),
       ...(entry.route ? { route: entry.route } : {}),
@@ -432,7 +445,7 @@ class ProjectStore {
       const merged = [p.rollingSummary, snippets].filter(Boolean).join(' | ');
       p.rollingSummary = merged.length > MAX_ROLLING_SUMMARY ? '……' + merged.slice(-(MAX_ROLLING_SUMMARY - 2)) : merged;
     }
-    this.save();
+    this.save(Boolean(op));
     return msg;
   }
 

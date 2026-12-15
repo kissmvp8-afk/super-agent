@@ -25,6 +25,7 @@ Super Agent 是一个**桌面端 AI 多智能体工作台**（Electron + 本地 
 | [小区、项目与总管](docs/modules/district/agent.md) | 首页提想法、灵感箱、补充或新建需求、项目简报、公告栏和待办 |
 | [楼层、交接与例行运营](docs/modules/floors/agent.md) | 建层、楼层对话、执行员、跨层递单、交接包、重开和定期任务 |
 | [聊天室记录与迁移](docs/modules/room-log/agent.md) | 总管与层的统一消息、固定递单事件、历史翻页、旧数据备份与降级 |
+| [设计稿存档与版本墙](docs/modules/design/agent.md) | 位图版本、并列方案、图钉、聊天互跳和对比选择 |
 | [开发、验收与交付](docs/modules/build/agent.md) | 接手代码、大纲、按模块做和审、工作副本、预览、交付与 GitHub PR |
 | [调研与文献](docs/modules/survey/agent.md) | 生成检索词、寻找论文和数据集、读取公开资料、评估来源与调研结论 |
 | [研究实验与训练](docs/modules/research/agent.md) | 一键建课题、方向办公室、实验协议、训练机槽位、轮次指标、回头调研与模型取回 |

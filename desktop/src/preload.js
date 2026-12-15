@@ -81,6 +81,13 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   } : {}),
   resolveFloorReopen: (targetFloor, approve, ticket) => ipcRenderer.invoke('floors:resolve-reopen', String(targetFloor), approve === true, ticket),
   researchView: request => ipcRenderer.invoke('research:view', String(request)),
+  // 设计稿只返回元数据或受控位图地址，所有写入由主进程串行。
+  designList: input => ipcRenderer.invoke('design:list', input),
+  designImage: input => ipcRenderer.invoke('design:image', input),
+  designAttachments: input => ipcRenderer.invoke('design:attachments', input),
+  designAdd: input => ipcRenderer.invoke('design:add', input),
+  designPin: input => ipcRenderer.invoke('design:pin', input),
+  designChoose: input => ipcRenderer.invoke('design:choose', input),
   // 幕后: what floors, AIs and experts said among themselves (backstage.js), one quiet line each in the chat room
   backstage: () => ipcRenderer.invoke('floors:backstage'),
   researchJoint: input => ipcRenderer.invoke('research:joint', input),
