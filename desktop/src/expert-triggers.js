@@ -54,7 +54,12 @@ const SITUATIONS = [
   { item: /科技部令|国科发|科研失信|CRediT|ICMJE|署名标准/i, strict: true,
     goal: ['投稿', '期刊', '顶会', '发表', '出版', '基金', '资助', '课题申报', '结题', 'NeurIPS', 'ICLR', 'ICML', 'CVPR', 'ACL'] },
 ];
-const inPlay = (s, goal, template) => (s.templates || []).includes(template) || s.goal.some(w => mentions(goal, w));
+// (10th CartPole run) The project card handed to the research floor ends with lines the software writes itself: 「楼层：调研层、…」
+// 「专家：…、伦理与AI合规…」. An expert's name there is not the topic speaking: 「伦理」 in it brought IRB and IACUC lines into a
+// CartPole study. Only the user's topic and background decide which situations are in play.
+const OWN_LINE = /^[ \t]*(?:楼层|专家|已定背景（[^）\n]*）)[ \t]*[：:]?.*$/gm;
+const ownWords = goal => String(goal || '').replace(OWN_LINE, '');
+const inPlay = (s, goal, template) => (s.templates || []).includes(template) || s.goal.some(w => mentions(ownWords(goal), w));
 // A must is a hard gate everywhere, except one about a strict topic the project does not touch (an IRB number for a simulation).
 function mustApplies(text, { goal = '', template = '' } = {}) {
   return !SITUATIONS.some(s => s.strict && s.item.test(String(text || '')) && !inPlay(s, goal, template));
@@ -67,6 +72,6 @@ function adviceApplies(text, { goal = '', template = '' } = {}) {
 }
 // Whether the topic involves people, animals or private data: the ethics seat of a paper review and the research prompts only
 // raise approvals and consent when it does.
-const humanSubjects = goal => ETHICS_GOAL.some(w => mentions(goal, w));
+const humanSubjects = goal => ETHICS_GOAL.some(w => mentions(ownWords(goal), w));
 
-module.exports = { mentions, adviceApplies, mustApplies, humanSubjects };
+module.exports = { mentions, adviceApplies, mustApplies, humanSubjects, ownWords };
