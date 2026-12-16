@@ -1094,6 +1094,7 @@ function registerActions() {
     swarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
     swarmSplits: id => (swarmStore ? swarmStore.splits(id) : null),   // 「/swarm 细分 温度」: what the user wants split finer or not (swarm-tree.js)
     projectArchived: folder => Boolean(ideas.archived(projectId(folder))),
+    githubToken: () => (github ? github.token() : null),   // 调研层查 GitHub 时没填钥匙就用已登录的账号，免得匿名限流
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
     memberExtensionFolder: app.isPackaged ? path.join(process.resourcesPath, 'gemini-extension') : path.join(__dirname, '..', 'gemini-extension'),
     memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),

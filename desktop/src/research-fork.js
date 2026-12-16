@@ -87,8 +87,26 @@ function result(c, metric) {
   const v = valueOf(c, metric?.key);
   const reach = c.passed ? '全部达标' : (c.met ?? 0) + '/' + (c.total ?? 0) + ' 达标';
   if (v === null) return reach;
-  const label = String(metric.label || metric.key);
-  return (label.length > 12 ? label.slice(0, 11) + '…' : label) + ' ' + fmt(v) + (metric.unit ? ' ' + metric.unit : '') + '，' + reach;
+  // (10th CartPole run) 「Zoo 参数 5 个种… 103.1」 was cut inside the metric's name, and a plan that missed the main bar read only
+  // 「2/3 达标」 after its number: the name is shortened only by words that say how it was measured, and a miss is said first.
+  const main = mainPass(c, metric, v);
+  return shortLabel(metric.label || metric.key) + ' ' + fmt(v) + (metric.unit ? ' ' + metric.unit : '') + (main === false && !c.passed ? ' 没过' : '') + '，' + reach;
+}
+
+// A metric's name for a card: without the part that says over how many seeds or in brackets how it is counted. Never cut inside it.
+function shortLabel(label) {
+  const full = String(label || '').replace(/\s+/g, ' ').trim();
+  const short = full.replace(/[（(][^）)]*[）)]/g, ' ').replace(/\d+\s*(?:个|组)?\s*(?:随机)?种子\s*(?:的|中|里|上|下)?/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  return short.length >= 2 ? short : full;
+}
+
+// Whether the branch met the main threshold: its judged pass, else its number against the target. null when that is not known.
+function mainPass(c, metric, v) {
+  const hit = Array.isArray(c.verdict) && c.verdict.find(t => t && t.key === metric?.key);
+  if (hit && typeof hit.pass === 'boolean') return hit.pass;
+  if (v === null || num(metric?.target) === null) return null;
+  return metric.op === '<=' ? v <= metric.target : v >= metric.target;
 }
 
 // One line per branch for the log and the page.
