@@ -1,5 +1,5 @@
 /* 项目主区（stage.js，2026-12-12）：主区放这个项目最要紧的那样东西，聊天收成右边一栏。
-   探究型 = 实验曲线，开发型 = 模块胶囊，写作型 = 稿件和页边批注。颜色只用现有的变量：研究层 accent，写作层 pool-1，开发层 pool-3。 */
+   探究型 = 实验曲线，开发型 = 白板导图，写作型 = 稿件和页边批注。颜色只用现有的变量：研究层 accent，写作层 pool-1，开发层 pool-3。 */
 
 /* ---- 布局：主区 + 聊天栏 ---- */
 .shell > main.staged { background: var(--bg); }
@@ -24,9 +24,6 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .stage-tab.on::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--fc); vertical-align: 1px; }
 .stage-tabs[hidden] + .stage-hide, .stage-hide { flex: none; }
 .stage-tabs[hidden] ~ .stage-hide { margin-left: auto; }
-.stage-dock:not(:has(.fsteps:not([hidden]))) { display: none; }
-.stage-dock { padding: 0 24px 10px 28px; }
-.stage-dock .floor-steps-slot:empty { display: none; }
 .stage-head .wb-entry { flex: none; }
 .stage-tabs:not([hidden]) + .wb-entry { margin-left: 0; }
 .stage-body { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
@@ -128,7 +125,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .lab-ask .opt:not(.rec) span { -webkit-line-clamp: 1; }
 .lab-ask .opt.rec { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
 .lab-ask .go { padding: 5px 14px; border: 0; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-text); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
-.lab-ask button.busy, .caps button.busy, .pap button.busy { opacity: .6; cursor: progress; }
+.lab-ask button.busy, .pap button.busy { opacity: .6; cursor: progress; }
 
 .lab-recs { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(184px, 228px) repeat(4, minmax(0, 1fr)); gap: 10px; }
 .lab-recs-h { align-self: start; padding-top: 6px; font-size: var(--fs-xs); color: var(--muted); line-height: 1.6; }
@@ -145,101 +142,6 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .lab-rec.best { border-top-color: var(--c); }
 .lab-rec.next { background: transparent; box-shadow: none; border: 1.5px dashed var(--line); color: var(--muted); font-size: var(--fs-xs); line-height: 1.6; }
 .lab-rec.next b { color: var(--ink-soft); }
-
-/* ---- 开发型：模块胶囊 ---- */
-.caps { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-rows: auto auto; align-content: start; gap: 14px; padding: 2px 24px 24px 28px; }
-.caps-sum { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: var(--r-m); background: var(--panel); box-shadow: var(--rim), var(--shadow-1); }
-.caps-sum b { font: 600 var(--fs-l)/1 var(--font-num); font-variant-numeric: tabular-nums; }
-.caps-sum .k { font-size: var(--fs-xs); color: var(--muted); }
-.caps-sum .seg { flex: 1; display: flex; gap: 3px; height: 8px; min-width: 60px; }
-.caps-sum .seg i { flex: 1; border-radius: 3px; background: var(--soft); transition: background var(--motion-slow) var(--ease); }
-.caps-sum .seg i.g-done { background: var(--pool-3); }
-.caps-sum .seg i.g-gate { background: var(--accent); }
-.caps-sum .seg i.g-doing { background: color-mix(in srgb, var(--pool-3) 45%, var(--soft)); background-size: 200% 100%;
-  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--pool-3) 40%, transparent), transparent); animation: stage-shimmer var(--motion-tide) var(--ease-flow) infinite; }
-.caps-sum .eta { font-size: var(--fs-xs); color: var(--ink-soft); white-space: nowrap; }
-.caps-sum.ask .eta { color: var(--accent); font-weight: 600; }
-.caps-flow { position: relative; display: grid; grid-template-columns: 118px minmax(0, 1fr); align-content: start; row-gap: 24px; padding-top: 4px; }
-.caps-flow::before { content: ''; position: absolute; left: 11px; top: 24px; bottom: 24px; width: 2px; background: repeating-linear-gradient(var(--line) 0 6px, transparent 6px 10px); }
-.caps-flow::after { content: ''; position: absolute; left: 9px; top: 24px; width: 6px; height: 40px; border-radius: 3px; background: linear-gradient(transparent, var(--pool-3), transparent);
-  animation: stage-down calc(var(--motion-tide) * 1.5) var(--ease-flow) infinite; opacity: .7; }
-.caps-stop { position: relative; display: flex; align-items: flex-start; gap: 10px; padding-top: 12px; font-size: var(--fs-xs); color: var(--muted); }
-.caps-stop i { position: relative; z-index: 1; flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font: 600 var(--fs-2xs)/1 var(--font-num);
-  font-style: normal; color: var(--muted); background: var(--bg); box-shadow: inset 0 0 0 2px var(--line); }
-.caps-stop b { display: block; margin-top: 2px; font-size: var(--fs-s); font-weight: 600; color: var(--ink-soft); }
-.caps-stop.s-gate i { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); }
-.caps-stop.s-gate b { color: var(--accent); }
-.caps-stop.s-gate.empty i { box-shadow: inset 0 0 0 2px var(--line); color: var(--muted); }
-.caps-stop.s-gate.empty b { color: var(--ink-soft); }
-.caps-stop.s-done i { background: var(--pool-3); box-shadow: none; color: var(--panel); }
-.caps-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; min-height: 48px; }
-
-.cap { --h: 48px; position: relative; display: block; height: var(--h); max-width: 100%; border-radius: var(--r-pill); background: var(--panel); color: var(--text); overflow: hidden;
-  box-shadow: var(--rim), 0 1px 2px rgba(60, 45, 30, .05), 0 6px 16px -10px rgba(60, 45, 30, .35); cursor: pointer; will-change: width, height;
-  transition: box-shadow var(--motion-fast) var(--ease), opacity var(--motion-base) var(--ease); }
-.cap:hover { box-shadow: var(--rim), 0 2px 4px rgba(60, 45, 30, .06), 0 10px 22px -10px rgba(60, 45, 30, .45); }
-.cap:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.cap .pill { display: flex; align-items: center; gap: 10px; height: var(--h); padding: 0 18px 0 8px; white-space: nowrap; }
-.cap .gl { flex: none; position: relative; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--soft); font-weight: 700; }
-.cap .nm { font-size: var(--fs-s); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.cap .mt { font-size: var(--fs-xs); color: var(--muted); }
-.cap .tag { padding: 0 7px; border-radius: var(--r-pill); font-size: var(--fs-2xs); color: var(--muted); background: var(--soft); }
-.cap .g-queue::after { content: ''; width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--off); }
-.cap .g-doing { background: color-mix(in srgb, var(--pool-3) 12%, var(--panel)); }
-.cap .g-doing::before { content: ''; width: 16px; height: 16px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--pool-3) 25%, transparent); border-top-color: var(--pool-3);
-  animation: stage-spin 1s linear infinite; }
-.cap .g-gate { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
-.cap .g-gate::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: stage-beacon 2s var(--ease-out) infinite; }
-.cap .g-gate.failed { background: color-mix(in srgb, var(--danger) 14%, var(--panel)); }
-.cap .g-gate.failed::before { background: var(--danger); }
-.cap .g-done { background: color-mix(in srgb, var(--pool-3) 16%, var(--panel)); color: var(--pool-3); }
-.cap.c-gate { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent), 0 10px 26px -12px color-mix(in srgb, var(--accent) 60%, transparent); }
-.cap.c-gate.failed { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--danger) 45%, transparent), 0 10px 26px -12px color-mix(in srgb, var(--danger) 50%, transparent); }
-.cap.c-queue { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
-.cap.c-queue .nm { color: var(--ink-soft); font-weight: 500; }
-.cap.c-done { --h: 40px; background: color-mix(in srgb, var(--pool-3) 6%, var(--panel)); }
-.cap.c-done .pill { padding-left: 6px; }
-.cap.c-done .gl { width: 28px; height: 28px; }
-.caps.focus .cap:not(.open) { opacity: .55; }
-
-.cap:not(.open) .body, .cap:not(.open) .x { display: none; }
-.cap.open { cursor: default; border-radius: var(--r-m); height: auto; }
-.cap.open .pill { white-space: normal; }
-.cap .body { padding: 0 18px 16px 50px; }
-.cap .body > * { opacity: 0; transform: translateY(6px); }
-.cap.open.shown .body > * { opacity: 1; transform: none; transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-slow) var(--ease-out); }
-.cap.open.shown .body > :nth-child(2) { transition-delay: var(--stagger); }
-.cap.open.shown .body > :nth-child(3) { transition-delay: calc(var(--stagger) * 2); }
-.cap.open.shown .body > :nth-child(4) { transition-delay: calc(var(--stagger) * 3); }
-.cap.open.shown .body > :nth-child(n+5) { transition-delay: calc(var(--stagger) * 4); }
-.cap .x { position: absolute; top: 12px; right: 12px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%;
-  background: var(--soft); color: var(--muted); cursor: pointer; opacity: 0; transition: opacity var(--motion-base) var(--ease); }
-.cap .x .ico { width: 14px; height: 14px; }
-.cap.open.shown .x { opacity: 1; }
-.cap .what { margin: 0 0 10px; color: var(--ink-soft); line-height: 1.65; }
-.cap .files { display: grid; gap: 3px; margin-bottom: 10px; padding: 8px 10px; border-radius: var(--r-xs); background: var(--bg); font: var(--fs-xs)/1.5 var(--font-mono); color: var(--ink-soft); }
-.cap .files .more { color: var(--muted); font-family: var(--font-sans); }
-.cap .checks { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-bottom: 12px; font-size: var(--fs-xs); }
-.cap .checks span::before { margin-right: 4px; font-weight: 700; }
-.cap .checks .ok::before { content: '✓'; color: var(--ok); }
-.cap .checks .warn::before { content: '!'; color: var(--danger); }
-.cap .checks .wait { color: var(--muted); }
-.cap .checks .wait::before { content: '·'; }
-.cap .problems { display: grid; gap: 4px; margin-bottom: 10px; padding: 8px 10px; border-left: 2px solid var(--danger); border-radius: 0 var(--r-xs) var(--r-xs) 0;
-  background: color-mix(in srgb, var(--danger) 6%, transparent); font-size: var(--fs-xs); line-height: 1.55; }
-.cap .steps { display: grid; gap: 6px; margin-bottom: 10px; font-size: var(--fs-xs); }
-.cap .steps div { display: grid; grid-template-columns: 8px auto minmax(0, 1fr); align-items: center; gap: 8px; color: var(--muted); }
-.cap .steps div::before { content: ''; width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--off); }
-.cap .steps em { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cap .steps .d { color: var(--ink-soft); } .cap .steps .d::before { background: var(--pool-3); box-shadow: none; }
-.cap .steps .bad::before { background: var(--danger); box-shadow: none; }
-.cap .steps .n { color: var(--text); font-weight: 600; }
-.cap .steps .n::before { background: var(--pool-3); box-shadow: none; animation: stage-beacon 1.6s var(--ease-out) infinite; }
-.cap .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.cap .acts button { padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--bg); color: var(--text); font-size: var(--fs-s); cursor: pointer;
-  transition: transform var(--motion-press) var(--ease); }
-.cap .acts button:active { transform: scale(.96); }
-.cap .acts .go { border: 0; background: var(--accent); color: var(--accent-text); font-weight: 600; }
 
 /* ---- 写作型：稿件 + 页边批注 ---- */
 .pap { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(150px, 186px) minmax(0, 1fr) minmax(190px, 236px); }
@@ -317,7 +219,6 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
   .lab-recs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .lab-recs-h { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; padding: 0; }
   .lab-recs-h .link { margin-left: auto; }
-  .caps-flow { grid-template-columns: 96px minmax(0, 1fr); }
   .pap { grid-template-columns: minmax(0, 1fr) minmax(180px, 220px); grid-template-rows: auto minmax(0, 1fr); }
   .pap-toc { grid-column: 1 / -1; display: flex; gap: 6px; overflow-x: auto; padding: 0 24px 10px; }
   .pap-toc h3 { display: none; }
@@ -330,9 +231,6 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
   .lab-claim .goal { display: none; }
   .lab-recs { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); overflow-x: auto; padding-bottom: 4px; }
   .lab-recs-h { grid-column: auto; grid-row: 1; display: none; }
-  .caps { padding: 2px 16px 20px 18px; }
-  .caps-flow { grid-template-columns: 30px minmax(0, 1fr); }
-  .caps-stop div { display: none; }
   .pap { grid-template-columns: minmax(0, 1fr); }
   .pap-margin, .pap-lead { display: none; }
 }
@@ -420,3 +318,14 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 @media (max-width: 700px) { .dw-toolbar { flex-wrap: wrap; } .dw-version.latest { flex-basis: min(340px,76vw); } .dw-body { padding: 0 12px 12px; } }
 
 .dw-compare:not(.side) { width: min(100%, calc(52vh * var(--dw-ratio, 1.6))); margin-inline: auto; }
+
+/* 白板导图作主区第一个视图（2026-12-15 用户：「白板应该放在最显眼的位置」）：导图铺满主区；@ 某层时它的步骤清单仍在导图上方，矮一点、可滚动 */
+.stage-body.map-body { padding: 0; }
+.stage-map { position: relative; flex: 1 1 auto; min-height: 0; margin: 0 16px 16px; border-radius: var(--r-l); overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); background: color-mix(in srgb, var(--panel) 55%, transparent); }
+.stage-map-dock { position: absolute; right: 12px; bottom: 12px; z-index: 9; display: flex; gap: 4px; padding: 4px; border-radius: var(--r-pill);
+  background: var(--panel); box-shadow: var(--rim, none), var(--shadow-2, 0 4px 14px rgba(0,0,0,.12)); }
+.stage-map-act { padding: 3px 10px; border: 0; border-radius: var(--r-pill); background: transparent;
+  color: var(--text); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.stage-map-act:hover { background: color-mix(in srgb, var(--gold, var(--accent)) 12%, transparent); color: var(--gold, var(--accent)); }
+.stage-map-act:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

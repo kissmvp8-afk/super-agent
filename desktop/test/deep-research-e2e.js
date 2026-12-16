@@ -116,7 +116,8 @@ async function memberSurveys(page, names) {
     await post('event', { id: job.id, type: 'prepared' }, token);
     await post('event', { id: job.id, type: 'started', url }, token);
     await post('event', { id: job.id, type: 'report', url, text, links: [source] }, token);
-    await page.locator('.fsteps .fs-step.wait', { hasText: '建议换个角度，等你决定' }).waitFor({ timeout: 90000 });
+    // (2026-12-15) the step checklist where there is no main area, the 白板 map where there is
+    await page.locator('.fsteps .fs-step.wait:visible, #stage .stage-map .wb-node.k-leaf.wait', { hasText: '建议换个角度，等你决定' }).first().waitFor({ timeout: 90000 });
     const doc = await page.evaluate(async () => {
       const { floors } = await window.superAgent.listFloors();
       const floor = floors.find(f => f.template === 'survey');
@@ -187,11 +188,13 @@ async function main() {
     const shot = async name => { if (!shots) return; await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name + suffix + '.png') }); };
     await page.locator('#home .hs-title').waitFor();
     await startTopic(page, 'tita-论文', '让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
-    const steps = page.locator('.fsteps');
+    // (2026-12-15) with the main area up, a floor's steps are on its 白板 map (the checklist beside it went)
+    const STATES = ['done', 'doing', 'wait', 'stuck', 'todo'];
+    const leaf = (text, state = '') => page.locator('#stage .stage-map .wb-node.k-leaf' + (state ? '.' + state : ''), { hasText: text });
 
     // 1. The survey floor waits: Deep Research could not start, 12 papers read, 「换个角度」 waiting for you.
-    await steps.locator('.fs-step.wait', { hasText: '建议换个角度，等你决定' }).waitFor({ timeout: 90000 });
-    const names = await steps.locator('.fs-step').evaluateAll(ns => ns.map(n => n.dataset.state + ' ' + n.innerText.trim()));
+    await leaf('建议换个角度，等你决定', 'wait').waitFor({ timeout: 90000 });
+    const names = await page.locator('#stage .stage-map .wb-node.k-leaf').evaluateAll((ns, S) => ns.map(n => S.find(x => n.classList.contains(x)) + ' ' + n.querySelector('.wb-node-name').innerText.trim()), STATES);
     assert.match(names[0], /^done 深度研究 · 没做成，直接比较方案/);
     assert.match(names[1], /^done 读最新论文 · 读了 12 篇/);
     assert.match(names[2], /^wait 判断值不值得做 · 建议换个角度，等你决定/);
@@ -208,8 +211,8 @@ async function main() {
 
     // 3. On it goes: the comparison is drafted around the new angle and reviewed.
     await page.locator('#attention-button').click().catch(() => {});
-    await steps.locator('.fs-step', { hasText: '判断值不值得做 · 你决定继续' }).waitFor({ timeout: 60000 });
-    await steps.locator('.fs-step.done[aria-label^="比较方案"]').waitFor({ timeout: 60000 });
+    await leaf('判断值不值得做 · 你决定继续').waitFor({ timeout: 60000 });
+    await page.locator('#stage .stage-map .wb-node.k-leaf.done[aria-label^="比较方案"]').waitFor({ timeout: 60000 });
     await shot('3-按新角度继续');
     const vault = fs.readdirSync(path.join(userData), { recursive: true }).find(f => String(f).endsWith('-领域现状.md'));
     assert.ok(vault, 'the field note is kept beside the floor');

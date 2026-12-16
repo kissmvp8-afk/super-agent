@@ -353,7 +353,8 @@
   // 逐级选项（2026-12-14 用户：「/model 打出来之后下面应该给出来具体的任务模块」）：命令写完、空一格，命令块就换成下一级
   // （SlashCommands.next：/model 环节 → 模型，/effort 环节 → 档位，/swarm 几路，/rerun 怎么重跑，/stop /status /review 哪一层），
   // 顶上一行面包屑写着走到哪了。选一项把字接在命令后面；带 send 的选了就发（onOption），带 at 的把这句交给那一层（句首写 @）。
-  // 接着打字就按字筛；打的字哪项都不是，命令块就收起，回车照常发出。floors() 给 /stop 这类列层：[{ token, label, note, template }]。
+  // 接着打字就按字筛；打的字哪项都不是，命令块就收起，回车照常发出。floors() 给 /stop 这类列层：[{ token, label, note, template, parts? }]；
+  // parts 是这层手上那条能单独指定的步骤（floor-steps.js），/model /effort 第一级列出来；句首 @ 了哪层就只列那层的。
   function slashPicker(input, { onPick, onOption, anchor, floors = () => [],
     commands = () => (typeof window !== 'undefined' ? window.SlashCommands : null) } = {}) {
     const box = el('div', 'slash-pop');
@@ -435,7 +436,7 @@
       } else {
         const d = deeper();
         const step = d && typeof table.next === 'function' && table.match(d.name).some(c => c.name === d.name)
-          ? table.next(d.name, d.args, { floors: floors() || [] }) : null;
+          ? table.next(d.name, d.args, { floors: floors() || [], at: String(d.lead || '').trim() }) : null;
         if (!step) { close(); return; }
         lead = d.lead;
         const was = level && level.name === d.name && level.title === step.title;

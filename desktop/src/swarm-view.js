@@ -296,11 +296,18 @@ function formatCost(usage) {
 }
 
 // Compute the Swarm visualization payload for one floor's active request. Returns null when /swarm is not set on it.
-function swarmView({ template, swarm, maxParallel = null, view = null, workerSteps = [], document = null, research = null, machine = null, running = false, usage = null }) {
+// scope: the one step /swarm was said for (swarm.js SCOPES), or null. On a floor without that step nothing goes side by side.
+const SCOPE_WORDS = { modules: '开发多模块', chapters: '论文分章', forks: '研究多方案', seeds: '研究多种子' };
+const SCOPE_FLOOR = { modules: ['build'], chapters: ['writing', 'survey'], forks: ['research'], seeds: ['research'] };
+function swarmView({ template, swarm, maxParallel = null, view = null, workerSteps = [], document = null, research = null, machine = null, running = false, usage = null, scope = null }) {
   const asked = Number(swarm);
   if (!Number.isInteger(asked) || asked < 2) return null;
   let out;
-  if (template === 'writing') out = writingSwarm({ asked, maxParallel, document, running });
+  const kind = template || 'build';
+  if (SCOPE_WORDS[scope] && !SCOPE_FLOOR[scope].includes(kind)) {
+    out = { asked, limit: 1, active: 0, done: 0, total: 0, status: 'unsupported', scope: SCOPE_WORDS[scope],
+      capReason: '只并行「' + SCOPE_WORDS[scope] + '」，这一层没有这一步', summary: '/swarm 只并行「' + SCOPE_WORDS[scope] + '」，这一层照常一件一件做', lanes: [] };
+  } else if (template === 'writing') out = writingSwarm({ asked, maxParallel, document, running });
   else if (template === 'research') out = researchSwarm({ asked, research, machine, running });
   else if (template === 'survey' || template === 'ops') {
     out = {
@@ -312,6 +319,10 @@ function swarmView({ template, swarm, maxParallel = null, view = null, workerSte
     };
   } else {
     out = buildSwarm({ asked, maxParallel, view, workerSteps, running });
+  }
+  if (SCOPE_WORDS[scope] && out.status !== 'unsupported') {
+    out = { ...out, scope: SCOPE_WORDS[scope], only: true,
+      ...(out.status === 'armed' && kind === 'research' ? { summary: out.limit + ' 路待命 · 只并行「' + SCOPE_WORDS[scope] + '」这一步' } : {}) };
   }
   const cost = formatCost(usage);
   return cost ? { ...out, cost } : out;

@@ -115,4 +115,20 @@ function summary(children, metric = null) {
     : result(c, metric).replace(/ 达标$/, ' 条达标'))).join('；');
 }
 
-module.exports = { eligible, plans, childId, childState, winner, summary, alternatives, result, valueOf, MAX };
+// (2026-12-15 用户：「分开的三路分别改了什么参数，这些都要展示」) What a branch's round has done so far, kept on its line in the main
+// line's round.fork.children (the branch's own record is removed once the fork is decided): the step it is on, what it changed,
+// the settings and seed it trained with. Only short words; the page shows them in the floor's steps and the board's 导图.
+function snapshot(round) {
+  if (!round) return {};
+  const cut = (t, n) => String(t || '').slice(0, n);
+  return {
+    ...(round.step ? { step: round.step === 'stuck' ? round.stuckAt || 'stuck' : round.step } : {}),
+    ...(round.change?.summary ? { change: { summary: cut(round.change.summary, 600), files: (round.change.files || []).slice(0, 12).map(f => cut(f, 120)) } } : {}),
+    ...(round.change?.by ? { who: cut(round.change.by, 20) } : {}),
+    ...(round.data?.settings && typeof round.data.settings === 'object' && !Array.isArray(round.data.settings)
+      ? { settings: Object.fromEntries(Object.entries(round.data.settings).slice(0, 12).filter(([, v]) => JSON.stringify(v ?? null).length <= 300)) } : {}),
+    ...(round.trace?.seed !== undefined && round.trace?.seed !== null ? { seed: round.trace.seed } : round.nextSeed !== undefined && round.nextSeed !== null ? { seed: round.nextSeed } : {}),
+  };
+}
+
+module.exports = { snapshot, eligible, plans, childId, childState, winner, summary, alternatives, result, valueOf, MAX };

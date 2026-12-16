@@ -10,10 +10,11 @@
 // research:view、work:state、floors:document 的 peek（只读，不会新建文档）。上面这些纯函数在 test/stage.test.js 里测。
 (function () {
   const VIEWS = {
+    // 2026-12-15 用户：「这个白板应该是放在最显眼的位置的」：有层在干活就先看导图（board.js mapOnly，app.js ctx.drawMap）
+    map: { label: '白板', template: 'build', fc: 'var(--gold, var(--accent))' },
     lab: { label: '实验曲线', template: 'research', fc: 'var(--accent)' },
     paper: { label: '稿件', template: 'writing', fc: 'var(--pool-1)' },
     design: { label: '版本墙', template: 'build', fc: 'var(--accent)' },
-    build: { label: '模块', template: 'build', fc: 'var(--pool-3)' },
   };
   const LINE_COLORS = ['var(--accent)', 'var(--pool-1)', 'var(--pool-3)', 'var(--pool-4)', 'var(--pool-2)'];
   const RUN_STEPS = ['change', 'review', 'run', 'analyze', 'critique'];
@@ -35,19 +36,11 @@
     if (labReqs.length) out.push({ id: 'lab', floor: research.find(f => f.requests.some(r => labReqs.includes(r))), requests: labReqs });
     const writing = floors.filter(f => f.template === 'writing' && f.state !== 'shell' && f.requests.length);
     if (writing.length) out.push({ id: 'paper', floor: writing[0], requests: writing.flatMap(f => f.requests) });
-    const placed = new Map();
-    for (const f of floors) for (const r of f.requests || []) placed.set(r, f);
-    const build = items.filter(i => i.work && i.work.total > 0 && (!placed.has(i.id) || placed.get(i.id).template === 'build'));
-    if (build.length) {
-      // the work still going first; when everything is delivered, the latest one
-      const open = build.filter(i => !i.work.applied);
-      const shown = (open.length ? open : build.slice().sort((a, b) => (b.work.finished_at || 0) - (a.work.finished_at || 0)).slice(0, 1)).slice(0, 4);
-      out.push({ id: 'build', floor: placed.get(shown[0].id) || floors.find(f => f.template === 'build') || null, requests: shown.map(i => i.id) });
-    }
     if ((Array.isArray(designs) && designs.some(d => d && typeof d.id === 'string')) || designHint === true) {
       const wall = {id: 'design', floor: null, requests: []};
       if (designFirst(floors, designs, designHint)) out.unshift(wall); else out.push(wall);
     }
+    if (floors.some(f => f.state !== 'shell' && Array.isArray(f.steps?.steps) && f.steps.steps.length)) out.unshift({ id: 'map', floor: null, requests: [] });
     for (const v of out) v.requests = v.requests.filter((r, i, a) => a.indexOf(r) === i);
     return out;
   }
@@ -144,33 +137,6 @@
   // can the lines share one chart: the same metric (key and unit)
   const sameMetric = lines => lines.every(l => l.metric && lines[0].metric && l.metric.key === lines[0].metric.key && (l.metric.unit || '') === (lines[0].metric.unit || ''));
 
-  // A module's stop on the track.
-  function stopOf(m) {
-    if (m.state === 'done') return 'done';
-    if (m.state === 'accepting' || m.state === 'failed') return 'gate';
-    if (m.working || m.state === 'reviewing') return 'doing';
-    return 'queue';
-  }
-  // The capsules of one or more build requests: [{key, request, label, stop, module}], in module order within each request.
-  function capsules(states) {
-    const out = [];
-    const many = states.filter(s => s.state && s.state.modules && s.state.modules.length).length > 1;
-    for (const s of states) {
-      if (!s.state || !Array.isArray(s.state.modules)) continue;
-      for (const m of s.state.modules) out.push({ key: s.request + ':' + m.index, request: s.request, label: many ? s.label : '', stop: stopOf(m), module: m });
-    }
-    return out;
-  }
-  function capsuleMeta(c) {
-    const m = c.module;
-    const checks = (m.criteria || []).filter(x => x.result !== null && x.result !== undefined);
-    const passed = checks.filter(x => x.result === true || x.result === 'pass' || x.result === 'passed').length;
-    if (c.stop === 'done') return '';
-    if (c.stop === 'gate') return m.state === 'failed' ? '需要你看一下' : (passed ? passed + ' 项检查过了 · ' : '') + '等你验收';
-    if (c.stop === 'doing') return m.state === 'reviewing' ? '在检查' : (m.stage || '在写') + (m.round > 1 ? ' · 第 ' + m.round + ' 轮' : '');
-    return m.waiting_for && m.waiting_for.length ? '等「' + m.waiting_for.slice(0, 2).join('」「') + '」' : '排队中';
-  }
-
   // The manuscript: chapters, the one to show, and the notes in its margin.
   const plain = t => String(t || '').replace(/\[\[S\d+\]\]|\{\{F\d+\}\}/g, '');
   const countWords = t => plain(t).replace(/\s+/g, '').length;
@@ -211,7 +177,7 @@
 
   function mount(host, ctx) {
     let snap = null, list = [], viewId = null, sig = '', busy = false, refreshTimer = null, closed = false;
-    const data = { lab: null, paper: null, build: null };
+    const data = { lab: null, paper: null };
     const reopen = h('button', 'stage-reopen');
     reopen.type = 'button'; reopen.hidden = true;
     reopen.title = '展开主区'; reopen.setAttribute('aria-label', '展开主区');
@@ -220,11 +186,8 @@
     if (ctx.reopenHost) ctx.reopenHost.prepend(reopen);
 
     const head = h('header', 'stage-head');
-    // the @'ed floor's step checklist sits here, under the head, while the main area is up (app.js moves it in from 现场)
-    const dock = h('div', 'stage-dock');
     const body = h('div', 'stage-body');
-    host.replaceChildren(head, dock, body);
-    host.addEventListener('keydown', e => { if (e.key === 'Escape' && caps.current) { e.stopPropagation(); caps.close(caps.current); } });
+    host.replaceChildren(head, body);
 
     const keyOf = () => 'stage.view.' + (snap && snap.folder);
     const saved = () => { try { const v = localStorage.getItem(keyOf()) ?? localStorage.getItem('stage.' + snap?.folder); return v === 'off' || Object.hasOwn(VIEWS, v) ? v : null; } catch { return null; } };
@@ -237,7 +200,7 @@
       const want = pick(list, saved());
       const nextSig = next.folder + '|' + list.map(v => v.id + ':' + v.requests.join(',')).join(';') + '|' + JSON.stringify(next.designs || []);
       const changedProject = !sig.startsWith(next.folder + '|');
-      if (changedProject) { data.lab = data.paper = data.build = null; lab.reset(); caps.reset(); }
+      if (changedProject) { data.lab = data.paper = null; lab.reset(); }
       const viewChanged = want !== viewId;
       viewId = want;
       show(Boolean(want && want !== 'off'));
@@ -288,13 +251,13 @@
       if (list.length < 2) tabs.hidden = true;
     }
     function subline(v) {
+      if (v.id === 'map') {
+        const fl = (snap?.floors || []).filter(f => !f.virtual && f.state !== 'shell' && f.steps?.steps?.length), all = fl.flatMap(f => f.steps.steps);
+        return fl.length + ' 层在干活 · ' + all.filter(x => x.state === 'done').length + ' / ' + all.length + ' 步做完 · 点任何一格看它在干什么';
+      }
       if (v.id === 'lab' && data.lab) {
         const n = data.lab.length, running = data.lab.filter(l => l.live).length, asks = data.lab.filter(l => l.ask).length;
         return n + ' 条实验线' + (running ? '，' + running + ' 条在跑' : '') + (asks ? '，' + asks + ' 条等你定' : '');
-      }
-      if (v.id === 'build' && data.build) {
-        const all = capsules(data.build), done = all.filter(c => c.stop === 'done').length;
-        return all.length + ' 个模块，已交付 ' + done;
       }
       if (v.id === 'paper' && data.paper && data.paper.model) {
         const m = data.paper.model;
@@ -314,11 +277,6 @@
           const names = new Map((snap.items || []).map(i => [i.id, i.text]));
           data.lab = views.map((x, i) => x && labLine({ ...x, request: x.request || v.requests[i] }, shortName(names.get(v.requests[i]) || x.goal)))
             .filter(Boolean).map((l, i) => ({ ...l, color: LINE_COLORS[i % LINE_COLORS.length] }));
-        } else if (v.id === 'build') {
-          const states = await Promise.all(v.requests.map(r => ctx.api.workState(r).catch(() => null)));
-          if (folder !== snap?.folder) return;
-          const names = new Map((snap.items || []).map(i => [i.id, i.text]));
-          data.build = v.requests.map((r, i) => ({ request: r, label: shortName(names.get(r)), state: states[i] }));
         } else if (v.id === 'paper') {
           const r = (data.paper && v.requests.includes(data.paper.request)) ? data.paper.request : v.requests[v.requests.length - 1];
           const doc = await ctx.api.floorDocument(r, 'peek').catch(() => null);
@@ -330,9 +288,11 @@
       if (!snap || current() !== v) return;
       drawHead();
       body.classList.toggle('dw-body', v.id === 'design');
+      body.classList.toggle('map-body', v.id === 'map');
+      host.classList.toggle('on-map', v.id === 'map');
+      if (v.id === 'map') { ctx.drawMap && ctx.drawMap(body); return; }
       if (v.id !== 'design') body._dwClean?.();
       if (v.id === 'lab') lab.draw(body, data.lab || [], force);
-      else if (v.id === 'build') caps.draw(body, data.build || []);
       else if (v.id === 'design') {
         if (body.querySelector('.dw-pin-editor:focus-within')) return;
         body.classList.add('dw-body');
@@ -594,225 +554,6 @@
       return { draw, reset };
     })();
 
-    // ---- 模块胶囊 ----------------------------------------------------------------------------------------------------------------
-    const caps = (() => {
-      const STOPS = [['queue', '排队', '等前面的'], ['doing', '在做', '写和自查'], ['gate', '等你验收', '点开看改动'], ['done', '已交付', '放进项目了']];
-      let root = null, rows = {}, nodes = new Map(), sum = null, current = null;
-      const api = { draw, reset, close: c => close(c), get current() { return current; } };
-      function reset() { root = null; nodes = new Map(); current = null; }
-      function build(into) {
-        root = h('div', 'caps');
-        sum = h('div', 'caps-sum');
-        const flow = h('div', 'caps-flow');
-        rows = {};
-        for (const [id, name, hint] of STOPS) {
-          const stop = h('div', 'caps-stop s-' + id);
-          const dot = h('i', '', ''); dot.setAttribute('aria-hidden', 'true');
-          const t = h('div'); t.append(h('b', '', name), document.createTextNode(hint));
-          stop.append(dot, t);
-          const row = h('div', 'caps-row'); row.dataset.stop = id;
-          rows[id] = { stop, row, dot };
-          flow.append(stop, row);
-        }
-        root.append(sum, flow);
-        into.replaceChildren(root);
-        nodes = new Map();
-      }
-      function draw(into, states) {
-        const all = capsules(states);
-        if (!all.length) { into.replaceChildren(empty('模块还没排出来', '大纲批准开工以后，每个模块会变成这里的一颗胶囊。')); root = null; return; }
-        if (!root || root.parentElement !== into) build(into);
-        // where everything is now, so whatever moved can glide to its new place
-        const before = new Map([...nodes].map(([k, n]) => [k, n.getBoundingClientRect()]));
-        const seen = new Set();
-        for (const id of Object.keys(rows)) {
-          const want = all.filter(c => c.stop === id);
-          rows[id].dot.textContent = id === 'done' ? '✓' : String(want.length);
-          rows[id].stop.classList.toggle('empty', !want.length);
-          for (const c of want) {
-            seen.add(c.key);
-            let n = nodes.get(c.key);
-            const moved = n && n.dataset.stop !== id;
-            if (!n) { n = capsule(c); nodes.set(c.key, n); }
-            else if (n !== current) fill(n, c);
-            else n._c = c;
-            if (moved && n === current) close(n, true);
-            n.dataset.stop = id;
-            rows[id].row.append(n);
-          }
-        }
-        for (const [k, n] of nodes) if (!seen.has(k)) { n.remove(); nodes.delete(k); }
-        summary(all);
-        if (calm()) return;
-        for (const [k, n] of nodes) {
-          const a = before.get(k), b = n.getBoundingClientRect();
-          if (!a) { M().animate(n, [{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 'slow', easing: 'out' }); continue; }
-          const dx = a.left - b.left, dy = a.top - b.top;
-          if (Math.abs(dx) + Math.abs(dy) > 1 && n !== current) M().animate(n, [{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 'slow', easing: '' });
-        }
-      }
-      function summary(all) {
-        const done = all.filter(c => c.stop === 'done').length, gate = all.filter(c => c.stop === 'gate').length;
-        const seg = h('div', 'seg');
-        const order = { done: 0, gate: 1, doing: 2, queue: 3 };
-        for (const c of all.slice().sort((a, b) => order[a.stop] - order[b.stop])) seg.append(h('i', 'g-' + c.stop));
-        const n = h('b', '', String(done));
-        const words = h('span', 'eta', gate ? gate + ' 个等你验收' : all.some(c => c.stop === 'doing') ? '在做 ' + all.filter(c => c.stop === 'doing').length + ' 个' : done === all.length ? '全部交付了' : '排着队');
-        sum.replaceChildren(h('span', 'k', '已交付'), n, h('span', 'k', '/ ' + all.length), seg, words);
-        if (gate) sum.classList.add('ask'); else sum.classList.remove('ask');
-      }
-      function glyph(c) {
-        const g = h('span', 'gl g-' + c.stop + (c.module.state === 'failed' ? ' failed' : ''));
-        g.setAttribute('aria-hidden', 'true');
-        if (c.stop === 'done') g.textContent = '✓';
-        return g;
-      }
-      function fill(n, c) {
-        n._c = c;
-        n.className = 'cap c-' + c.stop + (c.module.state === 'failed' ? ' failed' : '');
-        const pill = h('div', 'pill');
-        pill.append(glyph(c), h('span', 'nm', c.module.name));
-        const meta = capsuleMeta(c);
-        if (meta) pill.append(h('span', 'mt', meta));
-        if (c.label) pill.append(h('span', 'tag', c.label));
-        const x = h('button', 'x'); x.type = 'button'; x.setAttribute('aria-label', '收起');
-        x.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-x"/></svg>';
-        x.addEventListener('click', e => { e.stopPropagation(); close(n); });
-        n.replaceChildren(pill, cardBody(c), x);
-        n.setAttribute('aria-label', c.module.name + (meta ? '，' + meta : ''));
-      }
-      function capsule(c) {
-        const n = h('div', 'cap');
-        n.tabIndex = 0; n.setAttribute('role', 'button'); n.setAttribute('aria-expanded', 'false');
-        fill(n, c);
-        n.addEventListener('click', e => { if (e.target.closest('.body button, .body a')) return; if (!n.classList.contains('open')) open(n); });
-        n.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === n) { e.preventDefault(); n.classList.contains('open') ? close(n) : open(n); } });
-        return n;
-      }
-      function cardBody(c) {
-        const m = c.module, b = h('div', 'body');
-        if (m.what) b.append(h('p', 'what', m.what));
-        if (c.stop === 'doing' || c.stop === 'gate' && m.state === 'failed') {
-          const steps = (m.steps || []).slice().sort((a, b2) => (a.started_at || 0) - (b2.started_at || 0)).slice(-4);
-          if (steps.length) {
-            const box = h('div', 'steps');
-            steps.forEach((st, i) => {
-              const row = h('div', i === steps.length - 1 && m.working ? 'n' : st.outcome === 'ok' ? 'd' : st.outcome ? 'bad' : '');
-              row.append(h('span', '', (st.kind === 'review' ? '检查' : st.kind === 'write' ? '写' : st.kind) + (st.provider ? ' · ' + st.provider : '')),
-                h('em', '', String(st.summary || '').split('\n')[0].slice(0, 60)));
-              box.append(row);
-            });
-            b.append(box);
-          }
-        }
-        if (m.problems && m.problems.length && c.stop !== 'done') {
-          const p = h('div', 'problems');
-          for (const x of m.problems.slice(0, 3)) p.append(h('div', '', typeof x === 'string' ? x : x.text || JSON.stringify(x)));
-          b.append(p);
-        }
-        if (m.files && m.files.length) {
-          const f = h('div', 'files');
-          for (const path of m.files.slice(0, 5)) f.append(h('div', '', path));
-          if (m.files.length > 5) f.append(h('div', 'more', '还有 ' + (m.files.length - 5) + ' 个文件'));
-          b.append(f);
-        }
-        const crit = (m.criteria || []).slice(0, 6);
-        if (crit.length && c.stop !== 'queue') {
-          const box = h('div', 'checks');
-          for (const k of crit) box.append(h('span', k.result === true || k.result === 'pass' || k.result === 'passed' ? 'ok' : k.result === null || k.result === undefined ? 'wait' : 'warn', k.text));
-          b.append(box);
-        }
-        const acts = h('div', 'acts');
-        const floor = snap && (snap.floors || []).find(f => f.requests && f.requests.includes(c.request));
-        const say = (label, words) => { const x = h('button', '', label); x.type = 'button'; x.addEventListener('click', () => { close(nodes.get(c.key), true); ctx.say(floor ? floor.id : null, words); }); return x; };
-        const detail = h('button', '', '看详情'); detail.type = 'button'; detail.addEventListener('click', () => ctx.open(c.request));
-        if (c.stop === 'gate' && m.state === 'accepting') {
-          const go = h('button', 'go', '验收'); go.type = 'button';
-          go.addEventListener('click', () => accept(c, go));
-          acts.append(go, say('要改', '「' + m.name + '」要改：'), detail);
-        } else if (c.stop === 'gate') acts.append(detail, say('插一句话', '「' + m.name + '」：'));
-        else if (c.stop === 'done') acts.append(detail);
-        else acts.append(say('插一句话', '「' + m.name + '」：'), detail);
-        b.append(acts);
-        return b;
-      }
-      // the capsule stretches sideways first, then grows down while its round ends settle into card corners; the others make room
-      function make(row, change) {
-        const sibs = [...row.children], before = new Map(sibs.map(n => [n, n.getBoundingClientRect()]));
-        change();
-        if (calm()) return;
-        for (const n of sibs) {
-          if (n.classList.contains('open') || n.dataset.anim) continue;
-          const a = before.get(n), b = n.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top;
-          if (dx || dy) M().animate(n, [{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 'slow', easing: 'out' });
-        }
-      }
-      async function open(n) {
-        if (current && current !== n) await close(current, true);
-        current = n; root.classList.add('focus');
-        const w0 = n.offsetWidth, h0 = n.offsetHeight;
-        const W = Math.min(n.parentElement.clientWidth, 640);
-        n.dataset.anim = '1';
-        make(n.parentElement, () => { n.classList.add('open'); n.style.width = W + 'px'; });
-        const H = n.scrollHeight;
-        n.style.height = H + 'px';
-        n.setAttribute('aria-expanded', 'true');
-        if (calm()) { n.classList.add('shown'); delete n.dataset.anim; return; }
-        const a = n.animate([
-          { width: w0 + 'px', height: h0 + 'px', borderRadius: (h0 / 2) + 'px' },
-          { width: W + 'px', height: (h0 + 6) + 'px', borderRadius: (h0 / 2 + 2) + 'px', offset: 0.42 },
-          { width: W + 'px', height: H + 'px', borderRadius: '16px' }], { duration: M().ms('slow', 1.6), easing: spring() });
-        setTimeout(() => { if (n.classList.contains('open')) n.classList.add('shown'); }, M().ms('slow', 0.75));
-        try { await a.finished; } catch { /* replaced */ }
-        delete n.dataset.anim;
-        n.style.height = 'auto';
-      }
-      async function close(n, quick) {
-        if (!n || !n.classList.contains('open')) return;
-        n.classList.remove('shown');
-        const W = n.offsetWidth, H = n.offsetHeight;
-        n.classList.remove('open'); n.style.width = ''; n.style.height = '';
-        const w0 = n.offsetWidth, h0 = n.offsetHeight;
-        n.classList.add('open'); n.style.width = W + 'px'; n.style.height = H + 'px';
-        if (!calm()) {
-          const a = n.animate([
-            { width: W + 'px', height: H + 'px', borderRadius: '16px' },
-            { width: W + 'px', height: (h0 + 4) + 'px', borderRadius: (h0 / 2) + 'px', offset: 0.5 },
-            { width: w0 + 'px', height: h0 + 'px', borderRadius: (h0 / 2) + 'px' }], { duration: M().ms(quick ? 'exit' : 'slow'), easing: M().ease('') });
-          try { await a.finished; } catch { /* replaced */ }
-        }
-        n.dataset.anim = '1';
-        make(n.parentElement, () => { n.classList.remove('open'); n.style.width = ''; n.style.height = ''; });
-        delete n.dataset.anim;
-        n.setAttribute('aria-expanded', 'false');
-        if (current === n) { current = null; root && root.classList.remove('focus'); }
-        if (n._c) fill(n, n._c);
-      }
-      // 验收: the card folds back into a capsule, turns into a tick and slides along the track into 已交付
-      async function accept(c, button) {
-        const n = nodes.get(c.key);
-        button.disabled = true; button.classList.add('busy');
-        try { await ctx.api.decideAll(c.request, c.module.index); }
-        catch (e) { button.disabled = false; button.classList.remove('busy'); ctx.toast(e); return; }
-        await close(n);
-        const done = { ...c, stop: 'done', module: { ...c.module, state: 'done', done: true } };
-        fill(n, done);
-        n.querySelector('.mt')?.remove();
-        n.querySelector('.pill').append(h('span', 'mt', '刚交付'));
-        M().animate(n.querySelector('.gl'), [{ transform: 'scale(.5)' }, { transform: 'scale(1.18)', offset: 0.6 }, { transform: 'none' }], { duration: 'slow', easing: 'spring' });
-        await new Promise(r => setTimeout(r, M().ms('slow')));
-        const a = n.getBoundingClientRect(), row = rows.done.row;
-        const sibs = [...row.children], before = new Map(sibs.map(x => [x, x.getBoundingClientRect()]));
-        n.dataset.stop = 'done';
-        row.prepend(n);
-        const b = n.getBoundingClientRect();
-        M().animate(n, [{ transform: 'translate(' + (a.left - b.left) + 'px,' + (a.top - b.top) + 'px)' }, { transform: 'none' }], { duration: M().ms('slow', 1.5), easing: '' });
-        for (const x of sibs) { const p = before.get(x), q = x.getBoundingClientRect(); M().animate(x, [{ transform: 'translate(' + (p.left - q.left) + 'px,' + (p.top - q.top) + 'px)' }, { transform: 'none' }], { duration: M().ms('slow', 1.5), easing: '' }); }
-        rows.done.row.parentElement && refresh('build');
-      }
-      return api;
-    })();
-
     // ---- 稿件 --------------------------------------------------------------------------------------------------------------------
     const paper = (() => {
       let leaderTimer = null;
@@ -965,13 +706,13 @@
       return e;
     }
     return {
-      update, refresh, choose, dock,
+      update, refresh, choose,
       get shown() { return !host.hidden; },
       close() { closed = true; body._dwClean?.(); },
     };
   }
 
-  const api = { designFirst, available, pick, labLine, claimStatus, recDelta, domain, ticks, sameMetric, capsules, capsuleMeta, stopOf, paperModel, plain, mount };
+  const api = { designFirst, available, pick, labLine, claimStatus, recDelta, domain, ticks, sameMetric, paperModel, plain, mount };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Stage = api;
 })();

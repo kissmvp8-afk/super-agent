@@ -291,9 +291,24 @@
         }
         li.className = 'fs-step ' + state + (i === now ? ' now' : '') + (s.fresh ? ' fresh' : '') + (request ? ' can-jump' : '');
         li.querySelector('.fs-text').textContent = s.name;
+        // 「/model 模块2 opus」这类只给这一步的设定：行尾一枚小签（floor-steps.js 的 tag）
+        let tune = li.querySelector('.fs-tune');
+        if (typeof s.tag === 'string' && s.tag) {
+          if (!tune) { tune = Object.assign(document.createElement('span'), { className: 'fs-tune' }); li.querySelector('.fs-name').append(tune); }
+          tune.textContent = s.tag;
+          tune.title = '只给这一步的设定（/model、/effort）';
+        } else tune?.remove();
+        // 研究层这一步具体做了什么（改了什么、参数、种子、结果）：名字下面一行小字，最多两条，全部在白板导图的详情里
+        let facts = li.querySelector('.fs-facts');
+        const fx = Array.isArray(s.facts) ? s.facts.filter(f => f && f.v).slice(0, 2) : [];
+        if (fx.length) {
+          if (!facts) { facts = Object.assign(document.createElement('span'), { className: 'fs-facts' }); li.querySelector('.fs-name').append(facts); }
+          facts.textContent = fx.map(f => f.k + '：' + f.v).join('　');
+          facts.title = (s.facts || []).map(f => f.k + '：' + (f.full || f.v)).join('\n');
+        } else facts?.remove();
         const when = timeWords(s, Date.now());
         li.querySelector('.fs-time').textContent = when;
-        li.setAttribute('aria-label', s.name + '：' + WORDS[state] + (when ? '，' + when : '') + (s.fresh ? '，新加的步骤' : ''));
+        li.setAttribute('aria-label', s.name + '：' + WORDS[state] + (when ? '，' + when : '') + (s.tag ? '，指定了 ' + s.tag : '') + (s.fresh ? '，新加的步骤' : ''));
         if (request) { li.tabIndex = 0; li.title = '点一下看这条需求'; } else { li.removeAttribute('tabindex'); li.removeAttribute('title'); }
         if (state === 'doing' || state === 'wait' || state === 'stuck') li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
       });
@@ -304,5 +319,5 @@
     return { el: box, update };
   }
 
-  return { mount, swarmBadge, swarmStat };
+  return { mount, swarmBadge, swarmStat, jump };
 });

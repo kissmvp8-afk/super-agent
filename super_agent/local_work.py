@@ -2094,11 +2094,13 @@ class WorkLedger:
             (*ATTENTION_STATES, json.dumps(request_ids)))
         return {r['request_id']: {state: r[state] for state in ATTENTION_STATES} for r in rows}
 
-    def list_progress(self, request_ids, *, office=False, waiting_modules=False):
-        """Project list, offices and attention board. Read module details once when either surface needs them."""
+    def list_progress(self, request_ids, *, office=False, waiting_modules=False, modules=False):
+        """Project list, offices and attention board. Read module details once when either surface needs them.
+        modules: every started request also gets `modules` [{index, name, state}], one line per module in the floor's step list (and
+        what /model 模块2 can name)."""
         summaries = self.summaries(request_ids)
         views = {rid: {'work': summaries.get(rid), 'attention': dict.fromkeys(ATTENTION_STATES, 0)} for rid in request_ids}
-        if not office and not waiting_modules:
+        if not office and not waiting_modules and not modules:
             for rid, counts in self.attention(request_ids).items():
                 views[rid]['attention'] = counts
             return views
@@ -2106,7 +2108,8 @@ class WorkLedger:
             SELECT request_id, idx, name, state, COALESCE(rescue_provider, write_provider) AS writer,
                    COALESCE(rescue_review_provider, review_provider) AS reviewer
             FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?)) AND (? OR state IN (?, ?))
-            ORDER BY request_id, idx''', (json.dumps(request_ids), office, *ATTENTION_STATES))
+            ORDER BY request_id, idx''', (json.dumps(request_ids), office or modules, *ATTENTION_STATES))
+        details = self._module_details(request_ids) if modules else {}
         if waiting_modules:
             # open cards: the going ones are listed on the board, a waiting one gives its module's 等你验收 options and recommendation
             for card in self.db.execute("SELECT * FROM work_decisions WHERE request_id IN (SELECT value FROM json_each(?)) "
@@ -2114,6 +2117,9 @@ class WorkLedger:
                 views[card['request_id']].setdefault('decisions', []).append(_card(card))
         for row in rows:
             view = views[row['request_id']]
+            if modules:
+                view.setdefault('modules', []).append({'index': row['idx'], 'name': row['name'], 'state': row['state'],
+                                                       **details.get((row['request_id'], row['idx']), {})})
             if row['state'] in ATTENTION_STATES:
                 view['attention'][row['state']] += 1
                 if waiting_modules:
@@ -2124,6 +2130,38 @@ class WorkLedger:
                     if len(team) < 4 and provider and [role, provider] not in team:
                         team.append([role, provider])
         return views
+
+    def _module_details(self, request_ids):
+        """What each module is for and what really happened to it, short enough for one line of the step list and its 详情:
+        what (the outline's own words), round, writer/reviewer, the last write's summary and files, what the last check found,
+        and how many of its acceptance criteria passed. Keyed by (request_id, idx)."""
+        ids = json.dumps(request_ids)
+        cut = lambda t, n: (lambda x: x if len(x) <= n else x[:n - 1] + '…')(' '.join(str(t or '').split()))
+        out = {}
+        for plan in self.db.execute('SELECT request_id, outline FROM work_plans WHERE request_id IN (SELECT value FROM json_each(?))', (ids,)):
+            for n, m in enumerate(json.loads(plan['outline']).get('modules') or []):
+                out[(plan['request_id'], n)] = {'what': cut(m.get('what'), 200), 'criteria': len(m.get('criteria') or [])}
+        for row in self.db.execute('''
+                SELECT request_id, idx, round, problems, COALESCE(rescue_provider, write_provider) AS writer,
+                       COALESCE(rescue_review_provider, review_provider) AS reviewer
+                FROM work_modules WHERE request_id IN (SELECT value FROM json_each(?))''', (ids,)):
+            d = out.setdefault((row['request_id'], row['idx']), {})
+            d.update(round=row['round'], writer=row['writer'], reviewer=row['reviewer'],
+                     problems=[cut(p, 160) for p in json.loads(row['problems'] or '[]')[:4]])
+        for row in self.db.execute('''
+                SELECT request_id, idx, kind, outcome, summary, files FROM work_steps
+                WHERE request_id IN (SELECT value FROM json_each(?)) AND finished_at IS NOT NULL ORDER BY request_id, idx, step_no''', (ids,)):
+            d = out.setdefault((row['request_id'], row['idx']), {})
+            if row['kind'] == 'write' and row['outcome'] == 'ok':
+                d['wrote'] = cut((row['summary'] or '').split('\n')[0], 200)
+                d['files'] = [cut(f, 120) for f in json.loads(row['files'] or '[]')[:8]]
+            elif row['kind'] == 'review' and row['outcome'] in ('ok', 'changes'):
+                d['checked'] = {'outcome': row['outcome'], 'summary': cut((row['summary'] or '').split('\n')[0], 200)}
+        for row in self.db.execute('''
+                SELECT request_id, idx, SUM(result = 'pass') AS passed FROM work_checks
+                WHERE request_id IN (SELECT value FROM json_each(?)) GROUP BY request_id, idx''', (ids,)):
+            out.setdefault((row['request_id'], row['idx']), {})['passed'] = row['passed'] or 0
+        return out
 
     def state(self, request_id, *, now=None):
         """Everything the page shows for the tree and the module details. None when the work never started."""
