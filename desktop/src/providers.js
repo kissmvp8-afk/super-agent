@@ -179,30 +179,40 @@ function workEffort(id, model, action, level = 'normal') {
   if (action === 'write') return level === 'hard' ? table.hard : table.write;
   return table.review;
 }
-// Unified task-level effort mapping across build / writing / research layers.
-// Code writing never drops below 'medium'; hard code & review get 'high' (Codex gets 'xhigh'); light prose/chores get 'low'.
-const CODE_STAGES = new Set(['write', 'code', 'change']);
-const REVIEW_STAGES = new Set(['review', 'check', 'critique']);
+// How hard a model thinks, by task type and difficulty together (2026-12-16, the user: 「根据难易程度选择不同的模型和不同的思考强度，
+// 还有任务类型」). The type is what the step does: writing code, checking work, planning / analysing, or prose and chores. At normal
+// difficulty in the balanced mode this is WORK_EFFORT (2026-12-14): Claude writes and checks at high, Codex writes at high and checks at
+// xhigh. Code and checks never go below medium; a light piece of prose thinks at low. 'save' takes one step off code and checks at
+// normal difficulty; 'quality' lifts normal prose to high. Antigravity's level is in its model id; Haiku and the others take none.
+const TASK_TYPE = Object.freeze({ write: 'code', code: 'code', change: 'code', review: 'check', check: 'check', critique: 'check',
+  plan: 'plan', analyze: 'plan', roadmap: 'plan', pivot: 'plan', experiment: 'plan', draft: 'prose' });
+const TASK_EFFORT = Object.freeze({
+  code: Object.freeze({ light: 'medium', normal: 'high', hard: 'high' }),
+  check: Object.freeze({ light: 'medium', normal: 'high', hard: 'high' }),
+  plan: Object.freeze({ light: 'medium', normal: 'high', hard: 'high' }),
+  prose: Object.freeze({ light: 'low', normal: 'medium', hard: 'high' }),
+});
+// Codex is told one step more where OpenAI points xhigh: checking at any but light difficulty, and hard code.
+const CODEX_XHIGH = Object.freeze({ code: ['hard'], check: ['normal', 'hard'] });
+const taskTypeOf = stage => TASK_TYPE[typeof stage === 'string' ? stage.toLowerCase() : ''] || 'prose';
 function effortForTask({ provider: id, model = null, stage = 'write', difficulty = 'normal', mode = 'balanced' } = {}) {
   const canon = canonical(id);
   if (canon !== 'claude' && canon !== 'codex') return null;
   if (canon === 'claude' && model === 'haiku') return null;
   const diff = LEVELS.includes(difficulty) ? difficulty : 'normal';
-  const st = typeof stage === 'string' ? stage.toLowerCase() : 'write';
-  const isCode = CODE_STAGES.has(st);
-  const isReview = REVIEW_STAGES.has(st);
-  if (diff === 'hard') {
-    if (canon === 'codex' && (isCode || isReview)) return 'xhigh';
-    return 'high';
-  }
-  if (diff === 'light') {
-    if (isCode || isReview) return 'medium';
-    return 'low';
-  }
-  // normal difficulty
-  if (st === 'write' || st === 'code') return mode === 'save' ? 'medium' : 'high';
-  if (isReview) return mode === 'save' ? 'medium' : 'high';
-  return mode === 'quality' ? 'high' : 'medium';
+  const type = taskTypeOf(stage);
+  let effort = TASK_EFFORT[type][diff];
+  if (canon === 'codex' && CODEX_XHIGH[type]?.includes(diff)) effort = 'xhigh';
+  if (diff === 'normal' && (type === 'code' || type === 'check')) {
+    if (mode === 'save') effort = EFFORTS[Math.max(EFFORTS.indexOf('medium'), EFFORTS.indexOf(effort) - 1)];
+  } else if (diff === 'normal' && type === 'prose' && mode === 'quality') effort = 'high';
+  return effort;
+}
+// The model level a task runs at: its difficulty, except that a check is never done by the light model (a weak checker lets through
+// what it should catch), whatever the piece of work it checks.
+function levelForTask(stage, difficulty = 'normal') {
+  const diff = LEVELS.includes(difficulty) ? difficulty : 'normal';
+  return taskTypeOf(stage) === 'check' && diff === 'light' ? 'normal' : diff;
 }
 // One thinking level up from `effort` (null when it is already at the top or the program takes none). Antigravity's level is read
 // from its model id when no effort is given.
@@ -580,5 +590,5 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
   return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
 }
 
-module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, DEEPSEEK_FLASH, ALLOWED_MODELS, API_MODEL, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, workEffort, effortForTask, raiseEffort, WORK_EFFORT, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
+module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, DEEPSEEK_FLASH, ALLOWED_MODELS, API_MODEL, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, workEffort, effortForTask, levelForTask, taskTypeOf, raiseEffort, WORK_EFFORT, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
   installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, backupsOf, npmInstallOf, updateLine, reinstallLine, brokenOf, removeLine, parseScutil, proxyEnv, systemProxyEnv };

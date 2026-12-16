@@ -50,7 +50,24 @@ test('providers.effortForTask: coding minimum medium, Codex hard/review xhigh, l
   assert.equal(providers.effortForTask({ provider: 'claude', model: 'sonnet', stage: 'write', difficulty: 'normal', mode: 'save' }), 'medium');
   assert.equal(providers.effortForTask({ provider: 'claude', model: 'sonnet', stage: 'draft', difficulty: 'normal', mode: 'balanced' }), 'medium');
   assert.equal(providers.effortForTask({ provider: 'claude', model: 'sonnet', stage: 'draft', difficulty: 'normal', mode: 'quality' }), 'high');
-  assert.equal(providers.effortForTask({ provider: 'codex', model: 'gpt-6.2-sol', stage: 'review', difficulty: 'normal', mode: 'balanced' }), 'high');
+  assert.equal(providers.effortForTask({ provider: 'codex', model: 'gpt-6.2-sol', stage: 'review', difficulty: 'normal', mode: 'balanced' }), 'xhigh');
+  // Task type and difficulty together: at normal difficulty in balanced mode the worker keeps WORK_EFFORT (PR 300)
+  for (const [id, model] of [['claude', 'sonnet'], ['codex', 'gpt-6.2-sol']]) {
+    assert.equal(providers.effortForTask({ provider: id, model, stage: 'write', difficulty: 'normal' }), providers.workEffort(id, model, 'write', 'normal'));
+    assert.equal(providers.effortForTask({ provider: id, model, stage: 'write', difficulty: 'hard' }), providers.workEffort(id, model, 'write', 'hard'));
+    assert.equal(providers.effortForTask({ provider: id, model, stage: 'review', difficulty: 'normal' }), providers.workEffort(id, model, 'review', 'normal'));
+  }
+  assert.equal(providers.effortForTask({ provider: 'codex', model: 'gpt-6.2-sol', stage: 'review', difficulty: 'normal', mode: 'save' }), 'high');
+  assert.equal(providers.effortForTask({ provider: 'codex', model: 'gpt-6-luna', stage: 'review', difficulty: 'light' }), 'medium');
+  assert.equal(providers.effortForTask({ provider: 'claude', model: 'sonnet', stage: 'analyze', difficulty: 'normal' }), 'high');
+  assert.equal(providers.effortForTask({ provider: 'claude', model: 'sonnet', stage: 'draft', difficulty: 'hard' }), 'high');
+  // A check never runs on the light model; other work follows its difficulty
+  assert.equal(providers.levelForTask('review', 'light'), 'normal');
+  assert.equal(providers.levelForTask('critique', 'light'), 'normal');
+  assert.equal(providers.levelForTask('write', 'light'), 'light');
+  assert.equal(providers.levelForTask('draft', 'hard'), 'hard');
+  // Codex has a model per level now, so light / normal / hard work no longer all run on its default (Astra)
+  assert.deepEqual(['light', 'normal', 'hard'].map(l => providers.modelFor('codex', l)), ['gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra']);
   // Hard tasks
   assert.equal(providers.effortForTask({ provider: 'claude', model: 'opus', stage: 'write', difficulty: 'hard' }), 'high');
   assert.equal(providers.effortForTask({ provider: 'claude', model: 'opus', stage: 'review', difficulty: 'hard' }), 'high');
@@ -368,4 +385,27 @@ test('SwarmRouter: maxConcurrencyFor, 4-lane dispersion across 3 AIs, quota/cool
   const hardPick = router.pick({ role: 'write', level: 'hard', stage: 'write', available: ['deepseek', 'codex'] });
   assert.equal(hardPick.provider, 'codex');
   assert.equal(hardPick.model, 'gpt-6.3-astra');
+});
+
+test('SwarmRouter: without /swarm (spread: false) the planned AI keeps the step even when busy or cooling; only model and effort follow difficulty', () => {
+  const router = new SwarmRouter();
+  const available = ['claude', 'codex', 'antigravity'];
+  const quotas = { claude: { left: 85 }, codex: { left: 85 }, antigravity: { left: 85 } };
+  router.acquire('codex'); router.acquire('codex'); router.acquire('codex');
+  const busy = router.pick({ role: 'review', level: 'normal', stage: 'review', preferred: 'codex', available, quotas, spread: false });
+  assert.equal(busy.provider, 'codex');
+  assert.equal(busy.model, 'gpt-6.2-sol');
+  assert.equal(busy.effort, 'xhigh');
+  assert.equal(busy.spreadFrom, undefined);
+  const cooling = router.pick({ role: 'review', level: 'hard', stage: 'review', preferred: 'codex', available, quotas,
+    coolingDown: new Set(['codex']), spread: false });
+  assert.equal(cooling.provider, 'codex');
+  assert.equal(cooling.model, 'gpt-6.3-astra');
+  // the same busy AI under /swarm overflows to another one
+  const swarm = router.pick({ role: 'review', level: 'normal', stage: 'review', preferred: 'codex', available, quotas });
+  assert.notEqual(swarm.provider, 'codex');
+  assert.equal(swarm.spreadFrom, 'codex');
+  // an excluded planned AI (the module's writer) is never kept, spread or not
+  const excluded = router.pick({ role: 'review', level: 'normal', stage: 'review', preferred: 'codex', exclude: ['codex'], available, quotas, spread: false });
+  assert.notEqual(excluded.provider, 'codex');
 });

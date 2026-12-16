@@ -27,8 +27,8 @@ const PUBLIC_MODULE = (() => {
   return { ...pkg, id: library.idOf(pkg) };
 })();
 // Who does each module, as the planning AI writes it: the AIs the user connected (Claude with Sonnet / Opus, Codex with its default).
-const SONNET = { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } };
-const OPUS = { write: { provider: 'claude', model: 'opus' }, review: { provider: 'codex', model: null } };
+const SONNET = { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: 'gpt-6.2-sol' } };
+const OPUS = { write: { provider: 'claude', model: 'opus' }, review: { provider: 'codex', model: 'gpt-6.2-sol' } };
 const REUSE = [{ id: PUBLIC_MODULE.id, name: '记账表格', source: 'public', why: '表格现成，直接改' }];
 // The user's own roles (written in the app below): one for writing pages, one for planning. Their ids come from their content.
 const FRONT = { name: '前端设计师', summary: '做页面：无障碍、配色统一', steps: ['write'], prompt: '页面要符合无障碍标准（WCAG AA），按钮文字至少 16px。', ai: null };
@@ -569,7 +569,7 @@ read answer
     assert.match(asked, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[plan\]/, 'planning uses the "难" model');
     // The planning AI was told which AIs it may hand modules to (only those connected), and which existing modules may fit.
     assert.match(asked, /- claude（Claude）：模型 sonnet = Sonnet（省额度）；opus = Opus（质量高）。/);
-    assert.match(asked, /- codex（ChatGPT（Codex））：模型 null = 默认模型。/);
+    assert.match(asked, /- codex（ChatGPT（Codex））：模型 gpt-6.2-sol = GPT-6.2 Sol（省额度）；gpt-6.3-astra = GPT-6.3 Astra（质量高）。/);
     assert.ok(!asked.match(/- antigravity（Antigravity（Gemini））/), 'an AI that is not connected is not offered');
     assert.match(asked, new RegExp('- ' + PUBLIC_MODULE.id + '「记账表格」（公共模块库，source=public）'));
     // ... and which of the user's roles it may give modules, and it planned following the planning role.
@@ -664,9 +664,9 @@ read answer
     await page.locator('.card.module[data-index="2"] .module-body').waitFor();   // opens that module's full card
     // Each module says who does it and what it reuses; the technical details are folded away.
     const whoDoes = async i => { await pick(i); return page.locator(`.card.module[data-index="${i}"] .who-does`).textContent(); };
-    assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet · 思考强度 高） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高）（按角色「账目核对员」） 检查/);
-    assert.match(await whoDoes(2), /^由谁来做：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
-    assert.match(await whoDoes(2), /＋「测试员」补充（ChatGPT（Codex）（gpt-test-codex · 思考强度 很高））/);
+    assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet · 思考强度 高） 写，ChatGPT（Codex）（GPT-6.2 Sol）（按角色「账目核对员」） 检查/);
+    assert.match(await whoDoes(2), /^由谁来做：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（GPT-6.2 Sol） 检查/);
+    assert.match(await whoDoes(2), /＋「测试员」补充（ChatGPT（Codex）（GPT-6.2 Sol））/);
     await pick(0);
     await page.locator('.card.module[data-index="0"] .reuse', { hasText: '复用现成模块：记账表格（公共模块库）—— 表格现成，直接改' }).waitFor();
     assert.equal(await page.locator('#tech-body').isVisible(), false);
@@ -697,9 +697,9 @@ read answer
     await page.getByRole('button', { name: '大纲没问题，开工' }).click();
     await page.locator('#office-slot .bd-room[data-index="0"]').waitFor();
     const startDetail = (await app.evaluate(() => globalThis.__details))[0];
-    assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet · 思考强度 高） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高）（按角色「账目核对员」） 检查；复用 记账表格/);
+    assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet · 思考强度 高） 写，ChatGPT（Codex）（GPT-6.2 Sol）（按角色「账目核对员」） 检查；复用 记账表格/);
     assert.match(startDetail, /模块 2 按月看总数：Claude（Opus · 思考强度 高） 写/);
-    assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查/);
+    assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（GPT-6.2 Sol） 检查/);
     assert.ok(!startDetail.includes('难') && !startDetail.includes('普通'), 'no difficulty any more');
 
     // 7. The work: module by module (each module waits for the one before it: `after` in the outline), in the app's own work copy. Module 1's first check asks for a change; module 2 has a
@@ -758,7 +758,7 @@ read answer
     assert.equal(await page.locator('#office-slot .bd-lobby .bd-fig .bd-alert').count(), 0);
     await branch(0).click();   // module 1's progress: written, sent back once, written again, passed
     await detail.getByText('模块 1：记一笔账（含删除）').waitFor();
-    await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · gpt-test-codex · 思考强度 很高）：发现问题，退回修改/).waitFor();
+    await detail.getByText(/第 1 轮 · 检查（ChatGPT（Codex） · GPT-6.2 Sol）：发现问题，退回修改/).waitFor();
     await detail.getByText(/第 2 轮 · 写代码（Claude · Sonnet · 思考强度 高）：写好了/).waitFor();
     assert.equal(await detail.locator('.result.pass').count(), 2);
     await detail.locator('.steps').scrollIntoViewIfNeeded();
@@ -786,7 +786,7 @@ read answer
     await page.locator('#code-view').waitFor({ state: 'hidden' });   // it fades out first
     await branch(2).click();
     await detail.getByText('模块 3：导出 Excel').waitFor();
-    await detail.getByText('开工时分给：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（gpt-test-codex · 思考强度 很高） 检查').waitFor();
+    await detail.getByText('开工时分给：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（GPT-6.2 Sol） 检查').waitFor();
     // The Excel card: 不通过 first asks one sentence of why; a second click sends the module back with it, then it is written and
     // checked again and a new card takes the old one's place.
     const excel = cardOf('导出 Excel');
@@ -964,7 +964,7 @@ read answer
     assert.match(runs, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
     assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[(?:high|xhigh)\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 3,
       'Sonnet: module 1 (written twice, then once more for module 2\'s message)');
-    assert.equal((runs.match(/codex argv: \[exec\] \[-c\] \[model_reasoning_effort="x?high"\] \[--skip-git-repo-check\] \[-s\] \[workspace-write\] \[-\]/g) || []).length, 2,
+    assert.equal((runs.match(/codex argv: \[exec\] (?:\[-m\] \[gpt-6.2-sol\] )?\[-c\] \[model_reasoning_effort="x?high"\] \[--skip-git-repo-check\] \[-s\] \[workspace-write\] \[-\]/g) || []).length, 2,
       'the tester on module 3 is another AI than the writer (twice: the user sent it back once)');
     // Modules talked through the work ledger: module 1 told module 3 (read in its first write), module 2 asked the finished module 1
     // (which went back to its writer once and read it there).
@@ -972,7 +972,7 @@ read answer
     assert.match(runs, /claude inbox:1:1/);
     assert.equal((runs.match(/你是这个开发团队里的「测试员」/g) || []).length, 2, 'the new job worked on module 3 after each write');
     assert.match(runs, /你是这个开发团队里的「测试员」[\s\S]*给每条验收标准补一个自动测试。/);
-    assert.match(runs, /codex argv: \[exec\] \[-c\] \[model_reasoning_effort="xhigh"\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);   // checks think at xhigh
+    assert.match(runs, /codex argv: \[exec\] \[-m\] \[gpt-6.2-sol\] \[-c\] \[model_reasoning_effort="xhigh"\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);   // checks think at xhigh
     assert.match(runs, new RegExp('claude reuse:' + PUBLIC_MODULE.id + ','), 'the reused module was there to read while module 1 was written');
     assert.match(runs, /你看了以后说不行：要写明数据只存在这台电脑上/, 'the user\'s reason (on the Excel card) went to the writer');
     assert.match(runs, /这一步按用户定的角色「前端设计师」来做[\s\S]*页面要符合无障碍标准（WCAG AA），按钮文字至少 16px。/,
@@ -1293,7 +1293,7 @@ read answer
       'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
       'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
-      'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
+      'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
       'publicLibrary', 'publicLesson', 'publicShares', 'retryShare', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
@@ -1507,7 +1507,7 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.equal(kept.filter(r => r.meta.shared).length, 1);
   const dispatched = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT write_model, review_model FROM work_modules ORDER BY idx").fetchall()))`, path.join(data, 'work.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(dispatched), [['sonnet', null], ['opus', null], ['opus', null]]);
+  assert.deepEqual(JSON.parse(dispatched), [['sonnet', 'gpt-6.2-sol'], ['opus', 'gpt-6.2-sol'], ['opus', 'gpt-6.2-sol']]);
   assert.ok(!JSON.stringify(settings).match(/token|secret|sk-/i));
   fs.rmSync(work, { recursive: true, force: true });
   console.log('e2e: ok');

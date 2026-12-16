@@ -37,7 +37,7 @@ const ROADMAP = { goal: '让 tita 在 1 米/秒下刹车距离不超过 0.5 米�
 const technicalPlan = {
   goal: '保存一笔条目并返回编号',
   modules: [{ name: '保存条目', folder: 'items', what: '实现 POST /items', criteria: [{ text: '能新建条目', check: 'auto' }],
-    dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } } }],
+    dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: 'gpt-6.2-sol' } } }],
   professional: { architecture: '使用一个函数', interfaces: '提供 POST /items', data: '返回对象', stack: '使用 JavaScript' },
 };
 const technicalReview = valid => ({

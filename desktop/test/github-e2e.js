@@ -23,7 +23,7 @@ const OUTLINE = {
   goal: '一个卖手作杯子的小店首页。',
   modules: [{ name: '店铺首页', folder: 'home', what: '最上面是店名和一句介绍，下面三张杯子的卡片。',
     criteria: [{ text: '打开首页能看到店名「慢慢杯」', check: 'auto' }],
-    dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } } }],
+    dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: 'gpt-6.2-sol' } } }],
   questions: [],
 };
 const SEED = { name: '记账小程序', who: '自己每天记一笔', core: '随手记一笔花销，月底看花在哪', skip: '多人共享', size: '小项目', repo: 'pocket-ledger' };

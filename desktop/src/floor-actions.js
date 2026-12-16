@@ -999,6 +999,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     const cls = classifyChapterDifficulty(title, { format, isSummary, hasNumericFacts, attempt: att });
     const isReview = phase === 'review';
     const level = isReview ? (cls.level === 'light' && att < 2 ? 'normal' : 'hard') : cls.level;
+    const docId = doc?.request || doc?.id || null;
+    const spread = Boolean(docId && typeof swarmFor === 'function' && swarmFor(docId));
     const stage = isReview ? 'review' : 'draft';
     const role = isReview ? 'review' : 'write';
     const mode = settings?.dispatchMode || 'balanced';
@@ -1017,6 +1019,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       held: heldSet,
       modelFor: (pid, lvl) => providers.modelFor(pid, lvl),
       feasible: job => jobFeasible(job, isReview ? 'review' : 'write'),
+      spread,
     });
     if (!picked) return null;
     let { provider, model, effort } = picked;
@@ -1055,6 +1058,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       ? (round?.run?.ok === false ? false : round?.passed === true ? true : undefined)
       : undefined;
     const cls = classifyResearchTask(step, { plan: plan || round?.plan || null, diffLines, isWinner, attempt: att, mode });
+    // a branch of a forked round (<request>-r<n>c<i>) is spread only when its main line was sent with /swarm
+    const rootId = state?.forkOf?.parent || state?.request || null;
+    const spread = Boolean(rootId && typeof swarmFor === 'function' && swarmFor(rootId));
     const isReview = step === 'review' || step === 'critique';
     const role = isReview ? 'review' : step === 'change' ? 'write' : 'plan';
     const excludeList = Array.isArray(exclude) ? [...exclude] : [];
@@ -1074,10 +1080,17 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       held: heldSet,
       modelFor: (pid, lvl) => providers.modelFor(pid, lvl),
       feasible: job => jobFeasible(job, isReview ? 'review' : 'write'),
+      spread,
     });
     if (!picked) return null;
     let { provider, model, effort } = picked;
     let reason = picked.spreadFrom ? (cls.reason + ' · ' + picked.reason) : cls.reason;
+    // The researcher's own steps (everything but changing the code: research-offices.job 'research') keep the researcher's model
+    // (2026-12-16, the user: 「研究员不用改」); their thinking level still follows the step's type and difficulty.
+    if (step !== 'change' && defaultJob?.model && !picked.spreadFrom && provider === providers.canonical(defaultJob.provider || '')) {
+      model = defaultJob.model;
+      effort = providers.effortForTask({ provider, model, stage: step, difficulty: picked.level, mode });
+    }
     if (step === 'change' && att >= 2) {
       const upgraded = costs.escalateWrite(
         { provider, model, effort, round: att },

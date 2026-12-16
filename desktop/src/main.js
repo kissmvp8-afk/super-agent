@@ -5085,13 +5085,15 @@ app.whenReady().then(async () => {
     }),
     workEffort: providers.workEffort,
     extraRunningProviders: () => swarmRouter.activeProviders(),
-    pickJob: ({ step, exclude = [] }) => {
+    // Every module step: the model and thinking level from its difficulty and task type (providers.levelForTask / effortForTask).
+    // Only a /swarm request is also spread over other AIs when the planned one is busy or low (2026-12-16, the user).
+    pickJob: ({ step, active = null, exclude = [] }) => {
       if (!step || step.role || step.fixed_dispatch || step.fixedDispatch || step.pinned) return null;
       if (step.action !== 'write' && step.action !== 'review') return null;
       const available = agents().map(a => a.id);
       if (!available.length) return null;
       const role = step.action === 'review' ? 'review' : 'write';
-      const level = providers.LEVELS.includes(step.level) ? step.level : 'normal';
+      const level = providers.levelForTask(role, step.level);
       const held = new Set(throttledProviders());
       const cool = new Set(available.filter(id => coolingDown(id)));
       const picked = swarmRouter.pick({
@@ -5107,6 +5109,7 @@ app.whenReady().then(async () => {
         held,
         modelFor: (id, lvl) => providers.modelFor(id, lvl),
         feasible: job => feasibleJob(job, role),
+        spread: Boolean(active?.request && swarmFor(active.request)),
       });
       if (!picked) return null;
       const keepPlannedModel = !picked.spreadFrom && step.provider && picked.provider === providers.canonical(step.provider) && step.model;

@@ -296,6 +296,7 @@ test('floor-actions wires three-tier relay, realistic metered exposure check, pi
     budget,
     quotas: () => ({ claude: { left: 80 }, codex: { left: 80 }, antigravity: { left: 80 } }),
     swarmRouter: router,
+    swarmFor: id => (id === 'swarm-doc' ? 3 : null),
   });
 
   // 1. relay preserves light / normal / hard instead of collapsing normal -> hard
@@ -314,7 +315,12 @@ test('floor-actions wires three-tier relay, realistic metered exposure check, pi
   assert.equal(hardCh.difficulty, '重');
   router.acquire('claude');
   router.acquire('claude');
-  const spreadCh = reg.pickChapterJob({ section: { title: '实验分析' }, index: 3, phase: 'draft', exclude: [], attempt: 1, defaultJob: { provider: 'claude' } });
+  // without /swarm the chapter stays with the AI it was given; only its model and effort follow the difficulty
+  const keptCh = reg.pickChapterJob({ section: { title: '实验分析' }, index: 3, phase: 'draft', exclude: [], attempt: 1, defaultJob: { provider: 'claude' }, document: { request: 'plain-doc' } });
+  assert.equal(keptCh.provider, 'claude');
+  assert.equal(keptCh.model, 'opus');
+  assert.equal(keptCh.spreadFrom, undefined);
+  const spreadCh = reg.pickChapterJob({ section: { title: '实验分析' }, index: 3, phase: 'draft', exclude: [], attempt: 1, defaultJob: { provider: 'claude' }, document: { request: 'swarm-doc' } });
   assert.notEqual(spreadCh.provider, 'claude', 'spreads away from saturated provider');
   assert.equal(spreadCh.spreadFrom, 'claude');
   router.release('claude');
@@ -323,6 +329,12 @@ test('floor-actions wires three-tier relay, realistic metered exposure check, pi
   assert.notEqual(revCh.provider, 'claude', 'review strictly excludes chapter author');
 
   // 3. pickBranchJob classifies research steps and respects author exclusion
+  // the researcher's steps keep the researcher's model (Astra) when the researcher keeps the step; changing code follows difficulty
+  const analyzeJob = reg.pickBranchJob({ stepId: 'analyze', round: {}, attempt: 1, defaultJob: { provider: 'codex', model: 'gpt-6.3-astra', level: 'hard' } });
+  assert.equal(analyzeJob.provider, 'codex');
+  assert.equal(analyzeJob.model, 'gpt-6.3-astra');
+  const tuneCodex = reg.pickBranchJob({ stepId: 'change', plan: { title: '调整学习率' }, attempt: 1, defaultJob: { provider: 'codex', model: 'gpt-6.3-astra' } });
+  assert.equal(tuneCodex.model, 'gpt-6.2-sol');
   const tuneJob = reg.pickBranchJob({ stepId: 'change', plan: { title: '调整学习率与 batch size' }, attempt: 1, defaultJob: { provider: 'codex' } });
   assert.equal(tuneJob.level, 'normal');
   const coreJob = reg.pickBranchJob({ stepId: 'change', plan: { title: '重写注意力网络架构与奖励函数' }, attempt: 1, defaultJob: { provider: 'codex' } });

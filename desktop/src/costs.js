@@ -283,7 +283,7 @@ function helperOrders(helpers, cells, mode, { quotas = {} } = {}) {
   const orders = {};
   if (!cells?.available || helpers.length < 2 || !cells.rows.size) return orders;
   for (const { id: kind } of KINDS)
-    for (const difficulty of ['normal', 'hard', 'unknown'])
+    for (const difficulty of ['light', 'normal', 'hard', 'unknown'])
       for (const role of ['write', 'review']) {
         const costs = helpers.map((h) => expectedCost(h, { kind, difficulty, role }, cells, mode, { quotas }));
         // Preserve unsupported candidates' original positions (no exploration or forced cold starts).

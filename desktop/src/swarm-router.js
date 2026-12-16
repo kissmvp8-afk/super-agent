@@ -295,6 +295,7 @@ class SwarmRouter {
     held = new Set(),
     modelFor = this.defaultModelFor,
     feasible = null,
+    spread = true,
   } = {}) {
     const normLevel = providers.LEVELS.includes(level) ? level : 'normal';
     const excludeSet = toIdSet(exclude);
@@ -348,7 +349,9 @@ class SwarmRouter {
     if (!candidates.length) return null;
 
     const prefCand = prefId ? candidates.find(c => c.id === prefId) : null;
-    if (prefCand && !prefCand.isCooling && !prefCand.overCap) {
+    // Spreading by load is for /swarm only (spread: false elsewhere): ordinary work keeps the AI it was given for its task type and
+    // only takes the model and thinking level of its difficulty. A cooling or failing AI is still handled by relay / failover there.
+    if (prefCand && (!spread || (!prefCand.isCooling && !prefCand.overCap))) {
       return this.#result(prefCand, normLevel, stage, mode, difficultyLabel(normLevel) + '度任务，由 ' + displayName(prefCand.id) + ' 执行', null);
     }
 

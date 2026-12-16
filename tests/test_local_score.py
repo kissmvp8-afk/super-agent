@@ -47,6 +47,16 @@ class ScoreLedgerTest(unittest.TestCase):
         self.assertEqual(difficulty(dict(chore_mod, name='数据库迁移脚本', what='执行 SQL 表结构迁移')), 'normal')
         self.assertEqual(difficulty(dict(chore_mod, what='整理配置并确保崩溃恢复不会丢失数据')), 'hard')
 
+    def test_a_light_module_passes_the_planners_outline_check(self):
+        # 2026-12-16 review of PR 315: the outline check knew only normal / hard / unknown, so any plan with a docs module failed
+        import json
+        from super_agent import local_planner
+        outline = {'goal': '给项目写说明', 'modules': [{'folder': 'docs-readme', 'name': '写 README 文档', 'what': '整理使用说明',
+                   'tech': '', 'after': [], 'level': 'normal', 'criteria': [{'text': 'README.md 含安装步骤', 'check': 'auto'}]}]}
+        value = local_planner.parse_outline(local_planner.OUTLINE_START + json.dumps(outline, ensure_ascii=False) + local_planner.OUTLINE_END,
+                                            prospective=True)
+        self.assertEqual(value['modules'][0]['difficulty'], 'light')
+
     def test_first_technical_verdict_separate_from_human(self):
         def step(n, kind, outcome, provider, extra=False):
             return dict(step_no=n, kind=kind, outcome=outcome, provider=provider, model=None,

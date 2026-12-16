@@ -310,7 +310,7 @@ def validate(outline):
         if 'score_kind' in module and module['score_kind'] in ('ui', 'data', 'test', 'chore', 'logic', 'docs'):
             clean_modules[-1]['score_kind'] = module['score_kind']
         if 'difficulty' in module:
-            if module['difficulty'] not in ('normal', 'hard', 'unknown'):
+            if module['difficulty'] not in ('light', 'normal', 'hard', 'unknown'):
                 raise OutlineError('不认识这个事前难度')
             clean_modules[-1]['difficulty'] = module['difficulty']
         assigned = _module_roles(module.get('roles'))
