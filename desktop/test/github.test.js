@@ -158,3 +158,15 @@ test('an existing repository is taken over by cloning it; not signed in is said 
   assert.deepStrictEqual(await hub.view(), { installed: true, login: null });
   await assert.rejects(hub.repos(), /请先登录 GitHub/);
 });
+
+test('the signed-in token is read for survey searches, remembered, and null once signed out', { skip }, async t => {
+  const { root, hub, ghState } = setup();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const token = await hub.token();
+  assert.equal(token, 'gho_' + 'f'.repeat(36));
+  assert.equal(await hub.token(), token);
+  assert.equal(ghState().calls.filter(c => c === 'auth token --hostname github.com').length, 1, 'remembered, not asked again');
+  const state = ghState(); state.loggedIn = false;
+  fs.writeFileSync(path.join(root, 'gh', 'state.json'), JSON.stringify(state));
+  assert.equal(await hub.token({ fresh: true }), null);
+});

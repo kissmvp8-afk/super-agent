@@ -13,7 +13,7 @@ const hash = (value) => createHash('sha256').update(String(value)).digest('hex')
 const checklist = (level, text, rule) => ({ level, text, rule });
 const guides = require('./guide-experts');
 const { RESEARCH_EXPERT_SEEDS } = require('./research-experts-seeds');
-const { mentions, adviceApplies, mustApplies } = require('./expert-triggers');
+const { mentions, adviceApplies, mustApplies, ownWords } = require('./expert-triggers');
 const SEEDS = [
   ...guides.seeds,
   ...RESEARCH_EXPERT_SEEDS,
@@ -104,7 +104,7 @@ function selectKnowledge(items = [], goal = '', limit = 6) {
   if (!Array.isArray(items) || !Number.isSafeInteger(limit) || limit <= 0) return [];
   if (items.length <= limit) return items;
   const pinnedCount = Math.min(2, limit);
-  const tokens = [...new Set(String(goal || '').toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}|[\u4e00-\u9fff]{2,}/g))];
+  const tokens = [...new Set(ownWords(goal).toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}|[\u4e00-\u9fff]{2,}/g))];
   const scored = items.slice(0, -pinnedCount).map((item, index) => {
     const text = String(item?.text || '').toLowerCase();
     return { item, index, hits: tokens.filter(token => text.includes(token)).length };
@@ -349,7 +349,7 @@ class Experts {
     // a piece of knowledge the goal itself names (「Prompt Injection」) is in play whatever its situation
     // (7th CartPole run) short tokens (「rl」「sb3」) matched inside unrelated words and let the Helsinki and IACUC notes back in:
     // a word of the goal names a piece of knowledge only when it is long enough to mean something and stands as a word there.
-    const tokens = [...new Set(String(goal || '').toLowerCase().match(/[a-z][a-z0-9_-]{3,}|[\u4e00-\u9fff]{4,}/g) || [])];
+    const tokens = [...new Set(ownWords(goal).toLowerCase().match(/[a-z][a-z0-9_-]{3,}|[\u4e00-\u9fff]{4,}/g) || [])];
     const named = (text) => tokens.some((w) => mentions(String(text || '').toLowerCase(), w));
     const shown = list
       .map((p) => ({ p, checks: p.checks.filter((c) => c.level === 'must' ? mustApplies(c.text, { goal, template }) : applies(c.text)),

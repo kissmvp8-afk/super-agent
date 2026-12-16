@@ -96,7 +96,9 @@
   // (9th CartPole run) what the claim line says the line is at: a finished floor still said 「在验证」
   function claimStatus(L) {
     if (!L.done) return '在验证';
-    return L.best ? (L.best.pass ? '已验证 · 达标' : '已结束 · 没达标') : '已结束';
+    // (10th CartPole run) passing the bar is not the hypothesis holding: 「Zoo 能达标、默认不能」 was refuted by the default
+    // group also reaching it, yet the line said 已验证. It says only where the bar stands.
+    return L.best ? (L.best.pass ? '已结束 · 达标' : '已结束 · 没达标') : '已结束';
   }
 
   // A round's change on the record card: { words, tone: 'up' | 'down' | '' }. (9th CartPole run) a re-run with other seeds is not what
