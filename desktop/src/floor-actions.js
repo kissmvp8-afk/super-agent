@@ -85,7 +85,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null }) {
+function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -320,11 +320,24 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     papers:s=>tickets.all(s.folder).filter(t=>t.source===s.request && t.kind==='literature' && t.status==='done').flatMap(t=>t.papers || []),
     priorLiterature:s=>tickets.all(s.folder).filter(t=>t.source===s.request && t.kind==='literature')
       .slice(-3).map(t=>({id:t.id,floor:t.to,text:t.text,why:t.why})),
+    validFloor:(folder, floorId)=>{
+      if (!floorId || typeof floorId !== 'string') return false;
+      try {
+        const f = floors.floor(folder, floorId);
+        return Boolean(f && ['survey', 'research', 'writing'].includes(f.template));
+      } catch { return false; }
+    },
     async receipts(s) {
       const result = [];
       const supplements = (s.evidenceReview.materials || []).map(f => '[[' + f + ']]');
+      let changed = false;
       for (const q of s.evidenceReview.questions) {
-        const id = q.id || (await manager.literature(s,q)).id;
+        if (!q.id) {
+          const created = await manager.literature(s, q);
+          q.id = created.id;
+          changed = true;
+        }
+        const id = q.id;
         const ticket = tickets.all(s.folder).find(t => t.id === id && t.source === s.request && t.kind === 'literature');
         if (!ticket) throw Error('原来的文献单暂时找不到，请核对这条需求的资料');
         const receipt = require('./research-evidence').ticketEvidence(ticket);
@@ -340,6 +353,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         }
         result.push(receipt);
       }
+      if (changed) research.save(s);
       return result;
     },
     grade: (...args) => offices.grade(...args),
@@ -481,12 +495,32 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     deliver: (folder, req, messages) => floorMail.deliver({ floors, folder, request: req, messages, reopen,
       brief: (folder, f) => [f.goal, briefFor(folder, f)].filter(Boolean).join('\n'), delivered: publishedOn }),
   };
-  function syncDocument(s) {
+  async function syncDocument(s, { explicit = false } = {}) {
     const vault = vaultOf(s.folder);
-    if (!vault && settings.notesVault(s.folder)) throw new Error('笔记库暂时离线，请连接后继续同步');
+    if (!vault && settings.notesVault(s.folder)) {
+      if (explicit) throw new Error('笔记库暂时离线，请连接后继续同步');
+      s.syncWarning = '笔记库暂时离线，交付已继续；连接后可再同步';
+      return;
+    }
     const floor = floors.floorOf(s.folder, s.request);
     if (floor?.template !== s.template) throw new Error('这条需求已经移到另一层');
-    if (vault) obsidian.writePackage(vault, { project: path.basename(s.folder), floor: floor.name, text: s.handoff, pkg: s.draft });
+    if (vault) {
+      if (!explicit) {
+        try {
+          const rel = path.relative(fs.realpathSync(s.folder), fs.realpathSync(vault));
+          const outside = rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel);
+          if (outside && !(await confirmExternal('同步本层结论到 Obsidian？', floor.name + '\n' + vault))) {
+            s.syncWarning = '未同步到项目外笔记库，稍后可手动同步';
+            return;
+          }
+        } catch {
+          s.syncWarning = '笔记库路径暂时不可读，交付已继续';
+          return;
+        }
+      }
+      obsidian.writePackage(vault, { project: path.basename(s.folder), floor: floor.name, text: s.handoff, pkg: s.draft });
+      delete s.syncWarning;
+    }
   }
   async function syncDelivery(s, explicit = false) {
     const vault = vaultOf(s.folder);
@@ -511,7 +545,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       }
       if (exportPaper) {
         paper.sync(paperRoot, vault, s);
-        syncDocument(s);
+        await syncDocument(s, { explicit: true });
       }
       if (apartment) experts.sync(apartment);
     }
@@ -654,6 +688,9 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       }
     }
     const outcome = require('./paper-followup').follow(s, { plans, tickets: tickets.all(folder).filter(t => t.source === id) });
+    const moreToRoute = s.paper?.rebuttal && require('./paper-rebuttal').routeItems(s).length > 0
+      && tickets.all(folder).filter(t => ['asked', 'accepted', 'running'].includes(t.status) && (t.from === f.id || t.to === f.id)).length < 3;
+    if (moreToRoute) void routeRebuttal(folder, id).catch(() => {});
     if (!outcome) return false;
     if (outcome === 'revise') s.error = null;
     documents.save(s);
@@ -921,7 +958,26 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     // Only the tickets this floor took (a request later moved to another floor keeps the answer it gave here).
     if (text) for (const t of floors.floor(folder, floor)?.followups || [])
       if (t.request && requests.includes(t.request)) t.delivered = ((requests.length > 1 && own[t.request]?.text) || text).slice(0, 4000);
-    floors.finish(folder, floor, pkg, text);
+    const fitPkg = p => {
+      if (!p || typeof p !== 'object') return p;
+      const limit = require('./floors').LIMITS.package - 1000;
+      if (JSON.stringify(p).length <= limit) return p;
+      const copy = JSON.parse(JSON.stringify(p));
+      if (copy.method && JSON.stringify(copy).length > limit) {
+        copy.method = { ...(copy.method.brief ? { brief: copy.method.brief } : {}), trimmed: true };
+      }
+      if (Array.isArray(copy.deadEnds) && JSON.stringify(copy).length > limit) {
+        copy.deadEnds = copy.deadEnds.slice(-10).map(d => typeof d === 'string' ? d.slice(0, 240) : d);
+      }
+      if (Array.isArray(copy.rounds) && JSON.stringify(copy).length > limit) {
+        copy.rounds = copy.rounds.slice(-12);
+      }
+      if (JSON.stringify(copy).length > limit) {
+        return require('./research-offices').fitPackage(copy, limit);
+      }
+      return copy;
+    };
+    floors.finish(folder, floor, fitPkg(pkg), text);
     for (const t of returning) returnHandoff(folder, t);
     await topics.advance(folder);
   }
@@ -1136,7 +1192,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   const surveyTexts=(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.() ? null : require('./literature-order').readSurveySource);
   let member;
   const documents = new Documents({
-    dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits,
+    dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor,
     experienceFor,
     onExperience: doc => recordLessons(doc.folder, doc.request, doc.paper ? 'paper' : 'survey', doc.goal, experienceMod.extractFromDocumentReview(doc)),
     paperDrafts:folder=>{const s=takeover.get(folder);return s?.layers.includes('writing')?s.info.writing.chapters:[];},
@@ -1165,8 +1221,8 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       }
       return result;
     },
-    paperEvidence:(folder,id)=>{
-      const evidence=paper.evidence(floors,folder,floors.floorOf(folder,id).id,research);
+    paperEvidence:(folder,id,options)=>{
+      const evidence=paper.evidence(floors,folder,floors.floorOf(folder,id).id,research,options);
       for(const t of tickets.all(folder).filter(t=>t.status==='done'))
         for(const p of t.papers||[])if(!evidence.sources.includes(p.link))evidence.sources.push(p.link);
       return evidence;
@@ -1227,7 +1283,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const cache = new surveySources.SurveyCache(path.join(dataDir, 'survey-cache.json'));
       const prefs = new surveySources.SourcePreferences(path.join(dataDir, 'survey-prefs.json'));
       const runner = offices.job('runner');
-      const light = prompt => offices.call(runner, prompt, s.folder, s.request, '读论文', signal, 'draft');
+      const light = prompt => offices.call(runner, prompt, s.folder, s.request, '读论文', signal, 'read');   // 「精读」环节：/model 精读 haiku、/effort 精读 low 管的就是这一步
       const inquiry = require('./research-guidance');
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
       const indexes = fp.indexesFor({ keyOf, academic, scholar: scholarForRun(signal, () => documents.stop(s.request)) });
@@ -1370,10 +1426,13 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         let critic = null;
         if (criticId) {
           const levels = costs.fastLevels(settings.dispatchMode);
+          const plannedModel = providers.modelFor(criticId, levels.review);
           const out = await runAI(criticId, fp.critiquePrompt(s.goal, notes, judged, { platformResult }) + trail,
-            { mode: 'plan', model: providers.modelFor(criticId, levels.review), secret: secretOf(criticId), signal,
+            { mode: 'plan', stage: 'check', exclude: lead?.provider ? [lead.provider] : [], request: s.request,
+              activity: { folder: s.folder, request: s.request, step: 'field-critic', name: '点评领域现状' },
+              model: plannedModel, secret: secretOf(criticId), signal,
               purpose: path.basename(s.folder) + ' · 点评领域现状' }).catch(error => { if (signal.aborted) throw error; return null; });
-          critic = out ? { by: criticId, ...fp.parseCritique(out.output || out.tail || '') } : null;
+          critic = out ? { by: out.actualProvider || criticId, model: out.actualModel || out.model || plannedModel || '', ...fp.parseCritique(out.output || out.tail || '') } : null;
         }
         // No original material yet: a failed first lookup should reach the next search plan, not send the user hunting papers.
         const needsSources = !notes.some(n => !n.retracted && n.excerpt) && !platformResult.items.some(i => !i.report && i.abstract);
@@ -1472,13 +1531,14 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
         reading: notes.map(n => ({ title: n.title, link: n.link, depth: n.depth, ...(n.reading ? { reading: n.reading } : {}) })),
         papers: notes.length, read,
         fulltext: notes.filter(n => n.depth === '全文').length, found: found.found,
+        ...(notes.some(n => n.pdfToolMissing) ? { pdfToolMissing: true } : {}),
         down: found.down, downDetails: found.downDetails || [], repos, quality,
       };
     },
     context: (folder, id) => (floors.stairs(folder, floors.floorOf(folder, id)?.id)||'')+takeover.context(folder,floors.floorOf(folder,id)?.template),
     publish: async s => {
       if (s.template === 'survey' && s.field?.method) s.draft.method = s.field.method;
-      if (!s.paper) syncDocument(s); await syncDelivery(s); await finishFloor(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff, s.request);
+      if (!s.paper) await syncDocument(s); await syncDelivery(s); await finishFloor(s.folder, floors.floorOf(s.folder, s.request).id, s.draft, s.handoff, s.request);
       // once this run has settled: replies to drafted revisions, and results that came back while it ran
       // and, once nothing came back to rewrite, the whole-paper mock review (once per paper)
       if (s.paper) documents.resume(s.request, () => followPaper(s.folder, s.request) || (void reviewPaper(s.folder, s.request), false));
@@ -1494,7 +1554,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   });
   void member.startIfPaired().catch(() => {}); // Status and recovery remain available if the local port is busy.
   const research = new Research({
-    manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff, swarmFor, swarmSplits, maxParallelFor, pickBranchJob,
+    manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff, swarmFor, swarmSplits, maxParallelFor, pickBranchJob, planOnlyFor,
     surveyDesign:(folder,request)=>{
       const current=floors.floorOf(folder,request);
       const notes=[];
@@ -1616,8 +1676,14 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   // stays attached to its slot even if SSH is temporarily unreachable.
   for(const m of machineStore.list()){
     for(const a of [...machineStore.ledger.data(m).active]){
-      const state=research.get(a.request),run=state?.rounds.at(-1)?.run;
-      if(!run?.job || run.job.ended){const elapsed=machineStore.ledger.release(m,a.request,run?.elapsedMs);if(run?.charge)budget?.finish(run.charge,elapsed);}
+      const [baseReq, seedStr] = String(a.request || '').split('#seed-');
+      const state=research.get(baseReq),run=state?.rounds.at(-1)?.run;
+      const batch = Array.isArray(run?.batch) ? run.batch : null;
+      const batchLive = batch ? (seedStr !== undefined
+        ? batch.some(it => String(it.seed) === seedStr && it.job && !it.job.ended && !it.data && !it.failed)
+        : batch.some(it => it.job && !it.job.ended && !it.data && !it.failed)) : false;
+      const singleLive = seedStr === undefined && Boolean(run?.job && !run.job.ended);
+      if(!singleLive && !batchLive){const elapsed=machineStore.ledger.release(m,a.request,run?.elapsedMs);if(run?.charge && seedStr === undefined)budget?.finish(run.charge,elapsed);}
     }
   }
   for(const [folder,p] of Object.entries(floors.data.projects)){
@@ -1864,7 +1930,12 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
   function checkFloor(folder, floor) {
     if (!floor || floor==='f-default') return;
     const f=floors.floor(folder,id(floor));
-    if (f.seed && f.state==='shell' && !f.dispatched) throw new Error('这一层已有首条需求，下层交付后会自动开工');
+    if (f.seed && f.state==='shell' && !f.dispatched) {
+      const list = floors.list(folder);
+      const idx = list.findIndex(x => x.id === f.id);
+      const waitingDownstairs = idx > 0 && list.slice(0, idx).some(x => x.template !== 'ops' && x.state !== 'done');
+      if (waitingDownstairs) throw new Error('这一层已有首条需求，下层交付后会自动开工');
+    }
   }
   handle('floors:activate', guard(async floor => { const p = project(); checkFloor(p.folder,floor); floors.activate(p.folder, id(floor)); send('floors:changed', { folder: p.folder }); }));
   handle('floors:remove', guard(async floor => { const p = project(); floors.remove(p.folder, id(floor)); send('floors:changed', { folder: p.folder }); }));
@@ -2298,7 +2369,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
       const s = documents.get(request);
       if (!s.handoff) throw new Error('这份报告还没有定稿');
       if (!vaultOf(p.folder) && !(await chooseVault(p.folder))) return s;
-      if (!s.paper) syncDocument(s);
+      if (!s.paper) await syncDocument(s, { explicit: true });
       else paperWork.refreshDisclosure(documents, s);
       await syncDelivery(s,true); documents.save(s);
     } else if (action !== 'view') throw new Error('操作不对');
@@ -2373,6 +2444,12 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     const anonymous = opts.anonymous === true;
     return writeDesignExport(owner,research.exportPreregistration(owner,{anonymous,extraSensitive:opts.extraSensitive,scrub:academic.scrubber({forExport:true})}),{readOnly:anonymous});
   }));
+  // The same two exports for the 「/export prisma」「/export prereg」 commands (slash-actions.js), scrubbed and opened like the buttons.
+  const exportPrisma=(folder,request)=>writeDesignExport(request,documents.exportPrismaSLog(folder,request,{scrub:academic.scrubber({forExport:true})}));
+  const exportPrereg=(folder,request)=>{
+    const owner=pivotRequest(folder,request);
+    return writeDesignExport(owner,research.exportPreregistration(owner,{anonymous:false,scrub:academic.scrubber({forExport:true})}),{readOnly:false});
+  };
   handle('survey:framing-options',guard(()=>{const {frameworks,finer,gaps}=require('./research-framing');return {frameworks,finer,gaps};}));
   handle('survey:framing-update',guard((request,input)=>documents.updateFraming(project().folder,req(request),academic.scrubber()(input))));
   handle('survey:export-prisma-s',guard(request=>writeDesignExport(req(request),documents.exportPrismaSLog(project().folder,request,{scrub:academic.scrubber({forExport:true})}))));
@@ -2635,7 +2712,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     }finally{maintaining=false;}
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
-  return { relay, pickChapterJob, pickBranchJob, reviewPaper, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };

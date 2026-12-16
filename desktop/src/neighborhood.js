@@ -238,7 +238,7 @@ function experimentCharts(state) {
 
 function experimentCard(state, machine, budget) {
   const round = state.rounds.at(-1), kind = state.ask?.kind || null;
-  const options = kind === 'choose' ? (round?.conclusion?.options || []).map(o => ({ title: o.title, what: o.what })) : [];
+  const options = kind === 'choose' ? (round?.conclusion?.options || []).map(o => ({ title: o.title, what: o.what, ...(o.stop ? { stop: true } : {}) })) : [];
   const rental = kind === 'paid' ? rentalQuote(state, machine, budget) : null;
   const quote = rental?.words || '';
   // why a round is stuck, in the computer's words, with any file path cut to its last name (the phone never sees a path)
@@ -270,6 +270,9 @@ function answerExperiment(engine, folder, request, version, option) {
   if (!state || state.folder !== folder) throw new Error('这个项目里找不到这轮实验');
   const card = experimentCard(state, state.machine && engine.machineStore.get(state.machine), engine.budget);
   if (version !== card.version) throw new Error('实验已更新，请看一下最新的一轮');
+  if (option === 'end' || (card.kind === 'choose' && Number.isInteger(option) && card.options[option]?.stop)) {
+    return engine.end(request);
+  }
   if (option === 'pay' && card.kind === 'paid' && card.quote) engine.approveRun(request, rentalQuote(state, engine.machineStore.get(state.machine), engine.budget).version);
   else if (card.kind === 'choose' && Number.isInteger(option) && card.options[option]) engine.choose(request, option);
   // the person's own idea for the next round, as the computer's 「按我说的试」

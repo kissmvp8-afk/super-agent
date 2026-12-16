@@ -81,7 +81,11 @@ function confirmEvidence(s, input) {
 }
 
 async function evidenceFor(engine, s) {
-  const evidence = await engine.paperEvidence(s.folder, s.request);
+  const evidence = await engine.paperEvidence(s.folder, s.request, {
+    factMap: s.paper?.factMap || s.paper?.evidence?.factMap || null,
+    previousEvidence: s.paper?.evidence || null,
+  });
+  if (evidence.factMap && s.paper) s.paper.factMap = evidence.factMap;
   if (!evidence.customFigures) evidence.customFigures = s.paper?.evidence?.customFigures || s.paper?.customFigures || [];
   const { normalizeFiles } = require('./floor-materials');
   const { LOCAL_TEXT } = require('./paper-sources');
@@ -316,18 +320,20 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
           ...(attempt >= 2 ? { escalated: true } : {}),
         };
         engine.save(s);
-        return engine.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
+        return engine.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,stage:reviewing?'check':'draft',...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
         purpose:s.goal.slice(0,40)+' · '+c.title+(leaf?' · '+leaf.title:'')+' · '+(reviewing?'复核':'起草'),
         activity:{folder:s.folder,request:s.request,step:i+'-'+(reviewing?'review':'draft')+(leaf?'-'+leaf.key:''),name:c.title+(leaf?' · '+leaf.title:'')}})
         .then(r=>requireReport(r,'CHAPTER_JSON',pid));
       },
       onRelay:info=>{(s.relays??=[]).push({step:c.title+(leaf?' · '+leaf.title:'')+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});engine.save(s);}})));
     if(leaf)return out;
-    provider=out.provider;
-    if (out.result && Object.hasOwn(out.result, 'model') && out.result.model) {
-      usedModel = out.result.model;
+    // a /model override (request-tuning.js tuneRun) can run another provider or model than the one asked: record what really ran
+    provider=out.result?.actualProvider || out.provider;
+    if (out.result?.actualModel || (out.result && Object.hasOwn(out.result, 'model') && out.result.model)) {
+      usedModel = out.result.actualModel || out.result.model;
       if (c.runInfo) c.runInfo.model = usedModel;
     }
+    if (c.runInfo && provider && c.runInfo.provider !== provider) c.runInfo.provider = provider;
     if(out.relayed){ c.relayed=out.relayed; if (c.runInfo) c.runInfo.spread = true; }
     return out.result;};
   const order=!reviewing && engine.manager.orders?await engine.manager.orders.prepare(s,s.request+'-chapter-'+i+'-'+c.attempt,'algorithm',
@@ -350,7 +356,9 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
   try {
     if (!match) throw new Error('本章报告格式不完整');
     const answer = JSON.parse(match[1]);
-    for(const t of (answer.tickets || []).slice(0,3)) await engine.manager?.ticket?.(s.folder,s.request,t);
+    for(const t of (answer.tickets || []).slice(0,3)) {
+      try { await engine.manager?.ticket?.(s.folder,s.request,t); } catch { /* bonus ticket failure must not discard a drafted chapter */ }
+    }
     if (!reviewing) {
       c.author = provider;
       if (!c.previousBody && c.existing?.body) c.previousBody = c.existing.body;

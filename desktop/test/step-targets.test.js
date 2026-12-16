@@ -153,7 +153,7 @@ test('the command picker lists those steps, routes the sentence to their floor, 
   assert.equal(slash.next('model', '模块1 检查 sol ', { floors }).items[0].send, true);
   assert.equal(slash.next('model', '改配置 ').title, '换成哪个模型', 'a research step has no halves');
   assert.equal(slash.next('effort', '第2章 ').items[0].value, '编写');
-  assert.deepEqual(slash.next('effort', '第2章 核稿 ').items.map(x => x.value), ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(slash.next('effort', '第2章 核稿 ').items.map(x => x.value), ['low', 'medium', 'high', 'xhigh', 'reset']);
   // /swarm: how many, then which step (the floor said to decides the recommended one), then the request or the one on hand
   assert.equal(slash.next('swarm', '3 ', { floors, at: '@3F写作层' }).items.find(x => x.on).value, '分章');
   assert.equal(slash.next('swarm', '3 ').items.find(x => x.on).value, '全部');

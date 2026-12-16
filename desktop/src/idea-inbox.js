@@ -115,9 +115,9 @@ function view(c, projects = []) {
       ? {
           name: c.title,
           who: c.facts.who?.value,
-          core: c.facts.first?.value,
+          core: c.facts.first?.value || c.facts.problem?.value || c.understanding,
           skip: c.facts.skip?.value,
-          success: c.facts.success?.value.join('；'),
+          success: Array.isArray(c.facts.success?.value) ? c.facts.success.value.join('；') : c.facts.success?.value,
           sources: (c.sources || []).join('；'),
           experts: c.experts.map((p) => p.name).join('、'),
           floors: guide.floorNames(c).join(' → '),

@@ -7654,6 +7654,11 @@
     floors: () => window.Room.targets(floorsData.floors, floorWord).filter(t => t.id).map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template,
       parts: (floorsData.floors || []).find(f => f.id === t.id)?.steps?.parts || [],
       swarms: ((floorsData.floors || []).find(f => f.id === t.id)?.steps?.swarms || []).map(x => ({ title: x.title || '', n: x.view?.asked || 0, scope: x.view?.scope || '' })) })),   // 模块、章节、研究步骤：/model 模块2
+    activeFloor: () => {
+      const id = state.project ? window.Room.parse(ui.input.value, floorsData.floors).floor : null;
+      return (id && floorsData.floors.find(f => f.id === id)?.template) || null;
+    },
+    available: () => state.available || null,
     onPick: c => {
       if (c.kind === 'panel') { runPanelCommand(c.name); return; }
       if (c.kind !== 'say') return;   // 其余命令留在框里，下面接着弹它的选项，或等你接着写
@@ -7663,7 +7668,7 @@
     },
     onOption: () => { if (!ui.send.disabled) ui.composer.requestSubmit(); } });
   function runPanelCommand(name) {
-    ui.input.value = ui.input.value.replace(/[/／][A-Za-z]+\s*$/, '').replace(/^\s*[/／][A-Za-z]+\s*/, '');
+    ui.input.value = ui.input.value.replace(/(?:^|\s)[/／][A-Za-z]+[\s\S]*$/, '').trim();
     ui.input.dispatchEvent(new Event('input'));
     if (name === 'board') openBoard();
     // /pin：聊天室里最近一条总管或楼层说的话（带 📌 的那条）钉到白板，和点它的 📌 一样
@@ -8502,7 +8507,10 @@
   }
 
   if (api.onCoordinatorChanged) {
-    api.onCoordinatorChanged(() => { loadProjectHub(); });
+    api.onCoordinatorChanged((message) => {
+      if (message?.folder && state.project?.folder && message.folder !== state.project.folder) return;
+      loadProjectHub();
+    });
   }
 
   refresh().catch(error => { ui.error.textContent = plainError(error); });

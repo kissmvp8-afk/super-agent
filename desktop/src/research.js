@@ -442,7 +442,7 @@ function paidWords(state, r, machine) {
 
 // ---- the next step, from the state alone ------------------------------------------------------------------------------------
 //   {kind: 'ai', step}  {kind: 'run'}  {kind: 'begin', n, plan, auto}  {kind: 'replicate'}  {kind: 'finish'}  {kind: 'ask', ask}  {kind: 'done'}
-function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = false } = {}) {
+function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = false, planOnly = false } = {}) {
   if (state.status === 'done') return { kind: 'done' };
   if (state.pivot?.status === 'judging' || state.pivot?.status === 'asked') return { kind: 'ask', ask: 'pivot' };
   if (state.pivotTransfer) return { kind: 'ask', ask: state.pivotTransfer.error ? 'stuck' : 'transfer' };
@@ -491,7 +491,7 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
       if (r.next) return { kind: 'begin', n: r.n + 1, plan: r.next, auto: false };
       const rec = r.conclusion && r.conclusion.options[r.conclusion.recommended];
       const softCap = handsOff === 'full' ? Math.max(state.autoRounds, 12) : handsOff === 'easy' ? Math.max(state.autoRounds, 8) : state.autoRounds;
-      const withinAuto = state.sinceUser < state.autoRounds || (handsOff !== 'watch' && state.sinceUser < softCap && isImproving(state));
+      const withinAuto = !planOnly && (state.sinceUser < state.autoRounds || (handsOff !== 'watch' && state.sinceUser < softCap && isImproving(state)));
       // "Stop here" is the user's call: it waits on the choose card, whose button ends the floor.
       if (rec && !rec.stop && canAutoSpend && withinAuto) return { kind: 'begin', n: r.n + 1, plan: rec, auto: true };
       return { kind: 'ask', ask: 'choose' };
@@ -561,9 +561,9 @@ class Research extends FloorRuns {
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, surveyDesign = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
-    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', swarmFor = null, maxParallelFor = null, pickBranchJob = null, swarmSplits = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', swarmFor = null, maxParallelFor = null, pickBranchJob = null, swarmSplits = null, planOnlyFor = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
     super();
-    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, swarmFor, maxParallelFor, pickBranchJob, swarmSplits, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, swarmFor, maxParallelFor, pickBranchJob, swarmSplits, planOnlyFor, template, now, pollMs });
     // A branch of a forked round (research-fork.js) is not on any floor: it never asks or notifies the user itself. Its changes show
     // as a change of its main line (whose round.fork.children carry its progress).
     this._branches = new Map();
@@ -584,7 +584,8 @@ class Research extends FloorRuns {
     return this._branches.get(request);
   }
 
-  _handsOff() {
+  _handsOff(request = null) {
+    if (request && this.planOnlyFor?.(request)) return 'watch';
     const level = typeof this.handsOff === 'function' ? this.handsOff() : this.handsOff;
     return ['watch', 'easy', 'full'].includes(level) ? level : 'watch';
   }
@@ -661,7 +662,7 @@ class Research extends FloorRuns {
   create(request, folder, goal) {
     const have = this.get(request);
     if (have) return have;
-    const level = this._handsOff();
+    const level = this._handsOff(request);
     const baseRounds = Number.isInteger(this.loop.auto_rounds) ? this.loop.auto_rounds : 3;
     const autoRounds = level === 'full' ? Math.max(baseRounds, 10) : level === 'easy' ? Math.max(baseRounds, 6) : baseRounds;
     const state = { request, folder, goal: text(String(goal || ''), 4000, '目标'), roadmap: null, confirmed: false, machine: null,
@@ -677,7 +678,7 @@ class Research extends FloorRuns {
     if (!state) return null;
     const machine = state.machine ? this.machineStore.get(state.machine) : null;
     const envelopeOk = this._envelopeOk(state, machine);
-    const next = nextAction(state, { paid: Boolean(machine && machine.paid), handsOff: this._handsOff(), envelopeOk });
+    const next = nextAction(state, { paid: Boolean(machine && machine.paid), handsOff: this._handsOff(request), envelopeOk, planOnly: Boolean(this.planOnlyFor?.(request)) });
     const top = best(state);
     const quote = state.ask?.kind === 'paid' ? rentalQuote(state, machine, this.budget) : null;
     const bound = machine?.paid ? envelopeVersion(state, machine, this.budget) : null;
@@ -1029,7 +1030,8 @@ class Research extends FloorRuns {
   choose(request, pick) {
     const state = this.get(request);
     const r = state && state.rounds[state.rounds.length - 1];
-    if (!r || r.step !== 'decided' || direction.rejected(r) || (r.passed && !state.roadmap.optimization) || (state.roadmap.optimization && comparison.exhausted(state)) || state.pivotTransfer || ['asked', 'judging'].includes(state.pivot?.status)) throw new ResearchError('现在不用选方案');
+    const seedReplay = Boolean(pick && typeof pick === 'object' && pick.newSeed === true);
+    if (!r || r.step !== 'decided' || direction.rejected(r) || (r.passed && !state.roadmap.optimization && !seedReplay) || (state.roadmap.optimization && comparison.exhausted(state) && !seedReplay) || state.pivotTransfer || ['asked', 'judging'].includes(state.pivot?.status)) throw new ResearchError('现在不用选方案');
     let plan;
     if (typeof pick === 'number') {
       plan = r.conclusion && r.conclusion.options[pick];
@@ -1037,9 +1039,10 @@ class Research extends FloorRuns {
       if (plan.stop) throw new ResearchError('这个方案是到此为止，请点「够了，这一层到这里为止」');
     } else if (pick && typeof pick.what === 'string' && pick.what.trim()) {
       plan = { title: text(String(pick.title || '你的方案'), 30, '方案名') || '你的方案', what: text(pick.what, 400, '方案'),
-        ...(pick.newSeed === true ? { newSeed: true } : {}) };   // /rerun (slash-actions.js): the same round again on a fresh seed
+        ...(pick.newSeed === true ? { newSeed: true } : {}) };   // /rerun / /exp seed: the same round again on a fresh seed
     } else throw new ResearchError('请选一个方案，或写下你想试的');
     r.next = plan;
+    if (seedReplay && state.status === 'done') state.status = 'idle';
     state.sinceUser = 0;
     this._recordAnswer(state, '选了下一轮：' + plan.title);
   }
@@ -1164,9 +1167,21 @@ class Research extends FloorRuns {
       this.save(state);
       return this.recoverPivot(request);
     }
+    if (state.evidenceReview && state.ask?.kind === 'stuck') {
+      const qs = Array.isArray(state.evidenceReview.questions) ? state.evidenceReview.questions : [];
+      const cleaned = qs.filter(q => q && (q.id || (typeof q.text === 'string' && q.text.trim()))).map(q => ({
+        ...q,
+        ...(q.floor && this.manager?.validFloor && !this.manager.validFloor(state.folder, q.floor) ? { floor: undefined } : {}),
+        why: (typeof q.why === 'string' && q.why.trim()) ? q.why : '核对研究依据与文献支持',
+      }));
+      if (!cleaned.length || input?.clearEvidenceReview || qs.some(q => !q?.id && (!q?.text || !String(q.text).trim() || !q?.why || !String(q.why).trim() || (q.floor && this.manager?.validFloor && !this.manager.validFloor(state.folder, q.floor))))) {
+        if (!cleaned.length || input?.clearEvidenceReview) delete state.evidenceReview;
+        else state.evidenceReview = { ...state.evidenceReview, questions: cleaned };
+      }
+    }
     if (!state.roadmap) { state.ask = null; state.status = 'idle'; state.resumeAfterDecision = true; this.save(state); return; }
     if (!r) {
-      if (!supplied) throw new ResearchError('现在没有卡住的步骤');
+      if (!supplied && !state.evidenceReview && state.ask?.kind !== 'stuck') throw new ResearchError('现在没有卡住的步骤');
       state.ask = null;
       state.resumeAfterDecision = true;
       this.save(state);
@@ -1257,9 +1272,9 @@ class Research extends FloorRuns {
     if (state.status !== 'stopped') this.recoverEvidence(state);
     const round = state.rounds.at(-1);
     const transfer = state.pivotTransfer && !state.pivotTransfer.floor;
-    const activeBatch = Boolean(round?.step === 'run' && Array.isArray(round.run?.batch) && round.run.batch.some(it => it.job && !it.data && !it.failed));
+    const batchLive = Boolean(round?.step === 'run' && Array.isArray(round.run?.batch) && round.run.batch.some(it => it.job && !it.job.ended && !it.data && !it.failed));
     if ((state.evidenceReview && state.status !== 'stopped' && state.ask?.kind !== 'stuck') || round?.publishingOffice || state.resumeAfterDecision || state.pivot?.status === 'judging' || jointRunning ||
-        state.waitingSlot || (state.status === 'running' && (round?.step === 'fork' || (round?.step === 'run' && (round.run?.job || activeBatch))))) {
+        state.waitingSlot || (state.status === 'running' && (round?.step === 'fork' || (round?.step === 'run' && (round.run?.job || batchLive))))) {
       await this.start(request);
     } else if (state.status === 'running') {
       // An interrupted AI turn has no confirmed result. Leave it for an explicit retry.
@@ -1322,7 +1337,7 @@ class Research extends FloorRuns {
         this.save(state); return;
       }
       const envelopeOk = this._envelopeOk(state, machine);
-      const normal = nextAction(state, { paid: Boolean(machine && machine.paid), handsOff: this._handsOff(), envelopeOk });
+      const normal = nextAction(state, { paid: Boolean(machine && machine.paid), handsOff: this._handsOff(request), envelopeOk, planOnly: Boolean(this.planOnlyFor?.(request)) });
       const action = normal.ask === 'stuck' ? normal : this.manager?.officeNext?.(state, normal) || normal;
       if(action.kind==='joint-wait') return;
       if (action.kind === 'done') return;
@@ -1607,6 +1622,7 @@ class Research extends FloorRuns {
     }
     const effectiveLevel = ['light', 'normal', 'hard'].includes(level) ? level : (s.who === 'checker' ? 'hard' : undefined);
     const rootRequest = state.forkOf?.parent || state.request;
+    const stage = s.id === 'critique' ? 'critique' : s.who === 'checker' ? 'check' : s.id === 'roadmap' ? 'plan' : 'experiment';   // 改配置 is part of 实验 (PR 310: /model 实验 covers it)
     const relayCfg = this.relay ? this.relay({ exclude, level: effectiveLevel }) : { candidates: [], allow: () => false };
     const run=async()=>{
       const out=await runWithRelay({provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
@@ -1627,7 +1643,7 @@ class Research extends FloorRuns {
             };
             this.save(state);
           }
-          return this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},
+          return this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},stage,
             purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:usedModel,rootRequest,
             ...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{})})
             // A reading step (路线图、复核、结论、挑毛病) that hands back no marked report did not do the step: the next AI takes over, as on
@@ -1635,7 +1651,9 @@ class Research extends FloorRuns {
             .then(r=>mode!=='write' && MARKS[stepId] ? requireReport(r,MARKS[stepId][1].slice(0,-3),pid) : r);
         },
         onRelay:info=>{this._log(state,{who:info.to,step:stepId,text:info.from+' 这次用不了（'+String(info.reason||'').slice(0,60)+'），已自动交由 '+info.to+' 接着做（'+s.name+'）'+(info.detail?'。它自己报的错：'+info.detail.slice(0,200):'')});this.save(state);}});
-      if(out.provider!==provider){provider=out.provider;model=relayCfg.modelFor?.(provider);}
+      const actualProvider = out.result?.actualProvider || out.provider;
+      if (actualProvider !== provider) { provider = actualProvider; model = out.result?.actualModel || relayCfg.modelFor?.(provider); }
+      else if (out.result?.actualModel) model = out.result.actualModel;
       return out.result;};
     let output;try{output=await run();}catch(e){
       if(!this.manager?.fallbackResearch || !['roadmap','analyze'].includes(stepId) || !require('./planning-review').canSubstitute(e))throw e;
@@ -1646,15 +1664,24 @@ class Research extends FloorRuns {
     const raw = between(report.clean,MARKS[stepId]) || {};
     const proposed = Array.isArray(raw.tickets) ? raw.tickets.slice(0,3) : [];
     const literature = checksLiterature ? proposed.filter(t=>t?.kind==='literature') : [];
+    const cleanQuestions = list => list.map(t => {
+      const text = noteWords(t?.text);
+      if (!text) return null;
+      const why = noteWords(t?.why) || '核对研究依据与文献支持';
+      const floor = t?.floor && (!this.manager?.validFloor || this.manager.validFloor(state.folder, t.floor)) ? t.floor : undefined;
+      return { ...(floor ? { floor } : {}), text, why };
+    }).filter(Boolean);
     const gap = checksLiterature && evidence.evidenceGap(raw, [raw.notes,raw.conclusion,...(Array.isArray(raw.problems)?raw.problems:[])].filter(Boolean).join('。'));
     // A writer may hold its own room's execution lock. Deliver its mail after releasing it.
-    if (stepId!=='change') for(const t of proposed.filter(t=>!literature.includes(t))) await this.manager?.ticket?.(state.folder,state.request,t);
+    if (stepId!=='change') for(const t of proposed.filter(t=>!literature.includes(t))) {
+      try { await this.manager?.ticket?.(state.folder,state.request,t); } catch { /* ignore malformed bonus ticket */ }
+    }
     if (raw.expertCandidate) this.manager?.suggest?.(state.folder, state.request, raw.expertCandidate);
     if (this.manager && report.messages.length) await this.manager.deliver(state.folder, state.request, report.messages);
     let choices;
     if (prior) {
       const same = q => String(q || '').replace(/\s+/g, ' ').trim().toLowerCase();
-      const questions = literature.map(t => ({ floor: t.floor, text: noteWords(t.text), why: noteWords(t.why) }));
+      const questions = cleanQuestions(literature);
       if (gap && !questions.some(q => same(q.text) === same(gap))) questions.push({ text: gap, why: '核对新证据带来的研究问题' });
       const fresh = questions.filter(q => !prior.questions.some(old => same(old.text) === same(q.text)));
       if (fresh.length) {
@@ -1671,13 +1698,18 @@ class Research extends FloorRuns {
         goal: raw.goal, notes: raw.notes, thresholds: raw.thresholds, conclusion: raw.conclusion }, signal);
       if (state.rounds.length) state.rounds.at(-1).evidenceDecisions = choices;
     } else if (gap || literature.length) {
-      const questions = literature.map(t=>({floor:t.floor,text:noteWords(t.text),why:noteWords(t.why)}));
-      if (!questions.length) questions.push({text:gap,why:'判断当前方向是否值得投入训练'});
-      state.evidenceReview = {step:stepId,questions,proposal:evidence.proposalSummary(raw)};
-      this.save(state);
-      throw new AwaitingLiterature();
+      const questions = cleanQuestions(literature);
+      if (!questions.length && gap) questions.push({text:gap,why:'判断当前方向是否值得投入训练'});
+      if (questions.length) {
+        state.evidenceReview = {step:stepId,questions,proposal:evidence.proposalSummary(raw)};
+        this.save(state);
+        throw new AwaitingLiterature();
+      }
     }
-    if (output && Object.hasOwn(output, 'model')) {
+    if (output && output.actualModel) {
+      model = output.actualModel;
+      if (round?.runInfo) round.runInfo.model = model;
+    } else if (output && Object.hasOwn(output, 'model')) {
       model = output.model;
       if (round?.runInfo && model) round.runInfo.model = model;
     }
@@ -1695,20 +1727,28 @@ class Research extends FloorRuns {
     const order = [...new Set([first, ...(cfg.candidates || [])].filter(p => p && p !== author && (cfg.allow ? cfg.allow(p) : true)))];
     // only one AI connected: it checks with a fresh read rather than the floor stopping for good (2026-11-27 rule: 只连一家则自查)
     if (!order.length) order.push(author);
+    const exclude = order.some(p => p !== author) ? [author] : [];
     const prompt = '核对方案是否误把下列「文献未证实或未经核对」的说法当成既定事实：'
       + '只有把它明确写成“已证实/已知能做到”并作为决策依据时才判 ok:false；把它作为待验证假设、实验动机或探索方向来检验属于正常科研，应判 ok:true。只给 JSON {"ok":true 或 false,"restated":["被误当作既定证据的说法"]}。\n'
       + '缺证据的说法：' + JSON.stringify(claims.map(c => c.claim)) + '\n方案：' + JSON.stringify(plan);
     for (const pid of order.slice(0, 3)) {
       let r = null;
+      let usedBy = pid, usedModel = cfg.modelFor?.(pid) || '';
       try {
-        const out = await this.runAI(pid, prompt, { activity: { folder: state.folder, request: state.request, step: 'roadmap', name: '核对文献依据' },
-          purpose: path.basename(state.folder) + ' · 核对文献依据', mode: 'plan', signal, model: cfg.modelFor?.(pid), level: 'hard', rootRequest: state.forkOf?.parent || state.request,
-          ...(author && pid !== author ? { excludeProviders: [author] } : {}) });
+        const out = await this.runAI(pid, prompt, { activity: { folder: state.folder, request: state.request, step: 'claim-check', name: '核对文献依据' },
+          stage: 'check', purpose: path.basename(state.folder) + ' · 核对文献依据', mode: 'plan', signal, model: usedModel || undefined, level: 'hard', rootRequest: state.forkOf?.parent || state.request,
+          ...(exclude.length ? { excludeProviders: exclude } : {}) });
+        if (out && typeof out === 'object') {
+          if (out.actualProvider) usedBy = out.actualProvider;
+          if (out.actualModel || out.model) usedModel = out.actualModel || out.model;
+        }
         const text = typeof out === 'string' ? out : out?.output || out?.tail || '';
         try { r = JSON.parse(text.trim()); } catch { const m = text.match(/\{[\s\S]*\}/); try { r = m && JSON.parse(m[0]); } catch { r = null; } }
       } catch (e) { if (e?.aborted || signal?.aborted) throw e; continue; }
       if (!r || typeof r.ok !== 'boolean') continue;
       if (!Array.isArray(r.restated)) continue;
+      (state.claimChecks ??= []).push({ by: usedBy, model: usedModel, ok: r.ok, at: Date.now() });
+      if (typeof this.save === 'function') this.save(state);
       if (r.ok && !r.restated.length) return;
       const restated = (Array.isArray(r.restated) ? r.restated : []).map(x => noteWords(String(x))).filter(Boolean);
       throw Object.assign(new ResearchError('方案把文献里没有证据的说法当成了依据：' + (restated[0] || claims[0].claim).slice(0, 120)
@@ -2412,6 +2452,23 @@ class Research extends FloorRuns {
     }
   }
 
+  async _trainCommand(state, r, machine, ws, signal) {
+    let train = state.roadmap.train;
+    const base = state.jointBase || state.cycleResume || state.resume;
+    if (base) {
+      if (base.machine && base.machine !== machine.id) throw new ResearchError('最好一轮的文件在另一台训练机，请确认原训练机');
+      const remote = base.remote?.machine === machine.id ? base.remote : {};
+      const folder = base.sourceFolder || (state.cycleResume && !base.imported ? machine.folder || ws.files : state.folder);
+      for (const field of ['checkpoint', 'config']) {
+        if (!train.includes('{' + field + '}')) continue;
+        const ref = await this.machines.reference(base.sourceFolder ? { ...machine, folder: base.sourceFolder } : machine, folder, remote[field] || base[field], signal);
+        train = train.replaceAll('{' + field + '}', () => ref);
+      }
+    }
+    if (state.roadmap.optimization) train = train.replaceAll('{budget}', String(comparison.runBudget(state, r)));
+    return train;
+  }
+
   // The seeds still to run for this round, side by side, each in its own training folder (research-seed-batch.js). Survives a
   // restart: the jobs are saved under r.run.batch and polled again. A seed that fails sends the rest back to one-at-a-time runs.
   async _runBatch(state, r, machine, ws, signal, maxFixes) {
@@ -2423,8 +2480,7 @@ class Research extends FloorRuns {
     };
     let cap = computeCap();
     const extraKey = seed => state.request + '#seed-' + seed;
-    let train = state.roadmap.train;
-    if (state.roadmap.optimization) train = train.replaceAll('{budget}', String(comparison.runBudget(state, r)));
+    const train = await this._trainCommand(state, r, machine, ws, signal);
     const commands = [{ name: 'train', command: train }, { name: 'eval', command: state.roadmap.eval }];
     if (!r.run?.batch) {
       r.run = { startedAt: this.now(), config: { ...machine }, machine: machine.name, paid: false, sent: [], phase: '训练',
@@ -2505,11 +2561,10 @@ class Research extends FloorRuns {
       for (const it of items) {
         if (it.job && !finished(it)) {
           await this.machines.cancel(it.config, it.job).catch(() => {});
-          if (signal.aborted) {
-            it.job = null;
-            delete it.goneLooks;
-            delete it.misses;
-          }
+          // cancelled: the job is gone, whatever stopped the batch (an error that is not a stop must not leave it looking live)
+          it.job = null;
+          delete it.goneLooks;
+          delete it.misses;
         }
         free(it);
       }

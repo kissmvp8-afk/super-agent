@@ -104,6 +104,10 @@ function draftReplies(s) {
         ? en
           ? 'Thank you for this comment. We revised the section "' + title + '" accordingly; the before/after excerpt is quoted below.'
           : '感谢审稿人的意见。我们按意见修订了「' + title + '」，修订前后对照见下文。'
+        : auto.kind === 'experiment+literature'
+        ? en
+          ? 'Thank you for this suggestion. We ran the requested additional experiments, added the comparison with the relevant literature, and report both in the revised section "' + title + '"; the before/after excerpt is quoted below.'
+          : '感谢审稿人的建议。我们按意见补充了实验并与相关文献进行了对比，实测结果与文献讨论均已写入修订稿「' + title + '」，修订前后对照见下文。'
         : auto.kind === 'experiment'
         ? en
           ? 'Thank you for this suggestion. We ran the requested additional experiments and report the measured results in the revised section "' + title + '"; the before/after excerpt is quoted below.'
@@ -117,7 +121,7 @@ function draftReplies(s) {
       sectionIndex: auto.section,
       diffIndex: h.index,
       ...(q.sectionRef ? {} : { sectionRef: title }),
-      ...(q.revisionKind ? {} : { revisionKind: { experiment: 'experiment', writing: 'structure' }[auto.kind] || 'citation' }),
+      ...(q.revisionKind ? {} : { revisionKind: { experiment: 'experiment', 'experiment+literature': 'experiment', writing: 'structure' }[auto.kind] || 'citation' }),
       status: 'done',
     });
     Object.assign(auto, { status: 'drafted', at: Date.now(), byApp: mine });
@@ -184,23 +188,26 @@ function follow(s, { plans = [], tickets = [] } = {}) {
       if (q.status === 'in_progress') q.status = 'pending';
       continue;
     }
-    const kind = done.some((t) => t.kind === 'experiment') ? 'experiment' : 'literature';
+    const hasExp = done.some((t) => t.kind === 'experiment');
+    const hasLit = done.some((t) => t.kind === 'literature');
+    const kind = hasExp ? 'experiment' : 'literature';
     const parent = p.rebuttal.items.find((item) => item === q || item.subItems?.includes(q));
     const chosen = [q.sectionIndex, parent?.sectionIndex].find((i) => Number.isInteger(i) && written(p.sections[i]));
-    const i = chosen ?? chapterFor(p.sections, kind === 'experiment' ? EXPERIMENT : LITERATURE);
+    const i = chosen ?? chapterFor(p.sections, hasExp ? EXPERIMENT : LITERATURE);
     if (i == null) continue;
-    if (kind === 'literature') {
+    if (hasLit) {
       const labels = done.filter((t) => t.kind === 'literature').flatMap(literatureSources);
       if (labels.length) p.supplementSources = [...new Set([...(p.supplementSources || []), ...labels])].slice(-40);
     }
+    const guidance = [
+      hasExp ? '把补充实验写进本章；实测数字只用 {{F编号}} 引用核准实测记录，不照抄回单里的数字，没有对应实测记录的结论不写。' : '',
+      hasLit ? '把与这些文献的对比写进本章；只用 [[S编号]] 引用能读到原文的出处，论断要能在原文里核对到。' : '',
+    ].filter(Boolean).join('\n');
     add(
       i,
-      '回应审稿意见 ' + q.id + '：' + clip(q.comment, 300) + '\n下层回单：' + clip(done.map((t) => t.result).join('；'), 500) + '\n' +
-        (kind === 'experiment'
-          ? '把补充实验写进本章；实测数字只用 {{F编号}} 引用核准实测记录，不照抄回单里的数字，没有对应实测记录的结论不写。'
-          : '把与这些文献的对比写进本章；只用 [[S编号]] 引用能读到原文的出处，论断要能在原文里核对到。')
+      '回应审稿意见 ' + q.id + '：' + clip(q.comment, 300) + '\n下层回单：' + clip(done.map((t) => t.result).join('；'), 500) + '\n' + guidance
     );
-    q.autoReply = { status: 'revising', kind, section: i, at: Date.now() };
+    q.autoReply = { status: 'revising', kind: hasExp && hasLit ? 'experiment+literature' : kind, section: i, at: Date.now() };
     if (q.sectionIndex !== i) {
       q.sectionIndex = i;
       delete q.diffIndex;
