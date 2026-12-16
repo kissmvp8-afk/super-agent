@@ -41,9 +41,9 @@ function handoff(template, data) {
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null, swarmSplits = null }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits });
     this._peekCache = new Map();
   }
   _handsOff() {

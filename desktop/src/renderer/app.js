@@ -1709,8 +1709,15 @@
       ...(Array.isArray(st.swarms) && st.swarms.length > 1 ? { teams: st.swarms.filter(x => x?.view?.team?.members?.length).map(x => ({ request: x.request, title: x.title || '', current: Boolean(x.current), team: x.view.team })) } : {}),
       steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, value: s.value || '', tag: s.tag || '', who: s.who || '',
         progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null,
-        lane: Number.isInteger(s.swarm) ? s.swarm : 0 })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active', swarmDone: sv?.status === 'done',
-      swarmRun: sv ? [sv.active || 0, sv.limit || sv.asked || 0] : null };
+        lane: Number.isInteger(s.swarm) ? s.swarm : 0,
+        // 层层细分（swarm-tree.js）：小节 / 影响因素 → 方向，白板折叠成摘要、点开逐级展开
+        ...(Array.isArray(s.tree) && s.tree.length ? { tree: s.tree, detail: s.detail || '', ...(s.factor ? { factor: s.factor } : {}), ...(s.best ? { best: true } : {}) } : {}) })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active', swarmDone: sv?.status === 'done',
+      swarmRun: sv ? [sv.active || 0, sv.limit || sv.asked || 0] : null,
+      // 一层几个蜂群（2026-12-16 用户：「如果一层有多个蜂群在跑怎么办」）：每个一组，在看的这条在前；别的那几条带上自己的各路
+      swarmList: (Array.isArray(st.swarms) ? st.swarms : []).filter(x => x && x.view).map(x => ({ request: x.request || '', title: x.title || '', current: Boolean(x.current),
+        scope: x.view.scope || '', live: x.view.status === 'active', run: [x.view.active || 0, x.view.limit || x.view.asked || 0],
+        lanes: x.current ? null : (Array.isArray(x.view.lanes) ? x.view.lanes : []).slice(0, 12).map((l, i) => ({ key: String(i), label: l.label || '', state: l.state || 'todo',
+          detail: l.detail || '', who: l.who || '', ...(l.best ? { best: true } : {}) })) })) };
   }
   // 钉到白板: a small card flies from the message to the 白板 tab and lands there
   function pinToBoard(node, item) {

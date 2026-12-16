@@ -176,7 +176,7 @@ async function buildBundle(engine, s, retryPdf = false) {
 }
 
 // One AI call for chapter i (a draft or its independent review). True once the chapter is reviewed and signed off.
-async function chapterRound(engine, s, i, signal, sourceList) {
+async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
   const p = s.paper;
   const c = p.sections[i],
     feedback = c.feedback || '';
@@ -296,10 +296,11 @@ async function chapterRound(engine, s, i, signal, sourceList) {
     ...(jobEffort ? { effort: jobEffort } : {}),
   };
   const useOverride = Boolean(picked || (!reviewing && attempt >= 2));
-  const run=async(job,extra='')=>{
+  // leaf: one small section of a chapter split up (swarm-tree.js), drafted beside the others; its own activity line and purpose.
+  const run=async(job,extra='',leaf=null)=>{
     const effectiveLevel = ['light', 'normal', 'hard'].includes(job.level) ? job.level : undefined;
     const relayCfg = engine.relay ? engine.relay({ exclude, level: effectiveLevel }) : { candidates: [], allow: () => false };
-    const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
+    const out=await gate(pool,()=>(leaf?.onStart?.(),runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
       run:pid=>{
         usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
         const usedEffort = pid === job.provider ? job.effort : undefined;
@@ -316,11 +317,12 @@ async function chapterRound(engine, s, i, signal, sourceList) {
         };
         engine.save(s);
         return engine.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
-        purpose:s.goal.slice(0,40)+' · '+c.title+' · '+(reviewing?'复核':'起草'),
-        activity:{folder:s.folder,request:s.request,step:i+'-'+(reviewing?'review':'draft'),name:c.title}})
+        purpose:s.goal.slice(0,40)+' · '+c.title+(leaf?' · '+leaf.title:'')+' · '+(reviewing?'复核':'起草'),
+        activity:{folder:s.folder,request:s.request,step:i+'-'+(reviewing?'review':'draft')+(leaf?'-'+leaf.key:''),name:c.title+(leaf?' · '+leaf.title:'')}})
         .then(r=>requireReport(r,'CHAPTER_JSON',pid));
       },
-      onRelay:info=>{(s.relays??=[]).push({step:c.title+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});engine.save(s);}});
+      onRelay:info=>{(s.relays??=[]).push({step:c.title+(leaf?' · '+leaf.title:'')+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});engine.save(s);}})));
+    if(leaf)return out;
     provider=out.provider;
     if (out.result && Object.hasOwn(out.result, 'model') && out.result.model) {
       usedModel = out.result.model;
@@ -330,9 +332,15 @@ async function chapterRound(engine, s, i, signal, sourceList) {
     return out.result;};
   const order=!reviewing && engine.manager.orders?await engine.manager.orders.prepare(s,s.request+'-chapter-'+i+'-'+c.attempt,'algorithm',
     JSON.stringify({goal:s.goal,chapter:c.title,chapterList:p.chapters,sources:p.evidence.sources,facts:p.evidence.facts,feedback}),{signal}):null;
-  const result=order
-    ? await engine.manager.orders.run(s,order,run,useOverride?{jobOverride:chosenJob}:undefined)
-    : await run(chosenJob);
+  // 层层细分：a chapter written with /swarm is first split into small sections, drafted side by side and put together in order;
+  // the checker then reviews the whole chapter as usual (swarm-tree.js). Any leaf that fails: the chapter is drafted whole.
+  const leafResult=!reviewing && !order ? await draftSplit(engine,s,i,signal,pool,chosenJob,run) : null;
+  if(leafResult)provider=leafResult.provider;
+  const result=leafResult
+    ? leafResult.result
+    : order
+      ? await engine.manager.orders.run(s,order,run,useOverride?{jobOverride:chosenJob}:undefined)
+      : await run(chosenJob);
   signal.throwIfAborted();
   (c.aiCalls ??= []).push({ by: provider, model: usedModel || '', at: Date.now(), step: phase });
   const report = splitReport(result.tail || result.output || '');
@@ -421,6 +429,90 @@ async function chapterRound(engine, s, i, signal, sourceList) {
 // Chapters are written side by side (分章并行) when the request was sent with /swarm N (slash-commands.js, swarm.js): each chapter
 // runs its own draft → independent review loop, at most N at once (and not past the project's cap). Without /swarm: one at a time.
 // Summary chapters (摘要、结论…) wait for the others and get their text, so they sum up what was actually written.
+// ---- 层层细分（swarm-tree.js）：章 → 小节 → 更小的小节 ------------------------------------------------------------------------------
+// A pool shared by every AI call of one writing pass: with /swarm N no more than N calls at once, whether they are whole chapters or
+// the small sections of a split chapter (多出来的排队).
+function makePool(limit) {
+  let busy = 0;
+  const queue = [];
+  const pool = { limit, split: limit >= 2,
+    async run(fn) {
+      if (busy >= limit) await new Promise((ok) => queue.push(ok));
+      busy++;
+      try { return await fn(); } finally { busy--; queue.shift()?.(); }
+    } };
+  return pool;
+}
+const gate = (pool, fn) => (pool ? pool.run(fn) : fn());
+const tree = require('./swarm-tree');
+
+// The chapter's small sections, asked of this floor's 协调者 once (a light call), or null when it is not split: no /swarm on chapters,
+// a summary chapter, a chapter being revised or taken over from the user's draft, or one the user said 「不细分」.
+async function splitChapter(engine, s, i, signal, pool, job) {
+  const p = s.paper, c = p.sections[i];
+  if (!pool?.split || isSummary(c) || c.body || c.previousBody || c.existing || c.feedback || c.attempt) return null;
+  const splits = typeof engine.swarmSplits === 'function' ? engine.swarmSplits(s.request) : null;
+  if (tree.want(splits, c.title) === 'none') { c.tree = { none: true, at: Date.now(), why: '你说过这一章不细分' }; return null; }
+  if (c.tree?.nodes) return c.tree;
+  if (c.tree?.none) return null;
+  const prompt = tree.sectionPrompt({ goal: s.goal, chapter: c.title, chapters: p.chapters, splits, more: tree.want(splits, c.title) === 'more' });
+  let parsed = null;
+  try {
+    const out = await gate(pool, () => engine.runAI(job.provider, prompt, { mode: 'plan', model: job.model, level: 'light', signal,
+      purpose: s.goal.slice(0, 40) + ' · ' + c.title + ' · 拆小节', activity: { folder: s.folder, request: s.request, step: i + '-split', name: c.title + ' · 拆小节' } }));
+    parsed = tree.parseSections(typeof out === 'string' ? out : out?.tail || out?.output || '', { splits });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+  }
+  if (!parsed || tree.count(parsed.nodes) < 2) { c.tree = { none: true, at: Date.now() }; engine.save(s); return null; }
+  c.tree = { nodes: parsed.nodes, ...(parsed.trimmed.length ? { trimmed: parsed.trimmed } : {}), by: job.provider, at: Date.now(), state: {} };
+  engine.save(s);
+  return c.tree;
+}
+
+// Draft every small section at once (each one AI call through the pool), then put them together under their headings. Returns
+// { result, provider } shaped like one whole-chapter draft, or null to draft the chapter whole (not split, or a section failed).
+async function draftSplit(engine, s, i, signal, pool, job, run) {
+  const t = await splitChapter(engine, s, i, signal, pool, job);
+  if (!t) return null;
+  const c = s.paper.sections[i];
+  const list = tree.leaves(t.nodes);
+  const per = Math.max(300, Math.floor(9000 / list.length));
+  const titles = list.map((l) => l.path.join(' › ')).join('；');
+  t.state = Object.fromEntries(list.map((l) => [l.key, 'waiting']));
+  engine.save(s);
+  const bodies = {}, captions = [], by = {};
+  let failed = null;
+  await Promise.all(list.map(async (leaf) => {
+    try {
+      const extra = '\n\n本章由几位执行者分小节同时起草，你只写其中一节：' + leaf.path.join(' › ') + (leaf.brief ? '。这一节要讲清：' + leaf.brief : '')
+        + '\n本章的全部小节：' + titles + '\n不要写小节标题，不要写其他小节的内容，篇幅 ' + per + ' 字以内。返回 {body:"这一小节的正文"}。';
+      const out = await run({ ...job }, extra, { ...leaf, onStart: () => { t.state[leaf.key] = 'drafting'; engine.save(s); } });
+      const report = splitReport(out.result?.tail || out.result?.output || '');
+      const m = report.clean.match(/<<<CHAPTER_JSON\s*([\s\S]+?)\s*CHAPTER_JSON>>>/);
+      const answer = m ? JSON.parse(m[1]) : null;
+      if (!answer || typeof answer.body !== 'string' || !answer.body.trim()) throw new Error('「' + leaf.title + '」没有交回正文');
+      bodies[leaf.key] = answer.body.replace(/^\s*#{1,6}\s.*\n+/, '');
+      if (Array.isArray(answer.captions)) captions.push(...answer.captions);
+      by[leaf.key] = out.provider;
+      t.state[leaf.key] = 'done';
+      (c.aiCalls ??= []).push({ by: out.provider, at: Date.now(), step: 'draft-' + leaf.key });
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      t.state[leaf.key] = 'failed';
+      failed ||= String(e?.message || e).slice(0, 120);
+    }
+    engine.save(s);
+  }));
+  signal.throwIfAborted();
+  t.by = by;
+  if (failed) { t.fallback = failed; engine.save(s); return null; }
+  const counts = Object.values(by).reduce((a, x) => ({ ...a, [x]: (a[x] || 0) + 1 }), {});
+  const provider = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
+  const body = tree.mergeBody(t.nodes, bodies);
+  return { provider, result: { output: '<<<CHAPTER_JSON\n' + JSON.stringify({ body, ...(captions.length ? { captions: captions.slice(0, 8) } : {}) }) + '\nCHAPTER_JSON>>>' } };
+}
+
 const SUMMARY = /^(?:摘要|内容提要|abstract|总结|结论|结语|结论与展望|总结与展望|conclusions?|summary)$/i;
 const MAX_PARALLEL = 6;
 const isSummary = (c) => SUMMARY.test(String(c.title || '').trim().replace(/^[一二三四五六七八九十\d]+[、.．\s]*/, ''));
@@ -440,7 +532,9 @@ async function writeChapters(engine, s, signal, sourceList) {
   const waves = [pending.filter((i) => !isSummary(p.sections[i])), pending.filter((i) => isSummary(p.sections[i]))];
   // How many chapters this pass really writes at once: fixed per wave when it starts, so a /swarm raised later shows as waiting
   // for the next pass (swarm-view.js), while /swarm off or lower maxParallel shrinks immediately before pulling the next chapter.
-  p.parallel = chapterLimit(engine, s);
+  const limit = chapterLimit(engine, s);
+  p.parallel = limit;
+  const pool = makePool(limit);
   const active = new Set();
   const failures = [];
   let waiting = false;
@@ -456,7 +550,7 @@ async function writeChapters(engine, s, signal, sourceList) {
   const one = async (i) => {
     active.add(i); mark(); engine.save(s);
     try {
-      while (!(await chapterRound(engine, s, i, signal, sourceList))) {
+      while (!(await chapterRound(engine, s, i, signal, sourceList, pool))) {
         signal.throwIfAborted();
         if (ticketWait()) { waiting = true; return; }
       }

@@ -221,6 +221,7 @@ const direction = require('./research-cycles');
 const comparison = require('./research-comparison');
 const seedBatch = require('./research-seed-batch');
 const fork = require('./research-fork');
+const tree = require('./swarm-tree');
 const preflight = require('./research-preflight');
 const paperRepro = require('./paper-repro');
 const fmt = n => (typeof n !== 'number' ? '—' : Math.abs(n) >= 1000 || Number.isInteger(n) ? String(Math.round(n * 100) / 100) : String(Number(n.toPrecision(4))));
@@ -560,9 +561,9 @@ class Research extends FloorRuns {
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, surveyDesign = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
-    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', swarmFor = null, maxParallelFor = null, pickBranchJob = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', swarmFor = null, maxParallelFor = null, pickBranchJob = null, swarmSplits = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
     super();
-    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, swarmFor, maxParallelFor, pickBranchJob, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, swarmFor, maxParallelFor, pickBranchJob, swarmSplits, template, now, pollMs });
     // A branch of a forked round (research-fork.js) is not on any floor: it never asks or notifies the user itself. Its changes show
     // as a change of its main line (whose round.fork.children carry its progress).
     this._branches = new Map();
@@ -1342,7 +1343,7 @@ class Research extends FloorRuns {
       state.ask = null;
       this.save(state);
       try {
-        if (action.kind === 'begin' && fork.eligible(state, action, this._swarm(state, 'forks'), machine)) await this._fork(state, action);
+        if (action.kind === 'begin' && fork.eligible(state, action, this._swarm(state, 'forks'), machine)) await this._fork(state, action, signal);
         else if (action.kind === 'begin') this._begin(state, action);
         else if (action.kind === 'fork') await this._forkWait(state, signal);
         else if (action.kind === 'replicate') this._replicate(state);
@@ -2233,23 +2234,57 @@ class Research extends FloorRuns {
 
   // This round tries several plans side by side (research-fork.js): one hidden branch per plan, each a research state of its own on a
   // work copy forked from the main line's current version. The main line waits (round step 'fork', _forkWait).
-  async _fork(state, action) {
+  // 层层细分（swarm-tree.js）：before the branches are made, this floor's 协调者 splits the round by 影响因素 → 方向 (one light AI
+  // call); each direction is a branch beside the recommended plan. No answer, or nothing worth splitting: the conclusion's plans as before.
+  async _fork(state, action, signal = null) {
     const ws = await this._workspace(state);
     const commit = await ws.head();
-    const kids = fork.plans(state, action, this._swarm(state, 'forks')).map((plan, i) => ({ id: fork.childId(state.request, action.n, i), title: plan.title, plan }));
+    const factors = await this._factorTree(state, action, signal);
+    const plans = factors ? [{ ...action.plan, factor: null }, ...factors.factors.flatMap(f => f.directions.map(d => ({ title: d.title, what: d.what, newSeed: false, stop: false, factor: f.name })))]
+      : fork.plans(state, action, this._swarm(state, 'forks'));
+    const kids = plans.map(({ factor, ...plan }, i) => ({ id: fork.childId(state.request, action.n, i), title: plan.title, plan, ...(factor ? { factor } : {}) }));
     for (const k of kids) {
       this._branches.set(k.id, state.request);
       if (this.get(k.id)) continue;
       this.save(fork.childState(state, k.plan, k.id, commit, this.now()));
     }
     state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, title: '同时试 ' + kids.length + ' 个方案', plan: action.plan, step: 'fork',
-      fork: { commit, children: kids.map(k => ({ id: k.id, title: k.title, plan: k.plan })) }, returns: 0, critiques: 0, fixes: 0, problems: [],
+      fork: { commit, children: kids.map(k => ({ id: k.id, title: k.title, plan: k.plan, ...(k.factor ? { factor: k.factor } : {}) })),
+        ...(factors ? { factors: factors.factors.map(f => ({ name: f.name, why: f.why })), ...(factors.trimmed.length ? { trimmed: factors.trimmed } : {}) } : {}) }, returns: 0, critiques: 0, fixes: 0, problems: [],
       startedAt: this.now(), auto: action.auto });
     if (action.auto) state.sinceUser += 1;
     const machine = state.machine ? this.machineStore.get(state.machine) : null;
     const slots = machine?.platform === 'slurm' ? kids.length : this.machineStore.get(machine?.id)?.slots?.length || 1;
-    this._log(state, { who: 'app', text: '第 ' + action.n + ' 轮同时试 ' + kids.length + ' 个方案：' + kids.map(k => '「' + k.title + '」').join('、') + '，各用一份工作副本，做完挑最好的'
+    const lanes = this._swarm(state, 'forks') || kids.length;
+    this._log(state, { who: 'app', text: '第 ' + action.n + ' 轮同时试 ' + kids.length + ' 个方案：'
+      + (factors ? '推荐的「' + action.plan.title + '」，再按影响因素分开试：' + factors.factors.map(f => f.name + '（' + f.directions.map(d => d.title).join(' / ') + '）').join('、')
+        + (factors.trimmed.length ? '。超出 ' + tree.MAX_LEAVES + ' 路的先不试：' + factors.trimmed.join('、') : '')
+      : kids.map(k => '「' + k.title + '」').join('、'))
+      + '，各用一份工作副本，' + (lanes < kids.length ? '同时最多 ' + lanes + ' 路、其余排队，' : '') + '做完挑最好的'
       + (slots < kids.length ? '。改代码、审改动、写结论同时做；训练机「' + (machine?.name || '') + '」只有 ' + slots + ' 个槽位，训练按槽位排队' : '') });
+  }
+
+  // The round split by 影响因素 → 方向 (swarm-tree.js), or null: asked of the maker with a light call; budget: the tree's leaves less
+  // the recommended plan's branch. A failed call or an answer without two directions keeps the round as the conclusion said.
+  async _factorTree(state, action, signal) {
+    const last = state.rounds.at(-1);
+    if (!last?.conclusion?.text) return null;
+    const splits = typeof this.swarmSplits === 'function' ? this.swarmSplits(state.request) : null;
+    let maker = null, model = null;
+    try { ({ maker, model } = this.who(null, 'analyze')); } catch { return null; }
+    if (!maker) return null;
+    const prompt = tree.factorPrompt({ goal: state.goal, conclusion: last.conclusion.text, plan: action.plan,
+      roadmap: { thresholds: state.roadmap?.thresholds || [] }, splits, max: tree.MAX_LEAVES - 1 });
+    try {
+      const out = await this.runAI(maker, prompt, { mode: 'plan', model, level: 'light', signal,
+        activity: { folder: state.folder, request: state.request, step: 'split', name: '按影响因素拆分' },
+        purpose: path.basename(state.folder) + ' · ' + state.goal.slice(0, 32) + ' · 按影响因素拆分' });
+      const parsed = tree.parseFactors(typeof out === 'string' ? out : out?.tail || out?.output || '', { splits, max: tree.MAX_LEAVES - 1 });
+      return parsed && parsed.factors.reduce((a, f) => a + f.directions.length, 0) >= 2 ? parsed : null;
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      return null;
+    }
   }
 
   // Keep the branches going until each has decided its round (or got stuck), then take the best one into the main line.
@@ -2273,6 +2308,9 @@ class Research extends FloorRuns {
         const now = this.get(state.request)?.rounds.at(-1);
         if (now?.n !== r.n || now.step !== 'fork') { await this._dropFork(kids); return; }   // the main line moved on: its branches go
         let pending = 0;
+        // /swarm N: at most N branches going at once over the whole tree, the rest wait their turn (训练还要排训练机的槽位)
+        const lanes = Math.max(1, this._swarm(state, 'forks') || kids.length);
+        let going = kids.filter(c => !c.done && !c.failed && this.running(c.id)).length;
         for (const c of kids) {
           if (c.done || c.failed) continue;
           const s = this.get(c.id);
@@ -2283,9 +2321,10 @@ class Research extends FloorRuns {
           else if (last && last.n === r.n && last.step === 'decided') c.done = true;
           else if (this.running(c.id)) pending++;
           else if (s.status === 'waiting') c.failed = s.ask?.words || '分支等待外部条件，无法自动继续';
-          else if (!c.started) { c.started = true; this.start(c.id); pending++; }
+          else if (going >= lanes) { c.queued = true; pending++; }
+          else if (!c.started) { c.started = true; delete c.queued; this.start(c.id); going++; pending++; }
           else if ((c.restarts || 0) >= 2) c.failed = '分支多次重启仍未推进，已中止';
-          else { c.restarts = (c.restarts || 0) + 1; this.start(c.id); pending++; }
+          else { c.restarts = (c.restarts || 0) + 1; delete c.queued; this.start(c.id); going++; pending++; }
         }
         this.save(state);
         if (!pending) break;
@@ -2330,9 +2369,25 @@ class Research extends FloorRuns {
     if (top.change?.commit) await ws.takeFrom(this.workspaceFor(chosen.id), top.change.commit);
     const children = kids.map(({ plan, ...c }) => ({ ...c, plan }));
     state.rounds[state.rounds.length - 1] = { ...structuredClone(top), auto: r.auto, fork: { commit: r.fork.commit, children } };
-    const words = '第 ' + r.n + ' 轮同时试的方案：' + fork.summary(children, require('./research-report').primaryMetric(state)) + '。采用「' + chosen.title + '」';
-    this._log(state, { who: 'app', step: 'critique', text: words });
+    const factored = r.fork.factors ? { factors: r.fork.factors, ...(r.fork.trimmed ? { trimmed: r.fork.trimmed } : {}) } : {};
+    state.rounds[state.rounds.length - 1].fork = { ...state.rounds.at(-1).fork, ...factored };
+    let words = '第 ' + r.n + ' 轮同时试的方案：' + fork.summary(children, require('./research-report').primaryMetric(state)) + '。采用「' + chosen.title + '」';
     const adopted = state.rounds.at(-1);
+    // 各因素里最好的方向；两个以上因素都有赢家时，下一轮先把它们合起来试（排在结论的方案最前面，成为推荐）
+    if (r.fork.factors) {
+      const roundOf = c => rounds.find(x => x.c.id === c.id)?.round || null;
+      const okRound = c => { const x = roundOf(c); return x && !direction.rejected(x) ? x : null; };
+      const best = tree.bestPerFactor(adopted.fork.children.filter(c => okRound(c)), okRound, (a, b) => better(a, b, thresholds));
+      for (const c of adopted.fork.children) if (c.factor && best[c.factor] === c) c.best = true;
+      const combo = tree.combinePlan(best);
+      if (combo && adopted.conclusion && Array.isArray(adopted.conclusion.options) && !adopted.conclusion.options.some(o => o?.combine)) {
+        adopted.conclusion.options.unshift(combo);
+        adopted.conclusion.recommended = 0;
+        adopted.fork.combine = combo.title;
+        words += '。各因素最好的方向：' + Object.entries(best).map(([f, c]) => f + '「' + c.title + '」').join('、') + '，下一轮先把它们合起来试';
+      }
+    }
+    this._log(state, { who: 'app', step: 'critique', text: words });
     if (typeof this.onExperience === 'function') Promise.resolve().then(() => this.onExperience(state, adopted)).catch(() => {});
     if (this.manager?.roundDecided) adopted.publishingOffice = true;   // advance() reports it, as for any decided round
     this.save(state);

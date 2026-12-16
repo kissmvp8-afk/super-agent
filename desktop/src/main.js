@@ -1127,6 +1127,7 @@ function registerActions() {
     coolingDown,
     feasibleJob,
     budgetTotals: () => (budget && !budget.error ? budget.totals() : null),
+    swarmSplits: id => (swarmStore ? swarmStore.splits(id) : null),   // 「/swarm 细分 温度」: what the user wants split finer or not (swarm-tree.js)
     projectArchived: folder => Boolean(ideas.archived(projectId(folder))),
     githubToken: () => (github ? github.token() : null),   // 调研层查 GitHub 时没填钥匙就用已登录的账号，免得匿名限流
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
@@ -3310,6 +3311,7 @@ function registerActions() {
       } finally { routing.delete(project.folder); }
     }
     const cleanText = slash.text.trim();
+    if (slash.swarmSplit) return swarmSplitTurn(project, String(text).trim(), floor, slash.swarmSplit);
     if (slash.swarm === 0) return swarmOff(project, String(text).trim(), floor, slash.text);
     if (!cleanText && slash.swarm) return swarmOnHand(project, String(text).trim(), floor, slash);   // 「/swarm 3 分章」: the one on hand
     if (!cleanText) throw new Error(slash.swarm ? '在 /swarm 后面写上要做的事，比如「/swarm 3 把论文写完」' : '请先写下你想做什么');
@@ -3396,6 +3398,18 @@ function registerActions() {
     const reply = r ? await swarmMark(folder, [r.id], slash.swarm, slash.swarmNote, null, slash.swarmScope || null)
       : swarmSay(folder, '没有记下 /swarm：' + (floor ? '这一层' : '项目里') + '现在没有在做的需求。请用「/swarm N 要做的事」写上要做什么');
     return { created: null, hub: await projectHubView(folder), reply, state: appState(), swarm: r ? { n: slash.swarm, requests: 1 } : null };
+  }
+  // 「/swarm 细分 温度」「/swarm 不细分 温度」（swarm-tree.js）: the swarms going on this floor (or in the project) hear it; the next
+  // split (the next chapter, the next research round) follows it. Said where nothing swarms: say so.
+  async function swarmSplitTurn(project, said, floor, split) {
+    const folder = project.folder;
+    const open = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
+    const ids = swarmPlan.offTargets(swarmStore, open.map(r => r.id), floor ? open.filter(r => floorFor(folder, r.id) === floor).map(r => r.id) : null);
+    for (const id of ids) swarmStore.split(id, split.word, split.mode);
+    projectStore.appendMessage(folder, { role: 'user', text: said });
+    const reply = swarmSay(folder, swarmPlan.splitWords(split, ids.length));
+    for (const id of ids) send('floors:changed', { folder, request: id });
+    return { created: null, hub: await projectHubView(folder), reply, state: appState() };
   }
   // 「/swarm off」: back to one thing at a time. Each request sent with /swarm is one swarm (one 实验方向 or piece of work, with its own
   // 协调者). Said to a floor: that floor's swarms; in the project's room: every one. With one swarm it stops; with several, the words

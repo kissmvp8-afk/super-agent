@@ -429,7 +429,14 @@ const tex = (value) =>
   String(value)
     .replace(/[\\{}$&#%_~^<>]/g, (c) => texChars[c])
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+// A chapter written in small sections (swarm-tree.js mergeBody) has ### / #### headings: they become \subsection / \subsubsection.
 function texBody(body, data, escape = tex, style) {
+  const parts = String(body ?? '').split(/^(#{3,6}[ \t]+[^\n]{1,40})$/m);
+  if (parts.length < 2) return texText(body, data, escape, style);
+  return parts.map((p, i) => (i % 2 ? (p.startsWith('####') ? '\\subsubsection{' : '\\subsection{') + escape(p.replace(/^#+\s+/, '')) + '}'
+    : p.trim() ? texText(p.trim(), data, escape, style) : '')).filter(Boolean).join('\n\n');
+}
+function texText(body, data, escape = tex, style) {
   return snug(body)
     .split(token)
     .map((part) => {
