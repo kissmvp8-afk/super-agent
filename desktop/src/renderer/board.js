@@ -175,6 +175,50 @@
     return n;
   }
 
+  // 蜂群分工（swarm-team.js）: a floor's 协调者, 执行者 and 检查者, as small round avatars (协 / 执 / 检)
+  const GLYPH = { coordinator: '协', worker: '执', checker: '检' };
+  const teamOf = f => (Array.isArray(f?.steps?.team?.members) ? f.steps.team.members.filter(m => m && GLYPH[m.role]) : []);
+  function avatar(m) {
+    const a = el('span', 'wb-av r-' + m.role + ' st-' + (m.state || 'todo'), GLYPH[m.role]);
+    a.title = m.name + (m.who ? '（' + m.who + '）' : '') + (m.task || m.doing ? '：' + [m.task, m.doing].filter(Boolean).join(' · ') : '');
+    return a;
+  }
+  // The member on a step's lane: the step names what the member works on (「做模块 2「导出 Excel」」 ↔ 导出 Excel, 「试「加长预测视野」」).
+  function memberOf(f, st) {
+    if (!st?.lane) return null;
+    return teamOf(f).find(m => m.role !== 'coordinator' && m.task && m.task !== '待命' && m.task !== '空闲槽位'
+      && String(st.name || '').includes(String(m.task).replace(/…$/, ''))) || null;
+  }
+  const mapHasBand = f => (f?.steps?.steps || []).some(s => s && s.lane);
+  // every swarm of a floor: one per request sent with /swarm (several 实验方向 → several swarms, each with its own 协调者)
+  const swarmsOf = f => (Array.isArray(f?.steps?.teams) && f.steps.teams.length ? f.steps.teams
+    : teamOf(f).length ? [{ request: '', title: '', current: true, team: f.steps.team }] : []);
+  // The 蜂群分工 of one swarm, shown in the floor's 详情: the floor on top (it is the boss), its 协调者 under it, then a row per 执行者 and 检查者.
+  function teamCard(f, i, sw = null) {
+    const g = sw && sw.team ? { ...f, steps: { ...f.steps, team: sw.team } } : f;
+    const members = teamOf(g);
+    const boss = members.find(m => m.role === 'coordinator');
+    if (!boss) return null;
+    const body = el('div', 'wb-team');
+    const top = el('div', 'wb-team-floor');
+    top.append(el('b', null, f.name + (sw?.title ? ' ·「' + sw.title + '」' : '')), el('span', null, '上级 · ' + (g.steps.team.lead?.says || '')));
+    const co = el('div', 'wb-team-boss');
+    const coText = el('span', 'wb-team-text');
+    coText.append(el('b', null, '协调者 · 听本层的'), el('span', null, boss.doing || ''));
+    co.append(avatar(boss), coText);
+    const crew = el('ul', 'wb-team-crew');
+    for (const m of members) {
+      if (m.role === 'coordinator') continue;
+      const li = el('li', 'wb-team-m st-' + (m.state || 'todo'));
+      const t = el('span', 'wb-team-text');
+      t.append(el('b', null, m.name + (m.who ? ' · ' + m.who : '')), el('span', null, [m.task, m.doing].filter(Boolean).join(' · ')));
+      li.append(avatar(m), t);
+      crew.append(li);
+    }
+    body.append(top, co, crew);
+    return [{ id: 'live:team:' + f.id + (sw?.request ? ':' + sw.request : ''), kind: 'live', title: '蜂群分工 · ' + f.name + (sw?.title ? ' · ' + sw.title : ''), team: i }, body];
+  }
+
   // mapOnly: only the 导图 (the project's main area shows it first, stage.js), its view kept apart from the full board's ('map.board.<folder>')
   function mount(host, { store = (typeof localStorage !== 'undefined' ? localStorage : null), onOpen = () => {}, onZoom = () => {}, onCommand = null, onRequest = null, mapOnly = false } = {}) {
     if (mapOnly && store) { const real = store; store = { getItem: k => real.getItem('map2.' + k), setItem: (k, v) => real.setItem('map2.' + k, v) }; }
@@ -275,8 +319,13 @@
         z.style.left = band.x + 'px'; z.style.top = band.y + 'px'; z.style.width = band.w + 'px'; z.style.height = band.h + 'px';
         const [on, cap] = band.run || [0, 0];
         z.append(el('span', 'wb-band-tag', '蜂群' + (band.scope ? ' · ' + band.scope : '') + ' · ' + (band.live && cap ? on + ' / ' + cap + ' 路同时在跑' : cap ? cap + ' 路待命' : band.lanes + ' 项')));
-        // 角色位（给「蜂群加协调者等分工角色」留的）：band.roles [{ name, role, provider }] 画成框右上角一排小头像
-        if (Array.isArray(band.roles) && band.roles.length) {
+        // 蜂群分工（swarm-team.js）：框右上角一排小头像，协调者在前（听本层的），再是执行者、检查者
+        const crewOf = teamOf(band.floor);
+        if (crewOf.length) {
+          const crew = el('span', 'wb-band-roles');
+          for (const m of crewOf.slice(0, 8)) crew.append(avatar(m));
+          z.append(crew);
+        } else if (Array.isArray(band.roles) && band.roles.length) {
           const crew = el('span', 'wb-band-roles');
           for (const r of band.roles.slice(0, 6)) { const a = el('span', 'wb-band-role', String(r.name || r.role || '?').slice(0, 1)); a.title = [r.role, r.name].filter(Boolean).join(' · '); crew.append(a); }
           z.append(crew);
@@ -307,6 +356,11 @@
           b.append(bar);
         }
         if (n.floor.steps.swarmShort) b.append(el('span', 'wb-node-swarm' + (n.floor.steps.swarmLive ? ' live' : ''), n.floor.steps.swarmShort));
+        if (swarmsOf(n.floor).length > 1) b.append(el('span', 'wb-node-swarm', '共 ' + swarmsOf(n.floor).length + ' 个蜂群，各有协调者'));
+        if (n.floor.steps.swarmShort && !mapHasBand(n.floor)) {   // no 蜂群框 to carry the avatars: they go on the floor
+          const crew = teamOf(n.floor);
+          if (crew.length) { const row = el('span', 'wb-node-team'); for (const m of crew.slice(0, 8)) row.append(avatar(m)); b.append(row); }
+        }
       } else if (n.kind === 'more') {
         b.append(el('span', 'wb-node-name', '还有 ' + n.more + ' 步'));
         b.disabled = true;
@@ -314,7 +368,8 @@
         b.append(el('span', 'wb-fact-k', n.fact.k || ''), el('span', 'wb-fact-v', n.fact.v));
       } else {
         const st = n.step;
-        b.append(el('span', 'wb-node-dot'), el('span', 'wb-node-name', st.name));
+        const m = memberOf(n.floor, st);
+        b.append(m ? avatar(m) : el('span', 'wb-node-dot'), el('span', 'wb-node-name', st.name));
         if (n.lane) {
           b.classList.add('is-lane');
           const live = n.state === 'doing' && n.floor.steps.swarmLive;
@@ -376,7 +431,10 @@
       } else if (n.kind === 'floor') {
         const st = n.floor.steps;
         head.append(el('b', null, n.floor.name + (st.title ? ' · ' + st.title : '')));
-        body.append(...[row('现在', st.lead), row('进度', n.done + ' / ' + n.total + ' 步'), ...about(st), row('并行', st.swarm), row('整条设定', st.tuning)].filter(Boolean));
+        body.append(...[row('现在', st.lead), row('进度', n.done + ' / ' + n.total + ' 步'), ...about(st), row('并行', st.swarm),
+          ...(swarmsOf(n.floor).length > 1
+            ? swarmsOf(n.floor).map((sw, k) => row('蜂群 ' + (k + 1), '「' + sw.title + '」' + (sw.current ? '（在看的这条）' : '') + '：' + (sw.team.members || []).map(m => m.name + (m.who ? '·' + m.who : '')).join('、')))
+            : teamOf(n.floor).map(m => row(m.name, [m.who, m.task, m.doing].filter(Boolean).join(' · ')))), row('整条设定', st.tuning)].filter(Boolean));
       } else {
         const st = n.step;
         head.append(el('span', 'wb-detail-state ' + n.state, STATE[n.state]), el('b', null, st.name));
@@ -407,6 +465,8 @@
         const when = n.kind === 'leaf' ? (n.step.state === 'done' && n.step.took != null ? '用了 ' + took(n.step.took) : n.step.since ? '从 ' + new Date(n.step.since).toTimeString().slice(0, 5) + ' 开始' : '') : '';
         body = window.BoardDetail.render(n, { live, when });
         body.classList.add('wb-detail-body');
+        // 蜂群分工：每个蜂群一张小树，层（上级）→ 协调者 → 执行者、检查者（swarm-team.js）
+        if (n.kind === 'floor') for (const [k, sw] of swarmsOf(n.floor).entries()) { const c = teamCard(n.floor, k, sw); if (c) body.append(c[1]); }
         if (acts) body.append(acts);
       }
       if (n.kind === 'floor') head.prepend(el('span', 'wb-detail-state ' + n.state, STATE[n.state] || ''));
@@ -432,7 +492,7 @@
       c.tabIndex = 0;
       c.setAttribute('aria-roledescription', '可拖动的卡片');
       c.setAttribute('aria-label', (item.title || '卡片') + '，按方向键挪动');
-      const p = placeOf(board, item.id, index, ox);
+      const p = placeOf(board, item.id, item.team ?? index, ox);
       c.style.left = p.x + 'px'; c.style.top = p.y + 'px'; c.style.width = W + 'px';
       const head = el('header', 'wb-card-head');
       head.append(el('span', 'wb-card-title', item.title || ''));

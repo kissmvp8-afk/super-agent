@@ -1399,7 +1399,7 @@ read answer
     assert.match(swarmSaid[0], /^好，「导出按周统计」分 \d 路同时做.*\/swarm off/);
     assert.ok(swarmPicked.request);
     const swarmOff = await page.evaluate(() => window.superAgent.sendCoordinator('/swarm off'));
-    assert.match(swarmOff.reply.text, /1 件事改回一件一件做/);
+    assert.match(swarmOff.reply.text, /「导出按周统计」改回一件一件做/);
 
     await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();

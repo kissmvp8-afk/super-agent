@@ -1704,6 +1704,9 @@
     const badge = sv ? window.FloorSteps?.swarmBadge?.(sv) || '' : '';
     return { request: typeof st.request === 'string' ? st.request : null, title: st.title || '', lead: st.lead || '', tuning: st.tuning || '', about: Array.isArray(st.about) ? st.about : [],
       swarm: sv ? badge + (sv.scope ? ' · ' + sv.scope : '') + (sv.summary ? '：' + sv.summary : '') : '', swarmShort: badge,
+      ...(sv?.team?.members?.length ? { team: sv.team } : {}),   // 协调者 / 执行者 / 检查者（swarm-team.js）
+      // 几个方向各开了蜂群：每个一张分工卡（floor-steps.js swarms，在看的这条在前）
+      ...(Array.isArray(st.swarms) && st.swarms.length > 1 ? { teams: st.swarms.filter(x => x?.view?.team?.members?.length).map(x => ({ request: x.request, title: x.title || '', current: Boolean(x.current), team: x.view.team })) } : {}),
       steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, value: s.value || '', tag: s.tag || '', who: s.who || '',
         progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null,
         lane: Number.isInteger(s.swarm) ? s.swarm : 0 })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active',
@@ -7516,7 +7519,8 @@
   // 命令后面逐级弹选项（/model 环节 → 模型、/stop 哪一层 …，slash-commands.js next）；选到带 send 的那一项就发
   window.Room.slashPicker(ui.input, { anchor: ui.composer,
     floors: () => window.Room.targets(floorsData.floors, floorWord).filter(t => t.id).map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template,
-      parts: (floorsData.floors || []).find(f => f.id === t.id)?.steps?.parts || [] })),   // 模块、章节、研究步骤：/model 模块2
+      parts: (floorsData.floors || []).find(f => f.id === t.id)?.steps?.parts || [],
+      swarms: ((floorsData.floors || []).find(f => f.id === t.id)?.steps?.swarms || []).map(x => ({ title: x.title || '', n: x.view?.asked || 0, scope: x.view?.scope || '' })) })),   // 模块、章节、研究步骤：/model 模块2
     onPick: c => {
       if (c.kind === 'panel') { runPanelCommand(c.name); return; }
       if (c.kind !== 'say') return;   // 其余命令留在框里，下面接着弹它的选项，或等你接着写

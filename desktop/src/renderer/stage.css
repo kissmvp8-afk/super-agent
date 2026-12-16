@@ -318,6 +318,10 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 @media (max-width: 700px) { .dw-toolbar { flex-wrap: wrap; } .dw-version.latest { flex-basis: min(340px,76vw); } .dw-body { padding: 0 12px 12px; } }
 
 .dw-compare:not(.side) { width: min(100%, calc(52vh * var(--dw-ratio, 1.6))); margin-inline: auto; }
+/* 主区标题是按项目类型挑的那张图（实验曲线 / 稿件 / 模块），下面停着的是你 @ 的那一层的步骤：两者可能不是同一层，
+   所以这张卡单独标出来（2026-12-15 用户截图：标题「写作层」下面是研究层的多方案分叉，看着像串层） */
+.stage-dock .fsteps::before { content: '你 @ 的层在做什么'; display: block; margin-bottom: 4px; font-size: var(--fs-2xs); letter-spacing: .08em; color: var(--muted); }
+.stage-dock .fsteps-floor { font-weight: 600; color: var(--text); }
 
 /* 白板导图作主区第一个视图（2026-12-15 用户：「白板应该放在最显眼的位置」）：导图铺满主区；@ 某层时它的步骤清单仍在导图上方，矮一点、可滚动 */
 .stage-body.map-body { padding: 0; }

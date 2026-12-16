@@ -86,6 +86,7 @@
     const hit = m && SWARM_SCOPES.find(x => x.re.test(m[1]));
     return hit ? { scope: hit.scope, text: m[2].trim() } : { scope: null, text };
   }
+  const SWARM_OFF = /^(?:off|关|关掉|关闭|停|停掉|取消|0|1)$/i;
   function swarmArgs(args) {
     const off = /^(?:off|关|关掉|关闭|停|停掉|取消|0|1)(?:\s*(?:路|个))?(?:\s+|$)([\s\S]*)$/i.exec(args);
     if (off) return { n: 0, text: off[1].trim(), note: null, scope: null };
@@ -201,8 +202,16 @@
       return null;
     }
     if (name === 'swarm') {
+      // 「/swarm off」 with several swarms (one per 实验方向 or piece of work, each with its own 协调者): which one stops (swarm.js offPick)
+      if (done.length === 1 && SWARM_OFF.test(done[0])) {
+        const mine = (floors || []).find(f => f && at && f.token === at);
+        const list = (mine ? [mine] : (floors || [])).flatMap(f => (Array.isArray(f?.swarms) ? f.swarms : []).filter(x => x && x.title)
+          .map(x => ({ value: x.title.replace(/\s+/g, '').slice(0, 16), title: x.title, note: (mine ? '' : f.label + ' · ') + (x.n ? x.n + ' 路' : '') + (x.scope ? ' · ' + x.scope : ''), send: true })));
+        if (list.length < 2) return typing ? null : { title: '回车发出', hint: '回车发出', items: [{ value: '', title: list.length ? '停掉「' + list[0].title + '」' : '改回一件一件做', send: true, on: true }] };
+        return pickFrom('停哪一个蜂群', [...list, { value: '全部', title: '全部停', note: list.length + ' 个都改回一件一件做', send: true }]);
+      }
       if (!done.length) return pickFrom('几路同时干', [2, 3, 4, 5, 6].map(n => ({ value: String(n), title: n + ' 路', note: n === SWARM_DEFAULT ? '默认' : n === SWARM_MAX ? '最多' : '',
-        on: n === SWARM_DEFAULT })), '选完再挑并行哪一步');
+        on: n === SWARM_DEFAULT })).concat([{ value: 'off', title: '停掉蜂群', note: '改回一件一件做；有几个蜂群时再选停哪一个' }]), '选完再挑并行哪一步');
       if (done.length === 1 && /^\d{1,2}$/.test(done[0])) {
         // the floor the sentence goes to decides which step is recommended
         const here = (floors || []).find(f => f && at && f.token === at);
