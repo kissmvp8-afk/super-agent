@@ -27,10 +27,7 @@
     box-shadow var(--motion-base) var(--ease), filter var(--motion-fast) var(--ease), transform var(--motion-base) var(--ease),
     scale var(--motion-base) var(--ease-spring), translate var(--motion-base) var(--ease), background-size var(--motion-base) var(--ease);
 }
-button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .tree-root, .project-item, .decision-link,
-.message, .composer, .critic-choice, .role-chip, .step-chip, .team-draft, .team-job,
-.opinion-list .adopt, .opinion-list .suggestion, .assistant-link, .assistant-hint, .assistant-send, .assistant-form, .nav-item, .project-open, .home-nudge,
-.hub-tab, .overview-pill, .hands-item, .repo-pill, .repo-row, .dial-option, input, select, textarea {
+button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, .card, .branch, .project-item, .decision-link, .message, .composer, .critic-choice, .role-chip, .step-chip, .team-draft, .opinion-list .adopt, .opinion-list .suggestion, .assistant-link, .assistant-hint, .assistant-send, .assistant-form, .nav-item, .project-open, .home-nudge, .hub-tab, .hands-item, .repo-pill, .repo-row, .dial-option, input, select, textarea {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease);
 }
 /* a press sinks at once and springs back when let go */
@@ -181,22 +178,7 @@ details[open]::details-content { height: auto; opacity: 1; }
 .doing-dot { animation: doing-breathe var(--motion-tide) var(--ease-flow) infinite; }
 .composer-doing:not([hidden]) { animation: arrive-soft var(--motion-base) var(--ease-out) both; }
 @keyframes doing-breathe { 0%, 100% { opacity: .35; scale: .8; } 50% { opacity: 1; scale: 1; } }
-.outline-body.settled > .card, .drawer .helper, #role-detail, #team-card { animation: none; }
-
-/* the progress tree grows: the trunk first, then the branches out of it */
-.tree-rows::before { transform-origin: top; animation: grow-down var(--motion-slow) var(--ease-out) both; }
-.tree-row::before { animation: arrive-soft var(--motion-base) var(--ease-out) var(--motion-fast) both; }
-.tree-row.left { --enter: arrive-left; } .tree-row.right { --enter: arrive-right; } .side-right .tree-row { --enter: arrive-soft; }
-.tree-row .branch { animation: var(--enter, arrive-soft) var(--motion-base) var(--ease-out) both; }
-/* the one being worked on arrives the same way, then breathes (section 5) */
-.tree-row .branch.working { animation: var(--enter, arrive-soft) var(--motion-base) var(--ease-out) both, tide-yellow var(--motion-tide) var(--ease-flow) infinite; }
-.tree-row:nth-child(1) .branch { animation-delay: calc(var(--motion-fast) + var(--stagger) * 0); }
-.tree-row:nth-child(2) .branch { animation-delay: calc(var(--motion-fast) + var(--stagger) * 1); }
-.tree-row:nth-child(3) .branch { animation-delay: calc(var(--motion-fast) + var(--stagger) * 2); }
-.tree-row:nth-child(4) .branch { animation-delay: calc(var(--motion-fast) + var(--stagger) * 3); }
-.tree-row:nth-child(n+5) .branch { animation-delay: calc(var(--motion-fast) + var(--stagger) * 4); }
-
-/* the whiteboard draws itself once; afterwards a card that moves glides to its new place and its lines follow */
+.outline-body.settled > .card, .drawer .helper, #role-detail, #team-card { animation: none; }hiteboard draws itself once; afterwards a card that moves glides to its new place and its lines follow */
 @keyframes float-in { from { opacity: 0; translate: 0 10px; scale: .98; } }
 @keyframes line-in { from { opacity: 0; } }
 @keyframes flow { to { stroke-dashoffset: -28; } }
@@ -245,8 +227,6 @@ details[open]::details-content { height: auto; opacity: 1; }
 .running::after { animation: shimmer var(--motion-tide) var(--ease-flow) infinite; }
 .bird.active .bird-wing { animation: flap calc(var(--motion-tide) / 6) var(--ease-flow) infinite alternate; }
 .bird.active .bird-pic:not(.mascot) { animation: hop calc(var(--motion-tide) * .75) var(--ease-flow) infinite; }
-.team-job.running .team-face svg:not(.mascot) { animation: hop calc(var(--motion-tide) * .75) var(--ease-flow) infinite; }
-
 /* ---- 6. the AI 助手 drawer and the team cards keep their own looks, on the shared clock ----------------------------- */
 .role-chip, .step-chip { transition-property: background-color, border-color, color, box-shadow, transform, scale; }
 

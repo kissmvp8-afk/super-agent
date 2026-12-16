@@ -5,11 +5,11 @@
 //   楼顶的小铃铛写着几件事等你；交付完的楼顶插一面小旗。天色跟着当地时间走（清晨、白天、傍晚、夜里），深色模式是夜景。
 //   很久没动的项目退到后排，小一号、淡一些。鼠标停在楼上，楼微微升起，旁边浮出各层的状态；点楼进项目，点某一层直接进那层。
 //
-//   下半屏左边是「等你拿主意」的牌：一叠卡片，最上面一张摊开（问题、推荐和理由、每个选项选了会怎样）。
+//   下半屏是「等你拿主意」的牌：一叠卡片，最上面一张摊开（问题、推荐和理由、每个选项选了会怎样）。
 //   点选项 → 选项旁的圆环转起来，答案落定后收拢成对勾（和聊天室的决定卡片同一套动作）→ 卡片飞回它那栋楼的铃铛里。
 //   往右甩 = 照推荐办，往左甩 = 稍后再说（放到这叠的最底下）；键盘 → ← 一样，↓ 展开详情，Esc 收起。
 //   「展开」时卡片从原地长大成一张大卡（FLIP），背后的天际线虚化，只有它那栋楼亮着。
-//   右边是「正在干活」：哪栋楼哪一层在做哪一步、做了几步、做了多久；指着一行，天际线上那一层会亮一下。
+//   谁在干活只看天际线的亮灯和左栏（2026-12-17 删掉了右边重复的「正在干活」卡片，牌桌只放等你拿主意的事）。
 //
 //   HomeSky.mount(host, { onVisit(project, floor), onDecide(card, option, reason) → Promise<'done'|'reason'|void>, onOpen(card),
 //                         onLater(card) })
@@ -277,11 +277,9 @@ window.HomeSky = (() => {
     deckHead.append(deckTitle, deckCount, keys);
     const deck = el('div', 'hs-deck hs-hand'); deck.tabIndex = 0;
     deckZone.append(deckHead, deck);
-    const liveZone = el('section', 'hs-livezone'); liveZone.setAttribute('aria-label', '正在干活');
-    const liveHead = el('div', 'hs-zone-head'); liveHead.append(el('h2', '', '正在干活'), el('span', 'hs-count'));
-    const live = el('div', 'hs-live');
-    liveZone.append(liveHead, live);
-    table.append(deckZone, liveZone);
+    // 2026-12-17: the 「正在干活」 cards beside the deck are gone — the skyline's lit windows and the left panel already say who is
+    // at work, so the table holds only what waits for you.
+    table.append(deckZone);
     root.append(stage, table);
     host.append(root);
 
@@ -461,44 +459,6 @@ window.HomeSky = (() => {
         M()?.animate(title, [{ opacity: 0, transform: 'translateY(6px)', filter: 'blur(4px)' }, { opacity: 1, transform: 'none', filter: 'none' }], { duration: 'slow', easing: 'out' });
       }
       sub.textContent = s;
-    }
-
-    // ---- what is being worked on ----
-    function drawLive() {
-      const rows = [];
-      for (const p of projects) for (const f of p.brief?.floors || []) {
-        if (!(f.rooms || []).some(r => r.running)) continue;
-        const steps = f.steps?.steps || [];
-        const done = steps.filter(s => s.state === 'done').length;
-        const doing = steps.find(s => s.state === 'doing') || steps.find(s => s.state === 'wait');
-        const since = doing?.since ? Math.max(1, Math.round((Date.now() - doing.since) / 60000)) : null;
-        rows.push({ p, f, done, total: steps.length, doing: doing?.progressLabel || doing?.name || f.steps?.lead || f.rooms.find(r => r.running)?.words || '在做', since });
-      }
-      liveHead.querySelector('.hs-count').textContent = rows.length ? rows.length + ' 层' : '';
-      if (!rows.length) { live.replaceChildren(el('div', 'hs-quiet', projects.length ? '这会儿没有楼层在干活。' : '盖好楼，这里会列出每层正在做的事。')); return; }
-      live.replaceChildren(...rows.slice(0, 6).map(({ p, f, done, total, doing, since }, k) => {
-        // a card in play: face up on the table, a ring for how far along it is
-        const b = el('button', 'lv-card s-' + styleOf(p.name)); b.type = 'button';
-        b.style.setProperty('--tilt', (((hashOf(p.name + f.id) >> 5) % 5) - 2) * .5 + 'deg');
-        b.style.setProperty('--k', k);
-        const ring = sv('svg', { viewBox: '0 0 36 36', class: 'lv-ring', 'aria-hidden': 'true' });
-        sv('circle', { cx: 18, cy: 18, r: 15, pathLength: 100, class: 'lv-track' }, ring);
-        const arc = sv('circle', { cx: 18, cy: 18, r: 15, pathLength: 100, class: 'lv-arc' }, ring);
-        arc.style.setProperty('--p', total ? Math.max(.04, done / total) : .25);
-        const face = el('span', 'lv-num', total ? done + '/' + total : '…');
-        const dial = el('span', 'lv-dial'); dial.append(ring, face);
-        const top = el('span', 'lv-top'); top.append(el('span', 'lv-chip'), el('b', '', p.name));
-        const floor = el('span', 'lv-floor', (f.level ? f.level + 'F ' : '') + f.name);
-        const what = el('span', 'lv-what', doing);
-        const meta = el('span', 'lv-meta', since ? '已做 ' + (since < 60 ? since + ' 分钟' : Math.round(since / 60) + ' 小时') : '正在做');
-        b.append(top, floor, dial, what, meta);
-        b.setAttribute('aria-label', p.name + ' ' + floor.textContent + '：' + doing + (total ? '，' + done + ' / ' + total + ' 步' : ''));
-        b.addEventListener('click', () => hooks.onVisit?.(p, f));
-        const glow = on => { const t = byProject.get(idOf(p)); if (!t) return; t.node.classList.toggle('lifted', on); t.node.querySelector(`[data-floor="${CSS.escape(f.id)}"]`)?.classList.toggle('hover', on); };
-        b.addEventListener('pointerenter', () => glow(true)); b.addEventListener('pointerleave', () => glow(false));
-        b.addEventListener('focus', () => glow(true)); b.addEventListener('blur', () => glow(false));
-        return b;
-      }), ...(rows.length > 6 ? [el('div', 'hs-quiet', '还有 ' + (rows.length - 6) + ' 层在干活')] : []));
     }
 
     // ---- the deck ----
@@ -867,7 +827,7 @@ window.HomeSky = (() => {
       if (flying) { stash = args; return; }
       const { projects: list = [], cards: next = [] } = args;
       const s = JSON.stringify(list.map(p => [idOf(p), p.name, p.brief]));
-      if (s !== sig) { sig = s; projects = list; drawCity(); drawLive(); }
+      if (s !== sig) { sig = s; projects = list; drawCity(); }
       const cs = JSON.stringify(next);
       if (cs !== cardSig) {
         const fresh = !cardSig;

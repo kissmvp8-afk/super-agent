@@ -254,12 +254,13 @@
       hide.addEventListener('click', () => choose(null));
       head.replaceChildren(who, title, sub, tabs, ...((ctx.headExtras && ctx.headExtras()) || []), hide);
       if (list.length < 2) tabs.hidden = true;
+      // (2026-12-17) with tabs, a title that only repeats the lit tab (「白板」 over 「白板 | 实验曲线」) goes; a floor's own name stays
+      else if (!f) { title.hidden = true; who.hidden = true; }
+      sub.hidden = !sub.textContent;
     }
     function subline(v) {
-      if (v.id === 'map') {
-        const fl = (snap?.floors || []).filter(f => !f.virtual && f.state !== 'shell' && f.steps?.steps?.length), all = fl.flatMap(f => f.steps.steps);
-        return fl.length + ' 层在干活 · ' + all.filter(x => x.state === 'done').length + ' / ' + all.length + ' 步做完 · 点任何一格看它在干什么';
-      }
+      // the 白板 says its numbers itself, big, at its top (board.js): no second, smaller count here (2026-12-17)
+      if (v.id === 'map') return '';
       if (v.id === 'lab' && data.lab) {
         const n = data.lab.length, running = data.lab.filter(l => l.live).length, asks = data.lab.filter(l => l.ask).length;
         return n + ' 条实验线' + (running ? '，' + running + ' 条在跑' : '') + (asks ? '，' + asks + ' 条等你定' : '');

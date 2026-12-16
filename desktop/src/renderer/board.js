@@ -537,27 +537,12 @@
       root.style.backgroundSize = (18 * view.s) + 'px ' + (18 * view.s) + 'px';
       root.style.backgroundPosition = Math.round(view.x) + 'px ' + Math.round(view.y) + 'px';
       onZoom(view.s);
-      if (mapOnly) paintLevels();
       // 语义缩放：跨过一档就换一种画法（概览 / 标准 / 细节），旧的淡出、新的淡入
       if (mapOnly && shown && levelOf(view.s) !== shown && !relevel) relevel = requestAnimationFrame(() => { relevel = 0; if (root.isConnected) { shifting = true; render(); } });
     }
     let shown = null, relevel = 0, shifting = false;
-    const levels = el('div', 'wb-levels');
-    levels.setAttribute('role', 'group');
-    levels.setAttribute('aria-label', '看多细：滚轮缩放也能换');
-    for (const [lv, word, s, tip] of [['far', '概览', 0.5, '每层一条进度条'], ['mid', '标准', 0.9, '每一步、每个蜂群'], ['near', '细节', 1.4, '展开每一路的分支']]) {
-      const b = el('button', 'wb-level', word);
-      b.type = 'button'; b.dataset.level = lv; b.title = tip + '（滚轮缩放到这一档也会换）';
-      b.addEventListener('pointerdown', e => e.stopPropagation());
-      // a jump between 档 keeps the board's top-left corner where it is (the reading starts there), then lines it up from the top
-      b.addEventListener('click', () => { const r = root.getBoundingClientRect(); zoomAt(s, r.left, r.top); view = { ...view, x: Math.min(view.x, 28), y: 28 }; paint(); keepView(); });
-      levels.append(b);
-    }
-    function paintLevels() {
-      const lv = levelOf(view.s);
-      for (const b of levels.children) { b.classList.toggle('is-on', b.dataset.level === lv); b.setAttribute('aria-pressed', String(b.dataset.level === lv)); }
-    }
-    if (mapOnly) root.append(levels);
+    // (2026-12-17) no 概览 / 标准 / 细节 buttons on the board any more: the wheel and the +/− buttons already move between those levels
+    // (semantic zoom above), so they were a second set of zoom buttons.
     let keepTimer = null;
     function keepView() { clearTimeout(keepTimer); keepTimer = setTimeout(() => { board = { ...board, view }; save(store, folder, board); }, 250); }
     function zoomAt(next, cx, cy) {   // zoom around a point of the window (the pointer, or the middle)

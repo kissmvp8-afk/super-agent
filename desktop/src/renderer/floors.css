@@ -22,12 +22,7 @@
 .fl-building::before { content: ''; position: absolute; left: 10px; right: 10px; top: -5px; height: 4px; pointer-events: none;
   background: repeating-linear-gradient(90deg, var(--trunk) 0 10px, transparent 10px 16px); border-radius: 1px; }
 .fl-roof { display: flex; justify-content: flex-end; align-items: center; gap: 6px 8px; flex-wrap: wrap; min-height: 28px;
-  border-bottom: 2px solid color-mix(in srgb, var(--trunk) 80%, transparent); margin: 0 -2px 2px; padding: 0 2px 7px; }
-.fl-up { background: var(--panel); border: 1px dashed var(--line); color: var(--muted); border-radius: var(--r-pill); padding: 2px 11px; font-size: var(--fs-xs, 12px); cursor: pointer;
-  transition: color var(--motion-fast, .15s) var(--ease), border-color var(--motion-fast, .15s) var(--ease), background-color var(--motion-fast, .15s) var(--ease); }
-.fl-up:hover { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
-
-/* one story of the building: header strip + wide pixel glass cutaway window */
+  border-bottom: 2px solid color-mix(in srgb, var(--trunk) 80%, transparent); margin: 0 -2px 2px; padding: 0 2px 7px; }/* one story of the building: header strip + wide pixel glass cutaway window */
 .fl-floor { position: relative; display: flex; flex-direction: column; overflow: hidden;
   border: 2px solid color-mix(in srgb, var(--trunk) 80%, var(--line));
   border-radius: var(--r-s, 10px);
@@ -197,16 +192,11 @@
   box-shadow: 0 4px 14px color-mix(in srgb, var(--text) 14%, transparent); }
 .fl-model-tip[hidden] { display: none; }
 .fl-model-tip b { font-weight: 600; }
-.fl-model-tip span { color: var(--muted); }
-.fl-lobby-sofa { width: 28px; height: 14px; margin-left: auto; opacity: .88; image-rendering: pixelated; }
-.fl-lobby-count { font-size: var(--fs-2xs); color: var(--ink-soft); align-self: center; }
+.fl-model-tip span { color: var(--muted); }.fl-lobby-count { font-size: var(--fs-2xs); color: var(--ink-soft); align-self: center; }
 
 /* compact starter bar in empty chat when building drawer is folded */
 .empty-quick { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.empty-quick[hidden] { display: none; }
-
-.fl-remove { align-self: center; font-size: var(--fs-xs); }
-.fl-add { display: grid; gap: 10px; max-width: 620px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-m, 14px); background: var(--panel);
+.empty-quick[hidden] { display: none; }.fl-add { display: grid; gap: 10px; max-width: 620px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-m, 14px); background: var(--panel);
   box-shadow: var(--rim), var(--shadow-1); animation: arrive var(--motion-base, 240ms) var(--ease-out, ease-out) both; }
 .fl-templates { display: flex; gap: 6px; flex-wrap: wrap; }
 .fl-template { border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: var(--r-pill); padding: 4px 12px; cursor: pointer; font: inherit; font-size: var(--fs-s);
@@ -255,7 +245,7 @@
 .rs-dot-live.ask { background: var(--wait-line); }
 @keyframes rs-breathe { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) {
-  .rs-dot-live.on, .fl-floor.active .fl-windows i.lit { animation: none !important; }
+  .rs-dot-live.on { animation: none !important; }
   .fl-floor-main:hover { transform: none; }
 }
 .rs-ask { display: grid; gap: 10px; border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); box-shadow: var(--rim), var(--shadow-1); }
@@ -307,9 +297,7 @@
 @media (max-width: 560px) {
   .rs-th { grid-template-columns: 1fr auto 70px; }
   .rs-th .rs-key-name, .rs-th .muted { display: none; }
-  .fl-floor-main { grid-template-columns: 30px 1fr; }
-  .fl-windows { display: none; }
-}
+  .fl-floor-main { grid-template-columns: 30px 1fr; }}
 .rs input:not([type=checkbox]), .rs textarea, .rs select, .fl-add input, .fl-add select, .fl-intake input:not([type=checkbox]), .fl-intake select, .fl-intake textarea {
   background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-xs); padding: 6px 9px; font: inherit; }
 .rs input:focus, .rs textarea:focus, .rs select:focus, .fl-add input:focus, .fl-add select:focus, .fl-intake input:focus, .fl-intake select:focus, .fl-intake textarea:focus {
@@ -368,11 +356,7 @@
 .professional-report > p { margin: 0; font-size: var(--fs-s); line-height: 1.6; color: var(--ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .professional-diff { border-top: 1px solid var(--line); padding-top: 8px; }
 .professional-diff summary { cursor: pointer; font-size: var(--fs-s); color: var(--accent); font-weight: 500; }
-.professional-diff pre { margin: 8px 0 0; padding: 10px 12px; border-radius: var(--r-s, 10px); background: #1f1d1a; color: #e2dbd0; font: var(--fs-xs)/1.55 var(--font-mono, ui-monospace, monospace); overflow: auto; max-height: 46vh; white-space: pre; }
-
-/* 楼层办公室：选中一层后在楼层旁出现入口，打开是一张大卡片，里面是这一层的立体俯视办公室 */
-.fl-office { align-self: center; font-size: var(--fs-xs); white-space: nowrap; }
-.floor-office-dialog { box-sizing: border-box; position: fixed; inset: 0; margin: auto; width: min(940px, calc(100% - 40px)); max-height: 88vh; overflow: auto;
+.professional-diff pre { margin: 8px 0 0; padding: 10px 12px; border-radius: var(--r-s, 10px); background: #1f1d1a; color: #e2dbd0; font: var(--fs-xs)/1.55 var(--font-mono, ui-monospace, monospace); overflow: auto; max-height: 46vh; white-space: pre; }.floor-office-dialog { box-sizing: border-box; position: fixed; inset: 0; margin: auto; width: min(940px, calc(100% - 40px)); max-height: 88vh; overflow: auto;
   padding: 16px 22px 18px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); color: var(--text); box-shadow: var(--shadow-3, 0 24px 60px rgba(40, 30, 20, .22)); }
 .floor-office-dialog::backdrop { background: rgba(42, 38, 34, .32); }
 .floor-office-dialog[open] { animation: fo-arrive var(--motion-base, 260ms) var(--ease-out, cubic-bezier(.2, .8, .2, 1)); }

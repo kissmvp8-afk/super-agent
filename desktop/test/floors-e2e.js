@@ -185,7 +185,7 @@ async function main() {
     const pickFloor = async template => {
       // The stage may fold the floating scene while an automatic floor starts.
       // Room members stay visible and call the same selectFloor action.
-      const face = page.locator('#floor-nav .room-face.t-' + template).first();
+      const face = page.locator('#mention-chips .mention-chip.t-' + template).first();
       await face.waitFor();
       if (await face.getAttribute('aria-pressed') !== 'true') await face.click();
     };
@@ -232,17 +232,17 @@ async function main() {
       await top.click(); return phone.district.items;
     }
     assert.equal((await sameEntries()).length,4);
-    await page.locator('.city-preview').click(); const districtDialog=page.locator('.city-dialog[open]');
-    assert.deepEqual(await districtDialog.locator('.city-flag span').allTextContents(),['1','1','1']);
-    await shot('三栋楼的旗子.png');
-    await districtDialog.locator('.city-flag[title^="乙楼"]').click();
-    const group=page.locator('.city-group:focus'); assert.match(await group.innerText(),/乙楼/);
-    await group.locator('button.city-entry').click(); await page.getByRole('button',{name:'暂不重开'}).and(page.locator(':visible')).first().click();   // the home deck has one too, hidden now
+    // 2026-12-17: the old 3D district is gone from the desktop home; the skyline's bells say the same (one per building that waits)
+    const bells=()=>page.locator('#home .hs-bell b').allTextContents();
+    assert.deepEqual(await bells(),['1','1','1']);
+    await shot('三栋楼的铃铛.png');
+    await top.click();
+    // the 待你处理 sheet answers it in place, the way the district's bulletin did
+    await page.locator('#attention-list li',{has:page.locator('[data-entry]',{hasText:'乙楼'})}).first().getByRole('button',{name:'暂不重开'}).click();
     await page.getByRole('button',{name:'待你处理 3',exact:true}).waitFor();
     assert.equal((await sameEntries()).length,3);
-    await page.locator('#nav-home').click(); await page.locator('.city-preview').click();
-    assert.deepEqual(await districtDialog.locator('.city-flag').evaluateAll(ns=>ns.map(n=>n.title[0]).sort()),['丙','甲']);
-    await districtDialog.getByRole('button',{name:'收起',exact:true}).click();
+    await page.locator('#nav-home').click();
+    await page.waitForFunction(()=>document.querySelectorAll('#home .hs-bell').length===2);
     await page.evaluate(()=>window.superAgent.setBudget(null));
     const item = page.locator('#projects-list').getByText('tita-刹车');
     await page.waitForTimeout(800);
@@ -251,8 +251,8 @@ async function main() {
     // (2026-12-02) no floor strip and no buttons on the building: it is shown beside the chat, a picture; floors are added by the
     // building itself or by a sentence to the project assistant
     await page.locator('#side-building .fl-floor').first().waitFor();
-    // (2026-12-11) the chat room's head: who is in the room, the 总管 first; no floor @'ed, so the 总管's face is ringed
-    await page.locator('#floor-nav.room-head .room-face.coord.on').waitFor();
+    // (2026-12-17) who is in the room is the row of @ chips over the box, the 总管 first; no floor @'ed, so the 总管's chip is lit
+    await page.locator('#mention-chips .mention-chip.t-coord.on').waitFor({ state: 'attached' });
     assert.equal(await page.locator('#side-building .fl button:not(.fl-floor-main):not(.fl-fold)').count(), 0, '现场 has no buttons but its floors and the fold arrows');
     assert.equal(await page.locator('.fl-floor').count(), 1);
     // 2. A research floor (with nothing built yet, it takes the place of the empty ground floor). Then a build floor on top of it, a
@@ -303,10 +303,10 @@ async function main() {
     assert.equal(await page.locator('.fl-floor.t-build .fl-facade').count(), 1, 'the other floor stays open');
     await shot('1-楼层收起.png');
     // @'ing a floor always opens it in 现场
-    await page.locator('.room-faces .room-face.t-research').click();
+    await page.locator('#mention-chips .mention-chip.t-research').click();
     await page.locator('.fl-floor.t-research.on:not(.is-folded) .fl-facade').waitFor();
     assert.match(await page.locator('#input').inputValue(), /^@1F研究层 $/);
-    await page.locator('.room-faces .room-face.t-research.on').click();
+    await page.locator('#mention-chips .mention-chip.t-research.on').click();
     assert.equal(await page.locator('#input').inputValue(), '');
     // (2026-12-05) the whole building is a side panel that folds away into a thin strip on the right edge, and comes back from it
     await page.locator('#building-close').click();
@@ -324,12 +324,15 @@ async function main() {
     const listed = await page.evaluate(() => window.superAgent.listProjects());
     assert.equal(listed.find(p => p.name === '离线项目').error, null);
     await page.locator('#nav-home').click();
-    await page.locator('.city-preview').click();
-    const city = page.getByRole('dialog', { name: '我的小区' });
-    await city.locator('summary', { hasText: '2 层' }).click();
+    // (2026-12-17) the old 3D district is gone from the desktop home: a floor of the skyline's building goes straight into that floor
+    const devFloor = (await page.evaluate(() => window.superAgent.listFloors())).floors.find(f => f.template === 'build').id;
+    const band = page.locator('#home .hs-b', { has: page.locator('.hs-plate', { hasText: 'tita-刹车' }) }).locator('[data-floor="' + devFloor + '"]').first();
+    await band.waitFor();
     await shot('小区.png');
-    await city.getByRole('button', { name: /2 楼/ }).click();
-    await page.waitForFunction(() => document.querySelector('#input').placeholder.includes('开发层'));
+    await band.dispatchEvent('click');   // the buildings stand close together: a click by position could land on a neighbour
+    await page.locator('#home').waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.querySelector('#page-title').textContent.includes('tita-刹车') && document.querySelector('#input').value.includes('开发层'));
+    await page.waitForTimeout(600);
 
     // 3. On the research floor, the goal in one sentence: the roadmap is drafted at once (no training runs before you confirm).
     // The research roadmap stays in its original format when this floor overrides the project's professional mode.
@@ -468,7 +471,7 @@ async function main() {
     assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0,'preview does not start work');
     await page.getByRole('button',{name:'确认并从调研开始'}).click();
     await scene();
-    await page.locator('#floor-nav .room-face.t-writing').waitFor();
+    await page.locator('#mention-chips .mention-chip.t-writing').waitFor();
     async function waitState(read,id,predicate,timeout=60000) {
       const until=Date.now()+timeout;
       let value;
