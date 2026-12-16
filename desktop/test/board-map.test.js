@@ -191,7 +191,7 @@ test('the main area reads across: four numbers on top, a row per floor from done
   ];
   assert.equal(Board.levelOf(0.4), 'far'); assert.equal(Board.levelOf(0.9), 'mid'); assert.equal(Board.levelOf(1.4), 'near');
   const mid = Board.laneLayout(floors, {}, { level: 'mid' });
-  assert.deepEqual({ ...mid.tally, waitOn: undefined }, { working: 2, floors: 2, swarms: 1, lanes: 1, swarmLanes: 2, wait: 2, left: 8, done: 4, total: 12, waitOn: undefined });
+  assert.deepEqual({ ...mid.tally, waitOn: undefined }, { working: 2, floors: 2, swarms: 1, lanes: 1, swarmLanes: 2, swarmDone: 0, wait: 2, left: 8, done: 4, total: 12, waitOn: undefined });
   assert.deepEqual(mid.labels.map(l => l.text), ['做完了', '正在干活', '等你拍板', '还要做']);
   const x = c => mid.labels.find(l => l.col === c).x;
   assert.ok(x('done') < x('now') && x('now') < x('wait') && x('wait') < x('todo'), 'left to right in the order of the work');

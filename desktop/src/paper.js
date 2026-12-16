@@ -78,7 +78,10 @@ function factKey(info, text) {
   if (info.type === 'measurement') {
     if (info.joint) return ['joint', info.joint, info.room ?? '', info.round ?? '', info.key ?? ''].join(':');
     if (info.scope && String(info.scope).endsWith('消融')) return ['ablation', info.request ?? '', info.scope, info.key ?? ''].join(':');
-    if (info.scope) return ['stat', info.request ?? '', info.round ?? '', info.key ?? '', info.scope].join(':');
+    // Several schemes of one round share request, round, metric and scope; only the scheme's name tells them apart (12th CartPole
+    // run: without it every rebuild handed the round's 2nd and 3rd schemes new F numbers, and a re-check showed one scheme's number
+    // under another's sentence).
+    if (info.scope) return ['stat', info.request ?? '', info.round ?? '', info.key ?? '', info.scope, ...(info.alternative ? [info.alternative] : [])].join(':');
     return ['round', info.request ?? '', info.round ?? '', info.key ?? ''].join(':');
   }
   if (info.type === 'threshold') return ['threshold', info.request ?? '', info.key ?? ''].join(':');
@@ -490,10 +493,18 @@ function distinctKeys(exp) {
   const keys = [...new Set(exp.rounds.flatMap((r) => Object.keys(r.metrics || {})))];
   const groups = groupsOfKeys(keys);
   const groupOf = (k) => groups.find((g) => k.toLowerCase().startsWith(g + '_')) || '';
+  // (12th CartPole run) 「平均回报 437.67」 and 「平均评估 437.672」 are one number written to two and three places: the same once
+  // the more precise one is rounded to the other's decimals (at least one decimal, so 5 and 5.4 stay apart).
+  const decimals = (v) => { const m = /\.(\d+)$/.exec(String(v)); return m ? m[1].length : 0; };
+  const close = (x, y) => {
+    if (Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x))) return true;
+    const d = Math.min(decimals(x), decimals(y));
+    return d >= 1 && d <= 8 && Math.abs(x - y) <= 0.5 * 10 ** -d + 1e-12 * Math.max(1, Math.abs(x));
+  };
   const same = (a, b) => exp.rounds.every((r) => {
     const x = r.metrics?.[a], y = r.metrics?.[b];
     if (!Number.isFinite(x) && !Number.isFinite(y)) return true;
-    return Number.isFinite(x) && Number.isFinite(y) && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x));
+    return Number.isFinite(x) && Number.isFinite(y) && close(x, y);
   }) && exp.rounds.some((r) => Number.isFinite(r.metrics?.[a]));
   const rank = (k) => (exp.thresholds.some((t) => t.key === k) ? 0 : readableName(k) || exp.rounds.some((r) => r.labels?.[k]) ? 1 : 2);
   const kept = [];
@@ -528,7 +539,8 @@ function tables(exp, escape, many = true) {
       // Mean ± spread over independent seeds (the same number the curve and the bold best use), or the one measurement.
       const v = roundValue(r, key, exp.thresholds);
       const rawVal = v
-        ? String(v.seeds > 1 ? Number(v.center.toPrecision(6)) : v.center) + (v.std != null ? ' ± ' + Number(v.std.toFixed(4)) : '') + (unit ? ' ' + unit : '') + (v.seeds > 1 ? '（' + v.seeds + ' 个种子均值）' : '')
+        // (12th CartPole run) 「439.68600000000004」: at most six significant digits, one measurement or a mean
+        ? String(Number.isInteger(v.center) ? v.center : Number(v.center.toPrecision(6))) + (v.std != null ? ' ± ' + Number(v.std.toFixed(4)) : '') + (unit ? ' ' + unit : '') + (v.seeds > 1 ? '（' + v.seeds + ' 个种子均值）' : '')
         : '—';
       const isBest = Boolean(v) && bestByKey[key] === v.center;
       md.push('| ' + r.n + ' | ' + label.replace(/\|/g, '\\|') + ' | ' + (isBest ? '**' + rawVal + '**' : rawVal) + ' |');

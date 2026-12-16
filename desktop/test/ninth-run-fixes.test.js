@@ -43,7 +43,7 @@ test('1. the plans not taken carry their main number: alternatives, the log line
     [['n_epochs 10', 103.1, null], ['n_envs 4', 368.2, null], ['加大学习率', null, '训练报错']]);
   // a branch recorded before this fix has only data.metrics: still read
   assert.equal(fork.valueOf({ metrics: { zoo_min_return: 9 } }, 'zoo_min_return'), 9);
-  assert.match(fork.summary(forkedRound().fork.children, metric), /「n_epochs 10」：Zoo 最低回报 103\.1 没过，0\/2 条达标/);
+  assert.match(fork.summary(forkedRound().fork.children, metric), /「n_epochs 10」：Zoo 最低回报 103\.1 没过，2 项门槛过了 0 项/);
 });
 
 test('1. the paper\'s facts and the experiment record name the plans not taken, numbered after every other fact', () => {
@@ -73,8 +73,8 @@ test('1. the reproduction package keeps the plans not taken in that round\'s tri
 test('3. the swarm card shows each plan\'s main number, not only 「2/3 达标」', () => {
   const sv = swarmView({ template: 'research', swarm: 3, research: researchState(), machine: { kind: 'local', slots: [{}, {}] } });
   const detail = label => sv.lanes.find(l => l.label === label).detail;
-  assert.equal(detail('n_epochs 10'), 'Zoo 最低回报 103.1 没过，0/2 达标');
-  assert.equal(detail('n_envs 4'), 'Zoo 最低回报 368.2 没过，1/2 达标');
+  assert.equal(detail('n_epochs 10'), 'Zoo 最低回报 103.1 没过，2 项门槛过了 0 项');
+  assert.equal(detail('n_envs 4'), 'Zoo 最低回报 368.2 没过，2 项门槛过了 1 项');
   assert.equal(detail('n_steps 128'), '已采用 · Zoo 最低回报 498.2，全部达标');
   assert.equal(detail('加大学习率'), '未完成');
 });
@@ -82,10 +82,10 @@ test('3. the swarm card shows each plan\'s main number, not only 「2/3 达标�
 test('3. a branch\'s result words', () => {
   const metric = { key: 'zoo_min_return', label: 'Zoo 最低回报', unit: '' };
   const kids = forkedRound().fork.children;
-  assert.equal(fork.result(kids[1], metric), 'Zoo 最低回报 103.1 没过，0/2 达标');
-  assert.equal(fork.result(kids[2], metric), 'Zoo 最低回报 368.2 没过，1/2 达标');
+  assert.equal(fork.result(kids[1], metric), 'Zoo 最低回报 103.1 没过，2 项门槛过了 0 项');
+  assert.equal(fork.result(kids[2], metric), 'Zoo 最低回报 368.2 没过，2 项门槛过了 1 项');
   assert.equal(fork.result(kids[3], metric), '没做完');
-  assert.equal(fork.result({ done: true, met: 1, total: 2 }, metric), '1/2 达标');
+  assert.equal(fork.result({ done: true, met: 1, total: 2 }, metric), '2 项门槛过了 1 项');
 });
 
 test('4. after a re-run with other seeds, the next round is compared with the round on the usual seeds, and says which way', () => {

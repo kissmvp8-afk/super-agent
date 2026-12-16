@@ -125,15 +125,47 @@ function factorPrompt({ goal, conclusion, plan, roadmap, splits, max = MAX_LEAVE
     + wishes(splits)
     + '\n只输出 <<<TREE_JSON\n{"factors":[{"name":"因素（不超过 12 字）","why":"为什么可能影响结果（不超过 80 字）","directions":[{"title":"方向（不超过 16 字）","what":"改什么、往哪边改、预期指标怎么变（不超过 200 字）"}]}]}\nTREE_JSON>>>';
 }
-// { factors: [{ name, why, directions: [{ title, what }] }], trimmed } or null. Budget `max` leaves: every factor keeps its first direction
-// before any factor gets a second (the user's 「细分」 factors first), so trimming cuts the last directions of the last factors.
-function parseFactors(text, { max = MAX_LEAVES, splits = null } = {}) {
+// The changes a plan names, 「n_steps 改成 128」 → 'n_steps=128': [name, value] pairs from its title (and, when the title names none,
+// from what it says it changes). Empty when it names no concrete setting.
+const CHANGE = /([A-Za-z_][\w.]*)\s*(?:(?:从|由)?\s*[-+]?\d[\d.eE+-]*\s*)?(?:改成|改为|改到|调到|调成|设为|设成|换成|改|调|=|→|->|到)\s*([-+]?\d[\d.eE+-]*)/g;
+function changes(plan) {
+  const read = t => [...String(t || '').matchAll(CHANGE)].map(m => m[1].toLowerCase() + '=' + Number(m[2]));
+  const fromTitle = read(plan?.title);
+  return [...new Set(fromTitle.length ? fromTitle : read(plan?.what))].sort();
+}
+// Whether two plans make the same change (12th CartPole run: the round's own plan 「Zoo 组 n_steps 改成 128」 and the leaf
+// 「n_steps 改成 128」 both ran, took two swarm lanes and gave two identical lines in the paper's facts). Same named settings and values,
+// else titles equal once spacing and punctuation go, or one title inside the other when the shorter names a number.
+const bare = t => String(t || '').toLowerCase().replace(/[\s，。、；：:,.;!?！？（）()「」『』"'“”‘’\-—·]+/g, '');
+function samePlan(a, b) {
+  if (!a || !b) return false;
+  const ca = changes(a), cb = changes(b);
+  if (ca.length && cb.length) return ca.join('&') === cb.join('&');
+  const ta = bare(a.title), tb = bare(b.title);
+  if (!ta || !tb) return false;
+  if (ta === tb) return true;
+  const [short, long] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  return short.length >= 4 && /\d/.test(short) && long.includes(short);
+}
+
+// { factors: [{ name, why, directions: [{ title, what }] }], trimmed, merged } or null. Budget `max` leaves: every factor keeps its first
+// direction before any factor gets a second (the user's 「细分」 factors first), so trimming cuts the last directions of the last factors.
+// A direction that makes the same change as `plan` (the round's own plan, which runs as a branch anyway) or as an earlier direction is
+// left out and named in `merged`.
+function parseFactors(text, { max = MAX_LEAVES, splits = null, plan = null } = {}) {
   const v = readJson(text);
   if (!v || !Array.isArray(v.factors)) return null;
+  const merged = [], seen = plan ? [plan] : [];
   let factors = v.factors.filter(f => f && cut(f.name, 12)).slice(0, 6).map(f => ({ name: cut(f.name, 12), why: cut(f.why, 120),
     directions: (Array.isArray(f.directions) ? f.directions : []).filter(d => d && cut(d.title, 20) && cut(d.what, 300))
       .slice(0, want(splits, f.name) === 'more' ? 4 : 3).map(d => ({ title: cut(d.title, 20), what: cut(d.what, 300) })) }))
-    .filter(f => f.directions.length && want(splits, f.name) !== 'none');
+    .filter(f => want(splits, f.name) !== 'none')
+    .map(f => ({ ...f, directions: f.directions.filter(d => {
+      if (seen.some(p => samePlan(p, d))) { merged.push(f.name + ' · ' + d.title); return false; }
+      seen.push(d);
+      return true;
+    }) }))
+    .filter(f => f.directions.length);
   factors.sort((a, b) => (want(splits, b.name) === 'more') - (want(splits, a.name) === 'more'));
   if (!factors.length) return null;
   const trimmed = [];
@@ -148,7 +180,7 @@ function parseFactors(text, { max = MAX_LEAVES, splits = null } = {}) {
     for (const d of f.directions.slice(keep[i])) trimmed.push(f.name + ' · ' + d.title);
     return { ...f, directions: f.directions.slice(0, keep[i]) };
   }).filter(f => f.directions.length);
-  return { factors, trimmed };
+  return { factors, trimmed, merged };
 }
 
 // The best direction of each factor among the branches that finished: { factor: child }. `better(a, b)` ranks two rounds.
@@ -174,4 +206,4 @@ function combinePlan(best) {
 }
 
 module.exports = { MAX_LEAVES, MAX_DEPTH, want, wishes, shape, leaves, count, sectionPrompt, parseSections, mergeBody,
-  factorPrompt, parseFactors, bestPerFactor, combinePlan, readJson };
+  factorPrompt, parseFactors, bestPerFactor, combinePlan, readJson, samePlan, changes };
