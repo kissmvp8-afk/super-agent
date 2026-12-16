@@ -405,12 +405,16 @@
         },
         // 白板导图 as the main area's first view (2026-12-15 用户：「白板应该放在最显眼的位置」): its own map-only board, fed like the full one
         // (while it is over the whole window it stays there: closing it puts it back into this body)
+        // 楼层 (2026-12-16): 现场 itself moves into the side panel's body while that tab is up, and goes back when it is not
+        drawFloors: body => dockBuilding(body),
+        leaveFloors: () => dockBuilding(null),
         drawMap: body => { const host = stageMapHost(); if (boardFull && !boardFull.hidden) boardHome = body; else if (host.parentNode !== body) body.replaceChildren(host); renderBoard(); },
         // the 版本墙 entry rides in the main area's head while 现场 is folded away (the 白板 is the main area's own first view)
         headExtras: () => (stageOn && $('design-entry') ? [$('design-entry')] : []),
         onLayout: on => {
           if (on === stageOn) return;
           stageOn = on;
+          if (!on) dockBuilding(null);
           document.querySelector('.shell > main').classList.toggle('staged', on);
           if (on) buildingOver = false;
           // (2026-12-15 用户：和白板重复的去掉) with the main area up, its 白板 shows every floor's steps: 现场 drops its step checklist
@@ -429,6 +433,23 @@
       designHint: Boolean(designFolder === state.project.folder && designIssue) || /设计|海报|标志|画册|界面/.test(state.project.name || '') } : null);
   }
   stageRoom.addEventListener('change', () => syncStage());
+  // 现场 docked in the side panel's 楼层 tab (into: the tab's body) or back in its own place on the right (into: null)
+  var buildingDock = null;
+  function dockBuilding(into) {
+    const side = ui.sideBuilding;
+    if (!side) return;
+    if (into) {
+      if (side.parentNode !== into) { buildingDock = buildingDock || { parent: side.parentNode, next: side.nextSibling }; into.replaceChildren(side); }
+      side.classList.add('docked'); side.classList.remove('over');
+      side.hidden = false;
+    } else if (buildingDock && side.classList.contains('docked')) {
+      buildingDock.parent.insertBefore(side, buildingDock.next);
+      side.classList.remove('docked');
+      buildingDock = null;
+    }
+    renderSides();
+  }
+  const buildingDocked = () => Boolean(ui.sideBuilding?.classList.contains('docked'));
   // the side panel's left edge drags it wider or narrower (2026-12-16 用户：侧栏要大一点); a double click goes back to the default
   function sideResizer(stage) {
     const main = document.querySelector('.shell > main'), KEY = 'stage.side.w';
@@ -497,7 +518,7 @@
   const buildingAllowed = () => !atHome && Boolean(state.project) && !current && (floorsData.floors || []).length > 0;
   // with the main area up there is no room for 现场 beside the chat: it slides over the page when asked for, like in a narrow window
   const buildingFloats = () => narrow.matches || stageOn;
-  const buildingShown = () => buildingAllowed() && (buildingFloats() ? buildingOver : (buildingOpen || buildingPeek));
+  const buildingShown = () => buildingAllowed() && (buildingDocked() || (buildingFloats() ? buildingOver : (buildingOpen || buildingPeek)));
   function applyBuildingSize() {
     if (!ui.sideBuilding) return;
     const wide = buildingWidth >= 520 ? true : buildingWidth > 0 ? false : buildingWide;
@@ -516,13 +537,17 @@
     glide(ui.sideLeft, left);
     ui.sideLeft.classList.toggle('over', narrow.matches);
     ui.leftToggle.setAttribute('aria-expanded', String(left));
-    if (ui.sideBuilding) {
+    if (ui.sideBuilding && buildingDocked()) {
+      ui.sideBuilding.hidden = false;
+      if (ui.buildingRail) ui.buildingRail.hidden = true;
+      renderEmptyQuick();
+    } else if (ui.sideBuilding) {
       const building = buildingShown();
       applyBuildingSize();
       glide(ui.sideBuilding, building);
       ui.sideBuilding.classList.toggle('over', buildingFloats());
-      // beside the main area the strip stays while 现场 floats over the page, so closing it never shifts the chat under a click
-      if (ui.buildingRail) ui.buildingRail.hidden = (building && !stageOn) || !buildingAllowed();
+      // with the side panel up there is no 现场 strip: 现场 is its 楼层 tab (2026-12-16)
+      if (ui.buildingRail) ui.buildingRail.hidden = building || !buildingAllowed() || stageOn;
       const navBtn = ui.floorNav && ui.floorNav.querySelector('.floor-nav-top');
       if (navBtn) {
         navBtn.setAttribute('aria-expanded', String(building));
@@ -549,6 +574,14 @@
   };
   const toggleBuilding = (force, persist = true) => {
     if (!buildingAllowed()) return;
+    // with the side panel up, 现场 is its 楼层 tab: showing it picks that tab, hiding it goes back to the panel's first view
+    if (stageOn && stageView && stageView.views.includes('floors')) {
+      const on = stageView.view === 'floors', next = typeof force === 'boolean' ? force : !on;
+      if (next && !on) stageView.choose('floors');
+      else if (!next && on) stageView.choose(stageView.views[0]);
+      if (next) ui.sideBuilding?.querySelector('.fl-floor.on')?.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
     const next = typeof force === 'boolean' ? force : !buildingShown();
     if (!persist) {
       if (buildingFloats()) {

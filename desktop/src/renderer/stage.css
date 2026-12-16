@@ -348,3 +348,10 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 /* the same board over the whole window: it fills the window's slot, and the window's own bar has the zoom (the corner dock goes) */
 .wb-slot > .stage-map { position: absolute; inset: 0; margin: 0; border: 0; border-radius: 0; }
 .wb-slot > .stage-map > .stage-map-dock { display: none; }
+
+/* 楼层（2026-12-16）：现场搬进侧栏的这一页，就按侧栏的宽度铺开；它自己的标题、收起和拖宽都交给侧栏 */
+.stage-body.floors-body { padding: 0; }
+.stage-body > #side-building.docked { position: static; flex: 1 1 auto; min-height: 0; width: auto; --side-w: 100%; padding: 6px 20px 16px;
+  border: 0; box-shadow: none; background: transparent; opacity: 1; }
+.stage-body > #side-building.docked > .side-head, .stage-body > #side-building.docked > .side-resizer { display: none; }
+.stage-body > #side-building.docked > *:not(.side-resizer) { min-width: 0; }

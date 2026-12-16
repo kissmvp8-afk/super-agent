@@ -171,7 +171,13 @@ async function main() {
     if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1120, height: 820 });
     // 现场 floats over the page while the project's main area is up: open it from its strip on the right when it is folded away
-    const scene = async () => { await page.waitForTimeout(500); if (await page.locator('#side-building').isHidden() && await page.locator('#building-rail').isVisible()) { await page.locator('#building-rail').click(); await page.locator('#side-building .fl-floor').first().waitFor(); } };
+    // (2026-12-16) with the side panel up, 现场 is its 楼层 tab; otherwise the strip on the right brings it back
+    const scene = async () => {
+      await page.waitForTimeout(500);
+      const tab = page.locator('#stage:not([hidden]) .stage-tab', { hasText: '楼层' });
+      if (await tab.count() && await tab.isVisible()) { if (!/\bon\b/.test(await tab.getAttribute('class') || '')) await tab.click(); await page.locator('#stage #side-building .fl-floor').first().waitFor(); return; }
+      if (await page.locator('#side-building').isHidden() && await page.locator('#building-rail').isVisible()) { await page.locator('#building-rail').click(); await page.locator('#side-building .fl-floor').first().waitFor(); }
+    };
     const pickFloor = async template => {
       // The stage may fold the floating scene while an automatic floor starts.
       // Room members stay visible and call the same selectFloor action.
