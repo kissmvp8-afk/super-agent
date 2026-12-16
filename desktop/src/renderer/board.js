@@ -296,7 +296,9 @@
     detail.addEventListener('wheel', e => e.stopPropagation());   // and its own scroll is not a zoom
     root.append(detail);
     function mindMap() {
-      const lay = (mapOnly ? columnLayout : mapLayout)(live.floors, live.root || {});
+      // 2026-12-16 用户选「改回横向导图」：主区也用横着长的导图（项目在左，层、步骤、细节往右长），和全屏白板一样；
+      // columnLayout（书目录式竖排）先留着，不再用
+      const lay = mapLayout(live.floors, live.root || {});
       if (!lay) return null;
       const box = el('div', 'wb-map' + (lay.columns ? ' is-columns' : ''));
       box.style.left = MAP.pad + 'px'; box.style.top = MAP.pad + 'px';
