@@ -1178,7 +1178,8 @@
     return '蜂群' + (band.scope ? ' · ' + band.scope : '') + ' · ' + (band.live && cap ? on + ' / ' + cap + ' 路同时在跑' : cap ? cap + ' 路待命' : band.lanes + ' 项');
   }
 
-  const api = { laneLayout, levelOf, tallyOf, swarmSub, treeRows, treeSummary, stepTree, columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout, bandTag };
+  const api = { laneLayout, levelOf, tallyOf, treeRows, treeSummary, stepTree, columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout, bandTag };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Board = api;
+  api.swarmSub = swarmSub;   // (kept off the line above, which other changes touch)
 })();
