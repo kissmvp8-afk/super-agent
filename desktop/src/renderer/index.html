@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="chat-surface.css">
   <link rel="stylesheet" href="room.css">
   <link rel="stylesheet" href="board.css">
+  <link rel="stylesheet" href="board-detail.css">
   <link rel="stylesheet" href="stage.css">
   <link rel="stylesheet" href="icons.css">
   <link rel="stylesheet" href="isle.css">
@@ -253,7 +254,6 @@
     </div>
     <div id="side-building-scroll" class="side-building-scroll">
       <!-- project-wide Swarm overview: lights up whenever any floor has /swarm active or armed -->
-      <section id="swarm-overview-slot" class="swarm-overview-slot" hidden aria-label="蜂群并行总览"></section>
       <!-- the project's building: its floors, drawn by floors.js; a floor picked here switches conversation below -->
       <section id="floors-slot" class="floors-slot" hidden aria-label="楼层"></section>
       <!-- (2026-12-11) the @'ed floor's steps (floor-steps.js) live in 现场 under the floors, not in the chat room -->
@@ -569,6 +569,7 @@
   <script src="chat-attachments.js"></script>
   <script src="room.js"></script>
   <script src="room-records.js"></script>
+  <script src="board-detail.js"></script>
   <script src="board.js"></script>
   <script src="design-wall.js"></script>
   <script src="stage.js"></script>

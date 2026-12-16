@@ -21,7 +21,7 @@ test('swarmView returns null when /swarm is not set or < 2', () => {
 test('provider names align with drive-words.js and never expose raw antigravity', () => {
   assert.equal(aiLabel('antigravity'), 'Gemini');
   assert.equal(aiLabel('gemini'), 'Gemini');
-  assert.equal(aiLabel('codex'), 'ChatGPT');
+  assert.equal(aiLabel('codex'), 'Codex');
   assert.equal(aiLabel('claude'), 'Claude');
   assert.equal(aiLabel('glm'), '智谱');
   assert.equal(aiLabel('deepseek'), 'DeepSeek');
@@ -64,7 +64,7 @@ test('build: shows armed before work, live concurrent lanes with model/effort/di
   assert.equal(active.lanes[0].difficulty, '重');
   assert.equal(active.lanes[0].reason, '核心模块·重度难度');
   assert.equal(active.lanes[0].escalated, true);
-  assert.equal(active.lanes[1].detail, '复核 · ChatGPT');
+  assert.equal(active.lanes[1].detail, '复核 · Codex');
   assert.equal(active.lanes[1].modelLabel, 'Sol');
   assert.equal(active.lanes[1].effort, '极高');
   assert.equal(active.lanes[1].difficulty, '常规');
@@ -194,7 +194,7 @@ test('research: shows multi-seed lanes, fork candidate real-time step/provider/m
   assert.match(fork.capReason, /单槽训练机/);
   assert.deepEqual(fork.lanes.map(l => [l.label, l.state, l.detail]), [
     ['方案甲', 'done', '全部达标'],
-    ['方案乙', 'doing', '改配置 · ChatGPT'],
+    ['方案乙', 'doing', '改配置中'],
     ['方案丙', 'stuck', '未完成'],
     ['方案丁', 'doing', '方案试验中'],
   ]);
@@ -292,16 +292,15 @@ test('/swarm progressive picker offers off and second-level ON_HAND for in-place
   assert.equal(lvl1.items.find(x => x.on).value, String(slash.SWARM_DEFAULT));
   const off = lvl1.items.find(x => x.value === 'off');
   assert.ok(off, 'first level includes off option');
-  assert.equal(off.title, '关闭并行');
-  assert.equal(off.send, true);
+  assert.equal(off.title, '停掉蜂群');
 
-  const lvl2 = slash.next('swarm', '4 ');
-  assert.equal(lvl2.items.length, 1);
-  assert.equal(lvl2.items[0].title, '就管手上那条');
-  assert.equal(lvl2.items[0].send, true);
+  const lvl3 = slash.next('swarm', '4 全部 ');
+  assert.equal(lvl3.items.length, 1);
+  assert.equal(lvl3.items[0].title, '就管手上那条');
+  assert.equal(lvl3.items[0].send, true);
 
   assert.equal(slash.next('swarm', '4 把论文写完'), null, 'typing a task closes options');
-  assert.equal(slash.next('swarm', 'off '), null, 'no second level after off');
+  assert.ok(slash.next('swarm', 'off ').items.every(x => x.send), 'after off: only a confirm (or which swarm to stop)');
 });
 
 test('renderer/floor-steps.js renders tags, marks, adjustments, expandable lane footnote, and swarm-set controls', () => {
@@ -430,17 +429,8 @@ test('renderer/floor-steps.js renders tags, marks, adjustments, expandable lane 
     assert.deepEqual(tags.map(t => t.textContent), ['重·Opus 高', '轻·Luna']);
     assert.equal(host.querySelectorAll('.fs-lane-mark').length, 2);
 
-    // Click first lane -> expands .fs-lane-note
-    assert.equal(host.querySelector('.fs-lane-note'), null);
-    host.querySelectorAll('.fs-lane')[0].dispatchEvent({ type: 'click', bubbles: true });
-    const note = host.querySelector('.fs-lane-note');
-    assert.ok(note, 'clicking lane expands ivory footnote');
-    assert.match(note.textContent, /Opus/);
-    assert.match(note.textContent, /核心模块·重度难度/);
-
-    // Click again -> collapses
-    host.querySelectorAll('.fs-lane')[0].dispatchEvent({ type: 'click', bubbles: true });
-    assert.equal(host.querySelector('.fs-lane-note'), null);
+    // The lane's reason (why this model / AI) is its hover text
+    assert.equal(host.querySelectorAll('.fs-lane')[0].title, '核心模块·重度难度');
 
     // Swarm controls emit floor-steps:swarm-set
     const btns = host.querySelectorAll('.fs-swarm-btn');

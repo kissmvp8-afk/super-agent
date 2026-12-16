@@ -1,25 +1,25 @@
 'use strict';
-// 项目主区（renderer/stage.js）：按项目类型选哪种视图、研究轮次怎么变成曲线上的点、模块落在哪一站、稿件的章节和页边批注。
+// 项目主区（renderer/stage.js）：按项目类型选哪种视图、研究轮次怎么变成曲线上的点、稿件的章节和页边批注。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Stage = require('../src/renderer/stage.js');
 
 const floor = (id, template, requests, extra = {}) => ({ id, name: id, template, level: 1, state: 'active', requests, ...extra });
 
-test('a project with a research floor opens on its curves; writing and build follow; a fresh project has no main area', () => {
+test('a project with a research floor opens on its curves; writing follows; a fresh project has no main area', () => {
   const floors = [floor('s', 'survey', ['a']), floor('r', 'research', ['b'], { research: { b: { status: 'idle' } } }), floor('w', 'writing', ['c'])];
   const items = [{ id: 'd', work: { total: 3, done: 1 } }];
   const views = Stage.available(floors, items);
-  assert.deepEqual(views.map(v => v.id), ['lab', 'paper', 'build']);
+  // (2026-12-15) build work has no view of its own any more: its modules are on the 白板 map (board-map.test.js)
+  assert.deepEqual(views.map(v => v.id), ['lab', 'paper']);
   assert.deepEqual(views[0].requests, ['b']);
   assert.equal(Stage.pick(views, null), 'lab');
-  assert.equal(Stage.pick(views, 'build'), 'build', 'what the person picked last time wins');
+  assert.equal(Stage.pick(views, 'paper'), 'paper', 'what the person picked last time wins');
+  assert.equal(Stage.pick(views, 'build'), 'lab', 'the old 模块 view picked once falls back to the first');
   assert.equal(Stage.pick(views, 'off'), 'off');
   assert.equal(Stage.pick(views, 'gone'), 'lab');
   assert.deepEqual(Stage.available([floor('f-default', 'build', ['x'])], [{ id: 'x', text: 'hi' }]), [], 'nothing started yet: plain chat');
   assert.deepEqual(Stage.available([floor('w', 'writing', ['c'], { state: 'shell' })], []), [], 'a writing floor still waiting for the floors below');
-  const shown = Stage.available([], [{ id: 'old', work: { total: 2, applied: true, finished_at: 5 } }, { id: 'new', work: { total: 2, applied: true, finished_at: 9 } }]);
-  assert.deepEqual(shown[0].requests, ['new'], 'all delivered: the latest one');
 });
 
 test('a research request becomes a line: finished rounds are points on the first threshold, the running round is its live tip', () => {
@@ -62,26 +62,6 @@ test('the y range keeps the target inside; lines share one chart only when they 
   assert.ok(Stage.ticks(lo, hi).length >= 3);
   assert.equal(Stage.sameMetric([a, { metric: { key: 'd', unit: 'm' }, points: [] }]), true);
   assert.equal(Stage.sameMetric([a, { metric: { key: 'acc' }, points: [] }]), false);
-});
-
-test('modules sit at the stop their state puts them on', () => {
-  const state = { modules: [
-    { index: 0, name: '登录', state: 'done' },
-    { index: 1, name: '记一笔', state: 'accepting', criteria: [{ text: 't', result: true }] },
-    { index: 2, name: '预算', state: 'waiting', working: true },
-    { index: 3, name: '分类', state: 'reviewing' },
-    { index: 4, name: '报表', state: 'waiting', waiting_for: ['记一笔'] },
-    { index: 5, name: '导出', state: 'failed' },
-  ] };
-  const caps = Stage.capsules([{ request: 'r', label: 'x', state }]);
-  assert.deepEqual(caps.map(c => c.stop), ['done', 'gate', 'doing', 'doing', 'queue', 'gate']);
-  assert.equal(caps[0].label, '', 'one request: no tag on each capsule');
-  assert.equal(Stage.capsuleMeta(caps[1]), '1 项检查过了 · 等你验收');
-  assert.equal(Stage.capsuleMeta(caps[4]), '等「记一笔」');
-  assert.equal(Stage.capsuleMeta(caps[5]), '需要你看一下');
-  const two = Stage.capsules([{ request: 'a', label: 'A', state }, { request: 'b', label: 'B', state }]);
-  assert.equal(two[0].label, 'A');
-  assert.equal(new Set(two.map(c => c.key)).size, two.length);
 });
 
 test('the manuscript opens on the chapter being written, with its notes in the margin', () => {

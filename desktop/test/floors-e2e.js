@@ -396,6 +396,10 @@ async function main() {
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
     // (2026-12-12) a project with a research floor opens on its experiment curves; the chat is the rail beside them and 现场
     // slides over the page when asked for
+    // (2026-12-15) the 白板 map comes first; the curves are the next tab
+    await page.locator('#stage .stage-tab.on', { hasText: '白板' }).waitFor({ timeout: 10000 });
+    await page.locator('#stage .stage-map .wb-node').first().waitFor({ timeout: 10000 });
+    await page.locator('#stage .stage-tab', { hasText: '实验曲线' }).click();
     await page.locator('#stage .lab-line').first().waitFor({ timeout: 10000 });
     assert.match(await page.locator('#stage .stage-head').textContent(), /研究层/);
     await page.locator('#stage .lab-svg circle.p').nth(1).waitFor({ timeout: 5000 }).catch(async () => { console.log(await page.locator('#stage').innerHTML()); throw new Error('the finished rounds are points on the curve'); });

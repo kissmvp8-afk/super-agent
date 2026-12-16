@@ -223,9 +223,11 @@ test('/swarm without body expands for in-place tuning and slash.next exposes off
   assert.equal(inPlace.command, 'swarm');
 
   const firstLevel = slash.next('swarm', '');
-  assert.ok(firstLevel && firstLevel.items.some(i => i.value === 'off' && i.send === true), 'first level offers off');
+  assert.ok(firstLevel && firstLevel.items.some(i => i.value === 'off'), 'first level offers off');
   const secondLevel = slash.next('swarm', '4 ');
-  assert.ok(secondLevel && secondLevel.items.some(i => i.value === '' && i.send === true), 'second level offers ON_HAND');
+  assert.ok(secondLevel && secondLevel.items.some(i => i.value === '分章'), 'second level picks which step goes side by side');
+  const thirdLevel = slash.next('swarm', '4 分章 ');
+  assert.ok(thirdLevel && thirdLevel.items.some(i => i.value === '' && i.send === true), 'third level offers ON_HAND');
 });
 
 test('PhoneLink /api/swarm validates permissions, ownership, and concurrency range', async t => {
@@ -454,9 +456,9 @@ test('main.js, preload.js, and renderer/app.js wire in-place /swarm, swarmOff re
   const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload.js'), 'utf8');
   const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
 
-  assert.match(mainSrc, /if\s*\(!cleanText\s*&&\s*slash\.swarm\)\s*return\s+swarmTuneInPlace\(/, 'bodyless /swarm N tunes in place');
+  assert.match(mainSrc, /if\s*\(!cleanText\s*&&\s*slash\.swarm\)\s*return\s+swarmOnHand\(/, 'bodyless /swarm N tunes in place');
   assert.match(mainSrc, /function swarmMark[\s\S]*?worker\.wake\(\)/, 'swarmMark wakes worker');
-  assert.match(mainSrc, /function swarmOff[\s\S]*?send\('floors:changed',\s*\{\s*folder\s*\}\)[\s\S]*?swarm:\s*\{\s*n:\s*0,\s*requests:\s*ids\.length\s*\}/, 'swarmOff emits floors:changed and returns swarm flag');
+  assert.match(mainSrc, /function swarmOff[\s\S]*?send\('floors:changed',\s*\{\s*folder\s*\}\)[\s\S]*?swarm:\s*\{\s*n:\s*0,\s*requests:\s*chosen\.ids\.length\s*\}/, 'swarmOff emits floors:changed and returns swarm flag');
   assert.match(mainSrc, /res\?\.reply\?\.kind\s*===\s*'propose'[\s\S]*?rememberPendingSwarm\(/, 'propose card saves pending /swarm');
   assert.match(mainSrc, /async function launchSuggestions[\s\S]*?takeSwarmPending\([\s\S]*?swarmMark\(/, 'launchSuggestions inherits /swarm N via takeSwarmPending');
   assert.match(mainSrc, /handle\('swarm:set'/, 'registers swarm:set IPC');

@@ -82,10 +82,11 @@ test('providers.effortForTask: coding minimum medium, Codex hard/review xhigh, l
 });
 
 test('request-tuning: chapter/research review detection, excludeProviders guard, and glm -> glm-5.4', () => {
-  assert.equal(tuning.stageOfRun({ step: '0-review', template: 'writing' }), 'review');
-  assert.equal(tuning.stageOfRun({ step: '3-review', template: 'writing' }), 'review');
+  // a chapter's 核稿 and research 审改动 / 挑毛病 are 检查 (main #316: the writer's /model does not follow them)
+  assert.equal(tuning.stageOfRun({ step: '0-review', template: 'writing' }), 'check');
+  assert.equal(tuning.stageOfRun({ step: '3-review', template: 'writing' }), 'check');
   assert.equal(tuning.stageOfRun({ step: 'review', template: 'research' }), 'check');
-  assert.equal(tuning.stageOfRun({ step: 'critique', template: 'research' }), 'review');
+  assert.equal(tuning.stageOfRun({ step: 'critique', template: 'research' }), 'check');
   assert.equal(tuning.stageOfRun({ step: 'change', template: 'research' }), 'experiment');
   assert.equal(tuning.stageOfRun({ step: '2-draft', template: 'writing' }), 'draft');
 
@@ -105,7 +106,7 @@ test('request-tuning: chapter/research review detection, excludeProviders guard,
   );
 
   // Even an explicit stage override respects options.excludeProviders (writer !== reviewer)
-  const explicitReview = { models: { review: { provider: 'claude', model: 'opus', label: 'Claude Opus' } }, effort: { review: 'high' } };
+  const explicitReview = { models: { check: { provider: 'claude', model: 'opus', label: 'Claude Opus' } }, effort: { check: 'high' } };
   const guarded = tuning.tuneRun({
     id: 'codex',
     options: { activity: { step: '1-review' }, excludeProviders: ['claude'] },

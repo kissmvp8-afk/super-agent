@@ -91,7 +91,8 @@ const { SwarmStore } = swarmPlan;
 const { SwarmRouter, effectiveParallel } = require('./swarm-router');
 const swarmRouter = new SwarmRouter();
 let swarmStore = null;   // which requests were sent with /swarm, and how many at once (swarm.js)
-const swarmFor = id => (swarmStore ? swarmStore.get(id) : null);
+// scope: the step asking ('modules', 'chapters', 'forks', 'seeds'); a swarm said for one step only is not used by the others (swarm.js)
+const swarmFor = (id, scope = null) => (swarmStore ? swarmStore.get(id, scope) : null);
 const requestTuning = require('./request-tuning');
 let tuningStore = null;   // /model /effort /plan on one request (request-tuning.js)
 const tuningOf = id => (tuningStore && typeof id === 'string' ? tuningStore.get(id) : null);
@@ -800,7 +801,9 @@ function programSiblings(id) {
 // The person's /model and /effort for the request a run belongs to. A model whose AI is not connected, cooling down, or (a resumed
 // session) bound to another program is left alone: the run goes on as planned. What was used is recorded as always (effortRecord).
 function tunedRun(id, options) {
-  const request = options.rootRequest || options.request || options.activity?.request;
+  const asked = options.request || options.activity?.request;
+  // a branch of a forked research round (research-fork.js childId: <request>-r<n>c<i>) follows its main line's /model /effort
+  const request = tuningOf(asked) ? asked : /^(.+)-r\d+c\d+$/.exec(String(asked || ''))?.[1] || asked;
   const entry = tuningOf(request);
   if (!entry) return { id, options };
   let template = null;
@@ -2136,7 +2139,8 @@ function registerActions() {
     },
     listRequests: async (folder, office = false) => {
       const at = folder || projectInfo()?.folder;
-      const items = at ? await requireBackend().request('request.list', { folder: at, all: true, waiting_modules: true, office }) : [];
+      // modules: one line per module in the floor's steps, and what /model 模块2 can name (floor-steps.js parts)
+      const items = at ? await requireBackend().request('request.list', { folder: at, all: true, waiting_modules: true, office, modules: true }) : [];
       return items.filter(item => !building?.floors.data.projects[at]?.retired?.includes(item.id)).map(item => ({ ...item,
         text: item.text + projectStore.supplementContext(at, item.id), pr: prState(item.id) }));
     },
@@ -2864,7 +2868,8 @@ function registerActions() {
       return {
         ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
         startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
-        ...(sw ? { swarm: sw } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
+        ...(sw ? { swarm: sw, ...(swarmStore.scope(item.id) ? { swarmScope: swarmStore.scope(item.id) } : {}) } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
+        ...(Array.isArray(item.modules) && item.modules.length ? { modules: item.modules.slice(0, 200).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state })) } : {}),
         ...(swUsage ? { swarmUsage: swUsage } : {}),
         ...(eff?.adjustments?.length ? { swarmAdjustments: eff.adjustments } : {}),
         ...(throttledInfo.length ? { swarmThrottled: throttledInfo } : {}),
@@ -3271,7 +3276,7 @@ function registerActions() {
       if (swarmAsked) {
         for (const k of swarmKeys) swarmPending.delete(k);
         projectStore.takeSwarmPending(folder, swarmKeys, { clear: true });
-        if (Date.now() - (swarmAsked.at || 0) < 24 * 3600000) await swarmMark(folder, [request], swarmAsked.n, swarmAsked.note).catch(e => swarmSay(folder, '没有记下 /swarm：' + e.message));
+        if (Date.now() - (swarmAsked.at || 0) < 24 * 3600000) await swarmMark(folder, [request], swarmAsked.n, swarmAsked.note, null, swarmAsked.scope || null).catch(e => swarmSay(folder, '没有记下 /swarm：' + e.message));
       }
       send('coordinator:changed', { folder });
       return { ok: true, request };
@@ -3305,9 +3310,9 @@ function registerActions() {
       } finally { routing.delete(project.folder); }
     }
     const cleanText = slash.text.trim();
-    if (slash.swarm === 0) return swarmOff(project, String(text).trim(), floor);
-    if (!cleanText && slash.swarm) return swarmTuneInPlace(project, String(text).trim(), slash.swarm, slash.swarmNote, floor);
-    if (!cleanText) throw new Error('请先写下你想做什么');
+    if (slash.swarm === 0) return swarmOff(project, String(text).trim(), floor, slash.text);
+    if (!cleanText && slash.swarm) return swarmOnHand(project, String(text).trim(), floor, slash);   // 「/swarm 3 分章」: the one on hand
+    if (!cleanText) throw new Error(slash.swarm ? '在 /swarm 后面写上要做的事，比如「/swarm 3 把论文写完」' : '请先写下你想做什么');
     if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
     const attachmentKey = attachments.capture(images);
     routing.add(project.folder);
@@ -3316,7 +3321,7 @@ function registerActions() {
       const before = slash.swarm ? await callIn(project.folder, 'request.list', { all: true }).then(all => all.map(r => r.id), () => null) : null;
       const res = await require('./design-chat').run(project.folder, originalMessage,
         () => processTurn(project, cleanText, images, floor, ref, attachmentKey));
-      if (slash.swarm) await markSwarm(project.folder, slash.swarm, slash.swarmNote, before, floor, res)
+      if (slash.swarm) await markSwarm(project.folder, slash.swarm, slash.swarmNote, before, floor, res, slash.swarmScope || null)
         .catch(e => swarmSay(project.folder, '没有记下 /swarm：' + (e?.message || e)));
       if (res?.created) await offerPrep(project, cleanText, res.created).catch(() => {});
       return res;
@@ -3337,76 +3342,83 @@ function registerActions() {
   // The requests a /swarm sentence is about get N at once (swarm.js pick): the ones it made, the one it was added to, or, said to a
   // floor, that floor's only open one. One that waits on 「新开还是补充」 gets it when the answer comes (routeChoice, keyed by that
   // sentence). The assistant always says what happened (swarmSay), so /swarm is never silently lost.
-  const swarmPending = new Map();   // the /swarm sentence's message id -> { n, note, at }
-  function rememberPendingSwarm(folder, messageId, n, note) {
+  const swarmPending = new Map();   // the /swarm sentence's message id -> { n, note, at, scope }
+  // kept in the project too (projectStore.setSwarmPending), so a /swarm waiting on 「新开还是补充」 survives a restart
+  function rememberPendingSwarm(folder, messageId, n, note, scope = null) {
     if (!messageId) return;
-    const entry = { n, note, at: Date.now() };
+    const entry = { n, note, at: Date.now(), scope };
     swarmPending.set(messageId, entry);
     try { projectStore?.setSwarmPending?.(folder, messageId, entry); } catch { /* best-effort */ }
   }
   function swarmSay(folder, text) {
-    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'swarm', text });
+    const said = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'swarm', text });
     send('coordinator:changed', { folder });
-    return reply;
+    return said;
   }
-  async function swarmMark(folder, ids, n, note, why = null) {
-    const unique = [...new Set(ids)];
-    for (const id of unique) { swarmStore.set(id, n); noteQuotaStart(id); }   // 额度消耗从这里算起 (swarmUsageOf)
-    if (unique.length) {
+  async function swarmMark(folder, ids, n, note, why = null, scope = null) {
+    for (const id of new Set(ids)) { swarmStore.set(id, n, Date.now(), scope); noteQuotaStart(id); }   // 额度消耗从这里算起 (swarmUsageOf)
+    if (ids.length) {
       if (worker) worker.wake();
-      send('floors:changed', { folder, request: unique[0] });
+      send('floors:changed', { folder, request: ids[0] });
     }
-    const all = unique.length ? await callIn(folder, 'request.list', { all: true }).catch(() => []) : [];
+    const all = ids.length ? await callIn(folder, 'request.list', { all: true }).catch(() => []) : [];
     // (9th CartPole run) cut at a clause end, never inside a quote
-    const titles = unique.map(id => require('./text-cut').clause(String(all.find(r => r.id === id)?.text || '这件事').split('\n')[0], 30));
-    const reply = swarmSay(folder, swarmPlan.words({ titles, n, note, cap: projectStore.get(folder).pacing.maxParallel, why }));
-    for (const id of unique) tellPhone('requests', id);
-    return reply;
+    const titles = ids.map(id => require('./text-cut').clause(String(all.find(r => r.id === id)?.text || '这件事').split('\n')[0], 30));
+    const kinds = ids.map(id => floorTemplate(folder, id));
+    const said = swarmSay(folder, swarmPlan.words({ titles, n, note, cap: projectStore.get(folder).pacing.maxParallel, why, scope, floors: kinds }));
+    for (const id of ids) tellPhone('requests', id);
+    return said;
   }
-  async function swarmTuneInPlace(project, said, n, note, floor) {
-    const folder = project.folder;
-    const all = await callIn(folder, 'request.list', { all: true });
-    const open = openForRouting(folder, all);
-    const targetOpen = floor ? open.filter(r => floorFor(folder, r.id) === floor).map(r => r.id) : open.map(r => r.id);
-    const plan = swarmPlan.pick({ floorOpen: targetOpen });
-    const why = !plan.ids.length && !floor
-      ? (targetOpen.length ? '项目里有 ' + targetOpen.length + ' 条没做完的需求，不知道要改哪一条。请先 @ 某一层再发「/swarm ' + n + '」，或直接用「/swarm ' + n + ' 要做的事」'
-        : '现在没有正在进行的需求。请用「/swarm ' + n + ' 要做的事」新开一条')
-      : plan.why;
-    projectStore.appendMessage(folder, { role: 'user', text: said });
-    const reply = await swarmMark(folder, plan.ids, n, note, why);
-    return { created: null, hub: await projectHubView(folder), reply, state: appState(), swarm: { n, requests: plan.ids.length } };
-  }
-  async function markSwarm(folder, n, note, before, floor, res) {
+  async function markSwarm(folder, n, note, before, floor, res, scope = null) {
     const all = await callIn(folder, 'request.list', { all: true });
     // what existed before the sentence could not be read: only the request the turn says it made (never every request of the project)
     const had = before ? new Set(before) : null;
     const created = had ? [...new Set([...all.map(r => r.id), ...(res?.created?.id ? [res.created.id] : [])])].filter(id => !had.has(id))
       : res?.created?.id ? [res.created.id] : [];
     if (!created.length && res?.reply?.kind === 'propose' && res.reply.id) {
-      rememberPendingSwarm(folder, res.reply.id, n, note);
+      rememberPendingSwarm(folder, res.reply.id, n, note, scope);
       if (res && typeof res === 'object') res.swarm = { n, pending: true, requests: 0 };
       return;
     }
     const floorOpen = floor ? openForRouting(folder, all).filter(r => floorFor(folder, r.id) === floor).map(r => r.id) : null;
     const plan = swarmPlan.pick({ created, reply: res?.reply, floorOpen });
-    if (plan.pending) { rememberPendingSwarm(folder, plan.pending, n, note); return; }
-    await swarmMark(folder, plan.ids, n, note, plan.why);
+    if (plan.pending) { rememberPendingSwarm(folder, plan.pending, n, note, scope); return; }
+    await swarmMark(folder, plan.ids, n, note, plan.why, scope);
     if (res && typeof res === 'object') res.swarm = { n, requests: plan.ids.length };
   }
-  // 「/swarm off」: back to one thing at a time, for this floor's requests or, in the project's room, every open one.
-  async function swarmOff(project, said, floor) {
+  const floorTemplate = (folder, id) => { try { return building.floors.floorOf(folder, id)?.template || 'build'; } catch { return 'build'; } };
+  // 「/swarm 3 分章」 with nothing to do written: the newest open request on this floor (or in the project), as /model does.
+  async function swarmOnHand(project, said, floor, slash) {
+    const folder = project.folder;
+    const open = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
+    const r = open.find(x => !floor || floorFor(folder, x.id) === floor) || null;
+    projectStore.appendMessage(folder, { role: 'user', text: said });
+    const reply = r ? await swarmMark(folder, [r.id], slash.swarm, slash.swarmNote, null, slash.swarmScope || null)
+      : swarmSay(folder, '没有记下 /swarm：' + (floor ? '这一层' : '项目里') + '现在没有在做的需求。请用「/swarm N 要做的事」写上要做什么');
+    return { created: null, hub: await projectHubView(folder), reply, state: appState(), swarm: r ? { n: slash.swarm, requests: 1 } : null };
+  }
+  // 「/swarm off」: back to one thing at a time. Each request sent with /swarm is one swarm (one 实验方向 or piece of work, with its own
+  // 协调者). Said to a floor: that floor's swarms; in the project's room: every one. With one swarm it stops; with several, the words
+  // after off say which (a number, a name, 「全部」), and without them the assistant lists them and stops none (swarm.js offPick).
+  async function swarmOff(project, said, floor, words = '') {
     const folder = project.folder;
     const open = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
     const ids = swarmPlan.offTargets(swarmStore, open.map(r => r.id), floor ? open.filter(r => floorFor(folder, r.id) === floor).map(r => r.id) : null);
-    for (const id of ids) { swarmStore.forget(id); tellPhone('requests', id); }
-    if (!ids.length) tellPhone('requests', null);
+    const floorName = id => { const f = building.floors.floorOf(folder, id); return f && !f.virtual ? (f.level ? f.level + 'F ' : '') + f.name : ''; };
+    const swarms = ids.map(id => { const r = open.find(x => x.id === id); return { id, title: String(r?.text || id).split('\n')[0].replace(/\s+/g, ' ').trim(), floor: floor ? '' : floorName(id), n: swarmStore.get(id) }; });
+    const chosen = swarmPlan.offPick(swarms, words);
+    for (const id of chosen.ids) { swarmStore.forget(id); tellPhone('requests', id); }
+    if (!chosen.ids.length) tellPhone('requests', null);
     send('floors:changed', { folder });
     projectStore.appendMessage(folder, { role: 'user', text: said });
+    const stopped = chosen.ids.map(id => swarms.find(x => x.id === id));
     const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'swarm',
-      text: ids.length ? '好，' + ids.length + ' 件事改回一件一件做，正在同时做的那一步做完就不再分路' : '现在没有分路同时做的事，本来就是一件一件做' });
+      text: chosen.ask || (stopped.length
+        ? '好，' + (stopped.length === 1 ? '「' + stopped[0].title.slice(0, 30) + '」' : stopped.length + ' 个蜂群') + '改回一件一件做，正在同时做的那一步做完就不再分路'
+          + (swarms.length > stopped.length ? '；其余 ' + (swarms.length - stopped.length) + ' 个照常分路' : '')
+        : '现在没有分路同时做的事，本来就是一件一件做') });
     send('coordinator:changed', { folder });
-    return { created: null, hub: await projectHubView(folder), reply, state: appState(), swarm: { n: 0, requests: ids.length } };
+    return { created: null, hub: await projectHubView(folder), reply, state: appState(), swarm: { n: 0, requests: chosen.ids.length } };
   }
   // Unified direct swarm control (desktop UI / IPC swarm:set / phone /api/swarm): 0 or 'off' turns swarm off, 2..6 sets concurrency.
   async function setRequestSwarm(folder, request, n) {
@@ -3421,7 +3433,7 @@ function registerActions() {
     if (off) {
       swarmStore.forget(request);
     } else {
-      swarmStore.set(request, n);
+      swarmStore.set(request, n, Date.now(), swarmStore.scope(request));
       noteQuotaStart(request);
     }
     if (worker) worker.wake();
@@ -3435,6 +3447,7 @@ function registerActions() {
     const level = n === 'off' || n === 0 || n === false || n === null ? 0 : Number(n);
     return setRequestSwarm(project.folder, request, level);
   });
+
 
   // 「这条先放 3 天」/「取消先放」(request-snooze.js): said to the project assistant, answered without any AI.
   async function snoozeTurn(project, cleanText, aside, floor) {
@@ -4246,7 +4259,7 @@ function registerActions() {
       const inheritSwarm = swarmAsked && (Date.now() - (swarmAsked.at || 0) < 24 * 3600000);
       if (inheritSwarm) {
         for (const item of created) {
-          swarmStore.set(item.id, swarmAsked.n);
+          swarmStore.set(item.id, swarmAsked.n, Date.now(), swarmAsked.scope || null);
           noteQuotaStart(item.id);
         }
       }
@@ -4277,7 +4290,7 @@ function registerActions() {
           swarmPending.delete(messageId);
           projectStore.takeSwarmPending(folder, messageId, { clear: true });
         }
-        await swarmMark(folder, created.map(c => c.id), swarmAsked.n, swarmAsked.note || null)
+        await swarmMark(folder, created.map(c => c.id), swarmAsked.n, swarmAsked.note || null, null, swarmAsked.scope || null)
           .catch(e => swarmSay(folder, '没有记下 /swarm：' + e.message));
       }
     }

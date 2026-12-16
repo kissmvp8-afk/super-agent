@@ -1342,7 +1342,7 @@ class Research extends FloorRuns {
       state.ask = null;
       this.save(state);
       try {
-        if (action.kind === 'begin' && fork.eligible(state, action, this._swarm(state), machine)) await this._fork(state, action);
+        if (action.kind === 'begin' && fork.eligible(state, action, this._swarm(state, 'forks'), machine)) await this._fork(state, action);
         else if (action.kind === 'begin') this._begin(state, action);
         else if (action.kind === 'fork') await this._forkWait(state, signal);
         else if (action.kind === 'replicate') this._replicate(state);
@@ -1437,7 +1437,7 @@ class Research extends FloorRuns {
     }
     r.nextSeed = nextSeed;
     // The seeds still to run for this round (the one just measured counts): two or more can go side by side (research-seed-batch.js).
-    if (!pilot && !r.noBatch && this._swarm(state) >= 2) {
+    if (!pilot && !r.noBatch && this._swarm(state, 'seeds') >= 2) {
       const counted = independentSeedCount(r);
       const pool = r.comparison ? candidates : [nextSeed, ...candidates];
       const rest = seedBatch.remaining([...new Set(pool)], used, targetSeeds - counted);
@@ -2015,7 +2015,7 @@ class Research extends FloorRuns {
       const canAutoFix = !machine.paid || this._envelopeOk(state, liveMachine);
       const baseFixes = this.loop.crash_fixes || 1;
       const maxFixes = this._handsOff() !== 'watch' && canAutoFix ? Math.max(baseFixes, 2) : baseFixes;
-      if (seedBatch.eligible(state, r, machine, this._swarm(state)) && (!r.run || r.run.batch)) { await this._runBatch(state, r, machine, ws, signal, maxFixes); return; }
+      if (seedBatch.eligible(state, r, machine, this._swarm(state, 'seeds')) && (!r.run || r.run.batch)) { await this._runBatch(state, r, machine, ws, signal, maxFixes); return; }
       delete r.batchSeeds;
       if (!r.run || !r.run.job) {   // a new job: send what changed, start train + eval in the background on the machine
         const from = state.lastSent || ws.base().commit;
@@ -2223,8 +2223,9 @@ class Research extends FloorRuns {
 
   // /swarm N on this request (swarm.js): how many at once, or null
   // How many at once this request asked for with /swarm, within the project's own limit on parallel work (pacing.maxParallel).
-  _swarm(state) {
-    const n = typeof this.swarmFor === 'function' ? this.swarmFor(state.request) : null;
+  // scope: 'forks' (several plans in one round) or 'seeds' (several seeds of a replication): 「/swarm 3 多种子」 is only for seeds.
+  _swarm(state, scope = null) {
+    const n = typeof this.swarmFor === 'function' ? this.swarmFor(state.request, scope) : null;
     if (!Number.isInteger(n)) return null;
     const cap = Number(typeof this.maxParallelFor === 'function' ? this.maxParallelFor(state.folder) : null);
     return Number.isInteger(cap) && cap >= 1 ? Math.min(n, cap) : n;
@@ -2235,7 +2236,7 @@ class Research extends FloorRuns {
   async _fork(state, action) {
     const ws = await this._workspace(state);
     const commit = await ws.head();
-    const kids = fork.plans(state, action, this._swarm(state)).map((plan, i) => ({ id: fork.childId(state.request, action.n, i), title: plan.title, plan }));
+    const kids = fork.plans(state, action, this._swarm(state, 'forks')).map((plan, i) => ({ id: fork.childId(state.request, action.n, i), title: plan.title, plan }));
     for (const k of kids) {
       this._branches.set(k.id, state.request);
       if (this.get(k.id)) continue;
@@ -2276,6 +2277,7 @@ class Research extends FloorRuns {
           if (c.done || c.failed) continue;
           const s = this.get(c.id);
           const last = s?.rounds.at(-1);
+          if (last && last.n === r.n) Object.assign(c, fork.snapshot(last));   // what this plan changed so far, for the steps and the board
           syncChild(c, last);
           if (!s) c.failed = '分支记录不见了';
           else if (last && last.n === r.n && last.step === 'decided') c.done = true;
@@ -2309,7 +2311,7 @@ class Research extends FloorRuns {
     const rounds = kids.filter(c => c.done).map(c => ({ c, round: this.get(c.id)?.rounds.at(-1) })).filter(x => x.round);
     for (const { c, round } of rounds) {
       const verdict = round.verdict || [];
-      Object.assign(c, { passed: Boolean(round.passed), met: verdict.filter(t => t.pass).length, total: verdict.length,
+      Object.assign(c, fork.snapshot(round), { passed: Boolean(round.passed), met: verdict.filter(t => t.pass).length, total: verdict.length,
         metrics: round.data?.metrics || null,
         // the judged numbers too (a summed per-seed threshold such as the lowest seed's return is not in data.metrics)
         verdict: verdict.map(t => ({ key: t.key, value: Number.isFinite(t.value) ? t.value : null, pass: Boolean(t.pass) })) });
@@ -2360,7 +2362,7 @@ class Research extends FloorRuns {
   async _runBatch(state, r, machine, ws, signal, maxFixes) {
     const slots = this.machineStore.get(machine.id)?.slots?.length || 1;
     const computeCap = () => {
-      const sw = this._swarm(state);
+      const sw = this._swarm(state, 'seeds');
       if (!Number.isInteger(sw) || sw < 2) return 1;
       return seedBatch.capacity(machine, slots, sw);
     };

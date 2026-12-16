@@ -1139,7 +1139,8 @@
   if (window.Room?.slashPicker && window.SlashCommands) window.Room.slashPicker(ask, { anchor: $('composer'),
     commands: () => (viewing ? { match: q => window.SlashCommands.offered(q, { panels: false }), next: window.SlashCommands.next } : null),
     floors: () => window.Room.targets(roomFloors, f => PR.TONE_WORDS[PR.floorTone(f)] || '').filter(t => t.id)
-      .map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template })),
+      .map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template, parts: (roomFloors || []).find(f => f.id === t.id)?.steps?.parts || [],
+      swarms: ((roomFloors || []).find(f => f.id === t.id)?.steps?.swarms || []).map(x => ({ title: x.title || '', n: x.view?.asked || 0, scope: x.view?.scope || '' })) })),
     onPick: c => { if (c.kind === 'say' && !$('send').disabled) $('composer').requestSubmit(); },
     onOption: () => { if (!$('send').disabled) $('composer').requestSubmit(); } });
   $('composer').addEventListener('submit', async event => {

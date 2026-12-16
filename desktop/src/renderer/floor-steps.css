@@ -18,6 +18,12 @@
   color: var(--muted); letter-spacing: .02em; }
 .fsteps-tune { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 45%, transparent);
   border-radius: 999px; font-size: var(--fs-2xs, 11px); line-height: 1.5; color: var(--gold, var(--accent)); letter-spacing: .04em; vertical-align: 1px; }
+/* 只给这一步的 /model /effort（模块、章节、研究步骤），和标题上的小签同一种样子 */
+.fs-tune { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 45%, transparent);
+  border-radius: 999px; font-size: var(--fs-2xs, 11px); line-height: 1.5; color: var(--gold, var(--accent)); letter-spacing: .04em; vertical-align: 1px;
+  text-decoration: none; white-space: nowrap; }
+.fs-facts { display: block; margin-top: 1px; font-size: var(--fs-2xs, 11px); line-height: 1.5; color: var(--muted); text-decoration: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fsteps-floor { font-weight: 600; color: var(--ink-soft, var(--text)); letter-spacing: .04em; }
 .fsteps-count { flex: none; font-size: var(--fs-xs, 12px); color: var(--muted); font-variant-numeric: tabular-nums; }
 .fsteps-head:hover .fsteps-title { color: var(--ink-soft, var(--text)); }
@@ -198,49 +204,6 @@
 .fs-lane-note-meta { margin: 0; font-size: var(--fs-2xs); color: var(--gold, var(--wait)); font-variant-numeric: tabular-nums; }
 .fs-lane-note-reason { margin: 0; font-size: var(--fs-xs); line-height: 1.45; color: var(--ink-soft, var(--text)); overflow-wrap: anywhere; }
 
-/* 现场 right-side project-wide Swarm overview card (visible whenever any floor has /swarm) */
-.swarm-overview-slot { flex-shrink: 0; }
-.swarm-overview-slot:empty, .swarm-overview-slot[hidden] { display: none; }
-.swarm-ov { margin: 0 0 8px; padding: 9px 11px; border-radius: var(--r-m);
-  border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 45%, var(--line));
-  background: color-mix(in srgb, var(--gold, var(--wait)) 6%, var(--panel)); box-shadow: var(--rim, none), var(--shadow-1, none); }
-.swarm-ov-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-.swarm-ov-title { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); font-weight: 600; color: var(--text); letter-spacing: .03em; }
-.swarm-ov-count { font-size: var(--fs-2xs); font-weight: 550; color: var(--accent); font-variant-numeric: tabular-nums;
-  padding: 0 7px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--accent) 10%, var(--panel));
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent); line-height: 18px; }
-.swarm-ov-count.is-idle { color: var(--gold, var(--wait)); background: var(--panel); border-color: color-mix(in srgb, var(--gold, var(--wait)) 38%, transparent); }
-.swarm-ov-list { display: grid; gap: 5px; }
-.swarm-ov-row { display: grid; gap: 4px; width: 100%; padding: 6px 8px; border-radius: var(--r-s);
-  border: 1px solid var(--line); background: var(--panel); color: inherit; font: inherit; text-align: left; cursor: pointer;
-  transition: border-color var(--motion-fast, .15s) var(--ease, ease), background-color var(--motion-fast, .15s) var(--ease, ease); }
-.swarm-ov-row:hover { border-color: color-mix(in srgb, var(--gold, var(--wait)) 60%, var(--line)); background: color-mix(in srgb, var(--gold, var(--wait)) 5%, var(--panel)); }
-.swarm-ov-row.on { border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent); }
-.swarm-ov-row-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.swarm-ov-floor { font-size: var(--fs-xs); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.swarm-ov-scope { font-size: var(--fs-2xs); color: var(--muted); font-weight: 400; margin-left: 5px; }
-.swarm-ov-pill { flex: none; font-size: var(--fs-2xs); font-weight: 550; padding: 0 6px; border-radius: var(--r-pill); line-height: 17px;
-  color: var(--gold, var(--wait)); border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 40%, var(--line)); }
-.swarm-ov-row.s-active .swarm-ov-pill { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.swarm-ov-row.s-done .swarm-ov-pill { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
-.swarm-ov-row.s-unsupported .swarm-ov-pill { color: var(--muted); border-style: dashed; border-color: var(--line); font-weight: 400; }
-.swarm-ov-summary { font-size: var(--fs-2xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.swarm-ov-cost { font-size: var(--fs-2xs); color: var(--gold, var(--wait)); font-variant-numeric: tabular-nums;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.swarm-ov-lanes { display: flex; flex-wrap: wrap; gap: 4px; }
-.swarm-ov-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 6px; border-radius: var(--r-xs);
-  font-size: var(--fs-2xs); border: 1px solid var(--line); color: var(--ink-soft, var(--text)); background: var(--bg, var(--panel)); }
-.swarm-ov-chip.st-doing { border-color: color-mix(in srgb, var(--gold, var(--wait)) 52%, var(--line)); background: color-mix(in srgb, var(--gold, var(--wait)) 10%, var(--panel)); color: var(--text); }
-.swarm-ov-chip.st-done { border-color: color-mix(in srgb, var(--ok) 32%, var(--line)); color: var(--muted); }
-.swarm-ov-chip.st-todo { border-style: dashed; color: var(--muted); }
-.swarm-ov-chip.st-stuck { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); color: var(--danger); }
-.swarm-ov-chip-dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: var(--muted); }
-.swarm-ov-chip.st-doing .swarm-ov-chip-dot { background: var(--accent); }
-.swarm-ov-chip.st-done .swarm-ov-chip-dot { background: var(--ok); }
-.swarm-ov-chip.st-stuck .swarm-ov-chip-dot { background: var(--danger); }
-.swarm-ov-chip.st-todo .swarm-ov-chip-dot { background: transparent; border: 1px solid var(--muted); box-sizing: border-box; }
-.swarm-ov-chip-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
-
 @keyframes fs-swarm-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.86); } }
 @media (prefers-reduced-motion: reduce) { .fsteps-swarm.s-active .fs-swarm-dot, .fs-lane.st-doing .fs-lane-dot { animation: none; } }
 
@@ -333,3 +296,29 @@
   transition: border-color var(--motion-fast, .15s) var(--ease, ease), color var(--motion-fast, .15s) var(--ease, ease), transform var(--motion-fast, .15s) var(--ease, ease); }
 .scroll-bottom:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-1px); }
 .scroll-bottom[hidden] { display: none; }
+
+/* 蜂群分工（swarm-team.js）：本层 › 协调者，然后一排小头像；各路格子前面也是同样的头像（执 / 检） */
+.fs-team { margin-top: 7px; padding: 6px 8px; border-radius: var(--r-xs); border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 30%, var(--line));
+  background: color-mix(in srgb, var(--gold, var(--wait)) 5%, var(--panel)); }
+.fs-team-lead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.fs-team-chain { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); min-width: 0; }
+.fs-team-chain b { font-weight: 600; color: var(--text); }
+.fs-team-floor { padding: 0 6px; border-radius: 999px; font-size: var(--fs-2xs); color: var(--muted); border: 1px solid var(--line); line-height: 18px; cursor: help; }
+.fs-team-arrow { color: var(--muted); }
+.fs-team-row { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.fs-team-doing { margin: 4px 0 0; font-size: var(--fs-2xs); line-height: 1.45; color: var(--ink-soft, var(--muted)); overflow-wrap: anywhere; }
+.fs-av { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; font-size: var(--fs-2xs); font-weight: 600; line-height: 1;
+  font-family: var(--font-serif, inherit); color: var(--panel); background: var(--muted); box-shadow: 0 0 0 1.5px var(--panel); }
+.fs-av.r-coordinator { background: var(--gold, var(--wait)); width: 20px; height: 20px; font-size: var(--fs-2xs); }
+.fs-av.r-worker { background: var(--accent); }
+.fs-av.r-checker { background: color-mix(in srgb, var(--ok) 80%, var(--text)); }
+.fs-av.st-todo { opacity: .45; }
+.fs-av.st-doing { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent); }
+.fs-av.st-stuck { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px color-mix(in srgb, var(--danger) 55%, transparent); }
+.fs-lane .fs-av { margin-top: 1px; }
+.fs-lane.st-todo .fs-av { opacity: .5; }
+.fs-lane.st-done .fs-av { opacity: .7; }
+/* 几个蜂群并列（一个方向一个，各有协调者） */
+.fsteps-swarms { display: grid; gap: 6px; margin: 6px 0; }
+.fsteps-swarms[hidden] { display: none; }
+.fsteps-swarms > .fsteps-swarm { margin: 0; }

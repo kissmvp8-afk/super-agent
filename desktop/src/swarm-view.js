@@ -7,13 +7,14 @@ const providers = require('./providers');
 const driveWords = require('./drive-words');
 const { primaryMetric } = require('./research-report');
 const { result: forkResult } = require('./research-fork');
+const { team } = require('./swarm-team');
 
 const SUMMARY_CH = /^(?:摘要|内容提要|abstract|总结|结论|结语|结论与展望|总结与展望|conclusions?|summary)$/i;
 const isSummaryChapter = c => SUMMARY_CH.test(String(c?.title || '').trim().replace(/^[一二三四五六七八九十\d]+[、.．\s]*/, ''));
 const AI_NAMES = Object.freeze({
   antigravity: 'Gemini',
   gemini: 'Gemini',
-  codex: 'ChatGPT',
+  codex: 'Codex',
   claude: 'Claude',
   grok: 'Grok',
   glm: '智谱',
@@ -30,6 +31,7 @@ const aiLabel = p => {
   return AI_NAMES[canon] || raw;
 };
 const cut = (s, n = 28) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+const { clause } = require('./text-cut');   // (10th CartPole run) 「采用「Zoo 组 n_steps 改成 …」」 stopped mid-sentence
 const MAX_LANES = 12;
 
 const EFFORT_SHORT = Object.freeze({
@@ -104,6 +106,14 @@ function difficultyLabel(difficulty, level) {
   return DIFFICULTY_WORDS[s.toLowerCase()] || DIFFICULTY_WORDS[s] || '';
 }
 
+// Why a chapter went to another AI than planned (provider-relay.js relayed: { from, to, reason } or a sentence).
+function relayReason(relayed) {
+  if (relayed && typeof relayed === 'object') {
+    if (typeof relayed.reason === 'string' && relayed.reason.trim()) return relayed.reason.trim();
+    if (relayed.from && relayed.to) return aiLabel(relayed.from) + ' 接力至 ' + aiLabel(relayed.to);
+  }
+  return typeof relayed === 'string' ? relayed.trim() : '';
+}
 function laneMeta(src) {
   if (!src || typeof src !== 'object') return {};
   const out = {};
@@ -220,13 +230,16 @@ function buildSwarm({ asked, maxParallel, view, workerSteps = [], running = fals
       state: 'doing',
       detail: who ? kind + ' · ' + who : kind,
       ...laneMeta(s),
+      role: s.kind === 'review' ? 'checker' : 'worker',   // swarm-team.js: who checks and who writes
+      ...(who ? { who } : {}),
+      ...(s.provider ? { provider: String(s.provider) } : {}),
     };
   });
   const active = lanes.length;
   const remaining = Math.max(0, total - done);
   const idleSlots = running && active < limit ? Math.min(limit - active, Math.max(0, remaining - active)) : 0;
   for (let i = 0; i < idleSlots && lanes.length < MAX_LANES; i++) {
-    lanes.push({ label: '空闲槽位', state: 'todo', detail: quotaHeld ? '额度限流排队' : '等待依赖就绪' });
+    lanes.push({ label: '空闲槽位', state: 'todo', detail: quotaHeld ? '额度限流排队' : '等待依赖就绪', role: 'worker' });
   }
 
   if (total > 0 && done >= total && !active) {
@@ -298,19 +311,11 @@ function writingSwarm({ asked, maxParallel, document: d, running = false, thrott
       state = review ? 'wait' : 'stuck';
       detail = review ? '等你核对' : '已停下';
     }
-    let relayReason = '';
-    if (relayed && typeof relayed === 'object') {
-      if (typeof relayed.reason === 'string' && relayed.reason.trim()) relayReason = relayed.reason.trim();
-      else if (relayed.from && relayed.to) relayReason = aiLabel(relayed.from) + ' 接力至 ' + aiLabel(relayed.to);
-    } else if (typeof relayed === 'string' && relayed.trim()) {
-      relayReason = relayed.trim();
-    }
-    const meta = laneMeta({
-      ...(info || {}),
-      ...(relayed ? { spread: true } : {}),
-      ...(!info?.reason && relayReason ? { reason: relayReason } : {}),
-    });
-    return { label: cut(sec.title || ('第 ' + (i + 1) + ' 章'), 22), state, detail, ...meta };
+    // 核稿 is the checker's (another AI than the one who wrote the chapter), the rest the writer's
+    const checking = state === 'doing' && Boolean(sec.body);
+    const who = aiLabel(checking ? sec.reviewer : sec.author);
+    return { label: cut(sec.title || ('第 ' + (i + 1) + ' 章'), 22), state, detail, role: checking ? 'checker' : 'worker', ...(who ? { who } : {}),
+      ...laneMeta({ ...(info || {}), ...(relayed ? { spread: true } : {}), ...(!info?.reason && relayReason(relayed) ? { reason: relayReason(relayed) } : {}) }) };
   });
 
   const active = lanes.filter(l => l.state === 'doing').length;
@@ -335,6 +340,7 @@ function forkCap(machine, n) {
   if (!machine || machine.platform === 'slurm' || slots >= n) return null;
   return slots <= 1 ? '单槽训练机：AI 改审并行，训练按槽排队' : '训练机 ' + slots + ' 个槽位：AI 改审并行，训练按槽排队';
 }
+const FORK_STEP = { change: '改配置中', review: '审改动中', run: '训练中', analyze: '写结论中', critique: '挑毛病中' };
 function researchSwarm({ asked, research: s, machine = null, running = false }) {
   const paid = Boolean(machine && (machine.paid || machine.platform === 'autodl'));
   if (!s) {
@@ -354,22 +360,13 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
     const metric = primaryMetric(s);
     const lanes = kids.slice(0, MAX_LANES).map(c => {
       const state = c.done ? 'done' : c.failed ? 'stuck' : isForking ? 'doing' : 'todo';
-      let detail;
-      if (c.failed) detail = '未完成';
-      else if (c.done) {
-        const said = forkResult(c, metric);
-        detail = c.chosen ? '已采用' + (/\d/.test(said) ? ' · ' + said : '') : said;
-      } else if (c.chosen) {
-        detail = '已采用';
-      } else {
-        const stepWord = c.step ? (FORK_STEP_WORDS[c.step] || String(c.step)) : '';
-        const who = aiLabel(c.provider);
-        if (stepWord && who) detail = stepWord + ' · ' + who;
-        else if (stepWord) detail = stepWord;
-        else if (who) detail = '方案试验中 · ' + who;
-        else detail = '方案试验中';
-      }
-      return { label: cut(c.title || '候选方案', 22), state, detail, ...laneMeta(c) };
+      const said = c.failed ? '未完成' : forkResult(c, metric);
+      const detail = c.chosen ? '已采用' + (/\d/.test(said) ? ' · ' + said : '') : said;
+      // a plan whose branch is at 审改动 / 挑毛病 is being checked; otherwise it is being made (改配置、跑训练、写结论)
+      const checking = state === 'doing' && (c.step === 'review' || c.step === 'critique');
+      const who = aiLabel(c.who || c.provider);
+      return { label: cut(c.title || '候选方案', 22), state, detail: state === 'doing' && FORK_STEP[c.step] && !c.chosen ? FORK_STEP[c.step] : detail,
+        role: checking ? 'checker' : 'worker', ...(who ? { who } : {}), ...laneMeta(c) };
     });
     const active = isForking ? lanes.filter(l => l.state === 'doing').length : 0;
     const done = kids.filter(c => c.done).length;
@@ -381,7 +378,7 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
       capReason: forkCap(machine, kids.length),
       summary: isForking
         ? active + ' / ' + kids.length + ' 个方案同时在试（完成 ' + done + ' 个）'
-        : (chosen ? '分叉已完成，采用「' + cut(chosen.title, 18) + '」' : '分叉已完成'),
+        : (chosen ? '分叉已完成，采用「' + clause(chosen.title, 40) + '」' : '分叉已完成'),
       lanes,
     };
   }
@@ -402,7 +399,7 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
     const lanes = items.slice(0, MAX_LANES).map(it => {
       const state = it.data ? 'done' : it.failed ? 'stuck' : it.job ? 'doing' : 'todo';
       const detail = it.data ? '已完成' : it.failed ? '失败改单跑' : it.job ? '训练中' : '排队中';
-      return { label: '种子 ' + it.seed, state, detail };
+      return { label: '种子 ' + it.seed, state, detail, role: 'worker', ...(machine?.name ? { who: String(machine.name).slice(0, 16) } : {}) };
     });
     const active = lanes.filter(l => l.state === 'doing').length;
     const done = items.filter(it => it.data).length;
@@ -492,12 +489,19 @@ function formatCost(usage) {
 }
 
 // Compute the Swarm visualization payload for one floor's active request. Returns null when /swarm is not set on it.
-function swarmView({ template, swarm, maxParallel = null, view = null, workerSteps = [], document = null, research = null, machine = null, running = false, usage = null, throttled = null, adjustments = null }) {
+// scope: the one step /swarm was said for (swarm.js SCOPES), or null. On a floor without that step nothing goes side by side.
+const SCOPE_WORDS = { modules: '开发多模块', chapters: '论文分章', forks: '研究多方案', seeds: '研究多种子' };
+const SCOPE_FLOOR = { modules: ['build'], chapters: ['writing', 'survey'], forks: ['research'], seeds: ['research'] };
+function swarmView({ template, swarm, maxParallel = null, view = null, workerSteps = [], document = null, research = null, machine = null, running = false, usage = null, scope = null, throttled = null, adjustments = null }) {
   const asked = Number(swarm);
   if (!Number.isInteger(asked) || asked < 2) return null;
   const normalizedAdj = normalizeAdjustments(adjustments, throttled);
   let out;
-  if (template === 'writing') out = writingSwarm({ asked, maxParallel, document, running, throttled, adjustments: normalizedAdj });
+  const kind = template || 'build';
+  if (SCOPE_WORDS[scope] && !SCOPE_FLOOR[scope].includes(kind)) {
+    out = { asked, limit: 1, active: 0, done: 0, total: 0, status: 'unsupported', scope: SCOPE_WORDS[scope],
+      capReason: '只并行「' + SCOPE_WORDS[scope] + '」，这一层没有这一步', summary: '/swarm 只并行「' + SCOPE_WORDS[scope] + '」，这一层照常一件一件做', lanes: [] };
+  } else if (template === 'writing') out = writingSwarm({ asked, maxParallel, document, running, throttled, adjustments: normalizedAdj });
   else if (template === 'research') out = researchSwarm({ asked, research, machine, running });
   else if (template === 'survey' || template === 'ops') {
     out = {
@@ -510,6 +514,12 @@ function swarmView({ template, swarm, maxParallel = null, view = null, workerSte
   } else {
     out = buildSwarm({ asked, maxParallel, view, workerSteps, running, throttled, adjustments: normalizedAdj });
   }
+  if (SCOPE_WORDS[scope] && out.status !== 'unsupported') {
+    out = { ...out, scope: SCOPE_WORDS[scope], only: true,
+      ...(out.status === 'armed' && kind === 'research' ? { summary: out.limit + ' 路待命 · 只并行「' + SCOPE_WORDS[scope] + '」这一步' } : {}) };
+  }
+  const crew = team(out, kind);   // 协调者 / 执行者 / 检查者（swarm-team.js）
+  if (crew) out = { ...out, team: crew };
   const cost = formatCost(usage);
   return {
     ...out,

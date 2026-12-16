@@ -168,7 +168,7 @@ class Worker {
     const selecting = held.size > 0 && peers.find(a => a.claim);
     // /swarm N (swarm.js): N modules of this request at once; a request sent without it does one module at a time.
     // (A worker built without swarmFor, as in the tests, keeps the old unlimited default.)
-    const asked = typeof this.swarmFor === 'function' ? this.swarmFor(request) : undefined;
+    const asked = typeof this.swarmFor === 'function' ? this.swarmFor(request, 'modules') : undefined;   // 「/swarm 3 分章」 does not reach here
     const own = asked === undefined ? null : Number.isInteger(asked) && asked >= 2 ? asked : 1;
     const full = (Number.isInteger(cap) && cap >= 1 &&
       project.reduce((count, a) => count + a.steps.size + (a.claim ? 1 : 0), 0) >= cap) ||
@@ -298,6 +298,7 @@ class Worker {
         mode: step.action, model: step.model, secret: this.secretOf(runProvider), signal: active.controller.signal, approvalSignal: active.approvals.signal,
         request, stage: step.action === 'write' ? 'code' : 'check',   // /model /effort on this request (main.js tunedRun)
         ...(baseExclude.length ? { excludeProviders: baseExclude } : {}),
+        part: 'module:' + step.module + (step.action === 'write' ? '' : ':check'),   // 「/model 模块2 opus」: this module only (request-tuning.js)
         onExecuted: () => { executed=true; },
         onStart: () => { const cur = active.steps.get(step.step); if (cur) cur.lastActivity = Date.now(); },
         onProgress: text => {
