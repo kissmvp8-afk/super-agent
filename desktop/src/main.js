@@ -885,6 +885,10 @@ async function runAI(id, prompt, options = {}) {
     });
     recentFailures.delete(providers.canonical(id));
     ran = true;
+    if (result && typeof result === 'object') {
+      result.actualProvider = id;
+      result.actualModel = options.model ?? result.model ?? null;
+    }
     return result;
   } catch (error) {
     // DeepSeek and 智谱 run through the same OpenCode program: when that program itself is at fault (cannot start, cannot read its
@@ -1127,6 +1131,8 @@ function registerActions() {
     coolingDown,
     feasibleJob,
     budgetTotals: () => (budget && !budget.error ? budget.totals() : null),
+    swarmSplits: id => (swarmStore ? swarmStore.splits(id) : null),   // 「/swarm 细分 温度」: what the user wants split finer or not (swarm-tree.js)
+    planOnlyFor: id => Boolean(tuningOf(id)?.planOnly),   // /plan on a request: pause at roadmap/framing/setup before auto-running
     projectArchived: folder => Boolean(ideas.archived(projectId(folder))),
     githubToken: () => (github ? github.token() : null),   // 调研层查 GitHub 时没填钥匙就用已登录的账号，免得匿名限流
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
@@ -1548,7 +1554,7 @@ function registerActions() {
   // connected (one writes, another checks). lane: 'auto' (the words alone decide, no AI), 'fast' or 'plan' (what the coordinator
   // judged; its "fast" still has to pass coordinator.fastAllowed). Anything else, or any doubt, keeps the full planning.
   function laneFor(folder, item, text, lane) {
-    if (!lane || lane === 'plan') return 'plan';
+    if (!lane || lane === 'plan' || tuningOf(item.id)?.planOnly) return 'plan';
     const small = lane === 'fast' ? coordinator.fastAllowed(text) : coordinator.smallChange(text);
     if (!small || (item.place && item.place.template !== 'build') || modeFor(folder, item.id)) return 'plan';
     const list = agents();
@@ -2163,7 +2169,9 @@ function registerActions() {
       }
       const res = await coordinatorTurn(project, text, files, floor, ref);
       if (res.created) send('phone:changed', { kind: 'requests', request: res.created.id });
-      return { created: res.created || null, reply: res.reply ? String(res.reply.text || '') : '' };
+      const desktopAuto = res.action && (res.action.auto || res.action.confirm || res.action.choose) && ['settings', 'helpers', 'experts', 'team', 'inventory', 'building', 'topic', 'hands', 'add-floor'].includes(res.action.do);
+      const replyText = res.reply ? String(res.reply.text || '') : '';
+      return { created: res.created || null, reply: desktopAuto ? (replyText + '（此操作需在电脑端确认或打开面板）') : replyText };
     },
     briefFor: (folder, items, office) => folder ? projectBrief(folder, items, false, office) : null,
     backstageFor: folder => folder && building ? building.backstage(folder) : [],   // 幕后, for the phone's chat room
@@ -2901,7 +2909,7 @@ function registerActions() {
         const state = building.research.peek(id);
         return state?.folder === folder ? state : null;
       }, researchRunning: id => building.research.running(id),
-      running: id => Boolean(worker.current(id) || planning.has(id) || building.research.running(id)) });
+      running: id => Boolean(worker.current(id) || planning.has(id) || building.research.running(id) || building.documents.running(id)) });
     const activities = [...activeOfficeSteps, ...building.documentActivity].filter(a => a.folder === folder);
     brief.liveProgress = require('./project-live-progress').liveProgress(planningProgress.list(folder), brief.floors, activities);
     if (enrich) brief.floors=brief.floors.map(view=>building.enrich(folder,floors.find(f=>f.id===view.id),view));
@@ -3255,7 +3263,7 @@ function registerActions() {
         catch (error) { if (!retrying) delete ask.creatingRequest; throw error; }
         const item = await submitRequest(folder, source.text, null, ask.routeFloor, source.text, message);
         request = item.id;
-        slashActions().adopt(folder, item.id);   // /model /effort /plan said with this sentence
+        slashActions().adopt(folder, item.id, message);   // /model /effort /plan said with this sentence
         attachments?.attachFrom(message, request);
         ask.routeAnswered = 'new';
         delete ask.creatingRequest;
@@ -3264,6 +3272,7 @@ function registerActions() {
       } else {
         const candidates = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
         if (!candidates.some(r => r.id === request)) throw new PhoneLinkError(409, '这条需求已经结束，请另起一条新需求');
+        slashActions().adopt(folder, request, message);
         attachments?.attachFrom(message, request);
         projectStore.attachSupplement(folder, request, source);
         await supplyFloor(folder, request, source.text);
@@ -3294,10 +3303,10 @@ function registerActions() {
   });
 
   async function coordinatorTurn(project, text, images, floor = null, ref = null, originalMessage = null) {
-    // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话
+    // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话或直接执行
     const slash = slashCommands.expand(typeof text === 'string' ? text : '');
     if (slash.panel) throw new Error('「/' + slash.command + '」只在电脑上用');
-    // /model /effort /review /status /stop …：主进程直接做（slash-actions.js），不经过 AI 猜意思
+    // /model /effort /review /status /stop /exp /paper /survey /export …：主进程直接做（slash-actions.js）
     if (slash.action) {
       if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
       const attachmentKey = attachments.capture(images);
@@ -3305,11 +3314,12 @@ function registerActions() {
       try {
         projectStore.skipRouteQuestions(project.folder);
         const res = await slashActions().run(project, slash, { floor, images, ref, attachmentKey, raw: String(text).trim() });
-        if (res?.created && slash.action !== 'research') await offerPrep(project, slash.text, res.created).catch(() => {});
+        if (res?.created && !['research', 'survey'].includes(slash.action)) await offerPrep(project, res?.tuned?.strippedText || slash.text, res.created).catch(() => {});
         return res;
       } finally { routing.delete(project.folder); }
     }
     const cleanText = slash.text.trim();
+    if (slash.swarmSplit) return swarmSplitTurn(project, String(text).trim(), floor, slash.swarmSplit);
     if (slash.swarm === 0) return swarmOff(project, String(text).trim(), floor, slash.text);
     if (!cleanText && slash.swarm) return swarmOnHand(project, String(text).trim(), floor, slash);   // 「/swarm 3 分章」: the one on hand
     if (!cleanText) throw new Error(slash.swarm ? '在 /swarm 后面写上要做的事，比如「/swarm 3 把论文写完」' : '请先写下你想做什么');
@@ -3318,9 +3328,20 @@ function registerActions() {
     routing.add(project.folder);
     try {
       projectStore.skipRouteQuestions(project.folder);
-      const before = slash.swarm ? await callIn(project.folder, 'request.list', { all: true }).then(all => all.map(r => r.id), () => null) : null;
+      const before = slash.swarm || slash.modifiers?.length ? await callIn(project.folder, 'request.list', { all: true }).then(all => all.map(r => r.id), () => null) : null;
       const res = await require('./design-chat').run(project.folder, originalMessage,
         () => processTurn(project, cleanText, images, floor, ref, attachmentKey));
+      // 「/plan /model opus 写实验方案」: the modifiers said in front go on the requests this sentence made
+      if (slash.modifiers?.length && before) {
+        const parsedMods = slashActions().parseModifiers(slash.modifiers);
+        if (!parsedMods.error && parsedMods.patches.length) {
+          const after = await callIn(project.folder, 'request.list', { all: true }).catch(() => []);
+          const had = new Set(before);
+          const created = after.map(r => r.id).filter(id => !had.has(id));
+          if (res?.created?.id && !created.includes(res.created.id)) created.push(res.created.id);
+          if (created.length) slashActions().applyPatches(project.folder, created, parsedMods.patches);
+        }
+      }
       if (slash.swarm) await markSwarm(project.folder, slash.swarm, slash.swarmNote, before, floor, res, slash.swarmScope || null)
         .catch(e => swarmSay(project.folder, '没有记下 /swarm：' + (e?.message || e)));
       if (res?.created) await offerPrep(project, cleanText, res.created).catch(() => {});
@@ -3332,6 +3353,14 @@ function registerActions() {
     projectStore, send, hubView: folder => projectHubView(folder), appState, callIn, openForRouting,
     floorFor: (folder, id) => floorFor(folder, id), building, worker, submitRequest, processTurn: (...a) => processTurn(...a),
     tunings: tuningStore, available: () => settings.available || [], runAI, secretOf,
+    settings, habitStore, usage, liveQuota, swarmStore, prState,
+    openArtifact: file => shell.openPath(file),
+    cancelPlanning: async (_folder, request) => {
+      const keys = [...planning.keys()].filter(k => k === request || k.startsWith(request + '\u0000'));
+      for (const k of keys) planning.get(k)?.abort?.();
+      return keys.length > 0;
+    },
+    snoozeTurn: (...a) => snoozeTurn(...a),
     // 预计交付: the same estimate as the project bar (projects:list)
     etaOf: async folder => {
       const raw = await phoneActions.listProjects({ allRooms: true });
@@ -3393,9 +3422,25 @@ function registerActions() {
     const open = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
     const r = open.find(x => !floor || floorFor(folder, x.id) === floor) || null;
     projectStore.appendMessage(folder, { role: 'user', text: said });
+    if (r && slash.modifiers?.length) {   // 「/model opus /swarm 3」: the modifiers go on the same request
+      const parsedMods = slashActions().parseModifiers(slash.modifiers);
+      if (!parsedMods.error) slashActions().applyPatches(folder, [r.id], parsedMods.patches);
+    }
     const reply = r ? await swarmMark(folder, [r.id], slash.swarm, slash.swarmNote, null, slash.swarmScope || null)
       : swarmSay(folder, '没有记下 /swarm：' + (floor ? '这一层' : '项目里') + '现在没有在做的需求。请用「/swarm N 要做的事」写上要做什么');
     return { created: null, hub: await projectHubView(folder), reply, state: appState(), swarm: r ? { n: slash.swarm, requests: 1 } : null };
+  }
+  // 「/swarm 细分 温度」「/swarm 不细分 温度」（swarm-tree.js）: the swarms going on this floor (or in the project) hear it; the next
+  // split (the next chapter, the next research round) follows it. Said where nothing swarms: say so.
+  async function swarmSplitTurn(project, said, floor, split) {
+    const folder = project.folder;
+    const open = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
+    const ids = swarmPlan.offTargets(swarmStore, open.map(r => r.id), floor ? open.filter(r => floorFor(folder, r.id) === floor).map(r => r.id) : null);
+    for (const id of ids) swarmStore.split(id, split.word, split.mode);
+    projectStore.appendMessage(folder, { role: 'user', text: said });
+    const reply = swarmSay(folder, swarmPlan.splitWords(split, ids.length));
+    for (const id of ids) send('floors:changed', { folder, request: id });
+    return { created: null, hub: await projectHubView(folder), reply, state: appState() };
   }
   // 「/swarm off」: back to one thing at a time. Each request sent with /swarm is one swarm (one 实验方向 or piece of work, with its own
   // 协调者). Said to a floor: that floor's swarms; in the project's room: every one. With one swarm it stops; with several, the words
@@ -3706,9 +3751,11 @@ function registerActions() {
     doing.say('正在理解你的意思');
     projectStore.upgrade(project.folder);
     // What used to be buttons on the project page is said to the assistant now (2026-12-02, the user cut ~80% of the buttons).
-    if (!images?.length) {
+    if (!images?.length || /^研究课题[:：]/.test(String(cleanText || '').trim())) {
       const acted = await assistantIntent(project, cleanText, floor);
       if (acted) return acted;
+    }
+    if (!images?.length) {
       const aside = snooze.parse(cleanText);
       if (aside) return snoozeTurn(project, cleanText, aside, floor);
       // 「有什么要我处理的？」: the 待你处理 of this project, one card each with a recommendation, no AI needed (pending-cards.js)

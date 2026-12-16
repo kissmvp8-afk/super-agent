@@ -84,9 +84,13 @@ function parse(text, ctx = {}) {
 
   const head = words.split(/[:：，,]/)[0];   // what comes after the colon is the new floor's goal, not part of the command
   if (RE.addFloor.test(head) && !/模块|功能|按钮|页面/.test(head)) {
-    const before = head;
-    const kind = kindOf(before) || kindOf(words);
-    return { do: 'add-floor', template: kind, goal: goalAfter(words) };
+    const rawGoal = goalAfter(words);
+    const leadMatch = /^([^\s:：，,]{1,12}?)\s+(.+)$/.exec(rawGoal);
+    const kindFromHead = kindOf(head);
+    const kindFromLead = leadMatch ? kindOf(leadMatch[1]) : (rawGoal && rawGoal.length <= 12 ? kindOf(rawGoal) : null);
+    const kind = kindFromHead || kindFromLead || kindOf(words);
+    const goal = !kindFromHead && kindFromLead ? (leadMatch ? leadMatch[2].trim() : '') : rawGoal;
+    return { do: 'add-floor', template: kind, goal };
   }
 
   if (RE.removeFloor.test(words) && /层|楼|\dF/i.test(words) && words.length <= 24 && !/模块|文件|代码|需求|功能/.test(words)) {

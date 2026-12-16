@@ -214,7 +214,9 @@ class FloorStore {
     f.handoff = clean(String(text || '').slice(0, LIMITS.handoff), LIMITS.handoff, '这一层的结论', { allowEmpty: true });
     f.doneAt = Date.now();
     const next = p.floors.slice(p.floors.indexOf(f) + 1).find(x => x.state === 'shell');
-    if (next && !p.floors.some(x => x.state === 'active')) {
+    const otherActive = p.floors.some(x => x.state === 'active' && x.template !== 'ops');
+    const seededReady = Boolean(next?.seed && f.seed && !p.floors.slice(0, p.floors.indexOf(next)).some(x => x.seed && x.state !== 'done'));
+    if (next && (!otherActive || seededReady)) {
       next.state = 'active';
       if (!next.requests.length && (next.goal || f.handoff)) {
         next.relayDraft = relay(f, next);

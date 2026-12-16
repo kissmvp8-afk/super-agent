@@ -1137,7 +1137,16 @@
   // 打 / 弹出命令块（和电脑同一张表 slash-commands.js、同一个 room.js slashPicker）。手机没有白板，/board /pin 这类不列；
   // 换成一句话的（/team 这类）选了就发；其余命令接着弹下一级选项（/model 环节 → 模型、/stop 哪一层…），选到带 send 的那项才发
   if (window.Room?.slashPicker && window.SlashCommands) window.Room.slashPicker(ask, { anchor: $('composer'),
-    commands: () => (viewing ? { match: q => window.SlashCommands.offered(q, { panels: false }), next: window.SlashCommands.next } : null),
+    commands: () => (viewing ? {
+      GROUPS: window.SlashCommands.GROUPS,
+      match: q => window.SlashCommands.offered(q, { panels: false, mobile: true }),
+      offered: (q, opts = {}) => window.SlashCommands.offered(q, { ...opts, panels: false, mobile: true }),
+      next: window.SlashCommands.next,
+    } : null),
+    activeFloor: () => {
+      const id = viewing ? window.Room.parse(ask.value, roomFloors).floor : null;
+      return (id && roomFloors.find(f => f.id === id)?.template) || null;
+    },
     floors: () => window.Room.targets(roomFloors, f => PR.TONE_WORDS[PR.floorTone(f)] || '').filter(t => t.id)
       .map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template, parts: (roomFloors || []).find(f => f.id === t.id)?.steps?.parts || [],
       swarms: ((roomFloors || []).find(f => f.id === t.id)?.steps?.swarms || []).map(x => ({ title: x.title || '', n: x.view?.asked || 0, scope: x.view?.scope || '' })) })),
@@ -1355,13 +1364,14 @@
       $('pill-count').textContent = card?.round == null ? '' : card.round ? '第 ' + card.round + ' 轮' : '基线';
       $('pill-icon').className = 'ring ' + (card?.kind ? 'ask' : card?.status === 'done' ? 'done' : '');
       $('reply').hidden = true;
-      const options = (state?.allowStart ? card?.options || [] : []).map((o, i) => '<button type="button" class="pick" data-experiment="' + i + '">'
+      const options = (state?.allowStart ? card?.options || [] : []).map((o, i) => '<button type="button" class="pick' + (o.stop ? ' hush' : '') + '" data-experiment="' + (o.stop ? 'end' : i) + '">'
         + esc(o.title) + (i === card.recommended ? '（推荐）' : '') + '<small>' + esc(o.what) + '</small></button>').join('');
       const pay = card?.quote && state?.allowStart ? '<button type="button" class="pick" data-experiment="pay">查看本轮费用并决定</button>' : '';
       // the computer's 「按我说的试」 and 「再试一次」 (a line of what was missing may go with it)
       const own = card?.kind === 'choose' && state?.allowStart && online ? '<button type="button" class="pick hush" data-experiment="own">按我说的试…</button>' : '';
       const retry = card?.kind === 'stuck' && state?.allowStart && online ? '<button type="button" class="pick" data-experiment="retry">再试一次</button>' : '';
       const desktop = card?.kind === 'roadmap' ? '请在电脑的研究办公室核对训练机、命令和指标门槛。'
+        : card?.kind === 'collect' ? '这一轮为线下/问卷/湿实验实测，请在电脑的研究办公室录入本轮实测数据。'
         : card?.kind === 'stuck' ? (retry ? '缺资料或路径不对的话，再试时顺手补一句。完整的训练记录在电脑的研究办公室。' : '请在电脑的研究办公室查看训练记录。')
         : card?.kind === 'paid' && !card.quote ? '请先在电脑上补全这台训练机的报价。' : '';
       const liveBlock = card?.live ? '<div class="rs-live-mobile' + (card.live.alert ? ' alert' : '') + '">'
@@ -1370,7 +1380,7 @@
           + Object.entries(card.live.latest).map(([k, v]) => '<span>' + esc(k) + ' ' + esc(typeof v === 'number' ? Number(v.toPrecision(4)) : v) + '</span>').join('') + '</div>' : '')
         + (card.live.alert ? '<p class="rs-live-m-warn">' + esc(card.live.alert.words) + '</p>' : '')
         + '</div>' : '';
-      const stopBtn = card?.live && online ? '<button type="button" class="pick" data-experiment="stop">停下本轮训练止损</button>' : '';
+      const stopBtn = (card?.live || card?.status === 'running') && online ? '<button type="button" class="pick" data-experiment="stop">' + (card?.live ? '停下本轮训练止损' : '停下当前步骤') + '</button>' : '';
       paint($('stream'), '<div class="turn"><div class="me">' + esc(card?.goal || r.text) + '</div><div class="ai"><p>' + esc(r.words)
         + '</p>' + [card?.title, card?.conclusion, card?.stuck, desktop].filter(Boolean).map(w => '<p>' + esc(w) + '</p>').join('')
         + liveBlock
@@ -2151,6 +2161,11 @@
         if (!answer.ok || open !== request || viewing !== project) return;
         return act(() => requestApi('research-choice', { request, version: card.version, option: d.experiment, note: answer.note || '' }, project),
           own ? '已交给研究层' : '好，重新试这一步');
+      }
+      if (d.experiment === 'end') {
+        const answer = await confirmSheet({ title: '到此为止，结束研究层？', words: '会按当前已有轮次冻结快照并结算这一层。', yes: '够了，结束这一层' });
+        if (!answer.ok || open !== request || viewing !== project) return;
+        return act(() => requestApi('research-choice', { request, version: card.version, option: 'end' }, project), '已结束这一研究层');
       }
       const option = d.experiment === 'pay' ? 'pay' : Number(d.experiment);
       if (option === 'pay') {

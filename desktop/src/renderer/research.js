@@ -736,10 +736,11 @@
       root.replaceChildren(...parts);
     }
 
+    let refreshSeq = 0;
     async function refresh() {
       if (!request) return;
-      const want = request;
-      try { const got = await api.researchView(want); if (want !== request) return; v = got; } catch (e) { error = plainError(e); }
+      const want = request, seq = ++refreshSeq;
+      try { const got = await api.researchView(want); if (want !== request || seq !== refreshSeq) return; v = got; } catch (e) { if (seq !== refreshSeq) return; error = plainError(e); }
       if (v && item) v.floorName = item.floorName;
       render();
     }
@@ -751,9 +752,15 @@
         if (!r?.run) return;
         if (typeof chunk === 'string') r.run.tail = chunk;
         if (live) r.run.live = live;
+        const active = document.activeElement;
+        const editing = active && root.contains(active) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName);
+        if (editing && typeof chunk === 'string') {
+          const logEl = root.querySelector('.rs-live pre.log, pre.log');
+          if (logEl) { logEl.textContent = chunk; return; }
+        }
         render();
       },
-      refresh, close() { request = null; item = null; v = null; },
+      refresh, close() { refreshSeq++; request = null; item = null; v = null; },
       get request() { return request; },
     };
   }

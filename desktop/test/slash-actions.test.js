@@ -18,7 +18,7 @@ test('the action commands reach the main process with their words; the phone is 
     assert.ok(slash.COMMANDS.some(c => c.name === name), name);
   assert.ok(slash.offered('').some(c => c.kind === 'panel'));
   assert.ok(!slash.offered('', { panels: false }).some(c => c.kind === 'panel'));
-  assert.deepEqual(slash.COMMANDS.filter(c => c.go).map(c => c.name).sort(), ['rerun', 'review', 'status', 'stop']);
+  assert.deepEqual(slash.COMMANDS.filter(c => c.go).map(c => c.name).sort(), ['help', 'machine', 'report', 'rerun', 'resume', 'review', 'status', 'stop']);
 });
 
 test('/effort and /model read a stage, a level and a model the way people type them', () => {
@@ -209,20 +209,20 @@ test('options come level by level: /model stage → model, /effort stage → lev
     { token: '@3F调研层', label: '3F 调研层', template: 'survey' }];
   const m0 = slash.next('model', '');
   assert.equal(m0.title, '用在哪一环');
-  assert.deepEqual(m0.items.map(x => x.value), ['全部', '规划', '写代码', '检查', '实验', '写稿', '审稿']);
+  assert.deepEqual(m0.items.map(x => x.value), ['全部', '规划', '精读', '写代码', '检查', '实验', '挑毛病', '写稿', '审稿', 'reset']);
   assert.equal(slash.next('model', '写').items.length, 2, '写代码 and 写稿 while 写 is typed');
   assert.equal(slash.next('model', '写代码 ').title, '换成哪个模型');
   assert.deepEqual(slash.next('model', '写代码 op').items.map(x => x.value), ['opus']);
   assert.equal(slash.next('model', '写代码 opus ').items[0].send, true, '就管手上那条 sends at once');
   assert.equal(slash.next('model', '写代码 opus 做登'), null, 'writing the request closes the options');
   assert.equal(slash.next('model', 'opus ').items[0].send, true, 'a model typed first is the whole request');
-  assert.deepEqual(slash.next('effort', '默认 ').items.map(x => x.value), ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(slash.next('effort', '默认 ').items.map(x => x.value), ['low', 'medium', 'high', 'xhigh', 'reset']);
   assert.equal(slash.next('effort', '').items.find(x => x.on).value, '默认');
   assert.equal(slash.next('swarm', '').items.find(x => x.on).value, String(slash.SWARM_DEFAULT));
   assert.ok(slash.next('rerun', '').items.every(x => x.send));
   const stop = slash.next('stop', '', { floors });
   assert.deepEqual(stop.items.map(x => x.at), ['', '@2F研究层', '@1F开发层', '@3F调研层']);
-  assert.deepEqual(slash.next('review', '', { floors }).items.map(x => x.at), ['', '@1F开发层'], 'only floors that have something to review');
+  assert.deepEqual(slash.next('review', '', { floors }).items.map(x => x.at), ['', '@2F研究层', '@1F开发层'], 'floors that have code, roadmap or paper to review');
   assert.equal(slash.next('remember', ''), null, 'free words: no options');
   assert.equal(slash.next('stop', '整个').items[0].title, '整个项目');
   assert.equal(slash.next('stop', '随便写'), null);

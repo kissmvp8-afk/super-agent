@@ -73,25 +73,57 @@ function researchRequests(floors, folder, id) {
   return floors.room(folder, id).filter(item => item.template === 'research')
     .flatMap(item => floors.floor(folder, item.floor)?.requests || []);
 }
-function evidence(floors, folder, id, research) {
+function factKey(info, text) {
+  if (!info || typeof info !== 'object') return 'text:' + text;
+  if (info.type === 'measurement') {
+    if (info.joint) return ['joint', info.joint, info.room ?? '', info.round ?? '', info.key ?? ''].join(':');
+    if (info.scope && String(info.scope).endsWith('消融')) return ['ablation', info.request ?? '', info.scope, info.key ?? ''].join(':');
+    if (info.scope) return ['stat', info.request ?? '', info.round ?? '', info.key ?? '', info.scope].join(':');
+    return ['round', info.request ?? '', info.round ?? '', info.key ?? ''].join(':');
+  }
+  if (info.type === 'threshold') return ['threshold', info.request ?? '', info.key ?? ''].join(':');
+  if (info.type === 'setting') return ['setting', info.request ?? '', info.key ?? ''].join(':');
+  return ['other', info.type ?? '', info.request ?? '', text].join(':');
+}
+function seedFactMap(options = {}) {
+  const map = {};
+  if (options.factMap && typeof options.factMap === 'object') {
+    for (const [k, v] of Object.entries(options.factMap))
+      if (typeof v === 'string' && /^F[1-9]\d*$/.test(v)) map[k] = v;
+  }
+  if (!Object.keys(map).length && options.previousEvidence?.facts && options.previousEvidence?.factInfo) {
+    for (const [id, info] of Object.entries(options.previousEvidence.factInfo)) {
+      if (!/^F[1-9]\d*$/.test(id)) continue;
+      const key = factKey(info, options.previousEvidence.facts[id] || '');
+      if (!map[key]) map[key] = id;
+    }
+  }
+  return map;
+}
+function evidence(floors, folder, id, research, options = {}) {
   const sources = [],
     experiments = [],
     facts = {}, prose = {}, values = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [], methods = [], researchNotes = [];
   const ablations = [], plans = [], settingFacts = [], forkFacts = [];
-  let factNumber = 0;
+  const factMap = seedFactMap(options);
+  let factNumber = Object.values(factMap).reduce((max, fid) => Math.max(max, Number(fid.slice(1)) || 0), 0);
   const many = new Set(researchRequests(floors, folder, id)).size > 1;
   // text is what the writer and the checks read (which experiment, which round, which metric); words, when given, is how the
   // fact reads inside the paper's own sentences, without the room's name or the set-up label (a real run, 2026-12-12, printed
   // 「研究层第 0 轮的default_min_seed_return为 498.2」 in the abstract).
   // value, when given, is how the fact reads inside a chapter written for it (11th CartPole run: every {{F}} spelled out as a whole
   // statement made the prose repeat itself, 「默认组第 2 轮的默认组最低种子回报为 498.2」); the statement goes to the paper's appendix.
+  // factKey / factMap keep a fact's F number stable across rounds and added experiments.
   function addFact(text, info, words, value) {
-    const id = 'F' + (++factNumber);
-    facts[id] = text;
-    if (words && words !== text) prose[id] = words;
-    if (value != null && String(value).trim()) values[id] = String(value).trim();
-    factInfo[id] = info;
-    return id;
+    const key = factKey(info, text);
+    const existing = factMap[key];
+    const fid = existing && !facts[existing] ? existing : 'F' + (++factNumber);
+    factMap[key] = fid;
+    facts[fid] = text;
+    if (words && words !== text) prose[fid] = words;
+    if (value != null && String(value).trim()) values[fid] = String(value).trim();
+    factInfo[fid] = info;
+    return fid;
   }
   for (const item of floors.room(folder, id)) {
     if (item.template === 'survey') {
@@ -127,7 +159,7 @@ function evidence(floors, folder, id, research) {
       if (state.status !== 'done') continue;
       if (state.ablation) plans.push({ req, state, plan: state.ablation });
       const thresholds = state.roadmap?.thresholds || [];
-      const rounds = state.rounds.filter(r=>!r.sharedResult)
+      const rounds = state.rounds.filter(r=>!r.sharedResult && !r.ablationId)
         .filter((r) => r.step === 'decided' && r.data?.controls?.ok !== false && r.critique?.verdict !== 'changes' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
         .map((r) => ({
           n: r.n, imported:r.imported===true, sources:r.sources||[],
@@ -219,7 +251,7 @@ function evidence(floors, folder, id, research) {
       if (Number.isFinite(t.target)) {
         const unit = require('./metric-names').unitOf(t.unit, t.label);
         addFact(t.label+'的验收门槛为 '+t.op+' '+t.target+unit,
-          { type: 'threshold', key: t.key, unit: t.unit, scope: '门槛' }, null, (t.op === '>=' ? '≥' : t.op === '<=' ? '≤' : t.op) + ' ' + t.target + unit);
+          { type: 'threshold', request: exp.request, key: t.key, unit: t.unit, scope: '门槛' }, null, (t.op === '>=' ? '≥' : t.op === '<=' ? '≤' : t.op) + ' ' + t.target + unit);
       }
     }
   for (const reg of registers) {
@@ -253,7 +285,7 @@ function evidence(floors, folder, id, research) {
   }
   for (const [text, info, words, value] of settingFacts) addFact(text, info, words, value);
   for (const [text, info, words, value] of forkFacts) addFact(text, info, words, value);
-  return { sources, experiments, facts, ...(Object.keys(prose).length ? { prose } : {}), values, factInfo, registers, executions, attempts, methods, researchNotes, ablations };
+  return { sources, experiments, facts, ...(Object.keys(prose).length ? { prose } : {}), values, factInfo, factMap, registers, executions, attempts, methods, researchNotes, ablations };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
 const refs = (body) => Array.from(body.matchAll(/\[\[(S[1-9]\d*)\]\]/g), (m) => m[1]);
@@ -429,7 +461,14 @@ const tex = (value) =>
   String(value)
     .replace(/[\\{}$&#%_~^<>]/g, (c) => texChars[c])
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+// A chapter written in small sections (swarm-tree.js mergeBody) has ### / #### headings: they become \subsection / \subsubsection.
 function texBody(body, data, escape = tex, style) {
+  const parts = String(body ?? '').split(/^(#{3,6}[ \t]+[^\n]{1,40})$/m);
+  if (parts.length < 2) return texText(body, data, escape, style);
+  return parts.map((p, i) => (i % 2 ? (p.startsWith('####') ? '\\subsubsection{' : '\\subsection{') + escape(p.replace(/^#+\s+/, '')) + '}'
+    : p.trim() ? texText(p.trim(), data, escape, style) : '')).filter(Boolean).join('\n\n');
+}
+function texText(body, data, escape = tex, style) {
   return snug(body)
     .split(token)
     .map((part) => {

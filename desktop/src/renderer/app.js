@@ -1709,8 +1709,15 @@
       ...(Array.isArray(st.swarms) && st.swarms.length > 1 ? { teams: st.swarms.filter(x => x?.view?.team?.members?.length).map(x => ({ request: x.request, title: x.title || '', current: Boolean(x.current), team: x.view.team })) } : {}),
       steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, value: s.value || '', tag: s.tag || '', who: s.who || '',
         progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null,
-        lane: Number.isInteger(s.swarm) ? s.swarm : 0 })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active', swarmDone: sv?.status === 'done',
-      swarmRun: sv ? [sv.active || 0, sv.limit || sv.asked || 0] : null };
+        lane: Number.isInteger(s.swarm) ? s.swarm : 0,
+        // 层层细分（swarm-tree.js）：小节 / 影响因素 → 方向，白板折叠成摘要、点开逐级展开
+        ...(Array.isArray(s.tree) && s.tree.length ? { tree: s.tree, detail: s.detail || '', ...(s.factor ? { factor: s.factor } : {}), ...(s.best ? { best: true } : {}) } : {}) })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active', swarmDone: sv?.status === 'done',
+      swarmRun: sv ? [sv.active || 0, sv.limit || sv.asked || 0] : null,
+      // 一层几个蜂群（2026-12-16 用户：「如果一层有多个蜂群在跑怎么办」）：每个一组，在看的这条在前；别的那几条带上自己的各路
+      swarmList: (Array.isArray(st.swarms) ? st.swarms : []).filter(x => x && x.view).map(x => ({ request: x.request || '', title: x.title || '', current: Boolean(x.current),
+        scope: x.view.scope || '', live: x.view.status === 'active', run: [x.view.active || 0, x.view.limit || x.view.asked || 0],
+        lanes: x.current ? null : (Array.isArray(x.view.lanes) ? x.view.lanes : []).slice(0, 12).map((l, i) => ({ key: String(i), label: l.label || '', state: l.state || 'todo',
+          detail: l.detail || '', who: l.who || '', ...(l.best ? { best: true } : {}) })) })) };
   }
   // 钉到白板: a small card flies from the message to the 白板 tab and lands there
   function pinToBoard(node, item) {
@@ -7647,6 +7654,11 @@
     floors: () => window.Room.targets(floorsData.floors, floorWord).filter(t => t.id).map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template,
       parts: (floorsData.floors || []).find(f => f.id === t.id)?.steps?.parts || [],
       swarms: ((floorsData.floors || []).find(f => f.id === t.id)?.steps?.swarms || []).map(x => ({ title: x.title || '', n: x.view?.asked || 0, scope: x.view?.scope || '' })) })),   // 模块、章节、研究步骤：/model 模块2
+    activeFloor: () => {
+      const id = state.project ? window.Room.parse(ui.input.value, floorsData.floors).floor : null;
+      return (id && floorsData.floors.find(f => f.id === id)?.template) || null;
+    },
+    available: () => state.available || null,
     onPick: c => {
       if (c.kind === 'panel') { runPanelCommand(c.name); return; }
       if (c.kind !== 'say') return;   // 其余命令留在框里，下面接着弹它的选项，或等你接着写
@@ -7656,7 +7668,7 @@
     },
     onOption: () => { if (!ui.send.disabled) ui.composer.requestSubmit(); } });
   function runPanelCommand(name) {
-    ui.input.value = ui.input.value.replace(/[/／][A-Za-z]+\s*$/, '').replace(/^\s*[/／][A-Za-z]+\s*/, '');
+    ui.input.value = ui.input.value.replace(/(?:^|\s)[/／][A-Za-z]+[\s\S]*$/, '').trim();
     ui.input.dispatchEvent(new Event('input'));
     if (name === 'board') openBoard();
     // /pin：聊天室里最近一条总管或楼层说的话（带 📌 的那条）钉到白板，和点它的 📌 一样
@@ -8495,7 +8507,10 @@
   }
 
   if (api.onCoordinatorChanged) {
-    api.onCoordinatorChanged(() => { loadProjectHub(); });
+    api.onCoordinatorChanged((message) => {
+      if (message?.folder && state.project?.folder && message.folder !== state.project.folder) return;
+      loadProjectHub();
+    });
   }
 
   refresh().catch(error => { ui.error.textContent = plainError(error); });

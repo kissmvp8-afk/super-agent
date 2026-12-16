@@ -20,10 +20,57 @@
   const toneOf = steps => (steps.some(s => s.state === 'stuck') ? 'stuck' : steps.some(s => s.state === 'wait') ? 'wait'
     : steps.some(s => s.state === 'doing') ? 'doing' : steps.length && steps.every(s => s.state === 'done') ? 'done' : 'todo');
   const factsOf = st => (Array.isArray(st?.facts) ? st.facts.filter(f => f && f.v).slice(0, MAX_FACTS) : []);
+  // ---- 层层细分（2026-12-15 用户：「会显得非常拥挤……看看有哪些能折叠。当然，它们需要能被发现、能被看见」）-------------------------------
+  // A step may carry a tree (floor-steps.js: a chapter's small sections, a research round's 影响因素 → 方向). Folded by default into one
+  // line of summary on the step (「3 路 · 2 在跑 · 最好：降温」 and a hairline of progress); a branch with something going on, waiting for
+  // you or stuck opens by itself, a finished one folds; the chevron folds and unfolds by hand (kept in board.fold). More than PILE nodes
+  // under one branch stack into a pile 「+N」 that fans out on a click (board.pile). The best direction and its branch are drawn in gold.
+  const PILE = 4, MAX_FOLDS = 400;
+  const SUB = { rowH: 38, indent: 18, mapIndent: 16 };
+  const LIVE = new Set(['doing', 'wait', 'stuck']);
+  const busyIn = n => LIVE.has(n.state) || (Array.isArray(n.children) && n.children.some(busyIn));
+  // all: 放大到「细节」一档时，没手动收起的分支都打开
+  const isOpen = (key, n, fold, all = false) => (fold && Object.prototype.hasOwnProperty.call(fold, key) ? fold[key] : all || busyIn(n));
+  const treeLeaves = list => (list || []).flatMap(n => (Array.isArray(n.children) && n.children.length ? treeLeaves(n.children) : [n]));
+  const pileState = list => (list.some(x => x.state === 'stuck') ? 'stuck' : list.some(x => x.state === 'wait') ? 'wait' : list.some(x => x.state === 'doing') ? 'doing'
+    : list.every(x => x.state === 'done') ? 'done' : 'todo');
+  // One line for a folded tree: how many ways, how many going, the best so far.
+  function treeSummary(tree) {
+    const all = treeLeaves(tree), going = all.filter(n => n.state === 'doing').length, done = all.filter(n => n.state === 'done').length;
+    const best = all.find(n => n.best);
+    return { text: all.length + ' 路' + (going ? ' · ' + going + ' 在跑' : '') + (done && done < all.length ? ' · ' + done + ' 做完' : done === all.length ? ' · 都做完了' : '')
+      + (best ? ' · 最好：' + best.label : ''), done, total: all.length };
+  }
+  // The rows of a step's tree that are in sight: [{ key, depth, node, parent, open, kids } | { key, depth, pile: N, of, parent, node }].
+  function treeRows(tree, base, opts = {}) {
+    const rows = [];
+    const walk = (list, depth, parentKey) => {
+      const piled = list.length > PILE && !(opts.pile || {})[parentKey];
+      const shown = piled ? list.slice(0, PILE - 1) : list;
+      for (const n of shown) {
+        const key = base + '|' + n.key, kids = Array.isArray(n.children) && n.children.length ? n.children.length : 0;
+        const open = Boolean(kids) && isOpen(key, n, opts.fold, opts.all);
+        rows.push({ key, depth, node: n, parent: parentKey, open, kids });
+        if (open) walk(n.children, depth + 1, key);
+      }
+      if (piled) { const rest = list.slice(shown.length); rows.push({ key: parentKey + '|pile', depth, pile: rest.length, of: parentKey, parent: parentKey, node: { state: pileState(rest), label: rest.map(x => x.label).join('、') } }); }
+    };
+    walk(tree, 1, base);
+    return rows;
+  }
+  // A step's tree, open or not: { open, rows, summary } (rows empty when folded).
+  function stepTree(st, key, opts) {
+    if (!Array.isArray(st?.tree) || !st.tree.length) return null;
+    const open = isOpen(key, { state: st.state, children: st.tree }, opts.fold, opts.all);
+    return { open, rows: open ? treeRows(st.tree, key, opts) : [], summary: treeSummary(st.tree) };
+  }
+  // The floors in sight: one floor when the board is focused on it (双击 a floor; Esc or 「回到全部」 to see them all).
+  const inFocus = (list, focus) => (focus && list.some(f => f.id === focus) ? list.filter(f => f.id === focus) : list);
+
   // Where every node of the 导图 goes (no DOM): { nodes: [{ id, kind: root|floor|leaf|fact|more, x, y, w, state, ... }], edges, width, height }.
   // y is the middle of a node; a floor sits in the middle of its steps, the project in the middle of its floors.
-  function mapLayout(floors, root = {}) {
-    const list = (floors || []).filter(f => f && f.id && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length).slice(0, MAX_MAP_FLOORS);
+  function mapLayout(floors, root = {}, opts = {}) {
+    const list = inFocus((floors || []).filter(f => f && f.id && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length), opts.focus).slice(0, MAX_MAP_FLOORS);
     if (!list.length) return null;
     const xF = MAP.rootW + MAP.gapX, xL = xF + MAP.floorW + MAP.gapX, xT = xL + MAP.leafW + MAP.gapX;
     const nodes = [], edges = [], bands = [];
@@ -37,14 +84,30 @@
       const lastLane = steps.reduce((k, st, i) => (st.lane > 0 ? i : k), -1);
       for (const [i, st] of steps.entries()) {
         if (st.lane > 0 && !steps.slice(0, i).some(x => x.lane > 0)) y += MAP.bandGap;   // room for the band's tag above its first lane
-        const fs = factsOf(st);
-        const lines = 1 + (st.who || (st.state === 'doing' && st.progressLabel) ? 1 : 0) + (st.tag ? 1 : 0);
-        const h = Math.max(MAP.rowH, lines * MAP.lineH + 16, fs.length * MAP.factH + 6) + MAP.gapLeaf;
-        const ly = y + h / 2, state = STATE[st.state] ? st.state : 'todo';
         // key: what a step is called, so the same step is matched across redraws even when one is put in before it (growth, board-motion)
-        const leaf = { id: 'l:' + f.id + ':' + i, key: 'f:' + f.id + '|' + (st.part || st.name), parent: 'f:' + f.id, kind: 'leaf', x: xL, y: ly, w: MAP.leafW, h, state, step: st, floor: f,
-          ...(st.lane > 0 ? { lane: st.lane } : {}) };
+        const lkey = 'f:' + f.id + '|' + (st.part || st.name);
+        const tr = stepTree(st, lkey, opts);
+        const fs = tr && tr.open ? [] : factsOf(st);   // an open tree takes the facts' column (the facts stay in the 详情)
+        const lines = 1 + (st.who || (st.state === 'doing' && st.progressLabel) ? 1 : 0) + (st.tag || tr ? 1 : 0);
+        const h = Math.max(MAP.rowH, lines * MAP.lineH + 16 + (tr ? 6 : 0), fs.length * MAP.factH + 6, tr ? tr.rows.length * SUB.rowH + 6 : 0) + MAP.gapLeaf;
+        const ly = y + h / 2, state = STATE[st.state] ? st.state : 'todo';
+        const leaf = { id: 'l:' + f.id + ':' + i, key: lkey, parent: 'f:' + f.id, kind: 'leaf', x: xL, y: ly, w: MAP.leafW, h, state, step: st, floor: f,
+          ...(st.lane > 0 ? { lane: st.lane } : {}), ...(tr ? { tree: tr } : {}) };
         leaves.push(leaf);
+        if (tr && tr.rows.length) {
+          const top = ly - (tr.rows.length * SUB.rowH) / 2;
+          const at = new Map([[lkey, { x: xL, y: ly, w: MAP.leafW, h }]]);
+          tr.rows.forEach((r, k) => {
+            const ry = top + k * SUB.rowH + SUB.rowH / 2, rx = xT + (r.depth - 1) * SUB.mapIndent, rw = MAP.factW - (r.depth - 1) * SUB.mapIndent;
+            const n = subNode(r, leaf, rx, ry, rw, f, st);
+            nodes.push(n);
+            at.set(r.key, n);
+            const p = at.get(r.parent);
+            edges.push(r.depth === 1 ? { x1: xL + MAP.leafW, y1: ly, x2: rx, y2: ry, state: n.state, thin: true, to: r.key, ...(r.node.best ? { best: true } : {}) }
+              : { d: 'M' + (p.x + 10) + ' ' + (p.y + SUB.rowH / 2 - 8) + ' V' + ry + ' H' + rx, state: n.state, thin: true, sub: true, to: r.key, ...(r.node.best ? { best: true } : {}) });
+          });
+          facts = true;
+        }
         fs.forEach((fact, k) => {
           const fy = ly - ((fs.length - 1) * MAP.factH) / 2 + k * MAP.factH;
           nodes.push({ id: leaf.id + ':' + k, key: leaf.key + '|' + fact.k, parent: leaf.key, kind: 'fact', x: xT, y: fy, w: MAP.factW, state, fact, step: st, floor: f, leaf: leaf.id });
@@ -77,13 +140,20 @@
     for (const [mid, state, id] of mids) edges.push({ x1: MAP.rootW, y1: rootY, x2: xF, y2: mid, state, to: 'f:' + id });
     return { nodes, edges, bands, width: (facts ? xT + MAP.factW : xL + MAP.leafW) + MAP.pad, height };
   }
+  // A node for one row of a step's tree.
+  function subNode(r, leaf, x, y, w, f, st) {
+    const id = 's:' + r.key;
+    if (r.pile) return { id, key: r.key, parent: r.parent, kind: 'pile', x, y, w, h: SUB.rowH - 6, state: r.node.state, pile: r.pile, of: r.of, names: r.node.label, floor: f, depth: r.depth };
+    return { id, key: r.key, parent: r.parent, kind: 'sub', x, y, w, h: SUB.rowH - 6, state: STATE[r.node.state] ? r.node.state : 'todo', node: r.node, open: r.open, kids: r.kids,
+      depth: r.depth, floor: f, step: st, leaf: leaf.id, ...(r.node.best ? { best: true } : {}) };
+  }
   // The main area's 白板 (2026-12-15 用户：「把白板的样式改的好看一些」): the same tree read top-down, like a book's contents —
   // the project as a title plate at the top, each floor a column under it (a chapter), its steps listed down that column on a spine,
   // so a wide main area is filled across and the map stays tall enough to read without zooming out. What a step did is not a column
   // of its own here: its count sits on the step, its pictures open in the 详情 (board-detail.js).
   const COL = { w: 252, gap: 44, rootH: 58, floorH: 66, gapY: 46, indent: 22, rowH: 44, lineH: 17, gapLeaf: 8, pad: 16, bandPad: 8, bandGap: 30, radius: 10 };
-  function columnLayout(floors, root = {}) {
-    const list = (floors || []).filter(f => f && f.id && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length).slice(0, MAX_MAP_FLOORS);
+  function columnLayout(floors, root = {}, opts = {}) {
+    const list = inFocus((floors || []).filter(f => f && f.id && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length), opts.focus).slice(0, MAX_MAP_FLOORS);
     if (!list.length) return null;
     const width = COL.pad * 2 + list.length * COL.w + (list.length - 1) * COL.gap;
     const rootW = Math.min(340, Math.max(220, width * 0.4));
@@ -98,16 +168,34 @@
       const steps = f.steps.steps.slice(0, MAX_LEAVES), more = f.steps.steps.length - steps.length;
       const leaves = [];
       const lx = x + COL.indent, lw = COL.w - COL.indent, spine = x + COL.indent / 2;
+      const subs = [], subEdges = [];
       let y = fb + 14;
       const lastLane = steps.reduce((k, st, i) => (st.lane > 0 ? i : k), -1);
       for (const [i, st] of steps.entries()) {
         if (st.lane > 0 && !steps.slice(0, i).some(z => z.lane > 0)) y += COL.bandGap;
-        const lines = 1 + (st.who || (st.state === 'doing' && st.progressLabel) ? 1 : 0) + (st.tag || factsOf(st).length ? 1 : 0);
-        const h = Math.max(COL.rowH, lines * COL.lineH + 14) + COL.gapLeaf;
+        const lkey = 'f:' + f.id + '|' + (st.part || st.name);
+        const tr = stepTree(st, lkey, opts);
+        const lines = 1 + (st.who || (st.state === 'doing' && st.progressLabel) ? 1 : 0) + (st.tag || factsOf(st).length || tr ? 1 : 0);
+        const h = Math.max(COL.rowH, lines * COL.lineH + 14 + (tr ? 6 : 0)) + COL.gapLeaf;
         const ly = y + h / 2, ls = STATE[st.state] ? st.state : 'todo';
-        leaves.push({ id: 'l:' + f.id + ':' + i, key: 'f:' + f.id + '|' + (st.part || st.name), parent: 'f:' + f.id, kind: 'leaf', x: lx, y: ly, w: lw, h, state: ls, step: st, floor: f,
-          facts: factsOf(st).length, ...(st.lane > 0 ? { lane: st.lane } : {}) });
+        const leaf = { id: 'l:' + f.id + ':' + i, key: lkey, parent: 'f:' + f.id, kind: 'leaf', x: lx, y: ly, w: lw, h, state: ls, step: st, floor: f,
+          facts: factsOf(st).length, ...(st.lane > 0 ? { lane: st.lane } : {}), ...(tr ? { tree: tr } : {}) };
+        leaves.push(leaf);
         y += h;
+        if (tr && tr.rows.length) {   // the tree hangs under its step, each level a little further in, on a thin spine of its own
+          const at = new Map([[lkey, { x: lx, y: ly, h: h - COL.gapLeaf }]]);
+          for (const r of tr.rows) {
+            const ry = y + SUB.rowH / 2, rx = lx + r.depth * SUB.indent, rw = lw - r.depth * SUB.indent;
+            const n = subNode(r, leaf, rx, ry, rw, f, st);
+            subs.push(n);
+            at.set(r.key, n);
+            const p = at.get(r.parent), px = p.x + 10, py = p.y + (p.h || SUB.rowH - 6) / 2;
+            subEdges.push({ d: 'M' + px + ' ' + py + ' V' + (ry - 6) + ' Q' + px + ' ' + ry + ',' + (px + 6) + ' ' + ry + ' H' + rx, state: n.state, thin: true, sub: true, to: r.key,
+              ...(r.node.best ? { best: true } : {}) });
+            y += SUB.rowH;
+          }
+          y += 4;
+        }
         if (i === lastLane) y += COL.bandPad;
       }
       if (more > 0) { leaves.push({ id: 'l:' + f.id + ':more', key: 'f:' + f.id + '|more', parent: 'f:' + f.id, kind: 'more', x: lx, y: y + COL.rowH / 2, w: lw, state: 'todo', more, floor: f }); y += COL.rowH; }
@@ -126,9 +214,184 @@
         edges.push({ d: 'M' + spine + ' ' + fb + ' V' + (l.y - r) + ' Q' + spine + ' ' + l.y + ',' + (spine + r) + ' ' + l.y + ' H' + lx, state: l.state, to: l.key,
           ...(l.lane ? { swarm: true, live: Boolean(f.steps.swarmLive) && l.state === 'doing' } : {}) });
       }
+      nodes.push(...subs); edges.push(...subEdges);
       bottom = Math.max(bottom, y);
     });
     return { nodes, edges, bands, width, height: bottom + COL.pad, columns: true };
+  }
+  // ---- 横向泳道（2026-12-15 用户：「还是太挤了，信息太多看不过来，不够直观……让用户一眼能看出来哪些在干活，哪些在蜂群，
+  // 在做什么，还有什么等待做，还有几步要做」「或许横着来放会好一点」「缩小到一定程度细小模块自动隐藏，放大到一定程度再展示出来」）.
+  // The main area's 白板 reads like a departure board: on top, four big numbers (几层在干活 · 蜂群几路在跑 · 几件等你 · 还剩几步);
+  // under them a row per floor, read left to right in the order of the work: 做完了 → 正在干活 → 等你拍板 → 还要做. Done and
+  // to-do steps are small chips (more than three stack into 「+N」); what is being worked on is a card saying who and what; a swarm is one
+  // framed group in 正在干活 with a cell per lane. How much shows depends on the zoom (semantic zoom, levelOf):
+  //   far  (< 60%)  each floor is one segmented bar (a segment per step, in its state's colour) and the one thing it is on;
+  //   mid           the board above, every branch folded into its one-line summary;
+  //   near (≥ 125%) every branch opens under its card or lane, done and to-do piles fan out.
+  const LANE = { pad: 16, headW: 196, gap: 24, tallyH: 84, labelH: 30, rowGap: 18, rowPad: 10, headH: 64, mini: 34, card: 60, sumH: 20, cell: 54,
+    bandTop: 26, bandPad: 8, pile: 3, trackW: 720, farH: 120, farHeadW: 340, farTally: 160, W: { done: 172, now: 316, wait: 252, todo: 176 }, nearNow: 392 };
+  const COLS = [['done', '做完了'], ['now', '正在干活'], ['wait', '等你拍板'], ['todo', '还要做']];
+  const levelOf = s => (s < 0.6 ? 'far' : s >= 1.25 ? 'near' : 'mid');
+  // how tall a card or a lane comes out: its name, who and how far, the one-line summary of its split, its own setting
+  const cardH = st => 14 + 16 * (1 + (st.who || (st.state === 'doing' && st.progressLabel) ? 1 : 0) + (Array.isArray(st.tree) && st.tree.length ? 1 : 0) + (st.tag ? 1 : 0))
+    + (Array.isArray(st.tree) && st.tree.length ? 8 : 0);
+  const colOf = st => (st.state === 'done' ? 'done' : st.state === 'doing' ? 'now' : st.state === 'wait' || st.state === 'stuck' ? 'wait' : 'todo');
+  // what the whole project is at, counted once for the numbers on top
+  function tallyOf(list) {
+    const steps = list.flatMap(f => f.steps.steps);
+    const working = list.filter(f => f.steps.steps.some(s => s.state === 'doing')).length;
+    const lanes = list.flatMap(f => f.steps.steps.filter(s => s.lane > 0));
+    const others = list.flatMap(f => (Array.isArray(f.steps.swarmList) ? f.steps.swarmList : []).filter(x => !x.current && x.live && Array.isArray(x.lanes)));
+    const swarms = list.reduce((k, f) => k + (f.steps.steps.some(s => s.lane > 0) ? 1 : 0), 0) + others.length;
+    // 在跑的路数和每组蜂群头上写的「3 / 4 路在跑」是同一个数（蜂群自己报的），不是数在做的步骤
+    const running = list.reduce((k, f) => k + (f.steps.swarmLive && Array.isArray(f.steps.swarmRun) ? f.steps.swarmRun[0] || 0 : f.steps.steps.filter(s => s.lane > 0 && s.state === 'doing').length), 0);
+    return { working, floors: list.length, swarms, lanes: running + others.reduce((k, x) => k + (Array.isArray(x.run) ? x.run[0] || 0 : x.lanes.filter(l => l.state === 'doing').length), 0),
+      swarmLanes: lanes.length + others.reduce((k, x) => k + x.lanes.length, 0),
+      wait: steps.filter(s => s.state === 'wait' || s.state === 'stuck').length, left: steps.filter(s => s.state !== 'done').length,
+      done: steps.filter(s => s.state === 'done').length, total: steps.length,
+      waitOn: (steps.find(s => s.state === 'wait' || s.state === 'stuck') || {}).name || '' };
+  }
+  function laneLayout(floors, root = {}, opts = {}) {
+    const level = opts.level || 'mid';
+    const list = inFocus((floors || []).filter(f => f && f.id && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length), opts.focus).slice(0, MAX_MAP_FLOORS);
+    if (!list.length) return null;
+    const near = level === 'near', topY = LANE.pad + LANE.tallyH;
+    const nodes = [], edges = [], bands = [], rows = [];
+    const tally = tallyOf(list);
+    const headX = LANE.pad, firstX = LANE.pad + LANE.headW + LANE.gap;
+    if (level === 'far') {
+      let y = LANE.pad + LANE.farTally;
+      const fx = LANE.pad + LANE.farHeadW + LANE.gap * 2;
+      for (const f of list) {
+        const steps = f.steps.steps, state = toneOf(steps), mid = y + LANE.farH / 2;
+        const on = steps.find(s => s.state === 'wait' || s.state === 'stuck') || steps.find(s => s.state === 'doing') || steps.find(s => s.state === 'todo');
+        rows.push({ y, h: LANE.farH, floor: f });
+        nodes.push({ id: 'f:' + f.id, key: 'f:' + f.id, parent: 'root', kind: 'floor', x: headX, y: mid, w: LANE.farHeadW, state, floor: f, column: true,
+          done: steps.filter(s => s.state === 'done').length, total: steps.length, ...(steps.some(s => s.lane > 0) ? { swarm: steps.filter(s => s.lane > 0).length } : {}) });
+        nodes.push({ id: 't:' + f.id, key: 't:' + f.id, parent: 'f:' + f.id, kind: 'track', x: fx, y: mid, w: LANE.trackW, state, floor: f,
+          segs: steps.map(s => ({ state: STATE[s.state] ? s.state : 'todo', lane: s.lane > 0, name: s.name })), on });
+        y += LANE.farH + LANE.rowGap;
+      }
+      return { nodes, edges, bands, rows, labels: [], tally, level, lanes: true, width: fx + LANE.trackW + LANE.pad, height: y - LANE.rowGap + LANE.pad };
+    }
+    // the columns any floor has something in (an empty one takes no room)
+    const sorted = list.map(f => {
+      const steps = f.steps.steps.slice(0, MAX_LEAVES);
+      const swarmOn = steps.some(s => s.lane > 0 && LIVE.has(s.state));
+      const col = { done: [], now: [], wait: [], todo: [] }, swarm = [];
+      steps.forEach((st, i) => { if (st.lane > 0 && swarmOn) swarm.push([st, i]); else col[colOf(st)].push([st, i]); });
+      // the floor's other swarms that are running (each /swarm request is its own swarm, with its own lanes)
+      const list = Array.isArray(f.steps.swarmList) ? f.steps.swarmList : [];
+      const others = list.filter(x => !x.current && x.live && Array.isArray(x.lanes) && x.lanes.length);
+      return { f, steps, col, swarm, others, many: (swarm.length ? 1 : 0) + others.length, current: list.find(x => x.current) || null,
+        more: f.steps.steps.length - steps.length };
+    });
+    const widthOf = c => (c === 'now' && near ? LANE.nearNow : LANE.W[c]);
+    const present = COLS.filter(([c]) => sorted.some(r => r.col[c].length || (c === 'now' && r.swarm.length) || (c === 'todo' && r.more > 0)));
+    const colX = {};
+    let x = firstX;
+    for (const [c] of present) { colX[c] = x; x += widthOf(c) + LANE.gap; }
+    const width = x - LANE.gap + LANE.pad;
+    const all = list.flatMap(f => f.steps.steps);
+    const labels = present.map(([c, text]) => ({ col: c, x: colX[c], w: widthOf(c), text, n: all.filter(s => colOf(s) === c).length }));
+    let y = topY + LANE.labelH;
+    for (const { f, steps, col, swarm, others, many, current, more } of sorted) {
+      const top = y + LANE.rowPad, placed = [], extra = [];
+      const leafOf = (st, i, c, cx, cy, w, h, more2 = {}) => {
+        const lkey = 'f:' + f.id + '|' + (st.part || st.name);
+        const tr = stepTree(st, lkey, { ...opts, all: near });
+        const leaf = { id: 'l:' + f.id + ':' + i, key: lkey, parent: 'f:' + f.id, kind: 'leaf', x: cx, y: cy, w, h, state: STATE[st.state] ? st.state : 'todo', step: st, floor: f,
+          facts: factsOf(st).length, col: c, ...(st.lane > 0 ? { lane: st.lane } : {}), ...(tr ? { tree: tr } : {}), ...more2 };
+        placed.push([i, leaf]);
+        return leaf;
+      };
+      // the tree under a card or a lane, only at 细节: one row per open branch, each level a little further in
+      const hang = (leaf, x0, w0, yy) => {
+        if (!near || !leaf.tree || !leaf.tree.rows.length) return yy;
+        const at = new Map([[leaf.key, { x: x0, y: leaf.y, h: leaf.h }]]);
+        for (const r of leaf.tree.rows) {
+          const ry = yy + SUB.rowH / 2, rx = x0 + r.depth * SUB.indent, rw = w0 - r.depth * SUB.indent;
+          const n = subNode(r, leaf, rx, ry, rw, f, leaf.step);
+          extra.push(n); at.set(r.key, n);
+          const p = at.get(r.parent), px = p.x + 10, py = p.y + (p.h || SUB.rowH - 6) / 2;
+          edges.push({ d: 'M' + px + ' ' + py + ' V' + (ry - 6) + ' Q' + px + ' ' + ry + ',' + (px + 6) + ' ' + ry + ' H' + rx, state: n.state, thin: true, sub: true, to: r.key,
+            ...(r.node.best ? { best: true } : {}) });
+          yy += SUB.rowH;
+        }
+        return yy + 4;
+      };
+      const ends = [top + LANE.headH];
+      // 做完了 / 还要做: small chips; more than three stack into 「+N」 (the oldest done ones, the farthest to-do ones)
+      for (const c of ['done', 'todo']) {
+        if (!colX[c]) continue;
+        const items = col[c], pk = c + ':' + f.id, w = LANE.W[c];
+        const piled = items.length > LANE.pile && !near && !(opts.pile || {})[pk];
+        const keep = piled ? (c === 'done' ? items.slice(-(LANE.pile - 1)) : items.slice(0, LANE.pile - 1)) : items;
+        const rest = piled ? items.filter(it => !keep.includes(it)) : [];
+        let yy = top;
+        const pile = () => {
+          extra.push({ id: 's:' + pk + '|pile', key: pk + '|pile', parent: 'f:' + f.id, kind: 'pile', x: colX[c], y: yy + LANE.mini / 2, w, h: LANE.mini - 6,
+            state: c === 'done' ? 'done' : 'todo', pile: rest.length, of: pk, names: rest.map(([st]) => st.name).join('、'), floor: f, depth: 1, col: c });
+          yy += LANE.mini;
+        };
+        if (piled && c === 'done') pile();
+        for (const [st, i] of keep) { leafOf(st, i, c, colX[c], yy + LANE.mini / 2, w, LANE.mini - 6, { mini: true }); yy += LANE.mini; }
+        if (piled && c === 'todo') pile();
+        if (c === 'todo' && more > 0) { extra.push({ id: 'l:' + f.id + ':more', key: 'f:' + f.id + '|more', parent: 'f:' + f.id, kind: 'more', x: colX[c], y: yy + LANE.mini / 2, w, state: 'todo', more, floor: f }); yy += LANE.mini; }
+        ends.push(yy);
+      }
+      // 正在干活 / 等你拍板: a card each — what it is, who is on it, how far; a split step adds its one-line summary
+      for (const c of ['now', 'wait']) {
+        if (!colX[c]) continue;
+        const w = widthOf(c);
+        let yy = top;
+        // 蜂群：一个蜂群一组，一路一行；一层几个蜂群就叠几组（在看的这条在前），各自写明是哪一条、几路在跑
+        const group = (n, title, scope, live, run, rows) => {
+          const t0 = yy;
+          yy += LANE.bandTop;
+          const cw = w - LANE.bandPad * 2, cx = colX[c] + LANE.bandPad;
+          rows(cx, cw);
+          yy += LANE.bandPad;
+          bands.push({ id: 'b:' + f.id + ':' + n, x: colX[c], y: t0, w, h: yy - t0, lanes: 0, live, scope, run, roles: [], floor: f, flat: true,
+            index: n, count: many, title });
+          yy += 12;
+        };
+        if (c === 'now' && swarm.length) group(0, current?.title || '', f.steps.swarmScope || '', Boolean(f.steps.swarmLive), f.steps.swarmRun || null, (cx, cw) => {
+          for (const [st, i] of swarm) {
+            const h = cardH(st) + 4;
+            const leaf = leafOf(st, i, colOf(st), cx, yy + h / 2, cw, h - 4, { cell: true });
+            yy = hang(leaf, cx, cw, yy + h);
+          }
+        });
+        if (c === 'now') others.forEach((sw, k) => group(k + 1, sw.title, sw.scope, true, sw.run, (cx, cw) => {
+          for (const l of sw.lanes.filter(x => x.label !== '空闲槽位')) {
+            const r = { key: 'sw:' + f.id + ':' + (sw.request || k) + '|' + l.key, depth: 1, node: l, parent: 'f:' + f.id, open: false, kids: 0 };
+            const h = 14 + 16 * (l.who || l.detail ? 2 : 1) + 4;
+            const n = subNode(r, { id: 'f:' + f.id }, cx, yy + h / 2, cw, f, { name: l.label, state: l.state });
+            extra.push({ ...n, h: h - 4, lane: true, cell: true, col: colOf(l) });
+            yy += h;
+          }
+        }));
+        for (const [st, i] of col[c]) {
+          const h = cardH(st) + 10;
+          const leaf = leafOf(st, i, c, colX[c], yy + h / 2, w, h - 8);
+          yy = hang(leaf, colX[c], w, yy + h);
+        }
+        ends.push(yy);
+      }
+      const h = Math.max(...ends) - y + LANE.rowPad;
+      const state = toneOf(f.steps.steps), hy = top + LANE.headH / 2;
+      rows.push({ y, h, floor: f });
+      nodes.push({ id: 'f:' + f.id, key: 'f:' + f.id, parent: 'root', kind: 'floor', x: headX, y: hy, w: LANE.headW, state, floor: f, column: true,
+        done: f.steps.steps.filter(s => s.state === 'done').length, total: f.steps.steps.length, ...(swarm.length ? { swarm: swarm.length } : {}), ...(many > 1 ? { swarms: many } : {}) });
+      // the thread the row is read along: from the floor to its last column, done part drawn solid
+      edges.push({ d: 'M' + (headX + LANE.headW) + ' ' + hy + ' H' + (width - LANE.pad), state: 'todo', rail: true });
+      if (colX.done && col.done.length) edges.push({ d: 'M' + (headX + LANE.headW) + ' ' + hy + ' H' + colX.done, state: 'done', rail: true });
+      // leaves in the order of the work (the chat's step list, the e2e tests), then the piles and the branches
+      nodes.push(...placed.sort((a, b) => a[0] - b[0]).map(p => p[1]), ...extra);
+      y += h + LANE.rowGap;
+    }
+    return { nodes, edges, bands, rows, labels, tally, level, lanes: true, width, height: y - LANE.rowGap + LANE.pad };
   }
   // A branch: a smooth S from the right edge of one node to the left edge of the next (a column map gives its own path).
   const curve = e => { if (e.d) return e.d; const k = (e.x2 - e.x1) / 2; return 'M' + e.x1 + ' ' + e.y1 + ' C' + (e.x1 + k) + ' ' + e.y1 + ',' + (e.x2 - k) + ' ' + e.y2 + ',' + e.x2 + ' ' + e.y2; };
@@ -142,11 +405,14 @@
     try {
       const v = JSON.parse(store?.getItem(keyOf(folder)) || '{}');
       const view = v.view && Number.isFinite(v.view.s) ? { x: Number(v.view.x) || 0, y: Number(v.view.y) || 0, s: zoomOf(v.view.s) } : null;
-      return { pins: Array.isArray(v.pins) ? v.pins.filter(p => p && typeof p.id === 'string').slice(-MAX_PINS) : [], at: v.at && typeof v.at === 'object' ? v.at : {}, view };
-    } catch { return { pins: [], at: {}, view: null }; }
+      const flags = o => (o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([k, b]) => typeof b === 'boolean' && k.length <= 300).slice(-MAX_FOLDS)) : {});
+      return { pins: Array.isArray(v.pins) ? v.pins.filter(p => p && typeof p.id === 'string').slice(-MAX_PINS) : [], at: v.at && typeof v.at === 'object' ? v.at : {}, view,
+        fold: flags(v.fold), pile: flags(v.pile), focus: typeof v.focus === 'string' ? v.focus : null };
+    } catch { return { pins: [], at: {}, view: null, fold: {}, pile: {}, focus: null }; }
   }
   function save(store, folder, board) {
-    try { store?.setItem(keyOf(folder), JSON.stringify({ pins: board.pins.slice(-MAX_PINS), at: board.at, view: board.view || null })); } catch { /* only a convenience */ }
+    try { store?.setItem(keyOf(folder), JSON.stringify({ pins: board.pins.slice(-MAX_PINS), at: board.at, view: board.view || null,
+      fold: board.fold || {}, pile: board.pile || {}, focus: board.focus || null })); } catch { /* only a convenience */ }
   }
   // a new pin replaces an older one with the same id (pinning twice moves nothing and keeps one card)
   function pin(board, item) {
@@ -238,7 +504,27 @@
       root.style.backgroundSize = (18 * view.s) + 'px ' + (18 * view.s) + 'px';
       root.style.backgroundPosition = Math.round(view.x) + 'px ' + Math.round(view.y) + 'px';
       onZoom(view.s);
+      if (mapOnly) paintLevels();
+      // 语义缩放：跨过一档就换一种画法（概览 / 标准 / 细节），旧的淡出、新的淡入
+      if (mapOnly && shown && levelOf(view.s) !== shown && !relevel) relevel = requestAnimationFrame(() => { relevel = 0; if (root.isConnected) { shifting = true; render(); } });
     }
+    let shown = null, relevel = 0, shifting = false;
+    const levels = el('div', 'wb-levels');
+    levels.setAttribute('role', 'group');
+    levels.setAttribute('aria-label', '看多细：滚轮缩放也能换');
+    for (const [lv, word, s, tip] of [['far', '概览', 0.5, '每层一条进度条'], ['mid', '标准', 0.9, '每一步、每个蜂群'], ['near', '细节', 1.4, '展开每一路的分支']]) {
+      const b = el('button', 'wb-level', word);
+      b.type = 'button'; b.dataset.level = lv; b.title = tip + '（滚轮缩放到这一档也会换）';
+      b.addEventListener('pointerdown', e => e.stopPropagation());
+      // a jump between 档 keeps the board's top-left corner where it is (the reading starts there), then lines it up from the top
+      b.addEventListener('click', () => { const r = root.getBoundingClientRect(); zoomAt(s, r.left, r.top); view = { ...view, x: Math.min(view.x, 28), y: 28 }; paint(); keepView(); });
+      levels.append(b);
+    }
+    function paintLevels() {
+      const lv = levelOf(view.s);
+      for (const b of levels.children) { b.classList.toggle('is-on', b.dataset.level === lv); b.setAttribute('aria-pressed', String(b.dataset.level === lv)); }
+    }
+    if (mapOnly) root.append(levels);
     let keepTimer = null;
     function keepView() { clearTimeout(keepTimer); keepTimer = setTimeout(() => { board = { ...board, view }; save(store, folder, board); }, 250); }
     function zoomAt(next, cx, cy) {   // zoom around a point of the window (the pointer, or the middle)
@@ -256,15 +542,16 @@
       const r = root.getBoundingClientRect(), pad = mapOnly ? 28 : 48;
       const sw = (r.width - pad * 2) / Math.max(1, x1 - x0), sh = (r.height - pad * 2) / Math.max(1, y1 - y0);
       // the main area's map: across first, and never so small it cannot be read (a long one scrolls down instead)
-      const s = zoomOf(mapOnly ? Math.min(1.1, sw, Math.max(sh, Math.min(sw, 0.8))) : Math.min(1.25, sw, sh));
+      // 主区的白板「全部看见」停在「标准」一档（不小于 0.62）：一层层、一步步都在；更小的概览要自己缩或点「概览」
+      const s = zoomOf(mapOnly ? Math.max(0.62, Math.min(1.1, sw, Math.max(sh, Math.min(sw, 0.8)))) : Math.min(1.25, sw, sh));
       const tall = (y1 - y0) * s > r.height - pad * 2;
-      view = { x: (r.width - (x1 - x0) * s) / 2 - x0 * s, y: tall || mapOnly ? pad - y0 * s : (r.height - (y1 - y0) * s) / 2 - y0 * s, s };   // the main area's map reads from the top
+      const wide = (x1 - x0) * s > r.width - pad * 2;   // a board wider than the area starts at its left edge, where each row is named
+      view = { x: wide && mapOnly ? pad - x0 * s : (r.width - (x1 - x0) * s) / 2 - x0 * s, y: tall || mapOnly ? pad - y0 * s : (r.height - (y1 - y0) * s) / 2 - y0 * s, s };   // the main area's map reads from the top
       paint(); keepView();
     }
     root.addEventListener('wheel', e => {
       e.preventDefault();
-      // the main area's map scrolls like a page (a pinch or ⌘/Ctrl zooms); the full-window board zooms on the wheel
-      if (mapOnly && !e.ctrlKey && !e.metaKey) { view = { ...view, x: view.x - e.deltaX, y: view.y - e.deltaY }; paint(); keepView(); return; }
+      // 滚轮缩放（2026-12-15 用户）：主区和铺满的白板一样，滚轮围着指针放大缩小；横向滑动是平移
       if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) zoomAt(view.s * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY);
       else { view = { ...view, x: view.x - e.deltaX }; paint(); keepView(); }
     }, { passive: false });
@@ -296,11 +583,12 @@
     detail.addEventListener('wheel', e => e.stopPropagation());   // and its own scroll is not a zoom
     root.append(detail);
     function mindMap() {
-      // 2026-12-16 用户选「改回横向导图」：主区也用横着长的导图（项目在左，层、步骤、细节往右长），和全屏白板一样；
-      // columnLayout（书目录式竖排）先留着，不再用
-      const lay = mapLayout(live.floors, live.root || {});
+      // 主区（mapOnly）用横向泳道（PR 314，用户在「层层细分」讨论串要的横向、一眼看清），全屏白板用横着长的导图；
+      // columnLayout（书目录式竖排，PR 310）留着不用
+      shown = levelOf(view.s);
+      const lay = (mapOnly ? laneLayout : mapLayout)(live.floors, live.root || {}, { fold: board.fold || {}, pile: board.pile || {}, focus: board.focus || null, level: shown });
       if (!lay) return null;
-      const box = el('div', 'wb-map' + (lay.columns ? ' is-columns' : ''));
+      const box = el('div', 'wb-map' + (lay.columns ? ' is-columns' : '') + (lay.lanes ? ' is-lanes lv-' + lay.level : ''));
       box.style.left = MAP.pad + 'px'; box.style.top = MAP.pad + 'px';
       box.style.width = lay.width + 'px'; box.style.height = lay.height + 'px';
       const NS = 'http://www.w3.org/2000/svg';
@@ -312,14 +600,42 @@
         const path = document.createElementNS(NS, 'path');
         path.setAttribute('d', curve(e));
         if (e.to) path.dataset.to = e.to;
-        path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : ''));
+        path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : ''));
         svg.append(path);
+      }
+      for (const r of lay.rows || []) {   // 泳道：每层一行，底下一条浅色的道
+        const z = el('div', 'wb-row t-' + (r.floor.template || 'build'));
+        z.style.top = r.y + 'px'; z.style.height = r.h + 'px'; z.style.width = lay.width + 'px';
+        box.append(z);
+      }
+      if (lay.tally) box.append(tallyStrip(lay));
+      for (const l of lay.labels || []) {
+        const z = el('div', 'wb-col-label c-' + l.col);
+        z.style.left = l.x + 'px'; z.style.top = (LANE.pad + LANE.tallyH) + 'px'; z.style.width = l.w + 'px';
+        z.append(el('span', null, l.text), el('b', null, String(l.n)));
+        box.append(z);
       }
       for (const band of lay.bands || []) {   // behind the lines and the nodes
         const z = el('div', 'wb-band' + (band.live ? ' live' : ''));
         z.dataset.floor = 'f:' + band.floor.id;
         z.style.left = band.x + 'px'; z.style.top = band.y + 'px'; z.style.width = band.w + 'px'; z.style.height = band.h + 'px';
-        const [, cap] = band.run || [0, 0];
+        const [on, cap] = band.run || [0, 0];
+        if (band.flat) {   // 横向泳道里的一组：左边「蜂群 ①「是哪一条」· 怎么分」，右边一排小格「3 / 4 路在跑」
+          const head = el('span', 'wb-swarm-head');
+          const name = el('span', 'wb-swarm-name');
+          name.append(el('b', null, '蜂群' + (band.count > 1 ? ' ' + '①②③④⑤⑥'[band.index] : '')), ...(band.title ? [el('span', 'wb-swarm-title', '「' + band.title + '」')] : []),
+            ...(band.scope ? [el('span', 'wb-swarm-scope', band.scope)] : []));
+          const run = el('span', 'wb-swarm-run');
+          const pips = el('span', 'wb-swarm-pips');
+          for (let i = 0; i < Math.min(cap, 8); i++) pips.append(el('i', i < on ? 'on' : ''));
+          run.append(pips, el('span', null, band.live && cap ? on + ' / ' + cap + ' 路在跑' : band.done ? '蜂群完成' : '待命'));
+          head.append(name, run);
+          z.append(head);
+          z.classList.add('is-flat');
+          z.title = (band.title ? '「' + band.title + '」' : '这条需求') + '的蜂群' + (cap ? '，最多 ' + cap + ' 路同时' : '') + '；一路一行，亮着的在跑';
+          box.append(z);
+          continue;
+        }
         z.append(el('span', 'wb-band-tag', bandTag(band)));
         // 蜂群分工（swarm-team.js）：框右上角一排小头像，协调者在前（听本层的），再是执行者、检查者
         const crewOf = teamOf(band.floor);
@@ -341,6 +657,28 @@
       box._layout = lay;
       return box;
     }
+    // the four numbers on top: what the whole project is at, before reading a single card
+    function tallyStrip(lay) {
+      const t = lay.tally, strip = el('div', 'wb-tally');
+      strip.style.left = LANE.pad + 'px'; strip.style.top = LANE.pad + 'px'; strip.style.width = (lay.width - LANE.pad * 2) + 'px';
+      const items = [
+        ['doing', t.working, '层在干活', t.floors > 1 ? '共 ' + t.floors + ' 层' : ''],
+        ...(t.swarmLanes ? [['swarm', t.lanes, '路蜂群在跑', (t.swarms > 1 ? t.swarms + ' 个蜂群 · ' : '') + '共 ' + t.swarmLanes + ' 路']] : []),
+        ['wait', t.wait, '件等你', t.wait ? t.waitOn + (t.wait > 1 ? ' 等' : '') : '没有要你管的'],
+        ['todo', t.left, '步还没做完', '已做完 ' + t.done + ' / ' + t.total],
+      ];
+      for (const [k, num, word, sub] of items) {
+        const it = el('div', 'wb-tally-item k-' + k + (num ? ' on' : ''));
+        const big = el('span', 'wb-tally-num', String(num));
+        if (k === 'swarm' && num) { const dots = el('span', 'wb-tally-dots'); for (let i = 0; i < Math.min(num, 8); i++) dots.append(el('i')); big.append(dots); }
+        it.append(big, el('span', 'wb-tally-word', word), el('span', 'wb-tally-sub', sub));
+        strip.append(it);
+      }
+      const bar = el('span', 'wb-tally-bar');
+      bar.style.setProperty('--p', String(t.total ? t.done / t.total : 0));
+      strip.append(bar);
+      return strip;
+    }
     function mapNode(n) {
       const b = el('button', 'wb-node k-' + n.kind + ' ' + n.state + (n.floor ? ' t-' + (n.floor.template || 'build') : '') + (opened === n.id ? ' is-open' : '') + (n.swarm ? ' is-swarm' : '') + (n.swarm && n.floor.steps.swarmLive ? ' live' : ''));
       b.type = 'button';
@@ -357,12 +695,35 @@
           bar.style.setProperty('--p', String(n.total ? n.done / n.total : 0));
           b.append(bar);
         }
-        if (n.floor.steps.swarmShort) b.append(el('span', 'wb-node-swarm' + (n.floor.steps.swarmLive ? ' live' : ''), n.floor.steps.swarmShort));
-        if (swarmsOf(n.floor).length > 1) b.append(el('span', 'wb-node-swarm', '共 ' + swarmsOf(n.floor).length + ' 个蜂群，各有协调者'));
+        if (n.swarms > 1) b.append(el('span', 'wb-node-swarm many live', n.swarms + ' 个蜂群在跑'));   // 横向泳道：一层几个蜂群，各自在「正在干活」里一组
+        else {
+          if (n.floor.steps.swarmShort) b.append(el('span', 'wb-node-swarm' + (n.floor.steps.swarmLive ? ' live' : ''), n.floor.steps.swarmShort));
+          if (swarmsOf(n.floor).length > 1) b.append(el('span', 'wb-node-swarm', '共 ' + swarmsOf(n.floor).length + ' 个蜂群，各有协调者'));
+        }
         if (n.floor.steps.swarmShort && !mapHasBand(n.floor)) {   // no 蜂群框 to carry the avatars: they go on the floor
           const crew = teamOf(n.floor);
           if (crew.length) { const row = el('span', 'wb-node-team'); for (const m of crew.slice(0, 8)) row.append(avatar(m)); b.append(row); }
         }
+      } else if (n.kind === 'sub') {
+        const x = n.node;
+        if (n.cell) b.classList.add('is-cell', 'c-' + n.col);
+        b.classList.add('d-' + n.depth);
+        if (n.best) b.classList.add('is-best');
+        if (n.kids) b.append(fold(n.key, n.open, n.kids));
+        else b.append(el('span', 'wb-node-dot'));
+        b.append(el('span', 'wb-node-name', x.label));
+        const sub = [x.who, x.detail].filter(Boolean).join(' · ');
+        if (sub) b.append(el('span', 'wb-sub-detail', sub));
+        if (n.best) b.append(el('span', 'wb-best', x.chosen ? '采用' : '最好'));
+      } else if (n.kind === 'pile') {
+        b.append(el('span', 'wb-pile-cards'), el('span', 'wb-node-name', '+' + n.pile + ' 个'), el('span', 'wb-sub-detail', n.names));
+        b.title = '还有 ' + n.pile + ' 个：' + n.names + '。点一下全部展开';
+      } else if (n.kind === 'track') {   // 概览：一层一条分段的条，一段一步；后面一句话：它在做什么
+        const bar = el('span', 'wb-track');
+        for (const g of n.segs) { const seg = el('i', g.state + (g.lane ? ' lane' : '')); seg.title = g.name + '：' + STATE[g.state]; bar.append(seg); }
+        const on = n.on;
+        b.append(bar, el('span', 'wb-node-name wb-track-on', on ? (on.state === 'doing' ? '在做 · ' : on.state === 'todo' ? '下一步 · ' : '等你 · ') + on.name : '都做完了'));
+        b.title = '点一下放大看这一层';
       } else if (n.kind === 'more') {
         b.append(el('span', 'wb-node-name', '还有 ' + n.more + ' 步'));
         b.disabled = true;
@@ -370,6 +731,9 @@
         b.append(el('span', 'wb-fact-k', n.fact.k || ''), el('span', 'wb-fact-v', n.fact.v));
       } else {
         const st = n.step;
+        if (n.mini) b.classList.add('is-mini');
+        if (n.cell) b.classList.add('is-cell');
+        if (n.col) b.classList.add('c-' + n.col);
         const m = memberOf(n.floor, st);
         b.append(m ? avatar(m) : el('span', 'wb-node-dot'), el('span', 'wb-node-name', st.name));
         if (n.lane) {
@@ -379,6 +743,14 @@
         }
         const sub = [st.who, st.state === 'doing' && st.progressLabel ? st.progressLabel : ''].filter(Boolean).join(' · ');
         if (sub) b.append(el('span', 'wb-node-sub', sub));
+        if (n.tree) {   // a step split up: one line of summary, a hairline of progress, and the chevron that unfolds it
+          const t = el('span', 'wb-tree-sum');
+          t.append(fold(n.key, n.tree.open, n.tree.summary.total), el('span', 'wb-tree-text', n.tree.summary.text));
+          const bar = el('span', 'wb-tree-bar');
+          bar.style.setProperty('--p', String(n.tree.summary.total ? n.tree.summary.done / n.tree.summary.total : 0));
+          t.append(bar);
+          b.append(t);
+        }
         if (st.tag || n.facts) {
           const tags = el('span', 'wb-node-tags');
           if (n.facts) tags.append(el('span', 'wb-node-facts', n.facts + ' 条细节'));
@@ -386,16 +758,62 @@
           b.append(tags);
         }
       }
-      b.setAttribute('aria-label', b.textContent + (n.kind === 'leaf' ? '，' + STATE[n.state] : '') + '，点开看详情');
+      b.setAttribute('aria-label', b.textContent + (n.kind === 'leaf' || n.kind === 'sub' ? '，' + STATE[n.state] : '') + (n.kind === 'pile' ? '，点开全部展开' : '，点开看详情'));
       b.setAttribute('aria-expanded', String(opened === n.id));
       if (n.kind !== 'more') {
         b.addEventListener('pointerdown', e => e.stopPropagation());   // a click on a node is not a pan of the board
-        b.addEventListener('click', e => { e.stopPropagation(); toggle(n, b); });
+        b.addEventListener('click', e => {
+          e.stopPropagation();
+          const chev = e.target.closest('.wb-fold');
+          if (chev) { setFold(chev.dataset.key, chev.getAttribute('aria-expanded') !== 'true'); return; }
+          if (n.kind === 'track') { zoomAt(0.9, e.clientX, e.clientY); return; }
+          if (n.kind === 'pile') { board = { ...board, pile: { ...(board.pile || {}), [n.of]: true } }; save(store, folder, board); render(); return; }
+          toggle(n, b);
+        });
+        if (n.kind === 'floor') b.addEventListener('dblclick', e => { e.stopPropagation(); setFocus(board.focus === n.floor.id ? null : n.floor.id); });
       }
       return b;
     }
+    // the chevron of a branch: ▸ folded, ▾ open (a span, the node itself is the button)
+    function fold(key, open, count) {
+      const c = el('span', 'wb-fold' + (open ? ' is-open' : ''));
+      c.dataset.key = key;
+      c.setAttribute('role', 'button');
+      c.setAttribute('aria-expanded', String(Boolean(open)));
+      c.title = open ? '收起' : '展开 ' + count + ' 项';
+      return c;
+    }
+    function setFold(key, open) {
+      if (!key) return;
+      board = { ...board, fold: { ...(board.fold || {}), [key]: open } };
+      if (!open) for (const k of Object.keys(board.pile || {})) if (k.startsWith(key)) { board.pile = { ...board.pile }; delete board.pile[k]; }   // a fold puts its piles back
+      save(store, folder, board);
+      render();
+    }
+    // 聚焦：只看一层（双击层，或详情里的「只看这一层」）；Esc 或「回到全部」回来
+    const focusChip = el('div', 'wb-focus');
+    focusChip.hidden = true;
+    root.append(focusChip);
+    function setFocus(id) {
+      board = { ...board, focus: id || null };
+      save(store, folder, board);
+      close();
+      render();
+      requestAnimationFrame(() => root.isConnected && fit());
+    }
+    function paintFocus() {
+      const f = board.focus && (live.floors || []).find(x => x.id === board.focus);
+      focusChip.hidden = !f;
+      if (!f) return;
+      const back = el('button', 'wb-focus-back', '回到全部');
+      back.type = 'button';
+      back.addEventListener('click', () => setFocus(null));
+      back.addEventListener('pointerdown', e => e.stopPropagation());
+      focusChip.replaceChildren(el('span', null, '只看「' + f.name + '」'), back);
+    }
+    root.addEventListener('keydown', e => { if (e.key === 'Escape' && detail.hidden && board.focus) { setFocus(null); e.stopPropagation(); } });
     function toggle(n, b) {
-      const target = n.kind === 'fact' ? n.leaf : n.id;   // a fact opens its step's 详情
+      const target = n.kind === 'fact' ? n.leaf : n.id;   // a fact opens its step's 详情 (a row of a tree opens its own)
       if (opened === target) { close(); return; }
       opened = target;
       const nb = canvas.querySelector('.wb-node[data-node="' + CSS.escape(target) + '"]') || b;
@@ -420,6 +838,11 @@
       acts.prepend(go);
     }
     function showDetail(n, b) {
+      // a row of a step's tree reads like a step of its own: its name, who, where it stands, what it holds
+      if (n.kind === 'sub') {
+        const x = n.node;
+        n = { ...n, kind: 'leaf', sub: n, step: { name: x.label, state: n.state, who: x.who, progressLabel: x.detail, facts: Array.isArray(x.facts) ? x.facts : [], tree: x.children, best: x.best } };
+      }
       const head = el('header', 'wb-detail-head');
       const x = el('button', 'wb-card-act');
       x.type = 'button'; x.title = '关上'; x.setAttribute('aria-label', '关上详情');
@@ -453,6 +876,18 @@
             acts.append(go);
           }
         }
+        // 层层细分：再分细一点，或收回去不再分（写进聊天框「@层 /swarm 细分 温度」，你按发送才算）
+        const splittable = n.sub || Array.isArray(n.step.tree) || (n.floor.steps.swarm && /^chapter:/.test(n.step.part || ''));
+        const word = n.sub ? n.step.name : n.step.factor || (splittable ? String(n.step.name).replace(/^(?:写|试)「|」.*$/g, '') : '');
+        if (word && typeof onCommand === 'function' && splittable) {
+          for (const [label, verb] of [['再细分', '细分'], ['不再细分', '不细分']]) {
+            const go = el('button', 'wb-detail-go is-split', label);
+            go.type = 'button';
+            go.title = '写进聊天框：/swarm ' + verb + ' ' + word + '，下一次拆分（下一章、下一轮）起生效';
+            go.addEventListener('click', () => onCommand((n.floor.token ? n.floor.token + ' ' : '') + '/swarm ' + verb + ' ' + word));
+            acts.append(go);
+          }
+        }
         requestAct(acts, n.floor.steps.request, n.state === 'wait' || n.state === 'stuck' ? '去处理' : '在聊天里看');
         if (acts.childElementCount) body.append(acts);
       }
@@ -469,6 +904,8 @@
         body.classList.add('wb-detail-body');
         // 蜂群分工：每个蜂群一张小树，层（上级）→ 协调者 → 执行者、检查者（swarm-team.js）
         if (n.kind === 'floor') for (const [k, sw] of swarmsOf(n.floor).entries()) { const c = teamCard(n.floor, k, sw); if (c) body.append(c[1]); }
+        const branches = branchList(n);
+        if (branches) body.append(branches);
         if (acts) body.append(acts);
       }
       if (n.kind === 'floor') head.prepend(el('span', 'wb-detail-state ' + n.state, STATE[n.state] || ''));
@@ -484,6 +921,30 @@
       const left = nb.right + 12 + w < r.right ? nb.right - r.left + 12 : Math.max(8, nb.left - r.left - w - 12);
       detail.style.left = left + 'px';
       detail.style.top = Math.max(8, Math.min(nb.top - r.top - 8, r.height - Math.min(detail.offsetHeight || 320, r.height - 16) - 8)) + 'px';
+    }
+    // the branches under a step or a row of its tree: each with its state and what it is at; the best one in gold. A click opens it on
+    // the 导图 (unfolding its branch) and shows its own 详情.
+    function branchList(n) {
+      const list = n.kind === 'leaf' && Array.isArray(n.step?.tree) ? n.step.tree : null;
+      if (!list || !list.length) return null;
+      const base = n.sub ? n.sub.key : n.key;
+      const box = el('section', 'wb-branches');
+      box.append(el('h4', null, '分成了 ' + list.length + ' 支'));
+      for (const x of list) {
+        const r = el('button', 'wb-branch ' + (STATE[x.state] ? x.state : 'todo') + (x.best ? ' is-best' : ''));
+        r.type = 'button';
+        r.append(el('span', 'wb-node-dot'), el('span', 'wb-branch-name', x.label), el('span', 'wb-branch-sub', [x.who, x.detail].filter(Boolean).join(' · ') || STATE[x.state] || ''));
+        if (Array.isArray(x.children) && x.children.length) r.append(el('span', 'wb-branch-more', x.children.length + ' 支'));
+        r.addEventListener('click', () => {
+          const key = base + '|' + x.key;
+          board = { ...board, fold: { ...(board.fold || {}), [base]: true } };
+          save(store, folder, board);
+          opened = 's:' + key;
+          render();
+        });
+        box.append(r);
+      }
+      return box;
     }
     root.addEventListener('keydown', e => { if (e.key === 'Escape' && !detail.hidden) { close(); e.stopPropagation(); } }, true);
     root.addEventListener('pointerdown', e => { if (!detail.hidden && !e.target.closest('.wb-detail, .wb-node')) close(); });
@@ -587,7 +1048,8 @@
       seenFolder = folder;
       const bandsSeen = lastBands;
       lastBands = new Set([...map.querySelectorAll('.wb-band')].map(z => z.dataset.floor));
-      if (calm) return;
+      if (calm) { shifting = false; return; }
+      if (shifting) { shifting = false; map.animate([{ opacity: 0, scale: 0.985 }, { opacity: 1, scale: 1 }], { duration: M.ms('base'), easing: M.ease('out') }); return; }
       // something grew where it can't be seen: the view eases out to take it in (only on the main area's map, which has nothing else)
       if (!first && mapOnly) {
         const r = root.getBoundingClientRect();
@@ -631,6 +1093,7 @@
     function render() {
       if (dragging) { stale = true; return; }
       const map = mindMap();
+      paintFocus();
       if (mapOnly) {
         canvas.replaceChildren(...(map ? [map] : [el('p', 'wb-empty', '各层开工后，这里会长出每一层、每一步。')]));
         if (map) grow(map); else fitted = false;   // the next map that grows gets fitted again
@@ -693,7 +1156,7 @@
     return '蜂群' + (band.scope ? ' · ' + band.scope : '') + ' · ' + (band.live && cap ? on + ' / ' + cap + ' 路同时在跑' : cap ? cap + ' 路待命' : band.lanes + ' 项');
   }
 
-  const api = { columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout, bandTag };
+  const api = { laneLayout, levelOf, tallyOf, treeRows, treeSummary, stepTree, columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout, bandTag };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Board = api;
 })();

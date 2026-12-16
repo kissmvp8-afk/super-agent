@@ -304,10 +304,22 @@ function documentView(d) {
     relay: last ? { step: words(last.step, 40), from: last.from || null, to: last.to || null, reason: words(last.reason, 160), count: relays.length } : null,
     advice: (Array.isArray(d.advice) ? d.advice : []).slice(0, 6).map(a => words(a, 300)),
     notes: (Array.isArray(d.userNotes) ? d.userNotes : []).slice(-6).reverse().map(n => ({ note: words(n.note, 400), files: Array.isArray(n.files) ? n.files.length : 0 })),
-    paper: d.paper && Array.isArray(d.paper.sections) ? { title: words(d.paper.title, 200), sections: d.paper.sections.map(c => ({
-      title: words(c.title, 120), body: c.body ? body(c.body) : '', author: c.author || null, reviewer: c.reviewer || null, relayed: Boolean(c.relayed),
-      proof: Boolean(c.proof?.decision && c.proof.decision !== 'ALLOW'),
-    })) } : null,
+    paper: d.paper && Array.isArray(d.paper.sections) ? { title: words(d.paper.title, 200), sections: d.paper.sections.map(c => {
+      const full = c.body ? String(c.body).replace(/\{\{(F\d+)\}\}/g, (_, id) => facts[id] ?? id).replace(/\[\[(S\d+)\]\]/g, '[$1]') : '';
+      return {
+        title: words(c.title, 120), body: full ? body(c.body) : '', ...(full.length > 6000 ? { truncated: true } : {}),
+        author: c.author || null, reviewer: c.reviewer || null, relayed: Boolean(c.relayed),
+        proof: Boolean(c.proof?.decision && c.proof.decision !== 'ALLOW'),
+      };
+    }),
+    ...(d.paper.mockReview ? { mockReview: { status: String(d.paper.mockReview.status || ''), decision: words(d.paper.mockReview.decision || d.paper.mockReview.editor?.decision || '', 80),
+      comments: Array.isArray(d.paper.mockReview.comments) ? d.paper.mockReview.comments.length : 0 } } : {}),
+    ...(d.paper.rebuttal ? { rebuttal: { total: (d.paper.rebuttal.items || []).length,
+      done: (d.paper.rebuttal.items || []).filter(i => i.status === 'done').length } } : {}),
+    } : null,
+    ...(d.field ? { field: { stage: String(d.field.stage || ''), verdict: String(d.field.verdict || ''),
+      papers: Array.isArray(d.field.notes) ? d.field.notes.length : Number(d.field.papers || 0),
+      reason: words(d.field.reason || '', 300) } } : {}),
     tickets: (Array.isArray(d.waitingTickets) ? d.waitingTickets : []).slice(0, 8).map(t => ({
       id: String(t.id), to: String(t.to || ''), toName: words(t.toName, 40), text: words(t.text, 600), decision: words(t.decision, 300),
       ...(t.needsUser ? { needsUser: true } : {}), ...(t.needsDetail ? { needsDetail: true } : {}), ...(t.needsMaterial ? { needsMaterial: true } : {}),
@@ -702,6 +714,12 @@ class PhoneLink {
 
   // Something changed on the computer (work:event, outline:progress, a new request): tell every phone to refresh what it shows.
   // Planning reports progress many times a second: the pushes are coalesced, at most one a second (the phone reloads on each).
+  _safeWrite(stream, line) {
+    if (!stream || stream.destroyed || stream.writableEnded) { this.streams.delete(stream); return false; }
+    try { stream.write(line); return true; }
+    catch { this.streams.delete(stream); return false; }
+  }
+
   notify(kind, request = null) {
     if (kind === 'requests' && typeof request === 'string' && request) this._stamp([request]);
     this._checkSoon();
@@ -709,7 +727,7 @@ class PhoneLink {
     this.pending = setTimeout(() => {
       this.pending = null;
       const line = 'data: ' + JSON.stringify({ kind: String(kind), request: request === null ? null : String(request), at: this.now() }) + '\n\n';
-      for (const s of this.streams) s.write(line);
+      for (const s of [...this.streams]) this._safeWrite(s, line);
     }, 1000);
     if (this.pending.unref) this.pending.unref();
   }
@@ -717,7 +735,7 @@ class PhoneLink {
   // One phone only, at once (not coalesced, and not a reason to reload): what its coordinator is doing now.
   _tell(id, message) {
     const line = 'data: ' + JSON.stringify(message) + '\n\n';
-    for (const s of this.streams) if (s.phone === id) s.write(line);
+    for (const s of [...this.streams]) if (s.phone === id) this._safeWrite(s, line);
   }
 
   // ---- notifications on the phone (push.js) ----------------------------------------------------------------------------------
@@ -1003,7 +1021,7 @@ class PhoneLink {
     res.write(': hello\n\n');
     res.phone = phone.id;
     this.streams.add(res);
-    const beat = setInterval(() => res.write(': beat\n\n'), 20000);
+    const beat = setInterval(() => { if (!this._safeWrite(res, ': beat\n\n')) clearInterval(beat); }, 20000);
     req.on('close', () => { clearInterval(beat); this.streams.delete(res); });
   }
 
@@ -1259,8 +1277,8 @@ class PhoneLink {
           if (typeof b.version !== 'string' || !/^[a-f0-9]{64}$/.test(b.version)) throw new PhoneLinkError(400, '请选择这一轮的方案');
           const note = typeof b.note === 'string' ? b.note.trim() : '';
           if (note.length > 1200 || (b.option === 'own' && !note)) throw new PhoneLinkError(400, '请写下想怎么试（最多 1200 字）');
-          // 「再试一次」 after the round got stuck (a line of material may come with it), or 「按我说的试」 in place of the options
-          await a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : b.option === 'retry' ? { retry: note } : b.option === 'own' ? { own: note } : index('option'));
+          // 「再试一次」 after the round got stuck (a line of material may come with it), 「按我说的试」 or 「到此为止」
+          await a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : b.option === 'end' ? 'end' : b.option === 'retry' ? { retry: note } : b.option === 'own' ? { own: note } : index('option'));
         }
         return a.researchRoom(folder, id);
       }

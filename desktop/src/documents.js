@@ -36,17 +36,24 @@ function packageOf(template, draft) {
 }
 function handoff(template, data) {
   const comparison = (data.checks || []).map(c => c.option + '：' + c.reason + '（' + c.source + '：「' + c.quote + '」）');
-  return (template === 'writing' ? data.title + '\n\n' + data.document : '推荐「' + data.chosen + '」。' + data.reason + '\n'
-    + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + (comparison.length ? '\n核对依据：\n' + comparison.join('\n') : '') + '\n出处：' + data.sources.join('、');
+  const body = (template === 'writing' ? data.title + '\n\n' + data.document : '推荐「' + data.chosen + '」。' + data.reason + '\n'
+    + data.discarded.map(o => '暂不选「' + o.title + '」：' + o.tradeoff).join('\n')) + (comparison.length ? '\n核对依据：\n' + comparison.join('\n') : '');
+  const sources = '\n出处：' + data.sources.join('、');
+  const limit = 4000;
+  if (body.length + sources.length <= limit) return body + sources;
+  const srcBudget = Math.min(sources.length, 1000);
+  const bodyBudget = Math.max(200, limit - srcBudget - 1);
+  return body.slice(0, bodyBudget) + '…' + sources.slice(0, srcBudget);
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null, swarmSplits = null, planOnlyFor = null }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor });
     this._peekCache = new Map();
   }
-  _handsOff() {
+  _handsOff(id = null) {
+    if (id && this.planOnlyFor?.(id)) return 'watch';
     const level = typeof this.handsOff === 'function' ? this.handsOff() : this.handsOff;
     return ['watch', 'easy', 'full'].includes(level) ? level : 'watch';
   }
@@ -107,7 +114,7 @@ class Documents extends FloorRuns {
       { folder, request, template, goal, step: 'draft', drafts: 0, feedback: '', status: 'idle', createdAt: Date.now() };
     if (template === 'writing' && !fresh.paper && (options || /论文|research paper/i.test(goal))) {
       paperWork.configure(fresh, options);
-      if (!options && this._handsOff() === 'watch') fresh.status = 'setup';
+      if (!options && this._handsOff(request) === 'watch') fresh.status = 'setup';
     }
     if(fresh.paper) this.attachDrafts(fresh);
     this.save(fresh);
@@ -367,14 +374,16 @@ class Documents extends FloorRuns {
     signal.throwIfAborted();
     if (r?.offline) { s.field = { status: 'done', offline: true, at: Date.now() }; this.save(s); return true; }
     const criticOk = r.critic?.agree === true && r.critic.by !== r.by && Boolean(r.critic.note?.trim());
-    const singleOk = this._handsOff() === 'full' && r.singleAI === true && !r.critic;
+    const planOnly = Boolean(this.planOnlyFor?.(s.request));
+    const singleOk = this._handsOff(s.request) === 'full' && r.singleAI === true && !r.critic;
     // 「值得做」 on zero papers read is a guess, not a finding (2026-12-11 实测: 读了 0 篇 still went straight on): the person decides.
     const thin = Number.isFinite(r.read) && r.read === 0;
-    const worthy = r.verdict === 'worth' && !r.measurementIssue && !thin && (criticOk || singleOk);
+    const worthy = !planOnly && r.verdict === 'worth' && !r.measurementIssue && !thin && (criticOk || singleOk);
     s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
       done: r.done, gaps: r.gaps, route: r.route || [], critic: r.critic || null, by: r.by, ...(r.model ? { model: r.model } : {}), file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
       repos: r.repos || [], quality: r.quality || null, ...(r.inquiry ? { inquiry: r.inquiry } : {}), ...(thin ? { thin: true } : {}),
+      ...(r.pdfToolMissing ? { pdfToolMissing: true } : {}),
       ...(r.method ? { method: r.method } : {}), ...(r.reading ? { reading: r.reading } : {}), at: Date.now() };
     // The AI's framing draft fills an empty or AI-written slot; what the person saved stays theirs.
     if (r.framing && (!s.framing || s.framing.by)) s.framing = { ...r.framing, by: r.by, at: Date.now() };
@@ -530,12 +539,13 @@ class Documents extends FloorRuns {
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
             run:pid=>{
               usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
-              return this.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
+              return this.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,stage:s.step==='review'?'check':'draft',...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
               activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName})
               .then(r=>requireReport(r,'DOCUMENT_JSON',pid));
             },
             onRelay:info=>{(s.relays??=[]).push({step:stepName,from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});this.save(s);}});
-          provider=out.provider;
+          provider=out.result?.actualProvider || out.provider;
+          if (out.result?.actualModel) usedModel = out.result.actualModel;
           if (survey) (s.aiCalls ??= []).push({ by: provider, model: usedModel || '', step: s.step, at: Date.now() });
           return out.result;};
         const order=this.manager.orders && s.step==='draft'?await this.manager.orders.prepare(s,id+'-draft-'+s.drafts,s.template==='survey'?'research':'algorithm',
@@ -546,7 +556,9 @@ class Documents extends FloorRuns {
         const match = report.clean.match(/<<<DOCUMENT_JSON\s*([\s\S]+?)\s*DOCUMENT_JSON>>>/);
         if (!match) throw new Error('没有收到完整报告，可从这一步重试');
         const parsed = JSON.parse(match[1]);
-        for(const ticket of (parsed.tickets || []).slice(0,3)) await this.manager.ticket?.(s.folder,id,ticket);
+        for(const ticket of (parsed.tickets || []).slice(0,3)) {
+          try { await this.manager.ticket?.(s.folder,id,ticket); } catch { /* bonus ticket failure must not discard a draft */ }
+        }
         const gap = survey && (evidence.evidenceGap(parsed, parsed.note || parsed.reason) ||
           (parsed.pass === false && /(?:缺少|缺乏|尚无|还缺).*(?:原文|资料|文献|对照|证据)/.test(parsed.note) && parsed.note));
         if (survey && (gap || (s.step === 'draft' && (!Array.isArray(parsed.sources) || !parsed.sources.length)))) {

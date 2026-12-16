@@ -81,6 +81,12 @@ function collectLedger({ surveyDocs = [], researchStates = [], paperDoc = {} } =
   for (const [i, state] of researchStates.entries()) {
     const area = '研究 ' + (i + 1);
     record(state.roadmap, 'core_method', area, '研究路线分析');
+    for (const mr of state.mockReviews || []) record(mr, 'core_method', area, '立项模拟预审');
+    for (const cc of state.claimChecks || []) record(cc, 'core_method', area, '文献依据核对');
+    if (state.pivot) {
+      record(state.pivot, 'core_method', area, '方向停滞会审');
+      for (const op of state.pivot.opinions || []) record(op, 'core_method', area, '方向停滞会审');
+    }
     for (const [j, round] of (state.rounds || []).entries()) {
       const roundLabel = area + ' · 轮次 ' + (round.n || j + 1);
       for (const [key, category, use] of [['change', 'code_assist', '代码改动'], ['review', 'code_assist', '代码复核'],
@@ -100,6 +106,10 @@ function collectLedger({ surveyDocs = [], researchStates = [], paperDoc = {} } =
     if (!calls.some(x => x.step === 'review' && x.by === (c.checker || c.reviewer)))
       record(c.checker || c.reviewer, 'writing_rewrite', area, '章节复核', c.checkerModel || c.reviewerModel, c.reviewedAt, revision);
     relays(c.relays, 'writing_rewrite', area);
+  }
+  if (p.mockReview && p.mockReview.status !== 'unavailable') {
+    for (const seat of p.mockReview.panel || []) record(seat, 'writing_rewrite', '论文·模拟审稿', '专家团审稿');
+    record(p.mockReview.editor || p.mockReview, 'writing_rewrite', '论文·模拟审稿', '模拟审稿裁决');
   }
   relays(paperDoc.relays || p.relays, 'writing_rewrite', '论文');
   for (const [i, fig] of (p.evidence?.customFigures || p.customFigures || []).entries()) {
