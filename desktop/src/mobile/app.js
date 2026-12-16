@@ -255,6 +255,7 @@
       if (seq !== refreshSeq) return;
       state = s;
       seenAt = Date.now();
+      drawAsks();
       addresses(s.addresses);
       store.set('state', state);
       store.set('seenAt', seenAt);
@@ -2353,6 +2354,60 @@
     else leaveProject(true);
     if (!viewing && event.state?.city) neighborhood.show();
   });
+
+  // ---- 对话框里的权限请求 (chat-ask.js, 2026-12-16): what the computer waits for your yes on, as a card above the chat box -------
+  // The same card as on the computer. Red lines (deleting, rolling back, risky changes) show here but are answered at the computer.
+  let askOpen = false, askBusy = false;
+  function drawAsks() {
+    const asks = Array.isArray(state?.asks) ? state.asks : [];
+    let dock = $('ask-dock');
+    if (!dock) {
+      dock = document.createElement('section');
+      dock.id = 'ask-dock';
+      dock.className = 'ask-dock';
+      dock.setAttribute('aria-live', 'assertive');
+      $('composer').insertBefore(dock, $('composer').querySelector('.box'));
+    }
+    const it = asks[0];
+    dock.hidden = !it;
+    if (!it) { dock.replaceChildren(); return; }
+    if (dock.dataset.id !== it.id) { askOpen = false; askBusy = false; }
+    dock.dataset.id = it.id;
+    dock.dataset.level = it.level;
+    const red = it.level === 'red';
+    const node = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+    const card = node('article', 'ask-card');
+    const head = node('header', 'ask-head');
+    head.append(node('span', 'ask-seal', red ? '红' : '准'), node('span', 'ask-kicker', red ? '红线 · 请到电脑上点' : '电脑在等你点头'));
+    if (asks.length > 1) head.append(node('span', 'ask-more', '还有 ' + (asks.length - 1) + ' 件'));
+    card.append(head, node('h3', 'ask-title', it.message));
+    if (it.detail) {
+      const d = node('div', 'ask-detail' + (askOpen ? '' : ' is-short'), askOpen ? it.detail : it.detail.replace(/\n{2,}/g, '\n'));
+      const more = node('button', 'ask-unfold', askOpen ? '收起细节' : '展开细节');
+      more.type = 'button';
+      more.addEventListener('click', () => { askOpen = !askOpen; drawAsks(); });
+      card.append(d, more);
+    }
+    if (!red && state.allowStart) {
+      const row = node('div', 'ask-actions');
+      const order = [it.cancelId, ...it.buttons.map((_, i) => i).filter(i => i !== it.cancelId)];
+      for (const i of order) {
+        const b = node('button', 'ask-btn' + (i === order[1] || order.length === 1 ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.buttons[i]);
+        b.type = 'button';
+        b.disabled = askBusy;
+        b.addEventListener('click', async () => {
+          if (askBusy) return;
+          askBusy = true; drawAsks();
+          try { await api('ask-answer', { id: it.id, index: i }, { keep: false }); state.asks = asks.filter(q => q.id !== it.id); }
+          catch (error) { toast(error.message); }
+          askBusy = false; drawAsks();
+        });
+        row.append(b);
+      }
+      card.append(row);
+    } else if (!red) card.append(node('div', 'ask-note', '这台手机没有开工权限，请到电脑上点。'));
+    dock.replaceChildren(card);
+  }
 
   let toastTimer = null;
   function toast(text) {

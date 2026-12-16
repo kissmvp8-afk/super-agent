@@ -77,6 +77,9 @@ jobs:
       - name: Message motion and continuous sending (Linux; scripted AI)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/talk-in-e2e.js
+      - name: Permission cards in the chat box (Linux; a real click answers, the page's script cannot)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/ask-card-e2e.js
       - name: GitHub window test (Linux; a fake gh, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/github-e2e.js
