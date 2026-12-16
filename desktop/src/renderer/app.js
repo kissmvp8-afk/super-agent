@@ -1709,7 +1709,7 @@
       ...(Array.isArray(st.swarms) && st.swarms.length > 1 ? { teams: st.swarms.filter(x => x?.view?.team?.members?.length).map(x => ({ request: x.request, title: x.title || '', current: Boolean(x.current), team: x.view.team })) } : {}),
       steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, value: s.value || '', tag: s.tag || '', who: s.who || '',
         progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null,
-        lane: Number.isInteger(s.swarm) ? s.swarm : 0 })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active',
+        lane: Number.isInteger(s.swarm) ? s.swarm : 0 })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active', swarmDone: sv?.status === 'done',
       swarmRun: sv ? [sv.active || 0, sv.limit || sv.asked || 0] : null };
   }
   // 钉到白板: a small card flies from the message to the 白板 tab and lands there
@@ -2261,8 +2261,10 @@
   let docBusy = false;
   // A floor goal carries the project hand-off below its first line; the page shows the question, not that block.
   // A sentence as the person reads it: {{F}} spelled out as the paper prints it, [[S]] as [S]; a fact the evidence lacks stays visible.
-  function spellFacts(text, ev) {
-    return String(text || '').replace(/\{\{(F\d+)\}\}/g, (m, id) => ev?.prose?.[id] ?? ev?.facts?.[id] ?? m).replace(/\[\[(S\d+)\]\]/g, '[$1]');
+  // (11th CartPole run) a chapter written for value-only markers prints each {{F}} as its value (paper.js factValue).
+  function spellFacts(text, ev, style) {
+    const value = id => ev?.values?.[id] ?? (/为\s*([^为]+)$/.exec(String(ev?.prose?.[id] ?? ev?.facts?.[id] ?? '').replace(/（实测记录[^）]*）\s*$/, '')) || [])[1]?.trim();
+    return String(text || '').replace(/\{\{(F\d+)\}\}/g, (m, id) => (style === 'value' && value(id)) || (ev?.prose?.[id] ?? ev?.facts?.[id] ?? m)).replace(/\[\[(S\d+)\]\]/g, '[$1]');
   }
   function docTitle(d) {
     if (d.paper?.title) return d.paper.title;
@@ -2442,7 +2444,7 @@
           row.append(sum);
           const body = el('div', 'doc-section-body');
           if (c.existing && !c.body) body.append(el('p', 'note', '接手前已有初稿 · ' + c.existing.path));
-          if (c.body) body.append(el('p', 'document-text', spellFacts(c.body, d.paper.evidence)));
+          if (c.body) body.append(el('p', 'document-text', spellFacts(c.body, d.paper.evidence, c.factStyle)));
           if (needsReview) {
             row.open = true;
             const proof = el('div', 'doc-proof');

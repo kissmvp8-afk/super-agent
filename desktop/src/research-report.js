@@ -53,21 +53,30 @@ function roundReport(state, now = Date.now()) {
   if (!r || !num(r.endedAt) || now - r.endedAt > RECENT_MS || now < r.endedAt - 60e3) return null;
   const value = valueOf(r, metric);
   if (value === null) return null;
-  const points = decided.map(x => ({ n: x.n, value: valueOf(x, metric), ...(x.seedOnly ? { rerun: true } : {}) })).filter(p => p.value !== null).slice(-24);
+  // (11th CartPole run) a round the app found bit-identical to an earlier one (same seed, same numbers: sameAs) repeated that
+  // experiment; it is no new evidence, so it is never what a later round is compared with (round 4 read 「比上一轮好 162%」
+  // against round 3, a re-run of round 0), nor the best
+  const points = decided.map(x => ({ n: x.n, value: valueOf(x, metric), ...(x.seedOnly ? { rerun: true } : {}),
+    ...(Number.isInteger(x.sameAs) ? { twinOf: x.sameAs } : {}) })).filter(p => p.value !== null).slice(-24);
   // (9th CartPole run) a re-run with other seeds is not what the next round is compared with: the rounds after it go back to the usual
   // seeds, so they (and the re-run itself) are compared with the last round run on those
-  const prev = points.slice(0, -1).filter(p => !p.rerun).at(-1) || null;
-  const prevName = !prev ? '' : prev === points[points.length - 2] ? '上一轮' : prev.n ? '第 ' + prev.n + ' 轮（同一组种子）' : '基线（同一组种子）';
+  const prev = points.slice(0, -1).filter(p => !p.rerun && p.twinOf === undefined).at(-1) || null;
+  const skipped = prev ? points.slice(points.indexOf(prev) + 1, -1) : [];
+  const skipNote = skipped.some(p => p.rerun) ? '（同一组种子）'
+    : skipped.length ? '（' + skipped.map(p => '第 ' + p.n + ' 轮').join('、') + '是重跑，不算）' : '';
+  const prevName = !prev ? '' : !skipped.length ? '上一轮' : (prev.n ? '第 ' + prev.n + ' 轮' : '基线') + skipNote;
   // (5th CartPole run) a re-run of the same settings with other seeds was reported 「更好 84%」 and as the best: it is neither
-  const best = points.filter(p => !p.rerun).reduce((b, p) => (!b || better(metric, b.value, p.value) ? p : b), null);
+  const best = points.filter(p => !p.rerun && p.twinOf === undefined).reduce((b, p) => (!b || better(metric, b.value, p.value) ? p : b), null);
   const unit = metric.unit ? ' ' + metric.unit : '';
   const name = r.n ? '第 ' + r.n + ' 轮' : '基线';
   const parts = [metric.label + ' ' + fmt(value) + unit];
-  if (prev && prev.value !== value) {
+  const twin = Number.isInteger(r.sameAs);
+  if (twin) parts.push('和第 ' + r.sameAs + ' 轮逐位相同、种子也一样，是同一个实验的重跑，不算新证据');
+  else if (prev && prev.value !== value) {
     const pct = prev.value ? Math.abs((value - prev.value) / prev.value) * 100 : 0;
     const by = pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(value - prev.value));
     const way = better(metric, prev.value, value) ? '好' : '差';
-    if (r.seedOnly) parts.push('设置没变、只换了种子，比' + prevName.replace('（同一组种子）', '') + way + ' ' + by + '，这是种子带来的起伏，不算进步也不算退步');
+    if (r.seedOnly) parts.push('设置没变、只换了种子，比' + prevName.replace(skipNote, '') + way + ' ' + by + '，这是种子带来的起伏，不算进步也不算退步');
     else parts.push('比' + prevName + way + (pct >= 1 ? ' ' + Math.round(pct) + '%' : ''));
   }
   const op = metric.op === '>=' ? '≥' : '≤';
@@ -77,9 +86,9 @@ function roundReport(state, now = Date.now()) {
   }
   const lead = name + '做完了：' + parts.join('，') + '。';
   const said = sentences(r.conclusion && r.conclusion.text, 240);
-  const facts = [name + (r.seedOnly ? ' · 换种子重跑' : '')];
+  const facts = [name + (r.seedOnly ? ' · 换种子重跑' : twin ? ' · 第 ' + r.sameAs + ' 轮的重跑' : '')];
   if (best && best.n !== r.n) facts.push('最好 ' + fmt(best.value) + unit + ' · 第 ' + best.n + ' 轮');
-  else if (points.length > 1 && !r.seedOnly) facts.push('目前最好');
+  else if (points.length > 1 && !r.seedOnly && !twin) facts.push('目前最好');
   const verdict = Array.isArray(r.verdict) ? r.verdict : [];
   if (verdict.length > 1) facts.push(verdict.filter(x => x && x.pass).length + ' / ' + verdict.length + ' 项达标');
   const seeds = Array.isArray(r.data?.seedRuns) ? r.data.seedRuns.length : 0;

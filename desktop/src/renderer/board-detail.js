@@ -31,7 +31,14 @@
     return { v: Math.min(1, Math.abs(value) / top), t: target == null ? null : Math.min(1, Math.abs(target) / top) };
   }
 
-  if (typeof document === 'undefined') { if (typeof module !== 'undefined') module.exports = { paramDiff, ringDash, barSpan }; return; }
+  // The heading over a floor's swarm lanes. (11th CartPole run) a finished floor read 「0 / 3 路在跑」; it says 「蜂群完成」, as 现场 does.
+  function swarmHeading(st) {
+    const [on, cap] = st.swarmRun || [0, 0];
+    if (st.swarmDone && !st.swarmLive) return '⬢ 蜂群完成' + (st.swarmScope ? ' · ' + st.swarmScope : '');
+    return '⬢ 蜂群' + (st.swarmScope ? ' · ' + st.swarmScope : '') + (cap ? ' · ' + on + ' / ' + cap + ' 路在跑' : '');
+  }
+
+  if (typeof document === 'undefined') { if (typeof module !== 'undefined') module.exports = { paramDiff, ringDash, barSpan, swarmHeading }; return; }
 
   const NS = 'http://www.w3.org/2000/svg';
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -111,8 +118,7 @@
         l.append(el('span', 'wbd-lane-name', s.name.replace(/^(做|写|试)/, '')), line, el('span', 'wbd-lane-end', s.state === 'done' ? '✓' : s.state === 'doing' ? '在跑' : '排队'));
         box.append(l);
       });
-      const [on, cap] = st.swarmRun || [0, 0];
-      out.push(section('⬢ 蜂群' + (st.swarmScope ? ' · ' + st.swarmScope : '') + (cap ? ' · ' + on + ' / ' + cap + ' 路在跑' : ''), box));
+      out.push(section(swarmHeading(st), box));
     }
     const ais = [...new Set(steps.map(s => (AI.exec(s.who || '') || [])[1]).filter(Boolean))];
     if (ais.length) { const row = el('div', 'wbd-whos'); for (const a of ais) row.append(who(a)); out.push(section('谁在干', row)); }
@@ -249,5 +255,5 @@
     return body;
   }
 
-  window.BoardDetail = { render, paramDiff, ringDash, barSpan };
+  window.BoardDetail = { render, paramDiff, ringDash, barSpan, swarmHeading };
 })();
