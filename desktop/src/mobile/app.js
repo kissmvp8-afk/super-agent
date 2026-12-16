@@ -1080,7 +1080,8 @@
       return (id && roomFloors.find(f => f.id === id)?.template) || null;
     },
     floors: () => window.Room.targets(roomFloors, f => PR.TONE_WORDS[PR.floorTone(f)] || '').filter(t => t.id)
-      .map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template })),
+      .map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template, parts: (roomFloors || []).find(f => f.id === t.id)?.steps?.parts || [],
+      swarms: ((roomFloors || []).find(f => f.id === t.id)?.steps?.swarms || []).map(x => ({ title: x.title || '', n: x.view?.asked || 0, scope: x.view?.scope || '' })) })),
     onPick: c => { if (c.kind === 'say' && !$('send').disabled) $('composer').requestSubmit(); },
     onOption: () => { if (!$('send').disabled) $('composer').requestSubmit(); } });
   $('composer').addEventListener('submit', async event => {
@@ -1258,7 +1259,7 @@
     const signature = charts || method ? JSON.stringify([open, charts, method]) : '';
     if (chartStamp !== signature) {
       chartStamp = signature;
-      const panel = charts && window.ResearchCharts.panel(charts.thresholds, charts.rounds, detail.research?.cycles);
+      const panel = charts && window.ResearchCharts.panel(charts.thresholds, charts.rounds, detail.research?.cycles, charts.curveLabels);
       const summary = window.ResearchCharts.methodology(method);
       $('experiment-charts').replaceChildren(...[summary, panel].filter(Boolean));
       $('experiment-charts').hidden = !panel && !summary;

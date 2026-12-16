@@ -79,8 +79,8 @@ async function main() {
     const shot = async name => { if (!shots) return; await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name + suffix + '.png') }); };
     await page.locator('#home .hs-title').waitFor();
     const item = page.locator('#projects-list').getByText('tita-论文', { exact: true });
-    await page.waitForTimeout(800);
-    if (!(await item.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(800); }
+    if (await page.locator('#left-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#left-toggle').click();
+    await item.waitFor({ state: 'visible' });
     await item.click();
     // (2026-12-02) 研究课题 is said to the project assistant; it opens the same form, filled in
     await page.locator('#input').fill('研究课题：让 tita 在 1 米/秒下刹车距离小于 0.5 米，并写成论文');
@@ -88,7 +88,7 @@ async function main() {
     await page.locator('.fl-add input').first().waitFor();
     await page.getByRole('button', { name: '查看三层安排' }).click();
     await page.getByRole('button', { name: '确认并从调研开始' }).click();
-    await page.locator('.fl-floor.t-writing').waitFor();
+    await page.locator('#floor-nav .room-face.t-writing').waitFor();
     await page.waitForTimeout(1500);
     // picking a floor that is already picked unpicks it (the survey floor is picked when the topic is confirmed)
     // (2026-12-12) with the stage up, 现场 floats folded; open it before touching a floor
@@ -101,30 +101,48 @@ async function main() {
     };
     const pick = async (template, on = true) => {
       await scene();
-      const row = page.locator('.fl-floor.t-' + template);
-      if ((await row.evaluate(n => n.classList.contains('on'))) !== on) await row.locator('.fl-floor-main').click();
+      // The stage can appear while survey finishes and fold the floating scene.
+      // Its room member remains visible and invokes the same selectFloor action.
+      const face = page.locator('#floor-nav .room-face.t-' + template);
+      if ((await face.getAttribute('aria-pressed') === 'true') !== on) await face.click();
+      // (2026-12-15) the 白板 map is the main area's first view once a floor has steps, so 现场 floats over the step dock: fold it again
+      await page.waitForTimeout(600);
+      if (await page.locator('.shell > main.staged').count() && await page.locator('#side-building').isVisible()) await page.locator('#building-close').evaluate(b => b.click());
+      await page.waitForTimeout(600);
     };
     if (process.env.SUPER_AGENT_E2E_BEFORE) { await pick('research'); await shot('改前-项目页'); fs.rmSync(slow, { force: true }); return; }
 
     // 1. The survey floor: drafted (ticked), being reviewed (turning), the hand-over still to come (dashed).
     await pick('survey');
+    // (2026-12-15) with the main area up, the steps are on its 白板 map (the old checklist went: 用户「和白板重复的去掉」)
     const steps = page.locator('.fsteps');
-    await steps.locator('.fs-step.doing', { hasText: '独立复核' }).waitFor();
-    // offline: the deep research and the papers are skipped, and the checklist says so (deep-research.js, field-papers.js)
-    assert.deepEqual(await steps.locator('.fs-step').evaluateAll(ns => ns.map(n => n.dataset.state)), ['done', 'done', 'done', 'doing', 'todo']);
-    assert.match(await steps.locator('.fs-step').first().innerText(), /离线模式/);
-    assert.equal(await steps.locator('.fs-step.done .fs-name').first().evaluate(n => getComputedStyle(n).textDecorationLine), 'line-through');
-    // (2026-12-03) one sentence over the plan; a click on a step brings its request into view
-    assert.equal(await steps.locator('.fsteps-lead').innerText(), '正在独立复核，接下来交给上一层。');
-    await steps.locator('.fs-step', { hasText: '独立复核' }).click();
+    const map = page.locator('#stage .stage-map');
+    const STATES = ['done', 'doing', 'wait', 'stuck', 'todo'];
+    const leavesOf = async template => {
+      const node = await map.locator('.wb-node.k-floor.t-' + template).first().getAttribute('data-node');
+      return map.locator('.wb-node.k-leaf[data-node^="l:' + node.slice(2) + ':"]');
+    };
+    let leaves = await leavesOf('survey');
+    await leaves.filter({ hasText: '独立复核' }).and(map.locator('.wb-node.doing')).waitFor();
+    // offline: the deep research and the papers are skipped, and the map says so (deep-research.js, field-papers.js)
+    assert.deepEqual(await leaves.evaluateAll((ns, S) => ns.map(n => S.find(x => n.classList.contains(x))), STATES), ['done', 'done', 'done', 'doing', 'todo']);
+    assert.match(await leaves.first().innerText(), /离线模式/);
+    assert.equal(await steps.isHidden(), true, 'no step checklist beside the map');
+    // (2026-12-03) one sentence over the plan: the floor's 详情 leads with it; a step's 详情 brings its request into view in the chat
+    await map.locator('.wb-node.k-floor.t-survey').click();
+    await map.locator('.wb-detail .wbd-lead', { hasText: '正在独立复核，接下来交给上一层。' }).waitFor();
+    await leaves.filter({ hasText: '独立复核' }).click();
+    await map.locator('.wb-detail .wb-detail-go.is-request').click();
     await page.locator('#messages li.message.fs-flash').waitFor();
     await shot('1-调研层在做');
 
     // 2. The research floor once the survey is in: the roadmap drafted, waiting for you, the rounds to come.
     fs.rmSync(slow, { force: true });
     await pick('research');
-    await steps.locator('.fs-step.wait', { hasText: '你确认路线图' }).waitFor({ timeout: 60000 });
-    assert.equal(await steps.locator('.fs-step.done').count(), 1);
+    await map.locator('.wb-node.k-floor.t-research').waitFor({ timeout: 60000 });
+    leaves = await leavesOf('research');
+    await leaves.filter({ hasText: '你确认路线图' }).and(map.locator('.wb-node.wait')).waitFor({ timeout: 60000 });
+    assert.equal(await leaves.and(map.locator('.wb-node.done')).count(), 1);
 
     // 3. Talking to the floor itself: its own AI answers in the floor's conversation, not the project 总管.
     // (2026-12-11) one chat room: the floor picked put its @ at the start of the box; what follows goes to that floor
@@ -140,17 +158,20 @@ async function main() {
     // (2026-12-11) 白板: 📌 on the floor's answer pins it; the entry beside 现场 opens the board over the window, zooms, Esc closes
     await answer.hover();
     await answer.locator('.room-pin').click();
-    await page.locator('#board-count', { hasText: '1' }).waitFor();
-    await page.locator('#board-entry').click();
+    await page.locator('#stage-map-count', { hasText: '1' }).waitFor();
+    await page.locator('#stage-map-full').click();   // (2026-12-15) the full-window 白板 opens from the map's 「铺满」
     const boardCard = page.locator('#board-full .wb-card:not(.is-live)', { hasText: '实验路线图拟好了' });
     await boardCard.waitFor();
     await page.waitForTimeout(600);   // let it finish opening
-    assert.equal(await page.locator('#board-full .wb-card.is-live').count(), 2, 'progress and who is working are always there');
+    assert.equal(await page.locator('#board-full .wb-card').count(), 1, 'only what was pinned: 进度 and 谁在干活 are on the map itself');
+    // (2026-12-15) finished floors stay on the map, so the pinned card can start beyond the window's edge: see everything first
+    await page.locator('#board-fit').click();
     const before = await boardCard.boundingBox();
     await page.mouse.move(before.x + 40, before.y + 12); await page.mouse.down();
     await page.mouse.move(before.x + 240, before.y + 92, { steps: 6 }); await page.mouse.up();
     const after = await boardCard.boundingBox();
     assert.ok(after.x - before.x > 150 && after.y - before.y > 50, 'the card moved with the mouse');
+    await page.locator('#board-zoom').click();
     await page.locator('#board-in').click();
     assert.equal(await page.locator('#board-zoom').innerText(), '120%');
     await page.waitForFunction(() => /"s":1\.2/.test(Object.entries(localStorage).filter(([k]) => k.startsWith('board.')).map(([, v]) => v).join()), null, { timeout: 3000 });
@@ -173,9 +194,9 @@ async function main() {
         chatScrollHeight: Math.round(sr.height),
       };
     });
-    // (2026-12-11) the steps live in 现场 on the right, under the @'ed floor, not in the chat room
+    // (2026-12-11) the steps never sit in the chat room; with the main area up they are on its map, not in 现场
     assert.equal(layout.slotInScene, true, 'steps slot sits in 现场, not in the chat');
-    assert.equal(layout.slotShown, true, 'the steps are shown');
+    assert.equal(layout.slotShown, false, 'the checklist stays away while the map shows the steps');
     assert.ok(layout.composerHeight <= 140, 'composer stays compact, got ' + layout.composerHeight);
     assert.ok(layout.chatScrollHeight >= 350, 'conversation keeps generous room, got ' + layout.chatScrollHeight);
     const said = fs.readFileSync(log, 'utf8');
@@ -193,6 +214,7 @@ async function main() {
     assert.deepEqual(errors, []);
     console.log('floor steps e2e: ok');
   } catch (error) {
+    console.error(error);
     try { console.error(JSON.stringify((await (await app.firstWindow()).evaluate(() => window.superAgent.listFloors())).floors.map(f => [f.name, f.steps]))); } catch {}
     if (shots) { const p = await app.firstWindow(); await p.screenshot({ path: path.join(shots, 'fail' + suffix + '.png') }).catch(() => {}); }
     throw error;

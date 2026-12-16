@@ -131,6 +131,16 @@ const SEATS = Object.freeze([
   },
 ]);
 
+// The ethics seat of a study with no people, animals or private data in it.
+const ETHICS_NO_SUBJECTS = Object.freeze({
+  focus: '这个课题不涉及人、动物或个人隐私数据，伦理审批与知情同意不在审查范围；看数据与模型的许可、图片与数据完整性、AI 使用声明、利益冲突与引文真实性',
+  checks: [
+    '数据集、模型、环境与第三方代码的许可是否允许这样使用',
+    '是否有 AI 使用声明；引文是否真实可查、没有撤稿文献当正面论据',
+    '图表是否存在不当拼接、选择性呈现或与原始记录不符',
+  ],
+});
+
 // What the handling editor reads from the public library: how to set the decision and weigh reviewers who disagree.
 const EDITOR = Object.freeze({ id: 'editor', name: '责任编辑' });
 const EDITOR_MODULES = Object.freeze([
@@ -172,16 +182,24 @@ function generalReviewer(name) {
 // Every seat's brief from the project's experts: their checks and knowledge (one shared budget per seat, checks first), and the
 // modules named by the seat itself or by those lines. profiles: experts.match results, already deduplicated.
 // text: the paper's words, for the seats that sit only for some papers. Returns {seats, editor}.
-function compose(profiles = [], text = '') {
-  const sitting = SEATS.filter((s) => !s.when || s.when.test(text));
+// goal: the project's own words (not the paper's), which decide whether people, animals or private data are in play (7th
+// CartPole run: the ethics reviewer of a simulation still asked for IRB and IACUC numbers). Where they are not, the ethics seat
+// looks at licences, integrity and disclosures only, and the experts' lines on approvals and formal paperwork stay out (a review
+// reads every other line: a methods note that mentions 受试者 in passing is still a methods note).
+function compose(profiles = [], text = '', { goal = null } = {}) {
+  const { mustApplies, humanSubjects } = require('./expert-triggers');
+  const scope = { goal: goal ?? text, template: 'writing' };
+  const people = humanSubjects(scope.goal);
+  const sitting = SEATS.filter((s) => !s.when || s.when.test(text)).map((s) => (s.id !== 'ethics' || people ? s : { ...s, ...ETHICS_NO_SUBJECTS }));
   const seats = Object.fromEntries([...sitting, { ...EDITOR, modules: EDITOR_MODULES }]
     .map((s) => [s.id, { experts: new Set(), lines: [],
       modules: [...(s.topical || []).filter((m) => m.when.test(text)).slice(0, TOPICAL_MAX).map((m) => m.name), ...s.modules] }]));
   for (const p of profiles) {
     if (!p || !Array.isArray(p.checks)) continue;
     const rows = [
-      ...p.checks.map((c) => (c.level === 'must' ? '必须：' : '建议：') + c.text),
-      ...(p.knowledge || []).slice(-KNOWLEDGE_PER_EXPERT).map((k) => '知识：' + (k.text || k)),
+      ...p.checks.filter((c) => mustApplies(c.text, scope))
+        .map((c) => (c.level === 'must' ? '必须：' : '建议：') + c.text),
+      ...(p.knowledge || []).filter((k) => mustApplies(k.text || k, scope)).slice(-KNOWLEDGE_PER_EXPERT).map((k) => '知识：' + (k.text || k)),
     ];
     for (const row of rows) {
       for (const id of seatsFor(p, row)) {

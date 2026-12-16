@@ -1,10 +1,11 @@
 'use strict';
 // 「/」命令主进程执行引擎（slash-commands.js 的 kind: 'action'），电脑与手机共用（main.js coordinatorTurn）。
-// 不经过 AI 猜意思，直接调用各科研与工程子系统，支持：
+// 不经过 AI 猜意思，直接调用各科研与工程子系统，每条都在项目聊天室里留下你那句命令和总管的一句回话，支持：
 //   · 模型与编排：/model /effort /plan /review /stop /resume /snooze /pr /swarm-status
-//   · 调研与文献：/survey (new/frame/verify/cite/depth/gemini)、/research
+//     /model /effort 可以只管某一步：「/model 模块2 opus」「/effort 第3章 检查 high」「/model 改配置 sol」（request-tuning.js parts）
+//   · 调研与文献：/survey (new/frame/cite/depth/gemini)、/research
 //   · 立项与实验：/exp (seed/retry/ablation/mock-review/power/record/direction/joint/pivot/end)、/rerun、/machine
-//   · 写作与审稿：/paper (revise/format/blind/review/checklist/disclosure/evidence)、/rebuttal、/submit
+//   · 写作与审稿：/paper (revise/format/blind/review/checklist/disclosure/evidence)、/rebuttal
 //   · 导出与同步：/export (brief/pdf/zip/repro/prisma/prereg/obsidian)、/report
 //   · 状态与协作：/status (概览 + pending/tickets/cost/quota/backstage)、/memory /remember、/mode、/help
 const fs = require('node:fs');
@@ -49,10 +50,12 @@ function make(deps) {
     return building.floors.list(folder, ids);
   }
   const floorName = f => (f.level ? f.level + ' 楼' : '') + '「' + f.name + '」';
-  // The newest open request on this floor (or in the project): request.list is newest first.
-  async function latestOpen(folder, floor) {
-    const open = openForRouting(folder, await all(folder));
-    return open.find(r => !floor || floorFor(folder, r.id) === floor) || null;
+  // The newest open request on this floor (or in the project): request.list is newest first. For one step of it (busy: 「模块2」),
+  // one running now comes first, as on the floor's step list, so 「/model 模块2 opus」 lands on the module the person saw.
+  async function latestOpen(folder, floor, busyFirst = false) {
+    const open = openForRouting(folder, await all(folder)).filter(r => !floor || floorFor(folder, r.id) === floor);
+    const busy = id => Boolean(worker?.current?.(id) || building?.research?.running?.(id));
+    return (busyFirst && open.find(r => busy(r.id))) || open[0] || null;
   }
 
   function findFloor(floors, ctxFloor, template) {
@@ -77,6 +80,9 @@ function make(deps) {
 
   const docOf = id => { try { return building.documents?.get?.(id) || null; } catch { return null; } };
   const paperOf = id => { const s = docOf(id); return s?.paper ? s : null; };
+  // One of the floor's document actions (floor-actions.js documentAction): the same code the 调研/写作办公室 buttons run, so a
+  // command does exactly what the button does (saves, re-reads, opens the file) instead of a copy of it here.
+  const docAction = (project, request, action, input) => building.documentAction({ folder: project.folder, name: project.name }, request, action, input);
 
   function pickPaper(floors, requests, folder, ctxFloor) {
     const onFloor = f => requests.filter(r => floorFor(folder, r.id) === f.id);
@@ -100,27 +106,37 @@ function make(deps) {
     if (action === 'model') {
       const p = tuning.parseModel(args);
       if (p.error) return p;
-      if (p.reset) return { patch: { clearModel: true, stage: p.stage }, text: p.text };
-      return { patch: { model: p.model, stage: p.stage }, text: p.text };
+      const at = p.part ? { part: p.part } : {};
+      if (p.reset) return { patch: { clearModel: true, stage: p.stage, ...at }, text: p.text };
+      return { patch: { model: p.model, stage: p.stage, ...at }, text: p.text };
     }
     if (action === 'effort') {
       const p = tuning.parseEffort(args);
       if (p.error) return p;
-      if (p.reset) return { patch: { clearEffort: true, stage: p.stage }, text: p.text };
-      return { patch: { effort: { stage: p.stage, level: p.effort } }, text: p.text };
+      const at = p.part ? { part: p.part } : {};
+      if (p.reset) return { patch: { clearEffort: true, stage: p.stage, ...at }, text: p.text };
+      return { patch: { effort: { stage: p.stage, level: p.effort }, ...at }, text: p.text };
     }
     const text = String(args || '').trim();
     return text ? { patch: { planOnly: true }, text } : { error: '在 /plan 后面写要做的事，比如「/plan 给项目加一个登录页」。大纲/路线图出来先给你看，你点开工才动手。' };
   }
   function fill(patch, folder, request) {
-    if (!patch.effort || patch.effort.stage) return patch;
+    if (!patch.effort || patch.effort.stage || patch.part) return patch;
     const template = building.floors.floorOf(folder, request)?.template || 'build';
     return { ...patch, effort: { ...patch.effort, stage: tuning.HARDEST[template] || 'code' } };
   }
   function saying(patch, entry) {
-    if (patch.clearModel) return (patch.stage ? '「' + tuning.STAGE_WORD[patch.stage] + '」的模型覆写已恢复默认。' : '已清除这条需求的模型覆写，恢复自动选模型。');
-    if (patch.clearEffort) return (patch.stage ? '「' + tuning.STAGE_WORD[patch.stage] + '」的思考强度已恢复默认。' : '已清除这条需求的思考强度覆写，恢复默认。');
+    if (patch.clearModel) return (patch.part ? tuning.partName(patch.part) + '的模型设定已恢复默认。' : patch.stage ? '「' + tuning.STAGE_WORD[patch.stage] + '」的模型覆写已恢复默认。' : '已清除这条需求的模型覆写，恢复自动选模型。');
+    if (patch.clearEffort) return (patch.part ? tuning.partName(patch.part) + '的思考强度已恢复默认。' : patch.stage ? '「' + tuning.STAGE_WORD[patch.stage] + '」的思考强度已恢复默认。' : '已清除这条需求的思考强度覆写，恢复默认。');
     if (patch.planOnly) return '只出方案：大纲、调研判断或研究路线图出来先给你看，就算是「全交给 AI」也等你确认再往下走。';
+    if (patch.part) {
+      const where = tuning.partName(patch.part);
+      const usable = !patch.model || (deps.available ? deps.available().includes(patch.model.provider) : true);
+      return where + (patch.model ? '改用 ' + patch.model.label : '的思考强度改成 ' + patch.effort.level) + '，别的模块、章节和步骤照旧。'
+        + (/:check$/.test(patch.part) ? '' : /^(?:module|chapter):/.test(patch.part) ? '它的检查仍由另一家把关。' : '')
+        + (usable ? '' : '不过它现在没连上，轮到时会照常换一家能用的，并在步骤里写明。')
+        + '步骤清单和白板上这一行会标出来。';
+    }
     if (patch.model) {
       const usable = deps.available ? deps.available().includes(patch.model.provider) : true;
       return (patch.stage ? '「' + tuning.STAGE_WORD[patch.stage] + '」这一环改用 ' + patch.model.label + '，其他环节照默认。'
@@ -156,7 +172,7 @@ function make(deps) {
     if (p.error) return answer(folder, said, p.error, {}, ctx.floor);
     const patches = [...extraMods.patches, p.patch];
     if (!p.text) {   // no request named: the newest open one here
-      const r = await latestOpen(folder, ctx.floor);
+      const r = await latestOpen(folder, ctx.floor, Boolean(p.patch.part));
       if (!r) return answer(folder, said, (ctx.floor ? '这一层' : '项目里') + '现在没有在做的需求。在命令后面接上要做的事，比如「/' + slash.action + ' '
         + (slash.action === 'model' ? 'opus ' : slash.action === 'effort' ? 'high ' : '') + '把登录页做完」，新建的那条就用这个设定。', {}, ctx.floor);
       const entry = applyPatches(folder, [r.id], patches);
@@ -230,26 +246,8 @@ function make(deps) {
     if (sub === 'depth') {
       const mode = /^(quick|standard|deep)$/i.exec(rest)?.[1]?.toLowerCase();
       if (!mode) return answer(folder, ctx.raw, '调研深度请写 quick、standard 或 deep，比如「/survey depth deep」。', {}, ctx.floor);
-      if (settings?.setSurvey) settings.setSurvey({ depth: mode });
-      else if (settings) { settings.surveyDepth = mode; settings.save?.(); }
+      settings.setSurveyDepth(mode);   // settings.js: the same choice as 设置 → 调研深度, for every survey from now on
       return answer(folder, ctx.raw, '调研深度已切换为 ' + mode + '（' + ({ quick: '快速初筛', standard: '标准多库检索', deep: '深度全文精读与持续追踪' }[mode]) + '）。', {}, ctx.floor);
-    }
-    if (sub === 'verify') {
-      if (!rest) return answer(folder, ctx.raw, '在 /survey verify 后面写上 DOI、ISSN 或文献链接，比如「/survey verify 10.1145/3292500.3330919」。', {}, ctx.floor);
-      const sp = require('./survey-providers');
-      if (typeof sp.verifySource !== 'function') return answer(folder, ctx.raw, '当前环境暂不支持自动 DOI/ISSN 核验。', {}, ctx.floor);
-      try {
-        const res = await sp.verifySource(rest);
-        const lines = ['文献/期刊核验结果（' + short(rest, 50) + '）：'];
-        if (res.title) lines.push('· 标题：' + res.title);
-        if (res.journal) lines.push('· 刊物：' + res.journal);
-        if (res.retracted) lines.push('· ⚠ 警告：该文献已被标记为撤稿（Retracted）！');
-        else if (res.verified) lines.push('· 状态：已核验真实存在，未见撤稿记录。');
-        else lines.push('· 状态：' + (res.note || res.status || '未能确认收录'));
-        return answer(folder, ctx.raw, lines.join('\n'), {}, ctx.floor);
-      } catch (e) {
-        return answer(folder, ctx.raw, '核验失败：' + (e?.message || e), {}, ctx.floor);
-      }
     }
     if (sub === 'cite') {
       if (!rest) return answer(folder, ctx.raw, '在 /survey cite 后面写明要补查的论文、链接或问题，比如「/survey cite 核对 2025 年对比方法的实测指标」。', {}, ctx.floor);
@@ -264,41 +262,28 @@ function make(deps) {
     }
     if (sub === 'frame') {
       if (!req || !doc) return answer(folder, ctx.raw, '还没有进行中的调研文稿。先用「/survey new <主题>」发起调研。', {}, ctx.floor);
-      const fw = rest ? rest.split(/\s+/)[0] : '';
       const f = doc.framing;
-      if (!fw) {
-        if (!f) return answer(folder, ctx.raw, '当前调研还没有构题框架，可用「/survey frame PICO」或 SPIDER / SPICE / PCC / 工程 设定。', {}, ctx.floor);
-        return answer(folder, ctx.raw, '当前构题框架（' + (f.framework || '未命名') + '）：' + short(f.question || f.core || doc.goal, 80)
-          + (f.queries?.length ? '\n检索词：' + f.queries.slice(0, 5).join('；') : ''), {}, ctx.floor);
-      }
-      try {
-        const framingMod = require('./research-framing');
-        const nextFraming = framingMod.normalizeFraming({ ...(f || {}), framework: fw, question: rest.slice(fw.length).trim() || f?.question || doc.goal });
-        doc.framing = nextFraming;
-        building.documents.save(doc);
-        return answer(folder, ctx.raw, '已把当前调研构题框架更新为 ' + nextFraming.framework + '。', {}, ctx.floor);
-      } catch (e) {
-        return answer(folder, ctx.raw, '更新构题框架失败：' + (e?.message || e), {}, ctx.floor);
-      }
+      if (!f || f.status === 'skipped') return answer(folder, ctx.raw, '这份调研还没有选题压测（构题框架）。调研层出结论时会一并起草，也可以在电脑上的调研办公室登记。', {}, ctx.floor);
+      const fields = Object.entries(f.fields || {}).filter(([, v]) => v).map(([k, v]) => k + '：' + short(v, 40));
+      return answer(folder, ctx.raw, '当前构题框架（' + (f.framework || '未命名') + (f.status === 'completed' ? '，已压测' : '，草稿') + '）'
+        + (fields.length ? '：\n' + fields.slice(0, 6).join('\n') : '。') + '\n要改请在电脑上的调研办公室里改。', {}, ctx.floor);
     }
     if (sub === 'gemini') {
       if (!req || !doc) return answer(folder, ctx.raw, '当前没有进行中的调研文稿。', {}, ctx.floor);
       const op = rest.split(/\s+/)[0]?.toLowerCase() || 'status';
-      if (op === 'status') {
-        const d = doc.deep;
-        return answer(folder, ctx.raw, d ? 'Gemini 深度研究状态：' + (d.status || '未知') + (d.reason ? '（' + d.reason + '）' : '') : '当前调研未等待 Gemini 会员扩展。', {}, ctx.floor);
+      const d = doc.deep;
+      const waiting = d?.status === 'waiting' && d.by === 'gemini-member';
+      if (op === 'status' || !waiting) {
+        return answer(folder, ctx.raw, waiting ? 'Gemini 会员调研在等：' + (d.memberState || '等待') + (d.reason ? '（' + short(d.reason, 80) + '）' : '') + '。可用「/survey gemini retry」重试或「/survey gemini skip」跳过。'
+          : '这份调研现在没有在等 Gemini 会员报告。', {}, ctx.floor);
       }
-      if (op === 'skip' && building.documents.skipMemberDeepResearch) {
-        building.documents.skipMemberDeepResearch(folder, req.id);
-        building.documents.start(req.id);
-        return answer(folder, ctx.raw, '已跳过 Gemini 会员等待，直接进入本地多库检索与精读。', {}, ctx.floor);
+      if (op !== 'skip' && op !== 'retry') return answer(folder, ctx.raw, 'Gemini 操作支持 status / retry / skip，比如「/survey gemini skip」。', {}, ctx.floor);
+      try {
+        await docAction(project, req.id, op === 'skip' ? 'member-skip' : 'member-retry');
+        return answer(folder, ctx.raw, op === 'skip' ? '已跳过 Gemini 会员等待，接着用本地多库检索与精读。' : '已重新发起 Gemini 会员调研。', {}, ctx.floor);
+      } catch (e) {
+        return answer(folder, ctx.raw, (op === 'skip' ? '没能跳过：' : '没能重试：') + (e?.message || e), {}, ctx.floor);
       }
-      if (op === 'retry' && building.documents.retryMemberDeepResearch) {
-        building.documents.retryMemberDeepResearch(folder, req.id);
-        building.documents.start(req.id);
-        return answer(folder, ctx.raw, '已重新发起 Gemini 深度研究任务。', {}, ctx.floor);
-      }
-      return answer(folder, ctx.raw, 'Gemini 操作支持 status / retry / skip，比如「/survey gemini skip」。', {}, ctx.floor);
     }
     // Unrecognized subcommand: treat whole text as a new survey topic (convenient shorthand).
     return research(project, slash, ctx);
@@ -484,7 +469,7 @@ function make(deps) {
   async function machine(project, slash, ctx) {
     const folder = project.folder;
     const { sub, rest } = splitSub(slash.text);
-    const store = building.research?.machineStore || building.machineStore;
+    const store = building.machineStore;
     if (!store) return answer(folder, ctx.raw, '当前未配置训练机管理器。', {}, ctx.floor);
     const list = store.list ? store.list() : [];
     if (!sub || sub === 'status') {
@@ -500,10 +485,9 @@ function make(deps) {
     if (sub === 'check') {
       const m = rest ? list.find(x => x.name.toLowerCase().includes(rest.toLowerCase()) || x.id === rest) : list[0];
       if (!m) return answer(folder, ctx.raw, '找不到名为「' + rest + '」的训练机。', {}, ctx.floor);
-      if (typeof building.research?.machines?.check !== 'function') return answer(folder, ctx.raw, '训练机「' + m.name + '」已登记（' + m.kind + '）。', {}, ctx.floor);
       try {
-        const ok = await building.research.machines.check(m);
-        return answer(folder, ctx.raw, '训练机「' + m.name + '」探测完成：' + (ok?.summary || ok?.gpu || '连接正常'), {}, ctx.floor);
+        const ok = await building.machines.check(m);   // machine.js: { ok, words }
+        return answer(folder, ctx.raw, '训练机「' + m.name + '」' + (ok?.ok ? '连接正常：' : '连不上：') + (ok?.words || ''), {}, ctx.floor);
       } catch (e) {
         return answer(folder, ctx.raw, '训练机「' + m.name + '」连接失败：' + (e?.message || e), {}, ctx.floor);
       }
@@ -532,29 +516,30 @@ function make(deps) {
       const idx = /^\d+$/.test(target) ? Number(target) - 1 : secs.findIndex(c => String(c.title || '').toLowerCase().includes(target.toLowerCase()));
       if (idx < 0 || idx >= secs.length) return answer(folder, ctx.raw, '找不到章节「' + target + '」。当前章节：' + secs.map((c, i) => (i + 1) + '.' + c.title).join('、'), {}, ctx.floor);
       try {
-        building.documents.editPaper(folder, req.id, 'revise-section', { index: idx, note: m[2].trim() });
-        building.documents.start(req.id);
+        building.documents.editPaper(folder, req.id, 'revise-section', { index: idx, note: m[2].trim() });   // marks it running and resumes
         return answer(folder, ctx.raw, '已安排定向重写并独立复核第 ' + (idx + 1) + ' 章「' + secs[idx].title + '」：' + short(m[2].trim(), 50), {}, ctx.floor);
       } catch (e) {
         return answer(folder, ctx.raw, '暂未能重写该章：' + (e?.message || e), {}, ctx.floor);
       }
     }
+    // 换模板、双盲：和写作办公室「换格式」同一个动作（documentAction reformat → documents.rebuildPaper），成品会按新格式重新生成
     if (sub === 'format') {
       const fmt = rest.split(/\s+/)[0]?.toLowerCase();
       if (!fmt) return answer(folder, ctx.raw, '当前论文模板为 ' + (doc.paper.format || 'markdown') + '。可切换为 ieee / neurips / icml / iclr / cvpr / acm / lncs / article / markdown。', {}, ctx.floor);
       try {
-        building.documents.editPaper(folder, req.id, 'reformat', { format: fmt });
-        return answer(folder, ctx.raw, '论文模板已切换为 ' + fmt + '。', {}, ctx.floor);
+        await docAction(project, req.id, 'reformat', { format: fmt });
+        return answer(folder, ctx.raw, '论文模板已切换为 ' + fmt + '，成品按新模板重新生成了。', {}, ctx.floor);
       } catch (e) {
         return answer(folder, ctx.raw, '切换模板失败：' + (e?.message || e), {}, ctx.floor);
       }
     }
     if (sub === 'blind') {
       const v = rest.split(/\s+/)[0]?.toLowerCase();
-      const on = v === 'off' || v === '关' ? false : true;
+      const on = !(v === 'off' || v === '关');
       try {
-        building.documents.editPaper(folder, req.id, 'reformat', { anonymous: on });
-        return answer(folder, ctx.raw, '论文双盲匿名模式已' + (on ? '开启' : '关闭') + '。', {}, ctx.floor);
+        await docAction(project, req.id, 'reformat', { format: doc.paper.format || 'markdown', anonymous: on,
+          authorNames: doc.paper.authorNames || [], institutions: doc.paper.institutions || [] });
+        return answer(folder, ctx.raw, '论文双盲匿名模式已' + (on ? '开启' : '关闭') + '，成品重新生成了。', {}, ctx.floor);
       } catch (e) {
         return answer(folder, ctx.raw, '设置双盲模式失败：' + (e?.message || e), {}, ctx.floor);
       }
@@ -617,76 +602,30 @@ function make(deps) {
     if (sub === 'plan') {
       if (!rest) return answer(folder, ctx.raw, '在 /rebuttal plan 后面粘贴审稿意见原文，系统会自动拆解并向研究层/调研层派单。', {}, ctx.floor);
       try {
-        reb.planRebuttal(doc, rest, {});
-        building.documents.save(doc);
-        if (typeof building.routeRebuttal === 'function') await building.routeRebuttal(folder, req.id);
-        const cnt = reb.allItems(doc).length;
+        await docAction(project, req.id, 'plan-rebuttal', { text: rest });   // documents.planRebuttal, then routeRebuttal sends the tickets
+        const cnt = reb.allItems(paperOf(req.id)).length;
         return answer(folder, ctx.raw, '已拆解 ' + cnt + ' 条审稿意见并开始派发补实验/补文献单。用「/rebuttal status」查看进展。', {}, ctx.floor);
       } catch (e) {
         return answer(folder, ctx.raw, '拆解审稿意见失败：' + (e?.message || e), {}, ctx.floor);
       }
     }
     if (sub === 'route') {
-      if (typeof building.routeRebuttal !== 'function') return answer(folder, ctx.raw, '当前环境未挂载自动续派返修单接口。', {}, ctx.floor);
-      await building.routeRebuttal(folder, req.id);
+      await docAction(project, req.id, 'rebuttal-route');
       const updated = paperOf(req.id);
       const left = updated?.paper?.rebuttal ? reb.routeItems(updated).length : 0;
       return answer(folder, ctx.raw, '已尝试续派剩余返修补单' + (left ? '（仍有 ' + left + ' 项待排队，等当前在办单完成后会自动续派）。' : '，全部补实验/补文献项均已派出。'), {}, ctx.floor);
     }
     if (sub === 'letter' || sub === 'diff') {
       if (!doc.paper?.rebuttal) return answer(folder, ctx.raw, '还没有返修记录，请先用「/rebuttal plan」拆解审稿意见。', {}, ctx.floor);
-      const letter = reb.buildNobleResponseLetter(doc);
-      return answer(folder, ctx.raw, (sub === 'diff' ? '已生成回复信预览（完整 marked-diff 文件可在写作办公室返修面板导出）：\n' : '审稿回复信预览：\n') + String(letter || '').slice(0, 1800), {}, ctx.floor);
+      try {
+        await docAction(project, req.id, sub === 'diff' ? 'rebuttal-diff' : 'rebuttal-letter');   // diff: 回复信 + marked-diff 文件导出到项目外
+        const letter = reb.buildNobleResponseLetter(paperOf(req.id) || doc);
+        return answer(folder, ctx.raw, (sub === 'diff' ? '回复信和带改动标记的对照稿已导出。回复信预览：\n' : '审稿回复信预览：\n') + String(letter?.text || '').slice(0, 1800), {}, ctx.floor);
+      } catch (e) {
+        return answer(folder, ctx.raw, '生成回复信失败：' + (e?.message || e), {}, ctx.floor);
+      }
     }
     return answer(folder, ctx.raw, '返修命令支持：/rebuttal status / plan <意见> / route / letter / diff。', {}, ctx.floor);
-  }
-
-  // ---- /submit ----------------------------------------------------------------------------------------------------------------------
-  async function submitCmd(project, slash, ctx) {
-    const folder = project.folder;
-    const { sub, rest } = splitSub(slash.text);
-    const floors = await floorsOf(folder);
-    const requests = await all(folder);
-    const { req, doc } = pickPaper(floors, requests, folder, ctx.floor);
-    if (!sub) return answer(folder, ctx.raw, '投稿命令支持：/submit audit <ISSN/刊名>、/submit cover [刊物]、/submit triage、/submit galley。', {}, ctx.floor);
-    const ps = require('./paper-submission');
-    if (sub === 'audit') {
-      if (!rest) return answer(folder, ctx.raw, '在 /submit audit 后面写 ISSN 或期刊名，比如「/submit audit 0162-8828」。', {}, ctx.floor);
-      try {
-        const res = await ps.auditJournal(rest);
-        return answer(folder, ctx.raw, '拟刊核查结果（' + short(rest, 40) + '）：' + (res.verdict || res.status || '已完成')
-          + (res.summary ? '\n' + short(res.summary, 300) : ''), {}, ctx.floor);
-      } catch (e) {
-        return answer(folder, ctx.raw, '拟刊核查失败：' + (e?.message || e), {}, ctx.floor);
-      }
-    }
-    if (!req || !doc) return answer(folder, ctx.raw, '这个项目里还没有论文文稿。', {}, ctx.floor);
-    if (sub === 'cover') {
-      try {
-        const text = ps.buildCoverLetter(doc, { venue: rest || doc.paper.submission?.venueId || '' });
-        return answer(folder, ctx.raw, '投稿信（Cover Letter）草稿：\n' + String(text || '').slice(0, 1800), {}, ctx.floor);
-      } catch (e) {
-        return answer(folder, ctx.raw, '生成投稿信失败：' + (e?.message || e), {}, ctx.floor);
-      }
-    }
-    if (sub === 'triage') {
-      try {
-        const out = ps.triageRejection(doc, { reason: rest });
-        return answer(folder, ctx.raw, '拒稿分诊建议：' + (out.recommendation || out.summary || JSON.stringify(out).slice(0, 400)), {}, ctx.floor);
-      } catch (e) {
-        return answer(folder, ctx.raw, '生成拒稿分诊失败：' + (e?.message || e), {}, ctx.floor);
-      }
-    }
-    if (sub === 'galley') {
-      try {
-        const list = ps.galleyChecklist(doc);
-        const lines = (Array.isArray(list) ? list : list?.items || []).slice(0, 8).map((x, i) => (i + 1) + '. ' + (typeof x === 'string' ? x : x.label || x.title));
-        return answer(folder, ctx.raw, '接收后 72 小时清样核查清单：\n' + lines.join('\n'), {}, ctx.floor);
-      } catch (e) {
-        return answer(folder, ctx.raw, '生成清样清单失败：' + (e?.message || e), {}, ctx.floor);
-      }
-    }
-    return answer(folder, ctx.raw, '投稿命令支持：audit / cover / triage / galley。', {}, ctx.floor);
   }
 
   // ---- /export & /report (main-process export working on both desktop & mobile!) ---------------------------------------------------
@@ -696,43 +635,34 @@ function make(deps) {
     const kind = sub || 'brief';
     const floors = await floorsOf(folder);
     const requests = await all(folder);
-    if (kind === 'brief') {
+    // 进展页、PDF、投稿 ZIP、可复现包：和办公室里的按钮同一个动作（floor-actions.js documentAction），文件存在软件自己的目录里并打开
+    const ACTION = { brief: 'export-brief', pdf: 'pdf', zip: 'export-zip', repro: 'export-repro-zip' };
+    if (ACTION[kind]) {
+      const paperPick = kind === 'brief' ? null : pickPaper(floors, requests, folder, ctx.floor);
+      let req = paperPick?.req || null;
+      if (kind === 'brief') {
+        // the floor the sentence went to, else writing → research → survey: its newest request that has a record to export
+        const target = ['writing', 'research', 'survey'].map(t => findFloor(floors, ctx.floor, t)).find(Boolean);
+        const ids = target ? requests.filter(r => floorFor(folder, r.id) === target.id).map(r => r.id) : [];
+        req = ids.length ? { id: ids[0] } : null;
+      }
+      if (!req) return answer(folder, ctx.raw, kind === 'brief' ? '这里还没有调研、研究或写作的记录可以做进展页。' : '还没有可导出的论文文稿。', {}, ctx.floor);
+      if (kind !== 'brief' && !paperPick.doc?.paper?.bundle) return answer(folder, ctx.raw, '论文还没有生成成品，等全部章节复核通过后再导出。', {}, ctx.floor);
       try {
-        const { writeProgressBrief } = require('./progress-brief');
-        const target = findFloor(floors, ctx.floor, 'writing') || findFloor(floors, ctx.floor, 'research') || findFloor(floors, ctx.floor, 'survey') || floors[0];
-        const reqId = target?.requests?.[0] || requests[0]?.id || 'project';
-        const out = writeProgressBrief(folder, {
-          project: path.basename(folder),
-          floors: floors.map(f => ({ name: f.name, template: f.template, state: f.state, goal: f.goal, handoff: f.handoff })),
-          request: reqId,
-        });
-        if (openArtifact && out?.file) await Promise.resolve(openArtifact(out.file)).catch(() => {});
-        const fileName = out?.file ? path.basename(out.file) : 'progress-brief.html';
-        return answer(folder, ctx.raw, '已导出研究进展页：' + fileName + '（已保存在项目目录中）。', { exported: fileName }, ctx.floor);
+        const out = await docAction(project, req.id, ACTION[kind]);
+        const name = out?.brief?.name || out?.exportedZip || out?.exportedReproZip || '';
+        return answer(folder, ctx.raw, { brief: '研究进展页做好了', pdf: '论文 PDF 打开了', zip: '投稿 ZIP 打包好了', repro: '可复现包打包好了' }[kind]
+          + (name ? '：' + name : '') + '。', name ? { exported: name } : {}, ctx.floor);
       } catch (e) {
-        return answer(folder, ctx.raw, '导出研究进展页失败：' + (e?.message || e), {}, ctx.floor);
+        return answer(folder, ctx.raw, '导出失败：' + (e?.message || e), {}, ctx.floor);
       }
-    }
-    if (['pdf', 'zip', 'repro'].includes(kind)) {
-      const { req, doc } = pickPaper(floors, requests, folder, ctx.floor);
-      if (!req || !doc) return answer(folder, ctx.raw, '还没有可导出的论文文稿。', {}, ctx.floor);
-      if (!doc.paper?.bundle) return answer(folder, ctx.raw, '论文尚未生成定稿包，请等全部章节复核通过后再导出。', {}, ctx.floor);
-      if (typeof building.exportPaperArtifact === 'function') {
-        try {
-          const out = await building.exportPaperArtifact(folder, req.id, kind);
-          return answer(folder, ctx.raw, '已导出论文 ' + kind.toUpperCase() + '：' + (out?.name || out?.file || '已完成') + '。', {}, ctx.floor);
-        } catch (e) {
-          return answer(folder, ctx.raw, '导出 ' + kind.toUpperCase() + ' 失败：' + (e?.message || e), {}, ctx.floor);
-        }
-      }
-      return answer(folder, ctx.raw, '论文已定稿（修订 ' + doc.paper.bundle.revision + '），可在写作办公室一键打开或导出 ' + kind.toUpperCase() + '。', {}, ctx.floor);
     }
     if (kind === 'prisma') {
       const { req, doc } = pickSurvey(floors, requests, folder, ctx.floor);
       if (!req || !doc) return answer(folder, ctx.raw, '还没有可导出 PRISMA-S 记录的调研文稿。', {}, ctx.floor);
       try {
-        const out = building.documents.exportPrismaSLog(folder, req.id, {});
-        return answer(folder, ctx.raw, '已生成 PRISMA-S 检索与纳排日志（共记录 ' + (out?.searches?.length || doc.prismaSearch?.length || 0) + ' 次检索）。', {}, ctx.floor);
+        const out = await building.exportPrisma(folder, req.id);
+        return answer(folder, ctx.raw, '已导出 PRISMA-S 检索与纳排日志（' + (out?.files?.length || 0) + ' 个文件）。', {}, ctx.floor);
       } catch (e) {
         return answer(folder, ctx.raw, '导出 PRISMA-S 失败：' + (e?.message || e), {}, ctx.floor);
       }
@@ -742,8 +672,8 @@ function make(deps) {
       const room = pickResearchRoom(floor);
       if (!room) return answer(folder, ctx.raw, '还没有可导出预注册稿的研究记录。', {}, ctx.floor);
       try {
-        const out = building.research.exportPreregistration(room.id, {});
-        return answer(folder, ctx.raw, '已导出研究预注册包' + (out?.file ? '：' + path.basename(out.file) : '') + '。', {}, ctx.floor);
+        const out = await building.exportPrereg(folder, room.id);
+        return answer(folder, ctx.raw, '已导出研究预注册包（' + (out?.files?.length || 0) + ' 个文件）。', {}, ctx.floor);
       } catch (e) {
         return answer(folder, ctx.raw, '导出预注册包失败：' + (e?.message || e), {}, ctx.floor);
       }
@@ -806,24 +736,33 @@ function make(deps) {
       return answer(folder, ctx.raw, '在办跨层递单（' + active.length + ' 张）：\n' + active.slice(0, 8).map(t => '· [' + t.kind + ' · ' + t.status + '] ' + short(t.text, 50)).join('\n'), {}, ctx.floor);
     }
     if (sub === 'cost') {
-      const sum = usage?.summary?.() || null;
-      if (!sum) return answer(folder, ctx.raw, '暂无用量账单数据。', {}, ctx.floor);
-      const today = sum.today?.runs || 0, d7 = sum.days7?.runs || 0;
-      return answer(folder, ctx.raw, 'AI 调用统计：今日 ' + today + ' 次，近 7 天 ' + d7 + ' 次。详细按模型账单可在设置中查看。', {}, ctx.floor);
+      const sum = usage ? usage.summary() : {};   // usage.js: { provider: { today, week, month: { runs, minutes, tokens } } }
+      const rows = Object.entries(sum).filter(([, p]) => p.week.runs);
+      if (!rows.length) return answer(folder, ctx.raw, '近 7 天还没有 AI 调用记录。', {}, ctx.floor);
+      const total = key => rows.reduce((n, [, p]) => n + p[key].runs, 0);
+      return answer(folder, ctx.raw, 'AI 调用统计：今日 ' + total('today') + ' 次，近 7 天 ' + total('week') + ' 次。\n'
+        + rows.map(([id, p]) => '· ' + id + '：今日 ' + p.today.runs + ' 次，近 7 天 ' + p.week.runs + ' 次，约 ' + Math.round(p.week.minutes) + ' 分钟').join('\n')
+        + '\n按模型的明细在设置里看。', {}, ctx.floor);
     }
     if (sub === 'quota') {
       const avail = deps.available ? deps.available() : [];
       if (!avail.length) return answer(folder, ctx.raw, '当前没有已连接的 AI 助手。', {}, ctx.floor);
       const lines = avail.map(id => {
-        const q = liveQuota?.reading?.(id);
-        return '· ' + id + '：' + (q?.summary || (q?.remaining != null ? '剩余 ' + Math.round(q.remaining * 100) + '%' : '已连接'));
+        const q = liveQuota ? liveQuota.reading(id) : null;   // quota.js: { status: 'ok', windows: [{ label, usedPercent }] } | { status, message }
+        const windows = q?.status === 'ok' ? (q.windows || []).filter(w => typeof w.usedPercent === 'number') : [];
+        return '· ' + id + '：' + (windows.length ? windows.map(w => w.label + '用了 ' + Math.round(w.usedPercent) + '%').join('，')
+          : q?.status && q.status !== 'ok' ? '读不到额度' + (q.message ? '（' + short(q.message, 40) + '）' : '') : '已连接，还没读过额度');
       });
       return answer(folder, ctx.raw, '各家 AI 订阅额度：\n' + lines.join('\n'), {}, ctx.floor);
     }
     if (sub === 'backstage') {
-      const logs = building.backstage?.(folder) || [];
+      const logs = await building.backstage(folder);   // backstage.js collect: [{ title, at, lines: [{ who, text }] }]
       if (!logs.length) return answer(folder, ctx.raw, '最近没有跨层或专家幕后通信记录。', {}, ctx.floor);
-      return answer(folder, ctx.raw, '最近幕后通信：\n' + logs.slice(-6).map(x => '· ' + short(x.text || x.summary || JSON.stringify(x), 70)).join('\n'), {}, ctx.floor);
+      const recent = logs.slice().sort((a, b) => b.at - a.at).slice(0, 6);
+      return answer(folder, ctx.raw, '最近幕后通信：\n' + recent.map(x => {
+        const last = (x.lines || []).at(-1);
+        return '· ' + short(x.title || '', 30) + (last ? '：' + short((last.who ? last.who + '：' : '') + (last.text || ''), 60) : '');
+      }).join('\n'), {}, ctx.floor);
     }
     const requests = await all(folder);
     const open = new Set(openForRouting(folder, requests).map(r => r.id));
@@ -872,7 +811,8 @@ function make(deps) {
       try {
         if (template === 'research' && !building.research.running(r.id)) {
           const st = building.research.get(r.id);
-          if (st && st.status !== 'done' && !st.ask) { building.research.resume(r.id); resumed.push(r); }
+          // a stopped research room picks up again the way its 「继续」 button does (research:start); one waiting on a choice stays put
+          if (st && st.status === 'stopped' && !st.ask) { building.research.start(r.id); resumed.push(r); }
         } else if (DOC.has(template) && !building.documents.running(r.id)) {
           const d = docOf(r.id);
           if (d && d.status !== 'done' && d.status !== 'setup') { building.documents.start(r.id); resumed.push(r); }
@@ -895,10 +835,12 @@ function make(deps) {
   async function memoryCmd(project, slash, ctx) {
     const folder = project.folder;
     const { sub, rest } = splitSub(slash.text);
+    // 项目的决定是 MEMORY.md 里「- 」开头的行（project-store.js saveMemory 的 addDecision），团队规矩是 habits.js 的 rules
+    const decisionsOf = () => String(projectStore.get(folder)?.memory?.index || '').split('\n')
+      .filter(l => /^- \S/.test(l)).map(l => l.slice(2));
     if (!sub || sub === 'list') {
-      const m = projectStore.get?.(folder)?.memory || {};
-      const decisions = m.decisions || [];
-      const rules = habitStore?.list?.() || [];
+      const decisions = decisionsOf();
+      const rules = habitStore?.rules || [];
       const parts = [];
       if (decisions.length) parts.push('项目决策：\n' + decisions.slice(-8).map((d, i) => (i + 1) + '. ' + d).join('\n'));
       if (rules.length) parts.push('团队规矩：\n' + rules.slice(-6).map((r, i) => (i + 1) + '. ' + (r.text || r)).join('\n'));
@@ -907,16 +849,17 @@ function make(deps) {
     if (sub === 'add') return remember(project, { ...slash, text: rest }, ctx);
     if (sub === 'rule') {
       if (!rest) return answer(folder, ctx.raw, '在 /memory rule 后面写团队规矩，比如「/memory rule 论文结论必须附实测编号」。', {}, ctx.floor);
-      if (habitStore?.keep) habitStore.keep(rest);
-      else projectStore.saveMemory(folder, { addDecision: '团队规矩：' + rest });
-      return answer(folder, ctx.raw, '已记入团队规矩：' + short(rest, 60) + '。', {}, ctx.floor);
+      try { habitStore.keep(rest); }   // habits.js: every new outline follows it, as with 「设成规矩」
+      catch (e) { return answer(folder, ctx.raw, '没能记下规矩：' + (e?.message || e), {}, ctx.floor); }
+      return answer(folder, ctx.raw, '已记入团队规矩：' + short(rest, 60) + '。以后新的大纲都照这个来。', {}, ctx.floor);
     }
     if (sub === 'forget') {
       if (!rest) return answer(folder, ctx.raw, '在 /memory forget 后面写要忘掉的关键词。', {}, ctx.floor);
-      const decisions = projectStore.get?.(folder)?.memory?.decisions || [];
-      const hit = decisions.find(d => d.toLowerCase().includes(rest.toLowerCase()));
+      const hit = decisionsOf().find(d => d.toLowerCase().includes(rest.toLowerCase()));
       if (!hit) return answer(folder, ctx.raw, '项目记忆里没找到包含「' + rest + '」的条目。', {}, ctx.floor);
-      projectStore.saveMemory(folder, { removeDecision: hit });
+      const index = String(projectStore.get(folder).memory.index || '').split('\n');
+      index.splice(index.indexOf('- ' + hit), 1);
+      projectStore.saveMemory(folder, { index: index.join('\n') });
       return answer(folder, ctx.raw, '已忘掉项目决策：「' + short(hit, 50) + '」。', {}, ctx.floor);
     }
     return remember(project, slash, ctx);
@@ -928,7 +871,7 @@ function make(deps) {
     const { sub, rest } = splitSub(slash.text);
     if (!sub) {
       const pacing = projectStore.get?.(folder)?.pacing || {};
-      return answer(folder, ctx.raw, '当前模式：托管=' + (settings?.handsOff || 'watch') + '，通知=' + (pacing.notifyMode || 'action') + '，汇报=' + (pacing.reportStyle || 'brief') + '。', {}, ctx.floor);
+      return answer(folder, ctx.raw, '当前模式：托管=' + (settings?.handsOff || 'watch') + '，通知=' + (pacing.notifyMode || 'action_only') + '，汇报=' + (pacing.reportStyle || 'brief') + '。', {}, ctx.floor);
     }
     if (['watch', 'easy', 'full'].includes(sub)) {
       const sayMap = { watch: '我盯着', easy: '省心托管', full: '全交给 AI' };
@@ -937,21 +880,21 @@ function make(deps) {
     if (sub === 'notify') {
       const m = /^(quiet|action|all)$/i.exec(rest)?.[1]?.toLowerCase();
       if (!m) return answer(folder, ctx.raw, '通知节奏请写 quiet / action / all，比如「/mode notify action」。', {}, ctx.floor);
-      projectStore.setPacing?.(folder, { notifyMode: m });
+      projectStore.setPacing(folder, { notifyMode: m === 'action' ? 'action_only' : m });   // project-store.js: action_only | all | quiet
       return answer(folder, ctx.raw, '通知节奏已设为 ' + m + '。', {}, ctx.floor);
     }
     if (sub === 'brief' || sub === 'detailed') {
-      projectStore.setPacing?.(folder, { reportStyle: sub });
+      projectStore.setPacing(folder, { reportStyle: sub });
       return answer(folder, ctx.raw, '汇报风格已设为' + (sub === 'brief' ? '简短汇报' : '详细汇报') + '。', {}, ctx.floor);
     }
     if (sub === 'propose') {
       const on = rest.toLowerCase() !== 'off';
-      projectStore.setPacing?.(folder, { proposeFirst: on });
+      projectStore.setPacing(folder, { proposeFirst: on });
       return answer(folder, ctx.raw, '「开工前先列建议」已' + (on ? '开启' : '关闭') + '。', {}, ctx.floor);
     }
     if (sub === 'pro') {
       const on = rest.toLowerCase() !== 'off';
-      projectStore.setProfessional?.(folder, on, ctx.floor || null);
+      projectStore.setProfessional(folder, on, ctx.floor || null);
       return answer(folder, ctx.raw, (ctx.floor ? '这一层的' : '本项目的') + '专业模式已' + (on ? '开启' : '关闭') + '。', {}, ctx.floor);
     }
     return answer(folder, ctx.raw, '模式命令支持：watch / easy / full / notify <quiet|action|all> / brief / detailed / propose <on|off> / pro <on|off>。', {}, ctx.floor);
@@ -1002,7 +945,7 @@ function make(deps) {
   const RUN = {
     model: modifier, effort: modifier, plan: modifier,
     research, survey, exp, rerun, machine,
-    paper: paperCmd, rebuttal: rebuttalCmd, submit: submitCmd,
+    paper: paperCmd, rebuttal: rebuttalCmd,
     export: exportCmd, report: exportCmd,
     review, status, stop, resume,
     remember, memory: memoryCmd, mode: modeCmd,

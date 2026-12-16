@@ -24,7 +24,9 @@
 | 层 | 楼里的一段工作（build / research / survey / writing / ops） | `floors.js`、`floor-actions.js`（`floors:*`、`research:*`、`machines:*` 全部 IPC）、`templates.js` + `src/templates/*.json`、`super_agent/step_templates.py` + `super_agent/templates/` |
 | 项目聊天室（@ 某层） | 一个项目一条对话：总管、各层的话、层间递单都在里面；句首 @ 某层就交给那层。头部是成员头像（`#floor-nav.room-head`），右边「现场」只展开被 @ 的层，步骤清单也在现场（2026-12-11） | `renderer/room.js/.css`（认 @、@ 选择器、决定卡片）、`renderer/app.js` 的 `renderProjectHub`/`roomFloorNode` |
 | 灵动岛 | 顶栏正中的墨色胶囊：正在做、待你处理、托管档位；有新的事亮一下，点「待你处理」从胶囊轮廓长成清单（2026-12-13） | `renderer/isle.js/.css`、`app.js` 的 `renderIsle`/`renderAttention` |
-| 白板 | 现场标题旁的「白板」入口，点开铺满窗口：聊天里 📌 钉上去的卡片和两张常驻卡（进度、谁在干活）自由拖动，滚轮缩放、拖空白平移，按项目记在 localStorage `board.<文件夹>`（2026-12-11） | `renderer/board.js/.css`（类名用 `wb-` 前缀，`.board*` 是大纲白板的）、`app.js` 的 `openBoard`/`renderBoard`/`pinToBoard` |
+| 聊天室记录与迁移 | 私有 rooms 中的一份时间线、2000 条热记录与分块归档，旧消息 ID 保留，支持历史翻页 | `room-log.js`、`renderer/room-records.js`；[迁移、回滚与入口](docs/modules/room-log/agent.md) |
+| 设计稿存档 / 版本墙 | 私有图片按版本与方案存档，图钉与聊天互跳，墙和消息共用选择 | `design-archive.js`、`design-actions.js`、`design-chat.js`、`renderer/design-wall.js`、`renderer/stage.js`；见 `docs/modules/design/agent.md` |
+| 白板 | 现场标题旁的「白板」入口，点开铺满窗口：左边是思维导图（项目 → 层 → 步骤 → 细节，点节点看详情，2026-12-15 `mapLayout`），右边是聊天里 📌 钉上去的卡片和两张常驻卡（进度、谁在干活）自由拖动，滚轮缩放、拖空白平移，按项目记在 localStorage `board.<文件夹>`（2026-12-11）。2026-12-15 起导图也是主区的第一个视图（`stage.js` 的 `map`），点层/步骤弹出图形化详情（`renderer/board-detail.js`），加层加模块时自然生长 | `renderer/board.js/.css`（类名用 `wb-` 前缀，`.board*` 是大纲白板的）、`app.js` 的 `openBoard`/`renderBoard`/`pinToBoard` |
 | 直接和某层对话 | @ 某层时由这层拍板的 AI 回答，省 token | `floor-talk.js`、`floor-mail.js`、`floor-orders.js`、`floor-runs.js` |
 | 对话里的步骤清单 | 每层「正在做什么」 | `floor-steps.js` + `renderer/floor-steps.js`（电脑和手机画同一份） |
 | 对话分界线（带时间的波浪线） | 对话之间的分隔 | `renderer/talk-break.js/.css`（PR #157） |
@@ -131,4 +133,4 @@ Python（仓库根目录，Python 3.10+）：
 * `desktop/src/{permit,role,github,preview}-actions.js`：从 `main.js` 拆出的领域 IPC；渲染端对应 `permits-drawer.js`、`phone-drawer.js`、`quick-palette.js`、`code-viewer.js`。
 * CI / 发布流水线已含 macOS 打包任务（签名与公证待证书）。
 * `desktop/src/renderer/classic.css`（2026-12-14，古典端庄大气）：最后加载的一层：居中卷首 + 金线菱形饰、罗马数字项目栏、宋体大数字、揭幕动效；配色在 `tokens.css`（白天象牙/酒红/黄铜，夜里藏青/金，`--gold`）。标题字体是自带的霞鹜新致宋（`fonts.css` 的 "SA Retro Song"，原样 .ttf，IPA 字体许可，只有一种粗细，所以关掉了假粗体）。
-* 「/」命令（2026-12-14）：命令表 `desktop/src/slash-commands.js`（页面、手机、主进程共用），菜单 `renderer/room.js` 的 `slashPicker`；要真动手的 action 类（/model /effort /plan /research /review /rerun /status /stop /remember）在 `slash-actions.js`，一条需求的临时模型/强度/只出方案记在 `request-tuning.js`，跑 AI 时由 `main.js` 的 `tunedRun` 套上（只改说的那一环）。
+* 「/」命令（2026-12-14）：命令表 `desktop/src/slash-commands.js`（页面、手机、主进程共用），菜单 `renderer/room.js` 的 `slashPicker`；要真动手的 action 类（/model /effort /plan /research /review /rerun /status /stop /remember）在 `slash-actions.js`，一条需求的临时模型/强度/只出方案记在 `request-tuning.js`，跑 AI 时由 `main.js` 的 `tunedRun` 套上（只改说的那一环）。2026-12-15 起可细到具体步骤：「/model 模块2 opus」「/effort 第3章 检查 high」「/model 改配置 sol」「/swarm 3 分章」（`request-tuning.js` 的 `parts`、`swarm.js` 的 `scope`），步骤清单开工后一个模块一行，白板是导图，每一步带具体内容（改了什么、参数、审出什么）；详见 `docs/modules/floors/agent.md`。

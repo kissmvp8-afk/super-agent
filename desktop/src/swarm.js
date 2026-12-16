@@ -1,11 +1,17 @@
 'use strict';
 // 哪些需求用了 /swarm（slash-commands.js）、几路同时干。不在这里的需求各层一件一件做：写作一章一章写（paper-work.js）、
 // 研究复现一个种子一个种子跑（research-seed-batch.js）、开发一次一个模块（worker.js）。记在 <userData>/swarm.json。
+// 可以只并行其中一步（2026-12-15 用户：「要细分到某一个步骤」）：scope 是 modules（开发多模块）/ chapters（分章）/ forks（研究多方案）
+// / seeds（研究多种子）之一；不写就是这条需求能并行的那几步都并行。研究层一轮里既能多方案又能多种子，「/swarm 3 多种子」只并行复现。
 const fs = require('node:fs');
 const path = require('node:path');
 const { writeStateJson } = require('./state-json');
 
 const MAX = 6;
+const SCOPES = Object.freeze({ modules: '开发多模块', chapters: '论文分章', forks: '研究多方案', seeds: '研究多种子' });
+// Which kind of floor each scope works on: a scope said on another kind of floor does nothing there (words() says so).
+const SCOPE_FLOOR = Object.freeze({ modules: 'build', chapters: 'writing', forks: 'research', seeds: 'research' });
+const validScope = s => Object.prototype.hasOwnProperty.call(SCOPES, s);
 const MAX_ENTRIES = 2000;
 
 class SwarmStore {
@@ -14,14 +20,23 @@ class SwarmStore {
     this.items = {};
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (raw && typeof raw.items === 'object') for (const [id, v] of Object.entries(raw.items)) if (valid(v?.n)) this.items[id] = { n: v.n, at: v.at || 0 };
+      if (raw && typeof raw.items === 'object') for (const [id, v] of Object.entries(raw.items)) if (valid(v?.n)) this.items[id] = { n: v.n, at: v.at || 0, since: v.since || v.at || 0, ...(validScope(v.scope) ? { scope: v.scope } : {}) };
     } catch { /* first run */ }
   }
-  // n for this request, or null when it was not asked to swarm
-  get(id) { return typeof id === 'string' && this.items[id] ? this.items[id].n : null; }
-  set(id, n, at = Date.now()) {
+  // n for this request, or null when it was not asked to swarm. With a scope (the step asking: 'modules', 'chapters', 'forks',
+  // 'seeds'): null too when the swarm was asked for another step only.
+  get(id, scope = null) {
+    const it = typeof id === 'string' ? this.items[id] : null;
+    if (!it) return null;
+    return scope && it.scope && it.scope !== scope ? null : it.n;
+  }
+  // the one step this request's swarm is for, or null (every step that can go side by side)
+  scope(id) { return typeof id === 'string' && this.items[id]?.scope ? this.items[id].scope : null; }
+  // when /swarm was first turned on for this request (a later /swarm N changes N, not when the swarm's cost is counted from)
+  since(id) { return typeof id === 'string' && this.items[id] ? this.items[id].since || this.items[id].at || 0 : 0; }
+  set(id, n, at = Date.now(), scope = null) {
     if (typeof id !== 'string' || !id || !valid(n)) return;
-    this.items[id] = { n, at };
+    this.items[id] = { n, at, since: this.items[id]?.since || this.items[id]?.at || at, ...(validScope(scope) ? { scope } : {}) };
     const ids = Object.keys(this.items);
     if (ids.length > MAX_ENTRIES) for (const old of ids.sort((a, b) => this.items[a].at - this.items[b].at).slice(0, ids.length - MAX_ENTRIES)) delete this.items[old];
     this.save();
@@ -52,11 +67,15 @@ function pick({ created = [], reply = null, floorOpen = null } = {}) {
 }
 
 // What the assistant says back, so /swarm is never silent: which request, how many at once, and what limits it.
-function words({ titles = [], n, note = null, cap = null, why = null }) {
+// scope: the one step it is for (SCOPES); floors: the kinds of floor the requests are on, to say when that step is not on any of them.
+function words({ titles = [], n, note = null, cap = null, why = null, scope = null, floors = [] }) {
   if (!titles.length) return '没有记下 /swarm：' + (why || '找不到对应的需求');
   const at = Number.isInteger(cap) && cap >= 1 && cap < n ? cap : n;
   const name = titles.length === 1 ? '「' + titles[0] + '」' : titles.length + ' 件事';
-  return '好，' + name + '分 ' + at + ' 路同时做（写作分章、研究多种子和多方案、开发多模块）'
+  const where = validScope(scope) ? '只并行「' + SCOPES[scope] + '」这一步，其余照常一步一步来' : '写作分章、研究多种子和多方案、开发多模块';
+  const off = validScope(scope) && floors.length && !floors.includes(SCOPE_FLOOR[scope])
+    ? '。不过这' + (titles.length === 1 ? '条' : '几条') + '不在' + { build: '开发层', writing: '写作层', research: '研究层' }[SCOPE_FLOOR[scope]] + '上，用不上这一步，会照常一件一件做' : '';
+  return '好，' + name + '分 ' + at + ' 路同时做（' + where + '）' + off
     + (note && at === n ? '。' + note : '') + (at < n ? '。项目设了同时最多 ' + cap + ' 件，按 ' + cap + ' 路' : '') + '。说「/swarm off」改回一件一件做';
 }
 
@@ -65,4 +84,30 @@ function offTargets(store, open, floorOpen = null) {
   return (Array.isArray(floorOpen) ? floorOpen : open).filter(id => store.get(id));
 }
 
-module.exports = { SwarmStore, pick, words, offTargets, MAX };
+// 「/swarm off」 when several swarms are going (2026-12-15 用户：「多个 swarm 时一个 swarm off 该停下哪一个呢」): which ones stop.
+// swarms: [{ id, title, floor }] in the order they are listed to the person (each is one request that was sent with /swarm, one
+// 实验方向 or one piece of work, with its own 协调者). said: the words after 「/swarm off」.
+//   one swarm only                 → that one, whatever was said
+//   「全部」「都」「所有」              → every one
+//   a number k (「2」「第2个」)         → the k-th of the list
+//   words                          → the ones whose title (or floor) holds them, spaces ignored; 「方向A」 finds 「把方向A跑完」
+//   nothing, or nothing matches    → none: { ids: [], ask } where ask lists them, numbered, for the person to pick
+// A short form of a title for the command picker and the list: the title without spaces, at most 16 characters.
+const shortTitle = t => String(t || '').replace(/\s+/g, '').slice(0, 16);
+function offPick(swarms, said = '') {
+  const list = (Array.isArray(swarms) ? swarms : []).filter(x => x && typeof x.id === 'string');
+  const w = String(said || '').replace(/\s+/g, '');
+  if (!list.length) return { ids: [], ask: null };
+  if (list.length === 1 && !w) return { ids: [list[0].id], ask: null };
+  if (/^(?:全部|都|所有|all)$/i.test(w)) return { ids: list.map(x => x.id), ask: null };
+  const k = /^第?(\d{1,2})个?$/.exec(w);
+  if (k && Number(k[1]) >= 1 && Number(k[1]) <= list.length) return { ids: [list[Number(k[1]) - 1].id], ask: null };
+  const hits = w && !k ? list.filter(x => { const t = shortTitle(x.title) + String(x.title || '').replace(/\s+/g, ''); return t.includes(w) || shortTitle(x.title).startsWith(w.slice(0, 16)) || String(x.floor || '').replace(/\s+/g, '').includes(w); }) : [];
+  if (hits.length) return { ids: hits.map(x => x.id), ask: null };
+  if (list.length === 1) return { ids: [list[0].id], ask: null };
+  const lines = list.map((x, i) => (i + 1) + '. ' + (x.floor ? x.floor + '「' : '「') + String(x.title || '').slice(0, 30) + '」' + (x.n ? '，' + x.n + ' 路' : ''));
+  return { ids: [], ask: (w ? '没找到「' + String(said).trim() + '」这个蜂群。' : '') + '现在有 ' + list.length + ' 个蜂群在分路做，停哪一个？\n' + lines.join('\n')
+    + '\n说「/swarm off 1」按编号停，「/swarm off 」后面接方向的名字也行，「/swarm off 全部」都停' };
+}
+
+module.exports = { SwarmStore, SCOPES, SCOPE_FLOOR, pick, words, offTargets, offPick, shortTitle, MAX };

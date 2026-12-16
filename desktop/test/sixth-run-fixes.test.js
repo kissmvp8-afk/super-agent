@@ -35,7 +35,7 @@ test('论文的图、表只有一个实验时不带「研究层」，尝试编�
   const { figures } = require('../src/paper-figures');
   const exp = { name: '研究层', thresholds: [], rounds: [{ n: 0, metrics: {}, curves: { zoo_train_return: [[0, 1], [1, 2]] } }] };
   const out = figures([exp]);
-  assert.equal(out[0].title, 'Zoo 组训练回报 曲线');
+  assert.equal(out[0].title, 'Zoo 组训练回报曲线');   // 7th run: no space before 曲线
   const src = fs.readFileSync(path.join(__dirname, '../src/paper.js'), 'utf8');
   assert.match(src, /'第 ' \+ a\.round \+ ' 轮 · 第 ' \+ i \+ ' 次运行 · '/);
   assert.match(src, /const title = many \? exp\.name : '实验结果'/);

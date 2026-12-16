@@ -224,3 +224,26 @@ test('Documents loop distills resolved review feedback, injects into later draft
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a research win reads as words: the significance object and a plan object never show as [object Object]', () => {
+  const exp = require('../src/experience');
+  const round = { n: 3, title: '第 3 轮', passed: true, plan: { title: '加大并行环境', what: '8 个并行环境' },
+    change: { summary: '8 个并行环境下每次更新' },
+    significance: { tone: 'unsure', moreSeeds: 2, words: '主要指标看着比第 0 轮好，但……' } };
+  const [win] = exp.extractFromResearchRound({ goal: 'CartPole' }, round);
+  assert.equal(win.text, '有效实验策略：8 个并行环境下每次更新（实测达标）');
+  const better = exp.extractFromResearchRound({}, { ...round, significance: { tone: 'better', words: 'x' } })[0];
+  assert.match(better.text, /（比第 0 轮显著更好）$/);
+  const noChange = exp.extractFromResearchRound({}, { ...round, change: null })[0];
+  assert.equal(noChange.text, '有效实验策略：加大并行环境（实测达标）');
+  assert.equal(exp.sanitizeLesson('有效实验策略：8 个并行环境下每次更新（[object Object]）').text, '有效实验策略：8 个并行环境下每次更新');
+});
+
+test('a lesson saved with an object pasted in is repaired when memory loads', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mem-object-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'memory.json');
+  fs.writeFileSync(file, JSON.stringify({ items: [], gotchas: { '/p': [{ text: '有效实验策略：8 个并行环境下每次更新（[object Object]）', at: 1 }] } }));
+  const m = new Memory(file);
+  assert.equal(m.listGotchas('/p')[0].text, '有效实验策略：8 个并行环境下每次更新');
+});

@@ -5,8 +5,9 @@
 // 哪里不合适就不走这里（租的训练机要算钱、实验协议要逐条观测、消融、接着旧权重跑、短程初筛），照旧一遍一遍跑；
 // 同时跑有一个种子失败，这一轮剩下的种子也改回一遍一遍跑（那条路有自动修复）。
 const os = require('node:os');
+const { cpuSlots, MAX_CPU_SLOTS } = require('./training-slots');
 
-const MAX_LOCAL = 6;
+const MAX_LOCAL = MAX_CPU_SLOTS;
 
 // Whether the seeds still to run for this round can go side by side: asked for with /swarm (n >= 2), and nothing that needs one run at a time.
 function eligible(state, r, machine, n) {
@@ -20,7 +21,7 @@ function eligible(state, r, machine, n) {
 // Another single machine (one card): one at a time — still one analysis for all the seeds instead of one per seed.
 function capacity(machine, slots = 1, n = 2, cpus = os.cpus().length) {
   const room = machine.platform === 'slurm' ? n : slots > 1 ? slots
-    : machine.kind === 'local' && machine.assigned?.gpu == null ? Math.max(1, Math.min(MAX_LOCAL, Math.floor(cpus / 2))) : 1;
+    : machine.kind === 'local' && machine.assigned?.gpu == null ? cpuSlots(cpus) : 1;
   return Math.max(1, Math.min(n, room));
 }
 

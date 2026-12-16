@@ -21,13 +21,18 @@ function validate(raw, filesNeeded) {
 function userNotes(s) {
   return (s.userNotes || []).map((n) => words(n?.note, 600)).filter(Boolean).slice(-5);
 }
+// The floor a research state works on. A branch of a round that tries several plans side by side (research-fork.js) is on no floor
+// itself: its orders live on its main line's floor (2026-12-15 第八次实测: all three branches stopped on 「找不到执行单所在的楼层」).
+function home(s) {
+  return s.forkOf?.parent || s.request;
+}
 class FloorOrders {
   constructor({ floors, offices, changed }) {
     Object.assign(this, { floors, offices, changed });
     this.work = new Map();
   }
   async prepare(s, key, kind, details, { filesNeeded = false, signal, runnerKind = 'runner' } = {}) {
-    const f = this.floors.floorOf(s.folder, s.request);
+    const f = this.floors.floorOf(s.folder, home(s));
     if (!f) throw Error('找不到执行单所在的楼层');
     const orders = (f.orders ??= {});
     // What the person added with 「带着补充再试」 belongs to this order too (2026-12-11 实测: the note reached the code step
@@ -74,14 +79,17 @@ class FloorOrders {
     return orders[key];
   }
   async run(s, order, fn) {
-    const f = this.floors.floorOf(s.folder, s.request);
-    return this.exclusive(s.folder, f.id, async () => {
+    const f = this.floors.floorOf(s.folder, home(s));
+    if (!f) throw Error('找不到执行单所在的楼层');
+    // Branches each change their own work copy, so they run side by side; the floor's runner (f.runnerOrder) stays the main line's.
+    const branch = Boolean(s.forkOf);
+    return this.exclusive(s.folder, branch ? f.id + '\0' + s.request : f.id, async () => {
       // The runner is chosen again for every run (2026-11-30: an order prepared on 11-29 kept DeepSeek without its level, so when
       // DeepSeek failed the step went to Claude instead of the fast, cheap one): the roles and who can work now may have changed.
       try { order.runner = this.offices.job(order.runnerKind || 'runner'); } catch { /* none free now: the one chosen before stays */ }
       order.status = 'working';
       delete order.problem;
-      f.runnerOrder = order.key;
+      if (!branch) f.runnerOrder = order.key;
       this.floors.save();
       this.changed(s.folder);
       try {
@@ -97,11 +105,20 @@ class FloorOrders {
         order.problem = words(e.message);
         throw e;
       } finally {
-        delete f.runnerOrder;
+        if (!branch) delete f.runnerOrder;
         this.floors.save();
         this.changed(s.folder);
       }
     });
+  }
+  // A branch that is done with leaves no orders behind on its main line's floor (a failed one would show as the floor's waiting runner).
+  drop(s) {
+    if (!s?.forkOf) return;
+    const f = this.floors.floorOf(s.folder, home(s));
+    if (!f?.orders) return;
+    let gone = false;
+    for (const [key, o] of Object.entries(f.orders)) if (o?.request === s.request) { delete f.orders[key]; gone = true; }
+    if (gone) this.floors.save();
   }
   exclusive(folder, floor, fn) {
     const lock = folder + '\0' + floor;

@@ -319,7 +319,7 @@ async function main() {
         await snap('0a-neighborhood');
         await address.getByRole('button', { name: /2 楼 · 实验室/ }).click();
         await page.locator('#experiment-charts .rs-target').waitFor({ state: 'attached' });
-        await page.getByRole('img', { name: 'reward 曲线，最近几轮叠在一起' }).waitFor();
+        await page.getByRole('img', { name: '奖励曲线，最近几轮叠在一起' }).waitFor();
         assert.equal(await page.locator('#experiment-charts .rs-series').count(), 1);
         await page.locator('#experiment-charts svg').first().evaluate(svg => { window.shownThreshold = svg; });
         assert.ok(await page.locator('#experiment-charts').evaluate(el => el.scrollWidth <= el.clientWidth));

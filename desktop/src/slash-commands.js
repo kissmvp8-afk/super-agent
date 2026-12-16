@@ -2,11 +2,13 @@
 // 「/」命令（2026-12-14 用户：「就模仿反重力吧，输入/的时候弹出很多命令块，我们也搞一个英文名」；
 // 2026-12-15 精细化分化重构：6 大功能域 × 两级子命令树 + 8 档细化环节 + 上下文置顶 + 中英文别名检索）。
 // 聊天室输入框打 / 弹出分组命令块（renderer/room.js slashPicker），主进程和手机发来的话也认同一份（main.js coordinatorTurn 先 expand）。
-//   · 调研与文献：/survey（含 new/frame/verify/cite/depth/gemini）、/research
+//   · 调研与文献：/survey（含 new/frame/cite/depth/gemini）、/research
 //   · 立项与实验：/topic、/exp（含 seed/retry/ablation/mock-review/power/record/direction/joint/pivot/end）、/rerun、/machine
-//   · 写作与审稿：/paper（含 revise/format/blind/review/checklist/disclosure/evidence）、/rebuttal、/submit
+//   · 写作与审稿：/paper（含 revise/format/blind/review/checklist/disclosure/evidence）、/rebuttal
 //   · 导出与同步：/export（含 brief/pdf/zip/repro/prisma/prereg/obsidian）、/report
 //   · 模型与编排：/model、/effort、/swarm、/plan、/review、/stop、/resume、/snooze、/pr
+//     /swarm [N] [哪一步] 要做的事：N 个子代理同时干（默认 3，最多 6）；哪一步：多模块 / 分章 / 多方案 / 多种子；/swarm off 改回一件一件做
+//     /model /effort 可以细到某一步：「/model 模块2 opus」「/effort 第3章 检查 high」「/model 改配置 sol」（partWord）
 //   · 状态与协作：/status、/floor、/memory、/remember、/mode、/watch、/easy、/full、/help
 //   · 视图与设置（仅电脑端）：/board、/pin、/building、/team、/experts、/inventory、/ai、/settings
 // 两端共用：页面用 window.SlashCommands，主进程 require。
@@ -26,15 +28,15 @@
   // go: true 的命令选定子项或直接发即可执行；desktopOnly: true 在手机端过滤，避免假执行
   const COMMANDS = [
     // ---- 模型与编排 (run) ----
-    { name: 'swarm', kind: 'swarm', group: 'run', title: '子代理同时干', hint: '/swarm 4 把论文写完',
+    { name: 'swarm', kind: 'swarm', group: 'run', title: '子代理同时干', hint: '/swarm 4 分章 把论文写完',
       keywords: '并行 多路 子代理 多种子 分章 parallel batch',
-      note: '几个子代理分头做同一件事：写作分章、研究多种子、开发多模块。默认 3 路，最多 6 路' },
-    { name: 'model', kind: 'action', group: 'run', title: '指定模型', hint: '/model 写稿 opus',
+      note: '几个子代理分头做同一件事：可只并行一步（多模块、分章、多方案、多种子）。默认 3 路，最多 6 路' },
+    { name: 'model', kind: 'action', group: 'run', title: '指定模型', hint: '/model 模块2 opus',
       keywords: '模型 切换 opus sonnet haiku sol luna astra neon hydrogen deepseek glm kimi grok reset',
-      note: '按 8 个精细环节或整条需求换模型；检查、挑毛病和审稿默认保持独立 AI' },
-    { name: 'effort', kind: 'action', group: 'run', title: '思考强度', hint: '/effort 挑毛病 xhigh',
+      note: '整条需求、某一环，或具体到某个模块、某一章、研究的某一步；检查、挑毛病和审稿默认保持独立 AI' },
+    { name: 'effort', kind: 'action', group: 'run', title: '思考强度', hint: '/effort 第3章 high',
       keywords: '强度 思考 推理 low medium high xhigh reset',
-      note: '按环节调思考强度：low · medium · high · xhigh · reset' },
+      note: '某一环或某一步多想点或少想点：low · medium · high · xhigh · reset' },
     { name: 'plan', kind: 'action', group: 'run', title: '只出方案', hint: '/plan 给项目加登录',
       keywords: '方案 大纲 路线图 规划 先看 outline roadmap',
       note: '全楼层生效：先出大纲、调研判断或实验路线图等你确认，不自动开工' },
@@ -55,9 +57,9 @@
       note: '查看或推进开发层 GitHub 分支与 PR 状态（status / feedback / create）' },
 
     // ---- 调研与文献 (survey) ----
-    { name: 'survey', kind: 'action', group: 'survey', floors: ['survey'], title: '调研与文献', hint: '/survey verify 10.1145/...',
-      keywords: '文献 调研 构题 核验 doi issn 撤稿 补文献 prisma 深度 gemini framing cite verify depth',
-      note: '细分调研动作：new 新建 · frame 构题 · verify 核验 DOI · cite 补文献单 · depth 深度 · gemini' },
+    { name: 'survey', kind: 'action', group: 'survey', floors: ['survey'], title: '调研与文献', hint: '/survey depth deep',
+      keywords: '文献 调研 构题 补文献 prisma 深度 gemini framing cite depth',
+      note: '细分调研动作：new 新建 · frame 看构题 · cite 补文献单 · depth 深度 · gemini' },
     { name: 'research', kind: 'action', group: 'survey', floors: ['survey'], title: '先查资料', hint: '/research 选哪个向量数据库',
       keywords: '调研 查资料 文献综述 survey literature',
       note: '快捷建一条调研层任务（等同 /survey new），带出处交结论' },
@@ -83,9 +85,6 @@
     { name: 'rebuttal', kind: 'action', group: 'writing', floors: ['writing'], title: '审稿返修', hint: '/rebuttal status',
       keywords: '返修 审稿意见 回复信 派单 diff plan status route letter',
       note: '审稿意见拆解与返修闭环：plan 拆解 · status 进度 · route 续派补单 · letter 回复信 · diff 对照' },
-    { name: 'submit', kind: 'action', group: 'writing', floors: ['writing'], title: '投稿准备', hint: '/submit audit 1234-5678',
-      keywords: '投稿 拟刊 核查 期刊 投稿信 拒稿 分诊 清样 audit cover triage galley doaj issn',
-      note: '投稿工具链：audit 拟刊核查 · cover 投稿信 · triage 拒稿分诊 · galley 清样清单' },
 
     // ---- 导出与同步 (export) ----
     { name: 'export', kind: 'action', group: 'export', floors: ['writing', 'research', 'survey'], title: '导出与同步', hint: '/export repro',
@@ -131,6 +130,30 @@
   const byName = new Map(COMMANDS.map(c => [c.name, c]));
   const CHAINABLE = new Set(['model', 'effort', 'plan']);
 
+  // ---- 具体步骤的说法（2026-12-15 用户：「要细分到某一个步骤」）。request-tuning.js 用同一份 --------------------------------------
+  // 「模块2」「M2」开发层的第 2 个模块；「第3章」「C3」论文第 3 章；研究层每轮的一步：定路线图、改配置、审改动、写结论、挑毛病。
+  // 模块和章节后面可以再接一个字说写的那一半还是查的那一半：「模块2 检查」「第3章 核稿」（不写就是写的那一半）。
+  const RESEARCH_STEPS = Object.freeze({ roadmap: '定路线图', change: '改配置', review: '审改动', analyze: '写结论', critique: '挑毛病' });
+  const RESEARCH_ALIASES = [
+    ['roadmap', /^(?:定?路线图)$/], ['change', /^(?:改配置|改实验代码|改动)$/], ['review', /^(?:审改动)$/],
+    ['analyze', /^(?:写结论|分析)$/], ['critique', /^(?:挑毛病|挑刺)$/],
+  ];
+  const SIDE_CHECK = /^(?:检查|核稿|复核|查)$/;
+  const SIDE_WRITE = /^(?:编写|写|起草)$/;
+  const MAX_PART = 200;
+  // One word naming a part: { kind: 'module' | 'chapter', index (from 0) } | { kind: 'step', step } | null.
+  function partWord(word) {
+    const w = String(word || '').trim();
+    let m;
+    if ((m = /^(?:模块|[Mm])\s*(\d{1,3})$/.exec(w)) && Number(m[1]) >= 1 && Number(m[1]) <= MAX_PART) return { kind: 'module', index: Number(m[1]) - 1 };
+    if ((m = /^(?:第\s*(\d{1,3})\s*章|章节?\s*(\d{1,3})|[Cc](\d{1,3}))$/.exec(w))) {
+      const n = Number(m[1] || m[2] || m[3]);
+      if (n >= 1 && n <= MAX_PART) return { kind: 'chapter', index: n - 1 };
+    }
+    const step = (RESEARCH_ALIASES.find(([, re]) => re.test(w)) || [null])[0];
+    return step ? { kind: 'step', step } : null;
+  }
+
   // The command a sentence starts with: { command, args } or null. Only a leading /word that names a command counts.
   function read(text) {
     const m = /^\s*[/／]([A-Za-z]+)(?=\s|$)\s*([\s\S]*)$/.exec(String(text || ''));
@@ -141,15 +164,30 @@
 
   // How many at once for /swarm's first word, when it is a number (2..6); otherwise the default and the words as they are.
   // 「/swarm off」「/swarm 关」「/swarm 1」「/swarm 0」: n 0, back to one thing at a time. A number past 6 is taken as 6, with a note.
+  // 「/swarm 3 分章 把论文写完」: after the number (or first), one word may name the only step to go side by side (swarm.js SCOPES).
+  // 「/swarm status」: which requests are going side by side now (slash-actions.js swarmStatusCmd).
+  const SWARM_SCOPES = [
+    { value: '全部', scope: null, title: '能并行的都并行', note: '开发多模块、论文分章、研究多方案和多种子', re: /^全部$/ },
+    { value: '多模块', scope: 'modules', title: '开发：多模块', note: '开发层几个模块同时写', re: /^(?:多模块|分模块|模块)$/ },
+    { value: '分章', scope: 'chapters', title: '写作：分章', note: '论文几章同时写', re: /^(?:分章|章节)$/ },
+    { value: '多方案', scope: 'forks', title: '研究：多方案', note: '一轮里几个方案同时试', re: /^(?:多方案|方案)$/ },
+    { value: '多种子', scope: 'seeds', title: '研究：多种子', note: '复现时几个随机种子同时跑', re: /^(?:多种子|种子|复现)$/ },
+  ];
+  function swarmScope(text) {
+    const m = /^(\S+)(?:\s+|$)([\s\S]*)$/.exec(text);
+    const hit = m && SWARM_SCOPES.find(x => x.re.test(m[1]));
+    return hit ? { scope: hit.scope, text: m[2].trim() } : { scope: null, text };
+  }
+  const SWARM_OFF = /^(?:off|关|关掉|关闭|停|停掉|取消|0|1)$/i;
   function swarmArgs(args) {
-    const status = /^(?:status|状态|查看)(?:\s+|$)([\s\S]*)$/i.exec(args);
-    if (status) return { n: null, status: true, text: status[1].trim(), note: null };
+    const status = /^(?:status|状态|查看)$/i.exec(String(args || '').trim());
+    if (status) return { n: null, status: true, text: '', note: null, scope: null };
     const off = /^(?:off|关|关掉|关闭|停|停掉|取消|0|1)(?:\s*(?:路|个))?(?:\s+|$)([\s\S]*)$/i.exec(args);
-    if (off) return { n: 0, text: off[1].trim(), note: null };
+    if (off) return { n: 0, text: off[1].trim(), note: null, scope: null };
     const m = /^(\d{1,2})(?:\s*(?:路|个|x|×))?(?:\s+|$)([\s\S]*)$/i.exec(args);
-    if (!m) return { n: SWARM_DEFAULT, text: args, note: null };
+    if (!m) return { n: SWARM_DEFAULT, note: null, ...swarmScope(args) };
     const asked = Number(m[1]);
-    return { n: Math.min(SWARM_MAX, asked), text: m[2].trim(), note: asked > SWARM_MAX ? '最多 ' + SWARM_MAX + ' 路，按 ' + SWARM_MAX + ' 路做' : null };
+    return { n: Math.min(SWARM_MAX, asked), note: asked > SWARM_MAX ? '最多 ' + SWARM_MAX + ' 路，按 ' + SWARM_MAX + ' 路做' : null, ...swarmScope(m[2].trim()) };
   }
 
   // Extract a single prefix modifier (/model [stage] <val>, /effort [stage] <val>, /plan) when chained before another /command.
@@ -185,7 +223,7 @@
     if (c.kind === 'swarm') {
       const s = swarmArgs(cur.args);
       if (s.status) return { text: 'status', swarm: null, panel: null, command: c.name, action: 'swarm-status', ...extra };
-      return { text: s.text, swarm: s.n, panel: null, command: c.name, action: null, ...(s.note ? { swarmNote: s.note } : {}), ...extra };
+      return { text: s.text, swarm: s.n, panel: null, command: c.name, action: null, ...(s.note ? { swarmNote: s.note } : {}), ...(s.scope ? { swarmScope: s.scope } : {}), ...extra };
     }
     if (c.kind === 'lead') return { text: c.say + cur.args, swarm: null, panel: null, command: c.name, action: null, ...extra };
     if (c.kind === 'say') return { text: c.say, swarm: null, panel: null, command: c.name, action: null, ...extra };
@@ -207,9 +245,9 @@
   const STAGES = [
     { value: '规划', note: '拟大纲、定研究路线图、方向转向' },
     { value: '精读', note: '调研层检索规划、批量读论文与提炼' },
-    { value: '写代码', note: '开发层写模块、研究层改实验代码' },
+    { value: '写代码', note: '开发层写模块' },
     { value: '检查', note: '独立复核代码、单章核稿与文献依据核对' },
-    { value: '实验', note: '研究层跑实验分析、出结论与选方案' },
+    { value: '实验', note: '研究层改配置、跑实验、出结论与选方案' },
     { value: '挑毛病', note: '研究层独立质疑实验结论与统计漏洞' },
     { value: '写稿', note: '写作层分章起草、调研层出结论' },
     { value: '审稿', note: '6 席专家团整篇模拟审稿、立项预审与返修' },
@@ -248,14 +286,12 @@
       title: '调研与文献动作',
       items: [
         { value: 'new', title: 'new · 新建调研', note: '接主题，交给调研层检索与精读', on: true },
-        { value: 'frame', title: 'frame · 构题框架', note: 'PICO / SPIDER / SPICE / PCC / 工程' },
-        { value: 'verify', title: 'verify · 核验文献', note: '接 DOI / ISSN 查收录与撤稿状态' },
+        { value: 'frame', title: 'frame · 看构题框架', note: '这份调研的选题压测（PICO / SPIDER …）', send: true },
         { value: 'cite', title: 'cite · 补文献单', note: '接问题或链接，向调研层发起补查' },
         { value: 'depth', title: 'depth · 检索深度', note: '切换 quick / standard / deep' },
         { value: 'gemini', title: 'gemini · 会员深度研究', note: '重试、跳过或查看 Gemini 扩展状态' },
       ],
       second: {
-        frame: { title: '选择构题框架', items: ['PICO', 'SPIDER', 'SPICE', 'PCC', '工程'].map((v, i) => ({ value: v, title: v, note: '按该框架整理研究问题与反查词', send: true, on: i === 0 })) },
         depth: { title: '设置调研深度', items: [
           { value: 'quick', title: 'quick · 快速', note: '少篇快查，适合初筛', send: true },
           { value: 'standard', title: 'standard · 标准', note: '常规多库检索与精读', send: true, on: true },
@@ -336,15 +372,6 @@
         { value: 'route', title: 'route · 续派补单', note: '把剩余待补实验/补文献项继续派给下层', send: true },
         { value: 'letter', title: 'letter · 生成回复信', note: '汇总逐条回复生成 Response Letter', send: true },
         { value: 'diff', title: 'diff · 导出对照稿', note: '导出回复信与带改动标记的 marked-diff', send: true },
-      ],
-    },
-    submit: {
-      title: '投稿准备与期刊核查',
-      items: [
-        { value: 'audit', title: 'audit · 拟刊核查', note: '接 ISSN 或刊名，查 DOAJ / Crossref / On Hold', on: true },
-        { value: 'cover', title: 'cover · 生成投稿信', note: '按目标期刊生成 Cover Letter', send: true },
-        { value: 'triage', title: 'triage · 拒稿分诊', note: '评估改投、级联转投或申诉策略', send: true },
-        { value: 'galley', title: 'galley · 清样清单', note: '生成接收后 72 小时校样核查清单', send: true },
       ],
     },
     export: {
@@ -431,7 +458,21 @@
     },
   };
 
-  function next(name, args, { floors = [], available = null, rooms = [], chapters = [] } = {}) {
+  // The steps of the floor the sentence goes to (@ at the start), else of every floor, that /model /effort can name on their own
+  // (floor-steps.js parts: [{ value: '模块2', title, note, check? }]). Picked from another floor, the sentence goes there (at).
+  function partsFor(floors, at) {
+    const mine = (floors || []).find(f => f && at && f.token === at);
+    const list = mine ? [mine] : (floors || []);
+    const out = [];
+    for (const f of list) for (const p of (f && Array.isArray(f.parts) ? f.parts : []).slice(0, 40)) {
+      if (!p || !p.value || !partWord(p.value)) continue;
+      out.push({ value: p.value, title: p.title || p.value, note: (mine || list.length < 2 ? '' : f.label + ' · ') + (p.note || ''), part: true,
+        ...(p.check ? { check: true } : {}), ...(mine ? {} : { at: f.token }), template: f.template });
+    }
+    return out.slice(0, 40);
+  }
+  const SIDES = [{ value: '编写', title: '写的那一半', note: '写代码或起草', on: true }, { value: '检查', title: '查的那一半', note: '独立复核这一块' }];
+  function next(name, args, { floors = [], at = '', available = null, rooms = [], chapters = [] } = {}) {
     const raw = String(args || '');
     const done = raw.trim() ? raw.trim().split(/\s+/) : [];
     const typing = /\s$/.test(raw) || !raw ? '' : done.pop();   // the word being typed filters the list
@@ -450,9 +491,22 @@
         return { ...m, note: (ok ? '已连接 · ' : '未连接 · ') + m.note, on: m.value === 'opus' && ok };
       });
     };
+    // 「/model 模块2 [检查] opus」「/effort 第3章 high」: a step of its own, then (for a module or chapter) which half, then the model / level
+    const partFlow = (list, title) => {
+      if (!done.length || !partWord(done[0])) return undefined;
+      const p = partWord(done[0]);
+      const side = p.kind !== 'step' && done[1] && (SIDE_CHECK.test(done[1]) || SIDE_WRITE.test(done[1])) ? 1 : 0;
+      if (done.length === 1 && p.kind !== 'step') return pickFrom('这一块的哪一半', [...SIDES, ...list.map(x => ({ ...x, note: '（写的那一半）' + (x.note || '') }))]);
+      if (done.length === 1 + side) return pickFrom(title, list);
+      const set = new Set(list.map(x => x.value));
+      if (done.length === 2 + side && set.has(done[1 + side])) return typing ? null : { title: '回车发出，管这一层手上那条', hint: '回车发出', items: [ON_HAND] };
+      return null;
+    };
     if (name === 'model') {
-      if (!done.length) return pickFrom('用在哪一环', [{ value: '全部', title: '全部环节', note: '检查、挑毛病和审稿仍由另一家把关', on: true },
-        ...STAGES.map(x => ({ ...x, title: x.value })), { value: 'reset', title: 'reset · 恢复默认', note: '清除当前需求的模型设定', send: true }]);
+      const flow = partFlow(modelItems(), '换成哪个模型');
+      if (flow !== undefined) return flow;
+      if (!done.length) { const own = partsFor(floors, at); return pickFrom(own.length ? '用在哪一环，或具体哪一步' : '用在哪一环', [{ value: '全部', title: '全部环节', note: '检查、挑毛病和审稿仍由另一家把关', on: true },
+        ...STAGES.map(x => ({ ...x, title: x.value })), ...own, { value: 'reset', title: 'reset · 恢复默认', note: '清除当前需求的模型设定', send: true }]); }
       const stageFirst = done[0] === '全部' || STAGE_SET.has(done[0]);
       if (stageFirst && done.length === 1) return pickFrom('换成哪个模型', modelItems());
       if ((stageFirst && done.length === 2 && MODEL_SET.has(done[1])) || (!stageFirst && done.length === 1 && MODEL_SET.has(done[0])))
@@ -460,8 +514,10 @@
       return null;
     }
     if (name === 'effort') {
-      if (!done.length) return pickFrom('用在哪一环', [{ value: '默认', title: '最费脑那一环', note: '开发写代码、研究做实验、调研精读、写作写稿', on: true },
-        ...STAGES.map(x => ({ ...x, title: x.value })), { value: 'reset', title: 'reset · 恢复默认', note: '清除当前需求的强度设定', send: true }]);
+      const flow = partFlow(LEVELS, '多想点还是少想点');
+      if (flow !== undefined) return flow;
+      if (!done.length) { const own = partsFor(floors, at); return pickFrom(own.length ? '用在哪一环，或具体哪一步' : '用在哪一环', [{ value: '默认', title: '最费脑那一环', note: '开发写代码、研究做实验、调研与写作写稿', on: true },
+        ...STAGES.map(x => ({ ...x, title: x.value })), ...own, { value: 'reset', title: 'reset · 恢复默认', note: '清除当前需求的强度设定', send: true }]); }
       const stageFirst = done[0] === '默认' || STAGE_SET.has(done[0]);
       if (stageFirst && done.length === 1) return pickFrom('多想点还是少想点', LEVELS);
       if ((stageFirst && done.length === 2 && LEVEL_SET.has(done[1])) || (!stageFirst && done.length === 1 && LEVEL_SET.has(done[0])))
@@ -469,12 +525,26 @@
       return null;
     }
     if (name === 'swarm') {
-      if (done.length) return null;
-      return pickFrom('几路同时干', [
-        ...[2, 3, 4, 5, 6].map(n => ({ value: String(n), title: n + ' 路', note: n === SWARM_DEFAULT ? '默认（不接任务则作用于当前层）' : n === SWARM_MAX ? '最多' : '支持直接作用于当前需求', on: n === SWARM_DEFAULT })),
-        { value: 'off', title: 'off · 关闭分路', note: '改回一件一件做', send: true },
-        { value: 'status', title: 'status · 并行状态', note: '查看正在分路运行的任务', send: true },
-      ], '选完可直接回车或接着写要做的事');
+      // 「/swarm off」 with several swarms (one per 实验方向 or piece of work, each with its own 协调者): which one stops (swarm.js offPick)
+      if (done.length === 1 && SWARM_OFF.test(done[0])) {
+        const mine = (floors || []).find(f => f && at && f.token === at);
+        const list = (mine ? [mine] : (floors || [])).flatMap(f => (Array.isArray(f?.swarms) ? f.swarms : []).filter(x => x && x.title)
+          .map(x => ({ value: x.title.replace(/\s+/g, '').slice(0, 16), title: x.title, note: (mine ? '' : f.label + ' · ') + (x.n ? x.n + ' 路' : '') + (x.scope ? ' · ' + x.scope : ''), send: true })));
+        if (list.length < 2) return typing ? null : { title: '回车发出', hint: '回车发出', items: [{ value: '', title: list.length ? '停掉「' + list[0].title + '」' : '改回一件一件做', send: true, on: true }] };
+        return pickFrom('停哪一个蜂群', [...list, { value: '全部', title: '全部停', note: list.length + ' 个都改回一件一件做', send: true }]);
+      }
+      if (!done.length) return pickFrom('几路同时干', [2, 3, 4, 5, 6].map(n => ({ value: String(n), title: n + ' 路', note: n === SWARM_DEFAULT ? '默认' : n === SWARM_MAX ? '最多' : '',
+        on: n === SWARM_DEFAULT })).concat([{ value: 'off', title: '停掉蜂群', note: '改回一件一件做；有几个蜂群时再选停哪一个' },
+        { value: 'status', title: 'status · 并行状态', note: '查看正在分路运行的任务', send: true }]), '选完再挑并行哪一步');
+      if (done.length === 1 && /^\d{1,2}$/.test(done[0])) {
+        // the floor the sentence goes to decides which step is recommended
+        const here = (floors || []).find(f => f && at && f.token === at);
+        const rec = { build: '多模块', writing: '分章', survey: '分章', research: '多种子' }[here?.template] || '全部';
+        return pickFrom('并行哪一步', SWARM_SCOPES.map(x => ({ value: x.value, title: x.title, note: x.note, on: x.value === rec })), '选完接着写要做的事');
+      }
+      if (done.length === 2 && /^\d{1,2}$/.test(done[0]) && SWARM_SCOPES.some(x => x.value === done[1]))
+        return typing ? null : { title: '接着写要做的事，或者', hint: '回车发出', items: [{ ...ON_HAND, note: '不接要做的事：这层（或项目里）最新那条在做的' }] };
+      return null;
     }
     if (name === 'rerun') {
       if (done.length) return null;
@@ -541,7 +611,8 @@
     return list;
   }
 
-  const api = { GROUPS, COMMANDS, SWARM_DEFAULT, SWARM_MAX, STAGES, MODELS, LEVELS, read, swarmArgs, expand, match, offered, next };
+  const api = { GROUPS, COMMANDS, SWARM_DEFAULT, SWARM_MAX, SWARM_SCOPES, STAGES, MODELS, LEVELS, RESEARCH_STEPS, SIDE_CHECK, SIDE_WRITE,
+    partWord, read, swarmArgs, expand, match, offered, next };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.SlashCommands = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,5 +1,8 @@
 'use strict';
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { test } = require('node:test');
 const { buildingBrief, districtBrief, experimentCard, answerExperiment } = require('../src/neighborhood');
 const { assistantRoute, askAssistant, requestView } = require('../src/phone');
@@ -55,7 +58,7 @@ test('a waiting Gemini member report has one desktop action linked to its survey
   assert.match(board()[0].label, /电脑上查看原因/);
 });
 
-test('the neighborhood reads each floor, keeps legacy and inactive buildings, and exposes only the brief', () => {
+test('the neighborhood reads each floor, keeps legacy and inactive buildings, and exposes only the brief', t => {
   const b = brief();
   assert.deepEqual(b.floors.map(f => f.state), ['done', 'active', 'shell']);
   assert.deepEqual([b.total,b.done,b.waiting,b.working,b.complete], [2,1,1,0,false]);
@@ -66,7 +69,9 @@ test('the neighborhood reads each floor, keeps legacy and inactive buildings, an
   assert.equal(street.floors[0].roomCount, 121);
   assert.deepEqual(street.floors[0].rooms, [waiting]);
   assert.doesNotMatch(JSON.stringify(b), /private|machine|gpu1|\/a"/);
-  const legacy = new FloorStore('').list('/old', ['book']);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-neighborhood-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const legacy = new FloorStore(path.join(dir, 'floors.json')).list('/old', ['book']);
   const delivered = brief({ floors: legacy, views: [requestView(build, { at: old })], now: old + 40*86400000 });
   assert.equal(delivered.floors[0].id, 'f-default');
   assert.equal(delivered.complete, true);

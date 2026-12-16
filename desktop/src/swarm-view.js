@@ -3,12 +3,16 @@
 // 压低、每一路子代理正在做什么，整理成电脑端（整栋楼、总览条、FloorSteps）和手机端（现场、FloorSteps）共用的纯数据。
 // 不依赖 DOM，也不调用 AI；只读各层已有的状态账本。
 const seedBatch = require('./research-seed-batch');
+const { primaryMetric } = require('./research-report');
+const { result: forkResult } = require('./research-fork');
+const { team } = require('./swarm-team');
 
 const SUMMARY_CH = /^(?:摘要|内容提要|abstract|总结|结论|结语|结论与展望|总结与展望|conclusions?|summary)$/i;
 const isSummaryChapter = c => SUMMARY_CH.test(String(c?.title || '').trim().replace(/^[一二三四五六七八九十\d]+[、.．\s]*/, ''));
 const AI_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', grok: 'Grok', glm: 'GLM', kimi: 'Kimi', minimax: 'MiniMax', deepseek: 'DeepSeek' };
 const aiLabel = p => (p ? AI_NAMES[p] || String(p) : '');
 const cut = (s, n = 28) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+const { clause } = require('./text-cut');   // (10th CartPole run) 「采用「Zoo 组 n_steps 改成 …」」 stopped mid-sentence
 const MAX_LANES = 12;
 
 function clampCap(asked, maxParallel) {
@@ -49,6 +53,8 @@ function buildSwarm({ asked, maxParallel, view, workerSteps = [], running = fals
       label: cut(s.name || (s.module != null ? '模块 ' + (Number(s.module) + 1) : '模块'), 24),
       state: 'doing',
       detail: who ? kind + ' · ' + who : kind,
+      role: s.kind === 'review' ? 'checker' : 'worker',   // swarm-team.js: who checks and who writes
+      ...(who ? { who } : {}),
       ...(s.provider ? { provider: String(s.provider) } : {}),
     };
   });
@@ -56,7 +62,7 @@ function buildSwarm({ asked, maxParallel, view, workerSteps = [], running = fals
   const remaining = Math.max(0, total - done);
   const idleSlots = running && active < limit ? Math.min(limit - active, Math.max(0, remaining - active)) : 0;
   for (let i = 0; i < idleSlots && lanes.length < MAX_LANES; i++) {
-    lanes.push({ label: '空闲槽位', state: 'todo', detail: '等待依赖就绪' });
+    lanes.push({ label: '空闲槽位', state: 'todo', detail: '等待依赖就绪', role: 'worker' });
   }
 
   if (total > 0 && done >= total && !active) {
@@ -76,12 +82,13 @@ function buildSwarm({ asked, maxParallel, view, workerSteps = [], running = fals
 }
 
 function writingSwarm({ asked, maxParallel, document: d, running = false }) {
-  const { limit, capReason } = clampCap(asked, maxParallel);
+  const cap = clampCap(asked, maxParallel);
+  const { limit: armedLimit, capReason: armedReason } = cap;
   const busy = Boolean(running || d?.status === 'running');
   if (!d) {
     return {
-      asked, limit, active: 0, done: 0, total: 0, status: 'armed', scope: '论文分章', capReason,
-      summary: limit + ' 路待命 · 论文按章起草与核稿时自动并行',
+      asked, limit: armedLimit, active: 0, done: 0, total: 0, status: 'armed', scope: '论文分章', capReason: armedReason,
+      summary: armedLimit + ' 路待命 · 论文按章起草与核稿时自动并行',
       lanes: [],
     };
   }
@@ -97,6 +104,13 @@ function writingSwarm({ asked, maxParallel, document: d, running = false }) {
   }
 
   const sections = p.sections;
+  // The pass under way fixed how many chapters it writes at once when it started (paper-work.js p.parallel): a /swarm sent after that
+  // takes effect from the next pass (2026-12-15 第八次实测: the page showed 3 lanes standing by while one chapter was written at a time).
+  let limit = cap.limit, capReason = cap.capReason;
+  if (busy && Number.isInteger(p.parallel) && p.parallel >= 1 && p.parallel < limit) {
+    capReason = '这一轮开写时定的是 ' + p.parallel + ' 路，' + limit + ' 路从下一轮开写起生效';
+    limit = p.parallel;
+  }
   const activeSet = new Set(busy && Array.isArray(p.active) ? p.active : []);
   const signed = sec => Boolean(sec && sec.reviewer && sec.proofIdentity);
   const lanes = sections.slice(0, MAX_LANES).map((sec, i) => {
@@ -116,7 +130,10 @@ function writingSwarm({ asked, maxParallel, document: d, running = false }) {
       state = 'doing';
       detail = sec.body ? '核稿中' : '起草中';
     }
-    return { label: cut(sec.title || ('第 ' + (i + 1) + ' 章'), 22), state, detail };
+    // 核稿 is the checker's (another AI than the one who wrote the chapter), the rest the writer's
+    const checking = state === 'doing' && Boolean(sec.body);
+    const who = aiLabel(checking ? sec.reviewer : sec.author);
+    return { label: cut(sec.title || ('第 ' + (i + 1) + ' 章'), 22), state, detail, role: checking ? 'checker' : 'worker', ...(who ? { who } : {}) };
   });
 
   const active = lanes.filter(l => l.state === 'doing').length;
@@ -132,12 +149,22 @@ function writingSwarm({ asked, maxParallel, document: d, running = false }) {
   return { asked, limit, active, done, total, status, scope: '论文分章', capReason, summary, lanes };
 }
 
+// What /swarm does on a research floor (research-fork.js, research-seed-batch.js): both, so the card names both (2026-12-15 第八次实测:
+// the card said only 「多种子复现」 while the round was trying three plans side by side).
+const ARMED_SCOPE = '多方案分叉 · 多种子复现';
+const ARMED_WHEN = '自动续跑有几个候选方案时同时试，方案达标后多个种子同时复现';
+function forkCap(machine, n) {
+  const slots = machine?.slots?.length || 1;
+  if (!machine || machine.platform === 'slurm' || slots >= n) return null;
+  return slots <= 1 ? '单槽训练机：AI 改审并行，训练按槽排队' : '训练机 ' + slots + ' 个槽位：AI 改审并行，训练按槽排队';
+}
+const FORK_STEP = { change: '改配置中', review: '审改动中', run: '训练中', analyze: '写结论中', critique: '挑毛病中' };
 function researchSwarm({ asked, research: s, machine = null, running = false }) {
   const paid = Boolean(machine && (machine.paid || machine.platform === 'autodl'));
   if (!s) {
     return {
-      asked, limit: asked, active: 0, done: 0, total: 0, status: 'armed', scope: '多种子复现', capReason: null,
-      summary: asked + ' 路待命 · 实验达标进入多种子复现时并行',
+      asked, limit: asked, active: 0, done: 0, total: 0, status: 'armed', scope: ARMED_SCOPE, capReason: null,
+      summary: asked + ' 路待命 · ' + ARMED_WHEN,
       lanes: [],
     };
   }
@@ -147,12 +174,17 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
   if (r?.fork?.children?.length) {
     const kids = r.fork.children;
     const isForking = r.step === 'fork';
+    // (9th CartPole run) a plan not taken showed only 「2/3 达标」: its main number is what tells how far off it was
+    const metric = primaryMetric(s);
     const lanes = kids.slice(0, MAX_LANES).map(c => {
       const state = c.done ? 'done' : c.failed ? 'stuck' : isForking ? 'doing' : 'todo';
-      const detail = c.chosen ? '已采用' : c.failed ? '未完成' : c.done
-        ? (c.passed ? '全部达标' : (c.met ?? 0) + '/' + (c.total ?? 0) + ' 达标')
-        : '方案试验中';
-      return { label: cut(c.title || '候选方案', 22), state, detail };
+      const said = c.failed ? '未完成' : forkResult(c, metric);
+      const detail = c.chosen ? '已采用' + (/\d/.test(said) ? ' · ' + said : '') : said;
+      // a plan whose branch is at 审改动 / 挑毛病 is being checked; otherwise it is being made (改配置、跑训练、写结论)
+      const checking = state === 'doing' && (c.step === 'review' || c.step === 'critique');
+      const who = aiLabel(c.who);
+      return { label: cut(c.title || '候选方案', 22), state, detail: state === 'doing' && FORK_STEP[c.step] && !c.chosen ? FORK_STEP[c.step] : detail,
+        role: checking ? 'checker' : 'worker', ...(who ? { who } : {}) };
     });
     const active = isForking ? lanes.filter(l => l.state === 'doing').length : 0;
     const done = kids.filter(c => c.done).length;
@@ -161,10 +193,10 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
       asked, limit: Math.min(asked, kids.length), active, done, total: kids.length,
       status: isForking ? 'active' : 'done',
       scope: '多方案分叉',
-      capReason: machine && (machine.slots?.length || 1) <= 1 && machine.platform !== 'slurm' ? '单槽训练机：AI 改审并行，训练按槽排队' : null,
+      capReason: forkCap(machine, kids.length),
       summary: isForking
         ? active + ' / ' + kids.length + ' 个方案同时在试（完成 ' + done + ' 个）'
-        : (chosen ? '分叉已完成，采用「' + cut(chosen.title, 18) + '」' : '分叉已完成'),
+        : (chosen ? '分叉已完成，采用「' + clause(chosen.title, 40) + '」' : '分叉已完成'),
       lanes,
     };
   }
@@ -185,7 +217,7 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
     const lanes = items.slice(0, MAX_LANES).map(it => {
       const state = it.data ? 'done' : it.failed ? 'stuck' : it.job ? 'doing' : 'todo';
       const detail = it.data ? '已完成' : it.failed ? '失败改单跑' : it.job ? '训练中' : '排队中';
-      return { label: '种子 ' + it.seed, state, detail };
+      return { label: '种子 ' + it.seed, state, detail, role: 'worker', ...(machine?.name ? { who: String(machine.name).slice(0, 16) } : {}) };
     });
     const active = lanes.filter(l => l.state === 'doing').length;
     const done = items.filter(it => it.data).length;
@@ -208,10 +240,8 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
     };
   }
   return {
-    asked, limit: asked, active: 0, done: 0, total: 0, status: 'armed', scope: '多种子复现', capReason: null,
-    summary: !s.confirmed
-      ? asked + ' 路待命 · 确认路线图并达标后，多种子复现自动并行'
-      : asked + ' 路待命 · 方案达标进入多种子复现时生效',
+    asked, limit: asked, active: 0, done: 0, total: 0, status: 'armed', scope: ARMED_SCOPE, capReason: null,
+    summary: asked + ' 路待命 · ' + (!s.confirmed ? '确认路线图后，' : '') + ARMED_WHEN,
     lanes: [],
   };
 }
@@ -277,11 +307,18 @@ function formatCost(usage) {
 }
 
 // Compute the Swarm visualization payload for one floor's active request. Returns null when /swarm is not set on it.
-function swarmView({ template, swarm, maxParallel = null, view = null, workerSteps = [], document = null, research = null, machine = null, running = false, usage = null }) {
+// scope: the one step /swarm was said for (swarm.js SCOPES), or null. On a floor without that step nothing goes side by side.
+const SCOPE_WORDS = { modules: '开发多模块', chapters: '论文分章', forks: '研究多方案', seeds: '研究多种子' };
+const SCOPE_FLOOR = { modules: ['build'], chapters: ['writing', 'survey'], forks: ['research'], seeds: ['research'] };
+function swarmView({ template, swarm, maxParallel = null, view = null, workerSteps = [], document = null, research = null, machine = null, running = false, usage = null, scope = null }) {
   const asked = Number(swarm);
   if (!Number.isInteger(asked) || asked < 2) return null;
   let out;
-  if (template === 'writing') out = writingSwarm({ asked, maxParallel, document, running });
+  const kind = template || 'build';
+  if (SCOPE_WORDS[scope] && !SCOPE_FLOOR[scope].includes(kind)) {
+    out = { asked, limit: 1, active: 0, done: 0, total: 0, status: 'unsupported', scope: SCOPE_WORDS[scope],
+      capReason: '只并行「' + SCOPE_WORDS[scope] + '」，这一层没有这一步', summary: '/swarm 只并行「' + SCOPE_WORDS[scope] + '」，这一层照常一件一件做', lanes: [] };
+  } else if (template === 'writing') out = writingSwarm({ asked, maxParallel, document, running });
   else if (template === 'research') out = researchSwarm({ asked, research, machine, running });
   else if (template === 'survey' || template === 'ops') {
     out = {
@@ -294,6 +331,12 @@ function swarmView({ template, swarm, maxParallel = null, view = null, workerSte
   } else {
     out = buildSwarm({ asked, maxParallel, view, workerSteps, running });
   }
+  if (SCOPE_WORDS[scope] && out.status !== 'unsupported') {
+    out = { ...out, scope: SCOPE_WORDS[scope], only: true,
+      ...(out.status === 'armed' && kind === 'research' ? { summary: out.limit + ' 路待命 · 只并行「' + SCOPE_WORDS[scope] + '」这一步' } : {}) };
+  }
+  const crew = team(out, kind);   // 协调者 / 执行者 / 检查者（swarm-team.js）
+  if (crew) out = { ...out, team: crew };
   const cost = formatCost(usage);
   return cost ? { ...out, cost } : out;
 }

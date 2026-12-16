@@ -56,24 +56,24 @@ test('W-P0-2: finishing survey floor activates next research shell floor even wh
   store.save = () => {};
   store.data.projects['/proj'] = {
     floors: [
-      { id: 'f0', name: '调研层', template: 'survey', goal: 'g', state: 'active', requests: ['r0'], seed: 'r0', handoff: '' },
-      { id: 'f1', name: '研究层', template: 'research', goal: 'g', state: 'shell', requests: ['r1'], seed: 'r1', handoff: '' },
-      { id: 'f2', name: '写作层', template: 'writing', goal: 'g', state: 'shell', requests: ['r2'], seed: 'r2', handoff: '' },
-      { id: 'f3', name: '运营层', template: 'ops', goal: '每周巡查', state: 'active', requests: [], handoff: '' },
+      { id: 'f-0', name: '调研层', template: 'survey', goal: 'g', state: 'active', requests: ['r0'], seed: 'r0', handoff: '' },
+      { id: 'f-1', name: '研究层', template: 'research', goal: 'g', state: 'shell', requests: ['r1'], seed: 'r1', handoff: '' },
+      { id: 'f-2', name: '写作层', template: 'writing', goal: 'g', state: 'shell', requests: ['r2'], seed: 'r2', handoff: '' },
+      { id: 'f-3', name: '运营层', template: 'ops', goal: '每周巡查', state: 'active', requests: [], handoff: '' },
     ],
   };
-  store.finish('/proj', 'f0', { chosen: 'A' }, '推荐方案 A');
-  assert.equal(store.floor('/proj', 'f1').state, 'active');
-  store.finish('/proj', 'f1', { best: { round: 1 } }, '研究完成');
-  assert.equal(store.floor('/proj', 'f2').state, 'active');
+  store.finish('/proj', 'f-0', { chosen: 'A' }, '推荐方案 A');
+  assert.equal(store.floor('/proj', 'f-1').state, 'active');
+  store.finish('/proj', 'f-1', { best: { round: 1 } }, '研究完成');
+  assert.equal(store.floor('/proj', 'f-2').state, 'active');
 });
 
 test('W-P0-3: paper.evidence excludes ablation rounds from main experiments and keeps F-numbers stable with factMap', () => {
   const fStore = new FloorStore('/nonexistent/floors2.json');
   fStore.data.projects['/proj'] = {
     floors: [
-      { id: 'f1', name: '研究层', template: 'research', state: 'done', requests: ['r1'], handoff: 'ok', package: {} },
-      { id: 'f2', name: '写作层', template: 'writing', state: 'active', requests: ['r2'], handoff: '' },
+      { id: 'f-1', name: '研究层', template: 'research', state: 'done', requests: ['r1'], handoff: 'ok', package: {} },
+      { id: 'f-2', name: '写作层', template: 'writing', state: 'active', requests: ['r2'], handoff: '' },
     ],
   };
   const mk = (n, val, extra = {}) => ({
@@ -84,8 +84,8 @@ test('W-P0-3: paper.evidence excludes ablation rounds from main experiments and 
     ...extra,
   });
   const base = { folder: '/proj', request: 'r1', status: 'done', goal: 'g', roadmap: { thresholds: [{ key: 'acc', label: '准确率', op: '>=', target: 0.8 }] }, rounds: [mk(0, 0.85)] };
-  const ev1 = paper.evidence(fStore, '/proj', 'f2', { get: () => base });
-  const ev2 = paper.evidence(fStore, '/proj', 'f2', {
+  const ev1 = paper.evidence(fStore, '/proj', 'f-2', { get: () => base });
+  const ev2 = paper.evidence(fStore, '/proj', 'f-2', {
     get: () => ({ ...base, rounds: [mk(0, 0.85), mk(1, 0.72, { ablationId: 'A1' }), mk(2, 0.88)] }),
   }, { factMap: ev1.factMap });
   // Ablation round is filtered from main experiment rounds
@@ -273,7 +273,7 @@ test('C-P0-2 / C-P0-4 / C-P1-2 / C-P1-6: GLM-5.4, reset, newline preservation, /
   for (const hidden of ['board', 'pin', 'settings', 'ai', 'experts', 'team', 'inventory', 'building']) {
     assert.ok(!mobile.includes(hidden), hidden + ' must be hidden on mobile');
   }
-  for (const visible of ['survey', 'exp', 'paper', 'rebuttal', 'submit', 'export', 'report', 'resume', 'help']) {
+  for (const visible of ['survey', 'exp', 'paper', 'rebuttal', 'export', 'report', 'resume', 'help']) {
     assert.ok(mobile.includes(visible), visible + ' must be available on mobile');
   }
 
@@ -290,9 +290,12 @@ test('C-P0-2 / C-P0-4 / C-P1-2 / C-P1-6: GLM-5.4, reset, newline preservation, /
   assert.deepEqual(chained.modifiers, [{ action: 'model', text: 'opus' }, { action: 'effort', text: 'high' }]);
 });
 
-test('Fine-grained research slash actions: /exp, /paper, /rebuttal, /export brief, /status pending, /memory, /mode, /help, and pending leak guard', async () => {
+test('Fine-grained research slash actions: /exp, /paper, /rebuttal, /export, /survey depth, /status, /memory, /mode, /help, and pending leak guard', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-slash-full-'));
-  const messages = [], decisions = [], rules = [], pacing = [];
+  const messages = [], rules = [], pacing = [], docActions = [], depths = [];
+  // the stores as they really are: project memory is { index, topics } with decisions as 「- 」 lines (project-store.js),
+  // team rules are habits.js rules, the survey depth is settings.setSurveyDepth
+  const memory = { index: '# 项目记忆\n- 注释一律用中文', topics: [] };
   const researchState = {
     folder: dir, request: 'r1', goal: '刹车优化', status: 'done', ask: { kind: 'choose' },
     roadmap: { collection: 'auto', thresholds: [{ key: 'brake', op: '<=', target: 0.5 }] },
@@ -308,28 +311,36 @@ test('Fine-grained research slash actions: /exp, /paper, /rebuttal, /export brie
     },
   };
   const floors = [
-    { id: 'f1', name: '调研层', template: 'survey', level: 1, state: 'done', requests: [] },
-    { id: 'f2', name: '研究层', template: 'research', level: 2, state: 'active', requests: ['r1'] },
-    { id: 'f3', name: '写作层', template: 'writing', level: 3, state: 'active', requests: ['w1'] },
+    { id: 'f-1', name: '调研层', template: 'survey', level: 1, state: 'done', requests: [] },
+    { id: 'f-2', name: '研究层', template: 'research', level: 2, state: 'active', requests: ['r1'] },
+    { id: 'f-3', name: '写作层', template: 'writing', level: 3, state: 'active', requests: ['w1'] },
   ];
   const requests = [{ id: 'r1', text: '刹车优化' }, { id: 'w1', text: '制动论文' }];
-  const floorOfMap = { r1: 'f2', w1: 'f3' };
+  const floorOfMap = { r1: 'f-2', w1: 'f-3' };
   let revised = null, chosen = null, ended = false;
   const tunings = new tuning.TuningStore(path.join(dir, 'tuning.json'));
   const runner = slashActions.make({
     projectStore: {
       appendMessage: (_f, m) => { const x = { id: 'm' + messages.length, ...m }; messages.push(x); return x; },
-      saveMemory: (_f, p) => { if (p.addDecision) decisions.push(p.addDecision); },
-      get: () => ({ memory: { decisions }, pacing: { notifyMode: 'action', reportStyle: 'brief' } }),
+      saveMemory: (_f, p) => {
+        if (p.index !== undefined) memory.index = p.index;
+        if (p.addDecision) memory.index += '\n- ' + p.addDecision;
+      },
+      get: () => ({ memory, pacing: { notifyMode: 'action_only', reportStyle: 'brief' } }),
       setPacing: (_f, p) => pacing.push(p),
       setProfessional: () => {},
     },
-    habitStore: { keep: t => rules.push(t), list: () => rules },
+    habitStore: { rules, keep: t => rules.push(t) },
+    settings: { setSurveyDepth: d => depths.push(d) },
     send: () => {}, hubView: async () => ({}), appState: () => ({}),
     callIn: async (_f, m) => (m === 'request.list' ? requests.slice() : null),
     openForRouting: (_f, list) => list,
     floorFor: (_f, id) => floorOfMap[id],
     building: {
+      documentAction: async (p, request, action, input) => {
+        docActions.push({ folder: p.folder, request, action, ...(input ? { input } : {}) });
+        return action === 'export-brief' ? { ok: true, brief: { name: 'progress-brief.html' } } : action === 'export-zip' ? { exportedZip: 'paper.zip' } : {};
+      },
       floors: { list: () => floors, floorOf: (_f, id) => floors.find(x => x.id === floorOfMap[id]) },
       research: {
         get: id => (id === 'r1' ? researchState : null), running: () => false,
@@ -356,15 +367,15 @@ test('Fine-grained research slash actions: /exp, /paper, /rebuttal, /export brie
   assert.match(last(), /研究层.*1 件等你/);
 
   // /exp seed works on passed round & /exp end ends room
-  await exec('/exp seed', 'f2');
+  await exec('/exp seed', 'f-2');
   assert.equal(chosen.newSeed, true);
-  await exec('/exp end', 'f2');
+  await exec('/exp end', 'f-2');
   assert.equal(ended, true);
 
   // /paper revise & /rebuttal status
-  await exec('/paper revise 2 补充误差棒', 'f3');
+  await exec('/paper revise 2 补充误差棒', 'f-3');
   assert.deepEqual(revised, { act: 'revise-section', input: { index: 1, note: '补充误差棒' } });
-  await exec('/rebuttal status', 'f3');
+  await exec('/rebuttal status', 'f-3');
   assert.match(last(), /R1-1/);
 
   // /memory rule & /mode notify & /help
@@ -372,6 +383,33 @@ test('Fine-grained research slash actions: /exp, /paper, /rebuttal, /export brie
   assert.deepEqual(rules, ['结论必须标明出处']);
   await exec('/mode notify quiet');
   assert.deepEqual(pacing.at(-1), { notifyMode: 'quiet' });
+  await exec('/mode notify action');
+  assert.deepEqual(pacing.at(-1), { notifyMode: 'action_only' }, 'project-store.js only takes action_only');
+
+  // /memory list reads the 「- 」 lines of MEMORY.md and the team rules; forget takes the line out of the index
+  await exec('/memory add 结果表一律三位小数');
+  await exec('/memory list');
+  assert.match(last(), /注释一律用中文/);
+  assert.match(last(), /结果表一律三位小数/);
+  assert.match(last(), /结论必须标明出处/);
+  await exec('/memory forget 注释');
+  assert.doesNotMatch(memory.index, /注释一律用中文/);
+  assert.match(memory.index, /结果表一律三位小数/);
+
+  // /survey depth goes to settings; /export and /paper format run the floor's own document actions (the buttons' code)
+  await exec('/survey depth deep');
+  assert.deepEqual(depths, ['deep']);
+  await exec('/export brief', 'f-2');
+  assert.deepEqual(docActions.at(-1), { folder: dir, request: 'r1', action: 'export-brief' });
+  assert.match(last(), /progress-brief\.html/);
+  await exec('/report');
+  assert.equal(docActions.at(-1).action, 'export-brief');
+  await exec('/export zip', 'f-3');
+  assert.deepEqual(docActions.at(-1), { folder: dir, request: 'w1', action: 'export-zip' });
+  await exec('/paper format neurips', 'f-3');
+  assert.deepEqual(docActions.at(-1), { folder: dir, request: 'w1', action: 'reformat', input: { format: 'neurips' } });
+  await exec('/rebuttal route', 'f-3');
+  assert.equal(docActions.at(-1).action, 'rebuttal-route');
   await exec('/help research');
   assert.match(last(), /\/exp/);
 

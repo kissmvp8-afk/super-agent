@@ -60,10 +60,75 @@ function winner(rounds, better, thresholds = []) {
   return top;
 }
 
-// One line per branch for the log and the page.
-function summary(children) {
-  return children.map(c => '「' + c.title + '」' + (c.chosen ? '（采用）' : '') + '：' + (c.failed ? '没做完，' + String(c.failed).slice(0, 60)
-    : c.passed ? '全部达标' : (c.met ?? 0) + '/' + (c.total ?? 0) + ' 条达标')).join('；');
+// (9th CartPole run) the plans not taken were only on the swarm card: what each measured on the main metric travels with them into the
+// paper's facts, the reproduction package and the round list. A branch's number on a metric: its judged value (mean over its seeds, or
+// the summed per-seed figure a threshold asks for) when judged, else what it measured.
+const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+function valueOf(c, key) {
+  if (!c || !key) return null;
+  const hit = Array.isArray(c.verdict) && c.verdict.find(t => t && t.key === key);
+  return num(hit && hit.value) ?? num(c.metrics?.[key]);
+}
+const fmt = v => (Math.abs(v) >= 100 ? String(+v.toFixed(1)) : String(+v.toPrecision(4)));
+
+// The plans tried beside the adopted one: [{ title, key, value, passed, met, total }] (or { title, failed } when it did not finish).
+// `metric` is research-report.primaryMetric(state).
+function alternatives(round, metric) {
+  const kids = Array.isArray(round?.fork?.children) ? round.fork.children : [];
+  return kids.filter(c => !c.chosen).map(c => c.done && !c.failed
+    ? { title: String(c.title || ''), key: metric?.key || null, value: valueOf(c, metric?.key), passed: Boolean(c.passed), met: c.met ?? null, total: c.total ?? null }
+    : { title: String(c.title || ''), failed: String(c.failed || '没做完').slice(0, 120) });
 }
 
-module.exports = { eligible, plans, childId, childState, winner, summary, MAX };
+// How a branch did, in a few words: its main number first (「最低回报 103.1，1/3 达标」), as the swarm card and the log show it.
+function result(c, metric) {
+  if (c.failed) return '没做完';
+  if (!c.done) return '方案试验中';
+  const v = valueOf(c, metric?.key);
+  const reach = c.passed ? '全部达标' : (c.met ?? 0) + '/' + (c.total ?? 0) + ' 达标';
+  if (v === null) return reach;
+  // (10th CartPole run) 「Zoo 参数 5 个种… 103.1」 was cut inside the metric's name, and a plan that missed the main bar read only
+  // 「2/3 达标」 after its number: the name is shortened only by words that say how it was measured, and a miss is said first.
+  const main = mainPass(c, metric, v);
+  return shortLabel(metric.label || metric.key) + ' ' + fmt(v) + (metric.unit ? ' ' + metric.unit : '') + (main === false && !c.passed ? ' 没过' : '') + '，' + reach;
+}
+
+// A metric's name for a card: without the part that says over how many seeds or in brackets how it is counted. Never cut inside it.
+function shortLabel(label) {
+  const full = String(label || '').replace(/\s+/g, ' ').trim();
+  const short = full.replace(/[（(][^）)]*[）)]/g, ' ').replace(/\d+\s*(?:个|组)?\s*(?:随机)?种子\s*(?:的|中|里|上|下)?/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  return short.length >= 2 ? short : full;
+}
+
+// Whether the branch met the main threshold: its judged pass, else its number against the target. null when that is not known.
+function mainPass(c, metric, v) {
+  const hit = Array.isArray(c.verdict) && c.verdict.find(t => t && t.key === metric?.key);
+  if (hit && typeof hit.pass === 'boolean') return hit.pass;
+  if (v === null || num(metric?.target) === null) return null;
+  return metric.op === '<=' ? v <= metric.target : v >= metric.target;
+}
+
+// One line per branch for the log and the page.
+function summary(children, metric = null) {
+  return children.map(c => '「' + c.title + '」' + (c.chosen ? '（采用）' : '') + '：' + (c.failed ? '没做完，' + String(c.failed).slice(0, 60)
+    : result(c, metric).replace(/ 达标$/, ' 条达标'))).join('；');
+}
+
+// (2026-12-15 用户：「分开的三路分别改了什么参数，这些都要展示」) What a branch's round has done so far, kept on its line in the main
+// line's round.fork.children (the branch's own record is removed once the fork is decided): the step it is on, what it changed,
+// the settings and seed it trained with. Only short words; the page shows them in the floor's steps and the board's 导图.
+function snapshot(round) {
+  if (!round) return {};
+  const cut = (t, n) => String(t || '').slice(0, n);
+  return {
+    ...(round.step ? { step: round.step === 'stuck' ? round.stuckAt || 'stuck' : round.step } : {}),
+    ...(round.change?.summary ? { change: { summary: cut(round.change.summary, 600), files: (round.change.files || []).slice(0, 12).map(f => cut(f, 120)) } } : {}),
+    ...(round.change?.by ? { who: cut(round.change.by, 20) } : {}),
+    ...(round.data?.settings && typeof round.data.settings === 'object' && !Array.isArray(round.data.settings)
+      ? { settings: Object.fromEntries(Object.entries(round.data.settings).slice(0, 12).filter(([, v]) => JSON.stringify(v ?? null).length <= 300)) } : {}),
+    ...(round.trace?.seed !== undefined && round.trace?.seed !== null ? { seed: round.trace.seed } : round.nextSeed !== undefined && round.nextSeed !== null ? { seed: round.nextSeed } : {}),
+  };
+}
+
+module.exports = { snapshot, eligible, plans, childId, childState, winner, summary, alternatives, result, valueOf, MAX };

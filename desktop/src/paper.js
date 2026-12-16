@@ -104,7 +104,7 @@ function evidence(floors, folder, id, research, options = {}) {
   const sources = [],
     experiments = [],
     facts = {}, prose = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [], methods = [], researchNotes = [];
-  const ablations = [], plans = [], settingFacts = [];
+  const ablations = [], plans = [], settingFacts = [], forkFacts = [];
   const factMap = seedFactMap(options);
   let factNumber = Object.values(factMap).reduce((max, fid) => Math.max(max, Number(fid.slice(1)) || 0), 0);
   const many = new Set(researchRequests(floors, folder, id)).size > 1;
@@ -180,6 +180,8 @@ function evidence(floors, folder, id, research, options = {}) {
           ...(r.seedOnly ? { seedOnly: true } : {}),
           ...(r.statistics ? { statistics: r.statistics } : {}),
           ...(r.statisticsByMetric ? { statisticsByMetric: r.statisticsByMetric } : {}),
+          // (9th CartPole run) the plans tried in the same round and not taken: only the swarm card knew them
+          ...(r.fork?.children?.length ? { alternatives: require('./research-fork').alternatives(r, require('./research-report').primaryMetric(state)) } : {}),
         }));
       if (!rounds.length) continue;
       const name = experimentName(item.name, state.goal, many);
@@ -187,6 +189,17 @@ function evidence(floors, folder, id, research, options = {}) {
       // The set-up of the last accepted round, as its evaluation script reported it: cited in the method section like any
       // measurement, numbered after every older fact so the chapters already written keep their F numbers.
       const setUp = [...state.rounds].reverse().find(r => rounds.some(x => x.n === r.n) && r.data?.settings);
+      // the plans not taken, by their main number: numbered after every other fact (settings included), so chapters already written
+      // keep their F numbers
+      const metric = require('./research-report').primaryMetric(state);
+      for (const r of rounds)
+        for (const alt of r.alternatives || []) {
+          if (alt.value == null || !metric) continue;
+          const unit = require('./metric-names').unitOf(metric.unit || '', metric.label);
+          const words = '第 ' + r.n + ' 轮同时试的方案「' + alt.title.slice(0, 60) + '」（未采用）的' + metric.label + '为 ' + alt.value + unit;
+          forkFacts.push([name + words, { type: 'measurement', request: req, round: r.n, key: metric.key, unit, scope: '同轮未采用方案', origin: 'machine',
+            alternative: alt.title.slice(0, 60) }, (many ? name : '') + words]);
+        }
       for (const [key, v] of Object.entries(setUp?.data.settings || {}))
         settingFacts.push([name + '的实验设定：' + (v.label || key) + '为 ' + v.value + (v.unit || ''),
           { type: 'setting', request: req, round: setUp.n, key, unit: v.unit || '', scope: '实验设定', origin: 'machine' },
@@ -267,6 +280,7 @@ function evidence(floors, folder, id, research, options = {}) {
     ablations.push({ request: req, primaryKey: plan.primaryKey, rows, missing: table.missing });
   }
   for (const [text, info, words] of settingFacts) addFact(text, info, words);
+  for (const [text, info, words] of forkFacts) addFact(text, info, words);
   return { sources, experiments, facts, ...(Object.keys(prose).length ? { prose } : {}), factInfo, factMap, registers, executions, attempts, methods, researchNotes, ablations };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
@@ -327,6 +341,8 @@ const STRUCTURAL_NUMBERS = new RegExp([
   // Which run and how many runs (第一轮、两轮实验、两轮都) name the study's structure; the runs' results are still {{F}} facts.
   '第\\s*[一二三四五六七八九十]+\\s*(?:章|节|部分|阶段|类|种|层|组|步|轮|次)',
   '[一两二三四五]\\s*(?:轮|次)\\s*(?=实验|测试|复现|对照|评估|训练|运行|都|中|里|的)',
+  // Pointing at a run (最后一轮、上一轮、这一轮、同一轮) is not a count either (2026-12-15 第八次实测: 「最后一轮还没有换新种子复现」 was refused).
+  '(?:最后|上|这|那|此|本|下|同|每|任何|某)\\s*一\\s*(?:轮|次)',
 ].join('|'), 'g');
 
 // Chapters that build on other people's work must cite the survey floor; a chapter on this study's own experiments, results or
@@ -427,10 +443,33 @@ function texBody(body, data, escape = tex) {
     })
     .join('');
 }
+// (7th CartPole run) the results table listed 「平均回报」 and 「平均评估」, 「每组完成的种子数」 and 「默认组完成的种子数」: the
+// script wrote one number under two names. A metric is left out when another one of the same group (the first part of the key, a
+// group word or none) has the same value in every round, keeping a gated one, then one with a readable name, then the first.
+// A metric naming no group is also left out when every group has a metric with its values (「每组完成的种子数」 = 5 = 5).
+function distinctKeys(exp) {
+  const { readableName, groupsOfKeys } = require('./metric-names');
+  const keys = [...new Set(exp.rounds.flatMap((r) => Object.keys(r.metrics || {})))];
+  const groups = groupsOfKeys(keys);
+  const groupOf = (k) => groups.find((g) => k.toLowerCase().startsWith(g + '_')) || '';
+  const same = (a, b) => exp.rounds.every((r) => {
+    const x = r.metrics?.[a], y = r.metrics?.[b];
+    if (!Number.isFinite(x) && !Number.isFinite(y)) return true;
+    return Number.isFinite(x) && Number.isFinite(y) && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x));
+  }) && exp.rounds.some((r) => Number.isFinite(r.metrics?.[a]));
+  const rank = (k) => (exp.thresholds.some((t) => t.key === k) ? 0 : readableName(k) || exp.rounds.some((r) => r.labels?.[k]) ? 1 : 2);
+  const kept = [];
+  for (const k of [...keys].sort((a, b) => rank(a) - rank(b) || keys.indexOf(a) - keys.indexOf(b))) {
+    if (rank(k) > 0 && kept.some((o) => groupOf(o) === groupOf(k) && same(o, k))) continue;
+    if (rank(k) > 0 && !groupOf(k) && groups.length >= 2 && groups.every((g) => kept.some((o) => groupOf(o) === g && same(o, k)))) continue;
+    kept.push(k);
+  }
+  return keys.filter((k) => kept.includes(k));
+}
 function tables(exp, escape, many = true) {
   // (6th CartPole run) 「### 研究层」 in the paper: one experiment's table is just the results; the room name only tells several apart
   const title = many ? exp.name : '实验结果',
-    keys = [...new Set(exp.rounds.flatMap((r) => Object.keys(r.metrics)))];
+    keys = distinctKeys(exp);
   const md = [],
     latex = [];
   // Find best value per metric according to threshold direction (<= lower is better, >= higher is better)
@@ -995,4 +1034,4 @@ function preflightManuscript(s, files = null) {
   return { ok: warnings.length === 0, format, wordCount, estimatedPages, pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
 }
 
-module.exports = { ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, filesFor, build, sync, exportZip, preflightManuscript, bib };
+module.exports = { ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };

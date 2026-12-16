@@ -224,6 +224,22 @@ class GitHub {
     return value;
   }
 
+  // The signed-in account's token (`gh auth token`) for the survey floor's read-only GitHub searches (survey-sources.js
+  // platformTokens), or null (no gh, not signed in). Kept in memory for ten minutes; it never goes to the page.
+  async token({ fresh = false } = {}) {
+    if (!fresh && this.searchToken && Date.now() - this.searchToken.at < 600000) return this.searchToken.value;
+    const where = await this.gh();
+    let value = null;
+    if (where) {
+      const out = await run(where.file, ['auth', 'token', '--hostname', 'github.com'], { env: this._ghEnv(where), raw: true, timeout: 20000 })
+        .catch(() => null);
+      const said = out && out.code === 0 ? String(out.stdout || '').trim() : '';
+      if (/^[A-Za-z0-9_]{20,255}$/.test(said)) value = said;
+    }
+    this.searchToken = { at: Date.now(), value };
+    return value;
+  }
+
   async view() {
     const where = await this.gh();
     const me = where ? await this.account() : null;

@@ -29,7 +29,7 @@ test('/swarm takes how many and the task; the other commands become a sentence t
   assert.equal(intents.parse(slash.expand('/floor 写作层 周报').text).do, 'add-floor');
   const sMatches = slash.match('s').map(c => c.name);
   assert.equal(sMatches[0], 'swarm');
-  for (const name of ['status', 'stop', 'survey', 'submit', 'snooze', 'settings']) assert.ok(sMatches.includes(name), name);
+  for (const name of ['status', 'stop', 'survey', 'snooze', 'settings']) assert.ok(sMatches.includes(name), name);
   assert.equal(slash.match('').length, slash.COMMANDS.length);
   assert.ok(slash.COMMANDS.every(c => /^[a-z]+$/.test(c.name) && c.title && c.note));
 });
@@ -144,7 +144,7 @@ test('integration: /swarm on a research request runs the remaining seeds togethe
     who: () => ({ maker: 'claude', checker: 'codex' }),
     workspaceFor: id => Workspace.for(path.join(root, 'work'), id),
     discard: Workspace.discard,
-    machines: new Machines(), machineStore: store,
+    machines: new Machines({ store }), machineStore: store,
     handsOff: () => 'easy', pollMs: 20,
     swarmFor: id => (id === 'sw' ? 3 : null),
     runAI: async (_p, _prompt, { activity }) => {
@@ -196,7 +196,7 @@ test('integration: a seed that fails side by side sends the rest back to one-at-
   const engine = new Research({
     dir: path.join(root, 'state'), who: () => ({ maker: 'claude', checker: 'codex' }),
     workspaceFor: id => Workspace.for(path.join(root, 'work'), id), discard: Workspace.discard,
-    machines: new Machines(), machineStore: store, handsOff: () => 'easy', pollMs: 20, swarmFor: () => 3,
+    machines: new Machines({ store }), machineStore: store, handsOff: () => 'easy', pollMs: 20, swarmFor: () => 3,
     runAI: async (_p, _prompt, { activity }) => {
       if (activity.step === 'roadmap') return marked('roadmap', {
         goal: '刹车', thresholds: [{ key: 'brake', label: '刹车', op: '<=', target: 0.5, unit: 'm' }], train: 'true', eval: 'node eval.js', notes: '测试' });

@@ -106,6 +106,8 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
     for (const r of raw) {
       const v = byId.get(r.id);
       if (v?.swarm) r.swarm = v.swarm;   // /swarm N (swarm.js)
+      if (v?.swarmScope) r.swarmScope = v.swarmScope;   // 「/swarm 3 分章」: that step only
+      if (v?.tuningParts && Object.keys(v.tuningParts).length) r.tuningParts = v.tuningParts;   // 「/model 模块2 opus」: drawn on that step's line
       if (v?.swarmUsage) r.swarmUsage = v.swarmUsage;
       if (v?.tuning) r.tuning = v.tuning;   // /model /effort /plan (request-tuning.js)
       if (v?.workerSteps?.length) r.workerSteps = v.workerSteps;
@@ -218,7 +220,9 @@ function experimentCharts(state) {
       row.data.curves[name] = done[i].data.curves[name];
     }
   }
-  return { thresholds: thresholds.map(({ key, label, op, target, unit }) => ({ key, label, op, target, unit })), rounds };
+  const labels = require('./metric-names').curveLabels(done);
+  return { thresholds: thresholds.map(({ key, label, op, target, unit }) => ({ key, label, op, target, unit })), rounds,
+    curveLabels: Object.fromEntries(names.filter(k => labels[k]).map(k => [k, labels[k]])) };
 }
 
 function experimentCard(state, machine, budget) {

@@ -354,7 +354,7 @@ const SUMMARY = /^(?:摘要|内容提要|abstract|总结|结论|结语|结论与
 const MAX_PARALLEL = 6;
 const isSummary = (c) => SUMMARY.test(String(c.title || '').trim().replace(/^[一二三四五六七八九十\d]+[、.．\s]*/, ''));
 function chapterLimit(engine, s) {
-  const asked = Number(typeof engine.swarmFor === 'function' ? engine.swarmFor(s.request) : null);
+  const asked = Number(typeof engine.swarmFor === 'function' ? engine.swarmFor(s.request, 'chapters') : null);
   if (!Number.isInteger(asked) || asked < 2) return 1;
   const cap = Number(typeof engine.maxParallelFor === 'function' ? engine.maxParallelFor(s.folder) : null);
   return Math.min(asked, MAX_PARALLEL, Number.isInteger(cap) && cap >= 1 ? cap : MAX_PARALLEL);
@@ -368,6 +368,9 @@ async function writeChapters(engine, s, signal, sourceList) {
   const pending = [...Array(total).keys()];
   const waves = [pending.filter((i) => !isSummary(p.sections[i])), pending.filter((i) => isSummary(p.sections[i]))];
   const limit = chapterLimit(engine, s);
+  // How many chapters this pass really writes at once: fixed when it starts, so a /swarm sent later shows as waiting for the next pass
+  // (swarm-view.js), not as lanes standing by now.
+  p.parallel = limit;
   const active = new Set();
   const failures = [];
   let waiting = false;
@@ -404,6 +407,7 @@ async function writeChapters(engine, s, signal, sourceList) {
     if (failures.length || waiting || signal.aborted) break;
   }
   delete p.active;
+  delete p.parallel;
   signal.throwIfAborted();
   if (failures.length) {
     // The page, the user's corrections and sign-offs all act on p.index: point it at the chapter that stopped.

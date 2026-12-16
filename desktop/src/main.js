@@ -7,7 +7,7 @@ const { writeStateJson } = require('./state-json');
 // Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
 // of the one program that needs them. No key is ever returned to the page.
 
-const { app, BaseWindow, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, net, powerMonitor, powerSaveBlocker, safeStorage, session, shell, WebContentsView } = require('electron');
+const { app, BaseWindow, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, net, nativeImage, powerMonitor, powerSaveBlocker, safeStorage, session, shell, WebContentsView } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -60,6 +60,8 @@ const ideaActions = require('./idea-actions');
 const guideExperts = require('./guide-experts');
 const { districtInquiry } = require('./floor-mail');
 const floorTalk = require('./floor-talk');
+// a floor's level (1F, 2F…) as floors.list numbers them; floors.floor() returns the stored floor, which has none
+const floorLevel = (folder, f) => { try { return building.floors.list(folder).find(x => x.id === f.id)?.level ?? null; } catch { return null; } };
 const { MonthlyBudget } = require('./budget');
 const modelInfo = require('./model-info');
 const { PermitStore, KINDS: PERMIT_KINDS, LEARNABLE: PERMIT_LEARNABLE } = require('./permits');
@@ -87,7 +89,8 @@ const slashCommands = require('./slash-commands');
 const swarmPlan = require('./swarm');
 const { SwarmStore } = swarmPlan;
 let swarmStore = null;   // which requests were sent with /swarm, and how many at once (swarm.js)
-const swarmFor = id => (swarmStore ? swarmStore.get(id) : null);
+// scope: the step asking ('modules', 'chapters', 'forks', 'seeds'); a swarm said for one step only is not used by the others (swarm.js)
+const swarmFor = (id, scope = null) => (swarmStore ? swarmStore.get(id, scope) : null);
 const requestTuning = require('./request-tuning');
 let tuningStore = null;   // /model /effort /plan on one request (request-tuning.js)
 const tuningOf = id => (tuningStore && typeof id === 'string' ? tuningStore.get(id) : null);
@@ -206,6 +209,7 @@ const coordRunning = new Set(); // project folders currently running a Coordinat
 let launches = null;            // 做完能直接用: the projects opened from the delivery card (launch.js)
 let previewLaunches = null;     // 沙盒先试玩: isolated preview launcher before applying to project folder
 let artifacts = null;           // 自动截图与页面报错体检制品 (preview.js)
+let designs = null;             // 私有设计稿存档与版本墙 (design-actions.js)
 let attachments = null;         // 用户贴入的参考图与截图反馈 (attachments.js)
 let arenaStore = null;          // 双 AI 赛马比选记录 (arena.js)
 const arenaControllers = new Map();
@@ -786,7 +790,9 @@ function programSiblings(id) {
 // The person's /model and /effort for the request a run belongs to. A model whose AI is not connected, cooling down, or (a resumed
 // session) bound to another program is left alone: the run goes on as planned. What was used is recorded as always (effortRecord).
 function tunedRun(id, options) {
-  const request = options.request || options.activity?.request;
+  const asked = options.request || options.activity?.request;
+  // a branch of a forked research round (research-fork.js childId: <request>-r<n>c<i>) follows its main line's /model /effort
+  const request = tuningOf(asked) ? asked : /^(.+)-r\d+c\d+$/.exec(String(asked || ''))?.[1] || asked;
   const entry = tuningOf(request);
   if (!entry) return { id, options };
   let template = null;
@@ -864,15 +870,17 @@ async function runAI(id, prompt, options = {}) {
   } finally {
     if (activity) activeOfficeSteps.delete(activity);
     const swFolder = options.folder || options.activity?.folder || null;
-    const isSwarmReq = Boolean(request && swarmFor(request));
+    // a branch of a forked research round (research-fork.js childId: <request>-r<n>c<i>) counts for its main line's /swarm
+    const swarmRequest = request && (swarmFor(request) ? request : /^(.+)-r\d+c\d+$/.exec(request)?.[1]);
+    const isSwarmReq = Boolean(swarmRequest && swarmFor(swarmRequest));
     if (['mock-review', 'paper-review'].includes(activity?.step) || isSwarmReq) {
-      send('floors:changed', { folder: swFolder, request: request || activity?.request });
+      send('floors:changed', { folder: swFolder, request: (isSwarmReq ? swarmRequest : request) || activity?.request });
     }
     if (metering) {
       const how = { model: options.model ?? null, effort: options.effortRecord?.sent ?? null, mode: options.mode || 'plan', ok: ran, finishedAt: Date.now() };
       liveQuota.read(id).then(() => {
         quotaUsage.end(metering, liveQuota.reading(id), how);
-        if (isSwarmReq) send('floors:changed', { folder: swFolder, request });
+        if (isSwarmReq) send('floors:changed', { folder: swFolder, request: swarmRequest });
       }, () => quotaUsage.end(metering, null, how));
     }
   }
@@ -1090,6 +1098,7 @@ function registerActions() {
     swarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
     planOnlyFor: id => Boolean(tuningOf(id)?.planOnly),   // /plan on a request: pause at roadmap/framing/setup before auto-running
     projectArchived: folder => Boolean(ideas.archived(projectId(folder))),
+    githubToken: () => (github ? github.token() : null),   // 调研层查 GitHub 时没填钥匙就用已登录的账号，免得匿名限流
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
     memberExtensionFolder: app.isPackaged ? path.join(process.resourcesPath, 'gemini-extension') : path.join(__dirname, '..', 'gemini-extension'),
     memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
@@ -2100,7 +2109,8 @@ function registerActions() {
     },
     listRequests: async (folder, office = false) => {
       const at = folder || projectInfo()?.folder;
-      const items = at ? await requireBackend().request('request.list', { folder: at, all: true, waiting_modules: true, office }) : [];
+      // modules: one line per module in the floor's steps, and what /model 模块2 can name (floor-steps.js parts)
+      const items = at ? await requireBackend().request('request.list', { folder: at, all: true, waiting_modules: true, office, modules: true }) : [];
       return items.filter(item => !building?.floors.data.projects[at]?.retired?.includes(item.id)).map(item => ({ ...item,
         text: item.text + projectStore.supplementContext(at, item.id), pr: prState(item.id) }));
     },
@@ -2194,6 +2204,11 @@ function registerActions() {
       const at = folder || projectInfo()?.folder;
       if (at) sayHeldReports(at);   // the phone opened the conversation: what was kept while away is said now, as one summary
       return at && projectStore ? projectMessages(at) : [];
+    },
+    roomPage: (folder, options) => {
+      const at = folder || projectInfo()?.folder;
+      if (!at) throw new Error('请先选择一个项目');
+      return roomPageView(at, options);
     },
     routeChoice: (folder, message, choice) => routeChoice(folder || projectInfo()?.folder, message, choice),
     rememberOffer: (folder, message) => {
@@ -2354,8 +2369,7 @@ function registerActions() {
     }
     return result;
   }
-  function projectMessages(folder) {
-    const messages=projectStore.get(folder).messages;
+  function projectMessages(folder, messages = projectStore.get(folder).messages) {
     const last=new Map(messages.filter(m=>m.projectCard).map(m=>[m.projectCard,m.id]));
     const scope=projectId(folder);
     return messages.map(m=>{
@@ -2365,6 +2379,11 @@ function registerActions() {
       return last.get(projectCard)===m.id && c?.scope===scope
         ? {...rest,projectCard:require('./idea-inbox').view(c)} : rest;
     });
+  }
+  function roomPageView(folder, options = {}) {
+    const page = projectStore.roomLog.page(folder, options);
+    const messages = new Map(projectMessages(folder, page.entries.filter(m => m.to === null)).map(m => [m.id, m]));
+    return { ...page, entries: page.entries.map(m => messages.get(m.id) || m) };
   }
   handle('ideas:card',ideaAction);
   // The project assistant above the projects list: the same answer as the phone's first page (phone.js askAssistant), with each
@@ -2746,9 +2765,13 @@ function registerActions() {
 
   // ---- projects: every request (finished or not) of every project folder the user has chosen, and their folders ------------------
   const knownFolder = folder => typeof folder === 'string' && settings.projects.includes(folder) && directoryExists(folder);
+  designs = require('./design-actions').register({handle, root: path.join(app.getPath('userData'), 'designs'), nativeImage,
+    projectInfo, knownFolder, dialog, getWindow: () => window, projectStore, floors: building.floors, attachments, send, worker, artifacts,
+    turn: ({folder, text, floor, message}) => coordinatorTurn({folder, name: path.basename(folder)}, text, null, floor, null, message),
+    log: (kind, meta) => diagnosticsLog.record(kind, {meta})});
 
   function swarmUsageOf(id) {
-    const rec = usage ? usage.forRequest(id) : null;
+    const rec = usage ? usage.forRequest(id, swarmStore?.since(id) || 0) : null;
     const beforeMap = quotaStarts?.data?.[id]?.readings || {};
     const seen = new Set([...Object.keys(rec?.byProvider || {}), ...Object.keys(beforeMap)]);
     const quotas = [];
@@ -2786,10 +2809,11 @@ function registerActions() {
       return {
         ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
         startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
-        ...(sw ? { swarm: sw } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
+        ...(sw ? { swarm: sw, ...(swarmStore.scope(item.id) ? { swarmScope: swarmStore.scope(item.id) } : {}) } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
+        ...(Array.isArray(item.modules) && item.modules.length ? { modules: item.modules.slice(0, 200).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state })) } : {}),
         ...(swUsage ? { swarmUsage: swUsage } : {}),
         ...(steps.length ? { workerSteps: steps.map(s => ({ name: s.name, module: s.module, provider: s.provider, kind: s.kind })) } : {}),
-        ...(tuningOf(item.id) ? { tuning: requestTuning.label(tuningOf(item.id)) } : {}),   // /model /effort /plan: 「写代码 · high」
+        ...(tuningOf(item.id) ? { tuning: requestTuning.label(tuningOf(item.id)), tuningParts: requestTuning.partTags(tuningOf(item.id)) } : {}),   // /model /effort /plan: 「写代码 · high」
         ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0,
           activity: [...steps, ...live.filter(s => s.request === item.id)] } : {}),
       };
@@ -3038,6 +3062,11 @@ function registerActions() {
       name: path.basename(folder) || folder,
       ...p,
       messages: projectMessages(folder),
+      room: (() => {
+        try { return roomPageView(folder); }
+        catch { return { entries: [], before: null, hasMore: false, error: '聊天记录暂时读不到，请稍后重试' }; }
+      })(),
+      ...(() => { try { const recovered = designs?.recover(folder); return {designs: recovered?.designs || [], designError: recovered?.issue || null}; } catch { return {designs: [], designError: '设计稿暂时读不到，请重开项目后再试。'}; } })(),
       archived: Boolean(ideas.archived(projectId(folder))),
       busy: coordRunning.has(folder),
       liveProgress, overview,
@@ -3056,6 +3085,10 @@ function registerActions() {
     const project = projectInfo();
     if (!project) return null;
     return projectHubView(project.folder);
+  });
+  handle('room:page', async (folder, options) => {
+    if (typeof folder !== 'string' || folder !== projectInfo()?.folder) throw new Error('请先打开这个项目');
+    return roomPageView(folder, options);
   });
 
   handle('project:brief-save', async brief => {
@@ -3167,7 +3200,7 @@ function registerActions() {
       const swarmAsked = swarmPending.get(message);
       if (swarmAsked) {
         swarmPending.delete(message);
-        if (Date.now() - swarmAsked.at < 24 * 3600000) await swarmMark(folder, [request], swarmAsked.n, swarmAsked.note).catch(e => swarmSay(folder, '没有记下 /swarm：' + e.message));
+        if (Date.now() - swarmAsked.at < 24 * 3600000) await swarmMark(folder, [request], swarmAsked.n, swarmAsked.note, null, swarmAsked.scope || null).catch(e => swarmSay(folder, '没有记下 /swarm：' + e.message));
       }
       send('coordinator:changed', { folder });
       return { ok: true, request };
@@ -3184,7 +3217,7 @@ function registerActions() {
     return { kept };
   });
 
-  async function coordinatorTurn(project, text, images, floor = null, ref = null) {
+  async function coordinatorTurn(project, text, images, floor = null, ref = null, originalMessage = null) {
     // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话或直接执行
     const slash = slashCommands.expand(typeof text === 'string' ? text : '');
     if (slash.panel) throw new Error('「/' + slash.command + '」只在电脑上用');
@@ -3201,33 +3234,18 @@ function registerActions() {
       } finally { routing.delete(project.folder); }
     }
     const cleanText = slash.text.trim();
-    if (slash.swarm === 0) return swarmOff(project, String(text).trim(), floor);
-    // Allow "/swarm 3" without task text to apply directly to the active floor's (or project's) open request
-    if (slash.swarm && !cleanText) {
-      const open = openForRouting(project.folder, await callIn(project.folder, 'request.list', { all: true }).catch(() => []));
-      const mine = open.filter(r => !floor || floorFor(project.folder, r.id) === floor);
-      if (mine.length === 1) {
-        projectStore.appendMessage(project.folder, { role: 'user', text: String(text).trim(), ...(floor ? { floor } : {}) });
-        if (slash.modifiers?.length) {
-          const parsedMods = slashActions().parseModifiers(slash.modifiers);
-          if (!parsedMods.error) slashActions().applyPatches(project.folder, [mine[0].id], parsedMods.patches);
-        }
-        await swarmMark(project.folder, [mine[0].id], slash.swarm, slash.swarmNote);
-        const reply = projectStore.get(project.folder).messages.at(-1);
-        return { hub: await projectHubView(project.folder), reply, created: null, state: appState(), swarm: { n: slash.swarm, requests: 1 } };
-      }
-      throw new Error(mine.length > 1
-        ? '这一层有 ' + mine.length + ' 条没做完的需求，请在 /swarm ' + slash.swarm + ' 后面写上要做的事，或先 @ 具体楼层'
-        : '在 /swarm 后面写上要做的事，比如「/swarm 3 把论文写完」');
-    }
-    if (!cleanText) throw new Error('请先写下你想做什么');
+    if (slash.swarm === 0) return swarmOff(project, String(text).trim(), floor, slash.text);
+    if (!cleanText && slash.swarm) return swarmOnHand(project, String(text).trim(), floor, slash);   // 「/swarm 3 分章」: the one on hand
+    if (!cleanText) throw new Error(slash.swarm ? '在 /swarm 后面写上要做的事，比如「/swarm 3 把论文写完」' : '请先写下你想做什么');
     if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
     const attachmentKey = attachments.capture(images);
     routing.add(project.folder);
     try {
       projectStore.skipRouteQuestions(project.folder);
       const before = slash.swarm || slash.modifiers?.length ? await callIn(project.folder, 'request.list', { all: true }).then(all => all.map(r => r.id), () => null) : null;
-      const res = await processTurn(project, cleanText, images, floor, ref, attachmentKey);
+      const res = await require('./design-chat').run(project.folder, originalMessage,
+        () => processTurn(project, cleanText, images, floor, ref, attachmentKey));
+      // 「/plan /model opus 写实验方案」: the modifiers said in front go on the requests this sentence made
       if (slash.modifiers?.length && before) {
         const parsedMods = slashActions().parseModifiers(slash.modifiers);
         if (!parsedMods.error && parsedMods.patches.length) {
@@ -3238,7 +3256,7 @@ function registerActions() {
           if (created.length) slashActions().applyPatches(project.folder, created, parsedMods.patches);
         }
       }
-      if (slash.swarm) await markSwarm(project.folder, slash.swarm, slash.swarmNote, before, floor, res)
+      if (slash.swarm) await markSwarm(project.folder, slash.swarm, slash.swarmNote, before, floor, res, slash.swarmScope || null)
         .catch(e => swarmSay(project.folder, '没有记下 /swarm：' + (e?.message || e)));
       if (res?.created) await offerPrep(project, cleanText, res.created).catch(() => {});
       return res;
@@ -3267,20 +3285,24 @@ function registerActions() {
   // The requests a /swarm sentence is about get N at once (swarm.js pick): the ones it made, the one it was added to, or, said to a
   // floor, that floor's only open one. One that waits on 「新开还是补充」 gets it when the answer comes (routeChoice, keyed by that
   // sentence). The assistant always says what happened (swarmSay), so /swarm is never silently lost.
-  const swarmPending = new Map();   // the /swarm sentence's message id -> { n, note, at }
+  const swarmPending = new Map();   // the /swarm sentence's message id -> { n, note, at, scope }
   function swarmSay(folder, text) {
-    projectStore.appendMessage(folder, { role: 'coordinator', kind: 'swarm', text });
+    const said = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'swarm', text });
     send('coordinator:changed', { folder });
+    return said;
   }
-  async function swarmMark(folder, ids, n, note, why = null) {
-    for (const id of new Set(ids)) { swarmStore.set(id, n); noteQuotaStart(id); }   // 额度消耗从这里算起 (swarmUsageOf)
+  async function swarmMark(folder, ids, n, note, why = null, scope = null) {
+    for (const id of new Set(ids)) { swarmStore.set(id, n, Date.now(), scope); noteQuotaStart(id); }   // 额度消耗从这里算起 (swarmUsageOf)
     if (ids.length) send('floors:changed', { folder, request: ids[0] });
     const all = ids.length ? await callIn(folder, 'request.list', { all: true }).catch(() => []) : [];
-    const titles = ids.map(id => String(all.find(r => r.id === id)?.text || '这件事').replace(/\s+/g, ' ').slice(0, 30));
-    swarmSay(folder, swarmPlan.words({ titles, n, note, cap: projectStore.get(folder).pacing.maxParallel, why }));
+    // (9th CartPole run) cut at a clause end, never inside a quote
+    const titles = ids.map(id => require('./text-cut').clause(String(all.find(r => r.id === id)?.text || '这件事').split('\n')[0], 30));
+    const kinds = ids.map(id => floorTemplate(folder, id));
+    const said = swarmSay(folder, swarmPlan.words({ titles, n, note, cap: projectStore.get(folder).pacing.maxParallel, why, scope, floors: kinds }));
     for (const id of ids) tellPhone('requests', id);
+    return said;
   }
-  async function markSwarm(folder, n, note, before, floor, res) {
+  async function markSwarm(folder, n, note, before, floor, res, scope = null) {
     const all = await callIn(folder, 'request.list', { all: true });
     // what existed before the sentence could not be read: only the request the turn says it made (never every request of the project)
     const had = before ? new Set(before) : null;
@@ -3288,22 +3310,47 @@ function registerActions() {
       : res?.created?.id ? [res.created.id] : [];
     const floorOpen = floor ? openForRouting(folder, all).filter(r => floorFor(folder, r.id) === floor).map(r => r.id) : null;
     const plan = swarmPlan.pick({ created, reply: res?.reply, floorOpen });
-    if (plan.pending) { swarmPending.set(plan.pending, { n, note, at: Date.now() }); return; }
-    await swarmMark(folder, plan.ids, n, note, plan.why);
+    if (plan.pending) { swarmPending.set(plan.pending, { n, note, at: Date.now(), scope }); return; }
+    await swarmMark(folder, plan.ids, n, note, plan.why, scope);
     if (res && typeof res === 'object') res.swarm = { n, requests: plan.ids.length };
   }
-  // 「/swarm off」: back to one thing at a time, for this floor's requests or, in the project's room, every open one.
-  async function swarmOff(project, said, floor) {
+  const floorTemplate = (folder, id) => { try { return building.floors.floorOf(folder, id)?.template || 'build'; } catch { return 'build'; } };
+  // 「/swarm 3 分章」 with nothing to do written: the newest open request on this floor (or in the project), as /model does.
+  async function swarmOnHand(project, said, floor, slash) {
+    const folder = project.folder;
+    const open = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
+    const r = open.find(x => !floor || floorFor(folder, x.id) === floor) || null;
+    projectStore.appendMessage(folder, { role: 'user', text: said });
+    if (r && slash.modifiers?.length) {   // 「/model opus /swarm 3」: the modifiers go on the same request
+      const parsedMods = slashActions().parseModifiers(slash.modifiers);
+      if (!parsedMods.error) slashActions().applyPatches(folder, [r.id], parsedMods.patches);
+    }
+    const reply = r ? await swarmMark(folder, [r.id], slash.swarm, slash.swarmNote, null, slash.swarmScope || null)
+      : swarmSay(folder, '没有记下 /swarm：' + (floor ? '这一层' : '项目里') + '现在没有在做的需求。请用「/swarm N 要做的事」写上要做什么');
+    return { created: null, hub: await projectHubView(folder), reply, state: appState(), swarm: r ? { n: slash.swarm, requests: 1 } : null };
+  }
+  // 「/swarm off」: back to one thing at a time. Each request sent with /swarm is one swarm (one 实验方向 or piece of work, with its own
+  // 协调者). Said to a floor: that floor's swarms; in the project's room: every one. With one swarm it stops; with several, the words
+  // after off say which (a number, a name, 「全部」), and without them the assistant lists them and stops none (swarm.js offPick).
+  async function swarmOff(project, said, floor, words = '') {
     const folder = project.folder;
     const open = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
     const ids = swarmPlan.offTargets(swarmStore, open.map(r => r.id), floor ? open.filter(r => floorFor(folder, r.id) === floor).map(r => r.id) : null);
-    for (const id of ids) { swarmStore.forget(id); tellPhone('requests', id); }
+    const floorName = id => { const f = building.floors.floorOf(folder, id); return f && !f.virtual ? (f.level ? f.level + 'F ' : '') + f.name : ''; };
+    const swarms = ids.map(id => { const r = open.find(x => x.id === id); return { id, title: String(r?.text || id).split('\n')[0].replace(/\s+/g, ' ').trim(), floor: floor ? '' : floorName(id), n: swarmStore.get(id) }; });
+    const chosen = swarmPlan.offPick(swarms, words);
+    for (const id of chosen.ids) { swarmStore.forget(id); tellPhone('requests', id); }
     projectStore.appendMessage(folder, { role: 'user', text: said });
+    const stopped = chosen.ids.map(id => swarms.find(x => x.id === id));
     const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'swarm',
-      text: ids.length ? '好，' + ids.length + ' 件事改回一件一件做，正在同时做的那一步做完就不再分路' : '现在没有分路同时做的事，本来就是一件一件做' });
+      text: chosen.ask || (stopped.length
+        ? '好，' + (stopped.length === 1 ? '「' + stopped[0].title.slice(0, 30) + '」' : stopped.length + ' 个蜂群') + '改回一件一件做，正在同时做的那一步做完就不再分路'
+          + (swarms.length > stopped.length ? '；其余 ' + (swarms.length - stopped.length) + ' 个照常分路' : '')
+        : '现在没有分路同时做的事，本来就是一件一件做') });
     send('coordinator:changed', { folder });
     return { created: null, hub: await projectHubView(folder), reply, state: appState() };
   }
+
 
   // 「这条先放 3 天」/「取消先放」(request-snooze.js): said to the project assistant, answered without any AI.
   async function snoozeTurn(project, cleanText, aside, floor) {
@@ -3575,7 +3622,7 @@ function registerActions() {
       const lastSaid = projectStore.get(project.folder).messages.filter(m => m.role === 'coordinator' && m.kind !== 'note').at(-1);
       // 总管上一句问过「要我记住这条吗」，回一句「好」「记住吧」就记下，和按「记住」一样（2026-12-11）
       if (!floor && lastSaid?.memoryOffer && !lastSaid.memoryKept && coordinator.yesToRemember(cleanText)) {
-        projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+        projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
         const kept = projectStore.keepOffer(project.folder, lastSaid.id);
         const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'answer', text: '记下了：' + kept + '。以后都按这个来。' });
         send('coordinator:changed', { folder: project.folder });
@@ -3583,7 +3630,7 @@ function registerActions() {
       }
       const small = floor || ideas.pending(projectId(project.folder)) ? null : coordinator.smallTalk(cleanText, lastSaid);
       if (small) {
-        projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+        projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
         const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'answer', text: small });
         send('coordinator:changed', { folder: project.folder });
         return { hub: await projectHubView(project.folder), reply, created: null, state: appState() };
@@ -3592,7 +3639,7 @@ function registerActions() {
     // 「放到 GitHub 上」 is said to the project assistant, not a button on the page (user, 2026-12-01). Creating the repository is
     // still the user's own yes: the reply carries the button that does it (github:publish), with the name it will use.
     if (!images?.length && coordinator.githubAsk(cleanText)) {
-      projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+      projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
       const link = await github.detect(project.folder).catch(() => null);
       const name = require('./github').repoName(path.basename(project.folder));
       const me = await github.view().catch(() => ({ login: null }));
@@ -3607,7 +3654,7 @@ function registerActions() {
     if (!attachmentKey && projectStore.projects[project.folder]?.professional.pending && /^(?:不要|不用|不开|先不|打开|开启)(?:专业模式)?[。！!\s]*$/.test(cleanText)) {
       const enabled = /^打|^开/.test(cleanText);
       projectStore.setProfessional(project.folder, enabled);
-      projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+      projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
       const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', text: enabled ? '这个项目已打开专业模式。' : '这个项目保持原来的方式。' });
       send('coordinator:changed', { folder: project.folder });
       return { reply };
@@ -3615,7 +3662,7 @@ function registerActions() {
     const lastTaste = building.experts.data.lastTaste?.[require('./experts').hash(project.folder)];
     if (!attachmentKey && lastTaste && expertTastes.KEEP_LAST.test(cleanText)) {
       await rememberFeedback(project.folder, lastTaste.request, cleanText);
-      projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+      projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
       const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', text: '记住了，这个项目以后也按这个口味做。' });
       send('coordinator:changed', { folder: project.folder });
       return { reply };
@@ -3682,7 +3729,8 @@ function registerActions() {
     // A message typed inside a floor office is already addressed to that floor.
     const open = openForRouting(project.folder, before).filter(r => !floor || floorFor(project.folder, r.id) === floor);
     const pBefore = projectStore.get(project.folder);
-    if ((withImages && !coordinator.isQuestion(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning))) {
+    // A pinned opinion discusses an existing design. Let the usual AI decide its meaning instead of the no-AI new-ticket shortcut.
+    if (!require('./design-chat').feedback(project.folder) && ((withImages && !coordinator.isQuestion(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
       const p = pBefore;
       doing.say('正在判断这是补充还是新需求');
       // When the AI has to say whether this adds to an open request, how many things the sentence holds is asked at the same time
@@ -3700,7 +3748,7 @@ function registerActions() {
         const split = withImages || floor ? null : await (splitEarly || splitWords(project.folder, cleanText));
         if (split && split.length >= 2) {
           const ask = requestSplit.proposal(split);
-          projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+          projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
           const reply = projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'propose', text: ask.reply, suggestions: ask.suggestions });
           send('coordinator:changed', { folder: project.folder });
           return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
@@ -3709,7 +3757,7 @@ function registerActions() {
         send('coordinator:changed', { folder: project.folder });
         return { created: item, hub: await projectHubView(project.folder), reply: null, state: appState() };
       }
-      const source = projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+      const source = projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
       const target = open.find(r => r.id === route.request);
       let reply;
       // 只凭「接着改」这类字眼猜成补充的，先看是否超出那条需求；超出就另开，不塞进去（request-scope.js）
@@ -3735,7 +3783,7 @@ function registerActions() {
       send('coordinator:changed', { folder: project.folder });
       return { created: null, hub: await projectHubView(project.folder), reply, state: appState() };
     }
-    projectStore.appendMessage(project.folder, { role: 'user', text: cleanText });
+    projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
 
     // 1. Instant natural-language orchestration tuning (zero AI latency).
     // A setting changes only when the whole message is a short setting command. A sentence that is mostly a task
@@ -3913,7 +3961,7 @@ function registerActions() {
     const open = openForRouting(folder, before).filter(r => floorFor(folder, r.id) === f.id);
     const changed = () => { send('floors:changed', { folder }); tellPhone('requests', null); };
     if (f.template === 'ops') {
-      const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText });
+      const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText, attachmentKey });
       let reply = '';
       if (!attachmentKey && /^(?:请)?(?:帮我)?(?:现在|立即|马上)?(?:检查|巡检|跑一次|更新简报)(?:一下|一次)?[吧。！!]?$/u.test(cleanText.trim())) {
         building.recurring.run(folder, f, 'once').catch(() => {});
@@ -3949,7 +3997,7 @@ function registerActions() {
         try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
         if (job) {
           doing.say('正在请这一层的 AI 回你');
-          const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view: null, open: [], userMessage: cleanText });
+          const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view: null, open: [], userMessage: cleanText, roomLog: projectStore.roomLog, folder });
           const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
             const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 例行对话',
               ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: 90000 });
@@ -3968,7 +4016,7 @@ function registerActions() {
       changed();
       return { created: null, reply: null, floorReply, state: appState(), fromMessage: mine };
     }
-    if (!open.length && coordinator.explicitTaskRoute(cleanText, [], quickTuning)) {
+    if (!require('./design-chat').feedback(folder) && !open.length && coordinator.explicitTaskRoute(cleanText, [], quickTuning)) {
       const item = await submitRequest(folder, cleanText, images, f.id, cleanText, null, 'auto');
       changed();
       return { created: item, reply: null, floorReply: null, state: appState() };
@@ -3979,7 +4027,7 @@ function registerActions() {
     try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
     if (job) {
       doing.say('正在请这一层的 AI 回你');
-      const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, view, open, userMessage: cleanText });
+      const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, userMessage: cleanText, roomLog: projectStore.roomLog, folder });
       const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
         const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话',
           ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: 90000 });
@@ -3993,7 +4041,7 @@ function registerActions() {
     }
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
     const who = job ? (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name : '';
-    const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText });
+    const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText, attachmentKey });
     // A pure question or a bare 「继续」 said on a floor is only answered; polite actionable requests are allowed through.
     if (decision && (decision.action === 'create_request' || decision.action === 'route_existing')
         && ((coordinator.isQuestion(cleanText) && !coordinator.isPoliteRequest(cleanText)) || coordinator.bareGoOn(cleanText))) {
@@ -4980,6 +5028,10 @@ app.whenReady().then(async () => {
       const st = await requireBackend().request('work.state', { folder, request }).catch(() => null);
       const m = st && st.modules && st.modules[idx];
       if (!m || !m.steps || !['accepting', 'done'].includes(m.state)) return;
+      await designs?.captureModule({folder, request, module: idx, model: m}).catch(error => {
+        projectStore.appendMessage(folder, {role: 'coordinator', kind: 'note', text: '这次设计稿还没存好，请在版本墙点「加一版」重试。'});
+        send('coordinator:changed', {folder});
+      });
       if (scorecard) scorecard.record(costs.sampleOf(request, m));   // 成绩单: who wrote it, how it went
       if (!memory) return;
       const distilled = require('./experience').extractFromModuleSteps(m);

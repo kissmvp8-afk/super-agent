@@ -293,7 +293,7 @@ function load(file) {
         if (!Array.isArray(list)) continue;
         const cleaned = list.filter(g => g && typeof g.text === 'string')
           .map(g => {
-            const text = clean(g.text, 150);
+            const text = clean(g.text.replace(experience.OBJECT_TEXT, ''), 150);   // repairs lessons saved with an object pasted in
             const auto = experience.classifyLesson(text, g.category || null);
             return {
               text,

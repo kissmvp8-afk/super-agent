@@ -75,8 +75,68 @@
     if (sv.status === 'unsupported') return '顺序执行';
     return sv.limit + ' 路待命';
   }
-  function renderSwarm(box, sv) {
+  // 蜂群分工（swarm-team.js）: the floor on top, its 协调者 under it, then one small avatar per member. The lanes below carry the same
+  // avatars, so a lane reads as 「执行者 2 在写第 3 章」.
+  const GLYPH = { coordinator: '协', worker: '执', checker: '检' };
+  const ROLE_WORDS = { coordinator: '协调者', worker: '执行者', checker: '检查者' };
+  function renderTeam(team) {
+    const members = Array.isArray(team?.members) ? team.members.filter(m => m && GLYPH[m.role]) : [];
+    const boss = members.find(m => m.role === 'coordinator');
+    if (!boss) return null;
+    const box = document.createElement('div');
+    box.className = 'fs-team';
+    box.setAttribute('aria-label', '蜂群分工：本层 → 协调者 → 执行者和检查者');
+    const lead = document.createElement('div');
+    lead.className = 'fs-team-lead';
+    const chain = document.createElement('span');
+    chain.className = 'fs-team-chain';
+    const floor = document.createElement('span');
+    floor.className = 'fs-team-floor';
+    floor.textContent = '本层';
+    floor.title = '层是上级：' + (team.lead?.says || '');
+    const arrow = document.createElement('span');
+    arrow.className = 'fs-team-arrow';
+    arrow.setAttribute('aria-hidden', 'true');
+    arrow.textContent = '›';
+    const av = document.createElement('span');
+    av.className = 'fs-av r-coordinator st-' + (boss.state || 'todo');
+    av.textContent = GLYPH.coordinator;
+    av.setAttribute('aria-hidden', 'true');
+    const who = document.createElement('b');
+    who.textContent = '协调者';
+    chain.append(floor, arrow, av, who);
+    const row = document.createElement('span');
+    row.className = 'fs-team-row';
+    for (const m of members) {
+      if (m.role === 'coordinator') continue;
+      const a = document.createElement('span');
+      a.className = 'fs-av r-' + m.role + ' st-' + (m.state || 'todo');
+      a.textContent = GLYPH[m.role];
+      a.title = m.name + (m.who ? '（' + m.who + '）' : '') + '：' + [m.task, m.doing].filter(Boolean).join(' · ');
+      row.append(a);
+    }
+    lead.append(chain, row);
+    const doing = document.createElement('p');
+    doing.className = 'fs-team-doing';
+    doing.textContent = boss.doing || '';
+    box.append(lead, doing);
+    return box;
+  }
+  // 几个方向各开了蜂群（floor-steps.js swarms）: one card per swarm, each named by its request, the one on hand first; each has its own 协调者.
+  function renderSwarms(box, list) {
+    box.hidden = false;
+    box.className = 'fsteps-swarms';
+    box.setAttribute('aria-label', list.length + ' 个蜂群，各有一位协调者');
+    box.replaceChildren(...list.map((it, i) => {
+      const one = document.createElement('div');
+      renderSwarm(one, it.view, '蜂群 ' + (i + 1) + '「' + (it.title || '') + '」' + (it.current ? '（在看的这条）' : ''));
+      one.dataset.request = it.request || '';
+      return one;
+    }));
+  }
+  function renderSwarm(box, sv, name = '') {
     if (!sv || typeof sv !== 'object') { box.hidden = true; box.replaceChildren(); return; }
+    box.removeAttribute?.('aria-label');
     box.hidden = false;
     const status = ['active', 'armed', 'done', 'idle', 'unsupported'].includes(sv.status) ? sv.status : 'armed';
     box.className = 'fsteps-swarm s-' + status;
@@ -87,7 +147,7 @@
     const dot = document.createElement('span');
     dot.className = 'fs-swarm-dot';
     dot.setAttribute('aria-hidden', 'true');
-    left.append(dot, document.createTextNode('蜂群 · ' + (sv.scope || '并行')));
+    left.append(dot, document.createTextNode((name || '蜂群') + ' · ' + (sv.scope || '并行')));
     const stat = document.createElement('span');
     stat.className = 'fs-swarm-stat';
     stat.textContent = swarmStat(sv);
@@ -119,6 +179,8 @@
       }
       parts.push(bar);
     }
+    const crew = renderTeam(sv.team);
+    if (crew) parts.push(crew);
     const lanes = Array.isArray(sv.lanes) ? sv.lanes.filter(l => l && typeof l.label === 'string') : [];
     if (lanes.length) {
       const grid = document.createElement('ul');
@@ -128,8 +190,10 @@
         const st = WORDS[lane.state] ? lane.state : 'todo';
         const item = document.createElement('li');
         item.className = 'fs-lane st-' + st;
+        // the lane's member (swarm-team.js): 执 writes / trains, 检 checks; the ring takes the lane's state
         const lDot = document.createElement('span');
-        lDot.className = 'fs-lane-dot';
+        lDot.className = lane.role ? 'fs-av r-' + (lane.role === 'checker' ? 'checker' : 'worker') : 'fs-lane-dot';
+        if (lane.role) lDot.textContent = GLYPH[lane.role === 'checker' ? 'checker' : 'worker'];
         lDot.setAttribute('aria-hidden', 'true');
         const main = document.createElement('span');
         main.className = 'fs-lane-main';
@@ -137,14 +201,14 @@
         name.className = 'fs-lane-name';
         name.textContent = lane.label;
         main.append(name);
-        if (lane.detail) {
+        if (lane.detail || lane.who) {
           const detail = document.createElement('span');
           detail.className = 'fs-lane-detail';
-          detail.textContent = lane.detail;
+          detail.textContent = [lane.detail, lane.who && !String(lane.detail || '').includes(lane.who) ? lane.who : ''].filter(Boolean).join(' · ');
           main.append(detail);
         }
         item.append(lDot, main);
-        item.setAttribute('aria-label', lane.label + '：' + (lane.detail || WORDS[st]));
+        item.setAttribute('aria-label', (lane.role ? ROLE_WORDS[lane.role] + '，' : '') + lane.label + '：' + (lane.detail || WORDS[st]));
         grid.append(item);
       }
       parts.push(grid);
@@ -236,13 +300,22 @@
       if (!steps.length) { box.hidden = true; key = nextKey || null; sig = ''; shown = []; tick(); return; }
       const sv = data.swarmView || (Number.isInteger(data.swarm) && data.swarm >= 2
         ? { asked: data.swarm, limit: data.swarm, active: 0, status: 'armed', scope: '子代理并行', summary: data.swarm + ' 路已开启', lanes: [] } : null);
-      const stamp = JSON.stringify([nextKey, data.title, data.tuning || '', sv || null, steps]);
+      const many = Array.isArray(data.swarms) && data.swarms.length > 1 ? data.swarms.filter(x => x && x.view) : null;
+      const stamp = JSON.stringify([nextKey, data.title, data.floor || '', data.tuning || '', sv || null, many, steps]);
       if (stamp === sig) return;
       sig = stamp;
       const fresh = nextKey !== key;
       key = nextKey;
       box.hidden = false;
       title.textContent = data.title || '这一层的步骤';
+      // which floor these steps are: the card sits under the whole building, so the row just above it may be another floor
+      // (2026-12-15 第八次实测: the 写作层's steps read as if under 「2F 研究层」)
+      if (typeof data.floor === 'string' && data.floor) {
+        const tag = document.createElement('span');
+        tag.className = 'fsteps-floor';
+        tag.textContent = data.floor;
+        title.prepend(tag, ' ');
+      }
       // /model /effort /plan 的临时设定：标题后一枚小签「写代码 · high」（request-tuning.js label）
       if (typeof data.tuning === 'string' && data.tuning) {
         const tag = document.createElement('span');
@@ -253,13 +326,14 @@
       }
       if (sv) {
         swarmPill.hidden = false;
-        swarmPill.textContent = swarmBadge(sv);
+        swarmPill.textContent = swarmBadge(sv) + (many ? ' · 共 ' + many.length + ' 个蜂群' : '');
         swarmPill.className = 'fsteps-swarm-pill s-' + (sv.status || 'armed');
         swarmPill.title = (sv.scope ? sv.scope + '：' : '') + (sv.summary || '');
       } else {
         swarmPill.hidden = true;
       }
-      renderSwarm(swarmBox, sv);
+      if (many) renderSwarms(swarmBox, many);
+      else renderSwarm(swarmBox, sv);
       request = typeof data.request === 'string' ? data.request : null;
       leadText.textContent = typeof data.lead === 'string' ? data.lead : '';
       leadLine.hidden = !leadText.textContent;
@@ -283,9 +357,24 @@
         }
         li.className = 'fs-step ' + state + (i === now ? ' now' : '') + (s.fresh ? ' fresh' : '') + (request ? ' can-jump' : '');
         li.querySelector('.fs-text').textContent = s.name;
+        // 「/model 模块2 opus」这类只给这一步的设定：行尾一枚小签（floor-steps.js 的 tag）
+        let tune = li.querySelector('.fs-tune');
+        if (typeof s.tag === 'string' && s.tag) {
+          if (!tune) { tune = Object.assign(document.createElement('span'), { className: 'fs-tune' }); li.querySelector('.fs-name').append(tune); }
+          tune.textContent = s.tag;
+          tune.title = '只给这一步的设定（/model、/effort）';
+        } else tune?.remove();
+        // 研究层这一步具体做了什么（改了什么、参数、种子、结果）：名字下面一行小字，最多两条，全部在白板导图的详情里
+        let facts = li.querySelector('.fs-facts');
+        const fx = Array.isArray(s.facts) ? s.facts.filter(f => f && f.v).slice(0, 2) : [];
+        if (fx.length) {
+          if (!facts) { facts = Object.assign(document.createElement('span'), { className: 'fs-facts' }); li.querySelector('.fs-name').append(facts); }
+          facts.textContent = fx.map(f => f.k + '：' + f.v).join('　');
+          facts.title = (s.facts || []).map(f => f.k + '：' + (f.full || f.v)).join('\n');
+        } else facts?.remove();
         const when = timeWords(s, Date.now());
         li.querySelector('.fs-time').textContent = when;
-        li.setAttribute('aria-label', s.name + '：' + WORDS[state] + (when ? '，' + when : '') + (s.fresh ? '，新加的步骤' : ''));
+        li.setAttribute('aria-label', s.name + '：' + WORDS[state] + (when ? '，' + when : '') + (s.tag ? '，指定了 ' + s.tag : '') + (s.fresh ? '，新加的步骤' : ''));
         if (request) { li.tabIndex = 0; li.title = '点一下看这条需求'; } else { li.removeAttribute('tabindex'); li.removeAttribute('title'); }
         if (state === 'doing' || state === 'wait' || state === 'stuck') li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
       });
@@ -296,5 +385,5 @@
     return { el: box, update };
   }
 
-  return { mount, swarmBadge, swarmStat };
+  return { mount, swarmBadge, swarmStat, renderTeam, jump };
 });

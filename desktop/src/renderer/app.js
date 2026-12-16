@@ -385,13 +385,14 @@
   // In a project the main area shows what matters most in its kind of work (experiment curves, module capsules, the manuscript) and
   // the chat room becomes a rail on its right. Only in a window wide enough for both, and only when there is something to draw.
   // var, not let: renderMain runs before the lines below on start-up
-  var stageView = null, stageItems = [], stageOn = false;
+  var stageView = null, stageItems = [], stageOn = false, designData = [], designFolder = null, designFocus = null, designIssue = null, designJump = null;
   var stageRoom = window.matchMedia('(min-width: 1100px)');
   function syncStage() {
     if (!window.Stage || !$('stage')) return;
     if (!stageView) {
       stageView = window.Stage.mount($('stage'), {
         api, reopenHost: ui.chat,
+        designContext, designFocus: () => designFocus,
         open: id => openById(id),
         toast: e => showToast(typeof e === 'string' ? e : plainError(e)),
         say: (floorId, words) => {
@@ -401,28 +402,60 @@
           ui.input.focus();
           ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length);
         },
-        // the 白板 entry rides in the main area's head while 现场 is folded away
-        headExtras: () => (stageOn && $('board-entry') ? [$('board-entry')] : []),
+        // 白板导图 as the main area's first view (2026-12-15 用户：「白板应该放在最显眼的位置」): its own map-only board, fed like the full one
+        drawMap: body => { const host = stageMapHost(); if (host.parentNode !== body) body.replaceChildren(host); renderBoard(); },
+        // the 版本墙 entry rides in the main area's head while 现场 is folded away (the 白板 is the main area's own first view)
+        headExtras: () => (stageOn && $('design-entry') ? [$('design-entry')] : []),
         onLayout: on => {
           if (on === stageOn) return;
           stageOn = on;
           document.querySelector('.shell > main').classList.toggle('staged', on);
           if (on) buildingOver = false;
-          // what the @'ed floor is doing stays in sight: its step checklist moves under the main area's head, and back to 现场 after
+          // (2026-12-15 用户：和白板重复的去掉) with the main area up, its 白板 shows every floor's steps: 现场 drops its step checklist
+          // and its 白板 entry. They come back only in a window too narrow for the main area.
           const steps = $('floor-steps-slot'), entry = $('board-entry');
-          if (on) stageView.dock.append(steps);
-          else {
-            $('side-building-scroll').append(steps);
-            if (entry && ui.buildingClose) ui.buildingClose.before(entry);
-          }
+          if (steps) steps.hidden = on;
+          if (entry) entry.hidden = on;
+          if (!on && entry && ui.buildingClose && $('design-entry')) ui.buildingClose.before($('design-entry'), entry);
           renderSides();
         },
       });
     }
     const on = !atHome && Boolean(state.project) && !current && stageRoom.matches;
-    stageView.update(on ? { folder: state.project.folder, floors: floorsData.floors || [], items: stageItems } : null);
+    stageView.update(on ? { folder: state.project.folder, floors: floorsData.floors || [], items: stageItems, designs: designFolder === state.project.folder ? designData : [],
+      designHint: Boolean(designFolder === state.project.folder && designIssue) || /设计|海报|标志|画册|界面/.test(state.project.name || '') } : null);
   }
   stageRoom.addEventListener('change', () => syncStage());
+  function designContext() {
+    const folder = state.project?.folder;
+    return {api, folder, designs: designFolder === folder ? designData : [], issue: designFolder === folder ? designIssue : null,
+      valid: () => state.project?.folder === folder,
+      floorTemplate: id => (floorsData?.floors || []).find(f => f.id === id)?.template,
+      error: e => { if (state.project?.folder === folder) showToast(plainError(e)); },
+      changed: async () => { if (state.project?.folder === folder) await loadProjectHub(); },
+      jump: id => {
+        if (!id || state.project?.folder !== folder) return;
+        const node = ui.projectHub.querySelector('[data-id="' + CSS.escape(id) + '"]');
+        if (!node) { showToast('这句已不在最近的对话里，图钉上的文字仍保留着。'); return; }
+        designJump = {folder, id, until: performance.now() + window.Motion.ms('slow', 3)};
+        node.scrollIntoView({block: 'center'});node.classList.remove('dw-highlight');void node.offsetWidth;node.classList.add('dw-highlight');
+      }, open: ref => { if (state.project?.folder === folder) openDesign(ref); },
+    };
+  }
+  function openDesign(ref = null) {
+    if (!state.project) return;
+    designFocus = ref;syncStage();
+    if (stageRoom.matches && designData.length) { stageView.choose('design'); return; }
+    const dialog = el('dialog', 'dw-full-dialog'), host = el('div', 'dw-body');
+    dialog.append(button('关闭', 'secondary', () => dialog.close()), host);
+    document.body.append(dialog);dialog.showModal();
+    const folder=state.project.folder;
+    const ctx=designContext();
+    ctx.changed=async()=>{if(state.project?.folder!==folder)return;await loadProjectHub();if (state.project?.folder===folder && dialog.open) window.DesignWall.draw(host,ctx,designData,designFocus);};
+    window.DesignWall.draw(host,ctx,designData,ref);dialog.addEventListener('close',()=>{host._dwClean?.();dialog.remove();},{once:true});
+  }
+  $('design-entry')?.addEventListener('click', () => openDesign());
+
 
   // In a narrow window the projects panel would squeeze the page to a strip: there it slides over the page instead, only when
   // asked for, and goes away again when the user turns back to the page (a click beside it, Esc, or going to a project).
@@ -1429,11 +1462,14 @@
   }
 
   // The floors of the open project; with more than one floor, the requests shown are those of the picked floor.
+  var roomRefreshSeq = 0;
   async function loadFloors() {
     const folder = state.project?.folder;
-    let result;
-    try { result = folder ? await api.listFloors() : null; } catch { /* the project may have closed */ }
-    if (folder !== state.project?.folder) return;
+    const seq = roomRefreshSeq = (roomRefreshSeq || 0) + 1;
+    let result, room;
+    try { [result, room] = folder ? await Promise.all([api.listFloors(), api.roomPage?.(folder, { limit: 60 }).catch(() => null)]) : []; } catch { /* the project may have closed */ }
+    if (folder !== state.project?.folder || seq !== roomRefreshSeq) return;
+    if (room && projectHub?.folder === folder && (room.version || 0) >= (projectHub.room?.version || 0)) projectHub.room = room;
     floorsData = result || { floors: [], templates: {} };
     floorOf.clear();
     for (const f of floorsData.floors) for (const r of f.requests) floorOf.set(r, f);
@@ -1579,7 +1615,7 @@
   function openBoard() {
     if (!boardFull || !state.project) return;
     renderBoard();
-    const entry = $('board-entry')?.getBoundingClientRect();
+    const entry = boardEntry()?.getBoundingClientRect();
     boardFull.hidden = false;
     // it grows out of the entry it was opened from
     if (entry && !window.Motion?.calm()) {
@@ -1591,7 +1627,7 @@
   }
   function closeBoard() {
     if (!boardFull || boardFull.hidden) return;
-    const done = () => { boardFull.hidden = true; $('board-entry')?.focus({ preventScroll: true }); };
+    const done = () => { boardFull.hidden = true; boardEntry()?.focus({ preventScroll: true }); };
     if (window.Motion?.calm()) { done(); return; }
     boardFull.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.96)' }],
       { duration: window.Motion?.ms('exit') || 220, easing: window.Motion?.ease('in') || 'ease-in' }).onfinish = done;
@@ -1603,10 +1639,48 @@
   $('board-zoom')?.addEventListener('click', () => boardView?.zoomTo(1));
   $('board-fit')?.addEventListener('click', () => boardView?.fit());
   boardFull?.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closeBoard(); } });
+  // the main area's 导图 (stage.js 'map' view): one map-only board, moved into the main area when that view is up
+  let stageBoard = null, stageMapNode = null;
+  function stageMapHost() {
+    if (!stageMapNode) {
+      stageMapNode = el('div', 'stage-map');
+      // a small dock in the map's corner: smaller, larger, all of it, the whole window (with the pinned cards)
+      const dock = el('div', 'stage-map-dock');
+      for (const [word, label, go] of [['−', '缩小', () => stageBoard?.zoomBy(1 / 1.2)], ['＋', '放大', () => stageBoard?.zoomBy(1.2)],
+        ['全部看见', '全部看见', () => stageBoard?.fit()], ['铺满', '铺满窗口，还能摆钉上来的卡片', openBoard]]) {
+        const b = el('button', 'stage-map-act', word);
+        b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
+        if (go === openBoard) { b.id = 'stage-map-full'; const n = el('span', 'side-tab-count'); n.id = 'stage-map-count'; n.hidden = true; b.append(n); }
+        b.addEventListener('click', go);
+        dock.append(b);
+      }
+      stageMapNode.append(dock);
+      stageBoard = window.Board.mount(stageMapNode, { mapOnly: true, onRequest: showRequest,
+        onCommand: text => { ui.input.value = text; ui.input.focus(); ui.input.setSelectionRange(text.length, text.length); ui.input.dispatchEvent(new Event('input', { bubbles: true })); } });
+    }
+    return stageMapNode;
+  }
+  // a step's request in the chat (the 白板 详情「在聊天里看」, what a click on the old step checklist did); not drawn there: its own view
+  function showRequest(request) {
+    if (stageMapNode && boardFull && !boardFull.hidden) closeBoard();
+    if (!window.FloorSteps?.jump?.(request, stageMapNode || document.createElement('div'))) void openById(request);
+  }
+  // where the full-window 白板 opens from and pinned cards fly to: the main area's 「铺满」, or 现场's entry in a narrow window
+  const boardEntry = () => { const f = $('stage-map-full'); return f && f.isConnected && f.offsetParent ? f : $('board-entry'); };
+  function boardFloors() {
+    const floors = (floorsData.floors || []).filter(f => !f.virtual);
+    return { floors, live: [...floors].reverse().map(f => ({ id: f.id, name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template, tone: floorNavTone(f),
+      words: toneWords[floorNavTone(f)] || '', steps: boardSteps(f), token: window.Room?.floorToken?.(f) || '' })) };
+  }
   function renderBoard() {
     if (!state.project && boardFull) boardFull.hidden = true;
+    if (stageBoard && state.project && stageMapNode?.isConnected) stageBoard.update(state.project.folder, { floors: boardFloors().live, root: { name: state.project.name || '' } });
     if (!window.Board || !state.project) return;
-    if (!boardView) boardView = window.Board.mount($('board-slot'), { onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; }, onOpen: item => {
+    if (!boardView) boardView = window.Board.mount($('board-slot'), { onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; },
+      // 导图 详情「给这一步换模型」: the board closes, the chat box gets 「@层 /model 模块2 」 and the command picker goes on from there
+      onRequest: showRequest,
+      onCommand: text => { closeBoard(); ui.input.value = text; ui.input.focus(); ui.input.setSelectionRange(text.length, text.length); ui.input.dispatchEvent(new Event('input', { bubbles: true })); },
+      onOpen: item => {
       closeBoard();
       const n = item.ref && ui.projectHub.querySelector('[data-id="' + CSS.escape(item.ref) + '"]');
       if (!n) { showToast('聊天里已经找不到这一条了'); return; }
@@ -1615,11 +1689,28 @@
     } });
     const floors = (floorsData.floors || []).filter(f => !f.virtual);
     boardView.update(state.project.folder, {
-      floors: [...floors].reverse().map(f => ({ name: f.name, template: f.template, tone: floorNavTone(f), words: toneWords[floorNavTone(f)] || '' })),
-      working: floors.filter(f => floorNavTone(f) === 'active').map(f => f.level + 'F ' + f.name + ' 在做' + (f.steps?.lead ? '：' + f.steps.lead : '')),
+      // each floor's step list (floor-steps.js), the same as 现场: modules / chapters / research steps, their tags and the swarm
+      floors: [...floors].reverse().map(f => ({ id: f.id, name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template, tone: floorNavTone(f),
+        words: toneWords[floorNavTone(f)] || '', steps: boardSteps(f), token: window.Room?.floorToken?.(f) || '' })),
+      root: { name: state.project.name || '' },
     });
-    const count = $('board-count');
-    if (count) { const n = boardView.pins.length; count.hidden = !n; count.textContent = String(n); }
+    for (const count of [$('board-count'), $('stage-map-count')]) if (count) { const n = boardView.pins.length; count.hidden = !n; count.textContent = String(n); }
+  }
+  // What the board's 步骤 card of a floor shows: only plain words and states (the board draws them as they are).
+  function boardSteps(f) {
+    const st = f.steps;
+    if (!st || !Array.isArray(st.steps) || !st.steps.length) return null;   // a finished floor stays on the map, all ticked (2026-12-15: the map is the main area's first view)
+    const sv = st.swarmView;
+    const badge = sv ? window.FloorSteps?.swarmBadge?.(sv) || '' : '';
+    return { request: typeof st.request === 'string' ? st.request : null, title: st.title || '', lead: st.lead || '', tuning: st.tuning || '', about: Array.isArray(st.about) ? st.about : [],
+      swarm: sv ? badge + (sv.scope ? ' · ' + sv.scope : '') + (sv.summary ? '：' + sv.summary : '') : '', swarmShort: badge,
+      ...(sv?.team?.members?.length ? { team: sv.team } : {}),   // 协调者 / 执行者 / 检查者（swarm-team.js）
+      // 几个方向各开了蜂群：每个一张分工卡（floor-steps.js swarms，在看的这条在前）
+      ...(Array.isArray(st.swarms) && st.swarms.length > 1 ? { teams: st.swarms.filter(x => x?.view?.team?.members?.length).map(x => ({ request: x.request, title: x.title || '', current: Boolean(x.current), team: x.view.team })) } : {}),
+      steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, value: s.value || '', tag: s.tag || '', who: s.who || '',
+        progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null,
+        lane: Number.isInteger(s.swarm) ? s.swarm : 0 })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active',
+      swarmRun: sv ? [sv.active || 0, sv.limit || sv.asked || 0] : null };
   }
   // 钉到白板: a small card flies from the message to the 白板 tab and lands there
   function pinToBoard(node, item) {
@@ -1627,7 +1718,7 @@
     if (!boardView) return;
     boardView.pin(item);
     renderBoard();
-    const tab = $('board-entry'), from = node.getBoundingClientRect(), to = tab?.getBoundingClientRect();
+    const tab = boardEntry(), from = node.getBoundingClientRect(), to = tab?.getBoundingClientRect();
     if (tab && to && to.width && !window.Motion?.calm()) {
       const ghost = el('div', 'pin-ghost', item.text.slice(0, 40));
       ghost.style.left = from.left + 'px'; ghost.style.top = from.top + 'px'; ghost.style.width = Math.min(from.width, 260) + 'px';
@@ -1718,77 +1809,10 @@
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
     ui.input.placeholder = f ? '直接和「' + f.name + '」说：要做什么、问进度都行' : base;   // short enough to fit; examples live in the empty page
     $('chat').classList.toggle('on-floor', Boolean(f));
-    renderSwarmOverview();
     renderFloorSteps();
     renderProjectHub();
     renderTeamCard();
     if (lastItems) renderMessages(floorItems(lastItems));
-  }
-  function renderSwarmOverview() {
-    const slot = $('swarm-overview-slot');
-    if (!slot) return;
-    const rows = state.project && !atHome ? (floorsData.floors || [])
-      .map(f => ({ f, sv: f.swarm || f.steps?.swarmView || null }))
-      .filter(x => x.sv) : [];
-    if (!rows.length) {
-      slot.hidden = true;
-      slot.dataset.sig = '';
-      slot.replaceChildren();
-      return;
-    }
-    const sig = JSON.stringify([selectedFloor || '', rows.map(({ f, sv }) => [f.id, f.level, f.name, sv])]);
-    if (slot.dataset.sig === sig && slot.childElementCount) { slot.hidden = false; return; }
-    slot.dataset.sig = sig;
-    slot.hidden = false;
-
-    const totalActive = rows.reduce((n, x) => n + (x.sv.status === 'active' ? (x.sv.active || 0) : 0), 0);
-    const totalTokens = rows.reduce((n, x) => n + (Number(x.sv.cost?.tokens) || 0), 0);
-    const tokLabel = totalTokens >= 10000 ? (totalTokens / 10000).toFixed(totalTokens >= 100000 ? 0 : 1) + ' 万 token'
-      : totalTokens > 0 ? totalTokens + ' token' : '';
-    const card = el('div', 'swarm-ov');
-    const head = el('div', 'swarm-ov-head');
-    const title = el('span', 'swarm-ov-title');
-    const dot = el('span', 'fs-swarm-dot');
-    dot.setAttribute('aria-hidden', 'true');
-    title.append(dot, document.createTextNode('蜂群并行'));
-    const countText = (totalActive > 0 ? '正在并行 ' + totalActive + ' 路' : rows.length + ' 层已开启') + (tokLabel ? ' · ' + tokLabel : '');
-    const count = el('span', 'swarm-ov-count' + (totalActive > 0 ? '' : ' is-idle'), countText);
-    head.append(title, count);
-
-    const list = el('div', 'swarm-ov-list');
-    for (const { f, sv } of rows) {
-      const btn = el('button', 'swarm-ov-row s-' + (sv.status || 'armed') + (selectedFloor === f.id ? ' on' : ''));
-      btn.type = 'button';
-      btn.title = '点一下进入 ' + f.level + 'F ' + f.name + ' 查看详情' + (sv.cost?.detail ? '（' + sv.cost.detail + '）' : '');
-      btn.addEventListener('click', () => selectFloor(f.id));
-
-      const top = el('div', 'swarm-ov-row-top');
-      const fl = el('span', 'swarm-ov-floor');
-      fl.append(document.createTextNode(f.level + 'F ' + f.name), el('span', 'swarm-ov-scope', sv.scope || ''));
-      const pill = el('span', 'swarm-ov-pill', window.FloorSteps?.swarmStat ? window.FloorSteps.swarmStat(sv)
-        : (sv.status === 'active' ? sv.active + ' / ' + sv.limit + ' 路并行' : sv.limit + ' 路待命'));
-      top.append(fl, pill);
-      btn.append(top);
-
-      if (sv.summary) btn.append(el('span', 'swarm-ov-summary', sv.summary + (sv.capReason ? ' · ' + sv.capReason : '')));
-      if (sv.cost?.short) btn.append(el('span', 'swarm-ov-cost', '消耗：' + sv.cost.short));
-
-      const lanes = Array.isArray(sv.lanes) ? sv.lanes.slice(0, 6) : [];
-      if (lanes.length) {
-        const chips = el('div', 'swarm-ov-lanes');
-        for (const lane of lanes) {
-          const chip = el('span', 'swarm-ov-chip st-' + (lane.state || 'todo'));
-          const cDot = el('span', 'swarm-ov-chip-dot');
-          cDot.setAttribute('aria-hidden', 'true');
-          chip.append(cDot, el('span', 'swarm-ov-chip-txt', lane.label + (lane.detail ? ' · ' + lane.detail : '')));
-          chips.append(chip);
-        }
-        btn.append(chips);
-      }
-      list.append(btn);
-    }
-    card.append(head, list);
-    slot.replaceChildren(card);
   }
   // The picked floor's own conversation (floor-talk.js on the computer): what was said to it and its answers, under its requests;
   // a 递单 or joint plan waiting for you is answered right here. Above the box, the floor's step checklist (floor-steps.js).
@@ -1808,7 +1832,7 @@
     const f = state.project && !atHome ? pickedFloor() : null;
     const scroller = ui.chatScroll || $('chat-scroll');
     const nearBottom = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140 : false;
-    floorStepsView.update(f && f.steps ? f.steps : null, f ? state.project.folder + ':' + f.id : null);
+    floorStepsView.update(f && f.steps ? { ...f.steps, floor: f.level + 'F ' + f.name } : null, f ? state.project.folder + ':' + f.id : null);
     // keep the bottom in view right away: waiting a frame could pull back someone who scrolled up in between
     if (f && nearBottom && scroller) scroller.scrollTop = scroller.scrollHeight;
     requestAnimationFrame(syncScrollBottom);
@@ -1817,16 +1841,59 @@
   // waiting for you as a decision card, and the 递单 floors settled between themselves as one quiet line (层之间自己解决：看得见，不打扰你).
   const ticketWords = { asked: '已递出', accepted: '在办', running: '在办', working: '在办', waiting: '在等', done: '办完了', declined: '没接' };
   const floorAnswered = new Map();   // a floor's card answered here: which option, until the floor's own data moves on
-  function roomFloorEntries() {
-    const out = [];
-    for (const f of floorsData.floors || []) {
-      for (const m of (f.chat || []).slice(-30)) out.push({ at: m.at || 0, key: m.id, floor: f, said: m });
-      for (const t of f.tickets || []) {
-        if (t.to !== f.id) continue;
-        out.push(t.needsUser ? { at: t.at || 0, key: 'ticket:' + t.id, floor: f, ticket: t } : { at: t.at || 0, key: 'handoff:' + t.id, floor: f, handoff: t });
+  var roomHistory;
+  function roomHistoryFor() {
+    const folder = state.project?.folder;
+    if (!roomHistory || roomHistory.folder !== folder) roomHistory = { folder, entries: [], before: null, hasMore: false, loaded: false, busy: false, version: 0, refreshTried: null, refreshing: false, error: '' };
+    return roomHistory;
+  }
+  function refreshRoomHistory(h) {
+    const version = projectHub?.room?.version;
+    if (!api.roomPage || !h.loaded || !h.entries.length || h.busy || h.refreshing || !Number.isSafeInteger(version) || h.version === version || h.refreshTried === version) return;
+    h.refreshing = true; h.refreshTried = version;
+    const valid = () => h === roomHistory && h.folder === state.project?.folder && version === projectHub?.room?.version && !h.busy;
+    window.RoomRecords.refresh(h.entries, options => api.roomPage(h.folder, options), valid).then(rows => {
+      if (!rows || !valid()) return;
+      h.entries = rows; h.version = version; h.error = '';
+    }).catch(() => {
+      if (valid()) h.error = '旧消息的最新状态暂时读不到，请重新打开项目再试';
+    }).finally(() => {
+      h.refreshing = false;
+      if (h === roomHistory && h.folder === state.project?.folder) renderProjectHub();
+    });
+  }
+  function roomRecords() {
+    if (projectHub?.folder !== state.project?.folder) return [];
+    const h = roomHistoryFor();
+    refreshRoomHistory(h);
+    return window.RoomRecords.merge(h.entries, projectHub?.room?.entries);
+  }
+  async function loadOlderRoom() {
+    const h = roomHistoryFor(), folder = h.folder;
+    if (!folder || h.busy || !api.roomPage) return;
+    const before = h.loaded ? h.before : projectHub?.room?.before;
+    if (!before) return;
+    if (h.entries.length >= window.RoomRecords.LIMIT - 200) { h.error = '这一页消息已经很多了，请重新打开项目再查看近期对话'; renderProjectHub(); return; }
+    h.busy = true; h.error = ''; renderProjectHub();
+    const height = ui.chatScroll.scrollHeight, top = ui.chatScroll.scrollTop;
+    try {
+      const page = await api.roomPage(folder, { before, limit: 100 });
+      if (h !== roomHistory || folder !== state.project?.folder) return;
+      h.entries = window.RoomRecords.merge(page.entries, roomRecords());
+      h.before = page.before; h.hasMore = page.hasMore; h.loaded = true;
+      h.version = 0; h.refreshTried = null;
+      window.TalkIn?.freshIds('hub:' + folder, page.entries.map(m => m.id));
+    } catch { if (h === roomHistory) h.error = '更早的消息暂时读不到，点一下再试'; }
+    finally {
+      h.busy = false;
+      if (h === roomHistory && folder === state.project?.folder) {
+        renderProjectHub();
+        ui.chatScroll.scrollTop = top + ui.chatScroll.scrollHeight - height;
       }
-      if (f.joint && f.joint.status === 'asked') out.push({ at: f.joint.at || Date.now(), key: 'joint:' + f.joint.id, floor: f, joint: f.joint });
     }
+  }
+  function roomFloorEntries() {
+    const out = roomRecords().map(m => window.RoomRecords.floorEntry(m, floorsData.floors)).filter(Boolean);
     // 幕后 (2026-12-12): what floors, AIs and experts said among themselves, one quiet line each
     for (const t of backstage.threads) {
       const f = (floorsData.floors || []).find(x => x.id === t.floor);
@@ -1931,6 +1998,7 @@
         const text = el('div', 'hub-msg-text');
         text.append(el('span', 'room-at t-' + (f.template || 'build'), window.Room.floorToken(f)), document.createTextNode(' ' + m.text));
         box.append(text);
+        window.DesignWall?.chat(box, m, designContext());
         return box;
       }
       const box = el('div', 'hub-msg floor has-ava');
@@ -1940,6 +2008,7 @@
       box.append(window.Room.avatar(f), head);
       if (m.report) box.append(roundReportCard(m, f));
       else box.append(el('div', 'hub-msg-text', m.text));
+      window.DesignWall?.chat(box, m, designContext());
       return box;
     }
     if (e.handoff) {   // a 递单 between floors: you see it, it does not ask you
@@ -3203,7 +3272,8 @@
     renderCleaning();
   };
   // 调研层读论文的设置（floor-actions.js papers:settings）
-  const PAPER_KEYS = { core: ['CORE', '开放全文最多'], ieee: ['IEEE Xplore', '电子、机器人方向'], springer: ['Springer Nature', 'Springer 旗下期刊'] };
+  const PAPER_KEYS = { core: ['CORE', '开放全文最多'], ieee: ['IEEE Xplore', '电子、机器人方向'], springer: ['Springer Nature', 'Springer 旗下期刊'],
+    github: ['GitHub', '查代码不限流；不填就用已登录的 GitHub 账号'], patentsview: ['PatentsView', '查美国专利'] };
   const docMemberPanel = el('div');
   const memberSettingsPanel = $('papers-member-help');
   let memberStatus = null, memberPairing = null, copiedPairing = false;
@@ -6168,7 +6238,6 @@
       return;
     }
     const prev = workSyncQueued || { request: message.request, paused: false, reloadProjects: false, error: null };
-    stageView?.refresh('build');
     floorsSoon();
     if (message.kind === 'error') prev.error = message.message;
     if (message.kind === 'paused') prev.paused = true;
@@ -7449,7 +7518,9 @@
   // 换成一句话的命令（/team …）选了就发给总管；/board 直接打开白板
   // 命令后面逐级弹选项（/model 环节 → 模型、/stop 哪一层 …，slash-commands.js next）；选到带 send 的那一项就发
   window.Room.slashPicker(ui.input, { anchor: ui.composer,
-    floors: () => window.Room.targets(floorsData.floors, floorWord).filter(t => t.id).map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template })),
+    floors: () => window.Room.targets(floorsData.floors, floorWord).filter(t => t.id).map(t => ({ token: t.token, label: t.label, note: t.note, template: t.template,
+      parts: (floorsData.floors || []).find(f => f.id === t.id)?.steps?.parts || [],
+      swarms: ((floorsData.floors || []).find(f => f.id === t.id)?.steps?.swarms || []).map(x => ({ title: x.title || '', n: x.view?.asked || 0, scope: x.view?.scope || '' })) })),   // 模块、章节、研究步骤：/model 模块2
     activeFloor: () => {
       const id = state.project ? window.Room.parse(ui.input.value, floorsData.floors).floor : null;
       return (id && floorsData.floors.find(f => f.id === id)?.template) || null;
@@ -7711,6 +7782,12 @@
       if (folder !== state.project?.folder || hub && hub.folder !== folder) return;
       if (hub && projectHub?.folder === folder && rev !== liveRevision) hub.liveProgress = projectHub.liveProgress;
       projectHub = hub;
+      const nextDesigns = Array.isArray(hub?.designs) ? hub.designs : [], nextIssue = hub?.designError || null;
+      const designChanged = designFolder !== folder || JSON.stringify(nextDesigns) !== JSON.stringify(designData) || nextIssue !== designIssue;
+      const hadDesign = designData.length > 0;
+      designFolder = folder; designData = nextDesigns; designIssue = nextIssue;
+      // An unrelated chat refresh must not invalidate a curve/manuscript fetch already in flight.
+      if (designChanged && (hadDesign || designData.length || designIssue || /设计|海报|标志|画册|界面/.test(state.project?.name || ''))) syncStage();
       professionalOffer('professional-offer-chat', projectHub?.professional?.pending);
       renderProjectOverview();
       renderProjectHub();
@@ -7920,6 +7997,8 @@
       const card=el('div');card.innerHTML=window.ProjectCard.html(m.projectCard);box.append(card);
     }
 
+    window.DesignWall?.chat(box, m, designContext());
+
     // 项目总管拿不准这句话是补进没做完的需求还是另起一条：问一句，两个按钮
     if (m.kind === 'route-ask' && m.routeAsk) {
       const title = m.routeAsk.title || '那条需求';
@@ -8122,12 +8201,18 @@
       const before = window.TalkIn?.snap([ui.messages, oldStream]);   // where each bubble stood (talk-in.js)
       const scrollTop = ui.chatScroll.scrollTop, follow = nearChatBottom(ui.chatScroll);
       const stream = el('div', 'hub-stream');
+      const history = roomHistoryFor();
+      if (history.loaded ? history.hasMore : projectHub.room?.hasMore) {
+        const more = button(history.busy ? '正在读取更早的消息…' : '加载更早的消息', 'secondary room-load-earlier', loadOlderRoom);
+        more.disabled = history.busy; stream.append(more);
+      }
+      if (history.error || projectHub.room?.error) stream.append(el('div', 'note', history.error || projectHub.room.error));
       if (!msgs.length && !pend.length && !floorSaid.length) {
         stream.append(el('div', 'note', '在下面的输入框里说就行：新需求会直接记下；问进度、列一串待办，项目总管会在这里回你。句首打 @ 可以直接交给某一层。'));
       } else {
         // the 总管's words and every floor's, in the order they were said (2026-12-11: one chat room)
-        const room = [...msgs.slice(-40).map(m => ({ at: window.TalkBreak.timeOf(m), key: m.id, coord: m })), ...floorSaid]
-          .map((e, i) => ({ ...e, i })).sort((a, b) => (a.at || 0) - (b.at || 0) || a.i - b.i).slice(-60);
+        const room = [...roomRecords().filter(m => m.to === null).map(m => ({ at: window.TalkBreak.timeOf(m), seq: m.seq, key: m.id, coord: m })), ...floorSaid]
+          .map((e, i) => ({ ...e, i })).sort((a, b) => (a.at || 0) - (b.at || 0) || (a.seq || 0) - (b.seq || 0) || a.i - b.i);
         const opens = window.TalkBreak.walker();   // each new conversation starts under a thin wavy line with its time
         // (2026-12-11, like the chat apps people use every day) the same speaker saying several things in a row is one group:
         // face and name on the first, the rest tuck under it; a new speaker, a card or a few minutes' pause starts a new group
@@ -8174,6 +8259,12 @@
       } else ui.chatScroll.scrollTop = scrollTop;
       // Finish the redraw before the next paint; a delayed frame could scroll a different project or flash an unanimated bubble.
       window.TalkIn?.play(stream, before, 'hub:' + folder, [ui.messages], ui.chatScroll);
+      const focusedDesignMessage = window.DesignWall?.focusTarget(designJump, folder, performance.now());
+      if (focusedDesignMessage) {
+        const target = stream.querySelector('[data-id="' + CSS.escape(focusedDesignMessage) + '"]');
+        target?.classList.add('dw-highlight');
+        target?.scrollIntoView({block: 'center'});
+      }
       return;
     }
 
