@@ -120,3 +120,76 @@
   .stage-head { padding: 16px 56px 20px; }
   .hs .hs-head { max-width: none; width: calc(100% - 40px); }
 }
+
+/* ===================================================================================================================
+   克制 · 典雅 · 安静 (2026-12-16, 「这聊天室的 UI 怎么又变了，看看前端设计师再改一下，改的更克制更典雅」)
+   12-15 白板进了主区，又叠上蜂群挂牌、斜纹、并行徽章、分工头像、头像角标，满屏都是实心酒红小胶囊，古典的那层被盖住了。
+   按愚公前端设计师：先锁定风格（克制、典雅、安静），再只从令牌取值；去掉无意义的卡片和装饰，动效只留有信息量的那一条。
+     克制  酒红只留给「等你」：蜂群、并行、分工一律用金色细线和金色字，不再实心填色；不加斜纹、横格、外发光、扫光
+     典雅  头像是平的：层色实心、宋体楼号，去掉高光渐变和金圈；你说的话是一张浅纸色的签条，不是一块墨
+     安静  头像上的「2/3」换成一个金点（路数在悬停提示和白板里都有）；只有在跑的那几路连线还慢慢流动
+   =================================================================================================================== */
+
+/* ---- 白板：素纸，不画横格 ---------------------------------------------------------------------------------------- */
+.stage-map .wb { background-image: none; background-color: color-mix(in srgb, var(--panel) 60%, var(--bg)); }
+.wb-map { --swarm: var(--gold); }
+/* 蜂群：一圈极淡的金色虚线框，左上角一行金字，不挂实心牌 */
+.wb-band, .wb-map.is-columns .wb-band { border: 1px dashed color-mix(in srgb, var(--swarm) 45%, transparent); background: none; }
+.wb-band.live { border-style: dashed; }
+.wb-band-tag, .wb-map.is-columns .wb-band-tag { padding: 0 6px; border-radius: 0; background: color-mix(in srgb, var(--panel) 60%, var(--bg)); box-shadow: none;
+  color: color-mix(in srgb, var(--swarm) 88%, var(--text)); font-weight: 400; letter-spacing: .08em; }
+.wb-map.is-columns .wb-band-tag { left: 8px; translate: 0 -50%; }
+.wb-band-tag::before { content: none; }
+/* 每一路「并行中」：没有底色，金字细框；在跑的那一路字色深一点 */
+.wb-lane, .wb-lane.live { border-color: color-mix(in srgb, var(--swarm) 45%, transparent); background: var(--panel); color: color-mix(in srgb, var(--swarm) 85%, var(--text)); font-weight: 400; }
+.wb-lane.live { border-color: var(--swarm); }
+.wb-node.is-lane, .wb-node.is-lane.doing { border-color: transparent; }
+/* 层名牌上的蜂群：一枚金字细框小签，不填色 */
+.wb-node.is-swarm { border-color: color-mix(in srgb, var(--line) 85%, transparent); }
+.wb-map.is-columns .wb-node.k-floor.is-swarm { border-top-color: var(--floor-c, var(--gold)); }
+.wb-node-swarm, .wb-node.is-swarm .wb-node-swarm { padding: 0 6px; border: 1px solid color-mix(in srgb, var(--swarm) 45%, transparent); background: none;
+  color: color-mix(in srgb, var(--swarm) 88%, var(--text)); font-weight: 400; }
+.wb-node.is-swarm .wb-node-swarm::before { content: none; }
+/* 分工小头像：平的、小一号，颜色退到层次里 */
+.wb-band-role, .wb-av { box-shadow: 0 0 0 1px var(--panel); }
+.wb-band-role { width: 16px; height: 16px; background: color-mix(in srgb, var(--swarm) 70%, var(--panel)); }
+.wb-av { width: 16px; height: 16px; }
+.wb-av.r-worker { background: var(--ink-soft); }
+.wb-av.r-checker { background: color-mix(in srgb, var(--ok) 70%, var(--ink-soft)); }
+.wb-av.st-doing { box-shadow: 0 0 0 1px var(--panel), 0 0 0 2px color-mix(in srgb, var(--swarm) 70%, transparent); }
+/* 细节数、模型名：同一种金字细框，不铺底 */
+.wb-node-facts { border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent); background: none; color: color-mix(in srgb, var(--gold) 80%, var(--muted)); }
+/* 正在做的条目：只留左边一道细线和极浅的底 */
+.wb-map.is-columns .wb-node.k-leaf.doing { background: color-mix(in srgb, var(--wait) 5%, transparent); }
+.wb-map.is-columns .wb-node.k-leaf.wait, .wb-map.is-columns .wb-node.k-leaf.stuck { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  /* 呼吸、外发光、扫光都停；在跑的连线流动保留，那是唯一在告诉你「这几路在跑」的动效 */
+  .wb-node.is-lane.doing, .wb-band.live, .wb-node.is-swarm.live .wb-node-swarm { animation: none; }
+  .wb-node.is-swarm.live .wb-node-swarm { background-image: none; }
+}
+.wb-edge.swarm { stroke: color-mix(in srgb, var(--swarm) 50%, var(--line)); stroke-width: 1.2; }
+.wb-edge.swarm.live { stroke: color-mix(in srgb, var(--swarm) 85%, transparent); stroke-width: 1.4; stroke-dasharray: 2 7; }
+
+/* ---- 聊天室：平的头像、纸色签条 ---------------------------------------------------------------------------------- */
+/* 头像：层色实心，没有高光渐变、没有金圈；总管是一枚墨色圆印 */
+.room-ava, .room-face-pic, .mention-badge { background: var(--badge-c); color: var(--panel); box-shadow: none; letter-spacing: 0; }
+.room-face .room-face-pic { box-shadow: 0 0 0 2px var(--bg); }
+.room-ava { box-shadow: none; }
+.room-face:hover .room-face-pic, .room-face.on .room-face-pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px color-mix(in srgb, var(--floor-c, var(--gold)) 70%, transparent); }
+.room-face.has-swarm .room-face-pic, .room-face.has-swarm.s-active .room-face-pic { box-shadow: 0 0 0 2px var(--bg); }
+/* 「2/3」角标换成一个金点，路数留在悬停提示里 */
+.room-face-swarm { top: -2px; left: auto; right: -1px; width: 7px; height: 7px; padding: 0; overflow: hidden; border: 0; border-radius: 50%;
+  background: var(--gold); color: transparent; font-size: 0; box-shadow: 0 0 0 2px var(--bg); }
+.room-face.s-active .room-face-swarm { background: var(--gold); }
+/* 你说的话：浅纸色签条、墨字、一道金色细边，不再是一整块墨 */
+.hub-msg.user { background: color-mix(in srgb, var(--gold) 9%, var(--panel)); color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 30%, transparent); }
+.hub-msg.user:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 45%, transparent); }
+.hub-msg.user .room-time, .hub-msg.user .read-tick { color: var(--muted); }
+.hub-msg.user .room-at { color: var(--floor-c); background: none; padding: 0; margin-right: 4px; }
+/* 输入框上方的 @ 签：楼号用层色字，不用实心色块 */
+.mention-chip-badge { color: var(--floor-c); background: none; min-width: 0; padding: 0; font-family: var(--font-serif); font-weight: 400; }
+.mention-chip.t-coord .mention-chip-badge { color: var(--text); background: none; }
+.mention-chip { border-color: color-mix(in srgb, var(--line) 80%, transparent); padding: 0 10px; }
+/* 幕后：去掉虚线胶囊，只留一个淡字 */
+.room-bs-tag { padding: 0; border: 0; letter-spacing: .1em; }

@@ -428,3 +428,66 @@ main.staged > .chat { background: var(--panel); border-left: 1px solid color-mix
 .hub-msg.report.has-ava { padding: 2px; border: 0; border-radius: 0; background: transparent; font-size: var(--fs-m); max-width: 100%; }
 .room-face { margin-left: 4px; }
 .room-face-pic { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), 0 1px 2px rgba(0, 0, 0, .12); }
+
+/* 主线瘦身（room-fold.js，2026-12-16 参考 t3code 的活动记录）：一层连着说的过程折成一行淡字，点开就地展开；
+   主线放多少由头部「全部 / 精简 / 只看结果」决定 */
+#project-hub .hub-head .hub-title-row { justify-content: space-between; width: 100%; }
+.room-fold-modes { display: inline-flex; gap: 2px; }
+.room-fold-mode { padding: 2px 8px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.room-fold-mode:hover { color: var(--ink-soft); }
+.room-fold-mode.on { color: var(--text); box-shadow: inset 0 -1px 0 var(--gold, var(--line)); border-radius: 0; }
+.room-fold-mode:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.room-fold { align-self: stretch; min-width: 0; padding-left: 39px; }
+.room-fold-line { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 3px 8px 3px 0; border: 0; background: transparent;
+  color: var(--muted); font: inherit; font-size: var(--fs-xs); text-align: left; cursor: pointer; }
+.room-fold-line::before { content: ''; width: 14px; flex: none; border-top: 1px solid color-mix(in srgb, var(--gold, var(--line)) 50%, transparent); }
+.room-fold-line:hover { color: var(--ink-soft); }
+.room-fold-line:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.room-fold-floor { flex: none; color: var(--floor-c, var(--ink-soft)); font-family: var(--font-serif); }
+.room-fold-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-fold.open .room-bs-chev { transform: rotate(225deg); margin-bottom: -2px; }
+.room-fold-body { display: grid; gap: 14px; margin: 8px 0 4px 6px; padding: 4px 0 4px 14px; border-left: 1px solid color-mix(in srgb, var(--gold, var(--line)) 35%, transparent); }
+.room-fold-body > .room-backstage, .room-fold-body > .room-handoff { padding-left: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .room-fold-body { animation: room-note-in var(--motion-base) var(--ease-out) both; }
+  .room-fold-line, .room-fold-mode { transition: color var(--motion-fast) var(--ease); }
+}
+
+/* 单聊侧栏（app.js renderRoomSide，2026-12-16 参考 t3code 子智能体侧栏）：盖在聊天室上面的一页，只有这一层的对话和一个输入框 */
+#chat { position: relative; }
+.room-side { position: absolute; inset: 0; z-index: 30; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--panel);
+  border-left: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.room-side[hidden] { display: none; }
+.room-side-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--gold, var(--line)) 40%, transparent); }
+.room-side-back { flex: none; padding: 2px 6px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.room-side-back:hover { color: var(--text); }
+.room-side-back:focus-visible, .room-side-send:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.room-side-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.room-side-who b { font-family: var(--font-serif); font-weight: 400; font-size: var(--fs-m); letter-spacing: .06em; white-space: nowrap; }
+.room-side-who .room-ava { width: 24px; height: 24px; }
+.room-side-note { margin-left: auto; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.room-side-list { display: flex; flex-direction: column; gap: 18px; padding: 16px; overflow: auto; }
+.room-side-list > .room-backstage, .room-side-list > .room-handoff { padding-left: 0; }
+.room-side-form { display: flex; align-items: flex-end; gap: 8px; margin: 0 12px 12px; padding: 8px 8px 8px 12px; border-radius: var(--r-l);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold, var(--line)) 50%, transparent); background: var(--bg); }
+.room-side-form textarea { flex: 1; min-width: 0; max-height: 120px; resize: none; border: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--fs-s); line-height: 1.6; outline: none; field-sizing: content; }
+.room-side-send { flex: none; padding: 4px 12px; border: 1px solid color-mix(in srgb, var(--gold, var(--line)) 60%, transparent); border-radius: var(--r-pill);
+  background: transparent; color: var(--text); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.room-side-send:hover { background: color-mix(in srgb, var(--gold, var(--line)) 12%, transparent); }
+/* 折叠行右边的「单聊」，靠近才显出来；消息左边的层头像也能点开单聊 */
+.room-fold { position: relative; }
+.room-fold-talk { position: absolute; right: 26px; top: 1px; padding: 1px 8px; border: 1px solid color-mix(in srgb, var(--gold, var(--line)) 45%, transparent); border-radius: var(--r-pill);
+  background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-2xs); cursor: pointer; opacity: 0; }
+.room-fold:hover .room-fold-talk, .room-fold-talk:focus-visible { opacity: 1; }
+.room-fold-talk:hover { color: var(--text); }
+.room-ava-btn, .hub-msg.has-ava > .room-ava-btn { grid-column: 1; grid-row: 1 / span 12; align-self: start; margin-top: 1px; padding: 0; border: 0; background: none; cursor: pointer; border-radius: var(--r-s); }
+.room-ava-btn:hover .room-ava { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px color-mix(in srgb, var(--floor-c, var(--gold)) 60%, transparent); }
+.room-ava-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.hub-msg.has-ava.cont > .room-ava-btn { visibility: hidden; height: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .room-side:not([hidden]) { animation: room-side-in var(--motion-base) var(--ease-out) both; }
+  .room-fold-talk { transition: opacity var(--motion-fast) var(--ease); }
+}
+@keyframes room-side-in { from { opacity: 0; translate: 16px 0; } to { opacity: 1; translate: 0 0; } }
+.room-side-form textarea, .room-side-form textarea:focus, .room-side-form textarea:focus-visible { padding: 2px 0; border: 0; border-radius: 0; box-shadow: none; outline: none; background: transparent; }
+.room-side-form:focus-within { box-shadow: inset 0 0 0 1px var(--gold, var(--focus)); }

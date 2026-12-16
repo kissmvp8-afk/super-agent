@@ -22,7 +22,7 @@
 | 楼 / 项目 | 一个项目文件夹 | `project-store.js`（项目常驻上下文、MEMORY.md 上限、总管对话，存在 `<userData>/projects-coord.json`）、`main.js` 的 `projects:list`/`project:switch`/`project:hub` |
 | 项目总管 | 每个项目一位，开机简报、分轻重、分派 | `coordinator.js`（分桶、通知策略、三分支 triage prompt + JSON 解析）、`assistant-intents.js`（一句话代替按钮）、`request-split.js`（一句话里几件事、各放哪类层；调研/研究/写作关键词与先后顺序只在这里定义，AI 不在时兜底）、`main.js` 约 3097–3700 行（`coordinator:send`、`assistant:prep`/`assistant:act`） |
 | 层 | 楼里的一段工作（build / research / survey / writing / ops） | `floors.js`、`floor-actions.js`（`floors:*`、`research:*`、`machines:*` 全部 IPC）、`templates.js` + `src/templates/*.json`、`super_agent/step_templates.py` + `super_agent/templates/` |
-| 项目聊天室（@ 某层） | 一个项目一条对话：总管、各层的话、层间递单都在里面；句首 @ 某层就交给那层。头部是成员头像（`#floor-nav.room-head`），右边「现场」只展开被 @ 的层，步骤清单也在现场（2026-12-11） | `renderer/room.js/.css`（认 @、@ 选择器、决定卡片）、`renderer/app.js` 的 `renderProjectHub`/`roomFloorNode` |
+| 项目聊天室（@ 某层） | 一个项目一条对话：总管、各层的话、层间递单都在里面；句首 @ 某层就交给那层。头部是成员头像（`#floor-nav.room-head`），右边「现场」只展开被 @ 的层，步骤清单也在现场（2026-12-11） | `renderer/room.js/.css`（认 @、@ 选择器、决定卡片）、`renderer/app.js` 的 `renderProjectHub`/`roomFloorNode`；主线瘦身 `renderer/room-fold.js`（各层过程折成一行，全部/精简/只看结果，2026-12-16）、单聊侧栏 `app.js` 的 `renderRoomSide` |
 | 灵动岛 | 顶栏正中的墨色胶囊：正在做、待你处理、托管档位；有新的事亮一下，点「待你处理」从胶囊轮廓长成清单（2026-12-13） | `renderer/isle.js/.css`、`app.js` 的 `renderIsle`/`renderAttention` |
 | 聊天室记录与迁移 | 私有 rooms 中的一份时间线、2000 条热记录与分块归档，旧消息 ID 保留，支持历史翻页 | `room-log.js`、`renderer/room-records.js`；[迁移、回滚与入口](docs/modules/room-log/agent.md) |
 | 设计稿存档 / 版本墙 | 私有图片按版本与方案存档，图钉与聊天互跳，墙和消息共用选择 | `design-archive.js`、`design-actions.js`、`design-chat.js`、`renderer/design-wall.js`、`renderer/stage.js`；见 `docs/modules/design/agent.md` |
