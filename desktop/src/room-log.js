@@ -21,7 +21,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,119}$/;
 const FLOOR = /^floor:f-[A-Za-z0-9-]{1,80}$/;
 const PATCH = new Set(['text', 'at', 'route', 'routeAsk', 'routeFloor', 'routeAnswered', 'creatingRequest',
   'action', 'prep', 'suggestions', 'needs', 'memoryOffer', 'memoryKept', 'links', 'covers', 'design',
-  'chosen', 'answered', 'done']);
+  'chosen', 'answered', 'done', 'swarmPending']);
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const plain = o => o && typeof o === 'object' && !Array.isArray(o);
 const copy = o => JSON.parse(JSON.stringify(o));
@@ -72,7 +72,7 @@ function protectedIds(entries) {
   for (const m of entries) {
     const pending = (m.routeAsk && !m.routeAnswered) || (m.action && !m.action.done) || (m.prep && !m.prep.done)
       || (Array.isArray(m.suggestions) && m.suggestions.some(s => s && !s.launched)) || (Array.isArray(m.needs) && m.needs.length) || m.projectCard
-      || (m.kind === 'card' && m.chosen == null && !m.answered && !m.done);
+      || (m.kind === 'card' && m.chosen == null && !m.answered && !m.done) || Boolean(m.swarmPending);
     if (pending) { ids.add(m.id); if (validId(m.routeAsk?.message)) ids.add(m.routeAsk.message); }
   }
   return ids;
@@ -412,6 +412,7 @@ class RoomLog {
         }
         if (!Object.keys(patch).length) continue;
         const next = { ...live, ...patch };
+        for (const k of Object.keys(patch)) if (patch[k] === undefined) delete next[k];
         state.entries = state.entries.filter(x => x.id !== next.id); state.entries.push(next);
         all.set(next.id, next); changed = true;
       }

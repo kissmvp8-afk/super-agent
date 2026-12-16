@@ -94,7 +94,7 @@ function resolveModel(word) {
   if (/^deepseek|^flash$/.test(w)) return { provider: 'deepseek', model: 'deepseek/deepseek-flash', label: 'DeepSeek V4.1 Flash' };
   if (/^(?:zhipuai\/)?glm/.test(w)) {
     const flash = /flash/.test(w);
-    return { provider: 'glm', model: flash ? 'zhipuai/glm-5.3-flash' : 'zhipuai/glm-5.3', label: flash ? 'GLM-5.3 Flash' : 'GLM-5.3' };
+    return { provider: 'glm', model: flash ? 'zhipuai/glm-5.3-flash' : 'zhipuai/glm-5.4', label: flash ? 'GLM-5.3 Flash' : 'GLM-5.4' };
   }
   if (/^kimi/.test(w)) return { provider: 'kimi', model: null, label: 'Kimi' };
   if (/^grok/.test(w)) return { provider: 'grok', model: null, label: 'Grok' };
@@ -168,7 +168,10 @@ function tuneRun({ id, options = {}, entry, template = null, canUse = () => true
   const part = partOfRun({ part: options.part, step: options.activity?.step, template });
   const want = overrideFor(entry, stage, part);
   const out = { ...options };
-  if (want.provider && !options.resume && (want.provider === id || canUse(want.provider))) {
+  const excluded = Array.isArray(options.excludeProviders)
+    ? options.excludeProviders
+    : (options.excludeProviders instanceof Set ? [...options.excludeProviders] : []);
+  if (want.provider && !options.resume && !excluded.includes(want.provider) && (want.provider === id || canUse(want.provider))) {
     id = want.provider;
     if (want.model) { out.model = want.model; delete out.level; }   // the model asked for stands; a level would pick the preset again
     else out.model = presetFor(id, ['light', 'normal', 'hard'].includes(options.level) ? options.level : 'normal');

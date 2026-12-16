@@ -434,6 +434,14 @@ function track(key, out, now) {
   return out;
 }
 
+function mergeAdjustments(...lists) {
+  const out = [];
+  for (const list of lists) {
+    if (Array.isArray(list)) out.push(...list);
+  }
+  return out.length ? out : null;
+}
+
 // Which line is which step (part), the /model /effort said for it (tag), and the steps of this request that can be named on their
 // own: [{ value, title, note, part, check? }] (value is what /model takes: 「模块2」「第3章」「改配置」).
 const RESEARCH_PARTS = { roadmap: STEP_WORDS.roadmap, change: STEP_WORDS.change, review: STEP_WORDS.review, analyze: STEP_WORDS.analyze, critique: STEP_WORDS.critique };
@@ -471,7 +479,7 @@ function annotate(template, steps, room) {
   return parts.slice(0, 40);
 }
 
-function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.now(), maxParallel = null, machineOf = null }) {
+function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.now(), maxParallel = null, machineOf = null, throttled = null, adjustments = null }) {
   let out = null;
   if (template === 'ops' && r) out = { request: null, ...routine(r) };
   else {
@@ -490,6 +498,8 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       workerSteps: room.workerSteps || [], document: room.document,
       research: room.research, machine, running: room.running,
       usage: room.swarmUsage || null, scope: room.swarmScope || null,
+      throttled: room.swarmThrottled ?? room.throttled ?? throttled,
+      adjustments: mergeAdjustments(adjustments, room.swarmAdjustments, room.adjustments),
     });
     if (sv && sv.status !== 'unsupported') markLanes(template, out.steps, sv);
     // 几个方向各开了蜂群（2026-12-15 用户：「如果有多个方向，多个蜂群呢？」）: each request sent with /swarm is its own swarm with its own

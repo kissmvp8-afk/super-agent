@@ -78,15 +78,24 @@ class FloorOrders {
     this.floors.save();
     return orders[key];
   }
-  async run(s, order, fn) {
+  async run(s, order, fn, options = {}) {
     const f = this.floors.floorOf(s.folder, home(s));
     if (!f) throw Error('找不到执行单所在的楼层');
+    const override = options && typeof options === 'object'
+      ? (options.jobOverride !== undefined ? options.jobOverride : (options.provider ? options : null))
+      : null;
     // Branches each change their own work copy, so they run side by side; the floor's runner (f.runnerOrder) stays the main line's.
     const branch = Boolean(s.forkOf);
-    return this.exclusive(s.folder, branch ? f.id + '\0' + s.request : f.id, async () => {
-      // The runner is chosen again for every run (2026-11-30: an order prepared on 11-29 kept DeepSeek without its level, so when
-      // DeepSeek failed the step went to Claude instead of the fast, cheap one): the roles and who can work now may have changed.
-      try { order.runner = this.offices.job(order.runnerKind || 'runner'); } catch { /* none free now: the one chosen before stays */ }
+    const lockKey = branch ? f.id + '\0' + s.request : f.id + ':' + (order.key || s.request);
+    return this.exclusive(s.folder, lockKey, async () => {
+      // Respect explicit jobOverride (chapter/branch difficulty & effort routing); otherwise choose the runner fresh for this run.
+      if (override && override.provider) {
+        order.runner = { ...override };
+      } else {
+        // The runner is chosen again for every run (2026-11-30: an order prepared on 11-29 kept DeepSeek without its level, so when
+        // DeepSeek failed the step went to Claude instead of the fast, cheap one): the roles and who can work now may have changed.
+        try { order.runner = this.offices.job(order.runnerKind || 'runner'); } catch { /* none free now: the one chosen before stays */ }
+      }
       order.status = 'working';
       delete order.problem;
       if (!branch) f.runnerOrder = order.key;
@@ -105,7 +114,7 @@ class FloorOrders {
         order.problem = words(e.message);
         throw e;
       } finally {
-        if (!branch) delete f.runnerOrder;
+        if (!branch && f.runnerOrder === order.key) delete f.runnerOrder;
         this.floors.save();
         this.changed(s.folder);
       }

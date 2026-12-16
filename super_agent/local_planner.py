@@ -31,7 +31,7 @@ PLAN_REPLY = MarkedReply(OutlineError,
 SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "folder": "ledger-entry", "what": "做什么", '
          '"criteria": [{"text": "怎么算做好了（具体、能检查）", "check": "auto"}], '
          '"reuse": [{"id": "m-0123456789abcdef", "name": "现成模块名称", "source": "local", "why": "为什么复用"}], '
-         '"dispatch": {"write": {"provider": "claude", "model": "sonnet"}, "review": {"provider": "codex", "model": null}, '
+         '"dispatch": {"write": {"provider": "claude", "model": "sonnet"}, "review": {"provider": "codex", "model": "gpt-6.2-sol"}, '
          '"extra": {"r-fedcba9876543210": {"provider": "claude", "model": "sonnet"}}}, '
          '"tech": "这个模块的接口、数据格式（给 AI 看）", '
          '"parts": [{"name": "组成部分的专业名称，例如 EntryForm 组件、saveEntry() 接口", "what": "一句话说明"}], '

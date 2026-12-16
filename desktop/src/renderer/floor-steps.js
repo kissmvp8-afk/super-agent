@@ -75,6 +75,12 @@
     if (sv.status === 'unsupported') return '顺序执行';
     return sv.limit + ' 路待命';
   }
+  // A lane's difficulty, model and thinking level (swarm-view.js laneMeta): 「重·Opus high」.
+  function laneTagText(lane) {
+    if (!lane || typeof lane !== 'object') return '';
+    const head = [lane.difficulty, lane.modelLabel].filter(Boolean).join('·');
+    return [head, lane.effort].filter(Boolean).join(' ');
+  }
   // 蜂群分工（swarm-team.js）: the floor on top, its 协调者 under it, then one small avatar per member. The lanes below carry the same
   // avatars, so a lane reads as 「执行者 2 在写第 3 章」.
   const GLYPH = { coordinator: '协', worker: '执', checker: '检' };
@@ -129,12 +135,13 @@
     box.setAttribute('aria-label', list.length + ' 个蜂群，各有一位协调者');
     box.replaceChildren(...list.map((it, i) => {
       const one = document.createElement('div');
-      renderSwarm(one, it.view, '蜂群 ' + (i + 1) + '「' + (it.title || '') + '」' + (it.current ? '（在看的这条）' : ''));
+      renderSwarm(one, it.view, '蜂群 ' + (i + 1) + '「' + (it.title || '') + '」' + (it.current ? '（在看的这条）' : ''), it.request || null);
       one.dataset.request = it.request || '';
       return one;
     }));
   }
-  function renderSwarm(box, sv, name = '') {
+  // request: the swarm's request, for 「− N路 +」 and 「单路」 (floor-steps:swarm-set → swarm:set, main.js setRequestSwarm).
+  function renderSwarm(box, sv, name = '', request = null) {
     if (!sv || typeof sv !== 'object') { box.hidden = true; box.replaceChildren(); return; }
     box.removeAttribute?.('aria-label');
     box.hidden = false;
@@ -148,10 +155,41 @@
     dot.className = 'fs-swarm-dot';
     dot.setAttribute('aria-hidden', 'true');
     left.append(dot, document.createTextNode((name || '蜂群') + ' · ' + (sv.scope || '并行')));
+    const right = document.createElement('span');
+    right.className = 'fs-swarm-right';
     const stat = document.createElement('span');
     stat.className = 'fs-swarm-stat';
     stat.textContent = swarmStat(sv);
-    top.append(left, stat);
+    right.append(stat);
+    if (request && status !== 'done' && status !== 'unsupported') {
+      const cur = Math.max(2, Math.min(6, Number(sv.asked) || Number(sv.limit) || 3));
+      const ctrl = document.createElement('span');
+      ctrl.className = 'fs-swarm-ctrl';
+      ctrl.setAttribute('role', 'group');
+      ctrl.setAttribute('aria-label', '调整并行路数');
+      const button = (text, cls, n, disabled, label, tip) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'fs-swarm-btn ' + cls;
+        b.textContent = text;
+        b.disabled = disabled;
+        b.setAttribute('aria-label', label);
+        b.title = tip;
+        b.addEventListener('click', e => {
+          e.stopPropagation();
+          box.dispatchEvent(new CustomEvent('floor-steps:swarm-set', { detail: { request, n }, bubbles: true, cancelable: true }));
+        });
+        return b;
+      };
+      const num = document.createElement('span');
+      num.className = 'fs-swarm-num';
+      num.textContent = cur + '路';
+      ctrl.append(button('−', 'is-step', cur - 1, cur <= 2, '减少一路并行', cur <= 2 ? '最少 2 路并行' : '改为 ' + (cur - 1) + ' 路并行'), num,
+        button('+', 'is-step', cur + 1, cur >= 6, '增加一路并行', cur >= 6 ? '最多 6 路并行' : '改为 ' + (cur + 1) + ' 路并行'),
+        button('单路', 'is-off', 0, false, '关闭并行，改回单路', '关闭并行，改回单路'));
+      right.append(ctrl);
+    }
+    top.append(left, right);
 
     const sub = document.createElement('p');
     sub.className = 'fs-swarm-sub';
@@ -165,6 +203,20 @@
 
     const parts = [top];
     if (sub.textContent) parts.push(sub);
+    // why it runs fewer lanes or on other AIs than asked (swarm-router.js effectiveParallel / pick)
+    const adjs = Array.isArray(sv.adjustments) ? sv.adjustments.filter(a => a && typeof a.text === 'string' && a.text.trim()) : [];
+    if (adjs.length) {
+      const adjWrap = document.createElement('div');
+      adjWrap.className = 'fs-swarm-adjs';
+      adjWrap.setAttribute('role', 'note');
+      for (const a of adjs.slice(0, 4)) {
+        const line = document.createElement('p');
+        line.className = 'fs-swarm-adj k-' + (['quota', 'cap', 'slot', 'budget', 'fallback'].includes(a.kind) ? a.kind : 'cap');
+        line.textContent = a.text;
+        adjWrap.append(line);
+      }
+      parts.push(adjWrap);
+    }
     const costItems = Array.isArray(sv.cost?.items) ? sv.cost.items.filter(x => x && typeof x.text === 'string') : [];
     if (costItems.length) {
       const bar = document.createElement('div');
@@ -207,6 +259,22 @@
           detail.textContent = [lane.detail, lane.who && !String(lane.detail || '').includes(lane.who) ? lane.who : ''].filter(Boolean).join(' · ');
           main.append(detail);
         }
+        // its difficulty, model and thinking level, and whether it went up a level or to another AI (swarm-router.js)
+        const tagText = laneTagText(lane);
+        if (tagText) {
+          const tag = document.createElement('span');
+          tag.className = 'fs-lane-tag';
+          tag.textContent = tagText;
+          main.append(tag);
+        }
+        for (const [on, cls, text] of [[lane.escalated, 'is-up', '↑升级'], [lane.spread, 'is-spread', '⇄分流']]) {
+          if (!on) continue;
+          const mark = document.createElement('span');
+          mark.className = 'fs-lane-mark ' + cls;
+          mark.textContent = text;
+          main.append(mark);
+        }
+        if (lane.reason) item.title = lane.reason;
         item.append(lDot, main);
         item.setAttribute('aria-label', (lane.role ? ROLE_WORDS[lane.role] + '，' : '') + lane.label + '：' + (lane.detail || WORDS[st]));
         grid.append(item);
@@ -301,7 +369,7 @@
       const sv = data.swarmView || (Number.isInteger(data.swarm) && data.swarm >= 2
         ? { asked: data.swarm, limit: data.swarm, active: 0, status: 'armed', scope: '子代理并行', summary: data.swarm + ' 路已开启', lanes: [] } : null);
       const many = Array.isArray(data.swarms) && data.swarms.length > 1 ? data.swarms.filter(x => x && x.view) : null;
-      const stamp = JSON.stringify([nextKey, data.title, data.floor || '', data.tuning || '', sv || null, many, steps]);
+      const stamp = JSON.stringify([nextKey, data.request || null, data.title, data.floor || '', data.tuning || '', sv || null, many, steps]);
       if (stamp === sig) return;
       sig = stamp;
       const fresh = nextKey !== key;
@@ -332,9 +400,9 @@
       } else {
         swarmPill.hidden = true;
       }
-      if (many) renderSwarms(swarmBox, many);
-      else renderSwarm(swarmBox, sv);
       request = typeof data.request === 'string' ? data.request : null;
+      if (many) renderSwarms(swarmBox, many);
+      else renderSwarm(swarmBox, sv, '', request);
       leadText.textContent = typeof data.lead === 'string' ? data.lead : '';
       leadLine.hidden = !leadText.textContent;
       go.hidden = !request || !steps.some(s => s.state === 'stuck' || s.state === 'wait');
@@ -385,5 +453,5 @@
     return { el: box, update };
   }
 
-  return { mount, swarmBadge, swarmStat, renderTeam, jump };
+  return { mount, swarmBadge, swarmStat, renderTeam, jump, laneTagText };
 });

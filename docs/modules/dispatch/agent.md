@@ -8,18 +8,18 @@
 
 | 用户看到什么 | 功能单元与入口 |
 | --- | --- |
-| 「我连了哪些 AI」「这次实际用哪个模型」 | [providers.js](../../../desktop/src/providers.js) 管供应商 ID、能力档位、`modelFor` 与允许的型号；Gemini 的 ID 是 `antigravity`。[settings.js](../../../desktop/src/settings.js) 的 `setConnected`、`setRole` 记录连接状态和指定人选。[ModelCatalog.choose](../../../desktop/src/model-catalog.js) 对照程序能提供的型号，[model-info.js](../../../desktop/src/model-info.js) 给界面提供模型和推理强度信息。 |
-| 「这个开发模块为什么派给它」 | 大纲确认前由 [local_score.py](../../../super_agent/local_score.py) 的 `prepare_labels`、`difficulty` 标记难度。主进程搜 `runOutline`、`outline:fast`，看候选和用户指定岗位如何传给 [costs.recommend](../../../desktop/src/costs.js)。在同类别、难度与岗位格内比较基础费用和预期返工，保留固定分工及独立复核。 |
+| 「我连了哪些 AI」「这次实际用哪个模型」 | [providers.js](../../../desktop/src/providers.js) 管供应商 ID、能力档位（含 Codex `gpt-6-luna`/`gpt-6.2-sol`/`gpt-6.3-astra` 三档）、`modelFor`、`effortForTask` 与允许的型号；Gemini 的 ID 是 `antigravity`。[settings.js](../../../desktop/src/settings.js) 的 `setConnected`、`setRole` 记录连接状态和指定人选。[ModelCatalog.choose](../../../desktop/src/model-catalog.js) 对照程序能提供的型号，[model-info.js](../../../desktop/src/model-info.js) 给界面提供模型和推理强度信息。 |
+| 「这个开发模块为什么派给它」「蜂群多路怎么按难度分给不同 AI」 | 大纲确认前由 [local_score.py](../../../super_agent/local_score.py) 的 `prepare_labels`、`difficulty`（`light`/`normal`/`hard`）标记难度，[local_work.py](../../../super_agent/local_work.py) 将事前难度透传到模块 `level` 并记录实际执行的 `model`/`effort`。主进程搜 `runOutline`、`outline:fast`，看候选和用户指定岗位如何传给 [costs.recommend](../../../desktop/src/costs.js)。运行时多路并行由 [swarm-router.js](../../../desktop/src/swarm-router.js) 的 `SwarmRouter`、`classifyChapterDifficulty`、`classifyResearchTask` 与 `effectiveParallel` 统一负责跨层在途计数（`runAI` 内 `acquire`/`release`）、多提供商分散与低额/预算缩容，分别通过 `Worker` 的 `pickJob`/`extraRunningProviders` 以及 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `pickChapterJob`/`pickBranchJob` 接入三层，严守固定派活与写审独立。 |
 | 「实验该由谁拍板」「谁照单执行」 | [research-roles.js](../../../desktop/src/research-roles.js) 的 `selectJob` 分开处理 `research`、`algorithm` 和 `runner`/`execution`，先读岗位设置和可用人选，再考虑替补、成绩与成本；`seats` 选点评席。科研方向、算法取舍、照单执行在这里走不同分支。[planning-review.js](../../../desktop/src/planning-review.js) 的 `selectCritic`、`convene` 负责点评和留档。 |
 | 「这家 AI 是不是经常做错」 | [local_score.performance](../../../super_agent/local_score.py) 从步骤及验收结果提取观测。[score-cells.js](../../../desktop/src/score-cells.js) 的 `Cells.observe`、`counts` 按实际供应商、型号、岗位、类别、难度和推理强度归组；`estimate` 返回首次通过或最终接受的计数、区间和未知数。旧周账单仍由 `costs.Scorecard`、`weeklyBill` 读取。 |
-| 「订阅还有多少」「怎么突然换了 AI」 | [quota.read](../../../desktop/src/quota.js) 读取受支持供应商的订阅窗口，[QuotaReadings.forRouting / throttled](../../../desktop/src/quota-readings.js) 处理时效、低额度与限流。[provider-relay.js](../../../desktop/src/provider-relay.js) 的 `runWithRelay` 在额度或工具故障时换可用人选。开发模块多轮退回后的换人另查 `costs.helperOrders` 和 [WorkLedger._rescuers / _failovers](../../../super_agent/local_work.py)。[quota-value.js](../../../desktop/src/quota-value.js) 的 `shadow` 提供旁路比较。 |
-| 「按量调用为什么要确认」「这周花了多少」 | [主进程 runAI](../../../desktop/src/main.js) → [MonthlyBudget.runAI](../../../desktop/src/budget.js) → [planner.run](../../../desktop/src/planner.js)。`terms`、`begin`、`answer` 对预计可能超出月上限的调用按当前报价确认，`finish` 结算。订阅调用仍由 [Usage.record](../../../desktop/src/usage.js) 记用量。周账单读 `costs.weeklyBill`；租训练机的逐轮报价另见[研究层](../research/agent.md)。 |
+| 「订阅还有多少」「怎么突然换了 AI」 | [quota.read](../../../desktop/src/quota.js) 读取受支持供应商的订阅窗口，[QuotaReadings.forRouting / readFresh / throttled](../../../desktop/src/quota-readings.js) 处理时效（含 `STALE_MS` 过期校验与 30 秒刷新防并发盲区）、低额度与限流；主进程 `feasibleJob` 在 `<=10%` 处硬拒，`<50%` 交由限流与 `SwarmRouter` 分流。[provider-relay.js](../../../desktop/src/provider-relay.js) 的 `runWithRelay` 与 [floor-actions.js](../../../desktop/src/floor-actions.js) 的 `relay`（保留 `light`/`normal`/`hard` 三档并按预估敞口校验预算）在故障时换人。开发模块多轮退回后的换人另查 `costs.helperOrders` 和 [WorkLedger._rescuers / _failovers](../../../super_agent/local_work.py)。[quota-value.js](../../../desktop/src/quota-value.js) 的 `shadow` 提供旁路比较。 |
+| 「按量调用为什么要确认」「这周花了多少」 | [主进程 runAI](../../../desktop/src/main.js) → [MonthlyBudget.runAI](../../../desktop/src/budget.js) → [planner.run](../../../desktop/src/planner.js)。`terms`（含当前已花+预留敞口快照，防并发审批穿透）、`begin`、`answer` 对预计可能超出月上限的调用按当前报价确认，`finish` 结算。订阅调用仍由 [Usage.record](../../../desktop/src/usage.js) 记用量。周账单读 `costs.weeklyBill`；租训练机的逐轮报价另见[研究层](../research/agent.md)。 |
 | 「CLI 跑不起来」「第二轮返工从头来」 | [planner.js](../../../desktop/src/planner.js) 的 `argsFor`、`run` 把模式、型号和推理强度翻成供应商命令。[session-ids.js](../../../desktop/src/session-ids.js) 判断程序和模式能否续接。[AiSessions.find / remember](../../../desktop/src/ai-sessions.js) 按需求、模块、供应商和工作目录找回 Claude/Codex 写作会话；[Worker.perform](../../../desktop/src/worker.js) 在原会话缺失时用完整提示重开，复核使用独立会话。 |
-| 「全交给 AI」「撤回许可」「保存 API Key」 | `Settings.setHandsOff` 管托管档，`setDispatchMode` 管成本档。[PermitStore.covering / decide / record](../../../desktop/src/permits.js) 管开工范围、每次确认的红线和可学习规则。[permit-actions.js](../../../desktop/src/permit-actions.js) 注册 `permits:revoke`、`permits:widen-rule`、`throttle:lift`。[Secrets.set / get](../../../desktop/src/secrets.js) 在主进程使用 Electron `safeStorage`，界面只可查询是否已保存。 |
+| 「全交给 AI」「撤回许可」「保存 API Key」 | `Settings.setHandsOff` 管托管档，`setDispatchMode` 管成本档。[PermitStore.covering / decide / record](../../../desktop/src/permits.js) 管开工范围、每次确认的红线和可学习规则。[permit-actions.js](../../../desktop/src/permit-actions.js) 注册 `permits:revoke`、`permits:widen-rule`、`throttle:lift`（解除/恢复限流同步刷新楼层与手机状态）。[Secrets.set / get](../../../desktop/src/secrets.js) 在主进程使用 Electron `safeStorage`，界面只可查询是否已保存。 |
 
 ## 状态归属与排查
 
-[主进程](../../../desktop/src/main.js) 在 `app.getPath('userData')` 下组装各存储。追「为什么这次换模型」先看 `settings.json` 的岗位与固定选择，再看订阅窗口和 `scorecard.json.cells` 的同格样本，最后查 `runAI` 实际传给 CLI 的型号及 `usage.json` 的运行记录。需要修难度判定时改事前标签，需要修归因时改 `performance` 与 `Cells.observe`。两者的测试夹具应各自覆盖旧数据和未知结果。
+[主进程](../../../desktop/src/main.js) 在 `app.getPath('userData')` 下组装各存储。追「为什么这次换模型」先看 `settings.json` 的岗位与固定选择，再看订阅窗口、`SwarmRouter` 在途负载与 `scorecard.json.cells` 的同格样本，最后查 `runAI` 实际传给 CLI 的型号及 `usage.json` 的运行记录。需要修难度判定时改事前标签或 `swarm-router.js`，需要修归因时改 `performance` 与 `Cells.observe`。两者的测试夹具应各自覆盖旧数据和未知结果。
 
 涉及钱或授权时，`budget.json` 保存月上限及费用预留，`permits.json` 保存开工范围和授权记录。`keys.json` 保存密文；排查接线请使用测试替身，保留已有的解密和页面访问边界。
 
@@ -28,7 +28,7 @@
 从仓库根目录执行（Node 24+）：
 
 ```sh
-node --test desktop/test/dispatch-optimization.test.js desktop/test/score-cells.test.js desktop/test/budget.test.js desktop/test/permits.test.js desktop/test/ai-sessions.test.js
+node --test desktop/test/swarm-router.test.js desktop/test/dispatch-optimization.test.js desktop/test/score-cells.test.js desktop/test/budget.test.js desktop/test/permits.test.js desktop/test/ai-sessions.test.js
 ```
 
 调整事前难度或步骤归因时加跑 `python3 -m unittest tests.test_local_score`。改供应商命令查 [planner.test.js](../../../desktop/test/planner.test.js)，改订阅窗口查 [quota.test.js](../../../desktop/test/quota.test.js)。这些测试使用本地数据或替身；真实供应商登录和账单需另行验证。

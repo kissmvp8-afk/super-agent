@@ -1,9 +1,9 @@
 /* The phone's page (docs/mobile.md). Same warm paper and clay as the desktop's "如水" tokens (desktop/src/renderer/tokens.css):
    smooth and restrained; things glide in and settle, nothing bounces. Values copied here so the phone page stands alone. */
 :root {
-  --bg: #f7f5f0; --panel: #fdfcfa; --glass: rgba(251, 249, 245, .86);
+  --bg: #f7f5f0; --panel: #fdfcfa; --glass: rgba(251, 249, 245, .86); --glass-strong: rgba(251, 249, 244, .93);
   --text: #2b2926; --ink-soft: #4a4640; --muted: #77726a; --off: #a39e95; --line: #e6e1d8; --soft: #f1ebe2;
-  --accent: #b5583a; --accent-text: #fffaf5;
+  --accent: #b5583a; --accent-text: #fffaf5; --gold: #a8874a;
   --ok: #4f7a5a; --wait: #a77a2c; --danger: #a8402f;
   --done-bg: #eef3ec; --done-line: #6f9578;
   --todo-bg: #f8f0de; --todo-line: #c49a4a;
@@ -20,6 +20,7 @@
   /* titles only: the phone's own serif (Songti on an iPhone, Noto Serif on Android); body text stays sans (2026-11-26, 高级感) */
   --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   /* motion: the same language as the computer's page (desktop/src/renderer/tokens.css and motion.css, 2026-11-24):
      arrives --ease-out (--motion-slow a page or sheet, --motion-base a part); leaves --ease-in --motion-exit, quicker than it came;
      changes --ease; a press let go lands with --ease-spring; slow loops --ease-flow --motion-tide.
@@ -39,9 +40,9 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1c1b19; --panel: #252321; --glass: rgba(37, 35, 33, .86);
+    --bg: #1c1b19; --panel: #252321; --glass: rgba(37, 35, 33, .86); --glass-strong: rgba(37, 35, 33, .93);
     --text: #ece8e1; --ink-soft: #cfc9bf; --muted: #9c968c; --off: #6f6a62; --line: #36332f; --soft: #2d2a27;
-    --accent: #d07455; --accent-text: #1c1b19;
+    --accent: #d07455; --accent-text: #1c1b19; --gold: #c9a45e;
     --done-bg: #25302a; --done-line: #7ea887;
     --todo-bg: #33291a; --todo-line: #c9a35a;
     --wait-bg: #232b35; --wait-line: #8aa3c0;
@@ -698,6 +699,10 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .m-face.is-ask::after { opacity: 1; background: var(--accent); }
 .m-face.is-stuck::after { opacity: 1; background: var(--danger); }
 .m-face.is-done::after, .m-face.is-coord::after { opacity: 1; background: var(--ok); }
+.m-face.has-swarm .m-face-pic { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 3px color-mix(in srgb, var(--gold) 72%, transparent); }
+.m-face.has-swarm.s-active .m-face-pic { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 3px var(--accent); }
+.m-face .room-face-swarm { top: -2px; left: calc(50% + 4px); }
+.m-face.s-active .room-face-swarm { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 @keyframes face-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 
 /* the stream */
@@ -816,12 +821,11 @@ li.open > .fold, .open > .fold { grid-template-rows: 1fr; }
 .sfloor-name { flex: 1; min-width: 0; display: grid; }
 .sfloor-name b { font-size: 15px; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sfloor-name > span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-swarm-tag { display: inline-block; padding: 0 6px; border-radius: var(--r-pill); font-size: 11px; line-height: 17px; font-weight: 550;
-  color: var(--wait); border: 1px solid color-mix(in srgb, var(--wait) 45%, var(--line)); background: color-mix(in srgb, var(--wait) 9%, var(--panel)); }
+.m-swarm-tag { display: inline-block; padding: 0 6px; border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 17px; font-weight: 550;
+  color: var(--gold); border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--line)); background: color-mix(in srgb, var(--gold) 9%, var(--panel)); }
 .m-swarm-tag.s-active { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 .m-swarm-tag.s-done { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
 .m-swarm-tag.s-unsupported { color: var(--muted); border-style: dashed; border-color: var(--line); background: transparent; font-weight: 400; }
-.m-swarm-cost { margin: 5px 0 0; font-size: 12px; color: var(--wait); font-variant-numeric: tabular-nums; }
 .sline b { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sfloor-at { flex: none; min-height: 36px; min-width: 64px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; font-weight: 600; color: var(--floor-c);
   background: color-mix(in srgb, var(--floor-c) 12%, transparent); }

@@ -28,10 +28,10 @@ function fakeApp() {
     goal: '一个手机上也能用的小账本：随手记一笔，月底自动出图表。',
     modules: [
       { name: '记一笔', what: '输入金额、类别和备注，保存到本机。', criteria: [{ text: '填好金额点保存，列表里马上出现这一笔' }],
-        dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } },
+        dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: 'gpt-6.2-sol' } },
         parts: [{ name: 'EntryForm 组件', what: '填一笔的表单' }, { name: 'saveEntry()', what: '保存到本机' }], folder: 'entry' },
       { name: '账本列表', what: '按天分组显示每一笔，可以删除。', criteria: [{ text: '按日期从新到旧排列' }, { text: '左滑可以删除一笔' }],
-        dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } } },
+        dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: 'gpt-6.2-sol' } } },
       { name: '月底图表', what: '按类别画饼图，按天画折线。', criteria: [{ text: '切换月份图表跟着变' }] },
     ],
     questions: [{ text: '金额要不要支持外币？', options: ['要', '不要'], answer: null }],
@@ -100,7 +100,7 @@ function fakeApp() {
         goal: outline.goal, grant: { active: true }, live: true,
         modules: [
           { index: 0, name: '记一笔', what: outline.modules[0].what, state: 'done', plain: '已完成', round: 1,
-            dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } },
+            dispatch: { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: 'gpt-6.2-sol' } },
             professional: { summary: '记下后能找回。', files:['items.js'], added:'POST /items', changed:'无', removed:'无', covered:'返回 id', uncovered:'并发未测', diff:'+ const id = 1;', shortened:false, pr:null },
             planned: outline.modules[0].parts, criteria: [{ index: 1, text: '填好金额点保存，列表里马上出现这一笔', result: true, decided_by: 'user' }],
             steps: [

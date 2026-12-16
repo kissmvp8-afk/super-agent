@@ -3,17 +3,192 @@
 // 压低、每一路子代理正在做什么，整理成电脑端（整栋楼、总览条、FloorSteps）和手机端（现场、FloorSteps）共用的纯数据。
 // 不依赖 DOM，也不调用 AI；只读各层已有的状态账本。
 const seedBatch = require('./research-seed-batch');
+const providers = require('./providers');
+const driveWords = require('./drive-words');
 const { primaryMetric } = require('./research-report');
 const { result: forkResult } = require('./research-fork');
 const { team } = require('./swarm-team');
 
 const SUMMARY_CH = /^(?:摘要|内容提要|abstract|总结|结论|结语|结论与展望|总结与展望|conclusions?|summary)$/i;
 const isSummaryChapter = c => SUMMARY_CH.test(String(c?.title || '').trim().replace(/^[一二三四五六七八九十\d]+[、.．\s]*/, ''));
-const AI_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', grok: 'Grok', glm: 'GLM', kimi: 'Kimi', minimax: 'MiniMax', deepseek: 'DeepSeek' };
-const aiLabel = p => (p ? AI_NAMES[p] || String(p) : '');
+const AI_NAMES = Object.freeze({
+  antigravity: 'Gemini',
+  gemini: 'Gemini',
+  codex: 'Codex',
+  claude: 'Claude',
+  grok: 'Grok',
+  glm: '智谱',
+  kimi: 'Kimi',
+  minimax: 'MiniMax',
+  deepseek: 'DeepSeek',
+});
+const aiLabel = p => {
+  if (!p) return '';
+  const raw = String(p).trim();
+  const key = raw.toLowerCase();
+  if (AI_NAMES[key]) return AI_NAMES[key];
+  const canon = providers.canonical(key);
+  return AI_NAMES[canon] || raw;
+};
 const cut = (s, n = 28) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 const { clause } = require('./text-cut');   // (10th CartPole run) 「采用「Zoo 组 n_steps 改成 …」」 stopped mid-sentence
 const MAX_LANES = 12;
+
+const EFFORT_SHORT = Object.freeze({
+  minimal: '极低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '极高',
+  max: '极高',
+  '最低': '极低',
+  '极低': '极低',
+  '低': '低',
+  '中': '中',
+  '高': '高',
+  '很高': '极高',
+  '极高': '极高',
+  '最高': '极高',
+});
+const DIFFICULTY_WORDS = Object.freeze({
+  light: '轻', low: '轻', easy: '轻', simple: '轻', '轻': '轻', '轻度': '轻',
+  normal: '常规', medium: '常规', mid: '常规', '常规': '常规', '普通': '常规',
+  hard: '重', high: '重', heavy: '重', complex: '重', '重': '重', '重度': '重', '难': '重',
+});
+const FORK_STEP_WORDS = Object.freeze({
+  change: '改配置',
+  review: '审改动',
+  run: '跑训练',
+  analyze: '写结论',
+  critique: '挑毛病',
+  collect: '录实测',
+  decided: '已定案',
+});
+const ADJ_KINDS = new Set(['quota', 'cap', 'slot', 'budget', 'fallback']);
+
+function shortModelLabel(provider, model) {
+  if (!model || typeof model !== 'string') return '';
+  const m = model.trim();
+  if (!m) return '';
+  const canon = provider ? providers.canonical(String(provider).toLowerCase()) : '';
+  let label = '';
+  try { label = driveWords.modelLabel(canon, m) || ''; } catch { label = ''; }
+  if (!label || label === '它自己的默认模型') label = m;
+  const codex = /\b(?:gpt-[\d.]+-)?(luna|sol|astra)\b/i.exec(label) || /\b(?:gpt-[\d.]+-)?(luna|sol|astra)\b/i.exec(m);
+  if (codex) return codex[1].charAt(0).toUpperCase() + codex[1].slice(1).toLowerCase();
+  const gem = /^Gemini\s+[\d.]+\s+([A-Za-z0-9]+)/i.exec(label);
+  if (gem) return gem[1].charAt(0).toUpperCase() + gem[1].slice(1);
+  const claude = /^(?:Claude\s+)?(haiku|sonnet|opus)\b/i.exec(label);
+  if (claude) return claude[1].charAt(0).toUpperCase() + claude[1].slice(1).toLowerCase();
+  return label.replace(/^(?:zhipuai|deepseek)\//i, '');
+}
+
+function effortLabel(provider, model, effort, level) {
+  if (effort) {
+    const raw = String(effort).trim();
+    const mapped = EFFORT_SHORT[raw.toLowerCase()] || EFFORT_SHORT[raw];
+    if (mapped) return mapped;
+  }
+  if (!provider || (!model && !level)) return '';
+  const canon = providers.canonical(String(provider).toLowerCase());
+  try {
+    const s = driveWords.strengthOf(canon, model || null, { level: level || null });
+    return EFFORT_SHORT[s] || '';
+  } catch {
+    return '';
+  }
+}
+
+function difficultyLabel(difficulty, level) {
+  const raw = difficulty || level;
+  if (!raw) return '';
+  const s = String(raw).trim();
+  return DIFFICULTY_WORDS[s.toLowerCase()] || DIFFICULTY_WORDS[s] || '';
+}
+
+// Why a chapter went to another AI than planned (provider-relay.js relayed: { from, to, reason } or a sentence).
+function relayReason(relayed) {
+  if (relayed && typeof relayed === 'object') {
+    if (typeof relayed.reason === 'string' && relayed.reason.trim()) return relayed.reason.trim();
+    if (relayed.from && relayed.to) return aiLabel(relayed.from) + ' 接力至 ' + aiLabel(relayed.to);
+  }
+  return typeof relayed === 'string' ? relayed.trim() : '';
+}
+function laneMeta(src) {
+  if (!src || typeof src !== 'object') return {};
+  const out = {};
+  if (src.provider) out.provider = String(src.provider);
+  const model = typeof src.model === 'string' && src.model.trim() ? src.model.trim() : '';
+  if (model) out.model = model;
+  const ml = typeof src.modelLabel === 'string' && src.modelLabel.trim()
+    ? src.modelLabel.trim()
+    : shortModelLabel(src.provider, model);
+  if (ml) out.modelLabel = ml;
+  const eff = effortLabel(src.provider, model, src.effort, src.level);
+  if (eff) out.effort = eff;
+  const diff = difficultyLabel(src.difficulty, src.level);
+  if (diff) out.difficulty = diff;
+  if (typeof src.reason === 'string' && src.reason.trim()) out.reason = cut(src.reason, 80);
+  if (src.escalated) out.escalated = true;
+  if (src.spread || src.relayed || src.spreadFrom) out.spread = true;
+  if (src.ref && typeof src.ref === 'object') out.ref = src.ref;
+  return out;
+}
+
+function normalizeAdjustments(adjustments, throttled) {
+  const out = [];
+  const seen = new Set();
+  const push = (kind, text) => {
+    const t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!t) return;
+    const k = ADJ_KINDS.has(kind) ? kind : 'cap';
+    const key = k + ':' + t;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ kind: k, text: cut(t, 120) });
+  };
+  if (Array.isArray(adjustments)) {
+    for (const a of adjustments) {
+      if (a && typeof a === 'object' && a.text) push(a.kind, a.text);
+    }
+  }
+  const hasQuotaAdj = out.some(a => a.kind === 'quota');
+  if (throttled && !hasQuotaAdj) {
+    const rawList = Array.isArray(throttled) ? throttled
+      : throttled instanceof Set ? [...throttled]
+      : Array.isArray(throttled.providers) ? throttled.providers
+      : [];
+    const plain = [];
+    for (const item of rawList) {
+      if (typeof item === 'string' && item.trim()) {
+        plain.push(aiLabel(item));
+      } else if (item && typeof item === 'object') {
+        if (item.text || item.reason) {
+          push('quota', item.text || item.reason);
+        } else if (item.provider) {
+          const who = aiLabel(item.provider);
+          const left = Number.isFinite(item.left) ? Math.max(0, Math.round(item.left)) : null;
+          push('quota', left !== null ? who + ' 额度剩 ' + left + '%，已自动限流为单路并发' : who + ' 额度偏低，已自动限流为单路并发');
+        }
+      }
+    }
+    if (plain.length) {
+      const uniq = [...new Set(plain)];
+      push('quota', uniq.join('、') + ' 额度偏低，已自动限流为单路并发');
+    } else if (throttled === true) {
+      push('quota', '订阅额度偏低，已自动限流为单路并发');
+    }
+  }
+  return out;
+}
+
+function isThrottled(throttled, adjustments) {
+  if (throttled === true) return true;
+  if (Array.isArray(throttled) && throttled.length > 0) return true;
+  if (throttled instanceof Set && throttled.size > 0) return true;
+  if (throttled && typeof throttled === 'object' && Array.isArray(throttled.providers) && throttled.providers.length > 0) return true;
+  return Array.isArray(adjustments) && adjustments.some(a => a && a.kind === 'quota');
+}
 
 function clampCap(asked, maxParallel) {
   const cap = Number(maxParallel);
@@ -23,12 +198,13 @@ function clampCap(asked, maxParallel) {
   return { limit: asked, capReason: null };
 }
 
-function buildSwarm({ asked, maxParallel, view, workerSteps = [], running = false }) {
+function buildSwarm({ asked, maxParallel, view, workerSteps = [], running = false, throttled = null, adjustments = [] }) {
   const { limit, capReason } = clampCap(asked, maxParallel);
   const total = Number(view?.total) || 0;
   const done = Number(view?.done) || 0;
   const stage = view?.stage || 'planning';
   const scope = '开发多模块';
+  const quotaHeld = isThrottled(throttled, adjustments);
 
   if (stage === 'applied' || stage === 'finished' || stage === 'merge') {
     return {
@@ -53,6 +229,7 @@ function buildSwarm({ asked, maxParallel, view, workerSteps = [], running = fals
       label: cut(s.name || (s.module != null ? '模块 ' + (Number(s.module) + 1) : '模块'), 24),
       state: 'doing',
       detail: who ? kind + ' · ' + who : kind,
+      ...laneMeta(s),
       role: s.kind === 'review' ? 'checker' : 'worker',   // swarm-team.js: who checks and who writes
       ...(who ? { who } : {}),
       ...(s.provider ? { provider: String(s.provider) } : {}),
@@ -62,7 +239,7 @@ function buildSwarm({ asked, maxParallel, view, workerSteps = [], running = fals
   const remaining = Math.max(0, total - done);
   const idleSlots = running && active < limit ? Math.min(limit - active, Math.max(0, remaining - active)) : 0;
   for (let i = 0; i < idleSlots && lanes.length < MAX_LANES; i++) {
-    lanes.push({ label: '空闲槽位', state: 'todo', detail: '等待依赖就绪', role: 'worker' });
+    lanes.push({ label: '空闲槽位', state: 'todo', detail: quotaHeld ? '额度限流排队' : '等待依赖就绪', role: 'worker' });
   }
 
   if (total > 0 && done >= total && !active) {
@@ -75,16 +252,19 @@ function buildSwarm({ asked, maxParallel, view, workerSteps = [], running = fals
   const status = active > 0 ? 'active' : running ? 'armed' : 'idle';
   let summary;
   if (active >= 2) summary = active + ' / ' + limit + ' 路并行中' + (total ? '（已完成 ' + done + '/' + total + ' 个模块）' : '');
-  else if (active === 1) summary = remaining > 1 ? '1 / ' + limit + ' 路在跑（其余模块等依赖或合并）' : '收尾中 · 1 路在跑' + (total ? '（已完成 ' + done + '/' + total + '）' : '');
+  else if (active === 1) summary = remaining > 1
+    ? (quotaHeld ? '1 / ' + limit + ' 路在跑（其余模块因额度限流排队）' : '1 / ' + limit + ' 路在跑（其余模块等依赖或合并）')
+    : '收尾中 · 1 路在跑' + (total ? '（已完成 ' + done + '/' + total + '）' : '');
   else summary = limit + ' 路待命 · 多模块写代码时自动并行';
 
   return { asked, limit, active, done, total, status, scope, capReason, summary, lanes };
 }
 
-function writingSwarm({ asked, maxParallel, document: d, running = false }) {
+function writingSwarm({ asked, maxParallel, document: d, running = false, throttled = null, adjustments = [] }) {
   const cap = clampCap(asked, maxParallel);
   const { limit: armedLimit, capReason: armedReason } = cap;
   const busy = Boolean(running || d?.status === 'running');
+  const quotaHeld = isThrottled(throttled, adjustments);
   if (!d) {
     return {
       asked, limit: armedLimit, active: 0, done: 0, total: 0, status: 'armed', scope: '论文分章', capReason: armedReason,
@@ -114,26 +294,28 @@ function writingSwarm({ asked, maxParallel, document: d, running = false }) {
   const activeSet = new Set(busy && Array.isArray(p.active) ? p.active : []);
   const signed = sec => Boolean(sec && sec.reviewer && sec.proofIdentity);
   const lanes = sections.slice(0, MAX_LANES).map((sec, i) => {
+    const info = sec?.runInfo && typeof sec.runInfo === 'object' ? sec.runInfo : null;
+    const relayed = sec?.relayed;
     let state = 'todo';
-    let detail = isSummaryChapter(sec) ? '等前章汇总' : '排队中';
+    let detail = isSummaryChapter(sec) ? '等前章汇总' : (quotaHeld ? '额度限流排队' : '排队中');
     if (d.status === 'done' || signed(sec)) {
       state = 'done';
       detail = '已定稿';
-    } else if (activeSet.has(i)) {
+    } else if (activeSet.has(i) || (busy && !activeSet.size && i === p.index)) {
       state = 'doing';
-      detail = sec.body ? '核稿中' : '起草中';
+      const baseAction = info?.phase === 'review' ? '核稿中' : info?.phase === 'draft' ? '起草中' : (sec.body ? '核稿中' : '起草中');
+      const who = aiLabel(info?.provider);
+      detail = who ? baseAction + ' · ' + who : baseAction;
     } else if (d.status === 'waiting' && i === p.index) {
       const review = sec.proof?.decision === 'REVIEW';
       state = review ? 'wait' : 'stuck';
       detail = review ? '等你核对' : '已停下';
-    } else if (busy && !activeSet.size && i === p.index) {
-      state = 'doing';
-      detail = sec.body ? '核稿中' : '起草中';
     }
     // 核稿 is the checker's (another AI than the one who wrote the chapter), the rest the writer's
     const checking = state === 'doing' && Boolean(sec.body);
     const who = aiLabel(checking ? sec.reviewer : sec.author);
-    return { label: cut(sec.title || ('第 ' + (i + 1) + ' 章'), 22), state, detail, role: checking ? 'checker' : 'worker', ...(who ? { who } : {}) };
+    return { label: cut(sec.title || ('第 ' + (i + 1) + ' 章'), 22), state, detail, role: checking ? 'checker' : 'worker', ...(who ? { who } : {}),
+      ...laneMeta({ ...(info || {}), ...(relayed ? { spread: true } : {}), ...(!info?.reason && relayReason(relayed) ? { reason: relayReason(relayed) } : {}) }) };
   });
 
   const active = lanes.filter(l => l.state === 'doing').length;
@@ -182,9 +364,9 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
       const detail = c.chosen ? '已采用' + (/\d/.test(said) ? ' · ' + said : '') : said;
       // a plan whose branch is at 审改动 / 挑毛病 is being checked; otherwise it is being made (改配置、跑训练、写结论)
       const checking = state === 'doing' && (c.step === 'review' || c.step === 'critique');
-      const who = aiLabel(c.who);
+      const who = aiLabel(c.who || c.provider);
       return { label: cut(c.title || '候选方案', 22), state, detail: state === 'doing' && FORK_STEP[c.step] && !c.chosen ? FORK_STEP[c.step] : detail,
-        role: checking ? 'checker' : 'worker', ...(who ? { who } : {}) };
+        role: checking ? 'checker' : 'worker', ...(who ? { who } : {}), ...laneMeta(c) };
     });
     const active = isForking ? lanes.filter(l => l.state === 'doing').length : 0;
     const done = kids.filter(c => c.done).length;
@@ -312,15 +494,16 @@ function formatCost(usage) {
 // scope: the one step /swarm was said for (swarm.js SCOPES), or null. On a floor without that step nothing goes side by side.
 const SCOPE_WORDS = { modules: '开发多模块', chapters: '论文分章', forks: '研究多方案', seeds: '研究多种子' };
 const SCOPE_FLOOR = { modules: ['build'], chapters: ['writing', 'survey'], forks: ['research'], seeds: ['research'] };
-function swarmView({ template, swarm, maxParallel = null, view = null, workerSteps = [], document = null, research = null, machine = null, running = false, usage = null, scope = null }) {
+function swarmView({ template, swarm, maxParallel = null, view = null, workerSteps = [], document = null, research = null, machine = null, running = false, usage = null, scope = null, throttled = null, adjustments = null }) {
   const asked = Number(swarm);
   if (!Number.isInteger(asked) || asked < 2) return null;
+  const normalizedAdj = normalizeAdjustments(adjustments, throttled);
   let out;
   const kind = template || 'build';
   if (SCOPE_WORDS[scope] && !SCOPE_FLOOR[scope].includes(kind)) {
     out = { asked, limit: 1, active: 0, done: 0, total: 0, status: 'unsupported', scope: SCOPE_WORDS[scope],
       capReason: '只并行「' + SCOPE_WORDS[scope] + '」，这一层没有这一步', summary: '/swarm 只并行「' + SCOPE_WORDS[scope] + '」，这一层照常一件一件做', lanes: [] };
-  } else if (template === 'writing') out = writingSwarm({ asked, maxParallel, document, running });
+  } else if (template === 'writing') out = writingSwarm({ asked, maxParallel, document, running, throttled, adjustments: normalizedAdj });
   else if (template === 'research') out = researchSwarm({ asked, research, machine, running });
   else if (template === 'survey' || template === 'ops') {
     out = {
@@ -331,7 +514,7 @@ function swarmView({ template, swarm, maxParallel = null, view = null, workerSte
       lanes: [],
     };
   } else {
-    out = buildSwarm({ asked, maxParallel, view, workerSteps, running });
+    out = buildSwarm({ asked, maxParallel, view, workerSteps, running, throttled, adjustments: normalizedAdj });
   }
   if (SCOPE_WORDS[scope] && out.status !== 'unsupported') {
     out = { ...out, scope: SCOPE_WORDS[scope], only: true,
@@ -340,7 +523,11 @@ function swarmView({ template, swarm, maxParallel = null, view = null, workerSte
   const crew = team(out, kind);   // 协调者 / 执行者 / 检查者（swarm-team.js）
   if (crew) out = { ...out, team: crew };
   const cost = formatCost(usage);
-  return cost ? { ...out, cost } : out;
+  return {
+    ...out,
+    ...(normalizedAdj.length ? { adjustments: normalizedAdj } : {}),
+    ...(cost ? { cost } : {}),
+  };
 }
 
 // Compact badge copy for floor headers, folded rows, and mobile peek.
@@ -352,4 +539,4 @@ function badgeText(sv) {
   return '蜂群 ×' + sv.limit;
 }
 
-module.exports = { swarmView, badgeText, formatTokens, formatCost };
+module.exports = { swarmView, badgeText, formatTokens, formatCost, aiLabel, shortModelLabel };

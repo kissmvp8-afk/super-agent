@@ -269,6 +269,8 @@ class ResearchOffices {
   async runJob(job, prompt, folder, request, purpose, signal, step = 'plan') {
     const result = await this.runAI(job.provider, prompt, {
       model: job.model,
+      ...(['light', 'normal', 'hard'].includes(job.level) ? { level: job.level } : {}),
+      ...(job.effort ? { effort: job.effort } : {}),
       mode: 'plan',
       secret: this.secretOf(job.provider),
       signal,

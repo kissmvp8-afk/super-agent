@@ -106,11 +106,18 @@
   const levelOf = f => (f.level ? f.level + 'F' : '层');
   // the row of faces at the top: the 总管, then every floor; the one the box's @ names is ringed
   function facesHtml(floors, at) {
-    const face = (id, cls, pic, name, tone, on) => '<button type="button" class="m-face ' + cls + (on ? ' on' : '') + (tone ? ' is-' + tone : '') + '" data-face="' + esc(id)
-      + '" aria-pressed="' + on + '" aria-label="' + esc(name + (TONE_WORDS[tone] ? '，' + TONE_WORDS[tone] : '') + (id ? (on ? '，再点一下取消 @' : '，点一下 @ 这一层') : '')) + '">'
-      + '<span class="m-face-pic">' + esc(pic) + '</span><span class="m-face-name">' + esc(name) + '</span></button>';
+    const face = (id, cls, pic, name, tone, on, sv = null) => {
+      const st = sv && ['active', 'armed', 'done', 'idle', 'unsupported'].includes(sv.status) ? sv.status : (sv ? 'armed' : '');
+      const swBadge = sv && st !== 'done'
+        ? '<span class="room-face-swarm" aria-hidden="true">' + esc(st === 'active' ? sv.active + '/' + sv.limit : '×' + sv.limit) + '</span>'
+        : '';
+      const swTip = sv ? '，' + (sv.scope || '蜂群') + (sv.summary ? '：' + sv.summary : '') : '';
+      return '<button type="button" class="m-face ' + cls + (on ? ' on' : '') + (tone ? ' is-' + tone : '') + (sv ? ' has-swarm s-' + st : '') + '" data-face="' + esc(id)
+        + '" aria-pressed="' + on + '" aria-label="' + esc(name + (TONE_WORDS[tone] ? '，' + TONE_WORDS[tone] : '') + swTip + (id ? (on ? '，再点一下取消 @' : '，点一下 @ 这一层') : '')) + '">'
+        + '<span class="m-face-pic">' + esc(pic) + '</span>' + swBadge + '<span class="m-face-name">' + esc(name) + '</span></button>';
+    };
     return face('', 'coord', '总', '项目总管', 'coord', !at)
-      + roomFloors(floors).map(f => face(f.id, 't-' + (f.template || 'build'), levelOf(f), f.name, floorTone(f), at === f.id)).join('');
+      + roomFloors(floors).map(f => face(f.id, 't-' + (f.template || 'build'), levelOf(f), f.name, floorTone(f), at === f.id, f.swarm || f.steps?.swarmView || null)).join('');
   }
 
   const clock = at => { const t = new Date(at); return String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0'); };
@@ -166,32 +173,46 @@
     return '<span class="m-swarm-tag s-' + st + '">' + esc(text) + '</span>';
   }
 
+  function sceneCardSub(f) {
+    const tone = floorTone(f);
+    const sv = f.swarm || f.steps?.swarmView;
+    return sv && sv.status === 'active' ? sv.scope + ' · ' + sv.summary : (TONE_WORDS[tone] || (f.handoff || f.goal || ''));
+  }
+  function sceneLineSub(f) {
+    const sv = f.swarm || f.steps?.swarmView;
+    return sv && sv.status === 'active' ? sv.scope + ' · ' + sv.summary : (TONE_WORDS[floorTone(f)] || (list(f.rooms).length ? list(f.rooms).length + ' 条需求' : '还没有需求'));
+  }
+  function sceneRoomsHtml(f) {
+    const room = r => '<li><button type="button" class="srow" data-open="' + esc(r.id) + '"><span class="ring ' + (r.done ? 'done' : r.need ? 'ask' : r.running ? 'turning' : '') + '"></span>'
+      + '<span class="t"><b>' + esc(r.text) + '</b><span>' + esc(r.need ? r.need.words : r.words || '') + '</span></span></button></li>';
+    return list(f.rooms).slice(0, 8).map(room).join('');
+  }
+  function sceneStructKey(floors, at) {
+    const all = roomFloors(floors);
+    const { focus, why } = sceneFocus(floors, at);
+    return all.map(f => f.id).join(',') + '|' + (at || '') + '|' + why + ':' + focus.map(f => f.id).join(',');
+  }
+
   // the 现场 drawer: the floors in focus with their requests and steps (FloorSteps mounts into [data-steps]), then every floor
   function sceneHtml(floors, at) {
     const all = roomFloors(floors);
     if (!all.length) return '<p class="muted scene-empty">这个项目还没有分层。说一句想做什么，项目总管会把它放进合适的一层。</p>';
     const { focus, why } = sceneFocus(floors, at);
     const head = { at: '你 @ 的这一层', wait: '等你处理的层', work: '正在干活的层', none: '现在没有层在干活' }[why];
-    const room = r => '<li><button type="button" class="srow" data-open="' + esc(r.id) + '"><span class="ring ' + (r.done ? 'done' : r.need ? 'ask' : r.running ? 'turning' : '') + '"></span>'
-      + '<span class="t"><b>' + esc(r.text) + '</b><span>' + esc(r.need ? r.need.words : r.words || '') + '</span></span></button></li>';
     const card = f => {
-      const tone = floorTone(f);
       const sv = f.swarm || f.steps?.swarmView;
+      const roomsHtml = sceneRoomsHtml(f);
       return '<section class="sfloor t-' + esc(f.template || 'build') + (sv ? ' has-swarm s-' + esc(sv.status || 'armed') : '') + '" data-scene-floor="' + esc(f.id) + '">'
         + '<div class="sfloor-head"><span class="room-ava t-' + esc(f.template || 'build') + '" aria-hidden="true">' + esc(levelOf(f)) + '</span>'
-        + '<span class="sfloor-name"><b>' + esc(f.name) + swarmTag(f) + '</b><span>' + esc(sv && sv.status === 'active' ? sv.scope + ' · ' + sv.summary : (TONE_WORDS[tone] || (f.handoff || f.goal || ''))) + '</span></span>'
+        + '<span class="sfloor-name"><b>' + esc(f.name) + swarmTag(f) + '</b><span>' + esc(sceneCardSub(f)) + '</span></span>'
         + '<button type="button" class="sfloor-at" data-face="' + esc(f.id) + '">' + (at === f.id ? '取消 @' : '@ 它') + '</button></div>'
         + (f.goal ? '<p class="sfloor-goal">' + esc(f.goal) + '</p>' : '')
-        + (sv?.cost?.short ? '<p class="m-swarm-cost">本次消耗：' + esc(sv.cost.short) + '</p>' : '')
         + '<div class="floor-steps-slot" data-steps="' + esc(f.id) + '"></div>'
-        + (list(f.rooms).length ? '<ul class="srooms">' + list(f.rooms).slice(0, 8).map(room).join('') + '</ul>' : '')
+        + (roomsHtml ? '<ul class="srooms">' + roomsHtml + '</ul>' : '')
         + '<button type="button" class="sfloor-office" data-office="' + esc(f.id) + '">看这一层的办公室</button></section>';
     };
-    const line = f => {
-      const sv = f.swarm || f.steps?.swarmView;
-      return '<button type="button" class="sline" data-scene-go="' + esc(f.id) + '"><span class="room-ava t-' + esc(f.template || 'build') + '" aria-hidden="true">' + esc(levelOf(f)) + '</span>'
-        + '<span class="t"><b>' + esc(f.name) + swarmTag(f) + '</b><span>' + esc(sv && sv.status === 'active' ? sv.scope + ' · ' + sv.summary : (TONE_WORDS[floorTone(f)] || (list(f.rooms).length ? list(f.rooms).length + ' 条需求' : '还没有需求'))) + '</span></span>' + chevron + '</button>';
-    };
+    const line = f => '<button type="button" class="sline" data-scene-go="' + esc(f.id) + '"><span class="room-ava t-' + esc(f.template || 'build') + '" aria-hidden="true">' + esc(levelOf(f)) + '</span>'
+      + '<span class="t"><b>' + esc(f.name) + swarmTag(f) + '</b><span>' + esc(sceneLineSub(f)) + '</span></span>' + chevron + '</button>';
     const rest = all.filter(f => !focus.includes(f));
     return '<p class="scene-kicker">' + esc(head) + '</p>' + (focus.length ? focus.map(card).join('') : '<p class="muted scene-empty">各层都在等新的事。</p>')
       + (rest.length ? '<p class="scene-kicker">全部各层</p><div class="slines">' + rest.map(line).join('') + '</div>' : '');
@@ -357,7 +378,7 @@
     return { open, close, get at() { return at; }, get isOpen() { return el.classList.contains('open'); } };
   }
 
-  const api = { floorTone, roomFloors, sceneFocus, floorEntries, stageKind, labView, facesHtml, entryHtml, readerHtml, sceneHtml, scenePeek, stageHtml, sheet, TONE_WORDS };
+  const api = { floorTone, roomFloors, sceneFocus, floorEntries, stageKind, labView, facesHtml, entryHtml, readerHtml, swarmTag, sceneCardSub, sceneLineSub, sceneRoomsHtml, sceneStructKey, sceneHtml, scenePeek, stageHtml, sheet, TONE_WORDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.PhoneRoom = api;
 })();

@@ -1288,3 +1288,46 @@ class AgreementTests(unittest.TestCase):
         self.assertIn('modules/page/view.js', rescuer['prompt'])
         self.assertIn('换道要求', rescuer['prompt'])
 
+    def test_start_propagates_module_difficulty_to_level_and_finish_records_model_and_effort(self):
+        outline = json.loads(json.dumps(OUTLINE))
+        outline['modules'][0]['level'] = 'normal'
+        outline['modules'][0]['difficulty'] = 'hard'
+        clean = validate(outline)
+        approval = {'version': 1, 'digest': fingerprint(clean)}
+        self.ledger.start('diff-req', approval, outline, now=T0)
+        step = self.ledger.next('diff-req', '做记账工具', now=T0 + 1)
+        self.assertEqual(step['level'], 'hard')
+        self.assertEqual(self.ledger.state('diff-req', now=T0 + 1)['modules'][0]['level'], 'hard')
+        # finish() optionally records actual executed model & effort (e.g. after escalation)
+        self.ledger.finish('diff-req', step['step'], 'ok', output=result(), commit=COMMIT,
+                           model='opus', effort='xhigh', now=T0 + 2)
+        recorded = self.ledger.state('diff-req', now=T0 + 2)['modules'][0]['steps'][-1]
+        self.assertEqual((recorded['model'], recorded['effort']), ('opus', 'xhigh'))
+        # Invalid effort is refused; omitting model/effort remains backwards compatible
+        rev = self.ledger.next('diff-req', '做记账工具', now=T0 + 3)
+        with self.assertRaises(WorkError):
+            self.ledger.finish('diff-req', rev['step'], 'ok', output=review(), effort='ultra', now=T0 + 4)
+        self.ledger.finish('diff-req', rev['step'], 'ok', output=review(), now=T0 + 4)
+        rev_step = self.ledger.state('diff-req', now=T0 + 4)['modules'][0]['steps'][-1]
+        self.assertIsNone(rev_step['effort'])
+
+    def test_legacy_work_modules_table_migrates_check_constraint_to_allow_light(self):
+        legacy_db = Path(self.dir.name) / 'legacy.sqlite'
+        conn = sqlite3.connect(str(legacy_db))
+        conn.executescript(local_work.SCHEMA.replace(
+            "CHECK(level IN ('light', 'normal', 'hard'))",
+            "CHECK(level IN ('normal', 'hard'))",
+        ).replace(', effort TEXT', ''))
+        conn.close()
+        migrated = WorkLedger(legacy_db)
+        try:
+            migrated.db.execute(
+                'INSERT INTO work_modules (request_id, idx, name, level, write_provider, write_model, review_provider, '
+                'review_model, state, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                ('r-light', 0, '文档整理', 'light', 'claude', 'haiku', 'codex', 'gpt-6.2-sol', 'waiting', T0),
+            )
+            row = migrated.db.execute('SELECT level FROM work_modules WHERE request_id=?', ('r-light',)).fetchone()
+            self.assertEqual(row['level'], 'light')
+        finally:
+            migrated.close()
+

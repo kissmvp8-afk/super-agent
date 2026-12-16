@@ -1822,12 +1822,33 @@
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     return f || null;
   };
+  // 「− N路 +」 and 「单路」 on a swarm card (floor-steps:swarm-set): main.js swarm:set → setRequestSwarm
+  let swarmSetting = false;
+  async function setSwarmCount(request, n) {
+    if (!request || !api.setSwarm || swarmSetting) return;
+    swarmSetting = true;
+    try {
+      await api.setSwarm(request, n);
+      await loadFloors();
+    } catch (error) {
+      if (ui.error) ui.error.textContent = plainError(error);
+    } finally {
+      swarmSetting = false;
+    }
+  }
   function renderFloorSteps() {
     if (!window.FloorSteps) return;
     if (!floorStepsView) {
       floorStepsView = window.FloorSteps.mount($('floor-steps-slot'));
       // a stuck or waiting step whose request is not in the conversation: open that request's own view
       floorStepsView.el.addEventListener('floor-steps:open', e => { if (e.detail?.request) { e.preventDefault(); void openById(e.detail.request); } });
+      floorStepsView.el.addEventListener('floor-steps:swarm-set', e => {
+        const req = e.detail?.request;
+        const n = e.detail?.n;
+        if (!req || !Number.isInteger(n)) return;
+        e.preventDefault();
+        void setSwarmCount(req, n);
+      });
     }
     const f = state.project && !atHome ? pickedFloor() : null;
     const scroller = ui.chatScroll || $('chat-scroll');

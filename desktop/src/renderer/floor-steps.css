@@ -102,9 +102,10 @@
   background: color-mix(in srgb, var(--ok) 5%, var(--panel)); }
 .fsteps-swarm.s-unsupported { border-style: dashed; border-color: var(--line); background: color-mix(in srgb, var(--soft) 55%, var(--panel)); }
 
-.fs-swarm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fs-swarm-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 8px; }
 .fs-swarm-scope { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-xs); font-weight: 600;
   color: var(--text); letter-spacing: .02em; }
+.fs-swarm-right { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .fs-swarm-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--gold, var(--wait)); }
 .fsteps-swarm.s-active .fs-swarm-dot { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
   animation: fs-swarm-pulse 2s var(--ease-flow, ease-in-out) infinite; }
@@ -117,8 +118,30 @@
 .fsteps-swarm.s-done .fs-swarm-stat { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
 .fsteps-swarm.s-unsupported .fs-swarm-stat { color: var(--muted); border-color: var(--line); }
 
+.fs-swarm-ctrl { display: inline-flex; align-items: center; gap: 1px; padding: 1px 2px; border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 44%, var(--line)); background: var(--panel); }
+.fs-swarm-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px;
+  border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ink-soft, var(--text)); font: inherit;
+  font-size: var(--fs-2xs); line-height: 1; cursor: pointer;
+  transition: background-color var(--motion-fast, .18s) var(--ease, ease), color var(--motion-fast, .18s) var(--ease, ease); }
+.fs-swarm-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--gold, var(--wait)) 14%, transparent); color: var(--text); }
+.fs-swarm-btn:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 0; }
+.fs-swarm-btn:disabled { opacity: .38; cursor: default; }
+.fs-swarm-btn.is-off { margin-left: 2px; padding: 0 6px; border-left: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  border-radius: 0 var(--r-pill) var(--r-pill) 0; color: var(--muted); }
+.fs-swarm-btn.is-off:hover:not(:disabled) { color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.fs-swarm-num { padding: 0 3px; font-size: var(--fs-2xs); font-weight: 550; color: var(--text); font-variant-numeric: tabular-nums;
+  white-space: nowrap; }
+
 .fs-swarm-sub { margin: 4px 0 0; font-size: var(--fs-xs); line-height: 1.45; color: var(--ink-soft, var(--text)); overflow-wrap: anywhere; }
 .fs-swarm-cap { color: var(--muted); }
+.fs-swarm-adjs { display: grid; gap: 4px; margin-top: 6px; }
+.fs-swarm-adj { margin: 0; padding: 3px 8px; border-left: 2px solid var(--gold, var(--wait)); border-radius: 0 var(--r-xs) var(--r-xs) 0;
+  background: color-mix(in srgb, var(--gold, var(--wait)) 6%, var(--panel)); font-size: var(--fs-2xs); line-height: 1.45;
+  color: var(--ink-soft, var(--text)); overflow-wrap: anywhere; }
+.fs-swarm-adj.k-quota, .fs-swarm-adj.k-budget { border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel)); color: var(--accent); }
+
 .fs-swarm-cost { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
 .fs-cost-chip { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: var(--r-pill);
   font-size: var(--fs-2xs); line-height: 16px; font-variant-numeric: tabular-nums;
@@ -129,29 +152,57 @@
   background: color-mix(in srgb, var(--danger) 6%, var(--panel)); font-weight: 550; }
 .fs-cost-chip.k-runs { color: var(--muted); border-color: transparent; background: transparent; padding-inline: 2px; }
 
-.fs-lanes { list-style: none; margin: 7px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); gap: 5px; }
-.fs-lane { display: flex; align-items: flex-start; gap: 6px; min-width: 0; padding: 5px 7px; border-radius: var(--r-xs);
-  border: 1px solid var(--line); background: var(--panel); }
+.fs-lanes { list-style: none; margin: 7px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 5px; }
+.fs-lane { display: grid; gap: 3px; min-width: 0; padding: 6px 8px; border-radius: var(--r-xs);
+  border: 1px solid var(--line); background: var(--panel);
+  transition: border-color var(--motion-fast, .18s) var(--ease, ease), background-color var(--motion-fast, .18s) var(--ease, ease); }
 .fs-lane.st-doing { border-color: color-mix(in srgb, var(--gold, var(--wait)) 55%, var(--line));
   background: color-mix(in srgb, var(--gold, var(--wait)) 10%, var(--panel)); }
 .fs-lane.st-done { border-color: color-mix(in srgb, var(--ok) 32%, var(--line)); background: color-mix(in srgb, var(--ok) 6%, var(--panel)); }
 .fs-lane.st-wait { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
 .fs-lane.st-stuck { border-color: color-mix(in srgb, var(--danger) 42%, var(--line)); background: color-mix(in srgb, var(--danger) 6%, var(--panel)); }
 .fs-lane.st-todo { border-style: dashed; background: transparent; opacity: .82; }
+.fs-lane.has-note { cursor: pointer; }
+.fs-lane.has-note:hover { border-color: var(--gold, var(--wait)); }
+.fs-lane.has-note:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 1px; }
+.fs-lane.has-note.is-open { border-color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); }
 
-.fs-lane-dot { width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; flex: none; background: var(--muted); }
+.fs-lane-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.fs-lane-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
 .fs-lane.st-doing .fs-lane-dot { background: var(--accent); animation: fs-swarm-pulse 1.8s var(--ease-flow, ease-in-out) infinite; }
 .fs-lane.st-done .fs-lane-dot { background: var(--ok); }
 .fs-lane.st-wait .fs-lane-dot { background: var(--gold, var(--wait)); }
 .fs-lane.st-stuck .fs-lane-dot { background: var(--danger); }
 .fs-lane.st-todo .fs-lane-dot { background: transparent; border: 1.5px solid var(--muted); box-sizing: border-box; }
 
-.fs-lane-main { display: grid; min-width: 0; gap: 1px; }
-.fs-lane-name { font-size: var(--fs-xs); font-weight: 550; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-lane-name { flex: 1 1 auto; min-width: 0; font-size: var(--fs-xs); font-weight: 550; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fs-lane.st-done .fs-lane-name { color: var(--muted); }
-.fs-lane-detail { font-size: var(--fs-2xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-lane-tag { flex: none; padding: 0 5px; border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 16px;
+  font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--gold, var(--wait));
+  border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 46%, var(--line));
+  background: color-mix(in srgb, var(--gold, var(--wait)) 6%, var(--panel)); }
+
+.fs-lane-sub { display: flex; align-items: center; gap: 5px; min-width: 0; padding-left: 12px; }
+.fs-lane-detail { flex: 1 1 auto; min-width: 0; font-size: var(--fs-2xs); color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fs-lane.st-doing .fs-lane-detail { color: var(--ink-soft, var(--text)); }
 .fs-lane.st-stuck .fs-lane-detail { color: var(--danger); }
+.fs-lane-mark { flex: none; padding: 0 4px; border-radius: var(--r-xs); font-size: var(--fs-2xs); line-height: 15px; white-space: nowrap;
+  color: var(--ink-soft, var(--text)); border: 1px solid color-mix(in srgb, var(--ink-soft, var(--text)) 22%, transparent);
+  background: color-mix(in srgb, var(--ink-soft, var(--text)) 5%, transparent); }
+.fs-lane-mark.is-up { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.fs-lane-mark.is-spread { color: var(--gold, var(--wait)); border-color: color-mix(in srgb, var(--gold, var(--wait)) 42%, transparent);
+  background: color-mix(in srgb, var(--gold, var(--wait)) 7%, transparent); }
+
+.fs-lane-note { margin-top: 6px; padding: 6px 9px; border-radius: var(--r-xs);
+  border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 36%, var(--line));
+  border-left: 2px solid var(--gold, var(--wait)); background: var(--panel); display: grid; gap: 2px; }
+.fs-lane-note-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--fs-xs); color: var(--text); }
+.fs-lane-note-head b { font-weight: 600; }
+.fs-lane-note-meta { margin: 0; font-size: var(--fs-2xs); color: var(--gold, var(--wait)); font-variant-numeric: tabular-nums; }
+.fs-lane-note-reason { margin: 0; font-size: var(--fs-xs); line-height: 1.45; color: var(--ink-soft, var(--text)); overflow-wrap: anywhere; }
 
 @keyframes fs-swarm-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.86); } }
 @media (prefers-reduced-motion: reduce) { .fsteps-swarm.s-active .fs-swarm-dot, .fs-lane.st-doing .fs-lane-dot { animation: none; } }

@@ -99,11 +99,13 @@ test('light work goes to fast cheap models and hands over within that level firs
   // routine briefs are light work too, not the planner's hard model
   assert.equal(selectJob('execution', deps(['claude', 'deepseek'])).level, 'light');
   assert.equal(modelFor('claude', 'light'), 'haiku');
+  assert.equal(modelFor('codex', 'light'), 'gpt-6-luna');
   assert.equal(modelFor('kimi', 'light'), null);
-  // hand-over order for light work: cheapest fast first, Codex (no light model) last; hard work keeps its order
-  const order = relayOrder(['claude', 'codex', 'antigravity', 'deepseek'], 'light');
-  assert.equal(order.at(-1), 'codex');
-  assert.ok(order.indexOf('antigravity') < order.indexOf('claude') || order.indexOf('deepseek') < order.indexOf('claude'));
+  // hand-over order for light work: subscription fast models first (Hydrogen, Haiku, Luna), metered DeepSeek next, Kimi (no light model) last; hard work keeps its order
+  const order = relayOrder(['claude', 'codex', 'antigravity', 'deepseek', 'kimi'], 'light');
+  assert.equal(order.at(-1), 'kimi');
+  assert.equal(order[0], 'antigravity');
+  assert.ok(order.indexOf('codex') < order.indexOf('deepseek'));
   assert.deepEqual(relayOrder(['claude', 'codex'], 'hard'), ['claude', 'codex']);
 });
 

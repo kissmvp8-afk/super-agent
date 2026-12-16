@@ -1432,6 +1432,18 @@ class PhoneLink {
         this.notify('work', id);
         return { merged: Boolean(out && out.merged), synced: Boolean(out && out.synced), words: out && out.words ? String(out.words).slice(0, 300) : null };
       }
+      case 'swarm': {
+        if (!this.allowStart) throw new PhoneLinkError(403, '调整并行路数请在电脑上操作');
+        if (typeof a.setSwarm !== 'function') throw new PhoneLinkError(404, '不支持的操作');
+        const id = request();
+        const n = b.n === 'off' || b.n === 0 ? 0 : b.n;
+        if (!Number.isInteger(n) || (n !== 0 && (n < 2 || n > 6))) throw new PhoneLinkError(400, '并行路数请选 2 到 6 路，或 0 关闭并行');
+        const folder = await folderOf() || (await a.appState()).project?.folder;
+        if (!folder || (a.ownsRequest && !(await a.ownsRequest(folder, id)))) throw new PhoneLinkError(404, '这个项目里找不到这条需求');
+        const res = await a.setSwarm(folder, id, n);
+        this.notify('requests', id);
+        return { request: id, n: res && Number.isInteger(res.n) ? res.n : n };
+      }
       case 'retry':
         return workView(await scoped(a.retry, request(), index('module'), typeof b.note === 'string' ? b.note.slice(0, 1000) : ''));
       default:

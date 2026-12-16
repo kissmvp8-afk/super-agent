@@ -587,11 +587,12 @@
   const sceneSheet = PR.sheet($('scene'), { snaps: [0.5, 0.9], onSnap: () => { $('scene-peek').setAttribute('aria-expanded', 'true'); },
     onClose: () => { $('scene-peek').setAttribute('aria-expanded', 'false'); if (history.state && history.state.sheet === 'scene') { skipPop = true; history.back(); } } });
   const stepViews = new Map();   // floor id -> FloorSteps view in the drawer
+  let sceneStruct = '';          // structural key of #scene-body so dynamic updates do not rebuild FloorSteps
   const wide = () => window.matchMedia('(min-width: 820px)').matches;   // a tablet or a phone on its side: the drawer is a column
   function drawScene() {
     const peek = $('scene-peek');
     peek.hidden = !viewing || !roomFloors.length;
-    if (peek.hidden) return;
+    if (peek.hidden) { sceneStruct = ''; return; }
     const at = atNow();
     paint(peek.querySelector('span'), esc(PR.scenePeek(roomFloors, at)));
     peek.classList.toggle('waits', roomFloors.some(f => ['ask', 'stuck'].includes(PR.floorTone(f))));
@@ -599,9 +600,55 @@
     if (wide() && !$('scene').classList.contains('docked')) { $('scene').hidden = false; $('scene').classList.add('open', 'docked'); }
     if (!wide() && $('scene').classList.contains('docked')) { $('scene').classList.remove('open', 'docked'); $('scene').hidden = true; return; }
     $('scene-title').textContent = '现场';
-    if (paint($('scene-body'), PR.sceneHtml(roomFloors, at))) stepViews.clear();
+    const body = $('scene-body');
+    const nextStruct = (viewing || '') + '|' + PR.sceneStructKey(roomFloors, at);
+    if (nextStruct !== sceneStruct || !body.childElementCount) {
+      sceneStruct = nextStruct;
+      body.innerHTML = PR.sceneHtml(roomFloors, at);
+      stepViews.clear();
+    } else {
+      for (const card of body.querySelectorAll('.sfloor[data-scene-floor]')) {
+        const f = roomFloors.find(x => x.id === card.dataset.sceneFloor);
+        if (!f) continue;
+        const sv = f.swarm || f.steps?.swarmView;
+        card.className = 'sfloor t-' + (f.template || 'build') + (sv ? ' has-swarm s-' + (sv.status || 'armed') : '');
+        const titleEl = card.querySelector('.sfloor-name b');
+        if (titleEl) paint(titleEl, esc(f.name) + PR.swarmTag(f));
+        const subEl = card.querySelector('.sfloor-name > span');
+        if (subEl) subEl.textContent = PR.sceneCardSub(f);
+        const atBtn = card.querySelector('.sfloor-at');
+        if (atBtn) atBtn.textContent = at === f.id ? '取消 @' : '@ 它';
+        let goalEl = card.querySelector('.sfloor-goal');
+        if (f.goal) {
+          if (!goalEl) {
+            goalEl = document.createElement('p');
+            goalEl.className = 'sfloor-goal';
+            card.querySelector('.sfloor-head')?.after(goalEl);
+          }
+          goalEl.textContent = f.goal;
+        } else if (goalEl) goalEl.remove();
+        const roomsHtml = PR.sceneRoomsHtml(f);
+        let roomsEl = card.querySelector('.srooms');
+        if (roomsHtml) {
+          if (!roomsEl) {
+            roomsEl = document.createElement('ul');
+            roomsEl.className = 'srooms';
+            card.querySelector('.sfloor-office')?.before(roomsEl);
+          }
+          paint(roomsEl, roomsHtml);
+        } else if (roomsEl) roomsEl.remove();
+      }
+      for (const line of body.querySelectorAll('.sline[data-scene-go]')) {
+        const f = roomFloors.find(x => x.id === line.dataset.sceneGo);
+        if (!f) continue;
+        const titleEl = line.querySelector('.t b');
+        if (titleEl) paint(titleEl, esc(f.name) + PR.swarmTag(f));
+        const subEl = line.querySelector('.t > span');
+        if (subEl) subEl.textContent = PR.sceneLineSub(f);
+      }
+    }
     if (!window.FloorSteps) return;
-    for (const slot of $('scene-body').querySelectorAll('[data-steps]')) {
+    for (const slot of body.querySelectorAll('[data-steps]')) {
       const f = roomFloors.find(x => x.id === slot.dataset.steps);
       if (!f) continue;
       let view = stepViews.get(f.id);
@@ -633,6 +680,27 @@
     if (office) { officeFloor = roomFloors.find(f => f.id === office.dataset.office) || null; if (officeFloor) { sceneSheet.close(); openFloorOffice(); } return; }
     const row = t.closest('[data-open]');
     if (row) { sceneSheet.close(); openRequest(row.dataset.open); }
+  });
+  let swarmSetting = false;
+  $('scene-body').addEventListener('floor-steps:swarm-set', async event => {
+    event.preventDefault();
+    const { request, n } = event.detail || {};
+    const project = viewing;
+    if (!project || !request || !Number.isInteger(n) || n < 0 || swarmSetting) return;
+    swarmSetting = true;
+    try {
+      await api('swarm', { project, request, n }, { keep: false });
+      if (viewing === project) {
+        toast(n === 0 ? '已关闭并行，改回单路' : '已调整为 ' + n + ' 路并行');
+        await refresh();
+      }
+    } catch (error) {
+      if (viewing === project) {
+        toast(error && error.status === 403 ? '电脑端当前未开放手机调整并行路数' : (error && error.message || '调整并行路数失败'));
+      }
+    } finally {
+      swarmSetting = false;
+    }
   });
 
   // ---- the reader: a 递单, a 幕后 thread or the stage, whole, on a sheet from the bottom; pull down (or tap outside) to close ---

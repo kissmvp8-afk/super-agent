@@ -41,9 +41,9 @@ function handoff(template, data) {
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob });
     this._peekCache = new Map();
   }
   _handsOff() {
@@ -530,7 +530,7 @@ class Documents extends FloorRuns {
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
             run:pid=>{
               usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
-              return this.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
+              return this.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
               activity:{folder:s.folder,request:id,step:s.step,name:stepName},purpose:path.basename(s.folder)+' · '+s.goal.slice(0,32)+' · '+stepName})
               .then(r=>requireReport(r,'DOCUMENT_JSON',pid));
             },

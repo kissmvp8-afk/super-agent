@@ -9,6 +9,7 @@ const { randomUUID } = require('node:crypto');
 const { billingOf, rateOf } = require('./costs');
 
 const MINUTE = 60000;
+const EXPOSURE = Symbol('exposure');
 const cents = value => Math.round(value * 100);
 const money = value => '¥' + Number(value.toFixed(2));
 const maximum = (rate, ms) => Math.ceil(rate * ms / MINUTE * 100 - 1e-9) / 100;
@@ -75,8 +76,10 @@ class MonthlyBudget {
       if (c.ended == null) reserved += overlap(Math.max(c.start, now), until) / MINUTE * c.rate;
     }
     const limit = this.data.limit;
-    return { month, spent: cents(used) / 100, reserved: cents(reserved) / 100, limit,
+    const out = { month, spent: cents(used) / 100, reserved: cents(reserved) / 100, limit,
       reached: limit !== null && cents(used) >= cents(limit) };
+    out[EXPOSURE] = cents(used + reserved);
+    return out;
   }
 
   spendingByProject() {
@@ -89,7 +92,8 @@ class MonthlyBudget {
     if (this.error) return { key: null, exceeds: true, words: this.error };
     const { month, limit, spent, reserved, reached } = totals;
     const exceeds = limit !== null && (reached || cents(spent + reserved + amount) > cents(limit));
-    return { key: JSON.stringify([month, limit, exceeds]), exceeds, words: exceeds ? '本次可能超出本月 ' + money(limit) + ' 上限，仅这一次需要额外放行。' : '' };
+    const exposure = Number.isFinite(totals[EXPOSURE]) ? totals[EXPOSURE] : cents(spent + reserved);
+    return { key: JSON.stringify([month, limit, exceeds, exposure]), exceeds, words: exceeds ? '本次可能超出本月 ' + money(limit) + ' 上限，仅这一次需要额外放行。' : '' };
   }
 
   view() {

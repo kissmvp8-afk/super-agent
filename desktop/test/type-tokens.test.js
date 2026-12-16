@@ -41,14 +41,14 @@ test('corners come from the tokens; only bars, ticks and drawings keep a small l
   assert.deepEqual(bad, []);
 });
 
-test('the phone page defines every size and corner the shared drawings use', () => {
+test('the phone page defines every size, corner and shared semantic token the shared drawings use', () => {
   const page = read('mobile/index.html');
   const shared = [...page.matchAll(/href="([\w-]+\.css)"/g)].map(m => m[1]).filter(f => f !== 'style.css');
   const phone = read('mobile/style.css');
   const missing = [];
   for (const file of shared) {
     if (!fs.existsSync(path.join(SRC, 'renderer', file))) continue;
-    for (const m of read('renderer/' + file).matchAll(/var\((--(?:fs|r)-[\w-]+)\)/g))
+    for (const m of read('renderer/' + file).matchAll(/var\((--(?:fs|r)-[\w-]+|--gold|--font-mono|--glass-strong)\b/g))
       if (!new RegExp(m[1] + ':').test(phone) && !missing.includes(file + ' ' + m[1])) missing.push(file + ' ' + m[1]);
   }
   assert.deepEqual(missing, []);

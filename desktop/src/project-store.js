@@ -505,6 +505,45 @@ class ProjectStore {
     return Object.hasOwn(p.pastRouteChoices, message) ? { routeAnswered: p.pastRouteChoices[message] } : null;
   }
 
+  setSwarmPending(folder, messageId, entry) {
+    const p = this.projects[folder];
+    if (!p || typeof messageId !== 'string' || !messageId) return null;
+    this._refreshMessages(folder);
+    const msg = p.messages.find(m => m.kind === 'route-ask' && m.routeAsk?.message === messageId)
+      || p.messages.find(m => m.id === messageId);
+    if (!msg) return null;
+    if (entry === null) {
+      if (msg.swarmPending) {
+        delete msg.swarmPending;
+        this.save();
+      }
+      return null;
+    }
+    const n = Number(entry?.n);
+    if (!Number.isInteger(n) || n < 2 || n > 6) return null;
+    const note = typeof entry?.note === 'string' && entry.note.trim() ? clean(entry.note, 120) : null;
+    const at = Number.isFinite(entry?.at) ? entry.at : this.now();
+    msg.swarmPending = { n, ...(note ? { note } : {}), at };
+    this.save();
+    return { ...msg.swarmPending };
+  }
+
+  takeSwarmPending(folder, messageIds, { clear = true } = {}) {
+    const p = this.projects[folder];
+    if (!p) return null;
+    this._refreshMessages(folder);
+    const ids = new Set((Array.isArray(messageIds) ? messageIds : [messageIds]).filter(x => typeof x === 'string' && x));
+    if (!ids.size) return null;
+    const msg = p.messages.find(m => m.swarmPending && (ids.has(m.id) || (m.routeAsk?.message && ids.has(m.routeAsk.message))));
+    if (!msg) return null;
+    const found = { ...msg.swarmPending };
+    if (clear) {
+      delete msg.swarmPending;
+      this.save();
+    }
+    return found;
+  }
+
   // An offer the assistant made (拆楼, 托管调高, which floor to add) was answered by its button: the button goes, the words stay.
   markAction(folder, messageId, done) {
     const msg = this._ensure(folder).messages.find(m => m.id === messageId && m.action);

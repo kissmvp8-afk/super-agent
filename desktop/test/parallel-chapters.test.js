@@ -97,3 +97,223 @@ test('floor steps show each chapter being written and lead with one in progress'
   assert.equal(s.steps[1].progressLabel, '核稿');
   assert.equal(s.steps[2].progressLabel, '起草定稿');
 });
+
+test('a single chapter REVIEW or failure does not short-circuit remaining wave-1 chapters and keeps wave-2 summary blocked', async () => {
+  const t = setup({
+    chapters: ['摘要', '引言', '方法', '实验', '讨论'],
+    swarm: 2,
+    // Index 1 includes an unsupported comparison claim -> proof.decision === 'REVIEW' in watch mode
+    draft: (i) => (i === 1 ? '实验表明本方法显著优于所有基线方案，带来显著突破。' + BODY : BODY),
+  });
+  t.engine.handsOff = () => 'watch';
+  await assert.rejects(paperWork.advance(t.engine, t.s, new AbortController().signal));
+  assert.equal(t.s.paper.index, 1, 'points at the chapter that needs review');
+  assert.equal(t.s.paper.sections[1].proof?.decision, 'REVIEW');
+  // Even with swarm=2 and 4 body chapters, healthy chapters 2, 3, 4 all ran to completion
+  for (const idx of [2, 3, 4]) {
+    assert.ok(t.s.paper.sections[idx].reviewer && t.s.paper.sections[idx].proofIdentity, `chapter ${idx} finished despite sibling REVIEW`);
+  }
+  // Wave-2 summary chapter (index 0) must not start when wave-1 is incomplete
+  assert.equal(t.log.some((e) => e.i === 0), false, 'summary chapter did not start');
+});
+
+test('mid-run /swarm off shrinks concurrency dynamically before pulling next queued chapters', async () => {
+  let swarm = 3;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-chapters-shrink-'));
+  let activeDrafts = 0, peakBeforeOff = 0, peakAfterOff = 0;
+  let turnedOff = false;
+  let offSettled = false;
+  let initialInFlight = new Set();
+  const engine = {
+    handsOff: () => 'easy',
+    maxParallelFor: () => null,
+    swarmFor: () => swarm,
+    paperEvidence: async () => ({
+      sources: ['论文A'], texts: { S1: '在仿真中固定起始速度后测量制动距离。' },
+      facts: { F1: '第 1 轮在受控条件下测得刹车距离为 0.42 米' }, factInfo: { F1: { key: 'brake_distance', scope: '受控条件' } },
+      experiments: [], registers: [],
+    }),
+    context: () => '', manager: { context: () => '' }, save() {}, publish: async () => {},
+    paperRoot: path.join(dir, 'papers'),
+    who: (author) => ({ maker: 'a', checker: author === 'a' ? 'b' : 'a' }),
+    runAI: async (_pid, _prompt, opts) => {
+      const [iStr, kind] = opts.activity.step.split('-');
+      const i = Number(iStr);
+      activeDrafts++;
+      if (!turnedOff) {
+        initialInFlight.add(i);
+        peakBeforeOff = Math.max(peakBeforeOff, activeDrafts);
+        if (activeDrafts >= 3) {
+          turnedOff = true;
+          swarm = null;   // simulate /swarm off
+        }
+      } else if (!initialInFlight.has(i)) {
+        offSettled = true;
+        peakAfterOff = Math.max(peakAfterOff, activeDrafts);
+      }
+      await new Promise((r) => setTimeout(r, 25));
+      activeDrafts--;
+      return kind === 'review' ? reply(REVIEW) : reply({ body: BODY });
+    },
+  };
+  const chapters = ['引言', '背景', '方法', '实验', '讨论'];
+  const s = {
+    goal: '制动研究', folder: dir, request: 'w1',
+    paper: { format: 'markdown', sections: chapters.map((title) => ({ title, attempt: 0 })), index: 0, chapters },
+  };
+  await paperWork.advance(engine, s, new AbortController().signal);
+  assert.equal(s.status, 'done');
+  assert.equal(peakBeforeOff, 3, 'started 3 chapters concurrently');
+  assert.equal(offSettled, true, 'remaining queued chapters ran after /swarm off');
+  assert.equal(peakAfterOff, 1, 'remaining chapters ran 1 at a time after /swarm off');
+});
+
+test('waitingForTicket is preserved and saved when a sibling chapter throws concurrently', async () => {
+  let hasWaitingTicket = false;
+  let savedWaiting = false;
+  const t = setup({ chapters: ['引言', '方法'], swarm: 2 });
+  t.engine.manager = {
+    context: () => '',
+    waitingTickets: () => hasWaitingTicket,
+    ticket: async () => { hasWaitingTicket = true; },
+  };
+  t.engine.save = (doc) => { if (doc.waitingForTicket) savedWaiting = true; };
+  t.engine.runAI = async (_pid, _prompt, opts) => {
+    const [iStr, kind] = opts.activity.step.split('-');
+    const i = Number(iStr);
+    await new Promise((r) => setTimeout(r, i === 0 ? 10 : 30));
+    if (i === 0 && kind === 'draft') {
+      return reply({ body: BODY, tickets: [{ kind: 'literature', text: '补文献' }] });
+    }
+    if (i === 1) throw new Error('兄弟章生成中断');
+    return reply(REVIEW);
+  };
+  await assert.rejects(paperWork.advance(t.engine, t.s, new AbortController().signal), /兄弟章生成中断/);
+  assert.equal(t.s.waitingForTicket, true, 'waitingForTicket must not be swallowed by sibling error');
+  assert.equal(savedWaiting, true, 'waitingForTicket was persisted via engine.save');
+});
+
+test('Documents accepts pickChapterJob; chapterRound passes level/effort, records runInfo, and auto-escalates retried drafts', async () => {
+  const { Documents } = require('../src/documents');
+  const { swarmView } = require('../src/swarm-view');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-pick-'));
+  const picker = () => null;
+  const docs = new Documents({ dir: tmpDir, pickChapterJob: picker });
+  assert.equal(docs.pickChapterJob, picker);
+
+  // 1) Explicit pickChapterJob routing + runInfo + swarmView alignment
+  const t = setup({ chapters: ['引言', '方法'], swarm: 2 });
+  const pickCalls = [];
+  const runOpts = [];
+  let liveSnapshot = null;
+  t.engine.pickChapterJob = (ctx) => {
+    pickCalls.push(ctx);
+    if (ctx.phase === 'draft' && ctx.section.title === '方法') {
+      return { provider: 'claude', model: 'claude-opus-4-6', level: 'hard', effort: 'high', difficulty: '重', reason: '核心方法章', spreadFrom: 'codex' };
+    }
+    if (ctx.phase === 'draft') {
+      return { provider: 'codex', model: 'gpt-6.2-sol', level: 'normal', effort: 'medium', difficulty: '常规', reason: '常规引言章' };
+    }
+    return { provider: ctx.exclude.includes('claude') ? 'antigravity' : 'claude', model: 'gemini-4-neon', level: 'hard', effort: 'high', difficulty: '重', reason: '独立核稿' };
+  };
+  const origRun = t.engine.runAI;
+  t.engine.runAI = async (pid, prompt, opts) => {
+    runOpts.push({ pid, step: opts.activity.step, level: opts.level, effort: opts.effort, model: opts.model });
+    if (opts.activity.step === '1-draft' && !liveSnapshot) {
+      liveSnapshot = structuredClone(t.s);
+      liveSnapshot.status = 'running';
+    }
+    return origRun(pid, prompt, opts);
+  };
+  await paperWork.advance(t.engine, t.s, new AbortController().signal);
+  assert.equal(t.s.status, 'done');
+  const methodDraftOpt = runOpts.find((o) => o.step === '1-draft');
+  assert.equal(methodDraftOpt.pid, 'claude');
+  assert.equal(methodDraftOpt.level, 'hard');
+  assert.equal(methodDraftOpt.effort, 'high');
+  assert.equal(methodDraftOpt.model, 'claude-opus-4-6');
+  assert.equal(liveSnapshot.paper.sections[1].runInfo.phase, 'draft');
+  assert.equal(liveSnapshot.paper.sections[1].runInfo.spread, true);
+  assert.equal(liveSnapshot.paper.sections[1].runInfo.difficulty, '重');
+  const sv = swarmView({ template: 'writing', swarm: 2, document: liveSnapshot, running: true });
+  const methodLane = sv.lanes[1];
+  assert.equal(methodLane.provider, 'claude');
+  assert.equal(methodLane.difficulty, '重');
+  assert.equal(methodLane.effort, '高');
+  assert.equal(methodLane.spread, true);
+  assert.match(methodLane.reason, /核心方法章/);
+  assert.ok(pickCalls.some((c) => c.phase === 'review' && c.exclude.includes('claude')));
+
+  // 2) Auto-escalation on retried draft (attempt >= 2) even without pickChapterJob
+  const retry = setup({ chapters: ['引言'], swarm: 1 });
+  const retryOpts = [];
+  let draftCount = 0;
+  let reviewCount = 0;
+  retry.engine.runAI = async (pid, _prompt, opts) => {
+    const [, kind] = opts.activity.step.split('-');
+    retryOpts.push({ kind, level: opts.level });
+    if (kind === 'draft') {
+      draftCount++;
+      return reply({ body: draftCount === 1 ? BODY : '在仿真中固定起始速度后测量制动距离[[S1]]。' });
+    }
+    reviewCount++;
+    if (reviewCount === 1) return reply({ pass: false, note: '请补充论证', sourceChecks: REVIEW.sourceChecks, expertChecks: [] });
+    return reply(REVIEW);
+  };
+  await paperWork.advance(retry.engine, retry.s, new AbortController().signal);
+  assert.equal(retry.s.status, 'done');
+  const drafts = retryOpts.filter((o) => o.kind === 'draft');
+  assert.equal(drafts.length, 2);
+  assert.equal(drafts[0].level, undefined);
+  assert.equal(drafts[1].level, 'hard', 'second draft auto-escalates to hard');
+  assert.equal(retry.s.paper.sections[0].runInfo.escalated, true);
+});
+
+test('with real FloorOrders, chapters draft concurrently without being downgraded to runner/light', async () => {
+  const { FloorOrders } = require('../src/floor-orders');
+  const t = setup({ chapters: ['引言', '方法'], swarm: 2 });
+  const floor = { id: 'f-writing', requests: ['w1'], orders: {} };
+  const floors = { floorOf: (_folder, req) => (req === 'w1' ? floor : null), save() {} };
+  const offices = {
+    job: () => ({ provider: 'deepseek', model: 'deepseek-flash', level: 'light' }),
+    draft: async () => ({
+      text: '<<<OFFICE_ORDER_JSON\n{"steps":[{"action":"起草本章","result":"正文"}],"files":[]}\nOFFICE_ORDER_JSON>>>',
+      job: { provider: 'claude', model: 'claude-opus-4-6' },
+    }),
+  };
+  t.engine.manager = {
+    context: () => '',
+    orders: new FloorOrders({ floors, offices, changed() {} }),
+  };
+  t.engine.pickChapterJob = ({ section, phase, exclude }) => {
+    if (phase === 'draft' && section.title === '方法') {
+      return { provider: 'claude', model: 'claude-opus-4-6', level: 'hard', effort: 'high', difficulty: '重', reason: '核心方法章' };
+    }
+    if (phase === 'draft') {
+      return { provider: 'codex', model: 'gpt-6.2-sol', level: 'normal', effort: 'medium', difficulty: '常规', reason: '常规引言章' };
+    }
+    return { provider: exclude.includes('claude') ? 'antigravity' : 'claude', model: 'gemini-4-neon', level: 'hard', effort: 'high', difficulty: '重', reason: '独立复核' };
+  };
+  let draftInFlight = 0, draftPeak = 0;
+  const seenDrafts = [];
+  t.engine.runAI = async (pid, _prompt, opts) => {
+    const [iStr, kind] = opts.activity.step.split('-');
+    if (kind === 'draft') {
+      draftInFlight++;
+      draftPeak = Math.max(draftPeak, draftInFlight);
+      seenDrafts.push({ i: Number(iStr), pid, model: opts.model, level: opts.level, effort: opts.effort });
+    }
+    await new Promise((r) => setTimeout(r, 30));
+    if (kind === 'draft') draftInFlight--;
+    return kind === 'review' ? reply(REVIEW) : reply({ body: BODY });
+  };
+  await paperWork.advance(t.engine, t.s, new AbortController().signal);
+  assert.equal(t.s.status, 'done');
+  assert.equal(draftPeak, 2, 'real FloorOrders allows concurrent per-chapter drafting');
+  assert.equal(seenDrafts.some((d) => d.pid === 'deepseek' || d.level === 'light'), false, 'never downgraded to runner/light');
+  const intro = seenDrafts.find((d) => d.i === 0);
+  const method = seenDrafts.find((d) => d.i === 1);
+  assert.deepEqual({ pid: intro.pid, model: intro.model, level: intro.level, effort: intro.effort }, { pid: 'codex', model: 'gpt-6.2-sol', level: 'normal', effort: 'medium' });
+  assert.deepEqual({ pid: method.pid, model: method.model, level: method.level, effort: method.effort }, { pid: 'claude', model: 'claude-opus-4-6', level: 'hard', effort: 'high' });
+});
+
