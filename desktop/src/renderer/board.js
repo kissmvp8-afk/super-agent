@@ -233,7 +233,7 @@
   const COLS = [['done', '做完了'], ['now', '正在干活'], ['wait', '等你拍板'], ['todo', '还要做']];
   const levelOf = s => (s < 0.6 ? 'far' : s >= 1.25 ? 'near' : 'mid');
   // how tall a card or a lane comes out: its name, who and how far, the one-line summary of its split, its own setting
-  const cardH = st => 18 + 18 * (1 + (st.who || (st.state === 'doing' && st.progressLabel) ? 1 : 0) + (Array.isArray(st.tree) && st.tree.length ? 1 : 0) + (st.tag ? 1 : 0))
+  const cardH = st => 14 + 16 * (1 + (st.who || (st.state === 'doing' && st.progressLabel) ? 1 : 0) + (Array.isArray(st.tree) && st.tree.length ? 1 : 0) + (st.tag ? 1 : 0))
     + (Array.isArray(st.tree) && st.tree.length ? 8 : 0);
   const colOf = st => (st.state === 'done' ? 'done' : st.state === 'doing' ? 'now' : st.state === 'wait' || st.state === 'stuck' ? 'wait' : 'todo');
   // what the whole project is at, counted once for the numbers on top
@@ -241,7 +241,12 @@
     const steps = list.flatMap(f => f.steps.steps);
     const working = list.filter(f => f.steps.steps.some(s => s.state === 'doing')).length;
     const lanes = list.flatMap(f => f.steps.steps.filter(s => s.lane > 0));
-    return { working, floors: list.length, lanes: lanes.filter(s => s.state === 'doing').length, swarmLanes: lanes.length,
+    const others = list.flatMap(f => (Array.isArray(f.steps.swarmList) ? f.steps.swarmList : []).filter(x => !x.current && x.live && Array.isArray(x.lanes)));
+    const swarms = list.reduce((k, f) => k + (f.steps.steps.some(s => s.lane > 0) ? 1 : 0), 0) + others.length;
+    // 在跑的路数和每组蜂群头上写的「3 / 4 路在跑」是同一个数（蜂群自己报的），不是数在做的步骤
+    const running = list.reduce((k, f) => k + (f.steps.swarmLive && Array.isArray(f.steps.swarmRun) ? f.steps.swarmRun[0] || 0 : f.steps.steps.filter(s => s.lane > 0 && s.state === 'doing').length), 0);
+    return { working, floors: list.length, swarms, lanes: running + others.reduce((k, x) => k + (Array.isArray(x.run) ? x.run[0] || 0 : x.lanes.filter(l => l.state === 'doing').length), 0),
+      swarmLanes: lanes.length + others.reduce((k, x) => k + x.lanes.length, 0),
       wait: steps.filter(s => s.state === 'wait' || s.state === 'stuck').length, left: steps.filter(s => s.state !== 'done').length,
       done: steps.filter(s => s.state === 'done').length, total: steps.length,
       waitOn: (steps.find(s => s.state === 'wait' || s.state === 'stuck') || {}).name || '' };
@@ -275,7 +280,11 @@
       const swarmOn = steps.some(s => s.lane > 0 && LIVE.has(s.state));
       const col = { done: [], now: [], wait: [], todo: [] }, swarm = [];
       steps.forEach((st, i) => { if (st.lane > 0 && swarmOn) swarm.push([st, i]); else col[colOf(st)].push([st, i]); });
-      return { f, steps, col, swarm, more: f.steps.steps.length - steps.length };
+      // the floor's other swarms that are running (each /swarm request is its own swarm, with its own lanes)
+      const list = Array.isArray(f.steps.swarmList) ? f.steps.swarmList : [];
+      const others = list.filter(x => !x.current && x.live && Array.isArray(x.lanes) && x.lanes.length);
+      return { f, steps, col, swarm, others, many: (swarm.length ? 1 : 0) + others.length, current: list.find(x => x.current) || null,
+        more: f.steps.steps.length - steps.length };
     });
     const widthOf = c => (c === 'now' && near ? LANE.nearNow : LANE.W[c]);
     const present = COLS.filter(([c]) => sorted.some(r => r.col[c].length || (c === 'now' && r.swarm.length) || (c === 'todo' && r.more > 0)));
@@ -286,7 +295,7 @@
     const all = list.flatMap(f => f.steps.steps);
     const labels = present.map(([c, text]) => ({ col: c, x: colX[c], w: widthOf(c), text, n: all.filter(s => colOf(s) === c).length }));
     let y = topY + LANE.labelH;
-    for (const { f, steps, col, swarm, more } of sorted) {
+    for (const { f, steps, col, swarm, others, many, current, more } of sorted) {
       const top = y + LANE.rowPad, placed = [], extra = [];
       const leafOf = (st, i, c, cx, cy, w, h, more2 = {}) => {
         const lkey = 'f:' + f.id + '|' + (st.part || st.name);
@@ -336,22 +345,33 @@
         if (!colX[c]) continue;
         const w = widthOf(c);
         let yy = top;
-        if (c === 'now' && swarm.length) {   // the swarm: one frame, a cell per lane
+        // 蜂群：一个蜂群一组，一路一行；一层几个蜂群就叠几组（在看的这条在前），各自写明是哪一条、几路在跑
+        const group = (n, title, scope, live, run, rows) => {
           const t0 = yy;
           yy += LANE.bandTop;
           const cw = w - LANE.bandPad * 2, cx = colX[c] + LANE.bandPad;
-          const cells = [];
+          rows(cx, cw);
+          yy += LANE.bandPad;
+          bands.push({ id: 'b:' + f.id + ':' + n, x: colX[c], y: t0, w, h: yy - t0, lanes: 0, live, scope, run, roles: [], floor: f, flat: true,
+            index: n, count: many, title });
+          yy += 12;
+        };
+        if (c === 'now' && swarm.length) group(0, current?.title || '', f.steps.swarmScope || '', Boolean(f.steps.swarmLive), f.steps.swarmRun || null, (cx, cw) => {
           for (const [st, i] of swarm) {
-            const h = cardH(st) + 6;
-            const leaf = leafOf(st, i, colOf(st), cx, yy + h / 2, cw, h - 6, { cell: true });
-            cells.push(leaf);
+            const h = cardH(st) + 4;
+            const leaf = leafOf(st, i, colOf(st), cx, yy + h / 2, cw, h - 4, { cell: true });
             yy = hang(leaf, cx, cw, yy + h);
           }
-          yy += LANE.bandPad;
-          bands.push({ id: 'b:' + f.id, x: colX[c], y: t0, w, h: yy - t0, lanes: swarm.length, live: Boolean(f.steps.swarmLive), scope: f.steps.swarmScope || '',
-            run: f.steps.swarmRun || null, roles: Array.isArray(f.steps.swarmRoles) ? f.steps.swarmRoles : [], floor: f, flat: true });
-          yy += 8;
-        }
+        });
+        if (c === 'now') others.forEach((sw, k) => group(k + 1, sw.title, sw.scope, true, sw.run, (cx, cw) => {
+          for (const l of sw.lanes.filter(x => x.label !== '空闲槽位')) {
+            const r = { key: 'sw:' + f.id + ':' + (sw.request || k) + '|' + l.key, depth: 1, node: l, parent: 'f:' + f.id, open: false, kids: 0 };
+            const h = 14 + 16 * (l.who || l.detail ? 2 : 1) + 4;
+            const n = subNode(r, { id: 'f:' + f.id }, cx, yy + h / 2, cw, f, { name: l.label, state: l.state });
+            extra.push({ ...n, h: h - 4, lane: true, cell: true, col: colOf(l) });
+            yy += h;
+          }
+        }));
         for (const [st, i] of col[c]) {
           const h = cardH(st) + 10;
           const leaf = leafOf(st, i, c, colX[c], yy + h / 2, w, h - 8);
@@ -363,7 +383,7 @@
       const state = toneOf(f.steps.steps), hy = top + LANE.headH / 2;
       rows.push({ y, h, floor: f });
       nodes.push({ id: 'f:' + f.id, key: 'f:' + f.id, parent: 'root', kind: 'floor', x: headX, y: hy, w: LANE.headW, state, floor: f, column: true,
-        done: f.steps.steps.filter(s => s.state === 'done').length, total: f.steps.steps.length, ...(swarm.length ? { swarm: swarm.length } : {}) });
+        done: f.steps.steps.filter(s => s.state === 'done').length, total: f.steps.steps.length, ...(swarm.length ? { swarm: swarm.length } : {}), ...(many > 1 ? { swarms: many } : {}) });
       // the thread the row is read along: from the floor to its last column, done part drawn solid
       edges.push({ d: 'M' + (headX + LANE.headW) + ' ' + hy + ' H' + (width - LANE.pad), state: 'todo', rail: true });
       if (colX.done && col.done.length) edges.push({ d: 'M' + (headX + LANE.headW) + ' ' + hy + ' H' + colX.done, state: 'done', rail: true });
@@ -598,6 +618,22 @@
         z.dataset.floor = 'f:' + band.floor.id;
         z.style.left = band.x + 'px'; z.style.top = band.y + 'px'; z.style.width = band.w + 'px'; z.style.height = band.h + 'px';
         const [on, cap] = band.run || [0, 0];
+        if (band.flat) {   // 横向泳道里的一组：左边「蜂群 ①「是哪一条」· 怎么分」，右边一排小格「3 / 4 路在跑」
+          const head = el('span', 'wb-swarm-head');
+          const name = el('span', 'wb-swarm-name');
+          name.append(el('b', null, '蜂群' + (band.count > 1 ? ' ' + '①②③④⑤⑥'[band.index] : '')), ...(band.title ? [el('span', 'wb-swarm-title', '「' + band.title + '」')] : []),
+            ...(band.scope ? [el('span', 'wb-swarm-scope', band.scope)] : []));
+          const run = el('span', 'wb-swarm-run');
+          const pips = el('span', 'wb-swarm-pips');
+          for (let i = 0; i < Math.min(cap, 8); i++) pips.append(el('i', i < on ? 'on' : ''));
+          run.append(pips, el('span', null, band.live && cap ? on + ' / ' + cap + ' 路在跑' : '待命'));
+          head.append(name, run);
+          z.append(head);
+          z.classList.add('is-flat');
+          z.title = (band.title ? '「' + band.title + '」' : '这条需求') + '的蜂群' + (cap ? '，最多 ' + cap + ' 路同时' : '') + '；一路一行，亮着的在跑';
+          box.append(z);
+          continue;
+        }
         z.append(el('span', 'wb-band-tag', '蜂群' + (band.scope ? ' · ' + band.scope : '') + ' · ' + (band.live && cap ? on + ' / ' + cap + ' 路同时在跑' : cap ? cap + ' 路待命' : band.lanes + ' 项')));
         // 蜂群分工（swarm-team.js）：框右上角一排小头像，协调者在前（听本层的），再是执行者、检查者
         const crewOf = teamOf(band.floor);
@@ -625,7 +661,7 @@
       strip.style.left = LANE.pad + 'px'; strip.style.top = LANE.pad + 'px'; strip.style.width = (lay.width - LANE.pad * 2) + 'px';
       const items = [
         ['doing', t.working, '层在干活', t.floors > 1 ? '共 ' + t.floors + ' 层' : ''],
-        ...(t.swarmLanes ? [['swarm', t.lanes, '路蜂群在跑', '共 ' + t.swarmLanes + ' 路']] : []),
+        ...(t.swarmLanes ? [['swarm', t.lanes, '路蜂群在跑', (t.swarms > 1 ? t.swarms + ' 个蜂群 · ' : '') + '共 ' + t.swarmLanes + ' 路']] : []),
         ['wait', t.wait, '件等你', t.wait ? t.waitOn + (t.wait > 1 ? ' 等' : '') : '没有要你管的'],
         ['todo', t.left, '步还没做完', '已做完 ' + t.done + ' / ' + t.total],
       ];
@@ -657,14 +693,18 @@
           bar.style.setProperty('--p', String(n.total ? n.done / n.total : 0));
           b.append(bar);
         }
-        if (n.floor.steps.swarmShort) b.append(el('span', 'wb-node-swarm' + (n.floor.steps.swarmLive ? ' live' : ''), n.floor.steps.swarmShort));
-        if (swarmsOf(n.floor).length > 1) b.append(el('span', 'wb-node-swarm', '共 ' + swarmsOf(n.floor).length + ' 个蜂群，各有协调者'));
+        if (n.swarms > 1) b.append(el('span', 'wb-node-swarm many live', n.swarms + ' 个蜂群在跑'));   // 横向泳道：一层几个蜂群，各自在「正在干活」里一组
+        else {
+          if (n.floor.steps.swarmShort) b.append(el('span', 'wb-node-swarm' + (n.floor.steps.swarmLive ? ' live' : ''), n.floor.steps.swarmShort));
+          if (swarmsOf(n.floor).length > 1) b.append(el('span', 'wb-node-swarm', '共 ' + swarmsOf(n.floor).length + ' 个蜂群，各有协调者'));
+        }
         if (n.floor.steps.swarmShort && !mapHasBand(n.floor)) {   // no 蜂群框 to carry the avatars: they go on the floor
           const crew = teamOf(n.floor);
           if (crew.length) { const row = el('span', 'wb-node-team'); for (const m of crew.slice(0, 8)) row.append(avatar(m)); b.append(row); }
         }
       } else if (n.kind === 'sub') {
         const x = n.node;
+        if (n.cell) b.classList.add('is-cell', 'c-' + n.col);
         b.classList.add('d-' + n.depth);
         if (n.best) b.classList.add('is-best');
         if (n.kids) b.append(fold(n.key, n.open, n.kids));

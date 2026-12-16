@@ -191,7 +191,7 @@ test('the main area reads across: four numbers on top, a row per floor from done
   ];
   assert.equal(Board.levelOf(0.4), 'far'); assert.equal(Board.levelOf(0.9), 'mid'); assert.equal(Board.levelOf(1.4), 'near');
   const mid = Board.laneLayout(floors, {}, { level: 'mid' });
-  assert.deepEqual({ ...mid.tally, waitOn: undefined }, { working: 2, floors: 2, lanes: 1, swarmLanes: 2, wait: 2, left: 8, done: 4, total: 12, waitOn: undefined });
+  assert.deepEqual({ ...mid.tally, waitOn: undefined }, { working: 2, floors: 2, swarms: 1, lanes: 1, swarmLanes: 2, wait: 2, left: 8, done: 4, total: 12, waitOn: undefined });
   assert.deepEqual(mid.labels.map(l => l.text), ['做完了', '正在干活', '等你拍板', '还要做']);
   const x = c => mid.labels.find(l => l.col === c).x;
   assert.ok(x('done') < x('now') && x('now') < x('wait') && x('wait') < x('todo'), 'left to right in the order of the work');
@@ -214,4 +214,20 @@ test('the main area reads across: four numbers on top, a row per floor from done
   // the steps keep the order of the work in the page (the chat's list, the e2e tests read them in order)
   const order = mid.nodes.filter(n => n.kind === 'leaf' && n.floor.id === 'r').map(n => Number(n.id.split(':')[2]));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
+
+// 2026-12-16 用户：「蜂群显示 4/4，但如果一层有多个蜂群在跑怎么办」
+test('a floor with several swarms running shows each as its own group, named, with its own lanes, the one on hand first', () => {
+  const floors = [{ id: 'r', name: '2F 研究层', template: 'research', steps: { swarmLive: true, swarmRun: [2, 2], swarmScope: '多方案分叉',
+    swarmList: [{ request: 'a', title: '刹车距离', current: true, live: true, run: [2, 2], scope: '多方案分叉', lanes: null },
+      { request: 'b', title: '能耗', current: false, live: true, run: [1, 3], scope: '多种子', lanes: [{ key: '0', label: '种子 1', state: 'doing' }, { key: '1', label: '种子 2', state: 'todo' }, { key: '2', label: '空闲槽位', state: 'todo' }] },
+      { request: 'c', title: '旧的', current: false, live: false, run: [0, 2], lanes: [{ key: '0', label: 'x', state: 'done' }] }],
+    steps: [{ name: '试 A', state: 'doing', lane: 1 }, { name: '试 B', state: 'doing', lane: 2 }, { name: '挑最好的', state: 'todo' }] } }];
+  const lay = Board.laneLayout(floors, {}, { level: 'mid' });
+  assert.deepEqual(lay.bands.map(b => [b.index, b.title, b.run]), [[0, '刹车距离', [2, 2]], [1, '能耗', [1, 3]]], 'two groups; the finished swarm takes no room');
+  assert.ok(lay.bands[1].y >= lay.bands[0].y + lay.bands[0].h, 'stacked, not on top of each other');
+  const other = lay.nodes.filter(n => n.kind === 'sub' && n.cell).map(n => n.node.label);
+  assert.deepEqual(other, ['种子 1', '种子 2'], 'the other swarm\'s lanes, without the idle slot');
+  assert.equal(lay.tally.swarms, 2);
+  assert.equal(lay.tally.lanes, 3, 'lanes running across both swarms');
 });

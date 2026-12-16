@@ -411,3 +411,52 @@
   .wb-map.is-lanes .wb-node.k-leaf.c-now.doing .wb-node-dot { animation: wb-breathe var(--motion-tide) var(--ease-flow) infinite; }
   @keyframes wb-breathe { 50% { transform: scale(1.35); opacity: .6; } }
 }
+
+/* 泳道第二版（2026-12-16 用户：「可以更精美一点，去看看前端设计师」）。按愚公前端设计师：风格锁定「古典、端庄、大气、克制」，只用令牌；
+   不套卡片（去掉 行框 → 蜂群框 → 格子卡 三层套框），层次靠留白、细线和字的大小；颜色只表状态：在跑 --wait、等你 --accent、做完 --ok。 */
+.wb-row { background: transparent; border-radius: 0; box-shadow: none; border-top: 1px solid var(--lane-line); }
+.wb-row::before { content: ''; position: absolute; left: 0; top: -1px; width: 56px; height: 2px; background: var(--floor-c, var(--gold, var(--line))); }
+.wb-map.is-lanes .wb-node.k-floor .wb-node-name { font: 400 var(--fs-l)/1.3 var(--font-serif); letter-spacing: .06em; }
+.wb-map.is-lanes .wb-node.k-floor .wb-node-sub { margin-top: 2px; }
+/* 一组蜂群：不画框，左边一道细竖线，头上一行字 */
+.wb-band.is-flat { border: 0; border-radius: 0; background: transparent; box-shadow: inset 2px 0 0 color-mix(in srgb, var(--swarm) 35%, transparent); animation: none; }
+.wb-band.is-flat.live { box-shadow: inset 2px 0 0 var(--swarm); }
+.wb-swarm-head { position: absolute; left: 12px; right: 4px; top: 4px; display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font-size: var(--fs-2xs); color: var(--muted); white-space: nowrap; }
+.wb-swarm-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; }
+.wb-swarm-name b { color: var(--swarm); font-weight: 600; letter-spacing: .08em; }
+.wb-swarm-title { color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.wb-swarm-scope { color: var(--muted); }
+.wb-swarm-run { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; color: var(--swarm); }
+.wb-swarm-pips { display: flex; gap: 2px; }
+.wb-swarm-pips i { width: 6px; height: 6px; border-radius: 2px; background: color-mix(in srgb, var(--swarm) 22%, transparent); }
+.wb-swarm-pips i.on { background: var(--swarm); }
+/* 一路一行：没有边框，底下一条细线；在跑的点会呼吸，最好的那路一道金边 */
+.wb-map.is-lanes .wb-node.is-cell { animation: none; border: 0; border-radius: 0; background: transparent; box-shadow: none; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); padding: 6px 8px; }
+.wb-map.is-lanes .wb-node.is-cell:hover { background: color-mix(in srgb, var(--panel) 80%, transparent); }
+.wb-map.is-lanes .wb-node.is-cell.c-now { border-color: color-mix(in srgb, var(--line) 60%, transparent); }
+.wb-map.is-lanes .wb-node.is-cell.c-wait { background: color-mix(in srgb, var(--accent) 7%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.wb-map.is-lanes .wb-node.is-cell.c-done .wb-node-name { color: var(--muted); }
+.wb-map.is-lanes .wb-node.is-cell .wb-node-name { font-size: var(--fs-s); font-weight: 500; }
+.wb-map.is-lanes .wb-node.is-cell.is-best { box-shadow: inset 2px 0 0 var(--gold, var(--accent)); }
+/* 正在干活（不在蜂群里的）和等你：一块浅底，不描边 */
+.wb-map.is-lanes .wb-node.k-leaf.c-now:not(.is-cell) { border: 0; background: color-mix(in srgb, var(--wait) 8%, var(--panel)); box-shadow: inset 2px 0 0 var(--wait); border-radius: var(--r-s, 6px); }
+.wb-map.is-lanes .wb-node.k-leaf.c-wait:not(.is-cell) { border: 0; background: color-mix(in srgb, var(--accent) 8%, var(--panel)); box-shadow: inset 2px 0 0 var(--accent); border-radius: var(--r-s, 6px); }
+/* 做完 / 还要做：只是一行字，前面一个小记号 */
+.wb-map.is-lanes .wb-node.is-mini { border: 0; background: transparent; padding: 4px 6px; border-radius: var(--r-xs, 4px); }
+.wb-map.is-lanes .wb-node.is-mini.done { background: transparent; }
+.wb-map.is-lanes .wb-node.is-mini.todo .wb-node-name { color: var(--muted); }
+.wb-map.is-lanes .wb-node.is-mini:hover { background: color-mix(in srgb, var(--panel) 80%, transparent); }
+.wb-map.is-lanes .wb-node.k-pile { border: 0; background: transparent; color: var(--muted); }
+.wb-map.is-lanes .wb-node-dot { width: 7px; height: 7px; }
+/* 顶上四个数：更疏朗，数下面不加说明框 */
+.wb-tally { gap: 48px; }
+.wb-tally-bar { height: 2px; }
+.wb-col-label { border-bottom: 0; font-size: var(--fs-2xs); letter-spacing: .14em; }
+.wb-map.is-lanes .wb-node-swarm.many { background: transparent; padding: 0; color: var(--accent); }
+.wb-map.is-lanes .wb-node.k-leaf.is-cell.c-wait { border: 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+/* 细节一档展开的分支：同样不套框，一行字加一道细竖线 */
+.wb-map.is-lanes .wb-node.k-sub:not(.is-cell) { border: 0; border-radius: var(--r-xs, 4px); background: transparent; box-shadow: none; }
+.wb-map.is-lanes .wb-node.k-sub:not(.is-cell):hover { background: color-mix(in srgb, var(--panel) 80%, transparent); }
+.wb-map.is-lanes .wb-node.k-sub.is-best:not(.is-cell) { box-shadow: inset 2px 0 0 var(--gold, var(--accent)); }
