@@ -66,7 +66,8 @@
       const value = num(hit && hit.value);
       if (value === null) continue;
       points.push({ n: r.n, title: String(r.title || ''), at: num(r.run && r.run.startedAt) || num(r.startedAt) || 0, value,
-        met: r.verdict.filter(x => x.pass).length, of: r.verdict.length, pass: Boolean(hit.pass), rerun: Boolean(r.seedOnly) });
+        met: r.verdict.filter(x => x.pass).length, of: r.verdict.length, pass: Boolean(hit.pass), rerun: Boolean(r.seedOnly),
+        ...(Number.isInteger(r.sameAs) ? { twinOf: r.sameAs } : {}) });
     }
     points.sort((a, b) => a.at - b.at || a.n - b.n);
     const last = rounds[rounds.length - 1];
@@ -104,17 +105,21 @@
   // A round's change on the record card: { words, tone: 'up' | 'down' | '' }. (9th CartPole run) a re-run with other seeds is not what
   // the next round is compared with: the rounds after it go back to the usual seeds, so they (and the re-run itself) are compared with
   // the last round run on those; and a re-run says which way its number moved (「差 84%」 did not), as seeds' noise, not progress.
+  // (11th CartPole run) a round the app found bit-identical to an earlier one (twinOf) repeated that experiment: it says so, and the
+  // rounds after it are compared with the last valid round (round 4 read 「更好 162%」 against round 3, a re-run of round 0).
   function recDelta(L, p) {
     const at = L.points.indexOf(p);
-    const prev = L.points.slice(0, at).filter(q => !q.rerun).at(-1);
+    if (p.twinOf !== undefined) return { words: '第 ' + p.twinOf + ' 轮的重跑，不算新证据', tone: '' };
+    const prev = L.points.slice(0, at).filter(q => !q.rerun && q.twinOf === undefined).at(-1);
     if (!prev) return { words: p.rerun ? '换种子重跑' : '起点', tone: '' };
     const d = p.value - prev.value, pct = prev.value ? Math.abs(d / prev.value * 100) : 0;
     const by = pct >= 1 ? Math.round(pct) + '%' : fmt(Math.abs(d));
     const up = better(L.metric, prev.value, p.value);
-    const skipped = L.points[at - 1] !== prev;
+    const between = L.points.slice(L.points.indexOf(prev) + 1, at), skipped = between.length > 0;
+    const why = between.some(q => q.rerun) ? '同一组种子' : '第 ' + between.map(q => q.n).join('、') + ' 轮是重跑';
     if (p.rerun) return { words: d === 0 ? '换种子重跑 · 和第 ' + prev.n + ' 轮一样' : '换种子重跑 · 比第 ' + prev.n + ' 轮' + (up ? '好 ' : '差 ') + by + '（种子起伏，不算进退）', tone: '' };
     if (d === 0) return { words: skipped ? '和第 ' + prev.n + ' 轮一样' : '和上一轮一样', tone: '' };
-    return { words: (up ? '更好 ' : '变差 ') + by + (skipped ? '（比第 ' + prev.n + ' 轮，同一组种子）' : ''), tone: up ? 'up' : 'down' };
+    return { words: (up ? '更好 ' : '变差 ') + by + (skipped ? '（比第 ' + prev.n + ' 轮，' + why + '）' : ''), tone: up ? 'up' : 'down' };
   }
 
   // y range for a set of lines, with the target inside and a little air

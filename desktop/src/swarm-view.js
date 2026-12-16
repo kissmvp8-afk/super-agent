@@ -221,8 +221,10 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
     });
     const active = lanes.filter(l => l.state === 'doing').length;
     const done = items.filter(it => it.data).length;
-    const status = batch && (active > 0 || running || s.status === 'running') ? 'active' : 'armed';
-    const summary = active > 0
+    // (11th CartPole run) once the research floor is over, its seeds are no longer 「待命」
+    const finished = s.status === 'done' && active === 0 && !running;
+    const status = finished ? 'done' : batch && (active > 0 || running || s.status === 'running') ? 'active' : 'armed';
+    const summary = finished ? '研究已完成 · ' + done + '/' + items.length + ' 个种子跑完' : active > 0
       ? active + ' / ' + limit + ' 路多种子训练中（完成 ' + done + '/' + items.length + '）'
       : (done === items.length && items.length > 0 ? '多种子已全部跑完，正在合并分析' : '已排好 ' + items.length + ' 个复现种子，准备并行');
     return { asked, limit, active, done, total: items.length, status, scope: '多种子复现', capReason, summary, lanes };

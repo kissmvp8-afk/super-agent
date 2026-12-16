@@ -64,7 +64,7 @@ function due(s) {
 function manuscript(s, budget = BODY_BUDGET) {
   const p = s.paper, data = p.evidence || { facts: {}, sources: [] };
   const chapters = p.sections.map((c, i) => {
-    const text = readable([c.body || c.previousBody || '', ...(c.captions || [])].join('\n'), { facts: data.facts || {}, prose: data.prose });
+    const text = readable([c.body || c.previousBody || '', ...(c.captions || [])].join('\n'), { facts: data.facts || {}, prose: data.prose, values: data.values }, c.factStyle);
     const cut = text.slice(0, Math.max(0, Math.min(text.length, budget)));
     budget -= cut.length;
     return '## ' + (i + 1) + '. ' + c.title + '\n' + cut + (cut.length < text.length ? '\n（篇幅所限，后文略）' : '');

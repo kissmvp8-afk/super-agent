@@ -61,7 +61,7 @@
       const lanes = leaves.filter(l => l.lane);
       if (lanes.length) bands.push({ id: 'b:' + f.id, x: xL - MAP.bandPad, y: lanes[0].y - lanes[0].h / 2 + MAP.gapLeaf / 2 - MAP.bandPad,
         w: MAP.leafW + MAP.bandPad * 2, h: lanes.at(-1).y + lanes.at(-1).h / 2 - lanes[0].y + lanes[0].h / 2 - MAP.gapLeaf + MAP.bandPad * 2,
-        lanes: lanes.length, live: Boolean(f.steps.swarmLive), scope: f.steps.swarmScope || '', run: f.steps.swarmRun || null, roles: Array.isArray(f.steps.swarmRoles) ? f.steps.swarmRoles : [], floor: f });
+        lanes: lanes.length, live: Boolean(f.steps.swarmLive), scope: f.steps.swarmScope || '', run: f.steps.swarmRun || null, done: Boolean(f.steps.swarmDone), roles: Array.isArray(f.steps.swarmRoles) ? f.steps.swarmRoles : [], floor: f });
       nodes.push({ id: 'f:' + f.id, key: 'f:' + f.id, parent: 'root', kind: 'floor', x: xF, y: mid, w: MAP.floorW, state, floor: f, ...(lanes.length ? { swarm: lanes.length } : {}),
         done: f.steps.steps.filter(s => s.state === 'done').length, total: f.steps.steps.length });
       for (const l of leaves) {
@@ -114,7 +114,7 @@
       const lanes = leaves.filter(l => l.lane);
       if (lanes.length) bands.push({ id: 'b:' + f.id, x: lx - COL.bandPad, y: lanes[0].y - lanes[0].h / 2 + COL.gapLeaf / 2 - COL.bandPad,
         w: lw + COL.bandPad * 2, h: lanes.at(-1).y + lanes.at(-1).h / 2 - lanes[0].y + lanes[0].h / 2 - COL.gapLeaf + COL.bandPad * 2,
-        lanes: lanes.length, live: Boolean(f.steps.swarmLive), scope: f.steps.swarmScope || '', run: f.steps.swarmRun || null, roles: Array.isArray(f.steps.swarmRoles) ? f.steps.swarmRoles : [], floor: f });
+        lanes: lanes.length, live: Boolean(f.steps.swarmLive), scope: f.steps.swarmScope || '', run: f.steps.swarmRun || null, done: Boolean(f.steps.swarmDone), roles: Array.isArray(f.steps.swarmRoles) ? f.steps.swarmRoles : [], floor: f });
       nodes.push({ id: 'f:' + f.id, key: 'f:' + f.id, parent: 'root', kind: 'floor', x, y: fy, w: COL.w, state, floor: f, ...(lanes.length ? { swarm: lanes.length } : {}),
         done: f.steps.steps.filter(st => st.state === 'done').length, total: f.steps.steps.length, column: true });
       // the root's branch drops into the top of the column; a floor's steps hang off a spine down its left edge
@@ -317,8 +317,8 @@
         const z = el('div', 'wb-band' + (band.live ? ' live' : ''));
         z.dataset.floor = 'f:' + band.floor.id;
         z.style.left = band.x + 'px'; z.style.top = band.y + 'px'; z.style.width = band.w + 'px'; z.style.height = band.h + 'px';
-        const [on, cap] = band.run || [0, 0];
-        z.append(el('span', 'wb-band-tag', '蜂群' + (band.scope ? ' · ' + band.scope : '') + ' · ' + (band.live && cap ? on + ' / ' + cap + ' 路同时在跑' : cap ? cap + ' 路待命' : band.lanes + ' 项')));
+        const [, cap] = band.run || [0, 0];
+        z.append(el('span', 'wb-band-tag', bandTag(band)));
         // 蜂群分工（swarm-team.js）：框右上角一排小头像，协调者在前（听本层的），再是执行者、检查者
         const crewOf = teamOf(band.floor);
         if (crewOf.length) {
@@ -683,7 +683,15 @@
     };
   }
 
-  const api = { columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout };
+  // The tag over a swarm's band. (11th CartPole run) a floor whose swarm is done read 「蜂群 · 多种子复现 · 3 路待命」 after the research
+  // floor had finished, as if it were about to start; it says 「蜂群完成」, as 现场 does.
+  function bandTag(band) {
+    const [on, cap] = band.run || [0, 0];
+    if (band.done && !band.live) return '蜂群完成' + (band.scope ? ' · ' + band.scope : '');
+    return '蜂群' + (band.scope ? ' · ' + band.scope : '') + ' · ' + (band.live && cap ? on + ' / ' + cap + ' 路同时在跑' : cap ? cap + ' 路待命' : band.lanes + ' 项');
+  }
+
+  const api = { columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout, bandTag };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Board = api;
 })();

@@ -204,10 +204,16 @@ async function chapterRound(engine, s, i, signal, sourceList) {
   let usedModel;
   const stepModel = reviewing ? checkerModel : model;
   if (!provider || (reviewing && provider === c.author)) throw new Error('需要连接另一家 AI 独立复核这一章');
+  // (11th CartPole run) evidence that carries each fact's value (paper.evidence values) gets chapters whose {{F}} reads as the value
+  // alone; the sentence names the round and the metric, the whole statement goes to the appendix. Older evidence keeps whole statements.
+  const valueStyle = Boolean(p.evidence.values && typeof p.evidence.values === 'object');
+  const factHow = valueStyle
+    ? '每个 F 在正文里只换成它的数值（必要时带单位，如「498.2」「30000 步」），所以句子要自己写清是哪一组、第几轮、什么指标，例如「默认组第 2 轮的最低种子回报为 {{F12}}」；完整的事实描述软件会列进附录，不要在正文里再照抄一遍'
+    : '每个 F 在正文里会展开成「第 N 轮的某指标为 数值单位」这样的实测短句，句子要能接住这个短句';
   const instructions = reviewing
-    ? '按正文顺序逐处核对引用。同一出处提到两次也要分别核对所支持的论断，给出逐字原文依据。只有在引用与原文不符、实测陈述失真或存在逻辑硬伤时才退回（pass:false）；忠于原意的正常学术衔接与概括应放行。返回 {pass,note,sourceChecks:[{id:"S1",supported:true,evidence:"逐字引用能支持该论断的一段原文"}],expertChecks:[]}。\n待审正文：' +
+    ? '按正文顺序逐处核对引用。同一出处提到两次也要分别核对所支持的论断，给出逐字原文依据。' + (valueStyle ? '正文里每个 {{F编号}} 只显示数值，请核对它前后写的组别、轮次和指标与核准实测记录里这一条一致。' : '') + '只有在引用与原文不符、实测陈述失真或存在逻辑硬伤时才退回（pass:false）；忠于原意的正常学术衔接与概括应放行。返回 {pass,note,sourceChecks:[{id:"S1",supported:true,evidence:"逐字引用能支持该论断的一段原文"}],expertChecks:[]}。\n待审正文：' +
       [c.body,...(c.captions||[])].join('\n')
-    : '写这一章连贯规范的学术正文。外部文献引用用 [[S编号]]，实测数字只能用 {{F编号}}（每个 F 在正文里会展开成「第 N 轮的某指标为 数值单位」这样的实测短句，句子要能接住这个短句），不要手写实验结果数字；样本数、折数、超参数、显著性水平、软件版本等实验设定也用「实验设定」类的 {{F编号}}，没有对应记录就用文字描述，不要换成中文数字绕开；年份、章节/图表编号、模型名和符号公式可正常书写。软件会自动插入实测图表。材料不足处如实说明局限，无需过度堆砌免责套话。返回 {body:"正文"}。';
+    : '写这一章连贯规范的学术正文。外部文献引用用 [[S编号]]，实测数字只能用 {{F编号}}（' + factHow + '），不要手写实验结果数字；样本数、折数、超参数、显著性水平、软件版本等实验设定也用「实验设定」类的 {{F编号}}，没有对应记录就用文字描述，不要换成中文数字绕开；年份、章节/图表编号、模型名和符号公式可正常书写。软件会自动插入实测图表。材料不足处如实说明局限，无需过度堆砌免责套话。返回 {body:"正文"}。';
   const userNotesText = s.userNotes?.length
     ? await require('./floor-materials').formatNotesPrompt(s.folder, s.userNotes, engine.vaultOf?.(s.folder))
     : '';
@@ -225,7 +231,9 @@ async function chapterRound(engine, s, i, signal, sourceList) {
     '\n核准实测记录：\n' +
     JSON.stringify(p.evidence.facts) +
     // (6th CartPole run) every paragraph read 「第 0 轮的 X 为 Y。第 1 轮的 X 为 Y。」: say how a marker reads, and ask for variety
-    (p.evidence.prose && Object.keys(p.evidence.prose).length ? '\n正文里 {{F编号}} 会换成下面这句话（不要再自己重复一遍）：\n' + JSON.stringify(p.evidence.prose).slice(0, 8000) +
+    (valueStyle ? '\n正文里 {{F编号}} 会换成下面的数值：\n' + JSON.stringify(p.evidence.values).slice(0, 8000) +
+      '\n同一段里别让「第 N 轮的 X 为 Y」一句接一句：几条数可以并进一句比较，或者只引关键的一两条，其余交给结果表。'
+      : p.evidence.prose && Object.keys(p.evidence.prose).length ? '\n正文里 {{F编号}} 会换成下面这句话（不要再自己重复一遍）：\n' + JSON.stringify(p.evidence.prose).slice(0, 8000) +
       '\n同一段里别让「第 N 轮的 X 为 Y」一句接一句：几条数可以并进一句比较，或者只引关键的一两条，其余交给结果表。' : '') +
     '\n研究过程与事前/事后记录（AI 判断不当作实测；失效和失败尝试同样保留）：\n' + JSON.stringify(p.evidence.methods || []).slice(0, 16000) +
     '\n研究问题与证据地图：\n' + JSON.stringify(p.evidence.researchNotes || []).slice(0, 12000) +
@@ -272,6 +280,7 @@ async function chapterRound(engine, s, i, signal, sourceList) {
       // Keep the original bytes of an unsafe draft for the blocking verdict, before checkBody trims the text.
       const unsafe = typeof answer.body === 'string' && !scanPromptInjection(answer.body).clean;
       c.body = unsafe ? answer.body : paper.checkBody(answer.body, p.evidence, c.title);
+      if (valueStyle) c.factStyle = 'value'; else delete c.factStyle;
       delete c.argument;
       if (answer.argument != null) c.argument = require('./research-method').argument(answer.argument, p.evidence);
       if(Array.isArray(answer.captions)) c.captions=answer.captions.filter(t=>typeof t==='string'&&t.length<=300).slice(0,8);

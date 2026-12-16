@@ -76,17 +76,20 @@ function researchRequests(floors, folder, id) {
 function evidence(floors, folder, id, research) {
   const sources = [],
     experiments = [],
-    facts = {}, prose = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [], methods = [], researchNotes = [];
+    facts = {}, prose = {}, values = {}, factInfo = {}, registers = [], executions = [], attempts = [], jointFacts = [], methods = [], researchNotes = [];
   const ablations = [], plans = [], settingFacts = [], forkFacts = [];
   let factNumber = 0;
   const many = new Set(researchRequests(floors, folder, id)).size > 1;
   // text is what the writer and the checks read (which experiment, which round, which metric); words, when given, is how the
   // fact reads inside the paper's own sentences, without the room's name or the set-up label (a real run, 2026-12-12, printed
   // 「研究层第 0 轮的default_min_seed_return为 498.2」 in the abstract).
-  function addFact(text, info, words) {
+  // value, when given, is how the fact reads inside a chapter written for it (11th CartPole run: every {{F}} spelled out as a whole
+  // statement made the prose repeat itself, 「默认组第 2 轮的默认组最低种子回报为 498.2」); the statement goes to the paper's appendix.
+  function addFact(text, info, words, value) {
     const id = 'F' + (++factNumber);
     facts[id] = text;
     if (words && words !== text) prose[id] = words;
+    if (value != null && String(value).trim()) values[id] = String(value).trim();
     factInfo[id] = info;
     return id;
   }
@@ -167,13 +170,13 @@ function evidence(floors, folder, id, research) {
           const unit = require('./metric-names').unitOf(metric.unit || '', metric.label);
           const words = '第 ' + r.n + ' 轮同时试的方案「' + alt.title.slice(0, 60) + '」（未采用）的' + metric.label + '为 ' + alt.value + unit;
           forkFacts.push([name + words, { type: 'measurement', request: req, round: r.n, key: metric.key, unit, scope: '同轮未采用方案', origin: 'machine',
-            alternative: alt.title.slice(0, 60) }, (many ? name : '') + words]);
+            alternative: alt.title.slice(0, 60) }, (many ? name : '') + words, alt.value + unit]);
         }
       for (const [key, v] of Object.entries(setUp?.data.settings || {}))
         settingFacts.push([name + '的实验设定：' + (v.label || key) + '为 ' + v.value + (v.unit || ''),
           { type: 'setting', request: req, round: setUp.n, key, unit: v.unit || '', scope: '实验设定', origin: 'machine' },
           // 「环境步预算为 30000 步」: a whole statement (6th CartPole run: without 为, 「评估集数（确定性策略） 100 集」 read as missing a word)
-          (many ? name + '的' : '') + (v.label || key) + '为 ' + v.value + (v.unit ? ' ' + v.unit : '')]);
+          (many ? name + '的' : '') + (v.label || key) + '为 ' + v.value + (v.unit ? ' ' + v.unit : ''), v.value + (v.unit ? ' ' + v.unit : '')]);
       for (const r of rounds)
         for (const [key, value] of Object.entries(r.metrics)) {
           const t = thresholds.find((t) => t.key === key), named = r.labels?.[key];
@@ -184,7 +187,7 @@ function evidence(floors, folder, id, research) {
           const text = name + round + '的' + metricLabel + '为 ' + value + metricUnit + recordNote;
           addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: metricUnit, scope: r.comparisonScope || '',
             origin: r.imported ? 'takeover' : r.record ? 'manual' : 'machine', sources: r.sources, checkpoint: r.checkpoint, attempt: r.attempt,
-            ...(r.record ? { record: r.record.id } : {}) }, (many ? name : '') + round.replace(/^（接手前）/, '接手前') + '的' + metricLabel + '为 ' + value + metricUnit + recordNote);
+            ...(r.record ? { record: r.record.id } : {}) }, (many ? name : '') + round.replace(/^（接手前）/, '接手前') + '的' + metricLabel + '为 ' + value + metricUnit + recordNote, value + metricUnit);
           const v = roundValue(r, key, thresholds);
           if (v?.seeds > 1 && r.record) jointFacts.push([name, '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立样本的' + metricLabel + '均值为 ' + Number(v.center.toPrecision(6)) + metricUnit
             + (v.std != null ? '，标准差 ' + Number(v.std.toFixed(4)) + metricUnit : '') + '（实测记录 ' + r.record.id + '）',
@@ -216,7 +219,7 @@ function evidence(floors, folder, id, research) {
       if (Number.isFinite(t.target)) {
         const unit = require('./metric-names').unitOf(t.unit, t.label);
         addFact(t.label+'的验收门槛为 '+t.op+' '+t.target+unit,
-          { type: 'threshold', key: t.key, unit: t.unit, scope: '门槛' });
+          { type: 'threshold', key: t.key, unit: t.unit, scope: '门槛' }, null, (t.op === '>=' ? '≥' : t.op === '<=' ? '≤' : t.op) + ' ' + t.target + unit);
       }
     }
   for (const reg of registers) {
@@ -241,16 +244,16 @@ function evidence(floors, folder, id, research) {
         if (row[key] == null) continue;
         const value = Array.isArray(row[key]) ? row[key].map(n => Number(n.toPrecision(6))).join(' ～ ') : String(Number(row[key].toPrecision(6)));
         const id = addFact(row.variant + ' 的 ' + plan.primaryKey + ' ' + label + '为 ' + value,
-          { type: 'measurement', request: req, round: variants.find(v => v.id === row.id).round, key, value, scope: row.id + ' 消融', origin: 'machine' });
+          { type: 'measurement', request: req, round: variants.find(v => v.id === row.id).round, key, value, scope: row.id + ' 消融', origin: 'machine' }, null, value);
         cells[key] = id;
       }
       return { id: row.id, variant: row.variant, cells };
     });
     ablations.push({ request: req, primaryKey: plan.primaryKey, rows, missing: table.missing });
   }
-  for (const [text, info, words] of settingFacts) addFact(text, info, words);
-  for (const [text, info, words] of forkFacts) addFact(text, info, words);
-  return { sources, experiments, facts, ...(Object.keys(prose).length ? { prose } : {}), factInfo, registers, executions, attempts, methods, researchNotes, ablations };
+  for (const [text, info, words, value] of settingFacts) addFact(text, info, words, value);
+  for (const [text, info, words, value] of forkFacts) addFact(text, info, words, value);
+  return { sources, experiments, facts, ...(Object.keys(prose).length ? { prose } : {}), values, factInfo, registers, executions, attempts, methods, researchNotes, ablations };
 }
 const sourceId = (s, id) => /^S[1-9]\d*$/.test(id) && Number(id.slice(1)) <= s.sources.length;
 const refs = (body) => Array.from(body.matchAll(/\[\[(S[1-9]\d*)\]\]/g), (m) => m[1]);
@@ -296,7 +299,8 @@ function safeMathSpan(span) {
 const STRUCTURAL_NUMBERS = new RegExp([
   '(?:19\\d{2}|20[0-3]\\d)\\s*年',
   '\\(\\s*(?:19\\d{2}|20[0-3]\\d)[a-z]?\\s*\\)',
-  '第\\s*[1-9]\\d*\\s*(?:章|节|部分|阶段|类|种|层|组|步)',
+  // 第 2 轮 / 第 3 次 name a run (11th CartPole run: a {{F}} now reads as its value alone, so the sentence names the round itself).
+  '第\\s*[1-9]\\d*\\s*(?:章|节|部分|阶段|类|种|层|组|步|轮|次)',
   '(?:图|表|式|附录|算法)\\s*[1-9]\\d*(?:\\.[1-9]\\d*)?',
   '[1-9]\\d*\\s*(?:层\\s*(?:MLP|CNN|RNN|GRU|LSTM|Transformer|全连接|卷积|隐藏|网络)|维(?:向量|特征|空间|嵌入)|头注意力|折交叉验证)',
   '\\b(?:[1-9]\\d*[-\\s]?(?:fold|shot|head|layer|dim)|K-?fold)\\b',
@@ -312,6 +316,9 @@ const STRUCTURAL_NUMBERS = new RegExp([
   '[一两二三四五]\\s*(?:轮|次)\\s*(?=实验|测试|复现|对照|评估|训练|运行|都|中|里|的)',
   // Pointing at a run (最后一轮、上一轮、这一轮、同一轮) is not a count either (2026-12-15 第八次实测: 「最后一轮还没有换新种子复现」 was refused).
   '(?:最后|上|这|那|此|本|下|同|每|任何|某)\\s*一\\s*(?:轮|次)',
+  // (11th CartPole run) a small count in words (一轮、两次、三个方案、一次探索) is how a sentence is put, not a measured value: 「它是一轮
+  // 探索发现」 was refused. A count with a measuring unit (三十轮、二十小时、两倍) or a number in digits (5 个种子) is still checked.
+  '(?<![零〇一二两三四五六七八九十百千万亿半点\\d.])[一两二三四五六七八九十]\\s*(?:轮|次)(?!\\s*试验)(?![零〇一二两三四五六七八九十百千万])',
 ].join('|'), 'g');
 
 // Chapters that build on other people's work must cite the survey floor; a chapter on this study's own experiments, results or
@@ -373,12 +380,35 @@ function checkReview(review, body, data) {
 }
 // How a fact reads inside the paper: its prose words when the evidence has them, else the fact itself (papers made before).
 const factWords = (data, id) => data.prose?.[id] ?? data.facts[id];
+// (11th CartPole run) in a chapter written for value-only markers (c.factStyle === 'value') a {{F}} reads as its number and unit, the
+// sentence around it says which round and metric; the whole statement is listed in the appendix (factAppendix). A fact with no value
+// of its own (joint runs, protocol facts) reads as the part after its last 「为」, else whole. Older chapters keep the whole statement.
+function factValue(data, id) {
+  if (data.values?.[id] != null) return data.values[id];
+  const words = String(factWords(data, id) ?? '').replace(/（实测记录[^）]*）\s*$/, '');
+  const m = /为\s*([^为]+)$/.exec(words);
+  return m ? m[1].trim() : factWords(data, id);
+}
+const factShown = (data, id, style) => (style === 'value' ? factValue(data, id) : factWords(data, id));
+// The facts a set of value-style chapters cite, in the order they first appear, each with its whole statement and its value.
+function factAppendix(sections, data) {
+  const seen = new Set(), rows = [];
+  for (const c of sections) {
+    if (c.factStyle !== 'value') continue;
+    for (const m of [c.body || '', ...(c.captions || [])].join('\n').matchAll(/\{\{(F[1-9]\d*)\}\}/g)) {
+      if (seen.has(m[1]) || !Object.hasOwn(data.facts, m[1])) continue;
+      seen.add(m[1]);
+      rows.push({ id: m[1], value: factValue(data, m[1]), words: factWords(data, m[1]) });
+    }
+  }
+  return rows;
+}
 // (5th CartPole run) 「在 {{F3}} 的限制下」 read 「在 环境步预算为 30000步 的限制下」: a fact sits in a Chinese sentence without the
 // spaces the writer typed around its marker.
 const snug = body => String(body).replace(/([\u4e00-\u9fff，。、；：（])[ \t]+(\{\{F\d+\}\})/g, '$1$2')
   .replace(/(\{\{F\d+\}\})[ \t]+(?=[\u4e00-\u9fff，。、；：）])/g, '$1');
-function readable(body, data) {
-  return snug(body).replace(/\{\{(F\d+)\}\}/g, (_, id) => factWords(data, id)).replace(/\[\[(S\d+)\]\]/g, (_, id) => '[' + id + ']');
+function readable(body, data, style) {
+  return snug(body).replace(/\{\{(F\d+)\}\}/g, (_, id) => factShown(data, id, style)).replace(/\[\[(S\d+)\]\]/g, (_, id) => '[' + id + ']');
 }
 const token = /(\$\$[\s\S]{1,1200}?\$\$|\$(?!\s)[^$\n]{1,400}?(?<!\s)\$|\{\{F\d+\}\}|\[\[S\d+\]\])/g;
 const texChars = {
@@ -399,12 +429,12 @@ const tex = (value) =>
   String(value)
     .replace(/[\\{}$&#%_~^<>]/g, (c) => texChars[c])
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
-function texBody(body, data, escape = tex) {
+function texBody(body, data, escape = tex, style) {
   return snug(body)
     .split(token)
     .map((part) => {
       if (part.startsWith('[[')) return '\\cite{' + part.slice(2, -2) + '}';
-      if (part.startsWith('{{')) return escape(factWords(data, part.slice(2, -2)));
+      if (part.startsWith('{{')) return escape(factShown(data, part.slice(2, -2), style));
       if (part.startsWith('$') && part.endsWith('$') && safeMathSpan(part)) {
         return part.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
       }
@@ -667,11 +697,11 @@ function filesFor(s) {
     const isAppendix = /^(?:附录|appendix)/i.test(c.title.trim());
     const rel = 'chapters/' + String(i + 1).padStart(2, '0') + '.tex';
     const lines = isAbstract
-      ? ['\\begin{abstract}', texBody(c.body, data, escape), '\\end{abstract}']
-      : [...(isAppendix && !appendixStarted ? ['\\appendix'] : []), '\\section{' + escape(c.title) + '}', texBody(c.body, data, escape)];
+      ? ['\\begin{abstract}', texBody(c.body, data, escape, c.factStyle), '\\end{abstract}']
+      : [...(isAppendix && !appendixStarted ? ['\\appendix'] : []), '\\section{' + escape(c.title) + '}', texBody(c.body, data, escape, c.factStyle)];
     if (isAppendix) appendixStarted = true;
-    markdown.push('## ' + c.title, readable(c.body, data));
-    for (const caption of c.captions || []) { markdown.push(readable(caption,data)); lines.push(texBody(caption, data, escape)); }
+    markdown.push('## ' + c.title, readable(c.body, data, c.factStyle));
+    for (const caption of c.captions || []) { markdown.push(readable(caption, data, c.factStyle)); lines.push(texBody(caption, data, escape, c.factStyle)); }
     if (i === (experiment < 0 ? sections.length - 1 : experiment)) {
       if (experiment < 0 && results.length) {
         lines.push('\\subsection{实验记录}');
@@ -685,8 +715,8 @@ function filesFor(s) {
     files.set(rel, lines.join('\n\n'));
     insert.push('\\input{' + rel + '}');
   }
-  for (const [file, content] of disclosure.archiveFiles(route, s.paper)) files.set(file, content);
   const statementLang = /[\u4e00-\u9fff]/.test(sections.map(c => c.body).join('')) ? 'zh' : 'en';
+  for (const [file, content] of disclosure.archiveFiles(route, s.paper)) files.set(file, content);
   const manuscriptPlaces = { ai_statement: ['AI 使用声明', 'AI disclosure'], methods: ['方法中的 AI 使用', 'AI use in Methods'],
     acknowledgments: ['致谢中的 AI 使用', 'Acknowledgments'] };
   for (const place of route.placements.filter(p => Object.hasOwn(manuscriptPlaces, p))) {
@@ -695,7 +725,17 @@ function filesFor(s) {
     markdown.push('## ' + heading, statement);
     insert.push('\\section*{' + escape(heading) + '}\n' + escape(statement));
   }
-  const hasCJK = /[\u4e00-\u9fff]/.test([title, ...sections.map((c) => c.title + ' ' + readable(c.body, data) + ' ' + (c.captions || []).join(' ')), ...citations.map((c) => c.text + ' ' + (c.entry || '')), ...results.map((r) => r.tex || ''), ...insert].join('\n'));
+  // (11th CartPole run) the measured numbers a value-style chapter prints, each with the statement it stands for: the reader can trace
+  // every number without the body repeating 「第 N 轮的某指标为」 around each one.
+  const cited = factAppendix(sections, data);
+  if (cited.length) {
+    const heading = statementLang === 'en' ? 'Measured values cited' : '正文实测数字出处';
+    const rows = cited.map(f => f.value + ' · ' + f.words);
+    markdown.push('## ' + heading, rows.map(r => '- ' + r).join('\n'));
+    insert.push((appendixStarted ? '' : '\\appendix\n') + '\\section{' + escape(heading) + '}\n\\begin{itemize}\n'
+      + rows.map(r => '\\item ' + escape(r)).join('\n') + '\n\\end{itemize}');
+  }
+  const hasCJK = /[\u4e00-\u9fff]/.test([title, ...sections.map((c) => c.title + ' ' + readable(c.body, data, c.factStyle) + ' ' + (c.captions || []).join(' ')), ...citations.map((c) => c.text + ' ' + (c.entry || '')), ...results.map((r) => r.tex || ''), ...insert].join('\n'));
   if (citations.length) markdown.push(hasCJK ? '## 参考文献' : '## References', citations.map(({ id, text }) => '[' + id + '] ' + text).join('\n\n'));
   const style = s.paper.format,
     cls = CLASSES[style] || 'article';
@@ -1003,4 +1043,4 @@ function preflightManuscript(s, files = null) {
   return { ok: warnings.length === 0, format, wordCount, estimatedPages, pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
 }
 
-module.exports = { ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };
+module.exports = { factValue, factShown, factAppendix, ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };
