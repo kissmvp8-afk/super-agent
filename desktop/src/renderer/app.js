@@ -1987,6 +1987,109 @@
     }
     return card;
   }
+  // 主线瘦身：主线放多少（全部 / 精简 / 只看结果），记在本机
+  var roomFoldMode = (() => { try { const v = localStorage.getItem('room.fold'); return ['all', 'brief', 'result'].includes(v) ? v : 'brief'; } catch { return 'brief'; } })();
+  var roomFoldOpen = new Set();
+  // 折起来的一段：「2F 研究层 · 干了 12 分钟 · 4 句 · 幕后 1 段」，点开就地展开那几句
+  function roomFoldNode(f) {
+    const open = roomFoldOpen.has(f.key);
+    const box = el('div', 'room-fold' + (open ? ' open' : ''));
+    box.dataset.id = f.key;
+    const line = el('button', 'room-fold-line');
+    line.type = 'button';
+    line.setAttribute('aria-expanded', String(open));
+    line.append(el('span', 'room-fold-floor t-' + (f.floor.template || 'build'), window.Room.floorLabel(f.floor)),
+      el('span', 'room-fold-what', window.RoomFold.words(f)), el('span', 'room-bs-chev'));
+    const talk = el('button', 'room-fold-talk', '单聊');
+    talk.type = 'button';
+    talk.title = '在右边打开' + window.Room.floorLabel(f.floor) + '的对话，直接跟这一层说';
+    talk.addEventListener('click', () => openRoomSide(f.floor.id));
+    line.addEventListener('click', () => {
+      if (roomFoldOpen.has(f.key)) roomFoldOpen.delete(f.key); else roomFoldOpen.add(f.key);
+      renderProjectHub();
+    });
+    box.append(line, talk);
+    if (open) {
+      const body = el('div', 'room-fold-body');
+      for (const e of f.entries) body.append(roomFloorNode(e));
+      box.append(body);
+    }
+    return box;
+  }
+  // 单聊侧栏（2026-12-16，参考 t3code 的子智能体侧栏、Claude Code 团队的成员面板）：点一层的头像或折叠行的「单聊」，
+  // 聊天室上面滑出这一层自己的对话：它说过的每一句、递单、幕后，和你对它说的话，不折叠；底下一个输入框，说的话直接交给这一层。
+  // 主线照旧（你对它说的话主线里也留一行，什么都不会丢）。Esc 或「← 聊天室」回去。
+  var roomSide = null, roomSideFolder = null;   // the floor id the side panel shows, and whose project it is
+  function sideAvatar(f) {
+    const a = window.Room.avatar(f);
+    const b = el('button', 'room-ava-btn');
+    b.type = 'button';
+    b.title = '跟' + window.Room.floorLabel(f) + '单聊';
+    b.setAttribute('aria-label', b.title);
+    b.append(a);
+    b.addEventListener('click', () => openRoomSide(f.id));
+    return b;
+  }
+  function openRoomSide(id) {
+    roomSide = id; roomSideFolder = state.project?.folder || null;
+    renderRoomSide();
+    $('room-side')?.querySelector('textarea')?.focus();
+  }
+  function closeRoomSide() {
+    roomSide = null;
+    renderRoomSide();
+  }
+  function renderRoomSide() {
+    let side = $('room-side');
+    const f = roomSide && state.project && state.project.folder === roomSideFolder && (floorsData.floors || []).find(x => x.id === roomSide);
+    if (!f) { if (side) { side.hidden = true; side.replaceChildren(); } roomSide = null; return; }
+    if (!side) {
+      side = el('aside', 'room-side');
+      side.id = 'room-side';
+      side.setAttribute('role', 'dialog');
+      side.setAttribute('aria-modal', 'false');
+      side.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeRoomSide(); } });
+      $('chat')?.append(side);
+    }
+    side.setAttribute('aria-label', '跟' + window.Room.floorLabel(f) + '单聊');
+    const keepDraft = side.querySelector('textarea')?.value || '';
+    const head = el('div', 'room-side-head');
+    const back = el('button', 'room-side-back', '← 聊天室');
+    back.type = 'button';
+    back.addEventListener('click', closeRoomSide);
+    const who = el('div', 'room-side-who');
+    who.append(window.Room.avatar(f), el('b', null, window.Room.floorLabel(f)));
+    const sv = f.swarm && f.swarm.status === 'active' ? f.swarm : null;
+    const busy = (f.steps?.steps || []).filter(st => st.state === 'doing').length;
+    head.append(back, who, el('span', 'room-side-note', sv ? '蜂群 ' + sv.active + ' / ' + sv.limit + ' 路在跑' : busy ? busy + ' 步在做' : ''));
+    const list = el('div', 'room-side-list');
+    const mine = roomFloorEntries().filter(e => e.floor && e.floor.id === f.id).sort((a, b) => (a.at || 0) - (b.at || 0) || (a.seq || 0) - (b.seq || 0));
+    if (!mine.length) list.append(el('p', 'note', '这一层还没说过话。在下面跟它说，它会在这里回你。'));
+    for (const e of mine) list.append(roomFloorNode(e));
+    const waiting = projectQueue ? [projectQueue.currentEntry(), ...projectQueue.waiting()].filter(x => x && !x.item.answered && x.item.floor === f.id && x.item.folder === state.project.folder) : [];
+    for (const w of waiting) list.append(pendingCoordinatorBubble(w, w !== projectQueue.currentEntry()));
+    const form = el('form', 'room-side-form');
+    const input = el('textarea');
+    input.rows = 1;
+    input.placeholder = '跟' + f.name + '说…';
+    input.setAttribute('aria-label', input.placeholder);
+    input.value = keepDraft;
+    const go = el('button', 'room-side-send', '发送');
+    go.type = 'submit';
+    form.append(input, go);
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text || !state.project) return;
+      input.value = '';
+      projectQueue.push({ text, files: null, draftKey: null, floor: f.id, folder: state.project.folder });
+      renderRoomSide();
+    });
+    enterSends(input, () => form.requestSubmit());
+    side.replaceChildren(head, list, form);
+    side.hidden = false;
+    list.scrollTop = list.scrollHeight;
+  }
   function roomFloorNode(e) {
     const f = e.floor;
     if (e.backstage) return backstageNode(e);
@@ -2005,7 +2108,7 @@
       box.dataset.id = m.id;
       const head = el('div', 'hub-msg-head');
       head.append(floorTag(f, m.who));
-      box.append(window.Room.avatar(f), head);
+      box.append(sideAvatar(f), head);
       if (m.report) box.append(roundReportCard(m, f));
       else box.append(el('div', 'hub-msg-text', m.text));
       window.DesignWall?.chat(box, m, designContext());
@@ -8184,6 +8287,21 @@
       t.addEventListener('click', () => { hubTab = id; hubError = ''; hubNote = ''; renderProjectHub(); });
       tabs.append(t);
     }
+    // 全部 / 精简 / 只看结果：主线放多少（room-fold.js）
+    if (hubTab === 'chat' && window.RoomFold) {
+      const modes = el('div', 'room-fold-modes');
+      modes.setAttribute('role', 'group');
+      modes.setAttribute('aria-label', '聊天室显示多少');
+      for (const id of window.RoomFold.MODES) {
+        const b = el('button', 'room-fold-mode' + (roomFoldMode === id ? ' on' : ''), window.RoomFold.LABELS[id]);
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(roomFoldMode === id));
+        b.title = { all: '各层的每一句、递单和幕后都摆出来', brief: '各层的过程折成一行，只留它最后一句', result: '只看你、总管、等你定的事和各层的结论' }[id];
+        b.addEventListener('click', () => { roomFoldMode = id; try { localStorage.setItem('room.fold', id); } catch { /* only a convenience */ } renderProjectHub(); });
+        modes.append(b);
+      }
+      titleRow.append(modes);
+    }
     titleRow.append(tabs);
     head.append(titleRow);
 
@@ -8212,7 +8330,13 @@
         // (2026-12-11, like the chat apps people use every day) the same speaker saying several things in a row is one group:
         // face and name on the first, the rest tuck under it; a new speaker, a card or a few minutes' pause starts a new group
         let last = null;
-        for (const e of room) {
+        // 主线瘦身（room-fold.js，2026-12-16 参考 t3code）：同一层连着说的过程话、递单、幕后折成一行，它最后那句留着
+        for (const e of window.RoomFold ? window.RoomFold.fold(room, roomFoldMode) : room) {
+          if (e.fold) {
+            const at = opens({ at: e.fold.from });
+            if (at) stream.append(window.TalkBreak.node(at));
+            stream.append(roomFoldNode(e.fold)); last = null; continue;
+          }
           const at = opens(e.coord || { at: e.at });
           if (at) { stream.append(window.TalkBreak.node(at)); last = null; }
           const node = e.coord ? renderCoordinatorMessage(e.coord) : roomFloorNode(e);
@@ -8243,6 +8367,7 @@
       }
       nodes.push(stream);
       ui.projectHub.replaceChildren(...nodes);
+      if (roomSide) renderRoomSide();
       const hubKey = projectHub.folder + ':' + roomLast + ':' + pend.length;
       const folder = projectHub.folder;
       if (hubKey !== lastHubKey) {
