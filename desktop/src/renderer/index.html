@@ -30,6 +30,7 @@
   <link rel="stylesheet" href="icons.css">
   <link rel="stylesheet" href="isle.css">
   <link rel="stylesheet" href="classic.css">
+  <link rel="stylesheet" href="chat-paper.css">
 </head>
 <body>
   <!-- (2026-12-11, 简洁不简陋) one set of line icons instead of typed glyphs (☰ « » ＋ ↑ ↓ ×): drawn once here, used as
@@ -153,9 +154,17 @@
         <div id="floor-note" class="fl-note" hidden></div>
         <ol id="messages" class="messages" aria-live="polite"></ol>
         <section id="project-hub" class="project-hub" hidden aria-label="项目总管"></section>
+        <!-- (2026-12-16) an empty room: one line in the middle, the input box sits up under it and glides down to its place
+             once the first words are sent (chat-paper.css) -->
         <div id="empty" class="empty" hidden>
-          <p>直接和项目助手说就行，比如：</p>
-          <p class="example">“做一个记录每天花销的小工具，能按月份看总数。”</p>
+          <div class="empty-orn" aria-hidden="true"><span></span><i></i><span></span></div>
+          <h2 class="empty-title">今天想把哪件事办了？</h2>
+          <p class="empty-sub">说一句话就行，总管会问清楚，再交给合适的那一层。</p>
+          <div class="empty-says">
+            <button type="button" class="empty-say" data-say="做一个记录每天花销的小工具，能按月份看总数。">做一个记录花销的小工具</button>
+            <button type="button" class="empty-say" data-say="调研一下同类产品都怎么定价">调研同类产品怎么定价</button>
+            <button type="button" class="empty-say" data-say="帮我把这个项目现在的情况理一理">理一理项目现状</button>
+          </div>
           <div id="empty-quick" class="empty-quick" hidden></div>
         </div>
       </div>
@@ -173,11 +182,19 @@
         <span id="composer-doing" class="composer-doing" hidden></span>
         <!-- (2026-12-13) @ 快捷签：总管和各层各一个，点一下这句话就交给它（room.js chips） -->
         <div id="mention-chips" class="mention-chips" role="toolbar" aria-label="这句话交给谁" hidden></div>
+        <!-- (2026-12-16, a letter rather than a strip; like Claude's box) the words take the whole width; under them one row of tools:
+             attach, @ a floor, / a command, then 停 while an answer is being worked out, and the send seal (chat-paper.js) -->
         <div class="composer-row">
           <input id="ref-picker" type="file" multiple hidden>
-          <button id="ref-add" type="button" class="link chat-file-add" aria-label="添加文件或图片" title="添加文件或图片"><svg class="ico" aria-hidden="true"><use href="#i-paperclip"/></svg></button>
-          <textarea id="input" rows="1" maxlength="20000" aria-keyshortcuts="Enter" placeholder="想做什么直接说，句首打 @ 交给某一层，打 / 用命令"></textarea>
-          <button id="send" class="assistant-send composer-send" type="submit" title="发送（回车发送，Shift + 回车换行）" aria-label="发送" disabled><svg class="ico" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
+          <textarea id="input" rows="2" maxlength="20000" aria-keyshortcuts="Enter" placeholder="想做什么直接说，句首打 @ 交给某一层，打 / 用命令"></textarea>
+          <div class="composer-tools">
+            <button id="ref-add" type="button" class="link chat-file-add" aria-label="添加文件或图片" title="添加文件或图片"><svg class="ico" aria-hidden="true"><use href="#i-paperclip"/></svg></button>
+            <button type="button" class="composer-tool" data-insert="@" title="交给某一层：句首打 @">@ 层</button>
+            <button type="button" class="composer-tool" data-insert="/" title="用命令：句首打 /">/ 命令</button>
+            <span class="composer-hint" aria-hidden="true">回车发送 · Shift + 回车换行</span>
+            <button id="stop" type="button" class="composer-stop" hidden title="停下这次回答，话放回输入框" aria-label="停下"><span class="composer-stop-ring" aria-hidden="true"></span><span class="composer-stop-square" aria-hidden="true"></span></button>
+            <button id="send" class="assistant-send composer-send" type="submit" title="发送（回车发送，Shift + 回车换行）" aria-label="发送" disabled><svg class="ico" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
+          </div>
         </div>
         <span id="error" class="error" role="alert"></span>
       </form>
@@ -576,6 +593,7 @@
   <script src="stage.js"></script>
   <script src="delivery-eta.js"></script>
   <script src="isle.js"></script>
+  <script src="chat-paper.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

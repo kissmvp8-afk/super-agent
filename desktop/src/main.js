@@ -864,7 +864,10 @@ async function runAI(id, prompt, options = {}) {
       options.onStart?.();
     },
   } : told;
-  // A coordinator answering the person (doing.track): what this run does shows as its 「正在…」 line.
+  // A coordinator answering the person (doing.track): what this run does shows as its 「正在…」 line; 停 ends it (doing.signal).
+  const stopSignal = doing.signal();
+  if (stopSignal?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true });
+  if (stopSignal && !options.signal) monitored = { ...monitored, signal: stopSignal };
   const watched = doing.watchRun(id);
   if (watched) {
     doing.who(providers.provider(id).name);
@@ -3221,11 +3224,24 @@ function registerActions() {
 
   // The one input box: what the person types goes here. A new request is written down at once (no AI call); a setting command,
   // a question about progress, a list of things to do or what reads like a follow-up on earlier work is sorted out first.
+  // 停 by the input box (2026-12-16, like the chat apps): the answer being worked out for this folder stops; its AI runs end
+  // (doing.js signal → runAI) and the page puts the words back in the box, as for any answer that did not come.
+  const coordinatorStops = new Map();   // folder -> the AbortController of the answer in hand
   handle('coordinator:send', async (text, images, floor = null, ref = null) => {
     const project = projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
-    return doing.track(now => send('coordinator:doing', { folder: project.folder, ...now }),
-      () => coordinatorTurn(project, text, images, typeof floor === 'string' ? floor : null, ref));
+    const stop = new AbortController();
+    coordinatorStops.set(project.folder, stop);
+    try {
+      return await doing.track(now => send('coordinator:doing', { folder: project.folder, ...now }),
+        () => coordinatorTurn(project, text, images, typeof floor === 'string' ? floor : null, ref), { signal: stop.signal });
+    } finally { if (coordinatorStops.get(project.folder) === stop) coordinatorStops.delete(project.folder); }
+  });
+  handle('coordinator:stop', () => {
+    const stop = coordinatorStops.get(projectInfo()?.folder);
+    if (!stop) return { stopped: false };
+    stop.abort();
+    return { stopped: true };
   });
 
   // One turn of the one input box, for the computer and for the phone alike (the phone may be looking at another project folder).
@@ -3748,12 +3764,15 @@ function registerActions() {
   });
 
   async function processTurn(project, cleanText, images, floor, ref, attachmentKey) {
+    // 停 pressed: a step that swallowed the stopped run's error (a quick judgment, a guess by keywords) must not act on its own
+    const stopIfAsked = () => { if (doing.signal()?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true }); };
     doing.say('正在理解你的意思');
     projectStore.upgrade(project.folder);
     // What used to be buttons on the project page is said to the assistant now (2026-12-02, the user cut ~80% of the buttons).
     if (!images?.length || /^研究课题[:：]/.test(String(cleanText || '').trim())) {
       const acted = await assistantIntent(project, cleanText, floor);
       if (acted) return acted;
+      stopIfAsked();
     }
     if (!images?.length) {
       const aside = snooze.parse(cleanText);
@@ -3884,10 +3903,12 @@ function registerActions() {
         const answer = await quickAnswer(prompt, { folder: project.folder, purpose: project.name + ' · 判断补充还是新需求', fallback });
         return answer === null ? 'unsure' : answer;
       });
+      stopIfAsked();
       if (route.choice === 'new') {
         // 一句话里可能有几件事、各属不同的层（request-split.js）：先让轻量 AI 看一眼。几件事就出勾选卡片，一件事照旧直接建，
         // 放到 AI 说的那类层；AI 不在或读不出来，按关键词放（和以前一样）。
         const split = withImages || floor ? null : await (splitEarly || splitWords(project.folder, cleanText));
+        stopIfAsked();
         if (split && split.length >= 2) {
           const ask = requestSplit.proposal(split);
           projectStore.appendMessage(project.folder, { role: 'user', text: cleanText, attachmentKey });
@@ -4015,6 +4036,7 @@ function registerActions() {
         coordRunning.delete(project.folder);
       }
     }
+    stopIfAsked();
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
     if (!decision) {
       decision = coordinator.heuristicTriage({ text: cleanText, overview, proposeFirst: pState.pacing.proposeFirst });

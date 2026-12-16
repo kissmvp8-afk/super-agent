@@ -1,0 +1,183 @@
+/* 聊天框·书页（2026-12-16）。用户嫌聊天框「还是有点廉价」，看过 Claude / ChatGPT / Gemini / Perplexity / t3code 的对照后选了
+   「书页」为底、加「空聊天室」：
+   · 输入框是一张浮起的信笺：上边一道金线，字占满一整行、两行起，下面一排工具（附件、@ 层、/ 命令），右下一枚发送印；
+     有字时印变酒红，总管在想时它旁边一圈金线转着，框里没字时换成「停」
+   · 你的话是一张纸签（右侧，细金边）；总管和各层的话不装气泡，像书页正文
+   · 在想：一行金色流光字；写的时候末尾一个金色小方块光标
+   · 每段话下面：复制 · 钉到白板 · 单聊，指到那段话才显出来
+   · 空聊天室：中间一句宋体大字和三个例子，输入框升到它下面；说出第一句，框沿中轴落回底部
+   加载在 classic.css 之后；只动聊天室和它的输入框，侧栏、白板不碰。 */
+
+/* ---------- the letter ---------- */
+#chat #composer {
+  position: relative; margin-top: 8px; padding: 8px 8px 6px 16px;
+  border: 0; border-radius: calc(var(--r-m) + 4px);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 38%, transparent), var(--shadow-3);
+  transition: box-shadow var(--motion-base) var(--ease), translate var(--motion-float) var(--ease-spring);
+}
+#chat #composer::before {   /* the gold hairline along the top edge */
+  content: ''; position: absolute; left: 28px; right: 28px; top: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--gold), transparent); opacity: .75;
+}
+#chat #composer:focus-within {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 72%, transparent), 0 0 0 4px color-mix(in srgb, var(--gold) 12%, transparent), var(--shadow-3);
+}
+#chat #composer .composer-row { display: flex; flex-direction: column; align-items: stretch; gap: 2px; }
+#chat #composer textarea {
+  width: 100%; min-height: calc(var(--fs-m) * 1.7 * 2 + 4px); padding: 2px 0; border: 0; outline: none; resize: none;
+  background: transparent; font-family: var(--font-sans); font-size: var(--fs-m); line-height: 1.7; color: var(--text);
+}
+#chat #composer textarea::placeholder { color: var(--off); }
+#chat #composer textarea:focus-visible { box-shadow: none; }
+
+/* the tools under the words */
+.composer-tools { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.composer-tools .chat-file-add, .composer-tool {
+  height: 28px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: transparent; cursor: pointer;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 85%, transparent);
+  font-family: var(--font-sans); font-size: var(--fs-xs); color: var(--muted);
+  transition: color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease);
+}
+.composer-tools .chat-file-add { width: 28px; padding: 0; }
+.composer-tools .chat-file-add .ico { width: 15px; height: 15px; }
+.composer-tools .chat-file-add:hover, .composer-tool:hover {
+  color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent);
+  background: color-mix(in srgb, var(--gold) 6%, transparent);
+}
+.composer-hint { margin-left: auto; padding-right: 4px; font-size: var(--fs-2xs); color: var(--off); letter-spacing: .03em; white-space: nowrap;
+  opacity: 0; transition: opacity var(--motion-base) var(--ease); }
+#composer.has-text .composer-hint { opacity: 1; }
+
+/* the send seal: grey while there is nothing to send, the accent once there is, pressed it gives a little */
+#chat #composer #send {
+  flex: none; width: 32px; height: 32px; margin-left: 2px; border: 0; border-radius: 50%;
+  background: color-mix(in srgb, var(--soft) 90%, transparent); color: var(--off); box-shadow: none;
+}
+#chat #composer #send:not(:disabled) {
+  background: var(--accent-grad); color: var(--accent-text);
+  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+#chat #composer #send:not(:disabled):active { scale: .9; transition-duration: var(--motion-press); }
+#chat #composer #send .ico { width: 16px; height: 16px; }
+@media (prefers-color-scheme: dark) {
+  #chat #composer #send:not(:disabled) { background: var(--accent); }
+}
+
+/* 停: while the 总管 works out an answer and the box is empty it takes the seal's place; a gold arc turns round it */
+.composer-stop {
+  position: relative; flex: none; width: 32px; height: 32px; margin-left: 2px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+  display: grid; place-items: center; background: var(--panel); color: var(--ink-soft);
+  box-shadow: inset 0 0 0 1px var(--line);
+  animation: stop-in var(--motion-base) var(--ease-spring) both;
+}
+.composer-stop[hidden] { display: none; }
+.composer-stop:hover { color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 60%, transparent); }
+.composer-stop:disabled { opacity: .55; cursor: default; }
+.composer-stop-square { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
+.composer-stop-ring {
+  position: absolute; inset: -3px; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(from 0deg, transparent 0 70%, var(--gold) 92%, transparent 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px));
+  animation: stop-turn var(--motion-flow) linear infinite;
+}
+#composer.busy:not(.has-text) #send { display: none; }
+#composer.has-text .composer-stop { display: none; }
+@keyframes stop-turn { to { rotate: 360deg; } }
+@keyframes stop-in { from { opacity: 0; scale: .6; } to { opacity: 1; scale: 1; } }
+
+/* 交给谁 (the @ chips): a quiet tray along the top of the letter */
+#chat #composer .mention-chips { padding: 0 0 4px; }
+
+/* 总管在想: the line by the box reads in the serif, in a gold shimmer */
+#composer-doing .doing-row { font-family: var(--font-serif); color: var(--muted); }
+#composer-doing .doing-dot { width: 6px; height: 6px; background: var(--gold); }
+@media (prefers-reduced-motion: no-preference) {
+  #composer-doing .doing-now:not(.leaving) {
+    background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 35%, var(--gold) 50%, var(--muted) 65%, var(--muted) 100%);
+    background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: paper-shimmer 2s linear infinite;
+  }
+}
+@keyframes paper-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+#chat #composer #composer-doing:not([hidden]) { display: block; padding: 0 0 6px; }
+
+/* ---------- the page ---------- */
+/* your words: a paper slip on the right, a fine gold edge, the corner by you a little sharper */
+#project-hub .hub-msg.user {
+  padding: 10px 16px; border-radius: var(--r-m) var(--r-m) 3px var(--r-m);
+  background: var(--panel); color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 32%, transparent), var(--shadow-1);
+  line-height: 1.75;
+}
+#project-hub .hub-msg.user:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent), var(--shadow-1); }
+#project-hub .hub-msg.user.cont { border-top-right-radius: var(--r-m); }
+#project-hub .hub-msg.user .room-time, #project-hub .hub-msg.user .read-tick { color: var(--off); }
+
+/* the 总管's and the floors' words: a page, a little more air between the lines */
+#project-hub .hub-msg.has-ava:not(.asks) > .hub-msg-text { line-height: 1.85; }
+#project-hub .hub-msg.has-ava .room-name, #project-hub .hub-msg.coordinator.has-ava .hub-msg-head span:first-child { letter-spacing: .02em; }
+
+/* while it writes: a small gold square at the end instead of a thin bar */
+#project-hub .hub-msg.drafting .hub-msg-text::after {
+  width: .5em; height: .5em; margin-left: 4px; vertical-align: .05em; border-radius: 1px; background: var(--gold); opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #project-hub .hub-msg.drafting > .hub-msg-text:empty::before {
+    background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 35%, var(--gold) 50%, var(--muted) 65%, var(--muted) 100%);
+    background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; animation: paper-shimmer 2s linear infinite;
+  }
+}
+#project-hub .hub-msg.drafting > .hub-msg-text:empty::before { content: '正在斟酌…'; font-family: var(--font-serif); }
+
+/* 复制 · 钉到白板 · 单聊 under what was said; they show when you point at it (always there for the keyboard) */
+.msg-acts { display: flex; gap: 2px; margin: 4px 0 0 -8px; opacity: 0; translate: 0 -2px;
+  transition: opacity var(--motion-fast) var(--ease), translate var(--motion-fast) var(--ease); }
+.hub-msg.has-ava:hover > .msg-acts, .msg-acts:focus-within { opacity: 1; translate: 0 0; }
+.msg-acts .msg-act, .msg-acts .room-pin {
+  position: static; width: auto; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-s); background: transparent; cursor: pointer;
+  display: inline-flex; align-items: center; opacity: 1; scale: 1;
+  font-family: var(--font-sans); font-size: var(--fs-xs); color: var(--muted);
+  transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease);
+}
+.msg-acts .msg-act:hover, .msg-acts .room-pin:hover { color: var(--text); background: color-mix(in srgb, var(--soft) 80%, transparent); scale: 1; }
+.msg-acts .msg-act.done, .msg-acts .room-pin.done { color: var(--gold); opacity: 1; }
+.hub-msg.asks > .msg-acts { margin-left: 0; }
+
+/* ---------- an empty room ---------- */
+#chat > .chat-scroll > .empty {
+  flex-direction: column; align-items: center; gap: 10px; text-align: center;
+  margin: auto 0 calc(var(--empty-lift, 30vh) + 24px); padding: 0 12px; border: 0; background: none; box-shadow: none;
+}
+#chat-scroll:has(> #empty:not([hidden])) { display: flex; flex-direction: column; }
+#chat-scroll:has(> #empty:not([hidden])) > * { flex-shrink: 0; }
+#chat .empty:not([hidden]) { display: flex; }
+/* it goes at once with the first words (no fade that would hold its space): the box gliding down is the motion */
+#chat > .chat-scroll > .empty[hidden] { display: none; transition: none; }
+#chat .empty > p { margin: 0; }
+.empty-orn { display: flex; align-items: center; gap: 10px; }
+.empty-orn span { width: 64px; height: 1px; background: linear-gradient(90deg, transparent, var(--gold)); }
+.empty-orn span:last-child { transform: scaleX(-1); }
+.empty-orn i { width: 6px; height: 6px; rotate: 45deg; background: var(--gold); }
+.empty-title { margin: 4px 0 0; font-family: var(--font-serif); font-weight: 400; font-size: var(--fs-hero); letter-spacing: .06em; color: var(--text); }
+.empty-sub { font-size: var(--fs-s); color: var(--muted); }
+.empty-says { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
+.empty-say {
+  padding: 6px 14px; border: 0; border-radius: var(--r-pill); cursor: pointer; font-size: var(--fs-s); color: var(--ink-soft);
+  background: color-mix(in srgb, var(--panel) 60%, transparent); box-shadow: inset 0 0 0 1px var(--line);
+  transition: color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease);
+}
+.empty-say:hover { color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 60%, transparent); }
+main.staged > .chat .empty-title { font-size: var(--fs-l); }
+/* the box sits up under the line while the room is empty, and glides down to its place with the first words */
+#chat:has(#empty:not([hidden])) :is(#composer, #say-ideas, .composer-aux) { translate: 0 calc(-1 * var(--empty-lift, 30vh)); }
+#chat #say-ideas, #chat .composer-aux { transition: translate var(--motion-float) var(--ease-spring); }
+#chat { --empty-lift: 30vh; }
+main.staged > #chat { --empty-lift: 24vh; }
+@media (prefers-reduced-motion: no-preference) {
+  #chat .empty:not([hidden]) > * { animation: arrive var(--motion-slow) var(--ease-out) both; }
+  #chat .empty:not([hidden]) > :nth-child(2) { animation-delay: calc(var(--stagger) * 1); }
+  #chat .empty:not([hidden]) > :nth-child(3) { animation-delay: calc(var(--stagger) * 2); }
+  #chat .empty:not([hidden]) > :nth-child(4) { animation-delay: calc(var(--stagger) * 4); }
+}
