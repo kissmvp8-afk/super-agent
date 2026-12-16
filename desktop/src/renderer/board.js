@@ -236,6 +236,10 @@
   const cardH = st => 14 + 16 * (1 + (st.who || (st.state === 'doing' && st.progressLabel) ? 1 : 0) + (Array.isArray(st.tree) && st.tree.length ? 1 : 0) + (st.tag ? 1 : 0))
     + (Array.isArray(st.tree) && st.tree.length ? 8 : 0);
   const colOf = st => (st.state === 'done' ? 'done' : st.state === 'doing' ? 'now' : st.state === 'wait' || st.state === 'stuck' ? 'wait' : 'todo');
+  // The line under 「路蜂群在跑」: how many lanes the swarms split the work into, how many are done (「蜂群共分 6 路 · 5 路做完」).
+  function swarmSub(t) {
+    return (t.swarms > 1 ? t.swarms + ' 个蜂群共分 ' : '蜂群共分 ') + t.swarmLanes + ' 路' + (t.swarmDone ? ' · ' + t.swarmDone + ' 路做完' : '');
+  }
   // what the whole project is at, counted once for the numbers on top
   function tallyOf(list) {
     const steps = list.flatMap(f => f.steps.steps);
@@ -247,6 +251,7 @@
     const running = list.reduce((k, f) => k + (f.steps.swarmLive && Array.isArray(f.steps.swarmRun) ? f.steps.swarmRun[0] || 0 : f.steps.steps.filter(s => s.lane > 0 && s.state === 'doing').length), 0);
     return { working, floors: list.length, swarms, lanes: running + others.reduce((k, x) => k + (Array.isArray(x.run) ? x.run[0] || 0 : x.lanes.filter(l => l.state === 'doing').length), 0),
       swarmLanes: lanes.length + others.reduce((k, x) => k + x.lanes.length, 0),
+      swarmDone: lanes.filter(l => l.state === 'done').length + others.reduce((k, x) => k + x.lanes.filter(l => l.state === 'done').length, 0),
       wait: steps.filter(s => s.state === 'wait' || s.state === 'stuck').length, left: steps.filter(s => s.state !== 'done').length,
       done: steps.filter(s => s.state === 'done').length, total: steps.length,
       waitOn: (steps.find(s => s.state === 'wait' || s.state === 'stuck') || {}).name || '' };
@@ -663,7 +668,8 @@
       strip.style.left = LANE.pad + 'px'; strip.style.top = LANE.pad + 'px'; strip.style.width = (lay.width - LANE.pad * 2) + 'px';
       const items = [
         ['doing', t.working, '层在干活', t.floors > 1 ? '共 ' + t.floors + ' 层' : ''],
-        ...(t.swarmLanes ? [['swarm', t.lanes, '路蜂群在跑', (t.swarms > 1 ? t.swarms + ' 个蜂群 · ' : '') + '共 ' + t.swarmLanes + ' 路']] : []),
+        // (12th CartPole run) 「共 6 路」 did not say of what: the lanes the swarms split the work into, and how many of them are done
+        ...(t.swarmLanes ? [['swarm', t.lanes, '路蜂群在跑', swarmSub(t)]] : []),
         ['wait', t.wait, '件等你', t.wait ? t.waitOn + (t.wait > 1 ? ' 等' : '') : '没有要你管的'],
         ['todo', t.left, '步还没做完', '已做完 ' + t.done + ' / ' + t.total],
       ];
@@ -915,12 +921,28 @@
       detail.hidden = false;
       // beside the node, inside the window
       const r = root.getBoundingClientRect(), nb = b.getBoundingClientRect();
-      const w = window.BoardDetail ? (n.kind === 'floor' ? 420 : 380) : 300;
+      // (12th CartPole run) in a narrow window the 详情 was cut on the left: placed by the board's own box, not the part of it you see.
+      // The part you see is the board inside every box around it that clips and inside the window; the 详情 keeps within it, narrower
+      // when it has to be.
+      const seen = visibleBox(root, r);
+      const w = Math.max(200, Math.min(window.BoardDetail ? (n.kind === 'floor' ? 420 : 380) : 300, seen.right - seen.left - 16));
+      detail.style.width = w + 'px';
       // drawn 详情 sit as a drawer on the right edge, so the 导图 beside it stays in sight; the plain rows sit by the node
-      if (window.BoardDetail) { detail.style.left = Math.max(8, r.width - w - 16) + 'px'; detail.style.top = '16px'; return; }
-      const left = nb.right + 12 + w < r.right ? nb.right - r.left + 12 : Math.max(8, nb.left - r.left - w - 12);
+      if (window.BoardDetail) { detail.style.left = Math.max(seen.left - r.left + 8, seen.right - r.left - w - 16) + 'px'; detail.style.top = Math.max(16, seen.top - r.top + 16) + 'px'; return; }
+      const left = nb.right + 12 + w < seen.right ? nb.right - r.left + 12 : Math.max(seen.left - r.left + 8, nb.left - r.left - w - 12);
       detail.style.left = left + 'px';
       detail.style.top = Math.max(8, Math.min(nb.top - r.top - 8, r.height - Math.min(detail.offsetHeight || 320, r.height - 16) - 8)) + 'px';
+    }
+    // The part of the board on screen: its box cut by every box around it that hides what overflows, and by the window.
+    function visibleBox(node, r) {
+      const box = { left: Math.max(r.left, 0), top: Math.max(r.top, 0), right: Math.min(r.right, window.innerWidth), bottom: Math.min(r.bottom, window.innerHeight) };
+      for (let p = node.parentElement; p && p !== document.body; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+        const q = p.getBoundingClientRect();
+        box.left = Math.max(box.left, q.left); box.top = Math.max(box.top, q.top); box.right = Math.min(box.right, q.right); box.bottom = Math.min(box.bottom, q.bottom);
+      }
+      return box.right - box.left >= 120 ? box : { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
     }
     // the branches under a step or a row of its tree: each with its state and what it is at; the best one in gold. A click opens it on
     // the 导图 (unfolding its branch) and shows its own 详情.
@@ -1156,7 +1178,7 @@
     return '蜂群' + (band.scope ? ' · ' + band.scope : '') + ' · ' + (band.live && cap ? on + ' / ' + cap + ' 路同时在跑' : cap ? cap + ' 路待命' : band.lanes + ' 项');
   }
 
-  const api = { laneLayout, levelOf, tallyOf, treeRows, treeSummary, stepTree, columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout, bandTag };
+  const api = { laneLayout, levelOf, tallyOf, swarmSub, treeRows, treeSummary, stepTree, columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout, bandTag };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Board = api;
 })();

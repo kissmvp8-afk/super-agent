@@ -86,7 +86,9 @@ test('request-tuning: chapter/research review detection, excludeProviders guard,
   assert.equal(tuning.stageOfRun({ step: '0-review', template: 'writing' }), 'check');
   assert.equal(tuning.stageOfRun({ step: '3-review', template: 'writing' }), 'check');
   assert.equal(tuning.stageOfRun({ step: 'review', template: 'research' }), 'check');
-  assert.equal(tuning.stageOfRun({ step: 'critique', template: 'research' }), 'check');
+  // research 挑毛病 has its own stage since #318 (「/model 挑毛病 …」); like 检查 it is independent, so a global /model leaves it alone
+  assert.equal(tuning.stageOfRun({ step: 'critique', template: 'research' }), 'critique');
+  assert.ok(tuning.INDEPENDENT_STAGES.includes('critique'));
   assert.equal(tuning.stageOfRun({ step: 'change', template: 'research' }), 'experiment');
   assert.equal(tuning.stageOfRun({ step: '2-draft', template: 'writing' }), 'draft');
 

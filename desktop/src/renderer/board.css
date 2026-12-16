@@ -336,11 +336,13 @@
 .wb-map.is-lanes { --lane-line: color-mix(in srgb, var(--gold, var(--line)) 22%, var(--line)); }
 .wb-row { position: absolute; left: 0; border-radius: var(--r-m, 10px); background: color-mix(in srgb, var(--panel) 70%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent), inset 3px 0 0 var(--floor-c, var(--gold, var(--line))); }
-.wb-tally { position: absolute; display: flex; align-items: flex-end; gap: 36px; height: 64px; padding: 0 6px; }
-.wb-tally-item { display: grid; grid-template-columns: auto auto; grid-template-areas: 'num word' 'num sub'; column-gap: 8px; align-items: end; color: var(--muted); }
+/* (12th CartPole run) in a narrow board the words broke one character a line (「层 / 在 / 干 / 活」): they keep to one line, the gaps shrink
+   first, and only the small line under them gives way (…) */
+.wb-tally { position: absolute; display: flex; align-items: flex-end; gap: clamp(14px, 3%, 36px); height: 64px; padding: 0 6px; }
+.wb-tally-item { display: grid; grid-template-columns: auto minmax(0, auto); grid-template-areas: 'num word' 'num sub'; column-gap: 8px; align-items: end; min-width: 0; color: var(--muted); }
 .wb-tally-num { grid-area: num; position: relative; font-family: var(--font-serif); font-size: calc(var(--fs-hero) * 1.4); line-height: .95; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--muted) 60%, transparent); }
-.wb-tally-word { grid-area: word; font-size: var(--fs-s); font-weight: 600; color: var(--muted); }
-.wb-tally-sub { grid-area: sub; max-width: 150px; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-2xs); color: var(--muted); white-space: nowrap; }
+.wb-tally-word { grid-area: word; font-size: var(--fs-s); font-weight: 600; color: var(--muted); white-space: nowrap; }
+.wb-tally-sub { grid-area: sub; min-width: 0; max-width: 150px; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-2xs); color: var(--muted); white-space: nowrap; }
 .wb-tally-item.on .wb-tally-word { color: var(--text); }
 .wb-tally-item.k-doing.on .wb-tally-num { color: var(--wait); }
 .wb-tally-item.k-swarm.on .wb-tally-num { color: var(--accent); }

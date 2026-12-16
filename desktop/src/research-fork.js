@@ -26,7 +26,7 @@ function plans(state, action, n) {
   for (const o of last?.conclusion?.options || []) {
     if (out.length >= Math.min(n, MAX)) break;
     if (!o || o.stop || typeof o.what !== 'string' || !o.what.trim()) continue;
-    if (out.some(p => isDeepStrictEqual(p, o) || (p.title === o.title && p.what === o.what))) continue;
+    if (out.some(p => isDeepStrictEqual(p, o) || (p.title === o.title && p.what === o.what) || require('./swarm-tree').samePlan(p, o))) continue;
     out.push(o);
   }
   return out;
@@ -85,7 +85,8 @@ function result(c, metric) {
   if (c.failed) return '没做完';
   if (!c.done) return '方案试验中';
   const v = valueOf(c, metric?.key);
-  const reach = c.passed ? '全部达标' : (c.met ?? 0) + '/' + (c.total ?? 0) + ' 达标';
+  // (12th CartPole run) 「2/3 达标」 read as two seeds of three: it counts the round's thresholds
+  const reach = c.passed ? '全部达标' : (c.total ?? 0) + ' 项门槛过了 ' + (c.met ?? 0) + ' 项';
   if (v === null) return reach;
   // (10th CartPole run) 「Zoo 参数 5 个种… 103.1」 was cut inside the metric's name, and a plan that missed the main bar read only
   // 「2/3 达标」 after its number: the name is shortened only by words that say how it was measured, and a miss is said first.
@@ -112,7 +113,7 @@ function mainPass(c, metric, v) {
 // One line per branch for the log and the page.
 function summary(children, metric = null) {
   return children.map(c => '「' + c.title + '」' + (c.chosen ? '（采用）' : '') + '：' + (c.failed ? '没做完，' + String(c.failed).slice(0, 60)
-    : result(c, metric).replace(/ 达标$/, ' 条达标'))).join('；');
+    : result(c, metric))).join('；');
 }
 
 // (2026-12-15 用户：「分开的三路分别改了什么参数，这些都要展示」) What a branch's round has done so far, kept on its line in the main

@@ -258,7 +258,9 @@
     function subline(v) {
       if (v.id === 'map') {
         const fl = (snap?.floors || []).filter(f => !f.virtual && f.state !== 'shell' && f.steps?.steps?.length), all = fl.flatMap(f => f.steps.steps);
-        return fl.length + ' 层在干活 · ' + all.filter(x => x.state === 'done').length + ' / ' + all.length + ' 步做完 · 点任何一格看它在干什么';
+        // (12th CartPole run) 「3 层在干活」 above a board that counted 0: a floor is at work only while one of its steps is
+        const working = fl.filter(f => f.steps.steps.some(x => x.state === 'doing')).length;
+        return (working ? working + ' 层在干活' : fl.length + ' 层，没有在干活的') + ' · ' + all.filter(x => x.state === 'done').length + ' / ' + all.length + ' 步做完 · 点任何一格看它在干什么';
       }
       if (v.id === 'lab' && data.lab) {
         const n = data.lab.length, running = data.lab.filter(l => l.live).length, asks = data.lab.filter(l => l.ask).length;

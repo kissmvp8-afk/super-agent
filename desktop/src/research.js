@@ -2299,6 +2299,7 @@ class Research extends FloorRuns {
     this._log(state, { who: 'app', text: '第 ' + action.n + ' 轮同时试 ' + kids.length + ' 个方案：'
       + (factors ? '推荐的「' + action.plan.title + '」，再按影响因素分开试：' + factors.factors.map(f => f.name + '（' + f.directions.map(d => d.title).join(' / ') + '）').join('、')
         + (factors.trimmed.length ? '。超出 ' + tree.MAX_LEAVES + ' 路的先不试：' + factors.trimmed.join('、') : '')
+        + (factors.merged?.length ? '。和推荐方案或别的方向改的一样，合成一路：' + factors.merged.join('、') : '')
       : kids.map(k => '「' + k.title + '」').join('、'))
       + '，各用一份工作副本，' + (lanes < kids.length ? '同时最多 ' + lanes + ' 路、其余排队，' : '') + '做完挑最好的'
       + (slots < kids.length ? '。改代码、审改动、写结论同时做；训练机「' + (machine?.name || '') + '」只有 ' + slots + ' 个槽位，训练按槽位排队' : '') });
@@ -2319,7 +2320,7 @@ class Research extends FloorRuns {
       const out = await this.runAI(maker, prompt, { mode: 'plan', model, level: 'light', signal,
         activity: { folder: state.folder, request: state.request, step: 'split', name: '按影响因素拆分' },
         purpose: path.basename(state.folder) + ' · ' + state.goal.slice(0, 32) + ' · 按影响因素拆分' });
-      const parsed = tree.parseFactors(typeof out === 'string' ? out : out?.tail || out?.output || '', { splits, max: tree.MAX_LEAVES - 1 });
+      const parsed = tree.parseFactors(typeof out === 'string' ? out : out?.tail || out?.output || '', { splits, max: tree.MAX_LEAVES - 1, plan: action.plan });
       return parsed && parsed.factors.reduce((a, f) => a + f.directions.length, 0) >= 2 ? parsed : null;
     } catch (e) {
       if (signal?.aborted) throw e;
@@ -2803,7 +2804,10 @@ class Research extends FloorRuns {
       }
     }
     const main = measured[0];
-    r.significance = main && r.baselineComparison?.[main.key] ? protocol.plainComparison(r.baselineComparison[main.key], main.label || main.key) : null;
+    // the main metric's own numbers too, when the test ran on each seed's value of another number (perSeedOf)
+    const ownOf = round => { const hit = (round?.verdict || []).find(v => v && v.key === main?.key); return Number.isFinite(hit?.value) ? hit.value : round?.data?.metrics?.[main?.key] ?? null; };
+    r.significance = main && r.baselineComparison?.[main.key] ? protocol.plainComparison(r.baselineComparison[main.key], main.label || main.key,
+      { own: { before: ownOf(baseRound), after: ownOf(r), lowerIsBetter: main.op === '<=' } }) : null;
     const prompt = this._prompt('critique', this._vars(state, r, { verdict: verdictLines(r.verdict), curves: curveLines(r.data.curves),
       conclusion: c.text + '\n下一轮方案：\n' + c.options.map((o, i) => (i + 1) + '. ' + o.title + '：' + o.what + (i === c.recommended ? '（推荐）' : '')).join('\n') }));
     const groups = records.groupLines(r.data, thresholds);

@@ -239,30 +239,46 @@ function independentValues(trials = [], key) {
 }
 
 // The comparison in words a newcomer can act on: better / worse / can't tell yet (and how many more runs would help).
-function plainComparison(cmp, label = '主要指标') {
+// `own` ({ before, after, lowerIsBetter }): the metric's own number in round 0 and this round, given when the test compared the seeds'
+// values of another number (cmp.perSeedOf, e.g. the lowest seed's return tested on each seed's return): the label's change is then
+// the metric's own, and the per-seed means' change is named as such (12th CartPole run: 「最低种子回报…约 +14%」 was the mean's +14%,
+// the lowest seed went 188.4 → 493.8).
+function plainComparison(cmp, label = '主要指标', { own = null } = {}) {
   if (!cmp?.ok) return null;
-  const pct = cmp.relPct == null ? '' : '（约 ' + (cmp.relPct > 0 ? '+' : '') + Number(cmp.relPct.toFixed(1)) + '%）';
+  const pctOf = x => x == null || !Number.isFinite(x) ? '' : '约 ' + (x > 0 ? '+' : '') + Number(x.toFixed(1)) + '%';
+  const pct = cmp.relPct == null ? '' : '（' + pctOf(cmp.relPct) + '）';
   const p = cmp.pValue == null ? '' : cmp.pValue < 0.001 ? 'p<0.001' : 'p=' + Number(cmp.pValue.toFixed(3));
   const counts = '第 0 轮有 ' + cmp.nBaseline + ' 个独立种子，这一轮有 ' + cmp.nTreatment + ' 个';
-  const dir = cmp.improvement > 0 ? '比第 0 轮好' : cmp.improvement < 0 ? '比第 0 轮差' : '和第 0 轮一样';
+  const dirOf = x => x > 0 ? '比第 0 轮好' : x < 0 ? '比第 0 轮差' : '和第 0 轮一样';
+  const dir = dirOf(cmp.improvement);
+  let lead = label + dir + pct, unsureLead = label + '看着' + dir + pct;
+  const b = Number(own?.before), a = Number(own?.after);
+  if (cmp.perSeedOf && own && own.before != null && own.after != null && Number.isFinite(b) && Number.isFinite(a)) {
+    const gain = own.lowerIsBetter ? b - a : a - b;
+    const num = v => String(Math.abs(v) >= 100 ? +v.toFixed(1) : +v.toPrecision(4));
+    const ownPct = Math.abs(b) > 1e-12 ? pctOf(gain / Math.abs(b) * 100) : '';
+    const mean = cmp.improvement > 0 ? '平均好' : cmp.improvement < 0 ? '平均差' : '平均一样';
+    lead = unsureLead = label + dirOf(gain) + '（' + num(b) + ' → ' + num(a) + (ownPct ? '，' + ownPct : '') + '）；逐个种子比，' + mean
+      + (cmp.relPct == null || !cmp.improvement ? '' : '约 ' + Number(Math.abs(cmp.relPct).toFixed(1)) + '%');
+  }
   if (cmp.pValue == null && cmp.summed) {
     // one side only reported a number summed up over its seeds: running more seeds the same way would not help
     const side = (n, name) => n > 1 ? name + '只给了 ' + n + ' 个种子汇总后的一个数' : '';
     const sides = [side(cmp.summed.baseline, '第 0 轮'), side(cmp.summed.treatment, '这一轮')].filter(Boolean).join('，');
     return { tone: 'unsure', moreSeeds: 0,
-      words: label + dir + pct + '，但' + sides + '，没有每个种子各自的数值，分不清是方法起作用还是运气。让评估脚本在指标 JSON 的 runs 里逐个种子写出数值，就能判断。' };
+      words: lead + '，但' + sides + '，没有每个种子各自的数值，分不清是方法起作用还是运气。让评估脚本在指标 JSON 的 runs 里逐个种子写出数值，就能判断。' };
   }
   if (cmp.pValue == null) {
     const more = Math.max(0, 2 - cmp.nTreatment) + Math.max(0, 2 - cmp.nBaseline);
     return { tone: 'unsure', moreSeeds: Math.max(2, more),
-      words: label + dir + pct + '，但' + counts + '（同一种子重复测、没记种子的都只算一个），还分不清是方法起作用还是运气。两边各用至少 2 个不同的种子才能判断。' };
+      words: lead + '，但' + counts + '（同一种子重复测、没记种子的都只算一个），还分不清是方法起作用还是运气。两边各用至少 2 个不同的种子才能判断。' };
   }
   if (cmp.significant && cmp.improvement > 0)
-    return { tone: 'better', moreSeeds: 0, words: label + dir + pct + '，' + counts + '，结果一致，不像是运气（' + p + '）。' };
+    return { tone: 'better', moreSeeds: 0, words: lead + '，' + counts + '，结果一致，不像是运气（' + p + '）。' };
   if (cmp.significant && cmp.improvement < 0)
-    return { tone: 'worse', moreSeeds: 0, words: label + dir + pct + '，' + counts + '，确实退步了（' + p + '）。' };
+    return { tone: 'worse', moreSeeds: 0, words: lead + '，' + counts + '，确实退步了（' + p + '）。' };
   return { tone: 'unsure', moreSeeds: cmp.nTreatment < 5 ? 2 : 0,
-    words: label + '看着' + dir + pct + '，但' + counts + '，起伏较大，还不能确定（' + p + '）。' + (cmp.nTreatment < 5 ? '再换种子多跑两次会更清楚。' : '可能本来就没有实质差别。') };
+    words: unsureLead + '，但' + counts + '，起伏较大，还不能确定（' + p + '）。' + (cmp.nTreatment < 5 ? '再换种子多跑两次会更清楚。' : '可能本来就没有实质差别。') };
 }
 
 // Generates deterministic per-seed commands so a single code commit can be replicated across N random seeds.

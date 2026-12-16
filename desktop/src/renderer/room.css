@@ -448,7 +448,7 @@ main.staged > .chat { background: var(--panel); border-left: 1px solid color-mix
 .room-fold-floor { flex: none; color: var(--floor-c, var(--ink-soft)); font-family: var(--font-serif); }
 .room-fold-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-fold.open .room-bs-chev { transform: rotate(225deg); margin-bottom: -2px; }
-.room-fold-body { display: grid; gap: 14px; margin: 8px 0 4px 6px; padding: 4px 0 4px 14px; border-left: 1px solid color-mix(in srgb, var(--gold, var(--line)) 35%, transparent); }
+.room-fold-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 8px 0 4px 6px; padding: 4px 0 4px 14px; border-left: 1px solid color-mix(in srgb, var(--gold, var(--line)) 35%, transparent); }
 .room-fold-body > .room-backstage, .room-fold-body > .room-handoff { padding-left: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .room-fold-body { animation: room-note-in var(--motion-base) var(--ease-out) both; }
@@ -493,3 +493,9 @@ main.staged > .chat { background: var(--panel); border-left: 1px solid color-mix
 @keyframes room-side-in { from { opacity: 0; translate: 16px 0; } to { opacity: 1; translate: 0 0; } }
 .room-side-form textarea, .room-side-form textarea:focus, .room-side-form textarea:focus-visible { padding: 2px 0; border: 0; border-radius: 0; box-shadow: none; outline: none; background: transparent; }
 .room-side-form:focus-within { box-shadow: inset 0 0 0 1px var(--gold, var(--focus)); }
+
+/* (12th CartPole run) a narrow window: the chat room took 432px whatever the width, so at 1280 the 白板 and the curves beside it were
+   squeezed and cut; and a long 递单 line under a fold gave the chat a sideways scrollbar. The room narrows with the window down to
+   340px, and the chat never scrolls sideways (every long line in it already ends in …). */
+@media (max-width: 1500px) { main.staged { --stage-rail: clamp(340px, 30vw, 432px); } }
+#chat > .chat-scroll { overflow-x: hidden; }
