@@ -15,8 +15,6 @@
     lab: { label: '实验曲线', template: 'research', fc: 'var(--accent)' },
     paper: { label: '稿件', template: 'writing', fc: 'var(--pool-1)' },
     design: { label: '版本墙', template: 'build', fc: 'var(--accent)' },
-    // 2026-12-16 用户：「现场和白板……我怎么感觉重复了」：现场（整栋楼：各层、加层、专家、递单）成了侧栏最后一个页签
-    floors: { label: '楼层', template: 'build', fc: 'var(--ink-soft)' },
   };
   const LINE_COLORS = ['var(--accent)', 'var(--pool-1)', 'var(--pool-3)', 'var(--pool-4)', 'var(--pool-2)'];
   const RUN_STEPS = ['change', 'review', 'run', 'analyze', 'critique'];
@@ -43,8 +41,6 @@
       if (designFirst(floors, designs, designHint)) out.unshift(wall); else out.push(wall);
     }
     if (floors.some(f => f.state !== 'shell' && Array.isArray(f.steps?.steps) && f.steps.steps.length)) out.unshift({ id: 'map', floor: null, requests: [] });
-    // with a side panel up, the building (现场) is one of its tabs, last; a project with nothing else to show keeps 现场 beside the chat
-    if (out.length && floors.length) out.push({ id: 'floors', floor: null, requests: [] });
     for (const v of out) v.requests = v.requests.filter((r, i, a) => a.indexOf(r) === i);
     return out;
   }
@@ -264,10 +260,6 @@
         const fl = (snap?.floors || []).filter(f => !f.virtual && f.state !== 'shell' && f.steps?.steps?.length), all = fl.flatMap(f => f.steps.steps);
         return fl.length + ' 层在干活 · ' + all.filter(x => x.state === 'done').length + ' / ' + all.length + ' 步做完 · 点任何一格看它在干什么';
       }
-      if (v.id === 'floors') {
-        const fl = (snap?.floors || []).filter(f => !f.virtual);
-        return fl.length + ' 层 · 加层、配专家、批层间递单都在这里';
-      }
       if (v.id === 'lab' && data.lab) {
         const n = data.lab.length, running = data.lab.filter(l => l.live).length, asks = data.lab.filter(l => l.ask).length;
         return n + ' 条实验线' + (running ? '，' + running + ' 条在跑' : '') + (asks ? '，' + asks + ' 条等你定' : '');
@@ -302,10 +294,7 @@
       drawHead();
       body.classList.toggle('dw-body', v.id === 'design');
       body.classList.toggle('map-body', v.id === 'map');
-      body.classList.toggle('floors-body', v.id === 'floors');
       host.classList.toggle('on-map', v.id === 'map');
-      if (v.id === 'floors') { ctx.drawFloors && ctx.drawFloors(body); return; }
-      ctx.leaveFloors && ctx.leaveFloors();
       if (v.id === 'map') { ctx.drawMap && ctx.drawMap(body); return; }
       if (v.id !== 'design') body._dwClean?.();
       if (v.id === 'lab') lab.draw(body, data.lab || [], force);
@@ -724,8 +713,6 @@
     return {
       update, refresh, choose,
       get shown() { return !host.hidden; },
-      get view() { return viewId; },
-      get views() { return list.map(v => v.id); },
       close() { closed = true; body._dwClean?.(); },
     };
   }

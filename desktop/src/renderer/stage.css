@@ -254,7 +254,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 
 /* 现场 while the main area is up: it slides over the main area from the chat's edge, so the chat stays usable beside it */
 .shell:has(> main.staged) { position: relative; }
-.shell:has(> main.staged) > .side-building.over { position: absolute; top: 0; bottom: 0; left: auto; right: 30px; z-index: 7;
+.shell:has(> main.staged) > .side-building.over { position: absolute; top: 0; bottom: 0; left: auto; right: 0; z-index: 7;
   --side-w: min(420px, 46vw); width: var(--side-w); background: var(--panel); border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
 .shell:has(> main.staged) > .side-building.over.wide { --side-w: min(640px, 60vw); }
 .shell:has(> main.staged) > .side-building.over.is-resized { --side-w: min(var(--side-building-custom, 420px), 60vw); }
@@ -348,10 +348,3 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 /* the same board over the whole window: it fills the window's slot, and the window's own bar has the zoom (the corner dock goes) */
 .wb-slot > .stage-map { position: absolute; inset: 0; margin: 0; border: 0; border-radius: 0; }
 .wb-slot > .stage-map > .stage-map-dock { display: none; }
-
-/* 楼层（2026-12-16）：现场搬进侧栏的这一页，就按侧栏的宽度铺开；它自己的标题、收起和拖宽都交给侧栏 */
-.stage-body.floors-body { padding: 0; }
-.stage-body > #side-building.docked { position: static; flex: 1 1 auto; min-height: 0; width: auto; --side-w: 100%; padding: 6px 20px 16px;
-  border: 0; box-shadow: none; background: transparent; opacity: 1; }
-.stage-body > #side-building.docked > .side-head, .stage-body > #side-building.docked > .side-resizer { display: none; }
-.stage-body > #side-building.docked > *:not(.side-resizer) { min-width: 0; }

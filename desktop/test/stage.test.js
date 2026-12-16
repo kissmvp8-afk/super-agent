@@ -11,8 +11,7 @@ test('a project with a research floor opens on its curves; writing follows; a fr
   const items = [{ id: 'd', work: { total: 3, done: 1 } }];
   const views = Stage.available(floors, items);
   // (2026-12-15) build work has no view of its own any more: its modules are on the 白板 map (board-map.test.js)
-  // (2026-12-16) with a side panel up, 现场 (the building) is its last tab, 楼层
-  assert.deepEqual(views.map(v => v.id), ['lab', 'paper', 'floors']);
+  assert.deepEqual(views.map(v => v.id), ['lab', 'paper']);
   assert.deepEqual(views[0].requests, ['b']);
   assert.equal(Stage.pick(views, null), 'lab');
   assert.equal(Stage.pick(views, 'paper'), 'paper', 'what the person picked last time wins');
