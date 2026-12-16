@@ -20,6 +20,7 @@
 
 const { STEP_WORDS } = require('./research');
 const { swarmView } = require('./swarm-view');
+const { clause } = require('./text-cut');
 
 const ROUND = ['change', 'review', 'run', 'analyze', 'critique'];
 // A room whose data is collected by hand (research-records.js): the person enters each batch, then the same conclusion and critique.
@@ -368,6 +369,8 @@ function routine(r) {
 
 const finished = room => Boolean(room.done);
 // The request the floor is on now: one waiting for the user, else one running, else the newest unfinished, else the newest.
+// a request's name as the person said it: its first line, cut at a clause end
+const titleOf = room => clause(String(room?.text || '这件事').split('\n')[0].replace(/\s+/g, ' ').trim(), 24);
 function current(rooms) {
   return rooms.find(r => r.need) || rooms.find(r => r.running) || [...rooms].reverse().find(r => !finished(r)) || rooms.at(-1) || null;
 }
@@ -489,6 +492,17 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       usage: room.swarmUsage || null, scope: room.swarmScope || null,
     });
     if (sv && sv.status !== 'unsupported') markLanes(template, out.steps, sv);
+    // 几个方向各开了蜂群（2026-12-15 用户：「如果有多个方向，多个蜂群呢？」）: each request sent with /swarm is its own swarm with its own
+    // 协调者. The one on hand is swarmView; with others on this floor, swarms lists them all, the one on hand first, each named by its request.
+    const swarms = [];
+    if (sv) swarms.push({ request: room.id, title: titleOf(room), view: sv, current: true });
+    for (const other of rooms) {
+      if (other === room || !other.swarm || finished(other)) continue;
+      const om = template === 'research' && other.research?.machine && typeof machineOf === 'function' ? machineOf(other.research.machine) : null;
+      const ov = swarmView({ template, swarm: other.swarm, maxParallel, view: other.view, workerSteps: other.workerSteps || [], document: other.document,
+        research: other.research, machine: om, running: other.running, usage: other.swarmUsage || null, scope: other.swarmScope || null });
+      if (ov) swarms.push({ request: other.id, title: titleOf(other), view: ov });
+    }
     // /swarm N（swarm-view.js）和 /model /effort /plan（request-tuning.js label）由页面以徽章与并行轨道呈现
     out = {
       request: room.id,
@@ -496,6 +510,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       steps: out.steps,
       ...(room.swarm ? { swarm: room.swarm } : {}),
       ...(sv ? { swarmView: sv } : {}),
+      ...(swarms.length ? { swarms: swarms.slice(0, 6) } : {}),
       ...(room.tuning ? { tuning: String(room.tuning).slice(0, 60) } : {}),
       ...(parts.length ? { parts } : {}),
       ...(template === 'research' && aboutResearch(room.research).length ? { about: aboutResearch(room.research) } : {}),

@@ -84,4 +84,30 @@ function offTargets(store, open, floorOpen = null) {
   return (Array.isArray(floorOpen) ? floorOpen : open).filter(id => store.get(id));
 }
 
-module.exports = { SwarmStore, SCOPES, SCOPE_FLOOR, pick, words, offTargets, MAX };
+// 「/swarm off」 when several swarms are going (2026-12-15 用户：「多个 swarm 时一个 swarm off 该停下哪一个呢」): which ones stop.
+// swarms: [{ id, title, floor }] in the order they are listed to the person (each is one request that was sent with /swarm, one
+// 实验方向 or one piece of work, with its own 协调者). said: the words after 「/swarm off」.
+//   one swarm only                 → that one, whatever was said
+//   「全部」「都」「所有」              → every one
+//   a number k (「2」「第2个」)         → the k-th of the list
+//   words                          → the ones whose title (or floor) holds them, spaces ignored; 「方向A」 finds 「把方向A跑完」
+//   nothing, or nothing matches    → none: { ids: [], ask } where ask lists them, numbered, for the person to pick
+// A short form of a title for the command picker and the list: the title without spaces, at most 16 characters.
+const shortTitle = t => String(t || '').replace(/\s+/g, '').slice(0, 16);
+function offPick(swarms, said = '') {
+  const list = (Array.isArray(swarms) ? swarms : []).filter(x => x && typeof x.id === 'string');
+  const w = String(said || '').replace(/\s+/g, '');
+  if (!list.length) return { ids: [], ask: null };
+  if (list.length === 1 && !w) return { ids: [list[0].id], ask: null };
+  if (/^(?:全部|都|所有|all)$/i.test(w)) return { ids: list.map(x => x.id), ask: null };
+  const k = /^第?(\d{1,2})个?$/.exec(w);
+  if (k && Number(k[1]) >= 1 && Number(k[1]) <= list.length) return { ids: [list[Number(k[1]) - 1].id], ask: null };
+  const hits = w && !k ? list.filter(x => { const t = shortTitle(x.title) + String(x.title || '').replace(/\s+/g, ''); return t.includes(w) || shortTitle(x.title).startsWith(w.slice(0, 16)) || String(x.floor || '').replace(/\s+/g, '').includes(w); }) : [];
+  if (hits.length) return { ids: hits.map(x => x.id), ask: null };
+  if (list.length === 1) return { ids: [list[0].id], ask: null };
+  const lines = list.map((x, i) => (i + 1) + '. ' + (x.floor ? x.floor + '「' : '「') + String(x.title || '').slice(0, 30) + '」' + (x.n ? '，' + x.n + ' 路' : ''));
+  return { ids: [], ask: (w ? '没找到「' + String(said).trim() + '」这个蜂群。' : '') + '现在有 ' + list.length + ' 个蜂群在分路做，停哪一个？\n' + lines.join('\n')
+    + '\n说「/swarm off 1」按编号停，「/swarm off 」后面接方向的名字也行，「/swarm off 全部」都停' };
+}
+
+module.exports = { SwarmStore, SCOPES, SCOPE_FLOOR, pick, words, offTargets, offPick, shortTitle, MAX };
