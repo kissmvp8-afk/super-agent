@@ -175,7 +175,7 @@ async function main() {
     await page.locator('#board-zoom').click();
     await page.locator('#board-in').click();
     assert.equal(await page.locator('#board-zoom').innerText(), '120%');
-    await page.waitForFunction(() => /"s":1\.2/.test(Object.entries(localStorage).filter(([k]) => k.startsWith('board.')).map(([, v]) => v).join()), null, { timeout: 3000 });
+    await page.waitForFunction(() => /"s":1\.2/.test(Object.entries(localStorage).filter(([k]) => k.startsWith('side.board.')).map(([, v]) => v).join()), null, { timeout: 3000 });
     await page.keyboard.press('Escape');
     await page.locator('#board-full').waitFor({ state: 'hidden' });
     const layout = await page.evaluate(() => {

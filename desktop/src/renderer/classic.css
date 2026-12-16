@@ -58,6 +58,20 @@
   font: 500 var(--fs-xs)/1 var(--font-serif); letter-spacing: .5em; text-indent: .5em; color: var(--gold); }
 .stage-head h2 { font-family: var(--font-serif); font-size: var(--fs-hero); font-weight: 700; line-height: 1.25; letter-spacing: .16em; text-indent: .16em; }
 .stage-head .stage-sub { max-width: 100%; font-family: var(--font-serif); letter-spacing: .06em; }
+/* in the side panel (2026-12-16) the chat room is the page's title; the panel's head is a quieter one: a small Song title, its line
+   under it, the tabs as spaced words with the picked one underlined in gold */
+main.staged > .stage .stage-head { padding: 16px 64px 14px; gap: 3px; }
+main.staged > .stage .stage-head .stage-who { display: none; }
+main.staged > .stage .stage-head h2 { font-size: var(--fs-l); font-weight: 400; letter-spacing: .3em; text-indent: .3em; }
+main.staged > .stage .stage-head .stage-sub { font-size: var(--fs-xs); white-space: normal; }
+main.staged > .stage .stage-head .stage-tabs { margin: 6px 0 0; padding: 0; gap: 18px; background: none; }
+main.staged > .stage .stage-head .stage-tab { padding: 3px 2px 5px; border-radius: 0; background: none; box-shadow: none;
+  font-family: var(--font-serif); letter-spacing: .2em; text-indent: .2em; border-bottom: 1px solid transparent; }
+main.staged > .stage .stage-head .stage-tab.on { color: var(--text); border-bottom-color: var(--gold); }
+main.staged > .stage .stage-head .stage-tab.on::before { display: none; }
+main.staged > .stage .stage-head .wb-entry { right: 48px; top: 12px; }
+main.staged > .stage .stage-head .stage-hide { right: 12px; top: 12px; }
+main.staged > .stage .stage-head::after { --ornament-w: 44%; width: 44%; }
 .stage-head .stage-tabs { margin-top: 6px; }
 .stage-head .wb-entry { position: absolute; right: 60px; top: 16px; }
 .stage-head .stage-hide { position: absolute; right: 18px; top: 16px; }

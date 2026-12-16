@@ -327,7 +327,7 @@
    top); the 总管 is the one round ink seal. */
 main.staged { --stage-rail: 432px; }
 #chat:has(#project-hub:not([hidden])) > .chat-scroll { background-image: none; }
-main.staged > .chat { background: var(--panel); border-left: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+main.staged > .chat { background: var(--panel); }
 @media (prefers-color-scheme: dark) { main.staged > .chat { background: color-mix(in srgb, var(--panel) 70%, var(--bg)); } }
 
 /* the badge: floors a rounded square in their colour with a soft top light; the 总管 an ink circle */

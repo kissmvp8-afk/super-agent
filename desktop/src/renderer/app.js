@@ -382,8 +382,9 @@
   }
 
   // ---- the project's main area (stage.js, 2026-12-12) --------------------------------------------------------------------------
-  // In a project the main area shows what matters most in its kind of work (experiment curves, module capsules, the manuscript) and
-  // the chat room becomes a rail on its right. Only in a window wide enough for both, and only when there is something to draw.
+  // In a project the chat room keeps the middle and a side panel on its right shows what matters most in its kind of work (the 白板,
+  // experiment curves, the manuscript, the design wall; 2026-12-16 用户：对话框占大头、主区和白板合成侧栏). Only in a window wide
+  // enough for both, and only when there is something to draw.
   // var, not let: renderMain runs before the lines below on start-up
   var stageView = null, stageItems = [], stageOn = false, designData = [], designFolder = null, designFocus = null, designIssue = null, designJump = null;
   var stageRoom = window.matchMedia('(min-width: 1100px)');
@@ -403,7 +404,8 @@
           ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length);
         },
         // 白板导图 as the main area's first view (2026-12-15 用户：「白板应该放在最显眼的位置」): its own map-only board, fed like the full one
-        drawMap: body => { const host = stageMapHost(); if (host.parentNode !== body) body.replaceChildren(host); renderBoard(); },
+        // (while it is over the whole window it stays there: closing it puts it back into this body)
+        drawMap: body => { const host = stageMapHost(); if (boardFull && !boardFull.hidden) boardHome = body; else if (host.parentNode !== body) body.replaceChildren(host); renderBoard(); },
         // the 版本墙 entry rides in the main area's head while 现场 is folded away (the 白板 is the main area's own first view)
         headExtras: () => (stageOn && $('design-entry') ? [$('design-entry')] : []),
         onLayout: on => {
@@ -421,11 +423,39 @@
         },
       });
     }
+    if (!$('stage').querySelector(':scope > .stage-resizer')) sideResizer($('stage'));
     const on = !atHome && Boolean(state.project) && !current && stageRoom.matches;
     stageView.update(on ? { folder: state.project.folder, floors: floorsData.floors || [], items: stageItems, designs: designFolder === state.project.folder ? designData : [],
       designHint: Boolean(designFolder === state.project.folder && designIssue) || /设计|海报|标志|画册|界面/.test(state.project.name || '') } : null);
   }
   stageRoom.addEventListener('change', () => syncStage());
+  // the side panel's left edge drags it wider or narrower (2026-12-16 用户：侧栏要大一点); a double click goes back to the default
+  function sideResizer(stage) {
+    const main = document.querySelector('.shell > main'), KEY = 'stage.side.w';
+    const grip = el('div', 'stage-resizer');
+    grip.setAttribute('aria-hidden', 'true'); grip.title = '左右拖动调整侧栏宽度，双击还原';
+    const apply = w => { if (w) main.style.setProperty('--stage-side', w + 'px'); else main.style.removeProperty('--stage-side'); };
+    const fit = w => Math.round(Math.max(360, Math.min(w, main.clientWidth - 480)));
+    try { const w = Number(localStorage.getItem(KEY)); if (w >= 360) apply(w); } catch { /* private mode */ }
+    grip.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      grip.setPointerCapture?.(e.pointerId);
+      grip.classList.add('is-dragging'); main.classList.add('is-resizing-side');
+      const right = main.getBoundingClientRect().right;
+      let w = 0;
+      const move = ev => { w = fit(right - ev.clientX); apply(w); };
+      const up = () => {
+        grip.classList.remove('is-dragging'); main.classList.remove('is-resizing-side');
+        grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        if (w) try { localStorage.setItem(KEY, String(w)); } catch { /* private mode */ }
+        stageBoard?.fit();
+      };
+      grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+    });
+    grip.addEventListener('dblclick', () => { apply(0); try { localStorage.removeItem(KEY); } catch { /* private mode */ } stageBoard?.fit(); });
+    stage.append(grip);
+  }
   function designContext() {
     const folder = state.project?.folder;
     return {api, folder, designs: designFolder === folder ? designData : [], issue: designFolder === folder ? designIssue : null,
@@ -1609,37 +1639,51 @@
     }));
   }
   // ---- 白板（2026-12-11 用户：做一个入口，一点开可以自由放大）：现场标题旁一个「白板」按钮，点开铺满窗口（board.js） ----
-  let boardView = null;
+  // (2026-12-16 用户：「主区和白板是不是重复了」) one 白板: the side panel's lanes with the pinned cards under them. 「铺满」 lifts that
+  // same board over the whole window and puts it back when it closes; in a window too narrow for the side panel 现场's entry opens it.
+  let boardHome = null;
   const toneWords = { ask: '等你', active: '在做', done: '做完了', shell: '待建' };
   const boardFull = $('board-full');
   function openBoard() {
     if (!boardFull || !state.project) return;
-    renderBoard();
     const entry = boardEntry()?.getBoundingClientRect();
+    const host = stageMapHost();
+    if (host.parentNode !== $('board-slot')) { boardHome = host.parentNode; $('board-slot').replaceChildren(host); }
     boardFull.hidden = false;
+    renderBoard();
+    requestAnimationFrame(() => stageBoard?.fit());
     // it grows out of the entry it was opened from
     if (entry && !window.Motion?.calm()) {
       boardFull.style.transformOrigin = Math.round(entry.left + entry.width / 2) + 'px ' + Math.round(entry.top + entry.height / 2) + 'px';
       boardFull.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'scale(1)' }],
         { duration: window.Motion?.ms('slow') || 400, easing: window.Motion?.ease('out') || 'ease-out' });
     }
-    boardView?.focus();
+    stageBoard?.focus();
   }
   function closeBoard() {
     if (!boardFull || boardFull.hidden) return;
-    const done = () => { boardFull.hidden = true; boardEntry()?.focus({ preventScroll: true }); };
+    const done = () => {
+      boardFull.hidden = true;
+      // back into the side panel, if it still shows the 白板 (else it waits there until the 白板 tab draws it again)
+      const host = stageMapNode;
+      if (host && boardHome?.isConnected && boardHome.classList.contains('map-body')) { boardHome.replaceChildren(host); requestAnimationFrame(() => stageBoard?.fit()); }
+      else host?.remove();
+      boardHome = null;
+      renderBoard();
+      boardEntry()?.focus({ preventScroll: true });
+    };
     if (window.Motion?.calm()) { done(); return; }
     boardFull.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.96)' }],
       { duration: window.Motion?.ms('exit') || 220, easing: window.Motion?.ease('in') || 'ease-in' }).onfinish = done;
   }
   $('board-entry')?.addEventListener('click', openBoard);
   $('board-close')?.addEventListener('click', closeBoard);
-  $('board-in')?.addEventListener('click', () => boardView?.zoomBy(1.2));
-  $('board-out')?.addEventListener('click', () => boardView?.zoomBy(1 / 1.2));
-  $('board-zoom')?.addEventListener('click', () => boardView?.zoomTo(1));
-  $('board-fit')?.addEventListener('click', () => boardView?.fit());
+  $('board-in')?.addEventListener('click', () => stageBoard?.zoomBy(1.2));
+  $('board-out')?.addEventListener('click', () => stageBoard?.zoomBy(1 / 1.2));
+  $('board-zoom')?.addEventListener('click', () => stageBoard?.zoomTo(1));
+  $('board-fit')?.addEventListener('click', () => stageBoard?.fit());
   boardFull?.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closeBoard(); } });
-  // the main area's 导图 (stage.js 'map' view): one map-only board, moved into the main area when that view is up
+  // the side panel's 白板 (stage.js 'map' view): the one board, moved into the panel when that view is up
   let stageBoard = null, stageMapNode = null;
   function stageMapHost() {
     if (!stageMapNode) {
@@ -1655,8 +1699,18 @@
         dock.append(b);
       }
       stageMapNode.append(dock);
-      stageBoard = window.Board.mount(stageMapNode, { mapOnly: true, onRequest: showRequest,
-        onCommand: text => { ui.input.value = text; ui.input.focus(); ui.input.setSelectionRange(text.length, text.length); ui.input.dispatchEvent(new Event('input', { bubbles: true })); } });
+      stageBoard = window.Board.mount(stageMapNode, { mapOnly: true, withPins: true, onRequest: showRequest,
+        onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; },
+        // a pinned card's 「在聊天里看」: the board (if over the window) closes and the chat scrolls to the message
+        onOpen: item => {
+          closeBoard();
+          const n = item.ref && ui.projectHub.querySelector('[data-id="' + CSS.escape(item.ref) + '"]');
+          if (!n) { showToast('聊天里已经找不到这一条了'); return; }
+          n.scrollIntoView({ block: 'center', behavior: window.Motion?.calm() ? 'auto' : 'smooth' });
+          n.classList.remove('room-flash'); void n.offsetWidth; n.classList.add('room-flash');
+        },
+        // 详情「给这一步换模型」: the chat box gets 「@层 /model 模块2 」 and the command picker goes on from there
+        onCommand: text => { closeBoard(); ui.input.value = text; ui.input.focus(); ui.input.setSelectionRange(text.length, text.length); ui.input.dispatchEvent(new Event('input', { bubbles: true })); } });
     }
     return stageMapNode;
   }
@@ -1673,28 +1727,12 @@
       words: toneWords[floorNavTone(f)] || '', steps: boardSteps(f), token: window.Room?.floorToken?.(f) || '' })) };
   }
   function renderBoard() {
-    if (!state.project && boardFull) boardFull.hidden = true;
-    if (stageBoard && state.project && stageMapNode?.isConnected) stageBoard.update(state.project.folder, { floors: boardFloors().live, root: { name: state.project.name || '' } });
+    if (!state.project && boardFull && !boardFull.hidden) { boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
     if (!window.Board || !state.project) return;
-    if (!boardView) boardView = window.Board.mount($('board-slot'), { onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; },
-      // 导图 详情「给这一步换模型」: the board closes, the chat box gets 「@层 /model 模块2 」 and the command picker goes on from there
-      onRequest: showRequest,
-      onCommand: text => { closeBoard(); ui.input.value = text; ui.input.focus(); ui.input.setSelectionRange(text.length, text.length); ui.input.dispatchEvent(new Event('input', { bubbles: true })); },
-      onOpen: item => {
-      closeBoard();
-      const n = item.ref && ui.projectHub.querySelector('[data-id="' + CSS.escape(item.ref) + '"]');
-      if (!n) { showToast('聊天里已经找不到这一条了'); return; }
-      n.scrollIntoView({ block: 'center', behavior: window.Motion?.calm() ? 'auto' : 'smooth' });
-      n.classList.remove('room-flash'); void n.offsetWidth; n.classList.add('room-flash');
-    } });
-    const floors = (floorsData.floors || []).filter(f => !f.virtual);
-    boardView.update(state.project.folder, {
-      // each floor's step list (floor-steps.js), the same as 现场: modules / chapters / research steps, their tags and the swarm
-      floors: [...floors].reverse().map(f => ({ id: f.id, name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template, tone: floorNavTone(f),
-        words: toneWords[floorNavTone(f)] || '', steps: boardSteps(f), token: window.Room?.floorToken?.(f) || '' })),
-      root: { name: state.project.name || '' },
-    });
-    for (const count of [$('board-count'), $('stage-map-count')]) if (count) { const n = boardView.pins.length; count.hidden = !n; count.textContent = String(n); }
+    stageMapHost();
+    // each floor's step list (floor-steps.js), the same as 现场: modules / chapters / research steps, their tags and the swarm
+    stageBoard.update(state.project.folder, { floors: boardFloors().live, root: { name: state.project.name || '' } });
+    for (const count of [$('board-count'), $('stage-map-count')]) if (count) { const n = stageBoard.pins.length; count.hidden = !n; count.textContent = String(n); }
   }
   // What the board's 步骤 card of a floor shows: only plain words and states (the board draws them as they are).
   function boardSteps(f) {
@@ -1721,9 +1759,9 @@
   }
   // 钉到白板: a small card flies from the message to the 白板 tab and lands there
   function pinToBoard(node, item) {
-    if (!boardView) renderBoard();
-    if (!boardView) return;
-    boardView.pin(item);
+    if (!stageBoard) renderBoard();
+    if (!stageBoard) return;
+    stageBoard.pin(item);
     renderBoard();
     const tab = boardEntry(), from = node.getBoundingClientRect(), to = tab?.getBoundingClientRect();
     if (tab && to && to.width && !window.Motion?.calm()) {
