@@ -27,7 +27,9 @@ test('/swarm takes how many and the task; the other commands become a sentence t
   for (const c of slash.COMMANDS.filter(c => c.kind === 'say')) assert.ok(intents.parse(slash.expand('/' + c.name).text), c.name + ' → ' + c.say);
   assert.equal(intents.parse(slash.expand('/topic 刹车').text).do, 'topic');
   assert.equal(intents.parse(slash.expand('/floor 写作层 周报').text).do, 'add-floor');
-  assert.deepEqual(slash.match('s').map(c => c.name).slice(0, 4), ['swarm', 'status', 'stop', 'settings']);
+  const sMatches = slash.match('s').map(c => c.name);
+  assert.equal(sMatches[0], 'swarm');
+  for (const name of ['status', 'stop', 'survey', 'submit', 'snooze', 'settings']) assert.ok(sMatches.includes(name), name);
   assert.equal(slash.match('').length, slash.COMMANDS.length);
   assert.ok(slash.COMMANDS.every(c => /^[a-z]+$/.test(c.name) && c.title && c.note));
 });

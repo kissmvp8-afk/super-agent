@@ -63,11 +63,27 @@ function due(s) {
 // The manuscript as the reviewers read it: measured facts spelled out, the project folder's path removed, within a budget.
 function manuscript(s, budget = BODY_BUDGET) {
   const p = s.paper, data = p.evidence || { facts: {}, sources: [] };
+  const texts = p.sections.map(c => readable([c.body || c.previousBody || '', ...(c.captions || [])].join('\n'), { facts: data.facts || {}, prose: data.prose }));
+  const total = texts.reduce((sum, t) => sum + t.length, 0);
+  const alloc = texts.map(t => t.length);
+  if (total > budget && texts.length) {
+    // Give every chapter a fair share first, then distribute leftover from shorter chapters so Results/Conclusion stay readable.
+    const cap = texts.map(() => Math.max(400, Math.floor(budget / texts.length)));
+    let spare = budget;
+    const need = [];
+    for (let i = 0; i < texts.length; i++) {
+      if (texts[i].length <= cap[i]) { alloc[i] = texts[i].length; spare -= alloc[i]; }
+      else { alloc[i] = 0; need.push(i); }
+    }
+    if (need.length) {
+      const each = Math.max(400, Math.floor(Math.max(0, spare) / need.length));
+      for (const i of need) alloc[i] = Math.min(texts[i].length, each);
+    }
+  }
   const chapters = p.sections.map((c, i) => {
-    const text = readable([c.body || c.previousBody || '', ...(c.captions || [])].join('\n'), { facts: data.facts || {}, prose: data.prose });
-    const cut = text.slice(0, Math.max(0, Math.min(text.length, budget)));
-    budget -= cut.length;
-    return '## ' + (i + 1) + '. ' + c.title + '\n' + cut + (cut.length < text.length ? '\n（篇幅所限，后文略）' : '');
+    const text = texts[i];
+    const cut = text.slice(0, Math.max(0, alloc[i]));
+    return '## ' + (i + 1) + '. ' + c.title + '\n' + cut + (cut.length < text.length ? '\n（篇幅所限，本节后文略）' : '');
   });
   return [
     '论文标题：' + paperTitle(s),

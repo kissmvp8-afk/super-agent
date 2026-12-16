@@ -77,8 +77,9 @@ function planter({ building, backend, folderFor, home, settings, log, notify, pu
     const body = handoff(c);
     const floors = building.floors;
     let request;
+    const primaryGoal = c.facts.first?.value || c.facts.problem?.value || c.understanding;
     if (c.research && (!c.target || c.establish)) {
-      const plan = topicPlan(c.facts.first.value);
+      const plan = topicPlan(primaryGoal);
       if (c.topic?.directions) plan.directions = c.topic.directions;
       if (c.attachmentKey) plan.attachmentKey = c.attachmentKey;
       for (const t of plan.tasks) t.text += '\n\n' + body;
@@ -90,7 +91,7 @@ function planter({ building, backend, folderFor, home, settings, log, notify, pu
         if (existing) c.placedFloor = existing.id;
         else {
           const ids = (await backend().request('request.list', { folder, all: true })).map((i) => i.id);
-          [c.placedFloor] = floors.add(folder, [{ template: c.addFloor, goal: c.facts.first.value, idea: c.id }], {
+          [c.placedFloor] = floors.add(folder, [{ template: c.addFloor, goal: primaryGoal, idea: c.id }], {
             requestIds: ids,
           });
         }

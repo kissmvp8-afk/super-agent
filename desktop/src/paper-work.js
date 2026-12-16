@@ -81,7 +81,11 @@ function confirmEvidence(s, input) {
 }
 
 async function evidenceFor(engine, s) {
-  const evidence = await engine.paperEvidence(s.folder, s.request);
+  const evidence = await engine.paperEvidence(s.folder, s.request, {
+    factMap: s.paper?.factMap || s.paper?.evidence?.factMap || null,
+    previousEvidence: s.paper?.evidence || null,
+  });
+  if (evidence.factMap && s.paper) s.paper.factMap = evidence.factMap;
   if (!evidence.customFigures) evidence.customFigures = s.paper?.evidence?.customFigures || s.paper?.customFigures || [];
   const { normalizeFiles } = require('./floor-materials');
   const { LOCAL_TEXT } = require('./paper-sources');
@@ -245,13 +249,14 @@ async function chapterRound(engine, s, i, signal, sourceList) {
     const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
       run:pid=>{
         usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
-        return engine.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
+        return engine.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,stage:reviewing?'check':'draft',exclude,...(['light','normal','hard'].includes(job.level)?{level:job.level}:{}),
         purpose:s.goal.slice(0,40)+' · '+c.title+' · '+(reviewing?'复核':'起草'),
         activity:{folder:s.folder,request:s.request,step:i+'-'+(reviewing?'review':'draft'),name:c.title}})
         .then(r=>requireReport(r,'CHAPTER_JSON',pid));
       },
       onRelay:info=>{(s.relays??=[]).push({step:c.title+(reviewing?'·复核':'·起草'),from:info.from,to:info.to,reason:String(info.reason||'').slice(0,120),...(info.detail?{detail:info.detail}:{}),at:Date.now()});engine.save(s);}});
-    provider=out.provider;
+    provider=out.result?.actualProvider || out.provider;
+    if (out.result?.actualModel) usedModel = out.result.actualModel;
     if(out.relayed)c.relayed=out.relayed;return out.result;};
   const order=!reviewing && engine.manager.orders?await engine.manager.orders.prepare(s,s.request+'-chapter-'+i+'-'+c.attempt,'algorithm',
     JSON.stringify({goal:s.goal,chapter:c.title,chapterList:p.chapters,sources:p.evidence.sources,facts:p.evidence.facts,feedback}),{signal}):null;
@@ -265,7 +270,9 @@ async function chapterRound(engine, s, i, signal, sourceList) {
   try {
     if (!match) throw new Error('本章报告格式不完整');
     const answer = JSON.parse(match[1]);
-    for(const t of (answer.tickets || []).slice(0,3)) await engine.manager?.ticket?.(s.folder,s.request,t);
+    for(const t of (answer.tickets || []).slice(0,3)) {
+      try { await engine.manager?.ticket?.(s.folder,s.request,t); } catch { /* bonus ticket failure must not discard a drafted chapter */ }
+    }
     if (!reviewing) {
       c.author = provider;
       if (!c.previousBody && c.existing?.body) c.previousBody = c.existing.body;

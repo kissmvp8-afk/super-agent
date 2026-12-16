@@ -13,7 +13,7 @@ function settings(input = {}) {
 const cycleOf = r => r.imported ? 0 : r.cycle || 1;
 function rejected(r) { return r.critique?.verdict === 'changes'; }
 function completed(r) {
-  return !rejected(r) && r.step === 'decided' && (r.imported || r.run?.ok === true);
+  return !rejected(r) && r.step === 'decided' && (r.imported || r.run?.ok === true || Boolean(r.record));
 }
 function measured(r) {
   return completed(r) && Object.values(r.data?.metrics || {}).some(Number.isFinite);

@@ -482,16 +482,20 @@ async function readOne(p, read) {
     p.pdf,
     p.arxiv && 'https://arxiv.org/pdf/' + p.arxiv,
   ].filter(Boolean);
+  let pdfToolMissing = false;
   for (const url of [...new Set(urls)]) {
     try {
       const doc = await read(url);
       const raw = typeof doc === 'string' ? doc : doc?.text;
       const text = clean(surveySources.sanitizeUntrustedText(raw, TEXT_PER_PAPER).text, TEXT_PER_PAPER);
       if (text.length > 1500) return { text, depth: '全文' };
-    } catch { /* try the next place, then the abstract */ }
+    } catch (err) {
+      if (err?.code === 'ENOENT' || /pdftotext|Poppler/i.test(String(err?.message || ''))) pdfToolMissing = true;
+    }
   }
-  if (p.abstract) return { text: surveySources.sanitizeUntrustedText(p.abstract, 3000).text, depth: '摘要' };
-  return { text: '', depth: '未读到' };
+  const extra = pdfToolMissing ? { pdfToolMissing: true } : {};
+  if (p.abstract) return { text: surveySources.sanitizeUntrustedText(p.abstract, 3000).text, depth: '摘要', ...extra };
+  return { text: '', depth: '未读到', ...extra };
 }
 
 function notePrompt(goal, batch) {
@@ -531,7 +535,7 @@ async function study({ goal, papers, read, ai, onRead = () => {}, onSource = () 
         onSource(it.p, r);
         if (r.text) readable.push({ ...it, n: readable.length + 1, read: r });
         else {
-          const s = { ...summary(it.p), depth: '未读到' };
+          const s = { ...summary(it.p), depth: '未读到', ...(r.pdfToolMissing ? { pdfToolMissing: true } : {}) };
           notes[it.i] = { ...s, evidence: surveySources.gradeEvidence(s) };
         }
       }
@@ -566,7 +570,7 @@ async function study({ goal, papers, read, ai, onRead = () => {}, onSource = () 
           fields.relevance = rel.length >= 4 && !hasNewNumber(rel, original + ' ' + goal) ? rel : '未知';
           const at = fields.result === '未知' ? 0 : Math.max(0, original.indexOf(fields.result));
           const excerpt = original.slice(Math.max(0, at - 120), at + Math.max(360, fields.result.length + 120));
-          const entry = { ...summary(it.p), depth: it.read.depth, ...fields, excerpt };
+          const entry = { ...summary(it.p), depth: it.read.depth, ...fields, excerpt, ...(it.read.pdfToolMissing ? { pdfToolMissing: true } : {}) };
           notes[it.i] = { ...entry, evidence: surveySources.gradeEvidence(entry) };
         }
       }

@@ -91,7 +91,12 @@ const SEATS = Object.freeze([
     ],
     experts: [],
     words: /因果|识别|混杂|DAG|双重差分|DID|工具变量|断点|倾向得分|合成控制|敏感性分析|E 值|causal/i,
-    modules: [],
+    modules: [
+      '识别策略审查总纲：DID·IV·RDD·合成控制·匹配必查假设与图表',
+      '因果敏感性分析审查：E-value、Oster 与安慰剂对照',
+      '论断校准审查：因果动词分级与夸大表述核查',
+      '交错处理 DID 审查：TWFE 负权重与异质性稳健估计量',
+    ],
   },
   {
     id: 'ethics',

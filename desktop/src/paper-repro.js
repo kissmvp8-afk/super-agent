@@ -536,7 +536,7 @@ function runVerifier(root) {
     });
     check('metrics', () => {
       for (const { id, winner, rounds } of data) {
-        const measured = rounds.filter(r => r.accepted && !r.shared);
+        const measured = rounds.filter(r => r.accepted && !r.shared && !r.ablationId);
         same(metricChecks(measured, winner), manifestData.expectedChecks.metrics[id], id + ' paper.evidence metrics', 1e-6);
         // Also bind individual observations, failed attempts and repeated measurements that can leave a mean unchanged.
         same(rounds.map(r => sha256(JSON.stringify(r))), manifestData.expectedChecks.trialDigests[id], id + ' trials-raw.json');
@@ -662,7 +662,7 @@ async function buildReproFiles(s, roomInputs, options = {}) {
     if (plan.ablation) (expectedChecks.ablation ??= {})[id] = ablationChecks(plan.ablation, trials);
     expectedChecks.protocol[id] = coverageChecks(plan.protocol, trials, protocol.manifest);
     const facts = evidence ? (experiments.get(inputs[i].request) || []).map(r => ({ n: r.n, metrics: cleaner.tree(numbers(r.metrics), 'metrics') })) :
-      trials.filter(r => r.accepted && !r.shared);
+      trials.filter(r => r.accepted && !r.shared && !r.ablationId);
     expectedChecks.metrics[id] = metricChecks(facts, winnerRound);
     expectedChecks.trialDigests[id] = trials.map(r => sha256(JSON.stringify(r)));
     const notes = { ok: '包含获胜版本的文本补丁。', truncated: '补丁达到 2 MiB 上限，仅保存能完整容纳的文件差异。完整变更清单见清单文件。',

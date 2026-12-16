@@ -267,16 +267,18 @@ class ResearchOffices {
     );
   }
   async runJob(job, prompt, folder, request, purpose, signal, step = 'plan') {
+    const stage = step === 'plan' ? 'plan' : step === 'read' ? 'read' : step === 'review' ? 'review' : step === 'check' ? 'check' : undefined;
     const result = await this.runAI(job.provider, prompt, {
       model: job.model,
       mode: 'plan',
+      ...(stage ? { stage } : {}),
       secret: this.secretOf(job.provider),
       signal,
       activity: { folder, request, step, name: purpose },
       purpose,
     });
     return { text: typeof result === 'string' ? result : result?.output || result?.tail || '',
-      model: result && Object.hasOwn(result, 'model') ? result.model : job.model };
+      model: result && Object.hasOwn(result, 'actualModel') ? result.actualModel : result && Object.hasOwn(result, 'model') ? result.model : job.model };
   }
   async call(...args) {
     return (await this.runJob(...args)).text;
@@ -587,10 +589,12 @@ class ResearchOffices {
         changed = true;
       }
       if (['stopped', 'done'].includes(j.status) && !state.resumedJoints?.includes(j.id) && j.results?.length) {
-        const target = state.roadmap?.thresholds?.[0];
-        const ranked = j.results
-          .filter((r) => r.checkpoint && r.machine === state.machine && Number.isFinite(r.metrics[target?.key]))
-          .sort((a, b) => (target.op.includes('<') ? 1 : -1) * (a.metrics[target.key] - b.metrics[target.key]));
+        const opt = state.roadmap?.optimization;
+        const target = state.roadmap?.thresholds?.[0]
+          || (opt?.key ? { key: opt.key, op: opt.direction === 'down' || opt.direction === 'min' ? '<=' : '>=' } : null);
+        const ranked = target ? j.results
+          .filter((r) => r.checkpoint && r.machine === state.machine && Number.isFinite(r.metrics[target.key]))
+          .sort((a, b) => (String(target.op || '').includes('<') ? 1 : -1) * (a.metrics[target.key] - b.metrics[target.key])) : [];
         if (ranked.length) {
           const a = ranked[0];
           state.jointBase = {

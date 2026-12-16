@@ -846,6 +846,10 @@ async function runAI(id, prompt, options = {}) {
     });
     recentFailures.delete(providers.canonical(id));
     ran = true;
+    if (result && typeof result === 'object') {
+      result.actualProvider = id;
+      result.actualModel = options.model ?? result.model ?? null;
+    }
     return result;
   } catch (error) {
     // DeepSeek and 智谱 run through the same OpenCode program: when that program itself is at fault (cannot start, cannot read its
@@ -1084,6 +1088,7 @@ function registerActions() {
     drivers,
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),   // the project's cap on work at once
     swarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
+    planOnlyFor: id => Boolean(tuningOf(id)?.planOnly),   // /plan on a request: pause at roadmap/framing/setup before auto-running
     projectArchived: folder => Boolean(ideas.archived(projectId(folder))),
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
     memberExtensionFolder: app.isPackaged ? path.join(process.resourcesPath, 'gemini-extension') : path.join(__dirname, '..', 'gemini-extension'),
@@ -1504,7 +1509,7 @@ function registerActions() {
   // connected (one writes, another checks). lane: 'auto' (the words alone decide, no AI), 'fast' or 'plan' (what the coordinator
   // judged; its "fast" still has to pass coordinator.fastAllowed). Anything else, or any doubt, keeps the full planning.
   function laneFor(folder, item, text, lane) {
-    if (!lane || lane === 'plan') return 'plan';
+    if (!lane || lane === 'plan' || tuningOf(item.id)?.planOnly) return 'plan';
     const small = lane === 'fast' ? coordinator.fastAllowed(text) : coordinator.smallChange(text);
     if (!small || (item.place && item.place.template !== 'build') || modeFor(folder, item.id)) return 'plan';
     const list = agents();
@@ -2118,7 +2123,9 @@ function registerActions() {
       }
       const res = await coordinatorTurn(project, text, files, floor, ref);
       if (res.created) send('phone:changed', { kind: 'requests', request: res.created.id });
-      return { created: res.created || null, reply: res.reply ? String(res.reply.text || '') : '' };
+      const desktopAuto = res.action && (res.action.auto || res.action.confirm || res.action.choose) && ['settings', 'helpers', 'experts', 'team', 'inventory', 'building', 'topic', 'hands', 'add-floor'].includes(res.action.do);
+      const replyText = res.reply ? String(res.reply.text || '') : '';
+      return { created: res.created || null, reply: desktopAuto ? (replyText + '（此操作需在电脑端确认或打开面板）') : replyText };
     },
     briefFor: (folder, items, office) => folder ? projectBrief(folder, items, false, office) : null,
     backstageFor: folder => folder && building ? building.backstage(folder) : [],   // 幕后, for the phone's chat room
@@ -2796,7 +2803,7 @@ function registerActions() {
         const state = building.research.peek(id);
         return state?.folder === folder ? state : null;
       }, researchRunning: id => building.research.running(id),
-      running: id => Boolean(worker.current(id) || planning.has(id) || building.research.running(id)) });
+      running: id => Boolean(worker.current(id) || planning.has(id) || building.research.running(id) || building.documents.running(id)) });
     const activities = [...activeOfficeSteps, ...building.documentActivity].filter(a => a.folder === folder);
     brief.liveProgress = require('./project-live-progress').liveProgress(planningProgress.list(folder), brief.floors, activities);
     if (enrich) brief.floors=brief.floors.map(view=>building.enrich(folder,floors.find(f=>f.id===view.id),view));
@@ -3141,7 +3148,7 @@ function registerActions() {
         catch (error) { if (!retrying) delete ask.creatingRequest; throw error; }
         const item = await submitRequest(folder, source.text, null, ask.routeFloor, source.text, message);
         request = item.id;
-        slashActions().adopt(folder, item.id);   // /model /effort /plan said with this sentence
+        slashActions().adopt(folder, item.id, message);   // /model /effort /plan said with this sentence
         attachments?.attachFrom(message, request);
         ask.routeAnswered = 'new';
         delete ask.creatingRequest;
@@ -3150,6 +3157,7 @@ function registerActions() {
       } else {
         const candidates = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
         if (!candidates.some(r => r.id === request)) throw new PhoneLinkError(409, '这条需求已经结束，请另起一条新需求');
+        slashActions().adopt(folder, request, message);
         attachments?.attachFrom(message, request);
         projectStore.attachSupplement(folder, request, source);
         await supplyFloor(folder, request, source.text);
@@ -3177,10 +3185,10 @@ function registerActions() {
   });
 
   async function coordinatorTurn(project, text, images, floor = null, ref = null) {
-    // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话
+    // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话或直接执行
     const slash = slashCommands.expand(typeof text === 'string' ? text : '');
     if (slash.panel) throw new Error('「/' + slash.command + '」只在电脑上用');
-    // /model /effort /review /status /stop …：主进程直接做（slash-actions.js），不经过 AI 猜意思
+    // /model /effort /review /status /stop /exp /paper /survey /export …：主进程直接做（slash-actions.js）
     if (slash.action) {
       if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
       const attachmentKey = attachments.capture(images);
@@ -3188,20 +3196,48 @@ function registerActions() {
       try {
         projectStore.skipRouteQuestions(project.folder);
         const res = await slashActions().run(project, slash, { floor, images, ref, attachmentKey, raw: String(text).trim() });
-        if (res?.created && slash.action !== 'research') await offerPrep(project, slash.text, res.created).catch(() => {});
+        if (res?.created && !['research', 'survey'].includes(slash.action)) await offerPrep(project, res?.tuned?.strippedText || slash.text, res.created).catch(() => {});
         return res;
       } finally { routing.delete(project.folder); }
     }
     const cleanText = slash.text.trim();
     if (slash.swarm === 0) return swarmOff(project, String(text).trim(), floor);
-    if (!cleanText) throw new Error(slash.swarm ? '在 /swarm 后面写上要做的事，比如「/swarm 3 把论文写完」' : '请先写下你想做什么');
+    // Allow "/swarm 3" without task text to apply directly to the active floor's (or project's) open request
+    if (slash.swarm && !cleanText) {
+      const open = openForRouting(project.folder, await callIn(project.folder, 'request.list', { all: true }).catch(() => []));
+      const mine = open.filter(r => !floor || floorFor(project.folder, r.id) === floor);
+      if (mine.length === 1) {
+        projectStore.appendMessage(project.folder, { role: 'user', text: String(text).trim(), ...(floor ? { floor } : {}) });
+        if (slash.modifiers?.length) {
+          const parsedMods = slashActions().parseModifiers(slash.modifiers);
+          if (!parsedMods.error) slashActions().applyPatches(project.folder, [mine[0].id], parsedMods.patches);
+        }
+        await swarmMark(project.folder, [mine[0].id], slash.swarm, slash.swarmNote);
+        const reply = projectStore.get(project.folder).messages.at(-1);
+        return { hub: await projectHubView(project.folder), reply, created: null, state: appState(), swarm: { n: slash.swarm, requests: 1 } };
+      }
+      throw new Error(mine.length > 1
+        ? '这一层有 ' + mine.length + ' 条没做完的需求，请在 /swarm ' + slash.swarm + ' 后面写上要做的事，或先 @ 具体楼层'
+        : '在 /swarm 后面写上要做的事，比如「/swarm 3 把论文写完」');
+    }
+    if (!cleanText) throw new Error('请先写下你想做什么');
     if (routing.has(project.folder)) throw new Error('正在理解上一句话，请稍等几秒');
     const attachmentKey = attachments.capture(images);
     routing.add(project.folder);
     try {
       projectStore.skipRouteQuestions(project.folder);
-      const before = slash.swarm ? await callIn(project.folder, 'request.list', { all: true }).then(all => all.map(r => r.id), () => null) : null;
+      const before = slash.swarm || slash.modifiers?.length ? await callIn(project.folder, 'request.list', { all: true }).then(all => all.map(r => r.id), () => null) : null;
       const res = await processTurn(project, cleanText, images, floor, ref, attachmentKey);
+      if (slash.modifiers?.length && before) {
+        const parsedMods = slashActions().parseModifiers(slash.modifiers);
+        if (!parsedMods.error && parsedMods.patches.length) {
+          const after = await callIn(project.folder, 'request.list', { all: true }).catch(() => []);
+          const had = new Set(before);
+          const created = after.map(r => r.id).filter(id => !had.has(id));
+          if (res?.created?.id && !created.includes(res.created.id)) created.push(res.created.id);
+          if (created.length) slashActions().applyPatches(project.folder, created, parsedMods.patches);
+        }
+      }
       if (slash.swarm) await markSwarm(project.folder, slash.swarm, slash.swarmNote, before, floor, res)
         .catch(e => swarmSay(project.folder, '没有记下 /swarm：' + (e?.message || e)));
       if (res?.created) await offerPrep(project, cleanText, res.created).catch(() => {});
@@ -3213,6 +3249,14 @@ function registerActions() {
     projectStore, send, hubView: folder => projectHubView(folder), appState, callIn, openForRouting,
     floorFor: (folder, id) => floorFor(folder, id), building, worker, submitRequest, processTurn: (...a) => processTurn(...a),
     tunings: tuningStore, available: () => settings.available || [], runAI, secretOf,
+    settings, habitStore, usage, liveQuota, swarmStore, prState,
+    openArtifact: file => shell.openPath(file),
+    cancelPlanning: async (_folder, request) => {
+      const keys = [...planning.keys()].filter(k => k === request || k.startsWith(request + '\u0000'));
+      for (const k of keys) planning.get(k)?.abort?.();
+      return keys.length > 0;
+    },
+    snoozeTurn: (...a) => snoozeTurn(...a),
     // 预计交付: the same estimate as the project bar (projects:list)
     etaOf: async folder => {
       const raw = await phoneActions.listProjects({ allRooms: true });
@@ -3518,9 +3562,11 @@ function registerActions() {
     doing.say('正在理解你的意思');
     projectStore.upgrade(project.folder);
     // What used to be buttons on the project page is said to the assistant now (2026-12-02, the user cut ~80% of the buttons).
-    if (!images?.length) {
+    if (!images?.length || /^研究课题[:：]/.test(String(cleanText || '').trim())) {
       const acted = await assistantIntent(project, cleanText, floor);
       if (acted) return acted;
+    }
+    if (!images?.length) {
       const aside = snooze.parse(cleanText);
       if (aside) return snoozeTurn(project, cleanText, aside, floor);
       // 「有什么要我处理的？」: the 待你处理 of this project, one card each with a recommendation, no AI needed (pending-cards.js)

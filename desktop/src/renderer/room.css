@@ -44,6 +44,8 @@
 .slash-pop[hidden] { display: none; }
 .slash-head { display: flex; justify-content: space-between; align-items: baseline; padding: 2px 6px 8px; font-size: var(--fs-xs); color: var(--muted); }
 .slash-keys { font-size: var(--fs-2xs); }
+.slash-group-title { padding: 8px 4px 4px; font-size: var(--fs-2xs); font-weight: 600; color: var(--muted); letter-spacing: 0.04em; }
+.slash-group-title:first-of-type { padding-top: 2px; }
 .slash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 6px; }
 .slash-item { display: grid; grid-template-rows: auto auto 1fr; gap: 2px; min-height: 76px; padding: 9px 10px; text-align: left; cursor: pointer;
   border: 1px solid var(--line); border-radius: var(--r-s); background: var(--soft); color: var(--text); font: inherit; }
