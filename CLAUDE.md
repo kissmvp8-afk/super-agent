@@ -23,6 +23,7 @@
 | 项目总管 | 每个项目一位，开机简报、分轻重、分派 | `coordinator.js`（分桶、通知策略、三分支 triage prompt + JSON 解析）、`assistant-intents.js`（一句话代替按钮）、`request-split.js`（一句话里几件事、各放哪类层；调研/研究/写作关键词与先后顺序只在这里定义，AI 不在时兜底）、`main.js` 约 3097–3700 行（`coordinator:send`、`assistant:prep`/`assistant:act`） |
 | 层 | 楼里的一段工作（build / research / survey / writing / ops） | `floors.js`、`floor-actions.js`（`floors:*`、`research:*`、`machines:*` 全部 IPC）、`templates.js` + `src/templates/*.json`、`super_agent/step_templates.py` + `super_agent/templates/` |
 | 项目聊天室（@ 某层） | 一个项目一条对话：总管、各层的话、层间递单都在里面；句首 @ 某层就交给那层。头部是成员头像（`#floor-nav.room-head`），右边「现场」只展开被 @ 的层，步骤清单也在现场（2026-12-11） | `renderer/room.js/.css`（认 @、@ 选择器、决定卡片）、`renderer/app.js` 的 `renderProjectHub`/`roomFloorNode`；主线瘦身 `renderer/room-fold.js`（各层过程折成一行，全部/精简/只看结果，2026-12-16）、单聊侧栏 `app.js` 的 `renderRoomSide` |
+| 权限卡片 | 要你点头的事（开工范围、放进项目、退回、合并、公开、删旧版、网页上的危险操作）不再弹系统窗口，而是聊天框正上方一张「请你定夺」卡片；手机聊天室同步显示（2026-12-16） | `chat-ask.js`（主进程保管、校验真人点击、红线只在电脑上答）、`renderer/ask-card.js/.css`、`mobile/app.js` 的 `drawAsks`、`phone.js` 的 `ask-answer`；测试 `test/chat-ask.test.js`、`test/ask-card-e2e.js` |
 | 灵动岛 | 顶栏正中的墨色胶囊：正在做、待你处理、托管档位；有新的事亮一下，点「待你处理」从胶囊轮廓长成清单（2026-12-13） | `renderer/isle.js/.css`、`app.js` 的 `renderIsle`/`renderAttention` |
 | 聊天室记录与迁移 | 私有 rooms 中的一份时间线、2000 条热记录与分块归档，旧消息 ID 保留，支持历史翻页 | `room-log.js`、`renderer/room-records.js`；[迁移、回滚与入口](docs/modules/room-log/agent.md) |
 | 设计稿存档 / 版本墙 | 私有图片按版本与方案存档，图钉与聊天互跳，墙和消息共用选择 | `design-archive.js`、`design-actions.js`、`design-chat.js`、`renderer/design-wall.js`、`renderer/stage.js`；见 `docs/modules/design/agent.md` |
@@ -41,7 +42,7 @@
 
 1. 页面提交：`main.js` `requests:submit`（约 1301 行）→ `backend.js` → Python `super_agent/local_backend.py` → `local_channel.py` 记成 pending。
 2. 规划：`main.js` 规划段（约 1367 行起）→ `planner.js`（plan 模式，在**新建空临时目录**跑 AI 程序）；prompt 与解析在 `super_agent/local_planner.py`、`model_reply.py`；大纲版本/指纹/批准冻结在 `super_agent/outline_plans.py`（`outline.*` 方法）。
-3. 开工：原生对话框批准（2 小时、绑定大纲指纹）→ `permits.js` / `super_agent/local_work.py`。
+3. 开工：聊天框上方的权限卡片批准（`chat-ask.js` + `renderer/ask-card.js`，页面没准备好时退回原生对话框；批准范围、绑定大纲指纹）→ `permits.js` / `super_agent/local_work.py`。
 4. 干活：`worker.js` 反复问后端 `work.next` → `planner.js` write 模式在 `workspace.js` 的**工作副本**里写 → `preflight.js`（零 token 门禁）→ review 模式在一次性副本里检查 → 用户验收（`work.decide` / `work.decide_all` / `work.defer_person`）。派给谁：`costs.js`、`providers.js`、`model-catalog.js`、`quota*.js`、`provider-relay.js`。
 5. 交付：二次确认后 `workspace.js` apply 到项目文件夹；`launch.js` 生成「打开<项目>」；如启用 GitHub，`github.js` 开分支 + PR，「合并」后同步本地。
 6. 交付后一句话修改：`main.js` 约 3009 行（`tweak`）。
@@ -120,7 +121,7 @@ Python（仓库根目录，Python 3.10+）：
 - **Python 模块必须写进 README**：`tests/test_module_readmes.py` 要求 `super_agent/`、`runtimes/*`、`tools/` 下每个 `.py` 都在该目录 README 里用反引号点名，且 README 有 Responsibility / Entry points / Switches / Tests 四节。
 - **CI 跳过清单是双向检查**：新增跳过要写进 `ci/expected_skips.json`，跳过消失了也要删条目，否则 CI 失败。
 - **页面没有 Node**：renderer 是沙箱页面，只能调 `preload.js` 暴露的方法；新增 IPC 要同时改 `preload.js` 和 `main.js`（以及手机端要用的话 `phone.js` 的白名单动作）。
-- **安全底线不要动**：开工只能由原生对话框批准；AI 只在临时目录/工作副本里干活，写入项目文件夹要二次确认；API Key 只在 `secrets.js`（系统钥匙串），永不回传页面；`github.js` 不 force-push。
+- **安全底线不要动**：开工只能由真人批准：权限卡片（`chat-ask.js`，2026-12-16 起替代原生弹窗）由主进程生成、一次性 id、只认紧跟真人点击/按键（webContents `input-event`）的回答，页面脚本答不了；红线手机上只能看不能点；新加要人点头的地方用传进来的 `dialog`（即 `askDialog`），不要直接 `require('electron').dialog`；AI 只在临时目录/工作副本里干活，写入项目文件夹要二次确认；API Key 只在 `secrets.js`（系统钥匙串），永不回传页面；`github.js` 不 force-push。
 - **AI 程序的模型名**要来自 `model-catalog.js` 的真实列表（曾因 "astra"、"deepseek-v4-flash" 这类名字全部失败），不要硬编码。
 - **macOS 从 Finder 启动 PATH 很短**：`shell-env.js` 会补；改 AI 程序探测逻辑时注意。
 - 版本号分散在：`desktop/package.json`（桌面）、`desktop/android/AndroidManifest.xml`（安卓，1.0.0 起与桌面版同号；之前公开的 apk 是 0.5.0）、`super-agent-releases/README.md`（对外说明）。

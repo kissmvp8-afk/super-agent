@@ -1068,8 +1068,17 @@ class PhoneLink {
             pending: s.budget.pending.map(p => ({ label: p.label, amount: p.amount, words: p.words })),
           } } : {}),
           ideas: a.ideaCount?.() ?? 0,...(a.machineViews?{machines:a.machineViews()}:{}),
+          ...(a.asks ? { asks: a.asks().map(q => ({ id: q.id, message: q.message, detail: q.detail, buttons: q.buttons, cancelId: q.cancelId, level: q.level })) } : {}),
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}), addresses: this.addresses() };
+      }
+      case 'ask-answer': {   // 对话框里的权限请求: a card the computer is waiting on (chat-ask.js); red lines only at the computer
+        if (typeof b.id !== 'string' || !/^[0-9a-f]{24}$/.test(b.id) || !Number.isInteger(b.index) || b.index < 0 || b.index > 10) throw new PhoneLinkError(400, '请求格式不对');
+        if (!a.answerAsk) throw new PhoneLinkError(404, '不支持的操作');
+        if (!this.allowStart) throw new PhoneLinkError(403, '需要开工权限');
+        try { a.answerAsk(b.id, b.index); } catch (error) { throw new PhoneLinkError(409, error.message === 'refused' ? '请求格式不对' : error.message); }
+        this.notify('asks');
+        return { ok: true };
       }
       case 'inbox-on': {   // the Android app turns its own notifications on ({ on: true }) or off for this phone
         if (!phone) throw new PhoneLinkError(401, '需要重新连接');

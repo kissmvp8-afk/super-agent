@@ -162,6 +162,35 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .empty { color: var(--muted); text-align: center; padding: 40px 20px; }
 .spacer { height: calc(120px + var(--safe-b)); }
 
+/* ---- 对话框里的权限请求 (2026-12-16): the computer's「请你定夺」card above the chat box, the same as on the computer ---- */
+.ask-dock { max-width: 640px; margin: 0 auto 8px; }
+.ask-dock[hidden] { display: none; }
+.ask-card { --ask-line: var(--gold); position: relative; padding: 14px 16px 10px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--r-m); box-shadow: var(--shadow-2); animation: ask-rise var(--motion-slow) var(--ease-out) both; }
+.ask-dock[data-level="red"] .ask-card { --ask-line: var(--danger); }
+.ask-card::before { content: '◆'; position: absolute; left: 50%; top: -1px; width: 46%; transform: translate(-50%, -50%); font-size: 10px; line-height: 1;
+  text-align: center; color: var(--ask-line);
+  background: linear-gradient(var(--ask-line), var(--ask-line)) left center / calc(50% - 10px) 1px no-repeat,
+    linear-gradient(var(--ask-line), var(--ask-line)) right center / calc(50% - 10px) 1px no-repeat; }
+.ask-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.ask-seal { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--ask-line); border-radius: 4px;
+  font-family: var(--font-serif); font-size: 11px; color: var(--ask-line); }
+.ask-dock[data-level="red"] .ask-seal { background: var(--danger); color: var(--accent-text); }
+.ask-kicker { font-family: var(--font-serif); font-size: 12px; letter-spacing: .2em; color: var(--muted); }
+.ask-more { margin-left: auto; padding: 1px 8px; border: 1px solid var(--line); border-radius: var(--r-pill); font-size: 11px; color: var(--muted); }
+.ask-title { margin: 0 0 4px; font-family: var(--font-serif); font-weight: 400; font-size: 16px; line-height: 1.5; }
+.ask-detail { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; color: var(--muted); max-height: 34vh; overflow: auto; }
+.ask-detail.is-short { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ask-unfold { padding: 2px 0; border: 0; background: none; font-size: 13px; color: var(--muted); }
+.ask-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.ask-btn { min-height: 38px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--panel); color: var(--text); font: inherit; font-size: 15px; }
+.ask-btn.is-quiet { margin-right: auto; border-color: transparent; background: none; color: var(--muted); }
+.ask-btn.is-main { background: var(--accent); border-color: transparent; color: var(--accent-text); }
+.ask-btn:disabled { opacity: .6; }
+.ask-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+@keyframes ask-rise { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .ask-card { animation: none; } }
+
 /* ---- the composer: one rounded box, a round clay send button ---- */
 .composer { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px 14px calc(10px + var(--safe-b)); z-index: 5;
   background: linear-gradient(transparent, var(--bg) 26%); }

@@ -16,6 +16,7 @@
 | 「按量调用为什么要确认」「这周花了多少」 | [主进程 runAI](../../../desktop/src/main.js) → [MonthlyBudget.runAI](../../../desktop/src/budget.js) → [planner.run](../../../desktop/src/planner.js)。`terms`（含当前已花+预留敞口快照，防并发审批穿透）、`begin`、`answer` 对预计可能超出月上限的调用按当前报价确认，`finish` 结算。订阅调用仍由 [Usage.record](../../../desktop/src/usage.js) 记用量。周账单读 `costs.weeklyBill`；租训练机的逐轮报价另见[研究层](../research/agent.md)。 |
 | 「CLI 跑不起来」「第二轮返工从头来」 | [planner.js](../../../desktop/src/planner.js) 的 `argsFor`、`run` 把模式、型号和推理强度翻成供应商命令。[session-ids.js](../../../desktop/src/session-ids.js) 判断程序和模式能否续接。[AiSessions.find / remember](../../../desktop/src/ai-sessions.js) 按需求、模块、供应商和工作目录找回 Claude/Codex 写作会话；[Worker.perform](../../../desktop/src/worker.js) 在原会话缺失时用完整提示重开，复核使用独立会话。 |
 | 「全交给 AI」「撤回许可」「保存 API Key」 | `Settings.setHandsOff` 管托管档，`setDispatchMode` 管成本档。[PermitStore.covering / decide / record](../../../desktop/src/permits.js) 管开工范围、每次确认的红线和可学习规则。[permit-actions.js](../../../desktop/src/permit-actions.js) 注册 `permits:revoke`、`permits:widen-rule`、`throttle:lift`（解除/恢复限流同步刷新楼层与手机状态）。[Secrets.set / get](../../../desktop/src/secrets.js) 在主进程使用 Electron `safeStorage`，界面只可查询是否已保存。 |
+| 「要我点头的事出现在聊天框上方」「为什么页面自己点不了允许」 | [chat-ask.js](../../../desktop/src/chat-ask.js) 的 `create` 返回 `askDialog`（与 Electron `dialog` 同形，主进程把它传给各 `*-actions.js` 和浏览器小窗）：`showMessageBox` 在页面装好卡片（`ask:ready`）后改成聊天框上方的卡片，`answer` 只认一次性 id、合法序号、出现满 `MIN_SHOWN_MS` 后紧跟真人输入（窗口 `input-event`）的回答；红线（`type: 'warning'`）手机上只能看。页面没准备好、`native: true` 或测试替换了 `dialog.showMessageBox` 时走原生对话框。页面一半在 `renderer/ask-card.js`，手机在 `mobile/app.js` 的 `drawAsks` 与 `phone.js` 的 `ask-answer`。测试 `desktop/test/chat-ask.test.js`、`desktop/test/ask-card-e2e.js`。 |
 
 ## 状态归属与排查
 
@@ -28,7 +29,7 @@
 从仓库根目录执行（Node 24+）：
 
 ```sh
-node --test desktop/test/swarm-router.test.js desktop/test/dispatch-optimization.test.js desktop/test/score-cells.test.js desktop/test/budget.test.js desktop/test/permits.test.js desktop/test/ai-sessions.test.js
+node --test desktop/test/swarm-router.test.js desktop/test/dispatch-optimization.test.js desktop/test/score-cells.test.js desktop/test/budget.test.js desktop/test/permits.test.js desktop/test/ai-sessions.test.js desktop/test/chat-ask.test.js
 ```
 
 调整事前难度或步骤归因时加跑 `python3 -m unittest tests.test_local_score`。改供应商命令查 [planner.test.js](../../../desktop/test/planner.test.js)，改订阅窗口查 [quota.test.js](../../../desktop/test/quota.test.js)。这些测试使用本地数据或替身；真实供应商登录和账单需另行验证。

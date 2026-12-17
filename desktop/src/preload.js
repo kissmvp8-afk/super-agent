@@ -12,6 +12,10 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   diagnosticsStatus: () => ipcRenderer.invoke('diagnostics:status'),
   exportDiagnostics: () => ipcRenderer.invoke('diagnostics:export'),
   onDiagnosticsNotice: cb => ipcRenderer.on('diagnostics:notice', (_event, notice) => cb(notice)),
+  // 对话框里的权限请求 (chat-ask.js): what is waiting for the person's answer, and the answer (only after a real click there)
+  askReady: () => ipcRenderer.invoke('ask:ready'),
+  askAnswer: (id, index) => ipcRenderer.invoke('ask:answer', String(id), Number(index)),
+  onAsks: cb => ipcRenderer.on('ask:changed', (_event, items) => cb(items)),
   openBrowser: () => ipcRenderer.invoke('browser:open'),
   chooseProject: () => ipcRenderer.invoke('project:choose'),
   chooseProviders: ids => ipcRenderer.invoke('providers:choose', Array.isArray(ids) ? ids.map(String) : []),

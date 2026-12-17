@@ -2,8 +2,9 @@
 const { writeStateJson } = require('./state-json');
 // Super Agent desktop app, main process (docs/desktop.md). The window is a sandboxed page with no Node access; it can only call the
 // handful of actions below, each checked here. Nothing in this app claims a server task, writes a control document or sends a message
-// to any service. Work on a project starts only after the person at the computer confirms a native dialog (the page cannot click
-// it); it happens in the app's own work copy, and the project folder changes only after a second native confirmation at the end.
+// to any service. Work on a project starts only after the person at the computer confirms it: a card above the chat box (chat-ask.js:
+// held by this process, single use, answered only right after a real click there, never by the page's script) or the native dialog
+// before the page is ready; it happens in the app's own work copy, and the project folder changes only after a second confirmation.
 // Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
 // of the one program that needs them. No key is ever returned to the page.
 
@@ -312,7 +313,7 @@ function tellThrottled(id, low) {
   }
   broadcastThrottleChange();
   if (!window || window.isDestroyed()) return;
-  dialog.showMessageBox(window, {
+  askDialog.showMessageBox(window, {
     type: 'info', buttons: ['知道了', '解除限流'], defaultId: 0, cancelId: 0, noLink: true,
     message: name + ' 的额度只剩 ' + Math.round(low.left) + '%（' + low.label + '），已改为一次只做一个模块',
     detail: '其他 AI 照常同时做。额度恢复后自动取消限流。\n点“解除限流”的话，到这个额度重置前都不再限流；也可以在“授权记录”里随时切换。',
@@ -533,6 +534,11 @@ function cardPushSoon() {
   }, CARD_PUSH_DELAY_MS);
   cardPushTimer.unref?.();
 }
+
+// 对话框里的权限请求 (chat-ask.js): every question that needs the person's yes is a card above the chat box, answered only after
+// a real click or key there (input-event below); before the page has mounted the card it is the native dialog, as before.
+const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: () => tellPhone('asks', null) });
+const askDialog = chatAsk.dialog;
 
 function send(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
@@ -1042,6 +1048,9 @@ function scheduleNotes(request) {
 
 function registerActions() {
   handle('app:state', async () => appState());
+  // 对话框里的权限请求 (chat-ask.js): the page's dock says it is mounted, and answers the one question the main process is waiting on
+  handle('ask:ready', async () => chatAsk.ready(window && !window.isDestroyed() ? window.webContents.id : null));
+  handle('ask:answer', async (id, index) => chatAsk.answer(id, index, 'page'));
   handle('budget:set', async value => { budget.setLimit(value); return budget.view(); });
   handle('budget:answer', async (id, allow, version) => {
     if (typeof allow !== 'boolean') throw new Error('refused');
@@ -1064,7 +1073,7 @@ function registerActions() {
   });
 
   // ---- the building: floors, research floors, training machines (floor-actions.js, docs/desktop-floors-research.md) ----------
-  const confirmExternal = async (message, detail) => (await dialog.showMessageBox(window, {
+  const confirmExternal = async (message, detail) => (await askDialog.showMessageBox(window, {
     type: 'question', message, detail, buttons: ['确认', '取消'], defaultId: 1, cancelId: 1, noLink: true,
   })).response === 0;
   // research and survey offices skip an AI with nothing left, and one nearly out while two others can do the work (agents() above)
@@ -1078,7 +1087,7 @@ function registerActions() {
     },
     authorize: async (folder, f) => {
       if (!github.link(folder)) throw new Error('例行任务做完只开合并请求，请先把这个项目放到 GitHub 上');
-      const answer = await dialog.showMessageBox(window, {
+      const answer = await askDialog.showMessageBox(window, {
         type: 'question', buttons: ['批准', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
         message: '批准「' + f.name + '」到点自动开工？', detail: RoutineWork.authorizeDetail(f),
       });
@@ -1156,7 +1165,7 @@ function registerActions() {
       isProfessional: (folder, floor) => projectStore.professionalMode(folder, floor?.id || 'f-default'),
       projectGoal: folder => projectStore?.standing(folder).goal,
       askTaste: async (expert, choices, project) => {
-        const answer = await dialog.showMessageBox(window, { type: 'question', message: '这次还是' + choices[0] + '吗？',
+        const answer = await askDialog.showMessageBox(window, { type: 'question', message: '这次还是' + choices[0] + '吗？',
           detail: project + ' · ' + expert + '会记住你为这个项目选的口味。', buttons: choices, defaultId: 0, cancelId: choices.length - 1, noLink: true });
         return choices[answer.response];
       },
@@ -1296,7 +1305,7 @@ function registerActions() {
     const found = await providers.detect(p.id);
     const leftovers = found.leftovers.map(b => b.path);
     if (!found.removable.length && !leftovers.length) return { removed: [], message: '没有可以安全删除的旧版本。' };
-    const answer = await dialog.showMessageBox(window, {
+    const answer = await askDialog.showMessageBox(window, {
       type: 'question', buttons: ['删除旧版本', '取消'], defaultId: 1, cancelId: 1, noLink: true,
       message: '删除 ' + p.name + ' 的旧版本？',
       detail: [...found.removable, ...found.leftovers.map(b => b.path + '（' + (b.bytes / 1024 / 1024).toFixed(0) + ' MB，更新时留下的旧版本备份）')].join('\n') +
@@ -1850,7 +1859,8 @@ function registerActions() {
     return backendCall('outline.edit', { request, outline: withRoleCopies(outline), version });
   });
 
-  // The start approval. Native dialogs: the page cannot click them, so only the person at the computer can confirm. The person picks
+  // The start approval. A card above the chat box (chat-ask.js; native dialog until the page is ready): the page's script cannot
+  // answer it, only a real click there, so only the person at the computer can confirm. The person picks
   // how far the approval reaches (permits.js): within it, continuing asks nothing; red lines are still asked every time.
   const START_RULES = '没有前置的模块同时开工，有前置的等前置做完后自动接上；每个模块按大纲里的标准验收，由上面写的 AI 和模型来做，确认后不变。\n'
     + '它们在软件自己的工作副本里做，不直接改你的项目文件夹；全部做完后，放进你的项目文件夹前会再问你。\n'
@@ -1865,7 +1875,7 @@ function registerActions() {
   // Ask for an approval and its scope. Returns the new permit, or null when the person said no.
   async function askScope(folder, request, message, detail) {
     for (;;) {
-      const answer = await dialog.showMessageBox(window, {
+      const answer = await askDialog.showMessageBox(window, {
         type: 'question', buttons: SCOPE_BUTTONS, defaultId: 0, cancelId: 3, noLink: true, message,
         detail: detail + '\n\n批准范围：“这个项目 7 天内”这 7 天里这个项目的需求继续做、新需求确认大纲后直接开工，都不再多问；'
           + '“这条需求做完为止”只管这一条；“先做 2 小时”和以前一样，到时再问。',
@@ -1873,7 +1883,7 @@ function registerActions() {
       if (answer.response === 3) return null;
       const kind = SCOPE_KINDS[answer.response];
       if (kind === 'request') {
-        const sure = await dialog.showMessageBox(window, {
+        const sure = await askDialog.showMessageBox(window, {
           type: 'info', buttons: ['明白了，开工', '换一个范围'], defaultId: 0, cancelId: 1, noLink: true,
           message: '“这条需求做完为止”管什么', detail: REQUEST_SCOPE_WORDS,
         });
@@ -1937,7 +1947,7 @@ function registerActions() {
 
   handle('outline:approve', async (request, version) => approveWith(request, async ({ folder, message, detail, covering }) => {
     if (covering) {   // the project's 7 days: the outline is still confirmed by the person, with no second question about starting
-      const answer = await dialog.showMessageBox(window, {
+      const answer = await askDialog.showMessageBox(window, {
         type: 'question', buttons: ['确认，按这一版开工', '再看看'], defaultId: 1, cancelId: 1, noLink: true, message,
         detail: detail + '\n\n这个项目在“这个项目 7 天内”的批准范围里，确认后直接开工。',
       });
@@ -2105,6 +2115,9 @@ function registerActions() {
   }
   const phoneActions = {
     attentionSeen,
+    // 对话框里的权限请求 (chat-ask.js): the phone sees the same cards; red lines stay for the computer
+    asks: () => chatAsk.list(),
+    answerAsk: (id, index) => chatAsk.answer(id, index, 'phone'),
     machineViews:()=>building.machineViews(),
     officeAction:(name,body,folder)=>building.actions[name](folder,body),
     researchPivot,
@@ -2687,7 +2700,7 @@ function registerActions() {
       if (channel === 'throttle:lift' || channel === 'throttle:restore') broadcastThrottleChange();
       return res;
     }),
-    permits, permitsView, worker, dialog, getWindow: () => window, liveQuota,
+    permits, permitsView, worker, dialog: askDialog, getWindow: () => window, liveQuota,
   });
 
   // ---- the team's rules, grown from what the user keeps asking for (habits.js) -------------------------------------------------
@@ -2701,7 +2714,7 @@ function registerActions() {
   }
 
   require('./role-actions').register({
-    handle, app, dialog, shell, getWindow: () => window,
+    handle, app, dialog: askDialog, shell, getWindow: () => window,
     settings, habitStore, roleStore, localLibrary, catalog,
     roleDrafts, shareDrafts, publicShares,
     appState, planningRole, roleProvider,
@@ -2730,7 +2743,7 @@ function registerActions() {
     let learned = null;
     if (decision.ask) {
       const lines = files.slice(0, 15).map(f => words[f.status] + '  ' + f.path);
-      const answer = await dialog.showMessageBox(window, {
+      const answer = await askDialog.showMessageBox(window, {
         type: risk.level === 'redline' ? 'warning' : 'question', buttons: ['放进去', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
         message: '把做好的东西放进「' + project.name + '」文件夹？',
         detail: '安全分级：' + risk.summary + '\n\n会改动 ' + files.length + ' 个文件：\n' + lines.join('\n') + (files.length > 15 ? '\n……' : '') +
@@ -2767,7 +2780,7 @@ function registerActions() {
 
   // ---- 项目放在 GitHub 上 -------------------------------------------------------------------------------------------------------
   require('./github-actions').register({
-    handle, app, dialog, shell, getWindow: () => window,
+    handle, app, dialog: askDialog, shell, getWindow: () => window,
     settings, github, projectInfo, deliverToGitHub, mergeWith,
   });
 
@@ -2780,7 +2793,7 @@ function registerActions() {
     const list = Workspace.listBackups(backupDir);
     const item = list.find(b => b.id === backupId);
     if (!item) throw new Error('找不到这个历史版本');
-    const answer = await dialog.showMessageBox(window, {
+    const answer = await askDialog.showMessageBox(window, {
       type: 'warning', buttons: ['确认退回', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
       message: '退回到「' + item.label + '」之前的版本？',
       detail: '将恢复 ' + item.restoredCount + ' 个原文件' + (item.removedCount ? '，并移除这次新增的 ' + item.removedCount + ' 个文件' : '') + '。\n\n'
@@ -2798,7 +2811,7 @@ function registerActions() {
 
   // ---- 只读代码、沙盒先试玩、离屏自动截图与双 AI 赛马比选 (preview-actions.js) ---------------------------------------------------
   require('./preview-actions').register({
-    handle, dialog, shell, getWindow: () => window,
+    handle, dialog: askDialog, shell, getWindow: () => window,
     projectInfo, worker, backendCall, resolveProgram,
     previewLaunches, artifacts, attachments,
     agents, permits, askScope, startRules: START_RULES, reusePackages,
@@ -3046,7 +3059,7 @@ function registerActions() {
     if (!settings.available.includes(who.provider) || !ready(who.provider)) throw new Error(name + ' 现在没连上，请先在「AI 助手」里连上它');
     let permit = permits.covering(project.folder, request);
     if (!permit) {
-      const answer = await dialog.showMessageBox(window, {
+      const answer = await askDialog.showMessageBox(window, {
         type: 'question', buttons: ['改吧', '先不了'], defaultId: 0, cancelId: 1, noLink: true,
         message: '让 ' + name + ' 改「' + m.name + '」？',
         detail: '你说：“' + text.trim().slice(0, 200) + '”\n\n只改这个模块里和这句话有关的地方，别的不动；改好后照常检查一遍，'
@@ -3077,7 +3090,7 @@ function registerActions() {
     if (!p || !projectLessons(p.folder).some(g => g.text === clean)) throw new Error('请先将这条经验同步到你的 Obsidian');
     // The AI writes the one-line lesson out in the public library's four sections; the user confirms exactly that text.
     const prepared = await publicShares.prepare('lesson', clean);
-    const answer = await dialog.showMessageBox(window, { type: 'question', buttons: ['公开这条经验', '取消'], defaultId: 1, cancelId: 1,
+    const answer = await askDialog.showMessageBox(window, { type: 'question', buttons: ['公开这条经验', '取消'], defaultId: 1, cancelId: 1,
       message: '以你的 GitHub 账号提交这条经验到公共库？', detail: '已检查密钥。请确认这段文字及说明可以公开：\n\n' + prepared.lesson + '\n\n'
         + require('./public-submission').words(prepared.submission) + '\n\n提交即确认：\n' + share.CHECKLIST.map(c => '· ' + c).join('\n') });
     if (answer.response !== 0) return false;
@@ -4702,7 +4715,7 @@ let browser = null, chromeBrowser = null, activeBrowserPane = null, browserBridg
 function browserPane() {
   if (browser) return browser;
   browser = new BrowserPane({
-    electron: { BaseWindow, WebContentsView, session, dialog, app },
+    electron: { BaseWindow, WebContentsView, session, dialog: askDialog, app },
     barPage: path.join(__dirname, 'renderer', 'browser-bar.html'), barPreload: path.join(__dirname, 'browser-bar-preload.js'),
     downloads: path.join(app.getPath('downloads'), 'Super Agent'),
     onStop: stopBrowserRun,
@@ -4716,7 +4729,7 @@ function chromePane() {
   chromeBrowser = new ChromePane({
     profileDir: path.join(app.getPath('userData'), 'browser', 'chrome-profile'),
     downloads: path.join(app.getPath('downloads'), 'Super Agent'),
-    electron: { dialog },
+    electron: { dialog: askDialog },
   });
   return chromeBrowser;
 }
@@ -5004,6 +5017,10 @@ function createWindow() {
   if (linux) window.webContents.once('dom-ready', showMain);
   window.once('ready-to-show', showMain);
   window.on('close', event => holdUpdates(event) || holdClose(event));
+  // a real click, tap or key in the page: the only thing that lets a card in the chat box be answered (chat-ask.js)
+  window.webContents.on('input-event', (_event, input) => { if (/^(mouse(Down|Up)|rawKeyDown|keyDown|keyUp|char|touch(Start|End)|gestureTap)$/.test(input?.type || '')) chatAsk.input(); });
+  window.webContents.on('did-start-navigation', (_e, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) chatAsk.ready(null); });
+  window.on('closed', () => chatAsk.cancelAll());
   window.on('blur', () => { if (awaySince === null) awaySince = Date.now(); });
   window.on('focus', () => welcomeBack());
   window.loadFile(PAGE);
@@ -5113,7 +5130,7 @@ app.whenReady().then(async () => {
       inspect: receipt => share.inspect(receipt, { resolve: resolveProgram }),
       resubmit: (receipt, submission) => share.resubmit(receipt, submission, { resolve: resolveProgram }),
     },
-    confirm: async (message, detail) => (await dialog.showMessageBox(window, { type: 'question', message, detail,
+    confirm: async (message, detail) => (await askDialog.showMessageBox(window, { type: 'question', message, detail,
       buttons: ['确认公开', '先不了'], defaultId: 1, cancelId: 1, noLink: true })).response === 0,
   });
   permits = new PermitStore(path.join(app.getPath('userData'), 'permits.json'));

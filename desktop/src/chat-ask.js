@@ -1,0 +1,111 @@
+'use strict';
+// 对话框里的权限请求（2026-12-16 用户：「权限的话和 Gemini 这个一样做到对话框里面」）。
+//
+// 以前每件要你点头的事（开工、批准范围、放进项目文件夹、退回版本、公开经验、删旧版本……）都弹一个系统原生对话框。现在它们落在聊天框
+// 正上方的一张卡片里，像 Antigravity / Gemini 那样：一句话说清要做什么，展开看细节，几个按钮就地回答。
+//
+// 安全底线照旧，只是换了地方：
+//   · 问题只在主进程生成和保管：一次性的随机 id，答一次就作废；页面只能对「主进程正在等的那一问」回答，选项序号必须在按钮范围内。
+//   · 页面上的回答必须紧跟真人的鼠标、触控或键盘输入（webContents 的 input-event，页面脚本伪造的 click() 不会产生它），而且卡片
+//     出现后要先停留一小会儿（MIN_SHOWN_MS），一个正在半路的点击落不到刚冒出来的卡片上。
+//   · 红线（type: 'warning' 或 redline: true：删除、退回、高风险改动）只在电脑上答，手机看得到但不能点。
+//   · 页面还没准备好（没装上卡片、窗口没了），或者调用方要 native: true，就回到原来的原生对话框，绝不默认同意。
+//   · 测试里替换了 dialog.showMessageBox 的（e2e 全是这样），照用替换后的那个，行为和以前一模一样。
+//
+// 用法：main.js 建一个 ask = ChatAsk.create({ dialog, getWindow, send })，把 ask.dialog 当成 dialog 传给各处；它的 showMessageBox
+// 返回值和原生的一样（{ response, checkboxChecked }），调用方不用改。
+
+const crypto = require('node:crypto');
+
+const MIN_SHOWN_MS = 350;      // 卡片出现后多久才接受回答
+const INPUT_FRESH_MS = 3000;   // 回答前多久之内要有真人输入
+const MAX_PENDING = 30;        // 同时挂着的问题上限（再多就走原生对话框）
+const TEXT_MAX = 4000;
+
+const clip = (v, n = TEXT_MAX) => String(v ?? '').slice(0, n);
+
+function create({ dialog, getWindow, send, onChange = () => {}, now = () => Date.now() } = {}) {
+  if (!dialog || typeof dialog.showMessageBox !== 'function') throw new Error('chat-ask needs dialog');
+  const original = dialog.showMessageBox;
+  const pending = new Map();   // id -> { view, resolve, cancelId, red, createdAt }
+  let readyFor = null;         // the webContents id of the page whose dock is mounted
+  let lastInput = 0;
+
+  const win = () => { const w = getWindow?.(); return w && !w.isDestroyed?.() ? w : null; };
+  const pageReady = () => { const w = win(); return Boolean(w && readyFor !== null && w.webContents && w.webContents.id === readyFor && !w.webContents.isDestroyed?.()); };
+  const list = () => [...pending.values()].map(p => p.view).sort((a, b) => a.at - b.at);
+  const changed = () => { const items = list(); try { send?.('ask:changed', items); } catch {} try { onChange(items); } catch {} };
+
+  function settle(id, response) {
+    const p = pending.get(id);
+    if (!p) return false;
+    pending.delete(id);
+    p.resolve({ response, checkboxChecked: false });
+    changed();
+    return true;
+  }
+
+  async function showMessageBox(a, b) {
+    const opts = (b === undefined && a && !a.webContents && typeof a === 'object') ? a : (b || {});
+    // a test replaced dialog.showMessageBox: keep answering through it, exactly as before
+    if (dialog.showMessageBox !== original) return dialog.showMessageBox(...(b === undefined ? [a] : [a, b]));
+    const buttons = Array.isArray(opts.buttons) && opts.buttons.length ? opts.buttons.map(x => clip(x, 60)) : ['好'];
+    if (opts.native || !pageReady() || pending.size >= MAX_PENDING) return original.call(dialog, ...(b === undefined ? [a] : [a, b]));
+    const id = crypto.randomBytes(12).toString('hex');
+    const cancelId = Number.isInteger(opts.cancelId) && opts.cancelId >= 0 && opts.cancelId < buttons.length ? opts.cancelId : buttons.length - 1;
+    const defaultId = Number.isInteger(opts.defaultId) && opts.defaultId >= 0 && opts.defaultId < buttons.length ? opts.defaultId : cancelId;
+    const red = opts.redline === true || opts.type === 'warning';
+    const at = now();
+    const view = { id, at, message: clip(opts.message, 400), detail: clip(opts.detail), buttons, defaultId, cancelId,
+      level: red ? 'red' : opts.type === 'info' ? 'info' : 'ask' };
+    return new Promise(resolve => {
+      pending.set(id, { view, resolve, cancelId, red, createdAt: at });
+      changed();
+      const w = win(), from = b === undefined ? null : a;
+      // asked from another window (the browser pane): bring the chat forward, as a native dialog on the main window would
+      try { if (w && from && from !== w) w.focus?.(); else if (w && !w.isFocused?.()) w.flashFrame?.(true); } catch {}
+    });
+  }
+
+  // The page says its dock is mounted (and again after a reload): it gets what is waiting.
+  function ready(webContentsId) {
+    readyFor = Number.isInteger(webContentsId) ? webContentsId : null;
+    return list();
+  }
+
+  // A real mouse, touch or key event reached the page (webContents 'input-event').
+  function input() { lastInput = now(); }
+
+  // via 'page': the computer's card; via 'phone': a paired phone (phone.js checks its start permission).
+  function answer(id, index, via = 'page') {
+    if (typeof id !== 'string' || !/^[0-9a-f]{24}$/.test(id)) throw new Error('refused');
+    const p = pending.get(id);
+    if (!p) throw new Error('这个问题已经答过或者不在了');
+    if (!Number.isInteger(index) || index < 0 || index >= p.view.buttons.length) throw new Error('refused');
+    if (via === 'phone') {
+      if (p.red) throw new Error('这件事只能在电脑上确认');
+    } else {
+      const t = now();
+      if (t - p.createdAt < MIN_SHOWN_MS || lastInput < p.createdAt + MIN_SHOWN_MS || t - lastInput > INPUT_FRESH_MS) throw new Error('请直接点卡片上的按钮');
+    }
+    const w = win();
+    try { w?.flashFrame?.(false); } catch {}
+    return settle(id, index);
+  }
+
+  // The window is going away: every open question gets its cancel answer (the same as closing a native dialog).
+  function cancelAll() { for (const [id, p] of [...pending]) settle(id, p.cancelId); readyFor = null; }
+
+  const proxy = {
+    showMessageBox,
+    showMessageBoxSync: (...args) => dialog.showMessageBoxSync(...args),
+    showOpenDialog: (...args) => dialog.showOpenDialog(...args),
+    showOpenDialogSync: (...args) => dialog.showOpenDialogSync(...args),
+    showSaveDialog: (...args) => dialog.showSaveDialog(...args),
+    showSaveDialogSync: (...args) => dialog.showSaveDialogSync(...args),
+    showErrorBox: (...args) => dialog.showErrorBox(...args),
+  };
+  return { dialog: proxy, ready, input, answer, list, cancelAll, get pending() { return pending.size; } };
+}
+
+module.exports = { create, MIN_SHOWN_MS, INPUT_FRESH_MS };
