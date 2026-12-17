@@ -230,6 +230,10 @@
   //   near (≥ 125%) every branch opens under its card or lane, done and to-do piles fan out.
   const LANE = { pad: 16, headW: 196, gap: 24, tallyH: 84, labelH: 30, rowGap: 18, rowPad: 10, headH: 64, mini: 34, card: 60, sumH: 20, cell: 54,
     bandTop: 26, bandPad: 8, pile: 3, trackW: 720, farH: 120, farHeadW: 340, farTally: 160, W: { done: 172, now: 316, wait: 252, todo: 176 }, nearNow: 392 };
+  // narrow (the 白板 in the side panel, 2026-12-16): each floor reads down instead of across: its name on top, then 等你拍板,
+  // 正在干活, 还要做, 做完了, each a small label over its cards, all one width (fullW), a little in from the floor's left edge (indent)
+  const LANE_NARROW = { fullW: 404, indent: 14, secGap: 6 };
+  const NARROW_ORDER = ['wait', 'now', 'todo', 'done'];
   const COLS = [['done', '做完了'], ['now', '正在干活'], ['wait', '等你拍板'], ['todo', '还要做']];
   const levelOf = s => (s < 0.6 ? 'far' : s >= 1.25 ? 'near' : 'mid');
   // how tall a card or a lane comes out: its name, who and how far, the one-line summary of its split, its own setting
@@ -258,26 +262,29 @@
   }
   function laneLayout(floors, root = {}, opts = {}) {
     const level = opts.level || 'mid';
+    // narrow: the 白板 in the side panel (2026-12-16), slimmer columns so 正在干活 and 等你拍板 are in view beside the floor's name
+    const narrow = Boolean(opts.narrow);
+    const L = narrow ? { ...LANE, ...LANE_NARROW, headW: LANE_NARROW.fullW + LANE_NARROW.indent, W: { done: LANE_NARROW.fullW, now: LANE_NARROW.fullW, wait: LANE_NARROW.fullW, todo: LANE_NARROW.fullW }, nearNow: LANE_NARROW.fullW } : LANE;
     const list = inFocus((floors || []).filter(f => f && f.id && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length), opts.focus).slice(0, MAX_MAP_FLOORS);
     if (!list.length) return null;
-    const near = level === 'near', topY = LANE.pad + LANE.tallyH;
+    const near = level === 'near', topY = L.pad + L.tallyH;
     const nodes = [], edges = [], bands = [], rows = [];
     const tally = tallyOf(list);
-    const headX = LANE.pad, firstX = LANE.pad + LANE.headW + LANE.gap;
+    const headX = L.pad, firstX = narrow ? L.pad + L.indent : L.pad + L.headW + L.gap;
     if (level === 'far') {
-      let y = LANE.pad + LANE.farTally;
-      const fx = LANE.pad + LANE.farHeadW + LANE.gap * 2;
+      let y = L.pad + L.farTally;
+      const fx = L.pad + L.farHeadW + L.gap * 2;
       for (const f of list) {
-        const steps = f.steps.steps, state = toneOf(steps), mid = y + LANE.farH / 2;
+        const steps = f.steps.steps, state = toneOf(steps), mid = y + L.farH / 2;
         const on = steps.find(s => s.state === 'wait' || s.state === 'stuck') || steps.find(s => s.state === 'doing') || steps.find(s => s.state === 'todo');
-        rows.push({ y, h: LANE.farH, floor: f });
-        nodes.push({ id: 'f:' + f.id, key: 'f:' + f.id, parent: 'root', kind: 'floor', x: headX, y: mid, w: LANE.farHeadW, state, floor: f, column: true,
+        rows.push({ y, h: L.farH, floor: f });
+        nodes.push({ id: 'f:' + f.id, key: 'f:' + f.id, parent: 'root', kind: 'floor', x: headX, y: mid, w: L.farHeadW, state, floor: f, column: true,
           done: steps.filter(s => s.state === 'done').length, total: steps.length, ...(steps.some(s => s.lane > 0) ? { swarm: steps.filter(s => s.lane > 0).length } : {}) });
-        nodes.push({ id: 't:' + f.id, key: 't:' + f.id, parent: 'f:' + f.id, kind: 'track', x: fx, y: mid, w: LANE.trackW, state, floor: f,
+        nodes.push({ id: 't:' + f.id, key: 't:' + f.id, parent: 'f:' + f.id, kind: 'track', x: fx, y: mid, w: L.trackW, state, floor: f,
           segs: steps.map(s => ({ state: STATE[s.state] ? s.state : 'todo', lane: s.lane > 0, name: s.name })), on });
-        y += LANE.farH + LANE.rowGap;
+        y += L.farH + L.rowGap;
       }
-      return { nodes, edges, bands, rows, labels: [], tally, level, lanes: true, width: fx + LANE.trackW + LANE.pad, height: y - LANE.rowGap + LANE.pad };
+      return { nodes, edges, bands, rows, labels: [], tally, level, lanes: true, width: fx + L.trackW + L.pad, height: y - L.rowGap + L.pad };
     }
     // the columns any floor has something in (an empty one takes no room)
     const sorted = list.map(f => {
@@ -291,17 +298,19 @@
       return { f, steps, col, swarm, others, many: (swarm.length ? 1 : 0) + others.length, current: list.find(x => x.current) || null,
         more: f.steps.steps.length - steps.length };
     });
-    const widthOf = c => (c === 'now' && near ? LANE.nearNow : LANE.W[c]);
+    const widthOf = c => (c === 'now' && near ? L.nearNow : L.W[c]);
     const present = COLS.filter(([c]) => sorted.some(r => r.col[c].length || (c === 'now' && r.swarm.length) || (c === 'todo' && r.more > 0)));
     const colX = {};
     let x = firstX;
-    for (const [c] of present) { colX[c] = x; x += widthOf(c) + LANE.gap; }
-    const width = x - LANE.gap + LANE.pad;
+    for (const [c] of present) { colX[c] = x; if (!narrow) x += widthOf(c) + L.gap; }
+    const width = narrow ? L.pad * 2 + L.indent + L.fullW : x - L.gap + L.pad;
     const all = list.flatMap(f => f.steps.steps);
-    const labels = present.map(([c, text]) => ({ col: c, x: colX[c], w: widthOf(c), text, n: all.filter(s => colOf(s) === c).length }));
-    let y = topY + LANE.labelH;
+    const nameOf = Object.fromEntries(COLS);
+    // across: one row of column names over every floor; down: each floor's sections carry their own (with that floor's count)
+    const labels = narrow ? [] : present.map(([c, text]) => ({ col: c, x: colX[c], w: widthOf(c), text, n: all.filter(s => colOf(s) === c).length }));
+    let y = topY + (narrow ? 4 : L.labelH);
     for (const { f, steps, col, swarm, others, many, current, more } of sorted) {
-      const top = y + LANE.rowPad, placed = [], extra = [];
+      const top = y + L.rowPad, placed = [], extra = [];
       const leafOf = (st, i, c, cx, cy, w, h, more2 = {}) => {
         const lkey = 'f:' + f.id + '|' + (st.part || st.name);
         const tr = stepTree(st, lkey, { ...opts, all: near });
@@ -325,38 +334,42 @@
         }
         return yy + 4;
       };
-      const ends = [top + LANE.headH];
+      const ends = [top + L.headH];
+      // down (narrow): the sections follow one another under the floor's name, each opening with its label
+      let cursor = top + L.headH + L.secGap;
+      const startOf = c => { if (!narrow) return top; labels.push({ col: c, x: colX[c], y: cursor, w: L.fullW, text: nameOf[c], n: countIn(c) }); return cursor + L.labelH - 6; };
+      const endOf = yy => { if (narrow) cursor = yy + L.secGap; };
+      const countIn = c => (c === 'now' ? col.now.length + swarm.length : col[c].length) + (c === 'todo' ? Math.max(0, more) : 0);
+      const has = c => Boolean(colX[c]) && (!narrow || countIn(c) > 0 || (c === 'now' && others.length > 0));
       // 做完了 / 还要做: small chips; more than three stack into 「+N」 (the oldest done ones, the farthest to-do ones)
-      for (const c of ['done', 'todo']) {
-        if (!colX[c]) continue;
-        const items = col[c], pk = c + ':' + f.id, w = LANE.W[c];
-        const piled = items.length > LANE.pile && !near && !(opts.pile || {})[pk];
-        const keep = piled ? (c === 'done' ? items.slice(-(LANE.pile - 1)) : items.slice(0, LANE.pile - 1)) : items;
+      const chips = c => {
+        const items = col[c], pk = c + ':' + f.id, w = L.W[c];
+        const piled = items.length > L.pile && !near && !(opts.pile || {})[pk];
+        const keep = piled ? (c === 'done' ? items.slice(-(L.pile - 1)) : items.slice(0, L.pile - 1)) : items;
         const rest = piled ? items.filter(it => !keep.includes(it)) : [];
-        let yy = top;
+        let yy = startOf(c);
         const pile = () => {
-          extra.push({ id: 's:' + pk + '|pile', key: pk + '|pile', parent: 'f:' + f.id, kind: 'pile', x: colX[c], y: yy + LANE.mini / 2, w, h: LANE.mini - 6,
+          extra.push({ id: 's:' + pk + '|pile', key: pk + '|pile', parent: 'f:' + f.id, kind: 'pile', x: colX[c], y: yy + L.mini / 2, w, h: L.mini - 6,
             state: c === 'done' ? 'done' : 'todo', pile: rest.length, of: pk, names: rest.map(([st]) => st.name).join('、'), floor: f, depth: 1, col: c });
-          yy += LANE.mini;
+          yy += L.mini;
         };
         if (piled && c === 'done') pile();
-        for (const [st, i] of keep) { leafOf(st, i, c, colX[c], yy + LANE.mini / 2, w, LANE.mini - 6, { mini: true }); yy += LANE.mini; }
+        for (const [st, i] of keep) { leafOf(st, i, c, colX[c], yy + L.mini / 2, w, L.mini - 6, { mini: true }); yy += L.mini; }
         if (piled && c === 'todo') pile();
-        if (c === 'todo' && more > 0) { extra.push({ id: 'l:' + f.id + ':more', key: 'f:' + f.id + '|more', parent: 'f:' + f.id, kind: 'more', x: colX[c], y: yy + LANE.mini / 2, w, state: 'todo', more, floor: f }); yy += LANE.mini; }
-        ends.push(yy);
-      }
+        if (c === 'todo' && more > 0) { extra.push({ id: 'l:' + f.id + ':more', key: 'f:' + f.id + '|more', parent: 'f:' + f.id, kind: 'more', x: colX[c], y: yy + L.mini / 2, w, state: 'todo', more, floor: f }); yy += L.mini; }
+        ends.push(yy); endOf(yy);
+      };
       // 正在干活 / 等你拍板: a card each — what it is, who is on it, how far; a split step adds its one-line summary
-      for (const c of ['now', 'wait']) {
-        if (!colX[c]) continue;
+      const cards = c => {
         const w = widthOf(c);
-        let yy = top;
+        let yy = startOf(c);
         // 蜂群：一个蜂群一组，一路一行；一层几个蜂群就叠几组（在看的这条在前），各自写明是哪一条、几路在跑
         const group = (n, title, scope, live, run, rows) => {
           const t0 = yy;
-          yy += LANE.bandTop;
-          const cw = w - LANE.bandPad * 2, cx = colX[c] + LANE.bandPad;
+          yy += L.bandTop;
+          const cw = w - L.bandPad * 2, cx = colX[c] + L.bandPad;
           rows(cx, cw);
-          yy += LANE.bandPad;
+          yy += L.bandPad;
           bands.push({ id: 'b:' + f.id + ':' + n, x: colX[c], y: t0, w, h: yy - t0, lanes: 0, live, scope, run, roles: [], floor: f, flat: true,
             index: n, count: many, title });
           yy += 12;
@@ -382,21 +395,23 @@
           const leaf = leafOf(st, i, c, colX[c], yy + h / 2, w, h - 8);
           yy = hang(leaf, colX[c], w, yy + h);
         }
-        ends.push(yy);
-      }
-      const h = Math.max(...ends) - y + LANE.rowPad;
-      const state = toneOf(f.steps.steps), hy = top + LANE.headH / 2;
+        ends.push(yy); endOf(yy);
+      };
+      for (const c of narrow ? NARROW_ORDER : ['done', 'todo', 'now', 'wait']) if (has(c)) (c === 'done' || c === 'todo' ? chips : cards)(c);
+      const h = Math.max(...ends) - y + L.rowPad;
+      const state = toneOf(f.steps.steps), hy = top + L.headH / 2;
       rows.push({ y, h, floor: f });
-      nodes.push({ id: 'f:' + f.id, key: 'f:' + f.id, parent: 'root', kind: 'floor', x: headX, y: hy, w: LANE.headW, state, floor: f, column: true,
+      nodes.push({ id: 'f:' + f.id, key: 'f:' + f.id, parent: 'root', kind: 'floor', x: headX, y: hy, w: L.headW, state, floor: f, column: true,
         done: f.steps.steps.filter(s => s.state === 'done').length, total: f.steps.steps.length, ...(swarm.length ? { swarm: swarm.length } : {}), ...(many > 1 ? { swarms: many } : {}) });
       // the thread the row is read along: from the floor to its last column, done part drawn solid
-      edges.push({ d: 'M' + (headX + LANE.headW) + ' ' + hy + ' H' + (width - LANE.pad), state: 'todo', rail: true });
-      if (colX.done && col.done.length) edges.push({ d: 'M' + (headX + LANE.headW) + ' ' + hy + ' H' + colX.done, state: 'done', rail: true });
+      if (narrow) edges.push({ d: 'M' + (headX + 4) + ' ' + (top + L.headH - 4) + ' V' + (Math.max(...ends) - 4), state: 'todo', rail: true });
+      else edges.push({ d: 'M' + (headX + L.headW) + ' ' + hy + ' H' + (width - L.pad), state: 'todo', rail: true });
+      if (!narrow && colX.done && col.done.length) edges.push({ d: 'M' + (headX + L.headW) + ' ' + hy + ' H' + colX.done, state: 'done', rail: true });
       // leaves in the order of the work (the chat's step list, the e2e tests), then the piles and the branches
       nodes.push(...placed.sort((a, b) => a[0] - b[0]).map(p => p[1]), ...extra);
-      y += h + LANE.rowGap;
+      y += h + L.rowGap;
     }
-    return { nodes, edges, bands, rows, labels, tally, level, lanes: true, width, height: y - LANE.rowGap + LANE.pad };
+    return { nodes, edges, bands, rows, labels, tally, level, lanes: true, ...(narrow ? { narrow: true } : {}), width, height: y - L.rowGap + L.pad };
   }
   // A branch: a smooth S from the right edge of one node to the left edge of the next (a column map gives its own path).
   const curve = e => { if (e.d) return e.d; const k = (e.x2 - e.x1) / 2; return 'M' + e.x1 + ' ' + e.y1 + ' C' + (e.x1 + k) + ' ' + e.y1 + ',' + (e.x2 - k) + ' ' + e.y2 + ',' + e.x2 + ' ' + e.y2; };
@@ -432,10 +447,11 @@
   const clamp = (x, y) => ({ x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)) });
   // where a pinned card without a place goes: three abreast beside the 导图 (2026-12-15: the 进度 / 谁在干活 cards went, the map says it)
   // ox: how far right the 导图 reaches (the cards start beside it, not over it)
-  function placeOf(board, id, index, ox = 0) {
+  // oy (the 白板 in the side panel, 2026-12-16): the cards go under the lanes instead, cols abreast, so a narrow panel reads down
+  function placeOf(board, id, index, ox = 0, oy = 0, cols = 3) {
     if (board.at[id]) return board.at[id];
-    const x0 = 12 + (ox ? ox + 48 : 0);
-    return { x: x0 + (index % 3) * (W + 24), y: 12 + Math.floor(index / 3) * 150 };
+    const x0 = 12 + (ox ? ox + 48 : 0), gap = oy ? 12 : 24;
+    return { x: x0 + (index % cols) * (W + gap), y: (oy || 12) + Math.floor(index / cols) * 150 };
   }
 
   const icon = (name, glyph) => (typeof window !== 'undefined' && window.Icon ? window.Icon(name) : document.createTextNode(glyph));
@@ -491,8 +507,25 @@
   }
 
   // mapOnly: only the 导图 (the project's main area shows it first, stage.js), its view kept apart from the full board's ('map.board.<folder>')
-  function mount(host, { store = (typeof localStorage !== 'undefined' ? localStorage : null), onOpen = () => {}, onZoom = () => {}, onCommand = null, onRequest = null, mapOnly = false } = {}) {
-    if (mapOnly && store) { const real = store; store = { getItem: k => real.getItem('map2.' + k), setItem: (k, v) => real.setItem('map2.' + k, v) }; }
+  // withPins (2026-12-16 用户：「主区和白板是不是重复了」「合并之后做成侧栏」): the one 白板 of the side panel — the lanes and, under
+  // them, what was pinned from the chat. It opens over the whole window from its 「铺满」 as the same board, not a second one.
+  // Its view is kept apart ('side.board.<folder>'); the pins, their places and the folds of the two old boards come along the first time.
+  function sideStore(real) {
+    return {
+      getItem: k => {
+        const own = real.getItem('side.' + k);
+        if (own) return own;
+        try {
+          const full = JSON.parse(real.getItem(k) || '{}'), map = JSON.parse(real.getItem('map2.' + k) || '{}');
+          if (!full.pins && !map.fold) return null;
+          return JSON.stringify({ pins: full.pins || [], at: full.at || {}, fold: map.fold || {}, pile: map.pile || {}, focus: map.focus || null });
+        } catch { return null; }
+      },
+      setItem: (k, v) => real.setItem('side.' + k, v),
+    };
+  }
+  function mount(host, { store = (typeof localStorage !== 'undefined' ? localStorage : null), onOpen = () => {}, onZoom = () => {}, onCommand = null, onRequest = null, mapOnly = false, withPins = false } = {}) {
+    if (mapOnly && store) { const real = store; store = withPins ? sideStore(real) : { getItem: k => real.getItem('map2.' + k), setItem: (k, v) => real.setItem('map2.' + k, v) }; }
     let folder = null, board = { pins: [], at: {}, view: null }, live = { floors: [] };
     let view = { x: 40, y: 40, s: 1 };
     let dragging = false, stale = false;   // a redraw while a card is held would drop it: wait for the hand to let go
@@ -548,7 +581,7 @@
       const sw = (r.width - pad * 2) / Math.max(1, x1 - x0), sh = (r.height - pad * 2) / Math.max(1, y1 - y0);
       // the main area's map: across first, and never so small it cannot be read (a long one scrolls down instead)
       // 主区的白板「全部看见」停在「标准」一档（不小于 0.62）：一层层、一步步都在；更小的概览要自己缩或点「概览」
-      const s = zoomOf(mapOnly ? Math.max(0.62, Math.min(1.1, sw, Math.max(sh, Math.min(sw, 0.8)))) : Math.min(1.25, sw, sh));
+      const s = zoomOf(mapOnly ? Math.max(narrowNow ? 0.6 : 0.62, Math.min(1.1, sw, Math.max(sh, Math.min(sw, 0.8)))) : Math.min(1.25, sw, sh));
       const tall = (y1 - y0) * s > r.height - pad * 2;
       const wide = (x1 - x0) * s > r.width - pad * 2;   // a board wider than the area starts at its left edge, where each row is named
       view = { x: wide && mapOnly ? pad - x0 * s : (r.width - (x1 - x0) * s) / 2 - x0 * s, y: tall || mapOnly ? pad - y0 * s : (r.height - (y1 - y0) * s) / 2 - y0 * s, s };   // the main area's map reads from the top
@@ -587,13 +620,22 @@
     detail.addEventListener('pointerdown', e => e.stopPropagation());   // a press inside the 详情 is not a pan of the board (its buttons keep their click)
     detail.addEventListener('wheel', e => e.stopPropagation());   // and its own scroll is not a zoom
     root.append(detail);
+    // the side panel is narrow, the window wide: the lanes slim down in the one and widen in the other, and change when it is resized
+    const NARROW_BELOW = 900;
+    let narrowNow = false;
+    if (withPins && typeof ResizeObserver === 'function') new ResizeObserver(() => {
+      const w = root.clientWidth;
+      if (w > 0 && (w < NARROW_BELOW) !== narrowNow) render();
+      else if (w > 0 && !board.view && !fitted && canvas.childElementCount) { fitted = true; fit(); }
+    }).observe(root);
     function mindMap() {
-      // 主区（mapOnly）用横向泳道（PR 314，用户在「层层细分」讨论串要的横向、一眼看清），全屏白板用横着长的导图；
-      // columnLayout（书目录式竖排，PR 310）留着不用
+      // 横向泳道（PR 314，用户在「层层细分」讨论串要的横向、一眼看清）；2026-12-16 用户选「统一用横向泳道」：铺满的白板也用它。
+      // mapLayout（横着长的导图）和 columnLayout（书目录式竖排，PR 310）留着不用
       shown = levelOf(view.s);
-      const lay = (mapOnly ? laneLayout : mapLayout)(live.floors, live.root || {}, { fold: board.fold || {}, pile: board.pile || {}, focus: board.focus || null, level: shown });
+      narrowNow = withPins && root.clientWidth > 0 && root.clientWidth < NARROW_BELOW;
+      const lay = laneLayout(live.floors, live.root || {}, { fold: board.fold || {}, pile: board.pile || {}, focus: board.focus || null, level: shown, narrow: narrowNow });
       if (!lay) return null;
-      const box = el('div', 'wb-map' + (lay.columns ? ' is-columns' : '') + (lay.lanes ? ' is-lanes lv-' + lay.level : ''));
+      const box = el('div', 'wb-map' + (lay.columns ? ' is-columns' : '') + (lay.lanes ? ' is-lanes lv-' + lay.level : '') + (lay.narrow ? ' is-narrow' : ''));
       box.style.left = MAP.pad + 'px'; box.style.top = MAP.pad + 'px';
       box.style.width = lay.width + 'px'; box.style.height = lay.height + 'px';
       const NS = 'http://www.w3.org/2000/svg';
@@ -616,7 +658,7 @@
       if (lay.tally) box.append(tallyStrip(lay));
       for (const l of lay.labels || []) {
         const z = el('div', 'wb-col-label c-' + l.col);
-        z.style.left = l.x + 'px'; z.style.top = (LANE.pad + LANE.tallyH) + 'px'; z.style.width = l.w + 'px';
+        z.style.left = l.x + 'px'; z.style.top = (l.y ?? LANE.pad + LANE.tallyH) + 'px'; z.style.width = l.w + 'px';
         z.append(el('span', null, l.text), el('b', null, String(l.n)));
         box.append(z);
       }
@@ -971,13 +1013,13 @@
     root.addEventListener('keydown', e => { if (e.key === 'Escape' && !detail.hidden) { close(); e.stopPropagation(); } }, true);
     root.addEventListener('pointerdown', e => { if (!detail.hidden && !e.target.closest('.wb-detail, .wb-node')) close(); });
 
-    function card(item, body, index, ox = 0) {
+    function card(item, body, index, ox = 0, oy = 0, cols = 3) {
       const c = el('article', 'wb-card' + (item.kind === 'decision' ? ' is-decision' : '') + (item.tone ? ' ' + item.tone : ''));
       c.dataset.id = item.id;
       c.tabIndex = 0;
       c.setAttribute('aria-roledescription', '可拖动的卡片');
       c.setAttribute('aria-label', (item.title || '卡片') + '，按方向键挪动');
-      const p = placeOf(board, item.id, item.team ?? index, ox);
+      const p = placeOf(board, item.id, item.team ?? index, ox, oy, cols);
       c.style.left = p.x + 'px'; c.style.top = p.y + 'px'; c.style.width = W + 'px';
       const head = el('header', 'wb-card-head');
       head.append(el('span', 'wb-card-title', item.title || ''));
@@ -1116,6 +1158,31 @@
       if (dragging) { stale = true; return; }
       const map = mindMap();
       paintFocus();
+      if (mapOnly && withPins) {
+        // the lanes on top; under them a small 「钉上来的」 heading and the pinned cards, two abreast (or a line on how to pin)
+        const oy = map ? MAP.pad + map._layout.height + 64 : 12;
+        const nodes = [];
+        if (map || board.pins.length) {
+          const hd = el('p', 'wb-pins-h', board.pins.length ? '钉 上 来 的 · ' + board.pins.length : '钉 上 来 的');
+          hd.style.top = (oy - 34) + 'px';
+          nodes.push(hd);
+        }
+        board.pins.forEach((p, i) => {
+          const n = card(p, null, i, 0, oy, 2);
+          if (p.id === fresh) n.classList.add('is-arriving');
+          nodes.push(n);
+        });
+        fresh = null;
+        const hint = el('p', 'wb-empty is-under', map ? '在聊天里点消息旁边的 📌，就能把它钉到这里，再随手摆放。' : '各层开工后，这里会长出每一层、每一步；聊天里点 📌 钉上来的也在这里。');
+        if (map) { hint.style.top = oy + 'px'; hint.style.left = '12px'; hint.style.right = 'auto'; hint.style.width = '468px'; }
+        canvas.replaceChildren(...(map ? [map] : []), ...nodes, ...(board.pins.length ? [] : [hint]));
+        if (map) grow(map); else fitted = false;
+        reopen(map);
+        paint();
+        // fitted once it is on screen (it is drawn while it waits outside the page too)
+        if (!board.view && (map || board.pins.length) && !fitted && root.isConnected && root.clientWidth) { fitted = true; requestAnimationFrame(() => root.isConnected && fit()); }
+        return;
+      }
       if (mapOnly) {
         canvas.replaceChildren(...(map ? [map] : [el('p', 'wb-empty', '各层开工后，这里会长出每一层、每一步。')]));
         if (map) grow(map); else fitted = false;   // the next map that grows gets fitted again
@@ -1178,7 +1245,7 @@
     return '蜂群' + (band.scope ? ' · ' + band.scope : '') + ' · ' + (band.live && cap ? on + ' / ' + cap + ' 路同时在跑' : cap ? cap + ' 路待命' : band.lanes + ' 项');
   }
 
-  const api = { laneLayout, levelOf, tallyOf, treeRows, treeSummary, stepTree, columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout, bandTag };
+  const api = { sideStore, laneLayout, levelOf, tallyOf, treeRows, treeSummary, stepTree, columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout, bandTag };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Board = api;
   api.swarmSub = swarmSub;   // (kept off the line above, which other changes touch)

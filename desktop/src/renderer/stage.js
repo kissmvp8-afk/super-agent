@@ -185,7 +185,7 @@
     const data = { lab: null, paper: null };
     const reopen = h('button', 'stage-reopen');
     reopen.type = 'button'; reopen.hidden = true;
-    reopen.title = '展开主区'; reopen.setAttribute('aria-label', '展开主区');
+    reopen.title = '展开侧栏'; reopen.setAttribute('aria-label', '展开侧栏');
     reopen.append(h('span', 'stage-reopen-dot'), h('span', '', ''));
     reopen.addEventListener('click', () => choose(list[0] && list[0].id));
     if (ctx.reopenHost) ctx.reopenHost.prepend(reopen);
@@ -249,7 +249,7 @@
         tabs.append(b);
       }
       const hide = h('button', 'icon-btn stage-hide');
-      hide.type = 'button'; hide.title = '收起主区，只看聊天'; hide.setAttribute('aria-label', '收起主区，只看聊天');
+      hide.type = 'button'; hide.title = '收起侧栏，只看聊天'; hide.setAttribute('aria-label', '收起侧栏，只看聊天');
       hide.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-chevrons-right"/></svg>';
       hide.addEventListener('click', () => choose(null));
       head.replaceChildren(who, title, sub, tabs, ...((ctx.headExtras && ctx.headExtras()) || []), hide);

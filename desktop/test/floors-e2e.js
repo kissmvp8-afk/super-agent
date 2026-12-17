@@ -171,7 +171,17 @@ async function main() {
     if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1120, height: 820 });
     // 现场 floats over the page while the project's main area is up: open it from its strip on the right when it is folded away
-    const scene = async () => { await page.waitForTimeout(500); if (await page.locator('#side-building').isHidden() && await page.locator('#building-rail').isVisible()) { await page.locator('#building-rail').click(); await page.locator('#side-building .fl-floor').first().waitFor(); } };
+    const scene = async () => {
+      await page.waitForTimeout(500);
+      if (await page.locator('#side-building').isHidden() && await page.locator('#building-rail').isVisible()) { await page.locator('#building-rail').click(); await page.locator('#side-building .fl-floor').first().waitFor(); }
+      else if (await page.locator('#side-building').isHidden() && await page.locator('.shell > main.staged').count()) {
+        // (2026-12-16) beside the side panel there is no 现场 strip; the command palette still opens it over the page
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
+        await page.locator('#palette-input').fill('展开整栋楼');
+        await page.locator('#palette-list .palette-item', { hasText: '展开整栋楼' }).click();
+        await page.locator('#side-building .fl-floor').first().waitFor();
+      }
+    };
     const pickFloor = async template => {
       // The stage may fold the floating scene while an automatic floor starts.
       // Room members stay visible and call the same selectFloor action.

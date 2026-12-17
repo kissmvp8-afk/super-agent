@@ -1,11 +1,23 @@
 /* 项目主区（stage.js，2026-12-12）：主区放这个项目最要紧的那样东西，聊天收成右边一栏。
    探究型 = 实验曲线，开发型 = 白板导图，写作型 = 稿件和页边批注。颜色只用现有的变量：研究层 accent，写作层 pool-1，开发层 pool-3。 */
 
-/* ---- 布局：主区 + 聊天栏 ---- */
+/* ---- 布局：聊天室占大头 + 右边一栏（2026-12-16 用户：「对话框还是占大头」「主区和白板合并之后做成侧栏」「侧栏要大一点」）----
+   The chat room keeps the middle and its reading width; the side panel on its right holds the 白板 (lanes + pinned cards), the
+   experiment curves, the manuscript or the design wall. A little under half the page by default, dragged wider or narrower by its
+   left edge (kept in localStorage 'stage.side.w'); the chat never gets narrower than 420px. */
 .shell > main.staged { background: var(--bg); }
-main.staged > .stage { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; min-height: 0; container: stage / inline-size; }
-main.staged > .chat { flex: 0 0 var(--stage-rail, 384px); max-width: none; margin: 0; padding: 12px 14px 14px;
-  border-left: 1px solid var(--line); background: var(--chat-backdrop) var(--panel); --muted: var(--chat-muted); }
+main.staged > .chat { order: 0; flex: 1 1 auto; min-width: 420px; max-width: none; margin: 0; padding: 12px 28px 14px;
+  background: var(--chat-backdrop) var(--panel); --muted: var(--chat-muted); }
+main.staged > .chat > * { width: 100%; max-width: 860px; margin-left: auto; margin-right: auto; }
+main.staged > .chat > .stage-reopen { width: 26px; margin: 0; }
+main.staged > .stage { order: 1; position: relative; flex: 0 0 var(--stage-side, clamp(440px, 45%, 820px)); max-width: calc(100% - 420px); min-width: 360px;
+  display: flex; flex-direction: column; min-height: 0; container: stage / inline-size;
+  border-left: 1px solid color-mix(in srgb, var(--gold, var(--line)) 32%, var(--line)); background: var(--bg); }
+.stage-resizer { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; z-index: 12; cursor: ew-resize; touch-action: none; }
+.stage-resizer::after { content: ''; position: absolute; left: 3px; top: 50%; width: 2px; height: 34px; transform: translateY(-50%); border-radius: 2px;
+  background: var(--gold, var(--line)); opacity: 0; transition: opacity var(--motion-fast) var(--ease); }
+.stage-resizer:hover::after, .stage-resizer.is-dragging::after { opacity: .7; }
+main.is-resizing-side { cursor: ew-resize; user-select: none; }
 main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .stage[hidden] { display: none !important; }
 
@@ -242,7 +254,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 
 /* 现场 while the main area is up: it slides over the main area from the chat's edge, so the chat stays usable beside it */
 .shell:has(> main.staged) { position: relative; }
-.shell:has(> main.staged) > .side-building.over { position: absolute; top: 0; bottom: 0; left: auto; right: calc(var(--stage-rail, 384px) + 30px); z-index: 7;
+.shell:has(> main.staged) > .side-building.over { position: absolute; top: 0; bottom: 0; left: auto; right: 0; z-index: 7;
   --side-w: min(420px, 46vw); width: var(--side-w); background: var(--panel); border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
 .shell:has(> main.staged) > .side-building.over.wide { --side-w: min(640px, 60vw); }
 .shell:has(> main.staged) > .side-building.over.is-resized { --side-w: min(var(--side-building-custom, 420px), 60vw); }
@@ -323,7 +335,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .stage-dock .fsteps::before { content: '你 @ 的层在做什么'; display: block; margin-bottom: 4px; font-size: var(--fs-2xs); letter-spacing: .08em; color: var(--muted); }
 .stage-dock .fsteps-floor { font-weight: 600; color: var(--text); }
 
-/* 白板导图作主区第一个视图（2026-12-15 用户：「白板应该放在最显眼的位置」）：导图铺满主区；@ 某层时它的步骤清单仍在导图上方，矮一点、可滚动 */
+/* 白板作侧栏第一个视图（2026-12-15 用户：「白板应该放在最显眼的位置」）：泳道在上，钉上来的卡片在下；「铺满」把同一块白板搬到整个窗口 */
 .stage-body.map-body { padding: 0; }
 .stage-map { position: relative; flex: 1 1 auto; min-height: 0; margin: 0 16px 16px; border-radius: var(--r-l); overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); background: color-mix(in srgb, var(--panel) 55%, transparent); }
@@ -333,3 +345,6 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
   color: var(--text); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
 .stage-map-act:hover { background: color-mix(in srgb, var(--gold, var(--accent)) 12%, transparent); color: var(--gold, var(--accent)); }
 .stage-map-act:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* the same board over the whole window: it fills the window's slot, and the window's own bar has the zoom (the corner dock goes) */
+.wb-slot > .stage-map { position: absolute; inset: 0; margin: 0; border: 0; border-radius: 0; }
+.wb-slot > .stage-map > .stage-map-dock { display: none; }

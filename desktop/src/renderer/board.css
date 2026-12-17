@@ -462,3 +462,8 @@
 .wb-map.is-lanes .wb-node.k-sub:not(.is-cell) { border: 0; border-radius: var(--r-xs, 4px); background: transparent; box-shadow: none; }
 .wb-map.is-lanes .wb-node.k-sub:not(.is-cell):hover { background: color-mix(in srgb, var(--panel) 80%, transparent); }
 .wb-map.is-lanes .wb-node.k-sub.is-best:not(.is-cell) { box-shadow: inset 2px 0 0 var(--gold, var(--accent)); }
+
+/* the side panel's 白板 (2026-12-16): under the lanes, a quiet heading over what was pinned from the chat */
+.wb-pins-h { position: absolute; left: 12px; margin: 0; padding-bottom: 6px; width: 468px; font: 400 var(--fs-xs)/1 var(--font-serif); letter-spacing: .3em;
+  color: var(--gold, var(--muted)); border-bottom: 1px solid color-mix(in srgb, var(--gold, var(--line)) 40%, transparent); pointer-events: none; }
+.wb-empty.is-under { text-align: left; font: 400 var(--fs-xs)/1.7 var(--font-sans); letter-spacing: 0; }

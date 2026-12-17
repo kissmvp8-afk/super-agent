@@ -98,6 +98,13 @@ async function main() {
         await page.locator('#building-rail').click();
         await page.locator('#side-building .fl-floor').first().waitFor();
       }
+      else if (await page.locator('#side-building').isHidden() && await page.locator('.shell > main.staged').count()) {
+        // (2026-12-16) beside the side panel there is no 现场 strip; the command palette still opens it over the page
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
+        await page.locator('#palette-input').fill('展开整栋楼');
+        await page.locator('#palette-list .palette-item', { hasText: '展开整栋楼' }).click();
+        await page.locator('#side-building .fl-floor').first().waitFor();
+      }
     };
     const pick = async (template, on = true) => {
       await scene();
@@ -175,7 +182,7 @@ async function main() {
     await page.locator('#board-zoom').click();
     await page.locator('#board-in').click();
     assert.equal(await page.locator('#board-zoom').innerText(), '120%');
-    await page.waitForFunction(() => /"s":1\.2/.test(Object.entries(localStorage).filter(([k]) => k.startsWith('board.')).map(([, v]) => v).join()), null, { timeout: 3000 });
+    await page.waitForFunction(() => /"s":1\.2/.test(Object.entries(localStorage).filter(([k]) => k.startsWith('side.board.')).map(([, v]) => v).join()), null, { timeout: 3000 });
     await page.keyboard.press('Escape');
     await page.locator('#board-full').waitFor({ state: 'hidden' });
     const layout = await page.evaluate(() => {
