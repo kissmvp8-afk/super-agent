@@ -96,11 +96,15 @@ function reporter(report, { now = Date.now, gap = GAP, draftGap = DRAFT_GAP } = 
   };
 }
 
-function track(report, fn) {
+// signal (optional, an AbortSignal): the person pressed 停 by the input box (2026-12-16). Every AI run of this answer (main.js runAI)
+// takes it, so a stop ends the run in hand and any run the answer would start after it.
+function track(report, fn, { signal = null } = {}) {
   const r = reporter(report);
+  r.signal = signal;
   return store.run(r, async () => { try { return await fn(); } finally { r.end(); } });
 }
 const current = () => store.getStore() || null;
+const signal = () => current()?.signal || null;
 const say = words => current()?.say(words);
 const who = name => current()?.who(name);
 
@@ -130,4 +134,4 @@ function watchRun(id) {
   };
 }
 
-module.exports = { track, current, say, who, watchRun, reporter, fromTool, fromLine, GAP, DRAFT_GAP };
+module.exports = { track, current, signal, say, who, watchRun, reporter, fromTool, fromLine, GAP, DRAFT_GAP };

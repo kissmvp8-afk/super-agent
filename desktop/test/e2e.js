@@ -1294,7 +1294,7 @@ read answer
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
       'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
       'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
-      'publicLibrary', 'publicLesson', 'publicShares', 'retryShare', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
+      'publicLibrary', 'publicLesson', 'publicShares', 'retryShare', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).

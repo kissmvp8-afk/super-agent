@@ -118,6 +118,19 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     }
     assert.notEqual(...projectIds);
 
+    // (2026-12-16) 停 by the input box: while the 总管 works and the box is empty, 停 takes the send seal's place; pressing it ends
+    // the answer (its AI run is killed) and the words come back into the box (chat-paper.js, coordinator:stop)
+    fs.writeFileSync(hold, '1');
+    await page.evaluate(() => sendMotion('我们再聊聊别的？', true));
+    await page.locator('#stop').waitFor();
+    assert.equal(await page.locator('#send').isVisible(), false, 'the send seal makes room for 停');
+    await page.locator('#stop').click();
+    await expect(page.locator('#input')).toHaveValue('我们再聊聊别的？');
+    await expect(page.locator('#error')).toContainText('已停下');
+    await expect(page.locator('#stop')).toBeHidden();
+    fs.unlinkSync(hold);
+    await page.locator('#input').fill('');
+
     await page.evaluate(async () => {
       const [id] = await window.superAgent.addFloors([{ template: 'research', name: '消息实验', goal: '讨论实验进展' }]);
       await window.superAgent.activateFloor(id);

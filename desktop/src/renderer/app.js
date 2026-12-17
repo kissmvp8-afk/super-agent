@@ -1733,7 +1733,7 @@
     } else tab?.classList.add('got-pin');
   }
   function pinButton(node, item) {
-    const b = el('button', 'room-pin', '📌');
+    const b = el('button', 'room-pin msg-act', '钉到白板');
     b.type = 'button';
     b.title = '钉到白板';
     b.setAttribute('aria-label', '把这条钉到白板');
@@ -7793,7 +7793,8 @@
         ui.input.dispatchEvent(new Event('input'));
       }
       if (files?.length) projectFiles.restore(files, draftKey);   // the files too, into the draft they came from
-      ui.error.textContent = plainError(error);
+      // 停 by the input box (chat-paper.js): not a failure, just say the words are back
+      ui.error.textContent = /^(已停下|已取消)/.test(plainError(error)) ? '已停下，刚才的话放回输入框了' : plainError(error);
       return;
     } finally {
       clearTimeout(thinking);
@@ -7857,7 +7858,10 @@
   function syncChatEmpty() {
     const items = lastItems ? floorItems(lastItems) : [];
     const msgs = (projectHub && projectHub.messages) || [];
-    const hasHub = Boolean(state.project && projectHub && (msgs.length || roomFloorEntries().length || (hubOpen && hubTab === 'brief')));
+    // the first words on their way (waiting for the 总管) already make the room not empty: the box glides down at once (chat-paper.css)
+    const folder = state.project?.folder;
+    const sending = Boolean(projectQueue && (projectQueue.currentEntry()?.item?.folder === folder || projectQueue.waiting().some(e => e.item.folder === folder)));
+    const hasHub = Boolean(state.project && projectHub && (msgs.length || sending || roomFloorEntries().length || (hubOpen && hubTab === 'brief')));
     show(ui.empty, items.length === 0 && !selectedFloor && !hasHub);
     requestAnimationFrame(syncScrollBottom);
   }
@@ -8282,6 +8286,33 @@
     return box;
   }
 
+  // Under each thing the 总管 or a floor said (2026-12-16, like Claude / ChatGPT): 复制 · 钉到白板 · 单聊 (a floor's words), quiet
+  // until you point at the message. The pin keeps its own class (.room-pin), the e2e and the board rely on it.
+  function messageActs(node, item) {
+    const row = el('div', 'msg-acts');
+    const copy = el('button', 'msg-act msg-copy', '复制');
+    copy.type = 'button';
+    copy.title = '复制这段话';
+    copy.addEventListener('click', async e => {
+      e.stopPropagation();
+      const words = node.querySelector('.decision-card .question')?.textContent
+        || (node.querySelector('.hub-msg-text')?.textContent || '').replace(/\d{2}:\d{2}$/, '');
+      try { await navigator.clipboard.writeText(words.trim()); copy.textContent = '已复制'; copy.classList.add('done'); }
+      catch { copy.textContent = '没能复制'; }
+      setTimeout(() => { copy.textContent = '复制'; copy.classList.remove('done'); }, 1600);
+    });
+    row.append(copy, pinButton(node, item));
+    const face = node.querySelector(':scope > .room-ava-btn');
+    if (face) {
+      const talk = el('button', 'msg-act msg-talk', '单聊');
+      talk.type = 'button';
+      talk.title = face.title;
+      talk.addEventListener('click', e => { e.stopPropagation(); face.click(); });
+      row.append(talk);
+    }
+    return row;
+  }
+
   function renderProjectHub() {
     if (!ui.projectHub) return;
     renderHubProgress();
@@ -8410,7 +8441,7 @@
           last = plain ? { who, when } : null;
           // what the 总管 or a floor said, and a card waiting on you, can be pinned to the 白板
           if (node.classList.contains('has-ava') && node.dataset.id) {
-            node.append(pinButton(node, () => {
+            node.append(messageActs(node, () => {
               const q = node.querySelector('.decision-card .question');
               const text = q ? q.textContent : (node.querySelector('.hub-msg-text')?.textContent || '').replace(/\d{2}:\d{2}$/, '');
               const name = node.querySelector('.room-name')?.textContent || node.querySelector('.hub-msg-head span')?.textContent || '';

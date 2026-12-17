@@ -266,7 +266,7 @@ async function main() {
     // 「再加一层」 with nothing to guess from: the assistant asks which kind, one tap each
     await say('再加一层');
     const which = page.locator('.hub-msg', { hasText: '加哪一种' }).last();
-    assert.deepEqual((await which.locator('button:not(.room-pin)').allTextContents()).sort(), ['写作层', '开发层', '研究层', '调研层', '运营层'].sort());
+    assert.deepEqual((await which.locator('button:not(.msg-act)').allTextContents()).sort(), ['写作层', '开发层', '研究层', '调研层', '运营层'].sort());
     // 拆楼 cannot be taken back once work starts, so the assistant offers it and the button is the yes
     await say('拆掉开发层');
     const offer = page.locator('.hub-msg', { hasText: '要拆掉' }).last();

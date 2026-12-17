@@ -249,6 +249,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   assistantPrep: (message, pick) => ipcRenderer.invoke('assistant:prep', String(message || ''), pick && typeof pick === 'object' ? {
     floors: Array.isArray(pick.floors) ? pick.floors.slice(0, 5).map(String) : [], hands: String(pick.hands || ''), dispatch: String(pick.dispatch || ''),
     budget: pick.budget === null ? null : Number(pick.budget), github: pick.github === true, paper: String(pick.paper || 'none') } : null),
+  stopCoordinator: () => ipcRenderer.invoke('coordinator:stop'),   // 停 by the input box: the answer in hand stops
   routeChoice: data => ipcRenderer.invoke('coordinator:route-choice', { message: data?.message, choice: data?.choice }),
   rememberOffer: messageId => ipcRenderer.invoke('coordinator:remember', String(messageId || '')),
   launchSuggestions: (messageId, indices, fast) => ipcRenderer.invoke('coordinator:launch-suggestions',
