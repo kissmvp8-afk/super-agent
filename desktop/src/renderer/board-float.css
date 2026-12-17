@@ -1,0 +1,93 @@
+/* 悬浮白板 + 蛛网（2026-12-17 用户：「白板可以做成蛛网样式的，而且可以不做成侧栏，做成一个悬浮窗一类的，点击就会浮现，当然需要一个动画过渡」）。
+   右下角一颗圆按钮（#board-fab），点一下白板从按钮里长出来（app.js morph：圆形展开 + 弹簧落定），再点、Esc 或 × 收回按钮里。
+   跟步骤树一样的苹果风：系统字体、系统色、柔和阴影；动效只动 transform / opacity / clip-path，减少动态效果时直接出现。 */
+.wb-fab, .wb-full.is-float {
+  --wf-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", var(--font-sans);
+  --wf-bg: #f2f2f7; --wf-card: #fff; --wf-label: #1d1d1f; --wf-2: rgba(60, 60, 67, .62); --wf-3: rgba(60, 60, 67, .28); --wf-fill: rgba(118, 118, 128, .12);
+  --wf-sep: rgba(60, 60, 67, .12); --wf-done: #34c759; --wf-doing: #007aff; --wf-wait: #ff9500; --wf-stuck: #ff3b30; --wf-web: rgba(60, 60, 67, .1);
+  --wf-glass: rgba(250, 250, 252, .78);
+  --wf-shadow: 0 .5px 1px rgba(0, 0, 0, .05), 0 3px 12px -2px rgba(0, 0, 0, .08);
+  --wf-lift: 0 1px 2px rgba(0, 0, 0, .06), 0 24px 70px -18px rgba(0, 0, 0, .35), 0 0 0 .5px rgba(0, 0, 0, .06);
+}
+@media (prefers-color-scheme: dark) {
+  .wb-fab, .wb-full.is-float {
+    --wf-bg: #0b0b0d; --wf-card: #1c1c1e; --wf-label: #f5f5f7; --wf-2: rgba(235, 235, 245, .6); --wf-3: rgba(235, 235, 245, .26); --wf-fill: rgba(118, 118, 128, .24);
+    --wf-sep: rgba(84, 84, 88, .55); --wf-done: #30d158; --wf-doing: #0a84ff; --wf-wait: #ff9f0a; --wf-stuck: #ff453a; --wf-web: rgba(235, 235, 245, .09);
+    --wf-glass: rgba(30, 30, 32, .78);
+    --wf-shadow: 0 0 0 .5px rgba(255, 255, 255, .06), 0 4px 14px -4px rgba(0, 0, 0, .6);
+    --wf-lift: 0 0 0 .5px rgba(255, 255, 255, .1), 0 30px 80px -20px rgba(0, 0, 0, .85);
+  }
+}
+
+/* ———— the round button ———— */
+.wb-fab { position: fixed; right: 26px; bottom: 26px; z-index: 81; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--wf-glass); color: var(--wf-label); box-shadow: var(--wf-lift); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); cursor: pointer; }
+.wb-fab[hidden] { display: none; }
+.wb-fab svg { grid-area: 1 / 1; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.wb-fab-x { opacity: 0; scale: .5; rotate: -90deg; }
+.wb-fab.is-open .wb-fab-web { opacity: 0; scale: .5; rotate: 90deg; }
+.wb-fab.is-open .wb-fab-x { opacity: 1; scale: 1; rotate: 0deg; }
+.wb-fab-count { position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-pill); background: var(--wf-doing); color: #fff;
+  font: 700 var(--fs-2xs) var(--wf-font); line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--wf-card); }
+.wb-fab-count[hidden] { display: none; }
+@media (hover: hover) { .wb-fab:hover { scale: 1.06; } }
+.wb-fab:active { scale: .92; }
+.wb-fab:focus-visible { outline: 3px solid color-mix(in srgb, var(--wf-doing) 55%, transparent); outline-offset: 3px; }
+
+/* ———— the floating window ———— */
+.wb-full.is-float { inset: auto; right: 26px; bottom: 92px; width: min(1440px, calc(100vw - 52px)); height: min(960px, calc(100vh - 164px)); border-radius: calc(var(--r-m) * 1.8);
+  background: var(--wf-bg); box-shadow: var(--wf-lift); font-family: var(--wf-font); color: var(--wf-label); }
+.wb-full.is-float .wb-bar { gap: 12px; padding: 10px 12px 10px 20px; border-bottom: 0; background: var(--wf-glass); backdrop-filter: blur(20px) saturate(1.6); cursor: grab;
+  box-shadow: inset 0 -.5px 0 var(--wf-sep); }
+.wb-full.is-float.is-moving .wb-bar { cursor: grabbing; }
+.wb-full.is-float .wb-title { font-family: var(--wf-font); font-size: var(--fs-m); font-weight: 600; letter-spacing: -.01em; }
+.wb-full.is-float .wb-tools { background: var(--wf-fill); }
+.wb-full.is-float .wb-tool { font-family: var(--wf-font); }
+
+/* ———— the web ———— */
+.wb-map.is-web .wb-edge { fill: none; stroke-linecap: round; }
+.wb-map.is-web .wb-edge.web { stroke: var(--wf-web); stroke-width: 1; stroke-dasharray: none; }
+.wb-map.is-web .wb-edge.web.ring-4 { stroke-width: 1.4; }
+.wb-map.is-web .wb-edge.trunk { stroke-width: 3; }
+.wb-map.is-web .wb-edge:not(.web) { stroke: var(--wf-3); stroke-width: 1.6; }
+.wb-map.is-web .wb-edge.done:not(.web) { stroke: color-mix(in srgb, var(--wf-done) 75%, transparent); }
+.wb-map.is-web .wb-edge.doing:not(.web) { stroke: var(--wf-doing); }
+.wb-map.is-web .wb-edge.wait:not(.web) { stroke: var(--wf-wait); }
+.wb-map.is-web .wb-edge.stuck:not(.web) { stroke: var(--wf-stuck); }
+.wb-map.is-web .wb-edge.rail { stroke-width: 2.4; }
+.wb-map.is-web .wb-edge.rail.todo { stroke-dasharray: 1 6; stroke: var(--wf-3); }
+.wb-map.is-web .wb-edge.trunk.todo { stroke: var(--wf-fill); }
+
+.wb-map.is-web .wb-node { font-family: var(--wf-font); border: 0; border-radius: calc(var(--r-m) * 1.3); background: var(--wf-card); color: var(--wf-label); box-shadow: var(--wf-shadow);
+  transform: translateY(-50%); letter-spacing: -.01em; }
+.wb-map.is-web .wb-node.k-leaf.doing { box-shadow: 0 0 0 2px var(--wf-doing), 0 8px 24px -8px color-mix(in srgb, var(--wf-doing) 45%, transparent); }
+.wb-map.is-web .wb-node.k-leaf.wait { box-shadow: 0 0 0 2px var(--wf-wait), 0 8px 24px -8px color-mix(in srgb, var(--wf-wait) 45%, transparent); }
+.wb-map.is-web .wb-node.k-leaf.stuck { box-shadow: 0 0 0 2px var(--wf-stuck), var(--wf-shadow); }
+.wb-map.is-web .wb-node.k-leaf.todo { background: color-mix(in srgb, var(--wf-card) 50%, transparent); box-shadow: inset 0 0 0 1px var(--wf-sep); color: var(--wf-2); }
+.wb-map.is-web .wb-node.k-floor { padding: 10px 14px; border-radius: var(--r-pill); font-size: var(--fs-s); }
+.wb-map.is-web .wb-node.k-floor .wb-node-name { font-weight: 600; }
+.wb-map.is-web .wb-node.k-floor.done { box-shadow: 0 0 0 2px color-mix(in srgb, var(--wf-done) 70%, transparent), var(--wf-shadow); }
+.wb-map.is-web .wb-node.k-floor.doing { box-shadow: 0 0 0 2px var(--wf-doing), var(--wf-shadow); }
+.wb-map.is-web .wb-node.k-floor.wait { box-shadow: 0 0 0 2px var(--wf-wait), var(--wf-shadow); }
+.wb-map.is-web .wb-node.k-root { padding: 16px 18px; border-radius: calc(var(--r-m) * 2.2); background: var(--wf-label); color: var(--wf-card); text-align: center; justify-items: center;
+  grid-template-columns: minmax(0, 1fr); box-shadow: 0 14px 40px -12px rgba(0, 0, 0, .45); }
+.wb-map.is-web .wb-node.k-root .wb-node-name { font-size: var(--fs-m); font-weight: 700; }
+.wb-map.is-web .wb-node.k-root .wb-node-sub { color: inherit; opacity: .65; }
+.wb-map.is-web .wb-node.has-flow .wb-node-name::after { color: inherit; opacity: .5; }
+@media (hover: hover) { .wb-map.is-web .wb-node:hover { transform: translateY(-50%) translateY(-2px); box-shadow: var(--wf-lift); } }
+.wb-map.is-web .wb-node:active { transform: translateY(-50%) scale(.97); }
+
+/* ———— motion ———— */
+@media (prefers-reduced-motion: no-preference) {
+  .wb-fab { transition: scale var(--motion-base) var(--ease-spring), background-color var(--motion-fast) var(--ease); }
+  .wb-fab svg { transition: opacity var(--motion-fast) var(--ease), scale var(--motion-slow) var(--ease-spring), rotate var(--motion-slow) var(--ease-spring); }
+  .wb-map.is-web .wb-node { transition: transform var(--motion-base) var(--ease-spring), box-shadow var(--motion-base) var(--ease); }
+  /* nodes arriving and growing are moved by board.js grow(), the same as on the lanes */
+}
+
+/* the board inside the floating window: a plain system-grey ground, no dot grid; every word in the system font */
+.wb-full.is-float .wb, .wb-full.is-float .stage-map .wb { background-image: none; background-color: var(--wf-bg); }
+.wb-full.is-float .wb-node, .wb-full.is-float .wb-node *, .wb-full.is-float .wb-detail, .wb-full.is-float .wb-detail * { font-family: var(--wf-font); }
+
+/* the round button is the 白板's one way in: 现场's old 「白板」 entry goes */
+#board-entry { display: none; }

@@ -113,10 +113,30 @@ test('蜂群: the steps it runs side by side are marked, boxed together on the �
 const Detail = require('../src/renderer/board-detail.js');
 const Stage = require('../src/renderer/stage.js');
 
-test('the 白板 is the main area\'s first view as soon as a floor has steps', () => {
+// 2026-12-17 用户：「白板可以做成蛛网样式的，而且可以不做成侧栏，做成一个悬浮窗一类的，点击就会浮现」
+test('the 白板 floats over the window instead of being a view of the side panel', () => {
   const floors = [{ id: 'b', template: 'build', state: 'active', requests: ['b1'], steps: { steps: [{ name: '写大纲', state: 'done' }] } }];
-  assert.equal(Stage.available(floors, [])[0].id, 'map');
-  assert.ok(!Stage.available([{ id: 'b', template: 'build', state: 'active', requests: [] }], []).some(v => v.id === 'map'), 'nothing to draw, no 白板 view');
+  assert.ok(!Stage.available(floors, []).some(v => v.id === 'map'), 'no 白板 tab in the side panel');
+});
+
+test('the web: the project in the middle, its floors in a ring, every step on the outer ring in its floor\'s slice, threaded in order', () => {
+  const lay = Board.webLayout([floor('s', [{ name: '拆题', state: 'done' }, { name: '检索', state: 'done' }, { name: '写综述', state: 'doing' }]),
+    floor('w', [{ name: '提纲', state: 'done' }, { name: '交付' }])]);
+  assert.ok(lay.web);
+  const [cx, cy] = lay.center, mid = n => [n.x + n.w / 2, n.y];
+  const root = lay.nodes.find(n => n.kind === 'root');
+  assert.deepEqual(mid(root).map(Math.round), [cx, cy].map(Math.round), 'the project sits in the middle');
+  const d = n => { const [x, y] = mid(n); return Math.hypot((x - cx) / 1.22, (y - cy) / 0.74); };   // distance on the oval
+  const floorsR = lay.nodes.filter(n => n.kind === 'floor').map(d), leavesR = lay.nodes.filter(n => n.kind === 'leaf').map(d);
+  assert.equal(floorsR.length, 2);
+  assert.equal(leavesR.length, 5);
+  assert.ok(Math.max(...floorsR) < Math.min(...leavesR), 'the steps ring the floors');
+  assert.ok(leavesR.every(r => Math.abs(r - leavesR[0]) < 1), 'all steps on one ring');
+  assert.equal(lay.edges.filter(e => e.rail).length, 3, 'a thread from each step to the next, inside each floor');
+  assert.ok(lay.edges.some(e => e.web && e.ring), 'the web\'s rings are drawn');
+  assert.ok(lay.edges.filter(e => !e.web && !e.rail).every(e => e.to), 'every branch says where it goes');
+  for (const n of lay.nodes) assert.ok(n.x >= 0 && n.x + n.w <= lay.width && n.y >= 0 && n.y <= lay.height, n.id + ' is inside the board');
+  assert.equal(Board.webLayout([]), null);
 });
 
 test('every node and branch carries a key that stays the same when a step is put in before it, so the 导图 can grow the new one', () => {

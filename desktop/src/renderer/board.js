@@ -414,6 +414,65 @@
     return { nodes, edges, bands, rows, labels, tally, level, lanes: true, ...(narrow ? { narrow: true } : {}), width, height: y - L.rowGap + L.pad };
   }
   // A branch: a smooth S from the right edge of one node to the left edge of the next (a column map gives its own path).
+  // 蛛网（2026-12-17 用户：「白板可以做成蛛网样式的」「这样的话总图就可以完整展现出来」）: the project in the middle, its floors in a
+  // ring around it, each floor's steps along the outer ring in that floor's slice, one after another. Spokes run out from the middle to
+  // every step and the web's rings are drawn as polygons across them, like a cobweb; the threads that carry the work take their state's
+  // colour: middle → floor, floor → step, and step → next step along the ring (green once the earlier one is done).
+  const WEB = { rootW: 176, floorW: 164, leafW: 172, r1: 190, gapR: 200, per: 178, pad: 60, ring: 4, rx: 1.22, ry: 0.74 };   // an oval web: the window is wide
+  function webLayout(floors, root = {}, opts = {}) {
+    const list = inFocus((floors || []).filter(f => f && f.id && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length), opts.focus).slice(0, MAX_MAP_FLOORS);
+    if (!list.length) return null;
+    const stepsOf = list.map(f => f.steps.steps.slice(0, MAX_LEAVES));
+    const total = stepsOf.reduce((n, x) => n + x.length, 0);
+    const r1 = WEB.r1, r2 = Math.max(r1 + WEB.gapR, (total * WEB.per) / (2 * Math.PI));
+    const half = r2 * WEB.rx + WEB.leafW / 2 + WEB.pad, cx = half, cy = r2 * WEB.ry + 60 + WEB.pad + (list.length === 1 ? 50 : 0);
+    const at = (r, a) => [cx + r * WEB.rx * Math.cos(a), cy + r * WEB.ry * Math.sin(a)];
+    const nodes = [], edges = [], spokes = [];
+    // each floor a slice of the circle as wide as its steps (a floor with one step still gets a fair slice), starting at the top
+    const share = stepsOf.map(x => Math.max(x.length, 1.6));
+    const sum = share.reduce((a, b) => a + b, 0);
+    // one floor: it takes the middle (the project sits above the web, its thread down between the first and the last step), its steps go round from the top
+    const solo = list.length === 1;
+    let a0 = solo ? -Math.PI / 2 : -Math.PI / 2 - (share[0] / sum) * Math.PI;
+    list.forEach((f, k) => {
+      const steps = stepsOf[k], span = (share[k] / sum) * 2 * Math.PI, mid = a0 + span / 2;
+      const [fx, fy] = solo ? [cx, cy] : at(r1, mid), state = toneOf(f.steps.steps);
+      nodes.push({ id: 'f:' + f.id, key: 'f:' + f.id, parent: 'root', kind: 'floor', x: fx - WEB.floorW / 2, y: fy, w: WEB.floorW, state, floor: f,
+        done: f.steps.steps.filter(s => s.state === 'done').length, total: f.steps.steps.length });
+      if (!solo) edges.push({ d: 'M' + cx + ' ' + cy + ' L' + fx + ' ' + fy, state, trunk: true, to: 'f:' + f.id });
+      let prev = null;
+      steps.forEach((st, i) => {
+        const a = a0 + ((i + 0.5) / steps.length) * span, [lx, ly] = at(r2, a), ls = STATE[st.state] ? st.state : 'todo';
+        const lkey = 'f:' + f.id + '|' + (st.part || st.name);
+        nodes.push({ id: 'l:' + f.id + ':' + i, key: lkey, parent: 'f:' + f.id, kind: 'leaf', x: lx - WEB.leafW / 2, y: ly, w: WEB.leafW, state: ls, step: st, floor: f,
+          ...(st.lane > 0 ? { lane: st.lane } : {}) });
+        spokes.push(a);
+        // floor → step: bowed along the floor's direction, so the slice reads as one fan
+        const [qx, qy] = solo ? at(r2 / 2, a) : at((r1 + r2) / 2, (mid + a) / 2);
+        edges.push({ d: 'M' + fx + ' ' + fy + ' Q' + qx + ' ' + qy + ' ' + lx + ' ' + ly, state: ls, to: lkey, ...(st.lane > 0 ? { swarm: true, live: Boolean(f.steps.swarmLive) && ls === 'doing' } : {}) });
+        // step → next step: a thread along the ring, in the order the work goes
+        if (prev) edges.push({ d: 'M' + prev.x + ' ' + prev.y + ' A' + (r2 * WEB.rx) + ' ' + (r2 * WEB.ry) + ' 0 0 1 ' + lx + ' ' + ly, state: prev.state === 'done' ? (ls === 'todo' ? 'done' : ls === 'done' ? 'done' : ls) : 'todo', thin: true, rail: true });
+        prev = { x: lx, y: ly, state: ls };
+      });
+      spokes.push(a0);
+      a0 += span;
+    });
+    // the web itself: spokes from the middle past the outer ring, and rings drawn as polygons across the spokes
+    const angles = [...new Set(spokes.map(a => Math.round(a * 1000) / 1000))].sort((a, b) => a - b);
+    const reach = r2 + 46;
+    for (const a of angles) { const [x, y] = at(reach, a); edges.push({ d: 'M' + cx + ' ' + cy + ' L' + x + ' ' + y, state: 'todo', web: true }); }
+    for (let k = 1; k <= WEB.ring; k++) {
+      const r = (reach * k) / WEB.ring;
+      const pts = angles.map(a => at(r, a));
+      edges.push({ d: 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L') + ' Z', state: 'todo', web: true, ring: k });
+    }
+    const all = list.flatMap(f => f.steps.steps);
+    const ry = solo ? WEB.pad / 2 + 24 : cy;   // one floor: the project's plate above the web, a thread down to its floor
+    if (solo) edges.push({ d: 'M' + cx + ' ' + ry + ' L' + cx + ' ' + cy, state: toneOf(all), trunk: true, to: 'f:' + list[0].id });
+    nodes.unshift({ id: 'root', key: 'root', kind: 'root', x: cx - WEB.rootW / 2, y: ry, w: WEB.rootW, state: toneOf(all), root });
+    edges.sort((a, b) => (b.web ? 1 : 0) - (a.web ? 1 : 0));   // the web first, under the threads
+    return { nodes, edges, bands: [], web: true, center: [cx, cy], width: half * 2, height: cy + r2 * WEB.ry + 60 + WEB.pad };
+  }
   const curve = e => { if (e.d) return e.d; const k = (e.x2 - e.x1) / 2; return 'M' + e.x1 + ' ' + e.y1 + ' C' + (e.x1 + k) + ' ' + e.y1 + ',' + (e.x2 - k) + ' ' + e.y2 + ',' + e.x2 + ' ' + e.y2; };
 
   const MAX_PINS = 40;
@@ -524,7 +583,7 @@
       setItem: (k, v) => real.setItem('side.' + k, v),
     };
   }
-  function mount(host, { store = (typeof localStorage !== 'undefined' ? localStorage : null), onOpen = () => {}, onZoom = () => {}, onCommand = null, onRequest = null, mapOnly = false, withPins = false } = {}) {
+  function mount(host, { store = (typeof localStorage !== 'undefined' ? localStorage : null), onOpen = () => {}, onZoom = () => {}, onCommand = null, onRequest = null, mapOnly = false, withPins = false, web = false } = {}) {
     if (mapOnly && store) { const real = store; store = withPins ? sideStore(real) : { getItem: k => real.getItem('map2.' + k), setItem: (k, v) => real.setItem('map2.' + k, v) }; }
     let folder = null, board = { pins: [], at: {}, view: null }, live = { floors: [] };
     let view = { x: 40, y: 40, s: 1 };
@@ -543,7 +602,7 @@
       root.style.backgroundPosition = Math.round(view.x) + 'px ' + Math.round(view.y) + 'px';
       onZoom(view.s);
       // 语义缩放：跨过一档就换一种画法（概览 / 标准 / 细节），旧的淡出、新的淡入
-      if (mapOnly && shown && levelOf(view.s) !== shown && !relevel) relevel = requestAnimationFrame(() => { relevel = 0; if (root.isConnected) { shifting = true; render(); } });
+      if (mapOnly && !web && shown && levelOf(view.s) !== shown && !relevel) relevel = requestAnimationFrame(() => { relevel = 0; if (root.isConnected) { shifting = true; render(); } });
     }
     let shown = null, relevel = 0, shifting = false;
     // (2026-12-17) no 概览 / 标准 / 细节 buttons on the board any more: the wheel and the +/− buttons already move between those levels
@@ -566,6 +625,11 @@
       const sw = (r.width - pad * 2) / Math.max(1, x1 - x0), sh = (r.height - pad * 2) / Math.max(1, y1 - y0);
       // the main area's map: across first, and never so small it cannot be read (a long one scrolls down instead)
       // 主区的白板「全部看见」停在「标准」一档（不小于 0.62）：一层层、一步步都在；更小的概览要自己缩或点「概览」
+      if (web) {   // the web: all of it, in the middle of the window
+        const sw2 = (r.width - pad * 2) / Math.max(1, x1 - x0), sh2 = (r.height - pad * 2) / Math.max(1, y1 - y0), k = zoomOf(Math.min(1.1, sw2, sh2));
+        view = { x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k, s: k };
+        paint(); keepView(); return;
+      }
       const s = zoomOf(mapOnly ? Math.max(narrowNow ? 0.6 : 0.62, Math.min(1.1, sw, Math.max(sh, Math.min(sw, 0.8)))) : Math.min(1.25, sw, sh));
       const tall = (y1 - y0) * s > r.height - pad * 2;
       const wide = (x1 - x0) * s > r.width - pad * 2;   // a board wider than the area starts at its left edge, where each row is named
@@ -618,9 +682,11 @@
       // mapLayout（横着长的导图）和 columnLayout（书目录式竖排，PR 310）留着不用
       shown = levelOf(view.s);
       narrowNow = withPins && root.clientWidth > 0 && root.clientWidth < NARROW_BELOW;
-      const lay = laneLayout(live.floors, live.root || {}, { fold: board.fold || {}, pile: board.pile || {}, focus: board.focus || null, level: shown, narrow: narrowNow });
+      // (2026-12-17 用户：「白板可以做成蛛网样式的」) the floating 白板 draws the web; laneLayout stays for anything that asks for lanes
+      const lay = web ? webLayout(live.floors, live.root || {}, { focus: board.focus || null })
+        : laneLayout(live.floors, live.root || {}, { fold: board.fold || {}, pile: board.pile || {}, focus: board.focus || null, level: shown, narrow: narrowNow });
       if (!lay) return null;
-      const box = el('div', 'wb-map' + (lay.columns ? ' is-columns' : '') + (lay.lanes ? ' is-lanes lv-' + lay.level : '') + (lay.narrow ? ' is-narrow' : ''));
+      const box = el('div', 'wb-map' + (lay.web ? ' is-web' : '') + (lay.columns ? ' is-columns' : '') + (lay.lanes ? ' is-lanes lv-' + lay.level : '') + (lay.narrow ? ' is-narrow' : ''));
       box.style.left = MAP.pad + 'px'; box.style.top = MAP.pad + 'px';
       box.style.width = lay.width + 'px'; box.style.height = lay.height + 'px';
       const NS = 'http://www.w3.org/2000/svg';
@@ -632,7 +698,7 @@
         const path = document.createElementNS(NS, 'path');
         path.setAttribute('d', curve(e));
         if (e.to) path.dataset.to = e.to;
-        path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : ''));
+        path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : '') + (e.web ? ' web' : '') + (e.ring ? ' ring-' + e.ring : ''));
         svg.append(path);
       }
       for (const r of lay.rows || []) {   // 泳道：每层一行，底下一条浅色的道
@@ -1168,10 +1234,10 @@
         if (e.button !== 0 || e.target.closest('button, a, input')) return;
         e.preventDefault();
         const start = { x: e.clientX, y: e.clientY, left: c.offsetLeft, top: c.offsetTop };
-        c.setPointerCapture?.(e.pointerId);
         c.classList.add('is-dragging');
         dragging = true;
         canvas.append(c);   // on top of the others while it moves
+        c.setPointerCapture?.(e.pointerId);   // after the move in the tree: moving it drops a capture taken before, and a small card loses the pointer
         const move = ev => {
           const p = clamp(start.left + (ev.clientX - start.x) / view.s, start.top + (ev.clientY - start.y) / view.s);
           c.style.left = p.x + 'px'; c.style.top = p.y + 'px';
@@ -1268,22 +1334,25 @@
       paintFocus();
       if (mapOnly && withPins) {
         // the lanes on top; under them a small 「钉上来的」 heading and the pinned cards, two abreast (or a line on how to pin)
-        const oy = map ? MAP.pad + map._layout.height + 64 : 12;
+        // the web is round: the pinned cards stand in a column to its right, not under it
+        const side = Boolean(map && map._layout.web);
+        const ox = side ? MAP.pad + map._layout.width + 40 : 0, oy = side ? MAP.pad + 40 : map ? MAP.pad + map._layout.height + 64 : 12;
         const nodes = [];
-        if (map || board.pins.length) {
+        if (board.pins.length || (map && !side)) {
           const hd = el('p', 'wb-pins-h', board.pins.length ? '钉 上 来 的 · ' + board.pins.length : '钉 上 来 的');
           hd.style.top = (oy - 34) + 'px';
+          if (side) hd.style.left = ox + 'px';
           nodes.push(hd);
         }
         board.pins.forEach((p, i) => {
-          const n = card(p, null, i, 0, oy, 2);
+          const n = card(p, null, i, ox, oy, side ? 1 : 2);
           if (p.id === fresh) n.classList.add('is-arriving');
           nodes.push(n);
         });
         fresh = null;
         const hint = el('p', 'wb-empty is-under', map ? '在聊天里点消息旁边的 📌，就能把它钉到这里，再随手摆放。' : '各层开工后，这里会长出每一层、每一步；聊天里点 📌 钉上来的也在这里。');
         if (map) { hint.style.top = oy + 'px'; hint.style.left = '12px'; hint.style.right = 'auto'; hint.style.width = '468px'; }
-        canvas.replaceChildren(...(map ? [map] : []), ...nodes, ...(board.pins.length ? [] : [hint]));
+        canvas.replaceChildren(...(map ? [map] : []), ...nodes, ...(board.pins.length || side ? [] : [hint]));
         if (map) grow(map); else fitted = false;
         reopen(map);
         paint();
@@ -1354,7 +1423,7 @@
     return '蜂群' + (band.scope ? ' · ' + band.scope : '') + ' · ' + (band.live && cap ? on + ' / ' + cap + ' 路同时在跑' : cap ? cap + ' 路待命' : band.lanes + ' 项');
   }
 
-  const api = { sideStore, laneLayout, levelOf, tallyOf, treeRows, treeSummary, stepTree, columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout, bandTag };
+  const api = { sideStore, webLayout, laneLayout, levelOf, tallyOf, treeRows, treeSummary, stepTree, columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout, bandTag };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Board = api;
   api.swarmSub = swarmSub;   // (kept off the line above, which other changes touch)

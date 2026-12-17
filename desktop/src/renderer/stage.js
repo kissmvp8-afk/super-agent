@@ -40,7 +40,8 @@
       const wall = {id: 'design', floor: null, requests: []};
       if (designFirst(floors, designs, designHint)) out.unshift(wall); else out.push(wall);
     }
-    if (floors.some(f => f.state !== 'shell' && Array.isArray(f.steps?.steps) && f.steps.steps.length)) out.unshift({ id: 'map', floor: null, requests: [] });
+    // (2026-12-17 用户：「可以不做成侧栏，做成一个悬浮窗一类的，点击就会浮现」) the 白板 left the side panel: it floats over the window
+    // from its own round button (app.js openBoard), so no 'map' view here any more
     for (const v of out) v.requests = v.requests.filter((r, i, a) => a.indexOf(r) === i);
     return out;
   }
