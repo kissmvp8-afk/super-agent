@@ -12,6 +12,11 @@
 // 只画 floor-steps.js 给的东西，不猜：没记下模型或强度的一步就不画那一格。
 //
 //   StepFlow.render(floor, { onStep(step, index) }) -> HTMLElement  （.sf；挂到页面上以后自己量位置、画连线，窗口变宽变窄会重画）
+//   StepFlow.renderAll(floors, { onFloor(floor), onStep(floor, index) }) -> HTMLElement
+//        总图（2026-12-17 用户：「没有一个总图吗？」）：整个项目一张图，一层一条轨道，每一步一个节点，
+//        节点上就是状态环、名字、谁做 · 模型 · 强度、结果；轨道头是这一层的进度环和此刻在做的那位；轨道尾是下一步的几个方向。
+// 图上能直接读出来的就不再配字（2026-12-17 用户）：没有图例、没有「下一步的方向」标题、数字旁不写「做完/在做」，靠环的样子认；
+// 字留给 title / aria-label，读屏和悬停还在。样式是苹果风（step-flow.css）。
 //   StepFlow.runBadge(run, { small }) -> HTMLElement                 （头像 + 模型 + 强度，白板卡片和详情也用）
 //   StepFlow.effortLevel('high') -> 3                                  （纯函数，node 里可测）
 (function () {
@@ -44,7 +49,7 @@
     const face = el('span', 'sf-face', FACE[run.ai] || String(run.ai || '?').slice(0, 2));
     face.dataset.ai = run.ai || '';
     box.append(face);
-    if (role) box.append(el('span', 'sf-role', role));
+    if (role) { box.classList.add('is-check'); box.append(glass()); }
     const model = shortModel(run.model) || (small ? '' : run.ai);
     if (model) box.append(el('span', 'sf-model', model));
     const lv = effortLevel(run.effort);
@@ -56,8 +61,28 @@
       box.append(bars);
     }
     if (run.up) box.append(el('span', 'sf-up', '↑'));
-    box.title = [run.ai, run.model, run.effort ? '思考强度 ' + effortWord(run.effort) : '', run.up ? '没过一次，换了更强的' : ''].filter(Boolean).join(' · ');
+    box.title = [role ? '查它的：' + run.ai : run.ai, run.model, run.effort ? '思考强度 ' + effortWord(run.effort) : '', run.up ? '没过一次，换了更强的' : ''].filter(Boolean).join(' · ');
     return box;
+  }
+
+  function glass() {   // a magnifier: the one who checks a step
+    const s = svg('svg', { class: 'sf-glass', viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+    s.append(svg('circle', { cx: 7, cy: 7, r: 4.2 }), svg('path', { d: 'M10.2 10.2l3.3 3.3' }));
+    return s;
+  }
+  function clock() {
+    const s = svg('svg', { class: 'sf-clock', viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+    s.append(svg('circle', { cx: 8, cy: 8, r: 6 }), svg('path', { d: 'M8 4.8V8l2.2 1.4' }));
+    return s;
+  }
+  // 进度环（苹果「活动」式）：做完的份额是一圈绿，在做的接在后面一小段蓝
+  function activity(steps, size = 34) {
+    const n = steps.length || 1, done = steps.filter(x => x.state === 'done').length, on = steps.filter(x => x.state === 'doing' || x.state === 'wait' || x.state === 'stuck').length;
+    const s = svg('svg', { class: 'sf-act', viewBox: '0 0 36 36', width: size, height: size, 'aria-hidden': 'true' });
+    s.append(svg('circle', { class: 'sf-act-track', cx: 18, cy: 18, r: 15, pathLength: 100 }));
+    if (on) s.append(svg('circle', { class: 'sf-act-on', cx: 18, cy: 18, r: 15, pathLength: 100, style: '--a:' + ((done + on) / n * 100) }));
+    if (done) s.append(svg('circle', { class: 'sf-act-done', cx: 18, cy: 18, r: 15, pathLength: 100, style: '--a:' + (done / n * 100) }));
+    return s;
   }
 
   function ringOf(state) {
@@ -81,18 +106,20 @@
       track.append(fill);
       if (t.target != null) { const mark = el('i', 'sf-bar-target'); mark.style.setProperty('--p', String(Math.min(1, Math.abs(t.target) / top))); track.append(mark); }
       const n = bars.data.items.length, passed = bars.data.items.filter(x => x.pass).length;
-      box.append(el('span', 'sf-result-v', t.label + ' ' + (+Number(t.value).toPrecision(3))), el('span', 'sf-result-n', passed + '/' + n + ' 达标'), track);
+      box.append(el('span', 'sf-result-v', t.label + ' ' + (+Number(t.value).toPrecision(3))), ...(n > 1 ? [el('span', 'sf-result-n', passed + '/' + n)] : [el('span', 'sf-result-n' + (t.pass ? ' ok' : ''), t.pass ? '✓' : '')]), track);
+      box.title = bars.data.items.map(x => x.label + ' ' + x.value + (x.target != null ? '（门槛 ' + x.target + '）' : '') + (x.pass ? ' 达标' : '')).join('；');
       return box;
     }
     const ratio = facts.find(f => f?.data?.kind === 'ratio');
     if (ratio && ratio.data.of) {
       const box = el('div', 'sf-result is-ratio'), dots = el('span', 'sf-dots');
       for (let i = 0; i < Math.min(ratio.data.of, 12); i++) dots.append(el('i', ratio.data.n != null && i < ratio.data.n ? 'on' : ''));
-      box.append(dots, el('span', 'sf-result-n', (ratio.data.n != null ? ratio.data.n + '/' : '') + ratio.data.of + ' 条标准'));
+      box.append(dots, el('span', 'sf-result-n', (ratio.data.n != null ? ratio.data.n + '/' : '') + ratio.data.of));
+      box.title = ratio.data.of + ' 条标准' + (ratio.data.n != null ? '，过了 ' + ratio.data.n + ' 条' : '');
       return box;
     }
     const bad = facts.find(f => f?.data?.kind === 'list' && f.data.bad);
-    if (bad) { const box = el('div', 'sf-result is-bad'); box.append(el('span', 'sf-warn', '⚠ ' + bad.data.items.length), el('span', 'sf-result-v', bad.k + ' · ' + bad.data.items[0])); return box; }
+    if (bad) { const box = el('div', 'sf-result is-bad'); box.append(el('span', 'sf-warn', String(bad.data.items.length)), el('span', 'sf-result-v', bad.data.items[0])); box.title = bad.k + '：' + bad.data.items.join('；'); return box; }
     const first = facts.find(f => f && f.v);
     return first ? el('div', 'sf-result is-text', first.v) : null;
   }
@@ -123,13 +150,13 @@
         w.append(el('i'), el('span', 'sf-way-name', x.label), el('span', 'sf-way-v', x.detail || ''));
         ways.append(w);
       }
-      if (st.tree.length > 5) ways.append(el('div', 'sf-way more', '还有 ' + (st.tree.length - 5) + ' 路'));
+      if (st.tree.length > 5) ways.append(el('div', 'sf-way more', '+' + (st.tree.length - 5)));
       b.append(ways);
     }
     const res = resultOf(st);
     if (res) b.append(res);
-    const time = st.state === 'done' ? tookWords(st.took ?? st.spent) : st.since ? '从 ' + new Date(st.since).toTimeString().slice(0, 5) : '';
-    if (time) b.append(el('div', 'sf-time', (st.state === 'done' ? '用了 ' : '') + time));
+    const time = st.state === 'done' ? tookWords(st.took ?? st.spent) : st.since ? new Date(st.since).toTimeString().slice(0, 5) + ' 起' : '';
+    if (time) { const t = el('div', 'sf-time'); t.append(clock(), el('span', null, time)); b.append(t); }
     b.setAttribute('aria-label', st.name + '，' + STATE[state] + (st.run ? '，' + st.run.ai + (st.run.model ? ' ' + st.run.model : '') + (st.run.effort ? '，思考强度' + effortWord(st.run.effort) : '') : ''));
     if (typeof onStep === 'function') b.addEventListener('click', () => onStep(st, i));
     return b;
@@ -137,12 +164,11 @@
 
   function nextCards(list) {
     const box = el('div', 'sf-next');
-    box.append(el('p', 'sf-next-h', '下 一 步 的 方 向'));
     for (const o of list) {
       const c = el('div', 'sf-card s-plan' + (o.rec ? ' is-rec' : ''));
       const head = el('div', 'sf-head');
       head.append(ringOf('plan'), el('span', 'sf-name', o.title));
-      if (o.rec) head.append(el('span', 'sf-rec', '推荐'));
+      if (o.rec) { head.append(el('span', 'sf-rec', '★')); c.title = '推荐'; }
       c.append(head);
       if (o.what) c.append(el('div', 'sf-result is-text', o.what));
       box.append(c);
@@ -166,7 +192,8 @@
       const cls = 'sf-wire ' + (cards[i].classList.contains('s-doing') || cards[i].classList.contains('s-wait') ? 'to-now ' : '') + st;
       if (Math.abs(a.t - b.t) < 4) path('M' + a.r + ' ' + (a.t + 22) + ' H' + b.l, cls);
       else {   // a turn: down from the end of the row, back along the gap, into the next card's top
-        const gy = (a.b + b.t) / 2, ax = (a.l + a.r) / 2, bx = (b.l + b.r) / 2;
+        const rowBottom = Math.max(a.b, ...cards.map(box).filter(x => Math.abs(x.t - a.t) < 4).map(x => x.b));   // below the tallest card of the row, not through it
+        const gy = (rowBottom + b.t) / 2, ax = (a.l + a.r) / 2, bx = (b.l + b.r) / 2;
         path('M' + ax + ' ' + a.b + ' V' + (gy - 8) + ' Q' + ax + ' ' + gy + ' ' + (ax - 8) + ' ' + gy + ' H' + (bx + 8) + ' Q' + bx + ' ' + gy + ' ' + bx + ' ' + (gy + 8) + ' V' + b.t, cls);
       }
     }
@@ -190,22 +217,38 @@
     if (old) old.replaceWith(s); else lay.prepend(s);
   }
 
+  // the numbers at the top: done, on now, waiting for you, still to come, each beside its own ring; then the AIs on it
+  function tallyOf(steps, { crewMax = 5 } = {}) {
+    const count = s => steps.filter(x => x.state === s).length;
+    const tally = el('div', 'sf-tally');
+    for (const [n, word, cls] of [[count('done'), '做完', 'done'], [count('doing'), '在做', 'doing'], [count('wait') + count('stuck'), '等你', 'wait'], [count('todo'), '还要做', 'todo']]) {
+      const t = el('span', 'sf-tally-n s-' + cls + (n ? '' : ' is-zero'));
+      t.append(ringOf(cls), el('b', null, String(n)));
+      t.title = word + ' ' + n;
+      t.setAttribute('aria-label', word + ' ' + n);
+      tally.append(t);
+    }
+    const crew = new Map();
+    for (const x of steps) for (const r of [x.run, x.check]) if (r?.ai) { const k = r.ai + '|' + shortModel(r.model); crew.set(k, { r, n: (crew.get(k)?.n || 0) + 1 }); }
+    if (crew.size) {
+      const c = el('span', 'sf-crew');
+      for (const { r, n } of [...crew.values()].sort((a, b) => b.n - a.n).slice(0, crewMax)) {
+        const one = runBadge({ ...r, effort: null, up: false }, { small: true });
+        one.append(el('span', 'sf-crew-n', '×' + n));
+        one.title += ' · ' + n + ' 步';
+        c.append(one);
+      }
+      tally.append(c);
+    }
+    return tally;
+  }
+
   function render(floor, { onStep = null } = {}) {
     const st = floor?.steps || {};
     const steps = Array.isArray(st.steps) ? st.steps : [];
     const root = el('div', 'sf t-' + (floor?.template || 'build'));
     // the numbers at the top: how many done, on now, waiting for you, still to come; the AIs on it with their models
-    const count = s => steps.filter(x => x.state === s).length;
-    const tally = el('div', 'sf-tally');
-    for (const [n, word, cls] of [[count('done'), '做完', 'done'], [count('doing'), '在做', 'doing'], [count('wait') + count('stuck'), '等你', 'wait'], [count('todo'), '还要做', 'todo']]) {
-      const t = el('span', 'sf-tally-n ' + cls);
-      t.append(el('b', null, String(n)), el('small', null, word));
-      tally.append(t);
-    }
-    const crew = new Map();
-    for (const x of steps) for (const r of [x.run, x.check]) if (r?.ai) crew.set(r.ai + '|' + (r.model || ''), r);
-    if (crew.size) { const c = el('span', 'sf-crew'); for (const r of [...crew.values()].slice(0, 5)) c.append(runBadge({ ...r, effort: null, up: false }, { small: true })); tally.append(c); }
-    root.append(tally);
+    root.append(tallyOf(steps));
     // what the floor is after (研究层: 目标 · 假设 · 门槛), one short line each
     const about = (Array.isArray(st.about) ? st.about : []).filter(a => a && a.k && a.v).slice(0, 4);
     if (about.length) { const box = el('div', 'sf-about'); for (const a of about) { const r = el('span', 'sf-about-i'); r.append(el('b', null, a.k), el('span', null, a.v)); r.title = a.full || a.v; box.append(r); } root.append(box); }
@@ -227,11 +270,6 @@
     const last = steps[steps.length - 1];
     if (last && Array.isArray(last.next) && last.next.length) lay.append(nextCards(last.next));
     root.append(lay);
-    const legend = el('div', 'sf-legend');
-    for (const [cls, word] of [['done', '做完'], ['doing', '在做'], ['wait', '等你'], ['plan', '计划']]) { const l = el('span', 'sf-legend-i ' + cls); l.append(ringOf(cls), el('span', null, word)); legend.append(l); }
-    const bars = el('span', 'sf-legend-i'); bars.append(runBadge({ ai: 'Claude', effort: 'high' }, { small: true }), el('span', null, '头像=谁做 · 柱=思考强度'));
-    legend.append(bars);
-    root.append(legend);
     // draw the lines once on the page, again whenever the width changes the rows
     let raf = 0;
     const again = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => wire(root)); };
@@ -240,5 +278,73 @@
     return root;
   }
 
-  window.StepFlow = { render, runBadge, effortLevel, effortWord, shortModel };
+  // 总图：整个项目一张图，一层一条轨道
+  function node(f, st, i, onStep, prevDone) {
+    const state = STATE[st.state] ? st.state : 'todo';
+    const b = el('button', 'sf-node s-' + state + (prevDone ? ' after-done' : ''));
+    b.type = 'button';
+    b.style.setProperty('--k', String(i));
+    const head = el('span', 'sf-node-head');
+    head.append(ringOf(state), el('span', 'sf-node-name', st.name));
+    if (st.swarm) head.append(el('span', 'sf-lane', '⬢' + st.swarm));
+    b.append(head);
+    if (st.run) b.append(runBadge(st.run, { small: true }));
+    const res = resultOf(st);
+    if (res && (res.classList.contains('is-bar') || res.classList.contains('is-ratio') || res.classList.contains('is-bad'))) b.append(res);
+    else if (state === 'doing' && st.progressLabel) b.append(el('span', 'sf-node-now', st.progressLabel));
+    b.title = st.name + ' · ' + STATE[state] + (st.run ? ' · ' + [st.run.ai, st.run.model, st.run.effort ? '思考强度 ' + effortWord(st.run.effort) : ''].filter(Boolean).join(' · ') : st.who ? ' · ' + st.who : '');
+    b.setAttribute('aria-label', b.title);
+    if (typeof onStep === 'function') b.addEventListener('click', () => onStep(f, i));
+    return b;
+  }
+  function renderAll(floors, { onFloor = null, onStep = null } = {}) {
+    const list = (Array.isArray(floors) ? floors : []).filter(f => f && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length);
+    const root = el('div', 'sf sf-all');
+    root.append(tallyOf(list.flatMap(f => f.steps.steps), { crewMax: 6 }));
+    const rows = el('div', 'sf-rows');
+    list.forEach((f, r) => {
+      const steps = f.steps.steps;
+      const row = el('section', 'sf-row t-' + (f.template || 'build'));
+      row.style.setProperty('--r', String(r));
+      const head = el('button', 'sf-row-head');
+      head.type = 'button';
+      const done = steps.filter(x => x.state === 'done').length;
+      const ring = el('span', 'sf-row-ring');
+      ring.append(activity(steps), el('small', null, done + '/' + steps.length));
+      const name = el('span', 'sf-row-name');
+      name.append(el('b', null, f.name));
+      const now = steps.find(x => x.state === 'wait' || x.state === 'stuck') || steps.find(x => x.state === 'doing');
+      if (now?.run) name.append(runBadge(now.run, { small: true }));
+      head.append(ring, name);
+      head.title = f.name + (f.steps.title ? ' · ' + f.steps.title : '') + ' · ' + done + '/' + steps.length;
+      if (typeof onFloor === 'function') head.addEventListener('click', () => onFloor(f));
+      const track = el('div', 'sf-track');
+      const past = Array.isArray(f.steps.past) ? f.steps.past : [];
+      if (past.length) {   // 研究层前几轮：一颗颗小珠子，过了门槛的绿
+        const beads = el('span', 'sf-beads');
+        for (const p of past) { const i = el('i', p.pass ? 'pass' : ''); i.title = '第 ' + p.n + ' 轮' + (p.title ? ' · ' + p.title : '') + (p.label ? ' · ' + p.label + ' ' + p.value : ''); beads.append(i); }
+        track.append(beads);
+      }
+      steps.forEach((x, i) => track.append(node(f, x, i, onStep, i ? steps[i - 1].state === 'done' : past.length > 0)));
+      const next = steps[steps.length - 1]?.next;
+      if (Array.isArray(next) && next.length) {
+        const fork = el('div', 'sf-fork');
+        for (const o of next.slice(0, 4)) {
+          const c = el('span', 'sf-fork-i' + (o.rec ? ' is-rec' : ''));
+          c.append(el('i'), el('span', null, o.title));
+          c.title = (o.rec ? '推荐 · ' : '') + o.title + (o.what ? '：' + o.what : '');
+          fork.append(c);
+        }
+        track.append(fork);
+      }
+      row.append(head, track);
+      rows.append(row);
+    });
+    root.append(rows);
+    // the track the eye follows: once on the page, bring each floor's step on now into view
+    requestAnimationFrame(() => { for (const t of root.querySelectorAll('.sf-track')) { const on = t.querySelector('.s-doing, .s-wait, .s-stuck'); if (on && on.offsetLeft + on.offsetWidth > t.clientWidth - 24) t.scrollLeft = Math.max(0, on.offsetLeft - t.clientWidth / 3); } });
+    return root;
+  }
+
+  window.StepFlow = { render, renderAll, runBadge, effortLevel, effortWord, shortModel };
 })();

@@ -710,6 +710,15 @@
       const bar = el('span', 'wb-tally-bar');
       bar.style.setProperty('--p', String(t.total ? t.done / t.total : 0));
       strip.append(bar);
+      if (window.StepFlow) {   // the numbers open the 总图 they add up
+        strip.classList.add('has-flow');
+        strip.tabIndex = 0;
+        strip.setAttribute('role', 'button');
+        strip.title = '总图';
+        strip.addEventListener('click', () => openFlow('*'));
+        strip.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFlow('*'); } });
+        strip.addEventListener('pointerdown', e => e.stopPropagation());
+      }
       return strip;
     }
     function mapNode(n) {
@@ -721,9 +730,10 @@
       if (n.kind === 'root') {
         const all = (live.floors || []).flatMap(f => f.steps?.steps || []);
         b.append(el('span', 'wb-node-name', (live.root && live.root.name) || '这个项目'), el('span', 'wb-node-sub', all.filter(s => s.state === 'done').length + ' / ' + all.length + ' 步做完'));
+        if (window.StepFlow) { b.classList.add('has-flow'); b.title = '总图'; }
       } else if (n.kind === 'floor') {
         b.append(el('span', 'wb-node-name', n.floor.name), el('span', 'wb-node-sub', (n.floor.steps.title ? n.floor.steps.title + ' · ' : '') + n.done + ' / ' + n.total));
-        if (window.StepFlow) { b.classList.add('has-flow'); b.title = '点开看这一层的步骤树：每一步谁做、哪个模型、多用力、结果和下一步'; }
+        if (window.StepFlow) { b.classList.add('has-flow'); b.title = '步骤树'; }
         if (n.column) {   // a chapter plate: its share done as a hairline along the bottom
           const bar = el('span', 'wb-node-bar');
           bar.style.setProperty('--p', String(n.total ? n.done / n.total : 0));
@@ -851,6 +861,7 @@
     function toggle(n, b) {
       // a floor opens its 步骤树 (step-flow.js): every step as a card, who did it with which model and effort, what came of it, what is next
       if (n.kind === 'floor' && window.StepFlow) { close(); openFlow(n.floor.id); return; }
+      if (n.kind === 'root' && window.StepFlow) { close(); openFlow('*'); return; }   // the project opens the 总图: every floor, every step, on one sheet
       const target = n.kind === 'fact' ? n.leaf : n.id;   // a fact opens its step's 详情 (a row of a tree opens its own)
       if (opened === target) { close(); return; }
       opened = target;
@@ -860,59 +871,106 @@
       const node = n.kind === 'fact' ? canvas.querySelector('.wb-map')?._layout.nodes.find(x => x.id === target) : n;
       if (node) showDetail(node, nb);
     }
-    // 步骤树（2026-12-17）：over the 白板, its own sheet; a click on a card shows that step's drawn 详情 under the flow
-    let flowOf = null, flowStep = null, flowSheet = null;
-    function openFlow(id) {
-      flowOf = id; flowStep = null;
-      paintFlow(true);
+    // 步骤树 / 总图（2026-12-17）：over the 白板, its own sheet. On top a segmented control: 总图 and one segment per floor;
+    // 总图 (flowOf '*') draws every floor as a track (StepFlow.renderAll), a floor its flow (StepFlow.render) with the clicked step's 详情 under it.
+    let flowOf = null, flowStep = null, flowSheet = null, flowSeg = null;
+    const flowFloors = () => (live.floors || []).filter(f => f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length)
+      .map((f, i) => [f, i]).sort((a, b) => (a[0].level ?? a[1]) - (b[0].level ?? b[1]) || a[1] - b[1]).map(([f]) => f);   // in the order the work flows: 调研 → 研究 → 写作
+    function openFlow(id, step = null) {
+      const was = flowOf;
+      flowOf = id; flowStep = step;
+      paintFlow(!flowSheet ? 'open' : was === id ? false : 'switch', was);
     }
     function closeFlow() {
       const sheet = flowSheet;
-      flowOf = null; flowStep = null; flowSheet = null;
+      flowOf = null; flowStep = null; flowSheet = null; flowSeg = null;
       if (!sheet) return;
       if (window.Motion && !window.Motion.calm()) { sheet.classList.add('leaving'); setTimeout(() => sheet.remove(), window.Motion.ms('exit')); } else sheet.remove();
       root.focus({ preventScroll: true });
     }
-    function paintFlow(fresh = false) {
-      const f = (live.floors || []).find(x => x.id === flowOf);
-      if (!f || !f.steps || !Array.isArray(f.steps.steps)) { if (flowSheet) closeFlow(); return; }
+    // the segmented control: one thumb that slides (clip-path, so its pill ends never stretch) under the segment picked
+    function segmented(list) {
+      const seg = el('div', 'sf-seg');
+      seg.setAttribute('role', 'tablist');
+      const thumb = el('span', 'sf-seg-thumb');
+      thumb.setAttribute('aria-hidden', 'true');
+      seg.append(thumb);
+      for (const [id, word] of [['*', '总图'], ...list.map(f => [f.id, f.name])]) {
+        const b = el('button', 'sf-seg-i' + (id === flowOf ? ' on' : ''), word);
+        b.type = 'button';
+        b.dataset.id = id;
+        b.setAttribute('role', 'tab');
+        b.setAttribute('aria-selected', String(id === flowOf));
+        b.addEventListener('click', () => { if (id !== flowOf) openFlow(id); });
+        seg.append(b);
+      }
+      return seg;
+    }
+    function placeThumb(seg, from) {
+      const thumb = seg.querySelector('.sf-seg-thumb'), on = seg.querySelector('.sf-seg-i.on');
+      if (!thumb || !on) return;
+      const at = b => { const w = seg.clientWidth; return 'inset(3px ' + Math.max(0, w - b.offsetLeft - b.offsetWidth) + 'px 3px ' + b.offsetLeft + 'px round 999px)'; };
+      const old = from && seg.querySelector('.sf-seg-i[data-id="' + CSS.escape(from) + '"]');
+      if (old && old !== on) { thumb.style.transition = 'none'; thumb.style.clipPath = at(old); thumb.getBoundingClientRect(); thumb.style.transition = ''; }
+      thumb.style.clipPath = at(on);
+    }
+    function paintFlow(mode = false, from = null) {
+      const all = flowOf === '*', list = flowFloors();
+      const f = all ? null : list.find(x => x.id === flowOf);
+      if (all ? !list.length : !f) { if (flowSheet) closeFlow(); return; }
       const sheet = flowSheet || el('div', 'sf-sheet');
       if (!flowSheet) {
         sheet.setAttribute('role', 'dialog');
-        sheet.setAttribute('aria-label', f.name + ' 的步骤树');
         for (const ev of ['pointerdown', 'wheel', 'dblclick']) sheet.addEventListener(ev, e => e.stopPropagation(), { passive: true });
         sheet.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeFlow(); } });
         root.append(sheet);
         flowSheet = sheet;
       }
+      if (root.scrollLeft || root.scrollTop) root.scrollTo(0, 0);   // a focus may have nudged the board; the sheet covers it at 0, 0
+      sheet.setAttribute('aria-label', all ? '总图' : f.name + ' 的步骤树');
       const scroll = sheet.querySelector('.sf-sheet-body')?.scrollTop || 0;
       const head = el('header', 'sf-sheet-head');
-      const back = el('button', 'sf-back', '回到白板');
+      const back = el('button', 'sf-back');
       back.type = 'button';
+      back.title = '回到白板';
+      back.setAttribute('aria-label', '回到白板');
+      back.append(icon('x', '×'));
       back.addEventListener('click', closeFlow);
-      const h = el('h3', null, f.name);
-      head.append(h, el('small', null, [f.steps.title, f.steps.lead].filter(Boolean).join(' · ')), back);
+      const seg = segmented(list);
+      head.append(seg, back);
       const body = el('div', 'sf-sheet-body');
-      const flow = window.StepFlow.render(f, { onStep: (st, i) => { flowStep = flowStep === i ? null : i; paintFlow(); } });
-      body.append(flow);
-      if (Number.isInteger(flowStep) && f.steps.steps[flowStep] && window.BoardDetail) {
-        const st = f.steps.steps[flowStep];
-        flow.querySelector('.sf-card[data-i="' + flowStep + '"]')?.classList.add('is-open');
-        const n = { kind: 'leaf', id: 'l:' + f.id + ':' + flowStep, state: STATE[st.state] ? st.state : 'todo', step: st, floor: f };
-        const when = st.state === 'done' && st.took != null ? '用了 ' + took(st.took) : st.since ? '从 ' + new Date(st.since).toTimeString().slice(0, 5) + ' 开始' : '';
-        const box = el('section', 'sf-sheet-step');
-        box.append(window.BoardDetail.render(n, { live, when }));
-        const acts = el('div', 'wb-detail-acts');
-        requestAct(acts, f.steps.request, st.state === 'wait' || st.state === 'stuck' ? '去处理' : '在聊天里看');
-        if (acts.childElementCount) box.append(acts);
-        body.append(box);
+      if (all) {
+        body.append(window.StepFlow.renderAll(list, { onFloor: x => openFlow(x.id), onStep: (x, i) => openFlow(x.id, i) }));
+      } else {
+        const flow = window.StepFlow.render(f, { onStep: (st, i) => { flowStep = flowStep === i ? null : i; paintFlow(); } });
+        body.append(flow);
+        if (Number.isInteger(flowStep) && f.steps.steps[flowStep] && window.BoardDetail) {
+          const st = f.steps.steps[flowStep];
+          flow.querySelector('.sf-card[data-i="' + flowStep + '"]')?.classList.add('is-open');
+          const n = { kind: 'leaf', id: 'l:' + f.id + ':' + flowStep, state: STATE[st.state] ? st.state : 'todo', step: st, floor: f };
+          const when = st.state === 'done' && st.took != null ? '用了 ' + took(st.took) : st.since ? '从 ' + new Date(st.since).toTimeString().slice(0, 5) + ' 开始' : '';
+          const box = el('section', 'sf-sheet-step');
+          box.append(window.BoardDetail.render(n, { live, when }));
+          const acts = el('div', 'wb-detail-acts');
+          requestAct(acts, f.steps.request, st.state === 'wait' || st.state === 'stuck' ? '去处理' : '在聊天里看');
+          if (acts.childElementCount) box.append(acts);
+          body.append(box);
+        }
+        // the swarms' division of labour (swarm-team.js), as the floor's 详情 drew it
+        for (const [k, sw] of swarmsOf(f).entries()) { const c = teamCard(f, k, sw); if (c) body.append(c[1]); }
       }
-      // the swarms' division of labour (swarm-team.js), as the floor's 详情 drew it
-      for (const [k, sw] of swarmsOf(f).entries()) { const c = teamCard(f, k, sw); if (c) body.append(c[1]); }
+      // switching segments: the new page slides in from the side of the segment it came from
+      if (mode === 'switch') {
+        const ids = ['*', ...list.map(x => x.id)];
+        body.classList.add(ids.indexOf(flowOf) > ids.indexOf(from) ? 'from-right' : 'from-left');
+      }
       sheet.replaceChildren(head, body);
-      // a redraw (new data every few seconds) does not replay the cards coming in: only the first opening does
-      if (!fresh) { body.scrollTop = scroll; sheet.style.animation = 'none'; flow.classList.add('settled'); }
-      if (fresh) back.focus({ preventScroll: true });
+      requestAnimationFrame(() => placeThumb(seg, mode === 'switch' ? from : null));
+      flowSeg = seg;
+      // a redraw (new data every few seconds) does not replay the cards coming in: only opening and switching do
+      if (!mode) { body.scrollTop = scroll; sheet.style.animation = 'none'; body.firstElementChild?.classList.add('settled'); }
+      if (mode === 'open') seg.querySelector('.sf-seg-i.on')?.focus({ preventScroll: true });
+      if (Number.isInteger(flowStep) && mode) requestAnimationFrame(() => body.querySelector('.sf-sheet-step')?.scrollIntoView({ block: 'nearest' }));
     }
     function close() {
       opened = null;
