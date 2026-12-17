@@ -136,9 +136,13 @@ async function main() {
     assert.match(await leaves.first().innerText(), /离线模式/);
     assert.equal(await steps.isHidden(), true, 'no step checklist beside the map');
     // (2026-12-03) one sentence over the plan: the floor's 详情 leads with it; a step's 详情 brings its request into view in the chat
+    // (2026-12-17) a floor opens its 步骤树 over the 白板: the sentence on top, one card per step, the check turning
     await map.locator('.wb-node.k-floor.t-survey').click();
-    await map.locator('.wb-detail .wbd-lead', { hasText: '正在独立复核，接下来交给上一层。' }).waitFor();
-    await page.keyboard.press('Escape');   // (2026-12-15) the rows read across: in a narrow main area the 详情 drawer covers them
+    await map.locator('.sf-sheet .sf-sheet-head', { hasText: '正在独立复核，接下来交给上一层。' }).waitFor();
+    await map.locator('.sf-sheet .sf-card.s-doing', { hasText: '独立复核' }).waitFor();
+    assert.equal(await map.locator('.sf-sheet .sf-lay > .sf-card').count(), 5, 'every step, in order');
+    await map.locator('.sf-sheet .sf-back').click();
+    await map.locator('.sf-sheet').waitFor({ state: 'detached' });
     await leaves.filter({ hasText: '独立复核' }).click();
     await map.locator('.wb-detail .wb-detail-go.is-request').click();
     await page.locator('#messages li.message.fs-flash').waitFor();

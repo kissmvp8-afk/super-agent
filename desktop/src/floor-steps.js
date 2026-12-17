@@ -72,12 +72,31 @@ const verdictWords = v => (Array.isArray(v) ? v.filter(t => t && t.key).slice(0,
   + (t.target !== undefined ? '（门槛 ' + (t.op || '') + ' ' + t.target + '，' + (t.pass ? '达标' : '没达标') + '）' : '')).join('；') : '');
 const problemsWords = x => (x ? (x.verdict === 'ok' ? '没问题' : (x.problems || []).join('；')) : '');
 const aiName = p => (p ? AI_NAMES[p] || String(p) : '');
+// 步骤树（2026-12-17 用户：每一步谁做、哪个模型、用了什么思考强度都要画出来）：one run of an AI as the step list carries it —
+// { ai, provider, model?, effort?, up? (it was moved up a level after a failure) }. null when nobody is known to have run it.
+const EFFORT_SET = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+function runOf(x) {
+  if (!x || typeof x !== 'object' || !x.provider) return null;
+  return { ai: aiName(x.provider), provider: String(x.provider).slice(0, 40), ...(x.model ? { model: String(x.model).slice(0, 60) } : {}),
+    ...(EFFORT_SET.has(x.effort) ? { effort: x.effort } : {}), ...(x.escalated ? { up: true } : {}) };
+}
 function aboutResearch(s) {
   const rm = s?.roadmap;
   if (!rm) return [];
   const th = (rm.thresholds || []).slice(0, 3).map(t => (t.label || t.key) + ' ' + (t.op || '') + ' ' + t.target + (t.unit ? ' ' + t.unit : '')).join('；');
   // Not the training command itself: it can hold paths and hosts, and this goes to the phone and the home page too.
   return [fact('目标', rm.goal), fact('怎么练', rm.notes || rm.instrument), fact('假设', rm.hypothesis?.claim), fact('门槛', th)].filter(Boolean);
+}
+// The rounds before the one on hand (步骤树 draws them ahead of its steps, so 已经做了什么 is in sight): number, title, the first
+// threshold's value and whether it passed, the best one marked. Newest last, at most 8.
+function pastRounds(s) {
+  const rounds = Array.isArray(s?.rounds) ? s.rounds.slice(0, -1).filter(r => r && r.step === 'decided') : [];
+  const first = r => (Array.isArray(r.verdict) ? r.verdict.find(t => t && t.key && numOf(t.value) !== null) : null);
+  return rounds.slice(-8).map(r => {
+    const t = first(r);
+    return { n: Number.isSafeInteger(r.n) ? r.n : 0, title: clip(r.title || r.plan?.title || '', 24), ...(t ? { label: clip(t.label || t.key, 16), value: numOf(t.value), pass: Boolean(t.pass),
+      ...(numOf(t.target) !== null ? { target: numOf(t.target) } : {}) } : {}), ...(s.best === r.n ? { best: true } : {}) };
+  });
 }
 // What each step of a round did, from the round's own record.
 function roundFacts(id, r, s) {
@@ -149,7 +168,13 @@ function research(s, running) {
     const got = roundFacts(order[i], r, s);
     if (got.facts.length) st.facts = got.facts.slice(0, 4);
     if (got.who) st.who = got.who;
+    const run = runOf(r.runs?.[order[i]] || (r.runInfo?.step === order[i] ? r.runInfo : null));
+    if (run) st.run = run;
   });
+  // the next round's options (research.js parseConclusion): the 步骤树 draws them as dashed branches off 「定下一轮」, the recommended one marked
+  const opts = Array.isArray(r.conclusion?.options) ? r.conclusion.options.filter(o => o && o.title) : [];
+  if (opts.length && (step === 'decided' || step === 'critique')) steps[steps.length - 1].next = opts.slice(0, 4).map((o, i) => ({ title: clip(o.title, 30), ...(o.what ? { what: clip(o.what, 140) } : {}),
+    ...(i === r.conclusion.recommended ? { rec: true } : {}), ...(o.stop ? { stop: true } : {}) }));
   if (now === 'wait' && step === 'run') steps[at].name = STEP_WORDS.run + '（等你批准花费）';
   const round = Number.isSafeInteger(r.n) && r.n > 0 ? '第 ' + r.n + ' 轮' : '基线';
   const variants = s.ablation?.variants;
@@ -309,6 +334,7 @@ function documentSteps(template, d, running) {
   if (p?.sections?.length) {   // a paper: one line per chapter, then hand-over
     const all = [...p.sections.map(c => '写「' + c.title + '」'), '汇总成稿，交给上一层'];
     if (d.status === 'done') return { title: '论文', steps: all.map((n, i) => Object.assign(line(n, 'done'), chapterFacts(p.sections[i]).length ? { facts: chapterFacts(p.sections[i]) } : {},
+      runOf(p.sections[i]?.runInfo) ? { run: runOf(p.sections[i].runInfo) } : {},
       sectionTree(p.sections[i], 'done') ? { tree: sectionTree(p.sections[i], 'done') } : {})) };
     const now = d.status === 'waiting' ? (p.sections[p.index]?.proof?.decision === 'REVIEW' ? 'wait' : 'stuck') : busy ? 'doing' : 'todo';
     // Chapters are written side by side (paper-work.js writeChapters): each line shows its own chapter, not just its place.
@@ -332,6 +358,7 @@ function documentSteps(template, d, running) {
     active.progressLabel = now === 'wait' ? '证据与图表核查' : !c ? '汇总成稿' : c.body ? '核稿' : '起草定稿';
     steps.forEach((st, i) => {
       const f = chapterFacts(p.sections[i]); if (f.length) st.facts = f;
+      const run = runOf(p.sections[i]?.runInfo); if (run) st.run = run;
       const tr = sectionTree(p.sections[i], st.state);
       if (tr) { st.tree = tr; st.detail = require('./swarm-tree').count(p.sections[i].tree.nodes) + ' 小节分头写' + (p.sections[i].tree.fallback ? ' · 有一节没写成，整章重写' : ''); }
     });
@@ -378,6 +405,13 @@ function moduleLines(v, running, workerSteps) {
     const facts = moduleFacts(m);
     if (facts.length) l.facts = facts;
     if (!l.who && m.writer) l.who = aiName(m.writer) + ' 写' + (m.reviewer ? ' · ' + aiName(m.reviewer) + ' 查' : '');
+    // who runs it now (the worker's live step) or ran its last write, and its last check (local_work.py _module_details)
+    const run = runOf(w && l.state === 'doing' ? w : null) || runOf(m.write_run);
+    if (run) l.run = run;
+    const check = runOf(m.check_run);
+    if (check && !(w && l.state === 'doing' && w.kind === 'review')) l.check = check;
+    if (Number.isFinite(m.took) && m.took > 0 && l.state !== 'doing') l.spent = Math.round(m.took * 1000);
+    if (Array.isArray(m.after) && m.after.length) l.after = m.after.filter(Number.isInteger).map(i => 'module:' + i);
     return l;
   });
 }
@@ -585,6 +619,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       ...(room.tuning ? { tuning: String(room.tuning).slice(0, 60) } : {}),
       ...(parts.length ? { parts } : {}),
       ...(template === 'research' && aboutResearch(room.research).length ? { about: aboutResearch(room.research) } : {}),
+      ...(template === 'research' && pastRounds(room.research).length ? { past: pastRounds(room.research) } : {}),
     };
   }
   out.lead = lead(out.steps);

@@ -1,0 +1,178 @@
+/* 步骤树（step-flow.js，2026-12-17）：一层的每一步一张卡，线连着走；谁做 · 哪个模型 · 思考强度 · 结果 · 用时都画在卡上。
+   颜色跟白板一致：做完 --ok，在做 --gold，等你 / 卡住 --danger，计划虚线。动效只动 transform / opacity 和描边。 */
+.sf { --sf-done: var(--ok); --sf-doing: var(--gold); --sf-wait: var(--danger); --sf-todo: color-mix(in srgb, var(--muted) 55%, transparent);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; color: var(--text); font-size: var(--fs-s); }
+
+/* the numbers at the top */
+.sf-tally { display: flex; align-items: flex-end; gap: 22px; flex-wrap: wrap; padding: 2px 2px 10px; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.sf-tally-n { display: inline-flex; align-items: baseline; gap: 6px; }
+.sf-tally-n b { font-family: var(--font-serif, var(--serif)); font-weight: 400; font-size: var(--fs-hero); line-height: 1; font-variant-numeric: lining-nums; }
+.sf-tally-n small { font-size: var(--fs-xs); color: var(--muted); }
+.sf-tally-n.done b { color: var(--sf-done); } .sf-tally-n.doing b { color: var(--sf-doing); } .sf-tally-n.wait b { color: var(--sf-wait); } .sf-tally-n.todo b { color: var(--muted); }
+.sf-crew { margin-left: auto; display: inline-flex; gap: 6px; flex-wrap: wrap; }
+
+/* the cards, in rows; the lines under them (svg, drawn by wire()) */
+.sf-lay { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 26px 30px; align-items: start; padding: 4px 2px 22px; }
+.sf-wires { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 0; }
+.sf-wire { fill: none; stroke: var(--sf-todo); stroke-width: 1.6; stroke-linecap: round; }
+.sf-wire.done { stroke: var(--sf-done); stroke-width: 2.2; }
+.sf-wire.done.to-now { stroke: var(--sf-doing); }
+.sf-wire.plan { stroke-dasharray: 5 5; stroke: color-mix(in srgb, var(--muted) 70%, transparent); }
+.sf-wire.plan.rec { stroke: var(--sf-wait); stroke-width: 2; }
+.sf-wire.dep { stroke: var(--gold); stroke-dasharray: 2 4; stroke-width: 1.4; opacity: .85; }
+.sf-dep-end { fill: var(--gold); }
+
+.sf-card { position: relative; z-index: 1; display: grid; gap: 8px; align-content: start; min-width: 0; text-align: left; padding: 12px 13px 11px;
+  border-radius: var(--r-m); border: 1.5px solid color-mix(in srgb, var(--line) 90%, transparent); background: var(--panel); color: inherit; font: inherit; cursor: pointer;
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--line) 50%, transparent); }
+.sf-card.s-done { border-color: color-mix(in srgb, var(--sf-done) 55%, var(--line)); }
+.sf-card.s-doing { border-color: var(--sf-doing); box-shadow: 0 0 0 4px color-mix(in srgb, var(--sf-doing) 14%, transparent); }
+.sf-card.s-wait, .sf-card.s-stuck { border-color: var(--sf-wait); box-shadow: 0 0 0 4px color-mix(in srgb, var(--sf-wait) 12%, transparent); }
+.sf-card.s-todo { border-style: dashed; background: transparent; }
+.sf-card.s-plan { border-style: dashed; background: transparent; cursor: default; }
+.sf-card.s-plan.is-rec { border-color: var(--sf-wait); background: color-mix(in srgb, var(--sf-wait) 5%, transparent); }
+.sf-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sf-name { flex: 1; min-width: 0; font-size: var(--fs-s); font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sf-card.s-todo .sf-name, .sf-card.s-plan .sf-name { font-weight: 500; color: var(--muted); }
+.sf-card.s-plan.is-rec .sf-name { color: var(--text); }
+.sf-lane, .sf-rec { flex: none; font-size: var(--fs-2xs); padding: 1px 7px; border-radius: 999px; }
+.sf-lane { color: var(--gold); border: 1px solid color-mix(in srgb, var(--gold) 50%, transparent); }
+.sf-rec { color: var(--panel); background: var(--sf-wait); }
+
+/* the ring of a step's state */
+.sf-ring { flex: none; width: 22px; height: 22px; overflow: visible; }
+.sf-ring-track { fill: none; stroke: color-mix(in srgb, var(--line) 90%, transparent); stroke-width: 2.4; }
+.s-done .sf-ring-fill, .sf-legend-i.done .sf-ring-fill { fill: var(--sf-done); }
+.s-wait .sf-ring-fill, .s-stuck .sf-ring-fill, .sf-legend-i.wait .sf-ring-fill { fill: var(--sf-wait); }
+.sf-ring-tick, .sf-ring-bang { fill: none; stroke: var(--panel); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.sf-ring-spin { fill: none; stroke: var(--sf-doing); stroke-width: 2.6; stroke-linecap: round; stroke-dasharray: 32 68; transform-origin: 12px 12px; }
+.s-todo .sf-ring-track, .s-plan .sf-ring-track, .sf-legend-i.plan .sf-ring-track { stroke-dasharray: 2.5 3; stroke: var(--muted); stroke-width: 1.6; }
+
+/* who · model · effort */
+.sf-who { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; min-width: 0; }
+.sf-who-words { font-size: var(--fs-xs); color: var(--muted); }
+.sf-run { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.sf-face { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--ink, var(--text)); color: var(--panel);
+  font-size: var(--fs-2xs); font-weight: 700; letter-spacing: -.04em; }
+.sf-run.is-small .sf-face { width: 18px; height: 18px; scale: 1; letter-spacing: -.08em; }
+.sf-face[data-ai="Claude"] { background: var(--pool-2, #c96f45); }
+.sf-face[data-ai="Codex"] { background: var(--pool-3, #4a6fa5); }
+.sf-face[data-ai="Gemini"] { background: var(--pool-1, #5b8f6a); }
+.sf-face[data-ai="Kimi"], .sf-face[data-ai="GLM"], .sf-face[data-ai="DeepSeek"] { background: var(--pool-4, #8a6bb0); }
+.sf-role { font-size: var(--fs-2xs); color: var(--muted); }
+.sf-model { min-width: 0; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2xs); padding: 2px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--soft) 100%, transparent); color: var(--text); }
+.sf-effort { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
+.sf-effort i { width: 4px; border-radius: 1px; background: color-mix(in srgb, var(--line) 100%, transparent); }
+.sf-effort i:nth-child(1) { height: 4px; } .sf-effort i:nth-child(2) { height: 7px; } .sf-effort i:nth-child(3) { height: 10px; } .sf-effort i:nth-child(4) { height: 13px; }
+.sf-effort i.on { background: var(--gold); }
+.sf-effort small { white-space: nowrap; margin-left: 3px; font-size: var(--fs-2xs); color: var(--muted); line-height: 1; }
+.sf-up { font-size: var(--fs-2xs); color: var(--sf-wait); font-weight: 700; }
+.sf-tag { font-size: var(--fs-2xs); color: var(--gold); }
+
+.sf-now { font-size: var(--fs-xs); color: var(--sf-doing); }
+.sf-time { font-size: var(--fs-2xs); color: var(--muted); }
+.sf-time::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; border: 1.3px solid currentColor; vertical-align: -0.5px; }
+
+/* a step split into ways */
+.sf-ways { display: grid; gap: 3px; padding-left: 2px; border-left: 2px solid color-mix(in srgb, var(--line) 90%, transparent); }
+.sf-way { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 6px; padding-left: 7px; font-size: var(--fs-xs); }
+.sf-way > i { width: 7px; height: 7px; border-radius: 50%; border: 1.4px solid var(--sf-todo); }
+.sf-way.s-done > i { background: var(--sf-done); border-color: var(--sf-done); }
+.sf-way.s-doing > i { border-color: var(--sf-doing); background: color-mix(in srgb, var(--sf-doing) 40%, transparent); }
+.sf-way.s-stuck > i, .sf-way.s-wait > i { background: var(--sf-wait); border-color: var(--sf-wait); }
+.sf-way.best { color: var(--gold); font-weight: 600; }
+.sf-way-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sf-way-v { color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; max-width: 80px; overflow: hidden; text-overflow: ellipsis; }
+.sf-way.more { color: var(--muted); grid-template-columns: 1fr; }
+
+/* the result of a step */
+.sf-result { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; font-size: var(--fs-xs); }
+.sf-result-v { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sf-result-n { color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; }
+.sf-bar { grid-column: 1 / -1; position: relative; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--line) 80%, transparent); }
+.sf-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--p) * 100%); border-radius: 3px; background: var(--gold); transform-origin: left; }
+.sf-result.pass .sf-bar-fill { background: var(--sf-done); }
+.sf-bar-target { position: absolute; top: -3px; bottom: -3px; left: calc(var(--p) * 100%); width: 2px; border-radius: 1px; background: var(--text); opacity: .7; }
+.sf-dots { display: inline-flex; gap: 3px; flex-wrap: wrap; }
+.sf-dots i { width: 9px; height: 9px; border-radius: 2px; background: color-mix(in srgb, var(--line) 90%, transparent); }
+.sf-dots i.on { background: var(--sf-done); }
+.sf-result.is-bad { color: var(--sf-wait); grid-template-columns: auto minmax(0, 1fr); }
+.sf-warn { font-weight: 700; white-space: nowrap; }
+.sf-result.is-bad .sf-result-v { color: var(--text); }
+.sf-result.is-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); }
+
+/* the next options: a column after the last card */
+.sf-next { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(140px, 1fr); grid-template-rows: auto auto; gap: 12px 14px; align-items: start; position: relative; z-index: 1; padding-top: 18px; }
+.sf-next-h { grid-row: 1; grid-column: 1 / -1; margin: 0 0 -4px; font-size: var(--fs-2xs); letter-spacing: .2em; color: var(--muted); }
+
+.sf-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: var(--fs-2xs); color: var(--muted); }
+.sf-legend-i { display: inline-flex; align-items: center; gap: 5px; }
+.sf-legend-i .sf-ring { width: 14px; height: 14px; }
+.sf-legend-i.doing .sf-ring-track { stroke: var(--sf-doing); }
+
+/* the sheet over the 白板 (board.js openFlow) */
+.sf-sheet { position: absolute; inset: 0; z-index: 40; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); background: var(--bg); background-image: linear-gradient(var(--panel), var(--panel)); cursor: default;
+  border-radius: inherit; }
+.sf-sheet-head { display: flex; align-items: center; gap: 12px; padding: 16px 18px 10px; }
+.sf-sheet-head h3 { margin: 0; white-space: nowrap; flex: none; font: 400 var(--fs-l) var(--font-serif, var(--serif)); letter-spacing: .08em; }
+.sf-sheet-head small { min-width: 0; color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-sheet-head .sf-back { margin-left: auto; }
+.sf-back { flex: none; white-space: nowrap; border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.sf-sheet-body { overflow: auto; overflow-x: hidden; padding: 4px 18px 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
+.sf-next > .sf-card { grid-row: 2; }
+.sf-sheet-step { border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); padding-top: 12px; }
+
+/* 响应（2026-12-17 用户：每一处交互都要有相对的响应） */
+.sf-card:not(.s-plan):hover { border-color: color-mix(in srgb, var(--gold) 70%, var(--line)); translate: 0 -2px; }
+.sf-card:not(.s-plan):active { scale: .985; transition-duration: var(--motion-press); }
+.sf-card:focus-visible, .sf-back:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sf-card.is-open { border-color: var(--gold); }
+.sf-back:hover { background: var(--soft); }
+.sf-back:active { scale: .96; }
+
+/* 过渡（2026-12-17 用户：每一处转换都要有动效过渡） */
+@media (prefers-reduced-motion: no-preference) {
+  .sf-card { transition: translate var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring), border-color var(--motion-fast) var(--ease), box-shadow var(--motion-base) var(--ease);
+    animation: sf-in var(--motion-slow) var(--ease-out) both; animation-delay: calc(min(var(--k, 0), 12) * var(--stagger)); }
+  .sf-next .sf-card { animation-delay: calc(13 * var(--stagger)); }
+  .sf-wires { animation: sf-fade var(--motion-slow) var(--ease-out) both; animation-delay: calc(6 * var(--stagger)); }
+  .sf-ring-spin { animation: sf-spin 1.4s linear infinite; }
+  .sf-card.s-doing { animation: sf-in var(--motion-slow) var(--ease-out) both, sf-breathe var(--motion-tide) var(--ease-flow) var(--motion-slow) infinite; }
+  .sf-card.s-wait { animation: sf-in var(--motion-slow) var(--ease-out) both, sf-call var(--motion-tide) var(--ease-flow) var(--motion-slow) infinite; }
+  .sf-bar-fill { animation: sf-grow var(--motion-draw, 700ms) var(--ease-out) both; animation-delay: calc(4 * var(--stagger)); }
+  .sf-wire.done.to-now { stroke-dasharray: 6 6; animation: sf-flow 1.2s linear infinite; }
+  .sf-sheet { animation: sf-sheet-in var(--motion-slow) var(--ease-out) both; }
+  .sf-sheet.leaving { animation: sf-sheet-out var(--motion-exit) var(--ease-in) both; }
+  .sf-sheet-step { animation: sf-in var(--motion-base) var(--ease-out) both; }
+  .sf-back { transition: background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sf.settled .sf-card, .sf.settled .sf-wires, .sf.settled .sf-bar-fill { animation: none; }
+  .sf.settled .sf-card.s-doing { animation: sf-breathe var(--motion-tide) var(--ease-flow) infinite; }
+  .sf.settled .sf-card.s-wait { animation: sf-call var(--motion-tide) var(--ease-flow) infinite; }
+}
+@keyframes sf-in { from { opacity: 0; translate: 0 8px; } }
+@keyframes sf-fade { from { opacity: 0; } }
+@keyframes sf-spin { to { rotate: 360deg; } }
+@keyframes sf-grow { from { scale: 0 1; } }
+@keyframes sf-flow { to { stroke-dashoffset: -12; } }
+@keyframes sf-breathe { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--sf-doing) 8%, transparent); } }
+@keyframes sf-call { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--sf-wait) 6%, transparent); } }
+@keyframes sf-sheet-in { from { opacity: 0; translate: 0 10px; } }
+@keyframes sf-sheet-out { to { opacity: 0; translate: 0 6px; } }
+
+/* the same badge on the 白板's cards and in a step's 详情 (board.js) */
+.wb-node-run { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; pointer-events: none; }
+.wb-detail-run { display: flex; gap: 10px 14px; flex-wrap: wrap; padding: 2px 0 10px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); margin-bottom: 4px; }
+.sf-card.is-past { cursor: default; padding: 9px 11px; gap: 6px; background: color-mix(in srgb, var(--soft) 45%, transparent); opacity: .92; }
+.sf-card.is-past .sf-name { font-weight: 500; font-size: var(--fs-xs); }
+.sf-card.is-past:hover { translate: none; }
+/* a floor on the 白板 opens its 步骤树: a small arrow after its name says so, and moves on hover */
+.wb-node.k-floor.has-flow .wb-node-name::after { content: ' ›'; color: var(--gold); display: inline-block; }
+@media (prefers-reduced-motion: no-preference) { .wb-node.k-floor.has-flow .wb-node-name::after { transition: translate var(--motion-fast) var(--ease); } }
+.wb-node.k-floor.has-flow:hover .wb-node-name::after { translate: 3px 0; }
+.sf-about { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.sf-about-i { display: inline-flex; gap: 6px; max-width: 100%; padding: 3px 10px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--soft) 80%, transparent); font-size: var(--fs-xs); }
+.sf-about-i b { font-weight: 600; color: var(--gold); white-space: nowrap; }
+.sf-about-i span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

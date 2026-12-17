@@ -238,7 +238,7 @@
   const levelOf = s => (s < 0.6 ? 'far' : s >= 1.25 ? 'near' : 'mid');
   // how tall a card or a lane comes out: its name, who and how far, the one-line summary of its split, its own setting
   const cardH = st => 14 + 16 * (1 + (st.who || (st.state === 'doing' && st.progressLabel) ? 1 : 0) + (Array.isArray(st.tree) && st.tree.length ? 1 : 0) + (st.tag ? 1 : 0))
-    + (Array.isArray(st.tree) && st.tree.length ? 8 : 0);
+    + (Array.isArray(st.tree) && st.tree.length ? 8 : 0) + (st.run || st.check ? 26 : 0);   // the 头像 · 模型 · 强度 row (step-flow.js)
   const colOf = st => (st.state === 'done' ? 'done' : st.state === 'doing' ? 'now' : st.state === 'wait' || st.state === 'stuck' ? 'wait' : 'todo');
   // The line under 「路蜂群在跑」: how many lanes the swarms split the work into, how many are done (「蜂群共分 6 路 · 5 路做完」).
   function swarmSub(t) {
@@ -723,6 +723,7 @@
         b.append(el('span', 'wb-node-name', (live.root && live.root.name) || '这个项目'), el('span', 'wb-node-sub', all.filter(s => s.state === 'done').length + ' / ' + all.length + ' 步做完'));
       } else if (n.kind === 'floor') {
         b.append(el('span', 'wb-node-name', n.floor.name), el('span', 'wb-node-sub', (n.floor.steps.title ? n.floor.steps.title + ' · ' : '') + n.done + ' / ' + n.total));
+        if (window.StepFlow) { b.classList.add('has-flow'); b.title = '点开看这一层的步骤树：每一步谁做、哪个模型、多用力、结果和下一步'; }
         if (n.column) {   // a chapter plate: its share done as a hairline along the bottom
           const bar = el('span', 'wb-node-bar');
           bar.style.setProperty('--p', String(n.total ? n.done / n.total : 0));
@@ -774,7 +775,9 @@
           const live = n.state === 'doing' && n.floor.steps.swarmLive;
           if (live || n.state === 'done') b.append(el('span', 'wb-lane' + (live ? ' live' : ''), live ? '⬢ 并行中' : '✓'));
         }
-        const sub = [st.who, st.state === 'doing' && st.progressLabel ? st.progressLabel : ''].filter(Boolean).join(' · ');
+        const sub = [st.run && window.StepFlow && !n.mini ? '' : st.who, st.state === 'doing' && st.progressLabel ? st.progressLabel : ''].filter(Boolean).join(' · ');
+        // who runs it, with which model and how hard it thinks (step-flow.js), instead of only the AI's name
+        if (st.run && window.StepFlow && !n.mini) { const r = el('span', 'wb-node-run'); r.append(window.StepFlow.runBadge(st.run, { small: true })); if (st.check) r.append(window.StepFlow.runBadge(st.check, { small: true, role: '查' })); b.append(r); }
         if (sub) b.append(el('span', 'wb-node-sub', sub));
         if (n.tree) {   // a step split up: one line of summary, a hairline of progress, and the chevron that unfolds it
           const t = el('span', 'wb-tree-sum');
@@ -846,6 +849,8 @@
     }
     root.addEventListener('keydown', e => { if (e.key === 'Escape' && detail.hidden && board.focus) { setFocus(null); e.stopPropagation(); } });
     function toggle(n, b) {
+      // a floor opens its 步骤树 (step-flow.js): every step as a card, who did it with which model and effort, what came of it, what is next
+      if (n.kind === 'floor' && window.StepFlow) { close(); openFlow(n.floor.id); return; }
       const target = n.kind === 'fact' ? n.leaf : n.id;   // a fact opens its step's 详情 (a row of a tree opens its own)
       if (opened === target) { close(); return; }
       opened = target;
@@ -854,6 +859,60 @@
       nb.classList.add('is-open'); nb.setAttribute('aria-expanded', 'true');
       const node = n.kind === 'fact' ? canvas.querySelector('.wb-map')?._layout.nodes.find(x => x.id === target) : n;
       if (node) showDetail(node, nb);
+    }
+    // 步骤树（2026-12-17）：over the 白板, its own sheet; a click on a card shows that step's drawn 详情 under the flow
+    let flowOf = null, flowStep = null, flowSheet = null;
+    function openFlow(id) {
+      flowOf = id; flowStep = null;
+      paintFlow(true);
+    }
+    function closeFlow() {
+      const sheet = flowSheet;
+      flowOf = null; flowStep = null; flowSheet = null;
+      if (!sheet) return;
+      if (window.Motion && !window.Motion.calm()) { sheet.classList.add('leaving'); setTimeout(() => sheet.remove(), window.Motion.ms('exit')); } else sheet.remove();
+      root.focus({ preventScroll: true });
+    }
+    function paintFlow(fresh = false) {
+      const f = (live.floors || []).find(x => x.id === flowOf);
+      if (!f || !f.steps || !Array.isArray(f.steps.steps)) { if (flowSheet) closeFlow(); return; }
+      const sheet = flowSheet || el('div', 'sf-sheet');
+      if (!flowSheet) {
+        sheet.setAttribute('role', 'dialog');
+        sheet.setAttribute('aria-label', f.name + ' 的步骤树');
+        for (const ev of ['pointerdown', 'wheel', 'dblclick']) sheet.addEventListener(ev, e => e.stopPropagation(), { passive: true });
+        sheet.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeFlow(); } });
+        root.append(sheet);
+        flowSheet = sheet;
+      }
+      const scroll = sheet.querySelector('.sf-sheet-body')?.scrollTop || 0;
+      const head = el('header', 'sf-sheet-head');
+      const back = el('button', 'sf-back', '回到白板');
+      back.type = 'button';
+      back.addEventListener('click', closeFlow);
+      const h = el('h3', null, f.name);
+      head.append(h, el('small', null, [f.steps.title, f.steps.lead].filter(Boolean).join(' · ')), back);
+      const body = el('div', 'sf-sheet-body');
+      const flow = window.StepFlow.render(f, { onStep: (st, i) => { flowStep = flowStep === i ? null : i; paintFlow(); } });
+      body.append(flow);
+      if (Number.isInteger(flowStep) && f.steps.steps[flowStep] && window.BoardDetail) {
+        const st = f.steps.steps[flowStep];
+        flow.querySelector('.sf-card[data-i="' + flowStep + '"]')?.classList.add('is-open');
+        const n = { kind: 'leaf', id: 'l:' + f.id + ':' + flowStep, state: STATE[st.state] ? st.state : 'todo', step: st, floor: f };
+        const when = st.state === 'done' && st.took != null ? '用了 ' + took(st.took) : st.since ? '从 ' + new Date(st.since).toTimeString().slice(0, 5) + ' 开始' : '';
+        const box = el('section', 'sf-sheet-step');
+        box.append(window.BoardDetail.render(n, { live, when }));
+        const acts = el('div', 'wb-detail-acts');
+        requestAct(acts, f.steps.request, st.state === 'wait' || st.state === 'stuck' ? '去处理' : '在聊天里看');
+        if (acts.childElementCount) box.append(acts);
+        body.append(box);
+      }
+      // the swarms' division of labour (swarm-team.js), as the floor's 详情 drew it
+      for (const [k, sw] of swarmsOf(f).entries()) { const c = teamCard(f, k, sw); if (c) body.append(c[1]); }
+      sheet.replaceChildren(head, body);
+      // a redraw (new data every few seconds) does not replay the cards coming in: only the first opening does
+      if (!fresh) { body.scrollTop = scroll; sheet.style.animation = 'none'; flow.classList.add('settled'); }
+      if (fresh) back.focus({ preventScroll: true });
     }
     function close() {
       opened = null;
@@ -935,6 +994,12 @@
         const when = n.kind === 'leaf' ? (n.step.state === 'done' && n.step.took != null ? '用了 ' + took(n.step.took) : n.step.since ? '从 ' + new Date(n.step.since).toTimeString().slice(0, 5) + ' 开始' : '') : '';
         body = window.BoardDetail.render(n, { live, when });
         body.classList.add('wb-detail-body');
+        if (n.kind === 'leaf' && window.StepFlow && (n.step.run || n.step.check)) {   // 谁做 · 哪个模型 · 思考强度, drawn
+          const r = el('div', 'wb-detail-run');
+          if (n.step.run) r.append(window.StepFlow.runBadge(n.step.run));
+          if (n.step.check) r.append(window.StepFlow.runBadge(n.step.check, { role: '查' }));
+          body.prepend(r);
+        }
         // 蜂群分工：每个蜂群一张小树，层（上级）→ 协调者 → 执行者、检查者（swarm-team.js）
         if (n.kind === 'floor') for (const [k, sw] of swarmsOf(n.floor).entries()) { const c = teamCard(n.floor, k, sw); if (c) body.append(c[1]); }
         const branches = branchList(n);
@@ -1205,6 +1270,7 @@
         if (sig === JSON.stringify(live) && canvas.childElementCount) return;
         live = nextLive || { floors: [] };
         render();
+        if (flowOf) paintFlow();
       },
       pin(item) {
         board = pin(board, item);

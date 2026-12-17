@@ -45,6 +45,24 @@ class ModuleLinesTests(unittest.TestCase):
         self.assertEqual(first['round'], 2)
         self.assertEqual((first['writer'], first['criteria']), (write['provider'], len(OUTLINE['modules'][0]['criteria'])))
 
+    def test_each_module_says_who_ran_it_with_which_model_and_effort_how_long_and_what_it_waits_for(self):
+        # 2026-12-17 用户：每一步谁做、哪个模型、用了什么思考强度都要画出来（步骤树）
+        self.ledger.start('r1', APPROVAL, OUTLINE, now=T0)
+        write = self.ledger.next('r1', '做一个记账小工具', now=T0 + 1)
+        self.ledger.finish('r1', write['step'], 'ok', output=result(summary='加了记账表单'), commit=COMMIT, files=['app.js'],
+                           provider=write['provider'], model='claude-opus-5-5', effort='high', now=T0 + 61)
+        check = self.ledger.next('r1', '做一个记账小工具', now=T0 + 62)
+        self.ledger.finish('r1', check['step'], 'ok', output=review(verdict='ok'), effort='medium', now=T0 + 92)
+        mods = self.ledger.list_progress(['r1'], modules=True)['r1']['modules']
+        first = mods[0]
+        self.assertEqual(first['write_run'], {'provider': write['provider'], 'model': 'claude-opus-5-5', 'effort': 'high'})
+        self.assertEqual(first['check_run']['provider'], check['provider'])
+        self.assertEqual(first['check_run'].get('effort'), 'medium')
+        self.assertEqual(first['took'], 90.0, 'the write (60 s) and the check (30 s)')
+        waits = [m for m, src in zip(mods, OUTLINE['modules']) if src.get('after')]
+        self.assertTrue(waits and all(isinstance(i, int) for m in waits for i in m['after']), 'a module that waits for another names it by index')
+        self.assertNotIn('after', mods[0], 'a module that waits for nothing has no after')
+
 
 if __name__ == '__main__':
     unittest.main()

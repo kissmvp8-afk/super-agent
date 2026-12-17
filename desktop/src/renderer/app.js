@@ -1697,6 +1697,7 @@
     const sv = st.swarmView;
     const badge = sv ? window.FloorSteps?.swarmBadge?.(sv) || '' : '';
     return { request: typeof st.request === 'string' ? st.request : null, title: st.title || '', lead: st.lead || '', tuning: st.tuning || '', about: Array.isArray(st.about) ? st.about : [],
+      ...(Array.isArray(st.past) ? { past: st.past } : {}),   // the rounds before this one (步骤树)
       swarm: sv ? badge + (sv.scope ? ' · ' + sv.scope : '') + (sv.summary ? '：' + sv.summary : '') : '', swarmShort: badge,
       ...(sv?.team?.members?.length ? { team: sv.team } : {}),   // 协调者 / 执行者 / 检查者（swarm-team.js）
       // 几个方向各开了蜂群：每个一张分工卡（floor-steps.js swarms，在看的这条在前）
@@ -1704,6 +1705,9 @@
       steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, value: s.value || '', tag: s.tag || '', who: s.who || '',
         progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null,
         lane: Number.isInteger(s.swarm) ? s.swarm : 0,
+        // 步骤树（step-flow.js）：谁做 · 哪个模型 · 思考强度、查它的那位、模块等谁、做了多久、下一轮的几个方向
+        ...(s.run ? { run: s.run } : {}), ...(s.check ? { check: s.check } : {}), ...(Array.isArray(s.after) ? { after: s.after } : {}),
+        ...(Number.isFinite(s.spent) ? { spent: s.spent } : {}), ...(Array.isArray(s.next) ? { next: s.next } : {}),
         // 层层细分（swarm-tree.js）：小节 / 影响因素 → 方向，白板折叠成摘要、点开逐级展开
         ...(Array.isArray(s.tree) && s.tree.length ? { tree: s.tree, detail: s.detail || '', ...(s.factor ? { factor: s.factor } : {}), ...(s.best ? { best: true } : {}) } : {}) })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active', swarmDone: sv?.status === 'done',
       swarmRun: sv ? [sv.active || 0, sv.limit || sv.asked || 0] : null,
