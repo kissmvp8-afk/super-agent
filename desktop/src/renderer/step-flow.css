@@ -6,7 +6,7 @@
   --sf-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", var(--font-sans);
   --sf-bg: #f2f2f7; --sf-card: #fff; --sf-label: #1d1d1f; --sf-2: rgba(60, 60, 67, .62); --sf-3: rgba(60, 60, 67, .3);
   --sf-fill: rgba(118, 118, 128, .12); --sf-fill-2: rgba(118, 118, 128, .2); --sf-sep: rgba(60, 60, 67, .12);
-  --sf-done: #34c759; --sf-doing: #007aff; --sf-wait: #ff9500; --sf-stuck: #ff3b30; --sf-indigo: #5856d6; --sf-todo: rgba(60, 60, 67, .28);
+  --sf-done: #34c759; --sf-doing: #007aff; --sf-wait: #ff9500; --sf-stuck: #ff3b30; --sf-indigo: #5856d6; --sf-teal: #30b0c7; --sf-todo: rgba(60, 60, 67, .28);
   --sf-shadow: 0 .5px 1px rgba(0, 0, 0, .05), 0 3px 12px -2px rgba(0, 0, 0, .07);
   --sf-shadow-up: 0 1px 2px rgba(0, 0, 0, .05), 0 14px 32px -10px rgba(0, 0, 0, .2);
   --sf-corner: calc(var(--r-m) * 1.4);
@@ -15,7 +15,7 @@
   .sf-sheet, .sf, .wb-node-run, .wb-detail-run {
     --sf-bg: #000; --sf-card: #1c1c1e; --sf-thumb: #636366; --sf-label: #f5f5f7; --sf-2: rgba(235, 235, 245, .6); --sf-3: rgba(235, 235, 245, .3);
     --sf-fill: rgba(118, 118, 128, .24); --sf-fill-2: rgba(118, 118, 128, .34); --sf-sep: rgba(84, 84, 88, .55);
-    --sf-done: #30d158; --sf-doing: #0a84ff; --sf-wait: #ff9f0a; --sf-stuck: #ff453a; --sf-indigo: #5e5ce6; --sf-todo: rgba(235, 235, 245, .26);
+    --sf-done: #30d158; --sf-doing: #0a84ff; --sf-wait: #ff9f0a; --sf-stuck: #ff453a; --sf-indigo: #5e5ce6; --sf-teal: #40c8e0; --sf-todo: rgba(235, 235, 245, .26);
     --sf-shadow: 0 0 0 .5px rgba(255, 255, 255, .06), 0 4px 14px -4px rgba(0, 0, 0, .6);
     --sf-shadow-up: 0 0 0 .5px rgba(255, 255, 255, .1), 0 18px 36px -12px rgba(0, 0, 0, .8);
   }
@@ -58,7 +58,41 @@
 .sf-name { flex: 1; min-width: 0; font-size: var(--fs-s); font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sf-card.s-todo .sf-name, .sf-card.s-plan .sf-name { font-weight: 500; color: var(--sf-2); }
 .sf-card.s-plan.is-rec .sf-name { color: var(--sf-label); }
-.sf-lane { flex: none; font-size: var(--fs-2xs); font-weight: 600; padding: 1px 7px; border-radius: var(--r-pill); color: var(--sf-indigo); background: color-mix(in srgb, var(--sf-indigo) 12%, transparent); }
+/* ———— 蜂群：几路上下并排的一个框，左边一根线分出去、右边并回来（线在 wire() 里画） ———— */
+.sf-swarm { position: relative; z-index: 1; display: grid; gap: 10px; align-content: start; padding: 10px 26px 14px; border-radius: calc(var(--sf-corner) * 1.3);
+  background: color-mix(in srgb, var(--sf-indigo) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sf-indigo) 22%, transparent); }
+.sf-swarm.live { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sf-indigo) 55%, transparent); }
+.sf-swarm.is-done { background: color-mix(in srgb, var(--sf-done) 5%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sf-done) 30%, transparent); }
+.sf-swarm-lanes { display: grid; gap: 10px; }
+.sf-swarm-head { display: flex; align-items: center; gap: 8px; color: var(--sf-indigo); font-variant-numeric: tabular-nums; }
+.sf-swarm.is-done .sf-swarm-head, .sf-stack.is-done .sf-swarm-head { color: var(--sf-done); }
+.sf-swarm-head b { font-size: var(--fs-xs); font-weight: 700; }
+.sf-swarm-glyph { font-size: var(--fs-s); line-height: 1; }
+.sf-swarm-pips { display: inline-flex; gap: 4px; }
+.sf-swarm-pips i { width: 8px; height: 8px; border-radius: 50%; background: color-mix(in srgb, currentColor 20%, transparent); }
+.sf-swarm-pips i.on { background: var(--sf-indigo); }
+.sf-swarm-pips i.ok { background: var(--sf-done); }
+.sf-swarm-crew { display: inline-flex; margin-left: auto; }
+.sf-av { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-left: -4px; border-radius: 50%; font-size: var(--fs-2xs); font-weight: 600; color: #fff;
+  background: var(--sf-indigo); box-shadow: 0 0 0 1.5px var(--sf-card); }
+.sf-av:first-child { margin-left: 0; }
+.sf-av.r-coordinator { background: var(--sf-wait); }
+.sf-av.r-checker { background: var(--sf-done); }
+.sf-av.st-todo { opacity: .45; }
+.sf-wire.lane { stroke-width: 2; }
+.sf-wire.lane.lane-on { stroke: var(--sf-indigo); }
+.sf-wire.lane.live { stroke-dasharray: 6 5; }
+.sf-wire.lane.todo { stroke: color-mix(in srgb, var(--sf-indigo) 25%, transparent); }
+/* 总图里：几路叠成一列，前面一根竖线把它们收在一起 */
+.sf-stack { position: relative; flex: none; display: grid; gap: 6px; padding: 8px 10px 10px 14px; border-radius: var(--r-m); background: color-mix(in srgb, var(--sf-indigo) 6%, transparent); }
+.sf-stack.live { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sf-indigo) 45%, transparent); }
+.sf-stack::after { content: ''; position: absolute; left: 6px; top: 34px; bottom: 16px; width: 2px; border-radius: 1px; background: color-mix(in srgb, var(--sf-indigo) 35%, transparent); }
+.sf-stack.is-done { background: color-mix(in srgb, var(--sf-done) 5%, transparent); }
+.sf-stack.is-done::after { background: color-mix(in srgb, var(--sf-done) 45%, transparent); }
+.sf-stack .sf-node { width: 140px; min-height: 0; }
+.sf-stack .sf-swarm-head { padding-left: 2px; }
+.sf-track:has(> .sf-stack) { align-items: flex-start; }
+.sf-track > .sf-stack::before { top: 18px; }
 .sf-rec { flex: none; color: var(--sf-doing); font-size: var(--fs-s); line-height: 1; }
 
 /* on now: a soft blue halo that breathes (its opacity only) */
@@ -138,7 +172,13 @@
 
 /* ———————————— 总图：一层一条轨道 ———————————— */
 .sf-all { container-type: inline-size; }
-.sf-rows { display: grid; gap: 12px; }
+.sf-rows { position: relative; display: grid; gap: 12px; }
+/* 层间递单：轨道左边绕过去的一根青线（等你点头的橙色） */
+.sf-hands { position: absolute; left: 0; top: 0; z-index: 2; overflow: visible; pointer-events: none; }
+.sf-hand { --c: var(--sf-teal); fill: none; stroke: var(--c); stroke-width: 2.4; stroke-linecap: round; pointer-events: stroke; cursor: help; }
+.sf-hand.wait { --c: var(--sf-wait); }
+.sf-hand.track { stroke-width: 1.5; opacity: .18; pointer-events: none; }
+.sf-hand.end { fill: var(--c); stroke: var(--sf-card); stroke-width: 1.5; transform-box: fill-box; transform-origin: center; }
 .sf-row { display: grid; grid-template-columns: 188px minmax(0, 1fr); align-items: stretch; border-radius: var(--sf-corner); background: var(--sf-card); box-shadow: var(--sf-shadow); overflow: hidden; }
 .sf-row-head { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 14px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
   box-shadow: inset -.5px 0 0 var(--sf-sep); }
@@ -158,8 +198,8 @@
 .sf-track::-webkit-scrollbar { display: none; }
 .sf-node { position: relative; flex: none; display: grid; gap: 6px; align-content: start; width: 152px; min-height: 64px; padding: 10px 11px; border: 0; border-radius: var(--r-m);
   background: var(--sf-bg); color: inherit; font: inherit; text-align: left; cursor: pointer; scroll-snap-align: start; }
-.sf-node + .sf-node::before, .sf-beads + .sf-node::before, .sf-node + .sf-fork::before { content: ''; position: absolute; top: 21px; left: -22px; width: 22px; height: 2px; border-radius: 1px; background: var(--sf-fill-2); }
-.sf-node.after-done::before { background: color-mix(in srgb, var(--sf-done) 70%, transparent); }
+.sf-track > .sf-node + .sf-node::before, .sf-beads + .sf-node::before, .sf-track > :is(.sf-node, .sf-stack) + :is(.sf-fork, .sf-stack, .sf-node)::before, .sf-beads + .sf-stack::before { content: ''; position: absolute; top: 21px; left: -22px; width: 22px; height: 2px; border-radius: 1px; background: var(--sf-fill-2); }
+.sf-node.after-done::before, .sf-stack.after-done::before, .sf-stack.is-done + .sf-node::before { background: color-mix(in srgb, var(--sf-done) 70%, transparent); }
 .sf-node.after-done.s-doing::before, .sf-node.after-done.s-wait::before { background: var(--sf-doing); }
 .sf-node.s-doing { background: color-mix(in srgb, var(--sf-doing) 9%, var(--sf-card)); box-shadow: inset 0 0 0 1.5px var(--sf-doing); }
 .sf-node.s-wait { background: color-mix(in srgb, var(--sf-wait) 10%, var(--sf-card)); box-shadow: inset 0 0 0 1.5px var(--sf-wait); }
@@ -232,6 +272,12 @@
 
 /* 过渡（2026-12-17 用户：每一处转换都要有动效过渡；苹果式：弹簧落定，进来慢出去快） */
 @media (prefers-reduced-motion: no-preference) {
+  .sf-hand:not(.track):not(.end) { stroke-dasharray: 1 1; stroke-dashoffset: 1; opacity: 0; animation: sf-hand var(--hand-t, 6.4s) var(--ease-flow) calc(var(--d, 0) * .9s) infinite; }
+  .sf-hand.end { opacity: 0; scale: 0; animation: sf-hand-land var(--hand-t, 6.4s) var(--ease-spring) calc(var(--d, 0) * .9s) infinite; }
+  @keyframes sf-hand { 0% { stroke-dashoffset: 1; opacity: 0; } 6% { opacity: 1; } 48% { stroke-dashoffset: 0; opacity: 1; } 70% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+  @keyframes sf-hand-land { 0%, 44% { opacity: 0; scale: 0; } 52% { opacity: 1; scale: 1.35; } 60% { scale: 1; } 72% { opacity: 1; scale: 1; } 100% { opacity: 0; scale: 1; } }
+  .sf-wire.lane.live { animation: sf-lane-flow var(--motion-flow) linear infinite; }
+  @keyframes sf-lane-flow { to { stroke-dashoffset: -22; } }
   .sf-card, .sf-node { transition: translate var(--motion-base) var(--ease-spring), scale var(--motion-slow) var(--ease-spring), box-shadow var(--motion-base) var(--ease), background-color var(--motion-fast) var(--ease);
     animation: sf-in var(--motion-slow) var(--ease-spring) both; animation-delay: calc(min(var(--k, 0), 12) * var(--stagger)); }
   .sf-next .sf-card { animation-delay: calc(13 * var(--stagger)); }

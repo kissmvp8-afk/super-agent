@@ -124,17 +124,50 @@
     return first ? el('div', 'sf-result is-text', first.v) : null;
   }
 
+  // 蜂群（2026-12-17 用户：「蜂群去哪了」「重点是可视化」）：
+  //   /swarm 分出去的几路（连着的 lane 步）：在步骤树里收成一个「蜂群」框，几路上下并排，从左边一根线分出去、右边并回来；
+  //   框顶是 ⬢、一路一颗珠（蓝 = 在跑，绿 = 做完）、在跑 / 共几路，和这群的分工头像（协 / 执 / 检）。总图里同样叠成一列。
+  const ROLE = { coordinator: '协', worker: '执', checker: '检' };
+  function swarmHead(floor, lanes) {
+    const st = floor?.steps || {};
+    const live = Boolean(st.swarmLive), [on, cap] = Array.isArray(st.swarmRun) ? st.swarmRun : [0, 0];
+    const running = live ? (cap ? on : lanes.filter(x => x.state === 'doing').length) : 0;
+    const head = el('div', 'sf-swarm-head');
+    const pips = el('span', 'sf-swarm-pips');
+    lanes.slice(0, 8).forEach((x, i) => pips.append(el('i', x.state === 'done' ? 'ok' : live && (x.state === 'doing' || i < running) ? 'on' : '')));
+    const allDone = lanes.every(x => x.state === 'done');
+    head.append(el('span', 'sf-swarm-glyph', '⬢'), pips, el('b', null, allDone ? '✓' : running + '/' + (cap || lanes.length)));
+    const crew = (Array.isArray(st.team?.members) ? st.team.members : []).filter(m => m && ROLE[m.role]).slice(0, 7);
+    if (crew.length) {
+      const row = el('span', 'sf-swarm-crew');
+      for (const m of crew) { const a = el('span', 'sf-av r-' + m.role + ' st-' + (m.state || 'todo'), ROLE[m.role]); a.title = [m.name, m.who, m.task].filter(Boolean).join(' · '); row.append(a); }
+      head.append(row);
+    }
+    head.title = '蜂群' + (st.swarmScope ? ' · ' + st.swarmScope : '') + ' · ' + (allDone ? '做完' : live ? running + ' / ' + (cap || lanes.length) + ' 路在跑' : lanes.length + ' 路');
+    head.setAttribute('aria-label', head.title);
+    return { head, live: live && running > 0, done: allDone };
+  }
+  // consecutive lane steps → one group: [[step, i] | {lanes: [[step, i]...]}]
+  function grouped(steps) {
+    const out = [];
+    steps.forEach((x, i) => {
+      if (x && x.lane > 0) { const last = out[out.length - 1]; if (last && last.lanes) last.lanes.push([x, i]); else out.push({ lanes: [[x, i]] }); }
+      else out.push([x, i]);
+    });
+    return out.map(g => (g.lanes && g.lanes.length < 2 ? g.lanes[0] : g));
+  }
+  const toneOf = list => (list.some(x => x.state === 'stuck') ? 'stuck' : list.some(x => x.state === 'wait') ? 'wait' : list.some(x => x.state === 'doing') ? 'doing' : list.every(x => x.state === 'done') ? 'done' : 'todo');
+
   // one card per step
   function card(st, i, onStep) {
     const state = STATE[st.state] ? st.state : 'todo';
-    const b = el('button', 'sf-card s-' + state + (st.swarm ? ' is-lane' : ''));
+    const b = el('button', 'sf-card s-' + state + (st.lane > 0 ? ' is-lane' : ''));
     b.type = 'button';
     b.dataset.i = String(i);
     if (st.part) b.dataset.part = st.part;
     b.style.setProperty('--k', String(i));
     const head = el('div', 'sf-head');
     head.append(ringOf(state), el('span', 'sf-name', st.name));
-    if (st.swarm) head.append(el('span', 'sf-lane', '⬢' + st.swarm));
     b.append(head);
     const who = el('div', 'sf-who');
     if (st.run) who.append(runBadge(st.run));
@@ -183,12 +216,41 @@
     if (!lay || !lay.isConnected) return;
     const base = lay.getBoundingClientRect();
     if (!base.width) return;
-    const box = c => { const r = c.getBoundingClientRect(); return { l: r.left - base.left, t: r.top - base.top, r: r.right - base.left, b: r.bottom - base.top, h: r.height }; };
-    const cards = [...lay.querySelectorAll(':scope > .sf-card')];
-    const s = svg('svg', { class: 'sf-wires', width: base.width, height: base.height, 'aria-hidden': 'true' });
+    // layout positions (offsets up to the layout), so the cards' arrival animation and the 白板's zoom do not bend the lines
+    const box = c => {
+      let l = 0, t = 0;
+      for (let n = c; n && n !== lay; n = n.offsetParent) { l += n.offsetLeft; t += n.offsetTop; if (n.offsetParent && !lay.contains(n.offsetParent) && n.offsetParent !== lay) break; }
+      return { l, t, r: l + c.offsetWidth, b: t + c.offsetHeight, h: c.offsetHeight };
+    };
+    const cards = [...lay.querySelectorAll(':scope > .sf-card, :scope > .sf-swarm')];
+    const s = svg('svg', { class: 'sf-wires', width: lay.offsetWidth, height: lay.offsetHeight, 'aria-hidden': 'true' });
     const path = (d, cls) => s.append(svg('path', { d, class: cls }));
+    // a swarm: the line from the step before splits to every lane, and the lanes join again into the step after (on one row);
+    // where the swarm starts or ends a row, the ordinary turn line goes into or out of its frame instead
+    const fanned = new Set();
+    cards.forEach((g, gi) => {
+      if (!g.classList.contains('sf-swarm')) return;
+      const o = box(g), live = g.classList.contains('live');
+      const prev = cards[gi - 1], next = cards[gi + 1];
+      const pa = prev && box(prev), nb = next && box(next);
+      const inRow = pa && Math.abs(pa.t - o.t) < 4, outRow = nb && Math.abs(nb.t - o.t) < 4;
+      if (inRow) fanned.add(gi); if (outRow) fanned.add(gi + 1);
+      for (const c of g.querySelectorAll('.sf-swarm-lanes > .sf-card')) {
+        const b = box(c), y = b.t + 22, on = c.classList.contains('s-doing'), done = c.classList.contains('s-done');
+        if (inRow) {
+          const y0 = pa.t + 22, k = (b.l - pa.r) / 2;
+          path('M' + pa.r + ' ' + y0 + ' C' + (pa.r + k) + ' ' + y0 + ' ' + (b.l - k) + ' ' + y + ' ' + b.l + ' ' + y,
+            'sf-wire lane ' + (on ? 'lane-on' + (live ? ' live' : '') : prev.classList.contains('s-done') ? 'done' : 'todo'));
+        }
+        if (outRow) {
+          const y1 = nb.t + 22, k = (nb.l - b.r) / 2;
+          path('M' + b.r + ' ' + y + ' C' + (b.r + k) + ' ' + y + ' ' + (nb.l - k) + ' ' + y1 + ' ' + nb.l + ' ' + y1, 'sf-wire lane ' + (done ? 'done' : 'todo'));
+        }
+      }
+    });
     for (let i = 1; i < cards.length; i++) {
       const a = box(cards[i - 1]), b = box(cards[i]), st = cards[i - 1].classList.contains('s-done') ? 'done' : 'todo';
+      if (fanned.has(i)) continue;   // a swarm's fan already joins these two
       const cls = 'sf-wire ' + (cards[i].classList.contains('s-doing') || cards[i].classList.contains('s-wait') ? 'to-now ' : '') + st;
       if (Math.abs(a.t - b.t) < 4) path('M' + a.r + ' ' + (a.t + 22) + ' H' + b.l, cls);
       else {   // a turn: down from the end of the row, back along the gap, into the next card's top
@@ -206,8 +268,9 @@
         path('M' + ax + ' ' + a.b + ' C' + ax + ' ' + my + ' ' + bx + ' ' + my + ' ' + bx + ' ' + b.t, 'sf-wire plan' + (c.classList.contains('is-rec') ? ' rec' : ''));
       }
     }
-    const byPart = new Map(cards.filter(c => c.dataset.part).map(c => [c.dataset.part, c]));
-    for (const c of cards) for (const p of (c.dataset.after || '').split(' ').filter(Boolean)) {
+    const all = [...lay.querySelectorAll('.sf-card')];
+    const byPart = new Map(all.filter(c => c.dataset.part).map(c => [c.dataset.part, c]));
+    for (const c of all) for (const p of (c.dataset.after || '').split(' ').filter(Boolean)) {
       const from = byPart.get(p);
       if (!from || from === c.previousElementSibling) continue;   // the card just before is already joined by the line along the row
       const a = box(from), b = box(c), ax = (a.l + a.r) / 2 + 10, bx = (b.l + b.r) / 2 - 10, dip = Math.max(a.b, b.b) + 14;
@@ -262,11 +325,21 @@
       c.disabled = true;
       lay.append(c);
     }
-    steps.forEach((x, i) => {
+    const one = (x, i) => {
       const c = card(x, i, onStep);
       if (Array.isArray(x.after) && x.after.length) c.dataset.after = x.after.join(' ');
-      lay.append(c);
-    });
+      return c;
+    };
+    for (const g of grouped(steps)) {
+      if (!g.lanes) { lay.append(one(g[0], g[1])); continue; }
+      const lanes = g.lanes.map(([x]) => x), { head, live, done } = swarmHead(floor, lanes);
+      const box = el('div', 'sf-swarm s-' + toneOf(lanes) + (live ? ' live' : '') + (done ? ' is-done' : ''));
+      box.style.setProperty('--k', String(g.lanes[0][1]));
+      const col = el('div', 'sf-swarm-lanes');
+      for (const [x, i] of g.lanes) col.append(one(x, i));
+      box.append(head, col);
+      lay.append(box);
+    }
     const last = steps[steps.length - 1];
     if (last && Array.isArray(last.next) && last.next.length) lay.append(nextCards(last.next));
     root.append(lay);
@@ -286,7 +359,6 @@
     b.style.setProperty('--k', String(i));
     const head = el('span', 'sf-node-head');
     head.append(ringOf(state), el('span', 'sf-node-name', st.name));
-    if (st.swarm) head.append(el('span', 'sf-lane', '⬢' + st.swarm));
     b.append(head);
     if (st.run) b.append(runBadge(st.run, { small: true }));
     const res = resultOf(st);
@@ -325,7 +397,15 @@
         for (const p of past) { const i = el('i', p.pass ? 'pass' : ''); i.title = '第 ' + p.n + ' 轮' + (p.title ? ' · ' + p.title : '') + (p.label ? ' · ' + p.label + ' ' + p.value : ''); beads.append(i); }
         track.append(beads);
       }
-      steps.forEach((x, i) => track.append(node(f, x, i, onStep, i ? steps[i - 1].state === 'done' : past.length > 0)));
+      for (const g of grouped(steps)) {
+        const prevDone = k => (k ? steps[k - 1].state === 'done' : past.length > 0);
+        if (!g.lanes) { track.append(node(f, g[0], g[1], onStep, prevDone(g[1]))); continue; }
+        const lanes = g.lanes.map(([x]) => x), { head, live, done } = swarmHead(f, lanes);
+        const stack = el('div', 'sf-stack s-' + toneOf(lanes) + (live ? ' live' : '') + (done ? ' is-done' : '') + (prevDone(g.lanes[0][1]) ? ' after-done' : ''));
+        stack.append(head);
+        for (const [x, i] of g.lanes) stack.append(node(f, x, i, onStep, false));
+        track.append(stack);
+      }
       const next = steps[steps.length - 1]?.next;
       if (Array.isArray(next) && next.length) {
         const fork = el('div', 'sf-fork');
@@ -341,6 +421,40 @@
       rows.append(row);
     });
     root.append(rows);
+    // 层间递单：问的那层的进度环 → 办的那层的进度环，一根线从轨道左边绕过去，慢慢画过去、停一下、慢慢淡掉（和白板蛛网里一样）
+    const pairs = new Map();
+    for (const f of list) for (const t of Array.isArray(f.handoffs) ? f.handoffs : []) {
+      if (!t || t.to === f.id || !list.some(x => x.id === t.to)) continue;
+      const k = f.id + '>' + t.to, p = pairs.get(k) || { from: f.id, to: t.to, list: [] };
+      p.list.push(t); pairs.set(k, p);
+    }
+    if (pairs.size) {
+      const draw = () => {
+        if (!rows.isConnected) return;
+        const ringOf = id => rows.querySelectorAll(':scope > .sf-row')[list.findIndex(x => x.id === id)]?.querySelector('.sf-row-ring');
+        const s = svg('svg', { class: 'sf-hands', width: 1, height: rows.offsetHeight, 'aria-hidden': 'true' });
+        let k = 0;
+        for (const p of pairs.values()) {
+          const a = ringOf(p.from), b = ringOf(p.to);
+          if (!a || !b) continue;
+          const y = n => n.offsetParent === rows ? n.offsetTop + n.offsetHeight / 2 : n.closest('.sf-row').offsetTop + n.offsetTop + n.offsetHeight / 2;
+          const x = a.offsetParent === rows ? a.offsetLeft : a.closest('.sf-row').offsetLeft + a.offsetLeft;
+          const y1 = y(a), y2 = y(b), bx = -16 - 9 * (k % 3);
+          const ask = p.list.some(t => t.needsUser), run = p.list.some(t => t.status === 'running');
+          const cls = 'sf-hand ' + (ask ? 'wait' : run ? 'doing' : 'todo');
+          const d = 'M' + x + ' ' + y1 + ' C' + bx + ' ' + y1 + ' ' + bx + ' ' + y2 + ' ' + x + ' ' + y2;
+          s.append(svg('path', { d, class: cls + ' track' }));
+          const line = svg('path', { d, class: cls, pathLength: 1, style: '--d:' + k });
+          const tip = svg('title', {}); tip.textContent = p.list.map(t => t.text).filter(Boolean).join('；'); line.append(tip);
+          s.append(line, svg('circle', { class: cls + ' end', cx: x, cy: y2, r: 4, style: '--d:' + k }));
+          k++;
+        }
+        rows.querySelector(':scope > .sf-hands')?.remove();
+        rows.prepend(s);
+      };
+      requestAnimationFrame(draw);
+      if (typeof ResizeObserver === 'function') { let raf = 0; new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); }).observe(rows); }
+    }
     // the track the eye follows: once on the page, bring each floor's step on now into view
     requestAnimationFrame(() => { for (const t of root.querySelectorAll('.sf-track')) { const on = t.querySelector('.s-doing, .s-wait, .s-stuck'); if (on && on.offsetLeft + on.offsetWidth > t.clientWidth - 24) t.scrollLeft = Math.max(0, on.offsetLeft - t.clientWidth / 3); } });
     return root;

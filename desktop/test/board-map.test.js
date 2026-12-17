@@ -133,10 +133,20 @@ test('the web: the project in the middle, its floors in a ring, every step on th
   assert.ok(Math.max(...floorsR) < Math.min(...leavesR), 'the steps ring the floors');
   assert.ok(leavesR.every(r => Math.abs(r - leavesR[0]) < 1), 'all steps on one ring');
   assert.equal(lay.edges.filter(e => e.rail).length, 3, 'a thread from each step to the next, inside each floor');
-  assert.ok(lay.edges.some(e => e.web && e.ring), 'the web\'s rings are drawn');
-  assert.ok(lay.edges.filter(e => !e.web && !e.rail).every(e => e.to), 'every branch says where it goes');
+  assert.ok(!lay.edges.some(e => e.web || e.ring), 'only the shape of a web: no cobweb drawn');
+  assert.ok(lay.edges.filter(e => !e.rail).every(e => e.to), 'every branch says where it goes');
   for (const n of lay.nodes) assert.ok(n.x >= 0 && n.x + n.w <= lay.width && n.y >= 0 && n.y <= lay.height, n.id + ' is inside the board');
   assert.equal(Board.webLayout([]), null);
+  // 蜂群（「蜂群去哪了」）: the lanes leave their floor through one hub, and the running lanes' threads flow
+  const sw = floor('r', [{ name: '定方向', state: 'done' }, { name: '方案 A', state: 'doing', lane: 1 }, { name: '方案 B', state: 'doing', lane: 2 }, { name: '方案 C', state: 'done', lane: 3 }, { name: '汇总', state: 'todo' }]);
+  sw.steps.swarmLive = true; sw.steps.swarmRun = [2, 3];
+  const ws = Board.webLayout([sw, floor('s', [{ name: '检索', state: 'done' }])], { name: 'p' });
+  const hub = ws.bands.find(b => b.hub);
+  assert.ok(hub && hub.lanes === 3 && hub.live, 'one hub for the swarm');
+  const fromHub = ws.edges.filter(e => e.d.startsWith('M' + hub.cx + ' ' + hub.cy));
+  assert.equal(fromHub.length, 3, 'every lane hangs off the hub');
+  assert.equal(fromHub.filter(e => e.live).length, 2, 'the running lanes flow');
+  assert.ok(ws.edges.some(e => e.swarm && e.to === 'b:r'), 'the floor ties to its hub');
 });
 
 test('every node and branch carries a key that stays the same when a step is put in before it, so the 导图 can grow the new one', () => {

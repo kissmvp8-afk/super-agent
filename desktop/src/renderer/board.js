@@ -414,11 +414,13 @@
     return { nodes, edges, bands, rows, labels, tally, level, lanes: true, ...(narrow ? { narrow: true } : {}), width, height: y - L.rowGap + L.pad };
   }
   // A branch: a smooth S from the right edge of one node to the left edge of the next (a column map gives its own path).
-  // 蛛网（2026-12-17 用户：「白板可以做成蛛网样式的」「这样的话总图就可以完整展现出来」）: the project in the middle, its floors in a
-  // ring around it, each floor's steps along the outer ring in that floor's slice, one after another. Spokes run out from the middle to
-  // every step and the web's rings are drawn as polygons across them, like a cobweb; the threads that carry the work take their state's
-  // colour: middle → floor, floor → step, and step → next step along the ring (green once the earlier one is done).
-  const WEB = { rootW: 176, floorW: 164, leafW: 172, r1: 190, gapR: 200, per: 178, pad: 60, ring: 4, rx: 1.22, ry: 0.74 };   // an oval web: the window is wide
+  // 蛛网（2026-12-17 用户：「白板可以做成蛛网样式的」「这样的话总图就可以完整展现出来」，又说「不是让你完整的把蛛网抄下来」）: only
+  // the radial shape of a web, no drawn cobweb: the project in the middle, its floors in a ring around it, each floor's steps fanned out
+  // on the outer ring in that floor's slice, threaded one after another. The threads take their state's colour: middle → floor,
+  // floor → step, and step → next step along the ring (green once the earlier one is done).
+  // 蜂群（「蜂群去哪了」）: the steps a /swarm runs at once leave their floor through one knot, the swarm's hub — 「蜂群 2 / 3」 with a pip a
+  // lane and its crew (协 / 执 / 检) — and fan out from there to their lanes; the threads of the lanes that are running flow.
+  const WEB = { rootW: 176, floorW: 164, leafW: 172, hubW: 150, r1: 190, gapR: 210, per: 178, pad: 60, rx: 1.22, ry: 0.74 };   // an oval: the window is wide
   function webLayout(floors, root = {}, opts = {}) {
     const list = inFocus((floors || []).filter(f => f && f.id && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length), opts.focus).slice(0, MAX_MAP_FLOORS);
     if (!list.length) return null;
@@ -427,51 +429,82 @@
     const r1 = WEB.r1, r2 = Math.max(r1 + WEB.gapR, (total * WEB.per) / (2 * Math.PI));
     const half = r2 * WEB.rx + WEB.leafW / 2 + WEB.pad, cx = half, cy = r2 * WEB.ry + 60 + WEB.pad + (list.length === 1 ? 50 : 0);
     const at = (r, a) => [cx + r * WEB.rx * Math.cos(a), cy + r * WEB.ry * Math.sin(a)];
-    const nodes = [], edges = [], spokes = [];
+    const nodes = [], edges = [], bands = [];
     // each floor a slice of the circle as wide as its steps (a floor with one step still gets a fair slice), starting at the top
     const share = stepsOf.map(x => Math.max(x.length, 1.6));
     const sum = share.reduce((a, b) => a + b, 0);
-    // one floor: it takes the middle (the project sits above the web, its thread down between the first and the last step), its steps go round from the top
+    // one floor: it takes the middle (the project sits above it, its thread down to the floor), its steps go round from the top
     const solo = list.length === 1;
     let a0 = solo ? -Math.PI / 2 : -Math.PI / 2 - (share[0] / sum) * Math.PI;
     list.forEach((f, k) => {
       const steps = stepsOf[k], span = (share[k] / sum) * 2 * Math.PI, mid = a0 + span / 2;
       const [fx, fy] = solo ? [cx, cy] : at(r1, mid), state = toneOf(f.steps.steps);
+      const angle = i => a0 + ((i + 0.5) / steps.length) * span;
+      const lanes = steps.map((st, i) => (st.lane > 0 ? i : -1)).filter(i => i >= 0);
+      const live = Boolean(f.steps.swarmLive);
       nodes.push({ id: 'f:' + f.id, key: 'f:' + f.id, parent: 'root', kind: 'floor', x: fx - WEB.floorW / 2, y: fy, w: WEB.floorW, state, floor: f,
-        done: f.steps.steps.filter(s => s.state === 'done').length, total: f.steps.steps.length });
+        done: f.steps.steps.filter(s => s.state === 'done').length, total: f.steps.steps.length, ...(lanes.length > 1 ? { swarm: lanes.length } : {}) });
       if (!solo) edges.push({ d: 'M' + cx + ' ' + cy + ' L' + fx + ' ' + fy, state, trunk: true, to: 'f:' + f.id });
+      // the swarm's hub: between the floor and its lanes, at their middle angle
+      let hub = null;
+      if (lanes.length > 1) {
+        const ha = lanes.reduce((s, i) => s + angle(i), 0) / lanes.length;
+        const [hx, hy] = solo ? at(r2 * 0.5, ha) : at((r1 + r2) / 2, (mid + ha) / 2);
+        const laneStates = lanes.map(i => (STATE[steps[i].state] ? steps[i].state : 'todo'));
+        hub = { x: hx, y: hy, state: toneOf(lanes.map(i => steps[i])) };
+        bands.push({ id: 'b:' + f.id, hub: true, x: hx - WEB.hubW / 2, y: hy, w: WEB.hubW, cx: hx, cy: hy, lanes: lanes.length, live, floor: f,
+          scope: f.steps.swarmScope || '', run: f.steps.swarmRun || null, done: Boolean(f.steps.swarmDone) || laneStates.every(s => s === 'done'),
+          roles: Array.isArray(f.steps.swarmRoles) ? f.steps.swarmRoles : [] });
+        edges.push({ d: 'M' + fx + ' ' + fy + ' L' + hx + ' ' + hy, state: hub.state, swarm: true, live: live && laneStates.includes('doing'), to: 'b:' + f.id });
+      }
       let prev = null;
       steps.forEach((st, i) => {
-        const a = a0 + ((i + 0.5) / steps.length) * span, [lx, ly] = at(r2, a), ls = STATE[st.state] ? st.state : 'todo';
+        const a = angle(i), [lx, ly] = at(r2, a), ls = STATE[st.state] ? st.state : 'todo';
         const lkey = 'f:' + f.id + '|' + (st.part || st.name);
         nodes.push({ id: 'l:' + f.id + ':' + i, key: lkey, parent: 'f:' + f.id, kind: 'leaf', x: lx - WEB.leafW / 2, y: ly, w: WEB.leafW, state: ls, step: st, floor: f,
           ...(st.lane > 0 ? { lane: st.lane } : {}) });
-        spokes.push(a);
-        // floor → step: bowed along the floor's direction, so the slice reads as one fan
-        const [qx, qy] = solo ? at(r2 / 2, a) : at((r1 + r2) / 2, (mid + a) / 2);
-        edges.push({ d: 'M' + fx + ' ' + fy + ' Q' + qx + ' ' + qy + ' ' + lx + ' ' + ly, state: ls, to: lkey, ...(st.lane > 0 ? { swarm: true, live: Boolean(f.steps.swarmLive) && ls === 'doing' } : {}) });
+        if (hub && st.lane > 0) {   // a lane: from the swarm's hub
+          const [qx, qy] = at((Math.hypot((hub.x - cx) / WEB.rx, (hub.y - cy) / WEB.ry) + r2) / 2, a);
+          edges.push({ d: 'M' + hub.x + ' ' + hub.y + ' Q' + qx + ' ' + qy + ' ' + lx + ' ' + ly, state: ls, to: lkey, swarm: true, live: live && ls === 'doing' });
+        } else {   // floor → step: bowed along the floor's direction, so the slice reads as one fan
+          const [qx, qy] = solo ? at(r2 / 2, a) : at((r1 + r2) / 2, (mid + a) / 2);
+          edges.push({ d: 'M' + fx + ' ' + fy + ' Q' + qx + ' ' + qy + ' ' + lx + ' ' + ly, state: ls, to: lkey });
+        }
         // step → next step: a thread along the ring, in the order the work goes
         if (prev) edges.push({ d: 'M' + prev.x + ' ' + prev.y + ' A' + (r2 * WEB.rx) + ' ' + (r2 * WEB.ry) + ' 0 0 1 ' + lx + ' ' + ly, state: prev.state === 'done' ? (ls === 'todo' ? 'done' : ls === 'done' ? 'done' : ls) : 'todo', thin: true, rail: true });
         prev = { x: lx, y: ly, state: ls };
       });
-      spokes.push(a0);
       a0 += span;
     });
-    // the web itself: spokes from the middle past the outer ring, and rings drawn as polygons across the spokes
-    const angles = [...new Set(spokes.map(a => Math.round(a * 1000) / 1000))].sort((a, b) => a - b);
-    const reach = r2 + 46;
-    for (const a of angles) { const [x, y] = at(reach, a); edges.push({ d: 'M' + cx + ' ' + cy + ' L' + x + ' ' + y, state: 'todo', web: true }); }
-    for (let k = 1; k <= WEB.ring; k++) {
-      const r = (reach * k) / WEB.ring;
-      const pts = angles.map(a => at(r, a));
-      edges.push({ d: 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L') + ' Z', state: 'todo', web: true, ring: k });
+    // 层间递单: a thread from the floor that asked to the floor that does it, along the ring the floors sit on (inside the fans of
+    // steps, outside the project's trunks, so it never crosses a step); several between one pair are one thread. It draws
+    // itself slowly from the asking floor, stays a moment and fades (board-float.css), over and over while the handoff is open.
+    const where = new Map(nodes.filter(n => n.kind === 'floor').map(n => [n.floor.id, n]));
+    const pairs = new Map();
+    for (const f of list) for (const t of Array.isArray(f.handoffs) ? f.handoffs : []) {
+      if (!t || !where.has(t.to) || t.to === f.id) continue;
+      const k = f.id + '>' + t.to, p = pairs.get(k) || { from: f.id, to: t.to, list: [] };
+      p.list.push(t); pairs.set(k, p);
+    }
+    let h = 0;
+    for (const p of pairs.values()) {
+      const a = where.get(p.from), b = where.get(p.to);
+      const [ax, ay] = [a.x + a.w / 2, a.y], [bx, by] = [b.x + b.w / 2, b.y];
+      const ta = Math.atan2((ay - cy) / WEB.ry, (ax - cx) / WEB.rx), tb = Math.atan2((by - cy) / WEB.ry, (bx - cx) / WEB.rx);
+      let d = tb - ta; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+      // along the floors' own orbit, the short way round; a second thread sits a little flatter so the two never lie on each other
+      const k = 1 + 0.08 * (h % 4), sweep = d > 0 ? 1 : 0;
+      const ask = p.list.some(t => t.needsUser), run = p.list.some(t => t.status === 'running');
+      edges.push({ d: 'M' + ax + ' ' + ay + ' A' + (r1 * WEB.rx * k).toFixed(1) + ' ' + (r1 * WEB.ry * k).toFixed(1) + ' 0 0 ' + sweep + ' ' + bx + ' ' + by,
+        state: ask ? 'wait' : run ? 'doing' : 'todo', hand: true, n: p.list.length, delay: h, ends: [ax, ay, bx, by],
+        from: p.from, to: 'f:' + p.to, tip: p.list.map(t => t.text).filter(Boolean).join('；') });
+      h++;
     }
     const all = list.flatMap(f => f.steps.steps);
-    const ry = solo ? WEB.pad / 2 + 24 : cy;   // one floor: the project's plate above the web, a thread down to its floor
+    const ry = solo ? WEB.pad / 2 + 24 : cy;   // one floor: the project's plate above it, a thread down to its floor
     if (solo) edges.push({ d: 'M' + cx + ' ' + ry + ' L' + cx + ' ' + cy, state: toneOf(all), trunk: true, to: 'f:' + list[0].id });
     nodes.unshift({ id: 'root', key: 'root', kind: 'root', x: cx - WEB.rootW / 2, y: ry, w: WEB.rootW, state: toneOf(all), root });
-    edges.sort((a, b) => (b.web ? 1 : 0) - (a.web ? 1 : 0));   // the web first, under the threads
-    return { nodes, edges, bands: [], web: true, center: [cx, cy], width: half * 2, height: cy + r2 * WEB.ry + 60 + WEB.pad };
+    return { nodes, edges, bands, web: true, center: [cx, cy], width: half * 2, height: cy + r2 * WEB.ry + 60 + WEB.pad };
   }
   const curve = e => { if (e.d) return e.d; const k = (e.x2 - e.x1) / 2; return 'M' + e.x1 + ' ' + e.y1 + ' C' + (e.x1 + k) + ' ' + e.y1 + ',' + (e.x2 - k) + ' ' + e.y2 + ',' + e.x2 + ' ' + e.y2; };
 
@@ -698,7 +731,23 @@
         const path = document.createElementNS(NS, 'path');
         path.setAttribute('d', curve(e));
         if (e.to) path.dataset.to = e.to;
-        path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : '') + (e.web ? ' web' : '') + (e.ring ? ' ring-' + e.ring : ''));
+        path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : '') + (e.hand ? ' hand' : ''));
+        if (e.hand) {   // 递单: a faint track under it, the thread that draws itself on top; its length counted as 1 so the CSS can draw it
+          const track = path.cloneNode();
+          track.setAttribute('class', 'wb-edge hand-track ' + e.state);
+          svg.append(track);
+          path.setAttribute('pathLength', '1');
+          path.style.setProperty('--d', String(e.delay || 0));
+          if (e.tip) { const t = document.createElementNS(NS, 'title'); t.textContent = e.tip; path.append(t); }
+          for (const end of [0, 1]) {   // the asking floor's end and the receiving end: a small dot each, the receiving one lands when the thread arrives
+            if (!Array.isArray(e.ends)) break;
+            const c = document.createElementNS(NS, 'circle');
+            c.setAttribute('cx', String(e.ends[end * 2])); c.setAttribute('cy', String(e.ends[end * 2 + 1])); c.setAttribute('r', end ? '4.5' : '3.5');
+            c.setAttribute('class', 'wb-hand-end ' + (end ? 'to ' : 'from ') + e.state);
+            c.style.setProperty('--d', String(e.delay || 0));
+            svg.append(c);
+          }
+        }
         svg.append(path);
       }
       for (const r of lay.rows || []) {   // 泳道：每层一行，底下一条浅色的道
@@ -714,6 +763,7 @@
         box.append(z);
       }
       for (const band of lay.bands || []) {   // behind the lines and the nodes
+        if (band.hub) continue;   // 蛛网里蜂群的结：画在线上面，见 swarmHub
         const z = el('div', 'wb-band' + (band.live ? ' live' : ''));
         z.dataset.floor = 'f:' + band.floor.id;
         z.style.left = band.x + 'px'; z.style.top = band.y + 'px'; z.style.width = band.w + 'px'; z.style.height = band.h + 'px';
@@ -750,10 +800,36 @@
         box.append(z);
       }
       box.append(svg);
+      for (const band of lay.bands || []) if (band.hub) box.append(swarmHub(band));
       for (const n of lay.nodes) box.append(mapNode(n));
       box._width = lay.width;
       box._layout = lay;
       return box;
+    }
+    // 蛛网里一个蜂群的结：⬢ + 一路一颗珠（亮着的在跑）+ 「2 / 3」，下面一排分工头像；点它打开这一层的步骤树
+    function swarmHub(band) {
+      const [on, cap] = band.run || [0, 0];
+      const lanes = band.floor.steps.steps.filter(s => s.lane > 0);
+      const running = band.live ? (cap ? on : lanes.filter(s => s.state === 'doing').length) : 0;
+      const z = el('button', 'wb-hub' + (band.live && running ? ' live' : '') + (band.done && !band.live ? ' done' : ''));
+      z.type = 'button';
+      z.dataset.floor = 'f:' + band.floor.id;
+      z.style.left = band.x + 'px'; z.style.top = band.y + 'px'; z.style.width = band.w + 'px';
+      const top = el('span', 'wb-hub-top');
+      const pips = el('span', 'wb-hub-pips');
+      const n = Math.min(Math.max(cap, lanes.length), 8);
+      for (let i = 0; i < n; i++) {
+        const st = lanes[i];
+        pips.append(el('i', band.live ? (i < running ? 'on' : st && st.state === 'done' ? 'ok' : '') : st && st.state === 'done' ? 'ok' : ''));
+      }
+      top.append(el('span', 'wb-hub-glyph', '⬢'), pips, el('b', 'wb-hub-num', band.done && !band.live ? '✓' : band.live ? running + '/' + (cap || lanes.length) : String(lanes.length)));
+      z.append(top);
+      const crew = teamOf(band.floor);
+      if (crew.length) { const row = el('span', 'wb-hub-crew'); for (const m of crew.slice(0, 7)) row.append(avatar(m)); z.append(row); }
+      z.title = bandTag(band);
+      z.setAttribute('aria-label', bandTag(band));
+      z.addEventListener('click', ev => { ev.stopPropagation(); const node = host.querySelector('.wb-node[data-node="f:' + band.floor.id + '"]'); node?.click(); });
+      return z;
     }
     // the four numbers on top: what the whole project is at, before reading a single card
     function tallyStrip(lay) {
@@ -1022,8 +1098,7 @@
           if (acts.childElementCount) box.append(acts);
           body.append(box);
         }
-        // the swarms' division of labour (swarm-team.js), as the floor's 详情 drew it
-        for (const [k, sw] of swarmsOf(f).entries()) { const c = teamCard(f, k, sw); if (c) body.append(c[1]); }
+        // the swarm's crew (协 / 执 / 检) sits on the swarm's own frame in the tree (step-flow.js swarmHead), not in a card of words under it
       }
       // switching segments: the new page slides in from the side of the segment it came from
       if (mode === 'switch') {
