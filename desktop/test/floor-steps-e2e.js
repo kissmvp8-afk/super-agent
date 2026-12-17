@@ -141,14 +141,13 @@ async function main() {
     // (2026-12-17) the 白板 floats now: with no side panel, 现场 keeps its own step checklist beside the chat
     // (2026-12-03) one sentence over the plan: the floor's 详情 leads with it; a step's 详情 brings its request into view in the chat
     // (2026-12-17) a floor opens its 步骤树 over the 白板: its segment picked on top, one card per step, the check turning;
-    // the 总图 segment draws every floor as a track, and a step on a track opens its floor
+    // (2026-12-17) the 总图 went into the web: the sheet grows out of the floor's pill, its segments are the floors only
     await map.locator('.wb-node.k-floor.t-survey').click();
     await map.locator('.sf-sheet .sf-seg-i.on[aria-selected="true"]', { hasText: '调研' }).waitFor();
     await map.locator('.sf-sheet .sf-card.s-doing', { hasText: '独立复核' }).waitFor();
     assert.equal(await map.locator('.sf-sheet .sf-lay > .sf-card').count(), 5, 'every step, in order');
-    await map.locator('.sf-sheet .sf-seg-i', { hasText: '总图' }).click();
-    await map.locator('.sf-sheet .sf-all .sf-row').first().waitFor();
-    await map.locator('.sf-sheet .sf-node.s-doing', { hasText: '独立复核' }).click();
+    assert.equal(await map.locator('.sf-sheet .sf-seg-i', { hasText: '总图' }).count(), 0, 'no separate 总图: the web is the overview');
+    await map.locator('.sf-sheet .sf-card.s-doing', { hasText: '独立复核' }).click();
     await map.locator('.sf-sheet .sf-sheet-step').waitFor();
     await map.locator('.sf-sheet .sf-back').click();
     await map.locator('.sf-sheet').waitFor({ state: 'detached' });

@@ -828,6 +828,7 @@
       if (crew.length) { const row = el('span', 'wb-hub-crew'); for (const m of crew.slice(0, 7)) row.append(avatar(m)); z.append(row); }
       z.title = bandTag(band);
       z.setAttribute('aria-label', bandTag(band));
+      z.addEventListener('pointerdown', ev => ev.stopPropagation());   // a click on the knot is not a pan of the board
       z.addEventListener('click', ev => { ev.stopPropagation(); const node = host.querySelector('.wb-node[data-node="f:' + band.floor.id + '"]'); node?.click(); });
       return z;
     }
@@ -852,15 +853,6 @@
       const bar = el('span', 'wb-tally-bar');
       bar.style.setProperty('--p', String(t.total ? t.done / t.total : 0));
       strip.append(bar);
-      if (window.StepFlow) {   // the numbers open the 总图 they add up
-        strip.classList.add('has-flow');
-        strip.tabIndex = 0;
-        strip.setAttribute('role', 'button');
-        strip.title = '总图';
-        strip.addEventListener('click', () => openFlow('*'));
-        strip.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFlow('*'); } });
-        strip.addEventListener('pointerdown', e => e.stopPropagation());
-      }
       return strip;
     }
     function mapNode(n) {
@@ -872,7 +864,6 @@
       if (n.kind === 'root') {
         const all = (live.floors || []).flatMap(f => f.steps?.steps || []);
         b.append(el('span', 'wb-node-name', (live.root && live.root.name) || '这个项目'), el('span', 'wb-node-sub', all.filter(s => s.state === 'done').length + ' / ' + all.length + ' 步做完'));
-        if (window.StepFlow) { b.classList.add('has-flow'); b.title = '总图'; }
       } else if (n.kind === 'floor') {
         b.append(el('span', 'wb-node-name', n.floor.name), el('span', 'wb-node-sub', (n.floor.steps.title ? n.floor.steps.title + ' · ' : '') + n.done + ' / ' + n.total));
         if (window.StepFlow) { b.classList.add('has-flow'); b.title = '步骤树'; }
@@ -1002,8 +993,10 @@
     root.addEventListener('keydown', e => { if (e.key === 'Escape' && detail.hidden && board.focus) { setFocus(null); e.stopPropagation(); } });
     function toggle(n, b) {
       // a floor opens its 步骤树 (step-flow.js): every step as a card, who did it with which model and effort, what came of it, what is next
-      if (n.kind === 'floor' && window.StepFlow) { close(); openFlow(n.floor.id); return; }
-      if (n.kind === 'root' && window.StepFlow) { close(); openFlow('*'); return; }   // the project opens the 总图: every floor, every step, on one sheet
+      // (2026-12-17 用户：「总图和蛛网图是不是重复了」「合吧」「展开的过程要自然，类似于苹果的灵动岛展开一样的流畅」) the web is the
+      // overview; a floor grows its step tree out of its own pill, in place, and shrinks back into it
+      if (n.kind === 'floor' && window.StepFlow) { close(); openFlow(n.floor.id, null, b); return; }
+      if (n.kind === 'root' && window.StepFlow) { close(); return; }
       const target = n.kind === 'fact' ? n.leaf : n.id;   // a fact opens its step's 详情 (a row of a tree opens its own)
       if (opened === target) { close(); return; }
       opened = target;
@@ -1013,21 +1006,54 @@
       const node = n.kind === 'fact' ? canvas.querySelector('.wb-map')?._layout.nodes.find(x => x.id === target) : n;
       if (node) showDetail(node, nb);
     }
-    // 步骤树 / 总图（2026-12-17）：over the 白板, its own sheet. On top a segmented control: 总图 and one segment per floor;
-    // 总图 (flowOf '*') draws every floor as a track (StepFlow.renderAll), a floor its flow (StepFlow.render) with the clicked step's 详情 under it.
+    // 步骤树（2026-12-17）：over the 白板, its own sheet, grown out of the floor's pill like the Dynamic Island (morph below).
+    // On top a segmented control, one segment per floor; under it the floor's flow (StepFlow.render) with the clicked step's 详情.
     let flowOf = null, flowStep = null, flowSheet = null, flowSeg = null;
     const flowFloors = () => (live.floors || []).filter(f => f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length)
       .map((f, i) => [f, i]).sort((a, b) => (a[0].level ?? a[1]) - (b[0].level ?? b[1]) || a[1] - b[1]).map(([f]) => f);   // in the order the work flows: 调研 → 研究 → 写作
-    function openFlow(id, step = null) {
-      const was = flowOf;
+    function openFlow(id, step = null, from = null) {
+      const was = flowOf, opening = !flowSheet;
       flowOf = id; flowStep = step;
-      paintFlow(!flowSheet ? 'open' : was === id ? false : 'switch', was);
+      paintFlow(opening ? 'open' : was === id ? false : 'switch', was);
+      if (opening && flowSheet) morph(flowSheet, from || pillOf(id), true);
+    }
+    const pillOf = id => canvas.querySelector('.wb-node.k-floor[data-node="f:' + CSS.escape(String(id)) + '"]');
+    // 灵动岛式展开：the sheet is clipped to the pill's own rounded box and opens out to the whole board on a spring (the clip
+    // and a slight scale of the content), the words fading in just behind the shape; closing runs it back into the pill
+    // of the floor on show, quicker, and the pill gives a small bounce as it takes the sheet back.
+    function morph(sheet, pill, open, done = () => {}) {
+      const M = window.Motion;
+      const box = pill && pill.isConnected && pill.getBoundingClientRect(), frame = root.getBoundingClientRect();
+      if (!M || M.calm() || !box || !box.width || !frame.width) { done(); return; }
+      const t = Math.max(0, box.top - frame.top), l = Math.max(0, box.left - frame.left);
+      const r = Math.max(0, frame.right - box.right), b = Math.max(0, frame.bottom - box.bottom);
+      const corner = parseFloat(getComputedStyle(root).borderTopLeftRadius) || 14;
+      const small = 'inset(' + t + 'px ' + r + 'px ' + b + 'px ' + l + 'px round ' + box.height / 2 + 'px)', big = 'inset(0px 0px 0px 0px round ' + corner + 'px)';
+      const origin = (l + box.width / 2) + 'px ' + (t + box.height / 2) + 'px';
+      sheet.classList.add('is-morph');
+      const shape = sheet.animate(open ? [{ clipPath: small }, { clipPath: big }] : [{ clipPath: big }, { clipPath: small }],
+        { duration: M.ms(open ? 'slow' : 'exit', open ? 1.7 : 1.3), easing: M.ease(open ? 'spring' : 'in'), fill: 'both' });
+      const kids = [...sheet.children];
+      for (const k of kids) {
+        k.style.transformOrigin = origin;
+        k.animate(open ? [{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }] : [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.94)' }],
+          { duration: M.ms(open ? 'slow' : 'exit'), delay: open ? M.ms('fast', 0.5) : 0, easing: M.ease(open ? 'spring' : 'in'), fill: 'both' });
+      }
+      shape.finished.then(() => {
+        sheet.style.animation = 'none';   // or the sheet's own rise would replay once the morph class goes
+        sheet.classList.remove('is-morph');
+        if (open) { shape.cancel(); for (const k of kids) k.getAnimations().forEach(a => a.cancel()); }
+        else pill.animate([{ transform: 'translateY(-50%) scale(1.08)' }, { transform: 'translateY(-50%) scale(1)' }], { duration: M.ms('slow'), easing: M.ease('spring') });
+        done();
+      }, done);
     }
     function closeFlow() {
-      const sheet = flowSheet;
+      const sheet = flowSheet, id = flowOf;
       flowOf = null; flowStep = null; flowSheet = null; flowSeg = null;
       if (!sheet) return;
-      if (window.Motion && !window.Motion.calm()) { sheet.classList.add('leaving'); setTimeout(() => sheet.remove(), window.Motion.ms('exit')); } else sheet.remove();
+      const pill = pillOf(id);
+      if (pill && window.Motion && !window.Motion.calm()) morph(sheet, pill, false, () => sheet.remove());
+      else if (window.Motion && !window.Motion.calm()) { sheet.classList.add('leaving'); setTimeout(() => sheet.remove(), window.Motion.ms('exit')); } else sheet.remove();
       root.focus({ preventScroll: true });
     }
     // the segmented control: one thumb that slides (clip-path, so its pill ends never stretch) under the segment picked
@@ -1037,7 +1063,7 @@
       const thumb = el('span', 'sf-seg-thumb');
       thumb.setAttribute('aria-hidden', 'true');
       seg.append(thumb);
-      for (const [id, word] of [['*', '总图'], ...list.map(f => [f.id, f.name])]) {
+      for (const [id, word] of list.map(f => [f.id, f.name])) {
         const b = el('button', 'sf-seg-i' + (id === flowOf ? ' on' : ''), word);
         b.type = 'button';
         b.dataset.id = id;
@@ -1057,9 +1083,9 @@
       thumb.style.clipPath = at(on);
     }
     function paintFlow(mode = false, from = null) {
-      const all = flowOf === '*', list = flowFloors();
-      const f = all ? null : list.find(x => x.id === flowOf);
-      if (all ? !list.length : !f) { if (flowSheet) closeFlow(); return; }
+      const list = flowFloors();
+      const f = list.find(x => x.id === flowOf);
+      if (!f) { if (flowSheet) closeFlow(); return; }
       const sheet = flowSheet || el('div', 'sf-sheet');
       if (!flowSheet) {
         sheet.setAttribute('role', 'dialog');
@@ -1069,7 +1095,7 @@
         flowSheet = sheet;
       }
       if (root.scrollLeft || root.scrollTop) root.scrollTo(0, 0);   // a focus may have nudged the board; the sheet covers it at 0, 0
-      sheet.setAttribute('aria-label', all ? '总图' : f.name + ' 的步骤树');
+      sheet.setAttribute('aria-label', f.name + ' 的步骤树');
       const scroll = sheet.querySelector('.sf-sheet-body')?.scrollTop || 0;
       const head = el('header', 'sf-sheet-head');
       const back = el('button', 'sf-back');
@@ -1081,9 +1107,7 @@
       const seg = segmented(list);
       head.append(seg, back);
       const body = el('div', 'sf-sheet-body');
-      if (all) {
-        body.append(window.StepFlow.renderAll(list, { onFloor: x => openFlow(x.id), onStep: (x, i) => openFlow(x.id, i) }));
-      } else {
+      {
         const flow = window.StepFlow.render(f, { onStep: (st, i) => { flowStep = flowStep === i ? null : i; paintFlow(); } });
         body.append(flow);
         if (Number.isInteger(flowStep) && f.steps.steps[flowStep] && window.BoardDetail) {
@@ -1102,7 +1126,7 @@
       }
       // switching segments: the new page slides in from the side of the segment it came from
       if (mode === 'switch') {
-        const ids = ['*', ...list.map(x => x.id)];
+        const ids = list.map(x => x.id);
         body.classList.add(ids.indexOf(flowOf) > ids.indexOf(from) ? 'from-right' : 'from-left');
       }
       sheet.replaceChildren(head, body);

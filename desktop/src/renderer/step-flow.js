@@ -12,9 +12,6 @@
 // 只画 floor-steps.js 给的东西，不猜：没记下模型或强度的一步就不画那一格。
 //
 //   StepFlow.render(floor, { onStep(step, index) }) -> HTMLElement  （.sf；挂到页面上以后自己量位置、画连线，窗口变宽变窄会重画）
-//   StepFlow.renderAll(floors, { onFloor(floor), onStep(floor, index) }) -> HTMLElement
-//        总图（2026-12-17 用户：「没有一个总图吗？」）：整个项目一张图，一层一条轨道，每一步一个节点，
-//        节点上就是状态环、名字、谁做 · 模型 · 强度、结果；轨道头是这一层的进度环和此刻在做的那位；轨道尾是下一步的几个方向。
 // 图上能直接读出来的就不再配字（2026-12-17 用户）：没有图例、没有「下一步的方向」标题、数字旁不写「做完/在做」，靠环的样子认；
 // 字留给 title / aria-label，读屏和悬停还在。样式是苹果风（step-flow.css）。
 //   StepFlow.runBadge(run, { small }) -> HTMLElement                 （头像 + 模型 + 强度，白板卡片和详情也用）
@@ -75,16 +72,6 @@
     s.append(svg('circle', { cx: 8, cy: 8, r: 6 }), svg('path', { d: 'M8 4.8V8l2.2 1.4' }));
     return s;
   }
-  // 进度环（苹果「活动」式）：做完的份额是一圈绿，在做的接在后面一小段蓝
-  function activity(steps, size = 34) {
-    const n = steps.length || 1, done = steps.filter(x => x.state === 'done').length, on = steps.filter(x => x.state === 'doing' || x.state === 'wait' || x.state === 'stuck').length;
-    const s = svg('svg', { class: 'sf-act', viewBox: '0 0 36 36', width: size, height: size, 'aria-hidden': 'true' });
-    s.append(svg('circle', { class: 'sf-act-track', cx: 18, cy: 18, r: 15, pathLength: 100 }));
-    if (on) s.append(svg('circle', { class: 'sf-act-on', cx: 18, cy: 18, r: 15, pathLength: 100, style: '--a:' + ((done + on) / n * 100) }));
-    if (done) s.append(svg('circle', { class: 'sf-act-done', cx: 18, cy: 18, r: 15, pathLength: 100, style: '--a:' + (done / n * 100) }));
-    return s;
-  }
-
   function ringOf(state) {
     const s = svg('svg', { class: 'sf-ring', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
     s.append(svg('circle', { class: 'sf-ring-track', cx: 12, cy: 12, r: 9.5 }));
@@ -126,7 +113,7 @@
 
   // 蜂群（2026-12-17 用户：「蜂群去哪了」「重点是可视化」）：
   //   /swarm 分出去的几路（连着的 lane 步）：在步骤树里收成一个「蜂群」框，几路上下并排，从左边一根线分出去、右边并回来；
-  //   框顶是 ⬢、一路一颗珠（蓝 = 在跑，绿 = 做完）、在跑 / 共几路，和这群的分工头像（协 / 执 / 检）。总图里同样叠成一列。
+  //   框顶是 ⬢、一路一颗珠（蓝 = 在跑，绿 = 做完）、在跑 / 共几路，和这群的分工头像（协 / 执 / 检）。
   const ROLE = { coordinator: '协', worker: '执', checker: '检' };
   function swarmHead(floor, lanes) {
     const st = floor?.steps || {};
@@ -351,114 +338,5 @@
     return root;
   }
 
-  // 总图：整个项目一张图，一层一条轨道
-  function node(f, st, i, onStep, prevDone) {
-    const state = STATE[st.state] ? st.state : 'todo';
-    const b = el('button', 'sf-node s-' + state + (prevDone ? ' after-done' : ''));
-    b.type = 'button';
-    b.style.setProperty('--k', String(i));
-    const head = el('span', 'sf-node-head');
-    head.append(ringOf(state), el('span', 'sf-node-name', st.name));
-    b.append(head);
-    if (st.run) b.append(runBadge(st.run, { small: true }));
-    const res = resultOf(st);
-    if (res && (res.classList.contains('is-bar') || res.classList.contains('is-ratio') || res.classList.contains('is-bad'))) b.append(res);
-    else if (state === 'doing' && st.progressLabel) b.append(el('span', 'sf-node-now', st.progressLabel));
-    b.title = st.name + ' · ' + STATE[state] + (st.run ? ' · ' + [st.run.ai, st.run.model, st.run.effort ? '思考强度 ' + effortWord(st.run.effort) : ''].filter(Boolean).join(' · ') : st.who ? ' · ' + st.who : '');
-    b.setAttribute('aria-label', b.title);
-    if (typeof onStep === 'function') b.addEventListener('click', () => onStep(f, i));
-    return b;
-  }
-  function renderAll(floors, { onFloor = null, onStep = null } = {}) {
-    const list = (Array.isArray(floors) ? floors : []).filter(f => f && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length);
-    const root = el('div', 'sf sf-all');
-    root.append(tallyOf(list.flatMap(f => f.steps.steps), { crewMax: 6 }));
-    const rows = el('div', 'sf-rows');
-    list.forEach((f, r) => {
-      const steps = f.steps.steps;
-      const row = el('section', 'sf-row t-' + (f.template || 'build'));
-      row.style.setProperty('--r', String(r));
-      const head = el('button', 'sf-row-head');
-      head.type = 'button';
-      const done = steps.filter(x => x.state === 'done').length;
-      const ring = el('span', 'sf-row-ring');
-      ring.append(activity(steps), el('small', null, done + '/' + steps.length));
-      const name = el('span', 'sf-row-name');
-      name.append(el('b', null, f.name));
-      const now = steps.find(x => x.state === 'wait' || x.state === 'stuck') || steps.find(x => x.state === 'doing');
-      if (now?.run) name.append(runBadge(now.run, { small: true }));
-      head.append(ring, name);
-      head.title = f.name + (f.steps.title ? ' · ' + f.steps.title : '') + ' · ' + done + '/' + steps.length;
-      if (typeof onFloor === 'function') head.addEventListener('click', () => onFloor(f));
-      const track = el('div', 'sf-track');
-      const past = Array.isArray(f.steps.past) ? f.steps.past : [];
-      if (past.length) {   // 研究层前几轮：一颗颗小珠子，过了门槛的绿
-        const beads = el('span', 'sf-beads');
-        for (const p of past) { const i = el('i', p.pass ? 'pass' : ''); i.title = '第 ' + p.n + ' 轮' + (p.title ? ' · ' + p.title : '') + (p.label ? ' · ' + p.label + ' ' + p.value : ''); beads.append(i); }
-        track.append(beads);
-      }
-      for (const g of grouped(steps)) {
-        const prevDone = k => (k ? steps[k - 1].state === 'done' : past.length > 0);
-        if (!g.lanes) { track.append(node(f, g[0], g[1], onStep, prevDone(g[1]))); continue; }
-        const lanes = g.lanes.map(([x]) => x), { head, live, done } = swarmHead(f, lanes);
-        const stack = el('div', 'sf-stack s-' + toneOf(lanes) + (live ? ' live' : '') + (done ? ' is-done' : '') + (prevDone(g.lanes[0][1]) ? ' after-done' : ''));
-        stack.append(head);
-        for (const [x, i] of g.lanes) stack.append(node(f, x, i, onStep, false));
-        track.append(stack);
-      }
-      const next = steps[steps.length - 1]?.next;
-      if (Array.isArray(next) && next.length) {
-        const fork = el('div', 'sf-fork');
-        for (const o of next.slice(0, 4)) {
-          const c = el('span', 'sf-fork-i' + (o.rec ? ' is-rec' : ''));
-          c.append(el('i'), el('span', null, o.title));
-          c.title = (o.rec ? '推荐 · ' : '') + o.title + (o.what ? '：' + o.what : '');
-          fork.append(c);
-        }
-        track.append(fork);
-      }
-      row.append(head, track);
-      rows.append(row);
-    });
-    root.append(rows);
-    // 层间递单：问的那层的进度环 → 办的那层的进度环，一根线从轨道左边绕过去，慢慢画过去、停一下、慢慢淡掉（和白板蛛网里一样）
-    const pairs = new Map();
-    for (const f of list) for (const t of Array.isArray(f.handoffs) ? f.handoffs : []) {
-      if (!t || t.to === f.id || !list.some(x => x.id === t.to)) continue;
-      const k = f.id + '>' + t.to, p = pairs.get(k) || { from: f.id, to: t.to, list: [] };
-      p.list.push(t); pairs.set(k, p);
-    }
-    if (pairs.size) {
-      const draw = () => {
-        if (!rows.isConnected) return;
-        const ringOf = id => rows.querySelectorAll(':scope > .sf-row')[list.findIndex(x => x.id === id)]?.querySelector('.sf-row-ring');
-        const s = svg('svg', { class: 'sf-hands', width: 1, height: rows.offsetHeight, 'aria-hidden': 'true' });
-        let k = 0;
-        for (const p of pairs.values()) {
-          const a = ringOf(p.from), b = ringOf(p.to);
-          if (!a || !b) continue;
-          const y = n => n.offsetParent === rows ? n.offsetTop + n.offsetHeight / 2 : n.closest('.sf-row').offsetTop + n.offsetTop + n.offsetHeight / 2;
-          const x = a.offsetParent === rows ? a.offsetLeft : a.closest('.sf-row').offsetLeft + a.offsetLeft;
-          const y1 = y(a), y2 = y(b), bx = -16 - 9 * (k % 3);
-          const ask = p.list.some(t => t.needsUser), run = p.list.some(t => t.status === 'running');
-          const cls = 'sf-hand ' + (ask ? 'wait' : run ? 'doing' : 'todo');
-          const d = 'M' + x + ' ' + y1 + ' C' + bx + ' ' + y1 + ' ' + bx + ' ' + y2 + ' ' + x + ' ' + y2;
-          s.append(svg('path', { d, class: cls + ' track' }));
-          const line = svg('path', { d, class: cls, pathLength: 1, style: '--d:' + k });
-          const tip = svg('title', {}); tip.textContent = p.list.map(t => t.text).filter(Boolean).join('；'); line.append(tip);
-          s.append(line, svg('circle', { class: cls + ' end', cx: x, cy: y2, r: 4, style: '--d:' + k }));
-          k++;
-        }
-        rows.querySelector(':scope > .sf-hands')?.remove();
-        rows.prepend(s);
-      };
-      requestAnimationFrame(draw);
-      if (typeof ResizeObserver === 'function') { let raf = 0; new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); }).observe(rows); }
-    }
-    // the track the eye follows: once on the page, bring each floor's step on now into view
-    requestAnimationFrame(() => { for (const t of root.querySelectorAll('.sf-track')) { const on = t.querySelector('.s-doing, .s-wait, .s-stuck'); if (on && on.offsetLeft + on.offsetWidth > t.clientWidth - 24) t.scrollLeft = Math.max(0, on.offsetLeft - t.clientWidth / 3); } });
-    return root;
-  }
-
-  window.StepFlow = { render, renderAll, runBadge, effortLevel, effortWord, shortModel };
+  window.StepFlow = { render, runBadge, effortLevel, effortWord, shortModel };
 })();
