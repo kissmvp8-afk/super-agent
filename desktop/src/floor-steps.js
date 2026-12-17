@@ -90,13 +90,24 @@ function aboutResearch(s) {
 // The rounds before the one on hand (步骤树 draws them ahead of its steps, so 已经做了什么 is in sight): number, title, the first
 // threshold's value and whether it passed, the best one marked. Newest last, at most 8.
 function pastRounds(s) {
-  const rounds = Array.isArray(s?.rounds) ? s.rounds.slice(0, -1).filter(r => r && r.step === 'decided') : [];
+  const all = Array.isArray(s?.rounds) ? s.rounds : [];
+  const rounds = all.slice(0, -1).filter(r => r && r.step === 'decided');
   const first = r => (Array.isArray(r.verdict) ? r.verdict.find(t => t && t.key && numOf(t.value) !== null) : null);
   return rounds.slice(-8).map(r => {
     const t = first(r);
     return { n: Number.isSafeInteger(r.n) ? r.n : 0, title: clip(r.title || r.plan?.title || '', 24), ...(t ? { label: clip(t.label || t.key, 16), value: numOf(t.value), pass: Boolean(t.pass),
-      ...(numOf(t.target) !== null ? { target: numOf(t.target) } : {}) } : {}), ...(s.best === r.n ? { best: true } : {}) };
+      ...(numOf(t.target) !== null ? { target: numOf(t.target) } : {}) } : {}), ...(s.best === r.n ? { best: true } : {}), ...pickOf(r, all[all.indexOf(r) + 1]) };
   });
+}
+// 决定史（2026-12-18 盘点「决定选完就消失」）: the options a round's conclusion gave, the one you took (the next round's plan) and the
+// one recommended; nothing when the round gave no options or the next round's plan matches none of them (it was your own idea → mine).
+function pickOf(r, next) {
+  const opts = Array.isArray(r?.conclusion?.options) ? r.conclusion.options.filter(o => o && o.title).slice(0, 4) : [];
+  if (opts.length < 2 || !next) return {};
+  const plan = String(next.plan?.title || next.title || '').trim();
+  const chosen = opts.findIndex(o => plan && (String(o.title).trim() === plan || plan.includes(String(o.title).trim())));
+  const rec = Number.isInteger(r.conclusion.recommended) && r.conclusion.recommended < opts.length ? r.conclusion.recommended : -1;
+  return { pick: { options: opts.map(o => clip(o.title, 18)), chosen, rec, ...(chosen < 0 && plan ? { own: clip(plan, 18) } : {}) } };
 }
 // What each step of a round did, from the round's own record.
 function roundFacts(id, r, s) {

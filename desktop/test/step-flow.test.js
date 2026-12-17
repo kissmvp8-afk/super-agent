@@ -73,3 +73,16 @@ test('the badge\'s words: effort levels and short model names', () => {
   assert.equal(StepFlow.shortModel('sonnet'), 'Sonnet');
   assert.equal(StepFlow.shortModel(''), '');
 });
+
+test('决定史: a round before keeps the options its conclusion gave, the one taken (the next plan) and the one recommended', () => {
+  const s = research();
+  s.rounds[0].conclusion = { options: [{ title: '加速度前馈' }, { title: '换 MPC' }], recommended: 1 };
+  s.rounds[1].plan = { title: '加速度前馈' };
+  const out = floorSteps({ template: 'research', rooms: [{ id: 'b1', text: 'x', research: s }] });
+  assert.deepEqual(out.past[0].pick, { options: ['加速度前馈', '换 MPC'], chosen: 0, rec: 1 });
+  s.rounds[1].plan = { title: '我自己的想法' };
+  const own = floorSteps({ template: 'research', rooms: [{ id: 'b1', text: 'x', research: s }] });
+  assert.equal(own.past[0].pick.chosen, -1);
+  assert.equal(own.past[0].pick.own, '我自己的想法');
+  assert.equal(out.past[1].pick, undefined, 'a round that gave no options has no pick');
+});

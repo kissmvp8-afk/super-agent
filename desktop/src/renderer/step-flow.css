@@ -83,6 +83,16 @@
 .sf-wire.lane.lane-on { stroke: var(--sf-indigo); }
 .sf-wire.lane.live { stroke-dasharray: 6 5; }
 .sf-wire.lane.todo { stroke: color-mix(in srgb, var(--sf-indigo) 25%, transparent); }
+.sf-pick { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.sf-pick-i { min-width: 10px; height: 10px; border-radius: var(--r-pill); background: var(--sf-fill-2); }
+.sf-pick-i.rec { box-shadow: 0 0 0 1.5px var(--sf-card), 0 0 0 3px color-mix(in srgb, var(--sf-doing) 55%, transparent); }
+.sf-pick-i.on { height: auto; padding: 2px 9px; font-size: var(--fs-2xs); font-weight: 600; line-height: 1.4; color: #fff; background: var(--sf-indigo); white-space: nowrap; }
+.sf-pick-i.on.own { background: var(--sf-label); color: var(--sf-card); }
+.sf-waited-box { flex: none; display: inline-grid; width: 22px; height: 22px; cursor: help; }
+.sf-waited { width: 22px; height: 22px; rotate: -90deg; overflow: visible; }
+.sf-waited circle { fill: none; stroke-width: 3; stroke-linecap: round; }
+.sf-waited-track { stroke: color-mix(in srgb, var(--sf-wait) 18%, transparent); }
+.sf-waited-fill { stroke: var(--sf-wait); stroke-dasharray: var(--w) 100; }
 .sf-rec { flex: none; color: var(--sf-doing); font-size: var(--fs-s); line-height: 1; }
 
 /* on now: a soft blue halo that breathes (its opacity only) */
@@ -195,6 +205,8 @@
 
 /* 过渡（2026-12-17 用户：每一处转换都要有动效过渡；苹果式：弹簧落定，进来慢出去快） */
 @media (prefers-reduced-motion: no-preference) {
+  .sf-waited-fill { animation: sf-ring var(--motion-draw, 700ms) var(--ease-out) both; animation-delay: calc(4 * var(--stagger)); }
+  .sf-pick-i.on { animation: sf-in var(--motion-slow) var(--ease-spring) both; animation-delay: calc(5 * var(--stagger)); }
   .sf-wire.lane.live { animation: sf-lane-flow var(--motion-flow) linear infinite; }
   @keyframes sf-lane-flow { to { stroke-dashoffset: -22; } }
   .sf-card { transition: translate var(--motion-base) var(--ease-spring), scale var(--motion-slow) var(--ease-spring), box-shadow var(--motion-base) var(--ease), background-color var(--motion-fast) var(--ease);

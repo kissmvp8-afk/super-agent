@@ -145,6 +145,30 @@
   }
   const toneOf = list => (list.some(x => x.state === 'stuck') ? 'stuck' : list.some(x => x.state === 'wait') ? 'wait' : list.some(x => x.state === 'doing') ? 'doing' : list.every(x => x.state === 'done') ? 'done' : 'todo');
 
+  // 决定史：这一轮结论给的几个方向，一个方向一颗小胶囊；你选的那颗实心、带名字，推荐的那颗外面一圈；自己出的主意另起一颗
+  function pickRow(p) {
+    const row = el('div', 'sf-pick');
+    p.options.forEach((o, i) => {
+      const on = i === p.chosen;
+      const b = el('span', 'sf-pick-i' + (on ? ' on' : '') + (i === p.rec ? ' rec' : ''), on ? o : '');
+      b.title = (on ? '你选了：' : '') + o + (i === p.rec ? '（推荐）' : '');
+      row.append(b);
+    });
+    if (p.own) { const b = el('span', 'sf-pick-i on own', p.own); b.title = '你自己的主意：' + p.own; row.append(b); }
+    row.setAttribute('aria-label', '这一轮的决定：' + (p.chosen >= 0 ? p.options[p.chosen] : p.own || '') + (p.chosen === p.rec ? '（照推荐）' : ''));
+    return row;
+  }
+  // 等你多久：等你的那一步，状态环外面再一圈，一天走满；时长在 title 里
+  function waitRing(since) {
+    const h = Math.max(0, (Date.now() - since) / 3600000), share = Math.min(1, h / 24);
+    const s = svg('svg', { class: 'sf-waited', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+    s.append(svg('circle', { class: 'sf-waited-track', cx: 12, cy: 12, r: 10 }), svg('circle', { class: 'sf-waited-fill', cx: 12, cy: 12, r: 10, pathLength: 100, style: '--w:' + (share * 100).toFixed(1) }));
+    const box = el('span', 'sf-waited-box');
+    box.append(s);
+    box.title = '等你 ' + (h >= 1 ? Math.round(h) + ' 小时' : Math.max(1, Math.round(h * 60)) + ' 分钟');
+    return box;
+  }
+
   // one card per step
   function card(st, i, onStep) {
     const state = STATE[st.state] ? st.state : 'todo';
@@ -155,6 +179,7 @@
     b.style.setProperty('--k', String(i));
     const head = el('div', 'sf-head');
     head.append(ringOf(state), el('span', 'sf-name', st.name));
+    if ((state === 'wait' || state === 'stuck') && Number.isFinite(st.since)) head.append(waitRing(st.since));
     b.append(head);
     const who = el('div', 'sf-who');
     if (st.run) who.append(runBadge(st.run));
@@ -309,6 +334,7 @@
         facts: r.label ? [{ k: r.label, v: String(r.value), data: { kind: 'bars', items: [{ label: r.label, value: r.value, target: r.target, pass: r.pass }] } }] : [] };
       const c = card(fake, -1, null);
       c.classList.add('is-past');
+      if (r.pick) c.append(pickRow(r.pick));
       c.disabled = true;
       lay.append(c);
     }
