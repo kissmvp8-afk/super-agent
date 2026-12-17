@@ -201,14 +201,7 @@
 .ofloor em.work { color: var(--wait-line); }
 .ofloor em.done { color: var(--ok); }
 .ofloor .chev { width: 14px; height: 14px; color: var(--off); flex: none; }
-.ofloor.whole { background: transparent; box-shadow: none; border-style: dashed; }
-/* 楼层页的办公室入口 */
-.floor-office .to-office { display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-pill);
-  background: var(--panel); color: var(--text); box-shadow: var(--rim, none), var(--shadow-1); font-size: var(--fs-s); }
-.floor-office .to-office svg { width: 17px; height: 17px; fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.ofhint { font-size: var(--fs-s); margin: 4px 0 6px; }
-.olist { list-style: none; margin: 0; padding: 0; }
-/* 确认弹层由脚本播放进出，这里关掉原来的过渡 */
+.ofloor.whole { background: transparent; box-shadow: none; border-style: dashed; }ofhint { font-size: var(--fs-s); margin: 4px 0 6px; }/* 确认弹层由脚本播放进出，这里关掉原来的过渡 */
 .veil, .veil[hidden], .confirm, .confirm[hidden] { transition: none !important; translate: none !important; }
 .confirm { will-change: transform; backface-visibility: hidden; contain: layout paint; }
 .veil { will-change: opacity; }

@@ -401,14 +401,7 @@
 .wb-track i.wait, .wb-track i.stuck { background: var(--accent); }
 .wb-track i.lane { box-shadow: inset 0 -4px 0 color-mix(in srgb, var(--accent) 55%, transparent); }
 .wb-track-on { font-size: var(--fs-m); }
-.wb-map.lv-far .wb-node.k-floor .wb-node-swarm, .wb-map.lv-far .wb-node.k-floor .wb-node-team { display: none; }
-/* 三档切换 */
-.wb-levels { position: absolute; left: 14px; bottom: 12px; z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 999px;
-  background: color-mix(in srgb, var(--panel) 92%, transparent); box-shadow: var(--rim); }
-.wb-level { padding: 3px 12px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
-.wb-level.is-on { background: var(--ink, var(--text)); color: var(--panel); }
-.wb-level:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-@media (prefers-reduced-motion: no-preference) {
+.wb-map.lv-far .wb-node.k-floor .wb-node-swarm, .wb-map.lv-far .wb-node.k-floor .wb-node-team { display: none; }dia (prefers-reduced-motion: no-preference) {
   .wb-tally-bar::after { transition: transform var(--motion-slow, .4s) var(--ease-out, ease-out); }
   .wb-map.is-lanes .wb-node.k-leaf.c-now.doing .wb-node-dot { animation: wb-breathe var(--motion-tide) var(--ease-flow) infinite; }
   @keyframes wb-breathe { 50% { transform: scale(1.35); opacity: .6; } }

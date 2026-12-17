@@ -90,6 +90,8 @@
   background: color-mix(in srgb, var(--floor-c) 14%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--floor-c) 40%, transparent); }
 .mention-chip-glide[hidden] { display: none; }
 .mention-chip-glide.t-coord { --floor-c: var(--text); }
+.mention-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--wait); box-shadow: 0 0 0 2px color-mix(in srgb, var(--wait) 22%, transparent); }
+.mention-chip-swarm { font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; color: var(--floor-c); opacity: .85; }
 
 /* the decision card (2026-12-11 用户：照 Claude 的决定卡片；推荐也标清楚). One line per option: the option in bold, what happens
    under it; the recommended one carries 「推荐」 and the reason sits under the question; once chosen, that line keeps its tick. */
@@ -181,9 +183,7 @@
 .room-face.on:first-child { margin-left: 0; }
 .room-face.on .room-face-pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--floor-c); }
 .room-face.coord.on { padding-right: 0; background: transparent; }
-.room-face-name { font-weight: 600; color: var(--floor-c); }
-.room-face .floor-nav-x { margin-left: 0; }
-.room-face.ask::after { content: ''; position: absolute; top: -1px; left: 21px; width: 8px; height: 8px; border-radius: 50%;
+.room-face-name { font-weight: 600; color: var(--floor-c); }.room-face.ask::after { content: ''; position: absolute; top: -1px; left: 21px; width: 8px; height: 8px; border-radius: 50%;
   background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
 .room-face:hover .room-face-pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px color-mix(in srgb, var(--floor-c) 55%, transparent); }
 .room-face:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -213,7 +213,7 @@
 #project-hub .hub-stream { gap: 22px; padding-top: 6px; }
 .room-handoff { padding-left: 46px; }
 
-/* 对话 / 项目简报: two small words at the top right, not a header block */
+/* the head of the room: one small menu at the top right (2026-12-17), not a header block */
 #project-hub .hub-head { justify-content: flex-end; margin-bottom: 4px; }
 #project-hub .hub-tab { border-color: transparent; background: transparent; color: var(--muted); padding: 2px 8px; font-size: var(--fs-xs); }
 #project-hub .hub-tab.on { border-color: transparent; background: color-mix(in srgb, var(--soft) 80%, transparent); color: var(--ink-soft); }
@@ -433,12 +433,24 @@ main.staged > .chat { background: var(--panel); }
 
 /* 主线瘦身（room-fold.js，2026-12-16 参考 t3code 的活动记录）：一层连着说的过程折成一行淡字，点开就地展开；
    主线放多少由头部「全部 / 精简 / 只看结果」决定 */
-#project-hub .hub-head .hub-title-row { justify-content: space-between; width: 100%; }
-.room-fold-modes { display: inline-flex; gap: 2px; }
-.room-fold-mode { padding: 2px 8px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
-.room-fold-mode:hover { color: var(--ink-soft); }
-.room-fold-mode.on { color: var(--text); box-shadow: inset 0 -1px 0 var(--gold, var(--line)); border-radius: 0; }
-.room-fold-mode:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* (2026-12-17) one quiet word at the top right opens a small menu: 全部 / 精简 / 只看结果, then 项目简报 */
+#project-hub .hub-head { gap: 6px; position: relative; z-index: 4; padding-bottom: 0; border-bottom: 0; }
+.hub-view { position: relative; }
+.hub-view > summary { list-style: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px 2px 8px; border-radius: var(--r-pill);
+  color: var(--muted); font-size: var(--fs-xs); cursor: pointer; user-select: none; }
+.hub-view > summary::-webkit-details-marker { display: none; }
+.hub-view > summary::after { content: ''; width: 5px; height: 5px; margin: -3px 2px 0 2px; border: solid currentColor; border-width: 0 1.2px 1.2px 0; rotate: 45deg; opacity: .7; }
+.hub-view > summary:hover, .hub-view[open] > summary { color: var(--ink-soft); background: color-mix(in srgb, var(--soft) 70%, transparent); }
+.hub-view > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.hub-view-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; display: grid; min-width: 132px; padding: 5px; border-radius: var(--r-m);
+  background: var(--panel); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent), 0 14px 32px -14px rgba(30, 20, 10, .35); }
+.hub-view-menu button { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; border: 0; border-radius: var(--r-s);
+  background: transparent; color: var(--ink-soft); font: inherit; font-size: var(--fs-s); text-align: left; cursor: pointer; }
+.hub-view-menu button:hover { background: color-mix(in srgb, var(--soft) 80%, transparent); color: var(--text); }
+.hub-view-menu button.on { color: var(--text); font-weight: 600; }
+.hub-view-menu button.on::after { content: ''; width: 5px; height: 9px; margin-top: -3px; border: solid var(--accent); border-width: 0 1.5px 1.5px 0; rotate: 45deg; }
+.hub-view-sep { height: 1px; margin: 4px 6px; background: color-mix(in srgb, var(--line) 70%, transparent); }
+#project-hub .hub-back { margin-right: auto; }
 .room-fold { align-self: stretch; min-width: 0; padding-left: 39px; }
 .room-fold-line { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 3px 8px 3px 0; border: 0; background: transparent;
   color: var(--muted); font: inherit; font-size: var(--fs-xs); text-align: left; cursor: pointer; }
@@ -499,3 +511,62 @@ main.staged > .chat { background: var(--panel); }
    340px, and the chat never scrolls sideways (every long line in it already ends in …). */
 @media (max-width: 1500px) { main.staged { --stage-rail: clamp(340px, 30vw, 432px); } }
 #chat > .chat-scroll { overflow-x: hidden; }
+
+/* (2026-12-17) the requests of this project: a quiet list at the top of the room — one line each, what it is, where it is, one
+   action — instead of a stack of right-aligned cards that repeated the 白板 */
+#messages { gap: 0; margin: 0 0 14px; }
+#messages .message { align-self: stretch; max-width: none; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 14px;
+  padding: 9px 2px; border: 0; border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+#messages .message:last-child { border-bottom: 0; }
+#messages .message .text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-s); color: var(--text); }
+#messages .message .state { margin: 0; font-size: var(--fs-xs); color: var(--muted); text-align: left; white-space: nowrap; }
+#messages .message .plan { margin: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 10px; justify-content: flex-end; }
+#messages .message .plan button { min-height: 0; padding: 3px 10px; font-size: var(--fs-xs); }
+#messages .message .plan .link { font-size: var(--fs-xs); white-space: nowrap; }
+
+/* ---- 过渡（2026-12-17 用户：每一处转换都要有动效过渡）----------------------------------------------------------------
+   这次减法里新出现的切换，各给一个和全站同一套变量的过渡：菜单开合、对话 ↔ 项目简报、需求条进出、@ 签上的点和路数、「回到对话」。 */
+@media (prefers-reduced-motion: no-preference) {
+  .hub-view > summary { transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease); }
+  .hub-view > summary::after { transition: rotate var(--motion-base) var(--ease-spring), translate var(--motion-base) var(--ease-spring); }
+  .hub-view[open] > summary::after { rotate: 225deg; translate: 0 3px; }
+  .hub-view[open] > .hub-view-menu { animation: hub-menu-in var(--motion-base) var(--ease-spring) both; transform-origin: top right; }
+  .hub-view.kept > .hub-view-menu, .hub-view.kept > .hub-view-menu > *, .hub-view.kept .hub-view-menu button.on::after { animation: none; }
+  .hub-view-menu > * { animation: hub-menu-row var(--motion-base) var(--ease-out) both; }
+  .hub-view-menu > :nth-child(2) { animation-delay: var(--stagger); }
+  .hub-view-menu > :nth-child(3) { animation-delay: calc(var(--stagger) * 2); }
+  .hub-view-menu > :nth-child(n+4) { animation-delay: calc(var(--stagger) * 3); }
+  .hub-view-menu button { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
+  .hub-view-menu button.on::after { animation: hub-tick var(--motion-base) var(--ease-spring) both; }
+  .hub-view > summary.swap { animation: hub-word-in var(--motion-base) var(--ease-out) both; }
+  #project-hub .hub-back { animation: hub-back-in var(--motion-base) var(--ease-spring) both; }
+  #project-hub .tab-in { animation: hub-page-in var(--motion-slow) var(--ease-out) both; }
+  #messages .message.fresh { animation: req-in var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--k, 0) * var(--stagger)); }
+  #messages .message.leaving { animation: req-out var(--motion-exit) var(--ease-in) both; }
+  .mention-chip-dot { animation: chip-dot-in var(--motion-base) var(--ease-spring) both, room-breathe var(--motion-tide) var(--ease-flow) var(--motion-base) infinite; }
+  .mention-chip-swarm { animation: chip-dot-in var(--motion-base) var(--ease-spring) both; }
+}
+@keyframes hub-menu-in { from { opacity: 0; scale: .94; translate: 0 -4px; } }
+@keyframes hub-menu-row { from { opacity: 0; translate: 0 -3px; } }
+@keyframes hub-tick { from { opacity: 0; scale: .4; } }
+@keyframes hub-word-in { from { opacity: 0; translate: 0 4px; filter: blur(2px); } }
+@keyframes hub-back-in { from { opacity: 0; translate: 6px 0; } }
+@keyframes hub-page-in { from { opacity: 0; translate: 0 8px; } }
+@keyframes req-in { from { opacity: 0; translate: 0 6px; } }
+@keyframes req-out { to { opacity: 0; translate: 0 -4px; } }
+@keyframes chip-dot-in { from { opacity: 0; scale: 0; } }
+
+/* 响应（2026-12-17 用户：每一处交互都要有相对的响应）：新出现的可点处，悬停、按下、键盘聚焦各有回应 */
+.hub-view > summary:active { scale: .96; transition-duration: var(--motion-press); }
+.hub-view-menu button:active { scale: .98; background: color-mix(in srgb, var(--soft) 100%, transparent); }
+.hub-view-menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+#messages .message:hover { background: color-mix(in srgb, var(--soft) 45%, transparent); }
+#messages .message:hover .text { color: var(--text); }
+#messages .message .plan button:focus-visible, #project-hub .hub-back:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.mention-chip:active .mention-chip-badge { scale: .9; }
+@media (prefers-reduced-motion: no-preference) {
+  .hub-view > summary { transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .mention-chip-badge { transition: scale var(--motion-base) var(--ease-spring); }
+  #messages .message .plan button:hover { translate: 0 -1px; }
+}

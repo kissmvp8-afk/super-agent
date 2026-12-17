@@ -145,3 +145,13 @@
   .isle { position: static; translate: none; margin-left: auto; max-width: none; }
   .isle .attention-pop { left: auto; right: 12px; translate: none; top: calc(100% + 6px); position: fixed; }
 }
+
+/* 过渡（2026-12-17）：胶囊里的「做完这一步就停」现在会出现又消失，整颗胶囊也会在没事可说时收起：出现和收起都要有过渡 */
+@media (prefers-reduced-motion: no-preference) {
+  .isle { transition: opacity var(--motion-base) var(--ease), scale var(--motion-base) var(--isle-spring), display var(--motion-base) allow-discrete; }
+  .isle[hidden] { display: none; opacity: 0; scale: .9; }
+  @starting-style { .isle:not([hidden]) { opacity: 0; scale: .9; } }
+  .isle > .chip.working { transition: opacity var(--motion-base) var(--ease), max-width var(--motion-slow) var(--isle-spring), display var(--motion-base) allow-discrete; }
+  .isle > .chip.working[hidden] { display: none; opacity: 0; max-width: 0; }
+  @starting-style { .isle > .chip.working:not([hidden]) { opacity: 0; max-width: 0; } }
+}

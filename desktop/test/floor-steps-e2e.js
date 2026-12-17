@@ -88,7 +88,7 @@ async function main() {
     await page.locator('.fl-add input').first().waitFor();
     await page.getByRole('button', { name: '查看三层安排' }).click();
     await page.getByRole('button', { name: '确认并从调研开始' }).click();
-    await page.locator('#floor-nav .room-face.t-writing').waitFor();
+    await page.locator('#mention-chips .mention-chip.t-writing').waitFor();
     await page.waitForTimeout(1500);
     // picking a floor that is already picked unpicks it (the survey floor is picked when the topic is confirmed)
     // (2026-12-12) with the stage up, 现场 floats folded; open it before touching a floor
@@ -110,7 +110,7 @@ async function main() {
       await scene();
       // The stage can appear while survey finishes and fold the floating scene.
       // Its room member remains visible and invokes the same selectFloor action.
-      const face = page.locator('#floor-nav .room-face.t-' + template);
+      const face = page.locator('#mention-chips .mention-chip.t-' + template);
       if ((await face.getAttribute('aria-pressed') === 'true') !== on) await face.click();
       // (2026-12-15) the 白板 map is the main area's first view once a floor has steps, so 现场 floats over the step dock: fold it again
       await page.waitForTimeout(600);

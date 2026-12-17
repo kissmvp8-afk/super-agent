@@ -200,7 +200,7 @@ async function main() {
       await page.locator('#outline-back').click();
       await root.locator('.progress-row').filter({ hasText: '等你拍板' }).getByText('查看楼层').click();
       await expect(root).toBeHidden();
-      await expect(page.locator('#floor-nav')).toContainText('研究');
+      await expect(page.locator('#mention-chips')).toContainText('研究');
       assert.deepEqual(errors, []);
       console.log(
         'PASS · Chromium ' +

@@ -16,13 +16,13 @@
 
 | 界面叫法 | 含义 | 主要代码 |
 | --- | --- | --- |
-| 小区 | 所有项目画成的首页：上半屏天际线（每个项目一栋楼，亮灯=在干活，铃铛=等你），下半屏「等你拿主意」扇形手牌（点开翻面、选项扇开）和「正在干活」（2026-12-13） | `renderer/home-sky.js/.css`（牌来自 `pending-cards.js` 的 `homeCards`，经 `projects:list` 的 `district.cards`）、`desktop/src/neighborhood.js`（简报投影）、`renderer/neighborhood.js`、`renderer/city-*.js`、`attention.js`（「待你处理」列表）、`pending-cards.js`（总管对话里把待你处理列成带推荐的卡片）、`card-push.js`（新的待你处理一出现就单独发一张卡片） |
+| 小区 | 所有项目画成的首页：上半屏天际线（每个项目一栋楼，亮灯=在干活，铃铛=等你），下半屏「等你拿主意」扇形手牌（点开翻面、选项扇开）；2026-12-17 起首页不再有「正在干活」卡片、走马灯和旧 3D 小区入口（谁在干活看天际线亮灯和左栏） | `renderer/home-sky.js/.css`（牌来自 `pending-cards.js` 的 `homeCards`，经 `projects:list` 的 `district.cards`）、`desktop/src/neighborhood.js`（简报投影）、`renderer/neighborhood.js`、`renderer/city-*.js`、`attention.js`（「待你处理」列表）、`pending-cards.js`（总管对话里把待你处理列成带推荐的卡片）、`card-push.js`（新的待你处理一出现就单独发一张卡片） |
 | 对话附件 | 首页、项目与楼层对话拖入文件或照片 | `attachments.js`（校验、私有存储、AI 临时副本）、`attachment-types.js`（两端共用限制）、`renderer/chat-attachments.js`（草稿与拖拽）；接线见 `docs/desktop-chat-attachments.md` |
 | 小区总管 | 首页的助手，把零碎想法问清楚后变成项目 | `idea-inbox.js`（灵感卡）、`idea-guide.js`、`guide-experts.js`、`idea-actions.js`；`main.js` 约 2080–2120 行（`ideas:card`、`assistant:ask`） |
 | 楼 / 项目 | 一个项目文件夹 | `project-store.js`（项目常驻上下文、MEMORY.md 上限、总管对话，存在 `<userData>/projects-coord.json`）、`main.js` 的 `projects:list`/`project:switch`/`project:hub` |
 | 项目总管 | 每个项目一位，开机简报、分轻重、分派 | `coordinator.js`（分桶、通知策略、三分支 triage prompt + JSON 解析）、`assistant-intents.js`（一句话代替按钮）、`request-split.js`（一句话里几件事、各放哪类层；调研/研究/写作关键词与先后顺序只在这里定义，AI 不在时兜底）、`main.js` 约 3097–3700 行（`coordinator:send`、`assistant:prep`/`assistant:act`） |
 | 层 | 楼里的一段工作（build / research / survey / writing / ops） | `floors.js`、`floor-actions.js`（`floors:*`、`research:*`、`machines:*` 全部 IPC）、`templates.js` + `src/templates/*.json`、`super_agent/step_templates.py` + `super_agent/templates/` |
-| 项目聊天室（@ 某层） | 一个项目一条对话：总管、各层的话、层间递单都在里面；句首 @ 某层就交给那层。头部是成员头像（`#floor-nav.room-head`），右边「现场」只展开被 @ 的层，步骤清单也在现场（2026-12-11） | `renderer/room.js/.css`（认 @、@ 选择器、决定卡片）、`renderer/app.js` 的 `renderProjectHub`/`roomFloorNode`；主线瘦身 `renderer/room-fold.js`（各层过程折成一行，全部/精简/只看结果，2026-12-16）、单聊侧栏 `app.js` 的 `renderRoomSide` |
+| 项目聊天室（@ 某层） | 一个项目一条对话：总管、各层的话、层间递单都在里面；句首 @ 某层就交给那层。成员就是输入框上方的 @ 签（`room.js` 的 `chips`，带「等你」点和蜂群路数；2026-12-17 去掉了重复的头像抬头），「全部/精简/只看结果」和「项目简报」收在右上一个小菜单（`.hub-view`） | `renderer/room.js/.css`（认 @、@ 选择器、决定卡片）、`renderer/app.js` 的 `renderProjectHub`/`roomFloorNode`；主线瘦身 `renderer/room-fold.js`（各层过程折成一行，全部/精简/只看结果，2026-12-16）、单聊侧栏 `app.js` 的 `renderRoomSide` |
 | 权限卡片 | 要你点头的事（开工范围、放进项目、退回、合并、公开、删旧版、网页上的危险操作）不再弹系统窗口，而是聊天框正上方一张「请你定夺」卡片；手机聊天室同步显示（2026-12-16） | `chat-ask.js`（主进程保管、校验真人点击、红线只在电脑上答）、`renderer/ask-card.js/.css`、`mobile/app.js` 的 `drawAsks`、`phone.js` 的 `ask-answer`；测试 `test/chat-ask.test.js`、`test/ask-card-e2e.js` |
 | 灵动岛 | 顶栏正中的墨色胶囊：正在做、待你处理、托管档位；有新的事亮一下，点「待你处理」从胶囊轮廓长成清单（2026-12-13） | `renderer/isle.js/.css`、`app.js` 的 `renderIsle`/`renderAttention` |
 | 聊天室记录与迁移 | 私有 rooms 中的一份时间线、2000 条热记录与分块归档，旧消息 ID 保留，支持历史翻页 | `room-log.js`、`renderer/room-records.js`；[迁移、回滚与入口](docs/modules/room-log/agent.md) |

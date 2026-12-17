@@ -85,3 +85,18 @@ test('watchRun: Claude through its events, the others through their printed line
   assert.deepEqual(seen, ['正在查资料：经验回放 大小', '正在查资料：SAC 温度系数']);
   assert.equal(doing.watchRun('claude'), null);   // nobody asking: nothing watched
 });
+
+test('停 by the input box: track() carries a signal that what runs inside it can read, and nothing outside it', async () => {
+  assert.equal(doing.signal(), null);
+  const stop = new AbortController();
+  let seen = null;
+  await doing.track(() => {}, async () => {
+    await Promise.resolve();
+    seen = doing.signal();
+    stop.abort();
+    assert.equal(doing.signal().aborted, true);
+  }, { signal: stop.signal });
+  assert.equal(seen, stop.signal);
+  assert.equal(doing.signal(), null);
+  await doing.track(() => {}, async () => { assert.equal(doing.signal(), null); });   // no signal given: none
+});
