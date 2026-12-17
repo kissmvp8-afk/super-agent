@@ -518,3 +518,49 @@ main.staged > .chat { background: var(--panel); }
 #messages .message .plan { margin: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 10px; justify-content: flex-end; }
 #messages .message .plan button { min-height: 0; padding: 3px 10px; font-size: var(--fs-xs); }
 #messages .message .plan .link { font-size: var(--fs-xs); white-space: nowrap; }
+
+/* ---- 过渡（2026-12-17 用户：每一处转换都要有动效过渡）----------------------------------------------------------------
+   这次减法里新出现的切换，各给一个和全站同一套变量的过渡：菜单开合、对话 ↔ 项目简报、需求条进出、@ 签上的点和路数、「回到对话」。 */
+@media (prefers-reduced-motion: no-preference) {
+  .hub-view > summary { transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease); }
+  .hub-view > summary::after { transition: rotate var(--motion-base) var(--ease-spring), translate var(--motion-base) var(--ease-spring); }
+  .hub-view[open] > summary::after { rotate: 225deg; translate: 0 3px; }
+  .hub-view[open] > .hub-view-menu { animation: hub-menu-in var(--motion-base) var(--ease-spring) both; transform-origin: top right; }
+  .hub-view.kept > .hub-view-menu, .hub-view.kept > .hub-view-menu > *, .hub-view.kept .hub-view-menu button.on::after { animation: none; }
+  .hub-view-menu > * { animation: hub-menu-row var(--motion-base) var(--ease-out) both; }
+  .hub-view-menu > :nth-child(2) { animation-delay: var(--stagger); }
+  .hub-view-menu > :nth-child(3) { animation-delay: calc(var(--stagger) * 2); }
+  .hub-view-menu > :nth-child(n+4) { animation-delay: calc(var(--stagger) * 3); }
+  .hub-view-menu button { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
+  .hub-view-menu button.on::after { animation: hub-tick var(--motion-base) var(--ease-spring) both; }
+  .hub-view > summary.swap { animation: hub-word-in var(--motion-base) var(--ease-out) both; }
+  #project-hub .hub-back { animation: hub-back-in var(--motion-base) var(--ease-spring) both; }
+  #project-hub .tab-in { animation: hub-page-in var(--motion-slow) var(--ease-out) both; }
+  #messages .message.fresh { animation: req-in var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--k, 0) * var(--stagger)); }
+  #messages .message.leaving { animation: req-out var(--motion-exit) var(--ease-in) both; }
+  .mention-chip-dot { animation: chip-dot-in var(--motion-base) var(--ease-spring) both, room-breathe var(--motion-tide) var(--ease-flow) var(--motion-base) infinite; }
+  .mention-chip-swarm { animation: chip-dot-in var(--motion-base) var(--ease-spring) both; }
+}
+@keyframes hub-menu-in { from { opacity: 0; scale: .94; translate: 0 -4px; } }
+@keyframes hub-menu-row { from { opacity: 0; translate: 0 -3px; } }
+@keyframes hub-tick { from { opacity: 0; scale: .4; } }
+@keyframes hub-word-in { from { opacity: 0; translate: 0 4px; filter: blur(2px); } }
+@keyframes hub-back-in { from { opacity: 0; translate: 6px 0; } }
+@keyframes hub-page-in { from { opacity: 0; translate: 0 8px; } }
+@keyframes req-in { from { opacity: 0; translate: 0 6px; } }
+@keyframes req-out { to { opacity: 0; translate: 0 -4px; } }
+@keyframes chip-dot-in { from { opacity: 0; scale: 0; } }
+
+/* 响应（2026-12-17 用户：每一处交互都要有相对的响应）：新出现的可点处，悬停、按下、键盘聚焦各有回应 */
+.hub-view > summary:active { scale: .96; transition-duration: var(--motion-press); }
+.hub-view-menu button:active { scale: .98; background: color-mix(in srgb, var(--soft) 100%, transparent); }
+.hub-view-menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+#messages .message:hover { background: color-mix(in srgb, var(--soft) 45%, transparent); }
+#messages .message:hover .text { color: var(--text); }
+#messages .message .plan button:focus-visible, #project-hub .hub-back:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.mention-chip:active .mention-chip-badge { scale: .9; }
+@media (prefers-reduced-motion: no-preference) {
+  .hub-view > summary { transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .mention-chip-badge { transition: scale var(--motion-base) var(--ease-spring); }
+  #messages .message .plan button:hover { translate: 0 -1px; }
+}

@@ -449,3 +449,12 @@
   .dk-fan > .dk-opt:not(.faded):hover { z-index: 1; }
   .dk-fan > .dk-opt:hover .dk-pick:not(:disabled) { translate: 0 -6px; }
 }
+
+/* 过渡（2026-12-17）：首页那一行提示只在有事等你时出现，出现和收起都过渡；「设计稿」入口进出主区头部也一样 */
+@media (prefers-reduced-motion: no-preference) {
+  .hs-tools .home-nudge { transition: opacity var(--motion-base) var(--ease), translate var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
+  .hs-tools .home-nudge[hidden] { display: none; opacity: 0; translate: 0 -4px; }
+  @starting-style { .hs-tools .home-nudge:not([hidden]) { opacity: 0; translate: 0 6px; } }
+  .stage-head #design-entry { animation: hub-back-in var(--motion-base) var(--ease-spring) both; }
+  .hs-table { transition: grid-template-columns var(--motion-slow) var(--ease); }
+}

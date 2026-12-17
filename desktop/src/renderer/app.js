@@ -1407,6 +1407,7 @@
     ui.messages.replaceChildren(...items.map(item => {
       if (!seenMessages.has(item.id)) arrived = true;
       const li = el('li', 'message' + (seenMessages.has(item.id) ? '' : ' fresh'));
+      if (!seenMessages.has(item.id)) li.style.setProperty('--k', Math.min(8, seenMessages.size ? 0 : ui.messages.childElementCount + items.indexOf(item)));
       seenMessages.add(item.id);
       li.dataset.id = item.id;
       const o = item.outline || { versions: 0, approved: false };
@@ -2008,6 +2009,11 @@
     }
     return card;
   }
+  var hubTabShown, hubWordShown, hubViewOpen = false;   // what the room's menu showed last time: a change plays the swap (2026-12-17)
+  document.addEventListener('pointerdown', e => {
+    const open = document.querySelector('#project-hub .hub-view[open]');
+    if (open && !open.contains(e.target)) open._close?.();
+  }, true);
   // 主线瘦身：主线放多少（全部 / 精简 / 只看结果），记在本机
   var roomFoldMode = (() => { try { const v = localStorage.getItem('room.fold'); return ['all', 'brief', 'result'].includes(v) ? v : 'brief'; } catch { return 'brief'; } })();
   var roomFoldOpen = new Set();
@@ -8307,11 +8313,15 @@
     // (2026-12-17) one quiet menu instead of two rows of tabs: how much of the room to show (全部 / 精简 / 只看结果, room-fold.js) and the
     // 项目简报 page. Closed, it is a single word at the right — the mode, or 「回到对话」 on the 简报 page.
     const head = el('div', 'hub-head');
+    const tabChanged = hubTabShown !== undefined && hubTabShown !== hubTab;
+    hubTabShown = hubTab;
     const view = document.createElement('details');
     view.className = 'hub-view';
     const summary = document.createElement('summary');
     const modeWord = window.RoomFold ? window.RoomFold.LABELS[roomFoldMode] : '对话';
     summary.textContent = hubTab === 'brief' ? '项目简报' : modeWord;
+    if (hubWordShown !== undefined && hubWordShown !== summary.textContent) summary.classList.add('swap');   // the word itself changes: it slides in
+    hubWordShown = summary.textContent;
     summary.title = '聊天室显示多少，或者看项目简报';
     const menu = el('div', 'hub-view-menu');
     menu.setAttribute('role', 'menu');
@@ -8321,7 +8331,7 @@
       b.setAttribute('role', 'menuitemradio');
       b.setAttribute('aria-checked', String(on));
       if (tip) b.title = tip;
-      b.addEventListener('click', () => { view.open = false; run(); });
+      b.addEventListener('click', () => closeView(run));
       menu.append(b);
       return b;
     };
@@ -8333,6 +8343,18 @@
     else pick('hub-tab', '对话', hubTab === 'chat', '', () => { hubTab = 'chat'; renderProjectHub(); }).dataset.tab = 'chat';
     menu.append(el('span', 'hub-view-sep'));
     pick('hub-tab', '项目简报', hubTab === 'brief', '目标、约束和这个项目定下的事', () => { hubTab = 'brief'; hubError = ''; hubNote = ''; renderProjectHub(); }).dataset.tab = 'brief';
+    // closing plays the menu out (shrinks back toward the word) before the choice redraws the room
+    function closeView(then) {
+      const a = window.Motion?.animate(menu, [{ opacity: 1, scale: 1 }, { opacity: 0, scale: .96, translate: '0 -3px' }], { duration: 'exit', easing: 'in' });
+      const done = () => { hubViewOpen = false; view.open = false; then?.(); };
+      if (a) a.finished.then(done, done); else done();
+    }
+    summary.addEventListener('click', e => { if (view.open) { e.preventDefault(); closeView(); } });
+    view._close = closeView;   // a tap anywhere else closes it (one listener for the page, below)
+    view.addEventListener('keydown', e => { if (e.key === 'Escape' && view.open) { e.stopPropagation(); closeView(); summary.focus(); } });
+    // the room redraws often (new words, live progress): an open menu stays open across a redraw, without playing its entrance again
+    if (hubViewOpen) { view.open = true; view.classList.add('kept'); }
+    view.addEventListener('toggle', () => { hubViewOpen = view.open; if (!view.open) view.classList.remove('kept'); });
     view.append(summary, menu);
     head.append(view);
     if (hubTab === 'brief') {
@@ -8401,6 +8423,7 @@
         roomLast = room.length ? room[room.length - 1].key + ':' + (room[room.length - 1].ticket?.status || '') : '';
         stream.append(...pend);
       }
+      if (tabChanged) stream.classList.add('tab-in');
       nodes.push(stream);
       ui.projectHub.replaceChildren(...nodes);
       if (roomSide) renderRoomSide();
@@ -8425,7 +8448,7 @@
     }
 
     if (hubTab === 'brief') {
-      const box = el('div', 'hub-form');
+      const box = el('div', 'hub-form' + (tabChanged ? ' tab-in' : ''));
       const goalIn = document.createElement('input');
       goalIn.value = projectHub.brief.goal || '';
       goalIn.maxLength = 300;
