@@ -154,7 +154,6 @@
 #chat-scroll:has(> #empty:not([hidden])) > * { flex-shrink: 0; }
 #chat .empty:not([hidden]) { display: flex; }
 /* it goes at once with the first words (no fade that would hold its space): the box gliding down is the motion */
-#chat > .chat-scroll > .empty[hidden] { display: none; transition: none; }
 #chat .empty > p { margin: 0; }
 .empty-orn { display: flex; align-items: center; gap: 10px; }
 .empty-orn span { width: 64px; height: 1px; background: linear-gradient(90deg, transparent, var(--gold)); }
@@ -181,3 +180,70 @@ main.staged > #chat { --empty-lift: 24vh; }
   #chat .empty:not([hidden]) > :nth-child(3) { animation-delay: calc(var(--stagger) * 2); }
   #chat .empty:not([hidden]) > :nth-child(4) { animation-delay: calc(var(--stagger) * 4); }
 }
+
+/* ---------- 每一处转换都有过渡，每一处交互都有回应（2026-12-17，用户） ---------- */
+/* the seal: the accent fades in over the grey (a gradient cannot be transitioned, so it lies on a layer that fades) */
+#chat #composer #send { position: relative; isolation: isolate; overflow: hidden;
+  transition: color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease), scale var(--motion-fast) var(--ease-spring),
+    opacity var(--motion-base) var(--ease), display var(--motion-base) allow-discrete; }
+#chat #composer #send::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--accent-grad);
+  opacity: 0; transition: opacity var(--motion-base) var(--ease); }
+#chat #composer #send:not(:disabled) { background: color-mix(in srgb, var(--soft) 90%, transparent); }
+#chat #composer #send:not(:disabled)::before { opacity: 1; }
+#chat #composer #send .ico { transition: translate var(--motion-base) var(--ease-spring); }
+#chat #composer #send:not(:disabled) .ico { translate: 0 -1px; }
+#chat #composer #send:not(:disabled):hover { box-shadow: 0 6px 18px -4px color-mix(in srgb, var(--accent) 70%, transparent); scale: 1.04; }
+#chat #composer #send:not(:disabled):hover .ico { translate: 0 -2px; }
+#chat #composer #send:not(:disabled):active { scale: .9; }
+#chat #composer #send:focus-visible, .composer-stop:focus-visible, .composer-tool:focus-visible, .composer-tools .chat-file-add:focus-visible,
+.msg-acts .msg-act:focus-visible, .msg-acts .room-pin:focus-visible, .empty-say:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--gold) 70%, transparent); outline-offset: 2px; }
+@media (prefers-color-scheme: dark) { #chat #composer #send::before { background: var(--accent); } }
+
+/* seal ⇄ 停: one gives way, the other grows in; both ways */
+@starting-style { #chat #composer.busy #send, #chat #composer #send { opacity: 0; scale: .6; } }
+.composer-stop { animation: none; transition: opacity var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring),
+  box-shadow var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), display var(--motion-exit) allow-discrete; }
+.composer-stop[hidden] { display: none; opacity: 0; scale: .6; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+@starting-style { .composer-stop:not([hidden]) { opacity: 0; scale: .6; } }
+.composer-stop:not(:disabled):hover { scale: 1.06; }
+.composer-stop:not(:disabled):active { scale: .9; transition-duration: var(--motion-press); }
+.composer-stop:disabled .composer-stop-square { scale: .7; }
+.composer-stop-square { transition: scale var(--motion-base) var(--ease-spring); }
+
+/* the tools: lift a hair on hover, give on press */
+.composer-tools .chat-file-add, .composer-tool, .empty-say, .msg-acts .msg-act, .msg-acts .room-pin {
+  transition: color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease),
+    translate var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease); }
+.composer-tools .chat-file-add:hover, .composer-tool:hover, .empty-say:hover { translate: 0 -1px; }
+.composer-tools .chat-file-add:active, .composer-tool:active, .empty-say:active, .msg-acts .msg-act:active, .msg-acts .room-pin:active { scale: .94; translate: 0 0; }
+/* 已复制 / 钉上了: the word settles in gold */
+.msg-acts .msg-act.done, .msg-acts .room-pin.done { animation: act-done var(--motion-base) var(--ease-spring); }
+@keyframes act-done { from { scale: .85; } }
+
+/* the 「正在…」 line by the box opens and closes its own height instead of jumping */
+#chat #composer #composer-doing { interpolate-size: allow-keywords; overflow: hidden;
+  transition: height var(--motion-base) var(--ease), opacity var(--motion-base) var(--ease), padding var(--motion-base) var(--ease),
+    display var(--motion-base) allow-discrete; }
+#chat #composer #composer-doing[hidden] { display: none; height: 0; opacity: 0; padding: 0; transition-duration: var(--motion-exit); }
+@starting-style { #chat #composer #composer-doing:not([hidden]) { height: 0; opacity: 0; padding: 0; } }
+#chat #composer #composer-doing:not([hidden]) { animation: none; height: auto; }
+
+/* the box grows with the words, smoothly */
+#chat #composer textarea { transition: height var(--motion-fast) var(--ease); }
+/* 回车发送 hint slides in with the words */
+.composer-hint { translate: 4px 0; transition: opacity var(--motion-base) var(--ease), translate var(--motion-base) var(--ease); }
+#composer.has-text .composer-hint { translate: 0 0; }
+/* a message by the box (已停下, an error) fades in */
+#chat #composer .error:not(:empty) { animation: arrive-soft var(--motion-base) var(--ease-out); }
+/* the actions row and your slip answer a pointer */
+#project-hub .hub-msg.user { transition: box-shadow var(--motion-fast) var(--ease); }
+/* the empty room fades away without holding its place: it lifts out of the flow while it goes */
+#chat > .chat-scroll > .empty[hidden] { display: none; position: absolute; left: 0; right: 0; opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-in), display var(--motion-fast) allow-discrete; }
+/* while 停 grows in, the seal leaves from the same spot instead of pushing it aside */
+#chat #composer.busy:not(.has-text) .composer-tools { position: relative; }
+#chat #composer.busy:not(.has-text) #send { position: absolute; right: 0; opacity: 0; scale: .6; }
+/* the floors' quick suggestions wait until the room has started (the three examples speak for an empty room) */
+#chat #say-ideas { transition: translate var(--motion-float) var(--ease-spring), opacity var(--motion-base) var(--ease); }
+#chat:has(#empty:not([hidden])) #say-ideas { opacity: 0; pointer-events: none; }
