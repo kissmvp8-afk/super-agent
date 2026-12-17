@@ -112,7 +112,8 @@ main.staged > .stage .stage-head::after { --ornament-w: 44%; width: 44%; }
 
 /* ---- home: the day's headline on the centre axis --------------------------------------------------------------- */
 .hs .hs-head { left: 50%; right: auto; max-width: min(46em, 70%); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; text-align: center; }
-.hs-when { font-family: var(--font-serif); letter-spacing: .2em; text-indent: .2em; color: color-mix(in srgb, var(--gold) 72%, var(--text)); }
+/* on the sky, not on paper: the date reads in the sky's own light ink with a touch of gold (2026-12-17: it was gold-on-dusk, nearly invisible) */
+.hs-when { font-family: var(--font-serif); letter-spacing: .2em; text-indent: .2em; color: color-mix(in srgb, var(--gold) 30%, var(--hs-ink-soft)); }
 .hs .hs-title { letter-spacing: .08em; }
 .hs-sub { font-family: var(--font-serif); }
 .hs-tools { justify-content: center; }

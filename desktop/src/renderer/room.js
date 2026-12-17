@@ -52,7 +52,7 @@
     const list = [{ id: null, token: '@项目总管', label: '项目总管', level: '总', note: '不 @ 也是跟总管说' }];
     const sorted = (floors || []).filter(f => f && f.id && f.name && !f.virtual).slice().sort((a, b) => (b.level || 0) - (a.level || 0));
     for (const f of sorted) list.push({ id: f.id, token: floorToken(f), label: floorLabel(f), level: f.level ? f.level + 'F' : '层',
-      template: f.template, note: status ? status(f) : '' });
+      template: f.template, note: status ? status(f) : '', swarm: f.swarm || f.steps?.swarmView || null });
     return list;
   }
 
@@ -300,7 +300,7 @@
     const items = list() || [];
     const floors = items.filter(t => t.id);
     box.hidden = !floors.length;   // 只有总管时不用选
-    const sig = JSON.stringify(items.map(t => [t.id, t.label, t.template || '', t.note || '']));
+    const sig = JSON.stringify(items.map(t => [t.id, t.label, t.template || '', t.note || '', t.swarm ? [t.swarm.status, t.swarm.active, t.swarm.limit] : null]));
     if (box.dataset.sig !== sig) {
       box.dataset.sig = sig;
       const glide = el('span', 'mention-chip-glide');
@@ -311,6 +311,15 @@
         b.dataset.target = t.id || '';
         b.title = (t.id ? '交给' + t.label : '跟项目总管说') + (t.note ? '（' + t.note + '）' : '');
         b.append(el('span', 'mention-chip-badge', t.level), el('span', 'mention-chip-name', t.id ? t.label.replace(/^\d+F\s*/, '') : '总管'));
+        // (2026-12-17) the chips are who is in the room now that the room's head of round faces is gone: a floor waiting for you carries
+        // a dot, and a running swarm its count of parallel runs (what the faces used to show)
+        if (t.note === '等你') b.append(el('span', 'mention-chip-dot'));
+        const sv = t.swarm;
+        if (sv && sv.status !== 'done') {
+          b.classList.add('has-swarm');
+          b.title += ' · ' + (sv.scope || '蜂群') + (sv.summary ? '（' + sv.summary + '）' : '');
+          b.append(el('span', 'mention-chip-swarm', sv.status === 'active' ? sv.active + '/' + sv.limit : '×' + sv.limit));
+        }
         // mousedown keeps the caret in the box; the click itself does the picking
         b.addEventListener('mousedown', e => e.preventDefault());
         b.addEventListener('click', () => onPick?.(t.id && b.classList.contains('on') ? null : t.id));

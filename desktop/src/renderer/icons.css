@@ -16,9 +16,9 @@
 .chat-file-add:hover { color: var(--text); }
 .chat-file-add .ico { width: 18px; height: 18px; }
 
-/* the small × on chips and attachments */
-.memory-x, .chip-x, .floor-nav-x { display: inline-grid; place-items: center; }
-.memory-x .ico, .chip-x .ico, .floor-nav-x .ico { width: 12px; height: 12px; stroke-width: 2; }
+                                          
+.memory-x, .chip-x { display: inline-grid; place-items: center; }
+.memory-x .ico, .chip-x .ico { width: 12px; height: 12px; stroke-width: 2; }
 .chip-x { border: 0; background: none; padding: 0 2px; color: var(--muted); cursor: pointer; }
 .chip-x:hover { color: var(--text); }
 

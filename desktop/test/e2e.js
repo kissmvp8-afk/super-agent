@@ -1401,6 +1401,7 @@ read answer
     const swarmOff = await page.evaluate(() => window.superAgent.sendCoordinator('/swarm off'));
     assert.match(swarmOff.reply.text, /「导出按周统计」改回一件一件做/);
 
+    await page.locator('#project-hub .hub-view summary').click();
     await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();
     await shot('12-project-coordinator.png');

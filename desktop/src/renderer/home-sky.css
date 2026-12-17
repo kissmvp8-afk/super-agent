@@ -235,8 +235,8 @@
 .hs-tools .city-preview { position: static; inset: auto; width: auto; height: auto; display: inline-flex; align-items: center; }
 .hs-tools .city-preview .city-caption { position: static; font-size: var(--fs-xs); color: inherit; }
 
-/* ---- the table: the deck and what is being worked on -------------------------------------------------------------------- */
-.hs-table { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(280px, 1fr); gap: clamp(20px, 3vw, 40px);
+/* ---- the table: the deck of what waits for you -------------------------------------------------------------------- */
+.hs-table { display: grid; grid-template-columns: minmax(0, 1fr);
   padding: 18px clamp(24px, 4vw, 48px) 26px; position: relative; z-index: 7; margin: -18px clamp(8px, 1.5vw, 20px) 0; border-radius: var(--r-m) var(--r-m) 0 0;
   /* the table the cards lie on: a warm surface with a faint weave and a lip of light along its edge */
   background:
@@ -359,31 +359,6 @@
 }
 .dk-play-row:not(.recommended) .dk-play { background: var(--soft); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
 .dk-play-row:not(.recommended) .dk-play .dk-tick { box-shadow: inset 0 0 0 1.5px var(--line); }
-
-/* cards in play: every floor at work lies face up on the table, with a ring for how far along it is */
-.hs-live { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; align-content: start; padding-top: 4px; }
-.lv-card { position: relative; overflow: hidden; display: grid; grid-template-columns: 1fr auto; grid-template-areas: "top top" "floor dial" "what dial" "meta meta";
-  gap: 2px 8px; align-items: center; padding: 0 12px 11px; min-height: 128px; border: 0; border-radius: var(--r-m); text-align: left; font: inherit; cursor: pointer;
-  color: var(--text); background: var(--panel); rotate: var(--tilt);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 7%, transparent), 0 12px 24px -16px rgba(40, 22, 10, .5); }
-.lv-card:hover { translate: 0 -4px; rotate: 0deg; box-shadow: 0 0 0 1px color-mix(in srgb, var(--face) 50%, transparent), 0 0 30px -8px color-mix(in srgb, #f0a24a 45%, transparent), 0 20px 32px -18px rgba(40, 22, 10, .55); }
-.lv-top { grid-area: top; display: flex; align-items: center; gap: 7px; min-width: 0; margin: 0 -12px 6px; padding: 8px 12px; font-size: var(--fs-s);
-  color: #fff; background: var(--art); text-shadow: 0 1px 3px rgba(0, 0, 0, .3); position: relative; overflow: hidden; }
-.lv-top::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 10px, rgba(255, 220, 150, .22) 10px 15px, transparent 15px 22px);
-  -webkit-mask: linear-gradient(90deg, transparent 40%, #000); mask: linear-gradient(90deg, transparent 40%, #000); }
-.lv-top b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; position: relative; z-index: 1; }
-.lv-chip { width: 7px; height: 7px; border-radius: 50%; background: #ffd27a; box-shadow: 0 0 8px #ffd27a; flex: none; position: relative; z-index: 1; }
-.lv-floor { grid-area: floor; font-size: var(--fs-xs); color: var(--muted); }
-.lv-dial { grid-area: dial; position: relative; width: 44px; height: 44px; display: grid; place-items: center; }
-.lv-ring { position: absolute; inset: 0; rotate: -90deg; }
-.lv-track { fill: none; stroke: var(--soft); stroke-width: 3.4; }
-.lv-arc { fill: none; stroke: #f0a04a; stroke-width: 3.4; stroke-linecap: round; stroke-dasharray: calc(var(--p) * 100) 100; filter: drop-shadow(0 0 3px rgba(240, 160, 74, .6)); }
-.lv-num { font-size: var(--fs-2xs); font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); }
-.lv-what { grid-area: what; font-family: var(--font-serif); font-size: var(--fs-m); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lv-meta { grid-area: meta; margin-top: 4px; font-size: var(--fs-2xs); color: var(--muted); display: flex; align-items: center; gap: 6px; }
-.lv-meta::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #f2b24c; box-shadow: 0 0 6px #f2b24c; }
-.hs-quiet { color: var(--muted); font-size: var(--fs-s); padding: 10px 4px; }
-
 /* the opened card: the big card in the middle, its options dealt out under it */
 .hs-veil { position: fixed; inset: 0; z-index: 60; background: radial-gradient(70% 60% at 50% 45%, color-mix(in srgb, var(--bg) 30%, transparent), color-mix(in srgb, var(--bg) 70%, transparent));
   backdrop-filter: blur(8px) saturate(115%); }
@@ -418,8 +393,6 @@
   .hs:not(.risen) .hs-title { animation: hs-title calc(var(--motion-slow) * 1.6) var(--ease-out) both; }
   .hs:not(.risen) :is(.hs-sub, .hs-when) { animation: hs-fade calc(var(--motion-slow) * 1.6) var(--ease-out) both; animation-delay: calc(var(--stagger) * 4); }
   .hs-peek:not([hidden]) { animation: hs-peek var(--motion-base) var(--ease-spring) both; }
-  .lv-card { transition: translate var(--motion-base) var(--ease-out), rotate var(--motion-base) var(--ease-out), box-shadow var(--motion-base) var(--ease); }
-  .lv-meta::before { animation: hs-wait var(--motion-tide) var(--ease-flow) infinite alternate; }
   .dk-play { transition: background-color var(--motion-fast) var(--ease); }
   .dk-face.sel .dk-foil { animation: hs-foil calc(var(--motion-slow) * 2.4) var(--ease-out) both; animation-delay: var(--motion-fast); }
   .dk-face { transition: translate var(--motion-base) var(--ease-out), rotate var(--motion-base) var(--ease-out), scale var(--motion-base) var(--ease-spring),
@@ -475,4 +448,13 @@
 @media (hover: hover) {
   .dk-fan > .dk-opt:not(.faded):hover { z-index: 1; }
   .dk-fan > .dk-opt:hover .dk-pick:not(:disabled) { translate: 0 -6px; }
+}
+
+/* 过渡（2026-12-17）：首页那一行提示只在有事等你时出现，出现和收起都过渡；「设计稿」入口进出主区头部也一样 */
+@media (prefers-reduced-motion: no-preference) {
+  .hs-tools .home-nudge { transition: opacity var(--motion-base) var(--ease), translate var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
+  .hs-tools .home-nudge[hidden] { display: none; opacity: 0; translate: 0 -4px; }
+  @starting-style { .hs-tools .home-nudge:not([hidden]) { opacity: 0; translate: 0 6px; } }
+  .stage-head #design-entry { animation: hub-back-in var(--motion-base) var(--ease-spring) both; }
+  .hs-table { transition: grid-template-columns var(--motion-slow) var(--ease); }
 }

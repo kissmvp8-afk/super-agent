@@ -135,7 +135,10 @@
     onLater: c => { if (district.items.some(x => x.id === c.id)) markSeen([c.id]); },
   }) : null;
   if (homeSky) {
-    homeSky.tools.append($('neighborhood'), $('home-ideas'), ui.homeNudge);
+    // 2026-12-17: the 3D district (「小区 · N 栋楼」) is no longer offered on the desktop — it drew the skyline a second time. It stays
+    // mounted, hidden, because neighborhood.update is what feeds the skyline; the phone still shows it.
+    $('neighborhood').hidden = true;
+    homeSky.tools.append($('home-ideas'), ui.homeNudge);
     const drawCity = neighborhood.update;
     neighborhood.update = (list, snap) => { drawCity(list, snap); homeSky.update({ projects: list, cards: snap?.cards || [] }); };
   }
@@ -347,12 +350,13 @@
     const root = $('isle');
     if (!root || !window.Isle) return;
     const rows = isleWorking();
-    show(ui.working, rows.length > 0);
-    if (rows.length) {
-      const places = new Set(rows.map(r => r.project).filter(Boolean));
-      ui.working.textContent = rows.length === 1 ? (rows[0].stopping ? '做完这一步就停：' : '正在做：') + rows[0].label.slice(0, 16)
-        : places.size > 1 ? places.size + ' 个项目在做 ' + rows.length + ' 件事' : '正在同时做 ' + rows.length + ' 件事';
-      ui.working.title = rows.map(r => r.label + '（' + r.sub + '）').join('\n');
+    // 2026-12-17: the capsule no longer says 「正在做…」 — the left panel and the skyline already show who is at work. It speaks up only
+    // for 「做完这一步就停」, which is the one thing about running work that is not on screen anywhere else.
+    const stopping = rows.filter(r => r.stopping);
+    show(ui.working, stopping.length > 0);
+    if (stopping.length) {
+      ui.working.textContent = stopping.length === 1 ? '做完这一步就停：' + stopping[0].label.slice(0, 16) : stopping.length + ' 件做完这一步就停';
+      ui.working.title = stopping.map(r => r.label + '（' + r.sub + '）').join('\n');
     }
     window.Isle.working($('isle-working'), rows);
     window.Isle.projects($('isle-projects'), projectsCache.length > 1 ? isleProjects() : []);
@@ -407,7 +411,9 @@
         // (while it is over the whole window it stays there: closing it puts it back into this body)
         drawMap: body => { const host = stageMapHost(); if (boardFull && !boardFull.hidden) boardHome = body; else if (host.parentNode !== body) body.replaceChildren(host); renderBoard(); },
         // the 版本墙 entry rides in the main area's head while 现场 is folded away (the 白板 is the main area's own first view)
-        headExtras: () => (stageOn && $('design-entry') ? [$('design-entry')] : []),
+        // (2026-12-17) only where there is a design or the project is about one: an empty 「设计稿」 on every project was noise; the first
+        // design still comes from a picture in the chat (存成设计稿)
+        headExtras: () => (stageOn && $('design-entry') && (designData.length || /设计|海报|标志|画册|界面/.test(state.project?.name || '')) ? [$('design-entry')] : []),
         onLayout: on => {
           if (on === stageOn) return;
           stageOn = on;
@@ -1153,21 +1159,18 @@
     renderProjectHub();
   }
 
-  // Under the question, one quiet line: an AI to connect first, else what waits for the person, else what is being made.
+  // Under the question, one quiet line: an AI to connect first, else what waits for the person.
   function renderNudge() {
     const ready = state.providers.some(p => p.chosen && p.ready);
     let words = '', go = null;
     if (!ready) { words = '先连上一个 AI，我才能陪你聊 · 去连接'; go = openHelpers; }
     else {
+      // only what needs the person: who is at work is already the skyline's lit windows and the left panel (2026-12-17)
       const waits = collectAttention();
-      const busy = projectsCache.filter(p => p.brief?.working || (p.items || []).some(i => i.running));
       if (waits.length) {
         const first = waits[0];
         words = '「' + first.projectName + '」' + first.label + (waits.length > 1 ? '，还有 ' + (waits.length - 1) + ' 件' : '') + ' ›';
         go = () => openAttention(first);
-      } else if (busy.length) {
-        words = busy.map(p => '「' + p.name + '」正在做').join(' · ');
-        go = () => goTo(busy[0].folder);
       }
     }
     ui.homeNudge.textContent = words;
@@ -1404,6 +1407,7 @@
     ui.messages.replaceChildren(...items.map(item => {
       if (!seenMessages.has(item.id)) arrived = true;
       const li = el('li', 'message' + (seenMessages.has(item.id) ? '' : ' fresh'));
+      if (!seenMessages.has(item.id)) li.style.setProperty('--k', Math.min(8, seenMessages.size ? 0 : ui.messages.childElementCount + items.indexOf(item)));
       seenMessages.add(item.id);
       li.dataset.id = item.id;
       const o = item.outline || { versions: 0, approved: false };
@@ -1545,63 +1549,13 @@
     messagesSig = null;
     if (lastItems) renderMessages(floorItems(lastItems));
   }
+  // 2026-12-17: the room has no head any more — the top bar already names the project, and who is in the room is the row of @
+  // chips over the box (room.js chips, which also carry the 等你 dot and a running swarm's count).
   function renderFloorNav() {
     const nav = ui.floorNav;
     if (!nav) return;
-    if (!nav.dataset.wheelBound) {
-      nav.dataset.wheelBound = '1';
-      nav.addEventListener('wheel', event => {
-        if (nav.scrollWidth <= nav.clientWidth + 1) return;
-        if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-          nav.scrollLeft += event.deltaY;
-          event.preventDefault();
-        }
-      }, { passive: false });
-    }
-    const floors = floorsData.floors || [];
-    if (!state.project || !floors.length) {
-      show(nav, false);
-      nav.replaceChildren();
-      return;
-    }
-    // (2026-12-11) the chat room's own head: who is in this room — the project 总管 and every floor, one round face each. The face
-    // the next sentence goes to (the @ at the start of the box) is ringed; a tap @'s it, a tap on the ringed one goes back to the 总管.
-    const here = selectedFloor && floors.find(f => f.id === selectedFloor);
-    show(nav, true);
-    nav.classList.add('room-head');
-    // redraw only when who is in the room or who is @'ed changed: the name sliding in and the dots breathing should not restart
-    const headSig = JSON.stringify([here?.id || '', floors.map(f => {
-      const sv = f.swarm || f.steps?.swarmView || null;
-      return [f.id, f.level, f.name, f.template, f.virtual, floorNavTone(f), sv ? [sv.status, sv.active, sv.limit] : null];
-    })]);
-    if (nav.dataset.sig === headSig && nav.childElementCount) return;
-    nav.dataset.sig = headSig;
-    const title = el('div', 'room-head-title');
-    title.append(el('b', null, '聊天室'), el('span', 'room-head-note', here ? '下一句交给 @' + here.level + 'F ' + here.name : '不 @ 就是跟项目总管说'));
-    const faces = el('div', 'room-faces');
-    faces.setAttribute('role', 'group');
-    faces.setAttribute('aria-label', '这个聊天室里的成员，点一下 @ TA');
-    const face = (f) => {
-      const on = f ? here === f : !here;
-      const sv = f ? (f.swarm || f.steps?.swarmView || null) : null;
-      const b = el('button', 'room-face' + (on ? ' on' : '') + (f ? ' t-' + (f.template || 'build') + ' ' + floorNavTone(f) : ' coord') + (sv ? ' has-swarm s-' + (sv.status || 'armed') : ''));
-      b.type = 'button';
-      b.setAttribute('aria-pressed', String(on));
-      const swTip = sv ? ' · ' + (sv.scope || '蜂群') + '（' + (sv.summary || '') + '）' : '';
-      b.title = f ? (on ? '不 @ 了，跟项目总管说' : '@' + f.level + 'F ' + f.name) + swTip : '跟项目总管说';
-      b.setAttribute('aria-label', b.title);
-      b.append(el('span', 'room-face-pic', f ? f.level + 'F' : '总'));
-      if (sv && sv.status !== 'done') {
-        const tag = el('span', 'room-face-swarm', sv.status === 'active' ? sv.active + '/' + sv.limit : '×' + sv.limit);
-        tag.setAttribute('aria-hidden', 'true');
-        b.append(tag);
-      }
-      if (f && on) b.append(el('span', 'room-face-name', f.name), (() => { const s = el('span', 'floor-nav-x'); s.append(ico('x', '×')); return s; })());
-      b.addEventListener('click', () => selectFloor(f && !on ? f.id : null));
-      return b;
-    };
-    faces.append(face(null), ...[...floors].filter(f => !f.virtual).reverse().map(face));
-    nav.replaceChildren(title, faces);
+    show(nav, false);
+    nav.replaceChildren();
   }
   // (2026-12-02) no quick buttons under the empty page: the assistant offers one or two things worth saying now, above the box.
   // A chip ending in 「：」 only starts the sentence; any other is sent as if typed.
@@ -2055,6 +2009,11 @@
     }
     return card;
   }
+  var hubTabShown, hubWordShown, hubViewOpen = false;   // what the room's menu showed last time: a change plays the swap (2026-12-17)
+  document.addEventListener('pointerdown', e => {
+    const open = document.querySelector('#project-hub .hub-view[open]');
+    if (open && !open.contains(e.target)) open._close?.();
+  }, true);
   // 主线瘦身：主线放多少（全部 / 精简 / 只看结果），记在本机
   var roomFoldMode = (() => { try { const v = localStorage.getItem('room.fold'); return ['all', 'brief', 'result'].includes(v) ? v : 'brief'; } catch { return 'brief'; } })();
   var roomFoldOpen = new Set();
@@ -8351,34 +8310,58 @@
     }
 
     ui.projectHub.className = 'project-hub' + (hubTab === 'brief' ? ' in-brief' : '');
+    // (2026-12-17) one quiet menu instead of two rows of tabs: how much of the room to show (全部 / 精简 / 只看结果, room-fold.js) and the
+    // 项目简报 page. Closed, it is a single word at the right — the mode, or 「回到对话」 on the 简报 page.
     const head = el('div', 'hub-head');
-    const titleRow = el('div', 'hub-title-row');
-    // the room's name and who is in it sit in its head above (renderFloorNav); here only 对话 / 项目简报, small
-    const tabs = el('div', 'hub-tabs');
-    for (const [id, label] of [['chat', '对话'], ['brief', '项目简报']]) {
-      const t = el('button', 'hub-tab' + (hubTab === id ? ' on' : ''), label);
-      t.type = 'button';
-      t.dataset.tab = id;
-      t.addEventListener('click', () => { hubTab = id; hubError = ''; hubNote = ''; renderProjectHub(); });
-      tabs.append(t);
+    const tabChanged = hubTabShown !== undefined && hubTabShown !== hubTab;
+    hubTabShown = hubTab;
+    const view = document.createElement('details');
+    view.className = 'hub-view';
+    const summary = document.createElement('summary');
+    const modeWord = window.RoomFold ? window.RoomFold.LABELS[roomFoldMode] : '对话';
+    summary.textContent = hubTab === 'brief' ? '项目简报' : modeWord;
+    if (hubWordShown !== undefined && hubWordShown !== summary.textContent) summary.classList.add('swap');   // the word itself changes: it slides in
+    hubWordShown = summary.textContent;
+    summary.title = '聊天室显示多少，或者看项目简报';
+    const menu = el('div', 'hub-view-menu');
+    menu.setAttribute('role', 'menu');
+    const pick = (cls, label, on, tip, run) => {
+      const b = el('button', cls + (on ? ' on' : ''), label);
+      b.type = 'button';
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', String(on));
+      if (tip) b.title = tip;
+      b.addEventListener('click', () => closeView(run));
+      menu.append(b);
+      return b;
+    };
+    if (window.RoomFold) for (const id of window.RoomFold.MODES) {
+      pick('room-fold-mode', window.RoomFold.LABELS[id], hubTab === 'chat' && roomFoldMode === id,
+        { all: '各层的每一句、递单和幕后都摆出来', brief: '各层的过程折成一行，只留它最后一句', result: '只看你、总管、等你定的事和各层的结论' }[id],
+        () => { roomFoldMode = id; hubTab = 'chat'; hubError = ''; hubNote = ''; try { localStorage.setItem('room.fold', id); } catch { /* only a convenience */ } renderProjectHub(); });
     }
-    // 全部 / 精简 / 只看结果：主线放多少（room-fold.js）
-    if (hubTab === 'chat' && window.RoomFold) {
-      const modes = el('div', 'room-fold-modes');
-      modes.setAttribute('role', 'group');
-      modes.setAttribute('aria-label', '聊天室显示多少');
-      for (const id of window.RoomFold.MODES) {
-        const b = el('button', 'room-fold-mode' + (roomFoldMode === id ? ' on' : ''), window.RoomFold.LABELS[id]);
-        b.type = 'button';
-        b.setAttribute('aria-pressed', String(roomFoldMode === id));
-        b.title = { all: '各层的每一句、递单和幕后都摆出来', brief: '各层的过程折成一行，只留它最后一句', result: '只看你、总管、等你定的事和各层的结论' }[id];
-        b.addEventListener('click', () => { roomFoldMode = id; try { localStorage.setItem('room.fold', id); } catch { /* only a convenience */ } renderProjectHub(); });
-        modes.append(b);
-      }
-      titleRow.append(modes);
+    else pick('hub-tab', '对话', hubTab === 'chat', '', () => { hubTab = 'chat'; renderProjectHub(); }).dataset.tab = 'chat';
+    menu.append(el('span', 'hub-view-sep'));
+    pick('hub-tab', '项目简报', hubTab === 'brief', '目标、约束和这个项目定下的事', () => { hubTab = 'brief'; hubError = ''; hubNote = ''; renderProjectHub(); }).dataset.tab = 'brief';
+    // closing plays the menu out (shrinks back toward the word) before the choice redraws the room
+    function closeView(then) {
+      const a = window.Motion?.animate(menu, [{ opacity: 1, scale: 1 }, { opacity: 0, scale: .96, translate: '0 -3px' }], { duration: 'exit', easing: 'in' });
+      const done = () => { hubViewOpen = false; view.open = false; then?.(); };
+      if (a) a.finished.then(done, done); else done();
     }
-    titleRow.append(tabs);
-    head.append(titleRow);
+    summary.addEventListener('click', e => { if (view.open) { e.preventDefault(); closeView(); } });
+    view._close = closeView;   // a tap anywhere else closes it (one listener for the page, below)
+    view.addEventListener('keydown', e => { if (e.key === 'Escape' && view.open) { e.stopPropagation(); closeView(); summary.focus(); } });
+    // the room redraws often (new words, live progress): an open menu stays open across a redraw, without playing its entrance again
+    if (hubViewOpen) { view.open = true; view.classList.add('kept'); }
+    view.addEventListener('toggle', () => { hubViewOpen = view.open; if (!view.open) view.classList.remove('kept'); });
+    view.append(summary, menu);
+    head.append(view);
+    if (hubTab === 'brief') {
+      const back = button('回到对话', 'hub-tab hub-back', () => { hubTab = 'chat'; hubError = ''; hubNote = ''; renderProjectHub(); });
+      back.dataset.tab = 'chat';
+      head.prepend(back);
+    }
 
     const nodes = [head, pacingChips(projectHub)];
     if (hubError) nodes.push(el('div', 'error', hubError));
@@ -8440,6 +8423,7 @@
         roomLast = room.length ? room[room.length - 1].key + ':' + (room[room.length - 1].ticket?.status || '') : '';
         stream.append(...pend);
       }
+      if (tabChanged) stream.classList.add('tab-in');
       nodes.push(stream);
       ui.projectHub.replaceChildren(...nodes);
       if (roomSide) renderRoomSide();
@@ -8464,7 +8448,7 @@
     }
 
     if (hubTab === 'brief') {
-      const box = el('div', 'hub-form');
+      const box = el('div', 'hub-form' + (tabChanged ? ' tab-in' : ''));
       const goalIn = document.createElement('input');
       goalIn.value = projectHub.brief.goal || '';
       goalIn.maxLength = 300;
