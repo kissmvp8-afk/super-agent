@@ -497,7 +497,9 @@
       const ask = p.list.some(t => t.needsUser), run = p.list.some(t => t.status === 'running');
       edges.push({ d: 'M' + ax + ' ' + ay + ' A' + (r1 * WEB.rx * k).toFixed(1) + ' ' + (r1 * WEB.ry * k).toFixed(1) + ' 0 0 ' + sweep + ' ' + bx + ' ' + by,
         state: ask ? 'wait' : run ? 'doing' : 'todo', hand: true, n: p.list.length, delay: h, ends: [ax, ay, bx, by],
-        from: p.from, to: 'f:' + p.to, tip: p.list.map(t => t.text).filter(Boolean).join('；') });
+        from: p.from, to: 'f:' + p.to,
+        // what the two floors are passing each other, for the card that comes up on hover
+        talk: { from: a.floor.name, to: b.floor.name, items: p.list.map(t => ({ text: t.text || '', kind: t.kind || '', status: t.status || '', ...(t.why ? { why: t.why } : {}), ...(t.needsUser ? { needsUser: true } : {}) })) } });
       h++;
     }
     const all = list.flatMap(f => f.steps.steps);
@@ -637,7 +639,7 @@
       // 语义缩放：跨过一档就换一种画法（概览 / 标准 / 细节），旧的淡出、新的淡入
       if (mapOnly && !web && shown && levelOf(view.s) !== shown && !relevel) relevel = requestAnimationFrame(() => { relevel = 0; if (root.isConnected) { shifting = true; render(); } });
     }
-    let shown = null, relevel = 0, shifting = false;
+    let shown = null, relevel = 0, shifting = false, handSeq = 0;
     // (2026-12-17) no 概览 / 标准 / 细节 buttons on the board any more: the wheel and the +/− buttons already move between those levels
     // (semantic zoom above), so they were a second set of zoom buttons.
     let keepTimer = null;
@@ -727,18 +729,36 @@
       svg.setAttribute('class', 'wb-map-lines');
       svg.setAttribute('width', String(lay.width)); svg.setAttribute('height', String(lay.height));
       svg.setAttribute('aria-hidden', 'true');
+      const beads = [];
       for (const e of lay.edges) {
         const path = document.createElementNS(NS, 'path');
         path.setAttribute('d', curve(e));
         if (e.to) path.dataset.to = e.to;
         path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : '') + (e.hand ? ' hand' : ''));
-        if (e.hand) {   // 递单: a faint track under it, the thread that draws itself on top; its length counted as 1 so the CSS can draw it
+        let hit = null;
+        if (e.hand) {   // 递单: a dotted route under it, a comet of light that draws itself on top and a bead carried along; its length counted as 1 so the CSS can draw it
           const track = path.cloneNode();
           track.setAttribute('class', 'wb-edge hand-track ' + e.state);
           svg.append(track);
+          hit = path.cloneNode();   // a wide invisible stroke to hover: the thin line alone is too hard to find
+          hit.setAttribute('class', 'wb-hand-hit');
           path.setAttribute('pathLength', '1');
           path.style.setProperty('--d', String(e.delay || 0));
-          if (e.tip) { const t = document.createElementNS(NS, 'title'); t.textContent = e.tip; path.append(t); }
+          if (Array.isArray(e.ends)) {   // the comet: clear at the asking floor, full colour where it lands
+            const g = document.createElementNS(NS, 'linearGradient'), gid = 'wbh-' + (++handSeq);
+            g.setAttribute('id', gid); g.setAttribute('gradientUnits', 'userSpaceOnUse');
+            g.setAttribute('class', 'wb-hand-grad ' + e.state);
+            g.setAttribute('x1', String(e.ends[0])); g.setAttribute('y1', String(e.ends[1])); g.setAttribute('x2', String(e.ends[2])); g.setAttribute('y2', String(e.ends[3]));
+            for (const [o, a] of [[0, 0], [0.5, 0.7], [1, 1]]) { const st = document.createElementNS(NS, 'stop'); st.setAttribute('offset', String(o)); st.style.setProperty('--a', String(a)); g.append(st); }
+            svg.append(g);
+            path.style.stroke = 'url(#' + gid + ')';
+            const bead = el('span', 'wb-hand-bead ' + e.state);   // the message itself, carried from one floor to the other
+            bead.style.offsetPath = "path('" + curve(e) + "')";
+            bead.style.setProperty('--d', String(e.delay || 0));
+            if (e.n > 1) bead.textContent = String(e.n);
+            beads.push(bead);
+          }
+          if (e.talk) handHover(hit, e.talk, path);
           for (const end of [0, 1]) {   // the asking floor's end and the receiving end: a small dot each, the receiving one lands when the thread arrives
             if (!Array.isArray(e.ends)) break;
             const c = document.createElementNS(NS, 'circle');
@@ -749,6 +769,7 @@
           }
         }
         svg.append(path);
+        if (hit) svg.append(hit);
       }
       for (const r of lay.rows || []) {   // 泳道：每层一行，底下一条浅色的道
         const z = el('div', 'wb-row t-' + (r.floor.template || 'build'));
@@ -799,12 +820,55 @@
         z.title = '这 ' + band.lanes + ' 项由蜂群分路去做' + (cap ? '，最多 ' + cap + ' 路同时' : '') + '；亮着的是正在跑的那几路';
         box.append(z);
       }
-      box.append(svg);
+      box.append(svg, ...beads);
       for (const band of lay.bands || []) if (band.hub) box.append(swarmHub(band));
       for (const n of lay.nodes) box.append(mapNode(n));
       box._width = lay.width;
       box._layout = lay;
       return box;
+    }
+    // 递单线悬停（2026-12-18 用户：「鼠标移上去要显示层与层之间在交流什么信息」）：一张玻璃小卡跟着鼠标，
+    // 上面是 问的那层 → 办的那层，下面一单一行：什么单（数据 / 文献 / 实验 / 核对）、说了什么、为什么、办到哪了；这条线停下来亮着，别的线淡下去
+    const HAND_KIND = { data: '要数据', literature: '查文献', experiment: '跑实验', check: '核对' };
+    const HAND_STATE = { asked: '刚递过去', accepted: '接了', running: '在办' };
+    let handTip = null;
+    function handHover(hit, talk, line) {
+      const show = ev => {
+        if (!handTip) { handTip = el('div', 'wb-hand-tip'); handTip.setAttribute('role', 'tooltip'); root.append(handTip); }
+        handTip.replaceChildren();
+        const head = el('div', 'wb-hand-tip-head');
+        head.append(el('b', null, talk.from), el('i', 'wb-hand-tip-arrow'), el('b', null, talk.to));
+        handTip.append(head);
+        for (const t of talk.items.slice(0, 4)) {
+          const row = el('div', 'wb-hand-tip-row' + (t.needsUser ? ' wait' : t.status === 'running' ? ' run' : ''));
+          const top = el('div', 'wb-hand-tip-top');
+          top.append(el('span', 'wb-hand-tip-kind', HAND_KIND[t.kind] || '递单'), el('span', 'wb-hand-tip-state', t.needsUser ? '等你点头' : HAND_STATE[t.status] || ''));
+          row.append(top, el('div', 'wb-hand-tip-text', t.text));
+          if (t.why) row.append(el('div', 'wb-hand-tip-why', t.why));
+          handTip.append(row);
+        }
+        if (talk.items.length > 4) handTip.append(el('div', 'wb-hand-tip-more', '还有 ' + (talk.items.length - 4) + ' 单'));
+        handTip.classList.add('on');
+        line.closest('.wb-map')?.classList.add('hand-hot');
+        line.classList.add('is-hot');
+        move(ev);
+      };
+      const move = ev => {
+        if (!handTip) return;
+        const r = root.getBoundingClientRect(), w = handTip.offsetWidth, h = handTip.offsetHeight;
+        let x = ev.clientX - r.left + 16, y = ev.clientY - r.top + 16;
+        if (x + w > r.width - 8) x = ev.clientX - r.left - w - 16;
+        if (y + h > r.height - 8) y = ev.clientY - r.top - h - 16;
+        handTip.style.left = Math.max(8, x) + 'px'; handTip.style.top = Math.max(8, y) + 'px';
+      };
+      const hide = () => {
+        handTip?.classList.remove('on');
+        line.closest('.wb-map')?.classList.remove('hand-hot');
+        line.classList.remove('is-hot');
+      };
+      hit.addEventListener('pointerenter', show);
+      hit.addEventListener('pointermove', move);
+      hit.addEventListener('pointerleave', hide);
     }
     // 蛛网里一个蜂群的结：⬢ + 一路一颗珠（亮着的在跑）+ 「2 / 3」，下面一排分工头像；点它打开这一层的步骤树
     function swarmHub(band) {

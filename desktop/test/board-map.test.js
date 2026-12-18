@@ -261,3 +261,14 @@ test('a floor with several swarms running shows each as its own group, named, wi
   assert.equal(lay.tally.swarms, 2);
   assert.equal(lay.tally.lanes, 3, 'lanes running across both swarms');
 });
+
+test('层间递单: several handoffs between two floors are one thread that carries what they are passing, for the hover card', () => {
+  const mk = (id, handoffs = []) => ({ id, name: id === 'w' ? '3F 写作层' : '1F 调研层', template: 'writing', steps: { steps: [{ name: 'a', state: 'doing' }, { name: 'b' }] }, handoffs });
+  const lay = Board.webLayout([mk('s'), mk('w', [{ to: 's', kind: 'literature', status: 'asked', text: '补查 MPC 文献', why: '第 2 章要引' },
+    { to: 's', kind: 'data', status: 'running', text: '要第 3 轮的数', needsUser: true }])], { name: 'p' });
+  const hand = lay.edges.filter(e => e.hand);
+  assert.equal(hand.length, 1);
+  assert.equal(hand[0].state, 'wait', 'one waiting on you makes the thread orange');
+  assert.deepEqual(hand[0].talk, { from: '3F 写作层', to: '1F 调研层', items: [
+    { text: '补查 MPC 文献', kind: 'literature', status: 'asked', why: '第 2 章要引' }, { text: '要第 3 轮的数', kind: 'data', status: 'running', needsUser: true }] });
+});

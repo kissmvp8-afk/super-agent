@@ -1711,7 +1711,8 @@
   // 层间递单（2026-12-17 用户：「层与层之间的递单可以用一条缓慢延伸再缓慢消失的线来代替」）：这一层递出去、还没办完的单（白板蛛网里画线）
   const HAND_LIVE = new Set(['asked', 'accepted', 'running']);
   const handoffsOf = f => (Array.isArray(f.tickets) ? f.tickets : []).filter(t => t && t.from === f.id && t.to && t.to !== f.id && HAND_LIVE.has(t.status))
-    .slice(-6).map(t => ({ id: String(t.id || ''), to: t.to, kind: t.kind || '', status: t.status, text: String(t.text || '').slice(0, 80), ...(t.needsUser ? { needsUser: true } : {}) }));
+    .slice(-6).map(t => ({ id: String(t.id || ''), to: t.to, kind: t.kind || '', status: t.status, text: String(t.text || '').slice(0, 80), ...(t.why ? { why: String(t.why).slice(0, 80) } : {}),
+      ...(Number.isFinite(t.at) ? { at: t.at } : {}), ...(t.needsUser ? { needsUser: true } : {}) }));
   function renderBoard() {
     if (!state.project && boardFull && !boardFull.hidden) { boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
     if (boardFab && !state.project) boardFab.hidden = true;

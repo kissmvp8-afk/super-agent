@@ -101,11 +101,45 @@
 .wb-hub-crew .wb-av { margin-left: -4px; box-shadow: 0 0 0 1.5px var(--wf-card); }
 .wb-hub-crew .wb-av:first-child { margin-left: 0; }
 /* ———— 层间递单：问的那层 → 办的那层，一条青色的线向里弯，慢慢画过去、停一下、慢慢淡掉；等你点头的那条是橙色 ———— */
-.wb-map.is-web .wb-edge.hand, .wb-map.is-web .wb-edge.hand-track { --c: var(--wf-hand); stroke: var(--c); stroke-width: 2.6; stroke-dasharray: none; fill: none; }
-.wb-map.is-web .wb-edge.hand.wait, .wb-map.is-web .wb-edge.hand-track.wait, .wb-hand-end.wait { --c: var(--wf-wait); }
-.wb-map.is-web .wb-edge.hand-track { stroke-width: 1.5; opacity: .16; }
-.wb-map.is-web .wb-edge.hand { pointer-events: stroke; cursor: help; }
-.wb-hand-end { --c: var(--wf-hand); fill: var(--c); stroke: var(--wf-card); stroke-width: 1.5; transform-box: fill-box; transform-origin: center; }
+.wb-map.is-web .wb-edge.hand-track, .wb-hand-grad, .wb-hand-bead, .wb-hand-end { --c: var(--wf-hand); }
+.wb-map.is-web .wb-edge.hand-track.wait, .wb-hand-grad.wait, .wb-hand-bead.wait, .wb-hand-end.wait { --c: var(--wf-wait); }
+/* the route: a row of fine dots along the floors' orbit, always there while the handoff is open */
+.wb-map.is-web .wb-edge.hand-track { stroke: var(--c); stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 0 7; opacity: .45; fill: none; }
+/* the comet: clear where it leaves, full colour where it lands, with a soft glow */
+.wb-map.is-web .wb-edge.hand { stroke-width: 3; stroke-linecap: round; fill: none; filter: drop-shadow(0 0 4px color-mix(in srgb, var(--wf-hand) 70%, transparent)); pointer-events: none; }
+.wb-map.is-web .wb-edge.hand.wait { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--wf-wait) 70%, transparent)); }
+.wb-hand-grad stop { stop-color: var(--c); stop-opacity: var(--a, 1); }
+.wb-hand-hit { fill: none; stroke: transparent; stroke-width: 18; pointer-events: stroke; cursor: default; }
+.wb-hand-end { fill: var(--c); stroke: var(--wf-card); stroke-width: 1.5; transform-box: fill-box; transform-origin: center; }
+/* the bead: the message itself, a small bright capsule carried along the route (CSS motion path) */
+.wb-hand-bead { position: absolute; left: 0; top: 0; z-index: 2; display: grid; place-items: center; min-width: 12px; height: 12px; padding: 0 3px; box-sizing: border-box;
+  offset-rotate: 0deg; offset-distance: 0%; pointer-events: none; border-radius: var(--r-pill); background: var(--wf-card); color: var(--c);
+  font: 700 var(--fs-2xs)/1 var(--wf-font); font-variant-numeric: tabular-nums; opacity: 0;
+  box-shadow: 0 0 0 2.5px var(--c), 0 0 12px 3px color-mix(in srgb, var(--c) 55%, transparent); }
+.wb-hand-bead:empty { min-width: 10px; height: 10px; padding: 0; }
+/* hover: this route stays drawn and bright, the rest of the web steps back */
+.wb-map.is-web.hand-hot .wb-edge:not(.is-hot):not(.hand-track), .wb-map.is-web.hand-hot .wb-node, .wb-map.is-web.hand-hot .wb-hub, .wb-map.is-web.hand-hot .wb-hand-bead { opacity: .35; }
+.wb-map.is-web.hand-hot .wb-edge.hand:not(.is-hot) { stroke-opacity: .2; filter: none; }
+.wb-map.is-web .wb-edge.hand.is-hot { animation: none !important; stroke-dasharray: none; stroke-dashoffset: 0; opacity: 1; stroke-width: 3.6; }
+/* the card that comes up on hover: frosted glass, the two floors on top, one row per handoff */
+.wb-hand-tip { position: absolute; z-index: 30; width: max-content; max-width: 300px; padding: 12px 14px; display: grid; gap: 10px; pointer-events: none;
+  font-family: var(--wf-font); color: var(--wf-label); border-radius: calc(var(--r-m) * 1.6); background: var(--wf-glass);
+  box-shadow: var(--wf-shadow), 0 0 0 .5px var(--wf-sep); backdrop-filter: blur(20px) saturate(1.8); -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  opacity: 0; scale: .94; transform-origin: top left; }
+.wb-hand-tip.on { opacity: 1; scale: 1; }
+.wb-hand-tip-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-s); }
+.wb-hand-tip-head b { font-weight: 600; }
+.wb-hand-tip-arrow { width: 22px; height: 2px; border-radius: 1px; background: linear-gradient(90deg, transparent, var(--wf-hand)); position: relative; }
+.wb-hand-tip-arrow::after { content: ''; position: absolute; right: -2px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--wf-hand); box-shadow: 0 0 6px var(--wf-hand); }
+.wb-hand-tip-row { display: grid; gap: 3px; padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--wf-hand) 55%, transparent); }
+.wb-hand-tip-row.run { border-left-color: var(--wf-doing); }
+.wb-hand-tip-row.wait { border-left-color: var(--wf-wait); }
+.wb-hand-tip-top { display: flex; align-items: center; gap: 8px; font-size: var(--fs-2xs); color: var(--wf-2); }
+.wb-hand-tip-kind { font-weight: 600; color: var(--wf-hand); }
+.wb-hand-tip-row.wait .wb-hand-tip-kind, .wb-hand-tip-row.wait .wb-hand-tip-state { color: var(--wf-wait); }
+.wb-hand-tip-row.run .wb-hand-tip-state { color: var(--wf-doing); }
+.wb-hand-tip-text { font-size: var(--fs-s); line-height: 1.45; }
+.wb-hand-tip-why, .wb-hand-tip-more { font-size: var(--fs-2xs); color: var(--wf-2); line-height: 1.4; }
 @media (hover: hover) { .wb-hub:hover { scale: 1.05; } }
 .wb-hub:active { scale: .96; }
 
@@ -124,9 +158,14 @@
   .wb-hub.live .wb-hub-pips i.on { animation: wb-hub-beat var(--motion-tide) var(--ease-flow) infinite; }
   .wb-hub.live .wb-hub-pips i.on:nth-child(2) { animation-delay: -.3s; } .wb-hub.live .wb-hub-pips i.on:nth-child(3) { animation-delay: -.6s; } .wb-hub.live .wb-hub-pips i.on:nth-child(4) { animation-delay: -.9s; }
   .wb-map.is-web .wb-edge.hand { stroke-dasharray: 1 1; stroke-dashoffset: 1; opacity: 0; animation: wb-hand var(--hand-t, 6.4s) var(--ease-flow) calc(var(--d, 0) * .9s) infinite; }
+  .wb-hand-bead { animation: wb-hand-bead var(--hand-t, 6.4s) var(--ease-flow) calc(var(--d, 0) * .9s) infinite; }
   .wb-hand-end.to { opacity: 0; scale: 0; animation: wb-hand-land var(--hand-t, 6.4s) var(--ease-spring) calc(var(--d, 0) * .9s) infinite; }
   .wb-hand-end.from { opacity: 0; animation: wb-hand-from var(--hand-t, 6.4s) var(--ease) calc(var(--d, 0) * .9s) infinite; }
+  .wb-hand-tip { transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .wb-map.is-web .wb-node, .wb-map.is-web .wb-hub, .wb-map.is-web .wb-edge { transition: opacity var(--motion-base) var(--ease); }
   @keyframes wb-hand { 0% { stroke-dashoffset: 1; opacity: 0; } 6% { opacity: 1; } 48% { stroke-dashoffset: 0; opacity: 1; } 70% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+  /* transform, not scale: the scale property comes before the motion path and would stretch the path itself */
+  @keyframes wb-hand-bead { 0% { offset-distance: 0%; opacity: 0; transform: scale(.6); } 6% { opacity: 1; transform: scale(1); } 48% { offset-distance: 100%; opacity: 1; transform: scale(1); } 54% { offset-distance: 100%; transform: scale(1.6); opacity: 0; } 100% { offset-distance: 100%; opacity: 0; } }
   @keyframes wb-hand-land { 0%, 44% { opacity: 0; scale: 0; } 52% { opacity: 1; scale: 1.35; } 60% { scale: 1; } 72% { opacity: 1; scale: 1; } 100% { opacity: 0; scale: 1; } }
   @keyframes wb-hand-from { 0% { opacity: 0; } 6%, 70% { opacity: 1; } 100% { opacity: 0; } }
   .wb-hub.live::before { animation: wb-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
