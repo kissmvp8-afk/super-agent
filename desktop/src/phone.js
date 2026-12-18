@@ -1165,6 +1165,8 @@ class PhoneLink {
             ...(m.routeAsk ? { routeAsk: { message: m.routeAsk.message, request: m.routeAsk.request, title: m.routeAsk.title } } : {}),
             ...(m.routeAnswered ? { routeAnswered: m.routeAnswered } : {}),
             ...(m.role === 'coordinator' && typeof m.memoryOffer === 'string' ? { memoryOffer: m.memoryOffer.slice(0, 200), memoryKept: m.memoryKept === true } : {}),
+            // 总管备好的 / 命令按钮（feature-guide.js），手机上去掉只在电脑上能用的
+            ...(m.role === 'coordinator' && Array.isArray(m.commandOffers) ? (c => c.length ? { commandOffers: c } : {})(m.commandOffers.filter(c => c && typeof c.text === 'string' && !c.desktopOnly).slice(0, 2).map(c => ({ text: c.text.slice(0, 160), title: String(c.title || '').slice(0, 40) }))) : {}),
             kind: typeof m.kind === 'string' ? m.kind.slice(0, 20) : null, request: typeof m.requestId === 'string' ? m.requestId : null,
             // 总管拆出来、标了层的建议，手机上也写明放到哪一层（request-split.js）
             choices: suggestions.slice(0, 8).map(x => { const t = String((x && (x.text || x.title)) || x || '').slice(0, 500); return t && (FLOOR_TAG[x?.floor] || '') + t; }).filter(Boolean),

@@ -4063,7 +4063,8 @@ function registerActions() {
     }
     // What the AI thinks is worth remembering goes into every later prompt of this project, so it is never saved on its own:
     // the person sees it under the reply and keeps it with one press (「记住」, coordinator:remember), never by typing a command.
-    const memoryOffer = decision.memoryNote ? { memoryOffer: decision.memoryNote } : {};
+    // The / commands the coordinator thinks would help here (feature-guide.js): chips under the reply; a press fills the input box.
+    const offers = { ...(decision.memoryNote ? { memoryOffer: decision.memoryNote } : {}), ...(decision.commands?.length ? { commandOffers: decision.commands } : {}) };
 
     // 3. Execute the routed action cleanly.
     const tuningPrefix = tuning.descriptions.length ? '（已同步调整习惯：' + tuning.descriptions.join('；') + '）\n' : '';
@@ -4077,7 +4078,7 @@ function registerActions() {
           kind: 'route',
           requestId: target.id,
           text: tuningPrefix + decision.reply,
-          ...memoryOffer,
+          ...offers,
           route: { requestId: target.id, title: target.text.slice(0, 60), instruction: decision.instruction || cleanText },
           tuningApplied: tuning.descriptions,
         });
@@ -4088,7 +4089,7 @@ function registerActions() {
         role: 'coordinator',
         kind: 'propose',
         text: tuningPrefix + decision.reply,
-        ...memoryOffer,
+        ...offers,
         suggestions: decision.suggestions,
         tuningApplied: tuning.descriptions,
       });
@@ -4103,7 +4104,7 @@ function registerActions() {
         kind: 'created',
         requestId: item.id,
         text: tuningPrefix + decision.reply,
-        ...memoryOffer,
+        ...offers,
         route: { requestId: item.id, title: item.text.slice(0, 60), mode: item.lane === 'fast' ? 'fast' : 'plan' },
         tuningApplied: tuning.descriptions,
       });
@@ -4118,7 +4119,7 @@ function registerActions() {
         role: 'coordinator',
         kind: 'answer',
         text: tuningPrefix + decision.reply,
-        ...memoryOffer,
+        ...offers,
         tuningApplied: tuning.descriptions,
         ...(pending?.cards.length ? { needs: pending.cards } : {}),
       });

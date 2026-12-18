@@ -11,6 +11,7 @@ const { dayLabel: snoozeDay } = require('./request-snooze');
 const requestSplit = require('./request-split');
 const { role } = require('./roles');
 const replyDraft = require('./reply-draft');
+const featureGuide = require('./feature-guide');
 
 const COORD_START = '<<<COORD_JSON';
 const COORD_END = 'COORD_JSON>>>';
@@ -500,6 +501,7 @@ function yesToRemember(text) {
 function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst }) {
   return [
     `你是项目「${projectName}」的项目总管。\n${role('project')}`,
+    featureGuide.guide(),
     '替用户把输入精准分流为以下 4 种动作之一（只选最合适的一个）：',
     '1. "answer"：用户在问问题、查进度、聊方案思路、提意见或补充背景线索，还没有要求立刻新建或改任务——直接回答或陪着聊，不用强行建新任务。',
     '2. "route_existing"：用户是在追改、补充或反馈某个已有任务（见总览里带 [id] 的任务）——给出 target_request_id 和简明改动说明 instruction，不要重复新开任务。',
@@ -520,6 +522,7 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
       floor: 'build | survey | research | writing | ops（仅 create_request 时有效）',
       suggestions: [{ title: '简短标题（<=24字）', text: '具体可执行的需求描述', mode: 'fast | plan', floor: 'build | survey | research | writing | ops', reason: '一句话原因' }],
       memory_note: '如果这次对话产生了必须长期记住的项目决策，写一句简短结论；没有就写 null',
+      commands: ['可选：0 到 ' + featureGuide.MAX_OFFERS + ' 条能马上帮上用户的完整 / 命令（如 "/swarm 3 多种子 复现第3组"），会显示成按钮，用户点了填进输入框；用不上就写 []'],
     }),
     COORD_END,
   ].filter(Boolean).join('\n\n');
@@ -564,6 +567,7 @@ function parseCoordinatorOutput(output) {
     floor: requestSplit.normalizeKind(parsed.floor),
     suggestions,
     memoryNote: typeof parsed.memory_note === 'string' && parsed.memory_note.trim() ? parsed.memory_note.trim().slice(0, 200) : null,
+    commands: featureGuide.commandOffers(parsed.commands),
   };
 }
 

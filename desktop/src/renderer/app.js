@@ -7754,6 +7754,13 @@
     if (bubbles.some(n => !before?.has(n.dataset.id))) scrollChatScroll(true);
     window.TalkIn?.play(box, before, scope);
   }
+  // Puts words in the input box as if typed (a command the 总管 offered): the person reads, edits and sends them themselves.
+  function fillComposer(text) {
+    ui.input.value = String(text || '');
+    ui.input.dispatchEvent(new Event('input'));
+    ui.input.focus();
+    try { ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length); } catch {}
+  }
   async function sendToCoordinator(item) {
     const { text, files, draftKey, floor, folder } = item;
     if (state.project?.folder !== folder) {   // the project was switched while this waited: give the words back, send nothing
@@ -8224,6 +8231,17 @@
         }));
         box.append(row);
       }
+    }
+    // 总管替用户备好的 / 命令（feature-guide.js，2026-12-18）：点一下填进输入框，用户看过、改过再发
+    if (m.role === 'coordinator' && Array.isArray(m.commandOffers) && m.commandOffers.length) {
+      const row = el('div', 'hub-suggest-actions hub-command-offers');
+      for (const c of m.commandOffers.slice(0, 2)) {
+        if (!c || typeof c.text !== 'string') continue;
+        const b = button(c.text, 'secondary', () => fillComposer(c.text));
+        if (c.title) b.title = c.title + '：点一下填进输入框';
+        row.append(b);
+      }
+      if (row.children.length) box.append(row);
     }
 
     if (Array.isArray(m.suggestions) && m.suggestions.length) {

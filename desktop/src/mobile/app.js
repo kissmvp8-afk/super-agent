@@ -748,7 +748,7 @@
     const line = l => (links ? links.textHtml(l, requests) : esc(l));
     const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + line(l) + '</p>').join('');
     const hung = opened && links ? links.listHtml([{ id: opened.id, title: opened.text, state: threadState(opened) }]) : '';
-    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + hung + (window.ProjectCard?.html(m.projectCard,{disabled:!online,computerOnly:m.projectCard?.ready && !state?.allowStart}) || '') + suggestionChoices(m) + routeAsk(m) + memoryOffer(m) + '</div></div>';
+    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + hung + (window.ProjectCard?.html(m.projectCard,{disabled:!online,computerOnly:m.projectCard?.ready && !state?.allowStart}) || '') + suggestionChoices(m) + routeAsk(m) + memoryOffer(m) + commandOffers(m) + '</div></div>';
   }
   $('list').addEventListener('click', async event => {
     const b=event.target.closest('[data-project-intake]');
@@ -801,6 +801,20 @@
     return '<div class="route-ask" data-remember="' + esc(m.id) + '"><span class="muted">要我记住这条吗：' + esc(m.memoryOffer) + '</span>'
       + '<button type="button" data-remember-go' + busy + '>记住</button></div>';
   }
+  // 总管替用户备好的 / 命令（feature-guide.js，2026-12-18）：点一下填进输入框，看过、改过再发
+  function commandOffers(m) {
+    if (!Array.isArray(m.commandOffers) || !m.commandOffers.length) return '';
+    return '<div class="route-ask command-offers">' + m.commandOffers.map(c =>
+      '<button type="button" data-fill="' + esc(c.text) + '"' + (c.title ? ' title="' + esc(c.title) + '"' : '') + '>' + esc(c.text) + '</button>').join('') + '</div>';
+  }
+  $('list').addEventListener('click', event => {
+    const b = event.target.closest('[data-fill]');
+    if (!b) return;
+    const box = $('ask');
+    box.value = b.dataset.fill;
+    box.dispatchEvent(new Event('input'));
+    box.focus();
+  });
   $('list').addEventListener('click', async event => {
     const b = event.target.closest('[data-remember-go]'), box = b && b.closest('[data-remember]');
     if (!box || b.disabled) return;

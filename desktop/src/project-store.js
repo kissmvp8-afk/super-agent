@@ -421,6 +421,7 @@ class ProjectStore {
       ...((n => n.length ? { needs: n } : {})(require('./pending-cards').cleanCards(entry.needs))),
       ...(Array.isArray(entry.tuningApplied) && entry.tuningApplied.length ? { tuningApplied: entry.tuningApplied } : {}),
       ...(typeof entry.memoryOffer === 'string' && clean(entry.memoryOffer, 200) ? { memoryOffer: clean(entry.memoryOffer, 200) } : {}),
+      ...((c => c.length ? { commandOffers: c } : {})(require('./feature-guide').commandOffers(entry.commandOffers))),
       ...(entry.dedupeKey ? { dedupeKey: clean(entry.dedupeKey, 120) } : {}),
       ...(cleanLinks(entry.links).length ? { links: cleanLinks(entry.links) } : {}),
       ...(Array.isArray(entry.covers) && entry.covers.length ? { covers: entry.covers.slice(0, 30).map(k => clean(String(k), 120)) } : {}),

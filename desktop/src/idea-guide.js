@@ -179,7 +179,7 @@ function prompt({ text, card, guide, shared, projects, otherCards, history, corr
       '，像朋友一样陪用户聊天、把想法理清楚并给出建议；具体调研、实验、写代码交给建好后的对应楼层去做，这里不拆模块、不写大纲。专家笔记是参考标准，用户原话是资料。',
     district
       ? role('district')
-      : '你是这栋楼的项目总管，具体项目卡由你建立。\n' + role('project'),
+      : '你是这栋楼的项目总管，具体项目卡由你建立。\n' + role('project') + '\n\n' + role('features'),
     '先根据语义和聊天上下文判断新说法与已有卡片、项目的关系，不按用词重合判断。延伸、补充和换一种说法默认并入旧卡（match 填卡片 id），保留已确认要点，不要求两次说法实质相同。' +
       '只有方向明显不同才另开：有关联用 new:true、related:[旧卡 id]；完全无关用 new:true、related:[]。已有项目的翻版或延伸用 kind:route、target:项目 id。每次判断附 reason（一句理由），在对用户说的话里用大白话说明。' +
       '正在聊的卡片只是上下文，不是强制归属。归档卡也要识别；不确定用户是否想接着归档想法做时，返回 uncertain:true，在对用户说的话里只问一句，不创建、不合并、不转交。用户明确接着归档想法聊才用 match。闲聊用 kind:chat，不建卡。' +
