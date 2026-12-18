@@ -146,7 +146,7 @@ test('the web: the project in the middle, its floors in a ring, every step on th
   const fromHub = ws.edges.filter(e => e.d.startsWith('M' + hub.cx + ' ' + hub.cy));
   assert.equal(fromHub.length, 3, 'every lane hangs off the hub');
   assert.equal(fromHub.filter(e => e.live).length, 2, 'the running lanes flow');
-  assert.ok(ws.edges.some(e => e.swarm && e.to === 'b:r'), 'the floor ties to its hub');
+  assert.ok(ws.edges.some(e => e.swarm && e.to === 'b:r:1'), 'the floor ties to its hub');
 });
 
 test('every node and branch carries a key that stays the same when a step is put in before it, so the 导图 can grow the new one', () => {
@@ -271,4 +271,24 @@ test('层间递单: several handoffs between two floors are one thread that carr
   assert.equal(hand[0].state, 'wait', 'one waiting on you makes the thread orange');
   assert.deepEqual(hand[0].talk, { from: '3F 写作层', to: '1F 调研层', items: [
     { text: '补查 MPC 文献', kind: 'literature', status: 'asked', why: '第 2 章要引' }, { text: '要第 3 轮的数', kind: 'data', status: 'running', needsUser: true }] });
+});
+
+test('多级蜂群: a split step grows a ring further out while it runs (folded to beads otherwise), and a floor\'s other swarm gets its own hub', () => {
+  const tree = [{ key: 's1', label: '3.1', state: 'done' }, { key: 's2', label: '3.2', state: 'doing', best: true }, { key: 's3', label: '3.3', state: 'todo' }];
+  const w = floor('w', [{ name: '提纲', state: 'done' }, { name: '3 实验', state: 'doing', lane: 1, tree }, { name: '4 讨论', state: 'doing', lane: 2 }, { name: '交付' }]);
+  w.steps.swarmLive = true;
+  w.steps.swarmList = [{ request: 'w1', current: true }, { request: 'w2', title: '补附录', live: true, run: [1, 2], lanes: [{ label: '附录 A', state: 'doing' }, { label: '附录 B', state: 'todo' }] }];
+  const lay = Board.webLayout([w], { name: 'p' });
+  const twigs = lay.nodes.filter(n => n.twig);
+  assert.equal(twigs.length, 3, 'the running split is open: one twig a part');
+  assert.ok(twigs.find(n => n.best), 'the best part is marked');
+  assert.ok(lay.edges.some(e => e.zone && e.depth === 1), 'a lighter fan behind the second level');
+  const hubs = lay.bands.filter(b => b.hub);
+  assert.deepEqual(hubs.map(b => b.mark), ['①', '②'], 'two swarms on one floor: two hubs, numbered');
+  assert.equal(hubs[1].laneSteps.length, 2);
+  const shut = Board.webLayout([w], { name: 'p' }, { fold: { ['tree:f:w|3 实验']: false } });
+  assert.equal(shut.nodes.filter(n => n.twig).length, 0, 'folded by hand: back to beads');
+  assert.ok(shut.nodes.find(n => n.treeKids && !n.treeOpen));
+  const done = floor('w', [{ name: '3 实验', state: 'done', tree: tree.map(t => ({ ...t, state: 'done' })) }]);
+  assert.equal(Board.webLayout([done], {}).nodes.filter(n => n.twig).length, 0, 'a finished split stays folded');
 });
