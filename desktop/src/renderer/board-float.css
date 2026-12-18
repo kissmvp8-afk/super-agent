@@ -143,6 +143,9 @@
 @media (hover: hover) { .wb-hub:hover { scale: 1.05; } }
 .wb-hub:active { scale: .96; }
 
+/* ———— 花费小环：层胶囊和项目中心，环 + 总 token（样式在 step-flow.css 的 .sf-cost） ———— */
+.wb-map.is-web .wb-node .sf-cost { margin-top: 5px; color: inherit; }
+.wb-map.is-web .wb-node.k-root .sf-cost { justify-content: center; }
 /* ———— 决定账本：层胶囊底下一排小菱形（照推荐实心、没照推荐橙边空心、你的主意带一点） ———— */
 .wb-picks { display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 5px; }
 .wb-pick { width: 7px; height: 7px; rotate: 45deg; border-radius: 1.5px; background: var(--wf-doing, #007aff); cursor: help; }

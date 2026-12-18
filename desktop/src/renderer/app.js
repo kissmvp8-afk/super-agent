@@ -1731,7 +1731,8 @@
     const badge = sv ? window.FloorSteps?.swarmBadge?.(sv) || '' : '';
     return { request: typeof st.request === 'string' ? st.request : null, title: st.title || '', lead: st.lead || '', tuning: st.tuning || '', about: Array.isArray(st.about) ? st.about : [],
       ...(Array.isArray(st.past) ? { past: st.past } : {}),   // the rounds before this one (步骤树)
-      ...(Array.isArray(st.decisions) && st.decisions.length ? { decisions: st.decisions } : {}),   // 决定账本：你拍过的板（研究层每轮选的方向、开发层验收卡），蛛网上一颗颗菱形
+      ...(Array.isArray(st.decisions) && st.decisions.length ? { decisions: st.decisions } : {}),
+      ...(st.cost && st.cost.runs ? { cost: st.cost } : {}),   // 花费：各家 AI 在这一层跑了几次、多少 token、多久（蛛网层胶囊上的小环、步骤树顶上的大环）   // 决定账本：你拍过的板（研究层每轮选的方向、开发层验收卡），蛛网上一颗颗菱形
       swarm: sv ? badge + (sv.scope ? ' · ' + sv.scope : '') + (sv.summary ? '：' + sv.summary : '') : '', swarmShort: badge,
       ...(sv?.team?.members?.length ? { team: sv.team } : {}),   // 协调者 / 执行者 / 检查者（swarm-team.js）
       // 几个方向各开了蜂群：每个一张分工卡（floor-steps.js swarms，在看的这条在前）

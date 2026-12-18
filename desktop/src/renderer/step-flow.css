@@ -207,6 +207,19 @@
 .sf-card:focus-visible, .sf-seg-i:focus-visible, .sf-back:focus-visible { outline: 3px solid color-mix(in srgb, var(--sf-doing) 55%, transparent); outline-offset: 2px; }
 .sf-card.is-open { box-shadow: 0 0 0 2px var(--sf-label), var(--sf-shadow-up); }
 
+/* ———— 花费环：一家 AI 一段，像「活动」圆环；圈旁是总 token ———— */
+.sf-cost { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; cursor: help; }
+.sf-cost-ring { width: 18px; height: 18px; rotate: -90deg; overflow: visible; }
+.sf-cost.is-big .sf-cost-ring { width: 34px; height: 34px; }
+.sf-cost-track { fill: none; stroke: color-mix(in srgb, currentColor 12%, transparent); stroke-width: 4.5; }
+.sf-cost-seg { --c: #5856d6; fill: none; stroke: var(--c); stroke-width: 4.5; stroke-linecap: round; stroke-dasharray: var(--len) 100; stroke-dashoffset: var(--at); }
+.sf-cost-seg[data-ai="Claude"] { --c: #d97757; }
+.sf-cost-seg[data-ai="Codex"] { --c: #8e8e93; }
+.sf-cost-seg[data-ai="Gemini"] { --c: #4c8df6; }
+.sf-cost-seg[data-ai="Grok"] { --c: #30b0c7; }
+.sf-cost-n { font-size: var(--fs-2xs); font-weight: 700; }
+.sf-cost.is-big { margin-left: 6px; }
+.sf-cost.is-big .sf-cost-n { font-size: var(--fs-m); font-weight: 700; letter-spacing: -.01em; }
 /* 过渡（2026-12-17 用户：每一处转换都要有动效过渡；苹果式：弹簧落定，进来慢出去快） */
 @media (prefers-reduced-motion: no-preference) {
   .sf-waited-fill { animation: sf-ring var(--motion-draw, 700ms) var(--ease-out) both; animation-delay: calc(4 * var(--stagger)); }
@@ -216,6 +229,8 @@
   .sf-swarm.live .sf-swarm-pips i.on:nth-child(2) { animation-delay: -.4s; } .sf-swarm.live .sf-swarm-pips i.on:nth-child(3) { animation-delay: -.8s; } .sf-swarm.live .sf-swarm-pips i.on:nth-child(4) { animation-delay: -1.2s; }
   @keyframes sf-breath { 0%, 100% { opacity: .12; } 50% { opacity: .9; } }
   @keyframes sf-pip-breath { 0%, 100% { opacity: .45; scale: .8; } 50% { opacity: 1; scale: 1.1; } }
+  .sf-cost-seg { animation: sf-cost-in var(--motion-draw, 700ms) var(--ease-out) both; animation-delay: calc((3 + var(--i, 0)) * var(--stagger)); }
+  @keyframes sf-cost-in { from { stroke-dasharray: 0 100; } }
   .sf-wire.lane.live { animation: sf-lane-flow var(--motion-flow) linear infinite; }
   @keyframes sf-lane-flow { to { stroke-dashoffset: -22; } }
   .sf-card { transition: translate var(--motion-base) var(--ease-spring), scale var(--motion-slow) var(--ease-spring), box-shadow var(--motion-base) var(--ease), background-color var(--motion-fast) var(--ease);

@@ -293,6 +293,33 @@
   }
 
   // the numbers at the top: done, on now, waiting for you, still to come, each beside its own ring; then the AIs on it
+  // 花费环（2026-12-18）：像「活动」圆环，一家 AI 一段，长短按它用的 token（程序没报 token 的按次数）；圈里是总数，悬停逐家看
+  const kTok = n => (n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n));
+  const minutes = ms => (ms >= 3600000 ? (ms / 3600000).toFixed(1) + ' 小时' : Math.max(1, Math.round(ms / 60000)) + ' 分钟');
+  function costRing(cost, { size = 'small' } = {}) {
+    if (!cost || !cost.runs) return null;
+    const by = Array.isArray(cost.by) && cost.by.length ? cost.by : [{ ai: '', runs: cost.runs, tokens: cost.tokens }];
+    const byTok = cost.tokens > 0, total = by.reduce((a, b) => a + (byTok ? b.tokens : b.runs), 0) || 1;
+    const box = el('span', 'sf-cost is-' + size);
+    const s = svg('svg', { class: 'sf-cost-ring', viewBox: '0 0 36 36', 'aria-hidden': 'true' });
+    s.append(svg('circle', { class: 'sf-cost-track', cx: 18, cy: 18, r: 15 }));
+    let at = 0;
+    const gap = by.length > 1 ? 2.5 : 0;
+    by.forEach((b, i) => {
+      const share = ((byTok ? b.tokens : b.runs) / total) * 100;
+      if (share <= 0) return;
+      const len = Math.max(0.5, share - gap);
+      s.append(svg('circle', { class: 'sf-cost-seg', cx: 18, cy: 18, r: 15, pathLength: 100, 'data-ai': b.ai || '',
+        style: '--len:' + len.toFixed(2) + ';--at:' + (-at).toFixed(2) + ';--i:' + i }));
+      at += share;
+    });
+    box.append(s, el('b', 'sf-cost-n', byTok ? kTok(cost.tokens) : cost.runs + ' 次'));
+    box.title = ['花费 · ' + cost.runs + ' 次' + (cost.tokens ? ' · ' + kTok(cost.tokens) + ' token' : '') + (cost.ms ? ' · ' + minutes(cost.ms) : ''),
+      ...by.filter(b => b.ai).map(b => b.ai + '：' + b.runs + ' 次' + (b.tokens ? ' · ' + kTok(b.tokens) : ''))].join('\n');
+    box.setAttribute('aria-label', box.title.replace(/\n/g, '；'));
+    return box;
+  }
+
   function tallyOf(steps, { crewMax = 5 } = {}) {
     const count = s => steps.filter(x => x.state === s).length;
     const tally = el('div', 'sf-tally');
@@ -323,7 +350,10 @@
     const steps = Array.isArray(st.steps) ? st.steps : [];
     const root = el('div', 'sf t-' + (floor?.template || 'build'));
     // the numbers at the top: how many done, on now, waiting for you, still to come; the AIs on it with their models
-    root.append(tallyOf(steps));
+    const tally = tallyOf(steps);
+    const ring = costRing(st.cost, { size: 'big' });
+    if (ring) tally.append(ring);
+    root.append(tally);
     // what the floor is after (研究层: 目标 · 假设 · 门槛), one short line each
     const about = (Array.isArray(st.about) ? st.about : []).filter(a => a && a.k && a.v).slice(0, 4);
     if (about.length) { const box = el('div', 'sf-about'); for (const a of about) { const r = el('span', 'sf-about-i'); r.append(el('b', null, a.k), el('span', null, a.v)); r.title = a.full || a.v; box.append(r); } root.append(box); }
@@ -368,5 +398,5 @@
     return root;
   }
 
-  window.StepFlow = { render, runBadge, effortLevel, effortWord, shortModel };
+  window.StepFlow = { render, runBadge, effortLevel, effortWord, shortModel, costRing };
 })();

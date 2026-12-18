@@ -919,6 +919,17 @@
       strip.append(bar);
       return strip;
     }
+    // 花费：几层加起来，同一家 AI 合成一段
+    function sumCost(list) {
+      const out = { runs: 0, tokens: 0, ms: 0, by: [] }, by = new Map();
+      for (const c of list) {
+        if (!c || !c.runs) continue;
+        out.runs += c.runs; out.tokens += c.tokens || 0; out.ms += c.ms || 0;
+        for (const b of c.by || []) { const x = by.get(b.ai) || { ai: b.ai, runs: 0, tokens: 0, ms: 0 }; x.runs += b.runs; x.tokens += b.tokens || 0; x.ms += b.ms || 0; by.set(b.ai, x); }
+      }
+      out.by = [...by.values()].sort((a, b) => (b.tokens - a.tokens) || (b.runs - a.runs)).slice(0, 6);
+      return out.runs ? out : null;
+    }
     // 决定账本：这一层你拍过的板，一个一颗小菱形，最早的在左。实心 = 照推荐，空心橙边 = 没照推荐，铅笔 = 你自己的主意；悬停看问了什么、你选了哪个
     function decisionDots(list) {
       const all = (Array.isArray(list) ? list : []).filter(d => d && Array.isArray(d.options));
@@ -944,6 +955,8 @@
       if (n.kind === 'root') {
         const all = (live.floors || []).flatMap(f => f.steps?.steps || []);
         b.append(el('span', 'wb-node-name', (live.root && live.root.name) || '这个项目'), el('span', 'wb-node-sub', all.filter(s => s.state === 'done').length + ' / ' + all.length + ' 步做完'));
+        const spent = window.StepFlow?.costRing?.(sumCost((live.floors || []).map(f => f.steps?.cost)), { size: 'small' });   // 整个项目的花费
+        if (spent) b.append(spent);
         const asked = decisionDots(live.root && live.root.decisions);   // 聊天里答过的请你定夺（开工、合并、公开…）
         if (asked) b.append(asked);
       } else if (n.kind === 'floor') {
@@ -954,6 +967,8 @@
           bar.style.setProperty('--p', String(n.total ? n.done / n.total : 0));
           b.append(bar);
         }
+        const ring = window.StepFlow?.costRing?.(n.floor.steps.cost, { size: 'small' });   // 这一层花了多少：一家 AI 一段
+        if (ring) b.append(ring);
         const picks = decisionDots(n.floor.steps.decisions);
         if (picks) b.append(picks);
         if (n.swarms > 1) b.append(el('span', 'wb-node-swarm many live', n.swarms + ' 个蜂群在跑'));   // 横向泳道：一层几个蜂群，各自在「正在干活」里一组

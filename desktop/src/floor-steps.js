@@ -99,6 +99,13 @@ function pastRounds(s) {
       ...(numOf(t.target) !== null ? { target: numOf(t.target) } : {}) } : {}), ...(s.best === r.n ? { best: true } : {}), ...pickOf(r, all[all.indexOf(r) + 1]) };
   });
 }
+// 花费 of a floor's request (main.js aiSpentOf → the request's view): the runs, tokens and time each AI spent, for the ring on its floor
+function spentOf(u) {
+  if (!u || !Number.isFinite(u.runs) || u.runs <= 0) return null;
+  const by = (Array.isArray(u.by) ? u.by : []).filter(b => b && b.provider && b.runs > 0).slice(0, 6)
+    .map(b => ({ ai: aiName(b.provider), runs: b.runs, tokens: Math.max(0, Math.round(b.tokens || 0)), ms: Math.max(0, Math.round(b.ms || 0)) }));
+  return { runs: u.runs, tokens: Math.max(0, Math.round(u.tokens || 0)), ms: Math.max(0, Math.round(u.ms || 0)), by };
+}
 // 决定史 of a floor, newest first: the decision cards of a build request the person answered (on the module they were about), and
 // for research the direction taken after each round. Each: the question, the options, the one taken, the one recommended.
 function decisionsOf(template, room) {
@@ -634,6 +641,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       if (ov) swarms.push({ request: other.id, title: titleOf(other), view: ov });
     }
     const decided = decisionsOf(template, room);
+    const spent = spentOf(room.view?.spentAI);
     // /swarm N（swarm-view.js）和 /model /effort /plan（request-tuning.js label）由页面以徽章与并行轨道呈现
     out = {
       request: room.id,
@@ -647,6 +655,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       ...(template === 'research' && aboutResearch(room.research).length ? { about: aboutResearch(room.research) } : {}),
       ...(template === 'research' && pastRounds(room.research).length ? { past: pastRounds(room.research) } : {}),
       ...(decided.length ? { decisions: decided } : {}),
+      ...(spent ? { cost: spent } : {}),
     };
   }
   out.lead = lead(out.steps);

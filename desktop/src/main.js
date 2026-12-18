@@ -2830,6 +2830,13 @@ function registerActions() {
     turn: ({folder, text, floor, message}) => coordinatorTurn({folder, name: path.basename(folder)}, text, null, floor, null, message),
     log: (kind, meta) => diagnosticsLog.record(kind, {meta})});
 
+  // 花费（2026-12-18 盘点「花了多少看不见」）: what the AIs spent on one request, by AI: runs, tokens where the program reports them, time
+  function aiSpentOf(id) {
+    const rec = usage ? usage.forRequest(id) : null;
+    if (!rec) return null;
+    return { runs: rec.runs, tokens: rec.tokens, counted: rec.counted, ms: rec.ms,
+      by: Object.entries(rec.byProvider || {}).map(([provider, p]) => ({ provider, runs: p.runs, tokens: p.tokens, ms: p.ms })).sort((a, b) => (b.tokens - a.tokens) || (b.runs - a.runs)).slice(0, 6) };
+  }
   function swarmUsageOf(id) {
     const rec = usage ? usage.forRequest(id, swarmStore?.since(id) || 0) : null;
     const beforeMap = quotaStarts?.data?.[id]?.readings || {};
@@ -2898,6 +2905,7 @@ function registerActions() {
         ...(Array.isArray(item.modules) && item.modules.length ? { modules: item.modules.slice(0, 200).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state })) } : {}),
         ...(Array.isArray(item.decided) && item.decided.length ? { decided: item.decided.slice(0, 8) } : {}),   // 决定史: cards already answered (floor-steps.js decisionsOf)
         ...(swUsage ? { swarmUsage: swUsage } : {}),
+        ...((sp => (sp ? { spentAI: sp } : {}))(aiSpentOf(item.id))),   // 花费: every AI run of this request (usage.js), drawn as a ring on its floor
         ...(eff?.adjustments?.length ? { swarmAdjustments: eff.adjustments } : {}),
         ...(throttledInfo.length ? { swarmThrottled: throttledInfo } : {}),
         ...(steps.length ? { workerSteps: steps.map(s => ({

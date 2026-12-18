@@ -102,3 +102,11 @@ test('决定账本: a build floor carries the cards you answered on their module
   assert.deepEqual(r.decisions[0], { q: '第 0 轮之后', options: ['基线 PID', '直接 MPC'], chosen: 0, rec: 1, part: null });
   assert.equal(floorSteps({ template: 'build', rooms: [{ id: 'b2', text: 'y', running: true, view: { ...view, decided: [] } }] }).decisions, undefined);
 });
+
+test('花费: a floor carries what each AI spent on its request, by AI, for the ring on the floor', () => {
+  const view = { stage: 'working', done: 0, total: 1, modules: [{ index: 0, name: '记账页面', state: 'doing' }],
+    spentAI: { runs: 7, tokens: 120000, counted: 5, ms: 900000, by: [{ provider: 'claude', runs: 4, tokens: 90000, ms: 600000 }, { provider: 'codex', runs: 3, tokens: 30000, ms: 300000 }, { provider: 'x', runs: 0 }] } };
+  const out = floorSteps({ template: 'build', rooms: [{ id: 'b1', text: '记账', running: true, view }] });
+  assert.deepEqual(out.cost, { runs: 7, tokens: 120000, ms: 900000, by: [{ ai: 'Claude', runs: 4, tokens: 90000, ms: 600000 }, { ai: 'Codex', runs: 3, tokens: 30000, ms: 300000 }] });
+  assert.equal(floorSteps({ template: 'build', rooms: [{ id: 'b1', text: '记账', running: true, view: { ...view, spentAI: { runs: 0 } } }] }).cost, undefined, 'nothing run, no ring');
+});
