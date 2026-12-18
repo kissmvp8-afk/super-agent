@@ -57,23 +57,23 @@ function fromLine(line) {
 // The reporter behind track(): keeps the stage (what the coordinator is on), the latest action (a tool of the AI, cleared when the AI
 // goes back to thinking) and who answers; tells report() the line to show, at most every GAP ms, never the same line twice.
 function reporter(report, { now = Date.now, gap = GAP, draftGap = DRAFT_GAP } = {}) {
-  let stage = '', action = '', name = '', sent = '', last = -Infinity, timer = null, ended = false;
+  let stage = '', action = '', name = '', run = null, sent = '', last = -Infinity, timer = null, ended = false;
   let draft = '', draftSent = '', draftTimer = null;
   function flushDraft() {
     draftTimer = null;
     if (ended || !draft || draft === draftSent) return;
     draftSent = draft;
-    try { report({ words: line() || '', who: name || null, draft }); } catch { /* the page went away */ }
+    try { report({ words: line() || '', who: name || null, ...(run ? { run } : {}), draft }); } catch { /* the page went away */ }
   }
   const line = () => action || stage;
   function flush() {
     timer = null;
     if (ended) return;
-    const words = line(), key = words + '\u0000' + name;
+    const words = line(), key = words + '\u0000' + name + '\u0000' + (run ? run.model + '|' + run.effort : '');
     if (!words || key === sent) return;
     sent = key;
     last = now();
-    try { report({ words, who: name || null }); } catch { /* the page went away */ }
+    try { report({ words, who: name || null, ...(run ? { run } : {}) }); } catch { /* the page went away */ }
   }
   function soon() {
     if (ended || timer) return;
@@ -85,7 +85,8 @@ function reporter(report, { now = Date.now, gap = GAP, draftGap = DRAFT_GAP } = 
     say(words) { stage = clip(words, 40); action = ''; soon(); },
     act(words) { if (words) { action = clip(words, 40); soon(); } },
     think() { if (action) { action = ''; soon(); } },
-    who(n) { name = clip(n, 20); soon(); },
+    // r (optional): which model and how hard it thinks, for the face · model · effort the line shows (2026-12-18 谁/模型)
+    who(n, r = null) { name = clip(n, 20); run = r && typeof r === 'object' ? { ai: name, model: r.model ? clip(r.model, 40) : null, effort: r.effort ? clip(r.effort, 12) : null } : null; soon(); },
     draft(text) {
       const t = String(text || '').slice(0, 2000);
       if (ended || !t || t === draft) return;
@@ -106,7 +107,7 @@ function track(report, fn, { signal = null } = {}) {
 const current = () => store.getStore() || null;
 const signal = () => current()?.signal || null;
 const say = words => current()?.say(words);
-const who = name => current()?.who(name);
+const who = (name, r = null) => current()?.who(name, r);
 
 // For one AI run (main.js runAI): what it does, read from Claude's events (onStep) or another program's printed lines (onProgress).
 function watchRun(id) {

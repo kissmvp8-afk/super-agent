@@ -216,6 +216,7 @@
 .pk-row.st-lit .pk-lv::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: #f2b24c; vertical-align: 1px;
   box-shadow: 0 0 6px #f2b24c; }
 .pk-row.st-done .pk-st { color: var(--ok); }
+.pk-crew { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .pk-foot { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--off); font-size: var(--fs-2xs); }
 
 /* ---- the head line ----------------------------------------------------------------------------------------------------- */

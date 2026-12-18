@@ -2,7 +2,7 @@
    苹果风（2026-12-17 用户：「苹果风，苹果的动效」）：系统字体、成组背景上的白卡、柔和阴影代替描边、系统色（做完绿、在做蓝、等你橙、卡住红）、
    分段控件、圆形关闭钮；动效用弹簧（--ease-spring），进来慢、出去快，只动 transform / opacity / clip-path，减少动态效果时只淡入淡出。
    图上能读出来的不配字（同日用户）：没有图例、没有小标题，数字旁边是它的环。 */
-.sf-sheet, .sf, .wb-node-run, .wb-detail-run {
+.sf-sheet, .sf, .wb-node-run, .wb-detail-run, .doing-run, .pk-crew {
   --sf-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", var(--font-sans);
   --sf-bg: #f2f2f7; --sf-card: #fff; --sf-label: #1d1d1f; --sf-2: rgba(60, 60, 67, .62); --sf-3: rgba(60, 60, 67, .3);
   --sf-fill: rgba(118, 118, 128, .12); --sf-fill-2: rgba(118, 118, 128, .2); --sf-sep: rgba(60, 60, 67, .12);
@@ -12,7 +12,7 @@
   --sf-corner: calc(var(--r-m) * 1.4);
 }
 @media (prefers-color-scheme: dark) {
-  .sf-sheet, .sf, .wb-node-run, .wb-detail-run {
+  .sf-sheet, .sf, .wb-node-run, .wb-detail-run, .doing-run, .pk-crew {
     --sf-bg: #000; --sf-card: #1c1c1e; --sf-thumb: #636366; --sf-label: #f5f5f7; --sf-2: rgba(235, 235, 245, .6); --sf-3: rgba(235, 235, 245, .3);
     --sf-fill: rgba(118, 118, 128, .24); --sf-fill-2: rgba(118, 118, 128, .34); --sf-sep: rgba(84, 84, 88, .55);
     --sf-done: #30d158; --sf-doing: #0a84ff; --sf-wait: #ff9f0a; --sf-stuck: #ff453a; --sf-indigo: #5e5ce6; --sf-todo: rgba(235, 235, 245, .26);

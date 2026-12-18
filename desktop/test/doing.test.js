@@ -100,3 +100,16 @@ test('停 by the input box: track() carries a signal that what runs inside it ca
   assert.equal(doing.signal(), null);
   await doing.track(() => {}, async () => { assert.equal(doing.signal(), null); });   // no signal given: none
 });
+
+test('谁/模型: who answers comes with its model and effort, and a new model is a new line even with the same words', () => {
+  const seen = [];
+  const r = doing.reporter(x => seen.push(x), { now: () => 0, gap: 0 });
+  r.say('正在想');
+  r.who('Claude', { model: 'claude-opus-5-5', effort: 'high' });
+  r.who('Claude', { model: 'claude-sonnet-5-5', effort: 'low' });
+  r.end();
+  assert.deepEqual(seen.slice(1), [
+    { words: '正在想', who: 'Claude', run: { ai: 'Claude', model: 'claude-opus-5-5', effort: 'high' } },
+    { words: '正在想', who: 'Claude', run: { ai: 'Claude', model: 'claude-sonnet-5-5', effort: 'low' } },
+  ]);
+});

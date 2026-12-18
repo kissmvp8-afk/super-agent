@@ -878,7 +878,7 @@ async function runAI(id, prompt, options = {}) {
   if (stopSignal && !options.signal) monitored = { ...monitored, signal: stopSignal };
   const watched = doing.watchRun(id);
   if (watched) {
-    doing.who(providers.provider(id).name);
+    doing.who(providers.provider(id).name, { model: options.model ?? null, effort: options.effortRecord?.sent ?? options.effort ?? null });
     const inner = monitored;
     monitored = { ...inner,
       onProgress: chunk => { watched.progress(chunk); inner.onProgress?.(chunk); },
