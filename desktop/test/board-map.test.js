@@ -137,6 +137,11 @@ test('the web: the project in the middle, its floors in a ring, every step on th
   assert.ok(lay.edges.filter(e => !e.rail).every(e => e.to), 'every branch says where it goes');
   for (const n of lay.nodes) assert.ok(n.x >= 0 && n.x + n.w <= lay.width && n.y >= 0 && n.y <= lay.height, n.id + ' is inside the board');
   assert.equal(Board.webLayout([]), null);
+  // 聚焦一层（2026-12-18）: each floor owns a slice of the circle, and every thread says which floor it belongs to
+  assert.deepEqual(lay.slices.map(x => x.id), ['s', 'w']);
+  assert.ok(Math.abs(lay.slices[1].a1 - lay.slices[0].a0 - 2 * Math.PI) < 1e-6, 'the slices go all the way round');
+  assert.ok(lay.edges.every(e => e.fl === 's' || e.fl === 'w'), 'every thread is one floor\'s');
+  assert.ok(lay.rOut > lay.rIn, 'a slice is clicked between the floors and the outer ring');
   // 蜂群（「蜂群去哪了」）: the lanes leave their floor through one hub, and the running lanes' threads flow
   const sw = floor('r', [{ name: '定方向', state: 'done' }, { name: '方案 A', state: 'doing', lane: 1 }, { name: '方案 B', state: 'doing', lane: 2 }, { name: '方案 C', state: 'done', lane: 3 }, { name: '汇总', state: 'todo' }]);
   sw.steps.swarmLive = true; sw.steps.swarmRun = [2, 3];

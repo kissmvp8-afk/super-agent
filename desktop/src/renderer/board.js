@@ -485,7 +485,7 @@
     const share = weights.map(x => Math.max(x.reduce((s, v) => s + v, 0), 1.6));
     const sum = share.reduce((a, b) => a + b, 0);
     // one floor: it takes the middle (the project sits above it, its thread down to the floor), its steps go round from the top
-    const solo = list.length === 1;
+    const solo = list.length === 1, slices = [];
     let a0 = solo ? -Math.PI / 2 : -Math.PI / 2 - (share[0] / sum) * Math.PI;
     list.forEach((f, k) => {
       const steps = stepsOf[k], span = (share[k] / sum) * 2 * Math.PI, mid = a0 + span / 2;
@@ -543,6 +543,8 @@
         if (prev) edges.push({ d: 'M' + prev.x + ' ' + prev.y + ' A' + (r2 * WEB.rx) + ' ' + (r2 * WEB.ry) + ' 0 0 1 ' + lx + ' ' + ly, state: prev.state === 'done' ? (ls === 'todo' ? 'done' : ls === 'done' ? 'done' : ls) : 'todo', thin: true, rail: true });
         prev = { x: lx, y: ly, state: ls };
       });
+      for (const e of edges) if (e.fl === undefined) e.fl = f.id;   // which floor a thread belongs to: hovering a floor lights its own
+      slices.push({ id: f.id, a0, a1: a0 + span });
       a0 += span;
     });
     // 层间递单: a thread from the floor that asked to the floor that does it, along the ring the floors sit on (inside the fans of
@@ -565,7 +567,7 @@
       const k = 1 + 0.08 * (h % 4), sweep = d > 0 ? 1 : 0;
       const ask = p.list.some(t => t.needsUser), run = p.list.some(t => t.status === 'running');
       edges.push({ d: 'M' + ax + ' ' + ay + ' A' + (r1 * WEB.rx * k).toFixed(1) + ' ' + (r1 * WEB.ry * k).toFixed(1) + ' 0 0 ' + sweep + ' ' + bx + ' ' + by,
-        state: ask ? 'wait' : run ? 'doing' : 'todo', hand: true, n: p.list.length, delay: h, ends: [ax, ay, bx, by],
+        state: ask ? 'wait' : run ? 'doing' : 'todo', hand: true, n: p.list.length, delay: h, ends: [ax, ay, bx, by], fl: p.from + ' ' + p.to,
         from: p.from, to: 'f:' + p.to,
         // what the two floors are passing each other, for the card that comes up on hover
         talk: { from: a.floor.name, to: b.floor.name, items: p.list.map(t => ({ text: t.text || '', kind: t.kind || '', status: t.status || '', ...(t.why ? { why: t.why } : {}), ...(t.needsUser ? { needsUser: true } : {}) })) } });
@@ -573,9 +575,9 @@
     }
     const all = list.flatMap(f => f.steps.steps);
     const ry = solo ? WEB.pad / 2 + 24 : cy;   // one floor: the project's plate above it, a thread down to its floor
-    if (solo) edges.push({ d: 'M' + cx + ' ' + ry + ' L' + cx + ' ' + cy, state: toneOf(all), trunk: true, to: 'f:' + list[0].id });
+    if (solo) edges.push({ d: 'M' + cx + ' ' + ry + ' L' + cx + ' ' + cy, state: toneOf(all), trunk: true, to: 'f:' + list[0].id, fl: list[0].id });
     nodes.unshift({ id: 'root', key: 'root', kind: 'root', x: cx - WEB.rootW / 2, y: ry, w: WEB.rootW, state: toneOf(all), root });
-    return { nodes, edges, bands, web: true, center: [cx, cy], width: half * 2, height: cy + rMax * WEB.ry + 60 + WEB.pad };
+    return { nodes, edges, bands, web: true, center: [cx, cy], slices, rIn: solo ? 0 : r1 * 0.55, rOut: rMax + 70, width: half * 2, height: cy + rMax * WEB.ry + 60 + WEB.pad };
   }
   const curve = e => { if (e.d) return e.d; const k = (e.x2 - e.x1) / 2; return 'M' + e.x1 + ' ' + e.y1 + ' C' + (e.x1 + k) + ' ' + e.y1 + ',' + (e.x2 - k) + ' ' + e.y2 + ',' + e.x2 + ' ' + e.y2; };
 
@@ -705,10 +707,91 @@
       root.style.backgroundSize = (18 * view.s) + 'px ' + (18 * view.s) + 'px';
       root.style.backgroundPosition = Math.round(view.x) + 'px ' + Math.round(view.y) + 'px';
       onZoom(view.s);
+      zoomLook();
       // 语义缩放：跨过一档就换一种画法（概览 / 标准 / 细节），旧的淡出、新的淡入
       if (mapOnly && !web && shown && levelOf(view.s) !== shown && !relevel) relevel = requestAnimationFrame(() => { relevel = 0; if (root.isConnected) { shifting = true; render(); } });
     }
     let shown = null, relevel = 0, shifting = false, handSeq = 0;
+    // 远近两种看法（2026-12-18 用户在四个蛛网升级里都选了，先做这个）: on the web, under 0.62 the board is read from afar, the way a map
+    // app does it: the project, the floors and the swarm knots keep their size on screen (scaled back up by --inv) and every step
+    // shrinks to a dot in its colour; zooming in brings the cards back. The switch fades (board-float.css), the size follows the wheel.
+    const FAR = 0.62;
+    function zoomLook() {
+      if (!web) return;
+      root.style.setProperty('--inv', Math.max(1, Math.min(2.6, FAR / view.s)).toFixed(3));
+      const lv = view.s < FAR ? 'far' : 'near';
+      if (root.dataset.zoom !== lv) root.dataset.zoom = lv;
+    }
+    // 聚焦一层（同一次）: the pointer on a floor, its knot or one of its steps lights that floor's whole slice and the rest of the web steps
+    // back (fainter, a little out of focus); a click on the empty part of a slice flies the view in on it and keeps it lit, until the
+    // chip's 回到全部, Esc, or a click on the middle or outside the web flies back out.
+    let hotFl = null, hotTimer = 0, lockFl = null, flying = 0;
+    function lightFloor() {
+      const map = canvas.querySelector('.wb-map.is-web');
+      if (!map) return;
+      const on = hotFl || lockFl;
+      map.classList.toggle('floor-hot', Boolean(on));
+      for (const x of map.querySelectorAll('[data-fl]')) x.classList.toggle('is-hot-floor', Boolean(on) && x.dataset.fl.split(' ').includes(on));
+    }
+    function hoverFloor(id) {
+      clearTimeout(hotTimer);
+      if (id === hotFl) return;
+      hotTimer = setTimeout(() => { hotFl = id; lightFloor(); }, id ? 90 : 240);
+    }
+    // the view glides to where it should be: an ease-out the length of a slow move, the scale geometric so the zoom feels even
+    function flyTo(target) {
+      cancelAnimationFrame(flying);
+      const M = window.Motion;
+      if (!M || M.calm()) { view = target; paint(); keepView(); return; }
+      const from = { ...view }, t0 = performance.now(), dur = M.ms('slow') * 1.6;
+      const step = now => {
+        const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 4);
+        const sc = from.s * Math.pow(target.s / from.s, e);
+        view = { x: from.x + (target.x - from.x) * e, y: from.y + (target.y - from.y) * e, s: sc };
+        paint();
+        if (k < 1) flying = requestAnimationFrame(step); else { flying = 0; keepView(); }
+      };
+      flying = requestAnimationFrame(step);
+    }
+    function boxTarget(x0, y0, x1, y1, most = 1.1, least = ZMIN) {
+      const r = root.getBoundingClientRect(), pad = 48;
+      const k = zoomOf(Math.max(least, Math.min(most, (r.width - pad * 2) / Math.max(1, x1 - x0), (r.height - pad * 2) / Math.max(1, y1 - y0))));
+      return { x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k, s: k };
+    }
+    function sliceBox(id) {
+      const map = canvas.querySelector('.wb-map.is-web');
+      if (!map) return null;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const x of map.querySelectorAll('.wb-node[data-fl], .wb-hub[data-fl]')) {
+        if (!x.dataset.fl.split(' ').includes(id)) continue;
+        const l = map.offsetLeft + x.offsetLeft, t = map.offsetTop + x.offsetTop - x.offsetHeight / 2;
+        x0 = Math.min(x0, l); y0 = Math.min(y0, t); x1 = Math.max(x1, l + x.offsetWidth); y1 = Math.max(y1, t + x.offsetHeight);
+      }
+      return x0 < Infinity ? [x0 - 24, y0 - 24, x1 + 24, y1 + 24] : null;
+    }
+    function lockFloor(id) {
+      lockFl = id || null;
+      root.focus({ preventScroll: true });   // so Esc reaches the board (a press on the empty board does not focus it)
+      lightFloor();
+      paintFocus();
+      if (lockFl) { const b = sliceBox(lockFl); if (b) flyTo(boxTarget(...b, 1.1, 0.5)); }
+      else { const map = canvas.querySelector('.wb-map.is-web'); if (map) flyTo(boxTarget(map.offsetLeft, map.offsetTop, map.offsetLeft + map.offsetWidth, map.offsetTop + map.offsetHeight)); }
+    }
+    // which floor's slice a point of the window is in (null: the middle, or outside the web)
+    function sliceAt(cx, cy) {
+      const map = canvas.querySelector('.wb-map.is-web'), lay = map?._layout;
+      if (!lay || !lay.slices) return undefined;
+      const r = root.getBoundingClientRect();
+      const px = (cx - r.left - view.x) / view.s - map.offsetLeft - lay.center[0], py = (cy - r.top - view.y) / view.s - map.offsetTop - lay.center[1];
+      const rr = Math.hypot(px / WEB.rx, py / WEB.ry);
+      if (rr < lay.rIn || rr > lay.rOut) return null;
+      let a = Math.atan2(py / WEB.ry, px / WEB.rx);
+      const first = lay.slices[0].a0;
+      while (a < first) a += 2 * Math.PI;
+      while (a >= first + 2 * Math.PI) a -= 2 * Math.PI;
+      const hit = lay.slices.find(x => a >= x.a0 && a < x.a1);
+      return hit ? hit.id : null;
+    }
     // (2026-12-17) no 概览 / 标准 / 细节 buttons on the board any more: the wheel and the +/− buttons already move between those levels
     // (semantic zoom above), so they were a second set of zoom buttons.
     let keepTimer = null;
@@ -730,8 +813,7 @@
       // the main area's map: across first, and never so small it cannot be read (a long one scrolls down instead)
       // 主区的白板「全部看见」停在「标准」一档（不小于 0.62）：一层层、一步步都在；更小的概览要自己缩或点「概览」
       if (web) {   // the web: all of it, in the middle of the window
-        const sw2 = (r.width - pad * 2) / Math.max(1, x1 - x0), sh2 = (r.height - pad * 2) / Math.max(1, y1 - y0), k = zoomOf(Math.min(1.1, sw2, sh2));
-        view = { x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k, s: k };
+        view = boxTarget(x0, y0, x1, y1);
         paint(); keepView(); return;
       }
       const s = zoomOf(mapOnly ? Math.max(narrowNow ? 0.6 : 0.62, Math.min(1.1, sw, Math.max(sh, Math.min(sw, 0.8)))) : Math.min(1.25, sw, sh));
@@ -752,8 +834,15 @@
       const start = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
       root.setPointerCapture?.(e.pointerId);
       root.classList.add('is-panning');
-      const move = ev => { view = { ...view, x: start.vx + ev.clientX - start.x, y: start.vy + ev.clientY - start.y }; paint(); };
-      const up = () => { root.classList.remove('is-panning'); root.removeEventListener('pointermove', move); root.removeEventListener('pointerup', up); root.removeEventListener('pointercancel', up); keepView(); };
+      cancelAnimationFrame(flying);
+      let moved = false;
+      const move = ev => { if (Math.abs(ev.clientX - start.x) + Math.abs(ev.clientY - start.y) > 4) moved = true; view = { ...view, x: start.vx + ev.clientX - start.x, y: start.vy + ev.clientY - start.y }; paint(); };
+      const up = ev => {
+        if (web && !moved && ev.type === 'pointerup') {   // a click on the empty part of a slice: in on that floor; on the middle or outside: back out
+          const id = sliceAt(ev.clientX, ev.clientY);
+          if (id !== undefined && (id || lockFl)) lockFloor(id && id !== lockFl ? id : null);
+        }
+        root.classList.remove('is-panning'); root.removeEventListener('pointermove', move); root.removeEventListener('pointerup', up); root.removeEventListener('pointercancel', up); keepView(); };
       root.addEventListener('pointermove', move); root.addEventListener('pointerup', up); root.addEventListener('pointercancel', up);
     });
     root.tabIndex = -1;
@@ -803,6 +892,7 @@
         const path = document.createElementNS(NS, 'path');
         path.setAttribute('d', curve(e));
         if (e.to) path.dataset.to = e.to;
+        if (e.fl) path.dataset.fl = e.fl;
         path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : '') + (e.hand ? ' hand' : '') + (e.zone ? ' zone z' + (e.depth || 0) : '') + (e.twig ? ' twig' : ''));
         let hit = null;
         if (e.hand) {   // 递单: a dotted route under it, a comet of light that draws itself on top and a bead carried along; its length counted as 1 so the CSS can draw it
@@ -824,6 +914,7 @@
             const bead = el('span', 'wb-hand-bead ' + e.state);   // the message itself, carried from one floor to the other
             bead.style.offsetPath = "path('" + curve(e) + "')";
             bead.style.setProperty('--d', String(e.delay || 0));
+            if (e.fl) bead.dataset.fl = e.fl;
             if (e.n > 1) bead.textContent = String(e.n);
             beads.push(bead);
           }
@@ -890,6 +981,11 @@
         box.append(z);
       }
       box.append(svg, ...beads);
+      if (lay.web) {
+        box.style.setProperty('--cx', lay.center[0] + 'px'); box.style.setProperty('--cy', lay.center[1] + 'px');
+        box.addEventListener('pointerover', e => { if (!e.target.closest('.wb-hand-hit')) hoverFloor(e.target.closest('.wb-node[data-fl], .wb-hub[data-fl]')?.dataset.fl || null); });
+        box.addEventListener('pointerleave', () => hoverFloor(null));
+      }
       for (const band of lay.bands || []) if (band.hub) box.append(swarmHub(band));
       for (const n of lay.nodes) box.append(mapNode(n));
       box._width = lay.width;
@@ -947,6 +1043,7 @@
       const z = el('button', 'wb-hub' + (band.live && running ? ' live' : '') + (band.done && !band.live ? ' done' : ''));
       z.type = 'button';
       z.dataset.floor = 'f:' + band.floor.id;
+      z.dataset.fl = band.floor.id;
       z.style.left = band.x + 'px'; z.style.top = band.y + 'px'; z.style.width = band.w + 'px';
       const top = el('span', 'wb-hub-top');
       const pips = el('span', 'wb-hub-pips');
@@ -1020,6 +1117,7 @@
       b.type = 'button';
       b.dataset.node = n.id;
       if (n.key) b.dataset.key = n.key;
+      if (n.floor) b.dataset.fl = n.floor.id;
       b.style.left = n.x + 'px'; b.style.top = n.y + 'px'; b.style.width = n.w + 'px';
       if (n.kind === 'root') {
         const all = (live.floors || []).flatMap(f => f.steps?.steps || []);
@@ -1127,7 +1225,7 @@
           if (n.kind === 'pile') { board = { ...board, pile: { ...(board.pile || {}), [n.of]: true } }; save(store, folder, board); render(); return; }
           toggle(n, b);
         });
-        if (n.kind === 'floor') b.addEventListener('dblclick', e => { e.stopPropagation(); setFocus(board.focus === n.floor.id ? null : n.floor.id); });
+        if (n.kind === 'floor' && !web) b.addEventListener('dblclick', e => { e.stopPropagation(); setFocus(board.focus === n.floor.id ? null : n.floor.id); });
       }
       return b;
     }
@@ -1170,16 +1268,20 @@
       requestAnimationFrame(() => root.isConnected && fit());
     }
     function paintFocus() {
-      const f = board.focus && (live.floors || []).find(x => x.id === board.focus);
+      const locked = lockFl && (live.floors || []).find(x => x.id === lockFl);
+      const f = locked || (board.focus && (live.floors || []).find(x => x.id === board.focus));
       focusChip.hidden = !f;
       if (!f) return;
       const back = el('button', 'wb-focus-back', '回到全部');
       back.type = 'button';
-      back.addEventListener('click', () => setFocus(null));
+      back.addEventListener('click', () => (locked ? lockFloor(null) : setFocus(null)));
       back.addEventListener('pointerdown', e => e.stopPropagation());
       focusChip.replaceChildren(el('span', null, '只看「' + f.name + '」'), back);
     }
-    root.addEventListener('keydown', e => { if (e.key === 'Escape' && detail.hidden && board.focus) { setFocus(null); e.stopPropagation(); } });
+    root.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && detail.hidden && lockFl) { lockFloor(null); e.stopPropagation(); return; }
+      if (e.key === 'Escape' && detail.hidden && board.focus) { setFocus(null); e.stopPropagation(); }
+    });
     function toggle(n, b) {
       // a floor opens its 步骤树 (step-flow.js): every step as a card, who did it with which model and effort, what came of it, what is next
       // (2026-12-17 用户：「总图和蛛网图是不是重复了」「合吧」「展开的过程要自然，类似于苹果的灵动岛展开一样的流畅」) the web is the
@@ -1566,6 +1668,7 @@
     let seen = new Map(), seenFolder = null, lastBands = new Set();
     const slowMs = () => (window.Motion ? window.Motion.ms('slow') : 400);
     function grow(map) {
+      if (web) lightFloor();
       const lay = map._layout, M = window.Motion;
       const calm = !M || M.calm() || typeof map.animate !== 'function';
       const first = seenFolder !== folder;
@@ -1618,7 +1721,10 @@
 
     function render() {
       if (dragging) { stale = true; return; }
-      const map = mindMap();
+      const real = live;
+      if (replay) live = asOf(replay.i);   // 时间回放: the web as it was then (the rest of the board keeps the present)
+      let map;
+      try { map = mindMap(); } finally { live = real; }
       paintFocus();
       if (mapOnly && withPins) {
         // the lanes on top; under them a small 「钉上来的」 heading and the pinned cards, two abreast (or a line on how to pin)
@@ -1670,6 +1776,139 @@
       reopen(map);
       paint();
     }
+    // ---- 时间回放（2026-12-18 用户选的第四项）--------------------------------------------------------------------------------------------
+    // The board keeps, per project, a short film of what the web looked like each time something changed (the steps and their
+    // states, which swarms ran, which handoffs were open), the last 300 changes. A bar along the bottom of the board plays it back:
+    // ▶ grows the web again from the first frame to now (new steps grow out of their floors as they did, grow() above), or drag the
+    // knob to any moment. Ticks mark when a swarm started (indigo), a handoff went out (teal) and you decided something (a diamond).
+    const HIST_MAX = 300;
+    let hist = [], replay = null, playing = 0;
+    const histKey = () => 'hist.' + (folder || '');
+    const stepKey = st => String(st.part || st.name || '');
+    function loadHist() {
+      try { const v = JSON.parse(store?.getItem(histKey()) || '[]'); hist = Array.isArray(v) ? v.filter(x => x && Number.isFinite(x.t) && Array.isArray(x.f)).slice(-HIST_MAX) : []; } catch { hist = []; }
+      replay = null; stopPlay(); ticksOf = null; paintReplay();
+    }
+    function frameOf(floors) {
+      return (floors || []).filter(f => f && f.id && f.steps && Array.isArray(f.steps.steps)).map(f => [f.id, f.steps.steps.map(st => [stepKey(st), st.state]), f.steps.swarmLive ? 1 : 0,
+        (Array.isArray(f.steps.swarmList) ? f.steps.swarmList : []).filter(x => x && !x.current && x.live).map(x => String(x.request || x.title || '')),
+        (Array.isArray(f.handoffs) ? f.handoffs : []).map(t => t && t.to).filter(Boolean)]);
+    }
+    function record() {
+      if (!web || !folder) return;
+      const f = frameOf(live.floors);
+      if (!f.length) return;
+      const last = hist[hist.length - 1];
+      if (last && JSON.stringify(last.f) === JSON.stringify(f)) return;
+      hist.push({ t: Date.now(), f });
+      if (hist.length > HIST_MAX) hist = hist.slice(-HIST_MAX);
+      ticksOf = null;
+      try { store?.setItem(histKey(), JSON.stringify(hist)); } catch { /* only a convenience */ }
+      paintReplay();
+    }
+    function asOf(i) {   // the floors as they were at frame i
+      const fr = hist[i];
+      if (!fr) return live;
+      const by = new Map(fr.f.map(x => [x[0], x])), seen = d => !Number.isFinite(d?.at) || d.at <= fr.t;
+      const floors = (live.floors || []).filter(f => by.has(f.id)).map(f => {
+        const [, steps, swarm, others, hands] = by.get(f.id), states = new Map(steps);
+        const kept = (f.steps.steps || []).filter(st => states.has(stepKey(st))).map(st => {
+          const state = states.get(stepKey(st)), out = { ...st, state };
+          if (state === 'todo') { delete out.tree; delete out.children; }
+          return out;
+        });
+        return { ...f, handoffs: (Array.isArray(f.handoffs) ? f.handoffs : []).filter(t => (hands || []).includes(t.to)),
+          steps: { ...f.steps, steps: kept, swarmLive: Boolean(swarm), decisions: (f.steps.decisions || []).filter(seen),
+            swarmList: (Array.isArray(f.steps.swarmList) ? f.steps.swarmList : []).filter(x => x && (x.current || (others || []).includes(String(x.request || x.title || '')))) } };
+      });
+      return { ...live, floors, root: { ...(live.root || {}), decisions: ((live.root || {}).decisions || []).filter(seen) } };
+    }
+    const NS_SVG = 'http://www.w3.org/2000/svg';
+    const icon = d => { const g = document.createElementNS(NS_SVG, 'svg'); g.setAttribute('viewBox', '0 0 16 16'); g.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(NS_SVG, 'path'); p.setAttribute('d', d); g.append(p); return g; };
+    const reBar = el('div', 'wb-replay');
+    reBar.hidden = true;
+    const rePlay = el('button', 'wb-replay-play');
+    rePlay.type = 'button';
+    rePlay.setAttribute('aria-label', '回放这张网是怎么长出来的');
+    rePlay.append(icon('M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5Z'), icon('M4.5 3h2.2v10H4.5zM9.3 3h2.2v10H9.3z'));
+    const reTrack = el('div', 'wb-replay-track'), reTicks = el('div', 'wb-replay-ticks'), reFill = el('i', 'wb-replay-fill'), reKnob = el('span', 'wb-replay-knob');
+    reTrack.append(reTicks, reFill, reKnob);
+    reTrack.setAttribute('role', 'slider'); reTrack.setAttribute('aria-label', '回到哪一刻'); reTrack.tabIndex = 0;
+    const reWhen = el('span', 'wb-replay-when');
+    reBar.append(rePlay, reTrack, reWhen);
+    reBar.addEventListener('pointerdown', e => e.stopPropagation());
+    reBar.addEventListener('wheel', e => e.stopPropagation());
+    root.append(reBar);
+    let ticksOf = null;
+    const clock = t => { const d = new Date(t), now = new Date(), p = n => String(n).padStart(2, '0');
+      return (d.toDateString() === now.toDateString() ? '' : (d.getMonth() + 1) + '-' + d.getDate() + ' ') + p(d.getHours()) + ':' + p(d.getMinutes()); };
+    function paintTicks() {
+      const n = hist.length, out = [];
+      for (let i = 1; i < n; i++) {
+        const a = new Map(hist[i - 1].f.map(x => [x[0], x])), b = hist[i].f;
+        let swarm = false, hand = false;
+        for (const x of b) {
+          const y = a.get(x[0]);
+          if (x[2] && !(y && y[2])) swarm = true;
+          if ((x[3] || []).some(r => !(y ? y[3] || [] : []).includes(r))) swarm = true;
+          if ((x[4] || []).some(r => !(y ? y[4] || [] : []).includes(r))) hand = true;
+        }
+        if (swarm) out.push(['swarm', i]);
+        if (hand) out.push(['hand', i]);
+      }
+      const ds = [...((live.root || {}).decisions || []), ...(live.floors || []).flatMap(f => f.steps?.decisions || [])].filter(d => Number.isFinite(d?.at) && d.at >= hist[0].t);
+      for (const d of ds) { let i = 0; while (i + 1 < n && hist[i + 1].t <= d.at) i++; out.push(['pick', i]); }
+      reTicks.replaceChildren(...out.map(([k, i]) => { const t = el('i', 'wb-tick ' + k); t.style.left = (100 * i / Math.max(1, n - 1)) + '%'; return t; }));
+      ticksOf = n;
+    }
+    function paintReplay() {
+      const n = hist.length;
+      reBar.hidden = !web || n < 2;
+      if (reBar.hidden) return;
+      if (ticksOf !== n) paintTicks();
+      const p = replay ? replay.i / (n - 1) : 1;
+      reBar.style.setProperty('--p', p.toFixed(4));
+      reWhen.textContent = replay ? clock(hist[replay.i].t) : '现在';
+      reTrack.setAttribute('aria-valuetext', reWhen.textContent);
+      reBar.classList.toggle('is-past', Boolean(replay));
+      rePlay.classList.toggle('is-playing', Boolean(playing));
+      root.classList.toggle('is-replay', Boolean(replay));
+    }
+    function goTo(i) {
+      const n = hist.length, j = Math.max(0, Math.min(n - 1, Math.round(i)));
+      const next = j >= n - 1 ? null : { i: j };
+      if ((next && replay && next.i === replay.i) || (!next && !replay)) return;
+      replay = next;
+      render();
+      paintReplay();
+    }
+    function stopPlay() { clearInterval(playing); playing = 0; rePlay.classList.remove('is-playing'); }
+    rePlay.addEventListener('click', () => {
+      if (playing) { stopPlay(); return; }
+      const n = hist.length;
+      if (n < 2) return;
+      let i = replay ? replay.i : 0;
+      if (!replay) goTo(0);
+      const every = Math.max(260, Math.min(900, 9000 / n));
+      playing = setInterval(() => { i++; goTo(i); if (i >= n - 1) stopPlay(); }, every);
+      paintReplay();
+    });
+    reTrack.addEventListener('pointerdown', e => {
+      stopPlay();
+      const at = ev => { const r = reTrack.getBoundingClientRect(); goTo(((ev.clientX - r.left) / Math.max(1, r.width)) * (hist.length - 1)); };
+      reTrack.setPointerCapture?.(e.pointerId);
+      reBar.classList.add('is-scrubbing');
+      at(e);
+      const up = () => { reBar.classList.remove('is-scrubbing'); reTrack.removeEventListener('pointermove', at); reTrack.removeEventListener('pointerup', up); reTrack.removeEventListener('pointercancel', up); };
+      reTrack.addEventListener('pointermove', at); reTrack.addEventListener('pointerup', up); reTrack.addEventListener('pointercancel', up);
+    });
+    reTrack.addEventListener('keydown', e => {
+      const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (!d) return;
+      e.preventDefault(); e.stopPropagation(); stopPlay();
+      goTo((replay ? replay.i : hist.length - 1) + d);
+    });
+
     let fitted = false;
     function reopen(map) {
       if (!opened) return;   // the 详情 stays open on the same node, with what it says now
@@ -1680,11 +1919,13 @@
 
     return {
       update(nextFolder, nextLive) {
-        if (nextFolder !== folder) { folder = nextFolder; board = load(store, folder); view = board.view || { x: 40, y: 40, s: 1 }; fitted = false; }
+        if (nextFolder !== folder) { folder = nextFolder; board = load(store, folder); view = board.view || { x: 40, y: 40, s: 1 }; fitted = false; lockFl = null; hotFl = null; if (web) loadHist(); }
         const sig = JSON.stringify(nextLive);
         if (sig === JSON.stringify(live) && canvas.childElementCount) return;
         live = nextLive || { floors: [] };
+        record();
         render();
+        paintReplay();
         if (flowOf) paintFlow();
       },
       pin(item) {
