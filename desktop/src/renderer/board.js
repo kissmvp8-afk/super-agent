@@ -456,6 +456,13 @@
           scope: f.steps.swarmScope || '', run: f.steps.swarmRun || null, done: Boolean(f.steps.swarmDone) || laneStates.every(s => s === 'done'),
           roles: Array.isArray(f.steps.swarmRoles) ? f.steps.swarmRoles : [] });
         edges.push({ d: 'M' + fx + ' ' + fy + ' L' + hx + ' ' + hy, state: hub.state, swarm: true, live: live && laneStates.includes('doing'), to: 'b:' + f.id });
+        // 蜂群的地盘（2026-12-18 用户：「蛛网里的蜂群可以再做的明显一点」）: a soft indigo fan from the hub out over its lanes,
+        // so the steps that run together read as one patch of the web before a single card is read
+        const step = span / steps.length, a1 = angle(lanes[0]) - step * 0.55, a2 = angle(lanes[lanes.length - 1]) + step * 0.55;
+        const rIn = Math.hypot((hx - cx) / WEB.rx, (hy - cy) / WEB.ry) - 18, rOut = r2 + 58, pts = [], N = 24;
+        for (let j = 0; j <= N; j++) pts.push(at(rOut, a1 + ((a2 - a1) * j) / N));
+        for (let j = N; j >= 0; j--) pts.push(at(rIn + (rOut - rIn) * 0.08 * Math.sin((Math.PI * j) / N), a1 + ((a2 - a1) * j) / N));
+        edges.unshift({ d: 'M' + pts.map(([x, y]) => x.toFixed(1) + ' ' + y.toFixed(1)).join(' L') + ' Z', state: hub.state, zone: true, live: live && laneStates.includes('doing'), to: 'b:' + f.id });
       }
       let prev = null;
       steps.forEach((st, i) => {
@@ -734,7 +741,7 @@
         const path = document.createElementNS(NS, 'path');
         path.setAttribute('d', curve(e));
         if (e.to) path.dataset.to = e.to;
-        path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : '') + (e.hand ? ' hand' : ''));
+        path.setAttribute('class', 'wb-edge ' + e.state + (e.thin ? ' thin' : '') + (e.trunk ? ' trunk' : '') + (e.swarm ? ' swarm' : '') + (e.live ? ' live' : '') + (e.sub ? ' sub' : '') + (e.best ? ' best' : '') + (e.rail ? ' rail' : '') + (e.hand ? ' hand' : '') + (e.zone ? ' zone' : ''));
         let hit = null;
         if (e.hand) {   // 递单: a dotted route under it, a comet of light that draws itself on top and a bead carried along; its length counted as 1 so the CSS can draw it
           const track = path.cloneNode();
@@ -1016,6 +1023,7 @@
           b.classList.add('is-lane');
           const live = n.state === 'doing' && n.floor.steps.swarmLive;
           if (live || n.state === 'done') b.append(el('span', 'wb-lane' + (live ? ' live' : ''), live ? '⬢ 并行中' : '✓'));
+          if (n.floor.steps.steps.filter(x => x.lane > 0).length > 1) b.append(el('span', 'wb-lane-no' + (live ? ' live' : ''), '⬢' + n.lane));   // 蛛网：第几路，一个靛蓝小角标
         }
         const sub = [st.run && window.StepFlow && !n.mini ? '' : st.who, st.state === 'doing' && st.progressLabel ? st.progressLabel : ''].filter(Boolean).join(' · ');
         // who runs it, with which model and how hard it thinks (step-flow.js), instead of only the AI's name
