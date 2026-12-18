@@ -456,6 +456,7 @@
       + (asking ? '<div class="turn" data-id="asking">' + (echoed ? '' : '<div class="me">' + toWhom(asking) + esc(asking.text) + '</div>') + doingHtml() + '</div>' : '')
       + queued.map(q => '<div class="turn" data-id="' + esc(q.draft) + '"><div class="me">' + toWhom(q) + esc(q.text) + '</div><div class="event">等电脑上线后发送</div></div>').join(''));
     fillCards(entries);
+    fillChoices();
     for (const r of requests) known.add(r.id);
     $('empty').hidden = Boolean(requests.length || messages.length || entries.length || queued.length || asking);
     $('queued').hidden = !queued.length;
@@ -748,7 +749,7 @@
     const line = l => (links ? links.textHtml(l, requests) : esc(l));
     const lines = m.text.split(/\n+/).filter(Boolean).map(l => '<p>' + line(l) + '</p>').join('');
     const hung = opened && links ? links.listHtml([{ id: opened.id, title: opened.text, state: threadState(opened) }]) : '';
-    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + hung + (window.ProjectCard?.html(m.projectCard,{disabled:!online,computerOnly:m.projectCard?.ready && !state?.allowStart}) || '') + suggestionChoices(m) + routeAsk(m) + memoryOffer(m) + '</div></div>';
+    return '<div class="turn" data-id="' + esc(m.id) + '"><div class="ai">' + lines + hung + (window.ProjectCard?.html(m.projectCard,{disabled:!online,computerOnly:m.projectCard?.ready && !state?.allowStart}) || '') + suggestionChoices(m) + routeAsk(m) + memoryOffer(m) + (m.choice ? '<div data-choice-slot="' + esc(m.id) + '"></div>' : '') + '</div></div>';
   }
   $('list').addEventListener('click', async event => {
     const b=event.target.closest('[data-project-intake]');
@@ -800,6 +801,30 @@
     const busy = remembering.has(viewing + ':' + m.id) || !online ? ' disabled' : '';
     return '<div class="route-ask" data-remember="' + esc(m.id) + '"><span class="muted">要我记住这条吗：' + esc(m.memoryOffer) + '</span>'
       + '<button type="button" data-remember-go' + busy + '>记住</button></div>';
+  }
+  // 总管出的选择题（coordinator-choice.js，2026-12-18 用户：选择题而不是填空题）：电脑上同样的决定卡片，点一个选项就替你说出来
+  const choicesSent = new Map();   // project:message -> option pressed, until the conversation shows the tick itself
+  function fillChoices() {
+    if (!window.Room) return;
+    for (const slot of $('list').querySelectorAll('[data-choice-slot]')) {
+      const m = messages.find(x => x.id === slot.dataset.choiceSlot);
+      if (m && m.choice) slot.replaceChildren(choiceCard(m));
+    }
+  }
+  function choiceCard(m) {
+    const c = m.choice, project = viewing, key = project + ':' + m.id;
+    const chosen = Number.isInteger(m.choiceAnswered) ? m.choiceAnswered : (choicesSent.has(key) ? choicesSent.get(key) : null);
+    return window.Room.card({ id: 'choice:' + m.id, question: c.question, why: c.why, options: c.options,
+      recommended: Number.isInteger(c.recommended) ? c.recommended : null, chosen, busy: !online,
+      onChoose: i => {
+        if (chosen !== null || !online || !c.options[i] || viewing !== project) return;
+        choicesSent.set(key, i);
+        fillChoices();
+        if (atNow()) atFloor(null);   // answers the 总管's own question, not a floor
+        ask.value = c.options[i].say;
+        ask.dispatchEvent(new Event('input'));
+        $('composer').requestSubmit();
+      } });
   }
   $('list').addEventListener('click', async event => {
     const b = event.target.closest('[data-remember-go]'), box = b && b.closest('[data-remember]');
