@@ -85,7 +85,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -1872,6 +1872,7 @@ function register({ handle, dataDir, grades, quotas = () => ({}), credentials, p
     return {
       inventory: seen?.hasContent ? {confirmed:Boolean(takeover.get(p.folder)),layers:seen.layers} : null,
       templates: TEMPLATES, lobby: experts.residents(p.folder),
+      asked: decisionsFor(p.folder),   // 决定账本·项目这一级：聊天里答过的请你定夺卡片（decision-log.js），蛛网中心的小菱形
       // what model drives each figure, for the hover card (main.js drivers)
       ...(drivers ? { assistant: drivers.assistant(p.folder), drivers: drivers.usual() } : {}),
       floors: list.map(f => {

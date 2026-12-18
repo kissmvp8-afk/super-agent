@@ -93,6 +93,8 @@
 /* 总管在想: the line by the box reads in the serif, in a gold shimmer */
 #composer-doing .doing-row { font-family: var(--font-serif); color: var(--muted); }
 #composer-doing .doing-dot { width: 6px; height: 6px; background: var(--gold); }
+#composer-doing .doing-run, .doing-run { display: inline-flex; align-items: center; flex: none; }
+.doing-run[hidden] { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   #composer-doing .doing-now:not(.leaving) {
     background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 35%, var(--gold) 50%, var(--muted) 65%, var(--muted) 100%);

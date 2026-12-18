@@ -1400,6 +1400,16 @@ read answer
     assert.ok(swarmPicked.request);
     const swarmOff = await page.evaluate(() => window.superAgent.sendCoordinator('/swarm off'));
     assert.match(swarmOff.reply.text, /「导出按周统计」改回一件一件做/);
+    // (2026-12-18) said in plain words, no /swarm: several things going and no 路数 said → a card; its button starts it; 「蜂群都停了吧」 stops it
+    const heardCard = await page.evaluate(() => window.superAgent.sendCoordinator('分头做吧'));
+    const cardChoices = heardCard.reply.action?.choices || [];
+    const pickIdx = cardChoices.findIndex(c => c.request === picked.request);
+    assert.ok(heardCard.reply.action?.do === 'choose' && pickIdx >= 0, JSON.stringify(heardCard.reply));
+    await page.evaluate(([id, i]) => window.superAgent.assistantAct(id, i), [heardCard.reply.id, pickIdx]);
+    const heardSaid = (await page.evaluate(() => window.superAgent.projectHub())).messages.filter(m => m.kind === 'swarm').map(m => m.text).at(-1);
+    assert.match(heardSaid, /^好，「导出按周统计」分 \d 路同时做.*蜂群停了吧/);
+    const heardOff = await page.evaluate(() => window.superAgent.sendCoordinator('蜂群都停了吧'));
+    assert.match(heardOff.reply.text, /「导出按周统计」改回一件一件做/);
 
     await page.locator('#project-hub .hub-view summary').click();
     await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();

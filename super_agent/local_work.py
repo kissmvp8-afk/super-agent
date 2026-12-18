@@ -659,6 +659,9 @@ def _helpers(value):
     return out
 
 
+DECIDED_SHOWN = 8   # answered cards per request in list_progress (决定史)
+
+
 def _card(row):
     """One decision card as the pages show it (desktop, phone and the 待你处理 board read the same shape)."""
     status = row['status']
@@ -2169,6 +2172,14 @@ class WorkLedger:
             for card in self.db.execute("SELECT * FROM work_decisions WHERE request_id IN (SELECT value FROM json_each(?)) "
                                         "AND status IN ('waiting', 'going') ORDER BY request_id, card_no", (json.dumps(request_ids),)):
                 views[card['request_id']].setdefault('decisions', []).append(_card(card))
+        if waiting_modules or modules:
+            # 决定史 (2026-12-18): the cards the person already answered, newest first, a few per request, so the 白板 can show which
+            # option they took and whether it was the recommended one (open cards stay under `decisions`, the board's 待你处理)
+            for card in self.db.execute("SELECT * FROM work_decisions WHERE request_id IN (SELECT value FROM json_each(?)) "
+                                        "AND status = 'answered' ORDER BY answered_at DESC, card_no DESC", (json.dumps(request_ids),)):
+                decided = views[card['request_id']].setdefault('decided', [])
+                if len(decided) < DECIDED_SHOWN:
+                    decided.append(_card(card))
         for row in rows:
             view = views[row['request_id']]
             if modules:
@@ -2193,8 +2204,12 @@ class WorkLedger:
         cut = lambda t, n: (lambda x: x if len(x) <= n else x[:n - 1] + '…')(' '.join(str(t or '').split()))
         out = {}
         for plan in self.db.execute('SELECT request_id, outline FROM work_plans WHERE request_id IN (SELECT value FROM json_each(?))', (ids,)):
-            for n, m in enumerate(json.loads(plan['outline']).get('modules') or []):
-                out[(plan['request_id'], n)] = {'what': cut(m.get('what'), 200), 'criteria': len(m.get('criteria') or [])}
+            listed = json.loads(plan['outline']).get('modules') or []
+            index = {m.get('folder'): n for n, m in enumerate(listed) if m.get('folder')}
+            for n, m in enumerate(listed):
+                out[(plan['request_id'], n)] = {'what': cut(m.get('what'), 200), 'criteria': len(m.get('criteria') or []),
+                                                # the modules it waits for, by index: the 步骤树 draws them as arrows (2026-12-17)
+                                                **({'after': [index[f] for f in module_after(m) if f in index]} if module_after(m) else {})}
         for row in self.db.execute('''
                 SELECT request_id, idx, round, problems, COALESCE(rescue_provider, write_provider) AS writer,
                        COALESCE(rescue_review_provider, review_provider) AS reviewer
@@ -2203,9 +2218,15 @@ class WorkLedger:
             d.update(round=row['round'], writer=row['writer'], reviewer=row['reviewer'],
                      problems=[cut(p, 160) for p in json.loads(row['problems'] or '[]')[:4]])
         for row in self.db.execute('''
-                SELECT request_id, idx, kind, outcome, summary, files FROM work_steps
+                SELECT request_id, idx, kind, outcome, summary, files, provider, model, effort, started_at, finished_at FROM work_steps
                 WHERE request_id IN (SELECT value FROM json_each(?)) AND finished_at IS NOT NULL ORDER BY request_id, idx, step_no''', (ids,)):
             d = out.setdefault((row['request_id'], row['idx']), {})
+            # who ran its last write and its last check, with which model and how hard it thought, and the time all its steps took
+            # (2026-12-17 用户：每一步谁做、哪个模型、思考强度都要画出来)
+            if row['kind'] in ('write', 'review') and row['provider']:
+                d['write_run' if row['kind'] == 'write' else 'check_run'] = {k: row[k] for k in ('provider', 'model', 'effort') if row[k]}
+            if row['started_at'] and row['finished_at'] and row['finished_at'] >= row['started_at']:
+                d['took'] = round(d.get('took', 0) + row['finished_at'] - row['started_at'], 1)
             if row['kind'] == 'write' and row['outcome'] == 'ok':
                 d['wrote'] = cut((row['summary'] or '').split('\n')[0], 200)
                 d['files'] = [cut(f, 120) for f in json.loads(row['files'] or '[]')[:8]]

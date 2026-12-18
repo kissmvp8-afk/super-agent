@@ -1,0 +1,329 @@
+/* 悬浮白板 + 蛛网（2026-12-17 用户：「白板可以做成蛛网样式的，而且可以不做成侧栏，做成一个悬浮窗一类的，点击就会浮现，当然需要一个动画过渡」）。
+   右下角一颗圆按钮（#board-fab），点一下白板从按钮里长出来（app.js morph：圆形展开 + 弹簧落定），再点、Esc 或 × 收回按钮里。
+   跟步骤树一样的苹果风：系统字体、系统色、柔和阴影；动效只动 transform / opacity / clip-path，减少动态效果时直接出现。 */
+.wb-fab, .wb-full.is-float {
+  --wf-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", var(--font-sans);
+  --wf-bg: #f2f2f7; --wf-card: #fff; --wf-label: #1d1d1f; --wf-2: rgba(60, 60, 67, .62); --wf-3: rgba(60, 60, 67, .28); --wf-fill: rgba(118, 118, 128, .12);
+  --wf-sep: rgba(60, 60, 67, .12); --wf-done: #34c759; --wf-doing: #007aff; --wf-wait: #ff9500; --wf-stuck: #ff3b30; --wf-swarm: #5856d6; --wf-hand: #30b0c7;
+  --wf-glass: rgba(250, 250, 252, .78);
+  --wf-shadow: 0 .5px 1px rgba(0, 0, 0, .05), 0 3px 12px -2px rgba(0, 0, 0, .08);
+  --wf-lift: 0 1px 2px rgba(0, 0, 0, .06), 0 24px 70px -18px rgba(0, 0, 0, .35), 0 0 0 .5px rgba(0, 0, 0, .06);
+}
+@media (prefers-color-scheme: dark) {
+  .wb-fab, .wb-full.is-float {
+    --wf-bg: #0b0b0d; --wf-card: #1c1c1e; --wf-label: #f5f5f7; --wf-2: rgba(235, 235, 245, .7); --wf-3: rgba(235, 235, 245, .36); --wf-fill: rgba(118, 118, 128, .24);
+    --wf-sep: rgba(84, 84, 88, .7); --wf-done: #30d158; --wf-doing: #0a84ff; --wf-wait: #ff9f0a; --wf-stuck: #ff453a; --wf-swarm: #5e5ce6; --wf-hand: #40c8e0;
+    --wf-glass: rgba(30, 30, 32, .78);
+    --wf-shadow: 0 0 0 .5px rgba(255, 255, 255, .06), 0 4px 14px -4px rgba(0, 0, 0, .6);
+    --wf-lift: 0 0 0 .5px rgba(255, 255, 255, .1), 0 30px 80px -20px rgba(0, 0, 0, .85);
+  }
+}
+
+/* ———— the round button ———— */
+.wb-fab { position: fixed; right: 26px; bottom: 26px; z-index: 81; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--wf-glass); color: var(--wf-label); box-shadow: var(--wf-lift); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); cursor: pointer; }
+.wb-fab[hidden] { display: none; }
+.wb-fab svg { grid-area: 1 / 1; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.wb-fab-x { opacity: 0; scale: .5; rotate: -90deg; }
+.wb-fab.is-open .wb-fab-web { opacity: 0; scale: .5; rotate: 90deg; }
+.wb-fab.is-open .wb-fab-x { opacity: 1; scale: 1; rotate: 0deg; }
+.wb-fab-count { position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-pill); background: var(--wf-doing); color: #fff;
+  font: 700 var(--fs-2xs) var(--wf-font); line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--wf-card); }
+.wb-fab-count[hidden] { display: none; }
+@media (hover: hover) { .wb-fab:hover { scale: 1.06; } }
+.wb-fab:active { scale: .92; }
+.wb-fab:focus-visible { outline: 3px solid color-mix(in srgb, var(--wf-doing) 55%, transparent); outline-offset: 3px; }
+
+/* ———— the floating window ———— */
+.wb-full.is-float { inset: auto; right: 26px; bottom: 92px; width: min(1440px, calc(100vw - 52px)); height: min(960px, calc(100vh - 164px)); border-radius: calc(var(--r-m) * 1.8);
+  background: var(--wf-bg); box-shadow: var(--wf-lift); font-family: var(--wf-font); color: var(--wf-label); }
+.wb-full.is-float .wb-bar { gap: 12px; padding: 10px 12px 10px 20px; border-bottom: 0; background: var(--wf-glass); backdrop-filter: blur(20px) saturate(1.6); cursor: grab;
+  box-shadow: inset 0 -.5px 0 var(--wf-sep); }
+.wb-full.is-float.is-moving .wb-bar { cursor: grabbing; }
+.wb-full.is-float .wb-title { font-family: var(--wf-font); font-size: var(--fs-m); font-weight: 600; letter-spacing: -.01em; }
+.wb-full.is-float .wb-tools { background: var(--wf-fill); }
+.wb-full.is-float .wb-tool { font-family: var(--wf-font); }
+
+/* ———— the web ———— */
+.wb-map.is-web .wb-edge { fill: none; stroke-linecap: round; }
+.wb-map.is-web .wb-edge.trunk { stroke-width: 3; }
+.wb-map.is-web .wb-edge { stroke: var(--wf-3); stroke-width: 1.6; }
+.wb-map.is-web .wb-edge.done { stroke: color-mix(in srgb, var(--wf-done) 75%, transparent); }
+.wb-map.is-web .wb-edge.doing { stroke: var(--wf-doing); }
+.wb-map.is-web .wb-edge.wait { stroke: var(--wf-wait); }
+.wb-map.is-web .wb-edge.stuck { stroke: var(--wf-stuck); }
+.wb-map.is-web .wb-edge.rail { stroke-width: 2.4; }
+.wb-map.is-web .wb-edge.rail.todo { stroke-dasharray: 1 6; stroke: var(--wf-3); }
+.wb-map.is-web .wb-edge.trunk.todo { stroke: var(--wf-fill); }
+
+.wb-map.is-web .wb-node { font-family: var(--wf-font); border: 0; border-radius: calc(var(--r-m) * 1.3); background: var(--wf-card); color: var(--wf-label); box-shadow: var(--wf-shadow);
+  transform: translateY(-50%); letter-spacing: -.01em; }
+.wb-map.is-web .wb-node.k-leaf.doing { box-shadow: 0 0 0 2px var(--wf-doing), 0 8px 24px -8px color-mix(in srgb, var(--wf-doing) 45%, transparent); }
+.wb-map.is-web .wb-node.k-leaf.wait { box-shadow: 0 0 0 2px var(--wf-wait), 0 8px 24px -8px color-mix(in srgb, var(--wf-wait) 45%, transparent); }
+.wb-map.is-web .wb-node.k-leaf.stuck { box-shadow: 0 0 0 2px var(--wf-stuck), var(--wf-shadow); }
+.wb-map.is-web .wb-node.k-leaf.todo { background: color-mix(in srgb, var(--wf-card) 50%, transparent); box-shadow: inset 0 0 0 1px var(--wf-sep); color: var(--wf-2); }
+.wb-map.is-web .wb-node.k-floor { padding: 10px 14px; border-radius: var(--r-pill); font-size: var(--fs-s); }
+.wb-map.is-web .wb-node.k-floor .wb-node-name { font-weight: 600; }
+.wb-map.is-web .wb-node.k-floor.done { box-shadow: 0 0 0 2px color-mix(in srgb, var(--wf-done) 70%, transparent), var(--wf-shadow); }
+.wb-map.is-web .wb-node.k-floor.doing { box-shadow: 0 0 0 2px var(--wf-doing), var(--wf-shadow); }
+.wb-map.is-web .wb-node.k-floor.wait { box-shadow: 0 0 0 2px var(--wf-wait), var(--wf-shadow); }
+.wb-map.is-web .wb-node.k-root { padding: 16px 18px; border-radius: calc(var(--r-m) * 2.2); background: var(--wf-label); color: var(--wf-card); text-align: center; justify-items: center;
+  grid-template-columns: minmax(0, 1fr); box-shadow: 0 14px 40px -12px rgba(0, 0, 0, .45); }
+.wb-map.is-web .wb-node.k-root .wb-node-name { font-size: var(--fs-m); font-weight: 700; }
+.wb-map.is-web .wb-node.k-root .wb-node-sub { color: inherit; opacity: .65; }
+.wb-map.is-web .wb-node.has-flow .wb-node-name::after { color: inherit; opacity: .5; }
+@media (hover: hover) { .wb-map.is-web .wb-node:hover { transform: translateY(-50%) translateY(-2px); box-shadow: var(--wf-lift); } }
+.wb-map.is-web .wb-node:active { transform: translateY(-50%) scale(.97); }
+
+/* ———— 蜂群：层 → 结 → 各路。结是一颗玻璃胶囊：⬢、一路一颗珠（亮的在跑，绿的做完）、「在跑/共几路」，下面一排分工头像 ———— */
+.wb-map.is-web .wb-edge.swarm { stroke: color-mix(in srgb, var(--wf-swarm) 55%, transparent); stroke-width: 2; stroke-dasharray: none; }
+.wb-map.is-web .wb-edge.swarm.done { stroke: color-mix(in srgb, var(--wf-done) 70%, transparent); }
+.wb-map.is-web .wb-edge.swarm.live { stroke: var(--wf-swarm); stroke-width: 2.6; stroke-dasharray: 7 6; }
+.wb-map.is-web .wb-node.k-floor.is-swarm .wb-node-swarm { display: none; }
+.wb-map.is-web .wb-node.k-leaf.is-lane .wb-lane { display: none; }
+.wb-map.is-web .wb-node.k-leaf.is-lane.doing { box-shadow: 0 0 0 2px var(--wf-swarm), 0 8px 24px -8px color-mix(in srgb, var(--wf-swarm) 50%, transparent); }
+/* 蜂群更显眼（2026-12-18）：一片靛蓝的地盘罩住它那几路，每路卡片靛蓝描边 + 「⬢n」角标，结在跑时实心靛蓝 */
+.wb-map.is-web .wb-edge.zone { fill: color-mix(in srgb, var(--wf-swarm) 9%, transparent); stroke: color-mix(in srgb, var(--wf-swarm) 30%, transparent); stroke-width: 1.2; stroke-dasharray: 3 5; stroke-linejoin: round; }
+.wb-map.is-web .wb-edge.zone.live { fill: color-mix(in srgb, var(--wf-swarm) 14%, transparent); stroke: color-mix(in srgb, var(--wf-swarm) 55%, transparent); }
+.wb-map.is-web .wb-edge.zone.done { fill: color-mix(in srgb, var(--wf-done) 6%, transparent); stroke: color-mix(in srgb, var(--wf-done) 30%, transparent); }
+.wb-map.is-web .wb-node.k-leaf.is-lane:has(.wb-lane-no) { box-shadow: var(--wf-shadow), 0 0 0 1.5px color-mix(in srgb, var(--wf-swarm) 55%, transparent); }
+.wb-lane-no { display: none; }
+.wb-map.is-web .wb-lane-no { display: block; position: absolute; top: -8px; right: 10px; padding: 1px 6px; border-radius: var(--r-pill); font: 700 var(--fs-2xs)/1.3 var(--wf-font);
+  color: var(--wf-swarm); background: var(--wf-card); box-shadow: 0 0 0 1.5px var(--wf-swarm); font-variant-numeric: tabular-nums; }
+.wb-map.is-web .wb-lane-no.live { color: #fff; background: var(--wf-swarm); }
+.wb-hub.live { color: #fff; background: var(--wf-swarm); }
+.wb-hub.live .wb-hub-pips i { background: rgba(255, 255, 255, .35); }
+.wb-hub.live .wb-hub-pips i.on { background: #fff; }
+.wb-hub.live .wb-hub-crew .wb-av { box-shadow: 0 0 0 1.5px var(--wf-swarm); }
+.wb-map.is-web .wb-edge.swarm { stroke-width: 2.4; }
+/* 多级蜂群（2026-12-18）：每往外一级，扇形淡一档；拆出来的一支是更小的胶囊，最好的那支金色；收着时一串小珠 */
+.wb-fab, .wb-full.is-float { --wf-gold: #c8961e; }
+@media (prefers-color-scheme: dark) { .wb-fab, .wb-full.is-float { --wf-gold: #e3b341; } }
+.wb-map.is-web .wb-edge.zone.z1 { fill: color-mix(in srgb, var(--wf-swarm) 6%, transparent); stroke: color-mix(in srgb, var(--wf-swarm) 22%, transparent); }
+.wb-map.is-web .wb-edge.zone.z2 { fill: color-mix(in srgb, var(--wf-swarm) 4%, transparent); stroke: color-mix(in srgb, var(--wf-swarm) 16%, transparent); }
+.wb-map.is-web .wb-edge.zone.z1.live { fill: color-mix(in srgb, var(--wf-swarm) 10%, transparent); }
+.wb-map.is-web .wb-edge.zone.z2.live { fill: color-mix(in srgb, var(--wf-swarm) 7%, transparent); }
+.wb-map.is-web .wb-edge.twig { stroke-width: 1.6; }
+.wb-map.is-web .wb-edge.twig.best { stroke: var(--wf-gold); stroke-width: 2.2; }
+.wb-map.is-web .wb-node.k-sub.is-twig { display: flex; align-items: center; gap: 6px; min-height: 0; padding: 6px 10px; border-radius: var(--r-pill); font-size: var(--fs-2xs); translate: 0 -50%; }
+.wb-map.is-web .wb-node.k-sub.is-twig .wb-node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.wb-map.is-web .wb-node.k-sub.is-twig .wb-sub-detail { display: none; }
+.wb-map.is-web .wb-node.k-sub.is-twig.doing { box-shadow: 0 0 0 1.5px var(--wf-swarm), 0 6px 18px -6px color-mix(in srgb, var(--wf-swarm) 55%, transparent); }
+.wb-map.is-web .wb-node.k-sub.is-twig.done { box-shadow: var(--wf-shadow), inset 0 0 0 1px color-mix(in srgb, var(--wf-done) 40%, transparent); }
+.wb-map.is-web .wb-node.k-sub.is-twig.todo { background: color-mix(in srgb, var(--wf-card) 55%, transparent); color: var(--wf-2); box-shadow: inset 0 0 0 1px var(--wf-sep); }
+.wb-map.is-web .wb-node.k-sub.is-twig.is-best { color: #fff; background: var(--wf-gold); box-shadow: 0 0 0 2px color-mix(in srgb, var(--wf-gold) 35%, transparent), 0 6px 18px -6px var(--wf-gold); }
+.wb-map.is-web .wb-node.k-sub.is-twig .wb-best { display: none; }
+.wb-map.is-web .wb-node.k-sub.is-twig .wb-node-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
+.wb-map.is-web .wb-node.k-sub.is-twig.doing .wb-node-dot { background: var(--wf-swarm); opacity: 1; }
+.wb-twig-row { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+.wb-twig-n { font-size: var(--fs-2xs); color: var(--wf-swarm); font-weight: 600; }
+.wb-tree-beads { display: inline-flex; flex-wrap: wrap; gap: 3px; cursor: pointer; padding: 2px; border-radius: var(--r-pill); }
+.wb-tree-beads i { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, currentColor 22%, transparent); }
+.wb-tree-beads i.done { background: var(--wf-done); }
+.wb-tree-beads i.doing { background: var(--wf-swarm); }
+.wb-tree-beads i.wait, .wb-tree-beads i.stuck { background: var(--wf-wait); }
+.wb-tree-beads i.best { background: var(--wf-gold); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wf-gold) 35%, transparent); }
+.wb-tree-beads:hover { background: color-mix(in srgb, var(--wf-swarm) 10%, transparent); }
+.wb-hub-glyph { font-variant-numeric: tabular-nums; }
+.wb-hub { position: absolute; z-index: 1; display: grid; justify-items: center; gap: 6px; padding: 8px 12px; translate: 0 -50%; border: 0; cursor: pointer;
+  font-family: var(--wf-font); color: var(--wf-swarm); border-radius: var(--r-pill); background: var(--wf-glass); box-shadow: var(--wf-shadow), 0 0 0 1.5px color-mix(in srgb, var(--wf-swarm) 35%, transparent);
+  backdrop-filter: blur(16px) saturate(1.6); -webkit-backdrop-filter: blur(16px) saturate(1.6); }
+.wb-hub.live { box-shadow: 0 0 0 2px var(--wf-swarm), 0 10px 28px -10px color-mix(in srgb, var(--wf-swarm) 60%, transparent); }
+.wb-hub.done { color: var(--wf-done); box-shadow: var(--wf-shadow), 0 0 0 1.5px color-mix(in srgb, var(--wf-done) 45%, transparent); }
+/* 呼吸灯（2026-12-18 用户：蜂群加一点呼吸灯）：在跑的蜂群结后面一圈靛蓝的光，像 Mac 合盖时的指示灯那样慢慢亮、慢慢暗 */
+.wb-hub.live::before { content: ''; position: absolute; inset: -5px; z-index: -1; border-radius: inherit; pointer-events: none; opacity: .5;
+  box-shadow: 0 0 22px 6px color-mix(in srgb, var(--wf-swarm) 55%, transparent), 0 0 0 1px color-mix(in srgb, var(--wf-swarm) 35%, transparent); }
+.wb-hub-top { display: flex; align-items: center; gap: 8px; }
+.wb-hub-glyph { font-size: var(--fs-m); line-height: 1; }
+.wb-hub-pips { display: flex; gap: 4px; }
+.wb-hub-pips i { width: 9px; height: 9px; border-radius: 50%; background: color-mix(in srgb, currentColor 18%, transparent); }
+.wb-hub-pips i.on { background: var(--wf-swarm); }
+.wb-hub-pips i.ok { background: var(--wf-done); }
+.wb-hub-num { font-size: var(--fs-s); font-weight: 700; font-variant-numeric: tabular-nums; }
+.wb-hub-crew { display: flex; gap: 4px; }
+.wb-hub-crew .wb-av { box-shadow: 0 0 0 1.5px var(--wf-card); }
+/* ———— 层间递单：问的那层 → 办的那层，一条青色的线向里弯，慢慢画过去、停一下、慢慢淡掉；等你点头的那条是橙色 ———— */
+.wb-map.is-web .wb-edge.hand-track, .wb-hand-grad, .wb-hand-bead, .wb-hand-end { --c: var(--wf-hand); }
+.wb-map.is-web .wb-edge.hand-track.wait, .wb-hand-grad.wait, .wb-hand-bead.wait, .wb-hand-end.wait { --c: var(--wf-wait); }
+/* the route: a row of fine dots along the floors' orbit, always there while the handoff is open */
+.wb-map.is-web .wb-edge.hand-track { stroke: var(--c); stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 0 7; opacity: .45; fill: none; }
+/* the comet: clear where it leaves, full colour where it lands, with a soft glow */
+.wb-map.is-web .wb-edge.hand { stroke-width: 3; stroke-linecap: round; fill: none; filter: drop-shadow(0 0 4px color-mix(in srgb, var(--wf-hand) 70%, transparent)); pointer-events: none; }
+.wb-map.is-web .wb-edge.hand.wait { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--wf-wait) 70%, transparent)); }
+.wb-hand-grad stop { stop-color: var(--c); stop-opacity: var(--a, 1); }
+.wb-hand-hit { fill: none; stroke: transparent; stroke-width: 18; pointer-events: stroke; cursor: default; }
+.wb-hand-end { fill: var(--c); stroke: var(--wf-card); stroke-width: 1.5; transform-box: fill-box; transform-origin: center; }
+/* the bead: the message itself, a small bright capsule carried along the route (CSS motion path) */
+.wb-hand-bead { position: absolute; left: 0; top: 0; z-index: 2; display: grid; place-items: center; min-width: 12px; height: 12px; padding: 0 3px; box-sizing: border-box;
+  offset-rotate: 0deg; offset-distance: 0%; pointer-events: none; border-radius: var(--r-pill); background: var(--wf-card); color: var(--c);
+  font: 700 var(--fs-2xs)/1 var(--wf-font); font-variant-numeric: tabular-nums; opacity: 0;
+  box-shadow: 0 0 0 2.5px var(--c), 0 0 12px 3px color-mix(in srgb, var(--c) 55%, transparent); }
+.wb-hand-bead:empty { min-width: 10px; height: 10px; padding: 0; }
+/* hover: this route stays drawn and bright, the rest of the web steps back */
+.wb-map.is-web.hand-hot .wb-edge:not(.is-hot):not(.hand-track), .wb-map.is-web.hand-hot .wb-node, .wb-map.is-web.hand-hot .wb-hub, .wb-map.is-web.hand-hot .wb-hand-bead { opacity: .35; }
+.wb-map.is-web.hand-hot .wb-edge.hand:not(.is-hot) { stroke-opacity: .2; filter: none; }
+.wb-map.is-web .wb-edge.hand.is-hot { animation: none !important; stroke-dasharray: none; stroke-dashoffset: 0; opacity: 1; stroke-width: 3.6; }
+/* the card that comes up on hover: frosted glass, the two floors on top, one row per handoff */
+.wb-hand-tip { position: absolute; z-index: 30; width: max-content; max-width: 300px; padding: 12px 14px; display: grid; gap: 10px; pointer-events: none;
+  font-family: var(--wf-font); color: var(--wf-label); border-radius: calc(var(--r-m) * 1.6); background: var(--wf-glass);
+  box-shadow: var(--wf-shadow), 0 0 0 .5px var(--wf-sep); backdrop-filter: blur(20px) saturate(1.8); -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  opacity: 0; scale: .94; transform-origin: top left; }
+.wb-hand-tip.on { opacity: 1; scale: 1; }
+.wb-hand-tip-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-s); }
+.wb-hand-tip-head b { font-weight: 600; }
+.wb-hand-tip-arrow { width: 22px; height: 2px; border-radius: 1px; background: linear-gradient(90deg, transparent, var(--wf-hand)); position: relative; }
+.wb-hand-tip-arrow::after { content: ''; position: absolute; right: -2px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--wf-hand); box-shadow: 0 0 6px var(--wf-hand); }
+.wb-hand-tip-row { display: grid; gap: 3px; padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--wf-hand) 55%, transparent); }
+.wb-hand-tip-row.run { border-left-color: var(--wf-doing); }
+.wb-hand-tip-row.wait { border-left-color: var(--wf-wait); }
+.wb-hand-tip-top { display: flex; align-items: center; gap: 8px; font-size: var(--fs-2xs); color: var(--wf-2); }
+.wb-hand-tip-kind { font-weight: 600; color: var(--wf-hand); }
+.wb-hand-tip-row.wait .wb-hand-tip-kind, .wb-hand-tip-row.wait .wb-hand-tip-state { color: var(--wf-wait); }
+.wb-hand-tip-row.run .wb-hand-tip-state { color: var(--wf-doing); }
+.wb-hand-tip-text { font-size: var(--fs-s); line-height: 1.45; }
+.wb-hand-tip-why, .wb-hand-tip-more { font-size: var(--fs-2xs); color: var(--wf-2); line-height: 1.4; }
+@media (hover: hover) { .wb-hub:hover { scale: 1.05; } }
+.wb-hub:active { scale: .96; }
+
+/* ———— 花费小环：层胶囊和项目中心，环 + 总 token（样式在 step-flow.css 的 .sf-cost） ———— */
+.wb-map.is-web .wb-node .sf-cost { margin-top: 5px; color: inherit; }
+.wb-map.is-web .wb-node.k-root .sf-cost { justify-content: center; }
+/* ———— 决定账本：层胶囊底下一排小菱形（照推荐实心、没照推荐橙边空心、你的主意带一点） ———— */
+.wb-picks { display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 5px; }
+.wb-pick { width: 7px; height: 7px; rotate: 45deg; border-radius: 1.5px; background: var(--wf-doing, #007aff); cursor: help; }
+.wb-pick.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--wf-wait, #ff9500); }
+.wb-pick.own { background: var(--wf-label, currentColor); box-shadow: 0 0 0 2px color-mix(in srgb, var(--wf-label, currentColor) 18%, transparent); }
+.wb-picks-more { font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; opacity: .6; }
+/* ———— motion ———— */
+@media (prefers-reduced-motion: no-preference) {
+  .wb-fab { transition: scale var(--motion-base) var(--ease-spring), background-color var(--motion-fast) var(--ease); }
+  .wb-fab svg { transition: opacity var(--motion-fast) var(--ease), scale var(--motion-slow) var(--ease-spring), rotate var(--motion-slow) var(--ease-spring); }
+  .wb-map.is-web .wb-node { transition: transform var(--motion-base) var(--ease-spring), box-shadow var(--motion-base) var(--ease); }
+  .wb-hub { transition: scale var(--motion-base) var(--ease-spring), box-shadow var(--motion-base) var(--ease); }
+  .wb-hub.live .wb-hub-pips i.on { animation: wb-hub-beat var(--motion-tide) var(--ease-flow) infinite; }
+  .wb-hub.live .wb-hub-pips i.on:nth-child(2) { animation-delay: -.3s; } .wb-hub.live .wb-hub-pips i.on:nth-child(3) { animation-delay: -.6s; } .wb-hub.live .wb-hub-pips i.on:nth-child(4) { animation-delay: -.9s; }
+  .wb-map.is-web .wb-edge.hand { stroke-dasharray: 1 1; stroke-dashoffset: 1; opacity: 0; animation: wb-hand var(--hand-t, 6.4s) var(--ease-flow) calc(var(--d, 0) * .9s) infinite; }
+  .wb-hand-bead { animation: wb-hand-bead var(--hand-t, 6.4s) var(--ease-flow) calc(var(--d, 0) * .9s) infinite; }
+  .wb-hand-end.to { opacity: 0; scale: 0; animation: wb-hand-land var(--hand-t, 6.4s) var(--ease-spring) calc(var(--d, 0) * .9s) infinite; }
+  .wb-hand-end.from { opacity: 0; animation: wb-hand-from var(--hand-t, 6.4s) var(--ease) calc(var(--d, 0) * .9s) infinite; }
+  .wb-hand-tip { transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .wb-map.is-web .wb-node { transition: transform var(--motion-base) var(--ease-spring), box-shadow var(--motion-base) var(--ease), background-color var(--motion-base) var(--ease),
+    opacity var(--motion-slow) var(--ease), filter var(--motion-slow) var(--ease), scale var(--motion-slow) var(--ease-spring); }
+  .wb-map.is-web .wb-hub { transition: scale var(--motion-slow) var(--ease-spring), box-shadow var(--motion-base) var(--ease), opacity var(--motion-slow) var(--ease), filter var(--motion-slow) var(--ease); }
+  .wb-map.is-web .wb-edge { transition: opacity var(--motion-slow) var(--ease), fill var(--motion-slow) var(--ease); }
+  .wb-map.is-web .wb-node > * { transition: opacity var(--motion-base) var(--ease); }
+  .wb-map.is-web .wb-node::before { transition: opacity var(--motion-base) var(--ease), scale var(--motion-slow) var(--ease-spring); }
+  .wb[data-zoom="far"] .wb-map.is-web .wb-node.doing::before { animation: wb-dot-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
+  @keyframes wb-dot-breath { 50% { scale: 1.25; } }
+  .wb-replay-play { transition: scale var(--motion-base) var(--ease-spring); }
+  .wb-replay-play svg { transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .wb-replay-knob { transition: scale var(--motion-base) var(--ease-spring); }
+  .wb-replay:not(.is-scrubbing) .wb-replay-fill { transition: width var(--motion-base) var(--ease); }
+  .wb-replay:not(.is-scrubbing) .wb-replay-knob { transition: left var(--motion-base) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .wb-replay { animation: wb-replay-in var(--motion-slow) var(--ease-spring) both; }
+  @keyframes wb-replay-in { from { opacity: 0; translate: -50% 12px; } }
+  .wb .wb-map.is-web { transition: filter var(--motion-slow) var(--ease); }
+  @keyframes wb-hand { 0% { stroke-dashoffset: 1; opacity: 0; } 6% { opacity: 1; } 48% { stroke-dashoffset: 0; opacity: 1; } 70% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+  /* transform, not scale: the scale property comes before the motion path and would stretch the path itself */
+  @keyframes wb-hand-bead { 0% { offset-distance: 0%; opacity: 0; transform: scale(.6); } 6% { opacity: 1; transform: scale(1); } 48% { offset-distance: 100%; opacity: 1; transform: scale(1); } 54% { offset-distance: 100%; transform: scale(1.6); opacity: 0; } 100% { offset-distance: 100%; opacity: 0; } }
+  @keyframes wb-hand-land { 0%, 44% { opacity: 0; scale: 0; } 52% { opacity: 1; scale: 1.35; } 60% { scale: 1; } 72% { opacity: 1; scale: 1; } 100% { opacity: 0; scale: 1; } }
+  @keyframes wb-hand-from { 0% { opacity: 0; } 6%, 70% { opacity: 1; } 100% { opacity: 0; } }
+  .wb-hub.live::before { animation: wb-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
+  .wb-map.is-web .wb-node.k-leaf.is-lane.doing { animation: wb-lane-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
+  .wb-map.is-web .wb-edge.swarm.live { animation: wb-swarm-flow var(--motion-flow) linear infinite, wb-edge-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
+  .wb-map.is-web .wb-edge.zone.live { animation: wb-zone-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
+  .wb-map.is-web .wb-node.k-sub.is-twig.doing { animation: wb-twig-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
+  .wb-tree-beads i.doing { animation: wb-hub-beat calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; animation-delay: calc(var(--i, 0) * -.3s); }
+  .wb-tree-beads { transition: background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .wb-tree-beads:active { scale: .94; }
+  @keyframes wb-twig-breath { 50% { box-shadow: 0 0 0 1.5px var(--wf-swarm), 0 0 22px 2px color-mix(in srgb, var(--wf-swarm) 50%, transparent); } }
+  @keyframes wb-zone-breath { 0%, 100% { fill-opacity: .55; } 50% { fill-opacity: 1; } }
+  @keyframes wb-breath { 0%, 100% { opacity: .18; scale: .97; } 50% { opacity: .95; scale: 1.04; } }
+  @keyframes wb-lane-breath { 50% { box-shadow: 0 0 0 2px var(--wf-swarm), 0 0 26px 2px color-mix(in srgb, var(--wf-swarm) 45%, transparent); } }
+  @keyframes wb-edge-breath { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+  .wb-pick { animation: wb-pick-in var(--motion-slow) var(--ease-spring) both; animation-delay: calc(var(--k, 0) * var(--stagger)); }
+  @keyframes wb-pick-in { from { scale: 0; opacity: 0; } }
+  @keyframes wb-hub-beat { 50% { scale: .6; opacity: .55; } }
+  /* nodes arriving and growing are moved by board.js grow(), the same as on the lanes */
+}
+
+/* ———— 2026-12-18 蛛网四项升级（用户：「这四种全都改」） ———— */
+.wb-fab, .wb-full.is-float { --wf-zone: 16%; --wf-zone-live: 24%; --wf-stage: rgba(255, 255, 255, .9); }
+@media (prefers-color-scheme: dark) { .wb-fab, .wb-full.is-float { --wf-zone: 24%; --wf-zone-live: 34%; --wf-stage: rgba(94, 92, 230, .16); } }
+/* 形状和质感：地盘是没有硬边的柔光斑；舞台光从网中心淡开；步骤卡是磨砂玻璃；越往外一级越远 */
+.wb-map.is-web::before { content: ''; position: absolute; left: calc(var(--cx, 50%) - 900px); top: calc(var(--cy, 50%) - 620px); width: 1800px; height: 1240px; pointer-events: none;
+  background: radial-gradient(closest-side, var(--wf-stage), transparent); }
+.wb-map.is-web .wb-edge.zone { stroke: none; filter: blur(22px); fill: color-mix(in srgb, var(--wf-swarm) var(--wf-zone), transparent); }
+.wb-map.is-web .wb-edge.zone.live { fill: color-mix(in srgb, var(--wf-swarm) var(--wf-zone-live), transparent); }
+.wb-map.is-web .wb-edge.zone.done { fill: color-mix(in srgb, var(--wf-done) 12%, transparent); }
+.wb-map.is-web .wb-edge.zone.z1 { filter: blur(16px); fill: color-mix(in srgb, var(--wf-swarm) calc(var(--wf-zone) * .7), transparent); }
+.wb-map.is-web .wb-edge.zone.z2 { filter: blur(12px); fill: color-mix(in srgb, var(--wf-swarm) calc(var(--wf-zone) * .5), transparent); }
+.wb-map.is-web .wb-node.k-leaf { background: var(--wf-glass); backdrop-filter: blur(14px) saturate(1.7); -webkit-backdrop-filter: blur(14px) saturate(1.7); }
+.wb-map.is-web .wb-node.k-leaf:where(:not(.doing, .wait, .stuck, .todo)) { box-shadow: var(--wf-shadow), inset 0 0 0 .5px var(--wf-sep); }
+.wb-map.is-web .wb-node.k-leaf.todo { background: color-mix(in srgb, var(--wf-glass) 60%, transparent); }
+.wb-map.is-web .wb-node.k-sub.is-twig { backdrop-filter: blur(10px) saturate(1.6); -webkit-backdrop-filter: blur(10px) saturate(1.6); }
+.wb-map.is-web .wb-node.k-sub.is-twig.d-2 { scale: .92; opacity: .88; }
+
+/* 远近两种看法：62% 以下层、结、项目在屏幕上不变小（--inv 放回去），每一步缩成一颗状态色的点 */
+.wb[data-zoom="far"] .wb-map.is-web .wb-node.k-floor, .wb[data-zoom="far"] .wb-map.is-web .wb-node.k-root, .wb[data-zoom="far"] .wb-map.is-web .wb-hub { scale: var(--inv, 1); z-index: 2; }
+.wb[data-zoom="far"] .wb-map.is-web .wb-edge:not(.zone):not(.hand) { vector-effect: non-scaling-stroke; }
+.wb-map.is-web .wb-node.k-leaf::before, .wb-map.is-web .wb-node.k-sub.is-twig::before { content: ''; position: absolute; left: 50%; top: 50%; width: calc(14px * var(--inv, 1)); height: calc(14px * var(--inv, 1));
+  translate: -50% -50%; border-radius: 50%; background: var(--wf-3); opacity: 0; scale: .4; pointer-events: none; }
+.wb-map.is-web .wb-node.k-sub.is-twig::before { width: calc(9px * var(--inv, 1)); height: calc(9px * var(--inv, 1)); }
+.wb-map.is-web .wb-node.done::before { background: var(--wf-done); }
+.wb-map.is-web .wb-node.doing::before { background: var(--wf-doing); }
+.wb-map.is-web .wb-node.is-lane.doing::before, .wb-map.is-web .wb-node.k-sub.is-twig.doing::before { background: var(--wf-swarm); }
+.wb-map.is-web .wb-node.wait::before { background: var(--wf-wait); }
+.wb-map.is-web .wb-node.stuck::before { background: var(--wf-stuck); }
+.wb-map.is-web .wb-node.is-best::before { background: var(--wf-gold); }
+.wb[data-zoom="far"] .wb-map.is-web :is(.wb-node.k-leaf, .wb-node.k-sub.is-twig) { background: transparent; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; animation: none; }
+.wb[data-zoom="far"] .wb-map.is-web :is(.wb-node.k-leaf, .wb-node.k-sub.is-twig) > * { opacity: 0; }
+.wb[data-zoom="far"] .wb-map.is-web :is(.wb-node.k-leaf, .wb-node.k-sub.is-twig)::before { opacity: 1; scale: 1; }
+.wb[data-zoom="far"] .wb-map.is-web .wb-node.doing::before { box-shadow: 0 0 0 calc(4px * var(--inv, 1)) color-mix(in srgb, var(--wf-doing) 22%, transparent); }
+.wb[data-zoom="far"] .wb-map.is-web .wb-node.is-lane.doing::before { box-shadow: 0 0 0 calc(4px * var(--inv, 1)) color-mix(in srgb, var(--wf-swarm) 26%, transparent); }
+
+/* 聚焦一层：这一层整片亮着，别的层淡下去、微微虚化 */
+.wb-map.is-web.floor-hot :is(.wb-node, .wb-hub, .wb-hand-bead):not(.is-hot-floor):not(.k-root) { opacity: .26; filter: blur(1.2px) saturate(.6); }
+.wb-map.is-web.floor-hot .wb-edge:not(.is-hot-floor) { opacity: .16; }
+.wb-map.is-web.floor-hot .wb-edge.zone.is-hot-floor { fill: color-mix(in srgb, var(--wf-swarm) var(--wf-zone-live), transparent); }
+.wb-map.is-web.floor-hot .wb-node.k-floor.is-hot-floor { box-shadow: 0 0 0 2.5px var(--wf-doing), var(--wf-lift); }
+
+/* 锁定一层时左上角那颗「只看 · 回到全部」：同一种磨砂玻璃 */
+.wb-full.is-float .wb-focus { background: var(--wf-glass); color: var(--wf-label); box-shadow: var(--wf-lift); font-family: var(--wf-font); backdrop-filter: blur(24px) saturate(1.8); -webkit-backdrop-filter: blur(24px) saturate(1.8); }
+.wb-full.is-float .wb-focus-back { background: var(--wf-label); color: var(--wf-card); font-family: var(--wf-font); }
+
+/* 时间回放：底部一条磨砂玻璃播放条 */
+.wb-replay { position: absolute; left: 50%; bottom: 18px; z-index: 25; display: flex; align-items: center; gap: 12px; width: min(560px, calc(100% - 140px)); padding: 8px 16px 8px 8px;
+  translate: -50% 0; border-radius: var(--r-pill); background: var(--wf-glass); box-shadow: var(--wf-lift); font-family: var(--wf-font); color: var(--wf-label);
+  backdrop-filter: blur(24px) saturate(1.8); -webkit-backdrop-filter: blur(24px) saturate(1.8); }
+.wb-replay[hidden] { display: none; }
+.wb-replay-play { position: relative; flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+  background: var(--wf-label); color: var(--wf-card); }
+.wb-replay-play svg { grid-area: 1 / 1; width: 14px; height: 14px; fill: currentColor; }
+.wb-replay-play svg + svg, .wb-replay-play.is-playing svg:first-child { opacity: 0; scale: .5; }
+.wb-replay-play.is-playing svg + svg { opacity: 1; scale: 1; }
+.wb-replay-track { position: relative; flex: 1; height: 22px; cursor: pointer; touch-action: none; outline: none; }
+.wb-replay-track::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 4px; translate: 0 -50%; border-radius: 2px; background: var(--wf-fill); }
+.wb-replay-fill { position: absolute; left: 0; top: 50%; height: 4px; width: calc(var(--p, 1) * 100%); translate: 0 -50%; border-radius: 2px; background: var(--wf-label); opacity: .75; }
+.wb-replay-knob { position: absolute; top: 50%; left: calc(var(--p, 1) * 100%); width: 16px; height: 16px; translate: -50% -50%; border-radius: 50%; background: #fff;
+  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .12), 0 2px 6px rgba(0, 0, 0, .25); }
+.wb-replay.is-scrubbing .wb-replay-knob { scale: 1.25; }
+.wb-replay-track:focus-visible .wb-replay-knob { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wf-doing) 55%, transparent); }
+.wb-replay-ticks { position: absolute; inset: 0; pointer-events: none; }
+.wb-tick { position: absolute; top: 2px; width: 3px; height: 6px; translate: -50% 0; border-radius: 1.5px; }
+.wb-tick.swarm { background: var(--wf-swarm); }
+.wb-tick.hand { top: auto; bottom: 2px; background: var(--wf-hand); }
+.wb-tick.pick { top: 50%; width: 7px; height: 7px; translate: -50% -50%; rotate: 45deg; border-radius: 1.5px; background: var(--wf-card); box-shadow: inset 0 0 0 1.5px var(--wf-doing); }
+.wb-replay-when { flex: none; min-width: 64px; text-align: right; font-size: var(--fs-s); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--wf-2); }
+.wb-replay.is-past .wb-replay-when { color: var(--wf-doing); }
+/* 回放时整张网略带一层回忆的色调 */
+.wb.is-replay .wb-map.is-web { filter: saturate(.85); }
+@media (hover: hover) { .wb-replay-play:hover { scale: 1.06; } }
+.wb-replay-play:active { scale: .92; }
+
+/* the board inside the floating window: a plain system-grey ground, no dot grid; every word in the system font */
+.wb-full.is-float .wb, .wb-full.is-float .stage-map .wb { background-image: none; background-color: var(--wf-bg); }
+.wb-full.is-float .wb-node, .wb-full.is-float .wb-node *, .wb-full.is-float .wb-detail, .wb-full.is-float .wb-detail * { font-family: var(--wf-font); }
+
+/* the round button is the 白板's one way in: 现场's old 「白板」 entry goes */
+#board-entry { display: none; }

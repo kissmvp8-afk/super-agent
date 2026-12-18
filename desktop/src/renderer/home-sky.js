@@ -420,6 +420,14 @@ window.HomeSky = (() => {
         if (f.id) row.dataset.floor = f.id;
         const need = (f.rooms || []).find(r => r.need)?.need?.words;
         row.append(el('span', 'pk-lv', f.level ? f.level + 'F' : ''), el('span', 'pk-name', f.name || '还没有层'), el('span', 'pk-st', need || STATE_WORDS[state]));
+        // 谁在干活（2026-12-18）：亮着的这一层，正在做的那几步是谁、哪个模型、多大思考强度，和步骤树卡片上同一个头像
+        const runs = state === 'lit' ? (f.steps?.steps || []).filter(x => x.state === 'doing' && x.run?.ai) : [];
+        if (runs.length && window.StepFlow?.runBadge) {
+          const crew = el('span', 'pk-crew');
+          const seen = new Set();
+          for (const x of runs) { const k = x.run.ai + '|' + x.run.model; if (seen.has(k) || seen.size >= 3) continue; seen.add(k); crew.append(window.StepFlow.runBadge(x.run, { small: true })); }
+          row.append(crew);
+        }
         return row;
       });
       const headLine = el('div', 'pk-head'); headLine.append(el('b', '', p.name));

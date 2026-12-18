@@ -89,6 +89,7 @@ const reportDigest = require('./report-digest');
 const floorActions = require('./floor-actions');
 const slashCommands = require('./slash-commands');
 const swarmPlan = require('./swarm');
+const swarmIntent = require('./swarm-intent');   // 「第三章分头写」「蜂群都停了吧」said in plain words
 const { SwarmStore } = swarmPlan;
 const { SwarmRouter, effectiveParallel } = require('./swarm-router');
 const swarmRouter = new SwarmRouter();
@@ -538,7 +539,9 @@ function cardPushSoon() {
 
 // 对话框里的权限请求 (chat-ask.js): every question that needs the person's yes is a card above the chat box, answered only after
 // a real click or key there (input-event below); before the page has mounted the card it is the native dialog, as before.
-const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: () => tellPhone('asks', null) });
+const decisionLog = require('./decision-log').create({ file: path.join(app.getPath('userData'), 'decisions.json') });   // 决定账本·项目这一级
+const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: () => tellPhone('asks', null),
+  onAnswer: (view, index, via) => { const p = projectInfo(); if (p && decisionLog.add(p.folder, view, index, via)) send('floors:changed', { folder: p.folder }); } });
 const askDialog = chatAsk.dialog;
 
 function send(channel, payload) {
@@ -877,7 +880,7 @@ async function runAI(id, prompt, options = {}) {
   if (stopSignal && !options.signal) monitored = { ...monitored, signal: stopSignal };
   const watched = doing.watchRun(id);
   if (watched) {
-    doing.who(providers.provider(id).name);
+    doing.who(providers.provider(id).name, { model: options.model ?? null, effort: options.effortRecord?.sent ?? options.effort ?? null });
     const inner = monitored;
     monitored = { ...inner,
       onProgress: chunk => { watched.progress(chunk); inner.onProgress?.(chunk); },
@@ -1189,7 +1192,7 @@ function registerActions() {
         return result.canceled?null:result.filePaths[0];
       },
     },
-    handle, dataDir: app.getPath('userData'), projectInfo, backend: requireBackend, settings, runAI, quickAnswer, secretOf, agents, critic, send, budget,
+    handle, dataDir: app.getPath('userData'), projectInfo, decisionsFor: folder => decisionLog.list(folder), backend: requireBackend, settings, runAI, quickAnswer, secretOf, agents, critic, send, budget,
     chooseVault: async folder => {
       const picked = await dialog.showOpenDialog(window, { title: '选一个放笔记的文件夹', message: NOTES_FOLDER_WORDS, ...notesStart(), properties: ['openDirectory', 'createDirectory'] });
       if (picked.canceled || !picked.filePaths.length) return null;
@@ -2829,6 +2832,13 @@ function registerActions() {
     turn: ({folder, text, floor, message}) => coordinatorTurn({folder, name: path.basename(folder)}, text, null, floor, null, message),
     log: (kind, meta) => diagnosticsLog.record(kind, {meta})});
 
+  // 花费（2026-12-18 盘点「花了多少看不见」）: what the AIs spent on one request, by AI: runs, tokens where the program reports them, time
+  function aiSpentOf(id) {
+    const rec = usage ? usage.forRequest(id) : null;
+    if (!rec) return null;
+    return { runs: rec.runs, tokens: rec.tokens, counted: rec.counted, ms: rec.ms,
+      by: Object.entries(rec.byProvider || {}).map(([provider, p]) => ({ provider, runs: p.runs, tokens: p.tokens, ms: p.ms })).sort((a, b) => (b.tokens - a.tokens) || (b.runs - a.runs)).slice(0, 6) };
+  }
   function swarmUsageOf(id) {
     const rec = usage ? usage.forRequest(id, swarmStore?.since(id) || 0) : null;
     const beforeMap = quotaStarts?.data?.[id]?.readings || {};
@@ -2895,7 +2905,9 @@ function registerActions() {
         startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
         ...(sw ? { swarm: sw, ...(swarmStore.scope(item.id) ? { swarmScope: swarmStore.scope(item.id) } : {}) } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
         ...(Array.isArray(item.modules) && item.modules.length ? { modules: item.modules.slice(0, 200).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state })) } : {}),
+        ...(Array.isArray(item.decided) && item.decided.length ? { decided: item.decided.slice(0, 8) } : {}),   // 决定史: cards already answered (floor-steps.js decisionsOf)
         ...(swUsage ? { swarmUsage: swUsage } : {}),
+        ...((sp => (sp ? { spentAI: sp } : {}))(aiSpentOf(item.id))),   // 花费: every AI run of this request (usage.js), drawn as a ring on its floor
         ...(eff?.adjustments?.length ? { swarmAdjustments: eff.adjustments } : {}),
         ...(throttledInfo.length ? { swarmThrottled: throttledInfo } : {}),
         ...(steps.length ? { workerSteps: steps.map(s => ({
@@ -3341,7 +3353,13 @@ function registerActions() {
       if (!picked.message.choice.options[picked.index].say.startsWith('/')) text = coordinatorChoice.words(picked.message.choice, picked.index);
     }
     // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话或直接执行
-    const slash = slashCommands.expand(typeof text === 'string' ? text : '');
+    let slash = slashCommands.expand(typeof text === 'string' ? text : '');
+    // 不打 /swarm，直接说「第三章分头写」「蜂群都停了吧」（swarm-intent.js）：听懂了就开/停，带着新的事就照常建需求再开
+    if (!slash.command && !images?.length) {
+      const heard = await hearSwarm(project, text, floor);
+      if (heard?.result) return heard.result;
+      if (heard?.slash) slash = heard.slash;
+    }
     if (slash.panel) throw new Error('「/' + slash.command + '」只在电脑上用');
     // /model /effort /review /status /stop /exp /paper /survey /export …：主进程直接做（slash-actions.js）
     if (slash.action) {
@@ -3421,7 +3439,7 @@ function registerActions() {
     send('coordinator:changed', { folder });
     return said;
   }
-  async function swarmMark(folder, ids, n, note, why = null, scope = null) {
+  async function swarmMark(folder, ids, n, note, why = null, scope = null, { part = null, heard = false } = {}) {
     for (const id of new Set(ids)) { swarmStore.set(id, n, Date.now(), scope); noteQuotaStart(id); }   // 额度消耗从这里算起 (swarmUsageOf)
     if (ids.length) {
       if (worker) worker.wake();
@@ -3431,7 +3449,10 @@ function registerActions() {
     // (9th CartPole run) cut at a clause end, never inside a quote
     const titles = ids.map(id => require('./text-cut').clause(String(all.find(r => r.id === id)?.text || '这件事').split('\n')[0], 30));
     const kinds = ids.map(id => floorTemplate(folder, id));
-    const said = swarmSay(folder, swarmPlan.words({ titles, n, note, cap: projectStore.get(folder).pacing.maxParallel, why, scope, floors: kinds }));
+    // 「第三章分头写」: that chapter (by its real title when the outline has it) is split finer (swarm-tree.js), on top of N at once
+    const finer = part && ids.length === 1 ? swarmPartTitle(folder, ids[0], part) : null;
+    if (finer) swarmStore.split(ids[0], finer, 'more');
+    const said = swarmSay(folder, swarmPlan.words({ titles, n, note, cap: projectStore.get(folder).pacing.maxParallel, why, scope, floors: kinds, part: finer, heard }));
     for (const id of ids) tellPhone('requests', id);
     return said;
   }
@@ -3451,6 +3472,75 @@ function registerActions() {
     if (plan.pending) { rememberPendingSwarm(folder, plan.pending, n, note, scope); return; }
     await swarmMark(folder, plan.ids, n, note, plan.why, scope);
     if (res && typeof res === 'object') res.swarm = { n, requests: plan.ids.length };
+  }
+  // 「第3章」→ the chapter's own title in this request's paper outline (so the split finds it), else the words as said
+  function swarmPartTitle(folder, id, part) {
+    const ch = swarmIntent.partIn(part);
+    const titles = ch?.kind === 'chapter' ? building.documents?.get?.(id)?.paper?.chapters : null;
+    const title = Array.isArray(titles) && typeof titles[ch.index] === 'string' ? titles[ch.index].trim() : '';
+    return (title || String(part)).slice(0, 40);
+  }
+  // The open requests as the plain-words swarm sees them (swarm-intent.js prompt / target), numbered in this order.
+  async function swarmOpen(folder) {
+    const all = await callIn(folder, 'request.list', { all: true });
+    return openForRouting(folder, all).slice(-12).reverse().map(r => {
+      let f = null;
+      try { f = building.floors.floorOf(folder, r.id); } catch { /* not on a floor */ }
+      return { id: r.id, title: String(r.text || r.id).split('\n')[0].replace(/\s+/g, ' ').trim(), template: f?.template || 'build',
+        floorId: floorFor(folder, r.id), floor: f && !f.virtual ? (f.level ? f.level + 'F ' : '') + f.name : '', swarm: swarmStore.get(r.id) };
+    });
+  }
+  // 跟总管直接说要分头做（2026-12-18 用户：「我直接给项目总管说哪一步要用蜂群可以实现吗」）。Only a sentence with swarm words
+  // (swarm-intent.js gate) is looked at: the assistant's light AI says what it means, the keywords guess when no AI answers.
+  // → null (an ordinary sentence), { result } (done here: on, off, or a card), or { slash } (a new piece of work said with it:
+  // the usual turn makes it, and /swarm's own path gives it N at once).
+  async function hearSwarm(project, text, floor) {
+    const said = String(text || '').trim();
+    if (!swarmIntent.gate(said) || coordinator.parseTuning(said).pureCommand) return null;
+    const folder = project.folder;
+    if (routing.has(folder)) throw new Error('正在理解上一句话，请稍等几秒');
+    routing.add(folder);
+    try {
+      const open = await swarmOpen(folder).catch(() => []);
+      doing.say('正在听是不是要分头做');
+      let heard;
+      try {
+        const answer = await quickAnswer(swarmIntent.prompt(said, { requests: open, here: floor }),
+          { folder, purpose: project.name + ' · 听是不是要分头做', fallback: coordinatorJobFor(folder), timeout: 30000 });
+        heard = answer === null ? undefined : swarmIntent.parseAnswer(answer, open.length, said);
+      } catch (error) {
+        if (error?.aborted || doing.signal()?.aborted) throw error;
+        heard = undefined;
+      }
+      if (heard === undefined) heard = swarmIntent.fallback(said);
+      if (!heard) return null;
+      if (heard.do === 'off') {
+        const named = heard.request && open[heard.request - 1] ? open[heard.request - 1].title : heard.which;
+        return { result: await swarmOff(project, said, floor, named || '') };
+      }
+      if (heard.task) return { slash: { text: said, swarm: heard.n || slashCommands.SWARM_DEFAULT, panel: null, command: 'swarm', action: null,
+        ...(heard.note ? { swarmNote: heard.note } : {}), ...(heard.scope ? { swarmScope: heard.scope } : {}) } };
+      return { result: await swarmHeardOn(project, said, floor, heard, open) };
+    } finally { routing.delete(folder); }
+  }
+  async function swarmHeardOn(project, said, floor, heard, open) {
+    const folder = project.folder;
+    const last = projectStore.get(folder).messages.filter(m => m.role === 'coordinator' && m.kind !== 'note').at(-1);
+    const t = swarmIntent.target(heard, open, { here: floor, card: swarmIntent.cardOf(last) });
+    projectStore.appendMessage(folder, { role: 'user', text: said });
+    let reply, on = false;
+    if (t.why) reply = swarmSay(folder, t.why);
+    else if (t.ask || !heard.n) {
+      const c = swarmIntent.choices(heard, { ...t, title: open.find(r => r.id === t.id)?.title }, { cap: projectStore.get(folder).pacing.maxParallel, here: Boolean(floor) });
+      reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'swarm', text: c.text, action: c.action });
+      send('coordinator:changed', { folder });
+    } else {
+      if (t.card) projectStore.markAction(folder, t.card, '按你后来说的，分 ' + heard.n + ' 路');
+      reply = await swarmMark(folder, [t.id], heard.n, heard.note, null, t.scope || null, { part: t.part, heard: true });
+      on = true;
+    }
+    return { created: null, hub: await projectHubView(folder), reply, state: appState(), action: reply?.action || null,
+      ...(on ? { swarm: { n: heard.n, requests: 1 } } : {}) };
   }
   const floorTemplate = (folder, id) => { try { return building.floors.floorOf(folder, id)?.template || 'build'; } catch { return 'build'; } };
   // 「/swarm 3 分章」 with nothing to do written: the newest open request on this floor (or in the project), as /model does.
@@ -3700,6 +3790,14 @@ function registerActions() {
       tellPhone('settings', null);
       return '已改成「' + intents.HANDS_NAME[a.level] + '」。删文件、花钱、碰密钥这些哪一档都会先问你。';
     }
+    // a swarm card (swarm-intent.js choices): that request, N at once, from now on, as /swarm would
+    if (a.do === 'swarm') {
+      if (!Number.isInteger(a.n) || a.n < 2 || a.n > swarmPlan.MAX) throw new Error('refused');
+      const open = openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
+      if (!open.some(r => r.id === a.request)) throw new Error('这件事已经做完或不在了，蜂群没开');
+      await swarmMark(folder, [a.request], a.n, null, null, a.scope || null, { part: a.part || null, heard: true });
+      return '分 ' + a.n + ' 路同时做';
+    }
     throw new Error('refused');
   }
   // The first request of a project brings one card with every choice the start needs, guessed and filled in (assistant-intents.prepFor).
@@ -3777,7 +3875,7 @@ function registerActions() {
     const msg = projectStore.get(project.folder).messages.find(m => m.id === messageId && m.action);
     if (!msg || msg.action.done) throw new Error('这一步已经办过了');
     const a = msg.action.do === 'choose' ? msg.action.choices?.[Number(pick)] : msg.action;
-    if (!a || !['add-floor', 'remove-floor', 'hands'].includes(a.do)) throw new Error('refused');
+    if (!a || !['add-floor', 'remove-floor', 'hands', 'swarm'].includes(a.do)) throw new Error('refused');
     const done = await assistantAct(project.folder, a);
     projectStore.markAction(project.folder, messageId, done);
     send('coordinator:changed', { folder: project.folder });

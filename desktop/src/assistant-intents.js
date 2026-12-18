@@ -130,7 +130,7 @@ const removable = f => f && f.state === 'shell' && !f.virtual && !f.dispatched &
 const raises = (from, to) => HANDS_ORDER.indexOf(to) > HANDS_ORDER.indexOf(from || 'watch');
 
 // What a stored message may keep of an action (the reply's offer buttons are drawn from it).
-const DOES = new Set(['add-floor', 'remove-floor', 'hands', 'floor', 'building', 'inventory', 'experts', 'office', 'topic', 'export-brief', 'settings', 'helpers', 'team', 'choose']);
+const DOES = new Set(['add-floor', 'remove-floor', 'hands', 'floor', 'building', 'inventory', 'experts', 'office', 'topic', 'export-brief', 'settings', 'helpers', 'team', 'choose', 'swarm']);
 const id = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : null;
 function cleanAction(a, depth = 0) {
   if (!a || typeof a !== 'object' || !DOES.has(a.do)) return null;
@@ -144,6 +144,15 @@ function cleanAction(a, depth = 0) {
   if (a.confirm === true) out.confirm = true;
   if (a.auto === true) out.auto = true;
   if (typeof a.done === 'string') out.done = a.done.slice(0, 80);
+  // 跟总管说「第三章分头写」时的选择卡（swarm-intent.js）：哪条需求、几路、哪一步、哪一章
+  if (a.do === 'swarm') {
+    const request = typeof a.request === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(a.request) ? a.request : null;
+    if (!request || !Number.isInteger(a.n) || a.n < 2 || a.n > 6) return null;
+    out.request = request;
+    out.n = a.n;
+    if (['modules', 'chapters', 'forks', 'seeds'].includes(a.scope)) out.scope = a.scope;
+    if (typeof a.part === 'string' && a.part.trim()) out.part = a.part.trim().slice(0, 30);
+  }
   if (depth === 0 && Array.isArray(a.choices)) out.choices = a.choices.slice(0, 6).map(c => cleanAction(c, 1)).filter(Boolean);
   return out;
 }

@@ -123,7 +123,11 @@ async function main() {
     await pick('survey');
     // (2026-12-15) with the main area up, the steps are on its 白板 map (the old checklist went: 用户「和白板重复的去掉」)
     const steps = page.locator('.fsteps');
-    const map = page.locator('#stage .stage-map');
+    // (2026-12-17 用户：白板做成蛛网样式的悬浮窗) the 白板 floats: the round button at the bottom right brings it up and takes it down
+    const map = page.locator('#board-full .stage-map');
+    const openMap = async () => { if (await page.locator('#board-full').isHidden()) { await page.locator('#board-fab').click(); await page.waitForTimeout(700); } };
+    const closeMap = async () => { if (await page.locator('#board-full').isVisible()) { await page.locator('#board-fab').click(); await page.locator('#board-full').waitFor({ state: 'hidden' }); } };
+    await openMap();
     const STATES = ['done', 'doing', 'wait', 'stuck', 'todo'];
     const leavesOf = async template => {
       const node = await map.locator('.wb-node.k-floor.t-' + template).first().getAttribute('data-node');
@@ -134,11 +138,19 @@ async function main() {
     // offline: the deep research and the papers are skipped, and the map says so (deep-research.js, field-papers.js)
     assert.deepEqual(await leaves.evaluateAll((ns, S) => ns.map(n => S.find(x => n.classList.contains(x))), STATES), ['done', 'done', 'done', 'doing', 'todo']);
     assert.match(await leaves.first().innerText(), /离线模式/);
-    assert.equal(await steps.isHidden(), true, 'no step checklist beside the map');
+    // (2026-12-17) the 白板 floats now: with no side panel, 现场 keeps its own step checklist beside the chat
     // (2026-12-03) one sentence over the plan: the floor's 详情 leads with it; a step's 详情 brings its request into view in the chat
+    // (2026-12-17) a floor opens its 步骤树 over the 白板: its segment picked on top, one card per step, the check turning;
+    // (2026-12-17) the 总图 went into the web: the sheet grows out of the floor's pill, its segments are the floors only
     await map.locator('.wb-node.k-floor.t-survey').click();
-    await map.locator('.wb-detail .wbd-lead', { hasText: '正在独立复核，接下来交给上一层。' }).waitFor();
-    await page.keyboard.press('Escape');   // (2026-12-15) the rows read across: in a narrow main area the 详情 drawer covers them
+    await map.locator('.sf-sheet .sf-seg-i.on[aria-selected="true"]', { hasText: '调研' }).waitFor();
+    await map.locator('.sf-sheet .sf-card.s-doing', { hasText: '独立复核' }).waitFor();
+    assert.equal(await map.locator('.sf-sheet .sf-lay > .sf-card').count(), 5, 'every step, in order');
+    assert.equal(await map.locator('.sf-sheet .sf-seg-i', { hasText: '总图' }).count(), 0, 'no separate 总图: the web is the overview');
+    await map.locator('.sf-sheet .sf-card.s-doing', { hasText: '独立复核' }).click();
+    await map.locator('.sf-sheet .sf-sheet-step').waitFor();
+    await map.locator('.sf-sheet .sf-back').click();
+    await map.locator('.sf-sheet').waitFor({ state: 'detached' });
     await leaves.filter({ hasText: '独立复核' }).click();
     await map.locator('.wb-detail .wb-detail-go.is-request').click();
     await page.locator('#messages li.message.fs-flash').waitFor();
@@ -147,10 +159,12 @@ async function main() {
     // 2. The research floor once the survey is in: the roadmap drafted, waiting for you, the rounds to come.
     fs.rmSync(slow, { force: true });
     await pick('research');
+    await openMap();
     await map.locator('.wb-node.k-floor.t-research').waitFor({ timeout: 60000 });
     leaves = await leavesOf('research');
     await leaves.filter({ hasText: '你确认路线图' }).and(map.locator('.wb-node.wait')).waitFor({ timeout: 60000 });
     assert.equal(await leaves.and(map.locator('.wb-node.done')).count(), 1);
+    await closeMap();
 
     // 3. Talking to the floor itself: its own AI answers in the floor's conversation, not the project 总管.
     // (2026-12-11) one chat room: the floor picked put its @ at the start of the box; what follows goes to that floor
@@ -166,8 +180,8 @@ async function main() {
     // (2026-12-11) 白板: 📌 on the floor's answer pins it; the entry beside 现场 opens the board over the window, zooms, Esc closes
     await answer.hover();
     await answer.locator('.room-pin').click();
-    await page.locator('#stage-map-count', { hasText: '1' }).waitFor();
-    await page.locator('#stage-map-full').click();   // (2026-12-15) the full-window 白板 opens from the map's 「铺满」
+    await page.locator('#board-fab-count', { hasText: '1' }).waitFor();
+    await page.locator('#board-fab').click();   // (2026-12-17) the floating 白板 grows out of its round button
     const boardCard = page.locator('#board-full .wb-card:not(.is-live)', { hasText: '实验路线图拟好了' });
     await boardCard.waitFor();
     await page.waitForTimeout(600);   // let it finish opening

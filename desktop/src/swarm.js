@@ -92,15 +92,19 @@ function pick({ created = [], reply = null, floorOpen = null } = {}) {
 
 // What the assistant says back, so /swarm is never silent: which request, how many at once, and what limits it.
 // scope: the one step it is for (SCOPES); floors: the kinds of floor the requests are on, to say when that step is not on any of them.
-function words({ titles = [], n, note = null, cap = null, why = null, scope = null, floors = [] }) {
+// part: the one chapter / factor said to be split finer (「第三章分头写」); heard: said in plain words, not with /swarm (swarm-intent.js),
+// so the way back is said in plain words too.
+function words({ titles = [], n, note = null, cap = null, why = null, scope = null, floors = [], part = null, heard = false }) {
   if (!titles.length) return '没有记下 /swarm：' + (why || '找不到对应的需求');
   const at = Number.isInteger(cap) && cap >= 1 && cap < n ? cap : n;
   const name = titles.length === 1 ? '「' + titles[0] + '」' : titles.length + ' 件事';
   const where = validScope(scope) ? '只并行「' + SCOPES[scope] + '」这一步，其余照常一步一步来' : '写作分章、研究多种子和多方案、开发多模块';
   const off = validScope(scope) && floors.length && !floors.includes(SCOPE_FLOOR[scope])
     ? '。不过这' + (titles.length === 1 ? '条' : '几条') + '不在' + { build: '开发层', writing: '写作层', research: '研究层' }[SCOPE_FLOOR[scope]] + '上，用不上这一步，会照常一件一件做' : '';
-  return '好，' + name + '分 ' + at + ' 路同时做（' + where + '）' + off
-    + (note && at === n ? '。' + note : '') + (at < n ? '。项目设了同时最多 ' + cap + ' 件，按 ' + cap + ' 路' : '') + '。说「/swarm off」改回一件一件做';
+  const finer = part ? '，「' + String(part).slice(0, 30) + '」再拆细、分头做' : '';
+  return '好，' + name + '分 ' + at + ' 路同时做（' + where + finer + '）' + off
+    + (note && at === n ? '。' + note : '') + (at < n ? '。项目设了同时最多 ' + cap + ' 件，按 ' + cap + ' 路' : '')
+    + (heard ? '。想改回一件一件做，跟我说「蜂群停了吧」就行' : '。说「/swarm off」改回一件一件做');
 }
 
 // What the assistant says to 「/swarm 细分 温度」 / 「/swarm 不细分 温度」 heard by `count` swarms.
