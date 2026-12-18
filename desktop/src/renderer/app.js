@@ -7754,12 +7754,20 @@
     if (bubbles.some(n => !before?.has(n.dataset.id))) scrollChatScroll(true);
     window.TalkIn?.play(box, before, scope);
   }
-  // Puts words in the input box as if typed (a command the 总管 offered): the person reads, edits and sends them themselves.
-  function fillComposer(text) {
-    ui.input.value = String(text || '');
-    ui.input.dispatchEvent(new Event('input'));
-    ui.input.focus();
-    try { ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length); } catch {}
+  // An option pressed on the 总管's choice card: said to the 总管 as if typed (no @: it answers the 总管's own question).
+  const choicesSent = new Map();   // message id -> option pressed, until the conversation shows the tick itself
+  function choiceCard(m) {
+    const c = m.choice;
+    const chosen = Number.isInteger(m.choiceAnswered) ? m.choiceAnswered : (choicesSent.has(m.id) ? choicesSent.get(m.id) : null);
+    return window.Room.card({ id: 'choice:' + m.id, question: c.question, why: c.why, options: c.options,
+      recommended: Number.isInteger(c.recommended) ? c.recommended : null, chosen, busy: !state.project,
+      onChoose: i => {
+        if (chosen !== null || !state.project || !c.options[i]) return;
+        choicesSent.set(m.id, i);
+        renderProjectHub();
+        scrollChatScroll(true);
+        projectQueue.push({ text: c.options[i].say, files: [], draftKey: null, floor: null, folder: state.project.folder, choiceOf: m.id });
+      } });
   }
   async function sendToCoordinator(item) {
     const { text, files, draftKey, floor, folder } = item;
@@ -7795,6 +7803,7 @@
       if (res.action?.auto) runAssistantAction(res.action, res.reply);
     } catch (error) {
       // not sent: the words go back into the box (unless the person is already typing something else) with what went wrong
+      if (item.choiceOf) { choicesSent.delete(item.choiceOf); renderProjectHub(); }   // the card can be pressed again
       if (!ui.input.value.trim()) {
         if (text !== FILES_ONLY_QUESTION) ui.input.value = text;
         ui.input.dispatchEvent(new Event('input'));
@@ -8232,17 +8241,8 @@
         box.append(row);
       }
     }
-    // 总管替用户备好的 / 命令（feature-guide.js，2026-12-18）：点一下填进输入框，用户看过、改过再发
-    if (m.role === 'coordinator' && Array.isArray(m.commandOffers) && m.commandOffers.length) {
-      const row = el('div', 'hub-suggest-actions hub-command-offers');
-      for (const c of m.commandOffers.slice(0, 2)) {
-        if (!c || typeof c.text !== 'string') continue;
-        const b = button(c.text, 'secondary', () => fillComposer(c.text));
-        if (c.title) b.title = c.title + '：点一下填进输入框';
-        row.append(b);
-      }
-      if (row.children.length) box.append(row);
-    }
+    // 总管出的选择题（coordinator-choice.js，2026-12-18 用户：选择题而不是填空题）：一张决定卡片，点一个选项就替你说出来
+    if (m.role === 'coordinator' && m.choice && Array.isArray(m.choice.options) && m.choice.options.length) box.append(choiceCard(m));
 
     if (Array.isArray(m.suggestions) && m.suggestions.length) {
       const folder = projectHub.folder;

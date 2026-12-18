@@ -76,6 +76,7 @@ const obsidian = require('./obsidian');
 const { Memory, PreferenceError } = require('./memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
+const coordinatorChoice = require('./coordinator-choice');
 const requestSplit = require('./request-split');
 const requestScope = require('./request-scope');
 const intents = require('./assistant-intents');
@@ -3332,6 +3333,13 @@ function registerActions() {
   });
 
   async function coordinatorTurn(project, text, images, floor = null, ref = null, originalMessage = null) {
+    // An option pressed on the 总管's choice card arrives as its words (or its / command): the card keeps the tick, and a plain
+    // pick reaches the 总管 with the question and what the option leads to (coordinator-choice.js, 2026-12-18 用户：选择题而不是填空题).
+    const picked = !floor && typeof text === 'string' ? coordinatorChoice.pick(projectStore.get(project.folder).messages, text) : null;
+    if (picked) {
+      projectStore.answerChoice(project.folder, picked.message.id, picked.index);
+      if (!picked.message.choice.options[picked.index].say.startsWith('/')) text = coordinatorChoice.words(picked.message.choice, picked.index);
+    }
     // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话或直接执行
     const slash = slashCommands.expand(typeof text === 'string' ? text : '');
     if (slash.panel) throw new Error('「/' + slash.command + '」只在电脑上用');
@@ -4063,8 +4071,8 @@ function registerActions() {
     }
     // What the AI thinks is worth remembering goes into every later prompt of this project, so it is never saved on its own:
     // the person sees it under the reply and keeps it with one press (「记住」, coordinator:remember), never by typing a command.
-    // The / commands the coordinator thinks would help here (feature-guide.js): chips under the reply; a press fills the input box.
-    const offers = { ...(decision.memoryNote ? { memoryOffer: decision.memoryNote } : {}), ...(decision.commands?.length ? { commandOffers: decision.commands } : {}) };
+    // A choice for the person (coordinator-choice.js): a decision card under the reply, one press answers it.
+    const offers = { ...(decision.memoryNote ? { memoryOffer: decision.memoryNote } : {}), ...(decision.choice ? { choice: decision.choice } : {}) };
 
     // 3. Execute the routed action cleanly.
     const tuningPrefix = tuning.descriptions.length ? '（已同步调整习惯：' + tuning.descriptions.join('；') + '）\n' : '';

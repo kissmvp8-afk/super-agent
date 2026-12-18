@@ -21,7 +21,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,119}$/;
 const FLOOR = /^floor:f-[A-Za-z0-9-]{1,80}$/;
 const PATCH = new Set(['text', 'at', 'route', 'routeAsk', 'routeFloor', 'routeAnswered', 'creatingRequest',
   'action', 'prep', 'suggestions', 'needs', 'memoryOffer', 'memoryKept', 'links', 'covers', 'design',
-  'chosen', 'answered', 'done', 'swarmPending']);
+  'chosen', 'answered', 'done', 'swarmPending', 'choiceAnswered']);
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const plain = o => o && typeof o === 'object' && !Array.isArray(o);
 const copy = o => JSON.parse(JSON.stringify(o));

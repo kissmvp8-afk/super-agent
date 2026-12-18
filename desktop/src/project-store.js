@@ -421,7 +421,7 @@ class ProjectStore {
       ...((n => n.length ? { needs: n } : {})(require('./pending-cards').cleanCards(entry.needs))),
       ...(Array.isArray(entry.tuningApplied) && entry.tuningApplied.length ? { tuningApplied: entry.tuningApplied } : {}),
       ...(typeof entry.memoryOffer === 'string' && clean(entry.memoryOffer, 200) ? { memoryOffer: clean(entry.memoryOffer, 200) } : {}),
-      ...((c => c.length ? { commandOffers: c } : {})(require('./feature-guide').commandOffers(entry.commandOffers))),
+      ...(entry.role === 'coordinator' ? (c => c ? { choice: c } : {})(require('./coordinator-choice').clean(entry.choice)) : {}),
       ...(entry.dedupeKey ? { dedupeKey: clean(entry.dedupeKey, 120) } : {}),
       ...(cleanLinks(entry.links).length ? { links: cleanLinks(entry.links) } : {}),
       ...(Array.isArray(entry.covers) && entry.covers.length ? { covers: entry.covers.slice(0, 30).map(k => clean(String(k), 120)) } : {}),
@@ -658,6 +658,16 @@ class ProjectStore {
     m.memoryKept = true;
     this.save();
     return m.memoryOffer;
+  }
+
+  // An option picked on the coordinator's choice card (coordinator-choice.js): the card keeps its tick, once.
+  answerChoice(folder, messageId, index) {
+    const p = this._ensure(folder);
+    const m = p.messages.find(x => x.id === messageId && x.role === 'coordinator');
+    if (!m || !m.choice || Number.isInteger(m.choiceAnswered) || !Number.isInteger(index) || !m.choice.options[index]) return false;
+    m.choiceAnswered = index;
+    this.save();
+    return true;
   }
 
   // Concise lines for local_planner.py preferences injection (each <= 190 chars, total compact).
