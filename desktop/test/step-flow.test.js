@@ -86,3 +86,19 @@ test('决定史: a round before keeps the options its conclusion gave, the one t
   assert.equal(own.past[0].pick.own, '我自己的想法');
   assert.equal(out.past[1].pick, undefined, 'a round that gave no options has no pick');
 });
+
+test('决定账本: a build floor carries the cards you answered on their module; a research floor the direction taken after each round', () => {
+  const view = { stage: 'working', done: 1, total: 2, modules: [{ index: 0, name: '记账页面', state: 'done' }, { index: 1, name: '导出', state: 'doing' }],
+    decided: [{ number: 2, module: 1, question: '导出用 Excel 还是 CSV？', options: [{ label: 'Excel' }, { label: 'CSV' }], recommended: 0, chosen: 1, answered_at: 1700000000 },
+      { number: 1, module: 0, question: '金额能不能是负数', options: [{ label: '不能' }, { label: '能' }], recommended: 0, chosen: 0, answered_at: 1690000000 },
+      { number: 3, module: 1, question: '没答的', options: [{ label: 'a' }], recommended: 0, chosen: null }] };
+  const out = floorSteps({ template: 'build', rooms: [{ id: 'b1', text: '记账', running: true, view }] });
+  assert.equal(out.decisions.length, 2, 'a card not answered is not a decision yet');
+  assert.deepEqual(out.decisions[0], { q: '导出用 Excel 还是 CSV？', options: ['Excel', 'CSV'], chosen: 1, rec: 0, at: 1700000000000, part: 'module:1' });
+  assert.ok(out.steps.some(s => s.part === 'module:1'), 'the step the pick hangs on is there');
+  const s = research();
+  s.rounds.unshift({ n: 0, title: '摸底', step: 'decided', conclusion: { options: [{ title: '基线 PID' }, { title: '直接 MPC' }], recommended: 1 } });
+  const r = floorSteps({ template: 'research', rooms: [{ id: 'r1', text: 'x', research: s }] });
+  assert.deepEqual(r.decisions[0], { q: '第 0 轮之后', options: ['基线 PID', '直接 MPC'], chosen: 0, rec: 1, part: null });
+  assert.equal(floorSteps({ template: 'build', rooms: [{ id: 'b2', text: 'y', running: true, view: { ...view, decided: [] } }] }).decisions, undefined);
+});

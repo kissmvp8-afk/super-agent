@@ -63,6 +63,10 @@ class DecisionCardTests(unittest.TestCase):
         self.assertEqual([c['number'] for c in listed['decisions']], [card['number']])
         state = self.ledger.answer('r1', card['number'], 0, now=T0 + 5)
         self.assertEqual(state['decisions'][0]['status'], 'answered')
+        # 决定史: once answered it leaves the board's open cards and is listed under `decided`, with the option taken
+        listed = self.ledger.list_progress(['r1'], waiting_modules=True)['r1']
+        self.assertNotIn('decisions', listed)
+        self.assertEqual([(c['number'], c['chosen'], c['recommended'], c['answered_at']) for c in listed['decided']], [(card['number'], 0, 0, T0 + 5)])
         self.assertEqual(state['modules'][1]['criteria'][1]['decided_by'], 'user')
         self.assertEqual(self.begin(T0 + 6)['action'], 'finished')
         with self.assertRaisesRegex(WorkError, '处理过了'):

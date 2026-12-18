@@ -109,6 +109,12 @@
 @media (hover: hover) { .wb-hub:hover { scale: 1.05; } }
 .wb-hub:active { scale: .96; }
 
+/* ———— 决定账本：层胶囊底下一排小菱形（照推荐实心、没照推荐橙边空心、你的主意带一点） ———— */
+.wb-picks { display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 5px; }
+.wb-pick { width: 7px; height: 7px; rotate: 45deg; border-radius: 1.5px; background: var(--wf-doing, #007aff); cursor: help; }
+.wb-pick.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--wf-wait, #ff9500); }
+.wb-pick.own { background: var(--wf-label, currentColor); box-shadow: 0 0 0 2px color-mix(in srgb, var(--wf-label, currentColor) 18%, transparent); }
+.wb-picks-more { font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; opacity: .6; }
 /* ———— motion ———— */
 @media (prefers-reduced-motion: no-preference) {
   .wb-fab { transition: scale var(--motion-base) var(--ease-spring), background-color var(--motion-fast) var(--ease); }
@@ -129,6 +135,8 @@
   @keyframes wb-breath { 0%, 100% { opacity: .18; scale: .97; } 50% { opacity: .95; scale: 1.04; } }
   @keyframes wb-lane-breath { 50% { box-shadow: 0 0 0 2px var(--wf-swarm), 0 0 26px 2px color-mix(in srgb, var(--wf-swarm) 45%, transparent); } }
   @keyframes wb-edge-breath { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+  .wb-pick { animation: wb-pick-in var(--motion-slow) var(--ease-spring) both; animation-delay: calc(var(--k, 0) * var(--stagger)); }
+  @keyframes wb-pick-in { from { scale: 0; opacity: 0; } }
   @keyframes wb-hub-beat { 50% { scale: .6; opacity: .55; } }
   /* nodes arriving and growing are moved by board.js grow(), the same as on the lanes */
 }

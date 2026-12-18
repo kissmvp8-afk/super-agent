@@ -150,7 +150,7 @@
     const row = el('div', 'sf-pick');
     p.options.forEach((o, i) => {
       const on = i === p.chosen;
-      const b = el('span', 'sf-pick-i' + (on ? ' on' : '') + (i === p.rec ? ' rec' : ''), on ? o : '');
+      const b = el('span', 'sf-pick-i' + (on ? ' on' : '') + (on && p.rec >= 0 && i !== p.rec ? ' off' : '') + (i === p.rec ? ' rec' : ''), on ? o : '');
       b.title = (on ? '你选了：' : '') + o + (i === p.rec ? '（推荐）' : '');
       row.append(b);
     });
@@ -338,8 +338,12 @@
       c.disabled = true;
       lay.append(c);
     }
+    // 决定账本：开发层这一步你拍过的板（验收卡），按 part 挂在那张卡底下，和研究层每轮的方向胶囊同一个样子
+    const picks = new Map();
+    for (const d of Array.isArray(st.decisions) ? st.decisions : []) if (d && d.part && Array.isArray(d.options)) { if (!picks.has(d.part)) picks.set(d.part, []); picks.get(d.part).push(d); }
     const one = (x, i) => {
       const c = card(x, i, onStep);
+      for (const d of (x.part && picks.get(x.part)) || []) { const row = pickRow(d); if (d.q) row.title = d.q; c.append(row); }
       if (Array.isArray(x.after) && x.after.length) c.dataset.after = x.after.join(' ');
       return c;
     };

@@ -99,6 +99,20 @@ function pastRounds(s) {
       ...(numOf(t.target) !== null ? { target: numOf(t.target) } : {}) } : {}), ...(s.best === r.n ? { best: true } : {}), ...pickOf(r, all[all.indexOf(r) + 1]) };
   });
 }
+// 决定史 of a floor, newest first: the decision cards of a build request the person answered (on the module they were about), and
+// for research the direction taken after each round. Each: the question, the options, the one taken, the one recommended.
+function decisionsOf(template, room) {
+  if (template === 'research') {
+    const all = Array.isArray(room?.research?.rounds) ? room.research.rounds : [];
+    return all.slice(0, -1).map((r, i) => ({ r, p: pickOf(r, all[i + 1]).pick })).filter(x => x.p)
+      .map(({ r, p }) => ({ q: '第 ' + r.n + ' 轮之后', ...p, part: null })).reverse().slice(0, 12);
+  }
+  const cards = Array.isArray(room?.view?.decided) ? room.view.decided : [];
+  return cards.filter(c => c && Array.isArray(c.options) && c.options.length && Number.isInteger(c.chosen)).slice(0, 12).map(c => ({
+    q: clip(c.question || '', 40), options: c.options.slice(0, 4).map(o => clip(o?.label || '', 18)), chosen: c.chosen,
+    rec: Number.isInteger(c.recommended) ? c.recommended : -1, ...(Number.isFinite(c.answered_at) ? { at: Math.round(c.answered_at * 1000) } : {}),
+    part: Number.isInteger(c.module) ? 'module:' + c.module : null, ...(c.reason ? { why: clip(c.reason, 60) } : {}) }));
+}
 // 决定史（2026-12-18 盘点「决定选完就消失」）: the options a round's conclusion gave, the one you took (the next round's plan) and the
 // one recommended; nothing when the round gave no options or the next round's plan matches none of them (it was your own idea → mine).
 function pickOf(r, next) {
@@ -619,6 +633,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
         research: other.research, machine: om, running: other.running, usage: other.swarmUsage || null, scope: other.swarmScope || null });
       if (ov) swarms.push({ request: other.id, title: titleOf(other), view: ov });
     }
+    const decided = decisionsOf(template, room);
     // /swarm N（swarm-view.js）和 /model /effort /plan（request-tuning.js label）由页面以徽章与并行轨道呈现
     out = {
       request: room.id,
@@ -631,6 +646,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       ...(parts.length ? { parts } : {}),
       ...(template === 'research' && aboutResearch(room.research).length ? { about: aboutResearch(room.research) } : {}),
       ...(template === 'research' && pastRounds(room.research).length ? { past: pastRounds(room.research) } : {}),
+      ...(decided.length ? { decisions: decided } : {}),
     };
   }
   out.lead = lead(out.steps);

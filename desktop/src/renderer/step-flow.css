@@ -90,6 +90,7 @@
 .sf-pick-i { min-width: 10px; height: 10px; border-radius: var(--r-pill); background: var(--sf-fill-2); }
 .sf-pick-i.rec { box-shadow: 0 0 0 1.5px var(--sf-card), 0 0 0 3px color-mix(in srgb, var(--sf-doing) 55%, transparent); }
 .sf-pick-i.on { height: auto; padding: 2px 9px; font-size: var(--fs-2xs); font-weight: 600; line-height: 1.4; color: #fff; background: var(--sf-indigo); white-space: nowrap; }
+.sf-pick-i.on.off { background: var(--sf-wait); }   /* 没照推荐：和蛛网上橙边的菱形同一个颜色 */
 .sf-pick-i.on.own { background: var(--sf-label); color: var(--sf-card); }
 .sf-waited-box { flex: none; display: inline-grid; width: 22px; height: 22px; cursor: help; }
 .sf-waited { width: 22px; height: 22px; rotate: -90deg; overflow: visible; }

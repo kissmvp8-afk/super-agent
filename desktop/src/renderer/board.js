@@ -855,6 +855,22 @@
       strip.append(bar);
       return strip;
     }
+    // 决定账本：这一层你拍过的板，一个一颗小菱形，最早的在左。实心 = 照推荐，空心橙边 = 没照推荐，铅笔 = 你自己的主意；悬停看问了什么、你选了哪个
+    function decisionDots(list) {
+      const all = (Array.isArray(list) ? list : []).filter(d => d && Array.isArray(d.options));
+      if (!all.length) return null;
+      const row = el('span', 'wb-picks');
+      for (const d of all.slice(0, 10).reverse()) {
+        const own = d.chosen < 0 && d.own, kind = own ? 'own' : d.chosen === d.rec ? 'rec' : 'off';
+        const i = el('i', 'wb-pick ' + kind);
+        i.style.setProperty('--k', String(row.childElementCount));
+        i.title = (d.q ? d.q + '：' : '') + (own ? d.own + '（你的主意）' : (d.options[d.chosen] || '') + (kind === 'rec' ? '（照推荐）' : '（推荐的是' + (d.options[d.rec] || '—') + '）'));
+        row.append(i);
+      }
+      if (all.length > 10) row.append(el('span', 'wb-picks-more', '+' + (all.length - 10)));
+      row.setAttribute('aria-label', '拍过 ' + all.length + ' 次板，照推荐 ' + all.filter(d => d.chosen === d.rec).length + ' 次');
+      return row;
+    }
     function mapNode(n) {
       const b = el('button', 'wb-node k-' + n.kind + ' ' + n.state + (n.floor ? ' t-' + (n.floor.template || 'build') : '') + (opened === n.id ? ' is-open' : '') + (n.swarm ? ' is-swarm' : '') + (n.swarm && n.floor.steps.swarmLive ? ' live' : ''));
       b.type = 'button';
@@ -864,6 +880,8 @@
       if (n.kind === 'root') {
         const all = (live.floors || []).flatMap(f => f.steps?.steps || []);
         b.append(el('span', 'wb-node-name', (live.root && live.root.name) || '这个项目'), el('span', 'wb-node-sub', all.filter(s => s.state === 'done').length + ' / ' + all.length + ' 步做完'));
+        const asked = decisionDots(live.root && live.root.decisions);   // 聊天里答过的请你定夺（开工、合并、公开…）
+        if (asked) b.append(asked);
       } else if (n.kind === 'floor') {
         b.append(el('span', 'wb-node-name', n.floor.name), el('span', 'wb-node-sub', (n.floor.steps.title ? n.floor.steps.title + ' · ' : '') + n.done + ' / ' + n.total));
         if (window.StepFlow) { b.classList.add('has-flow'); b.title = '步骤树'; }
@@ -872,6 +890,8 @@
           bar.style.setProperty('--p', String(n.total ? n.done / n.total : 0));
           b.append(bar);
         }
+        const picks = decisionDots(n.floor.steps.decisions);
+        if (picks) b.append(picks);
         if (n.swarms > 1) b.append(el('span', 'wb-node-swarm many live', n.swarms + ' 个蜂群在跑'));   // 横向泳道：一层几个蜂群，各自在「正在干活」里一组
         else {
           if (n.floor.steps.swarmShort) b.append(el('span', 'wb-node-swarm' + (n.floor.steps.swarmLive ? ' live' : ''), n.floor.steps.swarmShort));

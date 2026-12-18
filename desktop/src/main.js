@@ -537,7 +537,9 @@ function cardPushSoon() {
 
 // 对话框里的权限请求 (chat-ask.js): every question that needs the person's yes is a card above the chat box, answered only after
 // a real click or key there (input-event below); before the page has mounted the card it is the native dialog, as before.
-const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: () => tellPhone('asks', null) });
+const decisionLog = require('./decision-log').create({ file: path.join(app.getPath('userData'), 'decisions.json') });   // 决定账本·项目这一级
+const chatAsk = require('./chat-ask').create({ dialog, getWindow: () => window, send: (c, p) => send(c, p), onChange: () => tellPhone('asks', null),
+  onAnswer: (view, index, via) => { const p = projectInfo(); if (p && decisionLog.add(p.folder, view, index, via)) send('floors:changed', { folder: p.folder }); } });
 const askDialog = chatAsk.dialog;
 
 function send(channel, payload) {
@@ -1188,7 +1190,7 @@ function registerActions() {
         return result.canceled?null:result.filePaths[0];
       },
     },
-    handle, dataDir: app.getPath('userData'), projectInfo, backend: requireBackend, settings, runAI, quickAnswer, secretOf, agents, critic, send, budget,
+    handle, dataDir: app.getPath('userData'), projectInfo, decisionsFor: folder => decisionLog.list(folder), backend: requireBackend, settings, runAI, quickAnswer, secretOf, agents, critic, send, budget,
     chooseVault: async folder => {
       const picked = await dialog.showOpenDialog(window, { title: '选一个放笔记的文件夹', message: NOTES_FOLDER_WORDS, ...notesStart(), properties: ['openDirectory', 'createDirectory'] });
       if (picked.canceled || !picked.filePaths.length) return null;
@@ -2894,6 +2896,7 @@ function registerActions() {
         startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
         ...(sw ? { swarm: sw, ...(swarmStore.scope(item.id) ? { swarmScope: swarmStore.scope(item.id) } : {}) } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
         ...(Array.isArray(item.modules) && item.modules.length ? { modules: item.modules.slice(0, 200).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state })) } : {}),
+        ...(Array.isArray(item.decided) && item.decided.length ? { decided: item.decided.slice(0, 8) } : {}),   // 决定史: cards already answered (floor-steps.js decisionsOf)
         ...(swUsage ? { swarmUsage: swUsage } : {}),
         ...(eff?.adjustments?.length ? { swarmAdjustments: eff.adjustments } : {}),
         ...(throttledInfo.length ? { swarmThrottled: throttledInfo } : {}),

@@ -24,7 +24,7 @@ const TEXT_MAX = 4000;
 
 const clip = (v, n = TEXT_MAX) => String(v ?? '').slice(0, n);
 
-function create({ dialog, getWindow, send, onChange = () => {}, now = () => Date.now() } = {}) {
+function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () => {}, now = () => Date.now() } = {}) {
   if (!dialog || typeof dialog.showMessageBox !== 'function') throw new Error('chat-ask needs dialog');
   const original = dialog.showMessageBox;
   const pending = new Map();   // id -> { view, resolve, cancelId, red, createdAt }
@@ -90,7 +90,9 @@ function create({ dialog, getWindow, send, onChange = () => {}, now = () => Date
     }
     const w = win();
     try { w?.flashFrame?.(false); } catch {}
-    return settle(id, index);
+    const ok = settle(id, index);
+    if (ok) try { onAnswer(p.view, index, via); } catch {}   // 决定账本（decision-log.js）: only a real answer, never a cancel
+    return ok;
   }
 
   // The window is going away: every open question gets its cancel answer (the same as closing a native dialog).

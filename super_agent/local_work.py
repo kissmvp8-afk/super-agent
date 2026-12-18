@@ -659,6 +659,9 @@ def _helpers(value):
     return out
 
 
+DECIDED_SHOWN = 8   # answered cards per request in list_progress (决定史)
+
+
 def _card(row):
     """One decision card as the pages show it (desktop, phone and the 待你处理 board read the same shape)."""
     status = row['status']
@@ -2169,6 +2172,14 @@ class WorkLedger:
             for card in self.db.execute("SELECT * FROM work_decisions WHERE request_id IN (SELECT value FROM json_each(?)) "
                                         "AND status IN ('waiting', 'going') ORDER BY request_id, card_no", (json.dumps(request_ids),)):
                 views[card['request_id']].setdefault('decisions', []).append(_card(card))
+        if waiting_modules or modules:
+            # 决定史 (2026-12-18): the cards the person already answered, newest first, a few per request, so the 白板 can show which
+            # option they took and whether it was the recommended one (open cards stay under `decisions`, the board's 待你处理)
+            for card in self.db.execute("SELECT * FROM work_decisions WHERE request_id IN (SELECT value FROM json_each(?)) "
+                                        "AND status = 'answered' ORDER BY answered_at DESC, card_no DESC", (json.dumps(request_ids),)):
+                decided = views[card['request_id']].setdefault('decided', [])
+                if len(decided) < DECIDED_SHOWN:
+                    decided.append(_card(card))
         for row in rows:
             view = views[row['request_id']]
             if modules:
