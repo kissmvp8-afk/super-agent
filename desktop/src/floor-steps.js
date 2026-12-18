@@ -402,6 +402,13 @@ function documentSteps(template, d, running) {
   const now = d.status === 'waiting' ? (d.waitingForTicket ? 'wait' : 'stuck') : busy ? 'doing' : 'todo';
   const steps = walk(names, at, now);
   if (at === 0 && d.drafts > 0) steps[0].name += '（第 ' + (d.drafts + 1) + ' 稿）';
+  const loopOf = d2 => {   // 复核往返: each draft the reviewer sent back, then where the last one stands
+    const back = Array.isArray(d2.reviewHistory) ? d2.reviewHistory.slice(-7) : [];
+    if (!back.length) return null;
+    return { writer: aiName(d2.author), checker: aiName(d2.reviewer), notes: back.map(h => clip('第 ' + h.draft + ' 稿：' + (h.note || ''), 60)),
+      rounds: [...back.map(() => 'back'), d2.status === 'done' || d2.step === 'publish' ? 'ok' : d2.step === 'review' && busy ? 'doing' : 'back'] };
+  };
+  if (steps[1] && loopOf(d)) steps[1].loop = loopOf(d);
   steps.forEach((st, i) => { if (i <= at) { const f = documentFacts(d, i); if (f.length) st.facts = f; } });
   return { title: template === 'writing' ? '写作' : '调研', steps };
 }
@@ -443,6 +450,9 @@ function moduleLines(v, running, workerSteps) {
     const check = runOf(m.check_run);
     if (check && !(w && l.state === 'doing' && w.kind === 'review')) l.check = check;
     if (Number.isFinite(m.took) && m.took > 0 && l.state !== 'doing') l.spent = Math.round(m.took * 1000);
+    // 复核往返（2026-12-18）: each round the checker sent the module back is a bead, the last one how it stands now
+    if (Number.isInteger(m.round) && m.round > 1) l.loop = { writer: run?.ai || aiName(m.writer), checker: check?.ai || aiName(m.reviewer),
+      rounds: [...Array(Math.min(m.round, 8) - 1).fill('back'), l.state === 'done' || l.state === 'wait' || m.checked?.outcome === 'ok' ? 'ok' : l.state === 'stuck' ? 'back' : 'doing'] };
     if (Array.isArray(m.after) && m.after.length) l.after = m.after.filter(Number.isInteger).map(i => 'module:' + i);
     return l;
   });

@@ -169,6 +169,26 @@
     return box;
   }
 
+  // 复核往返（2026-12-18）：写的 ⇄ 查的两张脸，中间上下两道弧（递过去、退回来），一轮一颗珠：橙 = 退回、绿 = 过了、蓝 = 正在查；
+  // 正在查时一颗光点沿上弧过去、沿下弧回来。几轮、每次退回的原因在悬停里
+  function loopOf(lp) {
+    const rounds = (Array.isArray(lp.rounds) ? lp.rounds : []).slice(-8);
+    if (rounds.length < 2) return null;
+    const box = el('div', 'sf-loop' + (rounds[rounds.length - 1] === 'doing' ? ' live' : ''));
+    const face = ai => { const f = el('span', 'sf-face is-tiny', FACE[ai] || String(ai || '?').slice(0, 2)); f.dataset.ai = ai || ''; return f; };
+    const arcs = svg('svg', { class: 'sf-loop-arcs', viewBox: '0 0 56 20', 'aria-hidden': 'true' });
+    arcs.append(svg('path', { class: 'sf-loop-go', d: 'M4 8 Q28 -2 52 8' }), svg('path', { class: 'sf-loop-back', d: 'M52 12 Q28 22 4 12' }),
+      svg('path', { class: 'sf-loop-tip', d: 'M48 5 L52 8 L48 10' }), svg('path', { class: 'sf-loop-tip back', d: 'M8 10 L4 12 L8 15' }));
+    if (box.classList.contains('live')) arcs.append(svg('circle', { class: 'sf-loop-dot', r: 2.2 }));
+    const beads = el('span', 'sf-loop-beads');
+    rounds.forEach((r, i) => { const d = el('i', 'b-' + (['back', 'ok', 'doing'].includes(r) ? r : 'back')); d.style.setProperty('--i', String(i)); beads.append(d); });
+    box.append(face(lp.writer), arcs, face(lp.checker), beads);
+    const backs = rounds.filter(r => r === 'back').length;
+    box.title = [(lp.writer || '写的') + ' ⇄ ' + (lp.checker || '查的') + ' · ' + rounds.length + ' 轮' + (backs ? '，退回 ' + backs + ' 次' : ''), ...(Array.isArray(lp.notes) ? lp.notes : [])].join('\n');
+    box.setAttribute('aria-label', box.title.replace(/\n/g, '；'));
+    return box;
+  }
+
   // one card per step
   function card(st, i, onStep) {
     const state = STATE[st.state] ? st.state : 'todo';
@@ -187,6 +207,7 @@
     if (st.check) who.append(runBadge(st.check, { small: true, role: '查' }));
     if (st.tag) who.append(el('span', 'sf-tag', st.tag));
     if (who.childElementCount) b.append(who);
+    if (st.loop) { const lp = loopOf(st.loop); if (lp) b.append(lp); }
     if (state === 'doing' && st.progressLabel) b.append(el('div', 'sf-now', st.progressLabel));
     if (Array.isArray(st.tree) && st.tree.length) {   // the ways one step was split: one line each, the best in gold
       const ways = el('div', 'sf-ways');

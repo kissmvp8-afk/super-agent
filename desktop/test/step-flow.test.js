@@ -110,3 +110,16 @@ test('花费: a floor carries what each AI spent on its request, by AI, for the 
   assert.deepEqual(out.cost, { runs: 7, tokens: 120000, ms: 900000, by: [{ ai: 'Claude', runs: 4, tokens: 90000, ms: 600000 }, { ai: 'Codex', runs: 3, tokens: 30000, ms: 300000 }] });
   assert.equal(floorSteps({ template: 'build', rooms: [{ id: 'b1', text: '记账', running: true, view: { ...view, spentAI: { runs: 0 } } }] }).cost, undefined, 'nothing run, no ring');
 });
+
+test('复核往返: a module sent back by its checker carries one bead a round, the last how it stands; a document the drafts sent back', () => {
+  const view = { stage: 'working', done: 0, total: 2, modules: [
+    { index: 0, name: '导出', state: 'doing', round: 3, writer: 'codex', reviewer: 'claude' },
+    { index: 1, name: '页面', state: 'done', round: 1, writer: 'claude', reviewer: 'codex' }] };
+  const out = floorSteps({ template: 'build', rooms: [{ id: 'b1', text: '记账', running: true, view }] });
+  const [m1, m2] = out.steps.filter(x => /^做模块/.test(x.name));
+  assert.deepEqual(m1.loop, { writer: 'Codex', checker: 'Claude', rounds: ['back', 'back', 'doing'] });
+  assert.equal(m2.loop, undefined, 'passed the first time: no back and forth to draw');
+  const doc = floorSteps({ template: 'survey', rooms: [{ id: 'd1', text: '调研', running: true, document: { step: 'review', status: 'running', drafts: 2, author: 'gemini', reviewer: 'claude',
+    reviewHistory: [{ draft: 1, note: '出处不够' }] } }] });
+  assert.deepEqual(doc.steps[1].loop, { writer: 'Gemini', checker: 'Claude', notes: ['第 1 稿：出处不够'], rounds: ['back', 'doing'] });
+});

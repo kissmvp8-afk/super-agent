@@ -1743,6 +1743,7 @@
         // 步骤树（step-flow.js）：谁做 · 哪个模型 · 思考强度、查它的那位、模块等谁、做了多久、下一轮的几个方向
         ...(s.run ? { run: s.run } : {}), ...(s.check ? { check: s.check } : {}), ...(Array.isArray(s.after) ? { after: s.after } : {}),
         ...(Number.isFinite(s.spent) ? { spent: s.spent } : {}), ...(Array.isArray(s.next) ? { next: s.next } : {}),
+        ...(s.loop && Array.isArray(s.loop.rounds) ? { loop: s.loop } : {}),   // 复核往返：写的 ⇄ 查的，一轮一颗珠
         // 层层细分（swarm-tree.js）：小节 / 影响因素 → 方向，白板折叠成摘要、点开逐级展开
         ...(Array.isArray(s.tree) && s.tree.length ? { tree: s.tree, detail: s.detail || '', ...(s.factor ? { factor: s.factor } : {}), ...(s.best ? { best: true } : {}) } : {}) })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active', swarmDone: sv?.status === 'done',
       swarmRun: sv ? [sv.active || 0, sv.limit || sv.asked || 0] : null,

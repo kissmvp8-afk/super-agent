@@ -207,6 +207,18 @@
 .sf-card:focus-visible, .sf-seg-i:focus-visible, .sf-back:focus-visible { outline: 3px solid color-mix(in srgb, var(--sf-doing) 55%, transparent); outline-offset: 2px; }
 .sf-card.is-open { box-shadow: 0 0 0 2px var(--sf-label), var(--sf-shadow-up); }
 
+/* ———— 复核往返：写的 ⇄ 查的，一轮一颗珠 ———— */
+.sf-loop { display: flex; align-items: center; gap: 4px; cursor: help; }
+.sf-face.is-tiny { width: 18px; height: 18px; font-size: var(--fs-2xs); }
+.sf-loop-arcs { width: 52px; height: 20px; overflow: visible; }
+.sf-loop-arcs path { fill: none; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.sf-loop-go, .sf-loop-tip { stroke: color-mix(in srgb, var(--sf-label) 35%, transparent); }
+.sf-loop-back, .sf-loop-tip.back { stroke: var(--sf-wait); }
+.sf-loop-dot { fill: var(--sf-doing); offset-path: path('M4 8 Q28 -2 52 8 L52 12 Q28 22 4 12 Z'); offset-rotate: 0deg; }
+.sf-loop-beads { display: inline-flex; gap: 3px; margin-left: 6px; }
+.sf-loop-beads i { width: 8px; height: 8px; border-radius: 50%; background: var(--sf-wait); }
+.sf-loop-beads i.b-ok { background: var(--sf-done); }
+.sf-loop-beads i.b-doing { background: var(--sf-doing); }
 /* ———— 花费环：一家 AI 一段，像「活动」圆环；圈旁是总 token ———— */
 .sf-cost { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; cursor: help; }
 .sf-cost-ring { width: 18px; height: 18px; rotate: -90deg; overflow: visible; }
@@ -229,6 +241,10 @@
   .sf-swarm.live .sf-swarm-pips i.on:nth-child(2) { animation-delay: -.4s; } .sf-swarm.live .sf-swarm-pips i.on:nth-child(3) { animation-delay: -.8s; } .sf-swarm.live .sf-swarm-pips i.on:nth-child(4) { animation-delay: -1.2s; }
   @keyframes sf-breath { 0%, 100% { opacity: .12; } 50% { opacity: .9; } }
   @keyframes sf-pip-breath { 0%, 100% { opacity: .45; scale: .8; } 50% { opacity: 1; scale: 1.1; } }
+  .sf-loop-dot { animation: sf-loop-run calc(var(--motion-tide) * 1.2) var(--ease-flow) infinite; }
+  .sf-loop-beads i { animation: sf-in var(--motion-slow) var(--ease-spring) both; animation-delay: calc((4 + var(--i, 0)) * var(--stagger)); }
+  .sf-loop-beads i.b-doing { animation: sf-pip-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
+  @keyframes sf-loop-run { from { offset-distance: 0%; } to { offset-distance: 100%; } }
   .sf-cost-seg { animation: sf-cost-in var(--motion-draw, 700ms) var(--ease-out) both; animation-delay: calc((3 + var(--i, 0)) * var(--stagger)); }
   @keyframes sf-cost-in { from { stroke-dasharray: 0 100; } }
   .sf-wire.lane.live { animation: sf-lane-flow var(--motion-flow) linear infinite; }
