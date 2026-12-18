@@ -934,6 +934,8 @@
       }
       if (m.from) li.append(el('div', 'assistant-from', '「' + m.from + '」的总管'));
       else if (m.by) li.append(el('div', 'assistant-from', '小区总管 · ' + m.by));
+      const worked = window.WorkSteps?.fold(m.work);   // 用了几步、多久，点开回看（work-steps.js）
+      if (worked) li.append(worked);
       // 有图的时候先看图（2026-12-17 用户：「不要文字，我要图」）：只留第一句，其余收在「文字版」里
       const lines = String(m.text || '').split(/\n+/).filter(Boolean), pictured = m.blocks?.length > 0 && window.ReportBlocks && lines.length > 1;
       li.append(el('div', 'assistant-words', pictured ? lines[0] : m.text));
@@ -1030,7 +1032,7 @@
       markHomeSeen();
       talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
         card:res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text, attachmentKey: res.attachmentKey || null,
-        blocks: Array.isArray(res.blocks) ? res.blocks : [], forwarded: res.forwarded || null });
+        blocks: Array.isArray(res.blocks) ? res.blocks : [], forwarded: res.forwarded || null, work: homeDoing?.work?.() || null });
       if ((res.links || []).some(l => l.request)) refresh();
     } catch (error) {
       talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: plainError(error), links: [], choices: [] });

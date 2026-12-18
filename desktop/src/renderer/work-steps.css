@@ -1,0 +1,25 @@
+/* 总管的工作步骤（work-steps.js）：做完一步打个勾留成一行，答完收成「用了 N 步 · 12 秒」。电脑首页和手机聊天共用。
+   安静：灰字、细勾，正在做的那一行（doing-line）在清单最下面呼吸。 */
+.ws-trail { list-style: none; margin: 0 0 4px; padding: 0; display: grid; gap: 3px; overflow: hidden; }
+.ws-trail:empty { display: none; }
+.ws-step { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-xs); line-height: 1.5; color: var(--muted); }
+.ws-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the tick: a small circle with a check drawn in it */
+.ws-tick { position: relative; flex: none; width: 14px; height: 14px; border-radius: 50%; background: color-mix(in srgb, var(--ok, #34c759) 16%, transparent); }
+.ws-tick::after { content: ''; position: absolute; left: 4.5px; top: 2.5px; width: 3px; height: 6px; border: solid var(--ok, #34c759); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+/* the trail on the left edge joins the steps into one line of work */
+.ws-trail .ws-step + .ws-step .ws-tick::before { content: ''; position: absolute; left: 6.5px; bottom: 100%; width: 1px; height: 5px; background: color-mix(in srgb, var(--muted) 30%, transparent); }
+
+.ws-fold { margin: 0 0 6px; }
+.ws-head { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px 2px 4px; margin-left: -4px; border: 0; border-radius: var(--r-pill); background: none;
+  color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
+.ws-head:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
+.ws-head:active { transform: scale(.97); }
+.ws-done-mark { position: relative; width: 14px; height: 14px; border-radius: 50%; background: color-mix(in srgb, var(--ok, #34c759) 16%, transparent); }
+.ws-done-mark::after { content: ''; position: absolute; left: 4.5px; top: 2.5px; width: 3px; height: 6px; border: solid var(--ok, #34c759); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.ws-chev { width: 6px; height: 6px; margin-left: 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg);
+  transition: transform var(--motion-base) var(--ease-out); }
+.ws-fold.is-open .ws-chev { transform: rotate(45deg); }
+.ws-fold .ws-trail { margin: 6px 0 2px; padding-left: 2px; }
+@media (prefers-reduced-motion: reduce) { .ws-head, .ws-chev { transition: none; } }

@@ -58,7 +58,8 @@ function fakeApp() {
     listProjects: async () => projects(),
     listRequests: async folder => (folder === TOMATO ? tomato : ledger),
     briefFor,
-    districtReport: (named, list) => districtReport(list, state, id => (id === projectId(LEDGER) ? 12.4 : id === projectId(TOMATO) ? 6.2 : 0), named),
+    // takes a moment, like the real one, so its 正在汇总… step reaches the phone (doing.js reports at most every 600 ms)
+    districtReport: async (named, list) => { await new Promise(r => setTimeout(r, 900)); return districtReport(list, state, id => (id === projectId(LEDGER) ? 12.4 : id === projectId(TOMATO) ? 6.2 : 0), named); },
     // the 小区总管's AI: a change to the ledger app is recognised as that project's
     guideIdea: async ({ text }) => (/按钮|颜色|保存/.test(text) ? { reply: '这是记账小工具的事。', choices: [{ project: projectId(LEDGER), name: '记账小工具' }] } : null),
     folderFor: async id => [LEDGER, TOMATO].find(f => projectId(f) === id),
@@ -104,10 +105,10 @@ async function main() {
       await page.goto(link.pairing().url);
       await page.locator('#app:not([hidden])').waitFor();
       assert.ok(!page.url().includes('pair='), 'the one-time code leaves the address bar');
-      assert.deepEqual((await page.locator('.seg-btn').allInnerTexts()).map(t => t.replace(/\s+/g, '')), ['聊天', '白板1']);
+      assert.deepEqual((await page.locator('.seg-btn').allInnerTexts()).map(t => t.replace(/\s+/g, '')), ['聊天', '白板']);
       await page.locator('#link.on').waitFor();
       await page.locator('#chat-empty:not([hidden])').waitFor();
-      await page.locator('#decide-line:not([hidden])', { hasText: '有 1 件事等你拿主意' }).waitFor();
+      await page.locator('#decide-seal:not([hidden])[aria-label="有 1 件事等你拿主意"]').waitFor();   // a seal in the bar (2026-12-18)
       await snap('0-start');
 
       // 所有项目进度: pictures whose numbers are the computer's (the same districtReport as the 小区总管 on the computer)
@@ -126,6 +127,11 @@ async function main() {
       assert.match(await report.locator('.rb-project').first().locator('.rb-who').first().innerText(), /Claude/);
       assert.equal(await report.locator('.rb-need').count(), 1);
       assert.match(await report.locator('.rb-spend').innerText(), /12\.4/);
+      // how it got there: every step it took, folded into one line that opens (work-steps.js)
+      assert.match(await report.locator('.ws-head').innerText(), /用了 \d+ 步/);
+      await report.locator('.ws-head').click();
+      assert.ok(await report.locator('.ws-fold .ws-step').count() >= 2);
+      assert.match(await report.locator('.ws-fold').innerText(), /理解你的意思[\s\S]*汇总/);
       await snap('1-report');
 
       // say what to change: the 小区总管 recognises the project and hands it to that project's 总管, saying to whom
@@ -137,19 +143,33 @@ async function main() {
       await snap('2-handed');
 
       // what waits for you: a card with the options, what each leads to and the recommended one
-      await page.click('#decide-line');
+      await page.click('#decide-seal');
       const card = page.locator('#decide .dcard').first();
       await card.waitFor();
       assert.match(await card.locator('.dopt.is-rec').innerText(), /按天分组[\s\S]*推荐/);
       assert.match(await card.locator('.dcard-why').innerText(), /为什么推荐/);
       await snap('3-decide');
+      // the page behind steps back while a sheet is up; a short pull on the sheet springs back, it does not close (2026-12-18 动效)
+      assert.equal(await page.evaluate(() => document.documentElement.classList.contains('sheet-up')), true);
+      await page.waitForTimeout(700);
+      assert.ok(Number(await page.evaluate(() => getComputedStyle(document.getElementById('app')).scale)) < .97);
+      const cdp = await context.newCDPSession(page);
+      const grab = await page.locator('#decide .sheet-grab').boundingBox();
+      const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: grab.x + grab.width / 2, y }] });
+      await touch('touchStart', grab.y + 10);
+      for (let i = 1; i <= 6; i++) { await touch('touchMove', grab.y + 10 + i * 8); await page.waitForTimeout(40); }
+      assert.ok(await page.evaluate(() => /translate/.test(document.getElementById('decide').style.transform)), 'the sheet follows the finger');
+      await page.waitForTimeout(200);
+      await touch('touchEnd');
+      await page.waitForTimeout(700);
+      assert.equal(await page.locator('#decide').isVisible(), true, 'a short slow pull springs back');
       // not the recommended one: a sentence of why first
       await card.locator('.dopt').nth(1).click();
       await card.locator('.dcard-reason').fill('我更习惯按类别看');
       await card.getByRole('button', { name: '确定' }).click();
       await page.locator('#decide').waitFor({ state: 'hidden' });
       assert.deepEqual(app.log.find(l => l[0] === 'answer'), ['answer', LEDGER, 'r1', 1, 1, '我更习惯按类别看']);
-      await page.locator('#decide-line').waitFor({ state: 'hidden' });
+      await page.locator('#decide-seal').waitFor({ state: 'hidden' });
 
       // 白板: the web of one project, the one with work going on first; left and right for the others
       await page.click('#tab-board');

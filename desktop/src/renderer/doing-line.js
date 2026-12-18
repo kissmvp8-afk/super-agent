@@ -2,7 +2,7 @@
 // 「总管正在做什么」: one quiet line under the conversation while a coordinator works out its answer: a breathing dot, what it is
 // doing now in plain words (sent by the computer: doing.js, as assistant:doing / coordinator:doing) and, after a few seconds, how
 // long it has been. A new line slides in softly over the old one; the same line is never redrawn, so nothing flickers.
-// DoingLine.make({ label, words }) gives { el, set({ words, who, draft }), stop() }; the element is kept and moved, never rebuilt.
+// DoingLine.make({ label, words }) gives { el, set({ words, who, draft }), stop(), work() }; the element is kept and moved, never rebuilt.
 // draft: what the 总管 is saying, while it is still writing it (reply-draft.js). It shows above the line and types itself out, a
 // little behind the AI, so pieces arriving in bursts still read as one steady hand (2026-12-11).
 // Typing pace: the shown text catches up with what has arrived, faster the further behind it is.
@@ -86,7 +86,12 @@
     const draftBox = doc.createElement('div');
     draftBox.className = 'doing-draft';
     draftBox.hidden = true;
-    el.append(from, ...(showDraft ? [draftBox] : []), row);
+    // 工作步骤（2026-12-18 用户选「改成步骤清单」，work-steps.js）：做完的每一步打勾留在上面，正在做的在这一行
+    const steps = typeof window !== 'undefined' && window.WorkSteps ? window.WorkSteps : null;
+    const rec = steps ? steps.record(start) : null;
+    const trail = steps ? steps.trail([]) : null;
+    rec?.add(words, start);
+    el.append(from, ...(showDraft ? [draftBox] : []), ...(trail ? [trail] : []), row);
     const typing = typer(draftBox);
     function draft(text) {
       if (!showDraft || !typing.set(text)) return;
@@ -111,6 +116,7 @@
       }
       const w = typeof next.words === 'string' && next.words.trim() ? next.words.trim() : '';
       if (!w || w === current) return;
+      if (rec && rec.add(w)) steps.grow(trail, current);
       current = w;
       const fresh = doc.createElement('span');
       fresh.className = 'doing-now';
@@ -127,7 +133,8 @@
       fresh.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: 60, easing: EASE, fill: 'backwards' });
     }
     function stop() { stopped = true; clearInterval(clock); }
-    return { el, set, stop, get words() { return current; } };
+    // work(): every step and how long it took, kept with the answer (WorkSteps.fold draws it)
+    return { el, set, stop, get words() { return current; }, work: () => (rec ? rec.list() : null) };
   }
 
   return { make, seconds, typer };

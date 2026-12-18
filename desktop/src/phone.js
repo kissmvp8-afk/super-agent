@@ -45,6 +45,7 @@ const PAGE_FILES = new Map([
   '../renderer/chat-surface.css',   // shared, static conversation backdrop; theme/accessibility settings come from each page
   '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
   '../renderer/report-blocks.js', '../renderer/report-blocks.css',   // 图文汇报：小区总管的数字画成图（district-blocks.js 算的）
+  '../renderer/work-steps.js', '../renderer/work-steps.css',   // 总管的工作步骤：做完一步打勾留一行，答完收成「用了 N 步」
   '../renderer/board.js', '../renderer/board.css', '../renderer/board-detail.js', '../renderer/board-detail.css',   // 白板：蛛网
   '../renderer/board-float.css', '../renderer/step-flow.js', '../renderer/step-flow.css',   // 蛛网的样子和点开一层的步骤树
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
@@ -757,7 +758,8 @@ class PhoneLink {
   }
 
   // One phone only, at once (not coalesced, and not a reason to reload): what its coordinator is doing now.
-  _tell(id, message) {
+  // (named apart from the push _tell below: the same name made the later one win, so this never reached the phone, 2026-12-18)
+  _toPhone(id, message) {
     const line = 'data: ' + JSON.stringify(message) + '\n\n';
     for (const s of [...this.streams]) if (s.phone === id) this._safeWrite(s, line);
   }
@@ -989,7 +991,7 @@ class PhoneLink {
     const name = url.pathname.slice(5);
     // Asking a coordinator: while it works, the asking phone hears what it is doing now (doing.js), on its own event stream.
     const result = phone && (name === 'assistant' || name === 'submit')
-      ? await doing.track(now => this._tell(phone.id, { kind: 'doing', ...now }), () => this._act(name, body, phone))
+      ? await doing.track(now => this._toPhone(phone.id, { kind: 'doing', ...now }), () => this._act(name, body, phone))
       : await this._act(name, body, phone);
     return this._json(res, 200, result === undefined ? null : result);
   }

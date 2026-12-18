@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f7f5f0" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1c1b19" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Super Agent">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="step-flow.css">
   <link rel="stylesheet" href="board-float.css">
   <link rel="stylesheet" href="report-blocks.css">
+  <link rel="stylesheet" href="work-steps.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -38,14 +39,18 @@
       <nav class="seg" role="tablist" aria-label="切换">
         <span class="seg-thumb" aria-hidden="true"></span>
         <button id="tab-chat" class="seg-btn" type="button" role="tab" aria-selected="true" aria-controls="chat-view">聊天</button>
-        <button id="tab-board" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="board-view">白板<em id="board-badge" hidden></em></button>
+        <button id="tab-board" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="board-view">白板</button>
       </nav>
-      <button id="new-chat" class="round" type="button" aria-label="新的对话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <!-- 2026-12-18 用户选「收进顶栏的小图标」：等你拿主意是一枚带数字的印章，通知只第一次在聊天里问一下，之后是一个铃铛 -->
+      <div class="bar-end">
+        <button id="notify-bell" class="round small" type="button" aria-label="有事等你时通知我" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg></button>
+        <button id="decide-seal" class="seal" type="button" hidden></button>
+        <button id="new-chat" class="round small" type="button" aria-label="新的对话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
     </header>
 
     <section id="chat-view" class="pane chat-pane" role="tabpanel" aria-labelledby="tab-chat">
       <button id="notify" class="notify" type="button" hidden></button>
-      <button id="decide-line" class="decide-line" type="button" hidden></button>
       <div id="chat-empty" class="chat-empty">
         <div class="empty-mark" aria-hidden="true"></div>
         <h1>问我任何一个项目</h1>
@@ -110,6 +115,7 @@
   <script src="motion.js"></script>
   <script src="talk-break.js"></script>
   <script src="report-blocks.js"></script>
+  <script src="work-steps.js"></script>
   <script src="step-flow.js"></script>
   <script src="board-detail.js"></script>
   <script src="board.js"></script>

@@ -141,3 +141,16 @@ test('not sure, or asked for a new project: the choices stay and nothing is sent
   assert.ok(seeded.seed);
   assert.equal(sent.length, 0);
 });
+
+// 2026-12-18: the live 「正在做什么」 line to one phone had the same method name as the push notification sender, so the later one won
+// and the phone never heard what its 总管 was doing (and push got junk). Each has its own name now.
+test('the doing line to one phone is not shadowed by the push sender', () => {
+  const { PhoneLink } = require('../src/phone');
+  const writes = [];
+  const link = Object.create(PhoneLink.prototype);
+  link.streams = new Set([{ phone: 'p1' }, { phone: 'p2' }]);
+  link._safeWrite = (s, line) => writes.push([s.phone, line]);
+  link._toPhone('p1', { kind: 'doing', words: '正在汇总各栋楼的进度' });
+  assert.deepEqual(writes, [['p1', 'data: {"kind":"doing","words":"正在汇总各栋楼的进度"}\n\n']]);
+  assert.notEqual(PhoneLink.prototype._toPhone, PhoneLink.prototype._tell);
+});

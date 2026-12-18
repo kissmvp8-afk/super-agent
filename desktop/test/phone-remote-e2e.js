@@ -49,7 +49,7 @@ async function main() {
     assert.ok(await page.evaluate(() => Boolean(localStorage.getItem('sa.token'))));
 
     // the computer away: a decision is kept here, and sent once it is back
-    await page.locator('#decide-line:not([hidden])').click();   // 等你拿主意: the cards sheet (2026-12-18: the phone keeps the chat and the board)
+    await page.locator('#decide-seal:not([hidden])').click();   // 等你拿主意: the cards sheet (2026-12-18: the phone keeps the chat and the board)
     const keep = page.locator('#decide .dopt', { hasText: '留下' });
     await keep.waitFor();
     await context.setOffline(true);

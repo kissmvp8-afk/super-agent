@@ -26,6 +26,7 @@
   const MORPH_MS = Motion.ms('base', 1.15);
   const EASE_OUT = Motion.ease('out');
   const EASE_IN = Motion.ease('in');
+  const SPRING = Motion.ease('spring');   // lands with a hint of overshoot (a press let go, a sheet springing back)
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const calm = () => reducedMotion.matches;
 
@@ -287,10 +288,12 @@
   function chatTurn(m, fresh) {
     const turn = el('div', 'turn');
     turn.dataset.id = m.id;
-    if (m.role === 'me') { turn.append(el('div', 'me', m.text)); if (fresh && !calm()) bubbleIn(turn); return turn; }
+    if (m.role === 'me') { turn.append(el('div', 'me', m.text)); if (fresh && !calm()) bubbleIn(turn, true); return turn; }
     const ai = el('div', 'ai');
     if (m.from) ai.append(el('div', 'from', '「' + m.from + '」的总管'));
     else if (m.by) ai.append(el('div', 'from', '小区总管 · ' + m.by));
+    const worked = window.WorkSteps.fold(m.work);   // 用了几步、多久，点开回看
+    if (worked) ai.append(worked);
     // 有图的时候先看图（2026-12-17 用户：「不要文字，我要图」）：只留第一句，其余收在「文字版」里，点开才有
     const lines = String(m.text || '').split(/\n+/).filter(Boolean), pictured = Array.isArray(m.blocks) && m.blocks.length > 0 && lines.length > 1;
     for (const line of pictured ? lines.slice(0, 1) : lines) ai.append(el('p', null, line));
@@ -332,9 +335,15 @@
     if (fresh && !calm()) bubbleIn(turn);
     return turn;
   }
-  function bubbleIn(turn) {
-    requestAnimationFrame(() => turn.animate([{ opacity: 0, transform: 'translateY(10px) scale(.98)' }, { opacity: 1, transform: 'none' }],
-      { duration: MORPH_MS, easing: EASE_OUT }));
+  // a new line: yours grows out of the box you typed it in (from its bottom right corner, like iMessage), the answer rises in
+  function bubbleIn(turn, mine = false) {
+    requestAnimationFrame(() => {
+      if (!mine) return turn.animate([{ opacity: 0, transform: 'translateY(10px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: MORPH_MS, easing: EASE_OUT });
+      const b = turn.querySelector('.me'), box = $('composer').getBoundingClientRect(), at = b.getBoundingClientRect();
+      const lift = Math.max(0, Math.min(160, box.top - at.bottom + 12));
+      b.style.transformOrigin = '100% 100%';
+      b.animate([{ opacity: 0, transform: 'translateY(' + lift + 'px) scale(.72)' }, { opacity: 1, offset: .35 }, { opacity: 1, transform: 'none' }], { duration: Motion.ms('slow'), easing: SPRING });
+    });
   }
   // the seed of a new project (the computer's first page has the same card): what it is, and the one decision
   function seedCard(m) {
@@ -373,12 +382,16 @@
     const words = el('span', 'doing-words');
     words.append(el('span', 'doing-now', d.words));
     row.append(el('span', 'doing-dot'), words, el('span', 'doing-time', doingTime()));
-    box.append(draft, row);
+    const trail = window.WorkSteps.trail(doingNow ? doingNow.rec.steps() : []);
+    trail.classList.add('live');
+    box.append(draft, trail, row);
     turn.append(box);
     return turn;
   }
   function doingStart() {
     doingNow = { words: '正在理解你的意思', who: '', start: Date.now() };
+    doingNow.rec = window.WorkSteps.record(doingNow.start);   // 每一步做完打勾留着（work-steps.js，2026-12-18 用户选「改成步骤清单」）
+    doingNow.rec.add(doingNow.words, doingNow.start);
     clearInterval(doingClock);
     doingClock = setInterval(() => { for (const t of document.querySelectorAll('.doing-time')) t.textContent = doingTime(); }, 1000);
   }
@@ -406,6 +419,7 @@
       for (const f of document.querySelectorAll('.doing-from')) f.textContent = '小区总管 · ' + doingNow.who;
     }
     if (words === doingNow.words) return;
+    if (doingNow.rec.add(words)) for (const t of document.querySelectorAll('.ws-trail.live')) window.WorkSteps.grow(t, doingNow.words);
     doingNow.words = words;
     for (const box of document.querySelectorAll('.doing-words')) {
       const fresh = el('span', 'doing-now', words);
@@ -421,6 +435,7 @@
   async function askAssistant(text, project = null) {
     if (thinking || !text) return;
     if (!project || tab === 'board') chat.push({ role: 'me', id: 'm' + Date.now().toString(36), text, at: Date.now() });
+    if (!$('notify').hidden) { store.set('notifyAsked', true); drawNotify(); }   // seen once: from now on it is the bell in the bar
     thinking = true;
     doingStart();
     saveChat();
@@ -430,7 +445,8 @@
       const card = chat.at(-2)?.card;
       const res = await api('assistant', project ? { text, project } : { text, history, ref: card && { id: card.id, version: card.version } });
       chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), at: Date.now(), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
-        card: res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], blocks: res.blocks || [], forwarded: res.forwarded || null, asked: text });
+        card: res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], blocks: res.blocks || [], forwarded: res.forwarded || null, asked: text,
+        work: doingNow ? doingNow.rec.list() : null });
       if (res.forwarded || res.made) refresh();
     } catch (error) {
       chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), at: Date.now(), text: error instanceof Away ? '电脑不在线，等它上线再问我。' : error.message });
@@ -474,16 +490,18 @@
   $('composer').addEventListener('submit', e => { e.preventDefault(); sendBox(); });
 
   // ---- 等你拿主意: the cards (pending-cards.js homeCards: options, what each leads to, the recommended one and why) ----------
+  // 等你拿主意：顶栏一枚带数字的印章（2026-12-18 用户选「收进顶栏的小图标」）；数字变多时轻轻跳一下
+  let sealCount = 0;
   function drawDecideLine() {
     const n = (district.cards || []).length;
-    const line = $('decide-line');
-    line.hidden = !n;
-    $('board-badge').hidden = !n;
-    $('board-badge').textContent = n ? String(n) : '';
-    if (!n) return;
-    line.replaceChildren(el('span', 'dot'), el('span', null, '有 ' + n + ' 件事等你拿主意'), el('span', 'chev', '›'));
+    const seal = $('decide-seal');
+    seal.hidden = !n;
+    seal.setAttribute('aria-label', n ? '有 ' + n + ' 件事等你拿主意' : '');
+    if (n) seal.replaceChildren(el('span', 'seal-dot'), el('span', 'seal-n', String(n)));
+    if (n > sealCount && !calm()) seal.animate([{ scale: .6, opacity: 0 }, { scale: 1.12, opacity: 1, offset: .6 }, { scale: 1, opacity: 1 }], { duration: Motion.ms('slow'), easing: EASE_OUT });
+    sealCount = n;
   }
-  $('decide-line').addEventListener('click', () => openDecide(null));
+  $('decide-seal').addEventListener('click', () => openDecide(null));
   let decideOpen = false, decideFocus = null;
   const answering = new Map();   // card id -> { choice, reason } while a reason is being written
   function openDecide(id) {
@@ -493,7 +511,7 @@
     sheetIn($('decide'));
     if (id) requestAnimationFrame(() => $('decide-body').querySelector('[data-card="' + CSS.escape(id) + '"]')?.scrollIntoView({ block: 'start', behavior: calm() ? 'instant' : 'smooth' }));
   }
-  function closeDecide() { decideOpen = false; answering.clear(); sheetOut($('decide')); }
+  function closeDecide(speed = 0) { decideOpen = false; answering.clear(); sheetOut($('decide'), speed); }
   function drawDecide() {
     const cards = district.cards || [];
     const body = $('decide-body');
@@ -677,7 +695,7 @@
     }
   }
   // another project: the web slides out the way the finger went, the next one slides in after it
-  function goBoard(id, dir = 0) {
+  function goBoard(id, dir = 0, speed = 0) {
     const list = boardList(), from = boardProject();
     if (!from || from.id === id) return;
     if (!dir) dir = list.findIndex(p => p.id === id) > list.indexOf(from) ? 1 : -1;
@@ -686,44 +704,66 @@
     if (tab === 'board') ask.placeholder = '跟「' + boardProject().name + '」的总管说想改哪里';
     const host = $('board-stage');
     if (calm()) { drawBoard(); return; }
+    // from wherever the finger left it (a swipe), at the speed it was going
+    const was = host.style.transform || 'none', fast = speed > .3;
+    host.style.transform = '';
     for (const a of host.getAnimations()) a.cancel();
-    host.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate3d(' + -dir * 40 + '%, 0, 0)', opacity: 0 }], { duration: Motion.ms('exit'), easing: EASE_IN })
+    host.animate([{ transform: was, opacity: 1 }, { transform: 'translate3d(' + -dir * 40 + '%, 0, 0)', opacity: 0 }],
+      { duration: fast ? Motion.ms('fast') : Motion.ms('exit'), easing: fast ? EASE_OUT : EASE_IN, fill: 'forwards' })
       .onfinish = () => {
         drawBoard();
-        host.animate([{ transform: 'translate3d(' + dir * 40 + '%, 0, 0)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: Motion.ms('slow'), easing: EASE_OUT });
+        for (const a of host.getAnimations()) a.cancel();
+        host.animate([{ transform: 'translate3d(' + dir * 40 + '%, 0, 0)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: Motion.ms('slow'), easing: SPRING });
       };
     $('board-name').animate([{ opacity: 0, transform: 'translateX(' + dir * 16 + 'px)' }, { opacity: 1, transform: 'none' }], { duration: Motion.ms('slow'), easing: EASE_OUT });
   }
-  const stepBoard = dir => { const list = boardList(), at = list.indexOf(boardProject()), next = list[at + dir]; if (next) goBoard(next.id, dir); };
+  const stepBoard = (dir, speed = 0) => { const list = boardList(), at = list.indexOf(boardProject()), next = list[at + dir]; if (next) goBoard(next.id, dir, speed); return Boolean(next); };
   $('board-prev').addEventListener('click', () => stepBoard(-1));
   $('board-next').addEventListener('click', () => stepBoard(1));
   $('board-in').addEventListener('click', () => board?.zoomBy(1.25));
   $('board-out').addEventListener('click', () => board?.zoomBy(1 / 1.25));
   $('board-fit').addEventListener('click', () => board?.fit());
-  // 左右滑换项目：在顶上的项目名一栏横着划；白板上一根手指是拖动，所以要从屏幕左右边缘划进来
+  // 左右滑换项目：在顶上的项目名一栏横着划；白板上一根手指是拖动，所以要从屏幕左右边缘划进来。白板跟着手指走（1:1），
+  // 没有下一个项目时越拉越沉；松手看速度和距离：够了就换，不够就弹回原位
   let swipe = null;
   function swipeStart(e, edgeOnly) {
     const t = e.touches[0];
     if (e.touches.length !== 1 || (edgeOnly && t.clientX > 22 && t.clientX < innerWidth - 22)) return;
-    swipe = { x: t.clientX, y: t.clientY, on: false };
+    swipe = { x: t.clientX, y: t.clientY, on: false, dx: 0, v: tracker() };
+    swipe.v.add(t.clientX);
   }
   function swipeMove(e) {
     if (!swipe) return;
     const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
     if (!swipe.on && Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 10) { swipe = null; return; }
-    if (Math.abs(dx) > 10) swipe.on = true;
-    if (swipe.on) { swipe.dx = dx; e.stopPropagation(); }
+    if (!swipe.on && Math.abs(dx) > 10) { swipe.on = true; swipe.x = t.clientX; for (const a of $('board-stage').getAnimations()) a.cancel(); }
+    if (!swipe.on) return;
+    e.stopPropagation();
+    swipe.dx = t.clientX - swipe.x;
+    swipe.v.add(t.clientX);
+    if (calm()) return;
+    const list = boardList(), at = list.indexOf(boardProject()), more = list[at + (swipe.dx < 0 ? 1 : -1)];
+    const shown = more ? swipe.dx : rubber(swipe.dx, 60);
+    $('board-stage').style.transform = 'translate3d(' + shown + 'px, 0, 0)';
+    $('board-stage').style.opacity = more ? String(1 - Math.min(.5, Math.abs(shown) / innerWidth)) : '';
   }
   function swipeEnd() {
-    if (swipe?.on && Math.abs(swipe.dx) > 48) stepBoard(swipe.dx < 0 ? 1 : -1);
+    const s = swipe;
     swipe = null;
+    if (!s?.on) return;
+    const host = $('board-stage'), speed = s.v.speed(), dir = (Math.abs(speed) > .35 ? speed : s.dx) < 0 ? 1 : -1;
+    host.style.opacity = '';
+    if ((Math.abs(s.dx) > innerWidth * .28 || Math.abs(speed) > .35) && Math.sign(-s.dx) === dir && stepBoard(dir, Math.abs(speed))) return;
+    const from = host.style.transform;
+    host.style.transform = '';
+    if (from && !calm()) host.animate([{ transform: from }, { transform: 'none' }], { duration: Motion.ms('slow'), easing: SPRING });
   }
   $('pager').addEventListener('touchstart', e => swipeStart(e, false), { passive: true });
   $('board-stage').addEventListener('touchstart', e => swipeStart(e, true), { passive: true, capture: true });
   for (const n of [$('pager'), $('board-stage')]) {
     n.addEventListener('touchmove', swipeMove, { passive: true, capture: true });
     n.addEventListener('touchend', swipeEnd, { passive: true });
-    n.addEventListener('touchcancel', () => { swipe = null; }, { passive: true });
+    n.addEventListener('touchcancel', swipeEnd, { passive: true });
   }
   function openBoardAt(project, floor) {
     if (project && boardList().some(p => p.id === project)) { boardAt = project; store.set('boardAt', boardAt); }
@@ -735,38 +775,104 @@
   }
 
   // ---- sheets from the bottom ----------------------------------------------------------------------------------------------
+  // 苹果原生的样子（2026-12-18 用户「手机端的动效加上，可以看看 yugong，还有 GitHub」）：卡片从底下升起时，后面的页面往后退一点
+  // （缩小、圆角，像 iOS 的卡片式弹层，也是 GitHub 上 vaul 抽屉的做法）；往下拖时卡片 1:1 跟手、后面的页面跟着回来，松手按速度
+  // 决定关掉还是弹回（愚公《动效品味工程》手势一节：跟手零缓动、松手看速度、越界有阻尼）。
   let sheetsUp = 0;
+  const back = p => {   // how far the page behind has stepped back: 1 = all the way (a sheet is up), 0 = not at all
+    const app = $('app');
+    if (calm()) return;
+    app.style.scale = String(1 - .06 * p);
+    app.style.borderRadius = Math.round(14 * p) + 'px';
+    $('veil').style.opacity = String(p);
+  };
+  function backTo(p, ms, easing) {   // the page behind, animated from where it is now
+    const app = $('app');
+    if (calm()) return;
+    const from = getComputedStyle(app), veil = $('veil');
+    const now = { scale: from.scale === 'none' ? '1' : from.scale, borderRadius: from.borderRadius };
+    const vNow = getComputedStyle(veil).opacity;
+    back(p);
+    app.animate([now, { scale: app.style.scale, borderRadius: app.style.borderRadius }], { duration: ms, easing });
+    veil.animate([{ opacity: vNow }, { opacity: String(p) }], { duration: ms, easing });
+  }
   function sheetIn(sheet) {
     const veil = $('veil'), was = !sheet.hidden;
     sheetsUp += was ? 0 : 1;
     for (const n of [veil, sheet]) { for (const a of n.getAnimations()) a.cancel(); n.hidden = false; }
+    document.documentElement.classList.add('sheet-up');
     if (was || calm()) return;
-    veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: Motion.ms('slow'), easing: EASE_OUT });
+    veil.style.opacity = '0';
+    backTo(1, Motion.ms('slow', 1.15), SHEET_EASE);
     sheet.animate([{ transform: 'translate3d(0, 100%, 0)' }, { transform: 'translate3d(0, 0, 0)' }], { duration: Motion.ms('slow', 1.15), easing: SHEET_EASE });
   }
-  function sheetOut(sheet) {
+  // speed: px/ms the finger was going when it let go (a flick closes quicker)
+  function sheetOut(sheet, speed = 0) {
     if (sheet.hidden) return;
     sheetsUp = Math.max(0, sheetsUp - 1);
     const veil = $('veil'), last = sheetsUp === 0;
-    const hide = () => { sheet.hidden = true; if (last && sheetsUp === 0) veil.hidden = true; };
+    const hide = () => {
+      sheet.hidden = true; sheet.style.transform = '';
+      if (last && sheetsUp === 0) { veil.hidden = true; veil.style.opacity = ''; document.documentElement.classList.remove('sheet-up'); const app = $('app'); app.style.scale = app.style.borderRadius = ''; }
+    };
     if (calm()) return hide();
-    if (last) veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: Motion.ms('exit'), easing: EASE_IN, fill: 'forwards' }).onfinish = () => { for (const a of veil.getAnimations()) a.cancel(); };
-    sheet.animate([{ transform: 'translate3d(0, 0, 0)' }, { transform: 'translate3d(0, 100%, 0)' }], { duration: Motion.ms('exit'), easing: EASE_IN, fill: 'forwards' })
+    const from = getComputedStyle(sheet).transform, left = sheet.offsetHeight - (new DOMMatrix(from === 'none' ? undefined : from).m42 || 0);
+    const ms = Math.max(Motion.ms('fast'), Math.min(Motion.ms('exit'), speed > .3 ? left / speed : Motion.ms('exit')));
+    if (last) backTo(0, ms, EASE_OUT);
+    sheet.animate([{ transform: from === 'none' ? 'translate3d(0, 0, 0)' : from }, { transform: 'translate3d(0, 100%, 0)' }], { duration: ms, easing: speed > .3 ? EASE_OUT : EASE_IN, fill: 'forwards' })
       .onfinish = () => { hide(); for (const a of sheet.getAnimations()) a.cancel(); };
   }
+  // the speed of a finger over the last ~100ms, px/ms
+  function tracker() {
+    const pts = [];
+    return {
+      add(v, t = performance.now()) { pts.push([v, t]); while (pts.length > 2 && t - pts[0][1] > 100) pts.shift(); },
+      speed() { if (pts.length < 2) return 0; const [a, ta] = pts[0], [b, tb] = pts[pts.length - 1]; return tb > ta ? (b - a) / (tb - ta) : 0; },
+    };
+  }
+  // past the end the finger still moves it, less and less (iOS rubber band)
+  const rubber = (d, lim) => Math.sign(d) * lim * (1 - 1 / (Math.abs(d) / lim * .55 + 1));
+  const buzz = () => { try { navigator.vibrate?.(8); } catch { /* not on this phone */ } };   // Android only; iOS has none for pages
   let confirmDone = null;
   $('veil').addEventListener('click', () => { if (!$('confirm').hidden) confirmDone?.({ ok: false }); else if (decideOpen) closeDecide(); });
-  // pull a sheet down by its grab bar to close it
+  // pull a sheet down to close it: by its grab bar, or anywhere on it once it is scrolled to the top
   for (const sheet of [$('decide'), $('confirm')]) {
-    let y0 = null;
-    const grab = sheet.querySelector('.sheet-grab');
-    grab.addEventListener('touchstart', e => { y0 = e.touches[0].clientY; }, { passive: true });
-    grab.addEventListener('touchmove', e => { if (y0 !== null) sheet.style.transform = 'translateY(' + Math.max(0, e.touches[0].clientY - y0) + 'px)'; }, { passive: true });
-    grab.addEventListener('touchend', e => {
-      const dy = y0 === null ? 0 : e.changedTouches[0].clientY - y0;
-      y0 = null; sheet.style.transform = '';
-      if (dy > 80) { if (sheet === $('confirm')) confirmDone?.({ ok: false }); else closeDecide(); }
-    });
+    let drag = null;
+    const close = speed => { if (sheet === $('confirm')) confirmDone?.({ ok: false }, speed); else closeDecide(speed); };
+    sheet.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1 || calm()) return;
+      const onGrab = e.target.closest('.sheet-grab');
+      if (!onGrab && sheet.scrollTop > 0) return;
+      for (const a of sheet.getAnimations()) a.cancel();
+      drag = { y0: e.touches[0].clientY, dy: 0, on: Boolean(onGrab), v: tracker(), past: false };
+      drag.v.add(drag.y0);
+    }, { passive: true });
+    sheet.addEventListener('touchmove', e => {
+      if (!drag) return;
+      const y = e.touches[0].clientY, dy = y - drag.y0;
+      if (!drag.on) { if (dy > 6 && sheet.scrollTop <= 0) { drag.on = true; drag.y0 = y; } else { if (dy < -6) drag = null; return; } }
+      drag.dy = y - drag.y0;
+      drag.v.add(y);
+      const shown = drag.dy >= 0 ? drag.dy : rubber(drag.dy, 40);
+      sheet.style.transform = 'translate3d(0, ' + shown + 'px, 0)';
+      if (sheetsUp === 1) back(Math.max(0, 1 - Math.max(0, shown) / sheet.offsetHeight));
+      const past = drag.dy > sheet.offsetHeight * .35;
+      if (past !== drag.past) { drag.past = past; if (past) buzz(); }
+    }, { passive: true });
+    const end = () => {
+      if (!drag) return;
+      const { dy, on } = drag, speed = drag.v.speed();
+      drag = null;
+      if (!on) return;
+      if ((dy > sheet.offsetHeight * .35 && speed > -.2) || speed > .55) return close(Math.max(0, speed));
+      // not far or fast enough: it springs back up
+      const from = sheet.style.transform;
+      sheet.style.transform = '';
+      sheet.animate([{ transform: from || 'none' }, { transform: 'translate3d(0, 0, 0)' }], { duration: Motion.ms('slow'), easing: SPRING });
+      if (sheetsUp === 1) backTo(1, Motion.ms('slow'), SPRING);
+    };
+    sheet.addEventListener('touchend', end, { passive: true });
+    sheet.addEventListener('touchcancel', end, { passive: true });
   }
   // choices: [{ value, label }] shows one button each (the first stands out) in place of the single yes
   function confirmSheet({ title, words, yes, no = '先不了', choices = null }) {
@@ -778,9 +884,9 @@
       $('confirm-no').textContent = no;
       $('confirm-note').hidden = true;
       $('confirm-choices').replaceChildren(...(choices || []).map((c, i) => button(i === 0 ? 'primary' : 'secondary', c.label, () => done({ ok: true, value: c.value }))));
-      const done = answer => {
+      const done = (answer, speed = 0) => {
         confirmDone = null;
-        sheetOut($('confirm'));
+        sheetOut($('confirm'), speed);
         $('confirm-yes').onclick = $('confirm-no').onclick = null;
         resolve(answer);
       };
@@ -859,11 +965,19 @@
     if (appNotify()) { if (!appNotifying()) words = ['有事等你时通知我', '要你拿主意、做完了，都会提醒你']; }
     else if (pushable() && Notification.permission !== 'denied' && !(notifyOn && Notification.permission === 'granted')) words = ['有事等你时通知我', '要你拿主意、做完了，都会提醒你'];
     else if (appleTab() && !pushable()) words = ['想收到通知？', '点 Safari 下方的分享，选「添加到主屏幕」，再从主屏幕打开'];
-    n.hidden = !words;
+    // 只在第一次问一下（聊天里一张小卡），之后收成顶栏的铃铛
+    const asked = store.get('notifyAsked', false);
+    n.hidden = !words || asked;
+    const bell = $('notify-bell'), wasHidden = bell.hidden;
+    bell.hidden = !words || !asked || (!appNotify() && !pushable());
+    // the banner folds into the bell: the bell rings once as it takes its place
+    if (wasHidden && !bell.hidden && !calm()) bell.querySelector('svg')?.animate([{ rotate: '0deg' }, { rotate: '16deg' }, { rotate: '-12deg' }, { rotate: '7deg' }, { rotate: '-3deg' }, { rotate: '0deg' }],
+      { duration: Motion.ms('slow', 1.6), easing: EASE_OUT });
     n.disabled = !appNotify() && !pushable();
     if (words) { const b = el('span', 'body'); b.append(el('b', null, words[0]), el('span', null, words[1])); n.replaceChildren(el('span', 'bell'), b); }
   }
-  $('notify').addEventListener('click', turnOnNotify);
+  $('notify').addEventListener('click', () => { store.set('notifyAsked', true); turnOnNotify(); });
+  $('notify-bell').addEventListener('click', turnOnNotify);
   async function turnOnNotify() {
     if (appNotify()) {
       try { const { seq } = await api('inbox-on', { on: true }, { keep: false }); shell.notifyOn(location.origin, token, seq); toast('通知开好了'); }
