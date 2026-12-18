@@ -72,12 +72,63 @@ const verdictWords = v => (Array.isArray(v) ? v.filter(t => t && t.key).slice(0,
   + (t.target !== undefined ? '（门槛 ' + (t.op || '') + ' ' + t.target + '，' + (t.pass ? '达标' : '没达标') + '）' : '')).join('；') : '');
 const problemsWords = x => (x ? (x.verdict === 'ok' ? '没问题' : (x.problems || []).join('；')) : '');
 const aiName = p => (p ? AI_NAMES[p] || String(p) : '');
+// 步骤树（2026-12-17 用户：每一步谁做、哪个模型、用了什么思考强度都要画出来）：one run of an AI as the step list carries it —
+// { ai, provider, model?, effort?, up? (it was moved up a level after a failure) }. null when nobody is known to have run it.
+const EFFORT_SET = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+function runOf(x) {
+  if (!x || typeof x !== 'object' || !x.provider) return null;
+  return { ai: aiName(x.provider), provider: String(x.provider).slice(0, 40), ...(x.model ? { model: String(x.model).slice(0, 60) } : {}),
+    ...(EFFORT_SET.has(x.effort) ? { effort: x.effort } : {}), ...(x.escalated ? { up: true } : {}) };
+}
 function aboutResearch(s) {
   const rm = s?.roadmap;
   if (!rm) return [];
   const th = (rm.thresholds || []).slice(0, 3).map(t => (t.label || t.key) + ' ' + (t.op || '') + ' ' + t.target + (t.unit ? ' ' + t.unit : '')).join('；');
   // Not the training command itself: it can hold paths and hosts, and this goes to the phone and the home page too.
   return [fact('目标', rm.goal), fact('怎么练', rm.notes || rm.instrument), fact('假设', rm.hypothesis?.claim), fact('门槛', th)].filter(Boolean);
+}
+// The rounds before the one on hand (步骤树 draws them ahead of its steps, so 已经做了什么 is in sight): number, title, the first
+// threshold's value and whether it passed, the best one marked. Newest last, at most 8.
+function pastRounds(s) {
+  const all = Array.isArray(s?.rounds) ? s.rounds : [];
+  const rounds = all.slice(0, -1).filter(r => r && r.step === 'decided');
+  const first = r => (Array.isArray(r.verdict) ? r.verdict.find(t => t && t.key && numOf(t.value) !== null) : null);
+  return rounds.slice(-8).map(r => {
+    const t = first(r);
+    return { n: Number.isSafeInteger(r.n) ? r.n : 0, title: clip(r.title || r.plan?.title || '', 24), ...(t ? { label: clip(t.label || t.key, 16), value: numOf(t.value), pass: Boolean(t.pass),
+      ...(numOf(t.target) !== null ? { target: numOf(t.target) } : {}) } : {}), ...(s.best === r.n ? { best: true } : {}), ...pickOf(r, all[all.indexOf(r) + 1]) };
+  });
+}
+// 花费 of a floor's request (main.js aiSpentOf → the request's view): the runs, tokens and time each AI spent, for the ring on its floor
+function spentOf(u) {
+  if (!u || !Number.isFinite(u.runs) || u.runs <= 0) return null;
+  const by = (Array.isArray(u.by) ? u.by : []).filter(b => b && b.provider && b.runs > 0).slice(0, 6)
+    .map(b => ({ ai: aiName(b.provider), runs: b.runs, tokens: Math.max(0, Math.round(b.tokens || 0)), ms: Math.max(0, Math.round(b.ms || 0)) }));
+  return { runs: u.runs, tokens: Math.max(0, Math.round(u.tokens || 0)), ms: Math.max(0, Math.round(u.ms || 0)), by };
+}
+// 决定史 of a floor, newest first: the decision cards of a build request the person answered (on the module they were about), and
+// for research the direction taken after each round. Each: the question, the options, the one taken, the one recommended.
+function decisionsOf(template, room) {
+  if (template === 'research') {
+    const all = Array.isArray(room?.research?.rounds) ? room.research.rounds : [];
+    return all.slice(0, -1).map((r, i) => ({ r, p: pickOf(r, all[i + 1]).pick })).filter(x => x.p)
+      .map(({ r, p }) => ({ q: '第 ' + r.n + ' 轮之后', ...p, part: null })).reverse().slice(0, 12);
+  }
+  const cards = Array.isArray(room?.view?.decided) ? room.view.decided : [];
+  return cards.filter(c => c && Array.isArray(c.options) && c.options.length && Number.isInteger(c.chosen)).slice(0, 12).map(c => ({
+    q: clip(c.question || '', 40), options: c.options.slice(0, 4).map(o => clip(o?.label || '', 18)), chosen: c.chosen,
+    rec: Number.isInteger(c.recommended) ? c.recommended : -1, ...(Number.isFinite(c.answered_at) ? { at: Math.round(c.answered_at * 1000) } : {}),
+    part: Number.isInteger(c.module) ? 'module:' + c.module : null, ...(c.reason ? { why: clip(c.reason, 60) } : {}) }));
+}
+// 决定史（2026-12-18 盘点「决定选完就消失」）: the options a round's conclusion gave, the one you took (the next round's plan) and the
+// one recommended; nothing when the round gave no options or the next round's plan matches none of them (it was your own idea → mine).
+function pickOf(r, next) {
+  const opts = Array.isArray(r?.conclusion?.options) ? r.conclusion.options.filter(o => o && o.title).slice(0, 4) : [];
+  if (opts.length < 2 || !next) return {};
+  const plan = String(next.plan?.title || next.title || '').trim();
+  const chosen = opts.findIndex(o => plan && (String(o.title).trim() === plan || plan.includes(String(o.title).trim())));
+  const rec = Number.isInteger(r.conclusion.recommended) && r.conclusion.recommended < opts.length ? r.conclusion.recommended : -1;
+  return { pick: { options: opts.map(o => clip(o.title, 18)), chosen, rec, ...(chosen < 0 && plan ? { own: clip(plan, 18) } : {}) } };
 }
 // What each step of a round did, from the round's own record.
 function roundFacts(id, r, s) {
@@ -149,7 +200,13 @@ function research(s, running) {
     const got = roundFacts(order[i], r, s);
     if (got.facts.length) st.facts = got.facts.slice(0, 4);
     if (got.who) st.who = got.who;
+    const run = runOf(r.runs?.[order[i]] || (r.runInfo?.step === order[i] ? r.runInfo : null));
+    if (run) st.run = run;
   });
+  // the next round's options (research.js parseConclusion): the 步骤树 draws them as dashed branches off 「定下一轮」, the recommended one marked
+  const opts = Array.isArray(r.conclusion?.options) ? r.conclusion.options.filter(o => o && o.title) : [];
+  if (opts.length && (step === 'decided' || step === 'critique')) steps[steps.length - 1].next = opts.slice(0, 4).map((o, i) => ({ title: clip(o.title, 30), ...(o.what ? { what: clip(o.what, 140) } : {}),
+    ...(i === r.conclusion.recommended ? { rec: true } : {}), ...(o.stop ? { stop: true } : {}) }));
   if (now === 'wait' && step === 'run') steps[at].name = STEP_WORDS.run + '（等你批准花费）';
   const round = Number.isSafeInteger(r.n) && r.n > 0 ? '第 ' + r.n + ' 轮' : '基线';
   const variants = s.ablation?.variants;
@@ -309,6 +366,7 @@ function documentSteps(template, d, running) {
   if (p?.sections?.length) {   // a paper: one line per chapter, then hand-over
     const all = [...p.sections.map(c => '写「' + c.title + '」'), '汇总成稿，交给上一层'];
     if (d.status === 'done') return { title: '论文', steps: all.map((n, i) => Object.assign(line(n, 'done'), chapterFacts(p.sections[i]).length ? { facts: chapterFacts(p.sections[i]) } : {},
+      runOf(p.sections[i]?.runInfo) ? { run: runOf(p.sections[i].runInfo) } : {},
       sectionTree(p.sections[i], 'done') ? { tree: sectionTree(p.sections[i], 'done') } : {})) };
     const now = d.status === 'waiting' ? (p.sections[p.index]?.proof?.decision === 'REVIEW' ? 'wait' : 'stuck') : busy ? 'doing' : 'todo';
     // Chapters are written side by side (paper-work.js writeChapters): each line shows its own chapter, not just its place.
@@ -332,6 +390,7 @@ function documentSteps(template, d, running) {
     active.progressLabel = now === 'wait' ? '证据与图表核查' : !c ? '汇总成稿' : c.body ? '核稿' : '起草定稿';
     steps.forEach((st, i) => {
       const f = chapterFacts(p.sections[i]); if (f.length) st.facts = f;
+      const run = runOf(p.sections[i]?.runInfo); if (run) st.run = run;
       const tr = sectionTree(p.sections[i], st.state);
       if (tr) { st.tree = tr; st.detail = require('./swarm-tree').count(p.sections[i].tree.nodes) + ' 小节分头写' + (p.sections[i].tree.fallback ? ' · 有一节没写成，整章重写' : ''); }
     });
@@ -343,6 +402,13 @@ function documentSteps(template, d, running) {
   const now = d.status === 'waiting' ? (d.waitingForTicket ? 'wait' : 'stuck') : busy ? 'doing' : 'todo';
   const steps = walk(names, at, now);
   if (at === 0 && d.drafts > 0) steps[0].name += '（第 ' + (d.drafts + 1) + ' 稿）';
+  const loopOf = d2 => {   // 复核往返: each draft the reviewer sent back, then where the last one stands
+    const back = Array.isArray(d2.reviewHistory) ? d2.reviewHistory.slice(-7) : [];
+    if (!back.length) return null;
+    return { writer: aiName(d2.author), checker: aiName(d2.reviewer), notes: back.map(h => clip('第 ' + h.draft + ' 稿：' + (h.note || ''), 60)),
+      rounds: [...back.map(() => 'back'), d2.status === 'done' || d2.step === 'publish' ? 'ok' : d2.step === 'review' && busy ? 'doing' : 'back'] };
+  };
+  if (steps[1] && loopOf(d)) steps[1].loop = loopOf(d);
   steps.forEach((st, i) => { if (i <= at) { const f = documentFacts(d, i); if (f.length) st.facts = f; } });
   return { title: template === 'writing' ? '写作' : '调研', steps };
 }
@@ -378,6 +444,16 @@ function moduleLines(v, running, workerSteps) {
     const facts = moduleFacts(m);
     if (facts.length) l.facts = facts;
     if (!l.who && m.writer) l.who = aiName(m.writer) + ' 写' + (m.reviewer ? ' · ' + aiName(m.reviewer) + ' 查' : '');
+    // who runs it now (the worker's live step) or ran its last write, and its last check (local_work.py _module_details)
+    const run = runOf(w && l.state === 'doing' ? w : null) || runOf(m.write_run);
+    if (run) l.run = run;
+    const check = runOf(m.check_run);
+    if (check && !(w && l.state === 'doing' && w.kind === 'review')) l.check = check;
+    if (Number.isFinite(m.took) && m.took > 0 && l.state !== 'doing') l.spent = Math.round(m.took * 1000);
+    // 复核往返（2026-12-18）: each round the checker sent the module back is a bead, the last one how it stands now
+    if (Number.isInteger(m.round) && m.round > 1) l.loop = { writer: run?.ai || aiName(m.writer), checker: check?.ai || aiName(m.reviewer),
+      rounds: [...Array(Math.min(m.round, 8) - 1).fill('back'), l.state === 'done' || l.state === 'wait' || m.checked?.outcome === 'ok' ? 'ok' : l.state === 'stuck' ? 'back' : 'doing'] };
+    if (Array.isArray(m.after) && m.after.length) l.after = m.after.filter(Number.isInteger).map(i => 'module:' + i);
     return l;
   });
 }
@@ -574,6 +650,8 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
         research: other.research, machine: om, running: other.running, usage: other.swarmUsage || null, scope: other.swarmScope || null });
       if (ov) swarms.push({ request: other.id, title: titleOf(other), view: ov });
     }
+    const decided = decisionsOf(template, room);
+    const spent = spentOf(room.view?.spentAI);
     // /swarm N（swarm-view.js）和 /model /effort /plan（request-tuning.js label）由页面以徽章与并行轨道呈现
     out = {
       request: room.id,
@@ -585,6 +663,9 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       ...(room.tuning ? { tuning: String(room.tuning).slice(0, 60) } : {}),
       ...(parts.length ? { parts } : {}),
       ...(template === 'research' && aboutResearch(room.research).length ? { about: aboutResearch(room.research) } : {}),
+      ...(template === 'research' && pastRounds(room.research).length ? { past: pastRounds(room.research) } : {}),
+      ...(decided.length ? { decisions: decided } : {}),
+      ...(spent ? { cost: spent } : {}),
     };
   }
   out.lead = lead(out.steps);

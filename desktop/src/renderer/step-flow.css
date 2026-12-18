@@ -1,0 +1,310 @@
+/* 步骤树与总图（step-flow.js，2026-12-17）。
+   苹果风（2026-12-17 用户：「苹果风，苹果的动效」）：系统字体、成组背景上的白卡、柔和阴影代替描边、系统色（做完绿、在做蓝、等你橙、卡住红）、
+   分段控件、圆形关闭钮；动效用弹簧（--ease-spring），进来慢、出去快，只动 transform / opacity / clip-path，减少动态效果时只淡入淡出。
+   图上能读出来的不配字（同日用户）：没有图例、没有小标题，数字旁边是它的环。 */
+.sf-sheet, .sf, .wb-node-run, .wb-detail-run, .doing-run, .pk-crew {
+  --sf-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", var(--font-sans);
+  --sf-bg: #f2f2f7; --sf-card: #fff; --sf-label: #1d1d1f; --sf-2: rgba(60, 60, 67, .62); --sf-3: rgba(60, 60, 67, .3);
+  --sf-fill: rgba(118, 118, 128, .12); --sf-fill-2: rgba(118, 118, 128, .2); --sf-sep: rgba(60, 60, 67, .12);
+  --sf-done: #34c759; --sf-doing: #007aff; --sf-wait: #ff9500; --sf-stuck: #ff3b30; --sf-indigo: #5856d6; --sf-todo: rgba(60, 60, 67, .28);
+  --sf-shadow: 0 .5px 1px rgba(0, 0, 0, .05), 0 3px 12px -2px rgba(0, 0, 0, .07);
+  --sf-shadow-up: 0 1px 2px rgba(0, 0, 0, .05), 0 14px 32px -10px rgba(0, 0, 0, .2);
+  --sf-corner: calc(var(--r-m) * 1.4);
+}
+@media (prefers-color-scheme: dark) {
+  .sf-sheet, .sf, .wb-node-run, .wb-detail-run, .doing-run, .pk-crew {
+    --sf-bg: #000; --sf-card: #1c1c1e; --sf-thumb: #636366; --sf-label: #f5f5f7; --sf-2: rgba(235, 235, 245, .6); --sf-3: rgba(235, 235, 245, .3);
+    --sf-fill: rgba(118, 118, 128, .24); --sf-fill-2: rgba(118, 118, 128, .34); --sf-sep: rgba(84, 84, 88, .55);
+    --sf-done: #30d158; --sf-doing: #0a84ff; --sf-wait: #ff9f0a; --sf-stuck: #ff453a; --sf-indigo: #5e5ce6; --sf-todo: rgba(235, 235, 245, .26);
+    --sf-shadow: 0 0 0 .5px rgba(255, 255, 255, .06), 0 4px 14px -4px rgba(0, 0, 0, .6);
+    --sf-shadow-up: 0 0 0 .5px rgba(255, 255, 255, .1), 0 18px 36px -12px rgba(0, 0, 0, .8);
+  }
+}
+.sf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; color: var(--sf-label); font-family: var(--sf-font); font-size: var(--fs-s);
+  -webkit-font-smoothing: antialiased; letter-spacing: -.01em; }
+
+/* the numbers at the top, each beside its ring */
+.sf-tally { display: flex; align-items: center; gap: 26px; flex-wrap: wrap; padding: 2px 4px 4px; }
+.sf-tally-n { display: inline-flex; align-items: center; gap: 8px; }
+.sf-tally-n .sf-ring { width: 20px; height: 20px; }
+.sf-tally-n b { font-family: var(--sf-font); font-weight: 700; font-size: var(--fs-hero); line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.sf-tally-n.s-done b { color: var(--sf-done); } .sf-tally-n.s-doing b { color: var(--sf-doing); } .sf-tally-n.s-wait b { color: var(--sf-wait); } .sf-tally-n.s-todo b { color: var(--sf-2); }
+.sf-tally-n.is-zero { opacity: .38; }
+.sf-tally-n.s-doing .sf-ring-track { stroke: color-mix(in srgb, var(--sf-doing) 25%, transparent); }
+.sf-crew { margin-left: auto; display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.sf-crew > .sf-run { padding: 3px 9px 3px 3px; border-radius: var(--r-pill); background: var(--sf-card); box-shadow: var(--sf-shadow); }
+.sf-crew-n { font-size: var(--fs-2xs); color: var(--sf-2); font-variant-numeric: tabular-nums; }
+
+/* the cards, in rows; the lines under them (svg, drawn by wire()) */
+.sf-lay { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 30px 32px; align-items: start; padding: 4px 2px 24px; }
+.sf-wires { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 0; }
+.sf-wire { fill: none; stroke: var(--sf-fill-2); stroke-width: 2; stroke-linecap: round; }
+.sf-wire.done { stroke: color-mix(in srgb, var(--sf-done) 70%, transparent); stroke-width: 2.5; }
+.sf-wire.done.to-now { stroke: var(--sf-doing); }
+.sf-wire.plan { stroke-dasharray: 1 6; stroke-width: 2.5; stroke: var(--sf-3); }
+.sf-wire.plan.rec { stroke: var(--sf-doing); }
+.sf-wire.dep { stroke: var(--sf-indigo); stroke-dasharray: 1 5; stroke-width: 2; opacity: .7; }
+.sf-dep-end { fill: var(--sf-indigo); }
+
+.sf-card { position: relative; z-index: 1; display: grid; gap: 9px; align-content: start; min-width: 0; text-align: left; padding: 13px 14px 12px;
+  border-radius: var(--sf-corner); border: 0; background: var(--sf-card); color: inherit; font: inherit; cursor: pointer; box-shadow: var(--sf-shadow); }
+.sf-card.s-doing { box-shadow: 0 0 0 2px var(--sf-doing), 0 8px 24px -8px color-mix(in srgb, var(--sf-doing) 45%, transparent); }
+.sf-card.s-wait { box-shadow: 0 0 0 2px var(--sf-wait), 0 8px 24px -8px color-mix(in srgb, var(--sf-wait) 45%, transparent); }
+.sf-card.s-stuck { box-shadow: 0 0 0 2px var(--sf-stuck), var(--sf-shadow); }
+.sf-card.s-todo { background: color-mix(in srgb, var(--sf-card) 55%, transparent); box-shadow: inset 0 0 0 1px var(--sf-sep); }
+.sf-card.s-plan { background: transparent; box-shadow: inset 0 0 0 1.5px var(--sf-sep); cursor: default; }
+.sf-card.s-plan.is-rec { background: color-mix(in srgb, var(--sf-doing) 8%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sf-doing) 55%, transparent); }
+.sf-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.sf-name { flex: 1; min-width: 0; font-size: var(--fs-s); font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sf-card.s-todo .sf-name, .sf-card.s-plan .sf-name { font-weight: 500; color: var(--sf-2); }
+.sf-card.s-plan.is-rec .sf-name { color: var(--sf-label); }
+/* ———— 蜂群：几路上下并排的一个框，左边一根线分出去、右边并回来（线在 wire() 里画） ———— */
+.sf-swarm { position: relative; z-index: 1; display: grid; gap: 10px; align-content: start; padding: 10px 26px 14px; border-radius: calc(var(--sf-corner) * 1.3);
+  background: color-mix(in srgb, var(--sf-indigo) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sf-indigo) 22%, transparent); }
+.sf-swarm.live { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sf-indigo) 55%, transparent); }
+.sf-swarm.is-done { background: color-mix(in srgb, var(--sf-done) 5%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sf-done) 30%, transparent); }
+/* 呼吸灯：在跑的蜂群框外一圈靛蓝的光慢慢亮、慢慢暗；在跑的那几路卡片跟着一起呼吸 */
+.sf-swarm.live::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: .4;
+  box-shadow: 0 0 28px 4px color-mix(in srgb, var(--sf-indigo) 40%, transparent); }
+.sf-swarm-lanes { display: grid; gap: 10px; }
+.sf-swarm-head { display: flex; align-items: center; gap: 8px; color: var(--sf-indigo); font-variant-numeric: tabular-nums; }
+.sf-swarm.is-done .sf-swarm-head, .sf-stack.is-done .sf-swarm-head { color: var(--sf-done); }
+.sf-swarm-head b { font-size: var(--fs-xs); font-weight: 700; }
+.sf-swarm-glyph { font-size: var(--fs-s); line-height: 1; }
+.sf-swarm-pips { display: inline-flex; gap: 4px; }
+.sf-swarm-pips i { width: 8px; height: 8px; border-radius: 50%; background: color-mix(in srgb, currentColor 20%, transparent); }
+.sf-swarm-pips i.on { background: var(--sf-indigo); }
+.sf-swarm-pips i.ok { background: var(--sf-done); }
+.sf-swarm-crew { display: inline-flex; margin-left: auto; }
+.sf-av { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-left: -4px; border-radius: 50%; font-size: var(--fs-2xs); font-weight: 600; color: #fff;
+  background: var(--sf-indigo); box-shadow: 0 0 0 1.5px var(--sf-card); }
+.sf-av:first-child { margin-left: 0; }
+.sf-av.r-coordinator { background: var(--sf-wait); }
+.sf-av.r-checker { background: var(--sf-done); }
+.sf-av.st-todo { opacity: .45; }
+.sf-wire.lane { stroke-width: 2; }
+.sf-wire.lane.lane-on { stroke: var(--sf-indigo); }
+.sf-wire.lane.live { stroke-dasharray: 6 5; }
+.sf-wire.lane.todo { stroke: color-mix(in srgb, var(--sf-indigo) 25%, transparent); }
+.sf-pick { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.sf-pick-i { min-width: 10px; height: 10px; border-radius: var(--r-pill); background: var(--sf-fill-2); }
+.sf-pick-i.rec { box-shadow: 0 0 0 1.5px var(--sf-card), 0 0 0 3px color-mix(in srgb, var(--sf-doing) 55%, transparent); }
+.sf-pick-i.on { height: auto; padding: 2px 9px; font-size: var(--fs-2xs); font-weight: 600; line-height: 1.4; color: #fff; background: var(--sf-indigo); white-space: nowrap; }
+.sf-pick-i.on.off { background: var(--sf-wait); }   /* 没照推荐：和蛛网上橙边的菱形同一个颜色 */
+.sf-pick-i.on.own { background: var(--sf-label); color: var(--sf-card); }
+.sf-waited-box { flex: none; display: inline-grid; width: 22px; height: 22px; cursor: help; }
+.sf-waited { width: 22px; height: 22px; rotate: -90deg; overflow: visible; }
+.sf-waited circle { fill: none; stroke-width: 3; stroke-linecap: round; }
+.sf-waited-track { stroke: color-mix(in srgb, var(--sf-wait) 18%, transparent); }
+.sf-waited-fill { stroke: var(--sf-wait); stroke-dasharray: var(--w) 100; }
+.sf-rec { flex: none; color: var(--sf-doing); font-size: var(--fs-s); line-height: 1; }
+
+/* on now: a soft blue halo that breathes (its opacity only) */
+.sf-card.s-doing::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--sf-doing) 16%, transparent), 0 0 22px 2px color-mix(in srgb, var(--sf-doing) 22%, transparent); }
+
+/* the ring of a step's state */
+.sf-ring { flex: none; width: 22px; height: 22px; overflow: visible; }
+.sf-ring-track { fill: none; stroke: var(--sf-fill-2); stroke-width: 2.2; }
+.s-done .sf-ring-fill { fill: var(--sf-done); }
+.s-wait .sf-ring-fill { fill: var(--sf-wait); }
+.s-stuck .sf-ring-fill { fill: var(--sf-stuck); }
+.s-done .sf-ring-track, .s-wait .sf-ring-track, .s-stuck .sf-ring-track { stroke: transparent; }
+.sf-ring-tick, .sf-ring-bang { fill: none; stroke: #fff; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+.sf-ring-spin { fill: none; stroke: var(--sf-doing); stroke-width: 2.6; stroke-linecap: round; stroke-dasharray: 30 70; transform-origin: 12px 12px; }
+.s-doing .sf-ring-track { stroke: color-mix(in srgb, var(--sf-doing) 20%, transparent); }
+.s-todo .sf-ring-track, .s-plan .sf-ring-track { stroke-dasharray: 1 3.2; stroke: var(--sf-3); stroke-width: 2; }
+
+/* who · model · effort */
+.sf-who { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; min-width: 0; }
+.sf-who-words { font-size: var(--fs-xs); color: var(--sf-2); }
+.sf-run { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-family: var(--sf-font); }
+.sf-face { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #8e8e93; color: #fff;
+  font-size: var(--fs-2xs); font-weight: 700; letter-spacing: -.04em; box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .08); }
+.sf-run.is-small .sf-face { width: 18px; height: 18px; letter-spacing: -.08em; }
+.sf-face[data-ai="Claude"] { background: linear-gradient(180deg, #e08a5f, #c96f45); }
+.sf-face[data-ai="Codex"] { background: linear-gradient(180deg, #3a3a3c, #1c1c1e); }
+.sf-face[data-ai="Gemini"] { background: linear-gradient(180deg, #4c8df6, #3a6fd8); }
+.sf-face[data-ai="Kimi"], .sf-face[data-ai="GLM"], .sf-face[data-ai="DeepSeek"] { background: linear-gradient(180deg, #7a78e8, #5856d6); }
+.sf-run.is-check .sf-face { background: var(--sf-fill-2); color: var(--sf-label); box-shadow: none; }
+.sf-glass { width: 13px; height: 13px; fill: none; stroke: var(--sf-2); stroke-width: 1.6; stroke-linecap: round; }
+.sf-model { min-width: 0; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2xs); font-weight: 600; padding: 2px 8px;
+  border-radius: var(--r-pill); background: var(--sf-fill); color: var(--sf-label); }
+.sf-effort { display: inline-flex; align-items: flex-end; gap: 2px; height: 13px; }
+.sf-effort i { width: 3px; border-radius: 1.5px; background: var(--sf-fill-2); }
+.sf-effort i:nth-child(1) { height: 4px; } .sf-effort i:nth-child(2) { height: 7px; } .sf-effort i:nth-child(3) { height: 10px; } .sf-effort i:nth-child(4) { height: 13px; }
+.sf-effort i.on { background: var(--sf-indigo); }
+.sf-effort small { display: none; }
+.sf-up { font-size: var(--fs-2xs); color: var(--sf-wait); font-weight: 700; }
+.sf-tag { font-size: var(--fs-2xs); color: var(--sf-indigo); }
+
+.sf-now { font-size: var(--fs-xs); color: var(--sf-doing); font-weight: 500; }
+.sf-time { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-2xs); color: var(--sf-2); font-variant-numeric: tabular-nums; }
+.sf-clock { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+
+/* a step split into ways */
+.sf-ways { display: grid; gap: 2px; padding: 6px 8px; border-radius: var(--r-s); background: var(--sf-fill); }
+.sf-way { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; align-items: center; gap: 7px; font-size: var(--fs-xs); line-height: 1.5; }
+.sf-way > i { width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.4px var(--sf-todo); }
+.sf-way.s-done > i { background: var(--sf-done); box-shadow: none; }
+.sf-way.s-doing > i { background: var(--sf-doing); box-shadow: none; }
+.sf-way.s-stuck > i, .sf-way.s-wait > i { background: var(--sf-wait); box-shadow: none; }
+.sf-way.best { font-weight: 600; }
+.sf-way.best .sf-way-v { color: var(--sf-done); font-weight: 600; }
+.sf-way-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sf-way-v { color: var(--sf-2); font-size: var(--fs-2xs); white-space: nowrap; max-width: 80px; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.sf-way.more { color: var(--sf-2); grid-template-columns: 1fr; font-size: var(--fs-2xs); }
+
+/* the result of a step */
+.sf-result { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; align-items: center; font-size: var(--fs-xs); }
+.sf-result-v { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.sf-result-n { color: var(--sf-2); font-size: var(--fs-2xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sf-result-n.ok { color: var(--sf-done); font-weight: 700; }
+.sf-bar { grid-column: 1 / -1; position: relative; height: 6px; border-radius: 3px; background: var(--sf-fill); }
+.sf-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--p) * 100%); border-radius: 3px; background: var(--sf-doing); transform-origin: left; }
+.sf-result.pass .sf-bar-fill { background: var(--sf-done); }
+.sf-bar-target { position: absolute; top: -3px; bottom: -3px; left: calc(var(--p) * 100%); width: 2px; border-radius: 1px; background: var(--sf-label); opacity: .55; }
+.sf-dots { display: inline-flex; gap: 3px; flex-wrap: wrap; }
+.sf-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--sf-fill-2); }
+.sf-dots i.on { background: var(--sf-done); }
+.sf-result.is-bad { grid-template-columns: auto minmax(0, 1fr); }
+.sf-warn { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-pill); background: var(--sf-wait); color: #fff; font-size: var(--fs-2xs); font-weight: 700; }
+.sf-result.is-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--sf-2); }
+
+/* the next options: one row after the last card */
+.sf-next { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(140px, 1fr); gap: 14px; align-items: start; position: relative; z-index: 1; padding-top: 22px; }
+
+/* ———————————— the sheet over the 白板 (board.js openFlow) ———————————— */
+.sf-sheet { position: absolute; inset: 0; z-index: 40; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); background: var(--sf-bg); cursor: default;
+  border-radius: inherit; font-family: var(--sf-font); color: var(--sf-label); transform-origin: 50% 0; }
+.sf-sheet-head { position: relative; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 14px 56px 10px; }
+/* the segmented control */
+.sf-seg { position: relative; display: inline-flex; max-width: 100%; padding: 3px; border-radius: var(--r-pill); background: var(--sf-fill); overflow-x: auto; scrollbar-width: none; isolation: isolate; }
+.sf-seg::-webkit-scrollbar { display: none; }
+.sf-seg-thumb { position: absolute; inset: 0; z-index: -1; background: var(--sf-thumb, var(--sf-card)); border-radius: var(--r-pill); clip-path: inset(3px 100% 3px 0 round 999px);
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .08)) drop-shadow(0 3px 8px rgba(0, 0, 0, .12)); pointer-events: none; }
+.sf-seg-i { position: relative; flex: none; padding: 5px 15px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--sf-2); font: inherit; font-size: var(--fs-s); font-weight: 500;
+  letter-spacing: -.01em; white-space: nowrap; cursor: pointer; }
+.sf-seg-i.on { color: var(--sf-label); font-weight: 600; }
+/* the round close button, top right */
+.sf-back { position: absolute; right: 16px; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--sf-fill); color: var(--sf-2); font: inherit; font-size: var(--fs-s); cursor: pointer; }
+.sf-back svg { width: 14px; height: 14px; }
+.sf-sheet-body { overflow: auto; overflow-x: hidden; padding: 8px 22px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
+.sf-sheet-step { padding: 14px 16px; border-radius: var(--sf-corner); background: var(--sf-card); box-shadow: var(--sf-shadow); }
+
+/* 响应（2026-12-17 用户：每一处交互都要有相对的响应）：悬停浮起一点，按下缩一点再弹回 */
+@media (hover: hover) {
+  .sf-card:not(.s-plan):not(.is-past):hover { translate: 0 -2px; box-shadow: var(--sf-shadow-up); }
+  .sf-card.s-doing:hover { box-shadow: 0 0 0 2px var(--sf-doing), var(--sf-shadow-up); }
+  .sf-card.s-wait:hover { box-shadow: 0 0 0 2px var(--sf-wait), var(--sf-shadow-up); }
+  .sf-seg-i:not(.on):hover { color: var(--sf-label); }
+  .sf-back:hover { background: var(--sf-fill-2); color: var(--sf-label); }
+}
+.sf-card:not(.s-plan):active { scale: .97; translate: 0 0; transition-duration: var(--motion-press); }
+.sf-seg-i:active { scale: .95; }
+.sf-back:active { scale: .9; }
+.sf-card:focus-visible, .sf-seg-i:focus-visible, .sf-back:focus-visible { outline: 3px solid color-mix(in srgb, var(--sf-doing) 55%, transparent); outline-offset: 2px; }
+.sf-card.is-open { box-shadow: 0 0 0 2px var(--sf-label), var(--sf-shadow-up); }
+
+/* ———— 复核往返：写的 ⇄ 查的，一轮一颗珠 ———— */
+.sf-loop { display: flex; align-items: center; gap: 4px; cursor: help; }
+.sf-face.is-tiny { width: 18px; height: 18px; font-size: var(--fs-2xs); }
+.sf-loop-arcs { width: 52px; height: 20px; overflow: visible; }
+.sf-loop-arcs path { fill: none; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.sf-loop-go, .sf-loop-tip { stroke: color-mix(in srgb, var(--sf-label) 35%, transparent); }
+.sf-loop-back, .sf-loop-tip.back { stroke: var(--sf-wait); }
+.sf-loop-dot { fill: var(--sf-doing); offset-path: path('M4 8 Q28 -2 52 8 L52 12 Q28 22 4 12 Z'); offset-rotate: 0deg; }
+.sf-loop-beads { display: inline-flex; gap: 3px; margin-left: 6px; }
+.sf-loop-beads i { width: 8px; height: 8px; border-radius: 50%; background: var(--sf-wait); }
+.sf-loop-beads i.b-ok { background: var(--sf-done); }
+.sf-loop-beads i.b-doing { background: var(--sf-doing); }
+/* ———— 花费环：一家 AI 一段，像「活动」圆环；圈旁是总 token ———— */
+.sf-cost { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; cursor: help; }
+.sf-cost-ring { width: 18px; height: 18px; rotate: -90deg; overflow: visible; }
+.sf-cost.is-big .sf-cost-ring { width: 34px; height: 34px; }
+.sf-cost-track { fill: none; stroke: color-mix(in srgb, currentColor 12%, transparent); stroke-width: 4.5; }
+.sf-cost-seg { --c: #5856d6; fill: none; stroke: var(--c); stroke-width: 4.5; stroke-linecap: round; stroke-dasharray: var(--len) 100; stroke-dashoffset: var(--at); }
+.sf-cost-seg[data-ai="Claude"] { --c: #d97757; }
+.sf-cost-seg[data-ai="Codex"] { --c: #8e8e93; }
+.sf-cost-seg[data-ai="Gemini"] { --c: #4c8df6; }
+.sf-cost-seg[data-ai="Grok"] { --c: #30b0c7; }
+.sf-cost-n { font-size: var(--fs-2xs); font-weight: 700; }
+.sf-cost.is-big { margin-left: 6px; }
+.sf-cost.is-big .sf-cost-n { font-size: var(--fs-m); font-weight: 700; letter-spacing: -.01em; }
+/* 过渡（2026-12-17 用户：每一处转换都要有动效过渡；苹果式：弹簧落定，进来慢出去快） */
+@media (prefers-reduced-motion: no-preference) {
+  .sf-waited-fill { animation: sf-ring var(--motion-draw, 700ms) var(--ease-out) both; animation-delay: calc(4 * var(--stagger)); }
+  .sf-pick-i.on { animation: sf-in var(--motion-slow) var(--ease-spring) both; animation-delay: calc(5 * var(--stagger)); }
+  .sf-swarm.live::before { animation: sf-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
+  .sf-swarm.live .sf-swarm-pips i.on { animation: sf-pip-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
+  .sf-swarm.live .sf-swarm-pips i.on:nth-child(2) { animation-delay: -.4s; } .sf-swarm.live .sf-swarm-pips i.on:nth-child(3) { animation-delay: -.8s; } .sf-swarm.live .sf-swarm-pips i.on:nth-child(4) { animation-delay: -1.2s; }
+  @keyframes sf-breath { 0%, 100% { opacity: .12; } 50% { opacity: .9; } }
+  @keyframes sf-pip-breath { 0%, 100% { opacity: .45; scale: .8; } 50% { opacity: 1; scale: 1.1; } }
+  .sf-loop-dot { animation: sf-loop-run calc(var(--motion-tide) * 1.2) var(--ease-flow) infinite; }
+  .sf-loop-beads i { animation: sf-in var(--motion-slow) var(--ease-spring) both; animation-delay: calc((4 + var(--i, 0)) * var(--stagger)); }
+  .sf-loop-beads i.b-doing { animation: sf-pip-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
+  @keyframes sf-loop-run { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+  .sf-cost-seg { animation: sf-cost-in var(--motion-draw, 700ms) var(--ease-out) both; animation-delay: calc((3 + var(--i, 0)) * var(--stagger)); }
+  @keyframes sf-cost-in { from { stroke-dasharray: 0 100; } }
+  .sf-wire.lane.live { animation: sf-lane-flow var(--motion-flow) linear infinite; }
+  @keyframes sf-lane-flow { to { stroke-dashoffset: -22; } }
+  .sf-card { transition: translate var(--motion-base) var(--ease-spring), scale var(--motion-slow) var(--ease-spring), box-shadow var(--motion-base) var(--ease), background-color var(--motion-fast) var(--ease);
+    animation: sf-in var(--motion-slow) var(--ease-spring) both; animation-delay: calc(min(var(--k, 0), 12) * var(--stagger)); }
+  .sf-next .sf-card { animation-delay: calc(13 * var(--stagger)); }
+  .sf-wires { animation: sf-fade var(--motion-slow) var(--ease-out) both; animation-delay: calc(6 * var(--stagger)); }
+  .sf-ring-spin { animation: sf-spin 1s linear infinite; }
+  .sf-card.s-doing::after { animation: sf-glow var(--motion-tide) var(--ease-flow) var(--motion-slow) infinite; }
+  .sf-bar-fill { animation: sf-grow var(--motion-draw, 700ms) var(--ease-out) both; animation-delay: calc(4 * var(--stagger)); }
+  .sf-wire.done.to-now { stroke-dasharray: 6 6; animation: sf-flow 1.2s linear infinite; }
+  .sf-tally-n, .sf-crew { animation: sf-in var(--motion-slow) var(--ease-spring) both; }
+  /* the sheet: rises like an iOS sheet on a spring, leaves quicker on an ease-in */
+  .sf-sheet { animation: sf-sheet-in var(--motion-slow) var(--ease-spring) both; }
+  .sf-sheet.is-morph { animation: none; }
+  .sf-sheet.leaving { animation: sf-sheet-out var(--motion-exit) var(--ease-in) both; }
+  .sf-sheet-body.from-right { animation: sf-from-right var(--motion-slow) var(--ease-spring) both; }
+  .sf-sheet-body.from-left { animation: sf-from-left var(--motion-slow) var(--ease-spring) both; }
+  .sf-sheet-step { animation: sf-in var(--motion-base) var(--ease-spring) both; }
+  .sf-seg-thumb { transition: clip-path var(--motion-slow) var(--ease-spring); }
+  .sf-seg-i, .sf-back { transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sf.settled .sf-card, .sf.settled .sf-wires, .sf.settled .sf-bar-fill,
+  .sf.settled .sf-tally-n, .sf.settled .sf-crew { animation: none; }
+}
+/* 减少动态效果：只淡入淡出，状态一点不少 */
+@media (prefers-reduced-motion: reduce) {
+  .sf-sheet { animation: sf-fade var(--motion-base) linear both; }
+  .sf-sheet.leaving { animation: sf-fade-out var(--motion-exit) linear both; }
+  .sf-seg-thumb { transition: clip-path var(--motion-fast) linear; }
+}
+@keyframes sf-in { from { opacity: 0; translate: 0 10px; scale: .97; } }
+@keyframes sf-fade { from { opacity: 0; } }
+@keyframes sf-fade-out { to { opacity: 0; } }
+@keyframes sf-spin { to { rotate: 360deg; } }
+@keyframes sf-grow { from { scale: 0 1; } }
+@keyframes sf-ring { from { stroke-dasharray: 0 100; } }
+@keyframes sf-flow { to { stroke-dashoffset: -12; } }
+@keyframes sf-glow { 50% { opacity: 1; } }
+@keyframes sf-sheet-in { from { opacity: 0; translate: 0 28px; scale: .985; } }
+@keyframes sf-sheet-out { to { opacity: 0; translate: 0 20px; scale: .99; } }
+@keyframes sf-from-right { from { opacity: 0; translate: 24px 0; } }
+@keyframes sf-from-left { from { opacity: 0; translate: -24px 0; } }
+
+/* the same badge on the 白板's cards and in a step's 详情 (board.js) */
+.wb-node-run { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; pointer-events: none; }
+.wb-detail-run { display: flex; gap: 10px 14px; flex-wrap: wrap; padding: 2px 0 10px; border-bottom: .5px solid var(--sf-sep); margin-bottom: 4px; }
+.sf-card.is-past { cursor: default; padding: 9px 12px; gap: 6px; background: color-mix(in srgb, var(--sf-card) 60%, transparent); box-shadow: inset 0 0 0 1px var(--sf-sep); }
+.sf-card.is-past .sf-name { font-weight: 500; font-size: var(--fs-xs); color: var(--sf-2); }
+/* a floor on the 白板 opens its 步骤树, the project and the numbers open the 总图: a small chevron says so, and moves on hover */
+.wb-node.has-flow .wb-node-name::after { content: ' ›'; color: var(--muted); display: inline-block; }
+.wb-tally.has-flow { cursor: pointer; }
+@media (prefers-reduced-motion: no-preference) { .wb-node.has-flow .wb-node-name::after { transition: translate var(--motion-fast) var(--ease-spring); } .wb-tally.has-flow { transition: background-color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); } }
+.wb-node.has-flow:hover .wb-node-name::after { translate: 3px 0; }
+.wb-tally.has-flow:hover { background-color: color-mix(in srgb, var(--soft) 60%, transparent); }
+.wb-tally.has-flow:active { scale: .99; }
+.sf-about { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.sf-about-i { display: inline-flex; gap: 6px; max-width: 100%; padding: 4px 11px; border-radius: var(--r-pill); background: var(--sf-card); box-shadow: var(--sf-shadow); font-size: var(--fs-xs); }
+.sf-about-i b { font-weight: 600; color: var(--sf-2); white-space: nowrap; }
+.sf-about-i span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+

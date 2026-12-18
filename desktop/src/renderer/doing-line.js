@@ -68,7 +68,21 @@
     box.append(now);
     const time = doc.createElement('span');
     time.className = 'doing-time';
-    row.append(dot, box, time);
+    // 谁 · 哪个模型 · 思考强度（2026-12-18）: the face, model and effort bars of the AI answering, the same badge as the 步骤树 cards
+    const runBox = doc.createElement('span');
+    runBox.className = 'doing-run';
+    runBox.hidden = true;
+    row.append(dot, runBox, box, time);
+    let runKey = '';
+    function showRun(r) {
+      const key = r ? [r.ai, r.model, r.effort].join('|') : '';
+      if (key === runKey) return;
+      runKey = key;
+      const badge = r && r.ai && typeof window !== 'undefined' && window.StepFlow?.runBadge ? window.StepFlow.runBadge({ ai: r.ai, model: r.model, effort: r.effort }, { small: true }) : null;
+      runBox.replaceChildren(...(badge ? [badge] : []));
+      runBox.hidden = !badge;
+      if (badge && !calm() && badge.animate) badge.animate([{ opacity: 0, transform: 'scale(.85)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: EASE });
+    }
     const draftBox = doc.createElement('div');
     draftBox.className = 'doing-draft';
     draftBox.hidden = true;
@@ -90,6 +104,7 @@
     function set(next = {}) {
       if (stopped) return;
       if (typeof next.draft === 'string' && next.draft) draft(next.draft);
+      if (next.run) showRun(next.run);
       if (next.who && next.who !== who && label) {
         who = next.who;
         from.textContent = label + ' · ' + who;

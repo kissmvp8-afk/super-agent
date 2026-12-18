@@ -1641,6 +1641,8 @@ class Research extends FloorRuns {
               ...(spreadFrom || pid !== provider ? { spread: true } : {}),
               ...(attempt >= 2 ? { escalated: true } : {}),
             };
+            // every step keeps its own (the 步骤树 draws who ran each step, with which model and effort); runInfo stays the latest
+            if (stepId) round.runs = { ...(round.runs && typeof round.runs === 'object' ? round.runs : {}), [stepId]: round.runInfo };
             this.save(state);
           }
           return this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},stage,
