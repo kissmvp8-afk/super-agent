@@ -2189,10 +2189,22 @@ function registerActions() {
       if (res.created) send('phone:changed', { kind: 'requests', request: res.created.id });
       const desktopAuto = res.action && (res.action.auto || res.action.confirm || res.action.choose) && ['settings', 'helpers', 'experts', 'team', 'inventory', 'building', 'topic', 'hands', 'add-floor'].includes(res.action.do);
       const replyText = res.reply ? String(res.reply.text || '') : '';
-      return { created: res.created || null, reply: desktopAuto ? (replyText + '（此操作需在电脑端确认或打开面板）') : replyText };
+      // which floor the coordinator put it on (floor-actions placed()), so the 小区总管 can say where it went
+      const landed = res.created && building ? building.floors.floorOf(project.folder, res.created.id) : null;
+      return { created: res.created || null, reply: desktopAuto ? (replyText + '（此操作需在电脑端确认或打开面板）') : replyText,
+        ...(landed?.name ? { floorName: (landed.level ? landed.level + ' 楼 · ' : '') + landed.name } : {}) };
     },
     briefFor: (folder, items, office) => folder ? projectBrief(folder, items, false, office) : null,
     backstageFor: folder => folder && building ? building.backstage(folder) : [],   // 幕后, for the phone's chat room
+    // 手机白板（2026-12-18）：一个项目的楼层（带步骤、递单），和电脑 floors:list 喂白板的是同一类数据；名字和决定账本给蛛网中心
+    boardFor: async folder => {
+      if (!folder || !building) return { floors: [] };
+      const items = await phoneActions.listRequests(folder, true);
+      const brief = projectBrief(folder, items, false, true);
+      const raw = new Map(building.floors.list(folder, items.map(i => i.id)).map(f => [f.id, f]));
+      return { name: path.basename(folder) || folder, asked: decisionLog.list(folder),
+        floors: brief.floors.map(f => ({ ...f, tickets: raw.get(f.id)?.tickets || [], ...(raw.get(f.id)?.pendingReopen ? { pendingReopen: true } : {}) })) };
+    },
     ownsRequest: async (folder, request) => Boolean(await callIn(folder, 'request.get', { request }).catch(() => null)),
     researchRoom: (folder, request) => {
       const state = building.research.get(request);

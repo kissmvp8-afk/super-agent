@@ -5,12 +5,13 @@
 const { createHash } = require('node:crypto');
 const { rentalQuote, STEP_WORDS } = require('./research');
 const { lessonText } = require('./redaction');
-const { memberReportState, memberReportNeed, pivotNeeds, splitNeeds } = require('./attention');
+const { memberReportState, memberReportNeed, pivotNeeds, splitNeeds, projectId } = require('./attention');
 const { occupants, roomState } = require('./floor-office');
 const { waitingSection, spelled } = require('./paper-proof');
 const { floorSteps } = require('./floor-steps');
 const { swarmView } = require('./swarm-view');
 const intents = require('./assistant-intents');
+const { projectBlock, needsBlock } = require('./district-blocks');
 const deliveryEta = require('./renderer/delivery-eta');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
@@ -174,7 +175,7 @@ function floorScope(text, floors) {
 // The supervisor only reports what the project's own floors say. Its links lead back to that decision.
 // `ask` is the person's words: naming a floor narrows the answer to that floor (every project that has one, when no project is named).
 function briefAnswer(projects, named, ask = '') {
-  const lines = [], waiting = [], others = [];
+  const lines = [], waiting = [], others = [], cards = [];
   let total = 0, done = 0, working = 0, unknown = 0, scopedTo = null, anyFloor = false, asked = false;
   for (const p of projects) {
     const b = p.brief;
@@ -184,6 +185,7 @@ function briefAnswer(projects, named, ask = '') {
     if (sc.asked && !sc.floor) { if (named) lines.push('「' + p.name + '」里还没有你说的那一层。'); continue; }
     const floors = sc.asked ? [sc.floor] : b.floors;
     if (sc.asked) { anyFloor = true; scopedTo = sc.floor.level + ' 楼 · ' + sc.floor.name; }
+    cards.push(projectBlock({ ...p, id: p.id || projectId(p.folder) }, { floors: sc.asked ? [sc.floor] : null }));   // 图文汇报：这个项目（或问到的那一层）画成一张卡
     const rooms = floors.flatMap(f => f.rooms);
     const waitNow = sc.asked ? rooms.filter(r => r.need).length : b.waiting;
     total += sc.asked ? rooms.length : b.total;
@@ -212,7 +214,8 @@ function briefAnswer(projects, named, ask = '') {
   if (asked && !anyFloor) return { kind: 'summary', reply: lines.length ? lines.join('\n') : '没有找到你说的那一层。', links: [] };
   const summary = (named ? '「' + projects[0].name + '」' : projects.length + ' 个项目，') + (scopedTo ? scopedTo + ' ：' : '') + (unknown ? '已读到的 ' : '') + total + ' 条需求里已交付 ' + done + ' 条。'
     + (working ? '有 ' + working + ' 条正在做。' : '') + (waiting.length ? '有 ' + waiting.length + ' 件事等你看一眼。' : unknown ? '' : scopedTo ? '这一层目前没有要你处理的事。' : '目前没有要你处理的事。');
-  return { kind: 'summary', reply: [summary, ...lines].join('\n'), links: [...waiting, ...others] };
+  const needs = needsBlock(waiting.map(w => ({ ...w, projectName: w.name, label: w.words + (w.text ? ' · ' + w.text : '') })));
+  return { kind: 'summary', reply: [summary, ...lines].join('\n'), links: [...waiting, ...others], blocks: [...cards, ...(needs ? [needs] : [])] };
 }
 function experimentCharts(state) {
   const thresholds = state.roadmap?.thresholds || [];

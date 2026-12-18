@@ -687,7 +687,7 @@
       setItem: (k, v) => real.setItem('side.' + k, v),
     };
   }
-  function mount(host, { store = (typeof localStorage !== 'undefined' ? localStorage : null), onOpen = () => {}, onZoom = () => {}, onCommand = null, onRequest = null, mapOnly = false, withPins = false, web = false } = {}) {
+  function mount(host, { store = (typeof localStorage !== 'undefined' ? localStorage : null), onOpen = () => {}, onZoom = () => {}, onCommand = null, onRequest = null, mapOnly = false, withPins = false, web = false, minFit = 0 } = {}) {
     if (mapOnly && store) { const real = store; store = withPins ? sideStore(real) : { getItem: k => real.getItem('map2.' + k), setItem: (k, v) => real.setItem('map2.' + k, v) }; }
     let folder = null, board = { pins: [], at: {}, view: null }, live = { floors: [] };
     let view = { x: 40, y: 40, s: 1 };
@@ -730,8 +730,15 @@
       // the main area's map: across first, and never so small it cannot be read (a long one scrolls down instead)
       // 主区的白板「全部看见」停在「标准」一档（不小于 0.62）：一层层、一步步都在；更小的概览要自己缩或点「概览」
       if (web) {   // the web: all of it, in the middle of the window
-        const sw2 = (r.width - pad * 2) / Math.max(1, x1 - x0), sh2 = (r.height - pad * 2) / Math.max(1, y1 - y0), k = zoomOf(Math.min(1.1, sw2, sh2));
+        const sw2 = (r.width - pad * 2) / Math.max(1, x1 - x0), sh2 = (r.height - pad * 2) / Math.max(1, y1 - y0), k = zoomOf(Math.max(minFit, Math.min(1.1, sw2, sh2)));   // minFit: a phone keeps it readable and lets you pan to the rest
         view = { x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k, s: k };
+        // held at minFit (it does not all fit): the project itself in the middle, the floors around it a pan away
+        const hub = k > Math.min(1.1, sw2, sh2) && canvas.querySelector('.wb-node.k-root');
+        if (hub) {
+          let hx = hub.offsetLeft + hub.offsetWidth / 2, hy = hub.offsetTop + hub.offsetHeight / 2;
+          for (let p = hub.offsetParent; p && p !== canvas && canvas.contains(p); p = p.offsetParent) { hx += p.offsetLeft; hy += p.offsetTop; }
+          view = { x: r.width / 2 - hx * k, y: r.height / 2 - hy * k, s: k };
+        }
         paint(); keepView(); return;
       }
       const s = zoomOf(mapOnly ? Math.max(narrowNow ? 0.6 : 0.62, Math.min(1.1, sw, Math.max(sh, Math.min(sw, 0.8)))) : Math.min(1.25, sw, sh));
@@ -747,15 +754,32 @@
       else { view = { ...view, x: view.x - e.deltaX }; paint(); keepView(); }
     }, { passive: false });
     root.addEventListener('pointerdown', e => {   // drag the empty space: the whole board moves
-      if (e.button !== 0 || e.target.closest('.wb-card')) return;
+      if (e.button !== 0 || e.isPrimary === false || e.target.closest('.wb-card')) return;
       e.preventDefault();
-      const start = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+      let start = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
       root.setPointerCapture?.(e.pointerId);
       root.classList.add('is-panning');
-      const move = ev => { view = { ...view, x: start.vx + ev.clientX - start.x, y: start.vy + ev.clientY - start.y }; paint(); };
+      const move = ev => {
+        if (pinch) { start = null; return; }   // two fingers: the pinch below has the board; one finger left goes on from where it is
+        if (!start) start = { x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y };
+        view = { ...view, x: start.vx + ev.clientX - start.x, y: start.vy + ev.clientY - start.y }; paint();
+      };
       const up = () => { root.classList.remove('is-panning'); root.removeEventListener('pointermove', move); root.removeEventListener('pointerup', up); root.removeEventListener('pointercancel', up); keepView(); };
       root.addEventListener('pointermove', move); root.addEventListener('pointerup', up); root.addEventListener('pointercancel', up);
     });
+    // 两指捏合缩放（2026-12-18 手机白板）：围着两指中间放大缩小，和滚轮一样
+    let pinch = null;
+    const mid = t => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2, d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1 });
+    root.addEventListener('touchstart', e => { if (e.touches.length === 2) pinch = { ...mid(e.touches), s: view.s }; }, { passive: true });
+    root.addEventListener('touchmove', e => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const m = mid(e.touches);
+      zoomAt(pinch.s * m.d / pinch.d, m.x, m.y);
+    }, { passive: false });
+    const unpinch = e => { if (e.touches.length < 2) pinch = null; };
+    root.addEventListener('touchend', unpinch, { passive: true });
+    root.addEventListener('touchcancel', unpinch, { passive: true });
     root.tabIndex = -1;
     root.addEventListener('keydown', e => {
       if (e.target.closest('.wb-card') && e.key.startsWith('Arrow')) return;
@@ -1696,6 +1720,8 @@
       has: id => board.pins.some(p => p.id === id),
       zoomBy: k => zoomAt(view.s * k),
       zoomTo: s => zoomAt(s),
+      // 点开某一层的步骤树（手机聊天里点汇报图上的一层，2026-12-18）：和点蛛网上那颗胶囊一样从胶囊里长出来
+      openFloor: id => { const pill = pillOf(id); if (pill && window.StepFlow && flowFloors().some(f => f.id === id)) openFlow(id, null, pill); return Boolean(pill); },
       fit,
       focus: () => root.focus({ preventScroll: true }),
       get zoom() { return view.s; },
