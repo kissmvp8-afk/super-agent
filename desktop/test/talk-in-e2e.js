@@ -40,6 +40,9 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
     await page.waitForFunction(async () => (await window.superAgent?.state())?.providers.some(p => p.id === 'claude' && p.ready));
     await page.locator('#nav-home').click();
+    // the first page has to be drawn before a message is sent into it (CI once sent before #assistant-thread had its bubble)
+    const homeReady = () => page.locator('#assistant-input').waitFor();
+    await homeReady();
     const install = () => page.evaluate(() => {
       window.motionCalls = [];
       const animate = Element.prototype.animate;
@@ -87,7 +90,7 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     await page.evaluate(() => localStorage.setItem('assistant.talk', JSON.stringify(Array.from({ length: 20 }, (_, i) => ({
       id: 'history-' + i, role: i % 2 ? 'ai' : 'me', text: '旧对话 ' + i + '\n第二行\n第三行',
     })))));
-    await page.reload(); await page.locator('#nav-home').click(); await install();
+    await page.reload(); await page.locator('#nav-home').click(); await homeReady(); await install();
     assert.equal(await page.locator('#assistant-thread').evaluate(n => n.getAnimations({ subtree: true }).filter(a => a.id.startsWith('talk-')).length), 0);
     fs.writeFileSync(hold, '1');
     await page.evaluate(() => sendMotion('我先翻看上面的记录'));
