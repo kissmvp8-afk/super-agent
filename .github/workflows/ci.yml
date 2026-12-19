@@ -138,6 +138,12 @@ jobs:
       - name: Message motion and continuous sending (macOS; scripted AI)
         if: runner.os == 'macOS'
         run: node test/talk-in-e2e.js
+      # build-mac.sh compiles the Tailscale helper (desktop/tailnet), which needs Go; the macOS runner has none on PATH.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        if: runner.os == 'macOS'
+        with:
+          go-version-file: desktop/tailnet/go.mod
+          cache: false
       - name: Package check (macOS .app zip)
         if: runner.os == 'macOS'
         env:
