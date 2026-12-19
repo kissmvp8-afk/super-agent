@@ -197,6 +197,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onPatrolChanged: cb => ipcRenderer.on('patrol:changed', (_event, {items,at,revised}) => cb(items,{at,revised})),
   onBudgetWarning: cb => ipcRenderer.on('budget:warning', (_event, words) => cb(words)),
   setDispatchMode: mode => ipcRenderer.invoke('settings:dispatch-mode', String(mode)),
+  modelLeaderboard: () => ipcRenderer.invoke('models:leaderboard'),
   retryModule: (request, module, note, handoff) => ipcRenderer.invoke('work:retry', String(request), module | 0, String(note || ''), job(handoff)),
   sendModuleMessage: (request, module, text, replyTo) => ipcRenderer.invoke('work:message', String(request),
     module === null || module === undefined ? null : (module | 0), String(text),

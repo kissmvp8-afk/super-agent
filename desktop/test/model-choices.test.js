@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ModelChoices, outlineChanges, stageRole, PRIOR } = require('../src/model-choices');
+const { ModelChoices, outlineChanges, stageRole, PRIOR, OWN_CAP, ownWeight } = require('../src/model-choices');
 
 const RANKING = { plan: ['claude', 'codex'], write: ['antigravity', 'claude', 'codex'], review: ['codex', 'claude'], ui: ['antigravity'] };
 function fresh(now = () => 1e12) {
@@ -77,4 +77,68 @@ test('the changes the user made in an outline, by module, and the job a /model c
   assert.equal(stageRole(undefined), 'write');
   assert.equal(stageRole('read'), null);
   assert.equal(stageRole(undefined, 'module:2:check'), 'review');
+});
+
+// 排行榜（2026-12-19，用户在卡片上选「逐步加到八成封顶」「模型和强度一起排」「只留在本机」）
+test('the user weighs half after one change and at most 80%: the public table always keeps a fifth', () => {
+  assert.equal(ownWeight(0), 0);
+  assert.equal(ownWeight(1), 0.5);
+  assert.ok(Math.abs(ownWeight(2) - 2 / 3) < 1e-9);
+  assert.equal(ownWeight(4), OWN_CAP);
+  assert.equal(ownWeight(50), 0.8);
+});
+
+test('a /effort is kept as a choice; after two the job thinks at that level by default, for an AI that can be told one', () => {
+  let t = 1e12;
+  const { dir, choices } = fresh(() => t);
+  try {
+    assert.equal(choices.record({ role: 'review', effort: 'mighty' }), false);
+    assert.equal(choices.record({ role: 'review', effort: 'xhigh', source: 'effort' }), true);
+    assert.equal(choices.effortFor('review', 'claude', 'opus'), null);
+    t += 3 * 24 * 3600 * 1000;   // a few days later still counts as the second
+    choices.record({ role: 'review', effort: 'xhigh', source: 'effort' });
+    assert.equal(choices.effortFor('review', 'claude', 'opus'), 'xhigh');
+    assert.equal(choices.effortFor('review', 'codex', 'gpt-6.2-sol'), 'xhigh');
+    assert.equal(choices.effortFor('review', 'claude', 'haiku'), null);
+    assert.equal(choices.effortFor('review', 'antigravity', 'gemini-4-neon-high'), null);
+    assert.equal(choices.effortFor('write', 'claude', 'opus'), null);
+    // kept on disk with the model changes
+    const again = new ModelChoices(path.join(dir, 'choices.json'), { now: () => t, ranking: RANKING });
+    assert.equal(again.effortFor('review', 'claude', 'opus'), 'xhigh');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the ranking page: every model at every level it takes, per job and kind; the user moves rows up as their weight grows', () => {
+  const { dir, choices } = fresh();
+  try {
+    const page = choices.leaderboard({ names: { claude: 'Claude' }, available: ['claude', 'codex'] });
+    assert.deepEqual(page.roles.map(r => r.id), ['plan', 'write', 'review', 'ui']);
+    assert.ok(page.kinds.some(k => k.id === 'ui'));
+    assert.equal(page.cap, 0.8);
+    const board = page.boards['write/'];
+    assert.equal(board.weight, 0);
+    const keys = board.rows.map(r => r.key);
+    assert.equal(new Set(keys).size, keys.length);
+    // Claude and Codex at four levels for each model; Antigravity's level is part of its model; the others take none
+    assert.equal(board.rows.filter(r => r.provider === 'claude').length, 8);
+    assert.deepEqual(board.rows.filter(r => r.provider === 'antigravity').map(r => r.effort).sort(), ['high', 'xhigh']);
+    assert.ok(board.rows.filter(r => r.provider === 'kimi').every(r => r.effort === null && !r.available));
+    assert.deepEqual(board.rows.map(r => r.rank), board.rows.map((_, i) => i + 1));
+    assert.equal(board.rows[0].provider, 'antigravity');   // public order before any change
+    const opusHigh = board.rows.find(r => r.key === 'claude|opus|high'), opusLow = board.rows.find(r => r.key === 'claude|opus|low');
+    assert.ok(opusHigh.public > opusLow.public);
+    assert.ok(board.rows.every(r => r.own === null && Math.abs(r.score - r.public) <= 0.5));
+
+    // the user moves writing to Codex Sol at xhigh, twice: Codex Sol xhigh goes to the top, its weight 2/3
+    for (let i = 0; i < 2; i++) {
+      choices.record({ role: 'write', from: job('antigravity', 'gemini-4-neon-high'), to: job('codex', 'gpt-6.2-sol'), source: 'model' });
+      choices.record({ role: 'write', effort: 'xhigh', source: 'effort' });
+    }
+    const after = choices.leaderboard({}).boards['write/'];
+    assert.ok(after.weight > 0.75 && after.weight <= 0.8);
+    assert.equal(after.rows[0].key, 'codex|gpt-6.2-sol|xhigh');
+    assert.ok(after.rows.find(r => r.key === 'antigravity|gemini-4-neon-high|high').rank > 3);
+    // other jobs stay on the public table
+    assert.equal(choices.leaderboard({}).boards['review/'].weight, 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

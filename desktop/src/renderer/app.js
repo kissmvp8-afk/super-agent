@@ -3,6 +3,8 @@
 // straight to the app (saveKey) and is cleared from the page; the page never receives a key back.
 (() => {
   const api = window.superAgent;
+  // 模型排行榜（leaderboard.js）：顶栏按钮打开
+  document.getElementById('rank-open')?.addEventListener('click', e => window.Leaderboard?.open(api, e.currentTarget));
   const $ = id => document.getElementById(id);
   const ui = {
     home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),

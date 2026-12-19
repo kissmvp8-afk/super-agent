@@ -10,7 +10,14 @@
 //                              kind is the module's kind of task (costs.js KINDS: ui, data, test, docs, chore, logic), or null for a
 //                              change that holds for every kind (/model on a whole request).
 //   score(role, kind, provider)   0..1: the public table, and the user's own changes more and more with every one of them:
-//                              weight n / (n + 3), so three changes on one kind of task count as much as the whole public table.
+//                              weight n / (n + 1), at most 80% (2026-12-19, the user: 「用户偏爱的权重应该占大一些，我们自己搜集的
+//                              默认数据权重小一点」, and on the card 「逐步加到八成封顶」): one change weighs half, four or more 80%;
+//                              the public table always keeps a fifth, so a newly strong model can still climb.
+//   record({role, effort})     a /effort said by the user: the thinking level they want for that job, whatever the AI.
+//   leaderboard(...)           the ranking page (renderer/leaderboard.js), like Artificial Analysis' leaderboard: every model at every
+//                              thinking level it takes, per job and kind of task, ranked by the public score and the user's own use
+//                              together (2026-12-19: 「对各家的模型还有思考强度进行排名，根据任务类型去排名」; only on this computer).
+//   effortFor(role, provider, model)   the thinking level the user's /effort changes point to (STEER_MIN of them), or null
 //   steer(...)                 after the planning AI has handed out a module: the AI the user's changes point to, when they clearly do
 //   policyLines() / summary()  the same, as words for the planning AI and for the "AI 助手" page
 const fs = require('node:fs');
@@ -24,10 +31,15 @@ const DAY = 24 * 3600 * 1000;
 const KEEP = 400;              // changes kept, the newest
 const MAX_AGE = 365 * DAY;
 const HALF_LIFE = 90 * DAY;    // an old change counts half after three months: what the user prefers may move with new models
-const PRIOR = 3;               // changes it takes for the user's own choices to weigh as much as the public table
+const PRIOR = 1;               // changes it takes for the user's own choices to weigh as much as the public table
+const OWN_CAP = 0.8;           // the most the user's own choices weigh: the public table always keeps a fifth
 const STEER_MIN = 2;           // changes on one kind of task before the app itself moves a module to the AI they point to
+const enough = n => n >= STEER_MIN - 0.05;   // by weight: two changes a few days apart still count as two
 const STEER_MARGIN = 0.1;
 const KIND_WORDS = costs.KIND_NAME;
+
+const EFFORTS = providers.EFFORTS;
+const ownWeight = n => (n > 0 ? Math.min(OWN_CAP, n / (n + PRIOR)) : 0);
 
 const job = j => j && typeof j === 'object' && providers.PROVIDERS.some(p => p.id === j.provider)
   && (j.model === null || j.model === undefined || (typeof j.model === 'string' && j.model.length <= 80))
@@ -39,7 +51,8 @@ class ModelChoices {
     this.list = [];
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (Array.isArray(raw)) this.list = raw.filter(e => e && ROLES.includes(e.role) && job(e.to) && Number.isFinite(e.at));
+      if (Array.isArray(raw)) this.list = raw.filter(e => e && ROLES.includes(e.role) && (job(e.to) || EFFORTS.includes(e.effort))
+        && Number.isFinite(e.at));
     } catch { /* none yet, or damaged: start again; it is only a preference */ }
   }
 
@@ -56,11 +69,13 @@ class ModelChoices {
     return out;
   }
 
-  record({ role, kind = null, from = null, to, source = 'outline' }) {
+  record({ role, kind = null, from = null, to = null, effort = null, source = 'outline' }) {
     const target = job(to), before = job(from);
-    if (!ROLES.includes(role) || !target) return false;
-    if (before && before.provider === target.provider && before.model === target.model) return false;
-    const entry = { at: this.now(), role, kind: KIND_WORDS[kind] ? kind : null, from: before, to: target, source: String(source).slice(0, 20) };
+    const level = EFFORTS.includes(effort) ? effort : null;
+    if (!ROLES.includes(role) || (!target && !level)) return false;
+    if (target && before && before.provider === target.provider && before.model === target.model) return false;
+    const entry = { at: this.now(), role, kind: KIND_WORDS[kind] ? kind : null, from: target ? before : null, to: target,
+      ...(level ? { effort: level } : {}), source: String(source).slice(0, 20) };
     this.list = [...this.list.filter(e => this.now() - e.at < MAX_AGE), entry].slice(-KEEP);
     try { writeStateJson(this.file, this.list); } catch { /* kept in memory for this session */ }
     return true;
@@ -78,10 +93,38 @@ class ModelChoices {
     let n = 0;
     for (const { e, w } of this._changes(role, kind)) {
       n += w;
+      if (!e.to) continue;
       net[e.to.provider] = (net[e.to.provider] || 0) + w;
       if (e.from && e.from.provider !== e.to.provider) net[e.from.provider] = (net[e.from.provider] || 0) - w;
     }
     return { n, net };
+  }
+
+  // The same at the finer grain of the ranking page: which model of an AI (provider|model), and which thinking level.
+  _finer(role, kind) {
+    const models = {}, efforts = {};
+    let nEffort = 0;
+    for (const { e, w } of this._changes(role, kind)) {
+      if (e.to) {
+        const to = e.to.provider + '|' + (e.to.model ?? '');
+        models[to] = (models[to] || 0) + w;
+        if (e.from) { const from = e.from.provider + '|' + (e.from.model ?? ''); if (from !== to) models[from] = (models[from] || 0) - w; }
+      }
+      if (e.effort) { efforts[e.effort] = (efforts[e.effort] || 0) + w; nEffort += w; }
+    }
+    return { models, efforts, nEffort };
+  }
+
+  // The thinking level the user's own /effort changes point to for this job, for an AI that can be told one (Claude but Haiku,
+  // Codex), or null: only after STEER_MIN of them, and only a level clearly ahead of the rest.
+  effortFor(role, provider, model = null, kind = null) {
+    const id = providers.canonical(provider);
+    if (!ROLES.includes(role) || !['claude', 'codex'].includes(id) || (id === 'claude' && model === 'haiku')) return null;
+    const { efforts, nEffort } = this._finer(role, kind);
+    if (!enough(nEffort)) return null;
+    const ranked = Object.entries(efforts).sort((a, b) => b[1] - a[1]);
+    if (!ranked.length || ranked[0][1] <= 0 || (ranked[1] && ranked[0][1] - ranked[1][1] < 0.5)) return null;
+    return ranked[0][0];
   }
 
   score(role, kind, provider) {
@@ -92,7 +135,7 @@ class ModelChoices {
     const values = providers.PROVIDERS.map(p => net[p.id] || 0);
     const lo = Math.min(...values), hi = Math.max(...values);
     const own = hi > lo ? ((net[provider] || 0) - lo) / (hi - lo) : 0.5;
-    const weight = n / (n + PRIOR);
+    const weight = ownWeight(n);
     return (1 - weight) * pub + weight * own;
   }
 
@@ -104,7 +147,7 @@ class ModelChoices {
   // AI that is clearly ahead, never the one doing the other half of the module, and at the closest price tier to what was planned.
   steer(role, kind, current, choices, opposite = null) {
     if (!current || !Array.isArray(choices) || !choices.length) return null;
-    if (this.preference(role, kind).n < STEER_MIN) return null;
+    if (!enough(this.preference(role, kind).n)) return null;
     const ids = [...new Set(choices.map(c => c.provider))].filter(id => id !== opposite);
     if (!ids.length) return null;
     const best = this.order(role, kind, ids)[0];
@@ -121,7 +164,7 @@ class ModelChoices {
     const out = [];
     for (const { role, kind } of cells.values()) {
       const { n, net } = this.preference(role, kind);
-      if (n < STEER_MIN) continue;
+      if (!enough(n)) continue;
       const ids = providers.PROVIDERS.map(p => p.id);
       const best = this.order(role, kind, ids)[0];
       if (!(net[best] > 0)) continue;
@@ -137,6 +180,73 @@ class ModelChoices {
     return this.summary(names).slice(0, limit).map(s => '用户自己的选择优先于公共排名：' + s.words.replace('：按你的实际使用，目前最好的是 ', '优先派给 ')
       .replace(/（你改过 (\d+) 次）/, '（用户在这类任务上改过 $1 次分配）'));
   }
+
+  // The ranking page: for each job (plan / write / review / ui) and kind of task (null: all kinds), every model at every thinking
+  // level it takes, best first. Each row: the public score (0..100), the user's own (0..100, null before any change), the weight the
+  // user's side has, the score they make together, and how many changes stand behind it. `available`: the AIs connected now.
+  leaderboard({ names = {}, available = null } = {}) {
+    const combos = combosOf(names);
+    const table = this.table();
+    const boards = {};
+    for (const role of ROLES) {
+      for (const kind of [null, ...Object.keys(KIND_WORDS)]) {
+        const { n, net } = this.preference(role, kind);
+        const { models, efforts } = n ? this._finer(role, kind) : { models: {}, efforts: {} };
+        const weight = ownWeight(n);
+        // the user's side, 0..1 per part (which AI, which of its models, which thinking level), each spread over its own range
+        const spread = (values, v) => { const lo = Math.min(0, ...values), hi = Math.max(0, ...values); return hi > lo ? (v - lo) / (hi - lo) : null; };
+        const provs = providers.PROVIDERS.map(p => net[p.id] || 0);
+        const mods = combos.map(c => models[c.provider + '|' + (c.model ?? '')] || 0);
+        const levs = EFFORTS.map(l => efforts[l] || 0);
+        const rows = combos.map(c => {
+          // 0.9 * the AI's place + 8: room for its models and levels above and below, the very best at 100
+          const pub = Math.max(0, Math.min(100, 0.9 * (table[role][c.provider] ?? 0) + 8 + c.modelStep + (c.effort ? EFFORT_STEP[c.effort] : 0)));
+          let own = null;
+          if (n) {
+            const parts = [spread(provs, net[c.provider] || 0), spread(mods, models[c.provider + '|' + (c.model ?? '')] || 0),
+              c.effort ? spread(levs, efforts[c.effort] || 0) : null].filter(v => v !== null);
+            own = Math.round(100 * (parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : 0.5));
+          }
+          const score = own === null ? pub : (1 - weight) * pub + weight * own;
+          return { ...c, public: Math.round(pub), own, score: Math.round(score * 10) / 10,
+            available: !available || available.includes(c.provider) };
+        }).sort((a, b) => b.score - a.score || b.public - a.public || a.order - b.order);
+        rows.forEach((r, i) => { r.rank = i + 1; delete r.order; delete r.modelStep; });
+        boards[role + '/' + (kind || '')] = { role, kind, changes: Math.round(n * 10) / 10, weight: Math.round(weight * 100) / 100, rows };
+      }
+    }
+    return {
+      roles: ROLES.map(id => ({ id, word: ROLE_WORDS[id] })),
+      kinds: Object.entries(KIND_WORDS).map(([id, word]) => ({ id, word })),
+      cap: OWN_CAP, boards,
+    };
+  }
+}
+
+// The public score of a model at a thinking level, next to its AI's place in the public ranking (providers.RANKING): the stronger
+// model of an AI as listed, its everyday model a step below; a thinking level by the public benchmarks (Artificial Analysis'
+// index rises with effort, flattening at the top: low clearly lower, xhigh only a little above high).
+const EFFORT_STEP = Object.freeze({ low: -8, medium: -3, high: 0, xhigh: 2 });
+const EFFORT_WORDS = Object.freeze({ low: '低', medium: '中', high: '高', xhigh: '很高' });
+const plainLabel = label => String(label || '').replace(/（[^）]*）/g, '').trim();
+function combosOf(names = {}) {
+  const out = [];
+  let order = 0;
+  for (const p of providers.PROVIDERS) {
+    const preset = providers.MODELS[p.id];
+    const options = preset?.options?.length ? preset.options : [[null, '默认模型']];
+    options.forEach(([model, label], i) => {
+      const inId = typeof model === 'string' && (/-(low|medium|high|xhigh)$/.exec(model) || [])[1];
+      const step = !inId && options.length > 1 && i < options.length - 1 ? -5 : 0;   // Neon High / Extra: one model, two levels
+      const levels = (p.id === 'claude' && model !== 'haiku') || p.id === 'codex' ? EFFORTS : [inId || null];
+      for (const effort of levels) {
+        out.push({ key: p.id + '|' + (model ?? '') + '|' + (effort || ''), provider: p.id, name: names[p.id] || p.name || p.id,
+          model, label: plainLabel(label) || names[p.id] || p.id, effort: effort || null,
+          effortWord: effort ? EFFORT_WORDS[effort] : null, tunable: !inId && levels.length > 1, modelStep: step, order: order++ });
+      }
+    });
+  }
+  return out;
 }
 
 // The changes the user made to who writes and checks the modules of an outline (their own edit, compared with the version before).
@@ -163,4 +273,4 @@ function stageRole(stage, part = null) {
   return stage ? STAGE_ROLE[stage] || null : 'write';
 }
 
-module.exports = { ModelChoices, ROLES, ROLE_WORDS, PRIOR, STEER_MIN, outlineChanges, stageRole };
+module.exports = { ModelChoices, ROLES, ROLE_WORDS, PRIOR, OWN_CAP, STEER_MIN, EFFORT_STEP, ownWeight, combosOf, outlineChanges, stageRole };

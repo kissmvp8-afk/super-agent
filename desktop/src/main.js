@@ -2561,6 +2561,11 @@ function registerActions() {
   }
 
   // 派活旋钮: 省钱 / 均衡 / 质量优先 (costs.js)
+  // The ranking page (renderer/leaderboard.js): every model at every thinking level, per job and kind of task, by the public score
+  // and the user's own changes together (model-choices.js leaderboard; only on this computer).
+  handle('models:leaderboard', async () => (modelChoices
+    ? modelChoices.leaderboard({ names: providerNames(), available: settings.available || [] }) : null));
+
   handle('settings:dispatch-mode', async mode => {
     if (!costs.MODES.includes(mode)) throw new Error('refused');
     settings.setDispatchMode(mode);
@@ -5325,7 +5330,9 @@ app.whenReady().then(async () => {
       feasible: job => feasibleJob(job, 'write'),
       mode: settings.dispatchMode,
     }),
-    workEffort: providers.workEffort,
+    // the thinking level: what the user's own /effort changes point to for this job (model-choices.js), else the default table
+    workEffort: (id, model, action, level) => (modelChoices && modelChoices.effortFor(action === 'review' ? 'review' : 'write', id, model))
+      || providers.workEffort(id, model, action, level),
     extraRunningProviders: () => swarmRouter.activeProviders(),
     // Every module step: the model and thinking level from its difficulty and task type (providers.levelForTask / effortForTask).
     // Only a /swarm request is also spread over other AIs when the planned one is busy or low (2026-12-16, the user).
