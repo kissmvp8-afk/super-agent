@@ -51,8 +51,10 @@ test('W-P0-1: confirming a research card without facts.first falls back to probl
   assert.equal(out.request, 'req-seed-1');
 });
 
-test('W-P0-2: finishing survey floor activates next research shell floor even when active ops floor coexists', () => {
-  const store = new FloorStore('/nonexistent/floors.json');
+test('W-P0-2: finishing survey floor activates next research shell floor even when active ops floor coexists', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-workflow-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new FloorStore(path.join(dir, 'floors.json'));
   store.save = () => {};
   store.data.projects['/proj'] = {
     floors: [
@@ -68,8 +70,10 @@ test('W-P0-2: finishing survey floor activates next research shell floor even wh
   assert.equal(store.floor('/proj', 'f-2').state, 'active');
 });
 
-test('W-P0-3: paper.evidence excludes ablation rounds from main experiments and keeps F-numbers stable with factMap', () => {
-  const fStore = new FloorStore('/nonexistent/floors2.json');
+test('W-P0-3: paper.evidence excludes ablation rounds from main experiments and keeps F-numbers stable with factMap', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-workflow-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fStore = new FloorStore(path.join(dir, 'floors.json'));
   fStore.data.projects['/proj'] = {
     floors: [
       { id: 'f-1', name: '研究层', template: 'research', state: 'done', requests: ['r1'], handoff: 'ok', package: {} },

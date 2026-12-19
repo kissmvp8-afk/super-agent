@@ -22,7 +22,10 @@ function results(state, cells) {
     const key = hash([state.folder, state.request, kind, kind === 'research' ? null : r.n, provider, model, content]);
     const cell = { kind: 'rating-' + kind, role: 'plan', difficulty: 'normal', provider, model };
     const counts = cells.counts(cell, 'accepted');
-    return [{ kind, label: labels[kind], provider, model, key, reason: reasons[kind], vote: cells.rating(key),
+    const review = kind === 'coder' ? r.review : kind === 'analysis' ? r.critique : null;
+    const first = review?.by && review.by !== 'app' && review.by !== provider ?
+      ({ ok: 'success', changes: 'failure' })[review.verdict] || 'unknown' : 'unknown';
+    return [{ kind, first, label: labels[kind], provider, model, key, reason: reasons[kind], vote: cells.rating(key),
       positive: counts.success, total: counts.success + counts.failure }];
   });
 }

@@ -1671,7 +1671,7 @@
     $('board-hint').textContent = team ? '点任务查看步骤、分工和交接' : '拖空白处移动 · 滚轮缩放 · 拖卡片摆放';
     boardFull.classList.toggle('show-team', team);
     if (team) void loadTeam();
-    else teamSeq++;
+    else { teamView?.stop(); teamSeq++; }
   }
   $('board-team')?.addEventListener('click', () => setBoardMode(true));
   $('board-notes')?.addEventListener('click', () => setBoardMode(false));
@@ -1685,7 +1685,7 @@
       host.replaceChildren(el('p', 'co-meta', '正在读取任务分工…'));
     }
     if (!teamView) teamView = window.Collaboration.mount(host, {
-      nameOf, open: id => { closeBoard(); void openById(id); },
+      nameOf, samples: api.modelSamples, open: id => { closeBoard(); void openById(id); },
       rate: async (request, key, vote) => {
         try { await api.rateResearch(request, key, vote); }
         catch (error) { showToast(plainError(error)); }
@@ -1709,6 +1709,7 @@
   function closeBoard() {
     if (!boardFull || boardFull.hidden) return;
     showTeam = false;
+    teamView?.stop();
     teamSeq++;
     fabSet(false);
     const done = () => {

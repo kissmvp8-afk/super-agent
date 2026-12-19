@@ -62,9 +62,9 @@ function checks(s, d) {
   return items;
 }
 
-function collaboration(f, raw, view, cells, key, now) {
+function collaboration(f, raw, view, cells, key, now, context = {}) {
   const s = raw.research, d = raw.document;
-  const plan = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine,
+  const plan = f.state === 'shell' ? null : floorSteps({ ...context, template: f.template, routine: f.routine,
     rooms: [raw], key: key && key + '\nroom:' + raw.id, now });
   const calls = (view.activity || []).map(a => ({
     provider: a.provider, model: a.model, startedAt: a.startedAt,
@@ -105,7 +105,8 @@ function collaboration(f, raw, view, cells, key, now) {
   const waiting = s?.status === 'waiting' && !s.ask && s.evidenceReview ? '等待文献回单，收到后核对证据'
     : s?.ask?.kind === 'transfer' ? '等待补单交付，再继续实验'
     : d?.waitingForTicket ? '等待其他楼层回单' : '';
-  return { plan, calls, work, waiting, review, search, order, debate, waitingSlot: Boolean(s?.waitingSlot && s.status !== 'stopped'), checks: checks(s, d), ratings: results(s, cells) };
+  const claims = require('./claim-links').claimLinks(d?.paper);
+  return { claims, plan, calls, work, waiting, review, search, order, debate, waitingSlot: Boolean(s?.waitingSlot && s.status !== 'stopped'), checks: checks(s, d), ratings: results(s, cells) };
 }
 
 module.exports = { collaboration };

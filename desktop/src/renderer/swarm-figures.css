@@ -1,0 +1,73 @@
+/* Match the existing floating project map. Keep the graphic legible at phone widths. */
+.wb-full.is-float .co-view, .wb-full.is-float .wb-modes {
+  --text: var(--wf-label); --panel: var(--wf-card); --ink-soft: var(--wf-label);
+  --soft: var(--wf-fill); --line: var(--wf-sep); --accent: #4445b4; --accent-text: white;
+  --sf-teal: #087b69; --muted: #606573; --pool-1: #1f66c0; --ok: var(--sf-teal);
+}
+@media (prefers-color-scheme: dark) {
+  .wb-full.is-float .co-view, .wb-full.is-float .wb-modes {
+    --accent: #acaafa; --accent-text: #1d1d1f; --sf-teal: #51d2b5; --muted: #afb2bd; --pool-1: #78b1ff;
+  }
+}
+.co-view .co-detail h2 { font-family: inherit; margin: 8px 0; }
+.co-view .co-lead { border-bottom: 0; padding: 8px 0; }
+.co-view .co-detail { padding-top: 16px; }
+.co-view .co-filters { padding-block: 8px; }
+.sf { min-width: 0; margin-block: 6px 20px; }
+.sf-tabs, .sf-bar { display: flex; gap: 6px; align-items: center; }
+.sf-tabs { padding: 4px; background: var(--soft); border-radius: var(--r-m); margin-bottom: 12px; }
+.sf-bar { flex-wrap: wrap; margin: 8px 0; }
+.sf-space { flex: 1; }
+.sf .sf-button { border: 1px solid var(--line); color: var(--ink-soft); font-size: var(--fs-xs); padding: 5px 10px;
+  background: var(--panel); border-radius: var(--r-s); }
+.sf .sf-button:hover { background: var(--soft); }
+.sf .sf-button[aria-pressed=true] { border-color: currentColor; color: var(--accent); font-weight: 600; }
+.sf-tabs .sf-button { display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1;
+  border: 0; font-size: var(--fs-s); background: transparent; padding: 7px 0; white-space: nowrap; }
+.sf-tabs .sf-button[aria-pressed=true] { background: var(--panel); box-shadow: var(--shadow-1); }
+.sf-scroll { overflow: auto; border: 1px solid var(--line); border-radius: var(--r-m);
+  background: radial-gradient(circle, color-mix(in srgb, var(--muted) 15%, transparent) .7px, transparent 1px) 0 0 / 15px 15px, color-mix(in srgb, var(--accent) 2%, var(--panel)); }
+.sf-chart { display: block; width: 100%; min-width: 585px; font-variant-numeric: tabular-nums; }
+.sf-chart text { font-family: inherit; font-size: var(--fs-xs); fill: var(--text); }
+.sf-chart .sf-sub { fill: var(--muted); }
+.sf-chart .sf-strong { font-weight: 600; font-size: var(--fs-s); }
+.sf-chart .sf-value { font-size: var(--fs-l); font-weight: 700; }
+.sf-chart .sf-colored { fill: currentColor; }
+.sf-chart .sf-index { fill: white; font-weight: 650; }
+.sf .sf-green { color: var(--sf-teal); }
+.sf .sf-blue { color: var(--pool-1); }
+.sf .sf-purple { color: var(--accent); }
+.sf .sf-red { color: var(--danger); }
+.sf .sf-gold { color: var(--gold); }
+.sf .sf-gray { color: var(--muted); }
+.sf-rule { stroke: var(--line); stroke-width: 1.5; }
+.sf-now { stroke: var(--accent); stroke-width: 1.5; }
+.sf-surface { fill: var(--panel); stroke: currentColor; stroke-opacity: .5; }
+.sf-chart [role=button] { cursor: pointer; }
+.sf-node[aria-pressed=true] rect, .sf-node:hover rect { stroke-width: 2; stroke-opacity: 1; fill: color-mix(in srgb, currentColor 6%, var(--panel)); }
+.sf-lane:hover rect:first-child { opacity: .13; }
+.sf-dot:hover { filter: brightness(1.12); }
+.sf-info { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 10px 14px; margin: 8px 0; font-size: var(--fs-s);
+  border-left: 3px solid var(--accent); border-radius: var(--r-xs); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+.sf-info b { color: var(--accent); }
+.sf-note { font-size: var(--fs-xs); color: var(--muted); margin: 6px 0; }
+.sf-cursor { min-width: 56px; flex: 1; accent-color: var(--accent); }
+.sf .sf-picker { width: 100%; min-width: 0; margin: 0 0 8px; color: var(--text); border: 1px solid var(--line); padding: 8px; font: inherit; background: var(--panel); border-radius: var(--r-s); }
+.sf-keys .sf-button[aria-pressed=true] { color: inherit; }
+.wb-full.is-float.show-team { height: min(1000px, calc(100vh - 110px)); }
+@media (max-width: 900px) {
+  .wb-full.is-float .wb-hint { display: none; }
+  .co-view { grid-template: auto minmax(100px, 25%) minmax(0, 1fr) / minmax(0, 1fr); }
+  .co-detail, .co-rooms { min-width: 0; padding-inline: 12px; }
+}
+@media (max-width: 600px) {
+  .wb-full.is-float { width: calc(100vw - 16px); right: 8px; }
+  .wb-full.is-float .wb-bar { flex-wrap: wrap; gap: 5px; padding: 6px 8px; }
+  .wb-full.is-float .wb-modes button { padding-inline: 7px; }
+  .sf-tabs .sf-button { flex-direction: column; gap: 3px; font-size: var(--fs-xs); }
+  .sf-tabs { gap: 0; }
+  .sf .sf-chart { min-width: 550px; }
+  .sf-bar { gap: 4px; }
+  .sf-bar .sf-button { padding: 4px 7px; }
+  .co-view .co-filter { padding: 4px 6px; }
+}

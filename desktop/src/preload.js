@@ -69,6 +69,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   routine: (floor,action) => ipcRenderer.invoke('floors:routine', floor,action),
   listFloors: detailed => ipcRenderer.invoke('floors:list', detailed === true),
   onBoardChanged: callback => ipcRenderer.on('board:changed', (_event, message) => callback(message)),
+  modelSamples: action => ipcRenderer.invoke('research:samples', String(action)),
   rateResearch: (request, key, vote) => ipcRenderer.invoke('research:rate', String(request), String(key), String(vote)),
   addFloors: (items, before = null) => ipcRenderer.invoke('floors:add', Array.isArray(items) ? items.slice(0, 12).map(i => ({ template: String(i.template || ''),
     name: i.name ? String(i.name) : undefined, goal: String(i.goal || '') })) : [], before),

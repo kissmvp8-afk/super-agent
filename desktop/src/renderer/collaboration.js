@@ -36,9 +36,10 @@
     b.addEventListener('click', click);
     return b;
   }
-  function mount(host, { nameOf, open, rate }) {
+  function mount(host, { nameOf, open, rate, samples }) {
     let folder, floors, threads, automatic, selected, filter = 'all', signature;
-    const who = a => [a.provider ? nameOf(a.provider) || a.provider : '本机', a.model].filter(Boolean).join(' · ');
+    const who = a => a.machine ? '训练机' : [a.provider ? nameOf(a.provider) || a.provider : '本机', a.model].filter(Boolean).join(' · ');
+    const figures = window.SwarmFigures.create({ who, open, samples });
     const badge = state => el('span', 'co-badge co-' + state, states[state]);
     function row(item) {
       const { title, state, room, steps, summary, calls } = item;
@@ -68,6 +69,7 @@
       const lead = el('div', 'co-lead');
       lead.append(badge(state), el('span', '', data.waiting || room.need?.words || (data.waitingSlot || calls.length || data.review?.status === 'running' ? summary : room.done ? room.summary || summary : plan?.lead || summary)));
       panel.append(lead);
+      figures.show(panel, item, floors);
       const section = text => panel.append(el('h3', '', text));
       const facts = (name, value, warn = false) => {
         const line = el('div', 'co-fact' + (warn ? ' co-warn' : ''));
@@ -169,6 +171,7 @@
             line.append(button('co-vote', label, a.key + vote, async () => {
               const buttons = line.querySelectorAll('button');
               buttons.forEach(b => { b.disabled = true; });
+              figures.refresh();
               try { await rate(room.id, a.key, a.vote === vote ? 'unknown' : vote); }
               finally { buttons.forEach(b => { b.disabled = false; }); }
             }, a.vote === vote));
@@ -217,12 +220,15 @@
         nav.append(el('h3', '', f.level + 'F   ' + f.name + ' · ' + rows.length), ...rows.map(row));
       }
       const panel = el('div', 'co-detail');
-      if (picked) detail(picked, panel);
-      else panel.append(el('p', 'co-meta', tasks.length ? '目前没有这类任务。选择「全部」查看其他进度。' : '创建课题或给楼层分配任务后，这里会显示每条任务的步骤和分工。'));
       const active = host.contains(document.activeElement) && document.activeElement.dataset.focus;
       const openIds = new Set([...host.querySelectorAll('details[open]')].map(n => n.dataset.thread));
       const y = host.querySelector('.co-rooms')?.scrollTop || 0, top = host.querySelector('.co-detail')?.scrollTop || 0;
       host.replaceChildren(bar, nav, panel);
+      if (picked) detail(picked, panel);
+      else {
+        figures.stop();
+        panel.append(el('p', 'co-meta', tasks.length ? '目前没有这类任务。选择「全部」查看其他进度。' : '创建课题或给楼层分配任务后，这里会显示每条任务的步骤和分工。'));
+      }
       nav.scrollTop = y;
       if (same) {
         for (const n of panel.querySelectorAll('details')) n.open = openIds.has(n.dataset.thread);
@@ -231,6 +237,7 @@
       if (active) [...host.querySelectorAll('[data-focus]')].find(n => n.dataset.focus === active)?.focus({ preventScroll: true });
     }
     return {
+      stop: figures.stop,
       update(project, levels, messages, personal) {
         if (project !== folder) { folder = project; filter = 'all'; selected = null; signature = null; host.replaceChildren(); }
         floors = levels; threads = messages; automatic = personal;

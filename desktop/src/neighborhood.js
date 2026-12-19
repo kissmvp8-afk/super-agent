@@ -46,7 +46,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       if (!officeExperts) return [room];
       const staff = occupants(f.template, view, record, planners.get(room.id));
       if (staff.gate) gate = staff.gate;
-      return [{ ...room, ...(board ? { collaboration: board(f, raw.at(-1), view, track, now) } : {}), state: roomState(room, view), ...(staff.team.length ? { team: staff.team } : {}) }];
+      return [{ ...room, state: roomState(room, view), ...(staff.team.length ? { team: staff.team } : {}) }];
     };
     const rooms = f.requests.flatMap(id => {
       const v = byId.get(id);
@@ -117,6 +117,9 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       if (v?.tuning) r.tuning = v.tuning;   // /model /effort /plan (request-tuning.js)
       if (v?.workerSteps?.length) r.workerSteps = v.workerSteps;
     }
+    if (board) rooms.forEach((room, i) => {
+      room.collaboration = board(f, raw[i], byId.get(room.id), track, now, { maxParallel, machineOf, throttled, adjustments });
+    });
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
       maxParallel, machineOf, throttled, adjustments, ...(track ? { key: track + '\n' + f.id, now } : {}) });
     let floorSwarm = steps?.swarmView ? { ...steps.swarmView, request: steps.request } : null;

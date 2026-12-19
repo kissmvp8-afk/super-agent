@@ -1648,7 +1648,7 @@ class Research extends FloorRuns {
             if (stepId) round.runs = { ...(round.runs && typeof round.runs === 'object' ? round.runs : {}), [stepId]: round.runInfo };
             this.save(state);
           }
-          return this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name},stage,
+          return this.runAI(pid,prompt,{activity:{folder:state.folder,request:state.request,step:s.id,name:s.name,round:round?.n,attempt},stage,
             purpose:path.basename(state.folder)+' · '+state.goal.slice(0,32)+' · '+s.name,mode,cwd,signal,model:usedModel,rootRequest,
             ...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{})})
             // A reading step (路线图、复核、结论、挑毛病) that hands back no marked report did not do the step: the next AI takes over, as on

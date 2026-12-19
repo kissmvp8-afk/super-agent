@@ -782,8 +782,14 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       }
       if (!pool.length) return record({ status: 'unavailable', venueId, reason: '没有另一家可用 AI 担任审稿人' });
       const modelOf = id => relay({ level: 'hard' }).modelFor(id) || null;
-      const ask = (by, prompt, name) => runAI(by, prompt, { mode: 'plan', model: modelOf(by), level: 'hard', secret: secretOf(by),
-        purpose: '整篇论文模拟审稿 · ' + name, activity: { folder, request, step: 'paper-review', name: '专家团整篇审稿 · ' + name } });
+      const assigned = new Map();
+      const ask = (by, prompt, name) => {
+        const attempt = (assigned.get(name) || 0) + 1;
+        assigned.set(name, attempt);
+        return runAI(by, prompt, { mode: 'plan', model: modelOf(by), level: 'hard', secret: secretOf(by),
+        purpose: '整篇论文模拟审稿 · ' + name, activity: { folder, request, step: 'paper-review', attempt,
+            seat: seats.findIndex(x => x.name === name), name: '专家团整篇审稿 · ' + name } });
+      };
       // the reviewing experts come in on the words of a review, so a public reviewer with 审稿 among its triggers takes its seat
       const goal = [s.goal, s.paper.title].filter(Boolean).join(' ');
       const { seats, editor: editorBrief } = panel.compose(reviewExperts(folder, request, goal, '论文 审稿 评审 预审'),
@@ -1345,7 +1351,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
             totalHits: null, status: event.state === 'done' ? 'searched' : 'failed' });
         }
       }
-      const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ goal: s.goal, queries: searchPlan.webQueries, signal,
+      const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: searchPlan.webQueries, signal,
         check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence,
         onEngine: e => webSearchUpdate(searchPlan.webQueries, e) }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
       aiSearch.catch(() => {});   // read below; a stop while the indexes are searched must not leave it unhandled
@@ -1444,7 +1450,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         collect: async plan => {
           onStage({ stage: 'find', followup: [...plan.queries, ...plan.webQueries], inquiry: { history } });
           const web = searchWithAIs && plan.webQueries.length
-            ? await searchWithAIs({ goal: s.goal, queries: plan.webQueries, signal, onEngine: e => webSearchUpdate(plan.webQueries, e),
+            ? await searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: plan.webQueries, signal, onEngine: e => webSearchUpdate(plan.webQueries, e),
               check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence })
               .catch(error => { if (signal.aborted) throw error; return { groups: [], items: [], tried: [] }; })
             : { groups: [], items: [], tried: [] };

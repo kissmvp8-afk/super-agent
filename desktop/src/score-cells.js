@@ -76,9 +76,9 @@ class Cells {
     const row = this.rows.get(observationId(['rating', key, 'result', 'plan']));
     return row && row.at >= this.now() - DAYS ? row.accepted : 'unknown';
   }
-  setRating({ key, kind, provider, model }, vote) {
+  setRating({ key, kind, provider, model, first = 'unknown' }, vote) {
     this.observe('rating', key, [{ folder: 'result', score_kind: 'rating-' + kind, difficulty: 'normal',
-      performance: [{ provider, model, role: 'plan', version: 1, first: 'unknown', accepted: vote }] }]);
+      performance: [{ provider, model, role: 'plan', version: 1, first, accepted: vote }] }]);
   }
   observe(folder, request, modules, classify) {
     if (!this.available) return;

@@ -120,7 +120,7 @@ async function search({ goal, queries = [], engines = [], signal = null, check =
       const out = await e.run(prompt, signal);
       const leads = parseSources(out?.output ?? out?.tail ?? '');
       tried.push({ by: e.id, name: NAMES[e.id], count: leads.length, ...(leads.length ? {} : { error: '没有交回可用的网址' }) });
-      onEngine({ by: e.id, name: NAMES[e.id], state: 'done', count: leads.length, model: out?.model || null });
+      onEngine({ by: e.id, name: NAMES[e.id], state: 'done', count: leads.length, model: out?.actualModel || out?.model || null });
       return { by: e.id, leads };
     } catch (error) {
       if (signal?.aborted || error?.name === 'AbortError') throw error;
