@@ -942,7 +942,9 @@ read answer
     await delivered.getByText('一个记录每天花销的小工具，能按月份看总数。').waitFor();
     // 做完能直接用: one button opens it; a file to double-click next time is in the project folder
     await delivered.getByRole('button', { name: '打开网页' }).waitFor();
-    await delivered.getByText('以后不开这个软件，也可以双击项目文件夹里的「打开记账小工具.sh」。').waitFor();
+    // the launcher for this system (launch.js): a .command that `open`s the page on macOS, a .sh with xdg-open elsewhere
+    const launcher = process.platform === 'darwin' ? { file: '打开记账小工具.command', opens: /open "index\.html"/ } : { file: '打开记账小工具.sh', opens: /xdg-open "index\.html"/ };
+    await delivered.getByText('以后不开这个软件，也可以双击项目文件夹里的「' + launcher.file + '」。').waitFor();
     // 花了多少: what each AI did for this request
     await delivered.locator('.cost-list li', { hasText: 'Claude' }).getByText(/^写了 \d+ 次/).waitFor();
     await delivered.locator('.cost-list li', { hasText: 'ChatGPT（Codex）' }).getByText(/检查了 \d+ 次/).waitFor();
@@ -985,7 +987,7 @@ read answer
     assert.equal((runs.match(/角色「前端设计师」来做/g) || []).length, 2, 'only module 3 has the role, only for writing (written twice: the user sent it back once)');
     assert.ok(!runs.match(/claude cwd:.*记账小工具/), 'no AI ever ran in the project folder');
     assert.ok(!runs.match(/argv:.*记一笔账/), 'nothing from the outline is on a command line');
-    assert.match(fs.readFileSync(path.join(project, '打开记账小工具.sh'), 'utf8'), /xdg-open "index\.html"/);
+    assert.match(fs.readFileSync(path.join(project, launcher.file), 'utf8'), launcher.opens);
 
     // 8a. 说一句话就能改: one sentence after delivery; the app finds the module and the AI that wrote it, only that module is redone
     const tweakInput = delivered.locator('.tweak input');
