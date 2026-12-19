@@ -1479,12 +1479,16 @@ read answer
     console.error('console:', consoleLines.join('\n'));
     if (page) console.error('page text:', await bounded(page.evaluate(() => document.body.innerText), '(no answer from the page)'));
     console.error('pages:', app.windows().map(w => w.url()));
-    console.error('windows:', await bounded(app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => ({ title: w.getTitle(),
-      url: w.webContents.getURL(), visible: w.isVisible(), loading: w.webContents.isLoading(), crashed: w.webContents.isCrashed() }))), '(no answer from the main process)'));
+    const windows = await bounded(app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => ({ title: w.getTitle(),
+      url: w.webContents.getURL(), visible: w.isVisible(), loading: w.webContents.isLoading(), crashed: w.webContents.isCrashed() }))), '(no answer from the main process)');
+    console.error('windows:', windows);
     console.error('early dialogs:', await bounded(app.evaluate(() => globalThis.__early), null));
     console.error('main process output:\n' + mainOutput);
+    try { console.error('AI programs, last calls:\n' + fs.readFileSync(plannerLog, 'utf8').slice(-6000)); } catch {}
+    try { console.error('failed AI runs:', JSON.stringify(JSON.parse(fs.readFileSync(path.join(userData, 'usage.json'), 'utf8')).filter(r => !r.ok).slice(-5), null, 1).slice(0, 8000)); } catch {}
+    try { const logs = path.join(userData, 'logs'); for (const f of fs.readdirSync(logs)) console.error('log ' + f + ':\n' + fs.readFileSync(path.join(logs, f), 'utf8').slice(-4000)); } catch {}
     // A main process that no longer answers: what its main thread is doing (macOS `sample`), so the CI log says where it is stuck.
-    if (process.platform === 'darwin') {
+    if (process.platform === 'darwin' && typeof windows === 'string') {
       try {
         const out = execFileSync('/usr/bin/sample', [String(app.process().pid), '1', '-mayDie'], { timeout: 120000, maxBuffer: 64 << 20 }).toString();
         console.error('main thread:\n' + out.split('\n').filter(l => !/^\s*$/.test(l)).slice(0, 220).join('\n'));
