@@ -1083,10 +1083,11 @@ read answer
       ['me', 'ai', 'me', 'ai'], 'each answer follows its own question');
     await page.locator('#assistant-input').fill('加一个深色模式');
     await page.locator('#assistant-input').press('Enter');
-    const where = page.locator('#assistant-thread .assistant-turn.ai', { hasText: '这是给「记账小工具」加的吧？' });
-    await where.locator('.assistant-picks .chip', { hasText: '记账小工具' }).waitFor();
-    // Gemini is not connected here, and Claude's quota is nearly used up: ChatGPT stands in
-    await where.locator('.assistant-from', { hasText: '小区总管 · ChatGPT' }).waitFor();
+    // 认准了是哪个项目就直接交给它的总管（2026-12-18，phone.js surely/handTo，电脑首页同一套），不再出「放进哪个项目」的按钮
+    const where = page.locator('#assistant-thread .assistant-turn.ai', { hasText: '听出来是「记账小工具」的事，已交给它的总管' });
+    await where.locator('.assistant-handed', { hasText: '已交给「记账小工具」的总管' }).waitFor();
+    await where.locator('.assistant-from', { hasText: '「记账小工具」的总管' }).waitFor();
+    assert.equal(await where.locator('.assistant-picks .chip').count(), 0, 'no "which project" buttons once the project is clear');
     await shot('9e-assistant.png');
     await page.locator('#assistant-clear').click();
     await page.locator('#assistant-hints').waitFor();
