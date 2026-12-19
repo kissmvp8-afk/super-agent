@@ -209,7 +209,7 @@
     for (const [id, name] of [['tab-chat', 'chat'], ['tab-board', 'board']]) $(id).setAttribute('aria-selected', String(tab === name));
     const chat = $('chat-view'), board = $('board-view');
     const into = tab === 'board' ? board : chat, out = tab === 'board' ? chat : board;
-    ask.placeholder = tab === 'board' && boardProject() ? '跟「' + boardProject().name + '」的总管说想改哪里' : '问问各个项目做到哪了，或者说想改哪里';
+    ask.placeholder = tab === 'board' && boardProject() ? '跟「' + boardProject().name + '」的总管说' : '问进度，或说想改哪里';
     if (was === tab || quiet || calm()) {
       into.hidden = false; out.hidden = true;
       if (tab === 'board') drawBoard();
@@ -255,6 +255,7 @@
   const ask = $('ask');
   let chat = store.get('assistant', []);
   let thinking = false;
+  let launch = null;   // where the words you are sending are on screen, until the next drawing of the chat flies them up (sendFlight)
   const drawnTurns = new Map();   // turn id -> its node, so a redraw keeps what is already on the page (and its pictures still)
   function saveChat() { chat = chat.slice(-40); store.set('assistant', chat); }
   function drawChat() {
@@ -274,21 +275,65 @@
       nodes.push(n);
     }
     for (const k of [...drawnTurns.keys()]) if (!keep.has(k)) drawnTurns.delete(k);
-    if (thinking) nodes.push(doingTurn());
-    const list = $('chat');
-    const before = list.childElementCount;
+    let doingNode = null;
+    if (thinking) { doingNode = doingTurn(); nodes.push(doingNode); }
+    const list = $('chat'), view = $('chat-view');
+    const before = list.childElementCount, oldTop = view.scrollTop;
     list.replaceChildren(...nodes);
+    const sent = list.querySelector('[data-fresh="me"]');
+    if (sent) {   // what you just said: it flies up out of the box into its place (sendFlight)
+      delete sent.dataset.fresh;
+      if (!calm() && launch) { sendFlight(sent, launch, oldTop, doingNode); launch = null; return; }
+      view.scrollTo({ top: view.scrollHeight, behavior: 'instant' });
+      return;
+    }
+    launch = null;
     if (on && list.childElementCount !== before) requestAnimationFrame(() => {
       // an answer drawn as pictures is read from its top (the question just above it); anything else from the bottom
-      const last = list.lastElementChild, view = $('chat-view');
+      const last = list.lastElementChild;
       const top = last && last.querySelector('.rb') && !thinking ? Math.max(0, last.offsetTop - 70) : view.scrollHeight;
       view.scrollTo({ top, behavior: calm() ? 'instant' : 'smooth' });
     });
   }
+  // 发出去的那一下（2026-12-19 用户：「消息发出时的动效一定要做好」）。像 iMessage：你打的字不是消失再在上面出现，而是同一句话从输入框里
+  // 升起来，一路长出暖棕色的气泡，落到对话的最底下，带一点弹性停住；前面的对话同时被它顶上去（同一条弹簧，一起动）；总管的灰卡片
+  // 晚一拍从下面浮出来，说明它接住了。只动 transform、opacity 和颜色（愚公动效规则：只动 transform 与 opacity，入场减速、可被打断）。
+  // from: where the words were on screen (the box's text, or the suggestion you tapped)
+  function sendFlight(turn, from, oldTop, doingNode) {
+    const view = $('chat-view'), b = turn.querySelector('.me');
+    view.scrollTop = view.scrollHeight;
+    const shift = view.scrollTop - oldTop;
+    const ms = Motion.ms('slow', 1.5);
+    if (shift > 0) for (const n of $('chat').children) {   // the conversation is pushed up by the new line, on the same spring
+      if (n === turn || n === doingNode) continue;
+      n.animate([{ transform: 'translateY(' + shift + 'px)' }, { transform: 'none' }], { duration: ms, easing: SPRING });
+    }
+    const to = b.getBoundingClientRect(), cs = getComputedStyle(b);
+    const pad = parseFloat(cs.paddingLeft) || 18;
+    const dx = Math.round(from.x - pad - to.left), dy = Math.round(from.y + from.h / 2 - (to.top + to.height / 2));
+    b.style.position = 'relative'; b.style.zIndex = '6';   // over the box while it leaves it
+    const flight = b.animate([
+      { transform: 'translate(' + dx + 'px, ' + dy + 'px) scale(.98)', backgroundColor: 'transparent', color: from.color, boxShadow: '0 0 0 0 transparent' },
+      { backgroundColor: cs.backgroundColor, color: cs.color, offset: .32 },
+      { transform: 'none', backgroundColor: cs.backgroundColor, color: cs.color },
+    ], { duration: ms, easing: SPRING });
+    flight.finished.then(() => { b.style.position = b.style.zIndex = ''; }, () => { b.style.position = b.style.zIndex = ''; });
+    if (doingNode) doingNode.animate([{ opacity: 0, transform: 'translateY(16px) scale(.96)' }, { opacity: 1, transform: 'none' }],
+      { duration: Motion.ms('slow', 1.2), delay: Math.round(ms * .45), easing: SPRING, fill: 'backwards' });
+    // the send button: pressed in, the arrow shoots up and comes back as the button goes quiet
+    const arrow = $('send').querySelector('svg');
+    arrow.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(-14px)', opacity: 0, offset: .4 }, { transform: 'translateY(10px)', opacity: 0, offset: .41 }, { transform: 'none', opacity: 1 }],
+      { duration: Motion.ms('slow', 1.3), easing: EASE_OUT });
+  }
+  function launchFrom(node, padLeft) {
+    const r = node.getBoundingClientRect(), cs = getComputedStyle(node);
+    launch = { x: r.left + (padLeft ?? (parseFloat(cs.paddingLeft) || 0)), y: r.top, h: r.height, color: cs.color };
+  }
   function chatTurn(m, fresh) {
     const turn = el('div', 'turn');
     turn.dataset.id = m.id;
-    if (m.role === 'me') { turn.append(el('div', 'me', m.text)); if (fresh && !calm()) bubbleIn(turn, true); return turn; }
+    if (m.role === 'me') { turn.append(el('div', 'me', m.text)); if (fresh) turn.dataset.fresh = 'me'; return turn; }
+    if (m.forwarded) turn.append(handedLine(m.forwarded));   // 已发送给谁：在你那句话和回答之间
     const ai = el('div', 'ai');
     if (m.from) ai.append(el('div', 'from', '「' + m.from + '」的总管'));
     else if (m.by) ai.append(el('div', 'from', '小区总管 · ' + m.by));
@@ -302,14 +347,9 @@
         const rest = el('div', 'textver-body');
         for (const line of lines.slice(1)) rest.append(el('p', null, line));
         more.replaceWith(rest);
-        if (!calm()) rest.animate([{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }], { duration: Motion.ms('base'), easing: EASE_OUT });
+        if (!calm()) rest.animate([{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }], { duration: MORPH_MS, easing: EASE_OUT });
       });
       ai.append(more);
-    }
-    if (m.forwarded) {   // 交给了谁：一颗小签，点了去那个项目的白板
-      const f = button('handed', '', () => openBoardAt(m.forwarded.project, null));
-      f.append(el('span', 'handed-arrow', '→'), el('b', null, m.forwarded.name + ' 的总管'), ...(m.forwarded.floorName ? [el('span', null, m.forwarded.floorName)] : []));
-      ai.append(f);
     }
     if (m.seed) ai.append(seedCard(m));
     turn.append(ai);
@@ -335,14 +375,27 @@
     if (fresh && !calm()) bubbleIn(turn);
     return turn;
   }
+  // 已发送给 记账小工具 · 1 楼 · 开发层 ›（2026-12-19 用户照截图要的）：纸飞机、项目名加粗，点一下去那个项目的白板（那一层）
+  const PLANE = 'M21 3 10.2 13.8M21 3l-6.6 18-4.2-7.2L3 9.6z', CHEV = 'm9 6 6 6-6 6';
+  function icon(d, cls) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+    if (cls) svg.setAttribute('class', cls);
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d); svg.append(path);
+    return svg;
+  }
+  function handedLine(f) {
+    const b = button('handed', '', () => openBoardAt(f.project, f.floor || null));
+    b.append(icon(PLANE), el('span', null, '已发送给'), el('b', null, f.name + (f.floorName ? ' · ' + f.floorName : '')), icon(CHEV, 'chev'));
+    return b;
+  }
   // a new line: yours grows out of the box you typed it in (from its bottom right corner, like iMessage), the answer rises in
-  function bubbleIn(turn, mine = false) {
+  // the answer: it takes the place of the grey 「正在…」 card and settles in from just below it
+  function bubbleIn(turn) {
     requestAnimationFrame(() => {
-      if (!mine) return turn.animate([{ opacity: 0, transform: 'translateY(10px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: MORPH_MS, easing: EASE_OUT });
-      const b = turn.querySelector('.me'), box = $('composer').getBoundingClientRect(), at = b.getBoundingClientRect();
-      const lift = Math.max(0, Math.min(160, box.top - at.bottom + 12));
-      b.style.transformOrigin = '100% 100%';
-      b.animate([{ opacity: 0, transform: 'translateY(' + lift + 'px) scale(.72)' }, { opacity: 1, offset: .35 }, { opacity: 1, transform: 'none' }], { duration: Motion.ms('slow'), easing: SPRING });
+      for (const n of turn.children) n.style.transformOrigin = '0 0';
+      turn.animate([{ opacity: 0, transform: 'translateY(12px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: Motion.ms('slow', 1.2), easing: SPRING });
     });
   }
   // the seed of a new project (the computer's first page has the same card): what it is, and the one decision
@@ -389,13 +442,14 @@
     return turn;
   }
   function doingStart() {
+    $('app').classList.add('working');
     doingNow = { words: '正在理解你的意思', who: '', start: Date.now() };
     doingNow.rec = window.WorkSteps.record(doingNow.start);   // 每一步做完打勾留着（work-steps.js，2026-12-18 用户选「改成步骤清单」）
     doingNow.rec.add(doingNow.words, doingNow.start);
     clearInterval(doingClock);
     doingClock = setInterval(() => { for (const t of document.querySelectorAll('.doing-time')) t.textContent = doingTime(); }, 1000);
   }
-  function doingEnd() { doingNow = null; clearInterval(doingClock); doingClock = null; }
+  function doingEnd() { $('app').classList.remove('working'); doingNow = null; clearInterval(doingClock); doingClock = null; }
   let draftFrame = null;
   function draftPace() {   // 总管边写边显示：它正在说的话一个字一个字打出来，落后得越多打得越快
     draftFrame = null;
@@ -468,12 +522,13 @@
     chat = []; drawnTurns.clear(); saveChat(); drawChat();
     if (tab !== 'chat') setTab('chat');
   });
-  $('chat-empty').addEventListener('click', e => { const b = e.target.closest('[data-say]'); if (b) askAssistant(b.dataset.say); });
+  $('chat-empty').addEventListener('click', e => { const b = e.target.closest('[data-say]'); if (b) { if (!thinking) launchFrom(b); askAssistant(b.dataset.say); } });
 
   // the box: 聊天 asks the 小区总管; on the 白板 the words go to the project on show
   function sendBox() {
     const text = ask.value.trim();
     if (!text || thinking) return;
+    launchFrom(ask, 0);
     ask.value = '';
     grow();
     const p = tab === 'board' ? boardProject() : null;
@@ -497,11 +552,15 @@
     const seal = $('decide-seal');
     seal.hidden = !n;
     seal.setAttribute('aria-label', n ? '有 ' + n + ' 件事等你拿主意' : '');
-    if (n) seal.replaceChildren(el('span', 'seal-dot'), el('span', 'seal-n', String(n)));
-    if (n > sealCount && !calm()) seal.animate([{ scale: .6, opacity: 0 }, { scale: 1.12, opacity: 1, offset: .6 }, { scale: 1, opacity: 1 }], { duration: Motion.ms('slow'), easing: EASE_OUT });
+    if (n) seal.querySelector('.seal-n').textContent = String(n);
+    if (n > sealCount && !calm()) {   // a new one: the round button arrives (or its count jumps), the badge pops after it
+      if (!sealCount) seal.animate([{ scale: .5, opacity: 0 }, { scale: 1, opacity: 1 }], { duration: Motion.ms('slow'), easing: SPRING });
+      seal.querySelector('.seal-n').animate([{ scale: .3 }, { scale: 1.25, offset: .55 }, { scale: 1 }], { duration: Motion.ms('slow'), delay: sealCount ? 0 : 120, easing: EASE_OUT, fill: 'backwards' });
+    }
     sealCount = n;
   }
   $('decide-seal').addEventListener('click', () => openDecide(null));
+  $('link').addEventListener('click', () => toast($('link').querySelector('span').textContent));   // the orb: its colour says it, a tap says it in words
   let decideOpen = false, decideFocus = null;
   const answering = new Map();   // card id -> { choice, reason } while a reason is being written
   function openDecide(id) {
@@ -701,7 +760,7 @@
     if (!dir) dir = list.findIndex(p => p.id === id) > list.indexOf(from) ? 1 : -1;
     boardAt = id;
     store.set('boardAt', boardAt);
-    if (tab === 'board') ask.placeholder = '跟「' + boardProject().name + '」的总管说想改哪里';
+    if (tab === 'board') ask.placeholder = '跟「' + boardProject().name + '」的总管说';
     const host = $('board-stage');
     if (calm()) { drawBoard(); return; }
     // from wherever the finger left it (a swipe), at the speed it was going

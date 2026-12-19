@@ -686,7 +686,7 @@ test('the project assistant: a project named goes to its coordinator; a question
   try {
     const token = await t.pair();
     const named = await t.call('POST', '/api/assistant', { token, body: { text: '记账怎么样了' } });
-    assert.deepEqual(named.json, { reply: '大纲等你确认。', from: '记账', links: [{ project: projectId(folder), request: null, name: '记账', words: '打开这个项目', text: '' }], choices: [] });
+    assert.deepEqual(named.json, { reply: '大纲等你确认。', from: '记账', forwarded: { project: projectId(folder), name: '记账' }, links: [{ project: projectId(folder), request: null, name: '记账', words: '打开这个项目', text: '' }], choices: [] });
     assert.deepEqual(sent, [['记账怎么样了', folder]]);
     const all = await t.call('POST', '/api/assistant', { token, body: { text: '现在进度如何？' } });
     assert.equal(all.json.links[0].request, 'r1');

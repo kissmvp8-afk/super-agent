@@ -124,7 +124,7 @@ test('a change for a project the assistant is sure about goes straight to that p
   const wid = projectId(water.folder);
   const out = await askAssistant(actions({ reply: '这是喝水项目的事', choices: [{ project: wid, name: '喝水' }] }, sent), { text: '喝水那个表单的按钮改得不对，换回原来的蓝色' });
   assert.deepEqual(sent, [{ text: '喝水那个表单的按钮改得不对，换回原来的蓝色', folder: water.folder }]);
-  assert.deepEqual(out.forwarded, { project: wid, name: '喝水', floorName: '1 楼 · 开发层' });
+  assert.deepEqual(out.forwarded, { project: wid, name: '喝水', floorName: '1 楼 · 开发层', auto: true });
   assert.match(out.reply, /已交给它的总管，放在「1 楼 · 开发层」去做/);
   assert.equal(out.choices.length, 0);
 });

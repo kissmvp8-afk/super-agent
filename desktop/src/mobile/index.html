@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f0f0f" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Super Agent">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -34,18 +34,12 @@
 
   <!-- 2026-12-18 用户：手机只留两样：聊天（小区总管汇报所有项目、转话给项目总管）和白板（一个项目一张蛛网，左右滑换） -->
   <div id="app" class="app" hidden>
+    <!-- 2026-12-19 用户给了一张截图当标准：顶上几颗浮在内容上的玻璃圆钮，底部一条胶囊导航加一颗圆钮（选了「改成底部浮动导航」） -->
     <header class="bar">
-      <div class="link" id="link"><i></i><span>正在连接电脑…</span></div>
-      <nav class="seg" role="tablist" aria-label="切换">
-        <span class="seg-thumb" aria-hidden="true"></span>
-        <button id="tab-chat" class="seg-btn" type="button" role="tab" aria-selected="true" aria-controls="chat-view">聊天</button>
-        <button id="tab-board" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="board-view">白板</button>
-      </nav>
-      <!-- 2026-12-18 用户选「收进顶栏的小图标」：等你拿主意是一枚带数字的印章，通知只第一次在聊天里问一下，之后是一个铃铛 -->
+      <button id="new-chat" class="glass circ" type="button" aria-label="新的对话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h11M4 17h7"/></svg></button>
+      <div class="link glass circ orb-btn" id="link" role="status"><i class="orb" aria-hidden="true"></i><span class="sr">正在连接电脑…</span></div>
       <div class="bar-end">
-        <button id="notify-bell" class="round small" type="button" aria-label="有事等你时通知我" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg></button>
-        <button id="decide-seal" class="seal" type="button" hidden></button>
-        <button id="new-chat" class="round small" type="button" aria-label="新的对话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button id="notify-bell" class="glass circ" type="button" aria-label="有事等你时通知我" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg></button>
       </div>
     </header>
 
@@ -84,12 +78,23 @@
       </div>
     </section>
 
-    <form id="composer" class="composer" autocomplete="off">
-      <div class="box">
-        <textarea id="ask" rows="1" maxlength="4000" placeholder="问问各个项目做到哪了，或者说想改哪里" aria-label="跟小区总管说"></textarea>
-        <button id="send" class="send" type="submit" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
-      </div>
-    </form>
+    <div class="bottom">
+      <form id="composer" class="composer" autocomplete="off">
+        <div class="box">
+          <textarea id="ask" rows="1" maxlength="4000" placeholder="问进度，或说想改哪里" aria-label="跟小区总管说"></textarea>
+          <button id="send" class="send" type="submit" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
+        </div>
+      </form>
+      <nav class="dock" aria-label="切换">
+        <div class="tabs glass" role="tablist">
+          <span class="tab-thumb" aria-hidden="true"></span>
+          <button id="tab-chat" class="seg-btn" type="button" role="tab" aria-selected="true" aria-controls="chat-view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4c4.7 0 8 2.9 8 6.6s-3.3 6.6-8 6.6c-.9 0-1.8-.1-2.6-.3L5 19l1-3.4C4.8 14.4 4 12.6 4 10.6 4 6.9 7.3 4 12 4z"/></svg><span class="sr">聊天</span></button>
+          <button id="tab-board" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="board-view"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.4"/><circle cx="12" cy="12" r="8"/><path d="M12 4v5.6M12 14.4V20M4 12h5.6M14.4 12H20"/></svg><span class="sr">白板</span></button>
+        </div>
+        <!-- 等你拿主意：一颗圆钮，橙色数字角标，点开是决定卡片 -->
+        <button id="decide-seal" class="glass circ seal" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20.5 12 12 20.5 3.5 12z"/><path d="m8.6 12 2.3 2.3 4.5-4.6"/></svg><span class="seal-n"></span></button>
+      </nav>
+    </div>
   </div>
 
   <!-- 等你拿主意：一张张决定卡片（选项、每项后果、推荐和理由），从底下升上来 -->

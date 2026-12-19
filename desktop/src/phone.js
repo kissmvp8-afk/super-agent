@@ -506,18 +506,19 @@ function surely(answer, text) {
   return typeof answer.choices[0].project === 'string' ? answer.choices[0].project : null;
 }
 // The words go to project p's coordinator (it decides which floor does it). auto: the 小区总管 recognised the project by itself, so
-// the reply says so (「交给了谁」), with the floor the coordinator put the new request on.
+// the reply says so (「交给了谁」), with the floor the coordinator put the new request on. forwarded (always, 2026-12-19 用户要截图里那行
+// 「已发送给 某项目 ›」): where it went, for that line above the answer.
 async function handTo(a, p, text, auto) {
   const told = auto ? '听出来是「' + p.name + '」的事，已交给它的总管' : '';
   const noted = (made, floorName) => ({ reply: (told || '记下了，交给「' + p.name + '」的总管') + (floorName ? '，放在「' + floorName + '」去做。' : '去规划。'),
-    made: made.id, choices: [], ...(auto ? { forwarded: { project: p.id, name: p.name, ...(floorName ? { floorName } : {}) } } : {}),
+    made: made.id, choices: [], forwarded: { project: p.id, name: p.name, ...(floorName ? { floorName } : {}), ...(auto ? { auto: true } : {}) },
     links: [{ project: p.id, folder: p.folder, request: made.id, name: p.name, words: made.words, text: made.text.slice(0, 40) }] });
   if (typeof a.sendCoordinator !== 'function') return noted(requestView(await a.submitRequest(text, p.folder)), null);
   doing.say('正在交给「' + p.name + '」的总管');
   const res = await a.sendCoordinator(text, p.folder);
   if (res.created) return noted(requestView(res.created), typeof res.floorName === 'string' ? res.floorName.slice(0, 40) : null);
   const said = String(res.reply || '').slice(0, 1000);
-  return { reply: told ? told + '。它说：' + said : said, from: p.name, choices: [], ...(auto ? { forwarded: { project: p.id, name: p.name } } : {}),
+  return { reply: told ? told + '。它说：' + said : said, from: p.name, choices: [], forwarded: { project: p.id, name: p.name, ...(auto ? { auto: true } : {}) },
     links: [{ project: p.id, folder: p.folder, request: null, name: p.name, words: '打开这个项目', text: '' }] };
 }
 

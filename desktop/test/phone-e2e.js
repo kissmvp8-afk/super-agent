@@ -136,9 +136,19 @@ async function main() {
 
       // say what to change: the 小区总管 recognises the project and hands it to that project's 总管, saying to whom
       await page.fill('#ask', '记账小工具的保存按钮颜色改错了，换回原来的蓝色');
+      // SLOWMO=<rate>: the send is filmed slowed down (VIDEO), to look at the flight out of the box
+      const slow = Number(process.env.SLOWMO) || 0;
+      if (slow) {   // every script animation from here on runs 1/SLOWMO times longer
+        await page.waitForTimeout(600);
+        await page.evaluate(k => { const own = Element.prototype.animate; window.__slowOwn = own;
+          Element.prototype.animate = function (f, o) { const t = typeof o === 'number' ? { duration: o } : { ...(o || {}) }; t.duration = (Number(t.duration) || 0) / k; t.delay = (Number(t.delay) || 0) / k; return own.call(this, f, t); }; }, slow);
+      }
       await page.click('#send');
+      // the line flies up out of the box: while it does, it is lifted over the box
+      assert.equal(await page.locator('#chat .me').last().evaluate(n => n.getAnimations().length > 0), true);
+      if (slow) { await page.waitForTimeout(4500); await page.evaluate(() => { Element.prototype.animate = window.__slowOwn; }); }
       await page.locator('#chat .handed').waitFor();
-      assert.match(await page.locator('#chat .handed').innerText(), /记账小工具 的总管[\s\S]*1 楼 · 开发层/);
+      assert.match(await page.locator('#chat .handed').innerText(), /已发送给[\s\S]*记账小工具 · 1 楼 · 开发层/);
       assert.deepEqual(app.log.filter(l => l[0] === 'coordinator'), [['coordinator', '记账小工具的保存按钮颜色改错了，换回原来的蓝色', LEDGER]]);
       await snap('2-handed');
 
@@ -187,7 +197,7 @@ async function main() {
       await page.click('#board-prev');
       await page.waitForFunction(was => document.querySelector('#board-name').textContent === was, first);
       // the board tab keeps the box: what is said there goes to the project on show
-      assert.match(await page.getAttribute('#ask', 'placeholder'), /总管说想改哪里/);
+      assert.match(await page.getAttribute('#ask', 'placeholder'), /的总管说/);
       await page.click('#tab-chat');
       await page.locator('#chat-view:not([hidden])').waitFor();
       assert.deepEqual(errors, []);
