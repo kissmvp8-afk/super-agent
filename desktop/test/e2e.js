@@ -1473,6 +1473,10 @@ read answer
     if (shots && page) await bounded(page.screenshot({ path: path.join(shots, 'failure.png') }), null);
     console.error('console:', consoleLines.join('\n'));
     if (page) console.error('page text:', await bounded(page.evaluate(() => document.body.innerText), '(no answer from the page)'));
+    console.error('pages:', app.windows().map(w => w.url()));
+    console.error('windows:', await bounded(app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => ({ title: w.getTitle(),
+      url: w.webContents.getURL(), visible: w.isVisible(), loading: w.webContents.isLoading(), crashed: w.webContents.isCrashed() }))), '(no answer from the main process)'));
+    console.error('early dialogs:', await bounded(app.evaluate(() => globalThis.__early), null));
     await bounded(app.close(), null);
     try { app.process().kill('SIGKILL'); } catch {}
     process.exit(1);
