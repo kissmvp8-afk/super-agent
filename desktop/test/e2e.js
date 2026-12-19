@@ -252,6 +252,9 @@ read answer
     },
   });
   const consoleLines = [];
+  // what the main process itself prints (a crash, a warning), shown only if the walk fails
+  let mainOutput = '';
+  for (const stream of [app.process().stdout, app.process().stderr]) stream?.on('data', chunk => { mainOutput = (mainOutput + chunk).slice(-8000); });
   let keyStored = false;
   try {
     // The vendors' usage endpoints, answered here: what was asked and with which sign-in is kept for the checks below.
@@ -1477,10 +1480,11 @@ read answer
     console.error('windows:', await bounded(app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => ({ title: w.getTitle(),
       url: w.webContents.getURL(), visible: w.isVisible(), loading: w.webContents.isLoading(), crashed: w.webContents.isCrashed() }))), '(no answer from the main process)'));
     console.error('early dialogs:', await bounded(app.evaluate(() => globalThis.__early), null));
+    console.error('main process output:\n' + mainOutput);
     // A main process that no longer answers: what its main thread is doing (macOS `sample`), so the CI log says where it is stuck.
     if (process.platform === 'darwin') {
       try {
-        const out = execFileSync('/usr/bin/sample', [String(app.process().pid), '2', '-mayDie'], { timeout: 20000, maxBuffer: 64 << 20 }).toString();
+        const out = execFileSync('/usr/bin/sample', [String(app.process().pid), '1', '-mayDie'], { timeout: 120000, maxBuffer: 64 << 20 }).toString();
         console.error('main thread:\n' + out.split('\n').filter(l => !/^\s*$/.test(l)).slice(0, 220).join('\n'));
       } catch (e) { console.error('sample failed:', e.message, String(e.stdout || '').slice(0, 20000)); }
     }
