@@ -208,9 +208,9 @@ async function main() {
     await positive.click();
     await team.locator('.co-vote[aria-pressed=true]').waitFor();
     await team.getByRole('button', { name: '模型体验', exact: true }).click();
-    await team.locator('.sf-info', { hasText: '1 / 1 次满意' }).waitFor();
+    await team.locator('.sw-info', { hasText: '1 / 1 次满意' }).waitFor();
     await team.getByRole('button', { name: '执行回放', exact: true }).click();
-    await team.locator('.sf-lane').first().waitFor();
+    await team.locator('.sw-lane').first().waitFor();
     await team.getByRole('button', { name: '任务关系', exact: true }).click();
     await positive.click();
     await team.locator('.co-vote[aria-pressed=true]').waitFor({ state: 'detached' });

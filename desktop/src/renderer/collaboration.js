@@ -37,16 +37,24 @@
     return b;
   }
   function mount(host, { nameOf, open, rate, samples }) {
-    let folder, floors, threads, automatic, selected, filter = 'all', signature;
+    let folder, floors, threads, automatic, selected, filter = 'all', signature, shown, pillAt;
+    const folds = new Set();
+    const calm = () => typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches;
     const who = a => a.machine ? '训练机' : [a.provider ? nameOf(a.provider) || a.provider : '本机', a.model].filter(Boolean).join(' · ');
     const figures = window.SwarmFigures.create({ who, open, samples });
-    const badge = state => el('span', 'co-badge co-' + state, states[state]);
+    const badge = state => {
+      const n = el('span', 'co-badge co-' + state);
+      n.append(el('i', 'co-dot'), states[state]);
+      return n;
+    };
     function row(item) {
       const { title, state, room, steps, summary, calls } = item;
-      const b = button('co-row', null, 'room-' + room.id, () => { selected = room.id; draw(true); }, selected === room.id);
+      const b = button('co-row co-is-' + state, null, 'room-' + room.id, () => { selected = room.id; draw(true); }, selected === room.id);
       const head = el('span', 'co-line');
       head.append(el('b', '', title), badge(state));
-      b.append(head, el('span', 'co-summary', summary));
+      b.append(head);
+      if (state === 'done') return b;
+      b.append(el('span', 'co-summary', summary));
       if (steps.length && item.data.review?.status !== 'running') {
         const bar = el('span', 'co-bar');
         bar.setAttribute('aria-label', '清单已完成 ' + steps.filter(s => s.state === 'done').length + ' / ' + steps.length);
@@ -67,6 +75,7 @@
       if (f.state !== 'shell') head.append(button('co-open', state === 'wait' || state === 'stuck' ? '去处理 ↗' : '打开任务 ↗', 'open', () => open(room.id)));
       panel.append(head, el('h2', '', title));
       const lead = el('div', 'co-lead');
+      lead.dataset.state = state;
       lead.append(badge(state), el('span', '', data.waiting || room.need?.words || (data.waitingSlot || calls.length || data.review?.status === 'running' ? summary : room.done ? room.summary || summary : plan?.lead || summary)));
       panel.append(lead);
       figures.show(panel, item, floors);
@@ -76,33 +85,10 @@
         line.append(el('span', '', name), el('span', '', value));
         panel.append(line);
       };
+      // Each branch, its comments and its hand-over are on the 任务关系 figure above; only the gathering step is written out.
       const branches = dataBranches(data);
       if (branches.length) {
         const review = data.review;
-        const returned = branches.filter(a => a.status === 'returned').length;
-        section((review ? '专家团审稿' : '各家 AI 最近一次检索') + ' · ' + returned + ' / ' + branches.length + ' 项交回');
-        const tree = el('div', 'co-tree');
-        for (const branch of branches) {
-          const node = el('div', 'co-branch co-' + branch.status);
-          const label = ({ working: '执行中', queued: '排队', returned: '已交回', failed: '未交回' })[branch.status];
-          const head = el('div', 'co-line');
-          head.append(el('b', '', branch.name), el('span', '', label));
-          const from = branch.previous ? (nameOf(branch.previous) || branch.previous) + ' 未交回 → ' : '';
-          const count = Number.isInteger(branch.count) ? branch.count + (review ? ' 条意见' : ' 条线索') : '';
-          const elapsed = Number.isFinite(branch.elapsed) ? (branch.elapsed < 1000 ? '不到 1 秒' : Math.ceil(branch.elapsed / 1000) + ' 秒')
-            : branch.startedAt ? new Date(branch.startedAt).toLocaleTimeString('zh-CN') + ' 开始' : '';
-          const live = branch.status === 'working' && calls.find(a => a.provider === branch.provider && a.task.endsWith(branch.name));
-          node.append(head, el('span', 'co-meta', from + who(live || branch)));
-          if (count || elapsed) node.append(el('div', 'co-meta', [count, elapsed].filter(Boolean).join(' · ')));
-          if (branch.focus || branch.summary) {
-            const more = el('details', 'co-more');
-            more.dataset.thread = 'branch-' + branch.name;
-            more.append(el('summary', '', branch.summary ? '查看意见' : '查看分工'), el('p', '', branch.summary || branch.focus));
-            node.append(more);
-          }
-          tree.append(node);
-        }
-        panel.append(tree);
         if (review) {
           const editor = review.editor;
           const action = review.status === 'stale' ? '稿件已更新，本次意见未采用' :
@@ -209,15 +195,37 @@
       const same = !reset && selected === picked?.room.id;
       selected = picked?.room.id;
       const bar = el('div', 'co-filters');
+      const pill = el('span', 'co-pill');
+      bar.append(pill);
       for (const [id, label] of Object.entries(filters)) {
         const count = id === 'all' ? tasks.length : tasks.filter(t => t.group === id).length;
-        bar.append(button('co-filter', label + ' ' + count, 'filter-' + id, () => { filter = id; draw(true); }, id === filter));
+        // An empty filter has nothing to show; it stays only while it is the one chosen.
+        if (!count && id !== 'all' && id !== filter) continue;
+        const b = button('co-filter', null, 'filter-' + id, () => { filter = id; draw(true); }, id === filter);
+        b.append(label, el('span', 'co-count', String(count)));
+        bar.append(b);
       }
       const nav = el('div', 'co-rooms');
       for (const f of floors) {
         const rows = visible.filter(t => t.f === f);
         if (!rows.length) continue;
-        nav.append(el('h3', '', f.level + 'F   ' + f.name + ' · ' + rows.length), ...rows.map(row));
+        nav.append(el('h3', '', f.level + 'F  ' + f.name));
+        const done = rows.filter(t => t.state === 'done');
+        // Finished tasks fold into one line, so the running ones are what the eye lands on.
+        const fold = filter !== 'done' && done.length > 1;
+        nav.append(...rows.filter(t => !fold || t.state !== 'done').map(row));
+        if (fold) {
+          const group = el('details', 'co-fold');
+          group.dataset.thread = 'fold-' + f.id;
+          group.open = folds.has(f.id) || done.some(t => t.room.id === selected);
+          const summary = el('summary', 'co-fold-head');
+          summary.append(el('i', 'co-fold-tick'), el('b', '', '已完成'), el('span', 'co-count', String(done.length)), el('i', 'co-chevron'));
+          const list = el('div', 'co-fold-list');
+          list.append(...done.map(row));
+          group.append(summary, list);
+          group.addEventListener('toggle', () => { if (group.open) folds.add(f.id); else folds.delete(f.id); });
+          nav.append(group);
+        }
       }
       const panel = el('div', 'co-detail');
       const active = host.contains(document.activeElement) && document.activeElement.dataset.focus;
@@ -230,6 +238,22 @@
         panel.append(el('p', 'co-meta', tasks.length ? '目前没有这类任务。选择「全部」查看其他进度。' : '创建课题或给楼层分配任务后，这里会显示每条任务的步骤和分工。'));
       }
       nav.scrollTop = y;
+      // The filter pill glides from where it was; a newly chosen task rises into the detail pane.
+      requestAnimationFrame(() => {
+        const on = bar.querySelector('[aria-pressed=true]');
+        if (!on || !bar.isConnected) return;
+        const to = { x: on.offsetLeft, y: on.offsetTop, w: on.offsetWidth };
+        Object.assign(pill.style, { width: to.w + 'px', height: on.offsetHeight + 'px', transform: 'translate(' + to.x + 'px, ' + to.y + 'px)', opacity: 1 });
+        if (pillAt && (pillAt.x !== to.x || pillAt.w !== to.w) && !calm())
+          pill.animate([{ transform: 'translate(' + pillAt.x + 'px, ' + pillAt.y + 'px) scaleX(' + pillAt.w / to.w + ')' }, { transform: 'translate(' + to.x + 'px, ' + to.y + 'px)' }],
+            { duration: 420, easing: 'linear(0, .041, .14, .266, .4, .528, .642, .74, .82, .883, .931, .965, .989, 1.005, 1.014, 1.019, 1.02, 1.019, 1.017, 1.015, 1.012, 1.01, 1.007, 1.005, 1)' });
+        pillAt = to;
+      });
+      if (picked && shown !== picked.room.id && shown !== undefined && !calm()) {
+        panel.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 400, easing: 'cubic-bezier(.33, 1, .68, 1)', fill: 'backwards' });
+        nav.querySelector('.co-row[aria-pressed=true]')?.classList.add('co-just');
+      }
+      shown = picked?.room.id ?? null;
       if (same) {
         for (const n of panel.querySelectorAll('details')) n.open = openIds.has(n.dataset.thread);
         panel.scrollTop = top;
@@ -239,7 +263,7 @@
     return {
       stop: figures.stop,
       update(project, levels, messages, personal) {
-        if (project !== folder) { folder = project; filter = 'all'; selected = null; signature = null; host.replaceChildren(); }
+        if (project !== folder) { folder = project; filter = 'all'; selected = null; signature = null; shown = undefined; pillAt = null; folds.clear(); host.replaceChildren(); }
         floors = levels; threads = messages; automatic = personal;
         const next = JSON.stringify([levels.map(f => [f.id, f.name, f.level, f.state, f.rooms, f.tickets, f.handoff]), messages, personal]);
         if (next !== signature) { signature = next; draw(); }
