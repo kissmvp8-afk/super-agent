@@ -24,7 +24,7 @@
     const list = [];
     return {
       add(words, at = Date.now()) {
-        const w = String(words || '').trim().slice(0, 120);
+        const w = String(words || '').trim().slice(0, 60);
         if (!w || (list.length && list[list.length - 1].w === w)) return false;
         list.push({ w, at: Math.max(0, at - start) });
         if (list.length > MAX) list.splice(1, 1);   // keep the first step and the latest ones

@@ -90,9 +90,6 @@
   /* space */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
 
-  /* stacking layers: semantic z-index scale */
-  --z-base: 1; --z-sticky: 10; --z-dropdown: 20; --z-drawer: 30; --z-sheet: 40; --z-modal: 50; --z-toast: 60;
-
   /* motion (2026-11-24): one language for every change on screen. motion.css holds the rules; read its header first.
      2026-12-11 (动效升级): the curves were front-loaded (the old --ease-out did three quarters of a move in its first fifth, so
      even 360ms read as a snap). Now an arrival glides in and settles over its whole time, a change eases in and out, and the

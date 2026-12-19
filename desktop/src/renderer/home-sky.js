@@ -302,12 +302,7 @@ window.HomeSky = (() => {
     theme.addEventListener('change', paintSky);
     document.addEventListener('visibilitychange', onSkyVis);
     paintSky();
-    const skyTimer = setInterval(() => { if (!document.hidden) paintSky(); }, 5 * 60000);
-    window.addEventListener('beforeunload', () => {
-      clearInterval(skyTimer);
-      theme.removeEventListener('change', paintSky);
-      document.removeEventListener('visibilitychange', onSkyVis);
-    }, { once: true });
+    setInterval(() => { if (!document.hidden) paintSky(); }, 5 * 60000);   // asleep: skip; back: repaint at once (onSkyVis)
 
     // ---- skyline ----
     function idOf(p) { return p.cityId || p.id || p.folder; }

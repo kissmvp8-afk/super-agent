@@ -124,18 +124,14 @@ test('复核往返: a module sent back by its checker carries one bead a round, 
   assert.deepEqual(doc.steps[1].loop, { writer: 'Gemini', checker: 'Claude', notes: ['第 1 稿：出处不够'], rounds: ['back', 'doing'] });
 });
 
-test('step-flow visibility helpers: waitSummary, loopSummary, and activityItems', () => {
+test('等你 / 卡住 cards show how long they have sat, only when it is known', () => {
   const now = 1700003600000;
-  assert.equal(StepFlow.waitSummary({ state: 'wait', since: now - 120 * 60000, waitReason: '等确认方案' }, now), '等你 2 小时 · 等确认方案');
-  assert.equal(StepFlow.waitSummary({ state: 'stuck', stuckReason: '测试未通过' }, now), '卡住了 · 测试未通过');
-  assert.equal(StepFlow.waitSummary({ state: 'done' }, now), '');
-  assert.equal(StepFlow.loopSummary({ rounds: ['back', 'doing'], notes: ['第 1 稿：出处不够'] }), '第 1 稿：出处不够');
-  assert.equal(StepFlow.loopSummary({ rounds: ['back', 'back', 'doing'] }), '复核退回 2 次，重修中');
-  assert.equal(StepFlow.loopSummary({ rounds: ['ok'] }), '');
-  assert.deepEqual(
-    StepFlow.activityItems({ substeps: ['读取 a.js', { text: '修改逻辑', done: true, ms: 2400 }, { label: '运行测试', state: 'doing' }, { w: '汇总结果' }] }),
-    [{ text: '修改逻辑', done: true, ms: 2400 }, { text: '运行测试', done: false, ms: null }, { text: '汇总结果', done: false, ms: null }],
-  );
+  assert.equal(StepFlow.waitedWords({ state: 'wait', since: now - 120 * 60000 }, now), '2 小时');
+  assert.equal(StepFlow.waitedWords({ state: 'stuck', since: now - 5 * 60000 }, now), '5 分');
+  assert.equal(StepFlow.waitedWords({ state: 'stuck' }, now), '');
+  assert.equal(StepFlow.waitedWords({ state: 'wait', since: 'x' }, now), '');
+  assert.equal(StepFlow.waitedWords({ state: 'doing', since: now - 60000 }, now), '');
+  assert.equal(StepFlow.waitedWords(null, now), '');
 });
 
 test('WorkSteps keeps per-step durations alongside legacy steps array', () => {

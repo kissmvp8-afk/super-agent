@@ -233,20 +233,7 @@
     }
     const crew = renderTeam(sv.team);
     if (crew) parts.push(crew);
-    const LANE_RANK = { stuck: 0, wait: 1, doing: 2, todo: 3, done: 4 };
-    const rawLanes = Array.isArray(sv.lanes) ? sv.lanes.filter(l => l && typeof l.label === 'string') : [];
-    const lanes = rawLanes.map((l, idx) => ({ l, idx }))
-      .sort((a, b) => (LANE_RANK[a.l.state] ?? 3) - (LANE_RANK[b.l.state] ?? 3) || a.idx - b.idx)
-      .map(x => x.l);
-    const blockedLanes = lanes.filter(l => l.state === 'stuck' || l.state === 'wait');
-    if (blockedLanes.length) {
-      const alert = document.createElement('div');
-      alert.className = 'fs-swarm-alert ' + (blockedLanes.some(l => l.state === 'stuck') ? 'is-stuck' : 'is-wait');
-      alert.setAttribute('role', 'status');
-      alert.textContent = blockedLanes.slice(0, 2).map(l => l.label + '：' + (l.reason || l.detail || WORDS[l.state])).join('；')
-        + (blockedLanes.length > 2 ? ' 等 ' + blockedLanes.length + ' 路需关注' : '');
-      parts.push(alert);
-    }
+    const lanes = Array.isArray(sv.lanes) ? sv.lanes.filter(l => l && typeof l.label === 'string') : [];
     if (lanes.length) {
       const grid = document.createElement('ul');
       grid.className = 'fs-lanes';

@@ -262,7 +262,3 @@
 .fsteps-swarms { display: grid; gap: 6px; margin: 6px 0; }
 .fsteps-swarms[hidden] { display: none; }
 .fsteps-swarms > .fsteps-swarm { margin: 0; }
-
-.fs-swarm-alert { margin: 6px 0 2px; padding: 5px 9px; border-radius: var(--r-xs); font-size: var(--fs-2xs); font-weight: 600; line-height: 1.45; }
-.fs-swarm-alert.is-wait { color: var(--wait); background: color-mix(in srgb, var(--wait) 12%, transparent); }
-.fs-swarm-alert.is-stuck { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
