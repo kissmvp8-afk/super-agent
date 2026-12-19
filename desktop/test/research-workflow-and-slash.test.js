@@ -52,7 +52,7 @@ test('W-P0-1: confirming a research card without facts.first falls back to probl
 });
 
 test('W-P0-2: finishing survey floor activates next research shell floor even when active ops floor coexists', () => {
-  const store = new FloorStore('/nonexistent/floors.json');
+  const store = new FloorStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'floors-')), 'floors.json'));
   store.save = () => {};
   store.data.projects['/proj'] = {
     floors: [
@@ -69,7 +69,7 @@ test('W-P0-2: finishing survey floor activates next research shell floor even wh
 });
 
 test('W-P0-3: paper.evidence excludes ablation rounds from main experiments and keeps F-numbers stable with factMap', () => {
-  const fStore = new FloorStore('/nonexistent/floors2.json');
+  const fStore = new FloorStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'floors-')), 'floors2.json'));
   fStore.data.projects['/proj'] = {
     floors: [
       { id: 'f-1', name: '研究层', template: 'research', state: 'done', requests: ['r1'], handoff: 'ok', package: {} },
