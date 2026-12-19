@@ -1624,6 +1624,9 @@
     boardFull.hidden = false;
     fabSet(true);
     renderBoard();
+    // (15th CartPole run) minutes after the writing floor delivered, the board still read 「17 / 20 步做完」 until a chat line reloaded
+    // the floors: a change that came while a request's page was open (or from home) was never loaded. Opening the board loads them again.
+    if (!atHome) void loadFloors();
     requestAnimationFrame(() => stageBoard?.fit());
     morph(true);
     stageBoard?.focus();
@@ -6386,7 +6389,11 @@
   }
 
   let floorsTimer = null;
-  const floorsSoon = () => { clearTimeout(floorsTimer); floorsTimer = setTimeout(() => { if (!atHome && state.project && !current) loadFloors(); loadProjects(); }, 400); };
+  // the floors are reloaded with the project in front; also under a request's page while the floating 白板 is up (it draws them)
+  const floorsSoon = () => { clearTimeout(floorsTimer); floorsTimer = setTimeout(() => {
+    if (!atHome && state.project && (!current || (boardFull && !boardFull.hidden))) loadFloors();
+    loadProjects();
+  }, 400); };
   if (api.onFloorsChanged) api.onFloorsChanged(message => {
     scheduleLiveProgress(message?.folder);
     floorsSoon(); if (documentOpen && message?.request === documentOpen) renderDocument();

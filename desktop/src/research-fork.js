@@ -97,8 +97,13 @@ function result(c, metric) {
 // A metric's name for a card: without the part that says over how many seeds or in brackets how it is counted. Never cut inside it.
 function shortLabel(label) {
   const full = String(label || '').replace(/\s+/g, ' ').trim();
-  const short = full.replace(/[（(][^）)]*[）)]/g, ' ').replace(/\d+\s*(?:个|组)?\s*(?:随机)?种子\s*(?:的|中|里|上|下)?/g, ' ')
-    .replace(/\s+/g, ' ').trim();
+  // (15th CartPole run) 「Zoo 参数 最低的评估平均回报」: where a cut part sat next to Chinese, no space is left in its place
+  const cjk = /[\u3400-\u9fff\uf900-\ufaff]/;
+  const short = full.replace(/[（(][^）)]*[）)]/g, '\0').replace(/\d+\s*(?:个|组)?\s*(?:随机)?种子\s*(?:的|中|里|上|下)?/g, '\0')
+    .replace(/\s*\0[\s\0]*/g, (m, at, str) => {
+      const before = str[at - 1] || '', after = str[at + m.length] || '';
+      return !before || !after || cjk.test(before) || cjk.test(after) ? '' : ' ';
+    }).replace(/\s+/g, ' ').trim();
   return short.length >= 2 ? short : full;
 }
 

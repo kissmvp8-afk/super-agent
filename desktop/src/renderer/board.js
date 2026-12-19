@@ -421,6 +421,14 @@
   // 蜂群（「蜂群去哪了」）: the steps a /swarm runs at once leave their floor through one knot, the swarm's hub — 「蜂群 2 / 3」 with a pip a
   // lane and its crew (协 / 执 / 检) — and fan out from there to their lanes; the threads of the lanes that are running flow.
   const WEB = { rootW: 176, floorW: 164, leafW: 172, hubW: 150, twigW: 128, twigR: 150, r1: 190, gapR: 210, per: 178, pad: 60, rx: 1.22, ry: 0.74 };   // an oval: the window is wide
+  // (15th CartPole run) the project's plate in the middle of the web is as wide as its name needs (15px a Chinese character, about
+  // 9 a Latin one, 36 of padding), up to 260; a longer name takes two lines
+  function webRootW(name) {
+    const text = String(name || '这个项目');
+    let w = 36 + 6;
+    for (const ch of text) w += /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 15.5 : 9;
+    return Math.round(Math.min(260, Math.max(WEB.rootW, w)));
+  }
   function webLayout(floors, root = {}, opts = {}) {
     const list = inFocus((floors || []).filter(f => f && f.id && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length), opts.focus).slice(0, MAX_MAP_FLOORS);
     if (!list.length) return null;
@@ -576,7 +584,8 @@
     const all = list.flatMap(f => f.steps.steps);
     const ry = solo ? WEB.pad / 2 + 24 : cy;   // one floor: the project's plate above it, a thread down to its floor
     if (solo) edges.push({ d: 'M' + cx + ' ' + ry + ' L' + cx + ' ' + cy, state: toneOf(all), trunk: true, to: 'f:' + list[0].id, fl: list[0].id });
-    nodes.unshift({ id: 'root', key: 'root', kind: 'root', x: cx - WEB.rootW / 2, y: ry, w: WEB.rootW, state: toneOf(all), root });
+    const rootW = webRootW(root && root.name);
+    nodes.unshift({ id: 'root', key: 'root', kind: 'root', x: cx - rootW / 2, y: ry, w: rootW, state: toneOf(all), root });
     return { nodes, edges, bands, web: true, center: [cx, cy], slices, rIn: solo ? 0 : r1 * 0.55, rOut: rMax + 70, width: half * 2, height: cy + rMax * WEB.ry + 60 + WEB.pad };
   }
   const curve = e => { if (e.d) return e.d; const k = (e.x2 - e.x1) / 2; return 'M' + e.x1 + ' ' + e.y1 + ' C' + (e.x1 + k) + ' ' + e.y1 + ',' + (e.x2 - k) + ' ' + e.y2 + ',' + e.x2 + ' ' + e.y2; };

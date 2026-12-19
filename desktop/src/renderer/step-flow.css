@@ -293,6 +293,9 @@
 
 /* the same badge on the 白板's cards and in a step's 详情 (board.js) */
 .wb-node-run { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; pointer-events: none; }
+/* (15th CartPole run) 「gpt-6.3-astra」 needed 83px of a step's 79: the small badge is a little tighter, so a model's name fits whole */
+.sf-run.is-small { gap: 4px; }
+.sf-run.is-small .sf-model { padding: 2px 6px; }
 .wb-detail-run { display: flex; gap: 10px 14px; flex-wrap: wrap; padding: 2px 0 10px; border-bottom: .5px solid var(--sf-sep); margin-bottom: 4px; }
 .sf-card.is-past { cursor: default; padding: 9px 12px; gap: 6px; background: color-mix(in srgb, var(--sf-card) 60%, transparent); box-shadow: inset 0 0 0 1px var(--sf-sep); }
 .sf-card.is-past .sf-name { font-weight: 500; font-size: var(--fs-xs); color: var(--sf-2); }
