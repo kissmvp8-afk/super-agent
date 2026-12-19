@@ -1477,6 +1477,13 @@ read answer
     console.error('windows:', await bounded(app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => ({ title: w.getTitle(),
       url: w.webContents.getURL(), visible: w.isVisible(), loading: w.webContents.isLoading(), crashed: w.webContents.isCrashed() }))), '(no answer from the main process)'));
     console.error('early dialogs:', await bounded(app.evaluate(() => globalThis.__early), null));
+    // A main process that no longer answers: what its main thread is doing (macOS `sample`), so the CI log says where it is stuck.
+    if (process.platform === 'darwin') {
+      try {
+        const out = execFileSync('/usr/bin/sample', [String(app.process().pid), '2', '-mayDie'], { timeout: 20000, maxBuffer: 64 << 20 }).toString();
+        console.error('main thread:\n' + out.split('\n').filter(l => !/^\s*$/.test(l)).slice(0, 220).join('\n'));
+      } catch (e) { console.error('sample failed:', e.message, String(e.stdout || '').slice(0, 20000)); }
+    }
     await bounded(app.close(), null);
     try { app.process().kill('SIGKILL'); } catch {}
     process.exit(1);
