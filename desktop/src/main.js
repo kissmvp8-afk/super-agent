@@ -204,6 +204,7 @@ let budget = null;
 let patrol = null;
 let cleaner = null;
 let scorecard = null;           // how each AI did on each kind of work here (costs.js)
+let modelChoices = null;        // the user's own changes to who does each kind of task, weighed against the public table (model-choices.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let publicShares = null;
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
@@ -251,11 +252,15 @@ function costWords(id) {
 // The rules for handing out modules by cost, for the planning AI (the dial, try-outs of kinds of work with too few records).
 function dispatchPolicy() {
   const ids = agents().map(a => a.id);
-  return costs.policy(settings.dispatchMode, {
+  const lines = costs.policy(settings.dispatchMode, {
     untried: scorecard ? scorecard.untried(ids) : [],
     metered: ids.some(id => costs.billingOf(id) === 'metered'),
   });
+  // the user's own changes to who does a kind of task come first (model-choices.js); the planner takes at most 10 lines
+  const own = modelChoices ? modelChoices.policyLines(providerNames()) : [];
+  return [...own, ...lines].slice(0, 10);
 }
+const providerNames = () => Object.fromEntries(providers.PROVIDERS.map(p => [p.id, p.name]));
 
 // 每周账单: what the last 7 days cost (about), what that saved, who did best.
 function weeklyBill() {
@@ -495,6 +500,7 @@ function appState() {
     recommendation: providers.recommend(available),
     keychain: secrets.available(), modelStore:settings.modelStore,
     usage: usage ? usage.summary() : {}, usageKinds: usage ? usage.kinds() : [],
+    modelChoices: modelChoices ? modelChoices.summary(providerNames()) : [],
     dispatchMode: settings.dispatchMode,
     bill: weeklyBill(),
     customRoles: custom,
@@ -1785,6 +1791,17 @@ function registerActions() {
           const quotas = liveQuota.forRouting(quota.LIVE);
           lists.scores = modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
             specified || (kind === 'revise' && !m.fixed_dispatch) ? {write:true,review:true} : settings.pinnedRoles, { quotas }));
+          // the user's own earlier changes on this kind of task (model-choices.js) move a module to the AI they point to
+          if (modelChoices && !specified && kind === 'draft') modules.forEach((m, i) => {
+            const sc = lists.scores[i];
+            for (const role of ['write', 'review']) {
+              if (settings.pinnedRoles[role] || (m.fixed_dispatch?.includes(role) ?? m.roles?.[role])) continue;
+              const current = sc[role] || m.dispatch?.[role];
+              const other = (sc[role === 'write' ? 'review' : 'write'] || m.dispatch?.[role === 'write' ? 'review' : 'write'])?.provider;
+              const want = modelChoices.steer(role, sc.kind, current, choices, lists.agents.length > 1 ? other : null);
+              if (want) sc[role] = want;
+            }
+          });
           // shadow view of each module's writer, with the other modules as the work lined up after it
           const lined = lists.scores.map((sc, i) => ({ name: modules[i].name, ...(sc.write || modules[i].dispatch?.write || {}), mode: 'write' }))
             .filter(q => q.provider);
@@ -1863,7 +1880,13 @@ function registerActions() {
 
   handle('outline:edit', async (request, outline, version) => {
     if (typeof request !== 'string' || !outline || typeof outline !== 'object') throw new Error('refused');
-    return backendCall('outline.edit', { request, outline: withRoleCopies(outline), version });
+    const before = modelChoices ? await backendCall('outline.state', { request }).then(s => s?.latest?.outline || null).catch(() => null) : null;
+    const saved = await backendCall('outline.edit', { request, outline: withRoleCopies(outline), version });
+    // the person moved a module to another AI: that weighs on who gets this kind of task next time (model-choices.js)
+    for (const change of require('./model-choices').outlineChanges(before, outline)) {
+      try { modelChoices.record(change); } catch { /* only a preference */ }
+    }
+    return saved;
   });
 
   // The start approval. A card above the chat box (chat-ask.js; native dialog until the page is ready): the page's script cannot
@@ -3420,7 +3443,7 @@ function registerActions() {
     projectStore, send, hubView: folder => projectHubView(folder), appState, callIn, openForRouting,
     floorFor: (folder, id) => floorFor(folder, id), building, worker, submitRequest, processTurn: (...a) => processTurn(...a),
     tunings: tuningStore, available: () => settings.available || [], runAI, secretOf,
-    settings, habitStore, usage, liveQuota, swarmStore, prState,
+    settings, habitStore, usage, liveQuota, swarmStore, prState, modelChoices,
     openArtifact: file => shell.openPath(file),
     cancelPlanning: async (_folder, request) => {
       const keys = [...planning.keys()].filter(k => k === request || k.startsWith(request + '\u0000'));
@@ -5225,6 +5248,7 @@ app.whenReady().then(async () => {
     lastBudget = totals;
   }, 30000).unref();
   scorecard = new costs.Scorecard(path.join(app.getPath('userData'), 'scorecard.json'));
+  modelChoices = new (require('./model-choices').ModelChoices)(path.join(app.getPath('userData'), 'model-choices.json'));
   localLibrary = new library.LocalLibrary(path.join(app.getPath('userData'), 'modules'));
   roleStore = new customRoles.RoleStore(path.join(app.getPath('userData'), 'custom-roles.json'));
   habitStore = new habits.HabitStore(path.join(app.getPath('userData'), 'habits.json'));

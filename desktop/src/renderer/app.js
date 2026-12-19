@@ -3632,6 +3632,10 @@
     const mode = pendingMode || state.dispatchMode || 'balanced';
     for (const radio of ui.dial.querySelectorAll('input')) radio.checked = radio.value === mode;
     ui.dialWords.textContent = DIAL_WORDS[mode];
+    // 派活默认按公共评分表；你改过的那几类任务，按你的选择加权（model-choices.js）
+    const choices = state.modelChoices || [];
+    show($('dispatch-choices'), choices.length > 0);
+    $('dispatch-choices').replaceChildren(...choices.slice(0, 6).map(c => el('li', '', c.words)));
     const bill = state.bill;
     show($('dispatch-history'), Boolean(bill?.runs || bill?.cells?.length));
     renderScores();
