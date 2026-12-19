@@ -263,7 +263,7 @@
     { value: 'sol', provider: 'codex', title: 'Codex Sol', note: 'ChatGPT 写代码与实验主力' },
     { value: 'luna', provider: 'codex', title: 'Codex Luna', note: 'ChatGPT 轻量档' },
     { value: 'astra', provider: 'codex', title: 'Codex Astra', note: '跨模块规划、调查与深推理' },
-    { value: 'neon', provider: 'antigravity', title: 'Gemini 4 Neon', note: '长上下文，读论文与整篇审稿' },
+    { value: 'neon', provider: 'antigravity', title: 'Gemini 4 Neon', note: '规划、看界面、读长文和论文' },
     { value: 'hydrogen', provider: 'antigravity', title: 'Gemini 4 Hydrogen', note: '快，谷歌免费档' },
     { value: 'deepseek', provider: 'deepseek', title: 'DeepSeek V4.1 Flash', note: '按量付费，便宜' },
     { value: 'glm', provider: 'glm', title: '智谱 GLM-5.4', note: '按量付费，强推理档' },

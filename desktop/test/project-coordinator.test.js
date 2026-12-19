@@ -513,9 +513,11 @@ test('总管两档模型路由：常规对话走 fast 快答，纠错/方案权�
   const fast3 = coordinator.pickCoordinatorJob([pool[1]], null, 'claude', { tier: 'fast', preferFast: true });
   assert.deepEqual([fast3.provider, fast3.model], ['claude', 'haiku']);
 
-  // deep: skips Flash-only DeepSeek and escalates to Claude Sonnet
+  // deep: skips Flash-only DeepSeek and escalates along the planning order: Gemini 4 Neon first since 2026-12-19, Claude Sonnet next
   const deep = coordinator.pickCoordinatorJob(pool, null, 'deepseek', { tier: 'deep' });
-  assert.deepEqual([deep.provider, deep.model, deep.tier], ['claude', 'sonnet', 'deep']);
+  assert.deepEqual([deep.provider, deep.model, deep.tier], ['antigravity', 'gemini-4-neon-high', 'deep']);
+  const deep2 = coordinator.pickCoordinatorJob(pool, null, 'deepseek', { held: ['antigravity'], tier: 'deep' });
+  assert.deepEqual([deep2.provider, deep2.model, deep2.tier], ['claude', 'sonnet', 'deep']);
 
   // vision: skips non-vision DeepSeek even if preferred
   const vis = coordinator.pickCoordinatorJob([pool[0], pool[1]], { provider: 'deepseek' }, 'deepseek', { tier: 'deep', vision: true });
@@ -607,7 +609,7 @@ test('闲聊谈心走更有人味的模型：Claude Sonnet 4.6 优先，没有�
   assert.deepEqual([third.provider, third.model, third.effort, third.label], ['claude', 'claude-sonnet-5-5', 'low', 'Claude Sonnet 5.5']);
   assert.equal(coordinator.chatLabel('claude-sonnet-5-5'), 'Claude Sonnet 5.5');
   assert.ok(!coordinator.CHAT_MODELS.some(m => /opus/.test(m.model)));
-  // Claude itself still answers its other turns with its usual models
+  // Claude itself still answers its other turns with its usual models; with Neon turned down, deep turns pass Gemini over for Claude
   assert.equal(coordinator.pickCoordinatorJob(pool, null, 'deepseek', { tier: 'deep' }).provider, 'claude');
 });
 
