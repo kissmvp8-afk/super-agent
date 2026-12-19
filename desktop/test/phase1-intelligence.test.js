@@ -28,6 +28,12 @@ test('preflight.run allows valid empty __init__.py while still rejecting empty o
     fs.mkdirSync(path.join(dir, 'pkg'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'pkg', '__init__.py'), '');
     fs.writeFileSync(path.join(dir, 'pkg', 'mod.py'), 'x = 1\n');
+    // The very first Python start on a Windows runner (py launcher, virus scan) can pass preflight's 10 s syntax limit by itself;
+    // start the same Python once beforehand so the check below measures the files, not the cold start.
+    try {
+      require('node:child_process').execFileSync(process.platform === 'win32' ? 'py' : 'python3',
+        [...(process.platform === 'win32' ? ['-3'] : []), '-m', 'py_compile', path.join(dir, 'pkg', 'mod.py')], { stdio: 'ignore', timeout: 60000, windowsHide: true });
+    } catch { /* preflight reports it below */ }
     const ok = await preflight.run({ cwd: dir, files: ['pkg/__init__.py', 'pkg/mod.py'], runTests: false });
     assert.equal(ok.ok, true, ok.summary);
 
