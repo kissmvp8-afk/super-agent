@@ -1150,6 +1150,12 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .composer-aux { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 0; padding: 0 10px 6px; }
 .composer-aux:not(:has(> :not([hidden]))) { display: none; }
 .composer-aux .memory-line { flex: 1; min-width: 0; padding: 0; opacity: .85; }
+/* (15th CartPole run) at 1280 a 避坑 chip was 259px wide and its sentence broke into four lines: with 避坑 the line takes the whole
+   width of the box (the rings stay on top), and each 避坑 takes a whole row of it */
+.composer-aux:has(.gotcha-chip) { flex-wrap: wrap; }
+.composer-aux .memory-line:has(.gotcha-chip) { flex-basis: 100%; order: 2; }
+.memory-line .gotcha-chip { flex: 1 1 100%; min-width: 0; }
+.memory-line .gotcha-chip > span:first-child { flex: 1; min-width: 0; }
 .composer-aux .quota-rings { margin-left: auto; flex: none; }
 
 /* Project sections in the left panel (2026-12-01): small quiet headings, as in a Mac sidebar; a click folds the section */

@@ -203,17 +203,23 @@ function evidence(floors, folder, id, research, options = {}) {
         for (const alt of r.alternatives || []) {
           if (alt.value == null || !metric) continue;
           const unit = require('./metric-names').unitOf(metric.unit || '', metric.label);
-          const words = '第 ' + r.n + ' 轮同时试的方案「' + alt.title.slice(0, 60) + '」（未采用）的' + metric.label + '为 ' + alt.value + unit;
+          const altValue = Number.isFinite(alt.value) ? shownNumber(alt.value) : alt.value;
+          const words = '第 ' + r.n + ' 轮同时试的方案「' + alt.title.slice(0, 60) + '」（未采用）的' + metric.label + '为 ' + altValue + unit;
           forkFacts.push([name + words, { type: 'measurement', request: req, round: r.n, key: metric.key, unit, scope: '同轮未采用方案', origin: 'machine',
-            alternative: alt.title.slice(0, 60) }, (many ? name : '') + words, alt.value + unit]);
+            alternative: alt.title.slice(0, 60) }, (many ? name : '') + words, altValue + unit]);
         }
       for (const [key, v] of Object.entries(setUp?.data.settings || {}))
         settingFacts.push([name + '的实验设定：' + (v.label || key) + '为 ' + v.value + (v.unit || ''),
           { type: 'setting', request: req, round: setUp.n, key, unit: v.unit || '', scope: '实验设定', origin: 'machine' },
           // 「环境步预算为 30000 步」: a whole statement (6th CartPole run: without 为, 「评估集数（确定性策略） 100 集」 read as missing a word)
           (many ? name + '的' : '') + (v.label || key) + '为 ' + v.value + (v.unit ? ' ' + v.unit : ''), v.value + (v.unit ? ' ' + v.unit : '')]);
+      // (15th CartPole run) the facts listed 439.68600000000004, and 「平均评估」 and 「平均回报」 as two facts of one number: the
+      // numbers and the metrics are the results table's (a fact a chapter already cites keeps its place)
+      const listed = new Set(distinctKeys({ thresholds, rounds }));
       for (const r of rounds)
-        for (const [key, value] of Object.entries(r.metrics)) {
+        for (const [key, raw] of Object.entries(r.metrics)) {
+          const value = shownNumber(raw);
+          if (!listed.has(key) && !factMap[factKey({ type: 'measurement', request: req, round: r.n, key }, '')]) continue;
           const t = thresholds.find((t) => t.key === key), named = r.labels?.[key];
           const metricLabel = (t?.label && t.label !== key ? t.label : null) || named?.label || require('./metric-names').readableName(key) || key, metricUnit = require('./metric-names').unitOf(t?.unit || named?.unit || '', metricLabel);
           // A manual batch names its record id in the fact itself, so a reader of the paper can find the raw table it came from.
@@ -515,6 +521,8 @@ function distinctKeys(exp) {
   }
   return keys.filter((k) => kept.includes(k));
 }
+// A measured number as the paper prints it: at most six significant digits (12th CartPole run: 「439.68600000000004」).
+const shownNumber = (v) => (Number.isInteger(v) ? v : Number(v.toPrecision(6)));
 function tables(exp, escape, many = true) {
   // (6th CartPole run) 「### 研究层」 in the paper: one experiment's table is just the results; the room name only tells several apart
   const title = many ? exp.name : '实验结果',
@@ -526,7 +534,10 @@ function tables(exp, escape, many = true) {
   for (const key of keys) {
     const t = exp.thresholds.find((x) => x.key === key);
     const vals = exp.rounds.map((r) => roundValue(r, key, exp.thresholds)?.center).filter(Number.isFinite);
-    if (vals.length >= 2) bestByKey[key] = t?.op === '<=' ? Math.min(...vals) : Math.max(...vals);
+    // (15th CartPole run) 「环境步数上限」 was bold in every row: only a metric gated in a direction has a best, and only when the
+    // rounds differ
+    if (t?.op !== '<=' && t?.op !== '>=') continue;
+    if (vals.length >= 2 && Math.min(...vals) !== Math.max(...vals)) bestByKey[key] = t.op === '<=' ? Math.min(...vals) : Math.max(...vals);
   }
   // Booktabs three-line table (fits both single-column and two-column conference templates).
   md.push('### ' + title, '', '| 轮次 | 指标 | 实测值 |', '| --- | --- | --- |');
@@ -540,7 +551,7 @@ function tables(exp, escape, many = true) {
       const v = roundValue(r, key, exp.thresholds);
       const rawVal = v
         // (12th CartPole run) 「439.68600000000004」: at most six significant digits, one measurement or a mean
-        ? String(Number.isInteger(v.center) ? v.center : Number(v.center.toPrecision(6))) + (v.std != null ? ' ± ' + Number(v.std.toFixed(4)) : '') + (unit ? ' ' + unit : '') + (v.seeds > 1 ? '（' + v.seeds + ' 个种子均值）' : '')
+        ? String(shownNumber(v.center)) + (v.std != null ? ' ± ' + Number(v.std.toFixed(4)) : '') + (unit ? ' ' + unit : '') + (v.seeds > 1 ? '（' + v.seeds + ' 个种子均值）' : '')
         : '—';
       const isBest = Boolean(v) && bestByKey[key] === v.center;
       md.push('| ' + r.n + ' | ' + label.replace(/\|/g, '\\|') + ' | ' + (isBest ? '**' + rawVal + '**' : rawVal) + ' |');

@@ -38,9 +38,10 @@ test('2. a finished line says where the bar stands, not that the hypothesis held
 test('3. a branch keeps its metric name whole and says a missed main bar first', () => {
   const metric = { key: 'min_ret', label: 'Zoo 参数 5 个种子最低回报', unit: '', op: '>=', target: 475 };
   const kid = { done: true, met: 2, total: 3, verdict: [{ key: 'min_ret', value: 103.1, pass: false }] };
-  assert.equal(fork.result(kid, metric), 'Zoo 参数 最低回报 103.1 没过，3 项门槛过了 2 项');
-  assert.equal(fork.result({ done: true, met: 2, total: 3, metrics: { min_ret: 480 } }, metric), 'Zoo 参数 最低回报 480，3 项门槛过了 2 项');
-  assert.equal(fork.result({ done: true, passed: true, met: 3, total: 3, metrics: { min_ret: 498 } }, metric), 'Zoo 参数 最低回报 498，全部达标');
+  // (15th run) no space is left where the seed count sat next to Chinese
+  assert.equal(fork.result(kid, metric), 'Zoo 参数最低回报 103.1 没过，3 项门槛过了 2 项');
+  assert.equal(fork.result({ done: true, met: 2, total: 3, metrics: { min_ret: 480 } }, metric), 'Zoo 参数最低回报 480，3 项门槛过了 2 项');
+  assert.equal(fork.result({ done: true, passed: true, met: 3, total: 3, metrics: { min_ret: 498 } }, metric), 'Zoo 参数最低回报 498，全部达标');
 });
 
 test('3. the adopted plan\'s title is not cut mid-sentence', () => {

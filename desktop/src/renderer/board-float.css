@@ -69,7 +69,10 @@
 .wb-map.is-web .wb-node.k-floor.wait { box-shadow: 0 0 0 2px var(--wf-wait), var(--wf-shadow); }
 .wb-map.is-web .wb-node.k-root { padding: 16px 18px; border-radius: calc(var(--r-m) * 2.2); background: var(--wf-label); color: var(--wf-card); text-align: center; justify-items: center;
   grid-template-columns: minmax(0, 1fr); box-shadow: 0 14px 40px -12px rgba(0, 0, 0, .45); }
-.wb-map.is-web .wb-node.k-root .wb-node-name { font-size: var(--fs-m); font-weight: 700; }
+.wb-map.is-web .wb-node.k-root > * { grid-column: 1; }
+/* (15th CartPole run) the project's name was cut at 109px: its plate grows with the name (webLayout), and a longer one takes two lines */
+.wb-map.is-web .wb-node.k-root .wb-node-name { font-size: var(--fs-m); font-weight: 700; white-space: normal; text-wrap: balance;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .wb-map.is-web .wb-node.k-root .wb-node-sub { color: inherit; opacity: .65; }
 .wb-map.is-web .wb-node.has-flow .wb-node-name::after { color: inherit; opacity: .5; }
 @media (hover: hover) { .wb-map.is-web .wb-node:hover { transform: translateY(-50%) translateY(-2px); box-shadow: var(--wf-lift); } }

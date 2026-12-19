@@ -227,6 +227,7 @@ function auditNumericConsistency(sections = {}, evidence = {}) {
       for (const v of Object.values(r.metrics || {})) {
         if (Number.isFinite(v)) {
           knownNumbers.add(String(v));
+          knownNumbers.add(String(Number(v.toPrecision(6))));   // as the facts and the results table print it
           knownNumbers.add(Number(v).toFixed(2));
           knownNumbers.add(Number(v).toFixed(3));
         }
