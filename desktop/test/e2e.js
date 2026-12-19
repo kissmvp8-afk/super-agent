@@ -1465,11 +1465,17 @@ read answer
     assert.equal(await page.locator('#terminal-box').isVisible(), false);
     if (motion) await motion.dump(page, process.env.SUPER_AGENT_E2E_MOTION);
   } catch (error) {
+    // Say what failed first: on macOS a window stuck behind a native dialog can leave the calls below waiting for good, and the CI
+    // job then only shows that it was cancelled.
+    console.error(error);
     const page = app.windows()[0];
-    if (shots && page) await page.screenshot({ path: path.join(shots, 'failure.png') }).catch(() => {});
+    const bounded = (work, fallback) => Promise.race([work.catch(() => fallback), new Promise(resolve => setTimeout(resolve, 10000, fallback))]);
+    if (shots && page) await bounded(page.screenshot({ path: path.join(shots, 'failure.png') }), null);
     console.error('console:', consoleLines.join('\n'));
-    if (page) console.error('page text:', await page.evaluate(() => document.body.innerText).catch(() => ''));
-    throw error;
+    if (page) console.error('page text:', await bounded(page.evaluate(() => document.body.innerText), '(no answer from the page)'));
+    await bounded(app.close(), null);
+    try { app.process().kill('SIGKILL'); } catch {}
+    process.exit(1);
   } finally {
     await app.close();
   }
