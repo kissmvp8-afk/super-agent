@@ -1,0 +1,4 @@
+# Sealed data and test fixtures are compared byte for byte (sha256, exact prompts). Keep them LF on every checkout, including
+# Windows runners where git converts text to CRLF by default.
+desktop/src/data/** text=auto eol=lf
+desktop/test/fixtures/** text=auto eol=lf
