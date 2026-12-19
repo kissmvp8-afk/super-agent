@@ -23,3 +23,5 @@ python3 -m unittest tests.test_run_ci_tests tests.test_build_release tests.test_
 ```
 
 共享 Linux 工作机可在 `desktop/` 用 `env -u CODEX_HOME TMPDIR="$(mktemp -d)" npm test` 执行全量回归。规划取消测试只检查本次新增的残留目录。macOS 打包脚本可先用 `sh -n desktop/build/build-mac.sh` 核对语法，实际打包在 Mac 上执行。[规划清理测试](../../../desktop/test/planner.test.js) · [Mac 打包脚本](../../../desktop/build/build-mac.sh)
+
+**桌面后台资源**　[desktop/package.json](../../../desktop/package.json) 的 `extraResources` 只带入本地后台依赖和模板。修改 Python 引用时跑 [test_desktop_resources.py](../../../tests/test_desktop_resources.py) 核对从 `super_agent.local_backend` 可达的模块，包括函数内的导入。

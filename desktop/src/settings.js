@@ -80,6 +80,7 @@ class Settings {
     this._save();
   }
 
+  get personalRouting() { return this.value.personalRouting === true; }
   get roles() { return { ...this.value.roles }; }
 
   // Roles explicitly chosen by the user (via role:set); auto-filled defaults from providers:choose are not pinned,
@@ -105,11 +106,17 @@ class Settings {
   }
   setRole(roleId, providerId, { pinned = true } = {}) {
     if (['research','runner'].includes(roleId)) {
+      if (roleId === 'research' && providerId === null) {
+        this.value.personalRouting = true;
+        this._save();
+        return;
+      }
       if (providerId == null && roleId === 'runner') delete this.value.roles.runner;
       else {
         if (!PROVIDER_IDS.has(providerId?.provider) || !(providerId.model === null || typeof providerId.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/.test(providerId.model))) throw new Error('请选择有效的 AI 和模型');
         const model = providerId.provider === 'codex' ? require('./research-roles').codexModel(providerId.model) : require('./providers').allowedModel(providerId.provider, providerId.model).model;
         this.value.roles[roleId] = {provider:providerId.provider, model};
+        if (roleId === 'research') delete this.value.personalRouting;
       }
       this._save(); return;
     }
@@ -284,6 +291,7 @@ function load(file) {
     districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, pinnedRoles, planRole, critics, projects, phonePort, remote: typeof raw.remote === 'boolean' ? raw.remote : null, handsOff, notesVaults,
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
+    ...(raw.personalRouting === true ? { personalRouting: true } : {}),
     ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}),
     ...(raw.surveyDepth == null || raw.surveyDepth === '' ? {} : {
       surveyDepth: typeof raw.surveyDepth === 'string' && Object.hasOwn(DEPTH_TIERS, raw.surveyDepth) ? raw.surveyDepth : 'quick',

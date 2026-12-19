@@ -379,7 +379,7 @@ class Documents extends FloorRuns {
     // 「值得做」 on zero papers read is a guess, not a finding (2026-12-11 实测: 读了 0 篇 still went straight on): the person decides.
     const thin = Number.isFinite(r.read) && r.read === 0;
     const worthy = !planOnly && r.verdict === 'worth' && !r.measurementIssue && !thin && (criticOk || singleOk);
-    s.field = { status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
+    s.field = { ...(s.field.searchTeam ? { searchTeam: s.field.searchTeam } : {}), status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
       done: r.done, gaps: r.gaps, route: r.route || [], critic: r.critic || null, by: r.by, ...(r.model ? { model: r.model } : {}), file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
       repos: r.repos || [], quality: r.quality || null, ...(r.inquiry ? { inquiry: r.inquiry } : {}), ...(thin ? { thin: true } : {}),

@@ -51,6 +51,8 @@ function estimate({ success = 0, failure = 0, unknown = 0, pending = 0 }, interv
 }
 const emptyCounts = () => ({ success: 0, failure: 0, pending: 0, unknown: 0 });
 
+const observationId = fields => createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+
 class Cells {
   constructor(file, now = Date.now) {
     this.file = file;
@@ -70,6 +72,14 @@ class Cells {
       if (e.code !== 'ENOENT') this.available = false;
     }
   }
+  rating(key) {
+    const row = this.rows.get(observationId(['rating', key, 'result', 'plan']));
+    return row && row.at >= this.now() - DAYS ? row.accepted : 'unknown';
+  }
+  setRating({ key, kind, provider, model }, vote) {
+    this.observe('rating', key, [{ folder: 'result', score_kind: 'rating-' + kind, difficulty: 'normal',
+      performance: [{ provider, model, role: 'plan', version: 1, first: 'unknown', accepted: vote }] }]);
+  }
   observe(folder, request, modules, classify) {
     if (!this.available) return;
     let changed = false;
@@ -79,9 +89,7 @@ class Cells {
         const kind = m.score_kind || classify(m.name, m.what);
         const oldSlot = researchRole(kind);
         const role = o.role === 'write' && oldSlot ? oldSlot : o.role;
-        const id = createHash('sha256')
-          .update(JSON.stringify([folder, request, m.folder || m.index, role === oldSlot ? 'write' : role]))
-          .digest('hex');
+        const id = observationId([folder, request, m.folder || m.index, role === oldSlot ? 'write' : role]);
         const old = this.rows.get(id);
         if (old && old.version > o.version) continue;
         const row = {
@@ -96,7 +104,9 @@ class Cells {
           accepted: o.accepted,
           version: o.version,
         };
-        if (old && Object.entries(row).every(([k, v]) => old[k] === v)) continue;
+        // An expired vote is no longer shown. Clicking the same choice again is a new vote.
+        const expiredVote = folder === 'rating' && old && old.at < this.now() - DAYS;
+        if (old && !expiredVote && Object.entries(row).every(([k, v]) => old[k] === v)) continue;
         this.rows.set(id, { ...row, at: this.now() });
         changed = true;
       }
@@ -144,7 +154,7 @@ class Cells {
   report() {
     const index = this._currentIndex();
     if (!index.report) {
-      index.report = Array.from(index.groups.values(), ({ row, first, accepted }) => {
+      index.report = [...index.groups.values()].filter(({ row }) => !/^rating-/.test(row.kind)).map(({ row, first, accepted }) => {
         const { provider, model, role, kind, difficulty } = row;
         return { provider, model, role, kind, difficulty, effort: effortId(row.effort), first: estimate(first), accepted: estimate(accepted) };
       });

@@ -1954,9 +1954,10 @@
 
     return {
       update(nextFolder, nextLive) {
-        if (nextFolder !== folder) { folder = nextFolder; board = load(store, folder); view = board.view || { x: 40, y: 40, s: 1 }; fitted = false; lockFl = null; hotFl = null; if (web) loadHist(); }
+        const changed = nextFolder !== folder;
+        if (changed) { clearTimeout(keepTimer); folder = nextFolder; board = load(store, folder); view = board.view || { x: 40, y: 40, s: 1 }; fitted = false; lockFl = null; hotFl = null; if (web) loadHist(); }
         const sig = JSON.stringify(nextLive);
-        if (sig === JSON.stringify(live) && canvas.childElementCount) return;
+        if (!changed && sig === JSON.stringify(live) && canvas.childElementCount) return;
         live = nextLive || { floors: [] };
         record();
         render();

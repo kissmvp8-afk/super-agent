@@ -225,6 +225,8 @@
         make('p', result.disclaimer)
       );
     pane.append(power);
+    if (audit.preregistration?.status === 'unavailable')
+      pane.append(make('p', '预注册草稿自动冻结失败。请在有结果前核对设计并导出，已有结果后保存的草稿会标明时间。'));
     if (audit.preregistration?.auto)
       pane.append(make('p', '确认路线图时已自动冻结预注册草稿（尚无实验结果），导出即可提交到 OSF'));
     const blind = input(pane, '导出匿名只读稿', state, 'anonymous', { type: 'checkbox' });

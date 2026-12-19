@@ -197,6 +197,20 @@ async function main() {
     await page.locator('#board-in').click();
     assert.equal(await page.locator('#board-zoom').innerText(), '120%');
     await page.waitForFunction(() => /"s":1\.2/.test(Object.entries(localStorage).filter(([k]) => k.startsWith('side.board.')).map(([, v]) => v).join()), null, { timeout: 3000 });
+    await page.locator('#board-team').click();
+    const team = page.locator('#board-collaboration');
+    await team.locator('.co-steps .co-wait', { hasText: '确认路线图' }).waitFor();
+    assert.equal(await team.locator('.co-row').count(), 3);
+    await shot('4-蜂群协作');
+    await team.locator('.co-filter', { hasText: '需处理' }).click();
+    assert.equal(await team.locator('.co-row').count(), 1);
+    const positive = team.getByRole('button', { name: '满意', exact: true });
+    await positive.click();
+    await team.locator('.co-vote[aria-pressed=true]').waitFor();
+    await positive.click();
+    await team.locator('.co-vote[aria-pressed=true]').waitFor({ state: 'detached' });
+    await page.locator('#board-notes').click();
+    assert.equal(await page.locator('#board-zoom').innerText(), '120%');
     await page.keyboard.press('Escape');
     await page.locator('#board-full').waitFor({ state: 'hidden' });
     const layout = await page.evaluate(() => {

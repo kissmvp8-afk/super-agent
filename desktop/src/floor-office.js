@@ -75,4 +75,4 @@ function roomState(room, view) {
   return 'waiting';
 }
 
-module.exports = { occupants, roomState };
+module.exports = { occupants, roomState, jobFor };

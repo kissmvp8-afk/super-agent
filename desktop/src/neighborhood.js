@@ -28,7 +28,7 @@ function researchRoom(item, state, running) {
   return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done };
 }
 
-function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null }) {
+function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null }) {
   const byId = new Map(views.map(v => [v.id, v]));
   let lastActivity = at;
   const timing = [];   // when each request started and finished, for 预计交付 (renderer/delivery-eta.js)
@@ -46,7 +46,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       if (!officeExperts) return [room];
       const staff = occupants(f.template, view, record, planners.get(room.id));
       if (staff.gate) gate = staff.gate;
-      return [{ ...room, state: roomState(room, view), ...(staff.team.length ? { team: staff.team } : {}) }];
+      return [{ ...room, ...(board ? { collaboration: board(f, raw.at(-1), view, track, now) } : {}), state: roomState(room, view), ...(staff.team.length ? { team: staff.team } : {}) }];
     };
     const rooms = f.requests.flatMap(id => {
       const v = byId.get(id);

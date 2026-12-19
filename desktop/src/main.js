@@ -491,6 +491,7 @@ function appState() {
     })),
     roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
     research: settings.roles.research || null,
+    personalRouting: settings.personalRouting,
     researchModelTurnedDown: Boolean(settings.roles.research?.model && planner.modelTurnedDown(settings.roles.research.provider, settings.roles.research.model)),
     recommendation: providers.recommend(available),
     keychain: secrets.available(), modelStore:settings.modelStore,
@@ -858,11 +859,12 @@ async function runAI(id, prompt, options = {}) {
   if (options.model) options = { ...options, model: await realModel(id, options.model) };
   options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
   if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model drives them (hover in 整栋楼)
-  const told = { ...options, onModelFallback: info => { tellModelFallback(info); options.onModelFallback?.(info); } };
+  const told = { ...options, onModelFallback: info => { if (activity) activity.model = null; tellModelFallback(info); options.onModelFallback?.(info); } };
   let monitored = activity ? { ...told,
     onStart: () => {
       activity.startedAt = activity.lastActivity = Date.now();
       activeOfficeSteps.add(activity);
+      if (activity.request) send('board:changed', { folder: activity.folder });
       if (['mock-review', 'paper-review'].includes(activity.step)) send('floors:changed', { folder: activity.folder, request: activity.request });
       else if (isSwarmReq) pushSwarmStart(swFolder, rootReq);
       options.onStart?.();
@@ -915,7 +917,7 @@ async function runAI(id, prompt, options = {}) {
     throw error;
   } finally {
     swarmRouter.release(id);
-    if (activity) activeOfficeSteps.delete(activity);
+    if (activity && activeOfficeSteps.delete(activity) && activity.request) send('board:changed', { folder: activity.folder });
     if (['mock-review', 'paper-review'].includes(activity?.step) || isSwarmReq) {
       send('floors:changed', { folder: swFolder, request: (isSwarmReq ? rootReq : request) || activity?.request });
     }
@@ -1159,7 +1161,8 @@ function registerActions() {
     pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
     stageRefs:(request,dir)=>(attachments?attachments.stageInto(request,dir):''),
     attachRefs:(source,request)=>attachments?.attachFrom(source,request),
-    officesFor: (folder, items) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true).floors,
+    officesFor: (folder, items, detailed) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true, true,
+      detailed ? (f, raw, view, key, now) => require('./collaboration').collaboration(f, raw, view, scorecard?.cells, key, now) : null).floors,
     inventoryAssets: folder=>github?.link(folder)?.assets || [],
     inventoryGithub: async folder=>{
       if(process.env.SUPER_AGENT_OFFLINE==='1' || !github)return {};
@@ -2881,8 +2884,8 @@ function registerActions() {
   }
 
   // Every request of a project folder, finished or not, with what the projects list shows of it.
-  function projectBrief(folder, items, unavailable = false, office = false, enrich = true) {
-    const live = office ? [...activeOfficeSteps].filter(s => s.folder === folder) : [];
+  function projectBrief(folder, items, unavailable = false, office = false, enrich = true, board = null) {
+    const live = office ? [...activeOfficeSteps, ...(board ? building.documentActivity : [])].filter(s => s.folder === folder) : [];
     const maxParallel = projectStore ? projectStore.get(folder).pacing.maxParallel : null;
     const heldIds = throttledProviders();
     const throttledInfo = heldIds.map(id => {
@@ -2941,7 +2944,7 @@ function registerActions() {
       };
     });
     const floors=building.floors.list(folder,views.map(v=>v.id));
-    const brief=buildingBrief({ floors, views, unavailable, track: folder,   // track: the floor steps' timings (floor-steps.js)
+    const brief=buildingBrief({ floors, views, unavailable, board, track: folder,   // track: the floor steps' timings (floor-steps.js)
       officeExperts: office ? ids => building.experts.residents(folder, ids) : null,
       maxParallel,
       throttled: throttledInfo.length ? throttledInfo : null,

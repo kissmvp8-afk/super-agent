@@ -832,7 +832,7 @@ class Research extends FloorRuns {
     const latest=this.get(request);
     if (!latest?.roadmap || (!auto && this.running(request)) || latest.roadmap.by!==author || mock.identity(material(latest))!==identity)
       throw new ResearchError('路线图已更新，请重新预审');
-    const record={...review,by,model:model || null,at:this.now(),roadmapIdentity:identity};
+    const record={...review,by,model:output && Object.hasOwn(output, 'model') ? output.model : model || null,at:this.now(),roadmapIdentity:identity};
     (latest.mockReviews ??=[]).push(record);
     (latest.designAudit ??={}).mockReview={status:'completed',at:record.at,venueId,...(auto?{auto:true}:{})};
     this.save(latest);
@@ -1015,7 +1015,9 @@ class Research extends FloorRuns {
       try {
         state.preregistration = { ...require('./research-compliance').preregSnapshot(state, this.now()), revision: 1 };
         (state.designAudit ??= {}).preregistration = { status: 'prepared', auto: true, at: state.preregistration.preparedAt };
-      } catch { /* an unusual roadmap the snapshot cannot read stays exportable by hand */ }
+      } catch {
+        (state.designAudit ??= {}).preregistration = { status: 'unavailable', at: this.now() };
+      }
     }
     this._recordAnswer(state, '确认了路线图');
     if (firstConfirmation && submitted.by) {
@@ -1517,8 +1519,9 @@ class Research extends FloorRuns {
     const author = canonical(stepId === 'review' ? round?.change?.by : stepId === 'critique' ? round?.conclusion?.by : null);
     const exclude = s.who === 'checker' && author ? [author] : [];
     const attempt = this._stepAttempt(stepId, round);
-    let { maker, checker, model,substitution,level } = job?{maker:job.provider,model:job.model,level:job.level}:(this.who(author,stepId) || {});
+    let { maker, checker, model,substitution,level,reason: personalReason } = job?{maker:job.provider,model:job.model,level:job.level,reason:job.reason}:(this.who(author,stepId) || {});
     let provider = s.who === 'checker' ? checker : maker;
+    const originalProvider = provider, originalModel = model;
     let effort = job?.effort;
     let difficulty = job?.difficulty;
     let reason = job?.reason;
@@ -1715,7 +1718,7 @@ class Research extends FloorRuns {
       model = output.model;
       if (round?.runInfo && model) round.runInfo.model = model;
     }
-    return { output: report.clean, provider,model, receipts, choices, ...(substitution?{substitution}:{}) };
+    return { output: report.clean, provider,model, receipts, choices, ...(personalReason && originalProvider === provider && originalModel === model ? { reason: personalReason } : {}), ...(substitution?{substitution}:{}) };
   }
 
   // A plan may quote a paper's real sentence and still lean on what the literature check found missing ("controlled start states"
@@ -1811,6 +1814,7 @@ class Research extends FloorRuns {
       }
       this._prefillGates(state, reviewed, raw);
       state.roadmap = reviewed;
+      state.roadmapRouting = got.reason || null;
       this._log(state, { who: provider, step: 'roadmap', text: '拟好了路线图' });
     } finally { this.discard(snap); }
   }
@@ -1938,6 +1942,7 @@ class Research extends FloorRuns {
     else if (r.plan?.newSeed && !r.comparison) r.nextSeed = Number.isInteger(r.nextSeed) ? r.nextSeed : freshSeed(state, r);
     else if (state.roadmap.replicationSeeds) r.nextSeed = state.roadmap.replicationSeeds[0];
     r.change = { ...result, commit, by: provider,...(model?{model}:{}) };
+    r.changeRouting = report.reason || null;
     const rooms=require('./research-rooms'), shared=state.roadmap.shared || [];
     try {
       // one reading for shared and own settings: the old line reader would bring back a field a private section hides
@@ -2701,8 +2706,9 @@ class Research extends FloorRuns {
       + (seeds ? '\n按种子分别实测（上面的数值是这些种子的均值）：\n' + seeds : '')
       + (groups ? '\n分组实测：\n' + groups : ''), curves: curveLines(r.data.curves), problems }));
     const readMail=this.manager?.readMail?.(state);
-    const { output, provider, model } = await this._ai('analyze', prompt, { signal, state });
+    const { output, provider, model, reason } = await this._ai('analyze', prompt, { signal, state });
     r.conclusion = { ...parseConclusion(output), by: provider, model };
+    r.analysisRouting = reason || null;
     const interpretation = between(output, MARKS.analyze), method = require('./research-method');
     // outcomes / deviations / surprises are optional notes on the conclusion. One that is malformed is left out with a line in the
     // log, instead of failing the whole step (2026-12-11 实测: a deviations list and an outcome for an unregistered hypothesis
