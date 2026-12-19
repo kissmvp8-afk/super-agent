@@ -24,7 +24,7 @@
     const list = [];
     return {
       add(words, at = Date.now()) {
-        const w = String(words || '').trim().slice(0, 60);
+        const w = String(words || '').trim().slice(0, 120);
         if (!w || (list.length && list[list.length - 1].w === w)) return false;
         list.push({ w, at: Math.max(0, at - start) });
         if (list.length > MAX) list.splice(1, 1);   // keep the first step and the latest ones
@@ -32,7 +32,14 @@
       },
       steps: () => list.map(s => ({ ...s })),
       // what is kept with the answer: every step and how long the whole took
-      list: (at = Date.now()) => ({ steps: list.map(s => s.w), ms: Math.max(0, at - start) }),
+      list: (at = Date.now()) => {
+        const total = Math.max(0, at - start);
+        const items = list.map((it, idx) => {
+          const nextAt = idx + 1 < list.length ? list[idx + 1].at : total;
+          return { w: it.w, ms: Math.max(0, nextAt - it.at) };
+        });
+        return { steps: list.map(s => s.w), items, ms: total };
+      },
     };
   }
 
@@ -42,7 +49,13 @@
     if (text !== undefined) n.textContent = text;
     return n;
   }
-  const row = words => { const li = el('li', 'ws-step'); li.append(el('span', 'ws-tick'), el('span', 'ws-words', done(words))); return li; };
+  const durWords = ms => (ms >= 1000 ? seconds(Math.round(ms / 1000)) : ms > 0 ? '<1 秒' : '');
+  const row = (words, stepMs = null) => {
+    const li = el('li', 'ws-step');
+    li.append(el('span', 'ws-tick'), el('span', 'ws-words', done(words)));
+    if (Number.isFinite(stepMs) && stepMs > 0) li.append(el('span', 'ws-dur', durWords(stepMs)));
+    return li;
+  };
 
   function trail(steps) {
     const ol = el('ol', 'ws-trail');
@@ -70,7 +83,8 @@
     const secs = Math.round((Number(work.ms) || 0) / 1000);
     head.append(el('span', 'ws-done-mark'), el('span', null, '用了 ' + steps.length + ' 步' + (secs >= 1 ? ' · ' + seconds(secs) : '')), el('span', 'ws-chev'));
     const ol = el('ol', 'ws-trail');
-    for (const s of steps) ol.append(row(s));
+    const items = Array.isArray(work?.items) ? work.items : null;
+    for (let i = 0; i < steps.length; i++) ol.append(row(steps[i], items && items[i] ? items[i].ms : null));
     ol.hidden = true;
     head.addEventListener('click', () => {
       const open = ol.hidden;

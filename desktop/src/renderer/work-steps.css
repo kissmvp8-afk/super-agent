@@ -4,6 +4,7 @@
 .ws-trail:empty { display: none; }
 .ws-step { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-xs); line-height: 1.5; color: var(--muted); }
 .ws-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-dur { flex: none; margin-left: auto; font-size: var(--fs-2xs); color: var(--muted); opacity: .8; font-variant-numeric: tabular-nums; }
 /* the tick: a small circle with a check drawn in it */
 .ws-tick { position: relative; flex: none; width: 14px; height: 14px; border-radius: 50%; background: color-mix(in srgb, var(--ok, #34c759) 16%, transparent); }
 .ws-tick::after { content: ''; position: absolute; left: 4.5px; top: 2.5px; width: 3px; height: 6px; border: solid var(--ok, #34c759); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }

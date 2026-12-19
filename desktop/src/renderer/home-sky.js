@@ -298,9 +298,16 @@ window.HomeSky = (() => {
       const hello = hr < 5 ? '夜深了' : hr < 11 ? '早上好' : hr < 13 ? '中午好' : hr < 18 ? '下午好' : '晚上好';
       when.textContent = d.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }) + '　' + hello;
     }
+    const onSkyVis = () => { if (!document.hidden) paintSky(); };
     theme.addEventListener('change', paintSky);
+    document.addEventListener('visibilitychange', onSkyVis);
     paintSky();
-    setInterval(paintSky, 5 * 60000);
+    const skyTimer = setInterval(() => { if (!document.hidden) paintSky(); }, 5 * 60000);
+    window.addEventListener('beforeunload', () => {
+      clearInterval(skyTimer);
+      theme.removeEventListener('change', paintSky);
+      document.removeEventListener('visibilitychange', onSkyVis);
+    }, { once: true });
 
     // ---- skyline ----
     function idOf(p) { return p.cityId || p.id || p.folder; }

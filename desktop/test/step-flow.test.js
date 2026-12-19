@@ -123,3 +123,33 @@ test('复核往返: a module sent back by its checker carries one bead a round, 
     reviewHistory: [{ draft: 1, note: '出处不够' }] } }] });
   assert.deepEqual(doc.steps[1].loop, { writer: 'Gemini', checker: 'Claude', notes: ['第 1 稿：出处不够'], rounds: ['back', 'doing'] });
 });
+
+test('step-flow visibility helpers: waitSummary, loopSummary, and activityItems', () => {
+  const now = 1700003600000;
+  assert.equal(StepFlow.waitSummary({ state: 'wait', since: now - 120 * 60000, waitReason: '等确认方案' }, now), '等你 2 小时 · 等确认方案');
+  assert.equal(StepFlow.waitSummary({ state: 'stuck', stuckReason: '测试未通过' }, now), '卡住了 · 测试未通过');
+  assert.equal(StepFlow.waitSummary({ state: 'done' }, now), '');
+  assert.equal(StepFlow.loopSummary({ rounds: ['back', 'doing'], notes: ['第 1 稿：出处不够'] }), '第 1 稿：出处不够');
+  assert.equal(StepFlow.loopSummary({ rounds: ['back', 'back', 'doing'] }), '复核退回 2 次，重修中');
+  assert.equal(StepFlow.loopSummary({ rounds: ['ok'] }), '');
+  assert.deepEqual(
+    StepFlow.activityItems({ substeps: ['读取 a.js', { text: '修改逻辑', done: true, ms: 2400 }, { label: '运行测试', state: 'doing' }, { w: '汇总结果' }] }),
+    [{ text: '修改逻辑', done: true, ms: 2400 }, { text: '运行测试', done: false, ms: null }, { text: '汇总结果', done: false, ms: null }],
+  );
+});
+
+test('WorkSteps keeps per-step durations alongside legacy steps array', () => {
+  const WorkSteps = require('../src/renderer/work-steps');
+  const rec = WorkSteps.record(1000);
+  rec.add('正在读取文件', 1000);
+  rec.add('正在修改逻辑', 3500);
+  rec.add('正在运行测试', 8000);
+  const out = rec.list(12000);
+  assert.deepEqual(out.steps, ['正在读取文件', '正在修改逻辑', '正在运行测试']);
+  assert.equal(out.ms, 11000);
+  assert.deepEqual(out.items, [
+    { w: '正在读取文件', ms: 2500 },
+    { w: '正在修改逻辑', ms: 4500 },
+    { w: '正在运行测试', ms: 4000 },
+  ]);
+});

@@ -138,7 +138,19 @@
 .sf-up { font-size: var(--fs-2xs); color: var(--sf-wait); font-weight: 700; }
 .sf-tag { font-size: var(--fs-2xs); color: var(--sf-indigo); }
 
-.sf-now { font-size: var(--fs-xs); color: var(--sf-doing); font-weight: 500; }
+.sf-now { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--sf-doing); font-weight: 500; min-width: 0; }
+.sf-now-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sf-doing); }
+.sf-now-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-substeps { list-style: none; margin: 0; padding: 5px 8px; border-radius: var(--r-s); background: var(--sf-fill); display: grid; gap: 3px; }
+.sf-substep { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; align-items: center; gap: 6px; font-size: var(--fs-2xs); color: var(--sf-2); }
+.sf-substep > i { width: 5px; height: 5px; border-radius: 50%; background: var(--sf-doing); }
+.sf-substep.is-done > i { background: var(--sf-done); }
+.sf-substep-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-substep-ms { font-variant-numeric: tabular-nums; opacity: .75; }
+.sf-loop-note { font-size: var(--fs-2xs); color: var(--sf-wait); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sf-status-note { font-size: var(--fs-2xs); font-weight: 600; line-height: 1.4; padding: 3px 7px; border-radius: var(--r-xs); }
+.sf-status-note.s-wait { color: var(--sf-wait); background: color-mix(in srgb, var(--sf-wait) 12%, transparent); }
+.sf-status-note.s-stuck { color: var(--sf-stuck); background: color-mix(in srgb, var(--sf-stuck) 12%, transparent); }
 .sf-time { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-2xs); color: var(--sf-2); font-variant-numeric: tabular-nums; }
 .sf-clock { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 
@@ -175,7 +187,7 @@
 .sf-next { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(140px, 1fr); gap: 14px; align-items: start; position: relative; z-index: 1; padding-top: 22px; }
 
 /* ———————————— the sheet over the 白板 (board.js openFlow) ———————————— */
-.sf-sheet { position: absolute; inset: 0; z-index: 40; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); background: var(--sf-bg); cursor: default;
+.sf-sheet { position: absolute; inset: 0; z-index: var(--z-sheet, 40); display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); background: var(--sf-bg); cursor: default;
   border-radius: inherit; font-family: var(--sf-font); color: var(--sf-label); transform-origin: 50% 0; }
 .sf-sheet-head { position: relative; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 14px 56px 10px; }
 /* the segmented control */
