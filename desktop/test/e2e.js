@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { testKeychain } = require('./test-keychain');
 
 function playwright() {
   return require('playwright');
@@ -258,6 +259,7 @@ read answer
   let keyStored = false;
   try {
     // The vendors' usage endpoints, answered here: what was asked and with which sign-in is kept for the checks below.
+    await testKeychain(app);   // macOS: no login keychain in the test's HOME (test-keychain.js)
     await app.evaluate(({ net }) => {
       globalThis.__quotaAsked = [];
       net.fetch = async (url, init) => {
