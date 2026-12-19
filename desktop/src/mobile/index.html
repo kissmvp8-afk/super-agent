@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f7f5f0" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1c1b19" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f0f0f" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Super Agent">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -12,17 +12,16 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="research-charts.css">
-  <link rel="stylesheet" href="building.css">
-  <link rel="stylesheet" href="neighborhood.css">
-  <link rel="stylesheet" href="point-feedback.css">
-  <link rel="stylesheet" href="floor-steps.css">
-  <link rel="stylesheet" href="talk-break.css">
-  <link rel="stylesheet" href="thread-links.css">
+  <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="chat-surface.css">
-  <link rel="stylesheet" href="room.css">
-  <script defer src="point-feedback.js"></script>
+  <link rel="stylesheet" href="talk-break.css">
+  <link rel="stylesheet" href="board.css">
+  <link rel="stylesheet" href="board-detail.css">
+  <link rel="stylesheet" href="step-flow.css">
+  <link rel="stylesheet" href="board-float.css">
+  <link rel="stylesheet" href="report-blocks.css">
+  <link rel="stylesheet" href="work-steps.css">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <!-- not paired yet -->
@@ -33,135 +32,84 @@
     <p class="hint">手机和电脑要连同一个 Wi‑Fi。</p>
   </main>
 
-  <!-- One question box and a live neighborhood. The top-left drawer also lists the projects. -->
-  <main id="start" class="view start" hidden>
-    <header class="sbar">
-      <button id="menu" class="round" type="button" aria-label="所有项目" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h11M4 17h7"/></svg></button>
-      <div class="link" id="link-s"><i></i><span>正在连接电脑…</span></div>
-      <button id="new-chat" class="round" type="button" aria-label="新的对话" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-      <span id="new-ghost" class="round ghost" aria-hidden="true"></span>
+  <!-- 2026-12-18 用户：手机只留两样：聊天（小区总管汇报所有项目、转话给项目总管）和白板（一个项目一张蛛网，左右滑换） -->
+  <div id="app" class="app" hidden>
+    <!-- 2026-12-19 用户给了一张截图当标准：顶上几颗浮在内容上的玻璃圆钮，底部一条胶囊导航加一颗圆钮（选了「改成底部浮动导航」） -->
+    <header class="bar">
+      <button id="new-chat" class="glass circ" type="button" aria-label="新的对话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h11M4 17h7"/></svg></button>
+      <div class="link glass circ orb-btn" id="link" role="status"><i class="orb" aria-hidden="true"></i><span class="sr">正在连接电脑…</span></div>
+      <div class="bar-end">
+        <button id="notify-bell" class="glass circ" type="button" aria-label="有事等你时通知我" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg></button>
+      </div>
     </header>
-    <section class="hero">
-      <svg class="smark" viewBox="0 0 512 512" aria-hidden="true"><path d="M128 300c48-56 96-56 128 0s80 56 128 0"/><path class="far" d="M128 216c48-56 96-56 128 0s80 56 128 0"/></svg>
-      <div id="neighborhood" class="city-host"></div>
-      <button id="home-ideas" class="nudge-line idea-pill" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></svg><span>灵感箱</span><em></em></button>
-      <button id="nudge" class="nudge-line" type="button" hidden></button>
+
+    <section id="chat-view" class="pane chat-pane" role="tabpanel" aria-labelledby="tab-chat">
+      <button id="notify" class="notify" type="button" hidden></button>
+      <div id="chat-empty" class="chat-empty">
+        <div class="empty-mark" aria-hidden="true"></div>
+        <h1>问我任何一个项目</h1>
+        <p>进度、谁在做、花了多少，我都画给你看。想改哪里，直接跟我说，我交给那个项目的总管。</p>
+        <div class="starters">
+          <button type="button" data-say="所有项目进度怎么样了？">所有项目进度</button>
+          <button type="button" data-say="有什么要我拍板的？">有什么要我拍板的</button>
+          <button type="button" data-say="这个月花了多少？">这个月花了多少</button>
+        </div>
+      </div>
+      <section id="chat" class="stream achat" aria-label="和小区总管聊" aria-live="polite"></section>
     </section>
-    <!-- the project assistant: ask how any project stands; each answer carries the way to the project or request it is about -->
-    <section id="chat" class="stream achat" aria-label="项目助手" aria-live="polite"></section>
-  </main>
 
-  <!-- every project on the computer, in a drawer from the left (like the Claude app's) -->
-  <div id="dveil" class="veil dveil" hidden></div>
-  <aside id="drawer" class="drawer" aria-label="项目" hidden>
-    <header class="top">
-      <div>
-        <div class="project">项目</div>
-        <div class="link" id="link-p"><i></i><span>正在连接电脑…</span></div>
+    <section id="board-view" class="pane board-pane" role="tabpanel" aria-labelledby="tab-board" hidden>
+      <div class="pager" id="pager">
+        <button id="board-prev" class="round ghostly" type="button" aria-label="上一个项目"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <div class="pager-mid">
+          <div class="pager-name" id="board-name">白板</div>
+          <div class="dots" id="board-dots" role="tablist" aria-label="项目"></div>
+        </div>
+        <button id="board-next" class="round ghostly" type="button" aria-label="下一个项目"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
       </div>
-    </header>
-    <div id="now" class="now" hidden></div>
-    <section id="project-list" class="list" aria-label="项目"></section>
-    <button id="notify" class="card nudge" type="button" hidden></button>
-    <p id="projects-empty" class="empty" hidden>还没有项目。先在电脑上的 Super Agent 里选一个项目文件夹。</p>
-  </aside>
-
-  <!-- one project: one conversation that keeps everything together, like a project in the Claude app (the user asked for its
-       structure, 2026-11-24): what you asked for, each with a card for its own thread (tap it: the request's page). The round
-       button at the top right is the overview: every request by where it stands. -->
-  <main id="home" class="view home" hidden>
-    <header class="tbar hbar">
-      <button id="to-projects" class="round" type="button" aria-label="所有项目"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <div class="htitle">
-        <div class="hname" id="project">项目</div>
-        <div class="link" id="link"><i></i><span>正在连接电脑…</span></div>
+      <div id="board-stage" class="board-stage">
+        <div id="board-host" class="wb-full is-float m-board"></div>
+        <div id="board-empty" class="board-empty" hidden></div>
+        <div class="board-dock">
+          <button id="board-out" class="round ghostly" type="button" aria-label="缩小"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+          <button id="board-fit" class="round ghostly" type="button" aria-label="全部看见"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+          <button id="board-in" class="round ghostly" type="button" aria-label="放大"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>
+        </div>
       </div>
-      <button id="home-overview" class="round" type="button" aria-label="概览"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg></button>
-    </header>
-    <!-- the project chat room (phone-room.js, 2026-12-13): who is in the room — tap a face to @ that floor, again to take it off -->
-    <nav id="members" class="m-faces" aria-label="聊天室成员"></nav>
-    <!-- the stage card: what this kind of project is about (curves, module capsules, the manuscript), folds away -->
-    <section id="stage-card" class="stage-card" aria-label="项目主区" hidden></section>
-    <section id="list" class="stream feed room-feed" aria-label="聊天室"></section>
-    <p id="empty" class="empty" hidden>聊天室还是空的。在下面用大白话说一句想做什么；句首打 @ 可以直接交给某一层。</p>
-  </main>
+    </section>
 
-  <!-- 现场: pulled up from the bottom. Half: the floor you @ (or the ones waiting on you) with its steps; full: every floor -->
-  <section id="scene" class="sheet scene-sheet" aria-label="现场" hidden>
-    <div class="sheet-grab" data-grab><i></i><span id="scene-title">现场</span>
-      <button id="scene-close" class="sheet-x" type="button" aria-label="收起现场"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-    <div id="scene-body" class="sheet-body"></div>
-  </section>
-  <!-- the whole of a 递单, a 幕后 thread or the stage, rising from the bottom; pull it down to close -->
-  <div id="sheet-veil" class="veil sheet-veil" hidden></div>
-  <section id="reader" class="sheet reader-sheet" role="dialog" aria-modal="true" aria-label="详情" hidden>
-    <div class="sheet-grab" data-grab><i></i></div>
-    <div id="reader-body" class="sheet-body"></div>
-  </section>
-
-  <form id="composer" class="composer" hidden autocomplete="off">
-    <div id="queued" class="queued" hidden></div>
-    <button id="scene-peek" class="scene-peek" type="button" aria-controls="scene" aria-expanded="false" hidden><i></i><span>现场</span></button>
-    <div class="box">
-      <textarea id="ask" rows="1" maxlength="4000" placeholder="想做点什么？用大白话说就行" aria-label="新需求"></textarea>
-      <button id="send" class="send" type="submit" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
+    <div class="bottom">
+      <form id="composer" class="composer" autocomplete="off">
+        <div class="box">
+          <textarea id="ask" rows="1" maxlength="4000" placeholder="问进度，或说想改哪里" aria-label="跟小区总管说"></textarea>
+          <button id="send" class="send" type="submit" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
+        </div>
+      </form>
+      <nav class="dock" aria-label="切换">
+        <div class="tabs glass" role="tablist">
+          <span class="tab-thumb" aria-hidden="true"></span>
+          <button id="tab-chat" class="seg-btn" type="button" role="tab" aria-selected="true" aria-controls="chat-view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4c4.7 0 8 2.9 8 6.6s-3.3 6.6-8 6.6c-.9 0-1.8-.1-2.6-.3L5 19l1-3.4C4.8 14.4 4 12.6 4 10.6 4 6.9 7.3 4 12 4z"/></svg><span class="sr">聊天</span></button>
+          <button id="tab-board" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="board-view"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.4"/><circle cx="12" cy="12" r="8"/><path d="M12 4v5.6M12 14.4V20M4 12h5.6M14.4 12H20"/></svg><span class="sr">白板</span></button>
+        </div>
+        <!-- 等你拿主意：一颗圆钮，橙色数字角标，点开是决定卡片 -->
+        <button id="decide-seal" class="glass circ seal" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20.5 12 12 20.5 3.5 12z"/><path d="m8.6 12 2.3 2.3 4.5-4.6"/></svg><span class="seal-n"></span></button>
+      </nav>
     </div>
-  </form>
+  </div>
 
-  <!-- one request: laid out like a project thread in the Claude app (the user asked for it, 2026-11-24) -->
-  <section id="detail" class="thread" aria-hidden="true">
-    <header class="tbar">
-      <button id="back" class="round" type="button" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <button id="pill" class="pill-top" type="button" aria-expanded="false" aria-controls="plan">
-        <span id="pill-icon" class="ring"></span><span id="pill-title" class="pill-title"></span><span id="pill-count" class="pill-count"></span>
-      </button>
-      <button id="more" class="round" type="button" aria-label="概览"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg></button>
-    </header>
-    <div id="plan" class="plan" role="region" aria-label="进度" hidden>
-      <div class="plan-head"><span id="plan-icon" class="ring"></span><span id="plan-title" class="plan-title"></span><span id="plan-count" class="pill-count"></span>
-        <button id="plan-close" class="x" type="button" aria-label="收起"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-      <ol id="plan-list" class="steps"></ol>
-    </div>
-    <div id="stream" class="stream"></div>
-    <div id="experiment-charts" hidden></div>
-    <form id="reply" class="composer docked" hidden autocomplete="off">
-      <div class="box">
-        <textarea id="say" rows="1" maxlength="2000" aria-label="补充一句"></textarea>
-        <button id="say-send" class="send" type="submit" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
-      </div>
-    </form>
-  </section>
-
-  <!-- the overview of one request (the round button at the top right): every module by where it stands, like the Claude app's
-       overview of a project's threads (the user asked for it, 2026-11-24). Tap one for its page. -->
-  <section id="overview" class="thread overview-page" aria-hidden="true">
-    <header class="tbar">
-      <button id="overview-back" class="round" type="button" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <div class="otitle" id="overview-title">概览</div>
-      <span class="round ghost" aria-hidden="true"></span>
-    </header>
-    <!-- the request's office building (renderer/building.js), smaller; a tap on a room zooms into it -->
-    <div id="overview-office" class="ooffice" hidden></div>
-    <div id="overview-body" class="stream obody"></div>
-  </section>
-
-  <!-- one module: read only, like opening a thread in a Claude app project; every decision stays on the request's page -->
-  <section id="module" class="thread module-page" aria-hidden="true">
-    <header class="tbar">
-      <button id="module-back" class="round" type="button" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <div class="pill-top static"><span id="module-icon" class="ring"></span><span id="module-title" class="pill-title"></span><span id="module-count" class="pill-count"></span></div>
-      <span class="round ghost" aria-hidden="true"></span>
-    </header>
-    <div id="module-body" class="stream mdetail"></div>
-  </section>
-
-  <!-- confirm -->
+  <!-- 等你拿主意：一张张决定卡片（选项、每项后果、推荐和理由），从底下升上来 -->
   <div id="veil" class="veil" hidden></div>
-  <section id="confirm" class="confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+  <section id="decide" class="sheet decide-sheet" role="dialog" aria-modal="true" aria-labelledby="decide-title" hidden>
+    <div class="sheet-grab" aria-hidden="true"><i></i></div>
+    <h2 id="decide-title">等你拿主意</h2>
+    <div id="decide-body" class="decide-body"></div>
+  </section>
+  <section id="confirm" class="sheet confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+    <div class="sheet-grab" aria-hidden="true"><i></i></div>
     <h2 id="confirm-title"></h2>
     <div id="confirm-words" class="confirm-words"></div>
     <textarea id="confirm-note" rows="3" maxlength="1000" hidden></textarea>
-    <div class="actions">
+    <div class="choices">
       <div id="confirm-choices" class="choices"></div>
       <button id="confirm-yes" class="primary" type="button"></button>
       <button id="confirm-no" class="quiet" type="button">先不了</button>
@@ -170,24 +118,12 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="motion.js"></script>
-  <script src="professional-view.js"></script>
-  <script src="mascots.js"></script>
-  <script src="building.js"></script>
-  <script src="redraw.js"></script>
-  <script src="settle.js"></script>
-  <script src="city-model.js"></script>
-  <script src="city-street.js"></script>
-  <script src="neighborhood.js"></script>
-  <script src="idea-box.js"></script>
-  <script src="project-card.js"></script>
-  <script src="research-charts.js"></script>
-  <script src="floor-steps.js"></script>
   <script src="talk-break.js"></script>
-  <script src="thread-links.js"></script>
-  <script src="slash-commands.js"></script>
-  <script src="room.js"></script>
-  <script src="stage.js"></script>
-  <script src="phone-room.js"></script>
+  <script src="report-blocks.js"></script>
+  <script src="work-steps.js"></script>
+  <script src="step-flow.js"></script>
+  <script src="board-detail.js"></script>
+  <script src="board.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -48,14 +48,11 @@ test('a long title is cut to one short row', () => {
   assert.equal(titleOf(''), '这条需求');
 });
 
-test('the computer and the phone both load it, and the phone is served the file', () => {
+test('the computer loads it', () => {
   const src = path.join(__dirname, '..', 'src');
   const read = f => fs.readFileSync(path.join(src, f), 'utf8');
-  for (const page of ['renderer/index.html', 'mobile/index.html']) {
-    assert.match(read(page), /thread-links\.js/);
-    assert.match(read(page), /thread-links\.css/);
-  }
-  assert.match(read('phone.js'), /'\.\.\/renderer\/thread-links\.js', '\.\.\/renderer\/thread-links\.css'/);
+  // 2026-12-18 手机只剩白板和聊天：项目聊天室（引用回链在那里）只在电脑上
+  assert.match(read('renderer/index.html'), /thread-links\.js/);
+  assert.match(read('renderer/index.html'), /thread-links\.css/);
   assert.match(read('renderer/app.js'), /ThreadLinks/);
-  assert.match(read('mobile/app.js'), /ThreadLinks/);
 });

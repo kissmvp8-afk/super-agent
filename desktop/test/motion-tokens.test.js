@@ -84,7 +84,8 @@ test('both pages load motion.js before the scripts that use it, and the phone ma
     const html = read(page);
     const at = html.indexOf('<script src="motion.js">');
     assert.ok(at > 0, page);
-    for (const user of ['building.js', 'neighborhood.js', 'app.js']) assert.ok(html.indexOf('<script src="' + user + '">') > at, user + ' after motion.js in ' + page);
+    const users = page.startsWith('mobile') ? ['report-blocks.js', 'board.js', 'app.js'] : ['building.js', 'neighborhood.js', 'app.js'];   // 手机只剩白板和聊天（2026-12-18）
+    for (const user of users) assert.ok(html.indexOf('<script src="' + user + '">') > at, user + ' after motion.js in ' + page);
   }
   assert.match(read('phone.js'), /'\.\.\/renderer\/motion\.js'/);
   // the phone's sheet, card unfold and request page ask motion.js for their times instead of writing them out

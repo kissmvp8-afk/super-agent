@@ -1,5 +1,5 @@
 'use strict';
-// Swarm 可视化测试（swarm-view.js、floor-steps.js、neighborhood.js、slash-commands.js、renderer/floor-steps.js、mobile/phone-room.js）。
+// Swarm 可视化测试（swarm-view.js、floor-steps.js、neighborhood.js、slash-commands.js、renderer/floor-steps.js）。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,7 +10,6 @@ const { swarmView, badgeText, formatTokens, formatCost, aiLabel } = require('../
 const { floorSteps } = require('../src/floor-steps');
 const { buildingBrief } = require('../src/neighborhood');
 const slash = require('../src/slash-commands');
-const phoneRoom = require('../src/mobile/phone-room');
 const FloorSteps = require('../src/renderer/floor-steps');
 
 test('swarmView returns null when /swarm is not set or < 2', () => {
@@ -219,7 +218,7 @@ test('survey and ops honestly explain that /swarm does not parallelize those flo
   assert.match(s.summary, /开发多模块/);
 });
 
-test('floorSteps and buildingBrief propagate adjustments/throttled, and phone-room shows avatar badge without duplicate cost', () => {
+test('floorSteps and buildingBrief propagate adjustments/throttled', () => {
   const steps = floorSteps({
     template: 'build',
     maxParallel: 2,
@@ -267,24 +266,6 @@ test('floorSteps and buildingBrief propagate adjustments/throttled, and phone-ro
   assert.equal(floor.swarm.adjustments.length, 2);
   assert.equal(floor.steps.swarmView.adjustments.length, 2);
 
-  const faces = phoneRoom.facesHtml(brief.floors, null);
-  assert.match(faces, /has-swarm s-active/);
-  assert.match(faces, /room-face-swarm[^>]*>2\/3</);
-
-  const html = phoneRoom.sceneHtml(brief.floors, null);
-  assert.match(html, /m-swarm-tag s-active/);
-  assert.match(html, /蜂群 2\/3路/);
-  assert.doesNotMatch(html, /m-swarm-cost/, 'cost is rendered once inside FloorSteps, not duplicated in .sfloor');
-  const peek = phoneRoom.scenePeek(brief.floors, null);
-  assert.match(peek, /蜂群 2 路并行/);
-
-  // sceneStructKey stays identical when only tokens/summary change
-  const key1 = phoneRoom.sceneStructKey(brief.floors, null);
-  const updatedFloors = structuredClone(brief.floors);
-  updatedFloors[0].swarm.cost.tokens = 200000;
-  updatedFloors[0].swarm.summary = '2 / 3 路并行中（已完成 2/4 个模块）';
-  assert.equal(phoneRoom.sceneStructKey(updatedFloors, null), key1);
-  assert.notEqual(phoneRoom.sceneStructKey(updatedFloors, 'f1'), key1);
 });
 
 test('/swarm progressive picker offers off and second-level ON_HAND for in-place adjustment', () => {

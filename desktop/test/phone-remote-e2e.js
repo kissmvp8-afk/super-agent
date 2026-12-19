@@ -44,13 +44,13 @@ async function main() {
 
     // moved by itself to the address the computer names first, and signed in there
     await page.waitForURL(url => url.href.startsWith(best), { timeout: 15000 });
-    await page.locator('#link-s.on').waitFor();
+    await page.locator('#link.on').waitFor();
     assert.equal(link.devices().length, 1, 'still one phone');
     assert.ok(await page.evaluate(() => Boolean(localStorage.getItem('sa.token'))));
 
     // the computer away: a decision is kept here, and sent once it is back
-    await page.locator('#nudge:not([hidden])').click();
-    const keep = page.getByRole('button', { name: '留下', exact: true });
+    await page.locator('#decide-seal:not([hidden])').click();   // 等你拿主意: the cards sheet (2026-12-18: the phone keeps the chat and the board)
+    const keep = page.locator('#decide .dopt', { hasText: '留下' });
     await keep.waitFor();
     await context.setOffline(true);
     await keep.click();
@@ -66,7 +66,7 @@ async function main() {
     await context.setOffline(true);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await page.waitForTimeout(3000);
-    assert.equal(await page.locator('#link-s.off').count(), 0, 'a few seconds away is not 「电脑不在线」');
+    assert.equal(await page.locator('#link.off').count(), 0, 'a few seconds away is not 「电脑不在线」');
     await context.setOffline(false);
 
     // the first address still works for this phone (the Android app falls back to it)
@@ -90,10 +90,9 @@ async function main() {
     const inApp = await appContext.newPage();
     inApp.on('pageerror', e => errors.push(e.message));
     await inApp.goto(link.pairing().url);
-    await inApp.locator('#link-s.on').waitFor();
+    await inApp.locator('#link.on').waitFor();
     await inApp.waitForFunction(() => window.shellCalls.some(c => c[0] === 'remember'));
     assert.deepEqual((await inApp.evaluate(() => window.shellCalls)).find(c => c[0] === 'remember'), ['remember', best, [best]]);
-    await inApp.click('#menu');   // the bell sits under the projects, in the drawer
     const bell = inApp.locator('#notify:not([hidden])');
     await bell.waitFor();
     assert.match(await bell.innerText(), /有事等你时通知我/);

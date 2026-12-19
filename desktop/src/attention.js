@@ -6,6 +6,7 @@ const { pending } = require('./planning-review');
 const { PROVIDERS } = require('./providers');
 const { goingNeeds } = require('./decision-cards');
 const { plainWords } = require('./plain-words');
+const { districtBlocks } = require('./district-blocks');
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const projectId = (folder) => hash('project\u0000' + String(folder)).slice(0, 16);
 const patrolId = (key) => hash(key).slice(0, 24);
@@ -310,6 +311,9 @@ function districtReport(projects, state, spentFor, named = null) {
   if (first) lines.push('我建议先处理「' + first.name + '」这件：' + first.label + '。');
   else if (groups.risk.length) lines.push('没有要你拍板的，不过有风险的那几个值得先看一眼。');
   else if (selected.length) lines.push('都在正常推进，你不用操心。');
-  return {reply:lines.join('\n'),links,choices:[]};
+  // 图文汇报（district-blocks.js）：同一份条目、简报和花费，画成图块；数字和上面那段话出自同一处
+  const blocks = districtBlocks(projects.map(p => ({ ...p, id: projectId(p.folder) })), { entries: named ? entries.filter(i => i.project === named) : entries,
+    spentFor, spent: state.budget?.spent || 0, named });
+  return {reply:lines.join('\n'),links,choices:[],blocks};
 }
 module.exports = { NOTICE_KINDS, decisionTier, mergeFieldVerdicts, districtView, districtReport, requestNeeds, memberReportState, memberReportNeed, pivotNeeds, splitNeeds, projectId, patrolId };

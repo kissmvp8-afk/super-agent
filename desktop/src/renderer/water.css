@@ -949,6 +949,19 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .assistant-link:hover::after { border-color: var(--accent); }
 .assistant-link-name { font-weight: 600; font-size: var(--fs-s); }
 .assistant-link-words { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.assistant-handed { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 4px 12px 4px 10px; border: 0; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); font: inherit; font-size: var(--fs-xs); cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
+.assistant-handed::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.assistant-handed:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.assistant-handed:active:not(:disabled) { transform: scale(.97); }
+.assistant-handed:disabled { cursor: default; }
+.assistant-turn .rb { margin-top: 10px; }
+.assistant-textver { margin-top: 6px; padding: 2px 10px; border: 0; border-radius: var(--r-pill); background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; transition: background var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
+.assistant-textver:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.assistant-textver:active { transform: scale(.97); }
+.assistant-textver-body { margin-top: 6px; color: var(--muted); }
 .assistant-picks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .home-bottom { flex: none; display: flex; flex-direction: column; gap: var(--sp-3); }
 .assistant-form { display: flex; align-items: flex-end; gap: 8px; padding: 14px 12px 12px 18px; border: 1px solid var(--line); border-radius: var(--r-xl);

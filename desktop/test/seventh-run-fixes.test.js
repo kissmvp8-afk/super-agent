@@ -85,7 +85,7 @@ test('完成的种子数有中文名；曲线标题不多空格；研究页曲�
   const charts = fs.readFileSync(path.join(__dirname, '../src/renderer/research-charts.js'), 'utf8');
   assert.match(charts, /curveChart\(name, done, curveLabels && curveLabels\[name\]\)/);
   assert.doesNotMatch(charts, /unspecified: '研究模式未声明'|m\.designIdentity \?/);
-  for (const f of ['../src/renderer/research.js', '../src/mobile/app.js'])
+  for (const f of ['../src/renderer/research.js'])   // 手机只剩白板和聊天（2026-12-18），研究页曲线只在电脑上
     assert.match(fs.readFileSync(path.join(__dirname, f), 'utf8'), /ResearchCharts\.panel\([^)]*[cC]urveLabels\)/);
 });
 

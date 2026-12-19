@@ -934,10 +934,39 @@
       }
       if (m.from) li.append(el('div', 'assistant-from', '「' + m.from + '」的总管'));
       else if (m.by) li.append(el('div', 'assistant-from', '小区总管 · ' + m.by));
-      li.append(el('div', 'assistant-words', m.text));
+      const worked = window.WorkSteps?.fold(m.work);   // 用了几步、多久，点开回看（work-steps.js）
+      if (worked) li.append(worked);
+      // 有图的时候先看图（2026-12-17 用户：「不要文字，我要图」）：只留第一句，其余收在「文字版」里
+      const lines = String(m.text || '').split(/\n+/).filter(Boolean), pictured = m.blocks?.length > 0 && window.ReportBlocks && lines.length > 1;
+      li.append(el('div', 'assistant-words', pictured ? lines[0] : m.text));
+      if (pictured) {
+        const more = el('button', 'assistant-textver', '文字版');
+        more.type = 'button';
+        more.addEventListener('click', () => {
+          const rest = el('div', 'assistant-words assistant-textver-body', lines.slice(1).join('\n'));
+          more.replaceWith(rest);
+          if (!reducedMotion()) rest.animate([{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }], { duration: window.Motion.ms('base'), easing: window.Motion.ease('out') });
+        });
+        li.append(more);
+      }
+      // 转给了哪个项目总管（2026-12-18 用户：手机/首页说一句「程序改得不对」，认准了直接交给那个项目的总管）
+      if (m.forwarded?.name) {
+        const f = projectsCache.find(x => x.cityId === m.forwarded.project);
+        const tag = el('button', 'assistant-handed', '已交给「' + m.forwarded.name + '」的总管' + (m.forwarded.floorName ? ' · ' + m.forwarded.floorName : ''));
+        tag.type = 'button';
+        tag.disabled = !f;
+        if (f) tag.addEventListener('click', () => goTo(f.folder, null));
+        li.append(tag);
+      }
+      // 图文汇报（district-blocks.js 从项目记录数出来的图块，电脑首页和手机聊天共用 report-blocks.js）
+      const blocks = m.blocks?.length && window.ReportBlocks?.render(m.blocks, { onOpen: ({ project, request, floor }) => {
+        const f = projectsCache.find(x => x.cityId === project);
+        if (f) goTo(f.folder, request || null, floor || null);
+      } });
+      if (blocks) li.append(blocks);
       if (m.seed) li.append(seedCard(m));
       if (m.card && !m.founded) li.append(button('查看灵感卡','link',()=>openIdeas(null,m.card)));
-      if (m.links && m.links.length) {
+      if (m.links && m.links.length && !blocks) {
         const links = el('div', 'assistant-links');
         for (const l of m.links) {
           const b = el('button', 'assistant-link');
@@ -1002,7 +1031,8 @@
       resumedIdea = null;
       markHomeSeen();
       talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
-        card:res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text, attachmentKey: res.attachmentKey || null });
+        card:res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text, attachmentKey: res.attachmentKey || null,
+        blocks: Array.isArray(res.blocks) ? res.blocks : [], forwarded: res.forwarded || null, work: homeDoing?.work?.() || null });
       if ((res.links || []).some(l => l.request)) refresh();
     } catch (error) {
       talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: plainError(error), links: [], choices: [] });
@@ -1598,7 +1628,6 @@
   // (2026-12-16 用户：「主区和白板是不是重复了」) one 白板: the side panel's lanes with the pinned cards under them. 「铺满」 lifts that
   // same board over the whole window and puts it back when it closes; in a window too narrow for the side panel 现场's entry opens it.
   let boardHome = null;
-  const toneWords = { ask: '等你', active: '在做', done: '做完了', shell: '待建' };
   const boardFull = $('board-full');
   // (2026-12-17 用户：「白板……可以不做成侧栏，做成一个悬浮窗一类的，点击就会浮现，当然需要一个动画过渡」) the 白板 floats: a round button
   // (#board-fab) brings it up as a window over the chat, growing out of the button on a spring (a circle opening out of it, the
@@ -1706,16 +1735,11 @@
   }
   // where the full-window 白板 opens from and pinned cards fly to: the main area's 「铺满」, or 现场's entry in a narrow window
   const boardEntry = () => { const f = $('board-fab'); if (f && !f.hidden && f.offsetParent) return f; const m = $('stage-map-full'); return m && m.isConnected && m.offsetParent ? m : $('board-entry'); };
+  // what the board is fed: one copy for the computer and the phone (renderer/board-feed.js)
   function boardFloors() {
     const floors = (floorsData.floors || []).filter(f => !f.virtual);
-    return { floors, live: [...floors].reverse().map(f => ({ id: f.id, name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template, tone: floorNavTone(f),
-      words: toneWords[floorNavTone(f)] || '', steps: boardSteps(f), token: window.Room?.floorToken?.(f) || '', handoffs: handoffsOf(f) })) };
+    return { floors, live: window.BoardFeed.live(floors, { tone: floorNavTone, swarmBadge: sv => window.FloorSteps?.swarmBadge?.(sv) || '', token: f => window.Room?.floorToken?.(f) || '' }) };
   }
-  // 层间递单（2026-12-17 用户：「层与层之间的递单可以用一条缓慢延伸再缓慢消失的线来代替」）：这一层递出去、还没办完的单（白板蛛网里画线）
-  const HAND_LIVE = new Set(['asked', 'accepted', 'running']);
-  const handoffsOf = f => (Array.isArray(f.tickets) ? f.tickets : []).filter(t => t && t.from === f.id && t.to && t.to !== f.id && HAND_LIVE.has(t.status))
-    .slice(-6).map(t => ({ id: String(t.id || ''), to: t.to, kind: t.kind || '', status: t.status, text: String(t.text || '').slice(0, 80), ...(t.why ? { why: String(t.why).slice(0, 80) } : {}),
-      ...(Number.isFinite(t.at) ? { at: t.at } : {}), ...(t.needsUser ? { needsUser: true } : {}) }));
   function renderBoard() {
     if (!state.project && boardFull && !boardFull.hidden) { boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
     if (boardFab && !state.project) boardFab.hidden = true;
@@ -1725,36 +1749,6 @@
     stageBoard.update(state.project.folder, { floors: boardFloors().live, root: { name: state.project.name || '', ...(Array.isArray(floorsData.asked) && floorsData.asked.length ? { decisions: floorsData.asked } : {}) } });
     if (boardFab) boardFab.hidden = !boardFloors().live.some(f => f.steps);   // the round button: once some floor has steps to draw
     for (const count of [$('board-count'), $('stage-map-count'), $('board-fab-count')]) if (count) { const n = stageBoard.pins.length; count.hidden = !n; count.textContent = String(n); }
-  }
-  // What the board's 步骤 card of a floor shows: only plain words and states (the board draws them as they are).
-  function boardSteps(f) {
-    const st = f.steps;
-    if (!st || !Array.isArray(st.steps) || !st.steps.length) return null;   // a finished floor stays on the map, all ticked (2026-12-15: the map is the main area's first view)
-    const sv = st.swarmView;
-    const badge = sv ? window.FloorSteps?.swarmBadge?.(sv) || '' : '';
-    return { request: typeof st.request === 'string' ? st.request : null, title: st.title || '', lead: st.lead || '', tuning: st.tuning || '', about: Array.isArray(st.about) ? st.about : [],
-      ...(Array.isArray(st.past) ? { past: st.past } : {}),   // the rounds before this one (步骤树)
-      ...(Array.isArray(st.decisions) && st.decisions.length ? { decisions: st.decisions } : {}),
-      ...(st.cost && st.cost.runs ? { cost: st.cost } : {}),   // 花费：各家 AI 在这一层跑了几次、多少 token、多久（蛛网层胶囊上的小环、步骤树顶上的大环）   // 决定账本：你拍过的板（研究层每轮选的方向、开发层验收卡），蛛网上一颗颗菱形
-      swarm: sv ? badge + (sv.scope ? ' · ' + sv.scope : '') + (sv.summary ? '：' + sv.summary : '') : '', swarmShort: badge,
-      ...(sv?.team?.members?.length ? { team: sv.team } : {}),   // 协调者 / 执行者 / 检查者（swarm-team.js）
-      // 几个方向各开了蜂群：每个一张分工卡（floor-steps.js swarms，在看的这条在前）
-      ...(Array.isArray(st.swarms) && st.swarms.length > 1 ? { teams: st.swarms.filter(x => x?.view?.team?.members?.length).map(x => ({ request: x.request, title: x.title || '', current: Boolean(x.current), team: x.view.team })) } : {}),
-      steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, value: s.value || '', tag: s.tag || '', who: s.who || '',
-        progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null,
-        lane: Number.isInteger(s.swarm) ? s.swarm : 0,
-        // 步骤树（step-flow.js）：谁做 · 哪个模型 · 思考强度、查它的那位、模块等谁、做了多久、下一轮的几个方向
-        ...(s.run ? { run: s.run } : {}), ...(s.check ? { check: s.check } : {}), ...(Array.isArray(s.after) ? { after: s.after } : {}),
-        ...(Number.isFinite(s.spent) ? { spent: s.spent } : {}), ...(Array.isArray(s.next) ? { next: s.next } : {}),
-        ...(s.loop && Array.isArray(s.loop.rounds) ? { loop: s.loop } : {}),   // 复核往返：写的 ⇄ 查的，一轮一颗珠
-        // 层层细分（swarm-tree.js）：小节 / 影响因素 → 方向，白板折叠成摘要、点开逐级展开
-        ...(Array.isArray(s.tree) && s.tree.length ? { tree: s.tree, detail: s.detail || '', ...(s.factor ? { factor: s.factor } : {}), ...(s.best ? { best: true } : {}) } : {}) })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active', swarmDone: sv?.status === 'done',
-      swarmRun: sv ? [sv.active || 0, sv.limit || sv.asked || 0] : null,
-      // 一层几个蜂群（2026-12-16 用户：「如果一层有多个蜂群在跑怎么办」）：每个一组，在看的这条在前；别的那几条带上自己的各路
-      swarmList: (Array.isArray(st.swarms) ? st.swarms : []).filter(x => x && x.view).map(x => ({ request: x.request || '', title: x.title || '', current: Boolean(x.current),
-        scope: x.view.scope || '', live: x.view.status === 'active', run: [x.view.active || 0, x.view.limit || x.view.asked || 0],
-        lanes: x.current ? null : (Array.isArray(x.view.lanes) ? x.view.lanes : []).slice(0, 12).map((l, i) => ({ key: String(i), label: l.label || '', state: l.state || 'todo',
-          detail: l.detail || '', who: l.who || '', ...(l.best ? { best: true } : {}) })) })) };
   }
   // 钉到白板: a small card flies from the message to the 白板 tab and lands there
   function pinToBoard(node, item) {

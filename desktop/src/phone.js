@@ -28,6 +28,9 @@ const BROTLI_OPTS = Object.freeze({
   },
 });
 const { briefAnswer, districtBrief, floorScope } = require('./neighborhood');
+const { cleanBlocks } = require('./district-blocks');
+const BoardFeed = require('./renderer/board-feed');
+const { homeCards } = require('./pending-cards');
 const { statusQueryScope } = require('./coordinator');
 const doing = require('./doing');
 const { Push, checkSubscription } = require('./push');
@@ -35,19 +38,16 @@ const { Push, checkSubscription } = require('./push');
 const PAGE_DIR = path.join(__dirname, 'mobile');
 // Only these bundled files are public. The shared drawings have the same URL on either page.
 const PAGE_FILES = new Map([
-  '../renderer/project-card.js', '../renderer/redraw.js',
-  'index.html', 'app.js', 'phone-room.js', 'settle.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'sw.js',
-  '../renderer/research-charts.js', '../renderer/research-charts.css', '../renderer/point-feedback.js', '../renderer/point-feedback.css',
-  '../renderer/building.js', '../renderer/building.css', '../renderer/idea-box.js', '../renderer/neighborhood.js',
-  '../renderer/city-street.js', '../renderer/city-model.js', '../renderer/neighborhood.css', '../renderer/professional-view.js', '../renderer/mascots.js',
-  '../renderer/floor-steps.js', '../renderer/floor-steps.css',   // a floor's step checklist, as on the computer
-  '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
-  '../renderer/thread-links.js', '../renderer/thread-links.css',   // requests hung under the coordinator's words, and its blue pills
-  '../slash-commands.js',   // the / command table, the same one the computer and the main process read
-  '../renderer/room.js', '../renderer/room.css',   // the project chat room: who a leading @ names, the @ picker, decision cards
-  '../renderer/stage.js',   // the project's main view's pure functions (curves, capsules, manuscript), for the phone's stage card
+  // 2026-12-18 用户：手机只留白板和聊天两页。只剩聊天（小区总管 + 图文汇报 report-blocks）和白板（board.js 蛛网 + 步骤树 step-flow）要的文件。
+  'index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'sw.js',
+  '../renderer/tokens.css',   // the computer's design tokens: the board's own styles read them; the phone's style.css comes after
   '../renderer/motion.js',   // the shared motion times and curves for scripts (Web Animations), read from the page's tokens
   '../renderer/chat-surface.css',   // shared, static conversation backdrop; theme/accessibility settings come from each page
+  '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
+  '../renderer/report-blocks.js', '../renderer/report-blocks.css',   // 图文汇报：小区总管的数字画成图（district-blocks.js 算的）
+  '../renderer/work-steps.js', '../renderer/work-steps.css',   // 总管的工作步骤：做完一步打勾留一行，答完收成「用了 N 步」
+  '../renderer/board.js', '../renderer/board.css', '../renderer/board-detail.js', '../renderer/board-detail.css',   // 白板：蛛网
+  '../renderer/board-float.css', '../renderer/step-flow.js', '../renderer/step-flow.css',   // 蛛网的样子和点开一层的步骤树
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
 const BUNDLE_TYPES = Object.freeze({
   '/mobile-kit.css': 'text/css; charset=utf-8',
@@ -367,7 +367,7 @@ const ASKING = /[？?吗呢]\s*$|进度|做到|怎么样|多少|哪些|几个|�
 function statusQuestion(text) {
   const q = text.trim().replace(/[？?。！!]+$/, '').replace(/^(请|帮我|请帮我)?(看一下|看看|查一下|汇报一下)?/, '').trim();
   if (statusQueryScope(q)) return true;
-  return /^(?:(?:我|我的|现在|各个|各|所有|这个|这些|小区|项目|的|楼层|研究层|调研层|写作层|运营层|开发层|[1-9]\s*[楼层Ff]|目前|最近)\s*)*(?:做到哪(?:一步|里)?了?|怎么样了?|有哪些进展|要我(?:看|处理|确认|决定)的(?:事)?|有什么(?:事)?(?:需要|要|等)我(?:看|处理|确认|决定|拍板)的?|哪些(?:事|项目)?(?:需要|要|等)我(?:看|处理|确认|决定|拍板)?|楼况|交接包|实验结果|几层|卡在哪(?:里|一步)?了?)$/.test(q);
+  return /^(?:(?:我|我的|现在|各个|各|所有|这个|这些|小区|项目|进度|进展|的|楼层|研究层|调研层|写作层|运营层|开发层|[1-9]\s*[楼层Ff]|目前|最近)\s*)*(?:做到哪(?:一步|里)?了?|怎么样了?|有哪些进展|要我(?:看|处理|确认|决定)的(?:事)?|有什么(?:事)?(?:需要|要|等)我(?:看|处理|确认|决定|拍板)的?|哪些(?:事|项目)?(?:需要|要|等)我(?:看|处理|确认|决定|拍板)?|楼况|交接包|实验结果|几层|卡在哪(?:里|一步)?了?)$/.test(q);
 }
 function assistantRoute(text, projects) {
   const matches = projects.filter(p => p.name && text.includes(p.name)).sort((a, b) => b.name.length - a.name.length);
@@ -430,6 +430,12 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
     const answer = await a.guideIdea({text,ref:body.ref || null,classify:true,history:body.history});
     if (answer) {
       const choices = await Promise.all(answer.choices.map(async c=>({...c,folder:await a.folderFor?.(c.project)})));
+      const sure = surely(answer, text);
+      if (sure) {
+        const list = await projectViews(a);
+        const p = list.find(x => x.id === sure);
+        if (p && !p.brief?.folderMissing) return handTo(a, p, text, true);
+      }
       return {...answer,choices};
     }
   }
@@ -457,6 +463,8 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
       { doing.say('正在汇总各栋楼的进度'); return a.districtReport(null,buildings); }
     if (!byId && !byFolder && !route.explicit && route.kind !== 'select') {
       const answer = await a.guideIdea({text,ref:body.ref || null,classify:true,history:body.history});
+      const sure = answer && surely(answer, text), target = sure && list.find(p => p.id === sure);
+      if (target && !target.brief?.folderMissing) return handTo(a, target, text, true);
       if (answer) return {...answer,choices:answer.choices.map(c=>({...c,folder:folderOf(c.project)}))};
     }
   }
@@ -482,17 +490,35 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
   }
   if (route.kind !== 'project') {
     return { reply: route.reply, links: (route.links || []).map(l => ({ ...l, folder: folderOf(l.project) })),
-      choices: (route.choices || []).map(c => ({ ...c, folder: folderOf(c.project) })) };
+      choices: (route.choices || []).map(c => ({ ...c, folder: folderOf(c.project) })), ...(route.blocks?.length ? { blocks: route.blocks } : {}) };
   }
   const p = route.project;
   if (p.brief?.folderMissing) return { reply: '「' + p.name + '」的文件夹暂未连接，接上后就能继续。', links: [], choices: [] };
-  const noted = made => ({ reply: '记下了，交给「' + p.name + '」的总管去规划。', made: made.id, choices: [],
+  return handTo(a, p, text, false);
+}
+
+// 认准了是哪个项目（2026-12-18 用户选「认准了直接转，认不准给选项」）：小区总管的 AI 判断这句话说的是某个已有项目（kind route，只指了一个），
+// 又不是要另开新项目，就不再出「放进哪个项目」的按钮，直接交给那个项目的总管，由它再交给具体的层；只有拿不准时才给选项。
+const NEW_PROJECT = /新项目|新建|另开|另起|再做一个|开个新|重新做一个|建一个/;
+function surely(answer, text) {
+  if (!answer || answer.seed || answer.card || !Array.isArray(answer.choices) || answer.choices.length !== 1) return null;
+  if (NEW_PROJECT.test(text)) return null;
+  return typeof answer.choices[0].project === 'string' ? answer.choices[0].project : null;
+}
+// The words go to project p's coordinator (it decides which floor does it). auto: the 小区总管 recognised the project by itself, so
+// the reply says so (「交给了谁」), with the floor the coordinator put the new request on. forwarded (always, 2026-12-19 用户要截图里那行
+// 「已发送给 某项目 ›」): where it went, for that line above the answer.
+async function handTo(a, p, text, auto) {
+  const told = auto ? '听出来是「' + p.name + '」的事，已交给它的总管' : '';
+  const noted = (made, floorName) => ({ reply: (told || '记下了，交给「' + p.name + '」的总管') + (floorName ? '，放在「' + floorName + '」去做。' : '去规划。'),
+    made: made.id, choices: [], forwarded: { project: p.id, name: p.name, ...(floorName ? { floorName } : {}), ...(auto ? { auto: true } : {}) },
     links: [{ project: p.id, folder: p.folder, request: made.id, name: p.name, words: made.words, text: made.text.slice(0, 40) }] });
-  if (typeof a.sendCoordinator !== 'function') return noted(requestView(await a.submitRequest(text, p.folder)));
+  if (typeof a.sendCoordinator !== 'function') return noted(requestView(await a.submitRequest(text, p.folder)), null);
   doing.say('正在交给「' + p.name + '」的总管');
   const res = await a.sendCoordinator(text, p.folder);
-  if (res.created) return noted(requestView(res.created));
-  return { reply: String(res.reply || '').slice(0, 1000), from: p.name, choices: [],
+  if (res.created) return noted(requestView(res.created), typeof res.floorName === 'string' ? res.floorName.slice(0, 40) : null);
+  const said = String(res.reply || '').slice(0, 1000);
+  return { reply: told ? told + '。它说：' + said : said, from: p.name, choices: [], forwarded: { project: p.id, name: p.name, ...(auto ? { auto: true } : {}) },
     links: [{ project: p.id, folder: p.folder, request: null, name: p.name, words: '打开这个项目', text: '' }] };
 }
 
@@ -733,7 +759,8 @@ class PhoneLink {
   }
 
   // One phone only, at once (not coalesced, and not a reason to reload): what its coordinator is doing now.
-  _tell(id, message) {
+  // (named apart from the push _tell below: the same name made the later one win, so this never reached the phone, 2026-12-18)
+  _toPhone(id, message) {
     const line = 'data: ' + JSON.stringify(message) + '\n\n';
     for (const s of [...this.streams]) if (s.phone === id) this._safeWrite(s, line);
   }
@@ -965,7 +992,7 @@ class PhoneLink {
     const name = url.pathname.slice(5);
     // Asking a coordinator: while it works, the asking phone hears what it is doing now (doing.js), on its own event stream.
     const result = phone && (name === 'assistant' || name === 'submit')
-      ? await doing.track(now => this._tell(phone.id, { kind: 'doing', ...now }), () => this._act(name, body, phone))
+      ? await doing.track(now => this._toPhone(phone.id, { kind: 'doing', ...now }), () => this._act(name, body, phone))
       : await this._act(name, body, phone);
     return this._json(res, 200, result === undefined ? null : result);
   }
@@ -1123,7 +1150,8 @@ class PhoneLink {
           return { id, name, current, archived, total: views.length, done: views.filter(v => v.stage === 'finished' || v.stage === 'applied').length,
             waiting: counts.get(id) || 0, working };
         });
-        return b.district ? { projects: list, district } : list;
+        // 等你拿主意的卡片（和电脑首页同一份 homeCards）：手机聊天里一张张翻
+        return b.district ? { projects: list, district: { ...district, cards: homeCards(district.items, raw) } } : list;
       }
       case 'requests': {
         const folder = await folderOf();
@@ -1148,6 +1176,16 @@ class PhoneLink {
           return { items: views, ...roomView(floors, backstage) };
         }
         return b.floor ? { items: views, floor: floors.find(f => f.id === b.floor) || null } : views;
+      }
+      case 'board': {   // 手机白板（2026-12-18）：一个项目的蛛网，和电脑的白板同一份喂法（renderer/board-feed.js）；只读，不带路径
+        if (typeof a.boardFor !== 'function') throw new PhoneLinkError(404, '不支持的操作');
+        if (typeof b.project !== 'string') throw new PhoneLinkError(400, '请求格式不对');
+        const folder = await folderOf();
+        const data = await a.boardFor(folder) || {};
+        const name = typeof data.name === 'string' ? data.name.slice(0, 60) : '';
+        const decisions = (Array.isArray(data.asked) ? data.asked : []).slice(-40);
+        return { project: b.project, name, floors: BoardFeed.live(Array.isArray(data.floors) ? data.floors : []),
+          root: { name, ...(decisions.length ? { decisions } : {}) } };
       }
       case 'messages': {   // the project coordinator's side of the conversation: what was asked and its answers (no paths); of the
         // reports only the one summary of the time away (the phone already had a notification for each single one)
@@ -1226,7 +1264,8 @@ class PhoneLink {
         if (out.made) this.notify('requests', out.made);
         // the phone never sees a folder
         return { reply: out.reply, ...(out.from ? { from: out.from } : {}), ...(out.idea ? { idea: true, by: out.by, seed: out.seed, ...(out.card ? {card:out.card} : {}) } : {}),
-          links: out.links.map(({ folder, ...l }) => l), choices: out.choices.map(({ folder, ...c }) => c) };
+          links: out.links.map(({ folder, ...l }) => l), choices: out.choices.map(({ folder, ...c }) => c),
+          ...(out.blocks?.length ? { blocks: cleanBlocks(out.blocks) } : {}), ...(out.forwarded ? { forwarded: out.forwarded } : {}) };
       }
       case 'assistant-found': {   // { seed }: the person agreed to make the seed a project
         const repo = b.repo === undefined || b.repo === null ? null : b.repo;
