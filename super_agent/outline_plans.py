@@ -29,6 +29,10 @@ OPENCODE_PREFIX = {'deepseek': 'deepseek/', 'glm': 'zhipuai/'}  # an API-key pro
 REUSE_ID = re.compile(r'm-[0-9a-f]{16}\Z')
 FOLDER = re.compile(r'[a-z0-9][a-z0-9-]{0,39}\Z')   # a module's own folder in the project: modules/<folder>/                      # a module in the module library (desktop/src/library.js)
 MAX_REUSE = 5
+MAX_LESSONS = 3              # public lessons (Yu-Gong) the planning AI picked for one module; read in full by its writer and checker
+MAX_SUGGESTED_ROLES = 3      # public roles the planning AI suggests; the user clicks 采用 before one joins the team (2026-12-19)
+LESSON_ID = re.compile(r'[0-9a-f]{20}\Z')
+SUGGEST_STEPS = ('write', 'review', 'act', 'check')   # planning is already under way: not a step to suggest a role for
 MAX_PARTS = 12
 ROLE_ID = re.compile(r'r-[0-9a-f]{16}\Z')   # a role the user wrote (desktop/src/roles.js): its own requirements for planning, writing or checking
 # The three fixed jobs, and the two kinds of extra job a role can be (an imported team may have more members than the three):
@@ -105,6 +109,34 @@ def _reuse(value):
         seen.add(item['id'])
         clean.append({'id': item['id'], 'name': _text(item['name'], LIMITS['name'], '现成模块的名称'), 'source': item['source'],
                       'why': _text(item['why'], LIMITS['why'], '复用的理由')})
+    return clean
+
+
+def _lessons(value):
+    if type(value) is not list or len(value) > MAX_LESSONS:
+        raise OutlineError('每个模块最多参考 %d 条公共经验' % MAX_LESSONS)
+    clean, seen = [], set()
+    for item in value:
+        if type(item) is not dict or set(item) != {'id', 'name', 'why'} or type(item['id']) is not str \
+                or not LESSON_ID.match(item['id']) or item['id'] in seen:
+            raise OutlineError('参考的公共经验写得不对')
+        seen.add(item['id'])
+        clean.append({'id': item['id'], 'name': _text(item['name'], LIMITS['name'], '经验的名称'), 'why': _text(item['why'], LIMITS['why'], '参考的理由')})
+    return clean
+
+
+def suggested_roles(value):
+    """Public roles the planning AI suggests for this request ({id, name, for_step, why}); only words until the user adopts one."""
+    if type(value) is not list or len(value) > MAX_SUGGESTED_ROLES:
+        raise OutlineError('建议采用的公共角色最多 %d 个' % MAX_SUGGESTED_ROLES)
+    clean, seen = [], set()
+    for item in value:
+        if type(item) is not dict or set(item) != {'id', 'name', 'for_step', 'why'} or type(item['id']) is not str \
+                or not ROLE_ID.match(item['id']) or item['id'] in seen or item['for_step'] not in SUGGEST_STEPS:
+            raise OutlineError('建议采用的公共角色写得不对')
+        seen.add(item['id'])
+        clean.append({'id': item['id'], 'name': _text(item['name'], LIMITS['name'], '角色的名称'), 'for_step': item['for_step'],
+                      'why': _text(item['why'], LIMITS['why'], '建议的理由')})
     return clean
 
 
@@ -196,7 +228,7 @@ def _module_roles(value):
     return clean
 
 
-MODULE_KEYS = {'score_kind', 'difficulty', 'name', 'what', 'criteria', 'level', 'reuse', 'dispatch', 'tech', 'parts', 'folder', 'roles', 'after'}
+MODULE_KEYS = {'score_kind', 'difficulty', 'name', 'what', 'criteria', 'level', 'reuse', 'lessons', 'dispatch', 'tech', 'parts', 'folder', 'roles', 'after'}
 
 
 def _browser_trial(value):
@@ -268,7 +300,8 @@ def validate(outline):
     (level normal, no reuse, not handed out, no technical details), so the canonical shape always has every field, except roles:
     a module's `roles` (which of the user's roles writes and checks it) and the outline's `roles` (a copy of every role used, so the
     approved outline fixes their wording) appear only when a role is used, and a role nobody uses is dropped."""
-    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles', 'rules', 'scale', 'contracts', 'professional'} \
+    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles', 'rules', 'scale', 'contracts', 'professional',
+                                                     'suggested_roles'} \
             or not {'goal', 'modules'} <= set(outline):
         raise OutlineError('大纲必须有“目标”和“模块”，不能有别的内容')
     known = {r['id']: r for r in roles(outline.get('roles', []))}
@@ -313,6 +346,9 @@ def validate(outline):
             if module['difficulty'] not in ('light', 'normal', 'hard', 'unknown'):
                 raise OutlineError('不认识这个事前难度')
             clean_modules[-1]['difficulty'] = module['difficulty']
+        lessons = _lessons(module.get('lessons', []))
+        if lessons:   # left out when none, so outlines approved before lessons existed keep their fingerprint
+            clean_modules[-1]['lessons'] = lessons
         assigned = _module_roles(module.get('roles'))
         _check_roles(clean_modules[-1], assigned, known)
         if assigned != NO_ROLES:   # left out when unused, so outlines approved before roles existed keep their fingerprint
@@ -341,6 +377,9 @@ def validate(outline):
         result['professional'] = professional.sections(outline['professional'], OutlineError)
     if used:   # a copy of each role used, frozen with the outline (left out when none is used, like a module's roles)
         result['roles'] = [r for r in known.values() if r['id'] in used]
+    suggested = suggested_roles(outline.get('suggested_roles', []))
+    if suggested:
+        result['suggested_roles'] = suggested
     if 'notes' in outline:
         result['notes'] = _text(outline['notes'], LIMITS['notes'], '备注', allow_empty=True)
     kept = rules(outline.get('rules', []))

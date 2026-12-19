@@ -79,7 +79,7 @@ function check(name, raw) {
   return { id, name: pkg.name, summary: pkg.summary, tags: pkg.tags, path: 'modules/' + name, sha256: sha256(raw) };
 }
 
-function checkRole(name, raw) {
+function checkRole(name, raw, info) {
   const file = path.join('roles', name);
   if (!/^r-[0-9a-f]{16}\.json$/.test(name)) fail(file, 'the file name must be the role id');
   if (raw.length > 64 * 1024) fail(file, 'larger than 64 KB');
@@ -99,7 +99,41 @@ function checkRole(name, raw) {
   // the same id as the app (desktop/src/custom-roles.js idOf)
   const id = 'r-' + sha256(JSON.stringify({ ai: null, name: role.name, prompt: role.prompt, steps: role.steps, summary: role.summary })).slice(0, 16);
   if (role.id !== id || name !== id + '.json') fail(file, 'the id does not match the content');
-  return { id, name: role.name, summary: role.summary, steps: role.steps, path: 'roles/' + name, sha256: sha256(raw) };
+  return { id, name: role.name, summary: role.summary, ...roleSearch({ ...role, submission: info }), steps: role.steps, path: 'roles/' + name, sha256: sha256(raw) };
+}
+
+// What a planning AI needs to find a role when it reads the directory. Not part of the id (custom-roles.js idOf uses
+// name/prompt/steps/summary only), so older role files gain these without changing. An expert keeps its layers and trigger
+// words in its prompt (desktop/src/expert-public.js): "Super Agent 专家 v1 {...}".
+const EXPERT = 'Super Agent 专家 v1 ';
+const LAYERS = ['build', 'research', 'survey', 'writing', 'ops'];
+function roleSearch(role) {
+  let expert = {};
+  if (role.prompt.startsWith(EXPERT)) {
+    try { expert = JSON.parse(role.prompt.slice(EXPERT.length)) || {}; } catch { expert = {}; }
+  }
+  const short = (list, limit, length) => [...new Set((Array.isArray(list) ? list : [])
+    .filter(t => typeof t === 'string').map(t => t.trim()).filter(t => t && t.length <= length))].slice(0, limit);
+  return {
+    description: clip(role.submission.problem, 300),
+    tags: short(expert.triggers, LIMITS.tags, LIMITS.tag),
+    templates: short(expert.templates, LAYERS.length, 20).filter(t => LAYERS.includes(t)),
+  };
+}
+
+const clip = (value, limit) => [...String(value).replace(/\s+/g, ' ').trim()].slice(0, limit).join('');
+
+// The first paragraph of a lesson's 「## 触发场景」, for a planning AI to judge when the lesson applies.
+function lessonWhen(text) {
+  const lines = text.split('\n');
+  const start = lines.findIndex(l => /^#{1,2}\s*触发场景\s*$/.test(l));
+  const paragraph = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^#{1,2}\s/.test(line)) break;
+    if (!line.trim()) { if (paragraph.length) break; continue; }
+    paragraph.push(line.trim().replace(/^[-*]\s+|^\d+\.\s+/, ''));
+  }
+  return clip(paragraph.join(' '), 200);
 }
 
 function checkLesson(name, raw) {
@@ -110,7 +144,7 @@ function checkLesson(name, raw) {
   const id = sha256(text).slice(0, 20);
   if (name !== id + '.md') fail(name, '经验的编号和内容对不上');
   return { id, name: text.split('\n')[0].replace(/^#+\s*/, '').slice(0, 60), summary: info.problem.slice(0, 300),
-    path: 'lessons/' + name, sha256: sha256(raw) };
+    when: lessonWhen(text), tags: info.tags || [], path: 'lessons/' + name, sha256: sha256(raw) };
 }
 
 export function checkFile(file, raw) {
@@ -125,7 +159,7 @@ export function checkFile(file, raw) {
   for (const value of [...strings(visible), ...Object.values(info)]) {
     for (const re of SECRETS) if (re.test(value)) fail(file, '仍含疑似密钥或密码');
   }
-  const entry = { module: check, role: checkRole, lesson: checkLesson }[type](name, raw);
+  const entry = { module: check, role: checkRole, lesson: checkLesson }[type](name, raw, info);
   return { ...entry, submission: info };
 }
 

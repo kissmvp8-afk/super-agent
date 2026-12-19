@@ -1241,7 +1241,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       return {...w,model,checker,checkerModel};
     },
     runAI: (id, prompt, options) => runAI(id, prompt, { ...options, secret: secretOf(id),
-      ...(stageRefs && options?.activity?.request && !options.stageRefs ? { stageRefs: dir => stageRefs(options.activity.request,dir) } : {}) }),
+      ...(stageRefs && options?.activity?.request && !options.stageRefs ? { stageRefs: dir => stageRefs(options.activity.request,dir,options) } : {}) }),
     // 深度研究 before a survey's first comparison (deep-research.js): kept beside the floor's state and in the reading room.
     deepResearch: (researchInDepth || memberExtensionFolder) ? async (s, signal, onStage) => {
       if (expertServices.offline?.()) return { by: null, offline: true, tried: [] };   // 离线模式: nothing goes out

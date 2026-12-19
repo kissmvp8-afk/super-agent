@@ -220,8 +220,10 @@ class PlannerTests(unittest.TestCase):
         self.assertIn('项目文件夹是空的', local_planner.draft_prompt('x', str(empty), AGENTS, []))
         self.assertIn('- claude（Claude）：模型 sonnet = Sonnet（省额度）；opus = Opus（质量高）。写代码最强', prompt)
         self.assertIn('- codex（ChatGPT（Codex））：模型 null = 默认模型。', prompt)
-        self.assertIn('- m-0123456789abcdef「记账表格」（公共模块库，source=public）：一张能增删改的记账表', prompt)
-        self.assertIn('没有找到可以复用的现成模块', local_planner.draft_prompt('x', str(empty), AGENTS, []))
+        self.assertIn('- m-0123456789abcdef 记账表格（source=public）', prompt)
+        self.assertIn('library/README.md', prompt)
+        self.assertNotIn('一张能增删改的记账表', prompt)   # the details are in library/modules.jsonl, read by the AI itself
+        self.assertIn('可以复用的现成东西：没有', local_planner.draft_prompt('x', str(empty), AGENTS, []))
         self.assertNotIn('以往项目里的偏好', prompt)
 
     def test_preferences_from_earlier_projects_go_below_the_request(self):
@@ -320,6 +322,54 @@ class TwoLayerTests(unittest.TestCase):
             with self.assertRaises(OutlineError):
                 local_planner.check_against(outline, agents, candidates)
 
+    def test_the_ai_picks_lessons_and_suggests_public_roles_from_the_whole_library_and_cannot_invent_one(self):
+        # 2026-12-19: the planning AI reads the whole library itself; the app only checks the ids it wrote
+        agents, candidates = local_planner.context(AGENTS, CANDIDATES)
+        shelf = local_planner.library({'roles': [{'id': 'r-0123456789abcdef', 'name': '临床研究审稿人', 'steps': ['plan', 'write', 'review']}],
+                                       'lessons': [{'id': '0123456789abcdef0123', 'name': '重复提交的稳定编号'}]})
+        good = dispatched(GOOD)
+        good['modules'][0]['lessons'] = [{'id': '0123456789abcdef0123', 'name': 'AI 写的名字', 'why': '会重复提交'}]
+        good['suggested_roles'] = [{'id': 'r-0123456789abcdef', 'name': 'AI 写的', 'for_step': 'review', 'why': '要审临床结论'}]
+        checked = local_planner.check_against(validate(good), agents, candidates, shelf)
+        self.assertEqual(checked['modules'][0]['lessons'], [{'id': '0123456789abcdef0123', 'name': '重复提交的稳定编号', 'why': '会重复提交'}])
+        self.assertNotIn('lessons', checked['modules'][1])   # left out when none: older outlines keep their fingerprint
+        self.assertEqual(checked['suggested_roles'][0]['name'], '临床研究审稿人')
+        # adopted meanwhile (in the user's team now): no longer a suggestion
+        adopted = local_planner.check_against(validate(good), agents, candidates, shelf, team={'r-0123456789abcdef'})
+        self.assertNotIn('suggested_roles', adopted)
+        for change in [lambda o: o['modules'][0]['lessons'][0].update(id='f' * 20),
+                       lambda o: o['suggested_roles'][0].update(id='r-' + 'f' * 16),
+                       lambda o: o['suggested_roles'][0].update(for_step='act')]:   # not a step this role can do
+            bad = copy.deepcopy(good)
+            change(bad)
+            with self.assertRaises(OutlineError):
+                local_planner.check_against(validate(bad), agents, candidates, shelf)
+        with self.assertRaises(OutlineError):   # an older app gives no library: nothing can be picked from it
+            local_planner.check_against(validate(good), agents, candidates)
+        for change in [lambda o: o['modules'][0].update(lessons=[o['modules'][0]['lessons'][0]] * 2),
+                       lambda o: o['modules'][0]['lessons'][0].update(id='x'),
+                       lambda o: o['suggested_roles'][0].update(for_step='plan'),
+                       lambda o: o.update(suggested_roles=[dict(o['suggested_roles'][0], id='r-%016x' % i) for i in range(4)])]:
+            bad = copy.deepcopy(good)
+            change(bad)
+            with self.assertRaises(OutlineError):
+                validate(bad)
+        for value in [[], {'roles': []}, {'roles': [{'id': 'x', 'name': 'a', 'steps': ['review']}], 'lessons': []},
+                      {'roles': [], 'lessons': [{'id': '0' * 20, 'name': 'a', 'extra': 1}]}]:
+            with self.assertRaises(OutlineError):
+                local_planner.library(value)
+        prompt = local_planner.draft_prompt('记账', '/nonexistent', agents, candidates, shelf=shelf)
+        self.assertIn('- r-0123456789abcdef 临床研究审稿人（能做：plan、write、review）', prompt)
+        self.assertIn('- 0123456789abcdef0123 重复提交的稳定编号', prompt)
+        revise = local_planner.revise_prompt('记账', '/nonexistent', checked, agents, candidates, offered=[{
+            'id': 'r-0123456789abcdef', 'name': '临床研究审稿人', 'summary': 's', 'steps': ['review'], 'prompt': 'p', 'ai': None}], shelf=shelf)
+        self.assertIn('用户采用了你建议的公共角色', revise)
+        self.assertNotIn('"suggested_roles":[', revise)   # gone from the current outline (canonical JSON has no spaces)
+        many = local_planner.library({'roles': [], 'lessons': [{'id': '%020x' % i, 'name': '经验' * 20} for i in range(800)]})
+        cut = local_planner.draft_prompt('记账', '/nonexistent', agents, candidates, shelf=many)
+        self.assertIn('其余在 library/ 的文件里', cut)
+        self.assertLess(len(cut), 40000)
+
     def test_with_more_than_one_ai_another_one_checks(self):
         # the planning AI must not hand both writing and checking of a module to one AI (often itself) when others are connected
         agents, candidates = local_planner.context(AGENTS, CANDIDATES)
@@ -355,7 +405,7 @@ class TwoLayerTests(unittest.TestCase):
                        [AGENTS[0], AGENTS[0]], [dict(AGENTS[0], extra=1)]]:
             with self.assertRaises(OutlineError):
                 local_planner.context(agents, [])
-        for candidates in [None, CANDIDATES * 11, [dict(CANDIDATES[0], id='x')], [dict(CANDIDATES[0], source='web')]]:
+        for candidates in [None, CANDIDATES * 3001, [dict(CANDIDATES[0], id='x')], [dict(CANDIDATES[0], source='web')]]:
             with self.assertRaises(OutlineError):
                 local_planner.context(AGENTS, candidates)
 

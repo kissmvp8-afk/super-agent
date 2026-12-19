@@ -10,6 +10,18 @@ const TAGS = Object.freeze({ module: '模块', role: '角色', lesson: '经验' 
 const MAX_FILES = 20;
 const TITLE_LIMIT = 60;
 const LESSON_SECTIONS = Object.freeze(['触发场景', '常见误区', '正确做法', '验证标准']);
+// A lesson may also carry search tags (optional, so older lessons stay valid): at most 8, each 1 to 20 characters, no repeats.
+// They go into the public directory so that a planning AI reading it can find the lesson.
+const TAG_LIMITS = Object.freeze({ count: 8, length: 20 });
+function tagIssues(tags) {
+  if (tags === undefined) return [];
+  if (!Array.isArray(tags) || tags.length > TAG_LIMITS.count) return [{ field: 'tags', reason: '「标签」最多 ' + TAG_LIMITS.count + ' 个' }];
+  if (tags.some(t => typeof t !== 'string' || !t.trim() || t.trim().length > TAG_LIMITS.length || /[\u0000-\u001f]/.test(t))) {
+    return [{ field: 'tags', reason: '每个「标签」要是 1 到 ' + TAG_LIMITS.length + ' 个字' }];
+  }
+  if (new Set(tags.map(t => t.trim())).size !== tags.length) return [{ field: 'tags', reason: '「标签」不能重复' }];
+  return [];
+}
 function lessonIssues(text) {
   const errors = [], lines = String(text).split('\n');
   const title = /^# (\S.*)$/.exec(lines[0] || '');
@@ -52,13 +64,19 @@ function issues(value, type) {
     else if (value[field].length > 4000 || /[\u0000-\u0008\u000b-\u001f]/.test(value[field])) errors.push({ field, reason: '「' + label + '」格式不对或超过 4000 字' });
   }
   if (value && value.type && value.type !== type) errors.push({ field: 'type', reason: '「提交类型」应为 ' + type });
-  if (value && Object.keys(value).some(k => !Object.hasOwn(FIELDS, k))) errors.push({ field: 'submission', reason: '提交说明只能有 type、problem、reproduction 三项' });
+  const extra = type === 'lesson' ? ['tags'] : [];
+  if (value && Object.keys(value).some(k => !Object.hasOwn(FIELDS, k) && !extra.includes(k))) {
+    errors.push({ field: 'submission', reason: '提交说明只能有 type、problem、reproduction 三项' + (extra.length ? '（经验另可带 tags）' : '') });
+  }
+  if (value && type === 'lesson') errors.push(...tagIssues(value.tags));
   return errors;
 }
 function validate(value, type) {
   const errors = issues(value, type);
   if (errors.length) throw new Error(errors.map(e => e.reason).join('；'));
-  return { type: value.type.trim(), problem: value.problem.trim(), reproduction: value.reproduction.trim() };
+  const clean = { type: value.type.trim(), problem: value.problem.trim(), reproduction: value.reproduction.trim() };
+  if (value.tags !== undefined) clean.tags = value.tags.map(t => t.trim());
+  return clean;
 }
 function block(value, marker = MARKER) {
   // Escape comment delimiters without changing the parsed text.
@@ -69,7 +87,13 @@ function blocks(text, marker = MARKER) {
 }
 function bodyHash(text) { return require('node:crypto').createHash('sha256').update(text === null ? '' : text).digest('hex'); }
 function words(value) {
-  return Object.entries(FIELDS).map(([key, label]) => label + '：\n' + (key === 'type' ? TYPES[value.type] : value[key])).join('\n\n');
+  const shown = Object.entries(FIELDS).map(([key, label]) => label + '：\n' + (key === 'type' ? TYPES[value.type] : value[key]));
+  if (Array.isArray(value.tags) && value.tags.length) shown.push('标签：\n' + value.tags.join('、'));
+  return shown.join('\n\n');
+}
+// The same submission, with the same tags in the same order (tags are optional; none and [] are not the same).
+function sameSubmission(a, b) {
+  return Object.keys(FIELDS).every(k => a[k] === b[k]) && JSON.stringify(a.tags) === JSON.stringify(b.tags);
 }
 function prBody(file, submission, description) {
   return words(submission) + '\n\n' + block({ file, submission }) + '\n\n' + description
@@ -81,4 +105,4 @@ function readLesson(raw) {
   if (values.length !== 1 || !raw.startsWith('<!-- ' + MARKER + '\n')) throw new Error('经验开头需要一份提交说明（提交类型、解决了什么问题、怎么复现解决过程）');
   return { submission: values[0], text: raw.slice(raw.indexOf('\n-->') + 4).trim() };
 }
-module.exports = { TAGS, MAX_FILES, LESSON_SECTIONS, lessonIssues, titleFor, titleIssues, bodyHash, FIELDS, TYPES, MARKER, FEEDBACK, PATH, issues, validate, block, blocks, words, prBody, lessonFile, readLesson };
+module.exports = { TAGS, TAG_LIMITS, tagIssues, sameSubmission, MAX_FILES, LESSON_SECTIONS, lessonIssues, titleFor, titleIssues, bodyHash, FIELDS, TYPES, MARKER, FEEDBACK, PATH, issues, validate, block, blocks, words, prBody, lessonFile, readLesson };

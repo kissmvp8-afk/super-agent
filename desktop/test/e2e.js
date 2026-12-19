@@ -571,7 +571,9 @@ read answer
     assert.match(asked, /- claude（Claude）：模型 sonnet = Sonnet（省额度）；opus = Opus（质量高）。/);
     assert.match(asked, /- codex（ChatGPT（Codex））：模型 gpt-6.2-sol = GPT-6.2 Sol（省额度）；gpt-6.3-astra = GPT-6.3 Astra（质量高）。/);
     assert.ok(!asked.match(/- antigravity（Antigravity（Gemini））/), 'an AI that is not connected is not offered');
-    assert.match(asked, new RegExp('- ' + PUBLIC_MODULE.id + '「记账表格」（公共模块库，source=public）'));
+    // the whole library is in its folder as library/ (library-shelf.js); the prompt lists the names and the AI picks itself
+    assert.match(asked, new RegExp('- ' + PUBLIC_MODULE.id + ' 记账表格（source=public）'));
+    assert.match(asked, /library\/README\.md/);
     // ... and which of the user's roles it may give modules, and it planned following the planning role.
     assert.match(asked, new RegExp('- ' + FRONT_ID + '「前端设计师」（可以用来：写代码）：做页面：无障碍、配色统一'));
     assert.match(asked, /这次规划按用户定的角色「架构师」来做/);

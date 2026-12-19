@@ -90,17 +90,6 @@ test('the public library: the index and each module are downloaded, checked agai
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('searching the library matches Chinese and English words of the request', () => {
-  const entries = [
-    { id: 'm-0000000000000001', name: '记账表格', summary: '一张能增删改的记账表', tags: [], source: 'public' },
-    { id: 'm-0000000000000002', name: '登录页面', summary: 'login page with password reset', tags: ['auth'], source: 'local' },
-    { id: 'm-0000000000000003', name: '记账表格（我的）', summary: '一张记账表', tags: [], source: 'local' },
-  ];
-  assert.deepEqual(library.search('做一个记录每天花销的记账小工具', entries).map(e => e.id), ['m-0000000000000001', 'm-0000000000000003']);
-  assert.deepEqual(library.search('add a LOGIN screen', entries).map(e => e.id), ['m-0000000000000002']);
-  assert.deepEqual(library.search('天气预报', entries), []);
-});
-
 test('a module of a request becomes a package of the files it added or changed', { skip: !hasGit }, async () => {
   const dir = temp('sa-pkg-');
   const project = path.join(dir, 'p');

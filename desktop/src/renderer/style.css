@@ -586,3 +586,4 @@ body { background: var(--bg); letter-spacing: .1px; }
 
 .professional-report p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .professional-diff pre { overflow: auto; max-height: 50vh; white-space: pre; }
+.reuse.lesson { color: var(--accent); }

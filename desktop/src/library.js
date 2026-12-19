@@ -178,8 +178,26 @@ function validateRoleIndex(index) {
       throw new LibraryError('公共模块库的目录格式不对');
     }
     return { id: r.id, name: text(r.name, customRoles.LIMITS.name, '角色名称'), summary: text(r.summary, customRoles.LIMITS.summary, '角色说明'),
-      steps: customRoles.STEPS.filter(x => r.steps.includes(x)), path: r.path, sha256: r.sha256, source: 'public' };
+      steps: customRoles.STEPS.filter(x => r.steps.includes(x)), path: r.path, sha256: r.sha256, source: 'public',
+      ...searchFields(r, { description: 300 }), templates: words(r.templates, 5, 20) };
   });
+}
+
+// What the directory adds for a planning AI to find a role or a lesson by (Yu-Gong build-index.mjs, 2026-12-19): a role's
+// description, a lesson's when, and their tags; a role's templates (the layers it suits). All optional: an older directory has none,
+// and a field that is not as expected is left out rather than refusing the directory.
+function words(value, count, length) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter(t => typeof t === 'string' && t.trim() && t.trim().length <= length && !/[\u0000-\u001f]/.test(t))
+    .map(t => t.trim()))].slice(0, count);
+}
+function searchFields(entry, longText) {
+  const out = { tags: words(entry.tags, LIMITS.tags, LIMITS.tag) };
+  for (const [key, limit] of Object.entries(longText)) {
+    const value = entry[key];
+    out[key] = typeof value === 'string' && !/[\u0000-\u0008\u000b-\u001f]/.test(value) ? [...value.trim()].slice(0, limit).join('') : '';
+  }
+  return out;
 }
 
 function validateLessonIndex(index) {
@@ -187,7 +205,7 @@ function validateLessonIndex(index) {
   return index.lessons.map(l => {
     if (!/^[0-9a-f]{20}$/.test(l.id) || l.path !== 'lessons/' + l.id + '.md' || !/^[0-9a-f]{64}$/.test(l.sha256)) throw new LibraryError('公共经验目录格式不对');
     return { id: l.id, name: text(l.name, 60, '经验名称'), summary: text(l.summary, 300, '经验说明'), path: l.path,
-      sha256: l.sha256, submission: submission.validate(l.submission, 'lesson') };
+      sha256: l.sha256, submission: submission.validate(l.submission, 'lesson'), ...searchFields(l, { when: 200 }) };
   });
 }
 
@@ -314,30 +332,5 @@ class PublicCatalog {
   }
 }
 
-// Words of a text for matching: Latin words, and every pair of neighbouring Chinese characters.
-function terms(value) {
-  const lower = String(value).toLowerCase();
-  const out = new Set(lower.match(/[a-z0-9]{2,}/g) || []);
-  for (const run of lower.match(/[一-鿿]+/g) || []) {
-    if (run.length === 1) out.add(run);
-    for (let i = 0; i + 1 < run.length; i++) out.add(run.slice(i, i + 2));
-  }
-  return out;
-}
-
-// The library entries that best match a request (local first on a tie), at most `limit`, each with a reason-free score > 0.
-function search(query, entries, limit = 10) {
-  const wanted = terms(query);
-  return entries.map(e => {
-    const have = terms(e.name + ' ' + e.summary + ' ' + e.tags.join(' '));
-    let score = 0;
-    for (const t of wanted) if (have.has(t)) score += 1;
-    return { e, score };
-  }).filter(x => x.score > 0)
-    .sort((a, b) => b.score - a.score || (a.e.source === 'local' ? -1 : 1) - (b.e.source === 'local' ? -1 : 1))
-    .slice(0, limit)
-    .map(x => ({ id: x.e.id, name: x.e.name, summary: x.e.summary, source: x.e.source }));
-}
-
 module.exports = { FORMAT, PUBLIC, INDEX_URL, RAW, LIMITS, LibraryError, LocalLibrary, PublicCatalog, canonical, idOf, packageFromModule,
-  roleFile, search, sha256, validateIndex, validatePackage, validateRole, validateRoleIndex, validateLessonIndex };
+  roleFile, sha256, validateIndex, validatePackage, validateRole, validateRoleIndex, validateLessonIndex };
