@@ -74,8 +74,16 @@ jobs:
 
           Other systems and an AI-assistant install guide: docs/install-for-agents.md
           "@
-          gh release create "desktop-v$version" "dist/$($setup.Name)" "dist/$($setup.Name).sha256" `
-            --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Super Agent desktop $version" --notes $notes
+          # Run again for the same version (a later job failed and the branch was pushed again): the existing release keeps its tag and
+          # notes, and only its Windows files are replaced.
+          gh release view "desktop-v$version" --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "desktop-v$version" "dist/$($setup.Name)" "dist/$($setup.Name).sha256" --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create "desktop-v$version" "dist/$($setup.Name)" "dist/$($setup.Name).sha256" `
+              --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Super Agent desktop $version" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "publishing the Windows files failed" }
 
   macos:
     needs: windows
@@ -101,6 +109,11 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
           node test/e2e.js
+      # build-mac.sh compiles the Tailscale helper (desktop/tailnet), which needs Go; the macOS runner has none on PATH (same step as ci.yml).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: desktop/tailnet/go.mod
+          cache: false
       - name: Build Tailscale helper and macOS .app zip
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
