@@ -40,6 +40,7 @@ const aiWebSearch = require('./ai-web-search');
 const attachmentsMod = require('./attachments');
 const arena = require('./arena');
 const library = require('./library');
+const libraryShelf = require('./library-shelf');
 const customRoles = require('./custom-roles');
 const habits = require('./habits');
 const share = require('./share');
@@ -738,11 +739,23 @@ function checkDispatch(outline) {
   });
 }
 
-// Modules from your library and the public one that may fit a request (the public index is refreshed at most once an hour; when it
-// cannot be reached the cached one, or none, is used).
-async function candidatesFor(text) {
+// The whole library for the planning AI to pick from itself (library-shelf.js, 2026-12-19: no pre-picking, no weights). The public
+// index is refreshed at most once an hour; when it cannot be reached the cached one, or none, is used.
+async function libraryShelfNow() {
   await catalog.refresh();
-  return library.search(text, [...localLibrary.list(), ...catalog.list()], 10);
+  return libraryShelf.gather({ localLibrary, catalog, team: roleStore ? roleStore.list() : [] });
+}
+// A public lesson is named by its content, so once read and checked it never changes.
+const lessonCache = new Map();
+async function publicLesson(id) {
+  if (!lessonCache.has(id)) lessonCache.set(id, await catalog.getLesson(id));
+  return lessonCache.get(id);
+}
+
+function floorShelf(dir, options) {
+  if (options?.mode !== 'plan' || !libraryShelf.floorStep(options?.activity?.step) || !catalog || !localLibrary) return '';
+  try { return libraryShelf.stageForFloor(dir, libraryShelf.gather({ localLibrary, catalog, team: roleStore ? roleStore.list() : [] })); }
+  catch { return ''; }
 }
 
 async function reusePackages(ids) {
@@ -1182,7 +1195,8 @@ function registerActions() {
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
     pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
-    stageRefs:(request,dir)=>(attachments?attachments.stageInto(request,dir):''),
+    // a floor's own planning (a research roadmap and its next directions, a chapter split into sections) reads the same library
+    stageRefs:(request,dir,options)=>(attachments?attachments.stageInto(request,dir):'')+floorShelf(dir,options),
     attachRefs:(source,request)=>attachments?.attachFrom(source,request),
     officesFor: (folder, items, detailed) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true, true,
       detailed ? (f, raw, view, key, now, context) => ({
@@ -1807,8 +1821,10 @@ function registerActions() {
       const floor = building.floors.floorOf(project.folder, request);
       await building.manager.prepareTaste(project.folder, item, floor);
       if (kind === 'revise' && typeof userWords === 'string' && userWords) await building.manager.prepareTaste(project.folder, item, floor, userWords, true);
+      let shelf = null;
       if (kind !== 'critique') {
-        lists.candidates = await candidatesFor(item.text).catch(() => []);
+        shelf = await libraryShelfNow().catch(() => null);
+        if (shelf) Object.assign(lists, libraryShelf.forPlanner(shelf));
       }
       const ask = await callIn(project.folder, 'outline.prompt', { request, kind, note: typeof note === 'string' ? note : '', ...lists,
         ...(preferences.length ? { preferences } : {}), ...(kind === 'draft' || kind === 'revise' ? { policy: dispatchPolicy() } : {}) });
@@ -1819,7 +1835,10 @@ function registerActions() {
       if (controller.signal.aborted) throw new Error('已取消');
       let usedJob, result;
       const activity = { folder: project.folder, request, step: kind, name: kind === 'critique' ? '审查大纲' : '拟定大纲' };
-      const stageForPlan = dir => (attachments ? attachments.stageInto(request, dir) : '');
+      const stageForPlan = dir => {
+        if (shelf) { try { libraryShelf.stage(dir, shelf); } catch { /* the names in the prompt are enough to pick from */ } }
+        return attachments ? attachments.stageInto(request, dir) : '';
+      };
       const run = (job, prompt = ask.prompt) => runAI(job.provider, prompt, {
         activity, stage: kind === 'critique' ? 'check' : 'plan',   // /effort 规划 (request-tuning.js)
         secret:secretOf(job.provider),signal:controller.signal,model:job.model,
@@ -5403,6 +5422,7 @@ app.whenReady().then(async () => {
     syncIncludes: (ws, folder, targetDir) => ws.syncLocalIncludes(folder, targetDir),
     placeReviewPreview: (request, module, snapshotDir) => artifacts.placeForReview(request, module, snapshotDir),
     gotchasFor: folder => memory.matchGotchas(folder, '', { limit: 5 }).map(g => g.text),
+    lessonsFor: ids => libraryShelf.lessonsText(ids, publicLesson),
     briefFor: (folder, query) => projectStore ? projectStore.workerBrief(folder, query) : '',
     layeredContextFor: ({ folder, query, moduleQuery, targetPaths }) => {
       const repoFacts = contextRules.readRepoFacts(folder);

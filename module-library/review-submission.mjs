@@ -32,8 +32,8 @@ export function assess(files, body, fork, title) {
     else {
       const prErrors = contract.issues(entries[0].submission, type);
       errors.push(...prErrors.map(e => ({ file: filename, ...e, reason: 'PR 描述：' + e.reason })));
-      if (!missing.length && !prErrors.length && Object.keys(contract.FIELDS).some(k => entries[0].submission[k] !== info[k])) {
-        errors.push({ file: filename, field: 'pr', reason: 'PR 描述和文件里的三项说明不一致' });
+      if (!missing.length && !prErrors.length && !contract.sameSubmission(entries[0].submission, info)) {
+        errors.push({ file: filename, field: 'pr', reason: 'PR 描述和文件里的提交说明不一致' });
       }
     }
     if (missing.length) continue;
