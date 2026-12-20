@@ -39,6 +39,7 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
   let page;
   const errors=[];
   try {
+    await require('./test-keychain').testKeychain(app);   // macOS: no login keychain in the test's HOME
     page=await app.firstWindow(); page.on('pageerror',e=>errors.push(e.message)); page.setDefaultTimeout(20000);
     await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1});});
     await page.waitForFunction(async()=>{const s=await window.superAgent?.state();return s?.providers.some(p=>p.id==='claude'&&p.ready);});

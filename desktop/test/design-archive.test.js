@@ -19,7 +19,8 @@ const nativeImage = {
   }),
 };
 function fixture(t, opts = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-design-'));
+  // The archive refuses any symlinked ancestor; macOS's temporary folder sits under /var -> /private/var, so start from the real path.
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sa-design-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return { root, store: new DesignArchive(root, { nativeImage, ...opts }), folder: '/fiction/design' };
 }
@@ -150,7 +151,7 @@ test('failed atomic publication leaves the original index intact', (t) => {
   const failing = new DesignArchive(root, {
     nativeImage,
     write: (file, v) => {
-      if (file.endsWith('/index.json')) throw new Error('disk full');
+      if (path.basename(file) === 'index.json') throw new Error('disk full');
       writeStateJson(file, v);
     },
   });

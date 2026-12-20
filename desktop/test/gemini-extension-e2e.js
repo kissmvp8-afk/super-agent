@@ -154,7 +154,9 @@ async function run() {
       context = await browser.newContext();
     } else {
       context = await chromium.launchPersistentContext(path.join(dir, 'profile'), { ...config,
-        args: ['--disable-extensions-except=' + build, '--load-extension=' + build] });
+        // Nothing goes online: every host but the local bridge fails to resolve, so a load the fixture route did not catch fails
+        // here instead of reaching the real Gemini (a CI runner has a network).
+        args: ['--disable-extensions-except=' + build, '--load-extension=' + build, '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
     }
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
@@ -186,6 +188,12 @@ async function run() {
       bridge.enqueue({ folder, request: kind, question: 'Research the limits of test ' + kind, mode });
       const page = await until(async () => { await adapter.tick(); return context.pages().length > before && context.pages().at(-1); },
         'expected exactly one fresh research tab');
+      // A tab the extension opens itself (chrome.tabs.create) starts loading before Playwright has attached context.route to it, so
+      // that first load misses the fixture and fails (chrome-error://, see --host-resolver-rules). Load it once more, now through the fixture route.
+      if (!shim) {
+        await page.waitForLoadState('domcontentloaded').catch(() => {});
+        if (page.url().startsWith('chrome-error://')) await page.reload();
+      }
       await page.locator('main').waitFor();
       return page;
     }

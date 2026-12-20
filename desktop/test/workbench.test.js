@@ -1,6 +1,7 @@
 'use strict';
 // Unit tests for desktop workbench improvements: background OS notifications (notify.js) and plain-Chinese activity summaries (activity.js).
 const test = require('node:test');
+const { cleanup, stopBackend, removeDir } = require('./cleanup');
 const assert = require('node:assert/strict');
 
 const { Notifier, messageFor } = require('../src/notify');
@@ -150,8 +151,7 @@ test('backend round trip: work.message and work.retry with handoff through real 
     assert.equal(handoffStep.model, 'gpt-5.3-codex');
     assert.match(handoffStep.prompt, /用户已改派你接手这个模块/);
   } finally {
-    backend.stop();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    await cleanup(backend, tmp);
   }
 });
 
@@ -232,10 +232,10 @@ test('attention-first autonomy: quiet notifications, settings.autopilot persiste
       assert.equal(st.modules[0].steps.filter(x => x.outcome === 'failed').length, 0, 'no failed step recorded for transient blip');
       assert.equal(st.modules[0].criteria[0].decided_by, 'ai');
     } finally {
-      backend.stop();
+      await stopBackend(backend);
     }
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    removeDir(tmp);
   }
 });
 
@@ -288,7 +288,6 @@ test('backend round trip: work.decide_all and work.defer_person mid-flight hando
     // never simply passed: the module waiting for the user is checked again by its checker under the hands-free rules
     assert.deepEqual(afterDefer.modules.map(m => m.state), ['done', 'reviewing']);
   } finally {
-    backend.stop();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    await cleanup(backend, tmp);
   }
 });

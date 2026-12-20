@@ -24,7 +24,16 @@ const reviewPanel = require('../src/paper-review-panel');
 const disclosure = require('../src/ai-disclosure');
 const mockReview = require('../src/paper-mock-review');
 
-test('W-P0-1: confirming a research card without facts.first falls back to problem/understanding without TypeError', async () => {
+// A private, real (not symlinked: macOS /var is /private/var) temporary folder per test; never a fixed path like /tmp or /nonexistent,
+// which is not writable on CI runners and is a different place on Windows.
+function scratch(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sa-rws-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('W-P0-1: confirming a research card without facts.first falls back to problem/understanding without TypeError', async t => {
+  const home = scratch(t);
   const card = {
     id: 'c1', scope: 'p1', kind: 'project', research: true, title: '制动优化',
     understanding: '提升机器人制动稳定性',
@@ -40,8 +49,8 @@ test('W-P0-1: confirming a research card without facts.first falls back to probl
       experts: { seat: () => {} },
     },
     backend: () => ({ request: async () => [] }),
-    folderFor: () => '/tmp/fake-project',
-    home: () => '/tmp',
+    folderFor: () => path.join(home, 'fake-project'),
+    home: () => home,
     settings: { setProject: () => {} },
     log: () => {}, notify: () => {},
   });
@@ -52,9 +61,7 @@ test('W-P0-1: confirming a research card without facts.first falls back to probl
 });
 
 test('W-P0-2: finishing survey floor activates next research shell floor even when active ops floor coexists', t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-workflow-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const store = new FloorStore(path.join(dir, 'floors.json'));
+  const store = new FloorStore(path.join(scratch(t), 'floors.json'));
   store.save = () => {};
   store.data.projects['/proj'] = {
     floors: [
@@ -71,9 +78,7 @@ test('W-P0-2: finishing survey floor activates next research shell floor even wh
 });
 
 test('W-P0-3: paper.evidence excludes ablation rounds from main experiments and keeps F-numbers stable with factMap', t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-workflow-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const fStore = new FloorStore(path.join(dir, 'floors.json'));
+  const fStore = new FloorStore(path.join(scratch(t), 'floors2.json'));
   fStore.data.projects['/proj'] = {
     floors: [
       { id: 'f-1', name: '研究层', template: 'research', state: 'done', requests: ['r1'], handoff: 'ok', package: {} },
