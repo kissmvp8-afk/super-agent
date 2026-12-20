@@ -3,6 +3,8 @@
 // straight to the app (saveKey) and is cleared from the page; the page never receives a key back.
 (() => {
   const api = window.superAgent;
+  // 模型排行榜（leaderboard.js）：顶栏按钮打开
+  document.getElementById('rank-open')?.addEventListener('click', e => window.Leaderboard?.open(api, e.currentTarget));
   const $ = id => document.getElementById(id);
   const ui = {
     home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
@@ -3684,6 +3686,10 @@
     const mode = pendingMode || state.dispatchMode || 'balanced';
     for (const radio of ui.dial.querySelectorAll('input')) radio.checked = radio.value === mode;
     ui.dialWords.textContent = DIAL_WORDS[mode];
+    // 派活默认按公共评分表；你改过的那几类任务，按你的选择加权（model-choices.js）
+    const choices = state.modelChoices || [];
+    show($('dispatch-choices'), choices.length > 0);
+    $('dispatch-choices').replaceChildren(...choices.slice(0, 6).map(c => el('li', '', c.words)));
     const bill = state.bill;
     show($('dispatch-history'), Boolean(bill?.runs || bill?.cells?.length));
     renderScores();

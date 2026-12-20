@@ -34,6 +34,7 @@
   <link rel="stylesheet" href="stage.css">
   <link rel="stylesheet" href="icons.css">
   <link rel="stylesheet" href="isle.css">
+  <link rel="stylesheet" href="leaderboard.css">
   <link rel="stylesheet" href="classic.css">
   <link rel="stylesheet" href="ask-card.css">
   <link rel="stylesheet" href="chat-paper.css">
@@ -59,6 +60,9 @@
     <div class="brand">Super Agent</div>
     <div id="page-title" class="page-title" aria-live="polite">首页</div>
     <div class="spacer"></div>
+    <!-- (2026-12-19) 模型排行榜: every model at every thinking level, per kind of task, the public score and your own use (leaderboard.js) -->
+    <button id="rank-open" class="chip lb-open" type="button" aria-haspopup="dialog" aria-controls="rank-sheet" aria-expanded="false" title="各家模型和思考强度按任务类型的排名">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>排行榜</button>
     <button id="assistant-clear" class="chip" type="button" hidden>新的对话</button>
     <!-- (2026-12-13) 灵动岛: what is working, what waits for you and how much you hand over, in one ink capsule at the top centre.
          It flares for a moment when something new needs you, and 待你处理 opens it into the whole list (isle.js / isle.css). -->
@@ -298,6 +302,7 @@
     <svg class="wb-fab-x" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
     <span id="board-fab-count" class="wb-fab-count" hidden></span>
   </button>
+  <section id="rank-sheet" class="lb" role="dialog" aria-modal="true" aria-label="模型排行榜" hidden></section>
   <section id="board-full" class="wb-full is-float" role="dialog" aria-modal="false" aria-labelledby="board-title" hidden>
     <header class="wb-bar">
       <b id="board-title" class="wb-title">白板</b>
@@ -390,6 +395,8 @@
         <span class="dial-knob" aria-hidden="true"></span>
       </div>
       <p id="dispatch-words" class="muted"></p>
+      <!-- the user's own changes to who does each kind of task, weighed above the public table (model-choices.js) -->
+      <ul id="dispatch-choices" class="dispatch-choices" hidden></ul>
       </div>
       <!-- your AI crew: how much each connected AI has left (the same reading as the rings by the input box) -->
       <div id="crew" class="crew" hidden></div>
@@ -618,6 +625,7 @@
   <script src="isle.js"></script>
   <script src="ask-card.js"></script>
   <script src="chat-paper.js"></script>
+  <script src="leaderboard.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

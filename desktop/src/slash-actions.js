@@ -28,7 +28,7 @@ function make(deps) {
   const { projectStore, send, hubView, appState, callIn, openForRouting, floorFor, building, worker, submitRequest, processTurn,
     tunings, etaOf = async () => null, runAI = null, secretOf = () => null, now = () => Date.now(),
     settings = null, habitStore = null, usage = null, liveQuota = null, swarmStore = null,
-    cancelPlanning = null, snoozeTurn = null, pendingCardsOf = null, prState = null, openArtifact = null } = deps;
+    cancelPlanning = null, snoozeTurn = null, pendingCardsOf = null, prState = null, openArtifact = null, modelChoices = null } = deps;
 
   // Bind pending tuning to the routeAsk message id (with folder fallback for legacy callers); never leak on unrelated turns.
   const pendingByMessage = new Map();
@@ -161,6 +161,14 @@ function make(deps) {
     let lastEntry = null;
     for (const id of ids) {
       for (const patch of patches) lastEntry = tunings.set(id, fill(patch, folder, id));
+    }
+    // a model or thinking level the person named is one of their choices: it weighs on who gets this job next time (model-choices.js)
+    for (const patch of ids.length ? patches : []) {
+      const role = patch.model && require('./model-choices').stageRole(patch.stage, patch.part);
+      if (role) try { modelChoices?.record({ role, to: { provider: patch.model.provider, model: patch.model.model ?? null }, source: 'model' }); } catch { /* only a preference */ }
+      // and a thinking level they named: it weighs on the ranking page and, after two, on how hard that job thinks by default
+      const effortRole = patch.effort && require('./model-choices').stageRole(fill(patch, folder, ids[0]).effort.stage, patch.part);
+      if (effortRole) try { modelChoices?.record({ role: effortRole, effort: patch.effort.level, source: 'effort' }); } catch { /* only a preference */ }
     }
     return lastEntry;
   }
