@@ -51,3 +51,7 @@ node --test desktop/test/scientific-engine.test.js desktop/test/training-storage
 ```
 
 项目进度条读取实际运行的 Mock Review、待确认路线图的伦理声明、当前实验轮次与消融变体。需要个人批准花费或补齐正式伦理批件时，可从总管直接进入研究层。[楼层步骤](../../../desktop/src/floor-steps.js) · [项目进度](../../../desktop/src/project-live-progress.js)
+
+**白板上的实验记录**　[collaboration.js](../../../desktop/src/collaboration.js) 的 `checks` 显示事前预审、本机预注册草稿、样本量、当轮清单与结论复核等已有记录。[floor-steps.js](../../../desktop/src/floor-steps.js) 对软件直接换种子重跑的轮次省去改代码和审改动步骤。自动冻结失败会记入 `designAudit.preregistration`，研究页提示补救。个人派活反馈见[派活模块](../dispatch/agent.md)。
+
+**蜂群回放与复核**　[board-history.test.js](../../../desktop/test/board-history.test.js) 验证分支归属、重启状态、证据和模型体验的去重与过期。回放保留工作台能观测到的调用和工具类别，不以调用结束推断审核通过。

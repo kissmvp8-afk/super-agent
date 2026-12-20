@@ -129,3 +129,16 @@
 
 * “看界面效果”的 AI（自动截图、看图）还没接上：写着“截图给你看”的标准，目前由检查的 AI 写清怎么看，再由你确认。
 * 安装包（内置 Python）。
+
+## 规划 AI 自己查愚公库（2026-12-19）
+
+用户：「不需要再搞一个权重，这不是 AI 自己的能力吗？自己去搜需要的角色。」所以规划前不再由软件按关键词预筛 10 个模块（原 `library.search`），而是：
+
+- `desktop/src/library-shelf.js` 把整个库（你的模块库 + 愚公的模块、你团队里还没有的公共角色、公共经验）写进规划 AI 的空临时文件夹 `library/`（README.md、modules.jsonl、roles.jsonl、lessons.jsonl），提示词里附名称清单（约 12000 字封顶，读不到文件夹的程序也能按名称挑）。
+- 大纲多两样：模块的 `lessons: [{id, name, why}]`（每模块最多 3 条），顶层 `suggested_roles: [{id, name, for_step, why}]`（最多 3 个，for_step 是 write / review / act / check）。都只在有时才出现，旧大纲指纹不变。
+- `super_agent/local_planner.py` `check_against` 按整份目录核对编号，编造的编号照旧作废重写；名称以目录为准。
+- 公共角色只是建议：大纲上显示「规划 AI 在公共库里找到 N 个可能用得上的角色」，用户点「采用」才加进团队（`roles:adopt`），随后自动整理一遍大纲，让它做建议的那一步；点「不用」就去掉这条建议。
+- 开工后，模块挑中的经验由 `catalog.getLesson` 下载并校验，全文附进这个模块写代码和检查的提示词（`worker.js` `lessonsFor`）。
+- 研究层定路线和下一轮方向（roadmap、critique）、写作层拆小节（N-split）也拿到同一个 `library/` 和名称清单，只作参考，不核对、不记录。小改动快车道不查。
+- 待实测：Antigravity（agy）、Kimi、Grok 的规划模式能不能读临时文件夹；读不了时按提示词里的名称清单挑。
+

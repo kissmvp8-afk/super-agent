@@ -1654,6 +1654,7 @@
     if (host.parentNode !== $('board-slot')) { boardHome = host.parentNode; $('board-slot').replaceChildren(host); }
     boardFull.hidden = false;
     fabSet(true);
+    setBoardMode(false);
     renderBoard();
     // (15th CartPole run) minutes after the writing floor delivered, the board still read 「17 / 20 步做完」 until a chat line reloaded
     // the floors: a change that came while a request's page was open (or from home) was never loaded. Opening the board loads them again.
@@ -1662,8 +1663,56 @@
     morph(true);
     stageBoard?.focus();
   }
+  let teamView, teamFolder, showTeam = false, teamTimer, teamSeq = 0;
+  function setBoardMode(team) {
+    showTeam = team;
+    $('board-team').setAttribute('aria-pressed', String(team));
+    $('board-notes').setAttribute('aria-pressed', String(!team));
+    $('board-slot').hidden = team;
+    $('board-collaboration').hidden = !team;
+    $('board-hint').textContent = team ? '点任务查看步骤、分工和交接' : '拖空白处移动 · 滚轮缩放 · 拖卡片摆放';
+    boardFull.classList.toggle('show-team', team);
+    if (team) void loadTeam();
+    else { teamView?.stop(); teamSeq++; }
+  }
+  $('board-team')?.addEventListener('click', () => setBoardMode(true));
+  $('board-notes')?.addEventListener('click', () => setBoardMode(false));
+  async function loadTeam() {
+    const folder = state.project?.folder, seq = ++teamSeq;
+    if (!folder || !showTeam) return;
+    const host = $('board-collaboration');
+    if (teamFolder !== folder) {
+      teamFolder = folder;
+      teamView = null;
+      host.replaceChildren(el('p', 'co-meta', '正在读取任务分工…'));
+    }
+    if (!teamView) teamView = window.Collaboration.mount(host, {
+      nameOf, samples: api.modelSamples, open: id => { closeBoard(); void openById(id); },
+      rate: async (request, key, vote) => {
+        try { await api.rateResearch(request, key, vote); }
+        catch (error) { showToast(plainError(error)); }
+        await loadTeam();
+      },
+    });
+    try {
+      const result = await api.listFloors(true);
+      if (seq !== teamSeq || folder !== state.project?.folder) return;
+      teamView.update(folder, result.floors, backstage.folder === folder ? backstage.threads : [], state.personalRouting);
+      $('board-hint').textContent = '点任务查看步骤、分工和交接';
+    } catch (error) {
+      if (seq === teamSeq) $('board-hint').textContent = '未能刷新，点「蜂群协作」重试';
+    }
+  }
+  function teamSoon() {
+    if (!showTeam || boardFull.hidden || teamTimer) return;
+    teamTimer = setTimeout(() => { teamTimer = null; if (!boardFull.hidden) void loadTeam(); }, 250);
+  }
+  api.onBoardChanged?.(message => { if (message?.folder === state.project?.folder) teamSoon(); });
   function closeBoard() {
     if (!boardFull || boardFull.hidden) return;
+    showTeam = false;
+    teamView?.stop();
+    teamSeq++;
     fabSet(false);
     const done = () => {
       boardFull.hidden = true;
@@ -1743,7 +1792,7 @@
     return { floors, live: window.BoardFeed.live(floors, { tone: floorNavTone, swarmBadge: sv => window.FloorSteps?.swarmBadge?.(sv) || '', token: f => window.Room?.floorToken?.(f) || '' }) };
   }
   function renderBoard() {
-    if (!state.project && boardFull && !boardFull.hidden) { boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
+    if ((!state.project || (showTeam && teamFolder !== state.project.folder)) && boardFull && !boardFull.hidden) { showTeam = false; teamSeq++; fabSet(false); boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
     if (boardFab && !state.project) boardFab.hidden = true;
     if (!window.Board || !state.project) return;
     stageMapHost();
@@ -1844,6 +1893,7 @@
       customRoles: state.customRoles || [],
     });
     renderBoard();
+    teamSoon();
     renderSides();
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
@@ -1975,7 +2025,7 @@
     const sig = JSON.stringify(threads.map(t => [t.id, t.lines.length, t.at]));
     const same = backstage.folder === folder && sig === backstage.sig;
     backstage.folder = folder; backstage.threads = threads; backstage.sig = sig;
-    if (!same) renderProjectHub();
+    if (!same) { renderProjectHub(); teamSoon(); }
   }
   // one faint line: who talked to whom and how much; a click unfolds what they said, in small quiet bubbles
   function backstageNode(e) {
@@ -3301,8 +3351,10 @@
     ui.roleList.replaceChildren(
       row('plan', '软件开发', plan && plan.provider || '', [...(plan && plan.provider ? [] : [['', '还没选']]), ...list.map(p => [p.id, p.name + (rec && rec.provider === p.id ? '（推荐）' : '')])],
         value => api.setRole('plan', value || null), rec && rec.provider ? '推荐 ' + nameOf(rec.provider) + '：' + rec.reason : ''),
-      row('research', '研究课题', research.provider, [...new Set([research.provider, ...list.map(p => p.id)])].map(id => [id, researchName(id) + (id === 'codex' ? '（推荐）' : '')]),
-        value => api.setRole('research', { provider: value, model: value === 'codex' ? 'gpt-6.3-astra' : null }), '定方向、排实验、要不要回头'));
+      row('research', '研究课题', state.personalRouting ? '' : research.provider,
+        [['', '按我的评价自动分配'], ...[...new Set([research.provider, ...list.map(p => p.id)])].map(id => [id, researchName(id)])],
+        value => api.setRole('research', value ? { provider: value, model: value === 'codex' ? 'gpt-6.3-astra' : null } : null),
+        state.personalRouting ? '按白板上的同类评价选人。样本不足时沿用原分工。' : '定方向、排实验、要不要回头'));
   }
 
   // ---- 派活: one dial (省钱 / 均衡 / 质量优先) and the weekly bill (costs.js in the main process) ------------------------------------
@@ -6492,6 +6544,8 @@
     if (o.modules.length) cards.push(whiteboard(o, latest, approved));
     const grown = grownCard(o, approved);
     if (grown) cards.push(grown);
+    const suggested = suggestedCard(o, approved);
+    if (suggested) cards.push(suggested);
     if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));
     else if (typeof editingCard === 'number') cards.push(moduleForm(o, editingCard));
     else if (boardPick !== null) cards.push(moduleCard(o, boardPick, approved, vague));
@@ -6605,6 +6659,41 @@
     return card;
   }
 
+  // Public roles the planning AI found in the library and suggests (2026-12-19, the user: 先问我). Nothing is used until the user
+  // clicks 采用: the role joins the team, and the outline is tidied once so the planning AI puts it on the step it suggested.
+  function suggestedCard(o, approved) {
+    const list = approved ? [] : (o.suggested_roles || []).filter(r => !(state.customRoles || []).some(x => x.id === r.id));
+    if (!list.length) return null;
+    const card = el('div', 'card grown suggested-roles');
+    card.append(el('div', 'tag', '规划 AI 在公共库里找到 ' + list.length + ' 个可能用得上的角色'));
+    for (const r of list) {
+      const row = el('div', 'grown-role');
+      row.dataset.suggested = r.id;
+      const words = el('div', 'who');
+      words.append(el('span', 'name', r.name), el('span', 'pill role-step', STEP_NAMES[r.for_step] || r.for_step), el('span', 'ai-made', '公共库'),
+        el('div', 'sub', r.why));
+      const actions = el('div', 'actions');
+      actions.append(button('采用', 'secondary small', () => adoptSuggested(r)), link('不用', () => saveOutline(withoutSuggestion(o, r.id))));
+      row.append(words, actions);
+      card.append(row);
+    }
+    card.append(el('div', 'note', '采用后它加进你的团队，规划 AI 会把大纲整理一遍，让它做这一步；以后的需求也能用。不采用就照现在的分工。'));
+    return card;
+  }
+
+  async function adoptSuggested(r) {
+    let adopted = false;
+    await act(async () => { await api.adoptRole(r.id); adopted = true; });
+    if (adopted) await runPlanner('revise');
+  }
+
+  function withoutSuggestion(o, id) {
+    const next = clone(o);
+    next.suggested_roles = (next.suggested_roles || []).filter(r => r.id !== id);
+    if (!next.suggested_roles.length) delete next.suggested_roles;
+    return next;
+  }
+
   async function keepGrown(r) {
     await act(async () => {
       const result = await api.saveRole({ name: r.name, summary: r.summary, steps: r.steps, prompt: r.prompt, ai: r.ai, parts: r.parts || null }, null);
@@ -6652,6 +6741,7 @@
     for (const r of m.reuse || []) {
       body.append(el('div', 'reuse', '复用现成模块：' + r.name + '（' + (r.source === 'local' ? '你的模块库' : '公共模块库') + '）—— ' + r.why));
     }
+    for (const l of m.lessons || []) body.append(el('div', 'reuse lesson', '参考公共经验：' + l.name + ' —— ' + l.why));
     body.append(editingWho === index ? whoForm(o, index) : whoLine(m, index, approved, o));
     card.append(head, body);
     return card;

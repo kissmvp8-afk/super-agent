@@ -4,6 +4,7 @@ const tasteNotes = require('./expert-tastes');
 const { PUBLIC, roleFile } = require('./library');
 const { scrubText, blockingKinds, lessonText } = require('./redaction');
 const { profile, hash } = require('./experts');
+const { isAnon } = require('./yugong-inbox');
 const prefix = 'Super Agent 专家 v1 ';
 const repo = 'repos/' + PUBLIC.owner + '/' + PUBLIC.repo;
 function meta(summary) {
@@ -57,13 +58,12 @@ class ExpertLibrary {
     this.info = new Map();
   }
   async prepare(p, rewrite, projects) {
-    const account = await this.services.account();
-    if (!account) throw new Error('请先在电脑上登录 GitHub');
     const last = this.experts.data.publications?.[p.id];
+    const author = await this.author(last);
     const metadata = {
-      series: hash(account.login.toLowerCase() + '|' + p.id),
+      series: hash(author.toLowerCase() + '|' + p.id),
       version: (last?.version || 0) + 1,
-      author: account.login,
+      author,
       root: last?.root || 'first',
     };
     const scrub = (t) => {
@@ -91,6 +91,21 @@ class ExpertLibrary {
     this.previews.set(token, draft);
     return { token, ...draft, knowledgeUnavailable: !rewrite && originals.length > 0 };
   }
+  // Who publishes this expert: every version keeps the first version's author. Without a GitHub account (and with the inbox
+  // deployed) that is this computer's submission key, shown as 「匿名投稿者」.
+  async author(last) {
+    if (last?.author) return last.author;
+    const account = await this.services.account();
+    if (account?.login) return account.login;
+    if (last) throw new Error('这位专家的首版是用 GitHub 账号交的，请先在电脑上登录 GitHub');
+    const inbox = this.services.inbox;
+    if (inbox?.ready()) return inbox.author();
+    throw new Error('请先在电脑上登录 GitHub');
+  }
+  async same(author) {
+    if (isAnon(author)) return this.services.inbox?.ready() && this.services.inbox.author() === author.toLowerCase();
+    return (await this.services.account())?.login?.toLowerCase() === author.toLowerCase();
+  }
   async upload(input) {
     const d = this.previews.get(input.token);
     if (!d || !Array.isArray(input.knowledge) || !Array.isArray(input.tastes)) throw new Error('请先看脱敏预览');
@@ -117,14 +132,14 @@ class ExpertLibrary {
       ))
     )
       return null;
-    if ((await this.services.account())?.login?.toLowerCase() !== d.metadata.author.toLowerCase())
-      throw new Error('GitHub 账号已变化，请重新预览');
+    if (!(await this.same(d.metadata.author)))
+      throw new Error(isAnon(d.metadata.author) ? '本机投稿钥匙已变化，请重新预览' : 'GitHub 账号已变化，请重新预览');
     if ((this.experts.data.publications?.[d.id]?.version || 0) + 1 !== d.metadata.version)
       throw new Error('已经有新版提交，请重新预览');
     this.previews.delete(input.token);
     let url;
     try {
-      url = await this.services.upload(role, prepared.submission);
+      url = await this.services.upload(role, prepared.submission, isAnon(d.metadata.author) ? 'inbox' : 'github');
     } catch (e) {
       this.previews.set(input.token, d);
       throw e;
@@ -132,6 +147,7 @@ class ExpertLibrary {
     (this.experts.data.publications ??= {})[d.id] = {
       version: d.metadata.version,
       root: d.metadata.root === 'first' ? role.id : d.metadata.root,
+      author: d.metadata.author,
     };
     this.experts.save();
     return url;
@@ -156,7 +172,10 @@ class ExpertLibrary {
     const result = await this.read(
       'search/issues?q=' + encodeURIComponent('repo:' + PUBLIC.owner + '/' + PUBLIC.repo + ' is:pr is:merged head:' + head),
     );
-    const hit = result.items?.find((p) => p.user?.login?.toLowerCase() === author.toLowerCase());
+    // An anonymous expert's pull request is opened by the inbox's GitHub App, which only accepts an expert card whose author is
+    // the sender's own key; a GitHub user's is opened by that user.
+    const opener = isAnon(author) ? this.services.inbox?.bot() : author;
+    const hit = opener && result.items?.find((p) => p.user?.login?.toLowerCase() === opener.toLowerCase());
     if (!hit) throw new Error('暂未能核实公共库作者，稍后再试');
     this.info.set(key, hit.number);
     return hit.number;
@@ -221,6 +240,7 @@ class ExpertLibrary {
     // Publishing an identifiable adoption is a separate opt-in; private installs stay private.
     if (
       input.record === true &&
+      (await this.services.account()) &&
       (await this.services.confirm('以你的 GitHub 账号公开这次请用？', '公共库只记录账号和专家编号。'))
     ) {
       const stats = await this.stats(p.origin),

@@ -12,6 +12,17 @@
 
 固定字段为 `submission.type`、`submission.problem`、`submission.reproduction`。类型分别是 `module`、`role`、`lesson`。三项必须非空；问题和复现步骤最多各 4000 字。格式齐全只表示可以送审，不代表技术效果经过验证。
 
+经验还可以带可选的 `submission.tags`（最多 8 个，每个 1–20 字，不重复），方便规划 AI 搜到它；不带也照常收录。
+
+## 目录里给规划 AI 看的字段
+
+Super Agent 做规划时，AI 自己读整份目录挑要用的模块、角色和经验，软件只核对它挑的编号是否真在目录里。为此 `index.json` 除了原有字段，还给：
+
+- 角色：`description`（投稿「解决了什么问题」的前 300 字）、`tags`（专家的触发词，最多 8 个）、`templates`（专家适用的层：build / research / survey / writing / ops）。不改角色的 `summary`，因为角色编号按 name / prompt / steps / summary 算。
+- 经验：`when`（正文「## 触发场景」第一段，前 200 字）、`tags`（投稿时带的标签，没有就是空）。
+
+这些字段都由 `build-index.mjs` 从已收录文件算出，旧文件不用改、编号不变。
+
 模块、角色在 JSON 顶层增加 `submission`（不参与原内容 ID 的计算）。例如：
 
 ```json

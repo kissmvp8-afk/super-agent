@@ -1,0 +1,13 @@
+# 愚公投稿口的 Cloudflare Workers 配置。部署步骤见 README.md。
+name = "yugong-inbox"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+REPO = "kissmvp8-afk/Yu-Gong"
+BRANCH = "main"
+
+# 第 2 步 `npx wrangler kv namespace create INBOX` 打印出来的 id 填在这里
+[[kv_namespaces]]
+binding = "INBOX"
+id = "REPLACE_WITH_KV_ID"

@@ -10,7 +10,8 @@
 //      companies' names, internal addresses...); each replacement must name text that really is in that file, and is applied by
 //      the app, never by the AI;
 //   3. automatic again: if anything that looks like a key or a password is still there, uploading is refused.
-// Uploading uses GitHub's own program (`gh`), signed in by the user inside the app. Its command lines are constant apart from
+// Uploading uses GitHub's own program (`gh`), signed in by the user inside the app; without it, the owner's inbox (yugong-inbox.js)
+// opens the pull request for the user, so no GitHub account is needed. Its command lines are constant apart from
 // checked names (the user's GitHub login, the module id); the module, the PR title and the description go in through files only.
 
 const { execFile } = require('node:child_process');
@@ -225,18 +226,45 @@ async function uploadRole(role, options) {
   }, options);
 }
 
-async function submit(fields, { resolve, env = process.env, platform = process.platform, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
+// Which way this share goes up: GitHub's own program when it is installed and signed in, otherwise the owner's inbox (no GitHub
+// account needed, yugong-inbox.js) once it is deployed. via 'inbox' forces the inbox (a later version of an anonymous expert);
+// via 'github' never falls back (a later version of an expert published under a GitHub account).
+async function route({ resolve, env = process.env, platform = process.platform, inbox = null, via }) {
+  const fallback = error => {
+    if (via !== 'github' && inbox && inbox.ready()) return { kind: 'inbox' };
+    throw error;
+  };
+  if (via === 'inbox') {
+    if (!inbox || !inbox.ready()) throw new ShareError('匿名投稿口还没开通，暂时不能出这位专家的新版');
+    return { kind: 'inbox' };
+  }
+  const where = await resolve('gh', { platform, env });
+  if (!where) return fallback(new ShareError('没有找到 GitHub 的程序（gh），请先安装：cli.github.com'));
+  if (where.shell) return fallback(new ShareError('GitHub 的程序位置不对，请重新安装：cli.github.com'));
+  const run = args => gh(where, args, { env });
+  try { await run(['auth', 'status']); } catch { return fallback(new ShareError('请先登录 GitHub')); }
+  const login = await run(['api', 'user', '--jq', '.login']).catch(() => '');
+  if (!LOGIN.test(login)) return fallback(new ShareError('没能读出你的 GitHub 账号'));
+  return { kind: 'github', run, login };
+}
+
+async function submit(fields, options) {
+  const { sleep = ms => new Promise(r => setTimeout(r, ms)) } = options;
   const item = { ...fields, title: submission.titleFor(fields.submission.type, 1, fields.topic) };
   const problems = submission.titleIssues(item.title, [fields.submission.type]);
   if (!fields.topic || problems.length) throw new ShareError('没能起好合并请求的标题：' + problems.map(e => e.reason).join('；'));
-  const where = await resolve('gh', { platform, env });
-  if (!where) throw new ShareError('没有找到 GitHub 的程序（gh），请先安装：cli.github.com');
-  if (where.shell) throw new ShareError('GitHub 的程序位置不对，请重新安装：cli.github.com');
-  const run = args => gh(where, args, { env });
-  try { await run(['auth', 'status']); } catch { throw new ShareError('请先登录 GitHub'); }
-  const login = await run(['api', 'user', '--jq', '.login']);
-  if (!LOGIN.test(login)) throw new ShareError('没能读出你的 GitHub 账号');
   const upstream = PUBLIC.owner + '/' + PUBLIC.repo;
+  const way = await route(options);
+  if (way.kind === 'inbox') {
+    let sent;
+    try { sent = await options.inbox.send('submit', { file: item.file, content: item.content, title: item.title, body: prBody(item) }); }
+    catch (error) { throw new ShareError(error.message); }
+    if (!PR_URL.test(String(sent.url || '')) || String(sent.target || '').toLowerCase() !== upstream.toLowerCase() || sent.branch !== item.branch) {
+      throw new ShareError('提交了，但投稿口返回的合并请求地址不对');
+    }
+    return { url: sent.url, target: upstream, item, via: 'inbox' };
+  }
+  const { run, login } = way;
   const own = login.toLowerCase() === PUBLIC.owner.toLowerCase();
   const target = own ? upstream : login + '/' + PUBLIC.repo;
   if (!own) await run(['repo', 'fork', upstream, '--clone=false', '--remote=false']);
@@ -281,14 +309,30 @@ async function githubRun(options) {
   return args => gh(where, args);
 }
 
+// Reading a share's state: an anonymous share (sent through the inbox) is read from GitHub's public API, so no account is needed.
+async function reader(receipt, options) {
+  if (receipt.via === 'inbox') {
+    if (!options.publicRead) throw new ShareError('现在读不到公共库的检查结果');
+    return endpoint => options.publicRead(endpoint);
+  }
+  const run = await githubRun(options);
+  return async endpoint => JSON.parse(await run(['api', endpoint]));
+}
+
 async function inspect(receipt, options) {
   if (!PR_URL.test(receipt.url)) throw new ShareError('公共库的合并请求地址不对');
-  const run = await githubRun(options), number = receipt.url.split('/').pop();
+  const read = await reader(receipt, options), number = receipt.url.split('/').pop();
   const root = 'repos/' + PUBLIC.owner + '/' + PUBLIC.repo;
-  const pr = JSON.parse(await run(['api', root + '/pulls/' + number]));
+  const pr = await read(root + '/pulls/' + number);
   if (pr.state !== 'open') return { state: pr.merged_at ? 'merged' : 'closed', head: pr.head.sha, errors: [] };
-  if (pr.head.repo.full_name !== receipt.target || pr.head.ref !== receipt.item.branch) throw new ShareError('分享分支和记录对不上');
-  const comments = JSON.parse(await run(['api', '--paginate', '--slurp', root + '/issues/' + number + '/comments?per_page=100'])).flat();
+  if (pr.head.repo.full_name.toLowerCase() !== receipt.target.toLowerCase() || pr.head.ref !== receipt.item.branch) throw new ShareError('分享分支和记录对不上');
+  const comments = [];
+  for (let page = 1; page <= 20; page++) {
+    const batch = await read(root + '/issues/' + number + '/comments?per_page=100&page=' + page);
+    if (!Array.isArray(batch)) throw new ShareError('公共库返回的评论格式不对');
+    comments.push(...batch);
+    if (batch.length < 100) break;
+  }
   const reports = comments.filter(c => c.user.login === 'github-actions[bot]' && c.user.type === 'Bot')
     .flatMap(c => submission.blocks(c.body, submission.FEEDBACK)).filter(r => r.head === pr.head.sha && r.bodyHash === submission.bodyHash(pr.body));
   const report = reports.at(-1);
@@ -299,6 +343,9 @@ async function inspect(receipt, options) {
   }
   return report;
 }
+
+// Contents API omits content for files over 1 MB. The Git blob SHA still identifies all bytes.
+const blobSha = text => require('node:crypto').createHash('sha1').update('blob ' + Buffer.byteLength(text) + '\0').update(text).digest('hex');
 
 // Only replace the three public metadata fields. Check the remote content to avoid overwriting manual edits.
 async function resubmit(receipt, value, options) {
@@ -313,11 +360,17 @@ async function resubmit(receipt, value, options) {
     : canonical({ ...JSON.parse(item.content), submission: info });
   const current = await inspect(receipt, options);
   if (current.state !== 'rejected') throw new ShareError('这份分享已经不在待补充状态，请刷新');
+  if (receipt.via === 'inbox') {
+    if (!options.inbox) throw new ShareError('匿名投稿口还没开通');
+    try {
+      await options.inbox.send('resubmit', { number: Number(receipt.url.split('/').pop()), content: item.content, title: item.title, body: prBody(item),
+        expect: blobSha(receipt.item.content) });
+    } catch (error) { throw new ShareError(error.message); }
+    return { ...receipt, item };
+  }
   const run = await githubRun(options);
   const endpoint = 'repos/' + receipt.target + '/contents/' + item.file;
   const remote = JSON.parse(await run(['api', endpoint + '?ref=' + encodeURIComponent(item.branch)]));
-  // Contents API omits content for files over 1 MB. The Git blob SHA still identifies all bytes.
-  const blobSha = text => require('node:crypto').createHash('sha1').update('blob ' + Buffer.byteLength(text) + '\0').update(text).digest('hex');
   const alreadyUpdated = remote.sha === blobSha(item.content);
   if (remote.sha !== blobSha(receipt.item.content) && !alreadyUpdated) throw new ShareError('分享分支已被修改，请先在 GitHub 核对，避免覆盖你的改动');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-resubmit-'));

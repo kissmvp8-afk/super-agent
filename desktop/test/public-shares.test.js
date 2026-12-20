@@ -36,7 +36,7 @@ else if (a[0] === 'pr' && a[1] === 'create') { console.error('the title must not
 else if (a[0] === 'api' && a[2] === 'POST' && a[3].endsWith('/pulls')) { s.creates++; const v=JSON.parse(fs.readFileSync(a[a.indexOf('--input')+1])); s.body=v.body; s.title=v.title; result='https://github.com/kissmvp8-afk/Yu-Gong/pull/7'; }
 else if (a[0] === 'pr' && a[1] === 'edit') { console.error('Projects classic is deprecated'); process.exit(1); }
 else if (a[0] === 'api' && a[1] === 'user') result = 'alice';
-else if (a.includes('--paginate')) result = JSON.stringify([s.comments]);
+else if (a[0] === 'api' && String(a[1]).includes('/comments?')) result = JSON.stringify(s.comments);
 else if (a[0] === 'api' && a[1] === '-X') {
   if(a[2] === 'PATCH') { const v=JSON.parse(fs.readFileSync(a[a.indexOf('--input')+1])); s.body=v.body; s.title=v.title; }
   else if(a[2] === 'POST') s.branch=a[a.indexOf('-f')+1].slice('ref=refs/heads/'.length);

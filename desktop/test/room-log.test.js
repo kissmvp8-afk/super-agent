@@ -106,9 +106,14 @@ test('interrupted migration between data and marker is idempotent including arch
 test('a process killed after migration data is published leaves a recoverable lock and no duplicate history', async t => {
   const { dir } = setup(t); legacy(dir);
   await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['-e', `const {RoomLog}=require(process.argv[1]);const log=new RoomLog(process.argv[2]);const commit=log._commit.bind(log);log._commit=(...args)=>{commit(...args);process.kill(process.pid,'SIGKILL');};log.page('fixture-project');`, require.resolve('../src/room-log'), dir], { stdio: 'ignore' });
+    const child = spawn(process.execPath, ['-e', `const {RoomLog}=require(process.argv[1]);const log=new RoomLog(process.argv[2]);const commit=log._commit.bind(log);log._commit=(...args)=>{commit(...args);process.kill(process.pid,'SIGKILL');};log.page('fixture-project');`, require.resolve('../src/room-log'), dir], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let error = '';
+    child.stderr.on('data', c => error += c);
     child.once('error', reject);
-    child.once('exit', (code, signal) => signal === 'SIGKILL' ? resolve() : reject(new Error('未在预期边界终止：' + code + '/' + signal)));
+    // Windows has no signals: process.kill(pid, 'SIGKILL') terminates the process at once with exit code 1 and no signal. An
+    // exception would also exit with 1, so there the stderr must be empty.
+    const killed = (code, signal) => signal === 'SIGKILL' || (process.platform === 'win32' && code === 1 && signal === null && !error.trim());
+    child.once('close', (code, signal) => killed(code, signal) ? resolve() : reject(new Error('未在预期边界终止：' + code + '/' + signal + ' ' + error)));
   });
   const log = new RoomLog(dir);
   const rows = log.page(folder, { limit: 100 }).entries;

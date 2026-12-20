@@ -36,12 +36,12 @@ class Worker {
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
     held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, pickJob = null, extraRunningProviders = null,
     preflight = null, stageRefs = null, syncIncludes = null,
-    placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null,
+    placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null, lessonsFor = null,
     maxParallelFor = null, swarmFor = null, floorManager = null, onModuleVerified = null, onOutOfScope = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort, pickJob, extraRunningProviders,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
-      gotchasFor, briefFor, layeredContextFor, maxParallelFor, swarmFor, floorManager, onModuleVerified, onOutOfScope, workspaceOptions, retryDelayMs,
+      gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, onModuleVerified, onOutOfScope, workspaceOptions, retryDelayMs,
     });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
@@ -456,6 +456,11 @@ class Worker {
           const diff = await ws.diffText(step.since, step.commit).catch(() => '');
           if (diff.trim()) prompt += '\n\n上一版到这一版的改动（git diff）：\n```diff\n' + diff + '\n```';
         }
+      }
+      // 规划时挑的公共经验 (library-shelf.js): its writer and its checkers read them in full; a session going on has them already
+      if (Array.isArray(step.lessons) && step.lessons.length && typeof this.lessonsFor === 'function') {
+        const add = await Promise.resolve(this.lessonsFor(step.lessons)).catch(() => '');
+        if (typeof add === 'string' && add) prompt += add;
       }
       if (options.resume) this.onEvent('progress', { request, module: step.module, kind: step.action, text: '（接着上一轮的 AI 会话，只发这一轮新的内容）\n' });
       const runOrStartAfresh = async () => {

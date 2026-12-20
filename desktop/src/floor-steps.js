@@ -156,11 +156,10 @@ function forkFacts(c, s) {
 function research(s, running) {
   if (!s) return { title: '研究实验', steps: walk([STEP_WORDS.roadmap, '你确认路线图', ...ROUND.map(k => STEP_WORDS[k])], 0, running ? 'doing' : 'todo') };
   const ask = s.ask?.kind;
-  const stuck = null;   // a stopped experiment is paused by the user, not stuck: its step stays to come
   if (!s.roadmap || !s.confirmed) {
     const head = [STEP_WORDS.roadmap, '你确认路线图'];
     const at = s.roadmap ? 1 : 0;
-    const now = ask === 'stuck' ? 'stuck' : s.roadmap || ask === 'roadmap' ? 'wait' : stuck || (running ? 'doing' : 'todo');
+    const now = ask === 'stuck' ? 'stuck' : s.roadmap || ask === 'roadmap' ? 'wait' : (running ? 'doing' : 'todo');
     const steps = walk([...head, ...(s.roadmap?.collection === 'manual' ? MANUAL_ROUND : ROUND).map(k => STEP_WORDS[k])], at, now);
     if (at === 0) steps[at].progressLabel = '起草实验路线图';
     else if (s.roadmap.compliance) {
@@ -171,10 +170,12 @@ function research(s, running) {
     return { title: '实验路线图', steps };
   }
   const r = s.rounds?.at(-1);
-  const order = s.roadmap.collection === 'manual' ? MANUAL_ROUND : ROUND;
+  const automaticRerun = r?.seedOnly && r.change?.by === 'app' && r.review?.by === 'app' && !['change', 'review'].includes(r.stuckAt || r.step);
+  const order = s.roadmap.collection === 'manual' ? MANUAL_ROUND : automaticRerun ? ROUND.slice(2) : ROUND;
   const names = order.map(k => STEP_WORDS[k]).concat('定下一轮');
-  if (!r) return { title: '第 1 轮', steps: walk(names, 0, stuck || (running ? 'doing' : 'todo')) };
+  if (!r) return { title: '第 1 轮', steps: walk(names, 0, running ? 'doing' : 'todo') };
   const title = (r.n ? '第 ' + r.n + ' 轮' : '基线') + (r.title ? ' · ' + String(r.title).slice(0, 40) : '');
+  if (automaticRerun) names[0] = '换种子重跑（沿用代码）';
   if (s.status === 'done') return { title, steps: withFactors(r, s, names.map(n => line(n, 'done'))) };
   if (r.step === 'fork' && Array.isArray(r.fork?.children)) {   // several plans tried side by side (research-fork.js)
     const kids = r.fork.children, over = kids.filter(c => c.done || c.failed).length;
@@ -193,7 +194,7 @@ function research(s, running) {
   const step = r.step === 'stuck' ? r.stuckAt : r.step;
   const at = step === 'decided' ? names.length - 1 : Math.max(0, order.indexOf(step));
   const now = r.step === 'stuck' || ask === 'stuck' ? 'stuck' : ask === 'paid' && step === 'run' ? 'wait'
-    : ask === 'choose' || ask === 'transfer' || ask === 'collect' || (step === 'decided' && ask) ? 'wait' : stuck || (running || s.status === 'running' ? 'doing' : step === 'decided' ? 'wait' : 'todo');
+    : ask === 'choose' || ask === 'transfer' || ask === 'collect' || (step === 'decided' && ask) ? 'wait' : (running || s.status === 'running' ? 'doing' : step === 'decided' ? 'wait' : 'todo');
   const steps = walk(names, at, now);
   steps.forEach((st, i) => {   // what each step of this round did (or is doing): the plan, the change, seeds and settings, the result
     if (i > at) return;

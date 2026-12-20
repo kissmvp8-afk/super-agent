@@ -28,6 +28,7 @@
   <link rel="stylesheet" href="board-detail.css">
   <link rel="stylesheet" href="step-flow.css">
   <link rel="stylesheet" href="board-float.css">
+  <link rel="stylesheet" href="swarm-figures.css">
   <link rel="stylesheet" href="report-blocks.css">
   <link rel="stylesheet" href="work-steps.css">
   <link rel="stylesheet" href="stage.css">
@@ -275,7 +276,7 @@
     <div class="side-head building-side-head">
       <span class="building-side-title">现场</span>
       <button id="design-entry" class="wb-entry" type="button" aria-haspopup="dialog">设计稿</button>
-      <button id="board-entry" class="wb-entry" type="button" aria-haspopup="dialog" aria-controls="board-full" title="打开白板：钉上来的卡片随手摆，能放大缩小">白板<span id="board-count" class="side-tab-count" hidden></span></button>
+      <button id="board-entry" class="wb-entry" type="button" aria-haspopup="dialog" aria-controls="board-full" title="查看蜂群协作和项目全景">白板<span id="board-count" class="side-tab-count" hidden></span></button>
       <button id="building-close" class="icon-btn building-close" type="button" aria-controls="side-building" title="收起现场" aria-label="收起现场"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-right"/></svg></button>
     </div>
     <div id="side-building-scroll" class="side-building-scroll">
@@ -305,7 +306,11 @@
   <section id="board-full" class="wb-full is-float" role="dialog" aria-modal="false" aria-labelledby="board-title" hidden>
     <header class="wb-bar">
       <b id="board-title" class="wb-title">白板</b>
-      <span class="wb-hint" hidden>拖空白处移动 · 滚轮缩放 · 拖卡片摆放</span>
+      <div class="wb-modes">
+        <button type="button" id="board-team" aria-pressed="false" aria-controls="board-collaboration">蜂群协作</button>
+        <button type="button" id="board-notes" aria-pressed="true" aria-controls="board-slot">项目全景</button>
+      </div>
+      <span class="wb-hint" id="board-hint">拖空白处移动 · 滚轮缩放 · 拖卡片摆放</span>
       <div class="wb-tools">
         <button id="board-out" class="wb-tool" type="button" aria-label="缩小"><svg class="ico" aria-hidden="true"><use href="#i-minus"/></svg></button>
         <button id="board-zoom" class="wb-tool wb-zoom" type="button" title="回到 100%" aria-label="回到 100%">100%</button>
@@ -314,6 +319,7 @@
         <button id="board-close" class="wb-tool wb-close" type="button" aria-label="关上白板"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
     </header>
+    <div id="board-collaboration" class="co-view" hidden></div>
     <div id="board-slot" class="wb-slot"></div>
   </section>
 
@@ -437,7 +443,7 @@
         <summary>高级（一般不用改）</summary>
       <details id="roles-step" class="plan-defaults" hidden>
         <summary>规划由谁做</summary>
-        <p class="muted">按项目类型自动选：软件开发由 Claude 规划，研究课题由 GPT-6.2-Astra 拍板。哪家没连上或没额度，就自动换成已连上里最合适的。这里只改默认。</p>
+        <p class="muted">可指定负责人，也可让研究层参考你在白板上的评价。自动分配按路线图、实验代码、结果分析分别选人。指定的执行员和独立复核规则仍然有效。</p>
         <ul id="role-list" class="role-list"></ul>
       </details>
       <section id="professional-settings" hidden aria-label="专业模式设置">
@@ -612,6 +618,8 @@
   <script src="work-steps.js"></script>
   <script src="board.js"></script>
   <script src="design-wall.js"></script>
+  <script src="swarm-figures.js"></script>
+  <script src="collaboration.js"></script>
   <script src="stage.js"></script>
   <script src="delivery-eta.js"></script>
   <script src="isle.js"></script>

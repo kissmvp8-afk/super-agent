@@ -179,3 +179,28 @@ test('one kind per PR, at most 20 files, title tag and count must match', () => 
   assert.ok(assess(many, bodyOf(many), true, '[经验×21] 稳定编号').errors.some(e => e.field === 'count'));
   assert.deepEqual(assess([{ filename: 'README.md', status: 'modified', raw: Buffer.alloc(0) }], '', false, '改文档').errors, [], 'maintainer code PRs keep their own titles');
 });
+test('the directory tells a planning AI what each role and lesson is for, without changing any id', () => {
+  const expert = { templates: ['writing', 'nope', 'research'], triggers: ['审稿', '审稿', 'x'.repeat(21), '临床试验', 'a', 'b', 'c', 'd', 'e', 'f', 'g'] };
+  const base = { ai: null, name: '临床审稿', prompt: 'Super Agent 专家 v1 ' + JSON.stringify(expert), steps: ['review'], summary: '专家公寓 · 1 · v1' };
+  const id = 'r-' + sha(JSON.stringify(base)).slice(0, 16);
+  const role = checkFile('roles/' + id + '.json', Buffer.from(JSON.stringify({ ...base, format: 1, id, submission: info('role') })));
+  assert.equal(role.id, id);
+  assert.equal(role.summary, base.summary);
+  assert.equal(role.description, info('role').problem);
+  assert.deepEqual(role.tags, ['审稿', '临床试验', 'a', 'b', 'c', 'd', 'e', 'f']);
+  assert.deepEqual(role.templates, ['writing', 'research']);
+  const plain = sample('role'), entry = checkFile(plain.filename, plain.raw);
+  assert.deepEqual([entry.tags, entry.templates], [[], []]);
+
+  const old = sample('lesson'), lesson = checkFile(old.filename, old.raw);
+  assert.equal(lesson.when, '同一输入被提交两次。');
+  assert.deepEqual(lesson.tags, []);
+  const tagged = sample('lesson', { ...info('lesson'), tags: ['重复提交', '幂等'] });
+  assert.deepEqual(checkFile(tagged.filename, tagged.raw).tags, ['重复提交', '幂等']);
+  assert.deepEqual(assess([tagged], c.prBody(tagged.filename, { ...info('lesson'), tags: ['重复提交', '幂等'] }, ''), true, titled('lesson')).errors, []);
+  assert.ok(assess([tagged], c.prBody(tagged.filename, info('lesson'), ''), true, titled('lesson')).errors.some(e => e.field === 'pr'));
+  for (const tags of [['x'.repeat(21)], Array(9).fill(0).map((_, i) => 't' + i), ['a', 'a'], [''], 'a']) {
+    assert.ok(c.issues({ ...info('lesson'), tags }, 'lesson').some(e => e.field === 'tags'), JSON.stringify(tags));
+  }
+  assert.ok(c.issues({ ...info('module'), tags: ['a'] }, 'module').some(e => e.field === 'submission'));
+});

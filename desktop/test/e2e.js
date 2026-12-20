@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { testKeychain } = require('./test-keychain');
 
 function playwright() {
   return require('playwright');
@@ -252,9 +253,13 @@ read answer
     },
   });
   const consoleLines = [];
+  // what the main process itself prints (a crash, a warning), shown only if the walk fails
+  let mainOutput = '';
+  for (const stream of [app.process().stdout, app.process().stderr]) stream?.on('data', chunk => { mainOutput = (mainOutput + chunk).slice(-8000); });
   let keyStored = false;
   try {
     // The vendors' usage endpoints, answered here: what was asked and with which sign-in is kept for the checks below.
+    await testKeychain(app);   // macOS: no login keychain in the test's HOME (test-keychain.js)
     await app.evaluate(({ net }) => {
       globalThis.__quotaAsked = [];
       net.fetch = async (url, init) => {
@@ -571,7 +576,9 @@ read answer
     assert.match(asked, /- claude（Claude）：模型 sonnet = Sonnet（省额度）；opus = Opus（质量高）。/);
     assert.match(asked, /- codex（ChatGPT（Codex））：模型 gpt-6.2-sol = GPT-6.2 Sol（省额度）；gpt-6.3-astra = GPT-6.3 Astra（质量高）。/);
     assert.ok(!asked.match(/- antigravity（Antigravity（Gemini））/), 'an AI that is not connected is not offered');
-    assert.match(asked, new RegExp('- ' + PUBLIC_MODULE.id + '「记账表格」（公共模块库，source=public）'));
+    // the whole library is in its folder as library/ (library-shelf.js); the prompt lists the names and the AI picks itself
+    assert.match(asked, new RegExp('- ' + PUBLIC_MODULE.id + ' 记账表格（source=public）'));
+    assert.match(asked, /library\/README\.md/);
     // ... and which of the user's roles it may give modules, and it planned following the planning role.
     assert.match(asked, new RegExp('- ' + FRONT_ID + '「前端设计师」（可以用来：写代码）：做页面：无障碍、配色统一'));
     assert.match(asked, /这次规划按用户定的角色「架构师」来做/);
@@ -937,7 +944,9 @@ read answer
     await delivered.getByText('一个记录每天花销的小工具，能按月份看总数。').waitFor();
     // 做完能直接用: one button opens it; a file to double-click next time is in the project folder
     await delivered.getByRole('button', { name: '打开网页' }).waitFor();
-    await delivered.getByText('以后不开这个软件，也可以双击项目文件夹里的「打开记账小工具.sh」。').waitFor();
+    // the launcher for this system (launch.js): a .command that `open`s the page on macOS, a .sh with xdg-open elsewhere
+    const launcher = process.platform === 'darwin' ? { file: '打开记账小工具.command', opens: /open "index\.html"/ } : { file: '打开记账小工具.sh', opens: /xdg-open "index\.html"/ };
+    await delivered.getByText('以后不开这个软件，也可以双击项目文件夹里的「' + launcher.file + '」。').waitFor();
     // 花了多少: what each AI did for this request
     await delivered.locator('.cost-list li', { hasText: 'Claude' }).getByText(/^写了 \d+ 次/).waitFor();
     await delivered.locator('.cost-list li', { hasText: 'ChatGPT（Codex）' }).getByText(/检查了 \d+ 次/).waitFor();
@@ -980,7 +989,7 @@ read answer
     assert.equal((runs.match(/角色「前端设计师」来做/g) || []).length, 2, 'only module 3 has the role, only for writing (written twice: the user sent it back once)');
     assert.ok(!runs.match(/claude cwd:.*记账小工具/), 'no AI ever ran in the project folder');
     assert.ok(!runs.match(/argv:.*记一笔账/), 'nothing from the outline is on a command line');
-    assert.match(fs.readFileSync(path.join(project, '打开记账小工具.sh'), 'utf8'), /xdg-open "index\.html"/);
+    assert.match(fs.readFileSync(path.join(project, launcher.file), 'utf8'), launcher.opens);
 
     // 8a. 说一句话就能改: one sentence after delivery; the app finds the module and the AI that wrote it, only that module is redone
     const tweakInput = delivered.locator('.tweak input');
@@ -1083,10 +1092,11 @@ read answer
       ['me', 'ai', 'me', 'ai'], 'each answer follows its own question');
     await page.locator('#assistant-input').fill('加一个深色模式');
     await page.locator('#assistant-input').press('Enter');
-    const where = page.locator('#assistant-thread .assistant-turn.ai', { hasText: '这是给「记账小工具」加的吧？' });
-    await where.locator('.assistant-picks .chip', { hasText: '记账小工具' }).waitFor();
-    // Gemini is not connected here, and Claude's quota is nearly used up: ChatGPT stands in
-    await where.locator('.assistant-from', { hasText: '小区总管 · ChatGPT' }).waitFor();
+    // 认准了是哪个项目就直接交给它的总管（2026-12-18，phone.js surely/handTo，电脑首页同一套），不再出「放进哪个项目」的按钮
+    const where = page.locator('#assistant-thread .assistant-turn.ai', { hasText: '听出来是「记账小工具」的事，已交给它的总管' });
+    await where.locator('.assistant-handed', { hasText: '已交给「记账小工具」的总管' }).waitFor();
+    await where.locator('.assistant-from', { hasText: '「记账小工具」的总管' }).waitFor();
+    assert.equal(await where.locator('.assistant-picks .chip').count(), 0, 'no "which project" buttons once the project is clear');
     await shot('9e-assistant.png');
     await page.locator('#assistant-clear').click();
     await page.locator('#assistant-hints').waitFor();
@@ -1464,11 +1474,33 @@ read answer
     assert.equal(await page.locator('#terminal-box').isVisible(), false);
     if (motion) await motion.dump(page, process.env.SUPER_AGENT_E2E_MOTION);
   } catch (error) {
+    // Say what failed first: on macOS a window stuck behind a native dialog can leave the calls below waiting for good, and the CI
+    // job then only shows that it was cancelled.
+    console.error(error);
     const page = app.windows()[0];
-    if (shots && page) await page.screenshot({ path: path.join(shots, 'failure.png') }).catch(() => {});
+    const bounded = (work, fallback) => Promise.race([work.catch(() => fallback), new Promise(resolve => setTimeout(resolve, 10000, fallback))]);
+    if (shots && page) await bounded(page.screenshot({ path: path.join(shots, 'failure.png') }), null);
     console.error('console:', consoleLines.join('\n'));
-    if (page) console.error('page text:', await page.evaluate(() => document.body.innerText).catch(() => ''));
-    throw error;
+    if (page) console.error('page text:', await bounded(page.evaluate(() => document.body.innerText), '(no answer from the page)'));
+    console.error('pages:', app.windows().map(w => w.url()));
+    const windows = await bounded(app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => ({ title: w.getTitle(),
+      url: w.webContents.getURL(), visible: w.isVisible(), loading: w.webContents.isLoading(), crashed: w.webContents.isCrashed() }))), '(no answer from the main process)');
+    console.error('windows:', windows);
+    console.error('early dialogs:', await bounded(app.evaluate(() => globalThis.__early), null));
+    console.error('main process output:\n' + mainOutput);
+    try { console.error('AI programs, last calls:\n' + fs.readFileSync(plannerLog, 'utf8').slice(-6000)); } catch {}
+    try { console.error('failed AI runs:', JSON.stringify(JSON.parse(fs.readFileSync(path.join(userData, 'usage.json'), 'utf8')).filter(r => !r.ok).slice(-5), null, 1).slice(0, 8000)); } catch {}
+    try { const logs = path.join(userData, 'logs'); for (const f of fs.readdirSync(logs)) console.error('log ' + f + ':\n' + fs.readFileSync(path.join(logs, f), 'utf8').slice(-4000)); } catch {}
+    // A main process that no longer answers: what its main thread is doing (macOS `sample`), so the CI log says where it is stuck.
+    if (process.platform === 'darwin' && typeof windows === 'string') {
+      try {
+        const out = execFileSync('/usr/bin/sample', [String(app.process().pid), '1', '-mayDie'], { timeout: 120000, maxBuffer: 64 << 20 }).toString();
+        console.error('main thread:\n' + out.split('\n').filter(l => !/^\s*$/.test(l)).slice(0, 220).join('\n'));
+      } catch (e) { console.error('sample failed:', e.message, String(e.stdout || '').slice(0, 20000)); }
+    }
+    await bounded(app.close(), null);
+    try { app.process().kill('SIGKILL'); } catch {}
+    process.exit(1);
   } finally {
     await app.close();
   }

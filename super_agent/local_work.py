@@ -1093,6 +1093,9 @@ class WorkLedger:
                    if kind == 'write' else {}),
                 'role': chosen and chosen['name'],
                 'reuse': [r['id'] for r in outline['modules'][module['idx']]['reuse']] if chosen is None else [],
+                # public lessons the planning AI picked for this module (Yu-Gong), read in full by its writer and its checkers
+                **({'lessons': [l['id'] for l in outline['modules'][module['idx']]['lessons']]}
+                   if outline['modules'][module['idx']].get('lessons') else {}),
                 'prompt': prompt, 'expires_at': grant['expires_at'], 'folder': outline['modules'][module['idx']]['folder'], 'live': live,
                 **({'since': since} if kind == 'review' and chosen is None and since else {}),
                 **({'followup': followup} if followup else {})}

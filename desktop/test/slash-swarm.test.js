@@ -106,6 +106,10 @@ test('Worker: without /swarm a request writes one module at a time; /swarm N let
       run: async (_p, _prompt, opts) => {
         active++; most = Math.max(most, active);
         fs.writeFileSync(path.join(opts.cwd, 'out-' + Math.random() + '.txt'), 'ok');
+        // Stay busy until as many runs as allowed have started (or 5 s): a fixed 40 ms let a slow work-copy setup (macOS CI) start
+        // the next module only after this one was done, so the overlap was never seen.
+        const until = Date.now() + 5000;
+        while (most < (swarm || 1) && Date.now() < until) await new Promise(r => setTimeout(r, 10));
         await new Promise(r => setTimeout(r, 40));
         active--;
         return { output: 'done', tail: 'done' };

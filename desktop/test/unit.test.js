@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { cleanup } = require('./cleanup');
 
 const providers = require('../src/providers');
 const { Secrets } = require('../src/secrets');
@@ -68,7 +69,7 @@ test('launches: login shell on Unix, cmd.exe on Windows; an API key goes only in
 
 test('recommendations: best available per job, a different checker when possible, only image-capable for screens', () => {
   const all = providers.recommend(providers.PROVIDERS.map(p => p.id));
-  assert.deepEqual([all.plan.provider, all.write.provider, all.review.provider, all.ui.provider], ['claude', 'antigravity', 'codex', 'antigravity']);
+  assert.deepEqual([all.plan.provider, all.write.provider, all.review.provider, all.ui.provider], ['antigravity', 'claude', 'codex', 'antigravity']);   // 2026-12-19: Neon plans and checks screens, Claude writes
   assert.equal(providers.recommend(['deepseek', 'kimi']).plan.provider, 'deepseek');
   const cheap = providers.recommend(['deepseek', 'glm']);
   assert.deepEqual([cheap.write.provider, cheap.review.provider, cheap.ui.provider], ['deepseek', 'glm', null]);
@@ -79,7 +80,7 @@ test('recommendations: best available per job, a different checker when possible
   const none = providers.recommend([]);
   assert.deepEqual([none.write, none.review, none.ui.provider], [null, null, null]);
   const agy = providers.recommend(['antigravity', 'claude']);
-  assert.deepEqual([agy.write.provider, agy.review.provider, agy.ui.provider], ['antigravity', 'claude', 'antigravity']);   // the user's choice
+  assert.deepEqual([agy.plan.provider, agy.write.provider, agy.review.provider, agy.ui.provider], ['antigravity', 'claude', 'antigravity', 'antigravity']);   // the user's choice (2026-12-19)
   assert.equal(providers.modelFor('antigravity', 'normal'), 'gemini-4-neon-high');
 });
 
@@ -486,15 +487,14 @@ test('the backend round trip: submit and list through the real Python backend', 
     const status = await backend.request('status');
     assert.equal(status.paused, true);
   } finally {
-    backend.stop();
-    fs.rmSync(dir, { recursive: true, force: true });
+    await cleanup(backend, dir);
   }
 });
 
 test('the local backend identifies an oversized request while another call still completes', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-frame-'));
   const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
-  t.after(() => { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => cleanup(backend, dir));
   await backend.request('hello');
   await Promise.all([
     assert.rejects(backend.request('hello', { text: '句'.repeat(300000) }, { timeout: 1500 }), /内容太长了/),
@@ -505,7 +505,7 @@ test('the local backend identifies an oversized request while another call still
 test('unserializable input never opens a backend or leaves a request waiting', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-frame-'));
   const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
-  t.after(() => { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => cleanup(backend, dir));
   const params = {};
   params.self = params;
   await assert.rejects(backend.request('hello', params), /请求格式不对/);
@@ -518,7 +518,7 @@ test('a graceful backend stop drains queued work before the next request starts 
   const folder = path.join(dir, 'project');
   fs.mkdirSync(folder);
   const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(dir, 'data') });
-  t.after(() => { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => cleanup(backend, dir));
   await backend.request('hello');
   const old = backend.child;
   const saved = backend.request('request.submit', { folder, text: '只记一次' });
@@ -553,8 +553,7 @@ test('if the backend process dies, waiting requests fail plainly and the next on
     // The next request starts a new backend.
     assert.equal((await backend.request('hello')).data_dir, path.join(dir, 'data'));
   } finally {
-    backend.stop();
-    fs.rmSync(dir, { recursive: true, force: true });
+    await cleanup(backend, dir);
   }
 });
 

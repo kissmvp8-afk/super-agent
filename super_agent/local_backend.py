@@ -16,12 +16,13 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     team.prompt    {text}                                  -> the prompt for the planning AI to split the user's own agent prompts
     team.parse     {output}                                -> its answer as role drafts (plan / write / review / act / check)
     outline.state  {folder, request}                      -> latest outline version, version count, second opinion, approval
-    outline.prompt {folder, request, kind, agents, candidates[, roles, plan_role, note, area, preferences, policy]} -> the prompt for the planning AI (kind:
+    outline.prompt {folder, request, kind, agents, candidates[, library, roles, plan_role, note, area, preferences, policy]} -> the prompt for the planning AI (kind:
                                                      draft, revise, critique, refine: one area of a big project designed in
                                                      more detail by the AI that writes it); agents: the AIs it may hand modules to; candidates:
-                                                     modules to reuse; roles: the user's roles it may give modules; plan_role: the
+                                                     every module of both libraries; library: the public roles and lessons
+                                                     (desktop/src/library-shelf.js; the AI reads the details itself); roles: the user's roles it may give modules; plan_role: the
                                                      user's role for planning itself
-    outline.store  {folder, request, kind, provider, output, agents, candidates[, roles]} -> parse the AI's answer (checked
+    outline.store  {folder, request, kind, provider, output, agents, candidates[, library, roles]} -> parse the AI's answer (checked
                                                      against the same lists); a new version, or a second opinion
     outline.edit   {folder, request, outline}             -> the user's own edit as a new version
     outline.approve {folder, request, version, digest}    -> freeze exactly that version (docs/desktop-planning-design.md)
@@ -195,7 +196,8 @@ def _outline(channel, method, params):
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
                 return {'prompt': local_planner.draft_prompt(request['text'], folder, agents, candidates, _offered(params),
                                                              local_planner.planning_role(params.get('plan_role')),
-                                                             params.get('preferences'), params.get('policy')) + hint,
+                                                             params.get('preferences'), params.get('policy'),
+                                                             local_planner.library(params.get('library'))) + hint,
                         'version': (ledger.version(request['id']) or {}).get('version', 0)}
             latest = ledger.version(request['id'])
             if latest is None:
@@ -208,7 +210,8 @@ def _outline(channel, method, params):
                 return {'prompt': local_planner.revise_prompt(request['text'], folder, latest['outline'], agents, candidates, note,
                                                               _offered(params, latest['outline']),
                                                               local_planner.planning_role(params.get('plan_role')),
-                                                              params.get('preferences'), params.get('policy')) + hint,
+                                                              params.get('preferences'), params.get('policy'),
+                                                              local_planner.library(params.get('library'))) + hint,
                         'version': latest['version']}
             if kind == 'critique':
                 return {'prompt': local_planner.critique_prompt(request['text'], latest['outline']), 'version': latest['version']}
@@ -222,12 +225,14 @@ def _outline(channel, method, params):
                 raise OutlineError('不支持的操作')
             if kind in ('draft', 'revise'):
                 agents, candidates = local_planner.context(params.get('agents'), params.get('candidates'))
+                shelf = local_planner.library(params.get('library'))
                 latest = ledger.version(request['id']) if kind == 'revise' or pro else None
                 offered = _offered(params, latest['outline'] if latest else None)
+                team = {r['id'] for r in offered}
                 outline = local_planner.check_against(local_planner.parse_outline(
                     output, offered, outline_rules(params.get('rules') or []), professional_mode=pro,
                     previous={**(latest or {}).get('outline', {}).get('professional', {}), **supplied}, prospective=True),
-                                                      agents, candidates)
+                                                      agents, candidates, shelf, team)
                 for module, score in zip(outline['modules'], params.get('scores', [])):
                     module['score_kind'] = score.get('kind')
                     for role in ('write', 'review'):
@@ -235,7 +240,7 @@ def _outline(channel, method, params):
                         if role in score and not local_planner.role_is_fixed(outline, rid, role):
                             module['dispatch'][role] = score[role]
                 preserve_labels(outline, (latest or {}).get('outline'))
-                outline = local_planner.check_against(outline, agents, candidates)
+                outline = local_planner.check_against(outline, agents, candidates, shelf, team)
                 return ledger.add_version(request['id'], local_planner.check_handoff(request['text'], outline), author='ai', provider=provider,
                                           expected=params.get('version') if pro or params.get('panel') else None, panel=params.get('panel'))
             if kind == 'refine':   # applied to the latest version (another area may have been refined meanwhile)

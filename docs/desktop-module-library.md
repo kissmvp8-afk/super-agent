@@ -40,6 +40,9 @@ AI。AI 觉得合适，就写进大纲对应模块的“复用”里；大纲上
    “提交到公共模块库”，再在系统对话框里确认。
 5. **提交**：用 GitHub 官方程序 `gh`（第一次点“登录 GitHub”，在软件的终端里登录），以你的账号在公共模块库开一个合并请求，只新增
    `modules/<编号>.json` 一个文件。命令行是固定的，只有检查过的账号名和模块编号；模块内容和说明只经文件交给它。
+   **没有 GitHub 账号**（电脑上没装或没登录 `gh`）时，软件改走维护方的投稿口（`relay/yugong-inbox/`）：用本机投稿钥匙签名后发过去，
+   由愚公机器人代开合并请求；检查结果从 GitHub 公开接口读，补交只认同一台电脑。匿名专家的作者显示为「匿名投稿者 #xxxx」。
+   投稿口部署前（`desktop/src/yugong-inbox.js` 的 `INBOX_URL`、`BOT` 为空）这条路不开，行为和以前一样。
 6. **许可证**：Yu-Gong 是 MIT 许可证，合并后任何人都可以使用、修改和再分享；分享页面和确认框都会写明。
 7. **仓库主人审核**：公共仓库的自动检查只允许新增模块文件，并检查格式、编号、路径、大小和残留的密钥；主人看过代码和隐私后合并，
    `index.json` 自动更新，所有用户一小时内能用到。
@@ -55,9 +58,12 @@ AI。AI 觉得合适，就写进大纲对应模块的“复用”里；大纲上
 | 文件 | 作用 |
 | --- | --- |
 | `desktop/src/library.js` | 模块包格式与校验、你的模块库、公共模块库（下载、校验、缓存）、搜索、从工作副本生成模块包 |
-| `desktop/src/share.js` | 脱敏（自动 + AI + 复查）、预览、用 `gh` 提交合并请求 |
+| `desktop/src/share.js` | 脱敏（自动 + AI + 复查）、预览、用 `gh` 提交合并请求；没登录 `gh` 时走投稿口（`route`） |
+| `desktop/src/yugong-inbox.js` | 没有 GitHub 账号时的投稿通道：本机投稿钥匙、签名、发给投稿口 |
+| `relay/yugong-inbox/` | 投稿口本身（Cloudflare Worker）与中文部署步骤 |
 | `module-library/` | 公共模块库仓库的模板：`build-index.mjs`（检查与生成目录）、`workflows/modules.yml`（合并请求只读检查、合并后更新目录）、`workflows/submission.yml`（workflow_run 投稿格式检查）、README |
 | `desktop/test/library.test.js` | 以上全部（假的下载、假的 `gh`，不联网） |
+| `desktop/test/yugong-inbox.test.js` | 匿名投稿：钥匙、走哪条路、投稿口端到端（假 GitHub）、限额、冒充作者 |
 
 开关：`SUPER_AGENT_OFFLINE=1`（测试用）——不下载公共模块库，只用已经缓存的。
 

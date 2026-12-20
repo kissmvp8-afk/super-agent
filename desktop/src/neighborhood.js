@@ -28,7 +28,7 @@ function researchRoom(item, state, running) {
   return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done };
 }
 
-function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null }) {
+function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null }) {
   const byId = new Map(views.map(v => [v.id, v]));
   let lastActivity = at;
   const timing = [];   // when each request started and finished, for 预计交付 (renderer/delivery-eta.js)
@@ -117,6 +117,9 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       if (v?.tuning) r.tuning = v.tuning;   // /model /effort /plan (request-tuning.js)
       if (v?.workerSteps?.length) r.workerSteps = v.workerSteps;
     }
+    if (board) rooms.forEach((room, i) => {
+      room.collaboration = board(f, raw[i], byId.get(room.id), track, now, { maxParallel, machineOf, throttled, adjustments });
+    });
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
       maxParallel, machineOf, throttled, adjustments, ...(track ? { key: track + '\n' + f.id, now } : {}) });
     let floorSwarm = steps?.swarmView ? { ...steps.swarmView, request: steps.request } : null;

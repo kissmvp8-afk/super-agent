@@ -13,6 +13,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { cleanup } = require('./cleanup');
 
 const preflight = require('../src/preflight');
 const preview = require('../src/preview');
@@ -308,7 +309,6 @@ test('worker + backend: zero-token preflight gate rejects broken JS before invok
     assert.match(calls[1].prompt, /语法错误/);
     assert.match(calls[2].prompt, /自动体检与试跑证据/);
   } finally {
-    backend.stop();
-    fs.rmSync(dir, { recursive: true, force: true });
+    await cleanup(backend, dir);
   }
 });

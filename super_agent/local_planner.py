@@ -13,7 +13,7 @@ from pathlib import Path
 from . import professional, step_templates
 from .local_score import prepare_labels
 from .model_reply import MAX_OUTPUT, MarkedReply
-from .outline_plans import (CHECK_WORDS, LIMITS, MAX_PARTS, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
+from .outline_plans import (CHECK_WORDS, LESSON_ID, LIMITS, MAX_PARTS, ROLE_ID, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
                             scale as _scale, validate, validate_suggestions)
 
 OUTLINE_START, OUTLINE_END = '<<<OUTLINE_JSON', 'OUTLINE_JSON>>>'
@@ -31,6 +31,7 @@ PLAN_REPLY = MarkedReply(OutlineError,
 SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "folder": "ledger-entry", "what": "做什么", '
          '"criteria": [{"text": "怎么算做好了（具体、能检查）", "check": "auto"}], '
          '"reuse": [{"id": "m-0123456789abcdef", "name": "现成模块名称", "source": "local", "why": "为什么复用"}], '
+         '"lessons": [{"id": "0123456789abcdef0123", "name": "公共经验名称", "why": "这个模块为什么要参考它"}], '
          '"dispatch": {"write": {"provider": "claude", "model": "sonnet"}, "review": {"provider": "codex", "model": "gpt-6.2-sol"}, '
          '"extra": {"r-fedcba9876543210": {"provider": "claude", "model": "sonnet"}}}, '
          '"tech": "这个模块的接口、数据格式（给 AI 看）", '
@@ -40,6 +41,7 @@ SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "fold
          '"new_roles": [{"key": "n1", "name": "界面设计师", "summary": "一句话职责", "step": "write", "prompt": "这个角色的具体要求"}, '
          '{"key": "n2", "name": "前端小组", "summary": "一句话职责", "parts": [{"step": "write", "task": "设计前端", "ai": {"provider": "claude", '
          '"model": null}}, {"step": "review", "task": "审核前端", "ai": {"provider": "antigravity", "model": null}}], "prompt": "具体要求"}], '
+         '"suggested_roles": [{"id": "r-0123456789abcdef", "name": "公共角色名称", "for_step": "review", "why": "为什么建议用它"}], '
          '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}], '
          '"scale": {"signals": ["ui", "api", "db"], "areas": [{"name": "前端", "folders": ["ledger-entry"]}, {"name": "后端", "folders": ["ledger-api"]}]}, '
          '"contracts": [{"name": "记账数据格式", "owner": "ledger-entry", "users": ["monthly-total"], "text": "localStorage 键 entries，'
@@ -62,7 +64,11 @@ RULES = '''规则：
    表示它自己的默认模型）。按每个模块的内容挑模型：需要仔细设计、容易出错的用质量高的模型，照常见做法就能做好的用省额度的模型。
    连上的 AI 不止一家时：review 必须用和 write 不同的一家（换一双眼睛才查得出问题），write 也按各家擅长的分给不同的家，不要因为
    你自己是哪一家就都派给它；只有一家时两项都用它。
-7. reuse：如果下面“可以复用的现成模块”里有合适的，写进对应模块（id 照抄）；没有合适的就写空列表，不要编造。
+7. 现成的东西由你自己在 library/ 里搜、自己判断（见下面“可以复用的现成东西”），只写真用得上的，id 照抄，没有合适的就写空列表，不要编造：
+   reuse：现成模块，写进对应模块（name、source 照抄）。
+   lessons：公共经验（别人踩过的坑和验证过的做法），写进用得上的模块，每个模块最多 3 条；写代码和检查这个模块的 AI 会读到全文。
+   suggested_roles：公共角色 / 专家，如果某一步（for_step：write、review、act、check 之一，要是这个角色能做的步骤）有特别合适的，
+   写进顶层 suggested_roles，最多 3 个，why 用大白话说为什么；这只是建议，用户点了“采用”才会加进团队，所以 modules 的 roles 里不要写它们。
 8. technical 和 tech：写给 AI 看的技术规则（用什么技术、目录结构、接口约定、数据格式），可以用技术语言，用户默认看不到；technical
    管整个项目，tech 管这个模块。其余部分（goal、name、what、criteria、questions）用大白话，用户不是程序员。
 9. roles：如果下面有“用户的角色”，按每个模块的内容给 write、review 各挑一个合适的角色（id 照抄，只能选标明可以用在这一步的），
@@ -118,7 +124,30 @@ def _files_section(folder):
         len(names), '，只列出前 %d 个' % MAX_FILES if truncated else '', '\n'.join('- ' + n for n in names))
 
 
-MAX_AGENTS, MAX_CANDIDATES = 7, 10
+MAX_AGENTS, MAX_CANDIDATES = 7, 3000
+MAX_LIBRARY = 3000                 # public roles and lessons each (desktop/src/library-shelf.js MAX_ENTRIES)
+NAMES_LIMIT = 12000                # characters of the names list in the prompt; the files in library/ have everything
+
+
+def library(value):
+    """The public roles (not yet in the user's team) and lessons the planning AI may pick from, by id: {'roles': {id: {name,
+    steps}}, 'lessons': {id: name}}. None (an older app) is an empty library."""
+    if value is None:
+        return {'roles': {}, 'lessons': {}}
+    if type(value) is not dict or set(value) != {'roles', 'lessons'} or type(value['roles']) is not list or type(value['lessons']) is not list \
+            or len(value['roles']) > MAX_LIBRARY or len(value['lessons']) > MAX_LIBRARY:
+        raise OutlineError('公共库列表不对')
+    roles_, lessons = {}, {}
+    for item in value['roles']:
+        if type(item) is not dict or set(item) != {'id', 'name', 'steps'} or type(item['id']) is not str or not ROLE_ID.match(item['id']) \
+                or type(item['steps']) is not list or not item['steps'] or any(s not in ('plan', 'write', 'review', 'act', 'check') for s in item['steps']):
+            raise OutlineError('公共库列表不对')
+        roles_[item['id']] = {'name': _short(item['name'], LIMITS['name']), 'steps': list(item['steps'])}
+    for item in value['lessons']:
+        if type(item) is not dict or set(item) != {'id', 'name'} or type(item['id']) is not str or not LESSON_ID.match(item['id']):
+            raise OutlineError('公共库列表不对')
+        lessons[item['id']] = _short(item['name'], LIMITS['name'])
+    return {'roles': roles_, 'lessons': lessons}
 
 
 def context(agents, candidates):
@@ -143,12 +172,11 @@ def context(agents, candidates):
     if type(candidates) is not list or len(candidates) > MAX_CANDIDATES:
         raise OutlineError('现成模块列表不对')
     clean_candidates = []
-    for item in candidates:
-        if type(item) is not dict or set(item) != {'id', 'name', 'summary', 'source'} or type(item['id']) is not str \
+    for item in candidates:   # every module of both libraries (2026-12-19); the summary is in library/modules.jsonl, not needed here
+        if type(item) is not dict or not {'id', 'name', 'source'} <= set(item) <= {'id', 'name', 'summary', 'source'} or type(item['id']) is not str \
                 or not REUSE_ID.match(item['id']) or item['source'] not in ('local', 'public'):
             raise OutlineError('现成模块列表不对')
-        clean_candidates.append({'id': item['id'], 'name': _short(item['name'], LIMITS['name']), 'summary': _short(item['summary'], 300),
-                                 'source': item['source']})
+        clean_candidates.append({'id': item['id'], 'name': _short(item['name'], LIMITS['name']), 'source': item['source']})
     return clean_agents, clean_candidates
 
 
@@ -193,17 +221,43 @@ def _short(value, limit, allow_empty=False):
     return value.strip()
 
 
-def _context_section(agents, candidates, offered=()):
+def _names(title, rows, budget):
+    """One part of the names list: as many rows as the budget allows (a list cut short says so); returns (text, budget left)."""
+    if not rows:
+        return '%s：没有。' % title, budget
+    shown = []
+    for row in rows:
+        if budget - len(row) - 1 < 0:
+            break
+        budget -= len(row) + 1
+        shown.append(row)
+    more = '，这里只列出前 %d 个，其余在 library/ 的文件里' % len(shown) if len(shown) < len(rows) else ''
+    return '%s，共 %d 个%s：\n%s' % (title, len(rows), more, '\n'.join(shown)), budget
+
+
+def _library_section(candidates, shelf):
+    """The whole library as names only: the planning AI reads the details itself in library/ (2026-12-19, no pre-picking)."""
+    shelf = shelf or {'roles': {}, 'lessons': {}}
+    if not candidates and not shelf['roles'] and not shelf['lessons']:
+        return '\n可以复用的现成东西：没有。reuse、lessons、suggested_roles 都写空列表。'
+    budget, parts = NAMES_LIMIT, []
+    for title, rows in (
+            ('现成模块（reuse；source 照抄）', ['- %s %s（source=%s）' % (c['id'], c['name'], c['source']) for c in candidates]),
+            ('公共角色 / 专家（suggested_roles）', ['- %s %s（能做：%s）' % (i, r['name'], '、'.join(r['steps'])) for i, r in shelf['roles'].items()]),
+            ('公共经验（lessons）', ['- %s %s' % (i, n) for i, n in shelf['lessons'].items()])):
+        text, budget = _names(title, rows, budget)
+        parts.append(text)
+    return ('\n可以复用的现成东西：你的文件夹里有只读的 library/ 目录（先看 library/README.md），里面是用户自己的模块库和公共库「愚公」的全部'
+            '现成模块、公共角色 / 专家和公共经验，每项有说明和标签。按这次需求自己去搜、自己判断用不用（例如 grep 关键词）。'
+            '如果你读不到这个目录，就按下面的名称判断。只能从下面这些里选，id 照抄：\n' + '\n'.join(parts))
+
+
+def _context_section(agents, candidates, offered=(), shelf=None):
     lines = ['可以分配的 AI（dispatch 只能从这里选）：']
     for agent in agents:
         models = '；'.join('%s = %s' % ('null' if m['model'] is None else m['model'], m['label']) for m in agent['models'])
         lines.append('- %s（%s）：模型 %s。%s' % (agent['id'], agent['name'], models, agent['strengths']))
-    if candidates:
-        lines.append('\n可以复用的现成模块（reuse 只能从这里选；source 照抄）：')
-        lines += ['- %s「%s」（%s，source=%s）：%s' % (c['id'], c['name'], '你的模块库' if c['source'] == 'local' else '公共模块库',
-                                                    c['source'], c['summary']) for c in candidates]
-    else:
-        lines.append('\n没有找到可以复用的现成模块，reuse 都写空列表。')
+    lines.append(_library_section(candidates, shelf))
     if offered:
         lines.append('\n用户的角色（roles 只能从这里选，或者按第 9 条在 new_roles 里新建）：')
         for r in offered:
@@ -215,11 +269,28 @@ def _context_section(agents, candidates, offered=()):
     return '\n'.join(lines)
 
 
-def check_against(outline, agents, candidates):
-    """The AI's outline may only hand modules to the AIs offered, with their models, and reuse only the modules offered; the name and
-    source of a reused module are the library's, not the AI's. Anything else is refused (the AI is asked again), never repaired."""
+def check_against(outline, agents, candidates, shelf=None, team=()):
+    """The AI's outline may only hand modules to the AIs offered, with their models, and reuse, read and suggest only what is in the
+    library (candidates: modules; shelf: public roles and lessons); the names are the library's, not the AI's. Anything else is
+    refused (the AI is asked again), never repaired. A suggested role that is already in the user's team (team: ids; the user adopted
+    it meanwhile) is no longer a suggestion and is dropped."""
     offered = {a['id']: {m['model'] for m in a['models']} for a in agents}
     library = {c['id']: c for c in candidates}
+    shelf = shelf or {'roles': {}, 'lessons': {}}
+    kept = []
+    for item in outline.get('suggested_roles', []):
+        if item['id'] in team:
+            continue
+        found = shelf['roles'].get(item['id'])
+        if found is None:
+            raise OutlineError('AI 建议了一个公共库里没有的角色，请再试一次')
+        if item['for_step'] not in found['steps']:
+            raise OutlineError('AI 建议的公共角色「%s」不能用来做这一步，请再试一次' % found['name'])
+        kept.append({**item, 'name': found['name']})
+    if kept:
+        outline['suggested_roles'] = kept
+    else:
+        outline.pop('suggested_roles', None)
     for n, module in enumerate(outline['modules'], 1):
         if module['folder'] is None:
             raise OutlineError('AI 没有给模块 %d 定文件夹，请再试一次' % n)
@@ -239,6 +310,10 @@ def check_against(outline, agents, candidates):
             if item['id'] not in library:
                 raise OutlineError('AI 写了一个不存在的现成模块，请再试一次')
             item['name'], item['source'] = library[item['id']]['name'], library[item['id']]['source']
+        for item in module.get('lessons', []):
+            if item['id'] not in shelf['lessons']:
+                raise OutlineError('AI 写了一条公共库里没有的经验，请再试一次')
+            item['name'] = shelf['lessons'][item['id']]
     return validate(outline)
 
 
@@ -312,12 +387,12 @@ def check_handoff(request_text, outline):
     return outline
 
 
-def draft_prompt(request_text, folder, agents, candidates, offered=(), plan_role=None, preferences=None, policy=None):
+def draft_prompt(request_text, folder, agents, candidates, offered=(), plan_role=None, preferences=None, policy=None, shelf=None):
     return '\n\n'.join(filter(None, [
         step_templates.words('build', 'plan', 'draft'),
         '用户的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
         _files_section(folder),
-        _context_section(agents, candidates, offered),
+        _context_section(agents, candidates, offered, shelf),
         policy_section(policy),
         preferences_section(preferences),
         plan_role and _role_text(plan_role, '这次规划'),
@@ -326,17 +401,26 @@ def draft_prompt(request_text, folder, agents, candidates, offered=(), plan_role
 
 
 def revise_prompt(request_text, folder, outline, agents, candidates, note='', offered=(), plan_role=None, preferences=None,
-                  policy=None):
+                  policy=None, shelf=None):
     current = validate(outline)
     current.pop('roles', None)   # the roles are offered below; the AI refers to them by id only
+    team = {r['id'] for r in offered}
+    adopted = [s for s in current.get('suggested_roles', []) if s['id'] in team]
+    if 'suggested_roles' in current:   # one the user adopted is in the team now: no longer a suggestion
+        current['suggested_roles'] = [s for s in current['suggested_roles'] if s['id'] not in team]
+        if not current['suggested_roles']:
+            del current['suggested_roles']
     return '\n\n'.join(filter(None, [
         step_templates.words('build', 'plan', 'revise'),
         '用户最初的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(),
         '用户现在的大纲（JSON）：\n%s' % canonical(current),
-        '用户改过的分配（dispatch）、角色（roles）和复用（reuse）要保留，除非它们不在下面的列表里。',
+        '用户改过的分配（dispatch）、角色（roles）、复用（reuse）和参考经验（lessons）要保留，除非它们不在下面的列表里。',
+        adopted and ('用户采用了你建议的公共角色，它们已经在用户的角色里了，请按建议用在相应的步骤（写进 modules 的 roles，dispatch 照它们写）：\n'
+                     + '\n'.join('- %s「%s」：%s（%s）' % (s['id'], s['name'], ROLE_STEP_WORDS.get(s['for_step'], s['for_step']), s['why'])
+                                  for s in adopted)),
         ('用户补充的话：\n%s' % note.strip()) if note and note.strip() else '用户没有补充别的话。',
         _files_section(folder),
-        _context_section(agents, candidates, offered),
+        _context_section(agents, candidates, offered, shelf),
         policy_section(policy),
         preferences_section(preferences),
         plan_role and _role_text(plan_role, '这次整理'),
