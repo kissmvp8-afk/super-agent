@@ -37,7 +37,7 @@ function codexModel(model, options = {}) {
   return newest || KNOWN_CODEX[model] || model;
 }
 
-function selectJob(kind, { settings, agents, available = () => true, cells, quotas = {}, exclude = [] }) {
+function selectJob(kind, { settings, agents, available = () => true, cells, quotas = {}, exclude = [], task = null }) {
   const connected = agents().map((a) => a.id);
   const eligible = RANKING.plan.filter((id) => connected.includes(id) && available(id) && !exclude.includes(id));
   if (!eligible.length) throw new Error('请先连接一位有额度的 AI');
@@ -50,20 +50,29 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   const runner = kind === 'runner' || kind === 'execution' || coder;
   const preferredRunner = settings.roles.runner && coder && settings.roles.runner.model === modelFor(settings.roles.runner.provider, 'light')
     ? { ...settings.roles.runner, model: modelFor(settings.roles.runner.provider, 'normal') } : settings.roles.runner;
-  const preferred = runner ? preferredRunner : kind === 'research' ? research : plan;
-  const fallback = runner ? null : kind === 'research' ? plan : research;
-  const job = [preferred, fallback].find((j) => j && eligible.includes(j.provider));
-  if (job) return assignment(job);
+  const lead = kind === 'research';
+  const preferred = runner ? preferredRunner : lead ? research : plan;
+  const fallback = runner ? null : lead ? plan : research;
   // 执行员 stays on the fast, cheap level in every dial position (the user: 「重点是快」). Research and algorithm work wants a strong
   // model: an AI without one (DeepSeek, V4.1 Flash only) is chosen for it only when no other can.
   const strong = eligible.filter((id) => hasHardModel(id));
   const pickFrom = runner || !strong.length ? eligible : strong;
+  const modelOf = provider => provider === research.provider && !runner ? research.model
+    : modelFor(provider, coder ? 'normal' : runner ? 'light' : 'hard');
+  // Roadmap votes must not choose the survey author or another seat that also uses the research lead.
+  const feedback = coder ? 'coder' : lead && task === 'roadmap' ? 'research' : lead && task === 'analyze' ? 'analysis' : null;
+  if (settings.personalRouting && feedback && !(coder && preferredRunner)) {
+    const pick = require('./research-feedback').preference(feedback,
+      pickFrom.map(provider => ({ provider, model: modelOf(provider) })), cells);
+    if (pick) return { ...assignment(pick, true), reason: pick.reason };
+  }
+  const job = [preferred, fallback].find(j => j && eligible.includes(j.provider));
+  if (job) return assignment(job);
   // When DeepSeek is connected but cannot take light work now, Gemini Hydrogen takes it first (2026-11-30, the user).
   const heir = runner && connected.includes('deepseek') && !eligible.includes('deepseek') && eligible.includes('antigravity') ? 'antigravity' : null;
   if (heir) return assignment({ provider: heir, model: modelFor(heir, coder ? 'normal' : 'light') });
   const candidates = pickFrom.map((provider, idx) => {
-    const model = modelFor(provider, coder ? 'normal' : runner ? 'light' : 'hard');
-    const actingModel = provider === research.provider && !runner ? research.model : model;
+    const actingModel = modelOf(provider);
     const cell =
       cells?.available === false
         ? null
@@ -84,7 +93,7 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
       idx,
       score: enough ? (cell.success + 1) / (cell.success + cell.failure + 2) : null,
       rate: effectiveRate(provider, actingModel, quotas[provider] || null),
-      tier: tierOf(provider, model),
+      tier: tierOf(provider, actingModel),
     };
   });
   const qualified = candidates.filter((j) => j.score !== null && (!runner || j.score >= 0.6));
@@ -93,11 +102,11 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   else if (qualified.length) pool.sort((a, b) => b.score - a.score || a.rate - b.rate || a.idx - b.idx);
   return assignment(pool[0]);
 
-  function assignment({ provider, model }) {
+  function assignment({ provider, model }, personal = false) {
     const level = coder ? 'normal' : runner ? 'light' : 'hard';
     const effort = effortFor(provider, level, model);   // what runAI asks of the program for this level (main.js), kept with the grade
     const result = { provider, model, level, ...(effort ? { effort } : {}) };
-    if (preferred && provider !== preferred.provider)
+    if (!personal && preferred && provider !== preferred.provider)
       result.substitution = {
         expected: preferred.provider,
         expectedModel: preferred.model,

@@ -43,3 +43,7 @@ node --test desktop/test/paper-submission-rebuttal.test.js desktop/test/paper-fi
 ```
 
 总管在文稿起草、核稿、待核实证据和图表时显示当前步骤。`documentAction` 提供披露、报告清单及导出操作的起止状态，操作结束或失败即从进度条撤下。[文稿动作](../../../desktop/src/floor-actions.js) · [项目进度](../../../desktop/src/project-live-progress.js)
+
+**蜂群审稿**　[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `reviewPaper` 选出候选并组织审稿席位，[review-swarm.js](../../../desktop/src/review-swarm.js) 的 `collect / edit` 管每家 AI 的队列、不同 AI 并行、一次跨供应商补审和责任编辑汇总。审稿中从 `paperReviews` 读取，结束后随 `paper.mockReview.swarm` 保存。解析失败不算交回。验证见 [paper-mock-review.test.js](../../../desktop/test/paper-mock-review.test.js) 与 [collaboration.test.js](../../../desktop/test/collaboration.test.js)。
+
+**证据追溯图**　[claim-links.js](../../../desktop/src/claim-links.js) 的 `claimLinks` 按已有正文核查分句映射引用、核对摘录和事实编号。没有编号的句子不反推证据，不把材料全文发往白板。

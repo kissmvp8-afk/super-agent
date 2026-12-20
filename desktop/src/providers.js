@@ -451,7 +451,6 @@ async function systemProxyEnv({ platform = process.platform, env = process.env }
 // ---- more than one copy -------------------------------------------------------------------------------------------------------
 // A computer can have the same program twice (say one in ~/.local/bin and one from Homebrew): only the first on PATH runs, so an
 // update that lands in the other one changes nothing. Copies are looked for in the PATH the user's login shell has (Unix only).
-function sameVersion(a, b) { const x = parseVersion(a), y = parseVersion(b); return Boolean(x && y && x.every((n, i) => n === y[i])); }
 
 async function copiesOf(command, pathVariable, options = {}, primary = null) {
   if ((options.platform || process.platform) === 'win32' || !pathVariable) return [];

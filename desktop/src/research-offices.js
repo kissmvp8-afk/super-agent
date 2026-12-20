@@ -217,8 +217,8 @@ class ResearchOffices {
   constructor(deps) {
     Object.assign(this, deps);
   }
-  job(kind, exclude = []) {
-    const job = selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, exclude });
+  job(kind, exclude = [], task = null) {
+    const job = selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, exclude, task });
     // the quota view of this seat next to the real choice (quota-value.js); recorded only
     const level = job.level || 'hard', mode = ['runner', 'execution', 'coder'].includes(kind) ? 'write' : 'plan';
     try {
@@ -234,8 +234,8 @@ class ResearchOffices {
       if (seat.selfReview) throw Error('请再连接一家有额度的 AI，才能独立复核这一轮');
       return { checker: seat.critic, model: modelFor(seat.critic, 'hard'), level: 'hard' };
     }
-    const job = this.job(step === 'change' ? 'coder' : 'research');
-    return { maker: job.provider, model: job.model, level: job.level, substitution: job.substitution };
+    const job = this.job(step === 'change' ? 'coder' : 'research', [], step);
+    return { maker: job.provider, model: job.model, level: job.level, substitution: job.substitution, ...(job.reason ? { reason: job.reason } : {}) };
   }
   grade(folder, id, kind, job, outcome = 'unknown') {
     const cell = this.grades?.();

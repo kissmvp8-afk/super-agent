@@ -33,3 +33,7 @@ node --test desktop/test/swarm-router.test.js desktop/test/dispatch-optimization
 ```
 
 调整事前难度或步骤归因时加跑 `python3 -m unittest tests.test_local_score`。改供应商命令查 [planner.test.js](../../../desktop/test/planner.test.js)，改订阅窗口查 [quota.test.js](../../../desktop/test/quota.test.js)。这些测试使用本地数据或替身；真实供应商登录和账单需另行验证。
+
+**按本机评价选模型**　设置 → 高级 → 规划由谁做 → 研究课题。选择「按我的评价自动分配」时，`role:set('research', null)` 打开 `Settings.personalRouting`，保留原负责人作后备。选回具体 AI 时关闭。白板的 `research:rate` 由主进程按当前项目和成果核对，见 [research-feedback.js](../../../desktop/src/research-feedback.js) 的 `results / rate / preference`。评价按路线图、实验代码、结果分析分开，同一项重复点选可撤销，写入 [Cells](../../../desktop/src/score-cells.js) 的独立类别，不进入首次通过率和周报。90 天内同岗位同款模型至少 3 次有效评价后才参与偏好判断。明确指定执行员、独立点评、服务可用性和费用审批照旧。见 [research-feedback.test.js](../../../desktop/test/research-feedback.test.js)。
+
+**同伴比较**　[model-samples.js](../../../desktop/src/model-samples.js) 的 `local / Samples` 生成本地统计、核验手动交换的快照并分开聚合。主进程选择文件，导入数据不写入调度评分。[swarm-intent.js](../../../desktop/src/swarm-intent.js) 解析自然语言中的蜂群范围、路数与开关。
