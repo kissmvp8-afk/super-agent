@@ -8,7 +8,7 @@
 | 仓库 | 可见性 | 内容 |
 | --- | --- | --- |
 | `kissmvp8-afk/super-agent` | 私有 | 全部源码：Python 后端 + Electron 桌面端 + 安卓壳 + 服务器端机器人（历史） |
-| `kissmvp8-afk/super-agent-releases` | 公开 | 只有 `README.md`（中文介绍、下载安装、更新记录）、`CHANGELOG-GUIDE.md`（写更新记录的规矩）、`assets/icon.png`。没有代码、没有 workflow；安装包和 `.sha256` 挂在它的 GitHub Releases 上（tag 形如 `desktop-v0.5.1`、`android-v0.5.0`），每次发版都要在 README 顶部补一条更新记录 |
+| `kissmvp8-afk/super-agent-releases` | 公开 | 只有 `README.md`（中文介绍、下载安装、更新记录）、`CHANGELOG-GUIDE.md`（写更新记录的规矩）、`assets/icon.png`。没有代码、没有 workflow；安装包和 `.sha256` 挂在它的 GitHub Releases 上（tag 形如 `desktop-v0.5.1`、`android-v0.5.0`），每次发版都要在 README 顶部补一条更新记录。**2.0 起不再往这里发**：安装包发在 super-agent 本仓库的 Releases，软件内更新也查本仓库 |
 
 其他相关仓库：公共模块库 `kissmvp8-afk/Yu-Gong`（地址写死在 `desktop/src/library.js` 的 `PUBLIC`；模板在本仓库 `module-library/`）。
 
@@ -109,7 +109,7 @@ Python（仓库根目录，Python 3.10+）：
   - `desktop`（ubuntu-24.04 / macos-15 / windows-2022 矩阵：`npm ci`、`npm test`；Linux 跑全部窗口 e2e，macOS 跑 `node test/e2e.js`）
   - `desktop-installer`（windows-2022：fetch-runtimes → build-tailnet → `electron-builder --win` → 静默安装 → `test/installed.js` 检查已安装的 app，产物留 14 天）
   - `release-candidate`（Python 发布候选包：`tools/build_release.py build/verify/smoke`）
-- `.github/workflows/release-desktop.yml`：推 `release/desktop-<version>` 分支触发（版本必须等于 `desktop/package.json`），在 Windows 打包、安装检查后在**本仓库**建 pre-release `desktop-v<version>`。注意实际 0.4.0 / 0.5.1 是手动发到 `super-agent-releases` 的，没走这个 workflow。
+- `.github/workflows/release-desktop.yml`：推 `release/desktop-<version>` 分支触发（版本必须等于 `desktop/package.json`），在 Windows 打包、安装检查后在**本仓库**建 pre-release `desktop-v<version>`。注意实际 0.4.0 / 0.5.1 是手动发到 `super-agent-releases` 的，没走这个 workflow；2.0 起只走这个 workflow，发在本仓库，`app-update.js` 也只查本仓库。
 - Windows 安装包：`npm run dist:win`（只能在 Windows），产物 `dist/SuperAgent-Setup-<version>.exe`，自带 Python/Node/Git。
 - macOS：`desktop/build/build-mac.sh`（只能在 Mac；需 Xcode CLT、Node 24、Go），产物 `SuperAgent-<版本>-mac-<arch>.zip`（ditto 压的 .app）+ `.zip.sha256`，不做 dmg，未签名；`--package-only` 跳过 npm ci/测试。`app-update.js` 在 Mac 上认这个 zip（有 dmg 也认，zip 优先），校验后解压出 .app。CI 里 macOS 只跑测试，不打包；还没发过 mac 版。
 - 安卓：`desktop/android/build.sh`，需固定的 keystore（不在仓库里，每版必须同一个），升版改 `AndroidManifest.xml` 的 `versionCode`/`versionName`。
@@ -127,8 +127,8 @@ Python（仓库根目录，Python 3.10+）：
 - **安全底线不要动**：开工只能由真人批准：权限卡片（`chat-ask.js`，2026-12-16 起替代原生弹窗）由主进程生成、一次性 id、只认紧跟真人点击/按键（webContents `input-event`）的回答，页面脚本答不了；红线手机上只能看不能点；新加要人点头的地方用传进来的 `dialog`（即 `askDialog`），不要直接 `require('electron').dialog`；AI 只在临时目录/工作副本里干活，写入项目文件夹要二次确认；API Key 只在 `secrets.js`（系统钥匙串），永不回传页面；`github.js` 不 force-push。
 - **AI 程序的模型名**要来自 `model-catalog.js` 的真实列表（曾因 "astra"、"deepseek-v4-flash" 这类名字全部失败），不要硬编码。
 - **macOS 从 Finder 启动 PATH 很短**：`shell-env.js` 会补；改 AI 程序探测逻辑时注意。
-- 版本号分散在：`desktop/package.json`（桌面）、`desktop/android/AndroidManifest.xml`（安卓，1.0.0 起与桌面版同号；之前公开的 apk 是 0.5.0）、`super-agent-releases/README.md`（对外说明）。
-- 改了界面/功能，对外更新记录写在 `super-agent-releases/README.md`，格式看 `CHANGELOG-GUIDE.md`。
+- 版本号分散在：`desktop/package.json`（桌面）、`desktop/android/AndroidManifest.xml`（安卓，1.0.0 起与桌面版同号；之前公开的 apk 是 0.5.0）（2.0 之前的对外说明在 `super-agent-releases/README.md`）。
+- 改了界面/功能，对外更新记录写在本仓库 Release 的说明里（2.0 之前写在 `super-agent-releases/README.md`，格式看那边的 `CHANGELOG-GUIDE.md`）。
 
 ## 近期新增模块（桌面端）
 

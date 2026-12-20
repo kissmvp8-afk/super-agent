@@ -274,9 +274,14 @@ function role(id) {
 
 // For each role, the recommended provider among those the user has, and why. Checking code prefers a different provider than the one
 // writing it. Looking at screens is only recommended for a provider known to see images.
-function recommend(available) {
+// A provider whose program was looked for and not found on this computer (missing) is passed over while one that is there fits; it is
+// recommended only when none of the user's others fits (2.0 release check: Neon tops planning, but an Antigravity not installed yet
+// must not become the planner by default).
+function recommend(available, { missing = [] } = {}) {
   const have = PROVIDERS.map(p => p.id).filter(id => available.includes(id));
-  const pick = (ranking, ok) => ranking.find(id => have.includes(id) && ok(id)) || null;
+  const absent = new Set(missing);
+  const pick = (ranking, ok) => ranking.find(id => have.includes(id) && !absent.has(id) && ok(id))
+    || ranking.find(id => have.includes(id) && ok(id)) || null;
   const write = pick(RANKING.write, () => true);
   let review = pick(RANKING.review, id => id !== write);
   let reviewReason = review ? (REASONS.review[review] || REASONS.review.other) : null;

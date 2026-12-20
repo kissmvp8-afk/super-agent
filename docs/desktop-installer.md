@@ -56,7 +56,7 @@ CI 的 `desktop-installer`：打包 → 静默安装（`/S /D=…`）→ 用 Pla
                                     # 已装好依赖、测过了：./build/build-mac.sh --package-only 只打包
 
 Mac 版发的是 `.zip`（里面是 `Super Agent.app`，用 `ditto` 压的），不做 `.dmg`：不需要 `hdiutil`，在受限的环境里也能打。
-发版时把 zip 和 `.zip.sha256` 一起挂到 `super-agent-releases` 的 `desktop-v<版本>` 上。软件内“下载更新”会按芯片挑 zip，
+发版时把 zip 和 `.zip.sha256` 一起挂到本仓库（super-agent）Release 的 `desktop-v<版本>` 上（`release-desktop.yml` 的 macos 任务会自动上传；2.0 起不再用 `super-agent-releases`）。软件内“下载更新”会按芯片挑 zip，
 校验 SHA-256 后自动解压，在访达里定位 `Super Agent.app`，用户退出旧版、拖进“应用程序”替换即可。
 
 和 Windows 版的区别：
