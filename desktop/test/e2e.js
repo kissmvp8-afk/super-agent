@@ -1290,14 +1290,14 @@ read answer
       'githubFeedback', 'githubMerge', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubReturnFeedback', 'githubTake',
       'githubView', 'ideaCard', 'importFloorMaterial', 'importTeam', 'input', 'keepRule', 'launchFinished', 'launchSuggestions', 'liftThrottle',
       'listAttachments', 'listFinished', 'listFloors', 'listMachines', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'machinePower',
-      'machineReleaseCheck', 'machineSlots', 'moveToFloor', 'onAiNotice', 'onAppUpdate', 'onAsks', 'onArenaChanged', 'onAssistantDoing', 'onBudgetChanged',
+      'machineReleaseCheck', 'machineSlots', 'moveToFloor', 'onAiNotice', 'onAppUpdate', 'onAsks', 'onArenaChanged', 'onAssistantDoing', 'onBoardChanged', 'onBudgetChanged',
       'onBudgetWarning', 'onCleaningChanged', 'onCoordinatorChanged', 'onCoordinatorDoing', 'onDiagnosticsNotice', 'onDistrictName',
       'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onOpenHelpers', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
       'onPlannerProgress', 'onPreviewChanged', 'onProvidersBroken', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit',
       'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openPatrolDisk',
       'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
-      'phoneRemoteOpen', 'modelLeaderboard', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
-      'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
+      'phoneRemoteOpen', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
+      'rateResearch', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
       'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint', 'researchRecord',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',
       'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
@@ -1527,7 +1527,7 @@ print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY 
   assert.ok(settings.projects.includes(project));
   assert.deepEqual(settings.connected, { claude: true, codex: true });
   assert.deepEqual(settings.available, ['claude', 'codex', 'antigravity', 'deepseek']);
-  assert.deepEqual(settings.roles, { plan: 'claude', write: 'antigravity', review: 'codex', ui: 'antigravity', research:{provider:'codex',model:'gpt-6.3-astra'} });   // Gemini 4 Neon writes by default
+  assert.deepEqual(settings.roles, { plan: 'claude', write: 'claude', review: 'codex', ui: 'claude', research:{provider:'codex',model:'gpt-6.3-astra'} });   // Claude writes (2026-12-19 order); Antigravity is not installed here, so planning and screens pass it over
   const keysFile = path.join(userData, 'keys.json');
   if (keyStored) assert.ok(!fs.readFileSync(keysFile, 'utf8').includes('sk-e2e'), 'the key is stored encrypted only');
   else assert.equal(fs.existsSync(keysFile), false);

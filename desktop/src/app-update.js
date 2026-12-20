@@ -1,6 +1,7 @@
 'use strict';
 // Super Agent desktop self-update checker & SHA-256 verified downloader.
-// Reads only the public release repository kissmvp8-afk/super-agent-releases (tags desktop-v<major>.<minor>.<patch>),
+// Reads only this project's own public repository kissmvp8-afk/super-agent (its GitHub Releases, tags desktop-v<major>.<minor>.<patch>;
+// since 2.0 the release workflow publishes there and the separate super-agent-releases repository is no longer used),
 // obeys SUPER_AGENT_OFFLINE=1, caches results for 12 hours, and verifies every downloaded installer against its .sha256 file.
 // On a Mac the release carries a .zip of Super Agent.app; once verified it is unpacked with ditto and the .app is shown in Finder.
 
@@ -11,7 +12,7 @@ const path = require('node:path');
 const { writeStateJson } = require('./state-json');
 
 const RELEASES_OWNER = 'kissmvp8-afk';
-const RELEASES_REPO = 'super-agent-releases';
+const RELEASES_REPO = 'super-agent';
 const API_URL = `https://api.github.com/repos/${RELEASES_OWNER}/${RELEASES_REPO}/releases?per_page=15`;
 const RELEASE_PAGE_URL = `https://github.com/${RELEASES_OWNER}/${RELEASES_REPO}/releases`;
 const DOWNLOAD_PREFIX = `https://github.com/${RELEASES_OWNER}/${RELEASES_REPO}/releases/download/`;

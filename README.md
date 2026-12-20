@@ -1,6 +1,6 @@
 # Super Agent
 
-Super Agent 是一个**桌面端 AI 多智能体工作台**（Electron + 本地 Python 后端）：用「楼层」组织需求，由总管拆分任务，调度 Claude / Codex / Gemini 等助手协作，并自动积累经验。公开安装包见 [super-agent-releases](https://github.com/kissmvp8-afk/super-agent-releases)，桌面端自带版本检查与 SHA-256 校验下载。
+Super Agent 是一个**桌面端 AI 多智能体工作台**（Electron + 本地 Python 后端）：用「楼层」组织需求，由总管拆分任务，调度 Claude / Codex / Gemini 等助手协作，并自动积累经验。公开安装包见本仓库的 [Releases](https://github.com/kissmvp8-afk/super-agent/releases)（2.0 起；更早的 0.4、0.5 在 [super-agent-releases](https://github.com/kissmvp8-afk/super-agent-releases)），桌面端自带版本检查与 SHA-256 校验下载。
 
 ## 快速开始（桌面端）
 

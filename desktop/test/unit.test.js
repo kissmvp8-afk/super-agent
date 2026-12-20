@@ -82,6 +82,10 @@ test('recommendations: best available per job, a different checker when possible
   const agy = providers.recommend(['antigravity', 'claude']);
   assert.deepEqual([agy.plan.provider, agy.write.provider, agy.review.provider, agy.ui.provider], ['antigravity', 'claude', 'antigravity', 'antigravity']);   // the user's choice (2026-12-19)
   assert.equal(providers.modelFor('antigravity', 'normal'), 'gemini-4-neon-high');
+  // a program looked for and not found is passed over while another fits; with nothing else it is still named (2.0 release check)
+  const missing = providers.recommend(['antigravity', 'claude', 'codex'], { missing: ['antigravity'] });
+  assert.deepEqual([missing.plan.provider, missing.ui.provider], ['claude', 'claude']);
+  assert.equal(providers.recommend(['antigravity'], { missing: ['antigravity'] }).plan.provider, 'antigravity');
 });
 
 test('detection finds an installed program and its version, and nothing else', { skip: !unix }, async () => {

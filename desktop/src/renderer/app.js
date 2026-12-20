@@ -2946,7 +2946,8 @@
     editing = false;
     renderAll();
     detected = await api.detectProviders();
-    renderHelpers();
+    state = await api.state();   // a default job whose program turned out missing has moved to the next recommendation
+    renderAll();
   });
 
   // ---- ② connect -------------------------------------------------------------------------------------------------------------

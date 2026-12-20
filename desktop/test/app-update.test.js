@@ -15,7 +15,7 @@ const {
   RELEASE_PAGE_URL,
 } = require('../src/app-update');
 
-const DL_BASE = 'https://github.com/kissmvp8-afk/super-agent-releases/releases/download/desktop-v0.6.0/';
+const DL_BASE = 'https://github.com/kissmvp8-afk/super-agent/releases/download/desktop-v0.6.0/';
 
 test('app-update: compares semver and selects highest non-draft desktop-v* release while ignoring android tags', () => {
   assert.equal(compareSemver('0.6.0', '0.5.1'), 1);
@@ -29,7 +29,7 @@ test('app-update: compares semver and selects highest non-draft desktop-v* relea
     {
       tag_name: 'desktop-v0.6.0',
       draft: false,
-      html_url: 'https://github.com/kissmvp8-afk/super-agent-releases/releases/tag/desktop-v0.6.0',
+      html_url: 'https://github.com/kissmvp8-afk/super-agent/releases/tag/desktop-v0.6.0',
       body: '新增崩溃兜底与软件自更新',
       assets: [],
     },
@@ -73,7 +73,7 @@ test('app-update: respects offline mode, caches for 12h, and verifies SHA-256 on
   let clock = 1_700_000_000_000;
 
   const fetcher = async url => {
-    if (url.includes('/repos/kissmvp8-afk/super-agent-releases/releases')) {
+    if (url.includes('/repos/kissmvp8-afk/super-agent/releases')) {
       apiHits += 1;
       return {
         ok: true,

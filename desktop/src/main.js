@@ -453,10 +453,25 @@ function ready(id) {
 // takes over, and the AI 助手 drawer offers to put them back. Cleared when a later look finds the program working.
 const brokenAI = new Map();   // provider id -> 'killed' | 'failed' | 'run'
 function usable(id) { return ready(id) && !brokenAI.has(id); }
+// AI programs that were looked for and not found (an AI picked in ① but not installed yet): the recommendation passes over them while
+// another the user has fits, so a default job never goes to a program that is not there (providers.recommend).
+const missingAI = new Set();
 function noteDetected(found) {
   for (const d of [].concat(found || [])) {
     if (!d || !d.id) continue;
     if (d.installed && d.broken) brokenAI.set(d.id, d.broken); else brokenAI.delete(d.id);
+    if (d.installed === false && providers.provider(d.id).method !== 'apikey') missingAI.add(d.id); else missingAI.delete(d.id);
+  }
+}
+const recommendNow = () => providers.recommend(settings.available, { missing: [...missingAI] });
+// A job filled in by default (not chosen by the user) follows the recommendation again once a look shows its program is missing.
+function refillDefaultRoles() {
+  const pinned = settings.pinnedRoles;
+  const recommended = recommendNow();
+  for (const r of providers.ROLES) {
+    const now = settings.roles[r.id];
+    const rec = recommended[r.id] && recommended[r.id].provider;
+    if (!pinned[r.id] && typeof now === 'string' && missingAI.has(now) && rec && rec !== now) settings.setRole(r.id, rec, { pinned: false });
   }
 }
 const brokenWords = id => providers.provider(id).name + ' 的程序没装完整，打不开了，请在「AI 助手」里点「重装」';
@@ -511,7 +526,7 @@ function appState() {
     research: settings.roles.research || null,
     personalRouting: settings.personalRouting,
     researchModelTurnedDown: Boolean(settings.roles.research?.model && planner.modelTurnedDown(settings.roles.research.provider, settings.roles.research.model)),
-    recommendation: providers.recommend(available),
+    recommendation: recommendNow(),
     keychain: secrets.available(), modelStore:settings.modelStore,
     usage: usage ? usage.summary() : {}, usageKinds: usage ? usage.kinds() : [],
     modelChoices: modelChoices ? modelChoices.summary(providerNames()) : [],
@@ -1337,7 +1352,7 @@ function registerActions() {
     if (!Array.isArray(ids) || ids.length > providers.PROVIDERS.length || ids.some(id => typeof id !== 'string')) throw new Error('refused');
     ids.forEach(id => providers.provider(id));
     settings.setAvailable(ids);
-    const recommended = providers.recommend(settings.available);   // a job with nobody yet gets the recommendation; a choice stays
+    const recommended = recommendNow();   // a job with nobody yet gets the recommendation; a choice stays
     for (const r of providers.ROLES) {
       if (!settings.roles[r.id] && recommended[r.id] && recommended[r.id].provider) {
         settings.setRole(r.id, recommended[r.id].provider, { pinned: false });
@@ -1351,6 +1366,7 @@ function registerActions() {
     const chosen = settings.available;
     const [found, npm] = await Promise.all([Promise.all(chosen.map(id => providers.detect(id, { fetch: updateFetch }))), providers.detectNpm()]);
     noteDetected(found);
+    refillDefaultRoles();
     return { npm, providers: found.map(d => ({ ...d, interrupted: interruptedUpdates.has(d.id) })) };
   });
 
