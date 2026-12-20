@@ -707,7 +707,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   // review they pasted. force: the person asked for another review from the paper page.
   // AI calls: one per seat (five, six for a paper with causal claims), one more for a seat whose AI failed (on another AI), and the editor (a second editor only
   // when the first gave no usable answer).
-  const paperReviews = new Set();
+  const paperReviews = new Map();
   // The project's experts of the writing, research and survey floors for this paper: the research floor's statistics and rigour
   // experts take part in the review too, not only the writing floor's.
   // review: the words that call the reviewing experts in (审稿 …). An expert they alone bring in takes part only when it is a
@@ -752,13 +752,15 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if (force) throw Error(why === 'real-review' ? '已导入真实审稿意见，不再模拟审稿' : '论文成品生成后才能审稿');
       return null;
     }
-    paperReviews.add(request);
+    paperReviews.set(request, null);
+    let swarm;
     const identity = pmr.identity(s), attempts = (s.paper.mockReview?.attempts || 0) + 1;
     let reviewed = false;
     const record = (patch) => {
       const latest = documents.get(request);
       if (!latest?.paper) return null;
-      latest.paper.mockReview = { identity, attempts, at: Date.now(), ...patch };
+      paperReviews.set(request, null);
+      latest.paper.mockReview = { identity, attempts, at: Date.now(), ...(swarm ? { swarm: swarm.view } : {}), ...patch };
       documents.save(latest);
       return latest;
     };
@@ -780,8 +782,14 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       }
       if (!pool.length) return record({ status: 'unavailable', venueId, reason: '没有另一家可用 AI 担任审稿人' });
       const modelOf = id => relay({ level: 'hard' }).modelFor(id) || null;
-      const ask = (by, prompt, name) => runAI(by, prompt, { mode: 'plan', model: modelOf(by), level: 'hard', secret: secretOf(by),
-        purpose: '整篇论文模拟审稿 · ' + name, activity: { folder, request, step: 'paper-review', name: '专家团整篇审稿 · ' + name } });
+      const assigned = new Map();
+      const ask = (by, prompt, name) => {
+        const attempt = (assigned.get(name) || 0) + 1;
+        assigned.set(name, attempt);
+        return runAI(by, prompt, { mode: 'plan', model: modelOf(by), level: 'hard', secret: secretOf(by),
+        purpose: '整篇论文模拟审稿 · ' + name, activity: { folder, request, step: 'paper-review', attempt,
+            seat: seats.findIndex(x => x.name === name), name: '专家团整篇审稿 · ' + name } });
+      };
       // the reviewing experts come in on the words of a review, so a public reviewer with 审稿 among its triggers takes its seat
       const goal = [s.goal, s.paper.title].filter(Boolean).join(' ');
       const { seats, editor: editorBrief } = panel.compose(reviewExperts(folder, request, goal, '论文 审稿 评审 预审'),
@@ -790,29 +798,15 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const texts = await reviewModules([...new Set([...seats.flatMap(x => x.modules), ...editorBrief.modules])]);
       const read = (names, budget) => panel.within(names.map(name => ({ name, text: texts.get(name) })), budget);
       const notes = researchNotebook(folder).slice(0, panel.BUDGET.notes);
-      // one seat per AI in turn, so the directions are spread over different AIs; the seats of one AI run one after another
-      const run = async (seat, by) => {
+      swarm = require('./review-swarm').reviewSwarm(seats, pool, () => send('board:changed', { folder }));
+      paperReviews.set(request, swarm.view);
+      const { answers, error } = await swarm.collect(async (seat, by) => {
         const prompt = pmr.seatPrompt(s, venueId, seat, { brief: panel.brief(seat, read(seat.modules, panel.BUDGET.modules)), notes });
-        return { ...pmr.parseSeat(textOf(await ask(by, prompt, seat.name)), venueId, seat), by, model: modelOf(by) };
-      };
-      const lanes = new Map();
-      seats.forEach((seat, i) => { const by = pool[i % pool.length]; lanes.set(by, [...(lanes.get(by) || []), seat]); });
-      const failed = [];
-      const answers = (await Promise.all([...lanes].map(async ([by, list]) => {
-        const out = [];
-        for (const seat of list) {
-          try { out.push(await run(seat, by)); } catch (error) { failed.push({ seat, by, error }); }
-        }
-        return out;
-      }))).flat();
-      for (const { seat, by } of failed) {   // once more on another AI of the pool
-        const other = pool.find(id => id !== by);
-        if (!other) continue;
-        try { answers.push(await run(seat, other)); } catch { /* the panel goes on without this direction */ }
-      }
+        const output = await ask(by, prompt, seat.name);
+        return { ...pmr.parseSeat(textOf(output), venueId, seat), by, model: output && Object.hasOwn(output, 'model') ? output.model : modelOf(by) };
+      });
       const order = seats.map(x => x.id);
-      answers.sort((a, b) => order.indexOf(a.seat) - order.indexOf(b.seat));
-      if (!answers.length) return record({ status: 'unavailable', venueId, reason: '专家团的审稿人都没能给出意见：' + String(failed[0]?.error?.message || '').slice(0, 160) });
+      if (!answers.length) return record({ status: 'unavailable', venueId, reason: '专家团的审稿人都没能给出意见：' + String(error?.message || '').slice(0, 160) });
       const panelRecord = answers.map(r => ({ seat: r.seat, name: r.name, by: r.by, model: r.model, recommendation: r.recommendation,
         comments: r.comments.length, summary: r.summary }));
       const missing = seats.filter(x => !answers.some(r => r.seat === x.id)).map(x => x.name);
@@ -827,8 +821,11 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const prompt = pmr.editorPrompt(s, venueId, answers, { guide: panel.editorGuide(editorBrief, read(editorBrief.modules, panel.BUDGET.editorModules)) });
         for (const by of pool.slice(0, 2)) {
           try {
-            const output = await ask(by, prompt, '责任编辑');
-            review = pmr.parse(textOf(output), venueId, documents.get(request).paper.sections, order);
+            review = await swarm.edit(by, async () => {
+              const output = await ask(by, prompt, '责任编辑');
+              return { ...pmr.parse(textOf(output), venueId, documents.get(request).paper.sections, order),
+                model: output && Object.hasOwn(output, 'model') ? output.model : modelOf(by) };
+            });
             editor = by;
             break;
           } catch (error) { console.warn('[paper-review] editor ' + by + ':', error?.message || error); }
@@ -839,7 +836,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         comments: pmr.mergeSeats(answers, documents.get(request).paper.sections),
         summary: '责任编辑没能给出汇总，按严重程度合并了各位审稿人的意见，没有打总分。' };
       const by = editor || answers[0].by;
-      review = { ...review, by, model: modelOf(by), at: Date.now() };
+      review = { ...review, by, model: editor ? review.model : null, at: Date.now() };
       const done = record({ status: 'completed', venueId, by, model: review.model, editor, overallScore: review.overallScore,
         decision: review.decision, dimensions: review.dimensions, comments: review.comments, dropped: review.dropped,
         rulings: review.rulings, summary: review.summary, panel: panelRecord, ...(missing.length ? { missing } : {}) });
@@ -857,7 +854,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if (force && !reviewed) throw error;
       if (reviewed) { console.warn('[paper-review] routing failed:', error?.message || error); return documents.get(request); }
       return record({ status: 'unavailable', reason: String(error?.message || error).slice(0, 200) });
-    } finally { paperReviews.delete(request); }
+    } finally { paperReviews.delete(request); send('board:changed', { folder }); }
   }
   // 补实验 to the research floor, 补文献 to the survey floor, as ordinary tickets: the receiving floor's lead still decides, and a
   // run on a rented machine is still asked round by round. Sent as soon as the comments are split (层之间自己解决).
@@ -1338,17 +1335,23 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       } catch { /* optional seed folder */ }
       // AI 联网检索 (ai-web-search.js): the search each installed AI program carries itself, at the same time as the indexes. Its
       // papers are merged into the index results; its other links join the platform findings below.
-      const aiRun = {};
+      const aiRun = {}, searchTeam = {};
       function webSearchUpdate(queries, event) {
         aiRun[event.name] = event.state;
-        onStage({ ai: { ...aiRun } });
+        const previous = searchTeam[event.by];
+        const startedAt = event.state === 'start' ? Date.now() : previous?.startedAt;
+        searchTeam[event.by] = { provider: event.by, name: event.name, startedAt,
+          status: ({ start: 'working', done: 'returned', failed: 'failed' })[event.state],
+          ...(event.state === 'done' ? { count: event.count, model: event.model } : {}),
+          ...(event.state !== 'start' && startedAt ? { elapsed: Date.now() - startedAt } : {}) };
+        onStage({ ai: { ...aiRun }, searchTeam: Object.values(searchTeam) });
         if (event.state === 'done' || event.state === 'failed') {
           onSearch({ date: new Date().toISOString(), database: 'AI 联网 · ' + event.name,
             query: queries.join('\n'), retrieved: event.state === 'done' ? event.count : null,
             totalHits: null, status: event.state === 'done' ? 'searched' : 'failed' });
         }
       }
-      const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ goal: s.goal, queries: searchPlan.webQueries, signal,
+      const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: searchPlan.webQueries, signal,
         check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence,
         onEngine: e => webSearchUpdate(searchPlan.webQueries, e) }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
       aiSearch.catch(() => {});   // read below; a stop while the indexes are searched must not leave it unhandled
@@ -1447,7 +1450,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         collect: async plan => {
           onStage({ stage: 'find', followup: [...plan.queries, ...plan.webQueries], inquiry: { history } });
           const web = searchWithAIs && plan.webQueries.length
-            ? await searchWithAIs({ goal: s.goal, queries: plan.webQueries, signal, onEngine: e => webSearchUpdate(plan.webQueries, e),
+            ? await searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: plan.webQueries, signal, onEngine: e => webSearchUpdate(plan.webQueries, e),
               check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence })
               .catch(error => { if (signal.aborted) throw error; return { groups: [], items: [], tried: [] }; })
             : { groups: [], items: [], tried: [] };
@@ -1862,12 +1865,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       return { confirmed: true };
     })
   );
-  handle('floors:list', guard(async () => {
+  handle('floors:list', guard(async detailed => {
     const p = projectInfo();
     if (!p) return { floors: [], templates: TEMPLATES };
     const items = await backend().request('request.list', { folder: p.folder, all: true, waiting_modules: true, office: true });
     const list = floors.list(p.folder, items.map(r => r.id));
-    const officeViews = new Map(officesFor(p.folder, items).map(f => [f.id, f]));
+    const officeViews = new Map(officesFor(p.folder, items, detailed === true).map(f => [f.id, f]));
     const seen=await takeover.preview(p.folder).catch(()=>null);
     return {
       inventory: seen?.hasContent ? {confirmed:Boolean(takeover.get(p.folder)),layers:seen.layers} : null,
@@ -1877,6 +1880,10 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       ...(drivers ? { assistant: drivers.assistant(p.folder), drivers: drivers.usual() } : {}),
       floors: list.map(f => {
         const office = officeViews.get(f.id);
+        if (detailed === true) for (const room of office?.rooms || []) {
+          const live = paperReviews.get(room.id);
+          if (live && room.collaboration) room.collaboration.review = { ...live, status: 'running' };
+        }
         const {samples,published,talkNo,talk,joint,roomMeta,jointHistory,startedRooms,deliveries,orders,runnerOrder,...visible}=f;
         return { ...visible, ...(f.routine ? {routine:{enabled:f.routine.enabled,schedule:f.routine.schedule,status:f.routine.status,
           checked:f.routine.checked,error:f.routine.error,reports:f.routine.reports,...(f.routine.note?{note:f.routine.note}:{}), vault:Boolean(vaultOf(p.folder)),
@@ -2465,6 +2472,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   handle('academic-keys:status',guard(()=>academic.listStatus()));
   handle('academic-keys:set',guard((id,key,options)=>academic.setKey(id,key,options)));
   handle('academic-keys:remove',guard((id,options)=>academic.removeKey(id,options)));
+  handle('research:rate', guard((request, key, vote) => {
+    const folder = project().folder;
+    const state = research.peek(pivotRequest(folder, request));
+    require('./research-feedback').rate(state, grades?.(), key, vote);
+    return { ok: true };
+  }));
   handle('research:view', guard(async request => research.view(req(request))));
   handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
   handle('research:start', guard(async request => { research.start(req(request)); return research.view(request); }));

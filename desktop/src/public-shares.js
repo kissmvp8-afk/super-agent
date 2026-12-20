@@ -66,9 +66,11 @@ class PublicShares {
     if (blockingKinds(lesson).length) throw new Error('AI 写的经验里有疑似密钥，没有使用');
     return lesson;
   }
-  async upload(type, content, submission) {
+  // via: undefined (GitHub's program when signed in, otherwise the anonymous inbox), 'github' or 'inbox' (an expert's later versions
+  // go the same way as its first).
+  async upload(type, content, submission, via) {
     share.checkedSubmission(submission, type);
-    const receipt = await this.transport.upload(type, content, submission);
+    const receipt = await this.transport.upload(type, content, submission, via);
     this.records.push({ ...receipt, type, content, state: 'checking', message: '已提交，等待固定检查', repair: null, checked: null });
     this.save();
     return receipt;

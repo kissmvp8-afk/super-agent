@@ -79,6 +79,7 @@ ci/                 expected_skips.json（允许的测试跳过清单）+ README
 requirements/       ci.in / ci.txt（hash 锁定）
 module-library/     公共模块库 Yu-Gong 的仓库模板（index.json、modules/、roles/、workflows/）
 knowledge/          六类知识的 schema 定义（不含数据）
+relay/yugong-inbox/ 愚公投稿口（Cloudflare Worker）：没有 GitHub 账号的用户由愚公机器人代开投稿 PR，部署步骤见其 README
 deploy/ config/ patches/ integrations/feishu/ archive/   部署示例、路由示例、上游补丁、飞书插件、历史归档
 ```
 
@@ -132,6 +133,7 @@ Python（仓库根目录，Python 3.10+）：
 ## 近期新增模块（桌面端）
 
 * `desktop/src/diagnostics.js`：全局崩溃兜底、脱敏滚动日志、一键导出诊断包（渲染端 `renderer/diagnostics.js`）。
+* `desktop/src/yugong-inbox.js`（2026-12-19）：没装或没登录 `gh` 时分享改走投稿口 `relay/yugong-inbox/`（本机 Ed25519 投稿钥匙签名，机器人代开 PR，检查结果走公开接口）；匿名专家作者是 `anon-<16 位>`，`expert-public.js` 只认机器人开的首版 PR；`INBOX_URL`/`BOT` 填上前不生效。
 * `desktop/src/app-update.js`：软件自身版本检查与 SHA-256 校验下载（只认 `desktop-v*` 标签）。
 * `desktop/src/{permit,role,github,preview}-actions.js`：从 `main.js` 拆出的领域 IPC；渲染端对应 `permits-drawer.js`、`phone-drawer.js`、`quick-palette.js`、`code-viewer.js`。
 * CI / 发布流水线已含 macOS 打包任务（签名与公证待证书）。

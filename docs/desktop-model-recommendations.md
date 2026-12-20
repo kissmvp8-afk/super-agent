@@ -1,7 +1,14 @@
 # 桌面软件：AI 服务与“推荐”分工的依据
 
-软件里“③ 谁来做规划”标的“推荐”只是建议，由用户自己决定；每个模块由谁来做，由做规划的 AI 参考下面的排名和各家擅长的事来分配，写在大纲里，用户可以改。推荐规则写在 `desktop/src/providers.js` 的 `RANKING`，依据是下面这些
-2026 年 9–11 月的公开排名。排名变化很快，建议每季度复查一次，并更新本文和 `RANKING`。
+软件里的“推荐”只是建议，由用户自己决定。每个模块由谁来做，由做规划的 AI 参考下面的排名和各家擅长的事来分配，写在大纲里，用户可以改。推荐顺序写在 `desktop/src/providers.js` 的 `RANKING`。
+
+依据的优先级（2026-12-19 用户定）：
+
+1. 用户自己在软件里的实际结果（成绩单 `score-cells.js`：一次通过率、验收结果；以后加上规划、检查、看界面的成绩和用户打分），样本够了就以它为准。
+2. 外部真实用户的使用评价（Hacker News、Reddit、X、知乎、掘金、Linux.do 等）。
+3. 大型评测机构的公开排名，只作对照。
+
+外部评价每季度复查一次；下次复查在 2027 年 3 月。
 
 ## 支持的 7 家服务，以及怎么接
 
@@ -9,7 +16,7 @@
 | --- | --- | --- | --- |
 | Claude | Claude 订阅或 Anthropic 账号 | 在它自己的程序里登录 | Claude Code：`npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code` |
 | ChatGPT（Codex） | ChatGPT 订阅或 OpenAI 账号 | 在它自己的程序里登录 | Codex：`npm install -g @openai/codex` |
-| Gemini | Google 账号 | 在它自己的程序里登录 | Gemini CLI：`npm install -g @google/gemini-cli` |
+| Gemini（Antigravity） | Google 个人账号；Neon 需要付费的 Google 方案，Hydrogen 免费档就能用 | 在它自己的程序里登录 | Google Antigravity CLI（命令 `agy`），用官方安装脚本安装（macOS / Linux：`curl -fsSL https://antigravity.google/cli/install.sh \| bash`；Windows：PowerShell 运行 `install.ps1`），自己用 `agy update` 更新（`providers.js`）。原来的 Gemini CLI 从 2026-06-18 起不再支持个人账号 |
 | Kimi | Kimi 账号或 Moonshot API Key（在程序里 `/login` 时二选一） | 在它自己的程序里登录 | Kimi Code：`npm install -g --allow-scripts=@moonshot-ai/kimi-code @moonshot-ai/kimi-code`（命令 `kimi`；Windows 需要先装 Git for Windows） |
 | Grok | SuperGrok 订阅（Grok Build 目前是测试版） | 在它自己的程序里登录 | Grok Build：`npm install -g --allow-scripts=@xai-official/grok @xai-official/grok`（命令 `grok`） |
 | DeepSeek | DeepSeek 开放平台 API Key | Key 存系统钥匙串，只交给 OpenCode | OpenCode：`npm install -g --allow-scripts=opencode-ai opencode-ai`，环境变量 `DEEPSEEK_API_KEY` |
@@ -25,72 +32,95 @@
 
 ## 推荐规则
 
-| 分工 | 推荐顺序 | 依据 |
+| 分工 | 推荐顺序 | 依据（外部用户评价为主，评测对照） |
 | --- | --- | --- |
-| 做规划 | Claude → ChatGPT（Codex）→ Gemini → DeepSeek → 智谱 GLM → Kimi → Grok | 规划要理解需求、拆分模块、写清验收标准，看重推理和写代码能力；依据同写代码一栏 |
-| 写代码 | Claude → ChatGPT（Codex）→ DeepSeek → Grok → 智谱 GLM → Kimi → Gemini | SWE-bench Verified（vals.ai，2026-09-01）：Claude Opus 5 97.0%、DeepSeek V4 Pro 96.4%、GPT-5.6 Sol 96.2%、Grok 4.6 95.6%、GLM 5.3 95.4%、Kimi K3 93.4%。WebDev Arena（2026-11-08）：Claude Opus 5.5 第一，Gemini 4 Carbon、GPT-6 Astra 紧随其后。注意：头部差距只有一两个百分点，有研究认为这个榜已经分不出高下 |
-| 检查代码 | ChatGPT（Codex）→ Claude → Gemini → Grok → DeepSeek → 智谱 GLM → Kimi；**优先选和写代码不同的那家** | 多个评测都说没有一个模型能发现所有问题，不同模型发现的错误类型不同。例如有文章报告 Claude 更擅长发现逻辑错误、GPT/Codex 更擅长发现安全问题。所以用不同的模型检查更有价值 |
-| 看界面效果 | Gemini → Claude → ChatGPT（Codex）→ Kimi → Grok；DeepSeek 和智谱 GLM 不推荐 | 看图理解（MMMU / MMMU-Pro）：Gemini 系列在多个榜单里排前，Claude、GPT、Kimi K3 也很高。DeepSeek 和智谱的编程接口能不能看截图，这次没有核实，所以只有用户自己选时才用 |
+| 做规划 | Gemini（Neon High）→ Claude（Opus）→ ChatGPT（Codex）→ DeepSeek → 智谱 GLM → Kimi → Grok | 用户自己实际用下来 Neon 规划最好、能顾到很多方面（2026-12-19）。外部：Neon 表达清楚、乱编少（AA 乱编率 14%，Astra 64%），智能体任务 LiveBench 82.6% 接近 Fable 5.2。Claude 适合复杂、跨文件、难回退的规划（Anthropic 的 opusplan 做法）。Codex 被用户说计划偏保守、要人推着走。规划好不好最好仍让另一家给第二意见。项目总管的深度回合（`coordinator.js`）也按这个顺序挑，所以 Neon 排在 Claude 前面；Neon 被它的程序拒绝（例如没有付费方案）后，本次运行改用下一家 |
+| 写代码 | Claude → ChatGPT（Codex）→ Gemini → DeepSeek → 智谱 GLM → Grok → Kimi | 用户口碑：Claude 最能长时间无人看管连续干活，小改动又快又省（同一修 bug 任务 Opus 50 秒 / 0.31 美元，Neon High 228 秒 / 0.61 美元）。Codex 公开排名第一（WebDev Arena 1949），但用户常反映安全相关代码拒绝修、偷懒、不能放着跑。Neon 写对的比例和 Opus 接近，但小任务慢，Antigravity 程序工具调用出错多。DeepSeek 最便宜，常一次通过。GLM 连接偶尔断。Grok 很费 token。Kimi 调用不稳、长会话贵。2026-11-25 用户曾定 Neon 写代码第一，2026-12-19 改为第三 |
+| 检查代码 | ChatGPT（Codex）→ Claude → DeepSeek → Gemini → 智谱 GLM → Grok → Kimi；**优先选和写代码不同的那家** | Codex 误报最少、综合分最高。Claude 擅长发现逻辑错误。DeepSeek 找出的 bug 最多、最便宜，但误报多，适合当第二个检查的（Macroscope 审查评测，快照截至 2026-12-01）。有用户说 Astra 抓到了 Neon 漏掉的错。注意：Codex 遇到“对抗”“攻击”这类字眼容易拒绝审查 |
+| 看界面效果 | Gemini（Neon）→ Claude → ChatGPT（Codex）→ Kimi → Grok；DeepSeek 和智谱 GLM 不推荐 | 盲评 5 项设计任务 Neon 总分第一（180，Opus 164，GPT-6.2 Astra 159，2026-11-25）。Neon 乱编最少，判断截图时不容易凭空说有问题或没问题。Astra 在 SWE-bench Multimodal 只有 43.1%，看图写代码弱。DeepSeek 和智谱的编程接口能不能看截图仍未核实 |
+| 轻活（收集材料、一词判断） | 现行 `costs.js` 的 `pickQuickJob` 不变 | HN 有用户说 Hydrogen low 一个任务用完一周额度（Plus，约 2026-12），也有人说 Neon 额度很耐用。轮到 Hydrogen 时，以 `quota-value.js` 记下的每次实际用量为准再定 |
+| 读长文、论文、整篇审稿 | Gemini（Neon）优先 | 10 万 token 文档检索答对，比 Opus 便宜约 42%，适合“读得多、答得少”（Flavio Copes，2026-11） |
 
-只有一家时，它会包办三项，界面上会写明“它会检查自己写的代码”。
+只有一家时，它会包办所有分工，界面上会写明“它会检查自己写的代码”。
 
-## 每家两个模型：“普通”和“难”
+## 每家用哪几个模型：“轻”“普通”“难”
 
-大纲里每个模块标“普通”或“难”。做规划的 AI 拿到你已连接的 AI 和下面这些模型，普通的模块分给省额度（或便宜）的模型，难的分给
-质量高的；做规划本身用质量高的。确认大纲后，分配记录下来，之后不再改变。只用核实过的名称：
+普通模块用“普通”档，难模块和做规划用“难”档，轻活用“轻”档（`providers.js` 的 `MODELS`）。确认大纲后，分配记录下来，之后不再改变。只用 `model-catalog.js` 在用户电脑上核实过的名字，找不到就换最接近的。
 
-| 服务 | 普通 | 难 | 依据 |
-| --- | --- | --- | --- |
-| Claude | `sonnet` | `opus` | Claude Code `--help`：`--model` 接受“最新模型的别名，例如 'opus'、'sonnet'”（2.1.330） |
-| DeepSeek | `deepseek/deepseek-v4-flash` | `deepseek/deepseek-v4-pro` | models.dev 的 deepseek 定义里有这两个模型（2026-11-22 核实） |
-| 智谱 GLM | `zhipuai/glm-5.3-flash` | `zhipuai/glm-5.4` | models.dev 的 zhipuai 定义里有这两个模型（2026-12-14 核实；GLM-5.4 没有 Flash 版，普通档仍用 5.3 Flash） |
-| Gemini（Antigravity） | `gemini-4-neon-high` | `gemini-4-neon-high` | 2026-12-14 用户同意：难模块也用 High（Extra 更慢更贵、分数还略低），卡住时才升到 Extra。2026-11-25 用户定：开发室默认由 Gemini 4 Neon High 写代码（写代码推荐排第一）。思考强度是模型名的一部分（antigravity.google/docs/models：`low`、`medium`、`high`、`xhigh`，`agy models` 列出账号能用的）；Neon 要 Google 付费方案，免费和 Plus 用不了 |
-| ChatGPT（Codex）、Kimi、Grok | 它自己的默认模型 | 它自己的默认模型 | 都有 `-m` / `--model` 参数，但模型名称这次没能核实，所以只用它自己的默认模型 |
+| 服务 | 轻 | 普通 | 难 | 说明 |
+| --- | --- | --- | --- | --- |
+| Claude | `haiku` | `sonnet` | `opus` | Claude Code 的别名，指向最新的 Haiku 5.5 / Sonnet 5.5 / Opus 5.5。Fable 5.2（2026-11-09 发布）暂不进默认派活，等单独评估 |
+| ChatGPT（Codex） | `gpt-6-luna` | `gpt-6.2-sol` | `gpt-6.3-astra` | 三档价格见 `costs.js` |
+| Gemini（Antigravity） | `gemini-4-hydrogen-low` | `gemini-4-neon-high` | `gemini-4-neon-high` | 2026-12-14 用户同意难模块也用 High，卡住时才升到 Extra（`gemini-4-neon-xhigh`，最慢最贵）。思考强度是模型名的一部分（antigravity.google/docs/models，`agy models` 列出账号能用的） |
+| DeepSeek | `deepseek/deepseek-flash` | 同左 | 同左 | 2026-11-30 用户定：只用 V4.1 Flash；难活交给别家的强模型 |
+| 智谱 GLM | `zhipuai/glm-5.3-flash` | `zhipuai/glm-5.3-flash` | `zhipuai/glm-5.4` | GLM-5.4 没有 Flash 版（2026-12-14 核实） |
+| Kimi、Grok | 程序自己的默认模型 | 同左 | 同左 | — |
 
 用订阅登录的服务（例如 Claude 订阅）：同一个账号下的模型都能用，不需要开多个窗口、也不需要多次登录；Opus 比 Sonnet 用额度更快。
 
-## 写代码和检查时怎么调用（各程序自己的 `--help` 核实，2026-11-22）
+## 写代码和检查时怎么调用（各程序自己的 `--help` 核实，2026-11-22；Gemini 一行照 `planner.js` 现行代码，2026-12-19）
 
 | 服务 | 写代码（在工作副本里） | 检查（在一个版本的临时副本里） | 指定模型 |
 | --- | --- | --- | --- |
-| Claude | `claude -p --permission-mode acceptEdits` | `claude -p --permission-mode plan` | `--model <名称>` |
+| Claude | `claude -p --output-format stream-json --verbose --permission-mode acceptEdits` | `claude -p … --permission-mode plan` | `--model <名称>` |
 | Codex | `codex exec --skip-git-repo-check -s workspace-write -` | `codex exec --skip-git-repo-check -s read-only -` | `exec -m <名称>` |
-| Gemini | `gemini -p <固定说明> --approval-mode auto_edit` | `gemini -p <固定说明> --approval-mode plan` | `-m <名称>` |
+| Gemini（Antigravity） | `agy --mode accept-edits -p <固定说明：读任务文件>` | `agy --mode plan -p <固定说明：读任务文件，不运行命令>` | `--model <名称>`（思考强度在名称里） |
 | Kimi | `kimi -y -p <固定说明：读任务文件>` | `kimi -p <固定说明>`（没有只读模式，所以只在临时副本里跑） | `-m <名称>` |
 | Grok | `grok --prompt-file .super-agent-task.md --permission-mode acceptEdits` | `… --permission-mode plan` | `-m <名称>` |
-| DeepSeek / 智谱 | `opencode run -m <模型> -f .super-agent-task.md <固定说明>` | 同左，在临时副本里 | `-m` 的值 |
+| DeepSeek / 智谱 | `opencode run -m <模型> <固定说明> -f .super-agent-task.md`（说明必须在 `-f` 前面） | 同左，在临时副本里 | `-m` 的值 |
 
-没有任何一家用“跳过全部权限检查”的模式（Claude 的 `--dangerously-skip-permissions`、Gemini 的 `--yolo`、Codex 的
+没有任何一家用“跳过全部权限检查”的模式（Claude 的 `--dangerously-skip-permissions`、原 Gemini CLI 的 `--yolo`、Codex 的
 `--dangerously-bypass-approvals-and-sandbox`、OpenCode 的 `--auto`）。注意：Kimi 的 `-y`（它的长名字也叫 `--yolo`）在 Kimi 里是
 “需要时再问”模式：常规的修改和命令自动执行，有风险的操作仍然要问，非交互运行时就不会做。
 
-## 让 AI 写大纲时怎么调用（各程序自己的 `--help` 核实，2026-11-22）
+## 让 AI 写大纲时怎么调用（各程序自己的 `--help` 核实，2026-11-22；Gemini、DeepSeek 两行照 `planner.js` 现行代码，2026-12-19）
 
 | 服务 | 非交互方式 | 要求怎么送进去 | 只读 / 其他 |
 | --- | --- | --- | --- |
 | Claude | `claude -p` | 标准输入 | `--permission-mode plan` |
 | Codex | `codex exec -` | 标准输入 | `-s read-only`、`--skip-git-repo-check` |
-| Gemini | `gemini -p <固定说明>` | 标准输入（-p 的内容接在后面） | `--approval-mode plan` |
+| Gemini（Antigravity） | `agy --mode plan -p <固定说明：读 request.md，不运行命令>` | request.md | `--mode plan`、`--model <名称>` |
 | Kimi | `kimi -p <固定说明：读 request.md>` | request.md | — |
 | Grok | `grok --prompt-file request.md` | request.md | `--permission-mode plan` |
-| DeepSeek | `opencode run -m deepseek/deepseek-v4-pro -f request.md <固定说明>` | 附件 request.md | `DEEPSEEK_API_KEY` |
-| 智谱 GLM | `opencode run -m zhipuai/glm-5.4 -f request.md <固定说明>` | 附件 request.md | `ZHIPU_API_KEY` |
+| DeepSeek | `opencode run -m deepseek/deepseek-flash <固定说明> -f request.md` | 附件 request.md | `DEEPSEEK_API_KEY` |
+| 智谱 GLM | `opencode run -m zhipuai/glm-5.4 <固定说明> -f request.md` | 附件 request.md | `ZHIPU_API_KEY` |
 
 都在一个新建的空临时文件夹里运行（不是项目文件夹），用完删除；命令行是固定的，用户写的需求从不出现在命令行里。核实时的版本：
-codex-cli 0.171.0、gemini 0.70.0、opencode 1.19.6、kimi 2.7.2、grok 1.0.92、Claude Code 2.1.330。
+codex-cli 0.171.0、gemini 0.70.0（已换成 agy）、opencode 1.19.6、kimi 2.7.2、grok 1.0.92、Claude Code 2.1.330。
 
-## 来源
+## 来源（2026-11 到 2026-12，抓取于 2026-12-19）
 
-* vals.ai SWE-bench Verified：https://www.vals.ai/benchmarks/swebench
-* llm-stats SWE-bench Verified：https://llm-stats.com/benchmarks/swe-bench-verified
-* Onyx, Best LLMs for Coding in 2026：https://onyx.app/insights/best-llms-for-coding-2026
-* Coding Agents Have Converged（arXiv）：https://arxiv.org/pdf/2609.17394
-* WebDev Arena：https://arena.ai/leaderboard/code/webdev?rankBy=labs
-* Best AI for Code Review 2026：https://gitautoreview.com/blog/claude-vs-gemini-vs-chatgpt-code-review
-* What's the Best LLM for Code Review?（Kodus）：https://kodus.io/en/best-llms-for-code-review/
-* vals.ai MMMU-Pro：https://www.vals.ai/benchmarks/mmmu
-* BenchLM MMMU-Pro：https://benchlm.ai/benchmarks/mmmu-pro
+外部用户评价：
+
+* HN "Gemini 4 Neon"（约 2026-11-19）：https://news.ycombinator.com/item?id=50552424
+* HN "Gemini 4 Neon is the new #1 on the Models Engineering Index"（约 2026-11-20）：https://news.ycombinator.com/item?id=50568130
+* HN "Google Antigravity hits 5M weekly users and resets Gemini quotas"（约 2026-12）：https://news.ycombinator.com/item?id=50780801
+* HN "GPT-6.3 Astra"（约 2026-12-11）：https://news.ycombinator.com/item?id=50857431
+* HN "Claude Opus 5.5"：https://news.ycombinator.com/item?id=49803892
+* HN "Is Opus 5.5 nerfed?"（2026-11）：https://news.ycombinator.com/item?id=50422069
+* dsebastien，Opus 5.5 使用汇总（2026-10-14，2026-11-27 更新）：https://www.dsebastien.net/2026-10-04-claude-opus-5-5-give-it-the-whole-task-keep-your-hand-on-the-brake/
+* enjoy.dev，Neon 与 Opus 5.5 用户评价汇总（2026-12）：https://enjoy.dev/blog/gemini-4-neon-reviews/
+* littlemagic8，HN、Reddit 反馈与 Copes 实测（2026-11-19）：https://littlemagic8.github.io/2026/11/19/how-to-use-gemini-4-neon/
+* 80aj，转 Linux.do 用户前端实测（2026-11-20）：https://www.80aj.com/2026/11/20/gemini-neon-vs-astra-opus/
+* Flint，Same Model, Three Harnesses（2026-11-24）：https://flint.fountain.network/blog/2026-11-24-same-model-three-harnesses/
+* moelueker，5 项设计任务盲评（2026-11-25）：https://moelueker.com/blog/gemini-4-neon-vs-opus-5-5-vs-gpt-6-2
+* dev.to boluo，Kimi / GLM / DeepSeek 实测（2026-12-18）：https://dev.to/buluo/minimax-m4-kimi-k31-pro-glm-54-and-deepseek-v41-flash-december-2026-llm-benchmarks-and-api-2563
+* 掘金，GLM-5.4 汇总（2026-11-26）：https://juejin.cn/post/7712027193627803658
+* tabbit，Grok 4.7（含 r/cursor、HN 评价，2026-12）：https://go.tabbit.ai/blog/grok-4-7-review
+
+评测对照：
+
+* neurohive，GPT-6.3 Astra（WebDev Arena、Vals、AA 乱编率，2026-12）：https://neurohive.io/en/news/gpt-6-3-astra-benchmarks-reviews/
+* Macroscope 代码审查评测（2026-12-01 更新）：https://macroscope.com/content/ai-code-review-benchmark-best-models
+* bito，开源权重模型写代码（2026-11-11）：https://bito.ai/blog/best-open-weight-model-for-coding-kimi-k3-1-pro-glm-5-3-deepseek/
+* OmniaKey，Claude Code 选哪个模型（2026-11-19）：https://omniakey.com/blog/best-model-for-claude-code
+* claudelog，Claude Fable 5.2：https://claudelog.com/faqs/what-is-claude-fable-5-2/
+
+接法核实（保留）：
+
 * DeepSeek：在 Claude Code 中使用（Anthropic API 兼容）：https://api-docs.deepseek.com/guides/anthropic_api
 * MoonshotAI/kimi-code：https://github.com/MoonshotAI/kimi-code
 * xAI Grok Build：https://x.ai/news/grok-build-cli
 * OpenCode：https://opencode.ai/
+
+未核实：外部关于 Neon 规划的证据不多，排第 1 主要依据用户自己的使用；建议规划仍保留第二意见。Antigravity、Kimi、Grok 在规划模式下能不能读临时文件夹里的其他文件，要实测才知道。

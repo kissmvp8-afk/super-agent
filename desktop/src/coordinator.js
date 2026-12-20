@@ -446,9 +446,12 @@ function pickCoordinatorJob(availableAgents, preference = null, plannerId = null
   }
 
   if (tier === 'deep') {
-    const strong = providers.RANKING.plan.map(id => (usable(id) && providers.hasHardModel(id) ? byId(id) : null)).find(Boolean)
-      || (plannerId && usable(plannerId) && byId(plannerId))
-      || providers.RANKING.plan.map(id => (usable(id) ? byId(id) : null)).find(Boolean)
+    // the strong coordinator follows the planning order: since 2026-12-19 that puts Gemini 4 Neon (High) ahead of Claude. Neon needs a
+    // paid Google plan, so a provider whose model its program turned down this run is passed over for the next one in the order.
+    const fresh = id => usable(id) && !modelRefused(id, providers.modelFor(id, 'normal'));
+    const strong = providers.RANKING.plan.map(id => (fresh(id) && providers.hasHardModel(id) ? byId(id) : null)).find(Boolean)
+      || (plannerId && fresh(plannerId) && byId(plannerId))
+      || providers.RANKING.plan.map(id => (fresh(id) ? byId(id) : null)).find(Boolean)
       || providers.RANKING.plan.map(id => (usableAny(id) && providers.hasHardModel(id) ? byId(id) : null)).find(Boolean)
       || availableAgents.find(a => !held.includes(a.id))
       || availableAgents[0];

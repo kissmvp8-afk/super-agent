@@ -32,7 +32,7 @@ if (provider === 'claude' || provider === 'codex') {
 } else if (provider === 'opencode') {
   if (argv[0] !== 'run') die('opencode: unknown command ' + argv[0]);
   model = val('-m');
-  if (!/^(deepseek\/deepseek-flash|zhipuai\/glm-5\.3(-flash)?)$/.test(model || '')) die('Error: model not found: ' + model);
+  if (!/^(deepseek\/deepseek-flash|zhipuai\/glm-5\.3(-flash)?|zhipuai\/glm-5\.4)$/.test(model || '')) die('Error: model not found: ' + model);
   const fi = argv.indexOf('-f');
   if (fi < 0) die('opencode: no -f');
   const files = argv.slice(fi + 1);

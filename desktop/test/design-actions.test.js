@@ -15,7 +15,8 @@ const PNG = Buffer.from(
   'base64'
 );
 function setup(t, extra = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-design-actions-'));
+  // The archive refuses any symlinked ancestor; macOS's temporary folder sits under /var -> /private/var, so start from the real path.
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sa-design-actions-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const folder = path.join(dir, 'project'),
     other = path.join(dir, 'other');

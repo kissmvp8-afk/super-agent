@@ -198,6 +198,7 @@ let awake = null;               // the power save blocker held while work runs, 
 let closing = false;            // the user closed the app while a step runs: it finishes, then the app quits
 let closeNow = false;
 const liveQuota = new QuotaReadings(id => quota.read(id, quotaDeps()));
+let boardHistory, modelSamples;
 let usage = null;               // how much the app has used each AI (usage.js)
 let quotaUsage = null;          // how much of a subscription window one run takes, learnt from the app's own runs (quota-value.js)
 let shadowLog = null;           // the quota view recorded next to each real dispatch (quota-value.js), for comparing later
@@ -207,6 +208,17 @@ let cleaner = null;
 let scorecard = null;           // how each AI did on each kind of work here (costs.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let publicShares = null;
+// Sharing without a GitHub account goes through the owner's inbox (yugong-inbox.js); its key lives in the data folder.
+let inboxStore = null;
+function yugongInbox() {
+  return inboxStore ??= new (require('./yugong-inbox').Inbox)(path.join(app.getPath('userData'), 'yugong-inbox-key.json'), { fetch: (url, init) => updateFetch(url, init) });
+}
+// Anonymous shares are followed through GitHub's public API (no sign-in).
+async function publicGitHub(endpoint) {
+  const res = await updateFetch('https://api.github.com/' + endpoint, { headers: { Accept: 'application/vnd.github+json' } });
+  if (!res.ok) throw new Error('公共库的检查结果暂时读不到，请稍后重试');
+  return res.json();
+}
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
 let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
@@ -492,6 +504,7 @@ function appState() {
     })),
     roles: providers.ROLES.map(r => ({ id: r.id, name: r.name, provider: settings.roles[r.id] })),
     research: settings.roles.research || null,
+    personalRouting: settings.personalRouting,
     researchModelTurnedDown: Boolean(settings.roles.research?.model && planner.modelTurnedDown(settings.roles.research.provider, settings.roles.research.model)),
     recommendation: providers.recommend(available),
     keychain: secrets.available(), modelStore:settings.modelStore,
@@ -871,11 +884,12 @@ async function runAI(id, prompt, options = {}) {
   if (options.model) options = { ...options, model: await realModel(id, options.model) };
   options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
   if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model drives them (hover in 整栋楼)
-  const told = { ...options, onModelFallback: info => { tellModelFallback(info); options.onModelFallback?.(info); } };
+  const told = { ...options, onModelFallback: info => { if (activity) activity.model = null; tellModelFallback(info); options.onModelFallback?.(info); } };
   let monitored = activity ? { ...told,
     onStart: () => {
       activity.startedAt = activity.lastActivity = Date.now();
       activeOfficeSteps.add(activity);
+      if (activity.request) send('board:changed', { folder: activity.folder });
       if (['mock-review', 'paper-review'].includes(activity.step)) send('floors:changed', { folder: activity.folder, request: activity.request });
       else if (isSwarmReq) pushSwarmStart(swFolder, rootReq);
       options.onStart?.();
@@ -904,6 +918,14 @@ async function runAI(id, prompt, options = {}) {
   // How much of the subscription this run takes (quota-value.js): the reading before, and a fresh one after, when they can be compared.
   const metering = quotaUsage && quota.LIVE.includes(id) ? quotaUsage.begin(id, liveQuota.reading(id)) : null;
   let ran = false;
+  const entry = boardHistory?.begin({ folder: swFolder, root: rootReq, request, provider: id, model: options.model, mode: options.mode,
+    step: activity?.step, part: options.part, seat: activity?.seat, round: activity?.round, attempt: activity?.attempt });
+  if (entry) {
+    const inner = monitored;
+    monitored = { ...inner, onStart: () => { entry.start(); inner.onStart?.(); },
+      onStep: event => { entry.tool(event); inner.onStep?.(event); } };
+    send('board:changed', { folder: swFolder });
+  }
   swarmRouter.acquire(id);
   try {
     const result = await budget.runAI(id, prompt, monitored, {
@@ -915,8 +937,10 @@ async function runAI(id, prompt, options = {}) {
       result.actualProvider = id;
       result.actualModel = options.model ?? result.model ?? null;
     }
+    entry?.finish('returned', activity?.model);
     return result;
   } catch (error) {
+    entry?.finish(error?.aborted || monitored.signal?.aborted ? 'cancelled' : 'failed');
     // DeepSeek and 智谱 run through the same OpenCode program: when that program itself is at fault (cannot start, cannot read its
     // task file), the other one is no better off, so it rests with it (2026-12-01 simulation: after 智谱 failed twice, DeepSeek was
     // still tried once on the same broken program before Gemini Hydrogen took over).
@@ -929,6 +953,7 @@ async function runAI(id, prompt, options = {}) {
   } finally {
     swarmRouter.release(id);
     if (activity) activeOfficeSteps.delete(activity);
+    if (entry) send('board:changed', { folder: swFolder });
     if (['mock-review', 'paper-review'].includes(activity?.step) || isSwarmReq) {
       send('floors:changed', { folder: swFolder, request: (isSwarmReq ? rootReq : request) || activity?.request });
     }
@@ -1173,7 +1198,12 @@ function registerActions() {
     // a floor's own planning (a research roadmap and its next directions, a chapter split into sections) reads the same library
     stageRefs:(request,dir,options)=>(attachments?attachments.stageInto(request,dir):'')+floorShelf(dir,options),
     attachRefs:(source,request)=>attachments?.attachFrom(source,request),
-    officesFor: (folder, items) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true).floors,
+    officesFor: (folder, items, detailed) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true, true,
+      detailed ? (f, raw, view, key, now, context) => ({
+        ...require('./collaboration').collaboration(f, raw, view, scorecard?.cells, key, now, context),
+        history: require('./board-history').withTraining(boardHistory?.forRoom(folder, raw.id) || [], raw.research, now),
+        historyUnavailable: boardHistory?.unavailable,
+      }) : null).floors,
     inventoryAssets: folder=>github?.link(folder)?.assets || [],
     inventoryGithub: async folder=>{
       if(process.env.SUPER_AGENT_OFFLINE==='1' || !github)return {};
@@ -1199,7 +1229,8 @@ function registerActions() {
         return res.json();
       },
       prepareSubmission: role => publicShares.prepare('role', role),
-      upload: async (role, submission) => (await publicShares.upload('role', role, submission)).url, confirm: confirmExternal,
+      upload: async (role, submission, via) => (await publicShares.upload('role', role, submission, via)).url, confirm: confirmExternal,
+      get inbox() { return yugongInbox(); },
       offline: () => process.env.SUPER_AGENT_OFFLINE === '1',
       chooseVault: async () => {
         const result=await dialog.showOpenDialog(window,{title:'选一个放笔记的文件夹',message:NOTES_FOLDER_WORDS,...notesStart(),properties:['openDirectory','createDirectory']});
@@ -1389,6 +1420,33 @@ function registerActions() {
     providers.provider(id);
     if (!quota.LIVE.includes(id) || !settings.available.includes(id)) return null;
     return liveQuota.read(id, force === true);
+  });
+
+  handle('research:samples', async action => {
+    const mine = require('./model-samples').local(scorecard?.cells, boardHistory, Date.now());
+    const filters = [{ name: '模型体验汇总', extensions: ['json'] }];
+    if (action === 'export') {
+      const data = modelSamples.export(mine);
+      const pick = await dialog.showSaveDialog(window, { title: '仅导出本机汇总，含随机去重编号', defaultPath: 'model-experience.json', filters });
+      if (!pick.canceled && pick.filePath) {
+        if (!/\.json$/i.test(pick.filePath)) throw Error('请保存为 JSON 文件');
+        writeStateJson(pick.filePath, data, 2);
+      }
+    } else if (action === 'import') {
+      const pick = await dialog.showOpenDialog(window, { title: '选择自愿分享的模型体验汇总', properties: ['openFile'], filters });
+      if (!pick.canceled && pick.filePaths[0]) {
+        const stat = fs.statSync(pick.filePaths[0]);
+        if (!stat.isFile() || stat.size > 128 * 1024) throw Error('请选择小于 128 KB 的模型体验文件');
+        let snapshot;
+        try { snapshot = JSON.parse(fs.readFileSync(pick.filePaths[0], 'utf8')); }
+        catch { throw Error('无法读取模型体验文件'); }
+        modelSamples.import(snapshot);
+      }
+    } else if (action === 'clear') {
+      const result = await dialog.showMessageBox(window, { type: 'question', message: '清除所有已导入的汇总？本机评价将保留。', buttons: ['取消', '清除'], cancelId: 0 });
+      if (result.response === 1) modelSamples.save([]);
+    } else if (action !== 'view') throw Error('refused');
+    return modelSamples.compare(mine);
   });
 
   handle('role:set', async (roleId, providerId) => {
@@ -2900,8 +2958,8 @@ function registerActions() {
   }
 
   // Every request of a project folder, finished or not, with what the projects list shows of it.
-  function projectBrief(folder, items, unavailable = false, office = false, enrich = true) {
-    const live = office ? [...activeOfficeSteps].filter(s => s.folder === folder) : [];
+  function projectBrief(folder, items, unavailable = false, office = false, enrich = true, board = null) {
+    const live = office ? [...activeOfficeSteps, ...(board ? building.documentActivity : [])].filter(s => s.folder === folder) : [];
     const maxParallel = projectStore ? projectStore.get(folder).pacing.maxParallel : null;
     const heldIds = throttledProviders();
     const throttledInfo = heldIds.map(id => {
@@ -2960,7 +3018,7 @@ function registerActions() {
       };
     });
     const floors=building.floors.list(folder,views.map(v=>v.id));
-    const brief=buildingBrief({ floors, views, unavailable, track: folder,   // track: the floor steps' timings (floor-steps.js)
+    const brief=buildingBrief({ floors, views, unavailable, board, track: folder,   // track: the floor steps' timings (floor-steps.js)
       officeExperts: office ? ids => building.experts.residents(folder, ids) : null,
       maxParallel,
       throttled: throttledInfo.length ? throttledInfo : null,
@@ -5094,10 +5152,10 @@ async function researchInDepth(question, signal, onStage = () => {}, owner = {})
 }
 // AI 联网检索 for the 调研层 (ai-web-search.js): every installed AI program that carries its own web search searches once, at the
 // same time, on its light model. No 浏览器小窗, no search request from the person's own address.
-function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine } = {}) {
+function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine, folder, request } = {}) {
   const usable = id => agents().some(a => a.id === id) && !coolingDown(id);
   const engines = aiWebSearch.ENGINE_IDS.filter(usable).map(id => ({ id,
-    run: (prompt, s) => runAI(id, prompt, { mode: 'search', level: 'light', model: providers.modelFor(id, 'light'), signal: s,
+    run: (prompt, s) => runAI(id, prompt, { mode: 'search', level: 'light', model: providers.modelFor(id, 'light'), signal: s, folder, request,
       secret: secretOf(id), timeout: aiWebSearch.TIMEOUT, purpose: '调研层 · ' + aiWebSearch.NAMES[id] }) }));
   return aiWebSearch.search({ goal, queries, engines, signal, check, gradeEvidence, onEngine });
 }
@@ -5227,6 +5285,8 @@ app.whenReady().then(async () => {
     if (!project) throw new Error('请先选择一个项目文件夹');
     return requireBackend().request(method, { folder: project.folder, ...params });
   };
+  boardHistory = new (require('./board-history').History)(path.join(app.getPath('userData'), 'board-history.json'));
+  modelSamples = new (require('./model-samples').Samples)(path.join(app.getPath('userData'), 'model-samples.json'));
   usage = new Usage(path.join(app.getPath('userData'), 'usage.json'));
   { const { QuotaUsage, ShadowLog } = require('./quota-value');
     quotaUsage = new QuotaUsage(path.join(app.getPath('userData'), 'quota-usage.json'));
@@ -5286,9 +5346,10 @@ app.whenReady().then(async () => {
       return answer;
     },
     transport: {
-      upload: (type, content, submission) => ({ module: share.upload, role: share.uploadRole, lesson: share.uploadLesson })[type](content, { resolve: resolveProgram, submission }),
-      inspect: receipt => share.inspect(receipt, { resolve: resolveProgram }),
-      resubmit: (receipt, submission) => share.resubmit(receipt, submission, { resolve: resolveProgram }),
+      upload: (type, content, submission, via) => ({ module: share.upload, role: share.uploadRole, lesson: share.uploadLesson })[type](content,
+        { resolve: resolveProgram, submission, inbox: yugongInbox(), via }),
+      inspect: receipt => share.inspect(receipt, { resolve: resolveProgram, publicRead: publicGitHub }),
+      resubmit: (receipt, submission) => share.resubmit(receipt, submission, { resolve: resolveProgram, publicRead: publicGitHub, inbox: yugongInbox() }),
     },
     confirm: async (message, detail) => (await askDialog.showMessageBox(window, { type: 'question', message, detail,
       buttons: ['确认公开', '先不了'], defaultId: 1, cancelId: 1, noLink: true })).response === 0,

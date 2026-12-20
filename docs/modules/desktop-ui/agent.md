@@ -43,3 +43,9 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 `talk-in-e2e.js` 使用本地替身 AI，冻结真实 Electron 动画的播放位置，检查重画时位置、缩放和透明度连续，以及排队、重复发送、历史阅读、视口裁剪、后台和减少动态效果。它不测真实设备帧率。动画节奏参考 [Apple HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)：短促、克制、可中断；不复刻系统私有的 iMessage 参数。
 
 大纲页用 `PlanningDisplay.outline` 显示实际阶段、模型、摘要与可折叠的脱敏日志。项目总管用 `PlanningDisplay.hub` 展示楼层决策和跳转入口。两处共用每秒刷新一次的时钟。用 `node desktop/test/planning-progress-e2e.js` 验证生产页面，系统安装的 Chromium 可通过 `CHROMIUM_PATH` 指定。[显示组件](../../../desktop/src/renderer/planning-progress.js) · [Chromium 验收](../../../desktop/test/planning-progress-e2e.js)
+
+**白板与蜂群协作**　[app.js](../../../desktop/src/renderer/app.js) 的 `openBoard / loadTeam` 切换[项目全景](../../../desktop/src/renderer/board.js)和[蜂群协作](../../../desktop/src/renderer/collaboration.js)。后者按任务筛选和下钻，`floors:list(true)` 通过 [collaboration.js](../../../desktop/src/collaboration.js) 逐房间生成步骤、当前调用、执行单、科研记录和可评价成果，`board:changed` 合并刷新。手机与普通楼层列表不请求这些详细数据。验证见 [collaboration.test.js](../../../desktop/test/collaboration.test.js)、[floor-steps-e2e.js](../../../desktop/test/floor-steps-e2e.js)。
+
+[科研流程检查与操作说明](../../research-workflow-review.md) · [多席位、刷新和窄屏检查](../../../desktop/test/collaboration-e2e.js)。在 desktop 目录运行 `CHROMIUM_PATH=/usr/bin/chromium node test/collaboration-e2e.js`。
+
+**浮动白板的四张图**　保留「项目全景」原有蛛网，在「蜂群协作」点不同需求。主进程 [board-history.js](../../../desktop/src/board-history.js) 的 `History` 记录派发和退出，[swarm-figures.js](../../../desktop/src/renderer/swarm-figures.js) 的 `create` 绘制关系、回放、证据、模型体验。[decision-log.js](../../../desktop/src/decision-log.js) 处理项目级决定，与调用轨道分开。视图只读运行状态，回放不触发模型。用 [collaboration-e2e.js](../../../desktop/test/collaboration-e2e.js) 检查交互和窄屏。样式在 [swarm-figures.css](../../../desktop/src/renderer/swarm-figures.css)：只取浮动白板的苹果色令牌（`--wf-*`），用阴影不用描边；类名前缀 `co-`（列表与详情）和 `sw-`（四张图），`sf-` 属于步骤树 step-flow.css。同一任务同一视图的刷新原地更新（选中、回放游标、气泡位置都过渡），只有换视图或换任务才播放入场；系统开了「减少动态效果」时全部静止。

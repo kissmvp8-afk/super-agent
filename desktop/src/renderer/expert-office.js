@@ -6,6 +6,11 @@
     if (cls) node.className = cls;
     return node;
   };
+  // Authors who shared without a GitHub account carry an id from their computer's submission key (yugong-inbox.js).
+  const who = (author) => {
+    const anon = /^anon-([0-9a-f]{16})$/i.exec(String(author || ''));
+    return anon ? '匿名投稿者 #' + anon[1].slice(0, 4) : '@' + author;
+  };
   async function open(api, start, changed) {
     const dialog = el('dialog', undefined, 'city-dialog expert-dialog');
     dialog.setAttribute('aria-label', '专家公寓');
@@ -135,7 +140,7 @@
       const p = await api('import-preview', { id });
       page(p.name + ' · v' + p.origin.version);
       const box = el('section', undefined, 'eo-section');
-      box.append(el('p', '作者 @' + p.origin.author + ' · ' + p.adoptions + ' 人公开请用', 'eo-meta'));
+      box.append(el('p', '作者 ' + who(p.origin.author) + ' · ' + p.adoptions + ' 人公开请用', 'eo-meta'));
       standards(box, p);
       body.append(box);
       const knowledge = choices(
@@ -170,7 +175,7 @@
           const local = owned.find((c) => c.origin?.series === p.series && c.origin?.author === p.author);
           const hasUpdate = local && local.origin.version < p.version;
           const row = button(
-            p.name + ' · @' + p.author + ' · v' + p.version + (hasUpdate ? ' · 有新版本' : ''),
+            p.name + ' · ' + who(p.author) + ' · v' + p.version + (hasUpdate ? ' · 有新版本' : ''),
             () => imported(p.id),
             'eo-pub-row' + (hasUpdate ? ' update' : ''),
           );
@@ -336,7 +341,7 @@
           const inner = el('div', undefined, 'eo-card-body');
           standards(inner, p);
           for (const note of p.advice || []) inner.append(el('p', '本楼交付建议 · ' + note, 'eo-advice'));
-          if (p.origin) inner.append(el('small', '来自公共库 · @' + p.origin.author + ' · v' + p.origin.version, 'eo-stat'));
+          if (p.origin) inner.append(el('small', '来自公共库 · ' + who(p.origin.author) + ' · v' + p.origin.version, 'eo-stat'));
           for (const k of p.knowledge) inner.append(el('p', k.source + ' · ' + k.text, 'eo-item'));
           for (const t of p.tastes) inner.append(el('p', '偏好 · ' + t, 'eo-item'));
           const actions = el('div', undefined, 'eo-actions');

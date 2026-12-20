@@ -17,6 +17,7 @@
 | 「CLI 跑不起来」「第二轮返工从头来」 | [planner.js](../../../desktop/src/planner.js) 的 `argsFor`、`run` 把模式、型号和推理强度翻成供应商命令。[session-ids.js](../../../desktop/src/session-ids.js) 判断程序和模式能否续接。[AiSessions.find / remember](../../../desktop/src/ai-sessions.js) 按需求、模块、供应商和工作目录找回 Claude/Codex 写作会话；[Worker.perform](../../../desktop/src/worker.js) 在原会话缺失时用完整提示重开，复核使用独立会话。 |
 | 「全交给 AI」「撤回许可」「保存 API Key」 | `Settings.setHandsOff` 管托管档，`setDispatchMode` 管成本档。[PermitStore.covering / decide / record](../../../desktop/src/permits.js) 管开工范围、每次确认的红线和可学习规则。[permit-actions.js](../../../desktop/src/permit-actions.js) 注册 `permits:revoke`、`permits:widen-rule`、`throttle:lift`（解除/恢复限流同步刷新楼层与手机状态）。[Secrets.set / get](../../../desktop/src/secrets.js) 在主进程使用 Electron `safeStorage`，界面只可查询是否已保存。 |
 | 「要我点头的事出现在聊天框上方」「为什么页面自己点不了允许」 | [chat-ask.js](../../../desktop/src/chat-ask.js) 的 `create` 返回 `askDialog`（与 Electron `dialog` 同形，主进程把它传给各 `*-actions.js` 和浏览器小窗）：`showMessageBox` 在页面装好卡片（`ask:ready`）后改成聊天框上方的卡片，`answer` 只认一次性 id、合法序号、出现满 `MIN_SHOWN_MS` 后紧跟真人输入（窗口 `input-event`）的回答；红线（`type: 'warning'`）手机上只能看。页面没准备好、`native: true` 或测试替换了 `dialog.showMessageBox` 时走原生对话框。页面一半在 `renderer/ask-card.js`，手机在 `mobile/app.js` 的 `drawAsks` 与 `phone.js` 的 `ask-answer`。测试 `desktop/test/chat-ask.test.js`、`desktop/test/ask-card-e2e.js`。 |
+| 「我在聊天里拍过的板还看得到吗」（白板项目中心的小菱形） | [decision-log.js](../../../desktop/src/decision-log.js) 的 `create`：[chat-ask.js](../../../desktop/src/chat-ask.js) 的 `onAnswer` 把真人答过的请你定夺按项目记下（问题、选项、选了哪个、推荐的是哪个，每个项目留最近 30 条），`floors:list` 的 `asked` 交给白板画成决定账本。窗口关掉而取消的卡不算决定。测试 `desktop/test/decision-log.test.js`。 |
 
 ## 状态归属与排查
 
@@ -33,3 +34,7 @@ node --test desktop/test/swarm-router.test.js desktop/test/dispatch-optimization
 ```
 
 调整事前难度或步骤归因时加跑 `python3 -m unittest tests.test_local_score`。改供应商命令查 [planner.test.js](../../../desktop/test/planner.test.js)，改订阅窗口查 [quota.test.js](../../../desktop/test/quota.test.js)。这些测试使用本地数据或替身；真实供应商登录和账单需另行验证。
+
+**按本机评价选模型**　设置 → 高级 → 规划由谁做 → 研究课题。选择「按我的评价自动分配」时，`role:set('research', null)` 打开 `Settings.personalRouting`，保留原负责人作后备。选回具体 AI 时关闭。白板的 `research:rate` 由主进程按当前项目和成果核对，见 [research-feedback.js](../../../desktop/src/research-feedback.js) 的 `results / rate / preference`。评价按路线图、实验代码、结果分析分开，同一项重复点选可撤销，写入 [Cells](../../../desktop/src/score-cells.js) 的独立类别，不进入首次通过率和周报。90 天内同岗位同款模型至少 3 次有效评价后才参与偏好判断。明确指定执行员、独立点评、服务可用性和费用审批照旧。见 [research-feedback.test.js](../../../desktop/test/research-feedback.test.js)。
+
+**同伴比较**　[model-samples.js](../../../desktop/src/model-samples.js) 的 `local / Samples` 生成本地统计、核验手动交换的快照并分开聚合。主进程选择文件，导入数据不写入调度评分。[swarm-intent.js](../../../desktop/src/swarm-intent.js) 解析自然语言中的蜂群范围、路数与开关。

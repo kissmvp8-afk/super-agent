@@ -71,9 +71,21 @@
         "from": "../super_agent",
         "to": "backend/super_agent",
         "filter": [
-          "**/*.py",
-          "templates/*.json",
-          "!**/__pycache__/**"
+          "__init__.py",
+          "command_inbox.py",
+          "confined_sqlite.py",
+          "local_backend.py",
+          "local_channel.py",
+          "local_planner.py",
+          "local_score.py",
+          "local_work.py",
+          "model_reply.py",
+          "outline_plans.py",
+          "planning_hold.py",
+          "professional.py",
+          "stable_lock.py",
+          "step_templates.py",
+          "templates/*.json"
         ]
       }
     ],
