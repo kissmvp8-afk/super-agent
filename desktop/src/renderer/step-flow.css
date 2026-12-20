@@ -138,8 +138,11 @@
 .sf-up { font-size: var(--fs-2xs); color: var(--sf-wait); font-weight: 700; }
 .sf-tag { font-size: var(--fs-2xs); color: var(--sf-indigo); }
 
-.sf-now { font-size: var(--fs-xs); color: var(--sf-doing); font-weight: 500; }
+.sf-now { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--sf-doing); font-weight: 500; min-width: 0; }
+.sf-now-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sf-doing); }
+.sf-now-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sf-time { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-2xs); color: var(--sf-2); font-variant-numeric: tabular-nums; }
+.sf-time.s-wait { color: var(--sf-wait); font-weight: 600; } .sf-time.s-stuck { color: var(--sf-stuck); font-weight: 600; }
 .sf-clock { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 
 /* a step split into ways */
@@ -239,6 +242,7 @@
   .sf-swarm.live::before { animation: sf-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
   .sf-swarm.live .sf-swarm-pips i.on { animation: sf-pip-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
   .sf-swarm.live .sf-swarm-pips i.on:nth-child(2) { animation-delay: -.4s; } .sf-swarm.live .sf-swarm-pips i.on:nth-child(3) { animation-delay: -.8s; } .sf-swarm.live .sf-swarm-pips i.on:nth-child(4) { animation-delay: -1.2s; }
+  .sf-card.s-doing .sf-now-dot { animation: sf-pip-breath calc(var(--motion-tide) * 1.6) var(--ease-flow) infinite; }
   @keyframes sf-breath { 0%, 100% { opacity: .12; } 50% { opacity: .9; } }
   @keyframes sf-pip-breath { 0%, 100% { opacity: .45; scale: .8; } 50% { opacity: 1; scale: 1.1; } }
   .sf-loop-dot { animation: sf-loop-run calc(var(--motion-tide) * 1.2) var(--ease-flow) infinite; }

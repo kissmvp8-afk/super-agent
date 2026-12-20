@@ -32,8 +32,15 @@
   }
   const STATE = { done: '做完了', doing: '在做', wait: '等你', stuck: '卡住了', todo: '还没做' };
   const tookWords = ms => (ms >= 3600000 ? Math.round(ms / 360000) / 10 + ' 小时' : ms >= 60000 ? Math.round(ms / 60000) + ' 分' : ms > 0 ? '<1 分' : '');
+  // how long a step has waited for you / been stuck, from `since` (floor-steps.js); '' when unknown
+  function waitedWords(st, now = Date.now()) {
+    if (!st || (st.state !== 'wait' && st.state !== 'stuck')) return '';
+    const since = Number(st.since);
+    if (!Number.isFinite(since) || since <= 0) return '';
+    return tookWords(Math.max(1, now - since));
+  }
 
-  if (typeof document === 'undefined') { if (typeof module !== 'undefined') module.exports = { effortLevel, effortWord, shortModel }; return; }
+  if (typeof document === 'undefined') { if (typeof module !== 'undefined') module.exports = { effortLevel, effortWord, shortModel, waitedWords }; return; }
 
   const NS = 'http://www.w3.org/2000/svg';
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -208,7 +215,12 @@
     if (st.tag) who.append(el('span', 'sf-tag', st.tag));
     if (who.childElementCount) b.append(who);
     if (st.loop) { const lp = loopOf(st.loop); if (lp) b.append(lp); }
-    if (state === 'doing' && st.progressLabel) b.append(el('div', 'sf-now', st.progressLabel));
+    if (state === 'doing' && st.progressLabel) {
+      const nowLine = el('div', 'sf-now');
+      nowLine.append(el('span', 'sf-now-dot'), el('span', 'sf-now-text', st.progressLabel));
+      nowLine.title = st.progressLabel;
+      b.append(nowLine);
+    }
     if (Array.isArray(st.tree) && st.tree.length) {   // the ways one step was split: one line each, the best in gold
       const ways = el('div', 'sf-ways');
       for (const x of st.tree.slice(0, 5)) {
@@ -221,8 +233,9 @@
     }
     const res = resultOf(st);
     if (res) b.append(res);
-    const time = st.state === 'done' ? tookWords(st.took ?? st.spent) : st.since ? new Date(st.since).toTimeString().slice(0, 5) + ' 起' : '';
-    if (time) { const t = el('div', 'sf-time'); t.append(clock(), el('span', null, time)); b.append(t); }
+    const waited = waitedWords(st);   // 等你 / 卡住: how long it has sat, in the state's colour
+    const time = st.state === 'done' ? tookWords(st.took ?? st.spent) : waited || (st.since ? new Date(st.since).toTimeString().slice(0, 5) + ' 起' : '');
+    if (time) { const t = el('div', 'sf-time' + (waited ? ' s-' + state : '')); t.append(clock(), el('span', null, time)); if (waited) t.title = (state === 'stuck' ? '卡住了 ' : '等你 ') + waited; b.append(t); }
     b.setAttribute('aria-label', st.name + '，' + STATE[state] + (st.run ? '，' + st.run.ai + (st.run.model ? ' ' + st.run.model : '') + (st.run.effort ? '，思考强度' + effortWord(st.run.effort) : '') : ''));
     if (typeof onStep === 'function') b.addEventListener('click', () => onStep(st, i));
     return b;

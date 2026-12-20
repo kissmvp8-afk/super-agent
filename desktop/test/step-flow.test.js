@@ -123,3 +123,29 @@ test('复核往返: a module sent back by its checker carries one bead a round, 
     reviewHistory: [{ draft: 1, note: '出处不够' }] } }] });
   assert.deepEqual(doc.steps[1].loop, { writer: 'Gemini', checker: 'Claude', notes: ['第 1 稿：出处不够'], rounds: ['back', 'doing'] });
 });
+
+test('等你 / 卡住 cards show how long they have sat, only when it is known', () => {
+  const now = 1700003600000;
+  assert.equal(StepFlow.waitedWords({ state: 'wait', since: now - 120 * 60000 }, now), '2 小时');
+  assert.equal(StepFlow.waitedWords({ state: 'stuck', since: now - 5 * 60000 }, now), '5 分');
+  assert.equal(StepFlow.waitedWords({ state: 'stuck' }, now), '');
+  assert.equal(StepFlow.waitedWords({ state: 'wait', since: 'x' }, now), '');
+  assert.equal(StepFlow.waitedWords({ state: 'doing', since: now - 60000 }, now), '');
+  assert.equal(StepFlow.waitedWords(null, now), '');
+});
+
+test('WorkSteps keeps per-step durations alongside legacy steps array', () => {
+  const WorkSteps = require('../src/renderer/work-steps');
+  const rec = WorkSteps.record(1000);
+  rec.add('正在读取文件', 1000);
+  rec.add('正在修改逻辑', 3500);
+  rec.add('正在运行测试', 8000);
+  const out = rec.list(12000);
+  assert.deepEqual(out.steps, ['正在读取文件', '正在修改逻辑', '正在运行测试']);
+  assert.equal(out.ms, 11000);
+  assert.deepEqual(out.items, [
+    { w: '正在读取文件', ms: 2500 },
+    { w: '正在修改逻辑', ms: 4500 },
+    { w: '正在运行测试', ms: 4000 },
+  ]);
+});
