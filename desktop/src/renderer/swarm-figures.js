@@ -479,6 +479,7 @@
     const maxVotes = Math.max(1, ...rows.map(r => r.votes));
     const px = r => r.runs ? 69 + 367 * r.ms / r.runs / 1000 / max : 470;
     const py = r => r.votes ? 46 + 148 * (1 - r.positive / r.votes) : 226;
+    const AXIS_TOP = 236;   // baseline of the lowest label that still clears the tick numbers drawn at y 250
     txt(g, 18, 24, '满意率', 'sw-title');
     txt(g, 436, 270, '平均调用耗时（秒）', 'sw-sub', 'end');
     for (let n = 0; n <= 4; n++) {
@@ -535,8 +536,10 @@
       dot.dataset.key = key;
       const ring = svg(dot, 'circle', { r: size + 5, class: 'sw-dot-ring' });
       svg(dot, 'circle', { r: size, class: 'sw-dot-fill' });
-      // The name sits under its bubble, so neighbours on one row never write over each other.
-      txt(dot, 0, size + 15, short(who(r), 10), 'sw-dot-label', 'middle');
+      // The name sits under its bubble, so neighbours on one row never write over each other. Near the axis (the 未评 row, a
+      // low score) it goes above instead: at 1280 wide 「ChatGPT（Codex）…」 sat on the 2.5 tick (17th run). Ticks start at y 240.
+      const below = y + size + 15 <= AXIS_TOP;
+      txt(dot, 0, below ? size + 15 : -size - 7, short(who(r), 10), 'sw-dot-label', 'middle');
       pick(dot, who(r), () => pickModel(j), i === j);
       after[key] = { x, y };
       const was = before[key];

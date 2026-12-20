@@ -5,6 +5,7 @@ const { floorSteps } = require('./floor-steps');
 const { results } = require('./research-feedback');
 const { documentOperations } = require('./project-live-progress');
 const { jobFor } = require('./floor-office');
+const { clause, headline } = require('./text-cut');
 
 function checks(s, d) {
   const items = [];
@@ -106,7 +107,9 @@ function collaboration(f, raw, view, cells, key, now, context = {}) {
     : s?.ask?.kind === 'transfer' ? '等待补单交付，再继续实验'
     : d?.waitingForTicket ? '等待其他楼层回单' : '';
   const claims = require('./claim-links').claimLinks(d?.paper);
-  return { claims, plan, calls, work, waiting, review, search, order, debate, waitingSlot: Boolean(s?.waitingSlot && s.status !== 'stopped'), checks: checks(s, d), ratings: results(s, cells) };
+  // The card's name is this floor's goal alone, cut where a sentence or clause ends (17th run: it ran on into the project card's words).
+  const title = clause(headline(raw.text), 60);
+  return { title, claims, plan, calls, work, waiting, review, search, order, debate, waitingSlot: Boolean(s?.waitingSlot && s.status !== 'stopped'), checks: checks(s, d), ratings: results(s, cells) };
 }
 
 module.exports = { collaboration };

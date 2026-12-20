@@ -18,7 +18,7 @@
     const summary = data.waiting || room.need?.words || (reviewing && '专家团正在审稿') || (data.waitingSlot && '等待空闲训练机') || calls[0]?.task || (f.state === 'shell' ? '等待本层启动' :
       room.done ? '任务已完成' : current?.progressLabel || current?.name || room.words || states[state]);
     return { f, room, data, plan, steps, calls, state, group, summary,
-      title: room.direction || room.text || plan?.title || f.name };
+      title: room.direction || data.title || room.text || plan?.title || f.name };
   };
 
   const dataBranches = data => data.review?.branches || data.search || [];
