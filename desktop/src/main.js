@@ -207,6 +207,17 @@ let cleaner = null;
 let scorecard = null;           // how each AI did on each kind of work here (costs.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let publicShares = null;
+// Sharing without a GitHub account goes through the owner's inbox (yugong-inbox.js); its key lives in the data folder.
+let inboxStore = null;
+function yugongInbox() {
+  return inboxStore ??= new (require('./yugong-inbox').Inbox)(path.join(app.getPath('userData'), 'yugong-inbox-key.json'), { fetch: (url, init) => updateFetch(url, init) });
+}
+// Anonymous shares are followed through GitHub's public API (no sign-in).
+async function publicGitHub(endpoint) {
+  const res = await updateFetch('https://api.github.com/' + endpoint, { headers: { Accept: 'application/vnd.github+json' } });
+  if (!res.ok) throw new Error('公共库的检查结果暂时读不到，请稍后重试');
+  return res.json();
+}
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
 let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
@@ -1204,7 +1215,8 @@ function registerActions() {
         return res.json();
       },
       prepareSubmission: role => publicShares.prepare('role', role),
-      upload: async (role, submission) => (await publicShares.upload('role', role, submission)).url, confirm: confirmExternal,
+      upload: async (role, submission, via) => (await publicShares.upload('role', role, submission, via)).url, confirm: confirmExternal,
+      get inbox() { return yugongInbox(); },
       offline: () => process.env.SUPER_AGENT_OFFLINE === '1',
       chooseVault: async () => {
         const result=await dialog.showOpenDialog(window,{title:'选一个放笔记的文件夹',message:NOTES_FOLDER_WORDS,...notesStart(),properties:['openDirectory','createDirectory']});
@@ -5315,9 +5327,10 @@ app.whenReady().then(async () => {
       return answer;
     },
     transport: {
-      upload: (type, content, submission) => ({ module: share.upload, role: share.uploadRole, lesson: share.uploadLesson })[type](content, { resolve: resolveProgram, submission }),
-      inspect: receipt => share.inspect(receipt, { resolve: resolveProgram }),
-      resubmit: (receipt, submission) => share.resubmit(receipt, submission, { resolve: resolveProgram }),
+      upload: (type, content, submission, via) => ({ module: share.upload, role: share.uploadRole, lesson: share.uploadLesson })[type](content,
+        { resolve: resolveProgram, submission, inbox: yugongInbox(), via }),
+      inspect: receipt => share.inspect(receipt, { resolve: resolveProgram, publicRead: publicGitHub }),
+      resubmit: (receipt, submission) => share.resubmit(receipt, submission, { resolve: resolveProgram, publicRead: publicGitHub, inbox: yugongInbox() }),
     },
     confirm: async (message, detail) => (await askDialog.showMessageBox(window, { type: 'question', message, detail,
       buttons: ['确认公开', '先不了'], defaultId: 1, cancelId: 1, noLink: true })).response === 0,
