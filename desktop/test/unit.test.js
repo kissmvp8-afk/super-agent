@@ -68,7 +68,7 @@ test('launches: login shell on Unix, cmd.exe on Windows; an API key goes only in
 
 test('recommendations: best available per job, a different checker when possible, only image-capable for screens', () => {
   const all = providers.recommend(providers.PROVIDERS.map(p => p.id));
-  assert.deepEqual([all.plan.provider, all.write.provider, all.review.provider, all.ui.provider], ['claude', 'antigravity', 'codex', 'antigravity']);
+  assert.deepEqual([all.plan.provider, all.write.provider, all.review.provider, all.ui.provider], ['antigravity', 'claude', 'codex', 'antigravity']);   // 2026-12-19: Neon plans and checks screens, Claude writes
   assert.equal(providers.recommend(['deepseek', 'kimi']).plan.provider, 'deepseek');
   const cheap = providers.recommend(['deepseek', 'glm']);
   assert.deepEqual([cheap.write.provider, cheap.review.provider, cheap.ui.provider], ['deepseek', 'glm', null]);
@@ -79,7 +79,7 @@ test('recommendations: best available per job, a different checker when possible
   const none = providers.recommend([]);
   assert.deepEqual([none.write, none.review, none.ui.provider], [null, null, null]);
   const agy = providers.recommend(['antigravity', 'claude']);
-  assert.deepEqual([agy.write.provider, agy.review.provider, agy.ui.provider], ['antigravity', 'claude', 'antigravity']);   // the user's choice
+  assert.deepEqual([agy.plan.provider, agy.write.provider, agy.review.provider, agy.ui.provider], ['antigravity', 'claude', 'antigravity', 'antigravity']);   // the user's choice (2026-12-19)
   assert.equal(providers.modelFor('antigravity', 'normal'), 'gemini-4-neon-high');
 });
 
