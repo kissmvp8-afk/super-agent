@@ -38,4 +38,25 @@ function clause(text, n) {
   return kept.length <= n ? kept : kept.slice(0, n - 1) + '…';
 }
 
-module.exports = { clause };
+// A card's short text without links (17th run: a survey summary cut at 240 characters ended in 「[https://gith」). Markdown links
+// keep their words, or become 「出处」 when the words are the address itself; bare addresses go; a link cut off at the end goes too.
+const URL_RE = /(?:https?:\/\/|www\.)[^\s<>()（）「」\[\]]*/gi;
+function plain(text) {
+  return String(text || '')
+    .replace(/!?\[([^\]\n]*)\]\(([^)\s]*)\)?/g, (_, words) => (!words.trim() || /^(?:https?:\/\/|www\.)/i.test(words.trim()) ? '出处' : words))
+    .replace(/[[(（「]\s*(?:https?:\/\/|www\.)[^\]\n)）」]*(?:[\])）」]|$)/gi, '')
+    .replace(URL_RE, '')
+    .replace(/(?:出处[\s，、,;；]*){2,}/g, '出处 ')
+    .replace(/[ \t]*[（(]\s*[)）]/g, '')
+    .replace(/[ \t]+([，。；、,.;:：])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+// The first paragraph: a request made from a project card is 「<this floor's goal>\n\n<the card's own words>」 (research-topic.js,
+// idea-actions.js); only the goal is the task's name.
+function headline(text) {
+  return String(text || '').trim().split(/\n\s*\n/)[0].trim();
+}
+
+module.exports = { clause, plain, headline };
