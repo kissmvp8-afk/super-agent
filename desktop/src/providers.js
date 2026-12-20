@@ -63,39 +63,44 @@ const ROLES = Object.freeze([
   Object.freeze({ id: 'ui', name: '看界面效果' }),
 ]);
 
-// Recommendation order per role, from public rankings of Sep-Nov 2026 (docs/desktop-model-recommendations.md). The top coding models
-// score within a few points of each other, so this is a hint, never a rule; the user decides.
+// Recommendation order per role (docs/desktop-model-recommendations.md). Since 2026-12-19 the order leans on real users' reports
+// (HN, Reddit, X, 知乎, 掘金, Linux.do) with public benchmarks only as a cross-check, and on the user's own results once the scorecard
+// has enough of them (costs.quality). It is a hint, never a rule; the user decides.
 const RANKING = Object.freeze({
-  plan: ['claude', 'codex', 'antigravity', 'deepseek', 'glm', 'kimi', 'grok'],
-  // writing: Gemini 4 Neon (High) through Antigravity first, as the user chose (2026-11-25)
-  write: ['antigravity', 'claude', 'codex', 'deepseek', 'grok', 'glm', 'kimi'],
-  review: ['codex', 'claude', 'antigravity', 'grok', 'deepseek', 'glm', 'kimi'],
+  // planning: Gemini 4 Neon (High) through Antigravity first, as the user chose (2026-12-19: it plans best in their own use and covers
+  // many sides). coordinator.js picks its strong (deep-turn) coordinator from this list too, so Neon now comes before Claude there.
+  plan: ['antigravity', 'claude', 'codex', 'deepseek', 'glm', 'kimi', 'grok'],
+  // writing: Claude first (2026-12-19 user decision, replacing the 2026-11-25 Neon-first order): users report it runs longest unattended
+  // and is quick and cheap on small fixes; Codex tops public coding rankings but often refuses security code; Neon is third.
+  write: ['claude', 'codex', 'antigravity', 'deepseek', 'glm', 'grok', 'kimi'],
+  review: ['codex', 'claude', 'deepseek', 'antigravity', 'glm', 'grok', 'kimi'],
   ui: ['antigravity', 'claude', 'codex', 'kimi', 'grok', 'deepseek', 'glm'],
 });
 
 const REASONS = Object.freeze({
   plan: {
-    claude: '理解需求、拆分模块、写清验收标准，在近期公开排名里最强',
-    codex: '推理和写代码的公开排名紧随第一',
-    antigravity: '推理能力强',
+    antigravity: 'Gemini 4 Neon（High）擅长把需求拆成多方面的计划，乱编少；你实际用下来规划最好',
+    claude: '理解需求、拆分模块、写清验收标准都稳，适合复杂、跨文件的规划',
+    codex: '推理强，但用户反映容易偷懒、计划偏保守',
     deepseek: '推理能力强，费用低',
     glm: '推理能力强，费用低',
   },
   write: {
-    antigravity: 'Gemini 4 Neon（High）写代码能力强，你定的开发室默认',
-    claude: '在近期写代码和做网页的公开排名里都在最前面',
-    codex: '写代码的公开排名紧随第一',
-    deepseek: '写代码分数接近第一梯队，费用低',
-    grok: '写代码分数接近第一梯队',
-    glm: '写代码分数接近第一梯队，费用低',
+    claude: '写代码最稳，能长时间无人看管连续干活；小改动又快又省',
+    codex: '写网页和游戏的公开排名第一，但遇到安全相关代码常拒绝，长时间无人看管不够稳',
+    antigravity: '写代码正确率接近第一梯队，读大代码库便宜；小改动比 Claude 慢',
+    deepseek: '写代码分数接近第一梯队，费用最低',
+    glm: '写完整应用接近第一梯队，费用低，连接偶尔不稳',
+    grok: '写代码接近第一梯队，但很费 token，额度掉得快',
   },
   review: {
-    codex: '检查代码时常能发现别的模型漏掉的安全问题',
-    claude: '检查代码时擅长发现逻辑错误',
+    codex: '检查时误报最少；注意提示词别写"对抗""攻击"之类的词，否则容易拒绝',
+    claude: '擅长发现逻辑错误',
+    deepseek: '找出的问题最多、最便宜，但误报也多，适合当第二个检查的',
     other: '用和写代码不同的模型来检查，更容易发现问题',
   },
   ui: {
-    antigravity: '看图、理解截图的公开排名在最前面',
+    antigravity: '看设计稿和截图判断最准，盲评设计任务得分最高，乱编最少',
     claude: '看图能力强',
     codex: '看图能力强',
     kimi: '看图能力强',
@@ -451,7 +456,6 @@ async function systemProxyEnv({ platform = process.platform, env = process.env }
 // ---- more than one copy -------------------------------------------------------------------------------------------------------
 // A computer can have the same program twice (say one in ~/.local/bin and one from Homebrew): only the first on PATH runs, so an
 // update that lands in the other one changes nothing. Copies are looked for in the PATH the user's login shell has (Unix only).
-function sameVersion(a, b) { const x = parseVersion(a), y = parseVersion(b); return Boolean(x && y && x.every((n, i) => n === y[i])); }
 
 async function copiesOf(command, pathVariable, options = {}, primary = null) {
   if ((options.platform || process.platform) === 'win32' || !pathVariable) return [];

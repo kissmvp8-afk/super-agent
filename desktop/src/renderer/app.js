@@ -1652,6 +1652,7 @@
     if (host.parentNode !== $('board-slot')) { boardHome = host.parentNode; $('board-slot').replaceChildren(host); }
     boardFull.hidden = false;
     fabSet(true);
+    setBoardMode(false);
     renderBoard();
     // (15th CartPole run) minutes after the writing floor delivered, the board still read 「17 / 20 步做完」 until a chat line reloaded
     // the floors: a change that came while a request's page was open (or from home) was never loaded. Opening the board loads them again.
@@ -1660,8 +1661,56 @@
     morph(true);
     stageBoard?.focus();
   }
+  let teamView, teamFolder, showTeam = false, teamTimer, teamSeq = 0;
+  function setBoardMode(team) {
+    showTeam = team;
+    $('board-team').setAttribute('aria-pressed', String(team));
+    $('board-notes').setAttribute('aria-pressed', String(!team));
+    $('board-slot').hidden = team;
+    $('board-collaboration').hidden = !team;
+    $('board-hint').textContent = team ? '点任务查看步骤、分工和交接' : '拖空白处移动 · 滚轮缩放 · 拖卡片摆放';
+    boardFull.classList.toggle('show-team', team);
+    if (team) void loadTeam();
+    else { teamView?.stop(); teamSeq++; }
+  }
+  $('board-team')?.addEventListener('click', () => setBoardMode(true));
+  $('board-notes')?.addEventListener('click', () => setBoardMode(false));
+  async function loadTeam() {
+    const folder = state.project?.folder, seq = ++teamSeq;
+    if (!folder || !showTeam) return;
+    const host = $('board-collaboration');
+    if (teamFolder !== folder) {
+      teamFolder = folder;
+      teamView = null;
+      host.replaceChildren(el('p', 'co-meta', '正在读取任务分工…'));
+    }
+    if (!teamView) teamView = window.Collaboration.mount(host, {
+      nameOf, samples: api.modelSamples, open: id => { closeBoard(); void openById(id); },
+      rate: async (request, key, vote) => {
+        try { await api.rateResearch(request, key, vote); }
+        catch (error) { showToast(plainError(error)); }
+        await loadTeam();
+      },
+    });
+    try {
+      const result = await api.listFloors(true);
+      if (seq !== teamSeq || folder !== state.project?.folder) return;
+      teamView.update(folder, result.floors, backstage.folder === folder ? backstage.threads : [], state.personalRouting);
+      $('board-hint').textContent = '点任务查看步骤、分工和交接';
+    } catch (error) {
+      if (seq === teamSeq) $('board-hint').textContent = '未能刷新，点「蜂群协作」重试';
+    }
+  }
+  function teamSoon() {
+    if (!showTeam || boardFull.hidden || teamTimer) return;
+    teamTimer = setTimeout(() => { teamTimer = null; if (!boardFull.hidden) void loadTeam(); }, 250);
+  }
+  api.onBoardChanged?.(message => { if (message?.folder === state.project?.folder) teamSoon(); });
   function closeBoard() {
     if (!boardFull || boardFull.hidden) return;
+    showTeam = false;
+    teamView?.stop();
+    teamSeq++;
     fabSet(false);
     const done = () => {
       boardFull.hidden = true;
@@ -1741,7 +1790,7 @@
     return { floors, live: window.BoardFeed.live(floors, { tone: floorNavTone, swarmBadge: sv => window.FloorSteps?.swarmBadge?.(sv) || '', token: f => window.Room?.floorToken?.(f) || '' }) };
   }
   function renderBoard() {
-    if (!state.project && boardFull && !boardFull.hidden) { boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
+    if ((!state.project || (showTeam && teamFolder !== state.project.folder)) && boardFull && !boardFull.hidden) { showTeam = false; teamSeq++; fabSet(false); boardFull.hidden = true; stageMapNode?.remove(); boardHome = null; }
     if (boardFab && !state.project) boardFab.hidden = true;
     if (!window.Board || !state.project) return;
     stageMapHost();
@@ -1842,6 +1891,7 @@
       customRoles: state.customRoles || [],
     });
     renderBoard();
+    teamSoon();
     renderSides();
     const f = selectedFloor && floorsData.floors.find(x => x.id === selectedFloor);
     const base = ui.input.dataset.base || (ui.input.dataset.base = ui.input.placeholder);
@@ -1973,7 +2023,7 @@
     const sig = JSON.stringify(threads.map(t => [t.id, t.lines.length, t.at]));
     const same = backstage.folder === folder && sig === backstage.sig;
     backstage.folder = folder; backstage.threads = threads; backstage.sig = sig;
-    if (!same) renderProjectHub();
+    if (!same) { renderProjectHub(); teamSoon(); }
   }
   // one faint line: who talked to whom and how much; a click unfolds what they said, in small quiet bubbles
   function backstageNode(e) {
@@ -3299,8 +3349,10 @@
     ui.roleList.replaceChildren(
       row('plan', '软件开发', plan && plan.provider || '', [...(plan && plan.provider ? [] : [['', '还没选']]), ...list.map(p => [p.id, p.name + (rec && rec.provider === p.id ? '（推荐）' : '')])],
         value => api.setRole('plan', value || null), rec && rec.provider ? '推荐 ' + nameOf(rec.provider) + '：' + rec.reason : ''),
-      row('research', '研究课题', research.provider, [...new Set([research.provider, ...list.map(p => p.id)])].map(id => [id, researchName(id) + (id === 'codex' ? '（推荐）' : '')]),
-        value => api.setRole('research', { provider: value, model: value === 'codex' ? 'gpt-6.3-astra' : null }), '定方向、排实验、要不要回头'));
+      row('research', '研究课题', state.personalRouting ? '' : research.provider,
+        [['', '按我的评价自动分配'], ...[...new Set([research.provider, ...list.map(p => p.id)])].map(id => [id, researchName(id)])],
+        value => api.setRole('research', value ? { provider: value, model: value === 'codex' ? 'gpt-6.3-astra' : null } : null),
+        state.personalRouting ? '按白板上的同类评价选人。样本不足时沿用原分工。' : '定方向、排实验、要不要回头'));
   }
 
   // ---- 派活: one dial (省钱 / 均衡 / 质量优先) and the weekly bill (costs.js in the main process) ------------------------------------

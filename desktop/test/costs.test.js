@@ -85,8 +85,9 @@ test('rescue goes up: the strong model first, a subscription about to reset pref
   const ranking = providers.RANKING.write;
   // 质量优先: Claude Opus first (Gemini's hard work is Neon High since 2026-12-14, a middle-tier model, not Extra)
   assert.deepEqual(costs.orderHelpers(helpers, { mode: 'quality', ranking }).map(h => h.provider)[0], 'claude');
-  // 省钱: by marginal cost less a little for quality: DeepSeek's ¥0.37 first, then the already-paid Gemini plan, then Claude Opus.
-  assert.deepEqual(costs.orderHelpers(helpers, { mode: 'save', ranking }).map(h => h.provider), ['deepseek', 'antigravity', 'claude']);
+  // 省钱: by marginal cost less a little for quality: DeepSeek's ¥0.37 first; Claude, first in the writing order since 2026-12-19,
+  // now edges out the already-paid Gemini plan (third for writing) on that quality allowance.
+  assert.deepEqual(costs.orderHelpers(helpers, { mode: 'save', ranking }).map(h => h.provider), ['deepseek', 'claude', 'antigravity']);
   const nearlyOut = { antigravity: { left: 5, hours: 100, label: '本周' } };
   assert.notEqual(costs.orderHelpers(helpers, { mode: 'balanced', ranking, quotas: nearlyOut })[0].provider, 'antigravity');
 });
