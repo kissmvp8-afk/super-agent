@@ -7,7 +7,7 @@
 // floor's open requests, or writes a new one on this floor. Its words stay in the floor's own conversation (floors.js say()), never
 // in the 总管's.
 
-const { COORD_START, COORD_END, parseCoordinatorOutput } = require('./coordinator');
+const { COORD_START, COORD_END, interactiveGuide, parseCoordinatorOutput } = require('./coordinator');
 
 const leadKind = template => (template === 'research' || template === 'survey' ? 'research' : 'plan');
 
@@ -41,7 +41,7 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
     `用户刚刚对这一层说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
     '请严格只输出一个 JSON 对象，放在下面两行标记之间，不要在标记外写任何文字：',
     COORD_START,
-    JSON.stringify({ action: isOps ? 'answer' : 'answer | route_existing | create_request', reply: '给用户的简短回复', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan' }),
+    JSON.stringify({ action: isOps ? 'answer' : 'answer | route_existing | create_request', reply: '给用户的简短回复', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan', ...(!isOps ? { interactive: interactiveGuide } : {}) }),
     COORD_END,
   ].filter(Boolean).join('\n\n');
 }

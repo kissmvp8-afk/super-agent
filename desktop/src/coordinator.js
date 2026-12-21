@@ -135,7 +135,7 @@ function isPoliteRequest(text) {
 }
 // Opinions, background clues, discussion prompts, and corrections belong to the coordinator AI's 4-way chat, never to the
 // zero-reply direct-ticket shortcut.
-const DISCUSSION_OR_CLUE_RE = /(?:我觉得|我认为|感觉|貌似|好像|听说|先聊聊|聊一?聊|讨论|商量|建议|思路|怎么看|合不合适|可行吗|行不行|是不是|数据源|数据集(?:来源|是|在|有)|参考(?:资料|论文|仓库)|不是(?:怎么算|这个意思|要你|让你))/;
+const DISCUSSION_OR_CLUE_RE = /(?:交互试算|多选卡|我觉得|我认为|感觉|貌似|好像|听说|先聊聊|聊一?聊|讨论|商量|建议|思路|怎么看|合不合适|可行吗|行不行|是不是|数据源|数据集(?:来源|是|在|有)|参考(?:资料|论文|仓库)|不是(?:怎么算|这个意思|要你|让你))/;
 // Putting something off or dropping it ("先不做多模态", "改天再说", "先放一放") is not a new task.
 const DEFER_RE = /(?:先不|暂(?:时|且)不|不用做|不要做|别做|改天|以后再|回头再|再说(?:吧|了)?[。！!~～.\s]*$|放一放|先放着|算了)/;
 // The zero-reply direct-ticket shortcut: a plain request (routeCandidate, e.g. "另外采集附近气温"), a #id, or an open task's title,
@@ -502,6 +502,8 @@ function yesToRemember(text) {
   return YES_REMEMBER_RE.test(String(text || '').trim());
 }
 
+const interactiveGuide = '仅 answer 中，用户想交互试算、调参或多选时提供一张卡，此时 choice 为 null。其余填 null。试算例 {"kind":"product","title":"串行训练耗时","unit":"分钟","items":[{"label":"轮数","unit":"轮","min":1,"max":10,"step":1,"value":3},{"label":"每轮用时","unit":"分钟","min":1,"max":60,"step":1,"value":10}]}，2–5 个非负滑块，乘积用 product，同单位相加用 sum，正文说清假设，不能虚构实测值。多选例 {"kind":"select","title":"比较哪些指标","items":[{"label":"耗时","checked":true},{"label":"成本","checked":false}]}，2–8 项。卡片只预览，不能执行任务。';
+
 function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst }) {
   return [
     `你是项目「${projectName}」的项目总管。\n${role('project')}`,
@@ -527,6 +529,7 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
       floor: 'build | survey | research | writing | ops（仅 create_request 时有效）',
       suggestions: [{ title: '简短标题（<=24字）', text: '具体可执行的需求描述', mode: 'fast | plan', floor: 'build | survey | research | writing | ops', reason: '一句话原因' }],
       memory_note: '如果这次对话产生了必须长期记住的项目决策，写一句简短结论；没有就写 null',
+      interactive: interactiveGuide,
       choice: '要用户拿主意时出一道选择题，否则 null：{"question":"一句话的问题","options":[{"label":"选项（<=12字）","consequence":"选了会怎样：时间、花费、牺牲什么","say":"可选：点了就执行的完整 / 命令，如 /rerun 换种子；不填就是用户说「我选…」"}],"recommended":推荐项序号(从0数),"why":"为什么推荐"}，2 到 4 个选项',
     }),
     COORD_END,
@@ -573,6 +576,8 @@ function parseCoordinatorOutput(output) {
     suggestions,
     memoryNote: typeof parsed.memory_note === 'string' && parsed.memory_note.trim() ? parsed.memory_note.trim().slice(0, 200) : null,
     choice: coordinatorChoice.clean(parsed.choice),
+    ...(action === 'answer' && parsed.interactive && !parsed.choice
+      ? { interactive: require('./renderer/chat-interactive').clean(parsed.interactive) } : {}),
   };
 }
 
@@ -764,6 +769,7 @@ module.exports = {
   namedEmployee,
   COORD_START,
   COORD_END,
+  interactiveGuide,
   AUTO_ARCHIVE_MS,
   parseTuning,
   buildOverview,

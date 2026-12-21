@@ -2612,7 +2612,7 @@ class Research extends FloorRuns {
   // A finished run's metrics become the round's data: contract check, seed and twin checks, then on to the analysis.
   // (One job's metrics, or several seeds run side by side and merged: research-seed-batch.js.)
   async _accept(state, r, machine, data, { tail = '', attempt, maxFixes }) {
-    r.data = { metrics: data.metrics, curves: data.curves,
+    r.data = { metrics: data.metrics, curves: data.curves, ...(data.curveTimes ? { curveTimes: data.curveTimes } : {}),
       ...(data.controls !== undefined ? { controls: protocol.checkControls(data.controls) } : {}),
       ...(data.replicates ? { replicates: data.replicates } : {}), ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}),
       ...(data.settings ? { settings: data.settings } : {}), ...(data.labels ? { labels: data.labels } : {}), ...(data.seedRuns ? { seedRuns: data.seedRuns } : {}),

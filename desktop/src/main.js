@@ -4303,7 +4303,8 @@ function registerActions() {
     // What the AI thinks is worth remembering goes into every later prompt of this project, so it is never saved on its own:
     // the person sees it under the reply and keeps it with one press (「记住」, coordinator:remember), never by typing a command.
     // A choice for the person (coordinator-choice.js): a decision card under the reply, one press answers it.
-    const offers = { ...(decision.memoryNote ? { memoryOffer: decision.memoryNote } : {}), ...(decision.choice ? { choice: decision.choice } : {}) };
+    const offers = { ...(decision.interactive ? { interactive: decision.interactive } : {}),
+      ...(decision.memoryNote ? { memoryOffer: decision.memoryNote } : {}), ...(decision.choice ? { choice: decision.choice } : {}) };
 
     // 3. Execute the routed action cleanly.
     const tuningPrefix = tuning.descriptions.length ? '（已同步调整习惯：' + tuning.descriptions.join('；') + '）\n' : '';
@@ -4478,7 +4479,7 @@ function registerActions() {
       request = target.id;
       reply = reply || '已补进「' + coordinator.quoteTitle(target.text) + '」。';
     }
-    const floorReply = building.floors.say(folder, f.id, { role: 'floor', text: reply, who, request });
+    const floorReply = building.floors.say(folder, f.id, { role: 'floor', text: reply, who, request, interactive: decision?.interactive });
     changed();
     return { created, reply: null, floorReply, state: appState() };
   }

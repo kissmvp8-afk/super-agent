@@ -251,6 +251,8 @@ class FloorStore {
     // a research round's report card (research-report.js): the small curve and a few numbers under the words
     const report = entry.report && require('./research-report').cleanReport(entry.report);
     if (report) msg.report = report;
+    const interactive = entry.role === 'floor' && entry.interactive && require('./renderer/chat-interactive').clean(entry.interactive);
+    if (interactive) msg.interactive = interactive;
     return this.roomLog.append(folder, { ...msg, from: msg.role === 'user' ? 'user' : 'floor:' + id, to: 'floor:' + id });
   }
 

@@ -110,9 +110,9 @@ function updateLiveMetrics(prev, tail, { now = Date.now() } = {}) {
       if (last && last[0] === step && last[1] === val) continue;
       if (last && step < last[0]) continue;
       if (last && step === last[0]) {
-        pts[pts.length - 1] = [step, val];
+        pts[pts.length - 1] = [step, val, now];
       } else {
-        pts.push([step, val]);
+        pts.push([step, val, now]);
         state.seq = Math.max(state.seq, Math.round(step));
       }
       if (pts.length > MAX_POINTS * 2) state.series[key] = thinPoints(pts, MAX_POINTS);

@@ -56,7 +56,7 @@ function roundReport(state, now = Date.now()) {
   // (11th CartPole run) a round the app found bit-identical to an earlier one (same seed, same numbers: sameAs) repeated that
   // experiment; it is no new evidence, so it is never what a later round is compared with (round 4 read 「比上一轮好 162%」
   // against round 3, a re-run of round 0), nor the best
-  const points = decided.map(x => ({ n: x.n, value: valueOf(x, metric), ...(x.seedOnly ? { rerun: true } : {}),
+  const points = decided.map(x => ({ n: x.n, value: valueOf(x, metric), ...(num(x.endedAt) ? { at: x.endedAt } : {}), ...(x.seedOnly ? { rerun: true } : {}),
     ...(Number.isInteger(x.sameAs) ? { twinOf: x.sameAs } : {}) })).filter(p => p.value !== null).slice(-24);
   // (9th CartPole run) a re-run with other seeds is not what the next round is compared with: the rounds after it go back to the usual
   // seeds, so they (and the re-run itself) are compared with the last round run on those
@@ -104,7 +104,7 @@ function roundReport(state, now = Date.now()) {
 // what floors.js keeps of a report (the chat message carries it): known fields, numbers, short words
 function cleanReport(rep) {
   if (!rep || typeof rep !== 'object') return null;
-  const points = (Array.isArray(rep.points) ? rep.points : []).map(p => ({ n: Number.isInteger(p?.n) ? p.n : 0, value: num(p?.value) }))
+  const points = (Array.isArray(rep.points) ? rep.points : []).map(p => ({ n: Number.isInteger(p?.n) ? p.n : 0, value: num(p?.value), ...(num(p?.at) ? { at: p.at } : {}) }))
     .filter(p => p.value !== null).slice(-24);
   if (!points.length) return null;
   const m = rep.metric || {};

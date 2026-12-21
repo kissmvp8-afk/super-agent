@@ -66,7 +66,7 @@
       const hit = r.verdict.find(x => x.key === metric.key);
       const value = num(hit && hit.value);
       if (value === null) continue;
-      points.push({ n: r.n, title: String(r.title || ''), at: num(r.run && r.run.startedAt) || num(r.startedAt) || 0, value,
+      points.push({ n: r.n, title: String(r.title || ''), at: num(r.run && r.run.startedAt) || num(r.startedAt) || 0, endedAt: num(r.endedAt), value,
         met: r.verdict.filter(x => x.pass).length, of: r.verdict.length, pass: Boolean(hit.pass), rerun: Boolean(r.seedOnly),
         ...(Number.isInteger(r.sameAs) ? { twinOf: r.sameAs } : {}) });
     }
@@ -319,10 +319,11 @@
       let focus = null, mode = null, drawn = new Set(), root = null, resizeObs = null;
       function reset() { focus = null; mode = null; drawn = new Set(); }
       function draw(into, lines, force) {
+        if (window.ResearchCharts.afterDrag(into, () => draw(into, lines, force))) return;
         if (!lines.length) { into.replaceChildren(empty('研究层还没有跑完的一轮', '路线图定下来、第一轮跑完，这里就会画出第一个点。')); root = null; return; }
         if (!lines.some(l => l.id === focus)) focus = (lines.find(l => l.ask) || lines.find(l => l.live) || lines[0]).id;
         const shared = sameMetric(lines);
-        if (!mode) mode = shared && lines.length <= 4 ? 'over' : 'split';
+        if (!mode || lines.length === 1) mode = shared && lines.length <= 4 ? 'over' : 'split';
         if (!shared) mode = 'split';
         if (!root || root.parentElement !== into || force) {
           root = h('div', 'lab');
@@ -355,9 +356,11 @@
           b.addEventListener('click', () => { if (mode !== m) { mode = m; paint(false); } });
           toggle.append(b);
         }
-        if (lines.length > 1) plot.append(toggle);
+        const frame = h('div', 'lab-frame');
+        if (lines.length > 1) frame.append(toggle);
+        frame.append(plot);
         const recs = h('div', 'lab-recs');
-        root.append(claim, side, plot, recs);
+        root.append(claim, side, frame, recs);
         records(recs, L);
         requestAnimationFrame(() => chart(plot, lines, quiet));
       }
@@ -390,7 +393,7 @@
         const span = Math.max(t1 - t0, 36e5);
         // one line, or rounds that all ran within a couple of hours: rounds side by side (第 n 轮) read better than clock time
         const ns = lines.flatMap(l => l.points.map(p => p.n).concat(l.live ? [l.live.n] : []));
-        const ordinal = lines.length === 1 || (ats.length > 1 && Math.max(...ats) - Math.min(...ats) < 2 * 36e5);
+        const ordinal = lines.length === 1 || lines.some(l => l.points.some(p => !p.at)) || (ats.length > 1 && Math.max(...ats) - Math.min(...ats) < 2 * 36e5);
         const n0 = ns.length ? Math.min(...ns) : 0, n1 = Math.max(n0 + 1, ...(ns.length ? ns : [1]));
         const askOpen = L && L.ask;
         // the card at the tip needs its own column; when that would leave the chart too thin it docks over the top-right corner
@@ -402,6 +405,7 @@
         const xp = p => (ordinal ? xn(p.n) : xt(p.at));
         const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'lab-svg' + (mode === 'over' && lines.length > 1 ? ' focus' : '') });
         let tip = null;
+        const samples = [];
         const panel = (top, ph, set, labels) => {
           const [lo, hi] = domain(set);
           const pad = mode === 'split' ? 26 : 10;
@@ -438,6 +442,9 @@
             }
             P.forEach((p, i) => {
               const pt = l.points[i];
+              if (on) samples.push({ id: pt.n, x: p[0], at: pt.at || pt.endedAt, dots: [{ y: p[1], color: l.color }],
+                label: '第 ' + pt.n + ' 轮', detail: (l.metric.label || l.metric.key) + ' ' + Number(pt.value.toPrecision(8)) + (l.metric.unit ? ' ' + l.metric.unit : '')
+                  + (pt.title ? ' · ' + pt.title : '') });
               const c = s('circle', { class: 'p' + (pt.pass ? ' pass' : '') + (l.best && l.best.n === pt.n ? ' best' : ''), cx: p[0], cy: p[1], r: on ? 5 : 4 });
               c.style.setProperty('--i', i);
               const tt = s('title'); tt.textContent = '第 ' + pt.n + ' 轮「' + pt.title + '」 ' + fmt(pt.value) + (l.metric && l.metric.unit ? ' ' + l.metric.unit : '');
@@ -496,6 +503,16 @@
         }
         plot.querySelectorAll('svg, .lab-ask').forEach(n => n.remove());
         plot.prepend(svg);
+        const frame = plot.parentNode;
+        frame.querySelector('.rs-readout')?.remove();
+        if (L && samples.length) window.ResearchCharts.cursor(frame, svg, samples.sort((a, b) => a.x - b.x), {
+          key: JSON.stringify([snap.folder, 'stage', L.id]), title: L.name, top: 28, bottom: H - 26, badge: true,
+          onSelect: p => {
+            for (const card of root.querySelectorAll('.lab-rec[data-round]'))
+              card.classList.toggle('selected', card.dataset.round === String(p.id));
+          },
+          onAsk: p => ctx.addDraft('请分析「' + L.name + '」第 ' + p.id + ' 轮的结果（' + p.detail + '），与前后轮次相比有什么变化？'),
+        });
         if (tip) {
           const card = askCard(tip.line);
           if (dock) card.classList.add('docked');
@@ -545,6 +562,7 @@
         const pts = L.points.slice(-3);
         pts.forEach((p, i) => {
           const n = h('div', 'lab-rec' + (L.best && L.best.n === p.n ? ' best' : ''));
+          n.dataset.round = p.n;
           n.style.setProperty('--i', i);
           const top = h('div', 'h'); top.append(h('span', 'mono', '第 ' + p.n + ' 轮'), h('span', '', p.met + '/' + p.of + ' 项达标'));
           const val = h('div', 'r', fmt(p.value)); if (L.metric && L.metric.unit) val.append(' ', h('small', '', L.metric.unit));

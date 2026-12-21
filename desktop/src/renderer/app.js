@@ -398,7 +398,7 @@
     if (!window.Stage || !$('stage')) return;
     if (!stageView) {
       stageView = window.Stage.mount($('stage'), {
-        api, reopenHost: ui.chat,
+        api, reopenHost: ui.chat, addDraft: addChatDraft,
         designContext, designFocus: () => designFocus,
         open: id => openById(id),
         toast: e => showToast(typeof e === 'string' ? e : plainError(e)),
@@ -2083,7 +2083,7 @@
       headline.append(document.createTextNode(lead.slice(0, from)), el('em', null, hit[0].trim()), document.createTextNode(lead.slice(from + hit[0].length)));
     } else headline.textContent = lead;
     card.append(headline);
-    const viz = window.Room.spark?.(rep, m.id);
+    const viz = window.Room.spark?.(rep, m.id, text => addChatDraft(text, f, card));
     if (viz) card.append(viz);
     if (rep.facts?.length) {
       const facts = el('div', 'rep-facts');
@@ -2157,6 +2157,7 @@
   }
   function renderRoomSide() {
     let side = $('room-side');
+    if (window.ResearchCharts.afterDrag(side, renderRoomSide)) return;
     const f = roomSide && state.project && state.project.folder === roomSideFolder && (floorsData.floors || []).find(x => x.id === roomSide);
     if (!f) { if (side) { side.hidden = true; side.replaceChildren(); } roomSide = null; return; }
     if (!side) {
@@ -2227,6 +2228,7 @@
       box.append(sideAvatar(f), head);
       if (m.report) box.append(roundReportCard(m, f));
       else box.append(el('div', 'hub-msg-text', m.text));
+      if (m.role === 'floor') appendInteractive(box, m, f);
       window.DesignWall?.chat(box, m, designContext());
       return box;
     }
@@ -7894,6 +7896,21 @@
   }
   // An option pressed on the 总管's choice card: said to the 总管 as if typed (no @: it answers the 总管's own question).
   const choicesSent = new Map();   // message id -> option pressed, until the conversation shows the tick itself
+  function addChatDraft(text, floor, origin) {
+    const side = origin?.closest('#room-side')?.querySelector('textarea');
+    const target = side || ui.input;
+    if (!side && floor && !target.value.trim()) target.value = window.Room.floorToken(floor) + ' ';
+
+    target.value += (target.value.trim() && !/\s$/.test(target.value) ? '\n' : '') + text;
+    target.dispatchEvent(new Event('input'));
+    target.focus();
+    target.setSelectionRange(target.value.length, target.value.length);
+  }
+  function appendInteractive(box, m, floor) {
+    if (!m.interactive) return;
+    const panel = window.ChatInteractive.render(m.interactive, [state.project.folder, m.id], text => addChatDraft(text, floor, box));
+    if (panel) box.append(panel);
+  }
   function choiceCard(m) {
     const c = m.choice;
     const chosen = Number.isInteger(m.choiceAnswered) ? m.choiceAnswered : (choicesSent.has(m.id) ? choicesSent.get(m.id) : null);
@@ -8379,6 +8396,7 @@
         box.append(row);
       }
     }
+    if (m.role === 'coordinator') appendInteractive(box, m);
     // 总管出的选择题（coordinator-choice.js，2026-12-18 用户：选择题而不是填空题）：一张决定卡片，点一个选项就替你说出来
     if (m.role === 'coordinator' && m.choice && Array.isArray(m.choice.options) && m.choice.options.length) box.append(choiceCard(m));
 
@@ -8470,7 +8488,7 @@
   }
 
   function renderProjectHub() {
-    if (!ui.projectHub) return;
+    if (!ui.projectHub || window.ResearchCharts.afterDrag(ui.projectHub, renderProjectHub)) return;
     renderHubProgress();
     const msgs = (projectHub && projectHub.messages) || [];
     // Full-height conversation with the Project Assistant directly above the composer; hidden only when empty (on chat tab)

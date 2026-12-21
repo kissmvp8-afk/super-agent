@@ -421,6 +421,7 @@ class ProjectStore {
       ...((n => n.length ? { needs: n } : {})(require('./pending-cards').cleanCards(entry.needs))),
       ...(Array.isArray(entry.tuningApplied) && entry.tuningApplied.length ? { tuningApplied: entry.tuningApplied } : {}),
       ...(typeof entry.memoryOffer === 'string' && clean(entry.memoryOffer, 200) ? { memoryOffer: clean(entry.memoryOffer, 200) } : {}),
+      ...(entry.role === 'coordinator' && entry.interactive ? (c => c ? { interactive: c } : {})(require('./renderer/chat-interactive').clean(entry.interactive)) : {}),
       ...(entry.role === 'coordinator' ? (c => c ? { choice: c } : {})(require('./coordinator-choice').clean(entry.choice)) : {}),
       ...(entry.dedupeKey ? { dedupeKey: clean(entry.dedupeKey, 120) } : {}),
       ...(cleanLinks(entry.links).length ? { links: cleanLinks(entry.links) } : {}),

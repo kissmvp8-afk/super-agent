@@ -26,7 +26,16 @@ const COORD = ['<<<COORD_JSON', 'COORD_JSON>>>'];
 
 function fakeCli(bin, name, log, slow) {
   const answers = `
+    *"这次要比较哪些指标"*) ${say(COORD, { action: 'answer', reply: '建议同时看距离和稳定性。可以勾选本次要一起比较的指标。',
+      interactive: { kind: 'select', title: '选择对比指标', items: [
+        { label: '刹车距离', checked: true }, { label: '减速度波动' }, { label: '训练耗时' },
+      ] } })} ;;
     *"层内对话"*|*"这一层拍板的 AI"*) echo "floor-talk $*" >> '${log}'; ${say(COORD, { action: 'answer', reply: '调研已经交了：推荐先控制初速度。研究层的实验路线图拟好了，等你确认后就开跑。' })} ;;
+    *"每次训练 12 分钟"*COORD_JSON*) ${say(COORD, { action: 'answer', reply: '按每次 12 分钟串行训练估算。拖动滑块，可以比较不同轮数和种子数的总用时。',
+      interactive: { kind: 'product', title: '训练时间试算', unit: '分钟', items: [
+        { label: '实验轮数', min: 1, max: 10, value: 3, unit: '轮' }, { label: '每轮种子', min: 1, max: 8, value: 2, unit: '个' },
+        { label: '单次耗时', min: 5, max: 30, value: 12, unit: '分钟' },
+      ] } })} ;;
     *COORD_JSON*) echo "coordinator $*" >> '${log}'; ${say(COORD, { action: 'answer', reply: '项目总管：一切正常。' })} ;;
     *OFFICE_ORDER_JSON*) echo '{"steps":[{"action":"按已批准的路线图完成本次任务并核对记录","result":"本轮评估或本章节"}],"files":["rewards.py"]}' ;;
     *"只做科研方向设计"*) echo '{"directions":[{"direction":"刹车","goal":"研究刹车控制","shared":[]}]}' ;;
@@ -252,6 +261,29 @@ async function main() {
     assert.ok(await page.locator('#project-hub .hub-msg.floor').count() > 0, 'one chat room: the floor\'s answer stays in it');
     assert.equal(await page.locator('#input').inputValue(), '', 'unpicking the floor takes its @ away');
     await shot('3-整个项目');
+    if (await page.locator('#stage .stage-hide').isVisible()) await page.locator('#stage .stage-hide').click();
+    await page.locator('#input').fill('每次训练 12 分钟，可以帮我交互试算不同轮数、种子数的总耗时吗？');
+    await page.locator('#send').click();
+    const card = page.locator('#project-hub .hub-msg.coordinator .chat-interactive');
+    await card.waitFor({ timeout: 15000 });
+    assert.match(await card.locator('output').innerText(), /72 分钟/);
+    await card.getByRole('slider', { name: '每轮种子' }).press('ArrowRight');
+    assert.match(await card.locator('output').innerText(), /108 分钟/);
+    await page.locator('#input').focus();
+    await shot('交互试算');
+    await page.locator('#input').fill('预算有限');
+    await card.getByText('带入输入框').click();
+    assert.match(await page.locator('#input').inputValue(), /^预算有限\n.*108 分钟/);
+    await card.getByText('重置').click();
+    assert.match(await card.locator('output').innerText(), /72 分钟/);
+    await page.locator('#input').fill('@2F研究层 这次要比较哪些指标？请给一张多选卡。');
+    await page.locator('#send').click();
+    const select = page.locator('#project-hub .hub-msg.floor .chat-interactive');
+    await select.getByRole('checkbox', { name: '减速度波动' }).check();
+    assert.match(await select.locator('output').innerText(), /已选 2 \/ 3/);
+    await select.getByText('带入输入框').click();
+    assert.match(await page.locator('#input').inputValue(), /^@2F研究层 .*刹车距离、减速度波动/);
+    await shot('多选卡');
     assert.deepEqual(errors, []);
     console.log('floor steps e2e: ok');
   } catch (error) {
