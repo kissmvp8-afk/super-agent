@@ -531,7 +531,9 @@ class GitHub {
     }
     let commit = parent;
     if (parentTree !== tree) {
-      commit = (await this.git(folder, ['commit-tree', tree, '-p', parent, '-m', String(title || 'Super Agent 的改动').slice(0, 200)])).trim();
+      // the project moved on since this pull request was opened (the work copy took that in): the branch says so too, as a merge
+      const moved = parent !== start && (await this.git(folder, ['merge-base', '--is-ancestor', start, parent], { raw: true })).code !== 0;
+      commit = (await this.git(folder, ['commit-tree', tree, '-p', parent, ...(moved ? ['-p', start] : []), '-m', String(title || 'Super Agent 的改动').slice(0, 200)])).trim();
       const pushed = await this.git(folder, ['push', '-q', 'origin', commit + ':refs/heads/' + branch], { raw: true, timeout: 5 * 60 * 1000 });
       if (pushed.code !== 0) {
         const e = new GitHubError('推送到 GitHub 没有成功');
@@ -548,6 +550,12 @@ class GitHub {
     }
     return this._setPr(request, { folder, owner: link.owner, repo: link.repo, number, url, branch, head: commit, base: start,
       state: 'open', files: open ? mergeFiles(open.files, files) : files, left, error: null, at: Date.now() });
+  }
+
+  // The pull requests still open as far as this computer knows, newest first: [{request, folder}] (align.js looks whether they were merged).
+  openPrs() {
+    return Object.entries(this.data.prs).filter(([, p]) => p.state === 'open' && p.number && p.folder)
+      .sort((a, b) => (b[1].at || 0) - (a[1].at || 0)).map(([request, p]) => ({ request, folder: p.folder }));
   }
 
   // The pull request as GitHub has it now: 'open' | 'merged' | 'closed', and whether it can be merged.

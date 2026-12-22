@@ -53,6 +53,8 @@ test('research forks: a plan at 审改动 / 挑毛病 is being checked; when don
   assert.equal(b.role, 'checker'); assert.equal(b.doing, '审改动中');
   research.rounds[0].step = 'decided';
   Object.assign(research.rounds[0].fork.children[1], { done: true, chosen: true });
+  // the adopted plan is the best lane, the one the 白板 paints gold
+  assert.deepEqual(require('../src/swarm-view').swarmView({ template: 'research', swarm: 2, research }).lanes.map(l => Boolean(l.best)), [false, true]);
   Object.assign(research.rounds[0].fork.children[0], { done: true });
   const done = swarmView({ template: 'research', swarm: 2, research });
   assert.equal(done.team.members[0].state, 'done');

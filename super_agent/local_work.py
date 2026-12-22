@@ -764,7 +764,7 @@ def _card(row):
 def _sender(outline, idx, role=None):
     """Who a message is from (or to), as the AIs and the user read it."""
     if idx == USER_SENDER:
-        return '你（用户补充）'
+        return '项目总管（同项目的别处有变化）' if role == 'coordinator' else '你（用户补充）'
     name = outline['modules'][idx]['name']
     return {'review': name + ' 的检查员', 'check': name + ' 的检查岗位', 'contract': name + '（接口约定）'}.get(role, name)
 
@@ -1676,7 +1676,8 @@ class WorkLedger:
                 self.db.execute('UPDATE work_messages SET effect=? WHERE request_id=? AND msg_no=?', (effect, request_id, r['msg_no']))
             if effect == 'over':
                 continue
-            who = '你发来了补充消息' if any(r['from_idx'] == USER_SENDER for r in unread) else '别的模块后来发来了消息'
+            who = ('你发来了补充消息' if any(r['from_idx'] == USER_SENDER and r['from_role'] != 'coordinator' for r in unread)
+                   else '项目总管说同项目的别处有变化' if any(r['from_role'] == 'coordinator' for r in unread) else '别的模块后来发来了消息')
             self._module(request_id, module['idx'], now, state='waiting', round=1, failures=0, phase=0, merged_commit=None,
                          reopens=module['reopens'] + 1,
                          problems=['这个模块已经做好了，但%s（见下面「其他模块发来的消息」）。请按消息把这个模块调整好；'
@@ -2118,6 +2119,54 @@ class WorkLedger:
                                     'VALUES (?,?,?,?,?,?,?,?)', (request_id, number, USER_SENDER, target['idx'], 0, clean, now, reply_to))
         return self.state(request_id, now=now)
 
+    def align(self, request_id, *, notes=(), conflict=None, now=None):
+        """Something else in the project changed while this request was being worked on (another request delivered, a new decision):
+        notes [{module, text}] go from the project coordinator into the inboxes of the modules it concerns (module None: every module not
+        done yet); conflict {module, commit, files, what}: the project's new files and this module's merged work touch the same lines
+        (commit: a version with both sides and conflict marks), so the module goes back to its writer to resolve them, without counting
+        a round. A request already delivered only takes a conflict (its pull request is still open): it is delivered again after that."""
+        now = time.time() if now is None else now
+        if type(notes) not in (list, tuple) or len(notes) > 20 or not notes and conflict is None:
+            raise WorkError('不支持的操作')
+        for note in notes:
+            if type(note) is not dict or set(note) != {'module', 'text'} or not (note['module'] is None or type(note['module']) is int) \
+                    or type(note['text']) is not str or not 0 < len(note['text'].strip()) <= 300 \
+                    or any(ord(c) < 32 and c not in '\n\t' for c in note['text']):
+                raise WorkError('不支持的操作')
+        if conflict is not None and (type(conflict) is not dict or set(conflict) != {'module', 'commit', 'files', 'what'}
+                                     or type(conflict['module']) is not int or type(conflict['what']) is not str
+                                     or type(conflict['commit']) is not str or not COMMIT.match(conflict['commit'])
+                                     or type(conflict['files']) is not list or not 0 < len(conflict['files']) <= 5000
+                                     or any(type(f) is not str or not 0 < len(f) <= 1000 for f in conflict['files'])):
+            raise WorkError('不支持的操作')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            plan, _ = self._plan(request_id)
+            rows = self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()
+            if notes and (plan['finished_at'] is not None or plan['applied_at'] is not None):
+                raise WorkError('这条需求已经做完了')
+            if conflict is not None:
+                module = next((m for m in rows if m['idx'] == conflict['module']), None)
+                if module is None or module['state'] != 'done' or module['merged_commit'] is None \
+                        or any(r['idx'] == module['idx'] for r in self._running(request_id)):
+                    raise WorkError('这个模块现在不能接上新的改动')
+                files = conflict['files']
+                listed = '、'.join(files[:20]) + (' 等' if len(files) > 20 else '')
+                self.db.execute('UPDATE work_plans SET finished_at=NULL, applied_at=NULL WHERE request_id=?', (request_id,))
+                self._module(request_id, module['idx'], now, state='waiting', phase=0, failures=0, last_commit=conflict['commit'],
+                             merged_commit=None, problems=[
+                                 '这个模块已经做好，但%s和它改到了同一处：%s。这些文件里有 <<<<<<< 、======= 和 >>>>>>> 标记，'
+                                 '请保留两边的改动、去掉标记，让整个软件能正常运行。' % (' '.join(conflict['what'].split())[:120] or '项目里新放进来的改动', listed)])
+            for note in notes:
+                if note['module'] is not None and not 0 <= note['module'] < len(rows):
+                    raise WorkError('找不到这个模块')
+                for target in ([rows[note['module']]] if note['module'] is not None else [r for r in rows if r['state'] != 'done']):
+                    number = self.db.execute('SELECT coalesce(max(msg_no), 0) + 1 FROM work_messages WHERE request_id=?', (request_id,)).fetchone()[0]
+                    self.db.execute('INSERT INTO work_messages (request_id, msg_no, from_idx, to_idx, from_step, text, sent_at, from_role) '
+                                    'VALUES (?,?,?,?,?,?,?,?)', (request_id, number, USER_SENDER, target['idx'], 0, note['text'].strip(), now,
+                                                                'coordinator'))
+        return self.state(request_id, now=now)
+
     def decide(self, request_id, idx, criterion, passed, reason=None, *, now=None):
         """The user's own pass / fail of a "screenshot" or "person" criterion of a module waiting for acceptance. A fail (with the reason)
         sends the module back to write; the last pass makes it done."""
@@ -2543,7 +2592,8 @@ class WorkLedger:
         rows = self.db.execute('SELECT * FROM (SELECT * FROM work_messages WHERE request_id=? ORDER BY msg_no DESC LIMIT 50) ORDER BY msg_no',
                                (request_id,)).fetchall()
         name = lambda idx: '你' if idx == USER_SENDER else outline['modules'][idx]['name']
-        return [{'number': r['msg_no'], 'from': r['from_idx'], 'to': r['to_idx'], 'from_name': name(r['from_idx']), 'to_name': name(r['to_idx']),
+        return [{'number': r['msg_no'], 'from': r['from_idx'], 'to': r['to_idx'],
+                 'from_name': '项目总管' if r['from_role'] == 'coordinator' else name(r['from_idx']), 'to_name': name(r['to_idx']),
                  'text': r['text'], 'sent_at': r['sent_at'], 'read': r['read_at'] is not None, 'read_at': r['read_at'],
                  'effect': r['effect'], 'reply_to': r['reply_to'], 'role': r['from_role'] or ('user' if r['from_idx'] == USER_SENDER else 'write'),
                  'seen': r['seen_step'] is not None} for r in rows]

@@ -367,7 +367,7 @@ function researchSwarm({ asked, research: s, machine = null, running = false }) 
       const checking = state === 'doing' && (c.step === 'review' || c.step === 'critique');
       const who = aiLabel(c.who || c.provider);
       return { label: cut(c.title || '候选方案', 22), state, detail: state === 'doing' && FORK_STEP[c.step] && !c.chosen ? FORK_STEP[c.step] : detail,
-        role: checking ? 'checker' : 'worker', ...(who ? { who } : {}), ...(c.factor ? { group: String(c.factor) } : {}), ...(c.best ? { best: true } : {}), ...laneMeta(c) };
+        role: checking ? 'checker' : 'worker', ...(who ? { who } : {}), ...(c.factor ? { group: String(c.factor) } : {}), ...(c.best || c.chosen ? { best: true } : {}), ...laneMeta(c) };
     });
     const active = isForking ? lanes.filter(l => l.state === 'doing').length : 0;
     const done = kids.filter(c => c.done).length;

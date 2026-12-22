@@ -50,3 +50,9 @@ test('the blues of the AIs and the pixel drawings have a night colour', () => {
     if (file.endsWith('.js')) assert.deepEqual(colours(text.replace(/var\(--[\w-]+, #\w+\)/g, '')).filter(blue).map(c => c.text), [], file);
   }
 });
+
+test('the box you write a design pin in follows the page, not the browser\'s white', () => {
+  const rule = read('renderer/stage.css').match(/\.dw-pin-editor textarea \{([^}]*)\}/)[1];
+  assert.match(rule, /background: var\(--bg\)/);
+  assert.match(rule, /color: var\(--text\)/);
+});
