@@ -374,3 +374,15 @@ test('papers sharing no word with any query are read last, never dropped (2026-1
   assert.deepEqual(fp.relevantFirst(papers, []), papers);
   assert.equal(fp.relevantFirst([{ title: '冠心病风险预测模型' }, { title: '藏文史书' }], ['冠心病 预测'])[0].title, '冠心病风险预测模型');
 });
+
+test('a goal or retracted abstract cannot substantiate a reported measurement', () => {
+  const check = (landscape, items = []) => fp.checkMeasurements({ landscape, done: [], gaps: [] },
+    [{ excerpt: 'Stopping distance was 0.9 m.' }], '目标为 0.5 米', items);
+  assert.match(check('文献 [1] 实测制动距离为 0.5 米'), /0\.5 米/);
+  assert.match(check('实测达到 0.5 米'), /0\.5 米/);
+  assert.equal(check('文献 [1] 实测为 0.9 米，我们的目标为 0.5 米'), '');
+  const web = { title: '来源甲', abstract: 'Distance 0.5 m', retracted: true };
+  assert.match(check('来源甲实测 0.5 米', [web, { title: '来源乙', abstract: web.abstract }]), /0\.5 米/);
+  assert.match(check('实测 0.5 米', [web]), /0\.5 米/);
+  assert.equal(check('来源甲实测 0.5 米', [{ ...web, retracted: false }]), '');
+});
