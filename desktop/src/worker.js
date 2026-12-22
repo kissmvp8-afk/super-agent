@@ -293,7 +293,7 @@ class Worker {
       ).filter(Boolean))];
 
       const options = {
-        folder,
+        folder, library: true,   // looks in the module and lesson library first (library-shelf.js forRun)
         purpose: path.basename(folder) + ' · ' + step.name + (step.action === 'write' ? ' · 编写' : ' · 检查'),
         mode: step.action, model: step.model, secret: this.secretOf(runProvider), signal: active.controller.signal, approvalSignal: active.approvals.signal,
         request, stage: step.action === 'write' ? 'code' : 'check',   // /model /effort on this request (main.js tunedRun)

@@ -996,7 +996,7 @@ read answer
     assert.equal((runs.match(/你是这个开发团队里的「测试员」/g) || []).length, 2, 'the new job worked on module 3 after each write');
     assert.match(runs, /你是这个开发团队里的「测试员」[\s\S]*给每条验收标准补一个自动测试。/);
     assert.match(runs, /codex argv: \[exec\] \[-m\] \[gpt-6.2-sol\] \[-c\] \[model_reasoning_effort="xhigh"\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);   // checks think at xhigh
-    assert.match(runs, new RegExp('claude reuse:' + PUBLIC_MODULE.id + ','), 'the reused module was there to read while module 1 was written');
+    assert.match(runs, new RegExp('claude reuse:library,' + PUBLIC_MODULE.id + ','), 'the reused module was there to read while module 1 was written');
     assert.match(runs, /你看了以后说不行：要写明数据只存在这台电脑上/, 'the user\'s reason (on the Excel card) went to the writer');
     assert.match(runs, /这一步按用户定的角色「前端设计师」来做[\s\S]*页面要符合无障碍标准（WCAG AA），按钮文字至少 16px。/,
       'module 3 was written with the role\'s requirements');
@@ -1306,11 +1306,11 @@ read answer
       'listAttachments', 'listFinished', 'listFloors', 'listMachines', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'machinePower',
       'machineReleaseCheck', 'machineSlots', 'moveToFloor', 'onAiNotice', 'onAppUpdate', 'onAsks', 'onArenaChanged', 'onAssistantDoing', 'onBoardChanged', 'onBudgetChanged',
       'onBudgetWarning', 'onCleaningChanged', 'onCoordinatorChanged', 'onCoordinatorDoing', 'onDiagnosticsNotice', 'onDistrictName',
-      'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onOpenHelpers', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
+      'onFloorsChanged', 'onLaunchChanged', 'onMemoryLearned', 'onNotifyOpen', 'onOpenHelpers', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
       'onPlannerProgress', 'onPreviewChanged', 'onProvidersBroken', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit',
       'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openPatrolDisk',
       'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
-      'phoneRemoteOpen', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
+      'phoneRemoteOpen', 'memoryForget', 'memoryPage', 'memoryUndo', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
       'rateResearch', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
       'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint', 'researchRecord',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',
@@ -1320,6 +1320,15 @@ read answer
       'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
       'publicLibrary', 'publicLesson', 'publicShares', 'retryShare', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
+    // Memory (left panel, above 设置): the words sent back in this run are there, and one of them is forgotten for good.
+    await page.click('#nav-memory');
+    await page.waitForSelector('.mem-said li');
+    assert.equal(await page.textContent('#page-title'), 'Memory');
+    const kept = await page.locator('.mem-said li').count();
+    await page.locator('.mem-said li .mem-x').last().click();
+    await page.waitForFunction(n => document.querySelectorAll('.mem-said li').length === n - 1, kept);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#memory-page', { state: 'hidden' });
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
     assert.equal(await page.locator('.gotcha-chip').count(), 0);

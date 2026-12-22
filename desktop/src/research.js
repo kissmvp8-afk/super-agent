@@ -51,6 +51,16 @@ const CHANGES = /学习率|超参|参数|步数|网络|结构|奖励|改(?!变�
 class ResearchError extends Error {}
 class AwaitingLiterature extends Error {}
 
+// A paid replication is quoted before modifying the completed round, so it can still be handed off.
+function replicationPlan(state, r) {
+  const used = new Set([r.trace?.seed, ...(r.data?.seedRuns || []).map(x => x.seed),
+    ...(r.expertTrials || []).filter(t => !r.comparison || (t.comparable && t.commit === r.trace?.commit)).map(t => t.seed)].filter(Number.isFinite));
+  const candidates = r.ablationId ? state.ablation.seeds : r.comparison ? comparison.requiredSeeds(state) : state.roadmap.replicationSeeds || [42, 137, 256, 512, 1024, 2048, 4096];
+  const pilot = r.comparison && comparison.shortPilot(state, r);
+  const nextSeed = pilot ? candidates[0] : candidates.find(seed => !used.has(seed)) ?? (5000 + (r.seedReplications || 0));
+  return { used, candidates, pilot, nextSeed };
+}
+
 // One displayable quote for both devices, bound to the machine, commands, code and budget.
 function rentalQuote(state, machine, budget) {
   const r = state.rounds.at(-1);
@@ -60,9 +70,13 @@ function rentalQuote(state, machine, budget) {
   if (budget && terms.key === null) return null;
   const {power,queue,slots,gpus,tokenSaved,...rental}=machine;
   const layout=slots?.map(({busy,...s})=>({...s,other:busy && busy.request!==state.request?busy.request:null}));
+  // Bind the approval to the same next seed before and after _replicate archives the previous run.
+  const pending = r.step === 'decided' && nextAction(state, { paid: true }).ask === 'paid';
+  const seed = pending ? replicationPlan(state, r).nextSeed : r.nextSeed;
+  const trials = (r.expertTrials?.length || 0) + (pending ? ownTrials(r).length : 0);
   const version = crypto.createHash('sha256').update(JSON.stringify([state.request, r.n, r.change?.commit, rental,layout,gpus,
-    state.roadmap?.train, state.roadmap?.eval, terms.key, ...(r.comparison ? [r.comparison.scope, r.nextSeed, comparison.runBudget(state, r)] : []), ...(r.ablationId ? [r.ablationId, r.nextSeed, state.ablation.evaluatorDigest] : []), ...(r.expertTrials?.length ? [r.expertTrials.length] : [])])).digest('hex');
-  return { version, terms: terms.key, words: paidWords(state, r, machine) + terms.words };
+    state.roadmap?.train, state.roadmap?.eval, terms.key, ...(r.comparison ? [r.comparison.scope, r.nextSeed, comparison.runBudget(state, r)] : []), ...(r.ablationId ? [r.ablationId, r.nextSeed, state.ablation.evaluatorDigest] : []), seed, trials, state.roadmap?.targetSeeds])).digest('hex');
+  return { version, ...(pending ? { verified: independentSeedCount(r) } : {}), terms: terms.key, words: paidWords(state, r, machine) + terms.words };
 }
 
 const { attachReports, verifyReview } = require('./professional-report');
@@ -384,9 +398,8 @@ function independentSeedCount(round) {
   if (!round) return 0;
   const commit = round.trace?.commit;
   const trials = [...(round.expertTrials || []).filter(t => !commit || t.commit === commit)];
-  trials.push(...ownTrials(round));
-  const seeds = new Set([...trials.map(t => t.seed), ...(round.data?.seedsDeclared || [])].filter(s => Number.isFinite(s)));
-  return seeds.size || (trials.length ? 1 : 0);
+  if (!round.seedIgnored && !round.contractIssues?.length) trials.push(...ownTrials(round));
+  return new Set(trials.filter(t => !t.problems?.length).map(t => t.seed).filter(Number.isSafeInteger)).size;
 }
 
 // Cryptographic version binding an explicit multi-round paid budget envelope to the exact machine, price, cap, commands and budget state.
@@ -431,6 +444,8 @@ function paidWords(state, r, machine) {
   const h = n => (n < 1 ? Math.max(1, Math.round(n * 60)) + ' 分钟' : (Math.round(n * 10) / 10) + ' 小时');
   const parts = ['第 ' + r.n + ' 轮要在「' + name + '」上跑，这台是租的，要花钱'];
   parts.push(hours === null ? '第一次在这里跑，时长还不知道' : '按前几轮，预计约 ' + h(hours) + (price !== null ? '，大约 ¥' + (Math.ceil(hours * price * 10) / 10) : ''));
+  if (r.step === 'decided' && state.roadmap.targetSeeds > 1)
+    parts.push('独立种子已验证 ' + independentSeedCount(r) + '/' + state.roadmap.targetSeeds + '，本次复现种子 ' + replicationPlan(state, r).nextSeed);
   if (r.comparison) parts.push((comparison.shortPilot(state, r) ? '短程初筛' : '正式比较') + '，本次训练量 ' + state.roadmap.optimization.budgetKey + ' = ' + comparison.runBudget(state, r));
   if (cap) parts.push('最多跑 ' + cap + ' 小时' + (price !== null ? '（约 ¥' + (Math.ceil(cap * price * 100) / 100) + '）' : '') + '就自动停下');
   if(machine?.platform==='autodl') parts.push('批准后会自动开机，开机就开始计费');
@@ -481,12 +496,15 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
         if (r.comparison && comparison.needsConfirmation(state, r)) return { kind: 'replicate' };
         if (comparison.exhausted(state)) return { kind: 'finish', why: best(state) ?
           '已比较完约定数量的方案，交付通过复核的最好结果' : '比较已结束，目前没有通过独立种子确认的方案' };
-      } else if (r.passed) {
+      } else if (r.passed || (r.noBatch && r.seedReplications)) {
         const targetSeeds = Number.isInteger(state.roadmap?.targetSeeds) ? state.roadmap.targetSeeds : 1;
-        if (targetSeeds > 1 && canAutoSpend && !r.seedIgnored && independentSeedCount(r) < targetSeeds && (r.seedReplications || 0) < targetSeeds - 1) {
-          return { kind: 'replicate' };
+        if (targetSeeds > 1 && independentSeedCount(r) < targetSeeds) {
+          // a first run that did not say its seed counts for nothing, so it does not use up one of the replications either
+          const unnamed = (r.expertTrials || []).filter(t => t.commit === r.trace?.commit && !Number.isSafeInteger(t.seed)).length;
+          if (r.seedIgnored || (r.seedReplications || 0) >= targetSeeds - 1 + unnamed) return { kind: 'ask', ask: 'stuck' };
+          return canAutoSpend ? { kind: 'replicate' } : { kind: 'ask', ask: 'paid' };
         }
-        return { kind: 'finish' };
+        if (r.passed) return { kind: 'finish' };
       }
       if (r.next) return { kind: 'begin', n: r.n + 1, plan: r.next, auto: false };
       const rec = r.conclusion && r.conclusion.options[r.conclusion.recommended];
@@ -523,8 +541,11 @@ function handoff(state) {
     template: 'research',
     goal: state.roadmap ? state.roadmap.goal : state.goal,
     thresholds: state.roadmap ? state.roadmap.thresholds : [],
-    best: top ? { n: top.n, title: top.title, plan: top.plan?.what || top.title, change: top.change ? top.change.summary : '', metrics: top.data ? top.data.metrics : {},
+    best: top ? { n: top.n, title: top.title, plan: top.plan?.what || top.title, change: top.change ? top.change.summary : '', metrics: { ...require('./research-report').reportedMetrics(top),
+        ...(winner ? { [state.roadmap.optimization.key]: winner.mean } : {}) },
       curves: top.data ? Object.keys(top.data.curves) : [], conclusion: top.conclusion ? top.conclusion.text : '',
+      ...(!winner && state.roadmap?.targetSeeds > independentSeedCount(top) && state.roadmap.targetSeeds > 1
+        ? { replication: { verified: independentSeedCount(top), target: state.roadmap.targetSeeds } } : {}),
       ...(top.record ? {} : seedSummary(state.roadmap?.thresholds, top)) } : null,
     deadEnds: state.rounds.filter(r => (!r.comparison || r.comparison.result !== 'confirmed') && r.verdict && !direction.rejected(r) && !r.expertProblems?.length && r !== top && r.n > 0 && !r.seedOnly).map(r => ({ n: r.n, title: r.title, why: r.conclusion ? r.conclusion.text.slice(0, 200) : '' })),
     // a re-run with other seeds is a check of how much seeds move the number (6th CartPole run: it was listed as 「走不通的路」)
@@ -542,6 +563,7 @@ function handoffText(h) {
     const rest = Object.entries(h.best.metrics).filter(([k]) => !gate.some(t => t.key === k));
     lines.push('指标：' + [...gate.map(t => (t.label && t.label !== t.key ? t.label + '（' + t.key + '）' : t.key) + ' = ' + fmt(h.best.metrics[t.key])),
       ...rest.map(([k, v]) => k + ' = ' + fmt(v))].join('，'));
+    if (h.best.replication) lines.push('复现未完成，独立种子已验证 ' + h.best.replication.verified + '/' + h.best.replication.target);
     if (h.best.seeds?.length) lines.push('按种子分别实测：\n' + h.best.seedLines);
     if (h.best.conclusion) lines.push('结论：' + h.best.conclusion);
   }
@@ -1060,11 +1082,11 @@ class Research extends FloorRuns {
       return;
     }
     const r = state.rounds[state.rounds.length - 1];
-    if (!r || r.step !== 'run') throw new ResearchError('现在没有要开跑的训练');
+    const pending = r?.step === 'decided' && nextAction(state, { paid: true }).ask === 'paid';
+    if (!r || (r.step !== 'run' && !pending)) throw new ResearchError('现在没有要开跑的训练');
     const machine = this.machineStore.get(state.machine);
     const quote = rentalQuote(state, machine, this.budget);
     if (!quote || version !== quote.version || state.ask?.kind !== 'paid') throw new ResearchError('报价已变化，请看一下本轮机器、时长和金额');
-    r.approvedRun = version;
     let words = '同意在租的训练机上跑第 ' + r.n + ' 轮';
     const rounds = Number(options?.rounds);
     if (Number.isInteger(rounds) && rounds >= 2) {
@@ -1085,6 +1107,8 @@ class Research extends FloorRuns {
       state.sinceUser = 0;
       words = '批准了租机连跑预算包：最多 ' + rounds + ' 轮，总花销不超过 ¥' + maxCost.toFixed(2) + '（含第 ' + r.n + ' 轮）';
     }
+    if (pending) this._replicate(state);
+    r.approvedRun = version;
     this._recordAnswer(state, words);
   }
 
@@ -1190,6 +1214,11 @@ class Research extends FloorRuns {
       return;
     }
     if (r.step === 'decided' && r.critique?.verdict === 'changes') r.step = 'analyze';
+    else if (r.step === 'decided' && nextAction(state).ask === 'stuck' && state.roadmap.targetSeeds > 1 && !r.comparison && !r.ablationId) {
+      r.step = 'change';
+      r.problems = [this._askWords(state, 'stuck')];
+      r.approvedRun = null;
+    }
     else {
       if (r.step !== 'stuck') throw new ResearchError('现在没有卡住的步骤');
       r.step = r.stuckAt || 'change';
@@ -1401,6 +1430,8 @@ class Research extends FloorRuns {
       return '第 ' + r.n + ' 轮「' + r.title + '」等你录入实测数据' + (what ? '：' + what.slice(0, 160) : '');
     }
     if (ask === 'stuck' && r?.critique?.verdict === 'changes') return '结论仍待复核：' + r.critique.problems.join('；');
+    if (ask === 'stuck' && r && (r.seedIgnored || r.seedReplications) && state.roadmap.targetSeeds > independentSeedCount(r))
+      return '独立种子已验证 ' + independentSeedCount(r) + '/' + state.roadmap.targetSeeds + '。请检查脚本是否读取 SUPER_AGENT_SEED 并回报实际种子，再重试。';
     if (ask === 'choose' && r?.comparison) return '本轮比较已记下，请选下一轮要试的方案';
     if (ask === 'choose') {
       return state.sinceUser >= state.autoRounds && state.autoRounds > 0 ? '已经自动连跑了 ' + state.sinceUser + ' 轮还没全部达标，停下来等你选下一步'
@@ -1433,11 +1464,7 @@ class Research extends FloorRuns {
   _replicate(state) {
     const r = state.rounds[state.rounds.length - 1];
     const targetSeeds = r.ablationId ? state.ablation.seeds.length : r.comparison ? comparison.requiredSeeds(state).length : state.roadmap.targetSeeds || 3;
-    const used = new Set([r.trace?.seed, ...(r.data?.seedRuns || []).map(x => x.seed),
-      ...(r.expertTrials || []).filter(t => !r.comparison || (t.comparable && t.commit === r.trace?.commit)).map(t => t.seed)].filter(Number.isFinite));
-    const candidates = r.ablationId ? state.ablation.seeds : r.comparison ? comparison.requiredSeeds(state) : state.roadmap.replicationSeeds || [42, 137, 256, 512, 1024, 2048, 4096];
-    const pilot = r.comparison && comparison.shortPilot(state, r);
-    const nextSeed = pilot ? candidates[0] : candidates.find(seed => !used.has(seed)) ?? (5000 + (r.seedReplications || 0));
+    const { used, candidates, pilot, nextSeed } = replicationPlan(state, r);
     if (pilot) {
       r.comparison.pilot = { commit: r.trace.commit, seed: r.trace.seed, metrics: r.data.metrics, attempt: r.run.job.token };
     }
@@ -1446,7 +1473,7 @@ class Research extends FloorRuns {
     if (!pilot) {
       const comparable = r.comparison ? { comparable: comparison.eligibleRun(state, r) } : {};
       const runs = r.data?.seedRuns?.length ? r.data.seedRuns : [{ seed: Number.isInteger(r.trace?.seed) ? r.trace.seed : null, metrics: r.data?.metrics }];
-      for (const x of runs) (r.expertTrials ??= []).push({ seed: x.seed, commit: r.trace?.commit, metrics: x.metrics, replicated: true, ...comparable });
+      for (const x of runs) (r.expertTrials ??= []).push({ seed: x.seed, commit: r.trace?.commit, metrics: x.metrics, replicated: true, ...(r.data?.splits ? { splits: r.data.splits } : {}), ...comparable });
     }
     if (!pilot) r.seedReplications = (r.seedReplications || 0) + 1;
     const prevConfig = r.run?.config, prevToken = r.run?.job?.token;
@@ -1466,7 +1493,7 @@ class Research extends FloorRuns {
     r.passed = false;
     r.verdict = null;
     r.step = 'run';
-    this._log(state, { who: 'app', text: pilot ? '短程初筛通过，接下来按正式训练量验证' : '第 ' + r.n + ' 轮已达标，自动换随机种子 ' + nextSeed + ' 复现（目标 ' + targetSeeds + ' 个独立种子）' });
+    this._log(state, { who: 'app', text: pilot ? '短程初筛通过，接下来按正式训练量验证' : '第 ' + r.n + ' 轮换随机种子 ' + nextSeed + ' 复现（目标 ' + targetSeeds + ' 个独立种子）' });
   }
 
   _vars(state, r, extra = {}) {
@@ -1588,6 +1615,8 @@ class Research extends FloorRuns {
       prompt += '\n开跑前登记的假设：' + state.roadmap.hypothesis.claim + '。推翻条件：' + state.roadmap.hypothesis.falsification
         + '。请对照实测说明这一轮是支持、推翻、还是还不能判断这个假设；被推翻时如实写出，不要改写假设去迁就结果。';
     if (stepId === 'change') prompt += '\n训练如产生权重，请让评估文件的 checkpoint 和 config 记录这一轮独有的相对文件路径，用于以后从这轮接续。若环境变量 SUPER_AGENT_SEED 已设置，请将其作为本次训练随机种子并写入指标文件的 seed 字段。';
+    if (stepId === 'change' && state.roadmap?.targetSeeds > 1)
+      prompt += '\n本轮要验证独立种子。即使未设置 SUPER_AGENT_SEED，也请记录初次实际使用的整数 seed，多种子请逐一写入 runs。';
     if (stepId === 'change' && round?.plan?.newSeed && Number.isInteger(round.nextSeed))
       prompt += '\n本轮是换随机种子复现：软件会设置 SUPER_AGENT_SEED=' + round.nextSeed + '。请确认训练和评估脚本用它'
         + '（一次跑多个种子时以它为第一个种子依次往后取），并把它写进指标文件的 seed 字段；不要改训练命令，脚本已经这样做就不用改代码。';
@@ -2581,6 +2610,17 @@ class Research extends FloorRuns {
     }
     r.run.endedAt = this.now();
     r.run.elapsedMs = Math.max(0, ...items.map(it => it.elapsedMs || 0));
+    // Validate restored jobs too. Keep the good folders and retry failed seeds serially.
+    const completed = items.filter(it => it.data);
+    const data = completed.length && seedBatch.merge(completed, {
+      thresholds: state.roadmap.thresholds,
+      optimization: r.comparison ? state.roadmap.optimization : null,
+      expectedBudget: r.comparison ? comparison.runBudget(state, r) : null,
+    }, (it, issues) => {
+      delete it.data;
+      fail(it, 'contract', '种子 ' + it.seed + '：' + issues.map(i => i.message).join('；'));
+      r.executionErrors.at(-1).codes = issues.map(i => i.code);
+    });
     r.runHistory ??= [];
     for (const it of items.filter(x => x.token)) r.runHistory.push({ attempt: it.token, elapsedMs: it.elapsedMs || 0, gpuCount: paperRepro.gpuCount(it.config), failed: !it.data });
     const ok = items.filter(x => x.data);
@@ -2595,7 +2635,6 @@ class Research extends FloorRuns {
       r.run = null;
       return;
     }
-    const data = seedBatch.merge(ok.map(it => ({ seed: it.seed, data: it.data })));
     // Keep the first finished seed's folder (its checkpoint is the round's); the others' copies go.
     for (const it of ok.slice(1)) void Promise.resolve(this.machines.cleanupIsolated?.(it.config, it.token)).catch(() => {});
     r.nextSeed = ok[0].seed;
@@ -2636,6 +2675,7 @@ class Research extends FloorRuns {
       coverage: r.coverage,
       completeCoverage: Boolean(r.ablationId || state.protocol?.trainingSeeds),
       expectedSeed: Number.isInteger(r.nextSeed) ? r.nextSeed : null,
+      allowDeclared: true,
       optimization: r.comparison || r.ablationId ? state.roadmap.optimization : null,
       expectedBudget: state.roadmap.optimization && (r.comparison || r.ablationId) ? comparison.runBudget(state, r) : null,
     });
@@ -2651,7 +2691,7 @@ class Research extends FloorRuns {
         await this._recoverToChange(state, r, preflight.formatContractProblems(contract.issues), tail);
         return;
       }
-      if (!seedOnly) {
+      if (!seedOnly || !r.comparison) {
         r.run.ok = false;
         (r.executionErrors ??= []).push({ attempt, phase: 'contract', exit: null, codes: contract.issues.map(i => i.code) });
         r.run.job = null;

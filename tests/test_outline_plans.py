@@ -369,6 +369,13 @@ class TwoLayerTests(unittest.TestCase):
         cut = local_planner.draft_prompt('记账', '/nonexistent', agents, candidates, shelf=many)
         self.assertIn('其余在 library/ 的文件里', cut)
         self.assertLess(len(cut), 40000)
+        # hundreds of modules never push the roles and lessons out of the names list (2026-12-22)
+        crowd = [{'id': 'm-%016x' % i, 'name': '模块' * 10, 'source': 'public'} for i in range(900)]
+        section = local_planner._library_section(crowd, shelf)
+        self.assertIn('- r-0123456789abcdef 临床研究审稿人', section)
+        self.assertIn('- 0123456789abcdef0123 重复提交的稳定编号', section)
+        self.assertRegex(section, '共 900 个，这里只列出前')
+        self.assertIn('先查库再规划', prompt)
 
     def test_with_more_than_one_ai_another_one_checks(self):
         # the planning AI must not hand both writing and checking of a module to one AI (often itself) when others are connected

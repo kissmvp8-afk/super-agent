@@ -41,6 +41,7 @@ const attachmentsMod = require('./attachments');
 const arena = require('./arena');
 const library = require('./library');
 const libraryShelf = require('./library-shelf');
+const { LibraryTexts } = require('./library-texts');
 const customRoles = require('./custom-roles');
 const habits = require('./habits');
 const share = require('./share');
@@ -224,7 +225,9 @@ async function publicGitHub(endpoint) {
   return res.json();
 }
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
+let libraryTexts = null;        // its full texts kept here, for every AI step to look in first (library-texts.js)
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
+let memoryPage = null;          // the Memory page: what is kept, forgetting it, and saying it once when something new is (memory-page.js)
 let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
 let projectStore = null;        // 持续项目总管、常驻简报、有上限项目记忆与协作节奏 (project-store.js)
 const coordRunning = new Set(); // project folders currently running a Coordinator triage turn
@@ -766,20 +769,14 @@ function checkDispatch(outline) {
 // The whole library for the planning AI to pick from itself (library-shelf.js, 2026-12-19: no pre-picking, no weights). The public
 // index is refreshed at most once an hour; when it cannot be reached the cached one, or none, is used.
 async function libraryShelfNow() {
-  await catalog.refresh();
-  return libraryShelf.gather({ localLibrary, catalog, team: roleStore ? roleStore.list() : [] });
+  await libraryTexts.ready(12000);
+  return libraryTexts.shelf();
 }
 // A public lesson is named by its content, so once read and checked it never changes.
 const lessonCache = new Map();
 async function publicLesson(id) {
   if (!lessonCache.has(id)) lessonCache.set(id, await catalog.getLesson(id));
   return lessonCache.get(id);
-}
-
-function floorShelf(dir, options) {
-  if (options?.mode !== 'plan' || !libraryShelf.floorStep(options?.activity?.step) || !catalog || !localLibrary) return '';
-  try { return libraryShelf.stageForFloor(dir, libraryShelf.gather({ localLibrary, catalog, team: roleStore ? roleStore.list() : [] })); }
-  catch { return ''; }
 }
 
 async function reusePackages(ids) {
@@ -890,6 +887,12 @@ async function runAI(id, prompt, options = {}) {
   id = providers.canonical(id);
   // /model /effort on this request (request-tuning.js): only the stage it was asked for, only where it can be honoured
   ({ id, options } = tunedRun(id, options));
+  // 先查库再动手 (library-shelf.js forRun, 2026-12-22): every step that does or checks work, on every floor, finds the library in its folder
+  if (libraryTexts && libraryShelf.forRun(options)) {
+    await libraryTexts.ready();
+    const refs = options.stageRefs, run = options;
+    options = { ...options, stageRefs: dir => ((typeof refs === 'function' && refs(dir)) || '') + libraryTexts.stageRun(dir, run) };
+  }
   const activity = options.activity && { ...options.activity, provider: id, lastActivity: null };
   const request = options.request || options.activity?.request || null;   // the request this run belongs to (/swarm refresh)
   // a branch of a forked research round (research-fork.js childId: <request>-r<n>c<i>) counts for its main line's /swarm
@@ -1219,8 +1222,7 @@ function registerActions() {
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
     pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
-    // a floor's own planning (a research roadmap and its next directions, a chapter split into sections) reads the same library
-    stageRefs:(request,dir,options)=>(attachments?attachments.stageInto(request,dir):'')+floorShelf(dir,options),
+    stageRefs:(request,dir)=>attachments?attachments.stageInto(request,dir):'',
     attachRefs:(source,request)=>attachments?.attachFrom(source,request),
     officesFor: (folder, items, detailed) => projectBrief(folder, items.map(item => ({ ...item, pr: prState(item.id) })), false, true, true,
       detailed ? (f, raw, view, key, now, context) => ({
@@ -1768,7 +1770,7 @@ function registerActions() {
       validate: plan => Array.isArray(plan?.modules) && plan.modules.length > 0, apply,
       run: reviewRunner(runAI, progress, plannerId, provider => ({
         folder, signal, secret:secretOf(provider), model:provider===plannerId ? job.model : providers.modelFor(provider,'hard'),
-        activity:{folder,request,step:'review',name:area ? '拆模块会审' : '大纲会审'}, purpose:area ? '拆模块会审' : '大纲会审',
+        library:false, activity:{folder,request,step:'review',name:area ? '拆模块会审' : '大纲会审'}, purpose:area ? '拆模块会审' : '大纲会审',
       })),
     });
     return {output:'<<<OUTLINE_JSON\n' + JSON.stringify(result.proposal) + '\nOUTLINE_JSON>>>',
@@ -1861,10 +1863,11 @@ function registerActions() {
       let usedJob, result;
       const activity = { folder: project.folder, request, step: kind, name: kind === 'critique' ? '审查大纲' : '拟定大纲' };
       const stageForPlan = dir => {
-        if (shelf) { try { libraryShelf.stage(dir, shelf); } catch { /* the names in the prompt are enough to pick from */ } }
+        if (shelf) { try { libraryTexts.stage(dir, libraryShelf.DIR, shelf); } catch { /* the names in the prompt are enough to pick from */ } }
         return attachments ? attachments.stageInto(request, dir) : '';
       };
       const run = (job, prompt = ask.prompt) => runAI(job.provider, prompt, {
+        library: false,   // it has its own shelf (stageForPlan)
         activity, stage: kind === 'critique' ? 'check' : 'plan',   // /effort 规划 (request-tuning.js)
         secret:secretOf(job.provider),signal:controller.signal,model:job.model,
         purpose:path.basename(project.folder)+' · '+(kind==='critique'?'审查大纲':'拟定大纲')+' · '+request,stageRefs:stageForPlan,
@@ -2895,6 +2898,7 @@ function registerActions() {
           '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。' + (risk.level === 'redline' ? '\n\n命中高风险红线，这类操作每次都会问你。' : ''),
       });
       learned = permits.record(category, project.folder, request, answer.response === 0, what).learned;
+      if (learned) memoryPage.allowed(learned);
       if (answer.response !== 0) return { applied: false };
     } else {
       permits.used(decision.rule, project.folder, request, what + '（安全分级通过，按你的习惯自动放行）');
@@ -3231,6 +3235,10 @@ function registerActions() {
     await begin(project.folder, request, permit);
     return { started: true, who: name };
   }
+
+  // ---- Memory 页 (memory-page.js): everything kept about what the user likes, in one place ------------------------------------
+  memoryPage = require('./memory-page').register({ handle, send, memory, habitStore, modelChoices, decisionLog, permits,
+    experts: building.experts, names: providerNames });
 
   // ---- 项目记忆 (memory.js) -------------------------------------------------------------------------------------------------
   handle('memory:forget', async text => {
@@ -5406,6 +5414,8 @@ app.whenReady().then(async () => {
   // SUPER_AGENT_OFFLINE=1 (tests): the public library is never downloaded; only what is already cached is used.
   const offline = process.env.SUPER_AGENT_OFFLINE === '1' ? { fetch: async () => { throw new Error('offline'); } } : {};
   catalog = new library.PublicCatalog(path.join(app.getPath('userData'), 'catalog'), offline);
+  libraryTexts = new LibraryTexts({ dir: path.join(app.getPath('userData'), 'catalog', 'texts'), catalog, localLibrary, team: () => (roleStore ? roleStore.list() : []) });
+  libraryTexts.sync();   // in the background, so the first step already finds it
   publicShares = new (require('./public-shares').PublicShares)(path.join(app.getPath('userData'), 'public-shares.json'), {
     runAi: async prompt => {
       const answer = await quickAnswer(prompt, { purpose: '填写公共分享说明', timeout: 60000 });

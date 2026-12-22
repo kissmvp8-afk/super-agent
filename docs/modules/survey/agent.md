@@ -6,6 +6,7 @@
 
 | 用户遇到的事 | 在哪里改 |
 | --- | --- |
+| 研究目标被误引为文献实测 | [field-papers.js](../../../desktop/src/field-papers.js) 的 `checkMeasurements` 按原文或网页核对量值、单位与条件，过滤已标记撤稿的来源。测试 `field-papers.test.js`。 |
 | 怎样比较选题、保留反查依据 | [research-framing.js](../../../desktop/src/research-framing.js) 的 `validateFraming` 支持 PICO、SPIDER、SPICE、PCC 和工程构题。通过 `survey:framing-options/update` 读取字段、保存 FINER 五维、Miles 七类空白与跨词反查，也可登记草稿或跳过理由。状态在当前文稿的 `framing`。研究负责人判断值不值得做时随 FIELD_JSON 一并起草（`FRAMING_PROMPT`、`fromAI`）：跨词反查只保留本次调研实际执行过的检索式，齐全记为完成，否则留草稿；AI 起草的带 `by`，人保存过的不会被覆盖。 |
 | 怎样重建检索与纳排过程 | [Documents.fieldFirst](../../../desktop/src/documents.js) 逐次持久化查询、成功或失败、缓存命中、筛选理由和各批次去重数。`survey:export-prisma-s` 导出同名 JSON 与 Markdown。库内总命中取自数据库响应，与本次取回条数分列。旧项目缺少历史或来源未返回总数时，导出保留为未知。 |
 | 如何配置学术库与核验文献 | [AcademicProviderRegistry](../../../desktop/src/survey-providers.js) 按[十家数据源规格](../../../desktop/src/data/academic-apis-spec.json)调度。`academic-keys:status/set/remove` 经系统钥匙串管理凭据，`survey:verify-source` 查 DOI、ISSN 或撤稿记录。WoS、Scopus、IEEE 需自备 Key，NCBI 和 Semantic Scholar 可匿名检索。收录与撤稿结论标明库名，没有肯定证据时保留未知。 |

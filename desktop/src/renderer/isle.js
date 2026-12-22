@@ -11,7 +11,7 @@
   function sync(root) {
     if (!root) return;
     const parts = root.querySelectorAll(':scope > .chip, :scope > .attention-wrap > .chip, :scope > .hands-wrap');
-    const any = [...parts].some(n => !n.hidden);
+    const any = root.classList.contains('learned') || [...parts].some(n => !n.hidden);
     root.hidden = !any;
     if (any) root.style.setProperty('--isle-w', root.offsetWidth + 'px');   // where the open sheet grows from (isle.css --isle-shut)
     root.classList.toggle('has-wait', [...root.querySelectorAll('#attention-button')].some(n => !n.hidden));
@@ -20,10 +20,38 @@
   // something new needs you: the capsule widens and says it for a few seconds
   function flash(root, text) {
     if (!root || !text) return;
+    root.classList.remove('learned');
     root.querySelector('.isle-flash-text').textContent = text;
     root.classList.add('flaring');
     clearTimeout(flashTimer);
     flashTimer = setTimeout(() => root.classList.remove('flaring'), FLASH_MS);
+  }
+
+  // Memory (2026-12-22): something was remembered without a question. The capsule says what for a few seconds, in the page's mist
+  // colours, with one button that takes it back; it stays while the pointer or the keyboard is on it.
+  function learned(root, text, takeBack) {
+    if (!root || !text) return;
+    const words = root.querySelector('.isle-flash-text'), undo = root.querySelector('.isle-undo');
+    const end = () => { root.classList.remove('flaring', 'learned'); undo.hidden = true; sync(root); };
+    const wait = ms => {
+      clearTimeout(flashTimer);
+      flashTimer = setTimeout(() => (root.classList.contains('learned') && root.querySelector('.isle-flash').matches(':hover, :focus-within') ? wait(1500) : end()), ms);
+    };
+    words.textContent = text;
+    undo.hidden = false;
+    undo.disabled = false;
+    undo.onclick = async () => {
+      undo.disabled = true;
+      let done = false;
+      try { done = await takeBack(); } catch { /* said below */ }
+      words.textContent = done ? '撤掉了' : '没能撤掉，可以去 Memory 里忘掉';
+      undo.hidden = true;
+      clearTimeout(flashTimer);
+      flashTimer = setTimeout(end, done ? 1600 : FLASH_MS);
+    };
+    root.classList.add('flaring', 'learned');
+    sync(root);
+    wait(FLASH_MS);
   }
 
   // a section of the open sheet: a small heading, then one row per thing — what, where, and a tap to go there.
@@ -64,7 +92,7 @@
   // 「全部项目」 (2026-12-13): every project with where it stands, the one open now first
   const projects = (box, rows) => section(box, '全部项目', rows);
 
-  const api = { sync, flash, section, working, projects, FLASH_MS };
+  const api = { sync, flash, learned, section, working, projects, FLASH_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Isle = api;
 })();

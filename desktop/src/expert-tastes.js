@@ -43,6 +43,7 @@ function parse(line) {
 const format = e => '场合：' + e.scene + ' · ' + e.text + ' · 用于：' + (e.projects.join('、') || '（还没有）');
 function apply(entries, edit) {
   const { scene, project, text, legacy } = edit;
+  if (edit.forget) return entries.filter(e => !(e.scene === scene && e.text === text));
   const result = entries.map(e => ({ ...e, projects: [...e.projects] }));
   for (const e of result) {
     if (e.scene === scene && e.text !== text && e.projects.includes(project))

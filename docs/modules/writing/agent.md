@@ -8,6 +8,7 @@
 
 | 功能单元 | 从这里定位 |
 | --- | --- |
+| 论文数字与判定或实测记录不一致 | [research-report.js](../../../desktop/src/research-report.js) 的 `reportedMetrics` 为交接、账本、论文和离线验算提供判定口径。原始值保存在轮次里，归档中的 `seedRuns` 用于逐种子复算。手工采集按指标的 `independentN` 计算有效样本数。测试 `research.test.js`、`research-records.test.js`、`paper-repro.test.js`。 |
 | 项目 AI 使用台账与声明 | [ai-disclosure.js](../../../desktop/src/ai-disclosure.js) 的 `collectLedger / routeDisclosure / renderStatement` 读取本写作层（含专家团 `mockReview`）及同项目下方调研、研究层（含 `mockReviews`、`claimChecks`、`pivot`）的实际调用记录（`actualProvider / actualModel`），按[封板规则](../../../desktop/src/data/ai-disclosure-policies.json)逐项汇总披露位置。论文页通过 `ai-disclosure-update` 登记外部工具、目标刊会及逐项人工核验。未核验时显示中英草稿。双盲 ZIP 仅携带匿名声明。 |
 | 润色论断、隐藏内容和原图 | [paper-integrity.js](../../../desktop/src/paper-integrity.js) 的 `detectStrengthDrift / scanPromptInjection / auditFigures` 分别对照章节前稿、扫描稿件与引文、核查自定义图。`STRENGTH_DRIFT` 要求复核，`PROMPT_INJECTION` 禁止放行。用 `figure-meta-update` 补登记图像类型及 AI 辅助情况。原始观测图的字节摘要随 `evidence-manifest.json` 交付。定向测试见 [ai-disclosure-integrity.test.js](../../../desktop/test/ai-disclosure-integrity.test.js)。 |
 | 消融结果与领域事实 | [paper.js](../../../desktop/src/paper.js) 从复核过的同种子实测登记消融表的事实编号，标记缺组，并将带 `ablationId` 的轮次排除出主实验表（与 [paper-repro.js](../../../desktop/src/paper-repro.js) 离线验算口径一致）。领域事实与断言按 [protocol-registry.js](../../../desktop/src/protocol-registry.js) 的插件核对。端到端验收见 [research-protocol-e2e.test.js](../../../desktop/test/research-protocol-e2e.test.js)。 |

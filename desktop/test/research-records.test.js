@@ -165,3 +165,24 @@ test('the whole manual loop: roadmap says manual, each round waits for a batch, 
     assert.deepEqual(data.experiments[0].rounds[1].independentValues.satisfaction, [4.5, 4.2, 4.8]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('06 paper uses each metric’s valid units, including a single observation and technical repeats', () => {
+  const { data, record } = records.build({ thresholds: T,
+    text: '编号,满意度,等待时间\nP1,5,10\nP1,3,NA\nP2,4,NA\nP3,NA,NA' });
+  const floors = { room: () => [{ name: '研究层', floor: 'lab', template: 'research' }], floor: () => ({ requests: ['r'] }) };
+  const state = { status: 'done', roadmap: { thresholds: T }, rounds: [{ n: 0, data, record, step: 'decided', verdict: research.judge(T, data.metrics) }] };
+  const facts = Object.values(paper.evidence(floors, 'test', 'paper', { get: () => state }).facts).join('\n');
+  assert.match(facts, /满意度为 4分.*2 个独立样本的均值，共 3 个样本，缺测 1 个/);
+  assert.match(facts, /等待时间为 10分钟.*1 个独立样本的均值，共 3 个样本，缺测 2 个/);
+  assert.doesNotMatch(facts, /3 个独立样本的均值/);
+});
+
+test('07 overlap between groups keeps descriptive statistics but withholds independent inference', () => {
+  const { data } = records.build({ thresholds: T,
+    text: '编号,组别,满意度\nP1,A,1\nP2,A,3\nP1,B,5\nP3,B,3' });
+  assert.equal(data.groupComparison, undefined);
+  assert.equal(data.groups.A.satisfaction.mean, 2);
+  assert.equal(data.groups.B.satisfaction.mean, 4);
+  assert.match(records.groupLines(data, T), /配对测量/);
+  assert.doesNotMatch(records.groupLines(data, T), /Welch|Cohen/);
+});

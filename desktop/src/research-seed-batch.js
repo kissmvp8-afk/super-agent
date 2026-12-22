@@ -5,6 +5,8 @@
 // 哪里不合适就不走这里（租的训练机要算钱、实验协议要逐条观测、消融、接着旧权重跑、短程初筛），照旧一遍一遍跑；
 // 同时跑有一个种子失败，这一轮剩下的种子也改回一遍一遍跑（那条路有自动修复）。
 const os = require('node:os');
+const { validateMetricsContract, formatContractProblems } = require('./research-preflight');
+const { splitSummary } = require('./research-method');
 const { cpuSlots, MAX_CPU_SLOTS } = require('./training-slots');
 
 const MAX_LOCAL = MAX_CPU_SLOTS;
@@ -25,25 +27,40 @@ function capacity(machine, slots = 1, n = 2, cpus = os.cpus().length) {
   return Math.max(1, Math.min(n, room));
 }
 
-// Several runs, one per seed, read as one run that trained those seeds: one row per seed, and each metric as the mean over the
-// seeds that all report it (as readMetrics does for a script that trains several seeds itself).
-function merge(results) {
+// Each parallel worker is responsible for exactly its assigned seed. Never use the
+// assignment itself as evidence, or average away a failed control or a wrong budget.
+function merge(results, contract = {}, reject = null) {
   if (!results.length) throw new Error('没有跑完的种子');
-  const rows = new Map();
-  for (const { seed, data } of results) {
-    const own = data.seedRuns?.length ? data.seedRuns : [{ seed: Number.isSafeInteger(data.seed) ? data.seed : seed, metrics: data.metrics || {} }];
-    for (const row of own) if (Number.isSafeInteger(row.seed) && !rows.has(row.seed)) rows.set(row.seed, { seed: row.seed, metrics: { ...row.metrics } });
+  const accepted = [], seedRuns = [];
+  for (const item of results) {
+    const { seed, data } = item;
+    const row = data.seedRuns?.length ? data.seedRuns.find(x => x.seed === seed) : data;
+    const { issues } = validateMetricsContract({ ...data, metrics: row?.metrics },
+      { ...contract, expectedSeed: seed });
+    if (issues.length) {
+      if (!reject) throw new Error(formatContractProblems(issues));
+      reject(item, issues);
+      continue;
+    }
+    if (seedRuns.some(x => x.seed === seed)) throw new Error('重复的并行种子 ' + seed);
+    accepted.push(data);
+    seedRuns.push({ seed: row.seed, metrics: { ...row.metrics } });
   }
-  const seedRuns = [...rows.values()];
+  if (!accepted.length) return null;
+  const firstSeed = seedRuns[0].seed;
+  seedRuns.sort((a, b) => a.seed - b.seed);
   const metrics = {};
   for (const k of new Set(seedRuns.flatMap(x => Object.keys(x.metrics)))) {
     const values = seedRuns.map(x => x.metrics[k]).filter(Number.isFinite);
     if (values.length === seedRuns.length) metrics[k] = values.reduce((a, b) => a + b, 0) / values.length;
   }
-  const first = results[0].data;
-  const keep = ['curves', 'curveTimes', 'settings', 'labels', 'precision', 'mode', 'checkpoint', 'config', 'controls', 'splits'];
+  const first = accepted[0];
+  const controls = accepted.flatMap(d => d.controls || []);
+  const splits = splitSummary(accepted.map(d => d.splits));
+  const keep = ['curves', 'curveTimes', 'settings', 'labels', 'precision', 'mode', 'checkpoint', 'config'];
   return { ...Object.fromEntries(keep.filter(k => first[k] !== undefined).map(k => [k, first[k]])), curves: first.curves || {},
-    metrics, seed: seedRuns[0]?.seed ?? null, ...(seedRuns.length > 1 ? { seedRuns } : {}) };
+    ...(controls.length ? { controls } : {}), ...(splits ? { splits } : {}),
+    metrics, seed: firstSeed, ...(seedRuns.length > 1 ? { seedRuns } : {}) };
 }
 
 // The seeds this round still needs, after the run just measured.
