@@ -665,6 +665,10 @@
   narrow.addEventListener('change', () => { leftOver = false; buildingOver = false; renderSides(); if (leftShown()) loadProjects(); });
   middling.addEventListener('change', () => renderSides());
   document.querySelector('.shell > main').addEventListener('pointerdown', closeOver);
+  // the spine opened under the pointer: once something in it is chosen it folds back off the page, and opens again on the next visit
+  ui.sideLeft.addEventListener('click', e => { if (e.detail && e.target.closest('.project-open, .nav-item')) ui.sideLeft.classList.add('tucked'); });
+  ui.sideLeft.addEventListener('pointerleave', () => ui.sideLeft.classList.remove('tucked'));
+  ui.sideLeft.addEventListener('keydown', () => ui.sideLeft.classList.remove('tucked'));
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
   if (ui.buildingClose) ui.buildingClose.addEventListener('click', () => toggleBuilding(false));
@@ -8855,17 +8859,20 @@
     menu.append(el('span', 'hub-view-sep'));
     pick('hub-tab', '项目简报', hubTab === 'brief', '目标、约束和这个项目定下的事', () => { hubTab = 'brief'; hubError = ''; hubNote = ''; renderProjectHub(); }).dataset.tab = 'brief';
     // closing plays the menu out (shrinks back toward the word) before the choice redraws the room
+    // whether it is open is said at the click, not when the animation or the later toggle event is through: a redraw in between
+    // would bring the menu back the way it was (2026-12-22)
     function closeView(then) {
+      hubViewOpen = false;
       const a = window.Motion?.animate(menu, [{ opacity: 1, scale: 1 }, { opacity: 0, scale: .96, translate: '0 -3px' }], { duration: 'exit', easing: 'in' });
-      const done = () => { hubViewOpen = false; view.open = false; then?.(); };
+      const done = () => { view.open = false; then?.(); };
       if (a) a.finished.then(done, done); else done();
     }
-    summary.addEventListener('click', e => { if (view.open) { e.preventDefault(); closeView(); } });
+    summary.addEventListener('click', e => { if (view.open) { e.preventDefault(); closeView(); } else hubViewOpen = true; });
     view._close = closeView;   // a tap anywhere else closes it (one listener for the page, below)
     view.addEventListener('keydown', e => { if (e.key === 'Escape' && view.open) { e.stopPropagation(); closeView(); summary.focus(); } });
     // the room redraws often (new words, live progress): an open menu stays open across a redraw, without playing its entrance again
     if (hubViewOpen) { view.open = true; view.classList.add('kept'); }
-    view.addEventListener('toggle', () => { hubViewOpen = view.open; if (!view.open) view.classList.remove('kept'); });
+    view.addEventListener('toggle', () => { if (!view.open) view.classList.remove('kept'); });
     view.append(summary, menu);
     head.append(view);
     if (hubTab === 'brief') {
