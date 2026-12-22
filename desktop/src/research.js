@@ -2978,6 +2978,19 @@ class Research extends FloorRuns {
     await this.notes(state.request, r, state).catch(() => {});
   }
 
+  // 新资料跟进（research-horizon.js）发现可能被抢先：记在研究状态上，下一轮结束时 research-cycles.signal 据此请规划会审
+  flagScoop(request, item) {
+    const state = this.peek?.(request) || this.get(request);
+    if (!state || state.status === 'done' || state.scoop?.id === item.id) return false;
+    const clean = (v, n) => String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n);
+    state.scoop = { id: clean(item.id, 80), title: clean(item.title, 200), link: clean(item.link, 400), reason: clean(item.reason, 400), at: this.now(),
+      round: (state.rounds.at(-1)?.n ?? 0) };
+    this._log(state, { who: 'app', text: '新资料跟进：可能有人抢先做了相近的工作「' + state.scoop.title + '」，这一轮结束后请规划会审方向' });
+    this.save(state);
+    this.onEvent('research:changed', { request });
+    return true;
+  }
+
   async _considerPivot(state, signal) {
     if (!this.manager?.judgePivot) return false;
     const hit = direction.signal(state);
@@ -2986,6 +2999,7 @@ class Research extends FloorRuns {
     if (state.pivotLatch === latch) return false;
     state.pivotLatch = latch;
     const pivot = state.pivot = { id: crypto.randomUUID(), rule: hit.rule, words: hit.words, status: 'judging', verdict: null, review: null };
+    if (hit.rule === 'scooped' && state.scoop) state.scoop.handled = this.now();   // one review per finding
     delete state.pivotChoices;
     delete state.pivotAmendments;
     this.save(state);
