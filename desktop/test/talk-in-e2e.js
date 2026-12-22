@@ -40,6 +40,8 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     const page = await app.firstWindow(); page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(20000);
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
     await page.waitForFunction(async () => (await window.superAgent?.state())?.providers.some(p => p.id === 'claude' && p.ready));
+    // #nav-home and the input are in index.html itself, so they show before app.js has run: without its handlers a send is lost
+    await page.waitForLoadState('load');
     await page.locator('#nav-home').click();
     // the first page has to be drawn before a message is sent into it (CI once sent before #assistant-thread had its bubble)
     const homeReady = () => page.locator('#assistant-input').waitFor();
