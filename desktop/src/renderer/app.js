@@ -414,7 +414,7 @@
   function tellDesk() {
     if (!api.isleDesk) return;
     const c = (district.cards || []).find(x => settles(x) && !deskLater.has(x.id)) || null;
-    const view = { items: window.IsleFigure.pick(projectsCache).slice(0, 4), waits: district.items.length,
+    const view = { items: window.IsleFigure.urgent(projectsCache, state.project?.folder).slice(0, 4), waits: district.items.length,
       card: c && { id: c.id, question: c.question, where: c.where, projectName: c.projectName, why: c.why, recommended: c.recommended,
         options: c.options.map(o => ({ label: o.label, consequence: o.consequence })), live: c.kind === 'choose' ? liveOf(c.request) : null } };
     const sig = JSON.stringify(view);
