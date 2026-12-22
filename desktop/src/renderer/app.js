@@ -404,6 +404,45 @@
   const deskOn = $('desk-isle-on');
   api.isleDeskOn?.().then(on => { deskOn.checked = on !== false; }).catch(() => {});
   deskOn?.addEventListener('change', async () => { try { deskOn.checked = await api.isleDeskOn(deskOn.checked); } catch (error) { showToast(plainError(error)); } });
+  // 手机灵动岛 (pushward.js): a PushWard key in the keychain, then the switch; the key itself never comes back to this page
+  const pw = { on: $('pushward-on'), keyRow: $('pushward-key-row'), key: $('pushward-key'), actions: $('pushward-actions'), note: $('pushward-note') };
+  const pwTime = ms => new Date(ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  function pwShow(st, said = '') {
+    if (!pw.on || !st) return;
+    pw.on.checked = st.on === true;
+    pw.on.disabled = !st.hasKey;
+    pw.keyRow.hidden = st.hasKey;
+    pw.actions.hidden = !st.hasKey;
+    const lines = [];
+    if (said) lines.push(said);
+    if (!st.keychain && !st.hasKey) lines.push('这台电脑没有可用的系统钥匙串，没法安全保存 Key。');
+    else if (!st.hasKey) lines.push('在 iPhone 上装 PushWard（App Store 免费），打开后新建一个集成 Key（Integration key），复制过来贴上。任务名的头 40 个字和项目名会发到 PushWard。');
+    else if (st.badKey) lines.push('PushWard 不认这个 Key，请换一个。');
+    else {
+      lines.push('本月已推 ' + st.used + ' / ' + st.limit + ' 次' + (st.on ? '，正在亮着 ' + st.live + ' 条（最多 ' + st.maxLive + ' 条）' : '') + '。');
+      if (st.lastSentAt) lines.push('上次推送 ' + pwTime(st.lastSentAt) + '。');
+      if (st.pausedUntil) lines.push('暂停到 ' + pwTime(st.pausedUntil) + '。');
+    }
+    if (st.lastError?.text && !said) lines.push(st.lastError.text);
+    pw.note.textContent = lines.join(' ');
+  }
+  const pwRun = async (job, said) => { try { pwShow(await job(), said || ''); } catch (error) { pw.note.textContent = plainError(error); } };
+  if (pw.on && api.pushwardStatus) {
+    api.pushwardStatus().then(st => pwShow(st)).catch(() => {});
+    pw.on.addEventListener('change', () => pwRun(() => api.pushwardOn(pw.on.checked), pw.on.checked ? '已打开：任务换一段时会推到手机。' : '已关掉，手机上亮着的已经收掉。'));
+    $('pushward-save').addEventListener('click', async () => {
+      const key = pw.key.value; pw.key.value = '';
+      await pwRun(() => api.pushwardSetKey(key), 'Key 存好了。点「测试连接」看看，再打开上面的开关。');
+    });
+    pw.key.addEventListener('keydown', e => { if (e.key === 'Enter') $('pushward-save').click(); });
+    $('pushward-test').addEventListener('click', async () => {
+      pw.note.textContent = '正在连 PushWard……';
+      try { const st = await api.pushwardTest(); pwShow(st, '连上了。本月实时活动更新已用 ' + st.used + ' / ' + st.limit + ' 次。'); } catch (error) { pw.note.textContent = plainError(error); }
+    });
+    $('pushward-demo').addEventListener('click', () => pwRun(() => api.pushwardDemo(), '发了一条试的，看看手机灵动岛；20 秒后自动收掉（占 2 次）。'));
+    $('pushward-change').addEventListener('click', () => { pw.keyRow.hidden = false; pw.key.focus(); });
+    $('pushward-remove').addEventListener('click', () => pwRun(() => api.pushwardRemoveKey(), 'Key 删掉了，推送也关了。'));
+  }
   const shareAuto = $('share-auto-on');
   api.shareAuto?.().then(on => { shareAuto.checked = on === true; }).catch(() => {});
   api.onShareAuto?.(on => { shareAuto.checked = on === true; });

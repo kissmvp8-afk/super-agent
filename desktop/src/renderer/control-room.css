@@ -192,3 +192,9 @@
 /* while the page is open the left panel points at 设置, not at where you came from */
 .side-left:has(#settings-button.on) :is(#nav-home.on, .project-row.on) { background: none; }
 .side-left:has(#settings-button.on) #nav-home.on::before { opacity: 0; }
+
+/* 手机灵动岛 (pushward.js): the switch, then the key or what to do with the saved one */
+#pushward-step .key-row[hidden], #pushward-step .pushward-actions[hidden] { display: none; }
+#pushward-step .pushward-actions { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; font-size: var(--fs-s); }
+#pushward-step #pushward-note { margin: 6px 0 0; font-size: var(--fs-xs); line-height: 1.7; }
+#pushward-step #pushward-note:empty { display: none; }
