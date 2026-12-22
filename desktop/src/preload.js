@@ -271,6 +271,11 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onLaunchChanged: callback => ipcRenderer.on('launch:changed', (_event, message) => callback(message)),
   onPreviewChanged: callback => ipcRenderer.on('preview:changed', (_event, message) => callback(message)),
   onArenaChanged: callback => ipcRenderer.on('arena:changed', (_event, message) => callback(message)),
+  // 灵动岛 on the desktop (desk-isle.js): what it draws, what was tapped on it and how that went, and whether it comes out at all
+  isleDesk: view => ipcRenderer.invoke('isle:desk', view),
+  onIsleAct: cb => ipcRenderer.on('isle:act', (_event, message) => cb(message)),
+  isleActed: (token, answer) => ipcRenderer.invoke('isle:acted', Number(token), answer),
+  isleDeskOn: on => ipcRenderer.invoke('isle:desk-on', typeof on === 'boolean' ? on : null),
   onNotifyOpen: callback => ipcRenderer.on('notify:open', (_event, message) => callback(message)),
   ideaCard: (action, scope, ref, options) => ipcRenderer.invoke('ideas:card', action, scope, ref, options),
   askAssistant: (text, folder, history, ref = null, files = null) => ipcRenderer.invoke('assistant:ask', String(text), typeof folder === 'string' ? folder : null,
@@ -314,5 +319,6 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   checkAppUpdate: force => ipcRenderer.invoke('app-update:check', force === true),
   downloadAppUpdate: () => ipcRenderer.invoke('app-update:download'),
   openReleasePage: () => ipcRenderer.invoke('app-update:open-release'),
+  onPhonePaired: callback => ipcRenderer.on('phone:paired', (_event, name) => callback(String(name))),
   onAppUpdate: callback => ipcRenderer.on('app-update:changed', (_event, view) => callback(view)),
 }));

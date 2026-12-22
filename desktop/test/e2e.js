@@ -1302,11 +1302,11 @@ read answer
       'dismissFloorRelay', 'dismissHabit', 'districtName', 'downloadAppUpdate', 'editOutline', 'expertOffice', 'exportDiagnostics', 'exportRole',
       'fastStart', 'fetchModel', 'fieldVerdict', 'floorDocument', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver',
       'githubFeedback', 'githubMerge', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubReturnFeedback', 'githubTake',
-      'githubView', 'ideaCard', 'importFloorMaterial', 'importTeam', 'input', 'keepRule', 'launchFinished', 'launchSuggestions', 'liftThrottle',
+      'githubView', 'ideaCard', 'importFloorMaterial', 'importTeam', 'input', 'isleActed', 'isleDesk', 'isleDeskOn', 'keepRule', 'launchFinished', 'launchSuggestions', 'liftThrottle',
       'listAttachments', 'listFinished', 'listFloors', 'listMachines', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'machinePower',
       'machineReleaseCheck', 'machineSlots', 'moveToFloor', 'onAiNotice', 'onAppUpdate', 'onAsks', 'onArenaChanged', 'onAssistantDoing', 'onBoardChanged', 'onBudgetChanged',
       'onBudgetWarning', 'onCleaningChanged', 'onCoordinatorChanged', 'onCoordinatorDoing', 'onDiagnosticsNotice', 'onDistrictName',
-      'onFloorsChanged', 'onLaunchChanged', 'onMemoryLearned', 'onNotifyOpen', 'onOpenHelpers', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
+      'onFloorsChanged', 'onIsleAct', 'onLaunchChanged', 'onMemoryLearned', 'onNotifyOpen', 'onOpenHelpers', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhonePaired', 'onPhoneRemote',
       'onPlannerProgress', 'onPreviewChanged', 'onProvidersBroken', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit',
       'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openPatrolDisk',
       'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
@@ -1491,7 +1491,7 @@ read answer
     // No call returns a key: the full state the page can see carries none.
     assert.ok(!JSON.stringify(await page.evaluate(() => window.superAgent.state())).includes('sk-e2e'));
     await page.evaluate(() => { location.href = 'https://example.com'; });
-    const url = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.executeJavaScript('location.href'));
+    const url = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/renderer/index.html')).webContents.executeJavaScript('location.href'));
     assert.ok(url.startsWith('file://') && url.endsWith('/renderer/index.html'), url);
     // After "我已登录好了" the terminal is gone from the screen.
     assert.equal(await page.locator('#terminal-box').isVisible(), false);

@@ -577,12 +577,13 @@ class PhoneLink {
   // Optional actions: listMessages(folder) (the project coordinator's conversation), setHandsOff(level), shots(request) /
   //   shot(request, module, which) (the trial run's pictures), muted(folder) (免打扰: no notifications for that project).
   // push: a Push (push.js) or a fake for tests; made on first use otherwise.
-  constructor({ dataDir, actions, allowStart = true, now = () => Date.now(), interfaces, push = null } = {}) {
+  constructor({ dataDir, actions, allowStart = true, now = () => Date.now(), interfaces, push = null, onPaired = null } = {}) {
     if (!dataDir || !actions) throw new Error('dataDir and actions are required');
     this.dataDir = dataDir;
     this.file = path.join(dataDir, 'phones.json');
     this.stateFile = path.join(dataDir, 'phone-state.json');
     this.actions = actions;
+    this.onPaired = onPaired;       // (name): a phone just scanned its way in
     this.allowStart = allowStart === true;
     this.now = now;
     this.interfaces = interfaces;
@@ -1019,6 +1020,7 @@ class PhoneLink {
     const phone = { id: token(9), name, hash: sha(secret), pairedAt: this.now() };
     this.phones = [...this.phones, phone].slice(-MAX_PHONES);
     this._save();
+    try { this.onPaired?.(name); } catch { /* only words on the computer's screen */ }
     return { token: secret, phone: phone.id, name };
   }
 

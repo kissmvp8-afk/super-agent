@@ -8,7 +8,7 @@ const { writeStateJson } = require('./state-json');
 // Sign-ins stay with each vendor's program; API keys stay in the system keychain (secrets.js) and only ever go into the environment
 // of the one program that needs them. No key is ever returned to the page.
 
-const { app, BaseWindow, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, net, nativeImage, powerMonitor, powerSaveBlocker, safeStorage, session, shell, WebContentsView } = require('electron');
+const { app, BaseWindow, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, net, nativeImage, powerMonitor, powerSaveBlocker, safeStorage, screen, session, shell, WebContentsView } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -227,6 +227,7 @@ async function publicGitHub(endpoint) {
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
 let libraryTexts = null;        // its full texts kept here, for every AI step to look in first (library-texts.js)
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
+let deskIsle = null;            // 灵动岛 on the desktop while the person is in another program (desk-isle.js)
 let memoryPage = null;          // the Memory page: what is kept, forgetting it, and saying it once when something new is (memory-page.js)
 let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
 let projectStore = null;        // 持续项目总管、常驻简报、有上限项目记忆与协作节奏 (project-store.js)
@@ -2448,7 +2449,7 @@ function registerActions() {
       }
     },
   };
-  phone = new PhoneLink({ dataDir: app.getPath('userData'), actions: phoneActions });
+  phone = new PhoneLink({ dataDir: app.getPath('userData'), actions: phoneActions, onPaired: name => send('phone:paired', String(name)) });
   tailnet = new Tailnet({
     dir: path.join(app.getPath('userData'), 'tailnet'),
     onChange: st => {
@@ -5313,6 +5314,7 @@ function createWindow() {
   window.webContents.on('input-event', (_event, input) => { if (/^(mouse(Down|Up)|rawKeyDown|keyDown|keyUp|char|touch(Start|End)|gestureTap)$/.test(input?.type || '')) chatAsk.input(); });
   window.webContents.on('did-start-navigation', (_e, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) chatAsk.ready(null); });
   window.on('closed', () => chatAsk.cancelAll());
+  deskIsle?.watch(window);
   window.on('blur', () => { if (awaySince === null) awaySince = Date.now(); });
   window.on('focus', () => welcomeBack());
   window.loadFile(PAGE);
@@ -5639,6 +5641,7 @@ app.whenReady().then(async () => {
     shell,
     downloadsDir: () => app.getPath('downloads'),
   });
+  deskIsle = require('./desk-isle').register({ handle, send, getWindow: () => window, settings, electron: { BrowserWindow, ipcMain, screen } });
   createWindow();
   budget.update();
   resumeWork();

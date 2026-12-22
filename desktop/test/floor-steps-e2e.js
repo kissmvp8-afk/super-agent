@@ -289,7 +289,7 @@ async function main() {
       new MutationObserver(() => { window.saidMost = Math.max(window.saidMost, count()); }).observe(hub, { childList: true, subtree: true });
     });
     await app.evaluate(({ BrowserWindow }, folder) => {
-      const w = BrowserWindow.getAllWindows()[0];
+      const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/renderer/index.html'));
       globalThis.readAgain = setInterval(() => w.webContents.send('coordinator:changed', { folder }), 15);
     }, project);
     await ways.first().click();

@@ -1,0 +1,92 @@
+'use strict';
+// 灵动岛跟到桌面顶上 in the real app (desk-isle.js): it comes out when the window is not in front and something is going on, an option
+// tapped there is answered by the app's own page, and it goes away when the window is back, when the person turns it off and when
+// the app closes. SUPER_AGENT_DESK_SHOTS=<dir> also saves screenshots.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { _electron } = require('playwright/test');
+const { Settings } = require('../src/settings');
+const DESKTOP = path.resolve(__dirname, '..');
+
+const curve = { kind: 'curve', points: [.82, .79, .66, .58], target: .5, unit: 'm', label: '刹车距离' };
+const cells = { kind: 'cells', done: 3, total: 9, doing: 1 };
+const work = { items: [{ id: 'a', project: 'tita 刹车论文', floorName: '研究层', level: 2, live: curve }, { id: 'b', project: '记账小程序', floorName: '开发层', level: 1, live: cells }], waits: 0, card: null };
+const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2F 研究层 · 第 3 轮', projectName: 'tita 刹车论文', why: '审稿人多半会问换个速度稳不稳', recommended: 0, live: curve,
+  options: [{ label: '补跑 2 m/s 对照', consequence: '约 20 分钟，结论更站得住' }, { label: '直接上 MPC', consequence: '那条线已经在跑，合并结论' }, { label: '到这里为止', consequence: '把 0.54 交给写作层' }] };
+
+(async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desk-isle-e2e-'));
+  const bin = path.join(root, 'bin'), home = path.join(root, 'home'), data = path.join(root, 'data'), project = path.join(root, '记账小工具');
+  for (const dir of [bin, home, data, project]) fs.mkdirSync(dir);
+  fs.symlinkSync(execFileSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim(), path.join(bin, 'python3'));
+  fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
+  new Settings(path.join(data, 'settings.json')).setProject(project);
+  const app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', DESKTOP], cwd: DESKTOP,
+    env: { PATH: [bin, path.dirname(process.execPath), '/usr/local/bin', '/usr/bin', '/bin'].join(path.delimiter), HOME: home, SHELL: '/bin/sh', LANG: 'C.UTF-8',
+      SUPER_AGENT_USER_DATA: data, SUPER_AGENT_OFFLINE: '1', NPM_CONFIG_OFFLINE: 'true', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '' } });
+  const errors = [], shots = process.env.SUPER_AGENT_DESK_SHOTS;
+  // the window goes behind another program and comes back, as the system would say it
+  const main = event => app.evaluate(({ BrowserWindow }, event) => BrowserWindow.getAllWindows().find(w => /renderer\/index\.html$/.test(w.webContents.getURL())).emit(event), event);
+  const deskState = () => app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows().find(w => /desk-isle\.html$/.test(w.webContents.getURL()));
+    return w ? { visible: w.isVisible(), focusable: w.isFocusable(), top: w.isAlwaysOnTop(), bounds: w.getBounds() } : null;
+  });
+  const until = async (test, what) => { for (let i = 0; i < 80; i++) { const v = await deskState(); if (test(v)) return v; await new Promise(r => setTimeout(r, 100)); } throw new Error(what + '：' + JSON.stringify(await deskState())); };
+  try {
+    const page = await app.firstWindow();
+    page.on('pageerror', e => errors.push(e.message));
+    page.setDefaultTimeout(20000);
+    await page.waitForFunction(() => window.Isle && document.getElementById('desk-isle-on').checked);
+    await page.waitForTimeout(800);
+    const tell = view => page.evaluate(v => window.superAgent.isleDesk(v), view);
+
+    // nothing going on: nothing on the desktop
+    await main('blur');
+    await page.waitForTimeout(1200);
+    assert.ok(!(await deskState())?.visible, 'an idle app leaves the desktop alone');
+    // work going on
+    const opened = app.waitForEvent('window');
+    await tell(work);
+    const desk = await opened;
+    desk.on('pageerror', e => errors.push('desk: ' + e.message));
+    const small = await until(s => s?.visible, '桌面上应当出现');
+    assert.equal(small.focusable, false, 'it never takes the keyboard from the program in front');
+    assert.equal(small.top, true);
+    await desk.locator('.isle-live .k-curve').waitFor();
+    assert.match(await desk.locator('.isle-live').innerText(), /0\.58/);
+    assert.equal(await desk.locator('.isle-more').isVisible(), true, 'the second piece of work is a drop beside it');
+    assert.equal(await desk.evaluate(() => typeof window.superAgent), 'undefined', "the app's own API is not there");
+    if (shots) { fs.mkdirSync(shots, { recursive: true }); await desk.waitForTimeout(900); await desk.screenshot({ path: path.join(shots, 'desk-live.png'), omitBackground: true }); }
+
+    // something to decide: it grows into the card; an option that is gone says so, 稍后 folds it
+    await tell({ ...work, waits: 1, card });
+    await desk.locator('.isle-opt').first().waitFor();
+    await until(s => s.bounds.height > small.bounds.height, '窗口应当先长高');
+    await desk.waitForTimeout(900);
+    if (shots) await desk.screenshot({ path: path.join(shots, 'desk-ask.png'), omitBackground: true });
+    const box = await desk.locator('#isle-ask').boundingBox(), size = await desk.evaluate(() => [innerWidth, innerHeight]);
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= size[0] && box.y + box.height <= size[1], 'the whole card is inside its window');
+    await desk.locator('.isle-opt').first().click();
+    await desk.locator('.isle-card-error', { hasText: '已经变了' }).waitFor();
+    await desk.locator('.isle-later').click();
+    await until(s => s.bounds.height === small.bounds.height, '收起后窗口也收回去');
+    assert.match(await desk.locator('#attention-button').innerText(), /待你处理 1/);
+
+    // back in the app, or turned off in the settings: gone
+    await main('focus');
+    await until(s => !s?.visible, '回到软件就收起');
+    await main('blur');
+    await until(s => s?.visible, '又切走就再出来');
+    assert.equal(await page.evaluate(() => window.superAgent.isleDeskOn(false)), false);
+    await until(s => !s?.visible, '关掉就不出来');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8')).deskIsle, false, 'and it stays off');
+    assert.deepEqual(errors, []);
+    console.log('desk-isle e2e ok');
+  } finally {
+    await app.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+})().catch(error => { console.error(error); process.exit(1); });

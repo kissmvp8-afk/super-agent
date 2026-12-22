@@ -1,0 +1,123 @@
+'use strict';
+// 灵动岛（2026-12-22）：微缩实况的数从哪来、画哪几件、下一轮的选项怎么进卡片、桌面上那颗什么时候出来。
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const { pathToFileURL } = require('node:url');
+const { roomLive, forkOf } = require('../src/isle-live');
+const figure = require('../src/renderer/isle-figure');
+const deskIsle = require('../src/desk-isle');
+const { Settings } = require('../src/settings');
+
+test('each kind of floor gives the numbers of its own small figure', () => {
+  assert.deepEqual(roomLive({ template: 'build', view: { total: 9, done: 3, workerSteps: [{ module: 3 }, { module: 3 }, { module: 4 }] } }), { kind: 'cells', done: 3, total: 9, doing: 2 });
+  assert.equal(roomLive({ template: 'build', view: { total: 0 } }), null, 'no outline yet: nothing to draw');
+  assert.deepEqual(roomLive({ template: 'writing', document: { status: 'running', paper: { index: 1, sections: [{ body: 'x' }, { body: 'y' }, {}] } } }), { kind: 'bars', parts: [1, .5, 0] });
+  const training = roomLive({ template: 'research', research: { rounds: [{ n: 1, step: 'run', run: { live: { series: { return: [[1, 10], [2, 20], [3, 40], [4, 80]] } } } }] } });
+  assert.deepEqual([training.kind, training.points, training.target], ['curve', [10, 20, 40, 80], null]);
+  assert.equal(roomLive({ template: 'research', research: { rounds: [] } }), null);
+});
+
+test('the capsule draws what is not in front of the person, other projects first, and long series are thinned', () => {
+  const live = { kind: 'cells', done: 1, total: 2, doing: 1 }, floor = rooms => ({ floors: [{ id: 'f', level: 1, name: '开发层', rooms }] });
+  const projects = [{ folder: '/a', name: 'A', current: true, brief: floor([{ id: 'a1', running: true, live }]) }, { folder: '/b', name: 'B', brief: floor([{ id: 'b1', running: true, live }, { id: 'b2', running: false, live }, { id: 'b3', running: true, live: null }]) },
+    { folder: '/c', name: 'C', archived: true, brief: floor([{ id: 'c1', running: true, live }]) }];
+  assert.deepEqual(figure.pick(projects).map(i => i.id), ['b1', 'a1']);
+  assert.deepEqual(figure.pick(projects, { shown: '/a' }).map(i => i.id), ['b1']);
+  const thin = figure.thin(Array.from({ length: 500 }, (_, i) => i));
+  assert.deepEqual([thin.length, thin[0], thin.at(-1)], [24, 0, 499]);
+  assert.deepEqual(figure.number({ kind: 'bars', parts: [1, .5, 0, 0] }), { n: '38', unit: '%' });
+});
+
+test('the ways on after a round are the options its conclusion wrote, only once it is decided', () => {
+  const conclusion = { recommended: 1, options: [{ title: '补跑对照', what: '约 20 分钟' }, { title: '到这里为止', what: '交给写作层', stop: true }] };
+  assert.deepEqual(forkOf({ rounds: [{ step: 'decided', conclusion }] }), { recommended: 1, options: [{ title: '补跑对照', what: '约 20 分钟', stop: false }, { title: '到这里为止', what: '交给写作层', stop: true }] });
+  assert.equal(forkOf({ rounds: [{ step: 'analyze', conclusion }] }), null);
+});
+
+test('the desktop capsule is on until the person turns it off, and that is remembered', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'isle-')), file = path.join(dir, 'settings.json');
+  try {
+    assert.equal(new Settings(file).deskIsle, true);
+    new Settings(file).setDeskIsle(false);
+    assert.equal(new Settings(file).deskIsle, false);
+    new Settings(file).setDeskIsle(true);
+    assert.equal(new Settings(file).deskIsle, true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+const PAGE = pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'desk-isle.html')).href;
+function setup() {
+  const app = new Map(), page = new Map(), sent = [], made = [];
+  class Win extends EventEmitter {
+    constructor(options) { super(); this.options = options; this.shown = false; this.gone = false; this.bounds = null; this.told = []; this.webContents = { send: (c, v) => this.told.push([c, v]) }; made.push(this); }
+    setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} setIgnoreMouseEvents() {} loadFile() {}
+    setBounds(b) { this.bounds = b; } showInactive() { this.shown = true; } hide() { this.shown = false; } isVisible() { return this.shown; }
+    isDestroyed() { return this.gone; } destroy() { this.gone = true; this.emit('closed'); }
+    isMinimized() { return false; } show() { this.front = true; } focus() { this.front = true; } getBounds() { return { x: 0, y: 0, width: 100, height: 100 }; }
+  }
+  const main = new Win({}); made.length = 0;
+  const settings = { deskIsle: true, setDeskIsle(v) { this.deskIsle = v; } };
+  const desk = deskIsle.register({ handle: (c, fn) => app.set(c, fn), send: (c, m) => sent.push([c, m]), getWindow: () => main, settings,
+    electron: { BrowserWindow: Win, ipcMain: { handle: (c, fn) => page.set(c, fn) }, screen: { getDisplayMatching: () => ({ workArea: { x: 100, y: 25, width: 1000, height: 800 } }) } } });
+  desk.watch(main);
+  const from = (c, ...args) => page.get(c)({ sender: made[0].webContents, senderFrame: { url: PAGE } }, ...args);
+  return { app, page, sent, made, main, settings, from };
+}
+const view = { items: [{ id: 'a', project: 'A', floorName: '开发层', level: 1, live: { kind: 'cells', done: 1, total: 2, doing: 1 } }], waits: 0, card: null };
+
+test('the desktop capsule comes out only while the window is behind and something is going on', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = setup();
+  s.main.emit('blur'); t.mock.timers.tick(1000);
+  assert.equal(s.made.length, 0, 'nothing going on');
+  s.app.get('isle:desk')(view);
+  assert.equal(s.made.length, 1);
+  assert.equal(s.made[0].options.focusable, false);
+  s.from('desk-isle:ready');
+  assert.equal(s.made[0].shown, true);
+  assert.deepEqual([s.made[0].bounds.x + s.made[0].bounds.width / 2, s.made[0].bounds.y > 25], [600, true], 'top centre of that screen');
+  s.main.emit('focus');
+  assert.equal(s.made[0].shown, false);
+  s.main.emit('blur'); t.mock.timers.tick(100); s.main.emit('focus'); t.mock.timers.tick(5000);
+  assert.equal(s.made[0].shown, false, 'passing by another window does not bring it out');
+  s.main.emit('blur'); t.mock.timers.tick(1000);
+  assert.equal(s.made[0].shown, true);
+  s.app.get('isle:desk-on')(false);
+  assert.equal(s.made[0].shown, false);
+  s.main.emit('closed');
+  assert.equal(s.made[0].gone, true, 'it never keeps the app open');
+});
+
+test('a tap on it is carried out by the app\'s own page; nobody else may ask', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = setup();
+  s.main.emit('blur'); t.mock.timers.tick(1000); s.app.get('isle:desk')(view); s.from('desk-isle:ready');
+  assert.throws(() => s.page.get('desk-isle:act')({ sender: {}, senderFrame: { url: PAGE } }, 'open'), /refused/);
+  assert.throws(() => s.page.get('desk-isle:act')({ sender: s.made[0].webContents, senderFrame: { url: 'https://example.com' } }, 'open'), /refused/);
+  await assert.rejects(async () => s.from('desk-isle:act', 'pay', 'x', 0), /refused/);
+  const picked = s.from('desk-isle:act', 'pick', 'k1', 1);
+  const [channel, message] = s.sent.at(-1);
+  assert.deepEqual([channel, message.act, message.id, message.option], ['isle:act', 'pick', 'k1', 1]);
+  s.app.get('isle:acted')(message.token, { how: 'done' });
+  assert.equal((await picked).how, 'done');
+  assert.equal(s.main.front, undefined, 'settled on the spot: the app stays behind');
+  const why = s.from('desk-isle:act', 'pick', 'k1', 2);
+  s.app.get('isle:acted')(s.sent.at(-1)[1].token, { how: 'reason' });
+  await why;
+  assert.equal(s.main.front, true, 'it needs a sentence: the app comes forward');
+  const lost = s.from('desk-isle:act', 'pick', 'k1', 1);
+  t.mock.timers.tick(60000);
+  assert.equal((await lost).how, 'error');
+});
+
+test('only what the capsule draws goes over to the desktop page', () => {
+  const v = deskIsle.clean({ items: [{ id: 'a', folder: '/secret', live: { kind: 'cells' } }, { id: 'b', live: { kind: 'html' } }], waits: 'x', card: { id: 'k', question: 'q', options: [{ label: 'l', consequence: 'c', act: { do: 'answer' } }] } });
+  assert.equal(v.items.length, 1);
+  assert.equal('folder' in v.items[0], false);
+  assert.deepEqual(v.card.options, [{ label: 'l', consequence: 'c' }]);
+  assert.equal(v.waits, 0);
+});

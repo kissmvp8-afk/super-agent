@@ -51,7 +51,6 @@
     attentionButton: $('attention-button'), attentionPop: $('attention-pop'), attentionSub: $('attention-sub'), attentionList: $('attention-list'),
     autopilotButton: $('autopilot-button'), handsMenu: $('hands-menu'), handsLabel: $('hands-label'),
     paletteButton: $('palette-button'), palette: $('palette'), paletteInput: $('palette-input'), paletteClose: $('palette-close'), paletteList: $('palette-list'),
-    toast: $('toast'),
   };
   // The projects panel on the left and the building architecture panel on the right can both fold away (remembered locally).
   const remembered = (key, fallback) => { try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; } };
@@ -103,6 +102,7 @@
   async function decideOnBoard(it, value) {
       try {
         if (it.kind === 'pivot') await api.researchPivot({ project: it.project, request: it.request, pivot: it.pivot, approve: value });
+        else if (it.kind === 'choose') { if (value.end) await api.researchEnd(it.request); else await api.researchChoose(it.request, value.pick); }
         else if (it.kind === 'field-verdict') await api.fieldVerdict({ project: it.project, request: it.request, ...(it.requests ? { requests: it.requests } : {}), go: value });
         else if (it.kind === 'expert-draft') await api.experts(value ? 'keep' : 'discard', { id: it.draft });
         else if (it.kind === 'patrol' && value === 'stop' && it.request) await api.researchStop(it.request);
@@ -173,7 +173,6 @@
   let workLogRaf = 0;
   let outlineLogRaf = 0;
   const autopilotNotice = new Map();   // request id -> plain summary of what autopilot auto-polished
-  let toastTimer = null;
 
   const show = (el, yes) => { el.hidden = !yes; };
   // ---- the building (floors.js) and research floors (research.js) -----------------------------------------------------------
@@ -202,11 +201,7 @@
     node.addEventListener('transitionend', onEnd);
   });
   function showToast(message) {
-    if (!ui.toast || !message) return;
-    clearTimeout(toastTimer);
-    ui.toast.textContent = message;
-    ui.toast.hidden = false;
-    toastTimer = setTimeout(() => { ui.toast.hidden = true; }, 2600);
+    window.Isle.say($('isle'), message);   // everything the app says is said by the island (2026-12-22), one at a time
   }
   // Enter sends, Shift+Enter is a new line. While an input method (拼音、日文…) is still composing, Enter only commits the
   // characters: isComposing covers most cases, keyCode 229 covers WebKit/Chromium on macOS, where the committing Enter's keydown
@@ -308,62 +303,133 @@
     show(ui.connectHint, Boolean(state.project) && !state.providers.some(p => p.chosen && p.ready));
     renderAttention();
   }
-  // 灵动岛 (isle.js): the capsule shows when one of its parts does. 「正在做」 counts every project, not only the one open now
-  // (2026-12-13); opened, the sheet lists what waits for you, what is being worked on anywhere, and every project with where it stands.
-  // The open project's build work comes from state.working (live); the rest from each project's brief (projects:list), refreshed
-  // whenever the projects are read again.
-  function isleWorking() {
-    const here = state.project?.folder || null;
-    const rows = [], seen = new Set();
-    for (const a of state.working || []) {
+  // 灵动岛 (isle.js, isle-figure.js): the capsule draws the work that is going on and not already drawn in front of the person; opened,
+  // the sheet lists what waits for them and every project with where it stands.
+  function isleStopping() {
+    return (state.working || []).filter(a => a.stopping).map(a => {
       const item = requestsById.get(a.request);
-      seen.add(a.request);
-      rows.push({ label: item ? item.text.slice(0, 30) : '一条需求', project: state.project?.name || '', mine: true,
-        sub: (state.project ? state.project.name + ' · ' : '') + (a.stopping ? '做完这一步就停' : '正在做'), stopping: Boolean(a.stopping),
-        onOpen: () => { closeAttention(); if (item) openOutline(item); } });
-    }
-    for (const p of projectsCache) {
-      if (p.archived || p.error) continue;
-      for (const f of p.brief?.floors || []) for (const r of f.rooms || []) {
-        // the open project's build work is state.working (live), so its brief (read a while ago) does not repeat or outlive it
-        if (!r.running || seen.has(r.id) || (p.folder === here && !['survey', 'writing', 'research'].includes(f.template))) continue;
-        seen.add(r.id);
-        const floor = (f.level ? f.level + 'F ' : '') + f.name;
-        rows.push({ label: String(r.text || '一条需求').slice(0, 30), project: p.name, mine: p.folder === here,
-          sub: p.name + ' · ' + floor + (r.words && r.words !== '已交付' ? ' · ' + String(r.words).slice(0, 24) : ' · 正在做'),
-          onOpen: () => { closeAttention(); goTo(p.folder, null, f.id); } });
-      }
-    }
-    return rows.sort((a, b) => Number(b.mine) - Number(a.mine));   // the open project's first
+      return { label: item ? item.text.slice(0, 30) : '一条需求', sub: state.project?.name || '', stopping: true,
+        onOpen: () => { closeAttention(); if (item) openOutline(item); } };
+    });
   }
   function isleProjects() {
     const here = state.project?.folder || null;
     const order = { ask: 0, work: 1, todo: 2, done: 3, idle: 4 };
     return projectsCache.filter(p => !p.archived).map(p => {
-      const st = projectStanding(p);
-      const route = p.brief?.floors?.length ? projectRoute(p) : null;
-      const working = p.brief?.working || 0;
+      const st = projectStanding(p), route = p.brief?.floors?.length ? projectRoute(p) : null, working = p.brief?.working || 0;
+      const rooms = (p.brief?.floors || []).flatMap(f => (f.rooms || []).filter(r => r.live).map(r => ({ f, r })));
+      const best = rooms.find(x => x.r.running) || rooms[0];
+      const at = best?.f || (p.brief?.floors || []).find(f => f.name && route?.where.startsWith(f.name));
       return { label: p.name, kind: st.kind, here: p.folder === here, rank: order[st.kind] ?? 5,
-        sub: route?.where || st.words, tail: st.waits ? '等你 ' + st.waits : working ? working + ' 件在做' : st.kind === 'done' ? '做完了' : '',
+        sub: [route?.where || st.words, st.kind === 'work' && projectEta(p)?.text].filter(Boolean).join(' · '),
+        share: st.kind === 'done' ? 1 : route?.progress || 0, floor: at?.level ? at.level + 'F' : '', live: best?.r.live || null,
+        tail: st.waits ? '等你 ' + st.waits : working > 1 ? working + ' 件' : '',
         onOpen: () => { closeAttention(); if (p.folder !== here || atHome) goTo(p.folder); } };
     }).sort((a, b) => a.rank - b.rank || Number(b.here) - Number(a.here)).slice(0, 12);
   }
   function renderIsle() {
     const root = $('isle');
     if (!root || !window.Isle) return;
-    const rows = isleWorking();
-    // 2026-12-17: the capsule no longer says 「正在做…」 — the left panel and the skyline already show who is at work. It speaks up only
-    // for 「做完这一步就停」, which is the one thing about running work that is not on screen anywhere else.
-    const stopping = rows.filter(r => r.stopping);
+    // 2026-12-17: the capsule does not say 「正在做…」 in words — the left panel and the skyline already show who is at work.
+    const stopping = isleStopping();
     show(ui.working, stopping.length > 0);
     if (stopping.length) {
       ui.working.textContent = stopping.length === 1 ? '做完这一步就停：' + stopping[0].label.slice(0, 16) : stopping.length + ' 件做完这一步就停';
-      ui.working.title = stopping.map(r => r.label + '（' + r.sub + '）').join('\n');
+      ui.working.title = stopping.map(r => r.label + (r.sub ? '（' + r.sub + '）' : '')).join('\n');
     }
-    window.Isle.working($('isle-working'), rows);
-    window.Isle.projects($('isle-projects'), projectsCache.length > 1 ? isleProjects() : []);
+    // the open project's own work is drawn beside the chat, on its request page or on its experiment page
+    const drawn = !atHome && state.project && (stageOn || current) ? state.project.folder : null;
+    window.Isle.show(root, window.IsleFigure.pick(projectsCache, { shown: drawn }));
+    window.Isle.working($('isle-working'), stopping);
+    window.Isle.projects($('isle-projects'), projectsCache.length ? isleProjects() : []);
     window.Isle.sync(root);
+    tellDesk();
   }
+
+  // 等你定 (2026-12-22): the capsule grows into the card of one thing that waits, and one tap settles it. Only what a tap can settle
+  // here: starting work, putting it in the project, paying and the red lines keep their own confirmation (chat-ask.js).
+  let isleAsk = null, isleAskTimer = 0;
+  const settles = c => Boolean(c && c.options.length > 1 && c.options.some(o => o.act && o.act.do !== 'open'));
+  const isleCard = id => (district.cards || []).find(c => c.id === id && settles(c)) || null;
+  const liveOf = request => { for (const p of projectsCache) for (const f of p.brief?.floors || []) for (const r of f.rooms || []) if (r.id === request) return r.live || null; return null; };
+  function closeIsleAsk() {
+    clearTimeout(isleAskTimer);
+    if (!isleAsk) return;
+    isleAsk = null;
+    glide($('isle-ask'), false);
+    window.Isle.closeAsk($('isle'));
+  }
+  async function pickCard(c, i) {
+    const how = await decideHome(c, i);
+    if (how === 'reason') {   // not the recommended one: it asks why, in its own place
+      const live = district.items.find(x => x.id === c.id);
+      if (live) await openAttention(live); else if (c.request) openById(c.request);
+    }
+    return how;
+  }
+  function openIsleAsk(c, { brief = false } = {}) {
+    closeAttention();
+    isleAsk = c.id;
+    const box = $('isle-ask'), it = district.items.find(x => x.id === c.id);
+    box.replaceChildren(window.Isle.askCard(c, { live: c.kind === 'choose' ? liveOf(c.request) : null,
+      onLater: () => { markSeen([c.id]); closeIsleAsk(); },
+      onOpen: it ? () => { markSeen([c.id]); closeIsleAsk(); openAttention(it); } : null,
+      onPick: async i => {
+        clearTimeout(isleAskTimer);
+        const how = await pickCard(c, i);
+        closeIsleAsk();
+        if (how === 'done') window.Isle.say($('isle'), { text: c.options[i].label, tone: 'ok' });
+        return how;
+      } }));
+    window.Isle.sync($('isle'));
+    window.Isle.openAsk($('isle'));
+    glide(box, true);
+    // it came by itself: it folds back when nobody turns to it, and 待你处理 keeps it
+    const fold = () => { isleAskTimer = setTimeout(() => (box.matches(':hover, :focus-within') ? fold() : closeIsleAsk()), 14000); };
+    clearTimeout(isleAskTimer);
+    if (brief) fold();
+  }
+  document.addEventListener('pointerdown', event => { if (isleAsk && !event.target.closest('#isle-ask')) closeIsleAsk(); });
+  // Something new waits: another project's opens as a card at once; the one in front of the person already shows its own card
+  // (the home deck, the chat room), so the capsule only says it.
+  function isleNews(it) {
+    const c = isleCard(it.id), inView = atHome || it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
+    if (c && !inView && document.hasFocus() && !isleAsk && ui.attentionPop.hidden) { openIsleAsk(c, { brief: true }); return; }
+    window.Isle.flash($('isle'), [it.projectName, it.label].filter(Boolean).join(' · '),
+      () => { if (isleCard(it.id)) openIsleAsk(isleCard(it.id)); else { markSeen([it.id]); openAttention(it); } });
+  }
+  // The same capsule on the desktop while the person is in another program (desk-isle.js): it draws what this page tells it.
+  const deskOn = $('desk-isle-on');
+  api.isleDeskOn?.().then(on => { deskOn.checked = on !== false; }).catch(() => {});
+  deskOn?.addEventListener('change', async () => { try { deskOn.checked = await api.isleDeskOn(deskOn.checked); } catch (error) { showToast(plainError(error)); } });
+  api.onPhonePaired?.(name => showToast({ text: `${name} 连上了`, tone: 'ok' }));
+  let deskSig = '';
+  const deskLater = new Set();
+  function tellDesk() {
+    if (!api.isleDesk) return;
+    const c = (district.cards || []).find(x => settles(x) && !deskLater.has(x.id)) || null;
+    const view = { items: window.IsleFigure.pick(projectsCache).slice(0, 4), waits: district.items.length,
+      card: c && { id: c.id, question: c.question, where: c.where, projectName: c.projectName, why: c.why, recommended: c.recommended,
+        options: c.options.map(o => ({ label: o.label, consequence: o.consequence })), live: c.kind === 'choose' ? liveOf(c.request) : null } };
+    const sig = JSON.stringify(view);
+    if (sig === deskSig) return;
+    deskSig = sig;
+    api.isleDesk(view);
+  }
+  api.onIsleAct?.(async ({ token, act, id, option }) => {
+    const c = (district.cards || []).find(x => x.id === id);
+    let answer = { how: 'open' };
+    try {
+      if (act === 'later') { deskLater.add(id); answer = { how: 'done' }; tellDesk(); }
+      else if (act === 'pick') {
+        if (!c || !c.options[option]) throw new Error('这件事已经变了，打开软件看看现在的样子');
+        answer = { how: await pickCard(c, option) };
+      } else if (c) { const it = district.items.find(x => x.id === id); if (it) await openAttention(it); }
+      else goHome();
+    } catch (error) { answer = { how: 'error', words: plainError(error) }; }
+    api.isleActed(token, answer);
+  });
+
   let isleFresh = null;   // how many unseen things waited last time: one more flares the capsule
 
   let projectFiles = null, homeFiles = null;
@@ -699,11 +765,12 @@
     neighborhood.update(projectsCache, district);
   }
 
+  const isleOpeners = [ui.working, $('isle-live'), $('isle-more')];
   function closeAttention() {
     if (!ui.attentionPop || ui.attentionPop.hidden) return;
     glide(ui.attentionPop, false);
     if (ui.attentionButton) ui.attentionButton.setAttribute('aria-expanded', 'false');
-    ui.working?.setAttribute('aria-expanded', 'false');
+    for (const b of isleOpeners) b?.setAttribute('aria-expanded', 'false');
     settleSeen();
   }
 
@@ -712,19 +779,19 @@
     const items = collectAttention();
     show(ui.attentionButton, items.length > 0);
     renderIsle();
-    // nothing waits: the sheet can still be open from 「正在做」, with only what is being worked on and the projects
+    if (isleAsk && !items.some(it => it.id === isleAsk)) closeIsleAsk();   // answered somewhere else
+    // nothing waits: the sheet can still be opened from the figure, with only the projects
     show(ui.attentionPop.querySelector('.attention-head'), items.length > 0);
     show(ui.attentionList, items.length > 0);
     if (!items.length) {
       if (performance.now() > 5000) isleFresh = 0;
       ui.attentionList.replaceChildren();
-      if (ui.working.hidden) closeAttention();
       return;
     }
     const fresh = items.filter(it => !it.seen).length;
     if (isleFresh !== null && fresh > isleFresh && performance.now() > 5000) {   // not in the first seconds after opening the app
       const it = items.find(x => !x.seen);
-      if (it) window.Isle?.flash($('isle'), [it.projectName, it.label].filter(Boolean).join(' · '));
+      if (it) isleNews(it);
     }
     if (isleFresh !== null || performance.now() > 5000 || items.length) isleFresh = fresh;
     // all seen, only decisions left: the button stays, quieter, so it no longer looks like something new
@@ -750,6 +817,7 @@
   function toggleIsle(event, from) {
     event.stopPropagation();
     if (!ui.attentionPop.hidden) { closeAttention(); return; }
+    closeIsleAsk();
     glide(ui.attentionPop, true);
     from.setAttribute('aria-expanded', 'true');
     renderAttention();
@@ -759,7 +827,7 @@
   if (ui.attentionButton) {
     ui.attentionButton.addEventListener('click', event => toggleIsle(event, ui.attentionButton));
     document.addEventListener('pointerdown', event => {
-      if (!ui.attentionPop.hidden && !event.target.closest('.attention-wrap, #working-chip')) closeAttention();
+      if (!ui.attentionPop.hidden && !event.target.closest('.attention-wrap, #working-chip, #isle-live, #isle-more')) closeAttention();
     });
   }
 
@@ -3530,7 +3598,7 @@
     if (v.revised) loadProjects();
     else { district = {...district,patrolAt:v.at}; neighborhood.update(projectsCache,district); }
   });
-  api.onBudgetWarning(showToast);
+  api.onBudgetWarning(words => window.Isle.say($('isle'), { text: words, tone: 'coin', keep: true, onOpen: async () => { await openSettings(); room.go('cost-step'); } }));
   const budgetNeeds = v => JSON.stringify([v?.error,v?.reached,v?.pending]);
   let lastBudgetNotice;
   api.onBudgetChanged(v => {
@@ -4934,7 +5002,7 @@
   api.onUpdates(applyUpdates);
   api.onOpenHelpers(() => { closeOver(); openHelpers(); });
   // A run found an AI whose program cannot start: its card says so (and work goes to another AI meanwhile).
-  api.onAiNotice(words => { if (words) showToast(words); });
+  api.onAiNotice(words => window.Isle.say($('isle'), { text: words, tone: 'swap', keep: true }));
   api.onProvidersBroken(async () => {
     state = await api.state();
     if (!ui.settings.hidden) { detected = await api.detectProviders(); renderHelpers(); }
@@ -5168,6 +5236,7 @@
       if (inTerminal) return;
       if (ui.shotModal && !ui.shotModal.hidden) { ui.shotModal.hidden = true; return; }
       if (ui.palette && !ui.palette.hidden) { closePalette(); return; }
+      if (isleAsk) { closeIsleAsk(); return; }
       if (ui.attentionPop && !ui.attentionPop.hidden) { closeAttention(); return; }
       if (ui.handsMenu && !ui.handsMenu.hidden) { closeHands(); return; }
       if (!code.view.hidden) { code.close.click(); return; }
@@ -6609,6 +6678,9 @@
     floorsSoon();
   });
   if (api.onResearchOutput) api.onResearchOutput(message => {
+    // the capsule's line grows as the training prints
+    const live = window.IsleFigure.training(message?.live?.series);
+    if (live) for (const p of projectsCache) for (const f of p.brief?.floors || []) for (const r of f.rooms || []) if (r.id === message.request) { r.live = { ...live, label: r.live?.label || live.label }; renderIsle(); }
     if (researchOpen && researchView && message && message.request === researchView.request) researchView.output(message.chunk, message.live);
   });
 
@@ -6630,8 +6702,8 @@
     drainWorkSync();
   });
   api.onWorkClosing(() => show(ui.workClosing, true));
-  // 「正在做」 opens the island: what is being worked on in every project, and every project (2026-12-13)
-  ui.working.addEventListener('click', event => toggleIsle(event, ui.working));
+  // the figure in the capsule opens the island: every project and where it stands
+  for (const b of isleOpeners) b?.addEventListener('click', event => toggleIsle(event, b));
 
   // The outline, kept light: the goal, the whiteboard (which is the list of modules), the one module picked on it, the questions,
   // and the other AIs' suggestions in one list.

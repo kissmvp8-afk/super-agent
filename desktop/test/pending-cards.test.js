@@ -109,3 +109,11 @@ test('asking about one floor only lists what waits on that floor, not the whole 
   assert.match(pending.replyFor([c], 1, '', '2 楼「研究层」'), /^2 楼「研究层」 有 1 件事等你处理/);
   assert.match(pending.replyFor([], 0, '', '2 楼「研究层」'), /2 楼「研究层」这一层现在没有要你处理的事/);
 });
+
+test('等你选下一轮 carries the round\'s own options, and stopping there ends the line', () => {
+  const need = { kind: 'choose', words: '等你选下一轮方案', round: 3, fork: { recommended: 0, options: [{ title: '补跑对照', what: '约 20 分钟', stop: false }, { title: '到这里为止', what: '交给写作层', stop: true }] } };
+  const view = districtView([{ folder: '/p', name: 'p', items: [], brief: { floors: [{ id: 'r', name: '研究层', template: 'research', level: 2, rooms: [{ id: 'q1', need }] }] } }], { planningNow: [] });
+  const c = pending.cardsFor(view.items, []).find(x => x.kind === 'choose');
+  assert.deepEqual(c.options.map(o => o.act), [{ do: 'choose', value: { pick: 0 } }, { do: 'choose', value: { end: true } }]);
+  assert.equal(c.recommended, 0);
+});

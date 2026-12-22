@@ -1,0 +1,8 @@
+/* 桌面顶上的灵动岛 (desk-isle.html): a clear window holding only the capsule */
+html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; font-family: var(--font-sans); user-select: none; }
+body { cursor: default; }
+[hidden] { display: none; }
+.isle { top: 6px; max-width: 520px; }
+.isle .attention-pop { box-shadow: inset 0 1px 0 rgba(255, 242, 214, .16), inset 0 0 0 1px rgba(255, 242, 214, .1); }
+.isle, .isle-more { box-shadow: 0 4px 12px -4px rgba(0, 0, 0, .4), inset 0 1px 0 rgba(255, 242, 214, .16), inset 0 0 0 1px rgba(255, 242, 214, .1); }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
