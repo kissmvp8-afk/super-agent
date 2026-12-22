@@ -952,7 +952,7 @@ read answer
     await page.waitForTimeout(700);
     await shot('10-share.png');
     // a click beside it folds it into the capsule, which is no answer; its chip brings it back as it was
-    await page.mouse.click(700, 600);
+    await page.mouse.click(240, 27);   // the empty part of the title bar: a click on the page itself may open another module
     await page.locator('#isle-share-chip', { hasText: '分享 1 件' }).click();
     assert.equal(await shareCard.getByRole('switch').isChecked(), false, '以后默认分享 is off');
     await page.waitForTimeout(400);
