@@ -50,6 +50,7 @@ const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
 const { QuotaReadings } = require('./quota-readings');
 const costs = require('./costs');
+const difficulty = require('./difficulty');
 const maintenance = require('./cleaner');
 const { Patrol } = require('./patrol');
 const { districtView, districtReport, patrolId } = require('./attention');
@@ -797,6 +798,8 @@ function whoWords(job) {
     : job.model === coordinator.COORDINATOR_DEFAULT.model ? coordinator.COORDINATOR_DEFAULT.label : coordinator.chatLabel(job.model) || job.model;
   return p.name + '（' + modelInfo.describe(job.provider, job.model, { label, codex: job.provider === 'codex' ? codexDefaults() : null }) + '）';
 }
+// 难度打分公式 (difficulty.js): which model of each AI writes a light, ordinary or hard module.
+const writerTiers = () => difficulty.modelTiers(agents(), providers.modelFor, settings.dispatchMode);
 // Who writes a module, with the thinking level it will really be given (providers.workEffort): an ordinary one by Claude at medium.
 function writerWords(m) {
   const job = m.dispatch.write, said = whoWords(job);
@@ -1983,15 +1986,18 @@ function registerActions() {
       const scoreFor = async output => {
         if (kind !== 'draft' && kind !== 'revise') return;
         try {
-          const { modules } = await callIn(project.folder, 'outline.review_input', {
-            request, output, score_for: kind, professional: lists.professional, roles: lists.roles,
-          });
-          const choices = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
           const specified = coordinator.namedEmployee(item.text, lists.agents) ||
             (kind === 'revise' && coordinator.namedEmployee(userWords, lists.agents));
+          // 难度打分公式: the level decides the writer's model, unless the user named who writes
+          const tiers = specified || settings.pinnedRoles.write ? {} : writerTiers();
+          Object.assign(lists, { tiers, difficulty_limits: settings.difficultyLimits });
+          const { modules } = await callIn(project.folder, 'outline.review_input', {
+            request, output, score_for: kind, professional: lists.professional, roles: lists.roles, tiers, difficulty_limits: lists.difficulty_limits,
+          });
+          const choices = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
           const quotas = liveQuota.forRouting(quota.LIVE);
           lists.scores = modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
-            specified || (kind === 'revise' && !m.fixed_dispatch) ? {write:true,review:true} : settings.pinnedRoles, { quotas }));
+            specified || (kind === 'revise' && !m.fixed_dispatch) ? {write:true,review:true} : settings.pinnedRoles, { quotas, tiers }));
           // the user's own earlier changes on this kind of task (model-choices.js) move a module to the AI they point to
           if (modelChoices && !specified && kind === 'draft') modules.forEach((m, i) => {
             const sc = lists.scores[i];
@@ -2000,7 +2006,7 @@ function registerActions() {
               const current = sc[role] || m.dispatch?.[role];
               const other = (sc[role === 'write' ? 'review' : 'write'] || m.dispatch?.[role === 'write' ? 'review' : 'write'])?.provider;
               const want = modelChoices.steer(role, sc.kind, current, choices, lists.agents.length > 1 ? other : null);
-              if (want) sc[role] = want;
+              if (want) sc[role] = role === 'write' && tiers[want.provider]?.[sc.difficulty] !== undefined ? { ...want, model: tiers[want.provider][sc.difficulty] } : want;
             }
           });
           // shadow view of each module's writer, with the other modules as the work lined up after it
@@ -2082,7 +2088,8 @@ function registerActions() {
   handle('outline:edit', async (request, outline, version) => {
     if (typeof request !== 'string' || !outline || typeof outline !== 'object') throw new Error('refused');
     const before = modelChoices ? await backendCall('outline.state', { request }).then(s => s?.latest?.outline || null).catch(() => null) : null;
-    const saved = await backendCall('outline.edit', { request, outline: withRoleCopies(outline), version });
+    const saved = await backendCall('outline.edit', { request, outline: withRoleCopies(outline), version,
+      difficulty_limits: settings.difficultyLimits, tiers: settings.pinnedRoles.write ? {} : writerTiers() });
     // the person moved a module to another AI: that weighs on who gets this kind of task next time (model-choices.js)
     for (const change of require('./model-choices').outlineChanges(before, outline)) {
       try { modelChoices.record(change); } catch { /* only a preference */ }
@@ -4842,6 +4849,19 @@ function welcomeBack() {
   awaySince = null;
 }
 
+// 难度分判得不准: suggested on a card at most once at a time; nothing changes until the user agrees.
+let askingLimits = false;
+async function suggestLimits() {
+  const change = !askingLimits && scorecard?.cells.available && difficulty.suggest([...scorecard.cells.rows.values()], settings.difficultyLimits);
+  if (!change) return;
+  askingLimits = true;
+  try {
+    const { response } = await askDialog.showMessageBox(window, { type: 'question', message: change.message, detail: change.detail + '\n只影响以后的新大纲。',
+      buttons: ['按建议改', '先不改'], defaultId: 0, cancelId: 1, noLink: true });
+    settings.setDifficultyLimits(response === 0 ? { ...change.to, since: Date.now() } : { ...settings.difficultyLimits, asked: Date.now() });
+  } finally { askingLimits = false; }
+}
+
 // Every accepted module goes into your library (this computer only), once: the files that module added or changed, from the
 // version before it to its last version. A failure here never stops the work.
 async function saveAccepted(request, folder) {
@@ -4850,6 +4870,7 @@ async function saveAccepted(request, folder) {
     const state = await requireBackend().request('work.state', { folder, request });
     if (!state) return;
     scorecard?.cells.observe(folder, request, state.modules, costs.classify);
+    if (state.finished) suggestLimits().catch(() => {});
     const outline = (await requireBackend().request('outline.state', { folder, request })).latest.outline;
     const ws = worker.workspace(request);
     if (!ws.exists()) return;

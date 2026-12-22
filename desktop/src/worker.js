@@ -426,7 +426,7 @@ class Worker {
         const next = upgraded && typeof upgraded === 'object' ? upgraded : { model: upgraded, effort: null };
         if (next.model && next.model !== options.model) {
           options.model = next.model;
-          const fresh = baseEffort(runProvider, next.model);
+          const fresh = baseEffort(runProvider, next.model, 'hard');   // sent back twice: harder than it was scored
           if (fresh) options.effort = fresh; else delete options.effort;
           escalated = true;
         }

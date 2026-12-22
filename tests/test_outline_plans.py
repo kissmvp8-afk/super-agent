@@ -469,7 +469,8 @@ class BackendOutlineTests(unittest.TestCase):
         draft = dispatched(GOOD)
         base, dependent = draft['modules']
         base.update(folder='base', after=[], difficulty='hard', score_kind='docs')
-        dependent.update(folder='monthly', after=['base'], tech='读取API结果', difficulty='normal')
+        dependent.update(folder='monthly', after=['base'], difficulty='normal', score={'points': 9, 'items': []},
+                         judge={'reason': {'yes': False, 'why': ''}, 'risk': {'yes': True, 'why': '会算错钱'}})
         output = wrapped({'goal': '旧草稿', 'modules': []}) + '\n' + wrapped(draft)
         preview = self.call('outline.review_input', output=output, score_for='draft', **params)
         self.assertEqual([m['difficulty'] for m in preview['modules']], ['normal', 'hard'])
@@ -477,10 +478,20 @@ class BackendOutlineTests(unittest.TestCase):
         stored = self.call('outline.store', kind='draft', output=output, agents=AGENTS, candidates=CANDIDATES,
                            provider='claude', scores=[{'kind': 'ui'}, {'kind': 'logic'}], **params)
         self.assertEqual([m['difficulty'] for m in stored['outline']['modules']], ['normal', 'hard'])
-        dependent.update(tech='读本地结果', after=[])
+        self.assertEqual(stored['outline']['modules'][1]['score'], {'points': 5, 'items': [
+            {'id': 'risk', 'points': 3, 'why': '会算错钱'}, {'id': 'after', 'points': 1, 'why': ''}]})
+        # the person sets a level and rewords nothing else; the AI's two answers stay, and the model follows the level
+        tiers = {'claude': {'light': 'sonnet', 'normal': 'sonnet', 'hard': 'opus'}}
+        mine = copy.deepcopy(stored['outline'])
+        mine['modules'][0]['score']['set'] = 'hard'
+        mine['modules'][0]['dispatch']['write'] = {'provider': 'claude', 'model': 'sonnet'}
+        saved = self.call('outline.edit', outline=mine, tiers=tiers, **params)['outline']['modules']
+        self.assertEqual((saved[0]['difficulty'], saved[0]['dispatch']['write']['model']), ('hard', 'opus'))
+        self.assertEqual(saved[1]['score']['items'][0]['why'], '会算错钱')
+        dependent.update(judge={}, after=[])
         edited = self.call('outline.review_input', output=wrapped(draft), score_for='revise', **params)
-        self.assertEqual([(m['difficulty'], m['score_kind']) for m in edited['modules']], [('normal', 'ui'), ('hard', 'logic')])
-        self.assertEqual(self.call('outline.state', **params)['versions'], 1)
+        self.assertEqual([(m['difficulty'], m['score_kind']) for m in edited['modules']], [('hard', 'ui'), ('normal', 'logic')])   # set by the person; counted again
+        self.assertEqual(self.call('outline.state', **params)['versions'], 2)
 
     def test_parallel_modules_share_a_contract_even_without_a_scheduling_dependency(self):
         params = {'folder': str(self.folder), 'request': self.request}
@@ -497,14 +508,23 @@ class BackendOutlineTests(unittest.TestCase):
         stored = self.call('outline.store', kind='draft', provider='claude', output=output,
                            agents=AGENTS, candidates=[], **params)['outline']
         for outline in [preview, stored]:
-            self.assertEqual([m['difficulty'] for m in outline['modules']], ['hard', 'hard', 'normal'])
+            self.assertEqual([[i['id'] for i in m['score']['items']] for m in outline['modules']], [['shared'], ['shared'], []])
         draft['contracts'] = []
         draft['modules'].append(dict(draft['modules'][2], folder='export', name='导出'))
         revised = self.call('outline.review_input', output=wrapped(draft), score_for='revise', **params)
-        self.assertEqual([m['difficulty'] for m in revised['modules']], ['hard', 'hard', 'normal', 'normal'])
+        self.assertEqual([m['score']['points'] for m in revised['modules']], [1, 1, 1, 1])   # the agreement is gone, so are its points
         self.assertEqual([m['fixed_dispatch'] for m in revised['modules']], [['write', 'review']] * 3 + [[]])
 
-    def test_an_existing_outline_without_a_frozen_difficulty_stays_unknown_on_revision(self):
+    def test_an_options_drawing_is_decoration_a_wrong_one_is_dropped(self):
+        def icons(value):
+            question = {'text': '要同步吗？', 'options': ['不用', '要'], 'answer': None, 'icons': value}
+            return validate(dict(copy.deepcopy(GOOD), questions=[question]))['questions'][0].get('icons')
+        self.assertEqual(icons(['computer', 'sync']), ['computer', 'sync'])
+        self.assertEqual(icons(['computer', '<svg>']), ['computer', None])
+        for wrong in (['computer'], 'computer', [None, None], [{}, []], None):
+            self.assertIsNone(icons(wrong))
+
+    def test_an_outline_from_before_the_formula_is_scored_when_the_ai_revises_it(self):
         draft = dispatched(GOOD)
         params = {'folder': str(self.folder), 'request': self.request}
         legacy = OutlineLedger(self.channel.data_dir / 'outlines.sqlite')
@@ -518,8 +538,8 @@ class BackendOutlineTests(unittest.TestCase):
         preview = self.call('outline.review_input', score_for='revise', output=output, **params)
         stored = self.call('outline.store', kind='revise', output=output, agents=AGENTS, candidates=CANDIDATES,
                            provider='claude', **params)
-        self.assertEqual([m['difficulty'] for m in preview['modules']], ['unknown', 'unknown'])
-        self.assertEqual([m['difficulty'] for m in stored['outline']['modules']], ['unknown', 'unknown'])
+        self.assertEqual([m['difficulty'] for m in preview['modules']], ['normal', 'normal'])
+        self.assertEqual([m['difficulty'] for m in stored['outline']['modules']], ['normal', 'normal'])
 
     def test_draft_edit_critique_and_approve_through_the_backend(self):
         folder = str(self.folder)

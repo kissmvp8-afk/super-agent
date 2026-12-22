@@ -55,7 +55,7 @@ const DRAFT = {
     { name: '按月看总数', folder: 'monthly-total', after: ['ledger-entry'], what: '选一个月，显示这个月一共花了多少。', dispatch: SONNET,
       criteria: [{ text: '选 11 月，总数和手算的一致', check: 'auto' }, { text: '页面要美观好用', check: 'screenshot' }] },
   ],
-  questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: null }],
+  questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], icons: ['computer', 'sync'], answer: null }],
 };
 const REVISED = {
   goal: DRAFT.goal,
@@ -66,10 +66,10 @@ const REVISED = {
       tech: 'saveEntry({date, amount, use}) -> id；removeEntry(id)' },
     DRAFT.modules[1],
     { name: '导出 Excel', folder: 'excel-export', after: ['monthly-total'], what: '把一个月的账导出成 Excel 文件。', criteria: [{ text: '导出的文件用 Excel 能打开，金额和页面一致', check: 'person' }],
-      level: 'hard', dispatch: { ...OPUS, extra: { [TESTER_ID]: OPUS.review } }, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }],   // the tests are added by another AI than the one that wrote
+      judge: { reason: { yes: true, why: '表格格式要自己推算' }, risk: { yes: false, why: '' } }, dispatch: { ...OPUS, extra: { [TESTER_ID]: OPUS.review } }, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }],   // the tests are added by another AI than the one that wrote
       roles: { write: FRONT_ID, review: null, extra: [TESTER_ID] } },   // the planning AI gave module 3 the user's role and the new job
   ],
-  questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: '不用，只在这台电脑上' }],
+  questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], icons: ['computer', 'sync'], answer: '不用，只在这台电脑上' }],
   technical: '单页网页，原生 JavaScript；数据存在浏览器 localStorage 的 entries 数组',
   // Big enough to suggest designing each area in more detail: an interface and stored data, in two areas.
   scale: { signals: ['ui', 'db'], areas: [{ name: '页面', folders: ['ledger-entry', 'monthly-total'] }, { name: '导出', folders: ['excel-export'] }] },
@@ -677,8 +677,22 @@ read answer
     await page.locator('.board-node[data-index="2"]').click();
     await page.locator('.card.module[data-index="2"] .module-body').waitFor();   // opens that module's full card
     // Each module says who does it and what it reuses; the technical details are folded away.
-    const whoDoes = async i => { await pick(i); return page.locator(`.card.module[data-index="${i}"] .who-does`).textContent(); };
+    const whoDoes = async i => { await pick(i); return page.locator(`.card.module[data-index="${i}"] .who-does .mf-row`).getAttribute('aria-label'); };
     assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（GPT-6.2 Sol）（按角色「账目核对员」） 检查/);
+    // 难度打分公式: the points on the card, where each comes from, and the level changed by hand and back (the model follows it)
+    const figure = i => page.locator(`.card.module[data-index="${i}"] .mf`);
+    await pick(2);
+    await figure(2).locator('.mf-number', { hasText: '5' }).waitFor();
+    assert.equal(await figure(2).locator('.mf-arc').count(), 3);   // the start, 要推理, 等别的模块
+    await page.locator('.card.module[data-index="2"]').evaluate(e => e.scrollIntoView({ block: 'start' }));
+    await figure(2).locator('.mf-point[data-id="reason"]').hover();
+    await figure(2).locator('.mf-say', { hasText: '需要推理或设计算法：表格格式要自己推算' }).waitFor();
+    await shot('6z-score.png');
+    await figure(2).locator('.mf-dot[data-level="normal"]').click();
+    await figure(2).locator('.mf-dot.is-mine[data-level="normal"]').waitFor();
+    assert.match(await whoDoes(2), /Claude（Sonnet · 思考强度 中）/);
+    await figure(2).locator('.mf-dot.is-mine').click();
+    await figure(2).locator('.mf-level', { hasText: '难' }).waitFor();
     assert.match(await whoDoes(2), /^由谁来做：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（GPT-6.2 Sol） 检查/);
     assert.match(await whoDoes(2), /＋「测试员」补充（ChatGPT（Codex）（GPT-6.2 Sol））/);
     await pick(0);
@@ -693,8 +707,8 @@ read answer
     await page.locator('.card.module[data-index="1"] .who-change').click();
     await page.locator('.who-form select').first().selectOption('claude|opus');
     await page.locator('.who-form').getByRole('button', { name: '保存' }).click();
-    await page.getByText('第 7 版 · 你修改的').waitFor();
-    assert.match(await whoDoes(1), /^由谁来做：Claude（Opus · 思考强度 高） 写/);
+    await page.getByText('第 9 版 · 你修改的').waitFor();
+    assert.match(await whoDoes(1), /^由谁来做：Claude（Opus · 思考强度 中） 写/);
     await page.locator('.card.module[data-index="1"]').scrollIntoViewIfNeeded();    await shot('6-dispatch.png');
 
     // Approve: a native confirmation (answered here by the test), then the version is frozen.
@@ -715,7 +729,7 @@ read answer
     await page.locator('#office-slot .bd-room[data-index="0"]').waitFor();
     const startDetail = (await app.evaluate(() => globalThis.__details))[0];
     assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（GPT-6.2 Sol）（按角色「账目核对员」） 检查；复用 记账表格/);
-    assert.match(startDetail, /模块 2 按月看总数：Claude（Opus · 思考强度 高） 写/);
+    assert.match(startDetail, /模块 2 按月看总数：Claude（Opus · 思考强度 中） 写/);
     assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（GPT-6.2 Sol） 检查/);
     assert.ok(!startDetail.includes('难') && !startDetail.includes('普通'), 'no difficulty any more');
 
@@ -998,7 +1012,7 @@ read answer
     const throttled = [...early, ...dialogs.filter(d => /^Claude 的额度只剩 8%（本周），已改为一次只做/.test(d))];
     assert.equal(throttled.length, 1, 'the quota throttle is announced once');
     assert.deepEqual(dialogs.filter(d => !/^Claude 的额度只剩/.test(d)),
-      ['按第 7 版大纲开工？', '把做好的东西放进「记账小工具」文件夹？']);
+      ['按第 9 版大纲开工？', '把做好的东西放进「记账小工具」文件夹？']);
     assert.deepEqual(listFiles(project).filter(f => !f.startsWith('打开')), ['index.html', 'modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
@@ -1574,7 +1588,7 @@ print(json.dumps([d.execute("SELECT group_concat(state) FROM work_modules").fetc
   const outlines = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[0], d.execute("SELECT version FROM outline_approvals").fetchall()]))`,
     path.join(data, 'outlines.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(outlines), [8, [[7]]]);   // the substitute delivered the second request's first outline; only the original was approved
+  assert.deepEqual(JSON.parse(outlines), [10, [[9]]]);   // the substitute delivered the second request's first outline; only the original was approved
   const rows = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY state").fetchall()))`,
     path.join(data, 'command-inbox.sqlite')]).toString();

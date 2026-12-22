@@ -99,6 +99,7 @@ class Cells {
           role,
           kind,
           difficulty: m.difficulty || 'unknown',
+          ...(m.scored ? { scored: true } : {}),   // counted by 难度打分公式, not set by hand (difficulty.js)
           effort: effortId(o.effort),
           first: o.first,
           accepted: o.accepted,

@@ -102,7 +102,7 @@ test('runs recorded before timing carry no minutes and never make a per-minute f
 
 test('thinking effort in the main work flow: Claude writes at medium and hard at high, Codex writes high, checks and hard modules xhigh, Gemini hard is Neon High', () => {
   assert.equal(providers.workEffort('claude', 'sonnet', 'write'), 'medium');
-  assert.equal(providers.workEffort('claude', 'opus', 'write'), 'high');   // given to Opus = a hard module
+  assert.equal(providers.workEffort('claude', 'opus', 'write', 'normal'), 'medium');   // the level decides, not the model
   assert.equal(providers.workEffort('claude', 'sonnet', 'write', 'hard'), 'high');
   assert.equal(providers.workEffort('claude', 'opus', 'review'), 'high');
   assert.equal(providers.workEffort('claude', 'haiku', 'write'), null);

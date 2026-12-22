@@ -3875,7 +3875,7 @@
     const { first, accepted } = cell;
     const kind = { ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能',
       research: '实验方案', algorithm: '算法方案', execution: '照单执行', 'config-review': '实验改动', 'result-review': '实验结论' }[cell.kind] || cell.kind;
-    const difficulty = { normal: '普通', hard: '较难', unknown: '难度未知' }[cell.difficulty];
+    const difficulty = { light: '较轻', normal: '普通', hard: '较难', unknown: '难度未知' }[cell.difficulty];
     const role = { plan: '规划', do: '执行', write: '执行', review: '复核' }[cell.role];
     const model = cell.model === 'default' ? '默认模型' : cell.model;
     const heading = (nameOf(cell.provider) || cell.provider) + '（' + model + '） · ' + role + ' · ' + kind + ' · ' + difficulty + '。';
@@ -4830,8 +4830,9 @@
   // who writes a module: an ordinary one Claude thinks about at medium (providers.workEffort), unless 质量优先 is on
   function writerLabel(m) {
     const job = m.dispatch.write, said = whoLabel(job);
-    return job.provider === 'claude' && job.model === 'sonnet' && (m.difficulty || m.level) !== 'hard' && state.dispatchMode !== 'quality' ? said.replace('思考强度 高', '思考强度 中') : said;
+    return job.provider === 'claude' && job.model !== 'haiku' && (m.difficulty || m.level) !== 'hard' && state.dispatchMode !== 'quality' ? said.replace('思考强度 高', '思考强度 中') : said;
   }
+  const effortOf = words => ({ 低: 1, 中: 2, 高: 3, 很高: 4, 最高: 4 })[(/思考强度 ([^）· ]+)/.exec(words) || [])[1]] || 0;
   function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
 
   let helpersOpenSeq = 0;
@@ -5440,26 +5441,50 @@
     return name ? '（按角色「' + name + '」）' : '';
   }
 
+  // Who does it, drawn (module-figure.js): the writer, the ring of the difficulty score (super_agent/local_score.py), the checker, then
+  // the extra roles. The same in words is the group's label, for screen readers.
+  const ringsShown = new Map();   // request|folder -> the score last drawn, so the ring draws itself only when it is new
   function whoLine(m, index, approved, o) {
     const row = el('div', 'who-does');
+    const change = () => { editingWho = index; renderOutline(); };
     if (!m.dispatch) {
       row.append(el('span', 'vague', '还没分配由谁来做'));
-    } else {
-      row.append(document.createTextNode('由谁来做：' + writerLabel(m) + roleWords(o, m, 'write') + ' 写，' +
-        whoLabel(m.dispatch.review) + roleWords(o, m, 'review') + ' 检查'));
-      for (const id of (m.roles && m.roles.extra) || []) {
-        const role = (o.roles || []).find(r => r.id === id) || state.customRoles.find(r => r.id === id);
-        const job = m.dispatch.extra && m.dispatch.extra[id];
-        if (role) row.append(el('span', 'extra-job', '＋「' + role.name + '」' + (roleTask(role, extraOf(role)) || (extraOf(role) === 'act' ? '补充' : '也检查')) + (job ? '（' + whoLabel(job) + '）' : '')));
-      }
-      const missing = [m.dispatch.write, m.dispatch.review].filter(j => !agentList.some(a => a.id === j.provider));
-      if (missing.length && !approved) row.append(el('span', 'vague', '（' + nameOf(missing[0].provider) + ' 还没连接）'));
+      if (!approved) { const assign = link('分配', change); assign.classList.add('who-change'); row.append(' ', assign); }
+      return row;
     }
+    const face = (job, words, name) => ({ ai: FACE_NAMES[job.provider] || job.provider, words, effort: effortOf(words),
+      name: name || (modelLabel(job.provider, job.model).split(' · ')[0].replace(/^GPT-[\d.]+ /, '')).replace(/（.*$/, '') });
+    const says = { write: writerLabel(m) + roleWords(o, m, 'write') + ' 写', review: whoLabel(m.dispatch.review) + roleWords(o, m, 'review') + ' 检查' };
+    const extras = [];
+    for (const id of (m.roles && m.roles.extra) || []) {
+      const role = (o.roles || []).find(r => r.id === id) || state.customRoles.find(r => r.id === id);
+      const job = m.dispatch.extra && m.dispatch.extra[id];
+      if (!role) continue;
+      const act = extraOf(role) === 'act';
+      extras.push({ ...face(job || m.dispatch.review, '「' + role.name + '」' + (roleTask(role, extraOf(role)) || (act ? '补充' : '也检查')) + (job ? '（' + whoLabel(job) + '）' : ''), role.name),
+        effort: 0, kind: act ? 'write' : 'check' });
+    }
+    let action = null;
     if (!approved) {
-      const change = link(m.dispatch ? '改' : '分配', () => { editingWho = index; renderOutline(); });
-      change.classList.add('who-change');
-      row.append(' ', change);
+      action = el('button', 'mf-change who-change');
+      action.type = 'button';
+      action.title = '换人';
+      action.setAttribute('aria-label', '换人');
+      action.append(window.ModuleFigure.icon('write'));
+      action.addEventListener('click', change);
     }
+    const key = current.id + '|' + (m.folder || index), drawn = JSON.stringify([m.score, m.difficulty]);
+    const fresh = ringsShown.get(key) !== drawn;
+    ringsShown.set(key, drawn);
+    row.append(window.ModuleFigure.row({ writer: face(m.dispatch.write, says.write), checker: face(m.dispatch.review, says.review), extras,
+      score: m.score || null, level: m.difficulty, action, fresh, label: '由谁来做：' + says.write + '，' + says.review + extras.map(x => '，＋' + x.words).join(''),
+      onLevel: approved ? null : value => {
+        const next = clone(o), score = next.modules[index].score;
+        if (value) score.set = value; else delete score.set;
+        saveOutline(next);
+      } }));
+    const missing = [m.dispatch.write, m.dispatch.review].filter(j => !agentList.some(a => a.id === j.provider));
+    if (missing.length && !approved) row.append(el('span', 'vague', nameOf(missing[0].provider) + ' 还没连接'));
     return row;
   }
 
@@ -6898,7 +6923,9 @@
     const card = el('div', 'card module');
     card.dataset.index = String(index);
     const head = el('div', 'module-top');
-    head.append(el('h3', 'module-head', '模块 ' + (index + 1) + '：' + m.name));
+    const title = el('h3', 'module-head');
+    title.append(el('span', 'mf-module-no', '模块 ' + (index + 1) + '：'), m.name);
+    head.append(title);
     // (2026-12-02) no 收起 here (click the module on the board again); 改 stays: it edits the card's own words, no AI involved
     if (!approved) head.append(editLink(() => { editingCard = index; renderOutline(); }));
     const body = el('div', 'module-body');
@@ -6906,7 +6933,7 @@
     const list = el('ul', 'crit');
     for (const c of m.criteria) {
       const li = el('li');
-      li.append(el('span', null, c.text), el('span', 'how', CHECKS[c.check]));
+      li.append(el('span', null, c.text), window.ModuleFigure.check(c.check, CHECKS[c.check]));
       if (c.trial) {
         const detail = el('details');
         detail.append(el('summary', 'note', '开工后怎么试玩'), el('div', 'note', c.trial.map(window.TrialSteps.describe).join(' → ')));
@@ -6915,7 +6942,8 @@
       if (vague.has(m.name + '\u0000' + c.text)) li.append(el('span', 'vague', '这条不好检查，建议写得更具体'));
       list.append(li);
     }
-    body.append(el('div', 'tag', '怎么算做好了'), list);
+    list.setAttribute('aria-label', '怎么算做好了');
+    body.append(list);
     for (const r of m.reuse || []) {
       body.append(el('div', 'reuse', '复用现成模块：' + r.name + '（' + (r.source === 'local' ? '你的模块库' : '公共模块库') + '）—— ' + r.why));
     }
@@ -7251,28 +7279,8 @@
   function questionCard(o, q, index, approved) {
     const card = el('div', 'card question');
     card.dataset.index = String(index);
-    card.append(el('div', 'tag', '需要你拿主意'), el('div', null, q.text));
-    const opts = el('div', 'opts');
-    const choose = answer => { const next = clone(o); next.questions[index].answer = answer; saveOutline(next); };
-    for (const option of q.options) {
-      const b = el('button', 'opt' + (q.answer === option ? ' on' : ''), option);
-      b.disabled = approved;
-      b.addEventListener('click', () => choose(option));
-      opts.append(b);
-    }
-    card.append(opts);
-    if (!approved) {
-      const own = el('div', 'row');
-      const input = document.createElement('input');
-      input.placeholder = '都不合适？自己写';
-      if (q.answer && !q.options.includes(q.answer)) input.value = q.answer;
-      own.append(input, link('用这个回答', () => { if (input.value.trim()) choose(input.value); }));
-      const form = el('div', 'form');
-      form.append(own);
-      card.append(form);
-    } else if (q.answer) {
-      card.append(el('div', 'tag', '你的回答：' + q.answer));
-    }
+    card.append(el('div', 'mf-ask', q.text), window.ModuleFigure.options({ options: q.options, icons: q.icons, answer: q.answer, locked: approved,
+      onChoose: answer => { const next = clone(o); next.questions[index].answer = answer; saveOutline(next); } }));
     return card;
   }
 

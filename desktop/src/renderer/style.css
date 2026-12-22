@@ -502,7 +502,6 @@ body { background: var(--bg); letter-spacing: .1px; }
 .module-top .edit-link { float: none; }
 .module-close { font-size: var(--fs-s); color: var(--muted); }
 .card.module .module-body { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
-.card.module .who-does { font-size: var(--fs-xs); color: var(--muted); padding-top: 6px; border-top: 1px dashed var(--line); }
 
 .opinions .critique-head { margin-bottom: 4px; }
 .opinion-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -555,3 +554,4 @@ body { background: var(--bg); letter-spacing: .1px; }
 .dispatch-choices li { margin: 2px 0; animation: choice-in var(--motion-base) var(--ease-out) both; }
 @keyframes choice-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .dispatch-choices li { animation: none; } }
+

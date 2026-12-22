@@ -302,7 +302,8 @@ function helperOrders(helpers, cells, mode, { quotas = {} } = {}) {
       }
   return orders;
 }
-function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {} } = {}) {
+// tiers (difficulty.js modelTiers): the writer's model follows the module's level, so only that model of each AI is weighed.
+function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {}, tiers = null } = {}) {
   const task = { kind: module.score_kind || classify(module.name, module.what), difficulty: module.difficulty || 'unknown' };
   const jobs = { ...module.dispatch };
   if (!jobs.write || !jobs.review || !cells?.available) return task;
@@ -312,8 +313,12 @@ function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {} }
     if (pinned[role] || (module.fixed_dispatch?.includes(role) ?? module.roles?.[role])) continue;
     const original = jobs[role];
     const opposite = jobs[role === 'write' ? 'review' : 'write'].provider;
-    const eligible = candidates.filter(j => j.provider !== opposite &&
+    let eligible = candidates.filter(j => j.provider !== opposite &&
       (role !== 'write' || j.provider === original.provider || !extraProviders.has(j.provider)));
+    if (role === 'write' && tiers) {
+      const level = eligible.filter(j => tiers[j.provider] && (j.model ?? null) === (tiers[j.provider][task.difficulty] ?? null));
+      if (level.length) eligible = level;
+    }
     if (!eligible.length) continue;
     if (!eligible.some(j => j.provider === original.provider && j.model === original.model)) {
       // A budget or quota limit ruled the proposed model out. Preserve its intended tier among feasible replacements.
