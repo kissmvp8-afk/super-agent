@@ -290,3 +290,10 @@ test('03 reporting checks retain earlier overlap across rounds and replications'
   const repeated = { ...good, trace: { commit: 'c' }, expertTrials: [{ commit: 'c', replicated: true, splits: split('a') }] };
   assert.deepEqual(status([repeated]), ['fail', 'fail', 'fail']);
 });
+
+test('a survey note whose milestones or risks come as a list is kept, joined into one line', () => {
+  const m = require('../src/research-method').survey({ question: '问什么', milestones: ['M1 锁版本', 'M2 跑完', 7], risk: [] }, [], []);
+  assert.equal(m.brief.milestones, 'M1 锁版本；M2 跑完');
+  assert.equal(m.brief.question, '问什么');
+  assert.equal(m.brief.risk, undefined);
+});
