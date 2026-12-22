@@ -226,6 +226,13 @@ class Settings {
     this._save();
   }
 
+  // 手机灵动岛推送 (pushward.js): off until the person pastes a PushWard key and turns it on
+  get pushward() { return this.value.pushward === true; }
+  setPushward(on) {
+    this.value.pushward = on === true;
+    this._save();
+  }
+
   // 以后默认分享 (share-offers.js): off until the person turns it on
   get autoShare() { return this.value.autoShare === true; }
   setAutoShare(on) {
@@ -311,6 +318,7 @@ function load(file) {
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
     ...(raw.autoShare === true ? { autoShare: true } : {}),
     ...(raw.deskIsle === false ? { deskIsle: false } : {}),
+    ...(raw.pushward === true ? { pushward: true } : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(raw.personalRouting === true ? { personalRouting: true } : {}),
     ...(raw.difficultyLimits ? { difficultyLimits: difficulty.clean(raw.difficultyLimits) } : {}),
