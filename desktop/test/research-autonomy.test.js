@@ -586,3 +586,35 @@ test('01 incomplete parallel run retries even when the remaining valid mean fall
   const state = { confirmed: true, status: 'running', roadmap: { targetSeeds: 3 }, rounds: [r] };
   assert.deepEqual(nextAction(state), { kind: 'replicate' });
 });
+
+test('08 paid replication waits on the reviewed result and binds the quote to the next seed', async () => {
+  const { handoff, handoffText } = require('../src/research');
+  const dir = tmpDir('replication-approval-');
+  const store = new MachineStore(path.join(dir, 'machines.json'));
+  const machine = store.put({ id: 'm', name: '租机', kind: 'ssh', host: 'gpu.example', folder: '/work', paid: true, price: 4, maxHours: 1 });
+  const engine = new Research({ dir, machineStore: store, who: () => ({}), runAI: async () => assert.fail() });
+  const s = engine.create('replication', dir, '复现');
+  s.machine = machine.id;
+  s.confirmed = true;
+  s.roadmap = { goal: '复现', train: 't', eval: 'e', thresholds: [{ key: 'score', op: '>=', target: 0.8 }], targetSeeds: 3 };
+  s.rounds = [{ n: 0, title: '实验', step: 'decided', passed: true, data: { metrics: { score: 0.91 }, curves: {} },
+    trace: { seed: 1, commit: 'c' }, change: { commit: 'c' }, verdict: [{ key: 'score', value: 0.91, pass: true }] }];
+  assert.deepEqual(nextAction(s, { paid: true, envelopeOk: true }), { kind: 'replicate' });
+  assert.deepEqual(nextAction(s, { paid: false }), { kind: 'replicate' });
+  engine.save(s);
+  await engine.advance(s.request, new AbortController().signal);
+  const waiting = engine.view(s.request);
+  assert.equal(waiting.ask.kind, 'paid');
+  assert.match(waiting.ask.words, /已验证 1\/3.*种子 42/);
+  assert.equal(waiting.canEnd, true);
+  assert.match(handoffText(handoff(waiting)), /复现未完成.*1\/3/);
+  assert.throws(() => engine.approveRun(s.request, 'stale'), /报价已变化/);
+  assert.equal(engine.get(s.request).rounds[0].step, 'decided');
+  engine.approveRun(s.request, waiting.quote.version);
+  const approved = engine.get(s.request);
+  assert.equal(approved.rounds[0].nextSeed, 42);
+  assert.equal(approved.rounds[0].step, 'run');
+  assert.equal(approved.rounds[0].approvedRun, rentalQuote(approved, store.get(machine.id)).version);
+  assert.equal(approved.budgetEnvelope, undefined);
+  assert.throws(() => engine.approveRun(s.request, waiting.quote.version), /报价已变化/);
+});

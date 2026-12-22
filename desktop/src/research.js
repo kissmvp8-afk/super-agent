@@ -51,6 +51,16 @@ const CHANGES = /学习率|超参|参数|步数|网络|结构|奖励|改(?!变�
 class ResearchError extends Error {}
 class AwaitingLiterature extends Error {}
 
+// A paid replication is quoted before modifying the completed round, so it can still be handed off.
+function replicationPlan(state, r) {
+  const used = new Set([r.trace?.seed, ...(r.data?.seedRuns || []).map(x => x.seed),
+    ...(r.expertTrials || []).filter(t => !r.comparison || (t.comparable && t.commit === r.trace?.commit)).map(t => t.seed)].filter(Number.isFinite));
+  const candidates = r.ablationId ? state.ablation.seeds : r.comparison ? comparison.requiredSeeds(state) : state.roadmap.replicationSeeds || [42, 137, 256, 512, 1024, 2048, 4096];
+  const pilot = r.comparison && comparison.shortPilot(state, r);
+  const nextSeed = pilot ? candidates[0] : candidates.find(seed => !used.has(seed)) ?? (5000 + (r.seedReplications || 0));
+  return { used, candidates, pilot, nextSeed };
+}
+
 // One displayable quote for both devices, bound to the machine, commands, code and budget.
 function rentalQuote(state, machine, budget) {
   const r = state.rounds.at(-1);
@@ -60,9 +70,13 @@ function rentalQuote(state, machine, budget) {
   if (budget && terms.key === null) return null;
   const {power,queue,slots,gpus,tokenSaved,...rental}=machine;
   const layout=slots?.map(({busy,...s})=>({...s,other:busy && busy.request!==state.request?busy.request:null}));
+  // Bind the approval to the same next seed before and after _replicate archives the previous run.
+  const pending = r.step === 'decided' && nextAction(state, { paid: true }).ask === 'paid';
+  const seed = pending ? replicationPlan(state, r).nextSeed : r.nextSeed;
+  const trials = (r.expertTrials?.length || 0) + (pending ? ownTrials(r).length : 0);
   const version = crypto.createHash('sha256').update(JSON.stringify([state.request, r.n, r.change?.commit, rental,layout,gpus,
-    state.roadmap?.train, state.roadmap?.eval, terms.key, ...(r.comparison ? [r.comparison.scope, r.nextSeed, comparison.runBudget(state, r)] : []), ...(r.ablationId ? [r.ablationId, r.nextSeed, state.ablation.evaluatorDigest] : []), ...(r.expertTrials?.length ? [r.expertTrials.length] : [])])).digest('hex');
-  return { version, terms: terms.key, words: paidWords(state, r, machine) + terms.words };
+    state.roadmap?.train, state.roadmap?.eval, terms.key, ...(r.comparison ? [r.comparison.scope, r.nextSeed, comparison.runBudget(state, r)] : []), ...(r.ablationId ? [r.ablationId, r.nextSeed, state.ablation.evaluatorDigest] : []), seed, trials, state.roadmap?.targetSeeds])).digest('hex');
+  return { version, ...(pending ? { verified: independentSeedCount(r) } : {}), terms: terms.key, words: paidWords(state, r, machine) + terms.words };
 }
 
 const { attachReports, verifyReview } = require('./professional-report');
@@ -430,6 +444,8 @@ function paidWords(state, r, machine) {
   const h = n => (n < 1 ? Math.max(1, Math.round(n * 60)) + ' 分钟' : (Math.round(n * 10) / 10) + ' 小时');
   const parts = ['第 ' + r.n + ' 轮要在「' + name + '」上跑，这台是租的，要花钱'];
   parts.push(hours === null ? '第一次在这里跑，时长还不知道' : '按前几轮，预计约 ' + h(hours) + (price !== null ? '，大约 ¥' + (Math.ceil(hours * price * 10) / 10) : ''));
+  if (r.step === 'decided' && state.roadmap.targetSeeds > 1)
+    parts.push('独立种子已验证 ' + independentSeedCount(r) + '/' + state.roadmap.targetSeeds + '，本次复现种子 ' + replicationPlan(state, r).nextSeed);
   if (r.comparison) parts.push((comparison.shortPilot(state, r) ? '短程初筛' : '正式比较') + '，本次训练量 ' + state.roadmap.optimization.budgetKey + ' = ' + comparison.runBudget(state, r));
   if (cap) parts.push('最多跑 ' + cap + ' 小时' + (price !== null ? '（约 ¥' + (Math.ceil(cap * price * 100) / 100) + '）' : '') + '就自动停下');
   if(machine?.platform==='autodl') parts.push('批准后会自动开机，开机就开始计费');
@@ -484,7 +500,7 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
         const targetSeeds = Number.isInteger(state.roadmap?.targetSeeds) ? state.roadmap.targetSeeds : 1;
         if (targetSeeds > 1 && independentSeedCount(r) < targetSeeds) {
           if (r.seedIgnored || (r.seedReplications || 0) >= targetSeeds - 1) return { kind: 'ask', ask: 'stuck' };
-          if (canAutoSpend) return { kind: 'replicate' };
+          return canAutoSpend ? { kind: 'replicate' } : { kind: 'ask', ask: 'paid' };
         }
         if (r.passed) return { kind: 'finish' };
       }
@@ -526,6 +542,8 @@ function handoff(state) {
     best: top ? { n: top.n, title: top.title, plan: top.plan?.what || top.title, change: top.change ? top.change.summary : '', metrics: { ...require('./research-report').reportedMetrics(top),
         ...(winner ? { [state.roadmap.optimization.key]: winner.mean } : {}) },
       curves: top.data ? Object.keys(top.data.curves) : [], conclusion: top.conclusion ? top.conclusion.text : '',
+      ...(!winner && state.roadmap?.targetSeeds > independentSeedCount(top) && state.roadmap.targetSeeds > 1
+        ? { replication: { verified: independentSeedCount(top), target: state.roadmap.targetSeeds } } : {}),
       ...(top.record ? {} : seedSummary(state.roadmap?.thresholds, top)) } : null,
     deadEnds: state.rounds.filter(r => (!r.comparison || r.comparison.result !== 'confirmed') && r.verdict && !direction.rejected(r) && !r.expertProblems?.length && r !== top && r.n > 0 && !r.seedOnly).map(r => ({ n: r.n, title: r.title, why: r.conclusion ? r.conclusion.text.slice(0, 200) : '' })),
     // a re-run with other seeds is a check of how much seeds move the number (6th CartPole run: it was listed as 「走不通的路」)
@@ -543,6 +561,7 @@ function handoffText(h) {
     const rest = Object.entries(h.best.metrics).filter(([k]) => !gate.some(t => t.key === k));
     lines.push('指标：' + [...gate.map(t => (t.label && t.label !== t.key ? t.label + '（' + t.key + '）' : t.key) + ' = ' + fmt(h.best.metrics[t.key])),
       ...rest.map(([k, v]) => k + ' = ' + fmt(v))].join('，'));
+    if (h.best.replication) lines.push('复现未完成，独立种子已验证 ' + h.best.replication.verified + '/' + h.best.replication.target);
     if (h.best.seeds?.length) lines.push('按种子分别实测：\n' + h.best.seedLines);
     if (h.best.conclusion) lines.push('结论：' + h.best.conclusion);
   }
@@ -1061,11 +1080,11 @@ class Research extends FloorRuns {
       return;
     }
     const r = state.rounds[state.rounds.length - 1];
-    if (!r || r.step !== 'run') throw new ResearchError('现在没有要开跑的训练');
+    const pending = r?.step === 'decided' && nextAction(state, { paid: true }).ask === 'paid';
+    if (!r || (r.step !== 'run' && !pending)) throw new ResearchError('现在没有要开跑的训练');
     const machine = this.machineStore.get(state.machine);
     const quote = rentalQuote(state, machine, this.budget);
     if (!quote || version !== quote.version || state.ask?.kind !== 'paid') throw new ResearchError('报价已变化，请看一下本轮机器、时长和金额');
-    r.approvedRun = version;
     let words = '同意在租的训练机上跑第 ' + r.n + ' 轮';
     const rounds = Number(options?.rounds);
     if (Number.isInteger(rounds) && rounds >= 2) {
@@ -1086,6 +1105,8 @@ class Research extends FloorRuns {
       state.sinceUser = 0;
       words = '批准了租机连跑预算包：最多 ' + rounds + ' 轮，总花销不超过 ¥' + maxCost.toFixed(2) + '（含第 ' + r.n + ' 轮）';
     }
+    if (pending) this._replicate(state);
+    r.approvedRun = version;
     this._recordAnswer(state, words);
   }
 
@@ -1441,11 +1462,7 @@ class Research extends FloorRuns {
   _replicate(state) {
     const r = state.rounds[state.rounds.length - 1];
     const targetSeeds = r.ablationId ? state.ablation.seeds.length : r.comparison ? comparison.requiredSeeds(state).length : state.roadmap.targetSeeds || 3;
-    const used = new Set([r.trace?.seed, ...(r.data?.seedRuns || []).map(x => x.seed),
-      ...(r.expertTrials || []).filter(t => !r.comparison || (t.comparable && t.commit === r.trace?.commit)).map(t => t.seed)].filter(Number.isFinite));
-    const candidates = r.ablationId ? state.ablation.seeds : r.comparison ? comparison.requiredSeeds(state) : state.roadmap.replicationSeeds || [42, 137, 256, 512, 1024, 2048, 4096];
-    const pilot = r.comparison && comparison.shortPilot(state, r);
-    const nextSeed = pilot ? candidates[0] : candidates.find(seed => !used.has(seed)) ?? (5000 + (r.seedReplications || 0));
+    const { used, candidates, pilot, nextSeed } = replicationPlan(state, r);
     if (pilot) {
       r.comparison.pilot = { commit: r.trace.commit, seed: r.trace.seed, metrics: r.data.metrics, attempt: r.run.job.token };
     }

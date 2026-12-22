@@ -382,7 +382,7 @@
       seedRow.hidden = manual;
       const seedBox = el('input'); seedBox.type = 'checkbox'; seedBox.checked = Number(draft.targetSeeds) >= 3;
       seedBox.addEventListener('change', () => { draft.targetSeeds = seedBox.checked ? 3 : 1; draft.seedList = seedBox.checked ? '0, 1, 2' : ''; render(); });
-      seedRow.append(seedBox, document.createTextNode(' 达标后自动换随机种子复现至 3 次（自动算均值与显著性，免手动点复跑）'));
+      seedRow.append(seedBox, document.createTextNode(' 达标后自动换随机种子复现至 3 次（自动算均值，租机按预算授权）'));
       card.append(seedRow);
       if (seedBox.checked && !manual) {
         const label = el('label', 'rs-field'), input = el('input');
@@ -512,18 +512,21 @@
       card.append(el('div', 'tag', v.ask.kind === 'paid' ? '要花钱，先问你' : '卡住了'), el('p', '', v.ask.words));
       const bar = el('div', 'rs-actions');
       if (v.ask.kind === 'paid') {
-        const one = el('button', 'primary', '开跑这一轮');
+        const pending = r?.step === 'decided';
+        const one = el('button', 'primary', pending ? '批准本次复现' : '开跑这一轮');
         one.type = 'button';
         one.addEventListener('click', () => act(() => api.researchApproveRun(request, v.quote?.version)));
         bar.append(one);
         if (v.quote && v.envelopeRoundMax > 0) {
-          const cap3 = Math.ceil(v.envelopeRoundMax * 3 * 100) / 100;
-          const pack = el('button', 'secondary', '连批 3 轮（最多 ¥' + cap3.toFixed(2) + '，限额内免逐轮确认）');
+          const count = pending ? v.roadmap.targetSeeds - v.quote.verified : 3;
+          const cap = Math.ceil(v.envelopeRoundMax * count * 100) / 100;
+          const pack = el('button', 'secondary', '连批 ' + count + ' 轮（最多 ¥' + cap.toFixed(2) + '，限额内免逐轮确认）');
           pack.type = 'button';
-          pack.addEventListener('click', () => act(() => api.researchApproveRun(request, v.quote?.version, { rounds: 3, maxCost: cap3 })));
-          bar.append(pack);
+          pack.addEventListener('click', () => act(() => api.researchApproveRun(request, v.quote?.version, { rounds: count, maxCost: cap })));
+          if (count > 1) bar.append(pack);
         }
         bar.append(button('先不跑', 'link', () => act(() => api.researchStop(request))));
+        if (pending && v.canEnd) bar.append(button('按未完成复现交付', 'link', () => act(() => api.researchEnd(request))));
       } else {
         const again = el('button', 'primary', '再试一次');
         again.type = 'button';
