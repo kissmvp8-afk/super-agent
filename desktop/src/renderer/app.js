@@ -1107,7 +1107,7 @@
         li.append(tag);
       }
       // 图文汇报（district-blocks.js 从项目记录数出来的图块，电脑首页和手机聊天共用 report-blocks.js）
-      const blocks = m.blocks?.length && window.ReportBlocks?.render(m.blocks, { onOpen: ({ project, request, floor }) => {
+      const blocks = m.blocks?.length && window.ReportBlocks?.render(m.blocks, { onAi: openCosts, onOpen: ({ project, request, floor }) => {
         const f = projectsCache.find(x => x.cityId === project);
         if (f) goTo(f.folder, request || null, floor || null);
       } });
@@ -3333,10 +3333,10 @@
       tip.append(el('span', 'tip-head', r.who), el('span', 'tip-line', r.message || '暂时读不到剩余额度'));
       ring.setAttribute('aria-label', r.who + ' 剩余额度读不到');
     }
-    tip.append(el('span', 'tip-foot', '点一下查看详情'));
+    tip.append(el('span', 'tip-foot', '点一下看够不够做完'));
     ring.append(pic, el('span', 'ring-name', r.name), ...(keys.length ? [el('span', 'pool-keys')] : []), el('span', 'ring-text', text), tip);
     if (keys.length) ring.querySelector('.pool-keys').append(...keys);
-    ring.addEventListener('click', () => openHelpers());
+    ring.addEventListener('click', () => openCosts());
     return ring;
   }
 
@@ -3644,12 +3644,12 @@
     if (v.revised) loadProjects();
     else { district = {...district,patrolAt:v.at}; neighborhood.update(projectsCache,district); }
   });
-  api.onBudgetWarning(words => window.Isle.say($('isle'), { text: words, tone: 'coin', keep: true, onOpen: async () => { await openSettings(); room.go('cost-step'); } }));
+  api.onBudgetWarning(words => window.Isle.say($('isle'), { text: words, tone: 'coin', keep: true, onOpen: openCosts }));
   const budgetNeeds = v => JSON.stringify([v?.error,v?.reached,v?.pending]);
   let lastBudgetNotice;
   api.onBudgetChanged(v => {
     const needs = budgetNeeds(v);
-    state.budget = v; renderBudget();
+    state.budget = v; renderBudget(); riverChanged();
     if (needs !== lastBudgetNotice) { lastBudgetNotice = needs; loadProjects(); }
   });
   function renderCleaning() {
@@ -4915,6 +4915,29 @@
   }
 
 
+  // 花销：the river picture first (quota-river.js), from the quota rings, the island and the budget warning
+  async function openCosts() {
+    await openSettings();
+    room.go('cost-step');
+  }
+  // Read again when the page opens and when something it shows changed while it is open; the rivers flow into their new shape.
+  let river = null, riverSeq = 0, riverSoon = 0;
+  const readRiver = () => api.quotaMap().catch(() => null);
+  async function loadRiver(reading = readRiver()) {
+    const box = $('quota-river'), seq = ++riverSeq;
+    const map = await reading;
+    if (seq !== riverSeq || !map) return;
+    if (river?.isConnected && window.QuotaRiver.update(river, map)) return;
+    river = window.QuotaRiver.render(map, {
+      onOpen: ({ project, request }) => { const p = projectsCache.find(x => x.cityId === project); if (p) { room.close(); goTo(p.folder, request); } },
+      onAi: () => room.go('helpers'),
+    });
+    box.replaceChildren(river || el('p', 'muted', '接上 AI、做过活以后，这里会画出各家还剩多少额度、花在了哪。'));
+  }
+  function riverChanged() {
+    clearTimeout(riverSoon);
+    if (room.isOpen && river) riverSoon = setTimeout(() => { if (room.isOpen) loadRiver(); }, 1500);
+  }
   async function openHelpers() {
     room.open('helpers');   // opening the page loads every part (openRoom); asked for again, this part is read afresh
     await (roomLoading || loadHelpers());
@@ -5031,7 +5054,8 @@
   api.onUpdates(applyUpdates);
   api.onOpenHelpers(() => { closeOver(); openHelpers(); });
   // A run found an AI whose program cannot start: its card says so (and work goes to another AI meanwhile).
-  api.onAiNotice(words => window.Isle.say($('isle'), { text: words, tone: 'swap', keep: true }));
+  // One changed because the quota will not last (quota-plan.js) opens the picture that shows it.
+  api.onAiNotice((words, open) => window.Isle.say($('isle'), { text: words, tone: 'swap', keep: true, ...(open === 'quota' ? { onOpen: openCosts } : {}) }));
   api.onProvidersBroken(async () => {
     state = await api.state();
     if (!ui.settings.hidden) { detected = await api.detectProviders(); renderHelpers(); }
@@ -5138,6 +5162,9 @@
     onOpen() {
       window.MemoryPage.close();
       roomLoading = Promise.all([loadSettings(), loadHelpers(), loadPermits()]).finally(() => { roomLoading = null; });
+      river = null;
+      const reading = readRiver();
+      room.whenSeen('cost-step', () => loadRiver(reading));   // read right away, poured in when it comes into view
       room.whenSeen('phone', loadPhone);   // a code to scan is good for 5 minutes: it is made when it comes into view
     },
     async onClose() {
@@ -6700,6 +6727,7 @@
   });
 
   api.onWorkEvent(message => {
+    if (message.kind !== 'progress') riverChanged();
     if (message.kind === 'progress') {
       if (current && message.request === current.id) {
         workLogBuffer = (workLogBuffer + message.text).slice(-20000);

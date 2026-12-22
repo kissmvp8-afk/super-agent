@@ -49,6 +49,8 @@ const { GitHub } = require('./github');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
 const { QuotaReadings } = require('./quota-readings');
+const { QuotaPlan, requestsOf } = require('./quota-plan');
+const quotaMap = require('./quota-map');
 const costs = require('./costs');
 const difficulty = require('./difficulty');
 const maintenance = require('./cleaner');
@@ -101,6 +103,7 @@ let swarmStore = null;   // which requests were sent with /swarm, and how many a
 // scope: the step asking ('modules', 'chapters', 'forks', 'seeds'); a swarm said for one step only is not used by the others (swarm.js)
 const swarmFor = (id, scope = null) => (swarmStore ? swarmStore.get(id, scope) : null);
 const requestTuning = require('./request-tuning');
+let quotaPlan = null;     // 额度够不够做完、提前换谁 (quota-plan.js, drawn by renderer/quota-river.js)
 let tuningStore = null;   // /model /effort /plan on one request (request-tuning.js)
 const tuningOf = id => (tuningStore && typeof id === 'string' ? tuningStore.get(id) : null);
 const { driveWords } = require('./drive-words');
@@ -2158,6 +2161,7 @@ function registerActions() {
     await startUnder(folder, request, permit);
     await aligner.begun(folder, request).catch(() => {});   // what changed in the project since its outline was made
     noteQuotaStart(request);
+    await Promise.race([quotaPlan.refresh(), new Promise(done => setTimeout(done, 3000))]);   // who will run out before it is done; never holds the start up
     worker.begin(folder, request);
     stayAwake();
   }
@@ -2383,6 +2387,11 @@ function registerActions() {
     ideas: (action,scope,ref,options) => ideaAction(action,scope,ref,options),
     guideIdea: input => ideas.turn(input),
     districtInquiry: (projects,text,folder) => districtInquiry(building.floors,projects,text,folder,building.reopen),
+    // 「额度还够吗」「哪个需求花得最多」: the river picture, with one sentence of what it says
+    quotaReport: async () => {
+      const map = await quotaPlan.view();
+      return { reply: quotaMap.words(map), links: [], choices: [], blocks: [{ type: 'quota', map }] };
+    },
     districtReport: (named,projects) => districtReport(projects, districtInputs(), budget.spendingByProject(), named),
     appState: activityState,
     // every project folder chosen before, the one open on the computer first; the phone looks into any of them without switching
@@ -2827,6 +2836,33 @@ function registerActions() {
   // 派活旋钮: 省钱 / 均衡 / 质量优先 (costs.js)
   // The ranking page (renderer/leaderboard.js): every model at every thinking level, per job and kind of task, by the public score
   // and the user's own changes together (model-choices.js leaderboard; only on this computer).
+  quotaPlan = new QuotaPlan({
+    read: () => Promise.all(quota.LIVE.filter(id => settings.available.includes(id)).map(id => liveQuota.read(id).catch(() => null))),
+    runs: () => usage.runs, usage: () => quotaUsage, budget: () => (budget.error ? null : budget.totals()),
+    rounds: () => { const list = scorecard.samples.slice(-60); return list.length ? list.reduce((n, s) => n + (s.rounds || 1), 0) / list.length : 1; },
+    ais: () => {
+      const model = role => (id => level => { try { return providers.modelFor(id, providers.levelForTask(role, level)); } catch { return null; } });
+      const connected = connectedAgents().map(a => a.id), week = Date.now() - 7 * 24 * 3600 * 1000;
+      const gone = new Set(usage.runs.filter(r => r.at >= week && !connected.includes(r.provider)).map(r => r.provider));
+      return [...connected, ...gone].filter(id => providers.PROVIDERS.some(p => p.id === id)).map(id => ({ id, name: providers.provider(id).name, reading: liveQuota.reading(id),
+        writes: model('write')(id), checks: model('review')(id),
+        canTake: connected.includes(id) && !coolingDown(id) && feasibleJob({ provider: id, model: model('write')(id)('normal') }) }));
+    },
+    requests: async () => requestsOf(await phoneActions.listProjects({ allRooms: true }), {
+      stateOf: (folder, request) => requireBackend().request('work.state', { folder, request }),
+      fixedOf: (request, index, role) => {
+        const said = requestTuning.overrideFor(tuningOf(request), role === 'write' ? 'code' : 'check', 'module:' + index + (role === 'write' ? '' : ':check'));
+        return said.provider ? said : settings.pinnedRoles[role] ? {} : null;
+      },
+      parallelOf: request => swarmFor(request) || 1, running: request => worker.busy(request),
+    }),
+    nameOf: id => providers.provider(id).name,
+    ask: async ({ message, detail, buttons }) => (await askDialog.showMessageBox(window, { type: 'question', message, detail, buttons, defaultId: 0, cancelId: 1 })).response,
+    say: words => send('ai:notice', { words, open: 'quota' }),
+    release: p => tuningStore.set(p.request, { model: { provider: p.to, model: p.model }, part: 'module:' + p.module + (p.role === 'write' ? '' : ':check') }),
+  });
+  // 「额度和花费」的河流图 (quota-map.js, renderer/quota-river.js)
+  handle('quota:map', () => quotaPlan?.view() ?? null);
   handle('models:leaderboard', async () => (modelChoices
     ? modelChoices.leaderboard({ names: providerNames(), available: settings.available || [] }) : null));
 
@@ -5728,12 +5764,14 @@ app.whenReady().then(async () => {
       const level = providers.levelForTask(role, step.level);
       const held = new Set(throttledProviders());
       const cool = new Set(available.filter(id => coolingDown(id)));
+      // the quota will not last to the end of this request: the later steps go to the AI quota-plan.js set aside for them
+      const swap = active?.request ? quotaPlan?.swapFor(active.request, step.module, role, providers.canonical(step.provider || ''), exclude) : null;
       const picked = swarmRouter.pick({
         role,
         level,
         stage: role,
         exclude: Array.isArray(exclude) ? exclude : [],
-        preferred: step.provider || null,
+        preferred: swap?.to || step.provider || null,
         mode: settings.dispatchMode,
         quotas: liveQuota.forRouting(quota.LIVE),
         available,
@@ -5744,6 +5782,10 @@ app.whenReady().then(async () => {
         spread: Boolean(active?.request && swarmFor(active.request)),
       });
       if (!picked) return null;
+      if (swap && picked.provider === swap.to) {
+        quotaPlan.tell(swap);
+        return { ...picked, reason: providers.provider(swap.from).name + ' 的额度不够做完，提前换过来' };
+      }
       const keepPlannedModel = !picked.spreadFrom && step.provider && picked.provider === providers.canonical(step.provider) && step.model;
       return keepPlannedModel ? { ...picked, model: step.model } : picked;
     },
@@ -5814,7 +5856,7 @@ app.whenReady().then(async () => {
       clearProgress('work:' + payload.request);
       const active = worker.current(payload.request);
       const folder = active ? active.folder : projectInfo()?.folder;
-      if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request, folder);
+      if (kind === 'changed' || kind === 'paused') { saveAccepted(payload.request, folder); quotaPlan?.soon(); }
       // Finished: the user looks once and puts it into the project folder with one click (also with 省心托管), never by itself.
       if (kind === 'paused' && payload.action === 'finished') permits.finished(payload.request);
       // a project on GitHub: the finished change goes on its own branch as a pull request by itself; 合并 is the user's
