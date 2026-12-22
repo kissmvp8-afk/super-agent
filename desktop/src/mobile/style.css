@@ -441,3 +441,59 @@ html.sheet-up, html.sheet-up body { background: #000; }
 .share-always input::before { content: ''; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .28); transition: translate var(--motion-fast) var(--ease); }
 .share-always input:checked { background: var(--accent); }
 .share-always input:checked::before { translate: 18px 0; }
+
+/* ---- 灵动岛（2026-12-22 用户「电脑上灵动岛有的，手机上也要有」）：顶栏正中一颗墨色胶囊，和电脑那颗、iPhone 真的灵动岛同一个样子。
+   深浅模式都是黑底白字；只有「等你」是陶土色。它在时连接灯挪到它左边；连不上电脑时它收起。白板页顶上是项目名，它让位。 */
+.isle { grid-column: 2; justify-self: center; display: inline-flex; align-items: center; gap: 10px; height: 36px; min-width: 92px; max-width: max(120px, calc(100vw - 224px));
+  padding: 0 14px; border: 0; border-radius: var(--r-pill); background: #000; color: #f5f4f2; font: 600 13px/1 var(--font-sans); letter-spacing: -.01em;
+  box-shadow: 0 0 0 .5px rgba(255, 255, 255, .14), 0 6px 18px -8px rgba(0, 0, 0, .45); cursor: pointer; overflow: hidden;
+  transition: max-width var(--motion-slow) var(--ease-spring), min-width var(--motion-slow) var(--ease-spring); }
+.isle[hidden] { display: none; }
+.app[data-tab="board"] .isle { display: none; }
+.bar > :is(#new-chat, .link, .isle) { grid-row: 1; }
+.bar:has(#isle:not([hidden])) .link { grid-column: 1; justify-self: end; }   /* the light steps left, beside the capsule */
+.isle-live { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.isle-live[hidden], .isle-wait[hidden] { display: none; }
+.isle-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.isle-num i { font-style: normal; font-weight: 400; color: rgba(245, 244, 242, .55); margin-left: 2px; }
+.isle-two { width: 10px; height: 10px; border-radius: 50%; background: rgba(245, 244, 242, .55); flex: none; }
+.isle-wait { display: inline-flex; align-items: center; gap: 5px; }
+.isle-wait i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.isle-wait b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.isle-say { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.isle.saying { min-width: 150px; }
+.isle.saying > :not(.isle-say) { display: none; }
+.isle.saying .isle-say { display: block; }
+.isle.saying.is-wait::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+/* the small figures (renderer/isle-figure.js) on the black capsule */
+.isle .if-line { fill: none; stroke: #f5f4f2; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.isle .if-now { fill: #f5f4f2; }
+.isle .if-goal { stroke: rgba(245, 244, 242, .5); stroke-width: 1; stroke-dasharray: 2 3; }
+.isle .if-cell { fill: rgba(245, 244, 242, .2); }
+.isle .if-cell.doing { fill: rgba(245, 244, 242, .55); }
+.isle .if-cell.done { fill: #f5f4f2; }
+/* 点开：每个项目一行 */
+.isle-body { display: flex; flex-direction: column; gap: 2px; }
+.isle-go { display: flex; align-items: center; gap: 10px; width: 100%; margin-bottom: 8px; padding: 12px 14px; border: 0; border-radius: var(--r-m);
+  background: var(--need-bg); color: var(--text); font: 500 15px var(--font-sans); text-align: left; }
+.isle-go-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.isle-go-arrow { margin-left: auto; color: var(--muted); font-size: 20px; line-height: 1; }
+.isle-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 4px; border: 0; border-bottom: .5px solid var(--sep); background: none;
+  color: var(--text); font: inherit; text-align: left; }
+.isle-row:last-child { border-bottom: 0; }
+.isle-row-words { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.isle-row-words b { font-size: 16px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.isle-row-words small { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.isle-row-fig { flex: none; display: inline-flex; }
+.isle-row-tail { flex: none; padding: 3px 9px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 600; }
+.isle-sheet .if-track { fill: none; stroke: var(--soft); stroke-width: 3.5; }
+.isle-sheet .if-arc { fill: none; stroke: var(--text); stroke-width: 3.5; stroke-linecap: round; }
+.isle-sheet .k-ring.t-ask .if-arc { stroke: var(--accent); }
+.isle-sheet .k-ring text { fill: var(--text); font: 600 12px var(--font-sans); }
+.isle-sheet .if-line { fill: none; stroke: var(--text); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.isle-sheet .if-now { fill: var(--text); }
+.isle-sheet .if-goal { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; }
+.isle-sheet .if-cell { fill: var(--soft); }
+.isle-sheet .if-cell.doing { fill: var(--live); }
+.isle-sheet .if-cell.done { fill: var(--text); }
+@media (prefers-reduced-motion: reduce) { .isle { transition: none; } }

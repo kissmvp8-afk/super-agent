@@ -460,6 +460,21 @@
     </section>
       <label id="desk-isle-step" class="cr-line row setting-row"><span>灵动岛跟到桌面顶上<small class="muted">切到别的软件时，有活在干或有事等你才出现</small></span>
         <input id="desk-isle-on" type="checkbox" role="switch"></label>
+      <section id="pushward-step" class="cr-line" aria-label="手机灵动岛">
+        <label class="row setting-row"><span>手机灵动岛显示进度<small class="muted">用免费的 PushWard App，画和电脑灵动岛一样的小图（研究曲线、开发模块数、写作进度）；换段、等你、做完马上推，图上的数每条最多半小时推一次，每月免费 250 次</small></span>
+          <input id="pushward-on" type="checkbox" role="switch"></label>
+        <div id="pushward-key-row" class="key-row">
+          <input id="pushward-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 PushWard App 里的 Key">
+          <button id="pushward-save" class="primary small" type="button">保存</button>
+        </div>
+        <div id="pushward-actions" class="row pushward-actions" hidden>
+          <button id="pushward-test" class="link" type="button">测试连接</button>
+          <button id="pushward-demo" class="link" type="button">在手机上试一下</button>
+          <button id="pushward-change" class="link" type="button">换 Key</button>
+          <button id="pushward-remove" class="link" type="button">删掉 Key</button>
+        </div>
+        <p id="pushward-note" class="muted" aria-live="polite"></p>
+      </section>
       <label id="share-auto-step" class="cr-line row setting-row"><span>项目做完自动分享到愚公<small class="muted">去掉隐私、查过没问题的模块和经验直接交，不再问；拿不准的不交</small></span>
         <input id="share-auto-on" type="checkbox" role="switch"></label>
       <div class="cr-line row setting-row"><span>AI 用的浏览器<small class="muted">登录一次网站，AI 就能替你在网页上点、填、查</small></span>
