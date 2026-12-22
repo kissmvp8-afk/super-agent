@@ -86,6 +86,7 @@
     --hs-brick: #3a2b26; --hs-brick-hi: #573f37; --hs-brick-side: #271d19;
     --hs-glass: #2e2f2f; --hs-glass-hi: #4c4d4c; --hs-glass-side: #1f2020;
     --hs-white: #403e3b; --hs-white-hi: #5d5a55; --hs-white-side: #2b2927;
+    --hs-awn-3: #8a5a3c;
     --hs-pane: #1b1b1a; --hs-pane-hi: #32312f; --hs-pole: #4d4a46;
   }
 }
@@ -507,5 +508,6 @@
 @media (prefers-color-scheme: dark) {
   .hs[data-phase="night"] .hs-mist { background: linear-gradient(to top, rgba(60, 44, 24, .3), transparent); }
   .hs[data-phase="night"] .hs-plate { background: rgba(28, 28, 28, .7); }
-  .hs[data-phase="night"] .sk-solar { fill: #3a3a39; }
+  :is(.hs, .dk-sheet, .dk-flyer)[data-phase="night"] .sk-solar { fill: #3a3a39; }
+  .s-glass { --face: #8c8274; --art: linear-gradient(170deg, #e2d6bf 0%, #8c7a5e 45%, #3a3024 100%); }
 }

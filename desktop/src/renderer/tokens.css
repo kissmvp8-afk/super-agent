@@ -149,10 +149,16 @@
 
     --done-bg: #24302a; --done-line: #6f9578;
     --todo-bg: #352d1d; --todo-line: #b8913f;
-    --wait-bg: #262626; --wait-line: #8aa4c2;
+    --wait-bg: #262626; --wait-line: #b5aea2;
     --fail-bg: #33232a; --fail-line: #d98c8c;
     --trunk: #4d473f;
-    --pool-1: #86a6cf; --pool-2: #e09464; --pool-3: #86b3a0; --pool-4: #ad8ce0;
+    --pool-1: #cfc6b4; --pool-2: #e09464; --pool-3: #86b3a0; --pool-4: #b98a9e;
+
+    /* no blue anywhere at night (2026-12-22 用户选了「全部换掉」): the fixed colours of the AIs and of the pixel drawings are blue by
+       day and written in the scripts as var(--ai-…, day colour) / var(--art-…, day colour); here is what they are at night */
+    --ai-antigravity: #d4b06a; --ai-deepseek: #b98a9e; --ai-kimi: #978f83; --ai-glm: #a9895c;
+    --art-blue: #b98a4e; --art-blue-2: #a39684; --art-violet: #a5788a; --art-violet-2: #7b5566; --art-screen: #2b2a28; --art-metal: #9a958c; --art-metal-2: #6b665f;
+    --art-water: #c9c2b4; --art-water-2: #e6e0d4; --art-coat: #6a6257; --art-line: #cdb483;
 
     --shadow-1: 0 1px 2px rgba(0, 0, 0, .3);
     --shadow-2: 0 6px 18px rgba(0, 0, 0, .34);

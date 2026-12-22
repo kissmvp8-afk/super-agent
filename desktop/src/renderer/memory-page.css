@@ -5,7 +5,7 @@
   background: linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
   clip-path: inset(calc(var(--from-y, 90%) - 18px) 100% calc(100% - var(--from-y, 90%) - 18px) 0 round var(--r-m)); opacity: 0;
   transition: clip-path var(--motion-float) var(--ease-out), opacity var(--motion-fast) var(--ease-out); }
-@media (prefers-color-scheme: dark) { .mem { --mist-1: #7d4560; --mist-2: #4f4a92; --mist-3: #2c6675; --mist-4: #7a5b3a; --mist: .6; --deep: #9a86c9; } }
+@media (prefers-color-scheme: dark) { .mem { --mist-1: #7d4560; --mist-2: #5c4252; --mist-3: #3f5a4c; --mist-4: #7a5b3a; --mist: .6; --deep: #c39aa6; } }
 .mem[hidden] { display: none; }
 .mem.open { clip-path: inset(0 0 0 0 round 0); opacity: 1; }
 .mem.closing { transition: clip-path var(--motion-exit) var(--ease-in), opacity var(--motion-exit) var(--ease-in); }

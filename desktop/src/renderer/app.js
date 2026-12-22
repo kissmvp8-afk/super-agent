@@ -6007,7 +6007,7 @@
 
   // ---- the right panel: the progress tree, with the AIs at work drawn as birds on the module they work on ----------------------
   const moduleKind = m => m.done ? 'done' : m.state === 'accepting' ? 'accepting' : m.state === 'failed' ? 'failed' : m.working ? 'working' : 'todo';
-  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff', kimi: '#5b6b8a', grok: '#5a554e', glm: '#2e6fd8' };
+  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: 'var(--ai-antigravity, #4285f4)', deepseek: 'var(--ai-deepseek, #7c5cff)', kimi: 'var(--ai-kimi, #5b6b8a)', grok: '#5a554e', glm: 'var(--ai-glm, #2e6fd8)' };
   const SVG = 'http://www.w3.org/2000/svg';
   function birdPicture() {
     const pic = document.createElementNS(SVG, 'svg');

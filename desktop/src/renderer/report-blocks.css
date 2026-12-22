@@ -10,8 +10,8 @@
 }
 @media (prefers-color-scheme: dark) {
   .rb {
-    --rb-card: #1c1c1c; --rb-label: #f5f5f7; --rb-2: rgba(235, 235, 245, .6); --rb-3: rgba(235, 235, 245, .3); --rb-fill: rgba(120, 120, 120, .24);
-    --rb-sep: rgba(86, 86, 86, .55); --rb-done: #30d158; --rb-doing: #0a84ff; --rb-wait: #ff9f0a; --rb-stuck: #ff453a; --rb-todo: rgba(235, 235, 245, .16);
+    --rb-card: #1c1c1c; --rb-label: #f5f5f5; --rb-2: rgba(235, 235, 235, .6); --rb-3: rgba(235, 235, 235, .3); --rb-fill: rgba(120, 120, 120, .24);
+    --rb-sep: rgba(86, 86, 86, .55); --rb-done: #30d158; --rb-doing: #e6c98a; --rb-bar-2: #c08457; --rb-wait: #ff9f0a; --rb-stuck: #ff453a; --rb-todo: rgba(235, 235, 235, .16);
     --rb-shadow: 0 0 0 .5px rgba(255, 255, 255, .08), 0 6px 18px -4px rgba(0, 0, 0, .62);
     --rb-rim: inset 0 1px 0 rgba(255, 255, 255, .07);
   }
@@ -93,7 +93,7 @@
 .rb-bar { display: grid; grid-template-columns: minmax(56px, 30%) 1fr auto; align-items: center; gap: 8px; width: 100%; padding: 4px 0; border-radius: var(--r-s); }
 .rb-bar-name { font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rb-bar-track { height: 8px; border-radius: 4px; background: var(--rb-fill); overflow: hidden; }
-.rb-bar-fill { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--rb-doing), color-mix(in srgb, var(--rb-doing) 60%, #5ac8fa)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28); transform-origin: left center; transform: scaleX(0); }
+.rb-bar-fill { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--rb-doing), color-mix(in srgb, var(--rb-doing) 60%, var(--rb-bar-2, #5ac8fa))); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28); transform-origin: left center; transform: scaleX(0); }
 .rb-bar-v { font-size: var(--fs-xs); color: var(--rb-2); font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 5px; }
 .rb-bar-pct { font-style: normal; font-size: var(--fs-2xs); padding: 0 5px; border-radius: var(--r-pill); background: var(--rb-fill); color: var(--rb-2); opacity: 0; transition: opacity var(--motion-fast, .16s) var(--ease-out, ease); }
 .rb-bar:hover .rb-bar-pct, .rb-bar:focus-visible .rb-bar-pct { opacity: 1; }
@@ -115,3 +115,4 @@
   .rb-floor.is-doing .rb-dot, .rb-seg.is-doing { animation: none; }
   .rb button, .rb-floors-wrap, .rb-fold-btn, .rb-bar-pct { transition: none; }
 }
+@media (prefers-color-scheme: dark) { .rb-now-k { color: #14110a; } }

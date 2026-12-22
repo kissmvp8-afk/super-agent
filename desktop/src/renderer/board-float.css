@@ -13,10 +13,10 @@
 }
 @media (prefers-color-scheme: dark) {
   .wb-fab, .wb-full.is-float {
-    --wf-bg: #000; --wf-card: #1c1c1c; --wf-label: #f5f5f7; --wf-2: rgba(235, 235, 245, .7); --wf-3: rgba(235, 235, 245, .36); --wf-fill: rgba(120, 120, 120, .24);
-    --wf-sep: rgba(86, 86, 86, .7); --wf-done: #30d158; --wf-doing: #0a84ff; --wf-wait: #ff9f0a; --wf-stuck: #ff453a; --wf-swarm: #5e5ce6; --wf-hand: #40c8e0;
+    --wf-bg: #000; --wf-card: #1c1c1c; --wf-label: #f5f5f5; --wf-2: rgba(235, 235, 235, .7); --wf-3: rgba(235, 235, 235, .36); --wf-fill: rgba(120, 120, 120, .24);
+    --wf-sep: rgba(86, 86, 86, .7); --wf-done: #30d158; --wf-doing: #e6c98a; --wf-wait: #ff9f0a; --wf-stuck: #ff453a; --wf-swarm: #c08457; --wf-hand: #a9cdb9;
     --wf-glass: rgba(30, 30, 30, .78);
-    --wf-dot: rgba(235, 235, 245, .07);
+    --wf-dot: rgba(235, 235, 235, .07);
     --wf-rim: inset 0 1px 0 rgba(255, 255, 255, .09);
     --wf-shadow: 0 0 0 .5px rgba(255, 255, 255, .06), 0 4px 14px -4px rgba(0, 0, 0, .6);
     --wf-lift: 0 0 0 .5px rgba(255, 255, 255, .1), 0 30px 80px -20px rgba(0, 0, 0, .85);
@@ -343,3 +343,5 @@
 @media (max-width: 600px) {
   .wb-replay { width: calc(100% - 24px); bottom: 12px; }
 }
+/* dark mode: what is being done is pale gold and a swarm is copper, so the words on them are dark */
+@media (prefers-color-scheme: dark) { .wb-fab-count, .wb-map.is-web .wb-lane-no.live, .wb-hub.live { color: #14110a; } }

@@ -274,15 +274,15 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .mascot .px-y { fill: #f2c14e; }
 .mascot .px-g { fill: #4f9a62; }
 .mascot .px-r { fill: #8a6a4a; }
-.mascot .px-p { fill: #9b72e0; }
-.mascot .px-pd { fill: #6f4fb0; }
+.mascot .px-p { fill: var(--art-violet, #9b72e0); }
+.mascot .px-pd { fill: var(--art-violet-2, #6f4fb0); }
 .mascot .px-glow { fill: #8ff5cf; }
 .mascot .px-face { fill: #efc39b; }
 .mascot .px-vest { fill: #cf7242; }
-.mascot .px-denim { fill: #4a6484; }
+.mascot .px-denim { fill: var(--art-coat, #4a6484); }
 .mascot .px-coral { fill: #c86454; }
 .mascot .px-teal { fill: #3f8a77; }
-.mascot .px-slate { fill: #515e73; }
+.mascot .px-slate { fill: var(--art-coat, #515e73); }
 @media (prefers-color-scheme: dark) { .mascot .px-k { fill: #6b645b; } .mascot .px-s { fill: #8d877d; } .mascot .px-vest { fill: #df8454; } .mascot .px-coral { fill: #e07b69; } .mascot .px-teal { fill: #55a892; } }
 @media (prefers-color-scheme: dark) { .tok-keyword { color: #d4a0c8; } .tok-string { color: #9cc4a4; } .tok-number { color: #e0a878; } }
 

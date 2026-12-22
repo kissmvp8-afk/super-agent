@@ -278,3 +278,9 @@
   .isle > .chip.working[hidden] { display: none; opacity: 0; max-width: 0; }
   @starting-style { .isle > .chip.working:not([hidden]) { opacity: 0; max-width: 0; } }
 }
+/* dark mode, no blue */
+@media (prefers-color-scheme: dark) {
+  .k-bars .if-cell.done { fill: #cfc6b4; }
+  .isle .attention-item.accepting::before { background: #cfc6b4; }
+  .isle.learned { background: linear-gradient(100deg, #5c3a48, #6d4536 52%, #5f5030); }
+}
