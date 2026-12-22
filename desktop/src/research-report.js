@@ -42,6 +42,17 @@ function valueOf(round, metric) {
   return num(hit && hit.value) ?? num(round.comparison?.mean) ?? num(round.data?.metrics?.[metric.key]);
 }
 
+// Preserve raw run data for replay. A published round uses the numbers that actually decided it.
+function reportedMetrics(round, objectiveKey) {
+  const metrics = { ...round.data?.metrics };
+  for (const t of round.verdict || []) {
+    if (Number.isFinite(t.value) && Object.hasOwn(metrics, t.key)) metrics[t.key] = t.value;
+  }
+  if (objectiveKey && round.comparison?.result === 'confirmed' && Number.isFinite(round.comparison.mean))
+    metrics[objectiveKey] = round.comparison.mean;
+  return metrics;
+}
+
 // The whole run on that metric, for a curve drawn in the conversation (renderer/answer-blocks.js, `名字 | @需求编号`): the rounds as they
 // are in the record, a round without a number left out.
 function mainSeries(state) {
@@ -122,4 +133,4 @@ function cleanReport(rep) {
     points, facts: (Array.isArray(rep.facts) ? rep.facts : []).slice(0, 4).map(f => clip(f, 40)).filter(Boolean) };
 }
 
-module.exports = { mainSeries, roundReport, cleanReport, primaryMetric, RECENT_MS };
+module.exports = { reportedMetrics, mainSeries, roundReport, cleanReport, primaryMetric, RECENT_MS };

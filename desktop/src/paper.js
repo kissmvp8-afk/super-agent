@@ -170,10 +170,10 @@ function evidence(floors, folder, id, research, options = {}) {
             validByKey: Object.fromEntries(Object.entries(r.data.replicates || {}).map(([k, v]) => [k, v.independentN])), sha256: r.record.sha256 } } : {}),
           ...(r.data.groupWarning ? { groupWarning: r.data.groupWarning } : {}),
           ...(r.data.groups ? { groups: r.data.groups, groupComparison: r.data.groupComparison || null } : {}),
-          ...(r.comparison ? { comparisonScope: ({ confirmed: '正式验证的单次实测', screened: '候选初筛', incomparable: '与正式比较条件不符' })[r.comparison.result] || '待确认候选的单次实测' } : {}),
+          ...(r.comparison ? { comparisonScope: ({ confirmed: '正式验证', screened: '候选初筛', incomparable: '与正式比较条件不符' })[r.comparison.result] || '待确认候选的单次实测' } : {}),
           checkpoint:r.checkpoint || r.trace?.commit || null,
           attempt:r.trace?.attempts?.at(-1) || null,
-          metrics: Object.fromEntries(Object.entries(r.data.metrics).filter(([, v]) => Number.isFinite(v))),
+          metrics: Object.fromEntries(Object.entries(require('./research-report').reportedMetrics(r, state.roadmap?.optimization?.key)).filter(([, v]) => Number.isFinite(v))),
           ...(r.data.labels ? { labels: r.data.labels } : {}),
           curves: r.data.curves || {},
           independentValues: Object.fromEntries(thresholds.flatMap(({key})=>{
@@ -220,6 +220,7 @@ function evidence(floors, folder, id, research, options = {}) {
       const listed = new Set(distinctKeys({ thresholds, rounds }));
       for (const r of rounds)
         for (const [key, raw] of Object.entries(r.metrics)) {
+          const v = roundValue(r, key, thresholds);
           const value = shownNumber(raw);
           if (!listed.has(key) && !factMap[factKey({ type: 'measurement', request: req, round: r.n, key }, '')]) continue;
           const t = thresholds.find((t) => t.key === key), named = r.labels?.[key];
@@ -228,12 +229,12 @@ function evidence(floors, folder, id, research, options = {}) {
           const valid = r.record?.validByKey[key] ?? r.record?.units;
           const missing = valid < r.record?.units ? '，共 ' + r.record.units + ' 个样本，缺测 ' + (r.record.units - valid) + ' 个' : '';
           const recordNote = r.record ? '（实测记录 ' + r.record.id + '，' + manualKinds[r.record.kind] + '，' + valid + ' 个独立样本的均值' + missing + '）' : '';
+          const seedNote = !r.record && v?.seeds > 1 && shownNumber(v.center) === value ? '（' + v.seeds + ' 个独立种子的均值）' : '';
           const round = (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '');
-          const text = name + round + '的' + metricLabel + '为 ' + value + metricUnit + recordNote;
+          const text = name + round + '的' + metricLabel + '为 ' + value + metricUnit + recordNote + seedNote;
           addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: metricUnit, scope: r.comparisonScope || '',
             origin: r.imported ? 'takeover' : r.record ? 'manual' : 'machine', sources: r.sources, checkpoint: r.checkpoint, attempt: r.attempt,
-            ...(r.record ? { record: r.record.id } : {}) }, (many ? name : '') + round.replace(/^（接手前）/, '接手前') + '的' + metricLabel + '为 ' + value + metricUnit + recordNote, value + metricUnit);
-          const v = roundValue(r, key, thresholds);
+            ...(r.record ? { record: r.record.id } : {}) }, (many ? name : '') + round.replace(/^（接手前）/, '接手前') + '的' + metricLabel + '为 ' + value + metricUnit + recordNote + seedNote, value + metricUnit);
           if (v?.seeds > 1 && r.record) jointFacts.push([name, '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立样本的' + metricLabel + '均值为 ' + Number(v.center.toPrecision(6)) + metricUnit
             + (v.std != null ? '，标准差 ' + Number(v.std.toFixed(4)) + metricUnit : '') + '（实测记录 ' + r.record.id + '）',
             { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: v.seeds + ' 个样本均值', origin: 'manual', record: r.record.id }]);
