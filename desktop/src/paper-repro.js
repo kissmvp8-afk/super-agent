@@ -317,7 +317,7 @@ async function captureResearchRepro({ state, accepted, ws, machine, legacy = fal
       // 训练机上记下的环境（machine.js 的环境快照）和登记数据集的校验值；旧轮次没有时为 null
       trainingMachine: winner?.trace?.env ? { python: winner.trace.env.python, packages: winner.trace.env.packages, key: winner.trace.env.key,
         gpu: winner.trace.env.gpu, cuda: winner.trace.env.cuda, os: winner.trace.env.os } : null,
-      datasets: (winner?.trace?.datasets || []).map(d => ({ path: d.path, sha256: d.sha256, ...(d.missing ? { missing: true } : {}) })),
+      datasets: (winner?.trace?.datasets || []).map(d => ({ path: d.path, sha256: d.sha256, ...(d.missing ? { missing: true } : {}), ...(d.large ? { large: true } : {}) })),
       logs: (winner?.trace?.artifacts || []).filter(a => a.attempt === winner?.trace?.attempts?.at(-1)).flatMap(a => a.files)
         .filter(f => !f.missing).map(f => ({ name: f.name, size: f.size, sha256: f.sha256, ...(f.truncated ? { truncated: true } : {}) })),
       computeSummary: computeSummary(rounds, machine, accepted) } });

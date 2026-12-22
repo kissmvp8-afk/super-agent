@@ -41,6 +41,29 @@ test('the shell job records the environment and hashes registered datasets befor
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// Macs without sha256sum have shasum; `xargs -d` does not exist there either, and used to record the checksum of an empty input
+test('checksums work without sha256sum, find data kept in the original project folder, and skip what is too large', { skip: process.platform === 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-mac-'));
+  try {
+    const bin = path.join(dir, 'bin'), work = path.join(dir, 'work'), source = path.join(dir, 'source');
+    for (const d of [bin, work, path.join(work, 'here', 'sub'), path.join(source, 'there', 'sub')]) fs.mkdirSync(d, { recursive: true });
+    for (const tool of ['sh', 'find', 'sort', 'cut', 'du', 'head', 'tail', 'uname', 'cat', 'mkdir', 'rm', 'date', 'grep'])
+      try { fs.symlinkSync(execFileSync('sh', ['-c', 'command -v ' + tool]).toString().trim(), path.join(bin, tool)); } catch { /* a shell builtin */ }
+    fs.writeFileSync(path.join(bin, 'shasum'), '#!' + process.execPath + '\nconst fs=require("fs"),h=b=>require("crypto").createHash("sha256").update(b).digest("hex");'
+      + 'const f=process.argv.slice(4);if(!f.length)console.log(h(fs.readFileSync(0))+"  -");for(const x of f)console.log(h(fs.readFileSync(x))+"  "+x);\n', { mode: 0o755 });
+    for (const root of [path.join(work, 'here'), path.join(source, 'there')]) { fs.writeFileSync(path.join(root, 'a b.txt'), '1'); fs.writeFileSync(path.join(root, 'sub', 'c.txt'), '2'); }
+    const { dir: job, files } = new m.Machines().scripts({ kind: 'local', os: 'darwin', sourceFolder: source }, 'abc123', [{ name: 'train', command: 'echo ok' }], work, { datasets: ['here', 'there'] });
+    for (const f of files) { const t = path.join(work, ...f.path.split('/')); fs.mkdirSync(path.dirname(t), { recursive: true }); fs.writeFileSync(t, f.data); }
+    execFileSync(path.join(bin, 'sh'), [path.join(work, job, 'run.sh')], { cwd: work, env: { PATH: bin } });
+    const sums = m.datasetSummary(fs.readFileSync(path.join(work, job, 'datasets.txt'), 'utf8'));
+    const empty = require('node:crypto').createHash('sha256').update('').digest('hex');
+    assert.match(sums[0].sha256, /^[a-f0-9]{64}$/);
+    assert.notEqual(sums[0].sha256, empty);
+    assert.equal(sums[1].sha256, sums[0].sha256, 'the same files give the same value wherever the folder is');
+    assert.deepEqual(m.datasetSummary('large  data/huge\n'), [{ path: 'data/huge', sha256: null, large: true }]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the Windows job writes the same snapshot', () => {
   const { files } = new m.Machines().scripts({ kind: 'ssh', os: 'windows' }, 'abc123', [{ name: 'train', command: 'python train.py' }], 'C:/work', { datasets: ['data/a.csv'] });
   const run = files.find(f => f.path.endsWith('run.cmd')).data.toString();

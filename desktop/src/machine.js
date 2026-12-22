@@ -29,6 +29,7 @@ const METRICS_FILE = 'super_agent_metrics.json';
 // 每轮取回的留痕文件（scripts 写在任务文件夹里）
 const ARTIFACTS = ['train.log', 'eval.log', 'env.txt', 'datasets.txt'];
 const ARTIFACT_BYTES = 8 * 1024 * 1024;
+const DATASET_KB = 20 * 1024 * 1024;   // 超过 20 GB 的数据集不算校验值
 // 路线图里登记的数据集：项目里的相对路径，只许常见字符，不许 .. 和绝对路径（它们会被拼进训练机上的命令）
 function datasetPaths(list) {
   return (Array.isArray(list) ? list : []).filter(p => typeof p === 'string').map(p => p.trim().replace(/\\/g, '/'))
@@ -40,8 +41,16 @@ function shellSnapshot(dir, sets, q) {
   const lines = ['{ echo "## python"; (python3 -V || python -V) 2>&1; echo "## packages"; (python3 -m pip freeze 2>/dev/null || python -m pip freeze 2>/dev/null) | head -n 500;'
     + ' echo "## gpu"; nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>/dev/null; echo "## cuda"; nvcc --version 2>/dev/null | tail -n 2;'
     + ' echo "## os"; uname -srm; } > ' + env + ' 2>&1 || true'];
-  for (const p of sets) lines.push('if [ -d ' + q(p) + ' ]; then printf "%s  %s\\n" "$(find ' + q(p) + ' -type f | LC_ALL=C sort | xargs -d "\\n" sha256sum 2>/dev/null | sha256sum | cut -d" " -f1)" ' + q(p + '/')
-    + ' >> ' + dir + '/datasets.txt; elif [ -f ' + q(p) + ' ]; then sha256sum ' + q(p) + ' >> ' + dir + '/datasets.txt; else echo "missing  ' + p + '" >> ' + dir + '/datasets.txt; fi 2>/dev/null || true');
+  if (!sets.length) return lines;
+  // Mac 上没有 sha256sum 时用 shasum，两种工具的输出格式一样。文件夹按「相对路径 + 内容」合成一个值，和它放在哪台机器的哪个位置无关；
+  // 隔离目录里没有的，到 SUPER_AGENT_PROJECT_ROOT（训练脚本找原地数据用的位置）再找一次；太大的只记名字，不拖慢开跑（租的机器按时间收钱）。
+  lines.push('SA_SUM="sha256sum"; command -v sha256sum >/dev/null 2>&1 || SA_SUM="shasum -a 256"');
+  const list = dir + '/datasets.txt';
+  for (const p of sets) lines.push('SA_SET=' + q(p) + '; [ -e "$SA_SET" ] || { [ -n "$SUPER_AGENT_PROJECT_ROOT" ] && SA_SET="$SUPER_AGENT_PROJECT_ROOT"/' + q(p) + '; }',
+    'if [ ! -e "$SA_SET" ]; then echo ' + q('missing  ' + p) + ' >> ' + list
+    + '; elif [ "$(du -skL "$SA_SET" 2>/dev/null | cut -f1)" -gt ' + DATASET_KB + ' ] 2>/dev/null; then echo ' + q('large  ' + p) + ' >> ' + list
+    + '; elif [ -d "$SA_SET" ]; then printf "%s  %s\\n" "$( (cd "$SA_SET" && find . -type f -exec $SA_SUM {} + | LC_ALL=C sort -k 2) 2>/dev/null | $SA_SUM | cut -d" " -f1)" ' + q(p + '/') + ' >> ' + list
+    + '; else printf "%s  %s\\n" "$($SA_SUM < "$SA_SET" | cut -d" " -f1)" ' + q(p) + ' >> ' + list + '; fi 2>/dev/null || true');
   return lines;
 }
 function windowsSnapshot(d, sets) {
@@ -49,7 +58,10 @@ function windowsSnapshot(d, sets) {
   const lines = ['(echo ## python& python -V& echo ## packages& python -m pip freeze& echo ## gpu& nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader& echo ## cuda& nvcc --version& echo ## os& ver) > ' + env + ' 2>&1'];
   for (const p of sets) {
     const win = p.replace(/\//g, '\\');
-    lines.push('powershell -NoProfile -NonInteractive -Command "$p=\'' + win + '\'; if (Test-Path -LiteralPath $p -PathType Container) { $h=(Get-ChildItem -LiteralPath $p -Recurse -File | Sort-Object FullName | Get-FileHash -Algorithm SHA256 | ForEach-Object Hash) -join \'\'; $s=[Security.Cryptography.SHA256]::Create(); ([BitConverter]::ToString($s.ComputeHash([Text.Encoding]::ASCII.GetBytes($h))) -replace \'-\',\'\').ToLower() + \'  \' + $p + \'\\\' } elseif (Test-Path -LiteralPath $p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() + \'  \' + $p } else { \'missing  \' + $p }" >> "' + d + '\\datasets.txt" 2>nul');
+    lines.push('powershell -NoProfile -NonInteractive -Command "$n=\'' + win + '\'; $p=$n; if (-not (Test-Path -LiteralPath $p) -and $env:SUPER_AGENT_PROJECT_ROOT) { $p=Join-Path $env:SUPER_AGENT_PROJECT_ROOT $n }; '
+      + 'if (-not (Test-Path -LiteralPath $p)) { \'missing  \' + $n } elseif ((Get-ChildItem -LiteralPath $p -Recurse -File | Measure-Object Length -Sum).Sum / 1KB -gt ' + DATASET_KB + ') { \'large  \' + $n } '
+      + 'elseif (Test-Path -LiteralPath $p -PathType Container) { $h=(Get-ChildItem -LiteralPath $p -Recurse -File | Sort-Object FullName | Get-FileHash -Algorithm SHA256 | ForEach-Object Hash) -join \'\'; $s=[Security.Cryptography.SHA256]::Create(); ([BitConverter]::ToString($s.ComputeHash([Text.Encoding]::ASCII.GetBytes($h))) -replace \'-\',\'\').ToLower() + \'  \' + $n + \'\\\' } '
+      + 'else { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() + \'  \' + $n }" >> "' + d + '\\datasets.txt" 2>nul');
   }
   return lines;
 }
@@ -77,8 +89,9 @@ function envSummary(text) {
 }
 function datasetSummary(text) {
   return String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 8).map(l => {
-    const m = l.match(/^([a-f0-9]{64}|missing)\s+\*?(.+)$/i);
-    return m ? { path: m[2].slice(0, 200), sha256: m[1] === 'missing' ? null : m[1].toLowerCase(), ...(m[1] === 'missing' ? { missing: true } : {}) } : null;
+    const m = l.match(/^([a-f0-9]{64}|missing|large)\s+\*?(.+)$/i);
+    const word = m && m[1].length < 64 ? m[1].toLowerCase() : null;
+    return m ? { path: m[2].slice(0, 200), sha256: word ? null : m[1].toLowerCase(), ...(word ? { [word]: true } : {}) } : null;
   }).filter(Boolean);
 }
 const JOB_DIR = '.super-agent-run';

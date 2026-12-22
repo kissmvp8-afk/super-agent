@@ -197,7 +197,7 @@ test('papers citing the key works are found after the last check, ids resolved o
   const found = await citingPapers(anchors, fetcher, since);
   assert.equal(found.length, 2);
   assert.deepEqual(found[0], { title: 'Follow-up', link: 'https://doi.org/10.5555/new', doi: '10.5555/new', year: 2026, abstract: 'Wet braking', retracted: false, cites: 'Nearest' });
-  assert.match(urls[1], /filter=cites:W1,from_publication_date:2026-12-09/);
+  assert.match(urls[1], /filter=cites:W1,from_publication_date:2026-10-11/);
   await citingPapers(anchors, fetcher, since);
   assert.equal(urls.filter(u => u.includes('/works/doi:')).length, 2, 'the OpenAlex id is looked up once per anchor');
 });

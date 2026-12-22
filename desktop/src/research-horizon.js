@@ -9,6 +9,8 @@ function version(item) { return digest([identity(item), item.title, item.year, B
 const ACTIONS = ['watch', 'test', 'adopt', 'defer', 'scooped'];
 const ACTIVE = ['test', 'adopt', 'scooped'];
 const WEEK = 7 * DAY;
+// 论文发表后常要几周才进 OpenAlex：按发表日期往前多看两个月，看过的由 seen 去重
+const INDEX_LAG = 60 * DAY;
 // 关键论文（基线、最相近的工作）：之后谁引用了它们，往往就是同方向的新进展
 function anchorsFrom(sources, value) {
   const out = [], seen = new Set();
@@ -33,9 +35,9 @@ async function citingPapers(anchors, fetcher, since, signal) {
         a.openalex = String((await res.json()).id || '').split('/').pop();
         if (!/^W\d+$/.test(a.openalex)) { delete a.openalex; continue; }
       }
-      const from = new Date(since - DAY).toISOString().slice(0, 10);
+      const from = new Date(since - INDEX_LAG).toISOString().slice(0, 10);
       const res = await fetcher('https://api.openalex.org/works?filter=cites:' + a.openalex + ',from_publication_date:' + from
-        + '&sort=publication_date:desc&per-page=10&select=id,doi,title,publication_year,abstract_inverted_index,is_retracted', { headers: { Accept: 'application/json' } });
+        + '&sort=publication_date:desc&per-page=25&select=id,doi,title,publication_year,abstract_inverted_index,is_retracted', { headers: { Accept: 'application/json' } });
       if (!res.ok) continue;
       for (const w of (await res.json()).results || []) {
         const abstract = require('./field-papers').abstractFrom(w.abstract_inverted_index);
