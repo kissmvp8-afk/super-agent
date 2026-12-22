@@ -1168,6 +1168,9 @@
       if (n.floor) b.dataset.fl = n.floor.id;
       b.style.left = n.x + 'px'; b.style.top = n.y + 'px'; b.style.width = n.w + 'px';
       if (n.room || look === 'tower') { if (n.h) b.style.height = n.h + 'px'; b.style.setProperty('--up', String(n.up || 0)); }
+      // 最好的那一路（或那一支）是金色的，剖面和蛛网都是
+      const best = Boolean(n.best || (n.kind === 'leaf' && n.step.virtual && n.step.best));
+      if (best) b.classList.add('is-best');
       if (n.room && n.kind !== 'root') window.BoardSection.room(b, n, { avatar, member: n.kind === 'leaf' ? memberOf(n.floor, n.step) : null, fold, beads: treeBeads });
       else if (n.kind === 'root') {
         const all = (live.floors || []).flatMap(f => f.steps?.steps || []);
@@ -1202,7 +1205,6 @@
         const x = n.node;
         if (n.cell) b.classList.add('is-cell', 'c-' + n.col);
         b.classList.add('d-' + n.depth);
-        if (n.best) b.classList.add('is-best');
         if (n.kids) b.append(fold(n.foldKey || n.key, n.open, n.kids));
         if (n.twig) b.classList.add('is-twig');
         if (n.twig && n.kids && !n.open) b.append(treeBeads(n.node.children, n.foldKey));
@@ -1264,7 +1266,7 @@
           b.append(tags);
         }
       }
-      b.setAttribute('aria-label', b.textContent + (n.kind === 'leaf' || n.kind === 'sub' ? '，' + STATE[n.state] : '') + (n.kind === 'shell' ? '' : n.kind === 'pile' ? '，点开全部展开' : '，点开看详情'));
+      b.setAttribute('aria-label', b.textContent + (n.kind === 'leaf' || n.kind === 'sub' ? '，' + STATE[n.state] : '') + (best && !b.querySelector('.wb-best') ? '，最好的一路' : '') + (n.kind === 'shell' ? '' : n.kind === 'pile' ? '，点开全部展开' : '，点开看详情'));
       b.setAttribute('aria-expanded', String(opened === n.id));
       if (n.kind === 'shell') b.disabled = true;
       else if (n.kind !== 'more') {

@@ -171,8 +171,8 @@
 .wb-map.is-tower .r-twig .tw-aside { flex: 0 2 auto; }
 .wb-map.is-tower .r-twig.doing { box-shadow: inset 0 0 0 1px var(--gold); background: color-mix(in srgb, var(--lamp) 20%, var(--panel)); }
 .wb-map.is-tower .r-twig.todo { background: none; color: var(--muted); }
-.wb-map.is-tower .r-twig.is-best { background: var(--gold); color: var(--panel); box-shadow: none; }
-.wb-map.is-tower .r-twig.is-best .tw-aside { color: inherit; opacity: .85; }
+.wb-map.is-tower .wb-node.is-best:is(.r-lane, .r-twig) { background: var(--gold); color: var(--panel); box-shadow: none; }
+.wb-map.is-tower .wb-node.is-best:is(.r-lane, .r-twig) :is(.tw-aside, .tw-lane-no, .wb-node-name) { color: inherit; }
 @media (hover: hover) { .wb-map.is-tower .wb-node:is(.r-lane, .r-twig):hover { box-shadow: inset 0 0 0 1.5px var(--gold), var(--shadow-1); } }
 
 /* 递单: the shaft outside the right wall */
