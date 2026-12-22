@@ -1667,16 +1667,28 @@
   function setBoardMode(team) {
     showTeam = team;
     $('board-team').setAttribute('aria-pressed', String(team));
-    $('board-notes').setAttribute('aria-pressed', String(!team));
+    const look = stageBoard?.look || boardLook();
+    $('board-notes').setAttribute('aria-pressed', String(!team && look !== 'web'));
+    $('board-web').setAttribute('aria-pressed', String(!team && look === 'web'));
     $('board-slot').hidden = team;
     $('board-collaboration').hidden = !team;
-    $('board-hint').textContent = team ? '点任务查看步骤、分工和交接' : '拖空白处移动 · 滚轮缩放 · 拖卡片摆放';
+    $('board-hint').textContent = team ? '点任务查看步骤、分工和交接' : '';
     boardFull.classList.toggle('show-team', team);
     if (team) void loadTeam();
     else { teamView?.stop(); teamSeq++; }
   }
   $('board-team')?.addEventListener('click', () => setBoardMode(true));
-  $('board-notes')?.addEventListener('click', () => setBoardMode(false));
+  // 剖面 or 蛛网 (2026-12-22): two drawings of the same floors, the last one picked is kept
+  const boardLook = () => { try { return localStorage.getItem('board.look') === 'web' ? 'web' : 'tower'; } catch { return 'tower'; } };
+  function setBoardLook(look) {
+    try { localStorage.setItem('board.look', look); } catch { /* private mode */ }
+    const back = showTeam;
+    stageBoard?.setLook(look);
+    setBoardMode(false);
+    if (back) requestAnimationFrame(() => stageBoard?.fit());
+  }
+  $('board-notes')?.addEventListener('click', () => setBoardLook('tower'));
+  $('board-web')?.addEventListener('click', () => setBoardLook('web'));
   async function loadTeam() {
     const folder = state.project?.folder, seq = ++teamSeq;
     if (!folder || !showTeam) return;
@@ -1716,6 +1728,7 @@
     fabSet(false);
     const done = () => {
       boardFull.hidden = true;
+      stageBoard?.shut();
       // back into the side panel, if it still shows the 白板 (else it waits there until the 白板 tab draws it again)
       const host = stageMapNode;
       if (host && boardHome?.isConnected && boardHome.classList.contains('map-body')) { boardHome.replaceChildren(host); requestAnimationFrame(() => stageBoard?.fit()); }
@@ -1764,7 +1777,7 @@
         dock.append(b);
       }
       stageMapNode.append(dock);
-      stageBoard = window.Board.mount(stageMapNode, { mapOnly: true, withPins: true, web: true, onRequest: showRequest,
+      stageBoard = window.Board.mount(stageMapNode, { mapOnly: true, withPins: true, web: true, look: boardLook(), onRequest: showRequest,
         onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; },
         // a pinned card's 「在聊天里看」: the board (if over the window) closes and the chat scrolls to the message
         onOpen: item => {

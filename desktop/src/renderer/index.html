@@ -30,6 +30,8 @@
   <link rel="stylesheet" href="step-flow.css">
   <link rel="stylesheet" href="board-float.css">
   <link rel="stylesheet" href="swarm-figures.css">
+  <link rel="stylesheet" href="board-section.css">
+  <link rel="stylesheet" href="seal.css">
   <link rel="stylesheet" href="report-blocks.css">
   <link rel="stylesheet" href="work-steps.css">
   <link rel="stylesheet" href="stage.css">
@@ -299,7 +301,7 @@
        the board zooms (wheel, ＋/－) and pans (drag the empty space). board.js -->
   <!-- (2026-12-17 用户：白板做成蛛网样式的悬浮窗，点击就会浮现) the round button that brings the floating 白板 up, and takes it down -->
   <button id="board-fab" class="wb-fab" type="button" aria-haspopup="dialog" aria-controls="board-full" aria-expanded="false" title="白板" aria-label="白板" hidden>
-    <svg class="wb-fab-web" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5v19M3.8 7.2l16.4 9.6M3.8 16.8l16.4-9.6"/><path d="M12 6.2l5 2.9v5.8l-5 2.9-5-2.9V9.1z"/><path d="M12 9.4l2.3 1.3v2.6L12 14.6l-2.3-1.3v-2.6z"/></svg>
+    <svg class="wb-fab-web" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 4h7c.6 2.2 2.4 3.8 5 4.4H3.5c2.6-.6 4.4-2.2 5-4.4zM6 8.4v4.2M18 8.4v4.2M12 8.4v4.2M3 14.6c1.5-.2 2.6-.9 3-2h12c.4 1.1 1.5 1.800 3 2zM5.5 14.6V20M18.5 14.6V20M12 14.6V20M3 20h18"/></svg>
     <svg class="wb-fab-x" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
     <span id="board-fab-count" class="wb-fab-count" hidden></span>
   </button>
@@ -308,10 +310,11 @@
     <header class="wb-bar">
       <b id="board-title" class="wb-title">白板</b>
       <div class="wb-modes">
+        <button type="button" id="board-notes" aria-pressed="true" aria-controls="board-slot">剖面</button>
+        <button type="button" id="board-web" aria-pressed="false" aria-controls="board-slot">蛛网</button>
         <button type="button" id="board-team" aria-pressed="false" aria-controls="board-collaboration">蜂群协作</button>
-        <button type="button" id="board-notes" aria-pressed="true" aria-controls="board-slot">项目全景</button>
       </div>
-      <span class="wb-hint" id="board-hint">拖空白处移动 · 滚轮缩放 · 拖卡片摆放</span>
+      <span class="wb-hint" id="board-hint"></span>
       <div class="wb-tools">
         <button id="board-out" class="wb-tool" type="button" aria-label="缩小"><svg class="ico" aria-hidden="true"><use href="#i-minus"/></svg></button>
         <button id="board-zoom" class="wb-tool wb-zoom" type="button" title="回到 100%" aria-label="回到 100%">100%</button>
@@ -620,7 +623,9 @@
   <script src="board-feed.js"></script>
   <script src="report-blocks.js"></script>
   <script src="work-steps.js"></script>
+  <script src="board-section.js"></script>
   <script src="board.js"></script>
+  <script src="seal.js"></script>
   <script src="design-wall.js"></script>
   <script src="swarm-figures.js"></script>
   <script src="collaboration.js"></script>

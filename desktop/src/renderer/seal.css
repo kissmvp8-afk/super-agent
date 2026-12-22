@@ -1,0 +1,10 @@
+/* 印章（seal.js）：朱砂一方，落在纸上。按下去：石头从上方压下来、停一下、抬起，印泥留在纸上；减少动态效果时直接在那儿。 */
+:root { --cinnabar: #b5301f; }
+@media (prefers-color-scheme: dark) { :root { --cinnabar: #d4523c; } }
+.seal { display: block; width: var(--seal, 44px); height: var(--seal, 44px); flex: none; color: var(--cinnabar); fill: currentColor; rotate: -2deg; mix-blend-mode: multiply; }
+.seal.k-yan { rotate: 1.5deg; }
+@media (prefers-color-scheme: dark) { .seal { mix-blend-mode: normal; } }
+@media (prefers-reduced-motion: no-preference) {
+  .seal.is-pressed { animation: seal-press calc(var(--motion-slow) * 1.5) var(--ease-out) both; }
+  @keyframes seal-press { 0% { opacity: 0; transform: translateY(-14px) scale(1.7); } 38% { opacity: 1; transform: scale(.94); } 55% { transform: scale(.94); } 100% { opacity: 1; transform: none; } }
+}
