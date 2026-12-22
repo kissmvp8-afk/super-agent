@@ -2259,6 +2259,7 @@
   };
   // (2026-12-13) a research round's report: the first sentence (which round, the number, how far from the target) as the headline,
   // its number in the floor's colour; the small curve and a few facts under it; the floor's conclusion last; a tap opens the round
+  var reportsOpen = new Set();
   function roundReportCard(m, f) {
     const rep = m.report, text = String(m.text || '');
     const cut = text.indexOf('。');
@@ -2275,12 +2276,23 @@
     card.append(headline);
     const viz = window.Room.spark?.(rep, m.id, text => addChatDraft(text, f, card));
     if (viz) card.append(viz);
-    if (rep.facts?.length) {
-      const facts = el('div', 'rep-facts');
-      for (const x of rep.facts) facts.append(el('span', null, x));
+    if (rep.changed?.length) card.append(window.RoundCard.chips(rep.changed, 4));
+    if (rep.facts?.length || rep.tone) {
+      const facts = el('div', 'rep-facts'), tone = window.RoundCard.tone(rep.tone);
+      if (tone) facts.append(tone);
+      for (const x of rep.facts || []) facts.append(el('span', null, x));
       card.append(facts);
     }
-    if (rest) card.append(el('div', 'hub-msg-text', rest));
+    if (rest.length > 90) {   // the conclusion in two lines, the rest one click away
+      const long = el('div', 'rep-long' + (reportsOpen.has(m.id) ? ' open' : '')), more = button(reportsOpen.has(m.id) ? '收起' : '看全文', 'link rep-more', () => {
+        const open = long.classList.toggle('open');
+        if (open) reportsOpen.add(m.id); else reportsOpen.delete(m.id);
+        more.textContent = open ? '收起' : '看全文';
+        if (open) window.Motion?.animate(long.firstElementChild, [{ opacity: .4 }, { opacity: 1 }], { duration: 'base', easing: 'out' });
+      });
+      long.append(el('div', 'hub-msg-text', rest), more);
+      card.append(long);
+    } else if (rest) card.append(el('div', 'hub-msg-text', rest));
     if (rep.request && requestsById.has(rep.request)) {
       const row = el('div', 'rep-act');
       row.append(el('span', 'rep-act-note', '每一轮的数和改动都在实验记录里'), button('看这一轮', 'secondary', () => openById(rep.request)));

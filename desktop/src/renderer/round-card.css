@@ -1,0 +1,109 @@
+/* 一轮的成绩单、逐轮一览（round-card.js）。越靠右越好，过了目标的那一段铺一层淡绿，一颗点是一个种子。 */
+.rc { --rc-c: var(--text); --rc-name: 5.6em; --rc-num: 5em; display: flex; flex-direction: column; gap: 22px; }
+.rc.k-better { --rc-c: var(--ok); }
+.rc.k-worse { --rc-c: var(--accent); }
+.rc.k-unsure { --rc-c: var(--wait); }
+.rc-metric.is-met { --rc-c: var(--ok); } .rc-metric.is-back { --rc-c: var(--accent); } .rc-metric.is-plain { --rc-c: var(--text); }
+.rc-top { display: flex; align-items: flex-start; gap: 14px 30px; flex-wrap: wrap; }
+.rc-big { display: flex; align-items: baseline; gap: 8px; font-family: var(--font-serif); color: var(--rc-c); }
+.rc-big b { font-size: calc(var(--fs-hero) * 2); font-weight: 400; line-height: 1; font-variant-numeric: tabular-nums; }
+.rc-big span { font-size: var(--fs-l); color: var(--muted); }
+.rc-words { flex: 1 1 280px; min-width: 0; display: grid; gap: 8px; }
+.rc-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; min-height: 26px; }
+.rc-tone { padding: 3px 11px; border-radius: var(--r-pill); font-size: var(--fs-s); line-height: 20px; color: var(--ink-soft); background: color-mix(in srgb, var(--muted) 12%, transparent); }
+.rc-tone.k-better { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.rc-tone.k-worse { color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.rc-tone.k-unsure { color: var(--wait); background: color-mix(in srgb, var(--wait) 14%, transparent); }
+.rc-pips { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
+.rc-pips i { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--off); }
+.rc-pips i.on { background: var(--ok); box-shadow: none; }
+.rc-pips span { margin-left: 4px; }
+.rc-said { margin: 0; font-size: var(--fs-m); line-height: 1.75; color: var(--ink-soft); max-width: 44em; }
+
+.rc-metric, .rc-ladder { display: flex; flex-direction: column; gap: 0; }
+.rc-axis, .rc-lane { display: grid; grid-template-columns: var(--rc-name) minmax(0, 1fr) var(--rc-num); align-items: center; gap: 0 16px; }
+.rc-axis { min-height: 26px; }
+.rc-label { font-size: var(--fs-s); font-weight: 600; color: var(--text); grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-rail { position: relative; height: 20px; }
+.rc-goal { position: absolute; bottom: 3px; padding-left: 6px; font-size: var(--fs-xs); line-height: 1.3; color: var(--ok); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rc-goal.left { translate: -100% 0; padding: 0 6px 0 0; }
+.rc-lane { height: 34px; }
+.is-main > .rc-lane { height: 42px; }
+.rc-name { font-size: var(--fs-s); line-height: 1.35; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-name small { display: block; font-size: var(--fs-2xs); }
+.k-this > .rc-name { color: var(--text); }
+.rc-value { text-align: right; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; transition: color var(--motion-fast) var(--ease); }
+.k-this > .rc-value { color: var(--text); font-weight: 600; }
+.k-this.is-pass > .rc-value { color: var(--ok); }
+.rc-value.is-seed { color: var(--gold); }
+
+.rc-track { position: relative; align-self: stretch; }
+.rc-track::before { content: ''; position: absolute; inset: 50% 0 auto; height: 1px; background: color-mix(in srgb, var(--line) 80%, transparent); }
+/* the lanes stand on one another, so the zones join into one field with one edge */
+.rc-zone { position: absolute; inset: 0 0 0 auto; border-left: 1.5px solid color-mix(in srgb, var(--ok) 70%, transparent); background: color-mix(in srgb, var(--ok) 9%, transparent); }
+.rc-band { position: absolute; top: calc(50% - 7px); height: 14px; min-width: 2px; margin: 0 -7px; padding: 0 7px; box-sizing: content-box; border-radius: var(--r-pill); background: color-mix(in srgb, var(--muted) 17%, transparent); }
+.rc-dot { position: absolute; top: calc(50% - 4px); width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: color-mix(in srgb, var(--muted) 62%, transparent); transition: scale var(--motion-fast) var(--ease-spring), background-color var(--motion-fast) var(--ease); }
+.rc-dot.on { scale: 1.5; background: var(--gold); }
+.rc-mean { position: absolute; top: calc(50% - 11px); width: 3px; height: 22px; margin-left: -1.5px; border-radius: 2px; background: var(--muted); box-shadow: 0 0 0 1.5px var(--panel); }
+.rc-mean.alone { top: calc(50% - 6px); width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; }
+.k-this > .rc-track > .rc-mean { background: var(--rc-c); }
+.k-this > .rc-track > .rc-band { background: color-mix(in srgb, var(--rc-c) 17%, transparent); }
+.k-this > .rc-track > .rc-dot { background: color-mix(in srgb, var(--rc-c) 60%, transparent); }
+.k-this > .rc-track > .rc-dot.on { background: var(--gold); }
+.rc-gain { position: absolute; top: calc(50% - 1px); height: 2px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rc-c) 75%, transparent)); }
+.rc-gain.back { background: linear-gradient(270deg, transparent, color-mix(in srgb, var(--rc-c) 75%, transparent)); }
+
+.rc-slot:empty { display: none; }
+.rc-slot > .card { margin: 0; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--gold) 55%, var(--line)); background: color-mix(in srgb, var(--gold) 5%, var(--panel)); box-shadow: none; }
+.rc-flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 18px 34px; padding-top: 20px; border-top: 1px solid var(--line); }
+.rc-part { min-width: 0; display: grid; gap: 10px; align-content: start; }
+.rc-part-name { font-size: var(--fs-xs); color: var(--muted); }
+.rc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rc-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px; border-radius: var(--r-s); font-size: var(--fs-s); line-height: 18px; color: var(--ink-soft); background: color-mix(in srgb, var(--gold) 9%, transparent); font-variant-numeric: tabular-nums; }
+.rc-chip s { color: var(--muted); text-decoration-color: color-mix(in srgb, var(--muted) 55%, transparent); }
+.rc-chip b { font-weight: 600; color: var(--text); }
+.rc-to { width: 10px; height: 1.5px; background: var(--gold); position: relative; flex: none; }
+.rc-to::after { content: ''; position: absolute; right: 0; top: -2px; width: 5px; height: 5px; border: solid var(--gold); border-width: 1.5px 1.5px 0 0; rotate: 45deg; box-sizing: border-box; }
+.rc-bet { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: start; font-size: var(--fs-s); line-height: 1.6; color: var(--text); }
+.rc-bet em { font-style: normal; color: var(--muted); white-space: nowrap; }
+.rc-bet-mark { width: 14px; height: 14px; margin-top: 3px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--off); }
+.is-yes > .rc-bet-mark { background: var(--ok); box-shadow: none; }
+.is-yes > em { color: var(--ok); }
+.is-no > .rc-bet-mark { box-shadow: inset 0 0 0 1.5px var(--accent); background: linear-gradient(45deg, transparent 44%, var(--accent) 44% 56%, transparent 56%); }
+.is-no > em { color: var(--accent); }
+.is-maybe > .rc-bet-mark { background: linear-gradient(90deg, var(--wait) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--wait); }
+.rc-next { margin: 0; font-size: var(--fs-m); line-height: 1.6; color: var(--text); }
+
+/* 成绩页的逐轮一览 */
+.rc-ladder { --rc-name: 9em; }
+.rc-ladder > .rc-lane { width: 100%; height: 44px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--motion-fast) var(--ease); }
+.rc-ladder > .rc-lane:hover { background: color-mix(in srgb, var(--gold) 7%, transparent); translate: none; }
+.rc-ladder > .rc-lane:active { background: color-mix(in srgb, var(--gold) 13%, transparent); scale: 1; }
+.rc-ladder .rc-value { font-weight: 400; }
+.rc-ladder > .is-best { --rc-c: var(--gold); }
+.rc-ladder > .is-best > .rc-value { font-weight: 600; color: var(--gold); }
+.rc-ladder > .is-off > * { opacity: .55; }
+
+/* the full record under the card: folded, everything still there */
+.rc-more { border-top: 1px solid var(--line); padding-top: 14px; }
+.rc-more > summary { cursor: pointer; font-size: var(--fs-s); color: var(--muted); transition: color var(--motion-fast) var(--ease); }
+.rc-more > summary:hover { color: var(--text); }
+.rc-more > .rs-round-body { margin-top: 16px; }
+.rc-more[open] > .rs-round-body { animation: rc-open var(--motion-slow) var(--ease-out); }
+@keyframes rc-open { from { opacity: 0; translate: 0 -6px; } }
+
+/* 聊天室里的汇报卡 */
+.rep-card .rc-chips { padding: 8px 15px 2px; }
+.rep-card .rep-facts .rc-tone { padding: 2px 9px; font-size: var(--fs-2xs); line-height: 18px; box-shadow: none; border-radius: var(--r-s); }
+.rep-card .rep-facts .rc-tone.k-better { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.rep-card .rep-facts .rc-tone.k-worse { color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.rep-card .rep-facts .rc-tone.k-unsure { color: var(--wait); background: color-mix(in srgb, var(--wait) 14%, transparent); }
+.rep-long > .hub-msg-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-bottom: 0 !important; margin-bottom: 4px; }
+.rep-long.open > .hub-msg-text { display: block; }
+.rep-more { display: block; margin: 0 15px 10px; }
+
+@media (max-width: 1180px) { .rc { --rc-name: 5em; --rc-num: 4.8em; } .rc-ladder { --rc-name: 7.5em; } }
+@media (prefers-reduced-motion: reduce) { .rc-more[open] > .rs-round-body { animation: none; } }
+
+.is-own > .rc { margin-bottom: 22px; }
+.is-own > .rc ~ :is(button, .note) { margin: 0 0 18px; }

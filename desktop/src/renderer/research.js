@@ -21,7 +21,17 @@
     const top = el('div', 'rs-top'), folds = el('div', 'rs-book');
     root.append(top, folds);
     host.append(root);
-    const book = window.FoldBook.mount(folds);
+    // 每轮的成绩单（round-card.js）：built once per change, so the training log's redraws leave its drawing alone; drawn in as its leaf opens
+    const cards = new Map();
+    const book = window.FoldBook.mount(folds, { onTurn: key => window.RoundCard.play(cards.get(key)?.node) });
+    function keep(key, data, make) {
+      const sig = JSON.stringify([request, data]), had = cards.get(key);
+      if (had?.sig === sig) return had.node;
+      const node = make();
+      cards.set(key, { sig, node });
+      if (book.open === key) window.RoundCard.play(node);
+      return node;
+    }
 
     async function act(fn) {
       if (busy) return;
@@ -561,7 +571,8 @@
       if (!own) { head.type = 'button'; head.setAttribute('aria-expanded', String(open)); }
       head.append(el('span', 'rs-round-n', '第 ' + r.n + ' 轮'), el('span', 'rs-round-title', r.title));
       const marks = el('span', 'rs-round-marks');
-      if (r.verdict) for (const t of r.verdict) marks.append(el('span', 'rs-mark' + (t.pass ? ' pass' : ''), (t.pass ? '✓ ' : '✗ ') + t.label + ' ' + num(t.value)));
+      // on its own leaf the card below draws these numbers
+      if (r.verdict && own && r.card) { /* drawn */ } else if (r.verdict) for (const t of r.verdict) marks.append(el('span', 'rs-mark' + (t.pass ? ' pass' : ''), (t.pass ? '✓ ' : '✗ ') + t.label + ' ' + num(t.value)));
       else marks.append(el('span', 'muted', v.stepWords[r.step] || r.step));
       if (r.n === v.best) marks.append(el('span', 'rs-best', '目前最好'));
       if (r.seedOnly) marks.append(el('span', 'muted', '换种子重跑，不比优劣'));
@@ -571,6 +582,8 @@
       card.append(head);
       if (!open) return card;
       const body = el('div', 'rs-round-body');
+      const choosing = r === v.rounds[v.rounds.length - 1] && v.ask?.kind === 'choose';
+      if (own && r.card) card.append(keep('r' + r.n, [r.card, choosing], () => window.RoundCard.node(r.card, { next: !choosing })));
       const part = (title, text, who) => { if (!text) return; const p = el('div', 'rs-part'); p.append(el('div', 'rs-label', title + (who ? ' · ' + nameOf(who) : '')), el('p', '', text)); body.append(p); };
       part('这一轮试什么', r.plan?.what || r.title);
       if (r.change) part('实验准备', r.change.summary, r.change.by);
@@ -587,18 +600,31 @@
         for (const line of r.expertAdvice) list.append(el('li', '', line));
         advice.append(el('summary', '', '交付建议 · ' + r.expertAdvice.length + ' 条'), list); body.append(advice);
       }
+      let again = null;
       if (r.significance) {
         part('和第 0 轮比，是不是运气', r.significance.words);
         const last = v.rounds[v.rounds.length - 1];
         if (r.significance.moreSeeds && r === last && v.status !== 'done') {
           const asked = (v.userNotes || []).some(n => n.note?.startsWith('多跑几次再判断'));
-          body.append(asked ? el('p', 'note', '已记下：下一轮会换随机种子多跑两次。')
+          again = asked ? el('p', 'note', '已记下：下一轮会换随机种子多跑两次。')
             : button('下一轮多跑两次再判断', 'secondary small', () => act(() => api.researchSupply(request, {
-              note: '多跑几次再判断：下一轮请保持方法不变，换 2 个不同的随机种子各再跑一次（第 0 轮也补跑同样次数），用来判断第 ' + r.n + ' 轮的变化是不是运气。在租的机器上仍按每轮先问我。' }))));
+              note: '多跑几次再判断：下一轮请保持方法不变，换 2 个不同的随机种子各再跑一次（第 0 轮也补跑同样次数），用来判断第 ' + r.n + ' 轮的变化是不是运气。在租的机器上仍按每轮先问我。' })));
         }
       }
       if (r.critique) part('结果复核', (r.flaws || r.critique.problems || []).join('；') || '已核对本轮结论。', r.critique.by);
       if (r.trace) part('记录', '版本 ' + r.trace.commit.slice(0, 8) + (r.trace.seed !== null && r.trace.seed !== undefined ? ' · 种子 ' + r.trace.seed : '') + ' · 数据在 ' + r.trace.machine.name + '：' + r.trace.metricsFile);
+      if (own && r.card) {
+        // the picture comes first; every word the AIs wrote about the round is one click below it
+        if (again) card.append(again);
+        const more = el('details', 'rc-more');
+        more.open = openRounds.has(r.n);
+        const sum = el('summary', '', '这一轮的完整记录');   // noted at the click: the toggle event comes later, after a redraw it is lost
+        sum.addEventListener('click', () => { if (more.open) openRounds.delete(r.n); else openRounds.add(r.n); });
+        more.append(sum, body);
+        card.append(more);
+        return card;
+      }
+      if (again) body.append(again);
       card.append(body);
       return card;
     }
@@ -816,7 +842,9 @@
         // what waits for you, or runs now, comes right under the round's name; what the round was about follows
         const last = x === r, own = roundCard(x, true), parts = [own], live = last && liveCard(x);
         if (live) own.firstElementChild.after(live);
-        if (last && v.ask && !planning) own.firstElementChild.after(askCard());
+        const slot = own.querySelector('.rc-slot'), ask = last && v.ask && !planning ? askCard() : null;
+        if (slot) slot.replaceChildren(...(ask ? [ask] : []));   // the result first, then what to decide about it
+        else if (ask) own.firstElementChild.after(ask);
         if (last && x.run?.tail) {
           const log = el('details', 'rs-log');
           log.open = logOpen;
@@ -834,6 +862,11 @@
       const marks = [leafHead('成绩', done ? { kind: 'cheng', fresh: ended } : null)];
       const kpis = v.roadmap && kpiStrip();
       if (kpis) marks.push(kpis);
+      const ladder = keep('marks', rounds.map(x => [x.n, x.title, x.card]), () => window.RoundCard.ladder(rounds, { onPick: n => {
+        if (n >= (own[0]?.n ?? 0)) return book.turn('r' + n, { user: true });
+        openRounds.add(n); render(); book.turn('older', { user: true });
+      } }));
+      if (ladder) marks.push(ladder);
       // 研究循环：方向卡住时那盏灯、每个大循环的轮次和最好成绩、为什么回头（数据由电脑给，没有就不画）
       const loop = window.ResearchCharts.cycles(v, {
         onPivot: api.researchPivot ? (pivot, approve) => act(() => api.researchPivot({ request, pivot, approve })) : null,
@@ -872,7 +905,7 @@
     }
 
     return {
-      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); turnSeals = null; book.leaves([]); book.reset(); expandedCharts = new Set(); shownCharts = null; addingMachine = false; render(); await refresh(); },
+      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); cards.clear(); turnSeals = null; book.leaves([]); book.reset(); expandedCharts = new Set(); shownCharts = null; addingMachine = false; render(); await refresh(); },
       output(chunk, live) {
         const r = v?.rounds?.[v.rounds.length - 1];
         if (!r?.run) return;
