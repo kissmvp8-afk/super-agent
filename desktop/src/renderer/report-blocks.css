@@ -110,6 +110,26 @@
 .rb-project.is-collapsed .rb-floors-wrap { grid-template-rows: 0fr; opacity: 0; }
 .rb-project.is-collapsed .rb-floors { padding-top: 0; padding-bottom: 0; border-top-color: transparent; }
 
+/* 一行一个项目（rows，手机）：几个项目收在一张清单里，行尾一枚箭头，点一行展开它的各层 */
+.rb-list { border-radius: var(--r-m); background: var(--rb-card); box-shadow: var(--rb-rim), var(--rb-shadow); overflow: hidden; }
+.rb-list .rb-project { border-radius: 0; background: none; box-shadow: none; }
+.rb-list .rb-project + .rb-project { border-top: .5px solid var(--rb-sep); }
+.rb-list .rb-phead { gap: 11px; min-height: 54px; padding: 9px 14px 9px 13px; }
+.rb-list .rb-ring { width: 34px; height: 34px; }
+.rb-list .rb-ring circle { stroke-width: 4; }
+.rb-list .rb-pwords { flex: 1; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 8px; }
+.rb-list .rb-pgoal { display: none; }
+.rb-list .rb-tags { flex-wrap: nowrap; margin: 0; }
+.rb-list .rb-tag { font-size: var(--fs-xs); }
+.rb-list .rb-tag ~ .rb-tag { display: none; }   /* the one that matters most; the rest is inside */
+.rb-chev { flex: none; width: 7px; height: 7px; border-right: 1.6px solid var(--rb-3); border-bottom: 1.6px solid var(--rb-3); transform: translateY(-2px) rotate(45deg);
+  transition: transform var(--motion-base, .26s) var(--ease-out, ease); }
+.is-collapsed .rb-chev { transform: rotate(-45deg); }
+.rb-list .rb-floors { padding: 0 14px 0 58px; border-top: 0; }
+.rb-list .rb-project:not(.is-collapsed) .rb-floors { padding-bottom: 10px; }
+.rb-list .is-collapsed .rb-floors-wrap { visibility: hidden; transition: grid-template-rows var(--motion-base, .26s) var(--ease-out, ease), opacity var(--motion-fast, .16s) var(--ease-out, ease), visibility 0s var(--motion-base, .26s); }
+.rb-go { margin-top: 4px; padding: 6px 0; font-size: var(--fs-s); font-weight: 500; color: var(--rb-doing); }
+
 @keyframes rb-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) {
   .rb-floor.is-doing .rb-dot, .rb-seg.is-doing { animation: none; }

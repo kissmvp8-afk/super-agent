@@ -116,11 +116,11 @@ async function main() {
       page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED/.test(m.text())) errors.push(m.text() + ' ' + m.location().url); });
       const snap = async name => { if (shots) { await page.waitForTimeout(900); await page.screenshot({ path: path.join(shots, scheme + '-' + name + '.png') }); } };
 
-      // pair: only two tabs, 聊天 and 白板, and the chat starts empty with a few things to ask
+      // pair: only two pages, 聊天 and 白板 (one round button beside the box, showing the other one), and the chat starts empty with a few things to ask
       await page.goto(link.pairing().url);
       await page.locator('#app:not([hidden])').waitFor();
       assert.ok(!page.url().includes('pair='), 'the one-time code leaves the address bar');
-      assert.deepEqual((await page.locator('.seg-btn').allInnerTexts()).map(t => t.replace(/\s+/g, '')), ['聊天', '白板']);
+      assert.deepEqual(await page.locator('.flip-btn').evaluateAll(bs => bs.map(b => [b.getAttribute('aria-label'), b.inert])), [['去聊天', true], ['去白板', false]]);
       await page.locator('#link.on').waitFor();
       await page.locator('#chat-empty:not([hidden])').waitFor();
       await page.locator('#decide-seal:not([hidden])[aria-label="有 1 件事等你拿主意"]').waitFor();   // a seal in the bar (2026-12-18)
@@ -140,6 +140,12 @@ async function main() {
       assert.equal(await report.locator('.rb-project').first().locator('.rb-floor').count(), 2);
       assert.equal(await report.locator('.rb-project').first().locator('.rb-seg.is-doing').count(), 1);
       assert.match(await report.locator('.rb-project').first().locator('.rb-who').first().innerText(), /Claude/);
+      // a line each (2026-12-22): the one waiting for you stands open, the others open on a tap
+      assert.deepEqual(await report.locator('.rb-list .rb-phead').evaluateAll(bs => bs.map(b => b.getAttribute('aria-expanded'))), ['true', 'false']);
+      await report.locator('.rb-phead').nth(1).click();
+      assert.equal(await report.locator('.rb-project').nth(1).locator('.rb-floor').first().isVisible(), true);
+      await report.locator('.rb-phead').nth(1).click();
+      assert.equal(await report.locator('.rb-phead').nth(1).getAttribute('aria-expanded'), 'false');
       assert.equal(await report.locator('.rb-need').count(), 1);
       assert.match(await report.locator('.rb-spend').innerText(), /12\.4/);
       // how it got there: every step it took, folded into one line that opens (work-steps.js)
@@ -238,23 +244,42 @@ async function main() {
       assert.deepEqual(app.log.find(l => l[0] === 'answer'), ['answer', LEDGER, 'r1', 1, 1, '我更习惯按类别看']);
       await page.locator('#decide-seal').waitFor({ state: 'hidden' });
 
-      // 白板: the web of one project, the one with work going on first; left and right for the others
+      // 白板: one project as a tree, the one with work going on first; left and right for the others
       await page.click('#tab-board');
       await page.locator('#board-view:not([hidden])').waitFor();
       await page.locator('#board-host', { hasText: '开发层' }).waitFor();
       assert.equal(await page.locator('#board-dots .pdot').count(), 2);
       const first = await page.locator('#board-name').innerText();
       assert.ok(['记账小工具', '番茄钟'].includes(first));
-      await page.waitForFunction(() => document.querySelectorAll('#board-host svg *').length > 0);
+      assert.ok(await page.locator('#board-host .tw-room').count() > 0);
+      assert.equal(await page.locator('#board-host .tw-room.is-doing').first().isVisible(), true);
+      // nothing sticks out of the screen: the tree only goes up and down
+      await page.waitForFunction(() => [...document.querySelectorAll('.tw *')].every(n => { const b = n.getBoundingClientRect(); return !b.width || (b.left >= 0 && b.right <= innerWidth + 1); }));   // (once the pane has slid in)
       await snap('4-board');
-      await page.click('#board-next');
+      // a room opens the step tree of its floor, and the cross goes back to the tree
+      await page.locator('#board-host .tw-room').first().click({ force: true });
+      await page.locator('.tw-sheet .sf-card').first().waitFor();
+      await page.waitForTimeout(900);
+      await snap('4-steps');
+      await page.click('.tw-back');
+      await page.locator('.tw-sheet').waitFor({ state: 'detached' });
+      // a swipe across the tree goes to the next project
+      const swipe = await context.newCDPSession(page), w = page.viewportSize().width;
+      const at = (type, x) => swipe.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 400 }] });
+      await at('touchStart', w - 60);
+      for (let i = 1; i <= 8; i++) { await at('touchMove', w - 60 - i * 25); await page.waitForTimeout(16); }
+      await at('touchEnd');
       await page.waitForFunction(was => document.querySelector('#board-name').textContent !== was, first);
       await page.waitForTimeout(700);
       await snap('5-board-next');
-      await page.click('#board-prev');
+      await page.locator('#board-prev').evaluate(b => b.click());   // for a screen reader: not on the page to a finger
       await page.waitForFunction(was => document.querySelector('#board-name').textContent === was, first);
       // the board tab keeps the box: what is said there goes to the project on show
       assert.match(await page.getAttribute('#ask', 'placeholder'), /的总管说/);
+      // the round button makes room while there are words in the box
+      await page.fill('#ask', '换个颜色');
+      await page.locator('.flip').waitFor({ state: 'hidden' });
+      await page.fill('#ask', '');
       await page.click('#tab-chat');
       await page.locator('#chat-view:not([hidden])').waitFor();
       assert.deepEqual(errors, []);
