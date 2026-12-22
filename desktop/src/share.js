@@ -248,6 +248,11 @@ async function route({ resolve, env = process.env, platform = process.platform, 
   return { kind: 'github', run, login };
 }
 
+// Whether anything can be sent at all, so nobody is asked about a share that could not go up.
+async function canSend(options) {
+  try { await route(options); return true; } catch { return false; }
+}
+
 async function submit(fields, options) {
   const { sleep = ms => new Promise(r => setTimeout(r, ms)) } = options;
   const item = { ...fields, title: submission.titleFor(fields.submission.type, 1, fields.topic) };
@@ -325,7 +330,7 @@ async function inspect(receipt, options) {
   const root = 'repos/' + PUBLIC.owner + '/' + PUBLIC.repo;
   const pr = await read(root + '/pulls/' + number);
   if (pr.state !== 'open') return { state: pr.merged_at ? 'merged' : 'closed', head: pr.head.sha, errors: [] };
-  if (pr.head.repo.full_name.toLowerCase() !== receipt.target.toLowerCase() || pr.head.ref !== receipt.item.branch) throw new ShareError('分享分支和记录对不上');
+  if (pr.head.repo?.full_name.toLowerCase() !== receipt.target.toLowerCase() || pr.head.ref !== receipt.item.branch) throw new ShareError('分享分支和记录对不上');
   const comments = [];
   for (let page = 1; page <= 20; page++) {
     const batch = await read(root + '/issues/' + number + '/comments?per_page=100&page=' + page);
@@ -384,5 +389,5 @@ async function resubmit(receipt, value, options) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-module.exports = { CHECKLIST, topic, prBody, lessonMarkdown, inspect, resubmit, checkedSubmission, ShareError, privateFile, lessonText, uploadLesson, desensitize, desensitizeRole, scrub, leftovers, parseAi, aiPrompt, roleAiPrompt, preview, upload, uploadRole,
+module.exports = { canSend, CHECKLIST, topic, prBody, lessonMarkdown, inspect, resubmit, checkedSubmission, ShareError, privateFile, lessonText, uploadLesson, desensitize, desensitizeRole, scrub, leftovers, parseAi, aiPrompt, roleAiPrompt, preview, upload, uploadRole,
   PR_URL, REDACT_START, REDACT_END };

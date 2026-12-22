@@ -45,7 +45,6 @@ const { LibraryTexts } = require('./library-texts');
 const customRoles = require('./custom-roles');
 const habits = require('./habits');
 const share = require('./share');
-const { lessonText } = require('./redaction');
 const { GitHub } = require('./github');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
@@ -213,6 +212,8 @@ let scorecard = null;           // how each AI did on each kind of work here (co
 let modelChoices = null;        // the user's own changes to who does each kind of task, weighed against the public table (model-choices.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let publicShares = null;
+let shareOffers = null;         // 分享到愚公: made ready in the background, asked with one card, sent with one click (share-offers.js)
+let stillOpen = async () => [];  // a project's requests that are not finished yet; set where the routing helpers live
 // Sharing without a GitHub account goes through the owner's inbox (yugong-inbox.js); its key lives in the data folder.
 let inboxStore = null;
 function yugongInbox() {
@@ -243,8 +244,6 @@ let quotaStarts = null;         // 花了多少: each request's quota readings f
 let roleStore = null;           // the user's own roles (custom-roles.js)
 let building = null;            // the floors of each project and its research floors (floor-actions.js)
 let github = null;              // 项目放在 GitHub 上: repositories, pull requests and 合并 (github.js)
-const shareDrafts = new Map();  // "request/module" -> the desensitized package the user is looking at (share.js)
-const roleDrafts = new Map();   // role id -> the desensitized role the user is looking at before sharing it
 
 // 出错先自救: the AIs that may take over a module whose checks keep failing, best writer first (connected, not held back).
 function feasibleJob(job, mode = 'write') {
@@ -548,7 +547,6 @@ function appState() {
     rules: habitStore ? [...habitStore.rules] : [],
     habit: habitStore ? habitStore.suggestion() : null,
     preferences: memory ? memory.list() : [],
-    lessonVault: Boolean(activity.project && settings.notesVault(activity.project.folder)),
     gotchas: memory && activity.project ? memory.listGotchas(activity.project.folder) : [],
     teamGaps: teamGaps(custom),
   };
@@ -589,7 +587,7 @@ const askDialog = chatAsk.dialog;
 function send(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
   if (CARD_PUSH_CHANNELS.has(channel) && !(channel === 'work:event' && payload && payload.kind === 'progress')) cardPushSoon();
-  if (channel === 'research:changed' || channel === 'floors:changed') tellPhone('requests', payload && payload.request);
+  if (channel === 'research:changed' || channel === 'floors:changed') { tellPhone('requests', payload && payload.request); noteFinished(payload); }
   if (channel === 'coordinator:changed') tellPhone('messages', null);   // the project conversation on the phone too
 }
 
@@ -1095,6 +1093,85 @@ function importVerifiedLessons(folder) {
   if (dir) for (const g of memory.listGotchas(folder)) obsidian.writeLesson(vault, path.basename(folder), g.text, { onlyMissing: true });
 }
 
+// ---- 分享到愚公 (share-offers.js) ----------------------------------------------------------------------------------------------------
+// What the project learned, from the user's notes or, without a notes folder, from the app's own memory.
+function lessonsOf(folder) {
+  return [...new Set([...projectLessons(folder), ...(memory ? memory.listGotchas(folder) : [])].map(g => g.text))];
+}
+const lightAsk = purpose => prompt => quickAnswer(prompt, { purpose, timeout: 60000 });
+// The last look before anything is public: null, or the short reason it is not sent.
+const checkPublic = text => require('./share-offers').check(text, lightAsk('分享前查隐私'));
+
+function createShareOffers() {
+  const { ShareOffers, heard } = require('./share-offers');
+  const offers = new ShareOffers(path.join(app.getPath('userData'), 'share-offers.json'), {
+    publicShares,
+    ask: lightAsk('准备分享到愚公'),
+    // the AI that checked the module, or the planner's critic, reads the copy for names and other business details
+    review: async candidate => {
+      const have = agents().map(a => a.id), r = candidate.reviewer;
+      const own = r && ready(r.provider);
+      const id = own ? r.provider : settings.roles.plan && have.includes(settings.roles.plan) ? critic(settings.roles.plan) : have[0];
+      return id ? async (prompt, cwd) => (await runAI(id, prompt, { purpose: '分享前脱敏 · ' + candidate.name, mode: 'review', cwd,
+        model: own ? r.model : null, secret: secretOf(id) })).tail : null;
+    },
+    candidates: async folder => {
+      const requests = new Set((await requireBackend().request('request.list', { folder, all: true })).map(r => r.id));
+      const sent = new Set(publicShares.records.filter(r => r.from).map(r => r.from));
+      return [
+        ...localLibrary.list().filter(m => requests.has(m.meta.request) && !m.meta.shared).map(m => ({ kind: 'module', key: m.id, name: m.name, summary: m.summary })),
+        ...lessonsOf(folder).filter(text => !sent.has(lessonKey(folder, text))).map(text => ({ kind: 'lesson', key: text, name: text, folder })),
+      ];
+    },
+    load: async candidate => {
+      if (candidate.kind === 'module') return localLibrary.get(candidate.key);
+      if (candidate.kind === 'role') return roleStore.get(candidate.key);
+      return settings.projects.map(p => path.basename(p)).filter(name => name.length > 1).reduce((text, name) => text.split(name).join('该项目'), candidate.key);
+    },
+    busy: async folder => (await stillOpen(folder)).length > 0,
+    canSend: () => share.canSend({ resolve: resolveProgram, inbox: yugongInbox() }),
+    card: options => askDialog.showMessageBox(window, options),
+    ready: () => chatAsk.isReady(),
+    projectName: folder => path.basename(folder),
+    sent: (item, url) => {
+      if (item.kind === 'module') localLibrary.markShared(item.key, url);
+      else if (item.kind === 'lesson') publicShares.mark(url, lessonKey(item.folder, item.key));
+    },
+    say: text => send('share:news', text),
+  });
+  offers.heard = heard;
+  offers.canSend = offers.s.canSend;
+  return offers;
+}
+const lessonKey = (folder, text) => require('node:crypto').createHash('sha256').update(folder + '\n' + text).digest('hex').slice(0, 20);
+
+// A project was delivered: asked by itself at most once per project, never offline or while the project is set to 免打扰.
+function offerShare(folder) {
+  if (!shareOffers || process.env.SUPER_AGENT_OFFLINE === '1' || projectStore?.get(folder).pacing.notifyMode === 'quiet') return;
+  shareOffers.delivered(folder).catch(error => diagnosticsLog.record('share_offer', { error }));
+}
+// A research, survey or writing floor has no 「放进项目」: its work turning to done while the app is open is the delivery.
+const wasOpen = new Set();
+function noteFinished(payload) {
+  const { request, folder } = payload || {};
+  if (!request || !folder || !building) return;
+  const state = building.research.get(request)?.status || building.documents.get(request)?.status;
+  if (!state) return;
+  if (state !== 'done') wasOpen.add(request);
+  else if (wasOpen.delete(request)) offerShare(folder);
+}
+
+// What became of the shares since the last look. Taken in: one line. Not something the app can put right by itself: a card.
+function tellShares({ merged, closed, stuck }) {
+  if (merged.length) send('share:news', '愚公收录了你的 ' + merged.length + ' 件分享');
+  else if (closed.length) send('share:news', '有 ' + closed.length + ' 件分享没有被愚公收录');
+  for (const record of stuck) {
+    askDialog.showMessageBox(window, { type: 'info', buttons: ['打开看看', '知道了'], defaultId: 1, cancelId: 1, noLink: true,
+      message: '愚公没有收下「' + (record.item.topic || record.item.title) + '」，软件补不了', detail: record.message })
+      .then(answer => { if (answer.response === 0) shell.openExternal(record.url); }).catch(() => {});
+  }
+}
+
 // 同步到 Obsidian: after the work changed, the project's notes follow (a few seconds later, once for a burst of changes). Only for a
 // project whose vault the user picked, and only while that folder is there (a vault that was moved or deleted is not recreated).
 const notesTitles = new Map();   // request -> the title its notes are under (what the page called it when the user synced)
@@ -1122,8 +1199,11 @@ function scheduleNotes(request) {
 function registerActions() {
   handle('app:state', async () => appState());
   // 对话框里的权限请求 (chat-ask.js): the page's dock says it is mounted, and answers the one question the main process is waiting on
-  handle('ask:ready', async () => chatAsk.ready(window && !window.isDestroyed() ? window.webContents.id : null));
-  handle('ask:answer', async (id, index) => chatAsk.answer(id, index, 'page'));
+  handle('ask:ready', async () => {
+    setTimeout(() => shareOffers?.resume().catch(() => {}), 4000).unref?.();   // a share card nobody answered before the app closed
+    return chatAsk.ready(window && !window.isDestroyed() ? window.webContents.id : null);
+  });
+  handle('ask:answer', async (id, index, picked) => chatAsk.answer(id, index, 'page', picked));
   handle('budget:set', async value => { budget.setLimit(value); return budget.view(); });
   handle('budget:answer', async (id, allow, version) => {
     if (typeof allow !== 'boolean') throw new Error('refused');
@@ -1255,7 +1335,12 @@ function registerActions() {
         if (!res.ok) throw new Error('公共库的作者和请用人数暂时读不到，请稍后重试');
         return res.json();
       },
-      prepareSubmission: role => publicShares.prepare('role', role),
+      prepareSubmission: async role => {
+        const prepared = await publicShares.prepare('role', role);
+        const held = await checkPublic([role.name, role.prompt, require('./public-submission').words(prepared.submission)].join('\n\n'));
+        if (held) throw new Error('先没有分享：' + held);
+        return prepared;
+      },
       upload: async (role, submission, via) => (await publicShares.upload('role', role, submission, via)).url, confirm: confirmExternal,
       get inbox() { return yugongInbox(); },
       offline: () => process.env.SUPER_AGENT_OFFLINE === '1',
@@ -2110,7 +2195,7 @@ function registerActions() {
     if (folder) scorecard?.cells.observe(folder, request, state.modules, costs.classify);
     for (const m of state.modules) {   // where each accepted module is in your library, and whether it was shared
       const saved = localLibrary.find(request, m.index);
-      m.library = saved ? { id: saved.id, shared: saved.meta.shared } : null;
+      m.library = saved ? { id: saved.id, shared: saved.meta.shared && { ...saved.meta.shared, state: publicShares.stateOf(saved.meta.shared.url) } } : null;
     }
     const project = projectInfo();
     const permit = project ? permits.covering(project.folder, request) : null;
@@ -2247,7 +2332,7 @@ function registerActions() {
     attentionSeen,
     // 对话框里的权限请求 (chat-ask.js): the phone sees the same cards; red lines stay for the computer
     asks: () => chatAsk.list(),
-    answerAsk: (id, index) => chatAsk.answer(id, index, 'phone'),
+    answerAsk: (id, index, picked) => chatAsk.answer(id, index, 'phone', picked),
     machineViews:()=>building.machineViews(),
     officeAction:(name,body,folder)=>building.actions[name](folder,body),
     researchPivot,
@@ -2865,10 +2950,10 @@ function registerActions() {
   require('./role-actions').register({
     handle, app, dialog: askDialog, shell, getWindow: () => window,
     settings, habitStore, roleStore, localLibrary, catalog,
-    roleDrafts, shareDrafts, publicShares,
+    publicShares, shareOffers: () => shareOffers,
     appState, planningRole, roleProvider,
     requireBackend, backendCall, saveAccepted,
-    runAI, secretOf, agents, critic, ready, resolveProgram,
+    runAI, secretOf,
   });
 
   // Putting the finished work into the project folder, listing the files. With a deletion in it this is a red line (asked every time);
@@ -2923,6 +3008,7 @@ function registerActions() {
       });
       send('coordinator:changed', { folder: project.folder });
     }
+    offerShare(project.folder);
     return { applied: true, files: result.files, backedUp: Boolean(result.backup), restoreId: result.restoreId, auto: !decision.ask,
       risk: { level: risk.level, summary: risk.summary },
       learned: learned ? PERMIT_LEARNABLE[learned.category] : null };
@@ -3249,15 +3335,8 @@ function registerActions() {
   });
   handle('memory:share-lesson', async text => {
     const p = projectInfo();
-    const clean = lessonText(text);
-    if (!p || !projectLessons(p.folder).some(g => g.text === clean)) throw new Error('请先将这条经验同步到你的 Obsidian');
-    // The AI writes the one-line lesson out in the public library's four sections; the user confirms exactly that text.
-    const prepared = await publicShares.prepare('lesson', clean);
-    const answer = await askDialog.showMessageBox(window, { type: 'question', buttons: ['公开这条经验', '取消'], defaultId: 1, cancelId: 1,
-      message: '以你的 GitHub 账号提交这条经验到公共库？', detail: '已检查密钥。请确认这段文字及说明可以公开：\n\n' + prepared.lesson + '\n\n'
-        + require('./public-submission').words(prepared.submission) + '\n\n提交即确认：\n' + share.CHECKLIST.map(c => '· ' + c).join('\n') });
-    if (answer.response !== 0) return false;
-    return publicShares.upload('lesson', prepared.lesson, prepared.submission);
+    if (!p || typeof text !== 'string' || !lessonsOf(p.folder).includes(text)) throw new Error('没有找到这条经验，请刷新后再试');
+    return shareOffers.now({ kind: 'lesson', key: text, name: text, folder: p.folder });
   });
   handle('memory:forget-gotcha', async text => {
     if (typeof text !== 'string') throw new Error('refused');
@@ -3421,6 +3500,7 @@ function registerActions() {
   const standInTold = new Map();   // project folder -> why someone stands in for Gemini as the coordinator, once said
   // Both clients share the same project conversation. Take its lock before the first await.
   const routing = new Set();
+  stillOpen = async folder => openForRouting(folder, await callIn(folder, 'request.list', { all: true }));
   function openForRouting(folder, requests) {
     const retired = building.floors.data.projects[folder]?.retired || [];
     return requests.filter(r => {
@@ -3499,6 +3579,24 @@ function registerActions() {
     const text = prefix + String(reply || ''), extra = answerParts.keep(text, String(known || '').replace(role('answers'), ''));
     return { text: extra ? answerParts.words(text) : text, ...(extra || {}) };
   }
+  async function shareTurn(project, said) {
+    const folder = project.folder;
+    const tell = text => { const m = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'share', text }); send('coordinator:changed', { folder }); return m; };
+    projectStore.appendMessage(folder, { role: 'user', text: said });
+    if (!(await shareOffers.canSend())) {
+      const reply = tell('还没有登录 GitHub，暂时交不上去。到「设置 → AI 助手 → 你的团队」登录一次，再跟我说一声就行。');
+      return { created: null, hub: await projectHubView(folder), reply, state: appState(), action: null };
+    }
+    const reply = tell('好，我来挑别人也用得上的，去掉隐私、写好说明，备好了请你点一下就交。');
+    shareOffers.said(folder, said).then(res => {
+      if (res.busy) tell('这个项目的分享已经在准备了，好了会请你点一下。');
+      else if (res.none) tell(res.held.length ? '这次先没有可以分享的：' + res.held.map(i => '「' + i.name.slice(0, 24) + '」' + i.held).join('；') + '。'
+        : '看了一遍，这个项目里暂时没有别人也用得上的模块或经验。');
+      else if (res.sent?.length) tell('已交给愚公 ' + res.sent.length + ' 件，收录了我告诉你。');
+      if (res.failed?.length) tell('有 ' + res.failed.length + ' 件没交上：' + res.failed[0].why + '。备好的都留着，再跟我说一声就能重交。');
+    }).catch(error => tell('这次没准备好：' + error.message));
+    return { created: null, hub: await projectHubView(folder), reply, state: appState(), action: null };
+  }
   async function coordinatorTurn(project, text, images, floor = null, ref = null, originalMessage = null) {
     // An option pressed on the 总管's choice card arrives as its words (or its / command): the card keeps the tick, and a plain
     // pick reaches the 总管 with the question and what the option leads to (coordinator-choice.js, 2026-12-18 用户：选择题而不是填空题).
@@ -3509,6 +3607,8 @@ function registerActions() {
     }
     // 「/」命令（slash-commands.js）：/swarm 记下几路同时干，其余换成总管听得懂的一句话或直接执行
     let slash = slashCommands.expand(typeof text === 'string' ? text : '');
+    // 「把这次的经验分享到愚公」（share-offers.js）：后台备好了，再出一张卡点一下
+    if (!slash.command && !images?.length && shareOffers?.heard(text)) return shareTurn(project, String(text).trim());
     // 不打 /swarm，直接说「第三章分头写」「蜂群都停了吧」（swarm-intent.js）：听懂了就开/停，带着新的事就照常建需求再开
     if (!slash.command && !images?.length) {
       const heard = await hearSwarm(project, text, floor);
@@ -4976,6 +5076,7 @@ async function afterMerge(request) {
     }
     send('work:event', { kind: 'changed', request });
     tellPhone('work', request);
+    offerShare(pr.folder);
   }
   return { synced: synced.updated, words: synced.words || null };
 }
@@ -5432,7 +5533,17 @@ app.whenReady().then(async () => {
     },
     confirm: async (message, detail) => (await askDialog.showMessageBox(window, { type: 'question', message, detail,
       buttons: ['确认公开', '先不了'], defaultId: 1, cancelId: 1, noLink: true })).response === 0,
+    autoFix: async words => {
+      const held = await checkPublic(words);
+      if (held === require('./share-offers').UNCHECKED) throw new Error(held);   // no AI to look right now: the next round tries again
+      return held;
+    },
+    tell: tellShares,
   });
+  shareOffers = createShareOffers();
+  const followShares = () => { if (publicShares.open && process.env.SUPER_AGENT_OFFLINE !== '1') publicShares.refresh().catch(() => {}); };
+  setTimeout(followShares, 90 * 1000).unref();
+  setInterval(followShares, 30 * 60 * 1000).unref();
   permits = new PermitStore(path.join(app.getPath('userData'), 'permits.json'));
   notifier = new Notifier({
     Notification,

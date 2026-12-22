@@ -92,3 +92,20 @@ test('a reload hands the page what is waiting; closing the window answers every 
   assert.equal(s.ask.dialog.showMessageBox(s.win, { message: 'x' }) instanceof Promise, true);
   assert.equal(s.natives.length, 1, 'after the window went away it is the native dialog again');
 });
+
+test('a share card answers with the ticked things only: never one held back, never none, and closing the window is not an answer', async () => {
+  const s = setup();
+  const show = () => s.ask.dialog.showMessageBox(s.win, { type: 'question', message: '分享？', buttons: ['分享', '这次不了'], cancelId: 1,
+    share: { foot: '公开', items: [{ kind: '模块', name: '甲', note: '', text: '全文' }, { kind: '模块', name: '乙', note: '拿不准', held: true, text: '不该出现' }] } });
+  let answer = show();
+  let [card] = s.ask.list();
+  assert.equal(card.share.items[0].text, '全文');
+  assert.equal(card.share.items[1].text, '', 'what is held back is not sent to the page');
+  s.tick(500); s.ask.input();
+  for (const bad of [null, [1], [2], ['0']]) assert.throws(() => s.ask.answer(card.id, 0, 'page', bad), /refused/);
+  assert.throws(() => s.ask.answer(card.id, 0, 'page', []), /先勾上/);
+  s.ask.answer(card.id, 0, 'page', [0, 0]);
+  assert.deepEqual(await answer, { response: 0, checkboxChecked: false, picked: [0] });
+  answer = show(); s.ask.cancelAll();
+  assert.equal((await answer).closed, true);
+});
