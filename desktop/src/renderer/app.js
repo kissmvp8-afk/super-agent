@@ -7928,14 +7928,15 @@
     projectQueue.push({ text, files, draftKey, floor: toFloor ? toFloor.id : null, folder: state.project.folder });
   });
   // The conversation can be read again after the words are written down and before the answer comes back: from then on it has
-  // them itself, and the stand-in bubble would show the same sentence twice. A command may be kept without its leading 「/…」.
+  // them itself, and the stand-in bubble would show the same sentence twice. A picked option is kept with its question around it
+  // (coordinator-choice.js words), a / command as the sentence it stands for (slash-commands.js expand).
   function saidAlready(item) {
     if (item.answered) return true;
     if (!item.sentAt) return false;
     const plain = t => String(t || '').replace(/\s/g, ''), typed = plain(item.text);
     const said = item.floor ? roomFloorEntries().filter(e => e.floor.id === item.floor && e.said).map(e => e.said) : roomRecords().filter(x => x.to === null);
-    return said.some(m => m.role === 'user' && (window.TalkBreak.timeOf(m) || 0) >= item.sentAt && plain(m.text)
-      && (plain(m.text) === typed || (/^[/／]/.test(typed) && typed.endsWith(plain(m.text)))));
+    return said.some(m => m.role === 'user' && (window.TalkBreak.timeOf(m) || 0) >= item.sentAt
+      && (/^[/／]/.test(typed) || plain(m.text).includes(typed)));
   }
   function pendingCoordinatorBubble(entry, queued) {   // what the person said that the 总管 has not answered yet
     const box = el('div', 'hub-msg user pending' + (queued ? ' queued' : ''));
