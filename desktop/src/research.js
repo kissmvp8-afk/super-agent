@@ -1447,7 +1447,7 @@ class Research extends FloorRuns {
     if (!pilot) {
       const comparable = r.comparison ? { comparable: comparison.eligibleRun(state, r) } : {};
       const runs = r.data?.seedRuns?.length ? r.data.seedRuns : [{ seed: Number.isInteger(r.trace?.seed) ? r.trace.seed : null, metrics: r.data?.metrics }];
-      for (const x of runs) (r.expertTrials ??= []).push({ seed: x.seed, commit: r.trace?.commit, metrics: x.metrics, replicated: true, ...comparable });
+      for (const x of runs) (r.expertTrials ??= []).push({ seed: x.seed, commit: r.trace?.commit, metrics: x.metrics, replicated: true, ...(r.data?.splits ? { splits: r.data.splits } : {}), ...comparable });
     }
     if (!pilot) r.seedReplications = (r.seedReplications || 0) + 1;
     const prevConfig = r.run?.config, prevToken = r.run?.job?.token;
