@@ -1413,9 +1413,13 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       onStage({ stage: 'judge', total: notes.length, read });
       const lead = offices.job('research');
       const criticId = researchCritic(lead.provider);
+      const topicValue = require('./topic-value');
+      // 方向热度（只作参考）：OpenAlex 逐年发文数，失败就不写
+      const trend = await topicValue.fieldTrend(queries, fetcher).catch(error => { if (signal.aborted) throw error; return []; });
+      signal.throwIfAborted();
       const assess = async history => {
         const trail = '\n已执行的查证与结果（不要重复要求同一查询）：' + JSON.stringify(history);
-        const prompt = fp.verdictPrompt(s.goal, notes, deep?.text || '', { platformResult, openReviewCritiques, projectContext }) + trail;
+        const prompt = fp.verdictPrompt(s.goal, notes, deep?.text || '', { platformResult, openReviewCritiques, projectContext, trend }) + trail;
         const ran = [searchPlan, ...history.map(h => h.plan)].flatMap(p => ['queries', 'counterQueries', 'webQueries', 'platformQueries']
           .flatMap(k => (Array.isArray(p?.[k]) ? p[k] : []))).filter(q => typeof q === 'string');
         const material = { notes, items: platformResult.items, queries: ran };
@@ -1426,6 +1430,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
             + '。实测数字与条件只能按出处写；没有测过的写成待验证，不删掉已经有依据的局部结论。', s.folder, s.request, '核对领域判断', signal, 'plan'), material);
           issue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
           if (issue) judged = { ...judged, measurementIssue: issue, reason: judged.reason + '（核对提示：' + issue + '）' };
+        }
+        // 价值打分是放行的前提：漏了或格式不对就请研究负责人补一次，仍没有就交给用户
+        if (!judged.value) {
+          const again = fp.parseVerdict(await offices.call(lead, prompt + '\n上一版缺少 value 选题价值打分或分数格式不对（各项 1～5 的整数，出处用已读材料的 [编号]）。请完整交回，其余判断可以不变。',
+            s.folder, s.request, '补选题价值打分', signal, 'plan'), material);
+          if (again.value) judged = { ...judged, value: again.value };
         }
         let critic = null;
         if (criticId) {
@@ -1493,6 +1503,32 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         },
       });
       const { judged, critic } = followed;
+      // 撞车检查：拿「拟新增的贡献」不限年份再查一次，请另一家 AI 逐篇判断是否已有人做过
+      let collision = null;
+      if (judged.value?.contribution && judged.value.collisionQueries.length && !followed.needsSources) {
+        onStage({ stage: 'collision' });
+        try {
+          const hits = await fp.find({ queries: judged.value.collisionQueries, limit: 10, since: 1990, fetcher, allowUnavailable: true, cache, signal, onSearch,
+            indexes: Object.fromEntries(searchPlan.indexes.filter(id => indexes[id]).map(id => [id, indexes[id]])) });
+          const candidates = topicValue.collisionCandidates(hits.papers, judged.value, notes);
+          if (candidates.length) {
+            const prompt = topicValue.collisionPrompt(judged.value.contribution, candidates);
+            const judge = criticId
+              ? (await runAI(criticId, prompt, { mode: 'plan', stage: 'check', exclude: lead?.provider ? [lead.provider] : [], request: s.request,
+                activity: { folder: s.folder, request: s.request, step: 'field-collision', name: '撞车检查' },
+                model: providers.modelFor(criticId, costs.fastLevels(settings.dispatchMode).review), secret: secretOf(criticId), signal,
+                purpose: path.basename(s.folder) + ' · 撞车检查' }))?.output || ''
+              : await offices.call(lead, prompt, s.folder, s.request, '撞车检查', signal, 'plan');
+            collision = { queries: judged.value.collisionQueries, rows: topicValue.parseCollision(judge, candidates), by: criticId || lead.provider };
+          } else collision = { queries: judged.value.collisionQueries, rows: [], down: hits.down || [] };
+        } catch (error) {
+          if (signal.aborted) throw error;
+          collision = { queries: judged.value.collisionQueries, rows: [], error: String(error?.message || error).slice(0, 200) };
+        }
+      }
+      const criticScores = critic?.value || null;
+      const valueGate = topicValue.gate(judged.value || null, { critic: criticScores, collision, cover: topicValue.coverage(judged), verdict: judged.verdict });
+      const valueField = { value: judged.value || null, criticValue: criticScores, collision, trend, valueGate };
       const inquiryRecord = { history, reason: followed.reason };
       onStage({ stage: 'judge', read, total: notes.length, inquiry: inquiryRecord });
       if (followed.needsSources) throw new Error('已完成自主检索，仍未取得可核对的原始资料；已保留查证记录，不能把检索线索当作结论');
@@ -1508,7 +1544,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       prefs.observe(platformResult.topic?.kind || 'hybrid', [...new Set(platformResult.items.map(i => i.source).filter(Boolean))]);
       const text = fp.landscapeMarkdown(s.goal, judged, critic && { ...critic, by: providers.provider(critic.by).name }, notes, {
         found: found.found, down: found.down, downDetails: found.downDetails, queries: [...queries, ...counterQueries],
-        platformResult, quality, deadLinks: linkCheck.dead || [], aiSearch: aiFound?.tried || [], inquiry: inquiryRecord,
+        platformResult, quality, deadLinks: linkCheck.dead || [], aiSearch: aiFound?.tried || [], inquiry: inquiryRecord, valueField,
       });
       const file = path.join(dataDir, 'documents', s.request + '-领域现状.md');
       const snapshotFile = path.join(dataDir, 'documents', s.request + '-调研快照.json');
@@ -1528,10 +1564,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         .filter(i => i.kind === 'code' || i.kind === 'model' || i.kind === 'dataset')
         .slice(0, 12)
         .map(r => ({ title: r.title, link: r.link, kind: r.kind, source: r.source, license: r.license?.spdx || null, health: r.health?.status || null }));
-      if (currentFloor && judged.method) horizon.track(s.folder, floors.floor(s.folder, currentFloor.id), s.request,
-        history.map(h => h.plan), [...watched, ...platformResult.items.filter(i => i.retrievedAt).map(i => ({ title: i.title, link: i.link, text: i.abstract }))], judged.method);
+      // 新资料跟进：没有列追踪问题时，用拟新增的贡献或调研目标当默认问题，照样每天跟（2026-12-22）
+      if (currentFloor) horizon.track(s.folder, floors.floor(s.folder, currentFloor.id), s.request,
+        history.map(h => h.plan), [...watched, ...platformResult.items.filter(i => i.retrievedAt).map(i => ({ title: i.title, link: i.link, text: i.abstract }))],
+        judged.method || { questions: [] }, { fallback: judged.value?.contribution || s.goal, value: judged.value || null });
       return {
-        ...judged, by: lead.provider, critic, singleAI: !criticId, file, snapshotFile, note, inquiry: inquiryRecord,
+        ...judged, by: lead.provider, critic, singleAI: !criticId, file, snapshotFile, note, inquiry: inquiryRecord, ...valueField,
         reading: notes.map(n => ({ title: n.title, link: n.link, depth: n.depth, ...(n.reading ? { reading: n.reading } : {}) })),
         papers: notes.length, read,
         fulltext: notes.filter(n => n.depth === '全文').length, found: found.found,
@@ -1630,7 +1668,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
       const indexes = fp.indexesFor({ keyOf, scholar: null });
       const selected = watch.indexes.filter(id => Object.hasOwn(indexes, id));
-      if (!selected.length && !watch.pages.length) throw Error('此前选用的资料库现在未连接，恢复连接后再跟进');
+      if (!selected.length && !watch.pages.length && !watch.anchors?.length) throw Error('此前选用的资料库现在未连接，恢复连接后再跟进');
       const out = await fp.find({ queries: watch.queries, indexes: Object.fromEntries(selected.map(id => [id, indexes[id]])),
         limit: 12, allowUnavailable: true, signal, fetcher: (url, opts) => externalFetch(url, { ...opts,
           signal: opts?.signal ? AbortSignal.any([signal, opts.signal]) : signal }) });
@@ -1646,12 +1684,21 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           pageErrors++;
         }
       }
+      // 谁引用了关键论文（基线、最相近的工作）：换了说法的新论文也能找到
+      const citing = watch.anchors?.length ? await require('./research-horizon').citingPapers(watch.anchors, (url, opts) => externalFetch(url, { ...opts, signal }), watch.checked || Date.now(), signal) : [];
       const allIndexesDown = !selected.length || (out.down.length === selected.length && !out.papers.length);
       const allPagesFailed = !watch.pages.length || pageErrors === watch.pages.length;
-      if (allIndexesDown && allPagesFailed) throw Error('本次跟进的资料库和跟踪页面暂时都连不上，已有记录保留');
-      return [...out.papers, ...pages];
+      if (allIndexesDown && allPagesFailed && !citing.length) throw Error('本次跟进的资料库和跟踪页面暂时都连不上，已有记录保留');
+      return [...out.papers, ...citing, ...pages];
     },
     decide: (folder, request, prompt, signal, check) => offices.draft('research', prompt, folder, request, '判断新资料是否影响研究', signal, { check }).then(r => r.text),
+    refresh: (folder, request, prompt, signal) => offices.draft('research', prompt, folder, request, '更新跟进检索词', signal,
+      { check: text => require('./research-horizon').refreshedQueries(text, []) }).then(r => r.text),
+    // 可能被抢先：通知用户；研究办公室在下一轮结束时据此请规划和点评会审方向（research-cycles 的 scooped）
+    scooped: async (folder, item) => {
+      research.flagScoop?.(item.owner, item);
+      notify(folder, '可能有人抢先做了相近的工作', String(item.title || '').slice(0, 120) + '：' + String(item.reason || '').slice(0, 200));
+    },
     deliver: (folder, item) => {
       const state = research.get(item.owner) || documents.get(item.owner), floor = floors.floorOf(folder, item.owner);
       if (!state || state.status === 'done' || floor?.state !== 'active' || projectArchived(folder)) return null;

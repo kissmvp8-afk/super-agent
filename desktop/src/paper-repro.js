@@ -313,7 +313,13 @@ async function captureResearchRepro({ state, accepted, ws, machine, legacy = fal
     protocol: state.protocol ?? null, previousProtocols, thresholds, roundThresholds, trialsRaw, ...(ablation ? { ablation } : {}),
     environment: { osPlatform: process.platform, osArch: process.arch, nodeVersion: process.version,
       machine: { kind: currentMachine?.kind || null, paid: Boolean(currentMachine?.paid),
-        gpuModel: currentMachine?.gpuModel ?? currentMachine?.gpus?.[0]?.name ?? null, gpuCount: gpuCount(currentMachine) },
+        gpuModel: currentMachine?.gpuModel ?? currentMachine?.gpus?.[0]?.name ?? winner?.trace?.env?.gpu?.[0]?.split(',')[0]?.trim() ?? null, gpuCount: gpuCount(currentMachine) },
+      // 训练机上记下的环境（machine.js 的环境快照）和登记数据集的校验值；旧轮次没有时为 null
+      trainingMachine: winner?.trace?.env ? { python: winner.trace.env.python, packages: winner.trace.env.packages, key: winner.trace.env.key,
+        gpu: winner.trace.env.gpu, cuda: winner.trace.env.cuda, os: winner.trace.env.os } : null,
+      datasets: (winner?.trace?.datasets || []).map(d => ({ path: d.path, sha256: d.sha256, ...(d.missing ? { missing: true } : {}), ...(d.large ? { large: true } : {}) })),
+      logs: (winner?.trace?.artifacts || []).filter(a => a.attempt === winner?.trace?.attempts?.at(-1)).flatMap(a => a.files)
+        .filter(f => !f.missing).map(f => ({ name: f.name, size: f.size, sha256: f.sha256, ...(f.truncated ? { truncated: true } : {}) })),
       computeSummary: computeSummary(rounds, machine, accepted) } });
   // patchText was scrubbed per file so the size limit applies to whole, already-redacted diffs.
   snapshot.codePatch = { ...cleaner.tree({ ...patch, patchText: '' }), patchText: patch.patchText };
@@ -647,6 +653,7 @@ async function buildReproFiles(s, roomInputs, options = {}) {
     '准备相应的基线代码与数据，先运行 git apply --check rooms/room-1/code.patch 检查补丁，再应用补丁并执行锁定的命令。'
       + '按 seeds 中的每个值设置环境变量 SUPER_AGENT_SEED，依次执行 train 和 eval。脱敏占位符需要接收方填写本地值。模型权重和数据由接收方提供。',
     'environment.json 的系统、架构和 Node 版本来自冻结或恢复旧记录时的桌面进程。GPU 小时按记录的耗时与设备数估算，空值表示缺少测量。missingElapsedRuns 是缺少耗时记录的运行数。',
+    'trainingMachine 是最好一轮开跑前在训练机上记下的 Python、关键库版本、显卡和 CUDA；datasets 是登记数据集的 SHA-256；logs 是取回本机的完整日志的大小和校验值（日志本身留在应用数据目录，不进归档）。旧记录没有这些项时为空。',
     'SHA-256 用于检查归档内部一致性。来源认证需要独立保存的可信摘要或签名。', ''];
   for (const [i, snapshot] of snapshots.entries()) {
     const id = 'room-' + (i + 1), prefix = 'rooms/' + id + '/';
