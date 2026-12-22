@@ -2512,7 +2512,7 @@ function registerActions() {
           return tail && readable(tail) ? tail : null;
         } catch (error) {
           if (/timeout|timed out|超时|太久/i.test(error?.message)) timedOut = true;
-          coordinator.noteRefusal(j, error);   // a model its program turned down (Claude Sonnet 4.6 once retired) is not asked for again
+          coordinator.noteRefusal(j, error);   // a model its program turned down (one it has retired, or one too new for it) is not asked for again
           throw error;
         }
       };
