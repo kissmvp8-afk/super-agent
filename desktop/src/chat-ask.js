@@ -12,6 +12,8 @@
 //   · 页面还没准备好（没装上卡片、窗口没了），或者调用方要 native: true，就回到原来的原生对话框，绝不默认同意。
 //   · 测试里替换了 dialog.showMessageBox 的（e2e 全是这样），照用替换后的那个，行为和以前一模一样。
 //
+//   · 分享到愚公的卡片带着逐件清单（opts.share，share-offers.js）：回答时带上勾着的几件，主进程只认清单里没被扣下的。
+//
 // 用法：main.js 建一个 ask = ChatAsk.create({ dialog, getWindow, send })，把 ask.dialog 当成 dialog 传给各处；它的 showMessageBox
 // 返回值和原生的一样（{ response, checkboxChecked }），调用方不用改。
 
@@ -23,6 +25,9 @@ const MAX_PENDING = 30;        // 同时挂着的问题上限（再多就走原�
 const TEXT_MAX = 4000;
 
 const clip = (v, n = TEXT_MAX) => String(v ?? '').slice(0, n);
+// what a share card lists: each thing, what was hidden in it, and its whole text; held = kept out, cannot be ticked
+const shareView = v => ({ foot: clip(v.foot, 200), items: v.items.slice(0, 10).map(i => ({ kind: clip(i.kind, 10), name: clip(i.name, 120), note: clip(i.note, 160),
+  held: Boolean(i.held), text: i.held ? '' : String(i.text ?? '') })) });
 
 function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () => {}, now = () => Date.now() } = {}) {
   if (!dialog || typeof dialog.showMessageBox !== 'function') throw new Error('chat-ask needs dialog');
@@ -36,11 +41,11 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
   const list = () => [...pending.values()].map(p => p.view).sort((a, b) => a.at - b.at);
   const changed = () => { const items = list(); try { send?.('ask:changed', items); } catch {} try { onChange(items); } catch {} };
 
-  function settle(id, response) {
+  function settle(id, response, extra = {}) {
     const p = pending.get(id);
     if (!p) return false;
     pending.delete(id);
-    p.resolve({ response, checkboxChecked: false });
+    p.resolve({ response, checkboxChecked: false, ...extra });
     changed();
     return true;
   }
@@ -57,7 +62,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     const red = opts.redline === true || opts.type === 'warning';
     const at = now();
     const view = { id, at, message: clip(opts.message, 400), detail: clip(opts.detail), buttons, defaultId, cancelId,
-      level: red ? 'red' : opts.type === 'info' ? 'info' : 'ask' };
+      level: red ? 'red' : opts.type === 'info' ? 'info' : 'ask', ...(opts.share ? { share: shareView(opts.share) } : {}) };
     return new Promise(resolve => {
       pending.set(id, { view, resolve, cancelId, red, createdAt: at });
       changed();
@@ -77,11 +82,18 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
   function input() { lastInput = now(); }
 
   // via 'page': the computer's card; via 'phone': a paired phone (phone.js checks its start permission).
-  function answer(id, index, via = 'page') {
+  function answer(id, index, via = 'page', picked = null) {
     if (typeof id !== 'string' || !/^[0-9a-f]{24}$/.test(id)) throw new Error('refused');
     const p = pending.get(id);
     if (!p) throw new Error('这个问题已经答过或者不在了');
     if (!Number.isInteger(index) || index < 0 || index >= p.view.buttons.length) throw new Error('refused');
+    let extra = {};
+    if (p.view.share && index !== p.cancelId) {   // which of the listed things: only ones on the card, never one held back
+      const items = p.view.share.items;
+      if (!Array.isArray(picked) || picked.some(i => !Number.isInteger(i) || !items[i] || items[i].held)) throw new Error('refused');
+      if (!picked.length) throw new Error('先勾上要分享的');
+      extra = { picked: [...new Set(picked)] };
+    }
     if (via === 'phone') {
       if (p.red) throw new Error('这件事只能在电脑上确认');
     } else {
@@ -90,13 +102,13 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     }
     const w = win();
     try { w?.flashFrame?.(false); } catch {}
-    const ok = settle(id, index);
+    const ok = settle(id, index, extra);
     if (ok) try { onAnswer(p.view, index, via); } catch {}   // 决定账本（decision-log.js）: only a real answer, never a cancel
     return ok;
   }
 
   // The window is going away: every open question gets its cancel answer (the same as closing a native dialog).
-  function cancelAll() { for (const [id, p] of [...pending]) settle(id, p.cancelId); readyFor = null; }
+  function cancelAll() { for (const [id, p] of [...pending]) settle(id, p.cancelId, p.view.share ? { closed: true } : {}); readyFor = null; }
 
   const proxy = {
     showMessageBox,
@@ -107,7 +119,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     showSaveDialogSync: (...args) => dialog.showSaveDialogSync(...args),
     showErrorBox: (...args) => dialog.showErrorBox(...args),
   };
-  return { dialog: proxy, ready, input, answer, list, cancelAll, get pending() { return pending.size; } };
+  return { dialog: proxy, isReady: pageReady, ready, input, answer, list, cancelAll, get pending() { return pending.size; } };
 }
 
 module.exports = { create, MIN_SHOWN_MS, INPUT_FRESH_MS };
