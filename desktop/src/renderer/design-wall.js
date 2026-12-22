@@ -353,14 +353,12 @@
           figure.append(image);
           const caption = h('figcaption', '', o.key + (selection(d, v.n) === o.key ? ' · 已选定' : ''));
           const allItems = all.flatMap((ver) => ver.options.map((opt) => ({ v: ver, o: opt })));
-          const openZoom = (e) => {
-            e.stopPropagation();
+          const openZoom = () => {
             const start = allItems.findIndex((it) => it.v.n === v.n && it.o.key === o.key);
             lightbox(ctx, d, allItems, Math.max(0, start));
           };
           caption.append(button('放大', openZoom, 'dw-zoom-btn secondary small'));
           figure.append(caption);
-          image.addEventListener('dblclick', openZoom);
           image.tabIndex = 0;
           image.setAttribute('aria-label', '在 v' + v.n + ' ' + o.key + ' 上钉意见');
           image.addEventListener('click', (e) => {
@@ -617,14 +615,6 @@
     slider.addEventListener('input', () => {
       ratio = Number(slider.value);
       set();
-    });
-    slider.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        const step = e.shiftKey ? 10 : 2;
-        ratio += e.key === 'ArrowRight' ? step : -step;
-        set();
-      }
     });
     canvas.append(curtain, slider);
     set();

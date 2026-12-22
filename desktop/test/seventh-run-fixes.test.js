@@ -83,10 +83,10 @@ test('完成的种子数有中文名；曲线标题不多空格；研究页曲�
   assert.deepEqual(curveLabels([{ data: { curves: { default_train_return: [[0, 1]], zoo_train_return: [[0, 1]], weird_xyz: [[0, 1]] } } }]),
     { default_train_return: '默认组训练回报', zoo_train_return: 'Zoo 组训练回报' });
   const charts = fs.readFileSync(path.join(__dirname, '../src/renderer/research-charts.js'), 'utf8');
-  assert.match(charts, /curveChart\(name, done, curveLabels && curveLabels\[name\]\)/);
+  assert.match(charts, /curveChart\(name, done, curveLabels && curveLabels\[name\], request, /);
   assert.doesNotMatch(charts, /unspecified: '研究模式未声明'|m\.designIdentity \?/);
   for (const f of ['../src/renderer/research.js'])   // 手机只剩白板和聊天（2026-12-18），研究页曲线只在电脑上
-    assert.match(fs.readFileSync(path.join(__dirname, f), 'utf8'), /ResearchCharts\.panel\([^)]*[cC]urveLabels\)/);
+    assert.match(fs.readFileSync(path.join(__dirname, f), 'utf8'), /ResearchCharts\.panel\([^)]*[cC]urveLabels, request\)/);
 });
 
 test('结果表不重复列同一个数的两个名字，不同组的同值不合并', () => {

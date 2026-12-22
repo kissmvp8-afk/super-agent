@@ -121,7 +121,7 @@
 
 .lb-compare { margin: 4px 0 8px; padding: 10px 14px; border-radius: var(--r-m); background: color-mix(in srgb, var(--gold) 7%, var(--panel));
   border: 1px solid color-mix(in srgb, var(--gold) 32%, var(--line)); box-shadow: var(--rim); display: grid; gap: 8px; }
-.lb-compare[hidden] { display: none; }
+.lb-compare[hidden], .lb-seg[hidden] { display: none; }
 .lb-compare-head { display: flex; align-items: center; gap: 10px; font-size: var(--fs-s); }
 .lb-compare-delta { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
 .lb-compare-clear { margin-left: auto; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }

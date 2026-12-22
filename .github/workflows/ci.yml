@@ -128,6 +128,7 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           xvfb-run -a node test/phone-e2e.js
+          node test/result-views-e2e.js
           xvfb-run -a node test/gemini-extension-e2e.js
       - name: Window test (macOS)
         if: runner.os == 'macOS'

@@ -18,29 +18,8 @@
   const ms = (name, k = 1) => (window.Motion ? window.Motion.ms(name, k) : 300 * k);
   const ease = name => (window.Motion ? window.Motion.ease(name) : 'ease-out');
 
-  function sortItems(rows) {
-    const items = [
-      { id: 'score', word: '综合' },
-      { id: 'public', word: '公共评分' },
-      { id: 'own', word: '我的偏好' },
-    ];
-    if (rows.some(r => Number.isFinite(r.positive) && r.votes > 0)) items.push({ id: 'sat', word: '满意率' });
-    if (rows.some(r => Number.isFinite(r.ms) && r.ms > 0)) items.push({ id: 'speed', word: '速度' });
-    if (rows.some(r => Number.isFinite(r.cost) || Number.isFinite(r.cents))) items.push({ id: 'cost', word: '成本' });
-    return items;
-  }
-
-  function sortValue(r, id) {
-    if (id === 'public') return Number(r.public) || 0;
-    if (id === 'own') return r.own === null || r.own === undefined ? -1 : Number(r.own);
-    if (id === 'sat') return r.votes ? r.positive / r.votes : -1;
-    if (id === 'speed') return r.ms > 0 ? -r.ms : -Infinity;
-    if (id === 'cost') {
-      const c = Number.isFinite(r.cost) ? r.cost : Number.isFinite(r.cents) ? r.cents : Infinity;
-      return -c;
-    }
-    return Number(r.score) || 0;
-  }
+  // the orders to choose from; before the person has changed anything there is only the public score, nothing to choose
+  const SORTS = [{ id: 'score', word: '综合' }, { id: 'public', word: '公共评分' }, { id: 'own', word: '我的偏好' }];
 
   // one segmented control: the buttons, the one picked, and a pill that slides under it
   function segments(cls, items, picked, onPick) {
@@ -171,13 +150,10 @@
         Math.abs(gap) < 0.05 ? '当前榜首 ★' : '距榜首 ' + gap.toFixed(1) + ' 分'),
       make('span', '', row.available ? '已连接' : '未连接'),
     );
-    if (row.votes) meta.append(make('span', '', '满意 ' + row.positive + '/' + row.votes));
-    if (row.ms > 0) meta.append(make('span', '', '均耗 ' + (row.ms / 1000).toFixed(1) + 's'));
     const cmpOn = compareKeys.includes(row.key);
     const cmpBtn = make('button', 'lb-cmp-btn' + (cmpOn ? ' on' : ''), cmpOn ? '已加入对比' : '加入 A/B 对比');
     cmpBtn.type = 'button';
-    cmpBtn.addEventListener('click', e => {
-      e.stopPropagation();
+    cmpBtn.addEventListener('click', () => {
       if (compareKeys.includes(row.key)) compareKeys = compareKeys.filter(k => k !== row.key);
       else {
         compareKeys = [...compareKeys.slice(-1), row.key];
@@ -186,10 +162,11 @@
     });
     meta.append(cmpBtn);
     wrap.append(grid, meta);
+    wrap.addEventListener('click', e => e.stopPropagation());   // the row opens and closes on its own line, not in here
     return wrap;
   }
 
-  function rowNode(row, board, i, topScore, displayRank) {
+  function rowNode(row, board, i, topScore) {
     const isExpanded = expandedKey === row.key;
     const isCompared = compareKeys.includes(row.key);
     const li = make('li', 'lb-row' + (row.available ? '' : ' off') + (i < 3 ? ' top top-' + (i + 1) : '') + (isExpanded ? ' is-open' : '') + (isCompared ? ' is-cmp' : ''));
@@ -209,7 +186,7 @@
     b.style.setProperty('--w', own.toFixed(1) + '%');
     bar.append(a, b);
     bar.title = '公共评分 ' + row.public + ' 分' + (row.own === null ? '' : '，你的使用 ' + row.own + ' 分') + '，合计 ' + row.score;
-    li.append(make('span', 'lb-rank', String(displayRank)), who, effortChip(row), bar, make('span', 'lb-score', String(Math.round(row.score))));
+    li.append(make('span', 'lb-rank', String(i + 1)), who, effortChip(row), bar, make('span', 'lb-score', String(Math.round(row.score))));
     if (isExpanded) li.append(detailDrawer(row, topScore, board));
     const toggle = () => {
       expandedKey = expandedKey === row.key ? '' : row.key;
@@ -217,55 +194,49 @@
     };
     li.addEventListener('click', toggle);
     li.addEventListener('keydown', e => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+      if (e.target === li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); }
     });
     return li;
   }
 
+  // painting makes every button and row anew: the one the keyboard was on gets the focus back
+  function heldFocus() {
+    const on = document.activeElement;
+    const seg = on.closest('.lb-seg'), row = on.closest('.lb-row');
+    const find = seg ? '.' + seg.classList[1] + ' [data-id="' + CSS.escape(on.dataset.id) + '"]'
+      : row ? '.lb-row[data-key="' + CSS.escape(row.dataset.key) + '"]' + (on === row ? '' : ' .lb-cmp-btn') : '';
+    return () => { if (find) root.querySelector(find)?.focus({ preventScroll: true }); };
+  }
+
   function paint(animate = true) {
     if (!root || !data) return;
-    const boards = data.boards || {};
-    let board = boards[role + '/' + kind];
-    if (!board) {
-      const roles = Array.isArray(data.roles) ? data.roles : [];
-      const fallbackKey =
-        roles.map(r => r.id + '/' + kind).find(k => boards[k]) ||
-        roles.map(r => r.id + '/').find(k => boards[k]) ||
-        Object.keys(boards)[0];
-      if (!fallbackKey) {
-        root.querySelector('.lb-list').replaceChildren(make('li', 'lb-empty muted', '排行榜还没准备好，稍后再打开看看。'));
-        return;
-      }
-      const [fr, fk = ''] = fallbackKey.split('/');
-      role = fr;
-      kind = fk;
-      board = boards[fallbackKey];
-    }
+    const board = data.boards[role + '/' + kind];
     const list = root.querySelector('.lb-list');
+    const again = heldFocus();
     // FLIP: where each row was, so it can slide to its new place
     const before = new Map([...list.children].map(n => [n.dataset.key, n.getBoundingClientRect().top]));
-    const boardRows = Array.isArray(board.rows) ? board.rows : [];
-    const safeBoard = { ...board, weight: Number.isFinite(board.weight) ? board.weight : 0 };
-    const sorts = sortItems(boardRows);
-    if (!sorts.some(s => s.id === sortBy)) sortBy = 'score';
-    root.querySelector('.lb-roles').replaceWith(segments('lb-roles', data.roles || [], role, id => { role = id; paint(); }));
-    root.querySelector('.lb-kinds').replaceWith(segments('lb-kinds small', [{ id: '', word: '全部类别' }, ...(data.kinds || [])], kind, id => { kind = id; paint(); }));
-    root.querySelector('.lb-sorts').replaceWith(segments('lb-sorts small', sorts, sortBy, id => { sortBy = id; paint(true); }));
-    root.querySelector('.lb-ring').replaceWith(ring(safeBoard.weight, Number.isFinite(data.cap) ? data.cap : 0.8));
-    root.querySelector('.lb-note').textContent = safeBoard.changes
-      ? '这一栏你改过 ' + Math.round(safeBoard.changes) + ' 次模型或强度，排名里你的使用占 ' + Math.round(safeBoard.weight * 100) + '%。'
+    const own = board.rows.some(r => r.own !== null);
+    if (!own) sortBy = 'score';
+    root.querySelector('.lb-roles').replaceWith(segments('lb-roles', data.roles, role, id => { role = id; paint(); }));
+    root.querySelector('.lb-kinds').replaceWith(segments('lb-kinds small', [{ id: '', word: '全部类别' }, ...data.kinds], kind, id => { kind = id; paint(); }));
+    root.querySelector('.lb-sorts').replaceWith(segments('lb-sorts small', SORTS, sortBy, id => { sortBy = id; paint(); }));
+    root.querySelector('.lb-sorts').hidden = !own;
+    root.querySelector('.lb-ring').replaceWith(ring(board.weight, data.cap));
+    root.querySelector('.lb-note').textContent = board.changes
+      ? '这一栏你改过 ' + Math.round(board.changes) + ' 次模型或强度，排名里你的使用占 ' + Math.round(board.weight * 100) + '%。'
       : '你还没在这类任务上改过模型或强度，现在全按公共评分排；在大纲里改派或用 /model /effort，这里就跟着你变。';
-    const sorted = [...boardRows].sort((a, b) => sortValue(b, sortBy) - sortValue(a, sortBy) || (a.rank || 0) - (b.rank || 0));
-    const topScore = Math.max(...boardRows.map(r => Number(r.score) || 0), 0);
+    const sorted = [...board.rows].sort((a, b) => b[sortBy] - a[sortBy] || a.rank - b.rank);
+    const topScore = Math.max(...board.rows.map(r => r.score));
     renderCompare(sorted);
-    const rows = sorted.map((r, i) => rowNode(r, safeBoard, i, topScore, sortBy === 'score' && Number.isFinite(r.rank) ? r.rank : i + 1));
+    const rows = sorted.map((r, i) => rowNode(r, board, i, topScore));
     list.replaceChildren(...rows);
+    again();
     const moving = animate && !calm();
     for (const n of rows) {
       const was = before.get(n.dataset.key);
       if (moving && was !== undefined) {
         const dy = was - n.getBoundingClientRect().top;
-        if (Math.abs(dy) > 1 && n.animate) n.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], { duration: ms('slow'), easing: ease('spring') });
+        if (Math.abs(dy) > 1) n.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], { duration: ms('slow'), easing: ease('spring') });
       }
     }
     // the bars grow in, one after another (lb-grow in leaderboard.css)

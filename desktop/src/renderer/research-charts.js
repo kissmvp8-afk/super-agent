@@ -12,15 +12,19 @@
 
   let gradSeq = 0;
   let clipSeq = 0;
-  const MAX_STREAM_CACHE = 48;
-  const streamCache = new Map();
+  // What the person set on a chart (smoothing, scale, zoom, picked round) and how far its line has been drawn, per request and
+  // chart: a new round or point rebuilds the chart, and none of that may be lost.
+  const MAX_KEPT = 48;
+  const kept = new Map();
   const isReducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
 
-  function rememberStream(key, value) {
-    if (streamCache.has(key)) streamCache.delete(key);
-    else if (streamCache.size >= MAX_STREAM_CACHE) streamCache.delete(streamCache.keys().next().value);
-    streamCache.set(key, value);
+  function keepOf(key, fresh) {
+    const value = kept.get(key) || fresh;
+    kept.delete(key);
+    kept.set(key, value);
+    if (kept.size > MAX_KEPT) kept.delete(kept.keys().next().value);
+    return value;
   }
   function samePrefixPairs(prev, next) {
     if (!prev || next.length <= prev.length) return false;
@@ -28,6 +32,16 @@
       if (prev[i][0] !== next[i][0] || prev[i][1] !== next[i][1]) return false;
     }
     return true;
+  }
+
+  // full: draw the line from its start; append: go on from where it got to; static: just show it
+  function streamMode(trigger, state, pairs, round) {
+    if (trigger === 'replay') return 'full';
+    const { drawn } = state;
+    if (trigger === 'instant' || state.zoom || isReducedMotion()) return 'static';
+    if (!drawn || drawn.round !== round) return 'full';
+    if (samePrefixPairs(drawn.pairs, pairs)) return 'append';
+    return JSON.stringify(drawn.pairs) === JSON.stringify(pairs) ? (drawn.at < pairs[pairs.length - 1][0] ? 'append' : 'static') : 'full';
   }
 
   // Fritsch-Carlson monotone cubic interpolation: silky curves with zero overshoot.
@@ -143,7 +157,9 @@
     return { g, halo, ring, core };
   }
 
-  function updateReadout(node, val, delta, unit = '', lowerBetter = false) {
+  // lowerBetter: true / false from the roadmap; null when the roadmap does not say, then a change is shown without judging it
+  const judged = (delta, lowerBetter) => (lowerBetter === null || !delta ? '' : (delta < 0) === lowerBetter ? 'good' : 'bad');
+  function updateReadout(node, val, delta, unit, lowerBetter) {
     const valEl = node.querySelector('.rs-live-val');
     const dEl = node.querySelector('.rs-live-delta');
     if (valEl) valEl.textContent = num(val) + (unit ? ' ' + unit : '');
@@ -153,8 +169,8 @@
       } else {
         dEl.hidden = false;
         const up = delta > 0;
-        const good = lowerBetter ? !up : up;
-        dEl.className = 'rs-live-delta ' + (good ? 'is-good' : 'is-bad');
+        const mark = judged(delta, lowerBetter);
+        dEl.className = 'rs-live-delta' + (mark ? ' is-' + mark : '');
         dEl.textContent = fmtSigned(delta) + (up ? ' ↑' : ' ↓');
       }
     }
@@ -170,7 +186,7 @@
   }
 
   // Real path-length streaming animation via rAF + getTotalLength / getPointAtLength.
-  function runPathStream({ pathEl, clipRect, L, tipG, onProgress, fromLen = 0, duration = 820, onDone, cancelRef }) {
+  function runPathStream({ pathEl, clipRect, L, tipG, onProgress, fromX = null, duration = 820, onDone, cancelRef }) {
     if (cancelRef.raf) { cancelAnimationFrame(cancelRef.raf); cancelRef.raf = 0; }
     let totalLen = 0;
     try { totalLen = pathEl.getTotalLength(); } catch { totalLen = 0; }
@@ -190,11 +206,16 @@
       }
     };
 
-    const startLen = Math.max(0, Math.min(totalLen, fromLen));
+    // the line only runs rightwards, so the length already drawn is found from the x it had reached
+    let startLen = 0;
+    if (fromX !== null) {
+      let far = totalLen;
+      for (let i = 0; i < 20; i++) { const mid = (startLen + far) / 2; if (pathEl.getPointAtLength(mid).x <= fromX) startLen = mid; else far = mid; }
+    }
     if (isReducedMotion() || totalLen <= 0 || duration <= 0 || startLen >= totalLen - 0.5) {
       setAt(totalLen);
       tipG?.classList.remove('is-live');
-      if (onDone) onDone(totalLen);
+      onDone();
       return;
     }
 
@@ -211,7 +232,7 @@
       else {
         cancelRef.raf = 0;
         tipG?.classList.remove('is-live');
-        if (onDone) onDone(totalLen);
+        onDone();
       }
     };
     cancelRef.raf = requestAnimationFrame(step);
@@ -248,6 +269,7 @@
     });
     s.addEventListener('pointermove', e => {
       if (downX == null) return;
+      if (!e.buttons) { finish(e); return; }   // let go outside the plot
       const px = pointerX(s, e, W);
       if (px == null) return;
       curX = Math.max(L, Math.min(W - R, px));
@@ -274,7 +296,7 @@
   }
 
   // ---- Threshold chart: rounds vs gate with smooth spline, live path growth, log scale, zoom, replay ----
-  function thresholdChart(t, rounds, cycles = []) {
+  function thresholdChart(t, rounds, cycles = [], request) {
     const allPts = rounds.filter(r => r.verdict).map(r => ({ n: r.n, title: r.title, v: (r.verdict.find(x => x.key === t.key) || {}).value }))
       .filter(p => typeof p.v === 'number');
     const box = el('figure', 'rs-chart');
@@ -288,22 +310,21 @@
 
     const canLog = allPts.every(p => p.v > 0) && t.target > 0;
     const lowerBetter = t.op === '<=';
-    const state = { log: false, zoom: null };
+    const state = keepOf(JSON.stringify([request, 'threshold', t.key]), { log: false, zoom: null, drawn: null });
+    if (!canLog) state.log = false;
     const cancelRef = { raf: 0 };
-    const cacheKey = 'th:' + (t.key || t.label || '');
     const allPairs = allPts.map(p => [p.n, p.v]);
-    const sig = JSON.stringify([t.key, t.target, t.op, allPairs]);
 
     const toolbar = el('div', 'rs-toolbar');
     const replayBtn = makeToolBtn('▶ 重播', '', () => renderPlot('replay'));
-    const logBtn = canLog ? makeToolBtn('线性', '', () => {
+    const logBtn = canLog ? makeToolBtn(state.log ? '对数' : '线性', '', () => {
       state.log = !state.log;
       logBtn.textContent = state.log ? '对数' : '线性';
       logBtn.setAttribute('aria-pressed', String(state.log));
       renderPlot('instant');
-    }, false) : null;
+    }, state.log) : null;
     const resetBtn = makeToolBtn('还原缩放', 'is-reset', () => { state.zoom = null; resetBtn.hidden = true; renderPlot('instant'); });
-    resetBtn.hidden = true;
+    resetBtn.hidden = !state.zoom;
     toolbar.append(replayBtn);
     if (logBtn) toolbar.append(logBtn);
     toolbar.append(resetBtn);
@@ -330,16 +351,8 @@
       const xToData = px => n0 + ((px - L) / (W - L - R)) * (n1 - n0);
       const yToData = py => inv(hi - ((py - T) / (H - T - B)) * (hi - lo));
 
-      const prev = streamCache.get(cacheKey);
-      let mode = 'full';
-      let fromLen = 0;
-      if (trigger === 'replay') mode = 'full';
-      else if (trigger === 'instant' || isReducedMotion()) mode = 'static';
-      else if (prev && prev.sig === sig && !state.zoom && !state.log) mode = 'static';
-      else if (prev && !state.zoom && !state.log && prev.log === state.log && samePrefixPairs(prev.pairs, allPairs)) {
-        mode = 'append';
-        fromLen = prev.totalLen || 0;
-      }
+      const mode = streamMode(trigger, state, allPairs);
+      const fromX = mode === 'append' ? x(state.drawn.at) : null;
 
       const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rs-svg', role: 'img', 'aria-label': t.label + ' 每一轮的数值', 'data-stream': mode });
       const gradUrl = shown.length > 1 ? areaGradient(s, 'var(--rs-s1)', 0.24) : null;
@@ -440,9 +453,7 @@
         onReset: () => { if (state.zoom) { state.zoom = null; resetBtn.hidden = true; renderPlot('instant'); } },
       });
 
-      const commitLen = totalLen => {
-        if (!state.zoom) rememberStream(cacheKey, { sig, pairs: allPairs, log: state.log, totalLen });
-      };
+      state.drawn = { pairs: allPairs, at: fromX === null ? n0 : state.drawn.at };
       if (mainPath) {
         readout.classList.toggle('is-live', mode !== 'static' && !isReducedMotion());
         runPathStream({
@@ -450,26 +461,26 @@
           clipRect: clip.rect,
           L,
           tipG: liveTip.g,
-          fromLen: mode === 'append' ? fromLen : 0,
+          fromX,
           duration: mode === 'static' ? 0 : mode === 'append' ? 420 : 820,
           cancelRef,
           onProgress: pt => {
+            state.drawn.at = xToData(pt.x);
             for (const item of dotItems) item.el.style.opacity = item.x <= pt.x + 1.5 ? '1' : '0';
             updateReadout(readout, yToData(pt.y), yToData(pt.y) - firstVal, t.unit || '', lowerBetter);
           },
-          onDone: totalLen => {
+          onDone: () => {
+            state.drawn.at = allPairs[allPairs.length - 1][0];
             readout.classList.remove('is-live');
             for (const item of dotItems) item.el.style.opacity = '1';
             updateReadout(readout, last.v, shown.length > 1 ? last.v - firstVal : null, t.unit || '', lowerBetter);
             clip.rect.setAttribute('width', String(W - L - R + 4));
-            commitLen(totalLen);
           },
         });
       } else {
         readout.classList.remove('is-live');
         for (const item of dotItems) item.el.style.opacity = '1';
         updateReadout(readout, last.v, null, t.unit || '', lowerBetter);
-        commitLen(0);
       }
     }
 
@@ -478,17 +489,16 @@
   }
 
   // ---- Multi-round training curve chart: spline stream, EMA slider, log scale, zoom, replay, Δ tooltip, legend spotlight ----
-  function curveChart(name, rounds, label) {
+  function curveChart(name, rounds, label, request, op = null) {
     const allSeries = rounds.filter(r => r.data && r.data.curves && r.data.curves[name]?.length).slice(-4).map((r, i) => ({ r, i, pts: r.data.curves[name] }));
     if (!allSeries.length) return null;
     const title = typeof label === 'string' && label.trim() ? label.trim() : name;
-    const lowerBetter = /loss|err|mse|mae|perplex/i.test(name + ' ' + title);
+    const lowerBetter = op && op === '<=';
     const canLog = allSeries.every(se => se.pts.every(p => p[1] > 0));
     const latestAll = allSeries[allSeries.length - 1];
-    const cacheKey = 'cv:' + name + ':' + title;
-    const sig = JSON.stringify(allSeries.map(se => [se.r.n, se.pts]));
-
-    const state = { smooth: 0, log: false, zoom: null, lockedIdx: -1, hoverIdx: -1 };
+    const state = keepOf(JSON.stringify([request, 'curve', name]), { smooth: 0, log: false, zoom: null, locked: null, drawn: null });
+    if (!canLog) state.log = false;
+    let hoverIdx = -1;
     const cancelRef = { raf: 0 };
 
     const box = el('figure', 'rs-chart rs-curve');
@@ -501,21 +511,21 @@
 
     const toolbar = el('div', 'rs-toolbar');
     const replayBtn = makeToolBtn('▶ 重播', '', () => renderPlot('replay'));
-    const logBtn = canLog ? makeToolBtn('线性', '', () => {
+    const logBtn = canLog ? makeToolBtn(state.log ? '对数' : '线性', '', () => {
       state.log = !state.log;
       logBtn.textContent = state.log ? '对数' : '线性';
       logBtn.setAttribute('aria-pressed', String(state.log));
       renderPlot('instant');
-    }, false) : null;
+    }, state.log) : null;
     const resetBtn = makeToolBtn('还原缩放', 'is-reset', () => { state.zoom = null; resetBtn.hidden = true; renderPlot('instant'); });
-    resetBtn.hidden = true;
+    resetBtn.hidden = !state.zoom;
 
     const smoothWrap = el('label', 'rs-smooth');
     smoothWrap.append(el('span', '', '平滑'));
     const smoothRange = el('input', 'rs-smooth-range');
-    smoothRange.type = 'range'; smoothRange.min = '0'; smoothRange.max = '90'; smoothRange.step = '5'; smoothRange.value = '0';
+    smoothRange.type = 'range'; smoothRange.min = '0'; smoothRange.max = '90'; smoothRange.step = '5'; smoothRange.value = String(Math.round(state.smooth * 100));
     smoothRange.setAttribute('aria-label', 'EMA 平滑强度');
-    const smoothVal = el('span', 'rs-smooth-val', '0%');
+    const smoothVal = el('span', 'rs-smooth-val', smoothRange.value + '%');
     smoothRange.addEventListener('input', () => {
       state.smooth = Number(smoothRange.value) / 100;
       smoothVal.textContent = smoothRange.value + '%';
@@ -563,15 +573,8 @@
       const xToData = px => x0 + ((px - L) / (W - L - R)) * (x1 - x0);
       const yToData = py => inv(hi - ((py - T) / (H - T - B)) * (hi - lo));
 
-      const prev = streamCache.get(cacheKey);
-      let mode = 'full', fromLen = 0;
-      if (trigger === 'replay') mode = 'full';
-      else if (trigger === 'instant' || isReducedMotion()) mode = 'static';
-      else if (prev && prev.sig === sig && !state.zoom && !state.log && prev.smooth === state.smooth) mode = 'static';
-      else if (prev && !state.zoom && !state.log && prev.smooth === state.smooth && prev.roundN === latestAll.r.n && samePrefixPairs(prev.pts, latestAll.pts)) {
-        mode = 'append';
-        fromLen = prev.totalLen || 0;
-      }
+      const mode = streamMode(trigger, state, latestAll.pts, latestAll.r.n);
+      const fromX = mode === 'append' ? x(state.drawn.at) : null;
 
       const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rs-svg', role: 'img', 'aria-label': title + (/[\u4e00-\u9fff]$/.test(title) ? '' : ' ') + '曲线，最近几轮叠在一起', 'data-stream': mode });
       const latestVS = viewSeries[viewSeries.length - 1];
@@ -636,7 +639,8 @@
       plot.replaceChildren(s, tip);
 
       applySpotlightRef = () => {
-        const active = state.hoverIdx >= 0 ? state.hoverIdx : state.lockedIdx;
+        const locked = allSeries.findIndex(se => se.r.n === state.locked);
+        const active = hoverIdx >= 0 ? hoverIdx : locked;
         rendered.forEach((item, idx) => {
           const on = active >= 0 && idx === active;
           const dim = active >= 0 && idx !== active;
@@ -647,7 +651,7 @@
           if (kEl) {
             kEl.classList.toggle('is-active', on);
             kEl.classList.toggle('is-dim', dim);
-            kEl.setAttribute('aria-pressed', String(idx === state.lockedIdx));
+            kEl.setAttribute('aria-pressed', String(idx === locked));
           }
         });
         const dimLatest = active >= 0 && active !== rendered.length - 1;
@@ -659,7 +663,9 @@
       const nearest = (pts, targetX) => {
         let best = pts[0], bd = Infinity;
         for (const p of pts) { const dist = Math.abs(p[0] - targetX); if (dist < bd) { bd = dist; best = p; } }
-        return best;
+        // a round that stopped earlier has no value here: past its ends (by more than half a sample) nothing is shown for it
+        const first = pts[0][0], last = pts[pts.length - 1][0], half = (last - first) / (pts.length - 1 || 1) / 2;
+        return targetX < first - half || targetX > last + half ? null : best;
       };
       const showCurve = e => {
         const px = pointerX(s, e, W);
@@ -674,22 +680,20 @@
         rendered.forEach(item => {
           const pt = nearest(item.vs.smVis, dataX);
           snapped.push(pt);
-          item.focusDot.setAttribute('cx', x(pt[0]).toFixed(1));
-          item.focusDot.setAttribute('cy', y(pt[1]).toFixed(1));
-          item.focusDot.classList.add('on');
+          item.focusDot.classList.toggle('on', Boolean(pt));
+          if (pt) { item.focusDot.setAttribute('cx', x(pt[0]).toFixed(1)); item.focusDot.setAttribute('cy', y(pt[1]).toFixed(1)); }
           const r = el('div', 'rs-tip-row');
           const lbl = el('span', 'rs-tip-lbl');
           lbl.append(el('i', 'rs-swatch ' + item.vs.slot), document.createTextNode('第 ' + item.vs.se.r.n + ' 轮'));
-          r.append(lbl, el('span', 'rs-tip-val', num(pt[1])));
+          r.append(lbl, el('span', 'rs-tip-val', pt ? num(pt[1]) : '—'));
           rows.push(r);
         });
         const nodes = [headRow, ...rows];
-        if (snapped.length >= 2) {
-          const curV = snapped[snapped.length - 1][1];
-          const prevV = snapped[snapped.length - 2][1];
-          const good = lowerBetter ? curV <= prevV : curV >= prevV;
+        const [before, now] = snapped.slice(-2);
+        if (before && now) {
+          const curV = now[1], prevV = before[1], mark = judged(curV - prevV, lowerBetter);
           const dRow = el('div', 'rs-tip-delta');
-          dRow.append(el('span', '', '较上轮 Δ'), el('span', good ? 'rs-tip-ok' : 'rs-tip-miss', formatDelta(curV, prevV)));
+          dRow.append(el('span', '', '较上轮 Δ'), el('span', mark === 'good' ? 'rs-tip-ok' : mark === 'bad' ? 'rs-tip-miss' : '', formatDelta(curV, prevV)));
           nodes.push(dRow);
         }
         tip.replaceChildren(...nodes);
@@ -710,9 +714,7 @@
 
       const lastVal = latestVS.smVis[latestVS.smVis.length - 1][1];
       const prevRoundVal = viewSeries.length >= 2 ? viewSeries[viewSeries.length - 2].smVis.slice(-1)[0][1] : latestVS.smVis[0][1];
-      const commitLen = totalLen => {
-        if (!state.zoom) rememberStream(cacheKey, { sig, roundN: latestAll.r.n, pts: latestAll.pts.map(p => [p[0], p[1]]), smooth: state.smooth, log: state.log, totalLen });
-      };
+      state.drawn = { pairs: latestAll.pts, round: latestAll.r.n, at: fromX === null ? latestVS.smVis[0][0] : state.drawn.at };
       if (mainPath) {
         readout.classList.toggle('is-live', mode !== 'static' && !isReducedMotion());
         runPathStream({
@@ -720,24 +722,24 @@
           clipRect: clip.rect,
           L,
           tipG: liveTip?.g,
-          fromLen: mode === 'append' ? fromLen : 0,
+          fromX,
           duration: mode === 'static' ? 0 : mode === 'append' ? 460 : 880,
           cancelRef,
           onProgress: pt => {
+            state.drawn.at = xToData(pt.x);
             const v = yToData(pt.y);
-            updateReadout(readout, v, v - latestVS.smVis[0][1], '', lowerBetter);
+            updateReadout(readout, v, v - prevRoundVal, '', lowerBetter);
           },
-          onDone: totalLen => {
+          onDone: () => {
+            state.drawn.at = latestAll.pts[latestAll.pts.length - 1][0];
             readout.classList.remove('is-live');
             updateReadout(readout, lastVal, viewSeries.length >= 2 || latestVS.smVis.length >= 2 ? lastVal - prevRoundVal : null, '', lowerBetter);
             clip.rect.setAttribute('width', String(W - L - R + 4));
-            commitLen(totalLen);
           },
         });
       } else {
         readout.classList.remove('is-live');
         updateReadout(readout, lastVal, null, '', lowerBetter);
-        commitLen(0);
       }
     }
 
@@ -749,9 +751,9 @@
         k.type = 'button';
         k.setAttribute('aria-pressed', 'false');
         k.append(el('i', 'rs-swatch ' + slot), document.createTextNode('第 ' + se.r.n + ' 轮'));
-        k.addEventListener('pointerenter', () => { state.hoverIdx = idx; applySpotlightRef(); });
-        k.addEventListener('pointerleave', () => { state.hoverIdx = -1; applySpotlightRef(); });
-        k.addEventListener('click', () => { state.lockedIdx = state.lockedIdx === idx ? -1 : idx; applySpotlightRef(); });
+        k.addEventListener('pointerenter', () => { hoverIdx = idx; applySpotlightRef(); });
+        k.addEventListener('pointerleave', () => { hoverIdx = -1; applySpotlightRef(); });
+        k.addEventListener('click', () => { state.locked = state.locked === se.r.n ? null : se.r.n; applySpotlightRef(); });
         legendItems.push(k);
         legend.append(k);
       });
@@ -763,14 +765,14 @@
     return box;
   }
 
-  function panel(thresholds, rounds, cycles = [], curveLabels = {}) {
+  function panel(thresholds, rounds, cycles = [], curveLabels = {}, request) {
     const done = rounds.filter(r => r.verdict);
     if (!done.length) return null;
     const charts = el('section', 'rs-charts');
-    for (const t of thresholds) charts.append(thresholdChart(t, done, cycles));
+    for (const t of thresholds) charts.append(thresholdChart(t, done, cycles, request));
     const names = [...new Set(done.flatMap(r => Object.keys(r.data?.curves || {})))].slice(0, 2);
     for (const name of names) {
-      const curve = curveChart(name, done, curveLabels && curveLabels[name]);
+      const curve = curveChart(name, done, curveLabels && curveLabels[name], request, thresholds.find(t => t.key === name)?.op);
       if (curve) charts.append(curve);
     }
     return charts.childElementCount ? charts : null;

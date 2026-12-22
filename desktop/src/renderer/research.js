@@ -15,7 +15,7 @@
   function button(text, cls, onClick) { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; }
 
   function mount(host, { api, nameOf = id => id, onBack = () => {} }) {
-    let request = null, item = null, v = null, error = '', openRounds = new Set(), expandedCharts = new Set(), logOpen = false, draft = null, addingMachine = false, busy = false;
+    let request = null, item = null, v = null, error = '', openRounds = new Set(), expandedCharts = new Set(), shownCharts = null, logOpen = false, draft = null, addingMachine = false, busy = false;
     const root = el('div', 'rs');
     host.append(root);
 
@@ -667,28 +667,22 @@
       if (!ths.length) return null;
       const strip = el('section', 'rs-kpi-strip');
       strip.setAttribute('aria-label', '核心实验指标总览');
-      const doneRounds = (v.rounds || []).filter(rd => rd.metrics || rd.verdict);
+      const doneRounds = v.rounds.filter(rd => rd.verdict);
       const firstRound = doneRounds[0];
-      const bestRound = (v.rounds || []).find(rd => rd.n === v.best) || doneRounds[doneRounds.length - 1];
+      const bestRound = v.rounds.find(rd => rd.n === v.best);
       for (const t of ths.slice(0, 4)) {
         const vals = doneRounds.map(rd => {
-          const hit = rd.verdict?.find(x => x.key === t.key || x.label === t.label);
-          if (hit && typeof hit.value === 'number') return { n: rd.n, val: hit.value, pass: Boolean(hit.pass) };
-          if (rd.metrics && typeof rd.metrics[t.key] === 'number') {
-            const val = rd.metrics[t.key];
-            return { n: rd.n, val, pass: t.op === '<=' ? val <= Number(t.target) : val >= Number(t.target) };
-          }
-          return null;
-        }).filter(Boolean);
+          const hit = rd.verdict.find(x => x.key === t.key);
+          return { n: rd.n, val: hit?.value, pass: hit?.pass };
+        }).filter(x => Number.isFinite(x.val));
         const cur = vals.find(x => x.n === bestRound?.n) || vals[vals.length - 1];
         const base = vals.find(x => x.n === firstRound?.n) || vals[0];
-        const targetNum = Number(t.target);
         const card = el('article', 'rs-kpi' + (cur?.pass ? ' is-pass' : ''));
         const head = el('div', 'rs-kpi-head');
-        head.append(el('span', 'rs-kpi-label', t.label || t.key), el('span', '', cur?.pass ? '✓ 达标' : '目标 ' + op(t.op) + ' ' + num(targetNum)));
+        head.append(el('span', 'rs-kpi-label', t.label || t.key), el('span', '', cur?.pass ? '✓ 达标' : '目标 ' + op(t.op) + ' ' + num(t.target)));
         const valRow = el('div', 'rs-kpi-val', cur ? num(cur.val) + (t.unit ? ' ' + t.unit : '') : '—');
         const meta = el('div', 'rs-kpi-meta');
-        if (cur && base && cur.n !== base.n && Number.isFinite(cur.val) && Number.isFinite(base.val)) {
+        if (cur && cur.n !== base.n) {
           const diff = cur.val - base.val;
           const good = t.op === '<=' ? diff < 0 : diff > 0;
           const cls = Math.abs(diff) < 1e-9 ? 'is-flat' : good ? 'is-good' : 'is-warn';
@@ -700,16 +694,36 @@
         }
         const bar = el('div', 'rs-kpi-bar');
         const fill = el('div', 'rs-kpi-fill');
-        let pct = 0;
-        if (cur && Number.isFinite(targetNum) && targetNum !== 0) {
-          pct = cur.pass ? 100 : t.op === '<=' ? Math.max(8, Math.min(96, (targetNum / Math.max(cur.val, 1e-9)) * 100)) : Math.max(8, Math.min(96, (cur.val / targetNum) * 100));
-        } else if (cur?.pass) pct = 100;
-        fill.style.width = Math.round(pct) + '%';
+        // how much of the way from the first round to the threshold is covered; the same for negative numbers and for 越低越好
+        const way = cur && !cur.pass ? (cur.val - base.val) / (t.target - base.val) : 0;
+        const pct = cur?.pass ? 100 : Math.round(Math.max(0, Math.min(.96, way || 0)) * 100);
+        fill.style.width = pct + '%';
+        bar.title = '从第 1 次测到门槛，走了 ' + pct + '%';
         bar.append(fill);
         card.append(head, valRow, meta, bar);
         strip.append(card);
       }
       return strip;
+    }
+
+    // Every line of the training log renders the page again; the charts are only rebuilt when their own data changed.
+    function chartsPanel() {
+      const data = JSON.stringify([request, v.roadmap.thresholds, v.cycles, v.curveLabels, v.rounds.map(r => [r.n, r.title, r.verdict, r.data?.curves])]);
+      if (shownCharts?.data === data) return shownCharts.node;
+      const node = window.ResearchCharts.panel(v.roadmap.thresholds, v.rounds, v.cycles, v.curveLabels, request);
+      node?.querySelectorAll('.rs-chart').forEach((card, idx) => {
+        const toggle = button('', 'rs-chart-focus', () => { if (!expandedCharts.delete(idx)) expandedCharts.add(idx); paint(); });
+        const paint = () => {
+          const wide = expandedCharts.has(idx);
+          card.classList.toggle('is-wide', wide);
+          toggle.textContent = wide ? '恢复双列' : '全宽聚焦';
+          toggle.setAttribute('aria-pressed', String(wide));
+        };
+        paint();
+        card.querySelector('.rs-chart-title').append(toggle);
+      });
+      shownCharts = { data, node };
+      return node;
     }
 
     function render() {
@@ -745,26 +759,8 @@
         onChoice: api.reviewChoice ? (item, side) => act(() => api.reviewChoice({ request, item, side })) : null,
       });
       if (loop) parts.push(loop);
-      const charts = v.roadmap && window.ResearchCharts.panel(v.roadmap.thresholds, v.rounds, v.cycles, v.curveLabels);
-      if (charts) {
-        charts.querySelectorAll('.rs-chart').forEach((card, idx) => {
-          const title = card.querySelector('.rs-chart-title');
-          if (!title) return;
-          const wide = expandedCharts.has(idx);
-          if (wide) card.classList.add('is-wide');
-          const toggle = button(wide ? '恢复双列' : '全宽聚焦', 'rs-chart-focus', () => {
-            const nextWide = !expandedCharts.has(idx);
-            if (nextWide) expandedCharts.add(idx);
-            else expandedCharts.delete(idx);
-            card.classList.toggle('is-wide', nextWide);
-            toggle.textContent = nextWide ? '恢复双列' : '全宽聚焦';
-            toggle.setAttribute('aria-pressed', String(nextWide));
-          });
-          toggle.setAttribute('aria-pressed', String(wide));
-          title.append(toggle);
-        });
-        parts.push(charts);
-      }
+      const charts = v.roadmap && chartsPanel();
+      if (charts) parts.push(charts);
       if (v.rounds.length) {
         const list = el('section', 'rs-rounds');
         for (const round of [...v.rounds].reverse()) list.append(roundCard(round));
@@ -803,7 +799,13 @@
       if (method) parts.push(method);
       const ablation = ablationCard();
       if (ablation) parts.push(ablation);
-      root.replaceChildren(...parts);
+      // the charts stay where they are when nothing in them changed: their animation, hover and drag go on
+      const at = parts.indexOf(charts);
+      if (at >= 0 && charts.parentNode === root) {
+        for (const c of [...root.children]) if (c !== charts) c.remove();
+        charts.before(...parts.slice(0, at));
+        charts.after(...parts.slice(at + 1));
+      } else root.replaceChildren(...parts);
     }
 
     let refreshSeq = 0;
@@ -816,7 +818,7 @@
     }
 
     return {
-      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); addingMachine = false; render(); await refresh(); },
+      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); expandedCharts = new Set(); shownCharts = null; addingMachine = false; render(); await refresh(); },
       output(chunk, live) {
         const r = v?.rounds?.[v.rounds.length - 1];
         if (!r?.run) return;
