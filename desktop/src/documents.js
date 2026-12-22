@@ -378,13 +378,17 @@ class Documents extends FloorRuns {
     const singleOk = this._handsOff(s.request) === 'full' && r.singleAI === true && !r.critic;
     // 「值得做」 on zero papers read is a guess, not a finding (2026-12-11 实测: 读了 0 篇 still went straight on): the person decides.
     const thin = Number.isFinite(r.read) && r.read === 0;
-    const worthy = !planOnly && r.verdict === 'worth' && !r.measurementIssue && !thin && (criticOk || singleOk);
+    // 选题价值关口（topic-value.js）：四项分数、两家分歧、撞车检查和空白出处都过了才自动往下
+    const valueOk = r.valueGate?.pass !== false;
+    const worthy = !planOnly && r.verdict === 'worth' && !r.measurementIssue && !thin && valueOk && (criticOk || singleOk);
     s.field = { ...(s.field.searchTeam ? { searchTeam: s.field.searchTeam } : {}), status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
       done: r.done, gaps: r.gaps, route: r.route || [], critic: r.critic || null, by: r.by, ...(r.model ? { model: r.model } : {}), file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
       repos: r.repos || [], quality: r.quality || null, ...(r.inquiry ? { inquiry: r.inquiry } : {}), ...(thin ? { thin: true } : {}),
       ...(r.pdfToolMissing ? { pdfToolMissing: true } : {}),
-      ...(r.method ? { method: r.method } : {}), ...(r.reading ? { reading: r.reading } : {}), at: Date.now() };
+      ...(r.method ? { method: r.method } : {}), ...(r.reading ? { reading: r.reading } : {}),
+      ...(r.valueGate ? { value: r.value || null, criticValue: r.criticValue || null, collision: r.collision || null, trend: r.trend || [], valueGate: r.valueGate } : {}),
+      at: Date.now() };
     // The AI's framing draft fills an empty or AI-written slot; what the person saved stays theirs.
     if (r.framing && (!s.framing || s.framing.by)) s.framing = { ...r.framing, by: r.by, at: Date.now() };
     if (!worthy) { s.status = 'waiting'; s.error = null; }
