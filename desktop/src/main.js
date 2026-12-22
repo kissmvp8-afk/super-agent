@@ -803,6 +803,20 @@ function whoWords(job) {
 }
 // 难度打分公式 (difficulty.js): which model of each AI writes a light, ordinary or hard module.
 const writerTiers = () => difficulty.modelTiers(agents(), providers.modelFor, settings.dispatchMode);
+// How hard a module's writer or checker thinks: what the user's own /effort changes point to for this job (model-choices.js), else the
+// default table. The outline's drums (outline-dials.js) show the same.
+const workEffortFor = (id, model, action, level) => (modelChoices && modelChoices.effortFor(action === 'review' ? 'review' : 'write', id, model))
+  || (settings.dispatchMode === 'quality' && providers.canonical(id) === 'claude' && model !== 'haiku' ? 'high' : providers.workEffort(id, model, action, level));
+// A module's AI after this request's /model, /effort and the drums, in words; null when nothing was said for it.
+function tunedWords(entry, index, side, job) {
+  const want = requestTuning.overrideFor(entry, side === 'write' ? 'code' : 'check', 'module:' + index + (side === 'write' ? '' : ':check'));
+  if (!want.provider && !want.effort) return null;
+  const now = want.provider ? { provider: want.provider, model: want.model ?? providers.modelFor(want.provider, 'normal') } : job;
+  const said = whoWords(now), effort = want.effort || workEffortFor(now.provider, now.model, side, 'normal');
+  if (!effort || !providers.workEffort(now.provider, now.model, 'review', 'hard')) return said;
+  const word = '思考强度 ' + { low: '低', medium: '中', high: '高', xhigh: '很高' }[effort];
+  return /思考强度 [^）· ]+/.test(said) ? said.replace(/思考强度 [^）· ]+/, word) : said.replace(/）$/, ' · ' + word + '）');
+}
 // Who writes a module, with the thinking level it will really be given (providers.workEffort): an ordinary one by Claude at medium.
 function writerWords(m) {
   const job = m.dispatch.write, said = whoWords(job);
@@ -810,7 +824,8 @@ function writerWords(m) {
     ? said.replace('思考强度 高', '思考强度 中') : said;
 }
 
-function dispatchWords(outline) {
+function dispatchWords(outline, request = null) {
+  const entry = tuningOf(request);
   const roleOf = (m, kind) => {
     const id = m.roles && m.roles[kind];
     const role = id && (outline.roles || []).find(r => r.id === id);
@@ -821,7 +836,7 @@ function dispatchWords(outline) {
     return role ? '，「' + role.name + '」' + (customRoles.extraStep(role) === 'act' ? '补充' : '也检查') + '（' + whoWords(m.dispatch.extra[id]) + '）' : '';
   }).join('');
   return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '：' +
-    writerWords(m) + roleOf(m, 'write') + ' 写，' + whoWords(m.dispatch.review) + roleOf(m, 'review') + ' 检查' + extras(m) +
+    (tunedWords(entry, i, 'write', m.dispatch.write) || writerWords(m)) + roleOf(m, 'write') + ' 写，' + (tunedWords(entry, i, 'review', m.dispatch.review) || whoWords(m.dispatch.review)) + roleOf(m, 'review') + ' 检查' + extras(m) +
     (m.reuse.length ? '；复用 ' + m.reuse.map(r => r.name).join('、') : '')).join('\n');
 }
 
@@ -1861,6 +1876,22 @@ function registerActions() {
     }
     return { ...state, invitation: projectStore.projects[folder]?.professional.pending === true, professionalMode: state.approval ? Boolean(state.latest?.outline.professional) : pro };
   }
+  // 大纲页的转轮 (outline-dials.js): which AI does each stage, and what turning one changes
+  const outlineDials = require('./outline-dials');
+  const dialsOf = async (state, folder, request) => {
+    if ((building.floors.floorOf(folder, request)?.template || 'build') !== 'build') return null;
+    const work = state.approval ? await callIn(folder, 'work.state', { request }) : null;
+    let plan = null;
+    try { plan = building.offices.peek('algorithm'); } catch { /* nobody can plan now: the drum has nothing to recommend */ }
+    return outlineDials.view(state, { agents: connectedAgents(), entry: tuningOf(request), work, plan: plan && { provider: plan.provider, model: plan.model ?? null },
+      tiers: settings.pinnedRoles.write ? {} : writerTiers(), effortOf: workEffortFor, table: modelChoices?.table(),
+      presetOf: id => (providers.MODELS[id] ? providers.modelFor(id, 'normal') : null) });
+  };
+  const editFrom = (folder, request, outline, version) => callIn(folder, 'outline.edit', { request, outline: withRoleCopies(outline), version,
+    difficulty_limits: settings.difficultyLimits, tiers: settings.pinnedRoles.write ? {} : writerTiers() });
+  outlineDials.register({ handle, folder: () => projectInfo().folder, state: outlineFor, edit: editFrom, look: dialsOf,
+    entry: tuningOf, tune: (request, patch) => tuningStore.set(request, patch),
+    record: change => { try { modelChoices?.record(change); } catch { /* only a preference */ } } });
   handle('outline:state', async request => {
     if (typeof request !== 'string') throw new Error('refused');
     const folder = projectInfo().folder;
@@ -1870,7 +1901,7 @@ function registerActions() {
     const progress = planningProgress.snapshot(folder, request);
     const critics = [...planning.keys()].filter(k => planning.get(k).folder === folder && k.startsWith(request + '\u0000')).map(k => k.split('\u0000')[1]);
     return { ...state, running: Boolean(progress), progress, critics, planner, reviewer: plan ? critic(plan) : null,
-      agents: agentsShown(), attachments: attachments ? attachments.list(request) : [],
+      agents: agentsShown(), attachments: attachments ? attachments.list(request) : [], dials: await dialsOf(state, folder, request),
       lane: projectStore.fastLane(folder, request) ? 'fast' : 'plan' };
   });
 
@@ -2022,6 +2053,7 @@ function registerActions() {
               if (want) sc[role] = role === 'write' && tiers[want.provider]?.[sc.difficulty] !== undefined ? { ...want, model: tiers[want.provider][sc.difficulty] } : want;
             }
           });
+          modules.forEach((m, i) => outlineDials.follow(lists.scores[i], m, tuningOf(request), choices));   // the AI turned to for the whole stage
           // shadow view of each module's writer, with the other modules as the work lined up after it
           const lined = lists.scores.map((sc, i) => ({ name: modules[i].name, ...(sc.write || modules[i].dispatch?.write || {}), mode: 'write' }))
             .filter(q => q.provider);
@@ -2035,7 +2067,14 @@ function registerActions() {
           : await reviewOutline(project.folder, request, usedJob, output, item.text, controller.signal, progress);
         await scoreFor(reviewed.output);
         progress.stage('store', null, kind === 'critique' ? '保存大纲点评' : undefined);
-        return callIn(project.folder,'outline.store',{request,kind,provider:usedId,...reviewed,version:ask.version,...lists});
+        const was = tuningOf(request)?.parts ? (await callIn(project.folder, 'outline.state', { request })).latest?.outline : null;
+        const saved = await callIn(project.folder,'outline.store',{request,kind,provider:usedId,...reviewed,version:ask.version,...lists});
+        // what was said for one module follows it to its new place in the rewritten outline
+        if (was && kind !== 'critique') {
+          const now = (await callIn(project.folder, 'outline.state', { request })).latest?.outline;
+          for (const patch of outlineDials.renumber(tuningOf(request), was, now)) tuningStore.set(request, patch);
+        }
+        return saved;
       };
       let stored;
       try { stored = await storeOutline(result.tail); }
@@ -2101,8 +2140,7 @@ function registerActions() {
   handle('outline:edit', async (request, outline, version) => {
     if (typeof request !== 'string' || !outline || typeof outline !== 'object') throw new Error('refused');
     const before = modelChoices ? await backendCall('outline.state', { request }).then(s => s?.latest?.outline || null).catch(() => null) : null;
-    const saved = await backendCall('outline.edit', { request, outline: withRoleCopies(outline), version,
-      difficulty_limits: settings.difficultyLimits, tiers: settings.pinnedRoles.write ? {} : writerTiers() });
+    const saved = await editFrom(projectInfo().folder, request, outline, version);
     // the person moved a module to another AI: that weighs on who gets this kind of task next time (model-choices.js)
     for (const change of require('./model-choices').outlineChanges(before, outline)) {
       try { modelChoices.record(change); } catch { /* only a preference */ }
@@ -2180,7 +2218,7 @@ function registerActions() {
     checkDispatch(state.latest.outline);   // every module handed out to a connected AI before anything is confirmed
     if (worker.busy(request)) throw new Error('这条需求正在做');
     const message = '按第 ' + state.latest.version + ' 版大纲开工？';
-    const detail = '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline) + '\n\n' + START_RULES;
+    const detail = '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline, request) + '\n\n' + START_RULES;
     const permit = await decide({ folder: project.folder, message, detail, covering: permits.covering(project.folder, request) });
     if (!permit) return { approved: false };
     if (modeFor(project.folder, request) !== state.professionalMode) throw new Error('项目设置已变化，请重新看一眼大纲');
@@ -2284,7 +2322,7 @@ function registerActions() {
       const done = state ? state.modules.filter(m => m.done).length : 0;
       permit = await decide({ folder: project.folder,
         message: state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？',
-        detail: dispatchWords(approved.outline) + '\n\n' + START_RULES });
+        detail: dispatchWords(approved.outline, request) + '\n\n' + START_RULES });
       if (!permit) return { started: false };
     }
     await begin(project.folder, request, permit);
@@ -2302,13 +2340,13 @@ function registerActions() {
     const covering = permits.covering(project.folder, request);
     if (!outline.approval) {
       return { title: '按第 ' + outline.latest.version + ' 版大纲开工？', covered: Boolean(covering), requestWords: REQUEST_SCOPE_WORDS,
-        detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(outline.latest.outline) + '\n\n' + START_RULES };
+        detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(outline.latest.outline, request) + '\n\n' + START_RULES };
     }
     const state = await callIn(project.folder, 'work.state', { request });
     const done = state ? state.modules.filter(m => m.done).length : 0;
     return { title: state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？',
       covered: Boolean(covering) || Boolean(state && state.grant.active), requestWords: REQUEST_SCOPE_WORDS,
-      detail: dispatchWords(outline.latest.outline) + '\n\n' + START_RULES };
+      detail: dispatchWords(outline.latest.outline, request) + '\n\n' + START_RULES };
   }
 
   // The phone's start: the scope the person picked on the phone after reading the same words (or the approval that covers it).
@@ -5758,9 +5796,16 @@ app.whenReady().then(async () => {
       feasible: job => feasibleJob(job, 'write'),
       mode: settings.dispatchMode,
     }),
-    // the thinking level: what the user's own /effort changes point to for this job (model-choices.js), else the default table
-    workEffort: (id, model, action, level) => (modelChoices && modelChoices.effortFor(action === 'review' ? 'review' : 'write', id, model))
-      || (settings.dispatchMode === 'quality' && providers.canonical(id) === 'claude' && model !== 'haiku' ? 'high' : providers.workEffort(id, model, action, level)),
+    workEffort: workEffortFor,
+    // the AI the person named for this module's step (the outline's drums after the start, /model 模块2): known before the step begins,
+    // so the work is recorded under the AI that really did it and its checker is another one
+    named: ({ request, module, action }) => {
+      const want = requestTuning.overrideFor(tuningOf(request), action === 'review' ? 'check' : 'code', 'module:' + module + (action === 'review' ? ':check' : ''));
+      if (!want.provider) return null;
+      const id = providers.canonical(want.provider);
+      if (!(settings.available || []).includes(id) || coolingDown(id)) return null;
+      return { provider: id, model: want.model ?? (providers.MODELS[id] ? providers.modelFor(id, 'normal') : null) };
+    },
     extraRunningProviders: () => swarmRouter.activeProviders(),
     // Every module step: the model and thinking level from its difficulty and task type (providers.levelForTask / effortForTask).
     // Only a /swarm request is also spread over other AIs when the planned one is busy or low (2026-12-16, the user).

@@ -5341,6 +5341,8 @@
     ui.outlineRequest.textContent = item.text;
     $('outline-title').textContent = requestTitle(item.text);
     requestBook.reset();
+    stageDials.render(item.id, null);
+    show($('outline-top'), false);
     ui.outline.classList.add('is-loading');
     ui.outlineError.textContent = '';
     ui.outlineLog.textContent = '';
@@ -5449,12 +5451,20 @@
     show(ui.workStatus, Boolean(workState));
     if (workState) renderWork(); else renderOffice();
     show(ui.outlineBody, true);
+    const opened = boardPick !== null && latest && latest.outline.modules[boardPick];
+    stageDials.render(current.id, latest && s.dials, { pick: opened ? opened.folder : null,
+      locked: s.running || editingCard !== null || editingWho !== null, maker: latest && latest.author === 'ai' ? latest.provider : null });
     const cards = latest ? outlineCards(latest, approved, s.critiques || (s.critique ? [s.critique] : [])) : [];
     // The cards rise in once per version; after that a change (adopting a suggestion, opening a card) redraws them in place, still.
     const shown = current.id + '|' + (latest ? latest.version : 0);
     ui.outlineBody.classList.toggle('settled', ui.outlineBody.dataset.shown === shown);
     ui.outlineBody.dataset.shown = shown;
-    ui.outlineBody.replaceChildren(...cards);
+    // the goal and what came with it above the drums, the modules and the questions below them
+    const top = $('outline-top');
+    top.classList.toggle('settled', ui.outlineBody.classList.contains('settled'));
+    top.replaceChildren(...cards.filter(c => c.dataset.place === 'top'));
+    show(top, top.childElementCount > 0);
+    ui.outlineBody.replaceChildren(...cards.filter(c => c.dataset.place !== 'top'));
     renderTech(latest);
     if (approved && !workState) {   // confirmed, but the work never started (for example: nobody was arranged to write code yet)
       const again = el('button', 'primary small', '开工');
@@ -5488,9 +5498,10 @@
       if (!approved) { const assign = link('分配', change); assign.classList.add('who-change'); row.append(' ', assign); }
       return row;
     }
-    const face = (job, words, name) => ({ ai: FACE_NAMES[job.provider] || job.provider, words, effort: effortOf(words),
+    const face = (job, words, name, effort) => ({ ai: FACE_NAMES[job.provider] || job.provider, words, effort: effort ?? effortOf(words),
       name: name || (modelLabel(job.provider, job.model).split(' · ')[0].replace(/^GPT-[\d.]+ /, '')).replace(/（.*$/, '') });
-    const says = { write: writerLabel(m) + roleWords(o, m, 'write') + ' 写', review: whoLabel(m.dispatch.review) + roleWords(o, m, 'review') + ' 检查' };
+    const by = { write: doneBy(m, 'write'), review: doneBy(m, 'review') };
+    const says = { write: by.write.words + roleWords(o, m, 'write') + ' 写', review: by.review.words + roleWords(o, m, 'review') + ' 检查' };
     const extras = [];
     for (const id of (m.roles && m.roles.extra) || []) {
       const role = (o.roles || []).find(r => r.id === id) || state.customRoles.find(r => r.id === id);
@@ -5512,14 +5523,14 @@
     const key = current.id + '|' + (m.folder || index), drawn = JSON.stringify([m.score, m.difficulty]);
     const fresh = ringsShown.get(key) !== drawn;
     ringsShown.set(key, drawn);
-    row.append(window.ModuleFigure.row({ writer: face(m.dispatch.write, says.write), checker: face(m.dispatch.review, says.review), extras,
+    row.append(window.ModuleFigure.row({ writer: face(by.write.job, says.write, null, by.write.effort), checker: face(by.review.job, says.review, null, by.review.effort), extras,
       score: m.score || null, level: m.difficulty, action, fresh, label: '由谁来做：' + says.write + '，' + says.review + extras.map(x => '，＋' + x.words).join(''),
       onLevel: approved ? null : value => {
         const next = clone(o), score = next.modules[index].score;
         if (value) score.set = value; else delete score.set;
         saveOutline(next);
       } }));
-    const missing = [m.dispatch.write, m.dispatch.review].filter(j => !agentList.some(a => a.id === j.provider));
+    const missing = [by.write.job, by.review.job].filter(j => !agentList.some(a => a.id === j.provider));
     if (missing.length && !approved) row.append(el('span', 'vague', nameOf(missing[0].provider) + ' 还没连接'));
     return row;
   }
@@ -5737,6 +5748,26 @@
   }
   const FACE_NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini', gemini: 'Gemini', deepseek: 'DeepSeek', kimi: 'Kimi', grok: 'Grok', glm: 'GLM', minimax: 'MiniMax' };
   const aiFace = provider => window.AiFace.fill(el('span', 'sf-face'), provider);
+  // 大纲页的转轮 (stage-dials.js): who does each stage, and, a module picked, who does that one
+  const stageDials = window.StageDials.mount($('outline-dials'), { face: aiFace,
+    send: (request, ops) => api.turnOutline(request, ops),
+    saved: () => loadOutline(),
+    failed: error => { ui.outlineError.textContent = plainError(error); },
+    picked: folder => {
+      const at = outlineState.latest.outline.modules.findIndex(m => m.folder === folder);
+      boardPick = at < 0 ? null : at;
+      renderOutline();
+    },
+    changed: () => { if (current && outlineState && outlineState.latest) renderOutline(); },
+    redo: () => runPlanner('draft') });
+  // who really does a module now: the drums know /model, /effort and a turn that is still being saved; without them, the outline
+  function doneBy(m, side) {
+    const now = stageDials.view()?.modules.find(x => x.folder === m.folder)?.[side];
+    const job = now ? { provider: now.provider, model: now.model } : m.dispatch[side];
+    const said = side === 'write' && !now ? writerLabel(m) : whoLabel(job);
+    const word = now && { low: '低', medium: '中', high: '高', xhigh: '很高' }[now.effort];
+    return { job, words: word ? said.replace(/思考强度 [^）· ]+/, '思考强度 ' + word) : said, effort: word ? effortOf('思考强度 ' + word) : effortOf(said) };
+  }
   const workLanes = window.WorkLanes.mount($('work-lanes'), { face: aiFace, onPick: index => pickModule(selected === index ? null : index) });
   // a module picked on a lane, in the office or in a list: its details open right under its lane, or, when it waits for you, on 验收
   function pickModule(index) {
@@ -6276,6 +6307,17 @@
     return out;
   }
 
+  // 开工后换人: who does this module from its next step on, when it is no longer who it was handed to, and the way to the drums
+  function turnedLine(m) {
+    if (m.done || !outlineState?.dials || outlineState.dials.over) return [];
+    const now = outlineState.dials.modules[m.index], line = el('div', 'who-does');
+    if (now && ['write', 'review'].some(s => now[s].provider !== m.dispatch[s].provider || now[s].model !== (m.dispatch[s].model ?? null))) {
+      line.append('从下一步起：' + whoLabel(now.write) + ' 写，' + whoLabel(now.review) + ' 检查 ');
+    }
+    line.append(link('换人', () => { boardPick = m.index; renderOutline(); requestBook.turn('plan', { user: true }); }));
+    return [line];
+  }
+
   function renderDetail() {
     const m = selected === null ? null : workState.modules[selected];
     show(ui.detail, Boolean(m));
@@ -6297,6 +6339,7 @@
       ...(m.added ? [el('div', 'note', '大纲漏了它，' + (m.added.by ? '做「' + m.added.by + '」时' : '看整个成品时') + '发现后自己补上的：' + m.added.why)] : []),
       el('div', 'who-does', (m.added ? '补上时' : '开工时') + '分给：' + writerLabel(m) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
         ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
+      ...turnedLine(m),
       ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
       ...(m.after && m.after.length ? [el('div', 'after', '要等「' + m.after.join('」「') + '」先做完')] : []),
       ...(!m.done && m.waiting_for && m.waiting_for.length ? [el('div', 'note', '现在在等「' + m.waiting_for.join('」「') + '」做完，做完后自动接着做。')] : []),
@@ -6809,6 +6852,7 @@
       return card;
     })());
     if (outlineState.professionalMode) cards.push(professionalOutline(o, approved));
+    for (const card of cards) card.dataset.place = 'top';
     if (boardPick !== null && boardPick >= o.modules.length) boardPick = null;
     const big = scaleCard(o, approved);
     if (big) cards.push(big);
@@ -7038,13 +7082,17 @@
     o.modules.forEach((_, i) => depthOf(i));
     const columns = [];
     o.modules.forEach((_, i) => { (columns[depth[i]] = columns[depth[i]] || []).push(i); });
+    // as many columns as there are, side by side on the page: the cards give way before the page has to be scrolled
+    const room = (ui.outlineBody.clientWidth || 600) - 4 - BOARD.pad * 2;
+    const gapX = columns.length > 3 ? 34 : BOARD.gapX;
+    const wide = Math.round(Math.max(112, Math.min(BOARD.w, (room - (columns.length - 1) * gapX) / columns.length)));
     const pos = [];
-    columns.forEach((col, c) => col.forEach((i, r) => { pos[i] = { x: BOARD.pad + c * (BOARD.w + BOARD.gapX), y: BOARD.pad + r * (BOARD.h + BOARD.gapY) }; }));
-    const width = BOARD.pad * 2 + columns.length * BOARD.w + (columns.length - 1) * BOARD.gapX;
+    columns.forEach((col, c) => col.forEach((i, r) => { pos[i] = { x: BOARD.pad + c * (wide + gapX), y: BOARD.pad + r * (BOARD.h + BOARD.gapY) }; }));
+    const width = BOARD.pad * 2 + columns.length * wide + (columns.length - 1) * gapX;
     const height = BOARD.pad * 2 + Math.max(...columns.map(c => c.length)) * (BOARD.h + BOARD.gapY) - BOARD.gapY;
     const wrap = el('div', 'card board-card');
     const top = el('div', 'board-top');
-    top.append(el('div', 'tag', o.modules.length + ' 个模块' + (columns.length > 1 ? '，顺着箭头做，同一列的同时做' : '，同时做') + '。点一个看详细'));
+    top.append(el('div', 'tag', o.modules.length + ' 个模块' + (columns.length > 1 ? '，顺着箭头做，同一列的同时做' : '，同时做') ));
     // (2026-12-02) no 「＋ 加模块」: say 「加个模块：……」 in the box below and the planner rewrites the outline with it
     wrap.append(top);
     const unclear = new Map();
@@ -7068,7 +7116,7 @@
     lines.append(defs);
     o.modules.forEach((_, i) => before[i].forEach(j => {
       const a = pos[j], b = pos[i];
-      const x1 = a.x + BOARD.w, y1 = a.y + BOARD.h / 2, x2 = b.x - 2, y2 = b.y + BOARD.h / 2;
+      const x1 = a.x + wide, y1 = a.y + BOARD.h / 2, x2 = b.x - 2, y2 = b.y + BOARD.h / 2;
       const path = document.createElementNS(SVG, 'path');
       const mid = (x1 + x2) / 2;
       path.setAttribute('d', `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`);
@@ -7086,11 +7134,16 @@
       node.setAttribute('aria-pressed', String(boardPick === i));
       node.style.left = pos[i].x + 'px';
       node.style.top = pos[i].y + 'px';
-      node.style.width = BOARD.w + 'px';
+      node.style.width = wide + 'px';
       node.style.height = BOARD.h + 'px';
       node.style.setProperty('--delay', (depth[i] * 140 + i * 30) + 'ms');
-      const who = m.dispatch ? nameOf(m.dispatch.write.provider).replace(/（.*）/, '') + ' 写 · ' + nameOf(m.dispatch.review.provider).replace(/（.*）/, '') + ' 检查' : '还没分配';
-      node.append(el('span', 'board-num', '模块 ' + (i + 1)), el('span', 'board-name', m.name), el('span', 'board-who', who));
+      const who = el('span', 'board-who', m.dispatch ? undefined : '还没分配');
+      if (m.dispatch) {
+        const by = [doneBy(m, 'write'), doneBy(m, 'review')];
+        who.append(...by.map(b => aiFace(b.job.provider)));
+        who.setAttribute('aria-label', by[0].words + ' 写，' + by[1].words + ' 检查');
+      }
+      node.append(el('span', 'board-num', '模块 ' + (i + 1)), el('span', 'board-name', m.name), who);
       if (unclear.get(m.name)) {
         const flag = el('span', 'board-flag', '!');
         flag.title = unclear.get(m.name) + ' 条标准不好检查';
@@ -7251,6 +7304,12 @@
   async function saveOutline(outline) {
     ui.outlineError.textContent = '';
     try {
+      const before = outlineState.latest;
+      await stageDials.flush();   // a turn of the drums still being saved goes first, and this edit keeps it
+      if (outlineState.latest.version !== before.version) for (const m of outline.modules) {
+        const was = before.outline.modules.find(x => x.folder === m.folder), now = outlineState.latest.outline.modules.find(x => x.folder === m.folder);
+        if (was && now && JSON.stringify(was.dispatch) === JSON.stringify(m.dispatch)) m.dispatch = clone(now.dispatch);
+      }
       await api.editOutline(current.id, outline, outlineState.latest.version);
       editingCard = null;
       await loadOutline();
@@ -7583,6 +7642,7 @@
   ui.outlineApprove.addEventListener('click', async () => {
     ui.outlineError.textContent = '';
     try {
+      await stageDials.flush();
       await api.approveOutline(current.id, outlineState.latest.version);
     } catch (error) {
       ui.outlineError.textContent = plainError(error);
