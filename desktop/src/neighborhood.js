@@ -15,6 +15,7 @@ const intents = require('./assistant-intents');
 const { projectBlock, needsBlock } = require('./district-blocks');
 const deliveryEta = require('./renderer/delivery-eta');
 const { roomLive, forkOf } = require('./isle-live');
+const { phaseOf } = require('./live-phase');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看', collect: '等你录入这一轮的实测数据',
@@ -59,6 +60,8 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         const isRunning = researchRunning(id);
         raw.push({ id, text: v.text, research: state, running: isRunning });
         const room = researchRoom(v, state, isRunning);
+        const phase = phaseOf({ template: 'research', research: state });
+        if (phase) room.phase = phase;   // 灵动岛推到手机的那几段 (live-phase.js, pushward.js)
         // a roadmap that fixed how many rounds to compare says how far along it is
         const planned = Number(state?.roadmap?.optimization?.rounds) || 0;
         const decided = (state?.rounds || []).filter(r => r.step === 'decided' && !r.ablationId).length;
@@ -96,13 +99,14 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         const summary = done ? clause(plain(lessonText(d.handoff)), 240) : '';   // links out first, then cut at a sentence end
         timing.push({ level: f.level, template: f.template, startedAt: d?.createdAt, doneAt: d?.doneAt, done, running: working, need: Boolean(need) });
         return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
-          need, running: working, done, summary }, v, d);
+          need, running: working, done, summary, ...((ph => (ph ? { phase: ph } : {}))(phaseOf({ template: f.template, document: d }))) }, v, d);
       }
       lastActivity = Math.max(lastActivity, v.at || 0);
       raw.push({ id, text: v.text, view: v, running: running(id) });
       timing.push({ level: f.level, template: f.template || 'build', startedAt: v.startedAt, doneAt: v.finishedAt, done: v.stage === 'applied' || v.stage === 'finished' || v.stage === 'merge',
         running: running(id), need: Boolean(v.need), progress: v.total ? v.done / v.total : null });
-      return office({ id, text: v.text.slice(0, 120), words: v.words, need: v.need, running: running(id), done: v.stage === 'applied' }, v);
+      return office({ id, text: v.text.slice(0, 120), words: v.words, need: v.need, running: running(id), done: v.stage === 'applied',
+        ...((ph => (ph ? { phase: ph } : {}))(phaseOf({ template: f.template, view: v }))) }, v);
     });
     const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : f.state;
     rooms.forEach((r, i) => { if (raw[i]) Object.assign(raw[i], { need: r.need, done: r.done }); });
