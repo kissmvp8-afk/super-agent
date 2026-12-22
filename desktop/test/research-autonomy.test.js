@@ -487,7 +487,8 @@ test('a replication only counts when the training script reports the seed it was
   const { nextAction } = require('../src/research');
   const state = { status: 'running', confirmed: true, roadmap: { targetSeeds: 3, thresholds: [] }, sinceUser: 0, autoRounds: 3,
     rounds: [{ n: 1, step: 'decided', passed: true, trace: { seed: null, commit: 'c1' }, data: { metrics: {} }, expertTrials: [], seedReplications: 1, seedIgnored: true }] };
-  assert.equal(nextAction(state, { paid: false }).kind, 'finish');
+  assert.deepEqual(nextAction(state, { paid: false }), { kind: 'ask', ask: 'stuck' });
+  assert.equal(independentSeedCount(state.rounds[0]), 0);
   delete state.rounds[0].seedIgnored;
   assert.equal(nextAction(state, { paid: false }).kind, 'replicate');
 });
@@ -564,4 +565,78 @@ test('FloorTickets settle between floors without the person, except for money', 
   assert.equal(bare.status, 'declined');
   assert.equal(bare.needsUser, false);
   assert.equal(paid.needsUser, true);
+});
+
+test('02 a seed mismatch cannot become a passing measurement after automatic recovery is exhausted', async () => {
+  const r = { step: 'run', nextSeed: 2, run: {}, trace: { commit: 'c' }, fixes: 0,
+    expertTrials: [{ seed: 1, commit: 'c', replicated: true, metrics: { score: 0.85 } }] };
+  const state = { roadmap: { targetSeeds: 3, thresholds: [{ key: 'score' }] }, rounds: [r] };
+  await assert.rejects(Research.prototype._accept(state, r, {}, { seed: 1, metrics: { score: 1 } },
+    { attempt: 'repeat', maxFixes: 0 }), /SUPER_AGENT_SEED/);
+  assert.equal(r.run.ok, false);
+  assert.equal(independentSeedCount(r), 1);
+  assert.equal(independentSeedCount({ data: { metrics: {}, seedsDeclared: [1, 2, 3] } }), 0);
+  assert.equal(r.nextSeed, 2);
+  assert.equal(r.step, 'run');
+});
+
+test('02 a run that only lists its seeds keeps its measurement but is not credited with them', async () => {
+  for (const [machine, nextSeed] of [[{}, undefined], [{ assigned: { gpu: 0 } }, undefined], [{ paid: true }, 0]]) {
+    const r = { step: 'run', nextSeed, run: {}, trace: { commit: 'c' }, fixes: 0 };
+    const state = { roadmap: { targetSeeds: 3, thresholds: [{ key: 'score' }] }, rounds: [r], log: [] };
+    const engine = Object.assign(Object.create(Research.prototype), { now: () => 1, remind() {}, machineStore: { get: () => null } });
+    await engine._accept(state, r, machine, { seed: null, seedsDeclared: [0, 1, 2], metrics: { score: 0.9 } }, { attempt: 'one', maxFixes: 2 });
+    assert.equal(r.step, 'analyze');
+    assert.equal(r.data.metrics.score, 0.9);
+    assert.equal(independentSeedCount(r), 0);
+    assert.equal(Boolean(r.seedIgnored), nextSeed === 0);
+    Object.assign(r, { step: 'decided', passed: true });
+    // given a seed it did not answer for: ask, instead of training again; given none: the replications start from zero
+    assert.deepEqual(nextAction({ ...state, confirmed: true }), nextSeed === 0 ? { kind: 'ask', ask: 'stuck' } : { kind: 'replicate' });
+  }
+  const r = { step: 'decided', passed: true, seedReplications: 2, trace: { seed: 137, commit: 'c' }, data: { metrics: { score: 0.9 } },
+    expertTrials: [{ seed: null, commit: 'c' }, { seed: 42, commit: 'c' }] };
+  const state = { confirmed: true, roadmap: { targetSeeds: 3 }, rounds: [r] };
+  assert.deepEqual(nextAction(state), { kind: 'replicate' });
+  r.seedReplications = 3;
+  assert.deepEqual(nextAction(state), { kind: 'ask', ask: 'stuck' });
+});
+
+test('01 incomplete parallel run retries even when the remaining valid mean falls below target', () => {
+  const r = { step: 'decided', passed: false, trace: { seed: 2, commit: 'c' }, data: { metrics: { score: 0.7 } },
+    expertTrials: [{ seed: 1, commit: 'c', replicated: true, metrics: { score: 0.85 } }], noBatch: true, seedReplications: 1 };
+  const state = { confirmed: true, status: 'running', roadmap: { targetSeeds: 3 }, rounds: [r] };
+  assert.deepEqual(nextAction(state), { kind: 'replicate' });
+});
+
+test('08 paid replication waits on the reviewed result and binds the quote to the next seed', async () => {
+  const { handoff, handoffText } = require('../src/research');
+  const dir = tmpDir('replication-approval-');
+  const store = new MachineStore(path.join(dir, 'machines.json'));
+  const machine = store.put({ id: 'm', name: '租机', kind: 'ssh', host: 'gpu.example', folder: '/work', paid: true, price: 4, maxHours: 1 });
+  const engine = new Research({ dir, machineStore: store, who: () => ({}), runAI: async () => assert.fail() });
+  const s = engine.create('replication', dir, '复现');
+  s.machine = machine.id;
+  s.confirmed = true;
+  s.roadmap = { goal: '复现', train: 't', eval: 'e', thresholds: [{ key: 'score', op: '>=', target: 0.8 }], targetSeeds: 3 };
+  s.rounds = [{ n: 0, title: '实验', step: 'decided', passed: true, data: { metrics: { score: 0.91 }, curves: {} },
+    trace: { seed: 1, commit: 'c' }, change: { commit: 'c' }, verdict: [{ key: 'score', value: 0.91, pass: true }] }];
+  assert.deepEqual(nextAction(s, { paid: true, envelopeOk: true }), { kind: 'replicate' });
+  assert.deepEqual(nextAction(s, { paid: false }), { kind: 'replicate' });
+  engine.save(s);
+  await engine.advance(s.request, new AbortController().signal);
+  const waiting = engine.view(s.request);
+  assert.equal(waiting.ask.kind, 'paid');
+  assert.match(waiting.ask.words, /已验证 1\/3.*种子 42/);
+  assert.equal(waiting.canEnd, true);
+  assert.match(handoffText(handoff(waiting)), /复现未完成.*1\/3/);
+  assert.throws(() => engine.approveRun(s.request, 'stale'), /报价已变化/);
+  assert.equal(engine.get(s.request).rounds[0].step, 'decided');
+  engine.approveRun(s.request, waiting.quote.version);
+  const approved = engine.get(s.request);
+  assert.equal(approved.rounds[0].nextSeed, 42);
+  assert.equal(approved.rounds[0].step, 'run');
+  assert.equal(approved.rounds[0].approvedRun, rentalQuote(approved, store.get(machine.id)).version);
+  assert.equal(approved.budgetEnvelope, undefined);
+  assert.throws(() => engine.approveRun(s.request, waiting.quote.version), /报价已变化/);
 });

@@ -1053,7 +1053,7 @@
     const line = (text, warn = false) => card.append(el('p', warn ? 'error' : 'note', text));
     const mode = ({ explore: '探索性研究', confirm: '验证性研究' })[m.studyMode];
     if (mode) line(mode);
-    if (m.splits) line('数据划分 · ' + ({ disjoint: '清单无交集', overlap: '存在重叠', incomplete: '清单不完整' })[m.splits.status] +
+    if (m.splits) line('数据划分 · ' + (Number.isInteger(m.splits.round) ? '第 ' + m.splits.round + ' 轮 · ' : '') + ({ disjoint: '清单无交集', overlap: '存在重叠', incomplete: '清单不完整' })[m.splits.status] +
       (m.splits.temporalLeak ? ' · 时间窗口交叉' : ''), m.splits.status === 'overlap');
     if (m.controls) line('对照通过 ' + m.controls.passed + ' 项，失活 ' + m.controls.failed + ' 项', Boolean(m.controls.failed));
     for (const [key, n] of Object.entries(m.replicates || {})) line(key + ' · ' + n.totalRows + ' 条观测，' + n.independentN + ' 个独立实体');

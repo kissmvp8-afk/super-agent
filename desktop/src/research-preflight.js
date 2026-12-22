@@ -81,6 +81,7 @@ function validateMetricsContract(data, {
   coverage = null,
   completeCoverage = false,
   expectedSeed = null,
+  allowDeclared = false,
   optimization = null,
   expectedBudget = null,
 } = {}) {
@@ -161,7 +162,9 @@ function validateMetricsContract(data, {
   // 4. Independent seed echo contract when SUPER_AGENT_SEED was explicitly assigned
   // A run that trained several seeds itself (seedRuns) answers for the assigned one when that seed is among them.
   const reportedSeeds = Array.isArray(data?.seedRuns) && data.seedRuns.length ? data.seedRuns.map(s => s.seed)
-    : [data?.seed, ...(Array.isArray(data?.seedsDeclared) ? data.seedsDeclared : [])];
+    // A list of seeds beside one summed-up number keeps the measurement valid (nobody pays for the training twice), but it is
+    // never credited as independent seeds: Research._accept marks the run seedIgnored.
+    : [data?.seed, ...(allowDeclared && Array.isArray(data?.seedsDeclared) ? data.seedsDeclared : [])];
   if (Number.isInteger(expectedSeed) && !reportedSeeds.includes(expectedSeed)) {
     issues.push({
       code: 'seed-mismatch',

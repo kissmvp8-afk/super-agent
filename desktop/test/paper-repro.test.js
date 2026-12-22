@@ -431,3 +431,24 @@ test('桌面 IPC 只收集本写作层下方的研究房间，旧匿名稿先重
   assert.equal((await act('export-zip')).exportedZip, 'overleaf-r7.zip');
   assert.deepEqual([...unzip(fs.readFileSync(opened[1]), path.join(root, 'overleaf')).keys()], ['main.tex']);
 });
+
+test('05 offline verifier recomputes a mixed serial and parallel mean from actual seeds', async t => {
+  const root = temp(t), state = syntheticState(root);
+  const r = state.rounds[1];
+  r.expertTrials = [{ commit: commits[1], seed: 1, replicated: true, metrics: { loss: 0.6 } }];
+  r.data.seedRuns = [{ seed: 17, metrics: { loss: 0.1 } }, { seed: 18, metrics: { loss: 0.5 } }];
+  r.data.metrics.loss = 0.3;
+  const s = document(state);
+  const snapshot = await repro.captureResearchRepro({ state });
+  assert.deepEqual(snapshot.commands.seeds, [1, 17, 18]);
+  const zip = await repro.exportReproZip(root, s, [{ request, state, snapshot }]);
+  const dir = fs.mkdtempSync(path.join(root, 'verify-'));
+  unzip(fs.readFileSync(zip.file), dir);
+  verify(dir);
+  const raw = 'rooms/room-1/trials-raw.json';
+  const rows = JSON.parse(fs.readFileSync(path.join(dir, raw)));
+  rows[1].seedRuns[0].metrics.loss = 0.9;
+  fs.writeFileSync(path.join(dir, raw), JSON.stringify(rows));
+  reseal(dir, raw);
+  failure(dir, 'statistics', /verdict/);
+});

@@ -81,7 +81,9 @@ function factKey(info, text) {
     // Several schemes of one round share request, round, metric and scope; only the scheme's name tells them apart (12th CartPole
     // run: without it every rebuild handed the round's 2nd and 3rd schemes new F numbers, and a re-check showed one scheme's number
     // under another's sentence).
-    if (info.scope) return ['stat', info.request ?? '', info.round ?? '', info.key ?? '', info.scope, ...(info.alternative ? [info.alternative] : [])].join(':');
+    // Use the historical identifier even though the displayed label now covers a confirmed mean.
+    const scope = info.scope === '正式验证' ? '正式验证的单次实测' : info.scope;
+    if (scope) return ['stat', info.request ?? '', info.round ?? '', info.key ?? '', scope, ...(info.alternative ? [info.alternative] : [])].join(':');
     return ['round', info.request ?? '', info.round ?? '', info.key ?? ''].join(':');
   }
   if (info.type === 'threshold') return ['threshold', info.request ?? '', info.key ?? ''].join(':');
@@ -166,12 +168,15 @@ function evidence(floors, folder, id, research, options = {}) {
         .filter((r) => r.step === 'decided' && r.data?.controls?.ok !== false && r.critique?.verdict !== 'changes' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
         .map((r) => ({
           n: r.n, imported:r.imported===true, sources:r.sources||[],
-          ...(r.record ? { record: { id: r.record.id, kind: r.record.kind, units: r.record.units, sha256: r.record.sha256 } } : {}),
+          ...(r.record ? { record: { id: r.record.id, kind: r.record.kind, units: r.record.units,
+            validByKey: Object.fromEntries(Object.entries(r.data.replicates || {}).map(([k, v]) => [k, v.independentN])), sha256: r.record.sha256 } } : {}),
+          ...(state.handoff?.best?.n === r.n && state.handoff.best.replication ? { replication: state.handoff.best.replication } : {}),
+          ...(r.data.groupWarning ? { groupWarning: r.data.groupWarning } : {}),
           ...(r.data.groups ? { groups: r.data.groups, groupComparison: r.data.groupComparison || null } : {}),
-          ...(r.comparison ? { comparisonScope: ({ confirmed: '正式验证的单次实测', screened: '候选初筛', incomparable: '与正式比较条件不符' })[r.comparison.result] || '待确认候选的单次实测' } : {}),
+          ...(r.comparison ? { comparisonScope: ({ confirmed: '正式验证', screened: '候选初筛', incomparable: '与正式比较条件不符' })[r.comparison.result] || '待确认候选的单次实测' } : {}),
           checkpoint:r.checkpoint || r.trace?.commit || null,
           attempt:r.trace?.attempts?.at(-1) || null,
-          metrics: Object.fromEntries(Object.entries(r.data.metrics).filter(([, v]) => Number.isFinite(v))),
+          metrics: Object.fromEntries(Object.entries(require('./research-report').reportedMetrics(r, state.roadmap?.optimization?.key)).filter(([, v]) => Number.isFinite(v))),
           ...(r.data.labels ? { labels: r.data.labels } : {}),
           curves: r.data.curves || {},
           independentValues: Object.fromEntries(thresholds.flatMap(({key})=>{
@@ -218,18 +223,22 @@ function evidence(floors, folder, id, research, options = {}) {
       const listed = new Set(distinctKeys({ thresholds, rounds }));
       for (const r of rounds)
         for (const [key, raw] of Object.entries(r.metrics)) {
+          const v = roundValue(r, key, thresholds);
           const value = shownNumber(raw);
           if (!listed.has(key) && !factMap[factKey({ type: 'measurement', request: req, round: r.n, key }, '')]) continue;
           const t = thresholds.find((t) => t.key === key), named = r.labels?.[key];
           const metricLabel = (t?.label && t.label !== key ? t.label : null) || named?.label || require('./metric-names').readableName(key) || key, metricUnit = require('./metric-names').unitOf(t?.unit || named?.unit || '', metricLabel);
           // A manual batch names its record id in the fact itself, so a reader of the paper can find the raw table it came from.
-          const recordNote = r.record ? '（实测记录 ' + r.record.id + '，' + manualKinds[r.record.kind] + '，' + r.record.units + ' 个独立样本的均值）' : '';
-          const round = (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '');
-          const text = name + round + '的' + metricLabel + '为 ' + value + metricUnit + recordNote;
+          const valid = r.record?.validByKey[key] ?? r.record?.units;
+          const missing = valid < r.record?.units ? '，共 ' + r.record.units + ' 个样本，缺测 ' + (r.record.units - valid) + ' 个' : '';
+          const recordNote = r.record ? '（实测记录 ' + r.record.id + '，' + manualKinds[r.record.kind] + '，' + valid + ' 个独立样本的均值' + missing + '）' : '';
+          const seedNote = !r.record && v?.seeds > 1 && shownNumber(v.center) === value ? '（' + v.seeds + ' 个独立种子的均值）' : '';
+          const incomplete = r.replication ? '（复现未完成，已验证 ' + r.replication.verified + '/' + r.replication.target + '）' : '';
+          const round = (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '') + incomplete;
+          const text = name + round + '的' + metricLabel + '为 ' + value + metricUnit + recordNote + seedNote;
           addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: metricUnit, scope: r.comparisonScope || '',
             origin: r.imported ? 'takeover' : r.record ? 'manual' : 'machine', sources: r.sources, checkpoint: r.checkpoint, attempt: r.attempt,
-            ...(r.record ? { record: r.record.id } : {}) }, (many ? name : '') + round.replace(/^（接手前）/, '接手前') + '的' + metricLabel + '为 ' + value + metricUnit + recordNote, value + metricUnit);
-          const v = roundValue(r, key, thresholds);
+            ...(r.record ? { record: r.record.id } : {}) }, (many ? name : '') + round.replace(/^（接手前）/, '接手前') + '的' + metricLabel + '为 ' + value + metricUnit + recordNote + seedNote, value + metricUnit);
           if (v?.seeds > 1 && r.record) jointFacts.push([name, '第 ' + r.n + ' 轮 ' + v.seeds + ' 个独立样本的' + metricLabel + '均值为 ' + Number(v.center.toPrecision(6)) + metricUnit
             + (v.std != null ? '，标准差 ' + Number(v.std.toFixed(4)) + metricUnit : '') + '（实测记录 ' + r.record.id + '）',
             { type: 'measurement', request: req, round: r.n, key, unit: t?.unit || '', scope: v.seeds + ' 个样本均值', origin: 'manual', record: r.record.id }]);

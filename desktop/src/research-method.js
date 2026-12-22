@@ -188,6 +188,22 @@ function measurements(round) {
     ...(round.expertTrials?.length ? { previousSeeds: round.expertTrials.filter(t => t.commit && t.commit === round.trace?.commit)
       .slice(-5).map(({ seed, metrics }) => ({ seed, metrics })) } : {}) };
 }
+// A clean later run cannot clear an overlap in another result available to the paper.
+function splitSummary(reports) {
+  if (!reports.some(Boolean)) return null;
+  const audits = reports.map(value => {
+    if (!value) return { status: 'incomplete' };
+    try { return value.counts ? value : splitAudit(value); }
+    catch { return { status: 'incomplete' }; }
+  });
+  return audits.find(s => s.temporalLeak) || audits.find(s => s.status === 'overlap')
+    || audits.find(s => s.status !== 'disjoint') || audits.find(s => s.unit !== 'subject') || audits[0];
+}
+function roundSplits(r) {
+  const earlier = (r.expertTrials || []).filter(t => t.replicated && t.commit && t.commit === r.trace?.commit);
+  return splitSummary([...earlier.map(t => t.splits), r.data?.splits]);
+}
+
 function methodology(state) {
   const rounds = state.rounds || [];
   const method = rounds.findLast(r => r.method)?.method;
@@ -195,13 +211,15 @@ function methodology(state) {
   const report = rounds.findLast(r => r.data)?.data;
   const contract = rounds.findLast(r => r.contractIssues?.length || r.lastContractIssues?.length);
   const plan = state.ablation;
-  let splits = report?.splits || null;
-  if (splits) {
-    try {
-      if (!splits.counts) splits = splitAudit(splits);
-      const { unit, counts, duplicate, overlap, status, temporalOverlap, temporalLeak } = splits;
-      splits = { unit, counts, duplicate, overlap, status, ...(temporalOverlap ? { temporalOverlap, temporalLeak } : {}) };
-    } catch { splits = { status: 'incomplete' }; }
+  const measured = rounds.filter(r => r.data && !r.sharedResult && r.data.controls?.ok !== false);
+  const audits = measured.map(roundSplits);
+  const risk = splitSummary(audits);
+  let splits = null;
+  if (risk) {
+    const { unit, counts, duplicate, overlap, status, temporalOverlap, temporalLeak } = risk;
+    const round = measured[audits.indexOf(risk)]?.n ?? measured[audits.indexOf(null)]?.n;
+    splits = { unit, counts, duplicate, overlap, status, round, ...(temporalOverlap ? { temporalOverlap } : {}),
+      ...(temporalLeak ? { temporalLeak } : {}) };
   }
   return { studyMode: method?.mode || state.roadmap?.study?.mode || 'unspecified',
     designIdentity: method?.identity?.slice(0, 8) || null, splits,
@@ -220,11 +238,12 @@ function ledger(state) {
     ...(r.method ? { method: { ...copy(r.method), ...(r.method.mode ? { mode: ({ explore: '探索性', confirm: '验证性', unspecified: '未声明探索还是验证' })[r.method.mode] || r.method.mode } : {}) } } : {}),
     ...(r.seedOnly ? { rerun: '设置不变、只换随机种子的复现，不算方法改进' } : {}),
     ...(r.trace ? { trace: { commit: r.trace.commit, seed: r.trace.seed, attempts: r.trace.attempts } } : {}),
-    metrics: r.data?.controls?.ok === false ? {} : r.data?.metrics || {}, verdict: r.verdict,
+    metrics: r.data?.controls?.ok === false || r.contractIssues?.length ? {}
+      : require('./research-report').reportedMetrics(r, state.roadmap?.optimization?.key), verdict: r.verdict,
     ...(r.data?.controls ? { controls: { passed: r.data.controls.passed, failed: r.data.controls.failed.length } } : {}),
     ...(r.data?.replicates ? { replicates: Object.fromEntries(Object.entries(r.data.replicates).map(([key, n]) => [key, { independentN: n.independentN, totalRows: n.totalRows }])) } : {}),
     errors: (r.executionErrors || []).map(e => ({ attempt: e.attempt, phase: e.phase, exitCode: e.exit })),
-    ...(r.data?.splits ? { splits: r.data.splits } : {}),
+    splits: roundSplits(r) || undefined,
     outcomes: r.conclusion?.outcomes || [], deviations: r.conclusion?.deviations || '', surprises: r.conclusion?.surprises || '',
     review: r.critique ? { by: r.critique.by, model: r.critique.model, verdict: r.critique.verdict } : null,
     models: [r.change, r.conclusion].filter(Boolean).map(x => ({ provider: x.by, model: x.model })) }));
@@ -249,5 +268,5 @@ function argumentText(sections) {
     ...Object.keys(names).filter(k => c.argument[k]).map(k => '- ' + names[k] + '：' + c.argument[k]),
     '- 证据：' + [...c.argument.sources, ...c.argument.facts].join('、')])].join('\n');
 }
-module.exports = { methodology, survey, surveyText, SURVEY_PROMPT, hypotheses, study, STUDY_PROMPT, freeze, outcomes, splitAudit, roundText, ledger, measurements,
+module.exports = { splitSummary, methodology, survey, surveyText, SURVEY_PROMPT, hypotheses, study, STUDY_PROMPT, freeze, outcomes, splitAudit, roundText, ledger, measurements,
   argument, ARGUMENT_PROMPT, argumentText, words };
