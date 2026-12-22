@@ -175,6 +175,13 @@ const ANSWERS = [
     value: { action: 'answer', reply: '请查看当前研究记录。' },
   },
   {
+    marker: 'align',
+    source: 'align.js',
+    token: '请判断它会不会影响下面这些还没做完的事',
+    plain: true,
+    value: { affected: [] },
+  },
+  {
     marker: 'directions',
     source: 'research-offices.js',
     token: '只做科研方向设计',

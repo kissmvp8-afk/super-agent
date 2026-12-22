@@ -49,6 +49,14 @@ function leave(floors, floor, key, text, { limit = 600, ...details } = {}) {
   floors.save();
 }
 
+// The project coordinator tells a floor that something else in the project changed (align.js): read with its next model turn.
+function tell(floors, folder, request, text) {
+  const floor = floors.floorOf(folder, request);
+  if (!floor) return false;
+  leave(floors, floor, 'align:' + createHash('sha256').update(text).digest('hex').slice(0, 24), '项目总管提醒：' + text);
+  return true;
+}
+
 async function deliver({ floors, folder, request, messages, reopen, brief, delivered = async () => null }) {
   const from = floors.floorOf(folder, request);
   for (const m of messages) {
@@ -200,4 +208,4 @@ function transferIdea(floors, from, to, card, received) {
   leave(floors, target, key, words, detail);
   leave(floors, source, key, words, detail);
 }
-module.exports = { splitReport, instructions, deliver, districtInquiry, transferIdea };
+module.exports = { tell, splitReport, instructions, deliver, districtInquiry, transferIdea };

@@ -337,17 +337,19 @@ class ProjectStore {
     const p = this._ensure(folder);
     let nextIndex = index !== undefined ? String(index) : (p.memory.index || '');
     let nextTopics = [...(p.memory.topics || [])];
+    let decided = null;
     if (typeof removeTopicId === 'string' && removeTopicId) {
       nextTopics = nextTopics.filter(t => t.id !== removeTopicId);
     }
     if (typeof addDecision === 'string' && addDecision.trim()) {
       const line = '- ' + clean(addDecision, 200);
       const existing = nextIndex ? nextIndex.split('\n') : [];
-      if (!existing.includes(line)) nextIndex = [...existing, line].join('\n');
+      if (!existing.includes(line)) { nextIndex = [...existing, line].join('\n'); decided = line.slice(2); }
     }
     const bounded = enforceMemoryBounds(nextIndex, nextTopics, this.now);
     p.memory = { index: bounded.index, topics: bounded.topics };
     this.save();
+    if (decided) this.onDecision?.(folder, decided);   // align.js: the work going on hears of it
     return { ...this.get(folder), compacted: bounded.compacted, archivedTopic: bounded.archivedTopic };
   }
 
