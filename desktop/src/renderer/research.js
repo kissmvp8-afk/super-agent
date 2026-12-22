@@ -15,7 +15,7 @@
   function button(text, cls, onClick) { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; }
 
   function mount(host, { api, nameOf = id => id, onBack = () => {} }) {
-    let request = null, item = null, v = null, error = '', openRounds = new Set(), logOpen = false, draft = null, addingMachine = false, busy = false;
+    let request = null, item = null, v = null, error = '', openRounds = new Set(), expandedCharts = new Set(), shownCharts = null, logOpen = false, draft = null, addingMachine = false, busy = false;
     const root = el('div', 'rs');
     host.append(root);
 
@@ -666,6 +666,70 @@
       return card;
     }
 
+    function kpiStrip() {
+      const ths = v.roadmap?.thresholds || [];
+      if (!ths.length) return null;
+      const strip = el('section', 'rs-kpi-strip');
+      strip.setAttribute('aria-label', '核心实验指标总览');
+      const doneRounds = v.rounds.filter(rd => rd.verdict);
+      const firstRound = doneRounds[0];
+      const bestRound = v.rounds.find(rd => rd.n === v.best);
+      for (const t of ths.slice(0, 4)) {
+        const vals = doneRounds.map(rd => {
+          const hit = rd.verdict.find(x => x.key === t.key);
+          return { n: rd.n, val: hit?.value, pass: hit?.pass };
+        }).filter(x => Number.isFinite(x.val));
+        const cur = vals.find(x => x.n === bestRound?.n) || vals[vals.length - 1];
+        const base = vals.find(x => x.n === firstRound?.n) || vals[0];
+        const card = el('article', 'rs-kpi' + (cur?.pass ? ' is-pass' : ''));
+        const head = el('div', 'rs-kpi-head');
+        head.append(el('span', 'rs-kpi-label', t.label || t.key), el('span', '', cur?.pass ? '✓ 达标' : '目标 ' + op(t.op) + ' ' + num(t.target)));
+        const valRow = el('div', 'rs-kpi-val', cur ? num(cur.val) + (t.unit ? ' ' + t.unit : '') : '—');
+        const meta = el('div', 'rs-kpi-meta');
+        if (cur && cur.n !== base.n) {
+          const diff = cur.val - base.val;
+          const good = t.op === '<=' ? diff < 0 : diff > 0;
+          const cls = Math.abs(diff) < 1e-9 ? 'is-flat' : good ? 'is-good' : 'is-warn';
+          const sign = diff > 0 ? '+' : '';
+          const arrow = diff > 0 ? ' ↑' : diff < 0 ? ' ↓' : '';
+          meta.append(el('span', 'rs-kpi-delta ' + cls, 'Δ ' + sign + num(diff) + arrow), el('span', '', '较第 ' + base.n + ' 轮'));
+        } else {
+          meta.append(el('span', 'rs-kpi-delta is-flat', cur ? '第 ' + cur.n + ' 轮' : '待测量'), el('span', '', doneRounds.length ? '共 ' + doneRounds.length + ' 轮' : ''));
+        }
+        const bar = el('div', 'rs-kpi-bar');
+        const fill = el('div', 'rs-kpi-fill');
+        // how much of the way from the first round to the threshold is covered; the same for negative numbers and for 越低越好
+        const way = cur && !cur.pass ? (cur.val - base.val) / (t.target - base.val) : 0;
+        const pct = cur?.pass ? 100 : Math.round(Math.max(0, Math.min(.96, way || 0)) * 100);
+        fill.style.width = pct + '%';
+        bar.title = '从第 1 次测到门槛，走了 ' + pct + '%';
+        bar.append(fill);
+        card.append(head, valRow, meta, bar);
+        strip.append(card);
+      }
+      return strip;
+    }
+
+    // Every line of the training log renders the page again; the charts are only rebuilt when their own data changed.
+    function chartsPanel() {
+      const data = JSON.stringify([request, v.roadmap.thresholds, v.cycles, v.curveLabels, v.rounds.map(r => [r.n, r.title, r.endedAt, r.verdict, r.data?.curves, r.data?.curveTimes])]);
+      if (shownCharts?.data === data) return shownCharts.node;
+      const node = window.ResearchCharts.panel(v.roadmap.thresholds, v.rounds, v.cycles, v.curveLabels, request);
+      node?.querySelectorAll('.rs-chart').forEach((card, idx) => {
+        const toggle = button('', 'rs-chart-focus', () => { if (!expandedCharts.delete(idx)) expandedCharts.add(idx); paint(); });
+        const paint = () => {
+          const wide = expandedCharts.has(idx);
+          card.classList.toggle('is-wide', wide);
+          toggle.textContent = wide ? '恢复双列' : '全宽聚焦';
+          toggle.setAttribute('aria-pressed', String(wide));
+        };
+        paint();
+        card.querySelector('.rs-chart-title').append(toggle);
+      });
+      shownCharts = { data, node };
+      return node;
+    }
+
     function render() {
       if (window.ResearchCharts.afterDrag(root, render)) return;
       if (!v) { root.replaceChildren(el('p', 'muted', '正在读取……')); return; }
@@ -678,6 +742,8 @@
       const echo = el('div', 'card request-echo');
       echo.append(el('div', 'tag', '你的目标'), el('div', 'text', item ? item.text : v.goal));
       parts.push(head, echo, status());
+      const kpis = v.roadmap && kpiStrip();
+      if (kpis) parts.push(kpis);
       if (error) parts.push(el('div', 'error', error));
       if (v.envelopeActive && v.budgetEnvelope) {
         const env = v.budgetEnvelope;
@@ -698,7 +764,7 @@
         onChoice: api.reviewChoice ? (item, side) => act(() => api.reviewChoice({ request, item, side })) : null,
       });
       if (loop) parts.push(loop);
-      const charts = v.roadmap && window.ResearchCharts.panel(v.roadmap.thresholds, v.rounds, v.cycles, v.curveLabels, request);
+      const charts = v.roadmap && chartsPanel();
       if (charts) parts.push(charts);
       if (v.rounds.length) {
         const list = el('section', 'rs-rounds');
@@ -738,7 +804,13 @@
       if (method) parts.push(method);
       const ablation = ablationCard();
       if (ablation) parts.push(ablation);
-      root.replaceChildren(...parts);
+      // the charts stay where they are when nothing in them changed: their animation, hover and drag go on
+      const at = parts.indexOf(charts);
+      if (at >= 0 && charts.parentNode === root) {
+        for (const c of [...root.children]) if (c !== charts) c.remove();
+        charts.before(...parts.slice(0, at));
+        charts.after(...parts.slice(at + 1));
+      } else root.replaceChildren(...parts);
     }
 
     let refreshSeq = 0;
@@ -751,7 +823,7 @@
     }
 
     return {
-      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); addingMachine = false; render(); await refresh(); },
+      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); expandedCharts = new Set(); shownCharts = null; addingMachine = false; render(); await refresh(); },
       output(chunk, live) {
         const r = v?.rounds?.[v.rounds.length - 1];
         if (!r?.run) return;

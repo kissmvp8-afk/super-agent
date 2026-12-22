@@ -6,6 +6,8 @@
   --wf-bg: #f2f2f7; --wf-card: #fff; --wf-label: #1d1d1f; --wf-2: rgba(60, 60, 67, .62); --wf-3: rgba(60, 60, 67, .28); --wf-fill: rgba(118, 118, 128, .12);
   --wf-sep: rgba(60, 60, 67, .12); --wf-done: #34c759; --wf-doing: #007aff; --wf-wait: #ff9500; --wf-stuck: #ff3b30; --wf-swarm: #5856d6; --wf-hand: #30b0c7;
   --wf-glass: rgba(250, 250, 252, .78);
+  --wf-dot: rgba(28, 34, 48, .065);
+  --wf-rim: inset 0 1px 0 rgba(255, 255, 255, .86);
   --wf-shadow: 0 .5px 1px rgba(0, 0, 0, .05), 0 3px 12px -2px rgba(0, 0, 0, .08);
   --wf-lift: 0 1px 2px rgba(0, 0, 0, .06), 0 24px 70px -18px rgba(0, 0, 0, .35), 0 0 0 .5px rgba(0, 0, 0, .06);
 }
@@ -14,6 +16,8 @@
     --wf-bg: #0b0b0d; --wf-card: #1c1c1e; --wf-label: #f5f5f7; --wf-2: rgba(235, 235, 245, .7); --wf-3: rgba(235, 235, 245, .36); --wf-fill: rgba(118, 118, 128, .24);
     --wf-sep: rgba(84, 84, 88, .7); --wf-done: #30d158; --wf-doing: #0a84ff; --wf-wait: #ff9f0a; --wf-stuck: #ff453a; --wf-swarm: #5e5ce6; --wf-hand: #40c8e0;
     --wf-glass: rgba(30, 30, 32, .78);
+    --wf-dot: rgba(235, 235, 245, .07);
+    --wf-rim: inset 0 1px 0 rgba(255, 255, 255, .09);
     --wf-shadow: 0 0 0 .5px rgba(255, 255, 255, .06), 0 4px 14px -4px rgba(0, 0, 0, .6);
     --wf-lift: 0 0 0 .5px rgba(255, 255, 255, .1), 0 30px 80px -20px rgba(0, 0, 0, .85);
   }
@@ -21,7 +25,7 @@
 
 /* ———— the round button ———— */
 .wb-fab { position: fixed; right: 26px; bottom: 26px; z-index: 81; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%;
-  background: var(--wf-glass); color: var(--wf-label); box-shadow: var(--wf-lift); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); cursor: pointer; }
+  background: var(--wf-glass); color: var(--wf-label); box-shadow: var(--wf-rim), var(--wf-lift); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); cursor: pointer; }
 .wb-fab[hidden] { display: none; }
 .wb-fab svg { grid-area: 1 / 1; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .wb-fab-x { opacity: 0; scale: .5; rotate: -90deg; }
@@ -36,9 +40,9 @@
 
 /* ———— the floating window ———— */
 .wb-full.is-float { inset: auto; right: 26px; bottom: 92px; width: min(1440px, calc(100vw - 52px)); height: min(960px, calc(100vh - 164px)); border-radius: calc(var(--r-m) * 1.8);
-  background: var(--wf-bg); box-shadow: var(--wf-lift); font-family: var(--wf-font); color: var(--wf-label); }
-.wb-full.is-float .wb-bar { gap: 12px; padding: 10px 12px 10px 20px; border-bottom: 0; background: var(--wf-glass); backdrop-filter: blur(20px) saturate(1.6); cursor: grab;
-  box-shadow: inset 0 -.5px 0 var(--wf-sep); }
+  background: var(--wf-bg); box-shadow: var(--wf-rim), var(--wf-lift); font-family: var(--wf-font); color: var(--wf-label); }
+.wb-full.is-float .wb-bar { gap: 12px; padding: 10px 12px 10px 20px; border-bottom: 0; background: var(--wf-glass); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); cursor: grab;
+  box-shadow: var(--wf-rim), inset 0 -.5px 0 var(--wf-sep); }
 .wb-full.is-float.is-moving .wb-bar { cursor: grabbing; }
 .wb-full.is-float .wb-title { font-family: var(--wf-font); font-size: var(--fs-m); font-weight: 600; letter-spacing: -.01em; }
 .wb-full.is-float .wb-tools { background: var(--wf-fill); }
@@ -297,11 +301,11 @@
 
 /* 时间回放：底部一条磨砂玻璃播放条 */
 .wb-replay { position: absolute; left: 50%; bottom: 18px; z-index: 25; display: flex; align-items: center; gap: 12px; width: min(560px, calc(100% - 140px)); padding: 8px 16px 8px 8px;
-  translate: -50% 0; border-radius: var(--r-pill); background: var(--wf-glass); box-shadow: var(--wf-lift); font-family: var(--wf-font); color: var(--wf-label);
+  translate: -50% 0; border-radius: var(--r-pill); background: var(--wf-glass); box-shadow: var(--wf-rim), var(--wf-lift); font-family: var(--wf-font); color: var(--wf-label);
   backdrop-filter: blur(24px) saturate(1.8); -webkit-backdrop-filter: blur(24px) saturate(1.8); }
 .wb-replay[hidden] { display: none; }
 .wb-replay-play { position: relative; flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
-  background: var(--wf-label); color: var(--wf-card); }
+  background: var(--wf-label); color: var(--wf-card); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 2px 8px rgba(0, 0, 0, .16); }
 .wb-replay-play svg { grid-area: 1 / 1; width: 14px; height: 14px; fill: currentColor; }
 .wb-replay-play svg + svg, .wb-replay-play.is-playing svg:first-child { opacity: 0; scale: .5; }
 .wb-replay-play.is-playing svg + svg { opacity: 1; scale: 1; }
@@ -309,8 +313,9 @@
 .wb-replay-track::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 4px; translate: 0 -50%; border-radius: 2px; background: var(--wf-fill); }
 .wb-replay-fill { position: absolute; left: 0; top: 50%; height: 4px; width: calc(var(--p, 1) * 100%); translate: 0 -50%; border-radius: 2px; background: var(--wf-label); opacity: .75; }
 .wb-replay-knob { position: absolute; top: 50%; left: calc(var(--p, 1) * 100%); width: 16px; height: 16px; translate: -50% -50%; border-radius: 50%; background: #fff;
-  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .12), 0 2px 6px rgba(0, 0, 0, .25); }
-.wb-replay.is-scrubbing .wb-replay-knob { scale: 1.25; }
+  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 2px 7px rgba(0, 0, 0, .24); }
+@media (hover: hover) { .wb-replay-track:hover .wb-replay-knob { scale: 1.12; } }
+.wb-replay.is-scrubbing .wb-replay-knob { scale: 1.25; box-shadow: 0 0 0 3px color-mix(in srgb, var(--wf-doing) 28%, transparent), 0 3px 10px rgba(0, 0, 0, .28); }
 .wb-replay-track:focus-visible .wb-replay-knob { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wf-doing) 55%, transparent); }
 .wb-replay-ticks { position: absolute; inset: 0; pointer-events: none; }
 .wb-tick { position: absolute; top: 2px; width: 3px; height: 6px; translate: -50% 0; border-radius: 1.5px; }
@@ -324,9 +329,17 @@
 @media (hover: hover) { .wb-replay-play:hover { scale: 1.06; } }
 .wb-replay-play:active { scale: .92; }
 
-/* the board inside the floating window: a plain system-grey ground, no dot grid; every word in the system font */
-.wb-full.is-float .wb, .wb-full.is-float .stage-map .wb { background-image: none; background-color: var(--wf-bg); }
+/* the board inside the floating window: fine engineering dot-grid over system grey; every word in the system font */
+.wb-full.is-float .wb, .wb-full.is-float .stage-map .wb {
+  background-color: var(--wf-bg);
+  background-image: radial-gradient(circle at 1px 1px, var(--wf-dot) 1px, transparent 0);
+  background-size: 22px 22px;
+}
 .wb-full.is-float .wb-node, .wb-full.is-float .wb-node *, .wb-full.is-float .wb-detail, .wb-full.is-float .wb-detail * { font-family: var(--wf-font); }
 
 /* the round button is the 白板's one way in: 现场's old 「白板」 entry goes */
 #board-entry { display: none; }
+
+@media (max-width: 600px) {
+  .wb-replay { width: calc(100% - 24px); bottom: 12px; }
+}

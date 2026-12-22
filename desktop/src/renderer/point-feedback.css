@@ -1,19 +1,23 @@
 .point-feedback {
   color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--line);
+  background: var(--glass-strong);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  border: 1px solid color-mix(in srgb, var(--gold) 28%, var(--line));
   border-radius: var(--r-l);
-  padding: 16px;
+  box-shadow: var(--rim), var(--shadow-3);
+  padding: 20px 22px;
   max-width: 92vw;
   max-height: 92vh;
   overflow: auto;
 }
 .point-feedback[open] {
   display: grid;
-  gap: 8px;
+  gap: 12px;
 }
 .point-feedback::backdrop {
-  background: rgba(24, 22, 19, 0.55);
+  background: rgba(18, 16, 14, 0.48);
+  backdrop-filter: blur(4px);
 }
 .point-feedback canvas {
   max-width: 100%;
@@ -22,8 +26,126 @@
   height: auto;
   justify-self: start;
   cursor: crosshair;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  box-shadow: var(--shadow-1);
 }
-.point-feedback h3,
+.point-feedback h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--fs-l);
+  font-weight: 600;
+  letter-spacing: .04em;
+}
 .point-feedback ol {
   margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  font-size: var(--fs-s);
+  color: var(--ink-soft);
+  line-height: 1.5;
+}
+.point-feedback ol li {
+  padding: 4px 8px;
+  border-radius: var(--r-s);
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.point-feedback ol li.is-hot {
+  background: color-mix(in srgb, var(--gold) 18%, transparent);
+  color: var(--text);
+}
+.pf-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pf-tools > span {
+  flex: 1;
+}
+.pf-tool {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  border-radius: var(--r-pill);
+  padding: 3px 10px;
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), transform var(--motion-press) var(--ease-out);
+}
+.pf-tool:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--gold) 12%, transparent);
+  border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+}
+.pf-tool.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text, #fff);
+}
+.pf-tool:disabled {
+  opacity: .4;
+  cursor: default;
+}
+.pf-tool:active:not(:disabled) {
+  transform: scale(.95);
+}
+.pf-stage {
+  max-width: 100%;
+  max-height: 52vh;
+  overflow: auto;
+  border-radius: var(--r-s);
+}
+.pf-frame {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+}
+.pf-pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pf-pin {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--panel, #fff);
+  background: var(--accent);
+  color: var(--accent-text, #fff);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+  transform: translate(-50%, -50%);
+  box-shadow: var(--shadow-2);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: transform var(--motion-fast) var(--ease-spring), box-shadow var(--motion-fast) var(--ease-out);
+}
+.pf-pin.is-hot {
+  transform: translate(-50%, -50%) scale(1.24);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--gold) 42%, transparent), var(--shadow-2);
+  z-index: 2;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pf-pin.is-new {
+    animation: pf-pin-pop var(--motion-base) var(--ease-spring);
+  }
+}
+@keyframes pf-pin-pop {
+  0% { transform: translate(-50%, -50%) scale(.4); opacity: 0; }
+  65% { transform: translate(-50%, -50%) scale(1.18); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-pin, .pf-tool, .point-feedback ol li {
+    transition: none;
+    animation: none;
+  }
 }

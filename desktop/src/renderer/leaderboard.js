@@ -6,7 +6,7 @@
 // 数据只在本机（model-choices.js leaderboard），这里只管画：切换时行按 FLIP 滑到新名次，横条依次长出来。
 (function () {
   const EFFORT_BARS = { low: 1, medium: 2, high: 3, xhigh: 4 };
-  let data = null, role = 'write', kind = '', root = null, opener = null, closing = 0;
+  let data = null, role = 'write', kind = '', sortBy = 'score', expandedKey = '', compareKeys = [], root = null, opener = null, closing = 0;
 
   const make = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -17,6 +17,9 @@
   const calm = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const ms = (name, k = 1) => (window.Motion ? window.Motion.ms(name, k) : 300 * k);
   const ease = name => (window.Motion ? window.Motion.ease(name) : 'ease-out');
+
+  // the orders to choose from; before the person has changed anything there is only the public score, nothing to choose
+  const SORTS = [{ id: 'score', word: '综合' }, { id: 'public', word: '公共评分' }, { id: 'own', word: '我的偏好' }];
 
   // one segmented control: the buttons, the one picked, and a pill that slides under it
   function segments(cls, items, picked, onPick) {
@@ -79,10 +82,101 @@
     return chip;
   }
 
-  function rowNode(row, board, i) {
-    const li = make('li', 'lb-row' + (row.available ? '' : ' off') + (i < 3 ? ' top top-' + (i + 1) : ''));
+  function renderCompare(rows) {
+    const box = root.querySelector('.lb-compare');
+    if (!box) return;
+    const picked = compareKeys.map(k => rows.find(r => r.key === k)).filter(Boolean);
+    compareKeys = picked.map(r => r.key);
+    if (picked.length < 2) {
+      box.hidden = true;
+      box.replaceChildren();
+      return;
+    }
+    const [a, b] = picked;
+    const diff = a.score - b.score;
+    const lead = diff >= 0 ? a : b;
+    // the same model at two efforts is two rows: the names say which is which
+    const nameOf = r => r.label + (a.label === b.label && r.effort ? ' · ' + r.effortWord : '');
+    const head = make('div', 'lb-compare-head');
+    head.append(
+      make('b', '', 'A vs B 对比'),
+      make('span', 'lb-compare-delta', Math.abs(diff) < 0.05 ? '两项综合分持平' : nameOf(lead) + ' 领先 +' + Math.abs(diff).toFixed(1) + ' 分'),
+    );
+    const clear = make('button', 'lb-compare-clear', '清除对比');
+    clear.type = 'button';
+    clear.addEventListener('click', () => { compareKeys = []; paint(false); });
+    head.append(clear);
+
+    const grid = make('div', 'lb-compare-grid');
+    for (const [tag, r] of [['A', a], ['B', b]]) {
+      const col = make('div', 'lb-compare-col');
+      const top = make('div', 'lb-compare-name');
+      top.append(make('span', 'lb-compare-tag', tag), make('b', '', nameOf(r)), make('span', 'lb-compare-score', r.score.toFixed(1)));
+      const track = make('div', 'lb-bar');
+      const fill = make('span', 'lb-bar-own');
+      fill.style.setProperty('--w', Math.max(4, Math.min(100, r.score)).toFixed(1) + '%');
+      fill.style.width = fill.style.getPropertyValue('--w');
+      track.append(fill);
+      const sub = make('div', 'lb-compare-sub', '公共 ' + r.public + ' · 偏好 ' + (r.own === null ? '暂无' : r.own));
+      col.append(top, track, sub);
+      grid.append(col);
+    }
+    box.replaceChildren(head, grid);
+    box.hidden = false;
+  }
+
+  function detailDrawer(row, topScore, board) {
+    const wrap = make('div', 'lb-detail');
+    const gap = row.score - topScore;
+    const grid = make('div', 'lb-detail-grid');
+    const meter = (label, val, cls) => {
+      const item = make('div', 'lb-detail-item');
+      const line = make('div', 'lb-detail-line');
+      line.append(make('span', '', label), make('b', '', val === null ? '暂无' : val.toFixed(1)));
+      const track = make('div', 'lb-bar');
+      const fill = make('span', cls);
+      const w = val === null ? 0 : Math.max(0, Math.min(100, val));
+      fill.style.width = w.toFixed(1) + '%';
+      track.append(fill);
+      item.append(line, track);
+      return item;
+    };
+    grid.append(
+      meter('综合得分', row.score, 'lb-bar-own'),
+      meter('公共评分（占 ' + Math.round((1 - board.weight) * 100) + '%）', row.public, 'lb-bar-pub'),
+      meter('你的使用（占 ' + Math.round(board.weight * 100) + '%）', row.own === null ? null : Number(row.own), 'lb-bar-own'),
+    );
+    const meta = make('div', 'lb-detail-meta');
+    meta.append(
+      make('span', 'lb-delta-pill' + (Math.abs(gap) < 0.05 ? ' is-top' : ''),
+        Math.abs(gap) < 0.05 ? '当前榜首 ★' : '距榜首 ' + gap.toFixed(1) + ' 分'),
+      make('span', '', row.available ? '已连接' : '未连接'),
+    );
+    const cmpOn = compareKeys.includes(row.key);
+    const cmpBtn = make('button', 'lb-cmp-btn' + (cmpOn ? ' on' : ''), cmpOn ? '已加入对比' : '加入 A/B 对比');
+    cmpBtn.type = 'button';
+    cmpBtn.addEventListener('click', () => {
+      if (compareKeys.includes(row.key)) compareKeys = compareKeys.filter(k => k !== row.key);
+      else {
+        compareKeys = [...compareKeys.slice(-1), row.key];
+      }
+      paint(false);
+    });
+    meta.append(cmpBtn);
+    wrap.append(grid, meta);
+    wrap.addEventListener('click', e => e.stopPropagation());   // the row opens and closes on its own line, not in here
+    return wrap;
+  }
+
+  function rowNode(row, board, i, topScore) {
+    const isExpanded = expandedKey === row.key;
+    const isCompared = compareKeys.includes(row.key);
+    const li = make('li', 'lb-row' + (row.available ? '' : ' off') + (i < 3 ? ' top top-' + (i + 1) : '') + (isExpanded ? ' is-open' : '') + (isCompared ? ' is-cmp' : ''));
     li.dataset.key = row.key;
     li.style.setProperty('--i', String(i));
+    li.setAttribute('role', 'button');
+    li.setAttribute('tabindex', '0');
+    li.setAttribute('aria-expanded', String(isExpanded));
     const pub = (1 - board.weight) * row.public, own = row.own === null ? 0 : board.weight * row.own;
     const who = make('div', 'lb-who');
     who.append(make('b', 'lb-model', row.label), make('span', 'lb-maker', row.name + (row.available ? '' : ' · 没连上')));
@@ -94,25 +188,51 @@
     b.style.setProperty('--w', own.toFixed(1) + '%');
     bar.append(a, b);
     bar.title = '公共评分 ' + row.public + ' 分' + (row.own === null ? '' : '，你的使用 ' + row.own + ' 分') + '，合计 ' + row.score;
-    li.append(make('span', 'lb-rank', String(row.rank)), who, effortChip(row), bar, make('span', 'lb-score', String(Math.round(row.score))));
+    li.append(make('span', 'lb-rank', String(i + 1)), who, effortChip(row), bar, make('span', 'lb-score', String(Math.round(row.score))));
+    if (isExpanded) li.append(detailDrawer(row, topScore, board));
+    const toggle = () => {
+      expandedKey = expandedKey === row.key ? '' : row.key;
+      paint(false);
+    };
+    li.addEventListener('click', toggle);
+    li.addEventListener('keydown', e => {
+      if (e.target === li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); }
+    });
     return li;
+  }
+
+  // painting makes every button and row anew: the one the keyboard was on gets the focus back
+  function heldFocus() {
+    const on = document.activeElement;
+    const seg = on.closest('.lb-seg'), row = on.closest('.lb-row');
+    const find = seg ? '.' + seg.classList[1] + ' [data-id="' + CSS.escape(on.dataset.id) + '"]'
+      : row ? '.lb-row[data-key="' + CSS.escape(row.dataset.key) + '"]' + (on === row ? '' : ' .lb-cmp-btn') : '';
+    return () => { if (find) root.querySelector(find)?.focus({ preventScroll: true }); };
   }
 
   function paint(animate = true) {
     if (!root || !data) return;
     const board = data.boards[role + '/' + kind];
-    if (!board) return;
     const list = root.querySelector('.lb-list');
+    const again = heldFocus();
     // FLIP: where each row was, so it can slide to its new place
     const before = new Map([...list.children].map(n => [n.dataset.key, n.getBoundingClientRect().top]));
+    const own = board.rows.some(r => r.own !== null);
+    if (!own) sortBy = 'score';
     root.querySelector('.lb-roles').replaceWith(segments('lb-roles', data.roles, role, id => { role = id; paint(); }));
     root.querySelector('.lb-kinds').replaceWith(segments('lb-kinds small', [{ id: '', word: '全部类别' }, ...data.kinds], kind, id => { kind = id; paint(); }));
+    root.querySelector('.lb-sorts').replaceWith(segments('lb-sorts small', SORTS, sortBy, id => { sortBy = id; paint(); }));
+    root.querySelector('.lb-sorts').hidden = !own;
     root.querySelector('.lb-ring').replaceWith(ring(board.weight, data.cap));
     root.querySelector('.lb-note').textContent = board.changes
       ? '这一栏你改过 ' + Math.round(board.changes) + ' 次模型或强度，排名里你的使用占 ' + Math.round(board.weight * 100) + '%。'
       : '你还没在这类任务上改过模型或强度，现在全按公共评分排；在大纲里改派或用 /model /effort，这里就跟着你变。';
-    const rows = board.rows.map((r, i) => rowNode(r, board, i));
+    const sorted = [...board.rows].sort((a, b) => b[sortBy] - a[sortBy] || a.rank - b.rank);
+    const topScore = Math.max(...board.rows.map(r => r.score));
+    renderCompare(sorted);
+    const rows = sorted.map((r, i) => rowNode(r, board, i, topScore));
     list.replaceChildren(...rows);
+    again();
     const moving = animate && !calm();
     for (const n of rows) {
       const was = before.get(n.dataset.key);
@@ -154,11 +274,15 @@
     x.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-x"/></svg>';
     x.addEventListener('click', close);
     head.append(titles, make('div', 'lb-ring'), x);
+    const controls = make('div', 'lb-controls');
+    controls.append(make('div', 'lb-kinds'), make('div', 'lb-sorts'));
     const legend = make('div', 'lb-legend');
     legend.append(make('span', 'lb-key pub', '公共评分'), make('span', 'lb-key own', '你的使用'), make('span', 'lb-note muted'));
+    const compare = make('div', 'lb-compare');
+    compare.hidden = true;
     const cols = make('div', 'lb-cols');
     cols.append(make('span', '', '#'), make('span', '', '模型'), make('span', '', '思考强度'), make('span', '', '公共评分 + 你的使用'), make('span', 'lb-col-score', '总分'));
-    panel.append(head, make('div', 'lb-roles'), make('div', 'lb-kinds'), legend, cols, make('ol', 'lb-list'));
+    panel.append(head, make('div', 'lb-roles'), controls, legend, compare, cols, make('ol', 'lb-list'));
     root.append(make('div', 'lb-scrim'), panel);
     root.querySelector('.lb-scrim').addEventListener('click', close);
     root.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
@@ -178,7 +302,8 @@
     }
     root.hidden = false;
     from?.setAttribute('aria-expanded', 'true');
-    requestAnimationFrame(() => root.classList.add('open'));
+    void root.offsetWidth;
+    root.classList.add('open');
     try { data = await api.modelLeaderboard(); } catch { data = null; }
     if (!data) {
       root.querySelector('.lb-list').replaceChildren(make('li', 'lb-empty muted', '排行榜还没准备好，稍后再打开看看。'));

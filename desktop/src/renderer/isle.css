@@ -6,8 +6,9 @@
   --isle-bg: #1f1c19; --isle-fg: #f4efe7; --isle-dim: rgba(244, 239, 231, .58); --isle-line: rgba(255, 255, 255, .1);
   position: absolute; left: 50%; top: 50%; translate: -50% -50%; z-index: 30;
   display: flex; align-items: center; gap: 2px; height: 32px; max-width: min(560px, calc(100vw - 420px)); padding: 0 4px;
-  border-radius: var(--r-pill); background: var(--isle-bg); color: var(--isle-fg);
-  box-shadow: 0 10px 28px -12px rgba(30, 20, 10, .5), inset 0 1px 0 rgba(255, 255, 255, .07);
+  border-radius: var(--r-pill); background: linear-gradient(180deg, rgba(40, 36, 32, .88), rgba(26, 23, 20, .92));
+  color: var(--isle-fg); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  box-shadow: var(--shadow-2), 0 12px 30px -14px rgba(30, 20, 10, .55), inset 0 1px 0 rgba(255, 242, 214, .14), inset 0 0 0 1px rgba(255, 242, 214, .06);
   font-size: var(--fs-xs);
   /* spring k=260 c=24 m=1 (愚公 motion-presets「enter」区间), sampled; about 3% overshoot, settles in ~0.5s */
   --isle-spring: linear(0, 0.011, 0.042, 0.087, 0.142, 0.205, 0.272, 0.34, 0.409, 0.477, 0.542, 0.603, 0.66, 0.713, 0.761, 0.804, 0.843, 0.877,
@@ -18,7 +19,9 @@
   --isle-shut: inset(4px calc((100% - var(--isle-w, 280px)) / 2) calc(100% - 36px) calc((100% - var(--isle-w, 280px)) / 2) round 16px);
 }
 @media (prefers-color-scheme: dark) {
-  .isle { --isle-bg: #0d0c0b; box-shadow: 0 10px 28px -12px #000, inset 0 0 0 1px rgba(255, 255, 255, .08); }
+  .isle { --isle-bg: #0d0c0b;
+    background: linear-gradient(180deg, rgba(22, 28, 42, .88), rgba(11, 13, 20, .94));
+    box-shadow: var(--shadow-3), inset 0 1px 0 rgba(212, 176, 106, .18), inset 0 0 0 1px rgba(212, 176, 106, .12); }
 }
 .isle[hidden] { display: none; }
 
@@ -32,8 +35,10 @@
   box-shadow: 0 0 0 0 rgba(121, 208, 176, .6); }
 .isle > .chip.working { cursor: pointer; }
 .isle > .chip.working:hover, .isle .status-chip:hover { background: rgba(255, 255, 255, .07); }
+.isle > .chip.working:active, .isle .attention-wrap > .chip.attention:active {
+  scale: .94; transition-duration: var(--motion-press); transition-timing-function: var(--ease-spring); }
 .isle .attention-wrap { position: static; }
-.isle .attention-wrap > .chip.attention { background: var(--accent); color: #fff; font-weight: 600; }
+.isle .attention-wrap > .chip.attention { background: var(--accent); color: var(--accent-text); font-weight: 600; }
 .isle .attention-wrap > .chip.attention:hover { background: var(--accent-2); }
 .isle .attention-wrap > .chip.attention.all-seen { background: rgba(255, 255, 255, .12); color: var(--isle-fg); }
 .isle .chip.attention[hidden] { display: none; }
@@ -61,20 +66,31 @@
 /* opened: the list grows out of the capsule, in the same ink */
 .isle .attention-pop {
   position: absolute; top: -4px; left: 50%; right: auto; translate: -50% 0; z-index: 40; width: 520px; max-width: calc(100vw - 48px);
-  padding: 46px 16px 12px; gap: 6px; border: 0; border-radius: calc(var(--r-m) * 1.5); background: var(--isle-bg); color: var(--isle-fg); clip-path: inset(0 round 24px);
-  box-shadow: 0 24px 60px -18px rgba(20, 12, 5, .55), inset 0 1px 0 rgba(255, 255, 255, .07); }
+  padding: 46px 16px 12px; gap: 6px; border: 0; border-radius: calc(var(--r-m) * 1.5);
+  background: linear-gradient(180deg, rgba(34, 30, 27, .94), rgba(22, 19, 17, .96));
+  color: var(--isle-fg); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  clip-path: inset(0 round 24px);
+  box-shadow: var(--shadow-3), 0 24px 60px -18px rgba(20, 12, 5, .58), inset 0 1px 0 rgba(255, 242, 214, .12), inset 0 0 0 1px rgba(255, 242, 214, .06); }
+@media (prefers-color-scheme: dark) {
+  .isle .attention-pop {
+    background: linear-gradient(180deg, rgba(20, 26, 40, .94), rgba(11, 14, 22, .97));
+    box-shadow: var(--shadow-3), inset 0 1px 0 rgba(212, 176, 106, .16), inset 0 0 0 1px rgba(212, 176, 106, .1); }
+}
 .isle .attention-head { padding: 0 10px; }
 .isle .attention-head .tag { color: #fff; font-size: var(--fs-m); font-weight: 600; }
 .isle .attention-head .note { color: var(--isle-dim); }
 .isle .attention-list { max-height: 360px; gap: 2px; }
 .isle .attention-item, .isle .attention-item.accepting, .isle .attention-item.failed, .isle .attention-item.finished {
-  padding: 9px 10px 9px 30px; position: relative; border: 0; border-radius: var(--r-s); background: transparent; color: var(--isle-fg); box-shadow: none; }
+  padding: 9px 10px 9px 30px; position: relative; border: 0; border-radius: var(--r-s); background: transparent; color: var(--isle-fg); box-shadow: none;
+  transition: background-color var(--motion-fast) var(--ease), translate var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease); }
 .isle .attention-item::before { content: ''; position: absolute; left: 11px; top: 14px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .isle .attention-item.failed::before { background: #ff9a76; }
 .isle .attention-item.finished::before { background: #79d0b0; }
 .isle .attention-item.accepting::before { background: #8fb0d6; }
 .isle .attention-item.seen::before { background: rgba(255, 255, 255, .3); }
-.isle .attention-item:hover { background: rgba(255, 255, 255, .07); border: 0; box-shadow: none; }
+.isle .attention-item:hover { background: rgba(255, 255, 255, .08); border: 0; translate: 2px 0;
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--gold) 75%, transparent); }
+.isle .attention-item:active { scale: .985; transition-duration: var(--motion-press); transition-timing-function: var(--ease-spring); }
 .isle .attention-item.seen { opacity: .75; background: transparent; }
 .isle .attention-title { color: #fff; font-weight: 600; }
 .isle .attention-meta, .isle .attention-seen { color: var(--isle-dim); }
@@ -86,8 +102,11 @@
 .isle-working { display: grid; gap: 2px; }
 .isle-working[hidden] { display: none; }
 .isle-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-s); background: transparent;
-  color: var(--isle-fg); font: inherit; text-align: left; cursor: pointer; }
-.isle-row:hover { background: rgba(255, 255, 255, .07); }
+  color: var(--isle-fg); font: inherit; text-align: left; cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease), translate var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease-spring), box-shadow var(--motion-fast) var(--ease); }
+.isle-row:hover { background: rgba(255, 255, 255, .08); translate: 2px 0;
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--gold) 75%, transparent); }
+.isle-row:active { scale: .985; transition-duration: var(--motion-press); transition-timing-function: var(--ease-spring); }
 .isle-row-dot { flex: none; width: 8px; height: 8px; margin-left: 1px; border-radius: 50%; background: #79d0b0; }
 .isle-row.k-stopping .isle-row-dot { background: #e6c27a; }
 .isle-row.k-ask .isle-row-dot { background: var(--accent); }
@@ -95,7 +114,7 @@
 .isle-row.k-todo .isle-row-dot, .isle-row.k-idle .isle-row-dot { background: rgba(255, 255, 255, .28); }
 .isle-row-tail { flex: none; margin-left: auto; padding: 0 8px; border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 20px;
   color: var(--isle-dim); background: rgba(255, 255, 255, .07); }
-.isle-row.k-ask .isle-row-tail { color: #fff; background: color-mix(in srgb, var(--accent) 70%, transparent); }
+.isle-row.k-ask .isle-row-tail { color: var(--accent-text); background: var(--accent); }
 .isle-row.here .isle-row-words b::after { content: '当前'; margin-left: 8px; padding: 0 6px; border-radius: var(--r-pill); font-size: var(--fs-2xs);
   font-weight: 500; vertical-align: 1px; color: var(--isle-dim); box-shadow: inset 0 0 0 1px var(--isle-line); }
 .isle-row-words b { display: block; }
@@ -109,6 +128,7 @@
 @media (prefers-reduced-motion: no-preference) {
   .isle { transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
   .isle > .chip.working::before, .isle-row.k-work .isle-row-dot { animation: isle-ping var(--motion-tide) var(--ease-flow) infinite; }
+  .isle .attention-wrap > .chip.attention:not(.all-seen) { animation: isle-ask-glow var(--motion-tide) var(--ease-flow) infinite; }
   .isle.flaring .isle-pulse { animation: isle-pulse 1.4s var(--ease-out) infinite; }
   /* opening (愚公 Motion 模块：入场用弹簧，刚度 260、阻尼 24，允许一次轻微过冲；只动 transform、透明度和裁剪，不动宽高):
      the ink shape grows out of the capsule's exact outline (clip-path, paint only), the whole sheet settles with a small spring
@@ -136,6 +156,7 @@
   .isle .attention-pop[hidden] { opacity: 0; translate: -50% 0; }
 }
 @keyframes isle-ping { 0% { box-shadow: 0 0 0 0 rgba(121, 208, 176, .55); } 70%, 100% { box-shadow: 0 0 0 6px rgba(121, 208, 176, 0); } }
+@keyframes isle-ask-glow { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 42%, transparent); } 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent); } }
 @keyframes isle-pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 154, 118, .7); } 100% { box-shadow: 0 0 0 9px rgba(255, 154, 118, 0); } }
 @keyframes isle-flare { from { opacity: 0; clip-path: inset(0 100% 0 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
 @keyframes isle-row-in { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }

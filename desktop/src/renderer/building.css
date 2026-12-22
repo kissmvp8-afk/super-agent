@@ -5,7 +5,7 @@
 .bd-view { position: relative; overflow: hidden; border-radius: var(--r-m); width: 100%;
   border: 1px solid color-mix(in srgb, var(--line, #e6e1d8) 85%, transparent);
   background: color-mix(in srgb, var(--soft, #f1ebe2) 70%, var(--bg, #f7f5f0));
-  box-shadow: var(--rim, inset 0 1px 0 rgba(255, 255, 255, .45));
+  box-shadow: var(--rim, inset 0 1px 0 rgba(255, 255, 255, .45)), var(--shadow-2, 0 6px 20px rgba(28, 34, 48, .07));
   transition: height var(--motion-slow, 400ms) var(--ease, ease); }
 .bd-view.instant, .bd.instant { transition: none; }
 .bd { position: absolute; left: 0; top: 0; width: 868px; transform-origin: 0 0; transition: transform var(--motion-slow, 400ms) var(--ease, ease); }
@@ -16,7 +16,7 @@
   transition: border-color var(--motion-base, 280ms) var(--ease, ease), box-shadow var(--motion-base, 280ms) var(--ease, ease); }
 .bd-room:hover { border-color: color-mix(in srgb, var(--accent, #b5583a) 38%, var(--line, #e6e1d8)); box-shadow: 0 4px 12px rgba(60, 45, 30, .08); }
 .bd-room.picked { border-color: var(--accent, #b5583a); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #b5583a) 16%, transparent), 0 4px 12px rgba(60, 45, 30, .08); }
-.bd-room.lit { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wait, #a77a2c) 30%, transparent); border-color: var(--wait, #a77a2c); }
+.bd-room.lit { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wait, #a77a2c) 30%, transparent), 0 0 22px -6px color-mix(in srgb, var(--wait, #a77a2c) 35%, transparent); border-color: var(--wait, #a77a2c); }
 .bd-lobby-desks { position: absolute; box-sizing: border-box; }
 .bd-lobby, .bd-experts, .bd-meeting { cursor: default; }
 .zoomable .bd-lobby, .zoomable .bd-experts { cursor: pointer; }
@@ -229,5 +229,9 @@
 @media (prefers-color-scheme: dark) {
   .bd-deco { filter: brightness(.82) drop-shadow(2px 3px 0 rgba(0, 0, 0, .3)); }
   .bd-slab::before, .bd-slab::after { filter: brightness(.85); }
-  .bd-room, .bd-experts { box-shadow: 0 5px 0 var(--wall-low), 0 12px 18px -6px rgba(0, 0, 0, .5); }
+  .bd-room, .bd-experts { box-shadow: 0 5px 0 var(--wall-low), 0 12px 18px -6px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 245, 230, .06); }
+  .bd-room[data-state="working"] { box-shadow: 0 5px 0 var(--wall-low), 0 0 24px -8px color-mix(in srgb, var(--wait, #d6aa5c) 38%, transparent), inset 0 1px 0 rgba(255, 235, 190, .12); }
+}
+@media (hover: hover) {
+  .bd-chip:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--accent, #b5583a) 35%, var(--line, #e6e1d8)); }
 }

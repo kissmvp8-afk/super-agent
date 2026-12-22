@@ -136,7 +136,7 @@
   @keyframes wb-detail-in { from { opacity: 0; transform: translateY(4px) scale(.98); } }
 }
 /* 点开节点的详情：贴在节点旁边，跟着窗口不跟着缩放 */
-.wb-detail { position: absolute; z-index: 8; width: 300px; max-height: 70%; overflow: auto; padding: 12px 14px; border-radius: var(--r-l, 14px);
+.wb-detail { position: absolute; z-index: 8; width: 300px; max-width: calc(100% - 24px); max-height: 70%; overflow: auto; padding: 12px 14px; border-radius: var(--r-l, 14px);
   background: var(--panel); color: var(--text); box-shadow: var(--rim, none), var(--shadow-3, 0 8px 30px rgba(0,0,0,.18)); cursor: default; }
 .wb-detail-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .wb-detail-head b { flex: 1; min-width: 0; font-family: var(--serif, inherit); font-size: var(--fs-s); }
@@ -401,7 +401,8 @@
 .wb-track i.wait, .wb-track i.stuck { background: var(--accent); }
 .wb-track i.lane { box-shadow: inset 0 -4px 0 color-mix(in srgb, var(--accent) 55%, transparent); }
 .wb-track-on { font-size: var(--fs-m); }
-.wb-map.lv-far .wb-node.k-floor .wb-node-swarm, .wb-map.lv-far .wb-node.k-floor .wb-node-team { display: none; }dia (prefers-reduced-motion: no-preference) {
+.wb-map.lv-far .wb-node.k-floor .wb-node-swarm, .wb-map.lv-far .wb-node.k-floor .wb-node-team { display: none; }
+@media (prefers-reduced-motion: no-preference) {
   .wb-tally-bar::after { transition: transform var(--motion-slow, .4s) var(--ease-out, ease-out); }
   .wb-map.is-lanes .wb-node.k-leaf.c-now.doing .wb-node-dot { animation: wb-breathe var(--motion-tide) var(--ease-flow) infinite; }
   @keyframes wb-breathe { 50% { transform: scale(1.35); opacity: .6; } }

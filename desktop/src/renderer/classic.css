@@ -33,7 +33,7 @@
 .project-row.has-route .project-open { padding-left: 30px; }
 .project-row.has-route .project-open::after {
   content: counter(proj, upper-roman); position: absolute; left: 4px; top: 10px; width: 22px; text-align: center;
-  font: 400 var(--fs-s)/1.4 var(--font-serif); letter-spacing: .04em; color: var(--gold);
+  font: 400 var(--fs-s)/1.4 var(--font-serif); letter-spacing: .04em; color: color-mix(in srgb, var(--gold) 70%, var(--text));
 }
 .project-name { font-family: var(--font-serif); font-weight: 600; font-size: var(--fs-m); letter-spacing: .02em; }
 .project-row.on .project-open { background: var(--panel); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 40%, var(--line)); }
@@ -55,7 +55,7 @@
 /* ---- the stage: a centred title page for the floor being looked at -------------------------------------------- */
 .stage-head { position: relative; flex-direction: column; justify-content: center; gap: 4px; padding: 20px 120px 24px; text-align: center; }
 .stage-head .stage-who { width: auto; height: auto; padding: 0; border-radius: 0; background: none; box-shadow: none;
-  font: 500 var(--fs-xs)/1 var(--font-serif); letter-spacing: .5em; text-indent: .5em; color: var(--gold); }
+  font: 500 var(--fs-xs)/1 var(--font-serif); letter-spacing: .5em; text-indent: .5em; color: color-mix(in srgb, var(--gold) 70%, var(--text)); }
 .stage-head h2 { font-family: var(--font-serif); font-size: var(--fs-hero); font-weight: 700; line-height: 1.25; letter-spacing: .16em; text-indent: .16em; }
 .stage-head .stage-sub { max-width: 100%; font-family: var(--font-serif); letter-spacing: .06em; }
 /* in the side panel (2026-12-16) the chat room is the page's title; the panel's head is a quieter one: a small Song title, its line
@@ -78,21 +78,21 @@ main.staged > .stage .stage-head::after { --ornament-w: 44%; width: 44%; }
 
 /* what is being tested: an inscription under the title, not a box */
 .lab-claim { flex-direction: column; align-items: center; gap: 4px; padding: 4px 16px 12px; border-left: 0; background: none; box-shadow: none; text-align: center; }
-.lab-claim .k { font-family: var(--font-serif); letter-spacing: .45em; text-indent: .45em; color: var(--gold); }
+.lab-claim .k { font-family: var(--font-serif); letter-spacing: .45em; text-indent: .45em; color: color-mix(in srgb, var(--gold) 70%, var(--text)); }
 .lab-claim .v { max-width: 100%; font: 500 var(--fs-l)/1.5 var(--font-serif); letter-spacing: .04em; color: var(--text); }
 .lab-claim .goal { margin-left: 0; }
 
 /* experiment lines and rounds: thin frames, big Song numerals */
-.lab-line { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
-.lab-line.on { box-shadow: inset 0 0 0 1px var(--gold), 0 0 0 3px color-mix(in srgb, var(--gold) 16%, transparent), var(--shadow-2); }
+.lab-line { background: var(--panel); box-shadow: var(--rim), inset 0 0 0 1px var(--line), var(--shadow-1); }
+.lab-line.on { box-shadow: var(--rim), inset 0 0 0 1px var(--gold), 0 0 0 3px color-mix(in srgb, var(--gold) 16%, transparent), var(--shadow-2); }
 .lab-line b, .lab-rec b { font-family: var(--font-serif); font-weight: 600; }
 .lab-line .best { font: 600 var(--fs-hero)/1 var(--font-serif); letter-spacing: 0; }
-.lab-rec { text-align: center; box-shadow: inset 0 0 0 1px var(--line); }
+.lab-rec { text-align: center; box-shadow: var(--rim), inset 0 0 0 1px var(--line), var(--shadow-1); }
 .lab-rec .h { justify-content: center; gap: 8px; letter-spacing: .06em; }
 .lab-rec .r { font: 600 var(--fs-hero)/1.2 var(--font-serif); }
-.lab-rec.best { box-shadow: inset 0 0 0 1px var(--gold); border-top-color: var(--gold); }
-.lab-ask { outline: 1px solid color-mix(in srgb, var(--gold) 45%, transparent); outline-offset: 3px; box-shadow: inset 0 0 0 1px var(--gold), var(--shadow-3); }
-.lab-ask .opt.rec { box-shadow: inset 0 0 0 1px var(--gold); }
+.lab-rec.best { box-shadow: var(--rim), inset 0 0 0 1px var(--gold), var(--shadow-2); border-top-color: var(--gold); }
+.lab-ask { outline: 1px solid color-mix(in srgb, var(--gold) 45%, transparent); outline-offset: 3px; box-shadow: var(--rim), inset 0 0 0 1px var(--gold), var(--shadow-3); }
+.lab-ask .opt.rec { box-shadow: var(--rim), inset 0 0 0 1px var(--gold); }
 
 /* ---- the chat room: its name centred over the faces of who is in it ------------------------------------------- */
 .room-head.floor-nav { position: relative; flex-direction: column; align-items: center; gap: 6px; height: auto; padding: 8px 0 14px; }
@@ -173,7 +173,7 @@ main.staged > .stage .stage-head::after { --ornament-w: 44%; width: 44%; }
 .wb-av.r-checker { background: color-mix(in srgb, var(--ok) 70%, var(--ink-soft)); }
 .wb-av.st-doing { box-shadow: 0 0 0 1px var(--panel), 0 0 0 2px color-mix(in srgb, var(--swarm) 70%, transparent); }
 /* 细节数、模型名：同一种金字细框，不铺底 */
-.wb-node-facts { border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent); background: none; color: color-mix(in srgb, var(--gold) 80%, var(--muted)); }
+.wb-node-facts { border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent); background: none; color: color-mix(in srgb, var(--gold) 70%, var(--text)); }
 /* 正在做的条目：只留左边一道细线和极浅的底 */
 .wb-map.is-columns .wb-node.k-leaf.doing { background: color-mix(in srgb, var(--wait) 5%, transparent); }
 .wb-map.is-columns .wb-node.k-leaf.wait, .wb-map.is-columns .wb-node.k-leaf.stuck { background: color-mix(in srgb, var(--accent) 5%, transparent); }

@@ -8,8 +8,8 @@
 .home.sky-home { max-width: none; padding: 0; overflow-y: auto; overflow-x: hidden; }
 .home.sky-home > .home-hero { padding: 0; display: block; text-align: left; flex: 1 0 auto; }
 .home.sky-home > .assistant-thread, .home.sky-home > .home-bottom { width: min(760px, calc(100% - 48px)); margin-inline: auto; }
-.home.sky-home > .home-bottom { position: sticky; bottom: 0; z-index: 6; padding: 14px 0 18px;
-  background: linear-gradient(to bottom, transparent, var(--bg) 34%); }
+.home.sky-home > .home-bottom { position: sticky; bottom: 0; z-index: 6; padding: 18px 0 20px;
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg) 82%, transparent) 30%, var(--bg) 62%); }
 .home.sky-home.talking { overflow: hidden; }
 .home.sky-home.talking > .home-hero { display: none; }   /* the conversation takes the page */
 
@@ -223,30 +223,46 @@
 .hs-head { position: absolute; z-index: 7; left: clamp(24px, 4vw, 48px); top: clamp(22px, 4vh, 40px); max-width: min(40em, 66%); pointer-events: none; }
 .hs-when { font-size: var(--fs-s); color: var(--hs-ink-soft); letter-spacing: .5px; }
 .hs .hs-title { margin: 8px 0 8px; font-family: var(--font-serif); font-weight: 700; font-size: var(--fs-hero); line-height: 1.3;
-  letter-spacing: .5px; color: var(--hs-ink); text-wrap: balance; text-shadow: 0 1px 18px color-mix(in srgb, var(--hs-sky-2) 70%, transparent); }
+  letter-spacing: .08em; color: var(--hs-ink); text-wrap: balance; text-shadow: 0 2px 22px color-mix(in srgb, var(--hs-sky-2) 78%, transparent); }
 .hs .hs-sub { margin: 0; font-size: var(--fs-m); line-height: 1.7; color: var(--hs-ink-soft); }
 .hs-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; pointer-events: auto; }
 .hs-tools:empty { display: none; }
 .hs-tools .city-host { width: auto; margin: 0; }
 .hs-tools .city-mini-stage { display: contents; }
 .hs-tools .city-mini, .hs-tools .city-street { display: none !important; }
-.hs-tools :is(.city-preview, .idea-pill, .home-nudge) { margin: 0; border: 1px solid color-mix(in srgb, #fff 45%, transparent); border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--panel) 62%, transparent); backdrop-filter: saturate(140%) blur(12px); color: var(--text);
-  padding: 6px 13px; font-size: var(--fs-xs); box-shadow: 0 4px 16px -6px rgba(0, 0, 0, .25); }
+.hs-tools :is(.city-preview, .idea-pill, .home-nudge) { margin: 0; border: 1px solid color-mix(in srgb, #fff 48%, transparent); border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--panel) 68%, transparent); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); color: var(--text);
+  padding: 6px 14px; font-size: var(--fs-xs); box-shadow: var(--rim), 0 6px 18px -8px rgba(0, 0, 0, .28);
+  transition: translate var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease); }
+.hs-tools :is(.city-preview, .idea-pill, .home-nudge):hover { translate: 0 -1px;
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  border-color: color-mix(in srgb, var(--gold) 55%, transparent);
+  box-shadow: var(--rim), var(--shadow-2); }
 .hs-tools .city-preview { position: static; inset: auto; width: auto; height: auto; display: inline-flex; align-items: center; }
 .hs-tools .city-preview .city-caption { position: static; font-size: var(--fs-xs); color: inherit; }
 
 /* ---- the table: the deck of what waits for you -------------------------------------------------------------------- */
 .hs-table { display: grid; grid-template-columns: minmax(0, 1fr);
-  padding: 18px clamp(24px, 4vw, 48px) 26px; position: relative; z-index: 7; margin: -18px clamp(8px, 1.5vw, 20px) 0; border-radius: var(--r-m) var(--r-m) 0 0;
-  /* the table the cards lie on: a warm surface with a faint weave and a lip of light along its edge */
+  padding: 20px clamp(24px, 4vw, 48px) 28px; position: relative; z-index: 7; margin: -18px clamp(8px, 1.5vw, 20px) 0; border-radius: var(--r-m) var(--r-m) 0 0;
+  /* the table the cards lie on: a warm surface with a faint weave, soft brass corner warmth, and a lip of light along its edge */
   background:
-    radial-gradient(120% 90% at 30% 0%, color-mix(in srgb, var(--panel) 70%, transparent), transparent 70%),
+    radial-gradient(90% 80% at 12% 0%, color-mix(in srgb, var(--gold) 8%, transparent), transparent 62%),
+    radial-gradient(120% 90% at 30% 0%, color-mix(in srgb, var(--panel) 72%, transparent), transparent 70%),
     repeating-linear-gradient(90deg, color-mix(in srgb, var(--text) 2.2%, transparent) 0 1px, transparent 1px 5px),
     repeating-linear-gradient(0deg, color-mix(in srgb, var(--text) 1.6%, transparent) 0 1px, transparent 1px 5px),
     color-mix(in srgb, var(--soft) 70%, var(--bg));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 60%, transparent), 0 -18px 40px -24px rgba(40, 30, 20, .35); }
-@media (prefers-color-scheme: dark) { .hs-table { box-shadow: inset 0 1px 0 rgba(255, 240, 220, .08), 0 -18px 40px -20px rgba(0, 0, 0, .6); } }
+  box-shadow: var(--rim), inset 0 1px 0 color-mix(in srgb, #fff 60%, transparent), 0 -18px 40px -24px rgba(40, 30, 20, .35); }
+@media (prefers-color-scheme: dark) {
+  .hs-table {
+    background:
+      radial-gradient(80% 70% at 88% 0%, color-mix(in srgb, var(--gold) 9%, transparent), transparent 60%),
+      radial-gradient(120% 90% at 30% 0%, color-mix(in srgb, var(--panel) 76%, transparent), transparent 70%),
+      repeating-linear-gradient(90deg, color-mix(in srgb, var(--text) 2%, transparent) 0 1px, transparent 1px 5px),
+      repeating-linear-gradient(0deg, color-mix(in srgb, var(--text) 1.4%, transparent) 0 1px, transparent 1px 5px),
+      color-mix(in srgb, var(--soft) 72%, var(--bg));
+    box-shadow: inset 0 1px 0 rgba(212, 176, 106, .16), 0 -18px 40px -20px rgba(0, 0, 0, .6);
+  }
+}
 .hs-zone-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
 .hs-zone-head h2 { margin: 0; font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 700; letter-spacing: .5px; }
 .hs-count { color: var(--muted); font-size: var(--fs-s); font-variant-numeric: tabular-nums; }

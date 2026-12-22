@@ -11,11 +11,11 @@
 .city-street .city-board { width:42px; height:36px; }
 .city-street .city-flag { width:32px; height:32px; }
 .city-sprite:focus-visible { outline:2px solid var(--accent); }
-.city-flag span { position:absolute; left:29%; right:17%; top:24%; font:bold 10px/1.1 system-ui; color:#fff7dd; }
+.city-flag span { position:absolute; left:29%; right:17%; top:24%; font:bold var(--fs-2xs)/1.1 system-ui; color:#fff7dd; }
 .city-mini-stage .city-sprite { width:22px; height:22px; }
 .city-mini-stage .city-cleaner,.city-mini-stage .city-board { width:26px; }
-.city-mini-stage .city-flag span { font-size:8px; }
-.city-card { margin:4px 0 14px; padding:12px 14px; border:1px solid var(--line); border-radius:var(--r-m); background:var(--soft,var(--panel)); }
+.city-mini-stage .city-flag span { font-size:var(--fs-2xs); }
+.city-card { margin:4px 0 14px; padding:12px 14px; border:1px solid var(--line); border-radius:var(--r-m); background:var(--soft,var(--panel)); box-shadow:var(--rim,none),var(--shadow-1,none); }
 .city-card-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .city-card h3,.city-card h4 { margin:0; font-weight:550; }
 .city-card h4 { font-size:var(--fs-s); margin:8px 0 2px; }
@@ -37,12 +37,13 @@
 .city-mini { width: 100%; height: 118px; }
 .city-caption { font: var(--fs-s)/1.55 var(--font-sans, system-ui); padding: 4px; }
 .city-dialog { box-sizing: border-box; position: fixed; inset: 0; margin: auto; padding: 16px 22px 20px; width: min(620px, calc(100% - 28px)); max-height: 86dvh;
-  border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel, var(--bg)); color: var(--text);
+  border: 1px solid var(--line); border-radius: var(--r-m); background: var(--glass-strong, var(--panel, var(--bg)));
+  backdrop-filter: var(--blur, blur(14px)); -webkit-backdrop-filter: var(--blur, blur(14px)); color: var(--text);
   box-shadow: var(--rim, inset 0 1px 0 rgba(255,255,255,.5)), var(--shadow-3); overflow: auto; overscroll-behavior: contain; }
 .idea-box p { white-space: pre-line; overflow-wrap: anywhere; }
 .idea-box button { margin-inline-end: 8px; }
 .idea-box > div > button { display: block; text-align: start; }
-.city-dialog::backdrop { background: rgba(42,38,34,.32); }
+.city-dialog::backdrop { background: rgba(20, 24, 34, .34); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
 .city-dialog[open] { animation: city-arrive var(--motion-base, 280ms) var(--ease-out, ease-out); }
 @keyframes city-arrive { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
 .city-bar,.city-pages { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -78,7 +79,7 @@
 }
 
 /* 公告栏每栋楼一块，分界清楚 */
-.city-card .city-group { margin-top: 12px; padding: 4px 14px 2px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-m); }
+.city-card .city-group { margin-top: 12px; padding: 4px 14px 2px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: var(--rim, none), var(--shadow-1, none); }
 .city-card .city-group h4 { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 4px; font-size: var(--fs-s); }
 .city-card .city-group h4 em { font-style: normal; font-size: var(--fs-2xs); font-weight: 500; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 1px 8px; }
 .city-card .city-group .city-entry:first-of-type { border-top: 0; }
@@ -187,9 +188,10 @@
 .ofloors .hhead { color: var(--muted); font-size: var(--fs-s); padding: 6px 0 4px; }
 .ofloors .hhead span { color: var(--off); font-size: var(--fs-xs); margin-left: 6px; }
 .ofloor { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 11px 12px; border: 1px solid var(--line); border-radius: var(--r-m);
-  background: var(--panel); box-shadow: var(--rim, none), var(--shadow-1); transition: scale var(--motion-press) var(--ease), border-color var(--motion-base) var(--ease); }
+  background: var(--panel); box-shadow: var(--rim, none), var(--shadow-1); transition: scale var(--motion-press) var(--ease), border-color var(--motion-base) var(--ease), box-shadow var(--motion-fast) var(--ease); }
+.ofloor:hover { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); box-shadow: var(--rim, none), var(--shadow-2); }
 .ofloor:active { scale: .985; }
-.ofloor.here { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.ofloor.here { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: var(--rim, none), 0 0 0 3px var(--focus), var(--shadow-1); }
 .ofloor .lv { flex: none; width: 34px; height: 34px; border-radius: var(--r-s); display: grid; place-items: center; background: var(--soft); color: var(--ink-soft);
   font: 600 var(--fs-s)/1 var(--font-sans); font-variant-numeric: tabular-nums; }
 .ofloor.here .lv { background: var(--accent); color: var(--accent-text); }
@@ -201,7 +203,9 @@
 .ofloor em.work { color: var(--wait-line); }
 .ofloor em.done { color: var(--ok); }
 .ofloor .chev { width: 14px; height: 14px; color: var(--off); flex: none; }
-.ofloor.whole { background: transparent; box-shadow: none; border-style: dashed; }ofhint { font-size: var(--fs-s); margin: 4px 0 6px; }/* 确认弹层由脚本播放进出，这里关掉原来的过渡 */
+.ofloor.whole { background: transparent; box-shadow: none; border-style: dashed; }
+.ofhint { font-size: var(--fs-s); margin: 4px 0 6px; }
+/* 确认弹层由脚本播放进出，这里关掉原来的过渡 */
 .veil, .veil[hidden], .confirm, .confirm[hidden] { transition: none !important; translate: none !important; }
 .confirm { will-change: transform; backface-visibility: hidden; contain: layout paint; }
 .veil { will-change: opacity; }
