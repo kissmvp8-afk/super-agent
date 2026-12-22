@@ -47,7 +47,7 @@
   const trace = (g, d) => { g.beginPath(); for (const [k, ...n] of d) (k === 'M' ? g.moveTo(...n) : k === 'L' ? g.lineTo(...n) : g.bezierCurveTo(...n)); };
 
   // the paper: x, how far it is unrolled; everything before it is on it
-  function paper(g, plan, art, c, x, { bare = false } = {}) {
+  function paper(g, plan, art, c, x, { bare = false, small = false } = {}) {   // small: too small to read a module's name
     const { W, H, mid } = plan;
     g.lineCap = 'round'; g.lineJoin = 'round';
     g.fillStyle = c.panel; g.fillRect(0, 0, W, H);
@@ -87,7 +87,7 @@
     }
     g.restore();
     g.setLineDash([]); g.globalAlpha = 1;
-    for (const m of plan.marks) { const k = (x - (m.at ?? m.x)) / POP; if (k > 0) mark(g, m, clamp(k), art, c); }
+    for (const m of plan.marks) { if (small && m.kind === 'name') continue; const k = (x - (m.at ?? m.x)) / POP; if (k > 0) mark(g, m, clamp(k), art, c); }
     // whoever works right now carries a lamp at the head of the line
     if (x < plan.x1) {
       const now = plan.ink.filter(n => (n.kind === 'write' || n.kind === 'check') && n.x < x && n.x1 > x);
@@ -205,7 +205,7 @@
     cv.width = w * dpr; cv.height = h * dpr;
     const g = cv.getContext('2d');
     g.setTransform(dpr * scale, 0, 0, dpr * scale, (w - plan.W * scale) / 2 * dpr, (h - plan.H * scale) / 2 * dpr);
-    paper(g, plan, art, c, plan.x1 + 400, { bare: scale < .5 });
+    paper(g, plan, art, c, plan.x1 + 400, { bare: scale < .5, small: scale < .45 });
     const go = el('span', 'scroll-go');
     go.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5Z"/></svg>';
     b.append(cv, go);
