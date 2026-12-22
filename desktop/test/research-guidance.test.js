@@ -136,7 +136,12 @@ test('the real survey entry uses the chosen sources, follows two new gaps, and p
   });
   const marked = (tag, data) => ({ output: '<<<' + tag + '\n' + JSON.stringify(data) + '\n' + tag + '>>>' });
   const { register } = require('../src/floor-actions');
+  const VALUE = { novelty: { score: 4, reason: '只测过受控初态', nearest: [{ ref: '[1]', diff: '没有外部扰动' }] },
+    significance: { score: 4, reason: '制动安全', refs: ['[1]'] }, feasibility: { score: 4, reason: '仿真可做', refs: ['[1]'] },
+    scoop: { score: 4, reason: '没见同类', refs: ['[1]'] }, contribution: '外部扰动下的制动对照', collisionQueries: [] };
+  const CRITIC_VALUE = Object.fromEntries(['novelty', 'significance', 'feasibility', 'scoop'].map(k => [k, { score: 4, reason: '同意' }]));
   const b = register({ dataDir: dir, handle() {}, projectInfo: () => ({ folder }), backend: () => ({ request: async () => [] }),
+    fetcher: async () => ({ ok: false, status: 503, json: async () => ({}) }),
     settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], surveyPapers: 12, notesVault: () => null },
     agents: () => ['codex', 'antigravity', 'claude'].map(id => ({ id })), critic: p => p === 'antigravity' ? 'claude' : 'antigravity',
     secretOf: () => null, notify() {}, send() {}, expertServices: { offline: () => false },
@@ -145,14 +150,14 @@ test('the real survey entry uses the chosen sources, follows two new gaps, and p
         authors.push(provider);
         return marked('SURVEY_PLAN_JSON', rawPlan(['baseline', 'wet surface', 'sensor delay'][searches.length]));
       }
-      if (prompt.includes('FIELD_JSON')) return marked('FIELD_JSON', { landscape: '目前只支持受控初态', done: [], gaps: ['外部扰动待测'],
-        verdict: 'worth', reason: '可以开展限定工况下的验证', suggestion: '',
+      if (prompt.includes('FIELD_JSON')) return marked('FIELD_JSON', { landscape: '目前只支持受控初态', done: [], gaps: ['外部扰动待测 [1]'],
+        verdict: 'worth', reason: '可以开展限定工况下的验证', suggestion: '', value: VALUE,
         method: { question: '怎样区分滑移与控制延迟', hypotheses: [{ claim: '控制延迟影响制动', falsification: '固定初速缩短延迟仍无改善' }],
           evidence: [{ claim: '资料采用受控初态', source: 'https://example.org/p' + searches.length,
             quote: 'Controlled initial conditions were measured.', relation: 'mentions', scope: '受控初态' }], questions: ['湿地面下是否仍成立'] } });
       if (prompt.includes('CRITIQUE_JSON')) {
         reviews.push(provider);
-        return marked('CRITIQUE_JSON', { agree: searches.length === 3, note: searches.length === 3 ? '已核对限定结论' : '需要进一步查证',
+        return marked('CRITIQUE_JSON', { agree: searches.length === 3, value: CRITIC_VALUE, note: searches.length === 3 ? '已核对限定结论' : '需要进一步查证',
           missingQueries: searches.length === 3 ? [] : [['wet surface'], ['sensor delay']][searches.length - 1] });
       }
       throw Error('unexpected model request');
@@ -169,6 +174,8 @@ test('the real survey entry uses the chosen sources, follows two new gaps, and p
   assert.equal(state.field.read, 3);
   assert.equal(state.field.inquiry.history.length, 3);
   assert.match(fs.readFileSync(state.field.file, 'utf8'), /自主查证过程/);
+  assert.equal(state.field.valueGate.pass, true);
+  assert.match(fs.readFileSync(state.field.file, 'utf8'), /选题价值评估/);
   assert.equal(state.field.method.hypotheses.length, 1);
   const [lab] = b.floors.add(folder, [{ template: 'research' }]); b.floors.assign(folder, lab, 'lab');
   b.research.create('lab', folder, '研究刹车');

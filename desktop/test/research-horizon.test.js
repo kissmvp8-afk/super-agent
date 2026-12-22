@@ -171,3 +171,96 @@ test('unchanged checks pass updated=false, shutdown abort skips changed() and pr
   await b.horizon.changed(f.dir, f.floor, { updated: true });
   assert.equal(prompted, 0, 'background horizon sync must never pop an external-write modal dialog');
 });
+
+// 2026-12-22：默认问题、引用追踪、每周更新检索词、被抢先提醒
+test('a survey with no follow-up questions still watches, using the contribution or goal', t => {
+  const f = setup(t);
+  f.service.track(f.dir, f.floor, 'survey', [plan], [old], { questions: [] }, { fallback: '湿地面制动对照' });
+  assert.deepEqual(f.floor.horizon.questions, ['有没有新工作已经做了、或者推翻了：湿地面制动对照']);
+  assert.deepEqual(f.floor.horizon.anchors, [{ title: 'Controlled braking', doi: '10.1234/brake' }]);
+  f.service.track(f.dir, f.floor, 'survey', [plan], [old], { questions: [] });
+  assert.equal(f.floor.horizon.status, 'done');
+});
+
+test('papers citing the key works are found after the last check, ids resolved once', async () => {
+  const { citingPapers, anchorsFrom } = require('../src/research-horizon');
+  const anchors = anchorsFrom([old, { title: 'no doi', link: 'https://example.org/x' }], { novelty: { refs: [{ title: 'Nearest', link: 'https://doi.org/10.1234/near' }] } });
+  assert.deepEqual(anchors.map(a => a.doi), ['10.1234/near', '10.1234/brake']);
+  const urls = [];
+  const fetcher = async url => {
+    urls.push(url);
+    if (url.includes('/works/doi:')) return { ok: true, json: async () => ({ id: 'https://openalex.org/W' + (url.includes('near') ? '1' : '2') }) };
+    return { ok: true, json: async () => ({ results: [{ id: 'https://openalex.org/W9', doi: 'https://doi.org/10.5555/new', title: 'Follow-up', publication_year: 2026,
+      abstract_inverted_index: { Wet: [0], braking: [1] } }] }) };
+  };
+  const since = Date.parse('2026-12-10T00:00:00Z');
+  const found = await citingPapers(anchors, fetcher, since);
+  assert.equal(found.length, 2);
+  assert.deepEqual(found[0], { title: 'Follow-up', link: 'https://doi.org/10.5555/new', doi: '10.5555/new', year: 2026, abstract: 'Wet braking', retracted: false, cites: 'Nearest' });
+  assert.match(urls[1], /filter=cites:W1,from_publication_date:2026-10-11/);
+  await citingPapers(anchors, fetcher, since);
+  assert.equal(urls.filter(u => u.includes('/works/doi:')).length, 2, 'the OpenAlex id is looked up once per anchor');
+});
+
+test('queries are refreshed weekly from the lead; private words are refused and a failure keeps the old queries', async t => {
+  const f = setup(t);
+  const { refreshedQueries } = require('../src/research-horizon');
+  assert.throws(() => refreshedQueries('nothing', []), /没有交回/);
+  assert.deepEqual(refreshedQueries('<<<QUERIES_JSON\n["wet braking", "/home/me/notes", "a@b.com x", "wet braking"]\nQUERIES_JSON>>>', ['old one']), ['wet braking', 'old one']);
+  let asked = 0;
+  f.service.refresh = async () => { asked++; return asked === 1 ? '<<<QUERIES_JSON\n["slippery floor braking", "legged robot wet stop"]\nQUERIES_JSON>>>' : 'broken'; };
+  for (let i = 0; i < 6; i++) { f.day(); await f.service.check(f.dir, f.floor, ['lab'], ''); }
+  assert.equal(asked, 0, 'no refresh within the first week');
+  f.day(); f.day(); await f.service.check(f.dir, f.floor, ['lab'], '');
+  assert.equal(asked, 1);
+  assert.deepEqual(f.floor.horizon.queries, ['slippery floor braking', 'legged robot wet stop']);
+  assert.deepEqual(f.floor.horizon.previousQueries, ['braking control']);
+  for (let i = 0; i < 8; i++) f.day();
+  await f.service.check(f.dir, f.floor, ['lab'], '');
+  assert.equal(asked, 2);
+  assert.deepEqual(f.floor.horizon.queries, ['slippery floor braking', 'legged robot wet stop'], 'a broken refresh keeps the queries');
+});
+
+test('a scooping paper notifies once and asks the research room to review its direction after the round', async t => {
+  const f = setup(t);
+  f.service.track(f.dir, f.floor, 'survey', [plan], [old], { questions: ['湿地面影响'] }, { value: { contribution: '湿地面制动对照' } });
+  const flagged = [];
+  f.service.scooped = async (_folder, item) => { flagged.push(item.title); };
+  f.service.decide = async (_folder, _request, prompt, _signal, check) => {
+    assert.match(prompt, /拟新增的贡献：湿地面制动对照[\s\S]*scooped/);
+    const value = response([{ n: 1, action: 'scooped', owner: 'lab', reason: '已做了同样的对照', question: '核对是否同一设置' }]);
+    check(value); return value;
+  };
+  f.results([old, newer]); f.day();
+  await f.service.check(f.dir, f.floor, ['lab'], '');
+  assert.deepEqual(flagged, ['Wet surface control']);
+  assert.equal(f.calls.deliver.length, 1);
+  assert.match(text(f.floor.horizon), /可能被抢先/);
+  f.day(); await f.service.check(f.dir, f.floor, ['lab'], '');
+  assert.equal(flagged.length, 1);
+
+  const cycles = require('../src/research-cycles');
+  const round = n => ({ n, step: 'decided', run: { ok: true }, data: { metrics: { r: 1 } } });
+  const state = { rounds: [round(1)], roadmap: { thresholds: [{ key: 'r', op: '>=', target: 100 }] }, scoop: { id: 's1', title: 'Wet surface control', reason: '已做了同样的对照', round: 1 } };
+  assert.equal(cycles.signal(state).rule, 'scooped');
+  assert.match(cycles.signal(state).words, /可能抢先的工作「Wet surface control」/);
+  state.scoop.handled = 1;
+  assert.notEqual(cycles.signal(state)?.rule, 'scooped');
+});
+
+test('a research room records a scoop once and logs it', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-scoop-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { Research } = require('../src/research');
+  const events = [];
+  const research = new Research({ dir, runAI: async () => '', who: () => ({}), workspaceFor: () => null, machines: {}, machineStore: { get: () => null },
+    onEvent: kind => events.push(kind) });
+  research.create('lab', dir, '湿地面制动');
+  assert.equal(research.flagScoop('lab', { id: 'x1', title: 'Wet surface control', link: 'https://example.org/new', reason: '已做了同样的对照' }), true);
+  assert.equal(research.flagScoop('lab', { id: 'x1', title: 'again' }), false);
+  const state = research.get('lab');
+  assert.equal(state.scoop.title, 'Wet surface control');
+  assert.equal(state.scoop.round, 0);
+  assert.ok(events.includes('research:changed'));
+  assert.equal(research.flagScoop('missing', { id: 'y' }), false);
+});
