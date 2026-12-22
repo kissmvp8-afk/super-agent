@@ -13,6 +13,7 @@ const { role } = require('./roles');
 const replyDraft = require('./reply-draft');
 const featureGuide = require('./feature-guide');
 const coordinatorChoice = require('./coordinator-choice');
+const answerParts = require('./renderer/answer-parts');
 
 const COORD_START = '<<<COORD_JSON';
 const COORD_END = 'COORD_JSON>>>';
@@ -135,7 +136,7 @@ function isPoliteRequest(text) {
 }
 // Opinions, background clues, discussion prompts, and corrections belong to the coordinator AI's 4-way chat, never to the
 // zero-reply direct-ticket shortcut.
-const DISCUSSION_OR_CLUE_RE = /(?:交互试算|多选卡|我觉得|我认为|感觉|貌似|好像|听说|先聊聊|聊一?聊|讨论|商量|建议|思路|怎么看|合不合适|可行吗|行不行|是不是|数据源|数据集(?:来源|是|在|有)|参考(?:资料|论文|仓库)|不是(?:怎么算|这个意思|要你|让你))/;
+const DISCUSSION_OR_CLUE_RE = /(?:我觉得|我认为|感觉|貌似|好像|听说|先聊聊|聊一?聊|讨论|商量|建议|思路|怎么看|合不合适|可行吗|行不行|是不是|数据源|数据集(?:来源|是|在|有)|参考(?:资料|论文|仓库)|不是(?:怎么算|这个意思|要你|让你))/;
 // Putting something off or dropping it ("先不做多模态", "改天再说", "先放一放") is not a new task.
 const DEFER_RE = /(?:先不|暂(?:时|且)不|不用做|不要做|别做|改天|以后再|回头再|再说(?:吧|了)?[。！!~～.\s]*$|放一放|先放着|算了)/;
 // The zero-reply direct-ticket shortcut: a plain request (routeCandidate, e.g. "另外采集附近气温"), a #id, or an open task's title,
@@ -502,19 +503,18 @@ function yesToRemember(text) {
   return YES_REMEMBER_RE.test(String(text || '').trim());
 }
 
-const interactiveGuide = '仅 answer 中，用户想交互试算、调参或多选时提供一张卡，此时 choice 为 null。其余填 null。试算例 {"kind":"product","title":"串行训练耗时","unit":"分钟","items":[{"label":"轮数","unit":"轮","min":1,"max":10,"step":1,"value":3},{"label":"每轮用时","unit":"分钟","min":1,"max":60,"step":1,"value":10}]}，2–5 个非负滑块，乘积用 product，同单位相加用 sum，正文说清假设，不能虚构实测值。多选例 {"kind":"select","title":"比较哪些指标","items":[{"label":"耗时","checked":true},{"label":"成本","checked":false}]}，2–8 项。卡片只预览，不能执行任务。';
-
 function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFirst }) {
   return [
     `你是项目「${projectName}」的项目总管。\n${role('project')}`,
     featureGuide.guide(),
+    role('answers'),
     '替用户把输入精准分流为以下 4 种动作之一（只选最合适的一个）：',
     '1. "answer"：用户在问问题、查进度、聊方案思路、提意见或补充背景线索，还没有要求立刻新建或改任务——直接回答或陪着聊，不用强行建新任务。',
     '2. "route_existing"：用户是在追改、补充或反馈某个已有任务（见总览里带 [id] 的任务）——给出 target_request_id 和简明改动说明 instruction，不要重复新开任务。',
     '3. "propose"：用户一次给了多项待办、或者任务比较大/有拆分空间、或者当前协作习惯要求「先列建议清单等确认」——在 suggestions 里列出 1 到 5 条可直接勾选启动的具体子任务（每条标明 mode："fast" 只用于一两处的小改动，比如改文字、颜色、按钮，修一个明显的小错；"plan" 适合多模块开发，拿不准就写 "plan"）。',
     '4. "create_request"：用户给了 1 条清晰明确的独立新需求（包括用“能不能帮我…”这类礼貌问法提出的具体改动），且不需要先列清单确认——给出 request_text 与推荐 mode（一两处的小改动写 "fast"，会直接写一次查一次、不拟大纲；拿不准就写 "plan"）。',
     '不论 propose 还是 create_request，都要判断每件事交给哪类层（floor）：build 开发层（写代码、做软件和工具、改界面、修 bug），survey 调研层（查资料、读文献、比较方案、交带出处的结论），research 研究层（反复做实验、训练、调参、看数字），writing 写作层（论文、报告的章节、摘要）。一句话里有几件需要不同工作方式的事（包括用户没明说、但目标显然要几种工作方式才能完成的，比如「想发一篇论文」通常要先调研、再实验、再写作），用 "propose" 按先后顺序拆开，每条一个 floor；同一件事的几个功能点不拆。楼里没有的层会自动加，不用顾虑。',
-    '要用户拿主意的事，一律出选择题（choice）而不是让用户自己组织语言：给 2 到 4 个具体选项，每个写清选了会怎样（多久、花什么、牺牲什么），标出你推荐哪个和理由；用户点一下就定。能用软件的某个本事解决的，把对应的 / 命令放进那个选项的 say。无关紧要、事后能改的小事你按最合理的做法自己定，在回复里说一声定了什么，不出题。',
+    '要用户拿主意的事，一律出选择题（在话里画一个岔路 :::fork）而不是让用户自己组织语言：给 2 到 4 个具体选项，每个写清选了会怎样（多久、花什么、牺牲什么），标出你推荐哪个和理由；用户点一下就定。能用软件的某个本事解决的，把对应的 / 命令写在那一项的最后一格。无关紧要、事后能改的小事你按最合理的做法自己定，在回复里说一声定了什么，不出题。',
     proposeFirst ? '【重要】用户当前设置了「先列建议清单，等勾选确认再开工」，凡是涉及动工的任务一律优先用 "propose"！' : '',
     rollingContext,
     `用户刚刚对总管说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
@@ -529,8 +529,7 @@ function coordinatorPrompt({ projectName, rollingContext, userMessage, proposeFi
       floor: 'build | survey | research | writing | ops（仅 create_request 时有效）',
       suggestions: [{ title: '简短标题（<=24字）', text: '具体可执行的需求描述', mode: 'fast | plan', floor: 'build | survey | research | writing | ops', reason: '一句话原因' }],
       memory_note: '如果这次对话产生了必须长期记住的项目决策，写一句简短结论；没有就写 null',
-      interactive: interactiveGuide,
-      choice: '要用户拿主意时出一道选择题，否则 null：{"question":"一句话的问题","options":[{"label":"选项（<=12字）","consequence":"选了会怎样：时间、花费、牺牲什么","say":"可选：点了就执行的完整 / 命令，如 /rerun 换种子；不填就是用户说「我选…」"}],"recommended":推荐项序号(从0数),"why":"为什么推荐"}，2 到 4 个选项',
+      choice: '话里已经画了岔路就写 null。没画、又要用户拿主意时：{"question":"一句话的问题","options":[{"label":"选项（<=12字）","consequence":"选了会怎样：时间、花费、牺牲什么","say":"可选：点了就执行的完整 / 命令，如 /rerun 换种子；不填就是用户说「我选…」"}],"recommended":推荐项序号(从0数),"why":"为什么推荐"}，2 到 4 个选项',
     }),
     COORD_END,
   ].filter(Boolean).join('\n\n');
@@ -575,9 +574,8 @@ function parseCoordinatorOutput(output) {
     floor: requestSplit.normalizeKind(parsed.floor),
     suggestions,
     memoryNote: typeof parsed.memory_note === 'string' && parsed.memory_note.trim() ? parsed.memory_note.trim().slice(0, 200) : null,
-    choice: coordinatorChoice.clean(parsed.choice),
-    ...(action === 'answer' && parsed.interactive && !parsed.choice
-      ? { interactive: require('./renderer/chat-interactive').clean(parsed.interactive) } : {}),
+    // a fork drawn among the words (:::fork, renderer/answer-parts.js) is the choice; an older answer puts it in the JSON
+    choice: coordinatorChoice.clean(answerParts.choice(reply)) || coordinatorChoice.clean(parsed.choice),
   };
 }
 
@@ -769,7 +767,6 @@ module.exports = {
   namedEmployee,
   COORD_START,
   COORD_END,
-  interactiveGuide,
   AUTO_ARCHIVE_MS,
   parseTuning,
   buildOverview,

@@ -2182,9 +2182,10 @@
     const list = el('div', 'room-side-list');
     const mine = roomFloorEntries().filter(e => e.floor && e.floor.id === f.id).sort((a, b) => (a.at || 0) - (b.at || 0) || (a.seq || 0) - (b.seq || 0));
     if (!mine.length) list.append(el('p', 'note', '这一层还没说过话。在下面跟它说，它会在这里回你。'));
-    for (const e of mine) list.append(roomFloorNode(e));
+    for (const e of mine) list.append(roomFloorNode(e, '@side'));
     const waiting = projectQueue ? [projectQueue.currentEntry(), ...projectQueue.waiting()].filter(x => x && !x.item.answered && x.item.floor === f.id && x.item.folder === state.project.folder) : [];
     for (const w of waiting) list.append(pendingCoordinatorBubble(w, w !== projectQueue.currentEntry()));
+    if (projectDraft && projectDraft.floor === f.id && projectDraft.folder === state.project.folder && window.AnswerView.get('drafting@side')) list.append(projectDraftBubble('@side'));
     const form = el('form', 'room-side-form');
     const input = el('textarea');
     input.rows = 1;
@@ -2203,11 +2204,11 @@
       renderRoomSide();
     });
     enterSends(input, () => form.requestSubmit());
-    side.replaceChildren(head, list, form);
+    window.AnswerView.swap(side, [head, list, form]);
     side.hidden = false;
     list.scrollTop = list.scrollHeight;
   }
-  function roomFloorNode(e) {
+  function roomFloorNode(e, spot = '') {
     const f = e.floor;
     if (e.backstage) return backstageNode(e);
     if (e.said) {
@@ -2227,8 +2228,11 @@
       head.append(floorTag(f, m.who));
       box.append(sideAvatar(f), head);
       if (m.report) box.append(roundReportCard(m, f));
-      else box.append(el('div', 'hub-msg-text', m.text));
-      if (m.role === 'floor') appendInteractive(box, m, f);
+      else {
+        const written = answerNode(m, f, spot), text = el('div', 'hub-msg-text', written ? undefined : m.text);
+        if (written) text.append(written);
+        box.append(text);
+      }
       window.DesignWall?.chat(box, m, designContext());
       return box;
     }
@@ -7747,28 +7751,102 @@
   const composerPlaceholder = ui.input.placeholder;
   let projectDoing = null;
   // 项目总管边写边显示（2026-12-11）：它对你说的话一开始写，对话末尾就出现它的气泡，一个字一个字打出来；答完换成正式的那条
-  let projectDraft = null;   // { folder, el, typing }
-  function projectDraftBubble(folder) {
-    if (projectDraft?.folder === folder) return projectDraft;
-    const box = el('div', 'hub-msg coordinator drafting has-ava');
+  // 2026-12-22：话里的图块（answer-view.js）也边写边长；直接问某一层时，这个气泡是那一层的。
+  let projectDraft = null;   // { folder, floor, text }
+  function projectDraftBubble(place = '') {
+    const f = projectDraft.floor && (floorsData.floors || []).find(x => x.id === projectDraft.floor);
+    const box = el('div', 'hub-msg drafting has-ava ' + (f ? 'floor' : 'coordinator'));
     box.dataset.id = 'drafting';
     const head = el('div', 'hub-msg-head');
-    head.append(el('span', null, '项目总管'));
+    head.append(f ? floorTag(f) : el('span', null, '项目总管'));
     const text = el('div', 'hub-msg-text');
-    box.append(window.Room.avatar(null), head, text);
-    projectDraft = { folder, el: box, typing: window.DoingLine.typer(text) };
-    return projectDraft;
+    text.append(window.AnswerView.slot('drafting' + place));
+    box.append(window.Room.avatar(f || null), head, text);
+    return box;
+  }
+  function writeDraft() {
+    for (const place of roomSide && roomSide === projectDraft.floor ? ['', '@side'] : ['']) {
+      window.AnswerView.open('drafting' + place, { grew: followAnswer, series: seriesOf }).write(projectDraft.text);
+    }
+  }
+  function dropDraft() {
+    projectDraft = null;
+    for (const place of ['', '@side']) window.AnswerView.drop('drafting' + place);
+  }
+  // The room follows an answer as it grows, until the person scrolls up to read; back at the end it follows again.
+  let answerFollow = true, answerTop = 0;
+  function followAnswer(node) {
+    const list = node.closest('.room-side-list') || (node.closest('.hub-stream') && (ui.chatScroll || $('chat-scroll')));
+    if (list && (list === ui.chatScroll ? answerFollow : list.scrollHeight - list.scrollTop - list.clientHeight < 160)) list.scrollTop = list.scrollHeight;
+  }
+  ui.chatScroll?.addEventListener('scroll', () => {
+    const s = ui.chatScroll, gap = s.scrollHeight - s.scrollTop - s.clientHeight;
+    if (gap < 40) answerFollow = true; else if (s.scrollTop < answerTop - 2) answerFollow = false;
+    answerTop = s.scrollTop;
+  }, { passive: true });
+  // What the person said after this message, to the same one it came from (floor id, or null for the 总管): a way picked, a list ticked.
+  function saidAfter(m, floor) {
+    const at = window.TalkBreak.timeOf(m) || 0, folder = state.project?.folder;
+    const done = floor ? roomFloorEntries().filter(e => e.floor.id === floor && e.said).map(e => e.said) : roomRecords().filter(x => x.to === null);
+    const queued = projectQueue ? [projectQueue.currentEntry(), ...projectQueue.waiting()].filter(e => e && e.item.folder === folder && (e.item.floor || null) === floor).map(e => e.item.text) : [];
+    return [...done.filter(x => x.role === 'user' && (window.TalkBreak.timeOf(x) || 0) >= at).map(x => x.text), ...queued];
+  }
+  // the real rounds of one experiment, for a curve written as `名字 | @需求编号`
+  async function seriesOf(id) {
+    const v = await api.researchView(id).catch(() => null), s = v?.mainSeries;
+    return s ? { points: s.points, goal: s.goal, unit: s.unit, running: Boolean(v.running) } : null;
+  }
+  function answerContext(m, f) {
+    const floor = f ? f.id : null;
+    const ways = (window.AnswerParts.choice(m.body || '')?.options || []).map((o, i) => {
+      const kept = m.choice?.options?.[i];
+      return kept && o.label.startsWith(kept.label.replace(/…$/, '')) ? kept.say : !f && o.say ? o.say : '我选「' + o.label + '」';
+    });
+    const push = (text, choiceOf) => {
+      if (!state.project) return;
+      projectQueue.push({ text, files: [], draftKey: null, floor, folder: state.project.folder, ...(choiceOf ? { choiceOf } : {}) });
+      scrollChatScroll(true);
+    };
+    const chosen = () => {
+      if (Number.isInteger(m.choiceAnswered)) return m.choiceAnswered;
+      if (choicesSent.has(m.id)) return choicesSent.get(m.id);
+      const said = saidAfter(m, floor), at = ways.findIndex(w => said.includes(w));
+      return at < 0 ? null : at;
+    };
+    return { guessed: m.guessed || [], grew: followAnswer, chosen,
+      choose: i => { if (chosen() !== null || !ways[i]) return; if (!f && m.choice) choicesSent.set(m.id, i); push(ways[i], !f && m.choice ? m.id : null); },
+      say: text => push(text),
+      draft: text => addChatDraft(text, f || null, document.activeElement),
+      picked: lead => saidAfter(m, floor).find(t => t.startsWith(lead))?.slice(lead.length) ?? null,
+      pills: node => window.ThreadLinks?.pillsIn(node, [...requestsById.values()], openById),
+      series: seriesOf };
+  }
+  const answersMet = new Set();   // answers already on the page: one that came whole a moment ago is written out, once
+  // The words of one answer. The bubble it was being written in hands its view over, so nothing on it starts again.
+  function answerNode(m, f, place = '') {
+    const key = 'msg:' + m.id + place, source = m.body || m.text, V = window.AnswerView;
+    const draft = V.get('drafting' + place);
+    if (!V.get(key) && draft && projectDraft && (projectDraft.floor || null) === (f ? f.id : null) && (window.TalkBreak.timeOf(m) || 0) > projectDraft.at
+      && source.replace(/\s/g, '').includes(projectDraft.text.trim().slice(0, 24).replace(/\s/g, ''))) {
+      V.rename('drafting' + place, key);
+      if (!place) setTimeout(() => { if (!V.get('drafting')) projectDraft = null; });
+    }
+    const met = answersMet.has(key), recent = Date.now() - (window.TalkBreak.timeOf(m) || 0) < 15000;
+    answersMet.add(key);
+    if (!V.get(key) && !m.body) return null;
+    if (!V.get(key) && !met && recent && !place && lastHubKey.startsWith(state.project?.folder + ':')) V.open(key, answerContext(m, f)).write(source, true);
+    else V.show(key, source, answerContext(m, f));
+    return V.slot(key);
   }
   api.onCoordinatorDoing?.(now => {
     if (!projectDoing || !now || now.folder !== state.project?.folder) return;
     projectDoing.set(now);
     if (typeof now.draft === 'string' && now.draft) {
       const fresh = !projectDraft;
-      projectDraftBubble(now.folder).typing.set(now.draft);
-      const scroller = ui.chatScroll || $('chat-scroll') || ui.messages;
-      const follow = fresh || (scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80);
-      if (fresh) renderProjectHub();
-      if (follow) scrollChatScroll(true);
+      if (fresh) { dropDraft(); projectDraft = { folder: now.folder, floor: projectQueue?.current()?.floor || null, text: '', at: Date.now() - 1000 }; answerFollow = true; }
+      projectDraft.text = now.draft;
+      writeDraft();
+      if (fresh) { renderProjectHub(); scrollChatScroll(true); }
     }
     const asking = projectQueue?.current();   // the 总管 has taken up what is being sent: its tick turns blue (read-ticks.js)
     if (asking && !asking.seen) {
@@ -7874,7 +7952,7 @@
     const folder = state.project?.folder;
     const entry = projectQueue.currentEntry(), now = entry?.item;
     return [...(now && !now.answered && now.folder === folder ? [pendingCoordinatorBubble(entry, false)] : []),
-      ...(projectDraft && projectDraft.folder === folder ? [projectDraft.el] : []),
+      ...(projectDraft && projectDraft.folder === folder ? [projectDraftBubble()] : []),
       ...projectQueue.waiting().filter(e => e.item.folder === folder).map(e => pendingCoordinatorBubble(e, true))];
   }
   function renderComposerQueue() {   // with a floor picked the 总管's conversation is hidden: show them above the box instead
@@ -7900,16 +7978,10 @@
     const side = origin?.closest('#room-side')?.querySelector('textarea');
     const target = side || ui.input;
     if (!side && floor && !target.value.trim()) target.value = window.Room.floorToken(floor) + ' ';
-
     target.value += (target.value.trim() && !/\s$/.test(target.value) ? '\n' : '') + text;
     target.dispatchEvent(new Event('input'));
     target.focus();
     target.setSelectionRange(target.value.length, target.value.length);
-  }
-  function appendInteractive(box, m, floor) {
-    if (!m.interactive) return;
-    const panel = window.ChatInteractive.render(m.interactive, [state.project.folder, m.id], text => addChatDraft(text, floor, box));
-    if (panel) box.append(panel);
   }
   function choiceCard(m) {
     const c = m.choice;
@@ -7942,7 +8014,9 @@
     try {
       const c = projectIdea?.scope === projectsCache.find(p=>p.folder === state.project?.folder)?.cityId ? projectIdea : null;
       const res = await api.sendCoordinator(text, files?.length ? files : null, floor,c && {id:c.id,version:c.version});
-      projectDraft = null;   // the answer itself takes the typed bubble's place
+      const said = res.floorReply || res.reply;   // the answer itself takes the typed bubble's place, however it was worded in the end
+      if (projectDraft && said?.id && !window.AnswerView.get('msg:' + said.id)) for (const p of ['', '@side']) window.AnswerView.rename('drafting' + p, 'msg:' + said.id + p);
+      dropDraft();
       item.answered = true;   // the conversation now has these words itself: no stand-in bubble any more
       projectIdea = null;
       sent = res.created || null;
@@ -7971,7 +8045,7 @@
       clearTimeout(thinking);
       projectDoing?.stop();
       projectDoing = null;
-      if (projectDraft) { projectDraft = null; renderProjectHub(); }
+      if (projectDraft) { dropDraft(); renderProjectHub(); }
       doingBox.hidden = true;
       doingBox.replaceChildren();
       ui.input.placeholder = composerPlaceholder;
@@ -8293,7 +8367,9 @@
     const cut = m.role === 'report' ? String(words || '').search(/[。！？!?]/) : -1;
     const lead = cut > 0 && cut < 80 && String(words).slice(cut + 1).trim() ? String(words).slice(0, cut + 1) : '';
     const body = lead ? String(words).slice(lead.length).trim() : words;
-    const said = threads && m.role !== 'user' ? threads.textNode(body, [...requestsById.values()], openById) : el('div', 'hub-msg-text', body);
+    const written = m.role === 'coordinator' && !lead ? answerNode(m, null) : null;
+    const said = written ? el('div', 'hub-msg-text') : threads && m.role !== 'user' ? threads.textNode(body, [...requestsById.values()], openById) : el('div', 'hub-msg-text', body);
+    if (written) said.append(written);
     if (lead) { const card = el('div', 'rep-card'); card.append(el('div', 'rep-head', lead), said); box.append(head, card); }
     else box.append(head, said);
     // 你说的话右下角一个小勾：记进项目对话的都已经交到项目总管手里，是两个蓝勾（read-ticks.js）
@@ -8396,9 +8472,8 @@
         box.append(row);
       }
     }
-    if (m.role === 'coordinator') appendInteractive(box, m);
     // 总管出的选择题（coordinator-choice.js，2026-12-18 用户：选择题而不是填空题）：一张决定卡片，点一个选项就替你说出来
-    if (m.role === 'coordinator' && m.choice && Array.isArray(m.choice.options) && m.choice.options.length) box.append(choiceCard(m));
+    if (m.role === 'coordinator' && m.choice && Array.isArray(m.choice.options) && m.choice.options.length && !/^\s*:::\s*fork/m.test(m.body || '')) box.append(choiceCard(m));
 
     if (Array.isArray(m.suggestions) && m.suggestions.length) {
       const folder = projectHub.folder;
@@ -8462,6 +8537,9 @@
 
   // Under each thing the 总管 or a floor said (2026-12-16, like Claude / ChatGPT): 复制 · 钉到白板 · 单聊 (a floor's words), quiet
   // until you point at the message. The pin keeps its own class (.room-pin), the e2e and the board rely on it.
+  // its words, without the time stamp; an answer with blocks as the plain words it also has
+  const saidIn = node => (node.querySelector('.answer-slot') && roomRecords().find(x => x.id === node.dataset.id)?.text)
+    || (node.querySelector('.hub-msg-text')?.textContent || '').replace(/\d{2}:\d{2}$/, '');
   function messageActs(node, item) {
     const row = el('div', 'msg-acts');
     const copy = el('button', 'msg-act msg-copy', '复制');
@@ -8470,7 +8548,7 @@
     copy.addEventListener('click', async e => {
       e.stopPropagation();
       const words = node.querySelector('.decision-card .question')?.textContent
-        || (node.querySelector('.hub-msg-text')?.textContent || '').replace(/\d{2}:\d{2}$/, '');
+        || saidIn(node);
       try { await navigator.clipboard.writeText(words.trim()); copy.textContent = '已复制'; copy.classList.add('done'); }
       catch { copy.textContent = '没能复制'; }
       setTimeout(() => { copy.textContent = '复制'; copy.classList.remove('done'); }, 1600);
@@ -8617,7 +8695,7 @@
           if (node.classList.contains('has-ava') && node.dataset.id) {
             node.append(messageActs(node, () => {
               const q = node.querySelector('.decision-card .question');
-              const text = q ? q.textContent : (node.querySelector('.hub-msg-text')?.textContent || '').replace(/\d{2}:\d{2}$/, '');
+              const text = q ? q.textContent : saidIn(node);
               const name = node.querySelector('.room-name')?.textContent || node.querySelector('.hub-msg-head span')?.textContent || '';
               return { id: 'msg:' + node.dataset.id, ref: node.dataset.id, kind: q ? 'decision' : 'note', title: q ? name + ' · 等你定' : name, text,
                 tone: e.floor ? 't-' + (e.floor.template || 'build') : '' };
@@ -8630,7 +8708,7 @@
       }
       if (tabChanged) stream.classList.add('tab-in');
       nodes.push(stream);
-      ui.projectHub.replaceChildren(...nodes);
+      window.AnswerView.swap(ui.projectHub, nodes);
       if (roomSide) renderRoomSide();
       const hubKey = projectHub.folder + ':' + roomLast + ':' + pend.length;
       const folder = projectHub.folder;

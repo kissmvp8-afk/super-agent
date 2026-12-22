@@ -23,19 +23,23 @@ const ROADMAP = { goal: '让 tita 在 1 米/秒下刹车距离不超过 0.5 米'
 const SURVEY = { chosen: '控制初速度', options: [{ title: '控制初速度', tradeoff: '便于复现实验' }, { title: '提高力矩', tradeoff: '设备限制' }],
   reason: '已有测量可复核', sources: ['制动周报'] };
 const COORD = ['<<<COORD_JSON', 'COORD_JSON>>>'];
+// An answer the way the real programs give it: the words with their blocks first (roles/answers.md), then the JSON.
+const answer = words => '<<<REPLY\n' + words + '\nREPLY>>>\n' + COORD[0] + '\n{"action":"answer"}\n' + COORD[1];
+// 总管: Claude's own events, a piece at a time; there are more to come while the file `slow` + '-words' is there
+const FORK = answer('前馈**最接近**目标。\n:::curve 刹车距离 unit=米 goal=0.5\n速度前馈 | 0.82 0.61 0.54\n:::\n:::fork 接下来怎么走\n收紧限幅再跑一轮 | 20 分钟 | 补上差的一点 | 推荐：花费最小\n就到这里 | 现在 | 拿现在的结果去写\n:::');
+const streamed = (text, wait) => {
+  const at = text.indexOf('就到这里'), event = s => 'printf \'%s\\n\' ' + sq(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: s } } }));
+  return `${event(text.slice(0, at))}; while [ -e '${wait}' ]; do sleep 0.2; done; ${event(text.slice(at))}; printf '%s\\n' ${sq(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text }))}`;
+};
+// a floor: whole at once; the first sketches try to get out, the last never ends
+const SKETCH = answer('看图：\n:::sketch 出不去 h=120\n<p id="o">画面</p>\n<script>\nlet out = [];\ntry { out.push(parent.document.title); } catch { out.push("碰不到软件"); }\ntry { out.push(typeof parent.superAgent); } catch { out.push("没有接口"); }\nfetch("https://example.com").then(() => out.push("能上网"), () => out.push("上不了网")).then(() => { document.getElementById("o").textContent = out.join("，"); });\n</script>\n:::\n:::sketch 换地方 h=80\n<p>还在</p>\n<script>\nlocation.href = "https://example.com/";\n</script>\n:::\n:::sketch 停不下来 h=80\n<p>转</p>\n<script>\nfor (;;) {}\n</script>\n:::\n说完了。');
 
 function fakeCli(bin, name, log, slow) {
   const answers = `
-    *"这次要比较哪些指标"*) ${say(COORD, { action: 'answer', reply: '建议同时看距离和稳定性。可以勾选本次要一起比较的指标。',
-      interactive: { kind: 'select', title: '选择对比指标', items: [
-        { label: '刹车距离', checked: true }, { label: '减速度波动' }, { label: '训练耗时' },
-      ] } })} ;;
+    *"为什么前馈更短"*) printf '%s\\n' ${sq(SKETCH)} ;;
+    *"我选「收紧限幅再跑一轮」"*COORD_JSON*) ${say(COORD, { action: 'answer', reply: '好，就走这条。' })} ;;
+    *"三条线怎么样"*COORD_JSON*) ${streamed(FORK, slow + '-words')} ;;
     *"层内对话"*|*"这一层拍板的 AI"*) echo "floor-talk $*" >> '${log}'; ${say(COORD, { action: 'answer', reply: '调研已经交了：推荐先控制初速度。研究层的实验路线图拟好了，等你确认后就开跑。' })} ;;
-    *"每次训练 12 分钟"*COORD_JSON*) ${say(COORD, { action: 'answer', reply: '按每次 12 分钟串行训练估算。拖动滑块，可以比较不同轮数和种子数的总用时。',
-      interactive: { kind: 'product', title: '训练时间试算', unit: '分钟', items: [
-        { label: '实验轮数', min: 1, max: 10, value: 3, unit: '轮' }, { label: '每轮种子', min: 1, max: 8, value: 2, unit: '个' },
-        { label: '单次耗时', min: 5, max: 30, value: 12, unit: '分钟' },
-      ] } })} ;;
     *COORD_JSON*) echo "coordinator $*" >> '${log}'; ${say(COORD, { action: 'answer', reply: '项目总管：一切正常。' })} ;;
     *OFFICE_ORDER_JSON*) echo '{"steps":[{"action":"按已批准的路线图完成本次任务并核对记录","result":"本轮评估或本章节"}],"files":["rewards.py"]}' ;;
     *"只做科研方向设计"*) echo '{"directions":[{"direction":"刹车","goal":"研究刹车控制","shared":[]}]}' ;;
@@ -261,29 +265,42 @@ async function main() {
     assert.ok(await page.locator('#project-hub .hub-msg.floor').count() > 0, 'one chat room: the floor\'s answer stays in it');
     assert.equal(await page.locator('#input').inputValue(), '', 'unpicking the floor takes its @ away');
     await shot('3-整个项目');
+    // 边写边长 (answer-view.js): the first way is on the page while the 总管 is still writing the second
     if (await page.locator('#stage .stage-hide').isVisible()) await page.locator('#stage .stage-hide').click();
-    await page.locator('#input').fill('每次训练 12 分钟，可以帮我交互试算不同轮数、种子数的总耗时吗？');
+    fs.writeFileSync(slow + '-words', '');
+    await page.locator('#input').fill('三条线怎么样了？');
     await page.locator('#send').click();
-    const card = page.locator('#project-hub .hub-msg.coordinator .chat-interactive');
-    await card.waitFor({ timeout: 15000 });
-    assert.match(await card.locator('output').innerText(), /72 分钟/);
-    await card.getByRole('slider', { name: '每轮种子' }).press('ArrowRight');
-    assert.match(await card.locator('output').innerText(), /108 分钟/);
-    await page.locator('#input').focus();
-    await shot('交互试算');
-    await page.locator('#input').fill('预算有限');
-    await card.getByText('带入输入框').click();
-    assert.match(await page.locator('#input').inputValue(), /^预算有限\n.*108 分钟/);
-    await card.getByText('重置').click();
-    assert.match(await card.locator('output').innerText(), /72 分钟/);
-    await page.locator('#input').fill('@2F研究层 这次要比较哪些指标？请给一张多选卡。');
+    const drafting = page.locator('#project-hub .hub-msg.drafting');
+    await drafting.locator('.an-way').first().waitFor({ timeout: 15000 });
+    assert.equal(await drafting.locator('.an-dot').count(), 3);
+    assert.equal(await drafting.locator('.an-way').first().isDisabled(), true, 'nothing to press before the list is whole');
+    await page.evaluate(() => { document.querySelector('.drafting .an-way').kept = true; });
+    fs.rmSync(slow + '-words');
+    const ways = page.locator('#project-hub .hub-msg.coordinator:not(.drafting) .an-way');
+    await page.waitForFunction(() => { const w = document.querySelectorAll('.hub-msg.coordinator:not(.drafting) .an-way'); return w.length === 2 && !w[1].disabled; }, null, { timeout: 15000 });
+    assert.equal(await ways.first().evaluate(n => n.kept), true, 'the finished answer is the same one that was being written');
+    await page.locator('#project-hub .an-b-curve .an-guess').waitFor({ timeout: 5000 });   // numbers that are in no record say so
+    assert.equal(await page.locator('#project-hub .decision-card:has-text("接下来怎么走")').count(), 0, 'the fork is the card');
+    await shot('边写边长');
+    await ways.first().click();
+    await page.locator('#project-hub .hub-msg.user:has-text("我选「收紧限幅再跑一轮」")').waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => document.querySelector('.an-ways.settled .an-way.on b')?.textContent === '收紧限幅再跑一轮');
+    await page.locator('#project-hub .hub-msg.coordinator:has-text("好，就走这条。")').waitFor({ timeout: 15000 });   // the 总管 hears the pick
+    // AI 现画: it runs in its own frame, cannot reach the app or the web, and one that never ends does not hold the page up
+    await page.locator('#input').fill('@2F研究层 为什么前馈更短？');
     await page.locator('#send').click();
-    const select = page.locator('#project-hub .hub-msg.floor .chat-interactive');
-    await select.getByRole('checkbox', { name: '减速度波动' }).check();
-    assert.match(await select.locator('output').innerText(), /已选 2 \/ 3/);
-    await select.getByText('带入输入框').click();
-    assert.match(await page.locator('#input').inputValue(), /^@2F研究层 .*刹车距离、减速度波动/);
-    await shot('多选卡');
+    const frame = page.frameLocator('#project-hub .hub-msg.floor .an-sketch').first();
+    await frame.locator('#o').filter({ hasText: '上不了网' }).waitFor({ timeout: 20000 });
+    assert.equal(await frame.locator('#o').innerText(), '碰不到软件，没有接口，上不了网');
+    await page.locator('#project-hub .hub-msg.floor .answer > p').filter({ hasText: '说完了。' }).waitFor({ timeout: 15000 });
+    await page.locator('#project-hub .an-b-sketch').nth(2).getByText('这张图卡住了，已经停掉').waitFor({ timeout: 15000 });
+    await frame.locator('#o').filter({ hasText: '上不了网' }).waitFor({ timeout: 10000 });   // the others go on
+    assert.ok(page.frames().every(f => !/example\.com/.test(f.url())), 'a sketch cannot take its frame elsewhere');
+    const asked = Date.now();
+    await page.locator('#input').fill('还能打字');
+    assert.ok(Date.now() - asked < 2000, 'an endless sketch leaves the page alone');
+    await page.locator('#input').fill('');
+    await shot('AI现画');
     assert.deepEqual(errors, []);
     console.log('floor steps e2e: ok');
   } catch (error) {

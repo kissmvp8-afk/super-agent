@@ -691,7 +691,7 @@ class Research extends FloorRuns {
     const metric = require('./research-report').primaryMetric(state);
     const rounds = state.rounds.map(r => (r.fork?.children?.length && r.step !== 'fork'
       ? { ...r, forkLines: r.fork.children.filter(c => !c.chosen).map(c => '「' + c.title + '」：' + fork.result(c, metric)) } : r));
-    return { ...state,...office, rounds, methodology: { ...require('./research-method').methodology(state),
+    return { ...state,...office, rounds, mainSeries: require('./research-report').mainSeries(state), methodology: { ...require('./research-method').methodology(state),
       compliance:design, mockReview:state.mockReviews?.at(-1) || null, audit:state.designAudit || {} },
       mockVenues:require('./research-mock-review').venues.map(v=>({ id:v.id, name:v.name })),
       mockVenue:require('./research-mock-review').planVenue(state) || require('./research-mock-review').DEFAULT_VENUE,

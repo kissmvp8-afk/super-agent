@@ -33,6 +33,7 @@ const BoardFeed = require('./renderer/board-feed');
 const { homeCards } = require('./pending-cards');
 const { statusQueryScope } = require('./coordinator');
 const doing = require('./doing');
+const answerParts = require('./renderer/answer-parts');   // the phone shows the words of an answer, not its blocks
 const { Push, checkSubscription } = require('./push');
 
 const PAGE_DIR = path.join(__dirname, 'mobile');
@@ -992,7 +993,7 @@ class PhoneLink {
     const name = url.pathname.slice(5);
     // Asking a coordinator: while it works, the asking phone hears what it is doing now (doing.js), on its own event stream.
     const result = phone && (name === 'assistant' || name === 'submit')
-      ? await doing.track(now => this._toPhone(phone.id, { kind: 'doing', ...now }), () => this._act(name, body, phone))
+      ? await doing.track(now => this._toPhone(phone.id, { kind: 'doing', ...now, ...(now.draft ? { draft: answerParts.words(now.draft) } : {}) }), () => this._act(name, body, phone))
       : await this._act(name, body, phone);
     return this._json(res, 200, result === undefined ? null : result);
   }

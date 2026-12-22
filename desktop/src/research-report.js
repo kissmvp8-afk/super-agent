@@ -42,6 +42,15 @@ function valueOf(round, metric) {
   return num(hit && hit.value) ?? num(round.comparison?.mean) ?? num(round.data?.metrics?.[metric.key]);
 }
 
+// The whole run on that metric, for a curve drawn in the conversation (renderer/answer-blocks.js, `名字 | @需求编号`): the rounds as they
+// are in the record, a round without a number left out.
+function mainSeries(state) {
+  const metric = primaryMetric(state);
+  if (!metric || !Array.isArray(state?.rounds)) return null;
+  return { label: metric.label, unit: metric.unit || '', goal: metric.target,
+    points: state.rounds.map(r => ({ n: r.n, v: valueOf(r, metric) })).filter(p => Number.isInteger(p.n) && p.v !== null) };
+}
+
 const better = (metric, a, b) => (metric.op === '>=' ? b > a : b < a);
 
 function roundReport(state, now = Date.now()) {
@@ -113,4 +122,4 @@ function cleanReport(rep) {
     points, facts: (Array.isArray(rep.facts) ? rep.facts : []).slice(0, 4).map(f => clip(f, 40)).filter(Boolean) };
 }
 
-module.exports = { roundReport, cleanReport, primaryMetric, RECENT_MS };
+module.exports = { mainSeries, roundReport, cleanReport, primaryMetric, RECENT_MS };
