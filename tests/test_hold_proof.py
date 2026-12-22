@@ -66,7 +66,7 @@ DYNAMIC = Counter({
     ('super_agent/resource_intake.py', '<module>', 'compile'): 3,   # constant patterns of the batch format
     ('super_agent/artifacts.py', '<module>', 'compile'): 2,
     ('super_agent/confined_sqlite.py', '<module>', 'compile'): 1,
-    ('super_agent/local_work.py', '<module>', 'compile'): 2,   # constant patterns: a git commit id, a file path in a report
+    ('super_agent/local_work.py', '<module>', 'compile'): 3,   # constant patterns: a git commit id, a file path in a report, 「没有」 as an answer
     ('super_agent/outline_plans.py', '<module>', 'compile'): 5,   # constant patterns: a model name, a module-library id, a module folder, a role id, a public lesson id
     ('super_agent/handoffs.py', 'HandoffQueue.ingest', 'getattr'): 1,
     ('super_agent/knowledge.py', '<module>', 'compile'): 1,

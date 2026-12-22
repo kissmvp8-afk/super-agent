@@ -170,24 +170,28 @@ function effortFor(id, level, model = null) {
 }
 
 // How hard the main work flow (worker.js: writing and checking modules) asks a model to think (2026-12-14, the user agreed to the
-// effort study in 「子代理分工调研」): Claude writes and checks at high (Sonnet medium -> high: 31 -> 41 on Artificial Analysis'
-// index; Opus is high already); Codex writes at high, a hard module at xhigh, and checks at xhigh (GPT-6.2 Sol at high or xhigh comes
+// effort study in 「子代理分工调研」): Claude writes hard modules and checks at high. An ordinary module it writes at medium since
+// 2026-12-22 (the user, after Anthropic's Opus 5.6 guide: start at medium, a level does not carry over from 5.5); a module sent back
+// goes up a level by itself (costs.escalateWrite).
+// Codex writes at high, a hard module at xhigh, and checks at xhigh (GPT-6.2 Sol at high or xhigh comes
 // close to Astra for about a quarter of the cost; OpenAI lists code review as the place for xhigh). Code is never written at low.
 // Antigravity's level is in its model id; Haiku and the OpenCode / Kimi / Grok programs take none. null: nothing sent.
 const WORK_EFFORT = Object.freeze({
-  claude: Object.freeze({ write: 'high', hard: 'high', review: 'high' }),
+  claude: Object.freeze({ write: 'medium', hard: 'high', review: 'high' }),
   codex: Object.freeze({ write: 'high', hard: 'xhigh', review: 'xhigh' }),
 });
+// A module is hard when the ledger's rule says so (local_score.difficulty -> level) or when the planning AI gave it the hard model.
+const hardClaude = model => /opus/.test(String(model || ''));
 function workEffort(id, model, action, level = 'normal') {
   const table = WORK_EFFORT[canonical(id)];
   if (!table || (canonical(id) === 'claude' && model === 'haiku')) return null;
-  if (action === 'write') return level === 'hard' ? table.hard : table.write;
+  if (action === 'write') return level === 'hard' || (canonical(id) === 'claude' && hardClaude(model)) ? table.hard : table.write;
   return table.review;
 }
 // How hard a model thinks, by task type and difficulty together (2026-12-16, the user: 「根据难易程度选择不同的模型和不同的思考强度，
 // 还有任务类型」). The type is what the step does: writing code, checking work, planning / analysing, or prose and chores. At normal
-// difficulty in the balanced mode this is WORK_EFFORT (2026-12-14): Claude writes and checks at high, Codex writes at high and checks at
-// xhigh. Code and checks never go below medium; a light piece of prose thinks at low. 'save' takes one step off code and checks at
+// difficulty in the balanced mode this is WORK_EFFORT: Claude checks at high, Codex writes at high and checks at
+// xhigh; an ordinary module Claude writes thinks at medium (2026-12-22). Code and checks never go below medium; a light piece of prose thinks at low. 'save' takes one step off code and checks at
 // normal difficulty; 'quality' lifts normal prose to high. Antigravity's level is in its model id; Haiku and the others take none.
 const TASK_TYPE = Object.freeze({ write: 'code', code: 'code', change: 'code', review: 'check', check: 'check', critique: 'check',
   plan: 'plan', analyze: 'plan', roadmap: 'plan', pivot: 'plan', experiment: 'plan', draft: 'prose' });
@@ -210,6 +214,7 @@ function effortForTask({ provider: id, model = null, stage = 'write', difficulty
   if (canon === 'codex' && CODEX_XHIGH[type]?.includes(diff)) effort = 'xhigh';
   if (diff === 'normal' && (type === 'code' || type === 'check')) {
     if (mode === 'save') effort = EFFORTS[Math.max(EFFORTS.indexOf('medium'), EFFORTS.indexOf(effort) - 1)];
+    if (canon === 'claude' && stage === 'write' && !hardClaude(model) && mode !== 'quality') effort = 'medium';   // a module; research code changes stay high
   } else if (diff === 'normal' && type === 'prose' && mode === 'quality') effort = 'high';
   return effort;
 }

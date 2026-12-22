@@ -193,6 +193,10 @@ const TIMEOUT_MS = 15 * 60 * 1000;
 const WRITE_TIMEOUT_MS = 45 * 60 * 1000;
 const timeoutFor = (mode, timeout) => timeout || (mode === 'write' ? WRITE_TIMEOUT_MS : TIMEOUT_MS);
 
+// Told to an AI that writes code: past the limit it is stopped and this round's changes are thrown away.
+const writeTimeNote = () => '\n\n时间：这一步最多 ' + Math.round(WRITE_TIMEOUT_MS / 60000) + ' 分钟，到点会被停下，没交回的改动全部作废。'
+  + '先做出能跑通的完整版本，有时间再打磨；没来得及做的如实写进汇报，按时交回。';
+
 // Claude's event stream (CLAUDE_STREAM) turned back into text: what it says along the way (for the progress view), its final answer
 // and the tokens of the run. A line that is not one of its events is kept as plain text, so an older program still works.
 // onStep (optional) hears what Claude is doing as it goes: { kind: 'tool', name, input } for a tool call, { kind: 'think' } and
@@ -591,4 +595,4 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   }
 }
 
-module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, SEARCH, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, run, resolve: resolveProgram, PlannerError };
+module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, SEARCH, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, writeTimeNote, run, resolve: resolveProgram, PlannerError };
