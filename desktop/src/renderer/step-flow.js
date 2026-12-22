@@ -433,5 +433,5 @@
     return root;
   }
 
-  window.StepFlow = { render, runBadge, effortLevel, effortWord, shortModel, costRing };
+  window.StepFlow = { render, runBadge, effortLevel, effortWord, shortModel, costRing, FACE };
 })();

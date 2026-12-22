@@ -10,7 +10,7 @@
 | 两页：聊天和白板（2026-12-18 用户：「手机尽可能轻量化，只留白板和交流」） | app.js 的 `setTab`（输入框左边一颗圆钮 `.flip` 画着另一页，写字时让位；两页同一格里左右滑）、`refresh` | 旧的项目列表、项目聊天室、需求详情、概览、模块页、现场抽屉都已删除（phone-room.js、settle.js 一并去掉）。要你点头的事都在聊天页：右上角圆钮 `#decide-seal`（橙色数字）开决定卡片（`projects` 带 `district: true` 的 `district.cards`，与电脑首页同一份 [pending-cards.js](../../../desktop/src/pending-cards.js) `homeCards`），电脑在等的权限请求是输入框上方的卡片（`drawAsks`）。 |
 | 小区总管的图文汇报 | app.js 的 `askAssistant`、`chatTurn` → 共用 [report-blocks.js](../../../desktop/src/renderer/report-blocks.js) | 回答里的 `blocks` 由 [district-blocks.js](../../../desktop/src/district-blocks.js) 从项目简报、待你处理看板、花费账数出来（attention.js `districtReport`、neighborhood.js `briefAnswer`），phone.js 用 `cleanBlocks` 只放行画图要的字段。AI 不碰数字。有图时文字只留第一句，其余收在「文字版」。电脑首页同一套图块（renderer/app.js `talkTurn`）；手机传 `rows: true`，几个项目收成一张清单，一行一个，等你的先展开（2026-12-22）。 |
 | 一句话转给项目总管 | phone.js 的 `surely`、`handTo` | 小区总管的 AI 认出是某个已有项目（只指一个、不是要另开新项目）就直接 `sendCoordinator`，回答带 `forwarded`（项目、放在哪一层），手机画成一颗「→ X 的总管」小签；拿不准才出选项。 |
-| 白板（2026-12-22 用户选「一栋楼，上下看」，代替蛛网） | app.js 的 `drawBoard`、`loadBoard`、`goBoard`；[tower.js](../../../desktop/src/mobile/tower.js)（从斜上方看，一层一块楼板，一个方块是一步；超过 12 步的一层只画在做的附近；手机不再取 board.js） | 动作 `board`（phone.js）→ main.js `boardFor`，楼层经 [board-feed.js](../../../desktop/src/renderer/board-feed.js) `live` 喂给白板（电脑同一份）。一次一个项目，等你的、在做的排前；整块白板左右滑换项目，楼只上下滑；点一层或一个方块开步骤树（[step-flow.js](../../../desktop/src/renderer/step-flow.js)、board-detail.js），层名旁的「等你」开决定卡片。 |
+| 白板（2026-12-22 起一个项目一棵树，代替蛛网） | app.js 的 `drawBoard`、`loadBoard`、`goBoard`；[tree.js](../../../desktop/src/mobile/tree.js)（一层一根枝，一步一片叶，蜂群从一点分出几根细枝；超过 12 步的一层只画在做的附近；手机不再取 board.js） | 动作 `board`（phone.js）→ main.js `boardFor`，楼层经 [board-feed.js](../../../desktop/src/renderer/board-feed.js) `live` 喂给白板（电脑同一份）。一次一个项目，等你的、在做的排前；整块白板左右滑换项目，树只上下滑；点一层或一片叶开步骤树（[step-flow.js](../../../desktop/src/renderer/step-flow.js)、board-detail.js），层名旁的「等你」开决定卡片。 |
 | 断线重连、状态更新和离线操作 | app.js 的 `listen` 用带令牌的 fetch 流接收 `/api/events`，再触发 `refresh` | phone.js 的 `notify`、`_tell`、`_stream` 经 `_safeWrite` 隔离失效 SSE 连接，防止单台手机断链影响其余客户端。app.js 的 `READS`、`KEEPABLE`、`keepable` 区分重试与暂存，`sendKept` 重放允许的操作。新需求队列走 `sendQueued`。开工确认、合并和租机批准需要即时连接。 |
 | 外网访问与固定 HTTPS 地址 | 电脑的 `phone:remote`、`phone:remote-open` → [tailnet.js](../../../desktop/src/tailnet.js) 的 `Tailnet.start` | [Go 程序](../../../desktop/tailnet/main.go) 通过 Tailscale Funnel 转发到电脑的手机服务。`PhoneLink.setPublic` 更新配对地址。[构建脚本](../../../desktop/build/build-tailnet.js) 决定打包哪份程序。 |
 | 网页推送与点击通知 | app.js 的 `turnOnNotify`、`openLink`。[sw.js](../../../desktop/src/mobile/sw.js) 的 `push`、`notificationclick` | `push-key`、`push-subscribe` 登记订阅，[push.js](../../../desktop/src/push.js) 的 `checkSubscription` 校验目标，`PhoneLink.checkNow` 筛选新待办。网页推送要求安全上下文。 |
@@ -24,7 +24,7 @@
 
 ```sh
 cd desktop
-node --test test/phone.test.js test/phone-lite.test.js test/phone-tower.test.js test/push.test.js test/tailnet.test.js
+node --test test/phone.test.js test/phone-lite.test.js test/phone-tree.test.js test/push.test.js test/tailnet.test.js
 node test/phone-e2e.js
 node test/phone-remote-e2e.js
 ```

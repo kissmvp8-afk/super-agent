@@ -6,7 +6,7 @@
 //          told something to change, it hands it to that project's 总管 (which gives it to a floor) and says to whom it went.
 //          What waits for your yes comes as cards with the options, what each leads to and the recommended one; what the computer
 //          waits on right now (chat-ask.js) sits over the box.
-//   白板 — one project as a building (tower.js: a floor is a plate, a block on it is a step), one project at a time, swiped left and
+//   白板 — one project as a tree (tree.js: a floor is a bough, a step a leaf on it, a swarm twigs from one point), one project at a time, swiped left and
 //          right; the projects waiting for you first. A floor opens into its step tree.
 //
 // No framework, no build step. The token and the last thing seen stay in this browser (localStorage), so with the computer away
@@ -704,7 +704,7 @@
     refresh();
   }
 
-  // ---- 白板: one project's building at a time, left and right for the others ----------------------------------------------------
+  // ---- 白板: one project's tree at a time, left and right for the others ----------------------------------------------------
   // The order: waiting for you, then working, then the rest (archived and unreachable folders left out).
   let boardAt = store.get('boardAt', null);   // the project on show (its id)
   let boardData = store.get('boardData', {});   // project id -> what 'board' gave last (shown at once, then refreshed)
@@ -729,7 +729,7 @@
   function drawBoard() {
     drawBoardPager();
     const p = boardProject();
-    if (!board) board = window.PhoneTower.mount($('board-host'), { onWait: floor => { const at = boardProject(); if (at) openFromReport({ project: at.id, floor }); } });
+    if (!board) board = window.PhoneTree.mount($('board-host'), { onWait: floor => { const at = boardProject(); if (at) openFromReport({ project: at.id, floor }); } });
     const data = p && boardData[p.id];
     const has = Boolean(data && (data.floors || []).some(f => f.steps));
     $('board-empty').hidden = has;
@@ -758,7 +758,7 @@
       if (!(error instanceof Away) && seq === boardSeq) toast(error.message);
     }
   }
-  // another project: the building slides out the way the finger went, the next one slides in after it
+  // another project: the tree slides out the way the finger went, the next one slides in after it
   function goBoard(id, dir = 0, speed = 0) {
     const list = boardList(), from = boardProject();
     if (!from || from.id === id) return;
@@ -784,7 +784,7 @@
   const stepBoard = (dir, speed = 0) => { const list = boardList(), at = list.indexOf(boardProject()), next = list[at + dir]; if (next) goBoard(next.id, dir, speed); return Boolean(next); };
   $('board-prev').addEventListener('click', () => stepBoard(-1));
   $('board-next').addEventListener('click', () => stepBoard(1));
-  // 左右滑换项目：楼只上下滑，所以整块白板（和顶上的项目名）横着划就换。白板跟着手指走（1:1），没有下一个项目时越拉越沉；
+  // 左右滑换项目：树只上下滑，所以整块白板（和顶上的项目名）横着划就换。白板跟着手指走（1:1），没有下一个项目时越拉越沉；
   // 松手看速度和距离：够了就换，不够就弹回原位。步骤树开着时不换（它自己的分段签要横着划）
   let swipe = null;
   function swipeStart(e) {
@@ -830,7 +830,7 @@
     if (project && boardList().some(p => p.id === project)) { boardAt = project; store.set('boardAt', boardAt); }
     setTab('board');
     if (!floor) return;
-    // the floor's step tree, once the building of that project is drawn
+    // the floor's step tree, once the tree of that project is drawn
     const open = (n = 0) => { if (board?.openFloor?.(floor)) return; if (n < 20) setTimeout(() => open(n + 1), 150); };
     setTimeout(open, Motion.ms('slow'));
   }

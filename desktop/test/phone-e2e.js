@@ -221,7 +221,7 @@ async function main() {
       assert.deepEqual(app.log.find(l => l[0] === 'answer'), ['answer', LEDGER, 'r1', 1, 1, '我更习惯按类别看']);
       await page.locator('#decide-seal').waitFor({ state: 'hidden' });
 
-      // 白板: one project as a building, the one with work going on first; left and right for the others
+      // 白板: one project as a tree, the one with work going on first; left and right for the others
       await page.click('#tab-board');
       await page.locator('#board-view:not([hidden])').waitFor();
       await page.locator('#board-host', { hasText: '开发层' }).waitFor();
@@ -230,17 +230,17 @@ async function main() {
       assert.ok(['记账小工具', '番茄钟'].includes(first));
       assert.ok(await page.locator('#board-host .tw-room').count() > 0);
       assert.equal(await page.locator('#board-host .tw-room.is-doing').first().isVisible(), true);
-      // nothing sticks out of the screen: the building only goes up and down
+      // nothing sticks out of the screen: the tree only goes up and down
       await page.waitForFunction(() => [...document.querySelectorAll('.tw *')].every(n => { const b = n.getBoundingClientRect(); return !b.width || (b.left >= 0 && b.right <= innerWidth + 1); }));   // (once the pane has slid in)
       await snap('4-board');
-      // a room opens the step tree of its floor, and the cross goes back to the building
-      await page.locator('#board-host .tw-room').first().click();
+      // a room opens the step tree of its floor, and the cross goes back to the tree
+      await page.locator('#board-host .tw-room').first().click({ force: true });
       await page.locator('.tw-sheet .sf-card').first().waitFor();
       await page.waitForTimeout(900);
       await snap('4-steps');
       await page.click('.tw-back');
       await page.locator('.tw-sheet').waitFor({ state: 'detached' });
-      // a swipe across the building goes to the next project
+      // a swipe across the tree goes to the next project
       const swipe = await context.newCDPSession(page), w = page.viewportSize().width;
       const at = (type, x) => swipe.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 400 }] });
       await at('touchStart', w - 60);

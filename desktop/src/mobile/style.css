@@ -4,7 +4,7 @@
    2026-12-18 用户：「手机端的UI……廉价味太浓」，卡片上选了「苹果原生精致」：系统字体（不再用宋体）、毛玻璃顶栏和输入框、iOS 系统色和分组底色，
    和图文汇报（report-blocks.css）同一种苹果味。只管手机；电脑仍是古典殿堂风。
    2026-12-22 用户：「手机端的字体貌似太大了，有些太挤了，而且手机端的UI也需要升级」，四张卡片都选了推荐的：聊天 16 号常规（只有重点词加粗）、
-   底部并成一行、回答不套灰卡而汇报一行一个项目、白板画成一栋楼上下看（tower.js）。
+   底部并成一行、回答不套灰卡而汇报一行一个项目、白板画成一棵树（tree.js）。
    同日用户：「能不能再做的高级一点，参考手机端的Claude」：全页只留一种颜色（陶土色），只给「等你」和图里的重点用，做完/在做都是墨色的深浅；
    面靠一圈细描边分开，不靠灰底和阴影；按钮是墨色，选项一行一个。 */
 :root {
@@ -265,7 +265,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .rb-list, .turn .rb > .rb-project, .rb-needs, .rb-spend { border-radius: 18px; }
 .rb-needs, .rb-spend { padding: 13px 15px; }
 
-/* ---- 白板: one project as a building (tower.js), its name in the bar over it ---- */
+/* ---- 白板: one project as a tree (tree.js), its name in the bar over it ---- */
 .pager { grid-column: 2; display: grid; gap: 5px; min-width: 0; touch-action: pan-y; }
 .pager-name { font-size: 17px; font-weight: 600; line-height: 21px; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dots { display: flex; gap: 6px; min-width: 0; }
@@ -277,37 +277,42 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .pdot.is-on.is-wait { background: var(--wait); }
 .board-pane { padding: calc(var(--safe-t) + 56px) 14px calc(68px + var(--safe-b)); }
 .board-stage { position: relative; height: 100%; max-width: 640px; margin: 0 auto; }
-.tower-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; }
-.tower-scroll::-webkit-scrollbar { display: none; }
+.tree-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; }
+.tree-scroll::-webkit-scrollbar { display: none; }
 .board-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 30px; text-align: center; color: var(--muted); font-size: 14px; pointer-events: none; }
-.tw { min-height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 8px 0;
-  --slab: #ffffff; --slab-l: #ece8df; --slab-r: #dfd9cd; --stone: #e4ddd0; --stone-l: #cfc6b5; --stone-r: #bdb29e; --edge: rgba(31, 30, 28, .16); }
-@media (prefers-color-scheme: dark) {
-  .tw { --slab: #242322; --slab-l: #191817; --slab-r: #121211; --stone: #57534c; --stone-l: #403d38; --stone-r: #312e2a; --edge: rgba(255, 255, 255, .2); }
-}
-.tw-floor { position: relative; flex: none; display: grid; grid-template-columns: 204px minmax(0, 1fr); align-items: end; gap: 12px; max-width: 420px; width: 100%; margin: 0 auto; }
-.tw-floor + .tw-floor { margin-top: -4px; }   /* the plates stand a little into each other's air, so it is one building */
-.tw-plate { display: block; width: 204px; height: 142px; overflow: visible; stroke-linejoin: round; stroke-width: .6; }
-.tw-slab { stroke: var(--edge); }
-.tw-slab.is-top { fill: var(--slab); } .tw-slab.is-left { fill: var(--slab-l); } .tw-slab.is-right { fill: var(--slab-r); }
-.tw-post { fill: none; stroke: var(--edge); pointer-events: none; }
-.tw-shade { fill: #000; stroke: none; opacity: .09; }
-.tw-floor:last-child .tw-plate { filter: drop-shadow(0 14px 12px rgba(0, 0, 0, .1)); }   /* the ground */
-.tw-floor.is-shell .tw-slab { fill: none; stroke-dasharray: 2 3; }
-.tw-room { cursor: pointer; outline: none; transform-box: fill-box; transform-origin: 50% 100%; transition: translate var(--motion-base) var(--ease-spring); }
-.tw-room:active { translate: 0 3px; }
-.tw-block { stroke: none; transition: fill var(--motion-base) var(--ease); }
-.tw-room:focus-visible .tw-block { stroke: var(--text); stroke-width: 1.2; }
-.tw-block.is-top { fill: var(--stone); } .tw-block.is-left { fill: var(--stone-l); } .tw-block.is-right { fill: var(--stone-r); }
-.tw-room.is-todo .tw-block { fill: transparent; stroke: var(--edge); stroke-width: .8; }
-.tw-room:is(.is-doing, .is-wait) { --hue: var(--accent); }
-.tw-room.is-stuck { --hue: var(--danger); }
-.tw-room:is(.is-doing, .is-wait, .is-stuck) .is-top { fill: color-mix(in srgb, var(--hue) 78%, #fff); }
-.tw-room:is(.is-doing, .is-wait, .is-stuck) .is-left { fill: var(--hue); }
-.tw-room:is(.is-doing, .is-wait, .is-stuck) .is-right { fill: color-mix(in srgb, var(--hue) 80%, #000); }
-.tw-glow { fill: var(--accent); stroke: none; opacity: .14; animation: tw-glow var(--motion-tide) var(--ease-flow) infinite; }   /* the light it throws on the floor */
-@keyframes tw-glow { 50% { opacity: .3; } }
-.tw-words { min-width: 0; padding-bottom: 34px; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 2px; }
+.tw { min-height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center;
+  --wood: #5b5046; --leaf: #98a183; --bud: #b9b2a5; }
+@media (prefers-color-scheme: dark) { .tw { --wood: #a3988a; --leaf: #7f8a69; --bud: #6d675e; } }
+.tw-stand { position: relative; flex: none; }
+.tw-tree { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; stroke-width: 1; }
+.tw-wood { fill: var(--wood); stroke: none; }
+.tw-ground { fill: var(--text); stroke: none; opacity: .07; }
+.tw-bough { cursor: pointer; animation: tw-sway 7s var(--ease-flow) infinite alternate; }   /* a breath of wind */
+.tw-bough:nth-of-type(even) { animation-duration: 9s; animation-direction: alternate-reverse; }
+@keyframes tw-sway { from { rotate: -.5deg; } to { rotate: .6deg; } }
+.tw-bough.is-shell .tw-wood { opacity: .35; }
+.tw-reach { fill: none; stroke: transparent; stroke-width: 34; pointer-events: stroke; }
+.tw-hit { fill: transparent; stroke: none; }
+.tw-thread { fill: none; stroke: var(--wood); stroke-width: 1.1; }
+.tw-sap { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 9 60; animation: tw-sap 1.7s linear infinite; }   /* what runs in the lanes at work */
+@keyframes tw-sap { from { stroke-dashoffset: 69; } to { stroke-dashoffset: 0; } }
+.tw-room { cursor: pointer; outline: none; transform-box: fill-box; transform-origin: 50% 100%; transition: scale var(--motion-base) var(--ease-spring); }
+.tw-room:active { scale: 1.25; }
+.tw-leaf { fill: var(--leaf); stroke: none; }
+.tw-bud { fill: var(--bg); stroke: var(--bud); stroke-width: 1.3; }
+.tw-fruit { fill: var(--accent); stroke: none; }
+.is-stuck > :is(.tw-fruit, .tw-glow) { fill: var(--danger); }
+.tw-ai { fill: #fff; stroke: none; font-size: 9px; font-weight: 600; text-anchor: middle; }
+.tw-glow { fill: var(--accent); stroke: none; opacity: .16; transform-box: fill-box; transform-origin: center; animation: tw-glow var(--motion-tide) var(--ease-flow) infinite; }
+@keyframes tw-glow { 50% { opacity: .26; scale: 1.14; } }
+.tw-room.is-best > .tw-leaf, .tw-kid.is-best { fill: var(--accent); }   /* the lane that won */
+.tw-kid { fill: var(--bg); stroke: var(--bud); stroke-width: 1.1; }
+.tw-kid.is-done { fill: var(--leaf); stroke: none; }
+.tw-kid:is(.is-doing, .is-wait) { fill: var(--accent); stroke: none; }
+.tw-room:focus-visible > :is(.tw-leaf, .tw-fruit, .tw-bud) { stroke: var(--text); stroke-width: 1.6; }
+.tw-floor { position: absolute; cursor: pointer; }
+.tw-floor.on-right { right: 0; } .tw-floor.on-left { left: 0; }
+.tw-words { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 1px; }
 .tw-head { max-width: 100%; min-height: 26px; display: flex; align-items: baseline; gap: 6px; font-size: 16px; text-align: left; }
 .tw-no, .tw-count { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tw-head b { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -329,7 +334,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .tw-hand.is-wait { color: var(--wait); }
 .tw-hand-i { width: 12px; height: 12px; }
 
-/* the step tree over the building, in the same ink */
+/* the step tree over it, in the same ink */
 .tw .wb-node-run, .tw-sheet, .tw-sheet :is(.sf, .wb-detail-run) { --sf-bg: var(--bg); --sf-card: var(--panel); --sf-label: var(--text); --sf-2: var(--muted); --sf-3: var(--off); --sf-fill: var(--fill); --sf-fill-2: var(--fill-2); --sf-sep: var(--sep);
   --sf-done: var(--ok); --sf-doing: var(--live); --sf-wait: var(--wait); --sf-stuck: var(--danger); --sf-indigo: var(--live); --sf-todo: var(--off); --sf-shadow: inset 0 0 0 .5px var(--rim); --sf-shadow-up: inset 0 0 0 1px var(--text); }
 .tw-sheet { border-radius: var(--r-xl); box-shadow: inset 0 0 0 .5px var(--rim), var(--shadow-3); overflow: hidden; background: var(--bg); }
