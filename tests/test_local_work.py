@@ -141,7 +141,7 @@ class LedgerTests(unittest.TestCase):
         self.assertIn('做一个记账小工具', first['prompt'])
         self.assertIn('要同步吗？ 回答：不用', first['prompt'])
         self.assertIn('整个项目的技术规则（必须遵守）：\n单页网页，原生 JavaScript，不用框架', first['prompt'])
-        self.assertIn('这个模块的技术要求（接口、数据格式等，必须遵守）：\nsaveEntry', first['prompt'])
+        self.assertIn('这个模块的技术要求（接口、数据格式和要对外提供的东西必须遵守；怎么实现只是建议，你有更好的做法可以换，在汇报里说明）：\nsaveEntry', first['prompt'])
         self.assertIn('.super-agent-reuse/<编号>/', first['prompt'])
         self.assertIn('- m-0123456789abcdef「记账表格」：表格现成', first['prompt'])
         self.assertEqual(self.begin()['action'], 'busy')   # one step at a time
@@ -789,10 +789,140 @@ class ParallelTests(unittest.TestCase):
             other.cleanup()
 
 
+def final(verdict='ok', problems=(), weak=()):
+    value = {'verdict': verdict, 'problems': [{'module': m, 'text': t} for m, t in problems], 'weak': list(weak)}
+    return '%s\n%s\n%s' % (local_work.FINAL_START, json.dumps(value, ensure_ascii=False), local_work.FINAL_END)
+
+
+class FinalLookTests(unittest.TestCase):
+    """成品检查: the whole product is looked at once all modules are merged, at most twice, and what is weak is told at delivery."""
+    HELPERS = [{'provider': p, 'model': None} for p in ('claude', 'codex', 'deepseek')]
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.ledger = WorkLedger(Path(self.dir.name) / 'work.sqlite')
+        self.addCleanup(self.ledger.close)
+        self.now, self.commits = T0, 0
+
+    def outline(self, count=2, **extra):
+        return validate({'goal': '记账小工具', 'questions': [], 'modules': [
+            {'name': '模块%d' % n, 'folder': 'm%d' % n, 'what': '做%d' % n,
+             'criteria': [{'text': '能用', 'check': 'auto'}, {'text': '好看', 'check': 'screenshot'}], 'dispatch': DISPATCH[0]} for n in range(count)], **extra})
+
+    def start(self, outline):
+        self.ledger.start('r', {'version': 1, 'digest': fingerprint(outline)}, outline, now=self.now)
+
+    def next(self, **options):
+        self.now += 1
+        return self.ledger.next('r', '做一个记账小工具', helpers=self.HELPERS, **{'final': True, **options}, now=self.now)
+
+    def drive(self, weak=(), results=('pass', 'pass')):
+        """Do whatever comes until something other than writing, checking or merging is handed out."""
+        while (step := self.next())['action'] in ('write', 'review', 'merge', 'wait_person'):
+            self.now += 1
+            if step['action'] == 'write':
+                self.commits += 1
+                output = result().replace('"how_to_try"', '"weak": %s, "how_to_try"' % json.dumps(list(weak), ensure_ascii=False))
+                self.ledger.finish('r', step['step'], 'ok', output=output, commit='%040x' % self.commits, now=self.now)
+            elif step['action'] == 'review':
+                self.ledger.finish('r', step['step'], 'ok', output=review(results=results), now=self.now)
+            elif step['action'] == 'merge':
+                self.ledger.merged('r', step['module'], commit='%040x' % (1000 + self.commits), now=self.now)
+            else:
+                self.ledger.decide_all('r', step['module'], now=self.now)
+        return step
+
+    def report(self, step, **report):
+        self.now += 1
+        return self.ledger.final('r', step['version'], step['provider'], now=self.now, **report)
+
+    def state(self):
+        return self.ledger.state('r', now=self.now)
+
+    def test_a_fresh_ai_looks_at_the_whole_product_at_most_twice(self):
+        self.start(self.outline())
+        step = self.drive(weak=['没在手机上试过'])
+        self.assertEqual((step['action'], step['round'], step['provider']), ('final', 1, 'deepseek'))   # the one that took no part
+        self.assertIn('没在手机上试过', step['prompt'])
+        self.assertFalse(self.state()['finished'])
+        self.assertEqual(self.next()['version'], step['version'])   # an interrupted look simply starts again
+        self.assertEqual(self.report(step, output=final('changes', [(2, '总数和明细对不上')]))['outcome'], 'changes')
+        self.assertEqual([m['state'] for m in self.state()['modules']], ['done', 'waiting'])
+        fix = self.next()
+        self.assertEqual((fix['action'], fix['module']), ('write', 1))
+        self.assertIn('成品检查时发现：总数和明细对不上', fix['prompt'])
+        self.commits += 1
+        self.ledger.finish('r', fix['step'], 'ok', output=result(), commit='%040x' % self.commits, now=self.now)
+        second = self.drive()   # drive() would answer a wait_person; the module goes from its check straight to merge
+        self.assertEqual((second['action'], second['round']), ('final', 2))
+        self.assertIn('总数和明细对不上', second['prompt'])
+        self.report(second, output=final('changes', [(1, '按钮挤在一起')], ['导出很大的表没试过']))
+        self.assertEqual(self.drive()['action'], 'finished')   # no third look
+        state = self.state()
+        self.assertTrue(state['finished'])
+        self.assertEqual([f['outcome'] for f in state['finals']], ['changes', 'changes'])
+        self.assertEqual(state['weak'], ['导出很大的表没试过'])
+
+    def test_the_user_is_not_asked_again_about_a_module_sent_back(self):
+        self.start(self.outline())
+        self.report(self.drive(), output=final('changes', [(1, '按钮挤在一起')]))
+        seen = []
+        while (step := self.next())['action'] != 'final':
+            seen.append(step['action'])
+            if step['action'] == 'write':
+                self.ledger.finish('r', step['step'], 'ok', output=result(), commit='f' * 40, now=self.now)
+            elif step['action'] == 'review':
+                self.ledger.finish('r', step['step'], 'ok', output=review(results=('pass', 'pass')), now=self.now)
+            elif step['action'] == 'merge':
+                self.ledger.merged('r', 0, commit='e' * 40, now=self.now)
+            else:
+                self.fail(step['action'])
+        self.assertEqual(seen, ['write', 'review', 'merge'])
+
+    def test_small_work_and_callers_that_do_not_ask_get_no_look(self):
+        self.start(self.outline(1))
+        self.assertEqual(self.drive()['action'], 'finished')
+        self.assertEqual(self.state()['finals'], [])
+
+    def test_a_caller_that_does_not_ask_finishes(self):
+        self.start(self.outline())
+        self.assertEqual(self.drive()['action'], 'final')
+        self.assertEqual(self.next(final=False)['action'], 'finished')
+
+    def test_a_look_that_failed_never_holds_up_the_delivery_but_is_said(self):
+        self.start(self.outline())
+        step = self.drive(weak=['没连真的银行'])
+        with self.assertRaisesRegex(WorkError, '不算'):
+            self.ledger.final('r', '0' * 64, 'deepseek', output=final(), now=self.now)
+        self.assertEqual(self.report(step, message='额度用完了', gate_problems=['npm test 有 1 个没过'])['outcome'], 'failed')
+        self.assertEqual(self.next()['action'], 'finished')
+        weak = self.state()['weak']
+        self.assertEqual(len(weak), 3)
+        self.assertIn('npm test 有 1 个没过', weak[0])
+        self.assertIn('额度用完了', weak[1])
+        self.assertEqual(weak[2], '没连真的银行')
+
+    def test_after_a_change_on_the_users_word_the_old_notes_are_gone(self):
+        self.start(self.outline())
+        self.report(self.drive(), output=final(weak=['旧的提醒']))
+        self.assertEqual(self.next()['action'], 'finished')
+        self.assertEqual(self.state()['weak'], ['旧的提醒'])
+        self.ledger.applied('r', ['a.txt'], now=self.now)
+        self.ledger.tweak('r', 0, '标题改成绿色', now=self.now)
+        self.assertEqual(self.state()['weak'], [])
+
+    def test_final_reports_are_parsed_strictly(self):
+        self.assertEqual(local_work.parse_final(final('changes', [(2, '不行')], ['a', 'b']), 2), {'problems': [{'module': 1, 'text': '不行'}], 'weak': ['a', 'b']})
+        for bad in ('没有标记', final('changes'), final('changes', [(3, '不行')]), final('maybe')):
+            with self.assertRaises(WorkError):
+                local_work.parse_final(bad, 2)
+
+
 class ParsingTests(unittest.TestCase):
     def test_reports_are_parsed_strictly(self):
         self.assertEqual(parse_result(result('a', 'b')), {'summary': 'a', 'how_to_try': 'b', 'question': None, 'parts': [], 'waiting_for': [],
-                                                       'messages': [], 'handled': [], 'contract_changes': []})
+                                                       'messages': [], 'handled': [], 'contract_changes': [], 'weak': []})
         for bad in ([{'to': 'x'}], [{'to': '../up', 'text': 'a'}], [{'to': 'x', 'text': 'a' * 301}],
                     [{'to': 'x', 'text': 'a'}] * (local_work.MAX_MESSAGES + 1), {'to': 'x', 'text': 'a'}):
             with self.assertRaisesRegex(WorkError, '消息'):

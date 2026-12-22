@@ -1,0 +1,45 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const difficulty = require('../src/difficulty');
+const providers = require('../src/providers');
+const costs = require('../src/costs');
+
+const agents = [{ id: 'claude', models: [{ model: 'sonnet' }, { model: 'opus' }] }, { id: 'kimi', models: [{ model: null }] }];
+
+test('the level decides the writer model of each AI; 质量优先 writes ordinary modules with the hard one', () => {
+  assert.deepEqual(difficulty.modelTiers(agents, providers.modelFor), {
+    claude: { light: 'sonnet', normal: 'sonnet', hard: 'opus' }, kimi: { light: null, normal: null, hard: null } });
+  assert.deepEqual(difficulty.modelTiers(agents, providers.modelFor, 'quality').claude, { light: 'sonnet', normal: 'opus', hard: 'opus' });
+});
+
+test('the app weighs only the writer model of the level, and leaves the checker as before', () => {
+  const asked = [];
+  const cells = { available: true, counts: c => { asked.push([c.role, c.provider, c.model]); return { success: 0, failure: 0, unknown: 0, pending: 0 }; } };
+  const module = { name: '同步', what: '多设备同步', difficulty: 'hard',
+    dispatch: { write: { provider: 'claude', model: 'opus' }, review: { provider: 'kimi', model: null } } };
+  const pool = agents.flatMap(a => a.models.map(m => ({ provider: a.id, model: m.model })));
+  costs.recommend(module, pool, cells, 'balanced', {}, { tiers: difficulty.modelTiers(agents, providers.modelFor) });
+  assert.ok(asked.some(a => a[0] === 'write'));
+  assert.ok(!asked.some(a => a[0] === 'write' && a[2] === 'sonnet'));
+});
+
+const rows = (level, passed, failed, more = {}) => [...Array(passed + failed)].map((_, i) =>
+  ({ role: 'write', scored: true, difficulty: level, first: i < passed ? 'success' : 'failure', at: 100, ...more }));
+
+test('a threshold is suggested only from enough results of the formula itself, one point at a time', () => {
+  const now = 1e12;
+  assert.equal(difficulty.suggest(rows('normal', 2, 9), null, now), null, 'too few');
+  assert.deepEqual(difficulty.suggest(rows('normal', 4, 8), null, now).to, { light: 0, hard: 3 });
+  assert.equal(difficulty.suggest(rows('normal', 9, 3), null, now), null, 'fine as it is');
+  assert.equal(difficulty.suggest(rows('normal', 4, 8, { scored: false }), null, now), null, 'set by hand or before the formula');
+  assert.deepEqual(difficulty.suggest(rows('hard', 12, 0), null, now).to, { light: 0, hard: 5 });
+  assert.equal(difficulty.suggest(rows('normal', 4, 8), { light: 0, hard: 3 }, now), null, 'never below 3');
+  assert.equal(difficulty.suggest(rows('normal', 4, 8), { light: 0, hard: 4, since: 101 }, now), null, 'results from before the last change do not count');
+  assert.equal(difficulty.suggest(rows('normal', 4, 8), { light: 0, hard: 4, asked: now - 1000 }, now), null, 'turned down a moment ago');
+});
+
+test('only sensible thresholds are read back', () => {
+  assert.deepEqual(difficulty.clean({ light: 0, hard: 40 }), { light: 0, hard: 4 });
+  assert.deepEqual(difficulty.clean({ light: 0, hard: 5, since: 7 }), { light: 0, hard: 5, since: 7 });
+});

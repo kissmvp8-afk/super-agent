@@ -46,7 +46,9 @@ test('providers.effortForTask: coding minimum medium, Codex hard/review xhigh, l
   assert.equal(providers.effortForTask({ provider: 'codex', model: 'gpt-6-luna', stage: 'draft', difficulty: 'light' }), 'low');
   assert.equal(providers.effortForTask({ provider: 'claude', model: 'haiku', stage: 'draft', difficulty: 'light' }), null);
   // Normal tasks
-  assert.equal(providers.effortForTask({ provider: 'claude', model: 'sonnet', stage: 'write', difficulty: 'normal', mode: 'balanced' }), 'high');
+  assert.equal(providers.effortForTask({ provider: 'claude', model: 'sonnet', stage: 'write', difficulty: 'normal', mode: 'balanced' }), 'medium');
+  assert.equal(providers.effortForTask({ provider: 'claude', model: 'sonnet', stage: 'write', difficulty: 'normal', mode: 'quality' }), 'high');
+  assert.equal(providers.effortForTask({ provider: 'claude', model: 'sonnet', stage: 'change', difficulty: 'normal' }), 'high');   // research code
   assert.equal(providers.effortForTask({ provider: 'claude', model: 'sonnet', stage: 'write', difficulty: 'normal', mode: 'save' }), 'medium');
   assert.equal(providers.effortForTask({ provider: 'claude', model: 'sonnet', stage: 'draft', difficulty: 'normal', mode: 'balanced' }), 'medium');
   assert.equal(providers.effortForTask({ provider: 'claude', model: 'sonnet', stage: 'draft', difficulty: 'normal', mode: 'quality' }), 'high');

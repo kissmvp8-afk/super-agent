@@ -50,6 +50,7 @@ const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
 const { QuotaReadings } = require('./quota-readings');
 const costs = require('./costs');
+const difficulty = require('./difficulty');
 const maintenance = require('./cleaner');
 const { Patrol } = require('./patrol');
 const { districtView, districtReport, patrolId } = require('./attention');
@@ -798,6 +799,14 @@ function whoWords(job) {
     : job.model === coordinator.COORDINATOR_DEFAULT.model ? coordinator.COORDINATOR_DEFAULT.label : coordinator.chatLabel(job.model) || job.model;
   return p.name + '（' + modelInfo.describe(job.provider, job.model, { label, codex: job.provider === 'codex' ? codexDefaults() : null }) + '）';
 }
+// 难度打分公式 (difficulty.js): which model of each AI writes a light, ordinary or hard module.
+const writerTiers = () => difficulty.modelTiers(agents(), providers.modelFor, settings.dispatchMode);
+// Who writes a module, with the thinking level it will really be given (providers.workEffort): an ordinary one by Claude at medium.
+function writerWords(m) {
+  const job = m.dispatch.write, said = whoWords(job);
+  return job.provider === 'claude' && settings.dispatchMode !== 'quality' && providers.workEffort('claude', job.model, 'write', m.difficulty || m.level) === 'medium'
+    ? said.replace('思考强度 高', '思考强度 中') : said;
+}
 
 function dispatchWords(outline) {
   const roleOf = (m, kind) => {
@@ -810,7 +819,7 @@ function dispatchWords(outline) {
     return role ? '，「' + role.name + '」' + (customRoles.extraStep(role) === 'act' ? '补充' : '也检查') + '（' + whoWords(m.dispatch.extra[id]) + '）' : '';
   }).join('');
   return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '：' +
-    whoWords(m.dispatch.write) + roleOf(m, 'write') + ' 写，' + whoWords(m.dispatch.review) + roleOf(m, 'review') + ' 检查' + extras(m) +
+    writerWords(m) + roleOf(m, 'write') + ' 写，' + whoWords(m.dispatch.review) + roleOf(m, 'review') + ' 检查' + extras(m) +
     (m.reuse.length ? '；复用 ' + m.reuse.map(r => r.name).join('、') : '')).join('\n');
 }
 
@@ -1988,15 +1997,18 @@ function registerActions() {
       const scoreFor = async output => {
         if (kind !== 'draft' && kind !== 'revise') return;
         try {
-          const { modules } = await callIn(project.folder, 'outline.review_input', {
-            request, output, score_for: kind, professional: lists.professional, roles: lists.roles,
-          });
-          const choices = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
           const specified = coordinator.namedEmployee(item.text, lists.agents) ||
             (kind === 'revise' && coordinator.namedEmployee(userWords, lists.agents));
+          // 难度打分公式: the level decides the writer's model, unless the user named who writes
+          const tiers = specified || settings.pinnedRoles.write ? {} : writerTiers();
+          Object.assign(lists, { tiers, difficulty_limits: settings.difficultyLimits });
+          const { modules } = await callIn(project.folder, 'outline.review_input', {
+            request, output, score_for: kind, professional: lists.professional, roles: lists.roles, tiers, difficulty_limits: lists.difficulty_limits,
+          });
+          const choices = lists.agents.flatMap(a => a.models.map(m => ({provider:a.id, model:m.model}))).filter(job=>feasibleJob(job));
           const quotas = liveQuota.forRouting(quota.LIVE);
           lists.scores = modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
-            specified || (kind === 'revise' && !m.fixed_dispatch) ? {write:true,review:true} : settings.pinnedRoles, { quotas }));
+            specified || (kind === 'revise' && !m.fixed_dispatch) ? {write:true,review:true} : settings.pinnedRoles, { quotas, tiers }));
           // the user's own earlier changes on this kind of task (model-choices.js) move a module to the AI they point to
           if (modelChoices && !specified && kind === 'draft') modules.forEach((m, i) => {
             const sc = lists.scores[i];
@@ -2005,7 +2017,7 @@ function registerActions() {
               const current = sc[role] || m.dispatch?.[role];
               const other = (sc[role === 'write' ? 'review' : 'write'] || m.dispatch?.[role === 'write' ? 'review' : 'write'])?.provider;
               const want = modelChoices.steer(role, sc.kind, current, choices, lists.agents.length > 1 ? other : null);
-              if (want) sc[role] = want;
+              if (want) sc[role] = role === 'write' && tiers[want.provider]?.[sc.difficulty] !== undefined ? { ...want, model: tiers[want.provider][sc.difficulty] } : want;
             }
           });
           // shadow view of each module's writer, with the other modules as the work lined up after it
@@ -2087,7 +2099,8 @@ function registerActions() {
   handle('outline:edit', async (request, outline, version) => {
     if (typeof request !== 'string' || !outline || typeof outline !== 'object') throw new Error('refused');
     const before = modelChoices ? await backendCall('outline.state', { request }).then(s => s?.latest?.outline || null).catch(() => null) : null;
-    const saved = await backendCall('outline.edit', { request, outline: withRoleCopies(outline), version });
+    const saved = await backendCall('outline.edit', { request, outline: withRoleCopies(outline), version,
+      difficulty_limits: settings.difficultyLimits, tiers: settings.pinnedRoles.write ? {} : writerTiers() });
     // the person moved a module to another AI: that weighs on who gets this kind of task next time (model-choices.js)
     for (const change of require('./model-choices').outlineChanges(before, outline)) {
       try { modelChoices.record(change); } catch { /* only a preference */ }
@@ -4892,6 +4905,19 @@ function welcomeBack() {
   awaySince = null;
 }
 
+// 难度分判得不准: suggested on a card at most once at a time; nothing changes until the user agrees.
+let askingLimits = false;
+async function suggestLimits() {
+  const change = !askingLimits && scorecard?.cells.available && difficulty.suggest([...scorecard.cells.rows.values()], settings.difficultyLimits);
+  if (!change) return;
+  askingLimits = true;
+  try {
+    const { response } = await askDialog.showMessageBox(window, { type: 'question', message: change.message, detail: change.detail + '\n只影响以后的新大纲。',
+      buttons: ['按建议改', '先不改'], defaultId: 0, cancelId: 1, noLink: true });
+    settings.setDifficultyLimits(response === 0 ? { ...change.to, since: Date.now() } : { ...settings.difficultyLimits, asked: Date.now() });
+  } finally { askingLimits = false; }
+}
+
 // Every accepted module goes into your library (this computer only), once: the files that module added or changed, from the
 // version before it to its last version. A failure here never stops the work.
 async function saveAccepted(request, folder) {
@@ -4900,6 +4926,7 @@ async function saveAccepted(request, folder) {
     const state = await requireBackend().request('work.state', { folder, request });
     if (!state) return;
     scorecard?.cells.observe(folder, request, state.modules, costs.classify);
+    if (state.finished) suggestLimits().catch(() => {});
     const outline = (await requireBackend().request('outline.state', { folder, request })).latest.outline;
     const ws = worker.workspace(request);
     if (!ws.exists()) return;
@@ -5088,6 +5115,7 @@ async function deliverToGitHub(folder, request) {
     const body = ['由 Super Agent 自动开的合并请求。', '', '**需求**：' + String((item && item.text) || state.goal || '').slice(0, 2000),
       ...(tweak ? ['', '**这次的修改**：' + tweak.text] : []),
       '', '**做了哪些模块**', ...state.modules.map(m => '- ' + m.name + (m.what ? '：' + m.what : '')),
+      ...((state.weak || []).length ? ['', '**还弱的、没能核实的**', ...state.weak.map(w => '- ' + w)] : []),
       '', '**改动的文件**（' + d.files.length + ' 个）', ...d.files.slice(0, 60).map(f => '- ' + words[f.status] + ' `' + f.path + '`'),
       ...(d.files.length > 60 ? ['- ……'] : []),
       '', '看过没问题，在 Super Agent 里点「合并」就好，也可以直接在这里合并。'].join('\n');
@@ -5682,7 +5710,7 @@ app.whenReady().then(async () => {
     }),
     // the thinking level: what the user's own /effort changes point to for this job (model-choices.js), else the default table
     workEffort: (id, model, action, level) => (modelChoices && modelChoices.effortFor(action === 'review' ? 'review' : 'write', id, model))
-      || providers.workEffort(id, model, action, level),
+      || (settings.dispatchMode === 'quality' && providers.canonical(id) === 'claude' && model !== 'haiku' ? 'high' : providers.workEffort(id, model, action, level)),
     extraRunningProviders: () => swarmRouter.activeProviders(),
     // Every module step: the model and thinking level from its difficulty and task type (providers.levelForTask / effortForTask).
     // Only a /swarm request is also spread over other AIs when the planned one is busy or low (2026-12-16, the user).
@@ -5742,6 +5770,7 @@ app.whenReady().then(async () => {
       });
       return base + guild;
     },
+    finalCheck: true,   // 成品检查: a fresh AI looks at the whole finished product (2026-12-22, the user)
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
     swarmFor,   // /swarm N: N modules of one request at once; without it one at a time
     // 写代码的 AI 发现的别的事（request-scope.js）：不塞进这条需求，合成总管对话里的一张勾选卡片，人勾了才另开
