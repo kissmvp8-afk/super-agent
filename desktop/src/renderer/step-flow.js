@@ -302,7 +302,8 @@
       else {   // a turn: down from the end of the row, back along the gap, into the next card's top
         const rowBottom = Math.max(a.b, ...cards.map(box).filter(x => Math.abs(x.t - a.t) < 4).map(x => x.b));   // below the tallest card of the row, not through it
         const gy = (rowBottom + b.t) / 2, ax = (a.l + a.r) / 2, bx = (b.l + b.r) / 2;
-        path('M' + ax + ' ' + a.b + ' V' + (gy - 8) + ' Q' + ax + ' ' + gy + ' ' + (ax - 8) + ' ' + gy + ' H' + (bx + 8) + ' Q' + bx + ' ' + gy + ' ' + bx + ' ' + (gy + 8) + ' V' + b.t, cls);
+        if (Math.abs(ax - bx) < 18) path('M' + ax + ' ' + a.b + ' V' + b.t, cls);   // one card right under the other (a narrow page): straight down
+        else path('M' + ax + ' ' + a.b + ' V' + (gy - 8) + ' Q' + ax + ' ' + gy + ' ' + (ax - 8) + ' ' + gy + ' H' + (bx + 8) + ' Q' + bx + ' ' + gy + ' ' + bx + ' ' + (gy + 8) + ' V' + b.t, cls);
       }
     }
     const next = lay.querySelector(':scope > .sf-next');

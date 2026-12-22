@@ -1,9 +1,9 @@
 'use strict';
-// 手机白板（2026-12-22 用户选「一栋楼，上下看」，代替蛛网：窄屏上蛛网左右出屏、字太小）：一个项目一栋楼，和电脑的剖面白板
-// （renderer/board-section.js）同一个意思，照手机的宽度重画：一层楼一排房间，一间是一步。做完的亮着灯、窄；在做的最宽最亮，写着谁在做；
-// 等你的挂橙灯；没开始的只有虚线。房间放不下就折到下一排，整栋楼只上下滑，不用拖、不用缩放。点一层或一间，步骤树从那一层里展开。
+// 手机白板（2026-12-22 用户选「一栋楼，上下看」，代替蛛网：窄屏上蛛网左右出屏、字太小）：一个项目一栋楼，从斜上方看，楼板一层层分开
+// （同日用户看了平面格子版：「这个太丑了，再改改」）。一块楼板是一层，上面一个方块是一步：做完的矮，在做的高、有颜色，没开始的只在
+// 楼板上画出位置；字都在楼板右边，方块上不写字。整栋楼只上下滑，不用拖、不用缩放。点一层或一个方块，步骤树从那一层里展开。
 //
-//   PhoneTower.rooms(steps)  -> 一层楼里摆什么：{ kind: 'room' | 'hall' | 'pile', ... }（纯函数，node 里可测）
+//   PhoneTower.layout(steps)  -> 一层楼里每一步站在哪：[{ room: { step, i, state }, at: { x, y, w, d } }]（纯函数，node 里可测）
 //   PhoneTower.mount(host, { onWait(floorId) }) -> { update(id, data), openFloor(id), close() }
 //     data: 动作 board 给的 { floors, root }（renderer/board-feed.js，和电脑同一份喂法）
 ((root, factory) => {
@@ -13,26 +13,27 @@
   const STATES = new Set(['done', 'doing', 'wait', 'stuck', 'todo']);
   const WORDS = { done: '做完了', doing: '在做', wait: '等你', stuck: '卡住了', todo: '还没做' };
   const st = s => (STATES.has(s) ? s : 'todo');
-  const MAX = 10;   // more rooms than this on one floor: the finished ones at the front and the far ones at the end each stand as one pile
+  const MAX = 12;   // more steps than this on one floor: the ones around where the work is are drawn (every step is still in the step tree)
 
-  // What stands on a floor, in the order it is done. Lanes of one swarm that stand side by side share a hall; a long floor keeps the
-  // rooms around where the work is and piles up the rest (every step is still in the step tree).
-  function rooms(steps) {
-    const list = (Array.isArray(steps) ? steps : []).map((step, i) => ({ kind: 'room', step, i, state: st(step.state) }));
-    const lanes = list.filter(r => r.step.lane > 0).length > 1;
-    const out = [];
-    for (const r of list) {
-      const last = out[out.length - 1];
-      if (lanes && r.step.lane > 0) {
-        if (last && last.kind === 'hall') last.rooms.push(r); else out.push({ kind: 'hall', rooms: [r] });
-      } else out.push(r);
+  // The floor plate, in its own units, and where a point of it stands in the drawing (two to one, seen from the front corner).
+  const SIZE = { w: 3.3, d: 2.3 }, PLATE = { w: 204, h: 142 }, X = 35.5, Y = 17;
+  const iso = (x, y, z = 0) => [Math.round((SIZE.d * X + 2.5 + (x - y) * X) * 10) / 10, Math.round((PLATE.h - 10 - (SIZE.w + SIZE.d - x - y) * Y - z) * 10) / 10];
+  const TALL = { done: 9, doing: 27, wait: 27, stuck: 27, todo: 0 };
+
+  // What stands on a floor: every step has its own place, in the order it is done, from the back corner to the front.
+  function layout(steps) {
+    let list = (Array.isArray(steps) ? steps : []).map((step, i) => ({ step, i, state: st(step.state) }));
+    if (list.length > MAX) {
+      const live = list.findIndex(r => r.state !== 'done');
+      const from = Math.max(0, Math.min(live < 0 ? list.length : live - 4, list.length - MAX));
+      list = list.slice(from, from + MAX);
     }
-    if (out.length <= MAX) return out;
-    const live = out.findIndex(r => (r.kind === 'hall' ? r.rooms.some(x => x.state !== 'done') : r.state !== 'done'));
-    const from = Math.max(0, Math.min(live < 0 ? out.length : live - 2, out.length - (MAX - 2)));
-    const to = Math.min(out.length, from + MAX - 2);
-    const pile = (part, state) => (part.length ? [{ kind: 'pile', state, n: part.reduce((n, r) => n + (r.kind === 'hall' ? r.rooms.length : 1), 0) }] : []);
-    return [...pile(out.slice(0, from), 'done'), ...out.slice(from, to), ...pile(out.slice(to), 'todo')];
+    const n = list.length, rows = n <= 3 ? 1 : n <= 8 ? 2 : 3, cols = Math.ceil(n / rows) || 1;
+    const pad = .28, gap = rows > 1 ? .24 : .36, w = (SIZE.w - pad * 2 - gap * (cols - 1)) / cols, d = (SIZE.d - pad * 2 - gap * (rows - 1)) / rows;
+    return list.map((room, k) => {
+      const c = k % cols, r = Math.floor(k / cols), side = Math.min(w, 1.25), deep = Math.min(d, 1.35);
+      return { room, at: { x: pad + c * (w + gap) + (w - side) / 2, y: pad + r * (d + gap) + (d - deep) / 2, w: side, d: deep } };
+    });
   }
   // the lamp over a floor: what needs you first, then what is stuck, then what is being done
   function toneOf(floor) {
@@ -51,7 +52,16 @@
     p.setAttribute('d', d); s.append(p);
     return s;
   }
-  const TICK = 'm5 12.5 4.5 4.5L19 7.5', UP = 'M12 19V5M6 11l6-6 6 6', DOWN = 'M12 5v14M6 13l6 6 6-6';
+  const part = (tag, cls) => { const n = document.createElementNS(NS, tag); n.setAttribute('class', cls); return n; };
+  const face = (points, cls) => { const p = part('polygon', cls); p.setAttribute('points', points.map(q => q.join(',')).join(' ')); return p; };
+  // a box standing on the plate (or, with a height below nought, hanging under it): its two sides towards you and its top
+  function box({ x, y, w, d }, tall, cls = 'tw-block') {
+    const top = Math.max(0, tall), low = Math.min(0, tall), a = [x + w, y], b = [x + w, y + d], c = [x, y + d];
+    const out = [face([iso(x, y, top), iso(...a, top), iso(...b, top), iso(...c, top)], cls + ' is-top')];
+    if (tall) out.unshift(face([iso(...c, top), iso(...b, top), iso(...b, low), iso(...c, low)], cls + ' is-left'), face([iso(...b, top), iso(...a, top), iso(...a, low), iso(...b, low)], cls + ' is-right'));
+    return out;
+  }
+  const UP = 'M12 19V5M6 11l6-6 6 6', DOWN = 'M12 5v14M6 13l6 6 6-6';
 
   function mount(host, { onWait = null } = {}) {
     const M = window.Motion;
@@ -59,57 +69,76 @@
     host.append(tower);
     let shown = null, data = null, seen = new Map(), flow = null;
 
-    // ---- one room ----
-    function roomOf(r, floor) {
-      const s = r.step, b = el('button', 'tw-room is-' + r.state);
-      b.type = 'button';
-      b.dataset.key = floor.id + '|' + (s.part || s.name);
-      b.dataset.state = r.state;
-      b.setAttribute('aria-label', s.name + '，' + WORDS[r.state] + (s.run ? '，' + s.run.ai : ''));
-      b.append(el('span', 'tw-name', s.name));
-      const kids = Array.isArray(s.tree) ? s.tree : [];
-      if (kids.length) {   // 拆得更细的一步：一小节一颗珠
-        const beads = el('span', 'tw-beads');
-        for (const k of kids.slice(0, 12)) beads.append(el('i', 'is-' + st(k.state) + (k.best ? ' is-best' : '')));
-        b.append(beads);
+    // ---- one floor: a plate seen from above, a block on it for each step; its words stand beside it ----
+    function blockOf(r, floor, at) {   // 做完的矮，在做的高、有颜色，没开始的只在地板上画出位置
+      const s = r.step, g = part('g', 'tw-room is-' + r.state);
+      g.dataset.key = floor.id + '|' + r.i + '|' + (s.part || s.name);
+      g.dataset.state = r.state;
+      g.setAttribute('role', 'button');
+      g.setAttribute('tabindex', '0');
+      g.setAttribute('aria-label', s.name + '，' + WORDS[r.state] + (s.run ? '，' + s.run.ai : ''));
+      if (r.state === 'doing' || r.state === 'wait') g.append(face([[at.x - .16, at.y - .16], [at.x + at.w + .16, at.y - .16], [at.x + at.w + .16, at.y + at.d + .16], [at.x - .16, at.y + at.d + .16]].map(([x, y]) => iso(x, y)), 'tw-glow'));
+      if (TALL[r.state]) {   // the shadow falls to the right, longer the taller the block
+        const l = TALL[r.state] / 48, { x, y, w, d } = at;
+        g.append(face([[x + w, y], [x + w + l, y + l * .35], [x + w + l, y + d + l * .35], [x + l, y + d + l * .35], [x, y + d]].map(([a, b]) => iso(Math.min(a, SIZE.w), Math.min(b, SIZE.d))), 'tw-shade'));
       }
-      const foot = el('span', 'tw-foot');
-      if (r.state === 'done') { foot.append(draw(TICK, 'tw-tick')); if (s.value) foot.append(el('span', 'tw-value', s.value)); }
-      else if (r.state === 'wait') foot.append(el('span', 'tw-lamp', '等你'));
-      else if (r.state === 'stuck') foot.append(el('span', 'tw-lamp is-stuck', '卡住了'));
-      else if (r.state === 'doing') {
-        if (s.run && window.StepFlow) { const run = el('span', 'wb-node-run'); run.append(window.StepFlow.runBadge(s.run, { small: true })); foot.append(run); }
-        else if (s.progressLabel) foot.append(el('span', 'tw-value', s.progressLabel));
-      }
-      if (foot.childElementCount) b.append(foot);
-      b.addEventListener('click', () => openFlow(floor.id, r.i));
-      return b;
+      g.append(...box(at, TALL[r.state]));
+      const go = e => { e.stopPropagation(); openFlow(floor.id, r.i); };
+      g.addEventListener('click', go);
+      g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(e); } });
+      return g;
     }
-    function hallOf(lanes, floor, { live = false, run = null } = {}) {   // 蜂群：几路并排，一个框
-      const box = el('div', 'tw-hall' + (live ? ' is-live' : ''));
-      const [on, cap] = run || [lanes.filter(r => r.state === 'doing').length, lanes.length];
-      const head = el('div', 'tw-hall-head', '⬢ ' + on + '/' + (cap || lanes.length));
-      head.setAttribute('aria-label', '蜂群，' + on + ' 路在跑，共 ' + (cap || lanes.length) + ' 路');
-      const row = el('div', 'tw-rooms');
-      for (const r of lanes) row.append(roomOf(r, floor));
-      box.append(head, row);
+    function plateOf(floor, top) {
+      const svg = part('svg', 'tw-plate');
+      svg.setAttribute('viewBox', '0 0 ' + PLATE.w + ' ' + PLATE.h);
+      const corners = [[0, 0], [SIZE.w, 0], [SIZE.w, SIZE.d], [0, SIZE.d]];
+      const post = ([x, y]) => { const [a, b] = iso(x, y), l = part('path', 'tw-post'); l.setAttribute('d', 'M' + a + ' ' + b + 'v' + -(PLATE.h - 9)); return l; };
+      // the floor above stands on the posts at the back and the sides; the front stays open, so nothing crosses the blocks
+      if (!top) svg.append(...[corners[0], corners[1], corners[3]].map(post));
+      svg.append(...box({ x: 0, y: 0, w: SIZE.w, d: SIZE.d }, -5, 'tw-slab'));
+      for (const { room, at } of layout(floor.steps?.steps)) svg.append(blockOf(room, floor, at));
+      return svg;
+    }
+    // what the floor is on: the step that needs you, is stuck or is being done; else the next one, or that all of it is done
+    function nowOf(floor, tone) {
+      const steps = floor.steps?.steps || [], box = el('div', 'tw-now');
+      const live = steps.filter(x => ['wait', 'stuck', 'doing'].includes(st(x.state)));
+      const s = live.find(x => x.state === 'wait') || live.find(x => x.state === 'stuck') || live[0];
+      if (!s) {
+        const next = steps.find(x => st(x.state) === 'todo');
+        box.append(el('span', 'tw-next', !steps.length ? floor.words || '待建' : tone === 'done' || !next ? '都做完了' : '接着 ' + next.name));
+        return box;
+      }
+      box.append(el('span', 'tw-name', s.name));
+      if (s.state === 'stuck') box.append(el('span', 'tw-lamp is-stuck', '卡住了'));
+      else if (s.run) box.append(el('span', 'tw-who', [s.run.ai, s.run.model].filter(Boolean).join(' · ')));
+      else if (s.progressLabel) box.append(el('span', 'tw-who', s.progressLabel));
+      const more = live.length - 1;
+      if (more > 0) box.append(el('span', 'tw-who', '另有 ' + more + ' 路同时在做'));
       return box;
     }
-
-    // ---- one floor ----
     function floorOf(floor, floors) {
       const steps = floor.steps?.steps || [], tone = toneOf(floor);
       const box = el('section', 'tw-floor is-' + tone + (steps.length ? '' : ' is-shell'));
       box.dataset.floor = floor.id;
-      const row = el('div', 'tw-head-row');
+      box.addEventListener('click', () => openFlow(floor.id));
+      const words = el('div', 'tw-words');
       const head = el('button', 'tw-head');
       head.type = 'button';
       head.disabled = !steps.length;
-      head.append(el('i', 'tw-dot'), el('b', null, floor.name));
+      const [, no, name] = /^(\d+F)\s*(.*)$/.exec(floor.name) || [null, '', floor.name];
+      if (no) head.append(el('span', 'tw-no', no));
+      head.append(el('b', null, name || floor.name));
       if (steps.length) head.append(el('span', 'tw-count', steps.filter(x => x.state === 'done').length + '/' + steps.length));
-      else head.append(el('span', 'tw-count', floor.words || '待建'));
-      head.addEventListener('click', () => openFlow(floor.id));
-      row.append(head);
+      words.append(head, nowOf(floor, tone));
+      const row = el('div', 'tw-extra');
+      if (tone === 'wait') {
+        const ask = el('button', 'tw-ask', '等你拿主意');
+        ask.type = 'button';
+        ask.setAttribute('aria-label', floor.name + '有事等你拿主意');
+        ask.addEventListener('click', e => { e.stopPropagation(); onWait?.(floor.id); });
+        row.append(ask);
+      }
       // 你在这一层拍过的板：一颗一颗小菱形（实心 = 照推荐，空心 = 你另选的）
       const picks = (floor.steps?.decisions || []).slice(-6);
       if (picks.length) {
@@ -128,64 +157,33 @@
         chip.setAttribute('aria-label', '递单给' + floors[to].name + (t.text ? '：' + t.text : ''));
         row.append(chip);
       }
+      // 蜂群：在跑几路，共几路（每个蜂群一枚）
+      const swarms = (floor.steps?.swarmList || []).filter(x => x && Array.isArray(x.lanes) && x.lanes.length > 1).slice(0, 3);
+      for (const x of swarms) row.append(el('span', 'tw-swarm' + (x.live ? ' is-live' : ''), '⬢ ' + x.run[0] + '/' + (x.run[1] || x.lanes.length)));
       const cost = window.StepFlow?.costRing(floor.steps?.cost);
       if (cost) { const c = el('span', 'wb-node-run'); c.append(cost); row.append(c); }
-      if (tone === 'wait') {
-        const ask = el('button', 'tw-ask', '等你');
-        ask.type = 'button';
-        ask.setAttribute('aria-label', floor.name + '有事等你拿主意');
-        ask.addEventListener('click', () => onWait?.(floor.id));
-        row.append(ask);
-      }
-      box.append(row);
-      if (steps.length) {
-        const line = el('div', 'tw-rooms');
-        for (const r of rooms(steps)) {
-          if (r.kind === 'hall') line.append(hallOf(r.rooms, floor, { live: Boolean(floor.steps.swarmLive), run: floor.steps.swarmRun }));
-          else if (r.kind === 'pile') {
-            const b = el('button', 'tw-room tw-pile is-' + r.state, (r.state === 'done' ? '✓ ' : '+') + r.n);
-            b.type = 'button';
-            b.setAttribute('aria-label', (r.state === 'done' ? '前面做完的 ' : '后面还有 ') + r.n + ' 步');
-            b.addEventListener('click', () => openFlow(floor.id));
-            line.append(b);
-          } else line.append(roomOf(r, floor));
-        }
-        box.append(line);
-        // 这一层别的蜂群（不在看的那几个）
-        for (const x of (floor.steps.swarmList || []).filter(x => x && !x.current && Array.isArray(x.lanes) && x.lanes.length > 1).slice(0, 4)) {
-          const hall = el('button', 'tw-hall tw-hall-side' + (x.live ? ' is-live' : ''));
-          hall.type = 'button';
-          hall.append(el('span', 'tw-hall-head', '⬢ ' + x.run[0] + '/' + (x.run[1] || x.lanes.length)), el('span', 'tw-hall-title', x.title || x.scope || '蜂群'));
-          const beads = el('span', 'tw-beads');
-          for (const l of x.lanes) beads.append(el('i', 'is-' + st(l.state) + (l.best ? ' is-best' : '')));
-          hall.append(beads);
-          hall.addEventListener('click', () => openFlow(floor.id));
-          box.append(hall);
-        }
-      }
+      if (row.childElementCount) words.append(row);
+      box.append(plateOf(floor, floors[0] === floor), words);
       return box;
     }
 
     function paint(first) {
       const floors = data.floors || [], top = host.scrollTop, before = seen;
-      const roof = el('div', 'tw-roof');
-      roof.append(draw('M0 30C40 26 62 12 78 2H282C298 12 320 26 360 30Z', 'tw-roof-i', '0 0 360 30'));
-      roof.querySelector('svg').setAttribute('preserveAspectRatio', 'none');
       const storeys = floors.map(f => floorOf(f, floors));
-      tower.replaceChildren(roof, ...storeys, el('div', 'tw-ground'));
+      storeys.forEach((n, i) => { n.style.zIndex = String(storeys.length - i); });   // a floor hides what is behind it on the floor below
+      tower.replaceChildren(...storeys);
       seen = new Map([...tower.querySelectorAll('.tw-room[data-key]')].map(b => [b.dataset.key, b.dataset.state]));
-      if (first) {   // the building goes up from the ground floor, the roof settles last; the floor being worked on is in sight
-        const hot = storeys.find(s => s.matches('.is-wait, .is-stuck')) || storeys.find(s => s.matches('.is-doing'));
+      if (first) {   // the building goes up from the ground floor; the floor being worked on is in sight
+        const hot = storeys.find(s => s.matches('.is-wait')) || storeys.find(s => s.matches('.is-stuck')) || storeys.find(s => s.matches('.is-doing'));
         host.scrollTop = hot ? Math.max(0, hot.offsetTop + hot.offsetHeight - host.clientHeight + 40) : host.scrollHeight;
-        [...storeys].reverse().concat(roof).forEach((n, i) => M?.animate(n, [{ opacity: 0, transform: 'translateY(-14px)' }, { opacity: 1, transform: 'none' }],
-          { duration: 'slow', delay: i * M.ms('stagger', 1.5), easing: 'spring', fill: 'backwards' }));
+        [...storeys].reverse().forEach((n, i) => M?.animate(n, [{ opacity: 0, transform: 'translateY(-26px)' }, { opacity: 1, transform: 'none' }],
+          { duration: 'slow', delay: i * M.ms('stagger', 2), easing: 'spring', fill: 'backwards' }));
         return;
       }
       host.scrollTop = top;
-      for (const b of tower.querySelectorAll('.tw-room[data-key]')) {   // a step that moved on answers for itself; the rest stands still
-        const was = before.get(b.dataset.key);
-        if (was === b.dataset.state) continue;
-        M?.animate(b, was ? [{ transform: 'scale(.94)' }, { transform: 'none' }] : [{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 'slow', easing: 'spring' });
+      for (const b of tower.querySelectorAll('.tw-room[data-key]')) {   // a step that moved on grows out of its floor; the rest stands still
+        if (before.get(b.dataset.key) === b.dataset.state) continue;
+        M?.animate(b, [{ opacity: .2, transform: 'scaleY(.3)' }, { opacity: 1, transform: 'none' }], { duration: 'slow', easing: 'spring' });
       }
     }
 
@@ -280,5 +278,5 @@
     };
   }
 
-  return { rooms, toneOf, mount };
+  return { layout, toneOf, mount };
 });

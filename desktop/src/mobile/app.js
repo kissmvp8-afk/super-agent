@@ -6,7 +6,7 @@
 //          told something to change, it hands it to that project's 总管 (which gives it to a floor) and says to whom it went.
 //          What waits for your yes comes as cards with the options, what each leads to and the recommended one; what the computer
 //          waits on right now (chat-ask.js) sits over the box.
-//   白板 — one project as a building (tower.js: a floor is a row of rooms, a room is a step), one project at a time, swiped left and
+//   白板 — one project as a building (tower.js: a floor is a plate, a block on it is a step), one project at a time, swiped left and
 //          right; the projects waiting for you first. A floor opens into its step tree.
 //
 // No framework, no build step. The token and the last thing seen stay in this browser (localStorage), so with the computer away
