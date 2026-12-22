@@ -1444,6 +1444,22 @@ read answer
     const heardOff = await page.evaluate(() => window.superAgent.sendCoordinator('蜂群都停了吧'));
     assert.match(heardOff.reply.text, /「导出按周统计」改回一件一件做/);
 
+    // the room is read again all the time while the menu is used: a press is never lost, and an open menu stays open (2026-12-22)
+    await app.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/renderer/index.html'));
+      globalThis.readAgain = setInterval(() => w.webContents.send('coordinator:changed', {}), 120);
+    });
+    const word = () => page.evaluate(() => { const n = document.querySelector('#project-hub .hub-view summary'); n.scrollIntoView({ block: 'center' }); const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    const menuIs = open => page.waitForFunction(o => document.querySelector('#project-hub .hub-view').open === o, open, { timeout: 3000 });
+    for (let i = 0; i < 8; i++) {
+      for (const open of [true, false]) {
+        await page.mouse.click(...await word(), { delay: 130 });
+        await menuIs(open);
+        await page.waitForTimeout(140);
+        await menuIs(open);
+      }
+    }
+    await app.evaluate(() => clearInterval(globalThis.readAgain));
     await page.locator('#project-hub .hub-view summary').click();
     await page.locator('#project-hub .hub-tab[data-tab="brief"]').click();
     await page.locator('#project-hub .hub-meter', { hasText: /200 行/ }).waitFor();

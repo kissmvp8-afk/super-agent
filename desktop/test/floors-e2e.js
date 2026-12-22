@@ -333,6 +333,18 @@ async function main() {
     await page.locator('#home').waitFor({ state: 'hidden' });
     await page.waitForFunction(() => document.querySelector('#page-title').textContent.includes('tita-刹车') && document.querySelector('#input').value.includes('开发层'));
     await page.waitForTimeout(600);
+    // the pointer still rests on 首页, where it was clicked: the folded projects panel gives the page back all the same, and opens on the next visit
+    const spine = () => page.evaluate(() => { const s = document.querySelector('#side-left'); return [s.classList.contains('slim'), s.offsetWidth]; });
+    const [slim, folded] = await spine();
+    if (slim) {
+      assert.ok(folded < 70, 'folded back after a choice: ' + folded);
+      await page.mouse.move(700, 300);
+      await page.mouse.move(30, 300);
+      await page.waitForFunction(() => document.querySelector('#side-left').offsetWidth > 150, null, { timeout: 3000 });
+      await page.mouse.move(700, 300);
+      await page.waitForFunction(() => document.querySelector('#side-left').offsetWidth < 70, null, { timeout: 3000 });
+      console.log('spine: ok');
+    }
 
     // 3. On the research floor, the goal in one sentence: the roadmap is drafted at once (no training runs before you confirm).
     // The research roadmap stays in its original format when this floor overrides the project's professional mode.
