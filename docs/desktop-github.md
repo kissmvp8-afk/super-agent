@@ -19,7 +19,10 @@ runs by itself. The person only says yes twice: once to make the repository, and
 4. **合并.** The request's page (and the phone) says 「已在 GitHub 上开好合并请求 #n」 with 「在 GitHub 上看改动」, the sandbox trial and
    「合并」. 「合并」 is always confirmed (the computer's dialog lists the files; the phone has its own confirm card, like the start
    approval). It squash-merges on GitHub, deletes the branch, and brings the project folder up to date. A pull request merged on GitHub's
-   own page is noticed (read again at most every 30 s while a request is open) and finished the same way.
+   own page is noticed (read again at most every 30 s while a request is open, every two minutes otherwise, and always before more is
+   sent) and finished the same way: a later change never goes onto a pull request that was already merged.
+5. **Other requests of the project** (`align.js`). What was merged is taken into their work copies; a pull request still open whose lines
+   clash goes back to the module's AI to keep both sides and is then sent again, with the new default branch as a second parent.
 
 Other ways in: the project page's 「放到 GitHub 上」 (an existing project: `git init` when needed, a .gitignore when there is none, one
 version, a private repository); the first page's 「接手 GitHub 上已有的仓库」 (the person's repositories, newest first; the one picked is

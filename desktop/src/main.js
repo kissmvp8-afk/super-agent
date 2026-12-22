@@ -229,6 +229,7 @@ let catalog = null;             // the public module library, downloaded from Gi
 let libraryTexts = null;        // its full texts kept here, for every AI step to look in first (library-texts.js)
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
 let deskIsle = null;            // 灵动岛 on the desktop while the person is in another program (desk-isle.js)
+let aligner = null;             // 总管主动对齐: a change in one part of a project reaches the other work going on (align.js)
 let memoryPage = null;          // the Memory page: what is kept, forgetting it, and saying it once when something new is (memory-page.js)
 let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
 let projectStore = null;        // 持续项目总管、常驻简报、有上限项目记忆与协作节奏 (project-store.js)
@@ -1286,6 +1287,12 @@ function registerActions() {
   };
   building = floorActions.register({
     drivers,
+    // the project's new files clash with a finished module of this request: it is on its way back to its writer (align.js)
+    onOutside: async ({ state, ...clash }) => {
+      if (state !== 'conflict') return;
+      const item = await requireBackend().request('request.get', { folder: clash.folder, request: clash.request }).catch(() => null);
+      await aligner?.clashed({ ...clash, title: item?.text || '这条需求' });
+    },
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),   // the project's cap on work at once
     swarmFor,   // /swarm N on a request: chapters / seeds side by side (paper-work.js, research-seed-batch.js)
     swarmRouter,
@@ -1358,6 +1365,10 @@ function registerActions() {
     planRequest: (folder, request) => {
       if (settings.roles.plan && ready(settings.roles.plan)) runOutline(request, 'draft', null, null, folder)
         .then(() => send('floors:changed', { folder, request })).catch(e => calmNotify(folder, 'wait_person', '补充需求已登记，大纲待拟定', e.message));
+    },
+    // a survey, research or writing floor reached its conclusion: the floors above read it anyway, the work already going on is told
+    floorDone: (folder, floor, request, text) => {
+      if (floor && floor.template !== 'build') aligner?.changed(folder, { request, what: '交了结论', title: floor.name, detail: text });
     },
     briefFor: (folder, f) => [projectStore.get(folder).brief?.goal, ...(f?.requests || []).map(id => {
       const r = building?.research.get(id); return r?.ask?.words || r?.rounds?.at(-1)?.conclusion?.text;
@@ -2121,6 +2132,7 @@ function registerActions() {
     // a project on GitHub starts from GitHub's newest version (only a plain fast-forward; the user's own changes are never touched)
     if (github.link(folder) && !worker.workspace(request).exists()) await github.sync(folder).catch(() => null);
     await startUnder(folder, request, permit);
+    await aligner.begun(folder, request).catch(() => {});   // what changed in the project since its outline was made
     noteQuotaStart(request);
     worker.begin(folder, request);
     stayAwake();
@@ -2747,6 +2759,47 @@ function registerActions() {
     return state;
   }
 
+  // 总管主动对齐 (align.js): one part of the project changed, the rest of the work going on is brought in line with it.
+  aligner = new (require('./align').Aligner)({
+    file: path.join(app.getPath('userData'), 'align-notes.json'),
+    targets: async folder => {
+      const items = await callIn(folder, 'request.list', { modules: true });
+      const out = items.map(item => {
+        const floor = building.floors.floorOf(folder, item.id);
+        const base = { id: item.id, title: item.text, modules: (item.modules || []).map(m => ({ ...m, done: m.state === 'done' })) };
+        if (item.work) {
+          if (item.work.applied && github.pr(item.id)?.state !== 'open') return null;
+          return { ...base, code: true, kind: item.work.finished || item.work.applied ? 'done' : 'work', plain: worker.busy(item.id) ? '正在做' : '做到一半' };
+        }
+        if (floor && floor.template !== 'build') return floor.state === 'active' ? { ...base, kind: 'floor', plain: '正在做（' + floor.name + '）' } : null;
+        return item.outline?.versions || planning.has(item.id) ? { ...base, kind: 'later', plain: '大纲已有，还没开工' } : null;
+      }).filter(Boolean);
+      const order = { work: 0, floor: 1, done: 2, later: 3 };
+      return out.sort((a, b) => order[a.kind] - order[b.kind]);
+    },
+    takeProject: (folder, request, change) => worker.takeProject(folder, request, change),
+    note: async (folder, request, notes) => {
+      await callIn(folder, 'work.align', { request, notes });
+      worker.refreshBoards(request).catch(() => {});   // a module working now finds it in its inbox at once
+      send('work:event', { kind: 'changed', request });
+      tellPhone('work', request);
+    },
+    mail: (folder, request, text) => require('./floor-mail').tell(building.floors, folder, request, text),
+    ask: (folder, prompt) => quickAnswer(prompt, { folder, purpose: path.basename(folder) + ' · 对齐各条需求', timeout: 60000, fallback: coordinatorJobFor(folder) }),
+    goOn: async (folder, request, last) => {
+      if (last) await worker.wait(request);   // its loop is ending with the clash sent back: begin it again
+      if (!worker.busy(request)) await goOn(request, folder);
+      send('work:event', { kind: 'changed', request });
+      tellPhone('work', request);
+      return worker.busy(request);
+    },
+    say: (folder, text, request) => {
+      if (!projectStore?.appendMessage(folder, { role: 'coordinator', kind: 'align', text, ...(request ? { requestId: request } : {}) })) return;
+      send('coordinator:changed', { folder });
+    },
+  });
+  projectStore.onDecision = (folder, text) => { aligner.changed(folder, { request: null, what: '新决定', title: text, detail: text }); };
+
   // 派活旋钮: 省钱 / 均衡 / 质量优先 (costs.js)
   // The ranking page (renderer/leaderboard.js): every model at every thinking level, per job and kind of task, by the public score
   // and the user's own changes together (model-choices.js leaderboard; only on this computer).
@@ -2967,6 +3020,7 @@ function registerActions() {
     if (state.applied) throw new Error('已经放进项目文件夹了');
     if (github.link(project.folder)) throw new Error('这个项目在 GitHub 上：做好的改动会开成合并请求，你点「合并」就放进去了');
     const ws = worker.workspace(request);
+    await alignFirst(project.folder, request);
     const { files } = await ws.changes();
     const words = { A: '新增', M: '修改', D: '删除' };
     const risk = riskClassifier.classifyDelivery(files);
@@ -3009,6 +3063,7 @@ function registerActions() {
       send('coordinator:changed', { folder: project.folder });
     }
     offerShare(project.folder);
+    alignOthers(project.folder, request, '交付了', result.files, state);
     return { applied: true, files: result.files, backedUp: Boolean(result.backup), restoreId: result.restoreId, auto: !decision.ask,
       risk: { level: risk.level, summary: risk.summary },
       learned: learned ? PERMIT_LEARNABLE[learned.category] : null };
@@ -3042,6 +3097,7 @@ function registerActions() {
     if (!remaining.length) {
       await backendCall('work.unapplied', { request }).catch(() => {});
     }
+    alignOthers(project.folder, request, '退回了', [...result.restored, ...result.removed], await backendCall('work.state', { request }).catch(() => null));
     return { rolledBack: true, ...result };
   });
 
@@ -5004,6 +5060,11 @@ async function deliverToGitHub(folder, request) {
   send('work:event', { kind: 'changed', request });
   const call = (method, params) => requireBackend().request(method, { ...params, folder });
   try {
+    await worker.wait(request);   // called as its work ends: the work copy is at rest from here on
+    // its pull request may have been merged on GitHub's own page since: then this change opens a new one, on top of what was merged
+    const known = await github.refresh(request).catch(() => null);
+    if (known?.state === 'merged' && !known.after) await afterMerge(request);
+    await alignFirst(folder, request);
     const state = await call('work.state', { request });
     if (!state || !state.finished) throw new Error('还有模块没做完');
     const ws = worker.workspace(request);
@@ -5057,6 +5118,7 @@ async function mergeWith(request, confirm) {
 async function afterMerge(request) {
   const { pr, synced } = await github.merge(request);   // already merged: only brings the folder up to date
   const ws = worker.workspace(request);
+  const from = ws.exists() ? ws.base().projectHead || null : null;
   if (ws.exists() && pr.work) await ws.markDelivered(pr.folder, pr.work, pr.mergedSha || (synced.updated ? await github.head(pr.folder) : null)).catch(() => {});
   if (!pr.after) {
     github._setPr(request, { ...pr, after: Date.now(), synced: synced.updated, syncWords: synced.words || null });
@@ -5077,8 +5139,46 @@ async function afterMerge(request) {
     send('work:event', { kind: 'changed', request });
     tellPhone('work', request);
     offerShare(pr.folder);
+    // what others had merged meanwhile is now under this request too, and this change is under theirs
+    if (synced.updated && ws.exists() && from) await worker.takeProject(pr.folder, request, { since: from, what: 'GitHub 上已合并的改动' }).catch(() => null);
+    alignOthers(pr.folder, request, '合并了', (pr.files || []).map(f => f.path), await requireBackend().request('work.state', { folder: pr.folder, request }).catch(() => null));
   }
   return { synced: synced.updated, words: synced.words || null };
+}
+
+// 总管主动对齐 (align.js): this request changed the project; whoever else is working on it hears of it, in the background.
+function alignOthers(folder, request, what, files, state) {
+  if (!aligner) return;
+  requireBackend().request('request.get', { folder, request }).catch(() => null).then(item => aligner.changed(folder, {
+    request, what, files, title: firstLine(item?.text || state?.goal || '') || '一条需求',
+    detail: [state?.goal, ...(state?.modules || []).map(m => m.name + '：' + (firstLine((m.steps || []).findLast(s => s.kind === 'write' && s.summary)?.summary || '') || m.what || ''))].filter(Boolean).join('\n'),
+  })).catch(() => {});
+}
+
+// Just before a request goes into the project: what the project got meanwhile is taken in, so nothing of it is overwritten.
+async function alignFirst(folder, request) {
+  const result = await worker.catchUp(folder, request);
+  if (result?.state === 'conflict') throw new Error('项目里刚放进来的改动和这条需求改到了同一处，已让「' + result.module.name + '」把两边合好，做完再放进去');
+}
+
+// Pull requests merged on GitHub's own page are noticed without anyone opening that request; one that GitHub can no longer merge,
+// because its default branch moved on, takes the new version in and is sent again (or its clash is resolved first).
+let watchingPrs = false;
+async function watchPrs() {
+  if (watchingPrs || process.env.SUPER_AGENT_OFFLINE === '1') return;
+  watchingPrs = true;
+  try {
+    for (const { folder, request } of github.openPrs().slice(0, 20)) {
+      if (!fs.existsSync(folder) || worker.busy(request) || delivering.has(request)) continue;
+      const pr = (await githubOf(folder, request).catch(() => null))?.pr;
+      if (pr?.state !== 'open' || pr.mergeable !== false || !worker.workspace(request).exists()) continue;
+      await github.sync(folder).catch(() => null);
+      const ws = worker.workspace(request);
+      if (await ws.projectHead(folder) === ws.base().projectHead) continue;   // nothing new came down
+      const taken = await worker.takeProject(folder, request, { what: 'GitHub 上的新改动' }).catch(() => null);
+      if (taken?.state === 'clean') await deliverToGitHub(folder, request).catch(() => {});
+    }
+  } finally { watchingPrs = false; }
 }
 
 function requireBackend() {
@@ -5736,6 +5836,7 @@ app.whenReady().then(async () => {
   setInterval(clean, 60000).unref();
   setInterval(()=>building?.maintain?.().catch(()=>{}),60000).unref();
   setInterval(() => remindSnoozed().catch(() => {}), 60000).unref();
+  setInterval(() => watchPrs().catch(() => {}), 2 * 60000).unref();
   setInterval(cardPushSoon, 60000).unref();   // what no event announces (a floor's verdict written by itself) is still sent within a minute
   clean(); check(); remindSnoozed().catch(() => {}); cardPushSoon();
   const appUpdateMod = require('./app-update');

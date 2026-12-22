@@ -42,6 +42,8 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.retry  {folder, request, module[, note, handoff]}                 -> try a module that needs the user again (optionally handing off to another AI)
     work.message {folder, request, text[, module, reply_to]}               -> user leaves a steering message for one module (or all unfinished
                                                modules), or answers a module's message (reply_to: its number)
+    work.align  {folder, request[, notes, conflict]} -> something else in the project changed: notes [{module, text}] from the project
+                                               coordinator, or a clash {module, commit, files, what} for a finished module to resolve
     work.live   {folder, request[, step]}   -> the notice board and inbox of a running writing step (or of each one when step is left out)
     work.interrupted {folder, request}      -> step numbers still open on the request's ledger
     work.abandon {folder, request[, steps]} -> record restored steps as stopped (all open steps for older callers)
@@ -394,6 +396,8 @@ def _work(channel, method, params):
             reply = params.get('reply_to')
             return work.post_message(rid, None if to is None else _int(to), params.get('text'),
                                      reply_to=None if reply is None else _int(reply))
+        if method == 'work.align':
+            return work.align(rid, notes=params.get('notes') or [], conflict=params.get('conflict'))
         if method == 'work.interrupted':
             return work.interrupted(rid)
         if method == 'work.abandon':
