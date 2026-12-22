@@ -5,6 +5,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const redaction = require('./redaction');
 const protocol = require('./research-protocol');
 const comparison = require('./research-comparison');
+const { reportedMetrics } = require('./research-report');
 const { safeRelative } = require('./workspace');
 const { assetPath } = require('./project-assets');
 const { createZip } = require('./zip');
@@ -246,6 +247,7 @@ function trialRound(r, accepted, attemptId, readTrials, ablation, metric = null)
     protocol: r.protocol?.id || r.coverage?.protocol || r.observations?.at(-1)?.protocol || null,
     comparison: c ? { ...pick(c, ['result', 'scope', 'mean']), ...(c.pilot ? { pilot: {
       ...pick(c.pilot, ['commit', 'seed']), metrics: numbers(c.pilot.metrics), attempt: attemptId(c.pilot.attempt) } } : {}) } : null,
+    ...(r.data?.seedRuns?.length ? { seedRuns: r.data.seedRuns.map(t => ({ seed: t.seed, metrics: numbers(t.metrics) })) } : {}),
     metrics: numbers(r.data?.metrics), verdict: (r.verdict || []).map(t => ({ key: t.key, value: t.value ?? null, pass: t.pass })),
     passed: r.passed ?? null, observations, trials: raw,
     expertTrials: (r.expertTrials || []).map(t => ({ replicated: t.replicated === true, commit: commitId(t.commit),
@@ -299,7 +301,7 @@ async function captureResearchRepro({ state, accepted, ws, machine, legacy = fal
     same(ablationChecks(ablation, trialsRaw), summaryTable(state.ablation), '消融实测汇总', 1e-9);
   }
   const seedRounds = winner ? trialsRaw.filter(r => r.n === winner.n) : trialsRaw;
-  const measuredSeeds = [...new Set(seedRounds.flatMap(r => [r.seed, ...r.expertTrials.filter(t => t.sameVersion).map(t => t.seed)])
+  const measuredSeeds = [...new Set(seedRounds.flatMap(r => [...ownMeasurements(r).map(t => t.seed), ...r.expertTrials.filter(t => t.sameVersion).map(t => t.seed)])
     .filter(Number.isInteger))].sort((a, b) => a - b);
   const currentMachine = winner?.run?.config || machine;
   const snapshot = cleaner.tree({ schema: 1, frozenAt: state.doneAt ?? Date.now(), request: state.request, goal: roadmap.goal || state.goal || '',
@@ -336,6 +338,11 @@ function recordRawTrials(file, trials, thresholds, folder) {
   require('./state-json').writeStateJson(file, { batches });
 }
 
+// Also embedded in the standalone verifier. The batch average is not an additional seed.
+function ownMeasurements(round) {
+  return round.seedRuns?.length ? round.seedRuns : [round];
+}
+
 // Rebuild the comparison from accepted measurements. The plan contains only assignments and locked conditions.
 function ablationChecks(plan, rounds) {
   const variants = plan.variants.map(v => {
@@ -344,7 +351,7 @@ function ablationChecks(plan, rounds) {
     if (!round?.accepted || round.controls?.failed || (v.role !== 'full' &&
         (round.ablationId !== v.id || !round.fromA0 || round.evaluatorDigest !== plan.evaluatorDigest)) ||
         (v.role === 'full' && (v.round !== plan.baseRound || round.commit !== plan.baseCommit))) throw Error(v.id + ' 消融轮次或条件不符');
-    const runs = [...round.expertTrials.filter(t => t.sameVersion && t.replicated && t.comparable !== false), round];
+    const runs = [...round.expertTrials.filter(t => t.sameVersion && t.replicated && t.comparable !== false), ...ownMeasurements(round)];
     const values = new Map(runs.filter(t => Number.isSafeInteger(t.seed) && Number.isFinite(t.metrics?.[plan.primaryKey]))
       .map(t => [t.seed, t.metrics[plan.primaryKey]]));
     if (!plan.seeds.every(s => values.has(s))) throw Error(v.id + ' 缺少指定种子的实测');
@@ -360,7 +367,7 @@ function comparisonChecks(rounds, plan, winnerRound, independent, compare) {
   if (objective && winner.comparison.scope !== base.comparison?.scope) return {};
   const metrics = objective ? [{ key: objective.key, op: objective.direction === 'min' ? '<=' : '>=' },
     ...plan.thresholds.filter(t => t.key !== objective.key)] : plan.thresholds;
-  const samples = (r, k) => independent([...r.expertTrials.filter(t => t.sameVersion), r], k);
+  const samples = (r, k) => independent([...r.expertTrials.filter(t => t.sameVersion), ...ownMeasurements(r)], k);
   const checks = [];
   for (const { key, op } of metrics) {
     const result = compare(samples(base, key), samples(winner, key), { lowerIsBetter: op === '<=' });
@@ -457,13 +464,21 @@ function verifyRounds(room, rounds, plan, winnerRound, checks) {
     if (!r.accepted) continue;
     if (r.controls?.failed) throw Error(at + ' 对照失活');
     const replicated = r.expertTrials.filter(t => t.sameVersion && t.replicated);
+    const own = ownMeasurements(r);
     const verdict = thresholds.map(t => {
-      const values = replicated.length ? independentValues([...replicated, r], t.key) : [];
+      const values = replicated.length || own.length > 1 ? independentValues([...replicated, ...own], t.key) : [];
       const value = values.length ? values.reduce((a, b) => a + b, 0) / values.length : r.metrics[t.key] ?? null;
       if (!['<=', '>='].includes(t.op) || !Number.isFinite(t.target)) throw Error(at + ' threshold ' + t.key);
       return { key: t.key, value, pass: value !== null && (t.op === '<=' ? value <= t.target : value >= t.target) };
     });
     same(verdict, r.verdict, at + ' verdict', 1e-10);
+    if (r.comparison?.result === 'confirmed' && plan.optimization && plan.seeds?.length) {
+      const rows = [...replicated.filter(t => t.comparable !== false), ...own];
+      const values = new Map(rows.map(t => [t.seed, t.metrics[plan.optimization.key]]));
+      if (!plan.seeds.every(seed => Number.isFinite(values.get(seed)))) throw Error(at + ' 缺少指定种子的实测');
+      same(plan.seeds.reduce((sum, seed) => sum + values.get(seed), 0) / plan.seeds.length,
+        r.comparison.mean, at + ' comparison.mean', 1e-10);
+    }
     const measurements = r.comparison || r.ablationId || active?.trainingSeeds ? r.observations.filter(row => row.attempt === r.attempt) : r.observations;
     const coverage = active ? manifest(active, measurements) : null;
     const passed = !r.imported && !r.shared && verdict.every(t => t.pass) &&
@@ -538,13 +553,15 @@ function runVerifier(root) {
         const winner = room.winner?.round ?? null;
         if (winner != null && !rounds.some(r => r.n === winner && r.accepted)) throw Error(room.id + ' 获胜轮次无效');
         verifyRounds(room.id, rounds, plan, winner, manifestData.expectedChecks);
-        data.push({ id: room.id, winner, rounds });
+        data.push({ id: room.id, winner, rounds, plan });
       }
     });
     check('metrics', () => {
-      for (const { id, winner, rounds } of data) {
+      for (const { id, winner, rounds, plan } of data) {
         const measured = rounds.filter(r => r.accepted && !r.shared && !r.ablationId);
-        same(metricChecks(measured, winner), manifestData.expectedChecks.metrics[id], id + ' paper.evidence metrics', 1e-6);
+        const published = manifestData.metricsSource === 'paper.evidence'
+          ? measured.map(r => ({ n: r.n, metrics: reportedMetrics({ ...r, data: r }, plan.optimization?.key) })) : measured;
+        same(metricChecks(published, winner), manifestData.expectedChecks.metrics[id], id + ' paper.evidence metrics', 1e-6);
         // Also bind individual observations, failed attempts and repeated measurements that can leave a mean unchanged.
         same(rounds.map(r => sha256(JSON.stringify(r))), manifestData.expectedChecks.trialDigests[id], id + ' trials-raw.json');
       }
@@ -570,7 +587,7 @@ function buildVerifierScript() {
     redaction.archiveScannerSource(), protocol.compare, ...Object.values(require('./protocol-registry').portable),
     protocol.independentValues, studentTwoSided, protocol.welchInterval, protocol.compareAgainstBaseline,
     protocol.adjustedPValues, protocol.holmBonferroni, protocol.benjaminiHochberg, summaryTable, ablationChecks, comparisonChecks, coverageChecks,
-    metricChecks, same, verifyRounds, runVerifier, 'runVerifier(path.dirname(fileURLToPath(import.meta.url)));\n'].join('\n\n');
+    ownMeasurements, reportedMetrics, metricChecks, same, verifyRounds, runVerifier, 'runVerifier(path.dirname(fileURLToPath(import.meta.url)));\n'].join('\n\n');
 }
 
 function sensitiveTerms(s, inputs, snapshots, anonymous) {
@@ -639,7 +656,7 @@ async function buildReproFiles(s, roomInputs, options = {}) {
     const trials = cleaner.tree(snapshot.trialsRaw), commands = cleaner.tree(snapshot.commands);
     const plan = cleaner.tree({ protocol: snapshot.protocol, previousProtocols: snapshot.previousProtocols || [],
       thresholds: snapshot.thresholds, roundThresholds: snapshot.roundThresholds,
-      optimization: snapshot.commands.optimization, ...(snapshot.ablation ? { ablation: snapshot.ablation } : {}) });
+      optimization: snapshot.commands.optimization, seeds: snapshot.commands.seeds, ...(snapshot.ablation ? { ablation: snapshot.ablation } : {}) });
     const environment = cleaner.tree(snapshot.environment);
     const room = { id, ...(anonymous ? {} : { request: cleaner.clean(snapshot.request) }), goal: cleaner.clean(snapshot.goal),
       frozenAt: snapshot.frozenAt, winner, codePatch: cleaner.tree(patch) };
