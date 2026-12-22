@@ -1,18 +1,13 @@
 'use strict';
-// 授权记录抽屉：展示生效批准、自动放行习惯、红线与额度限流（页面只可撤销或请求扩围，永不越过原生对话框直接授权）。
+// 控制室里的「要不要你点头」：展示生效批准、自动放行习惯、红线与额度限流（页面只可撤销或请求扩围，永不越过原生对话框直接授权）。
 
 window.createPermitsDrawer = function ({
-  ui, api, el, button, glide, dayTime, plainError,
-  getRequest, closeOver, refreshHeader, showToast,
+  ui, api, el, button, dayTime, plainError,
+  getRequest, refreshHeader, showToast,
 }) {
   const DECISION_WORDS = { approved: '同意', denied: '拒绝', auto: '自动放行', revoked: '撤销' };
   let permitsView = null;
   const shortFolder = folder => (folder ? folder.split(/[\\/]/).filter(Boolean).pop() || folder : '所有项目');
-
-  async function openPermits() {
-    glide(ui.permits, true);
-    await loadPermits();
-  }
 
   async function loadPermits() {
     ui.permitsError.textContent = '';
@@ -26,85 +21,77 @@ window.createPermitsDrawer = function ({
     await refreshHeader().catch(() => {});
   }
 
+  // Each thing the app does on its own is a switch that is on; turning it off takes the permission back. A switch cannot be turned on
+  // here: only a real approval in the chat can do that (chat-ask.js), so what always asks has words instead of a switch.
+  function line(name, note, control, cls = '') {
+    const row = el('div', 'permit' + cls), words = el('div', 'what');
+    words.append(el('div', 'name', name));
+    if (note) words.append(el('div', 'sub', note));
+    row.append(words, control);
+    return row;
+  }
+  function offSwitch(label, take) {
+    const box = document.createElement('input');
+    box.type = 'checkbox'; box.setAttribute('role', 'switch'); box.checked = true;
+    box.setAttribute('aria-label', label); box.title = label;
+    box.addEventListener('change', () => { box.disabled = true; permitAct(take); });
+    return box;
+  }
+
   function renderPermits() {
     const v = permitsView;
     if (!v) return;
     const parts = [];
-    const section = (title, note) => { parts.push(el('h3', null, title)); if (note) parts.push(el('div', 'note', note)); };
-
-    section('批准过的开工', '在批准的范围内继续做不会再问你。撤销后，正在做的那一步做完就停下。');
-    if (!v.permits.length) parts.push(el('div', 'muted', '现在没有还在生效的批准。'));
     for (const p of v.permits) {
-      const row = el('div', 'permit');
       const item = p.request && getRequest(p.request);
-      row.append(
-        el('div', 'name', p.words + ' · ' + shortFolder(p.folder)),
-        el('div', 'note', (item ? '需求：' + item.text.slice(0, 30) + ' · ' : '') + '批准于 ' + dayTime(p.createdAt)
-          + (p.until ? ' · 到 ' + dayTime(p.until) : ' · 到这条需求做完')),
-        button('撤销', 'secondary', () => permitAct(() => api.revokePermit(p.id))),
-      );
-      parts.push(row);
+      parts.push(line(p.words + ' · ' + shortFolder(p.folder), (item ? item.text.slice(0, 30) + ' · ' : '') + (p.until ? '到 ' + dayTime(p.until) : '到这条需求做完'),
+        offSwitch('撤销「' + p.words + '」', () => api.revokePermit(p.id))));
     }
-
-    section('按你的习惯自动放行', '同一个项目里连续同意 ' + v.learnAfter + ' 次的低风险操作，以后自动放行；30 天没用到会自己失效。拒绝一次就会取消。');
-    if (!v.rules.length) parts.push(el('div', 'muted', '还没有学到的习惯。'));
     for (const r of v.rules) {
-      const row = el('div', 'permit low');
-      row.append(
-        el('div', 'name', r.words + ' · ' + (r.folder ? shortFolder(r.folder) : '所有项目')),
-        el('div', 'note', '学到于 ' + dayTime(r.createdAt) + (r.uses ? ' · 已自动放行 ' + r.uses + ' 次' : '')
-          + (r.lastUsedAt ? ' · 上次 ' + dayTime(r.lastUsedAt) : '')),
-      );
-      const actions = el('div', 'actions');
-      if (r.folder) actions.append(button('所有项目都这样', 'secondary', () => permitAct(() => api.widenRule(r.id))));
-      actions.append(button('撤销', 'secondary', () => permitAct(() => api.revokeRule(r.id))));
-      row.append(actions);
+      const row = line(r.words + ' · ' + (r.folder ? shortFolder(r.folder) : '所有项目'), r.uses ? '替你点过 ' + r.uses + ' 次头' : '学到于 ' + dayTime(r.createdAt),
+        offSwitch('不再自动放行「' + r.words + '」', () => api.revokeRule(r.id)), ' low');
+      if (r.folder) row.querySelector('.what').append(button('所有项目都这样', 'link', () => permitAct(() => api.widenRule(r.id))));
       parts.push(row);
     }
-    const learning = v.learnable.filter(l => l.streaks && !v.rules.some(r => r.category === l.category));
-    for (const l of learning) parts.push(el('div', 'note', '正在学习：「' + l.words + '」'));
-
-    section('始终问你', '这些操作每一次都会单独问你，不会被任何批准范围或习惯覆盖。');
-    const red = el('ul', 'crit');
-    for (const r of v.red) red.append(el('li', 'permit red', r.words));
-    parts.push(red);
-
-    section('额度限流', '某个 AI 的额度剩不到一半时，它一次只做一步（不会停下），其他 AI 照常同时做。你可以手动解除，到额度刷新为止。');
-    if (!v.throttle.length) parts.push(el('div', 'muted', '没有能读到额度的 AI。'));
-    for (const t of v.throttle) {
-      const row = el('div', 'permit' + (t.throttled ? ' red' : ''));
+    for (const l of v.learnable.filter(l => l.streaks && !v.rules.some(r => r.category === l.category))) {
+      const pips = el('span', 'permit-pips');
+      pips.title = '同一个项目里连着同意 ' + v.learnAfter + ' 次，以后就不再问';
+      const n = Math.min(v.learnAfter, l.count || 1);
+      for (let i = 0; i < v.learnAfter; i++) pips.append(el('i', i < n ? 'on' : ''));
+      parts.push(line(l.words, '正在学你的习惯', pips));
+    }
+    const limited = v.throttle.filter(t => t.throttled || v.lifts.some(l => l.provider === t.provider));
+    for (const t of limited) {
       const lift = v.lifts.find(l => l.provider === t.provider);
-      row.append(
-        el('div', 'name', t.name),
-        el('div', 'note', t.throttled ? '已限流：额度剩 ' + Math.round(t.left) + '%，一次只做一步'
-          : lift ? '你已解除限流，到 ' + dayTime(lift.until) + (t.low ? '（额度剩 ' + Math.round(t.left) + '%）' : '')
-            : t.low ? '额度剩 ' + Math.round(t.left) + '%' : '额度充足，不限流'),
-      );
-      if (t.throttled) row.append(button('解除限流', 'secondary', () => permitAct(() => api.liftThrottle(t.provider))));
-      else if (lift) row.append(button('恢复限流', 'secondary', () => permitAct(() => api.restoreThrottle(t.provider))));
-      parts.push(row);
+      parts.push(line(t.name + ' 省着用', t.throttled ? '额度剩 ' + Math.round(t.left) + '%，一次只做一步' : '已放开，到 ' + dayTime(lift.until),
+        t.throttled ? button('放开', 'secondary', () => permitAct(() => api.liftThrottle(t.provider)))
+          : button('恢复', 'secondary', () => permitAct(() => api.restoreThrottle(t.provider)))));
     }
+    parts.push(line(v.red.map(r => r.words).join('、'), '', el('em', 'always', '每次都问你'), ' red'));
 
-    section('最近的记录');
-    const log = el('ul', 'permit-log');
-    for (const entry of v.log.slice(0, 50)) {
-      log.append(el('li', null, dayTime(entry.at) + ' · ' + (DECISION_WORDS[entry.decision] || entry.decision) + ' · ' + entry.words
-        + (entry.folder ? ' · ' + shortFolder(entry.folder) : '')));
+    if (v.log.length) {
+      const past = document.createElement('details');
+      past.className = 'permit-past';
+      const log = el('ul', 'permit-log');
+      for (const entry of v.log.slice(0, 50)) {
+        const li = el('li', entry.decision);
+        li.append(el('time', '', dayTime(entry.at)), el('span', '', entry.words + (entry.folder ? ' · ' + shortFolder(entry.folder) : '')), el('b', '', DECISION_WORDS[entry.decision] || entry.decision));
+        log.append(li);
+      }
+      past.append(el('summary', '', '最近的记录'), log);
+      past.open = Boolean(ui.permitsBody.querySelector('.permit-past')?.open);
+      parts.push(past);
     }
-    if (!v.log.length) log.append(el('li', 'muted', '还没有记录。'));
-    parts.push(log);
     ui.permitsBody.replaceChildren(...parts);
   }
 
-  ui.permitsButton.addEventListener('click', () => { closeOver(); openPermits(); });
-  ui.permitsClose.addEventListener('click', () => glide(ui.permits, false));
   api.onPermitsChanged(payload => {
-    if (!ui.permits.hidden) loadPermits();
+    if (!ui.settings.hidden) loadPermits();
     if (payload && payload.quietThrottle) {
       const q = payload.quietThrottle;
       showToast(q.name + ' 额度剩 ' + q.left + '%，已静默限流为一次一步，其他 AI 照常并行');
     }
   });
 
-  return { openPermits, loadPermits };
+  return { loadPermits };
 };

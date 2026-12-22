@@ -413,12 +413,14 @@ class IdeaInbox {
           '（' + reason + '），请重试；' + label + '没有改动' + (attachment ? '，附件保留在输入框里' : '');
         throw Object.assign(new Error(message), { code: 'IDEA_UNAVAILABLE', invalidCard });
       }
+      const drawn = reply => guide.drawn(model, reply, text + JSON.stringify([active, recent, projectSummaries]));
       if (model.uncertain && (!active || active.status !== 'open'))
-        return { reply: model.reply, reason: model.reason, by, links: [], choices: [] };
+        return { reply: model.reply, ...drawn(model.reply), reason: model.reason, by, links: [], choices: [] };
       if (!model.uncertain && model.kind === 'route' && !scope) {
         const target = projects.find((p) => p.id === model.target);
         return {
           reply: model.reply,
+          ...drawn(model.reply),
           idea: true,
           by,
           links: [],
@@ -428,8 +430,8 @@ class IdeaInbox {
       }
       if (!model.uncertain && model.new === true && !inherited) active = null;
       if (!model.uncertain && model.match) active = visible.find((c) => c.id === model.match);
-      if (!active && model.kind !== 'idea') return { reply: model.reply, by, links: [], choices: [] };
-      if (active?.status === 'grown') return { reply: model.reply, by, links: [], choices: [] };
+      if (!active && model.kind !== 'idea') return { reply: model.reply, ...drawn(model.reply), by, links: [], choices: [] };
+      if (active?.status === 'grown') return { reply: model.reply, ...drawn(model.reply), by, links: [], choices: [] };
       const key = active?.id || randomUUID();
       const c = active
         ? structuredClone(active)
@@ -476,7 +478,7 @@ class IdeaInbox {
       await this.sync(c);
       const card = view(c, projects);
       if (c.kind === 'project') this.s.projectCard?.(card, inherited ? null : text);
-      return { reply: c.last, idea: true, by, card, seed: card.seed, links: [], choices: [] };
+      return { reply: c.last, ...drawn(c.last), idea: true, by, card, seed: card.seed, links: [], choices: [] };
     });
   }
   act(action, scope, ref, options = {}) {

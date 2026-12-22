@@ -121,6 +121,16 @@
     else if (v.ended && !v.sizes) v.settle();
     return v;
   }
+  // The context of an answer in the 小区总管's conversation (the first page and the phone): a way picked or a list handed back is said
+  // by you, to the one who asked. said(): what you said after this answer; say(text), draft(text), grew(node): the page's own.
+  function talk(m, { said, say, draft, grew }) {
+    const ways = (window.AnswerParts.choice(m.body || '')?.options || []).map((o, i) => m.ways?.[i] || (m.from && o.say) || '我选「' + o.label + '」');
+    let sent = null;
+    const chosen = () => { if (sent !== null) return sent; const at = ways.findIndex(w => said().includes(w)); return at < 0 ? null : at; };
+    return { guessed: m.guessed || [], grew, draft, say, chosen,
+      choose: i => { if (chosen() !== null || !ways[i]) return; sent = i; say(ways[i]); },
+      picked: lead => said().find(t => t.startsWith(lead))?.slice(lead.length) ?? null };
+  }
   function rename(from, to) {
     const v = live.get(from);
     if (!v || from === to) return v || null;
@@ -146,6 +156,6 @@
     if (live.size > 60) for (const [k, v] of live) if (!v.el.isConnected && !v.frame) live.delete(k);
   }
 
-  window.AnswerView = { open, show, rename, slot, swap, get: key => live.get(key) || null, drop: key => { const v = live.get(key); if (v) { cancelAnimationFrame(v.frame); v.el.remove(); live.delete(key); } },
+  window.AnswerView = { open, show, talk, rename, slot, swap, get: key => live.get(key) || null, drop: key => { const v = live.get(key); if (v) { cancelAnimationFrame(v.frame); v.el.remove(); live.delete(key); } },
     refresh: () => { for (const v of live.values()) if (v.el.isConnected) v.sync(); } };
 })();

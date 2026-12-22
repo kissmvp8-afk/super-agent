@@ -302,7 +302,8 @@ class PermitStore {
       rules: this.liveRules(now).map(r => ({ ...r, words: LEARNABLE[r.category] })),
       red: Object.entries(RED).map(([key, words]) => ({ category: key, words })),
       learnable: Object.entries(LEARNABLE).map(([key, words]) => ({
-        category: key, words, streaks: Object.entries(this.data.streaks).filter(([k]) => k.startsWith(key + '|')).length })),
+        category: key, words, streaks: Object.entries(this.data.streaks).filter(([k]) => k.startsWith(key + '|')).length,
+        count: Math.max(0, ...Object.entries(this.data.streaks).filter(([k]) => k.startsWith(key + '|')).map(([, n]) => n)) })),
       log: [...this.data.log].reverse(),
       lifts: Object.entries(this.data.lifts).filter(([, until]) => until > now).map(([provider, until]) => ({ provider, until })),
       learnAfter: LEARN_AFTER,

@@ -370,7 +370,6 @@ async function main() {
     await page.locator('.rs-ask .tag', { hasText: '等你选下一轮' }).waitFor({ timeout: 60000 });
     assert.equal(await page.locator('.rs-round').count(), 2);
     assert.equal(await page.locator('.rs-chart').count(), 3);   // two thresholds and the reward curve
-    await page.locator('.rs-round-head').first().click();
     await shot('3-两轮之后选方案.png');
     // The same decision is reachable from a paired phone, through the real Electron actions and the real research engine.
     await page.locator('.rs-option.rec').waitFor();
@@ -404,6 +403,8 @@ async function main() {
     assert.equal((await post('research-choice', { ...target, version: card.version, option: card.recommended }, token)).status, 409);
     await page.locator('.rs-status', { hasText: '这一层做完了' }).waitFor({ timeout: 60000 });
     assert.match(await page.locator('.rs-round.best .rs-round-n').textContent(), /第 2 轮/);
+    await page.locator('#research-page [data-fold="marks"].is-open .leaf-stamp .seal').waitFor();   // done: 落成, and the book turned to 成绩
+    await page.waitForTimeout(700);
     const detail = page.locator('.rs-curve .rs-scrub').first();
     await detail.press('Home');
     assert.match(await detail.getAttribute('aria-valuetext'), /第 0 步/);
@@ -642,7 +643,7 @@ async function main() {
     await page.locator('.message button').first().click();
     await page.locator('.rs-ask .tag',{hasText:'实验路线图'}).waitFor();
     assert.equal(await page.locator('.rs-round').count(),2);
-    assert.match(await page.locator('.rs-round.best').innerText(),/第 1 轮/);
+    assert.match(await page.locator('.rs-round.best').textContent(),/第 1 轮/);
     assert.ok(await page.locator('.rs-chart').count()>0);
     const patch={machine:live.machines.find(m=>m.kind==='local').id,autoRounds:0,train:'python3 train.py {checkpoint} {config}',
       eval:'python3 -c "import json;json.dump({\'metrics\':{\'distance\':0.45}},open(\'super_agent_metrics.json\',\'w\'))"'};
@@ -683,7 +684,8 @@ async function main() {
     // the figures in the windows are pictures: the floor itself is the way in, and its request opens the research page
     await pickFloor('research');
     await page.locator('.message button').first().click();
-    await page.locator('#research-page .rs-round').first().waitFor();
+    await page.locator('#research-page .leaf.is-open .leaf-page').waitFor();
+    assert.ok(await page.locator('#research-page .rs-round').count() > 0);
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
     // Interaction polish: command palette exposes floor/building actions & Expert Office, arrow nav stays visible
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');

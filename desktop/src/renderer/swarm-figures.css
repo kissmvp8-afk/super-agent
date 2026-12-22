@@ -33,10 +33,9 @@
 .co-view .sw-gray, .co-view .co-todo { --tone: var(--sw-gray); --ink: var(--sw-2); }
 
 /* ---- the header switch: one white pill slides between the two views ---- */
-.wb-modes { position: relative; display: grid; grid-template-columns: 1fr 1fr; flex: none; padding: 2px; border-radius: var(--sw-r-seg); background: var(--sw-fill); font-family: var(--sw-font); }
-.wb-modes::before { content: ''; position: absolute; inset: 2px auto 2px 2px; width: calc(50% - 2px); border-radius: var(--sw-r-in); background: var(--sw-card);
+.wb-modes { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); flex: none; padding: 2px; border-radius: var(--sw-r-seg); background: var(--sw-fill); font-family: var(--sw-font); }
+.wb-modes::before { content: ''; position: absolute; inset: 2px auto 2px 2px; width: calc((100% - 4px) / 3); border-radius: var(--sw-r-in); background: var(--sw-card);
   box-shadow: 0 0 0 .5px rgba(0, 0, 0, .04), 0 3px 8px rgba(0, 0, 0, .12), 0 3px 1px rgba(0, 0, 0, .04); }
-.wb-modes:has(#board-notes[aria-pressed=true])::before { transform: translateX(100%); }
 .wb-modes button { position: relative; font: 500 var(--fs-s) var(--sw-font); padding: 4px 14px; border: 0; border-radius: var(--sw-r-in); background: transparent; color: var(--sw-2); cursor: pointer; }
 .wb-modes button[aria-pressed=true] { color: var(--sw-label); font-weight: 600; }
 .wb-modes button:hover:not([aria-pressed=true]) { color: var(--sw-label); }

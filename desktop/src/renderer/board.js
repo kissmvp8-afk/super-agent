@@ -698,7 +698,9 @@
       setItem: (k, v) => real.setItem('side.' + k, v),
     };
   }
-  function mount(host, { store = (typeof localStorage !== 'undefined' ? localStorage : null), onOpen = () => {}, onZoom = () => {}, onCommand = null, onRequest = null, mapOnly = false, withPins = false, web = false, minFit = 0 } = {}) {
+  function mount(host, { store = (typeof localStorage !== 'undefined' ? localStorage : null), onOpen = () => {}, onZoom = () => {}, onCommand = null, onRequest = null, mapOnly = false, withPins = false, web = false, minFit = 0, look = 'web' } = {}) {
+    // look: how the web board is drawn, 'tower' (剖面, board-section.js: the computer) or 'web' (蛛网: the phone, and the computer when picked)
+    const WEBMAP = ':is(.wb-map.is-web, .wb-map.is-tower)';
     if (mapOnly && store) { const real = store; store = withPins ? sideStore(real) : { getItem: k => real.getItem('map2.' + k), setItem: (k, v) => real.setItem('map2.' + k, v) }; }
     let folder = null, board = { pins: [], at: {}, view: null }, live = { floors: [] };
     let view = { x: 40, y: 40, s: 1 };
@@ -728,7 +730,7 @@
     function zoomLook() {
       if (!web) return;
       root.style.setProperty('--inv', Math.max(1, Math.min(2.6, FAR / view.s)).toFixed(3));
-      const lv = view.s < FAR ? 'far' : 'near';
+      const lv = view.s < (look === 'tower' ? 0.5 : FAR) ? 'far' : 'near';
       if (root.dataset.zoom !== lv) root.dataset.zoom = lv;
     }
     // 聚焦一层（同一次）: the pointer on a floor, its knot or one of its steps lights that floor's whole slice and the rest of the web steps
@@ -736,7 +738,7 @@
     // chip's 回到全部, Esc, or a click on the middle or outside the web flies back out.
     let hotFl = null, hotTimer = 0, lockFl = null, flying = 0;
     function lightFloor() {
-      const map = canvas.querySelector('.wb-map.is-web');
+      const map = canvas.querySelector(WEBMAP);
       if (!map) return;
       const on = hotFl || lockFl;
       map.classList.toggle('floor-hot', Boolean(on));
@@ -763,12 +765,12 @@
       flying = requestAnimationFrame(step);
     }
     function boxTarget(x0, y0, x1, y1, most = 1.1, least = ZMIN) {
-      const r = root.getBoundingClientRect(), pad = 48;
+      const r = root.getBoundingClientRect(), pad = look === 'tower' ? 14 : 48;
       const k = zoomOf(Math.max(least, Math.min(most, (r.width - pad * 2) / Math.max(1, x1 - x0), (r.height - pad * 2) / Math.max(1, y1 - y0))));
       return { x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k, s: k };
     }
     function sliceBox(id) {
-      const map = canvas.querySelector('.wb-map.is-web');
+      const map = canvas.querySelector(WEBMAP);
       if (!map) return null;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const x of map.querySelectorAll('.wb-node[data-fl], .wb-hub[data-fl]')) {
@@ -784,13 +786,17 @@
       lightFloor();
       paintFocus();
       if (lockFl) { const b = sliceBox(lockFl); if (b) flyTo(boxTarget(...b, 1.1, 0.5)); }
-      else { const map = canvas.querySelector('.wb-map.is-web'); if (map) flyTo(boxTarget(map.offsetLeft, map.offsetTop, map.offsetLeft + map.offsetWidth, map.offsetTop + map.offsetHeight, 1.1, Math.max(ZMIN, minFit))); }
+      else { const map = canvas.querySelector(WEBMAP); if (map) flyTo(boxTarget(map.offsetLeft, map.offsetTop, map.offsetLeft + map.offsetWidth, map.offsetTop + map.offsetHeight, 1.1, Math.max(ZMIN, minFit))); }
     }
     // which floor's slice a point of the window is in (null: the middle, or outside the web)
     function sliceAt(cx, cy) {
-      const map = canvas.querySelector('.wb-map.is-web'), lay = map?._layout;
-      if (!lay || !lay.slices) return undefined;
+      const map = canvas.querySelector(WEBMAP), lay = map?._layout;
       const r = root.getBoundingClientRect();
+      if (lay && lay.tower) {   // 剖面: the storey the pointer is in (null: outside the tower)
+        const x = (cx - r.left - view.x) / view.s - map.offsetLeft, y = (cy - r.top - view.y) / view.s - map.offsetTop;
+        return lay.storeys.find(f => !f.shell && x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h)?.id || null;
+      }
+      if (!lay || !lay.slices) return undefined;
       const px = (cx - r.left - view.x) / view.s - map.offsetLeft - lay.center[0], py = (cy - r.top - view.y) / view.s - map.offsetTop - lay.center[1];
       const rr = Math.hypot(px / WEB.rx, py / WEB.ry);
       if (rr < lay.rIn || rr > lay.rOut) return null;
@@ -813,6 +819,7 @@
       paint(); keepView();
     }
     function fit() {
+      if (look === 'tower' && web && root.clientHeight && aspectOf() !== drawnAspect) render();   // the tower takes the window's own proportions
       const cards = [...canvas.querySelectorAll('.wb-card, .wb-map')];
       if (!cards.length) { view = { x: 40, y: 40, s: 1 }; paint(); keepView(); return; }
       let x0 = Infinity, y0 = Infinity, x1 = 0, y1 = 0;
@@ -825,12 +832,13 @@
         view = boxTarget(x0, y0, x1, y1, 1.1, Math.max(ZMIN, minFit));   // minFit: a phone keeps it readable and lets you pan to the rest
         // held at minFit (it does not all fit): the project itself in the middle, the floors around it a pan away
         const natural = Math.min(1.1, (r.width - pad * 2) / Math.max(1, x1 - x0), (r.height - pad * 2) / Math.max(1, y1 - y0));
-        const hub = view.s > natural && canvas.querySelector('.wb-node.k-root');
+        const hub = minFit && view.s > natural && canvas.querySelector('.wb-node.k-root');
         if (hub) {
           let hx = hub.offsetLeft + hub.offsetWidth / 2, hy = hub.offsetTop + hub.offsetHeight / 2;
           for (let p = hub.offsetParent; p && p !== canvas && canvas.contains(p); p = p.offsetParent) { hx += p.offsetLeft; hy += p.offsetTop; }
           view = { x: r.width / 2 - hx * view.s, y: r.height / 2 - hy * view.s, s: view.s };
         }
+        view.fit = true;   // still 全部看见: a new size of the window, or a floor more, fits again; a pan or a zoom of your own ends it
         paint(); keepView(); return;
       }
       const s = zoomOf(mapOnly ? Math.max(narrowNow ? 0.6 : 0.62, Math.min(1.1, sw, Math.max(sh, Math.min(sw, 0.8)))) : Math.min(1.25, sw, sh));
@@ -843,7 +851,7 @@
       e.preventDefault();
       // 滚轮缩放（2026-12-15 用户）：主区和铺满的白板一样，滚轮围着指针放大缩小；横向滑动是平移
       if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) zoomAt(view.s * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY);
-      else { view = { ...view, x: view.x - e.deltaX }; paint(); keepView(); }
+      else { view = { s: view.s, y: view.y, x: view.x - e.deltaX }; paint(); keepView(); }
     }, { passive: false });
     root.addEventListener('pointerdown', e => {   // drag the empty space: the whole board moves
       if (e.button !== 0 || e.isPrimary === false || e.target.closest('.wb-card')) return;
@@ -857,7 +865,7 @@
         if (pinch) { start = null; moved = true; return; }   // two fingers: the pinch below has the board; one finger left goes on from where it is
         if (!start) start = { x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y };
         if (Math.abs(ev.clientX - start.x) + Math.abs(ev.clientY - start.y) > 4) moved = true;
-        view = { ...view, x: start.vx + ev.clientX - start.x, y: start.vy + ev.clientY - start.y }; paint();
+        view = { s: view.s, x: start.vx + ev.clientX - start.x, y: start.vy + ev.clientY - start.y }; paint();
       };
       const up = ev => {
         if (web && !moved && ev.type === 'pointerup') {   // a click on the empty part of a slice: in on that floor; on the middle or outside: back out
@@ -899,10 +907,12 @@
     root.append(detail);
     // the side panel is narrow, the window wide: the lanes slim down in the one and widen in the other, and change when it is resized
     const NARROW_BELOW = 900;
-    let narrowNow = false;
+    let narrowNow = false, drawnAspect = 0;
+    const aspectOf = () => (root.clientHeight > 80 ? Math.round(((root.clientWidth - 28) / (root.clientHeight - 28)) * 100) / 100 : 0);
     if (withPins && typeof ResizeObserver === 'function') new ResizeObserver(() => {
       const w = root.clientWidth;
-      if (w > 0 && (w < NARROW_BELOW) !== narrowNow) render();
+      if (web && look === 'tower' && w > 0 && aspectOf() !== drawnAspect && canvas.childElementCount) { render(); if (view.fit || !board.view) fit(); }
+      else if (w > 0 && (w < NARROW_BELOW) !== narrowNow) render();
       else if (w > 0 && !board.view && !fitted && canvas.childElementCount) { fitted = true; fit(); }
     }).observe(root);
     function mindMap() {
@@ -911,10 +921,11 @@
       shown = levelOf(view.s);
       narrowNow = withPins && root.clientWidth > 0 && root.clientWidth < NARROW_BELOW;
       // (2026-12-17 用户：「白板可以做成蛛网样式的」) the floating 白板 draws the web; laneLayout stays for anything that asks for lanes
-      const lay = web ? webLayout(live.floors, live.root || {}, { focus: board.focus || null, fold: board.fold || {} })
+      const lay = web && look === 'tower' && window.BoardSection ? window.BoardSection.layout(live.floors, live.root || {}, { focus: board.focus || null, fold: board.fold || {}, aspect: (drawnAspect = aspectOf()) })
+        : web ? webLayout(live.floors, live.root || {}, { focus: board.focus || null, fold: board.fold || {} })
         : laneLayout(live.floors, live.root || {}, { fold: board.fold || {}, pile: board.pile || {}, focus: board.focus || null, level: shown, narrow: narrowNow });
       if (!lay) return null;
-      const box = el('div', 'wb-map' + (lay.web ? ' is-web' : '') + (lay.columns ? ' is-columns' : '') + (lay.lanes ? ' is-lanes lv-' + lay.level : '') + (lay.narrow ? ' is-narrow' : ''));
+      const box = el('div', 'wb-map' + (lay.tower ? ' is-tower' : lay.web ? ' is-web' : '') + (lay.columns ? ' is-columns' : '') + (lay.lanes ? ' is-lanes lv-' + lay.level : '') + (lay.narrow ? ' is-narrow' : ''));
       box.style.left = MAP.pad + 'px'; box.style.top = MAP.pad + 'px';
       box.style.width = lay.width + 'px'; box.style.height = lay.height + 'px';
       const NS = 'http://www.w3.org/2000/svg';
@@ -923,6 +934,7 @@
       svg.setAttribute('width', String(lay.width)); svg.setAttribute('height', String(lay.height));
       svg.setAttribute('aria-hidden', 'true');
       const beads = [];
+      if (lay.tower) box.append(window.BoardSection.frame(lay));
       for (const e of lay.edges) {
         const path = document.createElementNS(NS, 'path');
         path.setAttribute('d', curve(e));
@@ -980,7 +992,8 @@
       }
       for (const band of lay.bands || []) {   // behind the lines and the nodes
         if (band.hub) continue;   // 蛛网里蜂群的结：画在线上面，见 swarmHub
-        const z = el('div', 'wb-band' + (band.live ? ' live' : ''));
+        const z = el('div', 'wb-band' + (band.live ? ' live' : '') + (band.hall ? ' is-hall' : '') + (band.done && !band.live ? ' done' : ''));
+        if (band.hall) { z.dataset.fl = band.floor.id; z.style.setProperty('--up', String(band.up)); }
         z.dataset.floor = 'f:' + band.floor.id;
         z.style.left = band.x + 'px'; z.style.top = band.y + 'px'; z.style.width = band.w + 'px'; z.style.height = band.h + 'px';
         const [on, cap] = band.run || [0, 0];
@@ -1000,9 +1013,9 @@
           box.append(z);
           continue;
         }
-        z.append(el('span', 'wb-band-tag', bandTag(band)));
+        z.append(el('span', 'wb-band-tag', (band.mark ? band.mark + ' ' : '') + (band.title ? '「' + band.title + '」' : '') + bandTag(band)));
         // 蜂群分工（swarm-team.js）：框右上角一排小头像，协调者在前（听本层的），再是执行者、检查者
-        const crewOf = teamOf(band.floor);
+        const crewOf = band.other ? [] : teamOf(band.floor);
         if (crewOf.length) {
           const crew = el('span', 'wb-band-roles');
           for (const m of crewOf.slice(0, 8)) crew.append(avatar(m));
@@ -1154,13 +1167,16 @@
       if (n.key) b.dataset.key = n.key;
       if (n.floor) b.dataset.fl = n.floor.id;
       b.style.left = n.x + 'px'; b.style.top = n.y + 'px'; b.style.width = n.w + 'px';
-      if (n.kind === 'root') {
+      if (n.room || look === 'tower') { if (n.h) b.style.height = n.h + 'px'; b.style.setProperty('--up', String(n.up || 0)); }
+      if (n.room && n.kind !== 'root') window.BoardSection.room(b, n, { avatar, member: n.kind === 'leaf' ? memberOf(n.floor, n.step) : null, fold, beads: treeBeads });
+      else if (n.kind === 'root') {
         const all = (live.floors || []).flatMap(f => f.steps?.steps || []);
         b.append(el('span', 'wb-node-name', (live.root && live.root.name) || '这个项目'), el('span', 'wb-node-sub', all.filter(s => s.state === 'done').length + ' / ' + all.length + ' 步做完'));
         const spent = window.StepFlow?.costRing?.(sumCost((live.floors || []).map(f => f.steps?.cost)), { size: 'small' });   // 整个项目的花费
         if (spent) b.append(spent);
         const asked = decisionDots(live.root && live.root.decisions);   // 聊天里答过的请你定夺（开工、合并、公开…）
         if (asked) b.append(asked);
+        if (n.topped && window.Seal) b.append(window.Seal.make('cheng', { pressed: true }));   // 落成: every floor done, the seal goes on
       } else if (n.kind === 'floor') {
         b.append(el('span', 'wb-node-name', n.floor.name), el('span', 'wb-node-sub', (n.floor.steps.title ? n.floor.steps.title + ' · ' : '') + n.done + ' / ' + n.total));
         if (window.StepFlow) { b.classList.add('has-flow'); b.title = '步骤树'; }
@@ -1248,9 +1264,10 @@
           b.append(tags);
         }
       }
-      b.setAttribute('aria-label', b.textContent + (n.kind === 'leaf' || n.kind === 'sub' ? '，' + STATE[n.state] : '') + (n.kind === 'pile' ? '，点开全部展开' : '，点开看详情'));
+      b.setAttribute('aria-label', b.textContent + (n.kind === 'leaf' || n.kind === 'sub' ? '，' + STATE[n.state] : '') + (n.kind === 'shell' ? '' : n.kind === 'pile' ? '，点开全部展开' : '，点开看详情'));
       b.setAttribute('aria-expanded', String(opened === n.id));
-      if (n.kind !== 'more') {
+      if (n.kind === 'shell') b.disabled = true;
+      else if (n.kind !== 'more') {
         b.addEventListener('pointerdown', e => e.stopPropagation());   // a click on a node is not a pan of the board
         b.addEventListener('click', e => {
           e.stopPropagation();
@@ -1714,6 +1731,11 @@
       lastBands = new Set([...map.querySelectorAll('.wb-band')].map(z => z.dataset.floor));
       if (calm) { shifting = false; return; }
       if (shifting) { shifting = false; map.animate([{ opacity: 0, scale: 0.985 }, { opacity: 1, scale: 1 }], { duration: M.ms('base'), easing: M.ease('out') }); return; }
+      if (lay.tower && first) {   // 剖面: the tower goes up storey by storey, then the furniture of each (board-section.css)
+        map.classList.add('is-rising');
+        setTimeout(() => map.classList.remove('is-rising'), M.ms('slow') * 4 + lay.storeys.length * M.ms('base'));
+        return;
+      }
       // something grew where it can't be seen: the view eases out to take it in (only on the main area's map, which has nothing else)
       if (!first && mapOnly) {
         const r = root.getBoundingClientRect();
@@ -1960,7 +1982,9 @@
         if (!changed && sig === JSON.stringify(live) && canvas.childElementCount) return;
         live = nextLive || { floors: [] };
         record();
+        const was = canvas.querySelector('.wb-map.is-tower')?.offsetHeight;
         render();
+        if (was && view.fit && canvas.querySelector('.wb-map.is-tower')?.offsetHeight !== was) fit();   // the tower grew: still all of it in sight
         paintReplay();
         if (flowOf) paintFlow();
       },
@@ -1971,6 +1995,14 @@
         render();
       },
       has: id => board.pins.some(p => p.id === id),
+      // 剖面 / 蛛网: the other drawing of the same floors; it fades across and is fitted anew
+      get look() { return look; },
+      setLook(next) {
+        if (!web || next === look) return;
+        look = next === 'tower' ? 'tower' : 'web'; lockFl = null; hotFl = null; seenFolder = null;
+        close(); render(); fit();
+      },
+      shut: () => close(),   // the window goes: the 详情 goes with it
       zoomBy: k => zoomAt(view.s * k),
       zoomTo: s => zoomAt(s),
       // 点开某一层的步骤树（手机聊天里点汇报图上的一层，2026-12-18）：和点蛛网上那颗胶囊一样从胶囊里长出来
@@ -1987,7 +2019,7 @@
   function bandTag(band) {
     const [on, cap] = band.run || [0, 0];
     if (band.done && !band.live) return '蜂群完成' + (band.scope ? ' · ' + band.scope : '');
-    return '蜂群' + (band.scope ? ' · ' + band.scope : '') + ' · ' + (band.live && cap ? on + ' / ' + cap + ' 路同时在跑' : cap ? cap + ' 路待命' : band.lanes + ' 项');
+    return '蜂群' + (band.scope ? ' · ' + band.scope : '') + ' · ' + (band.live && cap ? on + ' / ' + cap + (band.hall ? ' 路' : ' 路同时在跑') : cap ? cap + ' 路待命' : band.lanes + ' 项');
   }
 
   const api = { sideStore, webLayout, laneLayout, levelOf, tallyOf, treeRows, treeSummary, stepTree, columnLayout, mount, load, save, pin, unpin, clamp, placeOf, keyOf, zoomOf, mapLayout, bandTag };
