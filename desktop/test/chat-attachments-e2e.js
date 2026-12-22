@@ -120,7 +120,7 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     assert.equal(page.url(),beforeUrl);
     await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(0);
     await nativeDrop('#assistant-input',[nativeFolder]);
-    await expect(page.locator('.toast').last()).toContainText('暂不支持整个文件夹');
+    await expect(page.locator('.isle-flash-text')).toContainText('暂不支持整个文件夹');
     await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(0);
     // Some sources expose files only through items; capture them before the event's data store closes.
     await page.locator('#assistant-thread').evaluate(node=>{
@@ -161,10 +161,10 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     await drop('#assistant-form',[{name:'留下.txt'}]);
     await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(1);
     await drop('#assistant-form',[{name:'bad.exe'}]);
-    await expect(page.locator('.toast').last()).toContainText('暂不支持');
+    await expect(page.locator('.isle-flash-text')).toContainText('暂不支持');
     await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(1);
     await drop('#assistant-form',Array.from({length:4},(_,i)=>({name:`${i}.txt`})));
-    await expect(page.locator('.toast').last()).toContainText('最多');
+    await expect(page.locator('.isle-flash-text')).toContainText('最多');
     await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(1);
     await page.getByRole('button',{name:'移除 留下.txt',exact:true}).click();
     await expect(page.locator('#assistant-refs')).toBeHidden();

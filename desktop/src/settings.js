@@ -214,6 +214,13 @@ class Settings {
   get scholarSearch() { return this.value.scholarSearch !== false; }
   setScholarSearch(on) { this._save({ ...this.value, scholarSearch: on === true }); }
 
+  // 灵动岛跟到桌面顶上 (desk-isle.js): on until the person turns it off
+  get deskIsle() { return this.value.deskIsle !== false; }
+  setDeskIsle(on) {
+    this.value.deskIsle = on === true;
+    this._save();
+  }
+
   get cleaningFrequency() { return this.value.cleaningFrequency || 'weekly'; }
   setCleaningFrequency(value) {
     if (!CLEANING_FREQUENCIES.includes(value)) throw new Error('请选择有效的清洁频率');
@@ -290,6 +297,7 @@ function load(file) {
     ...(typeof raw.modelStore?.folder === 'string' && path.isAbsolute(raw.modelStore.folder) ? {modelStore:{folder:raw.modelStore.folder, detected:raw.modelStore.detected===true,...(['stream','mirror'].includes(raw.modelStore.mode)?{mode:raw.modelStore.mode}:{})}} : {}),
     districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, pinnedRoles, planRole, critics, projects, phonePort, remote: typeof raw.remote === 'boolean' ? raw.remote : null, handsOff, notesVaults,
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
+    ...(raw.deskIsle === false ? { deskIsle: false } : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(raw.personalRouting === true ? { personalRouting: true } : {}),
     ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}),

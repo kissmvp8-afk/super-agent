@@ -14,6 +14,7 @@ const { swarmView } = require('./swarm-view');
 const intents = require('./assistant-intents');
 const { projectBlock, needsBlock } = require('./district-blocks');
 const deliveryEta = require('./renderer/delivery-eta');
+const { roomLive, forkOf } = require('./isle-live');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看', collect: '等你录入这一轮的实测数据',
@@ -23,7 +24,7 @@ function researchRoom(item, state, running) {
   const kind = state && state.ask && state.ask.kind;
   const done = state?.status === 'done';
   const decisions = [...pivotNeeds(state?.pivot),...(!state?.confirmed?splitNeeds(state?.roadmap?.review):[])];
-  const need = decisions[0] || (Object.hasOwn(RESEARCH_NEEDS, kind) ? { kind, words: RESEARCH_NEEDS[kind], round: round?.n ?? null } : null);
+  const need = decisions[0] || (Object.hasOwn(RESEARCH_NEEDS, kind) ? { kind, words: RESEARCH_NEEDS[kind], round: round?.n ?? null, ...(kind === 'choose' && forkOf(state) ? { fork: forkOf(state) } : {}) } : null);
   const words = need?.words || (done ? '实验已结束' : state?.status === 'stopped' ? '实验已暂停' : round ? (round.n ? '第 ' + round.n + ' 轮' : '基线') + ' · ' + (STEP_WORDS[round.step] || '准备下一步')
     : running ? '在准备实验路线图' : '等待开始实验');
   return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done };
@@ -105,6 +106,11 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
     });
     const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : f.state;
     rooms.forEach((r, i) => { if (raw[i]) Object.assign(raw[i], { need: r.need, done: r.done }); });
+    // 灵动岛的微缩实况 (isle-live.js): only what is going on or waiting is drawn
+    rooms.forEach((r, i) => {
+      const live = raw[i] && (r.running || r.need) ? roomLive({ template: f.template, ...raw[i] }) : null;
+      if (live) r.live = live;
+    });
     for (const r of raw) {
       const v = byId.get(r.id);
       if (v?.swarm) r.swarm = v.swarm;   // /swarm N (swarm.js)

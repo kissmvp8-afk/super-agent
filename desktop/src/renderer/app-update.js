@@ -11,10 +11,19 @@
   const openBtn = document.getElementById('app-update-open');
   const settingsBtn = document.getElementById('settings-button');
 
+  // the capsule says what happened while the settings are closed (isle.js)
+  const say = message => window.Isle?.say(document.getElementById('isle'), message);
+  const toSettings = () => settingsBtn?.click();
+  let told = '';
+
   function render(view) {
     if (!view || typeof view !== 'object') return;
     if (verEl) verEl.textContent = '当前版本 v' + String(view.currentVersion || '');
     if (settingsBtn) settingsBtn.dataset.hasUpdate = view.hasUpdate ? '1' : '';
+    if (view.hasUpdate && told !== view.latestVersion) {
+      told = view.latestVersion;
+      say({ text: `有新版本 v${view.latestVersion}`, tone: 'down', keep: true, onOpen: toSettings });
+    }
     if (!noteEl) return;
 
     if (view.hasUpdate) {
@@ -56,12 +65,14 @@
       if (noteEl) noteEl.textContent = '正在下载并校验 SHA-256…';
       try {
         const res = await api.downloadAppUpdate();
+        if (res && res.ok) say({ text: '新版本下载好了', tone: 'down', keep: true, onOpen: toSettings });
         if (res && res.ok && noteEl) {
           noteEl.textContent = res.unpacked
             ? `已下载并完成 SHA-256 校验，解压出 ${res.file}（已在访达里定位）。退出 Super Agent，把它拖进「应用程序」替换旧版，再打开即可。`
             : `已下载并完成 SHA-256 校验：${res.file}（已在下载文件夹中定位，双击即可安装升级）。`;
         }
       } catch (err) {
+        say({ text: '新版本没下载成', tone: 'warn', onOpen: toSettings });
         if (noteEl) noteEl.textContent = String(err?.message || err || '下载没有成功');
       } finally {
         downloadBtn.disabled = false;

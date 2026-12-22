@@ -165,6 +165,7 @@ function districtView(projects, state) {
           ...(need.requests ? { requests: need.requests, ...(need.detail ? { detail: need.detail } : {}) } : {}),
           ...(need.kind === 'field-verdict' ? { reason: need.reason || '', suggestion: need.suggestion || '', ...(need.criticNote ? { criticNote: need.criticNote } : {}) } : {}),
           ...(need.pivot ? { pivot: need.pivot } : {}),
+          ...(need.fork ? { fork: need.fork } : {}),   // the ways the next round can go (isle-live.js)
           ...(need.identity ? { chapter: need.chapter, identity: need.identity, issues: need.issues || [] } : {}),
           // No complete recommendation yet: the only valid answer is to carry on as planned.
           ...(need.continueOnly ? { continueOnly: true } : {}),

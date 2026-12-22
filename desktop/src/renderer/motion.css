@@ -100,25 +100,23 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 .shot-modal[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 .shot-modal[hidden] .shot-panel { opacity: 0; translate: 0 6px; scale: .985; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 
-/* quick switcher palette, attention popover, hands menu, repo picker, and calm toast */
+/* quick switcher palette, attention popover, hands menu, repo picker */
 .palette { transition: opacity var(--motion-fast) var(--ease-out), display var(--motion-base) allow-discrete; }
 .palette-panel { transition: opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), scale var(--motion-base) var(--ease-out); }
 @starting-style { .palette { opacity: 0; } .palette .palette-panel { opacity: 0; translate: 0 -8px; scale: .985; } }
 .palette[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 .palette[hidden] .palette-panel { opacity: 0; translate: 0 -6px; scale: .99; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
-.attention-pop, .hands-menu, .repo-picker, .toast {
+.attention-pop, .hands-menu, .repo-picker {
   transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out), scale var(--motion-fast) var(--ease-out), display var(--motion-fast) allow-discrete; }
 .hands-menu { transform-origin: top right; }
 @starting-style {
   .attention-pop { opacity: 0; translate: 0 -4px; }
   .hands-menu { opacity: 0; translate: 0 -4px; scale: .98; }
   .repo-picker { opacity: 0; translate: 0 6px; }
-  .toast { opacity: 0; translate: -50% 8px; }
 }
 .attention-pop[hidden] { opacity: 0; translate: 0 -4px; transition-timing-function: var(--ease-in); }
 .hands-menu[hidden] { opacity: 0; translate: 0 -4px; scale: .98; transition-timing-function: var(--ease-in); }
 .repo-picker[hidden] { opacity: 0; translate: 0 6px; transition-timing-function: var(--ease-in); }
-.toast[hidden] { opacity: 0; translate: -50% 8px; transition-timing-function: var(--ease-in); }
 
 /* the parts of a page that come and go (the elements the app shows and hides): a card fades in place; a line, a form or a fold
    unfolds to its height and folds away again. Things the app builds afresh arrive by section 3 instead. */

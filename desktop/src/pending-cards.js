@@ -95,6 +95,11 @@ function cardFor(it, raw) {
         opt('同意回头', '按会审的建议改方向，下一轮按新计划做。', { do: 'board', value: true }),
         opt('先照原样继续', '不改方向，按原计划接着做。', { do: 'board', value: false }),
       ], 0, '会审看了这几轮的数字后建议这样走。');
+    case 'choose':   // 等你选下一轮：几条路和推荐都是这一轮的结论里写好的（research.js），和研究页上那几张一样
+      if (!it.fork) return make(it.label + '。', [opt('去选下一轮', '打开这条实验线，看完结论再选。', OPEN)], 0, '结论还没列出现成的方案，要你看一眼。');
+      return make('这一轮做完了，下一步怎么走？', it.fork.options.map((o, i) =>
+        opt(words(o.title, 40), words(o.what, 200), { do: 'choose', value: o.stop ? { end: true } : { pick: i } })),
+      it.fork.recommended, it.fork.recommended === null ? '几条路各有取舍，要你判断。' : '分析这一轮结果的 AI 推荐这样走。');
     case 'field-verdict': {
       // 同一层几项调研一起问（attention.js mergeFieldVerdicts）：一张卡、一次决定，每项一句新角度，全文在详情里。
       if (it.requests?.length > 1) {
@@ -203,13 +208,15 @@ function mentionsPending(reply) {
 }
 
 // 存进对话前再过一遍：只留认得的字段、限长（project-store.js 存的是这份）。
-const ACTS = new Set(['open', 'answer', 'board']);
+const ACTS = new Set(['open', 'answer', 'board', 'choose']);
 function cleanAct(a) {
   if (!a || !ACTS.has(a.do)) return null;
   if (a.do === 'open') return { do: 'open' };
   if (a.do === 'answer') return Number.isSafeInteger(a.card) && a.card > 0 && Number.isInteger(a.choice) && a.choice >= 0 && a.choice <= 3
     ? { do: 'answer', card: a.card, choice: a.choice, why: a.why === true } : null;
   const v = a.value;
+  if (a.do === 'choose') return v?.end === true ? { do: 'choose', value: { end: true } }
+    : Number.isInteger(v?.pick) && v.pick >= 0 && v.pick <= 3 ? { do: 'choose', value: { pick: v.pick } } : null;
   if (typeof v === 'boolean' || ['planner', 'critic', 'stop'].includes(v)) return { do: 'board', value: v };
   if (v && typeof v === 'object' && typeof v.approve === 'boolean') return { do: 'board', value: { approve: v.approve } };
   return null;

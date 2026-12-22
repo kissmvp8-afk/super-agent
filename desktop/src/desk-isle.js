@@ -1,0 +1,117 @@
+'use strict';
+// 灵动岛跟到桌面顶上（2026-12-22 用户选的）：主窗口不在最前面、而且有活在干或有事等你时，屏幕顶部正中浮一颗和顶栏里一样的胶囊。
+// 它自己什么都不算：画什么由主窗口的页面告诉它（isle:desk），点了什么交回主窗口的页面去办（isle:act → isle:acted），
+// 所以「就地选」走的是和软件里同一条路。开工、付费、放进项目、红线这些要确认的事不会出现在这里（renderer/app.js settles）。
+//   register({ handle, send, getWindow, settings, electron: { BrowserWindow, ipcMain, screen } }) -> { watch(window), close() }
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const PAGE = path.join(__dirname, 'renderer', 'desk-isle.html');
+const PAGE_URL = pathToFileURL(PAGE).href;
+const AWAY_MS = 700;        // switching past the window for a moment does not bring it out
+const ANSWER_MS = 20000;
+const WIDTH = 560, HEIGHT = 540, SMALL = 64, TOP = 6;
+const words = (v, n) => String(v ?? '').slice(0, n);
+
+// Only what the capsule draws goes over to its page.
+function clean(view) {
+  const live = l => (l && typeof l === 'object' && ['curve', 'cells', 'bars'].includes(l.kind) ? l : null);
+  const items = (Array.isArray(view?.items) ? view.items : []).slice(0, 4).filter(i => live(i?.live))
+    .map(i => ({ id: words(i.id, 200), project: words(i.project, 80), floorName: words(i.floorName, 80), level: Number.isInteger(i.level) ? i.level : null, live: i.live }));
+  const c = view?.card;
+  const card = c && Array.isArray(c.options) && c.options.length ? { id: words(c.id, 300), question: words(c.question, 300), where: words(c.where, 120), projectName: words(c.projectName, 80),
+    why: words(c.why, 300), recommended: Number.isInteger(c.recommended) ? c.recommended : null, live: live(c.live),
+    options: c.options.slice(0, 4).map(o => ({ label: words(o?.label, 60), consequence: words(o?.consequence, 240) })) } : null;
+  return { items, card, waits: Number.isInteger(view?.waits) ? view.waits : 0 };
+}
+
+function register({ handle, send, getWindow, settings, electron: { BrowserWindow, ipcMain, screen } }) {
+  let desk = null, ready = false, view = clean(null), away = false, timer = null, size = 'small', token = 0;
+  const waiting = new Map();   // token -> resolve
+  const wanted = () => away && settings.deskIsle && Boolean(view.items.length || view.card);
+  const alive = () => desk && !desk.isDestroyed();
+
+  function place() {
+    if (!alive()) return;
+    const main = getWindow(), at = main && !main.isDestroyed() ? screen.getDisplayMatching(main.getBounds()) : screen.getPrimaryDisplay();
+    const { x, y, width } = at.workArea;
+    desk.setBounds({ x: Math.round(x + (width - WIDTH) / 2), y: y + TOP, width: WIDTH, height: size === 'small' ? SMALL : HEIGHT });
+  }
+  function create() {
+    ready = false;
+    desk = new BrowserWindow({ width: WIDTH, height: SMALL, show: false, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, minimizable: false,
+      maximizable: false, fullscreenable: false, skipTaskbar: true, focusable: false, alwaysOnTop: true, title: 'Super Agent',
+      webPreferences: { preload: path.join(__dirname, 'desk-isle-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, spellcheck: false } });
+    desk.setAlwaysOnTop(true, 'floating');
+    desk.setVisibleOnAllWorkspaces?.(true, { skipTransformProcessType: true });
+    // the clear part around the capsule lets clicks through to what is under it (Linux cannot tell the page where the pointer is then)
+    if (process.platform !== 'linux') desk.setIgnoreMouseEvents(true, { forward: true });
+    desk.on('closed', () => { desk = null; ready = false; });
+    desk.loadFile(PAGE);
+  }
+  function update() {
+    if (!wanted()) {
+      if (alive() && desk.isVisible()) { desk.webContents.send('desk-isle:view', null); desk.hide(); }
+      return;
+    }
+    if (!alive()) { create(); return; }   // it asks for the view once its page is up
+    if (!ready) return;
+    desk.webContents.send('desk-isle:view', view);
+    if (!desk.isVisible()) { place(); desk.showInactive(); }
+  }
+  function setAway(yes) {
+    clearTimeout(timer);
+    if (!yes) { away = false; update(); return; }
+    timer = setTimeout(() => { away = true; update(); }, AWAY_MS);
+    timer.unref?.();
+  }
+  function bringMain() {
+    const main = getWindow();
+    if (!main || main.isDestroyed()) return;
+    if (main.isMinimized()) main.restore();
+    main.show();
+    main.focus();
+  }
+  function ask(message) {
+    const id = ++token;
+    return new Promise(resolve => {
+      const late = setTimeout(() => { waiting.delete(id); resolve({ how: 'error', words: '软件没有回应，打开它看一眼' }); }, ANSWER_MS);
+      waiting.set(id, answer => { clearTimeout(late); waiting.delete(id); resolve(answer); });
+      send('isle:act', { token: id, ...message });
+    });
+  }
+
+  // from the main window's page
+  handle('isle:desk', next => { view = clean(next); update(); });
+  handle('isle:acted', (id, answer) => {
+    waiting.get(id)?.({ how: ['done', 'reason', 'open', 'error'].includes(answer?.how) ? answer.how : 'error', words: words(answer?.words, 300) });
+  });
+  handle('isle:desk-on', on => {
+    if (typeof on === 'boolean') { settings.setDeskIsle(on); update(); }
+    return settings.deskIsle;
+  });
+
+  // from the capsule's own page, and nobody else's
+  const ours = event => alive() && event.sender === desk.webContents && event.senderFrame?.url === PAGE_URL;
+  const on = (channel, fn) => ipcMain.handle(channel, (event, ...args) => { if (!ours(event)) throw new Error('refused'); return fn(...args); });
+  on('desk-isle:ready', () => { ready = true; update(); });
+  on('desk-isle:over', yes => { if (process.platform !== 'linux') desk.setIgnoreMouseEvents(yes !== true, { forward: true }); });
+  on('desk-isle:size', next => { size = next === 'big' ? 'big' : 'small'; place(); });
+  on('desk-isle:act', async (act, id, option) => {
+    if (!['pick', 'later', 'open'].includes(act)) throw new Error('refused');
+    if (act === 'open') bringMain();
+    const answer = await ask({ act, id: id === null ? null : words(id, 300), option: Number.isInteger(option) ? option : null });
+    if (act === 'pick' && (answer.how === 'reason' || answer.how === 'open')) bringMain();   // it goes on in the app
+    return answer;
+  });
+
+  return {
+    watch(main) {
+      main.on('blur', () => setAway(true));
+      main.on('focus', () => setAway(false));
+      main.on('closed', () => { clearTimeout(timer); if (alive()) desk.destroy(); });   // it never keeps the app open by itself
+    },
+    state: () => ({ visible: Boolean(alive() && desk.isVisible()), size, view }),
+  };
+}
+module.exports = { register, clean };

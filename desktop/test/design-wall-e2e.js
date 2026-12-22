@@ -119,7 +119,7 @@ console.log('<<<'+marker);console.log(JSON.stringify(marker==='IDEA_JSON'?{kind:
     page.on('pageerror', (e) => errors.push(e.message));
     page.setDefaultTimeout(20000);
     await app.evaluate(({ BrowserWindow, dialog }) => {
-      BrowserWindow.getAllWindows()[0].setSize(1800, 1060);
+      BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/renderer/index.html')).setSize(1800, 1060);
       dialog.showMessageBox = async () => ({ response: 1 });
     });
     await page.waitForFunction(async () => {
@@ -217,7 +217,7 @@ console.log('<<<'+marker);console.log(JSON.stringify(marker==='IDEA_JSON'?{kind:
     await page.locator('.dw-pin').click();
     await expect(page.locator('#project-hub .dw-highlight')).toContainText('标题再大一点');
     const highlighted = await page.locator('#project-hub .dw-highlight').elementHandle();
-    await app.evaluate(({BrowserWindow}, folder) => BrowserWindow.getAllWindows()[0].webContents.send('coordinator:changed', {folder}), project);
+    await app.evaluate(({BrowserWindow}, folder) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/renderer/index.html')).webContents.send('coordinator:changed', {folder}), project);
     await page.waitForFunction(node => !node.isConnected, highlighted);
     await expect(page.locator('#project-hub .dw-highlight')).toContainText('标题再大一点');
     await page.locator('#project-hub').getByRole('button', { name: '查看 春日海报 v1', exact: true }).last().click();
