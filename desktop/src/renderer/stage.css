@@ -292,7 +292,11 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .dw-chat-link { background: transparent; border: 0; color: var(--accent); font-size: var(--fs-xs); padding: 8px 0; }
 .dw-error { color: var(--danger); font-size: var(--fs-s); }
 .dw-pin-editor { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-s); }
-.dw-pin-editor textarea { width: 100%; min-height: 80px; resize: vertical; }
+.dw-pin-editor textarea { box-sizing: border-box; width: 100%; min-height: 80px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-s);
+  transition: border-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease); }
+.dw-pin-editor textarea::placeholder { color: var(--muted); }
+.dw-pin-editor textarea:hover { border-color: var(--muted); }
+.dw-pin-editor textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
 .dw-loupe { position: absolute; pointer-events: none; right: 10px; bottom: 10px; width: 160px; height: 140px; object-fit: none; border: 2px solid var(--panel); box-shadow: var(--shadow-2); background: var(--panel); }
 .dw-specs { padding: 24px 6px; }
 .dw-specs p { border-bottom: 1px solid var(--line); padding: 12px 0; }

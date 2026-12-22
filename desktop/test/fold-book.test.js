@@ -42,3 +42,11 @@ test('the section draws every floor as a storey, the ground floor at the bottom'
   assert.ok(y('f-a') > y('f-b'));
   assert.equal(layout([], { name: '空' }), null);
 });
+test('the best lane of another swarm and the best branch of a split step reach the section marked, so they are drawn gold', () => {
+  const { layout } = require('../src/renderer/board-section');
+  const kids = [{ key: 'a', label: '短视野', state: 'done' }, { key: 'b', label: '加长视野', state: 'done', best: true }];
+  const lay = layout([{ id: 'r', level: 1, name: '研究层', state: 'active', steps: { steps: [{ name: '想方案', state: 'done', tree: kids }],
+    swarmList: [{ current: false, title: '四路', lanes: kids }] } }], { name: '项目' }, { fold: { 'tree:f:r|想方案': true } });
+  assert.deepEqual(lay.nodes.filter(n => n.room === 'twig' && n.best).map(n => n.node.label), ['加长视野']);
+  assert.deepEqual(lay.nodes.filter(n => n.room === 'lane' && n.step.best).map(n => n.step.name), ['加长视野']);
+});
