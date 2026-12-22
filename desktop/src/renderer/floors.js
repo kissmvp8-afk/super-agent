@@ -196,8 +196,8 @@
   }
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const AI_NAMES = { claude: 'Claude', codex: 'ChatGPT', antigravity: 'Gemini', deepseek: 'DeepSeek', kimi: 'Kimi', grok: 'Grok', glm: 'GLM' };
-  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff', kimi: '#5b6b8a', grok: '#5a554e', glm: '#2e6fd8' };
-  const SHIRTS = ['#c0674a', '#4f7a5a', '#3f7fd0', '#8a64c0', '#c49a4a', '#3d9a7a', '#b5583a', '#6d87a6'];
+  const AI_COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: 'var(--ai-antigravity, #4285f4)', deepseek: 'var(--ai-deepseek, #7c5cff)', kimi: 'var(--ai-kimi, #5b6b8a)', grok: '#5a554e', glm: 'var(--ai-glm, #2e6fd8)' };
+  const SHIRTS = ['#c0674a', '#4f7a5a', 'var(--art-blue, #3f7fd0)', 'var(--art-violet, #8a64c0)', '#c49a4a', '#3d9a7a', '#b5583a', 'var(--art-blue-2, #6d87a6)'];
   const HAIR = ['#3b2f26', '#6b4a2f', '#1f1d1a', '#8a6a4a', '#4a453f'];
   const SCENE_W = 180, SCENE_H = 42;
   const hashOf = text => { let h = 7; for (const c of String(text)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; };
@@ -246,11 +246,11 @@
         s += rect(SCENE_W - 32 + i * 3, 16 + i * 2, 2, 2, '#7b746b') + rect(SCENE_W - 16 - i * 3, 16 + i * 2, 2, 2, '#7b746b');
       }
       s += rect(20, 32, 8, 4, '#c0674a') + rect(29, 32, 8, 4, '#b5583a') + rect(24, 28, 8, 4, '#c8775a');
-      s += rect(144, 6, 16, 13, '#3f7fd0') + rect(146, 8, 12, 9, '#dceafb');
+      s += rect(144, 6, 16, 13, 'var(--art-blue, #3f7fd0)') + rect(146, 8, 12, 9, 'var(--art-water-2, #dceafb)');
       if (template === 'survey') s += rect(148, 10, 5, 5, '#c0674a', 0.6) + rect(154, 10, 5, 5, '#4f9a62', 0.6);
-      else if (template === 'writing') s += rect(148, 10, 8, 1, '#3f7fd0') + rect(148, 12, 9, 1, '#3f7fd0') + rect(148, 14, 7, 1, '#c0674a');
-      else if (template === 'ops') s += rect(148, 10, 3, 5, '#4f9a62') + rect(152, 12, 3, 3, '#f2c14e') + rect(156, 9, 3, 6, '#3f7fd0');
-      else s += rect(148, 10, 8, 1, '#3f7fd0') + rect(148, 12, 6, 1, '#3f7fd0') + rect(148, 14, 9, 1, '#3f7fd0');
+      else if (template === 'writing') s += rect(148, 10, 8, 1, 'var(--art-blue, #3f7fd0)') + rect(148, 12, 9, 1, 'var(--art-blue, #3f7fd0)') + rect(148, 14, 7, 1, '#c0674a');
+      else if (template === 'ops') s += rect(148, 10, 3, 5, '#4f9a62') + rect(152, 12, 3, 3, '#f2c14e') + rect(156, 9, 3, 6, 'var(--art-blue, #3f7fd0)');
+      else s += rect(148, 10, 8, 1, 'var(--art-blue, #3f7fd0)') + rect(148, 12, 6, 1, 'var(--art-blue, #3f7fd0)') + rect(148, 14, 9, 1, 'var(--art-blue, #3f7fd0)');
       s += rect(120, 25, 14, 5, '#d99a3a') + rect(125, 24, 4, 2, '#6b645b');
       return s;
     }
@@ -258,23 +258,23 @@
     const roleText = [...(customRoles || []).map(r => (r.name || '') + ' ' + (r.summary || '')), f?.goal || ''].join(' ');
     if (template === 'survey') {
       s += rect(8, 5, 36, 32, '#7d5d40') + rect(10, 7, 32, 8, '#4a3d31') + rect(10, 17, 32, 8, '#4a3d31') + rect(10, 27, 32, 8, '#4a3d31');
-      const books = ['#c0674a', '#4f9a62', '#3f7fd0', '#e0b44c', '#f4efe6', '#8a64c0'];
+      const books = ['#c0674a', '#4f9a62', 'var(--art-blue, #3f7fd0)', '#e0b44c', '#f4efe6', 'var(--art-violet, #8a64c0)'];
       [8, 18, 28].forEach((by, row) => {
         for (let i = 0; i < 6; i++) s += rect(12 + i * 5, by + (i % 2), 4, 7 - (i % 2), books[(i + row) % books.length]);
       });
       s += rect(50, 6, 30, 15, '#c9a77e') + rect(52, 8, 12, 11, '#fdfcfa') + rect(66, 8, 12, 11, '#fdfcfa')
         + rect(54, 10, 7, 1, '#c0674a') + rect(54, 13, 8, 1, '#6b645b') + rect(54, 16, 5, 2, '#4f9a62')
-        + rect(68, 10, 7, 1, '#3f7fd0') + rect(68, 13, 8, 1, '#6b645b') + rect(68, 16, 6, 2, '#e0b44c');
+        + rect(68, 10, 7, 1, 'var(--art-blue, #3f7fd0)') + rect(68, 13, 8, 1, '#6b645b') + rect(68, 16, 6, 2, '#e0b44c');
       s += deskBlock(110, 25, 58);
       s += rect(118, 22, 16, 3, '#fdfcfa') + rect(125, 22, 2, 3, '#cfc5b6') + rect(140, 21, 10, 4, '#f1ebe2') + rect(142, 22, 6, 1, '#6b645b');
-      s += rect(156, 21, 5, 4, '#8ec5eb') + rect(154, 23, 3, 2, '#6b645b');
+      s += rect(156, 21, 5, 4, 'var(--art-water, #8ec5eb)') + rect(154, 23, 3, 2, '#6b645b');
     } else if (template === 'research') {
-      s += rect(10, 6, 48, 19, '#4a453f') + rect(12, 8, 44, 15, '#252e38');
-      const trace = working ? '#8ff5cf' : '#6fa3e8';
+      s += rect(10, 6, 48, 19, '#4a453f') + rect(12, 8, 44, 15, 'var(--art-screen, #252e38)');
+      const trace = working ? '#8ff5cf' : 'var(--art-line, #6fa3e8)';
       s += rect(15, 19, 5, 2, trace) + rect(22, 17, 5, 4, trace) + rect(29, 15, 5, 6, trace) + rect(36, 12, 5, 9, '#f2c14e') + rect(43, 10, 8, 11, '#8ff5cf');
       s += rect(14, 9, 3, 2, '#d9604a') + rect(19, 9, 3, 2, '#f2c14e') + rect(24, 9, 3, 2, '#4f9a62');
       s += deskBlock(102, 25, 68);
-      s += rect(110, 19, 6, 6, '#3f7fd0') + rect(112, 16, 2, 3, '#b8d7f5') + rect(120, 20, 6, 5, '#4f9a62') + rect(122, 17, 2, 3, '#c7ebd2');
+      s += rect(110, 19, 6, 6, 'var(--art-blue, #3f7fd0)') + rect(112, 16, 2, 3, 'var(--art-water, #b8d7f5)') + rect(120, 20, 6, 5, '#4f9a62') + rect(122, 17, 2, 3, '#c7ebd2');
       s += rect(138, 16, 14, 9, '#6b645b') + rect(140, 18, 10, 5, '#a39e95') + rect(142, 25, 6, 2, '#4a453f');
       s += rect(158, 22, 8, 3, '#fdfcfa') + rect(159, 23, 6, 1, '#c0674a');
     } else if (template === 'writing') {
@@ -286,15 +286,15 @@
       s += deskBlock(96, 25, 72);
       s += rect(104, 19, 3, 6, '#b8913f') + rect(100, 14, 11, 5, '#4f7a5a') + rect(102, 19, 7, 3, '#f2c46b', working ? 0.55 : 0.25);
       s += rect(120, 22, 18, 3, '#fdfcfa') + rect(122, 23, 10, 1, '#4a453f') + rect(144, 19, 14, 6, '#f4efe6') + rect(144, 21, 14, 1, '#cfc5b6');
-      s += rect(161, 21, 4, 4, '#2b3440');
+      s += rect(161, 21, 4, 4, 'var(--art-screen, #2b3440)');
     } else if (template === 'ops') {
       s += rect(12, 7, 16, 16, '#8a6a4a') + rect(14, 9, 12, 12, '#fdfcfa') + rect(19, 11, 2, 5, '#2b2926') + rect(20, 14, 4, 2, '#c0674a');
-      s += rect(34, 7, 40, 16, '#4a453f') + rect(36, 9, 36, 12, '#252e38')
+      s += rect(34, 7, 40, 16, '#4a453f') + rect(36, 9, 36, 12, 'var(--art-screen, #252e38)')
         + rect(39, 11, 4, 4, '#4f9a62') + rect(46, 12, 22, 2, '#8ff5cf')
-        + rect(39, 16, 4, 4, working ? '#f2c14e' : '#4f9a62') + rect(46, 17, 18, 2, '#6fa3e8');
+        + rect(39, 16, 4, 4, working ? '#f2c14e' : '#4f9a62') + rect(46, 17, 18, 2, 'var(--art-line, #6fa3e8)');
       s += deskBlock(96, 25, 72);
       s += rect(104, 11, 12, 14, '#3a3631') + rect(106, 13, 8, 2, '#4f9a62') + rect(106, 17, 8, 2, working ? '#f2c14e' : '#8ff5cf') + rect(106, 21, 8, 2, '#4f9a62');
-      s += rect(122, 15, 22, 10, '#4a453f') + rect(124, 17, 18, 6, '#2b3440') + rect(126, 19, 12, 2, '#8ff5cf');
+      s += rect(122, 15, 22, 10, '#4a453f') + rect(124, 17, 18, 6, 'var(--art-screen, #2b3440)') + rect(126, 19, 12, 2, '#8ff5cf');
       s += rect(150, 20, 7, 5, '#c0674a') + rect(151, 19, 5, 1, '#f4efe6');
     } else {
       // build studio: plant, UI wireframe/palette board, QA/security pegboard, and dual IDE workstations
@@ -302,17 +302,17 @@
       const hasDesign = /设计|界面|前端|UI|样式/i.test(roleText);
       const hasGuard = /测试|安全|审计|检查/i.test(roleText);
       s += rect(30, 7, 26, 15, '#c9a77e') + rect(32, 9, 22, 11, '#fdfcfa')
-        + rect(34, 11, 10, 2, hasDesign ? '#c86454' : '#3f7fd0')
+        + rect(34, 11, 10, 2, hasDesign ? '#c86454' : 'var(--art-blue, #3f7fd0)')
         + rect(34, 15, 6, 3, hasDesign ? '#f2c14e' : '#4f9a62')
-        + rect(42, 15, 9, 3, '#6fa3e8');
+        + rect(42, 15, 9, 3, 'var(--art-line, #6fa3e8)');
       if (hasGuard) {
-        s += rect(60, 8, 14, 12, '#4a453f') + rect(62, 10, 10, 8, '#252e38')
+        s += rect(60, 8, 14, 12, '#4a453f') + rect(62, 10, 10, 8, 'var(--art-screen, #252e38)')
           + rect(64, 12, 3, 3, '#4f9a62') + rect(68, 13, 3, 2, '#f2c14e');
       }
       s += deskBlock(82, 25, 86);
-      s += rect(92, 12, 26, 12, '#4a453f') + rect(94, 14, 22, 8, '#252f3a')
-        + rect(96, 15, 12, 1, '#8ff5cf') + rect(96, 17, 16, 1, '#6fa3e8') + rect(96, 19, 9, 1, '#8ff5cf') + rect(102, 24, 6, 1, '#6b645b');
-      s += rect(122, 12, 26, 12, '#4a453f') + rect(124, 14, 22, 8, '#252f3a')
+      s += rect(92, 12, 26, 12, '#4a453f') + rect(94, 14, 22, 8, 'var(--art-screen, #252f3a)')
+        + rect(96, 15, 12, 1, '#8ff5cf') + rect(96, 17, 16, 1, 'var(--art-line, #6fa3e8)') + rect(96, 19, 9, 1, '#8ff5cf') + rect(102, 24, 6, 1, '#6b645b');
+      s += rect(122, 12, 26, 12, '#4a453f') + rect(124, 14, 22, 8, 'var(--art-screen, #252f3a)')
         + rect(126, 15, 14, 1, '#f2c14e') + rect(126, 17, 17, 1, '#8ff5cf') + rect(126, 19, 11, 1, '#8ff5cf') + rect(132, 24, 6, 1, '#6b645b');
       s += rect(154, 18, 8, 7, '#3a3631') + rect(157, 20, 2, 2, working ? '#8ff5cf' : '#4f9a62');
       s += rect(84, 21, 5, 4, '#f4efe6') + rect(85, 22, 3, 1, '#6b4a2f');
@@ -353,9 +353,9 @@
     tester: [['.GGGGGG.', 'GGGGGGGG', 'GGGGWGgG', 'GGGWGGgG', '.GWGGGG.', '..GGGG..'], { G: '#4f9a62', g: '#3a7a4a', W: '#fdfcfa' }],
     security: [['.YYYYYY.', 'YYYYYYYY', 'YYGGGGYY', 'YYGGGGYY', '.YYYYYY.', '..YYYY..'], { Y: '#e0b44c', G: '#4f9a62' }],
     writer: [['.WWWWWW.', 'WKKKKKKW', 'WWWWWWWC', 'WKKKKKWC', 'WWWWWWWC', '.WWWWWW.'], { W: '#f4efe6', K: '#6b645b', C: '#c86454' }],
-    surveyor: [['..LLLL..', '.LWWWWL.', 'LWWWWWWL', '.LWWWWL.', '..LLLLK.', '......KK'], { L: '#3f7fd0', W: '#e8f3ff', K: '#4a453f' }],
+    surveyor: [['..LLLL..', '.LWWWWL.', 'LWWWWWWL', '.LWWWWL.', '..LLLLK.', '......KK'], { L: 'var(--art-blue, #3f7fd0)', W: 'var(--art-water-2, #e8f3ff)', K: '#4a453f' }],
     ops: [['.KKKKKK.', 'KGGGGGGK', 'KggggggK', 'KYYYYYYK', 'KGGGGGGK', '.KKKKKK.'], { K: '#4a453f', G: '#4f9a62', g: '#8ff5cf', Y: '#f2c14e' }],
-    planner: [['LLLLLLLL', 'LWWWWWWL', 'LWLWWLWL', 'LWWWWWWL', 'LLLLLLLL', '........'], { L: '#3f7fd0', W: '#fdfcfa' }],
+    planner: [['LLLLLLLL', 'LWWWWWWL', 'LWLWWLWL', 'LWWWWWWL', 'LLLLLLLL', '........'], { L: 'var(--art-blue, #3f7fd0)', W: '#fdfcfa' }],
     researcher: [['..KKKK..', '...KK...', '..GGGG..', '.GggggG.', 'GGGGGGGG', '.GGGGGG.'], { K: '#6b645b', G: '#3f8a77', g: '#8ff5cf' }],
   };
 

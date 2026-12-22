@@ -14,7 +14,7 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 
   // A seated person (an expert role): 12×14 pixels, hair and shirt coloured from the name, so the same role looks the same everywhere.
-  const SHIRTS = ['#c0674a', '#4f7a5a', '#3f7fd0', '#8a64c0', '#c49a4a', '#3d9a7a', '#b5583a', '#6d87a6'];
+  const SHIRTS = ['#c0674a', '#4f7a5a', 'var(--art-blue, #3f7fd0)', 'var(--art-violet, #8a64c0)', '#c49a4a', '#3d9a7a', '#b5583a', 'var(--art-blue-2, #6d87a6)'];
   const HAIR = ['#3b2f26', '#6b4a2f', '#1f1d1a', '#8a6a4a', '#4a453f'];
   function hash(text) { let h = 7; for (const c of String(text)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; }
   function person(name) {

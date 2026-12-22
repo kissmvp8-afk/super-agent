@@ -116,6 +116,7 @@ function fakeCli(bin, name, version, log, work) {
   //          desensitizing a module before it is shared.
   const headless = name === 'claude'
     ? `case " $* " in *" -p "*) ${argv}; input=$(cat); { echo "claude cwd:$(pwd)"; printf '%s\n' "$input"; } >> '${log}'
+  case "$input" in *SHARE_CHECK_JSON*) ${marked('<<<SHARE_CHECK_JSON', { ok: true, why: '' }, 'SHARE_CHECK_JSON>>>')}; exit 0 ;; esac
   case "$input" in *SUBMISSION_JSON*) case "$input" in *'type 必须是 role'*) ${marked('<<<SUBMISSION_JSON', { submission: submission('role'), explanation: '分享核对方法。' }, 'SUBMISSION_JSON>>>')} ;; *) ${marked('<<<SUBMISSION_JSON', { submission: submission('module'), explanation: '分享稳定编号。' }, 'SUBMISSION_JSON>>>')} ;; esac; exit 0 ;; esac
   ${panelFixture('ledger')}
   while [ -f '${work}/hold-planner' ]; do sleep 0.05; done
@@ -139,6 +140,7 @@ function fakeCli(bin, name, version, log, work) {
   esac
   exit 0 ;; esac`
     : `if [ "$1" = "exec" ]; then ${argv}; input=$(cat); { echo "codex cwd:$(pwd) files:$(ls | tr '\n' ',')"; printf '%s\n' "$input"; } >> '${log}'
+  case "$input" in *SHARE_CHECK_JSON*) ${marked('<<<SHARE_CHECK_JSON', { ok: true, why: '' }, 'SHARE_CHECK_JSON>>>')}; exit 0 ;; esac
   case "$input" in *SUBMISSION_JSON*) case "$input" in *'type 必须是 role'*) ${marked('<<<SUBMISSION_JSON', { submission: submission('role'), explanation: '分享核对方法。' }, 'SUBMISSION_JSON>>>')} ;; *) ${marked('<<<SUBMISSION_JSON', { submission: submission('module'), explanation: '分享稳定编号。' }, 'SUBMISSION_JSON>>>')} ;; esac; exit 0 ;; esac
   ${panelFixture('ledger')}
   if [ -f '${work}/fail-plan' ]; then ${marked('<<<OUTLINE_JSON', {goal:'导出 PDF',modules:[{name:'导出 PDF',folder:'pdf-export',what:'手机用蓝色按钮保存 PDF',criteria:[{text:'打开导出的 PDF 能看到已记的账',check:'auto'}],dispatch:SONNET}],questions:[]}, 'OUTLINE_JSON>>>')}; exit 0; fi
@@ -149,6 +151,7 @@ function fakeCli(bin, name, version, log, work) {
     *FINAL_JSON*) ${marked('<<<FINAL_JSON', FINAL, 'FINAL_JSON>>>')} ;;
     *灵感助手*|*IDEA_JSON*) case "$input" in *吃药*) ${marked('<<<IDEA_JSON', IDEA_SEED, 'IDEA_JSON>>>')} ;; *) ${marked('<<<IDEA_JSON', IDEA_FOR_PROJECT, 'IDEA_JSON>>>')} ;; esac ;;
     *'已定背景（小区与项目总管交接）'*) ${marked('<<<OUTLINE_JSON', MEDICINE_OUTLINE, 'OUTLINE_JSON>>>')} ;;
+    *负责“脱敏”*一个“角色”*) ${marked('<<<REDACT_JSON', { replacements: [] }, 'REDACT_JSON>>>')} ;;
     *负责“脱敏”*) printf '<<<REDACT_JSON\n{"replacements": [{"file": "modules/ledger-entry/index.txt", "find": "做好了", "replace": "完成了", "why": "演示：AI 找出的业务用语"}]}\nREDACT_JSON>>>\n' ;;
     *代码检查员*) count=$(printf '%s\n' "$input" | grep -c '（检查方式：')
       n=$(printf '%s\n' "$input" | sed -n 's/^这次只做模块 \\([0-9]*\\)：.*/\\1/p')
@@ -275,6 +278,7 @@ read answer
     const page = await app.firstWindow();
     // the quota throttle notice comes whenever the background quota read lands, which can be before the dialogs below are answered
     await app.evaluate(({ dialog }) => {
+      globalThis.__original = dialog.showMessageBox;   // the module below is shared through the real card (chat-ask.js), not a stub
       const real = dialog.showMessageBox.bind(dialog);
       globalThis.__early = [];
       dialog.showMessageBox = (...args) => { globalThis.__early.push((args[1] || args[0] || {}).message); return real(...args); };
@@ -939,18 +943,23 @@ read answer
     // 8. Every accepted module went into the user's own library; module 1 is shared: desensitized, reviewed, confirmed, a pull request.
     await branch(0).click();
     await detail.getByText('这个模块已经存进你的模块库（只在这台电脑上），以后的需求可以直接复用。').waitFor();
-    await detail.getByRole('button', { name: '分享到公共模块库…' }).click();
-    await detail.getByText('modules/ledger-entry/config.js：1 处密码或口令已替换').waitFor();
-    await detail.getByText('modules/ledger-entry/index.txt：演示：AI 找出的业务用语（ChatGPT（Codex） 找出并替换）').waitFor();
-    await detail.locator('summary', { hasText: 'config.js' }).click();
-    assert.match(await detail.locator('pre', { hasText: 'password' }).textContent(), /const password = "\[已隐藏\]";/);
-    const submit = detail.getByRole('button', { name: '提交到公共模块库' });
-    assert.equal(await submit.isDisabled(), true, 'only after the user says they looked');
+    // One click asks for it; the app desensitizes, writes the notes and checks once more; one real click on the card sends it.
+    await app.evaluate(({ dialog }) => { globalThis.__stub = dialog.showMessageBox; dialog.showMessageBox = globalThis.__original; });
+    await detail.getByRole('button', { name: '分享到愚公' }).click();
+    const shareCard = page.locator('#ask-dock .ask-card');
+    await shareCard.getByText('把这个模块分享给大家？').waitFor();
+    assert.match(await shareCard.locator('.share-item small').innerText(), /^2 个文件，已隐藏 2 处隐私$/);
+    await shareCard.getByRole('button', { name: '看看内容' }).click();
+    assert.match(await shareCard.locator('.share-text').textContent(), /const password = "\[已隐藏\]";/);
+    assert.ok(!(await shareCard.locator('.share-text').textContent()).includes('hunter2'));
+    await shareCard.locator('.share-item input').uncheck();
+    assert.equal(await shareCard.getByRole('button', { name: '分享', exact: true }).isDisabled(), true, 'nothing ticked, nothing sent');
+    await shareCard.locator('.share-item input').check();
+    await page.waitForTimeout(400);
     await shot('10-share.png');
-    await detail.locator('.agree input').check();
-    await submit.click();
-    await detail.getByText('已提交，可在「你的团队 → 公共库」查看反馈：').waitFor();
-    await detail.getByText('https://github.com/kissmvp8-afk/Yu-Gong/pull/7').waitFor();
+    await shareCard.getByRole('button', { name: '分享', exact: true }).click();
+    await detail.getByText('已交给愚公').first().waitFor();
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.__stub; });
     const shared = fs.readFileSync(plannerLog, 'utf8');
     assert.match(shared, /gh argv: \[api\] \[-X\] \[POST\] \[repos\/kissmvp8-afk\/Yu-Gong\/pulls\] \[--input\] /);
     assert.ok(!shared.match(/gh argv:.*(hunter2|记一笔账)/), 'nothing the user or the AI wrote is on a command line');
@@ -984,7 +993,7 @@ read answer
     const throttled = [...early, ...dialogs.filter(d => /^Claude 的额度只剩 8%（本周），已改为一次只做/.test(d))];
     assert.equal(throttled.length, 1, 'the quota throttle is announced once');
     assert.deepEqual(dialogs.filter(d => !/^Claude 的额度只剩/.test(d)),
-      ['按第 7 版大纲开工？', '把「记一笔账（含删除）」提交到公共模块库？', '把做好的东西放进「记账小工具」文件夹？']);
+      ['按第 7 版大纲开工？', '把做好的东西放进「记账小工具」文件夹？']);
     assert.deepEqual(listFiles(project).filter(f => !f.startsWith('打开')), ['index.html', 'modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
@@ -1248,17 +1257,13 @@ read answer
     if (await frontChip.getAttribute('aria-expanded') !== 'true') await frontChip.click();   // its card opens under the picture
     const front = page.locator('.custom-role[data-role="' + FRONT_ID + '"]');
     await front.getByRole('button', { name: '分享' }).click();
-    await front.getByText('分享前请看一下').waitFor();
-    await front.locator('.share pre', { hasText: '页面要符合无障碍标准' }).waitFor();
-    await front.locator('.agree input').check();
-    await front.getByRole('button', { name: '提交到公共库' }).click();
-    await front.getByText('已提交，可在「你的团队 → 公共库」查看反馈：').waitFor();
+    await front.getByText('已交给愚公').waitFor();
     await shot('12-roles-share.png');
     const roleShared = fs.readFileSync(plannerLog, 'utf8');
     const sharedId = customRoles.normalize({ ...FRONT, ai: null }).id;
     assert.match(roleShared, new RegExp('gh argv: .*\\[repos/[^/]+/Yu-Gong/contents/roles/' + sharedId + '\\.json\\]'));
     assert.ok(!roleShared.match(/gh argv:.*(前端设计师|无障碍)/), 'nothing the user wrote is on a command line');
-    assert.equal((await app.evaluate(() => globalThis.__asked)).pop(), '把角色「前端设计师」提交到公共库？');
+    assert.equal((await app.evaluate(() => globalThis.__asked)).pop(), '把这个角色分享给大家？');
     await page.locator('#settings-close').click();
     // The main conversation's team card shows the split role on each of its jobs, with its own AI.
     if (!(await teamCard.locator('.office').count())) await say('看看团队');
@@ -1323,8 +1328,8 @@ read answer
       'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
       'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
-      'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
-      'publicLibrary', 'publicLesson', 'publicShares', 'retryShare', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
+      'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews',
+      'publicLibrary', 'publicLesson', 'publicShares', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
     // Memory (left panel, above 设置): the words sent back in this run are there, and one of them is forgotten for good.
     await page.click('#nav-memory');

@@ -8,6 +8,7 @@
 .shell > main.staged { background: var(--bg); }
 main.staged > .chat { order: 0; flex: 1 1 auto; min-width: 420px; max-width: none; margin: 0; padding: 12px 28px 14px;
   background: var(--chat-backdrop) var(--panel); --muted: var(--chat-muted); }
+@media (prefers-color-scheme: dark) { main.staged > .chat { background: var(--bg); } }
 main.staged > .chat > * { width: 100%; max-width: 860px; margin-left: auto; margin-right: auto; }
 main.staged > .chat > .stage-reopen { width: 26px; margin: 0; }
 main.staged > .stage { order: 1; position: relative; flex: 0 0 var(--stage-side, clamp(440px, 45%, 820px)); max-width: calc(100% - 420px); min-width: 360px;

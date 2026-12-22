@@ -6,9 +6,14 @@ const share = require('./share');
 const { blockingKinds } = require('./redaction');
 const contract = require('./public-submission');
 
+const DONE = ['merged', 'closed'];
+const AUTO_FIXES = 2;
+
 class PublicShares {
-  constructor(file, { runAi, transport, confirm }) {
-    Object.assign(this, { file, runAi, transport, confirm });
+  // autoFix(words): given, a share sent back for missing notes is completed and sent again without asking; it answers why the new
+  // words may not be public, or null. tell({merged, closed, stuck}): what became of the shares since the last look.
+  constructor(file, { runAi, transport, confirm, autoFix = null, tell = () => {} }) {
+    Object.assign(this, { file, runAi, transport, confirm, autoFix, tell });
     this.records = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
     this.pending = new Set();
   }
@@ -75,43 +80,73 @@ class PublicShares {
     this.save();
     return receipt;
   }
+  // Every share still open is read; one that cannot be read right now does not stop the others (the first error is told at the end).
   async refresh() {
-    for (const record of this.records.filter(r => !['merged', 'closed'].includes(r.state))) {
+    let failed = null;
+    const news = { merged: [], closed: [], stuck: [] };
+    for (const record of this.records.filter(r => !DONE.includes(r.state))) {
       if (this.pending.has(record.url)) continue;
       this.pending.add(record.url);
       try {
-        const report = await this.transport.inspect(record);
-        record.state = report.state;
-        if (report.state === 'rejected') {
-          const key = JSON.stringify(report);
-          if (record.checked !== key) {
-            record.message = report.errors.map(e => e.reason).join('；');
-            record.repair = null;
-            this.save();
-            const notes = report.errors.filter(e => e.file === record.item.file && ['type', 'problem', 'reproduction', 'submission', 'pr'].includes(e.field));
-            // Title errors (shares made before Yu-Gong fixed its title format) are fixed by the app itself on resubmitting.
-            const titles = report.errors.filter(e => e.file === 'PR' && e.field === 'title');
-            if (report.errors.length && notes.length + titles.length === report.errors.length) {
-              if (notes.length) {
-                const fixed = await this.prepare(record.type, record.content, notes);
-                record.repair = fixed.submission;
-                record.message = fixed.explanation;
-              } else {
-                record.repair = record.item.submission;
-                record.message = '合并请求的标题要改成公共库的新格式，确认后在原合并请求更新';
-              }
-            }
-            record.checked = key;
-          }
-        } else {
-          record.repair = null;
-          record.message = { ready: '三项说明已通过，等待维护方审查', checking: '等待公共库检查', merged: '已收录到公共目录', closed: '合并请求已关闭' }[report.state];
-        }
+        await this.follow(record, news);
         this.save();
-      } finally { this.pending.delete(record.url); }
+      } catch (error) { failed ??= error; }
+      finally { this.pending.delete(record.url); }
     }
+    if (Object.values(news).some(list => list.length)) this.tell(news);
+    if (failed) throw failed;
     return this.list();
   }
+  async follow(record, news) {
+    const report = await this.transport.inspect(record);
+    record.state = report.state;
+    if (report.state !== 'rejected') {
+      record.repair = null;
+      record.message = { ready: '三项说明已通过，等待维护方审查', checking: '等待公共库检查', merged: '已收录到公共目录', closed: '合并请求已关闭' }[report.state];
+      if (DONE.includes(report.state)) news[report.state].push(record);
+      return;
+    }
+    const key = JSON.stringify(report);
+    if (record.checked !== key) {
+      record.message = report.errors.map(e => e.reason).join('；');
+      record.repair = null;
+      this.save();
+      const notes = report.errors.filter(e => e.file === record.item.file && ['type', 'problem', 'reproduction', 'submission', 'pr'].includes(e.field));
+      // Title errors (shares made before Yu-Gong fixed its title format) are fixed by the app itself on resubmitting.
+      const titles = report.errors.filter(e => e.file === 'PR' && e.field === 'title');
+      if (report.errors.length && notes.length + titles.length === report.errors.length) {
+        if (notes.length) {
+          const fixed = await this.prepare(record.type, record.content, notes);
+          record.repair = fixed.submission;
+          record.message = fixed.explanation;
+        } else {
+          record.repair = record.item.submission;
+          record.message = '合并请求的标题要改成公共库的新格式，确认后在原合并请求更新';
+        }
+      }
+      record.checked = key;
+    }
+    // 退回了软件自己补 (2026-12-22): only the notes and the title, never what was shared, at most AUTO_FIXES times and only when the
+    // last privacy check passes; after that the person is told once.
+    if (!this.autoFix || record.told) return;
+    if (record.repair && (record.fixes || 0) < AUTO_FIXES && !(await this.autoFix(contract.words(record.repair)))) {
+      record.fixes = (record.fixes || 0) + 1;
+      this.save();   // counted before it is sent, so a failure cannot repeat for ever
+      await this.resubmit(record, '缺的说明已自动补齐，等待重查');
+      return;
+    }
+    record.told = true;
+    news.stuck.push(record);
+  }
+  async resubmit(record, message) {
+    const receipt = await this.transport.resubmit(record, record.repair);
+    Object.assign(record, receipt, { state: 'checking', message, repair: null, checked: null });
+    this.save();
+  }
+  get open() { return this.records.some(r => !DONE.includes(r.state)); }
+  // from: which local lesson this was, so it is not offered again
+  mark(url, from) { const r = this.records.find(x => x.url === url); if (r) { r.from = from; this.save(); } }
+  stateOf(url) { return this.records.find(r => r.url === url)?.state || null; }
   list() {
     return this.records.map(r => ({ url: r.url, type: r.type, state: r.state, message: r.message, repair: r.repair }));
   }
@@ -122,9 +157,7 @@ class PublicShares {
     this.pending.add(url);
     try {
       if (!(await this.confirm('确认补齐后的公开说明？', contract.words(record.repair)))) return { submitted: false };
-      const receipt = await this.transport.resubmit(record, record.repair);
-      Object.assign(record, receipt, { state: 'checking', message: '已在原合并请求补齐，等待重查', repair: null, checked: null });
-      this.save();
+      await this.resubmit(record, '已在原合并请求补齐，等待重查');
       return { submitted: true, url };
     } finally { this.pending.delete(url); }
   }

@@ -466,7 +466,7 @@
     board: ['..KKKKKKKKKKKK..','.BBBBBBBBBBBBBB.','KKKKKKKKKKKKKKKK','.BYYYYYYYYYYYYB.','.BYWWWWWYWWWWYB.','.BYWKKWWYWWKWYB.','.BYWWWWWYWKKWYB.','.BYYWWWYYWWWWYB.','.BYYYYYYYYYYYYB.','.KKKKKKKKKKKKKK.','...BK......BK...','...BK......BK...','...KK......KK...'],
     flag: ['.KK............','.KRRRRRRRRRRRR.','.KRRRRRRRRRRR..','.KRRRRRRRRRR...','.KRRRRRRRRRRR..','.KRRRRRRRRRRRR.','.KK............','.KK............','.KK............','.KK............','KKKK...........'],
   };
-  const streetColors = { K:'#403c37', B:'#53637a', G:'#688775', Y:'#d3ad72', W:'#f6ecd9', S:'#d7ae89', R:'#a45b42' };
+  const streetColors = { K:'#403c37', B:'var(--art-coat, #53637a)', G:'#688775', Y:'#d3ad72', W:'#f6ecd9', S:'#d7ae89', R:'#a45b42' };
   const streetPaths = new Map();
   function street(kind) {
     const rows = streetArt[kind], svg = document.createElementNS(SVG, 'svg');

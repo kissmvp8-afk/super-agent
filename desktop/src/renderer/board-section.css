@@ -1,4 +1,4 @@
-/* 电脑上的白板（2026-12-22）：剖面（board-section.js）的画法，加上整块白板跟主界面同一套颜色：象牙纸、墨线、酒红、黄铜，夜里藏青和金。
+/* 电脑上的白板（2026-12-22）：剖面（board-section.js）的画法，加上整块白板跟主界面同一套颜色：象牙纸、墨线、酒红、黄铜，夜里黑和金。
    手机白板不动（它没有 #board-full）。红只给「等你」。 */
 #board-full, #board-fab {
   --wf-font: var(--font-sans);
@@ -40,7 +40,7 @@
 /* ———— 剖面 ———— */
 #board-full .wb { background-color: var(--bg); background-image: linear-gradient(color-mix(in srgb, var(--gold) 7%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--gold) 7%, transparent) 1px, transparent 1px); }
 .wb-map.is-tower { --ink: color-mix(in srgb, var(--text) 78%, transparent); --ink-2: color-mix(in srgb, var(--text) 38%, transparent); --lit: color-mix(in srgb, var(--panel) 70%, #fff3d6); --tile: color-mix(in srgb, var(--pool-3) 26%, var(--panel)); --lamp: #f2b84b; }
-@media (prefers-color-scheme: dark) { .wb-map.is-tower { --ink: color-mix(in srgb, var(--gold) 70%, var(--text)); --ink-2: color-mix(in srgb, var(--gold) 42%, transparent); --lit: #2a2519; --tile: color-mix(in srgb, var(--pool-1) 20%, var(--bg)); --lamp: #ffd27a; } }
+@media (prefers-color-scheme: dark) { .wb-map.is-tower { --ink: color-mix(in srgb, var(--gold) 70%, var(--text)); --ink-2: color-mix(in srgb, var(--gold) 42%, transparent); --lit: #2a2519; --tile: color-mix(in srgb, var(--gold) 10%, var(--panel)); --lamp: #ffd27a; } }
 .tw-frame { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
 .tw-frame path, .tw-frame rect { vector-effect: non-scaling-stroke; }
 .tw-rule path { fill: none; stroke: var(--ink-2); stroke-width: .8; stroke-dasharray: 9 4 1.5 4; }

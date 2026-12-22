@@ -245,3 +245,21 @@ test('non-research scenario experts seat automatically across UI build, backend 
   assert.ok(res.advice.some((a) => a.includes('窄屏')));
 });
 
+test('an expert that came with others in one pull request is still verified, by the merged pull request that first added its file', async () => {
+  const id = 'r-' + 'a'.repeat(16), first = '1'.repeat(40), calls = [];
+  const pull = (login, extra = {}) => ({ number: 64, merged_at: '2026-12-19', user: { login }, base: { repo: { full_name: 'kissmvp8-afk/yu-gong' } }, ...extra });
+  let pulls = [pull('Owner')];
+  const library = () => new ExpertLibrary({}, { publicRead: async (endpoint) => {
+    calls.push(endpoint);
+    if (endpoint.startsWith('search/')) return { items: [] };   // the branch is not named after this one expert
+    if (endpoint.includes('/commits?')) return [{ sha: '2'.repeat(40) }, { sha: first }];
+    return pulls;
+  } });
+  assert.equal(await library().pull(id, 'owner'), 64);
+  assert.match(calls[1], new RegExp('path=roles/' + id));
+  assert.match(calls[2], new RegExp('/commits/' + first + '/pulls$'));
+  for (const bad of [[pull('someone')], [pull('Owner', { merged_at: null })], [pull('Owner', { base: { repo: { full_name: 'Owner/Yu-Gong' } } })], []]) {
+    pulls = bad;
+    await assert.rejects(library().pull(id, 'owner'), /暂未能核实/);
+  }
+});
