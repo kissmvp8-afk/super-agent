@@ -237,7 +237,7 @@
       state = s;
       projects = list.projects || [];
       district = list.district || { items: [], cards: [] };
-      seenAt = Date.now();
+      seenAt = Date.now(); isleLoaded = true;
       for (const [k, v] of [['state', state], ['projects', projects], ['district', district], ['seenAt', seenAt]]) store.set(k, v);
       addresses(s.addresses);
     } catch (error) {
@@ -1018,11 +1018,11 @@
   // 顶栏正中一颗墨色胶囊，和电脑那颗（renderer/isle.js）同一套：
   //   平时    正在做的活画成一张小图加一个数（IsleFigure，和电脑同一份画法），两件并行时右边分出一颗小圆
   //   等你    一颗陶土色小点和件数；新来一件时胶囊说出它的问题，点一下翻到那张决定卡片（就地选）
-  //   有话说  这页的提示（toast）都从这里说一句，几句一起来就排队
+  //   有话说  这页的短提示（toast）从这里说一句，几句一起来就排队；放不下的、有弹层盖着时仍在底部说全
   //   点开    每个项目一行：进度环、在做什么、小图、等你几件；点一行去它的白板
   // 白板页顶上是项目名，胶囊让位，那时的提示仍在底部说。
   // var, not const: setTab and refresh can draw it before this line has run (they are called while the page starts)
-  var isle = $('isle'), isleSayQ = [], isleSaying = null, isleSayTimer = null, isleCardsSeen = null;
+  var isle = $('isle'), isleSayQ = [], isleSaying = null, isleSayTimer = null, isleCardsSeen = null, isleLoaded = false;
   const isleHere = () => tab === 'chat' && !$('app').hidden && online !== false;
   function isleItems() { return window.IsleFigure ? IsleFigure.pick(projects) : []; }
   function drawIsle() {
@@ -1030,8 +1030,10 @@
     const cards = district.cards || [];
     // a new 等你 says its question once (not the ones there when the page opened)
     const ids = new Set(cards.map(c => c.id));
-    if (isleCardsSeen) for (const c of cards) if (!isleCardsSeen.has(c.id)) isleSay(c.question || c.projectName, { card: c.id, wait: true });
-    isleCardsSeen = ids;
+    // the seen set is moved on first: isleSay draws the capsule again, and must not find the same card new once more
+    const seen = isleCardsSeen;
+    if (isleLoaded) isleCardsSeen = ids;
+    if (seen) for (const c of cards) if (!seen.has(c.id)) isleSay(c.question || c.projectName, { card: c.id, wait: true });
     const items = isleItems(), live = isle.querySelector('.isle-live'), wait = isle.querySelector('.isle-wait');
     live.replaceChildren();
     if (items[0]) {
@@ -1101,9 +1103,15 @@
     body.replaceChildren(...rows);
   }
 
+  // whether the capsule can say these words whole (its width in style.css, less its padding); a sheet's veil lies over the capsule
+  function isleFits(text) {
+    const pen = document.createElement('canvas').getContext('2d');
+    pen.font = '500 13px ' + getComputedStyle(isle).fontFamily;
+    return pen.measureText(text).width <= Math.max(120, window.innerWidth - 224) - 30;
+  }
   let toastTimer = null;
   function toast(text) {
-    if (isle && isleSayQ && isleHere()) { isleSay(text); return; }   // 灵动岛: the page's notes are said from the capsule, as on the computer
+    if (isle && isleSayQ && isleHere() && $('veil').hidden && isleFits(text)) { isleSay(text); return; }   // 灵动岛: the page's notes are said from the capsule, as on the computer
     const n = $('toast'), foot = document.querySelector('.bottom');
     // just above whatever stands at the bottom now, so it never lies on a project's name or the last thing said
     if (foot) n.style.setProperty('--toast-b', Math.max(24, window.innerHeight - foot.getBoundingClientRect().top + 10) + 'px');

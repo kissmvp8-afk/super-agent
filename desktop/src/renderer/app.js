@@ -416,7 +416,7 @@
     const lines = [];
     if (said) lines.push(said);
     if (!st.keychain && !st.hasKey) lines.push('这台电脑没有可用的系统钥匙串，没法安全保存 Key。');
-    else if (!st.hasKey) lines.push('在 iPhone 上装 PushWard（App Store 免费），打开后新建一个集成 Key（Integration key），复制过来贴上。任务名的头 40 个字和项目名会发到 PushWard。');
+    else if (!st.hasKey) lines.push('在 iPhone 上装 PushWard（App Store 免费），打开后新建一个集成 Key（Integration key），复制过来贴上。会发到 PushWard 的有：项目名、任务的头 40 个字、进度那句话和推荐的选项、小图上的数（研究的指标名和数值、模块数、写作百分比）。');
     else if (st.badKey) lines.push('PushWard 不认这个 Key，请换一个。');
     else {
       lines.push('本月已推 ' + st.used + ' / ' + st.limit + ' 次' + (st.on ? '，正在亮着 ' + st.live + ' 条（最多 ' + st.maxLive + ' 条）' : '') + '。');

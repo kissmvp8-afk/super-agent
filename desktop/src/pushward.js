@@ -11,7 +11,8 @@ const { writeStateJson } = require('./state-json');
 // 就推；图上的数变了（曲线添点、多做完一个模块）每条至少隔 REFRESH_MS，而且按这个月过了多少天匀着用，用超了就只推大变化。
 // 这个月快用完就先停，下个月自动恢复。
 // 默认关；用户在设置里贴 PushWard 的 Key（存系统钥匙串，secrets.js）再打开。推不出去只记一句错，绝不影响干活。
-// 发出去的只有：项目名、任务的头 40 个字、这一段的名字和一句话（等你时是简报里那句「等你…」）。没有命令、文件、地址。
+// 发出去的只有：项目名、任务的头 40 个字、这一段的名字和一句话（等你时是简报里那句「等你…」和推荐的那条的标题）、
+// 小图上的数（研究的指标名和数值、模块数、写作百分比）。没有命令、文件、地址。
 //   register({ handle, settings, secrets, file, projects, fetch, now, setTimer }) -> { soon(), check(), status() }
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -26,8 +27,10 @@ const SETTLE_MS = 15000;          // 新样子要稳住这么久才推
 const RETRY_MS = 5 * 60 * 1000;   // 网络不通时隔多久再试
 const REFRESH_MS = 30 * 60 * 1000; // 图上的数（曲线的点、模块数）每条至多半小时推一次
 const TIMEOUT_MS = 15000;
+const IDLE_MS = 10 * 60 * 1000;   // 不在干活也不等人这么久，就收掉，把名额让给别的活
+const HOLD_MS = 60 * 60 * 1000;   // PushWard 不收某一条时，那一条隔多久再试（别的照推）
 const TTL = { ended_ttl: 3600, stale_ttl: 8 * 3600, dismissal_ttl: 1800 };   // 秒：结束后 1 小时删、8 小时没动静自动结束、结束后锁屏留 30 分钟
-const COLOR = { run: 'indigo', wait: 'orange', done: 'green', stop: 'gray' };
+const COLOR = { run: 'indigo', wait: 'orange', done: 'green', stop: '#8E8E93' };   // PushWard 的颜色名里没有灰，写色值
 const ICON = { run: 'sparkles', wait: 'hand.raised.fill', done: 'checkmark.circle.fill', stop: 'pause.circle.fill' };
 
 const cut = (t, n) => Array.from(String(t ?? '').replace(/\s+/g, ' ').trim()).slice(0, n).join('');
@@ -63,18 +66,26 @@ function liveOf(room) {
 }
 
 // 各模板用到的字段（换模板时把上一个模板的字段清掉：merge-patch 里 null 就是删）
-const FIELDS = ['progress', 'subtitle', 'current_step', 'total_steps', 'step_labels', 'value', 'min_value', 'max_value', 'unit', 'smoothing'];
+const FIELDS = ['progress', 'subtitle', 'current_step', 'total_steps', 'step_labels', 'value', 'min_value', 'max_value', 'unit', 'smoothing', 'primary_series'];
 function contentOf(projectName, room, live) {
   const subtitle = live.advice || cut([cut(projectName, 16), cut(room.text, 24)].filter(Boolean).join(' · '), 44);
   const base = { state: live.state, icon: ICON[live.tone], accent_color: COLOR[live.tone] };
   const f = live.figure;
   let own;
-  if (f?.kind === 'curve') own = { template: 'timeline', value: { [f.label]: f.value }, unit: f.unit, smoothing: true, subtitle };
+  if (f?.kind === 'curve') own = { template: 'timeline', value: { [f.label]: f.value }, unit: f.unit, smoothing: true, primary_series: f.label, subtitle };
   else if (f) own = { template: 'gauge', value: f.value, min_value: 0, max_value: f.max, unit: f.kind === 'cells' ? '个模块' : '%', subtitle };
   else own = { template: 'steps', progress: live.done ? 1 : round3((live.step - 0.5) / live.total), subtitle, current_step: live.step, total_steps: live.total, step_labels: live.labels };
   const out = { ...base, ...own };
   for (const k of FIELDS) if (!(k in out)) out[k] = null;
   return out;
+}
+
+// 曲线换了指标：merge-patch 会把上一个指标的数留在 value 里，写成 null 才删掉
+function replacing(content, before) {
+  const old = before?.value, value = content.value;
+  if (!old || typeof old !== 'object' || !value || typeof value !== 'object') return content;
+  const gone = Object.keys(old).filter(k => !(k in value));
+  return gone.length ? { ...content, value: { ...Object.fromEntries(gone.map(k => [k, null])), ...value } } : content;
 }
 
 const nameOf = (projectName, room) => cut(room.text, 40) || cut(projectName, 40) || 'Super Agent';
@@ -114,6 +125,10 @@ function create({ settings, secrets, file, projects, fetch, now = () => Date.now
   }
   function save() { try { writeStateJson(file, data); } catch { /* the next change writes it again */ } }
   const pending = new Map();   // slug -> { fp, since }
+  const held = new Map();      // slug -> 到什么时候再试：PushWard 不收这一条
+  // 手机上真还亮着的：8 小时没推过的，PushWard 自己已经收掉了，不占名额
+  const lit = t => Boolean(t) && now() - (t.at || 0) < TTL.stale_ttl * 1000;
+  const litCount = () => Object.values(data.tracked).filter(lit).length;
 
   const keyOf = () => { try { return secrets.has(SECRET_ID) ? secrets.get(SECRET_ID) : null; } catch { return null; } };
   const enabled = () => settings.pushward === true && secrets.has(SECRET_ID) && !data.badKey;
@@ -162,8 +177,15 @@ function create({ settings, secrets, file, projects, fetch, now = () => Date.now
   // 推一次：没开过的先开（POST 不算次数），再 PATCH（算一次）
   async function push(slug, name, live, content, ended) {
     const t = data.tracked[slug];
-    if (!t) await call('POST', '/activities', { slug, name, priority: live.tone === 'wait' ? 8 : 5, ...TTL });
-    await call('PATCH', '/activities/' + slug, { state: ended ? 'ended' : 'ongoing', content });
+    const open = () => call('POST', '/activities', { slug, name, priority: live.tone === 'wait' ? 8 : 5, ...TTL });
+    const send = body => call('PATCH', '/activities/' + slug, { state: ended ? 'ended' : 'ongoing', content: body });
+    if (!t) await open();
+    try { await send(replacing(content, t?.content)); } catch (error) {
+      if (error.status !== 404 || !t) throw error;
+      if (ended) return;   // 那边早就删了，没什么可收的
+      await open();        // 那边删了（太久没动静，或在手机上删的），活还在：重新开一条
+      await send(content);
+    }
     rollMonth();
     data.used += 1;
     data.lastSentAt = now();
@@ -187,16 +209,27 @@ function create({ settings, secrets, file, projects, fetch, now = () => Date.now
           .then(() => { data.used += 1; data.lastSentAt = now(); }).catch(() => {});
         delete data.tracked[slug];
       }
+      // 停在那里、不干活也不等人的：过一阵收掉，把名额让出来；再动起来会重新开
+      for (const r of rooms) {
+        const t = data.tracked[r.slug];
+        if (!t || r.live.done || r.live.stopped) continue;
+        if (r.room.running || r.room.need) { delete t.idleAt; continue; }
+        t.idleAt ||= now();
+        if (now() - t.idleAt < IDLE_MS) continue;
+        if (lit(t) && left() > 0) await call('PATCH', '/activities/' + r.slug, { state: 'ended', content: { ...t.content, state: '先停在这里', accent_color: COLOR.stop, icon: ICON.stop } })
+          .then(() => { data.used += 1; data.lastSentAt = now(); }).catch(() => {});
+        delete data.tracked[r.slug];
+        pending.delete(r.slug);
+      }
       // 2) 换了样子的推一次
-      const live = Object.keys(data.tracked).length;
-      let starting = 0;
       for (const r of rooms) {
         const t = data.tracked[r.slug];
         const ending = r.live.done || r.live.stopped;
         if (!t) {
           if (ending || !(r.room.running || r.room.need)) continue;   // 没开过的只为在干活或在等你的开
-          if (live + starting >= MAX_LIVE) continue;
-        }
+        } else if (ending && !lit(t)) { delete data.tracked[r.slug]; pending.delete(r.slug); continue; }   // 手机上早没有了，不用花一次去收
+        if (!lit(t) && litCount() >= MAX_LIVE) continue;
+        if (held.get(r.slug) > now()) continue;
         const fp = fingerprint(r.live), mark = figureMark(r.live);
         if (t && t.fp === fp) {   // 没有大变化：图上的数变了，隔够了、这个月匀得过来才推
           pending.delete(r.slug);
@@ -208,10 +241,16 @@ function create({ settings, secrets, file, projects, fetch, now = () => Date.now
           if (left() <= (ending ? 0 : RESERVE)) { data.lastError = { text: '这个月的免费次数快用完了，先停推送，下个月自动恢复', at: now() }; continue; }
         }
         const content = contentOf(r.project, r.room, r.live);
-        await push(r.slug, nameOf(r.project, r.room), r.live, content, ending);
-        pending.delete(r.slug);
+        try { await push(r.slug, nameOf(r.project, r.room), r.live, content, ending); } catch (error) {
+          // 只是这一条不行（格式不收、找不到、冲突）：记一句，隔一阵再试它，别的照推；Key、次数、网络和对方服务器的错才整个停
+          if (!(error instanceof PushWardError) || ![400, 404, 409, 422].includes(error.status)) throw error;
+          data.lastError = { text: cut(error.message, 120), at: now() };
+          held.set(r.slug, now() + HOLD_MS);
+          continue;
+        }
+        pending.delete(r.slug); held.delete(r.slug);
         if (ending) delete data.tracked[r.slug];
-        else { if (!t) starting += 1; data.tracked[r.slug] = { fp, mark, markAt: now(), folder: r.folder, content, at: now() }; }
+        else { data.tracked[r.slug] = { fp, mark, markAt: now(), folder: r.folder, content, at: now() }; }
       }
     } catch (error) {
       if (error instanceof PushWardError) failed(error); else data.lastError = { text: '推送出错了', at: now() };
@@ -243,7 +282,7 @@ function create({ settings, secrets, file, projects, fetch, now = () => Date.now
         .then(() => { rollMonth(); data.used += 1; }).catch(() => {});
       delete data.tracked[slug];
     }
-    pending.clear();
+    pending.clear(); held.clear();
     save();
   }
 
@@ -252,7 +291,7 @@ function create({ settings, secrets, file, projects, fetch, now = () => Date.now
     let keychain = true;
     try { keychain = secrets.available(); } catch { keychain = false; }
     return { on: settings.pushward === true, hasKey: secrets.has(SECRET_ID), keychain, badKey: data.badKey, used: data.used, limit: data.limit,
-      live: Object.keys(data.tracked).length, maxLive: MAX_LIVE, lastSentAt: data.lastSentAt || null,
+      live: litCount(), maxLive: MAX_LIVE, lastSentAt: data.lastSentAt || null,
       pausedUntil: data.pausedUntil > now() ? data.pausedUntil : null, lastError: data.lastError };
   }
 
@@ -325,4 +364,4 @@ function register({ handle, ...options }) {
   return pw;
 }
 
-module.exports = { register, create, liveOf, contentOf, figureOf, roomsOf, slugOf, fingerprint, API, SECRET_ID, MAX_LIVE, SETTLE_MS, REFRESH_MS };
+module.exports = { register, create, liveOf, contentOf, figureOf, roomsOf, slugOf, fingerprint, API, SECRET_ID, MAX_LIVE, SETTLE_MS, REFRESH_MS, IDLE_MS, HOLD_MS };

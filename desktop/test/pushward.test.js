@@ -290,3 +290,65 @@ test('the page has the switch and the key box, and the preload offers only these
   assert.ok(!/pushward[A-Za-z]*: [^\n]*getKey/.test(preload), 'no way to read the key back');
   for (const c of ['pushward:status', 'pushward:on', 'pushward:set-key', 'pushward:remove-key', 'pushward:test', 'pushward:demo']) assert.ok(preload.includes("'" + c + "'"), c);
 });
+
+// one task whose activity answers with `status`, beside others that work
+const slugIn = (url, id) => url.endsWith(pushward.slugOf('/p', id));
+
+test('an activity PushWard no longer has is opened again, and one it refuses does not hold up the others', async () => {
+  let gone = false, step = 1;
+  const api = fakeApi({ status: (url, init) => (gone && init.method === 'PATCH' && slugIn(url, 'a') ? 404 : 200) });
+  const plain = api.fetch;
+  api.fetch = async (url, init) => { if (init.method === 'POST' && JSON.parse(init.body).slug === pushward.slugOf('/p', 'a')) gone = false; return plain(url, init); };
+  const r = rig({ projects: () => [project([room(step, { id: 'a' }), room(2, { id: 'b' })])], api });
+  await settle(r);
+  gone = true; step = 2;
+  const before = api.calls.length;
+  await settle(r);
+  assert.deepEqual(api.calls.slice(before).map(c => c.method), ['PATCH', 'POST', 'PATCH'], 'gone there, still going here: opened again');
+  gone = true; step = 4;
+  await settle(r);
+  assert.equal(r.pw.status().live, 1, 'done and already gone there: simply forgotten');
+  assert.equal(r.pw.status().pausedUntil, null);
+
+  const no = fakeApi({ status: (url, init) => (init.method === 'PATCH' && slugIn(url, 'a') ? 422 : 200) });
+  const q = rig({ projects: () => [project([room(1, { id: 'a' }), room(2, { id: 'b' })])], api: no });
+  await settle(q);
+  assert.ok(no.calls.some(c => c.method === 'PATCH' && slugIn(c.url, 'b')), 'the next one still goes');
+  assert.match(q.pw.status().lastError?.text || '422', /422/);
+  const n = no.calls.length;
+  await settle(q);
+  assert.equal(no.calls.length, n, 'the refused one waits');
+  q.tick(pushward.HOLD_MS); await settle(q);
+  assert.ok(no.calls.length > n, 'and is tried again later');
+});
+
+test('a task that stands still gives its place back, and one PushWard let go by itself takes none', async () => {
+  let running = true, more = [];
+  const five = extra => Array.from({ length: 5 }, (_, i) => room(2, { id: 'r' + i, ...extra }));
+  const r = rig({ projects: () => [project([...five({ running }), ...more])] });
+  await settle(r);
+  running = false; more = [room(2, { id: 'new' })];
+  await settle(r);
+  assert.equal(r.pw.status().live, 5, 'a short pause between steps ends nothing');
+  r.tick(pushward.IDLE_MS); await settle(r);
+  assert.equal(r.api.calls.filter(c => c.body?.state === 'ended').length, 5);
+  assert.match(r.api.calls.find(c => c.body?.state === 'ended').body.content.accent_color, /^#[0-9A-F]{6}$/, 'PushWard has no colour named gray');
+  assert.equal(r.pw.status().live, 1, 'the new one has a place');
+
+  let extra = [];
+  const w = rig({ projects: () => [project([...five({ need: { words: '等你' } }), ...extra])] });
+  await settle(w);
+  extra = [room(2, { id: 'new' })];
+  w.tick(9 * 3600 * 1000); await settle(w);
+  assert.ok(w.api.calls.some(c => slugIn(c.url, 'new')), 'waiting since yesterday: PushWard ended those itself after 8 hours');
+});
+
+test('the curve of another metric replaces the old one', async () => {
+  let label = 'reward', step = 2;
+  const r = rig({ projects: () => [project([room(step, { live: { kind: 'curve', points: [1, 2], unit: '', label } })])] });
+  await settle(r);
+  label = '平均回报'; step = 3;
+  await settle(r);
+  const c = r.api.calls.at(-1).body.content;
+  assert.deepEqual([c.value, c.primary_series], [{ reward: null, 平均回报: 2 }, '平均回报']);
+});
