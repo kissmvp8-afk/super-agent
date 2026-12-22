@@ -214,7 +214,7 @@
     // ---- the clock along the top ----
     const x1 = X.at(-1), W = x1 + TAIL, ticks = [];
     let seen = '';
-    const tick = (x, t) => { const d = day(t); ticks.push({ x, text: hm(t), day: d === seen ? null : d }); seen = d; };
+    const tick = (x, t) => { const d = day(t), last = ticks.at(-1); if (last && last.text === hm(t) && d === seen) return; ticks.push({ x, text: hm(t), day: d === seen ? null : d }); seen = d; };
     const clear = x => folds.every(f => x < f.x0 - 34 || x > f.x1 + 34) && (!ticks.length || x - ticks.at(-1).x > 120);
     const after = folds.map(f => f.x1 + 36).filter(x => x < x1);
     for (const x of [...Array.from({ length: Math.max(1, Math.ceil((x1 - X0) / 240)) }, (_, i) => X0 + i * 240), ...after].sort((a, b) => a - b)) if (x <= x1 && clear(x)) tick(x, at(x));

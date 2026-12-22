@@ -313,13 +313,16 @@
       tip.style.left = clamp(p.px, 130, stage.clientWidth - 130) + 'px'; tip.style.top = Math.max(76, p.py - 18) + 'px';
     });
     cv.addEventListener('pointerleave', hideTip);
-    root.addEventListener('keydown', e => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-      else if ((e.key === ' ' || e.key === 'Enter') && !e.target.closest('button')) { e.preventDefault(); go.click(); }
+    // on the document: a button switched off while it saves loses the focus, and Esc must still close
+    const keys = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); }
+      else if ((e.key === ' ' || e.key === 'Enter') && !e.target.closest?.('button')) { e.preventDefault(); go.click(); }
       else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); const xs = plan.hits.map(h => h.x + 16).sort((a, b) => a - b); seek(e.key === 'ArrowRight' ? xs.find(x => x > view.x + 2) ?? plan.x1 : xs.findLast(x => x < view.x - 2) ?? plan.x0); }
       else if (e.key === 'Tab') { const all = [...root.querySelectorAll('button:not(:disabled), [tabindex="0"]')].filter(n => n.offsetParent), i = all.indexOf(document.activeElement);
         if (e.shiftKey ? i <= 0 : i === all.length - 1) { e.preventDefault(); all.at(e.shiftKey ? -1 : 0).focus(); } }
-    });
+    };
+    document.addEventListener('keydown', keys, true);
+    me.off.push(() => document.removeEventListener('keydown', keys, true));
     shut.addEventListener('click', () => close());
     const watch = new ResizeObserver(() => { size(); paint(); });
     watch.observe(stage);

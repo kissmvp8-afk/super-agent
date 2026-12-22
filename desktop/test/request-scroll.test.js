@@ -62,6 +62,8 @@ test('unfinished, failed, one-module and odd stories are drawn too; no story dra
   const many = { started: T, approved: T, modules: Array.from({ length: 16 }, (_, i) => ({ name: '模块' + i, after: i > 7 ? [i - 8] : [] })), marks: [{ kind: 'applied', at: T + 80 }],
     steps: Array.from({ length: 16 }, (_, i) => [{ module: i, kind: 'write', round: 1, ai: 'codex', start: T + 1 + (i > 7 ? 30 : 0), end: T + 9 + (i > 7 ? 30 : 0), outcome: 'ok' }, { module: i, kind: 'review', round: 1, ai: 'claude', start: T + 9 + (i > 7 ? 30 : 0), end: T + 20 + (i > 7 ? 30 : 0), outcome: 'ok' }]).flat() };
   assert.equal(layout(many).rows, 8);
+  const clock = layout(many).ticks.map(t => t.text);
+  assert.equal(new Set(clock).size, clock.length, 'one minute is written once');
   assert.equal(span(8580), '2 小时 23 分');
   assert.equal(span(90000), '1 天 1 小时');
 });
