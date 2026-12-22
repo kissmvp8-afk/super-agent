@@ -83,7 +83,7 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     console.log('native disk files into textarea: ok');
     await page.getByRole('button',{name:'移除 说明.md',exact:true}).click();
     await page.getByRole('button',{name:'移除 照片.png',exact:true}).click();
-    const cancelled = await nativeHover('#home-hero p',[nativeText]);
+    const cancelled = await nativeHover('.hs-title',[nativeText]);
     await expect(page.locator('#home .chat-drop-hint')).toBeVisible();
     await page.screenshot({path:path.join(root,'drop-hint.png')});
     // Move off the conversation before cancelling. CDP dragCancel alone ends the source-side protocol
@@ -93,7 +93,7 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     await expect(page.locator('#home .chat-drop-hint')).toBeHidden();
     await cdp.send('Input.dispatchDragEvent',{type:'dragCancel',...cancelled});
     await expect(page.locator('#assistant-refs .ref-thumb')).toHaveCount(0);
-    await nativeDrop('#home-hero p',[nativeText,nativeImage]);
+    await nativeDrop('.hs-title',[nativeText,nativeImage]);
     await expect(page.locator('#assistant-input')).toBeFocused();
     const drags = await page.evaluate(()=>window.nativeDrags);
     assert.ok(drags.some(e=>e.type==='dragenter' && e.trusted && e.files===0),'native hover has a protected, empty FileList');
@@ -170,6 +170,7 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     await expect(page.locator('#assistant-refs')).toBeHidden();
     // The project input uses the same picker/drop pipeline; a pure question with an attachment reaches the AI.
     await page.locator('.project-open').filter({hasText:'附件项目'}).click();
+    await page.mouse.move(700,300);   // off the projects panel: beside a floor it folds to its spine
     await expect(page.locator('#composer')).toBeVisible();
     await nativeDrop('#status-note', [nativeImage]);
     await expect(page.locator('#input')).toBeFocused();
@@ -205,6 +206,7 @@ console.log((home?'IDEA':'COORD')+'_JSON>>>');
     await expect(page.locator('#input')).toBeFocused();
     await expect(page.locator('#composer-refs')).toContainText('研究待发.txt');
     await page.locator('.project-open').filter({hasText:'附件项目'}).click();
+    await page.mouse.move(700,300);
     await expect(page.locator('#composer-refs')).toContainText('项目待发.txt');
     await expect(page.locator('#composer-refs')).not.toContainText('研究待发.txt');
     await page.getByRole('button',{name:'移除 项目待发.txt',exact:true}).click();

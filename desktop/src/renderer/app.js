@@ -1742,10 +1742,10 @@
   const boardLook = () => { try { return localStorage.getItem('board.look') === 'web' ? 'web' : 'tower'; } catch { return 'tower'; } };
   function setBoardLook(look) {
     try { localStorage.setItem('board.look', look); } catch { /* private mode */ }
-    const back = showTeam;
+    const turned = showTeam && stageBoard?.look !== look;   // drawn while it could not be seen: fitted once it can (your own zoom stays)
     stageBoard?.setLook(look);
     setBoardMode(false);
-    if (back) requestAnimationFrame(() => stageBoard?.fit());
+    if (turned) requestAnimationFrame(() => stageBoard?.fit());
   }
   $('board-notes')?.addEventListener('click', () => setBoardLook('tower'));
   $('board-web')?.addEventListener('click', () => setBoardLook('web'));

@@ -65,14 +65,14 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 /* a middling window with something on the right of the chat: the projects panel is a spine of numerals and dots, and opens over the
    page (never pushing it) under the pointer or the keyboard */
 .side-left.slim { --spine: 58px; position: relative; z-index: 8; }
-.side-left.slim:not([hidden]):not(:hover, :focus-within) { width: var(--spine); }
+.side-left.slim:not([hidden]):not(:hover, :has(:focus-visible)) { width: var(--spine); }
 .side-left.slim :is(.project-name, .project-state, .project-count, .project-route, .project-sub, .project-group-head, .side-label, #left-close) {
   transition: opacity var(--motion-base) var(--ease); }
-.side-left.slim:not(:hover, :focus-within) :is(.project-name, .project-state, .project-count, .project-route, .project-sub, .project-group-head, .side-label, #left-close) { opacity: 0; }
+.side-left.slim:not(:hover, :has(:focus-visible)) :is(.project-name, .project-state, .project-count, .project-route, .project-sub, .project-group-head, .side-label, #left-close) { opacity: 0; }
 .side-left.slim .nav-item { transition: var(--t-feedback), color var(--motion-base) var(--ease); }
-.side-left.slim:not(:hover, :focus-within) .nav-item { color: transparent; }
-.side-left.slim:not(:hover, :focus-within) .project-row.on .project-open { box-shadow: none; }
-.side-left.slim:is(:hover, :focus-within):not([hidden]) { margin-right: calc(var(--spine) - var(--side-w)); background: var(--panel); box-shadow: var(--shadow-3); }
+.side-left.slim:not(:hover, :has(:focus-visible)) .nav-item { color: transparent; }
+.side-left.slim:not(:hover, :has(:focus-visible)) .project-row.on .project-open { box-shadow: none; }
+.side-left.slim:is(:hover, :has(:focus-visible)):not([hidden]) { margin-right: calc(var(--spine) - var(--side-w)); background: var(--panel); box-shadow: var(--shadow-3); }
 .side-left.slim:not([hidden]) { transition: width var(--motion-slow) var(--ease) var(--motion-fast), margin-right var(--motion-slow) var(--ease) var(--motion-fast),
   background-color var(--motion-base) var(--ease) var(--motion-fast), box-shadow var(--motion-base) var(--ease) var(--motion-fast); }
 
