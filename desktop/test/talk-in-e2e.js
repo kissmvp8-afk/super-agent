@@ -119,6 +119,8 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
       projectIds.push(id);
       fs.unlinkSync(hold);
       await expect(page.locator('.hub-stream .user.pending')).toHaveCount(0);
+      // the words are kept before the answer comes, so the stand-in bubble leaves early: the turn is over with the 总管's answer under them
+      await expect(page.locator('.hub-stream > .hub-msg:last-child')).toHaveClass(/\bcoordinator\b(?!.*drafting)/);
     }
     assert.notEqual(...projectIds);
 
@@ -126,8 +128,9 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     // the answer (its AI run is killed) and the words come back into the box (chat-paper.js, coordinator:stop)
     fs.writeFileSync(hold, '1');
     await page.evaluate(() => sendMotion('我们再聊聊别的？', true));
+    await expect(page.locator('.hub-stream .user.queued')).toHaveCount(0);   // its own turn has begun: 停 is for this sentence
     await page.locator('#stop').waitFor();
-    assert.equal(await page.locator('#send').isVisible(), false, 'the send seal makes room for 停');
+    await expect(page.locator('#send'), 'the send seal makes room for 停').toBeHidden();   // it fades out first
     await page.locator('#stop').click();
     await expect(page.locator('#input')).toHaveValue('我们再聊聊别的？');
     await expect(page.locator('#error')).toContainText('已停下');
