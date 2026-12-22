@@ -64,7 +64,8 @@ RULES = '''规则：
    表示它自己的默认模型）。按每个模块的内容挑模型：需要仔细设计、容易出错的用质量高的模型，照常见做法就能做好的用省额度的模型。
    连上的 AI 不止一家时：review 必须用和 write 不同的一家（换一双眼睛才查得出问题），write 也按各家擅长的分给不同的家，不要因为
    你自己是哪一家就都派给它；只有一家时两项都用它。
-7. 现成的东西由你自己在 library/ 里搜、自己判断（见下面“可以复用的现成东西”），只写真用得上的，id 照抄，没有合适的就写空列表，不要编造：
+7. 先查库再规划：拆模块之前，先按需求在 library/ 里搜现成的东西（见下面“可以复用的现成东西”），有合适的优先用，没有再从头做。
+   用不用由你判断，只写真用得上的，id 照抄，没有合适的就写空列表，不要编造：
    reuse：现成模块，写进对应模块（name、source 照抄）。
    lessons：公共经验（别人踩过的坑和验证过的做法），写进用得上的模块，每个模块最多 3 条；写代码和检查这个模块的 AI 会读到全文。
    suggested_roles：公共角色 / 专家，如果某一步（for_step：write、review、act、check 之一，要是这个角色能做的步骤）有特别合适的，
@@ -221,10 +222,20 @@ def _short(value, limit, allow_empty=False):
     return value.strip()
 
 
+def _shares(sizes, limit):
+    """How much of the names list each kind gets: an even share, what a short kind leaves going to the longer ones, so hundreds of
+    modules never push the roles and lessons out (the same rule as desktop/src/library-shelf.js shares)."""
+    out = [0] * len(sizes)
+    for n, i in enumerate(sorted(range(len(sizes)), key=lambda i: sizes[i])):
+        out[i] = min(sizes[i], limit // (len(sizes) - n))
+        limit -= out[i]
+    return out
+
+
 def _names(title, rows, budget):
-    """One part of the names list: as many rows as the budget allows (a list cut short says so); returns (text, budget left)."""
+    """One part of the names list: as many rows as the budget allows (a list cut short says so)."""
     if not rows:
-        return '%s：没有。' % title, budget
+        return '%s：没有。' % title
     shown = []
     for row in rows:
         if budget - len(row) - 1 < 0:
@@ -232,7 +243,7 @@ def _names(title, rows, budget):
         budget -= len(row) + 1
         shown.append(row)
     more = '，这里只列出前 %d 个，其余在 library/ 的文件里' % len(shown) if len(shown) < len(rows) else ''
-    return '%s，共 %d 个%s：\n%s' % (title, len(rows), more, '\n'.join(shown)), budget
+    return '%s，共 %d 个%s：\n%s' % (title, len(rows), more, '\n'.join(shown))
 
 
 def _library_section(candidates, shelf):
@@ -240,15 +251,14 @@ def _library_section(candidates, shelf):
     shelf = shelf or {'roles': {}, 'lessons': {}}
     if not candidates and not shelf['roles'] and not shelf['lessons']:
         return '\n可以复用的现成东西：没有。reuse、lessons、suggested_roles 都写空列表。'
-    budget, parts = NAMES_LIMIT, []
-    for title, rows in (
+    kinds = (
             ('现成模块（reuse；source 照抄）', ['- %s %s（source=%s）' % (c['id'], c['name'], c['source']) for c in candidates]),
             ('公共角色 / 专家（suggested_roles）', ['- %s %s（能做：%s）' % (i, r['name'], '、'.join(r['steps'])) for i, r in shelf['roles'].items()]),
-            ('公共经验（lessons）', ['- %s %s' % (i, n) for i, n in shelf['lessons'].items()])):
-        text, budget = _names(title, rows, budget)
-        parts.append(text)
+            ('公共经验（lessons）', ['- %s %s' % (i, n) for i, n in shelf['lessons'].items()]))
+    budgets = _shares([sum(len(row) + 1 for row in rows) for _, rows in kinds], NAMES_LIMIT)
+    parts = [_names(title, rows, budget) for (title, rows), budget in zip(kinds, budgets)]
     return ('\n可以复用的现成东西：你的文件夹里有只读的 library/ 目录（先看 library/README.md），里面是用户自己的模块库和公共库「愚公」的全部'
-            '现成模块、公共角色 / 专家和公共经验，每项有说明和标签。按这次需求自己去搜、自己判断用不用（例如 grep 关键词）。'
+            '现成模块、公共角色 / 专家和公共经验，每项有说明和标签。按这次需求先去搜（例如 grep 关键词），有合适的优先用；有 file 的可以读全文再判断。'
             '如果你读不到这个目录，就按下面的名称判断。只能从下面这些里选，id 照抄：\n' + '\n'.join(parts))
 
 
