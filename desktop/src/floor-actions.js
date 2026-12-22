@@ -1528,8 +1528,10 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         .filter(i => i.kind === 'code' || i.kind === 'model' || i.kind === 'dataset')
         .slice(0, 12)
         .map(r => ({ title: r.title, link: r.link, kind: r.kind, source: r.source, license: r.license?.spdx || null, health: r.health?.status || null }));
-      if (currentFloor && judged.method) horizon.track(s.folder, floors.floor(s.folder, currentFloor.id), s.request,
-        history.map(h => h.plan), [...watched, ...platformResult.items.filter(i => i.retrievedAt).map(i => ({ title: i.title, link: i.link, text: i.abstract }))], judged.method);
+      // 新资料跟进：没有列追踪问题时，用拟新增的贡献或调研目标当默认问题，照样每天跟（2026-12-22）
+      if (currentFloor) horizon.track(s.folder, floors.floor(s.folder, currentFloor.id), s.request,
+        history.map(h => h.plan), [...watched, ...platformResult.items.filter(i => i.retrievedAt).map(i => ({ title: i.title, link: i.link, text: i.abstract }))],
+        judged.method || { questions: [] }, { fallback: judged.value?.contribution || s.goal, value: judged.value || null });
       return {
         ...judged, by: lead.provider, critic, singleAI: !criticId, file, snapshotFile, note, inquiry: inquiryRecord,
         reading: notes.map(n => ({ title: n.title, link: n.link, depth: n.depth, ...(n.reading ? { reading: n.reading } : {}) })),
@@ -1630,7 +1632,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
       const indexes = fp.indexesFor({ keyOf, scholar: null });
       const selected = watch.indexes.filter(id => Object.hasOwn(indexes, id));
-      if (!selected.length && !watch.pages.length) throw Error('此前选用的资料库现在未连接，恢复连接后再跟进');
+      if (!selected.length && !watch.pages.length && !watch.anchors?.length) throw Error('此前选用的资料库现在未连接，恢复连接后再跟进');
       const out = await fp.find({ queries: watch.queries, indexes: Object.fromEntries(selected.map(id => [id, indexes[id]])),
         limit: 12, allowUnavailable: true, signal, fetcher: (url, opts) => externalFetch(url, { ...opts,
           signal: opts?.signal ? AbortSignal.any([signal, opts.signal]) : signal }) });
@@ -1646,12 +1648,21 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           pageErrors++;
         }
       }
+      // 谁引用了关键论文（基线、最相近的工作）：换了说法的新论文也能找到
+      const citing = watch.anchors?.length ? await require('./research-horizon').citingPapers(watch.anchors, (url, opts) => externalFetch(url, { ...opts, signal }), watch.checked || Date.now(), signal) : [];
       const allIndexesDown = !selected.length || (out.down.length === selected.length && !out.papers.length);
       const allPagesFailed = !watch.pages.length || pageErrors === watch.pages.length;
-      if (allIndexesDown && allPagesFailed) throw Error('本次跟进的资料库和跟踪页面暂时都连不上，已有记录保留');
-      return [...out.papers, ...pages];
+      if (allIndexesDown && allPagesFailed && !citing.length) throw Error('本次跟进的资料库和跟踪页面暂时都连不上，已有记录保留');
+      return [...out.papers, ...citing, ...pages];
     },
     decide: (folder, request, prompt, signal, check) => offices.draft('research', prompt, folder, request, '判断新资料是否影响研究', signal, { check }).then(r => r.text),
+    refresh: (folder, request, prompt, signal) => offices.draft('research', prompt, folder, request, '更新跟进检索词', signal,
+      { check: text => require('./research-horizon').refreshedQueries(text, []) }).then(r => r.text),
+    // 可能被抢先：通知用户；研究办公室在下一轮结束时据此请规划和点评会审方向（research-cycles 的 scooped）
+    scooped: async (folder, item) => {
+      research.flagScoop?.(item.owner, item);
+      notify(folder, '可能有人抢先做了相近的工作', String(item.title || '').slice(0, 120) + '：' + String(item.reason || '').slice(0, 200));
+    },
     deliver: (folder, item) => {
       const state = research.get(item.owner) || documents.get(item.owner), floor = floors.floorOf(folder, item.owner);
       if (!state || state.status === 'done' || floor?.state !== 'active' || projectArchived(folder)) return null;

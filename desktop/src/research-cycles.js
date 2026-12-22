@@ -95,6 +95,9 @@ function signal(state) {
   const { rounds: count, improvement, far } = settings(state.pivotSettings);
   const current = state.rounds.at(-1);
   if (!current || current.imported || current.passed || current.step === 'stuck') return null;
+  // 新资料跟进发现可能被抢先（research-horizon 的 scooped）：这一轮结束后请规划会审要不要换方向
+  if (state.scoop && !state.scoop.handled && completed(current) && (!state.scoop.round || state.scoop.round <= current.n))
+    return { rule: 'scooped', key: state.scoop.id, words: '跟进新资料时发现可能抢先的工作「' + state.scoop.title + '」：' + state.scoop.reason };
   const rounds = state.rounds.filter(r => cycleOf(r) === cycleOf(current));
   // A completed assessment (including a rerun required by an expert) has a stable training attempt id.
   const audits = rounds.flatMap(r => r.mustAssessments || []).slice(-count);
