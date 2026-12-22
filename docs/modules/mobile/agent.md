@@ -14,6 +14,8 @@
 | 断线重连、状态更新和离线操作 | app.js 的 `listen` 用带令牌的 fetch 流接收 `/api/events`，再触发 `refresh` | phone.js 的 `notify`、`_tell`、`_stream` 经 `_safeWrite` 隔离失效 SSE 连接，防止单台手机断链影响其余客户端。app.js 的 `READS`、`KEEPABLE`、`keepable` 区分重试与暂存，`sendKept` 重放允许的操作。新需求队列走 `sendQueued`。开工确认、合并和租机批准需要即时连接。 |
 | 外网访问与固定 HTTPS 地址 | 电脑的 `phone:remote`、`phone:remote-open` → [tailnet.js](../../../desktop/src/tailnet.js) 的 `Tailnet.start` | [Go 程序](../../../desktop/tailnet/main.go) 通过 Tailscale Funnel 转发到电脑的手机服务。`PhoneLink.setPublic` 更新配对地址。[构建脚本](../../../desktop/build/build-tailnet.js) 决定打包哪份程序。 |
 | 网页推送与点击通知 | app.js 的 `turnOnNotify`、`openLink`。[sw.js](../../../desktop/src/mobile/sw.js) 的 `push`、`notificationclick` | `push-key`、`push-subscribe` 登记订阅，[push.js](../../../desktop/src/push.js) 的 `checkSubscription` 校验目标，`PhoneLink.checkNow` 筛选新待办。网页推送要求安全上下文。 |
+| 手机网页顶上的灵动岛胶囊（2026-12-22 用户「电脑上灵动岛有的，手机上也要有」） | app.js 的 `drawIsle`、`isleSay`、`openIsle`/`drawIsleSheet`；index.html 的 `#isle`、`#isle-sheet` | 和电脑那颗同一套：平时画正在做的活的小图和数（共用 [isle-figure.js](../../../desktop/src/renderer/isle-figure.js) 的 `pick`/`draw`/`number`/`ring`，数据是 `projects` 动作里简报 room 的 `live`），两件并行多一颗小圆；有「等你」时陶土色小点和件数，新来一件就说出它的问题，点一下打开那张决定卡片；这页的短 `toast` 从胶囊说，放不下的（`isleFits`）和有弹层时仍在底部；点开是每个项目一行（进度环、在做什么、小图、等你几件），点一行去它的白板。白板页和连不上电脑时收起。 |
+| iPhone 灵动岛进度（PushWard，2026-12-22） | 电脑设置「其他」里的「手机灵动岛显示进度」：app.js 的 `pwShow`，preload 的 `pushward*` | [pushward.js](../../../desktop/src/pushward.js) 的 `create`/`check` 从 main.js `listProjects({ allRooms: true })` 的简报读每件活的 `phase`（[live-phase.js](../../../desktop/src/live-phase.js) `phaseOf`，neighborhood.js 写进每个 room），段一换、等你 / 不等你、做完时调 PushWard 的 `POST /activities` 和 `PATCH /activities/{slug}`；电脑灵动岛那张小图（room 的 `live`）也画到手机：曲线用 timeline、模块格子和章条用 gauge、其余用 steps（`figureOf`/`contentOf`），图上的数每条至多半小时、按月匀着推（`paced`）。默认关；Key 在系统钥匙串（secrets.js 的 `pushward`）；免费档同时 5 条、每月 250 次在本地守着，429 暂停到重置。说明见 [desktop-pushward.md](../../desktop-pushward.md)。 |
 | Android 扫码、WebView、后台通知 | [setup.js](../../../desktop/android/assets/setup.js)、[MainActivity.java](../../../desktop/android/src/com/superagent/app/MainActivity.java) | WebView 加载已配对的手机页。原生后台走 `inbox-on`、`inbox`，由 [InboxJob.java](../../../desktop/android/src/com/superagent/app/InboxJob.java) 的 `check` 拉取消息。[AndroidManifest.xml](../../../desktop/android/AndroidManifest.xml) 声明权限与服务。 |
 | 手势、页面过渡、共享组件 | [style.css](../../../desktop/src/mobile/style.css)、app.js 的 `setTab`、`goBoard`、`sheetIn`/`sheetOut` | 时间和曲线一律读 [motion.js](../../../desktop/src/renderer/motion.js)。手机直接使用的桌面绘图脚本要同时在 index.html 和 phone.js 的 `PAGE_FILES` 可用。`PhoneLink._serve` 按 `index.html` 顺序动态合并为 `/mobile-kit.css`、`/mobile-kit.js`（仍保留各单文件路由和 `app.js`）并按请求头协商 `br`/`gzip`。新动作核对 `_act` 返回的数据是否适合发到手机。 |
 | 首页、项目和楼层对话的背景 | 共用 [chat-surface.css](../../../desktop/src/renderer/chat-surface.css) | 背景随既有明暗主题取色，静止在视口后方，不接收点按、不改布局。减少透明度或增加对比度时改用纯色；入口在手机 index.html 与 phone.js 的 `PAGE_FILES`。 |
@@ -24,7 +26,7 @@
 
 ```sh
 cd desktop
-node --test test/phone.test.js test/phone-lite.test.js test/phone-tree.test.js test/push.test.js test/tailnet.test.js
+node --test test/phone.test.js test/phone-lite.test.js test/phone-tree.test.js test/push.test.js test/pushward.test.js test/tailnet.test.js
 node test/phone-e2e.js
 node test/phone-remote-e2e.js
 ```
