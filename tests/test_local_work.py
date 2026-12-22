@@ -913,7 +913,7 @@ class FinalLookTests(unittest.TestCase):
         self.assertEqual(self.state()['weak'], [])
 
     def test_final_reports_are_parsed_strictly(self):
-        self.assertEqual(local_work.parse_final(final('changes', [(2, '不行')], ['a', 'b']), 2), {'problems': [{'module': 1, 'text': '不行'}], 'weak': ['a', 'b']})
+        self.assertEqual(local_work.parse_final(final('changes', [(2, '不行')], ['a', 'b']), 2), {'problems': [{'module': 1, 'text': '不行'}], 'weak': ['a', 'b'], 'new_modules': []})
         for bad in ('没有标记', final('changes'), final('changes', [(3, '不行')]), final('maybe')):
             with self.assertRaises(WorkError):
                 local_work.parse_final(bad, 2)
@@ -922,7 +922,7 @@ class FinalLookTests(unittest.TestCase):
 class ParsingTests(unittest.TestCase):
     def test_reports_are_parsed_strictly(self):
         self.assertEqual(parse_result(result('a', 'b')), {'summary': 'a', 'how_to_try': 'b', 'question': None, 'parts': [], 'waiting_for': [],
-                                                       'messages': [], 'handled': [], 'contract_changes': [], 'weak': []})
+                                                       'messages': [], 'handled': [], 'contract_changes': [], 'weak': [], 'new_modules': []})
         for bad in ([{'to': 'x'}], [{'to': '../up', 'text': 'a'}], [{'to': 'x', 'text': 'a' * 301}],
                     [{'to': 'x', 'text': 'a'}] * (local_work.MAX_MESSAGES + 1), {'to': 'x', 'text': 'a'}):
             with self.assertRaisesRegex(WorkError, '消息'):

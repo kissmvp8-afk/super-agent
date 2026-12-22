@@ -217,8 +217,12 @@ class ResearchOffices {
   constructor(deps) {
     Object.assign(this, deps);
   }
+  // who would take this seat now, only to be shown (nothing recorded)
+  peek(kind, exclude = [], task = null) {
+    return selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, exclude, task });
+  }
   job(kind, exclude = [], task = null) {
-    const job = selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, exclude, task });
+    const job = this.peek(kind, exclude, task);
     // the quota view of this seat next to the real choice (quota-value.js); recorded only
     const level = job.level || 'hard', mode = ['runner', 'execution', 'coder'].includes(kind) ? 'write' : 'plan';
     try {

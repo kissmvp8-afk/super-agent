@@ -209,7 +209,7 @@ test('options come level by level: /model stage → model, /effort stage → lev
     { token: '@3F调研层', label: '3F 调研层', template: 'survey' }];
   const m0 = slash.next('model', '');
   assert.equal(m0.title, '用在哪一环');
-  assert.deepEqual(m0.items.map(x => x.value), ['全部', '规划', '精读', '写代码', '检查', '实验', '挑毛病', '写稿', '审稿', 'reset']);
+  assert.deepEqual(m0.items.map(x => x.value), ['全部', '规划', '精读', '写代码', '检查', '实验', '挑毛病', '写稿', '审稿', '看成品', 'reset']);
   assert.equal(slash.next('model', '写').items.length, 2, '写代码 and 写稿 while 写 is typed');
   assert.equal(slash.next('model', '写代码 ').title, '换成哪个模型');
   assert.deepEqual(slash.next('model', '写代码 op').items.map(x => x.value), ['opus']);

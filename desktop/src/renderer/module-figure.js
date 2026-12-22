@@ -50,7 +50,8 @@
     const did = r => '做过 ' + r.n + ' 次、做好 ' + r.good + ' 次';
     const mine = now.n ? '它在你这里' + did(now) : '它在你这里还没做过，先试试';
     const old = was.n ? '原定的 ' + from + ' ' + did(was) : '原定的 ' + from + ' 还没有记录';
-    return { text: now.n ? now.n + ' 次成 ' + now.good : '换人试试',
+    const short = r => (r.n ? ' ' + r.n + ' 次成 ' + r.good : ' 还没做过');
+    return { text: now.n ? now.n + ' 次成 ' + now.good : '换人试试', brief: '按成绩换的：它' + short(now) + '，' + from + short(was),
       words: kind + '类的活，按成绩换的：' + mine + '，' + old + (why === 'cheaper' ? '；做得差不多，更省' : '') };
   }
 

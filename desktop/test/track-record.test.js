@@ -129,6 +129,6 @@ test('the reason stays on the card only while the module is with that AI, and sa
   const outline = write => ({ modules: [{ folder: 'm', dispatch: { write, review: NEON } }] });
   const move = track.why('r', outline(SOL)).m.write;
   assert.deepEqual(track.why('r', outline(OPUS)), {});
-  assert.deepEqual(proof(move, '界面', 'Claude'), { text: '8 次成 7',
+  assert.deepEqual(proof(move, '界面', 'Claude'), { text: '8 次成 7', brief: '按成绩换的：它 8 次成 7，Claude 10 次成 2',
     words: '界面类的活，按成绩换的：它在你这里做过 8 次、做好 7 次，原定的 Claude 做过 10 次、做好 2 次' });
 });

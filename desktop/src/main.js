@@ -84,6 +84,7 @@ const answerParts = require('./renderer/answer-parts');
 const { role } = require('./roles');
 const requestSplit = require('./request-split');
 const requestScope = require('./request-scope');
+const outlineGaps = require('./outline-gaps');
 const intents = require('./assistant-intents');
 const ideaGuide = require('./idea-guide');
 const contextRules = require('./context-rules');
@@ -804,6 +805,20 @@ function whoWords(job) {
 }
 // 难度打分公式 (difficulty.js): which model of each AI writes a light, ordinary or hard module.
 const writerTiers = () => difficulty.modelTiers(agents(), providers.modelFor, settings.dispatchMode);
+// How hard a module's writer or checker thinks: what the user's own /effort changes point to for this job (model-choices.js), else the
+// default table. The outline's drums (outline-dials.js) show the same.
+const workEffortFor = (id, model, action, level) => (modelChoices && modelChoices.effortFor(action === 'review' ? 'review' : 'write', id, model))
+  || (settings.dispatchMode === 'quality' && providers.canonical(id) === 'claude' && model !== 'haiku' ? 'high' : providers.workEffort(id, model, action, level));
+// A module's AI after this request's /model, /effort and the drums, in words; null when nothing was said for it.
+function tunedWords(entry, index, side, job) {
+  const want = requestTuning.overrideFor(entry, side === 'write' ? 'code' : 'check', 'module:' + index + (side === 'write' ? '' : ':check'));
+  if (!want.provider && !want.effort) return null;
+  const now = want.provider ? { provider: want.provider, model: want.model ?? providers.modelFor(want.provider, 'normal') } : job;
+  const said = whoWords(now), effort = want.effort || workEffortFor(now.provider, now.model, side, 'normal');
+  if (!effort || !providers.workEffort(now.provider, now.model, 'review', 'hard')) return said;
+  const word = '思考强度 ' + { low: '低', medium: '中', high: '高', xhigh: '很高' }[effort];
+  return /思考强度 [^）· ]+/.test(said) ? said.replace(/思考强度 [^）· ]+/, word) : said.replace(/）$/, ' · ' + word + '）');
+}
 // Who writes a module, with the thinking level it will really be given (providers.workEffort): an ordinary one by Claude at medium.
 function writerWords(m) {
   const job = m.dispatch.write, said = whoWords(job);
@@ -811,7 +826,8 @@ function writerWords(m) {
     ? said.replace('思考强度 高', '思考强度 中') : said;
 }
 
-function dispatchWords(outline) {
+function dispatchWords(outline, request = null) {
+  const entry = tuningOf(request);
   const roleOf = (m, kind) => {
     const id = m.roles && m.roles[kind];
     const role = id && (outline.roles || []).find(r => r.id === id);
@@ -822,7 +838,7 @@ function dispatchWords(outline) {
     return role ? '，「' + role.name + '」' + (customRoles.extraStep(role) === 'act' ? '补充' : '也检查') + '（' + whoWords(m.dispatch.extra[id]) + '）' : '';
   }).join('');
   return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '：' +
-    writerWords(m) + roleOf(m, 'write') + ' 写，' + whoWords(m.dispatch.review) + roleOf(m, 'review') + ' 检查' + extras(m) +
+    (tunedWords(entry, i, 'write', m.dispatch.write) || writerWords(m)) + roleOf(m, 'write') + ' 写，' + (tunedWords(entry, i, 'review', m.dispatch.review) || whoWords(m.dispatch.review)) + roleOf(m, 'review') + ' 检查' + extras(m) +
     (m.reuse.length ? '；复用 ' + m.reuse.map(r => r.name).join('、') : '')).join('\n');
 }
 
@@ -1862,6 +1878,22 @@ function registerActions() {
     }
     return { ...state, invitation: projectStore.projects[folder]?.professional.pending === true, professionalMode: state.approval ? Boolean(state.latest?.outline.professional) : pro };
   }
+  // 大纲页的转轮 (outline-dials.js): which AI does each stage, and what turning one changes
+  const outlineDials = require('./outline-dials');
+  const dialsOf = async (state, folder, request) => {
+    if ((building.floors.floorOf(folder, request)?.template || 'build') !== 'build') return null;
+    const work = state.approval ? await callIn(folder, 'work.state', { request }) : null;
+    let plan = null;
+    try { plan = building.offices.peek('algorithm'); } catch { /* nobody can plan now: the drum has nothing to recommend */ }
+    return outlineDials.view(state, { agents: connectedAgents(), entry: tuningOf(request), work, plan: plan && { provider: plan.provider, model: plan.model ?? null },
+      tiers: settings.pinnedRoles.write ? {} : writerTiers(), effortOf: workEffortFor, table: modelChoices?.table(),
+      presetOf: id => (providers.MODELS[id] ? providers.modelFor(id, 'normal') : null) });
+  };
+  const editFrom = (folder, request, outline, version) => callIn(folder, 'outline.edit', { request, outline: withRoleCopies(outline), version,
+    difficulty_limits: settings.difficultyLimits, tiers: settings.pinnedRoles.write ? {} : writerTiers() });
+  outlineDials.register({ handle, folder: () => projectInfo().folder, state: outlineFor, edit: editFrom, look: dialsOf,
+    entry: tuningOf, tune: (request, patch) => tuningStore.set(request, patch),
+    record: change => { try { modelChoices?.record(change); } catch { /* only a preference */ } } });
   handle('outline:state', async request => {
     if (typeof request !== 'string') throw new Error('refused');
     const folder = projectInfo().folder;
@@ -1871,7 +1903,7 @@ function registerActions() {
     const progress = planningProgress.snapshot(folder, request);
     const critics = [...planning.keys()].filter(k => planning.get(k).folder === folder && k.startsWith(request + '\u0000')).map(k => k.split('\u0000')[1]);
     return { ...state, running: Boolean(progress), progress, critics, planner, reviewer: plan ? critic(plan) : null,
-      agents: agentsShown(), attachments: attachments ? attachments.list(request) : [],
+      agents: agentsShown(), attachments: attachments ? attachments.list(request) : [], dials: await dialsOf(state, folder, request),
       moved: track.why(request, state.latest?.outline),
       lane: projectStore.fastLane(folder, request) ? 'fast' : 'plan' };
   });
@@ -2031,7 +2063,12 @@ function registerActions() {
               sc[role] = role === 'write' && tiers[want.provider]?.[sc.difficulty] !== undefined ? { ...want, model: tiers[want.provider][sc.difficulty] } : want;
             }
           });
-          moves = lists.scores.flatMap((sc, i) => Object.entries(sc.moves || {}).map(([role, move]) => ({ ...move, role, folder: modules[i].folder })));
+          modules.forEach((m, i) => outlineDials.follow(lists.scores[i], m, tuningOf(request), choices));   // the AI turned to for the whole stage
+          // only what is still where the records put it: the person's own choice for the stage goes first, and is not asked about
+          const still = (sc, role, job) => sc[role]?.provider === job.provider && (sc[role].model ?? null) === (job.model ?? null);
+          moves = lists.scores.flatMap((sc, i) => Object.entries(sc.moves || {}).filter(([role, move]) => still(sc, role, move.to))
+            .map(([role, move]) => ({ ...move, role, folder: modules[i].folder })));
+          if (tuningOf(request)?.follow) habits = habits.filter(h => !tuningOf(request).follow[h.role]);
           // shadow view of each module's writer, with the other modules as the work lined up after it
           const lined = lists.scores.map((sc, i) => ({ name: modules[i].name, ...(sc.write || modules[i].dispatch?.write || {}), mode: 'write' }))
             .filter(q => q.provider);
@@ -2045,7 +2082,14 @@ function registerActions() {
           : await reviewOutline(project.folder, request, usedJob, output, item.text, controller.signal, progress);
         await scoreFor(reviewed.output);
         progress.stage('store', null, kind === 'critique' ? '保存大纲点评' : undefined);
-        return callIn(project.folder,'outline.store',{request,kind,provider:usedId,...reviewed,version:ask.version,...lists});
+        const was = tuningOf(request)?.parts ? (await callIn(project.folder, 'outline.state', { request })).latest?.outline : null;
+        const saved = await callIn(project.folder,'outline.store',{request,kind,provider:usedId,...reviewed,version:ask.version,...lists});
+        // what was said for one module follows it to its new place in the rewritten outline
+        if (was && kind !== 'critique') {
+          const now = (await callIn(project.folder, 'outline.state', { request })).latest?.outline;
+          for (const patch of outlineDials.renumber(tuningOf(request), was, now)) tuningStore.set(request, patch);
+        }
+        return saved;
       };
       let stored;
       try { stored = await storeOutline(result.tail); }
@@ -2113,8 +2157,7 @@ function registerActions() {
   handle('outline:edit', async (request, outline, version) => {
     if (typeof request !== 'string' || !outline || typeof outline !== 'object') throw new Error('refused');
     const before = modelChoices ? await backendCall('outline.state', { request }).then(s => s?.latest?.outline || null).catch(() => null) : null;
-    const saved = await backendCall('outline.edit', { request, outline: withRoleCopies(outline), version,
-      difficulty_limits: settings.difficultyLimits, tiers: settings.pinnedRoles.write ? {} : writerTiers() });
+    const saved = await editFrom(projectInfo().folder, request, outline, version);
     // the person moved a module to another AI: that weighs on who gets this kind of task next time (model-choices.js)
     for (const change of require('./model-choices').outlineChanges(before, outline)) {
       try { modelChoices.record(change); } catch { /* only a preference */ }
@@ -2126,6 +2169,7 @@ function registerActions() {
   // answer it, only a real click there, so only the person at the computer can confirm. The person picks
   // how far the approval reaches (permits.js): within it, continuing asks nothing; red lines are still asked every time.
   const START_RULES = '没有前置的模块同时开工，有前置的等前置做完后自动接上；每个模块按大纲里的标准验收，由上面写的 AI 和模型来做，确认后不变。\n'
+    + '做的过程中发现大纲漏了一块，会自己补上再告诉你；明显多花额度或会改变目标时先问你。\n'
     + '它们在软件自己的工作副本里做，不直接改你的项目文件夹；全部做完后，放进你的项目文件夹前会再问你。\n'
     + '随时可以点“停下”；关掉软件时会做完当前这一步再停。';
   const SCOPE_BUTTONS = ['开工（这个项目 7 天内不再问）', '开工（这条需求做完为止）', '开工（先做 2 小时）', '先不了'];
@@ -2191,7 +2235,7 @@ function registerActions() {
     checkDispatch(state.latest.outline);   // every module handed out to a connected AI before anything is confirmed
     if (worker.busy(request)) throw new Error('这条需求正在做');
     const message = '按第 ' + state.latest.version + ' 版大纲开工？';
-    const detail = '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline) + '\n\n' + START_RULES;
+    const detail = '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(state.latest.outline, request) + '\n\n' + START_RULES;
     const permit = await decide({ folder: project.folder, message, detail, covering: permits.covering(project.folder, request) });
     if (!permit) return { approved: false };
     if (modeFor(project.folder, request) !== state.professionalMode) throw new Error('项目设置已变化，请重新看一眼大纲');
@@ -2295,7 +2339,7 @@ function registerActions() {
       const done = state ? state.modules.filter(m => m.done).length : 0;
       permit = await decide({ folder: project.folder,
         message: state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？',
-        detail: dispatchWords(approved.outline) + '\n\n' + START_RULES });
+        detail: dispatchWords(approved.outline, request) + '\n\n' + START_RULES });
       if (!permit) return { started: false };
     }
     await begin(project.folder, request, permit);
@@ -2313,13 +2357,13 @@ function registerActions() {
     const covering = permits.covering(project.folder, request);
     if (!outline.approval) {
       return { title: '按第 ' + outline.latest.version + ' 版大纲开工？', covered: Boolean(covering), requestWords: REQUEST_SCOPE_WORDS,
-        detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(outline.latest.outline) + '\n\n' + START_RULES };
+        detail: '确认后这一版大纲就定下来了，之后的开发和验收都按它来。\n\n' + dispatchWords(outline.latest.outline, request) + '\n\n' + START_RULES };
     }
     const state = await callIn(project.folder, 'work.state', { request });
     const done = state ? state.modules.filter(m => m.done).length : 0;
     return { title: state ? '继续做这条需求？（已完成 ' + done + ' / ' + state.modules.length + ' 个模块）' : '按确认的大纲开工？',
       covered: Boolean(covering) || Boolean(state && state.grant.active), requestWords: REQUEST_SCOPE_WORDS,
-      detail: dispatchWords(outline.latest.outline) + '\n\n' + START_RULES };
+      detail: dispatchWords(outline.latest.outline, request) + '\n\n' + START_RULES };
   }
 
   // The phone's start: the scope the person picked on the phone after reading the same words (or the approval that covers it).
@@ -2787,6 +2831,7 @@ function registerActions() {
     const project = folder ? { folder } : projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     const state = await callIn(project.folder, 'work.state', { request });
+    if (worker.busy(request)) worker.wake();   // its loop may be resting on a question about a proposed module
     if (!state || !project || worker.busy(request) || state.finished) return state;
     if (state.grant.active) worker.begin(project.folder, request);
     else {
@@ -4980,10 +5025,11 @@ async function saveAccepted(request, folder) {
       if (!m.done || !m.commit || localLibrary.find(request, m.index)) continue;
       // a module with its own folder: its files from the copy of the project to its last version (only its folder is kept); an older
       // module without one: what changed since the module before it (modules were done one after another then)
-      const from = outline.modules[m.index].folder || m.index === 0 ? (ws.base().first || ws.base().commit) : state.modules[m.index - 1].commit;
+      const planned = outline.modules[m.index] || m;   // a module added during the work (outline-gaps.js) is only in the work state
+      const from = planned.folder || m.index === 0 ? (ws.base().first || ws.base().commit) : state.modules[m.index - 1].commit;
       if (!from) continue;
       try {
-        localLibrary.save(await library.packageFromModule(ws, from, m.commit, outline.modules[m.index]), { request, module: m.index });
+        localLibrary.save(await library.packageFromModule(ws, from, m.commit, planned), { request, module: m.index });
       } catch { /* a module with no files of its own is simply not kept */ }
     }
   } catch { /* the library is a convenience: never let it stop the work */ }
@@ -5063,6 +5109,46 @@ function holdClose(event) {
 
 // The person picks a new scope when an approval ran out mid-work (registerActions' askScope, reached through this hook).
 let askAgainScope = async () => null;
+
+// 自己补漏掉的模块 (outline-gaps.js): what to do with a module an AI found missing in the outline while working. Something that is really
+// another piece of work goes on the 范围外 card; one that costs clearly more or changes the goal is asked about; the rest is added
+// with the recommended models and said in the project chat.
+async function missingModule({ request, folder, proposal }) {
+  const { module, why, planned, goal, by } = proposal;
+  const item = await requireBackend().request('request.get', { folder, request }).catch(() => null);
+  const title = String(item?.text || '这条需求').split(/\r?\n/)[0];
+  const say = text => {
+    if (projectStore?.appendMessage(folder, { role: 'coordinator', kind: 'module-added', requestId: request, text })) send('coordinator:changed', { folder });
+    tellPhone('work', request);
+  };
+  const scope = await requestScope.checkScope(module.name + '：' + module.what + '（' + why + '）', { title, goal, modules: planned }, async prompt => {
+    const answer = await quickAnswer(prompt, { folder, purpose: path.basename(folder) + ' · 判断漏掉的模块是不是这条需求的事', timeout: 60000 });
+    return answer === null ? 'unsure' : answer;
+  });
+  if (scope === 'out') {
+    return { accept: false, reason: '它是另一件事，已经列给用户另外决定',
+      told: () => worker.onOutOfScope({ request, folder, name: by?.name || '', items: [module.name + '：' + module.what] }) };
+  }
+  const level = outlineGaps.levelOf(proposal.points, settings.difficultyLimits);
+  const pinned = Object.fromEntries(['write', 'review'].filter(r => settings.pinnedRoles[r]).map(r => [r, settings.roles[r]]));
+  const habitsKept = modelChoices && { steer: (role, sort, ...rest) => {   // not a habit the person agreed to leave (track-record.js)
+    const want = modelChoices.steer(role, sort, ...rest);
+    return want && leftHabit(role, sort, want.provider) ? null : want;
+  } };
+  const { kind, ...dispatch } = outlineGaps.assign(module, { agents: agents(), level, tiers: writerTiers(), modelFor: providers.modelFor,
+    feasible: job => feasibleJob(job), ranking: providers.RANKING, roles: pinned, cells: scorecard?.cells, mode: settings.dispatchMode,
+    quotas: liveQuota.forRouting(quota.LIVE), choices: habitsKept, fallback: by?.dispatch || planned[0].dispatch });
+  const words = { title, module, why, who: whoWords(dispatch.write) + ' 写，' + whoWords(dispatch.review) + ' 检查' };
+  const yes = asked => ({ accept: true, dispatch: { write: dispatch.write, review: dispatch.review }, difficulty: level, kind, told: () => say(outlineGaps.addedText({ ...words, asked })) });
+  const more = outlineGaps.costly({ planned, level, dispatch });
+  if (!more && !proposal.changes_goal) return yes(false);
+  return { ask: async () => {
+    const { response } = await askDialog.showMessageBox(window, { type: 'question', defaultId: 0, cancelId: 1, noLink: true,
+      ...outlineGaps.askCard({ ...words, changesGoal: proposal.changes_goal, costs: more }) });
+    if (response === 0) return yes(true);
+    return !window || window.isDestroyed() ? null : { accept: false, reason: '用户决定不加' };
+  } };
+}
 
 // Requests that were running under a "until finished" or project approval when the app was closed go on by themselves.
 function resumeWork() {
@@ -5755,9 +5841,16 @@ app.whenReady().then(async () => {
       feasible: job => feasibleJob(job, 'write'),
       mode: settings.dispatchMode,
     }),
-    // the thinking level: what the user's own /effort changes point to for this job (model-choices.js), else the default table
-    workEffort: (id, model, action, level) => (modelChoices && modelChoices.effortFor(action === 'review' ? 'review' : 'write', id, model))
-      || (settings.dispatchMode === 'quality' && providers.canonical(id) === 'claude' && model !== 'haiku' ? 'high' : providers.workEffort(id, model, action, level)),
+    workEffort: workEffortFor,
+    // the AI the person named for this module's step (the outline's drums after the start, /model 模块2): known before the step begins,
+    // so the work is recorded under the AI that really did it and its checker is another one
+    named: ({ request, module, action }) => {
+      const want = requestTuning.overrideFor(tuningOf(request), action === 'review' ? 'check' : 'code', 'module:' + module + (action === 'review' ? ':check' : ''));
+      if (!want.provider) return null;
+      const id = providers.canonical(want.provider);
+      if (!(settings.available || []).includes(id) || coolingDown(id)) return null;
+      return { provider: id, model: want.model ?? (providers.MODELS[id] ? providers.modelFor(id, 'normal') : null) };
+    },
     extraRunningProviders: () => swarmRouter.activeProviders(),
     // Every module step: the model and thinking level from its difficulty and task type (providers.levelForTask / effortForTask).
     // Only a /swarm request is also spread over other AIs when the planned one is busy or low (2026-12-16, the user).
@@ -5829,6 +5922,7 @@ app.whenReady().then(async () => {
         { maxCard: requestScope.MAX_CARD, cardText: requestScope.cardText });
       if (card) send('coordinator:changed', { folder });
     },
+    onNewModule: missingModule,   // 大纲漏了的模块：自己补上，说一声；明显多花或改变目标时先问（outline-gaps.js）
     onModuleVerified: async ({ request, folder, module: idx }) => {
       if (!folder) return;
       const st = await requireBackend().request('work.state', { folder, request }).catch(() => null);
