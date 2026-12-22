@@ -367,8 +367,10 @@
     }
     return how;
   }
+  window.addEventListener('isle-share-open', () => { closeAttention(); closeIsleAsk(); });
   function openIsleAsk(c, { brief = false } = {}) {
     closeAttention();
+    window.ShareIsle?.fold();
     isleAsk = c.id;
     const box = $('isle-ask'), it = district.items.find(x => x.id === c.id);
     box.replaceChildren(window.Isle.askCard(c, { live: c.kind === 'choose' ? liveOf(c.request) : null,
@@ -394,7 +396,7 @@
   // (the home deck, the chat room), so the capsule only says it.
   function isleNews(it) {
     const c = isleCard(it.id), inView = atHome || it.project === projectsCache.find(p => p.folder === state.project?.folder)?.cityId;
-    if (c && !inView && document.hasFocus() && !isleAsk && ui.attentionPop.hidden) { openIsleAsk(c, { brief: true }); return; }
+    if (c && !inView && document.hasFocus() && !isleAsk && !window.ShareIsle?.isOpen() && ui.attentionPop.hidden) { openIsleAsk(c, { brief: true }); return; }
     window.Isle.flash($('isle'), [it.projectName, it.label].filter(Boolean).join(' · '),
       () => { if (isleCard(it.id)) openIsleAsk(isleCard(it.id)); else { markSeen([it.id]); openAttention(it); } });
   }
@@ -402,6 +404,10 @@
   const deskOn = $('desk-isle-on');
   api.isleDeskOn?.().then(on => { deskOn.checked = on !== false; }).catch(() => {});
   deskOn?.addEventListener('change', async () => { try { deskOn.checked = await api.isleDeskOn(deskOn.checked); } catch (error) { showToast(plainError(error)); } });
+  const shareAuto = $('share-auto-on');
+  api.shareAuto?.().then(on => { shareAuto.checked = on === true; }).catch(() => {});
+  api.onShareAuto?.(on => { shareAuto.checked = on === true; });
+  shareAuto?.addEventListener('change', async () => { const on = shareAuto.checked; try { shareAuto.checked = await api.shareAuto(on); } catch (error) { shareAuto.checked = !on; showToast(plainError(error)); } });
   api.onPhonePaired?.(name => showToast({ text: `${name} 连上了`, tone: 'ok' }));
   let deskSig = '';
   const deskLater = new Set();
@@ -8988,7 +8994,6 @@
 
   }
 
-  api.onShareNews?.(text => showToast(text));
   if (api.onCoordinatorChanged) {
     api.onCoordinatorChanged((message) => {
       if (message?.folder && state.project?.folder && message.folder !== state.project.folder) return;

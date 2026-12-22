@@ -1138,7 +1138,9 @@ function createShareOffers() {
       if (item.kind === 'module') localLibrary.markShared(item.key, url);
       else if (item.kind === 'lesson') publicShares.mark(url, lessonKey(item.folder, item.key));
     },
-    say: text => send('share:news', text),
+    auto: () => settings.autoShare,
+    setAuto: on => { settings.setAutoShare(on); send('share:auto-changed', settings.autoShare); },
+    say: news => send('share:news', news),
   });
   offers.heard = heard;
   offers.canSend = offers.s.canSend;
@@ -1164,8 +1166,8 @@ function noteFinished(payload) {
 
 // What became of the shares since the last look. Taken in: one line. Not something the app can put right by itself: a card.
 function tellShares({ merged, closed, stuck }) {
-  if (merged.length) send('share:news', '愚公收录了你的 ' + merged.length + ' 件分享');
-  else if (closed.length) send('share:news', '有 ' + closed.length + ' 件分享没有被愚公收录');
+  if (merged.length) send('share:news', { text: '愚公收录了你的 ' + merged.length + ' 件分享', tone: 'ok', party: true, url: merged[0].url });
+  else if (closed.length) send('share:news', { text: '有 ' + closed.length + ' 件分享没有被愚公收录', tone: 'warn', url: closed[0].url });
   for (const record of stuck) {
     askDialog.showMessageBox(window, { type: 'info', buttons: ['打开看看', '知道了'], defaultId: 1, cancelId: 1, noLink: true,
       message: '愚公没有收下「' + (record.item.topic || record.item.title) + '」，软件补不了', detail: record.message })
@@ -1204,7 +1206,15 @@ function registerActions() {
     setTimeout(() => shareOffers?.resume().catch(() => {}), 4000).unref?.();   // a share card nobody answered before the app closed
     return chatAsk.ready(window && !window.isDestroyed() ? window.webContents.id : null);
   });
-  handle('ask:answer', async (id, index, picked) => chatAsk.answer(id, index, 'page', picked));
+  handle('ask:answer', async (id, index, picked, always) => chatAsk.answer(id, index, 'page', picked, always));
+  // 以后默认分享: read, or switched in 设置 → 其他; turning it on takes a real click, like the card it stands in for
+  handle('share:auto', async on => {
+    if (typeof on === 'boolean') {
+      if (on && !chatAsk.touched()) throw new Error('请直接点开关');
+      settings.setAutoShare(on);
+    }
+    return settings.autoShare;
+  });
   handle('budget:set', async value => { budget.setLimit(value); return budget.view(); });
   handle('budget:answer', async (id, allow, version) => {
     if (typeof allow !== 'boolean') throw new Error('refused');
@@ -2344,7 +2354,7 @@ function registerActions() {
     attentionSeen,
     // 对话框里的权限请求 (chat-ask.js): the phone sees the same cards; red lines stay for the computer
     asks: () => chatAsk.list(),
-    answerAsk: (id, index, picked) => chatAsk.answer(id, index, 'phone', picked),
+    answerAsk: (id, index, picked, always) => chatAsk.answer(id, index, 'phone', picked, always),
     machineViews:()=>building.machineViews(),
     officeAction:(name,body,folder)=>building.actions[name](folder,body),
     researchPivot,

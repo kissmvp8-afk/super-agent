@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   onDiagnosticsNotice: cb => ipcRenderer.on('diagnostics:notice', (_event, notice) => cb(notice)),
   // 对话框里的权限请求 (chat-ask.js): what is waiting for the person's answer, and the answer (only after a real click there)
   askReady: () => ipcRenderer.invoke('ask:ready'),
-  askAnswer: (id, index, picked = null) => ipcRenderer.invoke('ask:answer', String(id), Number(index), Array.isArray(picked) ? picked.map(Number) : null),
+  askAnswer: (id, index, picked = null, always = false) => ipcRenderer.invoke('ask:answer', String(id), Number(index), Array.isArray(picked) ? picked.map(Number) : null, always === true),
   onAsks: cb => ipcRenderer.on('ask:changed', (_event, items) => cb(items)),
   openBrowser: () => ipcRenderer.invoke('browser:open'),
   chooseProject: () => ipcRenderer.invoke('project:choose'),
@@ -41,7 +41,9 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   exportRole: id => ipcRenderer.invoke('roles:export', String(id)),
   // 分享到愚公 (share-offers.js): made ready first, then one card above the chat box; and what became of what was shared
   shareRole: id => ipcRenderer.invoke('roles:share', String(id)),
-  onShareNews: cb => ipcRenderer.on('share:news', (_event, text) => cb(text)),
+  onShareNews: cb => ipcRenderer.on('share:news', (_event, news) => cb(news)),
+  shareAuto: on => ipcRenderer.invoke('share:auto', on),   // 以后默认分享: read, or switched
+  onShareAuto: cb => ipcRenderer.on('share:auto-changed', (_event, on) => cb(on)),
   publicShares: () => ipcRenderer.invoke('shares:list'),
   retryShare: url => ipcRenderer.invoke('shares:retry', url),
   publicLibrary: () => ipcRenderer.invoke('library:public'),
