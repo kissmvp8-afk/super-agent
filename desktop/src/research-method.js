@@ -39,7 +39,9 @@ function hypotheses(value) {
 
 function survey(value, notes, items) {
   record(value, '调研工作笔记');
-  const brief = Object.fromEntries(Object.keys(BRIEF).filter(k => present(value[k])).map(k => [k, words(value[k])]));
+  // 真 AI 常把里程碑、风险写成列表（2026-12-22 选题关口实测）：列表按「；」连成一句，不因此退回整份判断
+  const flat = v => Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()).join('；') : v;
+  const brief = Object.fromEntries(Object.keys(BRIEF).filter(k => present(flat(value[k]))).map(k => [k, words(flat(value[k]))]));
   const sources = [...notes.map(n => ({ link: n.link, text: n.excerpt, retracted: n.retracted })),
     ...items.map(i => ({ link: i.link, text: i.report ? '' : i.abstract, retracted: i.retracted }))];
   const edges = value.evidence == null ? [] : list(value.evidence).map(item => {

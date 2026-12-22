@@ -85,8 +85,9 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
             .map(r => (r.reason ? r.reason + '：' : '') + spelled(r.text, d.paper?.evidence).slice(0, 140)),
         } : d?.field?.status === 'asked' ? {
           kind: 'field-verdict',
-          words: d.field.thin ? '一篇论文都没读到，「' + ({ worth: '值得做', pivot: '换个角度', drop: '不值得做' }[d.field.verdict] || '判断') + '」只是推测，证据不足，要继续吗' : '读完 ' + (d.field.read ?? d.field.papers ?? 0) + ' 篇最新论文，' + ({ worth: (d.field.critic?.agree === false ? '点评对方向有不同意见' : '还缺独立点评'), pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' }[d.field.verdict] || '需要你决定') + '，要继续吗',
-          text: [d.field.reason, d.field.suggestion && '新角度：' + d.field.suggestion, d.field.critic?.agree === false && '点评：' + d.field.critic.note].filter(Boolean).join(' ').slice(0, 400),
+          words: d.field.thin ? '一篇论文都没读到，「' + ({ worth: '值得做', pivot: '换个角度', drop: '不值得做' }[d.field.verdict] || '判断') + '」只是推测，证据不足，要继续吗' : '读完 ' + (d.field.read ?? d.field.papers ?? 0) + ' 篇最新论文，' + ({ worth: (d.field.critic?.agree === false ? '点评对方向有不同意见' : d.field.valueGate?.pass === false ? '选题价值评估没过' : '还缺独立点评'), pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' }[d.field.verdict] || '需要你决定') + '，要继续吗',
+          text: [d.field.reason, d.field.suggestion && '新角度：' + d.field.suggestion, d.field.critic?.agree === false && '点评：' + d.field.critic.note,
+            d.field.valueGate?.pass === false && '价值评估：' + d.field.valueGate.reasons.join('；')].filter(Boolean).join(' ').slice(0, 400),
           verdict: d.field.verdict,
           // for one card per floor when several surveys there ask at once (attention.js mergeFieldVerdicts)
           papers: d.field.read ?? d.field.papers ?? 0,
@@ -95,6 +96,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
           reason: String(d.field.reason || '').slice(0, 1200),
           suggestion: String(d.field.suggestion || '').slice(0, 1200),
           ...(d.field.critic?.agree === false && d.field.critic.note ? { criticNote: String(d.field.critic.note).slice(0, 600) } : {}),
+          ...(d.field.valueGate?.pass === false ? { valueNote: d.field.valueGate.reasons.join('；').slice(0, 800) } : {}),
         } : member ? memberReportNeed(member) : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
         const summary = done ? clause(plain(lessonText(d.handoff)), 240) : '';   // links out first, then cut at a sentence end
         timing.push({ level: f.level, template: f.template, startedAt: d?.createdAt, doneAt: d?.doneAt, done, running: working, need: Boolean(need) });

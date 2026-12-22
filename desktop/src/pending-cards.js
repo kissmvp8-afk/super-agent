@@ -116,13 +116,15 @@ function cardFor(it, raw) {
       const head = String(it.label || '').replace(/[，,]?\s*要继续吗[？?]?$/, '');
       const pivot = it.verdict === 'pivot' && suggestion;
       const n = checks(reason) + checks(suggestion);
-      const detail = (reason || suggestion || it.criticNote) ? [reason && '评估理由：' + reason, suggestion && '新角度：' + suggestion,
-        it.criticNote && '点评：' + it.criticNote].filter(Boolean).join('\n\n') : (it.text || '');
+      const detail = (reason || suggestion || it.criticNote || it.valueNote) ? [reason && '评估理由：' + reason, suggestion && '新角度：' + suggestion,
+        it.criticNote && '点评：' + it.criticNote, it.valueNote && '选题价值评估没过：' + it.valueNote].filter(Boolean).join('\n\n') : (it.text || '');
       const question = head + '。' + (pivot ? '新角度：' + gist(suggestion, 60) + '。' : '') + (n ? '（有 ' + n + ' 处数字待核对，见详情）' : '');
+      // 价值评估没过时不替你推荐继续：分低、两家分歧或可能撞车，要你判断
+      const valueFailed = Boolean(it.valueNote) && !pivot;
       return make(question, [
         opt(pivot ? '按新角度继续' : '还是继续做', pivot ? '按上面的新角度改题，接着做。' : '按原来的方向接着做。', { do: 'board', value: true }),
         opt('先不做了', '这个课题停下来，已做的留着。', { do: 'board', value: false }),
-      ], 0, reason ? gist(reason, 80) + '。' : '这是读完论文后评估给出的结论，照它走最省事。', detail);
+      ], valueFailed ? null : 0, valueFailed ? gist(it.valueNote, 80) + '。这一项要你判断，我不替你推荐。' : reason ? gist(reason, 80) + '。' : '这是读完论文后评估给出的结论，照它走最省事。', detail);
     }
     case 'review-split':
       return make('这条意见听谁的？' + (it.text ? '「' + it.text + '」' : ''), [
