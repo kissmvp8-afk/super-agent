@@ -18,6 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const providers = require('./providers');
+const codexLive = require('./codex-live');
 const { mcpArgs } = require('./browser-bridge');
 const { resolveProgram } = require('./shell-env');
 const { CLAUDE_EFFORT } = require('./model-info');
@@ -373,9 +374,62 @@ function winShellArg(arg) {
   return '"' + s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"';
 }
 
+// One chat answer from Codex, word by word (codex-live.js). null: this program did not get as far as taking the question, ask `codex exec`.
+const noAppServer = new Set();   // program files that turned out not to speak it, while the app runs
+function codexChat({ where, dir, childEnv, platform, prompt, model, effort, limit, silence, signal, onText, onStep, onExecuted, onProgress }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(where.file, codexLive.ARGS, { cwd: dir, env: { ...childEnv, PWD: dir }, shell: where.shell, windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32' });
+    const name = providers.provider('codex').name;
+    let errors = '', quiet = null, finished = false;
+    const timers = [];
+    const over = (settle, value) => {
+      if (finished) return;
+      finished = true;
+      timers.forEach(clearTimeout); clearTimeout(quiet);
+      signal?.removeEventListener('abort', abort);
+      if (child.pid) killTree(child, platform);       // it stays open for more questions; this one is answered
+      settle(value);
+    };
+    const stop = (message, aborted = false, more = {}) => over(reject, Object.assign(stoppedError(message, aborted), { provider: 'codex' }, more));
+    const abort = () => stop('已取消', true);
+    const done = () => {
+      const end = talk.end();
+      if (!talk.started) { over(resolve, null); return; }
+      if (end.over && !end.failed && end.answer.trim()) { over(resolve, end); return; }
+      const said = end.failed || errors;
+      over(reject, Object.assign(new PlannerError(said ? failureWords(name, said) : name + ' 结束了，但什么都没有交回'), { provider: 'codex' },
+        rawDetail(said) ? { detail: rawDetail(said) } : {}, MODEL_SIGNS.test(said) ? { modelUnavailable: true } : said ? {} : { noReport: true }));
+    };
+    const talk = codexLive.session({ send: line => { if (child.stdin.writable) child.stdin.write(line); }, prompt, model, effort, cwd: dir, onStep, onDone: done,
+      onText: text => { clearTimeout(quiet); try { onText(text); } catch { /* only a preview */ } } });
+    child.stdin.on('error', () => {});
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    let received = 0;
+    child.stdout.on('data', chunk => {
+      if (finished) return;
+      if ((received += chunk.length) > MAX_OUTPUT) { stop('AI 返回的内容太长了'); return; }
+      if (!talk.heard && !/^\s*(\{|$)/.test(chunk)) { over(resolve, null); return; }   // it prints words: not this protocol
+      const text = talk.push(chunk);
+      if (text) onProgress(text);
+    });
+    child.stderr.on('data', chunk => { errors = (errors + chunk).slice(-4000); });
+    child.on('error', () => over(resolve, null));
+    child.on('close', done);
+    if (onExecuted) child.once('spawn', onExecuted);
+    timers.push(setTimeout(() => { if (!talk.started) over(resolve, null); }, codexLive.HELLO_MS));
+    timers.push(setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止', false, { timedOut: true }), limit));
+    if (silence && silence < limit) quiet = setTimeout(() => stop('AI 太久没有回答，已停止', false, { timedOut: true }), silence);
+    if (signal?.aborted) { abort(); return; }
+    signal?.addEventListener('abort', abort, { once: true });
+    talk.start();
+  });
+}
+
 async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
   timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, effort = null, browser = null,
-  resume = null, onText = null } = {}) {
+  resume = null, onText = null, silence = null } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
   if (!spec) throw new PlannerError(mode === 'plan' ? '这一家暂时不能用来做规划，请在“AI 助手”里换一家' : mode === 'search' ? '这一家没有自带的联网搜索' : '这一家暂时不能用来写代码或检查');
@@ -430,6 +484,12 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       fs.writeFileSync(path.join(dir,'agent.yaml'), 'version: 1\nagent:\n  name: cleaner\n  system_prompt_path: ./system.md\n  tools: []\n  subagents: {}\n');
       fs.writeFileSync(path.join(dir,'system.md'), '只整理输入的文字，按要求返回结果。');
     }
+    if (live && id === 'codex' && mode === 'plan' && !resume && !noAppServer.has(where.file)) {
+      const said = await codexChat({ where, dir, childEnv, platform, prompt: finalPrompt, model, effort: sentEffort.sent, limit, silence, signal, onText, onStep, onExecuted, onProgress });
+      if (said) return { output: said.answer, tail: said.answer.slice(-SEND_TAIL), model: modelWithEffort(id, model, effort) ?? null, effort: sentEffort,
+        tokens: said.tokens, promptChars: finalPrompt.length, session: null, resumed: false };
+      noAppServer.add(where.file);
+    }
     return await new Promise((resolvePromise, reject) => {
       // Its own process group (Unix), so stopping it also stops whatever it started (a test run, a dev server).
       // PWD follows the folder the program runs in (2026-12-01: OpenCode finds -f files and its project through $PWD, not the real working
@@ -441,15 +501,18 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       let received = 0;    // what the program printed, before turning Claude's events back into text
       let errors = '';     // the end of what it said on stderr: why it failed, when it says so
       let errorsHead = ''; // the start of it: a program that cannot start says why first
-      const stream = id === 'claude' ? claudeStream(onStep, live ? onText : null) : null;
+      const stream = id === 'claude' ? claudeStream(onStep, live ? t => speak(t) : null) : null;
       let finished = false;
       const timer = setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止', false, { timedOut: true }), limit);
+      // silence: a chat answer that has not begun by then is given up on, one that is being written may take its whole time
+      let quiet = silence && silence < limit ? setTimeout(() => stop('AI 太久没有回答，已停止', false, { timedOut: true }), silence) : null;
+      const speak = text => { clearTimeout(quiet); quiet = null; onText(text); };
       const abort = () => stop('已取消', true);
       signal?.addEventListener('abort', abort, { once: true });
       function finish() {
         if (finished) return false;
         finished = true;
-        clearTimeout(timer);
+        clearTimeout(timer); clearTimeout(quiet);
         signal?.removeEventListener('abort', abort);
         return true;
       }
@@ -467,7 +530,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
         const text = stream ? stream.push(chunk) : chunk;
         output += text;
         if (text) onProgress(text);
-        if (live && !stream && text) try { onText(text); } catch { /* only a preview */ }
+        if (live && !stream && text) try { speak(text); } catch { /* only a preview */ }
       });
       child.stderr.on('data', chunk => {
         if (finished) return;

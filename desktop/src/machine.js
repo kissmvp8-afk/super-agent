@@ -174,7 +174,7 @@ function readLabels(raw, metrics) {
   return Object.keys(out).length ? out : null;
 }
 
-// The metrics file the evaluation script writes: {"metrics": {key: number}, "curves": {name: [[step, value], ...]}}. Anything else
+// The metrics file the evaluation script writes: {"metrics": {key: number}, "curves": {name: [[step, value, optionalUnixMs], ...]}}. Anything else
 // in it is dropped; numbers only.
 function readMetrics(text) {
   let raw;
@@ -185,11 +185,15 @@ function readMetrics(text) {
   for (const [k, v] of Object.entries(raw.metrics && typeof raw.metrics === 'object' ? raw.metrics : {}).slice(0, 60)) {
     if (key(k) && typeof v === 'number' && Number.isFinite(v)) metrics[k] = v;
   }
-  const curves = {};
+  const curves = {}, curveTimes = {};
   for (const [k, v] of Object.entries(raw.curves && typeof raw.curves === 'object' ? raw.curves : {}).slice(0, 12)) {
     if (!key(k) || !Array.isArray(v)) continue;
-    const points = v.filter(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])).map(p => [p[0], p[1]]);
-    if (points.length) curves[k] = thin(points);
+    const points = thin(v.filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
+    if (!points.length) continue;
+    // Preserve the two-number scientific series used by evidence checks and paper figures.
+    curves[k] = points.map(([x, y]) => [x, y]);
+    const times = points.map(([, , at]) => Number.isSafeInteger(at) && at >= 1e12 && at < 1e13 ? at : null);
+    if (times.some(Boolean)) curveTimes[k] = times;
   }
   const replicates = {};
   const samples = raw.replicates ?? raw.samples ?? raw.trials;
@@ -287,7 +291,7 @@ function readMetrics(text) {
   for (const k of Object.keys(metrics)) if (!named[k]) { const label = require('./metric-names').readableName(k); if (label) named[k] = { label }; }
   const labels = Object.keys(named).length ? named : null;
   const precision = Object.fromEntries(Object.keys(metrics).filter(k => Number.isFinite(raw.precision?.[k]) && raw.precision[k] > 0).map(k => [k,raw.precision[k]]));
-  return { metrics, curves, seed, ...assets, ...(settings ? { settings } : {}), ...(labels ? { labels } : {}),
+  return { metrics, curves, ...(Object.keys(curveTimes).length ? { curveTimes } : {}), seed, ...assets, ...(settings ? { settings } : {}), ...(labels ? { labels } : {}),
     ...(Object.hasOwn(raw, 'controls') ? { controls: raw.controls } : {}),
     ...(Object.keys(replicates).length ? { replicates } : {}), ...(seedRuns.length > 1 ? { seedRuns } : {}),
     ...(seedsDeclared.length > 1 ? { seedsDeclared } : {}),

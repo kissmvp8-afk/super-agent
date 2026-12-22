@@ -644,13 +644,17 @@
         poly.setAttribute('fill', 'none');
         poly.setAttribute('stroke', 'currentColor');
         poly.setAttribute('stroke-width', '1.8');
-        poly.setAttribute('points', pts.map(([x, y]) => {
-          const px = 4 + ((x - minX) / (maxX - minX || 1)) * 312;
-          const py = 58 - ((y - minY) / (maxY - minY || 1)) * 50;
-          return px.toFixed(1) + ',' + py.toFixed(1);
-        }).join(' '));
+        const samples = pts.map(([x, y, at]) => ({
+          id: x, x: 4 + ((x - minX) / (maxX - minX || 1)) * 312,
+          dots: [{ y: 58 - ((y - minY) / (maxY - minY || 1)) * 50 }],
+          at, label: '第 ' + x + ' 步' + (at ? ' · 收到日志' : ''), detail: name + ' ' + Number(y.toPrecision(8)),
+        }));
+        poly.setAttribute('points', samples.map(p => p.x.toFixed(1) + ',' + p.dots[0].y.toFixed(1)).join(' '));
         svg.append(poly);
         card.append(el('div', 'note', name + '（最低 ' + num(minY) + ' · 最高 ' + num(maxY) + '）'), svg);
+        window.ResearchCharts.cursor(card, svg, samples, {
+          key: JSON.stringify([request, 'live', r.n, name]), title: name, top: 4, bottom: 60,
+        });
       }
       if (live.alert) {
         const warn = el('div', 'rs-live-alert');
@@ -708,7 +712,7 @@
 
     // Every line of the training log renders the page again; the charts are only rebuilt when their own data changed.
     function chartsPanel() {
-      const data = JSON.stringify([request, v.roadmap.thresholds, v.cycles, v.curveLabels, v.rounds.map(r => [r.n, r.title, r.verdict, r.data?.curves])]);
+      const data = JSON.stringify([request, v.roadmap.thresholds, v.cycles, v.curveLabels, v.rounds.map(r => [r.n, r.title, r.endedAt, r.verdict, r.data?.curves, r.data?.curveTimes])]);
       if (shownCharts?.data === data) return shownCharts.node;
       const node = window.ResearchCharts.panel(v.roadmap.thresholds, v.rounds, v.cycles, v.curveLabels, request);
       node?.querySelectorAll('.rs-chart').forEach((card, idx) => {
@@ -727,6 +731,7 @@
     }
 
     function render() {
+      if (window.ResearchCharts.afterDrag(root, render)) return;
       if (!v) { root.replaceChildren(el('p', 'muted', '正在读取……')); return; }
       const parts = [];
       const head = el('div', 'outline-head');

@@ -11,6 +11,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const designChat = require('./design-chat');
+const answerParts = require('./renderer/answer-parts');
 
 const MAX_BRIEF_CHARS = 16000;
 const MAX_MEMORY_LINES = 200;
@@ -422,6 +423,8 @@ class ProjectStore {
       ...(Array.isArray(entry.tuningApplied) && entry.tuningApplied.length ? { tuningApplied: entry.tuningApplied } : {}),
       ...(typeof entry.memoryOffer === 'string' && clean(entry.memoryOffer, 200) ? { memoryOffer: clean(entry.memoryOffer, 200) } : {}),
       ...(entry.role === 'coordinator' ? (c => c ? { choice: c } : {})(require('./coordinator-choice').clean(entry.choice)) : {}),
+      ...(entry.role === 'coordinator' ? answerParts.keep(entry.body) || {} : {}),
+      ...(entry.role === 'coordinator' && Array.isArray(entry.guessed) && entry.guessed.length ? { guessed: entry.guessed.filter(Number.isInteger).slice(0, 20) } : {}),
       ...(entry.dedupeKey ? { dedupeKey: clean(entry.dedupeKey, 120) } : {}),
       ...(cleanLinks(entry.links).length ? { links: cleanLinks(entry.links) } : {}),
       ...(Array.isArray(entry.covers) && entry.covers.length ? { covers: entry.covers.slice(0, 30).map(k => clean(String(k), 120)) } : {}),

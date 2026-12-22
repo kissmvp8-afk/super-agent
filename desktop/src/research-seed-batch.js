@@ -41,7 +41,7 @@ function merge(results) {
     if (values.length === seedRuns.length) metrics[k] = values.reduce((a, b) => a + b, 0) / values.length;
   }
   const first = results[0].data;
-  const keep = ['curves', 'settings', 'labels', 'precision', 'mode', 'checkpoint', 'config', 'controls', 'splits'];
+  const keep = ['curves', 'curveTimes', 'settings', 'labels', 'precision', 'mode', 'checkpoint', 'config', 'controls', 'splits'];
   return { ...Object.fromEntries(keep.filter(k => first[k] !== undefined).map(k => [k, first[k]])), curves: first.curves || {},
     metrics, seed: seedRuns[0]?.seed ?? null, ...(seedRuns.length > 1 ? { seedRuns } : {}) };
 }

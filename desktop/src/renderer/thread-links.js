@@ -81,7 +81,15 @@
     return n;
   }
 
-  const api = { titleOf, segments, listHtml, pillHtml, textHtml, listNode, textNode, WORDS };
+  // the same pills inside words already on the page (answer-view.js): only the plain runs, the bold ones stay as they are
+  function pillsIn(node, requests, onOpen) {
+    for (const run of node.querySelectorAll(':scope > span')) {
+      if (!run.textContent.includes('「') || !segments(run.textContent, requests).some(s => s.id)) continue;
+      run.replaceChildren(wire(fromHtml(textHtml(run.textContent, requests)), onOpen));
+    }
+  }
+
+  const api = { pillsIn, titleOf, segments, listHtml, pillHtml, textHtml, listNode, textNode, WORDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.ThreadLinks = api;
 })();

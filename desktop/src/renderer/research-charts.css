@@ -195,3 +195,19 @@
 .rs-pivot .rs-actions button, .rs-review .rs-actions button { width: auto; min-height: 40px; padding: 7px 16px; font-size: var(--fs-s); border-radius: 999px; flex: 0 1 auto; }
 .rs-pivot .rs-actions .link { background: transparent; border: 0; color: var(--muted); }
 .rs-review .rs-actions button { border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+
+.rs-scrub { touch-action: pan-y; cursor: ew-resize; user-select: none; }
+.rs-scrub:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rs-plot.is-zooming .rs-scrub { cursor: crosshair; }
+.rs-plot .at-latest .rs-marker { display: none; }   /* the glowing tip is already there */
+.rs-marker { pointer-events: none; fill: var(--accent); }
+.rs-marker line { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 4 2; vector-effect: non-scaling-stroke; }
+.rs-marker circle { stroke: var(--panel); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.rs-marker text { fill: var(--accent-text); font: 600 var(--fs-xs) var(--font-mono); }
+.rs-readout { display: flex; gap: 4px 10px; align-items: center; flex-wrap: wrap; font-size: var(--fs-xs);
+  line-height: 1.55; font-variant-numeric: tabular-nums; color: var(--ink-soft); margin-top: 6px; }
+.rs-reading { flex: 1 1 9rem; overflow-wrap: anywhere; }
+.rs-reading b { color: var(--accent); }
+.rs-readout button.link { padding: 3px 0; font-size: var(--fs-xs); }
+.rep-card .rs-readout { margin: 2px 15px; }
+.rep-viz .rep-goal { pointer-events: none; }

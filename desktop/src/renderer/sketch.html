@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <!-- AI 现画的图在这里跑（answer-blocks.js 的 sketch）。沙箱框 + 这条规则：不能联网、不能加载任何外面的东西；它也没有软件的接口 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>sketch</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: transparent; overflow: hidden; }
+    body { color: var(--text); font: 14px/1.6 var(--font-sans, sans-serif); font-variant-numeric: tabular-nums; }
+    #root { display: flow-root; }
+    svg, canvas { max-width: 100%; }
+    svg text { fill: var(--text); font-family: inherit; }
+    button { font: inherit; color: inherit; border: 0; border-radius: 99px; padding: 5px 16px; background: var(--soft); cursor: pointer; transition: scale .18s, background .18s; }
+    button:hover { background: color-mix(in srgb, var(--accent) 14%, var(--soft)); } button:active { scale: .96; }
+    input[type=range] { accent-color: var(--accent); vertical-align: middle; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  </style>
+</head>
+<body><div id="root"></div>
+<script>
+  'use strict';
+  (() => {
+    const root = document.getElementById('root'), page = parent;
+    let ran = false;
+    for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) delete window[k];   // the policy above does not cover these
+    addEventListener('message', e => {
+      if (e.source !== page || !e.data) return;
+      const { look, html, run, calm } = e.data;
+      for (const k in look || {}) document.documentElement.style.setProperty(k, look[k]);
+      if (typeof html !== 'string' || ran) return;
+      root.dataset.calm = calm ? '1' : '';
+      // still being written: show what is there, without the half-written tag at the end; scripts do not run from innerHTML
+      root.innerHTML = run ? html : html.replace(/<script[\s\S]*$/i, '').replace(/<[^>]*$/, '');
+      if (!run) return;
+      ran = true;
+      for (const old of root.querySelectorAll('script')) { const s = document.createElement('script'); s.textContent = '{' + old.textContent + '\n}'; old.replaceWith(s); }
+      page.postMessage({ ran: true }, '*');
+    });
+    addEventListener('error', () => page.postMessage({ failed: true }, '*'));
+    new ResizeObserver(() => page.postMessage({ height: root.getBoundingClientRect().height }, '*')).observe(root);
+    page.postMessage({ ready: true }, '*');
+  })();
+</script>
+</body>
+</html>

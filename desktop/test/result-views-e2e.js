@@ -57,11 +57,20 @@ async function main() {
     await curve.locator('.rs-smooth-range').fill('60');
     await curve.getByRole('button', { name: '线性' }).click();
     await curve.locator('.rs-key').first().click();
-    const y = plot.y + plot.height / 2;
-    await page.mouse.move(plot.x + plot.width * 0.2, y);
-    await page.mouse.down();
-    await page.mouse.move(plot.x + plot.width * 0.5, y, { steps: 3 });
-    await page.mouse.up();
+    const drag = async (from, to) => {
+      const box = await curve.locator('svg').boundingBox(), y = box.y + box.height / 2;
+      await page.mouse.move(box.x + box.width * from, y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * to, y, { steps: 3 });
+      await page.mouse.up();
+    };
+    // a plain drag moves the time cursor (measured values, not the smoothed ones); with 框选放大 on it picks a range
+    await drag(0.6, 0.2);
+    assert.match(await curve.locator('.rs-reading').innerText(), /^第 \d{2} 步/);
+    assert.equal(await curve.getByRole('button', { name: '还原缩放' }).isVisible(), false);
+    await curve.getByRole('button', { name: '框选放大' }).click();
+    await drag(0.2, 0.5);
+    assert.equal(await curve.getByRole('button', { name: '框选放大' }).getAttribute('aria-pressed'), 'false');
     const kept = async () => {
       assert.equal(await curve.locator('.rs-smooth-range').inputValue(), '60');
       assert.equal(await curve.getByRole('button', { name: '对数' }).getAttribute('aria-pressed'), 'true');
@@ -106,7 +115,7 @@ async function main() {
       window.DesignWall.draw(document.querySelector('section'), { folder: '/x', api: { designImage: async () => png } },
         [{ id: 'd1', name: '海报', versions: [{ n: 1, at: 0, options: [{ key: 'A', image: 'i', w: 800, h: 500 }] }], pins: [] }]);
     });
-    await page.getByRole('button', { name: '放大' }).click();
+    await page.getByRole('button', { name: '放大', exact: true }).click();
     assert.equal(await page.locator('.dw-lightbox').count(), 1);
     assert.equal(await page.locator('.dw-pin-editor').count(), 0);
     await page.locator('.dw-lightbox').getByRole('button', { name: '关闭' }).click();

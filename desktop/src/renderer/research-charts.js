@@ -1,13 +1,14 @@
-// Identical read-only plots on the desktop and the paired phone.
+// Experiment plots and the shared time cursor used by the stage and chat.
 // Rebuilt with a Fritsch-Carlson monotone cubic spline streaming engine:
 // real path-length rAF growth, live glowing tip, live numeric ticker, EMA smoothing,
-// linear/log Y axis, brush-to-zoom, replay, rich crosshair with deltas, and legend spotlight.
+// linear/log Y axis, a zoom button (then drag over a range), replay, rich crosshair with deltas, and legend spotlight.
 (() => {
   const SVG = 'http://www.w3.org/2000/svg';
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const svg = (tag, attrs = {}) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
   const num = n => (typeof n !== 'number' || !Number.isFinite(n) ? '—' : Math.abs(n) >= 1000 ? String(Math.round(n)) : String(Number(n.toPrecision(4))));
   const fmtSigned = n => (typeof n !== 'number' || !Number.isFinite(n) ? '—' : (n > 0 ? '+' : '') + num(n));
+  const readingOf = n => String(Number(n.toPrecision(8)));
   const op = o => (o === '<=' ? '≤' : '≥');
 
   let gradSeq = 0;
@@ -253,14 +254,130 @@
     return fmtSigned(d) + pct;
   }
 
-  // Attach horizontal brush-to-zoom on an SVG plot area.
-  function bindBrush(s, brushRect, { L, W, R, T, H, B, xToData, onZoom, onReset }) {
+  // Snap to retained observations. A missing sample is never estimated from adjacent points.
+  const pinned = new Map();
+  // A log poll/room update must not replace the element that owns pointer capture.
+  function afterDrag(root, refresh) {
+    const active = root?.querySelector('.scrubbing, .an-ctl input:active, .rs-smooth input:active');
+    if (!active) return false;
+    if (!active.pendingRefresh) {
+      const release = () => {
+        window.removeEventListener('pointerup', release, true);
+        window.removeEventListener('pointercancel', release, true);
+        window.removeEventListener('blur', release);
+        requestAnimationFrame(() => {
+          const run = active.pendingRefresh;
+          delete active.pendingRefresh;
+          if (active.isConnected) run();
+        });
+      };
+      window.addEventListener('pointerup', release, true);
+      window.addEventListener('pointercancel', release, true);
+      window.addEventListener('blur', release);
+    }
+    active.pendingRefresh = refresh;
+    return true;
+  }
+  function timestamp(at) {
+    if (!Number.isFinite(at) || at <= 0 || at > 8640000000000000) return '';
+    const d = new Date(at), two = n => String(n).padStart(2, '0');
+    return two(d.getMonth() + 1) + '/' + two(d.getDate()) + ' ' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(two).join(':');
+  }
+  function cursor(box, plot, samples, { key, title, top, bottom, badge, onSelect, onAsk }) {
+    if (!samples.length) return;
+    const last = samples.length - 1;
+    const nearest = (v, field) => samples.reduce((best, p, i) => Math.abs(p[field] - v) < Math.abs(samples[best][field] - v) ? i : best, 0);
+    let index = pinned.has(key) ? nearest(pinned.get(key), 'id') : last;
+    const mark = svg('g', { class: 'rs-marker', 'aria-hidden': true });
+    const line = svg('line', { y1: top, y2: bottom });
+    const handle = svg('circle', { cy: bottom, r: 4 });
+    const dots = svg('g');
+    mark.append(line, handle, dots);
+    const pill = svg('rect', { width: 90, height: 24, rx: 12, y: top - 24 });
+    const time = svg('text', { 'text-anchor': 'middle', y: top - 8 });
+    if (badge) mark.append(pill, time);
+    plot.append(mark);
+    const bar = el('div', 'rs-readout');
+    const reading = el('span', 'rs-reading');
+    const latest = button('最新', 'link small', () => select(last, true));
+    bar.append(reading);
+    if (last) bar.append(latest);
+    if (onAsk) bar.append(button('追问这点', 'link small', () => onAsk(samples[index])));
+    box.append(bar);
+    if (last) {
+      plot.classList.add('rs-scrub');
+      plot.setAttribute('role', 'slider');
+      plot.setAttribute('tabindex', '0');
+      plot.removeAttribute('aria-hidden');
+      plot.setAttribute('aria-label', title + '，拖动或用方向键查看采样点');
+      plot.setAttribute('aria-valuemin', '0');
+      plot.setAttribute('aria-valuemax', last);
+      plot.addEventListener('keydown', e => {
+        const to = { ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1, Home: 0, End: last };
+        if (!Object.hasOwn(to, e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        select(Math.min(last, Math.max(0, to[e.key])), e.key === 'End');
+      });
+      const drag = e => {
+        if (!plot.hasPointerCapture(e.pointerId)) return;
+        const ctm = plot.getScreenCTM();
+        if (ctm) select(nearest(new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse()).x, 'x'));
+      };
+      plot.addEventListener('pointerdown', e => {
+        if (!e.isPrimary || e.button !== 0) return;
+        plot.setPointerCapture(e.pointerId);
+        plot.classList.add('scrubbing');
+        drag(e);
+      });
+      plot.addEventListener('pointermove', drag);
+      plot.addEventListener('lostpointercapture', () => plot.classList.remove('scrubbing'));
+    }
+    function select(i, follow = false) {
+      if (follow) pinned.delete(key);
+      else if (key) {
+        pinned.set(key, samples[i].id);
+        if (pinned.size > 256) pinned.delete(pinned.keys().next().value);
+      }
+      index = i;
+      paint();
+    }
+    function paint() {
+      const p = samples[index];
+      latest.disabled = index === last && !pinned.has(key);
+      plot.classList.toggle('at-latest', latest.disabled);
+      line.setAttribute('x1', p.x);
+      line.setAttribute('x2', p.x);
+      handle.setAttribute('cx', p.x);
+      dots.replaceChildren(...p.dots.map(d => svg('circle', { cx: p.x, cy: d.y, r: 4, fill: d.color || 'var(--accent)' })));
+      if (badge) {
+        const cx = Math.max(46, Math.min(p.x, plot.viewBox.baseVal.width - 46));
+        pill.setAttribute('x', cx - 45);
+        time.setAttribute('x', cx);
+        time.textContent = timestamp(p.at).slice(-8) || p.label;
+      }
+      const label = [p.label, timestamp(p.at)].filter(Boolean).join(' · ');
+      reading.replaceChildren(el('b', '', label), document.createTextNode('　' + p.detail));
+      reading.title = reading.textContent;
+      if (last) {
+        plot.setAttribute('aria-valuenow', index);
+        plot.setAttribute('aria-valuetext', reading.textContent);
+      }
+      onSelect?.(p);
+    }
+    paint();
+  }
+
+  // With 「框选放大」 pressed the next drag picks a range; any other drag moves the time cursor.
+  function bindBrush(plot, s, brushRect, { L, W, R, T, H, B, xToData, onZoom, onReset }) {
     let downX = null, curX = null;
     s.addEventListener('pointerdown', e => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || !plot.classList.contains('is-zooming')) return;
+      e.stopImmediatePropagation();
       const px = pointerX(s, e, W);
       if (px == null || px < L || px > W - R) return;
       downX = curX = px;
+      plot.classList.add('scrubbing');
       brushRect.setAttribute('x', px.toFixed(1));
       brushRect.setAttribute('y', String(T));
       brushRect.setAttribute('width', '0');
@@ -285,6 +402,7 @@
       const x1 = Math.min(downX, curX), x2 = Math.max(downX, curX);
       const dist = x2 - x1;
       downX = curX = null;
+      plot.classList.remove('scrubbing');
       brushRect.classList.remove('on');
       brushRect.setAttribute('width', '0');
       if (e?.pointerId != null) { try { s.releasePointerCapture?.(e.pointerId); } catch { /* ignore */ } }
@@ -297,7 +415,7 @@
 
   // ---- Threshold chart: rounds vs gate with smooth spline, live path growth, log scale, zoom, replay ----
   function thresholdChart(t, rounds, cycles = [], request) {
-    const allPts = rounds.filter(r => r.verdict).map(r => ({ n: r.n, title: r.title, v: (r.verdict.find(x => x.key === t.key) || {}).value }))
+    const allPts = rounds.filter(r => r.verdict).map(r => ({ n: r.n, at: r.endedAt, title: r.title, v: (r.verdict.find(x => x.key === t.key) || {}).value }))
       .filter(p => typeof p.v === 'number');
     const box = el('figure', 'rs-chart');
     const head = el('div', 'rs-chart-head');
@@ -323,15 +441,19 @@
       logBtn.setAttribute('aria-pressed', String(state.log));
       renderPlot('instant');
     }, state.log) : null;
+    const zoomBtn = makeToolBtn('框选放大', '', () => {
+      zoomBtn.setAttribute('aria-pressed', String(plot.classList.toggle('is-zooming')));
+    }, false);
     const resetBtn = makeToolBtn('还原缩放', 'is-reset', () => { state.zoom = null; resetBtn.hidden = true; renderPlot('instant'); });
     resetBtn.hidden = !state.zoom;
     toolbar.append(replayBtn);
     if (logBtn) toolbar.append(logBtn);
-    toolbar.append(resetBtn);
+    toolbar.append(zoomBtn, resetBtn);
     box.append(toolbar);
 
     const plot = el('div', 'rs-plot');
-    box.append(plot);
+    const foot = el('div');   // what the time cursor reads
+    box.append(plot, foot);
 
     function renderPlot(trigger) {
       if (cancelRef.raf) { cancelAnimationFrame(cancelRef.raf); cancelRef.raf = 0; }
@@ -447,11 +569,16 @@
       const hideTip = () => { cross.classList.remove('on'); focusDot.classList.remove('on'); tip.classList.remove('on'); };
       s.addEventListener('pointermove', showPoint);
       s.addEventListener('pointerleave', hideTip);
-      bindBrush(s, brushRect, {
+      bindBrush(plot, s, brushRect, {
         L, W, R, T, H, B, xToData,
-        onZoom: (a, b) => { state.zoom = [a, b]; resetBtn.hidden = false; renderPlot('instant'); },
+        onZoom: (a, b) => { zoomBtn.click(); state.zoom = [a, b]; resetBtn.hidden = false; renderPlot('instant'); },
         onReset: () => { if (state.zoom) { state.zoom = null; resetBtn.hidden = true; renderPlot('instant'); } },
       });
+
+      foot.replaceChildren();
+      cursor(foot, s, shown.map(p => ({ id: p.n, x: x(p.n), dots: [{ y: y(p.v) }], at: p.at,
+        label: '第 ' + p.n + ' 轮', detail: readingOf(p.v) + (t.unit ? ' ' + t.unit : '') })),
+      { key: request && JSON.stringify([request, 'threshold', t.key]), title: t.label, top: T, bottom: H - B });
 
       state.drawn = { pairs: allPairs, at: fromX === null ? n0 : state.drawn.at };
       if (mainPath) {
@@ -496,6 +623,7 @@
     const lowerBetter = op && op === '<=';
     const canLog = allSeries.every(se => se.pts.every(p => p[1] > 0));
     const latestAll = allSeries[allSeries.length - 1];
+    const measured = allSeries.map(se => new Map(se.pts.map(([step, v], i) => [step, { v, at: se.r.data.curveTimes?.[name]?.[i] }])));
     const state = keepOf(JSON.stringify([request, 'curve', name]), { smooth: 0, log: false, zoom: null, locked: null, drawn: null });
     if (!canLog) state.log = false;
     let hoverIdx = -1;
@@ -517,6 +645,9 @@
       logBtn.setAttribute('aria-pressed', String(state.log));
       renderPlot('instant');
     }, state.log) : null;
+    const zoomBtn = makeToolBtn('框选放大', '', () => {
+      zoomBtn.setAttribute('aria-pressed', String(plot.classList.toggle('is-zooming')));
+    }, false);
     const resetBtn = makeToolBtn('还原缩放', 'is-reset', () => { state.zoom = null; resetBtn.hidden = true; renderPlot('instant'); });
     resetBtn.hidden = !state.zoom;
 
@@ -535,11 +666,12 @@
 
     toolbar.append(replayBtn);
     if (logBtn) toolbar.append(logBtn);
-    toolbar.append(resetBtn, smoothWrap);
+    toolbar.append(zoomBtn, resetBtn, smoothWrap);
     box.append(toolbar);
 
     const plot = el('div', 'rs-plot');
-    box.append(plot);
+    const foot = el('div');   // what the time cursor reads
+    box.append(plot, foot);
 
     let legendItems = [];
     let applySpotlightRef = () => {};
@@ -564,7 +696,7 @@
 
       const xs = viewSeries.flatMap(vs => vs.smVis.map(p => p[0]));
       const rawYs = viewSeries.flatMap(vs => (state.smooth > 0 ? vs.rawVis : vs.smVis).map(p => tr(p[1])));
-      const x0 = Math.min(...xs), x1 = Math.max(...xs) || x0 + 1;
+      const x0 = Math.min(...xs), x1 = Math.max(...xs);
       let lo = Math.min(...rawYs), hi = Math.max(...rawYs);
       if (lo === hi) { lo -= 0.5; hi += 0.5; }
       const pad = (hi - lo) * 0.1; lo -= pad; hi += pad;
@@ -706,14 +838,27 @@
       };
       s.addEventListener('pointermove', showCurve);
       s.addEventListener('pointerleave', hideCurve);
-      bindBrush(s, brushRect, {
+      bindBrush(plot, s, brushRect, {
         L, W, R, T, H, B, xToData,
-        onZoom: (a, b) => { state.zoom = [a, b]; resetBtn.hidden = false; renderPlot('instant'); },
+        onZoom: (a, b) => { zoomBtn.click(); state.zoom = [a, b]; resetBtn.hidden = false; renderPlot('instant'); },
         onReset: () => { if (state.zoom) { state.zoom = null; resetBtn.hidden = true; renderPlot('instant'); } },
       });
 
       const lastVal = latestVS.smVis[latestVS.smVis.length - 1][1];
       const prevRoundVal = viewSeries.length >= 2 ? viewSeries[viewSeries.length - 2].smVis.slice(-1)[0][1] : latestVS.smVis[0][1];
+      // the cursor reads what was measured, also while the lines are smoothed
+      foot.replaceChildren();
+      cursor(foot, s, [...new Set(viewSeries.flatMap(vs => vs.rawVis.map(p => p[0])))].sort((a, b) => a - b).map(step => {
+        const dots = [];
+        const detail = allSeries.map((se, i) => {
+          const p = measured[i].get(step);
+          if (p) dots.push({ y: y(p.v), color: 'var(--rs-s' + (i + 1) + ')' });
+          const at = timestamp(p?.at);
+          return '第 ' + se.r.n + ' 轮 ' + (p ? readingOf(p.v) + (at ? '（' + at + '）' : '') : '—');
+        }).join(' · ');
+        return { id: step, x: x(step), dots, label: '第 ' + step + ' 步', detail };
+      }), { key: request && JSON.stringify([request, 'curve', name]), title, top: T, bottom: H - B });
+
       state.drawn = { pairs: latestAll.pts, round: latestAll.r.n, at: fromX === null ? latestVS.smVis[0][0] : state.drawn.at };
       if (mainPath) {
         readout.classList.toggle('is-live', mode !== 'static' && !isReducedMotion());
@@ -921,5 +1066,5 @@
     return card;
   }
 
-  window.ResearchCharts = { methodology, panel, thresholdChart, curveChart, cycles, review };
+  window.ResearchCharts = { cursor, afterDrag, methodology, panel, thresholdChart, curveChart, cycles, review };
 })();
