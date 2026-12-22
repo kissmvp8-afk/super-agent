@@ -15,6 +15,7 @@
 // file it replaces or deletes.
 
 const { assetPath, largeProjectFile } = require('./project-assets');
+const { writeStateJson } = require('./state-json');
 const { execFile } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -196,6 +197,11 @@ class Workspace {
   // request (说一句话就能改) start from here, as after apply.
   async markDelivered(project, head, projectHead = null) {
     const before = this.base();
+    // What other requests had put into the project meanwhile was taken in after that version was sent: both are what is there now.
+    if ((await this.git(['merge-base', '--is-ancestor', before.commit, head], { raw: true })).code !== 0) {
+      const both = await this.git(['merge-tree', '--write-tree', '--no-messages', head, before.commit], { raw: true });
+      if (both.code === 0) head = (await this.git(['commit-tree', both.stdout.split('\n')[0].trim(), '-p', head, '-p', before.commit, '-m', '已合并的版本'])).trim();
+    }
     const now = { ...before.files };
     for (const item of (await this.changesBetween(before.commit, head)).files) {
       const target = path.join(project, ...safeRelative(item.path));
@@ -310,7 +316,131 @@ class Workspace {
       commit = (await this.git(['commit-tree', tree, '-p', main, '-p', lane, '-m', message])).trim();
     }
     await this.git(['reset', '-q', '--hard', commit]);
+    await this.settleOutside();
     return { commit };
+  }
+
+  // ---- what changed in the project while this request was being worked on (align.js) --------------------------------------------
+  // Another request was delivered, merged or rolled back: its files are noted here (<root>/outside.json, so a restart keeps it) and
+  // taken into the main work copy at the next moment no merge runs (worker.js takeOutside). since: the project version this work copy
+  // was made from, when the project's git moved on.
+  noteOutside({ files = [], since = null, what = '' } = {}) {
+    const was = this.outside();
+    writeStateJson(path.join(this.root, 'outside.json'), { files: [...new Set([...(was?.files || []), ...files.filter(f => safeRelative(f))])],
+      since: was?.since || since || null, what: String(what || was?.what || '').slice(0, 120) });
+  }
+
+  outside() {
+    try { return JSON.parse(fs.readFileSync(path.join(this.root, 'outside.json'), 'utf8')); } catch { return null; }
+  }
+
+  clearOutside() { fs.rmSync(path.join(this.root, 'outside.json'), { force: true }); }
+
+  async contains(commit) {
+    return (await this.git(['merge-base', '--is-ancestor', commit, await this.head()], { raw: true })).code === 0;
+  }
+
+  // The project's file as create() would copy it: a Buffer; null when it is gone; undefined when it is not one the work copy holds.
+  _projectFile(project, rel) {
+    const parts = safeRelative(rel);
+    if (!parts || parts.slice(0, -1).some(p => SKIP_DIRS.has(p)) || SKIP_FILES.has(parts.at(-1)) || isSensitivePath(rel) || assetPath(rel)) return undefined;
+    let at = project;
+    for (const [i, part] of parts.entries()) {
+      at = path.join(at, part);
+      const st = fs.lstatSync(at, { throwIfNoEntry: false });
+      if (!st) return null;
+      if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) return undefined;
+      if (i === parts.length - 1 && largeProjectFile(st.size)) return undefined;
+    }
+    return fs.readFileSync(at);
+  }
+
+  // The project's present version of `files` (and of everything its git changed since `since`) merged into the main work copy, so
+  // that this request goes on from it and only its own changes are delivered. Returns
+  //   {state: 'same'}                     nothing new
+  //   {state: 'later'}                    an earlier conflict is still being resolved: ask again afterwards
+  //   {state: 'clean', files, both}       taken in; both: files this request had changed too, merged by itself
+  //   {state: 'conflict', files, commit}  the same lines were changed: nothing moved yet; commit holds both sides with conflict marks,
+  //                                       for holdConflict() to hand to a module's writer
+  async takeIn(project, files = [], { since = null } = {}) {
+    await this.settleOutside();
+    const base = this.base();
+    if (base.pending) return { state: 'later' };
+    const head = await this.head();
+    const now = await this.projectHead(project);
+    const from = since || base.projectHead;
+    let projectHead = base.projectHead || null;
+    const names = new Set(files);
+    if (now && from && now !== from) {
+      const listed = await new Promise(resolve => execFile(this.gitPath, ['--git-dir=' + path.join(project, '.git'), 'diff', '--no-renames', '--name-only', '-z', from, now],
+        { env: this.env, cwd: this.root, windowsHide: true, timeout: 60000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => resolve(error ? null : String(stdout).split('\0').filter(Boolean))));
+      if (listed) { for (const f of listed) names.add(f); projectHead = now; }   // not listed: stay on the older version, GitHub then says what conflicts
+    }
+    const tree = new Map((await this.git(['ls-tree', '-r', '-z', base.commit])).split('\0').filter(Boolean).map(line => {
+      const [mode, , id] = line.split(/\s/, 3);
+      return [line.slice(line.indexOf('\t') + 1), { mode, id }];
+    }));
+    const hashes = { ...base.files };
+    const index = path.join(this.root, 'outside-' + crypto.randomBytes(4).toString('hex') + '.index');
+    const env = { GIT_INDEX_FILE: index };
+    const taken = [];
+    let next;
+    try {
+      await this.git(['read-tree', base.commit], { env });
+      for (const rel of names) {
+        const data = this._projectFile(project, rel);
+        if (data === undefined) continue;
+        const was = tree.get(rel);
+        if (data === null) {
+          delete hashes[rel];
+          if (!was) continue;
+          await this.git(['update-index', '--force-remove', '--', rel], { env });
+        } else {
+          hashes[rel] = sha256(data);
+          const id = (await this.git(['hash-object', '-w', '--path=' + rel, path.join(project, ...safeRelative(rel))])).trim();
+          if (was?.id === id) continue;
+          await this.git(['update-index', '--add', '--cacheinfo', (was?.mode || '100644') + ',' + id + ',' + rel], { env });
+        }
+        taken.push(rel);
+      }
+      if (taken.length) next = (await this.git(['write-tree'], { env })).trim();
+    } finally {
+      fs.rmSync(index, { force: true });
+    }
+    const fresh = commit => ({ commit, files: hashes, ...(base.first ? { first: base.first } : {}), ...(projectHead ? { projectHead } : {}) });
+    if (!taken.length) {
+      this._writeBase(fresh(base.commit));
+      return { state: 'same' };
+    }
+    const own = new Set((await this.git(['diff', '--no-renames', '--name-only', '-z', base.commit, head])).split('\0').filter(Boolean));
+    const project2 = (await this.git(['commit-tree', next, '-p', base.commit, '-m', '项目里别处新放进来的改动'])).trim();
+    const merged = await this.git(['merge-tree', '--write-tree', '--name-only', '--no-messages', head, project2], { raw: true });
+    if (merged.code > 1) throw new WorkspaceError('接上项目的新改动时出错了（需要 Git 2.38 或更新的版本）');
+    const lines = merged.stdout.split('\n');
+    const commit = (await this.git(['commit-tree', lines[0].trim(), '-p', head, '-p', project2, '-m', '接上项目的新改动'])).trim();
+    if (merged.code === 1) {
+      const clash = [...new Set(lines.slice(1).map(l => l.trim()).filter(Boolean))];
+      return { state: 'conflict', commit, files: clash.length ? clash : ['（未知文件）'], pending: fresh(project2) };
+    }
+    await this.git(['reset', '-q', '--hard', commit]);
+    this._writeBase(fresh(project2));
+    return { state: 'clean', files: taken, both: taken.filter(f => own.has(f)) };
+  }
+
+  _writeBase(value) { writeStateJson(path.join(this.root, 'base.json'), value); }
+
+  // A conflict from takeIn goes into the lane of a finished module, for its writer. What this request started from only moves on once
+  // that lane is merged (settleOutside): until then the main work copy is as it was.
+  async holdConflict(module, { commit, pending }) {
+    await this.lane(module);
+    await this.git(['update-ref', 'refs/lanes/' + laneNumber(module), commit]);
+    await this.laneReset(module);
+    this._writeBase({ ...this.base(), pending });
+  }
+
+  async settleOutside() {
+    const { pending } = this.base();
+    if (pending && await this.contains(pending.commit)) this._writeBase(pending);
   }
 
   // Every lane back to its last recorded version (after the app closed or crashed mid-step).

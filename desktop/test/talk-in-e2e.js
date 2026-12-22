@@ -43,8 +43,12 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     // #nav-home and the input are in index.html itself, so they show before app.js has run: without its handlers a send is lost
     await page.waitForLoadState('load');
     await page.locator('#nav-home').click();
-    // the first page has to be drawn before a message is sent into it (CI once sent before #assistant-thread had its bubble)
-    const homeReady = () => page.locator('#assistant-input').waitFor();
+    // The box itself is in index.html, there before app.js has run; the drop hint is added by app.js right before it listens for
+    // the send, so only then does a message go anywhere (CI twice sent before that, and no bubble appeared).
+    const homeReady = async () => {
+      await page.locator('#assistant-input').waitFor();
+      await page.locator('#home .chat-drop-hint').waitFor({ state: 'attached' });
+    };
     await homeReady();
     const install = () => page.evaluate(() => {
       window.motionCalls = [];

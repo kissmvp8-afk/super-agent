@@ -39,12 +39,13 @@ class Worker {
     held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, pickJob = null, extraRunningProviders = null,
     preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null, lessonsFor = null,
-    maxParallelFor = null, swarmFor = null, floorManager = null, finalCheck = false, onModuleVerified = null, onOutOfScope = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
+    maxParallelFor = null, swarmFor = null, floorManager = null, finalCheck = false, onModuleVerified = null, onOutOfScope = null, onOutside = () => {}, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort, pickJob, extraRunningProviders,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
-      gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, finalCheck, onModuleVerified, onOutOfScope, workspaceOptions, retryDelayMs,
+      gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, finalCheck, onModuleVerified, onOutOfScope, onOutside, workspaceOptions, retryDelayMs,
     });
+    this.outsideRuns = new Map();   // request -> the project's changes being taken into its resting work copy
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
     this.recoveries = new SingleFlight();
@@ -209,11 +210,14 @@ class Worker {
   async loop(active) {
     const { request, folder } = active;
     const ws = this.workspace(request);
+    await this.outsideRuns.get(request);   // what changed elsewhere is just being taken in: the work goes on from there
     await ws.create(folder);
     const running = new Map();   // step -> its promise
     try {
       for (;;) {
         if (active.controller.signal.aborted && !running.size) return;
+        // the main work copy only changes in this loop, so this is the moment to take in what other requests put into the project
+        if (!active.stopping) await this.takeOutside(ws, folder, request).catch(() => {});   // kept for the next turn of the loop
         const step = await this.nextStep(active);
         if (!step) continue;
         this.onEvent('changed', { request, running: true, stopping: active.stopping });
@@ -249,6 +253,8 @@ class Worker {
           continue;
         }
         if (STOPPING_ACTIONS.has(step.action)) {
+          // noted at the very end: taken in before the work counts as finished (what clashes sends its module back first)
+          if (step.action === 'finished' && (await this.takeOutside(ws, folder, request, { last: true }).catch(() => null))?.state === 'conflict') continue;
           this.onEvent('paused', { request, action: step.action, ...(step.decisions ? { decisions: step.decisions } : {}) });
           return;
         }
@@ -260,6 +266,56 @@ class Worker {
         await Promise.allSettled([...running.values()]);
       }
     }
+  }
+
+  // Something else in the project changed (align.js): another request's files, or a newer version of its git. A request at work takes
+  // it in at its next step ({state: 'queued'}); one that is resting takes it in now. Resolves what takeOutside() says.
+  async takeProject(folder, request, change) {
+    const ws = this.workspace(request);
+    if (!ws.exists()) return null;   // not begun: its work copy will be made from the project as it is then
+    ws.noteOutside(change);
+    if (this.actives.has(request)) {
+      this.wake();
+      return { state: 'queued' };
+    }
+    const run = (this.outsideRuns.get(request) || Promise.resolve()).then(() => (this.actives.has(request) ? { state: 'queued' }
+      : this.takeOutside(ws, folder, request)));
+    const settled = run.catch(() => {});
+    this.outsideRuns.set(request, settled);
+    settled.then(() => { if (this.outsideRuns.get(request) === settled) this.outsideRuns.delete(request); });
+    return run;
+  }
+
+  // Before a request is delivered: whatever is still noted is taken in first (a resting request only).
+  async catchUp(folder, request) {
+    await this.outsideRuns.get(request);
+    const ws = this.workspace(request);
+    if (this.actives.has(request) || !ws.exists() || !ws.outside()) return null;
+    return this.takeProject(folder, request, {});
+  }
+
+  // Take in what was noted, if anything. The same lines changed on both sides: the finished module that owns the file gets both sides to
+  // resolve, as when two modules clash. No finished module for it yet: it stays noted until there is one.
+  async takeOutside(ws, folder, request, { last = false } = {}) {
+    const noted = ws.outside?.();
+    if (!noted) return null;
+    const result = await ws.takeIn(folder, noted.files, { since: noted.since });
+    if (result.state === 'later') return result;
+    if (result.state === 'conflict') {
+      const state = await this.call('work.state', { folder, request });
+      const busy = new Set([...(this.actives.get(request)?.steps.values() || [])].map(s => s.module));
+      const ready = (state?.modules || []).filter(m => m.done && m.merged !== false && !busy.has(m.index));
+      const module = (ready.find(m => m.folder && result.files.some(f => f.startsWith('modules/' + m.folder + '/')))
+        || ready.findLast(m => (m.files || []).some(f => result.files.includes(f.path || f))) || ready.at(-1));
+      if (!module) return { state: 'later' };
+      await this.call('work.align', { folder, request, conflict: { module: module.index, commit: result.commit, files: result.files,
+        what: noted.what || '项目里新放进来的改动' } });
+      await ws.holdConflict(module.index, result);
+      result.module = { index: module.index, name: module.name };
+    }
+    ws.clearOutside();
+    this.onOutside({ folder, request, what: noted.what, last, ...result });
+    return result;
   }
 
   async merge(ws, active, step) {

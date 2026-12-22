@@ -71,6 +71,22 @@ class LedgerTests(unittest.TestCase):
         if self.ledger.state('r1', now=now)['modules'][idx]['state'] == 'done':
             self.merge(idx, now)
 
+    def test_a_change_elsewhere_in_the_project_reaches_the_modules_and_a_clash_goes_back_without_a_round(self):
+        self.start()
+        self.finish_module(0)
+        note = [{'module': None, 'text': '接口改成 v2'}]
+        messages = self.ledger.align('r1', notes=note, now=T0 + 3)['messages']
+        self.assertEqual([(m['to'], m['from_name'], m['role']) for m in messages], [(1, '项目总管', 'coordinator')])   # only what is not done
+        clash = {'module': 0, 'commit': 'c' * 40, 'files': ['app.js'], 'what': '「登录」交付了的改动'}
+        state = self.ledger.align('r1', conflict=clash, now=T0 + 4)
+        module = state['modules'][0]
+        self.assertEqual((module['state'], module['commit'], module['merged'], module['round']), ('waiting', 'c' * 40, False, 1))
+        self.assertIn('「登录」交付了的改动和它改到了同一处：app.js', module['problems'][0])
+        for bad in ({'conflict': clash}, {}, {'notes': [{'module': 9, 'text': 'x'}]}, {'notes': [{'module': 0, 'text': ' '}]},
+                    {'notes': [{'module': 0, 'text': 'x' * 301}]}, {'conflict': {**clash, 'commit': 'x'}}):
+            with self.assertRaises(local_work.WorkError):
+                self.ledger.align('r1', now=T0 + 5, **bad)
+
     def merge(self, idx, now=T0 + 2):
         step = self.begin(now)
         self.assertEqual((step['action'], step['module']), ('merge', idx))
