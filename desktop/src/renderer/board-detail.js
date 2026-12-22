@@ -66,12 +66,11 @@
     if (typeof v === 'number' && Number.isFinite(v) && v > 0) b.dataset.count = String(v);
     return b;
   }
-  const FACE = { Claude: 'Cl', Codex: 'Cx', Gemini: 'Ge', Grok: 'Gr', GLM: 'GL', Kimi: 'Ki', DeepSeek: 'DS', MiniMax: 'MM' };
   function who(name) {
     const m = AI.exec(String(name || ''));
     const a = el('span', 'wbd-who');
-    const face = el('span', 'wbd-face', m ? FACE[m[1]] : String(name || '?').slice(0, 1));
-    if (m) face.dataset.ai = m[1];
+    const face = el('span', 'wbd-face', m ? null : String(name || '?').slice(0, 1));
+    if (m) window.AiFace.fill(face, m[1]);
     a.append(face, el('span', null, name));
     return a;
   }

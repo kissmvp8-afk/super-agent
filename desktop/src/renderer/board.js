@@ -1242,7 +1242,7 @@
         }
         const sub = [st.run && window.StepFlow && !n.mini ? '' : st.who, st.state === 'doing' && st.progressLabel ? st.progressLabel : ''].filter(Boolean).join(' · ');
         // who runs it, with which model and how hard it thinks (step-flow.js), instead of only the AI's name
-        if (st.run && window.StepFlow && !n.mini) { const r = el('span', 'wb-node-run'); r.append(window.StepFlow.runBadge(st.run, { small: true })); if (st.check) r.append(window.StepFlow.runBadge(st.check, { small: true, role: '查' })); b.append(r); }
+        if (st.run && window.StepFlow && !n.mini) { const r = el('span', 'wb-node-run'); r.append(...window.StepFlow.stepBadges(st, 'web|' + (n.floor?.id || '') + '|' + (st.part || st.name), { small: true })); b.append(r); }
         if (sub) b.append(el('span', 'wb-node-sub', sub));
         if (n.treeKids) {   // 蛛网：拆得更细的一步，收着时一串小珠（一节一颗，最好的金色），点珠或箭头往外长出下一圈
           const row = el('span', 'wb-twig-row');
@@ -1564,8 +1564,7 @@
         body.classList.add('wb-detail-body');
         if (n.kind === 'leaf' && window.StepFlow && (n.step.run || n.step.check)) {   // 谁做 · 哪个模型 · 思考强度, drawn
           const r = el('div', 'wb-detail-run');
-          if (n.step.run) r.append(window.StepFlow.runBadge(n.step.run));
-          if (n.step.check) r.append(window.StepFlow.runBadge(n.step.check, { role: '查' }));
+          r.append(...window.StepFlow.stepBadges(n.step, ''));
           body.prepend(r);
         }
         // 蜂群分工：每个蜂群一张小树，层（上级）→ 协调者 → 执行者、检查者（swarm-team.js）
