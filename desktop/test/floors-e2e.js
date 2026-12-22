@@ -187,6 +187,9 @@ async function main() {
       // Room members stay visible and call the same selectFloor action.
       const face = page.locator('#mention-chips .mention-chip.t-' + template).first();
       await face.waitFor();
+      // At this width the left panel is a spine that opens over the page while the pointer is on it, as it still is after a click on
+      // 首页 or a project: a person's hand leaves it on the way to the chip, so the pointer does too.
+      await page.mouse.move(page.viewportSize().width / 2, 300);
       if (await face.getAttribute('aria-pressed') !== 'true') await face.click();
     };
     const shot = async name => { if (!shots) return; await page.waitForTimeout(500); await page.screenshot({ path: path.join(shots, name) }); };
