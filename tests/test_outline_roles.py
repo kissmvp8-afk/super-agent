@@ -265,7 +265,7 @@ class ExtraJobTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = Path(tmp.name) / 'work.sqlite'
-        old = (local_work.SCHEMA
+        old = (local_work.SCHEMA[:local_work.SCHEMA.index('CREATE TABLE IF NOT EXISTS work_finals')]
                .replace(', phase INTEGER NOT NULL DEFAULT 0', '')
                .replace('\n    role_id TEXT, effort TEXT, PRIMARY KEY', '\n    PRIMARY KEY')
                .replace('\n    role_id TEXT, PRIMARY KEY', '\n    PRIMARY KEY'))

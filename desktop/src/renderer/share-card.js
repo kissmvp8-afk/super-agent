@@ -4,7 +4,7 @@
 (function () {
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
 
-  function list(share, ticks, { open, onTick }) {
+  function list(share, ticks, { open, onTick, always = false, onAlways = () => {} }) {
     const box = el('div', 'share-card');
     const ul = el('ul', 'share-list');
     share.items.forEach((it, i) => {
@@ -23,6 +23,16 @@
       ul.append(li);
     });
     box.append(ul, el('div', 'share-foot', share.foot));
+    if (share.always) {   // 以后默认分享: off unless the person turns it on, and it counts only together with 分享
+      const row = el('label', 'share-always'), words = el('span', 'share-words'), on = el('input');
+      words.append(el('b', '', '以后默认分享'), el('small', '', '项目做完，查过没问题的自动交，不再问；设置里能关'));
+      on.type = 'checkbox';
+      on.setAttribute('role', 'switch');
+      on.checked = always;
+      on.addEventListener('change', () => onAlways(on.checked));
+      row.append(words, on);
+      box.append(row);
+    }
     return box;
   }
   const go = (word, share, ticks) => (share.items.filter(i => !i.held).length > 1 ? word + ' ' + ticks.size + ' 件' : word);

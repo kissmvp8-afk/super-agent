@@ -960,7 +960,7 @@
 
   // ---- 对话框里的权限请求 (chat-ask.js): what the computer waits for your yes on, as a card above the box ------------------
   // The same card as on the computer. Red lines (deleting, rolling back, risky changes) show here but are answered at the computer.
-  let askOpen = false, askBusy = false, askTicks = new Set();
+  let askOpen = false, askBusy = false, askTicks = new Set(), askAlways = false;
   function drawAsks() {
     const asks = Array.isArray(state?.asks) ? state.asks : [];
     let dock = $('ask-dock');
@@ -973,7 +973,7 @@
     const it = asks[0];
     dock.hidden = !it;
     if (!it) { dock.replaceChildren(); return; }
-    if (dock.dataset.id !== it.id) { askOpen = false; askBusy = false; askTicks = new Set((it.share?.items || []).flatMap((x, i) => (x.held ? [] : [i]))); }
+    if (dock.dataset.id !== it.id) { askOpen = false; askBusy = false; askAlways = false; askTicks = new Set((it.share?.items || []).flatMap((x, i) => (x.held ? [] : [i]))); }
     dock.dataset.id = it.id;
     dock.dataset.level = it.level;
     const red = it.level === 'red';
@@ -982,7 +982,7 @@
     head.append(el('i', 'ask-seal'), el('span', 'ask-kicker', it.share ? '分享到愚公' : red ? '红线 · 请到电脑上点' : '电脑在等你点头'));
     if (asks.length > 1) head.append(el('span', 'ask-more', '还有 ' + (asks.length - 1) + ' 件'));
     card.append(head, el('h3', 'ask-title', it.message));
-    if (it.share) card.append(window.ShareCard.list(it.share, askTicks, { open: askOpen, onTick: () => window.ShareCard.refresh(card.querySelector('.ask-btn.is-main'), it.buttons[it.buttons.findIndex((_, i) => i !== it.cancelId)], it.share, askTicks) }),
+    if (it.share) card.append(window.ShareCard.list(it.share, askTicks, { open: askOpen, always: askAlways, onAlways: on => { askAlways = on; }, onTick: () => window.ShareCard.refresh(card.querySelector('.ask-btn.is-main'), it.buttons[it.buttons.findIndex((_, i) => i !== it.cancelId)], it.share, askTicks) }),
       button('ask-unfold', askOpen ? '收起内容' : '看看内容', () => { askOpen = !askOpen; drawAsks(); }));
     else if (it.detail) {   // two lines of it, and the rest on a tap
       const more = el('div', 'ask-about' + (askOpen ? ' is-open' : ''));
@@ -998,7 +998,7 @@
         const b = button('ask-btn' + (i === order[1] || order.length === 1 ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.share && i === order[1] ? window.ShareCard.go(it.buttons[i], it.share, askTicks) : it.buttons[i], async () => {
           if (askBusy) return;
           askBusy = true; drawAsks();
-          try { await api('ask-answer', { id: it.id, index: i, ...(it.share ? { picked: [...askTicks] } : {}) }, { keep: false }); state.asks = asks.filter(q => q.id !== it.id); }
+          try { await api('ask-answer', { id: it.id, index: i, ...(it.share ? { picked: [...askTicks], always: askAlways } : {}) }, { keep: false }); state.asks = asks.filter(q => q.id !== it.id); }
           catch (error) { toast(error.message); }
           askBusy = false; drawAsks();
         });

@@ -37,10 +37,16 @@ Rules (all enforced here, in one SQLite transaction each):
     every criterion the user is asked about met, the module goes on as passed ("先按推荐往下做") and the card stays open; a later
     「不通过」 sends the module back with the user's words. The request is not finished (so nothing can be put into the project
     folder or opened for merging) while such a card is open. Without a clear recommendation the module waits as before;
+  * 成品检查 (2026-12-22, the user): once every module is merged, an AI that took no part (else one that only checked, else any) looks at
+    the whole product and sends the worst faults back to the modules they belong to, at most MAX_FINALS looks; not for a single
+    module without a page, nor after delivery. A look that fails never holds up the delivery;
+  * what is still weak or could not be verified is said at delivery (`weak`, at most MAX_WEAK lines): the writers report it, the look
+    at the whole product merges it;
   * one sentence after delivery (说一句话就能改): tweak() reopens one module of a request whose work is already in the project folder,
     with the user's sentence as the thing to change; it goes to the AI that wrote it last, is checked like any round, and the request
     is put into the project folder again (only the files that changed). The acceptance the user gave before stands for that module.
 """
+import hashlib
 import json
 from collections import defaultdict
 from itertools import groupby
@@ -76,10 +82,13 @@ MAX_RESCUES = 2       # rounds another AI gets, with a different approach, after
 MAX_FAILOVERS = 1     # automatic cross-AI failovers per module after MAX_FAILURES consecutive provider/program failures
 MAX_TWEAK = 500       # one sentence of what to change after delivery
 MAX_TWEAKS = 50       # tweaks remembered per request
+MAX_FINALS = 2        # 成品检查: times a fresh AI looks at the whole finished product (each time its findings go back to be fixed)
+MAX_WEAK = 3          # what is still weak or could not be checked: lines per report, and shown to the user at delivery
 USER_SENDER = -1      # from_idx in work_messages when the user leaves a steering note for a module (or all unfinished modules)
 RESULT_START, RESULT_END = '<<<RESULT_JSON', 'RESULT_JSON>>>'
 REVIEW_START, REVIEW_END = '<<<REVIEW_JSON', 'REVIEW_JSON>>>'
 CHECK_START, CHECK_END = '<<<CHECK_JSON', 'CHECK_JSON>>>'
+FINAL_START, FINAL_END = '<<<FINAL_JSON', 'FINAL_JSON>>>'
 STATE_WORDS = {'waiting': '还没开始', 'reviewing': '写好了，等检查', 'accepting': '等你验收', 'done': '已完成', 'failed': '需要你看一下'}
 ATTENTION_STATES = ('accepting', 'failed')
 MAX_DECISION_REASON = 500
@@ -128,6 +137,10 @@ SCHEMA = '''
   CREATE TABLE IF NOT EXISTS work_contracts (
     request_id TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, text TEXT NOT NULL, why TEXT, changed_by INTEGER NOT NULL,
     changed_step INTEGER NOT NULL, changed_at REAL NOT NULL, PRIMARY KEY (request_id, name, version));
+  CREATE TABLE IF NOT EXISTS work_finals (
+    request_id TEXT NOT NULL, round INTEGER NOT NULL, version TEXT NOT NULL, provider TEXT NOT NULL, model TEXT, effort TEXT,
+    outcome TEXT NOT NULL CHECK(outcome IN ('ok', 'changes', 'failed')), problems TEXT NOT NULL DEFAULT '[]',
+    weak TEXT NOT NULL DEFAULT '[]', finished_at REAL NOT NULL, PRIMARY KEY (request_id, round));
 '''
 COMMIT = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?\Z')
 
@@ -180,7 +193,7 @@ def _module_section(outline, idx):
             lines.append('验收 %d 的实际试玩步骤（控件使用可见文字或无障碍名称）：%s' %
                          (n, json.dumps(criterion['trial'], ensure_ascii=False)))
     if module['tech']:
-        lines += ['这个模块的技术要求（接口、数据格式等，必须遵守）：', module['tech']]
+        lines += ['这个模块的技术要求（接口、数据格式和要对外提供的东西必须遵守；怎么实现只是建议，你有更好的做法可以换，在汇报里说明）：', module['tech']]
     if module['parts']:
         lines += ['计划的组成部分（可以按实际情况调整）：'] + ['- %s：%s' % (p['name'], p['what']) for p in module['parts']]
     return '\n'.join(lines)
@@ -375,7 +388,12 @@ REWORK_HINT = ('这是返工：这个模块上一轮的代码已经在当前文�
                '不要从头通读整个项目，也不要重写已经通过的部分；先看上一轮改过的这些文件：%s')
 RECHECK_HINT = ('这是复查：上一版检查提出了下面这些问题，写代码的 AI 已经按它们改了一轮。请先逐条核对这些问题有没有改好，'
                 '再看这次改动（下面列出的文件%s）有没有带来新问题。这次改动没碰到的部分，上一版已经看过，不必从头重测一遍；'
-                '验收标准仍要每条给出结论，没受这次改动影响的可以沿用上一版的证据。\n上一版提出的问题：\n%s')
+                '验收标准仍要每条给出结论，没受这次改动影响的可以沿用上一版的证据。写代码的 AI 如果说某一条是看错了，请自己核对它给的证据：'
+                '成立就不要再提这一条，不成立就照旧写进 problems。\n上一版提出的问题：\n%s')
+
+
+DISPUTE_HINT = ('上面的问题先自己核对一遍，不要照单全收。软件自动体检报出的、用户自己提的，照着改；检查员提的，如果你确认是它看错了，'
+                '这一条可以不改，但要在 summary 里写明是哪一条、证据是什么（看了哪个文件、运行了什么、结果如何），检查员会拿着证据复核。')
 
 
 STAGNANT_HINT = ('注意：上一轮和再上一轮遇到了几乎相同的问题，说明沿用之前的写法行不通。'
@@ -416,8 +434,10 @@ def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), resc
     if tweak:
         parts.append('用户说：\n<<<用户的话\n%s\n用户的话>>>' % tweak)
     if problems:
-        parts.append(('检查时发现了下面的问题，请先把它们改好：\n' if not tweak or problems != [tweak_problem(tweak)] else '要改的：\n')
+        parts.append(('检查时发现了下面的问题，请先核对，再改好：\n' if not tweak or problems != [tweak_problem(tweak)] else '要改的：\n')
                      + '\n'.join('- ' + p for p in problems))
+        if not tweak:
+            parts.append(DISPUTE_HINT)
     if messages := _inbox_section(inbox):
         parts.append(messages)
     if role := _role_section(outline, idx, 'write'):
@@ -427,8 +447,11 @@ def write_prompt(request_text, outline, idx, problems, done=None, inbox=(), resc
                  + step_templates.words('build', 'write', 'report'))
     parts.append('做完后，只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
         RESULT_START, '{"summary": "做了什么（不超过 500 字）", "how_to_try": "用户怎么亲自试（不超过 500 字）", '
-        '"parts": [{"name": "组成部分的专业名称", "what": "一句话说明", "file": "相对路径", "start": 1, "end": 30}]}', RESULT_END)
+        '"parts": [{"name": "组成部分的专业名称", "what": "一句话说明", "file": "相对路径", "start": 1, "end": 30}], '
+        '"weak": ["还弱的地方，或没能核实的事"]}', RESULT_END)
         + '\nparts 列出这个模块实际由哪些部分组成（组件、接口、函数等，最多 20 项），每项写它在哪个文件的第几行到第几行。'
+        + '\nweak 如实写交付时用户该知道的薄弱处和没能核实的事（比如「没有真实账号，付款没试过」），用大白话，最多 %d 条，每条不超过 100 字；'
+          '没有就写空列表，不要写客套话。' % MAX_WEAK
         + '\n如果必须用到一个还没完成的模块的代码才能做完，先把能做的做完，再在 JSON 里加上 "waiting_for": [{"folder": "那个模块的 folder", '
         '"why": "要用它的什么（不超过 200 字）"}]；软件会在它完成后让你接着做。能自己做完就不要写 waiting_for。'
         + (MESSAGES_HINT if any(m['folder'] for n, m in enumerate(outline['modules']) if n != idx) else '')
@@ -563,7 +586,7 @@ def parse_result(output):
     be left out by an AI that does not report them."""
     value = WORK_REPLY.read(output, RESULT_START, RESULT_END)
     if type(value) is not dict or not {'summary', 'how_to_try'} <= set(value) <= {'summary', 'how_to_try', 'parts', 'waiting_for', 'messages',
-                                                                                   'question', 'contract_changes', 'handled'}:
+                                                                                   'question', 'contract_changes', 'handled', 'weak'}:
         raise WorkError('AI 的汇报格式不对')
     parts = value.get('parts', [])
     if type(parts) is not list or len(parts) > 20:
@@ -584,10 +607,76 @@ def parse_result(output):
         raise WorkError('AI 想问你的话写得不对')
     question = question.strip() if question and question.strip() and not any(ord(c) < 32 for c in question) else None
     return {'summary': _text(value['summary'], 1000, '说明'), 'how_to_try': _text(value['how_to_try'], 1000, '试用方法'), 'question': question,
+            'weak': _weak(value.get('weak')),
             'parts': [_part(p) for p in parts], 'waiting_for': [{'folder': w['folder'], 'why': _text(w['why'], 200, '原因')} for w in waits],
             'messages': _messages_out(value.get('messages', [])), 'handled': sorted(set(handled)),
             'contract_changes': [{'name': _text(c['name'], 60, '约定名称'), 'text': _text(c['text'], 800, '约定'),
                                   'why': _text(c['why'], 200, '原因') if c.get('why') not in (None, '') else None} for c in changes]}
+
+
+NOTHING_WEAK = re.compile(r'(?:暂?无|没有|暂时没有|none|n/?a)[。.]?\Z', re.I)
+
+
+def _weak(value):
+    """What an AI says is still weak or unchecked, as short clean lines. A side note: a badly written one is dropped, never an error."""
+    out = []
+    for item in value if type(value) is list else []:
+        text = re.sub(r'[\x00-\x20\x7f]+', ' ', item).strip()[:160] if isinstance(item, str) else ''
+        if text and not NOTHING_WEAK.match(text) and text not in out:
+            out.append(text)
+    return out[:MAX_WEAK]
+
+
+def final_prompt(request_text, outline, reports, earlier=()):
+    """成品检查: every module is done and merged; an AI looks at the whole product as a picky expert seeing it for the first time.
+    reports: [(what its writer said, its weak notes)] per module; earlier: the problems the last such look sent back."""
+    parts = ['你没有参与过这个项目。现在所有模块都做好、合在一起了，请像一位挑剔的专家第一次拿到成品那样，看它整体行不行。'
+             '当前文件夹是整个成品在一个固定版本的副本。只看、只运行检查，不要修改、创建或删除任何文件。',
+             '用户最初的需求：\n<<<需求\n%s\n需求>>>' % request_text.strip(), '大纲的目标：' + outline['goal']]
+    answers = ['- %s 回答：%s' % (q['text'], q['answer']) for q in outline['questions'] if q['answer'] is not None]
+    if answers:
+        parts.append('用户对问题的回答：\n' + '\n'.join(answers))
+    if outline.get('technical'):
+        parts.append('整个项目的技术规则：\n' + outline['technical'])
+    if outline.get('rules'):
+        parts.append('用户定的团队规矩：\n' + '\n'.join('- ' + r for r in outline['rules']))
+    lines = []
+    for n, (module, (said, weak)) in enumerate(zip(outline['modules'], reports), 1):
+        lines.append('%d. %s%s：%s' % (n, module['name'], '（modules/%s/）' % module['folder'] if module['folder'] else '', module['what']))
+        lines += ['   - 验收标准：' + c['text'] for c in module['criteria']]
+        if said:
+            lines.append('   - 写它的 AI 说：' + re.sub(r'\s+', ' ', said)[:400])
+        lines += ['   - 它说还弱或没核实：' + w for w in weak]
+    parts.append('全部模块（每个都已经单独检查过）：\n' + '\n'.join(lines))
+    if earlier:
+        parts.append('上一轮成品检查退回过下面这些，已经改了一轮。先看有没有改好，再看整体：\n' + '\n'.join('- ' + p for p in earlier))
+    parts.append('''请重点看单个模块检查看不到的地方：
+1. 从头到尾走一遍用户最常用的过程，各模块接得上吗？数据、名称、入口对得上吗？
+2. 有界面的，当前文件夹如果有 .super-agent-preview/desktop.png 或 mobile.png，那是软件拍下的成品截图；你的工具能看图就仔细看：
+   拥挤、被裁掉、重叠、看不清、前后风格不一致的地方。
+3. 和用户最初的需求比，漏了什么、做偏了什么？
+只挑最差、最值得现在返工的，最多 5 条；不要加用户没要的功能，不要为了凑数挑个人偏好。没有值得返工的就写 ok，problems 写空列表。
+每条问题写清是哪个模块（module 是上面的编号，由它来改）、哪里不行、改成什么样算好。用大白话，用户不是程序员。
+weak 写交付时该告诉用户的薄弱处和没能核实的事：把各模块说的合并去重，你已经核实没问题的去掉，要返工的不用重复写，最多 %d 条，每条不超过 100 字；
+没有就写空列表。''' % MAX_WEAK)
+    parts.append('只输出一个 JSON 对象，放在下面两行标记之间：\n%s\n%s\n%s' % (
+        FINAL_START, '{"verdict": "changes", "problems": [{"module": 1, "text": "哪里不行，改成什么样算好"}], "weak": ["没能核实的事"]}', FINAL_END))
+    return '\n\n'.join(parts)
+
+
+def parse_final(output, count):
+    value = WORK_REPLY.read(output, FINAL_START, FINAL_END)
+    if type(value) is not dict or not {'verdict', 'problems'} <= set(value) <= {'verdict', 'problems', 'weak'} \
+            or value['verdict'] not in ('ok', 'changes') or type(value['problems']) is not list or len(value['problems']) > 10:
+        raise WorkError('成品检查的格式不对')
+    problems = []
+    for item in value['problems'] if value['verdict'] == 'changes' else []:
+        if type(item) is not dict or set(item) != {'module', 'text'} or type(item['module']) is not int or not 1 <= item['module'] <= count:
+            raise WorkError('成品检查没有写清是哪个模块的问题')
+        problems.append({'module': item['module'] - 1, 'text': _text(item['text'], 500, '问题')})
+    if value['verdict'] == 'changes' and not problems:
+        raise WorkError('成品检查要求修改，但没有写要改什么')
+    return {'problems': problems[:5], 'weak': _weak(value.get('weak'))}
 
 
 def _messages_out(messages):
@@ -710,8 +799,9 @@ ADDED_COLUMNS = {
         'reopens INTEGER NOT NULL DEFAULT 0', 'rescues INTEGER NOT NULL DEFAULT 0', 'rescue_provider TEXT',
         'rescue_model TEXT', 'question TEXT', 'tweak TEXT', 'professional_report TEXT', 'gate_evidence TEXT',
         'last_problem_sig TEXT', 'failovers INTEGER NOT NULL DEFAULT 0', 'rescue_review_provider TEXT', 'rescue_review_model TEXT',
+        'polish INTEGER NOT NULL DEFAULT 0',
     ),
-    'work_steps': ('role_id TEXT', 'executed INTEGER', 'exports TEXT', 'effort TEXT'),
+    'work_steps': ('role_id TEXT', 'executed INTEGER', 'exports TEXT', 'effort TEXT', 'weak TEXT'),
     'work_plans': ("tweaks TEXT NOT NULL DEFAULT '[]'", 'defer_person INTEGER NOT NULL DEFAULT 0', 'go_ahead INTEGER NOT NULL DEFAULT 0'),
     'work_checks': ('ai_result TEXT',),
     'work_messages': ('reply_to INTEGER', 'from_role TEXT', 'seen_step INTEGER'),
@@ -720,7 +810,7 @@ ADDED_COLUMNS = {
 # LIMIT 0 resolves the actual tables and columns without reading any project rows.
 SCHEMA_PROBE = 'SELECT ' + ', '.join(
     table + '.' + definition.split(' ', 1)[0] for table, additions in ADDED_COLUMNS.items() for definition in additions
-) + ' FROM ' + ', '.join(ADDED_COLUMNS) + ', work_contracts, work_pr_feedback, work_decisions LIMIT 0'
+) + ' FROM ' + ', '.join(ADDED_COLUMNS) + ', work_contracts, work_pr_feedback, work_decisions, work_finals LIMIT 0'
 
 
 # ---- the ledger -------------------------------------------------------------------------------------------------------------
@@ -760,19 +850,19 @@ class WorkLedger:
                         "waits TEXT NOT NULL DEFAULT '[]', merged_commit TEXT, reopens INTEGER NOT NULL DEFAULT 0, "
                         "rescues INTEGER NOT NULL DEFAULT 0, rescue_provider TEXT, rescue_model TEXT, question TEXT, tweak TEXT, "
                         "professional_report TEXT, gate_evidence TEXT, last_problem_sig TEXT, failovers INTEGER NOT NULL DEFAULT 0, "
-                        "rescue_review_provider TEXT, rescue_review_model TEXT, PRIMARY KEY (request_id, idx))"
+                        "rescue_review_provider TEXT, rescue_review_model TEXT, polish INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (request_id, idx))"
                     )
                     self.db.execute(
                         'INSERT INTO work_modules ('
                         'request_id, idx, name, level, write_provider, write_model, review_provider, review_model, '
                         'state, round, failures, problems, reason, last_commit, updated_at, phase, waits, merged_commit, '
                         'reopens, rescues, rescue_provider, rescue_model, question, tweak, professional_report, gate_evidence, '
-                        'last_problem_sig, failovers, rescue_review_provider, rescue_review_model) '
+                        'last_problem_sig, failovers, rescue_review_provider, rescue_review_model, polish) '
                         'SELECT '
                         'request_id, idx, name, level, write_provider, write_model, review_provider, review_model, '
                         'state, round, failures, problems, reason, last_commit, updated_at, phase, waits, merged_commit, '
                         'reopens, rescues, rescue_provider, rescue_model, question, tweak, professional_report, gate_evidence, '
-                        'last_problem_sig, failovers, rescue_review_provider, rescue_review_model '
+                        'last_problem_sig, failovers, rescue_review_provider, rescue_review_model, polish '
                         'FROM _work_modules_old'
                     )
                     self.db.execute('DROP TABLE _work_modules_old')
@@ -964,12 +1054,14 @@ class WorkLedger:
                                "AND effect!='over' ORDER BY msg_no DESC LIMIT 12", (request_id, idx, idx)).fetchall()
         return [(_sender(outline, r['from_idx'], r['from_role']), _sender(outline, r['to_idx']), r['text']) for r in reversed(rows)]
 
-    def next(self, request_id, request_text, *, skip=(), helpers=(), helper_orders=None, now=None):
+    def next(self, request_id, request_text, *, skip=(), helpers=(), helper_orders=None, final=False, now=None):
         """What to do now, one thing per call (call again to begin the next one; several modules may run side by side):
           merge     a module that is done: put its version into the main work copy (the app does it, then calls merged());
           write / review   a new step of a module that can begin, with its prompt and the provider and model the module was
                     dispatched to; begun only under a live grant. A module can begin when every module it waits for (its outline
                     `after`, and what its writer found it needs) is done and merged, and it has no step running;
+          final     (only when the app asks with final=True) everything is done and merged: a fresh AI looks at the whole product,
+                    at most MAX_FINALS times (成品检查); the app runs it and reports with final();
           busy      steps are running (or a module waits for a provider the app holds back) and nothing else can begin now;
           finished / wait_person / blocked / ask_again / stopped   why nothing can begin.
         skip: the providers the app holds back for now (their quota is low and they already run a step): their modules wait.
@@ -993,6 +1085,8 @@ class WorkLedger:
             if rescued or reopened or failed_over:
                 modules = self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()
             if all(m['state'] == 'done' for m in modules) and not running:
+                if final and (look := self._final_step(request_id, request_text, plan, outline, modules, skip, helpers, now)):
+                    return look
                 going = self.db.execute("SELECT idx FROM work_decisions WHERE request_id=? AND status='going' ORDER BY card_no",
                                         (request_id,)).fetchall()
                 if going:   # everything is done, but some of it went on a recommendation the user has not confirmed yet
@@ -1100,6 +1194,101 @@ class WorkLedger:
                 **({'since': since} if kind == 'review' and chosen is None and since else {}),
                 **({'followup': followup} if followup else {})}
 
+    def _finals(self, request_id):
+        return self.db.execute('SELECT * FROM work_finals WHERE request_id=? ORDER BY round', (request_id,)).fetchall()
+
+    @staticmethod
+    def _version(modules):
+        """Which finished product this is: the merged versions of all its modules."""
+        return hashlib.sha256('|'.join(m['merged_commit'] or '' for m in modules).encode()).hexdigest()
+
+    def _final_step(self, request_id, request_text, plan, outline, modules, skip, helpers, now):
+        """成品检查 (2026-12-22, the user: at most two rounds): what next() hands out when all modules are merged, or None when the
+        product needs no such look: a single module without a page, a change after delivery, a version already found fine, or
+        MAX_FINALS looks taken. Nothing is recorded until final(), so an interrupted look simply starts again."""
+        finals = self._finals(request_id)
+        if (len(modules) < 2 and 'ui' not in (outline.get('scale') or {}).get('signals', [])) or json.loads(plan['tweaks']) \
+                or len(finals) >= MAX_FINALS or plan['finished_at'] is not None:
+            return None
+        version = self._version(modules)
+        if finals and finals[-1]['version'] == version:
+            return None
+        if self._live_grant(request_id, now) is None:
+            self._expire(request_id, now)
+            last = self.db.execute('SELECT end_reason FROM work_grants WHERE request_id=? ORDER BY grant_no DESC LIMIT 1', (request_id,)).fetchone()
+            return {'action': 'ask_again' if last and last['end_reason'] == 'expired' else 'stopped'}
+        steps = self.db.execute("SELECT DISTINCT provider, kind FROM work_steps WHERE request_id=? AND outcome IN ('ok', 'changes')",
+                                (request_id,)).fetchall()
+        took_part, wrote = {s['provider'] for s in steps}, {s['provider'] for s in steps if s['kind'] == 'write'}
+        free = [h for h in helpers if h['provider'] not in skip]
+        # one that took no part, else one that only checked, else any: it starts in a session of its own either way
+        job = next((h for h in free if h['provider'] not in took_part), None) or next((h for h in free if h['provider'] not in wrote), None) \
+            or (free[0] if free else self._job(outline, {**dict(modules[0]), 'phase': 0}, 'review')[1])
+        if job['provider'] in skip:
+            return {'action': 'busy', 'steps': []}
+        reports = []
+        for m in modules:
+            row = self._last_write(request_id, m['idx'])
+            reports.append(((row['summary'] or '').split('\n怎么试：')[0], json.loads(row['weak'] or '[]')) if row else ('', []))
+        earlier = [p['text'] for p in json.loads(finals[-1]['problems'])] if finals else []
+        return {'action': 'final', 'round': len(finals) + 1, 'version': version, 'provider': job['provider'], 'model': job['model'],
+                'prompt': final_prompt(request_text, outline, reports, earlier)}
+
+    def _last_write(self, request_id, idx):
+        return self.db.execute("SELECT summary, weak, finished_at FROM work_steps WHERE request_id=? AND idx=? AND kind='write' "
+                               "AND outcome='ok' AND role_id IS NULL ORDER BY step_no DESC LIMIT 1", (request_id, idx)).fetchone()
+
+    def final(self, request_id, version, provider, *, output=None, message=None, gate_problems=None, model=None, effort=None, now=None):
+        """The app's report of a look at the whole product: the program's output, or message (why there is none). What it found goes
+        back to the modules it named, which are written and checked again as usual. A look that failed never holds up the delivery:
+        the user is told it could not be done (weak)."""
+        now = time.time() if now is None else now
+        if type(provider) is not str or not 0 < len(provider) <= 40 or (model is not None and (type(model) is not str or not 0 < len(model) <= 100)) \
+                or effort not in (None, 'low', 'medium', 'high', 'xhigh') or type(gate_problems or []) is not list \
+                or any(type(p) is not str for p in gate_problems or []):
+            raise WorkError('不支持的操作')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            plan, outline = self._plan(request_id)
+            modules = self.db.execute('SELECT * FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()
+            finals = self._finals(request_id)
+            if plan['finished_at'] is not None or len(finals) >= MAX_FINALS or self._running(request_id) \
+                    or any(m['state'] != 'done' or m['merged_commit'] is None for m in modules) or version != self._version(modules):
+                raise WorkError('成品已经变了，这次检查不算')
+            outcome, problems, weak = 'failed', [], []
+            if output is not None:
+                try:
+                    parsed = parse_final(output, len(modules))
+                    problems, weak = parsed['problems'], parsed['weak']
+                    outcome = 'changes' if problems else 'ok'
+                except WorkError as error:
+                    message = str(error)
+            if outcome == 'failed':
+                why = re.sub(r'\s+', ' ', message).strip()[:80] if isinstance(message, str) and message.strip() else 'AI 没有正常完成'
+                weak = ['合在一起以后的成品没有检查成（%s）' % why]
+            if gate_problems and not problems:   # nobody was asked to fix it, so the user must hear of it
+                weak = _weak(['整体测试没有通过：' + gate_problems[0]] + weak)
+            self.db.execute('INSERT INTO work_finals (request_id, round, version, provider, model, effort, outcome, problems, weak, finished_at) '
+                            'VALUES (?,?,?,?,?,?,?,?,?,?)', (request_id, len(finals) + 1, version, provider, model, effort, outcome,
+                                                            json.dumps(problems, ensure_ascii=False), json.dumps(weak, ensure_ascii=False), now))
+            for idx in sorted({p['module'] for p in problems}):
+                self._module(request_id, idx, now, state='waiting', round=1, failures=0, phase=0, merged_commit=None, rescues=0, question=None,
+                             last_problem_sig=None, polish=1,
+                             problems=['成品检查时发现：' + p['text'] for p in problems if p['module'] == idx])
+        return {'outcome': outcome, 'problems': len(problems), 'weak': weak}
+
+    def _weak_notes(self, request_id, plan, modules):
+        """What the user should hear at delivery: the last look at the whole product (it merged what the writers said), then what
+        writers said since. After a change made on the user's word the old look no longer describes the product."""
+        finals = [] if json.loads(plan['tweaks']) else self._finals(request_id)
+        notes = json.loads(finals[-1]['weak']) if finals else []
+        merged = finals and finals[-1]['outcome'] != 'failed'
+        for m in modules:
+            row = self._last_write(request_id, m['idx'])
+            if row and not (merged and row['finished_at'] <= finals[-1]['finished_at']):
+                notes += json.loads(row['weak'] or '[]')
+        return list(dict.fromkeys(notes))[:MAX_WEAK]
+
     def merged(self, request_id, idx, *, commit=None, conflict=None, files=None, now=None):
         """The app put a finished module's version into the main work copy (commit: the main work copy's version after it), or could
         not because another module changed the same lines (conflict: a version of the module with both sides' changes and conflict
@@ -1166,14 +1355,14 @@ class WorkLedger:
 
     def _round_work(self, request_id, idx):
         """What the writer and the acting extra jobs reported in this round (since the last main write), and the files they changed."""
-        rows = self.db.execute("SELECT step_no, role_id, summary, files FROM work_steps WHERE request_id=? AND idx=? AND kind='write' "
+        rows = self.db.execute("SELECT step_no, role_id, summary, files, weak FROM work_steps WHERE request_id=? AND idx=? AND kind='write' "
                                "AND outcome='ok' ORDER BY step_no", (request_id, idx)).fetchall()
         start = max((n for n, r in enumerate(rows) if r['role_id'] is None), default=None)
         if start is None:
             return None, []
         summaries, files = [], []
         for r in rows[start:]:
-            summaries.append(r['summary'] or '')
+            summaries.append((r['summary'] or '') + ''.join('\n还弱或没能核实：' + w for w in json.loads(r['weak'] or '[]')))
             files += [f for f in json.loads(r['files'] or '[]') if f not in files]
         return '\n\n'.join(summaries), files
 
@@ -1239,6 +1428,7 @@ class WorkLedger:
                                     'summary': summary,
                                     'how_to_try': ('查看改动文件并运行自动测试验证：' + '、'.join(str(f) for f in files[:8]))[:950],
                                     'question': None, 'parts': [], 'waiting_for': [], 'messages': [], 'handled': [], 'contract_changes': [],
+                                    'weak': ['写代码的 AI 没有按格式汇报，它没说清哪些地方核实过'],
                                 }
                             else:
                                 raise
@@ -1248,7 +1438,7 @@ class WorkLedger:
                             parsed = parse_review(output, len(criteria), outline, begun['idx'])
                             failed_auto = ['验收标准 %d 没有满足：%s' % (n, item['evidence'])
                                            for n, (c, item) in enumerate(zip(criteria, parsed['criteria']), 1)
-                                           if (defer or c['check'] == 'auto') and item['result'] == 'fail']
+                                           if (defer or module['polish'] or c['check'] == 'auto') and item['result'] == 'fail']
                         else:
                             parsed = parse_check(output)
                 except WorkError as error:
@@ -1317,6 +1507,8 @@ class WorkLedger:
                 if begun['role_id'] is not None:
                     summary = '「%s」：%s' % (outline_role(outline, begun['role_id'])['name'], summary)
                 self._close_step(request_id, step_no, 'ok', summary, commit, now)
+                self.db.execute('UPDATE work_steps SET weak=? WHERE request_id=? AND step_no=?',
+                                (json.dumps(parsed['weak'], ensure_ascii=False), request_id, step_no))
                 self.db.execute('UPDATE work_steps SET parts=?, files=? WHERE request_id=? AND step_no=?',
                                 (json.dumps(parsed['parts'], ensure_ascii=False) if begun['role_id'] is None else None,
                                  json.dumps(files or [], ensure_ascii=False), request_id, step_no))
@@ -1369,7 +1561,7 @@ class WorkLedger:
             self.db.execute('DELETE FROM work_checks WHERE request_id=? AND idx=?', (request_id, begun['idx']))
             pending = 0
             for n, (c, item) in enumerate(zip(criteria, parsed['criteria']), 1):
-                person = c['check'] in ('screenshot', 'person') and not module['tweak'] and not defer
+                person = c['check'] in ('screenshot', 'person') and not module['tweak'] and not module['polish'] and not defer
                 pending += person
                 decided_by = None if person else ('ai' if (defer or c['check'] == 'auto') else 'user')
                 self.db.execute('INSERT INTO work_checks (request_id, idx, criterion, check_kind, result, evidence, decided_by, decided_at, '
@@ -1533,7 +1725,7 @@ class WorkLedger:
         pending = self.db.execute("SELECT count(*) FROM work_checks WHERE request_id=? AND idx=? AND result='pending'", (request_id, idx)).fetchone()[0]
         going = pending and self._ask_card(request_id, idx, now)
         self._module(request_id, idx, now, state='accepting' if pending and not going else 'done', failures=0, problems=[], phase=0,
-                     **({} if pending and not going else {'tweak': None, 'question': None, 'last_problem_sig': None}))
+                     **({} if pending and not going else {'tweak': None, 'polish': 0, 'question': None, 'last_problem_sig': None}))
 
     def _ask_card(self, request_id, idx, now):
         """The acceptance card for a module whose criteria wait for the user (决定卡片). True when it goes on as recommended: the plan
@@ -1754,7 +1946,7 @@ class WorkLedger:
 
     MODULE_FIELDS = frozenset({'state', 'round', 'failures', 'problems', 'reason', 'last_commit', 'phase', 'waits', 'merged_commit', 'reopens',
                                'rescues', 'rescue_provider', 'rescue_model', 'question', 'tweak', 'gate_evidence', 'professional_report', 'last_problem_sig',
-                               'failovers', 'rescue_review_provider', 'rescue_review_model'})
+                               'failovers', 'rescue_review_provider', 'rescue_review_model', 'polish'})
     def prompt_for(self, request_id, idx, request_text):
         """Build the authoritative write prompt for one module (used by Best-of-N arena)."""
         if type(idx) is not int:
@@ -2296,7 +2488,8 @@ class WorkLedger:
                                      'summary': next((s['summary'].split('\n')[0] for s in reversed(steps)
                                                       if s['kind'] == 'write' and s['outcome'] == 'ok' and s['summary']), '')}}
                    if outline.get('professional') and row['professional_report'] and row['state'] in ('accepting', 'done') else {}),
-                'score_kind': source.get('score_kind'), 'difficulty': source.get('difficulty', 'unknown'), 'performance': performance(steps, checks, row),
+                'score_kind': source.get('score_kind'), 'difficulty': source.get('difficulty', 'unknown'),
+                'scored': bool(source.get('score')) and 'set' not in source['score'], 'performance': performance(steps, checks, row),
                 'steps': steps[-30:],
                 'rescues': row['rescues'], 'failovers': row['failovers'], 'question': row['question'], 'tweak': row['tweak'],
                 'rescuer': {'provider': row['rescue_provider'], 'model': row['rescue_model']} if row['rescue_provider'] else None,
@@ -2308,6 +2501,9 @@ class WorkLedger:
         return {
             'outline_version': plan['outline_version'], 'goal': outline['goal'], 'modules': modules,
             'pr_feedback': [r[0] for r in self.db.execute('SELECT feedback_key FROM work_pr_feedback WHERE request_id=?', (request_id,))],
+            'weak': self._weak_notes(request_id, plan, rows),
+            'finals': [{'round': f['round'], 'outcome': f['outcome'], 'provider': f['provider'], 'model': f['model'],
+                        'problems': json.loads(f['problems'])} for f in self._finals(request_id)],
             'defer_person': bool(plan['defer_person']), 'go_ahead': bool(plan['go_ahead']),
             'decisions': self._cards(request_id),
             'grant': {'active': grant is not None, 'expires_at': grant['expires_at'] if grant else None, 'scope': grant['scope'] if grant else None,

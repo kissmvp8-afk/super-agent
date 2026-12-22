@@ -32,6 +32,10 @@
 .delivery-list .delivery-others { display: block; padding-left: 26px; color: var(--muted); font-size: var(--fs-s); }
 .delivery-tries { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; line-height: 1.7; }
 .delivery-tries li::marker { color: var(--accent); }
+.delivery-weak { margin: var(--sp-2) 0; padding-left: var(--sp-2); border-left: 2px solid var(--gold); animation: rise var(--motion-base) var(--ease-out) both; }
+.delivery-weak h4 { margin: 0 0 4px; font-size: var(--fs-s); color: var(--ink-soft); }
+.delivery-weak ul { margin: 0; padding-left: 18px; line-height: 1.7; }
+.delivery-weak li::marker { color: var(--gold); }
 .delivery-paths { white-space: pre-wrap; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--muted); margin-top: 6px; max-height: 180px; overflow: auto; }
 
 /* 做完能直接用: one button that opens it */

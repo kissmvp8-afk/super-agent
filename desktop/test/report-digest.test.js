@@ -49,6 +49,8 @@ test('when the ledger cannot be read the words stay specific to the request', ()
   assert.equal(describe({ action: 'wait_person', request: 'r', title: '导出', state: null }).text, '「导出」有模块做好了，等你验收。');
   assert.equal(describe({ action: 'finished', request: 'r', title: '导出', state: { modules: [{}, {}] } }).text,
     '「导出」的 2 个模块全部做好了，体检也过了。可以点开先试玩，满意就放进项目文件夹。');
+  assert.equal(describe({ action: 'finished', request: 'r', title: '导出', state: { modules: [{}, {}], weak: ['没在手机上试过', 'b', 'c', 'd'] } }).text,
+    '「导出」的 2 个模块全部做好了。可以点开先试玩，满意就放进项目文件夹。\n还弱的、没能核实的：\n· 没在手机上试过\n· b\n· c');
   assert.equal(describe({ action: 'error', request: 'r', title: '', message: '后端没响应' }).text, '一条需求执行遇到问题：后端没响应');
   assert.equal(describe({ action: 'ask_again', request: 'r' }), null);
 });

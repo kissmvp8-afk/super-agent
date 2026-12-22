@@ -22,6 +22,28 @@ if (provider === 'codex' && argv[0] !== 'exec') { console.log('gpt-6.3-astra\ngp
 if (provider === 'agy' && argv[0] === 'models') { console.log('gemini-4-hydrogen-low\ngemini-4-neon-high\ngemini-4-neon-xhigh'); process.exit(0); }
 if (provider === 'agy' && val('-p') === '/usage') { console.log('{}'); process.exit(0); }
 if (provider === 'opencode' && argv[0] === 'models') { console.log('deepseek/deepseek-flash\nzhipuai/glm-5.3-flash\nzhipuai/glm-5.3\nzhipuai/glm-5.4'); process.exit(0); }
+// A chat over ACP (acp-live.js): the same answer as a one-shot run in this folder (the app leaves request.md there too), in pieces.
+if (argv[0] === 'acp') {
+  const say = m => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+  const MODELS = { opencode: ['deepseek/deepseek-flash', 'zhipuai/glm-5.3-flash', 'zhipuai/glm-5.3', 'zhipuai/glm-5.4'],
+    agy: ['hydrogen', 'neon'].flatMap(n => ['low', 'medium', 'high', 'xhigh'].map(e => 'gemini-4-' + n + '-' + e)), kimi: ['k3'] }[provider];
+  let chosen = null;
+  require('node:readline').createInterface({ input: process.stdin }).on('line', l => {
+    const { id, method, params } = JSON.parse(l);
+    if (method === 'initialize') return say({ id, result: { protocolVersion: 1 } });
+    if (method === 'session/new') return say({ id, result: { sessionId: 's', configOptions: [{ id: 'model', category: 'model', options: MODELS.map(value => ({ value })) }] } });
+    if (method === 'session/set_config_option') { chosen = params.value; return say({ id, result: {} }); }
+    if (method !== 'session/prompt') return die(provider + ' acp: ' + method);
+    if (!params.prompt[0].text.startsWith(fs.readFileSync('request.md', 'utf8'))) return die(provider + ' acp: not the question that was left in the folder');
+    const m = chosen ? [provider === 'agy' ? '--model' : '-m', chosen] : [];
+    const args = { opencode: ['run', ...m, '看附件', '-f', 'request.md'], agy: ['--mode', 'plan', ...m, '-p', '读 request.md'], kimi: [...m, '-p', '读 request.md'] }[provider];
+    const r = spawnSync(process.execPath, [__filename, provider, ...args], { encoding: 'utf8', env: process.env });
+    if (r.status !== 0) return say({ id, error: { code: -32603, message: 'Internal error', data: { details: r.stderr.slice(-600) } } });
+    for (const text of r.stdout.match(/[^]{1,40}/gu) || []) say({ method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
+    say({ id, result: { stopReason: 'end_turn' } });
+  });
+  return;
+}
 const failFlag = path.join(bin, '..', 'fail-' + provider);
 let input = null, write = false, model = null;
 if (provider === 'claude' || provider === 'codex') {

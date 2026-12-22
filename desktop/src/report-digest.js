@@ -60,8 +60,10 @@ function describe({ action, request = '', title = '', state = null, reason = '',
   const modules = Array.isArray(state?.modules) ? state.modules : [];
   if (action === 'finished') {
     const n = modules.length;
+    const weak = (Array.isArray(state?.weak) ? state.weak : []).map(w => cut(w, MAX_LINE)).filter(Boolean).slice(0, 3);
     return { kind: 'finished', label: '打开试玩',
-      text: head + (n ? '的 ' + n + ' 个模块' : '') + '全部做好了，体检也过了。可以点开先试玩，满意就放进项目文件夹。',
+      text: head + (n ? '的 ' + n + ' 个模块' : '') + (weak.length ? '全部做好了。可以点开先试玩，满意就放进项目文件夹。\n还弱的、没能核实的：\n'
+        + weak.map(w => '· ' + w).join('\n') : '全部做好了，体检也过了。可以点开先试玩，满意就放进项目文件夹。'),
       key: 'finished:' + request };
   }
   if (action === 'wait_person' || action === 'blocked') {

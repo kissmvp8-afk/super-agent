@@ -17,6 +17,7 @@ const ROLE_IDS = ['plan', 'write', 'review', 'ui'];
 const HANDS_OFF = ['watch', 'easy', 'full'];
 const DISPATCH_MODES = ['save', 'balanced', 'quality'];   // 派活旋钮 (costs.js): 省钱 / 均衡 / 质量优先
 const { ENGINES, DEPTH_TIERS } = require('./deep-research');
+const difficulty = require('./difficulty');
 function surveyEngineId(id) {
   if (typeof id !== 'string') return null;
   if (id === 'gemini') return 'gemini-browser'; // saved before the member extension: keep the same browser profile
@@ -192,6 +193,10 @@ class Settings {
     this._save({ ...this.value, dispatchMode: mode });
   }
 
+  // 难度分的两个门槛 (difficulty.js): changed only when the user agrees to a suggestion; asked: when one was last turned down
+  get difficultyLimits() { return difficulty.clean(this.value.difficultyLimits); }
+  setDifficultyLimits(value) { this._save({ ...this.value, difficultyLimits: difficulty.clean(value) }); }
+
   // 调研开工前读多少篇论文 (2026-11-30): the most recent related papers a survey floor reads before judging the direction.
   get surveyPapers() { return this.value.surveyPapers ?? DEPTH_TIERS[this.surveyDepth].paperLimit; }
   get surveyDepth() { return this.value.surveyDepth || 'standard'; }
@@ -218,6 +223,13 @@ class Settings {
   get deskIsle() { return this.value.deskIsle !== false; }
   setDeskIsle(on) {
     this.value.deskIsle = on === true;
+    this._save();
+  }
+
+  // 以后默认分享 (share-offers.js): off until the person turns it on
+  get autoShare() { return this.value.autoShare === true; }
+  setAutoShare(on) {
+    this.value.autoShare = on === true;
     this._save();
   }
 
@@ -297,9 +309,11 @@ function load(file) {
     ...(typeof raw.modelStore?.folder === 'string' && path.isAbsolute(raw.modelStore.folder) ? {modelStore:{folder:raw.modelStore.folder, detected:raw.modelStore.detected===true,...(['stream','mirror'].includes(raw.modelStore.mode)?{mode:raw.modelStore.mode}:{})}} : {}),
     districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, pinnedRoles, planRole, critics, projects, phonePort, remote: typeof raw.remote === 'boolean' ? raw.remote : null, handsOff, notesVaults,
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
+    ...(raw.autoShare === true ? { autoShare: true } : {}),
     ...(raw.deskIsle === false ? { deskIsle: false } : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(raw.personalRouting === true ? { personalRouting: true } : {}),
+    ...(raw.difficultyLimits ? { difficultyLimits: difficulty.clean(raw.difficultyLimits) } : {}),
     ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}),
     ...(raw.surveyDepth == null || raw.surveyDepth === '' ? {} : {
       surveyDepth: typeof raw.surveyDepth === 'string' && Object.hasOwn(DEPTH_TIERS, raw.surveyDepth) ? raw.surveyDepth : 'quick',

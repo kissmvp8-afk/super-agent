@@ -37,12 +37,13 @@ SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "fold
          '"tech": "这个模块的接口、数据格式（给 AI 看）", '
          '"parts": [{"name": "组成部分的专业名称，例如 EntryForm 组件、saveEntry() 接口", "what": "一句话说明"}], '
          '"roles": {"write": "r-0123456789abcdef", "review": null, "extra": ["r-fedcba9876543210"]}, '
-         '"after": ["另一个模块的 folder"]}], '
+         '"after": ["另一个模块的 folder"], '
+         '"judge": {"reason": {"yes": false, "why": ""}, "risk": {"yes": true, "why": "一句大白话的原因"}}}], '
          '"new_roles": [{"key": "n1", "name": "界面设计师", "summary": "一句话职责", "step": "write", "prompt": "这个角色的具体要求"}, '
          '{"key": "n2", "name": "前端小组", "summary": "一句话职责", "parts": [{"step": "write", "task": "设计前端", "ai": {"provider": "claude", '
          '"model": null}}, {"step": "review", "task": "审核前端", "ai": {"provider": "antigravity", "model": null}}], "prompt": "具体要求"}], '
          '"suggested_roles": [{"id": "r-0123456789abcdef", "name": "公共角色名称", "for_step": "review", "why": "为什么建议用它"}], '
-         '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}], '
+         '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "icons": ["computer", null], "answer": null}], '
          '"scale": {"signals": ["ui", "api", "db"], "areas": [{"name": "前端", "folders": ["ledger-entry"]}, {"name": "后端", "folders": ["ledger-api"]}]}, '
          '"contracts": [{"name": "记账数据格式", "owner": "ledger-entry", "users": ["monthly-total"], "text": "localStorage 键 entries，'
          '数组，每项 {id, date: \'YYYY-MM-DD\', amount: 整数（分）, use}；saveEntry(entry) -> id"}], '
@@ -60,6 +61,8 @@ RULES = '''规则：
    parts：这个模块打算由哪些部分组成（组件、接口、函数、数据表等），每项写专业名称和一句说明，最多 12 项。
 5. questions：人的注意力最宝贵，非必要不提问（没有重大方向分歧时直接写空列表 []）；常见细节由你选最稳妥、最省心的默认方案直接写进 technical 或 notes。
    只有不同选择会显著改变产品形态时才提问，尽量不超过 2 个（上限 10 个）；每个 2 到 5 个选项，并把最推荐的默认项放在 options 第一位；answer 一律写 null。
+   选项写短（最好 10 个字以内），icons 给每个选项配一个图案，只能从这些里选，没有合适的写 null：
+   computer、phone、sync、cloud、lock、person、people、table、chart、calendar、bell、picture、file、money、speed、shield、palette、globe。
 6. dispatch：给每个模块分配由谁写代码（write）、由谁检查（review）。provider 和 model 只能从下面“可以分配的 AI”里选（model 写 null
    表示它自己的默认模型）。按每个模块的内容挑模型：需要仔细设计、容易出错的用质量高的模型，照常见做法就能做好的用省额度的模型。
    连上的 AI 不止一家时：review 必须用和 write 不同的一家（换一双眼睛才查得出问题），write 也按各家擅长的分给不同的家，不要因为
@@ -98,7 +101,12 @@ RULES = '''规则：
    数据格式、文件、事件名），都在开工前写成一条约定：name 用简短名称，owner 是提供它的模块的 folder，users 是用到它的模块的
    folder，text 用技术语言写清楚到能直接照着写代码的程度（函数名和参数、返回值、字段名和类型、错误时怎么办，不超过 800 字）。
    每对要对接的模块都要有约定；没有任何对接就写空列表。
-13. 不要写代码，不要修改、创建或删除任何文件。'''
+13. judge：给每个模块如实回答两道是非题，软件用它算难度分，再决定由哪一档模型来写、思考多深。格式：
+   {"reason": {"yes": false, "why": ""}, "risk": {"yes": true, "why": "写错会丢掉已经记的账"}}
+   reason：做这个模块需要推理或自己设计算法吗？照常见做法就能做的写 false。
+   risk：做错了代价大吗？只有会丢数据、泄露隐私、出安全问题、算错钱、多人同时改出错这类才写 true，界面不好看、功能不好用不算。
+   写 true 时 why 用一句大白话说明原因（不超过 60 字）。不要自己写难度或分数。
+14. 不要写代码，不要修改、创建或删除任何文件。'''
 
 
 def project_files(folder):
@@ -413,6 +421,9 @@ def draft_prompt(request_text, folder, agents, candidates, offered=(), plan_role
 def revise_prompt(request_text, folder, outline, agents, candidates, note='', offered=(), plan_role=None, preferences=None,
                   policy=None, shelf=None):
     current = validate(outline)
+    for module in current['modules']:   # the app counts again from the new version; the AI answers `judge` again
+        module.pop('score', None)
+        module.pop('difficulty', None)
     current.pop('roles', None)   # the roles are offered below; the AI refers to them by id only
     team = {r['id'] for r in offered}
     adopted = [s for s in current.get('suggested_roles', []) if s['id'] in team]
@@ -568,13 +579,13 @@ def outline_object(output):
     return value
 
 
-def parse_outline(output, offered=(), rules=(), *, professional_mode=False, previous=None, prospective=False):
+def parse_outline(output, offered=(), rules=(), *, professional_mode=False, previous=None, prospective=False, cut=None):
     """The planning AI's outline. It names roles by id; the copies of the roles are the app's (offered), never the AI's, except the
     roles it made for this request (new_roles), which the user sees marked and can keep or drop. The team's rules are the app's."""
     value = PLAN_REPLY.read(output, OUTLINE_START, OUTLINE_END)
     if type(value) is not dict:
         raise OutlineError('AI 返回的内容格式不对，请再试一次')
-    prepare_labels(value, prospective=prospective)
+    prepare_labels(value, prospective=prospective, cut=cut)
     if professional_mode:
         value['professional'] = professional.sections(value.get('professional'), OutlineError, planner=True, previous=previous)
     else:

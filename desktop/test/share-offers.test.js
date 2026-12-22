@@ -17,7 +17,7 @@ const mark = (tag, v) => '<<<' + tag + '\n' + JSON.stringify(v) + '\n' + tag + '
 function setup(t, over = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'share-offers-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const log = { cards: [], uploads: [], sent: [], said: [], ai: 0 };
+  const log = { cards: [], uploads: [], sent: [], said: [], ai: 0, auto: false };
   const packages = { a: pkg('防重复提交'), b: pkg('报表导出'), c: pkg('内部看板', 'const token = "x";') };
   const publicShares = new PublicShares(path.join(dir, 'shares.json'), {
     runAi: async p => { log.ai++; return p.includes('LESSON_JSON')
@@ -34,7 +34,8 @@ function setup(t, over = {}) {
     load: async c => (c.kind === 'module' ? packages[c.key] : c.key),
     busy: async () => false, canSend: async () => true, ready: () => true, projectName: () => '记账小程序',
     card: async o => { log.cards.push(o); return { response: 0, picked: [0, 1] }; },
-    sent: (item, url) => log.sent.push([item.key, url]), say: text => log.said.push(text), ...over.services };
+    auto: () => log.auto, setAuto: on => { log.auto = on; },
+    sent: (item, url) => log.sent.push([item.key, url]), say: news => log.said.push(news.text), ...over.services };
   const file = path.join(dir, 'offers.json');
   return { log, services, file, make: () => new ShareOffers(file, services) };
 }
@@ -130,4 +131,30 @@ test('the last check holds back whatever it cannot vouch for', async () => {
 test('said in plain words', () => {
   for (const yes of ['把这次的经验分享到愚公', '帮我把登录模块交到愚公吧', '能不能把这个分享到公共库？', '把这个模块分享给大家', '分享一下这次的经验']) assert.equal(heard(yes), true, yes);
   for (const no of ['怎么分享到愚公？', '先不要分享到愚公', '做一个能把文章分享给朋友的功能', '给网页加个分享按钮', '分享到愚公了吗', '分析一下经验回放的作用', '']) assert.equal(heard(no), false, no);
+});
+
+test('以后默认分享: turned on together with a 分享, it sends what passed without a card, never what is held back or was once declined', async t => {
+  const { services, log, make } = setup(t);
+  services.card = async o => { log.cards.push(o); return { response: 1, always: true }; };
+  const offers = make();
+  await offers.said('/p', '分享到愚公');
+  assert.equal(log.auto, false, 'a no turns nothing on');
+  assert.equal(log.cards[0].share.always, true);
+  await offers.delivered('/p');
+  assert.equal(log.cards.length, 1, 'off: a project already asked is not asked again');
+  services.card = async o => { log.cards.push(o); return { response: 0, picked: [0], always: true }; };
+  await offers.said('/p', '分享到愚公');
+  assert.equal(log.auto, true);
+  assert.deepEqual(log.uploads, ['防重复提交']);
+  await offers.delivered('/p');
+  assert.deepEqual(log.uploads, ['防重复提交', '防重复提交'], '报表导出 and the lesson were not ticked: they stay here (a sent module is not a candidate in the app)');
+  assert.equal(log.cards.length, 2, 'no card');
+  assert.match(log.said.at(-1), /^「记账小程序」做完了，分享了 1 件到愚公$/);
+  await offers.delivered('/q');
+  assert.equal(log.uploads.length, 3, 'the same module declined once stays declined');
+  await offers.now({ kind: 'module', key: 'b', name: '报表导出' });
+  assert.equal(log.cards.at(-1).share.always, false, 'already on: not offered again');
+  log.auto = false;
+  await make().delivered('/r');
+  assert.equal(log.cards.length, 4, 'switched off: asked again');
 });

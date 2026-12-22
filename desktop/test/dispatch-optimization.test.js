@@ -380,6 +380,6 @@ test('6. same-provider escalation: a thinking level up in round 2, the hard mode
   assert.deepEqual(observedModels, [
     { mode: 'write', model: 'opus', effort: 'high' },
     { mode: 'review', model: 'sonnet', effort: 'high' },
-    { mode: 'write', model: 'sonnet', effort: 'xhigh' },
+    { mode: 'write', model: 'sonnet', effort: 'high' },   // ordinary work starts at medium; sent back once it goes up one level
   ]);
 });

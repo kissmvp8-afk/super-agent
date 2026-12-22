@@ -61,7 +61,7 @@ function fakeApp() {
     reset: () => { ledger.length = 2; Object.assign(ledger[0].decisions[0], { status: 'going' }); delete ledger[0].decisions[0].chosen; log.length = 0; },
     asks: () => asks,
     askList: asks,
-    answerAsk: (id, index, picked) => { log.push(['ask', index, picked]); asks.length = 0; },
+    answerAsk: (id, index, picked, always) => { log.push(['ask', index, picked, always]); asks.length = 0; },
     appState: async () => state,
     listProjects: async () => projects(),
     listRequests: async folder => (folder === TOMATO ? tomato : ledger),
@@ -196,7 +196,7 @@ async function main() {
       // 分享到愚公: the same card as on the computer; only what is ticked goes, what is held back cannot be ticked
       const mayStart = link.allowStart; link.allowStart = true;
       app.askList.push({ id: 'ab'.repeat(12), message: '「记账小工具」做完了，有 2 件别人也用得上', detail: '', buttons: ['分享', '这次不了'], cancelId: 1, level: 'ask',
-        share: { foot: '点「分享」就交给愚公审核，通过后按 MIT 许可证公开，任何人都可以使用', items: [
+        share: { always: true, foot: '点「分享」就交给愚公审核，通过后按 MIT 许可证公开，任何人都可以使用', items: [
           { kind: '经验', name: '按本地日期分月，月底账单才不会算错', note: '已改写成通用的做法', held: false, text: '# 按本地日期分月，月底账单才不会算错\n\n## 触发场景\n跨时区记账。' },
           { kind: '模块', name: '重复点提交只记一笔', note: '4 个文件，已隐藏 1 处隐私', held: false, text: '【guard.js】\nexport function once(fn) {}' },
           { kind: '模块', name: '月度报表导出', note: '像客户名，先不放进去', held: true, text: '' }] } });
@@ -209,9 +209,10 @@ async function main() {
       await shareCard.getByRole('button', { name: '收起内容' }).tap();
       await snap('2c-share');
       await shareCard.locator('.share-row').first().tap();
+      await shareCard.getByRole('switch').tap();
       await shareCard.getByRole('button', { name: '分享 1 件' }).tap();
       await page.waitForFunction(() => document.getElementById('ask-dock').hidden);
-      assert.deepEqual(app.log.filter(l => l[0] === 'ask'), [['ask', 0, [1]]]);
+      assert.deepEqual(app.log.filter(l => l[0] === 'ask'), [['ask', 0, [1], true]]);
       link.allowStart = mayStart;
 
       // what waits for you: a card with the options, what each leads to and the recommended one
