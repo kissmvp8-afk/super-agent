@@ -12,6 +12,7 @@ const providers = require('../src/providers');
 const difficulty = require('../src/difficulty');
 const { Backend, findPython, repositoryRoot } = require('../src/backend');
 const { Worker } = require('../src/worker');
+const { stopBackend, removeDir } = require('./cleanup');
 
 const hasGit = (() => { try { execFileSync('git', ['--version']); return true; } catch { return false; } })();
 const JOBS = { write: { provider: 'claude', model: 'sonnet' }, review: { provider: 'codex', model: null } };
@@ -78,7 +79,7 @@ async function run(onNewModule, check) {
       } });
     await worker.begin(project, request);
     await check({ state: await call('work.state', { request }), wrote, errors, worker, request });
-  } finally { backend.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { await stopBackend(backend); await removeDir(dir); }
 }
 const yes = { accept: true, dispatch: JOBS, difficulty: 'normal', kind: 'data' };
 
