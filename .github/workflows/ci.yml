@@ -86,6 +86,9 @@ jobs:
       - name: GitHub window test (Linux; a fake gh, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/github-e2e.js
+      - name: A module the outline forgot is added by itself (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/missing-module-e2e.js
       - name: Browser pane test (Linux; a local test site, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a npx electron --no-sandbox test/browser-pane-e2e.js
