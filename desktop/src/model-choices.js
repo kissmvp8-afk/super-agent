@@ -175,6 +175,37 @@ class ModelChoices {
     return out.sort((a, b) => b.changes - a.changes);
   }
 
+  // The Memory page (memory-page.js): every job and kind of task the user changed, from the first change on: who it was, who they
+  // chose, how many times, and the share their own choices have in the ranking (0..100).
+  cells(names = {}) {
+    const groups = new Map();
+    for (const e of this.list) {
+      if (this.now() - e.at >= MAX_AGE) continue;
+      const key = e.role + '/' + (e.kind || '');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(e);
+    }
+    return [...groups.values()].map(list => {
+      const { role, kind } = list[0];
+      const moved = list.filter(e => e.to);
+      const { net } = this.preference(role, kind);
+      const best = [...new Set(moved.map(e => e.to.provider))].sort((a, b) => (net[b] || 0) - (net[a] || 0))[0] || null;
+      const from = moved.filter(e => e.to.provider === best && e.from && e.from.provider !== best).pop()?.from.provider || null;
+      const effort = list.filter(e => e.effort).pop()?.effort || null;
+      return { role, kind, words: (kind ? KIND_WORDS[kind] + ' · ' : '') + ROLE_WORDS[role], to: best, from, name: best ? names[best] || best : null,
+        effort, changes: list.length, share: Math.round(100 * ownWeight(this.preference(role, kind).n)), at: list[list.length - 1].at };
+    }).sort((a, b) => b.changes - a.changes || b.at - a.at);
+  }
+
+  // Forget every change made to this job and kind of task: it goes by the public table again.
+  forget(role, kind = null) {
+    const left = this.list.filter(e => !(e.role === role && (e.kind || null) === (kind || null)));
+    if (left.length === this.list.length) return false;
+    this.list = left;
+    writeStateJson(this.file, this.list);
+    return true;
+  }
+
   // For the planning AI (local_planner.py policy_section): short lines, the user's changes above the public order.
   policyLines(names = {}, limit = 4) {
     return this.summary(names).slice(0, limit).map(s => '用户自己的选择优先于公共排名：' + s.words.replace('：按你的实际使用，目前最好的是 ', '优先派给 ')

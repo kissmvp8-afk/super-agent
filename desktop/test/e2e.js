@@ -1292,11 +1292,11 @@ read answer
       'listAttachments', 'listFinished', 'listFloors', 'listMachines', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'machinePower',
       'machineReleaseCheck', 'machineSlots', 'moveToFloor', 'onAiNotice', 'onAppUpdate', 'onAsks', 'onArenaChanged', 'onAssistantDoing', 'onBoardChanged', 'onBudgetChanged',
       'onBudgetWarning', 'onCleaningChanged', 'onCoordinatorChanged', 'onCoordinatorDoing', 'onDiagnosticsNotice', 'onDistrictName',
-      'onFloorsChanged', 'onLaunchChanged', 'onNotifyOpen', 'onOpenHelpers', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
+      'onFloorsChanged', 'onLaunchChanged', 'onMemoryLearned', 'onNotifyOpen', 'onOpenHelpers', 'onPatrolChanged', 'onPermitsChanged', 'onPhoneChanged', 'onPhoneRemote',
       'onPlannerProgress', 'onPreviewChanged', 'onProvidersBroken', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit',
       'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openPatrolDisk',
       'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
-      'phoneRemoteOpen', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
+      'phoneRemoteOpen', 'memoryForget', 'memoryPage', 'memoryUndo', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
       'rateResearch', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
       'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint', 'researchRecord',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',
@@ -1306,6 +1306,15 @@ read answer
       'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'sharePrepare', 'shareRolePrepare', 'shareRoleUpload',
       'publicLibrary', 'publicLesson', 'publicShares', 'retryShare', 'shareUpload', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
+    // Memory (left panel, above 设置): the words sent back in this run are there, and one of them is forgotten for good.
+    await page.click('#nav-memory');
+    await page.waitForSelector('.mem-said li');
+    assert.equal(await page.textContent('#page-title'), 'Memory');
+    const kept = await page.locator('.mem-said li').count();
+    await page.locator('.mem-said li .mem-x').last().click();
+    await page.waitForFunction(n => document.querySelectorAll('.mem-said li').length === n - 1, kept);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#memory-page', { state: 'hidden' });
     // Module 1 was sent back once for 保存以后没有任何提示 and then passed: a one-off problem is not learned as a project gotcha
     // (only one that came back in two rounds is).
     assert.equal(await page.locator('.gotcha-chip').count(), 0);

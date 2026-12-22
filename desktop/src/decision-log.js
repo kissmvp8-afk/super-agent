@@ -31,7 +31,9 @@ function create({ file, now = () => Date.now() } = {}) {
     if (!folder || typeof folder !== 'string' || !view || !Array.isArray(view.buttons) || !Number.isInteger(index)) return null;
     if (index < 0 || index >= view.buttons.length) return null;
     const entry = { q: clip(view.message, 60), options: view.buttons.slice(0, 4).map(b => clip(b, 18)), chosen: index,
-      rec: Number.isInteger(view.defaultId) ? view.defaultId : -1, at: now(), ...(view.level === 'red' ? { red: true } : {}), ...(via === 'phone' ? { phone: true } : {}) };
+      rec: Number.isInteger(view.defaultId) ? view.defaultId : -1, at: now(),
+      ...(Number.isInteger(view.cancelId) ? { no: view.cancelId } : {}),   // the button that says no
+      ...(view.level === 'red' ? { red: true } : {}), ...(via === 'phone' ? { phone: true } : {}) };
     if (index >= 4) entry.options[3] = clip(view.buttons[index], 18), entry.chosen = 3;
     const all = load();
     all[folder] = [entry, ...(Array.isArray(all[folder]) ? all[folder] : [])].slice(0, KEEP);
@@ -44,7 +46,21 @@ function create({ file, now = () => Date.now() } = {}) {
     return (Array.isArray(all[folder]) ? all[folder] : []).slice(0, n);
   }
 
-  return { add, list };
+  // The Memory page: the newest answers of every project, and forgetting one of them.
+  function all(n = 24) {
+    return Object.entries(load()).flatMap(([folder, rows]) => (Array.isArray(rows) ? rows : []).map(r => ({ ...r, folder })))
+      .sort((a, b) => b.at - a.at).slice(0, n);
+  }
+  function forget(folder, at) {
+    const rows = load()[folder];
+    if (!Array.isArray(rows) || !rows.some(r => r.at === at)) return false;
+    data[folder] = rows.filter(r => r.at !== at);
+    if (!data[folder].length) delete data[folder];
+    save();
+    return true;
+  }
+
+  return { add, list, all, forget };
 }
 
 module.exports = { create, KEEP };

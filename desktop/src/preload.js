@@ -229,6 +229,12 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   launchFinished: request => ipcRenderer.invoke('finished:launch', String(request)),
   stopLaunch: request => ipcRenderer.invoke('finished:launch-stop', String(request)),
   tweak: (request, module, text) => ipcRenderer.invoke('work:tweak', String(request), module | 0, String(text)),
+  memoryPage: () => ipcRenderer.invoke('memory:page'),
+  memoryForget: item => ipcRenderer.invoke('memory:page-forget', item && typeof item === 'object' ? {
+    type: String(item.type || ''), text: String(item.text || ''), scene: String(item.scene || ''), role: String(item.role || ''),
+    kind: item.kind ? String(item.kind) : null, folder: String(item.folder || ''), at: Number(item.at) || 0, id: String(item.id || '') } : {}),
+  memoryUndo: id => ipcRenderer.invoke('memory:undo', String(id)),
+  onMemoryLearned: cb => ipcRenderer.on('memory:learned', (_event, message) => cb(message)),
   forgetPreference: text => ipcRenderer.invoke('memory:forget', String(text)),
   shareLesson: text => ipcRenderer.invoke('memory:share-lesson', String(text)),
   forgetGotcha: text => ipcRenderer.invoke('memory:forget-gotcha', String(text)),

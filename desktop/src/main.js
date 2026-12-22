@@ -225,6 +225,7 @@ async function publicGitHub(endpoint) {
 }
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
+let memoryPage = null;          // the Memory page: what is kept, forgetting it, and saying it once when something new is (memory-page.js)
 let memory = null;              // 项目记忆: what the user likes, carried into the next project (memory.js)
 let projectStore = null;        // 持续项目总管、常驻简报、有上限项目记忆与协作节奏 (project-store.js)
 const coordRunning = new Set(); // project folders currently running a Coordinator triage turn
@@ -2893,6 +2894,7 @@ function registerActions() {
           '\n\n被替换或删除的原文件会先备份到软件自己的文件夹里。' + (risk.level === 'redline' ? '\n\n命中高风险红线，这类操作每次都会问你。' : ''),
       });
       learned = permits.record(category, project.folder, request, answer.response === 0, what).learned;
+      if (learned) memoryPage.allowed(learned);
       if (answer.response !== 0) return { applied: false };
     } else {
       permits.used(decision.rule, project.folder, request, what + '（安全分级通过，按你的习惯自动放行）');
@@ -3229,6 +3231,10 @@ function registerActions() {
     await begin(project.folder, request, permit);
     return { started: true, who: name };
   }
+
+  // ---- Memory 页 (memory-page.js): everything kept about what the user likes, in one place ------------------------------------
+  memoryPage = require('./memory-page').register({ handle, send, memory, habitStore, modelChoices, decisionLog, permits,
+    experts: building.experts, names: providerNames });
 
   // ---- 项目记忆 (memory.js) -------------------------------------------------------------------------------------------------
   handle('memory:forget', async text => {

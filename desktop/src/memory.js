@@ -101,12 +101,13 @@ class Memory {
   constructor(file, { now = () => Date.now() } = {}) {
     this.file = file;
     this.now = now;
+    this.onLearn = null;           // told what is newly remembered, so the page can say it once: ({added, dropped})
     const loaded = load(file);
     this.items = loaded.items;     // [{kind, text, source, at, times}]
     this.gotchas = loaded.gotchas; // { [projectFolder]: [{ text, at, source, category, trigger, fix, module, count, hits, portable }] }
   }
 
-  list() { return this.items.map(({ kind, text, source, times }) => ({ kind, text, source, times })); }
+  list() { return this.items.map(({ kind, text, source, at, times }) => ({ kind, text, source, at, times })); }
 
   // The words the planning AI reads: standing project brief/decisions, reserved project gotchas, and cross-project preferences.
   forPlanning(folder = null, extraLines = [], { scopedTastes = false, query = '' } = {}) {
@@ -136,6 +137,7 @@ class Memory {
   // Learn: [{kind, text}] from a source ('request', 'answer', 'project'). One colour and one platform at a time; tech and looks add up.
   learn(found, source) {
     let changed = false;
+    const before = this.items;
     for (const f of found || []) {
       const text = clean(f.text, 120);
       if (!text || !['colour', 'look', 'platform', 'tech', 'answer'].includes(f.kind)) continue;
@@ -154,7 +156,16 @@ class Memory {
     this.items.sort((a, b) => b.at - a.at);
     this.items = this.items.slice(0, MAX);
     this.save();
+    const added = this.items.filter(i => !before.includes(i));
+    if (added.length && this.onLearn) this.onLearn({ added, dropped: before.filter(i => !this.items.includes(i)) });
     return true;
+  }
+
+  // Take back one learning: what it added goes, what it pushed out (the colour before) returns.
+  unlearn({ added, dropped }) {
+    this.items = [...this.items.filter(i => !added.includes(i)), ...dropped.filter(i => !this.items.includes(i))]
+      .sort((a, b) => b.at - a.at).slice(0, MAX);
+    this.save();
   }
 
   // The request's words.

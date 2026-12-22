@@ -298,6 +298,7 @@
     const home = atHome || !state.project;
     ui.pageTitle.textContent = home ? '首页' : state.project.name;
     ui.pageTitle.title = home ? '' : state.project.folder;
+    markMemory();
     ui.dots.replaceChildren(...state.roles.map(r => {
       const p = state.providers.find(x => x.id === r.provider);
       const on = Boolean(p && p.ready);
@@ -381,6 +382,7 @@
     ui.navHome.classList.toggle('on', home);
     if (home) ui.navHome.setAttribute('aria-current', 'page'); else ui.navHome.removeAttribute('aria-current');
     ui.pageTitle.textContent = home ? '首页' : state.project.name;
+    markMemory();
     show(helperUi.clear, home && talk.length > 0);
     renderNudge();
     syncStage();
@@ -1215,6 +1217,7 @@
     atHome = true;
     current = null;
     buildingPeek = false;
+    window.MemoryPage.close();
     closeOver();
     renderMain();
     renderHeader();
@@ -1225,8 +1228,37 @@
   }
   ui.navHome.addEventListener('click', goHome);
 
+  // Memory (memory-page.js): a page over the main area. While it is open the left panel and the title say so; going anywhere else closes it.
+  const navMemory = $('nav-memory');
+  function markMemory() {
+    const on = window.MemoryPage.isOpen();
+    navMemory.classList.toggle('on', on);
+    if (on) navMemory.setAttribute('aria-current', 'page'); else navMemory.removeAttribute('aria-current');
+    if (!on) return;
+    ui.navHome.classList.remove('on');
+    ui.navHome.removeAttribute('aria-current');
+    ui.pageTitle.textContent = 'Memory';
+    ui.pageTitle.title = '';
+  }
+  window.MemoryPage.mount({ api, root: $('memory-page'), opener: navMemory, colour: id => AI_COLOURS[id], onToggle: () => { renderMain(); markMemory(); } });
+  document.addEventListener('click', event => {
+    if (event.target.closest?.('#projects-list button, #attention-pop button, #palette button')) window.MemoryPage.close();
+  }, true);
+  // something new was remembered without a question: the capsule says it once, and one tap takes it back
+  api.onMemoryLearned(({ id, words }) => {
+    window.MemoryPage.refresh();
+    window.Isle.learned($('isle'), words, async () => {
+      if (!await api.memoryUndo(id)) return false;
+      window.MemoryPage.refresh();
+      state = await api.state();
+      renderMemory();
+      return true;
+    });
+  });
+
   // Go to a project (and, given one, to one of its requests).
   async function goTo(folder, request, floor = null) {
+    window.MemoryPage.close();
     ui.projectsError.textContent = '';
     try {
       if (!state.project || state.project.folder !== folder) await api.switchProject(folder);
@@ -5115,7 +5147,8 @@
       if (!code.view.hidden) { code.close.click(); return; }
       const d = openDrawer();
       if (d) { closerOf(d).click(); return; }
-      if (narrow.matches && (leftOver || buildingOver)) closeOver();
+      if (narrow.matches && (leftOver || buildingOver)) { closeOver(); return; }
+      window.MemoryPage.close();
       return;
     }
     if (isTyping(event.target)) return;
