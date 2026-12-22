@@ -81,6 +81,7 @@ function validateMetricsContract(data, {
   coverage = null,
   completeCoverage = false,
   expectedSeed = null,
+  requireSeed = false,
   optimization = null,
   expectedBudget = null,
 } = {}) {
@@ -161,7 +162,9 @@ function validateMetricsContract(data, {
   // 4. Independent seed echo contract when SUPER_AGENT_SEED was explicitly assigned
   // A run that trained several seeds itself (seedRuns) answers for the assigned one when that seed is among them.
   const reportedSeeds = Array.isArray(data?.seedRuns) && data.seedRuns.length ? data.seedRuns.map(s => s.seed)
-    : [data?.seed, ...(Array.isArray(data?.seedsDeclared) ? data.seedsDeclared : [])];
+    : [data?.seed];
+  if (requireSeed && !Number.isInteger(expectedSeed) && !reportedSeeds.some(Number.isSafeInteger))
+    issues.push({ code: 'missing-seed', message: '独立复现需要在指标文件中回报实际使用的整数 seed 或逐种子的 runs，只有计划清单不能核实。' });
   if (Number.isInteger(expectedSeed) && !reportedSeeds.includes(expectedSeed)) {
     issues.push({
       code: 'seed-mismatch',

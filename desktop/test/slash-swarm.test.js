@@ -475,3 +475,35 @@ test('main.js, preload.js, and renderer/app.js wire in-place /swarm, swarmOff re
   assert.match(appSrc, /api\.setSwarm\(request,\s*n\)/, 'renderer/app.js calls api.setSwarm');
 });
 
+
+test('01/02 parallel measurements reject missing and wrong echoes and check each control and budget before averaging', () => {
+  const good = { seed: 2, data: { seed: 2, metrics: { score: 0.7, steps: 20 }, controls: [{ kind: 'positive', passed: true }] } };
+  const contract = { thresholds: [{ key: 'score' }], optimization: { key: 'score', budgetKey: 'steps' }, expectedBudget: 20 };
+  for (const [patch, code] of [
+    [{ controls: [{ kind: 'positive', passed: false }] }, 'control-failed'],
+    [{ seed: null, seedsDeclared: [2, 3] }, 'seed-mismatch'],
+    [{ seed: 2 }, 'seed-mismatch'],
+    [{ metrics: { score: 1, steps: 21 } }, 'budget-mismatch'],
+  ]) {
+    const bad = { seed: 3, data: { seed: 3, metrics: { score: 1, steps: 20 }, ...patch } };
+    for (const order of [[good, bad], [bad, good]]) {
+      const errors = [];
+      const merged = batch.merge(order, contract, (item, issues) => errors.push([item.seed, issues[0].code]));
+      assert.deepEqual(errors, [[3, code]]);
+      assert.equal(merged.seed, 2);
+      assert.equal(merged.metrics.score, 0.7);
+      assert.equal(merged.seedRuns, undefined);
+      assert.throws(() => batch.merge(order, contract), /实验契约/);
+    }
+    assert.equal(batch.merge([bad], contract, () => {}), null);
+  }
+});
+
+test('01 batch preserves a later split overlap and counts all passing controls', () => {
+  const { splitAudit } = require('../src/research-method');
+  const rows = [2, 3].map(seed => ({ seed, data: { seed, metrics: { score: 1 },
+    controls: [{ kind: 'negative', passed: true }],
+    splits: splitAudit({ unit: 'sample', train: ['x'], test: [seed === 3 ? 'x' : 'y'] }) } }));
+  assert.equal(batch.merge(rows).splits.status, 'overlap');
+  assert.equal(batch.merge(rows).controls.length, 2);
+});

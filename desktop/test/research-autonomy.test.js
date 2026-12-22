@@ -487,7 +487,8 @@ test('a replication only counts when the training script reports the seed it was
   const { nextAction } = require('../src/research');
   const state = { status: 'running', confirmed: true, roadmap: { targetSeeds: 3, thresholds: [] }, sinceUser: 0, autoRounds: 3,
     rounds: [{ n: 1, step: 'decided', passed: true, trace: { seed: null, commit: 'c1' }, data: { metrics: {} }, expertTrials: [], seedReplications: 1, seedIgnored: true }] };
-  assert.equal(nextAction(state, { paid: false }).kind, 'finish');
+  assert.deepEqual(nextAction(state, { paid: false }), { kind: 'ask', ask: 'stuck' });
+  assert.equal(independentSeedCount(state.rounds[0]), 0);
   delete state.rounds[0].seedIgnored;
   assert.equal(nextAction(state, { paid: false }).kind, 'replicate');
 });
@@ -564,4 +565,24 @@ test('FloorTickets settle between floors without the person, except for money', 
   assert.equal(bare.status, 'declined');
   assert.equal(bare.needsUser, false);
   assert.equal(paid.needsUser, true);
+});
+
+test('02 a seed mismatch cannot become a passing measurement after automatic recovery is exhausted', async () => {
+  const r = { step: 'run', nextSeed: 2, run: {}, trace: { commit: 'c' }, fixes: 0,
+    expertTrials: [{ seed: 1, commit: 'c', replicated: true, metrics: { score: 0.85 } }] };
+  const state = { roadmap: { targetSeeds: 3, thresholds: [{ key: 'score' }] }, rounds: [r] };
+  await assert.rejects(Research.prototype._accept(state, r, {}, { seed: 1, metrics: { score: 1 } },
+    { attempt: 'repeat', maxFixes: 0 }), /SUPER_AGENT_SEED/);
+  assert.equal(r.run.ok, false);
+  assert.equal(independentSeedCount(r), 1);
+  assert.equal(independentSeedCount({ data: { metrics: {}, seedsDeclared: [1, 2, 3] } }), 0);
+  assert.equal(r.nextSeed, 2);
+  assert.equal(r.step, 'run');
+});
+
+test('01 incomplete parallel run retries even when the remaining valid mean falls below target', () => {
+  const r = { step: 'decided', passed: false, trace: { seed: 2, commit: 'c' }, data: { metrics: { score: 0.7 } },
+    expertTrials: [{ seed: 1, commit: 'c', replicated: true, metrics: { score: 0.85 } }], noBatch: true, seedReplications: 1 };
+  const state = { confirmed: true, status: 'running', roadmap: { targetSeeds: 3 }, rounds: [r] };
+  assert.deepEqual(nextAction(state), { kind: 'replicate' });
 });
