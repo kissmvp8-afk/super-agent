@@ -20,6 +20,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const designChat = require('./design-chat');
+const answerParts = require('./renderer/answer-parts');
 
 class FloorError extends Error {}
 
@@ -248,6 +249,10 @@ class FloorStore {
       ...(typeof entry.dedupeKey === 'string' ? {dedupeKey: entry.dedupeKey.slice(0, 120)} : {}),
       ...(typeof entry.attachmentKey === 'string' && /^chat-[0-9a-f-]{36}$/.test(entry.attachmentKey) ? {attachmentKey: entry.attachmentKey} : {}),
       ...(entry.who ? { who: String(entry.who).slice(0, 40) } : {}), ...(entry.request ? { request: String(entry.request).slice(0, 80) } : {}) };
+    if (msg.role === 'floor') {   // the words with their blocks (renderer/answer-parts.js), and the way picked on one of them
+      Object.assign(msg, answerParts.keep(entry.body) || {});
+      if (msg.body && Array.isArray(entry.guessed) && entry.guessed.length) msg.guessed = entry.guessed.filter(Number.isInteger).slice(0, 20);
+    }
     // a research round's report card (research-report.js): the small curve and a few numbers under the words
     const report = entry.report && require('./research-report').cleanReport(entry.report);
     if (report) msg.report = report;

@@ -7,7 +7,7 @@
 // draftOf(text)：AI 还在写时，已经写出的那部分话；还没开始写话就是 ''。
 const REPLY_START = '<<<REPLY';
 const REPLY_END = 'REPLY>>>';
-const MAX = 2000;
+const MAX = 12000;      // 话里可以夹图块（roles/answers.md），比纯文字长
 
 // 提示词里说明格式的几行：先写话，再写 JSON。start：这个总管自己的 JSON 开始标记，调用方接着写 JSON 样例和结束标记。
 function replyFormat(start, jsonNote = '') {
@@ -52,4 +52,4 @@ function draftOf(text) {
   return said && !PLACEHOLDER.test(said) && !'（这里写你对用户说的话）'.startsWith(said) ? said.slice(0, MAX) : '';
 }
 
-module.exports = { REPLY_START, REPLY_END, replyFormat, replyOf, draftOf };
+module.exports = { MAX, REPLY_START, REPLY_END, replyFormat, replyOf, draftOf };

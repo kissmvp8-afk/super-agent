@@ -78,6 +78,8 @@ const { Memory, PreferenceError } = require('./memory');
 const { ProjectStore, ProjectStoreError } = require('./project-store');
 const coordinator = require('./coordinator');
 const coordinatorChoice = require('./coordinator-choice');
+const answerParts = require('./renderer/answer-parts');
+const { role } = require('./roles');
 const requestSplit = require('./request-split');
 const requestScope = require('./request-scope');
 const intents = require('./assistant-intents');
@@ -159,6 +161,7 @@ const NOTES_FOLDER_WORDS = '笔记是普通的 Markdown 文件，任何文件夹
 function notesStart() { const v = obsidian.knownVaults()[0]; return v ? { defaultPath: v } : {}; }
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PAGE_URL = pathToFileURL(PAGE).href;
+const SKETCH_URL = new URL('sketch.html', PAGE_URL).href;
 let window = null;
 let backend = null;
 let settings = null;
@@ -3477,6 +3480,14 @@ function registerActions() {
     return { kept };
   });
 
+  // An answer may take this long once its words are coming; with none by `silence` it counts as no answer (planner.js).
+  const CHAT_MS = 150000;
+  // What the 总管 or a floor said, as it is kept: the words, and next to them the same with its blocks (renderer/answer-parts.js).
+  // known: what the AI was given to read, so a number drawn as a result that is nowhere in it can be marked.
+  function spoken(prefix, { reply, known }) {
+    const text = prefix + String(reply || ''), extra = answerParts.keep(text, String(known || '').replace(role('answers'), ''));
+    return { text: extra ? answerParts.words(text) : text, ...(extra || {}) };
+  }
   async function coordinatorTurn(project, text, images, floor = null, ref = null, originalMessage = null) {
     // An option pressed on the 总管's choice card arrives as its words (or its / command): the card keeps the tick, and a plain
     // pick reaches the 总管 with the question and what the option leads to (coordinator-choice.js, 2026-12-18 用户：选择题而不是填空题).
@@ -3518,7 +3529,7 @@ function registerActions() {
       projectStore.skipRouteQuestions(project.folder);
       const before = slash.swarm || slash.modifiers?.length ? await callIn(project.folder, 'request.list', { all: true }).then(all => all.map(r => r.id), () => null) : null;
       const res = await require('./design-chat').run(project.folder, originalMessage,
-        () => processTurn(project, cleanText, images, floor, ref, attachmentKey));
+        () => processTurn(project, cleanText, images, floor, ref, attachmentKey, Boolean(picked)));
       // 「/plan /model opus 写实验方案」: the modifiers said in front go on the requests this sentence made
       if (slash.modifiers?.length && before) {
         const parsedMods = slashActions().parseModifiers(slash.modifiers);
@@ -4015,7 +4026,7 @@ function registerActions() {
     return { done, state: appState() };
   });
 
-  async function processTurn(project, cleanText, images, floor, ref, attachmentKey) {
+  async function processTurn(project, cleanText, images, floor, ref, attachmentKey, picked = false) {
     // 停 pressed: a step that swallowed the stopped run's error (a quick judgment, a guess by keywords) must not act on its own
     const stopIfAsked = () => { if (doing.signal()?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true }); };
     doing.say('正在理解你的意思');
@@ -4143,7 +4154,8 @@ function registerActions() {
     const open = openForRouting(project.folder, before).filter(r => !floor || floorFor(project.folder, r.id) === floor);
     const pBefore = projectStore.get(project.folder);
     // A pinned opinion discusses an existing design. Let the usual AI decide its meaning instead of the no-AI new-ticket shortcut.
-    if (!require('./design-chat').feedback(project.folder) && ((withImages && !coordinator.isQuestion(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
+    // An option picked answers the 总管's own question: the 总管 hears it, nobody asks 「补充还是新需求」 about it.
+    if (!picked && !require('./design-chat').feedback(project.folder) && ((withImages && !coordinator.isQuestion(cleanText)) || (!pBefore.pacing.proposeFirst && coordinator.explicitTaskRoute(cleanText, open, quickTuning)))) {
       const p = pBefore;
       doing.say('正在判断这是补充还是新需求');
       // When the AI has to say whether this adds to an open request, how many things the sentence holds is asked at the same time
@@ -4276,10 +4288,11 @@ function registerActions() {
         doing.say('在想怎么回你');
         const got = await replyWithRelay(job, failed => coordinatorJobFor(project.folder, [failed], routeOpts), async j => {
           const result = await runAI(j.provider,prompt,{folder:project.folder,purpose:project.name + ' · 项目总管回复',...chatReferenceOptions(attachmentKey,j.provider),
-            model:j.model,...(j.effort ? {effort:j.effort} : {}),secret:secretOf(j.provider),timeout:turnRoute.tier === 'deep' ? 90000 : 60000})
+            model:j.model,...(j.effort ? {effort:j.effort} : {}),secret:secretOf(j.provider),timeout:CHAT_MS,silence:turnRoute.tier === 'deep' ? 90000 : 60000})
             .catch(error => { coordinator.noteRefusal(j, error); throw error; });
           doing.say('马上好');
-          return coordinator.parseCoordinatorOutput(result.tail);
+          const said = coordinator.parseCoordinatorOutput(result.tail);
+          return said && { ...said, known: prompt };
         });
         decision = got ? got.value : null;
         if (got?.from) projectStore.appendMessage(project.folder, { role: 'coordinator', kind: 'note',
@@ -4316,7 +4329,7 @@ function registerActions() {
           role: 'coordinator',
           kind: 'route',
           requestId: target.id,
-          text: tuningPrefix + decision.reply,
+          ...spoken(tuningPrefix, decision),
           ...offers,
           route: { requestId: target.id, title: target.text.slice(0, 60), instruction: decision.instruction || cleanText },
           tuningApplied: tuning.descriptions,
@@ -4327,7 +4340,7 @@ function registerActions() {
       replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
         kind: 'propose',
-        text: tuningPrefix + decision.reply,
+        ...spoken(tuningPrefix, decision),
         ...offers,
         suggestions: decision.suggestions,
         tuningApplied: tuning.descriptions,
@@ -4342,7 +4355,7 @@ function registerActions() {
         role: 'coordinator',
         kind: 'created',
         requestId: item.id,
-        text: tuningPrefix + decision.reply,
+        ...spoken(tuningPrefix, decision),
         ...offers,
         route: { requestId: item.id, title: item.text.slice(0, 60), mode: item.lane === 'fast' ? 'fast' : 'plan' },
         tuningApplied: tuning.descriptions,
@@ -4357,7 +4370,7 @@ function registerActions() {
       replyMsg = projectStore.appendMessage(project.folder, {
         role: 'coordinator',
         kind: 'answer',
-        text: tuningPrefix + decision.reply,
+        ...spoken(tuningPrefix, decision),
         ...offers,
         tuningApplied: tuning.descriptions,
         ...(pending?.cards.length ? { needs: pending.cards } : {}),
@@ -4379,7 +4392,7 @@ function registerActions() {
     const changed = () => { send('floors:changed', { folder }); tellPhone('requests', null); };
     if (f.template === 'ops') {
       const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText, attachmentKey });
-      let reply = '';
+      let reply = '', known = null;
       if (!attachmentKey && /^(?:请)?(?:帮我)?(?:现在|立即|马上)?(?:检查|巡检|跑一次|更新简报)(?:一下|一次)?[吧。！!]?$/u.test(cleanText.trim())) {
         building.recurring.run(folder, f, 'once').catch(() => {});
         reply = '已开始按这一层的规则立刻巡检，稍等片刻就能在下面看到新简报。';
@@ -4417,19 +4430,21 @@ function registerActions() {
           const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view: null, open: [], userMessage: cleanText, roomLog: projectStore.roomLog, folder });
           const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
             const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 例行对话',
-              ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: 90000 });
-            return floorTalk.parseFloorOutput(result.tail, [], f);
+              ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: CHAT_MS, silence: 90000 });
+            const said = floorTalk.parseFloorOutput(result.tail, [], f);
+          return said && { ...said, known: prompt };
           });
           decision = got ? got.value : null;
-          if (got?.from && decision?.reply) decision.reply = '（' + standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答）' + decision.reply;
+          if (got?.from && decision?.reply) decision.reply += '\n（' + standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答）';
         }
+        known = decision?.known;
         if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
         const last = f.routine?.reports?.at(-1);
         reply = decision?.reply || (!isQuestion && !ack && !setting && f.routine?.note
           ? '记住了，之后的例行巡检简报会重点关注：' + f.routine.note
           : last ? [last.body, last.note].filter(Boolean).join('\n').slice(0, 600) : '这一层正在按计划值守，还没有新的变化简报。说「现在检查」可立刻跑一次。');
       }
-      const floorReply = building.floors.say(folder, f.id, { role: 'floor', text: reply, request: null });
+      const floorReply = building.floors.say(folder, f.id, { role: 'floor', ...spoken('', { reply, known }), request: null });
       changed();
       return { created: null, reply: null, floorReply, state: appState(), fromMessage: mine };
     }
@@ -4447,12 +4462,13 @@ function registerActions() {
       const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, userMessage: cleanText, roomLog: projectStore.roomLog, folder });
       const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
         const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话',
-          ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: 90000 });
-        return floorTalk.parseFloorOutput(result.tail, open, f);
+          ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: CHAT_MS, silence: 90000 });
+        const said = floorTalk.parseFloorOutput(result.tail, open, f);
+          return said && { ...said, known: prompt };
       });
       decision = got ? got.value : null;
       if (got) {
-        if (got.from && decision?.reply) decision.reply = '（' + standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答）' + decision.reply;
+        if (got.from && decision?.reply) decision.reply += '\n（' + standInWords(got.from) + providers.provider(got.job.provider).name + ' 代答）';
         job = got.job;
       }
     }
@@ -4478,7 +4494,7 @@ function registerActions() {
       request = target.id;
       reply = reply || '已补进「' + coordinator.quoteTitle(target.text) + '」。';
     }
-    const floorReply = building.floors.say(folder, f.id, { role: 'floor', text: reply, who, request });
+    const floorReply = building.floors.say(folder, f.id, { role: 'floor', ...spoken('', { reply, known: decision?.known }), who, request });
     changed();
     return { created, reply: null, floorReply, state: appState() };
   }
@@ -4969,6 +4985,10 @@ function harden() {
       if (!preview.allowsNavigation(contents, event.url || url)) event.preventDefault();
     });
     contents.on('will-attach-webview', event => event.preventDefault());
+    // The app's own page holds one kind of frame: the sketch an AI drew (renderer/sketch.html). It never goes anywhere else.
+    contents.on('will-frame-navigate', event => {
+      if (!event.isMainFrame && contents.getURL().startsWith(PAGE_URL) && event.url !== SKETCH_URL) event.preventDefault();
+    });
   });
 }
 

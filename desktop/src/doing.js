@@ -88,7 +88,7 @@ function reporter(report, { now = Date.now, gap = GAP, draftGap = DRAFT_GAP } = 
     // r (optional): which model and how hard it thinks, for the face · model · effort the line shows (2026-12-18 谁/模型)
     who(n, r = null) { name = clip(n, 20); run = r && typeof r === 'object' ? { ai: name, model: r.model ? clip(r.model, 40) : null, effort: r.effort ? clip(r.effort, 12) : null } : null; soon(); },
     draft(text) {
-      const t = String(text || '').slice(0, 2000);
+      const t = String(text || '').slice(0, replyDraft.MAX);
       if (ended || !t || t === draft) return;
       draft = t;
       if (!draftTimer) { draftTimer = setTimeout(flushDraft, draftGap); draftTimer.unref?.(); }

@@ -8,6 +8,8 @@
 // in the 总管's.
 
 const { COORD_START, COORD_END, parseCoordinatorOutput } = require('./coordinator');
+const replyDraft = require('./reply-draft');
+const { role } = require('./roles');
 
 const leadKind = template => (template === 'research' || template === 'survey' ? 'research' : 'plan');
 
@@ -22,9 +24,10 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
   const latestReport = isOps ? floor.routine?.reports?.at(-1) : null;
   return [
     `你是项目「${projectName}」里「${floor.name}」${at}这一层拍板的 AI。用户现在直接在这一层跟你说话，没有经过项目总管。`,
+    role('answers'),
     isOps
-      ? '这一层是例行运营巡检层（没有需求工单），只管回答巡检进度、最近简报或确认重点。action 只能选 "answer"，用大白话简短回答（2-4 句）。'
-      : '只管这一层的事，用大白话简短回答（2-4 句）。从下面三种动作里选一个：',
+      ? '这一层是例行运营巡检层（没有需求工单），只管回答巡检进度、最近简报或确认重点。action 只能选 "answer"，用大白话简短回答。'
+      : '只管这一层的事，用大白话回答，长短跟着问题走。从下面三种动作里选一个：',
     ...(isOps ? [] : [
       '1. "answer"：问进度、问原因、聊思路，直接回答，不建任务。',
       '2. "route_existing"：是在补充或修改这一层还没做完的某条需求，给出 target_request_id（只能从下面「没做完的需求」里选）和 instruction。',
@@ -39,9 +42,9 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
     !isOps && open.length ? '没做完的需求：' + open.map(r => '[' + r.id + '] ' + String(r.text).split('\n')[0].slice(0, 80)).join('；') : '',
     said.length ? '最近在这一层说过的话：\n' + said.join('\n') : '',
     `用户刚刚对这一层说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
-    '请严格只输出一个 JSON 对象，放在下面两行标记之间，不要在标记外写任何文字：',
-    COORD_START,
-    JSON.stringify({ action: isOps ? 'answer' : 'answer | route_existing | create_request', reply: '给用户的简短回复', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan' }),
+    // 先说话、后给动作（reply-draft.js）：和总管一样，这一层也是一边写一边显示
+    replyDraft.replyFormat(COORD_START, 'JSON 里不要再写 reply'),
+    JSON.stringify({ action: isOps ? 'answer' : 'answer | route_existing | create_request', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan' }),
     COORD_END,
   ].filter(Boolean).join('\n\n');
 }

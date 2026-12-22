@@ -235,7 +235,7 @@
     const better = (a, b) => (m.op === '>=' ? b > a : b < a);
     let best = 0;
     pts.forEach((p, i) => { if (better(pts[best].value, p.value)) best = i; });
-    return { W, H, line: xy.map((q, i) => (i ? 'L' : 'M') + q[0] + ' ' + q[1]).join(' '),
+    return { W, H, xy, line: xy.map((q, i) => (i ? 'L' : 'M') + q[0] + ' ' + q[1]).join(' '),
       area: pts.length > 1 ? 'M' + xy.map(q => q[0] + ' ' + q[1]).join(' L') + ' L' + xy[xy.length - 1][0] + ' ' + H + ' L0 ' + H + 'Z' : '',
       goal: target === null ? null : y(target), last: xy[xy.length - 1], best: best === pts.length - 1 ? null : xy[best],
       goalWords: target === null ? '' : '目标 ' + (m.op === '>=' ? '≥ ' : '≤ ') + fmtNum(target) + (m.unit ? ' ' + m.unit : '') };
@@ -244,7 +244,7 @@
   const sparkSeen = new Map();   // card id -> when its line was first drawn
   let sparkCount = 0;
   const SPARK_MS = 2200;
-  function spark(rep, id) {
+  function spark(rep, id, onDraft) {
     const g = sparkModel(rep);
     if (!g) return null;
     const box = document.createElement('div');
@@ -288,8 +288,19 @@
     const said = rep.points.map(p => (p.n ? '第 ' + p.n + ' 轮 ' : '基线 ') + fmtNum(p.value)).join('，');
     box.setAttribute('role', 'img');
     box.setAttribute('aria-label', (rep.metric?.label || '主指标') + '：' + said + (g.goalWords ? '；' + g.goalWords : ''));
-    box.title = said;
-    return box;
+    if (!window.ResearchCharts || rep.points.length !== g.xy.length) return box;
+    const wrap = document.createElement('div');
+    wrap.append(box);
+    const title = rep.metric?.label || '主指标';
+    window.ResearchCharts.cursor(wrap, svg, rep.points.map((p, i) => ({
+      id: p.n, x: g.xy[i][0], dots: [{ y: g.xy[i][1] }], at: p.at,
+      label: p.n ? '第 ' + p.n + ' 轮' : '基线', detail: title + ' ' + Number(p.value.toPrecision(8)) + (rep.metric?.unit ? ' ' + rep.metric.unit : ''),
+    })), {
+      key: JSON.stringify(['report', rep.request, id]), title, top: 0, bottom: g.H,
+      onAsk: onDraft && (p => onDraft('请分析' + p.label + '（' + p.detail + '）的变化原因，下一步应该验证什么？')),
+    });
+    if (rep.points.length > 1) box.setAttribute('role', 'group');
+    return wrap;
   }
 
   // @ 快捷签（2026-12-13）：输入框上方一排小签，项目总管和各层各一个，点一下就把这句话交给它（句首写上 @），再点一次收回给总管。

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Super Agent</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="fonts.css">
@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="point-feedback.css">
   <link rel="stylesheet" href="chat-surface.css">
   <link rel="stylesheet" href="room.css">
+  <link rel="stylesheet" href="answer-view.css">
   <link rel="stylesheet" href="board.css">
   <link rel="stylesheet" href="board-detail.css">
   <link rel="stylesheet" href="step-flow.css">
@@ -595,6 +596,9 @@
   <script src="paper-submission.js"></script>
   <script src="research-charts.js"></script>
   <script src="research.js"></script>
+  <script src="answer-parts.js"></script>
+  <script src="answer-blocks.js"></script>
+  <script src="answer-view.js"></script>
   <script src="city-model.js"></script>
   <script src="city-street.js"></script>
   <script src="neighborhood.js"></script>

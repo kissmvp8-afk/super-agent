@@ -42,6 +42,15 @@ function valueOf(round, metric) {
   return num(hit && hit.value) ?? num(round.comparison?.mean) ?? num(round.data?.metrics?.[metric.key]);
 }
 
+// The whole run on that metric, for a curve drawn in the conversation (renderer/answer-blocks.js, `名字 | @需求编号`): the rounds as they
+// are in the record, a round without a number left out.
+function mainSeries(state) {
+  const metric = primaryMetric(state);
+  if (!metric || !Array.isArray(state?.rounds)) return null;
+  return { label: metric.label, unit: metric.unit || '', goal: metric.target,
+    points: state.rounds.map(r => ({ n: r.n, v: valueOf(r, metric) })).filter(p => Number.isInteger(p.n) && p.v !== null) };
+}
+
 const better = (metric, a, b) => (metric.op === '>=' ? b > a : b < a);
 
 function roundReport(state, now = Date.now()) {
@@ -56,7 +65,7 @@ function roundReport(state, now = Date.now()) {
   // (11th CartPole run) a round the app found bit-identical to an earlier one (same seed, same numbers: sameAs) repeated that
   // experiment; it is no new evidence, so it is never what a later round is compared with (round 4 read 「比上一轮好 162%」
   // against round 3, a re-run of round 0), nor the best
-  const points = decided.map(x => ({ n: x.n, value: valueOf(x, metric), ...(x.seedOnly ? { rerun: true } : {}),
+  const points = decided.map(x => ({ n: x.n, value: valueOf(x, metric), ...(num(x.endedAt) ? { at: x.endedAt } : {}), ...(x.seedOnly ? { rerun: true } : {}),
     ...(Number.isInteger(x.sameAs) ? { twinOf: x.sameAs } : {}) })).filter(p => p.value !== null).slice(-24);
   // (9th CartPole run) a re-run with other seeds is not what the next round is compared with: the rounds after it go back to the usual
   // seeds, so they (and the re-run itself) are compared with the last round run on those
@@ -104,7 +113,7 @@ function roundReport(state, now = Date.now()) {
 // what floors.js keeps of a report (the chat message carries it): known fields, numbers, short words
 function cleanReport(rep) {
   if (!rep || typeof rep !== 'object') return null;
-  const points = (Array.isArray(rep.points) ? rep.points : []).map(p => ({ n: Number.isInteger(p?.n) ? p.n : 0, value: num(p?.value) }))
+  const points = (Array.isArray(rep.points) ? rep.points : []).map(p => ({ n: Number.isInteger(p?.n) ? p.n : 0, value: num(p?.value), ...(num(p?.at) ? { at: p.at } : {}) }))
     .filter(p => p.value !== null).slice(-24);
   if (!points.length) return null;
   const m = rep.metric || {};
@@ -113,4 +122,4 @@ function cleanReport(rep) {
     points, facts: (Array.isArray(rep.facts) ? rep.facts : []).slice(0, 4).map(f => clip(f, 40)).filter(Boolean) };
 }
 
-module.exports = { roundReport, cleanReport, primaryMetric, RECENT_MS };
+module.exports = { mainSeries, roundReport, cleanReport, primaryMetric, RECENT_MS };

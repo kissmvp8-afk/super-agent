@@ -13,7 +13,8 @@ test('the latest settled round: the number, against the round before and the tar
   const said = roundReport(state([round(0, 0.8), round(1, 0.6), round(2, 0.52, { data: { seedRuns: [{}, {}, {}] } })]), NOW);
   assert.equal(said.round, 2);
   assert.equal(said.text, '第 2 轮做完了：刹车距离 0.52 m，比上一轮好 13%，离目标 ≤ 0.5 还差 0.02。第 2 轮的结论。还要补个对照。');
-  assert.deepEqual(said.report.points, [{ n: 0, value: 0.8 }, { n: 1, value: 0.6 }, { n: 2, value: 0.52 }]);
+  assert.deepEqual(said.report.points, [0.8, 0.6, 0.52].map((value, n) => ({ n, value, at: NOW - (10 - n) * 60e3 })));
+  assert.deepEqual(cleanReport(said.report).points, said.report.points);
   assert.deepEqual(said.report.metric, { label: '刹车距离', unit: 'm', op: '<=', target: 0.5 });
   assert.deepEqual(said.report.facts, ['第 2 轮', '目前最好', '1 / 2 项达标', '3 个种子']);
 });

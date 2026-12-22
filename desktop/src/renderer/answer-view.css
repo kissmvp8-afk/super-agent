@@ -1,0 +1,155 @@
+/* 边写边长的回答（answer-view.js、answer-blocks.js，2026-12-22）：图块直接长在话里，不套卡片；字和图用同一套字号和颜色。
+   进场动画在脚本里放（Motion.animate），这里只有画好之后的变化。 */
+:root { --an-0: var(--accent); --an-1: var(--pool-1); --an-2: var(--pool-3); --an-3: var(--pool-2); --an-4: var(--pool-4); }
+.hub-msg-text:has(> .answer-slot) { white-space: normal; }
+.hub-msg.has-ava:has(.answer-slot) { align-self: stretch; width: 100%; box-sizing: border-box; }
+.hub-msg.drafting > .hub-msg-text:has(.answer-slot)::after { content: none !important; }
+.answer { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.answer > p { margin: 0 0 10px; min-height: 1em; }
+.answer > :last-child { margin-bottom: 0; }
+.answer > p strong { font-weight: 650; }
+.answer code { padding: 1px 5px; border-radius: var(--r-xs); background: var(--soft); font: var(--fs-s)/1.5 var(--font-mono); }
+.answer > pre { margin: 4px 0 14px; padding: 12px 14px; border-radius: var(--r-s); background: var(--soft); font: var(--fs-s)/1.6 var(--font-mono);
+  white-space: pre-wrap; }
+.an-li { position: relative; padding-left: 22px; }
+.answer > .an-li { margin-bottom: 5px; }
+.an-li > i { position: absolute; left: 0; min-width: 14px; text-align: right; font-style: normal; color: var(--gold); }
+.an-li > i:empty::before { content: ''; position: absolute; right: 2px; top: .72em; width: 5px; height: 5px; border-radius: 1px; background: currentColor; }
+
+/* the room a block opens for itself (unfold in answer-blocks.js) */
+.an-part { display: grid; grid-template-rows: 1fr; margin: 6px 0 18px; line-height: 1.55; }
+.an-in { min-width: 0; min-height: 0; overflow: clip; overflow-clip-margin: 14px; }
+.an-title { margin-bottom: 8px; font-size: var(--fs-s); color: var(--muted); }
+.an-guess { display: block; margin-top: 4px; font-size: var(--fs-xs); color: var(--wait); }
+
+/* 曲线 */
+.an-plot { position: relative; }
+.an-plot .an-end { font-size: var(--fs-s); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+.an-plot svg { display: block; width: 100%; overflow: visible; }
+.an-plot text { font: var(--fs-xs) var(--font-sans); fill: var(--muted); }
+.an-goal { transition: transform var(--motion-slow) var(--ease); }
+.an-goal line { stroke: var(--gold); stroke-width: 1.5; stroke-dasharray: 3 5; }
+.an-ser { transition: opacity var(--motion-base) var(--ease); }
+.an-ser.dim { opacity: .22; }
+.an-seg { fill: none; stroke-width: 2.6; stroke-linecap: round; transition: d var(--motion-slow) var(--ease); }
+.an-dot { transform-box: fill-box; transform-origin: center; transition: cx var(--motion-slow) var(--ease), cy var(--motion-slow) var(--ease); }
+.an-end { transition: transform var(--motion-slow) var(--ease); }
+.an-halo { transform-box: fill-box; transform-origin: center; animation: an-halo var(--motion-flow) var(--ease-out) infinite; }
+@keyframes an-halo { from { transform: scale(.5); opacity: .6; } to { transform: scale(2.4); opacity: 0; } }
+
+/* 比大小 */
+.an-bar { display: grid; grid-template-columns: minmax(4em, 26%) minmax(0, 1fr); align-items: center; gap: 0 14px; padding: 4px 0; }
+.an-bar > div { display: flex; align-items: center; gap: 9px; }
+.an-bar i { flex: 0 1 auto; width: calc(var(--w, 0) * 82%); min-width: 2px; height: 16px; border-radius: 3px; background: color-mix(in srgb, var(--an-1) 55%, var(--bg));
+  transition: width var(--motion-draw) var(--ease), background var(--motion-base) var(--ease); }
+.an-bar.best i { background: var(--accent); }
+.an-bar.best b { color: var(--accent); }
+.an-bar b { font-weight: 600; }
+.an-bar small { grid-column: 2; color: var(--muted); font-size: var(--fs-xs); }
+.an-bar small:empty { display: none; }
+
+/* 岔路 */
+.an-ways { position: relative; padding-left: 60px; }
+.an-ways > svg { position: absolute; left: 0; top: 0; width: 60px; height: 100%; overflow: visible; }
+.an-ways path { fill: none; stroke: var(--line); stroke-width: 2; stroke-linecap: round;
+  transition: stroke var(--motion-base) var(--ease), stroke-width var(--motion-base) var(--ease), opacity var(--motion-base) var(--ease); }
+.an-ways path.hot { stroke: var(--accent); stroke-width: 3.2; }
+.an-ways path.off { opacity: 0; }
+.an-root { fill: var(--accent); }
+.an-way { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 18px; width: 100%; max-height: 200px; min-height: 64px;
+  padding: 9px 14px; border: 0; border-radius: var(--r-m); background: none; color: var(--text); font: inherit; text-align: left; overflow: hidden; cursor: pointer;
+  transition: background var(--motion-fast) var(--ease), translate var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease), opacity var(--motion-base) var(--ease),
+    max-height var(--motion-slow) var(--ease), min-height var(--motion-slow) var(--ease), padding var(--motion-slow) var(--ease); }
+.an-way b { font-weight: 600; }
+.an-way em { margin-left: 9px; font-style: normal; font-size: var(--fs-xs); color: var(--accent); }
+.an-way span { grid-column: 1; font-size: var(--fs-s); color: var(--muted); }
+.an-way time { grid-column: 2; grid-row: 1 / 3; max-width: 9em; font-size: var(--fs-s); color: var(--ink-soft); text-align: right; }
+.an-way:not(:disabled):hover, .an-way:not(:disabled):focus-visible { background: var(--soft); translate: 4px 0; }
+.an-way:not(:disabled):active { scale: .985; }
+.an-way:focus-visible, .an-go:focus-visible, .an-picks button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.an-way:disabled { cursor: default; opacity: 1; }
+.an-way.off { max-height: 0; min-height: 0; padding-block: 0; opacity: 0; }
+.an-way.on { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+
+/* 排班、合计：大字是算出来的结果，下面拖 */
+.an-big { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12px; margin-bottom: 10px; }
+.an-big b { font: 400 var(--fs-hero)/1.25 var(--font-serif); transition: color var(--motion-base) var(--ease); }
+.an-big span { font-size: var(--fs-s); color: var(--muted); transition: color var(--motion-base) var(--ease); }
+.an-big.late b, .an-big.late span { color: var(--danger); }
+.an-gantt { position: relative; transition: height var(--motion-slow) var(--ease); }
+.an-run { position: absolute; left: 0; top: 0; height: 22px; border-radius: 4px; background: var(--an-1);
+  transition: transform var(--motion-slow) var(--ease), width var(--motion-slow) var(--ease), background var(--motion-base) var(--ease), opacity var(--motion-base) var(--ease); }
+.an-run.r1 { background: color-mix(in srgb, var(--an-1) 72%, var(--bg)); }
+.an-run.r2 { background: color-mix(in srgb, var(--an-1) 48%, var(--bg)); }
+.an-run.late { background: var(--danger); }
+.an-run.gone { opacity: 0; }
+.an-due { position: absolute; z-index: 1; top: -4px; bottom: 20px; border-left: 2px solid var(--gold); transition: left var(--motion-slow) var(--ease); }
+.an-ticks span { position: absolute; bottom: 0; translate: -50% 0; font-size: var(--fs-xs); line-height: 18px; color: var(--muted); white-space: nowrap; }
+.an-ticks span:first-child { translate: 0 0; }
+.an-sum { position: relative; display: flex; gap: 2px; height: 22px; border-radius: 4px; background: var(--soft); }
+.an-sum > i { height: 100%; border-radius: 3px; transition: width var(--motion-slow) var(--ease); }
+.an-sum .an-due { bottom: -4px; }
+.an-ctls { margin-top: 12px; }
+.an-ctl { display: grid; grid-template-columns: minmax(4em, 22%) minmax(0, 1fr) 6em; align-items: center; gap: 14px; min-height: 36px; font-size: var(--fs-s); }
+.an-sum ~ .an-ctls .an-ctl > span::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 2px; background: var(--dot, transparent); }
+.an-ctl output { font-weight: 600; text-align: right; }
+.an-ctl input { appearance: none; width: 100%; height: 28px; margin: 0; padding: 0; border: 0; cursor: grab;
+  background: linear-gradient(var(--accent), var(--accent)) 0 50% / var(--p, 50%) 4px no-repeat, linear-gradient(var(--line), var(--line)) 0 50% / 100% 4px no-repeat; }
+.an-ctl input:active { cursor: grabbing; }
+.an-ctl input::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; border: 1px solid var(--line); border-radius: 50%; background: var(--panel);
+  box-shadow: 0 2px 6px rgba(20, 14, 0, .24); transition: scale var(--motion-fast) var(--ease-spring); }
+@media (prefers-color-scheme: dark) { .an-ctl input::-webkit-slider-thumb { background: var(--text); } }
+.an-ctl input:hover::-webkit-slider-thumb { scale: 1.08; }
+.an-ctl input:active::-webkit-slider-thumb { scale: 1.2; }
+.an-ctl input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-xs); }
+.an-go { margin-top: 10px; padding: 6px 18px; border: 0; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-text); font: inherit; font-size: var(--fs-s); cursor: pointer;
+  transition: opacity var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease), filter var(--motion-fast) var(--ease); }
+.an-go:hover { filter: brightness(1.08); }
+.an-go:active { scale: .96; }
+.an-go:disabled { opacity: .45; cursor: default; }
+.an-go[hidden] { display: none; }
+
+/* 先后 */
+.an-steps { margin: 0; padding: 0; list-style: none; }
+.an-steps li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 14px; padding: 0 0 14px 28px; }
+.an-steps li:last-child { padding-bottom: 0; }
+.an-steps li::before { content: ''; position: absolute; left: 3px; top: 6px; width: 11px; height: 11px; box-sizing: border-box; border: 2px solid var(--off); border-radius: 50%; background: var(--bg); z-index: 1;
+  transition: background var(--motion-base) var(--ease), border-color var(--motion-base) var(--ease); }
+.an-steps li:not(:last-child)::after { content: ''; position: absolute; left: 8px; top: 14px; bottom: -8px; border-left: 1.5px solid var(--line); }
+.an-steps li.done::before { border-color: var(--ok); background: var(--ok); }
+.an-steps li.done::after { border-color: var(--ok); }
+.an-steps li.doing::before { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 4px var(--focus); }
+.an-steps li.wait::before { border-color: var(--wait); background: var(--wait); }
+.an-steps b { font-weight: 600; }
+.an-steps li.done b { font-weight: 400; }
+.an-steps time { font-size: var(--fs-s); color: var(--muted); }
+.an-steps li.doing time { color: var(--accent); }
+.an-steps li.wait time { color: var(--wait); }
+.an-steps span { grid-column: 1 / -1; font-size: var(--fs-s); color: var(--muted); }
+
+/* 对照 */
+.an-scroll { overflow-x: auto; }
+.an-b-compare table { width: 100%; border-collapse: collapse; font-size: var(--fs-s); }
+.an-b-compare :is(th, td) { padding: 8px 16px 8px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: 400; }
+.an-b-compare tr:first-child th { color: var(--text); font-weight: 600; border-color: var(--gold); }
+.an-b-compare tr:last-child > * { border-bottom: 0; }
+.an-b-compare tr:not(:first-child) th { color: var(--muted); white-space: nowrap; }
+.an-b-compare .best { color: var(--accent); font-weight: 600; }
+
+/* 多选 */
+.an-picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.an-picks button { display: grid; padding: 8px 16px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-s); text-align: left; cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease), opacity var(--motion-base) var(--ease); }
+.an-picks button:not(:disabled):hover { border-color: var(--accent); }
+.an-picks button:not(:disabled):active { scale: .97; }
+.an-picks button[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.an-picks button:disabled { cursor: default; }
+.an-picks button:disabled[aria-pressed=false] { opacity: .45; }
+.an-picks b { font-weight: 600; }
+.an-picks span { font-size: var(--fs-xs); color: var(--muted); }
+.an-picks span:empty { display: none; }
+
+/* AI 现画 */
+.an-sketch { display: block; width: 100%; border: 0; background: transparent; color-scheme: light dark; transition: height var(--motion-base) var(--ease); }
+
+@media (prefers-reduced-motion: reduce) { .an-part *, .an-part { transition: none !important; animation: none !important; } }
