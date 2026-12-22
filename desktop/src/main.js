@@ -5289,9 +5289,8 @@ function registerBrowser() {
 
 function createWindow() {
   const linux = process.platform === 'linux';
-  const backgroundColor = linux
-    ? (require('electron').nativeTheme.shouldUseDarkColors ? '#1f1d1a' : '#f7f5f0')
-    : '#f7f7f5';
+  // what shows before the page has painted: the page's own --bg (tokens.css), so a dark start is black and never flashes
+  const backgroundColor = require('electron').nativeTheme.shouldUseDarkColors ? '#000000' : linux ? '#f7f5f0' : '#f7f7f5';
   window = new BrowserWindow({
     width: 1120, height: 760, minWidth: 820, minHeight: 560, title: 'Super Agent', show: false, backgroundColor,
     webPreferences: {

@@ -10,7 +10,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1c1b19; --panel: #252321; --text: #ece8e1; --muted: #9c968c; --line: #36332f; --soft: #2d2a27;
+    --bg: #000000; --panel: #1c1c1c; --text: #ece8e1; --muted: #9c968c; --line: #2e2d2b; --soft: #262626;
     --accent: #d07455; --accent-text: #1c1b19; --danger: #e07a66;
     color-scheme: dark;
   }

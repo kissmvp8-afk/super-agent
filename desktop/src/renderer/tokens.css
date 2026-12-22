@@ -18,7 +18,7 @@
    =================================================================================================================== */
 :root {
   /* (2026-12-14, 古典端庄大气) ivory paper, ink with a little navy in it, one wine accent and a brass gold for hairlines and the
-     picked thing. Night is navy with gold (below). The neutrals carry a trace of the ink's hue, so nothing is a dead grey. */
+     picked thing. Night is black with gold (below). By day the neutrals carry a trace of the ink's hue, so nothing is a dead grey. */
   --bg: #f4f1ea;
   --bg-top: #f6f3ec;
   --bg-bottom: #efebe2;
@@ -121,24 +121,25 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    /* night: navy with gold; the accent turns to the gold, so a pressed button reads as a gold leaf on dark */
-    --bg: #121722;
-    --bg-top: #141926;
-    --bg-bottom: #10141e;
-    --panel: #192030;
-    --glass: rgba(22, 28, 41, .8);
-    --glass-strong: rgba(25, 32, 48, .93);
+    /* night: black with gold (2026-12-22 用户：「dark模式的背景颜色改为黑色吧」「不要用蓝色」): the page is #000, what lies on it is
+       a neutral grey, one step lighter per layer, never tinted blue (dark-black.test.js checks every stylesheet); the accent turns to the gold, so a pressed button reads as a gold leaf on dark */
+    --bg: #000000;
+    --bg-top: #000000;
+    --bg-bottom: #000000;
+    --panel: #141414;
+    --glass: rgba(16, 16, 16, .8);
+    --glass-strong: rgba(20, 20, 20, .93);
     --glass-line: rgba(230, 220, 190, .06);
     --text: #ece6d8;
     --ink-soft: #cfc8b8;
     --muted: #9b9a96;
-    --off: #6f7279;
-    --line: #2e3747;
-    --soft: #202838;
+    --off: #747270;
+    --line: #2e2d2b;
+    --soft: #212120;
 
     --accent: #d4b06a;
     --accent-2: #dcbb78;
-    --accent-text: #121722;
+    --accent-text: #14110a;
     --accent-grad: linear-gradient(180deg, #d8b470 0%, #cca762 100%);
     --gold: #c9a45e;
 
@@ -148,14 +149,20 @@
 
     --done-bg: #24302a; --done-line: #6f9578;
     --todo-bg: #352d1d; --todo-line: #b8913f;
-    --wait-bg: #1f2a36; --wait-line: #8aa4c2;
+    --wait-bg: #262626; --wait-line: #b5aea2;
     --fail-bg: #33232a; --fail-line: #d98c8c;
     --trunk: #4d473f;
-    --pool-1: #86a6cf; --pool-2: #e09464; --pool-3: #86b3a0; --pool-4: #ad8ce0;
+    --pool-1: #cfc6b4; --pool-2: #e09464; --pool-3: #86b3a0; --pool-4: #b98a9e;
+
+    /* no blue anywhere at night (2026-12-22 用户选了「全部换掉」): the fixed colours of the AIs and of the pixel drawings are blue by
+       day and written in the scripts as var(--ai-…, day colour) / var(--art-…, day colour); here is what they are at night */
+    --ai-antigravity: #d4b06a; --ai-deepseek: #b98a9e; --ai-kimi: #978f83; --ai-glm: #a9895c;
+    --art-blue: #b98a4e; --art-blue-2: #a39684; --art-violet: #a5788a; --art-violet-2: #7b5566; --art-screen: #2b2a28; --art-metal: #9a958c; --art-metal-2: #6b665f;
+    --art-water: #c9c2b4; --art-water-2: #e6e0d4; --art-coat: #6a6257; --art-line: #cdb483;
 
     --shadow-1: 0 1px 2px rgba(0, 0, 0, .3);
-    --shadow-2: 0 6px 18px rgba(2, 6, 16, .34);
-    --shadow-3: 0 22px 56px rgba(2, 6, 16, .5);
+    --shadow-2: 0 6px 18px rgba(0, 0, 0, .34);
+    --shadow-3: 0 22px 56px rgba(0, 0, 0, .5);
     --rim: inset 0 1px 0 rgba(255, 245, 230, .06);
     --glow-focus: 0 10px 30px -8px color-mix(in srgb, var(--accent) 26%, transparent);
   }

@@ -137,7 +137,7 @@
   @keyframes check-in { from { opacity: 0; translate: 34px 0; } }
 }
 @media (prefers-color-scheme: dark) {
-  .fold-book { filter: drop-shadow(0 14px 30px rgba(2, 6, 16, .45)); }
+  .fold-book { filter: drop-shadow(0 14px 30px rgba(0, 0, 0, .45)); }
   .fold-book > .leaf::after { background: linear-gradient(90deg, rgba(0, 0, 0, .4), transparent 40%, transparent 82%, rgba(230, 210, 160, .07)); }
   .fold-book > .leaf:nth-child(even)::after { background: linear-gradient(270deg, rgba(0, 0, 0, .4), transparent 40%, transparent 82%, rgba(230, 210, 160, .07)); }
 }

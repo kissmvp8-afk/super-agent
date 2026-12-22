@@ -21,7 +21,7 @@
 (() => {
   const SVG = 'http://www.w3.org/2000/svg';
   const W = 868, PAD = 16, GAP = 12, ROOM_H = 168, HALL = 44, LOW_H = 156, SPEED = 110;
-  const COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: '#4285f4', deepseek: '#7c5cff', kimi: '#5b6b8a', grok: '#5a554e', glm: '#2e6fd8' };
+  const COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: 'var(--ai-antigravity, #4285f4)', deepseek: 'var(--ai-deepseek, #7c5cff)', kimi: 'var(--ai-kimi, #5b6b8a)', grok: '#5a554e', glm: 'var(--ai-glm, #2e6fd8)' };
   const NAMES = { claude: 'Claude', codex: 'ChatGPT', antigravity: 'Gemini', deepseek: 'DeepSeek', kimi: 'Kimi', grok: 'Grok', glm: 'GLM' };
   const calm = () => Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   // times and curves come from the shared motion tokens (motion.js); a page without it still moves, on the same defaults
@@ -118,7 +118,7 @@
   }
 
   // ---- drawing bits ----------------------------------------------------------------------------------------------------------
-  const SHIRTS = ['#c0674a', '#4f7a5a', '#3f7fd0', '#8a64c0', '#c49a4a', '#3d9a7a', '#b5583a', '#6d87a6'];
+  const SHIRTS = ['#c0674a', '#4f7a5a', 'var(--art-blue, #3f7fd0)', 'var(--art-violet, #8a64c0)', '#c49a4a', '#3d9a7a', '#b5583a', 'var(--art-blue-2, #6d87a6)'];
   const HAIR = ['#3b2f26', '#6b4a2f', '#1f1d1a', '#8a6a4a', '#4a453f'];
   function hash(text) { let h = 7; for (const c of String(text)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; }
   function person(name) {   // the same seated person the team office draws for an expert role, coloured from the name
@@ -228,9 +228,9 @@
     }
 
   const PAL = { g: '#4f9a62', G: '#86c48f', V: '#c8775a', v: '#9d553c', F: '#f2c14e', P: '#e58aa6', p: '#c9617f',
-    B: '#8fc3e8', b: '#d4ecfa', W: '#f1ede6', w: '#d3cbbf', k: '#6b645b', K: '#4a453f', r: '#d9604a', u: '#4a86c8',
-    o: '#a77f5b', O: '#7d5d40', R: '#c0674a', Y: '#e0b44c', N: '#4f7a5a', L: '#6d87a6', S: '#b9a184', s: '#9a8266',
-    C: '#c8b49a', c: '#a8937a', M: '#8a99ad', m: '#5d6b7d', T: '#e9e4da' };
+    B: 'var(--art-water, #8fc3e8)', b: 'var(--art-water-2, #d4ecfa)', W: '#f1ede6', w: '#d3cbbf', k: '#6b645b', K: '#4a453f', r: '#d9604a', u: 'var(--art-blue, #4a86c8)',
+    o: '#a77f5b', O: '#7d5d40', R: '#c0674a', Y: '#e0b44c', N: '#4f7a5a', L: 'var(--art-blue-2, #6d87a6)', S: '#b9a184', s: '#9a8266',
+    C: '#c8b49a', c: '#a8937a', M: 'var(--art-metal, #8a99ad)', m: 'var(--art-metal-2, #5d6b7d)', T: '#e9e4da' };
   const ART = {
     plant: ['..g.G.g..', '.gGgGgGg.', 'gGgGgGgGg', '.gGg.gGg.', 'g.gGgGg.g', '..gGgGg..', '...ggg...', '..VVVVV..', '..vVVVv..', '..vVVVv..', '..vVVVv..', '...vvv...'],
     vase: ['.P.F.P.', 'PpFFPpP', '.PgPgP.', '..gGg..', '...g...', '..VVV..', '.vVVVv.', '.vVVVv.', '..vvv..'],

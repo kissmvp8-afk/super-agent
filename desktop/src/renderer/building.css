@@ -132,8 +132,8 @@
 .bd .mascot .px-y { fill: #f2c14e; }
 .bd .mascot .px-g { fill: #4f9a62; }
 .bd .mascot .px-r { fill: #8a6a4a; }
-.bd .mascot .px-p { fill: #9b72e0; }
-.bd .mascot .px-pd { fill: #6f4fb0; }
+.bd .mascot .px-p { fill: var(--art-violet, #9b72e0); }
+.bd .mascot .px-pd { fill: var(--art-violet-2, #6f4fb0); }
 .bd .mascot .px-glow { fill: #8ff5cf; }
 @media (prefers-color-scheme: dark) { .bd .mascot .px-k { fill: #6b645b; } .bd .mascot .px-s { fill: #8d877d; } }
 
@@ -191,11 +191,11 @@
   background: linear-gradient(#c49a70 0 11px, var(--wood-dark) 11px 18px);
   box-shadow: 0 5px 6px -2px rgba(60, 45, 30, .35); }
 .bd-slab::before { content: ''; position: absolute; left: 3px; bottom: 8px; width: 20px; height: 24px; border-radius: 1px;
-  background: linear-gradient(#fbf8f1 0 3px, #cfc6b8 3px 4px, #f4efe4 4px 7px, #cfc6b8 7px 8px, #4a86c8 8px 11px, #fbf8f1 11px 14px, #cfc6b8 14px 15px,
+  background: linear-gradient(#fbf8f1 0 3px, #cfc6b8 3px 4px, #f4efe4 4px 7px, #cfc6b8 7px 8px, var(--art-blue, #4a86c8) 8px 11px, #fbf8f1 11px 14px, #cfc6b8 14px 15px,
     #e0b44c 15px 18px, #f4efe4 18px 21px, #d9604a 21px 24px);
   box-shadow: 2px 2px 0 rgba(60, 45, 30, .25), 9px 9px 0 -4px #f1ede6, 11px 10px 0 -4px #cfc6b8; }
 .bd-slab::after { content: ''; position: absolute; right: 4px; bottom: 9px; width: 22px; height: 15px; border-radius: 2px 2px 0 0;
-  background: linear-gradient(#6b645b 0 2px, #2f3a46 2px 13px, #6b645b 13px);
+  background: linear-gradient(#6b645b 0 2px, var(--art-screen, #2f3a46) 2px 13px, #6b645b 13px);
   box-shadow: 0 3px 0 #b8afa3, inset 3px 3px 0 -1px #8ff5cf; }
 .bd-fig.working + .bd-slab::after { background: linear-gradient(#6b645b 0 2px, #3d6a5c 2px 13px, #6b645b 13px); }
 .bd-tag { top: 13px; }
@@ -208,7 +208,7 @@
   box-shadow: 0 6px 8px -3px rgba(60, 45, 30, .35); }
 .bd-meeting .bd-table::before { content: ''; position: absolute; left: 40px; top: 4px; width: 18px; height: 12px; background: #f7f3ea;
   box-shadow: 1px 1px 0 rgba(60, 45, 30, .2), 70px 2px 0 #f1ede6, 180px 0 0 #f7f3ea; }
-.bd-meeting .bd-table::after { content: ''; position: absolute; left: 132px; top: 3px; width: 22px; height: 13px; background: #2f3a46; border: 1px solid #6b645b; }
+.bd-meeting .bd-table::after { content: ''; position: absolute; left: 132px; top: 3px; width: 22px; height: 13px; background: var(--art-screen, #2f3a46); border: 1px solid #6b645b; }
 
 /* 家具 */
 .bd-deco { position: absolute; z-index: 1; pointer-events: none; image-rendering: pixelated; filter: drop-shadow(2px 3px 0 rgba(60, 45, 30, .16)); }

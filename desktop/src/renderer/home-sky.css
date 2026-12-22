@@ -1,6 +1,6 @@
 /* ===================================================================================================================
    首页：天际线 + 今日牌桌（home-sky.js）。2026-12-11 用户：大胆精美、要抓眼球、显得高级；动效多一点但克制舒服。
-   天色按当地时间分四段（data-phase：dawn / day / dusk / night），深色模式永远是夜景。楼的颜色、窗的灯光都在这里的变量里。
+   天色按当地时间分四段（data-phase：dawn / day / dusk / night），深色模式永远是夜景，而且是黑夜：天、地、雾、楼都不带蓝（文件里 dark 那一段）。楼的颜色、窗的灯光都在这里的变量里。
    时长和曲线只用 tokens.css 的动效变量；「减少动态效果」时云不飘、窗不闪、铃不晃。
    =================================================================================================================== */
 
@@ -73,6 +73,22 @@
   --hs-pane: #1a2236; --hs-pane-hi: #2b3654;
   --hs-lit: #ffd27a; --hs-lit-2: #ffab45; --hs-glow: rgba(255, 180, 70, .85);
   --hs-leaf: #2f4a3b; --hs-pole: #4a4b5a;
+}
+/* dark mode (2026-12-22 用户：「背景颜色改为黑色」「不要用蓝色」): the night is black. The blue night above is only what a light
+   screen shows after dusk. Walls stay in neutral greys, so the lit windows and the lamps carry the colour. */
+@media (prefers-color-scheme: dark) {
+  :is(.hs, .dk-sheet, .dk-flyer)[data-phase="night"] {
+    --hs-sky-1: #000; --hs-sky-2: #000; --hs-sky-3: #0f0c08;
+    --hs-far-1: #171615; --hs-far-2: #0f0f0e;
+    --hs-ground-1: #151413; --hs-ground-2: #000; --hs-curb: #33302c;
+    --hs-orb: radial-gradient(circle, #fdf7e6 0 22%, rgba(255, 244, 220, .16) 40%, rgba(255, 244, 220, 0) 66%);
+    --hs-cloud: rgba(255, 255, 255, .045);
+    --hs-brick: #3a2b26; --hs-brick-hi: #573f37; --hs-brick-side: #271d19;
+    --hs-glass: #2e2f2f; --hs-glass-hi: #4c4d4c; --hs-glass-side: #1f2020;
+    --hs-white: #403e3b; --hs-white-hi: #5d5a55; --hs-white-side: #2b2927;
+    --hs-awn-3: #8a5a3c;
+    --hs-pane: #1b1b1a; --hs-pane-hi: #32312f; --hs-pole: #4d4a46;
+  }
 }
 
 /* ---- the stage ----------------------------------------------------------------------------------------------------- */
@@ -487,3 +503,11 @@
 /* the cards on the street already say what waits: the one-line nudge is only for when none is dealt */
 .hs:not(.bare) .hs-tools .home-nudge { display: none; }
 @media (max-width: 1240px), (max-height: 760px) { .hs .hs-title { font-size: var(--fs-xl); } .hs .hs-head { max-width: calc(100% - 32px); } }
+
+/* the black night of dark mode, continued: these come after the rules they replace */
+@media (prefers-color-scheme: dark) {
+  .hs[data-phase="night"] .hs-mist { background: linear-gradient(to top, rgba(60, 44, 24, .3), transparent); }
+  .hs[data-phase="night"] .hs-plate { background: rgba(28, 28, 28, .7); }
+  :is(.hs, .dk-sheet, .dk-flyer)[data-phase="night"] .sk-solar { fill: #3a3a39; }
+  .s-glass { --face: #8c8274; --art: linear-gradient(170deg, #e2d6bf 0%, #8c7a5e 45%, #3a3024 100%); }
+}

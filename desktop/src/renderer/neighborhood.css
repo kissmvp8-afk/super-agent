@@ -43,7 +43,7 @@
 .idea-box p { white-space: pre-line; overflow-wrap: anywhere; }
 .idea-box button { margin-inline-end: 8px; }
 .idea-box > div > button { display: block; text-align: start; }
-.city-dialog::backdrop { background: rgba(20, 24, 34, .34); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.city-dialog::backdrop { background: rgba(0, 0, 0, .36); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
 .city-dialog[open] { animation: city-arrive var(--motion-base, 280ms) var(--ease-out, ease-out); }
 @keyframes city-arrive { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
 .city-bar,.city-pages { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
