@@ -80,6 +80,9 @@ jobs:
       - name: Permission cards in the chat box (Linux; a real click answers, the page's script cannot)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/ask-card-e2e.js
+      - name: Your own servers in the settings (Linux; a stand-in ssh, nothing goes online)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/servers-e2e.js
       - name: The capsule on the desktop (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/desk-isle-e2e.js

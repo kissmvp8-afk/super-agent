@@ -21,6 +21,7 @@ const providers = require('./providers');
 const codexLive = require('./codex-live');
 const acpLive = require('./acp-live');
 const { mcpArgs } = require('./browser-bridge');
+const serverBridge = require('./server-bridge');
 const { resolveProgram } = require('./shell-env');
 const { CLAUDE_EFFORT } = require('./model-info');
 
@@ -386,9 +387,9 @@ const LIVE = Object.freeze({ codex: { args: codexLive.ARGS, session: codexLive.s
 const OPEN_MS = 20000;           // it speaks the protocol, but the conversation is still not open (OpenCode reading its model list)
 const REST_MS = 30000;           // it said something and then nothing at all for this long, not even that it is done: that was the answer
 const notLive = new Set();       // programs that turned out not to speak it, while the app runs
-function liveChat({ id, where, dir, childEnv, platform, prompt, model, effort, limit, silence, signal, onText, onStep, onExecuted, onProgress, rest = REST_MS }) {
+function liveChat({ id, where, dir, childEnv, platform, prompt, model, effort, limit, silence, signal, onText, onStep, onExecuted, onProgress, rest = REST_MS, more = null }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(where.file, LIVE[id].args, { cwd: dir, env: { ...childEnv, PWD: dir }, shell: where.shell, windowsHide: true,
+    const child = spawn(where.file, [...LIVE[id].args, ...(more || [])], { cwd: dir, env: { ...childEnv, PWD: dir }, shell: where.shell, windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32' });
     const name = providers.provider(id).name;
     let errors = '', quiet = null, still = null, finished = false;
@@ -443,7 +444,7 @@ function liveChat({ id, where, dir, childEnv, platform, prompt, model, effort, l
 }
 
 async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, secret = null, env = process.env, platform = process.platform,
-  timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, effort = null, browser = null,
+  timeout = null, onProgress = () => {}, onStep = null, onExecuted = null, signal = null, stageRefs = null, effort = null, browser = null, servers = null,
   resume = null, onText = null, silence = null, rest = undefined } = {}) {
   id = providers.canonical(id);
   const spec = MODES[mode] && MODES[mode][id];
@@ -460,6 +461,10 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
     const expanded = id === 'claude' ? browserArgs.flatMap(a => (a === 'mcp__browser' ? ['mcp__browser', 'mcp__browser__*'] : [a])) : browserArgs;
     args = id === 'codex' ? [args[0], ...expanded, ...args.slice(1)] : [...expanded, ...args];
   }
+  // The person's own servers (server-bridge.js): one more MCP server for this run, for a program that takes one; the others go without.
+  const wired = servers && !browserArgs && mode !== 'text' && mode !== 'search' ? serverBridge.wiring(id, servers, env) : null;
+  if (wired && servers.act && mode === 'plan' && id === 'claude') args[args.indexOf('--permission-mode') + 1] = 'default';   // plan mode keeps it from acting; its folder is empty and nothing else is allowed
+  if (wired?.front) args = [args[0], ...wired.front, ...args.slice(1)];
   if (typeof prompt !== 'string' || !prompt) throw new PlannerError('没有要发给 AI 的内容');
   const isolated = mode === 'plan' || mode === 'text' || mode === 'search';
   if (!isolated && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory())) throw new PlannerError('工作文件夹不对');
@@ -468,14 +473,19 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   const where = await resolveProgram(providers.commandOf(id), { platform, env });
   checkCancelled();
   if (!where) throw new PlannerError('没有找到 ' + providers.provider(id).name + ' 的程序，请先在“AI 助手”里安装');
-  if (id === 'claude' && (mode === 'write' || mode === 'review') && !where.shell && !browserArgs) args = [...args, '--allowedTools', ...CLAUDE_TEST_COMMANDS];   // last: the option takes several values
-  const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '', ...(browserArgs && id === 'claude' ? { MCP_TOOL_TIMEOUT: '1000000' } : {}) };
+  if (id === 'claude' && (mode === 'write' || mode === 'review') && !where.shell && !browserArgs) args = [...args, '--allowedTools', ...CLAUDE_TEST_COMMANDS, ...(wired?.allow || [])];   // last: the option takes several values
+  else if (wired?.allow) args = [...args, '--allowedTools', ...wired.allow];
+  const childEnv = { ...providers.childEnv(id, secret, env), PATH: where.path || env.PATH || '', ...(browserArgs && id === 'claude' ? { MCP_TOOL_TIMEOUT: '1000000' } : {}), ...(wired?.env || {}) };
   const dir = isolated ? fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-plan-')) : cwd;
   const file = path.join(dir, mode === 'plan' || mode === 'search' ? PROMPT_FILE : TASK_FILE);
   const limit = timeoutFor(mode, timeout);
   let stagingPrompt = false;
-  let mcpConfigFile = null;
+  let mcpConfigFile = null, serversFile = null;
   try {
+    if (wired?.config) {
+      serversFile = serverBridge.configFile(wired.config);
+      args = ['--mcp-config', serversFile.file, ...args];
+    }
     if (where.shell && platform === 'win32') {
       const idx = args.indexOf('--mcp-config');
       if (idx >= 0 && typeof args[idx + 1] === 'string' && args[idx + 1].trim().startsWith('{')) {
@@ -485,7 +495,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       }
       args = args.map(winShellArg);
     }
-    let finalPrompt = prompt;
+    let finalPrompt = prompt + (wired ? servers.note : '');
     if (typeof stageRefs === 'function') {
       const add = stageRefs(dir);
       checkCancelled();
@@ -501,7 +511,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
     }
     if (live && LIVE[id] && mode === 'plan' && !resume && !notLive.has(id + ' ' + where.file)) {
       const said = await liveChat({ id, where, dir, childEnv, platform, prompt: id === 'antigravity' ? finalPrompt + '\n\n' + NO_COMMANDS : finalPrompt,
-        model: OPENCODE_PREFIX[id] ? args[args.indexOf('-m') + 1] : modelWithEffort(id, model, effort), effort: sentEffort.sent, limit, silence, signal, onText, onStep, onExecuted, onProgress, rest });
+        model: OPENCODE_PREFIX[id] ? args[args.indexOf('-m') + 1] : modelWithEffort(id, model, effort), effort: sentEffort.sent, limit, silence, signal, onText, onStep, onExecuted, onProgress, rest, more: wired?.front });
       if (said) return { output: said.answer, tail: said.answer.slice(-SEND_TAIL), model: modelWithEffort(id, model, effort) ?? null, effort: sentEffort,
         tokens: said.tokens, promptChars: finalPrompt.length, session: null, resumed: false };
     }
@@ -600,6 +610,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       else child.stdin.end();
     });
   } finally {
+    serversFile?.remove();
     if (mcpConfigFile) try { fs.rmSync(mcpConfigFile, { force: true }); } catch { /* gone */ }
     if (isolated) fs.rmSync(dir, { recursive: true, force: true });
     else if (stagingPrompt) fs.rmSync(file, { force: true });

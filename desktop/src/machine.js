@@ -4,7 +4,7 @@ const { writeStateJson } = require('./state-json');
 // 训练机 (docs/desktop-floors-research.md "训练机"): where a research floor's training runs. Two kinds:
 //   local  this computer: the commands run in a folder here (empty folder = the floor's own work copy);
 //   ssh    another computer reached with `ssh -o BatchMode=yes` (a Tailscale machine name works too), with the user's own SSH key:
-//          the app never stores a password or a key. The other computer may be Linux/macOS or Windows (OpenSSH server).
+//          a server that wants a password gets the app's own key once (ssh-setup.js); the password itself is never stored. The other computer may be Linux/macOS or Windows (OpenSSH server).
 // WebShell pages cannot be driven automatically and are not supported.
 //
 // The two commands (train, eval) are what the user confirmed on the floor's roadmap; they run exactly as written, the AI cannot
@@ -59,6 +59,7 @@ function normalize(input) {
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new MachineError('端口不对');
       out.port = port;
     }
+    if (input.key === true) out.key = true;
     out.os = input.os === 'windows' ? 'windows' : 'unix';
     out.folder = clean(input.folder, 400, '训练项目在那台电脑上的文件夹');
   } else {
@@ -109,13 +110,17 @@ function remoteLine(machine, command) {
   return "cd '" + folder.replace(/'/g, "'\\''") + "' && " + command;
 }
 
+// The key the app made for servers the person logged in to with a password once (ssh-setup.js); a machine marked `key` is reached with it.
+let ownKey = null;
+function useKey(file) { ownKey = file; }
+const keyArgs = machine => (machine.key && ownKey ? ['-i', ownKey] : []);
 function sshArgs(machine) {
-  const args = ['-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=6', '-o', 'ConnectTimeout=20'];
+  const args = ['-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=6', '-o', 'ConnectTimeout=20', ...keyArgs(machine)];
   if (machine.port) args.push('-p', String(machine.port));
   return args;
 }
 function scpArgs(machine) {
-  const args = ['-q', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20'];
+  const args = ['-q', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', ...keyArgs(machine)];
   if (machine.port) args.push('-P', String(machine.port));
   return args;
 }
@@ -478,7 +483,8 @@ class Machines {
     const script = dir + (machine.paid ? '/lease.sh' : '/run.sh');
     const begin = machine.os === 'windows'
       ? 'schtasks /create /tn SuperAgent-' + token + ' /tr "' + task + '" /sc once /st 23:59 /f >nul && schtasks /run /tn SuperAgent-' + token
-      : '(if command -v setsid >/dev/null 2>&1; then exec setsid nohup sh ' + script + '; else exec nohup sh ' + script + '; fi) >/dev/null 2>&1 </dev/null &';
+      // the braces keep `cd … &&` out of the background part: a shell left holding the connection would make this wait until the job ends
+      : '{ (if command -v setsid >/dev/null 2>&1; then exec setsid nohup sh ' + script + '; else exec nohup sh ' + script + '; fi) >/dev/null 2>&1 </dev/null & }';
     const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, begin)], { signal });
     if (r.code !== 0) throw new MachineError('没能在训练机上开跑：' + sshWords(r.tail));
     return { token, folder: machine.folder, dir };
@@ -816,7 +822,7 @@ class Machines {
 // What an ssh failure means, in plain words.
 function sshWords(tail) {
   const t = String(tail || '');
-  if (/Permission denied/i.test(t)) return '登录被拒绝：这台电脑的 SSH 钥匙还没加到训练机上（BatchMode 不会问密码）';
+  if (/Permission denied/i.test(t)) return '登录被拒绝：到「设置 → 服务器」点「输密码重新连」，输一次密码就能装好钥匙';
   if (/Could not resolve hostname|Name or service not known/i.test(t)) return '找不到这台机器：检查地址，或者 Tailscale 有没有连上';
   if (/Connection timed out|Operation timed out|No route to host/i.test(t)) return '连不上训练机：它可能关机了或不在网络里';
   if (/Host key verification failed/i.test(t)) return '还没信任过这台机器：先在终端里手动 ssh 连一次，确认它的指纹';
@@ -851,4 +857,4 @@ function parseSlurmState(raw) {
   return s.toLowerCase();
 }
 
-module.exports = { Machines, MachineStore, MachineError, normalize, remoteLine, readMetrics, sshWords, buildSlurmScript, parseSlurmState, METRICS_FILE, JOB_DIR };
+module.exports = { useKey, sshArgs, scpArgs, Machines, MachineStore, MachineError, normalize, remoteLine, readMetrics, sshWords, buildSlurmScript, parseSlurmState, METRICS_FILE, JOB_DIR };

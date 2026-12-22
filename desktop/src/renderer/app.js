@@ -5103,6 +5103,7 @@
     onOpen() {
       window.MemoryPage.close();
       roomLoading = Promise.all([loadSettings(), loadHelpers(), loadPermits()]).finally(() => { roomLoading = null; });
+      room.whenSeen('servers-step', servers.load);
       room.whenSeen('phone', loadPhone);   // a code to scan is good for 5 minutes: it is made when it comes into view
     },
     async onClose() {
@@ -5135,6 +5136,8 @@
     getRequest: id => requestsById.get(id),
     refreshHeader, showToast,
   });
+
+  const servers = window.createServersPanel({ body: document.getElementById('servers-body'), api, el, button, plainError });
 
   const { loadPhone, stopPhone } = window.createPhoneDrawer({
     ui, api, plainError,
