@@ -32,6 +32,17 @@ test('the capsule draws what is not in front of the person, other projects first
   assert.deepEqual(figure.number({ kind: 'bars', parts: [1, .5, 0, 0] }), { n: '38', unit: '%' });
 });
 
+test('behind another program: what waits for the person first, then the project they just left, then the others', () => {
+  const live = { kind: 'cells', done: 1, total: 2, doing: 1 }, run = id => ({ id, running: true, live });
+  const p = (folder, waiting, ...rooms) => ({ folder, name: folder, brief: { waiting, floors: [{ id: 'f', level: 1, name: '开发层', rooms }] } });
+  const other = p('/other', 0, run('o1')), here = p('/here', 0, run('h1')), asks = p('/asks', 1, run('a1'), { id: 'a2', running: false, need: { words: '等你' }, live });
+  assert.deepEqual(figure.urgent([other, here], '/here').map(i => i.id), ['h1', 'o1']);
+  assert.deepEqual(figure.urgent([other, here, asks], '/here').map(i => [i.id, i.need]), [['a2', true], ['a1', false], ['h1', false], ['o1', false]], 'stopped to wait for the person: still drawn, and first');
+  const hereAsks = p('/here', 1, run('h1'));
+  assert.deepEqual(figure.urgent([asks, hereAsks], '/here').map(i => i.id), ['h1', 'a2', 'a1'], 'both wait: the one they were looking at');
+  assert.deepEqual(figure.urgent([other, { ...asks, archived: true }], null).map(i => i.id), ['o1']);
+});
+
 test('the ways on after a round are the options its conclusion wrote, only once it is decided', () => {
   const conclusion = { recommended: 1, options: [{ title: '补跑对照', what: '约 20 分钟' }, { title: '到这里为止', what: '交给写作层', stop: true }] };
   assert.deepEqual(forkOf({ rounds: [{ step: 'decided', conclusion }] }), { recommended: 1, options: [{ title: '补跑对照', what: '约 20 分钟', stop: false }, { title: '到这里为止', what: '交给写作层', stop: true }] });

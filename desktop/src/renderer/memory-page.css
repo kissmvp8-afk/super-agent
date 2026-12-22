@@ -110,8 +110,7 @@
 .rule .mem-tally .ink { stroke: var(--accent); }
 .mem-who .mem-words { flex: 0 1 132px; }
 .mem-move { flex: none; display: flex; align-items: center; min-width: 62px; }
-.mem-face { display: block; width: 32px; height: 24px; }
-.mem-face svg { display: block; width: 100%; height: 100%; }
+.mem-face { display: block; flex: none; width: 26px; height: 26px; }
 .mem-move .mem-face:not(:last-of-type) { opacity: .4; scale: .8; margin-right: 2px; }
 .mem-move em { margin-left: 10px; font-style: normal; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 .mem-share { flex: 1; min-width: 40px; height: 7px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--line) 65%, transparent); overflow: hidden; }

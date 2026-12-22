@@ -447,7 +447,7 @@ window.HomeSky = (() => {
         if (runs.length && window.StepFlow?.runBadge) {
           const crew = el('span', 'pk-crew');
           const seen = new Set();
-          for (const x of runs) { const k = x.run.ai + '|' + x.run.model; if (seen.has(k) || seen.size >= 3) continue; seen.add(k); crew.append(window.StepFlow.runBadge(x.run, { small: true })); }
+          for (const x of runs) { const k = x.run.ai + '|' + x.run.model; if (seen.has(k) || seen.size >= 3) continue; seen.add(k); crew.append(window.StepFlow.runBadge(x.run, { small: true, live: true })); }
           row.append(crew);
         }
         return row;

@@ -40,11 +40,7 @@
 .wbd-lane.doing .wbd-lane-end { color: var(--accent); font-weight: 600; }
 .wbd-whos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .wbd-who { display: inline-flex; align-items: center; gap: 6px; }
-.wbd-face { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--ink, var(--text)); color: var(--panel); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: -.02em; }
-.wbd-face[data-ai="Claude"] { background: var(--pool-2); }
-.wbd-face[data-ai="Codex"] { background: var(--pool-3); }
-.wbd-face[data-ai="Gemini"] { background: var(--pool-1); }
-.wbd-face[data-ai="Kimi"], .wbd-face[data-ai="GLM"] { background: var(--pool-4); }
+.wbd-face { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font-size: var(--fs-2xs); font-weight: 700; }
 .wbd-note { color: var(--ink-soft, var(--text)); }
 .wbd-goal { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--r-m); background: color-mix(in srgb, var(--gold, var(--accent)) 7%, transparent); }
 .wbd-pair { display: grid; grid-template-columns: 4em minmax(0, 1fr); gap: 8px; }

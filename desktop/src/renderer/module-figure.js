@@ -89,7 +89,7 @@
     const box = el('span', 'mf-who' + (who.small ? ' is-small' : ''));
     box.tabIndex = 0;
     box.setAttribute('role', 'img');
-    const face = window.StepFlow.runBadge({ ai: who.ai }, { small: true }).querySelector('.sf-face');
+    const face = window.AiFace.fill(el('span', 'sf-face'), who.ai, { check: kind === 'check' });
     const seat = el('span', 'mf-face');
     const mark = el('i', 'mf-mark');
     mark.append(glyph(kind));
