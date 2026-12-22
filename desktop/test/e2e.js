@@ -1059,6 +1059,32 @@ read answer
     assert.match(tweakRuns[1], /导出的表格再加一列备注/);
     assert.match(tweakRuns[1].split(/^(?:claude|codex) (?:argv|cwd):/m)[0], /这次只做模块 3：导出 Excel/, 'only module 3 was redone');
     await delivered.locator('.delivery-more summary', { hasText: '后来改过 1 次' }).waitFor();
+
+    // 过程回放: the finished work carries one small scroll of how it was made; it opens over the window, is dragged, and keeps a picture
+    const scroll = page.locator('#done-scroll .scroll-thumb');
+    await scroll.scrollIntoViewIfNeeded();
+    await shot('9d-scroll-thumb.png');
+    await scroll.click();
+    const open = page.getByRole('dialog', { name: '过程回放' });
+    await open.waitFor();
+    const madeOf = await page.evaluate(() => { const p = window.RequestScroll.shown.test.plan; return { done: p.done, seals: p.marks.filter(m => m.seal).map(m => m.seal), again: p.marks.some(m => m.kind === 'name' && /再改一处$/.test(m.text)), names: p.marks.filter(m => m.kind === 'name').map(m => m.text) }; });
+    assert.equal(madeOf.done, true);
+    assert.equal(madeOf.seals.filter(s => s === 'cheng').length, 2, 'delivered, then delivered again after the sentence: ' + JSON.stringify(madeOf));
+    assert.ok(madeOf.again && madeOf.names.includes('导出 Excel'), JSON.stringify(madeOf));
+    const bar = open.getByRole('slider'), track = await bar.boundingBox();
+    await page.mouse.move(track.x + track.width * .3, track.y + 20); await page.mouse.down(); await page.mouse.move(track.x + track.width * .5, track.y + 20, { steps: 4 }); await page.mouse.up();
+    assert.ok(Math.abs(Number(await bar.getAttribute('aria-valuenow')) - 50) < 4);
+    await page.waitForTimeout(500);
+    await shot('9e-scroll-open.png');
+    const picture = path.join(work, 'kept.png');
+    await app.evaluate(({ dialog }, filePath) => { globalThis.__save = dialog.showSaveDialog; dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, picture);
+    await open.getByRole('button', { name: '存长图' }).click();
+    await page.waitForFunction(() => !document.querySelector('.juan-keep button').disabled);
+    await app.evaluate(({ dialog }) => { dialog.showSaveDialog = globalThis.__save; });
+    assert.equal(fs.readFileSync(picture).subarray(1, 4).toString(), 'PNG');
+    await page.keyboard.press('Escape');
+    await open.waitFor({ state: 'detached' });
+
     await page.getByRole('button', { name: '← 返回对话' }).click();
     await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
 

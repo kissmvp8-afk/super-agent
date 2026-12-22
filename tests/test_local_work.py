@@ -71,6 +71,27 @@ class LedgerTests(unittest.TestCase):
         if self.ledger.state('r1', now=now)['modules'][idx]['state'] == 'done':
             self.merge(idx, now)
 
+    def test_story_keeps_every_delivery_even_when_a_tweak_clears_the_last_one(self):
+        self.start()
+        self.finish_module(0)
+        self.finish_module(1, criteria=tuple('pass' for _ in OUTLINE['modules'][1]['criteria']))
+        for card in self.ledger.story('r1')['decisions']:
+            self.assertEqual(card['status'], 'waiting')
+        while self.ledger.state('r1', now=T0 + 3)['modules'][1]['state'] == 'accepting':
+            self.ledger.decide_all('r1', 1, now=T0 + 3)
+        self.merge(1, T0 + 3)
+        self.begin(T0 + 4)
+        self.ledger.applied('r1', ['a.js'], now=T0 + 5)
+        self.ledger.tweak('r1', 0, '按钮大一点', now=T0 + 6)
+        story = self.ledger.story('r1')
+        self.assertIsNone(story['applied'])
+        self.assertEqual(story['marks'], [{'kind': 'applied', 'at': T0 + 5}])
+        self.assertEqual(story['tweaks'], [{'module': 0, 'at': T0 + 6, 'applied': None}])
+        # a delivery made before the marks were kept is read back from the plan
+        self.ledger.db.execute('DELETE FROM work_marks')
+        self.ledger.db.execute('UPDATE work_plans SET applied_at=?', (T0 + 5,))
+        self.assertEqual(self.ledger.story('r1')['marks'], [{'kind': 'applied', 'at': T0 + 5}])
+
     def test_a_change_elsewhere_in_the_project_reaches_the_modules_and_a_clash_goes_back_without_a_round(self):
         self.start()
         self.finish_module(0)
@@ -1046,6 +1067,30 @@ class BackendTests(unittest.TestCase):
         _, error = self.call('work.next', request='someone-else')
         self.assertEqual(error, {'message': '找不到这条需求'})
         self.assertEqual(sorted(p.name for p in self.data.iterdir()), ['command-inbox.sqlite', 'outlines.sqlite', 'work.sqlite'])
+
+    def test_story_tells_who_did_what_when_and_no_texts(self):
+        rid = self.call('request.submit', text='做一个记账小工具')[0]['id']
+        self.assertEqual(self.call('work.story', request=rid), (None, None))
+        version, _ = self.call('outline.edit', request=rid, outline=OUTLINE)
+        self.call('outline.approve', request=rid, version=version['version'], digest=version['digest'])
+        self.call('work.start', request=rid)
+        step, _ = self.call('work.next', request=rid)
+        self.call('work.finish', request=rid, step=step['step'], outcome='ok', commit=COMMIT, files=['modules/%s/secret.js' % OUTLINE['modules'][0]['folder']],
+                  output=result('绝密的汇报', messages=[{'to': 'monthly-total', 'text': '绝密的留言'}]))
+        self.call('work.message', request=rid, module=None, text='用户的话')
+        story, error = self.call('work.story', request=rid)
+        self.assertIsNone(error)
+        self.assertEqual([(m['name'], m['after']) for m in story['modules']], [(OUTLINE['modules'][0]['name'], []), (OUTLINE['modules'][1]['name'], [0])])
+        self.assertEqual([(o['ai'], o['author']) for o in story['outlines']], [(None, 'user')])
+        self.assertLessEqual(story['outlines'][0]['at'], story['approved'])
+        self.assertLessEqual(story['approved'], story['started'])
+        only = story['steps'][0]
+        self.assertEqual((only['module'], only['kind'], only['round'], only['outcome']), (0, 'write', 1, 'ok'))
+        self.assertLessEqual(only['start'], only['end'])
+        self.assertEqual([(m['from'], m['to']) for m in story['messages']], [(0, 1)])   # the user's own note is not a module's
+        self.assertEqual((story['marks'], story['applied']), ([], None))
+        for private in ('绝密', '用户的话', 'secret.js', '做一个记账小工具'):
+            self.assertNotIn(private, json.dumps(story, ensure_ascii=False))
 
     def test_backend_work_message_and_retry_handoff_and_attention(self):
         request, _ = self.call('request.submit', text='做一个记账小工具')

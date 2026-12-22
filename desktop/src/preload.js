@@ -175,6 +175,8 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   shareModule: (request, module) => ipcRenderer.invoke('module:share', String(request), module | 0),
   openLink: url => ipcRenderer.invoke('link:open', String(url)),
   workState: request => ipcRenderer.invoke('work:state', String(request)),
+  readStory: request => ipcRenderer.invoke('story:read', String(request)),
+  saveStory: (kind, data, title) => ipcRenderer.invoke('story:save', String(kind), data, String(title || '')),
   continueWork: request => ipcRenderer.invoke('work:start', String(request)),
   stopWork: request => ipcRenderer.invoke('work:stop', String(request)),
   stopAllWork: () => ipcRenderer.invoke('work:stop-all'),

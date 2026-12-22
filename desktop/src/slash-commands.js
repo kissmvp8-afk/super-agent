@@ -122,6 +122,7 @@
     { name: 'board', kind: 'panel', group: 'view', desktopOnly: true, title: '白板', keywords: '白板 卡片 画布', note: '打开现场白板，钉过的卡片都在上面' },
     { name: 'building', kind: 'say', group: 'view', desktopOnly: true, say: '看看整栋楼', title: '整栋楼', keywords: '楼层 侧边栏', note: '展开这栋楼的每一层' },
     { name: 'team', kind: 'say', group: 'view', desktopOnly: true, say: '看看团队', title: '我的团队', keywords: '团队 成员', note: '谁在哪层、用哪家 AI' },
+    { name: 'replay', kind: 'say', group: 'view', desktopOnly: true, say: '过程回放', title: '过程回放', keywords: '回放 长卷 复盘 视频 长图 history', note: '看一条需求从大纲到交付是怎么做出来的' },
     { name: 'experts', kind: 'say', group: 'view', desktopOnly: true, say: '专家席', title: '专家公寓', keywords: '专家 角色 公共库', note: '请专家、看专家席' },
     { name: 'inventory', kind: 'say', group: 'view', desktopOnly: true, say: '盘点进度', title: '盘点进度', keywords: '接手 盘点 已有代码', note: '接手已有的代码和进度' },
     { name: 'ai', kind: 'say', group: 'view', desktopOnly: true, say: '打开AI助手', title: '连接 AI', keywords: '登录 模型 账号', note: '登录、连接各家 AI' },

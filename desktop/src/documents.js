@@ -1,5 +1,6 @@
 'use strict';
 const { writeStateJson } = require('./state-json');
+const stepTrail = require('./step-trail');
 const { FloorRuns } = require('./floor-runs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -98,6 +99,7 @@ class Documents extends FloorRuns {
   }
   save(s) {
     s.updatedAt = Date.now();
+    stepTrail.note(s, s.updatedAt);
     fs.mkdirSync(this.dir, { recursive: true });
     writeStateJson(this.file(s.request), s);
     this._peekCache.delete(s.request);

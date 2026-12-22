@@ -788,6 +788,15 @@ class OutlineLedger:
         return {'version': row['version'], 'author': row['author'], 'provider': row['provider'], 'digest': row['digest'],
                 'outline': outline, 'vague': [list(v) for v in vague_criteria(outline)]}
 
+    def times(self, request_id):
+        """过程回放: ([{ai, author, at}] every version and second opinion, oldest first, when it was approved or None)."""
+        rows = self.db.execute('''
+            SELECT provider, author, created_at FROM outline_versions WHERE request_id=?
+            UNION ALL SELECT provider, 'critic', created_at FROM outline_critiques WHERE request_id=? ORDER BY 3''', (request_id, request_id))
+        listed = [{'ai': r['provider'], 'author': r['author'], 'at': r['created_at']} for r in rows]
+        approved = self.db.execute('SELECT approved_at FROM outline_approvals WHERE request_id=?', (request_id,)).fetchone()
+        return listed, approved['approved_at'] if approved else None
+
     def add_critique(self, request_id, version, suggestions, *, provider, now=None):
         clean = validate_suggestions(suggestions)
         if self.version(request_id, version) is None:

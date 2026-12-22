@@ -1,0 +1,52 @@
+/* ===================================================================================================================
+   过程回放「长卷」（request-scroll.js，2026-12-22）：成品折里的一条缩影，点开铺满窗口。画都在 canvas 上，这里只有外框和控件。
+   =================================================================================================================== */
+.scroll-thumb-slot { margin-top: 26px; }
+.scroll-thumb-slot[hidden] { display: none; }
+.scroll-thumb { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-s); background: none; box-shadow: none; cursor: pointer;
+  transition: translate var(--motion-base) var(--ease-out), scale var(--motion-press) var(--ease-out); }
+.scroll-thumb canvas { display: block; width: 100%; height: auto; filter: drop-shadow(0 6px 12px rgba(28, 34, 48, .1)); transition: filter var(--motion-base) var(--ease-out); }
+.scroll-thumb:hover { translate: 0 -3px; background: none; }
+.scroll-thumb:hover canvas { filter: drop-shadow(0 14px 22px rgba(28, 34, 48, .18)); }
+.scroll-thumb:active { scale: .99; }
+.scroll-go { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; display: grid; place-items: center; border-radius: 50%; background: var(--accent-grad); color: var(--accent-text);
+  opacity: 0; scale: .8; transition: opacity var(--motion-fast) var(--ease-out), scale var(--motion-base) var(--ease-spring); }
+.scroll-thumb:hover .scroll-go, .scroll-thumb:focus-visible .scroll-go { opacity: 1; scale: 1; }
+.scroll-go svg { width: 18px; height: 18px; fill: currentColor; }
+
+.juan { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; background: var(--bg); color: var(--text); outline: none; user-select: none; }
+.juan-top { flex: none; display: flex; align-items: center; gap: 16px; padding: 22px 28px 12px 34px; -webkit-app-region: no-drag; }
+.juan-top h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 var(--fs-l) var(--font-serif); }
+.juan-when-all { flex: none; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.juan-faces { flex: none; display: flex; }
+.juan-faces .sf-face { width: 22px; height: 22px; margin-left: -5px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); }
+.juan-keep { margin-left: auto; display: flex; gap: 10px; }
+.juan-keep[hidden] { display: none; }
+.juan-keep[hidden] + .juan-close { margin-left: auto; }
+.juan-film { min-width: 82px; font-variant-numeric: tabular-nums; }
+.juan-film.is-rolling { --p: 0; color: var(--text); background: linear-gradient(to right, color-mix(in srgb, var(--gold) 34%, var(--panel)) calc(var(--p) * 100%), var(--panel) 0); }
+.juan-stage { position: relative; flex: 1; min-height: 0; }
+.juan-paper { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.juan-paper.on-thing { cursor: pointer; }
+.juan-paper.is-held { cursor: grabbing; }
+.juan-tip { position: absolute; z-index: 2; translate: -50% -100%; display: grid; grid-template-columns: 24px auto; column-gap: 10px; align-items: center; max-width: 340px; padding: 9px 14px 9px 11px; border-radius: var(--r-m);
+  background: var(--glass-strong); backdrop-filter: var(--blur); box-shadow: var(--shadow-3), inset 0 0 0 1px var(--line); pointer-events: none; white-space: nowrap; animation: juan-tip-in var(--motion-fast) var(--ease-out); }
+.juan-tip[hidden] { display: none; }
+.juan-tip .sf-face { grid-row: 1 / 3; width: 24px; height: 24px; }
+.juan-tip b { font-size: var(--fs-s); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.juan-tip span:last-child { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+.juan-tip.no-face { display: block; padding-left: 14px; }
+.juan-tip.no-face b, .juan-tip.no-face span { display: block; }
+@keyframes juan-tip-in { from { opacity: 0; transform: translateY(5px); } }
+.juan-bar { flex: none; display: flex; align-items: center; gap: 18px; padding: 10px 34px 26px; }
+.juan-play { flex: none; width: 44px; height: 44px; min-height: 0; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--accent-grad); color: var(--accent-text); cursor: pointer;
+  transition: scale var(--motion-press) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out); }
+.juan-play:hover { box-shadow: var(--shadow-2); }
+.juan-play:active { scale: .93; }
+.juan-play svg { grid-area: 1 / 1; width: 18px; height: 18px; fill: currentColor; transition: opacity var(--motion-fast) var(--ease-out), scale var(--motion-base) var(--ease-spring); }
+.juan-play svg:last-child, .juan-play.is-playing svg:first-child { opacity: 0; scale: .6; }
+.juan-play.is-playing svg:last-child { opacity: 1; scale: 1; }
+.juan-track { position: relative; flex: 1; height: 52px; border-radius: var(--r-m); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; cursor: ew-resize; touch-action: none; transition: box-shadow var(--motion-fast) var(--ease-out); }
+.juan-track:hover, .juan-track.is-held { box-shadow: inset 0 0 0 1px var(--gold); }
+.juan-track canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.juan-clock { flex: none; width: 64px; text-align: right; font: 400 var(--fs-l) var(--font-serif); font-variant-numeric: tabular-nums; }
