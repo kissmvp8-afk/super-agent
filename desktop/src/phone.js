@@ -38,7 +38,7 @@ const { Push, checkSubscription } = require('./push');
 const PAGE_DIR = path.join(__dirname, 'mobile');
 // Only these bundled files are public. The shared drawings have the same URL on either page.
 const PAGE_FILES = new Map([
-  // 2026-12-18 用户：手机只留白板和聊天两页。只剩聊天（小区总管 + 图文汇报 report-blocks）和白板（board.js 蛛网 + 步骤树 step-flow）要的文件。
+  // 2026-12-18 用户：手机只留白板和聊天两页。只剩聊天（小区总管 + 图文汇报 report-blocks）和白板（tree.js 一棵树 + 步骤树 step-flow）要的文件。
   'index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'sw.js',
   '../renderer/tokens.css',   // the computer's design tokens: the board's own styles read them; the phone's style.css comes after
   '../renderer/motion.js',   // the shared motion times and curves for scripts (Web Animations), read from the page's tokens
@@ -48,8 +48,8 @@ const PAGE_FILES = new Map([
   '../renderer/work-steps.js', '../renderer/work-steps.css',   // 总管的工作步骤：做完一步打勾留一行，答完收成「用了 N 步」
   '../renderer/share-card.js', '../renderer/share-card.css',   // 分享到愚公的卡片：逐件的清单
   '../renderer/answer-parts.js', '../renderer/answer-blocks.js', '../renderer/answer-view.js', '../renderer/answer-view.css', '../renderer/sketch.html',   // 边写边长的回答
-  '../renderer/board.js', '../renderer/board.css', '../renderer/board-detail.js', '../renderer/board-detail.css',   // 白板：蛛网
-  '../renderer/board-float.css', '../renderer/step-flow.js', '../renderer/step-flow.css',   // 蛛网的样子和点开一层的步骤树
+  'tree.js',   // 白板：一个项目一棵树（2026-12-22，代替蛛网；手机不再取 board.js）
+  '../renderer/step-flow.js', '../renderer/step-flow.css', '../renderer/board-detail.js', '../renderer/board-detail.css',   // 点开一层的步骤树和一步的详情
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
 const BUNDLE_TYPES = Object.freeze({
   '/mobile-kit.css': 'text/css; charset=utf-8',
@@ -1188,7 +1188,7 @@ class PhoneLink {
         }
         return b.floor ? { items: views, floor: floors.find(f => f.id === b.floor) || null } : views;
       }
-      case 'board': {   // 手机白板（2026-12-18）：一个项目的蛛网，和电脑的白板同一份喂法（renderer/board-feed.js）；只读，不带路径
+      case 'board': {   // 手机白板（2026-12-18）：一个项目的树，和电脑的白板同一份喂法（renderer/board-feed.js）；只读，不带路径
         if (typeof a.boardFor !== 'function') throw new PhoneLinkError(404, '不支持的操作');
         if (typeof b.project !== 'string') throw new PhoneLinkError(400, '请求格式不对');
         const folder = await folderOf();

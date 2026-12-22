@@ -156,7 +156,7 @@ test('only bundled public assets negotiate br/gzip and concurrent phones receive
   assert.match(root.text, /<link rel="stylesheet" href="mobile-kit\.css">/);
   assert.match(root.text, /<script src="mobile-kit\.js"><\/script>/);
   assert.match(root.text, /<script src="app\.js"><\/script>/);
-  for (const assetPath of ['/', '/mobile-kit.css', '/mobile-kit.js', '/app.js', '/board.css', '/icon.svg']) {
+  for (const assetPath of ['/', '/mobile-kit.css', '/mobile-kit.js', '/app.js', '/step-flow.css', '/icon.svg']) {
     const plain = await phone.call('GET', assetPath);
     assert.equal(plain.status, 200);
     const brCopies = await Promise.all(['br, GZIP;q=0.8', '*'].map(encoding => phone.call('GET', assetPath, { encoding })));

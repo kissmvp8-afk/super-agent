@@ -3,7 +3,8 @@
 // 回答只能用这些组件拼）。电脑首页的小区总管和手机聊天共用这一份画法。数字全部来自主进程 district-blocks.js（从需求账本、楼层步骤、
 // 待你处理看板、花费账数出来，和那段话同一处），这里只照着画，不算、不改。
 //
-//   const node = ReportBlocks.render(blocks, { onOpen })   // onOpen({ project, floor?, request? })：点项目卡、某一层或某件等你的事
+//   const node = ReportBlocks.render(blocks, { onOpen, rows })   // onOpen({ project, floor?, request? })：点项目卡、某一层或某件等你的事
+//   rows（手机，2026-12-22 用户选「一行一个项目」）：几个项目收成一张清单，一行一个，等你的那个先展开，点一行展开它的各层
 //
 // 四种图块：stats（一排大数字）、project（进度环 + 每层一条步骤条，正在做的那步和谁在做）、needs（等你拿主意）、spend（本月花费条）。
 // 苹果风（和白板蜂群、步骤树一样）：系统字、系统色；进场时环画出来、条从左边长出来、数字落定，减少动态效果时直接出现。
@@ -83,13 +84,13 @@
     return b;
   }
 
-  function project(b, onOpen) {
+  function project(b, onOpen, row = null) {   // row: { open } as one line of a list; the line itself folds and unfolds
     const card = el('section', 'rb-project' + (b.waiting ? ' is-wait' : b.working ? ' is-doing' : b.total && b.done >= b.total ? ' is-done' : ''));
     card.dataset.project = b.id || '';
     const headRow = el('div', 'rb-phead-row');
     const head = el('button', 'rb-phead');
     head.type = 'button';
-    head.title = '看「' + b.name + '」的白板';
+    if (!row) head.title = '看「' + b.name + '」的白板';
     const words = el('span', 'rb-pwords');
     words.append(el('span', 'rb-pname', b.name));
     if (b.goal) words.append(el('span', 'rb-pgoal', b.goal));
@@ -100,11 +101,19 @@
     if (b.working) tags.append(el('span', 'rb-tag is-doing', b.working + ' 条在做'));
     if (b.spent) tags.append(el('span', 'rb-tag', yuan(b.spent)));
     if (tags.childElementCount) words.append(tags);
-    head.append(ring(b.done, b.total, b.working), words);
-    head.addEventListener('click', () => onOpen?.({ project: b.id }));
+    head.append(ring(b.done, b.total, b.working, row ? { size: 34 } : {}), words);
     headRow.append(head);
     const hasFloors = (b.floors || []).length > 0;
-    if (hasFloors) {
+    const folds = row && hasFloors;
+    head.addEventListener('click', () => {
+      if (!folds) return onOpen?.({ project: b.id });
+      head.setAttribute('aria-expanded', String(!card.classList.toggle('is-collapsed')));
+    });
+    if (folds) {
+      card.classList.toggle('is-collapsed', !row.open);
+      head.setAttribute('aria-expanded', String(Boolean(row.open)));
+      head.append(el('i', 'rb-chev'));
+    } else if (hasFloors) {
       const fold = el('button', 'rb-fold-btn', '▾');
       fold.type = 'button';
       fold.setAttribute('aria-expanded', 'true');
@@ -150,6 +159,12 @@
         list.append(li);
       }
       if (b.moreFloors) list.append(el('li', 'rb-more', '还有 ' + b.moreFloors + ' 层'));
+      if (folds) {
+        const li = el('li'), go = el('button', 'rb-go', '看白板');
+        go.type = 'button';
+        go.addEventListener('click', () => onOpen?.({ project: b.id }));
+        li.append(go); list.append(li);
+      }
       wrap.append(list);
       card.append(wrap);
     }
@@ -240,9 +255,13 @@
       { duration: ms('slow', 1.4), delay: ms('slow'), easing: e, fill: 'backwards' });
   }
 
-  function render(blocks, { onOpen = null } = {}) {
+  function render(blocks, { onOpen = null, rows = false } = {}) {
     const node = el('div', 'rb');
+    const projects = (Array.isArray(blocks) ? blocks : []).filter(b => b.type === 'project');
+    const list = rows && projects.length > 1 ? el('div', 'rb-list') : null;
+    const open = list && (projects.find(b => b.waiting) || projects.find(b => b.working));
     for (const b of Array.isArray(blocks) ? blocks : []) {
+      if (list && b.type === 'project') { if (!list.parentNode) node.append(list); list.append(project(b, onOpen, { open: b === open })); continue; }
       const part = b.type === 'stats' ? stats(b) : b.type === 'project' ? project(b, onOpen) : b.type === 'needs' ? needs(b, onOpen) : b.type === 'spend' ? spend(b, onOpen) : null;
       if (part) node.append(part);
     }
