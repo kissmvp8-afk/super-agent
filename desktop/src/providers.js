@@ -180,7 +180,7 @@ const WORK_EFFORT = Object.freeze({
   claude: Object.freeze({ write: 'medium', hard: 'high', review: 'high' }),
   codex: Object.freeze({ write: 'high', hard: 'xhigh', review: 'xhigh' }),
 });
-// The planning AI says a module is hard by giving it the hard model (the outline carries no difficulty), so Opus counts as hard work.
+// A module is hard when the ledger's rule says so (local_score.difficulty -> level) or when the planning AI gave it the hard model.
 const hardClaude = model => /opus/.test(String(model || ''));
 function workEffort(id, model, action, level = 'normal') {
   const table = WORK_EFFORT[canonical(id)];

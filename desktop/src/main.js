@@ -800,7 +800,7 @@ function whoWords(job) {
 // Who writes a module, with the thinking level it will really be given (providers.workEffort): an ordinary one by Claude at medium.
 function writerWords(m) {
   const job = m.dispatch.write, said = whoWords(job);
-  return job.provider === 'claude' && settings.dispatchMode !== 'quality' && providers.workEffort('claude', job.model, 'write', m.level) === 'medium'
+  return job.provider === 'claude' && settings.dispatchMode !== 'quality' && providers.workEffort('claude', job.model, 'write', m.difficulty || m.level) === 'medium'
     ? said.replace('思考强度 高', '思考强度 中') : said;
 }
 

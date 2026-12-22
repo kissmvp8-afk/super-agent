@@ -4824,7 +4824,7 @@
   // who writes a module: an ordinary one Claude thinks about at medium (providers.workEffort), unless 质量优先 is on
   function writerLabel(m) {
     const job = m.dispatch.write, said = whoLabel(job);
-    return job.provider === 'claude' && job.model === 'sonnet' && m.level !== 'hard' && state.dispatchMode !== 'quality' ? said.replace('思考强度 高', '思考强度 中') : said;
+    return job.provider === 'claude' && job.model === 'sonnet' && (m.difficulty || m.level) !== 'hard' && state.dispatchMode !== 'quality' ? said.replace('思考强度 高', '思考强度 中') : said;
   }
   function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
 
