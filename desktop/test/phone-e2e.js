@@ -126,6 +126,29 @@ async function main() {
       await page.locator('#decide-seal:not([hidden])[aria-label="有 1 件事等你拿主意"]').waitFor();   // a seal in the bar (2026-12-18)
       await snap('0-start');
 
+      // 灵动岛 (2026-12-22 用户「电脑上灵动岛有的，手机上也要有」): the capsule in the bar. A new 等你 says its question and a tap opens
+      // that very card; then it draws the work going on (one cell a module, the number beside it, a second dot for the other project)
+      // and how many wait; a tap opens one row per project
+      await page.locator('#isle:not([hidden])').waitFor();
+      if (await page.locator('#isle.saying.is-wait').count()) {
+        await page.click('#isle');
+        await page.locator('#decide:not([hidden]) .dcard.is-focus').waitFor();
+        await page.click('#veil');
+        await page.locator('#decide').waitFor({ state: 'hidden' });
+      }
+      await page.locator('#isle:not(.saying) .isle-live svg.k-cells').waitFor();
+      assert.equal(await page.locator('#isle .isle-num').textContent(), '1/ 3');
+      assert.equal(await page.locator('#isle .isle-two').count(), 1, 'two pieces of work: a second dot');
+      assert.equal(await page.locator('#isle .isle-wait b').textContent(), '1');
+      await page.click('#isle');
+      await page.locator('#isle-sheet:not([hidden])').waitFor();
+      assert.deepEqual(await page.locator('#isle-body .isle-row b').allTextContents(), ['记账小工具', '番茄钟']);
+      assert.equal(await page.locator('#isle-body .isle-go').count(), 1);
+      await snap('0b-isle');
+      await page.click('#veil');
+      await page.locator('#isle-sheet').waitFor({ state: 'hidden' });
+      await snap('0a-isle-bar');
+
       // 所有项目进度: pictures whose numbers are the computer's (the same districtReport as the 小区总管 on the computer)
       await page.click('.starters button[data-say="所有项目进度怎么样了？"]');
       const report = page.locator('#chat .turn').last();
