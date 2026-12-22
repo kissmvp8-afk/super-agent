@@ -34,23 +34,36 @@ test('the shelf has every module, the public roles not yet in the team (and able
   assert.deepEqual(shelf.gather({ localLibrary: local, catalog: broken }).roles, []);
 });
 
-test('the planning AI gets the library as read-only files beside its prompt, and a floor plan gets the names too', () => {
+test('the planning AI gets the library as read-only files beside its prompt', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-'));
   try {
     const s = shelf.gather({ localLibrary: local, catalog });
-    assert.equal(shelf.stage(dir, s), '');   // the build planner's prompt (local_planner.py) already lists the names
+    shelf.stage(dir, s);
     const read = name => fs.readFileSync(path.join(dir, 'library', name), 'utf8');
     assert.match(read('README.md'), /不要编造/);
     assert.equal(read('modules.jsonl').trim().split('\n').length, 2);
     assert.equal(JSON.parse(read('roles.jsonl').trim().split('\n')[0]).tags[0], 'RCT');
     assert.equal(JSON.parse(read('lessons.jsonl')).when, '系统综述多库检索时');
-    const words = shelf.stageForFloor(dir, s);
-    assert.match(words, /library\/README\.md/);
-    assert.match(words, /0123456789abcdef0123 跨库检索式漏检/);
-    assert.equal(shelf.stageForFloor(dir, { modules: [], roles: [], lessons: [] }), '');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-  for (const step of ['roadmap', 'critique', '2-split']) assert.ok(shelf.floorStep(step), step);
-  for (const step of ['run', '2-draft', 'review', undefined]) assert.ok(!shelf.floorStep(step), String(step));
+});
+
+test('every step that does or checks work looks in the library first; chats, the browser window and clerical steps do not', () => {
+  const on = (step, mode) => ({ mode, activity: { request: 'r1', step } });
+  // the research roadmap runs in review mode beside a copy of the code: it was left out by mistake until 2026-12-22
+  for (const o of [on('roadmap', 'review'), on('change', 'write'), on('review', 'review'), on('analyze', 'plan'), on('critique', 'plan'),
+    on('draft', 'plan'), on('1-split', 'plan'), on('1-draft'), { mode: 'write', library: true }]) assert.ok(shelf.forRun(o), JSON.stringify(o));
+  for (const o of [{}, { mode: 'review' }, { mode: 'write', browser: {} }, { ...on('draft', 'plan'), library: false }, on('taste', 'plan'),
+    on('claim-check', 'plan'), on('x', 'search'), on('x', 'text')]) assert.ok(!shelf.forRun(o), JSON.stringify(o));
+  assert.equal(shelf.runDir(on('draft', 'plan')), 'library');
+  assert.equal(shelf.runDir({ mode: 'write' }), '.super-agent-reuse/library');
+  const s = shelf.gather({ localLibrary: local, catalog });
+  const write = shelf.runWords({ mode: 'write', library: true }, shelf.RUN_DIR, s);
+  assert.match(write, /先查库再动手.*\.super-agent-reuse\/library/s);
+  assert.match(write, /优先用现成的做法/);
+  assert.match(write, /采用/);
+  assert.doesNotMatch(write, /跨库检索式漏检/);   // no names list: the AI searches the files, so a step stays cheap
+  assert.match(shelf.runWords(on('review', 'review'), shelf.RUN_DIR, s), /不能只因为没照库里的做法就判不通过/);
+  assert.match(shelf.runWords(on('roadmap', 'review'), shelf.RUN_DIR, s), /0123456789abcdef0123 跨库检索式漏检/);
 });
 
 test('a long library is cut in the names list, never in the files', () => {
@@ -58,6 +71,17 @@ test('a long library is cut in the names list, never in the files', () => {
   const list = shelf.namesList(many);
   assert.ok(list.length < shelf.NAMES_LIMIT + 500);
   assert.match(list, /共 2000 个，这里只列出前 \d+ 个，其余见文件/);
+});
+
+test('hundreds of modules never push the roles and lessons out of the names list', () => {
+  const some = (n, name) => Array.from({ length: n }, (_, i) => ({ id: name + i, name: name.repeat(8), source: 'public' }));
+  const list = shelf.namesList({ modules: some(900, '模块'), roles: some(46, '角色'), lessons: some(24, '经验') });
+  assert.match(list, /共 900 个，这里只列出前 \d+ 个/);
+  assert.match(list, /共 46 个：/);
+  assert.match(list, /共 24 个：/);
+  assert.ok(list.length < shelf.NAMES_LIMIT + 500);
+  assert.deepEqual(shelf.shares([100, 10, 500], 300), [100, 10, 190]);
+  assert.deepEqual(shelf.shares([500, 500, 500], 300), [100, 100, 100]);
 });
 
 test('the lessons the outline picked are read in full for the writer and the checker; one that cannot be read is skipped', async () => {

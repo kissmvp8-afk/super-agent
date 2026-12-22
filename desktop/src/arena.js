@@ -85,7 +85,7 @@ async function runRace({ request, moduleIdx, moduleName, prompt, ws, projectFold
       if (reusePackages && reusePackages.length) ws.placeReuse(reusePackages, dir);
       const refAdd = attachments ? attachments.stageInto(request, dir) : '';
       const result = await runAI(c.provider, prompt + refAdd, {
-        purpose: '比选 · ' + moduleName + ' · ' + tag, mode: 'write', cwd: dir, model: c.model || null, secret: secretOf(c.provider), signal,
+        purpose: '比选 · ' + moduleName + ' · ' + tag, mode: 'write', library: true, cwd: dir, model: c.model || null, secret: secretOf(c.provider), signal,
       });
       const commit = await ws.candidateCommit(moduleIdx, tag, '比选方案 ' + tag.toUpperCase() + '（' + c.provider + '）');
       const changed = (await ws.changesBetween(baseCommit, commit)).files.map(f => f.path);
