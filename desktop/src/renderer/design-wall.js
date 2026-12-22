@@ -571,6 +571,9 @@
     dialog.showModal();
   }
   function comparison(ctx, d, pair) {
+    // the wall behind may be redrawn while this is open: that must not stop these pictures from loading
+    const cleanups = [];
+    ctx = { ...ctx, cleanups };
     const dialog = h('dialog', 'dw-compare-dialog');
     let mode = 'split',
       ratio = 50,
@@ -686,7 +689,10 @@
       dialog.append(card(local, d, pair[0].v));
     }
     document.body.append(dialog);
-    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.addEventListener('close', () => {
+      for (const f of cleanups) f();
+      dialog.remove();
+    }, { once: true });
     dialog.showModal();
   }
   function chat(host, m, ctx) {

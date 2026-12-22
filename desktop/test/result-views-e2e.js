@@ -103,6 +103,10 @@ async function main() {
     }
     assert.equal(await page.locator('.lb-row.is-cmp').count(), 2);
     assert.equal(await page.locator('.lb-compare').isVisible(), true);
+    // the first two rows are one model at two efforts: the comparison tells them apart
+    const names = await page.locator('.lb-compare-name b').allInnerTexts();
+    assert.notEqual(names[0], names[1]);
+    assert.ok((await page.locator('.lb-compare-delta').innerText()).startsWith(names[0] + ' 领先'));
     await page.evaluate(b => { for (const x of Object.values(b.boards)) x.rows.forEach((r, i) => { r.own = i; }); return window.Leaderboard.open({ modelLeaderboard: async () => b }); }, boards);
     await page.locator('.lb-sorts').getByText('我的偏好').click();
     assert.equal(await page.locator('.lb-row').first().getAttribute('data-key'), boards.boards['write/'].rows.at(-1).key);
@@ -122,6 +126,24 @@ async function main() {
     await page.locator('.dw-figure .dw-picture').dblclick();
     assert.equal(await page.locator('.dw-lightbox').count(), 0);
     assert.equal(await page.locator('.dw-pin-editor').count(), 1);
+
+    // two versions ticked: the wall is redrawn behind the comparison, whose pictures still load; the large picture fits its frame
+    await page.evaluate(() => {
+      const c = document.createElement('canvas'); c.width = 1200; c.height = 800; c.getContext('2d').fillRect(0, 0, 1200, 800);
+      const png = c.toDataURL(), option = [{ key: 'A', image: 'i', w: 1200, h: 800 }];
+      window.DesignWall.draw(document.querySelector('section'), { folder: '/x', api: { designImage: async () => png } },
+        [{ id: 'd2', name: '海报', versions: [{ n: 1, at: 0, options: option }, { n: 2, at: 0, options: option }], pins: [] }]);
+    });
+    await page.getByLabel('对比 v1').check();
+    await page.getByLabel('对比 v2').click();   // ticking the second one opens the comparison
+    await page.waitForFunction(() => {
+      const all = [...document.querySelectorAll('.dw-compare-pane img')];
+      return all.length === 2 && all.every(i => i.naturalWidth);
+    });
+    await page.locator('.dw-compare-dialog').getByRole('button', { name: '大图缩放' }).click();
+    await page.waitForFunction(() => document.querySelector('.dw-lightbox-img')?.naturalWidth);
+    const [frame, large] = await Promise.all(['.dw-lightbox-stage', '.dw-lightbox-img'].map(s => page.locator(s).boundingBox()));
+    assert.ok(large.y >= frame.y && large.y + large.height <= frame.y + frame.height, 'the whole picture is in view at 100%');
 
     assert.deepEqual(errors, []);
     console.log('result views e2e: ok');

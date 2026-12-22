@@ -95,10 +95,12 @@
     const [a, b] = picked;
     const diff = a.score - b.score;
     const lead = diff >= 0 ? a : b;
+    // the same model at two efforts is two rows: the names say which is which
+    const nameOf = r => r.label + (a.label === b.label && r.effort ? ' · ' + r.effortWord : '');
     const head = make('div', 'lb-compare-head');
     head.append(
       make('b', '', 'A vs B 对比'),
-      make('span', 'lb-compare-delta', Math.abs(diff) < 0.05 ? '两项综合分持平' : lead.label + ' 领先 +' + Math.abs(diff).toFixed(1) + ' 分'),
+      make('span', 'lb-compare-delta', Math.abs(diff) < 0.05 ? '两项综合分持平' : nameOf(lead) + ' 领先 +' + Math.abs(diff).toFixed(1) + ' 分'),
     );
     const clear = make('button', 'lb-compare-clear', '清除对比');
     clear.type = 'button';
@@ -109,7 +111,7 @@
     for (const [tag, r] of [['A', a], ['B', b]]) {
       const col = make('div', 'lb-compare-col');
       const top = make('div', 'lb-compare-name');
-      top.append(make('span', 'lb-compare-tag', tag), make('b', '', r.label), make('span', 'lb-compare-score', r.score.toFixed(1)));
+      top.append(make('span', 'lb-compare-tag', tag), make('b', '', nameOf(r)), make('span', 'lb-compare-score', r.score.toFixed(1)));
       const track = make('div', 'lb-bar');
       const fill = make('span', 'lb-bar-own');
       fill.style.setProperty('--w', Math.max(4, Math.min(100, r.score)).toFixed(1) + '%');

@@ -1344,6 +1344,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 #settings .settings-more .nav-item { display: inline-flex; flex-direction: row; align-items: center; width: auto; min-height: 0; height: auto; padding: 6px 12px; border-radius: var(--r-pill); background: var(--soft); font-size: var(--fs-xs); gap: 6px; }
 
 /* ---- 设计稿卷帘对比 & 全屏灯箱（design-wall.js） ---- */
+.dw-compare-tab { padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: transparent; color: var(--muted); font-size: var(--fs-s);
+  transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }
+.dw-compare-tab:hover { color: var(--text); border-color: color-mix(in srgb, var(--gold) 45%, var(--line)); }
 .dw-compare-tab.on { background: var(--panel); border-color: color-mix(in srgb, var(--gold) 65%, var(--line)); color: var(--text); box-shadow: var(--rim), var(--shadow-1); }
 .dw-compare.split { position: relative; cursor: ew-resize; user-select: none; touch-action: none; }
 .dw-curtain { position: absolute; top: 0; bottom: 0; left: var(--split, 50%); width: 2px; translate: -50% 0; z-index: 6; pointer-events: none;
@@ -1365,7 +1368,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .dw-lightbox-title { font-family: var(--font-serif); font-size: var(--fs-m); font-weight: 600; letter-spacing: .04em; }
 .dw-lightbox-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .dw-lightbox-pct { min-width: 44px; text-align: center; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-.dw-lightbox-stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; background: var(--bg); cursor: default; }
+.dw-lightbox-stage { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; background: var(--bg); cursor: default; }
 .dw-lightbox-stage.is-zoomed { cursor: grab; }
 .dw-lightbox-stage.is-panning { cursor: grabbing; }
 .dw-lightbox-img { max-width: 96%; max-height: 96%; object-fit: contain; transform-origin: center center;
