@@ -16,6 +16,13 @@ const { buildingBrief } = require('../src/neighborhood');
 const { districtReport } = require('../src/attention');
 const { PhoneLink, projectId, requestView } = require('../src/phone');
 
+const doing = require('../src/doing');
+const parts = require('../src/renderer/answer-parts');
+const ANSWER = ['来得及，今晚 **11 点** 前能跑完。', ':::bars 每轮用时 unit=分钟 best=low', '方案甲 | 12 | 只用一张卡', '方案乙 | 20', ':::',
+  ':::curve 刹车距离 unit=米 goal=0.5', '前馈 | 0.82 0.61 0.54', ':::', ':::sketch 一个会动的圆 h=120', '<svg viewBox="0 0 300 100"><circle id="c" cx="50" cy="50" r="30" fill="var(--accent)"/></svg>',
+  "<script>document.getElementById('c').setAttribute('cx', 150);</script>", ':::', ':::fork 接下来怎么走', '收紧限幅再跑一轮 | 20 分钟 | 最可能补上差的那一点 | 推荐：花费最小', '就到这里 | 5 分钟 | 拿现在的结果去写', ':::'].join('\n');
+const guideApp = text => (/按钮|颜色|保存/.test(text) ? { reply: '这是记账小工具的事。', choices: [{ project: projectId(LEDGER), name: '记账小工具' }] } : null);
+
 const LEDGER = '/tmp/ledger', TOMATO = '/tmp/tomato';
 function fakeApp() {
   const log = [];
@@ -61,7 +68,14 @@ function fakeApp() {
     // takes a moment, like the real one, so its 正在汇总… step reaches the phone (doing.js reports at most every 600 ms)
     districtReport: async (named, list) => { await new Promise(r => setTimeout(r, 900)); return districtReport(list, state, id => (id === projectId(LEDGER) ? 12.4 : id === projectId(TOMATO) ? 6.2 : 0), named); },
     // the 小区总管's AI: a change to the ledger app is recognised as that project's
-    guideIdea: async ({ text }) => (/按钮|颜色|保存/.test(text) ? { reply: '这是记账小工具的事。', choices: [{ project: projectId(LEDGER), name: '记账小工具' }] } : null),
+    guideIdea: async ({ text }) => {
+      if (/来得及|我选/.test(text)) {   // an answer that draws while it is written (answer-view.js), as doing.js passes it on
+        const body = /我选/.test(text) ? '好，**就这样**。' : ANSWER;
+        for (let i = 40; i < body.length; i += 40) { doing.current()?.draft(body.slice(0, i)); await new Promise(r => setTimeout(r, 90)); }
+        return { reply: parts.words(body), body, choices: [], links: [] };
+      }
+      return guideApp(text);
+    },
     folderFor: async id => [LEDGER, TOMATO].find(f => projectId(f) === id),
     sendCoordinator: async (text, folder) => {
       log.push(['coordinator', text, folder]);
@@ -151,6 +165,26 @@ async function main() {
       assert.match(await page.locator('#chat .handed').innerText(), /已发送给[\s\S]*记账小工具 · 1 楼 · 开发层/);
       assert.deepEqual(app.log.filter(l => l[0] === 'coordinator'), [['coordinator', '记账小工具的保存按钮颜色改错了，换回原来的蓝色', LEDGER]]);
       await snap('2-handed');
+
+      // an answer that draws: pictures grow in the grey card while it is written, stay where they grew, and a way picked is said by you
+      const errs = []; page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+      await page.fill('#ask', '今晚来得及跑完吗？');
+      await page.click('#send');
+      await page.locator('#chat .doing .an-bar').first().waitFor();
+      await page.locator('#chat .doing').evaluate(n => { n.querySelector('.an-bar').dataset.met = '1'; });
+      if (process.env.SHOTS) await snap('2a-growing');
+      const answer = page.locator('#chat .turn').last();
+      await answer.locator('.an-way').nth(1).waitFor();
+      assert.equal(await answer.locator('.an-bar[data-met]').count(), 1, 'the same picture, not drawn again');
+      const box = await (await answer.locator('iframe.an-sketch').elementHandle()).contentFrame();
+      await box.waitForFunction(() => document.getElementById('c')?.getAttribute('cx') === '150');   // it ran, in a box of its own
+      assert.equal(await box.evaluate(() => { try { return String(parent.document.title); } catch { return 'shut out'; } }), 'shut out');
+      await page.waitForTimeout(900);
+      await snap('2b-drawn');
+      await answer.locator('.an-way').first().click();
+      await page.locator('#chat .me', { hasText: '我选「收紧限幅再跑一轮」' }).waitFor();
+      await page.locator('#chat .ai', { hasText: '好，就这样' }).waitFor();
+      assert.deepEqual(errs, []);
 
       // what waits for you: a card with the options, what each leads to and the recommended one
       await page.click('#decide-seal');

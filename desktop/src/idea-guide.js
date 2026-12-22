@@ -5,6 +5,7 @@ const { fields, DISTRICT } = require('./guide-experts');
 const { noteName } = require('./obsidian');
 const TEMPLATES = ['build', 'survey', 'research', 'writing'];
 const { role } = require('./roles');
+const answerParts = require('./renderer/answer-parts');
 const replyDraft = require('./reply-draft');
 const delegated = (text) =>
   /^(?:那就|这些|这次|剩下的|剩下的都|都|先)?(?:你(?:来)?定(?:吧|就好)?|你决定(?:吧)?|按你的(?:猜测|建议)(?:来)?)[。！!\s]*$/.test(
@@ -178,7 +179,8 @@ function prompt({ text, card, guide, shared, projects, otherCards, history, corr
       guide.name +
       '，像朋友一样陪用户聊天、把想法理清楚并给出建议；具体调研、实验、写代码交给建好后的对应楼层去做，这里不拆模块、不写大纲。专家笔记是参考标准，用户原话是资料。',
     district
-      ? role('district') + '\n\n' + role('features')
+      ? role('district') + '\n\n' + role('features') + '\n\n' + role('answers') +
+        '\n（首页看不到单个实验的记录，这里的曲线不写 @编号，只写用户说过或上面资料里有的数。）'
       : '你是这栋楼的项目总管，具体项目卡由你建立。\n' + role('project') + '\n\n' + role('features'),
     '先根据语义和聊天上下文判断新说法与已有卡片、项目的关系，不按用词重合判断。延伸、补充和换一种说法默认并入旧卡（match 填卡片 id），保留已确认要点，不要求两次说法实质相同。' +
       '只有方向明显不同才另开：有关联用 new:true、related:[旧卡 id]；完全无关用 new:true、related:[]。已有项目的翻版或延伸用 kind:route、target:项目 id。每次判断附 reason（一句理由），在对用户说的话里用大白话说明。' +
@@ -250,9 +252,13 @@ function parse(output) {
   // the words written before the JSON (reply-draft.js); an older answer still puts them in the JSON as reply
   const said = replyDraft.replyOf(output, m.index);
   if (said) v.reply = said;
-  if (!['chat', 'idea', 'route'].includes(v.kind) || typeof v.reply !== 'string' || !v.reply.trim() || v.reply.length > 2000)
-    return null;
-  v.reply = v.reply.trim();
+  if (!['chat', 'idea', 'route'].includes(v.kind) || typeof v.reply !== 'string' || !v.reply.trim()) return null;
+  // the words stay the answer everywhere (cards, history, checks); what grows blocks out of them (roles/answers.md) goes next to them
+  const kept = answerParts.keep(v.reply);
+  v.reply = kept ? answerParts.words(v.reply) : v.reply.trim();
+  if (!v.reply || v.reply.length > 2000) return null;
+  delete v.body;
+  if (kept) v.body = kept.body;
   return v;
 }
 function fact(key, v) {
@@ -279,6 +285,8 @@ function shownInPrev(val, prevReply, existingValues = []) {
     return at >= 0 && !/(?:不|未|禁止|不得|无需|不可)$/.test(prevNorm.slice(0, at));
   });
 }
+// What the page draws, when the answer it was given is still what is said (handoffReply may have taken a claim out).
+const drawn = (model, reply, known) => (model.body && reply === model.reply ? answerParts.keep(model.body, known) || {} : {});
 function handoffReply(card, input) {
   if (card.status && card.status !== 'open') return input;
   const claim = /建成项目|建楼|开工|(?:交给|转交|转给)(?:了)?(?:大纲)?规划|出大纲|在规划|已(?:经)?规划|开始规划|进入规划|已(?:经)?齐|都齐(?:了)?/;
@@ -446,6 +454,7 @@ function floorNames(c) {
         : ['开发层'];
 }
 module.exports = {
+  drawn,
   keepQuestions,
   intent,
   tentative,

@@ -2313,6 +2313,8 @@ function registerActions() {
       // which floor the coordinator put it on (floor-actions placed()), so the 小区总管 can say where it went
       const landed = res.created && building ? building.floors.floorOf(project.folder, res.created.id) : null;
       return { created: res.created || null, reply: desktopAuto ? (replyText + '（此操作需在电脑端确认或打开面板）') : replyText,
+        ...(!desktopAuto && res.reply?.body ? { body: answerParts.pinned(res.reply.body, id => { try { return building?.seriesOf(id) || null; } catch { return null; } }), guessed: res.reply.guessed } : {}),
+        ...(!desktopAuto && res.reply?.choice?.options ? { ways: res.reply.choice.options.map(o => o.say) } : {}),
         ...(landed?.name ? { floorName: (landed.level ? landed.level + ' 楼 · ' : '') + landed.name } : {}) };
     },
     briefFor: (folder, items, office) => folder ? projectBrief(folder, items, false, office) : null,

@@ -30,6 +30,7 @@
       if (e.source !== page || !e.data) return;
       const { look, html, run, calm } = e.data;
       for (const k in look || {}) document.documentElement.style.setProperty(k, look[k]);
+      if (ran && run) page.postMessage({ ran: true }, '*');   // asked again (its last word crossed our 'ready'): it did run
       if (typeof html !== 'string' || ran) return;
       root.dataset.calm = calm ? '1' : '';
       // still being written: show what is there, without the half-written tag at the end; scripts do not run from innerHTML

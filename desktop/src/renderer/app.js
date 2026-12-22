@@ -799,7 +799,29 @@
     }
   }
   let homeAsking = null;
-  api.onAssistantDoing?.(now => { homeDoing?.set(now); markHomeSeen(); });
+  api.onAssistantDoing?.(now => {
+    homeDoing?.set(now); markHomeSeen();
+    // what it is saying grows above the line, pictures and all (answer-view.js), and becomes the answer itself when it is done
+    if (!homeDoing || typeof now?.draft !== 'string' || !now.draft) return;
+    const li = homeDoingTurn(), V = window.AnswerView;
+    if (!V.get('home:drafting')) { const from = li.querySelector('.doing-from'); from.after(V.open('home:drafting', { grew: followHome }).el); }
+    V.get('home:drafting').write(now.draft);
+  });
+  function followHome() { if (nearChatBottom(helperUi.thread)) helperUi.thread.scrollTop = helperUi.thread.scrollHeight; }
+  const homeMet = new Set(talk.map(m => m.id));   // answers here before: drawn at once; one that just came whole is written out
+  function homeAnswer(m) {
+    const V = window.AnswerView, key = 'home:' + m.id, source = m.body || m.text;
+    const project = m.from && m.forwarded ? projectsCache.find(x => x.cityId === m.forwarded.project)?.folder || null : null;
+    const ctx = V.talk(m, { grew: followHome,
+      said: () => talk.slice(talk.indexOf(m) + 1).filter(x => x.role === 'me').map(x => x.text).concat(homeQueue ? homeQueue.waiting().map(e => e.item.text) : []),
+      say: text => homeQueue.push({ text, folder: project, files: null, at: Date.now(), said: true }),
+      draft: text => { helperUi.input.value = text; helperUi.input.dispatchEvent(new Event('input')); helperUi.input.focus(); } });
+    if (V.get('home:drafting') && !homeMet.has(m.id) && m === talk.at(-1)) V.rename('home:drafting', key);
+    const fresh = !homeMet.has(m.id) && !V.get(key);
+    homeMet.add(m.id);
+    if (fresh) V.open(key, ctx).write(source, true); else V.show(key, source, ctx);
+    return V.slot(key);
+  }
   const keepTalk = () => { talk = talk.slice(-30); try { localStorage.setItem('assistant.talk', JSON.stringify(talk)); } catch { /* not kept */ } };
   let resumedIdea = null, projectIdea = null;
   function openIdeas(scope, selected = null) {
@@ -921,8 +943,8 @@
     if ($('repo-take')) show($('repo-take'), !on);
     if (ui.home.classList.contains('talking') !== on) { ui.home.classList.toggle('talking', on); homeSky?.place(); }
     const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
-    helperUi.thread.replaceChildren(...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
-      ...(thinking && homeDoing ? [homeDoingTurn()] : []), ...queued.map(queuedTurn));
+    window.AnswerView.swap(helperUi.thread, [...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
+      ...(thinking && homeDoing ? [homeDoingTurn()] : []), ...queued.map(queuedTurn)]);
     // One scroll and one animation; an incoming reply leaves someone reading older messages in place.
     if (follow) helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: window.TalkIn || reducedMotion() ? 'instant' : 'smooth' });
     else helperUi.thread.scrollTop = scrollTop;
@@ -944,7 +966,8 @@
       if (worked) li.append(worked);
       // 有图的时候先看图（2026-12-17 用户：「不要文字，我要图」）：只留第一句，其余收在「文字版」里
       const lines = String(m.text || '').split(/\n+/).filter(Boolean), pictured = m.blocks?.length > 0 && window.ReportBlocks && lines.length > 1;
-      li.append(el('div', 'assistant-words', pictured ? lines[0] : m.text));
+      if (pictured) li.append(el('div', 'assistant-words', lines[0]));
+      else { const words = el('div', 'assistant-words'); words.append(homeAnswer(m)); li.append(words); }
       if (pictured) {
         const more = el('button', 'assistant-textver', '文字版');
         more.type = 'button';
@@ -1001,7 +1024,7 @@
   // 插话（2026-12-05，用户）：小区总管还在想的时候接着说，话不丢：先排在思考行下面，答完上一句按顺序接着问（talk-queue.js）
   // var, not const: drawTalk may run before this line on start-up, and then there is simply nothing queued yet
   // files: what was dropped or picked with this sentence (chat-attachments.js) travels with it through the queue
-  var homeQueue = window.TalkQueue.make(({ text, folder, files, at }, id) => askHelperNow(text, folder, files, id, at), () => drawTalk());
+  var homeQueue = window.TalkQueue.make(({ text, folder, files, at, said }, id) => askHelperNow(text, folder, files, id, at, said), () => drawTalk());
   function askHelper(text, folder = null, files = null) {
     if (!text) return;
     homeQueue.push({ text, folder, files, at: Date.now() });
@@ -1023,12 +1046,13 @@
     li.append(row);
     return li;
   }
-  async function askHelperNow(text, folder = null, files = null, id = 'm' + crypto.randomUUID(), at = Date.now()) {
+  async function askHelperNow(text, folder = null, files = null, id = 'm' + crypto.randomUUID(), at = Date.now(), said = false) {
     const history = talk.map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
     homeAsking = null;
-    if (!folder) { homeAsking = id; talk.push({ role: 'me', id, at, text, seen: false, files: Array.isArray(files) ? files.map(f => f.name) : [] }); }
+    if (!folder || said) { homeAsking = id; talk.push({ role: 'me', id, at, text, seen: false, files: Array.isArray(files) ? files.map(f => f.name) : [] }); }
     thinking = true;
-    homeDoing = window.DoingLine.make({ label: '小区总管' });
+    window.AnswerView.drop('home:drafting');
+    homeDoing = window.DoingLine.make({ label: '小区总管', showDraft: false });
     keepTalk();
     drawTalk();
     try {
@@ -1036,7 +1060,7 @@
       const res = await api.askAssistant(text, folder, history,c && {id:c.id,version:c.version}, files);
       resumedIdea = null;
       markHomeSeen();
-      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
+      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, body: res.body || null, guessed: res.guessed || [], ways: res.ways || null, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
         card:res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text, attachmentKey: res.attachmentKey || null,
         blocks: Array.isArray(res.blocks) ? res.blocks : [], forwarded: res.forwarded || null, work: homeDoing?.work?.() || null });
       if ((res.links || []).some(l => l.request)) refresh();
@@ -1105,7 +1129,7 @@
       helperUi.input.setSelectionRange(b.dataset.say.length, b.dataset.say.length);
     } else askHelper(b.textContent);
   });
-  helperUi.clear.addEventListener('click', () => { homeFiles.clear(); resumedIdea = null; talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
+  helperUi.clear.addEventListener('click', () => { homeFiles.clear(); resumedIdea = null; for (const m of talk) window.AnswerView.drop('home:' + m.id); talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
   drawTalk();
   loadGithub().then(drawTalk);
 

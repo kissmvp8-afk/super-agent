@@ -186,7 +186,7 @@
             const [name, data = ''] = cells(it.text);
             if (!name || (!it.whole && !it.text.includes('|'))) return;
             let x = ser[i];
-            if (!x) { x = ser[i] = { name, v: [], p: [], g: svg('g', { class: 'an-ser' }), label: svg('text', { class: 'an-end', style: 'fill:' + ink(i) }) }; x.g.append(x.label); lines.append(x.g); }
+            if (!x) { x = ser[i] = { name, v: [], p: [], g: svg('g', { class: 'an-ser' }), label: svg('text', { class: 'an-end' }) }; x.label.style.fill = ink(i); x.g.append(x.label); lines.append(x.g); }
             if (data.startsWith('@')) { if (it.whole) { x.id = data.slice(1).replace(/[[\]\s]/g, ''); fetchSeries(x, x.id); } return; }
             const got = (it.whole ? data : data.replace(/\S*$/, '')).split(/[\s,，、→]+/).map(num).filter(n => n !== null);
             if (got.length > x.v.length) { x.v = got; changed = true; }
