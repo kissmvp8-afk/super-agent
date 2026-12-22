@@ -24,7 +24,7 @@ test('answered asks are kept per project with the one taken and the one the card
   await first;
   ask.dialog.showMessageBox(win, { message: '合并吗？', buttons: ['合并', '先不了'], defaultId: 0, cancelId: 1 });
   ask.cancelAll();
-  assert.deepEqual(log.list('/p/a'), [{ q: '开工吗？', options: ['开工', '先不了'], chosen: 1, rec: 0, at: 1500 }]);
+  assert.deepEqual(log.list('/p/a'), [{ q: '开工吗？', options: ['开工', '先不了'], chosen: 1, rec: 0, at: 1500, no: 1 }]);
   assert.deepEqual(log.list('/p/b'), []);
   assert.deepEqual(DecisionLog.create({ file }).list('/p/a').length, 1, 'kept on disk');
   for (let i = 0; i < DecisionLog.KEEP + 5; i++) log.add('/p/a', { message: 'q' + i, buttons: ['好'], defaultId: 0 }, 0);

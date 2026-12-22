@@ -497,6 +497,31 @@ class Experts {
     if (!ledger.uses[use]) { ledger.uses[use] = hash(folder); this.save(); }
     return ledger;
   }
+  // The Memory page: the tastes learned for an occasion (「做海报时」), each once, with the projects they came from. Only what a project
+  // of the user's chose; an expert's own starting taste is not the user's, and a line written by hand in the notes stays theirs to edit.
+  learnedTastes() {
+    const out = new Map();
+    for (const id of this.ids()) for (const line of this.get(id).managedTastes) {
+      const e = tastes.parse(line);
+      if (!e.projects.length || e.scene === tastes.LEGACY || e.text === tastes.DELEGATE) continue;
+      const key = e.scene + '\0' + e.text;
+      const row = out.get(key) || { scene: e.scene, text: e.text, projects: [] };
+      row.projects = [...new Set([...row.projects, ...e.projects])];
+      out.set(key, row);
+    }
+    return [...out.values()];
+  }
+  forgetTaste(scene, text) {
+    let found = false;
+    for (const id of this.ids()) {
+      if (!this.get(id).managedTastes.map(tastes.parse).some(e => e.scene === scene && e.text === text)) continue;
+      const ledger = (this.data.ledger[id] ??= { uses: {}, blocks: {}, learned: [], pending: {} });
+      (ledger.tasteEdits ??= []).push({ scene, text, forget: true });
+      found = true;
+    }
+    if (found) this.save();
+    return found;
+  }
   rememberTaste(id, line) {
     const ledger = this.data.ledger[id], entry = tastes.parse(line);
     if (!ledger || !entry.projects.length || this.get(id).tastes.includes(tastes.format(entry))) return;

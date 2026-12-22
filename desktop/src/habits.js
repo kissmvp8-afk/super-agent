@@ -40,6 +40,14 @@ function similarity(a, b) {
   return total ? (2 * both) / total : 0;
 }
 
+// How many occasions a group of notes comes from: the same request, the same kind of moment (planning or acceptance), within an hour,
+// is one occasion.
+function occasions(g) {
+  const seen = [];
+  for (const n of g.notes) if (!seen.some(s => s.request === n.request && s.source === n.source && Math.abs(s.at - n.at) < 3600e3)) seen.push(n);
+  return seen.length;
+}
+
 class HabitStore {
   constructor(file) {
     this.file = file;
@@ -61,23 +69,48 @@ class HabitStore {
   // The wish to ask about now, if any: a group of similar notes from at least ASK_AFTER occasions (different requests, different
   // moments such as planning and acceptance, or an hour apart), not already a rule, not waved away. {key, text (the latest wording, editable), times, source}.
   suggestion() {
+    const ready = this._groups().filter(g => occasions(g) >= ASK_AFTER && !g.notes.some(n => this._known(n.text)));
+    if (!ready.length) return null;
+    const g = ready.sort((a, b) => b.notes[b.notes.length - 1].at - a.notes[a.notes.length - 1].at)[0];
+    const last = g.notes[g.notes.length - 1];
+    return { key: last.text, text: last.text, times: occasions(g), source: last.source, said: g.notes.slice(-3).map(n => n.text) };
+  }
+
+  _groups() {
     const groups = [];
     for (const n of this.notes) {
       const g = groups.find(x => similarity(x.notes[x.notes.length - 1].text, n.text) >= SIMILAR || similarity(x.notes[0].text, n.text) >= SIMILAR);
       if (g) g.notes.push(n); else groups.push({ notes: [n] });
     }
-    const occasions = g => {
-      const seen = [];
-      // one occasion: the same request, the same kind of moment (planning or acceptance), within an hour
-      for (const n of g.notes) if (!seen.some(s => s.request === n.request && s.source === n.source && Math.abs(s.at - n.at) < 3600e3)) seen.push(n);
-      return seen.length;
-    };
-    const known = t => this.rules.some(r => similarity(r, t) >= SIMILAR) || this.dismissed.some(d => similarity(d, t) >= SIMILAR);
-    const ready = groups.filter(g => occasions(g) >= ASK_AFTER && !g.notes.some(n => known(n.text)));
-    if (!ready.length) return null;
-    const g = ready.sort((a, b) => b.notes[b.notes.length - 1].at - a.notes[a.notes.length - 1].at)[0];
-    const last = g.notes[g.notes.length - 1];
-    return { key: last.text, text: last.text, times: occasions(g), source: last.source, said: g.notes.slice(-3).map(n => n.text) };
+    return groups;
+  }
+
+  _known(t) {
+    return this.rules.some(r => similarity(r, t) >= SIMILAR) || this.dismissed.some(d => similarity(d, t) >= SIMILAR);
+  }
+
+  // The Memory page (memory-page.js): every wish kept, the rules first, each with how many occasions it came up on; then the ones
+  // still being counted, the newest first. What was waved away is not a wish any more and is left out.
+  said() {
+    const groups = this._groups();
+    const near = (g, t) => g.notes.some(n => similarity(n.text, t) >= SIMILAR);
+    const rules = this.rules.map(text => ({ text, rule: true, times: Math.max(0, ...groups.filter(g => near(g, text)).map(occasions)) }));
+    const waiting = groups.filter(g => !g.notes.some(n => this._known(n.text))).map(g => {
+      const last = g.notes[g.notes.length - 1];
+      return { text: last.text, rule: false, times: occasions(g), source: last.source, at: last.at };
+    }).sort((a, b) => b.at - a.at);
+    return [...rules, ...waiting];
+  }
+
+  // Forget a wish for good: the rule, if it is one, and every note that says the same.
+  forget(text) {
+    const had = this.rules.length + this.notes.length;
+    const gone = new Set(this._groups().filter(g => g.notes.some(n => similarity(n.text, text) >= SIMILAR)).flatMap(g => g.notes));
+    this.rules = this.rules.filter(r => r !== text);
+    this.notes = this.notes.filter(n => !gone.has(n));
+    if (this.rules.length + this.notes.length === had) return false;
+    this._write();
+    return true;
   }
 
   keep(text, key) {

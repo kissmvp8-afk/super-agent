@@ -62,6 +62,14 @@
 .isle.flaring { --isle-bg: #3a1a10; }
 .isle.flaring .isle-flash { display: inline-flex; }
 .isle.flaring > .chip.working, .isle.flaring .hands-wrap { display: none; }
+/* Memory: something was remembered — the capsule takes a breath of the page's mist colours, and one tap takes it back */
+.isle.learned { background: linear-gradient(100deg, #4a4273, #6d4560 52%, #2f5f6c); }
+.isle.learned .isle-pulse { background: #f2dcae; }
+.isle-undo { flex: none; height: 22px; padding: 0 10px; border: 0; border-radius: var(--r-pill); background: rgba(255, 255, 255, .16); color: inherit; font: inherit; cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out), scale var(--motion-press) var(--ease-out); }
+.isle-undo[hidden], .isle:not(.learned) .isle-undo { display: none; }
+.isle-undo:hover { background: rgba(255, 255, 255, .28); }
+.isle-undo:active { scale: .94; }
 
 /* opened: the list grows out of the capsule, in the same ink */
 .isle .attention-pop {
