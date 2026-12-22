@@ -4843,6 +4843,11 @@
     return option ? option.label.replace(/（.*）$/, '') : model;
   }
 
+  // who writes a module: an ordinary one Claude thinks about at medium (providers.workEffort), unless 质量优先 is on
+  function writerLabel(m) {
+    const job = m.dispatch.write, said = whoLabel(job);
+    return job.provider === 'claude' && job.model === 'sonnet' && m.level !== 'hard' && state.dispatchMode !== 'quality' ? said.replace('思考强度 高', '思考强度 中') : said;
+  }
   function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
 
   let helpersOpenSeq = 0;
@@ -5456,7 +5461,7 @@
     if (!m.dispatch) {
       row.append(el('span', 'vague', '还没分配由谁来做'));
     } else {
-      row.append(document.createTextNode('由谁来做：' + whoLabel(m.dispatch.write) + roleWords(o, m, 'write') + ' 写，' +
+      row.append(document.createTextNode('由谁来做：' + writerLabel(m) + roleWords(o, m, 'write') + ' 写，' +
         whoLabel(m.dispatch.review) + roleWords(o, m, 'review') + ' 检查'));
       for (const id of (m.roles && m.roles.extra) || []) {
         const role = (o.roles || []).find(r => r.id === id) || state.customRoles.find(r => r.id === id);
@@ -5731,7 +5736,8 @@
     let main = null;
     const runs = w.runs || (w.running ? [w.running] : []);
     if (w.live) {
-      const goal = el('div', 'goal', w.live.stopping ? '正在做的这几步做完就停下……' : runs.length ? '正在做' : '正在准备……');
+      const goal = el('div', 'goal', w.live.stopping ? '正在做的这几步做完就停下……' : w.live.final ? '都合在一起了，正在检查整个成品（第 ' + w.live.final.round + ' 轮，最多两轮）'
+        : runs.length ? '正在做' : '正在准备……');
       const earliest = runs.map(r => r.started_at).filter(t => typeof t === 'number').sort((a, b) => a - b)[0];
       if (typeof earliest === 'number' && window.Activity) {
         const pill = el('span', 'elapsed-pill', '已用 ' + window.Activity.elapsedWords(Math.max(0, Date.now() / 1000 - earliest)));
@@ -5778,6 +5784,8 @@
       if (confirm) main = button('都按推荐', 'primary', () => act(() => api.answerRecommended(current.id)));
       else if (!waiting && !blocked) main = button('继续做', 'primary', () => act(() => api.continueWork(current.id)));
     }
+    const weak = w.finished && !w.applied && !w.live ? weakBlock(w) : null;   // once applied it is on the delivery card
+    if (weak) status.splice(Math.min(2, status.length), 0, weak);
     const row = el('div', 'status-row');
     const words = el('div', 'status-words');
     if (naturalLeaf(w) === 'work') {
@@ -6210,7 +6218,7 @@
     if (asked) parts.push(el('div', 'note decision-hint', '推荐「' + asked.options[asked.recommended].label + '」：' + asked.why));
     parts.push(el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name), el('div', 'text', m.what));
     const facts = [
-      el('div', 'who-does', '开工时分给：' + whoLabel(m.dispatch.write) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
+      el('div', 'who-does', '开工时分给：' + writerLabel(m) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
         ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
       ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
       ...(m.after && m.after.length ? [el('div', 'after', '要等「' + m.after.join('」「') + '」先做完')] : []),
@@ -6282,7 +6290,8 @@
       steps = el('ol', 'steps');
       for (const st of m.steps) {
         const li = el('li');
-        const who = nameOf(st.provider) + ' · ' + modelLabel(st.provider, st.model);
+        const ran = st.provider === 'claude' && { low: '低', medium: '中', high: '高', xhigh: '很高' }[st.effort];   // what it was really told
+        const who = nameOf(st.provider) + ' · ' + (ran ? modelLabel(st.provider, st.model).replace(/思考强度 .+$/, '思考强度 ' + ran) : modelLabel(st.provider, st.model));
         const doing = st.role ? '「' + st.role + '」' + (st.extra === 'act' ? '补充' : '检查') : st.kind === 'write' ? '写代码' : '检查';
         const filesNote = st.file_count ? ' · 改了 ' + st.file_count + ' 个文件' : '';
         li.append(el('span', 'when', clock(st.started_at)), el('span', null, '第 ' + st.round + ' 轮 · ' + doing +
@@ -7663,6 +7672,15 @@
   let tweakDraft = { request: null, text: '', module: null, picked: false };   // 说一句话就能改: what the user is typing, and the module
   let launchView = new Map();   // request -> the program opened from the card (launch.js view)
 
+  // 交付时说出薄弱处: at most three lines (the ledger's `weak`); null when there is nothing to say
+  function weakBlock(w) {
+    if (!(w.weak || []).length) return null;
+    const box = el('section', 'delivery-weak'), list = el('ul');
+    for (const text of w.weak) list.append(el('li', null, text));
+    box.append(el('h4', null, '还弱的、没能核实的'), list);
+    return box;
+  }
+
   function renderDelivery(w) {
     show(ui.delivery, Boolean(w.applied));
     if (!w.applied) return;
@@ -7672,6 +7690,8 @@
     const parts = [el('h3', null, lastTweak && lastTweak.applied > (Date.now() / 1000) - 3600 ? '改好了，可以用了' : '做好了，可以用了')];
     if (requestTitle(goal) !== requestTitle(current.text)) parts.push(el('div', 'delivery-goal', goal));
     parts.push(openRow(w, sum));
+    const weak = weakBlock(w);
+    if (weak) parts.push(weak);
     parts.push(tweakBox(w));
     const backups = w.backups || [];
     const latestBackup = backups.find(b => !b.rolledBackAt);

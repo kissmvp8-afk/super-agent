@@ -390,6 +390,57 @@ test('modules without prerequisites run side by side; a merge conflict goes back
   } finally { box.cleanup(); }
 });
 
+test('成品检查: when all is merged a fresh AI looks at the whole product; what it finds goes back to that module, and what is weak is told',
+  { skip: !unix || !hasGit }, async () => {
+    const box = await setup(SIDE_BY_SIDE);
+    try {
+      const looks = [], gates = [];
+      const worker = box.make({});
+      const run = worker.run;
+      Object.assign(worker, {
+        finalCheck: true, helpers: () => [{ provider: 'deepseek', model: null }], workEffort: () => 'high',
+        preflight: async gate => { gates.push(gate); return { ok: true, problems: [], summary: 'npm test 通过' }; },
+        run: async (id, prompt, options) => {
+          if (id !== 'deepseek') return run(id, prompt, options);
+          looks.push({ prompt, mode: options.mode, effort: options.effort, files: fs.readdirSync(options.cwd).filter(f => !f.startsWith('.')).sort(),
+            live: worker.current(box.request).final, busy: worker.runningProviders().has('deepseek') });
+          const answer = looks.length === 1 ? { verdict: 'changes', problems: [{ module: 2, text: '入口点不开' }], weak: [] }
+            : { verdict: 'ok', problems: [], weak: ['没在手机上试过'] };
+          return { tail: '<<<FINAL_JSON\n' + JSON.stringify(answer) + '\nFINAL_JSON>>>' };
+        },
+      });
+      await worker.begin(box.project, box.request);
+      const state = await box.call('work.state', { request: box.request });
+      assert.equal(state.finished, true);
+      assert.deepEqual(looks.map(l => [l.mode, l.effort, l.live.round, l.live.provider, l.busy]), [['review', 'high', 1, 'deepseek', true], ['review', 'high', 2, 'deepseek', true]]);
+      assert.deepEqual(looks[0].files, ['README.md', 'module1.txt', 'module2.txt'], 'it sees the merged product');
+      assert.match(looks[0].prompt, /npm test 通过/);
+      const whole = gates.filter(g => g.module === 'final');
+      assert.equal(whole.length, 2);
+      assert.deepEqual(whole[0].files.sort(), ['module1.txt', 'module2.txt']);
+      assert.equal(fs.existsSync(whole[0].cwd), false, 'its copy is thrown away');
+      assert.deepEqual(state.modules.map(m => m.steps.filter(s => s.kind === 'write').length), [1, 2]);
+      assert.deepEqual(state.weak, ['没在手机上试过']);
+      assert.equal(worker.current(box.request), null);
+    } finally { box.cleanup(); }
+  });
+
+test('成品检查: a program that fails there does not hold up the delivery', { skip: !unix || !hasGit }, async () => {
+  const box = await setup(SIDE_BY_SIDE);
+  try {
+    const worker = box.make({});
+    const run = worker.run;
+    Object.assign(worker, { finalCheck: true, helpers: () => [{ provider: 'deepseek', model: null }],
+      run: async (id, prompt, options) => { if (id === 'deepseek') throw new Error('额度用完了'); return run(id, prompt, options); } });
+    await worker.begin(box.project, box.request);
+    const state = await box.call('work.state', { request: box.request });
+    assert.equal(state.finished, true);
+    assert.match(state.weak[0], /没有检查成（额度用完了）/);
+  } finally { box.cleanup(); }
+});
+
+test('a writer is told how long it has', () => assert.match(planner.writeTimeNote(), /最多 45 分钟/));
+
 test('a module working now sees the notice board and its inbox change while it works; the code is read for what it offers',
   { skip: !unix || !hasGit }, async () => {
     const box = await setup(SIDE_BY_SIDE);

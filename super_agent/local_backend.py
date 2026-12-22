@@ -35,6 +35,8 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
                                                module to merge into the main work copy, or why not; skip: providers held back
     work.merged {folder, request, module, commit | conflict, files} -> a finished module went into the main work copy, or conflicted
     work.finish {folder, request, step, outcome[, output, commit, files, message]} -> the result of a step
+    work.final  {folder, request, version, provider[, output | message, gate_problems, model, effort]} -> the look at the whole product
+                                               (成品检查) that work.next handed out when asked with final: true
     work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
     work.feedback {folder, request, module, review_step, decisions}        -> record one review's human decisions together
     work.answer {folder, request, card, choice[, reason]}                  -> the user's answer to a decision card (决定卡片)
@@ -349,7 +351,11 @@ def _work(channel, method, params):
         if method == 'work.stop':
             return work.stop(rid, reason=params.get('reason', 'stopped'))
         if method == 'work.next':
-            return work.next(rid, request['text'], skip=params.get('skip', []), helpers=params.get('helpers', []), helper_orders=params.get('helper_orders'))
+            return work.next(rid, request['text'], skip=params.get('skip', []), helpers=params.get('helpers', []), helper_orders=params.get('helper_orders'),
+                             final=params.get('final') is True)
+        if method == 'work.final':
+            return work.final(rid, params.get('version'), params.get('provider'), output=params.get('output'), message=params.get('message'),
+                              gate_problems=params.get('gate_problems'), model=params.get('model'), effort=params.get('effort'))
         if method == 'work.merged':
             return work.merged(rid, _int(params.get('module')), commit=params.get('commit'), conflict=params.get('conflict'),
                                files=params.get('files'))

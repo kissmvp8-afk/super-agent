@@ -6,6 +6,8 @@
 //   write   the writing AI in the module's own lane (workspace.js); afterwards the lane is recorded as a version;
 //   review  the checking AI on a throwaway copy of exactly that version; it judges every acceptance criterion with evidence;
 //   merge   a finished module goes into the main work copy (a conflict goes back to its writer, through the ledger).
+//   final   everything is merged: the project's tests run on the whole product, then an AI that took no part looks at it as a picky
+//           expert would (成品检查, at most two rounds: the ledger); what it finds goes back to the modules it names.
 // Modules run side by side: the ledger hands out a step for every module that can begin (its prerequisites are done and merged), and
 // the worker keeps asking while steps run. Several requests can be worked on at once, each with its own loop and work copy.
 // A provider the app holds back (its quota is low: main.js) runs one step at a time across all requests: while it has a step running,
@@ -16,7 +18,7 @@
 const path = require('node:path');
 const { splitReport } = require('./floor-mail');
 const { SingleFlight } = require('./single-flight');
-const { PlannerError } = require('./planner');
+const { PlannerError, writeTimeNote } = require('./planner');
 const { Workspace } = require('./workspace');
 const { verifyReview } = require('./professional-report');
 const { scanExports } = require('./exports');
@@ -37,11 +39,11 @@ class Worker {
     held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, pickJob = null, extraRunningProviders = null,
     preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null, lessonsFor = null,
-    maxParallelFor = null, swarmFor = null, floorManager = null, onModuleVerified = null, onOutOfScope = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
+    maxParallelFor = null, swarmFor = null, floorManager = null, finalCheck = false, onModuleVerified = null, onOutOfScope = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort, pickJob, extraRunningProviders,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
-      gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, onModuleVerified, onOutOfScope, workspaceOptions, retryDelayMs,
+      gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, finalCheck, onModuleVerified, onOutOfScope, workspaceOptions, retryDelayMs,
     });
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
@@ -56,7 +58,7 @@ class Worker {
 
   // current(request): {request, folder, stopping, steps} of that request, or null; current(): every request being worked on.
   current(request) {
-    const view = a => ({ request: a.request, folder: a.folder, stopping: a.stopping,
+    const view = a => ({ request: a.request, folder: a.folder, stopping: a.stopping, ...(a.final ? { final: { ...a.final } } : {}),
       steps: [...a.steps.entries()].map(([step, s]) => ({ step, ...s })) });
     if (request !== undefined) return this.actives.has(request) ? view(this.actives.get(request)) : null;
     return [...this.actives.values()].map(view);
@@ -65,7 +67,10 @@ class Worker {
   // The providers with a step running now, in any request (plus any cross-layer active providers reported by the host).
   runningProviders() {
     const out = new Set();
-    for (const a of this.actives.values()) for (const s of a.steps.values()) if (s.provider) out.add(s.provider);
+    for (const a of this.actives.values()) {
+      if (a.final?.provider) out.add(a.final.provider);
+      for (const s of a.steps.values()) if (s.provider) out.add(s.provider);
+    }
     if (typeof this.extraRunningProviders === 'function') {
       const extra = this.extraRunningProviders();
       if (extra) for (const p of extra) if (p) out.add(p);
@@ -185,9 +190,11 @@ class Worker {
       const skip = [...held].filter(provider => running.has(provider));
       const helpers = this.helpers() || [];
       const step = await this.call('work.next', {folder, request, skip, helpers,
-        ...(this.helperOrders ? {helper_orders:this.helperOrders(helpers)} : {})});
+        ...(this.helperOrders ? {helper_orders:this.helperOrders(helpers)} : {}), ...(this.finalCheck ? {final:true} : {})});
       if (step.action === 'write' || step.action === 'review') {
         active.steps.set(step.step, {name:step.name, module:step.module, provider:step.provider, model:step.model ?? null, level:step.level ?? null, kind:step.action});
+      } else if (step.action === 'final') {   // reserved here, so another request sees this provider as busy
+        active.final = {round:step.round, provider:step.provider, model:step.model ?? null};
       } else if (step.action === 'busy' && skip.length) {
         const stillRunning = this.runningProviders();
         if (skip.some(provider => !stillRunning.has(provider))) return null;
@@ -212,6 +219,10 @@ class Worker {
         this.onEvent('changed', { request, running: true, stopping: active.stopping });
         if (step.action === 'merge') {
           await this.merge(ws, active, step);
+          continue;
+        }
+        if (step.action === 'final') {
+          await this.lookAtWhole(ws, active, step);
           continue;
         }
         if (step.action === 'write' || step.action === 'review') {
@@ -258,6 +269,51 @@ class Worker {
     else await this.call('work.merged', { folder, request, module: step.module, conflict: result.conflict, files: result.files });
     this.onEvent('merged', { request, module: step.module, conflict: Boolean(result.conflict) });
     this.refreshBoards(request).catch(() => {});
+  }
+
+  // 成品检查: the project's own tests and a screenshot of the whole product, then a fresh AI on a throwaway copy of it. Whatever goes
+  // wrong here is reported as "could not be checked" and never holds up the delivery; a stop counts for nothing.
+  async lookAtWhole(ws, active, step) {
+    const { request, folder } = active;
+    let snapshot = null, answer = null, message = null, gate = null, model = step.model ?? null;
+    const options = {
+      folder, purpose: path.basename(folder) + ' · 成品检查', mode: 'review', model, secret: this.secretOf(step.provider),
+      signal: active.controller.signal, approvalSignal: active.approvals.signal, request, stage: 'check', part: 'final',
+      onProgress: text => this.onEvent('progress', { request, module: null, kind: 'final', text: String(text).slice(-4000) }),
+    };
+    const effort = typeof this.workEffort === 'function' ? this.workEffort(step.provider, model, 'review', 'hard') : null;
+    if (effort) options.effort = effort;
+    try {
+      this.onEvent('changed', { request, running: true, stopping: active.stopping });
+      const commit = await ws.head();
+      snapshot = await ws.snapshot(commit);
+      await ws.shareDeps(folder, snapshot, { copy: true });   // copies: the tests run here and may write into them
+      if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, snapshot);
+      const files = (await ws.changes()).files.filter(f => f.status !== 'D').map(f => f.path);
+      if (typeof this.preflight === 'function') {
+        gate = await this.preflight({ request, module: 'final', trials: [], cwd: snapshot, files, commit, folder }).catch(() => null);
+      }
+      if (gate?.preview?.captured && typeof this.placeReviewPreview === 'function') this.placeReviewPreview(request, 'final', snapshot);
+      if (active.controller.signal.aborted || active.stopping) return;
+      let prompt = step.prompt;
+      if (gate && !gate.ok) prompt += '\n\n软件刚在整个成品上跑了自动检查，没有通过。请找出是哪个模块造成的，写进 problems：\n' + String(gate.summary || gate.problems.join('\n')).slice(0, 4000);
+      else if (gate?.summary) prompt += '\n\n软件刚在整个成品上跑过自动检查，都通过了，不用重复跑：\n' + String(gate.summary).slice(0, 4000);
+      options.cwd = snapshot;
+      const result = await this.run(step.provider, prompt, options);
+      if (result?.model) model = result.model;
+      answer = result.tail;
+    } catch (error) {
+      if (error?.aborted || active.controller.signal.aborted) return;   // stopped: the next start looks again
+      message = error instanceof Error ? error.message : String(error);
+    } finally {
+      if (snapshot) Workspace.discard(snapshot);
+      delete active.final;
+      this.wake();
+    }
+    await this.call('work.final', { folder, request, version: step.version, provider: step.provider, ...(model ? { model } : {}),
+      ...(options.effort ? { effort: options.effort } : {}), ...(answer !== null ? { output: answer } : { message }),
+      ...(gate && !gate.ok ? { gate_problems: gate.problems } : {}) });
+    this.onEvent('changed', { request, running: true, stopping: active.stopping });
   }
 
   async perform(ws, active, step) {
@@ -404,6 +460,7 @@ class Worker {
       syncLiveStep();
 
       let prompt = step.prompt + (manager ? manager.context(folder, request, step.name, step.professional === true) : '');
+      if (step.action === 'write') prompt += writeTimeNote();
       let before = null;
       // 一条需求只做一件事：发现的别的事不动手，写进「范围外」，由总管合成勾选卡片（request-scope.js）
       if (step.action === 'write' && typeof this.onOutOfScope === 'function') prompt += scope.WRITER_NOTE;
@@ -423,7 +480,7 @@ class Worker {
           const id = this.sessions.find(request, step.module, { provider: runProvider, cwd: options.cwd });
           if (id) {
             options.resume = id;
-            followPrompt = step.followup + (manager ? manager.context(folder, request, step.name, step.professional === true) : '');
+            followPrompt = step.followup + (manager ? manager.context(folder, request, step.name, step.professional === true) : '') + writeTimeNote();
           }
         }
         if (typeof this.stageRefs === 'function') {

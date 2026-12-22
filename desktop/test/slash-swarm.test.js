@@ -396,7 +396,7 @@ test('Worker integrates with SwarmRouter pickJob & extraRunningProviders while p
       return {};
     },
     run: async (provider, prompt, opts) => {
-      seenByPrompt.set(prompt, { provider, model: opts.model, effort: opts.effort });
+      seenByPrompt.set(prompt.split('\n')[0], { provider, model: opts.model, effort: opts.effort });
       liveSnapshots.push(...(worker.current('req-w')?.steps || []).map(s => ({ ...s })));
       fs.writeFileSync(path.join(opts.cwd, 'f-' + Math.random() + '.txt'), 'ok');
       return { output: 'ok', tail: 'ok' };

@@ -799,6 +799,12 @@ function whoWords(job) {
     : job.model === coordinator.COORDINATOR_DEFAULT.model ? coordinator.COORDINATOR_DEFAULT.label : coordinator.chatLabel(job.model) || job.model;
   return p.name + '（' + modelInfo.describe(job.provider, job.model, { label, codex: job.provider === 'codex' ? codexDefaults() : null }) + '）';
 }
+// Who writes a module, with the thinking level it will really be given (providers.workEffort): an ordinary one by Claude at medium.
+function writerWords(m) {
+  const job = m.dispatch.write, said = whoWords(job);
+  return job.provider === 'claude' && settings.dispatchMode !== 'quality' && providers.workEffort('claude', job.model, 'write', m.level) === 'medium'
+    ? said.replace('思考强度 高', '思考强度 中') : said;
+}
 
 function dispatchWords(outline) {
   const roleOf = (m, kind) => {
@@ -811,7 +817,7 @@ function dispatchWords(outline) {
     return role ? '，「' + role.name + '」' + (customRoles.extraStep(role) === 'act' ? '补充' : '也检查') + '（' + whoWords(m.dispatch.extra[id]) + '）' : '';
   }).join('');
   return outline.modules.map((m, i) => '模块 ' + (i + 1) + ' ' + m.name + '：' +
-    whoWords(m.dispatch.write) + roleOf(m, 'write') + ' 写，' + whoWords(m.dispatch.review) + roleOf(m, 'review') + ' 检查' + extras(m) +
+    writerWords(m) + roleOf(m, 'write') + ' 写，' + whoWords(m.dispatch.review) + roleOf(m, 'review') + ' 检查' + extras(m) +
     (m.reuse.length ? '；复用 ' + m.reuse.map(r => r.name).join('、') : '')).join('\n');
 }
 
@@ -4917,6 +4923,7 @@ async function deliverToGitHub(folder, request) {
     const body = ['由 Super Agent 自动开的合并请求。', '', '**需求**：' + String((item && item.text) || state.goal || '').slice(0, 2000),
       ...(tweak ? ['', '**这次的修改**：' + tweak.text] : []),
       '', '**做了哪些模块**', ...state.modules.map(m => '- ' + m.name + (m.what ? '：' + m.what : '')),
+      ...((state.weak || []).length ? ['', '**还弱的、没能核实的**', ...state.weak.map(w => '- ' + w)] : []),
       '', '**改动的文件**（' + d.files.length + ' 个）', ...d.files.slice(0, 60).map(f => '- ' + words[f.status] + ' `' + f.path + '`'),
       ...(d.files.length > 60 ? ['- ……'] : []),
       '', '看过没问题，在 Super Agent 里点「合并」就好，也可以直接在这里合并。'].join('\n');
@@ -5462,7 +5469,7 @@ app.whenReady().then(async () => {
     }),
     // the thinking level: what the user's own /effort changes point to for this job (model-choices.js), else the default table
     workEffort: (id, model, action, level) => (modelChoices && modelChoices.effortFor(action === 'review' ? 'review' : 'write', id, model))
-      || providers.workEffort(id, model, action, level),
+      || (settings.dispatchMode === 'quality' && providers.canonical(id) === 'claude' && model !== 'haiku' ? 'high' : providers.workEffort(id, model, action, level)),
     extraRunningProviders: () => swarmRouter.activeProviders(),
     // Every module step: the model and thinking level from its difficulty and task type (providers.levelForTask / effortForTask).
     // Only a /swarm request is also spread over other AIs when the planned one is busy or low (2026-12-16, the user).
@@ -5522,6 +5529,7 @@ app.whenReady().then(async () => {
       });
       return base + guild;
     },
+    finalCheck: true,   // 成品检查: a fresh AI looks at the whole finished product (2026-12-22, the user)
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
     swarmFor,   // /swarm N: N modules of one request at once; without it one at a time
     // 写代码的 AI 发现的别的事（request-scope.js）：不塞进这条需求，合成总管对话里的一张勾选卡片，人勾了才另开
