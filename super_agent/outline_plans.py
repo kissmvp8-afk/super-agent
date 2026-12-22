@@ -361,7 +361,7 @@ def validate(outline):
         raise OutlineError('问题最多 %d 个' % MAX_QUESTIONS)
     clean_questions = []
     for question in questions:
-        if type(question) is not dict or set(question) != {'text', 'options', 'answer'}:
+        if type(question) is not dict or set(question) - {'icons'} != {'text', 'options', 'answer'}:
             raise OutlineError('每个问题要有问题、选项和回答（还没回答就写 null）')
         options = question['options']
         if type(options) is not list or not 2 <= len(options) <= 5:
@@ -372,6 +372,9 @@ def validate(outline):
             'options': [_text(option, LIMITS['option'], '选项') for option in options],
             'answer': None if answer is None else _text(answer, LIMITS['answer'], '回答'),
         })
+        icons = _icons(question.get('icons'), options)
+        if icons:   # left out when none, so outlines approved before keep their fingerprint
+            clean_questions[-1]['icons'] = icons
     used = {r for m in clean_modules for r in module_role_ids(m)}
     result = {'goal': _text(outline['goal'], LIMITS['goal'], '目标'), 'modules': clean_modules, 'questions': clean_questions,
               'technical': _text(outline.get('technical', ''), LIMITS['technical'], '技术规则', allow_empty=True)}
@@ -394,6 +397,19 @@ def validate(outline):
     if agreed:   # left out when there are none, so older outlines keep their fingerprint
         result['contracts'] = agreed
     return result
+
+
+# The drawings an option of a question may carry; the page draws them (desktop/src/renderer/module-figure.js, the same list).
+OPTION_ICONS = ('computer', 'phone', 'sync', 'cloud', 'lock', 'person', 'people', 'table', 'chart', 'calendar', 'bell', 'picture', 'file',
+                'money', 'speed', 'shield', 'palette', 'globe')
+
+
+def _icons(value, options):
+    """One drawing (or null) for each option of a question. Anything else is dropped: it is only decoration."""
+    if type(value) is not list or len(value) != len(options):
+        return None
+    icons = [i if type(i) is str and i in OPTION_ICONS else None for i in value]
+    return icons if any(icons) else None
 
 
 def _score(value):

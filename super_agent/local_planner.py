@@ -43,7 +43,7 @@ SHAPE = ('{"goal": "一句话目标", "modules": [{"name": "模块名称", "fold
          '{"key": "n2", "name": "前端小组", "summary": "一句话职责", "parts": [{"step": "write", "task": "设计前端", "ai": {"provider": "claude", '
          '"model": null}}, {"step": "review", "task": "审核前端", "ai": {"provider": "antigravity", "model": null}}], "prompt": "具体要求"}], '
          '"suggested_roles": [{"id": "r-0123456789abcdef", "name": "公共角色名称", "for_step": "review", "why": "为什么建议用它"}], '
-         '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "answer": null}], '
+         '"questions": [{"text": "需要用户拿主意的问题", "options": ["选项一", "选项二"], "icons": ["computer", null], "answer": null}], '
          '"scale": {"signals": ["ui", "api", "db"], "areas": [{"name": "前端", "folders": ["ledger-entry"]}, {"name": "后端", "folders": ["ledger-api"]}]}, '
          '"contracts": [{"name": "记账数据格式", "owner": "ledger-entry", "users": ["monthly-total"], "text": "localStorage 键 entries，'
          '数组，每项 {id, date: \'YYYY-MM-DD\', amount: 整数（分）, use}；saveEntry(entry) -> id"}], '
@@ -61,6 +61,8 @@ RULES = '''规则：
    parts：这个模块打算由哪些部分组成（组件、接口、函数、数据表等），每项写专业名称和一句说明，最多 12 项。
 5. questions：人的注意力最宝贵，非必要不提问（没有重大方向分歧时直接写空列表 []）；常见细节由你选最稳妥、最省心的默认方案直接写进 technical 或 notes。
    只有不同选择会显著改变产品形态时才提问，尽量不超过 2 个（上限 10 个）；每个 2 到 5 个选项，并把最推荐的默认项放在 options 第一位；answer 一律写 null。
+   选项写短（最好 10 个字以内），icons 给每个选项配一个图案，只能从这些里选，没有合适的写 null：
+   computer、phone、sync、cloud、lock、person、people、table、chart、calendar、bell、picture、file、money、speed、shield、palette、globe。
 6. dispatch：给每个模块分配由谁写代码（write）、由谁检查（review）。provider 和 model 只能从下面“可以分配的 AI”里选（model 写 null
    表示它自己的默认模型）。按每个模块的内容挑模型：需要仔细设计、容易出错的用质量高的模型，照常见做法就能做好的用省额度的模型。
    连上的 AI 不止一家时：review 必须用和 write 不同的一家（换一双眼睛才查得出问题），write 也按各家擅长的分给不同的家，不要因为

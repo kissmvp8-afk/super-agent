@@ -55,7 +55,7 @@ const DRAFT = {
     { name: '按月看总数', folder: 'monthly-total', after: ['ledger-entry'], what: '选一个月，显示这个月一共花了多少。', dispatch: SONNET,
       criteria: [{ text: '选 11 月，总数和手算的一致', check: 'auto' }, { text: '页面要美观好用', check: 'screenshot' }] },
   ],
-  questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: null }],
+  questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], icons: ['computer', 'sync'], answer: null }],
 };
 const REVISED = {
   goal: DRAFT.goal,
@@ -69,7 +69,7 @@ const REVISED = {
       judge: { reason: { yes: true, why: '表格格式要自己推算' }, risk: { yes: false, why: '' } }, dispatch: { ...OPUS, extra: { [TESTER_ID]: OPUS.review } }, parts: [{ name: 'exportMonth() 函数', what: '把一个月的账生成 Excel 文件' }],   // the tests are added by another AI than the one that wrote
       roles: { write: FRONT_ID, review: null, extra: [TESTER_ID] } },   // the planning AI gave module 3 the user's role and the new job
   ],
-  questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], answer: '不用，只在这台电脑上' }],
+  questions: [{ text: '要不要在几台设备之间同步？', options: ['不用，只在这台电脑上', '要，手机和电脑同步'], icons: ['computer', 'sync'], answer: '不用，只在这台电脑上' }],
   technical: '单页网页，原生 JavaScript；数据存在浏览器 localStorage 的 entries 数组',
   // Big enough to suggest designing each area in more detail: an interface and stored data, in two areas.
   scale: { signals: ['ui', 'db'], areas: [{ name: '页面', folders: ['ledger-entry', 'monthly-total'] }, { name: '导出', folders: ['excel-export'] }] },
@@ -677,19 +677,22 @@ read answer
     await page.locator('.board-node[data-index="2"]').click();
     await page.locator('.card.module[data-index="2"] .module-body').waitFor();   // opens that module's full card
     // Each module says who does it and what it reuses; the technical details are folded away.
-    const whoDoes = async i => { await pick(i); return page.locator(`.card.module[data-index="${i}"] .who-does`).textContent(); };
+    const whoDoes = async i => { await pick(i); return page.locator(`.card.module[data-index="${i}"] .who-does .mf-row`).getAttribute('aria-label'); };
     assert.match(await whoDoes(0), /^由谁来做：Claude（Sonnet · 思考强度 中） 写，ChatGPT（Codex）（GPT-6.2 Sol）（按角色「账目核对员」） 检查/);
     // 难度打分公式: the points on the card, where each comes from, and the level changed by hand and back (the model follows it)
-    const scoreOf = i => page.locator(`.card.module[data-index="${i}"] .score-box`);
+    const figure = i => page.locator(`.card.module[data-index="${i}"] .mf`);
     await pick(2);
-    await scoreOf(2).locator('summary', { hasText: '难度 5 分' }).click();
-    await scoreOf(2).locator('.score-items li', { hasText: '需要推理或设计算法：表格格式要自己推算' }).waitFor();
+    await figure(2).locator('.mf-number', { hasText: '5' }).waitFor();
+    assert.equal(await figure(2).locator('.mf-arc').count(), 3);   // the start, 要推理, 等别的模块
+    await page.locator('.card.module[data-index="2"]').evaluate(e => e.scrollIntoView({ block: 'start' }));
+    await figure(2).locator('.mf-point[data-id="reason"]').hover();
+    await figure(2).locator('.mf-say', { hasText: '需要推理或设计算法：表格格式要自己推算' }).waitFor();
     await shot('6z-score.png');
-    await scoreOf(2).getByRole('button', { name: '常规', exact: true }).click();
-    await scoreOf(2).locator('summary', { hasText: '你改的档' }).waitFor();
+    await figure(2).locator('.mf-dot[data-level="normal"]').click();
+    await figure(2).locator('.mf-dot.is-mine[data-level="normal"]').waitFor();
     assert.match(await whoDoes(2), /Claude（Sonnet · 思考强度 中）/);
-    await scoreOf(2).getByRole('button', { name: '按分数' }).click();
-    await scoreOf(2).locator('.score-level', { hasText: '难' }).waitFor();
+    await figure(2).locator('.mf-dot.is-mine').click();
+    await figure(2).locator('.mf-level', { hasText: '难' }).waitFor();
     assert.match(await whoDoes(2), /^由谁来做：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（GPT-6.2 Sol） 检查/);
     assert.match(await whoDoes(2), /＋「测试员」补充（ChatGPT（Codex）（GPT-6.2 Sol））/);
     await pick(0);

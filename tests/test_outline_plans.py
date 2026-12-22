@@ -515,6 +515,15 @@ class BackendOutlineTests(unittest.TestCase):
         self.assertEqual([m['score']['points'] for m in revised['modules']], [1, 1, 1, 1])   # the agreement is gone, so are its points
         self.assertEqual([m['fixed_dispatch'] for m in revised['modules']], [['write', 'review']] * 3 + [[]])
 
+    def test_an_options_drawing_is_decoration_a_wrong_one_is_dropped(self):
+        def icons(value):
+            question = {'text': '要同步吗？', 'options': ['不用', '要'], 'answer': None, 'icons': value}
+            return validate(dict(copy.deepcopy(GOOD), questions=[question]))['questions'][0].get('icons')
+        self.assertEqual(icons(['computer', 'sync']), ['computer', 'sync'])
+        self.assertEqual(icons(['computer', '<svg>']), ['computer', None])
+        for wrong in (['computer'], 'computer', [None, None], [{}, []], None):
+            self.assertIsNone(icons(wrong))
+
     def test_an_outline_from_before_the_formula_is_scored_when_the_ai_revises_it(self):
         draft = dispatched(GOOD)
         params = {'folder': str(self.folder), 'request': self.request}
