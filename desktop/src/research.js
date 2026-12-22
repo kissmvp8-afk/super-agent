@@ -171,7 +171,8 @@ function normalizeRoadmap(v, context = {}) {
     ...(v.optimization == null || manual ? {} : { optimization: comparison.objective(v.optimization) }),
     ...(hypothesis ? { hypothesis } : {}), ...(components.length ? { components } : {}),
     ...(groups.length && !manual ? { groups } : {}),
-    ...(v.study == null ? {} : { study: require('./research-method').study(v.study) }) };
+    ...(v.study == null ? {} : { study: require('./research-method').study(v.study) }),
+    ...(manual ? {} : (sets => (sets.length ? { datasets: sets } : {}))(require('./machine').datasetPaths(v.datasets))) };
 }
 
 // A falsifiable claim written down before the first run: what the method should show, and which result would prove it wrong.
@@ -927,6 +928,11 @@ class Research extends FloorRuns {
       if (patch.protocol) throw new ResearchError('实测录入的研究不使用训练协议');
     }
     if (patch.checkpoint !== undefined) rm.checkpoint = require('./model-files').checkpoint(patch.checkpoint);
+    // 用户在确认路线图时改登记的数据集（每轮开跑前在训练机上算校验值）
+    if (patch.datasets !== undefined && !manual) {
+      const sets = require('./machine').datasetPaths(patch.datasets);
+      if (sets.length) rm.datasets = sets; else delete rm.datasets;
+    }
     if (rm.expectsCheckpoint && !rm.checkpoint) throw new ResearchError('请确认训练脚本保存模型的相对路径');
     const editRoom=['direction','shared','affects'].some(k=>Object.hasOwn(patch,k));
     if (rm.professional && patch.professional) {
@@ -1609,7 +1615,7 @@ class Research extends FloorRuns {
         + '这些是解释，必须结合本轮实测，由独立复核确认；不把运行报错当科学反例，也不把探索结果写成独立确认。';
       if (stepId === 'critique') prompt += '\n待复核的假设解释：' + JSON.stringify(round.conclusion);
     }
-    if(stepId==='roadmap') prompt += '\n路线图可附 direction（方向短名）、shared（共用配置键）、affects（其他房间 id 和 why）、checkpoint（从训练脚本核对的每轮模型相对路径）；脚本会保存模型但位置不明时给 expectsCheckpoint:true，请用户确认位置。多槽运行时用 SUPER_AGENT_PROJECT_ROOT 定位原地数据。训练脚本应在开始时读取 SUPER_AGENT_GPU_MEM_FRACTION，设置 torch.cuda.set_per_process_memory_fraction。';
+    if(stepId==='roadmap') prompt += '\n路线图可附 direction（方向短名）、shared（共用配置键）、affects（其他房间 id 和 why）、checkpoint（从训练脚本核对的每轮模型相对路径）；脚本会保存模型但位置不明时给 expectsCheckpoint:true，请用户确认位置。多槽运行时用 SUPER_AGENT_PROJECT_ROOT 定位原地数据。用到的数据集文件或文件夹写进 datasets（项目里的相对路径，最多 8 个），每轮开跑前算校验值留痕。训练脚本应在开始时读取 SUPER_AGENT_GPU_MEM_FRACTION，设置 torch.cuda.set_per_process_memory_fraction。';
     if(stepId==='change' && this.machineStore.get(state.machine)?.slots?.some(s=>s.mem!=null))prompt+='\n脚本在第一次 CUDA 分配前读取 SUPER_AGENT_GPU_MEM_FRACTION，并调用 torch.cuda.set_per_process_memory_fraction(float(value), 0) 或当前框架等价接口。';
     if (['analyze', 'critique'].includes(stepId) && state.roadmap?.hypothesis)
       prompt += '\n开跑前登记的假设：' + state.roadmap.hypothesis.claim + '。推翻条件：' + state.roadmap.hypothesis.falsification
@@ -2048,6 +2054,27 @@ class Research extends FloorRuns {
     } finally { this.discard(snap); }
   }
 
+
+  // 一次运行结束后的留痕（machine.js artifacts）：文件放在应用数据目录 <需求>.runs/<任务号>/，trace 里记摘要和校验值。
+  // 取不回不影响这一轮，只照实记下缺了什么。
+  async _keepArtifacts(state, r, machine, job, signal) {
+    if (!job?.token || typeof this.machines.artifacts !== 'function') return;
+    const dir = path.join(this.file(state.request).replace(/\.json$/, '.runs'), job.token);
+    let files;
+    try { files = await this.machines.artifacts(machine, job, dir, { signal }); }
+    catch (error) { if (signal?.aborted) throw error; files = []; }
+    const read = name => { try { return fs.readFileSync(path.join(dir, name), 'utf8'); } catch { return ''; } };
+    const m = require('./machine');
+    const env = files.some(f => f.name === 'env.txt' && !f.missing) ? m.envSummary(read('env.txt')) : null;
+    const datasets = files.some(f => f.name === 'datasets.txt' && !f.missing) ? m.datasetSummary(read('datasets.txt')) : [];
+    const entry = { attempt: job.token, files: files.map(f => ({ name: f.name, ...(f.missing ? { missing: true } : { size: f.size, sha256: f.sha256, ...(f.truncated ? { truncated: true } : {}) }) })),
+      ...(env ? { env } : {}), ...(datasets.length ? { datasets } : {}) };
+    r.trace ??= {};
+    r.trace.artifacts = [...(r.trace.artifacts || []).filter(a => a.attempt !== job.token), entry].slice(-12);
+    if (env) r.trace.env = env;
+    if (datasets.length) r.trace.datasets = datasets;
+    this.save(state);
+  }
   async _recoverToChange(state, r, why, tail = '') {
     r.fixes += 1;
     (r.failureHistory ??= []).push({ why: String(why || '').slice(0, 200), tail: String(tail || '').slice(-400), at: this.now() });
@@ -2147,10 +2174,10 @@ class Research extends FloorRuns {
         r.run.job={token,folder:machine.folder || ws.files,dir:'.super-agent-run/'+token,launching:true};
         runToken = token;
         this.save(state);
-        try {r.run.job = await this.machines.start(machine, { token, commands, workCopy: ws.files, signal, seed: Number.isInteger(r.nextSeed) ? r.nextSeed : null });}
+        try {r.run.job = await this.machines.start(machine, { token, commands, workCopy: ws.files, signal, seed: Number.isInteger(r.nextSeed) ? r.nextSeed : null, datasets: state.roadmap.datasets || [] });}
         catch(e){if(signal.aborted){await this.machines.cancel(machine,r.run.job).catch(()=>{});r.run.job=null;}throw e;}
         // what a later reader (保安) needs to retrace the round: the version, the files sent, the commands, where the data is
-        r.trace = { commit: r.change.commit, sent: r.run.sent, commands: { train: state.roadmap.optimization ? state.roadmap.train.replaceAll('{budget}', String(comparison.runBudget(state, r))) : state.roadmap.train, eval: state.roadmap.eval },
+        r.trace = { ...(r.trace?.artifacts ? { artifacts: r.trace.artifacts } : {}), commit: r.change.commit, sent: r.run.sent, commands: { train: state.roadmap.optimization ? state.roadmap.train.replaceAll('{budget}', String(comparison.runBudget(state, r))) : state.roadmap.train, eval: state.roadmap.eval },
           machine: { name: machine.name, kind: machine.kind, host: machine.host, folder: r.run.job.folder }, job: r.run.job.dir,
           metricsFile: r.run.job.folder.replace(/\\/g, '/') + '/' + METRICS_FILE, attempts: [...((r.trace && r.trace.attempts) || []), token] };
         this._log(state, { who: 'machine', step: 'run', text: '在「' + machine.name + '」上开跑（后台任务 ' + token + '）' });
@@ -2237,6 +2264,8 @@ class Research extends FloorRuns {
       r.run.elapsedMs = st.elapsedMs;
       r.run.job = { ...r.run.job, ended: true };
       r.trace??={commit:r.change.commit,sent:r.run.sent,attempts:[r.run.job.token]};
+      // 留痕：先把完整日志、环境快照和数据集校验值取回本机，跑崩的轮次也留
+      await this._keepArtifacts(state, r, machine, r.run.job, signal);
       for (const [name, which] of [['train', '训练'], ['eval', '评估']]) {
         const code = st.exits[name];
         if (code === 0 && st.oom!==name) continue;
@@ -2484,7 +2513,14 @@ class Research extends FloorRuns {
         await Promise.resolve(this.machines?.cleanupIsolated?.(run.config, run.job.token)).catch(() => {});
       try { this.workspaceFor(c.id)?.remove?.(); } catch { /* best-effort */ }
       const file = this.file(c.id);
-      for (const f of [file, this.reproFile(c.id), file.replace(/\.json$/, '.records'), file.replace(/\.json$/, '.trials')]) fs.rmSync(f, { recursive: true, force: true });
+      // 分支各次运行取回的日志和环境快照并到主线的 .runs 里留痕，再删分支记录
+      const runs = file.replace(/\.json$/, '.runs'), parent = s?.forkOf?.parent;
+      if (parent && fs.existsSync(runs)) try {
+        const into = this.file(parent).replace(/\.json$/, '.runs');
+        fs.mkdirSync(into, { recursive: true });
+        for (const name of fs.readdirSync(runs)) if (!fs.existsSync(path.join(into, name))) fs.renameSync(path.join(runs, name), path.join(into, name));
+      } catch { /* best-effort: the branch's logs are a courtesy copy */ }
+      for (const f of [file, this.reproFile(c.id), file.replace(/\.json$/, '.records'), file.replace(/\.json$/, '.trials'), runs]) fs.rmSync(f, { recursive: true, force: true });
       this._branches.delete(c.id);
     }
   }
@@ -2557,7 +2593,7 @@ class Research extends FloorRuns {
             it.token = token; it.config = { ...iso }; it.startedAt = this.now();
             it.job = { token, folder: iso.folder, dir: '.super-agent-run/' + token, launching: true };
             this.save(state);
-            it.job = await this.machines.start(iso, { token, commands, workCopy: ws.files, signal, seed: it.seed });
+            it.job = await this.machines.start(iso, { token, commands, workCopy: ws.files, signal, seed: it.seed, datasets: state.roadmap.datasets || [] });
             this.machines.store?.ledger.begin(machine, it === items[0] ? state.request : extraKey(it.seed));
           } catch (e) {
             if (signal.aborted) throw e;
@@ -2577,6 +2613,7 @@ class Research extends FloorRuns {
           if (it.goneLooks >= 2) { fail(it, 'lost', '训练进程没跑完就不在了'); continue; }
           if (!st.done) continue;
           it.elapsedMs = st.elapsedMs ?? (this.now() - it.startedAt);
+          await this._keepArtifacts(state, r, it.config, it.job, signal);
           const bad = ['train', 'eval'].find(name => st.exits[name] !== 0 || st.oom === name);
           if (bad) { fail(it, bad, (bad === 'train' ? '训练' : '评估') + (st.oom === bad ? '显存不够' : '退出码 ' + st.exits[bad])); continue; }
           try { it.data = await this.machines.metrics(it.config, { workCopy: ws.files, signal }); } catch (e) {
@@ -2641,7 +2678,7 @@ class Research extends FloorRuns {
     r.run.config = { ...ok[0].config };
     r.run.job = { ...ok[0].job, ended: true };
     r.run.batch = items.map(({ seed, token, failed }) => ({ seed, token, ...(failed ? { failed } : {}) }));
-    r.trace = { commit: r.change.commit, sent: [], commands: { train, eval: state.roadmap.eval },
+    r.trace = { ...(r.trace?.artifacts ? { artifacts: r.trace.artifacts, ...(r.trace.env ? { env: r.trace.env } : {}), ...(r.trace.datasets ? { datasets: r.trace.datasets } : {}) } : {}), commit: r.change.commit, sent: [], commands: { train, eval: state.roadmap.eval },
       machine: { name: machine.name, kind: machine.kind, host: machine.host, folder: ok[0].job.folder }, job: ok[0].job.dir,
       metricsFile: ok[0].job.folder.replace(/\\/g, '/') + '/' + METRICS_FILE, attempts: [...((r.trace && r.trace.attempts) || []), ...ok.map(it => it.token)] };
     this._log(state, { who: 'machine', step: 'run', text: '同时复现跑完了：' + ok.map(it => '种子 ' + it.seed).join('、') + '，合在一起分析' });
