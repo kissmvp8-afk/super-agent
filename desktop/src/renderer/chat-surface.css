@@ -9,6 +9,8 @@
   --chat-muted: color-mix(in srgb, var(--muted) 88%, var(--text));
   --chat-input: color-mix(in srgb, var(--panel) 96%, transparent);
 }
+/* dark mode (2026-12-22 用户：「背景颜色改为黑色」): plain black behind the talk, no wash of light over it */
+@media (prefers-color-scheme: dark) { :root { --chat-backdrop: none; } }
 
 /* Desktop: only home / project / floor conversations. Reports, settings and sidebars keep their own surfaces. */
 .shell > main:has(> :is(.home, .chat):not([hidden])) {

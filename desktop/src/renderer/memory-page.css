@@ -48,7 +48,7 @@
 .mem-stage > * { position: relative; z-index: 1; }
 .mem-stage.none .mem-sample { opacity: .45; }
 .mem-sample { --hue: #a9a49a; --paper: #fff; --ink: #1e2a3a; --soft-ink: #6b7480; --r: var(--r-m); position: relative; height: 336px; color: var(--ink); }
-.mem-sample.dark { --paper: #1c2230; --ink: #eef0f4; --soft-ink: #a0a7b4; }
+.mem-sample.dark { --paper: #161616; --ink: #f1f0ee; --soft-ink: #a8a6a2; }
 .mem-sample.round { --r: calc(var(--r-m) * 2.2); }
 .mem-sample strong { font-family: var(--font-num); font-weight: 600; }
 .mem-sample.serif strong { font-family: var(--font-serif); font-weight: 400; }

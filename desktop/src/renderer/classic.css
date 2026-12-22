@@ -6,7 +6,7 @@
      端庄  a centre axis: the stage's title and the chat room's title stand centred over what they head; corners smaller (tokens.css)
      大气  the title is the one big line on the screen (--fs-hero), with air around it; boxes give way to thin frames
      想用  depth stays soft; the gold is rare (hairlines, the picked thing, the recommended choice) so it keeps meaning "this one"
-   Colours, corners and shadows live in tokens.css (ivory, wine and brass by day; navy and gold at night). Sizes come only from the type
+   Colours, corners and shadows live in tokens.css (ivory, wine and brass by day; black and gold at night). Sizes come only from the type
    tokens (type-tokens.test.js). The Song face is 霞鹜新致宋 (fonts.css), an old movable-type Song with one weight. Nothing here moves or hides a control: buttons keep their place in the DOM and their ids.
    =================================================================================================================== */
 

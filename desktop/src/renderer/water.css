@@ -1250,7 +1250,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   border-radius: var(--r-m); background: var(--glass-strong); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
   color: var(--text); box-shadow: var(--rim), var(--shadow-3); overflow: hidden; }
 .dw-lightbox[open] { display: flex; flex-direction: column; }
-.dw-lightbox::backdrop { background: rgba(12, 14, 20, .68); backdrop-filter: blur(6px); }
+.dw-lightbox::backdrop { background: rgba(0, 0, 0, .7); backdrop-filter: blur(6px); }
 .dw-lightbox-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
   padding: 10px 16px; border-bottom: 1px solid color-mix(in srgb, var(--gold) 28%, var(--line)); background: var(--panel); }
 .dw-lightbox-title { font-family: var(--font-serif); font-size: var(--fs-m); font-weight: 600; letter-spacing: .04em; }

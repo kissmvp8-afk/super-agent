@@ -46,17 +46,17 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f0f0f; --panel: #222222; --glass: rgba(40, 40, 40, .62); --glass-strong: rgba(36, 36, 36, .9);
+    --bg: #000000; --panel: #1c1c1c; --glass: rgba(40, 40, 40, .62); --glass-strong: rgba(36, 36, 36, .9);
     --text: #f3f2f0; --ink-soft: #d6d3cf; --muted: #8f8c88; --off: #4a4846; --line: #343332; --soft: #2e2d2c;
     --accent: #e08a68; --accent-text: #ffffff; --gold: #ff9f0a;
-    --card: #232323; --me: #5a2817; --me-text: #f7e9e1; --rim: rgba(255, 255, 255, .07);
+    --card: #1c1c1c; --me: #5a2817; --me-text: #f7e9e1; --rim: rgba(255, 255, 255, .07);
     --ok: #30d158; --wait: #ff9f0a; --danger: #ff453a;
     --done-bg: #12301b; --done-line: #30d158;
     --todo-bg: #33240a; --todo-line: #ff9f0a;
-    --wait-bg: #0a2540; --wait-line: #0a84ff;
+    --wait-bg: #262626; --wait-line: #0a84ff;
     --need-bg: #3a2408; --need-line: #ff9f0a;
     --pool-1: #0a84ff; --pool-2: #ff9f0a; --pool-3: #30d158; --pool-4: #bf5af2;
-    --sep: rgba(84, 84, 88, .6);
+    --sep: rgba(86, 86, 86, .6);
     --shadow-1: 0 0 0 .5px rgba(255, 255, 255, .05); --shadow-2: 0 0 0 .5px rgba(255, 255, 255, .06), 0 4px 14px -4px rgba(0, 0, 0, .6); --shadow-3: 0 18px 44px rgba(0, 0, 0, .6);
     color-scheme: dark;
   }

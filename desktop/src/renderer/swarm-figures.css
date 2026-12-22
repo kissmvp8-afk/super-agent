@@ -22,7 +22,7 @@
     --sw-shadow: 0 0 0 .5px rgba(255, 255, 255, .07), 0 1px 2px rgba(0, 0, 0, .4), 0 8px 18px -8px rgba(0, 0, 0, .7);
     --sw-shadow-up: 0 0 0 .5px rgba(255, 255, 255, .12), 0 2px 4px rgba(0, 0, 0, .45), 0 18px 36px -12px rgba(0, 0, 0, .85);
   }
-  .wb-full .co-view { --sw-card-2: #2c2c2e; }
+  .wb-full .co-view { --sw-card-2: #2c2c2c; }
 }
 .co-view .sw-green, .co-view .co-done, .co-view .co-returned { --tone: var(--sw-green); --ink: var(--sw-green-ink); }
 .co-view .sw-blue, .co-view .sw-blue-still, .co-view .co-doing, .co-view .co-working { --tone: var(--sw-blue); --ink: var(--sw-blue-ink); }
@@ -181,7 +181,7 @@
 .sw-node[aria-pressed=true]:hover .sw-card { transform: scale(1.02); }
 .sw-node[role=button]:active .sw-card { transform: scale(.985); }
 .sw-node:focus-visible .sw-halo { opacity: 1; stroke: var(--sw-blue); }
-@media (prefers-color-scheme: dark) { .sw-surface { fill: var(--sw-card-2, #2c2c2e); filter: none; } }
+@media (prefers-color-scheme: dark) { .sw-surface { fill: var(--sw-card-2, #2c2c2c); filter: none; } }
 
 .sw-wire { color: var(--tone, var(--sw-3)); fill: none; }
 .sw-wire path:first-child { stroke: currentColor; stroke-width: 1.5; fill: none; opacity: .7; }

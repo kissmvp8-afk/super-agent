@@ -20,7 +20,7 @@
 }
 @media (prefers-color-scheme: dark) {
   .isle { --isle-bg: #0d0c0b;
-    background: linear-gradient(180deg, rgba(22, 28, 42, .88), rgba(11, 13, 20, .94));
+    background: linear-gradient(180deg, rgba(34, 34, 34, .88), rgba(18, 18, 18, .94));
     box-shadow: var(--shadow-3), inset 0 1px 0 rgba(212, 176, 106, .18), inset 0 0 0 1px rgba(212, 176, 106, .12); }
 }
 .isle[hidden] { display: none; }
@@ -126,7 +126,7 @@
   box-shadow: var(--shadow-3), 0 24px 60px -18px rgba(20, 12, 5, .58), inset 0 1px 0 rgba(255, 242, 214, .12), inset 0 0 0 1px rgba(255, 242, 214, .06); }
 @media (prefers-color-scheme: dark) {
   .isle .attention-pop {
-    background: linear-gradient(180deg, rgb(21, 27, 41), rgb(12, 15, 23));
+    background: linear-gradient(180deg, rgb(28, 28, 28), rgb(16, 16, 16));
     box-shadow: var(--shadow-3), inset 0 1px 0 rgba(212, 176, 106, .16), inset 0 0 0 1px rgba(212, 176, 106, .1); }
 }
 .isle .attention-head { padding: 0 10px; }
