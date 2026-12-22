@@ -940,7 +940,7 @@ read answer
     // One click asks for it; the app desensitizes, writes the notes and checks once more; one real click on the card sends it.
     await app.evaluate(({ dialog }) => { globalThis.__stub = dialog.showMessageBox; dialog.showMessageBox = globalThis.__original; });
     await detail.getByRole('button', { name: '分享到愚公' }).click();
-    const shareCard = page.locator('#ask-dock .ask-card');
+    const shareCard = page.locator('#isle-share');   // out of the island (share-isle.js)
     await shareCard.getByText('把这个模块分享给大家？').waitFor();
     assert.match(await shareCard.locator('.share-item small').innerText(), /^2 个文件，已隐藏 2 处隐私$/);
     await shareCard.getByRole('button', { name: '看看内容' }).click();
@@ -949,8 +949,13 @@ read answer
     await shareCard.locator('.share-item input').uncheck();
     assert.equal(await shareCard.getByRole('button', { name: '分享', exact: true }).isDisabled(), true, 'nothing ticked, nothing sent');
     await shareCard.locator('.share-item input').check();
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(700);
     await shot('10-share.png');
+    // a click beside it folds it into the capsule, which is no answer; its chip brings it back as it was
+    await page.mouse.click(700, 600);
+    await page.locator('#isle-share-chip', { hasText: '分享 1 件' }).click();
+    assert.equal(await shareCard.getByRole('switch').isChecked(), false, '以后默认分享 is off');
+    await page.waitForTimeout(400);
     await shareCard.getByRole('button', { name: '分享', exact: true }).click();
     await detail.getByText('已交给愚公').first().waitFor();
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.__stub; });
@@ -1322,7 +1327,7 @@ read answer
       'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
       'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
-      'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews',
+      'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews', 'shareAuto', 'onShareAuto',
       'publicLibrary', 'publicLesson', 'publicShares', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
     // Memory (left panel, above 设置): the words sent back in this run are there, and one of them is forgotten for good.

@@ -20,3 +20,5 @@
   .share-text { animation: share-unfold var(--motion-slow, .36s) var(--ease-out, ease-out) both; }
 }
 @keyframes share-unfold { from { opacity: 0; transform: translateY(-6px); } }
+.share-always { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); cursor: pointer; }
+.share-always b { font-size: var(--fs-s); }

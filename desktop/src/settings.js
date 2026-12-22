@@ -221,6 +221,13 @@ class Settings {
     this._save();
   }
 
+  // 以后默认分享 (share-offers.js): off until the person turns it on
+  get autoShare() { return this.value.autoShare === true; }
+  setAutoShare(on) {
+    this.value.autoShare = on === true;
+    this._save();
+  }
+
   get cleaningFrequency() { return this.value.cleaningFrequency || 'weekly'; }
   setCleaningFrequency(value) {
     if (!CLEANING_FREQUENCIES.includes(value)) throw new Error('请选择有效的清洁频率');
@@ -297,6 +304,7 @@ function load(file) {
     ...(typeof raw.modelStore?.folder === 'string' && path.isAbsolute(raw.modelStore.folder) ? {modelStore:{folder:raw.modelStore.folder, detected:raw.modelStore.detected===true,...(['stream','mirror'].includes(raw.modelStore.mode)?{mode:raw.modelStore.mode}:{})}} : {}),
     districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, pinnedRoles, planRole, critics, projects, phonePort, remote: typeof raw.remote === 'boolean' ? raw.remote : null, handsOff, notesVaults,
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
+    ...(raw.autoShare === true ? { autoShare: true } : {}),
     ...(raw.deskIsle === false ? { deskIsle: false } : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(raw.personalRouting === true ? { personalRouting: true } : {}),
