@@ -17,7 +17,7 @@ async function main() {
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    await page.setContent('<main id="research-page" style="height:800px;width:1100px;flex:none"></main><div id="rank-sheet" class="lb" hidden></div><section></section>');
+    await page.setContent('<main id="research-page" class="research-page" style="display:block;height:800px"></main><div id="rank-sheet" class="lb" hidden></div><section></section>');
     const file = name => path.join(__dirname, '../src/renderer', name);
     for (const name of ['tokens', 'style', 'water', 'stage', 'floors', 'research-charts', 'seal', 'fold-book', 'leaderboard']) await page.addStyleTag({ path: file(name + '.css') });
     for (const name of ['motion', 'seal', 'fold-book', 'research-charts', 'research', 'leaderboard', 'design-wall']) await page.addScriptTag({ path: file(name + '.js') });
