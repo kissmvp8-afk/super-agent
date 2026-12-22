@@ -44,7 +44,7 @@
   class Away extends Error {}
   class Kept extends Error {}   // an answer given while the computer could not be reached: kept here and sent when it is back
   // Reading again is harmless: a read that failed is tried once more a moment later before the page calls the computer away.
-  const READS = new Set(['state', 'projects', 'board', 'outline', 'push-key', 'start-words']);
+  const READS = new Set(['state', 'projects', 'board', 'works', 'work-shot', 'work-open', 'outline', 'push-key', 'start-words']);
   // What may wait on this phone while the computer is away: answers to what was asked and the like. Never what spends money or
   // cannot be taken back (开工, 合并): those need the computer there when they are given.
   const KEEPABLE = new Set(['answer', 'review-choice', 'ticket-decide', 'expert-draft', 'field-verdict', 'research-pivot', 'research-joint',
@@ -200,33 +200,40 @@
     $('pair').hidden = view !== 'pair';
     $('app').hidden = view !== 'app';
   }
-  // 聊天 | 白板: one round button beside the box, showing the other page; the panes slide (白板 is on the right)
+  // 聊天 | 白板 | 作品, left to right. One round button beside the box goes between 聊天 and 白板 (from 作品, back to the one you came
+  // from), the other opens 作品; the panes slide.
+  const PANES = { chat: 'chat-view', board: 'board-view', works: 'works-view' }, ORDER = Object.keys(PANES);
+  let last = 'chat';   // the page 作品 was opened from
   function setTab(next, { quiet = false } = {}) {
     const was = tab;
     tab = next;
+    if (tab === 'works' && was !== 'works') last = was;
     store.set('tab', tab);
     const app = $('app');
     app.dataset.tab = tab;
     drawIsle();
-    for (const [id, name] of [['tab-chat', 'chat'], ['tab-board', 'board']]) $(id).inert = tab === name;   // the round button shows the page to go to
-    const chat = $('chat-view'), board = $('board-view');
-    const into = tab === 'board' ? board : chat, out = tab === 'board' ? chat : board;
-    ask.placeholder = tab === 'board' && boardProject() ? '跟「' + boardProject().name + '」的总管说' : '问进度，或说想改哪里';
+    const other = tab === 'works' ? last : tab === 'chat' ? 'board' : 'chat';
+    for (const name of ['chat', 'board']) $('tab-' + name).inert = name !== other;   // the round button shows the page to go to
+    $('tab-works').setAttribute('aria-pressed', String(tab === 'works'));
+    ask.placeholder = tab === 'board' && boardProject() ? '跟「' + boardProject().name + '」的总管说' : tab === 'works' ? '想改哪件，直接说' : '问进度，或说想改哪里';
+    const into = $(PANES[tab]);
+    if (tab === 'works') works.load();
     if (was === tab || quiet || calm()) {
-      into.hidden = false; out.hidden = true;
+      for (const id of Object.values(PANES)) $(id).hidden = id !== PANES[tab];
       if (tab === 'board') drawBoard();
       return;
     }
+    const out = $(PANES[was]);
     into.hidden = false;
     if (tab === 'board') drawBoard();
-    const dir = tab === 'board' ? 1 : -1;
-    for (const a of [...into.getAnimations(), ...out.getAnimations()]) a.cancel();
+    const dir = ORDER.indexOf(tab) > ORDER.indexOf(was) ? 1 : -1;
+    for (const id of Object.values(PANES)) { for (const a of $(id).getAnimations()) a.cancel(); if ($(id) !== into && $(id) !== out) $(id).hidden = true; }
     into.animate([{ transform: 'translate3d(' + dir * 28 + '%, 0, 0)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: Motion.ms('slow'), easing: EASE_OUT });
     const leave = out.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate3d(' + -dir * 18 + '%, 0, 0)', opacity: 0 }], { duration: Motion.ms('exit'), easing: EASE_IN });
-    leave.onfinish = () => { if (tab !== (out === chat ? 'chat' : 'board')) out.hidden = true; };
+    leave.onfinish = () => { if (PANES[tab] !== out.id) out.hidden = true; };
   }
-  $('tab-chat').addEventListener('click', () => setTab('chat'));
-  $('tab-board').addEventListener('click', () => setTab('board'));
+  for (const name of ORDER) $('tab-' + name).addEventListener('click', () => { if (tab !== name) setTab(name); });
+  const works = window.PhoneWorks.mount({ api, store, toast: text => toast(text), away: error => error instanceof Away, el, button, calm });
 
   // ---- refresh -------------------------------------------------------------------------------------------------------------
   async function refresh() {
@@ -250,6 +257,7 @@
     if (decideOpen) drawDecide();
     drawBoardPager();
     if (tab === 'board') loadBoard();
+    if (tab === 'works' && !works.opened) works.load();
   }
 
   // ---- 聊天: the 小区总管 ----------------------------------------------------------------------------------------------------
@@ -542,7 +550,7 @@
     ask.value = '';
     grow();
     const p = tab === 'board' ? boardProject() : null;
-    if (p) setTab('chat');
+    if (tab !== 'chat') setTab('chat');
     askAssistant(text, p ? p.id : null);
   }
   function grow() {
@@ -1245,7 +1253,7 @@
 
   function start(link = '') {
     show('app');
-    setTab(tab === 'board' ? 'board' : 'chat', { quiet: true });
+    setTab(PANES[tab] ? tab : 'chat', { quiet: true });
     drawChat();
     drawAsks();
     drawDecideLine();

@@ -240,6 +240,7 @@ const coordRunning = new Set(); // project folders currently running a Coordinat
 let launches = null;            // 做完能直接用: the projects opened from the delivery card (launch.js)
 let previewLaunches = null;     // 沙盒先试玩: isolated preview launcher before applying to project folder
 let artifacts = null;           // 自动截图与页面报错体检制品 (preview.js)
+let works = null;               // 作品页：各项目交付的东西 (works.js)
 let designs = null;             // 私有设计稿存档与版本墙 (design-actions.js)
 let attachments = null;         // 用户贴入的参考图与截图反馈 (attachments.js)
 let arenaStore = null;          // 双 AI 赛马比选记录 (arena.js)
@@ -2584,6 +2585,10 @@ function registerActions() {
     setSwarm: (folder, request, n) => setRequestSwarm(folder || projectInfo()?.folder, request, n),
     pointFeedback: (request, module, step, at, points, allowFinished, folder) =>
       pointFeedback(request, module, step, at, points, folder, allowFinished),
+    works: () => works.list(),
+    workShot: id => works.shot(id),
+    workSite: id => works.forPhone(id),
+    workSay: (id, text) => works.say(id, text),
     shots: async request => (artifacts ? artifacts.readAll(request) : {}),
     shot: async (request, module, which) => (artifacts ? artifacts.image(request, module, which) : null),
     muted: folder => Boolean(projectStore && folder && projectStore.get(folder).pacing.notifyMode === 'quiet'),
@@ -3447,6 +3452,22 @@ function registerActions() {
   // ---- Memory 页 (memory-page.js): everything kept about what the user likes, in one place ------------------------------------
   memoryPage = require('./memory-page').register({ handle, send, memory, habitStore, modelChoices, decisionLog, permits,
     experts: building.experts, names: providerNames });
+
+  // ---- 作品 (works.js): what the projects delivered, on one page, opened where it stands ---------------------------------------
+  works = require('./works').register({ handle, send, electron: { shell, clipboard, nativeImage }, dialog: askDialog, getWindow: () => window, github,
+    dir: path.join(app.getPath('userData'), 'works'), env: process.env, downloads: () => app.getPath('downloads'),
+    folders: () => settings.projects.filter(directoryExists), requests: folder => phoneActions.listRequests(folder),
+    workState: (folder, request) => callIn(folder, 'work.state', { request }),
+    documents: building.documents, paperRoot: building.documents.paperRoot, paperTitle: require('./paper').paperTitle,
+    research: building.research, labLine: require('./renderer/stage').labLine,
+    designs: folder => designs.archive.read(folder), designImage: (folder, sha, small) => designs.archive.image(folder, sha, small),
+    capture: (folder, entry) => preview.captureWithElectron(folder, entry, { BrowserWindow, session }),
+    trialShot: requests => {
+      const taken = requests.flatMap(request => Object.entries(artifacts.readAll(request)).map(([module, shot]) => ({ request, module, at: shot?.at || 0, ok: shot?.desktopFile && !shot.blank })));
+      const last = taken.filter(t => t.ok).sort((a, b) => b.at - a.at)[0];
+      return last ? artifacts.image(last.request, last.module, 'desktop') : null;
+    },
+    tell: (folder, text) => phoneActions.sendCoordinator(text, folder), log: error => diagnosticsLog.record('works', { error }) });
 
   // ---- 项目记忆 (memory.js) -------------------------------------------------------------------------------------------------
   handle('memory:forget', async text => {
@@ -5318,9 +5339,10 @@ function harden() {
       if (!preview.allowsNavigation(contents, event.url || url)) event.preventDefault();
     });
     contents.on('will-attach-webview', event => event.preventDefault());
-    // The app's own page holds one kind of frame: the sketch an AI drew (renderer/sketch.html). It never goes anywhere else.
+    // The app's own page holds two kinds of frame: the sketch an AI drew (renderer/sketch.html), and a work the person opened on the
+    // 作品 page (works.js), served from this computer. Neither goes anywhere else.
     contents.on('will-frame-navigate', event => {
-      if (!event.isMainFrame && contents.getURL().startsWith(PAGE_URL) && event.url !== SKETCH_URL) event.preventDefault();
+      if (!event.isMainFrame && contents.getURL().startsWith(PAGE_URL) && event.url !== SKETCH_URL && !works?.allows(event.url)) event.preventDefault();
     });
   });
 }
@@ -6015,6 +6037,7 @@ app.on('before-quit', event => {
   if (terminals) terminals.closeAll();
   if (launches) launches.stopAll();
   if (previewLaunches) previewLaunches.stopAll();
+  if (works) works.stopAll();
   if (tailnet) tailnet.stop();
   if (phone) phone.stop().catch(() => {});
   if (backend) backend.stop();

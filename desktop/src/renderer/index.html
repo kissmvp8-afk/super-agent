@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none'">
   <title>Super Agent</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="fonts.css">
@@ -43,6 +43,8 @@
   <link rel="stylesheet" href="isle.css">
   <link rel="stylesheet" href="leaderboard.css">
   <link rel="stylesheet" href="memory-page.css">
+  <link rel="stylesheet" href="work-face.css">
+  <link rel="stylesheet" href="works-page.css">
   <link rel="stylesheet" href="classic.css">
   <link rel="stylesheet" href="controls.css">
   <link rel="stylesheet" href="control-room.css">
@@ -125,6 +127,8 @@
     <p id="projects-empty" class="muted projects-empty" hidden>还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。</p>
     <span id="projects-error" class="error" role="alert"></span>
     <div class="side-foot">
+      <!-- (2026-12-22) 作品: what the projects delivered, opened and used where it stands (works-page.js) -->
+      <button id="nav-works" class="nav-item" type="button" aria-controls="works-page" title="各项目做完的东西，点开就能用"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 11h9M13 4v16M13 14h7"/></svg>作品</button>
       <!-- (2026-12-22) Memory: everything kept about what the user likes, on one page (memory-page.js) -->
       <button id="nav-memory" class="nav-item" type="button" aria-controls="memory-page" title="软件记下的你的喜好，都能忘掉"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M12 5v14M12 12h6M8 11v8M4 19h16"/></svg>Memory</button>
       <button id="settings-button" class="nav-item" type="button" title="派活和花钱、笔记和论文、专业模式（⌘,）"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>设置</button>
@@ -315,6 +319,7 @@
     <section id="document-page" class="research-page" aria-label="楼层报告" hidden></section>
     <section id="research-page" class="research-page" hidden aria-label="研究层"></section>
     <section id="memory-page" class="mem" aria-label="Memory" hidden></section>
+    <section id="works-page" class="wk" aria-label="作品" hidden></section>
     <!-- 控制室 (2026-12-22, 「四个抽屉合成一间控制室」): AI 助手, 派活和花钱, 授权记录, 用手机连接 and the rest of 设置 on one page
          over the main area; it grows out of the 设置 button (control-room.js/.css). ⌘, opens it, as on a Mac. -->
     <section id="settings" class="cr" hidden aria-label="设置">
@@ -686,6 +691,8 @@
   <script src="chat-paper.js"></script>
   <script src="leaderboard.js"></script>
   <script src="memory-page.js"></script>
+  <script src="work-face.js"></script>
+  <script src="works-page.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
