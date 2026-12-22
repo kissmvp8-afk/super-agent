@@ -378,6 +378,12 @@ async function main() {
     );
     assert.doesNotMatch(markdown, /99 米/);
     assert.match(markdown, /0\.45|0\.9/);
+    // the method chapter is written against the code that ran, and carries a flow chart another AI checked against it
+    const method = revised.paper.sections.find((c) => /方法/.test(c.title));
+    assert.ok(method?.codeCheck?.files > 0, 'the method chapter was checked against the code');
+    assert.equal(revised.paper.methodFigure?.status, 'done', JSON.stringify(revised.paper.methodFigure));
+    assert.notEqual(revised.paper.methodFigure.by, revised.paper.methodFigure.checker);
+    assert.match(markdown, /figures\/method\.svg/);
     enter('① 支线：换角度卡片');
     const pivot = await topic(1, '换角度支线');
     const asking = await state(

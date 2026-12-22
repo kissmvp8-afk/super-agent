@@ -97,7 +97,11 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
           suggestion: String(d.field.suggestion || '').slice(0, 1200),
           ...(d.field.critic?.agree === false && d.field.critic.note ? { criticNote: String(d.field.critic.note).slice(0, 600) } : {}),
           ...(d.field.valueGate?.pass === false ? { valueNote: d.field.valueGate.reasons.join('；').slice(0, 800) } : {}),
-        } : member ? memberReportNeed(member) : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
+        } : member ? memberReportNeed(member) : done && d.paper?.mockLeft ? {
+          kind: 'paper-left',
+          words: '论文又审了 ' + (d.paper.mockLeft.round - 1) + ' 次，还有 ' + d.paper.mockLeft.comments.length + ' 条严重意见，再改一轮还是就这样',
+          text: d.paper.mockLeft.comments.map(c => c.comment).join('；').slice(0, 400),
+        } : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
         const summary = done ? clause(plain(lessonText(d.handoff)), 240) : '';   // links out first, then cut at a sentence end
         timing.push({ level: f.level, template: f.template, startedAt: d?.createdAt, doneAt: d?.doneAt, done, running: working, need: Boolean(need) });
         return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),

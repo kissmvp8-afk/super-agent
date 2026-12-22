@@ -19,7 +19,7 @@ const commitId = id => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id || '') ? id : 
 const { summaryTable } = require('./research-ablation');
 const contractValues = {
   type: ['groups', 'tita-braking-v1', 'measurement'], status: ['passed', 'below', 'error', 'unrun', 'missing',
-    'ok', 'done', 'running', 'pending', 'empty', 'truncated', 'unavailable-legacy', 'no-workspace', 'no-commit'],
+    'ok', 'done', 'running', 'pending', 'skipped', 'empty', 'truncated', 'unavailable-legacy', 'no-workspace', 'no-commit'],
   kind: ['local', 'ssh', 'slurm', 'track', 'stop'], direction: ['min', 'max'], selection: ['first-valid'],
   mode: ['D', 'S'], op: ['<=', '>='], unit: ['m/s', 'cm/s', 'rad/s', 'subject', 'sample', 'group'],
 };
@@ -297,7 +297,7 @@ async function captureResearchRepro({ state, accepted, ws, machine, legacy = fal
   if (state.ablation) {
     ablation = { ...pick(state.ablation, ['schema', 'status', 'baseRound', 'baseCommit', 'evaluationFiles', 'seeds', 'primaryKey', 'direction']),
       evaluatorDigest: state.ablation.evaluatorDigest, variants: state.ablation.variants.map(v => ({
-        ...pick(v, ['id', 'variant', 'disabled', 'role', 'status']), round: v.round })) };
+        ...pick(v, ['id', 'variant', 'disabled', 'role', 'status', 'link', 'reason']), round: v.round })) };
     same(ablationChecks(ablation, trialsRaw), summaryTable(state.ablation), '消融实测汇总', 1e-9);
   }
   const seedRounds = winner ? trialsRaw.filter(r => r.n === winner.n) : trialsRaw;

@@ -27,6 +27,7 @@ const COMMENT = {
   severity: 'low',
 };
 const handlers = {
+  layout: ({ input }) => ({ seen: Number(/的 (\d+) 页图片/.exec(input)[1]), issues: [] }),
   directions: ({ input }) => ({
     directions: [
       {
