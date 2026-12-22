@@ -1,6 +1,6 @@
 /* (2026-12-01) the app's own warm colours, not bright blue and orange: clay, sage, slate, amber */
 :root { --rs-s1: #7a2633; --rs-s2: #3d6b5a; --rs-s3: #2c4a6e; --rs-s4: #a8874a; }
-@media (prefers-color-scheme: dark) { :root { --rs-s1: #d4b06a; --rs-s2: #86b3a0; --rs-s3: #86a6cf; --rs-s4: #d98c8c; } }
+@media (prefers-color-scheme: dark) { :root { --rs-s1: #d4b06a; --rs-s2: #86b3a0; --rs-s3: #cfc6b4; --rs-s4: #d98c8c; } }
 
 .rs-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; }
 .rs-chart { margin: 0; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel);

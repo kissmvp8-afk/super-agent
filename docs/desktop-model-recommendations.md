@@ -49,7 +49,7 @@
 
 | 服务 | 轻 | 普通 | 难 | 说明 |
 | --- | --- | --- | --- | --- |
-| Claude | `haiku` | `sonnet` | `opus` | Claude Code 的别名，指向最新的 Haiku 5.5 / Sonnet 5.5 / Opus 5.5。Fable 5.2（2026-11-09 发布）暂不进默认派活，等单独评估 |
+| Claude | `haiku` | `sonnet` | `opus` | Claude Code 的别名，指向最新的 Haiku 5.5 / Sonnet 5.6 / Opus 5.6（5.6 于 2026-12-21 发布，价格与 5.5 相同；Claude Code 要 v2.1.354 或更新，别名才指向 5.6）。Fable 5.2（2026-11-09 发布）暂不进默认派活，等单独评估 |
 | ChatGPT（Codex） | `gpt-6-luna` | `gpt-6.2-sol` | `gpt-6.3-astra` | 三档价格见 `costs.js` |
 | Gemini（Antigravity） | `gemini-4-hydrogen-low` | `gemini-4-neon-high` | `gemini-4-neon-high` | 2026-12-14 用户同意难模块也用 High，卡住时才升到 Extra（`gemini-4-neon-xhigh`，最慢最贵）。思考强度是模型名的一部分（antigravity.google/docs/models，`agy models` 列出账号能用的） |
 | DeepSeek | `deepseek/deepseek-flash` | 同左 | 同左 | 2026-11-30 用户定：只用 V4.1 Flash；难活交给别家的强模型 |

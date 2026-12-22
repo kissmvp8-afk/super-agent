@@ -38,6 +38,9 @@ const BILLING = Object.freeze({
 // leaderboard: a tenth of GLM-5.4, as its official price is (¥0.8/¥2.8 against ¥8/¥28 per million tokens). Kimi K3.1's minute is
 // cheap but its plan's window empties in 10–20 minutes of work: quotaBurn counts that.
 //   claude   haiku 5.5 $1.87 / 14.6 min · sonnet 5.5 $10.02 / 32.4 · opus 5.5 $10.04 / 24.8
+//            (2026-12-22: the sonnet / opus aliases now run Sonnet 5.6 / Opus 5.6, released 2026-12-21 at the same price per token as
+//            5.5: $2/$10 and $4/$20 a million, platform.claude.com/docs/en/about-claude/pricing. The leaderboard has no task cost or
+//            minutes for them yet, so their rates stay the 5.5 ones; Anthropic says both cost less a task than 5.5 at Medium effort.)
 //   codex    gpt-6-luna $0.20 / 8.4 · gpt-6.2-sol $1.01 / 12.2 · gpt-6.3-astra $6.13 / 12.5 (the program's default counts as Astra)
 //   gemini   hydrogen $3.16 / 13.6 · neon $6.44 / 20.7          kimi k3.1 pro $3.68 / 40.1          grok 4.7 $12.43 / 17.4
 //   deepseek v4.1 flash $0.60 / 10.9 · v4 pro $1.77 / 18.0 (its off-peak price: on weekdays 01–04 and 06–10 UTC, 9–12 and 14–18 in

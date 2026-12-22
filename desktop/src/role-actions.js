@@ -12,10 +12,10 @@ const providers = require('./providers');
 function register({
   handle, app, dialog, shell, getWindow,
   settings, habitStore, roleStore, localLibrary, catalog,
-  roleDrafts, shareDrafts, publicShares,
+  publicShares, shareOffers,
   appState, planningRole, roleProvider,
   requireBackend, backendCall, saveAccepted,
-  runAI, secretOf, agents, critic, ready, resolveProgram,
+  runAI, secretOf,
 }) {
   const habitCall = fn => {
     try { fn(); } catch (error) { if (error instanceof habits.HabitError) throw new Error(error.message); throw error; }
@@ -119,43 +119,11 @@ function register({
     return { exported: true, file: result.filePath };
   });
 
-  handle('roles:share-prepare', async id => {
+  // 分享到愚公 (share-offers.js): made ready in the background, then one card with this one role; one click there sends it.
+  handle('roles:share', async id => {
     const role = typeof id === 'string' ? roleStore.get(id) : null;
     if (!role) throw new Error('refused');
-    const have = agents().map(a => a.id);
-    const checker = settings.roles.plan && have.includes(settings.roles.plan) ? critic(settings.roles.plan) : have[0];
-    const runAi = checker ? async (prompt, cwd) => (await runAI(checker, prompt, {
-      purpose: '检查分享角色 · ' + role.name, mode: 'review', cwd, model: null, secret: secretOf(checker) })).tail : null;
-    let result;
-    try {
-      result = await share.desensitizeRole(role, { runAi });
-    } catch (error) {
-      if (error instanceof share.ShareError || error instanceof library.LibraryError) throw new Error(error.message);
-      throw error;
-    }
-    const prepared = await publicShares.prepare('role', result.role);
-    roleDrafts.set(id, { role: result.role, submission: prepared.submission });
-    return {
-      role: result.role, submission: prepared.submission, redactions: result.redactions,
-      ai: { ...result.ai, provider: checker ? providers.provider(checker).name : null },
-      blocked: result.blocked,
-    };
-  });
-
-  handle('roles:share-upload', async id => {
-    const draft = typeof id === 'string' ? roleDrafts.get(id) : null;
-    if (!draft) throw new Error('请先看一下脱敏后的内容');
-    const answer = await dialog.showMessageBox(getWindow(), {
-      type: 'question', buttons: ['提交', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
-      message: '把角色「' + draft.role.name + '」提交到公共库？',
-      detail: '提交的就是你刚才看到的脱敏后的内容，会以你的 GitHub 账号提交一个合并请求；“由谁来做”不会分享。\n'
-        + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。\n\n' + require('./public-submission').words(draft.submission)
-        + '\n\n提交即确认：\n' + share.CHECKLIST.map(c => '· ' + c).join('\n'),
-    });
-    if (answer.response !== 0) return { uploaded: false };
-    const result = await publicShares.upload('role', draft.role, draft.submission);
-    roleDrafts.delete(id);
-    return { uploaded: true, url: result.url };
+    return shareOffers().now({ kind: 'role', key: id, name: role.name });
   });
 
   handle('roles:public', async () => {
@@ -178,7 +146,7 @@ function register({
     return appState();
   });
 
-  handle('module:share-prepare', async (request, module) => {
+  handle('module:share', async (request, module) => {
     if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
     const state = await backendCall('work.state', { request });
     const m = state && state.modules[module];
@@ -186,36 +154,7 @@ function register({
     await saveAccepted(request);
     const saved = localLibrary.find(request, module);
     if (!saved) throw new Error('这个模块没有自己的文件，没有可以分享的');
-    const reviewer = m.dispatch.review;
-    const runAi = ready(reviewer.provider) ? async (prompt, cwd) => (await runAI(reviewer.provider, prompt, {
-      purpose: '检查分享模块 · ' + m.name, mode: 'review', cwd, model: reviewer.model, secret: secretOf(reviewer.provider) })).tail : null;
-    const result = await share.desensitize(localLibrary.get(saved.id), { runAi });
-    const prepared = await publicShares.prepare('module', result.package);
-    shareDrafts.set(request + '/' + module, { from: saved.id, package: result.package, submission: prepared.submission });
-    return {
-      submission: prepared.submission, name: result.package.name, summary: result.package.summary, files: share.preview(result.package),
-      dropped: result.dropped, redactions: result.redactions,
-      ai: { ...result.ai, provider: providers.provider(reviewer.provider).name },
-      blocked: result.blocked,
-    };
-  });
-
-  handle('module:share-upload', async (request, module) => {
-    if (typeof request !== 'string' || !Number.isInteger(module)) throw new Error('refused');
-    const draft = shareDrafts.get(request + '/' + module);
-    if (!draft) throw new Error('请先看一下脱敏后的内容');
-    const answer = await dialog.showMessageBox(getWindow(), {
-      type: 'question', buttons: ['提交', '先不了'], defaultId: 1, cancelId: 1, noLink: true,
-      message: '把「' + draft.package.name + '」提交到公共模块库？',
-      detail: '提交的就是你刚才看到的脱敏后的内容（' + Object.keys(draft.package.files).length + ' 个文件），会以你的 GitHub 账号提交一个合并请求。\n'
-        + '仓库主人审核通过后，它会按 MIT 许可证公开：任何人都可以使用、修改和再分享。你的项目文件不会被改动。\n\n' + require('./public-submission').words(draft.submission)
-        + '\n\n提交即确认：\n' + share.CHECKLIST.map(c => '· ' + c).join('\n'),
-    });
-    if (answer.response !== 0) return { uploaded: false };
-    const result = await publicShares.upload('module', draft.package, draft.submission);
-    localLibrary.markShared(draft.from, result.url);
-    shareDrafts.delete(request + '/' + module);
-    return { uploaded: true, url: result.url };
+    return shareOffers().now({ kind: 'module', key: saved.id, name: m.name, reviewer: m.dispatch.review });
   });
 
   handle('shares:list', () => publicShares.refresh());

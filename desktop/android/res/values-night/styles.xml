@@ -9,6 +9,6 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:colorAccent">@color/clay</item>
     </style>
-    <color name="paper">#1c1b19</color>
+    <color name="paper">#000000</color>
     <color name="clay">#d07455</color>
 </resources>

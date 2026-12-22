@@ -14,6 +14,7 @@
   let open = false;     // the detail unfolded
   let busy = false;
   let error = '';
+  let ticks = new Set();   // a share card (share-offers.js): which of its things go
   let raf = 0;
 
   const dock = document.createElement('section');
@@ -48,7 +49,7 @@
       return;
     }
     const fresh = it.id !== shownId;
-    if (fresh) { open = false; error = ''; busy = false; }
+    if (fresh) { open = false; error = ''; busy = false; ticks = new Set((it.share?.items || []).flatMap((x, i) => (x.held ? [] : [i]))); }
     shownId = it.id;
     dock.hidden = false;
     dock.classList.remove('is-leaving');
@@ -60,12 +61,13 @@
     card.setAttribute('aria-label', it.message);
 
     const head = el('header', 'ask-head');
-    head.append(el('span', 'ask-seal', it.level === 'red' ? '红' : '准'), el('span', 'ask-kicker', LEVEL_WORDS[it.level] || LEVEL_WORDS.ask));
+    head.append(el('span', 'ask-seal', it.share ? '享' : it.level === 'red' ? '红' : '准'), el('span', 'ask-kicker', it.share ? '分享到愚公' : LEVEL_WORDS[it.level] || LEVEL_WORDS.ask));
     if (items.length > 1) head.append(el('span', 'ask-more', '还有 ' + (items.length - 1) + ' 件'));
     card.append(head);
 
     card.append(el('h3', 'ask-title', it.message));
-    if (it.detail) {
+    if (it.share) card.append(window.ShareCard.list(it.share, ticks, { open, onTick: () => window.ShareCard.refresh(card.querySelector('.ask-btn.is-main'), it.buttons[it.buttons.findIndex((_, i) => i !== it.cancelId)], it.share, ticks) }));
+    else if (it.detail) {
       const { box, long } = detailNode(it.detail);
       card.append(box);
       if (long) {
@@ -82,10 +84,17 @@
     const order = [it.cancelId, ...it.buttons.map((_, i) => i).filter(i => i !== it.cancelId)];
     const main = order[1] ?? -1;
     for (const i of order) {
-      const b = el('button', 'ask-btn' + (order.length === 1 || i === main ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.buttons[i]);
+      if (it.share && i === main) {
+        const see = el('button', 'ask-btn', open ? '收起内容' : '看看内容');
+        see.type = 'button';
+        see.setAttribute('aria-expanded', String(open));
+        see.addEventListener('click', () => { open = !open; render(); });
+        row.append(see);
+      }
+      const b = el('button', 'ask-btn' + (order.length === 1 || i === main ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.share && i === main ? window.ShareCard.go(it.buttons[i], it.share, ticks) : it.buttons[i]);
       b.type = 'button';
       b.dataset.index = String(i);
-      b.disabled = busy;
+      b.disabled = busy || Boolean(it.share && i === main && !ticks.size);
       b.addEventListener('click', () => choose(it, i, b));
       row.append(b);
     }
@@ -102,7 +111,7 @@
     for (const b of dock.querySelectorAll('.ask-btn')) b.disabled = true;
     button.classList.add('is-picked');
     try {
-      await api.askAnswer(it.id, index);
+      await api.askAnswer(it.id, index, it.share ? [...ticks] : null);
       dock.querySelector('.ask-card')?.classList.add('is-done');
     } catch (e) {
       busy = false;
@@ -112,11 +121,21 @@
   }
 
   // where the card stands: on top of the chat box when it is on screen, else at the bottom of the window
+  // A modal window of the page (专家公寓) makes everything outside it unreachable: the card moves in, onto the top layer, and back out.
+  function settle() {
+    const modal = [...document.querySelectorAll('dialog[open]')].filter(d => d.matches(':modal')).at(-1) || null;
+    const host = modal || document.body;
+    if (dock.parentNode === host) return;
+    if (dock.matches(':popover-open')) dock.hidePopover();
+    host.append(dock);
+    if (modal) { dock.setAttribute('popover', 'manual'); dock.showPopover(); } else dock.removeAttribute('popover');
+  }
   function place() {
     raf = 0;
     if (dock.hidden) return;
+    settle();
     // the project's chat box, or the home page's (小区总管)
-    const box = ['composer', 'assistant-form'].map(id => document.getElementById(id)).find(n => n && n.offsetParent !== null);
+    const box = ['composer', 'assistant-form'].map(id => document.getElementById(id)).find(n => n && n.offsetParent !== null && !dock.hasAttribute('popover'));
     const r = box ? box.getBoundingClientRect() : null;
     if (r && r.width > 200 && r.bottom > 0 && r.top < window.innerHeight) {
       dock.style.left = Math.round(r.left) + 'px';

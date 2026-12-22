@@ -192,3 +192,29 @@ test('a share made before the fixed title is repaired without the AI: same PR ge
   assert.deepEqual(assess([{ filename: record.item.file, status: 'added', raw: Buffer.from(record.item.content) }], after.body, true, after.title).errors, []);
   assert.equal(after.creates, 1);
 });
+
+test('sent back: the app completes the notes and sends again by itself, twice at most, then tells once; one unreadable share does not stop the rest', async t => {
+  const dir = fixture(t), told = [];
+  let asked = 0, sent = 0, private_ = null, head = 0;
+  const reports = { a: null, b: null, c: null };
+  const manager = new PublicShares(path.join(dir, 'shares.json'), { runAi: async () => { asked++; return ai('role'); }, confirm: async () => { throw new Error('never asked'); },
+    autoFix: async () => private_, tell: n => told.push(Object.fromEntries(Object.entries(n).map(([k, v]) => [k, v.map(r => r.url)]))),
+    transport: { inspect: async r => { if (reports[r.url] === 'down') throw new Error('offline'); return reports[r.url]; }, resubmit: async (r, v) => { sent++; return { item: { ...r.item, submission: v } }; } } });
+  const record = url => ({ url, type: 'role', content: role, item: { file: 'roles/x.json', submission: info('role') }, state: 'checking', repair: null, checked: null });
+  const rejected = () => ({ state: 'rejected', head: String(head++), errors: [{ file: 'roles/x.json', field: 'reproduction', reason: '缺少' }] });
+  manager.records = [record('a'), record('b'), record('c')];
+  reports.a = 'down'; reports.b = { state: 'merged', errors: [] }; reports.c = rejected();
+  await assert.rejects(manager.refresh(), /offline/);
+  assert.deepEqual(told, [{ merged: ['b'], closed: [], stuck: [] }]);
+  assert.equal(manager.stateOf('b'), 'merged');
+  assert.equal(sent, 1); assert.equal(manager.stateOf('c'), 'checking');
+  reports.a = { state: 'closed', errors: [] }; reports.c = rejected(); await manager.refresh();
+  assert.equal(sent, 2);
+  reports.c = rejected(); await manager.refresh(); await manager.refresh();
+  assert.equal(sent, 2, 'no third time');
+  assert.deepEqual(told.slice(1), [{ merged: [], closed: ['a'], stuck: [] }, { merged: [], closed: [], stuck: ['c'] }], 'told once');
+  // notes the last privacy check does not pass are never sent
+  manager.records = [record('d')]; reports.d = rejected(); private_ = '真实公司名';
+  await manager.refresh();
+  assert.equal(sent, 2); assert.deepEqual(told.at(-1).stuck, ['d']);
+});

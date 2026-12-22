@@ -106,6 +106,15 @@ class ExpertLibrary {
     if (isAnon(author)) return this.services.inbox?.ready() && this.services.inbox.author() === author.toLowerCase();
     return (await this.services.account())?.login?.toLowerCase() === author.toLowerCase();
   }
+  // The knowledge lines, from the first, that fit on one public card.
+  fitting(token) {
+    const d = this.previews.get(token);
+    for (let n = d.knowledge.length; ; n--) {
+      try { pack({ ...d, knowledge: d.knowledge.slice(0, n), tastes: [] }, d.metadata); }
+      catch (error) { if (n && /条目过多/.test(error.message)) continue; throw error; }
+      return d.knowledge.slice(0, n).map((_, i) => i);
+    }
+  }
   async upload(input) {
     const d = this.previews.get(input.token);
     if (!d || !Array.isArray(input.knowledge) || !Array.isArray(input.tastes)) throw new Error('请先看脱敏预览');
@@ -175,10 +184,21 @@ class ExpertLibrary {
     // An anonymous expert's pull request is opened by the inbox's GitHub App, which only accepts an expert card whose author is
     // the sender's own key; a GitHub user's is opened by that user.
     const opener = isAnon(author) ? this.services.inbox?.bot() : author;
-    const hit = opener && result.items?.find((p) => p.user?.login?.toLowerCase() === opener.toLowerCase());
+    const by = (p) => p.user?.login?.toLowerCase() === opener?.toLowerCase();
+    const hit = opener && (result.items?.find(by) || (await this.introduced(roleId)).find(by));
     if (!hit) throw new Error('暂未能核实公共库作者，稍后再试');
     this.info.set(key, hit.number);
     return hit.number;
+  }
+  // One pull request may bring several experts (Yu-Gong takes up to 20 of one kind), so its branch is not named after each of them:
+  // then the merged pull request that first added this role's file is the one that published it.
+  async introduced(roleId) {
+    const commits = await this.read(repo + '/commits?per_page=100&path=roles/' + roleId + '.json');
+    const first = Array.isArray(commits) ? commits.at(-1)?.sha : null;
+    if (!/^[0-9a-f]{40}$/.test(first || '')) return [];
+    const pulls = await this.read(repo + '/commits/' + first + '/pulls');
+    const upstream = (PUBLIC.owner + '/' + PUBLIC.repo).toLowerCase();
+    return Array.isArray(pulls) ? pulls.filter((p) => p.merged_at && p.base?.repo?.full_name?.toLowerCase() === upstream) : [];
   }
   async stats(origin) {
     const number = await this.pull(origin.root, origin.author);
