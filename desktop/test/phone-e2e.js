@@ -40,6 +40,8 @@ function fakeApp() {
     : [{ id: 'g2', level: 1, name: '开发层', template: 'build', state: 'active', requests: ['q1'] }];
   function briefFor(folder, items) {
     const brief = buildingBrief({ floors: floorsOf(folder), views: items.map(item => requestView(item)), running: id => id === 'r1' || id === 'q1' });
+    // 研究等你选下一轮: the round's conclusion as the brief carries it (neighborhood.js)
+    if (app.fork && folder === TOMATO) { brief.floors[0].template = 'research'; brief.floors[0].rooms[0].need = { kind: 'choose', words: '等你选下一轮方案', round: 3, fork: { recommended: 0, options: app.fork } }; }
     // the step list each floor shows (floor-steps.js), as the computer has it while modules are written
     for (const f of brief.floors) {
       if (f.id === 'ground') f.steps = { request: 'r1', title: '记账小工具', steps: [
@@ -60,6 +62,9 @@ function fakeApp() {
     decisions: () => ledger[0].decisions,
     // each colour scheme starts from the same computer
     reset: () => { ledger.length = 2; Object.assign(ledger[0].decisions[0], { status: 'going' }); delete ledger[0].decisions[0].chosen; log.length = 0; },
+    fork: null,
+    researchRoom: () => ({ kind: 'choose', version: 'c'.repeat(64), options: app.fork }),
+    answerResearch: (folder, id, version, option) => { log.push(['choose', folder, id, version, option]); app.fork = null; },
     asks: () => asks,
     askList: asks,
     answerAsk: (id, index, picked, always) => { log.push(['ask', index, picked, always]); asks.length = 0; },
@@ -288,6 +293,14 @@ async function main() {
       await page.locator('#decide').waitFor({ state: 'hidden' });
       assert.deepEqual(app.log.find(l => l[0] === 'answer'), ['answer', LEDGER, 'r1', 1, 1, '我更习惯按类别看']);
       await page.locator('#decide-seal').waitFor({ state: 'hidden' });
+
+      // 研究的下一轮: picked on the phone, bound to the round as it is now (it used to send you to the computer)
+      app.fork = [{ title: '收紧限幅再跑一轮', what: '约 20 分钟' }, { title: '就到这里', what: '拿现在的结果', stop: true }];
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await page.locator('#decide-seal:not([hidden])').click();
+      await card.locator('.dopt', { hasText: '收紧限幅再跑一轮' }).click();
+      await page.locator('#decide').waitFor({ state: 'hidden' });
+      assert.deepEqual(app.log.find(l => l[0] === 'choose'), ['choose', TOMATO, 'q1', 'c'.repeat(64), 0]);
 
       // 白板: one project as a tree, the one with work going on first; left and right for the others
       await page.click('#tab-board');
