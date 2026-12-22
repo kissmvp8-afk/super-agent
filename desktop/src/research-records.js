@@ -162,7 +162,10 @@ function summarize(table, thresholds) {
     }
     data.groups = byGroup;
     const [reference, other] = [...groups.keys()];
-    if (groups.size === 2) {
+    const ids = new Set(groups.get(reference).map(row => row.entityId));
+    if (groups.size === 2 && groups.get(other).some(row => ids.has(row.entityId))) {
+      data.groupWarning = '两组有相同编号。请确认是同一对象的配对测量，还是不同对象重复使用了编号。当前仅展示各组描述统计，暂不做独立样本检验。';
+    } else if (groups.size === 2) {
       const byKey = {};
       for (const c of columns) {
         const a = byGroup[reference][c.key]?.values, b = byGroup[other][c.key]?.values;
@@ -211,6 +214,7 @@ function groupLines(data, thresholds = []) {
   const fmt = n => n == null ? '—' : String(Number(n.toPrecision(4)));
   const lines = Object.entries(data.groups).map(([g, byKey]) => g + ' 组：' + Object.entries(byKey)
     .map(([k, s]) => label(k) + ' 均值 ' + fmt(s.mean) + (s.sd != null ? '（SD ' + fmt(s.sd) + '）' : '') + '，n=' + s.n).join('；'));
+  if (data.groupWarning) lines.push(data.groupWarning);
   const cmp = data.groupComparison;
   if (cmp) for (const [k, c] of Object.entries(cmp.byKey)) {
     lines.push(cmp.other + ' 对 ' + cmp.reference + ' 的' + label(k) + '：差值 ' + fmt(c.delta) + (Number.isFinite(c.pValue) ? '，Welch p=' + fmt(c.pValue) : '')

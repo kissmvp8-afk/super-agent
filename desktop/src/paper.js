@@ -166,7 +166,9 @@ function evidence(floors, folder, id, research, options = {}) {
         .filter((r) => r.step === 'decided' && r.data?.controls?.ok !== false && r.critique?.verdict !== 'changes' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
         .map((r) => ({
           n: r.n, imported:r.imported===true, sources:r.sources||[],
-          ...(r.record ? { record: { id: r.record.id, kind: r.record.kind, units: r.record.units, sha256: r.record.sha256 } } : {}),
+          ...(r.record ? { record: { id: r.record.id, kind: r.record.kind, units: r.record.units,
+            validByKey: Object.fromEntries(Object.entries(r.data.replicates || {}).map(([k, v]) => [k, v.independentN])), sha256: r.record.sha256 } } : {}),
+          ...(r.data.groupWarning ? { groupWarning: r.data.groupWarning } : {}),
           ...(r.data.groups ? { groups: r.data.groups, groupComparison: r.data.groupComparison || null } : {}),
           ...(r.comparison ? { comparisonScope: ({ confirmed: '正式验证的单次实测', screened: '候选初筛', incomparable: '与正式比较条件不符' })[r.comparison.result] || '待确认候选的单次实测' } : {}),
           checkpoint:r.checkpoint || r.trace?.commit || null,
@@ -223,7 +225,9 @@ function evidence(floors, folder, id, research, options = {}) {
           const t = thresholds.find((t) => t.key === key), named = r.labels?.[key];
           const metricLabel = (t?.label && t.label !== key ? t.label : null) || named?.label || require('./metric-names').readableName(key) || key, metricUnit = require('./metric-names').unitOf(t?.unit || named?.unit || '', metricLabel);
           // A manual batch names its record id in the fact itself, so a reader of the paper can find the raw table it came from.
-          const recordNote = r.record ? '（实测记录 ' + r.record.id + '，' + manualKinds[r.record.kind] + '，' + r.record.units + ' 个独立样本的均值）' : '';
+          const valid = r.record?.validByKey[key] ?? r.record?.units;
+          const missing = valid < r.record?.units ? '，共 ' + r.record.units + ' 个样本，缺测 ' + (r.record.units - valid) + ' 个' : '';
+          const recordNote = r.record ? '（实测记录 ' + r.record.id + '，' + manualKinds[r.record.kind] + '，' + valid + ' 个独立样本的均值' + missing + '）' : '';
           const round = (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '');
           const text = name + round + '的' + metricLabel + '为 ' + value + metricUnit + recordNote;
           addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: metricUnit, scope: r.comparisonScope || '',
