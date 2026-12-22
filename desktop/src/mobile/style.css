@@ -342,3 +342,8 @@ html.sheet-up, html.sheet-up body { background: #000; }
 @media (min-width: 900px) {
   .board-stage { margin-left: 24px; margin-right: 24px; }
 }
+/* 以后默认分享（share-card.js）：一颗开关 */
+.share-always input { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 46px; height: 28px; margin: 0; border-radius: 14px; background: color-mix(in srgb, var(--text) 20%, transparent); transition: background-color var(--motion-fast) var(--ease); }
+.share-always input::before { content: ''; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .28); transition: translate var(--motion-fast) var(--ease); }
+.share-always input:checked { background: var(--accent); }
+.share-always input:checked::before { translate: 18px 0; }

@@ -28,7 +28,7 @@
   function sync(root) {
     if (!root) return;
     const parts = root.querySelectorAll(':scope > .chip, :scope > .isle-live, :scope > .attention-wrap > .chip, :scope > .hands-wrap');
-    const any = root.classList.contains('flaring') || [...parts].some(n => !n.hidden);
+    const any = root.classList.contains('flaring') || root.classList.contains('has-ask') || [...parts].some(n => !n.hidden);
     root.hidden = !any;
     if (any) root.style.setProperty('--isle-w', root.offsetWidth + 'px');   // where the open sheet grows from (isle.css --isle-shut)
     root.classList.toggle('has-wait', [...root.querySelectorAll('#attention-button')].some(n => !n.hidden));
@@ -80,7 +80,7 @@
   const queue = [];
   let now = null, timer = 0;
   const icons = {
-    ok: 'M6 12.4l4 4 8-8.6', warn: 'M12 6v7.5M12 17.4v.2', swap: 'M5 9h13l-3.4-3.4M19 15H6l3.4 3.4', coin: 'M8 6l4 6 4-6M12 12v6.5M8.6 13h6.8', down: 'M12 5v10.4M7.6 11.4L12 15.8l4.4-4.4M6 19h12',
+    send: 'M12 19V5.6M6.8 10.6L12 5.4l5.2 5.2',    ok: 'M6 12.4l4 4 8-8.6', warn: 'M12 6v7.5M12 17.4v.2', swap: 'M5 9h13l-3.4-3.4M19 15H6l3.4 3.4', coin: 'M8 6l4 6 4-6M12 12v6.5M8.6 13h6.8', down: 'M12 5v10.4M7.6 11.4L12 15.8l4.4-4.4M6 19h12',
   };
   function say(root, message) {
     const m = typeof message === 'string' ? { text: message } : { ...message };
@@ -99,6 +99,7 @@
   }
   function next(root) {
     clearTimeout(timer);
+    if (queue.length && root.classList.contains('has-ask')) { timer = setTimeout(() => next(root), 120); return; }   // a card stands where the words would: said when it folds
     now = queue.shift() || null;
     const flash = root.querySelector('.isle-flash'), words = flash.querySelector('.isle-flash-text'), undo = flash.querySelector('.isle-undo'), pulse = flash.querySelector('.isle-pulse');
     if (now) root.hidden = false;
@@ -125,6 +126,7 @@
     });
     if (!now) return;
     now.at = performance.now();
+    now.onShow?.();
     wait(root, queue.length && !now.keep ? HURRY_MS : now.ms || lasts(now));
   }
   // something new needs you: said a little longer, and a tap goes to it
@@ -185,7 +187,7 @@
   // the card goes back into the capsule; what the capsule itself shows returns once the card is out of the way
   let folding = 0;
   function openAsk(root) { clearTimeout(folding); root.classList.add('has-ask'); }
-  function closeAsk(root) { clearTimeout(folding); folding = setTimeout(() => root.classList.remove('has-ask'), window.Motion?.ms('exit') ?? 200); }
+  function closeAsk(root) { clearTimeout(folding); folding = setTimeout(() => { root.classList.remove('has-ask'); sync(root); }, window.Motion?.ms('exit') ?? 200); }
 
   // ---- 点开 ----
   // a section of the open sheet: a small heading, then one row per thing. row: { label, sub, kind ('work' | 'ask' | 'done' | 'todo' | 'idle'),

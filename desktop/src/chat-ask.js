@@ -26,7 +26,7 @@ const TEXT_MAX = 4000;
 
 const clip = (v, n = TEXT_MAX) => String(v ?? '').slice(0, n);
 // what a share card lists: each thing, what was hidden in it, and its whole text; held = kept out, cannot be ticked
-const shareView = v => ({ foot: clip(v.foot, 200), items: v.items.slice(0, 10).map(i => ({ kind: clip(i.kind, 10), name: clip(i.name, 120), note: clip(i.note, 160),
+const shareView = v => ({ foot: clip(v.foot, 200), always: v.always === true, items: v.items.slice(0, 10).map(i => ({ kind: clip(i.kind, 10), name: clip(i.name, 120), note: clip(i.note, 160),
   held: Boolean(i.held), text: i.held ? '' : String(i.text ?? '') })) });
 
 function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () => {}, now = () => Date.now() } = {}) {
@@ -80,9 +80,11 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
 
   // A real mouse, touch or key event reached the page (webContents 'input-event').
   function input() { lastInput = now(); }
+  // the person just clicked or typed: for a switch that gives a standing yes
+  const touched = () => now() - lastInput <= INPUT_FRESH_MS;
 
   // via 'page': the computer's card; via 'phone': a paired phone (phone.js checks its start permission).
-  function answer(id, index, via = 'page', picked = null) {
+  function answer(id, index, via = 'page', picked = null, always = false) {
     if (typeof id !== 'string' || !/^[0-9a-f]{24}$/.test(id)) throw new Error('refused');
     const p = pending.get(id);
     if (!p) throw new Error('这个问题已经答过或者不在了');
@@ -92,7 +94,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
       const items = p.view.share.items;
       if (!Array.isArray(picked) || picked.some(i => !Number.isInteger(i) || !items[i] || items[i].held)) throw new Error('refused');
       if (!picked.length) throw new Error('先勾上要分享的');
-      extra = { picked: [...new Set(picked)] };
+      extra = { picked: [...new Set(picked)], ...(always === true && p.view.share.always ? { always: true } : {}) };   // 以后默认分享: only with a yes, only when the card offered it
     }
     if (via === 'phone') {
       if (p.red) throw new Error('这件事只能在电脑上确认');
@@ -119,7 +121,7 @@ function create({ dialog, getWindow, send, onChange = () => {}, onAnswer = () =>
     showSaveDialogSync: (...args) => dialog.showSaveDialogSync(...args),
     showErrorBox: (...args) => dialog.showErrorBox(...args),
   };
-  return { dialog: proxy, isReady: pageReady, ready, input, answer, list, cancelAll, get pending() { return pending.size; } };
+  return { dialog: proxy, isReady: pageReady, ready, input, touched, answer, list, cancelAll, get pending() { return pending.size; } };
 }
 
 module.exports = { create, MIN_SHOWN_MS, INPUT_FRESH_MS };
