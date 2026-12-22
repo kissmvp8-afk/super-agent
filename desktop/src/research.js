@@ -499,7 +499,9 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
       } else if (r.passed || (r.noBatch && r.seedReplications)) {
         const targetSeeds = Number.isInteger(state.roadmap?.targetSeeds) ? state.roadmap.targetSeeds : 1;
         if (targetSeeds > 1 && independentSeedCount(r) < targetSeeds) {
-          if (r.seedIgnored || (r.seedReplications || 0) >= targetSeeds - 1) return { kind: 'ask', ask: 'stuck' };
+          // a first run that did not say its seed counts for nothing, so it does not use up one of the replications either
+          const unnamed = (r.expertTrials || []).filter(t => t.commit === r.trace?.commit && !Number.isSafeInteger(t.seed)).length;
+          if (r.seedIgnored || (r.seedReplications || 0) >= targetSeeds - 1 + unnamed) return { kind: 'ask', ask: 'stuck' };
           return canAutoSpend ? { kind: 'replicate' } : { kind: 'ask', ask: 'paid' };
         }
         if (r.passed) return { kind: 'finish' };
@@ -2673,7 +2675,7 @@ class Research extends FloorRuns {
       coverage: r.coverage,
       completeCoverage: Boolean(r.ablationId || state.protocol?.trainingSeeds),
       expectedSeed: Number.isInteger(r.nextSeed) ? r.nextSeed : null,
-      requireSeed: state.roadmap.targetSeeds > 1,
+      allowDeclared: true,
       optimization: r.comparison || r.ablationId ? state.roadmap.optimization : null,
       expectedBudget: state.roadmap.optimization && (r.comparison || r.ablationId) ? comparison.runBudget(state, r) : null,
     });

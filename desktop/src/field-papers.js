@@ -670,6 +670,10 @@ function scopeIn(text, re, claim = false) {
   }
   return false;
 }
+// Said about the goal, not as a result: what the person wants, or what nobody has reached yet.
+const WISH = /用户|任务|要求|希望|想要|需要|要(?:缩短|降低|减少|提高|提升|压|达)|再(?:缩短|降低|减少|提高|提升)|差距|还差|距离?目标|离目标/;
+const UNREACHED = /(?:没有|尚无|暂无|未有|未见|没见)[^，,]{0,6}(?:论文|研究(?!者|人员)|工作|文献|方法|报道|人)|无人|尚未|还没|未能|没能|未达/;
+const OBSERVED = /实测|已测|测得|测量结果|结果表明|已经?(?:达到|做到|实现)|(?:做|达|降|缩短|压)到了|observed|measured|achieved/i;
 function checkMeasurements(judged, notes, goal, items = []) {
   const units = new Map([
     ['m/s', /米\s*[／/]\s*秒|m\s*\/\s*s\b|met(?:er|re)s? per second\b/gi],
@@ -701,9 +705,11 @@ function checkMeasurements(judged, notes, goal, items = []) {
         // A goal can supply a planned value or a task constraint, never a reported observation.
         const part = clause.slice(0, value.index).split(/[，,]/).at(-1) + clause.slice(value.index).split(/[，,]/)[0];
         const proposed = /目标|门槛|拟测|计划|建议|拟设|target|threshold|propos|aim to/i.test(part);
-        const observed = /实测|已测|测得|结果表明|已经达到|测量结果|observed|measured|achieved/i.test(part);
+        const unreached = UNREACHED.test(part);
+        const observed = !unreached && OBSERVED.test(part);
         if (!observed && proposed && (line === judged.suggestion || target.has(value.key))) continue;
-        if (!observed && !cited && target.has(value.key) && /最多|上限|限制|限时|不超过|limit|maximum/i.test(part)) continue;
+        // The goal's own number, in a sentence that claims no result for it. Beside a citation it must also read as the wish.
+        if (!observed && target.has(value.key) && (!cited || unreached || WISH.test(part))) continue;
         // Even an uncited measurement needs a matching non-retracted source with the right conditions.
         const holders = (cited ? refs : [...paperValues.keys()]).filter(i => paperValues[i]?.has(value.key))
           .map(i => paperTexts[i]).concat(web.filter(i => quantities(i.abstract).some(v => v.key === value.key)).map(i => i.abstract));

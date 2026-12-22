@@ -580,6 +580,28 @@ test('02 a seed mismatch cannot become a passing measurement after automatic rec
   assert.equal(r.step, 'run');
 });
 
+test('02 a run that only lists its seeds keeps its measurement but is not credited with them', async () => {
+  for (const [machine, nextSeed] of [[{}, undefined], [{ assigned: { gpu: 0 } }, undefined], [{ paid: true }, 0]]) {
+    const r = { step: 'run', nextSeed, run: {}, trace: { commit: 'c' }, fixes: 0 };
+    const state = { roadmap: { targetSeeds: 3, thresholds: [{ key: 'score' }] }, rounds: [r], log: [] };
+    const engine = Object.assign(Object.create(Research.prototype), { now: () => 1, remind() {}, machineStore: { get: () => null } });
+    await engine._accept(state, r, machine, { seed: null, seedsDeclared: [0, 1, 2], metrics: { score: 0.9 } }, { attempt: 'one', maxFixes: 2 });
+    assert.equal(r.step, 'analyze');
+    assert.equal(r.data.metrics.score, 0.9);
+    assert.equal(independentSeedCount(r), 0);
+    assert.equal(Boolean(r.seedIgnored), nextSeed === 0);
+    Object.assign(r, { step: 'decided', passed: true });
+    // given a seed it did not answer for: ask, instead of training again; given none: the replications start from zero
+    assert.deepEqual(nextAction({ ...state, confirmed: true }), nextSeed === 0 ? { kind: 'ask', ask: 'stuck' } : { kind: 'replicate' });
+  }
+  const r = { step: 'decided', passed: true, seedReplications: 2, trace: { seed: 137, commit: 'c' }, data: { metrics: { score: 0.9 } },
+    expertTrials: [{ seed: null, commit: 'c' }, { seed: 42, commit: 'c' }] };
+  const state = { confirmed: true, roadmap: { targetSeeds: 3 }, rounds: [r] };
+  assert.deepEqual(nextAction(state), { kind: 'replicate' });
+  r.seedReplications = 3;
+  assert.deepEqual(nextAction(state), { kind: 'ask', ask: 'stuck' });
+});
+
 test('01 incomplete parallel run retries even when the remaining valid mean falls below target', () => {
   const r = { step: 'decided', passed: false, trace: { seed: 2, commit: 'c' }, data: { metrics: { score: 0.7 } },
     expertTrials: [{ seed: 1, commit: 'c', replicated: true, metrics: { score: 0.85 } }], noBatch: true, seedReplications: 1 };

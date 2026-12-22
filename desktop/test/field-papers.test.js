@@ -386,3 +386,14 @@ test('a goal or retracted abstract cannot substantiate a reported measurement', 
   assert.match(check('实测 0.5 米', [web]), /0\.5 米/);
   assert.equal(check('来源甲实测 0.5 米', [{ ...web, retracted: false }]), '');
 });
+
+test('the goal\'s own number may be named in a sentence that claims no result for it', () => {
+  const check = (landscape, suggestion = '') => fp.checkMeasurements({ landscape, done: [], gaps: [], suggestion },
+    [{ excerpt: 'Stopping distance was 0.9 m.' }], '把刹车距离缩短到 0.5 米以内，训练不超过 500 步');
+  for (const said of ['现有工作只做到 0.9 米，离用户要求的 0.5 米以内还有差距 [1]', '最好成绩是 0.9 米 [1]，要缩短到 0.5 米以内还需要新方法',
+    '没有论文做到 0.5 米以内', '尚无研究实测达到 0.5 米', '文献 [1] 尚未达到 0.5 米', '尚无研究在 500 步内把刹车距离压到 0.5 米',
+    '用户希望刹车距离在 0.5 米以内，这个方向值得做']) assert.equal(check(said), '', said);
+  assert.equal(check('', '先复现 0.9 米的结果，再缩短到 0.5 米以内'), '');
+  for (const said of ['实测 0.5 米', '文献 [1] 的刹车距离为 0.5 米', '文献 [1] 做到 0.5 米以内', '现有方法已做到 0.5 米', '现有方法降到了 0.5 米',
+    '没有研究者干预时实测 0.5 米']) assert.match(check(said), /0\.5 米/, said);
+});
