@@ -74,27 +74,27 @@ function expertActions({ experts, services, runAI, who, secretOf, notify }) {
       return list.map((r) => ({ id: r.id, name: r.name, ...r.meta }));
     } else if (what === 'import-preview') return publicLibrary.preview(input.id);
     else if (what === 'adopt') await publicLibrary.adopt(input);
-    else if (what === 'share-preview') {
+    else if (what === 'share') {
+      // one click: every knowledge line is made anonymous, the whole card is checked once more, then one card asks (expert-public.js upload)
       const p = experts.get(input.id);
       if (!p) throw new Error('找不到专家');
       const maker = who().checker || who().maker;
-      return publicLibrary.prepare(
+      if (!maker) throw new Error('请先连接一家 AI，分享前要用它去掉隐私');
+      const draft = await publicLibrary.prepare(
         p,
-        maker
-          ? async (items) => {
-              const result = await runAI(
-                maker,
-                '将每条经验改写为匿名、可复用的做法。删除所有项目名、人名、组织名、本地路径和数据原值，不增加事实。顺序和数量保持一致。返回 <<<REDACTED_KNOWLEDGE 与 REDACTED_KNOWLEDGE>>> 包住的 JSON 字符串数组。\n' +
-                  JSON.stringify(items),
-                { mode: 'plan', secret: secretOf(maker), purpose: '分享专家前逐条脱敏' },
-              );
-              return extract(result, 'REDACTED_KNOWLEDGE');
-            }
-          : null,
+        async (items) => {
+          const result = await runAI(
+            maker,
+            '将每条经验改写为匿名、可复用的做法。删除所有项目名、人名、组织名、本地路径和数据原值，不增加事实。顺序和数量保持一致。返回 <<<REDACTED_KNOWLEDGE 与 REDACTED_KNOWLEDGE>>> 包住的 JSON 字符串数组。\n' +
+              JSON.stringify(items),
+            { mode: 'plan', secret: secretOf(maker), purpose: '分享专家前逐条脱敏' },
+          );
+          return extract(result, 'REDACTED_KNOWLEDGE');
+        },
         services.projects?.() || [],
       );
-    } else if (what === 'share-upload') return publicLibrary.upload(input);
-    else if (what !== 'view') throw new Error('操作不对');
+      return publicLibrary.upload({ token: draft.token, knowledge: publicLibrary.fitting(draft.token), tastes: [] });   // personal tastes stay here
+    } else if (what !== 'view') throw new Error('操作不对');
     const view = experts.list(folder);
     return { ...view, habits: services.habits?.() || [], lessons: (services.lessons?.(folder) || []).map((k) => k.text) };
   }

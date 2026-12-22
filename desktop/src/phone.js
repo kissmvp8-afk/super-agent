@@ -46,6 +46,7 @@ const PAGE_FILES = new Map([
   '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
   '../renderer/report-blocks.js', '../renderer/report-blocks.css',   // 图文汇报：小区总管的数字画成图（district-blocks.js 算的）
   '../renderer/work-steps.js', '../renderer/work-steps.css',   // 总管的工作步骤：做完一步打勾留一行，答完收成「用了 N 步」
+  '../renderer/share-card.js', '../renderer/share-card.css',   // 分享到愚公的卡片：逐件的清单
   '../renderer/answer-parts.js', '../renderer/answer-blocks.js', '../renderer/answer-view.js', '../renderer/answer-view.css', '../renderer/sketch.html',   // 边写边长的回答
   'tree.js',   // 白板：一个项目一棵树（2026-12-22，代替蛛网；手机不再取 board.js）
   '../renderer/step-flow.js', '../renderer/step-flow.css', '../renderer/board-detail.js', '../renderer/board-detail.css',   // 点开一层的步骤树和一步的详情
@@ -1104,7 +1105,8 @@ class PhoneLink {
             pending: s.budget.pending.map(p => ({ label: p.label, amount: p.amount, words: p.words })),
           } } : {}),
           ideas: a.ideaCount?.() ?? 0,...(a.machineViews?{machines:a.machineViews()}:{}),
-          ...(a.asks ? { asks: a.asks().map(q => ({ id: q.id, message: q.message, detail: q.detail, buttons: q.buttons, cancelId: q.cancelId, level: q.level })) } : {}),
+          ...(a.asks ? { asks: a.asks().map(q => ({ id: q.id, message: q.message, detail: q.detail, buttons: q.buttons, cancelId: q.cancelId, level: q.level,
+            ...(q.share ? { detail: '', share: { foot: q.share.foot, items: q.share.items.map(i => ({ ...i, text: i.text.length > 3000 ? i.text.slice(0, 3000) + '\n……（完整内容在电脑上看）' : i.text })) } } : {}) })) } : {}),
           allowStart: this.allowStart, handsOff: HANDS_OFF.includes(s.handsOff) ? s.handsOff : 'watch', canHandsOff: typeof a.setHandsOff === 'function',
           ...(gh ? { github: gh } : {}), addresses: this.addresses() };
       }
@@ -1112,7 +1114,7 @@ class PhoneLink {
         if (typeof b.id !== 'string' || !/^[0-9a-f]{24}$/.test(b.id) || !Number.isInteger(b.index) || b.index < 0 || b.index > 10) throw new PhoneLinkError(400, '请求格式不对');
         if (!a.answerAsk) throw new PhoneLinkError(404, '不支持的操作');
         if (!this.allowStart) throw new PhoneLinkError(403, '需要开工权限');
-        try { a.answerAsk(b.id, b.index); } catch (error) { throw new PhoneLinkError(409, error.message === 'refused' ? '请求格式不对' : error.message); }
+        try { a.answerAsk(b.id, b.index, Array.isArray(b.picked) ? b.picked.slice(0, 10) : null); } catch (error) { throw new PhoneLinkError(409, error.message === 'refused' ? '请求格式不对' : error.message); }
         this.notify('asks');
         return { ok: true };
       }

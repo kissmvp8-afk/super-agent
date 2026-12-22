@@ -107,34 +107,11 @@
       body.replaceChildren();
     }
     const back = () => button('返回专家公寓', () => home('all'), 'eo-btn-quiet');
+    // One click: made anonymous and written up in the background, then the card above the chat box asks once.
     async function share(id) {
-      const p = await api('share-preview', { id });
-      page('分享前预览 · ' + p.name);
-      const box = el('section', undefined, 'eo-section');
-      standards(box, p);
-      body.append(box);
-      if (p.knowledgeUnavailable) body.append(el('p', '连接 AI 后可为知识逐条脱敏。', 'eo-meta'));
-      const knowledge = choices(
-        '勾选要公开的脱敏知识',
-        p.knowledge.map((k) => k.text),
-      );
-      const tastes = choices('勾选要公开的个人偏好', p.tastes);
-      const actions = el('div', undefined, 'eo-actions');
-      actions.append(
-        button(
-          '提交公共库合并请求',
-          async () => {
-            const url = await api('share-upload', { token: p.token, knowledge: knowledge(), tastes: tastes() });
-            if (url) {
-              await home('all');
-              status.textContent = '已提交公共库合并请求 · ' + url;
-            }
-          },
-          'eo-btn-main',
-        ),
-        back(),
-      );
-      body.append(actions);
+      status.textContent = '正在去掉隐私、写好说明，好了会出一张卡请你点一下';
+      const url = await api('share', { id });
+      status.textContent = url ? '已交给愚公，收录了告诉你' : '';
     }
     async function imported(id) {
       const p = await api('import-preview', { id });

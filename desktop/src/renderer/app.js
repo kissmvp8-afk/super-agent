@@ -665,6 +665,10 @@
   narrow.addEventListener('change', () => { leftOver = false; buildingOver = false; renderSides(); if (leftShown()) loadProjects(); });
   middling.addEventListener('change', () => renderSides());
   document.querySelector('.shell > main').addEventListener('pointerdown', closeOver);
+  // the spine opened under the pointer: once something in it is chosen it folds back off the page, and opens again on the next visit
+  ui.sideLeft.addEventListener('click', e => { if (e.detail && e.target.closest('.project-open, .nav-item')) ui.sideLeft.classList.add('tucked'); });
+  ui.sideLeft.addEventListener('pointerleave', () => ui.sideLeft.classList.remove('tucked'));
+  ui.sideLeft.addEventListener('keydown', () => ui.sideLeft.classList.remove('tucked'));
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
   if (ui.buildingClose) ui.buildingClose.addEventListener('click', () => toggleBuilding(false));
@@ -4615,54 +4619,32 @@
     return out;
   }
 
+  // 分享到愚公 (share-offers.js): made ready in the background, then the card above the chat box asks once.
   async function shareRole(id) {
-    roleShares.set(id, { busy: true });
-    renderCustomRoles();
-    try { roleShares.set(id, { preview: await api.shareRolePrepare(id) }); }
-    catch (error) { roleShares.set(id, { error: plainError(error) }); }
-    renderCustomRoles();
+    await shareInto(roleShares, id, () => api.shareRole(id), renderCustomRoles);
   }
-
-  // Before a role is shared: what will be public (after desensitizing), what was replaced, and the user's own check.
-  function roleShareBox(id) {
+  async function shareInto(map, key, send, redraw) {
+    map.set(key, { busy: true });
+    redraw();
+    try {
+      const result = await send();
+      if (result.url || result.held) map.set(key, result); else map.delete(key);   // 这次不了: back to the button
+    } catch (error) { map.set(key, { error: plainError(error) }); }
+    redraw();
+  }
+  function shareStatus(st, close, again) {
     const box = el('div', 'share');
-    const st = roleShares.get(id);
-    if (st.busy) { box.append(el('div', 'note', '正在脱敏：先自动去掉密钥、密码、联系方式，再请 AI 找出业务信息……')); return box; }
-    if (st.error) { box.append(el('div', 'error', st.error), link('关闭', () => { roleShares.delete(id); renderCustomRoles(); })); return box; }
-    if (st.url) { box.append(el('div', 'note', '已提交，可在「你的团队 → 公共库」查看反馈：'), link(st.url, () => api.openLink(st.url))); return box; }
-    const v = st.preview;
-    box.append(el('div', 'tag', '分享前请看一下（这是脱敏后的内容，就是会公开的内容；“由谁来做”不分享）'));
-    const report = el('ul', 'share-report');
-    const words = { 'name.txt': '名称', 'summary.txt': '说明', 'prompt.md': '要求' };
-    for (const r of v.redactions) report.append(el('li', null, words[r.file] + '：' + r.count + ' 处' + r.kind + '已替换'));
-    if (v.ai.done) for (const it of v.ai.items) report.append(el('li', null, words[it.file] + '：' + it.why + '（' + v.ai.provider + ' 找出并替换）'));
-    else report.append(el('li', 'vague', v.ai.error ? 'AI 脱敏检查没完成：' + v.ai.error + '。只做了自动检查，请自己多看一下。' : '没有可用的 AI 做脱敏检查，只做了自动检查。'));
-    if (!report.children.length) report.append(el('li', null, '没有发现需要隐藏的内容。'));
-    box.append(submissionNotes(v.submission));
-    box.append(report, el('div', 'name', v.role.name), el('div', 'sub', v.role.summary), el('pre', 'tech-text', v.role.prompt));
-    if (v.blocked.length) {
-      box.append(el('div', 'error', '里面还有像密钥或密码的内容，不能分享。'), link('关闭', () => { roleShares.delete(id); renderCustomRoles(); }));
-      return box;
+    if (st.busy) box.append(el('div', 'note', '正在去掉隐私、写好说明，好了会出一张卡请你点一下'));
+    else if (st.url) box.append(el('div', 'note', '已交给愚公，收录了告诉你'), link('看看这份分享', () => api.openLink(st.url)));
+    else {
+      box.append(el('div', 'error', st.held ? '先没有分享：' + st.held : st.error));
+      if (/登录 GitHub/.test(st.error || '')) box.append(button('登录 GitHub', 'secondary small', () => openGithub()));
+      box.append(link('再试一次', again), link('关闭', close));
     }
-    const agree = document.createElement('input');
-    agree.type = 'checkbox';
-    const agreeLabel = el('label', 'agree');
-    agreeLabel.append(agree, document.createTextNode(' 我看过了，里面没有不该公开的东西'));
-    const send = button('提交到公共库', 'primary small', async () => {
-      try {
-        const result = await api.shareRoleUpload(id);
-        if (result.uploaded) roleShares.set(id, { url: result.url });
-      } catch (error) { roleShares.set(id, { ...st, uploadError: plainError(error) }); }
-      renderCustomRoles();
-    }, true);
-    agree.addEventListener('change', () => { send.disabled = !agree.checked; });
-    const cancel = button('先不分享', 'secondary small', () => { roleShares.delete(id); renderCustomRoles(); });
-    const row = el('div', 'actions');
-    row.append(cancel, send);
-    box.append(el('div', 'note', '提交后会变成公共库的一个“合并请求”，仓库主人审核通过后按 MIT 许可证公开。需要先登录 GitHub：'),
-      button('登录 GitHub', 'secondary small', () => openGithub()), agreeLabel, row);
-    if (st.uploadError) box.append(el('div', 'error', st.uploadError));
     return box;
+  }
+  function roleShareBox(id) {
+    return shareStatus(roleShares.get(id), () => { roleShares.delete(id); renderCustomRoles(); }, () => shareRole(id));
   }
 
   function submissionNotes(info) {
@@ -6386,63 +6368,21 @@
     getCurrentId: () => current.id,
   });
 
-  // Sharing an accepted module with every user: desensitized, then you review, then a native confirmation, then the owner reviews it.
+  // Sharing an accepted module with every user (share-offers.js): desensitized and written up in the background, one card, one click.
+  const SHARE_STATE = { merged: '愚公已收录，大家都能用了', closed: '愚公没有收录这一件', rejected: '愚公要求补充说明，软件会自动补', ready: '格式通过了，等愚公审核' };
   function shareBox(m) {
-    const box = el('div', 'share');
-    const state = shares.get(m.index);
-    const lib = m.library;
+    const lib = m.library, st = shares.get(m.index);
     if (lib && lib.shared) {
-      box.append(el('div', 'note', '已经提交到公共模块库，等仓库主人审核：'), link(lib.shared.url, () => api.openLink(lib.shared.url)));
+      const box = el('div', 'share');
+      box.dataset.state = lib.shared.state || 'checking';
+      box.append(el('div', 'note', SHARE_STATE[lib.shared.state] || '已交给愚公，等待审核'), link('看看这份分享', () => api.openLink(lib.shared.url)));
       return box;
     }
-    box.append(el('div', 'tag', lib ? '这个模块已经存进你的模块库（只在这台电脑上），以后的需求可以直接复用。' : '模块库'));
-    if (!state) {
-      box.append(button('分享到公共模块库…', 'secondary', async () => {
-        shares.set(m.index, { busy: true });
-        renderDetail();
-        try { shares.set(m.index, { preview: await api.sharePrepare(current.id, m.index) }); }
-        catch (error) { shares.set(m.index, { error: plainError(error) }); }
-        renderDetail();
-      }));
-      return box;
-    }
-    if (state.busy) { box.append(el('div', 'note', '正在脱敏：先自动去掉密钥、密码、联系方式，再请 AI 找出业务信息……')); return box; }
-    if (state.error) { box.append(el('div', 'error', state.error)); shares.delete(m.index); return box; }
-    if (state.url) { box.append(el('div', 'note', '已提交，可在「你的团队 → 公共库」查看反馈：'), link(state.url, () => api.openLink(state.url))); return box; }
-    const v = state.preview;
-    box.append(el('h3', null, '分享前请看一下（这是脱敏后的内容，就是会公开的内容）'));
-    const report = el('ul', 'share-report');
-    for (const d of v.dropped) report.append(el('li', null, '没有放进去：' + d.file + '（' + d.why + '）'));
-    for (const r of v.redactions) report.append(el('li', null, r.file + '：' + r.count + ' 处' + r.kind + '已替换'));
-    if (v.ai.done) for (const it of v.ai.items) report.append(el('li', null, it.file + '：' + it.why + '（' + v.ai.provider + ' 找出并替换）'));
-    else report.append(el('li', 'vague', v.ai.error ? 'AI 脱敏检查没完成：' + v.ai.error + '。只做了自动检查，请自己多看一下。' : '没有可用的 AI 做脱敏检查，只做了自动检查。'));
-    if (!report.children.length) report.append(el('li', null, '没有发现需要隐藏的内容。'));
-    box.append(report, submissionNotes(v.submission));
-    for (const f of v.files) {
-      const details = document.createElement('details');
-      details.append(el('summary', null, f.path), el('pre', 'tech-text', f.text));
-      box.append(details);
-    }
-    if (v.blocked.length) {
-      box.append(el('div', 'error', '里面还有像密钥或密码的内容（' + v.blocked.map(b => b.file).join('、') + '），不能分享。'));
-      return box;
-    }
-    const agree = document.createElement('input');
-    agree.type = 'checkbox';
-    const agreeLabel = el('label', 'agree');
-    agreeLabel.append(agree, document.createTextNode(' 我看过了，里面没有不该公开的东西'));
-    const send = button('提交到公共模块库', 'primary', async () => {
-      try {
-        const result = await api.shareUpload(current.id, m.index);
-        if (result.uploaded) shares.set(m.index, { url: result.url });
-      } catch (error) { shares.set(m.index, { ...state, uploadError: plainError(error) }); }
-      renderDetail();
-    }, true);
-    agree.addEventListener('change', () => { send.disabled = !agree.checked; });
-    const cancel = button('先不分享', 'secondary', () => { shares.delete(m.index); renderDetail(); });
-    box.append(el('div', 'note', '提交后会变成公共模块库的一个“合并请求”，仓库主人审核通过后按 MIT 许可证公开，任何人都可以使用。需要登录 GitHub：'),
-      button('登录 GitHub', 'secondary', () => openGithub()), agreeLabel, send, cancel);
-    if (state.uploadError) box.append(el('div', 'error', state.uploadError));
+    const send = () => shareInto(shares, m.index, () => api.shareModule(current.id, m.index), renderDetail);
+    if (st) return shareStatus(st, () => { shares.delete(m.index); renderDetail(); }, send);
+    const box = el('div', 'share');
+    box.append(el('div', 'tag', lib ? '这个模块已经存进你的模块库（只在这台电脑上），以后的需求可以直接复用。' : '模块库'),
+      button('分享到愚公', 'secondary', send));
     return box;
   }
 
@@ -7893,10 +7833,14 @@
           try { state = await api.forgetGotcha(g.text); renderMemory(); } catch (error) { ui.error.textContent = plainError(error); }
         });
         chip.append(el('span', null, g.text), x);
-        if (state.lessonVault) chip.append(button('分享', 'link', async () => {
-          try { const result = await api.shareLesson(g.text); if (result) showToast('经验已提交；在「你的团队 → 公共库」可查看反馈，AI 会帮你补齐缺项'); }
+        const send = button('分享', 'link', async () => {
+          send.disabled = true;
+          showToast('正在去掉隐私、写好说明，好了会出一张卡请你点一下');
+          try { const r = await api.shareLesson(g.text); if (r.held) showToast('先没有分享：' + r.held); }
           catch (e) { showToast(plainError(e)); }
-        }));
+          send.disabled = false;
+        });
+        chip.append(send);
         return chip;
       }));
     }
@@ -8855,17 +8799,20 @@
     menu.append(el('span', 'hub-view-sep'));
     pick('hub-tab', '项目简报', hubTab === 'brief', '目标、约束和这个项目定下的事', () => { hubTab = 'brief'; hubError = ''; hubNote = ''; renderProjectHub(); }).dataset.tab = 'brief';
     // closing plays the menu out (shrinks back toward the word) before the choice redraws the room
+    // whether it is open is said at the click, not when the animation or the later toggle event is through: a redraw in between
+    // would bring the menu back the way it was (2026-12-22)
     function closeView(then) {
+      hubViewOpen = false;
       const a = window.Motion?.animate(menu, [{ opacity: 1, scale: 1 }, { opacity: 0, scale: .96, translate: '0 -3px' }], { duration: 'exit', easing: 'in' });
-      const done = () => { hubViewOpen = false; view.open = false; then?.(); };
+      const done = () => { view.open = false; then?.(); };
       if (a) a.finished.then(done, done); else done();
     }
-    summary.addEventListener('click', e => { if (view.open) { e.preventDefault(); closeView(); } });
+    summary.addEventListener('click', e => { if (view.open) { e.preventDefault(); closeView(); } else hubViewOpen = true; });
     view._close = closeView;   // a tap anywhere else closes it (one listener for the page, below)
     view.addEventListener('keydown', e => { if (e.key === 'Escape' && view.open) { e.stopPropagation(); closeView(); summary.focus(); } });
     // the room redraws often (new words, live progress): an open menu stays open across a redraw, without playing its entrance again
     if (hubViewOpen) { view.open = true; view.classList.add('kept'); }
-    view.addEventListener('toggle', () => { hubViewOpen = view.open; if (!view.open) view.classList.remove('kept'); });
+    view.addEventListener('toggle', () => { if (!view.open) view.classList.remove('kept'); });
     view.append(summary, menu);
     head.append(view);
     if (hubTab === 'brief') {
@@ -9041,6 +8988,7 @@
 
   }
 
+  api.onShareNews?.(text => showToast(text));
   if (api.onCoordinatorChanged) {
     api.onCoordinatorChanged((message) => {
       if (message?.folder && state.project?.folder && message.folder !== state.project.folder) return;

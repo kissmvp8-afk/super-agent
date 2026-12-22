@@ -7,6 +7,7 @@
   pointer-events: none;
 }
 .ask-dock[hidden] { display: none; }
+.ask-dock[popover] { inset: auto auto 24px 0; margin: 0; padding: 0; border: 0; background: none; overflow: visible; max-width: 92vw; height: auto; }
 .ask-dock > * { pointer-events: auto; }
 
 .ask-card {

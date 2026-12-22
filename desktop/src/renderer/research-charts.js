@@ -258,7 +258,7 @@
   const pinned = new Map();
   // A log poll/room update must not replace the element that owns pointer capture.
   function afterDrag(root, refresh) {
-    const active = root?.querySelector('.scrubbing, .an-ctl input:active, .rs-smooth input:active');
+    const active = root?.querySelector('.hub-head :active, .scrubbing, .an-ctl input:active, .rs-smooth input:active');
     if (!active) return false;
     if (!active.pendingRefresh) {
       const release = () => {

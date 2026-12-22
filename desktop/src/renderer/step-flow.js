@@ -21,7 +21,7 @@
   const effortLevel = e => (EFFORT[e] ? EFFORT[e][0] : 0);
   const effortWord = e => (EFFORT[e] ? EFFORT[e][1] : '');
   const FACE = { Claude: 'Cl', Codex: 'Cx', Gemini: 'Ge', Grok: 'Gr', GLM: 'GL', Kimi: 'Ki', DeepSeek: 'DS', MiniMax: 'MM' };
-  // 「claude-opus-5-5」「gpt-5.5-codex」「gemini-4-neon-high」→ a short name that fits a chip
+  // 「claude-opus-5-6」「gpt-5.5-codex」「gemini-4-neon-high」→ a short name that fits a chip
   function shortModel(m) {
     const s = String(m || '').trim();
     if (!s) return '';
