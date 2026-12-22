@@ -1,0 +1,83 @@
+/* 大纲页的转轮（stage-dials.js，2026-12-22）：四个阶段四个滚轮，停在同一条横带里；下面一行一个模块，「写」「查」两列正好在两个滚轮下面。 */
+.leaf-floor { align-self: center; padding: 1px 9px; border: 1px solid color-mix(in srgb, var(--gold) 55%, transparent); border-radius: var(--r-pill); font-size: var(--fs-xs); color: var(--muted); }
+.stage-dials { --sd-cols: 4; --sd-grid: repeat(var(--sd-cols), minmax(0, 1fr)); padding-top: 16px; border-top: 1px solid var(--line); animation: rise var(--motion-slow) var(--ease-out) backwards; }
+.stage-dials[hidden], .stage-dials [hidden] { display: none; }
+
+.sd-top { display: flex; align-items: center; gap: var(--sp-3); height: 32px; }
+.sd-scope { display: flex; align-items: center; gap: 8px; min-height: 0; height: 28px; margin-right: auto; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: var(--soft); color: var(--text); font-size: var(--fs-s);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 0; translate: -6px 0; transition: opacity var(--motion-base) var(--ease), translate var(--motion-base) var(--ease-out), background var(--motion-fast) var(--ease); }
+.sd-scope::after { content: '×'; color: var(--muted); }
+.sd-scope.is-shown, .sd-back.is-shown { opacity: 1; translate: 0 0; }
+.sd-scope:not(:disabled):hover { background: color-mix(in srgb, var(--gold) 22%, var(--soft)); }
+.sd-back { min-height: 0; height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-pill); background: none; color: var(--text); font-size: var(--fs-s); opacity: 0; translate: 6px 0;
+  transition: opacity var(--motion-base) var(--ease), translate var(--motion-base) var(--ease-out), border-color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease); }
+.sd-back:not(:disabled):hover { border-color: var(--gold); }
+.sd-back:active, .sd-redo:active { scale: .96; }
+.sd-scope:disabled, .sd-back:disabled { opacity: 0; pointer-events: none; }
+.sd-use { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); color: var(--muted); }
+.sd-use i { position: relative; width: 72px; height: 4px; border-radius: 2px; background: var(--soft); }
+.sd-use i::before { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--at, 50%); border-radius: 2px; background: var(--gold); transition: width var(--motion-slow) var(--ease-out); }
+.sd-use i::after { content: ''; position: absolute; left: 50%; top: -4px; width: 1px; height: 12px; background: var(--text); }   /* what the recommended choice takes */
+
+.sd-heads, .sd-drums, .sd-under, .sd-line { display: grid; grid-template-columns: var(--sd-grid); }
+.sd-head { font: 400 var(--fs-m)/34px var(--font-serif); letter-spacing: .1em; text-align: center; color: var(--text); }
+.sd-window { position: relative; }
+.sd-band { position: absolute; inset: 74px 0 auto; height: 48px; border-radius: var(--r-m); background: var(--soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 50%, transparent); }
+.sd-drums { height: 196px; perspective: 900px; overflow: hidden; -webkit-mask: linear-gradient(transparent, #000 26%, #000 74%, transparent); mask: linear-gradient(transparent, #000 26%, #000 74%, transparent); }
+.sd-drum { position: relative; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; border-radius: var(--r-m); outline-offset: -4px; }
+.sd-drum:active { cursor: grabbing; }
+.sd-drum:focus-visible { outline: 2px solid var(--gold); }
+.sd-drum[aria-disabled="true"] { cursor: default; }
+.sd-row { position: absolute; inset: 74px 0 auto; height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: var(--fs-m); color: var(--text); white-space: nowrap; backface-visibility: hidden; will-change: transform; }
+.sd-row > span:not(.sf-face, .sd-crowd) { overflow: hidden; text-overflow: ellipsis; }
+.sd-row .sf-face { width: 28px; height: 28px; font-size: var(--fs-2xs); }
+.sd-row:not(.is-near) .sf-face { filter: saturate(.55); }
+.sd-crowd { display: flex; flex: none; }
+.sd-crowd .sf-face { width: 22px; height: 22px; box-shadow: 0 0 0 2px var(--soft); }
+.sd-crowd .sf-face + .sf-face { margin-left: -11px; }
+.sd-seal { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 3px; background: var(--mf-seal); color: #fff6ea; font: 400 var(--fs-xs)/1 var(--font-serif); rotate: -4deg; }
+.sd-head, .sd-drum, .sd-foot { transition: opacity var(--motion-base) var(--ease); }
+.is-off:is(.sd-head, .sd-drum, .sd-foot) { opacity: .3; }
+
+.sd-foot { display: grid; grid-template-rows: 4px 34px 24px; justify-items: center; gap: 7px; padding: 6px 6px 0; }
+.sd-fit { width: 92px; height: 4px; border-radius: 2px; background: var(--soft); overflow: hidden; }
+.sd-fit i { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--gold); transition: width var(--motion-slow) var(--ease-out); }
+.sd-why { font-size: var(--fs-xs); line-height: 17px; color: var(--muted); text-align: center; text-wrap: balance; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sd-why.is-warn { color: var(--wait); }
+.sd-redo { min-height: 0; height: 28px; padding: 0 12px; border: 1px solid var(--accent); border-radius: var(--r-pill); background: none; color: var(--accent); font-size: var(--fs-xs); animation: rise var(--motion-base) var(--ease-out) backwards; }
+.sd-redo:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.sd-bars { display: flex; align-items: flex-end; gap: 4px; transition: opacity var(--motion-base) var(--ease); }
+.sd-bars button { position: relative; width: 7px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 2px; background: var(--line); cursor: pointer; transition: background var(--motion-fast) var(--ease), scale var(--motion-fast) var(--ease-out); }
+.sd-bars button::after { content: ''; position: absolute; inset: -12px -2px -8px; }   /* easy to hit */
+.sd-bars button:nth-child(1) { height: 8px; } .sd-bars button:nth-child(2) { height: 13px; } .sd-bars button:nth-child(3) { height: 18px; } .sd-bars button:nth-child(4) { height: 23px; }
+.sd-bars button.on { background: var(--gold); }
+.sd-bars button:not(:disabled):hover { scale: 1.2 1.08; }
+.sd-bars button:disabled { cursor: default; opacity: 1; }
+.sd-bars.is-none { opacity: 0; }
+
+/* one line a module: its name, who writes it (under 写), who checks it (under 查) */
+.sd-list { margin-top: var(--sp-3); border-top: 1px solid var(--line); }
+.sd-line { position: relative; align-items: center; min-height: 40px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); transition: background var(--motion-base) var(--ease); }
+.sd-line:hover { background: color-mix(in srgb, var(--gold) 7%, transparent); }
+.sd-line.is-on { background: color-mix(in srgb, var(--gold) 15%, transparent); }
+.sd-line::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 1px; background: var(--gold); scale: 1 0; transition: scale var(--motion-base) var(--ease-out); }
+.sd-line.is-on::before { scale: 1 1; }
+.sd-name, .sd-chip { min-width: 0; min-height: 0; height: 40px; border: 0; border-radius: var(--r-s); background: none; color: var(--text); cursor: pointer; }
+.sd-name { padding: 0 6px 0 12px; font-size: var(--fs-s); font-weight: 500; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-chip { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 4px; font-size: var(--fs-s); color: var(--ink-soft); transition: color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease); }
+.sd-chip > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-chip .sf-face { width: 20px; height: 20px; transition: scale var(--motion-base) var(--ease-spring); }
+.sd-chip:hover { color: var(--text); } .sd-chip:hover .sf-face { scale: 1.14; } .sd-chip:active { scale: .96; }
+.sd-chip.is-mine { color: var(--accent); font-weight: 600; }
+.sd-ticks { display: flex; align-items: flex-end; gap: 1.5px; }
+.sd-ticks i { width: 2px; border-radius: 1px; background: var(--line); } .sd-ticks i.on { background: var(--gold); }
+.sd-ticks i:nth-child(1) { height: 4px; } .sd-ticks i:nth-child(2) { height: 6px; } .sd-ticks i:nth-child(3) { height: 8px; } .sd-ticks i:nth-child(4) { height: 10px; }
+.sd-end { grid-column: -2; justify-self: center; font: 400 var(--fs-s)/1 var(--font-serif); color: var(--muted); }
+.sd-end.is-new { padding: 3px 7px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.sd-line.is-done { opacity: .55; }
+.sd-line:first-child .sd-name { font-family: var(--font-serif); font-weight: 400; }
+
+/* the map under it: the two faces of a module, writer first */
+.board-node .board-who { display: flex; align-items: center; margin: 1px 0 0 2px; overflow: visible; }
+.board-who .sf-face { width: 20px; height: 20px; }
+.board-who .sf-face + .sf-face { width: 16px; height: 16px; margin-left: 3px; align-self: flex-end; }

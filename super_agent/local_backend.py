@@ -37,6 +37,8 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.finish {folder, request, step, outcome[, output, commit, files, message]} -> the result of a step
     work.final  {folder, request, version, provider[, output | message, gate_problems, model, effort]} -> the look at the whole product
                                                (成品检查) that work.next handed out when asked with final: true
+    work.extend {folder, request, number, accept[, dispatch, difficulty, score_kind, reason]} -> the app's answer to a module the outline
+                                               forgot, handed out by work.next (action extend) when asked with extend: true
     work.decide {folder, request, module, criterion, passed[, reason]}      -> the user's own acceptance of one criterion
     work.feedback {folder, request, module, review_step, decisions}        -> record one review's human decisions together
     work.answer {folder, request, card, choice[, reason]}                  -> the user's answer to a decision card (决定卡片)
@@ -366,10 +368,14 @@ def _work(channel, method, params):
             return work.stop(rid, reason=params.get('reason', 'stopped'))
         if method == 'work.next':
             return work.next(rid, request['text'], skip=params.get('skip', []), helpers=params.get('helpers', []), helper_orders=params.get('helper_orders'),
-                             final=params.get('final') is True)
+                             final=params.get('final') is True, extend=params.get('extend') is True, asking=params.get('asking') or [])
+        if method == 'work.extend':
+            return work.extend(rid, _int(params.get('number')), params.get('accept'), dispatch=params.get('dispatch'), difficulty=params.get('difficulty'),
+                               score_kind=params.get('score_kind'), reason=params.get('reason'))
         if method == 'work.final':
             return work.final(rid, params.get('version'), params.get('provider'), output=params.get('output'), message=params.get('message'),
-                              gate_problems=params.get('gate_problems'), model=params.get('model'), effort=params.get('effort'))
+                              gate_problems=params.get('gate_problems'), model=params.get('model'), effort=params.get('effort'),
+                              extend=params.get('extend') is True)
         if method == 'work.merged':
             return work.merged(rid, _int(params.get('module')), commit=params.get('commit'), conflict=params.get('conflict'),
                                files=params.get('files'))
@@ -379,7 +385,8 @@ def _work(channel, method, params):
                                commit=params.get('commit'), files=params.get('files'), message=params.get('message'),
                                gate_problems=params.get('gate_problems'), gate_evidence=params.get('gate_evidence'),
                                exports=params.get('exports'),
-                               provider=params.get('provider'), model=params.get('model'), effort=params.get('effort'))
+                               provider=params.get('provider'), model=params.get('model'), effort=params.get('effort'),
+                               extend=params.get('extend') is True)
         if method == 'work.live':
             if params.get('step') is not None:
                 return work.live(rid, _int(params.get('step')))
