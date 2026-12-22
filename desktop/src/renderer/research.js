@@ -15,9 +15,13 @@
   function button(text, cls, onClick) { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; }
 
   function mount(host, { api, nameOf = id => id, onBack = () => {} }) {
-    let request = null, item = null, v = null, error = '', openRounds = new Set(), expandedCharts = new Set(), shownCharts = null, logOpen = false, draft = null, addingMachine = false, busy = false;
+    let request = null, item = null, v = null, error = '', openRounds = new Set(), turnSeals = null, expandedCharts = new Set(), shownCharts = null, logOpen = false, draft = null, addingMachine = false, busy = false;
     const root = el('div', 'rs');
+    // 折页（2026-12-22）: the roadmap, one leaf per round, and 成绩 (numbers, curves, method). What is going on stands above the book.
+    const top = el('div', 'rs-top'), folds = el('div', 'rs-book');
+    root.append(top, folds);
     host.append(root);
+    const book = window.FoldBook.mount(folds);
 
     async function act(fn) {
       if (busy) return;
@@ -308,7 +312,6 @@
       // (2026-12-01) plain words for everyone; the metric's code name and the raw commands only in 专业模式 (or when a command is
       // missing and somebody has to write it)
       const pro = Boolean(rm.professional);
-      card.append(el('div', 'rs-label', '要达到的数字（软件自动判断过没过）'));
       const table = el('div', 'rs-thresholds');
       draft.thresholds.forEach((t, i) => {
         const row = el('div', 'rs-th' + (pro ? '' : ' plain'));
@@ -318,11 +321,11 @@
         sel.addEventListener('change', () => { t.op = sel.value; });
         const target = el('input', 'rs-th-num'); target.value = String(t.target); target.inputMode = 'decimal'; target.setAttribute('aria-label', '门槛数字');
         target.addEventListener('input', () => { t.target = target.value; });
-        const unit = el('span', 'muted', t.unit || '');
+        const unit = el('span', 'rs-th-unit', t.unit || '');
         row.append(label, ...(pro ? [el('code', 'rs-key-name', t.key)] : []), sel, target, unit, el('span'));   // 去掉一条: say it below
         table.append(row);
       });
-      card.append(table);
+      card.querySelector('.rs-goal').after(table);   // right under the goal: what must be reached
       // Questionnaires, wet labs and hand measurements: no commands or machine; each round waits for a batch of data entered below.
       const manual = draft.collection === 'manual';
       const sourceRow = el('label', 'rs-auto rs-collection');
@@ -421,7 +424,7 @@
 
     function chooseCard(r) {
       const card = el('section', 'card rs-ask');
-      card.append(el('div', 'tag', '等你选下一轮'), el('p', '', v.ask.words));
+      card.append(el('div', 'tag', '等你选下一轮'));   // why it stopped is said above the book
       const c = r.conclusion;
       if (c) {
         const opts = el('div', 'rs-options');
@@ -547,12 +550,12 @@
       return card;
     }
 
-    function roundCard(r) {
-      const open = openRounds.has(r.n);
-      const card = el('article', 'rs-round' + (r.n === v.best ? ' best' : '') + (open ? ' open' : ''));
-      const head = el('button', 'rs-round-head');
-      head.type = 'button';
-      head.setAttribute('aria-expanded', String(open));
+    // own: the round has a leaf to itself, all of it shows; else it is one of the older rounds folded together, opened by its head
+    function roundCard(r, own) {
+      const open = own || openRounds.has(r.n);
+      const card = el('article', 'rs-round' + (r.n === v.best ? ' best' : '') + (open ? ' open' : '') + (own ? ' is-own' : ''));
+      const head = el(own ? 'header' : 'button', 'rs-round-head');
+      if (!own) { head.type = 'button'; head.setAttribute('aria-expanded', String(open)); }
       head.append(el('span', 'rs-round-n', '第 ' + r.n + ' 轮'), el('span', 'rs-round-title', r.title));
       const marks = el('span', 'rs-round-marks');
       if (r.verdict) for (const t of r.verdict) marks.append(el('span', 'rs-mark' + (t.pass ? ' pass' : ''), (t.pass ? '✓ ' : '✗ ') + t.label + ' ' + num(t.value)));
@@ -561,7 +564,7 @@
       if (r.seedOnly) marks.append(el('span', 'muted', '换种子重跑，不比优劣'));
       if (r.forkLines?.length) marks.append(el('span', 'muted', '同时试了 ' + (r.forkLines.length + 1) + ' 个方案，展开看其余'));
       head.append(marks);
-      head.addEventListener('click', () => { if (open) openRounds.delete(r.n); else openRounds.add(r.n); render(); });
+      if (!own) head.addEventListener('click', () => { if (open) openRounds.delete(r.n); else openRounds.add(r.n); render(); });
       card.append(head);
       if (!open) return card;
       const body = el('div', 'rs-round-body');
@@ -575,7 +578,11 @@
       if (r.professional) body.append(window.ProfessionalView.report(r.professional, { part: 'round', index: r.n, read: (...args) => api.reportDiff(request, ...args) }));
       if (r.review) part('开跑前复核', r.review.problems.join('；') || '实验改动已通过复核。', r.review.by);
       if (r.conclusion) part('实验结论和下一步', r.conclusion.text, r.conclusion.by);
-      if (r.expertAdvice?.length) part('交付建议',r.expertAdvice.join('；'));
+      if (r.expertAdvice?.length) {
+        const advice = el('details', 'rs-cmds'), list = el('ul', 'rs-advice');
+        for (const line of r.expertAdvice) list.append(el('li', '', line));
+        advice.append(el('summary', '', '交付建议 · ' + r.expertAdvice.length + ' 条'), list); body.append(advice);
+      }
       if (r.significance) {
         part('和第 0 轮比，是不是运气', r.significance.words);
         const last = v.rounds[v.rounds.length - 1];
@@ -730,87 +737,125 @@
       return node;
     }
 
+    const CN = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+    const roundWord = n => (n <= 10 ? CN[n] : n < 20 ? '十' + CN[n - 10] : String(n));
+    const OWN = 6;   // so many of the latest rounds have a leaf each; the ones before them share one
+    function supplied() {
+      if (!v.userNotes?.length) return null;
+      const box = el('details', 'rs-cmds');
+      box.append(el('summary', '', '已补充的资料与说明（' + v.userNotes.length + ' 条）'));
+      for (const entry of [...v.userNotes].reverse()) {
+        const text = [entry.note, entry.files?.length ? '资料：' + entry.files.join('、') : ''].filter(Boolean).join(' · ');
+        if (text) box.append(el('p', 'note', text));
+      }
+      return box;
+    }
+    // the roadmap once it is agreed: read as sentences
+    function roadmapRead() {
+      const rm = v.roadmap, box = el('div', 'rs-plan');
+      box.append(el('h4', 'rs-goal', rm.goal || v.goal));
+      const list = el('ul', 'rs-goals');
+      for (const t of rm.thresholds) { const li = el('li', ''); li.append(el('span', '', t.label + (t.op === '<=' ? ' 不超过 ' : ' 不低于 ')), el('b', '', num(t.target)), el('span', '', t.unit ? ' ' + t.unit : '')); list.append(li); }
+      box.append(list);
+      if (rm.hypothesis) { const h = el('div', 'rs-part'); h.append(el('div', 'rs-label', '要验证的主张'), el('p', '', rm.hypothesis.claim), el('div', 'rs-label', '什么结果说明它错了'), el('p', '', rm.hypothesis.falsification)); box.append(h); }
+      if (rm.optimization) box.append(el('p', 'note', '固定训练量比较 · ' + rm.optimization.key + ' · 最多 ' + rm.optimization.rounds + ' 个方案（含基线）'));
+      if (rm.train || rm.eval) { const c = el('details', 'rs-cmds'); c.append(el('summary', '', '训练和评估命令'), el('pre', 'log', [rm.train, rm.eval].filter(Boolean).join('\n'))); box.append(c); }
+      return box;
+    }
+    const leafHead = (title, seal) => {
+      const h = el('header', 'leaf-head');
+      h.append(el('h3', '', title));
+      if (seal) { const s = el('span', 'leaf-stamp'); s.append(window.Seal.make(seal.kind, { pressed: seal.fresh })); h.append(s); }
+      return h;
+    };
     function render() {
       if (window.ResearchCharts.afterDrag(root, render)) return;
-      if (!v) { root.replaceChildren(el('p', 'muted', '正在读取……')); return; }
-      const parts = [];
+      if (!v) { folds.hidden = true; top.replaceChildren(el('p', 'muted', error || '正在读取……')); return; }
+      folds.hidden = false;
       const head = el('div', 'outline-head');
-      const right = el('div', 'rs-head-right');
-      right.append(el('span', 'note', (v.floorName || '研究层') + ' · 研究实验'));
-      // 导出进展页: said to the project assistant (「导出进展页」) or in the roadmap's box
-      head.append(button('← 返回项目', 'link', onBack), right);
-      const echo = el('div', 'card request-echo');
-      echo.append(el('div', 'tag', '你的目标'), el('div', 'text', item ? item.text : v.goal));
-      parts.push(head, echo, status());
-      const kpis = v.roadmap && kpiStrip();
-      if (kpis) parts.push(kpis);
-      if (error) parts.push(el('div', 'error', error));
+      const title = el('h2', 'outline-title', v.goal || (item && item.text) || '');
+      title.title = title.textContent;
+      head.append(button('← 返回项目', 'link', onBack), title, el('span', 'note rs-head-right', v.floorName || '研究层'));
+      const line = [head, status()];
+      if (error) line.push(el('div', 'error', error));
       if (v.envelopeActive && v.budgetEnvelope) {
-        const env = v.budgetEnvelope;
-        const bar = el('div', 'note');
+        const env = v.budgetEnvelope, bar = el('div', 'note');
         bar.append(
           document.createTextNode('已授权租机连跑预算包：还剩 ' + env.remainingRounds + ' 轮 · 已计约 ¥' + Number(env.spentCost || 0).toFixed(2) + ' / 上限 ¥' + Number(env.maxCost).toFixed(2) + '　'),
           button('撤销自动连跑', 'link small', () => act(() => api.researchApproveRun(request, null, { cancelEnvelope: true })))
         );
-        parts.push(bar);
+        line.push(bar);
       }
-      if (v.ask) parts.push(askCard());
-      const r = v.rounds[v.rounds.length - 1];
-      const live = liveCard(r);
-      if (live) parts.push(live);
+      top.replaceChildren(...line);
+
+      const rounds = v.rounds, r = rounds[rounds.length - 1], own = rounds.slice(-OWN), older = rounds.slice(0, -OWN);
+      const planning = v.ask?.kind === 'roadmap' && v.roadmap, agreed = Boolean(v.roadmap) && !planning, done = v.status === 'done';
+      const fresh = turnSeals || { agreed, done };   // a seal that comes while you watch is pressed in front of you
+      const signed = agreed && !fresh.agreed, ended = done && !fresh.done;
+      turnSeals = { agreed, done };
+      const roundKey = x => 'r' + x.n;
+      book.leaves([{ key: 'plan', name: '路线' }, ...(older.length ? [{ key: 'older', name: '前' + roundWord(older.length) + '轮' }] : []),
+        ...own.map(x => ({ key: roundKey(x), name: x.n === 0 ? '基线' : '第' + roundWord(x.n) + '轮' })), { key: 'marks', name: '成绩' }]);
+
+      const plan = [leafHead(planning ? '实验路线图' : '路线', agreed ? { kind: 'nuo', fresh: signed } : null)];
+      const said = item ? item.text : v.goal;
+      if (said && said !== v.roadmap?.goal) { const echo = el('div', 'request-echo'); echo.append(el('div', 'text', said)); plan.push(echo); }
+      if (planning || (v.ask && !r)) plan.push(askCard());
+      else if (agreed) plan.push(roadmapRead());
+      const more = supplied();
+      if (more) plan.push(more);
+      book.page('plan').replaceChildren(...plan);
+      book.set('plan', { seal: agreed ? 'nuo' : null, ask: Boolean(planning) });
+
+      if (older.length) { const list = el('section', 'rs-rounds'); for (const x of [...older].reverse()) list.append(roundCard(x)); book.page('older').replaceChildren(leafHead('前 ' + older.length + ' 轮'), list); book.set('older', { words: older.length + ' 轮' }); }
+      for (const x of own) {
+        // what waits for you, or runs now, comes right under the round's name; what the round was about follows
+        const last = x === r, own = roundCard(x, true), parts = [own], live = last && liveCard(x);
+        if (live) own.firstElementChild.after(live);
+        if (last && v.ask && !planning) own.firstElementChild.after(askCard());
+        if (last && x.run?.tail) {
+          const log = el('details', 'rs-log');
+          log.open = logOpen;
+          log.addEventListener('toggle', () => { logOpen = log.open; });
+          log.append(el('summary', '', '训练机上最后的输出'), el('pre', 'log', x.run.tail));
+          parts.push(log);
+        }
+        book.page(roundKey(x)).replaceChildren(...parts);
+        const main = x.verdict?.[0];
+        book.set(roundKey(x), { beads: x.verdict ? x.verdict.slice(0, 5).map(t => (t.pass ? 'done' : 'todo')) : last && v.running ? ['working'] : null,
+          words: main ? num(main.value) : last && v.running ? v.stepWords[x.step] || '' : '', ask: Boolean(last && v.ask && !planning) });
+        folds.querySelector('[data-fold="' + roundKey(x) + '"]').classList.toggle('is-best', x.n === v.best);
+      }
+
+      const marks = [leafHead('成绩', done ? { kind: 'cheng', fresh: ended } : null)];
+      const kpis = v.roadmap && kpiStrip();
+      if (kpis) marks.push(kpis);
       // 研究循环：方向卡住时那盏灯、每个大循环的轮次和最好成绩、为什么回头（数据由电脑给，没有就不画）
       const loop = window.ResearchCharts.cycles(v, {
         onPivot: api.researchPivot ? (pivot, approve) => act(() => api.researchPivot({ request, pivot, approve })) : null,
         onChoice: api.reviewChoice ? (item, side) => act(() => api.reviewChoice({ request, item, side })) : null,
       });
-      if (loop) parts.push(loop);
+      if (loop) marks.push(loop);
       const charts = v.roadmap && chartsPanel();
-      if (charts) parts.push(charts);
-      if (v.rounds.length) {
-        const list = el('section', 'rs-rounds');
-        for (const round of [...v.rounds].reverse()) list.append(roundCard(round));
-        parts.push(list);
-      }
-      if (r && r.run && r.run.tail) {
-        const log = el('details', 'rs-log');
-        log.open = logOpen;
-        log.addEventListener('toggle', () => { logOpen = log.open; });
-        log.append(el('summary', '', '训练机上最后的输出'), el('pre', 'log', r.run.tail));
-        parts.push(log);
-      }
-      if (v.userNotes?.length) {
-        const supplied = el('details', 'rs-cmds');
-        supplied.append(el('summary', '', '已补充的资料与说明（' + v.userNotes.length + ' 条）'));
-        for (const entry of [...v.userNotes].reverse()) {
-          const text = [entry.note, entry.files?.length ? '资料：' + entry.files.join('、') : ''].filter(Boolean).join(' · ');
-          if (text) supplied.append(el('p', 'note', text));
-        }
-        parts.push(supplied);
-      }
-      if (v.roadmap && !v.ask) {
-        const more = el('details', 'rs-cmds');
-        more.append(el('summary', '', '路线图'), el('p', '', v.roadmap.goal),
-          el('ul', '', ''));
-        for (const t of v.roadmap.thresholds) more.lastChild.append(el('li', '', t.label + ' ' + op(t.op) + ' ' + num(t.target) + (t.unit ? ' ' + t.unit : '')));
-        if (v.roadmap.optimization) more.append(el('p', 'note', '固定训练量比较 · ' + v.roadmap.optimization.key + ' · 最多 ' + v.roadmap.optimization.rounds + ' 个方案（含基线）'));
-        if (v.roadmap.hypothesis) more.append(el('p', 'note', '假设：' + v.roadmap.hypothesis.claim + '；推翻条件：' + v.roadmap.hypothesis.falsification));
-        more.append(el('pre', 'log', v.roadmap.train + '\n' + v.roadmap.eval));
-        parts.push(more);
-      }
+      if (charts) marks.push(charts);
       if (v.roadmap && api.researchMockReview && window.ResearchDesign) {
-        const design = el('div'); window.ResearchDesign.research(design,{v,api,request,act,state:designForm}); parts.push(design);
+        const design = el('div'); window.ResearchDesign.research(design, { v, api, request, act, state: designForm }); marks.push(design);
       }
       const method = window.ResearchCharts.methodology(v.methodology);
-      if (method) parts.push(method);
+      if (method) marks.push(method);
       const ablation = ablationCard();
-      if (ablation) parts.push(ablation);
+      if (ablation) marks.push(ablation);
       // the charts stay where they are when nothing in them changed: their animation, hover and drag go on
-      const at = parts.indexOf(charts);
-      if (at >= 0 && charts.parentNode === root) {
-        for (const c of [...root.children]) if (c !== charts) c.remove();
-        charts.before(...parts.slice(0, at));
-        charts.after(...parts.slice(at + 1));
-      } else root.replaceChildren(...parts);
+      const page = book.page('marks'), at = marks.indexOf(charts);
+      if (at >= 0 && charts.parentNode === page) {
+        for (const c of [...page.children]) if (c !== charts) c.remove();
+        charts.before(...marks.slice(0, at));
+        charts.after(...marks.slice(at + 1));
+      } else page.replaceChildren(...marks);
+      const best = rounds.find(x => x.n === v.best)?.verdict?.[0];
+      book.set('marks', { off: !v.roadmap || !rounds.some(x => x.verdict), seal: done ? 'cheng' : null, words: best ? num(best.value) : '', ask: Boolean(loop?.querySelector('button.primary')) });
+      const first = !book.open;
+      book.natural(planning || !r ? 'plan' : done ? 'marks' : roundKey(r), { pause: !first && (signed || ended) ? 1300 : 0 });
     }
 
     let refreshSeq = 0;
@@ -823,7 +868,7 @@
     }
 
     return {
-      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); expandedCharts = new Set(); shownCharts = null; addingMachine = false; render(); await refresh(); },
+      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); turnSeals = null; book.leaves([]); book.reset(); expandedCharts = new Set(); shownCharts = null; addingMachine = false; render(); await refresh(); },
       output(chunk, live) {
         const r = v?.rounds?.[v.rounds.length - 1];
         if (!r?.run) return;

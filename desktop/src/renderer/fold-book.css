@@ -141,6 +141,37 @@
   .fold-book > .leaf::after { background: linear-gradient(90deg, rgba(0, 0, 0, .4), transparent 40%, transparent 82%, rgba(230, 210, 160, .07)); }
   .fold-book > .leaf:nth-child(even)::after { background: linear-gradient(270deg, rgba(0, 0, 0, .4), transparent 40%, transparent 82%, rgba(230, 210, 160, .07)); }
 }
+/* ---- 研究页：路线、一轮一折、成绩 ---------------------------------------------------------------------------------------------- */
+#research-page { max-width: 1240px; padding: 0 24px 16px; overflow: hidden; }
+.rs-top { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.rs-top .rs-status { justify-content: center; flex-wrap: wrap; }
+.rs-head-right { justify-self: end; }
+.rs-book .leaf-page > .card { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; padding: 18px 0 4px; }
+.rs-book .leaf-page > .leaf-head + .card { border-top: 0; padding-top: 0; }
+.leaf.is-best > .leaf-spine .leaf-words { color: var(--ok); font-weight: 600; }
+.leaf.is-best > .leaf-spine .leaf-words::after { content: '最好'; display: block; margin-top: 3px; text-align: center; font-weight: 400; }
+.rs-round.is-own { border: 0; border-radius: 0; background: none; box-shadow: none; }
+.is-own > .rs-round-head { display: grid; grid-template-columns: 1fr auto; gap: 4px 20px; padding: 0 0 18px; cursor: default; }
+.is-own .rs-round-n { grid-column: 1; font-size: var(--fs-s); }
+.is-own .rs-round-title { grid-column: 1; font: 400 calc(var(--fs-hero) - 4px)/1.4 var(--font-serif); letter-spacing: .04em; }
+.is-own .rs-round-marks { grid-column: 2; grid-row: 1 / span 2; align-self: end; justify-content: flex-end; gap: 6px 14px; font-size: var(--fs-s); }
+.is-own .rs-round-body { padding: 0; gap: 16px; }
+.is-own .rs-part { padding-left: 16px; border-left: 2px solid color-mix(in srgb, var(--gold) 45%, transparent); }
+.is-own .rs-part p { font-size: var(--fs-m); line-height: 1.75; color: var(--text); }
+.rs-plan { display: flex; flex-direction: column; gap: 16px; }
+.rs-goals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font: 400 calc(var(--fs-l) + 1px)/1.5 var(--font-serif); }
+.rs-goals b { font-size: calc(var(--fs-hero) - 2px); font-weight: 400; color: var(--accent); margin: 0 3px; font-variant-numeric: tabular-nums; }
+/* what must be reached, written as sentences you can type into: 「刹车距离 不超过 0.5 米」 */
+.rs-thresholds { gap: 4px; }
+.rs-th { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px; padding: 5px 0; font: 400 calc(var(--fs-l) + 1px)/1.6 var(--font-serif); }
+.rs-thresholds > .rs-th > :is(input, select) { field-sizing: content; width: auto; min-width: 1.6em; max-width: 100%; height: auto; padding: 1px 4px; border: 0; border-bottom: 1.5px dotted color-mix(in srgb, var(--gold) 75%, transparent); border-radius: 0; background: none; box-shadow: none; font: inherit; color: inherit; cursor: text; transition: border-color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease); }
+.rs-thresholds > .rs-th > select { appearance: none; cursor: pointer; }
+.rs-thresholds > .rs-th > :is(input, select):hover { border-bottom-color: var(--accent); background: color-mix(in srgb, var(--gold) 9%, transparent); }
+.rs-thresholds > .rs-th > :is(input, select):focus { outline: none; border-bottom: 1.5px solid var(--accent); background: color-mix(in srgb, var(--gold) 12%, transparent); }
+.rs-thresholds > .rs-th > .rs-th-num { font-size: calc(var(--fs-hero) - 2px); line-height: 1.3; color: var(--accent); font-variant-numeric: tabular-nums; }
+.is-own > .card { margin: 0 0 22px; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--gold) 55%, var(--line)); background: color-mix(in srgb, var(--gold) 5%, var(--panel)); box-shadow: none; }
+.rs-advice { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 5px; font-size: var(--fs-s); line-height: 1.7; color: var(--ink-soft); }
+.rs-th-unit { color: var(--muted); }
 @media (max-width: 1180px) {
   .fold-book { --spine: 56px; }
   .outline-bar { width: calc(100% - 72px); margin-left: 0; }
