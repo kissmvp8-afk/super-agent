@@ -102,13 +102,61 @@
       memory[key] = to;
     }
     requestAnimationFrame(() => place(false));
-    if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (box.isConnected) { delete memory[key]; place(false); } }).observe(box);
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => {
+        if (!box.isConnected) { ro.disconnect(); return; }
+        delete memory[key];
+        place(false);
+      });
+      ro.observe(box);
+    }
     return box;
   }
+  let defSeq = 0;
   function picture(parent, height, label) {
     const wrap = html('div', 'sw-scroll');
     parent.append(wrap);
     return svg(wrap, 'svg', { viewBox: '0 0 720 ' + height, class: 'sw-chart', role: 'group', 'aria-label': label });
+  }
+  function setDim(el, opacity) {
+    if (!el) return;
+    if (!calm()) el.style.transition = 'opacity 220ms ' + EASE;
+    el.style.opacity = String(opacity);
+  }
+  function modelDefs(g) {
+    const id = 'sw-' + (++defSeq);
+    const defs = svg(g, 'defs', {});
+    const spec = svg(defs, 'radialGradient', { id: id + '-spec', cx: '32%', cy: '28%', r: '70%' });
+    svg(spec, 'stop', { offset: '0%', 'stop-color': '#fff', 'stop-opacity': '.55' });
+    svg(spec, 'stop', { offset: '48%', 'stop-color': '#fff', 'stop-opacity': '.12' });
+    svg(spec, 'stop', { offset: '100%', 'stop-color': '#000', 'stop-opacity': '.16' });
+    const shadow = svg(defs, 'filter', { id: id + '-dot', x: '-45%', y: '-45%', width: '190%', height: '190%' });
+    svg(shadow, 'feDropShadow', { dx: 0, dy: 2, stdDeviation: 2.6, 'flood-color': '#000', 'flood-opacity': '.18' });
+    const glow = svg(defs, 'filter', { id: id + '-ring', x: '-30%', y: '-30%', width: '160%', height: '160%' });
+    svg(glow, 'feDropShadow', { dx: 0, dy: 1.5, stdDeviation: 3, 'flood-color': '#34c759', 'flood-opacity': '.28' });
+    const ringGrad = svg(defs, 'linearGradient', { id: id + '-arc', x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
+    svg(ringGrad, 'stop', { offset: '0%', style: 'stop-color: var(--sw-green)' });
+    svg(ringGrad, 'stop', { offset: '100%', style: 'stop-color: color-mix(in srgb, var(--sw-green) 76%, #fff)' });
+    return { spec: 'url(#' + id + '-spec)', dotShadow: 'url(#' + id + '-dot)', ringGlow: 'url(#' + id + '-ring)', arcGrad: 'url(#' + id + '-arc)' };
+  }
+  function modelsSkeleton(parent) {
+    const wrap = html('div', 'sw-scroll');
+    wrap.style.minHeight = '282px';
+    wrap.setAttribute('aria-hidden', 'true');
+    const g = svg(wrap, 'svg', { viewBox: '0 0 720 282', class: 'sw-chart' });
+    for (let n = 0; n <= 4; n++) rule(g, 69, 46 + n * 37, 436, 46 + n * 37, 'sw-rule is-faint');
+    rule(g, 506, 24, 506, 258, 'sw-rule is-faint');
+    const faint = 'fill: var(--sw-fill);';
+    [[148, 128, 16], [268, 92, 12], [358, 162, 14]].forEach(([cx, cy, r]) => {
+      svg(g, 'circle', { cx, cy, r, style: faint });
+      svg(g, 'rect', { x: cx - 22, y: cy + r + 8, width: 44, height: 6, rx: 3, style: faint });
+    });
+    svg(g, 'rect', { x: 565, y: 30, width: 96, height: 10, rx: 5, style: faint });
+    svg(g, 'circle', { cx: 613, cy: 118, r: 50, class: 'sw-ring-track' });
+    svg(g, 'rect', { x: 583, y: 110, width: 60, height: 16, rx: 8, style: faint });
+    svg(g, 'rect', { x: 571, y: 196, width: 84, height: 7, rx: 3.5, style: faint });
+    svg(g, 'rect', { x: 561, y: 224, width: 104, height: 9, rx: 4.5, style: faint });
+    parent.append(wrap);
   }
   function pick(g, name, fn, active) {
     g.setAttribute('tabindex', '0');
@@ -190,16 +238,31 @@
       edges.push(edge);
     }
     const box = info(p, '', '');
+    const nodes = [];
+    const applySpotlight = k => {
+      const related = new Set([k]);
+      for (const e of edges) {
+        const ends = e.dataset.ends.split(' ').map(Number);
+        const on = ends.includes(k);
+        e.classList.toggle('is-on', on);
+        if (on) for (const idx of ends) related.add(idx);
+        setDim(e, on ? 1 : 0.22);
+      }
+      nodes.forEach((n, idx) => setDim(n, related.has(idx) ? 1 : 0.48));
+    };
     const focus = (k, animate) => {
       state.node = k;
       choose(g, '.sw-node', n => Number(n.dataset.key) === k);
-      for (const e of edges) e.classList.toggle('is-on', e.dataset.ends.split(' ').map(Number).includes(k));
+      applySpotlight(k);
       const s = steps[k];
       setInfo(box, s.name, s.after?.length ? '依赖 ' + s.after.map(key => steps[index.get(key)]?.name || '未列出模块').join('、') : '无前置模块', animate);
     };
     steps.forEach((s, i) => {
-      node(g, 180, y(i), 365, s.name, [s.who, words[s.state]].filter(Boolean).join(' · '), 'code', palette[s.state] || 'gray',
+      const n = node(g, 180, y(i), 365, s.name, [s.who, words[s.state]].filter(Boolean).join(' · '), 'code', palette[s.state] || 'gray',
         () => focus(i, true), i === chosen, { i, key: i, state: s.state });
+      n.onpointerenter = () => applySpotlight(i);
+      n.onpointerleave = () => applySpotlight(state.node);
+      nodes.push(n);
       txt(g, 567, y(i) + 4, s.after?.length ? '依赖 ' + s.after.length + ' 个模块' : '无前置模块', 'sw-sub');
     });
     focus(chosen, false);
@@ -229,10 +292,12 @@
     txt(g, 20, 28, group, 'sw-title');
     txt(g, 700, 28, [complete + ' 已交回', running && running + ' 执行中', rows.length + (parallel ? ' 项任务' : ' 个步骤')].filter(Boolean).join('  ·  '), 'sw-sub', 'end');
     // Columns: coordinator 12–148, workers 200–500, gathering 552–708.
+    const rowWires = [];
     rows.forEach((r, i) => {
       const color = palette[status(r)] || 'gray';
-      if (parallel || !i) wire(g, 148, center, 200, y(i), color, color === 'gray', i);
-      if (parallel || i === rows.length - 1) wire(g, 500, y(i), 552, center, color === 'green' ? 'green' : 'gray', color !== 'green', i + 2);
+      const inW = (parallel || !i) ? wire(g, 148, center, 200, y(i), color, color === 'gray', i) : null;
+      const outW = (parallel || i === rows.length - 1) ? wire(g, 500, y(i), 552, center, color === 'green' ? 'green' : 'gray', color !== 'green', i + 2) : null;
+      rowWires.push([inW, outW]);
     });
     if (!parallel) {
       // Vertical links point down, independently of the left-to-right fork connectors.
@@ -246,9 +311,20 @@
     node(g, 552, center, 156, gathering, review?.status === 'completed' && right !== 'returned' ? '软件合并' : words[right] || '待汇总', 'merge',
       palette[right] || 'purple', null, false, { i: rows.length + 1 });
     const box = info(p, '', '');
+    const rowNodes = [];
+    const applySpotlight = k => {
+      if (parallel && rows.length > 1) {
+        rowWires.forEach(([inW, outW], idx) => {
+          setDim(inW, idx === k ? 1 : 0.24);
+          setDim(outW, idx === k ? 1 : 0.24);
+        });
+        rowNodes.forEach((n, idx) => setDim(n, idx === k ? 1 : 0.56));
+      }
+    };
     const focus = (k, animate) => {
       state.node = k;
       choose(g, '.sw-node[role=button]', n => Number(n.dataset.key) === k);
+      applySpotlight(k);
       const r = rows[k];
       const count = Number.isInteger(r.count) ? r.count + (review ? ' 条意见' : ' 条线索') : '';
       setInfo(box, name(r), [r.previous && who({ provider: r.previous }) + ' 未交回，已转派', r.detail !== '排队中' && r.detail, count,
@@ -257,9 +333,12 @@
     };
     rows.forEach((r, i) => {
       const s = status(r);
-      node(g, 200, y(i), 300, name(r), [words[s], whoOf(r), r.best && '优选'].filter(Boolean).join(' · '),
+      const n = node(g, 200, y(i), 300, name(r), [words[s], whoOf(r), r.best && '优选'].filter(Boolean).join(' · '),
         s === 'returned' || s === 'done' ? 'ok' : parallel ? 'worker' : 'doc', palette[s] || 'gray', () => focus(i, true), i === selected,
         { i: i + 1, key: i, state: s });
+      n.onpointerenter = () => applySpotlight(i);
+      n.onpointerleave = () => applySpotlight(state.node);
+      rowNodes.push(n);
     });
     focus(selected, false);
   }
@@ -326,32 +405,102 @@
       const pos = t => 226 + 466 * ((t - first) / (last - first));
       const bottom = 50 + slice.length * 50;
       const g = picture(draw, bottom + 14, '按开始和结束时间排列的执行轨道');
+      const rpId = 'sw-rp-' + (++defSeq);
+      const defs = svg(g, 'defs', {});
+      const sheen = svg(defs, 'linearGradient', { id: rpId + '-sheen', x1: '0%', y1: '0%', x2: '0%', y2: '100%' });
+      svg(sheen, 'stop', { offset: '0%', 'stop-color': '#fff', 'stop-opacity': '.28' });
+      svg(sheen, 'stop', { offset: '55%', 'stop-color': '#fff', 'stop-opacity': '.04' });
+      svg(sheen, 'stop', { offset: '100%', 'stop-color': '#000', 'stop-opacity': '.12' });
+      const hGlow = svg(defs, 'filter', { id: rpId + '-glow', x: '-60%', y: '-20%', width: '220%', height: '140%' });
+      svg(hGlow, 'feDropShadow', { dx: 0, dy: 1, stdDeviation: 2.2, 'flood-color': '#000', 'flood-opacity': '.18' });
       g.parentElement.scrollLeft = left;
+      const ticks = [];
       for (let i = 0; i <= 4; i++) {
         const t = first + i * (last - first) / 4;
-        rule(g, pos(t), 40, pos(t), bottom, 'sw-rule is-faint');
-        txt(g, pos(t), 26, new Date(t).toLocaleTimeString('zh-CN', { hour12: false }), 'sw-sub sw-tick', i === 4 ? 'end' : i === 0 ? 'start' : 'middle');
+        const tx = pos(t);
+        rule(g, tx, 40, tx, bottom, 'sw-rule is-faint');
+        ticks.push({ x: tx, el: txt(g, tx, 26, new Date(t).toLocaleTimeString('zh-CN', { hour12: false }), 'sw-sub sw-tick', i === 4 ? 'end' : i === 0 ? 'start' : 'middle') });
       }
       txt(g, 16, 26, '调用 ' + (offset + 1) + '–' + (offset + slice.length) + ' / ' + rows.length, 'sw-sub');
       const lanes = slice.map((r, i) => {
         const n = offset + i, y = 66 + i * 50;
         const row = svg(g, 'g', { class: 'sw-lane', style: '--i:' + i });
+        if (i % 2 === 0) svg(row, 'rect', { x: 6, y: y - 22, width: 708, height: 46, rx: 10, 'pointer-events': 'none',
+          style: 'fill: var(--sw-fill); opacity: .34;' });
         svg(row, 'rect', { x: 6, y: y - 22, width: 708, height: 46, rx: 10, class: 'sw-lane-bg' });
         txt(row, 18, y - 3, short(r.name, 12.5), 'sw-strong');
         svg(row, 'circle', { cx: 21, cy: y + 11.5, r: 2.6, class: 'sw-pip' });
         const sub = txt(row, 28, y + 15, '', 'sw-sub');
         const x = pos(r.start ?? r.end ?? r.queued), end = pos(r.end ?? (r.status !== 'working' ? r.start ?? r.queued : last));
+        const bw = Math.max(6, end - x);
         svg(row, 'rect', { x: pos(r.queued), y: y - 1, width: Math.max(2, x - pos(r.queued)), height: 2, rx: 1, class: 'sw-wait' });
-        svg(row, 'rect', { x, y: y - 7, width: Math.max(6, end - x), height: 14, rx: 7, class: 'sw-plan' });
-        const fill = svg(row, 'rect', { x, y: y - 7, width: Math.max(6, end - x), height: 14, rx: 7, class: 'sw-fill' });
-        for (const a of r.actions) svg(row, 'circle', { cx: pos(a.at), cy: y, r: 2.6, class: 'sw-call' });
+        svg(row, 'rect', { x, y: y - 7, width: bw, height: 14, rx: 7, class: 'sw-plan' });
+        const fill = svg(row, 'rect', { x, y: y - 7, width: bw, height: 14, rx: 7, class: 'sw-fill' });
+        svg(row, 'rect', { x, y: y - 7, width: bw, height: 14, rx: 7, fill: 'url(#' + rpId + '-sheen)', 'pointer-events': 'none' });
+        for (const a of r.actions) svg(row, 'circle', { cx: pos(a.at), cy: y, r: 2.8, class: 'sw-call' });
         pick(row, r.name + ' · ' + who(r), () => seek(events.findLastIndex(a => a.i === n)), false);
         return { r, n, row, sub, fill, x, end };
       });
       const head = svg(g, 'g', { class: 'sw-head' });
-      svg(head, 'line', { x1: 0, y1: 40, x2: 0, y2: bottom, class: 'sw-head-line' });
+      svg(head, 'line', { x1: 0, y1: 40, x2: 0, y2: bottom, class: 'sw-head-line', style: 'filter: url(#' + rpId + '-glow)' });
       svg(head, 'circle', { cx: 0, cy: 40, r: 4.5, class: 'sw-head-knob' });
-      return { offset, g, lanes, head, pos };
+      const headPill = svg(head, 'g', { 'pointer-events': 'none' });
+      svg(headPill, 'rect', { x: -30, y: 12, width: 60, height: 18, rx: 9,
+        style: 'fill: var(--sw-label); filter: url(#' + rpId + '-glow);' });
+      const headLabel = svg(headPill, 'text', { x: 0, y: 24.5, 'text-anchor': 'middle', class: 'sw-tick',
+        style: 'fill: var(--sw-card); font-weight: 600;' }, '');
+      const svgX = e => {
+        const rect = g.getBoundingClientRect();
+        return rect.width ? (e.clientX - rect.left) * (720 / rect.width) : 0;
+      };
+      const seekByX = sx => {
+        const t = first + Math.max(0, Math.min(1, (sx - 226) / 466)) * (last - first);
+        let best = 0, bestDist = Infinity;
+        for (let idx = 0; idx < events.length; idx++) {
+          const d = Math.abs(events[idx].at - t);
+          if (d < bestDist) { bestDist = d; best = idx; }
+        }
+        seek(best, false);
+      };
+      let dragging = false, moved = false, lastDrag = false, downX = 0;
+      g.style.touchAction = 'none';
+      g.addEventListener('pointerdown', e => {
+        const sx = svgX(e);
+        lastDrag = false;
+        if (sx < 226 || sx > 704) return;
+        dragging = true;
+        moved = false;
+        downX = sx;
+      });
+      g.addEventListener('pointermove', e => {
+        const sx = svgX(e);
+        if (!dragging) { g.style.cursor = sx >= 226 && sx <= 704 ? 'ew-resize' : ''; return; }
+        if (!moved && Math.abs(sx - downX) > 4) {
+          moved = true;
+          g.setPointerCapture?.(e.pointerId);
+          head.style.transition = 'none';
+        }
+        if (moved) seekByX(sx);
+      });
+      const stopDrag = e => {
+        if (!dragging) return;
+        const wasMoved = moved;
+        dragging = false;
+        moved = false;
+        lastDrag = wasMoved;
+        if (wasMoved) {
+          g.releasePointerCapture?.(e.pointerId);
+          if (!calm()) head.style.transition = 'transform 240ms ' + EASE;
+        } else if (!e.target.closest?.('.sw-lane')) {
+          seekByX(svgX(e));
+        }
+      };
+      g.addEventListener('pointerup', stopDrag);
+      g.addEventListener('pointercancel', stopDrag);
+      g.addEventListener('click', e => {
+        if (lastDrag) { lastDrag = false; e.stopPropagation(); }
+      }, true);
+      return { offset, g, lanes, ticks, head, headPill, headLabel, pos, isDragging: () => dragging && moved };
     }
     const box = info(draw, '', '');
     function seek(index, animate = true) {
@@ -375,13 +524,23 @@
         const final = current && current.at === r.end && current.label === words[r.status];
         const started = current && current.label !== '派发' && r.start != null;
         const s = final || (current && r.end == null && !['working', 'queued'].includes(r.status)) ? r.status : started ? 'working' : current ? 'queued' : 'todo';
-        row.setAttribute('class', 'sw-lane sw-' + (palette[s] || 'gray') + (event.i === n ? ' is-now' : ''));
-        row.setAttribute('aria-pressed', String(event.i === n));
+        const isNow = event.i === n;
+        row.setAttribute('class', 'sw-lane sw-' + (palette[s] || 'gray') + (isNow ? ' is-now' : ''));
+        row.setAttribute('aria-pressed', String(isNow));
         sub.textContent = short(who(r) + ' · ' + words[s], 15);
         const ratio = started ? Math.max(0, Math.min(1, (Math.min(view.pos(event.at), end) - x) / Math.max(1, end - x))) : 0;
         fill.style.transform = 'scaleX(' + ratio + ')';
+        fill.style.opacity = isNow ? '1' : '.86';
       }
-      view.head.style.transform = 'translateX(' + view.pos(event.at) + 'px)';
+      const hx = view.pos(event.at);
+      if (!animate || view.isDragging() || calm()) view.head.style.transition = 'none';
+      else view.head.style.transition = 'transform 240ms ' + EASE;
+      view.head.style.transform = 'translateX(' + hx + 'px)';
+      const pillShift = Math.max(256 - hx, Math.min(684 - hx, 0));
+      view.headPill.setAttribute('transform', 'translate(' + pillShift + ' 0)');
+      view.headLabel.textContent = new Date(event.at).toLocaleTimeString('zh-CN', { hour12: false });
+      const clampedPx = hx + pillShift;
+      for (const { x, el } of view.ticks) el.style.opacity = Math.abs(x - clampedPx) < 34 ? '.15' : '';
       if (!animate) for (const n of view.g.querySelectorAll('.sw-fill, .sw-head')) n.classList.add('is-still');
       else for (const n of view.g.querySelectorAll('.is-still')) n.classList.remove('is-still');
       const r = rows[event.i];
@@ -412,13 +571,39 @@
     const selected = Math.min(state.link || 0, links.length - 1);
     const gap = 80, h = Math.max(254, 70 + links.length * gap), g = picture(p, h, '论文原句到来源、实测与版本的证据链');
     ['正文论断', '引用与实测', '原始依据'].forEach((s, i) => txt(g, [20, 262, 512][i], 30, s, 'sw-caption'));
+    [229, 480].forEach(vx => {
+      const sep = rule(g, vx, 42, vx, h - 18, 'sw-rule is-faint');
+      sep.style.opacity = '.45';
+    });
     const center = (h + 36) / 2;
+    const statusTone = c.decision === 'BLOCK' ? 'red' : c.verified ? 'green' : 'gold';
     const decision = ({ BLOCK: '核查未通过', REVIEW: '需人工复核', ALLOW: c.verified ? '有核查记录' : '待确认版本' })[c.decision] || '待核查';
+    const pw = Math.max(64, decision.length * 13 + 22);
+    const badge = svg(g, 'g', { class: 'sw-' + statusTone, 'pointer-events': 'none' });
+    svg(badge, 'rect', { x: 708 - pw, y: 14, width: pw, height: 22, rx: 11,
+      style: 'fill: color-mix(in srgb, var(--tone) 14%, transparent); stroke: color-mix(in srgb, var(--tone) 38%, transparent); stroke-width: 1;' });
+    svg(badge, 'circle', { cx: 708 - pw + 11, cy: 25, r: 3, style: 'fill: var(--tone);' });
+    svg(badge, 'text', { x: 708 - pw + 19, y: 28.5, class: 'sw-tick',
+      style: 'fill: var(--ink); font-weight: 600;' }, decision);
     const y = i => center + (i - (links.length - 1) / 2) * gap;
     const box = html('div', 'sw-info');
+    const chains = [];
+    const applySpotlight = k => {
+      chains.forEach(([w1, w2, n1, n2], idx) => {
+        const on = idx === k;
+        if (links.length > 1) {
+          [w1, w2, n1, n2].forEach(el => setDim(el, on ? 1 : 0.28));
+        }
+        for (const w of [w1, w2]) {
+          const path = w?.querySelector('path');
+          if (path) path.style.strokeWidth = on ? '2.2' : '1.4';
+        }
+      });
+    };
     const focus = (k, animate) => {
       state.link = k;
       choose(g, '.sw-node[role=button]', n => Number(n.dataset.key) === k);
+      applySpotlight(k);
       const v = links[k];
       box.replaceChildren();
       setInfo(box, v.id + ' · ' + v.type, [v.title, v.excerpt, v.version].filter(Boolean).join(' ｜ '), animate);
@@ -427,15 +612,21 @@
     };
     links.forEach((v, i) => {
       const ref = v.id.startsWith('S'), tone = v.missing ? 'red' : ref ? 'blue' : 'green';
-      wire(g, 200, center, 258, y(i), tone === 'blue' ? 'blue-still' : tone, v.missing, i);
-      wire(g, 452, y(i), 508, y(i), tone === 'blue' ? 'blue-still' : tone, v.missing || (!ref && !v.version), i + 1);
-      node(g, 258, y(i), 194, v.id + ' · ' + v.type, v.title, ref ? 'doc' : 'lab', tone, () => focus(i, true), selected === i, { i: i + 1, key: i });
+      const w1 = wire(g, 200, center, 258, y(i), tone === 'blue' ? 'blue-still' : tone, v.missing, i);
+      const w2 = wire(g, 452, y(i), 508, y(i), tone === 'blue' ? 'blue-still' : tone, v.missing || (!ref && !v.version), i + 1);
+      const n1 = node(g, 258, y(i), 194, v.id + ' · ' + v.type, v.title, ref ? 'doc' : 'lab', tone, () => focus(i, true), selected === i, { i: i + 1, key: i });
       const tail = ref ? v.excerpt || '缺少核对引文' : v.version || '未记录版本';
-      node(g, 508, y(i), 200, ref ? '核对引文' : '版本或记录编号', tail, ref ? 'claims' : 'code',
+      const n2 = node(g, 508, y(i), 200, ref ? '核对引文' : '版本或记录编号', tail, ref ? 'claims' : 'code',
         !v.version && !ref ? 'gray' : tone, () => focus(i, true), selected === i, { i: i + 2, key: i });
+      for (const n of [n1, n2]) {
+        n.onpointerenter = () => applySpotlight(i);
+        n.onpointerleave = () => applySpotlight(state.link);
+      }
+      chains.push([w1, w2, n1, n2]);
     });
-    node(g, 12, center, 188, c.chapter, decision, 'doc', c.decision === 'BLOCK' ? 'red' : c.verified ? 'green' : 'gold', null, false, { i: 0 });
-    const quote = html('blockquote', 'sw-quote sw-' + (c.decision === 'BLOCK' ? 'red' : c.verified ? 'green' : 'gold'));
+    node(g, 12, center, 188, c.chapter, decision, 'doc', statusTone, null, false, { i: 0 });
+    const quote = html('blockquote', 'sw-quote sw-' + statusTone);
+    quote.style.borderLeft = '3px solid var(--tone)';
     quote.append(html('b', '', decision), html('span', '', c.text + (c.reason ? ' · ' + c.reason : '')));
     p.append(quote, box);
     focus(selected, false);
@@ -460,10 +651,20 @@
     }
     if (!report && !state.error) {
       controls.append(html('span', 'sw-note sw-loading', '正在读取本机统计…'));
+      modelsSkeleton(p);
       void action('view');
       return;
     }
-    if (state.error) info(p, '读取或交换未完成', state.error).append(button('重新读取', () => action('view'), null, 'sw-button sw-link'));
+    if (state.error) {
+      const retry = button(state.loading ? '读取中…' : '重新读取', () => {
+        if (state.loading) return;
+        retry.disabled = true;
+        retry.textContent = '读取中…';
+        void action('view');
+      }, null, 'sw-button sw-link');
+      retry.disabled = !!state.loading;
+      info(p, '读取或交换未完成', state.error).append(retry);
+    }
     if (!report) return;
     const source = state.peers ? report.others : report.mine;
     const kind = state.kind || source[0]?.kind || 'research';
@@ -475,36 +676,99 @@
     const i = Math.min(state.model || 0, rows.length - 1), current = rows[i];
     const keyOf = r => r.provider + '|' + r.model;
     const g = picture(p, 282, '横轴为平均调用时间，纵轴为用户满意率，圆面积反映评价数');
+    const defs = modelDefs(g);
     const max = Math.max(10, ...rows.map(r => Math.ceil(r.ms / (r.runs || 1) / 10000) * 10));
     const maxVotes = Math.max(1, ...rows.map(r => r.votes));
     const px = r => r.runs ? 69 + 367 * r.ms / r.runs / 1000 / max : 470;
     const py = r => r.votes ? 46 + 148 * (1 - r.positive / r.votes) : 226;
     const AXIS_TOP = 236;   // baseline of the lowest label that still clears the tick numbers drawn at y 250
+    // Spread bubbles that fall on the same or very close coordinate so dots and labels do not stack.
+    const pos = rows.map(r => ({ x: px(r), y: py(r) }));
+    const buckets = new Map();
+    pos.forEach((pt, j) => {
+      const bkey = Math.round(pt.x / 18) + ',' + Math.round(pt.y / 18);
+      if (!buckets.has(bkey)) buckets.set(bkey, []);
+      buckets.get(bkey).push(j);
+    });
+    for (const group of buckets.values()) {
+      if (group.length < 2) continue;
+      group.forEach((j, k) => {
+        const pt = pos[j];
+        if (pt.y >= 200) {
+          // Near the bottom axis, stagger upward so labels do not collide on flip.
+          const dy = k === 0 ? 0 : k === 1 ? -22 : -64 - (k - 2) * 32;
+          pt.y = Math.max(46, pt.y + dy);
+        } else if (pt.x > 420) {
+          // Right-edge column stays inside the divider; stagger vertically.
+          const mid = (group.length - 1) / 2;
+          pt.y = Math.min(226, Math.max(46, pt.y + (k - mid) * 32));
+        } else {
+          const mid = (group.length - 1) / 2;
+          const dx = (k - mid) * 24;
+          const dy = (k % 2 ? -1 : 1) * Math.min(16, Math.abs(k - mid) * 14);
+          pt.x = Math.min(488, Math.max(69, pt.x + dx));
+          pt.y = Math.min(226, Math.max(46, pt.y + dy));
+        }
+      });
+    }
+    const curPos = current ? pos[i] : null;
+    const hideY = yy => curPos && current.votes && Math.abs(yy - curPos.y) < 14;
+    const hideX = xx => curPos && current.runs && Math.abs(xx - curPos.x) < 24;
+    const yTicks = [], xTicks = [];
     txt(g, 18, 24, '满意率', 'sw-title');
     txt(g, 436, 270, '平均调用耗时（秒）', 'sw-sub', 'end');
     for (let n = 0; n <= 4; n++) {
       const yy = 46 + n * 37, x = 69 + 367 * n / 4;
       rule(g, 69, yy, 436, yy, 'sw-rule is-faint');
-      txt(g, 56, yy + 4, (100 - n * 25) + '%', 'sw-sub sw-tick', 'end');
-      txt(g, x, 250, String(max * n / 4), 'sw-sub sw-tick', 'middle');
+      const ty = txt(g, 56, yy + 4, (100 - n * 25) + '%', 'sw-sub sw-tick', 'end');
+      if (hideY(yy)) ty.style.opacity = '.15';
+      yTicks.push({ v: yy, el: ty });
+      const tx = txt(g, x, 250, String(max * n / 4), 'sw-sub sw-tick', 'middle');
+      if (hideX(x)) tx.style.opacity = '.15';
+      xTicks.push({ v: x, el: tx });
     }
-    txt(g, 56, 230, '未评', 'sw-sub sw-tick', 'end');
-    txt(g, 470, 250, '未知', 'sw-sub sw-tick', 'middle');
+    const unrated = txt(g, 56, 230, '未评', 'sw-sub sw-tick', 'end');
+    if (hideY(226)) unrated.style.opacity = '.15';
+    yTicks.push({ v: 226, el: unrated });
+    const unknown = txt(g, 470, 250, '未知', 'sw-sub sw-tick', 'middle');
+    if (hideX(470)) unknown.style.opacity = '.15';
+    xTicks.push({ v: 470, el: unknown });
     rule(g, 506, 24, 506, 258, 'sw-rule is-faint');
     // Arriving at this view sweeps the ring from zero and lets the bubbles land; a later change moves them from where they were.
     const arriving = p.classList.contains('sw-enter');
     const before = arriving ? {} : state.dots || {};
     const prior = arriving ? 0 : state.ring;
+    const guide = current ? svg(g, 'path', { d: 'M69 ' + pos[i].y + 'H' + pos[i].x + 'V236', class: 'sw-guide' }) : null;
+    const makePill = () => {
+      const grp = svg(g, 'g', { 'pointer-events': 'none', style: 'display: none;' });
+      if (!calm()) grp.style.transition = 'opacity 180ms ' + EASE;
+      const rect = svg(grp, 'rect', { y: -8.5, height: 17, rx: 8.5, style: 'fill: var(--sw-label); opacity: .9;' });
+      const label = svg(grp, 'text', { x: 0, y: 3.5, 'text-anchor': 'middle', class: 'sw-tick',
+        style: 'fill: var(--sw-card); font-weight: 600;' }, '');
+      return { grp, rect, label };
+    };
+    const updatePill = (pl, cx, cy, text) => {
+      if (!text) { pl.grp.style.display = 'none'; return; }
+      const w = Math.max(30, text.length * 6.8 + 10);
+      pl.rect.setAttribute('x', String(-w / 2));
+      pl.rect.setAttribute('width', String(w));
+      pl.label.textContent = text;
+      pl.grp.setAttribute('transform', 'translate(' + cx + ' ' + cy + ')');
+      pl.grp.style.display = '';
+    };
+    const yPill = current ? makePill() : null;
+    const xPill = current ? makePill() : null;
     if (current) {
-      const x = px(current), y = py(current);
-      svg(g, 'path', { d: 'M69 ' + y + 'H' + x + 'V236', class: 'sw-guide' });
+      if (current.votes) updatePill(yPill, 42, pos[i].y, Math.round(100 * current.positive / current.votes) + '%');
+      if (current.runs) updatePill(xPill, pos[i].x, 246, (current.ms / current.runs / 1000).toFixed(1) + 's');
       txt(g, 613, 40, short(who(current), 14), 'sw-strong sw-big-name', 'middle');
       const ratio = current.checks ? current.passed / current.checks : null;
       svg(g, 'circle', { cx: 613, cy: 118, r: 50, class: 'sw-ring-track' });
       const value = txt(g, 613, 124, ratio == null ? '暂无' : Math.round(100 * ratio) + '%', 'sw-value', 'middle');
       if (ratio != null) {
         const arc = svg(g, 'circle', { cx: 613, cy: 118, r: 50, pathLength: 100, class: 'sw-ring', transform: 'rotate(-90 613 118)',
-          'stroke-dasharray': '100 100', 'stroke-dashoffset': String(100 - 100 * ratio) });
+          'stroke-dasharray': '100 100', 'stroke-dashoffset': String(100 - 100 * ratio),
+          style: 'stroke: ' + defs.arcGrad + '; filter: ' + defs.ringGlow });
         const from = prior == null ? 0 : prior;
         if (from !== ratio) {
           play(arc, [{ strokeDashoffset: 100 - 100 * from }, { strokeDashoffset: 100 - 100 * ratio }], { duration: 640, easing: EASE, fill: 'none' });
@@ -528,19 +792,51 @@
     const pickModel = j => { state.model = j; redraw(); };
     const after = {};
     const layer = svg(g, 'g', {});
+    const labelLayer = svg(g, 'g', { 'pointer-events': 'none' });
+    const dotRefs = [];
+    const preview = target => {
+      if (!current || !rows[target]) return;
+      const r = rows[target], pt = pos[target];
+      guide.setAttribute('d', 'M69 ' + pt.y + 'H' + pt.x + 'V236');
+      updatePill(yPill, 42, pt.y, r.votes ? Math.round(100 * r.positive / r.votes) + '%' : '');
+      updatePill(xPill, pt.x, 246, r.runs ? (r.ms / r.runs / 1000).toFixed(1) + 's' : '');
+      for (const t of yTicks) t.el.style.opacity = r.votes && Math.abs(t.v - pt.y) < 14 ? '.15' : '';
+      for (const t of xTicks) t.el.style.opacity = r.runs && Math.abs(t.v - pt.x) < 24 ? '.15' : '';
+      for (const ref of dotRefs) {
+        const on = ref.j === target;
+        ref.ring.style.opacity = on ? '1' : '0';
+        ref.ring.style.fill = on ? 'color-mix(in srgb, var(--tone) 14%, transparent)' : '';
+        ref.ring.style.transform = on && !calm() ? 'scale(1.06)' : '';
+        ref.fill.style.opacity = on ? '1' : '.86';
+        ref.lbl.style.fill = on ? 'var(--sw-label)' : '';
+        ref.lbl.style.fontWeight = on ? '600' : '';
+      }
+    };
     const order = rows.map((r, j) => j).sort((a, b) => (a === i) - (b === i));
     for (const j of order) {
       const r = rows[j], key = keyOf(r), color = dotColors[j % dotColors.length];
-      const x = px(r), y = py(r), size = 9 + 11 * Math.sqrt(r.votes / maxVotes);
+      const { x, y } = pos[j], size = 9 + 11 * Math.sqrt(r.votes / maxVotes);
+      const active = i === j;
       const dot = svg(layer, 'g', { class: 'sw-dot sw-' + color, style: 'transform: translate(' + x + 'px, ' + y + 'px)' });
       dot.dataset.key = key;
-      const ring = svg(dot, 'circle', { r: size + 5, class: 'sw-dot-ring' });
-      svg(dot, 'circle', { r: size, class: 'sw-dot-fill' });
+      const ring = svg(dot, 'circle', { r: size + 5, class: 'sw-dot-ring',
+        style: active ? 'opacity: 1; fill: color-mix(in srgb, var(--tone) 14%, transparent)' : '' });
+      if (!calm()) ring.style.transition = 'opacity 180ms ' + EASE + ', transform 220ms ' + SPRING;
+      const fill = svg(dot, 'circle', { r: size, class: 'sw-dot-fill', style: 'filter: ' + defs.dotShadow + (active ? '; opacity: 1' : '; opacity: .86') });
+      svg(dot, 'circle', { r: size, fill: defs.spec, 'pointer-events': 'none' });
       // The name sits under its bubble, so neighbours on one row never write over each other. Near the axis (the 未评 row, a
       // low score) it goes above instead: at 1280 wide 「ChatGPT（Codex）…」 sat on the 2.5 tick (17th run). Ticks start at y 240.
       const below = y + size + 15 <= AXIS_TOP;
-      txt(dot, 0, below ? size + 15 : -size - 7, short(who(r), 10), 'sw-dot-label', 'middle');
-      pick(dot, who(r), () => pickModel(j), i === j);
+      const nearRight = x > 420;
+      const lx = nearRight ? -size - 4 : 0;
+      const ly = below ? size + 15 : -size - 7;
+      const lbl = txt(labelLayer, x + lx, y + ly, short(who(r), 10), 'sw-dot-label', nearRight ? 'end' : 'middle');
+      lbl.setAttribute('style', 'paint-order: stroke; stroke: var(--sw-bg); stroke-width: 3px; stroke-linejoin: round;' +
+        (active ? ' fill: var(--sw-label); font-weight: 600;' : ''));
+      dotRefs.push({ j, ring, fill, lbl });
+      dot.onpointerenter = () => preview(j);
+      dot.onpointerleave = () => preview(i);
+      pick(dot, who(r), () => pickModel(j), active);
       after[key] = { x, y };
       const was = before[key];
       if (was && (was.x !== x || was.y !== y))

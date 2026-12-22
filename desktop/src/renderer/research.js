@@ -15,7 +15,7 @@
   function button(text, cls, onClick) { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; }
 
   function mount(host, { api, nameOf = id => id, onBack = () => {} }) {
-    let request = null, item = null, v = null, error = '', openRounds = new Set(), logOpen = false, draft = null, addingMachine = false, busy = false;
+    let request = null, item = null, v = null, error = '', openRounds = new Set(), expandedCharts = new Set(), logOpen = false, draft = null, addingMachine = false, busy = false;
     const root = el('div', 'rs');
     host.append(root);
 
@@ -662,6 +662,56 @@
       return card;
     }
 
+    function kpiStrip() {
+      const ths = v.roadmap?.thresholds || [];
+      if (!ths.length) return null;
+      const strip = el('section', 'rs-kpi-strip');
+      strip.setAttribute('aria-label', '核心实验指标总览');
+      const doneRounds = (v.rounds || []).filter(rd => rd.metrics || rd.verdict);
+      const firstRound = doneRounds[0];
+      const bestRound = (v.rounds || []).find(rd => rd.n === v.best) || doneRounds[doneRounds.length - 1];
+      for (const t of ths.slice(0, 4)) {
+        const vals = doneRounds.map(rd => {
+          const hit = rd.verdict?.find(x => x.key === t.key || x.label === t.label);
+          if (hit && typeof hit.value === 'number') return { n: rd.n, val: hit.value, pass: Boolean(hit.pass) };
+          if (rd.metrics && typeof rd.metrics[t.key] === 'number') {
+            const val = rd.metrics[t.key];
+            return { n: rd.n, val, pass: t.op === '<=' ? val <= Number(t.target) : val >= Number(t.target) };
+          }
+          return null;
+        }).filter(Boolean);
+        const cur = vals.find(x => x.n === bestRound?.n) || vals[vals.length - 1];
+        const base = vals.find(x => x.n === firstRound?.n) || vals[0];
+        const targetNum = Number(t.target);
+        const card = el('article', 'rs-kpi' + (cur?.pass ? ' is-pass' : ''));
+        const head = el('div', 'rs-kpi-head');
+        head.append(el('span', 'rs-kpi-label', t.label || t.key), el('span', '', cur?.pass ? '✓ 达标' : '目标 ' + op(t.op) + ' ' + num(targetNum)));
+        const valRow = el('div', 'rs-kpi-val', cur ? num(cur.val) + (t.unit ? ' ' + t.unit : '') : '—');
+        const meta = el('div', 'rs-kpi-meta');
+        if (cur && base && cur.n !== base.n && Number.isFinite(cur.val) && Number.isFinite(base.val)) {
+          const diff = cur.val - base.val;
+          const good = t.op === '<=' ? diff < 0 : diff > 0;
+          const cls = Math.abs(diff) < 1e-9 ? 'is-flat' : good ? 'is-good' : 'is-warn';
+          const sign = diff > 0 ? '+' : '';
+          const arrow = diff > 0 ? ' ↑' : diff < 0 ? ' ↓' : '';
+          meta.append(el('span', 'rs-kpi-delta ' + cls, 'Δ ' + sign + num(diff) + arrow), el('span', '', '较第 ' + base.n + ' 轮'));
+        } else {
+          meta.append(el('span', 'rs-kpi-delta is-flat', cur ? '第 ' + cur.n + ' 轮' : '待测量'), el('span', '', doneRounds.length ? '共 ' + doneRounds.length + ' 轮' : ''));
+        }
+        const bar = el('div', 'rs-kpi-bar');
+        const fill = el('div', 'rs-kpi-fill');
+        let pct = 0;
+        if (cur && Number.isFinite(targetNum) && targetNum !== 0) {
+          pct = cur.pass ? 100 : t.op === '<=' ? Math.max(8, Math.min(96, (targetNum / Math.max(cur.val, 1e-9)) * 100)) : Math.max(8, Math.min(96, (cur.val / targetNum) * 100));
+        } else if (cur?.pass) pct = 100;
+        fill.style.width = Math.round(pct) + '%';
+        bar.append(fill);
+        card.append(head, valRow, meta, bar);
+        strip.append(card);
+      }
+      return strip;
+    }
+
     function render() {
       if (!v) { root.replaceChildren(el('p', 'muted', '正在读取……')); return; }
       const parts = [];
@@ -673,6 +723,8 @@
       const echo = el('div', 'card request-echo');
       echo.append(el('div', 'tag', '你的目标'), el('div', 'text', item ? item.text : v.goal));
       parts.push(head, echo, status());
+      const kpis = v.roadmap && kpiStrip();
+      if (kpis) parts.push(kpis);
       if (error) parts.push(el('div', 'error', error));
       if (v.envelopeActive && v.budgetEnvelope) {
         const env = v.budgetEnvelope;
@@ -694,7 +746,25 @@
       });
       if (loop) parts.push(loop);
       const charts = v.roadmap && window.ResearchCharts.panel(v.roadmap.thresholds, v.rounds, v.cycles, v.curveLabels);
-      if (charts) parts.push(charts);
+      if (charts) {
+        charts.querySelectorAll('.rs-chart').forEach((card, idx) => {
+          const title = card.querySelector('.rs-chart-title');
+          if (!title) return;
+          const wide = expandedCharts.has(idx);
+          if (wide) card.classList.add('is-wide');
+          const toggle = button(wide ? '恢复双列' : '全宽聚焦', 'rs-chart-focus', () => {
+            const nextWide = !expandedCharts.has(idx);
+            if (nextWide) expandedCharts.add(idx);
+            else expandedCharts.delete(idx);
+            card.classList.toggle('is-wide', nextWide);
+            toggle.textContent = nextWide ? '恢复双列' : '全宽聚焦';
+            toggle.setAttribute('aria-pressed', String(nextWide));
+          });
+          toggle.setAttribute('aria-pressed', String(wide));
+          title.append(toggle);
+        });
+        parts.push(charts);
+      }
       if (v.rounds.length) {
         const list = el('section', 'rs-rounds');
         for (const round of [...v.rounds].reverse()) list.append(roundCard(round));

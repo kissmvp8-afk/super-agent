@@ -1,92 +1,764 @@
 // Identical read-only plots on the desktop and the paired phone.
+// Rebuilt with a Fritsch-Carlson monotone cubic spline streaming engine:
+// real path-length rAF growth, live glowing tip, live numeric ticker, EMA smoothing,
+// linear/log Y axis, brush-to-zoom, replay, rich crosshair with deltas, and legend spotlight.
 (() => {
   const SVG = 'http://www.w3.org/2000/svg';
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const svg = (tag, attrs = {}) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
-  const num = n => (typeof n !== 'number' ? '—' : Math.abs(n) >= 1000 ? String(Math.round(n)) : String(Number(n.toPrecision(4))));
+  const num = n => (typeof n !== 'number' || !Number.isFinite(n) ? '—' : Math.abs(n) >= 1000 ? String(Math.round(n)) : String(Number(n.toPrecision(4))));
+  const fmtSigned = n => (typeof n !== 'number' || !Number.isFinite(n) ? '—' : (n > 0 ? '+' : '') + num(n));
   const op = o => (o === '<=' ? '≤' : '≥');
-  // One threshold across the rounds: a dot per round (filled when it passed), a line through them, the threshold as a dashed line.
-  function thresholdChart(t, rounds, cycles = []) {
-    const pts = rounds.filter(r => r.verdict).map(r => ({ n: r.n, title: r.title, v: (r.verdict.find(x => x.key === t.key) || {}).value }))
-      .filter(p => typeof p.v === 'number');
-    const box = el('figure', 'rs-chart');
-    const cap = el('figcaption', 'rs-chart-title');
-    cap.append(el('b', '', t.label), el('span', 'muted', '　门槛 ' + op(t.op) + ' ' + num(t.target) + (t.unit ? ' ' + t.unit : '')));
-    box.append(cap);
-    if (!pts.length) { box.append(el('p', 'muted rs-chart-empty', '还没有数据')); return box; }
-    const W = 300, H = 120, L = 34, R = 10, T = 10, B = 22;
-    const vals = [...pts.map(p => p.v), t.target];
-    let lo = Math.min(...vals), hi = Math.max(...vals);
-    if (lo === hi) { lo -= 1; hi += 1; }
-    const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
-    const n0 = pts[0].n, n1 = Math.max(pts[pts.length - 1].n, n0 + 1);
-    const x = n => L + (n - n0) / (n1 - n0) * (W - L - R);
-    const y = v => T + (hi - v) / (hi - lo) * (H - T - B);
-    const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rs-svg', role: 'img', 'aria-label': t.label + ' 每一轮的数值' });
-    s.append(svg('line', { x1: L, x2: W - R, y1: H - B, y2: H - B, class: 'rs-axis' }));
-    for (const v of [lo + pad, hi - pad]) {
-      const lab = svg('text', { x: L - 4, y: y(v) + 3, class: 'rs-tick', 'text-anchor': 'end' }); lab.textContent = num(v); s.append(lab);
+
+  let gradSeq = 0;
+  let clipSeq = 0;
+  const MAX_STREAM_CACHE = 48;
+  const streamCache = new Map();
+  const isReducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+
+  function rememberStream(key, value) {
+    if (streamCache.has(key)) streamCache.delete(key);
+    else if (streamCache.size >= MAX_STREAM_CACHE) streamCache.delete(streamCache.keys().next().value);
+    streamCache.set(key, value);
+  }
+  function samePrefixPairs(prev, next) {
+    if (!prev || next.length <= prev.length) return false;
+    for (let i = 0; i < prev.length; i++) {
+      if (prev[i][0] !== next[i][0] || prev[i][1] !== next[i][1]) return false;
     }
-    s.append(svg('line', { x1: L, x2: W - R, y1: y(t.target), y2: y(t.target), class: 'rs-target' }));
-    // 大循环的分界：每个大循环从它的第一轮前开始，竖一条细线，标上「第 n 个」
-    for (const c of (cycles || []).filter(c => c.n > 0 && Array.isArray(c.rounds) && c.rounds.length)) {
-      const first = Math.min(...c.rounds);
-      if (first <= n0 || first > n1) continue;
-      const cx = x(first - 0.5);
-      s.append(svg('line', { x1: cx, x2: cx, y1: T, y2: H - B, class: 'rs-cycle-cut' }));
-      const lab = svg('text', { x: cx + 3, y: T + 8, class: 'rs-tick rs-cycle-n' }); lab.textContent = '第 ' + c.n + ' 个'; s.append(lab);
+    return true;
+  }
+
+  // Fritsch-Carlson monotone cubic interpolation: silky curves with zero overshoot.
+  function monotonePath(coords) {
+    if (!coords || !coords.length) return '';
+    if (coords.length === 1) return `M${coords[0][0].toFixed(2)} ${coords[0][1].toFixed(2)}`;
+    // Deduplicate strictly equal X positions keeping the last sample
+    const pts = [];
+    for (const p of coords) {
+      if (pts.length && Math.abs(p[0] - pts[pts.length - 1][0]) < 1e-4) pts[pts.length - 1] = p;
+      else pts.push(p);
     }
-    if (pts.length > 1) {
-      const polyPts = pts.map(p => x(p.n) + ',' + y(p.v)).join(' ');
-      const areaPts = `${x(pts[0].n)},${H - B} ${polyPts} ${x(pts[pts.length - 1].n)},${H - B}`;
-      s.append(svg('polygon', { points: areaPts, class: 'rs-area', fill: 'var(--rs-s1)' }));
-      s.append(svg('polyline', { points: polyPts, class: 'rs-line' }));
+    const n = pts.length;
+    if (n === 1) return `M${pts[0][0].toFixed(2)} ${pts[0][1].toFixed(2)}`;
+    if (n === 2) return `M${pts[0][0].toFixed(2)} ${pts[0][1].toFixed(2)} L${pts[1][0].toFixed(2)} ${pts[1][1].toFixed(2)}`;
+    const dx = new Array(n - 1), d = new Array(n - 1);
+    for (let i = 0; i < n - 1; i++) {
+      dx[i] = pts[i + 1][0] - pts[i][0];
+      d[i] = (pts[i + 1][1] - pts[i][1]) / dx[i];
     }
-    for (const p of pts) {
-      const pass = t.op === '<=' ? p.v <= t.target : p.v >= t.target;
-      const g = svg('g', { class: 'rs-pt' });
-      g.append(svg('circle', { cx: x(p.n), cy: y(p.v), r: 12, class: 'rs-hit' }), svg('circle', { cx: x(p.n), cy: y(p.v), r: 4.5, class: pass ? 'rs-dot pass' : 'rs-dot' }));
-      const tip = svg('title'); tip.textContent = '第 ' + p.n + ' 轮「' + p.title + '」：' + num(p.v) + (t.unit ? ' ' + t.unit : '') + (pass ? '，过了' : '，没过');
-      g.append(tip);
-      const lab = svg('text', { x: x(p.n), y: H - 6, class: 'rs-tick', 'text-anchor': 'middle' }); lab.textContent = String(p.n);
-      s.append(g, lab);
+    const m = new Array(n);
+    m[0] = d[0];
+    m[n - 1] = d[n - 2];
+    for (let i = 1; i < n - 1; i++) {
+      if (d[i - 1] * d[i] <= 0) m[i] = 0;
+      else {
+        const w1 = 2 * dx[i] + dx[i - 1], w2 = dx[i] + 2 * dx[i - 1];
+        m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+      }
     }
-    const last = pts[pts.length - 1];   // the latest value, labelled directly
-    const lv = svg('text', { x: Math.min(x(last.n) + 7, W - R), y: y(last.v) - 7, class: 'rs-value', 'text-anchor': x(last.n) > W - 50 ? 'end' : 'start' });
-    lv.textContent = num(last.v);
-    s.append(lv);
-    box.append(s);
+    // Enforce monotonicity
+    for (let i = 0; i < n - 1; i++) {
+      if (Math.abs(d[i]) < 1e-12) { m[i] = 0; m[i + 1] = 0; continue; }
+      const a = m[i] / d[i], b = m[i + 1] / d[i];
+      const s = a * a + b * b;
+      if (s > 9) {
+        const tau = 3 / Math.sqrt(s);
+        m[i] = tau * a * d[i];
+        m[i + 1] = tau * b * d[i];
+      }
+    }
+    let out = `M${pts[0][0].toFixed(2)} ${pts[0][1].toFixed(2)}`;
+    for (let i = 0; i < n - 1; i++) {
+      const h = dx[i] / 3;
+      const c1x = pts[i][0] + h, c1y = pts[i][1] + m[i] * h;
+      const c2x = pts[i + 1][0] - h, c2y = pts[i + 1][1] - m[i + 1] * h;
+      out += ` C${c1x.toFixed(2)} ${c1y.toFixed(2)}, ${c2x.toFixed(2)} ${c2y.toFixed(2)}, ${pts[i + 1][0].toFixed(2)} ${pts[i + 1][1].toFixed(2)}`;
+    }
+    return out;
+  }
+
+  function areaPathFromSpline(d, coords, baseY) {
+    if (!d || !coords.length) return '';
+    const first = coords[0], last = coords[coords.length - 1];
+    return `${d} L${last[0].toFixed(2)} ${baseY.toFixed(2)} L${first[0].toFixed(2)} ${baseY.toFixed(2)} Z`;
+  }
+
+  function smoothEMA(pts, alpha) {
+    if (!alpha || alpha <= 0 || pts.length < 2) return pts;
+    const out = [[pts[0][0], pts[0][1]]];
+    let acc = pts[0][1];
+    for (let i = 1; i < pts.length; i++) {
+      acc = (1 - alpha) * pts[i][1] + alpha * acc;
+      out.push([pts[i][0], acc]);
+    }
+    return out;
+  }
+
+  function areaGradient(parent, colorVar, peak = 0.24) {
+    const id = 'rs-grad-' + (++gradSeq);
+    const defs = svg('defs');
+    const grad = svg('linearGradient', { id, x1: '0', y1: '0', x2: '0', y2: '1' });
+    grad.append(
+      svg('stop', { offset: '0%', 'stop-color': colorVar, 'stop-opacity': String(peak) }),
+      svg('stop', { offset: '70%', 'stop-color': colorVar, 'stop-opacity': String(peak * 0.25) }),
+      svg('stop', { offset: '100%', 'stop-color': colorVar, 'stop-opacity': '0' }),
+    );
+    defs.append(grad);
+    parent.append(defs);
+    return 'url(#' + id + ')';
+  }
+
+  function dynamicClip(parent, L, H) {
+    const id = 'rs-clip-' + (++clipSeq);
+    const defs = svg('defs');
+    const cp = svg('clipPath', { id });
+    const rect = svg('rect', { x: L, y: 0, width: 0, height: H });
+    cp.append(rect);
+    defs.append(cp);
+    parent.append(defs);
+    return { url: 'url(#' + id + ')', rect };
+  }
+
+  function pointerX(s, e, W) {
+    const rect = s.getBoundingClientRect();
+    if (!rect.width) return null;
+    return Math.max(0, Math.min(W, ((e.clientX - rect.left) / rect.width) * W));
+  }
+  function placeTip(tip, svgX, W) {
+    const pct = (svgX / W) * 100;
+    const flip = pct > 56;
+    tip.classList.toggle('is-left', flip);
+    tip.style.left = flip ? `calc(${pct.toFixed(2)}% - 10px)` : `calc(${pct.toFixed(2)}% + 10px)`;
+    tip.classList.add('on');
+  }
+
+  function makeLiveTip(slot) {
+    const g = svg('g', { class: 'rs-live-tip' });
+    const halo = svg('circle', { cx: 0, cy: 0, r: 9.5, class: 'rs-live-halo ' + slot });
+    const ring = svg('circle', { cx: 0, cy: 0, r: 5.8, class: 'rs-live-ring ' + slot });
+    const core = svg('circle', { cx: 0, cy: 0, r: 3.3, class: 'rs-live-core ' + slot });
+    g.append(halo, ring, core);
+    return { g, halo, ring, core };
+  }
+
+  function updateReadout(node, val, delta, unit = '', lowerBetter = false) {
+    const valEl = node.querySelector('.rs-live-val');
+    const dEl = node.querySelector('.rs-live-delta');
+    if (valEl) valEl.textContent = num(val) + (unit ? ' ' + unit : '');
+    if (dEl) {
+      if (typeof delta !== 'number' || !Number.isFinite(delta) || Math.abs(delta) < 1e-12) {
+        dEl.hidden = true;
+      } else {
+        dEl.hidden = false;
+        const up = delta > 0;
+        const good = lowerBetter ? !up : up;
+        dEl.className = 'rs-live-delta ' + (good ? 'is-good' : 'is-bad');
+        dEl.textContent = fmtSigned(delta) + (up ? ' ↑' : ' ↓');
+      }
+    }
+  }
+
+  function createReadout() {
+    const box = el('div', 'rs-live-readout');
+    const val = el('span', 'rs-live-val', '—');
+    const d = el('span', 'rs-live-delta', '');
+    d.hidden = true;
+    box.append(val, d);
     return box;
   }
 
-  // One curve (reward...) of the last few rounds over each other: at most four rounds, a fixed colour per round slot.
-  // label: the curve's readable name from the computer (metric-names.js curveLabels), else its key
-  function curveChart(name, rounds, label) {
-    const series = rounds.filter(r => r.data && r.data.curves && r.data.curves[name]?.length).slice(-4).map((r, i) => ({ r, i, pts: r.data.curves[name] }));
-    if (!series.length) return null;
-    const box = el('figure', 'rs-chart rs-curve');
-    const title = typeof label === 'string' && label.trim() ? label.trim() : name;
-    box.append(el('figcaption', 'rs-chart-title', title));
-    const W = 300, H = 140, L = 34, R = 10, T = 10, B = 22;
-    const xs = series.flatMap(s => s.pts.map(p => p[0])), ys = series.flatMap(s => s.pts.map(p => p[1]));
-    const x0 = Math.min(...xs), x1 = Math.max(...xs) || x0 + 1;
-    let lo = Math.min(...ys), hi = Math.max(...ys); if (lo === hi) { lo -= 1; hi += 1; }
-    const x = v => L + (v - x0) / ((x1 - x0) || 1) * (W - L - R);
-    const y = v => T + (hi - v) / (hi - lo) * (H - T - B);
-    const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rs-svg', role: 'img', 'aria-label': title + (/[\u4e00-\u9fff]$/.test(title) ? '' : ' ') + '曲线，最近几轮叠在一起' });
-    s.append(svg('line', { x1: L, x2: W - R, y1: H - B, y2: H - B, class: 'rs-axis' }));
-    for (const v of [lo, hi]) { const lab = svg('text', { x: L - 4, y: y(v) + 3, class: 'rs-tick', 'text-anchor': 'end' }); lab.textContent = num(v); s.append(lab); }
-    const end = svg('text', { x: W - R, y: H - 6, class: 'rs-tick', 'text-anchor': 'end' }); end.textContent = num(x1) + ' 步'; s.append(end);
-    for (const se of series) {
-      const line = svg('polyline', { points: se.pts.map(p => x(p[0]).toFixed(1) + ',' + y(p[1]).toFixed(1)).join(' '), class: 'rs-series s' + (se.i + 1) });
-      const tip = svg('title'); tip.textContent = '第 ' + se.r.n + ' 轮：最后 ' + num(se.pts[se.pts.length - 1][1]); line.append(tip);
-      s.append(line);
+  // Real path-length streaming animation via rAF + getTotalLength / getPointAtLength.
+  function runPathStream({ pathEl, clipRect, L, tipG, onProgress, fromLen = 0, duration = 820, onDone, cancelRef }) {
+    if (cancelRef.raf) { cancelAnimationFrame(cancelRef.raf); cancelRef.raf = 0; }
+    let totalLen = 0;
+    try { totalLen = pathEl.getTotalLength(); } catch { totalLen = 0; }
+    const setAt = len => {
+      if (totalLen > 0) {
+        pathEl.style.strokeDasharray = `${totalLen} ${totalLen}`;
+        pathEl.style.strokeDashoffset = `${Math.max(0, totalLen - len)}`;
+        let pt = null;
+        try { pt = pathEl.getPointAtLength(Math.max(0, Math.min(totalLen, len))); } catch { pt = null; }
+        if (pt) {
+          if (clipRect) clipRect.setAttribute('width', String(Math.max(0, pt.x - L + 1)));
+          if (tipG) tipG.setAttribute('transform', `translate(${pt.x.toFixed(2)} ${pt.y.toFixed(2)})`);
+          if (onProgress) onProgress(pt, totalLen > 0 ? len / totalLen : 1);
+        }
+      } else if (clipRect) {
+        clipRect.setAttribute('width', '9999');
+      }
+    };
+
+    const startLen = Math.max(0, Math.min(totalLen, fromLen));
+    if (isReducedMotion() || totalLen <= 0 || duration <= 0 || startLen >= totalLen - 0.5) {
+      setAt(totalLen);
+      tipG?.classList.remove('is-live');
+      if (onDone) onDone(totalLen);
+      return;
     }
-    box.append(s);
-    if (series.length > 1) {
+
+    tipG?.classList.add('is-live');
+    setAt(startLen);
+    let t0 = 0;
+    const step = now => {
+      if (!pathEl.isConnected && t0 > 0) { cancelRef.raf = 0; return; }
+      if (!t0) t0 = now;
+      const k = Math.min(1, (now - t0) / duration);
+      const cur = startLen + (totalLen - startLen) * easeOutCubic(k);
+      setAt(cur);
+      if (k < 1) cancelRef.raf = requestAnimationFrame(step);
+      else {
+        cancelRef.raf = 0;
+        tipG?.classList.remove('is-live');
+        if (onDone) onDone(totalLen);
+      }
+    };
+    cancelRef.raf = requestAnimationFrame(step);
+  }
+
+  function makeToolBtn(label, cls, onClick, pressed) {
+    const b = el('button', 'rs-tool-btn' + (cls ? ' ' + cls : ''), label);
+    b.type = 'button';
+    if (pressed !== undefined) b.setAttribute('aria-pressed', String(pressed));
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function formatDelta(cur, ref) {
+    if (typeof cur !== 'number' || typeof ref !== 'number' || !Number.isFinite(cur) || !Number.isFinite(ref)) return '';
+    const d = cur - ref;
+    const pct = Math.abs(ref) > 1e-9 ? ` (${d >= 0 ? '+' : ''}${((d / Math.abs(ref)) * 100).toFixed(1)}%)` : '';
+    return fmtSigned(d) + pct;
+  }
+
+  // Attach horizontal brush-to-zoom on an SVG plot area.
+  function bindBrush(s, brushRect, { L, W, R, T, H, B, xToData, onZoom, onReset }) {
+    let downX = null, curX = null;
+    s.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      const px = pointerX(s, e, W);
+      if (px == null || px < L || px > W - R) return;
+      downX = curX = px;
+      brushRect.setAttribute('x', px.toFixed(1));
+      brushRect.setAttribute('y', String(T));
+      brushRect.setAttribute('width', '0');
+      brushRect.setAttribute('height', String(H - T - B));
+      s.setPointerCapture?.(e.pointerId);
+    });
+    s.addEventListener('pointermove', e => {
+      if (downX == null) return;
+      const px = pointerX(s, e, W);
+      if (px == null) return;
+      curX = Math.max(L, Math.min(W - R, px));
+      const x1 = Math.min(downX, curX), w = Math.abs(curX - downX);
+      if (w > 4) {
+        brushRect.setAttribute('x', x1.toFixed(1));
+        brushRect.setAttribute('width', w.toFixed(1));
+        brushRect.classList.add('on');
+      }
+    });
+    const finish = e => {
+      if (downX == null) return;
+      const x1 = Math.min(downX, curX), x2 = Math.max(downX, curX);
+      const dist = x2 - x1;
+      downX = curX = null;
+      brushRect.classList.remove('on');
+      brushRect.setAttribute('width', '0');
+      if (e?.pointerId != null) { try { s.releasePointerCapture?.(e.pointerId); } catch { /* ignore */ } }
+      if (dist > 8) onZoom(xToData(x1), xToData(x2));
+    };
+    s.addEventListener('pointerup', finish);
+    s.addEventListener('pointercancel', finish);
+    s.addEventListener('dblclick', () => onReset());
+  }
+
+  // ---- Threshold chart: rounds vs gate with smooth spline, live path growth, log scale, zoom, replay ----
+  function thresholdChart(t, rounds, cycles = []) {
+    const allPts = rounds.filter(r => r.verdict).map(r => ({ n: r.n, title: r.title, v: (r.verdict.find(x => x.key === t.key) || {}).value }))
+      .filter(p => typeof p.v === 'number');
+    const box = el('figure', 'rs-chart');
+    const head = el('div', 'rs-chart-head');
+    const cap = el('figcaption', 'rs-chart-title');
+    cap.append(el('b', '', t.label), el('span', 'rs-chart-meta muted', '门槛 ' + op(t.op) + ' ' + num(t.target) + (t.unit ? ' ' + t.unit : '')));
+    const readout = createReadout();
+    head.append(cap, readout);
+    box.append(head);
+    if (!allPts.length) { box.append(el('p', 'muted rs-chart-empty', '还没有数据')); return box; }
+
+    const canLog = allPts.every(p => p.v > 0) && t.target > 0;
+    const lowerBetter = t.op === '<=';
+    const state = { log: false, zoom: null };
+    const cancelRef = { raf: 0 };
+    const cacheKey = 'th:' + (t.key || t.label || '');
+    const allPairs = allPts.map(p => [p.n, p.v]);
+    const sig = JSON.stringify([t.key, t.target, t.op, allPairs]);
+
+    const toolbar = el('div', 'rs-toolbar');
+    const replayBtn = makeToolBtn('▶ 重播', '', () => renderPlot('replay'));
+    const logBtn = canLog ? makeToolBtn('线性', '', () => {
+      state.log = !state.log;
+      logBtn.textContent = state.log ? '对数' : '线性';
+      logBtn.setAttribute('aria-pressed', String(state.log));
+      renderPlot('instant');
+    }, false) : null;
+    const resetBtn = makeToolBtn('还原缩放', 'is-reset', () => { state.zoom = null; resetBtn.hidden = true; renderPlot('instant'); });
+    resetBtn.hidden = true;
+    toolbar.append(replayBtn);
+    if (logBtn) toolbar.append(logBtn);
+    toolbar.append(resetBtn);
+    box.append(toolbar);
+
+    const plot = el('div', 'rs-plot');
+    box.append(plot);
+
+    function renderPlot(trigger) {
+      if (cancelRef.raf) { cancelAnimationFrame(cancelRef.raf); cancelRef.raf = 0; }
+      const pts = state.zoom ? allPts.filter(p => p.n >= state.zoom[0] - 0.5 && p.n <= state.zoom[1] + 0.5) : allPts;
+      const shown = pts.length >= 2 ? pts : allPts;
+      const W = 300, H = 126, L = 38, R = 12, T = 12, B = 22;
+      const tr = v => (state.log ? Math.log10(Math.max(1e-9, v)) : v);
+      const inv = yv => (state.log ? Math.pow(10, yv) : yv);
+      const rawVals = [...shown.map(p => p.v), t.target];
+      const vals = rawVals.map(tr);
+      let lo = Math.min(...vals), hi = Math.max(...vals);
+      if (lo === hi) { lo -= 0.5; hi += 0.5; }
+      const pad = (hi - lo) * 0.14; lo -= pad; hi += pad;
+      const n0 = shown[0].n, n1 = Math.max(shown[shown.length - 1].n, n0 + 1);
+      const x = n => L + (n - n0) / (n1 - n0) * (W - L - R);
+      const y = v => T + (hi - tr(v)) / (hi - lo) * (H - T - B);
+      const xToData = px => n0 + ((px - L) / (W - L - R)) * (n1 - n0);
+      const yToData = py => inv(hi - ((py - T) / (H - T - B)) * (hi - lo));
+
+      const prev = streamCache.get(cacheKey);
+      let mode = 'full';
+      let fromLen = 0;
+      if (trigger === 'replay') mode = 'full';
+      else if (trigger === 'instant' || isReducedMotion()) mode = 'static';
+      else if (prev && prev.sig === sig && !state.zoom && !state.log) mode = 'static';
+      else if (prev && !state.zoom && !state.log && prev.log === state.log && samePrefixPairs(prev.pairs, allPairs)) {
+        mode = 'append';
+        fromLen = prev.totalLen || 0;
+      }
+
+      const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rs-svg', role: 'img', 'aria-label': t.label + ' 每一轮的数值', 'data-stream': mode });
+      const gradUrl = shown.length > 1 ? areaGradient(s, 'var(--rs-s1)', 0.24) : null;
+      const clip = dynamicClip(s, L, H);
+
+      const mid = inv((lo + pad + hi - pad) / 2);
+      for (const gv of [inv(hi - pad), mid]) s.append(svg('line', { x1: L, x2: W - R, y1: y(gv), y2: y(gv), class: 'rs-grid' }));
+      s.append(svg('line', { x1: L, x2: W - R, y1: H - B, y2: H - B, class: 'rs-axis' }));
+      for (const v of [inv(lo + pad), inv(hi - pad)]) {
+        const lab = svg('text', { x: L - 4, y: y(v) + 3, class: 'rs-tick', 'text-anchor': 'end' });
+        lab.textContent = num(v);
+        s.append(lab);
+      }
+      s.append(svg('line', { x1: L, x2: W - R, y1: y(t.target), y2: y(t.target), class: 'rs-target' }));
+      for (const c of (cycles || []).filter(c => c.n > 0 && Array.isArray(c.rounds) && c.rounds.length)) {
+        const first = Math.min(...c.rounds);
+        if (first <= n0 || first > n1) continue;
+        const cx = x(first - 0.5);
+        s.append(svg('line', { x1: cx, x2: cx, y1: T, y2: H - B, class: 'rs-cycle-cut' }));
+        const lab = svg('text', { x: cx + 3, y: T + 8, class: 'rs-tick rs-cycle-n' }); lab.textContent = '第 ' + c.n + ' 个'; s.append(lab);
+      }
+
+      const coords = shown.map(p => [x(p.n), y(p.v)]);
+      const d = monotonePath(coords);
+      let mainPath = null;
+      if (shown.length > 1) {
+        const areaD = areaPathFromSpline(d, coords, H - B);
+        const areaG = svg('g', { 'clip-path': clip.url });
+        areaG.append(svg('path', { d: areaD, class: 'rs-area', fill: gradUrl }));
+        s.append(areaG);
+        mainPath = svg('path', { d, class: 'rs-line' });
+        s.append(mainPath);
+      }
+
+      const cross = svg('line', { x1: L, x2: L, y1: T, y2: H - B, class: 'rs-cross' });
+      const brushRect = svg('rect', { x: L, y: T, width: 0, height: H - T - B, class: 'rs-brush' });
+      const focusDot = svg('circle', { cx: L, cy: T, r: 5.8, class: 'rs-focus-dot s1' });
+      s.append(brushRect, cross);
+
+      const firstVal = shown[0].v;
+      const last = shown[shown.length - 1];
+      const dotItems = [];
+      for (const p of shown) {
+        const pass = lowerBetter ? p.v <= t.target : p.v >= t.target;
+        const g = svg('g', { class: 'rs-pt' });
+        const px = x(p.n);
+        const dotEl = svg('circle', { cx: px, cy: y(p.v), r: 4, class: pass ? 'rs-dot pass' : 'rs-dot' });
+        if (mode !== 'static' && !isReducedMotion()) dotEl.style.opacity = '0';
+        dotItems.push({ x: px, el: dotEl });
+        g.append(svg('circle', { cx: px, cy: y(p.v), r: 12, class: 'rs-hit' }), dotEl);
+        const tipTitle = svg('title');
+        tipTitle.textContent = '第 ' + p.n + ' 轮「' + p.title + '」：' + num(p.v) + (t.unit ? ' ' + t.unit : '') + (pass ? '，过了' : '，没过');
+        g.append(tipTitle);
+        const lab = svg('text', { x: px, y: H - 6, class: 'rs-tick', 'text-anchor': 'middle' });
+        lab.textContent = String(p.n);
+        s.append(g, lab);
+      }
+
+      const liveTip = makeLiveTip('s1');
+      liveTip.g.setAttribute('transform', `translate(${x(last.n).toFixed(2)} ${y(last.v).toFixed(2)})`);
+      s.append(liveTip.g, focusDot);
+
+      const tip = el('div', 'rs-tip');
+      tip.setAttribute('aria-hidden', 'true');
+      plot.replaceChildren(s, tip);
+
+      const showPoint = e => {
+        const px = pointerX(s, e, W);
+        if (px == null) return;
+        let bestIdx = 0, bestDist = Infinity;
+        shown.forEach((p, i) => { const dist = Math.abs(x(p.n) - px); if (dist < bestDist) { bestDist = dist; bestIdx = i; } });
+        const best = shown[bestIdx];
+        const prevP = bestIdx > 0 ? shown[bestIdx - 1] : null;
+        const bx = x(best.n), by = y(best.v), pass = lowerBetter ? best.v <= t.target : best.v >= t.target;
+        cross.setAttribute('x1', bx.toFixed(1)); cross.setAttribute('x2', bx.toFixed(1)); cross.classList.add('on');
+        focusDot.setAttribute('cx', bx.toFixed(1)); focusDot.setAttribute('cy', by.toFixed(1)); focusDot.classList.add('on');
+        const headRow = el('div', 'rs-tip-head');
+        headRow.append(el('span', '', '第 ' + best.n + ' 轮'), el('span', pass ? 'rs-tip-ok' : 'rs-tip-miss', pass ? '达标' : '未达标'));
+        const valRow = el('div', 'rs-tip-row');
+        valRow.append(el('span', 'rs-tip-lbl', t.label), el('span', 'rs-tip-val', num(best.v) + (t.unit ? ' ' + t.unit : '')));
+        const nodes = [headRow, valRow];
+        if (prevP) {
+          const dRow = el('div', 'rs-tip-delta');
+          const d = best.v - prevP.v;
+          const good = lowerBetter ? d <= 0 : d >= 0;
+          dRow.append(el('span', '', '较上轮'), el('span', good ? 'rs-tip-ok' : 'rs-tip-miss', formatDelta(best.v, prevP.v)));
+          nodes.push(dRow);
+        }
+        tip.replaceChildren(...nodes);
+        placeTip(tip, bx, W);
+      };
+      const hideTip = () => { cross.classList.remove('on'); focusDot.classList.remove('on'); tip.classList.remove('on'); };
+      s.addEventListener('pointermove', showPoint);
+      s.addEventListener('pointerleave', hideTip);
+      bindBrush(s, brushRect, {
+        L, W, R, T, H, B, xToData,
+        onZoom: (a, b) => { state.zoom = [a, b]; resetBtn.hidden = false; renderPlot('instant'); },
+        onReset: () => { if (state.zoom) { state.zoom = null; resetBtn.hidden = true; renderPlot('instant'); } },
+      });
+
+      const commitLen = totalLen => {
+        if (!state.zoom) rememberStream(cacheKey, { sig, pairs: allPairs, log: state.log, totalLen });
+      };
+      if (mainPath) {
+        readout.classList.toggle('is-live', mode !== 'static' && !isReducedMotion());
+        runPathStream({
+          pathEl: mainPath,
+          clipRect: clip.rect,
+          L,
+          tipG: liveTip.g,
+          fromLen: mode === 'append' ? fromLen : 0,
+          duration: mode === 'static' ? 0 : mode === 'append' ? 420 : 820,
+          cancelRef,
+          onProgress: pt => {
+            for (const item of dotItems) item.el.style.opacity = item.x <= pt.x + 1.5 ? '1' : '0';
+            updateReadout(readout, yToData(pt.y), yToData(pt.y) - firstVal, t.unit || '', lowerBetter);
+          },
+          onDone: totalLen => {
+            readout.classList.remove('is-live');
+            for (const item of dotItems) item.el.style.opacity = '1';
+            updateReadout(readout, last.v, shown.length > 1 ? last.v - firstVal : null, t.unit || '', lowerBetter);
+            clip.rect.setAttribute('width', String(W - L - R + 4));
+            commitLen(totalLen);
+          },
+        });
+      } else {
+        readout.classList.remove('is-live');
+        for (const item of dotItems) item.el.style.opacity = '1';
+        updateReadout(readout, last.v, null, t.unit || '', lowerBetter);
+        commitLen(0);
+      }
+    }
+
+    renderPlot('init');
+    return box;
+  }
+
+  // ---- Multi-round training curve chart: spline stream, EMA slider, log scale, zoom, replay, Δ tooltip, legend spotlight ----
+  function curveChart(name, rounds, label) {
+    const allSeries = rounds.filter(r => r.data && r.data.curves && r.data.curves[name]?.length).slice(-4).map((r, i) => ({ r, i, pts: r.data.curves[name] }));
+    if (!allSeries.length) return null;
+    const title = typeof label === 'string' && label.trim() ? label.trim() : name;
+    const lowerBetter = /loss|err|mse|mae|perplex/i.test(name + ' ' + title);
+    const canLog = allSeries.every(se => se.pts.every(p => p[1] > 0));
+    const latestAll = allSeries[allSeries.length - 1];
+    const cacheKey = 'cv:' + name + ':' + title;
+    const sig = JSON.stringify(allSeries.map(se => [se.r.n, se.pts]));
+
+    const state = { smooth: 0, log: false, zoom: null, lockedIdx: -1, hoverIdx: -1 };
+    const cancelRef = { raf: 0 };
+
+    const box = el('figure', 'rs-chart rs-curve');
+    const head = el('div', 'rs-chart-head');
+    const cap = el('figcaption', 'rs-chart-title');
+    cap.append(el('b', '', title));
+    const readout = createReadout();
+    head.append(cap, readout);
+    box.append(head);
+
+    const toolbar = el('div', 'rs-toolbar');
+    const replayBtn = makeToolBtn('▶ 重播', '', () => renderPlot('replay'));
+    const logBtn = canLog ? makeToolBtn('线性', '', () => {
+      state.log = !state.log;
+      logBtn.textContent = state.log ? '对数' : '线性';
+      logBtn.setAttribute('aria-pressed', String(state.log));
+      renderPlot('instant');
+    }, false) : null;
+    const resetBtn = makeToolBtn('还原缩放', 'is-reset', () => { state.zoom = null; resetBtn.hidden = true; renderPlot('instant'); });
+    resetBtn.hidden = true;
+
+    const smoothWrap = el('label', 'rs-smooth');
+    smoothWrap.append(el('span', '', '平滑'));
+    const smoothRange = el('input', 'rs-smooth-range');
+    smoothRange.type = 'range'; smoothRange.min = '0'; smoothRange.max = '90'; smoothRange.step = '5'; smoothRange.value = '0';
+    smoothRange.setAttribute('aria-label', 'EMA 平滑强度');
+    const smoothVal = el('span', 'rs-smooth-val', '0%');
+    smoothRange.addEventListener('input', () => {
+      state.smooth = Number(smoothRange.value) / 100;
+      smoothVal.textContent = smoothRange.value + '%';
+      renderPlot('instant');
+    });
+    smoothWrap.append(smoothRange, smoothVal);
+
+    toolbar.append(replayBtn);
+    if (logBtn) toolbar.append(logBtn);
+    toolbar.append(resetBtn, smoothWrap);
+    box.append(toolbar);
+
+    const plot = el('div', 'rs-plot');
+    box.append(plot);
+
+    let legendItems = [];
+    let applySpotlightRef = () => {};
+
+    function renderPlot(trigger) {
+      if (cancelRef.raf) { cancelAnimationFrame(cancelRef.raf); cancelRef.raf = 0; }
+      const W = 300, H = 148, L = 38, R = 12, T = 12, B = 22;
+      const tr = v => (state.log ? Math.log10(Math.max(1e-9, v)) : v);
+      const inv = yv => (state.log ? Math.pow(10, yv) : yv);
+
+      const viewSeries = allSeries.map(se => {
+        const smoothed = smoothEMA(se.pts, state.smooth);
+        let rawVis = se.pts, smVis = smoothed;
+        if (state.zoom) {
+          const [z0, z1] = state.zoom;
+          const rF = se.pts.filter(p => p[0] >= z0 && p[0] <= z1);
+          const sF = smoothed.filter(p => p[0] >= z0 && p[0] <= z1);
+          if (rF.length >= 2 && sF.length >= 2) { rawVis = rF; smVis = sF; }
+        }
+        return { se, rawVis, smVis, slot: 's' + (se.i + 1) };
+      });
+
+      const xs = viewSeries.flatMap(vs => vs.smVis.map(p => p[0]));
+      const rawYs = viewSeries.flatMap(vs => (state.smooth > 0 ? vs.rawVis : vs.smVis).map(p => tr(p[1])));
+      const x0 = Math.min(...xs), x1 = Math.max(...xs) || x0 + 1;
+      let lo = Math.min(...rawYs), hi = Math.max(...rawYs);
+      if (lo === hi) { lo -= 0.5; hi += 0.5; }
+      const pad = (hi - lo) * 0.1; lo -= pad; hi += pad;
+      const x = v => L + (v - x0) / ((x1 - x0) || 1) * (W - L - R);
+      const y = v => T + (hi - tr(v)) / (hi - lo) * (H - T - B);
+      const xToData = px => x0 + ((px - L) / (W - L - R)) * (x1 - x0);
+      const yToData = py => inv(hi - ((py - T) / (H - T - B)) * (hi - lo));
+
+      const prev = streamCache.get(cacheKey);
+      let mode = 'full', fromLen = 0;
+      if (trigger === 'replay') mode = 'full';
+      else if (trigger === 'instant' || isReducedMotion()) mode = 'static';
+      else if (prev && prev.sig === sig && !state.zoom && !state.log && prev.smooth === state.smooth) mode = 'static';
+      else if (prev && !state.zoom && !state.log && prev.smooth === state.smooth && prev.roundN === latestAll.r.n && samePrefixPairs(prev.pts, latestAll.pts)) {
+        mode = 'append';
+        fromLen = prev.totalLen || 0;
+      }
+
+      const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rs-svg', role: 'img', 'aria-label': title + (/[\u4e00-\u9fff]$/.test(title) ? '' : ' ') + '曲线，最近几轮叠在一起', 'data-stream': mode });
+      const latestVS = viewSeries[viewSeries.length - 1];
+      const latestGrad = latestVS.smVis.length > 1 ? areaGradient(s, 'var(--rs-' + latestVS.slot + ')', 0.2) : null;
+      const clip = dynamicClip(s, L, H);
+
+      const mid = inv((lo + pad + hi - pad) / 2);
+      for (const gv of [inv(hi - pad), mid]) s.append(svg('line', { x1: L, x2: W - R, y1: y(gv), y2: y(gv), class: 'rs-grid' }));
+      s.append(svg('line', { x1: L, x2: W - R, y1: H - B, y2: H - B, class: 'rs-axis' }));
+      for (const v of [inv(lo + pad), inv(hi - pad)]) {
+        const lab = svg('text', { x: L - 4, y: y(v) + 3, class: 'rs-tick', 'text-anchor': 'end' });
+        lab.textContent = num(v);
+        s.append(lab);
+      }
+      const startTick = svg('text', { x: L, y: H - 6, class: 'rs-tick', 'text-anchor': 'start' });
+      startTick.textContent = num(x0);
+      const endTick = svg('text', { x: W - R, y: H - 6, class: 'rs-tick', 'text-anchor': 'end' });
+      endTick.textContent = num(x1) + ' 步';
+      s.append(startTick, endTick);
+
+      const brushRect = svg('rect', { x: L, y: T, width: 0, height: H - T - B, class: 'rs-brush' });
+      const cross = svg('line', { x1: L, x2: L, y1: T, y2: H - B, class: 'rs-cross' });
+      s.append(brushRect, cross);
+
+      const rendered = [];
+      let areaEl = null, mainPath = null, liveTip = null;
+      for (const vs of viewSeries) {
+        const isLatest = vs === latestVS;
+        const smCoords = vs.smVis.map(p => [x(p[0]), y(p[1])]);
+        const d = monotonePath(smCoords);
+        let ghostEl = null;
+        if (state.smooth > 0) {
+          const rawPts = vs.rawVis.map(p => x(p[0]).toFixed(1) + ',' + y(p[1]).toFixed(1)).join(' ');
+          ghostEl = svg('polyline', { points: rawPts, class: 'rs-ghost ' + vs.slot });
+          s.append(ghostEl);
+        }
+        if (isLatest && latestGrad && smCoords.length > 1) {
+          areaEl = svg('path', { d: areaPathFromSpline(d, smCoords, H - B), class: 'rs-area', fill: latestGrad });
+          const areaG = svg('g', { 'clip-path': clip.url });
+          areaG.append(areaEl);
+          s.append(areaG);
+        }
+        const pathEl = svg('path', { d, class: 'rs-series ' + vs.slot + (isLatest ? ' is-latest' : '') });
+        const tipTitle = svg('title');
+        tipTitle.textContent = '第 ' + vs.se.r.n + ' 轮：最后 ' + num(vs.smVis[vs.smVis.length - 1][1]);
+        pathEl.append(tipTitle);
+        s.append(pathEl);
+        if (isLatest) {
+          mainPath = pathEl;
+          liveTip = makeLiveTip(vs.slot);
+          const lp = smCoords[smCoords.length - 1];
+          liveTip.g.setAttribute('transform', `translate(${lp[0].toFixed(2)} ${lp[1].toFixed(2)})`);
+          s.append(liveTip.g);
+        }
+        const focusDot = svg('circle', { cx: L, cy: T, r: 4, class: 'rs-focus-dot ' + vs.slot });
+        s.append(focusDot);
+        rendered.push({ vs, pathEl, ghostEl, focusDot });
+      }
+
+      const tip = el('div', 'rs-tip');
+      tip.setAttribute('aria-hidden', 'true');
+      plot.replaceChildren(s, tip);
+
+      applySpotlightRef = () => {
+        const active = state.hoverIdx >= 0 ? state.hoverIdx : state.lockedIdx;
+        rendered.forEach((item, idx) => {
+          const on = active >= 0 && idx === active;
+          const dim = active >= 0 && idx !== active;
+          item.pathEl.classList.toggle('is-focus', on);
+          item.pathEl.classList.toggle('is-dim', dim);
+          item.ghostEl?.classList.toggle('is-dim', dim);
+          const kEl = legendItems[idx];
+          if (kEl) {
+            kEl.classList.toggle('is-active', on);
+            kEl.classList.toggle('is-dim', dim);
+            kEl.setAttribute('aria-pressed', String(idx === state.lockedIdx));
+          }
+        });
+        const dimLatest = active >= 0 && active !== rendered.length - 1;
+        areaEl?.classList.toggle('is-dim', dimLatest);
+        liveTip?.g.classList.toggle('is-dim', dimLatest);
+      };
+      applySpotlightRef();
+
+      const nearest = (pts, targetX) => {
+        let best = pts[0], bd = Infinity;
+        for (const p of pts) { const dist = Math.abs(p[0] - targetX); if (dist < bd) { bd = dist; best = p; } }
+        return best;
+      };
+      const showCurve = e => {
+        const px = pointerX(s, e, W);
+        if (px == null) return;
+        const clampedX = Math.max(L, Math.min(W - R, px));
+        const dataX = xToData(clampedX);
+        cross.setAttribute('x1', clampedX.toFixed(1)); cross.setAttribute('x2', clampedX.toFixed(1)); cross.classList.add('on');
+        const headRow = el('div', 'rs-tip-head');
+        headRow.append(el('span', '', num(dataX) + ' 步'));
+        const rows = [];
+        const snapped = [];
+        rendered.forEach(item => {
+          const pt = nearest(item.vs.smVis, dataX);
+          snapped.push(pt);
+          item.focusDot.setAttribute('cx', x(pt[0]).toFixed(1));
+          item.focusDot.setAttribute('cy', y(pt[1]).toFixed(1));
+          item.focusDot.classList.add('on');
+          const r = el('div', 'rs-tip-row');
+          const lbl = el('span', 'rs-tip-lbl');
+          lbl.append(el('i', 'rs-swatch ' + item.vs.slot), document.createTextNode('第 ' + item.vs.se.r.n + ' 轮'));
+          r.append(lbl, el('span', 'rs-tip-val', num(pt[1])));
+          rows.push(r);
+        });
+        const nodes = [headRow, ...rows];
+        if (snapped.length >= 2) {
+          const curV = snapped[snapped.length - 1][1];
+          const prevV = snapped[snapped.length - 2][1];
+          const good = lowerBetter ? curV <= prevV : curV >= prevV;
+          const dRow = el('div', 'rs-tip-delta');
+          dRow.append(el('span', '', '较上轮 Δ'), el('span', good ? 'rs-tip-ok' : 'rs-tip-miss', formatDelta(curV, prevV)));
+          nodes.push(dRow);
+        }
+        tip.replaceChildren(...nodes);
+        placeTip(tip, clampedX, W);
+      };
+      const hideCurve = () => {
+        cross.classList.remove('on');
+        tip.classList.remove('on');
+        rendered.forEach(item => item.focusDot.classList.remove('on'));
+      };
+      s.addEventListener('pointermove', showCurve);
+      s.addEventListener('pointerleave', hideCurve);
+      bindBrush(s, brushRect, {
+        L, W, R, T, H, B, xToData,
+        onZoom: (a, b) => { state.zoom = [a, b]; resetBtn.hidden = false; renderPlot('instant'); },
+        onReset: () => { if (state.zoom) { state.zoom = null; resetBtn.hidden = true; renderPlot('instant'); } },
+      });
+
+      const lastVal = latestVS.smVis[latestVS.smVis.length - 1][1];
+      const prevRoundVal = viewSeries.length >= 2 ? viewSeries[viewSeries.length - 2].smVis.slice(-1)[0][1] : latestVS.smVis[0][1];
+      const commitLen = totalLen => {
+        if (!state.zoom) rememberStream(cacheKey, { sig, roundN: latestAll.r.n, pts: latestAll.pts.map(p => [p[0], p[1]]), smooth: state.smooth, log: state.log, totalLen });
+      };
+      if (mainPath) {
+        readout.classList.toggle('is-live', mode !== 'static' && !isReducedMotion());
+        runPathStream({
+          pathEl: mainPath,
+          clipRect: clip.rect,
+          L,
+          tipG: liveTip?.g,
+          fromLen: mode === 'append' ? fromLen : 0,
+          duration: mode === 'static' ? 0 : mode === 'append' ? 460 : 880,
+          cancelRef,
+          onProgress: pt => {
+            const v = yToData(pt.y);
+            updateReadout(readout, v, v - latestVS.smVis[0][1], '', lowerBetter);
+          },
+          onDone: totalLen => {
+            readout.classList.remove('is-live');
+            updateReadout(readout, lastVal, viewSeries.length >= 2 || latestVS.smVis.length >= 2 ? lastVal - prevRoundVal : null, '', lowerBetter);
+            clip.rect.setAttribute('width', String(W - L - R + 4));
+            commitLen(totalLen);
+          },
+        });
+      } else {
+        readout.classList.remove('is-live');
+        updateReadout(readout, lastVal, null, '', lowerBetter);
+        commitLen(0);
+      }
+    }
+
+    if (allSeries.length > 1) {
       const legend = el('div', 'rs-legend');
-      for (const se of series) { const k = el('span', 'rs-key'); k.append(el('i', 'rs-swatch s' + (se.i + 1)), document.createTextNode('第 ' + se.r.n + ' 轮')); legend.append(k); }
+      allSeries.forEach((se, idx) => {
+        const slot = 's' + (se.i + 1);
+        const k = el('button', 'rs-key');
+        k.type = 'button';
+        k.setAttribute('aria-pressed', 'false');
+        k.append(el('i', 'rs-swatch ' + slot), document.createTextNode('第 ' + se.r.n + ' 轮'));
+        k.addEventListener('pointerenter', () => { state.hoverIdx = idx; applySpotlightRef(); });
+        k.addEventListener('pointerleave', () => { state.hoverIdx = -1; applySpotlightRef(); });
+        k.addEventListener('click', () => { state.lockedIdx = state.lockedIdx === idx ? -1 : idx; applySpotlightRef(); });
+        legendItems.push(k);
+        legend.append(k);
+      });
+      renderPlot('init');
       box.append(legend);
+    } else {
+      renderPlot('init');
     }
     return box;
   }

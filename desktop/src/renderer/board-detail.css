@@ -1,7 +1,7 @@
 /* 白板导图详情画成图（board-detail.js）。颜色、字号、圆角、时长只取令牌；动画只动 transform / opacity 和环的描边，
    一块接一块进来（--n 是第几块，--i 是块里第几个），减少动态效果时都不动。 */
-.wb-detail.k-floor { width: 420px; }
-.wb-detail.k-leaf, .wb-detail.k-fact, .wb-detail.k-root { width: 380px; }
+.wb-detail.k-floor { width: min(420px, calc(100% - 24px)); }
+.wb-detail.k-leaf, .wb-detail.k-fact, .wb-detail.k-root { width: min(380px, calc(100% - 24px)); }
 .wb-detail.k-floor, .wb-detail.k-leaf, .wb-detail.k-fact, .wb-detail.k-root { max-height: calc(100% - 32px); padding: 16px 18px; }
 .wbd { display: grid; gap: 14px; font-size: var(--fs-xs); line-height: 1.6; }
 .wbd-sec { display: grid; gap: 8px; }

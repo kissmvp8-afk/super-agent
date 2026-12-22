@@ -34,7 +34,8 @@
 .delivery-files { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .delivery-list .delivery-others { display: block; padding-left: 26px; color: var(--muted); font-size: var(--fs-s); }
 .delivery-tries { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; line-height: 1.7; }
-.delivery-tries li::marker { color: var(--accent); }delivery-paths { white-space: pre-wrap; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--muted); margin-top: 6px; max-height: 180px; overflow: auto; }
+.delivery-tries li::marker { color: var(--accent); }
+.delivery-paths { white-space: pre-wrap; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--muted); margin-top: 6px; max-height: 180px; overflow: auto; }
 
 /* 做完能直接用: one button that opens it */
 .open-row { display: flex; align-items: center; gap: var(--sp-3, 14px); flex-wrap: wrap; padding: 14px 16px; border-radius: var(--r-l);

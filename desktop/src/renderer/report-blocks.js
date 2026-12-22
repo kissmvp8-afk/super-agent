@@ -60,6 +60,12 @@
       const tile = el('div', 'rb-stat' + (i.tone ? ' is-' + i.tone : ''));
       tile.dataset.key = i.key || '';
       const n = el('div', 'rb-stat-n');
+      const val = Number(i.value);
+      if (Number.isFinite(val)) {
+        n.dataset.to = String(val);
+        if (i.unit === '¥') n.dataset.unit = '¥';
+        if (Number.isFinite(i.of)) n.dataset.of = String(i.of);
+      }
       if (i.unit === '¥') n.textContent = yuan(i.value);
       else { n.textContent = String(i.value); if (Number.isFinite(i.of)) n.append(el('small', null, '/' + i.of)); }
       tile.append(n, el('div', 'rb-stat-l', i.label));
@@ -80,6 +86,7 @@
   function project(b, onOpen) {
     const card = el('section', 'rb-project' + (b.waiting ? ' is-wait' : b.working ? ' is-doing' : b.total && b.done >= b.total ? ' is-done' : ''));
     card.dataset.project = b.id || '';
+    const headRow = el('div', 'rb-phead-row');
     const head = el('button', 'rb-phead');
     head.type = 'button';
     head.title = '看「' + b.name + '」的白板';
@@ -95,8 +102,25 @@
     if (tags.childElementCount) words.append(tags);
     head.append(ring(b.done, b.total, b.working), words);
     head.addEventListener('click', () => onOpen?.({ project: b.id }));
-    card.append(head);
-    if ((b.floors || []).length) {
+    headRow.append(head);
+    const hasFloors = (b.floors || []).length > 0;
+    if (hasFloors) {
+      const fold = el('button', 'rb-fold-btn', '▾');
+      fold.type = 'button';
+      fold.setAttribute('aria-expanded', 'true');
+      fold.setAttribute('aria-label', '收起或展开楼层进度');
+      fold.title = '收起楼层进度';
+      fold.addEventListener('click', e => {
+        e.stopPropagation();
+        const collapsed = card.classList.toggle('is-collapsed');
+        fold.setAttribute('aria-expanded', String(!collapsed));
+        fold.title = collapsed ? '展开楼层进度' : '收起楼层进度';
+      });
+      headRow.append(fold);
+    }
+    card.append(headRow);
+    if (hasFloors) {
+      const wrap = el('div', 'rb-floors-wrap');
       const list = el('ol', 'rb-floors');
       for (const f of b.floors) {
         const li = el('li', 'rb-floor is-' + f.tone);
@@ -126,7 +150,8 @@
         list.append(li);
       }
       if (b.moreFloors) list.append(el('li', 'rb-more', '还有 ' + b.moreFloors + ' 层'));
-      card.append(list);
+      wrap.append(list);
+      card.append(wrap);
     }
     return card;
   }
@@ -154,28 +179,59 @@
     const h = el('div', 'rb-h', '本月花费');
     h.append(el('b', null, yuan(b.total)));
     box.append(h);
+    const total = Number(b.total) || (b.items || []).reduce((s, x) => s + (Number(x.value) || 0), 0);
     const max = Math.max(...(b.items || []).map(i => i.value), 0.01);
     for (const i of b.items || []) {
       const row = el('button', 'rb-bar');
       row.type = 'button';
+      const pct = total > 0 ? Math.round(100 * (Number(i.value) || 0) / total) : 0;
+      row.title = i.name + '：' + yuan(i.value) + '（占 ' + pct + '%）';
       const fill = el('span', 'rb-bar-fill');
       fill.dataset.k = String(Math.max(0.02, i.value / max));
       const track = el('span', 'rb-bar-track');
       track.append(fill);
-      row.append(el('span', 'rb-bar-name', i.name), track, el('span', 'rb-bar-v', yuan(i.value)));
+      const val = el('span', 'rb-bar-v', yuan(i.value));
+      val.append(el('em', 'rb-bar-pct', pct + '%'));
+      row.append(el('span', 'rb-bar-name', i.name), track, val);
       row.addEventListener('click', () => onOpen?.({ project: i.project }));
       box.append(row);
     }
     return box;
   }
 
-  // 进场：卡片一张张浮上来，环画出来，步骤格和花费条从左长出来
+  function countUp(node, elN) {
+    const to = Number(elN.dataset.to);
+    if (!Number.isFinite(to) || to === 0) return;
+    const unit = elN.dataset.unit;
+    const ofVal = elN.dataset.of;
+    const dur = ms('slow', 1.4);
+    const t0 = performance.now();
+    const draw = v => {
+      if (unit === '¥') elN.textContent = yuan(v);
+      else {
+        elN.textContent = String(Math.round(v));
+        if (ofVal !== undefined) elN.append(el('small', null, '/' + ofVal));
+      }
+    };
+    const tick = now => {
+      if (!node.isConnected) return;
+      const k = Math.min(1, (now - t0) / dur);
+      const e = 1 - Math.pow(1 - k, 3);
+      draw(to * e);
+      if (k < 1) requestAnimationFrame(tick);
+      else draw(to);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  // 进场：卡片一张张浮上来，环画出来，数字滚动落定，步骤格和花费条从左长出来
   function play(node) {
     for (const f of node.querySelectorAll('.rb-bar-fill')) f.style.transform = 'scaleX(' + f.dataset.k + ')';
     if (calm() || !node.animate) return;
     const e = ease();
     [...node.children].forEach((c, i) => c.animate([{ opacity: 0, transform: 'translateY(10px) scale(.985)' }, { opacity: 1, transform: 'none' }],
       { duration: ms('slow'), delay: i * ms('stagger', 1.5), easing: e, fill: 'backwards' }));
+    for (const n of node.querySelectorAll('.rb-stat-n[data-to]')) countUp(node, n);
     for (const r of node.querySelectorAll('.rb-ring')) (r._arcs || []).forEach(({ a, len, c }, i) => a.animate([{ strokeDasharray: '0 ' + c }, { strokeDasharray: len + ' ' + c }],
       { duration: ms('slow', 1.6), delay: ms('base') + i * ms('slow', .8), easing: e, fill: 'backwards' }));
     node.querySelectorAll('.rb-strip').forEach((s, i) => [...s.children].forEach((g, j) => g.animate([{ transform: 'scaleX(0)', opacity: 0 }, { transform: 'none', opacity: 1 }],

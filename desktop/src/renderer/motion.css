@@ -35,7 +35,10 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
   scale: .97; transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
 /* wide row buttons sink subtly so full-width list items feel crisp instead of squishy */
 :is(.nav-item, .project-open, .hands-item, .repo-row, .assistant-link, .fl-floor-main, .rs-round-head):not(:disabled):active {
-  scale: .988; }
+  scale: .988; transition-duration: var(--motion-press); transition-timing-function: var(--ease-out); }
+/* keyboard focus arrives smoothly instead of snapping harshly */
+:is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  transition: var(--t-feedback), outline-offset var(--motion-fast) var(--ease-out), opacity var(--motion-base) var(--ease); }
 .chevron, .more > summary::after, .trouble-raw summary::after { display: inline-block; transition: transform var(--motion-base) var(--ease); }
 .ring-tip { transition: opacity var(--motion-fast) var(--ease-in), transform var(--motion-fast) var(--ease-in), visibility 0s linear var(--motion-fast); }
 .ring:hover .ring-tip, .ring:focus-visible .ring-tip { transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out), visibility 0s; }
@@ -178,7 +181,8 @@ details[open]::details-content { height: auto; opacity: 1; }
 .doing-dot { animation: doing-breathe var(--motion-tide) var(--ease-flow) infinite; }
 .composer-doing:not([hidden]) { animation: arrive-soft var(--motion-base) var(--ease-out) both; }
 @keyframes doing-breathe { 0%, 100% { opacity: .35; scale: .8; } 50% { opacity: 1; scale: 1; } }
-.outline-body.settled > .card, .drawer .helper, #role-detail, #team-card { animation: none; }hiteboard draws itself once; afterwards a card that moves glides to its new place and its lines follow */
+.outline-body.settled > .card, .drawer .helper, #role-detail, #team-card { animation: none; }
+/* the outline whiteboard draws itself once; afterwards a card that moves glides to its new place and its lines follow */
 @keyframes float-in { from { opacity: 0; translate: 0 10px; scale: .98; } }
 @keyframes line-in { from { opacity: 0; } }
 @keyframes flow { to { stroke-dashoffset: -28; } }

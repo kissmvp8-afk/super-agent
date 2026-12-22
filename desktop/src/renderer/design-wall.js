@@ -352,7 +352,15 @@
           const image = picture(ctx, o);
           figure.append(image);
           const caption = h('figcaption', '', o.key + (selection(d, v.n) === o.key ? ' · 已选定' : ''));
+          const allItems = all.flatMap((ver) => ver.options.map((opt) => ({ v: ver, o: opt })));
+          const openZoom = (e) => {
+            e.stopPropagation();
+            const start = allItems.findIndex((it) => it.v.n === v.n && it.o.key === o.key);
+            lightbox(ctx, d, allItems, Math.max(0, start));
+          };
+          caption.append(button('放大', openZoom, 'dw-zoom-btn secondary small'));
           figure.append(caption);
+          image.addEventListener('dblclick', openZoom);
           image.tabIndex = 0;
           image.setAttribute('aria-label', '在 v' + v.n + ' ' + o.key + ' 上钉意见');
           image.addEventListener('click', (e) => {
@@ -451,13 +459,128 @@
     paint();
     return () => host._dwClean?.();
   }
+  function lightbox(ctx, d, items, startIndex = 0) {
+    if (!items.length) return;
+    let idx = Math.max(0, Math.min(startIndex, items.length - 1));
+    let scale = 1,
+      tx = 0,
+      ty = 0,
+      dragging = false,
+      sx = 0,
+      sy = 0,
+      stx = 0,
+      sty = 0;
+    const dialog = h('dialog', 'dw-lightbox');
+    dialog.setAttribute('aria-label', d.name + ' 大图检视');
+    const bar = h('header', 'dw-lightbox-bar');
+    const title = h('b', 'dw-lightbox-title', '');
+    const pct = h('span', 'dw-lightbox-pct', '100%');
+    const stage = h('div', 'dw-lightbox-stage');
+    const img = h('img', 'dw-lightbox-img');
+    img.draggable = false;
+    stage.append(img);
+    const apply = () => {
+      img.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0) scale(' + scale + ')';
+      stage.classList.toggle('is-zoomed', scale > 1.01);
+      pct.textContent = Math.round(scale * 100) + '%';
+    };
+    const setScale = (next) => {
+      scale = Math.max(1, Math.min(4, Math.round(next * 20) / 20));
+      if (scale === 1) {
+        tx = 0;
+        ty = 0;
+      }
+      apply();
+    };
+    let loadSeq = 0;
+    const show = (nextIdx) => {
+      idx = ((nextIdx % items.length) + items.length) % items.length;
+      const item = items[idx];
+      title.textContent = d.name + ' · v' + item.v.n + ' · ' + item.o.key + ' (' + (idx + 1) + '/' + items.length + ')';
+      img.alt = d.name + ' v' + item.v.n + ' ' + item.o.key;
+      scale = 1;
+      tx = 0;
+      ty = 0;
+      apply();
+      const seq = ++loadSeq;
+      ctx.api
+        .designImage({ folder: ctx.folder, image: item.o.image, thumbnail: false })
+        .then((url) => {
+          if (seq === loadSeq && dialog.open && /^data:image\/(png|jpeg|gif|webp);base64,/.test(url)) img.src = url;
+        })
+        .catch(() => {});
+    };
+    const tools = h('div', 'dw-lightbox-tools');
+    const prev = button('←', () => show(idx - 1), 'secondary small');
+    prev.setAttribute('aria-label', '上一张');
+    prev.hidden = items.length < 2;
+    const next = button('→', () => show(idx + 1), 'secondary small');
+    next.setAttribute('aria-label', '下一张');
+    next.hidden = items.length < 2;
+    tools.append(
+      prev,
+      next,
+      button('−', () => setScale(scale - 0.5), 'secondary small'),
+      pct,
+      button('+', () => setScale(scale + 0.5), 'secondary small'),
+      button('100%', () => setScale(1), 'secondary small'),
+      button('关闭', () => dialog.close(), 'secondary small')
+    );
+    bar.append(title, tools);
+    stage.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        setScale(scale + (e.deltaY < 0 ? 0.25 : -0.25));
+      },
+      { passive: false }
+    );
+    stage.addEventListener('pointerdown', (e) => {
+      if (scale <= 1.01) return;
+      dragging = true;
+      sx = e.clientX;
+      sy = e.clientY;
+      stx = tx;
+      sty = ty;
+      stage.classList.add('is-panning');
+      stage.setPointerCapture?.(e.pointerId);
+    });
+    stage.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      tx = stx + (e.clientX - sx);
+      ty = sty + (e.clientY - sy);
+      apply();
+    });
+    const endPan = () => {
+      dragging = false;
+      stage.classList.remove('is-panning');
+    };
+    stage.addEventListener('pointerup', endPan);
+    stage.addEventListener('pointercancel', endPan);
+    dialog.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' && items.length > 1) {
+        e.preventDefault();
+        show(idx - 1);
+      } else if (e.key === 'ArrowRight' && items.length > 1) {
+        e.preventDefault();
+        show(idx + 1);
+      }
+    });
+    dialog.append(bar, stage);
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    show(idx);
+    dialog.showModal();
+  }
   function comparison(ctx, d, pair) {
     const dialog = h('dialog', 'dw-compare-dialog');
     let mode = 'split',
-      ratio = 50;
+      ratio = 50,
+      dragging = false;
     const top = h('header', 'dw-compare-head');
     top.append(
       h('h2', '', d.name + ' · 对比'),
+      button('大图缩放', () => lightbox(ctx, d, pair, 0), 'secondary small'),
       button('关闭', () => dialog.close())
     );
     const tabs = h('div', 'dw-compare-tabs'),
@@ -470,6 +593,10 @@
       canvas.append(pane);
       picks.push(pane);
     }
+    const curtain = h('div', 'dw-curtain');
+    curtain.setAttribute('aria-hidden', 'true');
+    const grip = h('span', 'dw-curtain-grip', '‹›');
+    curtain.append(grip);
     const slider = h('input', 'dw-slider');
     slider.type = 'range';
     slider.min = '0';
@@ -477,32 +604,76 @@
     slider.value = '50';
     slider.setAttribute('aria-label', '对比分割线');
     const set = () => {
+      ratio = Math.max(0, Math.min(100, ratio));
       canvas.style.setProperty('--split', ratio + '%');
-      slider.value = String(ratio);
+      slider.value = String(Math.round(ratio));
+    };
+    const updateFromClientX = (clientX) => {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width) return;
+      ratio = ((clientX - rect.left) / rect.width) * 100;
+      set();
     };
     slider.addEventListener('input', () => {
       ratio = Number(slider.value);
       set();
     });
-    canvas.append(slider);
+    slider.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 2;
+        ratio += e.key === 'ArrowRight' ? step : -step;
+        set();
+      }
+    });
+    canvas.append(curtain, slider);
     set();
+    const tabBtns = [];
     for (const [id, label] of [
-      ['split', '分割'],
-      ['side', '并排'],
+      ['split', '卷帘对比'],
+      ['side', '并排查看'],
       ['blink', '叠加闪烁'],
-    ])
-      tabs.append(
-        button(label, () => {
+    ]) {
+      const tb = button(
+        label,
+        () => {
           mode = id;
           canvas.className = 'dw-compare ' + id;
           slider.hidden = id !== 'split';
-        })
+          curtain.hidden = id !== 'split';
+          for (const [btnId, elBtn] of tabBtns) {
+            elBtn.classList.toggle('on', btnId === id);
+            elBtn.setAttribute('aria-pressed', String(btnId === id));
+          }
+        },
+        'dw-compare-tab' + (mode === id ? ' on' : '')
       );
+      tb.setAttribute('aria-pressed', String(mode === id));
+      tabBtns.push([id, tb]);
+      tabs.append(tb);
+    }
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced) tabs.append(h('p', 'note', '已减少动态效果，叠加时按住画面看另一版。'));
-    canvas.addEventListener('pointerdown', () => canvas.classList.add('held'));
-    canvas.addEventListener('pointerup', () => canvas.classList.remove('held'));
-    canvas.addEventListener('pointerleave', () => canvas.classList.remove('held'));
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.classList.add('held');
+      if (mode === 'split' && e.target !== slider) {
+        dragging = true;
+        updateFromClientX(e.clientX);
+        canvas.setPointerCapture?.(e.pointerId);
+      }
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (dragging && mode === 'split') updateFromClientX(e.clientX);
+    });
+    const endDrag = () => {
+      dragging = false;
+      canvas.classList.remove('held');
+    };
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('pointerleave', () => {
+      if (!dragging) canvas.classList.remove('held');
+    });
     dialog.append(top, tabs, canvas);
     if (pair[0].v.n === pair[1].v.n && (d.choosing === pair[0].v.n || d.chosen?.n === pair[0].v.n)) {
       const local = {

@@ -30,6 +30,76 @@ window.pointFeedback = function ({ src, anchors, criteria, send, view, onDone })
   add.className = 'secondary';
   close.className = 'link';
   const notes = [];
+  let zoom = 1;
+  let hotIdx = -1;
+  const calm = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const tools = document.createElement('div');
+  tools.className = 'pf-tools';
+  const zoomBtns = [1, 1.5, 2].map(z => {
+    const b = element('button', Math.round(z * 100) + '%');
+    b.type = 'button';
+    b.className = 'pf-tool' + (z === 1 ? ' on' : '');
+    b.setAttribute('aria-pressed', String(z === 1));
+    b.onclick = () => setZoom(z);
+    return b;
+  });
+  const undoBtn = element('button', '撤销上一点');
+  undoBtn.type = 'button';
+  undoBtn.className = 'pf-tool';
+  undoBtn.disabled = true;
+  undoBtn.onclick = () => {
+    if (!notes.length) return;
+    notes.pop();
+    hotIdx = -1;
+    render();
+    paint();
+  };
+  const clearBtn = element('button', '清空');
+  clearBtn.type = 'button';
+  clearBtn.className = 'pf-tool';
+  clearBtn.disabled = true;
+  clearBtn.onclick = () => {
+    if (!notes.length) return;
+    notes.length = 0;
+    hotIdx = -1;
+    render();
+    paint();
+  };
+  tools.append(...zoomBtns, element('span', ''), undoBtn, clearBtn);
+
+  const stage = document.createElement('div');
+  stage.className = 'pf-stage';
+  const frame = document.createElement('div');
+  frame.className = 'pf-frame';
+  const pinLayer = document.createElement('div');
+  pinLayer.className = 'pf-pins';
+  frame.append(canvas, pinLayer);
+  stage.append(frame);
+
+  const applyHot = idx => {
+    hotIdx = idx;
+    pinLayer.querySelectorAll('.pf-pin').forEach((p, i) => p.classList.toggle('is-hot', i === idx));
+    rows.querySelectorAll('li').forEach((li, i) => li.classList.toggle('is-hot', i === idx));
+  };
+
+  const setZoom = z => {
+    zoom = Math.max(1, Math.min(2.5, Math.round(z * 100) / 100));
+    frame.style.width = zoom === 1 ? '' : Math.round(zoom * 100) + '%';
+    canvas.style.maxHeight = zoom === 1 ? '50vh' : 'none';
+    canvas.style.width = zoom === 1 ? '' : '100%';
+    zoomBtns.forEach((b, i) => {
+      const match = [1, 1.5, 2][i] === zoom;
+      b.classList.toggle('on', match);
+      b.setAttribute('aria-pressed', String(match));
+    });
+  };
+  stage.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) return;
+    e.preventDefault();
+    setZoom(zoom + (e.deltaY < 0 ? 0.25 : -0.25));
+  }, { passive: false });
+
   const paint = () => {
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     const a = target.value === '' ? null : anchors[Number(target.value)];
@@ -43,6 +113,7 @@ window.pointFeedback = function ({ src, anchors, criteria, send, view, onDone })
     canvas.width = image.naturalWidth;
     canvas.height = image.naturalHeight;
     paint();
+    renderPins(false);
   };
   image.src = src;
   target.onchange = () => {
@@ -63,19 +134,50 @@ window.pointFeedback = function ({ src, anchors, criteria, send, view, onDone })
       error.textContent = '';
     }
   };
-  const render = () => {
+  const renderPins = animateLast => {
+    pinLayer.replaceChildren();
+    notes.forEach((p, i) => {
+      const a = anchors[p.index];
+      if (!a) return;
+      const [l, t, w, h] = a.rect;
+      const pin = element('button', String(i + 1));
+      pin.type = 'button';
+      pin.className = 'pf-pin' + (i === hotIdx ? ' is-hot' : '') + (animateLast && i === notes.length - 1 && !calm() ? ' is-new' : '');
+      pin.style.left = ((l + w / 2) * 100).toFixed(2) + '%';
+      pin.style.top = ((t + h / 2) * 100).toFixed(2) + '%';
+      pin.title = (a.label || a.tag) + ' · ' + p.note;
+      pin.setAttribute('aria-label', '第 ' + (i + 1) + ' 处：' + (a.label || a.tag));
+      pin.addEventListener('pointerenter', () => applyHot(i));
+      pin.addEventListener('pointerleave', () => applyHot(-1));
+      pin.addEventListener('click', e => {
+        e.stopPropagation();
+        applyHot(i);
+        rows.children[i]?.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
+      });
+      pinLayer.append(pin);
+    });
+  };
+  const render = (animateLast = false) => {
     rows.replaceChildren();
+    undoBtn.disabled = !notes.length;
+    clearBtn.disabled = !notes.length;
     notes.forEach((p, i) => {
       const row = element('li', (anchors[p.index].label || anchors[p.index].tag) + ' · ' + p.note + ' ');
+      if (i === hotIdx) row.classList.add('is-hot');
       const remove = element('button', '撤回');
       remove.className = 'link';
       remove.onclick = () => {
         notes.splice(i, 1);
-        render();
+        hotIdx = -1;
+        render(false);
+        paint();
       };
+      row.addEventListener('pointerenter', () => applyHot(i));
+      row.addEventListener('pointerleave', () => applyHot(-1));
       row.append(remove);
       rows.append(row);
     });
+    renderPins(animateLast);
   };
   const collect = () => {
     if (notes.length >= 4) throw new Error('一次最多指出四处');
@@ -84,7 +186,7 @@ window.pointFeedback = function ({ src, anchors, criteria, send, view, onDone })
     note.value = '';
     target.value = '';
     paint();
-    render();
+    render(true);
     error.textContent = '';
   };
   add.onclick = () => {
@@ -111,7 +213,7 @@ window.pointFeedback = function ({ src, anchors, criteria, send, view, onDone })
   const bar = element('div', '');
   bar.className = 'row';
   bar.append(add, submit, close);
-  dialog.append(title, canvas, target, criterion, note, rows, error, bar);
+  dialog.append(title, tools, stage, target, criterion, note, rows, error, bar);
   document.body.append(dialog);
   dialog.showModal();
 };
