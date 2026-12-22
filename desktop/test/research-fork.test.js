@@ -474,6 +474,8 @@ test('fork with real FloorOrders + pickBranchJob: no missing-floor crash, concur
         if (isBranch) {
           branchChangeActive++;
           branchChangePeak = Math.max(branchChangePeak, branchChangeActive);
+          // 等另一路也进来再往下走：机器忙时两路起步能差几十毫秒，只睡固定时间会误判成没有并行
+          for (const until = Date.now() + 5000; branchChangePeak < 2 && Date.now() < until;) await new Promise(r => setTimeout(r, 5));
         }
         await new Promise(r => setTimeout(r, isBranch ? 45 : 5));
         if (isBranch && !liveParentDuringFork) {
