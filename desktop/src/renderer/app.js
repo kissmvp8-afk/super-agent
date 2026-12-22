@@ -453,7 +453,7 @@
   function tellDesk() {
     if (!api.isleDesk) return;
     const c = (district.cards || []).find(x => settles(x) && !deskLater.has(x.id)) || null;
-    const view = { items: window.IsleFigure.pick(projectsCache).slice(0, 4), waits: district.items.length,
+    const view = { items: window.IsleFigure.urgent(projectsCache, state.project?.folder).slice(0, 4), waits: district.items.length,
       card: c && { id: c.id, question: c.question, where: c.where, projectName: c.projectName, why: c.why, recommended: c.recommended,
         options: c.options.map(o => ({ label: o.label, consequence: o.consequence })), live: c.kind === 'choose' ? liveOf(c.request) : null } };
     const sig = JSON.stringify(view);
@@ -1385,7 +1385,7 @@
     ui.pageTitle.textContent = 'Memory';
     ui.pageTitle.title = '';
   }
-  window.MemoryPage.mount({ api, root: $('memory-page'), opener: navMemory, colour: id => AI_COLOURS[id], onToggle: () => { if (window.MemoryPage.isOpen()) room.close(); renderMain(); markMemory(); } });
+  window.MemoryPage.mount({ api, root: $('memory-page'), opener: navMemory, onToggle: () => { if (window.MemoryPage.isOpen()) room.close(); renderMain(); markMemory(); } });
   document.addEventListener('click', event => {
     if (event.target.closest?.('#projects-list button, #attention-pop button, #palette button')) window.MemoryPage.close();
   }, true);
@@ -3357,14 +3357,11 @@
     renderRings();
   }
 
-  // The AI's own little figure, seen from the front, sits in the corner of its card (the pixel-comic drawer); it blinks and
-  // waves while the pointer rests on the card.
+  // The AI's own mark (ai-face.js) sits in the corner of its card; it turns over once when the pointer comes to the card.
   const factsOpen = new Set();   // the AI 助手 cards whose 「详情」 the user opened: kept open across redraws
   function helperFace(p) {
-    const face = el('span', 'helper-face bird');
-    face.style.setProperty('--bird', AI_COLOURS[p.id] || 'var(--muted)');
-    face.append(window.Mascots.picture(p.id, 'front') || birdPicture());
-    return face;
+    const face = el('span', 'helper-face');
+    return window.AiFace.fill(face, p.id);
   }
   ui.list.addEventListener('pointerover', event => { const li = event.target.closest && event.target.closest('.helper'); if (li) li.querySelector('.helper-face')?.classList.add('active'); });
   ui.list.addEventListener('pointerout', event => {
@@ -3974,9 +3971,8 @@
       const job = roleAi(r, step), task = roleTask(r, step);
       const row = el('div', 'role-part');
       row.dataset.step = step;
-      if (job) row.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
       const face = el('span', 'part-face');
-      if (job) face.append(mascotPicture(job.provider) || birdPicture());
+      if (job) window.AiFace.fill(face, job.provider);
       row.append(face, el('span', 'pill role-step', STEP_NAMES[step]), el('span', 'part-task', task || r.summary),
         el('span', 'part-who' + (gapOf(r, step) ? ' gap' : ''), !job ? '自动安排' : gapOf(r, step) ? shortAi(job) + ' 没连上，先自动安排' : shortAi(job)));
       list.append(row);
@@ -5739,7 +5735,7 @@
     $('outline-faces').replaceChildren(...crew.slice(0, 5).map(aiFace));
   }
   const FACE_NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini', gemini: 'Gemini', deepseek: 'DeepSeek', kimi: 'Kimi', grok: 'Grok', glm: 'GLM', minimax: 'MiniMax' };
-  const aiFace = provider => window.StepFlow.runBadge({ ai: FACE_NAMES[provider] || provider }, { small: true }).querySelector('.sf-face');
+  const aiFace = provider => window.AiFace.fill(el('span', 'sf-face'), provider);
   const workLanes = window.WorkLanes.mount($('work-lanes'), { face: aiFace, onPick: index => pickModule(selected === index ? null : index) });
   // a module picked on a lane, in the office or in a list: its details open right under its lane, or, when it waits for you, on 验收
   function pickModule(index) {
@@ -6841,8 +6837,7 @@
       row.dataset.area = a.name;
       if (job) {
         const f = el('span', 'part-face');
-        f.style.setProperty('--bird', AI_COLOURS[job.provider] || 'var(--muted)');
-        f.append(mascotPicture(job.provider) || birdPicture());
+        window.AiFace.fill(f, job.provider);
         row.append(f);
       }
       row.append(el('span', 'name', a.name), el('span', 'note', (job ? shortAi(job) + ' 负责，' : '') + a.folders.length + ' 个模块' + (refined.includes(a.name) ? '，已细化' : '')));
@@ -7839,14 +7834,11 @@
     return box;
   }
 
-  // A small face of the AI (the pixel figure from the helpers drawer), or nothing when it has none.
+  // A small face of the AI (ai-face.js).
   // (not helperFace: that name is the AI 助手 card's figure; a second function of the same name replaced it and broke those cards)
   function tweakFace(provider) {
     const face = el('span', 'tweak-face');
-    try {
-      const pic = window.Mascots && window.Mascots.picture ? window.Mascots.picture(provider, 'front') : null;
-      if (pic) face.append(pic);
-    } catch { /* no picture */ }
+    if (provider) window.AiFace.fill(face, provider);
     return face;
   }
 

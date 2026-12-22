@@ -119,14 +119,9 @@
 .sf-who { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; min-width: 0; }
 .sf-who-words { font-size: var(--fs-xs); color: var(--sf-2); }
 .sf-run { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-family: var(--sf-font); }
-.sf-face { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #8e8e93; color: #fff;
-  font-size: var(--fs-2xs); font-weight: 700; letter-spacing: -.04em; box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .08); }
-.sf-run.is-small .sf-face { width: 18px; height: 18px; letter-spacing: -.08em; }
-.sf-face[data-ai="Claude"] { background: linear-gradient(180deg, #e08a5f, #c96f45); }
-.sf-face[data-ai="Codex"] { background: linear-gradient(180deg, #3a3a3c, #1c1c1e); }
-.sf-face[data-ai="Gemini"] { background: linear-gradient(180deg, #4c8df6, #3a6fd8); }
-.sf-face[data-ai="Kimi"], .sf-face[data-ai="GLM"], .sf-face[data-ai="DeepSeek"] { background: linear-gradient(180deg, #7a78e8, #5856d6); }
-.sf-run.is-check .sf-face { background: var(--sf-fill-2); color: var(--sf-label); box-shadow: none; }
+.sf-face { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: -.04em; }
+.sf-face:not(.has-mark), .wbd-face:not(.has-mark) { background: #8e8a83; color: #fff; white-space: nowrap; overflow: hidden; }   /* an AI we have no mark for: two letters */
+.sf-run.is-small .sf-face { width: 20px; height: 20px; letter-spacing: -.08em; }
 .sf-glass { width: 13px; height: 13px; fill: none; stroke: var(--sf-2); stroke-width: 1.6; stroke-linecap: round; }
 .sf-model { min-width: 0; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2xs); font-weight: 600; padding: 2px 8px;
   border-radius: var(--r-pill); background: var(--sf-fill); color: var(--sf-label); }
@@ -212,7 +207,7 @@
 
 /* ———— 复核往返：写的 ⇄ 查的，一轮一颗珠 ———— */
 .sf-loop { display: flex; align-items: center; gap: 4px; cursor: help; }
-.sf-face.is-tiny { width: 18px; height: 18px; font-size: var(--fs-2xs); }
+.sf-face.is-tiny { width: 20px; height: 20px; font-size: var(--fs-2xs); }
 .sf-loop-arcs { width: 52px; height: 20px; overflow: visible; }
 .sf-loop-arcs path { fill: none; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .sf-loop-go, .sf-loop-tip { stroke: color-mix(in srgb, var(--sf-label) 35%, transparent); }
@@ -314,11 +309,9 @@
 .sf-about-i { display: inline-flex; gap: 6px; max-width: 100%; padding: 4px 11px; border-radius: var(--r-pill); background: var(--sf-card); box-shadow: var(--sf-shadow); font-size: var(--fs-xs); }
 .sf-about-i b { font-weight: 600; color: var(--sf-2); white-space: nowrap; }
 .sf-about-i span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* dark mode, no blue: dark words on the copper; the AIs' faces and rings that are blue by day */
+/* dark mode, no blue: dark words on the copper; the AIs' rings that are blue by day */
 @media (prefers-color-scheme: dark) {
   .sf-pick-i.on, .sf-swarm .sf-av { color: #14110a; }
-  .sf-face[data-ai="Gemini"] { background: linear-gradient(180deg, #b98f48, #94702f); }
-  .sf-face[data-ai="Kimi"], .sf-face[data-ai="GLM"], .sf-face[data-ai="DeepSeek"] { background: linear-gradient(180deg, #a67a8d, #835c6e); }
   .sf-cost-seg { --c: #b98a9e; }
   .sf-cost-seg[data-ai="Gemini"] { --c: #d4b06a; }
   .sf-cost-seg[data-ai="Grok"] { --c: #b8b0a2; }

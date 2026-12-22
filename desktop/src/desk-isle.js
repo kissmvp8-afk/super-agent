@@ -17,7 +17,7 @@ const words = (v, n) => String(v ?? '').slice(0, n);
 function clean(view) {
   const live = l => (l && typeof l === 'object' && ['curve', 'cells', 'bars'].includes(l.kind) ? l : null);
   const items = (Array.isArray(view?.items) ? view.items : []).slice(0, 4).filter(i => live(i?.live))
-    .map(i => ({ id: words(i.id, 200), project: words(i.project, 80), floorName: words(i.floorName, 80), level: Number.isInteger(i.level) ? i.level : null, live: i.live }));
+    .map(i => ({ id: words(i.id, 200), project: words(i.project, 80), floorName: words(i.floorName, 80), level: Number.isInteger(i.level) ? i.level : null, live: i.live, need: i.need === true }));
   const c = view?.card;
   const card = c && Array.isArray(c.options) && c.options.length ? { id: words(c.id, 300), question: words(c.question, 300), where: words(c.where, 120), projectName: words(c.projectName, 80),
     why: words(c.why, 300), recommended: Number.isInteger(c.recommended) ? c.recommended : null, live: live(c.live),

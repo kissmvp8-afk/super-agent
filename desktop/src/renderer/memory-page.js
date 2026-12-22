@@ -14,7 +14,7 @@
   // 「正」的五笔，按笔顺
   const STROKES = ['M4 4H28', 'M16 4V28', 'M16 15H26', 'M8 14V28', 'M2 28H30'];
   const EFFORT = { low: '低', medium: '中', high: '高', xhigh: '最高' };
-  let api = null, root = null, opener = null, onToggle = () => {}, colour = null, data = null, scene = '', picked = '', closing = 0;
+  let api = null, root = null, opener = null, onToggle = () => {}, data = null, scene = '', picked = '', closing = 0;
 
   const make = (tag, cls, ...kids) => {
     const n = document.createElement(tag);
@@ -137,11 +137,7 @@
     })));
   }
   function face(id) {
-    const f = make('span', 'mem-face');
-    f.style.setProperty('--bird', colour(id));
-    const pic = window.Mascots.picture(id, 'front');
-    if (pic) f.append(pic);
-    return f;
+    return window.AiFace.fill(make('span', 'mem-face'), id);
   }
   function choices() {
     if (!data.choices.length) return null;
@@ -229,7 +225,7 @@
   const refresh = () => { if (isOpen()) load().catch(() => {}); };
 
   function mount(options) {
-    ({ api, root, opener, onToggle, colour } = options);
+    ({ api, root, opener, onToggle } = options);
     root.replaceChildren(make('div', 'mem-inner', make('header', 'mem-head', make('h2', '', 'Memory'), make('small', '', '只存在这台电脑，点 × 就忘掉'),
       Object.assign(make('span', 'mem-note'), { role: 'status' })), make('div', 'mem-grid')));
     opener.addEventListener('click', () => (isOpen() ? close() : open()));

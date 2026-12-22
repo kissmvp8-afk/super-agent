@@ -78,7 +78,7 @@
       const key = r ? [r.ai, r.model, r.effort].join('|') : '';
       if (key === runKey) return;
       runKey = key;
-      const badge = r && r.ai && typeof window !== 'undefined' && window.StepFlow?.runBadge ? window.StepFlow.runBadge({ ai: r.ai, model: r.model, effort: r.effort }, { small: true }) : null;
+      const badge = r && r.ai && typeof window !== 'undefined' && window.StepFlow?.runBadge ? window.StepFlow.runBadge({ ai: r.ai, model: r.model, effort: r.effort }, { small: true, live: true, key: 'doing' }) : null;
       runBox.replaceChildren(...(badge ? [badge] : []));
       runBox.hidden = !badge;
       if (badge && !calm() && badge.animate) badge.animate([{ opacity: 0, transform: 'scale(.85)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: EASE });

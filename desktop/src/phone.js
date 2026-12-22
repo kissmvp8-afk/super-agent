@@ -50,6 +50,7 @@ const PAGE_FILES = new Map([
   '../renderer/answer-parts.js', '../renderer/answer-blocks.js', '../renderer/answer-view.js', '../renderer/answer-view.css', '../renderer/sketch.html',   // 边写边长的回答
   '../renderer/isle-figure.js',   // 灵动岛的小图（2026-12-22 用户「电脑上灵动岛有的，手机上也要有」）：曲线、模块格子、章条、进度环，和电脑同一份画法
   'tree.js',   // 白板：一个项目一棵树（2026-12-22，代替蛛网；手机不再取 board.js）
+  '../renderer/ai-face.js', '../renderer/ai-face.css',   // 各家 AI 的头像
   '../renderer/step-flow.js', '../renderer/step-flow.css', '../renderer/board-detail.js', '../renderer/board-detail.css',   // 点开一层的步骤树和一步的详情
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
 const BUNDLE_TYPES = Object.freeze({

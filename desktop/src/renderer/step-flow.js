@@ -20,7 +20,6 @@
   const EFFORT = { low: [1, '低'], medium: [2, '中'], high: [3, '高'], xhigh: [4, '很高'], max: [4, '最高'] };
   const effortLevel = e => (EFFORT[e] ? EFFORT[e][0] : 0);
   const effortWord = e => (EFFORT[e] ? EFFORT[e][1] : '');
-  const FACE = { Claude: 'Cl', Codex: 'Cx', Gemini: 'Ge', Grok: 'Gr', GLM: 'GL', Kimi: 'Ki', DeepSeek: 'DS', MiniMax: 'MM' };
   // 「claude-opus-5-6」「gpt-5.5-codex」「gemini-4-neon-high」→ a short name that fits a chip
   function shortModel(m) {
     const s = String(m || '').trim();
@@ -47,12 +46,11 @@
   function svg(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) { if (k === 'style') e.style.cssText = attrs[k]; else e.setAttribute(k, attrs[k]); } return e; }   // style: the phone page's CSP refuses the attribute
 
   // 头像 · 模型 · 强度 —— one run of an AI
-  function runBadge(run, { small = false, role = '' } = {}) {
+  // key / live / writer: see ai-face.js (who sits here, are they at it right now, whose work is being checked)
+  function runBadge(run, { small = false, role = '', key = '', live = false, writer = '' } = {}) {
     const box = el('span', 'sf-run' + (small ? ' is-small' : ''));
     if (!run) return box;
-    const face = el('span', 'sf-face', FACE[run.ai] || String(run.ai || '?').slice(0, 2));
-    face.dataset.ai = run.ai || '';
-    box.append(face);
+    box.append(window.AiFace.fill(el('span', 'sf-face'), run.ai, { check: Boolean(role), key, live, writer }));
     if (role) { box.classList.add('is-check'); box.append(glass()); }
     const model = shortModel(run.model) || (small ? '' : run.ai);
     if (model) box.append(el('span', 'sf-model', model));
@@ -67,6 +65,14 @@
     if (run.up) box.append(el('span', 'sf-up', '↑'));
     box.title = [role ? '查它的：' + run.ai : run.ai, run.model, run.effort ? '思考强度 ' + effortWord(run.effort) : '', run.up ? '没过一次，换了更强的' : ''].filter(Boolean).join(' · ');
     return box;
+  }
+
+  // the two of a step: who does it, and who checks it. While it is on now, the light goes round the one at work: the checker when the last
+  // round of the back-and-forth is still being checked, the writer otherwise. `key` names the step's place on the page.
+  function stepBadges(st, key, { small = false } = {}) {
+    const rounds = Array.isArray(st.loop?.rounds) ? st.loop.rounds : [], checking = Boolean(st.check) && rounds[rounds.length - 1] === 'doing', on = st.state === 'doing';
+    return [st.run && runBadge(st.run, { small, key, live: on && !checking }),
+      st.check && runBadge(st.check, { small: true, role: '查', key, live: on && checking, writer: st.run?.ai })].filter(Boolean);
   }
 
   function glass() {   // a magnifier: the one who checks a step
@@ -182,14 +188,14 @@
     const rounds = (Array.isArray(lp.rounds) ? lp.rounds : []).slice(-8);
     if (rounds.length < 2) return null;
     const box = el('div', 'sf-loop' + (rounds[rounds.length - 1] === 'doing' ? ' live' : ''));
-    const face = ai => { const f = el('span', 'sf-face is-tiny', FACE[ai] || String(ai || '?').slice(0, 2)); f.dataset.ai = ai || ''; return f; };
+    const face = (ai, check) => window.AiFace.fill(el('span', 'sf-face is-tiny'), ai, { check });
     const arcs = svg('svg', { class: 'sf-loop-arcs', viewBox: '0 0 56 20', 'aria-hidden': 'true' });
     arcs.append(svg('path', { class: 'sf-loop-go', d: 'M4 8 Q28 -2 52 8' }), svg('path', { class: 'sf-loop-back', d: 'M52 12 Q28 22 4 12' }),
       svg('path', { class: 'sf-loop-tip', d: 'M48 5 L52 8 L48 10' }), svg('path', { class: 'sf-loop-tip back', d: 'M8 10 L4 12 L8 15' }));
     if (box.classList.contains('live')) arcs.append(svg('circle', { class: 'sf-loop-dot', r: 2.2 }));
     const beads = el('span', 'sf-loop-beads');
     rounds.forEach((r, i) => { const d = el('i', 'b-' + (['back', 'ok', 'doing'].includes(r) ? r : 'back')); d.style.setProperty('--i', String(i)); beads.append(d); });
-    box.append(face(lp.writer), arcs, face(lp.checker), beads);
+    box.append(face(lp.writer), arcs, face(lp.checker, true), beads);
     const backs = rounds.filter(r => r === 'back').length;
     box.title = [(lp.writer || '写的') + ' ⇄ ' + (lp.checker || '查的') + ' · ' + rounds.length + ' 轮' + (backs ? '，退回 ' + backs + ' 次' : ''), ...(Array.isArray(lp.notes) ? lp.notes : [])].join('\n');
     box.setAttribute('aria-label', box.title.replace(/\n/g, '；'));
@@ -197,7 +203,7 @@
   }
 
   // one card per step
-  function card(st, i, onStep) {
+  function card(st, i, onStep, place = '') {
     const state = STATE[st.state] ? st.state : 'todo';
     const b = el('button', 'sf-card s-' + state + (st.lane > 0 ? ' is-lane' : ''));
     b.type = 'button';
@@ -209,9 +215,8 @@
     if ((state === 'wait' || state === 'stuck') && Number.isFinite(st.since)) head.append(waitRing(st.since));
     b.append(head);
     const who = el('div', 'sf-who');
-    if (st.run) who.append(runBadge(st.run));
-    else if (st.who) who.append(el('span', 'sf-who-words', st.who));
-    if (st.check) who.append(runBadge(st.check, { small: true, role: '查' }));
+    if (!st.run && st.who) who.append(el('span', 'sf-who-words', st.who));
+    who.append(...stepBadges(st, place && place + '|' + i + '|' + (st.part || st.name)));
     if (st.tag) who.append(el('span', 'sf-tag', st.tag));
     if (who.childElementCount) b.append(who);
     if (st.loop) { const lp = loopOf(st.loop); if (lp) b.append(lp); }
@@ -407,7 +412,7 @@
     const picks = new Map();
     for (const d of Array.isArray(st.decisions) ? st.decisions : []) if (d && d.part && Array.isArray(d.options)) { if (!picks.has(d.part)) picks.set(d.part, []); picks.get(d.part).push(d); }
     const one = (x, i) => {
-      const c = card(x, i, onStep);
+      const c = card(x, i, onStep, 'flow|' + (floor?.id || ''));
       for (const d of (x.part && picks.get(x.part)) || []) { const row = pickRow(d); if (d.q) row.title = d.q; c.append(row); }
       if (Array.isArray(x.after) && x.after.length) c.dataset.after = x.after.join(' ');
       return c;
@@ -433,5 +438,5 @@
     return root;
   }
 
-  window.StepFlow = { render, runBadge, effortLevel, effortWord, shortModel, costRing, FACE };
+  window.StepFlow = { render, runBadge, stepBadges, effortLevel, effortWord, shortModel, costRing };
 })();
