@@ -3875,7 +3875,7 @@
     const { first, accepted } = cell;
     const kind = { ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能',
       research: '实验方案', algorithm: '算法方案', execution: '照单执行', 'config-review': '实验改动', 'result-review': '实验结论' }[cell.kind] || cell.kind;
-    const difficulty = { normal: '普通', hard: '较难', unknown: '难度未知' }[cell.difficulty];
+    const difficulty = { light: '较轻', normal: '普通', hard: '较难', unknown: '难度未知' }[cell.difficulty];
     const role = { plan: '规划', do: '执行', write: '执行', review: '复核' }[cell.role];
     const model = cell.model === 'default' ? '默认模型' : cell.model;
     const heading = (nameOf(cell.provider) || cell.provider) + '（' + model + '） · ' + role + ' · ' + kind + ' · ' + difficulty + '。';
@@ -4830,7 +4830,7 @@
   // who writes a module: an ordinary one Claude thinks about at medium (providers.workEffort), unless 质量优先 is on
   function writerLabel(m) {
     const job = m.dispatch.write, said = whoLabel(job);
-    return job.provider === 'claude' && job.model === 'sonnet' && (m.difficulty || m.level) !== 'hard' && state.dispatchMode !== 'quality' ? said.replace('思考强度 高', '思考强度 中') : said;
+    return job.provider === 'claude' && job.model !== 'haiku' && (m.difficulty || m.level) !== 'hard' && state.dispatchMode !== 'quality' ? said.replace('思考强度 高', '思考强度 中') : said;
   }
   function whoLabel(job) { return nameOf(job.provider) + '（' + modelLabel(job.provider, job.model) + '）'; }
 
@@ -5461,6 +5461,49 @@
       row.append(' ', change);
     }
     return row;
+  }
+
+  // 难度分 (super_agent/local_score.py): the points and level on the card; opened, where every point comes from, and the level by hand
+  const LEVEL_WORDS = { light: '轻', normal: '常规', hard: '难' };
+  const POINT_WORDS = { reason: '需要推理或设计算法', risk: '出错代价大', shared: '和别的模块共用接口', after: '要等别的模块先做完', criteria: '验收标准有 4 条以上',
+    parts: '组成部分有 4 个以上', reuse: '用了现成模块', chore: '只是文档、配置或整理' };
+  const scoresOpen = new Set();   // request|folder of the ones opened, kept while the outline is redrawn
+  function scoreBox(o, index, approved) {
+    const m = o.modules[index], key = current.id + '|' + (m.folder || index);
+    const box = el('details', 'score-box');
+    box.dataset.level = m.difficulty;
+    box.open = scoresOpen.has(key);
+    box.addEventListener('toggle', () => { if (box.open) scoresOpen.add(key); else scoresOpen.delete(key); });
+    const head = el('summary');
+    head.append(el('span', 'score-level', LEVEL_WORDS[m.difficulty]), el('span', null, '难度 ' + m.score.points + ' 分' + (m.score.set ? ' · 你改的档' : '')));
+    const list = el('ul', 'score-items');
+    const line = (points, words, why) => {
+      const li = el('li');
+      li.append(el('b', null, (points > 0 ? '+' : '−') + Math.abs(points)), el('span', null, words + (why ? '：' + why : '')));
+      list.append(li);
+    };
+    line(1, '每个模块的起点');
+    for (const i of m.score.items) line(i.points, POINT_WORDS[i.id] || i.id, i.why);
+    box.append(head, list);
+    if (!approved) {
+      const pick = el('div', 'score-set');
+      pick.setAttribute('role', 'group');
+      pick.setAttribute('aria-label', '难度档位');
+      for (const [value, words] of [[null, '按分数'], ['light', '轻'], ['normal', '常规'], ['hard', '难']]) {
+        const b = el('button', null, words), on = (m.score.set || null) === value;
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(on));
+        b.addEventListener('click', () => {
+          if (on) return;
+          const next = clone(o), score = next.modules[index].score;
+          if (value) score.set = value; else delete score.set;
+          saveOutline(next);
+        });
+        pick.append(b);
+      }
+      box.append(pick);
+    }
+    return box;
   }
 
   function whoForm(o, index) {
@@ -6921,6 +6964,7 @@
     }
     for (const l of m.lessons || []) body.append(el('div', 'reuse lesson', '参考公共经验：' + l.name + ' —— ' + l.why));
     body.append(editingWho === index ? whoForm(o, index) : whoLine(m, index, approved, o));
+    if (m.score) body.append(scoreBox(o, index, approved));
     card.append(head, body);
     return card;
   }

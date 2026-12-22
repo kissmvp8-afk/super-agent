@@ -1,51 +1,56 @@
 import unittest
 
-from super_agent.local_score import difficulty, performance
+from super_agent.local_score import follow_models, level_of, limits, performance, score
 
 
 class ScoreLedgerTest(unittest.TestCase):
-    def test_only_pre_dispatch_inputs_supply_difficulty(self):
-        module = {'criteria': [{'text': '能用', 'check': 'auto'}], 'after': [], 'level': 'hard'}
-        self.assertEqual(difficulty(module), 'normal')
-        self.assertEqual(difficulty(dict(module, round=99, rescues=4)), 'normal')
-        self.assertEqual(difficulty(dict(module, after=None)), 'unknown')
-        self.assertEqual(difficulty(dict(module, after=['one', 'two'])), 'hard')
-        self.assertEqual(difficulty(dict(module, after=['one'], tech='调用API后保存')), 'hard')
-        self.assertEqual(difficulty(dict(module, after=['one'], tech='记录contractor姓名')), 'normal')
-        self.assertEqual(difficulty(dict(module, criteria=[{'text': '看输出', 'check': []}])), 'unknown')
+    MODULE = {'name': '记一笔账', 'what': '填金额就记下来', 'folder': 'a', 'criteria': [{'text': '能用', 'check': 'auto'}], 'after': []}
 
-    def test_difficulty_follows_the_judgment_not_the_number_of_checks(self):
-        word = {'name': '把按钮上的“保存”改为“提交”', 'after': []}
-        self.assertEqual(difficulty(dict(word, criteria=[{'text': '按钮显示提交', 'check': 'auto'}])), 'normal')
-        four = [{'text': '按钮在' + state + '时显示提交', 'check': 'auto'} for state in ('普通', '悬停', '聚焦', '禁用')]
-        self.assertEqual(difficulty(dict(word, criteria=four)), 'normal')
-        cause = {'name': '速度估计偏差还是策略零点偏移', 'what': '从配对轨迹区分速度估计偏差与策略零点偏移，排除混杂', 'after': [],
-                 'criteria': [{'text': '给出归因和证据', 'check': 'auto'}]}
-        self.assertEqual(difficulty(cause), 'hard')
-        proof = dict(word, what='调整观测器默认值并证明误差收敛', criteria=[{'text': '推导成立', 'check': 'auto'}])
-        self.assertEqual(difficulty(proof), 'hard')
+    def ids(self, module, judge=None, **kw):
+        scored = score(module, judge, **kw)
+        return scored['points'], [i['id'] for i in scored['items']]
 
-    def test_light_difficulty_only_for_isolated_auto_checked_chores_and_docs(self):
-        doc_mod = {
-            'name': '补充 README 使用文档',
-            'what': '整理安装说明和命令行示例',
-            'after': [],
-            'criteria': [{'text': '文档包含完整安装步骤', 'check': 'auto'}],
-        }
-        self.assertEqual(difficulty(doc_mod), 'light')
-        chore_mod = {
-            'name': '配置格式化脚本',
-            'what': '整理 lint 和 format 配置',
-            'after': [],
-            'criteria': [{'text': 'npm run lint 通过', 'check': 'auto'}],
-        }
-        self.assertEqual(difficulty(chore_mod), 'light')
-        # Prerequisites, shared interface, human check, or core tech/UI disqualify 'light'
-        self.assertEqual(difficulty(dict(doc_mod, after=['core'])), 'normal')
-        self.assertEqual(difficulty(doc_mod, shared_interface=True), 'hard')
-        self.assertEqual(difficulty(dict(doc_mod, criteria=[{'text': '排版美观', 'check': 'person'}])), 'normal')
-        self.assertEqual(difficulty(dict(chore_mod, name='数据库迁移脚本', what='执行 SQL 表结构迁移')), 'normal')
-        self.assertEqual(difficulty(dict(chore_mod, what='整理配置并确保崩溃恢复不会丢失数据')), 'hard')
+    def test_every_line_of_the_formula(self):
+        m, no = self.MODULE, {'reason': {'yes': False, 'why': ''}, 'risk': {'yes': False, 'why': ''}}
+        yes = lambda key: {**no, key: {'yes': True, 'why': '会丢掉记过的账'}}
+        self.assertEqual(self.ids(m, no), (1, []))
+        self.assertEqual(self.ids(m, yes('reason')), (4, ['reason']))
+        self.assertEqual(self.ids(m, yes('risk')), (4, ['risk']))
+        self.assertEqual(score(m, yes('risk'))['items'][0]['why'], '会丢掉记过的账')
+        self.assertEqual(self.ids(m, no, shared=True), (3, ['shared']))
+        self.assertEqual(self.ids(dict(m, after=['x']), no), (2, ['after']))
+        self.assertEqual(self.ids(dict(m, after=['x', 'y', 'z']), no), (3, ['after']))
+        self.assertEqual(self.ids(dict(m, criteria=m['criteria'] * 4), no), (2, ['criteria']))
+        self.assertEqual(self.ids(dict(m, parts=[{}] * 4), no), (2, ['parts']))
+        self.assertEqual(self.ids(dict(m, reuse=[{'id': 'm-1'}]), no), (0, ['reuse']))
+        self.assertEqual(self.ids(dict(m, name='写 README 文档', what='整理安装说明'), no), (-1, ['chore']))
+        self.assertEqual(self.ids(dict(m, name='数据库迁移脚本', what='迁移表结构'), no), (1, []))
+        cut = limits(None)
+        self.assertEqual([level_of(p, cut) for p in (0, 1, 3, 4)], ['light', 'normal', 'normal', 'hard'])
+        self.assertEqual(level_of(3, limits({'light': 0, 'hard': 3})), 'hard')
+        self.assertEqual(limits({'light': 0, 'hard': 99}), cut)
+
+    def test_words_answer_only_when_the_ai_did_not(self):
+        proof = dict(self.MODULE, what='证明误差收敛')
+        self.assertEqual(self.ids(proof), (4, ['reason']))
+        self.assertEqual(self.ids(proof, {'reason': 'yes'}), (4, ['reason']))
+        self.assertEqual(self.ids(proof, {'reason': {'yes': False, 'why': ''}, 'risk': {'yes': False, 'why': ''}}), (1, []))
+        self.assertIsNone(score(dict(self.MODULE, criteria=[])))
+
+    def test_the_model_follows_the_level_but_not_over_a_choice_made_by_hand(self):
+        tiers = {'claude': {'light': 'sonnet', 'normal': 'sonnet', 'hard': 'opus'}}
+        def module(level, model):
+            return {'folder': 'a', 'difficulty': level, 'dispatch': {'write': {'provider': 'claude', 'model': model}}}
+        def after(now, before=None, given=tiers, **kw):
+            follow_models({'modules': [now]}, before and {'modules': [before]}, given, **kw)
+            return now['dispatch']['write']['model']
+        self.assertEqual(after(module('hard', 'sonnet')), 'opus')
+        self.assertEqual(after(module('normal', 'opus')), 'sonnet')
+        self.assertEqual(after(module('hard', 'sonnet'), given={}), 'sonnet')
+        self.assertEqual(after(module('hard', 'sonnet'), fixed=lambda m: True), 'sonnet')
+        self.assertEqual(after(module('hard', 'sonnet'), module('normal', 'sonnet')), 'opus')
+        self.assertEqual(after(module('normal', 'opus'), module('normal', 'sonnet')), 'opus')   # just picked by hand
+        self.assertEqual(after(module('light', 'opus'), module('normal', 'opus')), 'opus')      # picked by hand before
 
     def test_a_light_module_passes_the_planners_outline_check(self):
         # 2026-12-16 review of PR 315: the outline check knew only normal / hard / unknown, so any plan with a docs module failed

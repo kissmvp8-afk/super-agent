@@ -228,7 +228,7 @@ def _module_roles(value):
     return clean
 
 
-MODULE_KEYS = {'score_kind', 'difficulty', 'name', 'what', 'criteria', 'level', 'reuse', 'lessons', 'dispatch', 'tech', 'parts', 'folder', 'roles', 'after'}
+MODULE_KEYS = {'score_kind', 'difficulty', 'score', 'name', 'what', 'criteria', 'level', 'reuse', 'lessons', 'dispatch', 'tech', 'parts', 'folder', 'roles', 'after'}
 
 
 def _browser_trial(value):
@@ -346,6 +346,8 @@ def validate(outline):
             if module['difficulty'] not in ('light', 'normal', 'hard', 'unknown'):
                 raise OutlineError('不认识这个事前难度')
             clean_modules[-1]['difficulty'] = module['difficulty']
+        if 'score' in module:
+            clean_modules[-1]['score'] = _score(module['score'])
         lessons = _lessons(module.get('lessons', []))
         if lessons:   # left out when none, so outlines approved before lessons existed keep their fingerprint
             clean_modules[-1]['lessons'] = lessons
@@ -392,6 +394,17 @@ def validate(outline):
     if agreed:   # left out when there are none, so older outlines keep their fingerprint
         result['contracts'] = agreed
     return result
+
+
+def _score(value):
+    """How a module's difficulty was counted (local_score.score), shown to the person; set: the level they chose instead."""
+    if type(value) is not dict or not {'points', 'items'} <= set(value) <= {'points', 'items', 'set'} or type(value['points']) is not int \
+            or type(value['items']) is not list or len(value['items']) > 10 or value.get('set', 'hard') not in ('light', 'normal', 'hard') \
+            or any(type(i) is not dict or set(i) != {'id', 'points', 'why'} or type(i['id']) is not str or type(i['points']) is not int
+                   for i in value['items']):
+        raise OutlineError('难度分的格式不对')
+    return {'points': value['points'], 'items': [{'id': i['id'][:20], 'points': i['points'], 'why': _text(i['why'], 200, '难度的理由', allow_empty=True)}
+                                                 for i in value['items']], **({'set': value['set']} if 'set' in value else {})}
 
 
 # ---- interface agreements between modules (docs/desktop-module-messages.md, "接口约定") -------------------------------------------

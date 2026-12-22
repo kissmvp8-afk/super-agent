@@ -555,3 +555,21 @@ body { background: var(--bg); letter-spacing: .1px; }
 .dispatch-choices li { margin: 2px 0; animation: choice-in var(--motion-base) var(--ease-out) both; }
 @keyframes choice-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .dispatch-choices li { animation: none; } }
+
+/* 难度分 on a module's card: a quiet line; opened, every point with its reason and the level to choose */
+.score-box { margin-top: 6px; font-size: var(--fs-s); color: var(--muted); }
+.score-box > summary { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; border-radius: var(--r-s); transition: color var(--motion-fast) var(--ease); }
+.score-box > summary:hover { color: var(--text); }
+.score-box > summary::marker, .score-box > summary::-webkit-details-marker { content: ''; display: none; }
+.score-level { padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; transition: border-color var(--motion-base) var(--ease), color var(--motion-base) var(--ease); }
+.score-box[data-level="hard"] .score-level { border-color: var(--accent); color: var(--accent); }
+.score-items { list-style: none; margin: 4px 0 8px; padding: 0; line-height: 1.8; }
+.score-items li { display: flex; gap: 8px; }
+.score-items b { flex: 0 0 24px; font-variant-numeric: tabular-nums; color: var(--text); }
+.score-box[open] > .score-items, .score-box[open] > .score-set { animation: unfold var(--motion-base) var(--ease-out) both; }
+.score-set { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-s); overflow: hidden; }
+.score-set button { border: 0; border-radius: 0; background: none; color: inherit; font: inherit; min-height: 32px; padding: 0 12px; cursor: pointer; transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
+.score-set button + button { border-left: 1px solid var(--line); }
+.score-set button:hover { background: var(--soft); }
+.score-set button:active { opacity: .7; }
+.score-set button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }

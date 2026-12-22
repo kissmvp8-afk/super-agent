@@ -2488,7 +2488,8 @@ class WorkLedger:
                                      'summary': next((s['summary'].split('\n')[0] for s in reversed(steps)
                                                       if s['kind'] == 'write' and s['outcome'] == 'ok' and s['summary']), '')}}
                    if outline.get('professional') and row['professional_report'] and row['state'] in ('accepting', 'done') else {}),
-                'score_kind': source.get('score_kind'), 'difficulty': source.get('difficulty', 'unknown'), 'performance': performance(steps, checks, row),
+                'score_kind': source.get('score_kind'), 'difficulty': source.get('difficulty', 'unknown'),
+                'scored': bool(source.get('score')) and 'set' not in source['score'], 'performance': performance(steps, checks, row),
                 'steps': steps[-30:],
                 'rescues': row['rescues'], 'failovers': row['failovers'], 'question': row['question'], 'tweak': row['tweak'],
                 'rescuer': {'provider': row['rescue_provider'], 'model': row['rescue_model']} if row['rescue_provider'] else None,

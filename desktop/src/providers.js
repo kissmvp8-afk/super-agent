@@ -180,12 +180,10 @@ const WORK_EFFORT = Object.freeze({
   claude: Object.freeze({ write: 'medium', hard: 'high', review: 'high' }),
   codex: Object.freeze({ write: 'high', hard: 'xhigh', review: 'xhigh' }),
 });
-// A module is hard when the ledger's rule says so (local_score.difficulty -> level) or when the planning AI gave it the hard model.
-const hardClaude = model => /opus/.test(String(model || ''));
 function workEffort(id, model, action, level = 'normal') {
   const table = WORK_EFFORT[canonical(id)];
   if (!table || (canonical(id) === 'claude' && model === 'haiku')) return null;
-  if (action === 'write') return level === 'hard' || (canonical(id) === 'claude' && hardClaude(model)) ? table.hard : table.write;
+  if (action === 'write') return level === 'hard' ? table.hard : table.write;
   return table.review;
 }
 // How hard a model thinks, by task type and difficulty together (2026-12-16, the user: 「根据难易程度选择不同的模型和不同的思考强度，
@@ -214,7 +212,7 @@ function effortForTask({ provider: id, model = null, stage = 'write', difficulty
   if (canon === 'codex' && CODEX_XHIGH[type]?.includes(diff)) effort = 'xhigh';
   if (diff === 'normal' && (type === 'code' || type === 'check')) {
     if (mode === 'save') effort = EFFORTS[Math.max(EFFORTS.indexOf('medium'), EFFORTS.indexOf(effort) - 1)];
-    if (canon === 'claude' && stage === 'write' && !hardClaude(model) && mode !== 'quality') effort = 'medium';   // a module; research code changes stay high
+    if (canon === 'claude' && stage === 'write' && mode !== 'quality') effort = 'medium';   // a module; research code changes stay high
   } else if (diff === 'normal' && type === 'prose' && mode === 'quality') effort = 'high';
   return effort;
 }

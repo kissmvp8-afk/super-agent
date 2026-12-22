@@ -50,6 +50,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     work.applied {folder, request, files}   -> the finished work was copied into the project folder
     work.tweak  {folder, request, module, text} -> after delivery: one sentence of what to change, for that module's AI (说一句话就能改)
 """
+import copy
 import argparse
 import json
 import re
@@ -58,7 +59,7 @@ import sys
 from . import __version__
 from . import local_planner, professional
 from .local_channel import LocalChannel, LocalChannelError
-from .local_score import preserve_labels
+from .local_score import follow_models, preserve_labels, rescore
 from .local_work import WorkLedger
 from .outline_plans import MAX_ROLES, OutlineError, OutlineLedger, rules as outline_rules
 
@@ -162,6 +163,11 @@ def _offered(params, outline=None):
     return offered + kept
 
 
+def _writer_fixed(outline):
+    """Whether a module's writing role already says which AI writes it."""
+    return lambda module: local_planner.role_is_fixed(outline, (module.get('roles') or {}).get('write'), 'write')
+
+
 def _outline(channel, method, params):
     folder = params.get('folder')
     request = channel.request(folder, params.get('request'))
@@ -174,8 +180,10 @@ def _outline(channel, method, params):
                 return local_planner.outline_object(params.get('output'))
             latest = ledger.version(request['id']) if scoring == 'revise' or params.get('professional') is True else None
             previous = (latest or {}).get('outline')
-            proposal = local_planner.parse_outline(params.get('output'), _offered(params, previous), prospective=True)
+            proposal = local_planner.parse_outline(params.get('output'), _offered(params, previous), prospective=True,
+                                                    cut=params.get('difficulty_limits'))
             preserve_labels(proposal, previous)
+            follow_models(proposal, previous, params.get('tiers'), _writer_fixed(proposal))
             existing = {m['folder'] for m in (previous or {}).get('modules', [])} if scoring == 'revise' else set()
             for module in proposal['modules']:
                 roles = module.get('roles') or {}
@@ -233,15 +241,18 @@ def _outline(channel, method, params):
                 team = {r['id'] for r in offered}
                 outline = local_planner.check_against(local_planner.parse_outline(
                     output, offered, outline_rules(params.get('rules') or []), professional_mode=pro,
-                    previous={**(latest or {}).get('outline', {}).get('professional', {}), **supplied}, prospective=True),
+                    previous={**(latest or {}).get('outline', {}).get('professional', {}), **supplied}, prospective=True, cut=params.get('difficulty_limits')),
                                                       agents, candidates, shelf, team)
+                previous = (latest or {}).get('outline')
+                preserve_labels(outline, previous)
+                follow_models(outline, previous, params.get('tiers'), _writer_fixed(outline))   # then the app's own picks
                 for module, score in zip(outline['modules'], params.get('scores', [])):
                     module['score_kind'] = score.get('kind')
                     for role in ('write', 'review'):
                         rid = (module.get('roles') or {}).get(role)
                         if role in score and not local_planner.role_is_fixed(outline, rid, role):
                             module['dispatch'][role] = score[role]
-                preserve_labels(outline, (latest or {}).get('outline'))
+                preserve_labels(outline, previous)
                 outline = local_planner.check_against(outline, agents, candidates, shelf, team)
                 return ledger.add_version(request['id'], local_planner.check_handoff(request['text'], outline), author='ai', provider=provider,
                                           expected=params.get('version') if pro or params.get('panel') else None, panel=params.get('panel'))
@@ -272,10 +283,11 @@ def _outline(channel, method, params):
         if method == 'outline.edit':
             outline = params.get('outline')
             if isinstance(outline, dict):
-                outline = {k: v for k, v in outline.items() if k != 'review'}  # view metadata is never part of an editable outline
+                outline = copy.deepcopy({k: v for k, v in outline.items() if k != 'review'})  # view metadata is never part of an editable outline
             latest = (ledger.version(request['id']) or {}).get('outline', {})
             if isinstance(outline, dict) and isinstance(outline.get('modules'), list) and all(isinstance(m, dict) for m in outline['modules']):
-                preserve_labels(outline, latest)
+                rescore(outline, latest, params.get('difficulty_limits'))
+                follow_models(outline, latest, params.get('tiers'), _writer_fixed(outline))
             previous = latest.get('professional')
             if isinstance(outline, dict) and previous and not params.get('leave_professional'):
                 edited = professional.sections(outline.get('professional', previous), OutlineError)
