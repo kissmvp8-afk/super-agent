@@ -242,6 +242,7 @@
   .isle.flaring .isle-flash.in .is-icon path { animation: isle-draw var(--motion-draw, 700ms) var(--ease-out) both; }
   .isle-live > * { animation: isle-word-in var(--motion-slow) var(--ease-out); }
   .isle-live.same > *, .isle-live.same .if-line { animation: none; }
+  .isle .still .isle-row, .still .if-line { animation: none; }
   .if-line { animation: isle-draw var(--motion-draw, 700ms) var(--ease-out) both; }
   .isle-live .if-now, .isle-row .if-now { animation: isle-beat var(--motion-tide) var(--ease-flow) infinite; }
   .if-cell.doing { animation: isle-doing var(--motion-tide) var(--ease-flow) infinite; }

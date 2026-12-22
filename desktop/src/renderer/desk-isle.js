@@ -24,14 +24,14 @@
       } }));
     await room(true);
     Isle.sync(root);
-    root.classList.add('has-ask');
+    Isle.openAsk(root);
     ask.hidden = false;
   }
   function fold() {
     if (!open) return;
     open = null;
     ask.hidden = true;
-    root.classList.remove('has-ask');
+    Isle.closeAsk(root);
     room(false);
   }
   function draw(next) {

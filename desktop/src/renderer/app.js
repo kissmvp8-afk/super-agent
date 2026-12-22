@@ -358,7 +358,7 @@
     if (!isleAsk) return;
     isleAsk = null;
     glide($('isle-ask'), false);
-    $('isle').classList.remove('has-ask');
+    window.Isle.closeAsk($('isle'));
   }
   async function pickCard(c, i) {
     const how = await decideHome(c, i);
@@ -383,7 +383,7 @@
         return how;
       } }));
     window.Isle.sync($('isle'));
-    $('isle').classList.add('has-ask');
+    window.Isle.openAsk($('isle'));
     glide(box, true);
     // it came by itself: it folds back when nobody turns to it, and 待你处理 keeps it
     const fold = () => { isleAskTimer = setTimeout(() => (box.matches(':hover, :focus-within') ? fold() : closeIsleAsk()), 14000); };

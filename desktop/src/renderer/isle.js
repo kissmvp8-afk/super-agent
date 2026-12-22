@@ -182,11 +182,18 @@
     return box;
   }
 
+  // the card goes back into the capsule; what the capsule itself shows returns once the card is out of the way
+  let folding = 0;
+  function openAsk(root) { clearTimeout(folding); root.classList.add('has-ask'); }
+  function closeAsk(root) { clearTimeout(folding); folding = setTimeout(() => root.classList.remove('has-ask'), window.Motion?.ms('exit') ?? 200); }
+
   // ---- 点开 ----
   // a section of the open sheet: a small heading, then one row per thing. row: { label, sub, kind ('work' | 'ask' | 'done' | 'todo' | 'idle'),
   // stopping, tail (a few words at the right), here, share (0..1) + floor for the ring, live for the figure, onOpen }
   function section(box, title, rows) {
     if (!box) return;
+    const sheet = box.closest('.attention-pop');   // redrawn while it is open: the rows are already there, so they do not come in again
+    box.classList.toggle('still', Boolean(sheet && !sheet.hidden && !box.hidden && box.children.length));
     box.hidden = !rows.length;
     box.replaceChildren(...(rows.length ? [el('div', 'isle-sec', title)] : []), ...rows.map(r => {
       const b = el('button', 'isle-row k-' + (r.stopping ? 'stopping' : r.kind || 'work') + (r.here ? ' here' : ''));
@@ -211,7 +218,7 @@
   // every project with where it stands, the one open now first
   const projects = (box, rows) => section(box, '全部项目', rows);
 
-  const api = { sync, show, say, flash, learned, askCard, section, working, projects, morph, FLASH_MS };
+  const api = { sync, show, say, flash, learned, askCard, openAsk, closeAsk, section, working, projects, morph, FLASH_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Isle = api;
 })();
