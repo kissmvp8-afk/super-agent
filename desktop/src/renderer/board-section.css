@@ -22,7 +22,6 @@
   --sw-green-ink: var(--ok); --sw-blue-ink: var(--pool-1); --sw-red-ink: var(--danger); --sw-gold-ink: var(--accent); --sw-purple-ink: var(--wait); --sw-pink-ink: var(--accent);
 }
 #board-full .wb-title { font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 400; letter-spacing: .3em; }
-#board-full .sf-face { box-shadow: 0 0 0 1px color-mix(in srgb, var(--gold) 45%, transparent); }
 #board-full .wb-map.is-web .wb-node.k-root { background: var(--accent); color: var(--accent-text); }
 #board-full .wb-replay-play { background: var(--accent); color: var(--accent-text); }
 #board-full .wb-replay-fill { background: var(--gold); opacity: 1; }

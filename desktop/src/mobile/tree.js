@@ -106,8 +106,15 @@
       if (r.state === 'done') g.append(leaf(at, a, size * 1.9, 'tw-leaf'));
       else if (r.state === 'todo') g.append(disc(tip, F(size * .36), 'tw-bud'));
       else {
-        g.append(disc(tip, F(size * 1.5), 'tw-glow'), disc(tip, size, 'tw-fruit'));
-        if (s.run && size > 7.5) { const t = part('text', 'tw-ai'); t.setAttribute('x', F(tip[0])); t.setAttribute('y', F(tip[1] + 3)); t.textContent = window.StepFlow?.FACE[s.run.ai] || String(s.run.ai).slice(0, 2); g.append(t); }
+        // the fruit is the AI at work: its own mark (ai-face.js), a plain fruit when nobody is written down or it is too small to read
+        const face = s.run && size > 7.5 ? window.AiFace?.svg(s.run.ai) : null, r = face ? size * 1.35 : size;
+        g.append(disc(tip, F(r * 1.45), 'tw-glow'));
+        if (face) {
+          for (const [k, v] of [['x', tip[0] - r], ['y', tip[1] - r], ['width', 2 * r], ['height', 2 * r]]) face.setAttribute(k, F(v));
+          face.style.width = face.style.height = F(2 * r) + 'px';   // the page's own size for icons would win over the attributes
+          face.classList.add('tw-face');
+          g.append(face);
+        } else g.append(disc(tip, size, 'tw-fruit'));
       }
       const go = e => { e.stopPropagation(); openFlow(floor.id, own ? r.i : null); };
       g.addEventListener('click', go);
