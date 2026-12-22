@@ -178,7 +178,7 @@ test('integration: /swarm on a research request runs the remaining seeds togethe
   if (require('node:os').cpus().length >= 4) assert.ok(a[1] < b[2] && b[1] < a[2], 'the two replications overlapped in time');
 });
 
-test('integration: a seed that fails side by side sends the rest back to one-at-a-time runs', { skip: process.platform === 'win32' }, async t => {
+for (const failure of ['exit', 'control', 'missing-seed']) test('integration: parallel ' + failure + ' retries only the failed seed serially', { skip: process.platform === 'win32' }, async t => {
   const { Research, MARKS } = require('../src/research');
   const { Workspace } = require('../src/workspace');
   const { MachineStore, Machines } = require('../src/machine');
@@ -190,11 +190,14 @@ test('integration: a seed that fails side by side sends the rest back to one-at-
   const flag = path.join(root, 'failed-once');
   process.env.FAIL_FLAG = flag;
   t.after(() => { delete process.env.FAIL_FLAG; });
-  // the first replication seed breaks once in the side-by-side run; run again on its own it works
+  // Seed 137 fails once, even if it finishes first. Its tempting but invalid zero must never be counted.
+  const failOnce = failure === 'exit' ? 'process.exit(3)' : failure === 'control'
+    ? "result.controls = [{ kind: 'positive', passed: false }]" : 'delete result.seed';
   fs.writeFileSync(path.join(project, 'eval.js'),
     "const fs = require('fs'); const s = Number(process.env.SUPER_AGENT_SEED || 1);\n"
-    + "if (process.env.SUPER_AGENT_SEED && !fs.existsSync(process.env.FAIL_FLAG)) { fs.writeFileSync(process.env.FAIL_FLAG, ''); process.exit(3); }\n"
-    + "fs.writeFileSync('super_agent_metrics.json', JSON.stringify({ seed: s, metrics: { brake: 0.4 } }));\n");
+    + "const result = { seed: s, metrics: { brake: 0.4 } };\n"
+    + "if (s === 137 && !fs.existsSync(process.env.FAIL_FLAG)) { fs.writeFileSync(process.env.FAIL_FLAG, ''); result.metrics.brake = 0; " + failOnce + "; }\n"
+    + "fs.writeFileSync('super_agent_metrics.json', JSON.stringify(result));\n");
   const store = new MachineStore(path.join(root, 'machines.json'));
   const machine = store.put({ kind: 'local', name: '本机', folder: '' });
   const engine = new Research({
@@ -218,6 +221,10 @@ test('integration: a seed that fails side by side sends the rest back to one-at-
   assert.equal(v.status, 'done', JSON.stringify(v.ask));
   const r0 = v.rounds[0];
   assert.equal(r0.noBatch, true);
+  assert.equal(r0.runHistory.filter(x => x.failed).length, 1);
+  assert.equal(r0.trace.seed, 137);
+  assert.ok(Math.abs(r0.verdict[0].value - 0.4) < 1e-10);
+  if (failure !== 'exit') assert.deepEqual(r0.executionErrors[0].codes, [failure === 'control' ? 'control-failed' : 'seed-mismatch']);
   const seeds = new Set([r0.trace.seed, ...(r0.data.seedRuns || []).map(x => x.seed), ...(r0.expertTrials || []).filter(x => x.commit === r0.trace.commit).map(x => x.seed)]);
   assert.equal(seeds.size, 3);
 });
