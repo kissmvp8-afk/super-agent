@@ -3907,10 +3907,11 @@
   }
   $('dispatch-history').addEventListener('toggle', renderScores);
 
+  const scoreKind = kind => ({ ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能', chapter: '论文章节', draft: '文稿',
+    research: '实验方案', algorithm: '算法方案', execution: '照单执行', 'config-review': '实验改动', 'result-review': '实验结论' }[kind] || kind);
   function scoreLine(cell) {
     const { first, accepted } = cell;
-    const kind = { ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能',
-      research: '实验方案', algorithm: '算法方案', execution: '照单执行', 'config-review': '实验改动', 'result-review': '实验结论' }[cell.kind] || cell.kind;
+    const kind = scoreKind(cell.kind);
     const difficulty = { light: '较轻', normal: '普通', hard: '较难', unknown: '难度未知' }[cell.difficulty];
     const role = { plan: '规划', do: '执行', write: '执行', review: '复核' }[cell.role];
     const model = cell.model === 'default' ? '默认模型' : cell.model;
@@ -5487,6 +5488,11 @@
       if (!approved) { const assign = link('分配', change); assign.classList.add('who-change'); row.append(' ', assign); }
       return row;
     }
+    // moved here by how the AIs did in your own projects (track-record.js): said on the card, with the numbers
+    const proof = role => {
+      const move = outlineState?.moved?.[m.folder]?.[role];
+      return move ? window.ModuleFigure.proof(move, scoreKind(m.score_kind), nameOf(move.from.provider).replace(/（.*$/, '')) : null;
+    };
     const face = (job, words, name) => ({ ai: FACE_NAMES[job.provider] || job.provider, words, effort: effortOf(words),
       name: name || (modelLabel(job.provider, job.model).split(' · ')[0].replace(/^GPT-[\d.]+ /, '')).replace(/（.*$/, '') });
     const says = { write: writerLabel(m) + roleWords(o, m, 'write') + ' 写', review: whoLabel(m.dispatch.review) + roleWords(o, m, 'review') + ' 检查' };
@@ -5511,7 +5517,7 @@
     const key = current.id + '|' + (m.folder || index), drawn = JSON.stringify([m.score, m.difficulty]);
     const fresh = ringsShown.get(key) !== drawn;
     ringsShown.set(key, drawn);
-    row.append(window.ModuleFigure.row({ writer: face(m.dispatch.write, says.write), checker: face(m.dispatch.review, says.review), extras,
+    row.append(window.ModuleFigure.row({ writer: { ...face(m.dispatch.write, says.write), proof: proof('write') }, checker: { ...face(m.dispatch.review, says.review), proof: proof('review') }, extras,
       score: m.score || null, level: m.difficulty, action, fresh, label: '由谁来做：' + says.write + '，' + says.review + extras.map(x => '，＋' + x.words).join(''),
       onLevel: approved ? null : value => {
         const next = clone(o), score = next.modules[index].score;

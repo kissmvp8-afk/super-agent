@@ -45,7 +45,16 @@
     palette: 'M12 3.500a8.5 8.5 0 0 0 0 17c1.8 0 2-1.2 1.4-2.2-.7-1.3.1-2.5 1.6-2.500h2.500c2 0 3-1.5 3-3.8 0-5-4-8.5-8.5-8.500zM7.5 12h.01M9.5 8h.01M14.5 8h.01',
     globe: 'M12 20.500a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM3.5 12h17M12 3.500c-5 5-5 12 0 17M12 3.500c5 5 5 12 0 17',
   };
-  if (typeof document === 'undefined') { if (typeof module !== 'undefined') module.exports = { arcs, ICONS: Object.keys(ICONS), POINTS }; return; }
+  // Why the records moved this work here (track-record.js): { text, words }. was / now: how many of this kind each did, how many went well.
+  function proof({ why, was, now }, kind, from) {
+    const did = r => '做过 ' + r.n + ' 次、做好 ' + r.good + ' 次';
+    const mine = now.n ? '它在你这里' + did(now) : '它在你这里还没做过，先试试';
+    const old = was.n ? '原定的 ' + from + ' ' + did(was) : '原定的 ' + from + ' 还没有记录';
+    return { text: now.n ? now.n + ' 次成 ' + now.good : '换人试试',
+      words: kind + '类的活，按成绩换的：' + mine + '，' + old + (why === 'cheaper' ? '；做得差不多，更省' : '') };
+  }
+
+  if (typeof document === 'undefined') { if (typeof module !== 'undefined') module.exports = { arcs, proof, ICONS: Object.keys(ICONS), POINTS }; return; }
 
   const NS = 'http://www.w3.org/2000/svg';
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -100,7 +109,12 @@
       for (let i = 1; i <= 4; i++) bars.append(el('i', i <= who.effort ? 'on' : ''));
       box.append(bars);
     }
-    tell(box, who.words);
+    if (who.proof) {
+      const chip = el('span', 'mf-proof');
+      chip.append(glyph('criteria'), el('span', null, who.proof.text));
+      box.append(chip);
+    }
+    tell(box, who.words + (who.proof ? '。' + who.proof.words : ''));
     return box;
   }
 
@@ -234,5 +248,5 @@
     return box;
   }
 
-  window.ModuleFigure = { arcs, row, check, options, icon: glyph };
+  window.ModuleFigure = { arcs, proof, row, check, options, icon: glyph };
 })();
