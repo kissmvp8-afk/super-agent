@@ -122,14 +122,14 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 
 /* the parts of a page that come and go (the elements the app shows and hides): a card fades in place; a line, a form or a fold
    unfolds to its height and folds away again. Things the app builds afresh arrive by section 3 instead. */
-:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #office-slot, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log) {
   transition: var(--t-feedback), opacity var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), display var(--motion-base) allow-discrete; }
-@starting-style { :is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+@starting-style { :is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #office-slot, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log) { opacity: 0; translate: 0 6px; } }
-:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
+:is(#team-card, #empty, #outline-empty, #outline-running, #tech-box, #outline-approved, #work-status, #office-slot, #delivery, #decisions, #work-team, #module-detail, #outline-bar,
   #right-toggle, #working-chip, #projects-empty, #choices-summary, #choices-editor, #connect-step, #roles-step, #custom-roles-step, #custom-role-form, #team-box,
   #public-roles, #terminal-box, #terminal-done, #outline-log, #work-log)[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 :is(#connect-hint, #work-closing, #npm-missing, #critic-picker, #role-detail, #terminal-progress, #tech-body, .module-body, .decide input) { overflow: clip; overflow-clip-margin: 6px;
@@ -213,7 +213,6 @@ details[open]::details-content { height: auto; opacity: 1; }
 /* ---- 4. values move instead of jumping (a redraw keeps the old value first: settle.js) ------------------------------- */
 .ring-fill { transition: stroke-dashoffset var(--motion-slow) var(--ease), stroke var(--motion-base) var(--ease); }
 .meter-fill { transition: width var(--motion-slow) var(--ease), background-color var(--motion-base) var(--ease); }
-.big-progress-bar .seg { transition: background-color var(--motion-slow) var(--ease); }
 .branch .leaf, .key::before { transition: background-color var(--motion-slow) var(--ease), box-shadow var(--motion-slow) var(--ease); }
 .code-line.marked { transition: background-color var(--motion-slow) var(--ease); }
 
@@ -226,7 +225,6 @@ details[open]::details-content { height: auto; opacity: 1; }
 @keyframes flap { from { transform: rotate(8deg) scaleY(.6); } to { transform: rotate(-22deg) scaleY(1.1); } }
 @keyframes hop { 0%, 70%, 100% { transform: translateY(0); } 80% { transform: translateY(-3px); } }
 .branch.working .leaf { animation: ripple var(--motion-tide) var(--ease-out) infinite; }
-.big-progress-bar .seg.working { animation: breathe-seg var(--motion-tide) var(--ease-flow) infinite; }
 .chip.working { animation: breathe var(--motion-tide) var(--ease-flow) infinite; }
 .running::after { animation: shimmer var(--motion-tide) var(--ease-flow) infinite; }
 .bird.active .bird-wing { animation: flap calc(var(--motion-tide) / 6) var(--ease-flow) infinite alternate; }

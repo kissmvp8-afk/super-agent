@@ -148,7 +148,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 /* ---- cards, everywhere: clear glass, a soft edge of light ---- */
 .card { background: var(--glass-strong); border: 1px solid var(--line); border-radius: var(--r-l);
   padding: 14px 18px; box-shadow: var(--shadow-1); }
-.work-status { padding: 18px 22px; }
 .approved { border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
 .running::after { height: 2px; background: linear-gradient(90deg, transparent, var(--accent), var(--accent-2), transparent) no-repeat;
   background-size: 260px 2px; opacity: .8; }
@@ -158,15 +157,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .warning { background: color-mix(in srgb, var(--wait) 12%, var(--glass-strong)); color: color-mix(in srgb, var(--wait) 80%, var(--text)); border-radius: var(--r-s); }
 
 /* ---- the big progress bar: fills smoothly; the part being worked on breathes slowly ---- */
-.big-progress-percent { font-family: var(--font-sans); font-size: var(--fs-hero); font-weight: 400; letter-spacing: -1px;
   color: var(--text); }
-.big-progress-bar { gap: 5px; height: 14px; padding: 3px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--soft) 70%, transparent);
   box-shadow: inset 0 1px 2px rgba(60, 45, 30, .06); }
-.big-progress-bar .seg { border-radius: var(--r-pill); background: color-mix(in srgb, var(--off) 25%, transparent); position: relative; overflow: hidden; }
-.big-progress-bar .seg.done { background: var(--done-line); }
-.big-progress-bar .seg.working { background: var(--todo-line); }
-.big-progress-bar .seg.accepting { background: var(--wait-line); }
-.big-progress-bar .seg.failed { background: var(--fail-line); }
 
 /* what waits for the user: clear, never alarming */
 .decision-link { border-radius: var(--r-l); padding: 16px 20px; border: 1px solid color-mix(in srgb, var(--wait-line) 45%, transparent);
@@ -290,7 +282,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 /* Columns that scroll (the outline page, the work area, drawers, side panels) must never squeeze their rows: a card with
    overflow hidden (the "正在…" bar) would otherwise be shrunk below its text and overlap the next one. Only the message list
    in the conversation is meant to give way. */
-.outline > *, .work > *, .drawer > *, .side > *, .chat > :not(.chat-scroll), .decisions > *, .permits-body > * { flex-shrink: 0; }
+.outline > :not(.request-book), .leaf-page > *, .drawer > *, .side > *, .chat > :not(.chat-scroll), .decisions > *, .permits-body > * { flex-shrink: 0; }
 
 /* ---- the AIs at work: pixel figures for Claude, ChatGPT and Gemini (mascots.js; other AIs keep the bird) ---- */
 .mascot.pixel { width: 48px; height: 36px; overflow: visible; image-rendering: pixelated; }
@@ -675,19 +667,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .elapsed-pill { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; padding: 1px 8px;
   border-radius: var(--r-pill); font-size: var(--fs-xs); font-family: var(--font-mono); color: var(--wait);
   background: color-mix(in srgb, var(--todo-bg) 75%, var(--panel)); border: 1px solid color-mix(in srgb, var(--todo-line) 35%, transparent); }
-.activity-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
-.activity-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--fs-xs); color: var(--muted); }
-.activity-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.activity-row { display: flex; align-items: baseline; gap: 6px; font-size: var(--fs-xs); color: var(--ink-soft); line-height: 1.5; flex-wrap: nowrap; }
-.activity-badge { flex: none; padding: 1px 6px; border-radius: var(--r-xs); font-size: var(--fs-2xs); background: var(--soft); color: var(--muted); }
-.activity-badge.ok { color: var(--ok); background: color-mix(in srgb, var(--done-bg) 80%, var(--panel)); }
-.activity-badge.changes { color: var(--wait); background: color-mix(in srgb, var(--todo-bg) 80%, var(--panel)); }
-.activity-badge.failed { color: var(--danger); background: color-mix(in srgb, var(--fail-bg) 80%, var(--panel)); }
-.activity-badge.live { color: var(--wait); background: color-mix(in srgb, var(--todo-bg) 90%, var(--panel)); }
-.activity-mod { flex: none; border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; white-space: nowrap; }
-.activity-mod:hover { color: var(--accent); text-decoration: underline; }
-.activity-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.activity-meta { flex: none; color: var(--muted); margin-left: auto; font-size: var(--fs-2xs); white-space: nowrap; }
 
 /* Collaboration: clickable module names in talk list + user steering message composer */
 .talk-who-btn { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; }

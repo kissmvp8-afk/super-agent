@@ -552,7 +552,7 @@ read answer
     await say('看看团队');
     await page.locator('.message .plan button', { hasText: '开始规划' }).click();   // one click: the outline page opens and planning starts
     await page.locator('.board-node[data-index="0"]', { hasText: '记一笔账' }).waitFor();
-    await page.getByText('大纲 · 第 1 版 · 由 Claude 整理').waitFor();
+    await page.getByText('第 1 版 · 由 Claude 整理').waitFor();
     // ChatGPT sits on the 点评席: right after the outline is written it is asked for its opinion, without a click
     await page.locator('.critique .suggestion[data-provider="codex"]', { hasText: '“页面要美观好用”没法检查' }).waitFor();
     // Only the whiteboard shows at first; a click on a module opens its card under it (one at a time).
@@ -592,12 +592,12 @@ read answer
     await page.getByRole('button', { name: '＋ 加一条标准' }).click();
     await page.locator('.card.form .row input').last().fill('删掉一笔后，总数跟着变');
     await page.getByRole('button', { name: '保存', exact: true }).click();
-    await page.getByText('大纲 · 第 2 版 · 你修改的').waitFor();
+    await page.getByText('第 2 版 · 你修改的').waitFor();
     await page.getByText('模块 1：记一笔账（含删除）').waitFor();
     await page.getByText('开工后怎么试玩').click();
     await page.getByText('在「用途」填入「午饭」 → 点「保存」 → 刷新页面 → 看到「午饭」').waitFor();
     await page.getByRole('button', { name: '不用，只在这台电脑上' }).click();
-    await page.getByText('大纲 · 第 3 版 · 你修改的').waitFor();
+    await page.getByText('第 3 版 · 你修改的').waitFor();
 
     // Optional second opinions: by default every connected AI but the one that wrote the outline (here ChatGPT); "换几家" picks
     // several, asked at the same time, each listing its suggestions.
@@ -627,7 +627,7 @@ read answer
     // Let the AI tidy it up with the adopted suggestions and a note.
     await page.locator('#outline-note').fill('再加一个导出 Excel');
     await page.getByRole('button', { name: '按采纳的 2 条建议重写' }).click();
-    await page.getByText('大纲 · 第 4 版 · 由 Claude 整理').waitFor();
+    await page.getByText('第 4 版 · 由 Claude 整理').waitFor();
     await page.locator('.board-node', { hasText: '导出 Excel' }).waitFor();
     const revised = fs.readFileSync(plannerLog, 'utf8');
     assert.match(revised, /请按下面这些采纳的建议修改大纲：\n1\. 「模块 2：按月看总数」“页面要美观好用”没法检查 建议：改成“总数用大号字显示在最上面”\n2\. 「整体」没说数据存在哪里/);
@@ -651,7 +651,7 @@ read answer
     await shot('5e-big-project.png');
     await scaleCard.getByRole('button', { name: '同意，各自细化' }).click();
     await page.locator('.card.scale', { hasText: '各部分已经细化过设计' }).waitFor();
-    await page.getByText('大纲 · 第 6 版 · 由 Claude 整理').waitFor();
+    await page.getByText('第 6 版 · 由 Claude 整理').waitFor();
     const refineAsked = fs.readFileSync(plannerLog, 'utf8');
     assert.match(refineAsked, /你是这个软件项目里「页面」这部分的负责人/);
     assert.match(refineAsked, /请只细化这几个模块的设计（folder）：ledger-entry、monthly-total。/);
@@ -686,7 +686,7 @@ read answer
     await page.locator('.card.module[data-index="1"] .who-change').click();
     await page.locator('.who-form select').first().selectOption('claude|opus');
     await page.locator('.who-form').getByRole('button', { name: '保存' }).click();
-    await page.getByText('大纲 · 第 7 版 · 你修改的').waitFor();
+    await page.getByText('第 7 版 · 你修改的').waitFor();
     assert.match(await whoDoes(1), /^由谁来做：Claude（Opus · 思考强度 高） 写/);
     await page.locator('.card.module[data-index="1"]').scrollIntoViewIfNeeded();    await shot('6-dispatch.png');
 
@@ -702,6 +702,9 @@ read answer
       };
     });
     await page.getByRole('button', { name: '大纲没问题，开工' }).click();
+    await page.locator('[data-fold="plan"] .leaf-spine .seal').waitFor();   // approved: the seal is on the spine, the book turns to 动工
+    await page.locator('#work-lanes .lane[data-index="0"]').waitFor();
+    await page.locator('#office-toggle').click();   // the office is behind its button (remembered)
     await page.locator('#office-slot .bd-room[data-index="0"]').waitFor();
     const startDetail = (await app.evaluate(() => globalThis.__details))[0];
     assert.match(startDetail, /模块 1 记一笔账（含删除）：Claude（Sonnet · 思考强度 高） 写，ChatGPT（Codex）（GPT-6.2 Sol）（按角色「账目核对员」） 检查；复用 记账表格/);
@@ -712,6 +715,8 @@ read answer
     // 7. The work: module by module (each module waits for the one before it: `after` in the outline), in the app's own work copy. Module 1's first check asks for a change; module 2 has a
     // "screenshot" criterion and module 3 a "person" one, so each waits for the user.
     // The office building (building.js) took the place of the progress tree: a room per module, the experts' room, the gate.
+    // the request's page is a folding book: what is on another leaf is reached by its spine
+    const fold = async key => { const leaf = page.locator(`#request-book > [data-fold="${key}"]`); if (!/is-open/.test(await leaf.getAttribute('class'))) await leaf.locator('.leaf-spine').click(); await leaf.locator('.leaf-page').waitFor(); };
     const roomOf = i => page.locator(`#office-slot .bd-room[data-index="${i}"]`);
     const branch = i => roomOf(i).locator('.bd-head');   // a click on a room opens its module below
     assert.equal(await page.locator('#side-right, #right-toggle, #tree').count(), 0, 'no progress tree any more');
@@ -724,8 +729,8 @@ read answer
     assert.equal(await page.locator('#office-slot .bd-fig.working').count(), 1, 'only the one at work types');
     await page.locator('#office-slot .bd-experts .bd-fig', { hasText: '前端设计师' }).waitFor();   // the user's experts in their room
     await page.locator('#office-slot .bd-lobby .bd-fig', { hasText: '门卫·项目助手' }).waitFor();
-    assert.equal(await page.locator('.big-progress-bar .seg.working').count(), 1);
-    await page.locator('#work-status .activity-box').waitFor();
+    assert.equal(await page.locator('#work-lanes .lane[data-state="working"]').count(), 1);
+    await page.locator('#work-lanes .lane[data-index="0"][data-state="done"] .lane-end', { hasText: '好了' }).waitFor();
     await page.locator('#work-elapsed').waitFor();
     await shot('7a-birds.png');
     fs.writeFileSync(path.join(work, 'go-2'), '');
@@ -733,16 +738,18 @@ read answer
     // checked and recommended to pass, so they go on as recommended and the work never stops for the user. Each leaves a card; with
     // cards still open the request is not finished, and nothing offers to put it into the project folder.
     await page.getByText('都做完了。有 2 个决定是按推荐先做的，确认后就能放进项目。').waitFor({ timeout: 60000 });
+    await fold('work');
     for (const i of [0, 1, 2]) await page.locator(`#office-slot .bd-room[data-index="${i}"][data-state="done"]`).waitFor();
     assert.equal(await page.getByRole('button', { name: '放进我的项目文件夹' }).count(), 0, 'no way into the project folder while cards are open');
     const decisions = page.locator('#decisions');
-    await decisions.getByText('2 个决定按推荐先做了，等你确认').waitFor();
+    await fold('check');   // the cards one at a time; the pips go back and forth
     const cardOf = name => decisions.locator('.decision-card.going', { hasText: '「' + name + '」做好了，要你看' });
     await cardOf('按月看总数').waitFor();
+    await cardOf('按月看总数').getByRole('button', { name: /^通过\s*推荐/ }).waitFor();
+    assert.equal(await decisions.locator('.decision-card.going').count(), 1);
+    assert.equal(await decisions.locator('.check-pip').count(), 2);
+    await decisions.locator('.check-pip').nth(1).click();
     await cardOf('导出 Excel').waitFor();
-    assert.equal(await decisions.locator('.decision-card.going').count(), 2);
-    await decisions.getByRole('button', { name: '都按推荐（2 个）' }).waitFor();
-    await cardOf('按月看总数').getByRole('button', { name: '通过（推荐）' }).waitFor();
     assert.equal(await page.locator('#outline-bar').isVisible(), false);
     const detail = page.locator('#module-detail');
     await shot('7-tree.png');
@@ -761,6 +768,7 @@ read answer
     }
     await decisions.scrollIntoViewIfNeeded();
     await shot('7b-accept.png');
+    await fold('work');
     // nothing waits at the gate: the gatekeeper has no "!" (the cards are on the request's page)
     assert.equal(await page.locator('#office-slot .bd-lobby .bd-fig .bd-alert').count(), 0);
     await branch(0).click();   // module 1's progress: written, sent back once, written again, passed
@@ -796,8 +804,9 @@ read answer
     await detail.getByText('开工时分给：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（GPT-6.2 Sol） 检查').waitFor();
     // The Excel card: 不通过 first asks one sentence of why; a second click sends the module back with it, then it is written and
     // checked again and a new card takes the old one's place.
+    await fold('check');
     const excel = cardOf('导出 Excel');
-    const reject = excel.getByRole('button', { name: '不通过，退回重做' });
+    const reject = excel.getByRole('button', { name: /^不通过，退回重做/ });
     assert.equal(await excel.locator('input').count(), 0, 'the reason box opens only after 不通过');
     await reject.click();
     await excel.locator('input').waitFor();
@@ -813,18 +822,21 @@ read answer
     await habit.getByRole('button', { name: '记进团队规矩' }).click();
     await habit.waitFor({ state: 'hidden' });
     assert.deepEqual((await page.evaluate(() => window.superAgent.state())).rules, ['数据只存在这台电脑上，不上传']);
-    await branch(2).click();
+    await fold('work');
     await detail.getByText('模块 3：导出 Excel').waitFor();
     // Wait for the second write (the designer's role, only on module 3), then for its check to end in a new card.
     for (let i = 0; i < 600 && (fs.readFileSync(plannerLog, 'utf8').match(/角色「前端设计师」来做/g) || []).length < 2; i++) await new Promise(r => setTimeout(r, 100));
     await page.getByText('都做完了。有 2 个决定是按推荐先做的，确认后就能放进项目。').waitFor({ timeout: 60000 });
     assert.equal(await page.getByRole('button', { name: '放进我的项目文件夹' }).count(), 0, 'still none: the new card is open');
+    await fold('check');
+    await decisions.locator('.check-pip').nth(1).click();
     await cardOf('导出 Excel').waitFor();
     // 都按推荐: every card answered; only now the request is finished and can go into the project folder.
     await page.locator('#work-status').getByRole('button', { name: '都按推荐', exact: true }).click();
     await page.getByText('✓ 全部 3 个模块都验收通过了。').waitFor();
     await decisions.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: '放进我的项目文件夹' }).waitFor();
+    await fold('work');
     // The request's page: the office building says who does what and how far each module is. No table repeats it.
     const team = page.locator('#work-team');
     const experts = page.locator('#office-slot .bd-experts');
@@ -936,7 +948,9 @@ read answer
     const shared = fs.readFileSync(plannerLog, 'utf8');
     assert.match(shared, /gh argv: \[api\] \[-X\] \[POST\] \[repos\/kissmvp8-afk\/Yu-Gong\/pulls\] \[--input\] /);
     assert.ok(!shared.match(/gh argv:.*(hunter2|记一笔账)/), 'nothing the user or the AI wrote is on a command line');
+    await fold('done');
     await page.getByRole('button', { name: '放进我的项目文件夹' }).click();
+    await page.locator('[data-fold="done"] .leaf-stamp .seal').waitFor();
     await page.getByText(/全部完成，已经放进你的项目文件夹（5 个文件）/).waitFor();
     // The summary for someone who does not read code: what each module does, how many files, and how to try it (the writing AI's words).
     const delivered = page.locator('#delivery');
@@ -1458,8 +1472,8 @@ read answer
     await page.locator('#send').click();
     await page.locator('#project-hub .project-intake').getByRole('button',{name:'确认项目卡，交给规划'}).click();
     await page.locator('#outline').waitFor();
-    await page.locator('#outline-request', { hasText: '吃药打卡：到点没拍照，30 分钟后发微信给子女。' }).waitFor();
-    await page.locator('#outline-request',{hasText:'已定背景（小区与项目总管交接）'}).waitFor();
+    await page.locator('#outline-request', { hasText: '吃药打卡：到点没拍照，30 分钟后发微信给子女。' }).waitFor({ state: 'attached' });
+    await page.locator('#outline-request',{hasText:'已定背景（小区与项目总管交接）'}).waitFor({ state: 'attached' });
     const founded = (await page.evaluate(() => window.superAgent.state())).project.folder;
     assert.match(founded, /[\\/]Super Agent 项目[\\/]吃药打卡$/);
     assert.ok(fs.statSync(founded).isDirectory());

@@ -1,0 +1,160 @@
+/* 折页（fold-book.js）：宣纸折子。上下两道细金线，折与折之间一道阴影一道亮边；正看着的一折展开，别的收成竖排的折脊。
+   Page widths are fixed (--page) while leaves open and close, so a turn never reflows what is written on them. */
+.fold-book { --spine: 84px; --page: 600px; position: relative; flex: 1 1 0; min-height: 0; display: flex; filter: drop-shadow(0 14px 26px rgba(28, 34, 48, .1)); }
+.fold-book > .leaf { position: relative; flex: 0 0 var(--spine); min-width: 0; overflow: hidden; background: var(--panel); border-block: 1px solid var(--line);
+  transition: flex-grow calc(var(--motion-slow) * 1.5) var(--ease-out), flex-basis calc(var(--motion-slow) * 1.5) var(--ease-out); }
+.fold-book > .leaf:first-child { border-left: 1px solid var(--line); border-radius: var(--r-s) 0 0 var(--r-s); }
+.fold-book > .leaf:last-child { border-right: 1px solid var(--line); border-radius: 0 var(--r-s) var(--r-s) 0; }
+.fold-book > .leaf.is-open { flex: 1 1 0; }
+.fold-book.is-measuring > .leaf, .outline.is-loading .leaf, .outline.is-loading .leaf > * { transition: none; }
+.outline.is-loading .request-book { opacity: 0; }
+.request-book { transition: opacity var(--motion-base) var(--ease-out); }
+/* the gold ruling, and the fold itself: light on one side, shade on the other, turned about on every second leaf */
+.fold-book > .leaf::before { content: ''; position: absolute; inset: 6px 0; border-block: 1px solid color-mix(in srgb, var(--gold) 50%, transparent); pointer-events: none; z-index: 3; }
+.fold-book > .leaf::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 4; transition: opacity calc(var(--motion-slow) * 1.5) var(--ease);
+  background: linear-gradient(90deg, rgba(60, 45, 25, .12), transparent 34%, transparent 80%, rgba(255, 255, 255, .5)); }
+.fold-book > .leaf:nth-child(even)::after { background: linear-gradient(270deg, rgba(60, 45, 25, .12), transparent 34%, transparent 80%, rgba(255, 255, 255, .5)); }
+.fold-book > .leaf.is-open::after { opacity: 0; }
+.leaf-spine { position: absolute; inset: 0 auto 0 0; z-index: 2; width: var(--spine); display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 34px 0 26px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--text); cursor: pointer;
+  transition: opacity var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease); }
+.leaf-spine:hover:not(:disabled) { background: color-mix(in srgb, var(--gold) 9%, transparent); translate: none; box-shadow: none; }
+.leaf-spine:active:not(:disabled) { background: color-mix(in srgb, var(--gold) 17%, transparent); scale: 1; }
+.leaf-spine:focus-visible { outline-offset: -8px; }
+.leaf-name { writing-mode: vertical-rl; font: 400 calc(var(--fs-l) + 3px)/1 var(--font-serif); letter-spacing: .3em; max-height: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: translate var(--motion-base) var(--ease-out); }
+.leaf-spine:hover:not(:disabled) .leaf-name { translate: 0 4px; }
+.leaf-sum { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 8px; --seal: 38px; }
+.leaf-words { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.leaf-beads { display: grid; gap: 5px; justify-items: center; }
+.leaf-beads i { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--off); transition: background-color var(--motion-slow) var(--ease), box-shadow var(--motion-slow) var(--ease); }
+.leaf-beads .is-done { background: var(--done-line); box-shadow: none; }
+.leaf-beads .is-working { background: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 22%, transparent); }
+.leaf-beads .is-accepting, .leaf-beads .is-failed { background: var(--accent); box-shadow: none; }
+.fold-book > .leaf:last-child .leaf-sum { margin-bottom: 62px; }   /* the 白板 button floats there */
+.leaf.is-off .leaf-name { color: var(--off); }
+.leaf.is-off .leaf-spine { cursor: default; opacity: 1; }
+.leaf.is-ask:not(.is-open) .leaf-spine::before { content: ''; position: absolute; top: 20px; left: calc(50% - 4px); width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.leaf.is-ask:not(.is-open) .leaf-words { color: var(--accent); }
+.leaf.is-open > .leaf-spine { opacity: 0; pointer-events: none; }
+.leaf-page { position: absolute; left: 50%; top: 7px; bottom: 7px; width: var(--page); translate: -50% 0; overflow-y: auto; overscroll-behavior: contain; padding: 30px clamp(24px, 5%, 56px) 30px; display: flex; flex-direction: column; gap: 14px;
+  opacity: 0; visibility: hidden; transition: opacity var(--motion-fast) var(--ease-out), visibility 0s linear var(--motion-fast); outline: none; }
+.leaf.is-open > .leaf-page { opacity: 1; visibility: visible; transition: opacity var(--motion-slow) var(--ease-out) calc(var(--motion-slow) * .55), visibility 0s; }
+.leaf.is-new { animation: leaf-unfold calc(var(--motion-slow) * 1.5) var(--ease-out) both; }
+@keyframes leaf-unfold { from { flex-basis: 0; opacity: 0; } }
+.leaf-head { display: flex; align-items: center; gap: 16px; min-height: 58px; }
+.leaf-head h3 { margin: 0; font: 400 calc(var(--fs-hero) - 2px)/1.3 var(--font-serif); letter-spacing: .08em; }
+.leaf-head > :last-child:not(h3) { margin-left: auto; }
+.leaf-stamp { --seal: 58px; pointer-events: none; }
+
+/* ---- 需求页 ------------------------------------------------------------------------------------------------------------------ */
+.outline-head { display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: center; gap: 20px; padding: 14px 4px 2px; }
+.outline-head > .link { justify-self: start; }
+.outline-title { margin: 0; font: 400 calc(var(--fs-l) + 1px)/1.4 var(--font-serif); letter-spacing: .05em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outline-faces { justify-self: end; display: flex; }
+.outline-faces .sf-face { box-shadow: 0 0 0 2px var(--bg-top, var(--bg)); }
+.outline-faces .sf-face + .sf-face { margin-left: -5px; }
+.leaf-page > #outline-meta { margin-top: -20px; }
+.leaf-page > #outline-meta:empty, .outline > .error:empty { display: none; }
+.request-echo .text { font: 400 calc(var(--fs-l) + 1px)/1.9 var(--font-serif); white-space: pre-wrap; word-break: break-word; max-width: 34em; }
+.request-echo { display: flex; flex-direction: column; gap: 18px; }
+.leaf-page .outline-body { display: flex; flex-direction: column; gap: 14px; }
+.leaf-page .work-status { background: none; }
+.work-status .status-row { align-items: center; }
+.work-percent { font: 400 calc(var(--fs-hero) + 8px)/1 var(--font-serif); font-variant-numeric: tabular-nums; }
+.status-row > .status-words { flex: 1; }
+/* sections on the paper are set apart by a rule, not boxed */
+.leaf-page .outline-body > .card, .leaf-page > .work-team, .leaf-page > .tech, .leaf-page > #outline-empty, .leaf-page > .running, .leaf-page > .detail { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; padding: 18px 0 4px; }
+.leaf-page .outline-body > .card:first-child, .leaf-page > .leaf-head + .card { border-top: 0; padding-top: 0; }
+.work-scope { margin-top: 8px; }
+.office-toggle { font-size: var(--fs-s); }
+
+/* 动工：一个模块一行，AI 站在它走到的地方 */
+.work-lanes { display: flex; flex-direction: column; }
+.work-lanes > .lane { display: grid; grid-template-columns: minmax(120px, 11em) minmax(120px, 1fr) minmax(72px, 8em); align-items: center; gap: 24px; width: 100%; padding: 15px 10px 25px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; text-align: left; color: var(--text); cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease); }
+.work-lanes > .lane:hover { background: color-mix(in srgb, var(--gold) 7%, transparent); translate: none; }
+.work-lanes > .lane:active { background: color-mix(in srgb, var(--gold) 13%, transparent); scale: 1; }
+.work-lanes > .lane[aria-expanded=true] { background: color-mix(in srgb, var(--gold) 9%, transparent); }
+.lane-name { min-width: 0; }
+.lane-name b, .lane-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane-name b { font-size: var(--fs-m); font-weight: 500; }
+.lane-name small { margin-top: 3px; font-size: var(--fs-xs); color: var(--muted); }
+.lane-track { position: relative; height: 24px; margin: 0 10px; }
+.lane-track::before, .lane-fill { content: ''; position: absolute; left: 0; top: 11px; height: 2px; border-radius: 1px; }
+.lane-track::before { right: 0; background: var(--line); }
+.lane-fill { width: var(--at); background: var(--gold); }
+.lane-stop { position: absolute; top: 7px; width: 10px; height: 10px; translate: -50% 0; border-radius: 50%; background: var(--panel); box-shadow: inset 0 0 0 2px var(--line); }
+.lane-stop em { position: absolute; top: 19px; left: 50%; translate: -50% 0; font: 400 var(--fs-2xs)/1.3 var(--font-sans); color: var(--muted); }
+.lane-who { position: absolute; top: 0; left: var(--at); translate: -50% 0; z-index: 1; }
+.lane-who .sf-face { width: 24px; height: 24px; box-shadow: 0 0 0 3px var(--panel); }
+.lane-end { justify-self: end; text-align: right; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
+.lane[data-state=done] .lane-fill { background: var(--done-line); }
+.lane[data-state=done] .lane-end { color: var(--ok); }
+.lane[data-state=todo] .lane-name b { color: var(--muted); }
+.lane[data-state=accepting] .lane-end, .lane[data-state=failed] .lane-end { color: var(--accent); }
+.lane.again .lane-fill { background: repeating-linear-gradient(90deg, var(--gold) 0 7px, transparent 7px 11px); }
+.leaf-page .work-lanes > .detail { margin: 0 0 14px; border-top: 0; border-radius: 0 0 var(--r-m) var(--r-m); background: color-mix(in srgb, var(--gold) 4%, var(--panel)); }
+
+/* 验收：一次一件，左边看图右边点 */
+.check-card { position: relative; display: grid; gap: 14px 34px; padding: 6px 0 0; border: 0; background: none; }
+.check-card.has-shot { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; }
+.check-shot, .done-shot-open { display: block; width: 100%; padding: 0; border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; background: var(--panel); box-shadow: var(--shadow-2); cursor: zoom-in; transition: translate var(--motion-base) var(--ease-out), box-shadow var(--motion-base) var(--ease-out), scale var(--motion-press) var(--ease-out); }
+.check-shot:hover, .done-shot-open:hover { translate: 0 -3px; box-shadow: var(--shadow-3); }
+.check-shot:active, .done-shot-open:active { scale: .99; }
+.check-shot img, .done-shot-open img { display: block; width: 100%; height: auto; max-height: 46vh; object-fit: cover; object-position: top; }
+.check-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.check-pips { display: flex; gap: 4px; margin-left: -6px; }
+.check-pip { width: 24px; height: 20px; padding: 0; border: 0; background: none; box-shadow: none; display: grid; place-items: center; cursor: pointer; }
+.check-pip::before { content: ''; width: 8px; height: 8px; border-radius: 4px; background: var(--line); transition: width var(--motion-base) var(--ease), background-color var(--motion-base) var(--ease); }
+.check-pip:hover::before { background: var(--gold); }
+.check-pip.on::before { width: 20px; background: var(--accent); }
+.check-card .question { font: 400 calc(var(--fs-l) + 3px)/1.55 var(--font-serif); }
+.check-card .evidence { font-size: var(--fs-s); line-height: 1.7; margin-bottom: 4px; }
+.check-pick { display: block; width: 100%; padding: 13px 16px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg-top, var(--bg)); box-shadow: none; text-align: left; color: var(--text); cursor: pointer; white-space: normal;
+  transition: translate var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease), box-shadow var(--motion-base) var(--ease-out), scale var(--motion-press) var(--ease-out), background-color var(--motion-base) var(--ease); }
+.check-pick:hover { translate: 0 -2px; border-color: var(--gold); box-shadow: var(--shadow-2); background: var(--panel); }
+.check-pick:active { translate: 0 0; scale: .985; box-shadow: none; }
+.check-pick b { display: block; font-size: var(--fs-m); font-weight: 600; }
+.check-pick b i { margin-left: 8px; font-style: normal; font-size: var(--fs-xs); font-weight: 500; color: var(--gold); }
+.check-pick .consequence { display: block; margin-top: 3px; font-size: var(--fs-s); line-height: 1.6; color: var(--muted); }
+.check-option.recommended .check-pick { border-color: color-mix(in srgb, var(--gold) 60%, var(--line)); }
+.check-option.is-chosen .check-pick { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, var(--panel)); }
+.check-why { display: flex; gap: 8px; margin-top: 8px; }
+.check-why input { flex: 1; min-width: 0; }
+.check-mark { position: absolute; right: 18px; bottom: 14px; --seal: 112px; z-index: 2; pointer-events: none; }
+.leaf-page .decisions { gap: 14px; }
+
+/* 成品：左边是它的样子，右边打开就用 */
+.done-pair { display: grid; gap: 28px 34px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.done-pair:has(> .done-shot:not([hidden])):has(> .delivery:not([hidden])) { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+.leaf-page .delivery { border: 0; padding: 0; background: none; box-shadow: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .lane-fill { transition: width calc(var(--motion-slow) * 2.4) var(--ease); }
+  .lane-who { transition: left calc(var(--motion-slow) * 2.4) var(--ease); }
+  .lane[data-state=working] .lane-who::before { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 60%, transparent); animation: lane-breathe var(--motion-tide) var(--ease-flow) infinite; }
+  @keyframes lane-breathe { 0%, 100% { opacity: .2; scale: 1; } 50% { opacity: .8; scale: 1.28; } }
+  .check-card.is-in { animation: check-in var(--motion-slow) var(--ease-out) both; }
+  @keyframes check-in { from { opacity: 0; translate: 34px 0; } }
+}
+@media (prefers-color-scheme: dark) {
+  .fold-book { filter: drop-shadow(0 14px 30px rgba(2, 6, 16, .45)); }
+  .fold-book > .leaf::after { background: linear-gradient(90deg, rgba(0, 0, 0, .4), transparent 40%, transparent 82%, rgba(230, 210, 160, .07)); }
+  .fold-book > .leaf:nth-child(even)::after { background: linear-gradient(270deg, rgba(0, 0, 0, .4), transparent 40%, transparent 82%, rgba(230, 210, 160, .07)); }
+}
+@media (max-width: 1180px) {
+  .fold-book { --spine: 56px; }
+  .outline-bar { width: calc(100% - 72px); margin-left: 0; }
+  .leaf-sum { --seal: 32px; }
+  .leaf-name { font-size: var(--fs-l); }
+  .work-lanes > .lane { grid-template-columns: minmax(96px, 9em) minmax(90px, 1fr) minmax(56px, auto); gap: 14px; }
+  .check-card.has-shot { grid-template-columns: minmax(0, .8fr) minmax(0, 1fr); gap: 14px 20px; }
+  .done-pair:has(> .done-shot:not([hidden])):has(> .delivery:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+}
+#work-team { border-top: 0; padding-top: 6px; }
+.work-lanes > .lane, .leaf-page .detail { scroll-margin-top: 22px; }
+/* the one line to say what to change, and the button that signs it off, side by side */
+.outline-bar { width: min(860px, calc(100% - 152px)); flex-direction: row; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow-1); flex-wrap: wrap; transition: border-color var(--motion-fast) var(--ease), box-shadow var(--motion-base) var(--ease); }
+.outline-bar:focus-within { border-color: var(--gold); box-shadow: var(--shadow-2); }
+.outline-bar textarea { flex: 1 1 260px; min-width: 0; height: 40px; padding: 9px 0; border: 0; background: none; box-shadow: none; outline: none; field-sizing: content; max-height: 120px; }
+.outline-bar .critic-picker { flex: 1 0 100%; }
+.outline-buttons { flex: none; }

@@ -32,6 +32,7 @@
   <link rel="stylesheet" href="swarm-figures.css">
   <link rel="stylesheet" href="board-section.css">
   <link rel="stylesheet" href="seal.css">
+  <link rel="stylesheet" href="fold-book.css">
   <link rel="stylesheet" href="report-blocks.css">
   <link rel="stylesheet" href="work-steps.css">
   <link rel="stylesheet" href="stage.css">
@@ -212,56 +213,77 @@
         <span id="error" class="error" role="alert"></span>
       </form>
     </section>
+    <!-- one request, start to finish, as a folding book (fold-book.js): 需求 / 大纲 / 动工 / 验收 / 成品. app.js decides which leaf the work is on. -->
     <section id="outline" class="outline" hidden>
       <div class="outline-head">
         <button id="outline-back" class="link">← 返回对话</button>
-        <span id="outline-meta" class="note"></span>
+        <h2 id="outline-title" class="outline-title"></h2>
+        <span id="outline-faces" class="outline-faces" aria-hidden="true"></span>
       </div>
-      <div class="card request-echo">
-        <div class="tag">你的需求</div>
-        <div id="outline-request" class="text"></div>
-        <div id="outline-refs" class="ref-strip" hidden aria-label="这条需求的参考图"></div>
-      </div>
-      <div id="professional-offer-outline" class="habit-card" hidden></div>
-      <div id="outline-empty" class="card" hidden>
-        <p id="outline-empty-text" class="muted"></p>
-        <details id="professional-draft" hidden><summary>先写下你已经定好的约束</summary><div></div></details>
-        <div class="outline-empty-actions">
-          <button id="outline-start" class="primary">开始规划</button>
-          <button id="outline-fast" class="secondary" title="小改动不用走多模块大纲，直接在隔离沙盒里改好、自动体检并可先试玩">小改动，直接动手</button>
-        </div>
-      </div>
-      <div id="outline-running" class="card running" hidden>
-        <strong id="outline-running-text">正在启动规划</strong>
-        <div id="outline-progress" hidden></div>
-        <button id="outline-log-toggle" class="link" aria-expanded="false" aria-controls="outline-log">查看原始过程</button>
-        <button id="outline-cancel" class="link">取消</button>
-        <pre id="outline-log" class="log" hidden></pre>
+      <div id="request-book" class="request-book">
+        <section data-fold="ask" data-name="需求"><div class="leaf-page">
+          <header class="leaf-head"><h3>需求</h3></header>
+          <div class="request-echo">
+            <div id="outline-request" class="text"></div>
+            <div id="outline-refs" class="ref-strip" hidden aria-label="这条需求的参考图"></div>
+          </div>
+        </div></section>
+        <section data-fold="plan" data-name="大纲"><div class="leaf-page">
+          <header class="leaf-head"><h3>大纲</h3><span class="leaf-stamp"></span></header>
+          <span id="outline-meta" class="note"></span>
+          <div id="professional-offer-outline" class="habit-card" hidden></div>
+          <div id="outline-empty" class="card" hidden>
+            <p id="outline-empty-text" class="muted"></p>
+            <details id="professional-draft" hidden><summary>先写下你已经定好的约束</summary><div></div></details>
+            <div class="outline-empty-actions">
+              <button id="outline-start" class="primary">开始规划</button>
+              <button id="outline-fast" class="secondary" title="小改动不用走多模块大纲，直接在隔离沙盒里改好、自动体检并可先试玩">小改动，直接动手</button>
+            </div>
+          </div>
+          <div id="outline-running" class="card running" hidden>
+            <strong id="outline-running-text">正在启动规划</strong>
+            <div id="outline-progress" hidden></div>
+            <button id="outline-log-toggle" class="link" aria-expanded="false" aria-controls="outline-log">查看原始过程</button>
+            <button id="outline-cancel" class="link">取消</button>
+            <pre id="outline-log" class="log" hidden></pre>
+          </div>
+          <div id="outline-approved" class="card approved" hidden></div>
+          <div id="outline-body" class="outline-body"></div>
+          <div id="tech-box" class="card tech" hidden>
+            <button id="tech-toggle" class="link">查看技术细节（给 AI 看的，一般不用看）</button>
+            <div id="tech-body" hidden></div>
+          </div>
+        </div></section>
+        <section data-fold="work" data-name="动工"><div class="leaf-page">
+          <header class="leaf-head"><h3>动工</h3><button id="office-toggle" class="link office-toggle" type="button" aria-pressed="false" aria-controls="office-slot">看办公室</button></header>
+          <p id="work-closing" class="hint" hidden>正在做完当前这一步，做完就关闭软件。</p>
+          <!-- moves to the leaf the work is on (动工 / 验收 / 成品): what is going on, and the one button that carries it on -->
+          <div id="work-status" class="work-status" hidden></div>
+          <!-- the office building (each module a room, the experts' room, the project assistant at the door): drawn by building.js -->
+          <section id="office-slot" class="office-slot" hidden aria-label="办公室"></section>
+          <!-- one lane per module (work-lanes.js): 写 查 好, the AI at work stands where the module is; a click opens its details under it -->
+          <div id="work-lanes" class="work-lanes"></div>
+          <pre id="work-log" class="log" hidden></pre>
+          <div id="work-team" class="card work-team" hidden aria-label="团队分工"></div>
+        </div></section>
+        <section data-fold="check" data-name="验收"><div class="leaf-page">
+          <header class="leaf-head"><h3>验收</h3><span class="leaf-stamp"></span></header>
+          <div id="decisions" class="decisions" hidden></div>
+          <div id="module-detail" class="card detail" hidden></div>
+        </div></section>
+        <section data-fold="done" data-name="成品"><div class="leaf-page">
+          <header class="leaf-head"><h3>成品</h3><span class="leaf-stamp"></span></header>
+          <div class="done-pair">
+            <div id="done-shot" class="done-shot" hidden></div>
+            <div id="delivery" class="delivery" hidden></div>
+          </div>
+        </div></section>
       </div>
       <div id="outline-error" class="error" role="alert"></div>
-      <div id="outline-body" class="outline-body"></div>
-      <div id="tech-box" class="card tech" hidden>
-        <button id="tech-toggle" class="link">查看技术细节（给 AI 看的，一般不用看）</button>
-        <div id="tech-body" hidden></div>
-      </div>
-      <div id="outline-approved" class="card approved" hidden></div>
-      <div id="work" class="work" hidden>
-        <p id="work-closing" class="hint" hidden>正在做完当前这一步，做完就关闭软件。</p>
-        <div id="work-status" class="card work-status"></div>
-        <!-- the office building (each module a room, the experts' room, the project assistant at the door): drawn by building.js,
-             in the place of the old progress tree; app.js renderOffice decides when it shows -->
-        <section id="office-slot" class="office-slot" hidden aria-label="办公室"></section>
-        <div id="delivery" class="card delivery" hidden></div>
-        <pre id="work-log" class="log" hidden></pre>
-        <div id="decisions" class="decisions" hidden></div>
-        <div id="habit-work" class="habit-card" hidden role="status"></div>
-        <div id="work-team" class="card work-team" hidden aria-label="团队分工"></div>
-        <div id="module-detail" class="card detail" hidden></div>
-        <button id="outline-toggle" class="link">查看确认的大纲全文</button>
-      </div>
+      <div id="habit-work" class="habit-card" hidden role="status"></div>
       <div id="outline-bar" class="outline-bar" hidden>
         <div id="critic-picker" class="critic-picker" hidden></div>
-        <textarea id="outline-note" rows="2" maxlength="2000" placeholder="想改哪里直接说：「模块 2 改成……」「加个模块：……」，或「请 Gemini 挑毛病」"></textarea>
+        <textarea id="outline-note" rows="2" maxlength="2000" placeholder="想改哪里，直接说一句" title="比如：模块 2 改成……；加个模块：……；请 Gemini 挑毛病"></textarea>
         <div class="outline-buttons">
           <button id="outline-critique" class="secondary"></button>
           <button id="critic-change" class="link">换几家</button>
@@ -626,6 +648,8 @@
   <script src="board-section.js"></script>
   <script src="board.js"></script>
   <script src="seal.js"></script>
+  <script src="fold-book.js"></script>
+  <script src="work-lanes.js"></script>
   <script src="design-wall.js"></script>
   <script src="swarm-figures.js"></script>
   <script src="collaboration.js"></script>
