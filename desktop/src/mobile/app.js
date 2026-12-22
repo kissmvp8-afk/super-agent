@@ -980,8 +980,13 @@
     head.append(el('span', 'ask-seal', red ? '红' : '准'), el('span', 'ask-kicker', red ? '红线 · 请到电脑上点' : '电脑在等你点头'));
     if (asks.length > 1) head.append(el('span', 'ask-more', '还有 ' + (asks.length - 1) + ' 件'));
     card.append(head, el('h3', 'ask-title', it.message));
-    if (it.detail) card.append(el('div', 'ask-detail' + (askOpen ? '' : ' is-short'), askOpen ? it.detail : it.detail.replace(/\n{2,}/g, '\n')),
-      button('ask-unfold', askOpen ? '收起细节' : '展开细节', () => { askOpen = !askOpen; drawAsks(); }));
+    if (it.detail) {   // two lines of it, and the rest on a tap
+      const more = el('div', 'ask-about' + (askOpen ? ' is-open' : ''));
+      const fold = button('ask-unfold', askOpen ? '收起' : '细节', () => { askOpen = !askOpen; drawAsks(); });
+      fold.setAttribute('aria-expanded', String(askOpen));
+      more.append(el('div', 'ask-detail', askOpen ? it.detail : it.detail.replace(/\s*\n\s*/g, ' ')), fold);
+      card.append(more);
+    }
     if (!red && state.allowStart) {
       const row = el('div', 'ask-actions');
       const order = [it.cancelId, ...it.buttons.map((_, i) => i).filter(i => i !== it.cancelId)];
@@ -994,7 +999,8 @@
           askBusy = false; drawAsks();
         });
         b.disabled = askBusy;
-        row.append(b);
+        // three or more answers: 不做 stands small in the corner of the card, so the others fit on one line (2026-12-22 用户：「这个太大了，克制一点」)
+        if (i === it.cancelId && order.length > 2) { b.classList.add('is-corner'); head.append(b); } else row.append(b);
       }
       card.append(row);
     } else if (!red) card.append(el('div', 'ask-note', '这台手机没有开工权限，请到电脑上点。'));
