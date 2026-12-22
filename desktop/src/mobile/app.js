@@ -6,8 +6,8 @@
 //          told something to change, it hands it to that project's 总管 (which gives it to a floor) and says to whom it went.
 //          What waits for your yes comes as cards with the options, what each leads to and the recommended one; what the computer
 //          waits on right now (chat-ask.js) sits over the box.
-//   白板 — one project's web (renderer/board.js, the computer's own drawing), one project at a time, swiped left and right; the
-//          projects waiting for you first. A floor opens into its step tree.
+//   白板 — one project as a building (tower.js: a floor is a row of rooms, a room is a step), one project at a time, swiped left and
+//          right; the projects waiting for you first. A floor opens into its step tree.
 //
 // No framework, no build step. The token and the last thing seen stay in this browser (localStorage), so with the computer away
 // the page still shows the last progress; an answer given meanwhile waits here and is sent when the computer is back.
@@ -199,14 +199,14 @@
     $('pair').hidden = view !== 'pair';
     $('app').hidden = view !== 'app';
   }
-  // 聊天 | 白板: a segmented control; the thumb slides under the one picked and the panes slide the same way (白板 is on the right)
+  // 聊天 | 白板: one round button beside the box, showing the other page; the panes slide (白板 is on the right)
   function setTab(next, { quiet = false } = {}) {
     const was = tab;
     tab = next;
     store.set('tab', tab);
     const app = $('app');
     app.dataset.tab = tab;
-    for (const [id, name] of [['tab-chat', 'chat'], ['tab-board', 'board']]) $(id).setAttribute('aria-selected', String(tab === name));
+    for (const [id, name] of [['tab-chat', 'chat'], ['tab-board', 'board']]) $(id).inert = tab === name;   // the round button shows the page to go to
     const chat = $('chat-view'), board = $('board-view');
     const into = tab === 'board' ? board : chat, out = tab === 'board' ? chat : board;
     ask.placeholder = tab === 'board' && boardProject() ? '跟「' + boardProject().name + '」的总管说' : '问进度，或说想改哪里';
@@ -291,7 +291,7 @@
     if (on && list.childElementCount !== before) requestAnimationFrame(() => {
       // an answer drawn as pictures is read from its top (the question just above it); anything else from the bottom
       const last = list.lastElementChild;
-      const top = last && last.querySelector('.rb') && !thinking ? Math.max(0, last.offsetTop - 70) : view.scrollHeight;
+      const top = last && last.querySelector('.rb') && !thinking ? Math.max(0, last.offsetTop - parseFloat(getComputedStyle(view).paddingTop)) : view.scrollHeight;
       view.scrollTo({ top, behavior: calm() ? 'instant' : 'smooth' });
     });
   }
@@ -355,7 +355,7 @@
     if (m.seed) ai.append(seedCard(m));
     turn.append(ai);
     if (Array.isArray(m.blocks) && m.blocks.length) {
-      const pics = window.ReportBlocks.render(m.blocks, { onOpen: openFromReport });
+      const pics = window.ReportBlocks.render(m.blocks, { onOpen: openFromReport, rows: true });
       if (pics) turn.append(fresh ? pics : window.ReportBlocks.still(pics));
     }
     const links = (m.links || []).filter(l => l.project);
@@ -544,6 +544,7 @@
     ask.style.height = 'auto';
     ask.style.height = Math.min(ask.scrollHeight, 140) + 'px';
     $('send').disabled = !ask.value.trim() || thinking;
+    $('app').classList.toggle('writing', Boolean(ask.value));   // the round button beside the box makes room while there are words in it
   }
   ask.addEventListener('input', grow);
   ask.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover: hover)').matches) { e.preventDefault(); sendBox(); } });
@@ -701,7 +702,7 @@
     refresh();
   }
 
-  // ---- 白板: one project's web at a time, left and right for the others ----------------------------------------------------
+  // ---- 白板: one project's building at a time, left and right for the others ----------------------------------------------------
   // The order: waiting for you, then working, then the rest (archived and unreachable folders left out).
   let boardAt = store.get('boardAt', null);   // the project on show (its id)
   let boardData = store.get('boardData', {});   // project id -> what 'board' gave last (shown at once, then refreshed)
@@ -726,19 +727,16 @@
   function drawBoard() {
     drawBoardPager();
     const p = boardProject();
-    if (!board && window.Board) board = window.Board.mount($('board-host'), { mapOnly: true, web: true, minFit: 0.74, onRequest: null, onCommand: null, onOpen: () => {} });
+    if (!board) board = window.PhoneTower.mount($('board-host'), { onWait: floor => { const at = boardProject(); if (at) openFromReport({ project: at.id, floor }); } });
     const data = p && boardData[p.id];
     const has = Boolean(data && (data.floors || []).some(f => f.steps));
     $('board-empty').hidden = has;
-    $('board-host').classList.toggle('is-empty', !has);
+    $('board-host').hidden = !has;
     if (!p) $('board-empty').textContent = '电脑上还没有项目。';
     else if (!data) $('board-empty').textContent = '正在读「' + p.name + '」…';
     else if (!has) $('board-empty').textContent = '「' + p.name + '」还没有开始干活，开工后每一层每一步都会画在这里。';
     if (p && data && board) {
-      const first = board._shown !== p.id;
       board.update(p.id, { floors: data.floors, root: data.root || { name: p.name } });
-      board._shown = p.id;
-      if (first) requestAnimationFrame(() => board.fit());
     }
     if (p) loadBoard();
   }
@@ -758,7 +756,7 @@
       if (!(error instanceof Away) && seq === boardSeq) toast(error.message);
     }
   }
-  // another project: the web slides out the way the finger went, the next one slides in after it
+  // another project: the building slides out the way the finger went, the next one slides in after it
   function goBoard(id, dir = 0, speed = 0) {
     const list = boardList(), from = boardProject();
     if (!from || from.id === id) return;
@@ -784,15 +782,12 @@
   const stepBoard = (dir, speed = 0) => { const list = boardList(), at = list.indexOf(boardProject()), next = list[at + dir]; if (next) goBoard(next.id, dir, speed); return Boolean(next); };
   $('board-prev').addEventListener('click', () => stepBoard(-1));
   $('board-next').addEventListener('click', () => stepBoard(1));
-  $('board-in').addEventListener('click', () => board?.zoomBy(1.25));
-  $('board-out').addEventListener('click', () => board?.zoomBy(1 / 1.25));
-  $('board-fit').addEventListener('click', () => board?.fit());
-  // 左右滑换项目：在顶上的项目名一栏横着划；白板上一根手指是拖动，所以要从屏幕左右边缘划进来。白板跟着手指走（1:1），
-  // 没有下一个项目时越拉越沉；松手看速度和距离：够了就换，不够就弹回原位
+  // 左右滑换项目：楼只上下滑，所以整块白板（和顶上的项目名）横着划就换。白板跟着手指走（1:1），没有下一个项目时越拉越沉；
+  // 松手看速度和距离：够了就换，不够就弹回原位。步骤树开着时不换（它自己的分段签要横着划）
   let swipe = null;
-  function swipeStart(e, edgeOnly) {
+  function swipeStart(e) {
     const t = e.touches[0];
-    if (e.touches.length !== 1 || (edgeOnly && t.clientX > 22 && t.clientX < innerWidth - 22)) return;
+    if (e.touches.length !== 1 || board?.open) { swipe = null; return; }
     swipe = { x: t.clientX, y: t.clientY, on: false, dx: 0, v: tracker() };
     swipe.v.add(t.clientX);
   }
@@ -822,8 +817,8 @@
     host.style.transform = '';
     if (from && !calm()) host.animate([{ transform: from }, { transform: 'none' }], { duration: Motion.ms('slow'), easing: SPRING });
   }
-  $('pager').addEventListener('touchstart', e => swipeStart(e, false), { passive: true });
-  $('board-stage').addEventListener('touchstart', e => swipeStart(e, true), { passive: true, capture: true });
+  $('pager').addEventListener('touchstart', swipeStart, { passive: true });
+  $('board-stage').addEventListener('touchstart', swipeStart, { passive: true, capture: true });
   for (const n of [$('pager'), $('board-stage')]) {
     n.addEventListener('touchmove', swipeMove, { passive: true, capture: true });
     n.addEventListener('touchend', swipeEnd, { passive: true });
@@ -833,7 +828,7 @@
     if (project && boardList().some(p => p.id === project)) { boardAt = project; store.set('boardAt', boardAt); }
     setTab('board');
     if (!floor) return;
-    // the floor's step tree, once the web of that project is drawn
+    // the floor's step tree, once the building of that project is drawn
     const open = (n = 0) => { if (board?.openFloor?.(floor)) return; if (n < 20) setTimeout(() => open(n + 1), 150); };
     setTimeout(open, Motion.ms('slow'));
   }
@@ -971,7 +966,7 @@
       dock = el('section', 'ask-dock');
       dock.id = 'ask-dock';
       dock.setAttribute('aria-live', 'assertive');
-      $('composer').insertBefore(dock, $('composer').querySelector('.box'));
+      document.querySelector('.bottom').prepend(dock);
     }
     const it = asks[0];
     dock.hidden = !it;

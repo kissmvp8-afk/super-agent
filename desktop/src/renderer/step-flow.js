@@ -44,7 +44,7 @@
 
   const NS = 'http://www.w3.org/2000/svg';
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-  function svg(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+  function svg(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) { if (k === 'style') e.style.cssText = attrs[k]; else e.setAttribute(k, attrs[k]); } return e; }   // style: the phone page's CSP refuses the attribute
 
   // 头像 · 模型 · 强度 —— one run of an AI
   function runBadge(run, { small = false, role = '' } = {}) {
