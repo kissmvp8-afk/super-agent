@@ -282,10 +282,22 @@ async function main() {
     await page.locator('#project-hub .an-b-curve .an-guess').waitFor({ timeout: 5000 });   // numbers that are in no record say so
     assert.equal(await page.locator('#project-hub .decision-card:has-text("接下来怎么走")').count(), 0, 'the fork is the card');
     await shot('边写边长');
+    // however often the room is read again meanwhile, what was picked is said once: the stand-in bubble goes when the words are kept
+    await page.evaluate(() => {
+      const hub = document.querySelector('#project-hub'), count = () => [...hub.querySelectorAll('.hub-msg.user')].filter(n => n.textContent.includes('我选「收紧限幅再跑一轮」')).length;
+      window.saidMost = 0;
+      new MutationObserver(() => { window.saidMost = Math.max(window.saidMost, count()); }).observe(hub, { childList: true, subtree: true });
+    });
+    await app.evaluate(({ BrowserWindow }, folder) => {
+      const w = BrowserWindow.getAllWindows()[0];
+      globalThis.readAgain = setInterval(() => w.webContents.send('coordinator:changed', { folder }), 15);
+    }, project);
     await ways.first().click();
     await page.locator('#project-hub .hub-msg.user:has-text("我选「收紧限幅再跑一轮」")').waitFor({ timeout: 15000 });
     await page.waitForFunction(() => document.querySelector('.an-ways.settled .an-way.on b')?.textContent === '收紧限幅再跑一轮');
     await page.locator('#project-hub .hub-msg.coordinator:has-text("好，就走这条。")').waitFor({ timeout: 15000 });   // the 总管 hears the pick
+    await app.evaluate(() => clearInterval(globalThis.readAgain));
+    assert.equal(await page.evaluate(() => window.saidMost), 1, 'the pick is never on the page twice');
     // AI 现画: it runs in its own frame, cannot reach the app or the web, and one that never ends does not hold the page up
     await page.locator('#input').fill('@2F研究层 为什么前馈更短？');
     await page.locator('#send').click();

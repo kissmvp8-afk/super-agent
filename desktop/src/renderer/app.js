@@ -2183,7 +2183,7 @@
     const mine = roomFloorEntries().filter(e => e.floor && e.floor.id === f.id).sort((a, b) => (a.at || 0) - (b.at || 0) || (a.seq || 0) - (b.seq || 0));
     if (!mine.length) list.append(el('p', 'note', '这一层还没说过话。在下面跟它说，它会在这里回你。'));
     for (const e of mine) list.append(roomFloorNode(e, '@side'));
-    const waiting = projectQueue ? [projectQueue.currentEntry(), ...projectQueue.waiting()].filter(x => x && !x.item.answered && x.item.floor === f.id && x.item.folder === state.project.folder) : [];
+    const waiting = projectQueue ? [projectQueue.currentEntry(), ...projectQueue.waiting()].filter(x => x && !saidAlready(x.item) && x.item.floor === f.id && x.item.folder === state.project.folder) : [];
     for (const w of waiting) list.append(pendingCoordinatorBubble(w, w !== projectQueue.currentEntry()));
     if (projectDraft && projectDraft.floor === f.id && projectDraft.folder === state.project.folder && window.AnswerView.get('drafting@side')) list.append(projectDraftBubble('@side'));
     const form = el('form', 'room-side-form');
@@ -7927,6 +7927,16 @@
     scrollChatScroll(true);   // their own send follows the conversation, even if they were reading history
     projectQueue.push({ text, files, draftKey, floor: toFloor ? toFloor.id : null, folder: state.project.folder });
   });
+  // The conversation can be read again after the words are written down and before the answer comes back: from then on it has
+  // them itself, and the stand-in bubble would show the same sentence twice. A command may be kept without its leading 「/…」.
+  function saidAlready(item) {
+    if (item.answered) return true;
+    if (!item.sentAt) return false;
+    const plain = t => String(t || '').replace(/\s/g, ''), typed = plain(item.text);
+    const said = item.floor ? roomFloorEntries().filter(e => e.floor.id === item.floor && e.said).map(e => e.said) : roomRecords().filter(x => x.to === null);
+    return said.some(m => m.role === 'user' && (window.TalkBreak.timeOf(m) || 0) >= item.sentAt && plain(m.text)
+      && (plain(m.text) === typed || (/^[/／]/.test(typed) && typed.endsWith(plain(m.text)))));
+  }
   function pendingCoordinatorBubble(entry, queued) {   // what the person said that the 总管 has not answered yet
     const box = el('div', 'hub-msg user pending' + (queued ? ' queued' : ''));
     box.dataset.id = entry.id;
@@ -7951,7 +7961,7 @@
     if (!projectQueue) return [];
     const folder = state.project?.folder;
     const entry = projectQueue.currentEntry(), now = entry?.item;
-    return [...(now && !now.answered && now.folder === folder ? [pendingCoordinatorBubble(entry, false)] : []),
+    return [...(now && now.folder === folder && !saidAlready(now) ? [pendingCoordinatorBubble(entry, false)] : []),
       ...(projectDraft && projectDraft.folder === folder ? [projectDraftBubble()] : []),
       ...projectQueue.waiting().filter(e => e.item.folder === folder).map(e => pendingCoordinatorBubble(e, true))];
   }
@@ -8003,6 +8013,7 @@
       if (files?.length) projectFiles.restore(files, draftKey);
       return;
     }
+    item.sentAt = Date.now();
     let sent = null;
     // The one input box is the project coordinator: a new request is written down at once; a setting, a question about progress,
     // a list of things or a follow-up on earlier work gets its answer in the coordinator's conversation above.
