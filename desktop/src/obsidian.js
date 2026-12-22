@@ -279,6 +279,22 @@ function roundText(round, state) {
     for (const [name, pts] of curves) lines.push(`- ${name}：${num(pts[0][1])} → ${num(pts[pts.length - 1][1])}（${pts.length} 个点，到第 ${num(pts[pts.length - 1][0])} 步）`);
     lines.push('');
   }
+  // 留痕（machine.js 的环境快照）：代码版本、命令、种子、训练机环境、数据集校验值、每次运行的日志和失败
+  const t = round.trace;
+  if (t && (t.commit || t.env || t.artifacts?.length)) {
+    lines.push('## 留痕', '');
+    if (t.commit) lines.push('- 代码版本：' + String(t.commit).slice(0, 12));
+    if (t.commands?.train) lines.push('- 训练命令：`' + t.commands.train + '`' + (t.commands.eval ? '；评估命令：`' + t.commands.eval + '`' : ''));
+    if (Number.isInteger(t.seed)) lines.push('- 随机种子：' + t.seed);
+    if (t.env) lines.push('- 训练机环境：' + [t.env.python, t.env.cuda && 'CUDA ' + t.env.cuda, ...(t.env.gpu || []).slice(0, 1), t.env.key?.length && t.env.key.join('、'),
+      t.env.packages && '共 ' + t.env.packages + ' 个 Python 包'].filter(Boolean).join(' · '));
+    for (const d of t.datasets || []) lines.push('- 数据集 ' + d.path + '：' + (d.missing ? '训练机上找不到' : d.large ? '超过 20 GB，没算校验值' : 'SHA-256 ' + d.sha256.slice(0, 16) + '…'));
+    for (const a of t.artifacts || []) {
+      const errors = (round.executionErrors || []).filter(e => e.attempt === a.attempt).map(e => e.phase + (e.exit != null ? ' 退出码 ' + e.exit : ''));
+      lines.push('- 运行 ' + a.attempt + (errors.length ? '（失败：' + errors.join('、') + '）' : '') + '：' + a.files.map(f => f.name + (f.missing ? ' 没取回' : f.truncated ? ' 只留末尾' : '')).join('，'));
+    }
+    lines.push('');
+  }
   if (round.conclusion) {
     lines.push('## 结论', '', quote(round.conclusion.text), '');
     if (round.flaws && round.flaws.length) lines.push('## 被挑出的毛病', '', ...round.flaws.map(f => '- ' + f), '');

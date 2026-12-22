@@ -624,6 +624,7 @@ function verdictPrompt(goal, notes, report = '', extra = {}) {
     '下面是刚读过的相关论文摘录（已标出证据等级 L1–L4、读了全文还是摘要）：', lines(notes), '',
     ...(platformBlock ? [platformBlock, ''] : []),
     ...(critiques ? [critiques, ''] : []),
+    ...(extra.trend?.length ? ['方向热度（OpenAlex 逐年发文数，只作参考，不代表重要或不重要）：', require('./topic-value').trendText(extra.trend), ''] : []),
     ...(report ? ['另有一份深度研究报告（只作参考，结论以可复核的一手论文和源码为准）：', String(report).slice(0, 12000), ''] : []),
     '请写：',
     '1. landscape：领域与工程现状，900 字以内。主流学术路线、活跃开源实现/模型/数据集、评测口径差异与最新进展（带数字和 [编号]）。',
@@ -635,6 +636,7 @@ function verdictPrompt(goal, notes, report = '', extra = {}) {
     '没读到的论文和已撤稿文献不能当正向证据；如果存在 GPL/AGPL 等许可证或硬件算力瓶颈请明确指出。证据不够就直说，不要凑。',
     require('./research-method').SURVEY_PROMPT,
     require('./research-framing').FRAMING_PROMPT,
+    require('./topic-value').VALUE_PROMPT,
     '用 <<<FIELD_JSON 和 FIELD_JSON>>> 两行包住 JSON {landscape,done:[],gaps:[],verdict,reason,suggestion' + (buildable ? ',route:[]' : '') + '}。'].join('\n');
 }
 function parseVerdict(text, { notes = [], items = [], queries = [] } = {}) {
@@ -644,6 +646,7 @@ function parseVerdict(text, { notes = [], items = [], queries = [] } = {}) {
   if (!VERDICTS[v.verdict] || !clean(v.landscape) || !clean(v.reason)) throw new Error('领域现状不完整，可从这一步重试');
   const list = a => (Array.isArray(a) ? a : []).map(x => clean(x, 400)).filter(Boolean).slice(0, 12);
   return { landscape: clean(v.landscape, 4000), done: list(v.done), gaps: list(v.gaps), route: list(v.route).slice(0, 6), verdict: v.verdict, reason: clean(v.reason, 600), suggestion: clean(v.suggestion, 600),
+    ...(v.value == null ? {} : (val => (val ? { value: val } : {}))(require('./topic-value').parseValue(v.value, notes, items))),
     ...(v.method == null ? {} : { method: require('./research-method').survey(v.method, notes, items) }),
     ...(v.framing == null ? {} : (f => (f ? { framing: f } : {}))(require('./research-framing').fromAI(v.framing, queries))) };
 }
@@ -730,7 +733,8 @@ function critiquePrompt(goal, notes, judged, extra = {}) {
   return [require('./research-guidance').METHODS, '请独立核对研究负责人对这个方向的判断。逐条看引用的 [编号] 是否真的支持那句话，有没有断章取义、评测口径不可比、漏掉反例/开源替代品或更新的工作，「值不值得做」的结论是否站得住。',
     '调研目标：' + goal, '', '论文摘录：', lines(notes), surveySources.formatPlatformFindings(extra.platformResult).slice(0, 8000), extraCounter, '', '研究负责人的判断：', JSON.stringify(judged), '',
     '只把会改变当前判断且仍值得查的缺口写进 missingQueries，软件会自行补查再请你核对。已查但未找到的结果允许标未知或交由实验验证，不要强迫补齐所有维度。',
-    '用 <<<CRITIQUE_JSON 和 CRITIQUE_JSON>>> 两行包住 JSON {agree:true或false,note:"具体意见，不同意时说清楚哪条有问题、漏了哪些流派或反例、你会怎么判断",missingQueries:["可选：建议补搜的检索词"]}。'].join('\n');
+    require('./topic-value').CRITIC_VALUE_PROMPT,
+    '用 <<<CRITIQUE_JSON 和 CRITIQUE_JSON>>> 两行包住 JSON {agree:true或false,note:"具体意见，不同意时说清楚哪条有问题、漏了哪些流派或反例、你会怎么判断",missingQueries:["可选：建议补搜的检索词"],value:{novelty:{score,reason},significance:{score,reason},feasibility:{score,reason},scoop:{score,reason}}}。'].join('\n');
 }
 function parseCritique(text) {
   const m = String(text || '').match(/<<<CRITIQUE_JSON\s*([\s\S]+?)\s*CRITIQUE_JSON>>>/);
@@ -738,12 +742,13 @@ function parseCritique(text) {
     const v = m ? JSON.parse(m[1]) : null;
     if (v && typeof v.agree === 'boolean' && clean(v.note)) {
       const missingQueries = Array.isArray(v.missingQueries) ? v.missingQueries.map(x => clean(x, 100)).filter(Boolean).slice(0, 4) : [];
-      return { agree: v.agree, note: clean(v.note, 800), ...(missingQueries.length ? { missingQueries } : {}) };
+      const value = require('./topic-value').criticValue(v.value);
+      return { agree: v.agree, note: clean(v.note, 800), ...(missingQueries.length ? { missingQueries } : {}), ...(value ? { value } : {}) };
     }
   } catch { /* below */ }
   return { agree: null, note: '点评没有给出明确结论' };
 }
-function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], downDetails = [], queries = [], platformResult = null, quality = null, deadLinks = [], aiSearch = [], inquiry = null } = {}) {
+function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], downDetails = [], queries = [], platformResult = null, quality = null, deadLinks = [], aiSearch = [], inquiry = null, valueField = null } = {}) {
   const read = notes.filter(n => n.depth === '全文').length, abs = notes.filter(n => n.depth === '摘要').length;
   const downText = downDetails.length
     ? downDetails.map(d => d.name + '（' + d.label + '）').join('、')
@@ -761,6 +766,7 @@ function landscapeMarkdown(goal, j, critic, notes, { found = 0, down = [], downD
   return ['# 领域现状：' + clean(goal, 80), '',
     '**结论：' + VERDICTS[j.verdict] + '**。' + j.reason + (j.suggestion ? '\n\n建议的新角度：' + j.suggestion : ''), '',
     ...(critic ? ['点评（' + critic.by + '）：' + (critic.agree === true ? '同意' : critic.agree === false ? '不同意' : '没有明确结论') + '。' + critic.note, ''] : []),
+    ...(valueField ? [require('./topic-value').valueMarkdown(valueField)] : []),
     ...(j.method ? [require('./research-method').surveyText(j.method), ''] : []),
     ...(inquiry ? ['## 自主查证过程', '', ...inquiry.history.map((h, i) => (i + 1) + '. ' + h.plan.reason + '；新材料 ' + h.added + ' 条。来源：' + [...h.plan.indexes, ...h.plan.platforms, ...(h.plan.webQueries.length ? ['AI 联网搜索'] : [])].join('、')),
       ...(inquiry.reason ? ['收束原因：' + inquiry.reason] : []), ''] : []),
@@ -786,6 +792,8 @@ function forPrompt(field) {
   return '\n\n【开工前的领域现状（已读 ' + (field.read ?? field.papers ?? 0) + ' 篇最新论文）】\n结论：' + VERDICTS[field.verdict] + '。' + field.reason
     + (field.suggestion ? '\n新角度：' + field.suggestion : '') + '\n现状：' + field.landscape + '\n已被做过：' + field.done.join('；')
     + '\n空白：' + field.gaps.join('；') + (Array.isArray(field.route) && field.route.length ? '\n实现路线：' + field.route.join('；') : '') + repos + warns
+    + (field.value?.contribution ? '\n拟新增的贡献：' + field.value.contribution : '')
+    + ((field.collision?.rows || []).some(r => r.relation !== 'different') ? '\n撞车检查发现相近工作：' + field.collision.rows.filter(r => r.relation !== 'different').slice(0, 4).map(r => r.title + '（' + ({ same: '已做过', overlap: '部分重叠', unknown: '未判断' })[r.relation] + '）').join('；') : '')
     + '\n' + require('./research-method').surveyText(field.method)
     + '\n比较方案时围绕空白与真实开源/工程条件，不要重复别人已经做好的部分。【领域现状完】';
 }
