@@ -17,10 +17,10 @@ async function main() {
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    await page.setContent('<main></main><div id="rank-sheet" class="lb" hidden></div><section></section>');
+    await page.setContent('<main id="research-page" class="research-page" style="display:block;height:800px"></main><div id="rank-sheet" class="lb" hidden></div><section></section>');
     const file = name => path.join(__dirname, '../src/renderer', name);
-    for (const name of ['tokens', 'style', 'water', 'stage', 'research-charts', 'leaderboard']) await page.addStyleTag({ path: file(name + '.css') });
-    for (const name of ['motion', 'research-charts', 'research', 'leaderboard', 'design-wall']) await page.addScriptTag({ path: file(name + '.js') });
+    for (const name of ['tokens', 'style', 'water', 'stage', 'floors', 'research-charts', 'seal', 'fold-book', 'leaderboard']) await page.addStyleTag({ path: file(name + '.css') });
+    for (const name of ['motion', 'seal', 'fold-book', 'research-charts', 'research', 'leaderboard', 'design-wall']) await page.addScriptTag({ path: file(name + '.js') });
 
     // ---- curves
     await page.evaluate(view => {
@@ -29,6 +29,7 @@ async function main() {
       return window.view.open({ id: 'r1', text: '目标' });
     }, { goal: '目标', roadmap: { thresholds: [{ key: 'ret', label: '回报', op: '>=', target: -110 }] }, best: 2, cycles: [], machines: [],
       curveLabels: { val_error: '验证误差' }, rounds: [round(1, -250, line(101, 1)), round(2, -200, line(41, 1.5))] });
+    await page.locator('[data-fold="marks"] .leaf-spine').click();   // one leaf per round; the curves are on 成绩
     const curve = page.locator('.rs-curve');
     const drawn = () => curve.locator('.is-latest').evaluate(p => 1 - parseFloat(p.style.strokeDashoffset) / parseFloat(p.style.strokeDasharray));
     const settled = () => page.waitForFunction(() => !document.querySelector('.rs-live-readout.is-live'));
@@ -49,6 +50,7 @@ async function main() {
     // the roadmap does not say which way 验证误差 is good, so its change is not judged
     assert.equal(await curve.locator('.rs-live-delta').getAttribute('class'), 'rs-live-delta');
     // the second round stopped at step 400: at step ~930 it has no value and is not compared
+    await curve.locator('svg').scrollIntoViewIfNeeded();
     const plot = await curve.locator('svg').boundingBox();
     await page.mouse.move(plot.x + plot.width * 0.9, plot.y + plot.height / 2);
     assert.match(await curve.locator('.rs-tip').innerText(), /第 2 轮\s*—$/);

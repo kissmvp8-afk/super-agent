@@ -44,6 +44,6 @@
 
 ## 它是怎么一段段出来的
 
-提示词让 AI 先写话（夹着图块）再写动作，写法见 [roles/answers.md](../desktop/src/roles/answers.md)。Claude 本来就能一段段收；ChatGPT（Codex）改用 `codex app-server`，老版本没有它时照旧用 `codex exec`。其他几家写完才给，页面收到后按同样的动效放出来。手机上暂时显示文字版。
+提示词让 AI 先写话（夹着图块）再写动作，写法见 [roles/answers.md](../desktop/src/roles/answers.md)。Claude 本来就能一段段收；ChatGPT（Codex）改用 `codex app-server`，老版本没有它时照旧用 `codex exec`。其他几家写完才给，页面收到后按同样的动效放出来。首页的小区总管和手机聊天用同一套图块。离开了项目，`@需求编号` 的曲线由主进程先换成当时的记录（answer-parts.js 的 `pinned`）；手机上现画的图同样关在隔离框里，由 phone.js 单独给它一条不能联网的规则。
 
 代码：[answer-parts.js](../desktop/src/renderer/answer-parts.js) 读写到一半的回答，[answer-view.js](../desktop/src/renderer/answer-view.js) 边收边放，[answer-blocks.js](../desktop/src/renderer/answer-blocks.js) 画每种图块，[sketch.html](../desktop/src/renderer/sketch.html) 是现画的隔离框，[codex-live.js](../desktop/src/codex-live.js) 接 Codex。加一种图块要一起改 answers.md、answer-parts.js 的 `BLOCKS` 和 answer-blocks.js 的 `draw`。

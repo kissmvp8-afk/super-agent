@@ -374,3 +374,26 @@ test('papers sharing no word with any query are read last, never dropped (2026-1
   assert.deepEqual(fp.relevantFirst(papers, []), papers);
   assert.equal(fp.relevantFirst([{ title: '冠心病风险预测模型' }, { title: '藏文史书' }], ['冠心病 预测'])[0].title, '冠心病风险预测模型');
 });
+
+test('a goal or retracted abstract cannot substantiate a reported measurement', () => {
+  const check = (landscape, items = []) => fp.checkMeasurements({ landscape, done: [], gaps: [] },
+    [{ excerpt: 'Stopping distance was 0.9 m.' }], '目标为 0.5 米', items);
+  assert.match(check('文献 [1] 实测制动距离为 0.5 米'), /0\.5 米/);
+  assert.match(check('实测达到 0.5 米'), /0\.5 米/);
+  assert.equal(check('文献 [1] 实测为 0.9 米，我们的目标为 0.5 米'), '');
+  const web = { title: '来源甲', abstract: 'Distance 0.5 m', retracted: true };
+  assert.match(check('来源甲实测 0.5 米', [web, { title: '来源乙', abstract: web.abstract }]), /0\.5 米/);
+  assert.match(check('实测 0.5 米', [web]), /0\.5 米/);
+  assert.equal(check('来源甲实测 0.5 米', [{ ...web, retracted: false }]), '');
+});
+
+test('the goal\'s own number may be named in a sentence that claims no result for it', () => {
+  const check = (landscape, suggestion = '') => fp.checkMeasurements({ landscape, done: [], gaps: [], suggestion },
+    [{ excerpt: 'Stopping distance was 0.9 m.' }], '把刹车距离缩短到 0.5 米以内，训练不超过 500 步');
+  for (const said of ['现有工作只做到 0.9 米，离用户要求的 0.5 米以内还有差距 [1]', '最好成绩是 0.9 米 [1]，要缩短到 0.5 米以内还需要新方法',
+    '没有论文做到 0.5 米以内', '尚无研究实测达到 0.5 米', '文献 [1] 尚未达到 0.5 米', '尚无研究在 500 步内把刹车距离压到 0.5 米',
+    '用户希望刹车距离在 0.5 米以内，这个方向值得做']) assert.equal(check(said), '', said);
+  assert.equal(check('', '先复现 0.9 米的结果，再缩短到 0.5 米以内'), '');
+  for (const said of ['实测 0.5 米', '文献 [1] 的刹车距离为 0.5 米', '文献 [1] 做到 0.5 米以内', '现有方法已做到 0.5 米', '现有方法降到了 0.5 米',
+    '没有研究者干预时实测 0.5 米']) assert.match(check(said), /0\.5 米/, said);
+});

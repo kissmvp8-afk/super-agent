@@ -1,7 +1,7 @@
 'use strict';
-// 用手机连接抽屉（docs/mobile.md）：一次性配对二维码、Tailscale 公网开关与已连接手机管理。
+// 控制室里的「手机」（docs/mobile.md）：一次性配对二维码、Tailscale 公网开关与已连接手机管理。
 
-window.createPhoneDrawer = function ({ ui, api, glide, plainError, closeOver, onPhoneSync }) {
+window.createPhoneDrawer = function ({ ui, api, plainError, onPhoneSync }) {
   let phoneTimer = null;
   let shownVia = null;
   const remoteOpened = new Set();
@@ -14,11 +14,6 @@ window.createPhoneDrawer = function ({ ui, api, glide, plainError, closeOver, on
     missing: '这个版本还没有带上需要的小程序，请更新软件。',
     error: '没能打开，稍后再试一次（关掉再打开这个开关）。',
   };
-
-  async function openPhone() {
-    glide(ui.phone, true);
-    await newPhoneCode();
-  }
 
   async function newPhoneCode() {
     ui.phoneError.textContent = '';
@@ -79,7 +74,7 @@ window.createPhoneDrawer = function ({ ui, api, glide, plainError, closeOver, on
   });
   ui.phoneRemoteGo.addEventListener('click', () => api.phoneRemoteOpen().catch(error => { ui.phoneError.textContent = plainError(error); }));
   api.onPhoneRemote(async st => {
-    if (ui.phone.hidden) return;
+    if (ui.settings.hidden) return;
     const view = await api.phoneDevices().catch(() => null);
     if (view) renderRemote(view.remote);
     if (view?.remote?.wanted && (st.state === 'login' || st.state === 'no-funnel') && !remoteOpened.has(st.state)) {
@@ -89,13 +84,11 @@ window.createPhoneDrawer = function ({ ui, api, glide, plainError, closeOver, on
     if ((st.state === 'public') !== (shownVia === 'public')) await newPhoneCode();
   });
 
-  ui.phoneButton.addEventListener('click', () => { closeOver(); openPhone(); });
   ui.phoneQrAgain.addEventListener('click', newPhoneCode);
-  ui.phoneClose.addEventListener('click', () => { clearTimeout(phoneTimer); glide(ui.phone, false); });
   api.onPhoneChanged(async message => {
-    if (!ui.phone.hidden) api.phoneDevices().then(v => renderPhones(v.devices)).catch(() => {});
+    if (!ui.settings.hidden) api.phoneDevices().then(v => renderPhones(v.devices)).catch(() => {});
     await onPhoneSync(message);
   });
 
-  return { openPhone };
+  return { loadPhone: newPhoneCode, stopPhone: () => clearTimeout(phoneTimer) };
 };

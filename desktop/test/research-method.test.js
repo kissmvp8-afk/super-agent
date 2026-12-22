@@ -274,3 +274,19 @@ test('a malformed optional note on the conclusion is left out with a log line in
   assert.equal(r.conclusion.surprises, undefined);
   assert.match(state.log.at(-2).text, /已略过[\s\S]*「H1」[\s\S]*未登记的假设[\s\S]*意外发现/);
 });
+
+test('03 reporting checks retain earlier overlap across rounds and replications', () => {
+  const checks = require('../src/checklist-engine');
+  const split = test => method.splitAudit({ unit: 'subject', train: ['a'], test: [test] });
+  const bad = { n: 0, step: 'decided', data: { splits: split('a') } };
+  const good = { n: 1, step: 'decided', data: { splits: split('b') } };
+  const status = rounds => checks.evaluateChecklist({ paper: {} }, 'reforms-v1',
+    checks.projectEvidence({ researchStates: [{ rounds }] })).items.filter(i => ['5c', '6a', '6b'].includes(i.id)).map(i => i.status);
+  assert.deepEqual(status([good]), ['pass', 'pass', 'pass']);
+  assert.deepEqual(status([bad, good]), ['fail', 'fail', 'fail']);
+  assert.deepEqual(status([good, bad]), ['fail', 'fail', 'fail']);
+  assert.equal(method.methodology({ rounds: [bad, good] }).splits.round, 0);
+  assert.equal(method.methodology({ rounds: [{ data: {} }, good] }).splits.status, 'incomplete');
+  const repeated = { ...good, trace: { commit: 'c' }, expertTrials: [{ commit: 'c', replicated: true, splits: split('a') }] };
+  assert.deepEqual(status([repeated]), ['fail', 'fail', 'fail']);
+});

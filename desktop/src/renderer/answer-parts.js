@@ -125,6 +125,23 @@
     return out;
   }
 
+  // The same answer away from its project (the first page, the phone): each `名字 | @需求编号` becomes the rounds on record now.
+  // seriesOf(id) → research-report.js mainSeries, or null.
+  function pinned(source, seriesOf) {
+    let head = -1;
+    const out = String(source || '').split('\n');
+    out.forEach((line, i) => {
+      if (/^\s*:::\s*curve\b/.test(line)) { head = i; return; }
+      const m = head >= 0 && /^([^|]+)\|\s*@\[?([\w-]+)\]?\s*$/.exec(line);
+      if (!m) return;
+      const s = seriesOf(m[2]);
+      if (!s?.points?.length) { out[i] = null; return; }
+      out[i] = m[1] + '| ' + s.points.map(p => p.v).join(' ');
+      for (const [k, v] of [['goal', s.goal], ['unit', s.unit]]) if (v !== undefined && v !== null && v !== '' && !out[head].includes(k + '=')) out[head] += ' ' + k + '=' + v;
+    });
+    return out.filter(l => l !== null).join('\n');
+  }
+
   // What a message keeps next to its words: { body, guessed } — nothing when the words say it all.
   function keep(source, known = null) {
     const body = String(source || '').trim().slice(0, MAX);
@@ -133,7 +150,7 @@
     return { body, ...(g.length ? { guessed: g } : {}) };
   }
 
-  const api = { BLOCKS, MAX, read, letters, bare, cells, rich, words, way, choice, guessed, keep };
+  const api = { BLOCKS, MAX, read, letters, bare, cells, rich, words, way, choice, guessed, pinned, keep };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.AnswerParts = api;
 })();

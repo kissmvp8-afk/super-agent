@@ -670,6 +670,10 @@ function scopeIn(text, re, claim = false) {
   }
   return false;
 }
+// Said about the goal, not as a result: what the person wants, or what nobody has reached yet.
+const WISH = /用户|任务|要求|希望|想要|需要|要(?:缩短|降低|减少|提高|提升|压|达)|再(?:缩短|降低|减少|提高|提升)|差距|还差|距离?目标|离目标/;
+const UNREACHED = /(?:没有|尚无|暂无|未有|未见|没见)[^，,]{0,6}(?:论文|研究(?!者|人员)|工作|文献|方法|报道|人)|无人|尚未|还没|未能|没能|未达/;
+const OBSERVED = /实测|已测|测得|测量结果|结果表明|已经?(?:达到|做到|实现)|(?:做|达|降|缩短|压)到了|observed|measured|achieved/i;
 function checkMeasurements(judged, notes, goal, items = []) {
   const units = new Map([
     ['m/s', /米\s*[／/]\s*秒|m\s*\/\s*s\b|met(?:er|re)s? per second\b/gi],
@@ -684,7 +688,7 @@ function checkMeasurements(judged, notes, goal, items = []) {
     // The number must immediately precede its unit; never match the end of a different number or identifier.
     for (const [unit, words] of units) {
       const re = new RegExp('(?<![\\w.+−-])([+−-]?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?)\\s*(?:' + words.source + ')', 'gi');
-      for (const match of String(text).matchAll(re)) found.push({ key: Number(match[1].replace('−','-')) + ' ' + unit, text: match[0] });
+      for (const match of String(text).matchAll(re)) found.push({ key: Number(match[1].replace('−','-')) + ' ' + unit, text: match[0], index: match.index });
     }
     return found;
   }
@@ -693,13 +697,21 @@ function checkMeasurements(judged, notes, goal, items = []) {
   const target = new Set(quantities(goal).map(v => v.key));
   for (const line of [judged.landscape, ...judged.done, ...judged.gaps, judged.reason, judged.suggestion]) {
     for (const clause of String(line || '').split(/[。；;!?！？\n]/)) {
-      const cited = [...clause.matchAll(/\[(\d+)\]/g)].map(m => paperValues[Number(m[1])-1]);
-      const web = items.filter(i => i.abstract && ((i.link && clause.includes(i.link)) || (i.title && clause.includes(i.title))));
-      const webValues = new Set(web.flatMap(i => quantities(i.abstract).map(v => v.key)));
+      const refs = [...clause.matchAll(/\[(\d+)\]/g)].map(m => Number(m[1]) - 1);
+      const named = items.filter(i => (i.link && clause.includes(i.link)) || (i.title && clause.includes(i.title)));
+      const cited = refs.length || named.length;
+      const web = (cited ? named : items).filter(i => !i.retracted && i.abstract);
       for (const value of quantities(clause)) {
-        // The number is in the source; the conditions it was measured under must be too. "测得 0.45 米" from a dry-floor
-        // simulation cannot become "湿地实机测得 0.45 米": the measured part stays, the wider claim is still to be tested.
-        const holders = [...clause.matchAll(/\[(\d+)\]/g)].map(m => Number(m[1]) - 1).filter(i => paperValues[i]?.has(value.key))
+        // A goal can supply a planned value or a task constraint, never a reported observation.
+        const part = clause.slice(0, value.index).split(/[，,]/).at(-1) + clause.slice(value.index).split(/[，,]/)[0];
+        const proposed = /目标|门槛|拟测|计划|建议|拟设|target|threshold|propos|aim to/i.test(part);
+        const unreached = UNREACHED.test(part);
+        const observed = !unreached && OBSERVED.test(part);
+        if (!observed && proposed && (line === judged.suggestion || target.has(value.key))) continue;
+        // The goal's own number, in a sentence that claims no result for it. Beside a citation it must also read as the wish.
+        if (!observed && target.has(value.key) && (!cited || unreached || WISH.test(part))) continue;
+        // Even an uncited measurement needs a matching non-retracted source with the right conditions.
+        const holders = (cited ? refs : [...paperValues.keys()]).filter(i => paperValues[i]?.has(value.key))
           .map(i => paperTexts[i]).concat(web.filter(i => quantities(i.abstract).some(v => v.key === value.key)).map(i => i.abstract));
         if (holders.length) {
           const wider = SCOPES.filter(([, re]) => scopeIn(clause, re, true) && !holders.some(t => scopeIn(t, re))).map(([name]) => name);
@@ -707,15 +719,6 @@ function checkMeasurements(judged, notes, goal, items = []) {
             + wider.join('、') + '」写成待验证';
           continue;
         }
-        // A number the person stated in the goal is their premise, and one that stands in a source this survey read (an official
-        // registry page the person imported, say) is traceable even when the sentence forgot its [n] (2026-12-11 实测: CartPole's
-        // 500-step limit was refused for want of a citation).
-        // A sentence that cites the wrong source still fails: one report cannot certify another.
-        const uncited = !/\[\d+\]/.test(clause);
-        if (target.has(value.key) || (uncited && (paperValues.some(v => v.has(value.key)) || items.some(i => i.abstract && quantities(i.abstract).some(v => v.key === value.key))))) continue;
-        const proposed = /目标|门槛|拟测|计划|建议|拟设|target|threshold|propos|aim to/i.test(clause);
-        const observed = /实测|已测|测得|结果表明|已经达到|observed|measured|achieved/i.test(clause);
-        if (proposed && !observed && (line === judged.suggestion || target.has(value.key))) continue;
         return '调研判断中的「' + value.text + '」在对应出处未找到可核对的实测值，请补充出处或修正结论';
       }
     }

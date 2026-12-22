@@ -279,7 +279,7 @@
     if (thinking) { doingNode = doingTurn(); nodes.push(doingNode); }
     const list = $('chat'), view = $('chat-view');
     const before = list.childElementCount, oldTop = view.scrollTop;
-    list.replaceChildren(...nodes);
+    window.AnswerView.swap(list, nodes);
     const sent = list.querySelector('[data-fresh="me"]');
     if (sent) {   // what you just said: it flies up out of the box into its place (sendFlight)
       delete sent.dataset.fresh;
@@ -330,6 +330,7 @@
     launch = { x: r.left + (padLeft ?? (parseFloat(cs.paddingLeft) || 0)), y: r.top, h: r.height, color: cs.color };
   }
   function chatTurn(m, fresh) {
+    const grown = Boolean(window.AnswerView.get('chat:drafting')?.source);   // it was written on the page: it is already there
     const turn = el('div', 'turn');
     turn.dataset.id = m.id;
     if (m.role === 'me') { turn.append(el('div', 'me', m.text)); if (fresh) turn.dataset.fresh = 'me'; return turn; }
@@ -341,7 +342,7 @@
     if (worked) ai.append(worked);
     // 有图的时候先看图（2026-12-17 用户：「不要文字，我要图」）：只留第一句，其余收在「文字版」里，点开才有
     const lines = String(m.text || '').split(/\n+/).filter(Boolean), pictured = Array.isArray(m.blocks) && m.blocks.length > 0 && lines.length > 1;
-    for (const line of pictured ? lines.slice(0, 1) : lines) ai.append(el('p', null, line));
+    if (pictured) ai.append(el('p', null, lines[0])); else ai.append(answerIn(m, fresh));
     if (pictured) {
       const more = button('textver', '文字版', () => {
         const rest = el('div', 'textver-body');
@@ -372,9 +373,20 @@
       for (const c of m.choices) picks.append(button('pick', c.name, () => { m.choices = []; saveChat(); askAssistant(m.asked, c.project); }));
       turn.append(picks);
     }
-    if (fresh && !calm()) bubbleIn(turn);
+    if (fresh && !calm() && !grown) bubbleIn(turn);
     return turn;
   }
+  // 边写边长的回答（answer-view.js，和电脑同一份）：写的时候长在灰卡片里，写完就地变成这条回答；旧的回答一次画好
+  function answerIn(m, fresh) {
+    const V = window.AnswerView, key = 'chat:' + m.id, source = m.body || m.text;
+    const ctx = V.talk(m, { grew: followChat, said: () => chat.slice(chat.indexOf(m) + 1).filter(x => x.role === 'me').map(x => x.text),
+      say: text => askAssistant(text, m.from && m.forwarded ? m.forwarded.project : null, true),
+      draft: text => { ask.value = text; grow(); ask.focus(); } });
+    if (fresh && V.get('chat:drafting') && m === chat.at(-1)) V.rename('chat:drafting', key);
+    if (fresh && !V.get(key)) V.open(key, ctx).write(source, true); else V.show(key, source, ctx);
+    return V.slot(key);
+  }
+  function followChat() { const v = $('chat-view'); if (v.scrollHeight - v.scrollTop - v.clientHeight < 160) v.scrollTop = v.scrollHeight; }
   // 已发送给 记账小工具 · 1 楼 · 开发层 ›（2026-12-19 用户照截图要的）：纸飞机、项目名加粗，点一下去那个项目的白板（那一层）
   const PLANE = 'M21 3 10.2 13.8M21 3l-6.6 18-4.2-7.2L3 9.6z', CHEV = 'm9 6 6 6-6 6';
   function icon(d, cls) {
@@ -428,8 +440,9 @@
     turn.dataset.id = 'thinking';
     const box = el('div', 'doing' + (d.draft ? ' drafting' : ''));
     box.append(el('div', 'from doing-from', '小区总管' + (d.who ? ' · ' + d.who : '')));
-    const draft = el('div', 'doing-draft', (d.draft || '').slice(0, d.shown || 0));
+    const draft = el('div', 'doing-draft');
     draft.hidden = !d.draft;
+    draft.append(window.AnswerView.slot('chat:drafting'));
     const row = el('div', 'doing-row');
     row.setAttribute('role', 'status');
     const words = el('span', 'doing-words');
@@ -446,26 +459,18 @@
     doingNow = { words: '正在理解你的意思', who: '', start: Date.now() };
     doingNow.rec = window.WorkSteps.record(doingNow.start);   // 每一步做完打勾留着（work-steps.js，2026-12-18 用户选「改成步骤清单」）
     doingNow.rec.add(doingNow.words, doingNow.start);
+    window.AnswerView.drop('chat:drafting');
     clearInterval(doingClock);
     doingClock = setInterval(() => { for (const t of document.querySelectorAll('.doing-time')) t.textContent = doingTime(); }, 1000);
   }
   function doingEnd() { $('app').classList.remove('working'); doingNow = null; clearInterval(doingClock); doingClock = null; }
-  let draftFrame = null;
-  function draftPace() {   // 总管边写边显示：它正在说的话一个字一个字打出来，落后得越多打得越快
-    draftFrame = null;
-    if (!doingNow || !doingNow.draft) return;
-    const left = doingNow.draft.length - (doingNow.shown || 0);
-    if (left <= 0) return;
-    doingNow.shown = (doingNow.shown || 0) + (calm() ? left : Math.max(1, Math.ceil(left / 14)));
-    for (const box of document.querySelectorAll('.doing-draft')) { box.hidden = false; box.textContent = doingNow.draft.slice(0, doingNow.shown); }
-    draftFrame = requestAnimationFrame(draftPace);
-  }
   function doingSet(m) {
     if (!doingNow) return;
     if (typeof m.draft === 'string' && m.draft && m.draft !== doingNow.draft) {
-      if (!m.draft.startsWith((doingNow.draft || '').slice(0, doingNow.shown || 0))) doingNow.shown = 0;
-      doingNow.draft = m.draft.slice(0, 2000);
-      if (!draftFrame) draftPace();
+      const first = !doingNow.draft;
+      doingNow.draft = m.draft;
+      window.AnswerView.open('chat:drafting', { grew: followChat }).write(m.draft);
+      if (first) drawChat();
     }
     const words = typeof m.words === 'string' && m.words.trim() ? m.words.trim().slice(0, 40) : doingNow.words;
     if (typeof m.who === 'string' && m.who && m.who !== doingNow.who) {
@@ -486,9 +491,9 @@
   }
 
   // project: the board's project when said from the 白板 (or the one picked after 「放进哪个项目？」): straight to its 总管
-  async function askAssistant(text, project = null) {
+  async function askAssistant(text, project = null, said = false) {
     if (thinking || !text) return;
-    if (!project || tab === 'board') chat.push({ role: 'me', id: 'm' + Date.now().toString(36), text, at: Date.now() });
+    if (!project || said || tab === 'board') chat.push({ role: 'me', id: 'm' + Date.now().toString(36), text, at: Date.now() });
     if (!$('notify').hidden) { store.set('notifyAsked', true); drawNotify(); }   // seen once: from now on it is the bell in the bar
     thinking = true;
     doingStart();
@@ -498,7 +503,7 @@
       const history = chat.slice(0, -1).slice(-30).map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
       const card = chat.at(-2)?.card;
       const res = await api('assistant', project ? { text, project } : { text, history, ref: card && { id: card.id, version: card.version } });
-      chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), at: Date.now(), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
+      chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), at: Date.now(), text: res.reply, body: res.body || null, guessed: res.guessed || [], ways: res.ways || null, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
         card: res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], blocks: res.blocks || [], forwarded: res.forwarded || null, asked: text,
         work: doingNow ? doingNow.rec.list() : null });
       if (res.forwarded || res.made) refresh();
@@ -1003,7 +1008,9 @@
 
   let toastTimer = null;
   function toast(text) {
-    const n = $('toast');
+    const n = $('toast'), foot = document.querySelector('.bottom');
+    // just above whatever stands at the bottom now, so it never lies on a project's name or the last thing said
+    if (foot) n.style.setProperty('--toast-b', Math.max(24, window.innerHeight - foot.getBoundingClientRect().top + 10) + 'px');
     n.textContent = text;
     n.classList.add('show');
     clearTimeout(toastTimer);

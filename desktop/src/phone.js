@@ -33,7 +33,6 @@ const BoardFeed = require('./renderer/board-feed');
 const { homeCards } = require('./pending-cards');
 const { statusQueryScope } = require('./coordinator');
 const doing = require('./doing');
-const answerParts = require('./renderer/answer-parts');   // the phone shows the words of an answer, not its blocks
 const { Push, checkSubscription } = require('./push');
 
 const PAGE_DIR = path.join(__dirname, 'mobile');
@@ -47,6 +46,7 @@ const PAGE_FILES = new Map([
   '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
   '../renderer/report-blocks.js', '../renderer/report-blocks.css',   // 图文汇报：小区总管的数字画成图（district-blocks.js 算的）
   '../renderer/work-steps.js', '../renderer/work-steps.css',   // 总管的工作步骤：做完一步打勾留一行，答完收成「用了 N 步」
+  '../renderer/answer-parts.js', '../renderer/answer-blocks.js', '../renderer/answer-view.js', '../renderer/answer-view.css', '../renderer/sketch.html',   // 边写边长的回答
   '../renderer/board.js', '../renderer/board.css', '../renderer/board-detail.js', '../renderer/board-detail.css',   // 白板：蛛网
   '../renderer/board-float.css', '../renderer/step-flow.js', '../renderer/step-flow.css',   // 蛛网的样子和点开一层的步骤树
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
@@ -112,12 +112,16 @@ const PUSH_DELAY = 4000;   // a change is looked at for notifications this long 
 const HANDS_OFF = Object.freeze(['watch', 'easy', 'full']);   // 我盯着 / 省心托管 / 全交给 AI (settings.js)
 const SECURITY_HEADERS = Object.freeze({
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
-    + "manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    + "frame-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
   'Cross-Origin-Resource-Policy': 'same-origin',
 });
+
+// What the AI draws itself (renderer/sketch.html) runs in a box of its own: no network, no origin, only inside this page.
+const SKETCH_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; "
+  + "frame-ancestors 'self'; sandbox allow-scripts";
 
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
 // a project folder as the phone knows it: a short id, never the path
@@ -519,7 +523,9 @@ async function handTo(a, p, text, auto) {
   const res = await a.sendCoordinator(text, p.folder);
   if (res.created) return noted(requestView(res.created), typeof res.floorName === 'string' ? res.floorName.slice(0, 40) : null);
   const said = String(res.reply || '').slice(0, 1000);
-  return { reply: told ? told + '。它说：' + said : said, from: p.name, choices: [], forwarded: { project: p.id, name: p.name, ...(auto ? { auto: true } : {}) },
+  const body = typeof res.body === 'string' ? res.body : null;
+  return { reply: told ? told + '。它说：' + said : said, ...(body ? { body: told ? told + '。它说：\n' + body : body,
+    guessed: (res.guessed || []).map(n => (told ? n + 1 : n)) } : {}), ...(res.ways ? { ways: res.ways } : {}), from: p.name, choices: [], forwarded: { project: p.id, name: p.name, ...(auto ? { auto: true } : {}) },
     links: [{ project: p.id, folder: p.folder, request: null, name: p.name, words: '打开这个项目', text: '' }] };
 }
 
@@ -975,7 +981,7 @@ class PhoneLink {
       if (encoding !== 'identity') headers['Content-Encoding'] = encoding;
       // the page may load this computer's own icon from its other addresses: that is how it checks one answers before moving
       const csp = file === 'index.html' ? { 'Content-Security-Policy': SECURITY_HEADERS['Content-Security-Policy'].replace("img-src 'self' data:",
-        ["img-src 'self' data:", ...this.addresses()].join(' ')) } : {};
+        ["img-src 'self' data:", ...this.addresses()].join(' ')) } : file?.endsWith('sketch.html') ? { 'Content-Security-Policy': SKETCH_CSP } : {};
       // the icon is the one thing another page may load (that is the check above, from this computer's other addresses)
       const icon = file === 'icon.svg' ? { 'Cross-Origin-Resource-Policy': 'cross-origin' } : {};
       res.writeHead(200, { ...headers, ...csp, ...icon, 'Content-Length': body.length, 'Content-Type': contentType });
@@ -994,7 +1000,7 @@ class PhoneLink {
     const name = url.pathname.slice(5);
     // Asking a coordinator: while it works, the asking phone hears what it is doing now (doing.js), on its own event stream.
     const result = phone && (name === 'assistant' || name === 'submit')
-      ? await doing.track(now => this._toPhone(phone.id, { kind: 'doing', ...now, ...(now.draft ? { draft: answerParts.words(now.draft) } : {}) }), () => this._act(name, body, phone))
+      ? await doing.track(now => this._toPhone(phone.id, { kind: 'doing', ...now }), () => this._act(name, body, phone))
       : await this._act(name, body, phone);
     return this._json(res, 200, result === undefined ? null : result);
   }
@@ -1266,7 +1272,7 @@ class PhoneLink {
         const out = await askAssistant(a, { text: b.text, project: b.project, history: b.history, ref:b.ref }, { fail: (status, words) => new PhoneLinkError(status, words) });
         if (out.made) this.notify('requests', out.made);
         // the phone never sees a folder
-        return { reply: out.reply, ...(out.from ? { from: out.from } : {}), ...(out.idea ? { idea: true, by: out.by, seed: out.seed, ...(out.card ? {card:out.card} : {}) } : {}),
+        return { reply: out.reply, ...(out.body ? { body: out.body, guessed: out.guessed || [] } : {}), ...(out.ways ? { ways: out.ways } : {}), ...(out.from ? { from: out.from } : {}), ...(out.idea ? { idea: true, by: out.by, seed: out.seed, ...(out.card ? {card:out.card} : {}) } : {}),
           links: out.links.map(({ folder, ...l }) => l), choices: out.choices.map(({ folder, ...c }) => c),
           ...(out.blocks?.length ? { blocks: cleanBlocks(out.blocks) } : {}), ...(out.forwarded ? { forwarded: out.forwarded } : {}) };
       }

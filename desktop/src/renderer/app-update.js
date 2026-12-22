@@ -13,7 +13,10 @@
 
   // the capsule says what happened while the settings are closed (isle.js)
   const say = message => window.Isle?.say(document.getElementById('isle'), message);
-  const toSettings = () => settingsBtn?.click();
+  const toSettings = () => {
+    if (document.getElementById('settings')?.hidden) settingsBtn?.click();
+    document.querySelector('#settings [data-to="more-step"]')?.click();
+  };
   let told = '';
 
   function render(view) {

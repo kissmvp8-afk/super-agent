@@ -62,3 +62,19 @@ test('the 总管 and the floors both speak first and act after, and a fork is th
   assert.deepEqual(d.choice.options.map(o => o.say), ['我选「收紧限幅」', '/rerun 换种子']);
   assert.equal(floorTalk.parseFloorOutput(out, []).reply, SAID);
 });
+
+test('an answer away from its project carries the rounds, not the request number', () => {
+  const s = ':::curve 刹车距离\n前馈 | @b1\n没跑过 | @b9\n手写 | 1 2\n:::\n去看 @b1';
+  assert.equal(parts.pinned(s, id => (id === 'b1' ? { points: [{ n: 1, v: .8 }, { n: 2, v: .5 }], goal: .4, unit: '米' } : null)),
+    ':::curve 刹车距离 goal=0.4 unit=米\n前馈 | 0.8 0.5\n手写 | 1 2\n:::\n去看 @b1');
+});
+test('the 小区总管 keeps its words and what grows out of them', () => {
+  const guide = require('../src/idea-guide');
+  const out = b => '<<<REPLY\n' + b + '\nREPLY>>>\n<<<IDEA_JSON\n{"kind":"chat"}\nIDEA_JSON>>>';
+  const m = guide.parse(out('来得及。\n:::bars 用时 unit=分\n甲 | 12\n乙 | 20\n:::'));
+  assert.equal(m.reply, '来得及。\n用时：甲 12；乙 20');
+  assert.match(m.body, /^来得及。\n:::bars/);
+  assert.deepEqual(guide.drawn(m, m.reply, '甲 12').guessed, [1]);
+  assert.deepEqual(guide.drawn(m, '改过的话', ''), {});
+  assert.equal(guide.parse(out('来得及。')).body, undefined);
+});

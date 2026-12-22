@@ -207,10 +207,20 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .stream .talk-break { justify-content: center; margin: 18px 0 4px; font-size: 14px; letter-spacing: 0; }
 .stream .talk-break::before, .stream .talk-break::after { display: none; }
 .doing-from { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-.doing-draft { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 18px; font-weight: 600; line-height: 1.5; margin-bottom: 8px; }
-.doing.drafting .doing-draft::after { content: ''; display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -0.15em;
-  background: var(--accent); opacity: .7; animation: draft-caret 1s steps(1) infinite; }
-@keyframes draft-caret { 50% { opacity: 0; } }
+.doing-draft { overflow-wrap: anywhere; font-size: 18px; font-weight: 600; line-height: 1.5; letter-spacing: -.015em; margin-bottom: 10px; }
+/* an answer that draws (answer-view.js, the same as on the computer): the card takes the whole width, its pictures are for a finger */
+.ai:has(.an-part), .doing:has(.an-part) { align-self: stretch; }
+.answer .an-part { font-size: 15px; font-weight: 500; letter-spacing: 0; }
+.answer .an-plot svg { width: 100%; height: auto; stroke-width: 1; stroke-linecap: butt; }
+.answer .an-plot svg :is(text, circle) { stroke: none; }
+.answer .an-plot svg .an-end { stroke: var(--card); }
+.answer > .an-li { padding-left: 20px; }
+.answer .an-ways { padding-left: 34px; }
+.answer .an-ways > svg { width: 34px; height: 100%; }
+.answer .an-root { stroke: none; }
+.answer .an-way { grid-template-columns: minmax(0, 1fr); padding: 11px 14px; background: color-mix(in srgb, var(--text) 5%, transparent); border-radius: 18px; margin-bottom: 6px; }
+.answer .an-way time { grid-column: 1; grid-row: auto; max-width: none; text-align: left; }
+.answer input[type="range"] { min-height: 32px; }
 .doing-row { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 15px; min-height: 24px; }
 .doing-dot { flex: none; width: 8px; height: 8px; margin: 0 3px; border-radius: 50%; background: var(--accent);
   animation: doing-breathe var(--motion-tide) var(--ease-flow) infinite; }
@@ -323,8 +333,8 @@ html.sheet-up, html.sheet-up body { background: #000; }
   clip-path: inset(100% 0 0 0); animation: tick-draw var(--motion-slow) var(--ease-out) forwards; }
 @keyframes tick-draw { to { clip-path: inset(0 0 0 0); } }
 
-.toast { position: fixed; left: 50%; top: calc(var(--safe-t) + 70px); z-index: 30; max-width: min(86vw, 520px); padding: 10px 18px; border-radius: var(--r-pill);
-  background: var(--glass-strong); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); color: var(--text); font-size: 15px; font-weight: 500; text-align: center; box-shadow: var(--shadow-3); opacity: 0; transform: translate(-50%, -10px) scale(.96); pointer-events: none;
+.toast { position: fixed; left: 50%; bottom: var(--toast-b, 170px); z-index: 30; max-width: min(86vw, 520px); padding: 10px 18px; border-radius: var(--r-pill);
+  background: var(--glass-strong); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); color: var(--text); font-size: 15px; font-weight: 500; text-align: center; box-shadow: var(--shadow-3); opacity: 0; transform: translate(-50%, 10px) scale(.96); pointer-events: none;
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-slow) var(--ease-spring); }
 

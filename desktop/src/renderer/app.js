@@ -9,7 +9,7 @@
   const ui = {
     home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
     handsWrap: $('hands-wrap'),
-    helpersButton: $('helpers-button'), settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), dots: $('helpers-dots'), helpers: $('helpers'), helpersClose: $('helpers-close'),
+    helpersButton: $('helpers-button'), settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), dots: $('helpers-dots'), helpers: $('helpers'), 
     connectHint: $('connect-hint'), connectNow: $('connect-now'), note: $('status-note'), messages: $('messages'), empty: $('empty'),
     composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
@@ -25,8 +25,8 @@
     criticPicker: $('critic-picker'), criticChange: $('critic-change'),
     outlineCritique: $('outline-critique'), outlineRevise: $('outline-revise'), outlineApprove: $('outline-approve'),
     working: $('working-chip'),
-    work: $('work'), workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'), tree: $('tree'),
-    detail: $('module-detail'), outlineToggle: $('outline-toggle'),
+    workClosing: $('work-closing'), workStatus: $('work-status'), workLog: $('work-log'), tree: $('tree'),
+    detail: $('module-detail'),
     techBox: $('tech-box'), techToggle: $('tech-toggle'), techBody: $('tech-body'),
     teamCard: $('team-card'), workTeam: $('work-team'), habitChat: $('habit-chat'), habitWork: $('habit-work'), teamRules: $('team-rules'),
     customStarters: $('custom-role-starters'), starterRoles: $('starter-roles'), customStep: $('custom-roles-step'), teamFlow: $('team-flow'), roleDetail: $('role-detail'), customActions: $('custom-role-actions'),
@@ -38,13 +38,13 @@
     sideBuilding: $('side-building'), buildingClose: $('building-close'), buildingExpand: $('building-expand'), buildingResizer: $('building-resizer'), buildingRail: $('building-rail'),
     floorNote: $('floor-note'), emptyQuick: $('empty-quick'),
     decisions: $('decisions'), officeSlot: $('office-slot'),
-    permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
+    permitsButton: $('permits-button'), permits: $('permits'), permitsError: $('permits-error'),
     permitsBody: $('permits-body'),
     delivery: $('delivery'), memoryLine: $('memory-line'),
     composerRefs: $('composer-refs'), refPicker: $('ref-picker'), refAdd: $('ref-add'),
     outlineRefs: $('outline-refs'), outlineFast: $('outline-fast'),
     shotModal: $('shot-modal'), shotTitle: $('shot-title'), shotImg: $('shot-img'), shotClose: $('shot-close'),
-    phoneButton: $('phone-button'), phone: $('phone'), phoneClose: $('phone-close'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
+    phoneButton: $('phone-button'), phone: $('phone'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
     phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
     projectOverview: $('project-overview'), projectHub: $('project-hub'), floorNav: $('floor-nav'), chatScroll: $('chat-scroll'), scrollBottom: $('scroll-bottom'),
@@ -84,7 +84,6 @@
   const reviewDrafts = new Map();   // reasons typed for several pending criteria of one version, kept across redraws until sent
   let selected = null;       // the module whose details are shown under the tree
   let userChose = false;     // the user clicked a module: stop following the work
-  let showFullOutline = false;
   let requestsById = new Map();
   let agentList = [];        // the AIs the user has connected, with their models (for labels and for changing who does a module)
   let editingWho = null;     // the module whose "由谁来做" is being changed
@@ -566,6 +565,9 @@
   // In a narrow window the projects panel would squeeze the page to a strip: there it slides over the page instead, only when
   // asked for, and goes away again when the user turns back to the page (a click beside it, Esc, or going to a project).
   const narrow = window.matchMedia('(max-width: 999px)');
+  // Between the two, three full columns would squeeze the chat: while something stands on its right, the projects panel folds to a
+  // spine (numerals and dots) and opens over the page under the pointer or the keyboard (motion.css .slim).
+  const middling = window.matchMedia('(min-width: 1000px) and (max-width: 1279px)');
   let leftOver = false;
   let buildingOver = false;
   let buildingPeek = false;
@@ -591,6 +593,7 @@
     const left = leftShown();
     glide(ui.sideLeft, left);
     ui.sideLeft.classList.toggle('over', narrow.matches);
+    ui.sideLeft.classList.toggle('slim', middling.matches && (stageOn || (buildingShown() && !buildingFloats())));
     ui.leftToggle.setAttribute('aria-expanded', String(left));
     if (ui.sideBuilding) {
       const building = buildingShown();
@@ -660,6 +663,7 @@
     if (changed) renderSides();
   };
   narrow.addEventListener('change', () => { leftOver = false; buildingOver = false; renderSides(); if (leftShown()) loadProjects(); });
+  middling.addEventListener('change', () => renderSides());
   document.querySelector('.shell > main').addEventListener('pointerdown', closeOver);
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
@@ -865,7 +869,29 @@
     }
   }
   let homeAsking = null;
-  api.onAssistantDoing?.(now => { homeDoing?.set(now); markHomeSeen(); });
+  api.onAssistantDoing?.(now => {
+    homeDoing?.set(now); markHomeSeen();
+    // what it is saying grows above the line, pictures and all (answer-view.js), and becomes the answer itself when it is done
+    if (!homeDoing || typeof now?.draft !== 'string' || !now.draft) return;
+    const li = homeDoingTurn(), V = window.AnswerView;
+    if (!V.get('home:drafting')) { const from = li.querySelector('.doing-from'); from.after(V.open('home:drafting', { grew: followHome }).el); }
+    V.get('home:drafting').write(now.draft);
+  });
+  function followHome() { if (nearChatBottom(helperUi.thread)) helperUi.thread.scrollTop = helperUi.thread.scrollHeight; }
+  const homeMet = new Set(talk.map(m => m.id));   // answers here before: drawn at once; one that just came whole is written out
+  function homeAnswer(m) {
+    const V = window.AnswerView, key = 'home:' + m.id, source = m.body || m.text;
+    const project = m.from && m.forwarded ? projectsCache.find(x => x.cityId === m.forwarded.project)?.folder || null : null;
+    const ctx = V.talk(m, { grew: followHome,
+      said: () => talk.slice(talk.indexOf(m) + 1).filter(x => x.role === 'me').map(x => x.text).concat(homeQueue ? homeQueue.waiting().map(e => e.item.text) : []),
+      say: text => homeQueue.push({ text, folder: project, files: null, at: Date.now(), said: true }),
+      draft: text => { helperUi.input.value = text; helperUi.input.dispatchEvent(new Event('input')); helperUi.input.focus(); } });
+    if (V.get('home:drafting') && !homeMet.has(m.id) && m === talk.at(-1)) V.rename('home:drafting', key);
+    const fresh = !homeMet.has(m.id) && !V.get(key);
+    homeMet.add(m.id);
+    if (fresh) V.open(key, ctx).write(source, true); else V.show(key, source, ctx);
+    return V.slot(key);
+  }
   const keepTalk = () => { talk = talk.slice(-30); try { localStorage.setItem('assistant.talk', JSON.stringify(talk)); } catch { /* not kept */ } };
   let resumedIdea = null, projectIdea = null;
   function openIdeas(scope, selected = null) {
@@ -985,10 +1011,10 @@
     show(helperUi.clear, (atHome || !state.project) && talk.length > 0);
     show(helperUi.hints, !on);
     if ($('repo-take')) show($('repo-take'), !on);
-    ui.home.classList.toggle('talking', on);
+    if (ui.home.classList.contains('talking') !== on) { ui.home.classList.toggle('talking', on); homeSky?.place(); }
     const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
-    helperUi.thread.replaceChildren(...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
-      ...(thinking && homeDoing ? [homeDoingTurn()] : []), ...queued.map(queuedTurn));
+    window.AnswerView.swap(helperUi.thread, [...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
+      ...(thinking && homeDoing ? [homeDoingTurn()] : []), ...queued.map(queuedTurn)]);
     // One scroll and one animation; an incoming reply leaves someone reading older messages in place.
     if (follow) helperUi.thread.scrollTo({ top: helperUi.thread.scrollHeight, behavior: window.TalkIn || reducedMotion() ? 'instant' : 'smooth' });
     else helperUi.thread.scrollTop = scrollTop;
@@ -1010,7 +1036,8 @@
       if (worked) li.append(worked);
       // 有图的时候先看图（2026-12-17 用户：「不要文字，我要图」）：只留第一句，其余收在「文字版」里
       const lines = String(m.text || '').split(/\n+/).filter(Boolean), pictured = m.blocks?.length > 0 && window.ReportBlocks && lines.length > 1;
-      li.append(el('div', 'assistant-words', pictured ? lines[0] : m.text));
+      if (pictured) li.append(el('div', 'assistant-words', lines[0]));
+      else { const words = el('div', 'assistant-words'); words.append(homeAnswer(m)); li.append(words); }
       if (pictured) {
         const more = el('button', 'assistant-textver', '文字版');
         more.type = 'button';
@@ -1067,7 +1094,7 @@
   // 插话（2026-12-05，用户）：小区总管还在想的时候接着说，话不丢：先排在思考行下面，答完上一句按顺序接着问（talk-queue.js）
   // var, not const: drawTalk may run before this line on start-up, and then there is simply nothing queued yet
   // files: what was dropped or picked with this sentence (chat-attachments.js) travels with it through the queue
-  var homeQueue = window.TalkQueue.make(({ text, folder, files, at }, id) => askHelperNow(text, folder, files, id, at), () => drawTalk());
+  var homeQueue = window.TalkQueue.make(({ text, folder, files, at, said }, id) => askHelperNow(text, folder, files, id, at, said), () => drawTalk());
   function askHelper(text, folder = null, files = null) {
     if (!text) return;
     homeQueue.push({ text, folder, files, at: Date.now() });
@@ -1089,12 +1116,13 @@
     li.append(row);
     return li;
   }
-  async function askHelperNow(text, folder = null, files = null, id = 'm' + crypto.randomUUID(), at = Date.now()) {
+  async function askHelperNow(text, folder = null, files = null, id = 'm' + crypto.randomUUID(), at = Date.now(), said = false) {
     const history = talk.map(m => ({ role: m.role, text: m.text, idea: Boolean(m.idea) }));
     homeAsking = null;
-    if (!folder) { homeAsking = id; talk.push({ role: 'me', id, at, text, seen: false, files: Array.isArray(files) ? files.map(f => f.name) : [] }); }
+    if (!folder || said) { homeAsking = id; talk.push({ role: 'me', id, at, text, seen: false, files: Array.isArray(files) ? files.map(f => f.name) : [] }); }
     thinking = true;
-    homeDoing = window.DoingLine.make({ label: '小区总管' });
+    window.AnswerView.drop('home:drafting');
+    homeDoing = window.DoingLine.make({ label: '小区总管', showDraft: false });
     keepTalk();
     drawTalk();
     try {
@@ -1102,7 +1130,7 @@
       const res = await api.askAssistant(text, folder, history,c && {id:c.id,version:c.version}, files);
       resumedIdea = null;
       markHomeSeen();
-      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
+      talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: res.reply, body: res.body || null, guessed: res.guessed || [], ways: res.ways || null, from: res.from || null, by: res.by || null, idea: Boolean(res.idea),
         card:res.card || null, seed: res.seed || null, links: res.links || [], choices: res.choices || [], asked: text, attachmentKey: res.attachmentKey || null,
         blocks: Array.isArray(res.blocks) ? res.blocks : [], forwarded: res.forwarded || null, work: homeDoing?.work?.() || null });
       if ((res.links || []).some(l => l.request)) refresh();
@@ -1171,7 +1199,7 @@
       helperUi.input.setSelectionRange(b.dataset.say.length, b.dataset.say.length);
     } else askHelper(b.textContent);
   });
-  helperUi.clear.addEventListener('click', () => { homeFiles.clear(); resumedIdea = null; talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
+  helperUi.clear.addEventListener('click', () => { homeFiles.clear(); resumedIdea = null; for (const m of talk) window.AnswerView.drop('home:' + m.id); talk = []; keepTalk(); drawTalk(); helperUi.input.focus(); });
   drawTalk();
   loadGithub().then(drawTalk);
 
@@ -1286,7 +1314,7 @@
     current = null;
     buildingPeek = false;
     window.MemoryPage.close();
-    closeOver();
+    closeOver(); room.close();
     renderMain();
     renderHeader();
     drawTalk();
@@ -1308,7 +1336,7 @@
     ui.pageTitle.textContent = 'Memory';
     ui.pageTitle.title = '';
   }
-  window.MemoryPage.mount({ api, root: $('memory-page'), opener: navMemory, colour: id => AI_COLOURS[id], onToggle: () => { renderMain(); markMemory(); } });
+  window.MemoryPage.mount({ api, root: $('memory-page'), opener: navMemory, colour: id => AI_COLOURS[id], onToggle: () => { if (window.MemoryPage.isOpen()) room.close(); renderMain(); markMemory(); } });
   document.addEventListener('click', event => {
     if (event.target.closest?.('#projects-list button, #attention-pop button, #palette button')) window.MemoryPage.close();
   }, true);
@@ -1337,7 +1365,7 @@
       atHome = false;
       current = null;
       buildingPeek = false;
-      closeOver();
+      closeOver(); room.close();
       await refresh();
       const found = request && requestsById.get(request);
       if (found) await openOutline(found);
@@ -1767,16 +1795,28 @@
   function setBoardMode(team) {
     showTeam = team;
     $('board-team').setAttribute('aria-pressed', String(team));
-    $('board-notes').setAttribute('aria-pressed', String(!team));
+    const look = stageBoard?.look || boardLook();
+    $('board-notes').setAttribute('aria-pressed', String(!team && look !== 'web'));
+    $('board-web').setAttribute('aria-pressed', String(!team && look === 'web'));
     $('board-slot').hidden = team;
     $('board-collaboration').hidden = !team;
-    $('board-hint').textContent = team ? '点任务查看步骤、分工和交接' : '拖空白处移动 · 滚轮缩放 · 拖卡片摆放';
+    $('board-hint').textContent = team ? '点任务查看步骤、分工和交接' : '';
     boardFull.classList.toggle('show-team', team);
     if (team) void loadTeam();
     else { teamView?.stop(); teamSeq++; }
   }
   $('board-team')?.addEventListener('click', () => setBoardMode(true));
-  $('board-notes')?.addEventListener('click', () => setBoardMode(false));
+  // 剖面 or 蛛网 (2026-12-22): two drawings of the same floors, the last one picked is kept
+  const boardLook = () => { try { return localStorage.getItem('board.look') === 'web' ? 'web' : 'tower'; } catch { return 'tower'; } };
+  function setBoardLook(look) {
+    try { localStorage.setItem('board.look', look); } catch { /* private mode */ }
+    const turned = showTeam && stageBoard?.look !== look;   // drawn while it could not be seen: fitted once it can (your own zoom stays)
+    stageBoard?.setLook(look);
+    setBoardMode(false);
+    if (turned) requestAnimationFrame(() => stageBoard?.fit());
+  }
+  $('board-notes')?.addEventListener('click', () => setBoardLook('tower'));
+  $('board-web')?.addEventListener('click', () => setBoardLook('web'));
   async function loadTeam() {
     const folder = state.project?.folder, seq = ++teamSeq;
     if (!folder || !showTeam) return;
@@ -1816,6 +1856,7 @@
     fabSet(false);
     const done = () => {
       boardFull.hidden = true;
+      stageBoard?.shut();
       // back into the side panel, if it still shows the 白板 (else it waits there until the 白板 tab draws it again)
       const host = stageMapNode;
       if (host && boardHome?.isConnected && boardHome.classList.contains('map-body')) { boardHome.replaceChildren(host); requestAnimationFrame(() => stageBoard?.fit()); }
@@ -1864,7 +1905,7 @@
         dock.append(b);
       }
       stageMapNode.append(dock);
-      stageBoard = window.Board.mount(stageMapNode, { mapOnly: true, withPins: true, web: true, onRequest: showRequest,
+      stageBoard = window.Board.mount(stageMapNode, { mapOnly: true, withPins: true, web: true, look: boardLook(), onRequest: showRequest,
         onZoom: z => { const b = $('board-zoom'); if (b) b.textContent = Math.round(z * 100) + '%'; },
         // a pinned card's 「在聊天里看」: the board (if over the window) closes and the chat scrolls to the message
         onOpen: item => {
@@ -3254,7 +3295,6 @@
     const shown = ringProviders().filter(p => liveQuota.has(p.id));
     show(ui.rings, shown.length > 0);
     ui.rings.replaceChildren(...shown.flatMap(p => ringsOf(p, liveQuota.get(p.id)).map(ringView)));
-    renderCrew();
   }
 
   // Read each connected AI's quota (the app keeps it 5 minutes; a failed read waits for "刷新额度"), then draw the rings.
@@ -3282,6 +3322,24 @@
     const li = event.target.closest && event.target.closest('.helper');
     if (li && !li.contains(event.relatedTarget)) li.querySelector('.helper-face')?.classList.remove('active');
   });
+  // How much of it is left, as a ring with the figure in it (the tightest window, the same reading as the rings by the input box).
+  // An AI whose quota cannot be read, or that is not connected yet, keeps an empty ring. Tapping it unfolds the card.
+  function helperDial(p) {
+    const q = p.ready ? liveQuota.get(p.id) : null, ok = q && q.status === 'ok' && q.windows.length;
+    const tight = ok ? tightest(q.windows) : null, left = ok ? 100 - tight.usedPercent : null;
+    const dial = el('button', 'helper-dial' + (ok ? levelOf(left) : ' off'));
+    dial.type = 'button';
+    dial.setAttribute('aria-label', p.name + (ok ? '，还剩 ' + left + '%（' + tight.label + '）' : '') + '，看详情');
+    const pic = ringSvg('svg', { viewBox: '0 0 104 104', 'aria-hidden': 'true' }), C = 2 * Math.PI * 46;
+    pic.append(ringSvg('circle', { cx: 52, cy: 52, r: 46, class: 'hd-track' }));
+    if (ok) pic.append(ringSvg('circle', { cx: 52, cy: 52, r: 46, class: 'hd-left', transform: 'rotate(-90 52 52)', 'stroke-dasharray': C.toFixed(1),
+      style: '--len:' + C.toFixed(1) + ';--to:' + (C * (1 - left / 100)).toFixed(1) }));
+    dial.append(pic);
+    if (ok) { const n = el('span', 'hd-num', String(left)); n.append(el('small', '', tight.label.split(' · ').pop() + ' 剩 %')); dial.append(n); }
+    dial.append(helperFace(p));
+    dial.addEventListener('click', () => { const d = dial.closest('.helper').querySelector('.helper-facts'); if (d) d.open = !d.open; });
+    return dial;
+  }
   function renderHelpers() {
     const list = chosen();
     show(ui.connectStep, list.length > 0);
@@ -3292,7 +3350,7 @@
       const s = statusOf(p);
       const li = el('li', 'helper' + (p.ready ? ' ready' : ''));
       li.dataset.id = p.id;
-      li.append(helperFace(p));
+      li.append(helperDial(p));
       const d = detected && detected.providers.find(x => x.id === p.id);
       if (d && d.version) { li.dataset.version = d.version; li.title = p.name + ' ' + d.version; }
       const blocked = Boolean(detected) && !detected.npm && p.needsNpm !== false;
@@ -3494,8 +3552,7 @@
       input.dataset.saved = String(v.limit);
     }
     renderSpendGauge(v);
-    $('budget-total').textContent = v.error || '本月已用约 ¥' + v.spent + (v.limit === null ? '' : ' / ¥' + v.limit)
-      + (v.reserved ? ' · 运行中最多还会用 ¥' + v.reserved : '') + (v.reached ? ' · 已到上限' : '');
+    $('budget-total').textContent = v.error || [v.reserved ? '运行中最多还会用 ¥' + v.reserved : '', v.reached ? '已到上限' : ''].filter(Boolean).join(' · ');
     $('budget-pending').replaceChildren(...v.pending.map(p => {
       const box = el('div', 'bill'); box.dataset.id = p.id;
       box.append(el('strong', '', p.label), el('p', '', '本次估算上限 ¥' + p.amount + '。' + p.words));
@@ -3509,60 +3566,25 @@
       return box;
     }));
   }
-  // (2026-12-13 控制室, 学 Bevel：数字旁边直接给一句建议) this month's spend as a half dial: the solid arc is spent, the dotted one is
-  // where it will be at the month's end at the pace so far; beside it, that pace in one plain sentence
-  const SVG_NS = 'http://www.w3.org/2000/svg';
+  // This month's spend: the number, a bar up to the cap with the part it will reach by the month's end at this pace drawn lighter
+  // behind it, and that pace in a few words.
   function renderSpendGauge(v) {
     const box = $('spend-gauge');
-    if (!box) return;
     if (!v || v.error || typeof v.spent !== 'number') { box.hidden = true; return; }
     box.hidden = false;
     const now = new Date(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), today = Math.max(1, now.getDate());
     const pace = v.spent / today * days;
     const cap = v.limit > 0 ? v.limit : Math.max(pace, v.spent, 1) * 1.25;
-    const share = x => Math.max(0, Math.min(1, x / cap));
-    const R = 62, L = Math.PI * R, arc = 'M13 80 A62 62 0 0 1 137 80';
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 150 92');
-    svg.setAttribute('aria-hidden', 'true');
-    const path = (cls, extra = {}) => { const n = document.createElementNS(SVG_NS, 'path'); n.setAttribute('d', arc); n.setAttribute('class', cls);
-      for (const [k, x] of Object.entries(extra)) n.setAttribute(k, x); return n; };
-    const spent = share(v.spent), later = share(pace);
-    svg.append(path('g-track'),
-      ...(later > spent + .01 ? [path('g-pace', { 'stroke-dasharray': '0 ' + (L * spent).toFixed(1) + ' ' + (L * (later - spent)).toFixed(1) + ' ' + L.toFixed(1) })] : []),
-      path('g-spent' + (v.reached ? ' over' : ''), { 'stroke-dasharray': L.toFixed(1), style: '--g-len:' + L.toFixed(1) + ';--g-to:' + (L * (1 - spent)).toFixed(1) }));
-    const dial = el('div', 'g-dial');
-    const num = el('div', 'g-num', '¥' + yuan(v.spent));
-    num.append(el('small', null, '这个月' + (v.limit === null ? ' · 不设上限' : ' · 上限 ¥' + v.limit)));
-    dial.append(svg, num);
-    const sentence = v.reached ? '已经到上限了，再花钱的活会一件件先问你。'
-      : today < 3 ? '月初刚开始，过几天再看走势。'
-      : '照这几天的速度，月底大约 ¥' + yuan(pace) + (v.limit > 0 ? (pace > v.limit ? '，会超过上限，到八成时我先提醒你。' : '，离上限还远。') : '。');
-    const say = el('div', 'g-say');
-    say.append(el('p', null, sentence), ...(v.reserved ? [el('p', 'muted', '正在跑的活最多还会用 ¥' + v.reserved + '。')] : []));
-    box.replaceChildren(dial, say);
-  }
-  // your AI crew (2026-12-13 控制室): each connected AI, the share it has left (tightest window), tap for the details
-  function renderCrew() {
-    const box = $('crew');
-    if (!box) return;
-    const shown = ringProviders().filter(p => liveQuota.has(p.id));
-    box.hidden = !shown.length;
-    if (!shown.length) { box.replaceChildren(); return; }
-    box.replaceChildren(el('div', 'crew-head', '你的 AI 班底'), ...shown.map(p => {
-      const q = liveQuota.get(p.id), name = p.name.replace(/（.*）$/, '');
-      const ok = q && q.status === 'ok' && q.windows.length;
-      const left = ok ? 100 - tightest(q.windows).usedPercent : null;
-      const b = el('button', 'mate' + (left !== null && left < 10 ? ' low' : left !== null && left < 30 ? ' mid' : ''));
-      b.type = 'button';
-      const bar = el('span', 'mate-bar');
-      const fill = el('i');
-      fill.style.width = (left ?? 0) + '%';
-      bar.append(fill);
-      b.append(el('b', 'mate-name', name), bar, el('small', null, ok ? '还剩 ' + left + '%' + '（' + tightest(q.windows).label + '）' : (q?.message || '暂时读不到额度')));
-      b.addEventListener('click', () => openHelpers());
-      return b;
-    }));
+    const share = x => (Math.max(0, Math.min(1, x / cap)) * 100).toFixed(1) + '%';
+    const over = v.reached || (v.limit > 0 && pace > v.limit);
+    const say = el('p', 'sg-say');
+    say.append(el('span', '', v.limit === null ? '不设上限' : '上限 ¥' + v.limit),
+      el('span', over ? 'over' : '', v.reached ? '到上限了，再花会先问你' : today < 3 ? '月初刚开始' : '照这样月底约 ¥' + yuan(pace)));
+    const bar = el('div', 'sg-bar' + (over ? ' over' : ''));
+    const later = el('i', 'sg-pace'), spent = el('i', 'sg-spent');
+    later.style.setProperty('--w', share(pace)); spent.style.setProperty('--w', share(v.spent));
+    bar.append(later, spent);
+    box.replaceChildren(el('strong', 'sg-num', '¥' + yuan(v.spent)), say, bar);
   }
   $('budget-form').addEventListener('submit', async e => {
     e.preventDefault();
@@ -3576,7 +3598,7 @@
     if (v.revised) loadProjects();
     else { district = {...district,patrolAt:v.at}; neighborhood.update(projectsCache,district); }
   });
-  api.onBudgetWarning(words => window.Isle.say($('isle'), { text: words, tone: 'coin', keep: true, onOpen: openSettings }));
+  api.onBudgetWarning(words => window.Isle.say($('isle'), { text: words, tone: 'coin', keep: true, onOpen: async () => { await openSettings(); room.go('cost-step'); } }));
   const budgetNeeds = v => JSON.stringify([v?.error,v?.reached,v?.pending]);
   let lastBudgetNotice;
   api.onBudgetChanged(v => {
@@ -3816,8 +3838,8 @@
     }
     if (bill.best) {
       const best = el('div', 'bill-row');
-      best.append(el('span', 'bill-label', '本周首轮过审率最高'), el('span', 'bill-value', bill.best.name),
-        el('span', 'bill-note', bill.best.modules + ' 个模块合计 ' + bill.best.firstPass + '%，包含不同难度'));
+      best.append(el('span', 'bill-label', '最稳'), el('span', 'bill-value', bill.best.name),
+        el('span', 'bill-note', bill.best.modules + ' 个模块，' + bill.best.firstPass + '% 一次过审'));
       rows.push(best);
     }
     const kinds = (state.usageKinds || []).filter(k => k.counted);
@@ -4358,10 +4380,7 @@
 
   function jumpToModule(idx) {
     if (!workState || !workState.modules[idx]) return;
-    selected = idx;
-    userChose = true;
-    renderWork();
-    requestAnimationFrame(() => ui.detail.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }));
+    pickModule(idx);
   }
 
   // Who told whom what (super_agent/local_work.py, work_messages): each message goes through the work ledger, which checks it, keeps
@@ -4841,23 +4860,22 @@
     renderRoles();
     renderCustomRoles();
   }
-  async function openHelpers() {
+  async function loadHelpers() {
     const seq = ++helpersOpenSeq;
     const discardDraft = providerEdits.size > 0;
     providerEdits.clear();
     renderDrawer(discardDraft);
-    glide(ui.helpers, true);
     loadingProviderChoices = api.state().then(fresh => {
-      if (seq === helpersOpenSeq && !ui.helpers.hidden) state = fresh;
+      if (seq === helpersOpenSeq && !ui.settings.hidden) state = fresh;
     });
-    const [, updateList] = await Promise.all([loadingProviderChoices, api.listUpdates(), afterMotion(ui.helpers, 360)]);
-    if (seq !== helpersOpenSeq || ui.helpers.hidden) return;
+    const [, updateList] = await Promise.all([loadingProviderChoices, api.listUpdates(), afterMotion(ui.settings, 360)]);
+    if (seq !== helpersOpenSeq || ui.settings.hidden) return;
     updating.clear();
     for (const u of updateList) updating.set(u.id, u);
     renderDrawer();
     if (chosen().length) {
       const found = await api.detectProviders();
-      if (seq !== helpersOpenSeq || ui.helpers.hidden) return;
+      if (seq !== helpersOpenSeq || ui.settings.hidden) return;
       const before = JSON.stringify(detected);
       detected = found;
       if (JSON.stringify(found) !== before) {
@@ -4867,6 +4885,11 @@
     }
   }
 
+
+  async function openHelpers() {
+    room.open('helpers');   // opening the page loads every part (openRoom); asked for again, this part is read afresh
+    await (roomLoading || loadHelpers());
+  }
 
   // ---- updating several AI programs at once (updates.js in the main process) -----------------------------------------------------
   // Each install or update runs on its own, three at a time; its row shows the step it is at, a bar, and how it ended. The raw output
@@ -4958,7 +4981,7 @@
       if (!redetecting) redetecting = api.detectProviders().then(found => { detected = found; }).finally(() => { redetecting = null; renderHelpers(); });
       return;
     }
-    if (!sameShape || ui.helpers.hidden) { if (!ui.helpers.hidden) renderHelpers(); return; }
+    if (!sameShape || ui.settings.hidden) { if (!ui.settings.hidden) renderHelpers(); return; }
     for (const u of list) patchTrack(u);
     renderUpdateAll(chosen());
   }
@@ -4982,7 +5005,7 @@
   api.onAiNotice(words => window.Isle.say($('isle'), { text: words, tone: 'swap', keep: true }));
   api.onProvidersBroken(async () => {
     state = await api.state();
-    if (!ui.helpers.hidden) { detected = await api.detectProviders(); renderHelpers(); }
+    if (!ui.settings.hidden) { detected = await api.detectProviders(); renderHelpers(); }
   });   // the app asked at start to put a broken AI program back
 
   // ---- terminal --------------------------------------------------------------------------------------------------------------
@@ -5076,54 +5099,57 @@
     renderAll();
   });
   ui.closeTerminal.addEventListener('click', closeTerminal);
-  ui.helpersButton.addEventListener('click', () => { closeOver(); openHelpers(); });
+  ui.helpersButton.addEventListener('click', () => loadHelpers());
   ui.connectNow.addEventListener('click', openHelpers);
-  ui.helpersClose.addEventListener('click', async () => {
-    helpersOpenSeq++;
-    glide(ui.helpers, false);
-    await Promise.all([closeTerminal(), afterMotion(ui.helpers, 220)]);
-    state = await api.state();
-    renderHeader();
-    refreshRings();
-  });
 
-  // ---- 设置: 派活和花钱, notes and papers, 高级 (2026-12-01: moved out of the AI 助手 drawer, where nobody looked for them) ------------
-  async function openSettings() {
-    glide(ui.settings, true);
+  // ---- 设置：一间控制室 (control-room.js): AI 助手, 派活和花钱, 授权, 手机, notes and the rest on one page over the main area -------
+  let roomLoading = null;   // what the page is reading as it opens; what comes on top of that waits for it
+  const room = window.ControlRoom.mount({
+    root: ui.settings, opener: ui.settingsButton, over: document.querySelector('.shell > main'),
+    onOpen() {
+      window.MemoryPage.close();
+      roomLoading = Promise.all([loadSettings(), loadHelpers(), loadPermits()]).finally(() => { roomLoading = null; });
+      room.whenSeen('phone', loadPhone);   // a code to scan is good for 5 minutes: it is made when it comes into view
+    },
+    async onClose() {
+      helpersOpenSeq++;
+      stopPhone();
+      await Promise.all([closeTerminal(), afterMotion(ui.settings, 220)]);
+      state = await api.state();
+      renderHeader();
+      refreshRings();
+    },
+  });
+  async function loadSettings() {
     if ($('papers-settings').open) papersDo('view');
     try { state = await api.state(); } catch {}
     renderCost();
     renderRoles();
   }
-  ui.settingsButton.addEventListener('click', () => { closeOver(); openSettings(); });
-  ui.settingsClose.addEventListener('click', () => glide(ui.settings, false));
-  for (const b of ui.settings.querySelectorAll('.settings-more button')) b.addEventListener('click', () => glide(ui.settings, false));
+  async function openSettings() {
+    room.open();
+    if (roomLoading) await roomLoading;
+  }
+  const openPermits = () => room.open('permits'), openPhone = () => room.open('phone');
+  ui.settingsButton.addEventListener('click', () => { closeOver(); if (room.isOpen) room.close(); else openSettings(); });
+  ui.settingsClose.addEventListener('click', () => room.close());
 
   // ---- 授权记录 & 用手机连接 (permits-drawer.js, phone-drawer.js) ---------------------------------------------------------------
-  const { openPermits } = window.createPermitsDrawer({
-    ui, api, el, button, glide, plainError,
+  const { loadPermits } = window.createPermitsDrawer({
+    ui, api, el, button, plainError,
     dayTime: ms => dayTime(ms),   // dayTime is defined further down: looked up when used, not here
     getRequest: id => requestsById.get(id),
-    closeOver, refreshHeader, showToast,
+    refreshHeader, showToast,
   });
 
-  const { openPhone } = window.createPhoneDrawer({
-    ui, api, glide, plainError, closeOver,
+  const { loadPhone, stopPhone } = window.createPhoneDrawer({
+    ui, api, plainError,
     onPhoneSync: async message => {
       if (current && message.request === current.id) await loadOutline();
       await refresh();
     },
   });
-  document.getElementById('browser-button').addEventListener('click', () => { closeOver(); window.superAgent.openBrowser(); });
-
-  // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view & palette).
-  // Esc inside the AI's own terminal stays with the terminal.
-  const scrim = $('scrim');
-  const openDrawer = () => [ui.helpers, ui.settings, ui.permits, ui.phone].find(d => !d.hidden);
-  const closerOf = d => (d === ui.helpers ? ui.helpersClose : d === ui.settings ? ui.settingsClose : d === ui.phone ? ui.phoneClose : ui.permitsClose);
-  const syncScrim = () => glide(scrim, Boolean(openDrawer()));
-  for (const d of [ui.helpers, ui.settings, ui.permits, ui.phone]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden'] });
-  scrim.addEventListener('click', () => { const d = openDrawer(); if (d) closerOf(d).click(); });
+  document.getElementById('browser-button').addEventListener('click', () => { room.close(); window.superAgent.openBrowser(); });
 
   // ---- Global Quick Switcher (Cmd/Ctrl + K, quick-palette.js) & keyboard shortcuts --------------------------------------------
   function buildPaletteItems() {
@@ -5214,8 +5240,7 @@
       if (ui.attentionPop && !ui.attentionPop.hidden) { closeAttention(); return; }
       if (ui.handsMenu && !ui.handsMenu.hidden) { closeHands(); return; }
       if (!code.view.hidden) { code.close.click(); return; }
-      const d = openDrawer();
-      if (d) { closerOf(d).click(); return; }
+      if (room.isOpen) { room.close(); return; }
       if (narrow.matches && (leftOver || buildingOver)) { closeOver(); return; }
       window.MemoryPage.close();
       return;
@@ -5224,7 +5249,7 @@
     if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleLeft(); return; }
     if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
       event.preventDefault();
-      if (ui.settings.hidden) openSettings(); else ui.settingsClose.click();
+      if (room.isOpen) room.close(); else openSettings();
       return;
     }
     if (event.altKey && !mod && current && workState && workState.modules.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -5276,7 +5301,6 @@
     userChose = false;
     boardPick = null;
     showAllOpinions = false;
-    showFullOutline = false;
     workLogBuffer = '';
     outlineLogBuffer = '';
     ui.outlineLog.hidden = true;
@@ -5285,10 +5309,13 @@
     ui.outlineRunningText.textContent = '正在读取规划状态';
     ui.workLog.textContent = '';
     ui.outlineRequest.textContent = item.text;
+    $('outline-title').textContent = requestTitle(item.text);
+    requestBook.reset();
+    ui.outline.classList.add('is-loading');
     ui.outlineError.textContent = '';
     ui.outlineLog.textContent = '';
     ui.outlineMeta.textContent = '正在读取大纲…';
-    for (const section of [ui.outlineEmpty, ui.outlineRunning, ui.outlineBody, ui.techBox, ui.outlineApproved, ui.work, ui.outlineBar]) {
+    for (const section of [ui.outlineEmpty, ui.outlineRunning, ui.outlineBody, ui.techBox, ui.outlineApproved, ui.workStatus, ui.outlineBar]) {
       show(section, false);
     }
     renderMain();
@@ -5309,11 +5336,12 @@
       outlineState = s;
       agentList = s.agents || [];
       workState = work;
+      $('request-book').hidden = false;
       renderOutline();
       return s;
     } catch (error) {
       if (current === item) {
-        if (!outlineState) ui.outlineMeta.textContent = '';
+        if (!outlineState) { ui.outlineMeta.textContent = ''; $('request-book').hidden = true; }
         ui.outlineError.textContent = plainError(error);
       }
     }
@@ -5373,7 +5401,7 @@
     }
     renderOutlineRefs((workState && workState.attachments) || s.attachments || []);
     ui.outlineMeta.textContent = latest
-      ? '大纲 · 第 ' + latest.version + ' 版 · ' + (latest.author === 'ai' ? '由 ' + nameOf(latest.provider) + ' 整理' : '你修改的') +
+      ? '第 ' + latest.version + ' 版 · ' + (latest.author === 'ai' ? '由 ' + nameOf(latest.provider) + ' 整理' : '你修改的') +
         (approved ? ' · 已确认' : ' · 你可以直接改任何一处')
       : '';
     renderOutlineReview(latest);
@@ -5388,12 +5416,10 @@
       : '请 ' + defaultCritics().map(id => nameOf(id).replace(/（.*）/, '')).join('、') + ' 挑毛病（可选）';
     renderCriticPicker();
     renderAdopted();
-    show(ui.work, Boolean(workState));
+    show(ui.workStatus, Boolean(workState));
     if (workState) renderWork(); else renderOffice();
-    const bodyVisible = !workState || showFullOutline;
-    show(ui.outlineBody, bodyVisible);
-    ui.outlineToggle.textContent = showFullOutline ? '收起大纲全文' : '查看确认的大纲全文';
-    const cards = latest && bodyVisible ? outlineCards(latest, approved, s.critiques || (s.critique ? [s.critique] : [])) : [];
+    show(ui.outlineBody, true);
+    const cards = latest ? outlineCards(latest, approved, s.critiques || (s.critique ? [s.critique] : [])) : [];
     // The cards rise in once per version; after that a change (adopting a suggestion, opening a card) redraws them in place, still.
     const shown = current.id + '|' + (latest ? latest.version : 0);
     ui.outlineBody.classList.toggle('settled', ui.outlineBody.dataset.shown === shown);
@@ -5405,6 +5431,7 @@
       again.addEventListener('click', () => act(() => api.continueWork(current.id)));
       ui.outlineApproved.append(' ', again);
     }
+    turnBook();
   }
 
   // Who does a module: shown on its card; "改" changes it (a new version of the outline, like any other change).
@@ -5537,7 +5564,7 @@
   function renderTech(latest) {
     const o = latest && latest.outline;
     const has = Boolean(o) && (o.technical || o.modules.some(m => m.tech));
-    show(ui.techBox, has && (!workState || showFullOutline));
+    show(ui.techBox, has);
     if (!has) return;
     show(ui.techBody, showTech);
     ui.techToggle.textContent = showTech ? '收起技术细节' : '查看技术细节（给 AI 看的，一般不用看）';
@@ -5603,37 +5630,90 @@
     }
   }
 
-  function activityBlock(w) {
-    if (!window.Activity) return null;
-    const feed = window.Activity.summary(w, { providerName: nameOf });
-    if (!feed.recent.length && !feed.running.length) return null;
-    const box = el('div', 'activity-box');
-    const head = el('div', 'activity-head');
-    head.append(el('span', null, '动态摘要'), el('span', null, feed.headline));
-    const list = el('ul', 'activity-list');
-    for (const r of feed.running.slice(0, 3)) {
-      const li = el('li', 'activity-row');
-      const mod = el('button', 'activity-mod', '「' + r.name + '」');
-      mod.type = 'button';
-      mod.addEventListener('click', () => jumpToModule(r.module));
-      li.append(el('span', 'activity-badge live', '进行中'), mod, el('span', 'activity-summary', r.who + ' 正在' + (r.kind === 'review' ? '检查' : '写')));
-      if (r.elapsed) li.append(el('span', 'activity-meta', r.elapsed));
-      list.append(li);
-    }
-    for (const st of feed.recent.slice(0, 3)) {
-      const li = el('li', 'activity-row');
-      const mod = el('button', 'activity-mod', '「' + st.name + '」');
-      mod.type = 'button';
-      mod.addEventListener('click', () => jumpToModule(st.module));
-      const badgeCls = st.outcome === 'ok' ? 'ok' : st.outcome === 'changes' ? 'changes' : st.outcome === 'failed' ? 'failed' : '';
-      const meta = [st.who, st.fileCount ? '改了 ' + st.fileCount + ' 个文件' : '', st.duration].filter(Boolean).join(' · ');
-      li.append(el('span', 'activity-badge ' + badgeCls, st.badge), mod);
-      if (st.summary) li.append(el('span', 'activity-summary', st.summary));
-      if (meta) li.append(el('span', 'activity-meta', meta));
-      list.append(li);
-    }
-    box.append(head, list);
-    return box;
+  // ---- 折页: the request as a folding book (fold-book.js) ------------------------------------------------------------------------
+  // The first sentence of what was asked names the page; the whole of it is on the 需求 leaf.
+  function requestTitle(text) {
+    const line = String(text || '').split('\n').map(x => x.trim()).find(Boolean) || '';
+    const first = line.split(/[。！？!?；;]/)[0];
+    return first.length > 34 ? first.slice(0, 33) + '…' : first;
+  }
+  const requestBook = window.FoldBook.mount($('request-book'), { onTurn: key => { if (key === 'done' || key === 'check' || key === 'work') placeStatus(); } });
+  const bookSeals = new Map();   // request|seal -> is it on the paper; only one that comes while you watch is pressed in front of you
+  function placeSeal(key, kind, on) {
+    const id = current.id + '|' + kind, before = bookSeals.get(id), fresh = on && before === false;
+    bookSeals.set(id, on);
+    const slot = requestBook.page(key).querySelector('.leaf-stamp'), stands = Boolean(slot.firstChild);
+    if (on !== stands || slot.dataset.request !== current.id) { slot.dataset.request = current.id; slot.replaceChildren(...(on ? [window.Seal.make(kind, { pressed: fresh })] : [])); }
+    return fresh;
+  }
+  // which leaf the work itself is on
+  function naturalLeaf(w) {
+    if (!w) return 'plan';
+    if (w.applied || w.finished) return 'done';
+    if (w.modules.some(m => m.state === 'accepting' || m.state === 'failed')) return 'check';
+    if (w.modules.every(m => m.done) && (w.decisions || []).some(c => c.going)) return 'check';
+    return 'work';
+  }
+  // what is going on and its one button stand on the leaf the work is on
+  function placeStatus() {
+    if (!workState) return;
+    const w = workState, page = requestBook.page(naturalLeaf(w)), head = page.querySelector('.leaf-head');
+    // delivered with nothing left to decide: opening it comes first, where it went is the small print at the end
+    const last = w.applied && w.github?.pr?.state !== 'open';
+    if (last ? page.lastElementChild !== ui.workStatus : head.nextElementSibling !== ui.workStatus) { if (last) page.append(ui.workStatus); else head.after(ui.workStatus); }
+  }
+  function turnBook() {
+    const s = outlineState, w = workState, latest = s && s.latest;
+    if (!current || !s) return;
+    placeStatus();
+    const outline = latest && latest.outline, approved = Boolean(s.approval);
+    const waits = w ? w.modules.filter(m => m.state === 'accepting' || m.state === 'failed').length + (w.decisions || []).filter(c => c.going).length : 0;
+    const passed = Boolean(w) && !waits && w.modules.length > 0 && w.modules.every(m => m.done);
+    const signed = placeSeal('plan', 'nuo', approved), checked = placeSeal('check', 'yan', passed), built = placeSeal('done', 'cheng', Boolean(w && w.applied));
+    requestBook.set('ask', { words: '' });
+    requestBook.set('plan', { seal: approved ? 'nuo' : null, words: outline ? outline.modules.length + ' 块' : s.running ? '在想' : '', ask: Boolean(latest) && !approved && !s.running });
+    requestBook.set('work', { off: !w, beads: w ? w.modules.map(moduleKind) : null, words: w ? w.modules.filter(m => m.done).length + ' / ' + w.modules.length : '' });
+    requestBook.set('check', { off: !w || (!waits && !passed), seal: passed ? 'yan' : null, words: waits ? waits + ' 件' : '', ask: waits > 0 });
+    requestBook.set('done', { off: !w || !(w.applied || w.finished), seal: w && w.applied ? 'cheng' : null, ask: Boolean(w && w.finished && !w.applied) });
+    const first = !requestBook.open || ui.outline.classList.contains('is-loading');
+    requestBook.natural(naturalLeaf(w), { pause: !first && (signed || checked || built) ? 1300 : 0 });
+    if (first) requestAnimationFrame(() => requestAnimationFrame(() => ui.outline.classList.remove('is-loading')));
+    const crew = [...new Set((w ? w.modules : (outline && outline.modules) || []).flatMap(m => (m.dispatch ? [m.dispatch.write?.provider, m.dispatch.review?.provider] : [])).filter(Boolean))];
+    $('outline-faces').replaceChildren(...crew.slice(0, 5).map(aiFace));
+  }
+  const FACE_NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini', gemini: 'Gemini', deepseek: 'DeepSeek', kimi: 'Kimi', grok: 'Grok', glm: 'GLM', minimax: 'MiniMax' };
+  const aiFace = provider => window.StepFlow.runBadge({ ai: FACE_NAMES[provider] || provider }, { small: true }).querySelector('.sf-face');
+  const workLanes = window.WorkLanes.mount($('work-lanes'), { face: aiFace, onPick: index => pickModule(selected === index ? null : index) });
+  // a module picked on a lane, in the office or in a list: its details open right under its lane, or, when it waits for you, on 验收
+  function pickModule(index) {
+    selected = index;
+    userChose = true;
+    renderWork();
+    if (index === null) return;
+    const m = workState.modules[index];
+    const waits = m.state === 'accepting' || m.state === 'failed';
+    requestBook.turn(waits ? 'check' : 'work', { user: true });
+    requestAnimationFrame(() => (waits ? ui.detail : workLanes.row(index))?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' }));
+  }
+  let officeOn = false;
+  try { officeOn = localStorage.getItem('office.on') === '1'; } catch { /* private mode */ }
+  $('office-toggle').addEventListener('click', () => {
+    officeOn = !officeOn;
+    try { localStorage.setItem('office.on', officeOn ? '1' : '0'); } catch { /* private mode */ }
+    renderOffice();
+  });
+  // 成品: what it looks like, from the trial run's own screenshot
+  function renderDoneShot(w) {
+    const box = $('done-shot'), arts = Object.entries(w.artifacts || {}).filter(([, a]) => a && a.desktop && !a.blank);
+    const src = (w.applied || w.finished) && arts.length ? arts.at(-1)[1].desktop : null;
+    show(box, Boolean(src));
+    if (!src || box.dataset.src === src) return;
+    box.dataset.src = src;
+    const b = el('button', 'done-shot-open'), img = el('img');
+    b.type = 'button'; b.title = '点开放大'; img.src = src; img.alt = '做好的样子';
+    b.append(img);
+    b.addEventListener('click', () => openShot(src, '做好的样子'));
+    box.replaceChildren(b);
   }
 
   function renderWork() {
@@ -5647,10 +5727,7 @@
     let main = null;
     const runs = w.runs || (w.running ? [w.running] : []);
     if (w.live) {
-      const runWords = r => '模块 ' + (r.module + 1) + '「' + w.modules[r.module].name + '」' + (r.kind === 'write' ? '写代码' : '检查') + '（' +
-        nameOf(r.provider) + ' · ' + modelLabel(r.provider, r.model) + '）';
-      const goal = el('div', 'goal', w.live.stopping ? '正在做的这几步做完就停下……'
-        : runs.length > 1 ? '正在同时做 ' + runs.length + ' 个模块：' : runs.length ? '正在做' + runWords(runs[0]) : '正在准备……');
+      const goal = el('div', 'goal', w.live.stopping ? '正在做的这几步做完就停下……' : runs.length ? '正在做' : '正在准备……');
       const earliest = runs.map(r => r.started_at).filter(t => typeof t === 'number').sort((a, b) => a - b)[0];
       if (typeof earliest === 'number' && window.Activity) {
         const pill = el('span', 'elapsed-pill', '已用 ' + window.Activity.elapsedWords(Math.max(0, Date.now() / 1000 - earliest)));
@@ -5658,13 +5735,6 @@
         goal.append(pill);
       }
       status.push(goal);
-      if (runs.length > 1) {
-        const list = el('ul', 'work-runs');
-        for (const r of runs) list.append(el('li', null, runWords(r)));
-        status.push(list);
-      }
-      const waits = w.modules.filter(m => !m.done && !m.working && m.waiting_for && m.waiting_for.length);
-      for (const m of waits.slice(0, 3)) status.push(el('div', 'note', '模块 ' + (m.index + 1) + '「' + m.name + '」等「' + m.waiting_for.join('」「') + '」做完后自动接着做。'));
       if (!w.live.stopping) main = button('停下', 'secondary', () => act(() => api.stopWork(current.id)));
     } else if (w.github && (w.finished || w.applied) && githubStatus(w, status)) {
       main = githubMain(w);
@@ -5697,7 +5767,7 @@
       const going = (w.decisions || []).filter(c => c.going);
       const confirm = !waiting && !blocked && going.length && w.modules.every(m => m.done);
       const ended = w.grant.ended === 'expired' ? '2 小时到了，已停下。' : w.grant.ended ? '已停下。' : '';
-      status.push(el('div', 'goal', waiting ? '模块 ' + (waiting.index + 1) + '「' + waiting.name + '」等你验收，请在下面验收。'
+      status.push(el('div', 'goal', waiting ? '模块 ' + (waiting.index + 1) + '「' + waiting.name + '」等你验收。'
         : blocked ? '模块 ' + (blocked.index + 1) + '「' + blocked.name + '」需要你看一下。'
           : confirm ? '都做完了。有 ' + going.length + ' 个决定是按推荐先做的，确认后就能放进项目。'
             : ended + '已完成 ' + done + ' / ' + w.modules.length + ' 个模块。'));
@@ -5706,6 +5776,12 @@
     }
     const row = el('div', 'status-row');
     const words = el('div', 'status-words');
+    if (naturalLeaf(w) === 'work') {
+      const percent = el('div', 'work-percent', (w.modules.length ? Math.round(done * 100 / w.modules.length) : 0) + '%');
+      percent.setAttribute('role', 'progressbar'); percent.setAttribute('aria-label', '进度');
+      percent.setAttribute('aria-valuemin', '0'); percent.setAttribute('aria-valuemax', String(w.modules.length)); percent.setAttribute('aria-valuenow', String(done));
+      row.append(percent);
+    }
     words.append(...status);
     row.append(words);
     if (main) row.append(main);
@@ -5714,15 +5790,16 @@
       if (!ui.workLog.hidden) flushWorkLog();
       renderWork();
     }));
-    const feed = !w.applied ? activityBlock(w) : null;
-    const progressNote = el('div', 'note', '进度 ' + done + ' / ' + w.modules.length + scopeWords(w) +
-      (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '') + ' · 点下面的房间看每个模块');
+    const scope = scopeWords(w) + (w.others ? ' · 另外还有 ' + w.others + ' 条需求在同时做' : '');
+    const progressNote = el('div', 'note work-scope', scope.replace(/^ · /, ''));
     if (w.defer_person && !w.finished) {
       const pill = el('span', 'defer-pill');
       pill.append(document.createTextNode('省心托管中 · 途中免打断 '), link('改为逐项验收', () => act(() => api.setDeferPerson(current.id, false, false))));
       progressNote.append(pill);
     }
-    ui.workStatus.replaceChildren(progressBar(w), row, progressNote, ...(feed ? [feed] : []));
+    ui.workStatus.replaceChildren(row, ...(progressNote.childNodes.length && progressNote.textContent ? [progressNote] : []));
+    workLanes.update(current.id, w, { selected, elapsed: run => (run && typeof run.started_at === 'number' && window.Activity ? window.Activity.elapsedWords(Math.max(0, Date.now() / 1000 - run.started_at)) : '') });
+    renderDoneShot(w);
     syncElapsedTimer();
     renderAttention();
     renderDelivery(w);
@@ -5730,6 +5807,7 @@
     renderWorkTeam();
     renderOffice();
     renderDetail();
+    turnBook();
   }
 
   // A project on GitHub: the finished work goes up as a pull request by itself; 「合并」 is the one step that is the user's.
@@ -5822,79 +5900,109 @@
     return '';
   }
 
-  // The big progress bar: one segment per module, coloured like the tree (green done, blinking yellow being worked on).
-  function progressBar(w) {
-    const done = w.modules.filter(m => m.done).length;
-    const percent = w.modules.length ? Math.round(done * 100 / w.modules.length) : 0;
-    const box = el('div', 'big-progress');
-    const head = el('div', 'big-progress-head');
-    head.append(el('span', 'big-progress-percent', percent + '%'), el('span', 'note', '已完成 ' + done + ' / ' + w.modules.length + ' 个模块'));
-    const bar = el('div', 'big-progress-bar');
-    bar.setAttribute('role', 'progressbar');
-    bar.setAttribute('aria-valuemin', '0');
-    bar.setAttribute('aria-valuemax', String(w.modules.length));
-    bar.setAttribute('aria-valuenow', String(done));
-    bar.setAttribute('aria-label', '进度');
-    for (const m of w.modules) {
-      const seg = el('span', 'seg ' + moduleKind(m));
-      seg.title = '模块 ' + (m.index + 1) + '：' + m.name + '（' + (m.working ? '正在做' : m.plain) + '）';
-      bar.append(seg);
-    }
-    box.append(head, bar);
-    return box;
-  }
-
   // 决定卡片 that went on as recommended (docs/desktop-decision-cards.md): the work did not stop for them; each option says what
   // happens, the recommended one is marked, and any other option first asks one sentence of why. What is typed stays across redraws.
+  // One at a time, like turning over a hand of cards: the picture of it on the left, the question and its ways out on the right; answered,
+  // it is stamped 检讫 and the next one slides in. The pips above go back and forth.
   const cardDrafts = new Map();
-  function goingCard(c) {
+  let cardAt = 0, cardStamped = null;
+  function goingCard(c, at, all) {
     const request = current.id, key = request + '|' + c.number;
-    const box = el('div', 'decision-card going');
-    box.append(el('div', 'tag', '已按推荐先做了 · 还没放进项目，可以改'), el('div', 'question', c.question), el('div', 'evidence', c.why));
+    const box = el('div', 'decision-card going check-card');
+    const art = workState.artifacts && workState.artifacts[String(c.module)];
+    if (art && !art.blank && (art.desktop || art.mobile)) {
+      const src = art.desktop || art.mobile, shot = el('button', 'check-shot'), img = el('img');
+      shot.type = 'button'; shot.title = '点开放大'; img.src = src; img.alt = '「' + (workState.modules[c.module]?.name || '') + '」的样子';
+      shot.append(img); shot.addEventListener('click', () => openShot(src, img.alt)); box.append(shot);
+      box.classList.add('has-shot');
+    }
+    const side = el('div', 'check-side');
+    if (all > 1) {
+      const pips = el('div', 'check-pips');
+      for (let i = 0; i < all; i++) {
+        const pip = el('button', 'check-pip' + (i === at ? ' on' : ''));
+        pip.type = 'button'; pip.setAttribute('aria-label', '第 ' + (i + 1) + ' 件，共 ' + all + ' 件'); if (i === at) pip.setAttribute('aria-current', 'true');
+        pip.addEventListener('click', () => { cardAt = i; renderDecisions(); });
+        pips.append(pip);
+      }
+      side.append(pips);
+    }
+    side.append(el('div', 'question', c.question), el('div', 'evidence', c.why));
+    const answer = async (choice, text, row) => {
+      await api.answerDecision(request, c.number, choice, text);
+      cardDrafts.delete(key);
+      row.classList.add('is-chosen');
+      if (choice === 0 && !reducedMotion() && current?.id === request && box.isConnected) {
+        const mark = window.Seal.make('yan', { pressed: true });
+        mark.classList.add('check-mark'); box.append(mark);
+        cardStamped = key;   // a redraw while the seal is still wet waits for it
+        await new Promise(done => setTimeout(done, 1050));
+        cardStamped = null;
+      }
+    };
     const draft = cardDrafts.get(key);
     c.options.forEach((o, i) => {
-      const row = el('div', 'decision-option' + (i === c.recommended ? ' recommended' : ''));
-      const pick = button(o.label + (i === c.recommended ? '（推荐）' : ''), i === c.recommended ? 'primary small' : 'secondary small', () => {
-        if (i === 0) return act(() => api.answerDecision(request, c.number, 0, null));
+      const best = i === c.recommended, row = el('div', 'check-option' + (best ? ' recommended' : ''));
+      const pick = el('button', 'check-pick');
+      pick.type = 'button';
+      const name = el('b', null, o.label);
+      if (best) name.append(el('i', null, '推荐'));
+      pick.append(name, el('span', 'consequence', o.consequence));
+      pick.addEventListener('click', () => {
+        if (i === 0) return act(() => answer(0, null, row));
         const text = (cardDrafts.get(key)?.text || '').trim();
-        if (cardDrafts.get(key)?.choice !== i || !text) { cardDrafts.set(key, { choice: i, text: cardDrafts.get(key)?.text || '' }); return renderDecisions(); }
-        act(async () => { await api.answerDecision(request, c.number, i, text); cardDrafts.delete(key); });
+        if (cardDrafts.get(key)?.choice !== i || !text) { cardDrafts.set(key, { choice: i, text: cardDrafts.get(key)?.text || '' }); renderDecisions(); ui.decisions.querySelector('.check-why input')?.focus(); return; }
+        act(() => answer(i, text, row));
       });
-      row.append(pick, el('span', 'consequence', o.consequence));
+      row.append(pick);
       if (draft && draft.choice === i) {
-        const why = document.createElement('input');
-        why.placeholder = '哪里不行？说一句就好，再点一次按钮就退回';
+        const line = el('div', 'check-why'), why = document.createElement('input');
+        why.placeholder = '哪里不行？说一句就好';
         why.maxLength = 500;
         why.value = draft.text;
         why.dataset.draftKey = 'card:' + key;
         why.setAttribute('aria-label', '哪里不行');
-        why.addEventListener('input', () => { draft.text = why.value; });
-        row.append(why);
+        const send = button('退回去改', 'primary small', () => pick.click(), !draft.text.trim());
+        why.addEventListener('input', () => { draft.text = why.value; send.disabled = !why.value.trim(); });
+        why.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) send.click(); });
+        line.append(why, send);
+        row.append(line);
       }
-      box.append(row);
+      side.append(row);
     });
+    box.append(side);
     return box;
   }
 
-  // What waits for the user, besides the module shown below: each one a big button that opens it.
+  // What waits for the user, besides the module shown below: the cards one at a time, then each module that waits as one line.
   function renderDecisions() {
+    if (cardStamped) return;
     const waiting = workState.modules.filter(m => (m.state === 'accepting' || m.state === 'failed') && m.index !== selected);
     const allAccepting = workState.modules.filter(m => m.state === 'accepting');
     const going = (workState.decisions || []).filter(c => c.going);
     show(ui.decisions, waiting.length > 0 || going.length > 0);
     if (!waiting.length && !going.length) { ui.decisions.replaceChildren(); return; }
+    cardAt = Math.max(0, Math.min(cardAt, going.length - 1));
     const head = el('div', 'decisions-head');
-    head.append(el('div', 'tag', waiting.length ? '还有 ' + waiting.length + ' 处等你决定' : going.length + ' 个决定按推荐先做了，等你确认'));
-    if (going.length >= 2) head.append(button('都按推荐（' + going.length + ' 个）', 'secondary small', () => act(() => api.answerRecommended(current.id))));
+    head.append(el('div', 'note', going.length ? '先按推荐做下去了，还没放进项目，随时可以改' : '还有 ' + waiting.length + ' 处等你决定'));
+    const all = !waiting.length && !allAccepting.length && workState.modules.every(m => m.done);   // then the page's own button says it
+    if (going.length >= 2 && !all) head.append(button('都按推荐（' + going.length + ' 个）', 'secondary small', () => act(() => api.answerRecommended(current.id))));
     if (allAccepting.length >= 2) {
       head.append(button('全部待验收一键通过（' + allAccepting.length + ' 个模块）', 'primary small', () => act(() => api.decideAll(current.id, null))));
     }
-    ui.decisions.replaceChildren(head, ...going.map(goingCard), ...waiting.map(m => {
+    const shown = going.length ? current.id + '|' + going[cardAt].number : '';
+    const card = going.length ? goingCard(going[cardAt], cardAt, going.length) : null;
+    if (card && ui.decisions.dataset.card !== shown) card.classList.add('is-in');   // a new card slides in; the same one redrawn stays put
+    ui.decisions.dataset.card = shown;
+    const typing = document.activeElement?.closest?.('.check-why') ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+    ui.decisions.replaceChildren(...(all ? [] : [head]), ...(card ? [card] : []), ...waiting.map(m => {
       const b = el('button', 'decision-link ' + m.state);
       b.append(el('span', 'name', '模块 ' + (m.index + 1) + '「' + m.name + '」'), el('span', 'what', m.state === 'accepting' ? '等你验收' : '需要你看一下'));
-      b.addEventListener('click', () => { selected = m.index; userChose = true; renderWork(); });
+      b.addEventListener('click', () => pickModule(m.index));
       return b;
     }));
+    const why = typing && ui.decisions.querySelector('.check-why input');
+    if (why) { why.focus({ preventScroll: true }); why.setSelectionRange(...typing); }
   }
 
   // ---- the right panel: the progress tree, with the AIs at work drawn as birds on the module they work on ----------------------
@@ -5969,13 +6077,15 @@
     const w = current ? workState : null;
     const planningNow = Boolean(current && s && s.running && !w && (s.progress?.kind !== 'critique' && (s.progress || /规划|整理|细化/.test(ui.outlineRunningText.textContent))));
     const place = w && w.modules && w.modules.length ? ui.officeSlot : planningNow ? ui.outlineRunning : null;
-    show(ui.officeSlot, place === ui.officeSlot);
-    if (!place || !window.Building) { officeHost.remove(); return; }
+    const toggle = $('office-toggle');
+    toggle.setAttribute('aria-pressed', String(officeOn));
+    toggle.textContent = officeOn ? '收起办公室' : '看办公室';
+    show(ui.officeSlot, place === ui.officeSlot && officeOn);
+    if (!place || (place === ui.officeSlot && !officeOn) || !window.Building) { officeHost.remove(); return; }
     if (!building) {
       building = window.Building.mount(officeHost, {
         picture: mascotPicture,
-        onRoom: index => { selected = selected === index ? null : index; userChose = true; if (workState) renderWork();
-          if (selected !== null) requestAnimationFrame(() => ui.detail.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' })); },
+        onRoom: index => { if (workState) pickModule(selected === index ? null : index); },
         info: officeInfo,
       });
     }
@@ -6088,6 +6198,8 @@
         start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
     const deciding = m.state === 'accepting' || m.state === 'failed';
     ui.detail.classList.toggle('decision', deciding);
+    const lane = workLanes.row(m.index);
+    if (deciding ? ui.detail.previousElementSibling !== ui.decisions : lane && ui.detail.previousElementSibling !== lane) (deciding ? ui.decisions : lane).after(ui.detail);
     const parts = [];
     if (deciding) parts.push(el('div', 'decision-banner', m.state === 'accepting' ? '需要你决定：验收这个模块' : '需要你决定：这个模块没做成'));
     const asked = m.state === 'accepting' && (workState.decisions || []).find(c => c.module === m.index && c.status === 'waiting');
@@ -6336,7 +6448,7 @@
 
   async function openGithub(thenRefresh = false) {
     if (thenRefresh) githubLoginWatch = true;
-    glide(ui.helpers, true);
+    room.open('helpers');
     await openTerminal({ id: 'github', name: 'GitHub', method: 'login' }, 'connect');
     ui.tip.textContent = '在下面的窗口里按提示登录 GitHub（会打开浏览器）。登录好了关掉这个窗口就行。';
     show(ui.done, false);
@@ -6590,7 +6702,6 @@
     drainWorkSync();
   });
   api.onWorkClosing(() => show(ui.workClosing, true));
-  ui.outlineToggle.addEventListener('click', () => { showFullOutline = !showFullOutline; renderOutline(); });
   // the figure in the capsule opens the island: every project and where it stands
   for (const b of isleOpeners) b?.addEventListener('click', event => toggleIsle(event, b));
 
@@ -7554,8 +7665,8 @@
     const goal = w.goal || current.text;
     const sum = window.Friendly.delivery(w.applied_files, w.modules);
     const lastTweak = (w.tweaks || []).filter(t => t.applied).slice(-1)[0];
-    const parts = [el('h3', null, lastTweak && lastTweak.applied > (Date.now() / 1000) - 3600 ? '改好了，可以用了' : '做好了，可以用了'),
-      el('div', 'delivery-goal', goal)];
+    const parts = [el('h3', null, lastTweak && lastTweak.applied > (Date.now() / 1000) - 3600 ? '改好了，可以用了' : '做好了，可以用了')];
+    if (requestTitle(goal) !== requestTitle(current.text)) parts.push(el('div', 'delivery-goal', goal));
     parts.push(openRow(w, sum));
     parts.push(tweakBox(w));
     const backups = w.backups || [];

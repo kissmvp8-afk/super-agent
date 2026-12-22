@@ -18,9 +18,9 @@ body { background: transparent; color: var(--text); font-family: var(--font-sans
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent; }
 
                                                             
-.brand, .drawer-head h2, .goal, .card h3, .detail h3, .step h3, .side-head h2 { font-family: var(--font-sans); }
+.brand, .goal, .card h3, .detail h3, .step h3, .side-head h2 { font-family: var(--font-sans); }
 h2, h3 { letter-spacing: .2px; }
-.drawer-head h2, .side-head h2 { font-size: var(--fs-l); font-weight: 600; }
+.side-head h2 { font-size: var(--fs-l); font-weight: 600; }
 .step h3, .card h3, .permits-body h3 { font-size: var(--fs-m); font-weight: 600; }
 .note, .muted, .card .tag { color: var(--muted); }
 
@@ -62,7 +62,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
                                
 .key-row input, .form input, .form textarea, .form select, .role select, .team-head select, .role-form select, .role-form textarea, .team-box textarea, .model-pick select, .model-pick input, .decide input, .extra-pick select, .outline-bar textarea {
   border-radius: var(--r-s); border-color: var(--line); background: color-mix(in srgb, var(--panel) 80%, transparent); }
-input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 /* every other text box and drop-down gets the same soft well (2026-12-01: settings, the research roadmap and other places still showed the
    system's own grey controls). :where() keeps this at zero weight, so any rule written for a particular box still wins. */
 :where(select, input[type="text"], input[type="number"], input[type="url"], input[type="password"], input:not([type])) {
@@ -148,7 +147,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 /* ---- cards, everywhere: clear glass, a soft edge of light ---- */
 .card { background: var(--glass-strong); border: 1px solid var(--line); border-radius: var(--r-l);
   padding: 14px 18px; box-shadow: var(--shadow-1); }
-.work-status { padding: 18px 22px; }
 .approved { border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
 .running::after { height: 2px; background: linear-gradient(90deg, transparent, var(--accent), var(--accent-2), transparent) no-repeat;
   background-size: 260px 2px; opacity: .8; }
@@ -158,15 +156,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .warning { background: color-mix(in srgb, var(--wait) 12%, var(--glass-strong)); color: color-mix(in srgb, var(--wait) 80%, var(--text)); border-radius: var(--r-s); }
 
 /* ---- the big progress bar: fills smoothly; the part being worked on breathes slowly ---- */
-.big-progress-percent { font-family: var(--font-sans); font-size: var(--fs-hero); font-weight: 400; letter-spacing: -1px;
   color: var(--text); }
-.big-progress-bar { gap: 5px; height: 14px; padding: 3px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--soft) 70%, transparent);
   box-shadow: inset 0 1px 2px rgba(60, 45, 30, .06); }
-.big-progress-bar .seg { border-radius: var(--r-pill); background: color-mix(in srgb, var(--off) 25%, transparent); position: relative; overflow: hidden; }
-.big-progress-bar .seg.done { background: var(--done-line); }
-.big-progress-bar .seg.working { background: var(--todo-line); }
-.big-progress-bar .seg.accepting { background: var(--wait-line); }
-.big-progress-bar .seg.failed { background: var(--fail-line); }
 
 /* what waits for the user: clear, never alarming */
 .decision-link { border-radius: var(--r-l); padding: 16px 20px; border: 1px solid color-mix(in srgb, var(--wait-line) 45%, transparent);
@@ -199,28 +190,14 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .legend { color: var(--muted); }
 .key::before { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 0%, transparent); }
 
-/* ---- drawers (AI 助手, 授权记录): a pane of glass that slides over a soft veil, and slides back ---- */
-.scrim { position: fixed; inset: 0; z-index: 8; background: color-mix(in srgb, var(--bg-bottom) 40%, transparent); }
-.drawer { z-index: 10; background: var(--panel); border-left: 1px solid var(--line);
-  border-radius: var(--r-xl) 0 0 var(--r-xl); box-shadow: var(--shadow-3); padding: 22px 24px; gap: var(--sp-2); }
-.drawer-head { padding-bottom: 6px; }
-.drawer-head .link { font-size: var(--fs-s); }
-.step { border-bottom: 1px solid var(--line); padding: 16px 0; gap: 10px; }
-.step:last-of-type { border-bottom: 0; }
-.helper, .choice, .custom-role, .public-role, .team-draft, .permit { border-radius: var(--r-m); border-color: var(--line); background: var(--glass-strong); }
-.helper { padding: 14px 16px; box-shadow: var(--shadow-1); }
-.helper:hover, .choice:hover, .permit:hover { border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); box-shadow: var(--shadow-2); }
+/* ---- roles, drafts and the choice of AIs (the 控制室 page is control-room.css) ---- */
+.choice, .custom-role, .public-role, .team-draft { border-radius: var(--r-m); border-color: var(--line); background: var(--glass-strong); }
+.choice:hover { border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); box-shadow: var(--shadow-2); }
 .choice { padding: 10px 12px; }
 .choice.on { background: color-mix(in srgb, var(--accent) 9%, var(--glass-strong)); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .terminal { border-radius: var(--r-m); background: #161412; }
 .terminal .xterm-viewport { background-color: #161412 !important; }
 #terminal-bar { height: 8px; accent-color: var(--accent); }
-
-/* 授权记录 */
-.permit { padding: 12px 14px; box-shadow: var(--shadow-1); }
-.permit.low { background: color-mix(in srgb, var(--todo-bg) 55%, var(--glass-strong)); border-color: color-mix(in srgb, var(--todo-line) 40%, var(--line)); }
-.permit.red { background: color-mix(in srgb, var(--fail-bg) 55%, var(--glass-strong)); border-color: color-mix(in srgb, var(--fail-line) 40%, var(--line)); opacity: 1; }
-.permit-log { gap: 6px; padding: 10px 12px; border-radius: var(--r-m); background: color-mix(in srgb, var(--soft) 50%, transparent); }
 
 /* ---- quota rings and their cards ---- */
 .ring { border-radius: var(--r-pill); }
@@ -273,24 +250,12 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .more > summary:hover { color: var(--accent); }
 .more > :not(summary) { margin-top: 8px; }
 
-/* 用手机连接 (docs/mobile.md) */
-.phone-qr-box { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding: var(--sp-4); margin: var(--sp-3) 0;
-  background: var(--panel); border-radius: var(--r-l); box-shadow: var(--shadow-1); }
-.phone-qr { width: 220px; height: 220px; border-radius: var(--r-s); background: #fff; padding: 6px; animation: rise-soft var(--motion-slow) var(--ease-out) both; }
-.phone-devices h3 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-m); }
-.phone-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.phone-list li { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--r-m); background: var(--soft); }
 @keyframes rise-soft { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-.phone-remote { margin: var(--sp-2) 0 var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-l); background: var(--soft);
-  display: flex; flex-direction: column; gap: var(--sp-2); }
-.phone-remote-row { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-4); cursor: pointer; }
-.phone-remote-row input { width: 40px; height: 22px; flex: none; accent-color: var(--accent); }
 
-/* Columns that scroll (the outline page, the work area, drawers, side panels) must never squeeze their rows: a card with
+/* Columns that scroll (the outline page, the work area, side panels) must never squeeze their rows: a card with
    overflow hidden (the "正在…" bar) would otherwise be shrunk below its text and overlap the next one. Only the message list
    in the conversation is meant to give way. */
-.outline > *, .work > *, .drawer > *, .side > *, .chat > :not(.chat-scroll), .decisions > *, .permits-body > * { flex-shrink: 0; }
+.outline > :not(.request-book), .leaf-page > *, .side > *, .chat > :not(.chat-scroll), .decisions > *, .permits-body > * { flex-shrink: 0; }
 
 /* ---- the AIs at work: pixel figures for Claude, ChatGPT and Gemini (mascots.js; other AIs keep the bird) ---- */
 .mascot.pixel { width: 48px; height: 36px; overflow: visible; image-rendering: pixelated; }
@@ -320,29 +285,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .mascot .px-slate { fill: #515e73; }
 @media (prefers-color-scheme: dark) { .mascot .px-k { fill: #6b645b; } .mascot .px-s { fill: #8d877d; } .mascot .px-vest { fill: #df8454; } .mascot .px-coral { fill: #e07b69; } .mascot .px-teal { fill: #55a892; } }
 @media (prefers-color-scheme: dark) { .tok-keyword { color: #d4a0c8; } .tok-string { color: #9cc4a4; } .tok-number { color: #e0a878; } }
-
-/* ===================================================================================================================
-   The AI 助手 drawer (2026-12-01): the same quiet paper cards as the rest of the app. The pixel figures stay, each in a soft
-   frame on its card; the drawer itself has no inked outlines, grid paper or monospace (the old pixel-comic look read as a
-   different app). Settings (派活/花钱/笔记/论文/专业模式) moved to their own 设置 drawer.
-   =================================================================================================================== */
-#helpers .helper-list { gap: 12px; margin-top: 12px; }
-#helpers .helper { position: relative; padding: 16px 18px 16px 84px; background: var(--panel); border: 1px solid var(--line);
-  border-radius: var(--r-l); box-shadow: var(--shadow-1); }
-#helpers .helper .name { font-weight: 600; font-size: var(--fs-l, 16px); }
-#helpers .helper-face { position: absolute; left: 16px; top: 16px; width: 54px; height: 48px; display: grid; place-items: center;
-  border-radius: var(--r-m); background: color-mix(in srgb, var(--bird) 12%, var(--panel)); }
-#helpers .helper-face .bird-pic { width: 44px; height: 33px; }
-#helpers .helper-face:not(.active) { opacity: 1; }
-#helpers .helper:not(.ready) .helper-face .bird-pic { filter: grayscale(.6); opacity: .75; }
-#helpers .helper .actions button { white-space: nowrap; }      /* a button keeps its words on one line, whatever else is in the card */
-.helper-facts { border-top: 0; padding-top: 2px; }
-.helper-facts .fact { font-size: var(--fs-xs); color: var(--muted); line-height: 1.6; margin-top: 4px; }
-#helpers .step { border-bottom: 1px solid var(--line); padding: 18px 0 14px; }
-#helpers .step:last-of-type { border-bottom: 0; }
-#helpers .step h3 { font-size: var(--fs-m, 15px); font-weight: 600; color: var(--text); }
-#helpers .step > .muted { font-size: var(--fs-s); }
-#helpers .pill.ok::before { content: '✓ '; }
 
 /* ===================================================================================================================
    ④ Your team (2026-11-24): one picture of how a module goes, the user's roles as chips on their jobs; one row of job chips
@@ -635,7 +577,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 /* ============================================================================================================   Workbench comfort, fluidity & collaboration UI (2026-11-25)
    =================================================================================================================== */
-.drawer { contain: layout style paint; }
 .code-panel { contain: layout style paint; }
 
 /* Header compact controls: quick switcher, attention queue, theme toggle */
@@ -675,19 +616,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .elapsed-pill { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; padding: 1px 8px;
   border-radius: var(--r-pill); font-size: var(--fs-xs); font-family: var(--font-mono); color: var(--wait);
   background: color-mix(in srgb, var(--todo-bg) 75%, var(--panel)); border: 1px solid color-mix(in srgb, var(--todo-line) 35%, transparent); }
-.activity-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
-.activity-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--fs-xs); color: var(--muted); }
-.activity-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.activity-row { display: flex; align-items: baseline; gap: 6px; font-size: var(--fs-xs); color: var(--ink-soft); line-height: 1.5; flex-wrap: nowrap; }
-.activity-badge { flex: none; padding: 1px 6px; border-radius: var(--r-xs); font-size: var(--fs-2xs); background: var(--soft); color: var(--muted); }
-.activity-badge.ok { color: var(--ok); background: color-mix(in srgb, var(--done-bg) 80%, var(--panel)); }
-.activity-badge.changes { color: var(--wait); background: color-mix(in srgb, var(--todo-bg) 80%, var(--panel)); }
-.activity-badge.failed { color: var(--danger); background: color-mix(in srgb, var(--fail-bg) 80%, var(--panel)); }
-.activity-badge.live { color: var(--wait); background: color-mix(in srgb, var(--todo-bg) 90%, var(--panel)); }
-.activity-mod { flex: none; border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; white-space: nowrap; }
-.activity-mod:hover { color: var(--accent); text-decoration: underline; }
-.activity-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.activity-meta { flex: none; color: var(--muted); margin-left: auto; font-size: var(--fs-2xs); white-space: nowrap; }
 
 /* Collaboration: clickable module names in talk list + user steering message composer */
 .talk-who-btn { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; }
@@ -925,7 +853,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .home-nudge { margin-top: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--glass-strong); color: var(--ink-soft);
   padding: 6px 16px; font-size: var(--fs-s); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-nudge:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
-.home.talking .home-hero { display: none; }
 .assistant-thread { list-style: none; margin: 0; padding: 18px 2px 12px; display: flex; flex-direction: column; gap: var(--sp-4); overflow-y: auto;
   overscroll-behavior: contain; min-height: 0; }
 .home.talking .assistant-thread { flex: 1; }
@@ -1016,7 +943,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 /* ---- 项目放在 GitHub 上 (github.js): the seed card's one question, the project's repository line, taking over a repository ---- */
 .seed-repo { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 10px; font-size: var(--fs-s); color: var(--ink-soft); }
-.seed-repo input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
 .seed-repo-words { color: var(--ink-soft); cursor: default; }
 .seed-repo label.seed-repo-words { cursor: pointer; }
 .seed-repo-owner { margin-left: auto; color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-xs); }
@@ -1063,7 +989,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .bill-empty { font-size: var(--fs-s); }
 
                                                                                                                         
-.home-hero h1, .page-title, .drawer-head h2, .side-head h2, .goal, .detail.decision > h3, .card.delivery h3, .seed-name, .seed-head b {
+.home-hero h1, .page-title, .side-head h2, .goal, .detail.decision > h3, .card.delivery h3, .seed-name, .seed-head b {
   font-family: var(--font-serif);
   letter-spacing: .018em;
 }
@@ -1078,7 +1004,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   box-shadow: var(--rim), var(--shadow-2);
   transition: border-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease);
 }
-.drawer, .code-panel, .palette-panel, .hands-menu, .shot-panel {
+.code-panel, .palette-panel, .hands-menu, .shot-panel {
   box-shadow: var(--rim), var(--shadow-3);
 }
 .composer:focus-within, .assistant-form:focus-within {
@@ -1132,36 +1058,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   transform: translateY(-1px);
   box-shadow: var(--shadow-2);
 }
-.messages, .outline, .drawer, .side, .palette-list, .repo-list {
+.messages, .outline, .side, .palette-list, .repo-list {
   overscroll-behavior: contain;
 }
 
-/* An AI card with many buttons (更新 + 删除旧版本备份 + 重新登录 + 刷新额度) or a narrow drawer: the buttons move to their own row
-   under the name instead of squeezing the name and notes into one character per line. */
-#helpers .helper-list { container-type: inline-size; }
-#helpers .helper .who { min-width: 0; overflow-wrap: anywhere; }
-#helpers .helper:has(.actions > :nth-child(3)) { grid-template-columns: minmax(0, 1fr) auto; }
-#helpers .helper:has(.actions > :nth-child(3)) > .actions { grid-column: 1 / -1; justify-content: flex-start; }
-#helpers .helper:has(.actions > :nth-child(3)) > .pill { align-self: start; margin-top: 2px; }
-@container (max-width: 460px) {
-  #helpers .helper { grid-template-columns: minmax(0, 1fr) auto; }
-  #helpers .helper > .actions { grid-column: 1 / -1; justify-content: flex-start; }
-  #helpers .helper > .pill { align-self: start; margin-top: 2px; }
-}
-
-/* ===================================================================================================================
-   设置 drawer (2026-12-01): rows read label left, control right; 高级 folded.
-   =================================================================================================================== */
-#settings .step { display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--line); padding: 18px 0 16px; }
-#settings .step:last-of-type { border-bottom: 0; }
-#settings .step h3 { margin: 0; font-size: var(--fs-m); font-weight: 600; }
-#settings .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-#settings .setting-row input[type="number"] { width: 9em; }
-#settings details > summary { cursor: pointer; color: var(--ink-soft); }
-#settings .settings-advanced > summary { color: var(--muted); font-size: var(--fs-s); }
-#settings .settings-advanced[open] > summary { margin-bottom: 10px; }
-#settings .settings-advanced > * + * { margin-top: 10px; }
-#settings label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* ===================================================================================================================
    The input bar (2026-12-01): one rounded bar, ＋ | words | round send, the same as the first page's box. Habits and quotas
@@ -1225,10 +1125,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .composer-aux .ring-tip::after { left: auto; right: 14px; }
 
 /* 设置's first row: the things used now and then (手机, 浏览器, 授权记录), as three quiet tiles */
-#settings .settings-more { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; padding: 14px 0 4px; }
-#settings .settings-more .nav-item { flex-direction: column; justify-content: center; gap: 6px; padding: 12px 6px; border: 1px solid var(--line);
-  border-radius: var(--r-m); background: var(--panel); font-size: var(--fs-s); text-align: center; }
-#settings .settings-more .nav-icon { margin: 0; }
 
 /* 开工前准备: one card, every choice of the start at once (2026-12-02) */
 .prep-card { margin-top: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--panel); display: grid; gap: 10px; }
@@ -1334,9 +1230,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 /* ---- 2026-12-13 设置变控制室 ----
    学 Bevel（数字旁边直接一句建议）、(Not Boring) Camera（实体拨轮）、Things 3（克制）：花钱是一块半圆表盘，派活偏好是一颗能拨的旋钮，
    各家 AI 剩多少是一排小卡。旋钮仍是三个单选框（键盘、读屏都照旧），只是摆在旋钮一圈。 */
-#settings { width: min(560px, 100vw); }
-#settings .settings-more { display: flex; flex-wrap: wrap; gap: 6px; }
-#settings .settings-more .nav-item { display: inline-flex; flex-direction: row; align-items: center; width: auto; min-height: 0; height: auto; padding: 6px 12px; border-radius: var(--r-pill); background: var(--soft); font-size: var(--fs-xs); gap: 6px; }
 
 /* ---- 设计稿卷帘对比 & 全屏灯箱（design-wall.js） ---- */
 .dw-compare-tab { padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: transparent; color: var(--muted); font-size: var(--fs-s);
@@ -1426,61 +1319,3 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .cv-nav-btn:active, .cv-copy:active { scale: .95; }
 .cv-copy.is-done { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 48%, var(--line)); background: color-mix(in srgb, var(--ok) 10%, var(--panel)); }
 .code-line.is-jump { background: color-mix(in srgb, var(--gold) 22%, transparent); transition: background-color var(--motion-slow) var(--ease-out); }
-#settings .settings-more .nav-item .nav-icon { width: 15px; height: 15px; }
-.spend-gauge { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 18px; padding: 16px 18px; border-radius: var(--r-m);
-  background: var(--panel); box-shadow: var(--shadow-1), inset 0 0 0 1px var(--line); }
-.spend-gauge[hidden] { display: none; }
-.g-dial { position: relative; width: 150px; height: 92px; }
-.g-dial svg { width: 150px; height: 92px; overflow: visible; }
-.g-track, .g-pace, .g-spent { fill: none; stroke-width: 12; stroke-linecap: round; }
-.g-track { stroke: var(--soft); }
-.g-pace { stroke: var(--accent); stroke-opacity: .28; }
-.g-spent { stroke: var(--ok); stroke-dashoffset: var(--g-to); }
-.g-spent.over { stroke: var(--danger); }
-.g-num { position: absolute; left: 0; right: 0; top: 40px; text-align: center; font: 600 var(--fs-hero)/1.1 var(--font-num); letter-spacing: -.02em; color: var(--text); font-variant-numeric: tabular-nums; }
-.g-num small { display: block; margin-top: 3px; font: 400 var(--fs-2xs)/1.3 var(--font-sans); letter-spacing: 0; color: var(--muted); }
-.g-say p { margin: 0; font-size: var(--fs-s); line-height: 1.7; color: var(--ink-soft); }
-.g-say p + p { margin-top: 4px; font-size: var(--fs-xs); }
-
-.dial-wrap { display: grid; grid-template-columns: 190px 1fr; align-items: center; gap: 18px; padding: 12px 18px 12px 12px; border-radius: var(--r-m);
-  background: var(--panel); box-shadow: var(--shadow-1), inset 0 0 0 1px var(--line); }
-#settings .dial-wrap #dispatch-words { margin: 0; font-size: var(--fs-s); line-height: 1.7; color: var(--ink-soft); }
-.dial-wrap .dial { --turn: 0deg; position: relative; display: block; width: 190px; height: 168px; padding: 0; border-radius: 50%; background: none; box-shadow: none; }
-.dial-wrap .dial:has(input[value="save"]:checked) { --turn: -60deg; }
-.dial-wrap .dial:has(input[value="quality"]:checked) { --turn: 60deg; }
-.dial-knob { position: absolute; left: 50%; top: 54%; width: 92px; height: 92px; margin: -46px 0 0 -46px; border-radius: 50%; pointer-events: none; rotate: var(--turn);
-  background: radial-gradient(circle at 35% 28%, #fff, var(--soft) 72%);
-  box-shadow: 0 8px 22px -6px rgba(60, 40, 20, .28), inset 0 -3px 6px rgba(0, 0, 0, .06), inset 0 2px 1px #fff; }
-.dial-knob::before { content: ''; position: absolute; left: 50%; top: 8px; width: 4px; height: 20px; margin-left: -2px; border-radius: 2px; background: var(--accent); }
-.dial-knob::after { content: ''; position: absolute; inset: 0; border-radius: 50%;
-  background: repeating-conic-gradient(from 0deg, transparent 0 6deg, rgba(0, 0, 0, .045) 6deg 7deg);
-  -webkit-mask: radial-gradient(circle, transparent 62%, #000 63%); mask: radial-gradient(circle, transparent 62%, #000 63%); }
-@media (prefers-color-scheme: dark) {
-  .dial-knob { background: radial-gradient(circle at 35% 28%, #3b3732, #24211e 72%); box-shadow: 0 8px 22px -6px #000, inset 0 1px 1px rgba(255, 255, 255, .08); }
-}
-.dial-wrap .dial .dial-option { --at: 0deg; position: absolute; left: 50%; top: 54%; padding: 3px 6px; border-radius: var(--r-pill); font-size: var(--fs-xs);
-  translate: -50% -50%; transform: rotate(var(--at)) translateY(-66px) rotate(calc(-1 * var(--at))); white-space: nowrap; background: transparent; box-shadow: none; }
-.dial-wrap .dial .dial-option:nth-child(1) { --at: -60deg; }
-.dial-wrap .dial .dial-option:nth-child(3) { --at: 60deg; }
-.dial-wrap .dial .dial-option:has(:checked) { color: var(--accent); background: transparent; box-shadow: none; font-weight: 600; }
-.dial-wrap .dial .dial-option:nth-child(1) { margin-left: -14px; margin-top: 8px; }
-.dial-wrap .dial .dial-option:nth-child(3) { margin-left: 18px; margin-top: 8px; }
-@media (prefers-reduced-motion: no-preference) {
-  .dial-knob { transition: rotate var(--motion-float, 560ms) var(--ease-spring); }
-  .g-spent { animation: gauge-in var(--motion-draw, 700ms) var(--ease-out) both; }
-}
-@keyframes gauge-in { from { stroke-dashoffset: var(--g-len); } }
-
-.crew { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
-.crew[hidden] { display: none; }
-.crew-head { grid-column: 1 / -1; font-size: var(--fs-2xs); letter-spacing: .14em; color: var(--muted); }
-.mate { display: grid; gap: 8px; padding: 12px; border: 0; border-radius: var(--r-s); background: color-mix(in srgb, var(--soft) 55%, var(--panel));
-  color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.mate:hover { background: var(--soft); }
-.mate-name { font-size: var(--fs-s); }
-.mate-bar { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
-.mate-bar i { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
-.mate.mid .mate-bar i { background: var(--wait); }
-.mate.low .mate-bar i { background: var(--danger); }
-.mate small { font-size: var(--fs-2xs); color: var(--muted); }
-#settings label[for="cleaner-frequency"] select { padding: 3px 10px; border-radius: var(--r-pill); background: var(--soft); border: 0; font-weight: 600; }
