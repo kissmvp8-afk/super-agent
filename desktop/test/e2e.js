@@ -1395,14 +1395,16 @@ read answer
     assert.deepEqual(overlap.map(r => r.created.length).sort(), [0, 1]);
     const hub = await page.evaluate(() => window.superAgent.projectHub());
     assert.equal(new Set(hub.messages.find(m => m.id === setupMessage).suggestions.map(s => s.requestId)).size, 2);
-    const beforeStatus = fs.readFileSync(plannerLog, 'utf8');
+    // the app asks gh who is signed in on its own schedule; that is no model call (it landed in between on CI, 2026-12-22)
+    const modelCalls = () => fs.readFileSync(plannerLog, 'utf8').split('\n').filter(l => !l.startsWith('gh argv:')).join('\n');
+    const beforeStatus = modelCalls();
     const statusReply = await page.evaluate(() => window.superAgent.sendCoordinator('请问目前项目的进度怎么样？'));
     assert.equal(statusReply.reply.kind, 'answer');
     // An explicitly unrelated new request needs no classification call.
     const statusFeature = '另外采集附近气温';
     const featureReply = await page.evaluate(text => window.superAgent.sendCoordinator(text), statusFeature);
     assert.ok(featureReply.created, 'a plain new request is written down');
-    assert.equal(fs.readFileSync(plannerLog, 'utf8'), beforeStatus, 'neither the status question nor the new request calls a model');
+    assert.equal(modelCalls(), beforeStatus, 'neither the status question nor the new request calls a model');
     assert.equal((await page.evaluate(() => window.superAgent.listRequests())).filter(r => r.text === statusFeature).length, 1);
     // The offline model has no route verdict. The same message id powers both clients' buttons.
     const ask = await page.evaluate(() => window.superAgent.sendCoordinator('附近温度也用颜色区分'));
