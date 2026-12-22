@@ -517,8 +517,23 @@ test('05 verdict, handoff and paper agree on the mean and preserve the final raw
   const state = { roadmap: { thresholds }, status: 'done', rounds: [r] };
   const floors = { room: () => [{ name: '研究层', floor: 'lab', template: 'research' }], floor: () => ({ requests: ['r'] }) };
   assert.equal(research.handoff(state).best.metrics.score, mean);
+  assert.equal(research.handoff(state).method[0].metrics.score, mean);
   const evidence = require('../src/paper').evidence(floors, 'test', 'paper', { get: () => state });
   assert.match(evidence.facts.F1, /0\.816667分（3 个独立种子的均值）/);
   assert.doesNotMatch(Object.values(evidence.facts).join('\n'), /0\.65分/);
   assert.equal(r.data.metrics.score, 0.65);
+});
+
+test('05 confirmed mean preserves the original paper fact ID, and 08 partial delivery is explicit', () => {
+  const floors = { room: () => [{ name: '研究层', floor: 'lab', template: 'research' }], floor: () => ({ requests: ['r'] }) };
+  const r = { n: 0, step: 'decided', title: '实验', trace: { seed: 1 }, data: { metrics: { score: 0.9 }, curves: {} },
+    verdict: [], comparison: { result: 'confirmed', mean: 0.8 } };
+  const state = { status: 'done', rounds: [r], roadmap: { thresholds: [], optimization: { key: 'score' } } };
+  const facts = () => require('../src/paper').evidence(floors, 'test', 'paper', { get: () => state },
+    { factMap: { 'stat:r:0:score:正式验证的单次实测': 'F88' } }).facts;
+  assert.match(facts().F88, /正式验证.*0\.8/);
+  delete r.comparison;
+  state.roadmap = { targetSeeds: 3, thresholds: [{ key: 'score', label: '得分', op: '>=', target: 0.8 }] };
+  state.handoff = research.handoff(state);
+  assert.match(Object.values(facts()).join('\n'), /复现未完成，已验证 1\/3/);
 });

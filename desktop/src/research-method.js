@@ -238,7 +238,8 @@ function ledger(state) {
     ...(r.method ? { method: { ...copy(r.method), ...(r.method.mode ? { mode: ({ explore: '探索性', confirm: '验证性', unspecified: '未声明探索还是验证' })[r.method.mode] || r.method.mode } : {}) } } : {}),
     ...(r.seedOnly ? { rerun: '设置不变、只换随机种子的复现，不算方法改进' } : {}),
     ...(r.trace ? { trace: { commit: r.trace.commit, seed: r.trace.seed, attempts: r.trace.attempts } } : {}),
-    metrics: r.data?.controls?.ok === false ? {} : r.data?.metrics || {}, verdict: r.verdict,
+    metrics: r.data?.controls?.ok === false || r.contractIssues?.length ? {}
+      : require('./research-report').reportedMetrics(r, state.roadmap?.optimization?.key), verdict: r.verdict,
     ...(r.data?.controls ? { controls: { passed: r.data.controls.passed, failed: r.data.controls.failed.length } } : {}),
     ...(r.data?.replicates ? { replicates: Object.fromEntries(Object.entries(r.data.replicates).map(([key, n]) => [key, { independentN: n.independentN, totalRows: n.totalRows }])) } : {}),
     errors: (r.executionErrors || []).map(e => ({ attempt: e.attempt, phase: e.phase, exitCode: e.exit })),

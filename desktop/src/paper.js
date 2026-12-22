@@ -81,7 +81,9 @@ function factKey(info, text) {
     // Several schemes of one round share request, round, metric and scope; only the scheme's name tells them apart (12th CartPole
     // run: without it every rebuild handed the round's 2nd and 3rd schemes new F numbers, and a re-check showed one scheme's number
     // under another's sentence).
-    if (info.scope) return ['stat', info.request ?? '', info.round ?? '', info.key ?? '', info.scope, ...(info.alternative ? [info.alternative] : [])].join(':');
+    // Use the historical identifier even though the displayed label now covers a confirmed mean.
+    const scope = info.scope === '正式验证' ? '正式验证的单次实测' : info.scope;
+    if (scope) return ['stat', info.request ?? '', info.round ?? '', info.key ?? '', scope, ...(info.alternative ? [info.alternative] : [])].join(':');
     return ['round', info.request ?? '', info.round ?? '', info.key ?? ''].join(':');
   }
   if (info.type === 'threshold') return ['threshold', info.request ?? '', info.key ?? ''].join(':');
@@ -168,6 +170,7 @@ function evidence(floors, folder, id, research, options = {}) {
           n: r.n, imported:r.imported===true, sources:r.sources||[],
           ...(r.record ? { record: { id: r.record.id, kind: r.record.kind, units: r.record.units,
             validByKey: Object.fromEntries(Object.entries(r.data.replicates || {}).map(([k, v]) => [k, v.independentN])), sha256: r.record.sha256 } } : {}),
+          ...(state.handoff?.best?.n === r.n && state.handoff.best.replication ? { replication: state.handoff.best.replication } : {}),
           ...(r.data.groupWarning ? { groupWarning: r.data.groupWarning } : {}),
           ...(r.data.groups ? { groups: r.data.groups, groupComparison: r.data.groupComparison || null } : {}),
           ...(r.comparison ? { comparisonScope: ({ confirmed: '正式验证', screened: '候选初筛', incomparable: '与正式比较条件不符' })[r.comparison.result] || '待确认候选的单次实测' } : {}),
@@ -230,7 +233,8 @@ function evidence(floors, folder, id, research, options = {}) {
           const missing = valid < r.record?.units ? '，共 ' + r.record.units + ' 个样本，缺测 ' + (r.record.units - valid) + ' 个' : '';
           const recordNote = r.record ? '（实测记录 ' + r.record.id + '，' + manualKinds[r.record.kind] + '，' + valid + ' 个独立样本的均值' + missing + '）' : '';
           const seedNote = !r.record && v?.seeds > 1 && shownNumber(v.center) === value ? '（' + v.seeds + ' 个独立种子的均值）' : '';
-          const round = (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '');
+          const incomplete = r.replication ? '（复现未完成，已验证 ' + r.replication.verified + '/' + r.replication.target + '）' : '';
+          const round = (r.imported ? '（接手前）' : '') + '第 ' + r.n + ' 轮' + (r.comparisonScope ? '（' + r.comparisonScope + '）' : '') + incomplete;
           const text = name + round + '的' + metricLabel + '为 ' + value + metricUnit + recordNote + seedNote;
           addFact(text, { type: 'measurement', request: req, round: r.n, key, unit: metricUnit, scope: r.comparisonScope || '',
             origin: r.imported ? 'takeover' : r.record ? 'manual' : 'machine', sources: r.sources, checkpoint: r.checkpoint, attempt: r.attempt,
