@@ -300,8 +300,9 @@ read answer
       assert.deepEqual(clipped, [], 'squeezed shorter than its content at ' + where);
     };
     // Let what is moving finish (a fold opening, a card arriving) before measuring or taking a picture; loops never finish.
-    const settled = () => page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect && a.effect.getTiming().iterations !== Infinity)
-      .map(a => a.finished.catch(() => {}))));
+    // Asked again and again instead of awaiting `finished`: on a leaf that is folded away Chromium ends the animation without ever
+    // keeping that promise, and the whole test then waited for good.
+    const settled = () => page.waitForFunction(() => document.getAnimations().every(a => !a.effect || a.effect.getTiming().iterations === Infinity || a.playState !== 'running'));
     const shot = async name => { await settled(); await notClipped(name); if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name) }); } };   // let the motion settle first
 
     // The app's own things (AI 助手 …) are at the foot of the left panel; in a narrow window the panel comes when asked.
@@ -1402,11 +1403,11 @@ read answer
       'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openPatrolDisk',
       'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
       'phoneRemoteOpen', 'memoryForget', 'memoryPage', 'memoryUndo', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
-      'rateResearch', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
+      'rateResearch', 'readStory', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
       'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint', 'researchRecord',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',
       'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
-      'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
+      'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'saveStory', 'sendCoordinator',
       'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
       'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews', 'shareAuto', 'onShareAuto',
       'publicLibrary', 'publicLesson', 'publicShares', 'pushwardDemo', 'pushwardOn', 'pushwardRemoveKey', 'pushwardSetKey', 'pushwardStatus', 'pushwardTest', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',

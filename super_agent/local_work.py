@@ -2198,11 +2198,10 @@ class WorkLedger:
             return None
         listed = json.loads(plan['outline'])['modules']
         index = {m['folder']: n for n, m in enumerate(listed) if m.get('folder')}
-        rows = lambda sql: self.db.execute(sql, (request_id,)).fetchall()
-        names = {r['idx']: r['name'] for r in rows('SELECT idx, name FROM work_modules WHERE request_id=? ORDER BY idx')}
+        names = {r['idx']: r['name'] for r in self.db.execute('SELECT idx, name FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()}
         steps = [{'module': r['idx'], 'kind': r['kind'], 'round': r['round'], 'ai': r['provider'], 'model': r['model'], 'start': r['started_at'],
-                  'end': r['finished_at'], 'outcome': r['outcome']} for r in rows('SELECT * FROM work_steps WHERE request_id=? ORDER BY started_at, step_no')]
-        marks = [{'kind': r['kind'], 'at': r['at']} for r in rows('SELECT kind, at FROM work_marks WHERE request_id=? ORDER BY at')]
+                  'end': r['finished_at'], 'outcome': r['outcome']} for r in self.db.execute('SELECT * FROM work_steps WHERE request_id=? ORDER BY started_at, step_no', (request_id,)).fetchall()]
+        marks = [{'kind': r['kind'], 'at': r['at']} for r in self.db.execute('SELECT kind, at FROM work_marks WHERE request_id=? ORDER BY at', (request_id,)).fetchall()]
         tweaks = [{'module': t['module'], 'at': t['at'], 'applied': t.get('applied')} for t in json.loads(plan['tweaks'])]
         if not marks:   # delivered before work_marks was kept: what the plan and its tweaks still remember
             at = sorted({t['applied'] for t in tweaks if t['applied']} | ({plan['applied_at']} if plan['applied_at'] else set()))
@@ -2211,13 +2210,12 @@ class WorkLedger:
             'started': plan['created_at'], 'finished': plan['finished_at'], 'applied': plan['applied_at'],
             'modules': [{'name': names.get(n) or m['name'], 'after': [index[f] for f in module_after(m) if f in index]} for n, m in enumerate(listed)],
             'steps': steps, 'marks': marks, 'tweaks': tweaks,
-            'messages': [{'from': r['from_idx'], 'to': r['to_idx'], 'at': r['sent_at']} for r in rows(
-                "SELECT from_idx, to_idx, sent_at FROM work_messages WHERE request_id=? AND from_idx >= 0 AND from_idx != to_idx ORDER BY sent_at")],
+            'messages': [{'from': r['from_idx'], 'to': r['to_idx'], 'at': r['sent_at']} for r in self.db.execute("SELECT from_idx, to_idx, sent_at FROM work_messages WHERE request_id=? AND from_idx >= 0 AND from_idx != to_idx ORDER BY sent_at", (request_id,)).fetchall()],
             'decisions': [{'module': r['idx'], 'asked': r['asked_at'], 'answered': r['answered_at'], 'chosen': r['chosen'],
                            'recommended': r['recommended'], 'status': r['status']}
-                          for r in rows("SELECT * FROM work_decisions WHERE request_id=? AND status != 'dropped' ORDER BY asked_at, card_no")],
+                          for r in self.db.execute("SELECT * FROM work_decisions WHERE request_id=? AND status != 'dropped' ORDER BY asked_at, card_no", (request_id,)).fetchall()],
             'finals': [{'ai': r['provider'], 'at': r['finished_at'], 'outcome': r['outcome']}
-                       for r in rows('SELECT provider, finished_at, outcome FROM work_finals WHERE request_id=? ORDER BY round')],
+                       for r in self.db.execute('SELECT provider, finished_at, outcome FROM work_finals WHERE request_id=? ORDER BY round', (request_id,)).fetchall()],
         }
 
     def _module(self, request_id, idx, now, **fields):
