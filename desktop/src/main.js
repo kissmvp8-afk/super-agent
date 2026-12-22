@@ -83,6 +83,7 @@ const answerParts = require('./renderer/answer-parts');
 const { role } = require('./roles');
 const requestSplit = require('./request-split');
 const requestScope = require('./request-scope');
+const outlineGaps = require('./outline-gaps');
 const intents = require('./assistant-intents');
 const ideaGuide = require('./idea-guide');
 const contextRules = require('./context-rules');
@@ -2151,6 +2152,7 @@ function registerActions() {
   // answer it, only a real click there, so only the person at the computer can confirm. The person picks
   // how far the approval reaches (permits.js): within it, continuing asks nothing; red lines are still asked every time.
   const START_RULES = '没有前置的模块同时开工，有前置的等前置做完后自动接上；每个模块按大纲里的标准验收，由上面写的 AI 和模型来做，确认后不变。\n'
+    + '做的过程中发现大纲漏了一块，会自己补上再告诉你；明显多花额度或会改变目标时先问你。\n'
     + '它们在软件自己的工作副本里做，不直接改你的项目文件夹；全部做完后，放进你的项目文件夹前会再问你。\n'
     + '随时可以点“停下”；关掉软件时会做完当前这一步再停。';
   const SCOPE_BUTTONS = ['开工（这个项目 7 天内不再问）', '开工（这条需求做完为止）', '开工（先做 2 小时）', '先不了'];
@@ -2812,6 +2814,7 @@ function registerActions() {
     const project = folder ? { folder } : projectInfo();
     if (!project) throw new Error('请先选择一个项目文件夹');
     const state = await callIn(project.folder, 'work.state', { request });
+    if (worker.busy(request)) worker.wake();   // its loop may be resting on a question about a proposed module
     if (!state || !project || worker.busy(request) || state.finished) return state;
     if (state.grant.active) worker.begin(project.folder, request);
     else {
@@ -4977,10 +4980,11 @@ async function saveAccepted(request, folder) {
       if (!m.done || !m.commit || localLibrary.find(request, m.index)) continue;
       // a module with its own folder: its files from the copy of the project to its last version (only its folder is kept); an older
       // module without one: what changed since the module before it (modules were done one after another then)
-      const from = outline.modules[m.index].folder || m.index === 0 ? (ws.base().first || ws.base().commit) : state.modules[m.index - 1].commit;
+      const planned = outline.modules[m.index] || m;   // a module added during the work (outline-gaps.js) is only in the work state
+      const from = planned.folder || m.index === 0 ? (ws.base().first || ws.base().commit) : state.modules[m.index - 1].commit;
       if (!from) continue;
       try {
-        localLibrary.save(await library.packageFromModule(ws, from, m.commit, outline.modules[m.index]), { request, module: m.index });
+        localLibrary.save(await library.packageFromModule(ws, from, m.commit, planned), { request, module: m.index });
       } catch { /* a module with no files of its own is simply not kept */ }
     }
   } catch { /* the library is a convenience: never let it stop the work */ }
@@ -5060,6 +5064,42 @@ function holdClose(event) {
 
 // The person picks a new scope when an approval ran out mid-work (registerActions' askScope, reached through this hook).
 let askAgainScope = async () => null;
+
+// 自己补漏掉的模块 (outline-gaps.js): what to do with a module an AI found missing in the outline while working. Something that is really
+// another piece of work goes on the 范围外 card; one that costs clearly more or changes the goal is asked about; the rest is added
+// with the recommended models and said in the project chat.
+async function missingModule({ request, folder, proposal }) {
+  const { module, why, planned, goal, by } = proposal;
+  const item = await requireBackend().request('request.get', { folder, request }).catch(() => null);
+  const title = String(item?.text || '这条需求').split(/\r?\n/)[0];
+  const say = text => {
+    if (projectStore?.appendMessage(folder, { role: 'coordinator', kind: 'module-added', requestId: request, text })) send('coordinator:changed', { folder });
+    tellPhone('work', request);
+  };
+  const scope = await requestScope.checkScope(module.name + '：' + module.what + '（' + why + '）', { title, goal, modules: planned }, async prompt => {
+    const answer = await quickAnswer(prompt, { folder, purpose: path.basename(folder) + ' · 判断漏掉的模块是不是这条需求的事', timeout: 60000 });
+    return answer === null ? 'unsure' : answer;
+  });
+  if (scope === 'out') {
+    return { accept: false, reason: '它是另一件事，已经列给用户另外决定',
+      told: () => worker.onOutOfScope({ request, folder, name: by?.name || '', items: [module.name + '：' + module.what] }) };
+  }
+  const level = outlineGaps.levelOf(proposal.points, settings.difficultyLimits);
+  const pinned = Object.fromEntries(['write', 'review'].filter(r => settings.pinnedRoles[r]).map(r => [r, settings.roles[r]]));
+  const { kind, ...dispatch } = outlineGaps.assign(module, { agents: agents(), level, tiers: writerTiers(), modelFor: providers.modelFor,
+    feasible: job => feasibleJob(job), ranking: providers.RANKING, roles: pinned, cells: scorecard?.cells, mode: settings.dispatchMode,
+    quotas: liveQuota.forRouting(quota.LIVE), choices: modelChoices, fallback: by?.dispatch || planned[0].dispatch });
+  const words = { title, module, why, who: whoWords(dispatch.write) + ' 写，' + whoWords(dispatch.review) + ' 检查' };
+  const yes = asked => ({ accept: true, dispatch: { write: dispatch.write, review: dispatch.review }, difficulty: level, kind, told: () => say(outlineGaps.addedText({ ...words, asked })) });
+  const more = outlineGaps.costly({ planned, level, dispatch });
+  if (!more && !proposal.changes_goal) return yes(false);
+  return { ask: async () => {
+    const { response } = await askDialog.showMessageBox(window, { type: 'question', defaultId: 0, cancelId: 1, noLink: true,
+      ...outlineGaps.askCard({ ...words, changesGoal: proposal.changes_goal, costs: more }) });
+    if (response === 0) return yes(true);
+    return !window || window.isDestroyed() ? null : { accept: false, reason: '用户决定不加' };
+  } };
+}
 
 // Requests that were running under a "until finished" or project approval when the app was closed go on by themselves.
 function resumeWork() {
@@ -5832,6 +5872,7 @@ app.whenReady().then(async () => {
         { maxCard: requestScope.MAX_CARD, cardText: requestScope.cardText });
       if (card) send('coordinator:changed', { folder });
     },
+    onNewModule: missingModule,   // 大纲漏了的模块：自己补上，说一声；明显多花或改变目标时先问（outline-gaps.js）
     onModuleVerified: async ({ request, folder, module: idx }) => {
       if (!folder) return;
       const st = await requireBackend().request('work.state', { folder, request }).catch(() => null);

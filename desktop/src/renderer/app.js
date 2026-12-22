@@ -6304,7 +6304,8 @@
     if (asked) parts.push(el('div', 'note decision-hint', '推荐「' + asked.options[asked.recommended].label + '」：' + asked.why));
     parts.push(el('h3', null, '模块 ' + (m.index + 1) + '：' + m.name), el('div', 'text', m.what));
     const facts = [
-      el('div', 'who-does', '开工时分给：' + writerLabel(m) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
+      ...(m.added ? [el('div', 'note', '大纲漏了它，' + (m.added.by ? '做「' + m.added.by + '」时' : '看整个成品时') + '发现后自己补上的：' + m.added.why)] : []),
+      el('div', 'who-does', (m.added ? '补上时' : '开工时') + '分给：' + writerLabel(m) + (m.roles && m.roles.write ? '（按角色「' + m.roles.write + '」）' : '') +
         ' 写，' + whoLabel(m.dispatch.review) + (m.roles && m.roles.review ? '（按角色「' + m.roles.review + '」）' : '') + ' 检查'),
       ...turnedLine(m),
       ...(m.folder ? [el('div', 'folder', '文件夹：modules/' + m.folder + '/')] : []),
