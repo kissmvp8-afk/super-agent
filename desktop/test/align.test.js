@@ -10,6 +10,7 @@ const { Aligner, parseAffected, chatWords } = require('../src/align');
 const { Workspace } = require('../src/workspace');
 const { Worker } = require('../src/worker');
 const { GitHub } = require('../src/github');
+const { stopBackend, removeDir } = require('./cleanup');
 const { Backend, findPython, repositoryRoot } = require('../src/backend');
 
 const temp = t => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-align-')); t.after(() => fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 })); return d; };
@@ -93,10 +94,11 @@ test('the worker: a resting request takes it in now, one at work at its next ste
 
 // Two requests against the real backend, with a program that writes what the test says. Each outline has one module.
 async function twoAtWork(t, write) {
-  const root = temp(t), project = path.join(root, 'project');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-align-')), project = path.join(root, 'project');
   fs.mkdirSync(project); fs.writeFileSync(path.join(project, 'shared.txt'), LINES);
   const backend = new Backend({ python: findPython(), repository: repositoryRoot(), dataDir: path.join(root, 'data') });
-  t.after(() => backend.stop());
+  // the backend goes first: on Windows its open database keeps the folder from being removed, and a backend left running never lets the tests end
+  t.after(async () => { await stopBackend(backend); await removeDir(root); });
   const call = (method, params) => backend.request(method, { folder: project, ...params });
   const add = async text => {
     const { id } = await call('request.submit', { text });

@@ -229,6 +229,7 @@ async function publicGitHub(endpoint) {
 let catalog = null;             // the public module library, downloaded from GitHub and checked (library.js)
 let libraryTexts = null;        // its full texts kept here, for every AI step to look in first (library-texts.js)
 let habitStore = null;        // the team's rules, grown from what the user keeps asking for (habits.js)
+let pushward = null;            // 手机灵动岛：任务换段时推到 PushWard App (pushward.js)
 let deskIsle = null;            // 灵动岛 on the desktop while the person is in another program (desk-isle.js)
 let aligner = null;             // 总管主动对齐: a change in one part of a project reaches the other work going on (align.js)
 let memoryPage = null;          // the Memory page: what is kept, forgetting it, and saying it once when something new is (memory-page.js)
@@ -588,7 +589,7 @@ const askDialog = chatAsk.dialog;
 
 function send(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
-  if (CARD_PUSH_CHANNELS.has(channel) && !(channel === 'work:event' && payload && payload.kind === 'progress')) cardPushSoon();
+  if (CARD_PUSH_CHANNELS.has(channel) && !(channel === 'work:event' && payload && payload.kind === 'progress')) { cardPushSoon(); pushward?.soon(); }
   if (channel === 'research:changed' || channel === 'floors:changed') { tellPhone('requests', payload && payload.request); noteFinished(payload); }
   if (channel === 'coordinator:changed') tellPhone('messages', null);   // the project conversation on the phone too
 }
@@ -4075,6 +4076,10 @@ function registerActions() {
     }
   };
 
+  // 手机灵动岛 (pushward.js): each task's stage, read from the same briefs the phone gets, pushed to the PushWard app when it changes
+  pushward = require('./pushward').register({ handle, settings, secrets, file: path.join(app.getPath('userData'), 'pushward.json'),
+    projects: () => phoneActions.listProjects({ allRooms: true }), fetch: updateFetch });
+
   // ---- the project assistant doing what buttons used to do ---------------------------------------------------------------
   // Words → assistant-intents.parse → done here (adding a floor, lowering 托管), offered with a button when it cannot be taken back
   // (拆楼, raising 托管), or handed to the page (opening a floor, the experts, the take-over form) as `action.auto`.
@@ -5071,7 +5076,7 @@ const PHONE_PORT = 47613;   // the phone link's usual port (another free one whe
 
 function tellPhone(kind, request) {
   if (phone) phone.notify(kind, request);
-  if (kind === 'requests' || kind === 'outline' || kind === 'work' || kind === 'district') cardPushSoon();   // what the phone hears of may be new 待你处理
+  if (kind === 'requests' || kind === 'outline' || kind === 'work' || kind === 'district') { cardPushSoon(); pushward?.soon(); }   // what the phone hears of may be new 待你处理
 }
 
 // 「先放几天」 whose day has come (request-snooze.js): said once in the project chat and on the phone, then it is back in 待你处理.
@@ -5922,6 +5927,7 @@ app.whenReady().then(async () => {
   setInterval(() => remindSnoozed().catch(() => {}), 60000).unref();
   setInterval(() => watchPrs().catch(() => {}), 2 * 60000).unref();
   setInterval(cardPushSoon, 60000).unref();   // what no event announces (a floor's verdict written by itself) is still sent within a minute
+  setInterval(() => pushward?.soon(), 60000).unref();   // 灵动岛: what no event announces still reaches the phone within a minute or two
   clean(); check(); remindSnoozed().catch(() => {}); cardPushSoon();
   const appUpdateMod = require('./app-update');
   const appUpdater = new appUpdateMod.AppUpdater({
