@@ -236,6 +236,53 @@ test('settings: the test reads the account without using an update, turning off 
   assert.equal(demo.api.calls.at(-1).body.state, 'ended');
 });
 
+test('the phone draws what the computer\'s island draws: the curve as a timeline, the module cells and chapters as a gauge', () => {
+  const phase = { step: 2, total: 4, labels: ['规划', '开发', '验收', '完成'], label: '在写代码' };
+  const cells = pushward.contentOf('我的网站', { text: '做个网页' }, pushward.liveOf({ text: '做个网页', running: true, phase, live: { kind: 'cells', done: 3, total: 8, doing: 1 } }));
+  assert.deepEqual([cells.template, cells.value, cells.min_value, cells.max_value, cells.unit, cells.state], ['gauge', 3, 0, 8, '个模块', '在写代码']);
+  assert.equal(cells.current_step, null, 'the steps fields are cleared when the template changes (merge-patch null)');
+  const rphase = { step: 2, total: 3, labels: ['路线图', '实验', '收尾'], label: '在做第 3 轮实验' };
+  const curve = pushward.contentOf('机器人', { text: '训练' }, pushward.liveOf({ running: true, phase: rphase, live: { kind: 'curve', points: [10, 20.123456, 41.98765], target: 50, unit: '分', label: '平均回报' } }));
+  assert.deepEqual([curve.template, curve.value, curve.unit, curve.smoothing, curve.max_value], ['timeline', { 平均回报: 41.988 }, '分', true, null]);
+  const bars = pushward.contentOf('论文', { text: '写' }, pushward.liveOf({ running: true, phase: { step: 2, total: 4, labels: ['准备', '写作', '复核', '交付'], label: '在写' }, live: { kind: 'bars', parts: [1, 1, .5, 0] } }));
+  assert.deepEqual([bars.template, bars.value, bars.max_value, bars.unit], ['gauge', 63, 100, '%']);
+  const fork = { options: [{ title: '加大学习率' }, { title: '换奖励函数' }], recommended: 1 };
+  const wait = pushward.liveOf({ phase: rphase, need: { words: '等你选下一轮方案', fork }, live: { kind: 'curve', points: [1, 2], unit: '', label: 'r' } });
+  const w = pushward.contentOf('机器人', { text: '训练' }, wait);
+  assert.deepEqual([w.template, w.state, w.subtitle, w.accent_color], ['timeline', '等你选下一轮方案', '推荐：换奖励函数', 'orange']);
+  const done = pushward.contentOf('p', { text: 't' }, pushward.liveOf({ phase: { ...phase, step: 4, label: '已交付' }, live: { kind: 'cells', done: 8, total: 8 } }));
+  assert.deepEqual([done.template, done.progress, done.value], ['steps', 1, null], 'done goes back to the stages, at the end');
+});
+
+test('a new number on the figure is pushed at most every half hour, and only while the month allows it', async () => {
+  let doneCount = 1;
+  const live = () => ({ kind: 'cells', done: doneCount, total: 8 });
+  const r = rig({ projects: () => [project([room(2, { live: live() })])] });
+  await settle(r);
+  assert.equal(r.api.calls.length, 2);
+  doneCount = 2; await r.pw.check();
+  assert.equal(r.api.calls.length, 2, 'too soon after the last push');
+  r.tick(pushward.REFRESH_MS); await r.pw.check();
+  assert.equal(r.api.calls.length, 3, 'no settle wait for a number, half an hour later it goes');
+  assert.equal(r.api.calls.at(-1).body.content.value, 2);
+  await r.pw.check(); r.tick(pushward.REFRESH_MS); await r.pw.check();
+  assert.equal(r.api.calls.length, 3, 'same number: nothing');
+
+  // the month is paced: on the 2nd of December a number may not use what belongs to the rest of the month
+  const dir = tmp(), file = path.join(dir, 'pushward.json'), settings = new Settings(path.join(dir, 'settings.json'));
+  settings.setPushward(true);
+  let t = Date.parse('2026-12-02T09:00:00');
+  fs.writeFileSync(file, JSON.stringify({ month: 202612, used: 40, limit: 250, tracked: {} }));
+  const api = fakeApi();
+  let n = 1;
+  const pw = pushward.create({ settings, secrets: fakeSecrets(), file, projects: async () => [project([room(2, { live: { kind: 'cells', done: n, total: 8 } })])], fetch: api.fetch,
+    now: () => t, setTimer: () => ({ unref() {} }) });
+  await pw.check(); t += pushward.SETTLE_MS + 1; await pw.check();
+  assert.equal(api.calls.filter(c => c.method === 'PATCH').length, 1, 'a stage change still goes');
+  n = 2; t += pushward.REFRESH_MS; await pw.check();
+  assert.equal(api.calls.filter(c => c.method === 'PATCH').length, 1, 'ahead of the month: numbers wait');
+});
+
 test('the page has the switch and the key box, and the preload offers only these calls', () => {
   const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
   for (const id of ['pushward-on', 'pushward-key', 'pushward-save', 'pushward-test', 'pushward-demo', 'pushward-remove']) assert.ok(html.includes('id="' + id + '"'), id);

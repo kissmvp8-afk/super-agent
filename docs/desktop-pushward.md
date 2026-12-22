@@ -10,6 +10,21 @@
 4. 电脑上 Super Agent →「设置」→「其他」→「手机灵动岛显示进度」：把 Key 粘进去点「保存」，点「测试连接」（只读账户，不占次数），再打开开关。
 5. 想先看看样子，点「在手机上试一下」：灵动岛会出现一条「试一下：灵动岛进度」，20 秒后自动收掉（占 2 次）。
 
+## 和电脑灵动岛对应的部分
+
+2026-12-22 用户：「电脑上灵动岛有的，手机上也要有」。
+
+| 电脑灵动岛 | iPhone 灵动岛 / 锁屏（PushWard） |
+| --- | --- |
+| 平时画一张正在做的活的小图：研究的实时曲线 | timeline 模板：每推一次添一个点，连成曲线，旁边是最新的数和单位 |
+| 开发的模块格子（做了几个 / 共几个） | gauge 模板：值 = 做完几个，满格 = 共几个模块 |
+| 写作的章条 | gauge 模板：写了百分之几 |
+| 没在画图时（规划、做完） | steps 模板：规划→开发→验收→完成 这类几段 |
+| 要你拿主意时变成小卡 | 变橙色，说简报里那句「等你…」；研究等你选下一轮时副标题写「推荐：…」 |
+| 两件并行、点开每个项目一行 | 每件活一条实时活动，锁屏上一条一条排着（免费档最多同时 5 条） |
+| 就地点选项 | **还没做**：要用 PushWard 的 approval 模板，它的接口字段文档里没写全，拿准了再接 |
+| 全软件的提示都由它说一句 | 不推：那些是「已保存」这类给眼前看的话，推到手机会很快用完每月次数 |
+
 ## 什么时候推、推什么
 
 每件活只分几大段（[live-phase.js](../desktop/src/live-phase.js)），段一换才推一次：
@@ -20,7 +35,9 @@
 | 研究 | 路线图 → 实验 → 收尾 | 在准备实验路线图 / 在跑基线 / 在做第 N 轮实验 / 实验已结束 |
 | 调研、写作 | 准备 → 写作 → 复核 → 交付 | 在准备 / 在写 / 在独立复核 / 已交付 |
 
-另外三种变化也推一次：开始**等你**（橙色，话就是简报里那句「等你…」）、不再等你、**做完**（绿色，实时活动结束，锁屏上留 30 分钟）。研究层被暂停时灰色收掉。模块数、百分比、训练曲线这些一直在变的数**不推**，所以一件开发的活从头到尾大约 4 到 8 次。
+另外三种变化也推一次：开始**等你**（橙色，话就是简报里那句「等你…」）、不再等你、**做完**（绿色，实时活动结束，锁屏上留 30 分钟）。研究层被暂停时灰色收掉。
+
+图上的数（曲线添点、多做完一个模块、写作百分比）也推，但每条最多半小时一次，而且按这个月过了几天匀着用：过了三成的日子最多用三成的次数（再多给 10 次），超了就先只推上面那些大变化。
 
 一个新样子要稳住 15 秒才推，来回闪的不推；同一个样子不推第二次。只为正在干活或在等你的活开新的实时活动，做完、没动静的不开。
 
@@ -41,7 +58,7 @@ PushWard 免费档：每月 250 次实时活动更新，同时最多 5 条（App
 [pushward.js](../desktop/src/pushward.js)，地址写死 `https://api.pushward.app`，`Authorization: Bearer <Key>`：
 
 - `POST /activities` `{slug, name, priority, ended_ttl, stale_ttl, dismissal_ttl}`：开一条（新开的是 ended 状态，不占次数）。slug 是 `sa-` 加项目文件夹和任务 id 的哈希。
-- `PATCH /activities/{slug}`（`application/merge-patch+json`）`{state: "ongoing" | "ended", content}`：开始、换段、结束，每次算一次更新。`content` 用 steps 模板：`template, progress, state, icon, subtitle, current_step, total_steps, step_labels, accent_color`。
+- `PATCH /activities/{slug}`（`application/merge-patch+json`）`{state: "ongoing" | "ended", content}`：开始、换段、结束，每次算一次更新。`content` 按电脑灵动岛那张图选模板：曲线用 timeline（`value: {指标名: 数}`、`unit`、`smoothing`），模块格子和章条用 gauge（`value`、`min_value`、`max_value`、`unit`），其余用 steps（`progress, current_step, total_steps, step_labels`）；都带 `state, icon, subtitle, accent_color`。换模板时把别的模板的字段写成 null（merge-patch 里就是删掉）。
 - `GET /auth/me`：「测试连接」读 `live_activity_updates_used / _limit`、`quota_resets_at`。
 
 接线：main.js 在 `send()` 里和 `cardPushSoon` 同样的那些频道、`tellPhone` 和每分钟各叫一次 `pushward.soon()`；`check()` 读 `phoneActions.listProjects({ allRooms: true })` 的简报，每个 room 的 `phase` 由 neighborhood.js 用 `phaseOf` 写进去。设置 `settings.pushward`（默认 false），Key 在 secrets.js 的 `pushward`。测试 `desktop/test/pushward.test.js`。

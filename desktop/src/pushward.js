@@ -4,8 +4,12 @@ const { writeStateJson } = require('./state-json');
 // 放到 iPhone 的灵动岛和锁屏上，不用苹果开发者账号。电脑只调 PushWard 的接口（API，写死），两个请求：
 //   POST  /activities          {slug, name, ...}            开一条（新开的是 ended 状态）
 //   PATCH /activities/{slug}   {state: ongoing|ended, content} 开始、换段、结束（content 用 steps 模板）
-// 免费档每月 250 次实时活动更新、同时最多 5 条，所以只在大段一换（live-phase.js：规划→开发→验收→完成 这类）、等你 / 不等你、
-// 做完、停下时才推，同一个样子不推第二次；一个新样子要稳住 SETTLE_MS 才推，免得来回闪。这个月快用完就先停，下个月自动恢复。
+// 2026-12-22 用户「电脑上灵动岛有的，手机上也要有」：电脑灵动岛平时画的那张小图手机上也画——研究的实时曲线用 timeline 模板
+// （每推一次添一个点，连成曲线），开发的模块格子用 gauge（做了几个 / 共几个），写作的章条用 gauge（百分比）；没在画图的时候
+// （规划、做完）用 steps 模板画几段。等你时变橙色，说的是简报里那句「等你…」，研究等你选下一轮时再说推荐哪条。
+// 免费档每月 250 次实时活动更新、同时最多 5 条，所以分两种推：大变化（换段、等你 / 不等你、做完、停下、换了图）稳住 SETTLE_MS
+// 就推；图上的数变了（曲线添点、多做完一个模块）每条至少隔 REFRESH_MS，而且按这个月过了多少天匀着用，用超了就只推大变化。
+// 这个月快用完就先停，下个月自动恢复。
 // 默认关；用户在设置里贴 PushWard 的 Key（存系统钥匙串，secrets.js）再打开。推不出去只记一句错，绝不影响干活。
 // 发出去的只有：项目名、任务的头 40 个字、这一段的名字和一句话（等你时是简报里那句「等你…」）。没有命令、文件、地址。
 //   register({ handle, settings, secrets, file, projects, fetch, now, setTimer }) -> { soon(), check(), status() }
@@ -20,6 +24,7 @@ const RESERVE = 6;                // 留几次给收尾（ended），新的开�
 const SOON_MS = 8000;             // 一阵变化只看一次
 const SETTLE_MS = 15000;          // 新样子要稳住这么久才推
 const RETRY_MS = 5 * 60 * 1000;   // 网络不通时隔多久再试
+const REFRESH_MS = 30 * 60 * 1000; // 图上的数（曲线的点、模块数）每条至多半小时推一次
 const TIMEOUT_MS = 15000;
 const TTL = { ended_ttl: 3600, stale_ttl: 8 * 3600, dismissal_ttl: 1800 };   // 秒：结束后 1 小时删、8 小时没动静自动结束、结束后锁屏留 30 分钟
 const COLOR = { run: 'indigo', wait: 'orange', done: 'green', stop: 'gray' };
@@ -29,6 +34,20 @@ const cut = (t, n) => Array.from(String(t ?? '').replace(/\s+/g, ' ').trim()).sl
 const slugOf = (folder, request) => 'sa-' + crypto.createHash('sha256').update(String(folder) + '\n' + String(request)).digest('hex').slice(0, 20);
 const monthOf = ms => { const d = new Date(ms); return d.getFullYear() * 100 + d.getMonth() + 1; };
 
+// 电脑灵动岛那张小图（isle-live.js 的 room.live）在手机上要的几个数
+const num = v => typeof v === 'number' && Number.isFinite(v);
+const round3 = v => Math.round(v * 1000) / 1000;
+function figureOf(live) {
+  if (!live || typeof live !== 'object') return null;
+  if (live.kind === 'curve' && Array.isArray(live.points) && num(live.points.at(-1)))
+    return { kind: 'curve', value: round3(live.points.at(-1)), label: cut(live.label || '主指标', 16) || '主指标', unit: cut(live.unit || '', 8) };
+  if (live.kind === 'cells' && Number.isInteger(live.total) && live.total > 0)
+    return { kind: 'cells', value: Math.min(live.done || 0, live.total), max: live.total };
+  if (live.kind === 'bars' && Array.isArray(live.parts) && live.parts.length)
+    return { kind: 'bars', value: Math.round(live.parts.reduce((a, b) => a + (num(b) ? b : 0), 0) / live.parts.length * 100), max: 100 };
+  return null;
+}
+
 // 一个任务此刻在灵动岛上的样子（不发网络；测试和设置页预览都用它）
 function liveOf(room) {
   const phase = room?.phase;
@@ -37,25 +56,31 @@ function liveOf(room) {
   const stopped = !done && phase.stopped === true;
   const tone = done ? 'done' : stopped ? 'stop' : room.need ? 'wait' : 'run';
   const words = tone === 'wait' ? (room.need.words || '等你拿主意') : phase.label;
-  return { tone, step: Math.min(phase.step, phase.total), total: phase.total, labels: (phase.labels || []).map(l => cut(l, 8)), state: cut(words, 60), done, stopped };
+  const fork = tone === 'wait' && room.need.fork;   // 研究等你选下一轮：电脑上就地选的那几条，推荐的那条说出来
+  const pick = fork && Number.isInteger(fork.recommended) ? fork.options?.[fork.recommended] : null;
+  return { tone, step: Math.min(phase.step, phase.total), total: phase.total, labels: (phase.labels || []).map(l => cut(l, 8)), state: cut(words, 60), done, stopped,
+    figure: done || stopped ? null : figureOf(room.live), ...(pick?.title ? { advice: cut('推荐：' + pick.title, 40) } : {}) };
 }
 
+// 各模板用到的字段（换模板时把上一个模板的字段清掉：merge-patch 里 null 就是删）
+const FIELDS = ['progress', 'subtitle', 'current_step', 'total_steps', 'step_labels', 'value', 'min_value', 'max_value', 'unit', 'smoothing'];
 function contentOf(projectName, room, live) {
-  return {
-    template: 'steps',
-    progress: live.done ? 1 : Math.round(((live.step - 0.5) / live.total) * 1000) / 1000,
-    state: live.state,
-    icon: ICON[live.tone],
-    subtitle: cut([cut(projectName, 16), cut(room.text, 24)].filter(Boolean).join(' · '), 44),
-    current_step: live.step,
-    total_steps: live.total,
-    step_labels: live.labels,
-    accent_color: COLOR[live.tone],
-  };
+  const subtitle = live.advice || cut([cut(projectName, 16), cut(room.text, 24)].filter(Boolean).join(' · '), 44);
+  const base = { state: live.state, icon: ICON[live.tone], accent_color: COLOR[live.tone] };
+  const f = live.figure;
+  let own;
+  if (f?.kind === 'curve') own = { template: 'timeline', value: { [f.label]: f.value }, unit: f.unit, smoothing: true, subtitle };
+  else if (f) own = { template: 'gauge', value: f.value, min_value: 0, max_value: f.max, unit: f.kind === 'cells' ? '个模块' : '%', subtitle };
+  else own = { template: 'steps', progress: live.done ? 1 : round3((live.step - 0.5) / live.total), subtitle, current_step: live.step, total_steps: live.total, step_labels: live.labels };
+  const out = { ...base, ...own };
+  for (const k of FIELDS) if (!(k in out)) out[k] = null;
+  return out;
 }
 
 const nameOf = (projectName, room) => cut(room.text, 40) || cut(projectName, 40) || 'Super Agent';
-const fingerprint = live => JSON.stringify([live.step, live.tone, live.state]);
+// 大变化（要推）和图上的数（隔一阵才推）分开记
+const fingerprint = live => JSON.stringify([live.step, live.tone, live.state, live.figure?.kind || 'steps', live.advice || '']);
+const figureMark = live => JSON.stringify(live.figure ? [live.figure.value, live.figure.max ?? null, live.figure.label ?? null] : null);
 
 // 每个项目简报里的每一件活（main.js 的 listProjects({ allRooms: true })）
 function roomsOf(projects) {
@@ -97,6 +122,12 @@ function create({ settings, secrets, file, projects, fetch, now = () => Date.now
     if (data.month !== m) { data.month = m; data.used = 0; if (data.pausedUntil && data.pausedUntil < now()) data.pausedUntil = 0; }
   }
   const left = () => { rollMonth(); return data.limit - data.used; };
+  // 图上的数推不推：这个月按天匀着用（过了几成的日子，最多用几成的次数，再多给 10 次），留出 RESERVE 的三倍给大变化和收尾
+  function paced() {
+    const d = new Date(now()), days = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    const part = (d.getDate() - 1 + (d.getHours() * 60 + d.getMinutes()) / 1440) / days;
+    return left() > RESERVE * 3 && data.used < data.limit * part + 10;
+  }
 
   async function call(method, path, body, key = keyOf()) {
     if (!key) throw new PushWardError('还没填 PushWard 的 Key');
@@ -166,17 +197,21 @@ function create({ settings, secrets, file, projects, fetch, now = () => Date.now
           if (ending || !(r.room.running || r.room.need)) continue;   // 没开过的只为在干活或在等你的开
           if (live + starting >= MAX_LIVE) continue;
         }
-        const fp = fingerprint(r.live);
-        if (t && t.fp === fp) { pending.delete(r.slug); continue; }
-        const p = pending.get(r.slug);
-        if (!p || p.fp !== fp) { pending.set(r.slug, { fp, since: now() }); settling = true; continue; }
-        if (now() - p.since < SETTLE_MS) { settling = true; continue; }
-        if (left() <= (ending ? 0 : RESERVE)) { data.lastError = { text: '这个月的免费次数快用完了，先停推送，下个月自动恢复', at: now() }; continue; }
+        const fp = fingerprint(r.live), mark = figureMark(r.live);
+        if (t && t.fp === fp) {   // 没有大变化：图上的数变了，隔够了、这个月匀得过来才推
+          pending.delete(r.slug);
+          if (t.mark === mark || now() - (t.markAt || 0) < REFRESH_MS || !paced()) continue;
+        } else {
+          const p = pending.get(r.slug);
+          if (!p || p.fp !== fp) { pending.set(r.slug, { fp, since: now() }); settling = true; continue; }
+          if (now() - p.since < SETTLE_MS) { settling = true; continue; }
+          if (left() <= (ending ? 0 : RESERVE)) { data.lastError = { text: '这个月的免费次数快用完了，先停推送，下个月自动恢复', at: now() }; continue; }
+        }
         const content = contentOf(r.project, r.room, r.live);
         await push(r.slug, nameOf(r.project, r.room), r.live, content, ending);
         pending.delete(r.slug);
         if (ending) delete data.tracked[r.slug];
-        else { if (!t) starting += 1; data.tracked[r.slug] = { fp, folder: r.folder, content, at: now() }; }
+        else { if (!t) starting += 1; data.tracked[r.slug] = { fp, mark, markAt: now(), folder: r.folder, content, at: now() }; }
       }
     } catch (error) {
       if (error instanceof PushWardError) failed(error); else data.lastError = { text: '推送出错了', at: now() };
@@ -260,7 +295,8 @@ function create({ settings, secrets, file, projects, fetch, now = () => Date.now
     // 「在手机上试一下」：开一条样子和真的一样的，过 20 秒收掉（占 2 次）
     async demo() {
       if (left() <= RESERVE) throw new Error('这个月的免费次数快用完了，先不试了');
-      const slug = 'sa-demo', room = { text: '试一下：灵动岛进度', phase: { step: 2, total: 4, labels: ['规划', '开发', '验收', '完成'], label: '在写代码' } };
+      const slug = 'sa-demo', room = { text: '试一下：灵动岛进度', phase: { step: 2, total: 4, labels: ['规划', '开发', '验收', '完成'], label: '在写代码' },
+        live: { kind: 'cells', done: 3, total: 8, doing: 1 } };
       const live = liveOf(room), content = contentOf('Super Agent', room, live);
       try {
         await call('POST', '/activities', { slug, name: '试一下：灵动岛进度', priority: 5, ...TTL });
@@ -289,4 +325,4 @@ function register({ handle, ...options }) {
   return pw;
 }
 
-module.exports = { register, create, liveOf, contentOf, roomsOf, slugOf, fingerprint, API, SECRET_ID, MAX_LIVE, SETTLE_MS };
+module.exports = { register, create, liveOf, contentOf, figureOf, roomsOf, slugOf, fingerprint, API, SECRET_ID, MAX_LIVE, SETTLE_MS, REFRESH_MS };
