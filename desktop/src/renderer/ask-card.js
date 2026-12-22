@@ -14,7 +14,6 @@
   let open = false;     // the detail unfolded
   let busy = false;
   let error = '';
-  let ticks = new Set();   // a share card (share-offers.js): which of its things go
   let raf = 0;
 
   const dock = document.createElement('section');
@@ -49,7 +48,7 @@
       return;
     }
     const fresh = it.id !== shownId;
-    if (fresh) { open = false; error = ''; busy = false; ticks = new Set((it.share?.items || []).flatMap((x, i) => (x.held ? [] : [i]))); }
+    if (fresh) { open = false; error = ''; busy = false; }
     shownId = it.id;
     dock.hidden = false;
     dock.classList.remove('is-leaving');
@@ -61,13 +60,12 @@
     card.setAttribute('aria-label', it.message);
 
     const head = el('header', 'ask-head');
-    head.append(el('span', 'ask-seal', it.share ? '享' : it.level === 'red' ? '红' : '准'), el('span', 'ask-kicker', it.share ? '分享到愚公' : LEVEL_WORDS[it.level] || LEVEL_WORDS.ask));
+    head.append(el('span', 'ask-seal', it.level === 'red' ? '红' : '准'), el('span', 'ask-kicker', LEVEL_WORDS[it.level] || LEVEL_WORDS.ask));
     if (items.length > 1) head.append(el('span', 'ask-more', '还有 ' + (items.length - 1) + ' 件'));
     card.append(head);
 
     card.append(el('h3', 'ask-title', it.message));
-    if (it.share) card.append(window.ShareCard.list(it.share, ticks, { open, onTick: () => window.ShareCard.refresh(card.querySelector('.ask-btn.is-main'), it.buttons[it.buttons.findIndex((_, i) => i !== it.cancelId)], it.share, ticks) }));
-    else if (it.detail) {
+    if (it.detail) {
       const { box, long } = detailNode(it.detail);
       card.append(box);
       if (long) {
@@ -84,17 +82,10 @@
     const order = [it.cancelId, ...it.buttons.map((_, i) => i).filter(i => i !== it.cancelId)];
     const main = order[1] ?? -1;
     for (const i of order) {
-      if (it.share && i === main) {
-        const see = el('button', 'ask-btn', open ? '收起内容' : '看看内容');
-        see.type = 'button';
-        see.setAttribute('aria-expanded', String(open));
-        see.addEventListener('click', () => { open = !open; render(); });
-        row.append(see);
-      }
-      const b = el('button', 'ask-btn' + (order.length === 1 || i === main ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.share && i === main ? window.ShareCard.go(it.buttons[i], it.share, ticks) : it.buttons[i]);
+      const b = el('button', 'ask-btn' + (order.length === 1 || i === main ? ' is-main' : i === it.cancelId ? ' is-quiet' : ''), it.buttons[i]);
       b.type = 'button';
       b.dataset.index = String(i);
-      b.disabled = busy || Boolean(it.share && i === main && !ticks.size);
+      b.disabled = busy;
       b.addEventListener('click', () => choose(it, i, b));
       row.append(b);
     }
@@ -111,7 +102,7 @@
     for (const b of dock.querySelectorAll('.ask-btn')) b.disabled = true;
     button.classList.add('is-picked');
     try {
-      await api.askAnswer(it.id, index, it.share ? [...ticks] : null);
+      await api.askAnswer(it.id, index);
       dock.querySelector('.ask-card')?.classList.add('is-done');
     } catch (e) {
       busy = false;
@@ -155,7 +146,9 @@
   function stopPlacing() { if (raf) cancelAnimationFrame(raf); raf = 0; }
 
   function take(list) {
-    items = Array.isArray(list) ? list.slice() : [];
+    const all = Array.isArray(list) ? list : [];
+    items = all.filter(i => !i.share);   // sharing grows out of the island (share-isle.js)
+    window.ShareIsle?.take(all.filter(i => i.share));
     if (shownId && !items.some(i => i.id === shownId)) busy = false;
     render();
   }

@@ -45,6 +45,7 @@
   <link rel="stylesheet" href="control-room.css">
   <link rel="stylesheet" href="ask-card.css">
   <link rel="stylesheet" href="share-card.css">
+  <link rel="stylesheet" href="share-isle.css">
   <link rel="stylesheet" href="chat-paper.css">
 </head>
 <body>
@@ -81,6 +82,8 @@
     <button id="isle-live" class="isle-live" type="button" aria-expanded="false" aria-controls="attention-pop" hidden></button>
     <button id="isle-more" class="isle-more" type="button" aria-controls="attention-pop" hidden></button>
     <button id="working-chip" class="chip working" type="button" aria-expanded="false" aria-controls="attention-pop" hidden></button>
+    <!-- a share card folded away, still waiting (share-isle.js) -->
+    <button id="isle-share-chip" class="chip share-chip" type="button" aria-controls="isle-share" hidden></button>
     <div class="attention-wrap">
       <button id="attention-button" class="chip attention" aria-expanded="false" aria-controls="attention-pop" title="跨项目等待你验收或处理的事项" hidden></button>
       <div id="attention-pop" class="attention-pop" hidden role="dialog" aria-label="待你处理">
@@ -93,6 +96,7 @@
         <div id="isle-projects" class="isle-projects" hidden></div>
       </div>
       <div id="isle-ask" class="attention-pop isle-ask" hidden role="dialog" aria-label="等你定"></div>
+      <div id="isle-share" class="attention-pop isle-ask isle-share" hidden role="dialog" aria-label="分享到愚公"></div>
     </div>
     <div id="hands-wrap" class="hands-wrap" hidden>
       <!-- (2026-12-02) a status, not a menu: say 「全交给 AI」「省心托管」「我盯着」 to the project assistant (raising it asks for one tap) -->
@@ -454,6 +458,8 @@
     </section>
       <label id="desk-isle-step" class="cr-line row setting-row"><span>灵动岛跟到桌面顶上<small class="muted">切到别的软件时，有活在干或有事等你才出现</small></span>
         <input id="desk-isle-on" type="checkbox" role="switch"></label>
+      <label id="share-auto-step" class="cr-line row setting-row"><span>项目做完自动分享到愚公<small class="muted">去掉隐私、查过没问题的模块和经验直接交，不再问；拿不准的不交</small></span>
+        <input id="share-auto-on" type="checkbox" role="switch"></label>
       <div class="cr-line row setting-row"><span>AI 用的浏览器<small class="muted">登录一次网站，AI 就能替你在网页上点、填、查</small></span>
         <button id="browser-button" class="link" type="button">打开</button></div>
       <details class="settings-advanced">
@@ -651,6 +657,8 @@
   <script src="isle-figure.js"></script>
   <script src="isle.js"></script>
   <script src="share-card.js"></script>
+  <script src="party.js"></script>
+  <script src="share-isle.js"></script>
   <script src="ask-card.js"></script>
   <script src="chat-paper.js"></script>
   <script src="leaderboard.js"></script>

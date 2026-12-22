@@ -109,3 +109,14 @@ test('a share card answers with the ticked things only: never one held back, nev
   answer = show(); s.ask.cancelAll();
   assert.equal((await answer).closed, true);
 });
+
+test('以后默认分享 comes only with a yes, and only when the card offered it', async () => {
+  const s = setup();
+  for (const [offered, index, expected] of [[true, 0, true], [false, 0, undefined], [true, 1, undefined]]) {
+    const answer = s.ask.dialog.showMessageBox(s.win, { type: 'question', message: '分享？', buttons: ['分享', '这次不了'], cancelId: 1, share: { foot: '', always: offered, items: [{ kind: '模块', name: '甲', note: '', text: '全文' }] } });
+    s.tick(500); s.ask.input();
+    s.ask.answer(s.ask.list()[0].id, index, 'page', [0], true);
+    assert.equal((await answer).always, expected);
+  }
+  assert.equal(s.ask.touched(), true); s.tick(600000); assert.equal(s.ask.touched(), false);
+});
