@@ -1,0 +1,70 @@
+/* ===================================================================================================================
+   勾选框、单选、开关、下拉框、展开箭头：全软件同一套（2026-12-22）。系统自带的样子跟这套纸和金线不搭，而且没有过渡。
+   选择器都用 :where，谁要特别的样子照旧自己写。时长和曲线只用 tokens.css。
+   =================================================================================================================== */
+:root { interpolate-size: allow-keywords; }
+
+/* ---- a tick is drawn, like a pen stroke ---- */
+:where(input[type="checkbox"]:not([role="switch"]), input[type="radio"]) { appearance: none; flex: none; position: relative; display: inline-grid; place-content: center;
+  width: 17px; height: 17px; margin: 0; padding: 0; border-radius: 5px; background: var(--panel); cursor: pointer; vertical-align: -3px;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text) 28%, transparent); }
+:where(input[type="radio"]) { border-radius: 50%; }
+:where(input[type="checkbox"]:not([role="switch"]))::before { content: ''; width: 9px; height: 5px; margin-top: -2px; border: solid var(--accent-text); border-width: 0 0 1.8px 1.8px;
+  rotate: -45deg; clip-path: inset(0 100% 0 0); }
+:where(input[type="radio"])::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-text); scale: 0; }
+:where(input[type="checkbox"]:not([role="switch"]), input[type="radio"]):checked { background: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+:where(input[type="checkbox"]:not([role="switch"])):checked::before { clip-path: inset(-2px); }
+:where(input[type="radio"]):checked::before { scale: 1; }
+:where(input[type="checkbox"], input[type="radio"]):hover:not(:checked, :disabled) { box-shadow: inset 0 0 0 1.5px var(--accent); }
+:where(input[type="checkbox"], input[type="radio"]):disabled { opacity: .45; cursor: default; }
+:where(input[type="checkbox"], input[type="radio"]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- a switch: for what is on by itself ---- */
+:where(input[role="switch"]) { appearance: none; flex: none; position: relative; width: 38px; height: 22px; margin: 0; padding: 0; border-radius: var(--r-pill); cursor: pointer;
+  background: color-mix(in srgb, var(--text) 18%, transparent); box-shadow: none; }
+:where(input[role="switch"])::before { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: var(--r-pill); background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .28); }
+:where(input[role="switch"]):checked { background: var(--ok); box-shadow: none; }
+:where(input[role="switch"]):checked::before { left: 19px; }
+:where(input[role="switch"]):active:not(:disabled)::before { width: 20px; }
+:where(input[role="switch"]):checked:active:not(:disabled)::before { left: 15px; }
+
+/* ---- a choice opens as our own sheet of paper, not the system's menu ---- */
+@supports (appearance: base-select) {
+  :where(select:not([multiple], [size])) { appearance: base-select; display: inline-flex; align-items: center; background-image: none !important; cursor: pointer; }
+  :where(select:not([multiple], [size]))::picker(select) { appearance: base-select; min-width: anchor-size(width); max-width: min(420px, 90vw); max-height: 320px; margin: 5px 0; padding: 5px; overflow-y: auto;
+    border: 0; border-radius: var(--r-m); background: var(--panel); color: var(--text); font: 400 var(--fs-s)/1.5 var(--font-sans);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--gold) 38%, var(--line)), var(--shadow-3); }
+  :where(select)::picker-icon { content: ''; flex: none; width: 6px; height: 6px; margin: -3px 2px 0 auto; border: solid currentColor; border-width: 0 1.5px 1.5px 0; rotate: 45deg; opacity: .6; }
+  :where(select):open::picker-icon { rotate: 225deg; translate: 0 3px; }
+  :where(select) option { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 12px 5px 8px; border-radius: var(--r-s); background: none; color: var(--ink-soft); cursor: pointer; }
+  :where(select) option:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--text); outline: none; }
+  :where(select) option:checked { color: var(--text); font-weight: 600; }
+  :where(select) option::checkmark { content: ''; flex: none; width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; background: var(--accent); }
+  :where(select) option:disabled { opacity: .45; }
+}
+
+/* ---- something folded: one small arrow that turns, and the content unrolls ---- */
+:where(details:not(.more, .hub-view, .doc-section, .eo-card) > summary) { list-style: none; cursor: pointer; }
+:where(details:not(.more, .hub-view, .doc-section, .eo-card) > summary)::-webkit-details-marker { display: none; }
+:where(details:not(.more, .hub-view, .doc-section, .eo-card) > summary)::before { content: ''; display: inline-block; flex: none; width: 5px; height: 5px; margin: 0 9px 0 2px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; rotate: -45deg; vertical-align: 2px; opacity: .65; }
+:where(details[open]:not(.more, .hub-view, .doc-section, .eo-card) > summary)::before { rotate: 45deg; }
+:where(details > summary):hover { color: var(--accent); }
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(input[type="checkbox"], input[type="radio"]) { transition: background-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease); }
+  :where(input[type="checkbox"]:not([role="switch"]), input[type="radio"]):active:not(:disabled) { scale: .88; }
+  :where(input[type="checkbox"]:not([role="switch"]))::before { transition: clip-path var(--motion-base) var(--ease-out); }
+  :where(input[type="radio"])::before { transition: scale var(--motion-base) var(--ease-spring); }
+  :where(input[role="switch"])::before { transition: left var(--motion-base) var(--ease-spring), width var(--motion-fast) var(--ease); }
+  :where(summary)::before { transition: rotate var(--motion-base) var(--ease-spring); }
+  :where(details:not(.hub-view))::details-content { block-size: 0; overflow: clip; overflow-clip-margin: 14px; opacity: 0;
+    transition: block-size var(--motion-base) var(--ease-out), opacity var(--motion-base) var(--ease), content-visibility var(--motion-base) allow-discrete; }
+  :where(details[open]:not(.hub-view))::details-content { block-size: auto; opacity: 1; }
+  @supports (appearance: base-select) {
+    :where(select)::picker-icon { transition: rotate var(--motion-base) var(--ease-spring), translate var(--motion-base) var(--ease-spring); }
+    :where(select)::picker(select) { opacity: 0; translate: 0 -6px; transition: opacity var(--motion-fast) var(--ease), translate var(--motion-base) var(--ease-out), display var(--motion-fast) allow-discrete, overlay var(--motion-fast) allow-discrete; }
+    :where(select):open::picker(select) { opacity: 1; translate: 0 0; }
+    @starting-style { :where(select):open::picker(select) { opacity: 0; translate: 0 -6px; } }
+  }
+}

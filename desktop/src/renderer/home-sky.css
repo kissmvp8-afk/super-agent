@@ -4,16 +4,22 @@
    时长和曲线只用 tokens.css 的动效变量；「减少动态效果」时云不飘、窗不闪、铃不晃。
    =================================================================================================================== */
 
-/* the page around it: the home is full-bleed now, the input stays a readable width and floats at the bottom */
-.home.sky-home { max-width: none; padding: 0; overflow-y: auto; overflow-x: hidden; }
-.home.sky-home > .home-hero { padding: 0; display: block; text-align: left; flex: 1 0 auto; }
+/* the page around it (2026-12-22, 「天际线铺满」): the sky fills the whole page, the cards are dealt out on the street, and the box you
+   type in stands on the ground in front. While you talk the city draws back to a strip along the top. home-sky.js place() works out
+   where the street runs (--street) and how large the cards are (--dk). */
+.home.sky-home { position: relative; max-width: none; padding: 0; overflow: hidden; }
+.home.sky-home > .home-hero { position: absolute; inset: 0 0 auto; z-index: 1; display: block; height: 100%; padding: 0; text-align: left; }
+.home.sky-home.talking > .home-hero { height: 132px; }
 .home.sky-home > .assistant-thread, .home.sky-home > .home-bottom { width: min(760px, calc(100% - 48px)); margin-inline: auto; }
-.home.sky-home > .home-bottom { position: sticky; bottom: 0; z-index: 6; padding: 18px 0 20px;
-  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg) 82%, transparent) 30%, var(--bg) 62%); }
-.home.sky-home.talking { overflow: hidden; }
-.home.sky-home.talking > .home-hero { display: none; }   /* the conversation takes the page */
+.home.sky-home > .assistant-thread { position: relative; z-index: 2; margin-top: 126px; }
+.home.sky-home > .home-bottom { position: relative; z-index: 8; margin-top: auto; padding: 14px 0 20px; }
+.home.sky-home:not(.talking) .assistant-form { background: color-mix(in srgb, var(--panel) 94%, transparent); }
+.home.sky-home:not(.talking) .assistant-hint { background: color-mix(in srgb, var(--panel) 80%, transparent); border-color: color-mix(in srgb, #fff 30%, transparent); }
+.home.sky-home:not(.talking):is([data-phase="night"], [data-phase="dusk"]) .repo-take { color: rgba(246, 239, 228, .74); }
+.home.sky-home:not(.talking):is([data-phase="night"], [data-phase="dusk"]) .repo-take:hover { color: #fff; }
 
-.hs {
+/* the light of the hour; a card opened over the page (.dk-sheet) or in the air (.dk-flyer) is lit by the same */
+:is(.hs, .dk-sheet, .dk-flyer) {
   --hs-ink: #23262e; --hs-ink-soft: #4c5160;
   --hs-sky-1: #8fb9e2; --hs-sky-2: #c7def1; --hs-sky-3: #f5ead9;
   --hs-far-1: rgba(110, 132, 160, .34); --hs-far-2: rgba(130, 150, 176, .22); --hs-far-win: transparent;
@@ -31,14 +37,14 @@
   --hs-wait: #ff8a5b; --hs-wait-glow: rgba(255, 120, 70, .55);
   --hs-awn-1: #c4553a; --hs-awn-2: #3f7f72; --hs-awn-3: #2f5f93; --hs-awn-4: #c99a2e;
   --hs-leaf: #6f9466; --hs-pole: #6b6a6c;
-  position: relative; color: var(--text);
 }
-.hs[data-phase="dawn"] {
+.hs { --street: 46px; --dk: 1; position: relative; height: 100%; color: var(--text); }
+:is(.hs, .dk-sheet, .dk-flyer)[data-phase="dawn"] {
   --hs-sky-1: #7d96c8; --hs-sky-2: #e8b9b0; --hs-sky-3: #fbe3c4;
   --hs-orb: radial-gradient(circle, #fff3d6 0 28%, rgba(255, 214, 170, .6) 45%, rgba(255, 200, 150, 0) 70%);
   --hs-cloud: rgba(255, 236, 226, .8);
 }
-.hs[data-phase="dusk"] {
+:is(.hs, .dk-sheet, .dk-flyer)[data-phase="dusk"] {
   --hs-ink: #fff8ef; --hs-ink-soft: rgba(255, 244, 230, .82);
   --hs-sky-1: #34457e; --hs-sky-2: #b0708f; --hs-sky-3: #f5ac78;
   --hs-far-1: rgba(70, 60, 100, .55); --hs-far-2: rgba(120, 80, 120, .35); --hs-far-win: rgba(255, 210, 140, .7);
@@ -52,7 +58,7 @@
   --hs-pane: #3d4660; --hs-pane-hi: #7d7fa3; --hs-glow: rgba(255, 186, 80, .55);
   --hs-leaf: #4d6a52;
 }
-.hs[data-phase="night"] {
+:is(.hs, .dk-sheet, .dk-flyer)[data-phase="night"] {
   --hs-ink: #f6f1e8; --hs-ink-soft: rgba(236, 231, 222, .72);
   --hs-sky-1: #05081a; --hs-sky-2: #121a3b; --hs-sky-3: #2c2547;
   --hs-far-1: rgba(30, 36, 70, .9); --hs-far-2: rgba(45, 48, 88, .7); --hs-far-win: rgba(255, 205, 130, .75);
@@ -70,10 +76,10 @@
 }
 
 /* ---- the stage ----------------------------------------------------------------------------------------------------- */
-.hs-stage { position: relative; height: clamp(300px, 43vh, 470px); overflow: hidden; isolation: isolate;
+.hs-stage { position: relative; height: 100%; overflow: hidden; isolation: isolate;
   background: linear-gradient(to bottom, var(--hs-sky-1), var(--hs-sky-2) 58%, var(--hs-sky-3));
   transition: background var(--motion-tide) var(--ease); }
-.hs-stage::after { content: ''; position: absolute; inset: auto 0 0 0; height: 40px; z-index: 6; pointer-events: none;
+.hs-stage::after { content: ''; position: absolute; inset: auto 0 0 0; height: 34px; z-index: 6; pointer-events: none; opacity: 0;
   background: linear-gradient(to bottom, transparent, var(--bg)); }
 .sky-air { position: absolute; inset: 0; background: radial-gradient(120% 70% at 78% 100%, rgba(255, 220, 170, .35), transparent 60%); mix-blend-mode: soft-light; }
 .hs[data-phase="night"] .sky-air { background: radial-gradient(100% 60% at 50% 100%, rgba(255, 160, 90, .18), transparent 60%); mix-blend-mode: screen; }
@@ -91,11 +97,11 @@
 .sky-clouds i { position: absolute; left: calc(var(--i) * 27% - 10%); top: calc(12% + var(--i) * 9%); width: calc(220px + var(--i) * 40px); height: 46px;
   border-radius: 50%; background: var(--hs-cloud); filter: blur(16px); opacity: .9; }
 .sky-clouds i::after { content: ''; position: absolute; left: 22%; top: -18px; width: 55%; height: 44px; border-radius: 50%; background: inherit; }
-.sky-far { position: absolute; left: -2%; width: 104%; bottom: 44px; pointer-events: none; }
+.sky-far { position: absolute; left: -2%; width: 104%; bottom: calc(var(--street) - 2px); pointer-events: none; }
 .sky-far.f2 { height: 64%; opacity: .9; }
 .sky-far.f1 { height: 46%; }
 /* haze at the horizon: the far city sinks into it, the near buildings stand out */
-.hs-mist { position: absolute; left: 0; right: 0; bottom: 40px; height: 42%; pointer-events: none;
+.hs-mist { position: absolute; left: 0; right: 0; bottom: calc(var(--street) - 6px); height: 42%; pointer-events: none;
   background: linear-gradient(to top, color-mix(in srgb, var(--hs-sky-3) 85%, transparent), transparent); }
 .hs[data-phase="night"] .hs-mist { background: linear-gradient(to top, rgba(70, 50, 90, .45), transparent); }
 .sky-far.f2 .far-shape { fill: var(--hs-far-2); }
@@ -103,12 +109,19 @@
 .sky-far .far-win { fill: var(--hs-far-win); }
 .sky-far.f2 .far-win { opacity: .5; }
 
-/* the ground: a street with lamps; at night it is wet and the lit windows reflect in it */
-.hs-ground { position: absolute; left: 0; right: 0; bottom: 0; height: 46px; z-index: 3;
-  background: linear-gradient(to bottom, var(--hs-curb) 0 3px, var(--hs-ground-1) 3px, var(--hs-ground-2)); }
-.hs-ground::after { content: ''; position: absolute; left: 0; right: 0; top: 24px; height: 2px;
+/* the ground: the curb, a road with its dashes, and the paved square in front, where the cards are dealt; at night it is wet and
+   the lit windows reflect in it */
+.hs-ground { position: absolute; left: 0; right: 0; bottom: 0; height: var(--street); z-index: 3;
+  background:
+    radial-gradient(60% 90% at 50% 58%, color-mix(in srgb, var(--hs-lit) var(--hs-pool, 16%), transparent), transparent 72%),
+    linear-gradient(to bottom, var(--hs-curb) 0 3px, var(--hs-ground-1) 3px 50px, var(--hs-curb) 50px 52px, color-mix(in srgb, var(--hs-ground-1) 60%, var(--hs-ground-2)) 52px, var(--hs-ground-2)); }
+.hs[data-phase="day"] .hs-ground, .hs[data-phase="dawn"] .hs-ground { --hs-pool: 30%; }
+.hs-ground::before { content: ''; position: absolute; inset: 52px 0 0; opacity: .35;   /* paving, wider apart the nearer it is */
+  background: linear-gradient(to bottom, transparent 22px, var(--hs-curb) 22px 23px, transparent 23px 58px, var(--hs-curb) 58px 59px, transparent 59px 112px, var(--hs-curb) 112px 113px, transparent 113px 190px, var(--hs-curb) 190px 191px, transparent 191px); 
+  mask-image: linear-gradient(to right, transparent, #000 30% 70%, transparent); }
+.hs-ground::after { content: ''; position: absolute; left: 0; right: 0; top: 27px; height: 2px;
   background: repeating-linear-gradient(to right, rgba(255, 255, 255, .45) 0 22px, transparent 22px 52px); opacity: .5; }
-.hs-lamps { position: absolute; inset: auto 0 44px 0; height: 0; z-index: 5; pointer-events: none; }
+.hs-lamps { position: absolute; inset: auto 0 calc(var(--street) - 2px) 0; height: 0; z-index: 5; pointer-events: none; }
 .hs-lamps i { position: absolute; bottom: 0; width: 2px; height: 34px; background: var(--hs-pole); }
 .hs-lamps i::before { content: ''; position: absolute; top: -3px; left: -4px; width: 10px; height: 4px; border-radius: 3px 3px 1px 1px; background: var(--hs-pole); }
 .hs-lamps i::after { content: ''; position: absolute; top: 0; left: -40px; width: 82px; height: 90px; opacity: 0;
@@ -116,10 +129,10 @@
 .hs:is([data-phase="night"], [data-phase="dusk"]) .hs-lamps i::after { opacity: 1; }
 
 /* ---- the buildings --------------------------------------------------------------------------------------------------- */
-.hs-row { position: absolute; left: 0; right: 0; bottom: 40px; display: flex; align-items: flex-end; justify-content: center;
+.hs-row { position: absolute; left: 0; right: 0; bottom: calc(var(--street) - 4px); display: flex; align-items: flex-end; justify-content: center;
   padding: 0 3%; gap: 0; pointer-events: none; transform-origin: bottom center; scale: var(--k, 1); }
 .hs-row.front { z-index: 4; }
-.hs-row.back { z-index: 1; bottom: 52px; padding-right: 10%; justify-content: center; gap: 30px; scale: calc(var(--k, 1) * .7); opacity: .72; filter: saturate(.55); }
+.hs-row.back { z-index: 1; bottom: calc(var(--street) + 6px); padding-right: 10%; justify-content: center; gap: 30px; scale: calc(var(--k, 1) * .7); opacity: .72; filter: saturate(.55); }
 .hs[data-phase="night"] .hs-row.front { -webkit-box-reflect: below -2px linear-gradient(transparent 82%, rgba(255, 255, 255, .14)); }
 .hs-b { position: relative; display: block; padding: 0; margin: 0 calc(var(--gap, 12px) / 2); border: 0; background: none; cursor: pointer; pointer-events: auto;
   translate: 0 0; transition: translate var(--motion-base) var(--ease-out), filter var(--motion-base) var(--ease), opacity var(--motion-base) var(--ease); }
@@ -139,7 +152,7 @@
 .hs[data-phase="night"] .sk-rim { fill: rgba(255, 255, 255, .06); }
 .sk-trim, .sk-cornice { fill: var(--hs-trim); }
 .sk-cornice { filter: brightness(.95); }
-.hs .s-brick .sk-cornice, .hs .s-deco .sk-cornice { fill: color-mix(in srgb, var(--hs-trim) 60%, #fff 0%); }
+:is(.hs, .dk-sheet) .s-brick .sk-cornice, :is(.hs, .dk-sheet) .s-deco .sk-cornice { fill: color-mix(in srgb, var(--hs-trim) 60%, #fff 0%); }
 .sk-slab { fill: var(--hs-slab); }
 .sk-hit { fill: transparent; }
 .sk-band.hover .sk-hit { fill: rgba(255, 255, 255, .16); }
@@ -196,7 +209,7 @@
 .hs-b.asked .hs-halo { opacity: .55; }
 .hs-b.focus .hs-halo { opacity: .9; }
 .hs:is([data-phase="day"], [data-phase="dawn"]) .hs-halo { background: radial-gradient(closest-side, rgba(255, 255, 255, .85), transparent); }
-.hs-lot { margin: 0 auto 0 0; padding: 42px 60px 12px; border: 2px dashed color-mix(in srgb, var(--hs-ink) 30%, transparent); border-bottom: 0;
+.hs-lot { margin: 0 auto; padding: 42px 60px 12px; border: 2px dashed color-mix(in srgb, var(--hs-ink) 30%, transparent); border-bottom: 0;
   border-radius: var(--r-xs) var(--r-xs) 0 0; color: var(--hs-ink-soft); font-size: var(--fs-s); pointer-events: auto; }
 
 /* the floors beside a building, on hover */
@@ -241,32 +254,16 @@
 .hs-tools .city-preview { position: static; inset: auto; width: auto; height: auto; display: inline-flex; align-items: center; }
 .hs-tools .city-preview .city-caption { position: static; font-size: var(--fs-xs); color: inherit; }
 
-/* ---- the table: the deck of what waits for you -------------------------------------------------------------------- */
-.hs-table { display: grid; grid-template-columns: minmax(0, 1fr);
-  padding: 20px clamp(24px, 4vw, 48px) 28px; position: relative; z-index: 7; margin: -18px clamp(8px, 1.5vw, 20px) 0; border-radius: var(--r-m) var(--r-m) 0 0;
-  /* the table the cards lie on: a warm surface with a faint weave, soft brass corner warmth, and a lip of light along its edge */
-  background:
-    radial-gradient(90% 80% at 12% 0%, color-mix(in srgb, var(--gold) 8%, transparent), transparent 62%),
-    radial-gradient(120% 90% at 30% 0%, color-mix(in srgb, var(--panel) 72%, transparent), transparent 70%),
-    repeating-linear-gradient(90deg, color-mix(in srgb, var(--text) 2.2%, transparent) 0 1px, transparent 1px 5px),
-    repeating-linear-gradient(0deg, color-mix(in srgb, var(--text) 1.6%, transparent) 0 1px, transparent 1px 5px),
-    color-mix(in srgb, var(--soft) 70%, var(--bg));
-  box-shadow: var(--rim), inset 0 1px 0 color-mix(in srgb, #fff 60%, transparent), 0 -18px 40px -24px rgba(40, 30, 20, .35); }
-@media (prefers-color-scheme: dark) {
-  .hs-table {
-    background:
-      radial-gradient(80% 70% at 88% 0%, color-mix(in srgb, var(--gold) 9%, transparent), transparent 60%),
-      radial-gradient(120% 90% at 30% 0%, color-mix(in srgb, var(--panel) 76%, transparent), transparent 70%),
-      repeating-linear-gradient(90deg, color-mix(in srgb, var(--text) 2%, transparent) 0 1px, transparent 1px 5px),
-      repeating-linear-gradient(0deg, color-mix(in srgb, var(--text) 1.4%, transparent) 0 1px, transparent 1px 5px),
-      color-mix(in srgb, var(--soft) 72%, var(--bg));
-    box-shadow: inset 0 1px 0 rgba(212, 176, 106, .16), 0 -18px 40px -20px rgba(0, 0, 0, .6);
-  }
-}
-.hs-zone-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
-.hs-zone-head h2 { margin: 0; font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 700; letter-spacing: .5px; }
-.hs-count { color: var(--muted); font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
-.hs-keys { margin-left: auto; color: var(--off); font-size: var(--fs-2xs); }
+/* ---- the deck: what waits for you, dealt out on the street -------------------------------------------------------- */
+.hs-table { position: absolute; left: 0; right: 0; bottom: var(--foot, 140px); z-index: 7; height: 0; }
+.hs-deckzone { position: absolute; left: 24px; right: 24px; bottom: 0; scale: var(--dk); transform-origin: 50% 100%; }
+.hs.bare .hs-table { visibility: hidden; }
+/* the headline above says how many wait; the keys show only once the deck is in the keyboard's hands */
+.hs-zone-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.hs-keys { position: absolute; left: 50%; bottom: -10px; translate: -50% 6px; z-index: 60; padding: 5px 14px; border-radius: var(--r-pill); white-space: nowrap;
+  background: color-mix(in srgb, var(--panel) 92%, transparent); color: var(--muted); font-size: var(--fs-xs); box-shadow: var(--shadow-2);
+  opacity: 0; pointer-events: none; transition: opacity var(--motion-base) var(--ease), translate var(--motion-base) var(--ease-out); }
+.hs-deck:focus-visible + .hs-keys { opacity: 1; translate: -50% 0; }
 .hs-keys kbd { font: 600 var(--fs-2xs) var(--font-sans); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; margin: 0 2px 0 6px;
   background: var(--panel); color: var(--muted); }
 
@@ -306,10 +303,6 @@
 .dk-foot button { border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-s); padding: 4px 9px; border-radius: var(--r-s); cursor: pointer; }
 .dk-foot button:hover { color: var(--text); background: var(--soft); }
 .dk-error { color: var(--danger); font-size: var(--fs-s); }
-.dk-empty { display: grid; justify-items: center; gap: 4px; padding: 28px 16px; border: 1.5px dashed var(--line); border-radius: var(--r-m); color: var(--muted); font-size: var(--fs-s); text-align: center; }
-.dk-empty b { color: var(--text); font-size: var(--fs-m); }
-.dk-empty-mark { width: 34px; height: 34px; border-radius: 50%; margin-bottom: 6px; background: color-mix(in srgb, var(--ok) 16%, transparent); position: relative; }
-.dk-empty-mark::after { content: ''; position: absolute; left: 12px; top: 8px; width: 8px; height: 14px; border: solid var(--ok); border-width: 0 2.4px 2.4px 0; rotate: 40deg; }
 
 /* the colours of a building's card: its own dusk, deep and rich, with a gold edge */
 .s-brick { --face: #b9785c; --art: linear-gradient(170deg, #f2b48e 0%, #c8664a 42%, #7a2f30 100%); }
@@ -450,15 +443,12 @@
 
 /* narrow windows: the deck over what is being worked on; the city scrolls sideways */
 @media (max-width: 820px) {
-  .hs-table { grid-template-columns: 1fr; }
   .hs-hand { --w: 184px; --h: 280px; --ang: 7deg; }
   .hs-head { max-width: none; right: 20px; }
-  .hs-keys { display: none; }
   .dk-big { grid-template-columns: 1fr; }
   .dk-big .dk-art { min-height: 120px; }
   .dk-fan { grid-template-columns: 1fr; }
   .dk-fan > .dk-opt { rotate: 0deg; min-height: 0; }
-  .hs-zone-head h2 { white-space: nowrap; }
   .hs-row.back { padding-right: 0; }
 }
 
@@ -473,5 +463,27 @@
   .hs-tools .home-nudge[hidden] { display: none; opacity: 0; translate: 0 -4px; }
   @starting-style { .hs-tools .home-nudge:not([hidden]) { opacity: 0; translate: 0 6px; } }
   .stage-head #design-entry { animation: hub-back-in var(--motion-base) var(--ease-spring) both; }
-  .hs-table { transition: grid-template-columns var(--motion-slow) var(--ease); }
+  /* the street rises and sinks with the hand on it, and the city draws back while you talk: everything on it moves together */
+  .home.sky-home:has(.hs.risen) > .home-hero { transition: height calc(var(--motion-slow) * 1.4) var(--ease-flow); }
+  .hs.risen :is(.hs-row, .hs-ground, .hs-lamps, .sky-far, .hs-mist) { transition: bottom calc(var(--motion-slow) * 1.4) var(--ease-flow), height calc(var(--motion-slow) * 1.4) var(--ease-flow),
+    scale calc(var(--motion-slow) * 1.4) var(--ease-flow); }
+  .hs-head { transition: opacity var(--motion-slow) var(--ease), translate var(--motion-slow) var(--ease-out), visibility var(--motion-slow); }
+  .hs-deckzone { transition: opacity var(--motion-base) var(--ease), translate var(--motion-slow) var(--ease-in, ease-in), visibility var(--motion-slow); }
+  .hs-stage::after { transition: opacity var(--motion-slow) var(--ease); }
 }
+
+/* while you talk: only the skyline is left, along the top; the names come out under the pointer */
+.home.talking .hs-head { opacity: 0; visibility: hidden; translate: 0 -16px; }
+.home.talking .hs-deckzone { opacity: 0; visibility: hidden; translate: 0 90px; }
+.home.talking .hs-stage::after { opacity: 1; }
+.home.talking .hs-row.front { z-index: 7; }
+.home.talking .hs-plate { bottom: auto; top: calc(100% - 18px); font-size: calc(var(--fs-xs) / var(--k, 1)); max-width: none; opacity: 0; transition: opacity var(--motion-fast) var(--ease); }
+.home.talking .hs-b:is(:hover, :focus-visible) .hs-plate { opacity: 1; }
+.home.talking .hs-b:is(:hover, :focus-visible) { translate: 0 -6px; z-index: 4; }
+.home.talking .hs-bell { font-size: calc(var(--fs-2xs) / var(--k, 1)); }
+.home.talking .sky-orb { width: 90px; height: 90px; top: 4%; right: 7%; }
+.home.talking .sky-orb::after { display: none; }
+@media (max-height: 760px) { .hs .hs-sub { display: none; } .hs-head { top: 14px; } .hs .hs-title { margin: 4px 0 0; } .hs-tools { margin-top: 10px; } }
+/* the cards on the street already say what waits: the one-line nudge is only for when none is dealt */
+.hs:not(.bare) .hs-tools .home-nudge { display: none; }
+@media (max-width: 1240px), (max-height: 760px) { .hs .hs-title { font-size: var(--fs-xl); } .hs .hs-head { max-width: calc(100% - 32px); } }

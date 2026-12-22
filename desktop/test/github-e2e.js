@@ -130,9 +130,9 @@ async function main() {
     assert.match(ghState.prs[0].body, /店铺首页/);
 
     // the page: the request's status says so, with 「合并」
-    // (the first page's one quiet line already says what waits; it goes straight there)
+    // (the card dealt on the first page says what waits; playing it goes straight there)
     await page.reload();
-    await page.locator('#home-nudge', { hasText: '「慢慢杯小店」GitHub 上的改动等你合并' }).click();
+    await page.locator('#home .dk-face', { hasText: 'GitHub 上的改动等你合并' }).locator('.dk-play', { hasText: '去看改动并合并' }).click();
     const status = page.locator('#work-status');
     await status.locator('.goal', { hasText: '已在 GitHub 上开好合并请求 #1' }).waitFor();
     await status.getByText(/审查意见 · 复核首页标题/).waitFor();

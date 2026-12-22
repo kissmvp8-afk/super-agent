@@ -1003,7 +1003,9 @@
 
   let toastTimer = null;
   function toast(text) {
-    const n = $('toast');
+    const n = $('toast'), foot = document.querySelector('.bottom');
+    // just above whatever stands at the bottom now, so it never lies on a project's name or the last thing said
+    if (foot) n.style.setProperty('--toast-b', Math.max(24, window.innerHeight - foot.getBoundingClientRect().top + 10) + 'px');
     n.textContent = text;
     n.classList.add('show');
     clearTimeout(toastTimer);

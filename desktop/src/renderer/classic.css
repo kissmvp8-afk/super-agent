@@ -105,10 +105,7 @@ main.staged > .stage .stage-head::after { --ornament-w: 44%; width: 44%; }
 .rep-head { font-family: var(--font-serif); }
 .composer { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent), var(--shadow-2); }
 
-/* ---- drawers (settings, helpers, the scene panel): Song headings, a gold rule under the drawer's name -------------- */
-.drawer-head h2 { font-family: var(--font-serif); font-weight: 700; letter-spacing: .2em; }
-.drawer-head { box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--gold) 45%, transparent); }
-.drawer h3, .building-side-title { font-family: var(--font-serif); letter-spacing: .12em; }
+.building-side-title { font-family: var(--font-serif); letter-spacing: .12em; }
 
 /* ---- home: the day's headline on the centre axis --------------------------------------------------------------- */
 .hs .hs-head { left: 50%; right: auto; max-width: min(46em, 70%); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; text-align: center; }

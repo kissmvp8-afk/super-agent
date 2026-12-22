@@ -55,19 +55,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .composer-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 10px; }
 .error { color: var(--danger); font-size: var(--fs-s); flex: 1; }
 
-.drawer {
-  position: fixed; top: 0; right: 0; bottom: 0; width: min(620px, 100vw); background: var(--panel); border-left: 1px solid var(--line);
-  box-shadow: -8px 0 24px rgba(0,0,0,.08); padding: 18px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
-}
-.drawer-head { display: flex; align-items: center; justify-content: space-between; }
-.drawer-head h2 { margin: 0; font-size: var(--fs-l); }
 .muted { color: var(--muted); margin: 0; }
 .warning { background: var(--todo-bg); color: color-mix(in srgb, var(--wait) 70%, var(--text)); border-radius: var(--r-s); padding: 8px 12px; margin: 0; }
-.helper-list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.helper { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 6px 12px; border: 1px solid var(--line); border-radius: var(--r-s); padding: 12px 14px; }
-.helper .who { flex: 1; }
-.helper .name { font-weight: 600; }
-.helper .sub { color: var(--muted); font-size: var(--fs-s); }
 .pill { font-size: var(--fs-xs); border-radius: 999px; padding: 2px 10px; border: 1px solid currentColor; white-space: nowrap; }
 .pill.ok { color: var(--ok); } .pill.wait { color: var(--wait); } .pill.off { color: var(--off); }
 .terminal-box { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 300px; }
@@ -82,8 +71,6 @@ main { flex: 1; display: flex; min-height: 0; }
 .choice .name { font-weight: 600; }
 .choice .account { color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; }
 .choice.on { border-color: var(--accent); background: var(--soft); }
-.helper .note { color: var(--wait); font-size: var(--fs-xs); }
-.helper .actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .key-row { display: flex; gap: 8px; width: 100%; margin-top: 6px; }
 .key-row input { flex: 1; border: 1px solid var(--line); border-radius: var(--r-s); padding: 6px 10px; background: var(--bg); color: var(--text); font: inherit; }
 .role-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -128,8 +115,6 @@ main { flex: 1; display: flex; min-height: 0; }
 .public-role .sub { flex-basis: 100%; color: var(--muted); font-size: var(--fs-s); }
 .small { padding: 4px 12px; font-size: var(--fs-s); }
 .summary { margin: 0; }
-.helper .who { min-width: 0; }
-.helper > .note, .helper > .key-row { grid-column: 1 / -1; }
 .outline { flex: 1; min-height: 0; overflow: hidden; max-width: 1240px; width: 100%; margin: 0 auto; padding: 0 24px 16px; display: flex; flex-direction: column; gap: 12px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-m); padding: 12px 16px; }
 .card .tag { font-size: var(--fs-xs); color: var(--muted); }
@@ -244,8 +229,7 @@ main { flex: 1; display: flex; min-height: 0; }
 body { background: var(--bg); letter-spacing: .1px; }
 
                                                                
-.brand, .drawer-head h2, .goal, .card h3, .detail h3, .step h3 { font-family: var(--serif); }
-.brand { font-size: var(--fs-l); font-weight: 600; }.goal { font-size: var(--fs-l); font-weight: 500; }
+.brand, .brand { font-size: var(--fs-l); font-weight: 600; }.goal { font-size: var(--fs-l); font-weight: 500; }
 .card h3, .detail h3 { font-size: var(--fs-m); font-weight: 600; }
 .step h3 { font-size: var(--fs-m); font-weight: 600; }
 
@@ -280,7 +264,6 @@ body { background: var(--bg); letter-spacing: .1px; }
 .opt.on { background: var(--soft); border-color: var(--muted); }
 .approved { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
 .choice.on { background: var(--soft); border-color: var(--muted); }
-.helper { background: var(--panel); }
 
 /* the work: quiet status, a calm tree */
 .work-status { background: var(--panel); }
@@ -301,8 +284,6 @@ body { background: var(--bg); letter-spacing: .1px; }
 .branch.failed .leaf, .key.failed::before { background: var(--fail-line); }
 /* usage */
 .usage { color: var(--muted); font-size: var(--fs-xs); }
-.helper { grid-template-columns: minmax(0, 1fr) auto auto; }
-.helper > .meters { grid-column: 1 / -1; }
 .meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 16px; margin-top: 2px; font-size: var(--fs-xs); min-width: 0; }
 .meters-plan, .meters .note { grid-column: 1 / -1; color: var(--muted); }
 .meter { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -473,19 +454,6 @@ body { background: var(--bg); letter-spacing: .1px; }
 #terminal-bar[data-level="slow"], #terminal-bar[data-level="stalled"] { accent-color: var(--wait); }
 
 /* ---- 授权记录 ---- */
-.permits-body { display: flex; flex-direction: column; gap: 18px; }
-.permits-body section { display: flex; flex-direction: column; gap: 8px; }
-.permits-body h3 { margin: 0; font-size: var(--fs-m); }.permit { display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--line); border-radius: var(--r-s); padding: 10px 12px; }
-.permit .what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.permit .name { font-weight: 600; }
-.permit .sub { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
-.permit .actions { display: flex; gap: 8px; flex: none; }
-.permit.red { background: var(--fail-bg, #fbeae6); border-color: var(--fail-line, #d9825f); opacity: .85; }
-.permit.red .always { font-size: var(--fs-xs); font-weight: 600; color: var(--danger); flex: none; }
-.permit.low { border-color: var(--todo-line); background: var(--todo-bg); }
-.permit-log { list-style: none; margin: 0; padding: 0; font-size: var(--fs-xs); color: var(--muted); display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }
-.permit-log .auto { color: var(--ok); }
-.permit-log .denied, .permit-log .revoked { color: var(--danger); }
 .after { color: var(--muted); font-size: var(--fs-xs); }
 
 /* ---- the outline as a whiteboard: calm water; cards float in, lines draw themselves and keep flowing towards what waits ---- */

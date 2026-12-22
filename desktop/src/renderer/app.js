@@ -9,7 +9,7 @@
   const ui = {
     home: $('home'), homeHero: $('home-hero'), homeNudge: $('home-nudge'), chat: $('chat'), pageTitle: $('page-title'), navHome: $('nav-home'),
     handsWrap: $('hands-wrap'),
-    helpersButton: $('helpers-button'), settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), dots: $('helpers-dots'), helpers: $('helpers'), helpersClose: $('helpers-close'),
+    helpersButton: $('helpers-button'), settings: $('settings'), settingsButton: $('settings-button'), settingsClose: $('settings-close'), dots: $('helpers-dots'), helpers: $('helpers'), 
     connectHint: $('connect-hint'), connectNow: $('connect-now'), note: $('status-note'), messages: $('messages'), empty: $('empty'),
     composer: $('composer'), rings: $('quota-rings'), input: $('input'), send: $('send'), error: $('error'),
     choices: $('provider-choices'), saveChoices: $('providers-save'), summary: $('choices-summary'), summaryText: $('choices-text'),
@@ -38,13 +38,13 @@
     sideBuilding: $('side-building'), buildingClose: $('building-close'), buildingExpand: $('building-expand'), buildingResizer: $('building-resizer'), buildingRail: $('building-rail'),
     floorNote: $('floor-note'), emptyQuick: $('empty-quick'),
     decisions: $('decisions'), officeSlot: $('office-slot'),
-    permitsButton: $('permits-button'), permits: $('permits'), permitsClose: $('permits-close'), permitsError: $('permits-error'),
+    permitsButton: $('permits-button'), permits: $('permits'), permitsError: $('permits-error'),
     permitsBody: $('permits-body'),
     delivery: $('delivery'), memoryLine: $('memory-line'),
     composerRefs: $('composer-refs'), refPicker: $('ref-picker'), refAdd: $('ref-add'),
     outlineRefs: $('outline-refs'), outlineFast: $('outline-fast'),
     shotModal: $('shot-modal'), shotTitle: $('shot-title'), shotImg: $('shot-img'), shotClose: $('shot-close'),
-    phoneButton: $('phone-button'), phone: $('phone'), phoneClose: $('phone-close'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
+    phoneButton: $('phone-button'), phone: $('phone'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
     phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
     projectOverview: $('project-overview'), projectHub: $('project-hub'), floorNav: $('floor-nav'), chatScroll: $('chat-scroll'), scrollBottom: $('scroll-bottom'),
@@ -497,6 +497,9 @@
   // In a narrow window the projects panel would squeeze the page to a strip: there it slides over the page instead, only when
   // asked for, and goes away again when the user turns back to the page (a click beside it, Esc, or going to a project).
   const narrow = window.matchMedia('(max-width: 999px)');
+  // Between the two, three full columns would squeeze the chat: while something stands on its right, the projects panel folds to a
+  // spine (numerals and dots) and opens over the page under the pointer or the keyboard (motion.css .slim).
+  const middling = window.matchMedia('(min-width: 1000px) and (max-width: 1279px)');
   let leftOver = false;
   let buildingOver = false;
   let buildingPeek = false;
@@ -522,6 +525,7 @@
     const left = leftShown();
     glide(ui.sideLeft, left);
     ui.sideLeft.classList.toggle('over', narrow.matches);
+    ui.sideLeft.classList.toggle('slim', middling.matches && (stageOn || (buildingShown() && !buildingFloats())));
     ui.leftToggle.setAttribute('aria-expanded', String(left));
     if (ui.sideBuilding) {
       const building = buildingShown();
@@ -591,6 +595,7 @@
     if (changed) renderSides();
   };
   narrow.addEventListener('change', () => { leftOver = false; buildingOver = false; renderSides(); if (leftShown()) loadProjects(); });
+  middling.addEventListener('change', () => renderSides());
   document.querySelector('.shell > main').addEventListener('pointerdown', closeOver);
   ui.leftToggle.addEventListener('click', toggleLeft);
   ui.leftClose.addEventListener('click', toggleLeft);
@@ -914,7 +919,7 @@
     show(helperUi.clear, (atHome || !state.project) && talk.length > 0);
     show(helperUi.hints, !on);
     if ($('repo-take')) show($('repo-take'), !on);
-    ui.home.classList.toggle('talking', on);
+    if (ui.home.classList.contains('talking') !== on) { ui.home.classList.toggle('talking', on); homeSky?.place(); }
     const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
     helperUi.thread.replaceChildren(...talk.flatMap(m => { const at = opens(m), li = talkTurn(m); return at ? [window.TalkBreak.node(at, 'li'), li] : [li]; }),
       ...(thinking && homeDoing ? [homeDoingTurn()] : []), ...queued.map(queuedTurn));
@@ -1214,7 +1219,7 @@
     atHome = true;
     current = null;
     buildingPeek = false;
-    closeOver();
+    closeOver(); room.close();
     renderMain();
     renderHeader();
     drawTalk();
@@ -1236,7 +1241,7 @@
       atHome = false;
       current = null;
       buildingPeek = false;
-      closeOver();
+      closeOver(); room.close();
       await refresh();
       const found = request && requestsById.get(request);
       if (found) await openOutline(found);
@@ -3166,7 +3171,6 @@
     const shown = ringProviders().filter(p => liveQuota.has(p.id));
     show(ui.rings, shown.length > 0);
     ui.rings.replaceChildren(...shown.flatMap(p => ringsOf(p, liveQuota.get(p.id)).map(ringView)));
-    renderCrew();
   }
 
   // Read each connected AI's quota (the app keeps it 5 minutes; a failed read waits for "刷新额度"), then draw the rings.
@@ -3194,6 +3198,24 @@
     const li = event.target.closest && event.target.closest('.helper');
     if (li && !li.contains(event.relatedTarget)) li.querySelector('.helper-face')?.classList.remove('active');
   });
+  // How much of it is left, as a ring with the figure in it (the tightest window, the same reading as the rings by the input box).
+  // An AI whose quota cannot be read, or that is not connected yet, keeps an empty ring. Tapping it unfolds the card.
+  function helperDial(p) {
+    const q = p.ready ? liveQuota.get(p.id) : null, ok = q && q.status === 'ok' && q.windows.length;
+    const tight = ok ? tightest(q.windows) : null, left = ok ? 100 - tight.usedPercent : null;
+    const dial = el('button', 'helper-dial' + (ok ? levelOf(left) : ' off'));
+    dial.type = 'button';
+    dial.setAttribute('aria-label', p.name + (ok ? '，还剩 ' + left + '%（' + tight.label + '）' : '') + '，看详情');
+    const pic = ringSvg('svg', { viewBox: '0 0 104 104', 'aria-hidden': 'true' }), C = 2 * Math.PI * 46;
+    pic.append(ringSvg('circle', { cx: 52, cy: 52, r: 46, class: 'hd-track' }));
+    if (ok) pic.append(ringSvg('circle', { cx: 52, cy: 52, r: 46, class: 'hd-left', transform: 'rotate(-90 52 52)', 'stroke-dasharray': C.toFixed(1),
+      style: '--len:' + C.toFixed(1) + ';--to:' + (C * (1 - left / 100)).toFixed(1) }));
+    dial.append(pic);
+    if (ok) { const n = el('span', 'hd-num', String(left)); n.append(el('small', '', tight.label.split(' · ').pop() + ' 剩 %')); dial.append(n); }
+    dial.append(helperFace(p));
+    dial.addEventListener('click', () => { const d = dial.closest('.helper').querySelector('.helper-facts'); if (d) d.open = !d.open; });
+    return dial;
+  }
   function renderHelpers() {
     const list = chosen();
     show(ui.connectStep, list.length > 0);
@@ -3204,7 +3226,7 @@
       const s = statusOf(p);
       const li = el('li', 'helper' + (p.ready ? ' ready' : ''));
       li.dataset.id = p.id;
-      li.append(helperFace(p));
+      li.append(helperDial(p));
       const d = detected && detected.providers.find(x => x.id === p.id);
       if (d && d.version) { li.dataset.version = d.version; li.title = p.name + ' ' + d.version; }
       const blocked = Boolean(detected) && !detected.npm && p.needsNpm !== false;
@@ -3406,8 +3428,7 @@
       input.dataset.saved = String(v.limit);
     }
     renderSpendGauge(v);
-    $('budget-total').textContent = v.error || '本月已用约 ¥' + v.spent + (v.limit === null ? '' : ' / ¥' + v.limit)
-      + (v.reserved ? ' · 运行中最多还会用 ¥' + v.reserved : '') + (v.reached ? ' · 已到上限' : '');
+    $('budget-total').textContent = v.error || [v.reserved ? '运行中最多还会用 ¥' + v.reserved : '', v.reached ? '已到上限' : ''].filter(Boolean).join(' · ');
     $('budget-pending').replaceChildren(...v.pending.map(p => {
       const box = el('div', 'bill'); box.dataset.id = p.id;
       box.append(el('strong', '', p.label), el('p', '', '本次估算上限 ¥' + p.amount + '。' + p.words));
@@ -3421,60 +3442,25 @@
       return box;
     }));
   }
-  // (2026-12-13 控制室, 学 Bevel：数字旁边直接给一句建议) this month's spend as a half dial: the solid arc is spent, the dotted one is
-  // where it will be at the month's end at the pace so far; beside it, that pace in one plain sentence
-  const SVG_NS = 'http://www.w3.org/2000/svg';
+  // This month's spend: the number, a bar up to the cap with the part it will reach by the month's end at this pace drawn lighter
+  // behind it, and that pace in a few words.
   function renderSpendGauge(v) {
     const box = $('spend-gauge');
-    if (!box) return;
     if (!v || v.error || typeof v.spent !== 'number') { box.hidden = true; return; }
     box.hidden = false;
     const now = new Date(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), today = Math.max(1, now.getDate());
     const pace = v.spent / today * days;
     const cap = v.limit > 0 ? v.limit : Math.max(pace, v.spent, 1) * 1.25;
-    const share = x => Math.max(0, Math.min(1, x / cap));
-    const R = 62, L = Math.PI * R, arc = 'M13 80 A62 62 0 0 1 137 80';
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 150 92');
-    svg.setAttribute('aria-hidden', 'true');
-    const path = (cls, extra = {}) => { const n = document.createElementNS(SVG_NS, 'path'); n.setAttribute('d', arc); n.setAttribute('class', cls);
-      for (const [k, x] of Object.entries(extra)) n.setAttribute(k, x); return n; };
-    const spent = share(v.spent), later = share(pace);
-    svg.append(path('g-track'),
-      ...(later > spent + .01 ? [path('g-pace', { 'stroke-dasharray': '0 ' + (L * spent).toFixed(1) + ' ' + (L * (later - spent)).toFixed(1) + ' ' + L.toFixed(1) })] : []),
-      path('g-spent' + (v.reached ? ' over' : ''), { 'stroke-dasharray': L.toFixed(1), style: '--g-len:' + L.toFixed(1) + ';--g-to:' + (L * (1 - spent)).toFixed(1) }));
-    const dial = el('div', 'g-dial');
-    const num = el('div', 'g-num', '¥' + yuan(v.spent));
-    num.append(el('small', null, '这个月' + (v.limit === null ? ' · 不设上限' : ' · 上限 ¥' + v.limit)));
-    dial.append(svg, num);
-    const sentence = v.reached ? '已经到上限了，再花钱的活会一件件先问你。'
-      : today < 3 ? '月初刚开始，过几天再看走势。'
-      : '照这几天的速度，月底大约 ¥' + yuan(pace) + (v.limit > 0 ? (pace > v.limit ? '，会超过上限，到八成时我先提醒你。' : '，离上限还远。') : '。');
-    const say = el('div', 'g-say');
-    say.append(el('p', null, sentence), ...(v.reserved ? [el('p', 'muted', '正在跑的活最多还会用 ¥' + v.reserved + '。')] : []));
-    box.replaceChildren(dial, say);
-  }
-  // your AI crew (2026-12-13 控制室): each connected AI, the share it has left (tightest window), tap for the details
-  function renderCrew() {
-    const box = $('crew');
-    if (!box) return;
-    const shown = ringProviders().filter(p => liveQuota.has(p.id));
-    box.hidden = !shown.length;
-    if (!shown.length) { box.replaceChildren(); return; }
-    box.replaceChildren(el('div', 'crew-head', '你的 AI 班底'), ...shown.map(p => {
-      const q = liveQuota.get(p.id), name = p.name.replace(/（.*）$/, '');
-      const ok = q && q.status === 'ok' && q.windows.length;
-      const left = ok ? 100 - tightest(q.windows).usedPercent : null;
-      const b = el('button', 'mate' + (left !== null && left < 10 ? ' low' : left !== null && left < 30 ? ' mid' : ''));
-      b.type = 'button';
-      const bar = el('span', 'mate-bar');
-      const fill = el('i');
-      fill.style.width = (left ?? 0) + '%';
-      bar.append(fill);
-      b.append(el('b', 'mate-name', name), bar, el('small', null, ok ? '还剩 ' + left + '%' + '（' + tightest(q.windows).label + '）' : (q?.message || '暂时读不到额度')));
-      b.addEventListener('click', () => openHelpers());
-      return b;
-    }));
+    const share = x => (Math.max(0, Math.min(1, x / cap)) * 100).toFixed(1) + '%';
+    const over = v.reached || (v.limit > 0 && pace > v.limit);
+    const say = el('p', 'sg-say');
+    say.append(el('span', '', v.limit === null ? '不设上限' : '上限 ¥' + v.limit),
+      el('span', over ? 'over' : '', v.reached ? '到上限了，再花会先问你' : today < 3 ? '月初刚开始' : '照这样月底约 ¥' + yuan(pace)));
+    const bar = el('div', 'sg-bar' + (over ? ' over' : ''));
+    const later = el('i', 'sg-pace'), spent = el('i', 'sg-spent');
+    later.style.setProperty('--w', share(pace)); spent.style.setProperty('--w', share(v.spent));
+    bar.append(later, spent);
+    box.replaceChildren(el('strong', 'sg-num', '¥' + yuan(v.spent)), say, bar);
   }
   $('budget-form').addEventListener('submit', async e => {
     e.preventDefault();
@@ -3728,8 +3714,8 @@
     }
     if (bill.best) {
       const best = el('div', 'bill-row');
-      best.append(el('span', 'bill-label', '本周首轮过审率最高'), el('span', 'bill-value', bill.best.name),
-        el('span', 'bill-note', bill.best.modules + ' 个模块合计 ' + bill.best.firstPass + '%，包含不同难度'));
+      best.append(el('span', 'bill-label', '最稳'), el('span', 'bill-value', bill.best.name),
+        el('span', 'bill-note', bill.best.modules + ' 个模块，' + bill.best.firstPass + '% 一次过审'));
       rows.push(best);
     }
     const kinds = (state.usageKinds || []).filter(k => k.counted);
@@ -4750,23 +4736,22 @@
     renderRoles();
     renderCustomRoles();
   }
-  async function openHelpers() {
+  async function loadHelpers() {
     const seq = ++helpersOpenSeq;
     const discardDraft = providerEdits.size > 0;
     providerEdits.clear();
     renderDrawer(discardDraft);
-    glide(ui.helpers, true);
     loadingProviderChoices = api.state().then(fresh => {
-      if (seq === helpersOpenSeq && !ui.helpers.hidden) state = fresh;
+      if (seq === helpersOpenSeq && !ui.settings.hidden) state = fresh;
     });
-    const [, updateList] = await Promise.all([loadingProviderChoices, api.listUpdates(), afterMotion(ui.helpers, 360)]);
-    if (seq !== helpersOpenSeq || ui.helpers.hidden) return;
+    const [, updateList] = await Promise.all([loadingProviderChoices, api.listUpdates(), afterMotion(ui.settings, 360)]);
+    if (seq !== helpersOpenSeq || ui.settings.hidden) return;
     updating.clear();
     for (const u of updateList) updating.set(u.id, u);
     renderDrawer();
     if (chosen().length) {
       const found = await api.detectProviders();
-      if (seq !== helpersOpenSeq || ui.helpers.hidden) return;
+      if (seq !== helpersOpenSeq || ui.settings.hidden) return;
       const before = JSON.stringify(detected);
       detected = found;
       if (JSON.stringify(found) !== before) {
@@ -4776,6 +4761,11 @@
     }
   }
 
+
+  async function openHelpers() {
+    room.open('helpers');   // opening the page loads every part (openRoom); asked for again, this part is read afresh
+    await (roomLoading || loadHelpers());
+  }
 
   // ---- updating several AI programs at once (updates.js in the main process) -----------------------------------------------------
   // Each install or update runs on its own, three at a time; its row shows the step it is at, a bar, and how it ended. The raw output
@@ -4867,7 +4857,7 @@
       if (!redetecting) redetecting = api.detectProviders().then(found => { detected = found; }).finally(() => { redetecting = null; renderHelpers(); });
       return;
     }
-    if (!sameShape || ui.helpers.hidden) { if (!ui.helpers.hidden) renderHelpers(); return; }
+    if (!sameShape || ui.settings.hidden) { if (!ui.settings.hidden) renderHelpers(); return; }
     for (const u of list) patchTrack(u);
     renderUpdateAll(chosen());
   }
@@ -4891,7 +4881,7 @@
   api.onAiNotice(words => { if (words) showToast(words); });
   api.onProvidersBroken(async () => {
     state = await api.state();
-    if (!ui.helpers.hidden) { detected = await api.detectProviders(); renderHelpers(); }
+    if (!ui.settings.hidden) { detected = await api.detectProviders(); renderHelpers(); }
   });   // the app asked at start to put a broken AI program back
 
   // ---- terminal --------------------------------------------------------------------------------------------------------------
@@ -4985,54 +4975,56 @@
     renderAll();
   });
   ui.closeTerminal.addEventListener('click', closeTerminal);
-  ui.helpersButton.addEventListener('click', () => { closeOver(); openHelpers(); });
+  ui.helpersButton.addEventListener('click', () => loadHelpers());
   ui.connectNow.addEventListener('click', openHelpers);
-  ui.helpersClose.addEventListener('click', async () => {
-    helpersOpenSeq++;
-    glide(ui.helpers, false);
-    await Promise.all([closeTerminal(), afterMotion(ui.helpers, 220)]);
-    state = await api.state();
-    renderHeader();
-    refreshRings();
-  });
 
-  // ---- 设置: 派活和花钱, notes and papers, 高级 (2026-12-01: moved out of the AI 助手 drawer, where nobody looked for them) ------------
-  async function openSettings() {
-    glide(ui.settings, true);
+  // ---- 设置：一间控制室 (control-room.js): AI 助手, 派活和花钱, 授权, 手机, notes and the rest on one page over the main area -------
+  let roomLoading = null;   // what the page is reading as it opens; what comes on top of that waits for it
+  const room = window.ControlRoom.mount({
+    root: ui.settings, opener: ui.settingsButton, over: document.querySelector('.shell > main'),
+    onOpen() {
+      roomLoading = Promise.all([loadSettings(), loadHelpers(), loadPermits()]).finally(() => { roomLoading = null; });
+      room.whenSeen('phone', loadPhone);   // a code to scan is good for 5 minutes: it is made when it comes into view
+    },
+    async onClose() {
+      helpersOpenSeq++;
+      stopPhone();
+      await Promise.all([closeTerminal(), afterMotion(ui.settings, 220)]);
+      state = await api.state();
+      renderHeader();
+      refreshRings();
+    },
+  });
+  async function loadSettings() {
     if ($('papers-settings').open) papersDo('view');
     try { state = await api.state(); } catch {}
     renderCost();
     renderRoles();
   }
-  ui.settingsButton.addEventListener('click', () => { closeOver(); openSettings(); });
-  ui.settingsClose.addEventListener('click', () => glide(ui.settings, false));
-  for (const b of ui.settings.querySelectorAll('.settings-more button')) b.addEventListener('click', () => glide(ui.settings, false));
+  async function openSettings() {
+    room.open();
+    if (roomLoading) await roomLoading;
+  }
+  const openPermits = () => room.open('permits'), openPhone = () => room.open('phone');
+  ui.settingsButton.addEventListener('click', () => { closeOver(); if (room.isOpen) room.close(); else openSettings(); });
+  ui.settingsClose.addEventListener('click', () => room.close());
 
   // ---- 授权记录 & 用手机连接 (permits-drawer.js, phone-drawer.js) ---------------------------------------------------------------
-  const { openPermits } = window.createPermitsDrawer({
-    ui, api, el, button, glide, plainError,
+  const { loadPermits } = window.createPermitsDrawer({
+    ui, api, el, button, plainError,
     dayTime: ms => dayTime(ms),   // dayTime is defined further down: looked up when used, not here
     getRequest: id => requestsById.get(id),
-    closeOver, refreshHeader, showToast,
+    refreshHeader, showToast,
   });
 
-  const { openPhone } = window.createPhoneDrawer({
-    ui, api, glide, plainError, closeOver,
+  const { loadPhone, stopPhone } = window.createPhoneDrawer({
+    ui, api, plainError,
     onPhoneSync: async message => {
       if (current && message.request === current.id) await loadOutline();
       await refresh();
     },
   });
-  document.getElementById('browser-button').addEventListener('click', () => { closeOver(); window.superAgent.openBrowser(); });
-
-  // A soft veil behind an open drawer: clicking beside the drawer closes it, and so does Esc (also for the code view & palette).
-  // Esc inside the AI's own terminal stays with the terminal.
-  const scrim = $('scrim');
-  const openDrawer = () => [ui.helpers, ui.settings, ui.permits, ui.phone].find(d => !d.hidden);
-  const closerOf = d => (d === ui.helpers ? ui.helpersClose : d === ui.settings ? ui.settingsClose : d === ui.phone ? ui.phoneClose : ui.permitsClose);
-  const syncScrim = () => glide(scrim, Boolean(openDrawer()));
-  for (const d of [ui.helpers, ui.settings, ui.permits, ui.phone]) new MutationObserver(syncScrim).observe(d, { attributes: true, attributeFilter: ['hidden'] });
-  scrim.addEventListener('click', () => { const d = openDrawer(); if (d) closerOf(d).click(); });
+  document.getElementById('browser-button').addEventListener('click', () => { room.close(); window.superAgent.openBrowser(); });
 
   // ---- Global Quick Switcher (Cmd/Ctrl + K, quick-palette.js) & keyboard shortcuts --------------------------------------------
   function buildPaletteItems() {
@@ -5122,8 +5114,7 @@
       if (ui.attentionPop && !ui.attentionPop.hidden) { closeAttention(); return; }
       if (ui.handsMenu && !ui.handsMenu.hidden) { closeHands(); return; }
       if (!code.view.hidden) { code.close.click(); return; }
-      const d = openDrawer();
-      if (d) { closerOf(d).click(); return; }
+      if (room.isOpen) { room.close(); return; }
       if (narrow.matches && (leftOver || buildingOver)) closeOver();
       return;
     }
@@ -5131,7 +5122,7 @@
     if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleLeft(); return; }
     if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
       event.preventDefault();
-      if (ui.settings.hidden) openSettings(); else ui.settingsClose.click();
+      if (room.isOpen) room.close(); else openSettings();
       return;
     }
     if (event.altKey && !mod && current && workState && workState.modules.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -6330,7 +6321,7 @@
 
   async function openGithub(thenRefresh = false) {
     if (thenRefresh) githubLoginWatch = true;
-    glide(ui.helpers, true);
+    room.open('helpers');
     await openTerminal({ id: 'github', name: 'GitHub', method: 'login' }, 'connect');
     ui.tip.textContent = '在下面的窗口里按提示登录 GitHub（会打开浏览器）。登录好了关掉这个窗口就行。';
     show(ui.done, false);

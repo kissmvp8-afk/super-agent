@@ -274,14 +274,15 @@ window.HomeSky = (() => {
     const deckHead = el('div', 'hs-zone-head');
     const deckTitle = el('h2', '', '等你拿主意'), deckCount = el('span', 'hs-count'), keys = el('span', 'hs-keys');
     keys.innerHTML = '<kbd>↑</kbd> 打出＝照推荐办 <kbd>↓</kbd> 稍后 <kbd>←</kbd><kbd>→</kbd> 换一张 点牌看详情';
-    deckHead.append(deckTitle, deckCount, keys);
+    deckHead.append(deckTitle, deckCount);
     const deck = el('div', 'hs-deck hs-hand'); deck.tabIndex = 0;
-    deckZone.append(deckHead, deck);
+    deckZone.append(deckHead, deck, keys);
     // 2026-12-17: the 「正在干活」 cards beside the deck are gone — the skyline's lit windows and the left panel already say who is
     // at work, so the table holds only what waits for you.
     table.append(deckZone);
     root.append(stage, table);
     host.append(root);
+    const home = host.closest('.home') || host;
 
     let projects = [], cards = [], order = [], later = new Set(), answered = new Map(), busy = new Map(), drafts = new Map();
     let sig = '', cardSig = '', sheet = null, flying = false, stash = null;
@@ -292,7 +293,7 @@ window.HomeSky = (() => {
     const theme = matchMedia('(prefers-color-scheme: dark)');
     function paintSky() {
       const ph = theme.matches ? 'night' : phaseOf();
-      root.dataset.phase = ph;
+      root.dataset.phase = home.dataset.phase = ph;
       const d = new Date();
       const hr = d.getHours();
       const hello = hr < 5 ? '夜深了' : hr < 11 ? '早上好' : hr < 13 ? '中午好' : hr < 18 ? '下午好' : '晚上好';
@@ -350,29 +351,48 @@ window.HomeSky = (() => {
         }
       }
     }
+    // where the street runs, how large the cards on it are, and how large the buildings can be over it. With nothing waiting the
+    // street lies just above the box you type in and the buildings stand taller; while you talk the whole city is a strip on top.
+    const FULL = 346;            // a hand of cards at its own size
+    let dk = 1;                  // the size the hand is drawn at: what moves inside it is measured on the screen and divided by this
+    const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
     function fit() {
+      const H = home.clientHeight, W = root.clientWidth;
+      if (!H || !W) return;
+      const talking = home.classList.contains('talking');
+      const foot = talking ? 0 : (home.querySelector('.home-bottom')?.offsetHeight || 130) + 4;
+      const dealt = !talking && visible().length > 0;
+      if (!talking) { dk = clamp((H * .345) / FULL, .74, 1.05); root.style.setProperty('--dk', dk.toFixed(3)); root.style.setProperty('--foot', foot + 'px'); }
+      const street = talking ? 24 : dealt ? Math.min(foot + FULL * dk, H * .55) : foot + clamp(H * .1, 58, 110);
+      root.style.setProperty('--street', Math.round(street) + 'px');
+      const top = talking ? 132 : H;
+      const hr = { half: Math.max(title.offsetWidth, tools.offsetWidth, sub.offsetWidth) / 2 + 12, bottom: head.offsetTop + head.offsetHeight + 8 };
       for (const row of [front, back]) {
-        row.style.setProperty('--k', 1);
-        const cs = getComputedStyle(row), pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+        const cs = getComputedStyle(row), pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), small = row === back ? .7 : 1;
         let need = 0;
         for (const n of row.children) { const m = getComputedStyle(n); need += n.offsetWidth + parseFloat(m.marginLeft) + parseFloat(m.marginRight); }
         need += Math.max(0, row.children.length - 1) * (parseFloat(cs.columnGap) || 0);
         const room = row.clientWidth - pad;
-        let k = need > room && room > 0 ? room / need : 1;
-        // and the tallest building, with its bell, stays under the top of the sky
-        let tall = 0;
-        for (const n of row.children) { const svg = n.querySelector('svg'); if (svg) tall = Math.max(tall, Number(svg.getAttribute('height')) * (row === back ? .7 : 1) + (n.querySelector('.hs-bell') ? 44 : 12)); }
-        const up = row.getBoundingClientRect().bottom - stage.getBoundingClientRect().top;
-        if (tall > up && up > 0) k = Math.min(k, up / tall);
-        if (k < 1) row.style.setProperty('--k', k.toFixed(3));
+        let k = Math.min(talking ? .8 : 1.6, need && room > 0 ? room / (need * small) : 1);
+        // every building, with its bell, stays in the sky, and those under the headline stay clear of its words
+        const mid = row.clientWidth / 2;
+        for (const n of row.children) {
+          const svg = n.querySelector('svg.sky-svg'); if (!svg) continue;
+          const tall = (Number(svg.getAttribute('height')) + (n.querySelector('.hs-bell') ? 44 : 12)) * small;
+          const near = Math.max(0, Math.abs(n.offsetLeft + n.offsetWidth / 2 - mid) - n.offsetWidth / 2) * small;   // how close it comes to the middle
+          const free = (top - street - 14) / tall, under = (top - street - hr.bottom) / tall;
+          k = Math.min(k, free);
+          if (!talking && near * k < hr.half) k = Math.min(k, Math.max(under, .5, hr.half / Math.max(near, 1) <= free ? Math.min(hr.half / Math.max(near, 1), k) : 0));
+        }
+        row.style.setProperty('--k', Math.max(.2, k).toFixed(3));
       }
-      if (root.classList.contains('risen')) dodge();
+      if (root.classList.contains('risen') && !talking) setTimeout(dodge, M() ? M().ms('slow', 1.5) : 0);
     }
     let lastRoom = 0;
     new ResizeObserver(() => {
       const r = Math.max(3, Math.floor(stage.clientWidth / 128));
       if (r !== lastRoom && lastRoom) { lastRoom = r; drawCity(); } else { lastRoom = r; fit(); }
-    }).observe(stage);
+    }).observe(home);
     function tower(p, isBack, i, n) {
       const g = building(p, isBack);
       const node = el('button', 'hs-b s-' + g.style + (isBack ? ' back' : '') + (p.brief.waiting ? ' waits' : '') + (p.brief.folderMissing ? ' gone' : ''));
@@ -416,7 +436,7 @@ window.HomeSky = (() => {
     }
     const STATE_WORDS = { shell: '待开工', wait: '等你拿主意', lit: '正在干活', done: '做完了', off: '歇着' };
     function showPeek(p, node, g) {
-      if (sheet) return;
+      if (sheet || home.classList.contains('talking')) return;
       const rows = [...g.bands].reverse().map(({ f, state }) => {
         const row = el('div', 'pk-row st-' + state);
         if (f.id) row.dataset.floor = f.id;
@@ -601,18 +621,18 @@ window.HomeSky = (() => {
     function drawDeck(entering = false) {
       const list = visible().slice(0, 7);
       deckCount.textContent = visible().length ? visible().length + ' 张' : '';
-      keys.hidden = !list.length;
+      root.classList.toggle('bare', !list.length);
+      deck.tabIndex = list.length ? 0 : -1;
       if (!list.length) {
-        const empty = el('div', 'dk-empty');
-        empty.append(el('span', 'dk-empty-mark'), el('b', '', '手里没有牌了'), el('span', '', '有新的事要你拿主意，会发到这里。'));
-        deck.replaceChildren(empty);
-        lightTop();
+        deck.replaceChildren();
+        lightTop(); fit();
         return;
       }
       sel = Math.min(sel, list.length - 1);
       const before = new Map([...deck.querySelectorAll('.dk-face')].map(n => [n.dataset.card, n.getBoundingClientRect()]));
       deck.style.setProperty('--n', list.length);
       deck.replaceChildren(...list.map((c, i) => faceNode(c, i, list.length)));
+      if (!before.size) fit();
       if (sheet) {   // the opened card stands in for its place in the hand
         const here = deck.querySelector(`[data-card="${CSS.escape(sheet.id)}"]`);
         if (here) { here.style.visibility = 'hidden'; sheet.from = here; }
@@ -622,7 +642,7 @@ window.HomeSky = (() => {
         const was = before.get(n.dataset.card), now = n.getBoundingClientRect();
         if (was) {
           const dx = was.left - now.left, dy = was.top - now.top;
-          if (Math.abs(dx) + Math.abs(dy) > 1) n.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], { duration: M().ms('slow', 1.2), easing: M().ease('spring') });
+          if (Math.abs(dx) + Math.abs(dy) > 1) n.animate([{ translate: `${dx / dk}px ${dy / dk}px` }, { translate: '0 0' }], { duration: M().ms('slow', 1.2), easing: M().ease('spring') });
         } else if (before.size) {   // one new card joins the hand
           n.animate([{ opacity: 0, translate: '0 60px', rotate: '6deg' }, { opacity: 1, translate: '0 0', rotate: getComputedStyle(n).rotate }],
             { duration: M().ms('slow', 1.4), easing: M().ease('spring'), fill: 'backwards' });
@@ -679,14 +699,14 @@ window.HomeSky = (() => {
         root.classList.remove('sheeted');
         veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: M().ms('base'), easing: M().ease('out'), fill: 'forwards' });
       }
-      const from = node.getBoundingClientRect();
+      const from = node.getBoundingClientRect(), z = sheet ? 1 : dk;
       const target = (t?.bell || t?.node)?.getBoundingClientRect();
       if (target) {
         const dx = target.left + target.width / 2 - (from.left + from.width / 2), dy = target.top + target.height / 2 - (from.top + from.height / 2);
         const a = node.animate([
           { transform: 'none', opacity: 1, offset: 0 },
-          { transform: `translate(${dx * .35}px, ${dy * .55 - 40}px) scale(.55) rotate(-4deg)`, opacity: .9, offset: .45 },
-          { transform: `translate(${dx}px, ${dy}px) scale(.04)`, opacity: 0, offset: 1 },
+          { transform: `translate(${dx * .35 / z}px, ${(dy * .55 - 40) / z}px) scale(.55) rotate(-4deg)`, opacity: .9, offset: .45 },
+          { transform: `translate(${dx / z}px, ${dy / z}px) scale(.04)`, opacity: 0, offset: 1 },
         ], { duration: M().ms('slow', 1.5), easing: M().ease('flow'), fill: 'forwards' });
         await a.finished.catch(() => {});
         if (t?.bell) t.bell.animate([{ transform: 'scale(1) rotate(0)' }, { transform: 'scale(1.3) rotate(-14deg)' }, { transform: 'scale(1.1) rotate(10deg)' }, { transform: 'scale(1) rotate(0)' }], { duration: M().ms('slow', 1.4), easing: M().ease('out') });
@@ -717,7 +737,7 @@ window.HomeSky = (() => {
         const dx = e.clientX - sx;
         if (e.timeStamp > lastT) { v = (e.clientY - lastY) / (e.timeStamp - lastT); lastY = e.clientY; lastT = e.timeStamp; }
         if (Math.abs(dy) + Math.abs(dx) > 6) node.classList.add('dragging', 'dragged');
-        node.style.translate = `${dx}px ${dy}px`;
+        node.style.translate = `${dx / dk}px ${dy / dk}px`;
       });
       const end = e => {
         if (!on || e.pointerId !== id) return;
@@ -760,7 +780,7 @@ window.HomeSky = (() => {
     async function expand(c) {
       if (sheet || flying) return;
       const from = deck.querySelector(`[data-card="${CSS.escape(c.id)}"]`);
-      const box = el('div', 'dk-sheet');
+      const box = el('div', 'dk-sheet'); box.dataset.phase = root.dataset.phase;
       box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', c.question);
       sheet = { id: c.id, box, from };
       fillSheet();
@@ -775,14 +795,14 @@ window.HomeSky = (() => {
       // the card in hand becomes a loose card in the air
       const a = from.getBoundingClientRect(), w = from.offsetWidth, h = from.offsetHeight, cs = getComputedStyle(from);
       const fly = from.cloneNode(true);
-      fly.classList.add('dk-flyer'); fly.classList.remove('sel');
+      fly.classList.add('dk-flyer'); fly.dataset.phase = root.dataset.phase; fly.classList.remove('sel');
       const [ax, ay] = centre(a);
       Object.assign(fly.style, { left: ax - w / 2 + 'px', top: ay - h / 2 + 'px', width: w + 'px', height: h + 'px', rotate: '0deg', translate: '0 0', scale: '1' });
       document.body.append(fly);
       from.style.visibility = 'hidden';
       big.style.visibility = 'hidden'; opts.forEach(o => { o.style.visibility = 'hidden'; });
       const bb = big.getBoundingClientRect(), [bx, by] = centre(bb), k = bb.height / h;
-      const r0 = cs.rotate === 'none' ? '0deg' : cs.rotate, s0 = cs.scale === 'none' ? 1 : Number(cs.scale) || 1;
+      const r0 = cs.rotate === 'none' ? '0deg' : cs.rotate, s0 = (cs.scale === 'none' ? 1 : Number(cs.scale) || 1) * dk;
       const turn = M().ms('slow', 1.7);
       await fly.animate([
         { transform: `${P}translate(0, -26px) rotate(${r0}) scale(${s0})`, offset: 0 },
@@ -824,7 +844,7 @@ window.HomeSky = (() => {
         const [bx, by] = centre(bc), [tx, ty] = centre(target.getBoundingClientRect()), k = bc.height / target.offsetHeight;
         box.remove();
         target.style.visibility = '';
-        target.animate([{ transform: `${P}translate(${bx - tx}px, ${by - ty}px) rotateY(-90deg) scale(${k})` }, { transform: `${P}translate(0, 0) rotateY(0deg) scale(1)` }],
+        target.animate([{ transform: `${P}translate(${(bx - tx) / dk}px, ${(by - ty) / dk}px) rotateY(-90deg) scale(${k / dk})` }, { transform: `${P}translate(0, 0) rotateY(0deg) scale(1)` }],
           { duration: M().ms('slow', 1.2), easing: M().ease('out') });
       }
       box.remove(); veil.hidden = true;
@@ -849,7 +869,7 @@ window.HomeSky = (() => {
       }
       drawHead();
     }
-    return { update, tools, root, close: () => closeSheet(true), get open() { return Boolean(sheet); } };
+    return { update, tools, root, place: fit, close: () => closeSheet(true), get open() { return Boolean(sheet); } };
   }
   return { mount, building, phaseOf };
 })();

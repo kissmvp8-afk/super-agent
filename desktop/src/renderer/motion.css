@@ -62,6 +62,20 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 .side[hidden] { width: 0; padding-inline: 0; opacity: 0;
   transition-duration: var(--motion-base), var(--motion-base), var(--motion-exit), var(--motion-base); }
 
+/* a middling window with something on the right of the chat: the projects panel is a spine of numerals and dots, and opens over the
+   page (never pushing it) under the pointer or the keyboard */
+.side-left.slim { --spine: 58px; position: relative; z-index: 8; }
+.side-left.slim:not([hidden]):not(:hover, :focus-within) { width: var(--spine); }
+.side-left.slim :is(.project-name, .project-state, .project-count, .project-route, .project-sub, .project-group-head, .side-label, #left-close) {
+  transition: opacity var(--motion-base) var(--ease); }
+.side-left.slim:not(:hover, :focus-within) :is(.project-name, .project-state, .project-count, .project-route, .project-sub, .project-group-head, .side-label, #left-close) { opacity: 0; }
+.side-left.slim .nav-item { transition: var(--t-feedback), color var(--motion-base) var(--ease); }
+.side-left.slim:not(:hover, :focus-within) .nav-item { color: transparent; }
+.side-left.slim:not(:hover, :focus-within) .project-row.on .project-open { box-shadow: none; }
+.side-left.slim:is(:hover, :focus-within):not([hidden]) { margin-right: calc(var(--spine) - var(--side-w)); background: var(--panel); box-shadow: var(--shadow-3); }
+.side-left.slim:not([hidden]) { transition: width var(--motion-slow) var(--ease) var(--motion-fast), margin-right var(--motion-slow) var(--ease) var(--motion-fast),
+  background-color var(--motion-base) var(--ease) var(--motion-fast), box-shadow var(--motion-base) var(--ease) var(--motion-fast); }
+
 /* a narrow window: panels slide over the page from their edge instead of squeezing it (app.js adds .over) */
 @media (max-width: 999px) {
   .shell { position: relative; }
@@ -76,13 +90,6 @@ button, .chip, .icon-btn, .link, .tab, .ring, .choice, .permit, .helper, .part, 
 }
 .side-building.is-resizing, .side-building.is-resizing > * { transition: none !important; user-select: none; }
 
-/* drawers slide in from the right over a veil, and slide back */
-.scrim { transition: opacity var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
-@starting-style { .scrim { opacity: 0; } }
-.scrim[hidden] { opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
-.drawer { will-change: translate, opacity; transition: translate var(--motion-slow) var(--ease-out), opacity var(--motion-slow) var(--ease-out), display var(--motion-slow) allow-discrete; }
-@starting-style { .drawer { translate: 48px 0; opacity: 0; } }
-.drawer[hidden] { translate: 48px 0; opacity: 0; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
 
 /* the code view: a veil, and a pane that rises from where you clicked (roughly: the lower middle) */
 .code-view { transition: opacity var(--motion-base) var(--ease-out), display var(--motion-slow) allow-discrete; }
@@ -171,7 +178,7 @@ details[open]::details-content { height: auto; opacity: 1; }
 .assistant-hints > .assistant-hint:nth-child(n+3) { animation-delay: calc(var(--stagger) * 7); }
 .home-bottom > .repo-take { animation: arrive-soft var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--stagger) * 8); }
 .seed-card { animation: arrive var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--stagger) * 2); }
-.outline-body > .card, .tree, .helper, .permits-body > *, .team-focus-duty, .trouble, .who-form, .form:not([id]) {
+.outline-body > .card, .tree, .team-focus-duty, .trouble, .who-form, .form:not([id]) {
   animation: arrive var(--motion-base) var(--ease-out) both; }
 .outline-body > :nth-child(2) { animation-delay: calc(var(--stagger) * 1); }
 .outline-body > :nth-child(3) { animation-delay: calc(var(--stagger) * 2); }
@@ -181,7 +188,7 @@ details[open]::details-content { height: auto; opacity: 1; }
 .doing-dot { animation: doing-breathe var(--motion-tide) var(--ease-flow) infinite; }
 .composer-doing:not([hidden]) { animation: arrive-soft var(--motion-base) var(--ease-out) both; }
 @keyframes doing-breathe { 0%, 100% { opacity: .35; scale: .8; } 50% { opacity: 1; scale: 1; } }
-.outline-body.settled > .card, .drawer .helper, #role-detail, #team-card { animation: none; }
+.outline-body.settled > .card, .helper, #role-detail, #team-card { animation: none; }
 /* the outline whiteboard draws itself once; afterwards a card that moves glides to its new place and its lines follow */
 @keyframes float-in { from { opacity: 0; translate: 0 10px; scale: .98; } }
 @keyframes line-in { from { opacity: 0; } }
@@ -247,11 +254,6 @@ details[open]::details-content { height: auto; opacity: 1; }
 .nav-item.on::before, .project-row.on .project-open::before { animation: bar-in var(--motion-base) var(--ease-out) both; }
 /* a new project in the left panel slides in from the edge (a redraw of the list is not an arrival: settle.js) */
 .project-row { animation: arrive-right var(--motion-base) var(--ease-out) both; }
-/* a drawer's contents follow it in, one after another, instead of arriving as one slab */
-.drawer > :not(.drawer-head, .helper) { animation: arrive var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--motion-fast) * .6 + var(--stagger) * 3); }
-.drawer > :nth-child(2):not(.helper) { animation-delay: calc(var(--motion-fast) * .6); }
-.drawer > :nth-child(3):not(.helper) { animation-delay: calc(var(--motion-fast) * .6 + var(--stagger)); }
-.drawer > :nth-child(4):not(.helper) { animation-delay: calc(var(--motion-fast) * .6 + var(--stagger) * 2); }
 /* the quick switcher's first rows fall into place under the search box (a new search does not replay them: settle.js) */
 .palette:not([hidden]) .palette-panel > * { animation: arrive-soft var(--motion-base) var(--ease-out) both; animation-delay: calc(var(--stagger) * 2); }
 .palette:not([hidden]) .palette-panel > :first-child { animation: none; }

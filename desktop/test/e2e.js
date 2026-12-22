@@ -389,9 +389,9 @@ read answer
     assert.equal(await page.locator('.role').count(), 2);
     assert.equal(await page.locator('#models-step').count(), 0);
     await page.getByText('你有：Claude、ChatGPT（Codex）、Antigravity（Gemini）、DeepSeek').waitFor();   // ① collapses to one line once saved
-    // 派活和花钱 live in their own 设置 drawer (2026-12-01), not at the bottom of AI 助手
+    // 派活和花钱 is a part of its own on the 设置 page, not at the bottom of AI 助手
     assert.equal(await page.locator('#helpers #cost-step').count(), 0);
-    await page.locator('#helpers-close').click();
+    await page.locator('#settings-close').click();
     await page.locator('#helpers').waitFor({ state: 'hidden' });
     await fromSide(page.locator('#settings-button'));
     await page.locator('#weekly-bill', { hasText: '近 7 天还没有派过活' }).waitFor();
@@ -445,7 +445,7 @@ read answer
     await station('write').locator('.role-chip[data-role="' + FRONT_ID + '"]').waitFor();
     assert.equal(await page.locator('.custom-role[data-role="' + FRONT_ID + '"] .pill.role-step').textContent(), '执行');   // opened
     await page.evaluate(role => window.superAgent.saveRole(role, null), ARCHITECT);
-    await page.locator('#helpers-close').click();   // reopening the drawer shows the role saved through the call
+    await page.locator('#settings-close').click();   // reopening the drawer shows the role saved through the call
     await openHelpers();
     await station('plan').locator('.role-chip', { hasText: '架构师' }).locator('.chip-mark', { hasText: '在用' }).waitFor();
     await page.locator('#custom-roles-step').scrollIntoViewIfNeeded();
@@ -513,7 +513,7 @@ read answer
 
     // 6. Planning: the request gets an outline written by the planning AI (fake Claude), in an empty temporary folder.
     await page.evaluate(() => window.superAgent.setConnected('codex', true));   // Codex signed in the same way (shown above for Claude)
-    await page.getByRole('button', { name: '关闭', exact: true }).click();
+    await page.locator('#settings-close').click();
     // The main conversation shows the team as a picture: each member's duty on its job.
     const teamCard = page.locator('#team-card');
     // A room per job: the experts sit at the planning room's table with the planning AI; each desk is one who does that job.
@@ -1091,7 +1091,7 @@ read answer
     await page.locator('#home .assistant-hint', { hasText: '有什么要我看的？' }).click();
     await page.locator('#assistant-thread .assistant-turn.ai', { hasText: /\d+ 个项目，\d+ 条需求里已交付 \d+ 条/ }).waitFor();
     assert.equal(await page.locator('#assistant-hints').isVisible(), false, 'the examples go once you have asked');
-    assert.equal(await page.locator('#home-hero').isVisible(), false, 'the conversation takes the page');
+    await page.locator('#home .hs-title').waitFor({ state: 'hidden' });   // the conversation takes the page; the city is a strip along the top
     // 插话（talk-queue.js）：小区总管还在想时接着说，第二句不被吞掉——先排着，答完第一句接着答第二句
     const aiBefore = await page.locator('#assistant-thread .assistant-turn.ai').count();
     await page.locator('#assistant-input').fill('有什么要我看的？');
@@ -1114,7 +1114,7 @@ read answer
     await shot('9e-assistant.png');
     await page.locator('#assistant-clear').click();
     await page.locator('#assistant-hints').waitFor();
-    await page.locator('#home-hero').waitFor();
+    await page.locator('#home .hs-title').waitFor();
     if (!(await page.locator('.project-row', { hasText: '记账小工具' }).isVisible())) await page.locator('#left-toggle').click();
     await page.locator('.project-row', { hasText: '记账小工具' }).locator('.project-open').click();
     await page.locator('#page-title', { hasText: '记账小工具' }).waitFor();
@@ -1151,11 +1151,11 @@ read answer
 
     // 9. Usage: the drawer says how much the app used each AI; "查看额度" opens Claude's own program where it shows the quota.
     await openHelpers();
-    // Each card: its figure in the frame, one line of buttons (never squeezed into a column), the rest folded into 「详情」.
+    // Each card: its figure on the ring, one line of buttons (never squeezed into a column), the rest folded into 「详情」.
     const cards = await page.evaluate(() => [...document.querySelectorAll('#helper-list .helper')].map(li => ({
-      face: getComputedStyle(li.querySelector(':scope > .helper-face') || li).position,
+      face: Boolean(li.querySelector('.helper-dial > .helper-face')),
       tall: [...li.querySelectorAll('.actions button')].filter(b => b.getBoundingClientRect().height > 48).map(b => b.textContent) })));
-    assert.ok(cards.length && cards.every(c => c.face === 'absolute' && c.tall.length === 0), JSON.stringify(cards));
+    assert.ok(cards.length && cards.every(c => c.face && c.tall.length === 0), JSON.stringify(cards));
     await row('claude').locator('.helper-facts > summary').click();
     await row('claude').locator('.usage', { hasText: /软件用它：今天 \d+ 次 · 最近 7 天 \d+ 次/ }).waitFor();
     assert.match(await row('claude').locator('.usage').textContent(), /opus \d+ 次/);
@@ -1189,7 +1189,7 @@ read answer
     const codexFake = path.join(bin, 'codex');
     const codexKept = fs.readFileSync(codexFake);
     fs.writeFileSync(codexFake, '#!/bin/sh\nkill -9 $$\n', { mode: 0o755 });
-    await page.locator('#helpers-close').click();
+    await page.locator('#settings-close').click();
     await openHelpers();
     await row('codex').locator('.pill', { hasText: '打不开' }).waitFor();
     await row('codex').locator('.note', { hasText: '程序没装完整' }).waitFor();
@@ -1198,7 +1198,7 @@ read answer
     await page.locator('#update-all', { hasText: '打不开了' }).getByRole('button', { name: '一键重装' }).waitFor();
     await shot('11c-broken.png');
     fs.writeFileSync(codexFake, codexKept, { mode: 0o755 });
-    await page.locator('#helpers-close').click();
+    await page.locator('#settings-close').click();
     await openHelpers();
     await row('codex').locator('.pill', { hasText: '打不开' }).waitFor({ state: 'detached' });
 
@@ -1253,7 +1253,7 @@ read answer
     assert.match(roleShared, new RegExp('gh argv: .*\\[repos/[^/]+/Yu-Gong/contents/roles/' + sharedId + '\\.json\\]'));
     assert.ok(!roleShared.match(/gh argv:.*(前端设计师|无障碍)/), 'nothing the user wrote is on a command line');
     assert.equal((await app.evaluate(() => globalThis.__asked)).pop(), '把角色「前端设计师」提交到公共库？');
-    await page.getByRole('button', { name: '关闭', exact: true }).click();
+    await page.locator('#settings-close').click();
     // The main conversation's team card shows the split role on each of its jobs, with its own AI.
     if (!(await teamCard.locator('.office').count())) await say('看看团队');
     const split = teamCard.locator('.office-fig', { hasText: '前端规划师' });
@@ -1280,8 +1280,8 @@ read answer
     assert.match(lines[1][1], /\blow\b/, 'in the colour of its own ring');
     await shot('11c-rings.png');
     await ring.click();
-    await page.getByRole('heading', { name: 'AI 助手' }).waitFor();
-    await page.getByRole('button', { name: '关闭', exact: true }).click();
+    await page.locator('#helper-list .helper').first().waitFor();
+    await page.locator('#settings-close').click();
 
     // 7. The page has no Node access and cannot open windows or navigate away.
     const locked = await page.evaluate(() => ({
