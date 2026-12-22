@@ -261,6 +261,8 @@
   function drawChat() {
     const on = chat.length > 0 || thinking;
     $('chat-empty').hidden = on;
+    const hour = new Date().getHours();
+    $('hello').textContent = hour < 5 ? '夜深了' : hour < 11 ? '早上好' : hour < 13 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
     $('new-chat').hidden = !on;
     const opens = window.TalkBreak.walker();   // a thin wavy line with the time above each new conversation (talk-break.js)
     const nodes = [];
@@ -977,7 +979,7 @@
     const red = it.level === 'red';
     const card = el('article', 'ask-card');
     const head = el('header', 'ask-head');
-    head.append(el('span', 'ask-seal', red ? '红' : '准'), el('span', 'ask-kicker', red ? '红线 · 请到电脑上点' : '电脑在等你点头'));
+    head.append(el('i', 'ask-seal'), el('span', 'ask-kicker', red ? '红线 · 请到电脑上点' : '电脑在等你点头'));
     if (asks.length > 1) head.append(el('span', 'ask-more', '还有 ' + (asks.length - 1) + ' 件'));
     card.append(head, el('h3', 'ask-title', it.message));
     if (it.detail) {   // two lines of it, and the rest on a tap

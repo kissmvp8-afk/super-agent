@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Super Agent">
@@ -46,7 +46,7 @@
       </div>
       <div class="bar-end">
         <button id="notify-bell" class="glass circ" type="button" aria-label="有事等你时通知我" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg></button>
-        <!-- 等你拿主意：一颗圆钮，橙色数字角标，点开是决定卡片 -->
+        <!-- 等你拿主意：一颗圆钮，有事时一颗小点，点开是决定卡片 -->
         <button id="decide-seal" class="glass circ seal" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20.5 12 12 20.5 3.5 12z"/><path d="m8.6 12 2.3 2.3 4.5-4.6"/></svg><span class="seal-n"></span></button>
       </div>
     </header>
@@ -55,8 +55,8 @@
       <button id="notify" class="notify" type="button" hidden></button>
       <div id="chat-empty" class="chat-empty">
         <div class="empty-mark" aria-hidden="true"></div>
-        <h1>问我任何一个项目</h1>
-        <p>进度、谁在做、花了多少，我都画给你看。想改哪里，直接跟我说，我交给那个项目的总管。</p>
+        <h1 id="hello">你好</h1>
+        <p>进度、花费、要你拍板的，都可以问我。想改哪里，直接说。</p>
         <div class="starters">
           <button type="button" data-say="所有项目进度怎么样了？">所有项目进度</button>
           <button type="button" data-say="有什么要我拍板的？">有什么要我拍板的</button>
