@@ -166,6 +166,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   fastStart: request => ipcRenderer.invoke('outline:fast', String(request)),
   cancelPlanner: request => ipcRenderer.invoke('outline:cancel', String(request)),
   editOutline: (request, outline, version) => ipcRenderer.invoke('outline:edit', String(request), outline, version),
+  turnOutline: (request, ops) => ipcRenderer.invoke('outline:dial', String(request), ops),   // the outline's drums (outline-dials.js)
   approveOutline: (request, version) => ipcRenderer.invoke('outline:approve', String(request), version),
   autoStartOutline: request => ipcRenderer.invoke('outline:auto-start', String(request)),
   viewCode: (request, module, file) => ipcRenderer.invoke('code:view', String(request), module | 0, String(file)),

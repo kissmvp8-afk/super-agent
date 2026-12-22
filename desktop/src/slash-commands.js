@@ -1,6 +1,6 @@
 'use strict';
 // 「/」命令（2026-12-14 用户：「就模仿反重力吧，输入/的时候弹出很多命令块，我们也搞一个英文名」；
-// 2026-12-15 精细化分化重构：6 大功能域 × 两级子命令树 + 8 档细化环节 + 上下文置顶 + 中英文别名检索）。
+// 2026-12-15 精细化分化重构：6 大功能域 × 两级子命令树 + 9 档细化环节 + 上下文置顶 + 中英文别名检索）。
 // 聊天室输入框打 / 弹出分组命令块（renderer/room.js slashPicker），主进程和手机发来的话也认同一份（main.js coordinatorTurn 先 expand）。
 //   · 调研与文献：/survey（含 new/frame/cite/depth/gemini）、/research
 //   · 立项与实验：/topic、/exp（含 seed/retry/ablation/mock-review/power/record/direction/joint/pivot/end）、/rerun、/machine
@@ -245,7 +245,7 @@
     return [...starts, ...mid, ...kw];
   }
 
-  // ---- 逐级选项：8 细化环节 + 动态模型目录 + 6 域二级子命令树 ----
+  // ---- 逐级选项：9 细化环节 + 动态模型目录 + 6 域二级子命令树 ----
   const STAGES = [
     { value: '规划', note: '拟大纲、定研究路线图、方向转向' },
     { value: '精读', note: '调研层检索规划、批量读论文与提炼' },
@@ -255,6 +255,7 @@
     { value: '挑毛病', note: '研究层独立质疑实验结论与统计漏洞' },
     { value: '写稿', note: '写作层分章起草、调研层出结论' },
     { value: '审稿', note: '6 席专家团整篇模拟审稿、立项预审与返修' },
+    { value: '看成品', note: '开发层整件做完后，看一遍成品' },
   ];
   const MODELS = [
     { value: 'opus', provider: 'claude', title: 'Claude Opus', note: '最强，写代码、论文与长推理' },

@@ -29,6 +29,7 @@
   <link rel="stylesheet" href="board-detail.css">
   <link rel="stylesheet" href="step-flow.css">
   <link rel="stylesheet" href="module-figure.css">
+  <link rel="stylesheet" href="stage-dials.css">
   <link rel="stylesheet" href="board-float.css">
   <link rel="stylesheet" href="swarm-figures.css">
   <link rel="stylesheet" href="board-section.css">
@@ -244,7 +245,7 @@
           </div>
         </div></section>
         <section data-fold="plan" data-name="大纲"><div class="leaf-page">
-          <header class="leaf-head"><h3>大纲</h3><span class="leaf-stamp"></span></header>
+          <header class="leaf-head"><h3>大纲</h3><span class="leaf-floor">开发层</span><span class="leaf-stamp"></span></header>
           <span id="outline-meta" class="note"></span>
           <div id="professional-offer-outline" class="habit-card" hidden></div>
           <div id="outline-empty" class="card" hidden>
@@ -263,6 +264,8 @@
             <pre id="outline-log" class="log" hidden></pre>
           </div>
           <div id="outline-approved" class="card approved" hidden></div>
+          <div id="outline-top" class="outline-body"></div>
+          <div id="outline-dials" class="stage-dials" hidden></div>   <!-- stays while the cards around it are redrawn: a drum may be in the hand -->
           <div id="outline-body" class="outline-body"></div>
           <div id="tech-box" class="card tech" hidden>
             <button id="tech-toggle" class="link">查看技术细节（给 AI 看的，一般不用看）</button>
@@ -643,6 +646,7 @@
   <script src="board-detail.js"></script>
   <script src="step-flow.js"></script>
   <script src="module-figure.js"></script>
+  <script src="stage-dials.js"></script>
   <script src="board-feed.js"></script>
   <script src="report-blocks.js"></script>
   <script src="work-steps.js"></script>

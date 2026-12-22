@@ -710,6 +710,30 @@ read answer
     await page.getByText('第 9 版 · 你修改的').waitFor();
     assert.match(await whoDoes(1), /^由谁来做：Claude（Opus · 思考强度 中） 写/);
     await page.locator('.card.module[data-index="1"]').scrollIntoViewIfNeeded();    await shot('6-dispatch.png');
+    // 转轮: every module has its own line under 写 and 查; a line picked, the drums are for that module only. Opus and back.
+    const lineOf = name => page.locator('.sd-line', { hasText: name });
+    const drum = stage => page.locator(`.sd-drum[data-stage="${stage}"]`);
+    await lineOf('记一笔账').locator('.sd-name').click();
+    await page.locator('.sd-scope', { hasText: '只改「记一笔账（含删除）」' }).waitFor();
+    assert.equal(await drum('plan').getAttribute('aria-disabled'), 'true');
+    const turnTo = async (stage, key) => {
+      await drum(stage).focus();
+      for (let i = 0; i < 12; i++) {
+        const [at, to] = await drum(stage).locator('.sd-row').evaluateAll((rows, k) => [rows.findIndex(r => r.getAttribute('aria-selected') === 'true'), rows.findIndex(r => r.dataset.key === k)], key);
+        if (at === to) return;
+        await drum(stage).press(to > at ? 'ArrowDown' : 'ArrowUp');
+      }
+      throw new Error('the drum never reached ' + key);
+    };
+    await turnTo('write', 'claude|opus');
+    await lineOf('记一笔账').locator('.sd-chip.is-mine', { hasText: 'Opus' }).waitFor();
+    await page.getByText('第 10 版 · 你修改的').waitFor();   // several steps on the way, one version
+    await shot('6a-dials.png');
+    await turnTo('write', 'claude|sonnet');
+    await page.getByText('第 11 版 · 你修改的').waitFor();
+    assert.equal(await lineOf('记一笔账').locator('.sd-chip.is-mine').count(), 0);
+    await page.locator('.sd-scope').click();
+    assert.equal(await page.locator('.sd-line').count(), 4);   // 全部 and the three modules
 
     // Approve: a native confirmation (answered here by the test), then the version is frozen.
     const dialogs = [];
@@ -732,6 +756,17 @@ read answer
     assert.match(startDetail, /模块 2 按月看总数：Claude（Opus · 思考强度 中） 写/);
     assert.match(startDetail, /模块 3 导出 Excel：Claude（Opus · 思考强度 高）（按角色「前端设计师」） 写，ChatGPT（Codex）（GPT-6.2 Sol） 检查/);
     assert.ok(!startDetail.includes('难') && !startDetail.includes('普通'), 'no difficulty any more');
+    // 开工后还能换: a turn no longer touches the outline that was confirmed, it is said for that module (here what it had anyway)
+    const turned = await page.evaluate(async () => {
+      const id = (await window.superAgent.listRequests()).find(r => /记录每天花销/.test(r.text)).id;
+      const before = await window.superAgent.outlineState(id);
+      const last = before.dials.modules.at(-1);
+      await window.superAgent.turnOutline(id, [{ kind: 'effort', stage: 'code', folder: last.folder, level: last.write.effort },
+        { kind: 'jobs', jobs: [{ folder: last.folder, side: 'write', job: { provider: last.write.provider, model: last.write.model } }] }]);
+      const after = await window.superAgent.outlineState(id);
+      return { started: before.dials.started, versions: [before.versions, after.versions], same: JSON.stringify(after.dials.modules.at(-1)) === JSON.stringify(last) };
+    });
+    assert.deepEqual(turned, { started: true, versions: [11, 11], same: true });
 
     // 7. The work: module by module (each module waits for the one before it: `after` in the outline), in the app's own work copy. Module 1's first check asks for a change; module 2 has a
     // "screenshot" criterion and module 3 a "person" one, so each waits for the user.
@@ -1012,7 +1047,7 @@ read answer
     const throttled = [...early, ...dialogs.filter(d => /^Claude 的额度只剩 8%（本周），已改为一次只做/.test(d))];
     assert.equal(throttled.length, 1, 'the quota throttle is announced once');
     assert.deepEqual(dialogs.filter(d => !/^Claude 的额度只剩/.test(d)),
-      ['按第 9 版大纲开工？', '把做好的东西放进「记账小工具」文件夹？']);
+      ['按第 11 版大纲开工？', '把做好的东西放进「记账小工具」文件夹？']);
     assert.deepEqual(listFiles(project).filter(f => !f.startsWith('打开')), ['index.html', 'modules/excel-export/index.txt', 'modules/ledger-entry/config.js', 'modules/ledger-entry/index.txt',
       'modules/monthly-total/index.txt'], 'each module in its own folder');
     const runs = fs.readFileSync(plannerLog, 'utf8');
@@ -1349,7 +1384,7 @@ read answer
       'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
       'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews', 'shareAuto', 'onShareAuto',
       'publicLibrary', 'publicLesson', 'publicShares', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
-      'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
+      'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'turnOutline', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
     // Memory (left panel, above 设置): the words sent back in this run are there, and one of them is forgotten for good.
     await page.click('#nav-memory');
     await page.waitForSelector('.mem-said li');
@@ -1588,7 +1623,7 @@ print(json.dumps([d.execute("SELECT group_concat(state) FROM work_modules").fetc
   const outlines = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps([d.execute("SELECT count(*) FROM outline_versions").fetchone()[0], d.execute("SELECT version FROM outline_approvals").fetchall()]))`,
     path.join(data, 'outlines.sqlite')]).toString();
-  assert.deepEqual(JSON.parse(outlines), [10, [[9]]]);   // the substitute delivered the second request's first outline; only the original was approved
+  assert.deepEqual(JSON.parse(outlines), [12, [[11]]]);   // the substitute delivered the second request's first outline; only the original was approved
   const rows = execFileSync('python3', ['-c', `import sqlite3,sys,json; d=sqlite3.connect(sys.argv[1]);
 print(json.dumps(d.execute("SELECT state,count(*) FROM command_intents GROUP BY state").fetchall()))`,
     path.join(data, 'command-inbox.sqlite')]).toString();
