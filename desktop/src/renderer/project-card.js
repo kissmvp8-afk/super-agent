@@ -12,7 +12,7 @@ window.ProjectCard = (() => {
     const redirect = c.redirect;
     const decision = redirect && !redirect.choice ? '<p>'+esc(redirect.reason)+' · 旧项目：「'+esc(redirect.name)+'」</p>'
       +button('transfer','转到旧项目')+' '+button('stay','继续新建') : redirect?.choice === 'transfer'
-        ? '<p>已转到「'+esc(redirect.name)+'」，这个新项目已归档。</p>'+button('transfer','打开旧项目',redirect.version) : '';
+        ? '<p>已转到「'+esc(redirect.name)+'」，这个新项目收进左栏的「已移除」。</p>'+button('transfer','打开旧项目',redirect.version) : '';
     return '<section class="seed seed-card project-intake" aria-label="项目总管的项目卡"><div class="sh seed-head"><b class="seed-name">'+esc(c.title)+'</b>'
       +'<span class="seed-tag">'+(grown ? '已交给规划' : '项目卡')+'</span></div><dl class="seed-rows">'+fields+'</dl>'
       +(c.missing.length && !grown ? '<p class="note">还待明确：'+esc(c.missing.join('、'))+'。直接在下面接着聊就行。</p>' : '')

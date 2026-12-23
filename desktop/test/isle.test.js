@@ -68,7 +68,7 @@ function setup() {
     setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} setIgnoreMouseEvents() {} loadFile() {}
     setBounds(b) { this.bounds = b; } showInactive() { this.shown = true; } hide() { this.shown = false; } isVisible() { return this.shown; }
     isDestroyed() { return this.gone; } destroy() { this.gone = true; this.emit('closed'); }
-    isMinimized() { return false; } show() { this.front = true; } focus() { this.front = true; } getBounds() { return { x: 0, y: 0, width: 100, height: 100 }; }
+    isMinimized() { return this.min === true; } isFocused() { return this.key === true; } show() { this.front = true; } focus() { this.front = true; } getBounds() { return { x: 0, y: 0, width: 100, height: 100 }; }
   }
   const main = new Win({}); made.length = 0;
   const settings = { deskIsle: true, setDeskIsle(v) { this.deskIsle = v; } };
@@ -101,6 +101,34 @@ test('the desktop capsule comes out only while the window is behind and somethin
   assert.equal(s.made[0].shown, false);
   s.main.emit('closed');
   assert.equal(s.made[0].gone, true, 'it never keeps the app open');
+});
+
+test('minimized it stays on the desktop as long as the app has a capsule to show', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = setup(), desk = s.app.get('isle:desk');
+  desk({ items: [], waits: 0, card: null, rest: '托管 · 我盯着' });
+  s.main.min = true;
+  s.main.emit('minimize'); t.mock.timers.tick(1000);   // no blur: the system need not send one
+  s.from('desk-isle:ready');
+  assert.equal(s.made[0].shown, true, 'nothing going on: the quiet capsule');
+  desk({ items: [], waits: 2, card: null });
+  assert.equal(s.made[0].shown, true, 'things only the app can settle still show');
+  assert.equal(s.made[0].told.at(-1)[1].waits, 2);
+  s.main.emit('focus');
+  assert.equal(s.made[0].shown, true, 'still minimized');
+  s.main.min = false; s.main.key = true;
+  s.main.emit('restore');
+  assert.equal(s.made[0].shown, false, 'back in the app');
+  s.main.emit('blur'); t.mock.timers.tick(1000);
+  assert.equal(s.made[0].shown, true);
+  const told = s.sent.length;
+  return s.from('desk-isle:act', 'back').then(answer => {
+    assert.equal(answer.how, 'done');
+    assert.equal(s.main.front, true, 'a tap on it brings the app back');
+    assert.equal(s.sent.length, told, 'on the page it was left on');
+    desk({ items: [], waits: 0, card: null, rest: '' });
+    assert.equal(s.made[0].shown, false, 'no capsule in the app: none here');
+  });
 });
 
 test('a tap on it is carried out by the app\'s own page; nobody else may ask', async t => {

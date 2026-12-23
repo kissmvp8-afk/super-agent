@@ -120,11 +120,11 @@ test('实际索引查询、失败、缓存与筛选动作导出为两种 PRISMA-
   });
   assert.equal(found.papers.length, 1);
   assert.deepEqual(
-    searches.map((s) => s.status),
-    ['searched', 'cache', 'failed']
+    Object.fromEntries(searches.map((s) => [s.database, s.status])),   // asked side by side: they answer in any order
+    { one: 'searched', two: 'cache', three: 'failed' }
   );
   assert.equal(batches[0].duplicates, 1);
-  assert.equal(searches[2].retrieved, null);
+  assert.equal(searches.find((s) => s.database === 'three').retrieved, null);
   assert.ok(searches.every((s) => s.date && s.database && s.since === 2020));
   const files = framing.exportPrismaSLog({
     goal: '方法比较',

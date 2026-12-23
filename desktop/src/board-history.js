@@ -6,7 +6,17 @@ const { createHash, randomUUID } = require('node:crypto');
 const { writeStateJson } = require('./state-json');
 const key = (folder, request) => createHash('sha256').update(JSON.stringify([folder, request])).digest('hex');
 const kinds = { roadmap: '研究路线图', change: '调整实验代码', review: '复核代码', analyze: '结果分析', critique: '复核结论',
-  'mock-review': '立项预审', 'paper-review': '专家审稿', draft: '起草', check: '核查', search: '文献检索', plan: '规划', write: '编写', text: '整理' };
+  'mock-review': '立项预审', 'paper-review': '专家审稿', draft: '起草', check: '核查', search: '文献检索', plan: '规划', write: '编写', text: '整理',
+  read: '读资料', algorithm: '设计算法', pivot: '会审研究方向', revise: '修改大纲', refine: '细化大纲', split: '拆分', layout: '检查排版',
+  'field-critic': '点评领域现状', 'field-collision': '撞车检查', 'claim-check': '核对文献依据', recheck: '再审一遍代码',
+  'method-figure-draft': '画方法流程图', 'method-figure-check': '核对流程图' };
+// Many different jobs share the steps 'plan', 'read', 'review' and 'draft'. What each one does is told by the name its caller gives it.
+// Only these fixed names are kept: other names carry chapter titles or the person's own words.
+const named = new Set(['筛选资料', '读资料', '精读核心论文', '安排查证路线', '判断值不值得做', '撞车检查', '判断新资料是否影响研究', '更新跟进检索词',
+  '拟定大纲', '审查大纲', '大纲会审', '拆模块会审', '实验路线图会审', '准备本层执行单', '处理办公室提醒', '本层补查文献', '审批跨层递单',
+  '整理开放文献', '核对文献结论', '联合研究方案', '确定算法实现', '跨方向综合', '比较方案', '独立复核', '起草定稿', '核稿']);
+// The run mode 'plan' only means read-only: it says nothing about the work, so it never becomes 规划 by itself.
+const modes = { write: kinds.write, review: '复核', search: kinds.search, text: kinds.text };
 const tools = /^(?:agent|task|web_?search|search|fetch|webfetch|read|grep|glob|bash|shell|exec|write|edit|multiedit|todowrite)$/i;
 const expires = 60 * 86400000;
 
@@ -26,7 +36,7 @@ class History {
     try { writeStateJson(this.file, this.rows); }
     catch { this.unavailable = true; }
   }
-  begin({ folder, root, request, step, part, mode, provider, model, seat, round, attempt }) {
+  begin({ folder, root, request, step, name, part, mode, provider, model, seat, round, attempt }) {
     if (!folder || !root) return null;
     const now = this.now();
     const branch = /-r(\d+)c(\d+)$/.exec(request || '');
@@ -34,7 +44,7 @@ class History {
     const moduleNo = /^module:(\d+)/.exec(part || '');
     const label = moduleNo ? '模块 ' + (+moduleNo[1] + 1) + (mode === 'review' ? ' · 复核' : ' · 编写')
       : chapter ? '第 ' + (+chapter[1] + 1) + ' 章 · ' + ({ draft: '起草', review: '复核', split: '拆分' })[chapter[2]]
-      : Object.hasOwn(kinds, step) ? kinds[step] : kinds[mode] || '模型调用';
+      : named.has(name) ? name : Object.hasOwn(kinds, step) ? kinds[step] : modes[mode] || '模型调用';
     const row = { key: key(folder, root), id: randomUUID(), queued: now, provider, model: model || null,
       name: [branch ? '第 ' + branch[1] + ' 轮 · 分支 ' + (+branch[2] + 1) : Number.isInteger(round) ? '第 ' + round + ' 轮' : '',
         label, Number.isInteger(seat) ? seat === -1 ? '责编' : '席位 ' + (seat + 1) : '',

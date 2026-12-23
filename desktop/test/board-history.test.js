@@ -123,3 +123,35 @@ test('training lanes use recorded starts and keep cancelled, missing and complet
   delete research.rounds[0].run.stopped;
   assert.equal(withTraining([], research, 100)[1].status, 'unknown');
 });
+
+test('each call is named after the work it does, never 规划 just because it runs read-only', t => {
+  const { history, file } = setup(t);
+  const name = o => {
+    history.begin({ folder: 'private', root: 'r', request: 'r', provider: 'codex', mode: 'plan', ...o });
+    return history.rows.at(-1).name;
+  };
+  assert.equal(name({ step: 'read', name: '筛选资料' }), '筛选资料');
+  assert.equal(name({ step: 'read' }), '读资料');
+  assert.equal(name({ step: 'plan', name: '判断值不值得做' }), '判断值不值得做');
+  assert.equal(name({ step: 'plan' }), '规划');
+  assert.equal(name({ step: 'review', name: '大纲会审' }), '大纲会审');
+  assert.equal(name({ step: 'something-new' }), '模型调用');
+  assert.equal(name({}), '模型调用');
+  assert.equal(name({ step: '1-draft', name: 'secret chapter' }), '第 2 章 · 起草');
+  assert.equal(name({ step: 'draft', name: 'secret title' }), '起草');
+  assert.doesNotMatch(fs.readFileSync(file('runs'), 'utf8'), /secret/);
+});
+
+test('the three passes of reading papers tell the timeline which one is running', async () => {
+  const asked = [];
+  const original = 'The brake stopped the robot within two seconds in every trial we ran on the wet floor.';
+  await require('../src/field-papers').studyInPasses({ goal: '刹车', signal: new AbortController().signal,
+    papers: [{ title: 'P1', pdf: 'https://example.org/1.pdf' }], read: async () => ({ text: original.repeat(30) }),
+    ai: async (prompt, name) => {
+      asked.push(name || '读资料');
+      if (prompt.includes('READING_JSON')) return '<<<READING_JSON [{"n":1,"action":"reconstruct","reason":"核心"}] READING_JSON>>>';
+      if (prompt.includes('PAPERS_JSON')) return '<<<PAPERS_JSON [{"n":1,"result":"The brake stopped the robot within two seconds"}] PAPERS_JSON>>>';
+      return '<<<RECONSTRUCTION_JSON {"assumptions":"a","recipe":"b","checks":"c","gaps":"d"} RECONSTRUCTION_JSON>>>';
+    } });
+  assert.deepEqual(asked, ['筛选资料', '读资料', '精读核心论文']);
+});

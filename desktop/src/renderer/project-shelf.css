@@ -1,0 +1,42 @@
+/* 从列表移除项目 (project-shelf.js, 2026-12-23)：行尾悬停出现的「⋯」、它的小菜单、列表最下面折起的「已移除」 */
+.project-row { position: relative; }
+.project-more { position: absolute; z-index: 1; top: 6px; right: 7px; display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: 26px; height: 24px;
+  padding: 0; border: 0; border-radius: var(--r-s); background: transparent; color: var(--ink-soft); cursor: pointer; opacity: 0; pointer-events: none; }
+.project-row:not(.has-route) .project-more { top: 50%; margin-top: -12px; }
+.project-more i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
+.project-row:hover .project-more, .project-row.menu-open .project-more, .project-more:focus-visible { opacity: 1; pointer-events: auto; }
+.project-more:hover, .project-row.menu-open .project-more { background: color-mix(in srgb, var(--gold) 16%, var(--soft)); color: var(--text); }
+.project-more:active { scale: .92; }
+.project-more:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* what stood at the end of the line makes room for it */
+.project-row:is(:hover, .menu-open) .project-top > :is(.project-state, .project-count) { opacity: 0; }
+.project-row.bare:is(:hover, .menu-open) .project-name { -webkit-mask-image: linear-gradient(to left, transparent 18px, #000 44px); mask-image: linear-gradient(to left, transparent 18px, #000 44px); }
+.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) :is(.project-more, .shelf-group, .shelf-row) { opacity: 0; }
+
+.shelf-menu { position: fixed; z-index: 80; min-width: 196px; max-width: 280px; padding: 5px; border-radius: var(--r-m); overflow: hidden; background: var(--panel);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--gold) 26%, var(--line)), 0 18px 40px -16px rgba(0, 0, 0, .45); }
+.shelf-item { display: grid; gap: 2px; width: 100%; padding: 8px 11px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--text); font: inherit;
+  font-size: var(--fs-s); text-align: left; cursor: pointer; }
+.shelf-item-note { color: var(--muted); font-size: var(--fs-2xs); }
+.shelf-item:hover:not(:disabled), .shelf-item:focus-visible { background: color-mix(in srgb, var(--gold) 12%, var(--soft)); outline: none; }
+.shelf-item.go:is(:hover, :focus-visible):not(:disabled) .shelf-item-title { color: var(--accent); }
+.shelf-item:active:not(:disabled) { scale: .98; }
+.shelf-item:disabled { opacity: .55; cursor: progress; }
+.shelf-ask { margin: 0; padding: 8px 11px 6px; font-family: var(--font-serif); font-size: var(--fs-m, 15px); color: var(--text); }
+.shelf-ask-what { display: block; margin-top: 2px; font-family: var(--font-sans, inherit); font-size: var(--fs-2xs); color: var(--muted); overflow-wrap: anywhere; }
+.shelf-error { margin: 2px 11px 6px; color: var(--accent); font-size: var(--fs-xs); }
+
+.shelf-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 7px 5px 10px; border-radius: var(--r-s); list-style: none; color: var(--muted); font-size: var(--fs-s); }
+.shelf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shelf-back { flex: none; padding: 2px 10px; border: 0; border-radius: var(--r-pill); background: color-mix(in srgb, var(--gold) 10%, transparent); color: var(--ink-soft); font: inherit;
+  font-size: var(--fs-xs); cursor: pointer; }
+.shelf-row:hover { background: color-mix(in srgb, var(--soft) 55%, transparent); color: var(--ink-soft); }
+.shelf-back:hover:not(:disabled) { background: color-mix(in srgb, var(--gold) 26%, transparent); color: var(--text); }
+.shelf-back:active:not(:disabled) { scale: .95; }
+.shelf-back:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.shelf-back:disabled { opacity: .5; cursor: default; }
+@media (prefers-reduced-motion: no-preference) {
+  .project-more, .project-top > :is(.project-state, .project-count) { transition: opacity var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .shelf-item, .shelf-item-title, .shelf-row, .shelf-back { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+  .shelf-row { animation: arrive-right var(--motion-base) var(--ease-out) both; }
+}

@@ -75,6 +75,23 @@ const card = { id: 'choose:gone:3', question: '下一轮怎么走？', where: '2
     await until(s => s.bounds.height === small.bounds.height, '收起后窗口也收回去');
     assert.match(await desk.locator('#attention-button').innerText(), /待你处理 1/);
 
+    // minimized with only something the app itself must settle, then with nothing going on: it stays, quieter each time
+    await main('focus');
+    await until(s => !s?.visible, '回到软件就收起');
+    await tell({ items: [], waits: 2, card: null });
+    await main('minimize');
+    await until(s => s?.visible, '最小化后还在');
+    await desk.waitForFunction(() => /待你处理 2/.test(document.getElementById('attention-button').innerText));
+    await desk.waitForTimeout(900);
+    if (shots) await desk.screenshot({ path: path.join(shots, 'desk-waits.png'), omitBackground: true });
+    await tell({ items: [], waits: 0, card: null, rest: '托管 · 我盯着' });
+    await desk.locator('#isle-rest', { hasText: '托管 · 我盯着' }).waitFor();
+    assert.equal(await desk.locator('#attention-button').isVisible(), false);
+    assert.equal((await deskState()).visible, true, '空闲时是一颗安静的胶囊');
+    await desk.waitForTimeout(900);
+    if (shots) await desk.screenshot({ path: path.join(shots, 'desk-rest.png'), omitBackground: true });
+    await tell(work);
+
     // back in the app, or turned off in the settings: gone
     await main('focus');
     await until(s => !s?.visible, '回到软件就收起');
