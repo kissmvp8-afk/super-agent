@@ -2790,7 +2790,7 @@ function registerActions() {
       if (!folder) return;
       if (userText) projectStore.appendMessage(folder,{role:'user',text:userText});
       projectStore.appendMessage(folder,{role:'coordinator',kind:'project-card',projectCard:card.id,text:card.reply || '项目卡已更新。'});
-      send('coordinator:changed',{folder});tellPhone('requests');
+      send('coordinator:changed',{folder,card:true});tellPhone('requests');
     },
   });
   // Private copies of chat attachments (attachments.js) are cleaned up without asking: whatever a request, a chat message, an

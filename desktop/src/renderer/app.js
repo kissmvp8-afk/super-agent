@@ -9329,7 +9329,7 @@
 
   if (api.onCoordinatorChanged) {
     api.onCoordinatorChanged((message) => {
-      projectsSoon();   // a project card just written or filled in changes what waits on the first page
+      if (message?.card) projectsSoon();   // a project card just written or filled in changes what waits on the first page
       if (message?.folder && state.project?.folder && message.folder !== state.project.folder) return;
       loadProjectHub();
     });
