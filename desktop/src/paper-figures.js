@@ -431,9 +431,13 @@ function drawAblationForest(table = {}, opts = {}) {
 
 // Several charts of one experiment as one figure, panels (a), (b), (c) side by side: across both columns where the venue has
 // two, otherwise across the one text width, wrapping to a second row when a panel would get narrower than about 14 em.
+// (Nature, Science and Cell manuscripts are exported in one text column of about 121 mm: the 1.5-column width is the widest that fits.)
+function panelCols(venue) {
+  const w = venueSpec(venue)?.widthsPt;
+  return w?.oneAndHalf ? 'oneAndHalf' : w?.double > w?.single + 1 ? 'double' : 'single';
+}
 function composite(charts, opts = {}) {
-  const spec = venueSpec(opts.venue || opts.venueId);
-  const cols = spec && spec.widthsPt.double && spec.widthsPt.double > spec.widthsPt.single + 1 ? 'double' : 'single';
+  const cols = panelCols(opts.venue || opts.venueId);
   const base = venueCanvas(opts.venue || opts.venueId, cols);
   const per = Math.max(1, Math.min(charts.length, Math.floor(base.widthPt / (base.bodyPt * 14))));
   const rowsN = Math.ceil(charts.length / per), pw = base.widthPt / per, ph = Math.max(pw * 0.75, base.bodyPt * 12);
@@ -508,17 +512,43 @@ function seedBand(bySeed) {
   const lines = Object.values(bySeed || {}).filter((ps) => Array.isArray(ps) && ps.length);
   if (lines.length < 2) return null;
   const points = [], band = [];
+  let uneven = false;
   for (const [x, vals] of require('./curve-seeds').align(bySeed)) {
     const st = checkStatisticalSoundness(vals.map((score, seed) => ({ score, seed })));
     points.push([x, st.mean]);
+    if (vals.length < lines.length) uneven = true;
     if (vals.length > 1 && Number.isFinite(st.ci95)) band.push([x, st.mean - st.ci95, st.mean + st.ci95]);
   }
-  return { points, band, seeds: lines.length };
+  return { points, band, seeds: lines.length, uneven };
 }
 
 // A gated metric that only checks the run itself (how many seeds finished, how many steps or seconds it used): it stays in the
 // results table and gets no figure (17th CartPole run: 「每组完成的种子数」 was 5 in every round).
-const BOOKKEEPING = /(^|_)(seeds?|runs?|trials?|episodes?)_(completed|complete|done|finished|run)$|(^|_)(max_)?(env_)?steps?(_used)?$|budget|wall_?clock|seconds|elapsed|完成的(种子|运行|回合|试验)数|种子数|步数|预算|耗时/i;
+const BOOKKEEPING = new RegExp([
+  /(^|_)(seeds?|runs?|trials?|episodes?)_(completed|complete|done|finished|run)$/, /(^|_)(max_)?(env_|train(ing)?_|total_)?steps?(_used)?$/,
+  /(^|_)budget(_used|_steps|_seconds|_hours)?$/, /wall_?clock/, /(^|_)elapsed(_|$)/, /(^|_)(train(ing)?|run|total)_(seconds|time)$/,
+  /完成的(种子|运行|回合|试验)数/, /种子数$/, /(环境|训练|交互|总)步数$/, /预算$/, /(步数|时间|算力|训练)预算/, /(训练|运行|实验|总)(耗时|用时)/,
+].map((r) => r.source).join('|'), 'i');
+// …but how fast a method gets there or answers is a result, whatever its unit: 「达到 475 分所需的训练步数」, steps_to_475, 推理耗时.
+const SPEED_RESULT = /(^|_)(steps?|time|seconds|episodes?)_(to|until)_|converge|infer|latency|达到|所需|收敛|推理|延迟|响应/i;
+const bookkeeping = (key, label) => !SPEED_RESULT.test(key + ' ' + label) && (BOOKKEEPING.test(key) || BOOKKEEPING.test(label));
+
+// Which training curves share one plot: the same measure under different groups (default_train_return with zoo_train_return,
+// train_loss with val_loss). A tail that is only a unit-like word (learning_rate, success_rate) says nothing about the measure, and
+// one-word tails far apart in size (policy_loss 0.01, value_loss 400) would flatten each other: those get plots of their own.
+const VAGUE_TAIL = /^(rate|ratio|length|len|size|time|steps?|count|num|number|value|mean|std|min|max|avg|norm|percent|pct)$/i;
+function curveFamilies(keys, rounds) {
+  const rest = (k) => k.replace(/^[A-Za-z0-9]+_/, '');
+  const peak = (k) => Math.max(0, ...rounds.flatMap((r) => (r.curves?.[k] || []).map((p) => Math.abs(p[1]))).filter(Number.isFinite));
+  const out = [];
+  for (const k of keys) {
+    const tail = rest(k), own = tail === k || VAGUE_TAIL.test(tail), size = peak(k);
+    const near = (f) => tail.includes('_') || !size || !f.size || Math.max(size, f.size) / Math.min(size, f.size) <= 20;
+    const fam = own ? null : out.find((f) => f.tail === tail && near(f));
+    if (fam) { fam.keys.push(k); fam.size = Math.max(fam.size, size); } else out.push({ tail: own ? null : tail, keys: [k], size });
+  }
+  return out.map((f) => ({ id: f.keys.length > 1 ? f.tail : f.keys[0], keys: f.keys }));
+}
 
 // What figures the paper gets. Per experiment: a per-round chart for the main metric (the first threshold) and for every other
 // gated metric that changes between rounds and is not bookkeeping; one training-curve figure per curve family (default_train_return
@@ -538,7 +568,7 @@ function figures(experiments, opts = {}) {
       const unit = unitOf(t.unit || '', label);
       const lang = cjk(label) || cjk(exp.name) ? 'zh' : 'en';
       const flat = points.length >= 2 && points.every((p) => p[1] === points[0][1]);
-      if (ti > 0 && (flat || BOOKKEEPING.test(t.key) || BOOKKEEPING.test(label))) continue;
+      if (ti > 0 && (flat || bookkeeping(t.key, label))) continue;
       const groups = exp.rounds
         .map((r) => ({ label: 'R' + r.n, values: r.independentValues?.[t.key] || r.replicates?.[t.key]?.values || [] }))
         .filter((g) => g.values.length);
@@ -578,35 +608,29 @@ function figures(experiments, opts = {}) {
     }
     // training curves: one figure per family, from the adopted round (the best one when known, else the last with curves)
     const keys = [...new Set(exp.rounds.flatMap((r) => Object.keys(r.curves || {})))];
-    const rest = (k) => k.replace(/^[A-Za-z0-9]+_/, '');
-    const families = [];
-    for (const k of keys) {
-      const shared = rest(k) !== k && keys.some((o) => o !== k && rest(o) === rest(k));
-      const id = shared ? rest(k) : k;
-      let fam = families.find((f) => f.id === id);
-      if (!fam) families.push((fam = { id, keys: [] }));
-      fam.keys.push(k);
-    }
+    const families = curveFamilies(keys, exp.rounds);
     for (const fam of families) {
       const has = (r) => fam.keys.some((k) => r.curves?.[k]?.length);
       const round = exp.rounds.find((r) => r.n === exp.bestRound && has(r)) || exp.rounds.filter(has).at(-1);
       if (!round) continue;
       const famName = fam.keys.length > 1 ? readableName(fam.id) || fam.id : readableName(fam.keys[0]) || fam.keys[0];
       const lang = cjk(famName) || cjk(exp.name) ? 'zh' : 'en';
-      let banded = 0, single = 0;
+      let banded = 0, single = 0, uneven = false;
       const series = fam.keys.filter((k) => round.curves?.[k]?.length).map((k) => {
         const name = readableName(k) || k;
         const short = name.endsWith(famName) && name.length > famName.length ? name.slice(0, -famName.length).trim() : name;
         const label = fam.keys.length > 1 ? short : null;
         const b = seedBand(round.curveSeeds?.[k]);
-        if (b && b.band.length >= 2) { banded = banded ? Math.min(banded, b.seeds) : b.seeds; return { label, points: b.points, band: b.band }; }
+        if (b && b.band.length >= 2) { banded = banded ? Math.min(banded, b.seeds) : b.seeds; uneven ||= b.uneven; return { label, points: b.points, band: b.band }; }
         single++;
         return { label, points: round.curves[k] };
       });
       const which = exp.rounds.filter(has).length > 1 ? (lang === 'zh' ? '（第 ' + round.n + ' 轮）' : ' (round ' + round.n + ')') : '';
-      const how = banded && !single
-        ? (lang === 'zh' ? '实线为 ' + banded + ' 个种子的均值，阴影为双侧 95% t 置信区间。' : 'Lines: mean over ' + banded + ' seeds; shading: two-sided 95% t CI.')
-        : (lang === 'zh' ? '每条曲线为一次运行的记录；评估脚本没有写出每个种子各自的曲线，因此没有画置信区间。' : 'Each line is one recorded run; the evaluation script did not write per-seed curves, so no confidence band is drawn.');
+      const mean = lang === 'zh' ? '实线为 ' + banded + ' 个种子的均值，阴影为双侧 95% t 置信区间' : 'Lines: mean over ' + banded + ' seeds; shading: two-sided 95% t CI';
+      const how = !banded
+        ? (lang === 'zh' ? '每条曲线为一次运行的记录；评估脚本没有写出每个种子各自的曲线，因此没有画置信区间。' : 'Each line is one recorded run; the evaluation script did not write per-seed curves, so no confidence band is drawn.')
+        : mean + (single ? (lang === 'zh' ? '；没有阴影的曲线缺少逐种子记录。' : '; a line without shading has no per-seed record.') : lang === 'zh' ? '。' : '.')
+          + (uneven ? (lang === 'zh' ? '各种子记录的步数范围不同，两端只统计有记录的种子。' : ' Seeds cover different step ranges; the ends average only the seeds recorded there.') : '');
       out.push({
         role: 'curves', experiment: e, lang,
         title: head + curveTitle(famName),
@@ -628,6 +652,7 @@ module.exports = {
   drawDistribution,
   drawAblationForest,
   composite,
+  panelCols,
   venueCanvas,
   venueSpec,
   auditFigureSpec,

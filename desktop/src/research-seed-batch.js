@@ -58,7 +58,7 @@ function merge(results, contract = {}, reject = null) {
   const first = accepted[0];
   const controls = accepted.flatMap(d => d.controls || []);
   const splits = splitSummary(accepted.map(d => d.splits));
-  const keep = ['curves', 'curveTimes', 'settings', 'labels', 'precision', 'mode', 'checkpoint', 'config'];
+  const keep = ['curves', 'curveTimes', 'settings', 'labels', 'precision', 'mode', 'checkpoint', 'config', 'figures'];
   // each seed's own training curves, and their mean as the curve (2026-12-23: the paper's curve figure draws the mean and a 95% band;
   // only the first seed's curves used to be kept)
   const seedCurves = require('./curve-seeds'), curveSeeds = {}, curves = { ...(first.curves || {}) };

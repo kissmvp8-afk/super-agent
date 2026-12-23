@@ -931,7 +931,11 @@
       for (const { target, isIntersecting } of seen) {
         if (!isIntersecting) continue;
         io.unobserve(target);
-        setTimeout(() => { target.classList.remove('is-seed'); if (target.isConnected) growers.get(target)?.(); }, 140 * order++);
+        setTimeout(() => {
+          target.classList.remove('is-seed');
+          // growing draws the plot anew: one already being read (keyboard focus, a finger on it) is left as it stands
+          if (target.isConnected && !target.matches(':focus-within, :active')) growers.get(target)?.();
+        }, 140 * order++);
       }
     }, { threshold: .3 });
     for (const box of root.querySelectorAll('.rs-chart')) if (growers.has(box)) { box.classList.add('is-seed'); watcher.observe(box); }

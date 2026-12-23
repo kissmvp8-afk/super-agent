@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="share-card.css">
   <link rel="stylesheet" href="answer-view.css">
   <link rel="stylesheet" href="work-face.css">
+  <link rel="stylesheet" href="result-figures.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -137,6 +138,15 @@
     <h2 id="isle-title">各个项目</h2>
     <div id="isle-body" class="isle-body"></div>
   </section>
+  <!-- 一层实验的结果（lab.js）：一个大数字、从基线到目标的一条线，下面是能用手指拖的曲线和图 -->
+  <section id="lab-sheet" class="sheet lab-sheet" role="dialog" aria-modal="true" aria-labelledby="lab-title" hidden>
+    <div class="sheet-grab" aria-hidden="true"><i></i></div>
+    <h2 id="lab-title"></h2>
+    <div class="lab-when"></div>
+    <div class="lab-num"></div>
+    <div class="lab-way" aria-hidden="true"></div>
+    <div class="lab-fig"></div>
+  </section>
   <section id="confirm" class="sheet confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
     <div class="sheet-grab" aria-hidden="true"><i></i></div>
     <h2 id="confirm-title"></h2>
@@ -165,6 +175,8 @@
   <script src="board-detail.js"></script>
   <script src="isle-figure.js"></script>
   <script src="tree.js"></script>
+  <script src="result-figures.js"></script>
+  <script src="lab.js"></script>
   <script src="work-face.js"></script>
   <script src="works.js"></script>
   <script src="app.js"></script>
