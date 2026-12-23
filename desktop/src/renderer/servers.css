@@ -1,0 +1,68 @@
+/* 控制室 → 服务器（servers.js，2026-12-22）：一台一张卡，机柜小图、后台任务、可以用它的项目。颜色、圆角、动效都取 tokens.css。 */
+.servers-body { display: flex; flex-direction: column; gap: 12px; }
+.sv-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); }
+.sv-head { display: flex; align-items: center; gap: 14px; }
+.sv-info { flex: 1; min-width: 0; }
+.sv-name { display: flex; align-items: center; gap: 8px; font-family: var(--font-serif); font-size: var(--fs-m); overflow-wrap: anywhere; }
+.sv-tag { padding: 0 7px; border-radius: var(--r-pill); font: 400 var(--fs-2xs)/1.7 var(--font-sans); color: var(--gold); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent); white-space: nowrap; }
+.sv-host { margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.sv-state { margin-top: 3px; font-size: var(--fs-xs); }
+.sv-state.ok { color: var(--ok); } .sv-state.bad { color: var(--danger); }
+.sv-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.sv-tools .link { font-size: var(--fs-xs); } .sv-tools .sv-off:hover { color: var(--danger); }
+
+.sv-rack { flex: none; width: 40px; height: 46px; }
+.sv-rack .case { fill: color-mix(in srgb, var(--text) 5%, transparent); stroke: color-mix(in srgb, var(--text) 40%, transparent); stroke-width: 1.2; }
+.sv-rack .shelf { fill: var(--panel); stroke: var(--line); stroke-width: 1; }
+.sv-rack .vent { stroke: color-mix(in srgb, var(--text) 26%, transparent); stroke-width: 1.4; stroke-linecap: round; stroke-dasharray: 1.5 2.4; }
+.sv-rack .lamp { fill: color-mix(in srgb, var(--text) 22%, transparent); }
+.sv-rack .lamp.ok { fill: var(--ok); } .sv-rack .lamp.bad { fill: var(--danger); } .sv-rack .lamp.busy { fill: var(--gold); }
+
+.sv-job { position: relative; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--r-s); overflow: hidden; font-size: var(--fs-s); background: color-mix(in srgb, var(--gold) 7%, transparent); }
+.sv-bar { position: absolute; inset: 0; transform-origin: 0 50%; transform: scaleX(var(--share, 0)); background: color-mix(in srgb, var(--gold) 20%, transparent); }
+.sv-job > :not(.sv-bar) { position: relative; }
+.sv-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-job small { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; } .sv-job .link { font-size: var(--fs-xs); }
+.sv-job.queued { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+
+.sv-grants, .sv-hosts { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.sv-grants > small, .sv-hosts > small { margin-right: 3px; font-size: var(--fs-xs); color: var(--muted); }
+.sv-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 11px; border: 1px solid var(--line); border-radius: var(--r-pill); background: none; color: var(--ink-soft); font-size: var(--fs-xs); cursor: pointer; }
+.sv-chip b { font-weight: 400; opacity: .5; }
+.sv-chip:hover { border-color: var(--danger); color: var(--danger); }
+.sv-chip.add::before { content: '+'; color: var(--gold); }
+.sv-chip.add:hover { border-color: var(--gold); color: var(--text); background: color-mix(in srgb, var(--gold) 9%, transparent); }
+.sv-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sv-add { align-self: flex-start; }
+
+.sv-form { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--line)); border-radius: var(--r-m); background: var(--panel); }
+.sv-form p { margin: 0; }
+.sv-row, .sv-money { display: flex; flex-wrap: wrap; gap: 12px; }
+.cr .sv-form label.sv-field { flex: 1 1 180px; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 5px; }
+.cr .sv-form label.sv-field.short { flex: 0 1 84px; }
+.sv-field > span { font-size: var(--fs-xs); color: var(--muted); }
+.sv-field input { width: 100%; box-sizing: border-box; }
+.sv-fold { display: grid; grid-template-rows: 0fr; opacity: 0; margin-top: -12px; }
+.sv-fold > * { overflow: hidden; min-height: 0; }
+.sv-fold.open { grid-template-rows: 1fr; opacity: 1; margin-top: 0; }
+.sv-go { display: flex; align-items: center; gap: 14px; }
+.sv-say:empty { display: none; }
+.sv-say { font-size: var(--fs-s); color: var(--ink-soft); } .sv-say.bad { color: var(--danger); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .sv-card, .sv-chip { transition: border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease), box-shadow var(--motion-base) var(--ease), scale var(--motion-press) var(--ease); }
+  .sv-card:hover { box-shadow: var(--shadow-1); }
+  .sv-chip:active { scale: .96; }
+  .sv-fold { transition: grid-template-rows var(--motion-base) var(--ease-out), opacity var(--motion-base) var(--ease), margin-top var(--motion-base) var(--ease-out); }
+  .sv-rack .lamp { transition: fill var(--motion-base) var(--ease); }
+  .sv-rack .lamp.busy, .sv-chip.is-busy, .is-busy .sv-go .primary { animation: sv-breathe var(--motion-tide) var(--ease) infinite; }
+  .is-checking .sv-rack .lamp { animation: sv-look calc(var(--motion-slow) * 2) var(--ease) infinite alternate; }
+  .is-checking .sv-rack .lamp:nth-of-type(2n) { animation-delay: calc(var(--stagger) * 4); }
+  .sv-form { animation: sv-in var(--motion-base) var(--ease-out); }
+  .sv-card.is-new { animation: sv-in var(--motion-slow) var(--ease-spring); }
+  .sv-say.bad { animation: sv-in var(--motion-fast) var(--ease-out); }
+}
+@keyframes sv-breathe { 50% { opacity: .45; } }
+@keyframes sv-look { to { fill: var(--gold); } }
+@keyframes sv-in { from { opacity: 0; transform: translateY(8px) scale(.985); } }
+@media (max-width: 720px) { .sv-head { flex-wrap: wrap; } .sv-tools { width: 100%; justify-content: flex-start; } }

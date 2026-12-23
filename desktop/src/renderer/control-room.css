@@ -33,7 +33,7 @@
 .cr-line { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .cr-line small { display: block; font-size: var(--fs-xs); }
 .cr .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: var(--fs-s); }
-.cr-sec > .setting-row { padding: 6px 0 12px; border-bottom: 1px solid var(--line); }
+:is(.cr-sec, .cost-part) > .setting-row { padding: 6px 0 12px; border-bottom: 1px solid var(--line); }
 .cr .setting-row input[type="number"] { width: 9em; margin-left: auto; }
 .cr details > summary { cursor: pointer; color: var(--ink-soft); font-size: var(--fs-s); }
 .cr .settings-advanced { padding: 10px 0; }
@@ -103,7 +103,11 @@
 .helper:has(.helper-facts[open]) > .update-track { grid-column: 2 / -1; }
 .cr .terminal-box { margin-top: 8px; }
 
-/* ---- 花销 ---- */
+/* ---- 花销：打头是额度和花费的河流图（quota-river.js） ---- */
+.quota-river { min-height: 220px; padding: 6px 0 10px; }
+.cost-more { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px 56px; padding-top: 20px; border-top: 1px solid var(--line); }
+.cost-part { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+@media (max-width: 900px) { .cost-more { grid-template-columns: minmax(0, 1fr); } }
 .spend-gauge { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px 20px; }
 .spend-gauge[hidden] { display: none; }
 .sg-num { font: 500 calc(var(--fs-hero) * 1.35)/1 var(--font-serif); font-variant-numeric: tabular-nums; }
@@ -180,7 +184,8 @@
   .hd-left { animation: cr-ring calc(var(--motion-slow) * 2.4) var(--ease-flow) backwards; animation-delay: var(--motion-base); }
   .helper { transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
   .helper-dial { transition: scale var(--motion-press) var(--ease-spring); }
-  .helper:has(.helper-facts[open]) > * { animation: cr-in var(--motion-base) var(--ease-out) both; }
+  /* named, not 「> *」: one :has() rule that can reach just anything makes every line added anywhere in the window restyle all of it (2026-12-23) */
+  .helper:has(.helper-facts[open]) > :is(div, button, details, span, p, pre) { animation: cr-in var(--motion-base) var(--ease-out) both; }
   .helper:has(.helper-facts[open]) .hd-left { animation: none; }
   .sg-bar i { transition: width var(--motion-slow) var(--ease-out); animation: cr-bar calc(var(--motion-slow) * 2) var(--ease-flow) backwards; animation-delay: var(--motion-base); transform-origin: left; }
   .cr .dial::before { transition: translate var(--motion-base) var(--ease-spring); }

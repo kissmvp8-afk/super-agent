@@ -18,7 +18,7 @@ const planningReview = require('./planning-review');
 const expertTastes = require('./expert-tastes');
 const { attachReports, nextDiff } = require('./professional-report');
 const providers = require('./providers');
-const { adoptLoginEnv, resolveProgram } = require('./shell-env');
+const { adoptLoginEnv, addUsualFolders, resolveProgram } = require('./shell-env');
 const progress = require('./progress');
 const updates = require('./updates');
 const { Backend, findPython, repositoryRoot } = require('./backend');
@@ -34,6 +34,8 @@ const { BrowserPane, PARTITION: BROWSER_PARTITION } = require('./browser-pane');
 const { ChromePane, findSystemChrome } = require('./chrome-pane');
 const { ScholarGuard } = require('./scholar-guard');
 const { BrowserBridge } = require('./browser-bridge');
+const serverBridge = require('./server-bridge');
+const { ServerTools } = require('./server-tools');
 const browserAgent = require('./browser-agent');
 const deepResearch = require('./deep-research');
 const aiWebSearch = require('./ai-web-search');
@@ -49,6 +51,8 @@ const { GitHub } = require('./github');
 const { Usage, QUOTA, IN_SESSION } = require('./usage');
 const quota = require('./quota');
 const { QuotaReadings } = require('./quota-readings');
+const { QuotaPlan, requestsOf } = require('./quota-plan');
+const quotaMap = require('./quota-map');
 const costs = require('./costs');
 const difficulty = require('./difficulty');
 const trackRecord = require('./track-record');
@@ -103,6 +107,7 @@ let swarmStore = null;   // which requests were sent with /swarm, and how many a
 // scope: the step asking ('modules', 'chapters', 'forks', 'seeds'); a swarm said for one step only is not used by the others (swarm.js)
 const swarmFor = (id, scope = null) => (swarmStore ? swarmStore.get(id, scope) : null);
 const requestTuning = require('./request-tuning');
+let quotaPlan = null;     // 额度够不够做完、提前换谁 (quota-plan.js, drawn by renderer/quota-river.js)
 let tuningStore = null;   // /model /effort /plan on one request (request-tuning.js)
 const tuningOf = id => (tuningStore && typeof id === 'string' ? tuningStore.get(id) : null);
 const { driveWords } = require('./drive-words');
@@ -250,6 +255,7 @@ const arenaControllers = new Map();
 let quotaStarts = null;         // 花了多少: each request's quota readings from when its work started ({file, data: {request: {at, readings}}})
 let roleStore = null;           // the user's own roles (custom-roles.js)
 let troubles = null;            // 出错先自己修，修不好才出图 (trouble-actions.js)
+let serverTools = null;         // the person's servers for the AIs (server-tools.js)
 let building = null;            // the floors of each project and its research floors (floor-actions.js)
 let github = null;              // 项目放在 GitHub 上: repositories, pull requests and 合并 (github.js)
 
@@ -432,10 +438,15 @@ async function syncCliLogins({ onlyProvider = null, allowOffline = false } = {})
   return changed;
 }
 
+// What the page reads to draw itself: answered from what the app has stored, so it need not wait for the login shell (aiKnown). Every
+// other call may start a program and does wait.
+const READS = new Set(['app:state', 'ask:ready', 'requests:list', 'projects:list', 'project:switch', 'project:hub', 'project:live-progress',
+  'floors:list', 'floors:backstage', 'room:page', 'status:get', 'ideas:card', 'isle:desk', 'isle:desk-on', 'share:auto', 'app-update:status']);
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, ...args) => {
     if (!fromOurPage(event)) throw new Error('refused');
     try {
+      if (!loginRead && !READS.has(channel)) await aiKnown;
       return await fn(...args);
     } catch (error) {
       if (error && error.message !== 'refused' && !(error instanceof SecretError)) {
@@ -540,7 +551,7 @@ function appState() {
     research: settings.roles.research || null,
     personalRouting: settings.personalRouting,
     researchModelTurnedDown: Boolean(settings.roles.research?.model && planner.modelTurnedDown(settings.roles.research.provider, settings.roles.research.model)),
-    recommendation: recommendNow(),
+    recommendation: recommendNow(), checkingAI: !loginRead,
     keychain: secrets.available(), modelStore:settings.modelStore,
     usage: usage ? usage.summary() : {}, usageKinds: usage ? usage.kinds() : [],
     modelChoices: modelChoices ? modelChoices.summary(providerNames()) : [],
@@ -914,9 +925,31 @@ function pushSwarmStart(folder, req) {
   send('floors:changed', { folder, request: req });
 }
 async function runAI(id, prompt, options = {}) {
+  await aiKnown;
   id = providers.canonical(id);
   // /model /effort on this request (request-tuning.js): only the stage it was asked for, only where it can be honoured
   ({ id, options } = tunedRun(id, options));
+  if (!serverTools) return runAIOnce(id, prompt, options);
+  // work that needs a server goes to an AI that can be given the server tools; a module's AI was already picked that way (pickJob)
+  if (options.stage !== 'code' && (options.mode === 'write' || options.stage === 'draft') && !serverBridge.canUse(id) && serverTools.wants(options.purpose)) {
+    const other = serverAble(options.excludeProviders, options.level || 'hard');
+    if (other) ({ id, options } = { id: other.provider, options: { ...options, model: other.model, effort: undefined, secret: secretOf(other.provider) } });
+  }
+  return serverTools.run(id, prompt, options, runAIOnce);
+}
+// An AI that can be given the server tools (server-bridge.js PROVIDERS) and is able to work now.
+function serverAble(exclude = [], level = 'hard') {
+  if (!serverTools.usable().length) return null;
+  const have = new Set(agents().map(a => a.id));
+  return ['claude', 'codex', 'glm', 'deepseek'].filter(p => have.has(p) && !(exclude || []).includes(p) && !coolingDown(p))
+    .map(p => ({ provider: p, model: providers.modelFor(p, level) })).find(job => feasibleJob(job)) || null;
+}
+// The AI programs that cannot be given them, when `text` asks for a server and another one can.
+function serverless(text, exclude = []) {
+  if (!serverTools?.usable().length || !serverTools.wants(text) || !serverAble(exclude)) return [];
+  return agents().map(a => a.id).filter(p => !serverBridge.canUse(p));
+}
+async function runAIOnce(id, prompt, options = {}) {
   // 先查库再动手 (library-shelf.js forRun, 2026-12-22): every step that does or checks work, on every floor, finds the library in its folder
   if (libraryTexts && libraryShelf.forRun(options)) {
     await libraryTexts.ready();
@@ -1416,6 +1449,25 @@ function registerActions() {
     })].filter(Boolean).join('\n'),
     notify: (folder, title, body) => calmNotify(folder, 'wait_person', title, body), onBusy: () => stayAwake(),
   });
+  // 让各层自己用你的服务器（server-tools.js）：工具、确认、后台任务；加服务器时输一次密码（ssh-setup.js）
+  const askServer = async q => (await askDialog.showMessageBox(window, { type: q.red ? 'warning' : 'question', buttons: [q.yes, q.no], defaultId: 1, cancelId: 1, noLink: true,
+    message: q.message, detail: q.detail })).response === 0;
+  const serverSetup = new (require('./ssh-setup').SshSetup)({ dir: path.join(app.getPath('userData'), 'ssh'), exec: (...a) => building.machineRunner.exec(...a), pty: require('node-pty'),
+    confirm: (message, detail) => askServer({ message, detail, yes: '是它，继续', no: '先不连' }) });
+  require('./machine').useKey(serverSetup.key);
+  serverTools = new ServerTools({
+    file: path.join(app.getPath('userData'), 'servers.json'), dir: path.join(app.getPath('userData'), 'server-bridge'),
+    machines: building.machineRunner, store: building.machineStore, ask: askServer, budget, secretOf, projectId,
+    operator: () => {   // 「尽量用 ds 在服务器上执行命令，因为他比较便宜」
+      if (!agents().some(a => a.id === 'deepseek') || coolingDown('deepseek')) return null;
+      const job = { provider: 'deepseek', model: providers.modelFor('deepseek', 'normal') };
+      return feasibleJob(job) ? job : null;
+    },
+    notify: (folder, title, body) => calmNotify(folder, 'wait_person', title, body),
+    onChange: job => { send('servers:changed', {}); if (job) send('floors:changed', { folder: job.folder, request: job.request }); },
+  });
+  require('./server-actions').register({ handle, tools: serverTools, store: building.machineStore, machines: building.machineRunner, setup: serverSetup, removeMachine: building.removeMachine,
+    confirm: (message, detail) => askServer({ message, detail, yes: '移除', no: '先不移除' }) });
 
   function cleaningSites() {
     const sites = new Map();
@@ -2223,6 +2275,7 @@ function registerActions() {
     await startUnder(folder, request, permit);
     await aligner.begun(folder, request).catch(() => {});   // what changed in the project since its outline was made
     noteQuotaStart(request);
+    await Promise.race([quotaPlan.refresh(), new Promise(done => setTimeout(done, 3000))]);   // who will run out before it is done; never holds the start up
     worker.begin(folder, request);
     stayAwake();
   }
@@ -2448,6 +2501,11 @@ function registerActions() {
     ideas: (action,scope,ref,options) => ideaAction(action,scope,ref,options),
     guideIdea: input => ideas.turn(input),
     districtInquiry: (projects,text,folder) => districtInquiry(building.floors,projects,text,folder,building.reopen),
+    // 「额度还够吗」「哪个需求花得最多」: the river picture, with one sentence of what it says
+    quotaReport: async () => {
+      const map = await quotaPlan.view();
+      return { reply: quotaMap.words(map), links: [], choices: [], blocks: [{ type: 'quota', map }] };
+    },
     districtReport: (named,projects) => districtReport(projects, districtInputs(), budget.spendingByProject(), named),
     appState: activityState,
     // every project folder chosen before, the one open on the computer first; the phone looks into any of them without switching
@@ -2909,6 +2967,33 @@ function registerActions() {
   // 派活旋钮: 省钱 / 均衡 / 质量优先 (costs.js)
   // The ranking page (renderer/leaderboard.js): every model at every thinking level, per job and kind of task, by the public score
   // and the user's own changes together (model-choices.js leaderboard; only on this computer).
+  quotaPlan = new QuotaPlan({
+    read: () => Promise.all(quota.LIVE.filter(id => settings.available.includes(id)).map(id => liveQuota.read(id).catch(() => null))),
+    runs: () => usage.runs, usage: () => quotaUsage, budget: () => (budget.error ? null : budget.totals()),
+    rounds: () => { const list = scorecard.samples.slice(-60); return list.length ? list.reduce((n, s) => n + (s.rounds || 1), 0) / list.length : 1; },
+    ais: () => {
+      const model = role => (id => level => { try { return providers.modelFor(id, providers.levelForTask(role, level)); } catch { return null; } });
+      const connected = connectedAgents().map(a => a.id), week = Date.now() - 7 * 24 * 3600 * 1000;
+      const gone = new Set(usage.runs.filter(r => r.at >= week && !connected.includes(r.provider)).map(r => r.provider));
+      return [...connected, ...gone].filter(id => providers.PROVIDERS.some(p => p.id === id)).map(id => ({ id, name: providers.provider(id).name, reading: liveQuota.reading(id),
+        writes: model('write')(id), checks: model('review')(id),
+        canTake: connected.includes(id) && !coolingDown(id) && feasibleJob({ provider: id, model: model('write')(id)('normal') }) }));
+    },
+    requests: async () => requestsOf(await phoneActions.listProjects({ allRooms: true }), {
+      stateOf: (folder, request) => requireBackend().request('work.state', { folder, request }),
+      fixedOf: (request, index, role) => {
+        const said = requestTuning.overrideFor(tuningOf(request), role === 'write' ? 'code' : 'check', 'module:' + index + (role === 'write' ? '' : ':check'));
+        return said.provider ? said : settings.pinnedRoles[role] ? {} : null;
+      },
+      parallelOf: request => swarmFor(request) || 1, running: request => worker.busy(request),
+    }),
+    nameOf: id => providers.provider(id).name,
+    ask: async ({ message, detail, buttons }) => (await askDialog.showMessageBox(window, { type: 'question', message, detail, buttons, defaultId: 0, cancelId: 1 })).response,
+    say: words => send('ai:notice', { words, open: 'quota' }),
+    release: p => tuningStore.set(p.request, { model: { provider: p.to, model: p.model }, part: 'module:' + p.module + (p.role === 'write' ? '' : ':check') }),
+  });
+  // 「额度和花费」的河流图 (quota-map.js, renderer/quota-river.js)
+  handle('quota:map', () => quotaPlan?.view() ?? null);
   handle('models:leaderboard', async () => (modelChoices
     ? { ...modelChoices.leaderboard({ names: providerNames(), available: settings.available || [] }), results: trackRecord.results(scorecard?.cells) } : null));
 
@@ -3322,6 +3407,7 @@ function registerActions() {
           difficulty: s.difficulty ?? null,
           reason: s.reason ?? null,
           escalated: Boolean(s.escalated),
+          ...(s.waiting ? { waiting: s.waiting } : {}),   // put down until a server is done (server-tools.js)
           ...(s.spread ? { spread: true } : {}),
         })) } : {}),
         ...(tuningOf(item.id) ? { tuning: requestTuning.label(tuningOf(item.id)) } : {}),   // /model /effort /plan: 「写代码 · high」
@@ -4728,12 +4814,12 @@ function registerActions() {
           }
         }
         let job = null, decision = null;
-        try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
+        try { job = building.offices.job(floorTalk.leadKind(f.template), serverless(cleanText)); } catch { job = null; }
         if (job) {
           doing.say('正在请这一层的 AI 回你');
           const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view: null, open: [], userMessage: cleanText, roomLog: projectStore.roomLog, folder });
           const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
-            const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 例行对话',
+            const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 例行对话', serverTalk: cleanText,
               ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: CHAT_MS, silence: 90000 });
             const said = floorTalk.parseFloorOutput(result.tail, [], f);
           return said && { ...said, known: prompt };
@@ -4760,12 +4846,12 @@ function registerActions() {
     doing.say('正在看这一层的进度');
     const view = projectBrief(folder, before.map(item => ({ ...item, pr: prState(item.id) }))).floors.find(x => x.id === f.id) || null;
     let job = null, decision = null;
-    try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
+    try { job = building.offices.job(floorTalk.leadKind(f.template), serverless(cleanText)); } catch { job = null; }
     if (job) {
       doing.say('正在请这一层的 AI 回你');
       const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, userMessage: cleanText, roomLog: projectStore.roomLog, folder });
       const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
-        const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话',
+        const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话', serverTalk: cleanText,
           ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: CHAT_MS, silence: 90000 });
         const said = floorTalk.parseFloorOutput(result.tail, open, f);
           return said && { ...said, known: prompt };
@@ -5140,6 +5226,7 @@ function holdClose(event) {
     // what was running under a "until finished" or project approval goes on by itself the next time the app opens
     permits.resumeLater(worker.current().filter(a => !a.stopping && permits.covering(a.folder, a.request))
       .map(a => ({ folder: a.folder, request: a.request })));
+    serverTools?.leaving();
     worker.stopAll('closed').catch(() => {});
     send('work:closing', {});
     worker.wait().then(() => { closeNow = true; app.quit(); });
@@ -5743,9 +5830,16 @@ function createWindow() {
 // Read once from the login shell before anything looks for a program. Tests and development keep the PATH they were started with.
 const loginEnv = app.isPackaged || process.env.SUPER_AGENT_LOGIN_ENV === '1'
   ? adoptLoginEnv().catch(() => null) : Promise.resolve(null);
+// The window does not wait for that shell (a slow one kept it away for seconds, 2026-12-23): it opens and draws the projects first.
+// Whatever starts a program waits (handle, runAI, resumeWork); until then the page says the AIs are being checked.
+let loginRead = false;
+let settingsLoaded;
+const settingsReady = new Promise(resolve => { settingsLoaded = resolve; });
+const aiKnown = app.whenReady().then(() => loginEnv).then(() => settingsReady).then(() => syncCliLogins()).catch(() => {})
+  .then(() => { loginRead = true; send('providers:broken', {}); });
 
 app.whenReady().then(async () => {
-  await loginEnv;
+  if (process.platform !== 'win32' && !loginRead) addUsualFolders();   // Python for the project list, before the login shell has answered
   harden();
   registerBrowser();
   Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -5753,10 +5847,12 @@ app.whenReady().then(async () => {
     { role: 'editMenu', label: '编辑' },
   ]));
   settings = new Settings(path.join(app.getPath('userData'), 'settings.json'));
-  await syncCliLogins().catch(() => {});
+  settingsLoaded();
   planner.rememberModelsIn(path.join(app.getPath('userData'), 'models-turned-down.json'));
   secrets = new Secrets(path.join(app.getPath('userData'), 'keys.json'), safeStorage);
-  const python = findPython();
+  let python = findPython();
+  if (!python) { await loginEnv; python = findPython(); }   // only the login shell knows where it is
+  aiKnown.then(() => { python = findPython() || python; });   // the project's own checks run with the Python its terminal has
   backend = python ? new Backend({ python, repository: bundled ? bundled.backend : repositoryRoot(),
     dataDir: path.join(app.getPath('userData'), 'data') }) : null;
   const pty = require('node-pty');
@@ -5912,12 +6008,14 @@ app.whenReady().then(async () => {
       const level = providers.levelForTask(role, step.level);
       const held = new Set(throttledProviders());
       const cool = new Set(available.filter(id => coolingDown(id)));
+      // the quota will not last to the end of this request: the later steps go to the AI quota-plan.js set aside for them
+      const swap = active?.request ? quotaPlan?.swapFor(active.request, step.module, role, providers.canonical(step.provider || ''), exclude) : null;
       const picked = swarmRouter.pick({
         role,
         level,
         stage: role,
-        exclude: Array.isArray(exclude) ? exclude : [],
-        preferred: step.provider || null,
+        exclude: [...(Array.isArray(exclude) ? exclude : []), ...(role === 'write' ? serverless(step.prompt, exclude) : [])],   // a server is needed: one that can use it
+        preferred: swap?.to || step.provider || null,
         mode: settings.dispatchMode,
         quotas: liveQuota.forRouting(quota.LIVE),
         available,
@@ -5928,6 +6026,10 @@ app.whenReady().then(async () => {
         spread: Boolean(active?.request && swarmFor(active.request)),
       });
       if (!picked) return null;
+      if (swap && picked.provider === swap.to) {
+        quotaPlan.tell(swap);
+        return { ...picked, reason: providers.provider(swap.from).name + ' 的额度不够做完，提前换过来' };
+      }
       const keepPlannedModel = !picked.spreadFrom && step.provider && picked.provider === providers.canonical(step.provider) && step.model;
       return keepPlannedModel ? { ...picked, model: step.model } : picked;
     },
@@ -5959,6 +6061,7 @@ app.whenReady().then(async () => {
       });
       return base + guild;
     },
+    serverHolds: { held: o => serverTools?.held(serverTools.scopeOf(o)) || null, hold: (o, commit) => { const s = serverTools?.scopeOf(o); if (s && (commit || serverTools.held(s))) serverTools.hold(s, commit); } },
     finalCheck: true,   // 成品检查: a fresh AI looks at the whole finished product (2026-12-22, the user)
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
     swarmFor,   // /swarm N: N modules of one request at once; without it one at a time
@@ -5999,7 +6102,7 @@ app.whenReady().then(async () => {
       clearProgress('work:' + payload.request);
       const active = worker.current(payload.request);
       const folder = active ? active.folder : projectInfo()?.folder;
-      if (kind === 'changed' || kind === 'paused') saveAccepted(payload.request, folder);
+      if (kind === 'changed' || kind === 'paused') { saveAccepted(payload.request, folder); quotaPlan?.soon(); }
       // Finished: the user looks once and puts it into the project folder with one click (also with 省心托管), never by itself.
       if (kind === 'paused' && payload.action === 'finished') permits.finished(payload.request);
       // a project on GitHub: the finished change goes on its own branch as a pull request by itself; 合并 is the user's
@@ -6093,10 +6196,10 @@ app.whenReady().then(async () => {
   deskIsle = require('./desk-isle').register({ handle, send, getWindow: () => window, settings, electron: { BrowserWindow, ipcMain, screen } });
   createWindow();
   budget.update();
-  resumeWork();
+  aiKnown.then(resumeWork);
   window.once('ready-to-show', () => {
     appUpdater.check({ force: false }).then(v => { if (v.hasUpdate) send('app-update:changed', v); }).catch(() => {});
-    checkCutOffUpdates().catch(() => {}).finally(() => {
+    aiKnown.then(checkCutOffUpdates).catch(() => {}).finally(() => {
       // every chosen AI is started once with --version, so work is never handed to one that cannot start
       Promise.all(settings.available.map(id => providers.detect(id, { latest: false }).catch(() => null)))
         .then(found => { noteDetected(found.filter(Boolean)); if (brokenAI.size) send('providers:broken', {}); });
@@ -6117,6 +6220,7 @@ app.on('before-quit', event => {
   for (const controller of planning.values()) controller.abort();
   for (const controller of arenaControllers.values()) controller.abort();
   browserRun?.controller.abort();
+  serverTools?.close();
   browserBridge?.stop();
   chromeBrowser?.close().catch(() => {});
   if (terminals) terminals.closeAll();

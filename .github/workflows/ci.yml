@@ -83,9 +83,15 @@ jobs:
       - name: The works page (Linux; open, use, save as a file, a public link through a stand-in gh)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/works-e2e.js
+      - name: Your own servers in the settings (Linux; a stand-in ssh, nothing goes online)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/servers-e2e.js
       - name: The capsule on the desktop (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/desk-isle-e2e.js
+      - name: Opening and going between projects (Linux; a slow login shell, a slow backend)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/smooth-e2e.js
       - name: GitHub window test (Linux; a fake gh, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/github-e2e.js

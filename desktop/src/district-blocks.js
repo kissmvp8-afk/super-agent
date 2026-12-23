@@ -7,6 +7,7 @@
 //       floors: [{ id, level, name, template, tone, steps: [state…], now, nowState, who? }]
 //   { type: 'needs',   items: [{ project, name, floor, floorName, request, label }] }      等你拿主意的事，点了去那个项目的白板
 //   { type: 'spend',   items: [{ project, name, value }], total }                          本月各项目花了多少（只有花了钱才出）
+//   { type: 'quota',   map }                                                                额度和花费的河流图（quota-map.js build 的结果）
 //
 // 精确：每个数字都直接从项目简报（neighborhood.js buildingBrief：需求账本、楼层步骤 floor-steps.js）、待你处理看板
 // （attention.js districtView）和花费账（budget.js）数出来，同一份数据也是那段话的来源；没有 AI 参与，AI 也改不了这些数。
@@ -106,6 +107,19 @@ function districtBlocks(projects, { entries = [], spentFor = null, spent = null,
   return blocks;
 }
 
+// The river picture without the steps it moved or the folders they are in.
+function cleanMap(m) {
+  const str = (v, n) => (typeof v === 'string' ? clip(v, n) : null), num = v => (Number.isFinite(v) ? v : null);
+  const list = (v, n, f) => (Array.isArray(v) ? v : []).slice(0, n).map(f);
+  const flow = u => ({ item: str(u.item, 200), points: num(u.points) || 0 }), part = x => ({ ai: str(x.ai, 40), yuan: money(x.yuan) });
+  return { at: num(m.at),
+    ais: list(m.ais, 12, a => ({ id: str(a.id, 40), name: str(a.name, 40), kind: str(a.kind, 12), left: num(a.left), label: str(a.label, 40), resetsAt: num(a.resetsAt),
+      spent: num(a.spent), limit: num(a.limit), other: num(a.other), uses: list(a.uses, 12, flow), need: list(a.need, 12, flow), short: list(a.short, 12, flow) })),
+    items: list(m.items, 12, i => ({ id: str(i.id, 200), title: str(i.title, 40), project: str(i.project, 200), name: str(i.name, 40), running: Boolean(i.running), state: str(i.state, 12),
+      count: count(i.count), yuan: money(i.yuan), cash: money(i.cash), by: list(i.by, 12, part), needs: list(i.needs, 12, part) })),
+    moves: list(m.moves, 40, x => ({ request: str(x.request, 200), from: str(x.from, 40), to: str(x.to, 40) })) };
+}
+
 // Only the fields the pages draw, with their lengths (phone.js sends this; the phone never sees a path).
 function cleanBlocks(list) {
   if (!Array.isArray(list)) return [];
@@ -126,6 +140,7 @@ function cleanBlocks(list) {
       floor: id(i.floor), floorName: str(i.floorName, 24), request: id(i.request), label: str(i.label, 60) })), ...(count(b.more) ? { more: count(b.more) } : {}) };
     if (b.type === 'spend') return { type: 'spend', items: (Array.isArray(b.items) ? b.items : []).slice(0, MAX_PROJECTS).map(i => ({ project: id(i.project), name: str(i.name, 40), value: money(i.value) })),
       total: money(b.total) };
+    if (b.type === 'quota') return { type: 'quota', map: cleanMap(b.map || {}) };
     return null;
   }).filter(Boolean);
 }

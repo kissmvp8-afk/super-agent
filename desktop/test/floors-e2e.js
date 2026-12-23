@@ -425,7 +425,9 @@ async function main() {
     assert.match(await detail.getAttribute('aria-valuetext'), /第 0 步/);
     await detail.press('ArrowRight');
     assert.match(await detail.getAttribute('aria-valuetext'), /第 100 步/);
-    await detail.evaluate(n => { n.blur(); n.closest('.rs-charts').scrollIntoView({ block: 'center' }); });
+    // the page may still redraw the curve after the round ends: never reach the charts through a curve that was just replaced
+    await detail.evaluate(n => n.blur());
+    await page.locator('.rs-charts').first().evaluate(n => n.scrollIntoView({ block: 'center' }));
     await shot('4-达标.png');
     // 6. Back in the project: the research floor is done; its package is in the reading room and in Obsidian.
     await page.locator('#research-page button', { hasText: '返回项目' }).click();

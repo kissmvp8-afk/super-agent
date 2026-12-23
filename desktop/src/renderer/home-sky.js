@@ -305,6 +305,21 @@ window.HomeSky = (() => {
     paintSky();
     setInterval(() => { if (!document.hidden) paintSky(); }, 5 * 60000);   // asleep: skip; back: repaint at once (onSkyVis)
 
+    // the lights, stars and clouds stand still while another app is in front (a frame in the page taking the focus is still us)
+    const rest = () => root.classList.toggle('resting', !document.hasFocus());
+    window.addEventListener('blur', rest);
+    window.addEventListener('focus', rest);
+    // and for the moment something large opens, closes or changes places: one lit window that moves makes the whole city be painted
+    // again in every frame, just when the page's own motion needs them (2026-12-23: 22 of 60 frames a second, 60 when it holds)
+    const LARGE = '.home, .chat, .outline, .research-page, .side, #settings, #attention-pop, #isle-ask, .mem, .wk';
+    let holding = 0;
+    const hold = () => {
+      root.classList.add('holding');
+      clearTimeout(holding);
+      holding = setTimeout(() => root.classList.remove('holding'), M() ? M().ms('slow', 1.25) : 500);
+    };
+    document.addEventListener('transitionrun', e => { if (e.target.matches?.(LARGE)) hold(); });
+
     // ---- skyline ----
     function idOf(p) { return p.cityId || p.id || p.folder; }
     function drawCity() {
@@ -854,10 +869,12 @@ window.HomeSky = (() => {
       deck.focus({ preventScroll: true });
     }
 
+    // what only says when something was looked at or how long it takes: different at every reading, and not drawn here
+    const CLOCK = new Set(['eta', 'pace', 'observedAt', 'since', 'fresh', 'changed']);
     function update(args = {}) {
       if (flying) { stash = args; return; }
       const { projects: list = [], cards: next = [] } = args;
-      const s = JSON.stringify(list.map(p => [idOf(p), p.name, p.brief]));
+      const s = JSON.stringify(list.map(p => [idOf(p), p.name, p.brief]), (k, v) => (CLOCK.has(k) ? undefined : v));
       if (s !== sig) { sig = s; projects = list; drawCity(); }
       const cs = JSON.stringify(next);
       if (cs !== cardSig) {

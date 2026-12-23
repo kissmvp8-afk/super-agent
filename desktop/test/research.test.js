@@ -176,7 +176,7 @@ test('machine (ssh): a background job; ssh and scp get BatchMode, the port and t
   calls.length = 0;
   const job = await ms.start(gpu, { token: 'q1-1-abcdef', commands: [{ name: 'train', command: 'python train.py --headless' }, { name: 'eval', command: 'python super_agent_eval.py' }] });
   assert.ok(calls.some(c => c[0] === 'scp' && c[c.length - 1] === 'me@gpu:/srv/tita/.super-agent-run/q1-1-abcdef/run.sh'));
-  assert.match(calls[calls.length - 1][calls[calls.length - 1].length - 1], /^cd '\/srv\/tita' && \(if command -v setsid .*nohup sh \.super-agent-run\/q1-1-abcdef\/run\.sh/);
+  assert.match(calls[calls.length - 1][calls[calls.length - 1].length - 1], /^cd '\/srv\/tita' && \{ \(if command -v setsid .*nohup sh \.super-agent-run\/q1-1-abcdef\/run\.sh/);
   const script = ms.scripts(gpu, 'q1-1-abcdef', [{ name: 'train', command: 'python train.py' }, { name: 'eval', command: 'python e.py' }], '/srv/tita').files[0].data.toString();
   assert.match(script, /\( python train\.py \) > \.super-agent-run\/q1-1-abcdef\/train\.log 2>&1/);
   assert.match(script, /rm -f super_agent_metrics\.json/);
