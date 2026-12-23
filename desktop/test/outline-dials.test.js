@@ -85,7 +85,25 @@ test('after the start the outline stays as confirmed: a turn becomes that module
   const op = page.jobsOp(v, 'write', null, neon);
   assert.ok(!op.jobs.some(j => j.folder === 'store'));
   const { patches } = dials.apply(outline(), null, [op], { recommended, done: new Set(['store']) });
-  assert.deepEqual(patches.map(p => [p.part, p.model.provider]), [['module:1', 'antigravity'], ['module:2', 'antigravity']]);
+  assert.equal(patches[0].follow.model.provider, 'antigravity', 'and a module added later goes there too');
+  assert.deepEqual(patches.slice(1).map(p => [p.part, p.model.provider]), [['module:1', 'antigravity'], ['module:2', 'antigravity']]);
+});
+
+test('a module the app added during the work is on the drums too, and turning it is said for that module', async () => {
+  const state = { latest: { version: 1, outline: outline() }, recommended, approval: { version: 1 } };
+  const work = { modules: [...outline().modules.map(m => ({ ...m, done: true })),
+    { folder: 'save', name: '账目保存', level: 'normal', done: false, added: { why: '没人管保存', by: 'entry' }, dispatch: { write: sonnet, review: sol } }] };
+  const v = dials.view(state, { agents, plan: neon, work });
+  assert.equal(v.modules.length, 5);
+  assert.ok(!v.over && at(v, 'save').added && !at(v, 'save').done);
+  assert.deepEqual(at(v, 'save').write.best, sonnet);
+  assert.equal(state.latest.outline.modules.length, 4, 'the confirmed outline itself stays');
+  let handler = null;
+  const said = [];
+  dials.register({ handle: (_name, fn) => { handler = fn; }, folder: () => '/p', state: async () => state, edit: async () => assert.fail('frozen'),
+    look: () => v, entry: () => null, tune: (_r, p) => said.push(p), record: () => {} });
+  await handler('q', [{ kind: 'jobs', every: false, jobs: [{ folder: 'save', side: 'write', job: opus }] }]);
+  assert.deepEqual(said.map(p => [p.part, p.model.model]), [['module:4', 'opus']]);
 });
 
 test('an earlier /model gives way to the drum, and only where the drum was turned', () => {

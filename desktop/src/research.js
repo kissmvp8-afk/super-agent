@@ -4,6 +4,7 @@ const registry = require('./protocol-registry');
 const { isDeepStrictEqual } = require('node:util');
 const { assetPath, safeInventoryPath } = require('./project-assets');
 const { writeStateJson } = require('./state-json');
+const stepTrail = require('./step-trail');
 const { FloorRuns } = require('./floor-runs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { SingleFlight } = require('./single-flight');
@@ -694,6 +695,7 @@ class Research extends FloorRuns {
   save(state) {
     state.cycles = direction.cycles(state);
     state.updatedAt = this.now();
+    stepTrail.note(state, this.now());
     fs.mkdirSync(this.dir, { recursive: true });
     const file = this.file(state.request);
     writeStateJson(file, state, 1);

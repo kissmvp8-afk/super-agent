@@ -27,6 +27,7 @@ Methods (all of them record or read; none runs an AI, claims, sends or writes a 
     outline.edit   {folder, request, outline}             -> the user's own edit as a new version
     outline.approve {folder, request, version, digest}    -> freeze exactly that version (docs/desktop-planning-design.md)
     work.state  {folder, request}           -> the modules, their steps and acceptance, the grant (super_agent/local_work.py)
+    work.story  {folder, request}           -> 过程回放: who did what when, from the first outline to the delivery (no texts)
     work.start  {folder, request[, scope, seconds, defer_person, go_ahead]} -> a grant bound to the approved outline, for the scope the person picked (2 hours,
                                                until the request is finished, or the project's days); the
                                                first one also records who does each module, as the outline says
@@ -364,6 +365,12 @@ def _work(channel, method, params):
     with _ledger(channel, WorkLedger, 'work.sqlite') as work:
         if method == 'work.state':
             return work.state(rid)
+        if method == 'work.story':
+            story = work.story(rid)
+            if story is not None:
+                with _ledger(channel) as outlines:
+                    story['outlines'], story['approved'] = outlines.times(rid)
+            return story
         if method == 'work.stop':
             return work.stop(rid, reason=params.get('reason', 'stopped'))
         if method == 'work.next':

@@ -2498,7 +2498,7 @@ function registerActions() {
       }
       const res = await coordinatorTurn(project, text, files, floor, ref);
       if (res.created) send('phone:changed', { kind: 'requests', request: res.created.id });
-      const desktopAuto = res.action && (res.action.auto || res.action.confirm || res.action.choose) && ['settings', 'helpers', 'experts', 'team', 'inventory', 'building', 'topic', 'hands', 'add-floor'].includes(res.action.do);
+      const desktopAuto = res.action && (res.action.auto || res.action.confirm || res.action.choose) && ['settings', 'helpers', 'experts', 'team', 'replay', 'inventory', 'building', 'topic', 'hands', 'add-floor'].includes(res.action.do);
       const replyText = res.reply ? String(res.reply.text || '') : '';
       // which floor the coordinator put it on (floor-actions placed()), so the 小区总管 can say where it went
       const landed = res.created && building ? building.floors.floorOf(project.folder, res.created.id) : null;
@@ -3212,6 +3212,10 @@ function registerActions() {
     alignOthers(project.folder, request, '退回了', files, state);
     return { rolledBack: true, ...result };
   });
+
+  // 过程回放：一条需求从大纲到交付的长卷，读账本、存长图和视频 (story-actions.js)
+  require('./story-actions').register({ handle, dialog: require('electron').dialog, getWindow: () => window, call: callIn,
+    folder: () => projectInfo()?.folder || null, documents: () => app.getPath('documents') });
 
   // ---- 只读代码、沙盒先试玩、离屏自动截图与双 AI 赛马比选 (preview-actions.js) ---------------------------------------------------
   require('./preview-actions').register({
@@ -4201,6 +4205,7 @@ function registerActions() {
         settings: '设置打开了：派活和花钱、笔记和论文、手机、浏览器都在里面。',
         helpers: '这是连接各家 AI 的地方。',
         team: '团队展开了：谁在哪一层做什么都在上面。',
+        replay: '长卷铺开了：拖着看，或者点播放从头走一遍，右上角能存成长图和视频。',
       };
       if (a.do === 'office' && !a.floor) text = words.office;
       else { text = words[a.do]; action = { ...a, auto: true }; }
@@ -5178,6 +5183,9 @@ async function missingModule({ request, folder, proposal }) {
   const { kind, ...dispatch } = outlineGaps.assign(module, { agents: agents(), level, tiers: writerTiers(), modelFor: providers.modelFor,
     feasible: job => feasibleJob(job), ranking: providers.RANKING, roles: pinned, cells: scorecard?.cells, mode: settings.dispatchMode,
     quotas: liveQuota.forRouting(quota.LIVE), choices: habitsKept, fallback: by?.dispatch || planned[0].dispatch });
+  // the AI the person turned the whole stage to on the outline page goes on with this one too (outline-dials.js follow)
+  require('./outline-dials').follow(dispatch, module, tuningOf(request),
+    connectedAgents().flatMap(a => a.models.map(m => ({ provider: a.id, model: m.model ?? null }))).filter(job => feasibleJob(job)));
   const words = { title, module, why, who: whoWords(dispatch.write) + ' 写，' + whoWords(dispatch.review) + ' 检查' };
   const yes = asked => ({ accept: true, dispatch: { write: dispatch.write, review: dispatch.review }, difficulty: level, kind, told: () => say(outlineGaps.addedText({ ...words, asked })) });
   const more = outlineGaps.costly({ planned, level, dispatch });
