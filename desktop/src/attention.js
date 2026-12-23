@@ -160,7 +160,7 @@ function districtView(projects, state) {
           text: need.text || (need.issues?.length ? need.issues.join('；') : String(room.text || '').slice(0, 180)),
           module: need.module ?? null,
           ...(need.card ? { card: need.card, options: need.options, recommended: need.recommended } : {}),
-          mobile: ['decision', 'choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split', 'paper-proof', 'field-verdict'].includes(need.kind),
+          mobile: ['decision', 'choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split', 'paper-proof', 'paper-left', 'field-verdict'].includes(need.kind),
           ...(need.verdict ? { verdict: need.verdict } : {}),
           ...(need.requests ? { requests: need.requests, ...(need.detail ? { detail: need.detail } : {}) } : {}),
           ...(need.kind === 'field-verdict' ? { reason: need.reason || '', suggestion: need.suggestion || '', ...(need.criticNote ? { criticNote: need.criticNote } : {}), ...(need.valueNote ? { valueNote: need.valueNote } : {}) } : {}),

@@ -47,7 +47,7 @@
   const READS = new Set(['state', 'projects', 'board', 'outline', 'push-key', 'start-words']);
   // What may wait on this phone while the computer is away: answers to what was asked and the like. Never what spends money or
   // cannot be taken back (开工, 合并): those need the computer there when they are given.
-  const KEEPABLE = new Set(['answer', 'review-choice', 'ticket-decide', 'expert-draft', 'field-verdict', 'research-pivot', 'research-joint',
+  const KEEPABLE = new Set(['answer', 'review-choice', 'ticket-decide', 'expert-draft', 'field-verdict', 'paper-left', 'research-pivot', 'research-joint',
     'research-stop', 'attention-seen', 'redo-synthesis', 'paper-confirm']);
   async function api(name, body = {}, { keep = true } = {}) {
     let res;
@@ -668,6 +668,7 @@
     if (it.kind === 'patrol' && value === 'stop') return api('research-stop', { project: it.project, request: it.request });
     if (it.kind === 'ticket') return api('ticket-decide', { project: it.project, floor: it.floor, ticket: it.ticket, ...value });
     if (it.kind === 'field-verdict') return api('field-verdict', { project: it.project, request: it.request, ...(it.requests ? { requests: it.requests } : {}), go: value });
+    if (it.kind === 'paper-left') return api('paper-left', { project: it.project, request: it.request, go: value });
     if (it.kind === 'joint-plan') return api('research-joint', { project: it.project, floor: it.floor, joint: it.joint, approve: value });
     if (it.kind === 'synthesis') return api('redo-synthesis', { project: it.project, floor: it.floor });
     if (it.kind === 'reopen') throw new Error('重开这一层请在电脑上确认');

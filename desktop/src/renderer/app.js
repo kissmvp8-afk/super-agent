@@ -104,6 +104,7 @@
         if (it.kind === 'pivot') await api.researchPivot({ project: it.project, request: it.request, pivot: it.pivot, approve: value });
         else if (it.kind === 'choose') { if (value.end) await api.researchEnd(it.request); else await api.researchChoose(it.request, value.pick); }
         else if (it.kind === 'field-verdict') await api.fieldVerdict({ project: it.project, request: it.request, ...(it.requests ? { requests: it.requests } : {}), go: value });
+        else if (it.kind === 'paper-left') await api.paperLeft({ project: it.project, request: it.request, go: value });
         else if (it.kind === 'expert-draft') await api.experts(value ? 'keep' : 'discard', { id: it.draft });
         else if (it.kind === 'patrol' && value === 'stop' && it.request) await api.researchStop(it.request);
         else if (it.kind === 'ticket') {
@@ -2931,6 +2932,17 @@
           secWrap.append(row);
         }
         shell.append(secWrap);
+        const left = d.paper.mockLeft;
+        if (left && d.status === 'done') {
+          const lCard = el('section', 'card doc-left');
+          lCard.append(el('div', 'tag', '等你决定'), el('p', '', '专家团又审了 ' + (left.round - 1) + ' 次，还有 ' + left.comments.length + ' 条严重意见没改好：'));
+          const lList = el('ol', 'doc-left-list');
+          for (const c of left.comments) lList.append(el('li', '', (c.section ? '「' + c.section + '」' : '') + c.comment));
+          const lActs = el('div', 'doc-actions');
+          lActs.append(docAct('按这些意见再改一轮（推荐）', 'primary', 'paper-left', { revise: true }), docAct('就这样，不改了', 'secondary', 'paper-left', { revise: false }));
+          lCard.append(lList, lActs);
+          shell.append(lCard);
+        }
         const bundle = d.paper.bundle;
         if (bundle) {
           const bCard = el('section', 'card doc-bundle');
@@ -2970,6 +2982,19 @@
 
           }
           if (bundle.reason) bCard.append(el('p', 'note', bundle.reason));
+          // what the PDF check put right by itself, and what is left for the person (paper-layout.js)
+          const checked = d.paper.layoutCheck, figure = d.paper.methodFigure;
+          if (checked?.revision === bundle.revision && checked.pdf) {
+            const line = [checked.pages ? nameOf(checked.by) + ' 看过全部 ' + checked.pages + ' 页' : checked.why || '', checked.fixed.length ? '自动修好：' + checked.fixed.join('、') : ''].filter(Boolean).join('。');
+            if (line) bCard.append(el('p', 'note', '排版检查 · ' + line + '。'));
+          }
+          if (checked?.revision === bundle.revision && checked.left.length) {
+            const list = el('ul', 'rs-advice');
+            for (const x of checked.left) list.append(el('li', '', x));
+            bCard.append(el('p', 'note', '排版上还有这些没能自动修好：'), list);
+          }
+          if (figure?.status === 'done') bCard.append(el('p', 'note', '方法流程图 · ' + nameOf(figure.by) + ' 画，' + nameOf(figure.checker) + ' 对着代码核对过，在「' + figure.chapter + '」一章。'));
+          else if (figure?.note) bCard.append(el('p', 'note', '这篇没有放方法流程图：' + figure.note));
           shell.append(bCard);
         }
       }
@@ -3919,10 +3944,11 @@
   }
   $('dispatch-history').addEventListener('toggle', renderScores);
 
+  const scoreKind = kind => ({ ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能', chapter: '论文章节', draft: '文稿',
+    research: '实验方案', algorithm: '算法方案', execution: '照单执行', 'config-review': '实验改动', 'result-review': '实验结论' }[kind] || kind);
   function scoreLine(cell) {
     const { first, accepted } = cell;
-    const kind = { ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能',
-      research: '实验方案', algorithm: '算法方案', execution: '照单执行', 'config-review': '实验改动', 'result-review': '实验结论' }[cell.kind] || cell.kind;
+    const kind = scoreKind(cell.kind);
     const difficulty = { light: '较轻', normal: '普通', hard: '较难', unknown: '难度未知' }[cell.difficulty];
     const role = { plan: '规划', do: '执行', write: '执行', review: '复核' }[cell.role];
     const model = cell.model === 'default' ? '默认模型' : cell.model;
@@ -5534,7 +5560,7 @@
     const key = current.id + '|' + (m.folder || index), drawn = JSON.stringify([m.score, m.difficulty]);
     const fresh = ringsShown.get(key) !== drawn;
     ringsShown.set(key, drawn);
-    row.append(window.ModuleFigure.row({ writer: face(by.write.job, says.write, null, by.write.effort), checker: face(by.review.job, says.review, null, by.review.effort), extras,
+    row.append(window.ModuleFigure.row({ writer: { ...face(by.write.job, says.write, null, by.write.effort), proof: proofOf(m, 'write', by.write.job) }, checker: { ...face(by.review.job, says.review, null, by.review.effort), proof: proofOf(m, 'review', by.review.job) }, extras,
       score: m.score || null, level: m.difficulty, action, fresh, label: '由谁来做：' + says.write + '，' + says.review + extras.map(x => '，＋' + x.words).join(''),
       onLevel: approved ? null : value => {
         const next = clone(o), score = next.modules[index].score;
@@ -5761,6 +5787,7 @@
   const aiFace = provider => window.AiFace.fill(el('span', 'sf-face'), provider);
   // 大纲页的转轮 (stage-dials.js): who does each stage, and, a module picked, who does that one
   const stageDials = window.StageDials.mount($('outline-dials'), { face: aiFace,
+    proof: (folder, side, job) => { const m = outlineState?.latest?.outline.modules.find(x => x.folder === folder); return m ? proofOf(m, side, job) : null; },
     send: (request, ops) => api.turnOutline(request, ops),
     saved: () => loadOutline(),
     failed: error => { ui.outlineError.textContent = plainError(error); },
@@ -5778,6 +5805,12 @@
     const said = side === 'write' && !now ? writerLabel(m) : whoLabel(job);
     const word = now && { low: '低', medium: '中', high: '高', xhigh: '很高' }[now.effort];
     return { job, words: word ? said.replace(/思考强度 [^）· ]+/, '思考强度 ' + word) : said, effort: word ? effortOf('思考强度 ' + word) : effortOf(said) };
+  }
+  // moved here by how the AIs did in the person's own projects (track-record.js): said with the numbers, while that AI still does it
+  function proofOf(m, side, job) {
+    const move = outlineState?.moved?.[m.folder]?.[side];
+    if (!move || move.to.provider !== job.provider || (move.to.model ?? null) !== (job.model ?? null)) return null;
+    return window.ModuleFigure.proof(move, scoreKind(m.score_kind), nameOf(move.from.provider).replace(/（.*$/, ''));
   }
   const workLanes = window.WorkLanes.mount($('work-lanes'), { face: aiFace, onPick: index => pickModule(selected === index ? null : index) });
   // a module picked on a lane, in the office or in a list: its details open right under its lane, or, when it waits for you, on 验收

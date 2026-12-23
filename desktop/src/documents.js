@@ -47,9 +47,9 @@ function handoff(template, data) {
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null, swarmSplits = null, planOnlyFor = null }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode = null, paperEyes = null, paperCompile = undefined, paperPages = null, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null, swarmSplits = null, planOnlyFor = null }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode, paperEyes, paperCompile, paperPages, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor });
     this._peekCache = new Map();
   }
   _handsOff(id = null) {
@@ -537,9 +537,9 @@ class Documents extends FloorRuns {
           + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
         const exclude = s.step === 'review' ? [s.author] : [];
+        let usedModel;
         const run=async(job,extra='')=>{
           const relayCfg = this.relay ? this.relay({ exclude, level: job.level }) : { candidates: [], allow: () => false };
-          let usedModel;
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
             run:pid=>{
               usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
@@ -570,7 +570,7 @@ class Documents extends FloorRuns {
           continue;
         }
         if (s.step === 'draft') {
-          s.draft = packageOf(s.template, parsed); s.author = provider; s.drafts++; s.step = 'review';
+          s.draft = packageOf(s.template, parsed); s.author = provider; s.authorModel = usedModel || null; s.drafts++; s.step = 'review';
         } else {
           if (typeof parsed.pass !== 'boolean') throw new Error('复核缺少明确结论');
           const gate=this.manager.inspect?.(s.folder,id,'document',s.drafts,{sources:s.draft.sources,options:s.draft.options?.length,independent:provider!==s.author},parsed.expertChecks);
@@ -594,6 +594,10 @@ class Documents extends FloorRuns {
           }
           delete s.reviewRedo; delete s.reviewRedos;
           s.feedback = words(parsed.note); s.reviewer = provider;
+          if (s.drafts === 1 && !s.graded) {   // 先记成绩 (track-record.js): how the first draft did, once per document
+            s.graded = true;
+            this.manager.grade?.(s.folder, id + '-draft', 'draft', { provider: s.author, model: s.authorModel || null }, parsed.pass ? 'success' : 'failure');
+          }
           if (!parsed.pass && s.feedback) {
             (s.reviewHistory ??= []).push({ draft: s.drafts, note: s.feedback, at: Date.now() });
             if (s.reviewHistory.length > 6) s.reviewHistory = s.reviewHistory.slice(-6);

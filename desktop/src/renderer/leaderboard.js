@@ -19,7 +19,7 @@
   const ease = name => (window.Motion ? window.Motion.ease(name) : 'ease-out');
 
   // the orders to choose from; before the person has changed anything there is only the public score, nothing to choose
-  const SORTS = [{ id: 'score', word: '综合' }, { id: 'public', word: '公共评分' }, { id: 'own', word: '我的偏好' }];
+  const SORTS = [{ id: 'score', word: '综合' }, { id: 'public', word: '公共评分' }, { id: 'own', word: '我的偏好' }, { id: 'real', word: '实际成绩' }];
 
   // one segmented control: the buttons, the one picked, and a pill that slides under it
   function segments(cls, items, picked, onPick) {
@@ -80,6 +80,20 @@
     chip.append(bars, make('span', '', row.effortWord));
     chip.title = '思考强度：' + row.effortWord;
     return chip;
+  }
+
+  // 实际成绩 (track-record.js): how many pieces of this work the model did in your projects, and how many went well at the first try
+  const realOf = row => data.results?.[role + '/' + kind]?.[row.provider + '|' + (row.model || 'default')] || null;
+  const rateOf = r => (r ? (r.good + 1) / (r.n + 2) : -1);   // two of two is not above nineteen of twenty
+  function realCell(row) {
+    const r = realOf(row), box = make('span', 'lb-real' + (r ? '' : ' none'));
+    if (!r) { box.textContent = '—'; box.title = '在你的项目里还没做过这类活'; return box; }
+    const track = make('span', 'lb-real-bar'), fill = make('i');
+    fill.style.setProperty('--w', Math.round(100 * r.good / r.n) + '%');
+    track.append(fill);
+    box.append(make('b', '', r.good + '/' + r.n), track);
+    box.title = '在你的项目里做过 ' + r.n + ' 次，做好 ' + r.good + ' 次';
+    return box;
   }
 
   function renderCompare(rows) {
@@ -188,7 +202,7 @@
     b.style.setProperty('--w', own.toFixed(1) + '%');
     bar.append(a, b);
     bar.title = '公共评分 ' + row.public + ' 分' + (row.own === null ? '' : '，你的使用 ' + row.own + ' 分') + '，合计 ' + row.score;
-    li.append(make('span', 'lb-rank', String(i + 1)), who, effortChip(row), bar, make('span', 'lb-score', String(Math.round(row.score))));
+    li.append(make('span', 'lb-rank', String(i + 1)), who, effortChip(row), realCell(row), bar, make('span', 'lb-score', String(Math.round(row.score))));
     if (isExpanded) li.append(detailDrawer(row, topScore, board));
     const toggle = () => {
       expandedKey = expandedKey === row.key ? '' : row.key;
@@ -218,16 +232,17 @@
     // FLIP: where each row was, so it can slide to its new place
     const before = new Map([...list.children].map(n => [n.dataset.key, n.getBoundingClientRect().top]));
     const own = board.rows.some(r => r.own !== null);
-    if (!own) sortBy = 'score';
+    const real = board.rows.some(realOf);
+    if ((!own && sortBy === 'own') || (!real && sortBy === 'real') || (!own && !real)) sortBy = 'score';
     root.querySelector('.lb-roles').replaceWith(segments('lb-roles', data.roles, role, id => { role = id; paint(); }));
     root.querySelector('.lb-kinds').replaceWith(segments('lb-kinds small', [{ id: '', word: '全部类别' }, ...data.kinds], kind, id => { kind = id; paint(); }));
-    root.querySelector('.lb-sorts').replaceWith(segments('lb-sorts small', SORTS, sortBy, id => { sortBy = id; paint(); }));
-    root.querySelector('.lb-sorts').hidden = !own;
+    root.querySelector('.lb-sorts').replaceWith(segments('lb-sorts small', SORTS.filter(s => (own || s.id !== 'own') && (real || s.id !== 'real')), sortBy, id => { sortBy = id; paint(); }));
+    root.querySelector('.lb-sorts').hidden = !own && !real;
     root.querySelector('.lb-ring').replaceWith(ring(board.weight, data.cap));
     root.querySelector('.lb-note').textContent = board.changes
       ? '这一栏你改过 ' + Math.round(board.changes) + ' 次模型或强度，排名里你的使用占 ' + Math.round(board.weight * 100) + '%。'
       : '你还没在这类任务上改过模型或强度，现在全按公共评分排；在大纲里改派或用 /model /effort，这里就跟着你变。';
-    const sorted = [...board.rows].sort((a, b) => b[sortBy] - a[sortBy] || a.rank - b.rank);
+    const sorted = [...board.rows].sort((a, b) => (sortBy === 'real' ? rateOf(realOf(b)) - rateOf(realOf(a)) : b[sortBy] - a[sortBy]) || a.rank - b.rank);
     const topScore = Math.max(...board.rows.map(r => r.score));
     renderCompare(sorted);
     const rows = sorted.map((r, i) => rowNode(r, board, i, topScore));
@@ -281,7 +296,7 @@
     const compare = make('div', 'lb-compare');
     compare.hidden = true;
     const cols = make('div', 'lb-cols');
-    cols.append(make('span', '', '#'), make('span', '', '模型'), make('span', '', '思考强度'), make('span', '', '公共评分 + 你的使用'), make('span', 'lb-col-score', '总分'));
+    cols.append(make('span', '', '#'), make('span', '', '模型'), make('span', '', '思考强度'), make('span', '', '实际成绩'), make('span', '', '公共评分 + 你的使用'), make('span', 'lb-col-score', '总分'));
     panel.append(head, make('div', 'lb-roles'), controls, legend, compare, cols, make('ol', 'lb-list'));
     root.append(make('div', 'lb-scrim'), panel);
     root.querySelector('.lb-scrim').addEventListener('click', close);

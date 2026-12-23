@@ -1348,6 +1348,7 @@ class PhoneLink {
         }
         return a.researchRoom(folder, id);
       }
+      case 'paper-left':
       case 'field-verdict': {
         if (typeof b.request !== 'string' || !/^[\w-]{1,120}$/.test(b.request) || typeof b.go !== 'boolean'
           || (b.requests !== undefined && (!Array.isArray(b.requests) || b.requests.length > 20 || !b.requests.every(r => typeof r === 'string' && /^[\w-]{1,120}$/.test(r)))))
