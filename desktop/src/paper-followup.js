@@ -40,16 +40,14 @@ function chapterFor(sections, patterns) {
 
 // A plan that measured at least one variant besides the full method, keyed by what it measured (a variant added later, or
 // the plan finished after stopping early, gives a new key).
-function ablationKey(plan) {
-  const done = (plan?.variants || []).filter((v) => v.status === 'done');
-  if (!done.some((v) => v.role !== 'full')) return null;
-  return digest([plan.baseCommit, plan.primaryKey, plan.status, done.map((v) => [v.id, v.round, v.seedValues])]);
-}
+const { resultKey: ablationKey } = require('./research-ablation');
 
 function ablationNote(request, plan) {
   const total = plan.variants.length,
     done = plan.variants.filter((v) => v.status === 'done').length;
+  const vs = plan.variants.filter((v) => v.role === 'external' && v.status === 'done').map((v) => '「' + v.variant + '」');
   return (
+    (vs.length ? '这一组里有和已发表方法' + vs.join('、') + '在同样条件下的对比，请写明相对它们的差值与区间，并引用对应论文。' : '') +
     '研究层的结构化消融有了结果（研究记录 ' + request + '，主指标 ' + plan.primaryKey + '，' + done + '/' + total +
     ' 个变体已实测）。请在本章写入消融分析：逐个说明移除各组件后主指标的变化与区间，数字只用 {{F编号}} 引用核准实测记录里注明「消融」的条目，不要手写数字；消融表和效应量图由软件插入。' +
     (done < total ? '尚未实测的变体如实写明未测，不推断其结果。' : '')
@@ -160,7 +158,7 @@ function follow(s, { plans = [], tickets = [] } = {}) {
   }
   // writing comments of the whole-paper mock review (paper-mock-review.js) need nothing from another floor: straight back
   // to their chapter, once
-  for (const q of p.rebuttal?.mock ? rebuttal.allItems(s) : []) {
+  for (const q of p.rebuttal?.mock && !p.rebuttal.mock.final ? rebuttal.allItems(s) : []) {
     if (!q.autoWrite || q.autoReply || q.status === 'done') continue;
     const i = written(p.sections[q.sectionIndex]) ? q.sectionIndex : chapterFor(p.sections, WRITING);
     if (i == null) continue;

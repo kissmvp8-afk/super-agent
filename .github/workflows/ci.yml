@@ -80,12 +80,18 @@ jobs:
       - name: Permission cards in the chat box (Linux; a real click answers, the page's script cannot)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/ask-card-e2e.js
+      - name: The works page (Linux; open, use, save as a file, a public link through a stand-in gh)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/works-e2e.js
       - name: The capsule on the desktop (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/desk-isle-e2e.js
       - name: GitHub window test (Linux; a fake gh, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/github-e2e.js
+      - name: A module the outline forgot is added by itself (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/missing-module-e2e.js
       - name: Browser pane test (Linux; a local test site, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a npx electron --no-sandbox test/browser-pane-e2e.js

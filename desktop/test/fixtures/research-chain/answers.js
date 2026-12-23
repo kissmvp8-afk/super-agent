@@ -143,6 +143,38 @@ const ANSWERS = [
     handler: 'chapter',
   },
   {
+    marker: 'FIGURE_JSON',
+    heads: ['论文方法流程图 · 画'],
+    source: 'paper-method-figure.js',
+    token: '<<<FIGURE_JSON',
+    value: {
+      caption: '合成制动记录的对照流程',
+      nodes: [
+        { id: 'log', label: '合成制动记录', kind: 'input' },
+        { id: 'fix', label: '固定初速度', kind: 'ours' },
+        { id: 'score', label: '制动距离评估', kind: 'output' },
+      ],
+      edges: [
+        { from: 'log', to: 'fix' },
+        { from: 'fix', to: 'score' },
+      ],
+    },
+  },
+  {
+    marker: 'FIGURE_CHECK',
+    heads: ['论文方法流程图 · 核对'],
+    source: 'paper-method-figure.js',
+    token: '<<<FIGURE_CHECK',
+    value: { pass: true, note: '部件和流向与代码一致' },
+  },
+  {
+    marker: 'LAYOUT_JSON',
+    heads: ['论文排版检查'],
+    source: 'paper-layout.js',
+    token: '<<<LAYOUT_JSON',
+    handler: 'layout',
+  },
+  {
     marker: 'SEAT_REVIEW_JSON',
     heads: ['你是期刊投稿前模拟审稿专家团里的'],
     source: 'paper-mock-review.js',

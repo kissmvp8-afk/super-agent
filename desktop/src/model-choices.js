@@ -88,6 +88,8 @@ class ModelChoices {
       .map(e => ({ e, w: Math.pow(0.5, (now - e.at) / HALF_LIFE) }));
   }
 
+  lastChange(role, kind = null) { return Math.max(0, ...this._changes(role, kind).map(({ e }) => e.at)); }
+
   preference(role, kind = null) {
     const net = {};
     let n = 0;
@@ -207,8 +209,9 @@ class ModelChoices {
   }
 
   // For the planning AI (local_planner.py policy_section): short lines, the user's changes above the public order.
-  policyLines(names = {}, limit = 4) {
-    return this.summary(names).slice(0, limit).map(s => '用户自己的选择优先于公共排名：' + s.words.replace('：按你的实际使用，目前最好的是 ', '优先派给 ')
+  // skip(role, kind, provider): habits the person agreed to leave (track-record.js).
+  policyLines(names = {}, limit = 4, skip = () => false) {
+    return this.summary(names).filter(s => !skip(s.role, s.kind, s.best)).slice(0, limit).map(s => '用户自己的选择优先于公共排名：' + s.words.replace('：按你的实际使用，目前最好的是 ', '优先派给 ')
       .replace(/（你改过 (\d+) 次）/, '（用户在这类任务上改过 $1 次分配）'));
   }
 

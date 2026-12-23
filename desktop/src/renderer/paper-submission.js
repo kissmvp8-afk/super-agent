@@ -286,11 +286,13 @@
           (m.panel?.length ? ' · ' + m.panel.length + ' 位审稿人' + (m.editor ? '，责任编辑 ' + m.editor : '，责任编辑未答，已合并各位意见') : ' · ' + (m.by || '')) +
           (m.decision ? ' · ' + ({ accept: '接受', minor: '小修', major: '大修', reject: '拒稿' }[m.decision] || m.decision) : '') +
           (m.overallScore != null ? ' · 总评 ' + m.overallScore : '') +
-          (m.comments?.length ? ' · ' + m.comments.length + ' 条意见已自动交给返修' : ' · 没有需要返修的意见'),
+          (m.comments?.length ? ' · ' + m.comments.length + (paper.mockLeft ? ' 条意见，等你决定改不改' : ' 条意见已自动交给返修') : ' · 没有需要返修的意见'),
         unavailable: '专家团整篇审稿没做成：' + (m.reason || ''),
         stale: '专家团审稿期间论文改过了，会在下次交付后重审',
       }[m.status];
       if (head) note(parent, head);
+      const rounds = paper.mockRounds || [];
+      if (rounds.length > 1) note(parent, rounds.map((x, i) => (i ? '再审 ' + i : '初审') + '：严重意见 ' + x.serious + ' 条，共 ' + x.comments + ' 条').join('；'));
       if (m.summary) preview(parent, '审稿总结', m.summary);
       if (m.panel?.length)
         preview(parent, '各位审稿人', m.panel.map((r) => r.name + '（' + r.by + '）：' + (r.comments ? r.comments + ' 条意见' : '没有意见') +

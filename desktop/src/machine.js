@@ -26,6 +26,74 @@ const path = require('node:path');
 class MachineError extends Error {}
 
 const METRICS_FILE = 'super_agent_metrics.json';
+// 每轮取回的留痕文件（scripts 写在任务文件夹里）
+const ARTIFACTS = ['train.log', 'eval.log', 'env.txt', 'datasets.txt'];
+const ARTIFACT_BYTES = 8 * 1024 * 1024;
+const DATASET_KB = 20 * 1024 * 1024;   // 超过 20 GB 的数据集不算校验值
+// 路线图里登记的数据集：项目里的相对路径，只许常见字符，不许 .. 和绝对路径（它们会被拼进训练机上的命令）
+function datasetPaths(list) {
+  return (Array.isArray(list) ? list : []).filter(p => typeof p === 'string').map(p => p.trim().replace(/\\/g, '/'))
+    .filter(p => /^[A-Za-z0-9_][A-Za-z0-9_.\-\/ ]{0,199}$/.test(p) && !p.split('/').includes('..')).slice(0, 8);
+}
+// Linux/macOS：训练前记下 Python、库版本、显卡、CUDA 和系统，再给登记的数据集算校验值。每一步失败都不影响训练。
+function shellSnapshot(dir, sets, q) {
+  const env = dir + '/env.txt';
+  const lines = ['{ echo "## python"; (python3 -V || python -V) 2>&1; echo "## packages"; (python3 -m pip freeze 2>/dev/null || python -m pip freeze 2>/dev/null) | head -n 500;'
+    + ' echo "## gpu"; nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>/dev/null; echo "## cuda"; nvcc --version 2>/dev/null | tail -n 2;'
+    + ' echo "## os"; uname -srm; } > ' + env + ' 2>&1 || true'];
+  if (!sets.length) return lines;
+  // Mac 上没有 sha256sum 时用 shasum，两种工具的输出格式一样。文件夹按「相对路径 + 内容」合成一个值，和它放在哪台机器的哪个位置无关；
+  // 隔离目录里没有的，到 SUPER_AGENT_PROJECT_ROOT（训练脚本找原地数据用的位置）再找一次；太大的只记名字，不拖慢开跑（租的机器按时间收钱）。
+  lines.push('SA_SUM="sha256sum"; command -v sha256sum >/dev/null 2>&1 || SA_SUM="shasum -a 256"');
+  const list = dir + '/datasets.txt';
+  for (const p of sets) lines.push('SA_SET=' + q(p) + '; [ -e "$SA_SET" ] || { [ -n "$SUPER_AGENT_PROJECT_ROOT" ] && SA_SET="$SUPER_AGENT_PROJECT_ROOT"/' + q(p) + '; }',
+    'if [ ! -e "$SA_SET" ]; then echo ' + q('missing  ' + p) + ' >> ' + list
+    + '; elif [ "$(du -skL "$SA_SET" 2>/dev/null | cut -f1)" -gt ' + DATASET_KB + ' ] 2>/dev/null; then echo ' + q('large  ' + p) + ' >> ' + list
+    + '; elif [ -d "$SA_SET" ]; then printf "%s  %s\\n" "$( (cd "$SA_SET" && find . -type f -exec $SA_SUM {} + | LC_ALL=C sort -k 2) 2>/dev/null | $SA_SUM | cut -d" " -f1)" ' + q(p + '/') + ' >> ' + list
+    + '; else printf "%s  %s\\n" "$($SA_SUM < "$SA_SET" | cut -d" " -f1)" ' + q(p) + ' >> ' + list + '; fi 2>/dev/null || true');
+  return lines;
+}
+function windowsSnapshot(d, sets) {
+  const env = '"' + d + '\\env.txt"';
+  const lines = ['(echo ## python& python -V& echo ## packages& python -m pip freeze& echo ## gpu& nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader& echo ## cuda& nvcc --version& echo ## os& ver) > ' + env + ' 2>&1'];
+  for (const p of sets) {
+    const win = p.replace(/\//g, '\\');
+    lines.push('powershell -NoProfile -NonInteractive -Command "$n=\'' + win + '\'; $p=$n; if (-not (Test-Path -LiteralPath $p) -and $env:SUPER_AGENT_PROJECT_ROOT) { $p=Join-Path $env:SUPER_AGENT_PROJECT_ROOT $n }; '
+      + 'if (-not (Test-Path -LiteralPath $p)) { \'missing  \' + $n } elseif ((Get-ChildItem -LiteralPath $p -Recurse -File | Measure-Object Length -Sum).Sum / 1KB -gt ' + DATASET_KB + ') { \'large  \' + $n } '
+      + 'elseif (Test-Path -LiteralPath $p -PathType Container) { $h=(Get-ChildItem -LiteralPath $p -Recurse -File | Sort-Object FullName | Get-FileHash -Algorithm SHA256 | ForEach-Object Hash) -join \'\'; $s=[Security.Cryptography.SHA256]::Create(); ([BitConverter]::ToString($s.ComputeHash([Text.Encoding]::ASCII.GetBytes($h))) -replace \'-\',\'\').ToLower() + \'  \' + $n + \'\\\' } '
+      + 'else { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() + \'  \' + $n }" >> "' + d + '\\datasets.txt" 2>nul');
+  }
+  return lines;
+}
+// 文件超过上限时只留末尾，开头写明截掉了多少。size 是原文件大小，sha256 是留在本机那份的校验值。
+function keepTail(file, original = null) {
+  let data = fs.readFileSync(file);
+  const size = original ?? data.length;
+  const truncated = size > ARTIFACT_BYTES;
+  if (truncated) {
+    data = Buffer.concat([Buffer.from('[前面 ' + (size - ARTIFACT_BYTES) + ' 字节太长，只保留末尾]\n'), data.subarray(Math.max(0, data.length - ARTIFACT_BYTES))]);
+    fs.writeFileSync(file, data);
+  }
+  const sha256 = require('node:crypto').createHash('sha256').update(data).digest('hex');
+  return { size, sha256, ...(truncated ? { truncated: true } : {}) };
+}
+// env.txt 读成几项摘要：Python 版本、库的数量和几个关键库、显卡、CUDA
+function envSummary(text) {
+  const part = name => (String(text || '').split('## ' + name)[1] || '').split(/\n## /)[0].trim();
+  const packages = part('packages').split(/\r?\n/).filter(l => /^[A-Za-z0-9_.\-]+(==|@| @ )/.test(l.trim()));
+  // 只取 名字==版本 的关键库；「名字 @ file:///…」这类带本机路径的行不进摘要
+  const key = packages.map(l => l.trim()).filter(l => /^(torch|torchvision|tensorflow|jax|jaxlib|numpy|gymnasium|gym|stable[-_]baselines3|transformers|scikit[-_]learn|isaaclab|mujoco|pandas|scipy)==[\w.+-]+$/i.test(l)).slice(0, 12);
+  return { python: part('python').split(/\r?\n/)[0]?.slice(0, 80) || null, packages: packages.length, key: key.map(l => l.slice(0, 80)),
+    gpu: part('gpu').split(/\r?\n/).filter(Boolean).slice(0, 4).map(l => l.trim().slice(0, 120)),
+    cuda: (part('cuda').match(/release\s+([\d.]+)/) || [])[1] || null, os: part('os').split(/\r?\n/)[0]?.slice(0, 160) || null };
+}
+function datasetSummary(text) {
+  return String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 8).map(l => {
+    const m = l.match(/^([a-f0-9]{64}|missing|large)\s+\*?(.+)$/i);
+    const word = m && m[1].length < 64 ? m[1].toLowerCase() : null;
+    return m ? { path: m[2].slice(0, 200), sha256: word ? null : m[1].toLowerCase(), ...(word ? { [word]: true } : {}) } : null;
+  }).filter(Boolean);
+}
 const JOB_DIR = '.super-agent-run';
 const HOST = /^[A-Za-z0-9_][A-Za-z0-9._@-]{0,252}$/;   // user@host or a host alias; never starts with "-" (an ssh option)
 const MAX_TAIL = 8000;
@@ -372,9 +440,10 @@ class Machines {
   // ---- background jobs (断点续跑) ------------------------------------------------------------------------------------------
   // The scripts of one job: train, then (only if it ended well) eval; each writes its exit code; at the end a "done" mark. The last
   // round's metrics file is removed first, so a run that writes none is noticed.
-  scripts(machine, token, commands, folder, { seed = null } = {}) {
+  scripts(machine, token, commands, folder, { seed = null, datasets = [] } = {}) {
     if (!/^[a-z0-9-]{6,60}$/.test(token)) throw new MachineError('任务编号不对');
     const dir = JOB_DIR + '/' + token;
+    const sets = datasetPaths(datasets);
     const validSeed = Number.isInteger(seed) && seed >= 0 && seed <= 2147483647 ? seed : null;
     if (machine.os === 'windows') {
       const win = folder.replace(/\//g, '\\');
@@ -383,6 +452,7 @@ class Machines {
       if(machine.sourceFolder)lines.push('set "SUPER_AGENT_PROJECT_ROOT='+machine.sourceFolder+'"');
       if (validSeed !== null) lines.push('set "SUPER_AGENT_SEED=' + validSeed + '"');
       for(const [key,value] of Object.entries(require('./training-slots').environment(machine.assigned,machine.gpus || []))) lines.push('set "'+key+'='+value+'"');
+      lines.push(...windowsSnapshot(d, sets));
       for (const c of commands) {
         lines.push('call ' + c.command + ' > "' + d + '\\' + c.name + '.log" 2>&1', 'set c=%errorlevel%', '> "' + d + '\\' + c.name + '.exit" echo %c%',
           ...(machine.assigned?.gpu!=null?['findstr /i /l /c:"CUDA out of memory" /c:"OutOfMemoryError" "'+d+'\\'+c.name+'.log" >nul && (echo '+c.name+'> "'+d+'\\oom" & goto end)']:[]),
@@ -423,6 +493,7 @@ class Machines {
     if(machine.sourceFolder)lines.push('export SUPER_AGENT_PROJECT_ROOT='+q(machine.sourceFolder));
     if (validSeed !== null) lines.push('export SUPER_AGENT_SEED=' + q(String(validSeed)));
     for(const [key,value] of Object.entries(require('./training-slots').environment(machine.assigned,machine.gpus || []))) lines.push('export '+key+'='+q(value));
+    lines.push(...shellSnapshot(dir, sets, q));
     for (const c of commands) {
       lines.push('( ' + c.command + ' ) > ' + dir + '/' + c.name + '.log 2>&1', 'c=$?', 'echo $c > ' + dir + '/' + c.name + '.exit',
         ...(machine.assigned?.gpu!=null?['if LC_ALL=C grep -Eiq "CUDA out of memory|OutOfMemoryError" '+dir+'/'+c.name+'.log; then echo '+c.name+' > '+dir+'/oom; '+(machine.paid?'':'echo done > '+dir+'/done; ')+'exit 0; fi']:[]),
@@ -444,13 +515,13 @@ class Machines {
   }
 
   // Start a job: commands [{name: 'train'|'eval', command}] as the user confirmed them. Returns the job {token, folder}.
-  async start(machine, { token, commands, workCopy, signal, seed = null } = {}) {
+  async start(machine, { token, commands, workCopy, signal, seed = null, datasets = [] } = {}) {
     signal?.throwIfAborted();
     for (const c of commands) if (typeof c.command !== 'string' || !c.command.trim() || /[\r\n]/.test(c.command)) throw new MachineError('还没有确认要跑的命令，或命令里有换行');
     if (machine.kind === 'local') {
       const folder = machine.folder || workCopy;
       if (!folder || !fs.existsSync(folder)) throw new MachineError('训练文件夹不存在：' + folder);
-      const { dir, files } = this.scripts(machine, token, commands, folder, { seed });
+      const { dir, files } = this.scripts(machine, token, commands, folder, { seed, datasets });
       for (const f of files) { const t = path.join(folder, ...f.path.split('/')); fs.mkdirSync(path.dirname(t), { recursive: true }); fs.writeFileSync(t, f.data, { mode: 0o700 }); }
       const script = path.join(folder, ...dir.split('/'), machine.os === 'windows' ? (machine.paid ? 'lease.ps1' : 'run.cmd') : (machine.paid ? 'lease.sh' : 'run.sh'));
       const child = machine.os === 'windows'
@@ -460,7 +531,7 @@ class Machines {
       if (child && child.on) child.on('error', () => {});
       return { token, folder, dir, pid: child && child.pid ? child.pid : null };
     }
-    const { dir, files } = this.scripts(machine, token, commands, machine.folder, { seed });
+    const { dir, files } = this.scripts(machine, token, commands, machine.folder, { seed, datasets });
     if (machine.platform === 'slurm') {
       const innerScript = dir + (machine.paid ? '/lease.sh' : '/run.sh');
       files.push({ path: dir + '/submit.slurm', data: Buffer.from(buildSlurmScript(machine, dir, innerScript, token)) });
@@ -698,6 +769,43 @@ class Machines {
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   }
 
+  // 留痕（2026-12-22）：一次运行结束后把完整的训练/评估日志、环境快照和数据集校验值取回本机。每个文件最多 ARTIFACT_BYTES，
+  // 超出的只留末尾并注明。取不回的文件照实记为缺失，不影响这一轮。
+  async artifacts(machine, job, target, { signal } = {}) {
+    if (!job?.dir) return [];
+    fs.mkdirSync(target, { recursive: true });
+    const out = [];
+    for (const name of ARTIFACTS) {
+      signal?.throwIfAborted();
+      const local = path.join(target, name);
+      try {
+        if (machine.kind === 'local') {
+          const from = path.join(job.folder, ...job.dir.split('/'), name);
+          if (!fs.existsSync(from)) { out.push({ name, missing: true }); continue; }
+          const size = fs.statSync(from).size;
+          if (size > ARTIFACT_BYTES) {
+            // 本机的大日志不整份复制，只读末尾
+            const fd = fs.openSync(from, 'r');
+            try { const buf = Buffer.alloc(ARTIFACT_BYTES); fs.readSync(fd, buf, 0, ARTIFACT_BYTES, size - ARTIFACT_BYTES); fs.writeFileSync(local, buf); }
+            finally { fs.closeSync(fd); }
+            out.push({ name, ...keepTail(local, size) });
+            continue;
+          }
+          fs.copyFileSync(from, local);
+        } else {
+          const remote = machine.os === 'windows' ? '.super-agent-run/' + job.token + '/' + name : job.dir + '/' + name;
+          const r = await this.exec('scp', [...scpArgs(machine), remotePath(machine, remote), local], { signal });
+          if (r.code !== 0 || !fs.existsSync(local)) { out.push({ name, missing: true }); continue; }
+        }
+        out.push({ name, ...keepTail(local) });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        out.push({ name, missing: true });
+      }
+    }
+    return out;
+  }
+
   async inspectModel(machine,rel) {
     require('./model-files').checkpoint(rel);
     if(machine.kind==='local') {
@@ -851,4 +959,5 @@ function parseSlurmState(raw) {
   return s.toLowerCase();
 }
 
-module.exports = { Machines, MachineStore, MachineError, normalize, remoteLine, readMetrics, sshWords, buildSlurmScript, parseSlurmState, METRICS_FILE, JOB_DIR };
+module.exports = { Machines, MachineStore, MachineError, normalize, remoteLine, readMetrics, sshWords, buildSlurmScript, parseSlurmState, METRICS_FILE, JOB_DIR,
+  ARTIFACTS, ARTIFACT_BYTES, datasetPaths, envSummary, datasetSummary };

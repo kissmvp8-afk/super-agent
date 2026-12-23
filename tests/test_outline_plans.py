@@ -177,7 +177,22 @@ class LedgerTests(unittest.TestCase):
     def test_requests_are_separate(self):
         self.ledger.add_version('a', GOOD, author='ai', provider='claude')
         self.assertIsNone(self.ledger.version('b'))
-        self.assertEqual(self.ledger.summary('b'), {'latest': None, 'versions': 0, 'approval': None, 'critique': None, 'critiques': []})
+        self.assertEqual(self.ledger.summary('b'), {'latest': None, 'versions': 0, 'approval': None, 'recommended': {}, 'added': [],
+                                                    'critique': None, 'critiques': []})
+
+    def test_recommended_is_what_the_ai_newly_decided_and_added_what_came_later(self):
+        job = lambda provider: {'provider': provider, 'model': None}
+        def outline(*rows):
+            made = copy.deepcopy(GOOD)
+            made['modules'] = [{**copy.deepcopy(GOOD['modules'][0]), 'name': f, 'folder': f, 'after': [], 'dispatch': {'write': job(w), 'review': job(r)}}
+                               for f, w, r in rows]
+            return made
+        self.ledger.add_version('r', outline(('one', 'claude', 'codex')), author='ai', provider='claude')
+        self.ledger.add_version('r', outline(('one', 'antigravity', 'codex')), author='user')
+        self.ledger.add_version('r', outline(('one', 'antigravity', 'codex'), ('two', 'codex', 'claude')), author='ai', provider='claude')
+        got = self.ledger.summary('r')
+        self.assertEqual(got['recommended'], {'one': {'write': job('claude'), 'review': job('codex')}, 'two': {'write': job('codex'), 'review': job('claude')}})
+        self.assertEqual(got['added'], ['two'])
 
 
 class PlannerTests(unittest.TestCase):
