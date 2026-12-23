@@ -3,6 +3,7 @@
 // 定大纲、写、查、看成品四个阶段各由哪个模型来做、想多深。页面是 renderer/stage-dials.js，这里算它要看的数，并把拨动落到真正生效的地方：
 //   · 写、查：记在大纲每个模块的 dispatch 里（和铅笔里改的是同一处，开工确认里列的也是它），以前说过的 /model 让路（request-tuning.js settle）。
 //     开工以后大纲不再变（确认过的就是它），拨动改记成那个模块自己的 /model，从下一步生效；做完的模块不动。
+//     开工后软件自己补上的模块（outline-gaps.js）不在确认过的大纲里，只在账本里：grown() 把它们接在后面，一样能换人。
 //   · 定大纲、看成品，和每一环的思考强度：记在这条需求的临时设定里（request-tuning.js），和 /model、/effort 是同一份。
 // view() 和 apply() 不读写任何东西，register() 里才接上后端。推荐 = AI 自己派的活（后端 outline.state 的 recommended）。
 const providers = require('./providers');
@@ -37,11 +38,20 @@ function row(agent, model, table, last) {
     rate: costs.rateOf(agent.id, model.model ?? null), tunable: tunable({ provider: agent.id, model: model.model ?? null }) };
 }
 
+// The confirmed outline with the modules the app added during the work after it, in the ledger's own order (so 「模块 5」 is the same one).
+function grown(outline, work) {
+  const more = (work?.modules || []).slice(outline.modules.length).filter(m => m.added);
+  return more.length ? { ...outline, modules: [...outline.modules, ...more.map(m => ({ folder: m.folder, name: m.name, difficulty: m.level, added: true,
+    dispatch: { write: jobOf(m.dispatch.write), review: jobOf(m.dispatch.review) } }))] } : outline;
+}
+
 // deps: agents (connected, with their models), entry (this request's /model and /effort), plan (the job the app would plan with),
 // work (work.state once it was started: a finished module is not turned any more), tiers (difficulty.js modelTiers), effortOf(provider, model, 'write' | 'review', level), table (model-choices.js), presetOf(provider).
 function view(state, { agents = [], entry = null, plan = null, work = null, tiers = {}, effortOf = () => null, presetOf = () => null, table = new ModelChoices(null).table() } = {}) {
-  const outline = state.latest?.outline;
-  if (!outline?.modules?.length || outline.modules.some(m => !m.dispatch?.write || !m.dispatch?.review)) return null;
+  const confirmed = state.latest?.outline;
+  if (!confirmed?.modules?.length) return null;
+  const outline = grown(confirmed, work);
+  if (outline.modules.some(m => !m.dispatch?.write || !m.dispatch?.review)) return null;
   const rows = agents.flatMap(a => a.models.map((m, i) => row(a, m, table, i === a.models.length - 1)));
   const listed = job => {   // a model /model named that no list offers (haiku, luna) still has to be on its drum
     if (!rows.some(r => sameJob(r, job))) {
@@ -58,11 +68,11 @@ function view(state, { agents = [], entry = null, plan = null, work = null, tier
   };
   const modules = outline.modules.map((m, index) => {
     const level = m.difficulty || m.level || 'normal';
-    const best = { ...(state.recommended?.[m.folder] || {}) };
+    const best = { ...(m.added ? m.dispatch : state.recommended?.[m.folder] || {}) };   // one the app added was handed out by the app
     // the difficulty may have changed since the AI handed it out: the model follows it within the same AI (local_score.py follow_models)
     const models = best.write && tiers[best.write.provider];
     if (models && models[level] !== undefined && Object.values(models).includes(best.write.model)) best.write = { ...best.write, model: models[level] };
-    const out = { folder: m.folder, name: m.name, level, points: m.score?.points ?? null, done: Boolean(work?.modules?.[index]?.done), added: (state.added || []).includes(m.folder) };
+    const out = { folder: m.folder, name: m.name, level, points: m.score?.points ?? null, done: Boolean(work?.modules?.[index]?.done), added: m.added === true || (state.added || []).includes(m.folder) };
     for (const [side, stage] of Object.entries(SIDES)) {
       const { job, effort } = said(stage, tuning.partKey({ kind: 'module', index }, side !== 'write'), m.dispatch[side]);
       out[side] = { ...job, effort: tunable(job) ? effort || effortOf(job.provider, job.model, side, level) : null, best: best[side] ? listed(best[side]) : null,
@@ -75,7 +85,7 @@ function view(state, { agents = [], entry = null, plan = null, work = null, tier
     return { job, effort: effort || (stage === 'final' ? 'high' : null), best: stage === 'plan' && plan ? listed(plan) : null };
   };
   // the finished product is only looked at when there is something to put together or to see (local_work.py _final_step)
-  const looked = outline.modules.length > 1 || (outline.scale?.signals || []).includes('ui');
+  const looked = confirmed.modules.length > 1 || (outline.scale?.signals || []).includes('ui');
   return { rows, modules, started: Boolean(state.approval), over: Boolean(state.approval) && modules.every(m => m.done), plan: whole('plan'), final: looked ? whole('final') : null };
 }
 
@@ -94,7 +104,7 @@ function apply(outline, entry, ops, { recommended = {}, done = null, labelOf = j
   const patch = p => { patches.push(p); sketch.set('now', p); };
   const put = (jobs, every, whole = false) => {   // whole: every module to its own recommended AI, no one AI to follow
     const picks = [];
-    if (every && !done) for (const side of Object.keys(SIDES)) {   // one AI for the whole stage: modules added later follow it
+    if (every) for (const side of Object.keys(SIDES)) {   // one AI for the whole stage: modules added later follow it
       const mine = jobs.filter(j => j.side === side && !j.moved);
       if (!mine.length) continue;
       const one = !whole && mine.every(j => sameJob(j.job, mine[0].job)) ? mine[0].job : null;
@@ -197,16 +207,17 @@ function register({ handle, folder, state, edit, look, entry, tune, record }) {
     if (shown.over) throw new Error('这条需求已经做完了');
     const ops = clean(raw, shown.rows.filter(r => !r.away));
     const recommended = Object.fromEntries(shown.modules.map(m => [m.folder, { write: m.write.best, review: m.review.best }]));
-    const done = apply(now.latest.outline, entry(request), ops, { recommended, done: shown.started ? new Set(shown.modules.filter(m => m.done).map(m => m.folder)) : null,
+    const outline = grown(now.latest.outline, { modules: shown.modules.map(m => ({ ...m, dispatch: { write: m.write, review: m.review } })) });
+    const done = apply(outline, entry(request), ops, { recommended, done: shown.started ? new Set(shown.modules.filter(m => m.done).map(m => m.folder)) : null,
       labelOf: job => shown.rows.find(r => sameJob(r, job))?.label || job.model || providers.provider(job.provider).name });
-    const changes = outlineChanges(now.latest.outline, done.outline);
+    const changes = outlineChanges(outline, done.outline);
     if (changes.length && !shown.started) await edit(project, request, done.outline, now.latest.version);
     for (const patch of done.patches) tune(request, patch);
     // one turn of a drum is one choice, however many modules it moved (model-choices.js)
     const told = new Set();
     for (const m of done.outline.modules) for (const side of Object.keys(SIDES)) {
       if (!done.chosen.includes(m.folder + ' ' + side)) continue;
-      const change = outlineChanges({ modules: now.latest.outline.modules.filter(x => x.folder === m.folder) }, { modules: [m] }).find(c => c.role === side);
+      const change = outlineChanges({ modules: outline.modules.filter(x => x.folder === m.folder) }, { modules: [m] }).find(c => c.role === side);
       const key = change && JSON.stringify([change.role, change.kind, change.to]);
       if (key && !told.has(key)) { told.add(key); record(change); }
     }
@@ -223,4 +234,4 @@ function register({ handle, folder, state, edit, look, entry, tune, record }) {
   });
 }
 
-module.exports = { view, apply, clean, renumber, follow, register, shortLabel };
+module.exports = { view, grown, apply, clean, renumber, follow, register, shortLabel };
