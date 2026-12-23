@@ -355,7 +355,7 @@
         { value: 'evidence', title: 'evidence · 证据缺口核对', note: '列出待签字核对的章节与引用状态', send: true },
       ],
       second: {
-        format: { title: '选择目标模板', items: ['ieee', 'neurips', 'icml', 'iclr', 'cvpr', 'acm', 'lncs', 'article', 'markdown']
+        format: { title: '选择目标模板', items: ['ieee', 'ral', 'tro', 'icra', 'iros', 'neurips', 'icml', 'iclr', 'cvpr', 'acm', 'lncs', 'article', 'markdown']
           .map((v, i) => ({ value: v, title: v.toUpperCase(), note: '切换模板并保留章节正文', send: true, on: i === 0 })) },
         blind: { title: '双盲匿名模式', items: [
           { value: 'on', title: 'on · 开启双盲', note: '隐藏作者与单位信息', send: true, on: true },

@@ -45,6 +45,7 @@ const PAGE_FILES = new Map([
   '../renderer/motion.js',   // the shared motion times and curves for scripts (Web Animations), read from the page's tokens
   '../renderer/chat-surface.css',   // shared, static conversation backdrop; theme/accessibility settings come from each page
   '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
+  '../renderer/trouble-figure.js', '../renderer/trouble-figure.css',   // 出错的「断线」图
   '../renderer/report-blocks.js', '../renderer/report-blocks.css', '../renderer/quota-river.js', '../renderer/quota-river.css',   // 图文汇报：小区总管的数字画成图（district-blocks.js 算的）
   '../renderer/work-steps.js', '../renderer/work-steps.css',   // 总管的工作步骤：做完一步打勾留一行，答完收成「用了 N 步」
   '../renderer/share-card.js', '../renderer/share-card.css',   // 分享到愚公的卡片：逐件的清单
@@ -53,6 +54,7 @@ const PAGE_FILES = new Map([
   'works.js', '../renderer/work-face.js', '../renderer/work-face.css',   // 作品：做完的东西，点开就能用
   'tree.js',   // 白板：一个项目一棵树（2026-12-22，代替蛛网；手机不再取 board.js）
   '../renderer/ai-face.js', '../renderer/ai-face.css',   // 各家 AI 的头像
+  '../renderer/result-figures.js', '../renderer/result-figures.css', 'lab.js',   // 一层实验的曲线和图（2026-12-23）：和电脑研究页同一份画法
   '../renderer/step-flow.js', '../renderer/step-flow.css', '../renderer/board-detail.js', '../renderer/board-detail.css',   // 点开一层的步骤树和一步的详情
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
 const BUNDLE_TYPES = Object.freeze({
@@ -1437,6 +1439,14 @@ class PhoneLink {
         if (view.id) this.notify('requests', view.id);
         return view;
       }
+      case 'experiment':   // 一条研究需求的曲线和图（research-figures.js），只读；样例图按记过的名字取
+      case 'experiment-image': {
+        const folder = await folderOf(), id = request();
+        if (!folder || typeof a.experiment !== 'function') throw new PhoneLinkError(404, '找不到这个项目的实验');
+        if (name === 'experiment') return a.experiment(folder, id);
+        if (typeof b.image !== 'string' || b.image.length > 160) throw new PhoneLinkError(400, '请求格式不对');
+        return { src: await a.experimentImage(folder, id, b.image) };
+      }
       case 'research':
       case 'research-choice': {
         const folder = await folderOf(), id = request();
@@ -1450,6 +1460,15 @@ class PhoneLink {
           await a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : b.option === 'end' ? 'end' : b.option === 'retry' ? { retry: note } : b.option === 'own' ? { own: note } : index('option'));
         }
         return a.researchRoom(folder, id);
+      }
+      case 'trouble-fix': {   // 出错图上的那一个按钮（trouble-actions.js）；要登录、安装的在电脑上做
+        if (!this.allowStart) throw new PhoneLinkError(403, '请在电脑上重试');
+        const id = request(), module = b.module === undefined || b.module === null ? null : index('module');
+        const folder = await folderOf() || (await a.appState()).project?.folder;
+        if (!folder || !a.troubleFix) throw new PhoneLinkError(404, '找不到这个项目');
+        const done = await a.troubleFix(folder, id, module);
+        this.notify('work', id);
+        return done;
       }
       case 'paper-left':
       case 'field-verdict': {

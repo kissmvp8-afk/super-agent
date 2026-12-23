@@ -526,3 +526,37 @@ html.sheet-up, html.sheet-up body { background: #000; }
 .work-wait p { margin: 0; }
 .work-form { padding: 10px 14px calc(10px + var(--safe-b)); }
 .work-form.busy .box { animation: doing-breathe var(--motion-tide) var(--ease-flow) infinite; }
+
+/* ---- 看实验（lab.js）：研究层步骤上面的一条，和点开后的一页 ---- */
+.lab-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; margin: 2px 0 14px; padding: 12px 16px; border-radius: var(--r-l); background: var(--panel); box-shadow: inset 0 0 0 .5px var(--rim); text-align: start; transition: scale var(--motion-press) var(--ease); }
+.lab-card:active { scale: .98; }
+.lab-card-words { display: grid; gap: 1px; min-width: 0; font-size: 13px; color: var(--muted); }
+.lab-card-words > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lab-card b { font-size: 22px; font-weight: 500; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
+.lab-card small, .lab-num small { margin-left: 4px; font-size: 13px; font-weight: 400; letter-spacing: 0; color: var(--muted); }
+.lab-spark { flex: none; width: 96px; height: 40px; overflow: visible; }
+.lab-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.lab-goal { stroke: var(--off); stroke-width: 1.2; stroke-dasharray: 2 4; }
+.lab-dot { fill: var(--accent); stroke: none; }
+.lab-sheet:not([hidden]) { display: flex; flex-direction: column; height: min(86dvh, 720px); overflow: hidden; }
+.lab-sheet h2 { margin-bottom: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lab-when { min-height: 1.5em; margin: 0 4px; font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lab-num { min-height: 1.1em; margin: 0 4px; font-size: 48px; line-height: 1.1; font-weight: 500; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.lab-num small { font-size: 17px; }
+.lab-num:empty { display: none; }   /* a picture has no number */
+/* the way from the baseline to the goal: only beside the curve, whose number it is */
+.lab-way { position: relative; flex: none; height: 0; margin: 0 26px; opacity: 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; transition: height var(--motion-base) var(--ease), opacity var(--motion-base) var(--ease); }
+.has-way .lab-way { height: 58px; opacity: 1; }
+.lab-way::before { content: ''; position: absolute; inset: 28px 0 auto; height: 2px; background: var(--line); }
+.lab-way > span { position: absolute; top: 29px; translate: -50% -50%; border-radius: 50%; }
+.lab-way > .lab-gone { top: 27px; height: 4px; translate: none; border-radius: 2px; background: var(--accent); transition: left var(--motion-base) var(--ease), width var(--motion-base) var(--ease); }
+.lab-from { width: 10px; height: 10px; background: var(--muted); }
+.lab-to { width: 16px; height: 16px; background: var(--bg); box-shadow: inset 0 0 0 2px var(--text); }
+.lab-me { width: 18px; height: 18px; background: var(--accent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 20%, transparent); transition: left var(--motion-base) var(--ease); }
+.lab-way > .lab-above, .lab-way > .lab-below { border-radius: 0; translate: -50% 0; white-space: nowrap; }
+.lab-way > .lab-above { top: 0; }
+.lab-way > .lab-below { top: 41px; }
+.lab-fig { flex: 1; min-height: 0; display: flex; margin-top: 10px; }
+.lab-fig > .rf { flex: 1; }
+.lab-fig .rf-stage { flex: 1; height: auto; min-height: 0; touch-action: none; }
+.lab-fig .rf-tab { min-height: 40px; }

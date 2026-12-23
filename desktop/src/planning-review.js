@@ -6,7 +6,7 @@ const { canonical, hasHardModel } = require('./providers');
 
 const critical = new Set(['direction', 'floor', 'threshold', 'protocol']);
 const exhausted = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|resource.?exhausted/i;
-const unavailable = /需要重新登录|未登录|服务暂时连不上|服务(?:暂时)?不可用|连接失败|服务(?:暂时)?断线|暂时断线|not logged in|login required|unauthori[sz]ed|\b401\b|service (?:temporarily )?unavailable|connection (?:refused|reset|failed)|\b(?:502|503|504)\b|EAI_AGAIN|ECONN(?:RESET|REFUSED)|ENETUNREACH/i;
+const unavailable = /需要重新登录|未登录|服务暂时连不上|网络好像断了|服务(?:暂时)?不可用|连接失败|服务(?:暂时)?断线|暂时断线|not logged in|login required|unauthori[sz]ed|\b401\b|service (?:temporarily )?unavailable|connection (?:refused|reset|failed)|\b(?:502|503|504)\b|EAI_AGAIN|ECONN(?:RESET|REFUSED)|ENETUNREACH/i;
 function canSubstitute(error) {
   const message = String(error?.message || '');
   if (error?.aborted || /可能|预算|超支|付费|授权|权限|取消|permission|forbidden|aborted|cancelled|budget/i.test(message)) return false;

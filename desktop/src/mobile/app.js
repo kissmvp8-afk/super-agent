@@ -44,7 +44,7 @@
   class Away extends Error {}
   class Kept extends Error {}   // an answer given while the computer could not be reached: kept here and sent when it is back
   // Reading again is harmless: a read that failed is tried once more a moment later before the page calls the computer away.
-  const READS = new Set(['state', 'projects', 'board', 'works', 'work-shot', 'work-open', 'outline', 'push-key', 'start-words']);
+  const READS = new Set(['state', 'projects', 'board', 'experiment', 'experiment-image', 'works', 'work-shot', 'work-open', 'outline', 'push-key', 'start-words']);
   // What may wait on this phone while the computer is away: answers to what was asked and the like. Never what spends money or
   // cannot be taken back (开工, 合并): those need the computer there when they are given.
   const KEEPABLE = new Set(['answer', 'review-choice', 'ticket-decide', 'expert-draft', 'field-verdict', 'paper-left', 'research-pivot', 'research-joint',
@@ -596,6 +596,13 @@
     if (!cards.length) { body.replaceChildren(el('p', 'decide-none', '都处理完了，没有等你的事。')); return; }
     body.replaceChildren(...cards.map(decisionCard));
   }
+  // 出错图上的那一个按钮：电脑照它自己的办法重试
+  async function mend(t, project) {
+    const done = await api('trouble-fix', { project, request: t.request, ...(Number.isInteger(t.module) ? { module: t.module } : {}) });
+    setTimeout(refresh, 1200);
+    return done?.later ? 'later' : 'done';
+  }
+  if (window.BoardDetail) { window.BoardDetail.phone = true; window.BoardDetail.onMend = t => { const at = boardProject(); return at && state.allowStart ? mend(t, at.id) : Promise.reject(new Error('请在电脑上重试')); }; }
   function decisionCard(c) {
     const card = el('article', 'dcard' + (c.id === decideFocus ? ' is-focus' : ''));
     card.dataset.card = c.id;
@@ -603,6 +610,13 @@
     if (c.detail) {
       const more = button('dcard-more', '看完整内容', () => { more.replaceWith(el('div', 'dcard-detail', c.detail)); });
       card.append(more);
+    }
+    if (c.trouble) {   // 出错：断在哪的图，一个按钮；要登录、安装的回电脑上做
+      const t = c.trouble;
+      card.querySelector('.dcard-q').remove();
+      card.append(TroubleFigure.card({ t, small: true, onGo: t.remote && state.allowStart ? () => mend(t, c.project) : null }));
+      if (!t.remote || !state.allowStart) card.append(el('p', 'dcard-why', '在电脑上点「' + t.go + '」，弄好会自动接着做'));
+      return card;
     }
     const opts = el('div', 'dcard-opts');
     c.options.forEach((o, i) => {
@@ -754,7 +768,7 @@
   function drawBoard() {
     drawBoardPager();
     const p = boardProject();
-    if (!board) board = window.PhoneTree.mount($('board-host'), { onWait: floor => { const at = boardProject(); if (at) openFromReport({ project: at.id, floor }); } });
+    if (!board) board = window.PhoneTree.mount($('board-host'), { topOf: floor => lab.card(boardProject()?.id, floor), onWait: floor => { const at = boardProject(); if (at) openFromReport({ project: at.id, floor }); } });
     const data = p && boardData[p.id];
     const has = Boolean(data && (data.floors || []).some(f => f.steps));
     $('board-empty').hidden = has;
@@ -919,12 +933,13 @@
   // past the end the finger still moves it, less and less (iOS rubber band)
   const rubber = (d, lim) => Math.sign(d) * lim * (1 - 1 / (Math.abs(d) / lim * .55 + 1));
   const buzz = () => { try { navigator.vibrate?.(8); } catch { /* not on this phone */ } };   // Android only; iOS has none for pages
+  const lab = window.PhoneLab.mount($('lab-sheet'), { api, toast, sheetIn, sheetOut });   // 一层实验的曲线和图
   let confirmDone = null;
-  $('veil').addEventListener('click', () => { if (!$('confirm').hidden) confirmDone?.({ ok: false }); else if (decideOpen) closeDecide(); else if (!$('isle-sheet').hidden) closeIsle(); });
+  $('veil').addEventListener('click', () => { if (!$('confirm').hidden) confirmDone?.({ ok: false }); else if (decideOpen) closeDecide(); else if (!$('isle-sheet').hidden) closeIsle(); else if (!$('lab-sheet').hidden) lab.close(); });
   // pull a sheet down to close it: by its grab bar, or anywhere on it once it is scrolled to the top
-  for (const sheet of [$('decide'), $('confirm'), $('isle-sheet')]) {
+  for (const sheet of [$('decide'), $('confirm'), $('isle-sheet'), $('lab-sheet')]) {
     let drag = null;
-    const close = speed => { if (sheet === $('confirm')) confirmDone?.({ ok: false }, speed); else if (sheet === $('isle-sheet')) closeIsle(speed); else closeDecide(speed); };
+    const close = speed => { if (sheet === $('confirm')) confirmDone?.({ ok: false }, speed); else if (sheet === $('isle-sheet')) closeIsle(speed); else if (sheet === $('lab-sheet')) lab.close(speed); else closeDecide(speed); };
     sheet.addEventListener('touchstart', e => {
       if (e.touches.length !== 1 || calm()) return;
       const onGrab = e.target.closest('.sheet-grab');

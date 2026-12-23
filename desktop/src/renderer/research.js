@@ -14,7 +14,7 @@
 
   function button(text, cls, onClick) { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; }
 
-  function mount(host, { api, nameOf = id => id, onBack = () => {} }) {
+  function mount(host, { api, nameOf = id => id, trouble = null, onBack = () => {} }) {
     let request = null, item = null, v = null, error = '', openRounds = new Set(), turnSeals = null, expandedCharts = new Set(), shownCharts = null, logOpen = false, draft = null, addingMachine = false, busy = false;
     const root = el('div', 'rs');
     // 折页（2026-12-22）: the roadmap, one leaf per round, and 成绩 (numbers, curves, method). What is going on stands above the book.
@@ -53,7 +53,7 @@
         if (r.step === 'run' && r.run) words += (r.run.phase ? '（' + r.run.phase + '中）' : '') + ' · 在「' + r.run.machine + '」上已跑 ' + ago(Date.now() - r.run.startedAt)
           + (r.run.words ? ' · ' + r.run.words : '');
       } else if (v.running) words = '正在准备……';
-      else if (v.ask) words = '等你：' + v.ask.words;
+      else if (v.ask) words = (v.ask.kind === 'stuck' && trouble ? '卡住了' : '等你：' + v.ask.words);
       else words = '停着';
       line.append(el('span', 'rs-dot-live' + (v.running ? ' on' : v.ask ? ' ask' : '')), el('span', '', words));
       if (v.running) line.append(button('停下', 'link', () => act(() => api.researchStop(request))));
@@ -535,6 +535,14 @@
       if (v.ask.kind === 'roadmap' && v.roadmap) return roadmapCard();
       if (v.ask.kind === 'choose' && r) return chooseCard(r);
       if (v.ask.kind === 'collect' && r) return collectCard(r);
+      const supply = () => supplyBox({
+        placeholder: '如果因为缺资料、数据集路径、依赖说明或文献而卡住，可直接补在这里或导入文件……',
+        submitLabel: '带着补充再试',
+        onSend: payload => act(() => api.researchRetry(request, payload)),
+      });
+      // 断在哪的图、一句话、一个按钮（trouble-figure.js）；补充资料、到此为止、原始信息在「···」里
+      if (v.ask.kind === 'stuck' && trouble) return trouble(v.ask.words, { request, always: true, retry: () => act(() => api.researchRetry(request)),
+        more: [supply(), ...(v.canEnd ? [endButton()] : [])] });
       const card = el('section', 'card rs-ask' + (v.ask.kind === 'stuck' ? ' stuck' : ''));
       card.append(el('div', 'tag', v.ask.kind === 'paid' ? '要花钱，先问你' : '卡住了'), el('p', '', v.ask.words));
       const bar = el('div', 'rs-actions');
@@ -568,11 +576,7 @@
       }
       card.append(bar);
       if (v.ask.kind === 'stuck') {
-        card.append(supplyBox({
-          placeholder: '如果因为缺资料、数据集路径、依赖说明或文献而卡住，可直接补在这里或导入文件……',
-          submitLabel: '带着补充再试',
-          onSend: payload => act(() => api.researchRetry(request, payload)),
-        }));
+        card.append(supply());
       }
       return card;
     }
@@ -597,7 +601,14 @@
       if (!open) return card;
       const body = el('div', 'rs-round-body');
       const choosing = r === v.rounds[v.rounds.length - 1] && v.ask?.kind === 'choose';
-      if (own && r.card) card.append(keep('r' + r.n, r.card, () => window.RoundCard.node(r.card)));
+      if (own && r.card) card.append(keep('r' + r.n, [r.card, r.figures], () => {
+        const node = window.RoundCard.node(r.card);
+        if (r.figures?.length) {
+          node.figures = window.ResultFigures.mount(node, { figures: r.figures, load: id => api.researchFigureImage(request, id) });
+          node.insertBefore(node.figures.root, node.querySelector('.rc-slot'));
+        }
+        return node;
+      }));
       const part = (title, text, who) => { if (!text) return; const p = el('div', 'rs-part'); p.append(el('div', 'rs-label', title + (who ? ' · ' + nameOf(who) : '')), el('p', '', text)); body.append(p); };
       part('这一轮试什么', r.plan?.what || r.title);
       if (r.change) part('实验准备', r.change.summary, r.change.by);

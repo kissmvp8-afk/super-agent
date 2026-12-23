@@ -1394,7 +1394,7 @@ read answer
     assert.equal(locked.process, 'undefined');
     assert.ok(locked.opened);
     assert.deepEqual(locked.api, [
-      'academicKeyRemove', 'academicKeySet', 'academicKeyStatus', 'researchMockReview', 'researchDesignUpdate', 'researchPowerCalc', 'researchExportPrereg',
+      'academicKeyRemove', 'academicKeySet', 'academicKeyStatus', 'researchMockReview', 'researchDesignUpdate', 'researchPowerCalc', 'researchExportPrereg', 'researchFigureImage',
       'surveyFramingOptions', 'surveyFramingUpdate', 'surveyExportPrisma', 'surveyVerifySource',
       'activateFloor', 'addAttachments', 'addFloors', 'addServer', 'checkServer', 'listServers', 'onServersChanged', 'removeServer', 'revokeServer', 'stopServerJob', 'adoptRole', 'answerBudget', 'answerDecision', 'answerRecommended', 'appUpdateStatus', 'backstage',
       'applyWork', 'approveOutline', 'askAnswer', 'askReady', 'arenaAdopt', 'arenaStart', 'askAssistant', 'assistantAct', 'assistantPrep', 'attentionSeen',
@@ -1419,7 +1419,7 @@ read answer
       'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
       'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'saveStory', 'sendCoordinator',
       'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
-      'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews', 'shareAuto', 'onShareAuto',
+      'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews', 'onTroubleNews', 'onTroubles', 'troubleCancel', 'troubleFix', 'troubleSolved', 'troubleStorage', 'shareAuto', 'onShareAuto',
       'quotaMap', 'publicLibrary', 'publicLesson', 'publicShares', 'pushwardDemo', 'pushwardOn', 'pushwardRemoveKey', 'pushwardSetKey', 'pushwardStatus', 'pushwardTest', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'turnOutline', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
     // Memory (left panel, above 设置): the words sent back in this run are there, and one of them is forgotten for good.

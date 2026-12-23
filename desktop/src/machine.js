@@ -300,8 +300,13 @@ function readMetrics(text) {
   for (const [k, v] of Object.entries(raw.metrics && typeof raw.metrics === 'object' ? raw.metrics : {}).slice(0, 60)) {
     if (key(k) && typeof v === 'number' && Number.isFinite(v)) metrics[k] = v;
   }
-  const curves = {}, curveTimes = {};
-  for (const [k, v] of Object.entries(raw.curves && typeof raw.curves === 'object' ? raw.curves : {}).slice(0, 12)) {
+  const curves = {}, curveTimes = {}, curveSeeds = {};
+  const seedCurves = require('./curve-seeds');
+  for (const [k, written] of Object.entries(raw.curves && typeof raw.curves === 'object' ? raw.curves : {}).slice(0, 12)) {
+    const v = seedCurves.onlySeed(written) || written;
+    // one list per seed ({"0": [[step, value], ...], "1": [...]}): kept per seed, and their mean as the curve
+    const bySeed = key(k) ? seedCurves.perSeed(v) : null;
+    if (bySeed) { curveSeeds[k] = bySeed; curves[k] = seedCurves.meanCurve(bySeed); continue; }
     if (!key(k) || !Array.isArray(v)) continue;
     const points = thin(v.filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
     if (!points.length) continue;
@@ -345,6 +350,18 @@ function readMetrics(text) {
         if (key(name) && !(name in m)) m[name] = v;
       }
       if (Object.keys(m).length && bySeed.size < 40) bySeed.set(row.seed, m);
+      // a row's own training curves ({"seed": 0, "curves": {"train_return": [[step, value], ...]}}), under "<group>_<name>" like its numbers
+      if (row.curves && typeof row.curves === 'object' && !Array.isArray(row.curves))
+        for (const [ck, cv] of Object.entries(row.curves).slice(0, 12)) {
+          const name = group && !ck.startsWith(group + '_') ? group + '_' + ck : ck, pts = seedCurves.clean(cv);
+          if (!key(name) || !pts.length || (!curveSeeds[name] && Object.keys(curveSeeds).length >= 12)) continue;
+          const slot = (curveSeeds[name] ??= {});
+          if (Object.keys(slot).length < seedCurves.MAX_SEEDS && !slot[row.seed]) slot[row.seed] = pts;
+        }
+    }
+    for (const [name, bySeed] of Object.entries(curveSeeds)) {
+      if (Object.keys(bySeed).length < 2) { if (!curves[name]) curves[name] = Object.values(bySeed)[0]; delete curveSeeds[name]; continue; }
+      if (!curves[name]) curves[name] = seedCurves.meanCurve(bySeed);
     }
     for (const [seed, m] of bySeed) seedRuns.push({ seed, metrics: m });
     for (const k of new Set(seedRuns.flatMap(r => Object.keys(r.metrics)))) {
@@ -405,10 +422,11 @@ function readMetrics(text) {
   const named = readLabels(raw.labels, metrics) || {};
   for (const k of Object.keys(metrics)) if (!named[k]) { const label = require('./metric-names').readableName(k); if (label) named[k] = { label }; }
   const labels = Object.keys(named).length ? named : null;
+  const figures = require('./research-figures').read(raw.figures);   // 曲线以外的图（比高低、对错、参数……），写错的那张不要
   const precision = Object.fromEntries(Object.keys(metrics).filter(k => Number.isFinite(raw.precision?.[k]) && raw.precision[k] > 0).map(k => [k,raw.precision[k]]));
-  return { metrics, curves, ...(Object.keys(curveTimes).length ? { curveTimes } : {}), seed, ...assets, ...(settings ? { settings } : {}), ...(labels ? { labels } : {}),
+  return { metrics, curves, ...(Object.keys(curveTimes).length ? { curveTimes } : {}), ...(Object.keys(curveSeeds).length ? { curveSeeds } : {}), seed, ...assets, ...(settings ? { settings } : {}), ...(labels ? { labels } : {}),
     ...(Object.hasOwn(raw, 'controls') ? { controls: raw.controls } : {}),
-    ...(Object.keys(replicates).length ? { replicates } : {}), ...(seedRuns.length > 1 ? { seedRuns } : {}),
+    ...(Object.keys(replicates).length ? { replicates } : {}), ...(seedRuns.length > 1 ? { seedRuns } : {}), ...(figures.length ? { figures } : {}),
     ...(seedsDeclared.length > 1 ? { seedsDeclared } : {}),
     ...(raw.splits == null ? {} : { splits: require('./research-method').splitAudit(raw.splits) }),
     ...(Object.keys(precision).length ? {precision} : {}), ...(['D','S'].includes(raw.mode) ? {mode:raw.mode} : {}), ...(Array.isArray(raw.trials) ? {trials:raw.trials.slice(0,160)} : {}) };
@@ -831,6 +849,26 @@ class Machines {
       if (r.code !== 0 || !fs.existsSync(local)) throw new MachineError('没能从训练机取回 ' + METRICS_FILE + '：' + sshWords(r.tail));
       if (fs.statSync(local).size > MAX_METRICS_BYTES) throw new MachineError(METRICS_FILE + ' 太大了');
       return readMetrics(fs.readFileSync(local, 'utf8'));
+    } finally { fs.rmSync(stage, { recursive: true, force: true }); }
+  }
+
+  // 一张样例图（research-figures.js）：评估脚本写在项目里的 PNG/JPG。取不到、太大或是链接都算没有，不影响这一轮。
+  async picture(machine, rel, max, { workCopy, signal } = {}) {
+    const parts = safeRel(rel);
+    if (machine.kind === 'local') {
+      try {
+        const file = require('./vault-files').locate(machine.folder || workCopy, parts), st = fs.statSync(file);
+        return st.isFile() && st.size <= max ? fs.readFileSync(file) : null;
+      } catch { return null; }
+    }
+    const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-fetch-'));
+    try {
+      const local = path.join(stage, 'picture');
+      const r = await this.exec('scp', [...scpArgs(machine), remotePath(machine, rel), local], { signal });
+      return r.code === 0 && fs.existsSync(local) && fs.statSync(local).size <= max ? fs.readFileSync(local) : null;
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return null;
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   }
 

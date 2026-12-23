@@ -41,6 +41,13 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   exportRole: id => ipcRenderer.invoke('roles:export', String(id)),
   // 分享到愚公 (share-offers.js): made ready first, then one card above the chat box; and what became of what was shared
   shareRole: id => ipcRenderer.invoke('roles:share', String(id)),
+  // 出错先自己修，修不好才出图 (trouble-actions.js): the one button, 「不等了」, something signed in or installed, what changed, one sentence for the 灵动岛
+  troubleFix: (request, module, folder, here) => ipcRenderer.invoke('trouble:fix', String(request), Number.isInteger(module) ? module : null, folder ? String(folder) : null, here === true),
+  troubleCancel: (request, module) => ipcRenderer.invoke('trouble:cancel', String(request), Number.isInteger(module) ? module : null),
+  troubleSolved: (cause, provider) => ipcRenderer.invoke('trouble:solved', String(cause), provider ? String(provider) : null),
+  troubleStorage: () => ipcRenderer.invoke('trouble:storage'),
+  onTroubles: cb => ipcRenderer.on('trouble:changed', (_event, message) => cb(message)),
+  onTroubleNews: cb => ipcRenderer.on('trouble:news', (_event, message) => cb(message)),
   onShareNews: cb => ipcRenderer.on('share:news', (_event, news) => cb(news)),
   shareAuto: on => ipcRenderer.invoke('share:auto', on),   // 以后默认分享: read, or switched
   onShareAuto: cb => ipcRenderer.on('share:auto-changed', (_event, on) => cb(on)),
@@ -91,6 +98,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   } : {}),
   resolveFloorReopen: (targetFloor, approve, ticket) => ipcRenderer.invoke('floors:resolve-reopen', String(targetFloor), approve === true, ticket),
   researchView: request => ipcRenderer.invoke('research:view', String(request)),
+  researchFigureImage: (request, id) => ipcRenderer.invoke('research:figure-image', String(request), String(id)),
   // 设计稿只返回元数据或受控位图地址，所有写入由主进程串行。
   designList: input => ipcRenderer.invoke('design:list', input),
   designImage: input => ipcRenderer.invoke('design:image', input),

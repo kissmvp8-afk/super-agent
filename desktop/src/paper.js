@@ -9,7 +9,7 @@ const proof = require('./paper-proof');
 const integrity = require('./paper-integrity');
 const disclosure = require('./ai-disclosure');
 const protocol = require('./research-protocol');
-const { figures, draw, drawBarComparison, drawDistribution, drawAblationForest, venueCanvas, roundValue } = require('./paper-figures');
+const { figures, draw, drawBarComparison, drawDistribution, drawAblationForest, composite, panelCols, venueCanvas, venueSpec, auditFigureSpec, AUDIT_WORDS, roundValue } = require('./paper-figures');
 const notes = require('./obsidian');
 const vaultFiles = require('./vault-files');
 const bib = require('./paper-bib');
@@ -24,6 +24,8 @@ const DELIVERABLE_DEFAULTS = Object.freeze({
 });
 const CLASSES = {
   article: 'article', nature:'article', science:'article', cell:'article', ieee: 'IEEEtran', acm: 'acmart',
+  // robotics venues on the IEEE template: RA-L and T-RO as journal papers, ICRA and IROS as conference papers
+  ral: 'IEEEtran', tro: 'IEEEtran', icra: 'IEEEtran', iros: 'IEEEtran',
   neurips: 'article', icml: 'article', iclr: 'article', cvpr: 'article', lncs: 'llncs',
   markdown: null, prd: null, adr: null, 'tech-selection': null, competitor: null, weekly: null,
 };
@@ -179,6 +181,8 @@ function evidence(floors, folder, id, research, options = {}) {
           metrics: Object.fromEntries(Object.entries(require('./research-report').reportedMetrics(r, state.roadmap?.optimization?.key)).filter(([, v]) => Number.isFinite(v))),
           ...(r.data.labels ? { labels: r.data.labels } : {}),
           curves: r.data.curves || {},
+          // each seed's own curve, when the evaluation script wrote them: the training-curve figure draws their mean and 95% band
+          ...(r.data.curveSeeds ? { curveSeeds: r.data.curveSeeds } : {}),
           independentValues: Object.fromEntries(thresholds.flatMap(({key})=>{
             const units=r.data.replicates?.[key]?.values;
             const seeds=r.trace?.commit ? [...require('./research-ablation').measuredSeeds(r,key).values()] : [];
@@ -197,7 +201,7 @@ function evidence(floors, folder, id, research, options = {}) {
         }));
       if (!rounds.length) continue;
       const name = experimentName(item.name, state.goal, many);
-      experiments.push({ request: req, name, thresholds, rounds });
+      experiments.push({ request: req, name, thresholds, rounds, ...(Number.isInteger(state.handoff?.best?.n) ? { bestRound: state.handoff.best.n } : {}) });
       // The set-up of the last accepted round, as its evaluation script reported it: cited in the method section like any
       // measurement, numbered after every older fact so the chapters already written keep their F numbers.
       const setUp = [...state.rounds].reverse().find(r => rounds.some(x => x.n === r.n) && r.data?.settings);
@@ -642,20 +646,20 @@ function filesFor(s) {
   const figOpts={venue:s.paper.format, cols:s.paper.figureColumns || 'single'};
   const canvas=venueCanvas(figOpts.venue,figOpts.cols);
   const figureWidth=canvas.venueId?canvas.widthMm+'mm':'\\linewidth';
-  const technical = figures(data.experiments,figOpts).map((chart, i) => {
-    const stem = 'figures/figure-' + (i + 1),
-      options={...figOpts,xLabel:chart.xLabel,yLabel:chart.yLabel,title:redact(chart.title)},
-      image = chart.kind==='distribution'?drawDistribution(chart.groups,{...options,target:chart.target}):draw(chart.series,chart.target,options);
+  // Each experiment's per-round charts become one figure with panels (a), (b) when there are two or more; curve figures stand alone.
+  const technical = figurePlan(data.experiments, figOpts).map((entry, i) => {
+    const stem = 'figures/figure-' + (i + 1);
+    const charts = entry.panels || [entry.chart];
+    const caption = redact(entry.panels ? panelCaption(charts) : entry.chart.caption || entry.chart.title);
+    const one = charts[0], options = { ...figOpts, xLabel: one.xLabel, yLabel: one.yLabel, xInteger: one.xInteger, lang: one.lang, title: redact(charts.map(c => c.title).join(' / ')) };
+    const image = entry.panels ? composite(charts, options)
+      : one.kind === 'distribution' ? drawDistribution(one.groups, { ...options, target: one.target }) : draw(one.series, one.target, options);
     files.set(stem + '.svg', image.svg);
     files.set(stem + '.pdf', image.pdf);
+    const env = image.meta.cols === 'double' ? 'figure*' : 'figure';
     return {
-      md: '![' + redact(chart.title).replace(/[[\]]/g, '') + '](' + stem + '.svg)',
-      tex:
-        '\\begin{figure}[ht]\\centering\\includegraphics[width='+figureWidth+']{' +
-        stem +
-        '.pdf}\\caption{' +
-        escape(redact(chart.title)) +
-        '}\\end{figure}',
+      md: '![' + caption.replace(/[[\]]/g, '') + '](' + stem + '.svg)',
+      tex: '\\begin{' + env + '}[ht]\\centering\\includegraphics[width=' + (canvas.venueId ? image.meta.widthMm + 'mm' : '\\linewidth') + ']{' + stem + '.pdf}\\caption{' + escape(caption) + '}\\end{' + env + '}',
     };
   });
   let figIdx = technical.length;
@@ -837,7 +841,7 @@ function filesFor(s) {
     : style === 'icml' ? ['% ICML-ready two-column layout', '\\usepackage[margin=0.75in,columnsep=0.25in]{geometry}']
     : style === 'cvpr' ? ['% CVPR-ready two-column layout', '\\usepackage[margin=0.75in,columnsep=0.3125in]{geometry}']
     : [];
-  const docOpt = style === 'ieee' ? '[conference]' : style === 'acm' ? '[sigconf]' : (style === 'cvpr' || style === 'icml') ? '[twocolumn]' : '';
+  const docOpt = ['ieee', 'icra', 'iros'].includes(style) ? '[conference]' : ['ral', 'tro'].includes(style) ? '[journal]' : style === 'acm' ? '[sigconf]' : (style === 'cvpr' || style === 'icml') ? '[twocolumn]' : '';
   const fontBlock = hasCJK
     ? [
       '\\usepackage{fontspec}',
@@ -1093,6 +1097,42 @@ function exportZip(root, s) {
   finally { fs.rmSync(tmp, { force: true }); }
   return { file: target, name: zipName, files: entries.map(e => e.name) };
 }
+// The data figures and how each is drawn: an experiment's per-round charts together as one figure with panels when there are two
+// or more, every other chart alone. filesFor draws this plan; preflightManuscript audits it.
+function figurePlan(experiments, figOpts = {}) {
+  const charts = figures(experiments || [], figOpts), plan = [];
+  for (const chart of charts) {
+    if (chart.role === 'rounds') {
+      const same = charts.filter((c) => c.role === 'rounds' && c.experiment === chart.experiment);
+      if (same.length >= 2) { if (same[0] === chart) plan.push({ panels: same }); continue; }
+    }
+    plan.push({ chart });
+  }
+  return plan;
+}
+// 「(a) … (b) …」: one caption for a figure of panels, each panel's own caption after its letter.
+function panelCaption(charts) {
+  return charts.map((c, i) => '(' + String.fromCharCode(97 + i) + ') ' + (c.caption || c.title)).join(' ');
+}
+// What the figures would look like against the chosen venue's rules (width, height, font size, embedded fonts), from the same
+// plan filesFor draws. A paper with no venue chosen gets one reminder: its figures are drawn at the plain article size.
+function figureAudit(s) {
+  const format = s?.paper?.format || 'article';
+  if (!CLASSES[format]) return null;
+  const experiments = s?.paper?.evidence?.experiments || [];
+  const plan = figurePlan(experiments, { venue: format, cols: s.paper.figureColumns || 'single' });
+  if (!plan.length) return null;
+  const spec = venueSpec(format);
+  if (!spec) return { warnings: ['还没选目标刊会：' + plan.length + ' 张数据图按通用论文尺寸画，投稿前在版式里选刊会，图会按它的栏宽和字号重画'] };
+  const warnings = [];
+  plan.forEach((entry, i) => {
+    const cols = entry.panels ? panelCols(format) : s.paper.figureColumns || 'single';
+    const c = venueCanvas(format, cols);
+    const audit = auditFigureSpec({ ...c, cols, fontsEmbedded: true }, format);
+    if (!audit.ok) warnings.push('图 ' + (i + 1) + '：' + audit.issues.map((k) => AUDIT_WORDS[k] || k).join('、'));
+  });
+  return { warnings };
+}
 // Submission-readiness preflight check: page budget, math delimiter balance, missing citations, and venue checklist.
 function preflightManuscript(s, files = null) {
   const format = s?.paper?.format || 'article';
@@ -1104,7 +1144,7 @@ function preflightManuscript(s, files = null) {
   const cjkCount = (mainBody.match(/[\u4e00-\u9fff]/g) || []).length;
   const latinWords = (mainBody.replace(/[\u4e00-\u9fff]/g, ' ').match(/[A-Za-z0-9]+/g) || []).length;
   const wordCount = cjkCount + latinWords;
-  const wordsPerPage = ['cvpr', 'icml', 'ieee', 'acm'].includes(format) ? 850 : 620;
+  const wordsPerPage = ['cvpr', 'icml', 'ieee', 'acm', 'ral', 'tro', 'icra', 'iros'].includes(format) ? 850 : 620;
   const figCount = files ? [...files.keys()].filter((k) => k.startsWith('figures/') && (k.endsWith('.pdf') || k.endsWith('.png'))).length : 0;
   const estimatedPages = Math.max(1, Number((wordCount / wordsPerPage + figCount * 0.35 + 0.5).toFixed(1)));
   const pageLimit = VENUE_PAGE_LIMITS[format] || null;
@@ -1127,6 +1167,12 @@ function preflightManuscript(s, files = null) {
     { item: '数学公式分隔符配对', ok: !warnings.some((w) => w.includes('分隔符')) },
     { item: '局限性/伦理与可复现说明', ok: hasLimitations },
   ];
+  // the data figures against the venue's figure rules (2026-12-23: the check existed but no export ran it)
+  const figureCheck = figureAudit(s);
+  if (figureCheck) {
+    warnings.push(...figureCheck.warnings);
+    checklist.push({ item: '数据图符合刊会作图规范', ok: !figureCheck.warnings.length });
+  }
   const suite=require('./paper-compliance'), intro=sections.find(c=>/引言|绪论|introduction/i.test(c.title));
   const cars=intro ? suite.checkIntroCARS(intro.body || '') : null;
   const highlights=s?.paper?.highlights ? suite.validateHighlights(s.paper.highlights):null;
@@ -1136,4 +1182,4 @@ function preflightManuscript(s, files = null) {
   return { ok: warnings.length === 0, format, wordCount, estimatedPages, pageLimit, warnings, checklist,cars,highlights,authorship,reporting };
 }
 
-module.exports = { factValue, factShown, factAppendix, ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };
+module.exports = { figurePlan, figureAudit, panelCaption, factValue, factShown, factAppendix, ownWork, goalLine, goalTopic, paperTitle, proofHeading, experimentName, researchRequests, checkManuscript, validateBundle, checkStoredBundle, DEFAULTS, DELIVERABLE_DEFAULTS, CLASSES, VENUE_PAGE_LIMITS, options, evidence, refs, citedSources, checkBody, checkReview, readable, tables, filesFor, build, sync, exportZip, preflightManuscript, bib };

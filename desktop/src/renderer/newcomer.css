@@ -4,16 +4,8 @@
    things settle in, nothing flashes.
    =================================================================================================================== */
 
-/* ---- "帮我解决": one sentence, one button, what the button will do; the original words folded away ---- */
+/* ---- when something goes wrong: the picture, trouble-figure.css ---- */
 #outline-error:empty { display: none; }
-.trouble { color: var(--text); background: color-mix(in srgb, var(--fail-bg) 70%, var(--glass-strong)); border: 1px solid color-mix(in srgb, var(--fail-line) 28%, var(--line));
-  border-radius: var(--r-m); padding: 12px 16px; display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-m);
-  animation: surface var(--motion-slow) var(--ease) both; }
-.trouble-say { font-weight: 600; line-height: 1.6; }
-.trouble-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
-.trouble-plan { color: var(--ink-soft); font-size: var(--fs-s); flex: 1; min-width: 180px; }
-.trouble-raw summary { cursor: pointer; color: var(--muted); font-size: var(--fs-xs); list-style: none; width: max-content; }
-.trouble-raw-text { margin-top: 4px; color: var(--muted); font-size: var(--fs-xs); white-space: pre-wrap; word-break: break-word; }
 
 /* ---- the summary after delivery ---- */
 .delivery { border-color: color-mix(in srgb, var(--ok) 32%, var(--line)); padding: 20px 24px; display: flex; flex-direction: column; gap: var(--sp-2);
@@ -91,5 +83,5 @@
 .memory-note { margin-left: auto; }
 
 @media (prefers-reduced-motion: reduce) {
-  .trouble, .delivery, .tweak-who { animation: none; }
+  .delivery, .tweak-who { animation: none; }
 }
