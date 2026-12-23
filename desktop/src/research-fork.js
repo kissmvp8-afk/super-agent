@@ -137,4 +137,11 @@ function snapshot(round) {
   };
 }
 
-module.exports = { snapshot, eligible, plans, childId, childState, winner, summary, alternatives, result, valueOf, MAX };
+// 并行过程卡 (run-lanes.js): when a branch went from one step to the next, kept on its line: c.log = [{ step, at }]; c.endedAt once it is over
+function trace(c, now = Date.now()) {
+  const step = c.step, last = c.log?.at(-1);
+  if (c.started && !c.endedAt && step && step !== 'decided' && last?.step !== step) c.log = [...(c.log || []), { step, at: now }].slice(-20);
+  if ((c.done || c.failed) && !c.endedAt) c.endedAt = now;
+}
+
+module.exports = { trace, snapshot, eligible, plans, childId, childState, winner, summary, alternatives, result, valueOf, MAX };

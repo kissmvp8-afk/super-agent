@@ -2540,7 +2540,7 @@ class Research extends FloorRuns {
       this.save(fork.childState(state, k.plan, k.id, commit, this.now()));
     }
     state.rounds.push({ n: action.n, cycle: state.cycleStarts?.at(-1)?.n || 1, title: '同时试 ' + kids.length + ' 个方案', plan: action.plan, step: 'fork',
-      fork: { commit, children: kids.map(k => ({ id: k.id, title: k.title, plan: k.plan, ...(k.factor ? { factor: k.factor } : {}) })),
+      fork: { commit, at: this.now(), children: kids.map(k => ({ id: k.id, title: k.title, plan: k.plan, ...(k.factor ? { factor: k.factor } : {}) })),
         ...(factors ? { factors: factors.factors.map(f => ({ name: f.name, why: f.why })), ...(factors.trimmed.length ? { trimmed: factors.trimmed } : {}) } : {}) }, returns: 0, critiques: 0, fixes: 0, problems: [],
       startedAt: this.now(), auto: action.auto });
     if (action.auto) state.sinceUser += 1;
@@ -2618,6 +2618,7 @@ class Research extends FloorRuns {
           else if (!c.started) { c.started = true; delete c.queued; this.start(c.id); going++; pending++; }
           else if ((c.restarts || 0) >= 2) c.failed = '分支多次重启仍未推进，已中止';
           else { c.restarts = (c.restarts || 0) + 1; delete c.queued; this.start(c.id); going++; pending++; }
+          fork.trace(c, this.now());
         }
         this.save(state);
         if (!pending && resting) throw Object.assign(new ResearchError('已停下'), { resting: true });
@@ -2662,7 +2663,7 @@ class Research extends FloorRuns {
     const ws = await this._workspace(state);
     if (top.change?.commit) await ws.takeFrom(this.workspaceFor(chosen.id), top.change.commit);
     const children = kids.map(({ plan, ...c }) => ({ ...c, plan }));
-    state.rounds[state.rounds.length - 1] = { ...structuredClone(top), auto: r.auto, fork: { commit: r.fork.commit, children } };
+    state.rounds[state.rounds.length - 1] = { ...structuredClone(top), auto: r.auto, fork: { commit: r.fork.commit, ...(r.fork.at ? { at: r.fork.at, endedAt: this.now() } : {}), children } };
     const factored = r.fork.factors ? { factors: r.fork.factors, ...(r.fork.trimmed ? { trimmed: r.fork.trimmed } : {}) } : {};
     state.rounds[state.rounds.length - 1].fork = { ...state.rounds.at(-1).fork, ...factored };
     let words = '第 ' + r.n + ' 轮同时试的方案：' + fork.summary(children, require('./research-report').primaryMetric(state)) + '。采用「' + chosen.title + '」';
@@ -2865,7 +2866,7 @@ class Research extends FloorRuns {
     r.nextSeed = ok[0].seed;
     r.run.config = { ...ok[0].config };
     r.run.job = { ...ok[0].job, ended: true };
-    r.run.batch = items.map(({ seed, token, failed }) => ({ seed, token, ...(failed ? { failed } : {}) }));
+    r.run.batch = items.map(({ seed, token, failed, startedAt, elapsedMs }) => ({ seed, token, ...(startedAt ? { startedAt } : {}), ...(Number.isFinite(elapsedMs) ? { elapsedMs } : {}), ...(failed ? { failed } : { ok: true }) }));
     r.trace = { ...(r.trace?.artifacts ? { artifacts: r.trace.artifacts, ...(r.trace.env ? { env: r.trace.env } : {}), ...(r.trace.datasets ? { datasets: r.trace.datasets } : {}) } : {}), commit: r.change.commit, sent: [], commands: { train, eval: state.roadmap.eval },
       machine: { name: machine.name, kind: machine.kind, host: machine.host, folder: ok[0].job.folder }, job: ok[0].job.dir,
       metricsFile: ok[0].job.folder.replace(/\\/g, '/') + '/' + METRICS_FILE, attempts: [...((r.trace && r.trace.attempts) || []), ...ok.map(it => it.token)] };

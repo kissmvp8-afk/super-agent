@@ -113,7 +113,9 @@ jobs:
 
       - name: The run card, lanes to answer (Linux)
         if: runner.os == 'Linux'
-        run: xvfb-run -a node test/run-card-e2e.js
+        run: |
+          xvfb-run -a node test/run-card-e2e.js
+          xvfb-run -a node test/run-card-build-e2e.js
       - name: Browser pane test (Linux; a local test site, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a npx electron --no-sandbox test/browser-pane-e2e.js
@@ -159,6 +161,7 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           xvfb-run -a node test/phone-e2e.js
+          node test/run-card-phone-e2e.js
           node test/result-views-e2e.js
           xvfb-run -a node test/gemini-extension-e2e.js
       - name: Window test (macOS)

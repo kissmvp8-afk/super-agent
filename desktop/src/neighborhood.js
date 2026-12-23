@@ -79,7 +79,6 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         const member = memberReportState(d);
         const working = d?.status === 'running' || member === 'running';
         raw.push({ id, text: v.text, document: d, running: working });
-        const run = f.template === 'survey' ? runLanes.survey(d) : null;   // 分几路做：聊天室里的并行过程卡
         const need = sec ? {
           kind: 'paper-proof',
           words: '论文「' + sec.title + '」有几句需要你核对放行',
@@ -113,7 +112,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
             ? (['judge', 'collision'].includes(d.field.stage) || d.field.followupPhase ? '判断值不值得做 · ' : '读最新论文 · ') + d.field.live.step
             : ['judge', 'collision'].includes(d.field.stage) || d.field.followupPhase ? '正在判断值不值得做' : '正在读最新论文')
           : null;
-        return office({ id, ...(run ? { run } : {}), text: v.text.slice(0, 120), words: need?.words || (d?.status === 'waiting' && mending(id)) || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : fieldWords || (d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始')),
+        return office({ id, text: v.text.slice(0, 120), words: need?.words || (d?.status === 'waiting' && mending(id)) || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : fieldWords || (d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始')),
           need, running: working, done, summary, ...((ph => (ph ? { phase: ph } : {}))(phaseOf({ template: f.template, document: d }))) }, v, d);
       }
       lastActivity = Math.max(lastActivity, v.at || 0);
@@ -131,6 +130,12 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       if (r.done || !heldOf(r.id)) return;
       Object.assign(r, { paused: true, words: r.running ? '跑完这次训练就停' : '已暂停，说「继续」接着做' });
       if (raw[i]) raw[i].paused = !r.running;
+    });
+    // 分几路同时做：聊天室里的并行过程卡 (run-lanes.js); the ones of earlier rounds stay where they ended
+    rooms.forEach((r, i) => {
+      const runs = raw[i] && f.state !== 'shell' ? runLanes.of(f.template, raw[i], { running: Boolean(raw[i].running), held: Boolean(heldOf(r.id)) }) : [];
+      if (runs.length) r.run = runs.at(-1);
+      if (runs.length > 1) r.ranBefore = runs.slice(-6, -1);
     });
     // 灵动岛的微缩实况 (isle-live.js): only what is going on or waiting is drawn
     rooms.forEach((r, i) => {
@@ -196,7 +201,7 @@ function districtBrief(brief) {
   const { pace, ...rest } = brief;
   return { ...rest, floors: rest.floors.map(({ chat, ...f }) => {
     const active = f.rooms.filter(room => room.need || room.running);
-    return { ...f, roomCount: f.rooms.length, rooms: active.length ? active : f.rooms.slice(0, 1) };
+    return { ...f, roomCount: f.rooms.length, rooms: (active.length ? active : f.rooms.slice(0, 1)).map(({ ranBefore, ...room }) => room) };
   }) };
 }
 

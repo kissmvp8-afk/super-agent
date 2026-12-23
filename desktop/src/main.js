@@ -3594,7 +3594,8 @@ function registerActions() {
         ...requestView(item, { planning: planning.has(item.id), at: (item.work?.applied_at || item.work?.finished_at || 0) * 1000 }),
         startedAt: (item.work?.started_at || 0) * 1000, finishedAt: (item.work?.finished_at || 0) * 1000,   // for 预计交付
         ...(sw ? { swarm: sw, ...(swarmStore.scope(item.id) ? { swarmScope: swarmStore.scope(item.id) } : {}) } : {}),   // sent with /swarm N (floor-steps.js / swarm-view.js)
-        ...(Array.isArray(item.modules) && item.modules.length ? { modules: item.modules.slice(0, 200).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state })) } : {}),
+        ...(Array.isArray(item.modules) && item.modules.length ? { modules: item.modules.slice(0, 200).map(m => ({ index: m.index, name: String(m.name || '').slice(0, 60), state: m.state,
+          ...Object.fromEntries(['log', 'log_before', 'beside', 'after', 'criteria', 'passed', 'wrote'].filter(k => m[k] !== undefined).map(k => [k, m[k]])) })) } : {}),   // 并行过程卡 (run-lanes.js)
         ...(Array.isArray(item.decided) && item.decided.length ? { decided: item.decided.slice(0, 8) } : {}),   // 决定史: cards already answered (floor-steps.js decisionsOf)
         ...(swUsage ? { swarmUsage: swUsage } : {}),
         ...((sp => (sp ? { spentAI: sp } : {}))(aiSpentOf(item.id))),   // 花费: every AI run of this request (usage.js), drawn as a ring on its floor
@@ -4164,14 +4165,18 @@ function registerActions() {
     changed: folder => { send('floors:changed', { folder }); send('coordinator:changed', { folder }); tellPhone('work', null); },
   });
   // 并行过程卡上的「停下」「接着做」：和说一句是同一件事
-  const oneRequest = async (request, act) => {
-    const folder = projectInfo()?.folder;
+  const oneRequest = async (request, act, folder = projectInfo()?.folder) => {
     if (!folder) throw new Error('请先选择一个项目文件夹');
     if (!(await stillOpen(folder)).some(r => r.id === request)) throw new Error('这件事已经不在做了');
     return act(folder, { request });
   };
   handle('work:halt', request => oneRequest(request, (folder, where) => stopWork.stop(folder, where)));
   handle('work:go-on', request => oneRequest(request, (folder, where) => stopWork.resume(folder, where)));
+  Object.assign(phoneActions, {   // the same card in the phone's chat
+    haltRequest: (request, folder) => oneRequest(request, (at, where) => stopWork.stop(at, where), folder),
+    goOnRequest: (request, folder) => oneRequest(request, (at, where) => stopWork.resume(at, where), folder),
+    dropLane: (request, lane, folder) => building.dropLane(folder, request, lane),
+  });
   // what was said and what the app did about it, in the floor's conversation or the 总管's
   async function stopReply(project, said, floor, text) {
     const folder = project.folder, f = realFloor(folder, floor);

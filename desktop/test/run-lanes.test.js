@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { survey } = require('../src/run-lanes');
+const { survey, build, writing, research, of } = require('../src/run-lanes');
 const RunCard = require('../src/renderer/run-card');
 const web = require('../src/ai-web-search');
 const { Documents } = require('../src/documents');
@@ -100,4 +100,54 @@ test('a survey that is stopped keeps what it had done for the card, and starts c
   documents.fieldReview = async () => ({ offline: true });
   await documents.fieldFirst(s, new AbortController().signal);
   assert.equal(s.fieldStopped, undefined);
+});
+
+// ---- 开发、写作、实验
+const S = T / 1000, step = (kind, ai, at, end, outcome = end ? 'ok' : null, more = {}) => ({ kind, ai, round: 1, at: S + at, end: end ? S + end : null, outcome, said: '', ...more });
+const view = (modules, more = {}) => ({ id: 'b1', text: '记账网页', stage: 'working', startedAt: T, modules: modules.map((m, index) => ({ index, state: 'waiting', ...m })), ...more });
+
+test('build: a card only when two modules really went side by side; the third says what it waits for', () => {
+  const two = [{ name: '首页', beside: true, log: [step('write', 'claude', 0, 5), step('review', 'codex', 5, 8, 'changes', { said: '能填负数' }), step('write', 'claude', 8, null, null, { round: 2 })] },
+    { name: '保存', beside: true, state: 'done', wrote: '存在本机', log: [step('write', 'claude', 1, 6), step('review', 'codex', 6, 9)] }, { name: '汇总', after: [0, 1] }];
+  assert.equal(build(view(two.map(({ beside, ...m }) => m)), { running: true }), null);
+  const run = build(view(two), { running: true });
+  assert.equal(run.state, 'run');
+  assert.deepEqual(run.lanes.map(l => l.state), ['busy', 'done', 'wait']);
+  assert.deepEqual(run.lanes[0].steps.map(s => [s.text, s.state]), [['写代码', 'done'], ['退回：能填负数', 'bad'], ['按意见改', 'now']]);
+  assert.deepEqual([run.lanes[1].end, run.lanes[1].ai], ['存在本机', 'claude'], 'a finished lane carries the face of who wrote it');
+  assert.equal(run.lanes[2].steps[0].text, '等「首页」做完', 'what is done already is not waited for');
+  const held = build(view(two), { running: false, held: true });
+  assert.equal(held.state, 'stopped');
+  assert.deepEqual(held.lanes.map(l => [l.state, l.end]), [['dropped', '没做完就停了'], ['done', '存在本机'], ['dropped', '还没开始']]);
+  const asks = build(view([{ ...two[0], state: 'accepting', log: two[0].log.slice(0, 1) }, two[1]], { need: { kind: 'accepting' } }), { running: false });
+  assert.deepEqual([asks.state, asks.words, asks.canStop], ['run', '等你处理', false]);
+});
+
+test('build: done counts what was checked, and nothing when there was nothing to check', () => {
+  const m = { state: 'done', beside: true, criteria: 2, passed: 2, log: [step('write', 'claude', 0, 5)] };
+  const run = build(view([{ name: 'A', ...m }, { name: 'B', ...m, passed: 1 }], { stage: 'finished', finishedAt: T + 9000 }), {});
+  assert.deepEqual([run.state, run.endedAt, run.answer.lead], ['done', T + 9000, '验收一共 4 条，查过 3 条通过。']);
+  assert.equal(build(view([{ name: 'A', ...m, criteria: 0 }, { name: 'B', ...m, criteria: 0 }], { stage: 'finished', finishedAt: T }), {}).answer.lead, '');
+});
+
+test('writing: chapters written side by side; one after another keeps the old list', () => {
+  const log = (at, end, more = {}) => ({ phase: 'draft', ai: 'claude', at: T + at, ...(end ? { end: T + end, ok: true } : {}), ...more });
+  const doc = (a, b, more = {}) => ({ template: 'writing', request: 'w1', goal: '写论文', status: 'running', paper: { run: { at: T }, active: [0, 1], sections: [{ title: '方法', body: '字字', log: a }, { title: '实验', log: b }, { title: '摘要' }], ...more } });
+  assert.equal(writing(doc([log(0, 10)], [log(10, null)]), { running: true }), null);
+  const run = writing(doc([log(0, 10), log(10, null, { phase: 'review', ai: 'codex' })], [log(1, null)]), { running: true });
+  assert.deepEqual(run.lanes.map(l => [l.state, l.steps.at(-1).text]), [['busy', 'Codex 在核稿'], ['busy', '起草'], ['wait', '等前面几章']]);
+  const done = writing(doc([log(0, 10)], [log(1, 12)], { active: undefined, run: { at: T, endedAt: T + 20 } }), {});
+  assert.deepEqual([done.state, done.lanes[0].end], ['done', '定稿，2 字']);
+  assert.equal(writing({ paper: { sections: [{}, {}] } }), null, 'a paper from before this was kept');
+});
+
+test('research: every round that tried several plans or seeds keeps its card, the newest last', () => {
+  const kid = (title, more) => ({ title, started: true, log: [{ step: 'change', at: T }, { step: 'run', at: T + 1000 }], ...more });
+  const s = { request: 'e1', goal: '刹得更短', status: 'running', roadmap: { thresholds: [] }, rounds: [
+    { n: 1, step: 'decided', fork: { at: T, endedAt: T + 9000, children: [kid('加惩罚', { done: true, chosen: true, met: 1, total: 2 }), kid('换网络', { failed: '显存不够' })] } },
+    { n: 2, step: 'run', run: { startedAt: T + 10000, batch: [{ seed: 1, startedAt: T + 10000, elapsedMs: 5000, data: {} }, { seed: 2, startedAt: T + 10000, job: {} }, { seed: 3 }] } }] };
+  const [fork, seeds] = of('research', { research: s }, { running: true });
+  assert.deepEqual([fork.state, fork.answer.title, fork.lanes[1].end], ['done', '采用「加惩罚」', '没做完：显存不够']);
+  assert.deepEqual([seeds.state, ...seeds.lanes.map(l => l.state)], ['run', 'done', 'busy', 'wait']);
+  assert.deepEqual(research({ rounds: [{ fork: { children: [{}, {}] } }] }), [], 'a round from before this was kept');
 });

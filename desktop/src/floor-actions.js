@@ -2342,7 +2342,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   handle('floors:list', guard(async detailed => {
     const p = projectInfo();
     if (!p) return { floors: [], templates: TEMPLATES };
-    const items = await backend().request('request.list', { folder: p.folder, all: true, waiting_modules: true, office: true });
+    const items = await backend().request('request.list', { folder: p.folder, all: true, waiting_modules: true, office: true, modules: true });
     const list = floors.list(p.folder, items.map(r => r.id));
     const officeViews = new Map(officesFor(p.folder, items, detailed === true).map(f => [f.id, f]));
     const seen=await takeover.preview(p.folder).catch(()=>null);
@@ -2890,11 +2890,13 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     return { ...currentDoc, vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),
       ...(exportedReproZip ? { exportedReproZip } : {}) };
   }
-  handle('floors:drop-lane', guard((request, lane) => {
-    const { folder } = project(), stop = laneDrops.get(id(request) + ' ' + String(lane).replace(/^ai:/, ''));
+  // 并行过程卡的「先放下」：one web search of a survey ends, the others go on (the computer's card and the phone's)
+  function dropLane(folder, request, lane) {
+    const stop = laneDrops.get(id(request) + ' ' + String(lane).replace(/^ai:/, ''));
     if (!stop || documents.get(request)?.folder !== folder) throw new Error('这一路已经停了');
     stop.abort();
-  }));
+  }
+  handle('floors:drop-lane', guard((request, lane) => dropLane(project().folder, request, lane)));
   handle('floors:document', guard((request, action, input) => documentAction(project(), request, action, input)));
   handle('floors:import-material', guard(async (input = {}) => {
     const folder = input.project === undefined ? project().folder : folderForProject?.(input.project);
@@ -3222,7 +3224,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
   const seriesOf = id => { const state = research.get(id); return state ? require('./research-report').mainSeries(state) : null; };
-  return { wakeProject, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { wakeProject, dropLane, seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };

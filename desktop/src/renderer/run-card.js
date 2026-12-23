@@ -7,7 +7,7 @@
 //   RunCard.folded(run, saidAt, pinned) 做完以后你又说了别的：折成一行；点开过的（pinned）不再自动折
 //
 // run（run-lanes.js 给，电脑和手机同一份）：{ title, sub, question, state: 'plan'|'run'|'write'|'done'|'stopped'|'failed', words?, startedAt, endedAt?,
-//   unit, sources, tokens?, canStop?, full?, lanes: [{ id, title, ai?, state: 'busy'|'done'|'dropped'|'failed', startedAt?, endedAt?, end?, canDrop?,
+//   unit, sources, tokens?, canStop?, full?, lanes: [{ id, title, ai?, state: 'busy'|'wait'|'done'|'dropped'|'failed', startedAt?, endedAt?, end?, canDrop?,
 //   earlier?, steps: [{ id, icon, text, state: 'now'|'done'|'bad' }] }], answer?: { title, lead, points: [{ text, lane? }] } }
 // ctx：stop() 停下 / go() 接着做 / drop(lane) 先放下这一路 / ask() 接着问 / read() 看全文 / fold(yes) 折起或点开 / near() 聊天是不是在最底下 / follow() 滚到最底下
 ((root, factory) => {
@@ -65,7 +65,8 @@
   const SPIN = () => pic('<svg viewBox="0 0 16 16" class="rn-spin" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 6 6"/></svg>');
   const elbow = h => pic('<svg class="rn-elbow" viewBox="0 0 15 ' + h + '" aria-hidden="true"><path pathLength="1" d="M0 0V' + (h - 8) + 'Q0 ' + h + ' 8 ' + h + 'H12"/></svg>');
   const words = s => (typeof Intl.Segmenter === 'function' ? [...new Intl.Segmenter('zh', { granularity: 'word' }).segment(s)].map(x => x.segment) : [...s]);
-  const mark = { busy: SPIN, done: TICK, dropped: REST, failed: () => icon('alert') };
+  const LATER = () => pic('<svg viewBox="0 0 16 16" class="rn-spin rn-later-ring" aria-hidden="true"><circle cx="8" cy="8" r="6"/></svg>');
+  const mark = { wait: LATER, busy: SPIN, done: TICK, dropped: REST, failed: () => icon('alert') };
 
   class Card {
     constructor() {
@@ -177,11 +178,11 @@
     lane(l) {
       let v = this.lanes.get(l.id);
       if (!v) {
-        v = { steps: new Map(), open: l.state === 'busy' };
+        v = { steps: new Map(), open: l.state === 'busy' || l.state === 'wait' };
         const r = v.el = el('div', 'rn-row rn-lane'), hr = el('div', 'rn-headrow'); v.id = l.id;
         v.head = el('button', 'rn-line rn-head'); v.head.type = 'button';
         v.head.append(v.ic = el('span', 'rn-ic'), v.name = el('span', 'rn-title'), v.who = el('span', 'rn-who'), v.time = el('time'), icon('go'));
-        v.head.addEventListener('click', () => { if (v.state !== 'busy') { v.open = !v.open; this.openLane(v); } });
+        v.head.addEventListener('click', () => { if (v.state !== 'busy' && v.state !== 'wait') { v.open = !v.open; this.openLane(v); } });
         v.drop = el('button', 'rn-drop', '先放下'); v.drop.type = 'button'; v.drop.addEventListener('click', () => this.ctx.drop?.(l.id));
         hr.append(v.head, v.drop); v.wrap = el('div', 'rn-steps'); v.list = el('div', 'rn-list'); v.wrap.append(v.list);
         r.append(elbow(24), hr, v.wrap); this.lanes.set(l.id, v);
@@ -205,10 +206,11 @@
       }
       if (was !== state) {
         v.state = state; v.el.className = 'rn-row rn-lane is-' + state; this.put(v.ic, mark[state]());
-        if (was && state !== 'busy') { clearTimeout(v.later); v.later = setTimeout(() => { v.open = false; this.openLane(v); }, 950); }   // read the result first, then the steps fold away
-        else v.open = state === 'busy';
+        if (was && state !== 'busy' && state !== 'wait') { clearTimeout(v.later); v.later = setTimeout(() => { v.open = false; this.openLane(v); }, 950); }   // read the result first, then the steps fold away
+        else { clearTimeout(v.later); v.open = state === 'busy' || state === 'wait'; }
       }
       v.drop.hidden = !(state === 'busy' && l.canDrop && !over(this.run));
+      if (!l.end && v.end) { this.leave(v.end); v.end = null; v.endS = null; }   // it goes on again
       if (l.end) { if (!v.end) { const e = el('div', 'rn-line rn-end'); v.endIc = el('span', 'rn-ic'); v.endTx = el('span', 'rn-tx'); e.append(v.endIc, v.endTx); v.end = this.grow(v.el, e); } if (v.endS !== state) { v.endS = state; this.put(v.endIc, (mark[state === 'busy' ? 'done' : state])()); } this.say(v.endTx, l.end); }
       this.openLane(v);
     }
