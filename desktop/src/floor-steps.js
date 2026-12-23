@@ -638,6 +638,8 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       st.trouble = t;
       if (t.quiet) st.state = 'doing';
     }
+    // said to stop: no step is being done, whatever its ledger was in the middle of
+    if (room.paused) for (const st of out.steps) if (st.state === 'doing') st.state = 'todo';
     const text = String(room.text || '').replace(/\s+/g, ' ').trim();
     const machine = template === 'research' && room.research?.machine && typeof machineOf === 'function'
       ? machineOf(room.research.machine) : null;
@@ -666,7 +668,8 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
     // /swarm N（swarm-view.js）和 /model /effort /plan（request-tuning.js label）由页面以徽章与并行轨道呈现
     out = {
       request: room.id,
-      title: out.title || (text.length > 24 ? text.slice(0, 23) + '…' : text),
+      title: (out.title || (text.length > 24 ? text.slice(0, 23) + '…' : text)) + (room.paused && !/（已暂停）$/.test(out.title || '') ? '（已暂停）' : ''),
+      ...(room.paused || (template === 'research' && room.research?.status === 'stopped') ? { paused: true } : {}),
       steps: out.steps,
       ...(room.swarm ? { swarm: room.swarm } : {}),
       ...(sv ? { swarmView: sv } : {}),
@@ -679,7 +682,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       ...(spent ? { cost: spent } : {}),
     };
   }
-  out.lead = lead(out.steps);
+  out.lead = lead(out.steps).replace(/^还没开始：先/, out.paused ? '暂停在这里：下一步' : '$&');
   return key ? track(String(key), out, now) : out;
 }
 

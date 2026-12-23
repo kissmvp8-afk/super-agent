@@ -31,7 +31,7 @@ function researchRoom(item, state, running, mending = null) {
   return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done };
 }
 
-function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null, troubleOf = () => null }) {
+function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null, heldOf = () => false, troubleOf = () => null }) {
   const byId = new Map(views.map(v => [v.id, v]));
   // being mended by the app itself (trouble-desk.js): nothing waits for the person yet, only a few words of what is going on
   const mending = (id, module = null) => { const t = troubleOf(id, module); return t?.quiet ? t.head + (t.mending ? '，AI 在修' : '，我在自己再试') : null; };
@@ -119,6 +119,12 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
     });
     const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : f.state;
     rooms.forEach((r, i) => { if (raw[i]) Object.assign(raw[i], { need: r.need, done: r.done }); });
+    // said to stop (held-work.js): it says so, and only a training that is let run to its end still counts as going on
+    rooms.forEach((r, i) => {
+      if (r.done || !heldOf(r.id)) return;
+      Object.assign(r, { paused: true, words: r.running ? '跑完这次训练就停' : '已暂停，说「继续」接着做' });
+      if (raw[i]) raw[i].paused = !r.running;
+    });
     // 灵动岛的微缩实况 (isle-live.js): only what is going on or waiting is drawn
     rooms.forEach((r, i) => {
       const live = raw[i] && (r.running || r.need) ? roomLive({ template: f.template, ...raw[i] }) : null;

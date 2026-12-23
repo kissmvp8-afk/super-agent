@@ -848,7 +848,7 @@
         // was even confirmed, for a research project. Until a request lands, it is just the empty lot.
         const lot = f.virtual && !(f.requests || []).length;
         if (lot) name.append(el('b', '', '还没有楼层'));
-        else name.append(el('b', '', f.name), el('span', 'fl-chip', f.templateName), el('span', 'fl-state', STATE[f.state] || ''));
+        else name.append(el('b', '', f.name), el('span', 'fl-chip', f.templateName), el('span', 'fl-state', f.state === 'active' && f.steps?.paused ? '已暂停' : STATE[f.state] || ''));
         if (!lot && sv) {
           const badge = el('span', 'fl-swarm s-' + (sv.status || 'armed'));
           if (sv.status === 'active') badge.append(el('span', 'fl-swarm-dot'));

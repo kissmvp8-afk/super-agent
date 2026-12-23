@@ -1,0 +1,116 @@
+'use strict';
+// 「停下」真的停下 (stop-work.js), in the real app window (Linux: run under xvfb-run). The way it went wrong on 2026-12-23: a survey is being
+// read, the person says 「停下」 on its floor, the AI answers 「已暂停」 and the floor goes on. Fake `claude` and `codex` hang on every step of
+// the work, so only a real stop ends them; what they answer in the chat is that same empty 「已暂停」.
+// Screenshots go to $SUPER_AGENT_E2E_SHOTS if set.
+//
+//   xvfb-run -a node test/stop-e2e.js
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { _electron } = require('playwright');
+
+const DESKTOP = path.resolve(__dirname, '..');
+const COORD = JSON.stringify({ action: 'answer', target_request_id: null });
+
+function fakes(bin, pids) {
+  for (const name of ['claude', 'codex']) fs.writeFileSync(path.join(bin, name), `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "9.9.9 (${name === 'claude' ? 'Claude Code' : 'codex-cli'}, fake)"; exit 0; fi
+input=$(cat)
+case "$input" in
+  *COORD_JSON*) printf '%s\\n' '<<<REPLY' '收到，已暂停，保留当前进度，等你通知再继续。' 'REPLY>>>' '<<<COORD_JSON' '${COORD}' 'COORD_JSON>>>'; exit 0 ;;
+esac
+echo $$ >> '${pids}'
+exec sleep 600
+`, { mode: 0o755 });
+}
+const alive = pid => { try { process.kill(pid, 0); return !/^\d+ \(.*\) Z/.test(fs.readFileSync('/proc/' + pid + '/stat', 'utf8')); } catch { return false; } };
+
+async function main() {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-stop-e2e-'));
+  const [home, bin, userData, project] = ['home', 'bin', 'user-data', '向量库选型'].map(n => { const d = path.join(work, n); fs.mkdirSync(d); return d; });
+  const pids = path.join(work, 'pids');
+  fakes(bin, pids);
+  fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
+  fs.writeFileSync(path.join(project, 'README.md'), '选型\n');
+  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ project, projects: [project], available: ['claude', 'codex'],
+    connected: { claude: true, codex: true }, roles: { plan: 'claude', write: 'claude', review: 'codex', ui: null }, pinnedRoles: [], handsOff: 'easy' }));
+  const shots = process.env.SUPER_AGENT_E2E_SHOTS || null;
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+  const running = () => (fs.existsSync(pids) ? fs.readFileSync(pids, 'utf8').trim().split('\n').map(Number) : []).filter(alive);
+  const launch = () => _electron.launch({ executablePath: require(path.join(DESKTOP, 'node_modules', 'electron')), args: ['--no-sandbox', ...(shots ? ['--force-device-scale-factor=2'] : []), DESKTOP], cwd: work,
+    env: { PATH: [bin, path.dirname(process.execPath), '/usr/local/bin', '/usr/bin', '/bin'].join(path.delimiter), HOME: home, SHELL: '/bin/sh', LANG: 'C.UTF-8',
+      NPM_CONFIG_OFFLINE: 'true', SUPER_AGENT_USER_DATA: userData, SUPER_AGENT_OFFLINE: '1', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '' } });
+  let app = await launch(), page;
+  try {
+    page = await app.firstWindow();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.setViewportSize({ width: 1180, height: 820 });
+    const until = async (what, fn, ms = 40000) => {
+      for (const end = Date.now() + ms; ;) { const got = await fn(); if (got) return got; assert.ok(Date.now() < end, what); await page.waitForTimeout(150); }
+    };
+    const shot = async name => { if (shots) { await page.waitForTimeout(1200); await page.screenshot({ path: path.join(shots, name + '.png') }); } };
+    const open = async () => { await page.locator('#projects-list').getByText('向量库选型', { exact: true }).click(); await page.waitForSelector('#input'); };
+    const floors = () => page.evaluate(async () => (await window.superAgent.listFloors()).floors);
+    const survey = async () => (await floors()).find(f => f.template === 'survey');
+    // typed in the box and sent, as the person does
+    const say = async text => { await page.fill('#input', text); await page.press('#input', 'Enter'); await until('sent: ' + text, async () => (await page.inputValue('#input')).replace(/^@\S+\s*/, '') === ''); };
+    const lastWords = async () => ((await survey()).chat || []).filter(m => m.role === 'floor').at(-1)?.text || '';
+
+    await open();
+    await page.evaluate(() => window.superAgent.sendCoordinator('/research 选哪个向量数据库'));
+    await until('the survey is being worked on', () => running().length);
+    const at = '@' + (await page.evaluate(() => window.superAgent.listFloors())).floors.filter(f => f.template === 'survey').map(f => f.level + 'F' + f.name)[0];
+    await shot('1-working');
+
+    // 1. 「停下」 on the floor: every program it had running is ended, and only then does it say so
+    await say(at + ' 停下');
+    await until('it says it stopped', async () => /^已停下：/.test(await lastWords()));
+    assert.deepEqual(running(), [], 'nothing of it is running any more');
+    assert.match((await survey()).steps.title, /（已暂停）$/);
+    assert.ok(!(await survey()).steps.steps.some(s => s.state === 'doing'));
+    await shot('2-stopped');
+
+    // 2. it does not start again by itself, not even after the app is closed and opened
+    await app.close();
+    app = await launch();
+    page = await app.firstWindow();
+    page.on('pageerror', e => errors.push(e.message));
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await open();
+    await page.waitForTimeout(6000);
+    assert.deepEqual(running(), []);
+    assert.match((await survey()).steps.title, /（已暂停）$/);
+
+    // 3. 「继续」 takes it up again; the project's 总管 stops it as well when no floor is named
+    await say(at + ' 继续');
+    await until('it is worked on again', () => running().length);
+    assert.match(await lastWords(), /^接着做：/);
+    assert.doesNotMatch((await survey()).steps.title, /已暂停/);
+    await page.evaluate(() => window.superAgent.sendCoordinator('我不是让你暂停了吗'));
+    assert.deepEqual(running(), []);
+
+    // 4. said in other words, the AI only answers that it stopped: the app stops it all the same
+    await say(at + ' 继续');
+    await until('it is worked on again', () => running().length);
+    await say(at + ' 资料先查到这里，剩下的停一停再说吧');
+    await until('it says it stopped', async () => /^已停下：/.test(await lastWords()));
+    assert.deepEqual(running(), []);
+    await say(at + ' 停了吗？');
+    await until('it tells what is so', async () => /现在没有活在跑/.test(await lastWords()));
+    await shot('3-asked');
+    assert.deepEqual(errors, []);
+    console.log('stop e2e ok');
+  } catch (error) {
+    if (shots && page) await page.screenshot({ path: path.join(shots, 'failed.png') }).catch(() => {});
+    throw error;
+  } finally {
+    await app.close().catch(() => {});
+    for (const pid of running()) process.kill(pid);
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+main().catch(error => { console.error(error); process.exit(1); });

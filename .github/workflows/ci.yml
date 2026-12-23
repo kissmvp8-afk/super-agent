@@ -107,6 +107,9 @@ jobs:
       - name: What breaks is mended by the app first, then drawn with one button (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/trouble-e2e.js
+      - name: Said to stop, the work really stops, and goes on when told (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/stop-e2e.js
       - name: Browser pane test (Linux; a local test site, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a npx electron --no-sandbox test/browser-pane-e2e.js
