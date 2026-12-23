@@ -1,107 +1,23 @@
-/* A floor's conversation (2026-11-29): its step checklist at the bottom of the conversation stream (floor-steps.js), what was said to the floor and its answers,
-   a 递单 answered in place; and the project page made calmer: one quiet top line, a slimmer building whose rows keep their
-   actions inside, the 总管's line only when no floor is picked. Colours, radii and motion come from tokens.css (the phone's
+/* A floor's conversation (2026-11-29): what was said to the floor and its answers, a 递单 answered in place, a swarm's lanes; and the
+   project page made calmer: one quiet top line, the 总管's line only when no floor is picked. Colours, radii and motion come from tokens.css (the phone's
    style.css has the same names); every value has a fallback so the phone can load this file as it is. */
 
-/* ---- the step checklist ---------------------------------------------------------------------------------------------- */
-.floor-steps-slot { flex-shrink: 0; }
-.floor-steps-slot:empty, .floor-steps-slot:has(> .fsteps[hidden]) { display: none; }
-.fsteps { margin: 8px 0 0; padding: 8px 14px 7px; border: 1px solid var(--line); border-radius: var(--r-l, 18px);
-  background: var(--panel); box-shadow: var(--rim, none), var(--shadow-1, none);
-  transition: opacity var(--motion-base, .24s) var(--ease-out, ease), transform var(--motion-base, .24s) var(--ease-out, ease); }
-#chat > .chat-scroll .fsteps { margin: 2px 0 0; }
-.fsteps[hidden] { display: none; }
-@starting-style { .fsteps { opacity: 0; transform: translateY(4px); } }
-.fsteps-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; padding: 0; margin: 0;
-  background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.fsteps-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs, 12px);
-  color: var(--muted); letter-spacing: .02em; }
-.fsteps-tune { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 45%, transparent);
-  border-radius: 999px; font-size: var(--fs-2xs, 11px); line-height: 1.5; color: var(--gold, var(--accent)); letter-spacing: .04em; vertical-align: 1px; }
-/* 只给这一步的 /model /effort（模块、章节、研究步骤），和标题上的小签同一种样子 */
-.fs-tune { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 45%, transparent);
-  border-radius: 999px; font-size: var(--fs-2xs, 11px); line-height: 1.5; color: var(--gold, var(--accent)); letter-spacing: .04em; vertical-align: 1px;
-  text-decoration: none; white-space: nowrap; }
-.fs-facts { display: block; margin-top: 1px; font-size: var(--fs-2xs, 11px); line-height: 1.5; color: var(--muted); text-decoration: none;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fsteps-floor { font-weight: 600; color: var(--ink-soft, var(--text)); letter-spacing: .04em; }
-.fsteps-count { flex: none; font-size: var(--fs-xs, 12px); color: var(--muted); font-variant-numeric: tabular-nums; }
-.fsteps-head:hover .fsteps-title { color: var(--ink-soft, var(--text)); }
-.fsteps-list { list-style: none; margin: 5px 0 0; padding: 0; display: grid; gap: 0; max-height: 200px; overflow-y: auto; }
-.fs-step { display: grid; grid-template-columns: 16px 1fr auto; gap: 10px; align-items: start; padding: 2px 0; font-size: var(--fs-s, 13px);
-  line-height: 1.5; color: var(--text); transition: color var(--motion-base, .24s) var(--ease, ease); }
-.fs-name { min-width: 0; overflow-wrap: anywhere; text-decoration: line-through transparent;
-  transition: text-decoration-color var(--motion-slow, .4s) var(--ease, ease), color var(--motion-base, .24s) var(--ease, ease); }
-.fs-mark { width: 16px; height: 16px; margin-top: 2px; overflow: visible; }
-.fs-mark * { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.fs-step.done { color: var(--muted); }
-.fs-step.done .fs-name { text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent); }
-.fs-step.done .fs-fill { fill: color-mix(in srgb, var(--muted) 55%, transparent); stroke: none; }
-.fs-step.done .fs-tick { stroke: var(--panel); stroke-width: 1.7; }
-.fs-step.doing .fs-track { stroke: color-mix(in srgb, var(--muted) 30%, transparent); }
-.fs-step.doing .fs-arc { stroke: var(--ink-soft, var(--text)); }
-.fs-step.doing .fs-mark { animation: fs-turn 1.1s linear infinite; transform-origin: 50% 50%; }
-.fs-step.todo { color: var(--ink-soft, var(--text)); }
-.fs-step.todo .fs-dash { stroke: color-mix(in srgb, var(--muted) 75%, transparent); stroke-dasharray: 2.2 2.6; }
-.fs-step.wait .fs-ring { stroke: var(--accent); }
-.fs-step.wait .fs-dot { fill: var(--accent); stroke: none; }
-.fs-step.stuck .fs-ring, .fs-step.stuck .fs-bang { stroke: var(--danger); }
-.fs-step.wait .fs-name, .fs-step.stuck .fs-name { font-weight: 500; }
-@keyframes fs-turn { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .fs-step.doing .fs-mark { animation: none; } .fsteps { transition: none; } }
-/* (2026-12-03) the plan in one sentence, how long each step took, steps the plan gained, a click to the request */
-.fsteps-lead { margin: 6px 0 2px; font-size: var(--fs-m, 14px); line-height: 1.55; color: var(--text); overflow-wrap: anywhere; }
-.fsteps-lead[hidden] { display: none; }
-.fsteps-go { margin-left: 8px; font-size: var(--fs-s, 13px); }
-.fsteps-go[hidden] { display: none; }
-.fsteps-changed { flex: none; margin-left: auto; padding: 0 8px; border-radius: var(--r-pill, 999px); font-size: var(--fs-2xs); line-height: 18px;
-  color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.fsteps-changed[hidden] { display: none; }
-.fsteps-changed:not([hidden]) + .fsteps-count { margin-left: 0; }
-.fs-time { align-self: center; font-size: var(--fs-xs, 12px); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.fs-time:empty { display: none; }
-.fs-step.wait .fs-time { color: var(--accent); }
-.fs-step.stuck .fs-time { color: var(--danger); }
-.fs-new { display: none; margin-left: 6px; padding: 0 6px; border-radius: var(--r-pill, 999px); font-size: var(--fs-2xs); line-height: 17px;
-  vertical-align: 1px; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); text-decoration: none; }
-.fs-step.fresh .fs-new { display: inline-block; }
-.fs-step.fresh:not(.done) .fs-text { animation: fs-arrive 1.2s var(--ease-out, ease) 1; }
-.fsteps-list:has(.can-jump) { margin-inline: -6px; padding-inline: 6px 2px; overflow-x: hidden; }
-.fs-step.can-jump { cursor: pointer; border-radius: var(--r-s); margin: 0 -6px; padding: 2px 6px;
-  transition: background-color var(--motion-fast, .15s) var(--ease, ease), color var(--motion-base, .24s) var(--ease, ease); }
-.fs-step.can-jump:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
-.fs-step.can-jump:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+/* a request brought into view (floor-steps.js jump) */
+/* the sub-step in hand and what it rests on, under a planning row (planning-progress.js) */
+.progress-detail { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: var(--fs-xs, 12px); line-height: 1.5; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
+.progress-substep { color: var(--ink-soft, var(--text)); font-weight: 500; }
+.progress-basis { color: var(--muted); }
 .fs-flash { animation: fs-flash 1.6s var(--ease-out, ease) 1; }
 @keyframes fs-flash { 0%, 35% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); } 100% { box-shadow: 0 0 0 3px transparent; } }
-@keyframes fs-arrive { from { color: var(--accent); } }
-@media (prefers-reduced-motion: reduce) { .fs-flash, .fs-step.fresh .fs-text { animation: none; } }
-/* folded: only the step it is on (a click on the title opens the rest again) */
-.fsteps.folded .fs-step:not(.now) { display: none; }
-.fsteps.folded .fsteps-list { margin-top: 4px; }
-.fsteps.folded .fsteps-swarm { display: none; }
+@media (prefers-reduced-motion: reduce) { .fs-flash { animation: none; } }
 
-/* ---- Swarm visualization inside FloorSteps (shared by desktop and mobile) & 现场 overview strip ------------------------ */
-.fsteps-swarm-pill { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: var(--r-pill);
-  font-size: var(--fs-2xs); line-height: 18px; font-weight: 550; white-space: nowrap; font-variant-numeric: tabular-nums;
-  border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 50%, var(--line));
-  color: var(--gold, var(--wait)); background: color-mix(in srgb, var(--gold, var(--wait)) 9%, var(--panel));
-  box-shadow: var(--rim, none), 0 1px 2px color-mix(in srgb, var(--text) 6%, transparent); }
-.fsteps-swarm-pill[hidden] { display: none; }
-.fsteps-swarm-pill.s-active { border-color: color-mix(in srgb, var(--accent) 45%, var(--gold, var(--wait)));
-  color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
-.fsteps-swarm-pill.s-done { border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
-  color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, var(--panel)); }
-.fsteps-swarm-pill.s-unsupported { border-style: dashed; border-color: var(--line); color: var(--muted); background: transparent; font-weight: 400; box-shadow: none; }
-
-.fsteps-swarm { margin: 6px 0 6px; padding: 8px 10px; border-radius: var(--r-s);
+/* ---- a running swarm's lanes, more or fewer (floor-steps.js swarmCard, at the top of the 步骤树) ------------------------ */
+.fsteps-swarm { padding: 6px 6px 6px 12px; border-radius: var(--r-s);
   border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 38%, var(--line));
   background: color-mix(in srgb, var(--gold, var(--wait)) 6%, var(--panel));
   box-shadow: var(--rim, none); }
-.fsteps-swarm[hidden] { display: none; }
 .fsteps-swarm.s-active { border-color: color-mix(in srgb, var(--accent) 34%, var(--gold, var(--wait)));
   background: color-mix(in srgb, var(--gold, var(--wait)) 8%, var(--panel)); }
-.fsteps-swarm.s-done { border-color: color-mix(in srgb, var(--ok) 32%, var(--line));
-  background: color-mix(in srgb, var(--ok) 5%, var(--panel)); }
 .fsteps-swarm.s-unsupported { border-style: dashed; border-color: var(--line); background: color-mix(in srgb, var(--soft) 55%, var(--panel)); box-shadow: none; }
 
 .fs-swarm-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 8px; }
@@ -111,21 +27,15 @@
 .fs-swarm-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--gold, var(--wait)); }
 .fsteps-swarm.s-active .fs-swarm-dot { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
   animation: fs-swarm-pulse 2s var(--ease-flow, ease-in-out) infinite; }
-.fsteps-swarm.s-done .fs-swarm-dot { background: var(--ok); }
 .fsteps-swarm.s-unsupported .fs-swarm-dot { background: transparent; border: 1.5px solid var(--muted); box-sizing: border-box; }
-.fs-swarm-stat { flex: none; font-size: var(--fs-2xs); font-weight: 550; color: var(--gold, var(--wait)); font-variant-numeric: tabular-nums;
-  padding: 0 7px; border-radius: var(--r-pill); border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 38%, transparent);
-  background: var(--panel); line-height: 18px; box-shadow: var(--rim, none); }
-.fsteps-swarm.s-active .fs-swarm-stat { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
-.fsteps-swarm.s-done .fs-swarm-stat { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
-.fsteps-swarm.s-unsupported .fs-swarm-stat { color: var(--muted); border-color: var(--line); }
 
 .fs-swarm-ctrl { display: inline-flex; align-items: center; gap: 1px; padding: 1px 2px; border-radius: var(--r-pill);
   border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 44%, var(--line)); background: var(--panel); }
-.fs-swarm-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px;
+.fs-swarm-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 24px; padding: 0 6px;
   border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ink-soft, var(--text)); font: inherit;
   font-size: var(--fs-2xs); line-height: 1; cursor: pointer;
-  transition: background-color var(--motion-fast, .18s) var(--ease, ease), color var(--motion-fast, .18s) var(--ease, ease); }
+  transition: background-color var(--motion-fast, .18s) var(--ease, ease), color var(--motion-fast, .18s) var(--ease, ease), scale var(--motion-press, .12s) var(--ease, ease); }
+.fs-swarm-btn:active:not(:disabled) { scale: .92; }
 .fs-swarm-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--gold, var(--wait)) 14%, transparent); color: var(--text); }
 .fs-swarm-btn:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 0; }
 .fs-swarm-btn:disabled { opacity: .38; cursor: default; }
@@ -135,7 +45,6 @@
 .fs-swarm-num { padding: 0 3px; font-size: var(--fs-2xs); font-weight: 550; color: var(--text); font-variant-numeric: tabular-nums;
   white-space: nowrap; }
 
-.fs-swarm-sub { margin: 4px 0 0; font-size: var(--fs-xs); line-height: 1.45; color: var(--ink-soft, var(--text)); overflow-wrap: anywhere; }
 .fs-swarm-cap { color: var(--muted); }
 .fs-swarm-adjs { display: grid; gap: 4px; margin-top: 6px; }
 .fs-swarm-adj { margin: 0; padding: 3px 8px; border-left: 2px solid var(--gold, var(--wait)); border-radius: 0 var(--r-xs) var(--r-xs) 0;
@@ -154,41 +63,6 @@
   background: color-mix(in srgb, var(--danger) 6%, var(--panel)); font-weight: 550; }
 .fs-cost-chip.k-runs { color: var(--muted); border-color: transparent; background: transparent; padding-inline: 2px; }
 
-.fs-lanes { list-style: none; margin: 7px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 5px; }
-.fs-lane { display: grid; gap: 3px; min-width: 0; padding: 6px 8px; border-radius: var(--r-xs);
-  border: 1px solid var(--line); background: var(--panel);
-  transition: border-color var(--motion-fast, .18s) var(--ease, ease), background-color var(--motion-fast, .18s) var(--ease, ease); }
-.fs-lane.st-doing { border-color: color-mix(in srgb, var(--gold, var(--wait)) 55%, var(--line));
-  background: color-mix(in srgb, var(--gold, var(--wait)) 10%, var(--panel)); }
-.fs-lane.st-done { border-color: color-mix(in srgb, var(--ok) 32%, var(--line)); background: color-mix(in srgb, var(--ok) 6%, var(--panel)); }
-.fs-lane.st-wait { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
-.fs-lane.st-stuck { border-color: color-mix(in srgb, var(--danger) 42%, var(--line)); background: color-mix(in srgb, var(--danger) 6%, var(--panel)); }
-.fs-lane.st-todo { border-style: dashed; background: transparent; opacity: .82; }
-.fs-lane-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
-.fs-lane.st-doing .fs-lane-dot { background: var(--accent); animation: fs-swarm-pulse 1.8s var(--ease-flow, ease-in-out) infinite; }
-.fs-lane.st-done .fs-lane-dot { background: var(--ok); }
-.fs-lane.st-wait .fs-lane-dot { background: var(--gold, var(--wait)); }
-.fs-lane.st-stuck .fs-lane-dot { background: var(--danger); }
-.fs-lane.st-todo .fs-lane-dot { background: transparent; border: 1.5px solid var(--muted); box-sizing: border-box; }
-
-.fs-lane-name { flex: 1 1 auto; min-width: 0; font-size: var(--fs-xs); font-weight: 550; color: var(--text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fs-lane.st-done .fs-lane-name { color: var(--muted); }
-.fs-lane-tag { flex: none; padding: 0 5px; border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 16px;
-  font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--gold, var(--wait));
-  border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 46%, var(--line));
-  background: color-mix(in srgb, var(--gold, var(--wait)) 6%, var(--panel)); }
-.fs-lane-detail { flex: 1 1 auto; min-width: 0; font-size: var(--fs-2xs); color: var(--muted);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fs-lane.st-doing .fs-lane-detail { color: var(--ink-soft, var(--text)); }
-.fs-lane.st-stuck .fs-lane-detail { color: var(--danger); }
-.fs-lane-mark { flex: none; padding: 0 4px; border-radius: var(--r-xs); font-size: var(--fs-2xs); line-height: 15px; white-space: nowrap;
-  color: var(--ink-soft, var(--text)); border: 1px solid color-mix(in srgb, var(--ink-soft, var(--text)) 22%, transparent);
-  background: color-mix(in srgb, var(--ink-soft, var(--text)) 5%, transparent); }
-.fs-lane-mark.is-up { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 34%, transparent);
-  background: color-mix(in srgb, var(--accent) 6%, transparent); }
-.fs-lane-mark.is-spread { color: var(--gold, var(--wait)); border-color: color-mix(in srgb, var(--gold, var(--wait)) 42%, transparent);
-  background: color-mix(in srgb, var(--gold, var(--wait)) 7%, transparent); }
 @keyframes fs-swarm-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.86); } }
 @keyframes fs-shimmer { 0% { background-position: 180% 0; } 100% { background-position: -80% 0; } }
 @media (prefers-reduced-motion: no-preference) {
@@ -197,13 +71,8 @@
     background-size: 220% 100%;
     animation: fs-shimmer calc(var(--motion-tide, 2.4s) * 2.2) var(--ease-flow, ease-in-out) infinite;
   }
-  .fs-lane.st-doing {
-    background-image: linear-gradient(105deg, transparent 32%, color-mix(in srgb, var(--panel) 58%, transparent) 50%, transparent 68%);
-    background-size: 220% 100%;
-    animation: fs-shimmer calc(var(--motion-tide, 2.4s) * 1.8) var(--ease-flow, ease-in-out) infinite;
-  }
 }
-@media (prefers-reduced-motion: reduce) { .fsteps-swarm.s-active .fs-swarm-dot, .fs-lane.st-doing .fs-lane-dot, .fsteps-swarm.s-active, .fs-lane.st-doing { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .fsteps-swarm.s-active .fs-swarm-dot, .fsteps-swarm.s-active { animation: none; } }
 /* decision buttons on a floor's conversation and in 待你处理 (the board's own, neighborhood.css, are inside its dialog) */
 .city-decide { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 0 10px; }
 .city-decide p { flex-basis: 100%; margin: 0; font-size: var(--fs-s); line-height: 1.55; color: var(--ink-soft, var(--text)); }
@@ -237,15 +106,8 @@
   overflow-x: auto; scrollbar-width: none; }
 .floor-nav::-webkit-scrollbar { display: none; }
 .floor-nav[hidden] { display: none; }
-.floor-nav-top { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: var(--fs-xs, 12px);
-  color: var(--ink-soft, var(--text)); white-space: nowrap; padding: 4px 11px; border-radius: var(--r-pill, 999px);
-  border: 1px solid var(--line); background: var(--panel); cursor: pointer;
-  transition: border-color var(--motion-fast, .15s) var(--ease, ease), background-color var(--motion-fast, .15s) var(--ease, ease), color var(--motion-fast, .15s) var(--ease, ease); }
-.floor-nav-top:hover { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); color: var(--accent); }
-.floor-nav-top[aria-expanded="true"] { border-color: var(--accent); color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 9%, var(--panel)); font-weight: 550; }
 
-/* the building, requests and the Project Assistant conversation scroll as one (2026-11-29) */
+/* requests and the Project Assistant conversation scroll as one (2026-11-29) */
 #chat > .chat-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
   overscroll-behavior: contain; scrollbar-gutter: stable; padding: 2px 2px 10px; }
 #chat > .chat-scroll > * { flex-shrink: 0; }
@@ -260,29 +122,3 @@
   transition: border-color var(--motion-fast, .15s) var(--ease, ease), color var(--motion-fast, .15s) var(--ease, ease), transform var(--motion-fast, .15s) var(--ease, ease); }
 .scroll-bottom:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-1px); }
 .scroll-bottom[hidden] { display: none; }
-
-/* 蜂群分工（swarm-team.js）：本层 › 协调者，然后一排小头像；各路格子前面也是同样的头像（执 / 检） */
-.fs-team { margin-top: 7px; padding: 6px 8px; border-radius: var(--r-xs); border: 1px solid color-mix(in srgb, var(--gold, var(--wait)) 30%, var(--line));
-  background: color-mix(in srgb, var(--gold, var(--wait)) 5%, var(--panel)); }
-.fs-team-lead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.fs-team-chain { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); min-width: 0; }
-.fs-team-chain b { font-weight: 600; color: var(--text); }
-.fs-team-floor { padding: 0 6px; border-radius: 999px; font-size: var(--fs-2xs); color: var(--muted); border: 1px solid var(--line); line-height: 18px; cursor: help; }
-.fs-team-arrow { color: var(--muted); }
-.fs-team-row { display: inline-flex; flex-wrap: wrap; gap: 3px; }
-.fs-team-doing { margin: 4px 0 0; font-size: var(--fs-2xs); line-height: 1.45; color: var(--ink-soft, var(--muted)); overflow-wrap: anywhere; }
-.fs-av { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; font-size: var(--fs-2xs); font-weight: 600; line-height: 1;
-  font-family: var(--font-serif, inherit); color: var(--panel); background: var(--muted); box-shadow: 0 0 0 1.5px var(--panel); }
-.fs-av.r-coordinator { background: var(--gold, var(--wait)); width: 20px; height: 20px; font-size: var(--fs-2xs); }
-.fs-av.r-worker { background: var(--accent); }
-.fs-av.r-checker { background: color-mix(in srgb, var(--ok) 80%, var(--text)); }
-.fs-av.st-todo { opacity: .45; }
-.fs-av.st-doing { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent); }
-.fs-av.st-stuck { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px color-mix(in srgb, var(--danger) 55%, transparent); }
-.fs-lane .fs-av { margin-top: 1px; }
-.fs-lane.st-todo .fs-av { opacity: .5; }
-.fs-lane.st-done .fs-av { opacity: .7; }
-/* 几个蜂群并列（一个方向一个，各有协调者） */
-.fsteps-swarms { display: grid; gap: 6px; margin: 6px 0; }
-.fsteps-swarms[hidden] { display: none; }
-.fsteps-swarms > .fsteps-swarm { margin: 0; }

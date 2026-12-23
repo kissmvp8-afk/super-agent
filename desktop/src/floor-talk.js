@@ -13,11 +13,39 @@ const { role } = require('./roles');
 
 const leadKind = template => (template === 'research' || template === 'survey' ? 'research' : 'plan');
 
-function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = null, folder = null, level = null }) {
+function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = null, folder = null, level = null, standing = '' }) {
   // (9th CartPole run) floors.floor() has no level, so the prompt read 「（ 楼）」: the caller passes it, and with none nothing is said
   const at = Number.isInteger(level ?? floor.level) ? '（' + (level ?? floor.level) + ' 楼）' : '';
   const rooms = (view?.rooms || []).slice(-12).map(r => '- [' + r.id + '] ' + r.text.slice(0, 120) + '：' + (r.need?.words || r.words || ''));
-  const steps = view?.steps ? (view.steps.title + '：' + view.steps.steps.map(s => s.name + '（' + ({ done: '已完成', doing: '在做', wait: '等用户', stuck: '卡住', todo: '未开始' }[s.state] || s.state) + '）').join('，')) : '';
+  const stateWord = st => ({ done: '已完成', doing: '在做', wait: '等用户', stuck: '卡住', todo: '未开始' }[st] || st);
+  const formatStep = s => {
+    const head = s.name + '（' + stateWord(s.state) + '）';
+    const active = ['doing', 'wait', 'stuck'].includes(s.state);
+    const extra = [];
+    if ((active || s.live?.basis) && s.live) {
+      if (s.live.step) extra.push('当前子步：' + s.live.step);
+      if (s.live.who) extra.push('负责：' + s.live.who);
+      if (s.live.action && s.live.action !== s.live.step) extra.push('实时动作：' + s.live.action);
+      if (s.live.basis) extra.push(s.live.basis);
+      if (Array.isArray(s.live.trail) && s.live.trail.length) {
+        const doneItems = s.live.trail.filter(t => t.state === 'done').map(t => t.label + (t.basis ? '（' + String(t.basis).slice(0, 60) + '）' : ''));
+        const todoItems = s.live.trail.filter(t => t.state === 'todo').map(t => t.label);
+        if (doneItems.length) extra.push('已完成子步：' + doneItems.join('；'));
+        if (todoItems.length) extra.push('待判子步：' + todoItems.join('、'));
+      }
+    }
+    if (active && Array.isArray(s.facts) && s.facts.length) {
+      const shown = s.facts.filter(f => !['当前子步', '判断依据', '查证依据'].includes(f.k)).slice(0, 3);
+      if (shown.length) extra.push(shown.map(f => f.k + '：' + (f.full || f.v)).join('；'));
+    }
+    return extra.length ? head + '［' + extra.join(' | ') + '］' : head;
+  };
+  const steps = view?.steps ? (view.steps.title + '：' + view.steps.steps.map(formatStep).join('，')) : '';
+  const liveStepsHint = floor.id
+    ? '用 :::steps 展示本层进度时，标题行请写成 `:::steps <标题> floor=' + floor.id
+      + (view?.steps?.request ? ' request=' + view.steps.request : '')
+      + '`，卡片会自动实时更新当前子步骤、AI 动作和判断依据。'
+    : '';
   const chat = roomLog && folder ? roomLog.recent(folder, { to: 'floor:' + floor.id, limit: 60 }).filter(m => !['ticket', 'joint'].includes(m.kind)) : floor.chat || [];
   const said = chat.slice(-10).map(m => (m.role === 'user' ? '用户：' : '你：') + m.text.slice(0, 400));
   const isOps = floor.template === 'ops';
@@ -32,19 +60,23 @@ function floorPrompt({ projectName, floor, view, open, userMessage, roomLog = nu
       '1. "answer"：问进度、问原因、聊思路，直接回答，不建任务。',
       '2. "route_existing"：是在补充或修改这一层还没做完的某条需求，给出 target_request_id（只能从下面「没做完的需求」里选）和 instruction。',
       '3. "create_request"：是这一层要做的一件新事，给出 request_text。',
+      '4. "stop"：用户要这一层停下、暂停、先别做。只有写了这个动作软件才会真的去停；说的是其中一条就给 target_request_id，否则写 null。没写这个动作，就不要说已经停了。',
+      '5. "resume"：用户要停着的活接着做，target_request_id 同上。',
     ]),
     '这一层的目标：' + (floor.goal || '（没写）'),
     floor.routine?.note ? '用户补充关注：' + floor.routine.note : '',
     latestReport ? '最近一次巡检简报：' + [latestReport.body, latestReport.note].filter(Boolean).join('\n').slice(0, 1200) : '',
     floor.handoff ? '下层交上来的结论：' + String(floor.handoff).slice(0, 1600) : '',
     steps ? '这一层现在的步骤：' + steps : '',
+    liveStepsHint,
     !isOps ? (rooms.length ? '这一层的需求：\n' + rooms.join('\n') : '这一层还没有需求。') : '',
     !isOps && open.length ? '没做完的需求：' + open.map(r => '[' + r.id + '] ' + String(r.text).split('\n')[0].slice(0, 80)).join('；') : '',
+    standing,
     said.length ? '最近在这一层说过的话：\n' + said.join('\n') : '',
     `用户刚刚对这一层说：\n<<<用户输入\n${String(userMessage || '').trim()}\n用户输入>>>`,
     // 先说话、后给动作（reply-draft.js）：和总管一样，这一层也是一边写一边显示
     replyDraft.replyFormat(COORD_START, 'JSON 里不要再写 reply'),
-    JSON.stringify({ action: isOps ? 'answer' : 'answer | route_existing | create_request', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan' }),
+    JSON.stringify({ action: isOps ? 'answer' : 'answer | route_existing | create_request | stop | resume', target_request_id: null, instruction: null, request_text: null, mode: 'fast | plan' }),
     COORD_END,
   ].filter(Boolean).join('\n\n');
 }
@@ -70,7 +102,8 @@ function plainStatus(view) {
   if (!s) return '这一层还没开工。想做什么直接说，我记成这一层的新需求。';
   const now = s.steps.find(x => x.state !== 'done');
   const done = s.steps.filter(x => x.state === 'done').length;
-  return s.title + '：' + (now ? '现在在「' + now.name + '」' + (now.state === 'wait' ? '，等你处理' : now.state === 'stuck' ? '，卡住了，需要你看一下' : '') : '全部做完了')
+  const livePart = now?.live ? [now.live.step ? '当前子步：' + now.live.step : '', now.live.basis || ''].filter(Boolean).join('；') : '';
+  return s.title + '：' + (now ? '现在在「' + now.name + '」' + (now.state === 'wait' ? '，等你处理' : now.state === 'stuck' ? '，卡住了，需要你看一下' : '') + (livePart ? '（' + livePart + '）' : '') : '全部做完了')
     + '（' + done + ' / ' + s.steps.length + '）。';
 }
 

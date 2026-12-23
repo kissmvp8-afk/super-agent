@@ -14,12 +14,15 @@
   const MAX = 12000;
   const cells = line => line.split('|').map(s => s.trim());
 
-  // "刹车距离 unit=米 goal=0.5" → { title, attrs }
+  // "刹车距离 unit=米 goal=0.5" / "调研进度 @f1" → { title, attrs }
   function head(rest) {
     const title = [], attrs = {};
     for (const word of rest.trim().split(/\s+/)) {
       const m = /^([a-z]+)=(.*)$/.exec(word);
-      if (m) attrs[m[1]] = m[2]; else if (word) title.push(word);
+      if (m) { attrs[m[1]] = m[2]; continue; }
+      const at = /^@\[?([^\s\]]+)\]?$/.exec(word);
+      if (at) { if (!attrs.floor) attrs.floor = at[1]; continue; }
+      if (word) title.push(word);
     }
     return { title: title.join(' '), attrs };
   }

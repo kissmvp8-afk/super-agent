@@ -478,7 +478,7 @@ test('main.js, preload.js, and renderer/app.js wire in-place /swarm, swarmOff re
   assert.match(mainSrc, /setSwarm:\s*\(folder,\s*request,\s*n\)\s*=>\s*setRequestSwarm\(/, 'passes setSwarm to phoneActions');
   assert.match(mainSrc, /liveQuota\.readFresh\(id,\s*30000\)/, 'refreshes quota with readFresh');
   assert.match(preloadSrc, /setSwarm:\s*\(request,\s*n\)\s*=>\s*ipcRenderer\.invoke\('swarm:set'/, 'preload exposes setSwarm');
-  assert.match(appSrc, /addEventListener\('floor-steps:swarm-set'/, 'renderer/app.js handles floor-steps:swarm-set');
+  assert.match(appSrc, /onSwarm: setSwarmCount/, 'the 步骤树 changes a swarm through renderer/app.js');
   assert.match(appSrc, /api\.setSwarm\(request,\s*n\)/, 'renderer/app.js calls api.setSwarm');
 });
 

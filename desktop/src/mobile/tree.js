@@ -153,9 +153,13 @@
         return box;
       }
       box.append(el('span', 'tw-name', s.name));
+      const liveStep = s.live?.step || s.progressLabel || '';
+      const liveBasis = s.live?.basis || '';
       if (s.state === 'stuck') box.append(el('span', 'tw-lamp is-stuck', '卡住了'));
-      else if (s.run) box.append(el('span', 'tw-who', [s.run.ai, s.run.model].filter(Boolean).join(' · ')));
-      else if (s.progressLabel) box.append(el('span', 'tw-who', s.progressLabel));
+      if (liveStep) box.append(el('span', 'tw-who', liveStep));
+      if (liveBasis && liveBasis !== liveStep) box.append(el('span', 'tw-who', liveBasis));
+      if (s.state !== 'stuck' && s.run) box.append(el('span', 'tw-who', [s.run.ai, s.run.model].filter(Boolean).join(' · ')));
+      else if (s.state !== 'stuck' && !s.run && s.live?.who) box.append(el('span', 'tw-who', s.live.who));
       const more = live.length - 1;
       if (more > 0) box.append(el('span', 'tw-who', '另有 ' + more + ' 路同时在做'));
       return box;

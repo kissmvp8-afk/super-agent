@@ -31,7 +31,7 @@
     return { v: Math.min(1, Math.abs(value) / top), t: target == null ? null : Math.min(1, Math.abs(target) / top) };
   }
 
-  // The heading over a floor's swarm lanes. (11th CartPole run) a finished floor read 「0 / 3 路在跑」; it says 「蜂群完成」, as 现场 does.
+  // The heading over a floor's swarm lanes. (11th CartPole run) a finished floor read 「0 / 3 路在跑」; it says 「蜂群完成」.
   function swarmHeading(st) {
     const [on, cap] = st.swarmRun || [0, 0];
     if (st.swarmDone && !st.swarmLive) return '⬢ 蜂群完成' + (st.swarmScope ? ' · ' + st.swarmScope : '');
@@ -209,19 +209,55 @@
     return window.TroubleFigure.card({ t, small: true, onGo: can ? () => mend(t) : null,
       heal: t.mending ? { words: 'AI 正在诊断和修复', only: true } : t.running ? { words: '正在再试', only: true } : t.at ? { words: '软件会自动再试' } : null });
   }
+  function liveView(st) {
+    const lv = st && st.live && typeof st.live === 'object' ? st.live : null;
+    if (!lv) return null;
+    const stepText = typeof lv.step === 'string' ? lv.step.trim() : '';
+    const basisText = typeof lv.basis === 'string' ? lv.basis.trim() : '';
+    const actionText = typeof lv.action === 'string' && lv.action.trim() && lv.action.trim() !== stepText ? lv.action.trim() : '';
+    const whoText = typeof lv.who === 'string' ? lv.who.trim() : '';
+    const trail = Array.isArray(lv.trail) ? lv.trail.filter(x => x && x.label) : [];
+    if (!stepText && !basisText && !actionText && !trail.length) return null;
+    const box = el('div', 'wbd-live' + (st.state === 'done' ? ' is-done' : ''));
+    if (stepText || whoText || actionText) {
+      const head = el('div', 'wbd-live-head');
+      if (stepText) head.append(el('b', 'wbd-live-step', stepText));
+      if (whoText) head.append(el('span', 'wbd-live-who', whoText));
+      if (actionText) head.append(el('span', 'wbd-live-action', actionText));
+      box.append(head);
+    }
+    if (basisText) box.append(el('p', 'wbd-live-basis', basisText));
+    if (trail.length) {
+      const list = el('div', 'wbd-live-trail');
+      for (const item of trail) {
+        const s = ['done', 'doing', 'todo'].includes(item.state) ? item.state : 'todo';
+        const row = el('div', 'wbd-live-sub s-' + s);
+        const body = el('div', 'wbd-live-sub-body');
+        body.append(el('span', 'wbd-live-sub-label', item.label + (item.who ? ' · ' + item.who : '')));
+        if (item.basis) body.append(el('span', 'wbd-live-sub-basis', item.basis));
+        row.append(el('i', 'wbd-live-dot'), body);
+        list.append(row);
+      }
+      box.append(list);
+    }
+    return section(st.state === 'done' ? '判断过程与依据' : '正在做什么 · 判断依据', box);
+  }
   function stepView(n, ctx) {
     const st = n.step, out = [];
+    const liveSec = liveView(st);
     const meta = el('div', 'wbd-meta');
     if (st.who) meta.append(who(st.who));
-    if (st.state === 'doing' && st.progressLabel) meta.append(el('span', 'wbd-now', st.progressLabel));
+    if (st.state === 'doing' && st.progressLabel && !liveSec) meta.append(el('span', 'wbd-now', st.progressLabel));
     if (n.lane) meta.append(el('span', 'wbd-lanepill' + (n.state === 'doing' && n.floor.steps.swarmLive ? ' live' : ''), '⬢ 蜂群' + (n.floor.steps.swarmScope ? ' · ' + n.floor.steps.swarmScope : '')));
     if (ctx.when) meta.append(el('span', 'wbd-when', ctx.when));
     if (meta.childElementCount) out.push(meta);
+    if (liveSec) out.push(liveSec);
     if (st.trouble && window.TroubleFigure) out.push(troubleView(st.trouble));
+    const LIVE_FACT_KEYS = new Set(['当前子步', '判断依据', '查证依据']);
     // the other lanes' settings of this floor, for 参数 against them
     const siblings = (n.floor.steps.steps || []).filter(s => s !== st && s.lane && n.lane).map(s => (s.facts || []).find(f => f.data?.kind === 'pairs')?.data.items).filter(Boolean);
-    for (const f of (st.facts || []).filter(f => f && f.v)) out.push(factView(f, n, siblings));
-    if (!st.facts || !st.facts.length) out.push(el('p', 'wbd-empty', st.state === 'todo' ? '还没开始，开始后这里会写出它具体在做什么。' : '这一步没有更多记录。'));
+    for (const f of (st.facts || []).filter(f => f && f.v && (!liveSec || !LIVE_FACT_KEYS.has(f.k)))) out.push(factView(f, n, siblings));
+    if (!liveSec && (!st.facts || !st.facts.length)) out.push(el('p', 'wbd-empty', st.state === 'todo' ? '还没开始，开始后这里会写出它具体在做什么。' : '这一步没有更多记录。'));
     if (st.tag) out.push(section('只给这一步', el('span', 'wbd-tag', st.tag)));
     return out;
   }

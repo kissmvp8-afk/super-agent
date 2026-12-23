@@ -1347,6 +1347,63 @@ class Research extends FloorRuns {
     }
   }
 
+  // A training is on a machine for this request, or for one of the branches it is trying.
+  training(request) {
+    const live = state => {
+      const r = state?.rounds?.at(-1);
+      return r?.step === 'run' && Boolean((r.run?.job && !r.run.job.ended) ||
+        (Array.isArray(r.run?.batch) && r.run.batch.some(it => it.job && !it.job.ended && !it.data && !it.failed)));
+    };
+    const state = this.peek(request), r = state?.rounds?.at(-1);
+    return live(state) || (r?.step === 'fork' && (r.fork?.children || []).some(c => !c.done && !c.failed && live(this.peek(c.id))));
+  }
+
+  // Held by the person (held-work.js): only a training they have not said to stop still runs to its end, then this rests too.
+  resting(request) {
+    return super.resting(this._branchOf(request) || request) && !this.training(request);
+  }
+  _rested(request) {
+    const state = this.get(request);
+    if (state && ['running', 'idle'].includes(state.status) && !state.ask) { state.status = 'stopped'; this.save(state); }
+  }
+
+  // 「停下」 while a training runs: everything else of this request stops now, the training goes on until the person says.
+  stopAround(request) {
+    const r = this.peek(request)?.rounds?.at(-1);
+    if (r?.step !== 'fork') return;
+    for (const c of r.fork.children) if (this.running(c.id) && !this.training(c.id)) this.stop(c.id);
+  }
+
+  // A stop that could not reach the machine leaves the training on it: called off again, false while it still cannot be.
+  async dropTraining(request) {
+    if (this.running(request)) return false;
+    const state = this.get(request), r = state?.rounds?.at(-1);
+    if (r?.step === 'fork') {
+      let gone = true;
+      for (const c of r.fork.children) if (this.training(c.id) && !await this.dropTraining(c.id)) gone = false;
+      return gone;
+    }
+    if (r?.step !== 'run') return true;
+    const jobs = [...(r.run?.job ? [r.run] : []), ...(Array.isArray(r.run?.batch) ? r.run.batch.filter(it => it.job && !it.job.ended) : [])];
+    for (const it of jobs) {
+      const machine = it.config || this.machineStore.get(state.machine);
+      try { await this.machines.cancel(machine, it.job); } catch { return false; }
+      it.job = null;
+      this.save(state);
+    }
+    return true;
+  }
+
+  // The person said to go on: a branch stopped with its main line did not fail, so its restarts start over.
+  goOn(request) {
+    const state = this.get(request), r = state?.rounds?.at(-1);
+    if (r?.step === 'fork' && !this.running(request)) {
+      for (const c of r.fork.children) delete c.restarts;
+      this.save(state);
+    }
+    return this.start(request);
+  }
+
   async pause(request) {
     await super.pause(request);
     await this.publications.wait(request);
@@ -1442,6 +1499,7 @@ class Research extends FloorRuns {
       if(completed?.publishingOffice && !direction.rejected(completed)){await this.manager?.roundDecided?.(state,completed,best(state)?.n);delete completed.publishingOffice;this.save(state);}
       if(this.manager?.receiveOffice?.(state))this.save(state);
       if(this.manager?.waitingTickets?.(state.folder,state.request))return;
+      if (this.resting(request)) { this._rested(request); return; }
       const activeRun = state.rounds.at(-1)?.run;
       const machine = activeRun?.job && !activeRun.job.ended && activeRun.config ? activeRun.config : state.machine ? this.machineStore.get(state.machine) : null;
       if (state.pivot?.status === 'judging' && !this.judging?.has(request)) {
@@ -1491,7 +1549,7 @@ class Research extends FloorRuns {
           if(state.evidenceReview?.step === action.step) delete state.evidenceReview;
         }
       } catch (error) {
-        if (signal.aborted) { const fresh = this.get(request) || state; fresh.status = 'stopped'; this.save(fresh); return; }
+        if (signal.aborted || error.resting) { const fresh = this.get(request) || state; fresh.status = 'stopped'; this.save(fresh); return; }
         if (error instanceof AwaitingLiterature) {
           state.status = 'waiting'; this.save(state);
           if (this.manager.waitingTickets(state.folder, request)) return;
@@ -2541,7 +2599,7 @@ class Research extends FloorRuns {
         signal.throwIfAborted();
         const now = this.get(state.request)?.rounds.at(-1);
         if (now?.n !== r.n || now.step !== 'fork') { await this._dropFork(kids); return; }   // the main line moved on: its branches go
-        let pending = 0;
+        let pending = 0, resting = false;
         // /swarm N: at most N branches going at once over the whole tree, the rest wait their turn (训练还要排训练机的槽位)
         const lanes = Math.max(1, this._swarm(state, 'forks') || kids.length);
         let going = kids.filter(c => !c.done && !c.failed && this.running(c.id)).length;
@@ -2554,6 +2612,7 @@ class Research extends FloorRuns {
           if (!s) c.failed = '分支记录不见了';
           else if (last && last.n === r.n && last.step === 'decided') c.done = true;
           else if (this.running(c.id)) pending++;
+          else if (super.resting(state.request) && !this.training(c.id)) resting = true;
           else if (s.status === 'waiting') c.failed = s.ask?.words || '分支等待外部条件，无法自动继续';
           else if (going >= lanes) { c.queued = true; pending++; }
           else if (!c.started) { c.started = true; delete c.queued; this.start(c.id); going++; pending++; }
@@ -2561,6 +2620,7 @@ class Research extends FloorRuns {
           else { c.restarts = (c.restarts || 0) + 1; delete c.queued; this.start(c.id); going++; pending++; }
         }
         this.save(state);
+        if (!pending && resting) throw Object.assign(new ResearchError('已停下'), { resting: true });
         if (!pending) break;
         await pause(this.pollMs, signal);
       }

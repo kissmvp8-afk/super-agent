@@ -292,21 +292,169 @@ function deepLine(d) {
 
 // 领域现状 (documents.js fieldFirst): reading the newest papers, then whether the direction is worth doing.
 const VERDICT = { worth: '值得做', pivot: '建议换个角度', drop: '不值得做' };
+const FIELD_DIMS = { novelty: '新颖性', significance: '重要性', feasibility: '可行性', scoop: '被抢先风险' };
+function fieldScoresText(val) {
+  if (!val || typeof val !== 'object') return '';
+  return Object.entries(FIELD_DIMS)
+    .filter(([k]) => Number.isFinite(val[k]?.score))
+    .map(([k, label]) => label + ' ' + val[k].score + '分')
+    .join(' / ');
+}
+function normalizeFieldLive(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const step = clip(raw.step || '', 80);
+  const basis = clip(raw.basis || '', 360);
+  if (!step && !basis) return null;
+  const trail = Array.isArray(raw.trail)
+    ? raw.trail.slice(0, 10).filter(t => t && t.label).map(t => ({
+        id: clip(t.id || '', 32),
+        label: clip(t.label, 60),
+        state: ['done', 'doing', 'todo'].includes(t.state) ? t.state : 'todo',
+        ...(t.basis ? { basis: clip(t.basis, 240) } : {}),
+        ...(t.who ? { who: clip(t.who, 40) } : {}),
+      }))
+    : [];
+  return {
+    step,
+    basis,
+    ...(raw.action ? { action: clip(raw.action, 80) } : {}),
+    ...(raw.who ? { who: clip(raw.who, 40) } : {}),
+    ...(Number.isFinite(raw.updatedAt) ? { updatedAt: raw.updatedAt } : {}),
+    ...(trail.length ? { trail } : {}),
+  };
+}
+function fieldDoneSummary(f) {
+  const readN = f.read ?? f.papers ?? 0;
+  const ftN = f.fulltext || 0;
+  const repoN = Array.isArray(f.repos) ? f.repos.length : 0;
+  const leadScores = fieldScoresText(f.value);
+  const criticScores = fieldScoresText(f.criticValue || f.critic?.value);
+  const basisParts = ['已读 ' + readN + ' 篇论文' + (ftN ? '（全文 ' + ftN + ' 篇）' : '')];
+  if (repoN) basisParts.push('开源/平台线索 ' + repoN + ' 条');
+  if (leadScores) basisParts.push('主评：' + leadScores);
+  if (criticScores) basisParts.push('点评：' + criticScores);
+  if (f.critic) basisParts.push((f.critic.by ? aiName(f.critic.by) : '独立点评') + (f.critic.agree === true ? '同意' : f.critic.agree === false ? '有异议' : '未明确表态'));
+  const colRows = Array.isArray(f.collision?.rows) ? f.collision.rows : [];
+  if (colRows.length) {
+    const same = colRows.filter(r => r.relation === 'same').length;
+    const ov = colRows.filter(r => r.relation === 'overlap').length;
+    basisParts.push('撞车检查：' + (same ? same + ' 篇已做过' : '无已做过') + (ov ? '、' + ov + ' 篇部分重叠' : ''));
+  }
+  if (f.valueGate) basisParts.push(f.valueGate.pass ? '价值关口通过' : '关口拦截：' + (f.valueGate.reasons || []).slice(0, 2).join('；'));
+  else if (f.reason) basisParts.push(clip(f.reason, 120));
+
+  const trail = [];
+  if (Array.isArray(f.trend) && f.trend.length) {
+    const tSum = f.trend.map(t => {
+      const last = t.years?.at(-1);
+      return '「' + t.query + '」' + (last ? last.year + ' 年 ' + last.count + ' 篇' : '')
+        + (t.growth == null ? '' : '（' + (t.growth >= 0 ? '+' : '') + t.growth + '%）');
+    }).join('；');
+    trail.push({ id: 'trend', label: '查方向近年发文趋势', state: 'done', basis: clip(tSum, 240) });
+  }
+  trail.push({
+    id: 'assess',
+    label: '主判断与四维价值评估',
+    state: 'done',
+    basis: clip((VERDICT[f.verdict] || '已判断') + (leadScores ? '（' + leadScores + '）' : '') + (f.reason ? '：' + f.reason : ''), 240),
+    ...(f.by ? { who: aiName(f.by) } : {}),
+  });
+  if (f.critic) {
+    trail.push({
+      id: 'critic',
+      label: '独立点评唱反调与复核',
+      state: 'done',
+      basis: clip((f.critic.agree === true ? '同意' : f.critic.agree === false ? '有异议' : '未明确表态')
+        + (criticScores ? '（' + criticScores + '）' : '') + (f.critic.note ? '：' + f.critic.note : ''), 240),
+      ...(f.critic.by ? { who: aiName(f.critic.by) } : {}),
+    });
+  }
+  if (f.collision) {
+    const same = colRows.filter(r => r.relation === 'same').length;
+    const ov = colRows.filter(r => r.relation === 'overlap').length;
+    const cText = colRows.length
+      ? '比对 ' + colRows.length + ' 篇候选：' + (same ? same + ' 篇已做过' : '无已做过') + (ov ? '，' + ov + ' 篇部分重叠' : '')
+      : f.collision.error ? '未完成：' + f.collision.error : '未命中相近候选';
+    trail.push({ id: 'collision', label: '不限年份撞车检查', state: 'done', basis: clip(cText, 240), ...(f.collision.by ? { who: aiName(f.collision.by) } : {}) });
+  }
+  if (f.valueGate) {
+    trail.push({
+      id: 'gate',
+      label: '汇总选题价值关口',
+      state: 'done',
+      basis: clip(f.valueGate.pass ? '价值关口通过' : (f.valueGate.reasons || []).slice(0, 3).join('；'), 240),
+    });
+  }
+
+  const stepLabel = f.status === 'asked'
+    ? (f.thin ? '证据不足，等你决定' : '判断完成，等你决定')
+    : f.status === 'stopped'
+      ? '已决定先不做'
+      : '判断完成 · ' + (f.answer === 'go' ? '继续推进' : VERDICT[f.verdict] || '已判断');
+  const live = {
+    step: stepLabel,
+    basis: clip('依据：' + basisParts.join('；'), 360),
+    ...(f.by ? { who: aiName(f.by) } : {}),
+    ...(Number.isFinite(f.at) ? { updatedAt: f.at } : {}),
+    ...(trail.length ? { trail } : {}),
+  };
+  const facts = [
+    fact('结论', (VERDICT[f.verdict] || '') + (f.reason ? '：' + f.reason : '')),
+    fact('四维评分', [leadScores ? '主评 ' + leadScores : '', criticScores ? '点评 ' + criticScores : ''].filter(Boolean).join(' ｜ ')),
+    f.critic ? fact('独立点评', (f.critic.by ? aiName(f.critic.by) + '：' : '') + (f.critic.agree === true ? '同意' : f.critic.agree === false ? '有异议' : '未表态') + (f.critic.note ? '，' + f.critic.note : '')) : null,
+    colRows.length ? fact('撞车检查', '比对 ' + colRows.length + ' 篇：' + (colRows.filter(r => r.relation === 'same').length ? colRows.filter(r => r.relation === 'same').length + ' 篇已做过' : '无已做过')
+      + (colRows.filter(r => r.relation === 'overlap').length ? '，' + colRows.filter(r => r.relation === 'overlap').length + ' 篇部分重叠' : '')) : null,
+    f.valueGate && !f.valueGate.pass ? fact('价值关口', (f.valueGate.reasons || []).join('；'), listOf(f.valueGate.reasons, true)) : null,
+  ].filter(Boolean).slice(0, 4);
+  const who = f.by ? aiName(f.by) + (f.critic?.by ? ' 评 · ' + aiName(f.critic.by) + ' 复核' : '') : '';
+  return { live, facts, who };
+}
 function fieldLines(d) {
   const f = d?.field;
-  if (!f || f.followup) return [];
+  if (!f || f.followup === true) return [];
   if (f.offline) return [line('读最新论文 · 离线模式，没法查论文库', 'done')];
   const searching = Object.entries(f.ai || {}).filter(([, state]) => state === 'start').map(([name]) => name.replace(/（.*$|联网搜索$/, '').trim());
   const reading = f.stage === 'read' && f.total ? '读最新论文 · 已读 ' + (f.read || 0) + ' / ' + f.total + ' 篇'
     : '读最新论文 · 在几个论文库里找' + (searching.length ? '，' + searching.join('、') + ' 在联网搜' : '');
-  if (f.status === 'running') return f.stage === 'judge'
-    ? [line('读最新论文 · 实际读了 ' + (f.read ?? f.total ?? 0) + ' 篇', 'done'), line('判断值不值得做', 'doing')]
-    : [line(reading, 'doing'), line('判断值不值得做', 'todo')];
+  if (f.status === 'running') {
+    const judging = f.stage === 'judge' || f.stage === 'collision' || Boolean(f.followupPhase);
+    const savedLive = normalizeFieldLive(f.live);
+    if (judging) {
+      const readLine = line('读最新论文 · 实际读了 ' + (f.read ?? f.total ?? 0) + ' 篇', 'done');
+      const judgeLine = line('判断值不值得做', 'doing');
+      const live = savedLive || (f.stage === 'collision'
+        ? { step: '不限年份撞车检查', basis: '依据：按拟新增贡献不限年份检索并逐篇比对是否已做过' }
+        : { step: '主判断与四维价值评估', basis: '依据：已读 ' + (f.read ?? f.total ?? 0) + ' 篇论文，按新颖性/重要性/可行性/被抢先风险与独立点评评估' });
+      judgeLine.live = live;
+      judgeLine.progressLabel = clip(live.step || '判断值不值得做', 48);
+      if (live.who) judgeLine.who = live.who;
+      const jFacts = [fact('当前子步', live.step), fact('判断依据', live.basis)].filter(Boolean);
+      if (jFacts.length) judgeLine.facts = jFacts;
+      return [readLine, judgeLine];
+    }
+    const readLine = line(reading, 'doing');
+    const live = savedLive || (f.stage === 'read'
+      ? { step: '精读文献与核对实测', basis: '依据：已读 ' + (f.read || 0) + (f.total ? ' / ' + f.total : '') + ' 篇，对照原文提取方法、数值与条件' }
+      : { step: '并行检索论文库、平台与联网来源', basis: '依据：按查证路线在学术论文库、开源平台' + (searching.length ? '与 ' + searching.join('、') + ' 联网搜索' : '') + '并行检索' });
+    readLine.live = live;
+    readLine.progressLabel = clip(live.step || (f.stage === 'read' ? '精读文献' : '检索论文'), 48);
+    if (live.who) readLine.who = live.who;
+    const rFacts = [fact('当前子步', live.step), fact('查证依据', live.basis)].filter(Boolean);
+    if (rFacts.length) readLine.facts = rFacts;
+    return [readLine, line('判断值不值得做', 'todo')];
+  }
   if (f.status === 'failed') return [line('读最新论文', 'stuck'), line('判断值不值得做', 'todo')];
   const read = line('读最新论文 · 读了 ' + (f.read ?? f.papers ?? 0) + ' 篇（全文 ' + (f.fulltext || 0) + ' 篇）', 'done');
-  if (f.status === 'asked') return [read, line('判断值不值得做 · ' + (f.thin ? '没读到论文，证据不足' : VERDICT[f.verdict] || '') + '，等你决定', 'wait')];
-  if (f.status === 'stopped') return [read, line('判断值不值得做 · 你决定先不做', 'done')];
-  return [read, line('判断值不值得做 · ' + (f.answer === 'go' ? '你决定继续' : VERDICT[f.verdict] || '已判断'), 'done')];
+  const judge = f.status === 'asked'
+    ? line('判断值不值得做 · ' + (f.thin ? '没读到论文，证据不足' : VERDICT[f.verdict] || '') + '，等你决定', 'wait')
+    : f.status === 'stopped'
+      ? line('判断值不值得做 · 你决定先不做', 'done')
+      : line('判断值不值得做 · ' + (f.answer === 'go' ? '你决定继续' : VERDICT[f.verdict] || '已判断'), 'done');
+  const doneInfo = fieldDoneSummary(f);
+  judge.live = doneInfo.live;
+  if (doneInfo.who) judge.who = doneInfo.who;
+  if (doneInfo.facts.length) judge.facts = doneInfo.facts;
+  return [read, judge];
 }
 
 function document(template, d, running) {
@@ -619,6 +767,615 @@ function annotate(template, steps, room) {
   return parts.slice(0, 40);
 }
 
+const LIVE_PRIVATE_RE = /(?<![A-Za-z0-9_./-])\/(?!\/)(?:[A-Za-z0-9_.-]+\/)+[^\s"'`)）]*|~\/[^\s"'`)）]+|[A-Za-z]:\\[^\s"'`]+|\\\\[^\s"'`]+|\S+@\S+\.\S+|-----BEGIN|```|\b(?:api[_-]?key|token|secret|password)\s*[:=]/i;
+const LIVE_REL_PATH_RE = /(?<![:/A-Za-z0-9_.-])(?:\.{1,2}\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z][A-Za-z0-9]{0,7}\b/;
+const LIVE_CMD_RE = /\b(?:python3?|bash|sh|torchrun|accelerate|deepspeed|sbatch|ssh|scp|rsync|cuda_visible_devices)\b/i;
+
+function safeSnippet(raw, max, forbid = [], { strictResearch = false } = {}) {
+  const s = clip(raw ?? '', max);
+  if (!s || LIVE_PRIVATE_RE.test(s)) return '';
+  if (strictResearch && (LIVE_REL_PATH_RE.test(s) || LIVE_CMD_RE.test(s))) return '';
+  for (const bad of forbid) {
+    const token = String(bad || '').trim();
+    if (token.length >= 2 && s.includes(token)) return '';
+  }
+  return s;
+}
+
+function surveyEvidenceParts(d) {
+  const f = d?.field;
+  const parts = [];
+  const readN = f ? (f.read ?? f.papers ?? 0) : 0;
+  const ftN = f?.fulltext || 0;
+  if (readN > 0) parts.push('已读 ' + readN + ' 篇论文' + (ftN ? '（全文 ' + ftN + ' 篇）' : ''));
+  if (f?.verdict) parts.push('方向判断「' + (VERDICT[f.verdict] || f.verdict) + '」');
+  else if (f?.answer === 'go') parts.push('方向已确认继续');
+  if (d?.deep?.status === 'done') parts.push(d.deep.by === 'gemini-member' ? '已纳入 Gemini 会员研究报告' : '已纳入深度研究报告');
+  const repoN = Array.isArray(f?.repos) ? f.repos.length : 0;
+  if (repoN > 0) parts.push('开源/平台线索 ' + repoN + ' 条');
+  const leadScores = fieldScoresText(f?.value);
+  if (leadScores) parts.push('四维评分（' + leadScores + '）');
+  if (Array.isArray(d?.userNotes) && d.userNotes.length) parts.push('用户补充资料 ' + d.userNotes.length + ' 份');
+  if (Array.isArray(d?.surveySearchHistory) && d.surveySearchHistory.length) parts.push('已补查对照文献 ' + d.surveySearchHistory.length + ' 次');
+  return parts;
+}
+
+function surveyDraftLive(d, state) {
+  const ev = surveyEvidenceParts(d);
+  if (state === 'done') {
+    const dr = d?.draft;
+    if (!dr || (!Array.isArray(dr.options) && !dr.chosen && !Array.isArray(dr.sources))) return null;
+    const summary = [];
+    if (Array.isArray(dr.options) && dr.options.length) summary.push('对比 ' + dr.options.length + ' 个候选方案');
+    const chosen = safeSnippet(dr.chosen, 36);
+    if (chosen) summary.push('推荐「' + chosen + '」');
+    if (Array.isArray(dr.sources) && dr.sources.length) summary.push('引用 ' + dr.sources.length + ' 条可核对出处');
+    if (!ev.length && !summary.length) return null;
+    const segments = [ev.length ? ev.join('、') : '', ...summary].filter(Boolean);
+    return {
+      step: '方案对比完成',
+      basis: clip('依据：' + segments.join('；'), 360),
+      ...(d?.author ? { who: aiName(d.author) } : {}),
+    };
+  }
+  const rev = [];
+  if (d?.drafts > 0) {
+    const fb = safeSnippet(d.feedback, 56);
+    rev.push('第 ' + (d.drafts + 1) + ' 稿修订' + (fb ? '（回应复核：' + fb + '）'
+      : Array.isArray(d.reviewHistory) && d.reviewHistory.length ? '（回应前 ' + d.reviewHistory.length + ' 轮复核意见）' : ''));
+  }
+  const segments = [ev.length ? ev.join('、') : '', ...rev].filter(Boolean);
+  const basis = segments.length
+    ? '依据：' + segments.join('；') + '；对比 2–3 个候选方案利弊并附可核对出处'
+    : '依据：结合领域现状与已读材料，对比 2–3 个候选方案利弊并附可核对出处';
+  return {
+    step: d?.drafts > 0 ? '修订比较方案（第 ' + (d.drafts + 1) + ' 稿）' : '比较方案',
+    basis: clip(basis, 360),
+    ...(d?.author ? { who: aiName(d.author) } : {}),
+  };
+}
+
+function surveyReviewLive(d) {
+  const dr = d?.draft;
+  const optsN = Array.isArray(dr?.options) ? dr.options.length : 0;
+  const srcN = Array.isArray(dr?.sources) ? dr.sources.length : 0;
+  const readN = d?.field ? (d.field.read ?? d.field.papers ?? 0) : 0;
+  const ftN = d?.field?.fulltext || 0;
+  const roundN = Math.max(1, Number(d?.drafts) || 1);
+  const redoN = Number(d?.reviewRedos) || 0;
+  const details = [];
+  if (optsN || srcN) details.push('核对 ' + [optsN ? optsN + ' 个候选方案' : '', srcN ? srcN + ' 条引用出处' : ''].filter(Boolean).join('与'));
+  if (readN > 0) details.push('已读 ' + readN + ' 篇材料' + (ftN ? '（全文 ' + ftN + ' 篇）' : ''));
+  if (d?.drafts > 0 || (Array.isArray(d?.reviewHistory) && d.reviewHistory.length)) details.push('第 ' + roundN + ' 轮复核');
+  if (redoN > 0) details.push('第 ' + redoN + ' 次补全逐方案原文核对');
+  if (d?.author) details.push('独立于起草方 ' + aiName(d.author));
+  const basis = '依据：由独立复核 AI 逐项核对调研草案、引用出处与方案对照缺口' + (details.length ? '；' + details.join('；') : '');
+  return {
+    step: redoN > 0 ? '补充逐方案原文核对' : '独立复核',
+    basis: clip(basis, 360),
+    ...(d?.reviewer && d.reviewer !== d.author ? { who: aiName(d.reviewer) } : {}),
+  };
+}
+
+function researchRoundTag(r, s) {
+  if (!r) return '';
+  const variants = s?.ablation?.variants;
+  const vi = r.ablationId && Array.isArray(variants) ? variants.findIndex(v => v.id === r.ablationId) : -1;
+  if (vi >= 0) return (variants[vi].role === 'external' ? '对比已发表方法 ' : '消融变体 ') + (vi + 1) + '/' + variants.length;
+  return Number.isSafeInteger(r.n) && r.n > 0 ? '第 ' + r.n + ' 轮' : '基线轮';
+}
+
+function researchThresholds(rm, forbid) {
+  if (!Array.isArray(rm?.thresholds) || !rm.thresholds.length) return '';
+  const th = rm.thresholds.slice(0, 2)
+    .filter(t => t && (t.label || t.key) && t.target !== undefined && t.target !== null)
+    .map(t => clip(t.label || t.key, 18) + ' ' + (t.op || '') + ' ' + t.target + (t.unit ? ' ' + t.unit : ''))
+    .join('、');
+  return safeSnippet(th, 80, forbid, { strictResearch: true });
+}
+
+function safeSettingsWords(st, forbid) {
+  if (!st || typeof st !== 'object') return '';
+  const val = v => (v && typeof v === 'object' && !Array.isArray(v) && 'value' in v ? v.value : v);
+  const parts = [];
+  for (const [k, raw] of Object.entries(st)) {
+    if (k === 'seeds' || k === 'seed') continue;
+    const x = val(raw);
+    const piece = k + ' ' + (Array.isArray(x) ? x.slice(0, 4).join('/') : x && typeof x === 'object' ? clip(JSON.stringify(x), 24) : String(x));
+    const cleanPiece = safeSnippet(piece, 36, forbid, { strictResearch: true });
+    if (cleanPiece) parts.push(cleanPiece);
+    if (parts.length >= 6) break;
+  }
+  return clip(parts.join(' · '), 64);
+}
+
+function researchPlanSnippet(r, forbid) {
+  let raw = r?.plan?.what || '';
+  if (raw && r?.title && raw.startsWith(r.title)) raw = raw.slice(r.title.length).replace(/^[：:\s—-]+/, '');
+  const w = safeSnippet(raw, 68, forbid, { strictResearch: true });
+  if (w) return w;
+  if (r?.plan?.title && r.plan.title !== r.title) return safeSnippet(r.plan.title, 48, forbid, { strictResearch: true });
+  return '';
+}
+
+function researchDoneSummary(s, r) {
+  const done = (Array.isArray(s?.rounds) ? s.rounds : []).filter(x => x && x !== r && x.step === 'decided' && x.verdict);
+  if (!done.length) return '';
+  return '已有 ' + done.length + ' 轮实测' + (Number.isSafeInteger(s?.best) ? '（当前最佳第 ' + s.best + ' 轮）' : '');
+}
+
+function researchMetricsSummary(r, forbid) {
+  const v = verdictWords(r?.verdict);
+  if (v) {
+    const sv = safeSnippet(v, 96, forbid, { strictResearch: true });
+    if (sv) return '实测：' + sv;
+  }
+  if (r?.data?.metrics && typeof r.data.metrics === 'object') {
+    const entries = Object.entries(r.data.metrics).slice(0, 3);
+    if (entries.length) {
+      const ms = entries.map(([k, val]) => clip(k, 20) + ' ' + (Number.isFinite(val) ? +Number(val).toPrecision(4) : clip(val, 16))).join(' · ');
+      const sms = safeSnippet(ms, 72, forbid, { strictResearch: true });
+      return '已取回 ' + Object.keys(r.data.metrics).length + ' 项实测指标' + (sms ? '（' + sms + '）' : '');
+    }
+  }
+  return '';
+}
+
+function researchStepLive(st, s, act, machine = null) {
+  const rm = s?.roadmap;
+  const r = Array.isArray(s?.rounds) ? s.rounds.at(-1) : null;
+  const forbid = [s?.machine, machine?.name, machine?.host, r?.title, st?.factor].filter(Boolean);
+  const roundTag = researchRoundTag(r, s);
+  const th = researchThresholds(rm, forbid);
+  const goal = safeSnippet(rm?.goal || s?.goal, 48, forbid, { strictResearch: true });
+  const hyp = safeSnippet(rm?.hypothesis?.claim, 52, forbid, { strictResearch: true });
+  const doneSum = researchDoneSummary(s, r);
+  const actStep = String(act?.step || '');
+
+  if (actStep === 'claim-check') {
+    const qN = Array.isArray(s?.evidenceReview?.questions) ? s.evidenceReview.questions.length : 0;
+    const parts = [roundTag, qN ? '核查 ' + qN + ' 项待确认依据' : '', goal ? '目标「' + goal + '」' : '', th ? '门槛：' + th : ''].filter(Boolean);
+    return {
+      step: '核对文献依据',
+      basis: clip('依据：对照已读文献原文核查实验主张与方法依据' + (parts.length ? '；' + parts.join('；') : ''), 320),
+    };
+  }
+  if (actStep === 'mock-review') {
+    const parts = [goal ? '目标「' + goal + '」' : '', th ? '门槛：' + th : '', hyp ? '核心假设「' + hyp + '」' : ''].filter(Boolean);
+    return {
+      step: '立项模拟预审',
+      basis: clip('依据：按目标刊会评审维度独立预审实验路线图、指标门槛与潜在漏洞' + (parts.length ? '；' + parts.join('；') : ''), 320),
+    };
+  }
+  if (actStep === 'split') {
+    const parts = [roundTag, doneSum, th ? '门槛：' + th : ''].filter(Boolean);
+    return {
+      step: '按影响因素拆分',
+      basis: clip('依据：按影响因素拆解并行实验方向，对照达标门槛同时试多组方案' + (parts.length ? '；' + parts.join('；') : ''), 320),
+    };
+  }
+
+  if (r?.step === 'fork' && Array.isArray(r.fork?.children)) {
+    if (st.factor) {
+      const fc = (r.fork.factors || []).find(x => x && x.name === st.factor);
+      const kids = r.fork.children.filter(c => c && c.factor === st.factor);
+      const over = kids.filter(c => c.done || c.failed).length;
+      const why = safeSnippet(fc?.why, 60, forbid, { strictResearch: true });
+      const parts = [roundTag, '按影响因素分开试，并行 ' + kids.length + ' 个方向（已完成 ' + over + '/' + kids.length + '）', why ? '聚焦：' + why : '', th ? '门槛：' + th : ''].filter(Boolean);
+      return { step: '按影响因素分开试', basis: clip('依据：' + parts.join('；'), 320) };
+    }
+    if (/^试「/.test(st.name)) {
+      const c = r.fork.children.find(x => x && '试「' + x.title + '」' === st.name);
+      const over = r.fork.children.filter(x => x && (x.done || x.failed)).length;
+      const cForbid = [...forbid, c?.title].filter(Boolean);
+      const what = safeSnippet(c?.plan?.what, 56, cForbid, { strictResearch: true });
+      const params = safeSettingsWords(c?.settings, cForbid);
+      const parts = [roundTag, '并行对比 ' + r.fork.children.length + ' 个方案（已完成 ' + over + '/' + r.fork.children.length + '）',
+        what ? '方案：' + what : '', params ? '参数：' + params : '', c?.seed != null ? '种子 ' + c.seed : '', th ? '门槛：' + th : ''].filter(Boolean);
+      const stepLabel = c?.step && STEP_WORDS[c.step] ? STEP_WORDS[c.step] : '并行试验方案';
+      return {
+        step: stepLabel,
+        basis: clip('依据：' + parts.join('；'), 320),
+        ...(c?.who ? { who: aiName(c.who) } : {}),
+      };
+    }
+  }
+
+  const b = base(st.name);
+  const id = /^step:(\w+)$/.exec(st.part || '')?.[1]
+    || (b === STEP_WORDS.run || b === '换种子重跑' ? 'run' : b === STEP_WORDS.collect ? 'collect' : null);
+
+  if (id === 'roadmap') {
+    const parts = [
+      Array.isArray(s?.cycleStarts) && s.cycleStarts.length > 1 ? '第 ' + s.cycleStarts.length + ' 个研究周期' : '',
+      goal ? '目标「' + goal + '」' : '',
+      th ? '门槛：' + th : '',
+      hyp ? '假设「' + hyp + '」' : '',
+      Array.isArray(s?.evidenceReview?.questions) && s.evidenceReview.questions.length ? '待核对 ' + s.evidenceReview.questions.length + ' 项文献依据' : '',
+    ].filter(Boolean);
+    return {
+      step: '起草实验路线图',
+      basis: clip('依据：结合研究目标与约束起草实验路线图与达标门槛' + (parts.length ? '；' + parts.join('；') : ''), 320),
+    };
+  }
+  if (id === 'change') {
+    const what = researchPlanSnippet(r, forbid);
+    const params = safeSettingsWords(r?.data?.settings, forbid);
+    const probN = r?.review?.verdict && r.review.verdict !== 'ok' && Array.isArray(r.review.problems) ? r.review.problems.length : 0;
+    const parts = [
+      roundTag,
+      what ? '方案：' + what : '',
+      params ? '参数：' + params : '',
+      !what && hyp ? '假设「' + hyp + '」' : '',
+      th ? '门槛：' + th : (goal ? '目标「' + goal + '」' : ''),
+      doneSum,
+      r?.returns > 0 ? '第 ' + (r.returns + 1) + ' 次修订' : '',
+      probN ? '回应复核 ' + probN + ' 项问题' : '',
+    ].filter(Boolean);
+    return {
+      step: STEP_WORDS.change,
+      basis: clip('依据：按本轮方案修改实验代码与配置参数' + (parts.length ? '；' + parts.join('；') : ''), 320),
+    };
+  }
+  if (id === 'review') {
+    const chSum = safeSnippet(r?.change?.summary, 64, forbid, { strictResearch: true });
+    const fileN = Array.isArray(r?.change?.files) ? r.change.files.length : 0;
+    const parts = [
+      roundTag,
+      chSum ? '改动：' + chSum : '',
+      fileN ? '涉及 ' + fileN + ' 个文件' : '',
+      r?.change?.by ? '独立于改动方 ' + aiName(r.change.by) : '',
+      r?.returns > 0 ? '第 ' + (r.returns + 1) + ' 次复核' : '',
+      th ? '对照门槛：' + th : '',
+    ].filter(Boolean);
+    return {
+      step: STEP_WORDS.review,
+      basis: clip('依据：由独立复核 AI 审查改动是否偏离协议或引入问题' + (parts.length ? '；' + parts.join('；') : ''), 320),
+    };
+  }
+  if (id === 'run') {
+    const sw = seedWords(r);
+    const params = safeSettingsWords(r?.data?.settings, forbid);
+    const what = !params ? researchPlanSnippet(r, forbid) : '';
+    const parts = [
+      roundTag,
+      r?.seedOnly ? '沿用已审代码换种子复现' : '',
+      sw,
+      rm?.targetSeeds > 1 ? '目标复现 ' + rm.targetSeeds + ' 个种子' : '',
+      params ? '参数：' + params : '',
+      what ? '方案：' + what : '',
+      th ? '检验门槛：' + th : (goal ? '目标「' + goal + '」' : ''),
+      doneSum,
+    ].filter(Boolean);
+    return {
+      step: r?.seedOnly ? '换种子重跑' : STEP_WORDS.run,
+      basis: clip('依据：按已审实验配置执行训练与指标评测' + (parts.length ? '；' + parts.join('；') : ''), 320),
+    };
+  }
+  if (id === 'analyze') {
+    const met = researchMetricsSummary(r, forbid);
+    const sw = seedWords(r);
+    const parts = [
+      roundTag,
+      met,
+      !met && th ? '门槛：' + th : '',
+      sw,
+      doneSum,
+      r?.critiques > 0 ? '按第 ' + r.critiques + ' 轮挑毛病意见修订' : '',
+    ].filter(Boolean);
+    return {
+      step: STEP_WORDS.analyze,
+      basis: clip('依据：对照达标门槛与实测指标撰写结论并规划下一轮' + (parts.length ? '；' + parts.join('；') : ''), 320),
+    };
+  }
+  if (id === 'critique') {
+    const met = researchMetricsSummary(r, forbid);
+    const optN = Array.isArray(r?.conclusion?.options) ? r.conclusion.options.length : 0;
+    const parts = [
+      roundTag,
+      r?.conclusion?.by ? '独立于结论方 ' + aiName(r.conclusion.by) : '',
+      met,
+      optN ? '审视 ' + optN + ' 个下轮候选方向' : '',
+      r?.critiques > 0 ? '第 ' + (r.critiques + 1) + ' 轮复核' : '',
+      doneSum,
+    ].filter(Boolean);
+    return {
+      step: STEP_WORDS.critique,
+      basis: clip('依据：由独立点评 AI 挑毛病，核查结论实测支撑与潜在遗漏' + (parts.length ? '；' + parts.join('；') : ''), 320),
+    };
+  }
+  if (id === 'collect') {
+    const parts = [roundTag, th ? '门槛：' + th : '', doneSum].filter(Boolean);
+    return {
+      step: STEP_WORDS.collect,
+      basis: clip('依据：按已确认采集协议录入本批实测数据' + (parts.length ? '；' + parts.join('；') : ''), 320),
+    };
+  }
+  return null;
+}
+
+function evidenceCounts(ev) {
+  const sources = Array.isArray(ev?.sources) ? ev.sources.filter(Boolean).length : 0;
+  const facts = Array.isArray(ev?.facts) ? ev.facts.length
+    : (ev?.facts && typeof ev.facts === 'object' ? Object.keys(ev.facts).length : 0);
+  const ablations = Array.isArray(ev?.ablations) ? ev.ablations.length : 0;
+  return { sources, facts, ablations };
+}
+
+function writingStepLive(st, d, act, allActs = []) {
+  const actStep = String(act?.step || '');
+  const p = d?.paper;
+  const ev = evidenceCounts(p?.evidence);
+
+  if (actStep === 'paper-review') {
+    const totalCh = Array.isArray(p?.sections) ? p.sections.length : 0;
+    const seats = allActs.filter(a => a && a.step === 'paper-review').length;
+    const parts = [
+      totalCh ? '全稿共 ' + totalCh + ' 章' : '',
+      seats > 1 ? seats + ' 个专家席位并行审稿' : '独立专家团多维度审稿',
+      ev.sources ? '核验 ' + ev.sources + ' 条出处' : '',
+      ev.facts ? '对照 ' + ev.facts + ' 条核准实测' : '',
+    ].filter(Boolean);
+    return {
+      step: '专家团整篇审稿',
+      basis: clip('依据：由独立专家团整篇审稿，核查方法、论证、数据与引用一致性' + (parts.length ? '；' + parts.join('；') : ''), 320),
+    };
+  }
+
+  const chap = /^chapter:(\d+)$/.exec(st.part || '');
+  if (chap && Array.isArray(p?.sections)) {
+    const idx = Number(chap[1]);
+    const c = p.sections[idx];
+    const totalCh = p.sections.length;
+    const splitting = /split/.test(actStep);
+    const reviewing = !splitting && (/review/.test(actStep) || Boolean(c?.body));
+    const attempt = reviewing ? Math.max(1, Number(c?.attempt) || 1) : (Number(c?.attempt) || 0) + 1;
+    const body = typeof c?.body === 'string' ? c.body : '';
+    const refs = body ? new Set(body.match(/\[\[S\d+\]\]/g) || []).size : 0;
+    const measured = body ? new Set(body.match(/\{\{F\d+\}\}/g) || []).size : 0;
+    const chars = body ? body.replace(/\[\[S\d+\]\]|\{\{F\d+\}\}|\s+/g, '').length : 0;
+    const leafStates = c?.tree?.state && typeof c.tree.state === 'object' ? Object.values(c.tree.state) : [];
+    const leafDone = leafStates.filter(x => x === 'done').length;
+    const leafProgress = leafStates.length ? '分小节并行起草（已完成 ' + leafDone + '/' + leafStates.length + ' 节）' : '';
+
+    if (splitting) {
+      const parts = [
+        '第 ' + (idx + 1) + '/' + totalCh + ' 章',
+        ev.sources ? '可引 ' + ev.sources + ' 条核验出处' : '',
+        ev.facts ? '核准实测 ' + ev.facts + ' 条' : '',
+      ].filter(Boolean);
+      return {
+        step: '拆小节',
+        basis: clip('依据：将本章拆分为可并行起草的小节；' + parts.join('；'), 320),
+      };
+    }
+    if (reviewing) {
+      const parts = [
+        '第 ' + (idx + 1) + '/' + totalCh + ' 章',
+        '第 ' + attempt + ' 稿',
+        chars ? '约 ' + chars + ' 字' : '',
+        refs ? '引用 ' + refs + ' 处文献' : (ev.sources ? '对照 ' + ev.sources + ' 条核验出处' : ''),
+        measured ? '核对 ' + measured + ' 条实测数据' : (ev.facts ? '对照 ' + ev.facts + ' 条核准实测' : ''),
+        c?.author ? '独立于起草方 ' + aiName(c.author) : '',
+        Array.isArray(c?.expertProblems) && c.expertProblems.length ? '待复检 ' + c.expertProblems.length + ' 项专家意见' : '',
+      ].filter(Boolean);
+      return {
+        step: '核稿',
+        basis: clip('依据：由独立审稿 AI 核对本章论据、实测数据与文献出处一致性；' + parts.join('；'), 320),
+        ...(c?.reviewer && c.reviewer !== c.author ? { who: aiName(c.reviewer) } : {}),
+      };
+    }
+    const parts = [
+      '第 ' + (idx + 1) + '/' + totalCh + ' 章',
+      attempt > 1 ? '第 ' + attempt + ' 稿修订' : '第 1 稿',
+      c?.feedback ? '按前轮审稿退回意见修订' : '',
+      c?.previousBody ? '保留已核实段落' : '',
+      ev.sources ? '可引 ' + ev.sources + ' 条核验出处' : '',
+      ev.facts ? '核准实测 ' + ev.facts + ' 条' : '',
+      ev.ablations ? '含 ' + ev.ablations + ' 组消融对比' : '',
+      leafProgress,
+      Array.isArray(d?.userNotes) && d.userNotes.length ? '纳入 ' + d.userNotes.length + ' 份补充资料' : '',
+    ].filter(Boolean);
+    return {
+      step: '起草定稿',
+      basis: clip('依据：按论文提纲、已核对证据与实测记录起草本章正文；' + parts.join('；'), 320),
+      ...(c?.author && !c?.body ? { who: aiName(c.author) } : {}),
+    };
+  }
+
+  const b = base(st.name);
+  if (b === '汇总成稿，交给上一层' && Array.isArray(p?.sections)) {
+    const allRefs = new Set(), allFacts = new Set();
+    for (const sec of p.sections) {
+      if (typeof sec?.body !== 'string') continue;
+      for (const m of sec.body.match(/\[\[S\d+\]\]/g) || []) allRefs.add(m);
+      for (const m of sec.body.match(/\{\{F\d+\}\}/g) || []) allFacts.add(m);
+    }
+    const parts = [
+      '全稿共 ' + p.sections.length + ' 章',
+      allRefs.size ? '引用 ' + allRefs.size + ' 处文献' : (ev.sources ? '核验 ' + ev.sources + ' 条出处' : ''),
+      allFacts.size ? '使用 ' + allFacts.size + ' 条实测数据' : (ev.facts ? '对照 ' + ev.facts + ' 条核准实测' : ''),
+    ].filter(Boolean);
+    return {
+      step: '汇总成稿',
+      basis: clip('依据：汇总各章定稿、图表与引用出处并准备交接；' + parts.join('；'), 320),
+    };
+  }
+  if (b === '起草定稿') {
+    const parts = [
+      d?.drafts > 0 ? '第 ' + (d.drafts + 1) + ' 稿修订' : '第 1 稿',
+      d?.feedback ? '按前轮核稿意见修订' : '',
+      Array.isArray(d?.reviewHistory) && d.reviewHistory.length ? '已历 ' + d.reviewHistory.length + ' 轮核稿往返' : '',
+      Array.isArray(d?.draft?.sources) && d.draft.sources.length ? '参考 ' + d.draft.sources.length + ' 条出处' : '',
+      Array.isArray(d?.userNotes) && d.userNotes.length ? '纳入 ' + d.userNotes.length + ' 份补充资料' : '',
+    ].filter(Boolean);
+    return {
+      step: '起草定稿',
+      basis: clip('依据：按本层目标、下层交接材料与可核对出处起草文稿' + (parts.length ? '；' + parts.join('；') : ''), 320),
+    };
+  }
+  if (b === '核稿') {
+    const chars = typeof d?.draft?.document === 'string' ? d.draft.document.replace(/\s+/g, '').length : 0;
+    const srcN = Array.isArray(d?.draft?.sources) ? d.draft.sources.length : 0;
+    const parts = [
+      d?.drafts > 0 ? '第 ' + d.drafts + ' 轮核稿' : '',
+      chars ? '正文约 ' + chars + ' 字' : '',
+      srcN ? '核对 ' + srcN + ' 条引用出处' : '',
+      d?.author ? '独立于起草方 ' + aiName(d.author) : '',
+    ].filter(Boolean);
+    return {
+      step: '核稿',
+      basis: clip('依据：由独立审稿 AI 核对逻辑、数据与引用出处' + (parts.length ? '；' + parts.join('；') : ''), 320),
+      ...(d?.reviewer && d.reviewer !== d.author ? { who: aiName(d.reviewer) } : {}),
+    };
+  }
+  return null;
+}
+
+function defaultStepBasis(template, st, room, act) {
+  const b = base(st.name);
+  if (template === 'survey' && b === '深度研究') return '依据：开展深度文献与公开资料检索，汇总研究背景与参考链接';
+  if (st.part?.startsWith('chapter:')) return '依据：正在推进本章写作与核查';
+  if (st.part?.startsWith('module:')) {
+    return act?.kind === 'review'
+      ? '依据：按模块验收标准独立检查代码改动与测试结果'
+      : '依据：按已确认大纲与验收标准编写该模块代码';
+  }
+  if (b === '写大纲') return '依据：拆解需求为可执行模块并明确各模块验收标准';
+  const safeActName = safeSnippet(act?.name, 40);
+  return safeActName ? '依据：正在执行「' + safeActName + '」' : '依据：正在推进当前步骤';
+}
+
+function mergeActivityLive(template, steps, room, machine = null) {
+  const acts = Array.isArray(room?.activity) ? room.activity.filter(Boolean) : [];
+  const stamp = a => Number(a.updatedAt || a.lastActivity || a.startedAt || 0);
+  const latest = list => [...list].sort((a, b) => stamp(b) - stamp(a))[0] || null;
+  const isPaperSurvey = template === 'survey' && Boolean(room?.document?.paper);
+
+  // Completed survey comparison carries a concise judgment-basis summary alongside its facts.
+  if (template === 'survey' && !isPaperSurvey) {
+    for (const st of steps) {
+      if (st.state === 'done' && !st.live && base(st.name) === '比较方案') {
+        const doneLive = surveyDraftLive(room.document, 'done');
+        if (doneLive) {
+          st.live = doneLive;
+          if (!st.who && doneLive.who) st.who = doneLive.who;
+        }
+      }
+    }
+  }
+
+  const doingSteps = steps.filter(st => st.state === 'doing');
+  for (const st of doingSteps) {
+    const mod = /^module:(\d+)$/.exec(st.part || '');
+    const chap = /^chapter:(\d+)$/.exec(st.part || '');
+    const rstep = /^step:(\w+)$/.exec(st.part || '');
+    let matched = [];
+    if (mod) matched = acts.filter(a => a.module === Number(mod[1]));
+    else if (chap) matched = acts.filter(a => new RegExp('^' + chap[1] + '(?:-|$)').test(String(a.step || '')));
+    else if (rstep) matched = acts.filter(a => a.step === rstep[1] || ['claim-check', 'mock-review', 'split'].includes(a.step));
+    const act = latest(matched) || (doingSteps.length === 1 ? latest(acts) : null);
+    const actWho = act ? clip(act.who || (act.provider ? aiName(act.provider) : ''), 40) : '';
+    const action = act?.liveAction ? clip(act.liveAction, 80) : '';
+    const updatedAt = act ? (stamp(act) || null) : null;
+
+    if (st.live) {
+      if (act) {
+        st.live = {
+          ...st.live,
+          ...(action ? { action } : {}),
+          ...(!st.live.who && actWho ? { who: actWho } : {}),
+          ...(updatedAt && (!st.live.updatedAt || updatedAt > st.live.updatedAt) ? { updatedAt } : {}),
+        };
+        if (!st.who && actWho) st.who = actWho;
+      }
+      continue;
+    }
+
+    let baseLive = null;
+    if (template === 'survey' && !isPaperSurvey) {
+      const b = base(st.name);
+      if (b === '比较方案') baseLive = surveyDraftLive(room?.document, 'doing');
+      else if (b === '独立复核') baseLive = surveyReviewLive(room?.document);
+    } else if (template === 'research') {
+      baseLive = researchStepLive(st, room?.research, act, machine);
+    } else if (template === 'writing' || isPaperSurvey) {
+      baseLive = writingStepLive(st, room?.document, act, acts);
+    }
+
+    if (baseLive) {
+      const who = actWho || baseLive.who || '';
+      st.live = {
+        step: baseLive.step,
+        basis: baseLive.basis,
+        ...(action ? { action } : {}),
+        ...(who ? { who } : {}),
+        ...(updatedAt ? { updatedAt } : {}),
+      };
+      if (!st.who && who) st.who = who;
+      continue;
+    }
+
+    if (!act) continue;
+    const safeActStep = safeSnippet(act.name, 60);
+    const stepLabel = chap
+      ? (st.progressLabel || (/review/.test(String(act.step || '')) ? '核稿' : /split/.test(String(act.step || '')) ? '拆小节' : '起草定稿'))
+      : mod
+        ? (st.progressLabel || (act.kind === 'review' ? '检查模块 ' + (Number(mod[1]) + 1) : '编写模块 ' + (Number(mod[1]) + 1)))
+        : clip(safeActStep || st.progressLabel || base(st.name), 60);
+    st.live = {
+      step: stepLabel,
+      basis: clip(defaultStepBasis(template, st, room, act), 240),
+      ...(action ? { action } : {}),
+      ...(actWho ? { who: actWho } : {}),
+      ...(updatedAt ? { updatedAt } : {}),
+    };
+    if (!st.progressLabel && stepLabel) st.progressLabel = clip(stepLabel, 48);
+    if (!st.who && actWho) st.who = actWho;
+  }
+
+  // Whole-paper expert panel review runs after chapters are done; surface its live basis on the final step without altering state.
+  if (!doingSteps.length && (template === 'writing' || isPaperSurvey) && acts.length && steps.length) {
+    const reviewActs = acts.filter(a => a.step === 'paper-review');
+    if (reviewActs.length) {
+      const act = latest(reviewActs);
+      const target = steps.at(-1);
+      const baseLive = writingStepLive(target, room?.document, act, reviewActs);
+      if (baseLive && target) {
+        const who = clip(act.who || (act.provider ? aiName(act.provider) : ''), 40);
+        const action = act.liveAction ? clip(act.liveAction, 80) : '';
+        const updatedAt = stamp(act) || null;
+        target.live = {
+          ...baseLive,
+          ...(action ? { action } : {}),
+          ...(who ? { who } : {}),
+          ...(updatedAt ? { updatedAt } : {}),
+        };
+      }
+    }
+  }
+  // Research plan mock-review runs while the drafted roadmap waits for confirmation.
+  if (!doingSteps.length && template === 'research' && acts.length) {
+    const mockActs = acts.filter(a => a.step === 'mock-review');
+    const waitStep = mockActs.length ? steps.find(s => s.state === 'wait') : null;
+    if (waitStep && !waitStep.live) {
+      const act = latest(mockActs);
+      const baseLive = researchStepLive(waitStep, room?.research, act, machine);
+      if (baseLive) {
+        const who = clip(act.who || (act.provider ? aiName(act.provider) : ''), 40);
+        const action = act.liveAction ? clip(act.liveAction, 80) : '';
+        const updatedAt = stamp(act) || null;
+        waitStep.live = {
+          ...baseLive,
+          ...(action ? { action } : {}),
+          ...(who ? { who } : {}),
+          ...(updatedAt ? { updatedAt } : {}),
+        };
+      }
+    }
+  }
+}
+
 function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.now(), maxParallel = null, machineOf = null, throttled = null, adjustments = null, troubleOf = () => null }) {
   let out = null;
   if (template === 'ops' && r) out = { request: null, ...routine(r) };
@@ -638,9 +1395,12 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       st.trouble = t;
       if (t.quiet) st.state = 'doing';
     }
-    const text = String(room.text || '').replace(/\s+/g, ' ').trim();
+    // said to stop: no step is being done, whatever its ledger was in the middle of
+    if (room.paused) for (const st of out.steps) if (st.state === 'doing') st.state = 'todo';
     const machine = template === 'research' && room.research?.machine && typeof machineOf === 'function'
       ? machineOf(room.research.machine) : null;
+    mergeActivityLive(template, out.steps, room, machine);
+    const text = String(room.text || '').replace(/\s+/g, ' ').trim();
     const sv = swarmView({
       template, swarm: room.swarm, maxParallel, view: room.view,
       workerSteps: room.workerSteps || [], document: room.document,
@@ -666,7 +1426,8 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
     // /swarm N（swarm-view.js）和 /model /effort /plan（request-tuning.js label）由页面以徽章与并行轨道呈现
     out = {
       request: room.id,
-      title: out.title || (text.length > 24 ? text.slice(0, 23) + '…' : text),
+      title: (out.title || (text.length > 24 ? text.slice(0, 23) + '…' : text)) + (room.paused && !/（已暂停）$/.test(out.title || '') ? '（已暂停）' : ''),
+      ...(room.paused || (template === 'research' && room.research?.status === 'stopped') ? { paused: true } : {}),
       steps: out.steps,
       ...(room.swarm ? { swarm: room.swarm } : {}),
       ...(sv ? { swarmView: sv } : {}),
@@ -679,7 +1440,7 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
       ...(spent ? { cost: spent } : {}),
     };
   }
-  out.lead = lead(out.steps);
+  out.lead = lead(out.steps).replace(/^还没开始：先/, out.paused ? '暂停在这里：下一步' : '$&');
   return key ? track(String(key), out, now) : out;
 }
 

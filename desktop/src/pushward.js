@@ -11,11 +11,12 @@ const { writeStateJson } = require('./state-json');
 // 就推；图上的数变了（曲线添点、多做完一个模块）每条至少隔 REFRESH_MS，而且按这个月过了多少天匀着用，用超了就只推大变化。
 // 这个月快用完就先停，下个月自动恢复。
 // 默认关；用户在设置里贴 PushWard 的 Key（存系统钥匙串，secrets.js）再打开。推不出去只记一句错，绝不影响干活。
+// 一件活此刻什么样（哪一段、等不等你、图上的数）在 live-rooms.js，安卓 App 的实时通知也用它。
 // 发出去的只有：项目名、任务的头 40 个字、这一段的名字和一句话（等你时是简报里那句「等你…」和推荐的那条的标题）、
 // 小图上的数（研究的指标名和数值、模块数、写作百分比）。没有命令、文件、地址。
 //   register({ handle, settings, secrets, file, projects, fetch, now, setTimer }) -> { soon(), check(), status() }
-const crypto = require('node:crypto');
 const fs = require('node:fs');
+const { liveOf, figureOf, roomsOf, slugOf, cut } = require('./live-rooms');   // 和安卓 App 共用的一份「此刻什么样」
 
 const API = 'https://api.pushward.app';
 const SECRET_ID = 'pushward';
@@ -33,37 +34,8 @@ const TTL = { ended_ttl: 3600, stale_ttl: 8 * 3600, dismissal_ttl: 1800 };   // 
 const COLOR = { run: 'indigo', wait: 'orange', done: 'green', stop: '#8E8E93' };   // PushWard 的颜色名里没有灰，写色值
 const ICON = { run: 'sparkles', wait: 'hand.raised.fill', done: 'checkmark.circle.fill', stop: 'pause.circle.fill' };
 
-const cut = (t, n) => Array.from(String(t ?? '').replace(/\s+/g, ' ').trim()).slice(0, n).join('');
-const slugOf = (folder, request) => 'sa-' + crypto.createHash('sha256').update(String(folder) + '\n' + String(request)).digest('hex').slice(0, 20);
-const monthOf = ms => { const d = new Date(ms); return d.getFullYear() * 100 + d.getMonth() + 1; };
-
-// 电脑灵动岛那张小图（isle-live.js 的 room.live）在手机上要的几个数
-const num = v => typeof v === 'number' && Number.isFinite(v);
 const round3 = v => Math.round(v * 1000) / 1000;
-function figureOf(live) {
-  if (!live || typeof live !== 'object') return null;
-  if (live.kind === 'curve' && Array.isArray(live.points) && num(live.points.at(-1)))
-    return { kind: 'curve', value: round3(live.points.at(-1)), label: cut(live.label || '主指标', 16) || '主指标', unit: cut(live.unit || '', 8) };
-  if (live.kind === 'cells' && Number.isInteger(live.total) && live.total > 0)
-    return { kind: 'cells', value: Math.min(live.done || 0, live.total), max: live.total };
-  if (live.kind === 'bars' && Array.isArray(live.parts) && live.parts.length)
-    return { kind: 'bars', value: Math.round(live.parts.reduce((a, b) => a + (num(b) ? b : 0), 0) / live.parts.length * 100), max: 100 };
-  return null;
-}
-
-// 一个任务此刻在灵动岛上的样子（不发网络；测试和设置页预览都用它）
-function liveOf(room) {
-  const phase = room?.phase;
-  if (!phase || !Number.isInteger(phase.step) || !Number.isInteger(phase.total) || phase.total < 1) return null;
-  const done = phase.step >= phase.total;
-  const stopped = !done && phase.stopped === true;
-  const tone = done ? 'done' : stopped ? 'stop' : room.need ? 'wait' : 'run';
-  const words = tone === 'wait' ? (room.need.words || '等你拿主意') : phase.label;
-  const fork = tone === 'wait' && room.need.fork;   // 研究等你选下一轮：电脑上就地选的那几条，推荐的那条说出来
-  const pick = fork && Number.isInteger(fork.recommended) ? fork.options?.[fork.recommended] : null;
-  return { tone, step: Math.min(phase.step, phase.total), total: phase.total, labels: (phase.labels || []).map(l => cut(l, 8)), state: cut(words, 60), done, stopped,
-    figure: done || stopped ? null : figureOf(room.live), ...(pick?.title ? { advice: cut('推荐：' + pick.title, 40) } : {}) };
-}
+const monthOf = ms => { const d = new Date(ms); return d.getFullYear() * 100 + d.getMonth() + 1; };
 
 // 各模板用到的字段（换模板时把上一个模板的字段清掉：merge-patch 里 null 就是删）
 const FIELDS = ['progress', 'subtitle', 'current_step', 'total_steps', 'step_labels', 'value', 'min_value', 'max_value', 'unit', 'smoothing', 'primary_series'];
@@ -92,20 +64,6 @@ const nameOf = (projectName, room) => cut(room.text, 40) || cut(projectName, 40)
 // 大变化（要推）和图上的数（隔一阵才推）分开记
 const fingerprint = live => JSON.stringify([live.step, live.tone, live.state, live.figure?.kind || 'steps', live.advice || '']);
 const figureMark = live => JSON.stringify(live.figure ? [live.figure.value, live.figure.max ?? null, live.figure.label ?? null] : null);
-
-// 每个项目简报里的每一件活（main.js 的 listProjects({ allRooms: true })）
-function roomsOf(projects) {
-  const out = [], skipped = new Set();
-  for (const p of Array.isArray(projects) ? projects : []) {
-    if (!p || typeof p.folder !== 'string') continue;
-    if (p.archived || !p.brief || p.brief.unavailable) { skipped.add(p.folder); continue; }
-    for (const f of p.brief.floors || []) for (const r of f.rooms || []) {
-      const live = liveOf(r);
-      if (live) out.push({ slug: slugOf(p.folder, r.id), folder: p.folder, project: p.name || '', room: r, live });
-    }
-  }
-  return { rooms: out, skipped };
-}
 
 class PushWardError extends Error {
   constructor(message, { status = 0, retryAt = 0 } = {}) { super(message); this.status = status; this.retryAt = retryAt; }

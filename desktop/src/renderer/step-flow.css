@@ -133,9 +133,22 @@
 .sf-up { font-size: var(--fs-2xs); color: var(--sf-wait); font-weight: 700; }
 .sf-tag { font-size: var(--fs-2xs); color: var(--sf-indigo); }
 
-.sf-now { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--sf-doing); font-weight: 500; min-width: 0; }
-.sf-now-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sf-doing); }
-.sf-now-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-live { display: grid; gap: 4px; min-width: 0; }
+.sf-now { display: flex; align-items: flex-start; gap: 6px; font-size: var(--fs-xs); color: var(--sf-doing); font-weight: 500; min-width: 0; }
+.sf-now-dot { flex: none; width: 6px; height: 6px; margin-top: 5px; border-radius: 50%; background: var(--sf-doing); }
+.sf-now-text { min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
+.sf-live-action { font-size: var(--fs-2xs); line-height: 1.45; color: var(--sf-doing); white-space: normal; overflow-wrap: anywhere; }
+.sf-live-basis { font-size: var(--fs-2xs); line-height: 1.5; color: var(--sf-2); white-space: normal; overflow-wrap: anywhere; }
+.sf-live-trail { display: grid; gap: 3px; padding: 6px 8px; border-radius: var(--r-s); background: var(--sf-fill); }
+.sf-live-sub { display: grid; grid-template-columns: 7px minmax(0, 1fr); align-items: start; gap: 7px; font-size: var(--fs-2xs); line-height: 1.45; min-width: 0; }
+.sf-live-sub > i { width: 6px; height: 6px; margin-top: 5px; border-radius: 50%; box-shadow: inset 0 0 0 1.4px var(--sf-todo); }
+.sf-live-sub.s-done > i { background: var(--sf-done); box-shadow: none; }
+.sf-live-sub.s-doing > i { background: var(--sf-doing); box-shadow: none; }
+.sf-live-sub-body { display: grid; gap: 1px; min-width: 0; }
+.sf-live-sub-label { color: var(--sf-label); white-space: normal; overflow-wrap: anywhere; }
+.sf-live-sub.s-done .sf-live-sub-label, .sf-live-sub.s-todo .sf-live-sub-label { color: var(--sf-2); }
+.sf-live-sub.s-doing .sf-live-sub-label { font-weight: 600; }
+.sf-live-sub-basis { color: var(--sf-2); white-space: normal; overflow-wrap: anywhere; }
 .sf-time { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-2xs); color: var(--sf-2); font-variant-numeric: tabular-nums; }
 .sf-time.s-wait { color: var(--sf-wait); font-weight: 600; } .sf-time.s-stuck { color: var(--sf-stuck); font-weight: 600; }
 .sf-clock { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
@@ -189,6 +202,9 @@
   background: var(--sf-fill); color: var(--sf-2); font: inherit; font-size: var(--fs-s); cursor: pointer; }
 .sf-back svg { width: 14px; height: 14px; }
 .sf-sheet-body { overflow: auto; overflow-x: hidden; padding: 8px 22px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
+/* a running swarm's 「− N路 +」 (floor-steps.js swarmCard): small, over the tree */
+.sf-sheet-swarms { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.sf-sheet-swarms > .fsteps-swarm { max-width: 460px; }
 .sf-sheet-step { padding: 14px 16px; border-radius: var(--sf-corner); background: var(--sf-card); box-shadow: var(--sf-shadow); }
 
 /* 响应（2026-12-17 用户：每一处交互都要有相对的响应）：悬停浮起一点，按下缩一点再弹回 */

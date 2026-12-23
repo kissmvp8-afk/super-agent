@@ -12,7 +12,7 @@ const hidePaths = t => String(t || '').replace(/(?:[A-Za-z]:)?[\\/](?:[^\s\\/]+[
 // providers() -> [{id, name}] every AI; connected() -> [{id}] what can work now; quotas() -> {id: reading}; building() -> floor-actions;
 // call(folder, method, params); permitted(folder, request); goOn(request, folder); planning(request) -> being planned now;
 // mender: mender.js, null = 不让 AI 修; runOutline(...); send(channel, payload); projects() -> every project folder; openStorage() -> the system's own storage page
-function register({ handle, dir, providers, connected, quotas, building, call, permitted, goOn, planning, runOutline, send, tellPhone, projectInfo, projects, openStorage, mender = null }) {
+function register({ handle, dir, providers, connected, quotas, building, call, permitted, goOn, planning, runOutline, send, tellPhone, projectInfo, projects, openStorage, mender = null, held = () => false, goAhead = () => {} }) {
   const desk = new TroubleDesk(path.join(dir, 'troubles.json'), {
     diagnose: (message, ctx) => Friendly.diagnose(message, { providers: providers(), quota: quotas(), ...ctx }),
     say: (rec, text) => send('trouble:news', { text, request: rec.request, folder: rec.folder }),
@@ -136,6 +136,7 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
     const b = building(), { folder, request, module } = rec;
     const now = await probe(folder, request, module);
     if (!now || now.type !== rec.type) return false;
+    if (!kind && held(request)) return false;   // said to stop (held-work.js): only the person starts it again
     if (!kind && now.may === false) throw new Error('要你点一下才能接着做');   // kind: the person pressed the button
     if (!plan) mender?.done(rec.key);
     if (plan && rec.type === 'research') await mendResearch(b, request, plan, rec);
@@ -204,6 +205,7 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
     async fix(folder, request, module = null, options = {}) {
       const t = await probe(folder, request, module);
       if (!t) { for (const r of desk.list(request)) if (module === null || r.module === module) desk.drop(r); throw new Error('这件事已经处理好了'); }
+      goAhead(request);
       const rec = desk.get(t.type, request, t.module ?? null) || desk.seen({ ...t, may: false });
       return { ok: true, later: await desk.fix(rec, options) === 'later' };
     },

@@ -102,6 +102,10 @@ const slashCommands = require('./slash-commands');
 const swarmPlan = require('./swarm');
 const swarmIntent = require('./swarm-intent');   // 「第三章分头写」「蜂群都停了吧」said in plain words
 const { SwarmStore } = swarmPlan;
+const { HeldWork } = require('./held-work');
+const stopWords = require('./stop-words');
+// The person started this request again (a button, a choice made, 「继续」): nothing holds it any more.
+function goAhead(request) { heldWork?.release(request); }
 const { SwarmRouter, effectiveParallel } = require('./swarm-router');
 const swarmRouter = new SwarmRouter();
 let swarmStore = null;   // which requests were sent with /swarm, and how many at once (swarm.js)
@@ -111,7 +115,6 @@ const requestTuning = require('./request-tuning');
 let quotaPlan = null;     // 额度够不够做完、提前换谁 (quota-plan.js, drawn by renderer/quota-river.js)
 let tuningStore = null;   // /model /effort /plan on one request (request-tuning.js)
 const tuningOf = id => (tuningStore && typeof id === 'string' ? tuningStore.get(id) : null);
-const { driveWords } = require('./drive-words');
 const neighborhoodGuild = require('./neighborhood-guild');
 const diagnostics = require('./diagnostics');
 const { execFile } = require('node:child_process');
@@ -258,6 +261,7 @@ let quotaStarts = null;         // 花了多少: each request's quota readings f
 let roleStore = null;           // the user's own roles (custom-roles.js)
 let ideaInbox = null;           // the ideas and project cards (idea-inbox.js)
 let mender = null;              // 出错时让 AI 诊断、换办法 (mender.js)
+let heldWork = null;            // what the person said to stop, until they say to go on (held-work.js)
 let troubles = null;            // 出错先自己修，修不好才出图 (trouble-actions.js)
 let serverTools = null;         // the person's servers for the AIs (server-tools.js)
 let building = null;            // the floors of each project and its research floors (floor-actions.js)
@@ -924,6 +928,7 @@ function tunedRun(id, options) {
 
 // Every AI run the app starts goes through here, so it is counted (provider, model, purpose, time; never content).
 const activeOfficeSteps = new Set();
+const requestRuns = new Set();   // every AI run in hand for a request: { folder, request, controller }, so 「停下」 can end it (stop-work.js)
 const swarmStartPushAt = new Map();
 function pushSwarmStart(folder, req) {
   const key = (folder || '') + ':' + (req || '');
@@ -932,6 +937,40 @@ function pushSwarmStart(folder, req) {
   swarmStartPushAt.set(key, now);
   if (swarmStartPushAt.size > 200) swarmStartPushAt.delete(swarmStartPushAt.keys().next().value);
   send('floors:changed', { folder, request: req });
+}
+const activityPushState = new Map();
+const ACTIVITY_PUSH_MS = 700;
+function pushActivityChange(folder, req, immediate = false) {
+  if (!folder || !req) return;
+  const key = folder + ':' + req;
+  let st = activityPushState.get(key);
+  const now = Date.now();
+  if (immediate) {
+    if (st?.timer) clearTimeout(st.timer);
+    activityPushState.delete(key);
+    send('floors:changed', { folder, request: req });
+    return;
+  }
+  const wait = st ? Math.max(0, st.at + ACTIVITY_PUSH_MS - now) : 0;
+  if (!wait) {
+    if (st?.timer) clearTimeout(st.timer);
+    st = { at: now, timer: null };
+    activityPushState.set(key, st);
+    if (activityPushState.size > 200) {
+      const oldestKey = activityPushState.keys().next().value;
+      const oldest = activityPushState.get(oldestKey);
+      if (oldest?.timer) clearTimeout(oldest.timer);
+      activityPushState.delete(oldestKey);
+    }
+    send('floors:changed', { folder, request: req });
+  } else if (!st.timer) {
+    st.timer = setTimeout(() => {
+      const cur = activityPushState.get(key);
+      if (cur) { cur.timer = null; cur.at = Date.now(); }
+      send('floors:changed', { folder, request: req });
+    }, wait);
+    st.timer.unref?.();
+  }
 }
 async function runAI(id, prompt, options = {}) {
   await aiKnown;
@@ -992,7 +1031,7 @@ async function runAIOnce(id, prompt, options = {}) {
     const refs = options.stageRefs, run = options;
     options = { ...options, stageRefs: dir => ((typeof refs === 'function' && refs(dir)) || '') + libraryTexts.stageRun(dir, run) };
   }
-  const activity = options.activity && { ...options.activity, provider: id, lastActivity: null };
+  const activity = options.activity && { ...options.activity, provider: id, lastActivity: null, liveAction: null, updatedAt: null };
   const request = options.request || options.activity?.request || null;   // the request this run belongs to (/swarm refresh)
   // a branch of a forked research round (research-fork.js childId: <request>-r<n>c<i>) counts for its main line's /swarm
   const rootReq = options.rootRequest
@@ -1009,18 +1048,57 @@ async function runAIOnce(id, prompt, options = {}) {
   if (effort) options = { ...options, effort, model: planner.modelWithEffort(id, options.model ?? null, effort) };
   if (options.model) options = { ...options, model: await realModel(id, options.model) };
   options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
-  if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model drives them (hover in 整栋楼)
+  if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model works there
   const told = { ...options, onModelFallback: info => { if (activity) activity.model = null; tellModelFallback(info); options.onModelFallback?.(info); } };
+  let activityBuf = '';
+  let sawActivityStep = false;
+  const setActivityAction = action => {
+    if (!activity || !action) return;
+    const clean = String(action).replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!clean || clean === activity.liveAction) return;
+    activity.liveAction = clean;
+    activity.updatedAt = Date.now();
+    if (activity.folder && activity.request) pushActivityChange(activity.folder, activity.request);
+  };
   let monitored = activity ? { ...told,
     onStart: () => {
-      activity.startedAt = activity.lastActivity = Date.now();
+      activity.startedAt = activity.lastActivity = activity.updatedAt = Date.now();
       activeOfficeSteps.add(activity);
       if (activity.request) send('board:changed', { folder: activity.folder });
       if (['mock-review', 'paper-review'].includes(activity.step)) send('floors:changed', { folder: activity.folder, request: activity.request });
       else if (isSwarmReq) pushSwarmStart(swFolder, rootReq);
+      else if (activity.folder && activity.request) pushActivityChange(activity.folder, activity.request);
       options.onStart?.();
     },
-    onProgress: chunk => { activity.lastActivity = Date.now(); options.onProgress?.(chunk); },
+    onStep: event => {
+      activity.lastActivity = Date.now();
+      sawActivityStep = true;
+      activityBuf = '';
+      if (event?.kind === 'tool') {
+        const label = doing.fromTool(event.name, event.input);
+        if (label) setActivityAction(label);
+      } else if (event?.kind === 'think' || event?.kind === 'text') {
+        setActivityAction('思考与整理判断中');
+      }
+      options.onStep?.(event);
+    },
+    onProgress: chunk => {
+      activity.lastActivity = Date.now();
+      if (id !== 'claude' && !sawActivityStep) {
+        activityBuf += String(chunk || '');
+        const lines = activityBuf.split('\n');
+        activityBuf = lines.pop().slice(-400);
+        for (const l of lines) {
+          const w = doing.fromLine(l);
+          if (w) setActivityAction(w);
+        }
+        if (lines.length === 0 && activityBuf.length <= 240) {
+          const w = doing.fromLine(activityBuf);
+          if (w) setActivityAction(w);
+        }
+      }
+      options.onProgress?.(chunk);
+    },
   } : isSwarmReq ? { ...told,
     onStart: () => {
       pushSwarmStart(swFolder, rootReq);
@@ -1031,6 +1109,8 @@ async function runAIOnce(id, prompt, options = {}) {
   const stopSignal = doing.signal();
   if (stopSignal?.aborted) throw Object.assign(new Error('已停下'), { aborted: true, stopped: true });
   if (stopSignal && !options.signal) monitored = { ...monitored, signal: stopSignal };
+  const inHand = request ? { folder: swFolder, request: rootReq || request, controller: new AbortController() } : null;
+  if (inHand) monitored = { ...monitored, signal: AbortSignal.any([inHand.controller.signal, ...(monitored.signal ? [monitored.signal] : [])]) };
   const watched = doing.watchRun(id);
   if (watched) {
     doing.who(providers.provider(id).name, { model: options.model ?? null, effort: options.effortRecord?.sent ?? options.effort ?? null });
@@ -1053,6 +1133,7 @@ async function runAIOnce(id, prompt, options = {}) {
     send('board:changed', { folder: swFolder });
   }
   swarmRouter.acquire(id);
+  if (inHand) requestRuns.add(inHand);
   try {
     const result = await budget.runAI(id, prompt, monitored, {
       name: providers.provider(id).name, timeout: planner.timeoutFor(options.mode, options.timeout), run: planner.run, usage,
@@ -1079,8 +1160,12 @@ async function runAIOnce(id, prompt, options = {}) {
   } finally {
     swarmRouter.release(id);
     if (activity) activeOfficeSteps.delete(activity);
+    requestRuns.delete(inHand);
     if (entry) send('board:changed', { folder: swFolder });
-    if (['mock-review', 'paper-review'].includes(activity?.step) || isSwarmReq) {
+    if (activity?.folder && activity?.request) {
+      pushActivityChange(activity.folder, activity.request, true);
+      if (isSwarmReq && rootReq && rootReq !== activity.request) send('floors:changed', { folder: swFolder, request: rootReq });
+    } else if (['mock-review', 'paper-review'].includes(activity?.step) || isSwarmReq) {
       send('floors:changed', { folder: swFolder, request: (isSwarmReq ? rootReq : request) || activity?.request });
     }
     if (metering) {
@@ -1374,29 +1459,9 @@ function registerActions() {
       approve: (request, permit) => approveWith(request, async () => permit, undefined, folder),
     }, f, { findings, signal }),
   };
-  // Who drives whom, said when the pointer rests on a figure in 整栋楼 (2026-12-05): the project assistant as it would answer a routine
-  // turn now, a seat by the model it really runs (or, idle, its provider's usual model).
-  const usualModel = id => { try { return providers.modelFor(id, 'normal'); } catch { return null; } };
-  // With the thinking strength too (drive-words.js): what a run really sent when known, else what its level of work asks for. The
-  // assistant's replies ask for no strength (runAI without level), so it shows what the model itself carries.
-  const driveOf = (provider, model, how) => driveWords(provider, model, { ...how, codex: provider === 'codex' ? codexDefaults() : null });
-  const drivers = {
-    assistant: folder => {
-      const job = coordinatorJobFor(folder);
-      if (!job) return null;
-      try { return { provider: job.provider, drive: '由 ' + driveOf(job.provider, job.model, {}) + '驱动' }; } catch { return null; }
-    },
-    words: (provider, model, how = {}) => {
-      try {
-        return model ? '由 ' + driveOf(provider, model, how) + '驱动'
-          : '平时由 ' + driveOf(provider, usualModel(provider), { level: 'normal' }) + '驱动';
-      } catch { return null; }
-    },
-    usual: () => Object.fromEntries(agents().map(a => [a.id, drivers.words(a.id, null)])),
-  };
   building = floorActions.register({
+    heldWork,
     trouble: { research: state => troubles?.research(state), document: state => troubles?.document(state) },
-    drivers,
     // the project's new files clash with a finished module of this request: it is on its way back to its writer (align.js)
     onOutside: async ({ state, ...clash }) => {
       if (state !== 'conflict') return;
@@ -2031,6 +2096,7 @@ function registerActions() {
     if (planning.has(key)) throw new Error('「' + area + '」正在细化，请稍等');
     const controller = new AbortController();
     controller.folder = folder;
+    controller.args = { kind: 'refine', who: area };
     planning.set(key, controller);
     const progress = planningProgress.begin(folder, request, key, 'refine');
     try {
@@ -2079,6 +2145,7 @@ function registerActions() {
     if (!lists.agents.length) throw new Error('请先在“AI 助手”里连接至少一个 AI');
     const controller = new AbortController();
     controller.folder = project.folder;
+    controller.args = { kind, note, who, decisions, userWords };   // written again as asked after 「停下」 and 「继续」
     planning.set(key, controller);   // taken before the preparation, so a second click cannot start a second planner
     const progress = planningProgress.begin(project.folder, request, key, kind);
     try {
@@ -2226,7 +2293,7 @@ function registerActions() {
       progress.finish();
     }
   }
-  handle('outline:run', (request, kind, note, who, decisions, userWords) => runOutline(request, kind, note, who, null, decisions, userWords));
+  handle('outline:run', (request, kind, note, who, decisions, userWords) => goAhead(request) || runOutline(request, kind, note, who, null, decisions, userWords));
 
   // 小改动快车道 (Warp-style adaptive ceremony): skips heavyweight multi-module planning while keeping full sandbox isolation,
   // zero-token preflight checks, cross-AI review, native confirmation, and rollback.
@@ -2326,6 +2393,7 @@ function registerActions() {
   });
 
   async function begin(folder, request, permit) {
+    goAhead(request);
     // a project on GitHub starts from GitHub's newest version (only a plain fast-forward; the user's own changes are never touched)
     if (github.link(folder) && !worker.workspace(request).exists()) await github.sync(folder).catch(() => null);
     await startUnder(folder, request, permit);
@@ -2445,6 +2513,7 @@ function registerActions() {
     checkDispatch(approved.outline);
     if (worker.busy(request)) throw new Error('这条需求正在做');
     if (state && state.grant.active) {   // still approved (it paused to wait for you): just go on
+      goAhead(request);
       worker.begin(project.folder, request);
       return { started: true };
     }
@@ -2651,7 +2720,7 @@ function registerActions() {
       if (building.research.get(request)?.folder !== folder) throw new Error('这个项目里找不到这轮实验');
       return building.research.figureImage(request, id);
     },
-    answerResearch: (...args) => answerExperiment(building.research, ...args),
+    answerResearch: (folder, request, ...rest) => { goAhead(request); return answerExperiment(building.research, folder, request, ...rest); },
     outlineState: async (request, folder) => {
       folder ||= projectInfo()?.folder;
       const state = await outlineFor(folder, request);
@@ -2758,6 +2827,7 @@ function registerActions() {
     reviseOutline: async (request, note, folder) => {
       send('phone:changed', { kind: 'outline', request });
       try {
+        goAhead(request);
         return await runOutline(request, 'revise', note, null, folder);
       } finally {
         send('phone:changed', { kind: 'outline', request });
@@ -3022,6 +3092,7 @@ function registerActions() {
     const state = await callIn(project.folder, 'work.state', { request });
     if (worker.busy(request)) worker.wake();   // its loop may be resting on a question about a proposed module
     if (!state || !project || worker.busy(request) || state.finished) return state;
+    if (heldWork.has(request)) return state;   // the person said to stop: only 「继续」 or a button starts it again
     if (state.grant.active) worker.begin(project.folder, request);
     else {
       const permit = permits.covering(project.folder, request);
@@ -3043,7 +3114,7 @@ function registerActions() {
     },
   });
   troubles = require('./trouble-actions').register({
-    mender, handle, dir: app.getPath('userData'), send, tellPhone, projectInfo, goOn, runOutline,
+    mender, handle, dir: app.getPath('userData'), send, tellPhone, projectInfo, goOn, runOutline, held: id => heldWork.has(id), goAhead,
     providers: () => providers.PROVIDERS, connected: connectedAgents, quotas: () => Object.fromEntries(quota.LIVE.map(id => [id, liveQuota.reading(id)])),
     building: () => building, call: callIn, permitted: (folder, request) => Boolean(permits.covering(folder, request)),
     planning: request => planning.has(request), projects: () => settings.projects.filter(directoryExists),
@@ -3242,6 +3313,7 @@ function registerActions() {
       note: typeof note === 'string' && note.trim() ? note : null,
       ...(cleanHandoff ? { handoff: cleanHandoff } : {}),
     });
+    goAhead(request);
     return goOn(request);
   });
 
@@ -3486,7 +3558,7 @@ function registerActions() {
 
   // Every request of a project folder, finished or not, with what the projects list shows of it.
   function projectBrief(folder, items, unavailable = false, office = false, enrich = true, board = null) {
-    const live = office ? [...activeOfficeSteps, ...(board ? building.documentActivity : [])].filter(s => s.folder === folder) : [];
+    const live = [...activeOfficeSteps, ...(office && board ? building.documentActivity : [])].filter(s => s.folder === folder);
     const maxParallel = projectStore ? projectStore.get(folder).pacing.maxParallel : null;
     const heldIds = throttledProviders();
     const throttledInfo = heldIds.map(id => {
@@ -3503,6 +3575,7 @@ function registerActions() {
     const totalActiveInProject = [...activeByReq.values()].reduce((sum, n) => sum + n, 0);
     const views = items.map(item => {
       const steps = worker.current(item.id)?.steps || [];
+      const roomActivity = [...steps, ...live.filter(s => s.request === item.id)];
       const sw = swarmFor(item.id);
       const swUsage = sw ? swarmUsageOf(item.id) : null;
       const otherActive = Math.max(0, totalActiveInProject - (activeByReq.get(item.id) || 0));
@@ -3541,14 +3614,14 @@ function registerActions() {
           ...(s.spread ? { spread: true } : {}),
         })) } : {}),
         ...(tuningOf(item.id) ? { tuning: requestTuning.label(tuningOf(item.id)) } : {}),   // /model /effort /plan: 「写代码 · high」
-        ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0,
-          activity: [...steps, ...live.filter(s => s.request === item.id)] } : {}),
+        ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0, activity: roomActivity }
+          : roomActivity.length ? { activity: roomActivity } : {}),
       };
     });
     const floors=building.floors.list(folder,views.map(v=>v.id));
     const brief=buildingBrief({ floors, views, unavailable, board, track: folder,   // track: the floor steps' timings (floor-steps.js)
       officeExperts: office ? ids => building.experts.residents(folder, ids) : null,
-      maxParallel, troubleOf: (id, module) => troubles?.of(id, module) || null,
+      maxParallel, troubleOf: (id, module) => troubles?.of(id, module) || null, heldOf: id => heldWork.has(id),
       throttled: throttledInfo.length ? throttledInfo : null,
       machineOf: id => building?.research?.machineStore?.get?.(id) || null,
       ...projectStore.standing(folder), document: id => building.documents.peek(id), research: id => {
@@ -4019,6 +4092,9 @@ function registerActions() {
       const heard = await hearSwarm(project, text, floor);
       if (heard?.result) return heard.result;
       if (heard?.slash) slash = heard.slash;
+      // 「停下」「继续」（stop-words.js）：软件真的去停、真的接着做，不经过 AI
+      const said = !slash.command && !picked ? await hearStop(project, String(text || '').trim(), floor) : null;
+      if (said) return said;
     }
     if (slash.panel) throw new Error('「/' + slash.command + '」只在电脑上用');
     // /model /effort /review /status /stop /exp /paper /survey /export …：主进程直接做（slash-actions.js）
@@ -4063,6 +4139,69 @@ function registerActions() {
       return res;
     } finally { routing.delete(project.folder); }
   }
+  // ---- 「停下」「继续」 (stop-work.js) ----
+  const planningOf = (folder, request) => [...planning].filter(([k, c]) => c.folder === folder && (k === request || k.startsWith(request + '\u0000'))).map(([, c]) => c);
+  const realFloor = (folder, floor) => (floor && building.floors.data.projects[folder]?.floors.find(f => f.id === floor)) || null;   // not the placeholder ground floor
+  const tellFloor = (folder, floor, text) => {
+    if (realFloor(folder, floor)) { building.floors.say(folder, floor, { role: 'floor', text, request: null }); send('floors:changed', { folder }); tellPhone('requests', null); }
+    else { projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', text }); send('coordinator:changed', { folder }); }
+  };
+  const stopWork = require('./stop-work').make({
+    held: heldWork, requests: folder => stillOpen(folder), floorFor: (folder, id) => floorFor(folder, id), template: (folder, id) => floorTemplate(folder, id),
+    building: () => building, worker, troubles: () => troubles, ask: options => askDialog.showMessageBox(window, options), tell: tellFloor,
+    planning: { of: planningOf, run: (folder, request, a) => { runOutline(request, a.kind, a.note, a.who, folder, a.decisions, a.userWords).catch(() => {}); } },   // failing is reported by the planner (troubles)
+    office: { of: (folder, id) => [...requestRuns].filter(r => r.request === id), halt: (folder, id) => { for (const r of requestRuns) if (r.request === id) r.controller.abort(); } },
+    goOnBuild: async (folder, request) => {
+      const outline = await callIn(folder, 'outline.state', { request });
+      if (!outline.approval) return true;   // only a second opinion was being asked for
+      const state = await callIn(folder, 'work.state', { request });
+      const scope = ({ folder, message, detail }) => askScope(folder, request, message, detail);
+      if (state?.grant.active || permits.covering(folder, request)) { await startWith(request, scope, folder); return true; }
+      startWith(request, scope, folder).catch(error => tellFloor(folder, null, '没能接着做：' + error.message));
+      return false;
+    },
+    changed: folder => { send('floors:changed', { folder }); send('coordinator:changed', { folder }); tellPhone('work', null); },
+  });
+  // what was said and what the app did about it, in the floor's conversation or the 总管's
+  async function stopReply(project, said, floor, text) {
+    const folder = project.folder, f = realFloor(folder, floor);
+    if (f) {
+      building.floors.say(folder, floor, { role: 'user', text: said });
+      const floorReply = building.floors.say(folder, floor, { role: 'floor', text, request: null });
+      send('floors:changed', { folder }); tellPhone('requests', null);
+      return { created: null, hub: await projectHubView(folder), reply: null, floorReply, state: appState() };
+    }
+    projectStore.appendMessage(folder, { role: 'user', text: said });
+    const reply = projectStore.appendMessage(folder, { role: 'coordinator', kind: 'answer', text });
+    send('coordinator:changed', { folder });
+    return { created: null, hub: await projectHubView(folder), reply, state: appState(), action: null };
+  }
+  async function hearStop(project, said, floor) {
+    const folder = project.folder, heard = stopWords.hear(said);
+    if (!heard || realFloor(folder, floor)?.template === 'ops') return null;   // a routine floor has its own 暂停 / 恢复
+    if (heard.after && !heldWork.list(folder).length) return null;
+    const where = { floor, kind: floor ? null : heard.kind, training: heard.training };
+    if (heard.do === 'resume') {
+      const res = await stopWork.resume(folder, where);
+      return res.did ? stopReply(project, said, floor, res.text) : null;   // nothing was stopped: 「继续」 is about something else
+    }
+    doing.say('正在停下');
+    return stopReply(project, said, floor, (await stopWork.stop(folder, where)).text);
+  }
+  // What the AI answering decided about stopping, done by the app; and an answer that only says it stopped is never left standing.
+  async function stopDecision(folder, said, decision, floor, open) {
+    if (!decision || decision.stopped) return decision;
+    const target = open.some(r => r.id === decision.targetRequestId) ? decision.targetRequestId : null, where = { floor, request: target };
+    const done = text => ({ ...decision, action: 'answer', reply: text, choice: null, stopped: true });
+    if (decision.action === 'stop' && stopWords.mentionsStop(said) && !stopWords.asksStopped(said)) return done((await stopWork.stop(folder, where)).text);
+    if (decision.action === 'resume' && /继续|恢复|接着|重新|开始|go on|resume/i.test(said)) return done((await stopWork.resume(folder, where)).text);
+    if (['stop', 'resume'].includes(decision.action)) return done(await stopWork.standing(folder, floor));   // a question, not an order
+    if (decision.action !== 'answer' || !stopWords.mentionsStop(said) || !stopWords.claimsStopped(decision.reply)) return decision;
+    if (stopWords.asksStopped(said) || coordinator.isQuestion(said)) return done(await stopWork.standing(folder, floor));
+    const res = await stopWork.stop(folder, where);
+    if (res.did) return done(res.text);
+    return decision;
+  }
   let slashActs = null;
   const slashActions = () => slashActs || (slashActs = require('./slash-actions').make({
     projectStore, send, hubView: folder => projectHubView(folder), appState, callIn, openForRouting,
@@ -4070,11 +4209,7 @@ function registerActions() {
     tunings: tuningStore, available: () => settings.available || [], runAI, secretOf,
     settings, habitStore, usage, liveQuota, swarmStore, prState, modelChoices,
     openArtifact: file => shell.openPath(file),
-    cancelPlanning: async (_folder, request) => {
-      const keys = [...planning.keys()].filter(k => k === request || k.startsWith(request + '\u0000'));
-      for (const k of keys) planning.get(k)?.abort?.();
-      return keys.length > 0;
-    },
+    stopWork, goAhead,
     snoozeTurn: (...a) => snoozeTurn(...a),
     // 预计交付: the same estimate as the project bar (projects:list)
     etaOf: async folder => {
@@ -4415,8 +4550,8 @@ function registerActions() {
     } else {
       const words = {
         floor: a.floor ? '好，接下来你说的话直接交给' + name(a.floor) + '。说「回到项目助手」就回来。' : '回来了，接下来跟项目助手说。',
-        building: a.show ? '整栋楼在右边，点哪一层就进哪一层。' : '收起来了。',
-        inventory: '我先把项目里已有的进度盘点一遍，结果在右边，你看对不对。',
+        building: a.show ? '白板打开了，每一层做到哪、谁在做都在上面。' : '白板收起来了。',
+        inventory: '我先把项目里已有的进度盘点一遍，结果在下面，你看对不对。',
         experts: '专家席打开了：可以看谁在席、调整或请新专家。',
         office: a.floor ? '这是' + name(a.floor) + '的办公室。' : '哪一层的办公室？说「看看研究层办公室」。',
         topic: '研究课题会一键盖调研、研究、写作三层，确认后从调研开工。' + (a.goal ? '' : '先说一句课题目标。'),
@@ -4792,12 +4927,15 @@ function registerActions() {
       coordRunning.add(project.folder);
       send('coordinator:changed', { folder: project.folder, busy: true });
       try {
+        let floors = [];
+        try { floors = projectBrief(project.folder, requests, false, false, false)?.floors || []; } catch { floors = []; }
         const rollingContext = projectStore.buildRollingContext(project.folder, {
           query: cleanText,
           overview,
           rules: teamRules(),
           projectFiles: listProjectFilesShallow(project.folder),
           gotchas: memory.matchGotchas(project.folder, cleanText, { limit: 4 }),
+          floors,
         });
         const expert = guideExperts.guidance(building.experts,guideExperts.PROJECT,building.experts.projectLabel(project.folder));
         const shared = guideExperts.guidance(building.experts,guideExperts.DISTRICT,null,true).tastes;
@@ -4806,7 +4944,7 @@ function registerActions() {
           rollingContext,
           userMessage: cleanText,
           proposeFirst: pState.pacing.proposeFirst,
-        }) + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
+        }) + '\n软件查到的实情：' + await stopWork.standing(project.folder) + '\n项目总管的工作笔记：' + JSON.stringify({expert,shared});
         // One run per message. When this AI cannot answer, the next coordinator answers the same message (replyWithRelay), and the person is told who did.
         doing.say('在想怎么回你');
         const got = await replyWithRelay(job, failed => coordinatorJobFor(project.folder, [failed], routeOpts), async j => {
@@ -4829,6 +4967,7 @@ function registerActions() {
     if (!decision) {
       decision = coordinator.heuristicTriage({ text: cleanText, overview, proposeFirst: pState.pacing.proposeFirst });
     }
+    decision = await stopDecision(project.folder, cleanText, decision, floor, requests);
     // A pure question or a bare 「继续」 is answered, never written down as a new task; polite requests ("能不能帮我把按钮改成蓝色？")
     // are allowed through when the coordinator AI decides create_request.
     if (decision.action === 'create_request' && ((coordinator.isQuestion(cleanText) && !coordinator.isPoliteRequest(cleanText)) || coordinator.bareGoOn(cleanText))) {
@@ -4982,7 +5121,7 @@ function registerActions() {
     try { job = building.offices.job(floorTalk.leadKind(f.template), serverless(cleanText)); } catch { job = null; }
     if (job) {
       doing.say('正在请这一层的 AI 回你');
-      const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, userMessage: cleanText, roomLog: projectStore.roomLog, folder });
+      const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, standing: '软件查到的实情：' + await stopWork.standing(folder, f.id), userMessage: cleanText, roomLog: projectStore.roomLog, folder });
       const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
         const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话', serverTalk: cleanText,
           ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: CHAT_MS, silence: 90000 });
@@ -4998,6 +5137,7 @@ function registerActions() {
     if (attachmentKey && !decision) throw new Error('这次还没能读完附件，请重试；附件保留在输入框里');
     const who = job ? (providers.PROVIDERS.find(x => x.id === job.provider) || { name: job.provider }).name : '';
     const mine = building.floors.say(folder, f.id, { role: 'user', text: cleanText, attachmentKey });
+    decision = await stopDecision(folder, cleanText, decision, f.id, open);
     // A pure question or a bare 「继续」 said on a floor is only answered; polite actionable requests are allowed through.
     if (decision && (decision.action === 'create_request' || decision.action === 'route_existing')
         && ((coordinator.isQuestion(cleanText) && !coordinator.isPoliteRequest(cleanText)) || coordinator.bareGoOn(cleanText))) {
@@ -5017,7 +5157,8 @@ function registerActions() {
       request = target.id;
       reply = reply || '已补进「' + coordinator.quoteTitle(target.text) + '」。';
     }
-    const floorReply = building.floors.say(folder, f.id, { role: 'floor', ...spoken('', { reply, known: decision?.known }), who, request });
+    const replyRequest = request || view?.steps?.request || null;
+    const floorReply = building.floors.say(folder, f.id, { role: 'floor', ...spoken('', { reply, known: decision?.known }), who, request: replyRequest });
     changed();
     return { created, reply: null, floorReply, state: appState() };
   }
@@ -5422,7 +5563,7 @@ async function missingModule({ request, folder, proposal }) {
 function resumeWork() {
   for (const { folder, request } of permits.takeResume()) {
     const permit = permits.covering(folder, request);
-    if (!permit || !fs.existsSync(folder) || worker.busy(request)) continue;
+    if (!permit || !fs.existsSync(folder) || worker.busy(request) || heldWork.has(request)) continue;
     requireBackend().request('work.start', { folder, request, ...PermitStore.ledger(permit) })
       .then(() => worker.begin(folder, request))
       .catch(() => {});
@@ -6036,6 +6177,7 @@ app.whenReady().then(async () => {
   habitStore = new habits.HabitStore(path.join(app.getPath('userData'), 'habits.json'));
   memory = new Memory(path.join(app.getPath('userData'), 'memory.json'));
   projectStore = new ProjectStore(path.join(app.getPath('userData'), 'projects-coord.json'));
+  heldWork = new HeldWork(path.join(app.getPath('userData'), 'held-work.json'), { changed: (folder, request) => send('floors:changed', { folder, request }) });
   swarmStore = new SwarmStore(path.join(app.getPath('userData'), 'swarm.json'));
   tuningStore = new requestTuning.TuningStore(path.join(app.getPath('userData'), 'request-tuning.json'));
   for (const folder of settings.projects) { try { importVerifiedLessons(folder); } catch { /* a vault can be offline */ } }
