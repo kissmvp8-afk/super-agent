@@ -366,12 +366,18 @@ class ServerTools {
     const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'super-agent-up-')), pack = '.super-agent-up-' + crypto.randomBytes(4).toString('hex') + '.tgz';
     try {
       for (const f of files) { const to = path.join(stage, 'files', f); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(path.join(root, f), to); }
-      const made = await this.machines.exec('tar', ['-czf', pack, '-C', 'files', '.'], { cwd: stage, signal: run.signal });
-      if (made.code !== 0) throw new Error('没能打包：' + clip(made.tail, 300));
-      const sent = await this.machines.exec('scp', [...scpArgs(m), path.join(stage, pack), m.host + ':' + home.replace(/\\/g, '/') + '/' + pack], { signal: run.signal });
-      if (sent.code !== 0) throw new Error('没能传上去：' + sshWords(sent.tail));
-      const r = this.reached(await this.ssh(m, remoteLine({ ...m, folder: home }, 'tar -xzf ' + pack + (m.os === 'windows' ? ' && del ' : ' && rm -f ') + pack), { signal: run.signal, minutes: 5 }));
-      if (r.code !== 0) throw new Error('传上去了但没能解开：' + clip(r.tail, 300));
+      const to = m.host + ':' + home.replace(/\\/g, '/') + '/';
+      if (m.os === 'windows' || process.platform === 'win32') {   // the tar that comes with Windows breaks on Chinese file names
+        const sent = await this.machines.exec('scp', [...scpArgs(m), '-r', 'files/.', to], { cwd: stage, signal: run.signal });
+        if (sent.code !== 0) throw new Error('没能传上去：' + sshWords(sent.tail));
+      } else {
+        const made = await this.machines.exec('tar', ['-czf', pack, '-C', 'files', '.'], { cwd: stage, signal: run.signal });
+        if (made.code !== 0) throw new Error('没能打包：' + clip(made.tail, 300));
+        const sent = await this.machines.exec('scp', [...scpArgs(m), path.join(stage, pack), to + pack], { signal: run.signal });
+        if (sent.code !== 0) throw new Error('没能传上去：' + sshWords(sent.tail));
+        const r = this.reached(await this.ssh(m, remoteLine({ ...m, folder: home }, 'tar -xzf ' + pack + ' && rm -f ' + pack), { signal: run.signal, minutes: 5 }));
+        if (r.code !== 0) throw new Error('传上去了但没能解开：' + clip(r.tail, 300));
+      }
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
     this.log(run, m, '传了 ' + files.length + ' 个文件');
     return '传好了 ' + files.length + ' 个文件（' + (bytes / 1048576).toFixed(1) + ' MB）到 ' + home + '\n' + files.slice(0, 40).join('\n') + (files.length > 40 ? '\n……' : '');
