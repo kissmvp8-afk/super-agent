@@ -218,7 +218,7 @@
   }
   // A research round's report card (2026-12-13, research-report.js): the main number over the rounds as one small curve, the
   // target as a dashed line, the latest round a dot, the best a ring. sparkModel is the arithmetic (test/room.test.js); spark
-  // draws it. The line is drawn once, the first time the card shows: the room is redrawn often, so a redraw mid-way carries on
+  // draws it. The line grows each time the room is opened: the room is redrawn often, so a redraw mid-way carries on
   // from the same moment (a negative delay) instead of starting over.
   function sparkModel(rep, W = 300, H = 46) {
     const pts = (rep && Array.isArray(rep.points) ? rep.points : []).filter(p => typeof p.value === 'number' && Number.isFinite(p.value));
@@ -244,15 +244,32 @@
   const sparkSeen = new Map();   // card id -> when its line was first drawn
   let sparkCount = 0;
   const SPARK_MS = 2200;
+  // uncovered left to right (a clip, so it stays exact however wide the card is), the area after it, the dots as the line gets there.
+  // Script animations, not CSS ones: redraw.js finishes the CSS entrances of what a redraw merely replaces, and the room is redrawn
+  // right after it opens. since: how long ago it began.
+  function growSpark(box, since) {
+    const M = window.Motion;
+    if (!M || since >= SPARK_MS) return;
+    const go = (n, frames, duration, delay, easing) => n && M.animate(n, frames, { duration, delay: delay - since, easing, fill: 'backwards' });
+    go(box.querySelector('svg'), [{ clipPath: 'inset(-6px 100% -6px 0)' }, { clipPath: 'inset(-6px 0 -6px 0)' }], 1400, 200, 'flow');
+    go(box.querySelector('.rep-area'), [{ opacity: 0 }, { opacity: 1 }], 700, 1000, 'out');
+    go(box.querySelector('.rep-best'), [{ opacity: 0, scale: .3 }, { opacity: 1, scale: 1 }], 'slow', 1000, 'spring');
+    go(box.querySelector('.rep-last'), [{ opacity: 0, scale: .3 }, { opacity: 1, scale: 1 }], 'slow', 1450, 'spring');
+  }
+  // the room is opened again: its curves grow again (2026-12-23), those still standing in it and those about to be drawn
+  function growAgain(root) {
+    sparkSeen.clear();
+    for (const b of root?.querySelectorAll('.rep-viz') || []) if (b._spark) { sparkSeen.set(b._spark, performance.now()); growSpark(b, 0); }
+  }
   function spark(rep, id, onDraft) {
     const g = sparkModel(rep);
     if (!g) return null;
     const box = document.createElement('div');
     box.className = 'rep-viz';
+    if (id) box._spark = id;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (id && !sparkSeen.has(id)) sparkSeen.set(id, now);
     const since = id ? now - sparkSeen.get(id) : Infinity;
-    if (since < SPARK_MS) { box.classList.add('drawing'); box.style.setProperty('--spark-at', -Math.round(since) + 'ms'); }
     const svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', '0 0 ' + g.W + ' ' + g.H);
     svg.setAttribute('preserveAspectRatio', 'none');
@@ -285,6 +302,7 @@
       w.textContent = g.goalWords;
       box.append(w);
     }
+    growSpark(box, since);
     const said = rep.points.map(p => (p.n ? '第 ' + p.n + ' 轮 ' : '基线 ') + fmtNum(p.value)).join('，');
     box.setAttribute('role', 'img');
     box.setAttribute('aria-label', (rep.metric?.label || '主指标') + '：' + said + (g.goalWords ? '；' + g.goalWords : ''));
@@ -520,7 +538,7 @@
     return { close, update, isOpen: () => !box.hidden };
   }
 
-  const api = { parse, address, targets, floorLabel, floorToken, picker, slashPicker, card, avatar, chips, spark, sparkModel };
+  const api = { parse, address, targets, floorLabel, floorToken, picker, slashPicker, card, avatar, chips, spark, sparkModel, growAgain };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.Room = api;
 })();

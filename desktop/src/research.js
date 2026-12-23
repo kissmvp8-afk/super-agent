@@ -4,6 +4,7 @@ const registry = require('./protocol-registry');
 const { isDeepStrictEqual } = require('node:util');
 const { assetPath, safeInventoryPath } = require('./project-assets');
 const { writeStateJson } = require('./state-json');
+const stepTrail = require('./step-trail');
 const { FloorRuns } = require('./floor-runs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { SingleFlight } = require('./single-flight');
@@ -694,6 +695,7 @@ class Research extends FloorRuns {
   save(state) {
     state.cycles = direction.cycles(state);
     state.updatedAt = this.now();
+    stepTrail.note(state, this.now());
     fs.mkdirSync(this.dir, { recursive: true });
     const file = this.file(state.request);
     writeStateJson(file, state, 1);
@@ -734,6 +736,9 @@ class Research extends FloorRuns {
     const metric = require('./research-report').primaryMetric(state);
     const rounds = state.rounds.map(r => (r.fork?.children?.length && r.step !== 'fork'
       ? { ...r, forkLines: r.fork.children.filter(c => !c.chosen).map(c => '「' + c.title + '」：' + fork.result(c, metric)) } : r));
+    // 每轮的成绩单（round-card.js）：the page draws it, nothing of it is stored
+    const cards = require('./round-card').cards(state, top ? top.n : null);
+    rounds.forEach((r, i) => { if (cards.has(r.n)) rounds[i] = { ...r, card: cards.get(r.n) }; });
     return { ...state,...office, rounds, mainSeries: require('./research-report').mainSeries(state), methodology: { ...require('./research-method').methodology(state),
       compliance:design, mockReview:state.mockReviews?.at(-1) || null, audit:state.designAudit || {} },
       mockVenues:require('./research-mock-review').venues.map(v=>({ id:v.id, name:v.name })),

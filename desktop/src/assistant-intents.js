@@ -32,6 +32,8 @@ const RE = {
   settings: new RegExp('^(?:请|帮我)?(?:打开|看看?|去)?(?:一下)?(?:设置|花钱上限|预算上限|预算|派活设置|派活和花钱|授权记录)(?:页|页面)?' + tail),
   helpers: new RegExp('^(?:请|帮我)?(?:打开|看看?|去)?(?:一下)?(?:连接|连上|接入|登录)?\\s*(?:AI 助手|AI助手|各家 ?AI|AI)(?:吧)?' + tail, 'i'),
   team: new RegExp('^(?:请|帮我)?(?:打开|看看?|展开|看一下)(?:一下)?(?:我的|你的)?团队' + tail),
+  // 过程回放（长卷）：「回放一下」「回放一下登录页」「看看月度报表的过程回放」；「经验回放」是强化学习里的词，不算
+  replay: [/^(?:请|帮我|给我)*回放(?:一下|一遍)?(.{0,30}?)(?:的过程|是?怎么做(?:出来)?的)?(?:吧)?$/, /^(?:请|帮我|给我)*(?:打开|看一下|看看?|放|播放)?(?:一下|一遍)?(.{0,30}?)的?过程回放(?:一下|一遍)?(?:吧)?$/, /^(?:请|帮我|给我)*(?:把)?(.{0,30}?)(?:的过程)?回放(?:一下|一遍)(?:吧)?$/],
   exportBrief: /导出.{0,8}进展(?:页|报告)?|(?:做|生成|出)(?:一份|一个)?进展页/,
   full: /全(?:部)?交给\s*AI|全托管|完全托管|全自动|你们自己(?:定|做|看着办)吧?$/i,
   easy: /省心托管|半托管|^托管(?:吧|一下)?[。！!]?$|^(?:开|打开|开启)托管/,
@@ -107,6 +109,12 @@ function parse(text, ctx = {}) {
   }
 
   if (RE.team.test(words)) return { do: 'team' };
+  const said = words.replace(/[。！!~～.？?\s]+$/, '');
+  const replay = !/经验回放/.test(said) && said.length <= 40 && RE.replay.map(re => re.exec(said)).find(Boolean);
+  if (replay) {
+    const which = (replay[1] || '').trim().replace(/^[「“"']|[」”"']$/g, '');
+    return /^(?:这条|这个|刚才|上一?[条个]|最近|它)/.test(which) || !which ? { do: 'replay' } : { do: 'replay', goal: which };
+  }
   if (RE.experts.test(words) && words.length <= 24) return { do: 'experts' };
   if (RE.exportBrief.test(words) && words.length <= 24) return { do: 'export-brief' };
   if (RE.settings.test(words)) return { do: 'settings' };
@@ -130,7 +138,7 @@ const removable = f => f && f.state === 'shell' && !f.virtual && !f.dispatched &
 const raises = (from, to) => HANDS_ORDER.indexOf(to) > HANDS_ORDER.indexOf(from || 'watch');
 
 // What a stored message may keep of an action (the reply's offer buttons are drawn from it).
-const DOES = new Set(['add-floor', 'remove-floor', 'hands', 'floor', 'building', 'inventory', 'experts', 'office', 'topic', 'export-brief', 'settings', 'helpers', 'team', 'choose', 'swarm']);
+const DOES = new Set(['add-floor', 'remove-floor', 'hands', 'floor', 'building', 'inventory', 'experts', 'office', 'topic', 'export-brief', 'settings', 'helpers', 'team', 'replay', 'choose', 'swarm']);
 const id = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : null;
 function cleanAction(a, depth = 0) {
   if (!a || typeof a !== 'object' || !DOES.has(a.do)) return null;

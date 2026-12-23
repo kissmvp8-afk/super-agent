@@ -300,8 +300,9 @@ read answer
       assert.deepEqual(clipped, [], 'squeezed shorter than its content at ' + where);
     };
     // Let what is moving finish (a fold opening, a card arriving) before measuring or taking a picture; loops never finish.
-    const settled = () => page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect && a.effect.getTiming().iterations !== Infinity)
-      .map(a => a.finished.catch(() => {}))));
+    // Asked again and again instead of awaiting `finished`: on a leaf that is folded away Chromium ends the animation without ever
+    // keeping that promise, and the whole test then waited for good.
+    const settled = () => page.waitForFunction(() => document.getAnimations().every(a => !a.effect || a.effect.getTiming().iterations === Infinity || a.playState !== 'running'));
     const shot = async name => { await settled(); await notClipped(name); if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, name) }); } };   // let the motion settle first
 
     // The app's own things (AI 助手 …) are at the foot of the left panel; in a narrow window the panel comes when asked.
@@ -1094,6 +1095,32 @@ read answer
     assert.match(tweakRuns[1], /导出的表格再加一列备注/);
     assert.match(tweakRuns[1].split(/^(?:claude|codex) (?:argv|cwd):/m)[0], /这次只做模块 3：导出 Excel/, 'only module 3 was redone');
     await delivered.locator('.delivery-more summary', { hasText: '后来改过 1 次' }).waitFor();
+
+    // 过程回放: the finished work carries one small scroll of how it was made; it opens over the window, is dragged, and keeps a picture
+    const scroll = page.locator('#done-scroll .scroll-thumb');
+    await scroll.scrollIntoViewIfNeeded();
+    await shot('9d-scroll-thumb.png');
+    await scroll.click();
+    const open = page.getByRole('dialog', { name: '过程回放' });
+    await open.waitFor();
+    const madeOf = await page.evaluate(() => { const p = window.RequestScroll.shown.test.plan; return { done: p.done, seals: p.marks.filter(m => m.seal).map(m => m.seal), again: p.marks.some(m => m.kind === 'name' && /再改一处$/.test(m.text)), names: p.marks.filter(m => m.kind === 'name').map(m => m.text) }; });
+    assert.equal(madeOf.done, true);
+    assert.equal(madeOf.seals.filter(s => s === 'cheng').length, 2, 'delivered, then delivered again after the sentence: ' + JSON.stringify(madeOf));
+    assert.ok(madeOf.again && madeOf.names.includes('导出 Excel'), JSON.stringify(madeOf));
+    const bar = open.getByRole('slider'), track = await bar.boundingBox();
+    await page.mouse.move(track.x + track.width * .3, track.y + 20); await page.mouse.down(); await page.mouse.move(track.x + track.width * .5, track.y + 20, { steps: 4 }); await page.mouse.up();
+    assert.ok(Math.abs(Number(await bar.getAttribute('aria-valuenow')) - 50) < 4);
+    await page.waitForTimeout(500);
+    await shot('9e-scroll-open.png');
+    const picture = path.join(work, 'kept.png');
+    await app.evaluate(({ dialog }, filePath) => { globalThis.__save = dialog.showSaveDialog; dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, picture);
+    await open.getByRole('button', { name: '存长图' }).click();
+    await page.waitForFunction(() => !document.querySelector('.juan-keep button').disabled);
+    await app.evaluate(({ dialog }) => { dialog.showSaveDialog = globalThis.__save; });
+    assert.equal(fs.readFileSync(picture).subarray(1, 4).toString(), 'PNG');
+    await page.keyboard.press('Escape');
+    await open.waitFor({ state: 'detached' });
+
     await page.getByRole('button', { name: '← 返回对话' }).click();
     await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
 
@@ -1345,7 +1372,17 @@ read answer
     assert.match(lines[1][1], /\blow\b/, 'in the colour of its own ring');
     await shot('11c-rings.png');
     await ring.click();
-    await page.locator('#helper-list .helper').first().waitFor();
+    // the ring opens 花销, led by the river picture of what is left and where it went (quota-river.js)
+    const tank = page.locator('#quota-river .qr-ai[data-ai="claude"]');
+    await tank.waitFor();
+    assert.match(await tank.locator('.qr-left').textContent(), /^8%$/, 'the window with the least left');
+    await tank.hover();
+    await page.locator('#quota-river .qr-foot.is-saying .qr-say', { hasText: /^Claude 本周剩 8%/ }).waitFor();
+    await shot('11d-river.png');
+    const riverSaid = await page.evaluate(() => window.superAgent.askAssistant('额度还够吗？'));
+    assert.deepEqual(riverSaid.blocks.map(b => b.type), ['quota']);
+    assert.match(riverSaid.reply, /Claude.* 剩 8%/);
+    await page.locator('#helper-list .helper').first().waitFor({ state: 'attached' });
     await page.locator('#settings-close').click();
 
     // 7. The page has no Node access and cannot open windows or navigate away.
@@ -1376,14 +1413,14 @@ read answer
       'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openPatrolDisk',
       'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'paperLeft', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
       'phoneRemoteOpen', 'memoryForget', 'memoryPage', 'memoryUndo', 'works', 'workShot', 'workOpen', 'workClose', 'workSay', 'workFolder', 'workPdf', 'workSave', 'workShare', 'workTakeBack', 'workCopy', 'onWorkState', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
-      'rateResearch', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
+      'rateResearch', 'readStory', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
       'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint', 'researchRecord',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',
       'resolveFloorReopen', 'restoreThrottle', 'retryModule', 'reviewChoice', 'revokePermit', 'revokeRule', 'rollbackWork', 'roomPage', 'routeChoice', 'routine',
-      'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'sendCoordinator',
+      'runPlanner', 'saveKey', 'saveMachine', 'saveProjectBrief', 'saveProjectMemory', 'saveProjectPacing', 'saveRole', 'saveStory', 'sendCoordinator',
       'sendModuleMessage', 'setBudget', 'setConnected', 'setCritics', 'setDeferPerson', 'setDispatchMode', 'setDistrictName', 'setHandsOff',
       'setMachineToken', 'setPlanRole', 'setProfessional', 'setRole', 'setSwarm', 'shareLesson', 'shareModule', 'shareRole', 'onShareNews', 'shareAuto', 'onShareAuto',
-      'publicLibrary', 'publicLesson', 'publicShares', 'pushwardDemo', 'pushwardOn', 'pushwardRemoveKey', 'pushwardSetKey', 'pushwardStatus', 'pushwardTest', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
+      'quotaMap', 'publicLibrary', 'publicLesson', 'publicShares', 'pushwardDemo', 'pushwardOn', 'pushwardRemoveKey', 'pushwardSetKey', 'pushwardStatus', 'pushwardTest', 'retryShare', 'startUpdates', 'state', 'status', 'stopAllWork', 'stopCoordinator', 'stopJoint', 'stopLaunch', 'stopWork', 'submitFeedback', 'submitRequest',
       'switchProject', 'syncNotes', 'takeover', 'ticketDecide', 'tryFinished', 'turnOutline', 'tweak', 'unsnoozeRequest', 'viewCode', 'widenRule', 'workState'].sort());
     // Memory (left panel, above 设置): the words sent back in this run are there, and one of them is forgotten for good.
     await page.click('#nav-memory');

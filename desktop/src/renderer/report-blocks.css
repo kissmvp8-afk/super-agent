@@ -136,3 +136,6 @@
   .rb button, .rb-floors-wrap, .rb-fold-btn, .rb-bar-pct { transition: none; }
 }
 @media (prefers-color-scheme: dark) { .rb-now-k { color: #14110a; } }
+
+/* ———— 额度和花费的河流图（quota-river.js） ———— */
+.rb-river { padding: 14px 14px 10px; border-radius: var(--r-m); background: var(--rb-card); box-shadow: var(--rb-rim), var(--rb-shadow); }

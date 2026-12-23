@@ -19,6 +19,8 @@
   const kept = new Map();
   const isReducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+  const easeGrow = t => (t < .5 ? 2 * t * t : 1 - Math.pow(2 - 2 * t, 2.4) / 2);   // from the start: sets off slowly, settles slowly
+  const GROW_MS = 1500;
 
   function keepOf(key, fresh) {
     const value = kept.get(key) || fresh;
@@ -187,7 +189,7 @@
   }
 
   // Real path-length streaming animation via rAF + getTotalLength / getPointAtLength.
-  function runPathStream({ pathEl, clipRect, L, tipG, onProgress, fromX = null, duration = 820, onDone, cancelRef }) {
+  function runPathStream({ pathEl, clipRect, L, tipG, onProgress, fromX = null, duration = 820, onDone, cancelRef, easing = easeOutCubic }) {
     if (cancelRef.raf) { cancelAnimationFrame(cancelRef.raf); cancelRef.raf = 0; }
     let totalLen = 0;
     try { totalLen = pathEl.getTotalLength(); } catch { totalLen = 0; }
@@ -227,7 +229,7 @@
       if (!pathEl.isConnected && t0 > 0) { cancelRef.raf = 0; return; }
       if (!t0) t0 = now;
       const k = Math.min(1, (now - t0) / duration);
-      const cur = startLen + (totalLen - startLen) * easeOutCubic(k);
+      const cur = startLen + (totalLen - startLen) * easing(k);
       setAt(cur);
       if (k < 1) cancelRef.raf = requestAnimationFrame(step);
       else {
@@ -589,7 +591,8 @@
           L,
           tipG: liveTip.g,
           fromX,
-          duration: mode === 'static' ? 0 : mode === 'append' ? 420 : 820,
+          duration: mode === 'static' ? 0 : mode === 'append' ? 420 : GROW_MS,
+          easing: mode === 'full' ? easeGrow : easeOutCubic,
           cancelRef,
           onProgress: pt => {
             state.drawn.at = xToData(pt.x);
@@ -612,6 +615,7 @@
     }
 
     renderPlot('init');
+    growers.set(box, () => renderPlot('replay'));
     return box;
   }
 
@@ -731,7 +735,7 @@
       const cross = svg('line', { x1: L, x2: L, y1: T, y2: H - B, class: 'rs-cross' });
       s.append(brushRect, cross);
 
-      const rendered = [];
+      const rendered = [], veiled = [];
       let areaEl = null, mainPath = null, liveTip = null;
       for (const vs of viewSeries) {
         const isLatest = vs === latestVS;
@@ -754,6 +758,8 @@
         tipTitle.textContent = '第 ' + vs.se.r.n + ' 轮：最后 ' + num(vs.smVis[vs.smVis.length - 1][1]);
         pathEl.append(tipTitle);
         s.append(pathEl);
+        if (mode === 'full' && !isLatest) { pathEl.setAttribute('clip-path', clip.url); veiled.push(pathEl); }   // the earlier rounds grow along with it
+        if (mode === 'full' && ghostEl) { ghostEl.setAttribute('clip-path', clip.url); veiled.push(ghostEl); }
         if (isLatest) {
           mainPath = pathEl;
           liveTip = makeLiveTip(vs.slot);
@@ -868,7 +874,8 @@
           L,
           tipG: liveTip?.g,
           fromX,
-          duration: mode === 'static' ? 0 : mode === 'append' ? 460 : 880,
+          duration: mode === 'static' ? 0 : mode === 'append' ? 460 : GROW_MS,
+          easing: mode === 'full' ? easeGrow : easeOutCubic,
           cancelRef,
           onProgress: pt => {
             state.drawn.at = xToData(pt.x);
@@ -877,6 +884,7 @@
           },
           onDone: () => {
             state.drawn.at = latestAll.pts[latestAll.pts.length - 1][0];
+            for (const n of veiled) n.removeAttribute('clip-path');
             readout.classList.remove('is-live');
             updateReadout(readout, lastVal, viewSeries.length >= 2 || latestVS.smVis.length >= 2 ? lastVal - prevRoundVal : null, '', lowerBetter);
             clip.rect.setAttribute('width', String(W - L - R + 4));
@@ -907,7 +915,26 @@
     } else {
       renderPlot('init');
     }
+    growers.set(box, () => renderPlot('replay'));
     return box;
+  }
+
+  // Every time the page with the charts is opened each line grows from its first point again (2026-12-23 用户：「每次打开时能否自然长出」).
+  // A chart further down waits until it is scrolled to; until then its lines are not shown (.is-seed).
+  const growers = new WeakMap();
+  let watcher = null;
+  function grow(root) {
+    if (!root || isReducedMotion() || typeof IntersectionObserver !== 'function') return;
+    watcher?.disconnect();
+    watcher = new IntersectionObserver((seen, io) => {
+      let order = 0;
+      for (const { target, isIntersecting } of seen) {
+        if (!isIntersecting) continue;
+        io.unobserve(target);
+        setTimeout(() => { target.classList.remove('is-seed'); if (target.isConnected) growers.get(target)?.(); }, 140 * order++);
+      }
+    }, { threshold: .3 });
+    for (const box of root.querySelectorAll('.rs-chart')) if (growers.has(box)) { box.classList.add('is-seed'); watcher.observe(box); }
   }
 
   function panel(thresholds, rounds, cycles = [], curveLabels = {}, request) {
@@ -1066,5 +1093,5 @@
     return card;
   }
 
-  window.ResearchCharts = { cursor, afterDrag, methodology, panel, thresholdChart, curveChart, cycles, review };
+  window.ResearchCharts = { grow, cursor, afterDrag, methodology, panel, thresholdChart, curveChart, cycles, review };
 })();

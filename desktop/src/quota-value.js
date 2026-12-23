@@ -92,10 +92,11 @@ class QuotaUsage {
   // Points of a window one MINUTE of this AI and model takes, whatever the effort or mode, for dispatch (costs.js quotaBurn): the
   // middle of the runs that say how long they took, in the window that runs out fastest. null below MIN_OBSERVATIONS such runs.
   // Observations from before runs were timed carry no minutes and are left out (that includes every one the 11-26 correction scales).
-  perMinute(provider, model = null) {
+  // label: that window only (quota-map.js).
+  perMinute(provider, model = null, label = null) {
     const byLabel = new Map();
     for (const o of this.list) {
-      if (o.provider !== provider || (o.model ?? null) !== (model ?? null) || !(o.minutes > 0)) continue;
+      if (o.provider !== provider || (o.model ?? null) !== (model ?? null) || !(o.minutes > 0) || (label && o.label !== label)) continue;
       (byLabel.get(o.label) || byLabel.set(o.label, []).get(o.label)).push(o.used / o.minutes);
     }
     let best = null;
@@ -109,10 +110,10 @@ class QuotaUsage {
   }
 
   // The AI and model pairs with a perMinute figure, for comparing them (costs.js).
-  measured() {
+  measured(label = null) {
     const seen = new Map();
     for (const o of this.list) if (o.minutes > 0) seen.set(o.provider + ' ' + (o.model ?? ''), { provider: o.provider, model: o.model ?? null });
-    return [...seen.values()].map(m => ({ ...m, perMinute: this.perMinute(m.provider, m.model) })).filter(m => m.perMinute);
+    return [...seen.values()].map(m => ({ ...m, perMinute: this.perMinute(m.provider, m.model, label) })).filter(m => m.perMinute);
   }
 }
 

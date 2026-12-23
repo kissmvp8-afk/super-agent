@@ -1,0 +1,200 @@
+{
+ "started": 1797919320.0,
+ "approved": 1797919317.0,
+ "finished": 1797931560.0,
+ "applied": 1797931680.0,
+ "outlines": [
+  {
+   "ai": "claude",
+   "author": "ai",
+   "at": 1797918900.0
+  },
+  {
+   "ai": "antigravity",
+   "author": "critic",
+   "at": 1797919080.0
+  }
+ ],
+ "modules": [
+  {
+   "name": "数据汇总",
+   "after": []
+  },
+  {
+   "name": "报表页面",
+   "after": [
+    0
+   ]
+  },
+  {
+   "name": "图表",
+   "after": [
+    0
+   ]
+  },
+  {
+   "name": "导出 PDF",
+   "after": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "提醒设置",
+   "after": []
+  }
+ ],
+ "steps": [
+  {
+   "module": 0,
+   "kind": "write",
+   "round": 1,
+   "ai": "codex",
+   "model": null,
+   "start": 1797919380.0,
+   "end": 1797920040.0,
+   "outcome": "ok"
+  },
+  {
+   "module": 0,
+   "kind": "review",
+   "round": 1,
+   "ai": "claude",
+   "model": null,
+   "start": 1797920040.0,
+   "end": 1797920280.0,
+   "outcome": "ok"
+  },
+  {
+   "module": 4,
+   "kind": "write",
+   "round": 1,
+   "ai": "deepseek",
+   "model": null,
+   "start": 1797919392.0,
+   "end": 1797919860.0,
+   "outcome": "ok"
+  },
+  {
+   "module": 4,
+   "kind": "review",
+   "round": 1,
+   "ai": "codex",
+   "model": null,
+   "start": 1797919860.0,
+   "end": 1797920100.0,
+   "outcome": "ok"
+  },
+  {
+   "module": 1,
+   "kind": "write",
+   "round": 1,
+   "ai": "claude",
+   "model": null,
+   "start": 1797920280.0,
+   "end": 1797921300.0,
+   "outcome": "ok"
+  },
+  {
+   "module": 1,
+   "kind": "review",
+   "round": 1,
+   "ai": "antigravity",
+   "model": null,
+   "start": 1797921300.0,
+   "end": 1797921600.0,
+   "outcome": "ok"
+  },
+  {
+   "module": 2,
+   "kind": "write",
+   "round": 1,
+   "ai": "kimi",
+   "model": null,
+   "start": 1797920286.0,
+   "end": 1797920940.0,
+   "outcome": "ok"
+  },
+  {
+   "module": 2,
+   "kind": "review",
+   "round": 1,
+   "ai": "claude",
+   "model": null,
+   "start": 1797920940.0,
+   "end": 1797921180.0,
+   "outcome": "changes"
+  },
+  {
+   "module": 2,
+   "kind": "write",
+   "round": 2,
+   "ai": "kimi",
+   "model": null,
+   "start": 1797921180.0,
+   "end": 1797921660.0,
+   "outcome": "ok"
+  },
+  {
+   "module": 2,
+   "kind": "review",
+   "round": 2,
+   "ai": "claude",
+   "model": null,
+   "start": 1797921660.0,
+   "end": 1797921900.0,
+   "outcome": "ok"
+  },
+  {
+   "module": 3,
+   "kind": "write",
+   "round": 1,
+   "ai": "codex",
+   "model": null,
+   "start": 1797921906.0,
+   "end": 1797922500.0,
+   "outcome": "ok"
+  },
+  {
+   "module": 3,
+   "kind": "review",
+   "round": 1,
+   "ai": "glm",
+   "model": null,
+   "start": 1797922500.0,
+   "end": 1797922740.0,
+   "outcome": "ok"
+  }
+ ],
+ "marks": [
+  {
+   "kind": "applied",
+   "at": 1797931680.0
+  }
+ ],
+ "tweaks": [],
+ "messages": [
+  {
+   "from": 2,
+   "to": 1,
+   "at": 1797920700.0
+  }
+ ],
+ "decisions": [
+  {
+   "module": 3,
+   "asked": 1797922740.0,
+   "answered": 1797931320.0,
+   "chosen": 0,
+   "recommended": 0,
+   "status": "answered"
+  }
+ ],
+ "finals": [
+  {
+   "ai": "claude",
+   "at": 1797931560.0,
+   "outcome": "ok"
+  }
+ ]
+}

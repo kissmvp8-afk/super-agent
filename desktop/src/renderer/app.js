@@ -506,8 +506,12 @@
   // enough for both, and only when there is something to draw.
   // var, not let: renderMain runs before the lines below on start-up
   var stageView = null, stageItems = [], stageOn = false, designData = [], designFolder = null, designFocus = null, designIssue = null, designJump = null;
+  var roomOpen = false;
   var stageRoom = window.matchMedia('(min-width: 1100px)');
   function syncStage() {
+    const inRoom = !atHome && Boolean(state.project) && !current;
+    if (inRoom && !roomOpen) window.Room?.growAgain(document);   // the report cards' small curves grow each time the room is opened
+    roomOpen = inRoom;
     if (!window.Stage || !$('stage')) return;
     if (!stageView) {
       stageView = window.Stage.mount($('stage'), {
@@ -1108,7 +1112,7 @@
         li.append(tag);
       }
       // 图文汇报（district-blocks.js 从项目记录数出来的图块，电脑首页和手机聊天共用 report-blocks.js）
-      const blocks = m.blocks?.length && window.ReportBlocks?.render(m.blocks, { onOpen: ({ project, request, floor }) => {
+      const blocks = m.blocks?.length && window.ReportBlocks?.render(m.blocks, { onAi: openCosts, onOpen: ({ project, request, floor }) => {
         const f = projectsCache.find(x => x.cityId === project);
         if (f) goTo(f.folder, request || null, floor || null);
       } });
@@ -2268,35 +2272,28 @@
     tag.append(el('span', 'room-level', f.level ? f.level + 'F' : '层'), el('b', 'room-name', f.name), ...(extra ? [el('span', 'room-who', extra)] : []));
     return tag;
   };
-  // (2026-12-13) a research round's report: the first sentence (which round, the number, how far from the target) as the headline,
-  // its number in the floor's colour; the small curve and a few facts under it; the floor's conclusion last; a tap opens the round
+  // (2026-12-13) a research round's report. (2026-12-23 用户「能用图的尽量不用文字」) which round, its number (coloured by how it stands to the
+  // baseline) and the small curve; the words are behind 看全文, the round itself behind 看这一轮
+  var reportsOpen = new Set();
   function roundReportCard(m, f) {
-    const rep = m.report, text = String(m.text || '');
-    const cut = text.indexOf('。');
-    const lead = cut > 0 ? text.slice(0, cut + 1) : text, rest = cut > 0 ? text.slice(cut + 1).trim() : '';
-    const card = el('div', 'rep-card round t-' + (f.template || 'research'));
-    const headline = el('div', 'rep-head');
-    // the latest number stands out: it follows the metric's name in the headline
-    const at = rep.metric?.label ? lead.indexOf(rep.metric.label + ' ') : -1;
-    const hit = at >= 0 && lead.slice(at + rep.metric.label.length + 1).match(/^-?[\d.]+(?:\s?[^\s，。、]+)?/);
-    if (hit) {
-      const from = at + rep.metric.label.length + 1;
-      headline.append(document.createTextNode(lead.slice(0, from)), el('em', null, hit[0].trim()), document.createTextNode(lead.slice(from + hit[0].length)));
-    } else headline.textContent = lead;
-    card.append(headline);
+    const rep = m.report, now = rep.points.at(-1), unit = rep.metric?.unit;
+    const card = el('div', 'rep-card round t-' + (f.template || 'research') + (rep.tone ? ' k-' + rep.tone : ''));
+    const head = el('div', 'rep-head');
+    head.append(el('em', null, String(Number(now.value.toPrecision(4))) + (unit ? ' ' + unit : '')), el('span', null, (rep.round ? '第 ' + rep.round + ' 轮' : '基线') + ' · ' + (rep.metric?.label || '主指标')));
+    card.append(head);
     const viz = window.Room.spark?.(rep, m.id, text => addChatDraft(text, f, card));
     if (viz) card.append(viz);
-    if (rep.facts?.length) {
-      const facts = el('div', 'rep-facts');
-      for (const x of rep.facts) facts.append(el('span', null, x));
-      card.append(facts);
-    }
-    if (rest) card.append(el('div', 'hub-msg-text', rest));
-    if (rep.request && requestsById.has(rep.request)) {
-      const row = el('div', 'rep-act');
-      row.append(el('span', 'rep-act-note', '每一轮的数和改动都在实验记录里'), button('看这一轮', 'secondary', () => openById(rep.request)));
-      card.append(row);
-    }
+    const words = el('div', 'hub-msg-text', String(m.text || '')), row = el('div', 'rep-act');
+    words.hidden = !reportsOpen.has(m.id);
+    const more = button(words.hidden ? '看全文' : '收起', 'link', () => {
+      words.hidden = !words.hidden;
+      if (words.hidden) reportsOpen.delete(m.id); else reportsOpen.add(m.id);
+      more.textContent = words.hidden ? '看全文' : '收起';
+      if (!words.hidden) window.Motion?.animate(words, [{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }], { duration: 'base', easing: 'out' });
+    });
+    row.append(more);
+    if (rep.request && requestsById.has(rep.request)) row.append(button('看这一轮', 'secondary', () => openById(rep.request)));
+    card.append(words, row);
     return card;
   }
   var hubTabShown, hubWordShown, hubViewOpen = false;   // what the room's menu showed last time: a change plays the swap (2026-12-17)
@@ -2499,6 +2496,7 @@
       else if (a.do === 'settings') await openSettings();
       else if (a.do === 'team') { teamFolded = false; remember('team.folded', false); renderTeamCard(); ui.teamCard.scrollIntoView?.({ block: 'nearest' }); }
       else if (a.do === 'helpers') await openHelpers();
+      else if (a.do === 'replay') replayRequest(a.goal || '');
       else if (a.do === 'export-brief') {
         const all = floorsData.floors || [];
         const f = all.find(x => x.template === 'research' && x.requests.length) || all.find(x => /^(?:survey|writing)$/.test(x.template) && x.requests.length);
@@ -3368,10 +3366,10 @@
       tip.append(el('span', 'tip-head', r.who), el('span', 'tip-line', r.message || '暂时读不到剩余额度'));
       ring.setAttribute('aria-label', r.who + ' 剩余额度读不到');
     }
-    tip.append(el('span', 'tip-foot', '点一下查看详情'));
+    tip.append(el('span', 'tip-foot', '点一下看够不够做完'));
     ring.append(pic, el('span', 'ring-name', r.name), ...(keys.length ? [el('span', 'pool-keys')] : []), el('span', 'ring-text', text), tip);
     if (keys.length) ring.querySelector('.pool-keys').append(...keys);
-    ring.addEventListener('click', () => openHelpers());
+    ring.addEventListener('click', () => openCosts());
     return ring;
   }
 
@@ -3679,12 +3677,12 @@
     if (v.revised) loadProjects();
     else { district = {...district,patrolAt:v.at}; neighborhood.update(projectsCache,district); }
   });
-  api.onBudgetWarning(words => window.Isle.say($('isle'), { text: words, tone: 'coin', keep: true, onOpen: async () => { await openSettings(); room.go('cost-step'); } }));
+  api.onBudgetWarning(words => window.Isle.say($('isle'), { text: words, tone: 'coin', keep: true, onOpen: openCosts }));
   const budgetNeeds = v => JSON.stringify([v?.error,v?.reached,v?.pending]);
   let lastBudgetNotice;
   api.onBudgetChanged(v => {
     const needs = budgetNeeds(v);
-    state.budget = v; renderBudget();
+    state.budget = v; renderBudget(); riverChanged();
     if (needs !== lastBudgetNotice) { lastBudgetNotice = needs; loadProjects(); }
   });
   function renderCleaning() {
@@ -4951,6 +4949,29 @@
   }
 
 
+  // 花销：the river picture first (quota-river.js), from the quota rings, the island and the budget warning
+  async function openCosts() {
+    await openSettings();
+    room.go('cost-step');
+  }
+  // Read again when the page opens and when something it shows changed while it is open; the rivers flow into their new shape.
+  let river = null, riverSeq = 0, riverSoon = 0;
+  const readRiver = () => api.quotaMap().catch(() => null);
+  async function loadRiver(reading = readRiver()) {
+    const box = $('quota-river'), seq = ++riverSeq;
+    const map = await reading;
+    if (seq !== riverSeq || !map) return;
+    if (river?.isConnected && window.QuotaRiver.update(river, map)) return;
+    river = window.QuotaRiver.render(map, {
+      onOpen: ({ project, request }) => { const p = projectsCache.find(x => x.cityId === project); if (p) { room.close(); goTo(p.folder, request); } },
+      onAi: () => room.go('helpers'),
+    });
+    box.replaceChildren(river || el('p', 'muted', '接上 AI、做过活以后，这里会画出各家还剩多少额度、花在了哪。'));
+  }
+  function riverChanged() {
+    clearTimeout(riverSoon);
+    if (room.isOpen && river) riverSoon = setTimeout(() => { if (room.isOpen) loadRiver(); }, 1500);
+  }
   async function openHelpers() {
     room.open('helpers');   // opening the page loads every part (openRoom); asked for again, this part is read afresh
     await (roomLoading || loadHelpers());
@@ -5067,7 +5088,8 @@
   api.onUpdates(applyUpdates);
   api.onOpenHelpers(() => { closeOver(); openHelpers(); });
   // A run found an AI whose program cannot start: its card says so (and work goes to another AI meanwhile).
-  api.onAiNotice(words => window.Isle.say($('isle'), { text: words, tone: 'swap', keep: true }));
+  // One changed because the quota will not last (quota-plan.js) opens the picture that shows it.
+  api.onAiNotice((words, open) => window.Isle.say($('isle'), { text: words, tone: 'swap', keep: true, ...(open === 'quota' ? { onOpen: openCosts } : {}) }));
   api.onProvidersBroken(async () => {
     state = await api.state();
     if (!ui.settings.hidden) { detected = await api.detectProviders(); renderHelpers(); }
@@ -5174,6 +5196,9 @@
     onOpen() {
       closePages();
       roomLoading = Promise.all([loadSettings(), loadHelpers(), loadPermits()]).finally(() => { roomLoading = null; });
+      river = null;
+      const reading = readRiver();
+      room.whenSeen('cost-step', () => loadRiver(reading));   // read right away, poured in when it comes into view
       room.whenSeen('servers-step', servers.load);
       room.whenSeen('phone', loadPhone);   // a code to scan is good for 5 minutes: it is made when it comes into view
     },
@@ -5491,7 +5516,9 @@
     if (workState) renderWork(); else renderOffice();
     show(ui.outlineBody, true);
     const opened = boardPick !== null && latest && latest.outline.modules[boardPick];
-    stageDials.render(current.id, latest && s.dials, { pick: opened ? opened.folder : null,
+    // a module the app added during the work is on the drums, not in the confirmed outline: no card of its own here
+    const turning = opened || (boardPick !== null && latest && s.dials ? s.dials.modules[boardPick] : null);
+    stageDials.render(current.id, latest && s.dials, { pick: turning ? turning.folder : null,
       locked: s.running || editingCard !== null || editingWho !== null, maker: latest && latest.author === 'ai' ? latest.provider : null });
     const cards = latest ? outlineCards(latest, approved, s.critiques || (s.critique ? [s.critique] : [])) : [];
     // The cards rise in once per version; after that a change (adopting a suggestion, opening a card) redraws them in place, still.
@@ -5794,7 +5821,7 @@
     saved: () => loadOutline(),
     failed: error => { ui.outlineError.textContent = plainError(error); },
     picked: folder => {
-      const at = outlineState.latest.outline.modules.findIndex(m => m.folder === folder);
+      const at = (outlineState.dials || outlineState.latest.outline).modules.findIndex(m => m.folder === folder);
       boardPick = at < 0 ? null : at;
       renderOutline();
     },
@@ -5845,6 +5872,36 @@
     b.append(img);
     b.addEventListener('click', () => openShot(src, '做好的样子'));
     box.replaceChildren(b);
+  }
+
+  // 过程回放 (request-scroll.js): the small scroll under the finished work, read again only when the ledger moved
+  let storySeen = '';
+  async function renderScroll(w) {
+    const box = $('done-scroll'), ready = Boolean((w.applied || w.finished) && !w.live), id = current.id;
+    if (!ready) { show(box, false); storySeen = ''; return; }
+    const sig = [id, w.finished, w.applied, (w.tweaks || []).length, w.modules.map(m => m.steps?.[0]?.step ?? m.round).join()].join('|');
+    if (sig === storySeen) return;
+    storySeen = sig;
+    try {
+      const story = await api.readStory(id);
+      if (storySeen !== sig || current?.id !== id) return;
+      show(box, Boolean(story));
+      if (story) await window.RequestScroll.thumb(box, { story, title: requestTitle(current.text), onOpen: from => openScroll(id, requestTitle(requestsById.get(id)?.text || current?.text), { story, from }) });
+    } catch { storySeen = ''; show(box, false); }   // the finished work stays usable without its picture
+  }
+  async function openScroll(id, title, { story = null, from = null, play = false } = {}) {
+    try {
+      story ||= await api.readStory(id);
+      const opened = story && await window.RequestScroll.open({ story, title, from, play, say: showToast, save: (kind, data) => api.saveStory(kind, data, title) });
+      if (!opened) showToast('这条还没开工，没有可以回放的');
+    } catch (error) { showToast(plainError(error)); }
+  }
+  // 「回放一下」「回放一下登录页」: the one named, else the one on the page, else the newest that was worked on
+  function replayRequest(which) {
+    const all = [...requestsById.values()].filter(r => r.work), newest = [...all].sort((a, b) => (b.work.started_at || 0) - (a.work.started_at || 0));
+    const pick = which ? newest.find(r => String(r.text || '').includes(which)) : (current && !ui.outline.hidden && all.find(r => r.id === current.id)) || newest.find(r => r.work.applied) || newest[0];
+    if (!pick) { showToast(which ? '没找到开工过的「' + which + '」' : '还没有开工过的需求可以回放'); return; }
+    openScroll(pick.id, requestTitle(pick.text), { play: true });
   }
 
   function renderWork() {
@@ -5934,6 +5991,7 @@
     ui.workStatus.replaceChildren(row, ...(progressNote.childNodes.length && progressNote.textContent ? [progressNote] : []));
     workLanes.update(current.id, w, { selected, elapsed: run => (run && typeof run.started_at === 'number' && window.Activity ? window.Activity.elapsedWords(Math.max(0, Date.now() / 1000 - run.started_at)) : '') });
     renderDoneShot(w);
+    renderScroll(w);
     syncElapsedTimer();
     renderAttention();
     renderDelivery(w);
@@ -6752,11 +6810,17 @@
         if (current && batch.request === current.id && outlineState && outlineState.approval) {
           try {
             workState = await api.workState(current.id);
+            // the drums follow the work: a module finished, or one the app added (outline-gaps.js)
+            const lines = outlineState.dials?.modules;
+            if (lines && (lines.length !== workState.modules.length || lines.some((m, i) => m.done !== workState.modules[i].done))) {
+              const fresh = await api.outlineState(batch.request);
+              if (current?.id === batch.request) outlineState = { ...outlineState, dials: fresh.dials };
+            }
             // A module that needs the user is always opened; otherwise only what the user picked in the tree.
             const needs = workState.modules.find(m => m.state === 'accepting' || m.state === 'failed');
             if (batch.paused && needs) { selected = needs.index; userChose = false; }
             else if (!userChose) selected = needs ? needs.index : null;
-            renderOutline();
+            if (current?.id === batch.request) renderOutline();   // the person may have left this page meanwhile
           } catch (error) { ui.outlineError.textContent = plainError(error); }
         }
         await refreshHeader();
@@ -6791,6 +6855,7 @@
   });
 
   api.onWorkEvent(message => {
+    if (message.kind !== 'progress') riverChanged();
     if (message.kind === 'progress') {
       if (current && message.request === current.id) {
         workLogBuffer = (workLogBuffer + message.text).slice(-20000);
@@ -6868,7 +6933,7 @@
     })());
     if (outlineState.professionalMode) cards.push(professionalOutline(o, approved));
     for (const card of cards) card.dataset.place = 'top';
-    if (boardPick !== null && boardPick >= o.modules.length) boardPick = null;
+    if (boardPick !== null && boardPick >= Math.max(o.modules.length, outlineState.dials?.modules.length || 0)) boardPick = null;
     const big = scaleCard(o, approved);
     if (big) cards.push(big);
     if (o.modules.length) cards.push(whiteboard(o, latest, approved));
@@ -6878,7 +6943,7 @@
     if (suggested) cards.push(suggested);
     if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));
     else if (typeof editingCard === 'number') cards.push(moduleForm(o, editingCard));
-    else if (boardPick !== null) cards.push(moduleCard(o, boardPick, approved, vague));
+    else if (boardPick !== null && o.modules[boardPick]) cards.push(moduleCard(o, boardPick, approved, vague));
     const unanswered = o.questions.filter(q => q.answer === null && q.options && q.options.length);
     if (!approved && unanswered.length >= 2) {
       const qBar = el('div', 'batch-bar');

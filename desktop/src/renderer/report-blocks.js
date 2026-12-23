@@ -6,7 +6,7 @@
 //   const node = ReportBlocks.render(blocks, { onOpen, rows })   // onOpen({ project, floor?, request? })：点项目卡、某一层或某件等你的事
 //   rows（手机，2026-12-22 用户选「一行一个项目」）：几个项目收成一张清单，一行一个，等你的那个先展开，点一行展开它的各层
 //
-// 四种图块：stats（一排大数字）、project（进度环 + 每层一条步骤条，正在做的那步和谁在做）、needs（等你拿主意）、spend（本月花费条）。
+// 图块：stats（一排大数字）、project（进度环 + 每层一条步骤条，正在做的那步和谁在做）、needs（等你拿主意）、spend（本月花费条）、quota（额度和花费的河流图）。
 // 苹果风（和白板蜂群、步骤树一样）：系统字、系统色；进场时环画出来、条从左边长出来、数字落定，减少动态效果时直接出现。
 ((root, factory) => {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -214,6 +214,15 @@
     return box;
   }
 
+  // 额度和花费的河流图（quota-river.js）；进场它自己画
+  function river(b, onOpen, onAi) {
+    const box = el('section', 'rb-river');
+    const pic = typeof window !== 'undefined' && window.QuotaRiver?.render(b.map, { onOpen, onAi });
+    if (!pic) return null;
+    box.append(pic);
+    return box;
+  }
+
   function countUp(node, elN) {
     const to = Number(elN.dataset.to);
     if (!Number.isFinite(to) || to === 0) return;
@@ -255,14 +264,15 @@
       { duration: ms('slow', 1.4), delay: ms('slow'), easing: e, fill: 'backwards' });
   }
 
-  function render(blocks, { onOpen = null, rows = false } = {}) {
+  function render(blocks, { onOpen = null, onAi = null, rows = false } = {}) {
     const node = el('div', 'rb');
     const projects = (Array.isArray(blocks) ? blocks : []).filter(b => b.type === 'project');
     const list = rows && projects.length > 1 ? el('div', 'rb-list') : null;
     const open = list && (projects.find(b => b.waiting) || projects.find(b => b.working));
     for (const b of Array.isArray(blocks) ? blocks : []) {
       if (list && b.type === 'project') { if (!list.parentNode) node.append(list); list.append(project(b, onOpen, { open: b === open })); continue; }
-      const part = b.type === 'stats' ? stats(b) : b.type === 'project' ? project(b, onOpen) : b.type === 'needs' ? needs(b, onOpen) : b.type === 'spend' ? spend(b, onOpen) : null;
+      const part = b.type === 'stats' ? stats(b) : b.type === 'project' ? project(b, onOpen) : b.type === 'needs' ? needs(b, onOpen) : b.type === 'spend' ? spend(b, onOpen)
+        : b.type === 'quota' ? river(b, onOpen, onAi) : null;
       if (part) node.append(part);
     }
     if (!node.childElementCount) return null;
@@ -278,6 +288,7 @@
   function still(node) {
     if (!node) return node;
     node.dataset.played = '1';
+    for (const q of node.querySelectorAll('.qr')) q.classList.remove('is-coming');
     for (const f of node.querySelectorAll('.rb-bar-fill')) f.style.transform = 'scaleX(' + f.dataset.k + ')';
     return node;
   }

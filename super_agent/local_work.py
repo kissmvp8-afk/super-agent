@@ -152,6 +152,8 @@ SCHEMA = '''
     request_id TEXT NOT NULL, round INTEGER NOT NULL, version TEXT NOT NULL, provider TEXT NOT NULL, model TEXT, effort TEXT,
     outcome TEXT NOT NULL CHECK(outcome IN ('ok', 'changes', 'failed')), problems TEXT NOT NULL DEFAULT '[]',
     weak TEXT NOT NULL DEFAULT '[]', finished_at REAL NOT NULL, PRIMARY KEY (request_id, round));
+  CREATE TABLE IF NOT EXISTS work_marks (
+    request_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('applied', 'unapplied')), at REAL NOT NULL);
 '''
 COMMIT = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?\Z')
 
@@ -859,7 +861,7 @@ ADDED_COLUMNS = {
 # LIMIT 0 resolves the actual tables and columns without reading any project rows.
 SCHEMA_PROBE = 'SELECT ' + ', '.join(
     table + '.' + definition.split(' ', 1)[0] for table, additions in ADDED_COLUMNS.items() for definition in additions
-) + ' FROM ' + ', '.join(ADDED_COLUMNS) + ', work_contracts, work_pr_feedback, work_decisions, work_finals, work_proposals LIMIT 0'
+) + ' FROM ' + ', '.join(ADDED_COLUMNS) + ', work_contracts, work_pr_feedback, work_decisions, work_finals, work_proposals, work_marks LIMIT 0'
 
 
 # ---- the ledger -------------------------------------------------------------------------------------------------------------
@@ -2181,7 +2183,40 @@ class WorkLedger:
             self.db.execute('BEGIN IMMEDIATE')
             self._plan(request_id)
             self.db.execute('UPDATE work_plans SET applied_at=NULL WHERE request_id=?', (request_id,))
+            self._mark(request_id, 'unapplied', now)
         return self.state(request_id, now=now)
+
+    def _mark(self, request_id, kind, now):
+        """A delivery or its return, kept for good: applied_at itself is cleared by the next tweak (过程回放 needs every one)."""
+        self.db.execute('INSERT INTO work_marks (request_id, kind, at) VALUES (?,?,?)', (request_id, kind, now))
+
+    def story(self, request_id):
+        """过程回放: everything that happened to the request, with its time, oldest first. Only who, when and how it went; no prompt,
+        summary, message text or file name, because the picture made from it may be shown to others. None when the work never started."""
+        plan = self.db.execute('SELECT * FROM work_plans WHERE request_id=?', (request_id,)).fetchone()
+        if plan is None:
+            return None
+        listed = json.loads(plan['outline'])['modules']
+        index = {m['folder']: n for n, m in enumerate(listed) if m.get('folder')}
+        names = {r['idx']: r['name'] for r in self.db.execute('SELECT idx, name FROM work_modules WHERE request_id=? ORDER BY idx', (request_id,)).fetchall()}
+        steps = [{'module': r['idx'], 'kind': r['kind'], 'round': r['round'], 'ai': r['provider'], 'model': r['model'], 'start': r['started_at'],
+                  'end': r['finished_at'], 'outcome': r['outcome']} for r in self.db.execute('SELECT * FROM work_steps WHERE request_id=? ORDER BY started_at, step_no', (request_id,)).fetchall()]
+        marks = [{'kind': r['kind'], 'at': r['at']} for r in self.db.execute('SELECT kind, at FROM work_marks WHERE request_id=? ORDER BY at', (request_id,)).fetchall()]
+        tweaks = [{'module': t['module'], 'at': t['at'], 'applied': t.get('applied')} for t in json.loads(plan['tweaks'])]
+        if not marks:   # delivered before work_marks was kept: what the plan and its tweaks still remember
+            at = sorted({t['applied'] for t in tweaks if t['applied']} | ({plan['applied_at']} if plan['applied_at'] else set()))
+            marks = [{'kind': 'applied', 'at': t} for t in at]
+        return {
+            'started': plan['created_at'], 'finished': plan['finished_at'], 'applied': plan['applied_at'],
+            'modules': [{'name': names.get(n) or m['name'], 'after': [index[f] for f in module_after(m) if f in index]} for n, m in enumerate(listed)],
+            'steps': steps, 'marks': marks, 'tweaks': tweaks,
+            'messages': [{'from': r['from_idx'], 'to': r['to_idx'], 'at': r['sent_at']} for r in self.db.execute("SELECT from_idx, to_idx, sent_at FROM work_messages WHERE request_id=? AND from_idx >= 0 AND from_idx != to_idx ORDER BY sent_at", (request_id,)).fetchall()],
+            'decisions': [{'module': r['idx'], 'asked': r['asked_at'], 'answered': r['answered_at'], 'chosen': r['chosen'],
+                           'recommended': r['recommended'], 'status': r['status']}
+                          for r in self.db.execute("SELECT * FROM work_decisions WHERE request_id=? AND status != 'dropped' ORDER BY asked_at, card_no", (request_id,)).fetchall()],
+            'finals': [{'ai': r['provider'], 'at': r['finished_at'], 'outcome': r['outcome']}
+                       for r in self.db.execute('SELECT provider, finished_at, outcome FROM work_finals WHERE request_id=? ORDER BY round', (request_id,)).fetchall()],
+        }
 
     def _module(self, request_id, idx, now, **fields):
         if not fields or not set(fields) <= self.MODULE_FIELDS:   # column names only from this constant set, values always bound
@@ -2491,6 +2526,7 @@ class WorkLedger:
                     t['applied'], t['files'] = now, files[:200]
             self.db.execute('UPDATE work_plans SET applied_at=?, applied_files=?, tweaks=? WHERE request_id=?',
                             (now, json.dumps(together[:20000], ensure_ascii=False), json.dumps(tweaks, ensure_ascii=False), request_id))
+            self._mark(request_id, 'applied', now)
         return self.state(request_id, now=now)
 
     def tweak(self, request_id, idx, text, *, feedback_key=None, now=None):
