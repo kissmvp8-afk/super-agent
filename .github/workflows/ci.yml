@@ -86,6 +86,9 @@ jobs:
       - name: The capsule on the desktop (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/desk-isle-e2e.js
+      - name: Opening and going between projects (Linux; a slow login shell, a slow backend)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/smooth-e2e.js
       - name: GitHub window test (Linux; a fake gh, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/github-e2e.js

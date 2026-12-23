@@ -180,7 +180,8 @@
   .hd-left { animation: cr-ring calc(var(--motion-slow) * 2.4) var(--ease-flow) backwards; animation-delay: var(--motion-base); }
   .helper { transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
   .helper-dial { transition: scale var(--motion-press) var(--ease-spring); }
-  .helper:has(.helper-facts[open]) > * { animation: cr-in var(--motion-base) var(--ease-out) both; }
+  /* named, not 「> *」: one :has() rule that can reach just anything makes every line added anywhere in the window restyle all of it (2026-12-23) */
+  .helper:has(.helper-facts[open]) > :is(div, button, details, span, p, pre) { animation: cr-in var(--motion-base) var(--ease-out) both; }
   .helper:has(.helper-facts[open]) .hd-left { animation: none; }
   .sg-bar i { transition: width var(--motion-slow) var(--ease-out); animation: cr-bar calc(var(--motion-slow) * 2) var(--ease-flow) backwards; animation-delay: var(--motion-base); transform-origin: left; }
   .cr .dial::before { transition: translate var(--motion-base) var(--ease-spring); }

@@ -413,6 +413,8 @@
   .sk-flag { transform-box: fill-box; transform-origin: left center; animation: hs-flag calc(var(--motion-tide) * 1.4) var(--ease-flow) infinite alternate; }
   .hs-bell.fresh { animation: hs-ring calc(var(--motion-slow) * 2.4) var(--ease-out) both; animation-delay: calc(var(--motion-slow) + var(--i, 0) * var(--stagger) * 3); }
   .hs-bell::after { animation: hs-ripple calc(var(--motion-tide) * 1.25) var(--ease-out) infinite; animation-delay: calc(var(--motion-slow) * 3); }
+  /* another app is in front, or something large is moving (home-sky.js): what moves for ever stands still where it is and goes on from there afterwards */
+  .hs:is(.resting, .holding) :is(.sky-clouds i, .sky-stars i, .sk-win.on.wait, .sk-beacon, .sk-flag), .hs:is(.resting, .holding) .hs-bell::after { animation-play-state: paused; }
   /* the city rises once when the page first shows: back row, then each building in turn, its windows coming on */
   .hs:not(.risen) .hs-row.front .hs-b { animation: hs-rise calc(var(--motion-slow) * 1.5) var(--ease-out) both; animation-delay: calc(var(--i) * var(--stagger)); }
   .hs:not(.risen) .hs-row.back .hs-b { animation: hs-fade calc(var(--motion-slow) * 2) var(--ease-out) both; }
