@@ -80,9 +80,9 @@ textarea { font: inherit; color: inherit; }
 svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 :focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 /* every press answers: a little sink on the way down, a spring back (2026-12-17 用户：每一处交互都要有相对的响应) */
-:is(.circ, .flip-btn, .send, .primary, .secondary, .quiet, .pick, .golink, .handed, .textver, .seal, .notify, .starters button, .dopt, .pdot, .found, .ask-btn, .tw-head, .tw-ask, .tw-seg-i, .tw-back):not(:disabled) {
+:is(.circ, .flip-btn, .works-btn, .wcard, .send, .primary, .secondary, .quiet, .pick, .golink, .handed, .textver, .seal, .notify, .starters button, .dopt, .pdot, .found, .ask-btn, .tw-head, .tw-ask, .tw-seg-i, .tw-back):not(:disabled) {
   transition: scale var(--motion-base) var(--ease-spring), background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), opacity var(--motion-fast) var(--ease); }
-:is(.circ, .flip-btn, .send, .primary, .secondary, .pick, .golink, .handed, .textver, .seal, .notify, .starters button, .dopt, .found, .ask-btn, .tw-head, .tw-ask, .tw-seg-i, .tw-back):not(:disabled):active { scale: .96; transition-duration: var(--motion-press); }
+:is(.circ, .flip-btn, .works-btn, .wcard, .send, .primary, .secondary, .pick, .golink, .handed, .textver, .seal, .notify, .starters button, .dopt, .found, .ask-btn, .tw-head, .tw-ask, .tw-seg-i, .tw-back):not(:disabled):active { scale: .96; transition-duration: var(--motion-press); }
 
 /* ---- pairing ---- */
 .view { padding: calc(var(--safe-t) + 20px) 18px 0; max-width: 640px; margin: 0 auto; }
@@ -115,7 +115,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .link { grid-column: 2; }
 /* 白板: the light moves to the left, the project's name and its dots stand beside it */
 .app[data-tab="board"] .bar { grid-template-columns: auto minmax(0, 1fr) auto; }
-.app[data-tab="board"] #new-chat, .app:not([data-tab="board"]) .pager { display: none; }
+.app:is([data-tab="board"], [data-tab="works"]) #new-chat, .app:not([data-tab="board"]) .pager { display: none; }
 .app[data-tab="board"] .link { grid-column: 1; }
 .bar-end { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 /* the mark in the middle, the same as the app's icon: a core and its ring. No light when all is well; hollow when the computer is not there;
@@ -139,11 +139,15 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .foot { display: flex; align-items: flex-end; max-width: 640px; margin: 0 auto; }
 .flip { position: relative; flex: none; width: 46px; height: 46px; margin-right: 8px; border-radius: 50%;
   transition: width var(--motion-base) var(--ease), margin var(--motion-base) var(--ease), opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease); }
-.app.writing .flip { width: 0; margin-right: 0; opacity: 0; scale: .6; pointer-events: none; visibility: hidden;
+.app.writing :is(.flip, .works-btn) { width: 0; margin-right: 0; opacity: 0; scale: .6; pointer-events: none; visibility: hidden;
   transition: width var(--motion-base) var(--ease), margin var(--motion-base) var(--ease), opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease), visibility 0s var(--motion-base); }
 .flip-btn { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; color: var(--text);
   transition: opacity var(--motion-base) var(--ease), rotate var(--motion-slow) var(--ease-spring), scale var(--motion-base) var(--ease-spring); }
 .flip-btn svg { width: 21px; height: 21px; }
+.works-btn { position: relative; flex: none; display: grid; place-items: center; width: 46px; height: 46px; margin-right: 8px; border-radius: 50%; }
+.app:not(.writing) .works-btn { transition: width var(--motion-base) var(--ease), margin var(--motion-base) var(--ease), color var(--motion-fast) var(--ease), opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
+.works-btn svg { width: 20px; height: 20px; }
+.works-btn[aria-pressed="true"] { color: var(--accent); }
 .flip-btn[inert] { opacity: 0; scale: .5; rotate: -60deg; }
 .seal-n { position: absolute; z-index: 1; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--wait); font-size: 0; box-shadow: 0 0 0 2px var(--bg); }   /* a dot is enough: how many is read out, and seen on a tap */
 @keyframes pop { from { scale: .4; opacity: 0; } }
@@ -497,3 +501,28 @@ html.sheet-up, html.sheet-up body { background: #000; }
 .isle-sheet .if-cell.doing { fill: var(--live); }
 .isle-sheet .if-cell.done { fill: var(--text); }
 @media (prefers-reduced-motion: reduce) { .isle { transition: none; } }
+
+/* ---- 作品 (works.js, 2026-12-22): a card a work, its picture on a quiet stand; opened it takes the whole screen ---- */
+.works-pane { overflow-y: auto; overscroll-behavior-y: contain; padding: calc(var(--safe-t) + 60px) 16px calc(84px + var(--safe-b)); }
+.works-pane > * { max-width: 640px; margin-left: auto; margin-right: auto; }
+.works-pane h1 { margin-top: 0; margin-bottom: 14px; padding: 0 4px; font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+.works-list { display: grid; gap: 14px; }
+.wcard { display: block; width: 100%; padding: 7px; border-radius: 22px; box-shadow: inset 0 0 0 .5px var(--rim); text-align: left; animation: rise var(--motion-slow) var(--ease-out) both; }
+.wcard:active { scale: .98 !important; }
+.wc-stand { container-type: size; display: grid; place-items: center; height: 204px; border-radius: 16px; overflow: hidden; background: var(--card); }
+.wc-line { display: flex; align-items: center; gap: 8px; padding: 11px 10px 8px; }
+.wc-name { flex: 1; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-line small { flex: none; color: var(--muted); font-size: 13px; }
+.wc-new { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.works-none { margin-top: 26vh; color: var(--muted); text-align: center; }
+.work-view { position: fixed; inset: 0; z-index: 18; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--bg); }
+.work-bar { display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; align-items: center; gap: 10px; padding: calc(var(--safe-t) + 6px) 14px 10px; }
+.work-bar h2 { margin: 0; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 500; }
+.work-screen { position: relative; margin: 0 8px; overflow: hidden; border-radius: 18px; background: var(--card); box-shadow: 0 0 0 .5px var(--rim); }
+.work-screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; opacity: 0; transition: opacity var(--motion-slow) var(--ease-out); }
+@media (prefers-color-scheme: dark) { .work-screen iframe { background: #000; } }
+.work-screen iframe.in { opacity: 1; }
+.work-wait { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 0 32px; color: var(--muted); font-size: 14px; text-align: center; }
+.work-wait p { margin: 0; }
+.work-form { padding: 10px 14px calc(10px + var(--safe-b)); }
+.work-form.busy .box { animation: doing-breathe var(--motion-tide) var(--ease-flow) infinite; }

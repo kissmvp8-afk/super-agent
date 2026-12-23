@@ -96,6 +96,42 @@ test('room-page checks project/cursor/page limits and strips private metadata wi
   } finally { await t.cleanup(); }
 });
 
+test('an opened work: its own short-lived address, only its own files, no origin, and nothing after the phone is removed', async () => {
+  const t = await setup();
+  try {
+    const at = path.join(t.dir, 'project');
+    fs.mkdirSync(at);
+    fs.writeFileSync(path.join(at, 'index.html'), '<!doctype html><html><head><title>账</title></head><body><script src="a.js"></script></body></html>');
+    fs.writeFileSync(path.join(at, 'a.js'), 'let a = 1;');
+    fs.writeFileSync(path.join(at, '.env'), 'KEY=secret');
+    const site = require('../src/works-site').folderSite(at, 'index.html'), id = 'a'.repeat(16), said = [];
+    Object.assign(t.actions, { works: async () => [{ id, title: '账', runs: 'page', versions: [1] }], workShot: async () => null,
+      workSite: async () => ({ state: 'ready', site }), workSay: async (...a) => { said.push(a); return { created: null, reply: '好' }; } });
+    const token = await t.pair(), api = (name, body = {}) => t.call('POST', '/api/' + name, { token, body });
+    assert.deepEqual((await api('works')).json, [{ id, title: '账' }]);
+    for (const bad of ['../../etc', '', 7]) assert.equal((await api('work-open', { id: bad })).status, 400);
+    assert.equal((await t.call('POST', '/api/work-open', { body: { id } })).status, 401);
+    const { path: page } = (await api('work-open', { id })).json, base = page.slice(0, page.lastIndexOf('/') + 1);
+    assert.ok(!page.includes(token));
+    const got = await t.call('GET', page);
+    assert.equal(got.status, 200);
+    assert.match(got.headers['content-security-policy'], /^sandbox (?!.*allow-same-origin)/);
+    assert.ok(got.text.includes('saWork') && !got.text.includes(token));
+    assert.equal((await t.call('GET', base + 'a.js')).text, 'let a = 1;');
+    for (const out of ['.env', '../phone.json', '%2e%2e/phone.json']) assert.equal((await t.call('GET', base + out)).status, 404, out);
+    assert.equal((await t.call('POST', page, { body: {} })).status, 404);
+    assert.equal((await t.call('GET', page.replace(/[^/]{32}/, 'x'.repeat(32)))).status, 404);
+    assert.equal((await api('work-say', { id, text: ' ' })).status, 400);
+    assert.deepEqual((await api('work-say', { id, text: '改大一点' })).json, { created: false, reply: '好' });
+    assert.deepEqual(said, [[id, '改大一点']]);
+    t.link.forget(t.link.phones[0].id);
+    assert.equal((await t.call('GET', page)).status, 404, 'a removed phone keeps nothing open');
+    t.link.phones = []; await t.pair();
+    t.link.tickets.set('y'.repeat(32), { site, phone: t.link.phones[0].id, until: 0 });
+    assert.equal((await t.call('GET', '/w/' + 'y'.repeat(32) + '/index.html')).status, 404, 'an old address is over');
+  } finally { await t.cleanup(); }
+});
+
 test('who may call: private and link-local addresses only; the Host header must be an address', () => {
   for (const a of ['192.168.0.5', '10.1.2.3', '172.16.0.1', '172.31.255.255', '127.0.0.1', '::1', '::ffff:192.168.1.9', 'fe80::1', 'fd12::1']) {
     assert.equal(isLocalAddress(a), true, a);

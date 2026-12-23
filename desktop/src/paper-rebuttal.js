@@ -112,7 +112,8 @@ function splitReviewerComments(raw, options = {}) {
 function planRebuttal(s, text, options = {}) {
   if (!s?.paper?.bundle) throw Error('请等论文成品生成后再拆解审稿意见');
   const old = s.paper.rebuttal,
-    sameText = old?.originalText === text;
+    // fresh: a new review that says the same thing word for word is still a new round, not the old items already answered
+    sameText = !options.fresh && old?.originalText === text;
   const reviewers = sameText
     ? Object.fromEntries(old.items.map((r) => [r.reviewer, r.score]).filter(([, score]) => score))
     : {};
@@ -121,7 +122,7 @@ function planRebuttal(s, text, options = {}) {
     venueId: options.venueId || (sameText ? old.venueId : null),
     reviewers: { ...reviewers, ...options.reviewers },
   });
-  if (old?.originalText === text) {
+  if (sameText) {
     for (const [i, r] of old.items.entries()) {
       const fresh = items[i];
       Object.assign(r, { priority: fresh.priority, score: fresh.score, scoreLabel: fresh.scoreLabel });

@@ -168,24 +168,14 @@ function scene(opts = {}) {
       );
   }
   function label(x, y, value, size = font, bold = false) {
-    const t = String(value),
-      ascii = /^[\x20-\x7e]*$/.test(t);
-    const raw = ascii
-      ? '(' + t.replace(/[()\\]/g, '\\$&') + ')'
-      : '<' + Buffer.from(t, 'utf16le').swap16().toString('hex') + '>';
-    pdf.push(
-      '0 0 0 rg BT /' +
-        (ascii ? (bold ? 'B' : 'F') : 'U') +
-        ' ' +
-        size +
-        ' Tf ' +
-        n(x) +
-        ' ' +
-        n(h - y) +
-        ' Td ' +
-        raw +
-        ' Tj ET'
+    const t = String(value);
+    // A mixed label (「Q 网络」) is written run by run: the CJK font has no widths for Latin letters and would set each a full em wide.
+    const runs = (t.match(/[\x20-\x7e]+|[^\x20-\x7e]+/g) || []).map((r) =>
+      /^[\x20-\x7e]/.test(r)
+        ? '/' + (bold ? 'B' : 'F') + ' ' + size + ' Tf (' + r.replace(/[()\\]/g, '\\$&') + ') Tj'
+        : '/U ' + size + ' Tf <' + Buffer.from(r, 'utf16le').swap16().toString('hex') + '> Tj'
     );
+    pdf.push('0 0 0 rg BT ' + n(x) + ' ' + n(h - y) + ' Td ' + runs.join(' ') + ' ET');
     svg.push(
       '<text x="' +
         n(x) +
@@ -562,6 +552,7 @@ function figures(experiments, opts = {}) {
   return out;
 }
 module.exports = {
+  scene,
   vectorPDF,
   draw,
   drawBarComparison,

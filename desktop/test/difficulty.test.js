@@ -14,14 +14,18 @@ test('the level decides the writer model of each AI; 质量优先 writes ordinar
 });
 
 test('the app weighs only the writer model of the level, and leaves the checker as before', () => {
-  const asked = [];
-  const cells = { available: true, counts: c => { asked.push([c.role, c.provider, c.model]); return { success: 0, failure: 0, unknown: 0, pending: 0 }; } };
+  // Claude's everyday model fails here and its strong one is untried; Codex's everyday model does well: only the strong ones may be picked
+  const row = (provider, model, first) => ({ provider, model, role: 'write', kind: 'logic', difficulty: 'hard', first });
+  const seen = [...Array(20)].flatMap(() => [row('claude', 'opus', 'failure'), row('claude', 'sonnet', 'success')]);
+  const cells = { available: true, recent: () => seen };
   const module = { name: '同步', what: '多设备同步', difficulty: 'hard',
     dispatch: { write: { provider: 'claude', model: 'opus' }, review: { provider: 'kimi', model: null } } };
   const pool = agents.flatMap(a => a.models.map(m => ({ provider: a.id, model: m.model })));
-  costs.recommend(module, pool, cells, 'balanced', {}, { tiers: difficulty.modelTiers(agents, providers.modelFor) });
-  assert.ok(asked.some(a => a[0] === 'write'));
-  assert.ok(!asked.some(a => a[0] === 'write' && a[2] === 'sonnet'));
+  const tiers = difficulty.modelTiers(agents, providers.modelFor);
+  assert.equal(costs.recommend(module, pool, cells, 'balanced').write.model, 'sonnet');
+  const out = costs.recommend(module, pool, cells, 'balanced', {}, { tiers });
+  assert.equal(out.write.model, tiers[out.write.provider].hard);
+  assert.deepEqual(out.review, module.dispatch.review);
 });
 
 const rows = (level, passed, failed, more = {}) => [...Array(passed + failed)].map((_, i) =>

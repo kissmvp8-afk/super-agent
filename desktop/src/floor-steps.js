@@ -212,7 +212,7 @@ function research(s, running) {
   const round = Number.isSafeInteger(r.n) && r.n > 0 ? '第 ' + r.n + ' 轮' : '基线';
   const variants = s.ablation?.variants;
   const variant = r.ablationId && Array.isArray(variants) ? variants.findIndex(v => v.id === r.ablationId) : -1;
-  const prefix = variant >= 0 ? '消融变体 ' + (variant + 1) + '/' + variants.length : round;
+  const prefix = variant >= 0 ? (variants[variant].role === 'external' ? '对比已发表方法 ' : '消融变体 ') + (variant + 1) + '/' + variants.length : round;
   steps[at].progressLabel = prefix + ' · ' + steps[at].name;
   return { title: s.status === 'stopped' ? title + '（已暂停）' : title, steps: withFactors(r, s, steps) };
 }
