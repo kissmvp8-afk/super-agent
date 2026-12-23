@@ -25,6 +25,31 @@ const path = require('node:path');
 
 class MachineError extends Error {}
 
+// A Windows machine is spoken to in PowerShell through one opaque argument (nothing for cmd to trip over). What the script says comes back as
+// UTF-8 whatever the machine's own code page is, errors included; `$raw = bytes` in the script is handed over untouched.
+function powershell(script) {
+  const all = '$ProgressPreference="SilentlyContinue"; $raw=$null; $text=(. { try {' + script + '\n} catch { $_.Exception.Message } } 2>&1 | Out-String -Width 200); $o=[Console]::OpenStandardOutput(); $b=(New-Object Text.UTF8Encoding $false).GetBytes($text); $o.Write($b,0,$b.Length); if ($raw) { $o.Write($raw,0,$raw.Length) }; $o.Flush()';
+  return 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + Buffer.from(all, 'utf16le').toString('base64');
+}
+// PowerShell: the last bytes of a file that may still be written to, from a line's beginning, into $raw (decoded here, not there: see decodeText).
+const readTail = (file, bytes) => '$f=[IO.File]::Open(' + file + ",'Open','Read','ReadWrite'); try { $n=[Math]::Min($f.Length," + bytes + '); $cut=$n -lt $f.Length; [void]$f.Seek(-$n,2); $raw=New-Object byte[] $n; $n=$f.Read($raw,0,$n) } finally { $f.Close() }; '
+  + 'if ($cut) { $i=[Array]::IndexOf($raw,[byte]10); if ($i -ge 0 -and $i+1 -lt $n) { $raw=[byte[]]$raw[($i+1)..($n-1)] } }';
+// Program output: UTF-8, and line by line GB18030 where it is not (a Chinese Windows' own programs write in GBK).
+const utf8 = new TextDecoder('utf-8', { fatal: true }), gbk = new TextDecoder('gb18030', { fatal: true });
+function decodeText(buffer) {
+  try { return utf8.decode(buffer); } catch { /* line by line */ }
+  const out = [];
+  for (let at = 0; at < buffer.length;) {
+    const nl = buffer.indexOf(10, at), end = nl < 0 ? buffer.length : nl + 1, line = buffer.subarray(at, end);
+    try { out.push(utf8.decode(line)); } catch { try { out.push(gbk.decode(line)); } catch { out.push(line.toString('utf8')); } }
+    at = end;
+  }
+  return out.join('');
+}
+// A command as one argument of `cmd /s /c` inside a batch file: every sign the outer cmd would act on is held back, the inner one sees it as written.
+// Run this way (not `call`), the output of every part of `a && b` is in the log, and an `activate` script comes back to what follows it.
+const inBatch = command => 'cmd /s /c ^"' + command.replace(/[\^&|<>()"!]/g, '^$&').replace(/%/g, '%%') + '^"';
+
 const METRICS_FILE = 'super_agent_metrics.json';
 // 每轮取回的留痕文件（scripts 写在任务文件夹里）
 const ARTIFACTS = ['train.log', 'eval.log', 'env.txt', 'datasets.txt'];
@@ -95,6 +120,22 @@ function datasetSummary(text) {
   }).filter(Boolean);
 }
 const JOB_DIR = '.super-agent-run';
+const ps1 = lines => Buffer.from('\ufeff' + lines.join('\r\n'));   // with its mark, or Windows PowerShell reads a Chinese folder name wrong
+// Windows: the job as a scheduled task of its own, so it outlives the connection. S4U runs whether or not the person is logged in there (needs an
+// administrator account); else it runs in their open session. On battery too, without the scheduler's three-day limit and low priority. It says
+// STARTED only once the job itself has begun; if it never does, it is marked so that it cannot begin later unseen.
+function beginTask(token, folder, dir, paid) {
+  return ["$ErrorActionPreference = 'Stop'", "$ProgressPreference = 'SilentlyContinue'", "$name = 'SuperAgent-" + token + "'", "$dir = '" + dir + "'", "$why = ''",
+    paid ? "$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"' + $dir + '\\lease.ps1\"') -WorkingDirectory '" + folder + "'"
+      : "$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/s /c \"\"' + $dir + '\\run.cmd\"\"') -WorkingDirectory '" + folder + "'",
+    '$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -Priority 5',
+    "foreach ($logon in 'S4U','Interactive') {", '  try {',
+    '    $who = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType $logon',
+    '    Register-ScheduledTask -TaskName $name -Action $action -Settings $settings -Principal $who -Force | Out-Null', '    Start-ScheduledTask -TaskName $name',
+    "    for ($i = 0; $i -lt 40; $i++) { if (Test-Path -LiteralPath \"$dir\\running\") { 'STARTED'; exit 0 }; Start-Sleep -Milliseconds 250 }",
+    '  } catch { $why = $_.Exception.Message }', '}',
+    'New-Item -Type File "$dir\\cancelled" -Force | Out-Null', 'Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue', "'NOT_STARTED ' + $why", 'exit 1', ''];
+}
 const HOST = /^[A-Za-z0-9_][A-Za-z0-9._@-]{0,252}$/;   // user@host or a host alias; never starts with "-" (an ssh option)
 const MAX_TAIL = 8000;
 const MAX_METRICS_BYTES = 2 * 1024 * 1024;
@@ -422,8 +463,18 @@ class Machines {
       try {
         child = this.spawnFn(file, args, { cwd, shell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], detached: this.platform !== 'win32' });
       } catch (error) { reject(new MachineError('没能启动：' + error.message)); return; }
-      let tail = '';
-      const add = chunk => { const s = String(chunk); tail = (tail + s).slice(-MAX_TAIL); onOutput(s); };
+      let kept = Buffer.alloc(0), cut = false;
+      const add = chunk => {
+        const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+        kept = Buffer.concat([kept, b]);
+        if (kept.length > MAX_TAIL * 4) { kept = kept.subarray(-MAX_TAIL * 4); cut = true; }
+        onOutput(String(chunk));
+      };
+      const tail = () => {
+        let from = 0;
+        while (cut && from < 3 && (kept[from] & 0xc0) === 0x80) from++;   // not from the middle of a character
+        return decodeText(kept.subarray(from)).slice(-MAX_TAIL);
+      };
       if (child.stdout) child.stdout.on('data', add);
       if (child.stderr) child.stderr.on('data', add);
       let done = false;
@@ -437,7 +488,7 @@ class Machines {
         if (done) return;
         done = true;
         if (signal && signal.aborted) { const e = new MachineError('已停止'); e.aborted = true; reject(e); return; }
-        resolve({ code: code === null ? -1 : code, tail });
+        resolve({ code: code === null ? -1 : code, tail: tail() });
       });
     });
   }
@@ -453,13 +504,14 @@ class Machines {
     if (machine.os === 'windows') {
       const win = folder.replace(/\//g, '\\');
       const d = '.super-agent-run\\' + token;
-      const lines = ['@echo off', 'cd /d "' + win + '" || exit /b 1', 'if exist "' + d + '\\cancelled" exit /b', 'mkdir "' + d + '\\running" 2>nul || exit /b 0', 'if exist ' + METRICS_FILE + ' del /q ' + METRICS_FILE];
+      const lines = ['@echo off', 'chcp 65001 >nul', 'cd /d "' + win + '" || exit /b 1', 'if exist "' + d + '\\cancelled" exit /b', 'mkdir "' + d + '\\running" 2>nul || exit /b 0', 'if exist ' + METRICS_FILE + ' del /q ' + METRICS_FILE];
+      lines.push('set "PYTHONIOENCODING=utf-8"');   // a progress bar or an emoji must not end a training on a Chinese Windows
       if(machine.sourceFolder)lines.push('set "SUPER_AGENT_PROJECT_ROOT='+machine.sourceFolder+'"');
       if (validSeed !== null) lines.push('set "SUPER_AGENT_SEED=' + validSeed + '"');
       for(const [key,value] of Object.entries(require('./training-slots').environment(machine.assigned,machine.gpus || []))) lines.push('set "'+key+'='+value+'"');
       lines.push(...windowsSnapshot(d, sets));
       for (const c of commands) {
-        lines.push('call ' + c.command + ' > "' + d + '\\' + c.name + '.log" 2>&1', 'set c=%errorlevel%', '> "' + d + '\\' + c.name + '.exit" echo %c%',
+        lines.push(inBatch(c.command) + ' > "' + d + '\\' + c.name + '.log" 2>&1', 'set c=%errorlevel%', '> "' + d + '\\' + c.name + '.exit" echo %c%',
           ...(machine.assigned?.gpu!=null?['findstr /i /l /c:"CUDA out of memory" /c:"OutOfMemoryError" "'+d+'\\'+c.name+'.log" >nul && (echo '+c.name+'> "'+d+'\\oom" & goto end)']:[]),
           'if not "%c%"=="0" goto end');
       }
@@ -468,8 +520,9 @@ class Machines {
         "foreach ($n in " + commands.map(c => "'" + c.name + "'").join(',') + ") { if (Test-Path \"$n.exit\") { 'EXIT ' + $n + ' ' + (Get-Content \"$n.exit\" -Raw).Trim() } }",
         "if (Test-Path expired) { 'EXPIRED' }", "if (Test-Path elapsed) { 'ELAPSED ' + (Get-Content elapsed -Raw).Trim() }",
         "if (Test-Path done) { 'DONE' }", "if (Test-Path oom) { 'OOM ' + (Get-Content oom -Raw).Trim() }",
-        "foreach ($n in " + [...commands].reverse().map(c => "'" + c.name + "'").join(',') + ") { if (Test-Path \"$n.log\") { '---LOG'; $tail = (Get-Content \"$n.log\" -Tail 40) -join [Environment]::NewLine; $tail.Substring([Math]::Max(0, $tail.Length - 4000)); break } }", ''];
-      const files = [{ path: dir + '/run.cmd', data: Buffer.from(lines.join('\r\n')) }, { path: dir + '/status.ps1', data: Buffer.from(status.join('\r\n')) }];
+        "foreach ($n in " + [...commands].reverse().map(c => "'" + c.name + "'").join(',') + ") { if (Test-Path \"$n.log\") { '---LOG'; " + readTail('(Resolve-Path "$n.log").ProviderPath', 6000) + "; break } }", ''];
+      const files = [{ path: dir + '/run.cmd', data: Buffer.from(lines.join('\r\n')) }, { path: dir + '/status.ps1', data: ps1(status) }];
+      if (machine.kind === 'ssh') files.push({ path: dir + '/begin.ps1', data: ps1(beginTask(token, win, win + '\\' + d, machine.paid)) });
       if (machine.paid) {
         const lease = [
           "$ErrorActionPreference = 'Stop'",
@@ -489,7 +542,7 @@ class Machines {
           '  New-Item -Type File "$job\\done" -Force | Out-Null',
           '}', '',
         ];
-        files.push({ path: dir + '/lease.ps1', data: Buffer.from(lease.join('\r\n')) });
+        files.push({ path: dir + '/lease.ps1', data: ps1(lease) });
       }
       return { dir, files };
     }
@@ -549,14 +602,13 @@ class Machines {
       if (r.code !== 0 || !/^\d+$/.test(slurmId)) throw new MachineError('Slurm 队列提交失败：' + sshWords(r.tail));
       return { token, folder: machine.folder, dir, slurmId };
     }
-    const windowsJob = machine.folder.replace(/\//g, '\\') + '\\.super-agent-run\\' + token;
-    const task = (machine.paid ? 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' : '') + '\\"' + windowsJob + (machine.paid ? '\\lease.ps1' : '\\run.cmd') + '\\"';
     const script = dir + (machine.paid ? '/lease.sh' : '/run.sh');
     const begin = machine.os === 'windows'
-      ? 'schtasks /create /tn SuperAgent-' + token + ' /tr "' + task + '" /sc once /st 23:59 /f >nul && schtasks /run /tn SuperAgent-' + token
+      ? 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .super-agent-run\\' + token + '\\begin.ps1'
       // the braces keep `cd … &&` out of the background part: a shell left holding the connection would make this wait until the job ends
       : '{ (if command -v setsid >/dev/null 2>&1; then exec setsid nohup sh ' + script + '; else exec nohup sh ' + script + '; fi) >/dev/null 2>&1 </dev/null & }';
     const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, begin)], { signal });
+    if (/^NOT_STARTED/m.test(r.tail)) throw new MachineError('这台 Windows 没让后台任务开跑：请在那台电脑上登录这个账号（锁屏可以），或换成管理员账号再试。' + (r.tail.match(/^NOT_STARTED (.*)$/m)?.[1] || '').trim().slice(0, 200));
     if (r.code !== 0) throw new MachineError('没能在训练机上开跑：' + sshWords(r.tail));
     return { token, folder: machine.folder, dir };
   }
@@ -593,7 +645,9 @@ class Machines {
         ? 'sq=$(squeue -h -j ' + job.slurmId + ' -o %T 2>/dev/null | head -n 1); if [ -n "$sq" ]; then echo "SLURM $sq"; echo ALIVE; fi; '
         : '';
       const look = machine.os === 'windows'
-        ? 'powershell -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-ScheduledTask -TaskName SuperAgent-' + job.token + " -ErrorAction SilentlyContinue).State -eq 'Running') { 'ALIVE' }; & '.super-agent-run\\" + job.token + "\\status.ps1'\""
+        ? // not running any more: its done mark tells whether it finished; without one it was cut off (a restart). A finished job's task is taken away.
+          powershell("$d='.super-agent-run\\" + job.token + "'; $t=Get-ScheduledTask -TaskName SuperAgent-" + job.token + " -ErrorAction SilentlyContinue; if ($t.State -eq 'Running') { 'ALIVE' } else { 'GONE' }; "
+          + "if ($t -and (Test-Path \"$d\done\")) { Unregister-ScheduledTask -InputObject $t -Confirm:$false -ErrorAction SilentlyContinue }; . \"$d\status.ps1\"")
         : slurmCheck + 'p=$(cat ' + job.dir + '/pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo ALIVE; ' + (slurmCheck ? '' : 'elif [ -n "$p" ]; then echo GONE; ') + 'fi; sh ' + job.dir + '/status.sh';
       const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, look)], { signal });
       if (r.code !== 0) { const e = new MachineError('暂时连不上训练机：' + sshWords(r.tail)); e.unreachable = true; throw e; }
@@ -628,7 +682,9 @@ class Machines {
       ? 'scancel ' + job.slurmId + ' 2>/dev/null; '
       : '';
     const end = machine.os === 'windows'
-      ? 'schtasks /end /tn SuperAgent-' + job.token + ' & schtasks /delete /tn SuperAgent-' + job.token + ' /f'
+      ? // the whole tree by hand: ending a task leaves the programs its script started
+        powershell("New-Item -Type File '.super-agent-run\\" + job.token + "\\cancelled' -Force -ErrorAction SilentlyContinue | Out-Null; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + job.token + "\\run.cmd*' -or $_.CommandLine -like '*" + job.token + "\\lease.ps1*' } | ForEach-Object { taskkill /T /F /PID $_.ProcessId }; "
+          + "Stop-ScheduledTask -TaskName SuperAgent-" + job.token + " -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName SuperAgent-" + job.token + " -Confirm:$false -ErrorAction SilentlyContinue")
       : slurmCancel + 'touch ' + job.dir + '/cancelled; p=$(cat ' + job.dir + '/pid 2>/dev/null); [ -n "$p" ] && (kill -TERM -- -$p 2>/dev/null || (pkill -TERM -P $p; kill -TERM $p)); true';
     await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, end)]).catch(() => {});
   }
@@ -965,5 +1021,5 @@ function parseSlurmState(raw) {
   return s.toLowerCase();
 }
 
-module.exports = { useKey, sshArgs, scpArgs, Machines, MachineStore, MachineError, normalize, remoteLine, readMetrics, sshWords, buildSlurmScript, parseSlurmState, METRICS_FILE, JOB_DIR,
+module.exports = { useKey, sshArgs, scpArgs, powershell, readTail, decodeText, inBatch, Machines, MachineStore, MachineError, normalize, remoteLine, readMetrics, sshWords, buildSlurmScript, parseSlurmState, METRICS_FILE, JOB_DIR,
   ARTIFACTS, ARTIFACT_BYTES, datasetPaths, envSummary, datasetSummary };

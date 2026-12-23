@@ -13,7 +13,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { remoteLine, sshArgs, scpArgs, sshWords } = require('./machine');
+const { remoteLine, sshArgs, scpArgs, sshWords, powershell, readTail } = require('./machine');
 const { ServerBridge, canUse } = require('./server-bridge');
 const { maximum } = require('./budget');
 const { WORK, risks, secretPath, detached } = require('./server-guard');
@@ -34,7 +34,6 @@ const ACTIVE = new Set(['queued', 'starting', 'running']);
 
 const q = v => "'" + String(v).replace(/'/g, "'\\''") + "'";
 const psq = v => "'" + String(v).replace(/'/g, "''") + "'";
-const powershell = script => 'powershell -NoProfile -NonInteractive -EncodedCommand ' + Buffer.from('$ProgressPreference="SilentlyContinue";' + script, 'utf16le').toString('base64');
 const hash = v => crypto.createHash('sha256').update(String(v)).digest('hex');
 const slug = v => (path.basename(String(v)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) + '-' + hash(v).slice(0, 6)).replace(/^-/, '');
 const clip = (v, n) => { const s = String(v ?? '').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
@@ -153,7 +152,8 @@ class ServerTools {
   }
   handing(run) { const job = !run.operator && this.operator(); return Boolean(job && job.provider !== run.by); }   // DeepSeek itself needs no operator
   noteFor(run) {
-    const lines = this.usable().map(m => '- ' + m.name + '（' + (m.os === 'windows' ? 'Windows' : 'Linux / Unix') + (m.platform === 'slurm' ? '，排队集群：重活都用后台任务' : '') + (m.paid ? '，租的、按时间花钱：后台任务要用户点头，跑完尽早收工' : '') + '）数据和已有项目在 ' + m.folder);
+    const lines = this.usable().map(m => '- ' + m.name + '（' + (m.os === 'windows' ? 'Windows' : 'Linux / Unix') + (m.platform === 'slurm' ? '，排队集群：重活都用后台任务' : '') + (m.paid ? '，租的、按时间花钱：后台任务要用户点头，跑完尽早收工' : '') + '）数据和已有项目在 ' + m.folder
+      + (m.os === 'windows' ? '。命令由 cmd 执行（不是 bash，也不是 PowerShell），一次一行；要用显卡训练时，先确认装的 torch 带 CUDA' : ''));
     if (run.access !== 'act') return '\n\n用户的服务器（需要时用 server_look 看，只能看）：\n' + lines.join('\n');
     const handing = this.handing(run);
     return '\n\n用户的服务器，你可以自己用（工具以 server_ 开头）：\n' + lines.join('\n')
@@ -291,7 +291,7 @@ class ServerTools {
   }
   // The person's command in a login shell (conda and the like are set up there), stopped on the server too when its time is up.
   wrap(m, home, command, minutes) {
-    if (m.os === 'windows') return 'set "SUPER_AGENT_PROJECT_ROOT=' + m.folder.replace(/\//g, '\\') + '" && set "SUPER_AGENT_WORK=' + home.replace(/\//g, '\\') + '" && ' + command;
+    if (m.os === 'windows') return 'set "PYTHONIOENCODING=utf-8" && set "SUPER_AGENT_PROJECT_ROOT=' + m.folder.replace(/\//g, '\\') + '" && set "SUPER_AGENT_WORK=' + home.replace(/\//g, '\\') + '" && ' + command;
     const secs = Math.round(minutes * 60);
     return 'sh -c ' + q('export SUPER_AGENT_PROJECT_ROOT=' + q(m.folder) + ' SUPER_AGENT_WORK=' + q(home) + '; S=$(command -v bash || echo sh); '
       + 'if command -v timeout >/dev/null 2>&1; then timeout -k 10 ' + secs + ' "$S" -lc ' + q(command) + '; else "$S" -lc ' + q(command) + '; fi 2>&1');
@@ -314,13 +314,14 @@ class ServerTools {
     const home = await this.place(run, m, run.signal), at = this.remote(run, m, p, home);
     const n = Math.max(1, Math.min(400, Number(lines) || 120));
     const line = what === 'files'
-      ? win ? powershell('Get-ChildItem -LiteralPath ' + psq(at) + ' -Force | Select-Object -First 200 Mode,Length,LastWriteTime,Name | Format-Table -AutoSize | Out-String -Width 200') : 'sh -c ' + q('ls -lah -- ' + q(at) + ' | head -n 200')
-      : win ? powershell('Get-Content -LiteralPath ' + psq(at) + ' -Tail ' + n + ' -Encoding UTF8')
+      ? win ? powershell('Get-ChildItem -LiteralPath ' + psq(at) + ' -Force | Select-Object -First 200 Mode,Length,LastWriteTime,Name | Format-Table -AutoSize') : 'sh -c ' + q('ls -lah -- ' + q(at) + ' | head -n 200')
+      : win ? powershell(readTail(psq(at), 30000))
         // a link may lead to a key: where it really is counts
         : 'sh -c ' + q('f=$(readlink -f -- ' + q(at) + ' 2>/dev/null || echo ' + q(at) + '); case "$f" in */.ssh/*|*/.aws/*|*/.gnupg/*|*/.env|*/.env.*|/etc/shadow|*.pem|*.key) echo "账号和密钥一类的文件不能读"; exit 9;; esac; tail -n ' + n + ' -- "$f"');
     if (!['files', 'read'].includes(what)) throw new Error('what 只能是 status、files、read');
     const r = this.reached(await this.ssh(m, line, { signal: run.signal }));
-    return r.tail.trim() || '（空的）';
+    const text = r.tail.trim();
+    return (win && what === 'read' ? text.split(/\r?\n/).slice(-n).join('\n') : text) || '（空的）';
   }
   log(run, m, what, ok = true) { this.data.log.push({ at: this.now(), folder: run.folder, machine: m.id, what: clip(what, 200), ok }); this.save(); }
   async command(run, m, { command, minutes }) {

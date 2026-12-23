@@ -204,3 +204,11 @@ test('what each program is given', () => {
   assert.equal(JSON.parse(wiring('deepseek', { ...spec, only: true }, {}).env.OPENCODE_CONFIG_CONTENT).permission.bash, 'deny');
   assert.equal(wiring('kimi', spec, {}), null);
 });
+
+test('a Windows machine: output in its own code page is read, and a command goes through a batch file as written', () => {
+  const { decodeText, inBatch, powershell } = require('../src/machine');
+  const gbk = Buffer.from([0xD1, 0xB5, 0xC1, 0xB7]);   // 训练
+  assert.equal(decodeText(Buffer.concat([Buffer.from('第 1 轮 🚀\n'), gbk, Buffer.from('\nok')])), '第 1 轮 🚀\n训练\nok');
+  assert.equal(inBatch('a && python -c "print(1>2)" | more 5%'), 'cmd /s /c ^"a ^&^& python -c ^"print^(1^>2^)^" ^| more 5%%^"');
+  assert.match(powershell("'x'"), /^powershell [\w -]+ -EncodedCommand [\w+/=]+$/);
+});
