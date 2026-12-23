@@ -123,7 +123,7 @@ class SshSetup {
       wait();
       term.onData(async chunk => {
         // eslint-disable-next-line no-control-regex
-        text = (text + chunk.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')).slice(-8000);
+        text = (text + chunk.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]/g, '')).slice(-8000);
         const ready = text.match(windows ? new RegExp(DONE) : new RegExp(DONE + '=([^=]*)='));
         if (ready) return end(null, /MINGW|MSYS|CYGWIN/i.test(ready[1] || '') ? 'windows' : null);
         const failed = text.match(/SUPER_AGENT_KEY_FAILED (.*)/);

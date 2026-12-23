@@ -33,8 +33,9 @@ const until = async (what, look, ms = 60000) => { for (const end = Date.now() + 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'win-server-')), cwd = path.join(dir, 'work');
   fs.mkdirSync(cwd);
   const store = new machine.MachineStore(path.join(dir, 'machines.json')), machines = new machine.Machines({ store });
-  const confirmed = [];
-  const setup = new SshSetup({ dir: path.join(dir, 'ssh'), exec: (...a) => machines.exec(...a), pty: require('node-pty'), confirm: async (m, d) => { confirmed.push(d); return true; } });
+  const confirmed = [], seenOnScreen = [];
+  const pty = { spawn: (...a) => { const term = require('node-pty').spawn(...a); seenOnScreen.push('$ ' + a[1].at(-1).slice(0, 30) + '\n'); term.onData(d => { seenOnScreen.push(d); }); return term; } };
+  const setup = new SshSetup({ dir: path.join(dir, 'ssh'), exec: (...a) => machines.exec(...a), pty, confirm: async (m, d) => { confirmed.push(d); return true; } });
   machine.useKey(setup.key);
   const tools = new ServerTools({ file: path.join(dir, 'servers.json'), dir: path.join(dir, 'bridge'), machines, store, pollMs: 1000, ask: async () => true });
   const run = (scope = 'one') => ({ access: 'act', by: 'claude', scope, folder: '/p/yolo', request: 'r', cwd, options: {} });
@@ -112,7 +113,7 @@ const until = async (what, look, ms = 60000) => { for (const end = Date.now() + 
     if (failed.length) throw new Error('没过：' + failed.join('；'));
     console.log('windows server e2e ok');
   } catch (error) {
-    console.error(error, '\n最后的任务：', JSON.stringify(tools.data.jobs.slice(-2).map(({ config, ...j }) => j), null, 1));
+    console.error(error, '\n登录时屏幕上的：', JSON.stringify(seenOnScreen.join('')).slice(-4000), '\n最后的任务：', JSON.stringify(tools.data.jobs.slice(-2).map(({ config, ...j }) => j), null, 1));
     process.exitCode = 1;
   } finally {
     tools.close();
