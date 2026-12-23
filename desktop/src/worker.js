@@ -457,6 +457,7 @@ class Worker {
         ...(baseExclude.length ? { excludeProviders: baseExclude } : {}),
         // 「/model 模块2 opus」, the outline's drums: this module's own writer or checker (request-tuning.js), not the extra jobs on it
         ...(step.role ? {} : { part: 'module:' + step.module + (step.action === 'write' ? '' : ':check') }),
+        serverPart: 'module:' + step.module + ':' + (step.role || step.action),   // whose server tasks and answers these are (server-tools.js scopeOf)
         onExecuted: () => { executed=true; },
         onStart: () => { const cur = active.steps.get(step.step); if (cur) cur.lastActivity = Date.now(); },
         onServerState: state => {   // put down until a server is done or the person answers: shown on the step
