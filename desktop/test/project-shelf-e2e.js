@@ -1,0 +1,136 @@
+'use strict';
+// 从列表移除项目 in the real window (renderer/project-shelf.js, project-shelf.js): the row's 「⋯」 and its menu, 撤销 on the island, the
+// folded 「已移除」 list and 放回, a right click, a project at work asked about once and really stopped, and a sentence to the 小区总管.
+// SUPER_AGENT_SHELF_SHOTS=<dir> saves screenshots.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { _electron, expect } = require('playwright/test');
+const { Settings } = require('../src/settings');
+const DESKTOP = path.resolve(__dirname, '..');
+
+(async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-e2e-')));
+  const bin = path.join(root, 'bin'), home = path.join(root, 'home'), data = path.join(root, 'data');
+  for (const dir of [bin, home, data]) fs.mkdirSync(dir);
+  fs.symlinkSync(execFileSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim(), path.join(bin, 'python3'));
+  fs.writeFileSync(path.join(home, '.profile'), `export PATH='${bin}':"$PATH"\n`);
+  // an AI that never finishes: the project stays at work until it is stopped
+  const pids = path.join(root, 'pids');
+  fs.writeFileSync(path.join(bin, 'claude'), `#!${process.execPath}
+if (!process.argv.includes('-p')) { console.log('9.9.9 (Claude Code, fake)'); process.exit(0); }
+require('node:fs').appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
+setInterval(() => {}, 1000);
+`, { mode: 0o755 });
+  const names = ['基于YOLO模型的飞行员疲劳驾驶检测方法', '基于YOLO的飞行员疲劳驾驶检测', '基于YOLO的飞行员疲劳驾驶检测方法'];
+  const folders = names.map(n => path.join(root, n)), [idle, second, busy] = folders;
+  const settings = new Settings(path.join(data, 'settings.json'));
+  settings.setAvailable(['claude']); settings.setConnected('claude', true); settings.setRole('plan', 'claude');
+  for (const f of folders) { fs.mkdirSync(f); fs.writeFileSync(path.join(f, 'README.md'), '# x\n'); settings.setProject(f); }
+  const shots = process.env.SUPER_AGENT_SHELF_SHOTS;
+  const app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', DESKTOP], cwd: DESKTOP,
+    env: { PATH: [bin, path.dirname(process.execPath), '/usr/local/bin', '/usr/bin', '/bin'].join(path.delimiter), HOME: home, SHELL: '/bin/sh', LANG: 'C.UTF-8',
+      SUPER_AGENT_USER_DATA: data, SUPER_AGENT_OFFLINE: '1', NPM_CONFIG_OFFLINE: 'true', DISPLAY: process.env.DISPLAY || '', XAUTHORITY: process.env.XAUTHORITY || '' } });
+  const errors = [];
+  try {
+    const page = await app.firstWindow();
+    page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(20000);
+    const shoot = async name => {
+      if (!shots) return;
+      for (const scheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.waitForTimeout(700);
+        await page.screenshot({ path: path.join(shots, name + (scheme === 'dark' ? '-深色' : '-浅色') + '.png') });
+      }
+    };
+    await page.waitForFunction(async () => (await window.superAgent?.state())?.providers.some(p => p.id === 'claude' && p.ready));
+    const row = folder => page.locator(`.project-row[data-folder="${folder}"]`), menu = page.locator('.shelf-menu:not([inert])');
+    const shelved = () => new Settings(path.join(data, 'settings.json')).removed.map(r => r.folder);
+    await expect(page.locator('.project-row')).toHaveCount(3);
+    await expect(page.locator('.shelf-group')).toHaveCount(0);
+
+    // 「⋯」 comes with the pointer; Esc closes the menu and nothing happened
+    await row(idle).hover();
+    await expect(row(idle).locator('.project-more')).toHaveCSS('opacity', '1');
+    await row(idle).locator('.project-more').click();
+    await expect(menu).toContainText('文件和 GitHub 仓库都留着');
+    await shoot('1-菜单');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.shelf-menu')).toHaveCount(0);
+    assert.deepEqual(shelved(), []);
+
+    // off the list, and back at once with 撤销
+    await row(idle).hover(); await row(idle).locator('.project-more').click();
+    await menu.getByRole('menuitem').click();
+    await expect(row(idle)).toHaveCount(0);
+    await expect(page.locator('.shelf-group')).toContainText('已移除 · 1');
+    assert.ok(fs.existsSync(path.join(idle, 'README.md')));
+    await page.locator('#isle .isle-undo').click();
+    await expect(row(idle)).toHaveCount(1);
+    await expect(page.locator('.shelf-group')).toHaveCount(0);
+
+    // a right click; later, from the folded list
+    await row(idle).click({ button: 'right' });
+    await menu.getByRole('menuitem').click();
+    await expect(row(idle)).toHaveCount(0);
+    await page.locator('.shelf-group .project-group-head').click();
+    await expect(page.locator('.shelf-row')).toHaveCount(1);
+    await shoot('3-已移除清单');
+    await page.locator('.shelf-back').click();
+    await expect(row(idle)).toHaveCount(1);
+    assert.deepEqual(shelved(), []);
+
+    // the open project, with an AI at work: one question in the menu, then the program is gone and the first page is in front
+    await row(busy).locator('.project-open').click();
+    await page.waitForFunction(async folder => (await window.superAgent.state()).project?.folder === folder, busy);
+    await page.evaluate(async () => {
+      await window.superAgent.submitRequest('做一个记录喝水的小工具');
+      const [item] = await window.superAgent.listRequests();
+      window.superAgent.runPlanner(item.id, 'draft').catch(() => {});
+    });
+    await expect.poll(() => fs.existsSync(pids)).toBe(true);
+    await row(busy).hover(); await row(busy).locator('.project-more').click();
+    await menu.getByRole('menuitem', { name: '从列表移除' }).click();
+    await expect(menu).toContainText('它还在干活');
+    await expect(menu).toContainText('做一个记录喝水的小工具');
+    await shoot('2-还在干活');
+    await menu.getByRole('menuitem', { name: '先不了' }).click();
+    await expect(row(busy)).toHaveCount(1);
+    await row(busy).hover(); await row(busy).locator('.project-more').click();
+    await menu.getByRole('menuitem', { name: '从列表移除' }).click();
+    await menu.getByRole('menuitem', { name: '停下并移除' }).click();
+    await expect(row(busy)).toHaveCount(0);
+    await expect(page.locator('#page-title')).toHaveText('首页');
+    const alive = () => fs.readFileSync(pids, 'utf8').trim().split('\n').filter(pid => { try { process.kill(Number(pid), 0); return true; } catch { return false; } }).length;
+    await expect.poll(alive).toBe(0);
+    assert.notEqual((await page.evaluate(() => window.superAgent.state())).project.folder, busy);
+    await assert.rejects(page.evaluate(f => window.superAgent.switchProject(f), busy), /已从列表移除/);
+
+    // said to the 小区总管, two names fit: it asks which, no AI is started
+    const calls = fs.readFileSync(pids, 'utf8');
+    const say = async text => { await page.locator('#assistant-input').fill(text); await page.locator('#assistant-send').click(); };
+    await say('把YOLO那个项目从列表移除');
+    const picks = page.locator('.assistant-picks .chip');
+    await expect(picks).toHaveCount(2);
+    await shoot('4-说一句话');
+    await picks.filter({ hasText: names[0] }).click();
+    await expect(row(idle)).toHaveCount(0);
+    await say('把' + names[0] + '放回来');
+    await expect(row(idle)).toHaveCount(1);
+    assert.equal(fs.readFileSync(pids, 'utf8'), calls);
+
+    // the last one leaves: an empty list says so, and what was removed is still offered
+    for (const f of [idle, second]) { await row(f).hover(); await row(f).locator('.project-more').click(); await menu.getByRole('menuitem').click(); await expect(row(f)).toHaveCount(0); }
+    await expect(page.locator('#projects-empty')).toBeVisible();
+    await expect(page.locator('.shelf-group')).toContainText('已移除 · 3');
+    assert.equal((await page.evaluate(() => window.superAgent.state())).project, null);
+    assert.deepEqual(new Set(shelved()), new Set(folders));
+    assert.deepEqual(errors, []);
+    console.log('project-shelf-e2e: ok');
+  } finally {
+    await app.close().catch(() => {});
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+})().catch(error => { console.error(error); process.exit(1); });
