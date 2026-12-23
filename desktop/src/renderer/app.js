@@ -1173,7 +1173,7 @@
           b.type = 'button';
           b.addEventListener('click', async () => {
             m.choices = []; keepTalk(); drawTalk();
-            askHelper(m.asked, c.folder, m.attachmentKey || null);
+            askHelper(c.ask || m.asked, c.folder, m.attachmentKey || null);
           });
           picks.append(b);
         }
@@ -1561,6 +1561,7 @@
     if (p.archived || p.brief?.complete || !p.brief?.eta || !window.DeliveryEta) return null;
     return window.DeliveryEta.label(p.brief.eta);
   }
+  let removedProjects = [], removedShown = false;   // taken off the list (project-shelf.js), folded away under it
   const folded = new Set((rememberedText('projects.folded', '') || '').split(',').filter(Boolean));
   function renderProjects(projects, force = false) {
     projectsCache = projects || [];
@@ -1576,7 +1577,7 @@
     renderAttention();
     if (atHome || !state.project) renderNudge();
     const q = projectQuery.trim().toLowerCase();
-    const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', projectStanding(p), projectRoute(p), projectEta(p)]));
+    const sig = String(atHome) + '|' + q + '|' + JSON.stringify(projectsCache.map(p => [p.folder, p.name, p.current, p.error || '', projectStanding(p), projectRoute(p), projectEta(p)])) + '|' + JSON.stringify([removedShown, removedProjects.map(p => [p.folder, p.missing])]);
     if (!force && sig === projectsSig) return;
     projectsSig = sig;
     const rows = [];
@@ -1661,20 +1662,49 @@
       open.setAttribute('aria-label', p.name + '，' + st.words);
       open.addEventListener('click', () => goTo(p.folder));
       li.append(open);
+      if (!top.querySelector('.project-state, .project-count')) li.classList.add('bare');
+      window.ProjectShelf.dress(li, p, { remove: (folder, stop) => api.removeProject(folder, stop) });
       if (p.error) li.append(el('span', 'error', p.error));
       rows.push(li);
     }
+    const listed = rows.length;
+    if (removedProjects.length && !q) rows.push(...window.ProjectShelf.section(removedProjects, { open: removedShown, restore: putBack,
+      toggle: () => { removedShown = !removedShown; renderProjects(projectsCache, true); ui.projectsList.querySelector('.shelf-group .project-group-head')?.focus({ preventScroll: true }); } }));
     ui.projectsList.replaceChildren(...rows);
     if (projectsCache.length === 0) {
       ui.projectsEmpty.textContent = '还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。';
       show(ui.projectsEmpty, true);
-    } else if (rows.length === 0) {
+    } else if (listed === 0) {
       ui.projectsEmpty.textContent = '没有匹配的项目，换个关键词试试。';
       show(ui.projectsEmpty, true);
     } else {
       show(ui.projectsEmpty, false);
     }
   }
+
+  // 从列表移除、放回来 (project-shelf.js): whichever way it was done (the menu, a sentence, the phone, a hand-over), the same news arrives here
+  const rowOf = folder => [...ui.projectsList.querySelectorAll('.project-row')].find(li => li.dataset.folder === folder);
+  async function putBack(folder) {
+    try { await api.restoreProject(folder); return true; }
+    catch (error) { showToast({ text: plainError(error), tone: 'warn' }); await loadProjects(); return false; }
+  }
+  api.onProjectShelf?.(async what => {
+    if (what.kind === 'restored') {
+      await loadProjects();
+      window.ProjectShelf.arrive(rowOf(what.folder));
+      showToast({ text: '「' + what.name + '」放回来了', tone: 'ok' });
+      return;
+    }
+    lastSeen.delete(what.folder);
+    showToast({ text: what.why === 'moved' ? '「' + what.name + '」转走了，空项目收进「已移除」' : '「' + what.name + '」已移除' + (what.stopped ? '，手里的活停了' : ''), tone: 'ok', keep: true,
+      action: { label: '撤销', run: async event => { event.currentTarget.disabled = true; await putBack(what.folder); } } });
+    const here = !atHome && state.project?.folder === what.folder;
+    await window.ProjectShelf.leave(rowOf(what.folder));
+    if (here) goHome();
+    if (state.project?.folder === what.folder) await refresh();
+    await loadProjects();
+    lastSeen.delete(what.folder);   // goHome kept a copy of the page it left
+  });
 
   if (ui.projectsSearch) {
     ui.projectsSearch.addEventListener('input', () => {
@@ -1698,6 +1728,7 @@
       if (after) await after;
       if (seq !== projectRead) return;
       district = result.district;
+      removedProjects = result.removed || [];
       if (projectHub?.messages?.some(x => x.needs)) renderProjectHub();   // a card answered elsewhere folds
       renderProjects(result.projects); ui.projectsError.textContent = ''; window.WorksPage.refresh();
     }

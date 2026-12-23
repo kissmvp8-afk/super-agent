@@ -128,7 +128,7 @@
         pulse.classList.toggle('is-icon', Boolean(icon));
         pulse.replaceChildren();
         if (icon) pulse.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="' + icon + '"/></svg>';
-        if (now.action) { undo.textContent = now.action.label; undo.disabled = false; undo.onclick = now.action.run; }
+        if (now.action) { undo.textContent = now.action.label; undo.disabled = false; undo.onclick = async event => { const m = now; await m.action.run(event); if (now === m) next(root); }; }
         flash.classList.remove('in');
         void flash.offsetWidth;
         flash.classList.add('in');

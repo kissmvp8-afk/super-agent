@@ -51,8 +51,33 @@ class Settings {
   setProject(folder) {
     this.value.project = folder;
     this.value.projects = [folder, ...this.value.projects.filter(f => f !== folder)];
+    this.value.removed = this.value.removed.filter(r => r.folder !== folder);   // chosen again: it is back on the list
     this._save();
   }
+
+  // Taken off the list (project-shelf.js), the latest first: { folder, at }. Nothing of the project itself is touched.
+  get removed() { return this.value.removed.map(r => ({ ...r })); }
+  isRemoved(folder) { return this.value.removed.some(r => r.folder === folder); }
+  // Every folder the app still keeps something for, on the list or off it.
+  get everyProject() { return [...this.value.projects, ...this.value.removed.map(r => r.folder)]; }
+  // exists(folder): which of the others may be the open one afterwards
+  removeProject(folder, exists = () => true) {
+    if (!this.value.projects.includes(folder)) return;
+    this.value.projects = this.value.projects.filter(f => f !== folder);
+    this.value.removed = [{ folder, at: Date.now() }, ...this.value.removed.filter(r => r.folder !== folder)];
+    if (this.value.project === folder) this.value.project = this.value.projects.find(f => exists(f)) || null;
+    this._save();
+  }
+  restoreProject(folder) {
+    if (!this.isRemoved(folder)) return;
+    const open = this.value.project;
+    this.value.removed = this.value.removed.filter(r => r.folder !== folder);
+    this.value.projects = [...(open ? [open] : []), folder, ...this.value.projects.filter(f => f !== folder && f !== open)];
+    this._save();
+  }
+  // Projects archived before a handed-over one left the list by itself: swept once, so that one put back stays.
+  get archivedSwept() { return this.value.archivedSwept === true; }
+  sweptArchived() { this.value.archivedSwept = true; this._save(); }
 
   // Every project folder the user has chosen, the newest first (the current one included).
   get projects() { return [...this.value.projects]; }
@@ -304,6 +329,9 @@ function load(file) {
   const planRole = typeof raw.planRole === 'string' && CUSTOM_ROLE_ID.test(raw.planRole) ? raw.planRole : null;
   const projects = [...new Set([project, ...(Array.isArray(raw.projects) ? raw.projects : [])]
     .filter(f => typeof f === 'string' && path.isAbsolute(f)))];
+  const removed = (Array.isArray(raw.removed) ? raw.removed : [])
+    .filter((r, i, all) => typeof r?.folder === 'string' && path.isAbsolute(r.folder) && !projects.includes(r.folder) && all.findIndex(x => x?.folder === r.folder) === i)
+    .map(r => ({ folder: r.folder, at: Number.isFinite(r.at) ? r.at : 0 }));
   const phonePort = Number.isInteger(raw.phonePort) && raw.phonePort >= 1024 && raw.phonePort <= 65535 ? raw.phonePort : null;
   const critics = Array.isArray(raw.critics) ? [...new Set(raw.critics.map(renamed))].filter(id => available.includes(id)).slice(0, 6) : [];
   // the earlier on/off 省心托管 switch is the middle level
@@ -314,9 +342,10 @@ function load(file) {
   }
   return { ...(typeof raw.driveClientId==='string' && /^[\w-]{6,180}\.apps\.googleusercontent\.com$/.test(raw.driveClientId)?{driveClientId:raw.driveClientId}:{}), modelFolderAsked:raw.modelFolderAsked===true, mirrorNoted:raw.mirrorNoted===true, ...(typeof raw.driveBinding?.account==='string' && raw.driveBinding.folder===raw.modelStore?.folder?{driveBinding:raw.driveBinding}:{}), singleAISeen: raw.singleAISeen === true,
     ...(typeof raw.modelStore?.folder === 'string' && path.isAbsolute(raw.modelStore.folder) ? {modelStore:{folder:raw.modelStore.folder, detected:raw.modelStore.detected===true,...(['stream','mirror'].includes(raw.modelStore.mode)?{mode:raw.modelStore.mode}:{})}} : {}),
-    districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, pinnedRoles, planRole, critics, projects, phonePort, remote: typeof raw.remote === 'boolean' ? raw.remote : null, handsOff, notesVaults,
+    districtName: typeof raw.districtName === 'string' ? cleanDistrictName(raw.districtName) : '', project, available, connected, roles, pinnedRoles, planRole, critics, projects, removed, phonePort, remote: typeof raw.remote === 'boolean' ? raw.remote : null, handsOff, notesVaults,
     ...(CLEANING_FREQUENCIES.includes(raw.cleaningFrequency) ? {cleaningFrequency:raw.cleaningFrequency} : {}),
     ...(raw.autoShare === true ? { autoShare: true } : {}),
+    ...(raw.archivedSwept === true ? { archivedSwept: true } : {}),
     ...(raw.deskIsle === false ? { deskIsle: false } : {}),
     ...(raw.pushward === true ? { pushward: true } : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),

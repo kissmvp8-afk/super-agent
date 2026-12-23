@@ -89,6 +89,9 @@ jobs:
       - name: Your own servers in the settings (Linux; a stand-in ssh, nothing goes online)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/servers-e2e.js
+      - name: Taking a project off the list and putting it back (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/project-shelf-e2e.js
       - name: The capsule on the desktop (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node test/desk-isle-e2e.js

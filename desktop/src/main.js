@@ -252,6 +252,7 @@ let designs = null;             // 私有设计稿存档与版本墙 (design-act
 let attachments = null;         // 用户贴入的参考图与截图反馈 (attachments.js)
 let arenaStore = null;          // 双 AI 赛马比选记录 (arena.js)
 const arenaControllers = new Map();
+let shelf = null;   // projects taken off the list and put back (project-shelf.js)
 let quotaStarts = null;         // 花了多少: each request's quota readings from when its work started ({file, data: {request: {at, readings}}})
 let roleStore = null;           // the user's own roles (custom-roles.js)
 let ideaInbox = null;           // the ideas and project cards (idea-inbox.js)
@@ -1038,7 +1039,7 @@ async function runAIOnce(id, prompt, options = {}) {
   const metering = quotaUsage && quota.LIVE.includes(id) ? quotaUsage.begin(id, liveQuota.reading(id)) : null;
   let ran = false;
   const entry = boardHistory?.begin({ folder: swFolder, root: rootReq, request, provider: id, model: options.model, mode: options.mode,
-    step: activity?.step, part: options.part, seat: activity?.seat, round: activity?.round, attempt: activity?.attempt });
+    step: activity?.step, name: activity?.name, part: options.part, seat: activity?.seat, round: activity?.round, attempt: activity?.attempt });
   if (entry) {
     const inner = monitored;
     monitored = { ...inner, onStart: () => { entry.start(); inner.onStart?.(); },
@@ -1219,7 +1220,7 @@ function createShareOffers() {
     load: async candidate => {
       if (candidate.kind === 'module') return localLibrary.get(candidate.key);
       if (candidate.kind === 'role') return roleStore.get(candidate.key);
-      return settings.projects.map(p => path.basename(p)).filter(name => name.length > 1).reduce((text, name) => text.split(name).join('该项目'), candidate.key);
+      return settings.everyProject.map(p => path.basename(p)).filter(name => name.length > 1).reduce((text, name) => text.split(name).join('该项目'), candidate.key);
     },
     busy: async folder => (await stillOpen(folder)).length > 0,
     canSend: () => share.canSend({ resolve: resolveProgram, inbox: yugongInbox() }),
@@ -1406,6 +1407,7 @@ function registerActions() {
     swarmSplits: id => (swarmStore ? swarmStore.splits(id) : null),   // 「/swarm 细分 温度」: what the user wants split finer or not (swarm-tree.js)
     planOnlyFor: id => Boolean(tuningOf(id)?.planOnly),   // /plan on a request: pause at roadmap/framing/setup before auto-running
     projectArchived: folder => Boolean(ideas.archived(projectId(folder))),
+    projectRemoved: folder => settings.isRemoved(folder),   // off the list (project-shelf.js): nothing there goes on by itself
     githubToken: () => (github ? github.token() : null),   // 调研层查 GitHub 时没填钥匙就用已登录的账号，免得匿名限流
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
     memberExtensionFolder: app.isPackaged ? path.join(process.resourcesPath, 'gemini-extension') : path.join(__dirname, '..', 'gemini-extension'),
@@ -2558,6 +2560,7 @@ function registerActions() {
         }
       }));
     },
+    shelf: (text, picked) => shelf.say(text, picked),   // 「把某项目移除」「放回来」
     folderFor: id => {
       const folder = settings.projects.find(f => projectId(f) === id);
       return folder && directoryExists(folder) ? folder : null;
@@ -2830,7 +2833,7 @@ function registerActions() {
     if (!attachments) return;
     const keep = new Set();
     let complete = true;
-    for (const folder of settings.projects) {
+    for (const folder of settings.everyProject) {   // one off the list can be put back: its files stay
       try { for (const item of await callIn(folder, 'request.list', { all: true })) keep.add(item.id); }
       catch { complete = false; }   // a request we cannot see might still use its files: only chat captures may go
     }
@@ -2843,10 +2846,13 @@ function registerActions() {
   setTimeout(() => sweepAttachments().catch(() => {}), 5 * 60000).unref();
   setInterval(() => sweepAttachments().catch(() => {}), 12 * 3600 * 1000).unref();
   async function ideaAction(action,scope,ref,options) {
-    if (scope != null && (typeof scope !== 'string' || !folderForIdea(scope))) throw new Error('项目暂未连接');
+    const left = action === 'transfer' && settings.removed.some(r => projectId(r.folder) === scope);   // the same tap again, after it was handed over
+    if (scope != null && (typeof scope !== 'string' || !folderForIdea(scope) && !left)) throw new Error('项目暂未连接');
     if (!['list','read','archive','sync','confirm','prepare','transfer','stay'].includes(action)) throw new Error('不支持的操作');
     if (action === 'prepare') return ideas.prepare(scope,ref);
+    const from = action === 'transfer' && !left ? folderForIdea(scope) : null;
     const result=await ideas.act(action,scope || null,ref,options);
+    if (from && from !== result.folder) await shelf.remove(from, { stop: true, why: 'moved' }).catch(error => diagnosticsLog.record('shelf', { error }));   // the empty one it was handed over from
     if ((action === 'confirm' || action === 'transfer') && result.intake) {
       const card=ideas.cards[result.intake.id];
       await ideas.prepare(result.project,{id:card.id,version:card.version});
@@ -2870,6 +2876,55 @@ function registerActions() {
     return { ...page, entries: page.entries.map(m => messages.get(m.id) || m) };
   }
   handle('ideas:card',ideaAction);
+
+  // ---- 从列表移除、放回来 (project-shelf.js) ----------------------------------------------------------------------------------------
+  // Everything a project has going, by request: its modules, its experiments, its reports, its outlines.
+  async function requestsAt(folder) {
+    const items = await callIn(folder, 'request.list', { all: true }).catch(() => []);
+    const words = new Map(items.map(i => [i.id, String(i.text || '').trim().split('\n')[0]]));
+    for (const f of building.floors.data.projects[folder]?.floors || []) for (const id of f.requests) if (!words.has(id)) words.set(id, f.name);
+    return words;
+  }
+  const planningIn = (folder, id) => [...planning].filter(([k, c]) => (c.folder ? c.folder === folder : true) && (k === id || k.startsWith(id + '\u0000'))).map(([, c]) => c);
+  shelf = require('./project-shelf').make({
+    settings, projectId, exists: directoryExists, log: error => diagnosticsLog.record('shelf', { error }),
+    running: async folder => {
+      if (!directoryExists(folder)) return [];
+      const words = await requestsAt(folder), office = new Set([...activeOfficeSteps].filter(s => s.folder === folder).map(s => s.request));
+      const mine = new Set(worker.current().filter(w => w.folder === folder).map(w => w.request));
+      for (const id of [...mine, ...office]) if (id && !words.has(id)) words.set(id, '一件正在做的事');
+      return [...words].filter(([id]) => mine.has(id) || office.has(id) || planningIn(folder, id).length || building.research.running(id) || building.documents.running(id))
+        .map(([, text]) => '「' + (Array.from(text).length > 18 ? Array.from(text).slice(0, 17).join('') + '…' : text) + '」');
+    },
+    stop: async folder => {
+      coordinatorStops.get(folder)?.abort();
+      for (const id of (await requestsAt(folder)).keys()) {
+        for (const c of planningIn(folder, id)) c.abort();
+        building.documents.stop(id);
+        if (building.floors.floorOf(folder, id)?.template === 'research' && building.research.peek(id)?.folder === folder) building.stopResearch(folder, id);
+        troubles?.cancel(id);   // a retry arranged for later
+      }
+      await Promise.all(worker.current().filter(w => w.folder === folder).map(w => worker.stop(w.request, 'stopped', folder)));
+    },
+    told: what => {
+      if (what.kind === 'restored') building.wakeProject(what.folder);
+      send('project:shelf', what);
+      tellPhone('district');
+      tellPhone('requests');
+    },
+  });
+  handle('project:remove', (folder, stop) => {
+    if (typeof folder !== 'string') throw new Error('refused');
+    return shelf.remove(folder, { stop: stop === true });
+  });
+  handle('project:restore', folder => {
+    if (typeof folder !== 'string') throw new Error('refused');
+    return shelf.restore(folder);
+  });
+  if (!settings.archivedSwept) {   // the empty projects handed over to older ones before they left the list by themselves
+    for (const folder of settings.projects) if (ideas.archived(projectId(folder))) settings.removeProject(folder, directoryExists);
+    settings.sweptArchived();
+  }
   // The project assistant above the projects list: the same answer as the phone's first page (phone.js askAssistant), with each
   // link carrying the folder so the page can go straight there. folder: the project picked after "放进哪个项目？".
   // While it works, 「assistant:doing」 tells the page what the 小区总管 is doing now (doing.js).
@@ -3528,7 +3583,7 @@ function registerActions() {
         error:p.brief.unavailable && !p.brief.folderMissing ? '暂时读不到项目进度' : null };
     }));
     // the home page's deck of cards (renderer/home-sky.js): what waits for you, each with options and the recommended one
-    return withDistrict ? { projects, district: { ...district, cards: pendingCards.homeCards(district.items, raw) } } : projects;
+    return withDistrict ? { projects, removed: shelf.removed(), district: { ...district, cards: pendingCards.homeCards(district.items, raw) } } : projects;
   });
 
   // The person opened 待你处理 (or an entry of it): what they saw is marked, so notices leave and decisions show as seen.
@@ -3677,6 +3732,7 @@ function registerActions() {
   // Switch to a project folder chosen before (to open a finished request from the list).
   handle('project:switch', async folder => {
     if (knownFolder(folder)) building.takeover.preview(folder,true).catch(()=>{});
+    if (settings.isRemoved(folder)) throw new Error('这个项目已从列表移除，在左栏最下面的「已移除」里可以放回来');
     if (!knownFolder(folder)) throw new Error('这个项目文件夹已经不在了');
     settings.setProject(folder);
     return projectInfo();
@@ -5365,7 +5421,7 @@ async function remindSnoozed() {
   for (const due of projectStore.takeDueSnoozes()) {
     let item = null;
     try { item = (await requireBackend().request('request.list', { folder: due.folder, all: true })).find(r => r.id === due.id); } catch { /* folder gone */ }
-    if (!item || item.work?.applied) continue;
+    if (!item || item.work?.applied || settings.isRemoved(due.folder)) continue;
     const title = snooze.shortTitle(item.text || due.title, 24);
     projectStore.appendMessage(due.folder, { role: 'coordinator', kind: 'snooze-due', requestId: due.id,
       text: '「' + title + '」' + (due.days ? '放了 ' + due.days + ' 天，' : '') + '到日子了，提醒你一下。它已回到待你处理里，点开就能接着做；还想再放，就说「这条再放 3 天」。' });
@@ -5529,7 +5585,7 @@ async function watchPrs() {
   watchingPrs = true;
   try {
     for (const { folder, request } of github.openPrs().slice(0, 20)) {
-      if (!fs.existsSync(folder) || worker.busy(request) || delivering.has(request)) continue;
+      if (!fs.existsSync(folder) || settings.isRemoved(folder) || worker.busy(request) || delivering.has(request)) continue;
       const pr = (await githubOf(folder, request).catch(() => null))?.pr;
       if (pr?.state !== 'open' || pr.mergeable !== false || !worker.workspace(request).exists()) continue;
       await github.sync(folder).catch(() => null);
@@ -5789,12 +5845,13 @@ async function researchInDepth(question, signal, onStage = () => {}, owner = {})
 }
 // AI 联网检索 for the 调研层 (ai-web-search.js): every installed AI program that carries its own web search searches once, at the
 // same time, on its light model. No 浏览器小窗, no search request from the person's own address.
-function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine, folder, request } = {}) {
+function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine, folder, request, cutoff, sites = [] } = {}) {
   const usable = id => agents().some(a => a.id === id) && !coolingDown(id);
-  const engines = aiWebSearch.ENGINE_IDS.filter(usable).map(id => ({ id,
+  // Standing in for libraries that could not be reached takes one AI, not all of them.
+  const engines = aiWebSearch.ENGINE_IDS.filter(usable).slice(0, sites.length ? 1 : undefined).map(id => ({ id,
     run: (prompt, s) => runAI(id, prompt, { mode: 'search', level: 'light', model: providers.modelFor(id, 'light'), signal: s, folder, request,
       secret: secretOf(id), timeout: aiWebSearch.TIMEOUT, purpose: '调研层 · ' + aiWebSearch.NAMES[id] }) }));
-  return aiWebSearch.search({ goal, queries, engines, signal, check, gradeEvidence, onEngine });
+  return aiWebSearch.search({ goal, queries, engines, signal, check, gradeEvidence, onEngine, cutoff, sites });
 }
 function stopBrowserRun() {
   const run = browserRun;
