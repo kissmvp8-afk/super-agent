@@ -14,7 +14,7 @@ const answer = '检测准确率达到百分之95以上，fps是什么意思';
 const receive = '接手小区总管交来的想法，整理项目卡，只问还缺的部分。';
 const duplicate = '想比较同一批飞行员资料的实时表现';
 const replies = {
-  [first]: { kind:'idea', title:'飞行员疲劳检测', research:true, reply:'明白了，可以建项目，具体项目卡交给项目总管整理。',
+  [first]: { kind:'idea', title:'飞行员疲劳检测', research:true, reply:'明白了，可以建项目，具体项目卡交给项目总管整理。你可以直接在确认卡上点确认。',
     facts:{who:{value:'飞行员',quote:'给飞行员用'},problem:{value:'飞行员疲劳检测',quote:'飞行员疲劳检测'},
       first:{value:'先跑 YOLO 基线',quote:'先跑 YOLO 基线'},skip:{value:'暂不做机载部署',quote:'暂不做机载部署'}} },
   [source]: { kind:'idea', reply:'先把 IEEE Sensors 记为待核实的资料线索，一起交给项目总管。',
@@ -98,6 +98,23 @@ console.log('<<<IDEA_JSON\\n'+JSON.stringify(reply)+'\\nIDEA_JSON>>>');
     await expect(page.locator('#input')).toHaveValue('目标改成准确率 96%');
     assert.deepEqual(fs.readFileSync(path.join(data,'ideas.json')),before);
     fs.rmSync(fail);
+    // back on the first page the talk is still there: what waits (the unfinished project card) lies in a pile above the box,
+    // and the answer above the built project no longer asks for the card to be confirmed
+    await page.locator('#nav-home').click();
+    const pile = page.locator('.hs-pile');
+    await expect(pile).toContainText('飞行员疲劳检测');
+    await expect(page.locator('#home')).toHaveClass(/talking/);
+    await expect(thread).not.toContainText('点确认');
+    await page.waitForTimeout(1500);
+    await page.screenshot({path:path.join(shots,'home-pile.png')});
+    await pile.locator('.pl-open').click();
+    await expect(page.locator('.dk-sheet .dk-pick')).toHaveCount(1);
+    await page.waitForTimeout(1500);
+    await page.screenshot({path:path.join(shots,'home-pile-open.png')});
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.dk-sheet')).toHaveCount(0);
+    await pile.locator('.dk-play').click();
+    await expect(project.locator('.project-intake')).toBeVisible();
     fs.writeFileSync(route,'1');
     const oldProject=await page.evaluate(async()=>(await window.superAgent.state()).project);
     await page.locator('#nav-home').click();

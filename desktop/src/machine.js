@@ -31,6 +31,11 @@ function powershell(script) {
   const all = '$ProgressPreference="SilentlyContinue"; $raw=$null; $text=(. { try {' + script + '\n} catch { $_.Exception.Message } } 2>&1 | Out-String -Width 200); $o=[Console]::OpenStandardOutput(); $b=(New-Object Text.UTF8Encoding $false).GetBytes($text); $o.Write($b,0,$b.Length); if ($raw) { $o.Write($raw,0,$raw.Length) }; $o.Flush()';
   return 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + Buffer.from(all, 'utf16le').toString('base64');
 }
+// Over ssh, PowerShell now and then ends without having said a word. Only for what may safely run twice: silence is asked once more.
+async function heard(ask) {
+  const r = await ask();
+  return r.code === 255 || r.tail.trim() ? r : ask();
+}
 // PowerShell: the last bytes of a file that may still be written to, from a line's beginning, into $raw (decoded here, not there: see decodeText).
 const readTail = (file, bytes) => '$f=[IO.File]::Open(' + file + ",'Open','Read','ReadWrite'); try { $n=[Math]::Min($f.Length," + bytes + '); $cut=$n -lt $f.Length; [void]$f.Seek(-$n,2); $raw=New-Object byte[] $n; $n=$f.Read($raw,0,$n) } finally { $f.Close() }; '
   + 'if ($cut) { $i=[Array]::IndexOf($raw,[byte]10); if ($i -ge 0 -and $i+1 -lt $n) { $raw=[byte[]]$raw[($i+1)..($n-1)] } }';
@@ -628,7 +633,8 @@ class Machines {
       ? 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .super-agent-run\\' + token + '\\begin.ps1'
       // the braces keep `cd … &&` out of the background part: a shell left holding the connection would make this wait until the job ends
       : '{ (if command -v setsid >/dev/null 2>&1; then exec setsid nohup sh ' + script + '; else exec nohup sh ' + script + '; fi) >/dev/null 2>&1 </dev/null & }';
-    const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, begin)], { signal });
+    const go = () => this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, begin)], { signal });
+    const r = machine.os === 'windows' ? await heard(go) : await go();   // a second begin.ps1 finds the job running and leaves it be
     if (/^NOT_STARTED/m.test(r.tail)) throw new MachineError('这台 Windows 没让后台任务开跑：请在那台电脑上登录这个账号（锁屏可以），或换成管理员账号再试。' + (r.tail.match(/^NOT_STARTED (.*)$/m)?.[1] || '').trim().slice(0, 200));
     if (r.code !== 0) throw new MachineError('没能在训练机上开跑：' + sshWords(r.tail) + (r.tail.trim() ? '' : '（退出码 ' + r.code + '）'));
     return { token, folder: machine.folder, dir };
@@ -670,7 +676,8 @@ class Machines {
           powershell("$d='.super-agent-run\\" + job.token + "'; if (Test-Path \"$d\\alive\") { try { [IO.File]::Open((Resolve-Path \"$d\\alive\").ProviderPath,'Open','ReadWrite','None').Close(); 'GONE' } catch { 'ALIVE' } }; "
           + "if (Test-Path \"$d\\done\") { try { " + SCHEDULER + "$root.DeleteTask('SuperAgent-" + job.token + "', 0) } catch {} }; . \"$d\\status.ps1\"")
         : slurmCheck + 'p=$(cat ' + job.dir + '/pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo ALIVE; ' + (slurmCheck ? '' : 'elif [ -n "$p" ]; then echo GONE; ') + 'fi; sh ' + job.dir + '/status.sh';
-      const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, look)], { signal });
+      const ask = () => this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, look)], { signal });
+      const r = machine.os === 'windows' ? await heard(ask) : await ask();
       if (r.code !== 0) { const e = new MachineError('暂时连不上训练机：' + sshWords(r.tail)); e.unreachable = true; throw e; }
       text = r.tail;
     }
@@ -1062,5 +1069,5 @@ function parseSlurmState(raw) {
   return s.toLowerCase();
 }
 
-module.exports = { useKey, sshArgs, scpArgs, powershell, readTail, decodeText, inBatch, Machines, MachineStore, MachineError, normalize, remoteLine, readMetrics, sshWords, buildSlurmScript, parseSlurmState, METRICS_FILE, JOB_DIR,
+module.exports = { useKey, sshArgs, scpArgs, powershell, heard, readTail, decodeText, inBatch, Machines, MachineStore, MachineError, normalize, remoteLine, readMetrics, sshWords, buildSlurmScript, parseSlurmState, METRICS_FILE, JOB_DIR,
   ARTIFACTS, ARTIFACT_BYTES, datasetPaths, envSummary, datasetSummary };

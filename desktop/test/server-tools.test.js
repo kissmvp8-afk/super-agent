@@ -212,3 +212,12 @@ test('a Windows machine: output in its own code page is read, and a command goes
   assert.equal(inBatch('a && python -c "print(1>2)" | more 5%'), 'cmd /s /c ^"a ^&^& python -c ^"print^(1^>2^)^" ^| more 5%%^"');
   assert.match(powershell("'x'"), /^powershell [\w -]+ -EncodedCommand [\w+/=]+$/);
 });
+
+test('a Windows machine that said nothing is asked once more; one that cannot be reached is not', async () => {
+  const { heard } = require('../src/machine');
+  const asked = async replies => { let n = 0; const r = await heard(async () => replies[n++]); return [n, r.tail]; };
+  assert.deepEqual(await asked([{ code: 0, tail: 'a.py' }]), [1, 'a.py']);
+  assert.deepEqual(await asked([{ code: 1, tail: '' }, { code: 0, tail: 'a.py' }]), [2, 'a.py']);
+  assert.deepEqual(await asked([{ code: 0, tail: '\r\n' }, { code: 0, tail: '' }]), [2, '']);
+  assert.deepEqual(await asked([{ code: 255, tail: '' }]), [1, '']);
+});

@@ -436,7 +436,11 @@
       b.disabled = true;
       try {
         const res = m.card ? await api('ideas', { action: 'confirm', ref: { id: m.card.id, version: m.card.version }, repo: null }) : await api('assistant-found', { seed: m.seed, repo: null });
-        m.founded = true;
+        for (const x of chat) if (x === m || (m.card && x.card?.id === m.card.id)) {
+          x.founded = true;
+          x.text = AnswerParts.settled(x.text);
+          if (x.body) x.body = AnswerParts.settled(x.body);
+        }
         chat.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + res.name + '」。原话和资料已交给项目总管，由它整理具体项目卡。', at: Date.now() });
         saveChat(); drawChat(); refresh();
       } catch (error) { b.disabled = false; toast(error.message); }

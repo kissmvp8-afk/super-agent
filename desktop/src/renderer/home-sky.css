@@ -506,6 +506,32 @@
 .home.talking .hs-bell { font-size: calc(var(--fs-2xs) / var(--k, 1)); }
 .home.talking .sky-orb { width: 90px; height: 90px; top: 4%; right: 7%; }
 .home.talking .sky-orb::after { display: none; }
+/* the hand gathered into a pile above the box: small cards one behind the other, the question, the recommended answer */
+.hs-pile { position: relative; z-index: 9; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 7px 9px 7px 7px; border-radius: var(--r-l); color: var(--text);
+  background: linear-gradient(165deg, color-mix(in srgb, #fff 8%, transparent), transparent 40%), var(--panel);
+  box-shadow: 0 0 0 1px color-mix(in srgb, #c9a35c 45%, transparent), 0 14px 30px -20px rgba(40, 22, 10, .6); }
+.hs-pile[hidden] { display: none; }
+.hs-pile.leaving { position: absolute; inset: auto 0 calc(100% + 8px); pointer-events: none; }
+.pl-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 16px; padding: 3px 6px 3px 5px; border: 0; border-radius: var(--r-m); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pl-stack { position: relative; flex: none; width: 68px; height: 54px; }
+.pl-mini { position: absolute; left: 3px; top: 1px; width: 38px; height: 52px; padding: 2px; border-radius: var(--r-s); background: var(--panel); transform-origin: 50% 100%;
+  translate: calc(var(--back) * 7px) 0; rotate: calc(var(--back) * 7deg); box-shadow: 0 0 0 1px color-mix(in srgb, #c9a35c 60%, transparent), 0 5px 10px -5px rgba(40, 22, 10, .6); }
+.pl-mini .dk-art { width: 100%; height: 100%; min-height: 0; border-radius: var(--r-xs); }
+.pl-mini .dk-art-b { width: 94%; height: auto; bottom: 0; }
+.pl-mini .dk-idx, .pl-mini .dk-foil { display: none; }
+.pl-words { display: grid; gap: 2px; min-width: 0; }
+.pl-words small { font-size: var(--fs-2xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-words b { font-family: var(--font-serif); font-size: var(--fs-s); font-weight: 700; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pl-next { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.pl-next:hover { background: var(--soft); color: var(--text); }
+.pl-play { flex: none; margin: 0; padding: 0; max-width: 42%; }
+.pl-open:hover .pl-mini { rotate: calc(var(--back) * 12deg - 4deg); translate: calc(var(--back) * 10px) -2px; }
+.hs-pile > .dk-error { position: absolute; left: 12px; bottom: calc(100% + 6px); }
+@media (prefers-reduced-motion: no-preference) {
+  .pl-mini { transition: rotate var(--motion-base) var(--ease-spring), translate var(--motion-base) var(--ease-spring); }
+  .pl-next { transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease); }
+  .pl-next:active, .pl-open:active .pl-stack { scale: .94; }
+}
 @media (max-height: 760px) { .hs .hs-sub { display: none; } .hs-head { top: 14px; } .hs .hs-title { margin: 4px 0 0; } .hs-tools { margin-top: 10px; } }
 /* the cards on the street already say what waits: the one-line nudge is only for when none is dealt */
 .hs:not(.bare) .hs-tools .home-nudge { display: none; }

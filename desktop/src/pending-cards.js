@@ -79,6 +79,14 @@ function cardFor(it, raw) {
     case 'failed':
       return make(it.label + '。', [opt('去看失败原因', '打开这个模块，看 AI 卡在哪，再决定重试、换人还是改要求。', OPEN)], 0,
         'AI 自己试过几次没过，先看原因再定下一步最省事。');
+    case 'project-card': {   // 项目总管整理的项目卡：在项目对话里补充、确认；这里把人带过去
+      const go = (label, consequence) => [opt(label, consequence, OPEN)];
+      if (it.moveTo) return make('这个新项目像是「' + it.moveTo.name + '」的延续，转过去还是继续新建？', go('去选一下', '打开项目卡，点「转到旧项目」或「继续新建」。'), 0, it.moveTo.reason || '');
+      if (!it.prepared) return make('项目卡还没整理好。', go('让项目总管接着整理', '打开项目，点卡片上的按钮再整理一次，之前说的都还在。'), 0, '项目已经建好，差这一步才能往下走。');
+      if (it.ready) return make('项目卡整理好了，确认后就开始规划。', go('去看项目卡并确认', '打开项目卡看一眼，没问题就点确认。'), 0, '照这张卡片规划，看一眼能避免做偏。', it.text);
+      if (it.missing?.length) return make('项目卡还差「' + it.missing.join('」「') + '」。', go('去补一句', '打开项目，在对话里说一句就行，也可以让项目总管替你定。'), 0, '补齐后才能开始规划。', it.text);
+      return make('项目总管有一句话要问你。', go('去看看', '打开项目，看它问了什么。'), 0, '答了这一句才能往下走。', it.text);
+    }
     case 'outline':
       return make('大纲写好了，要不要开工？', [
         opt('去看大纲并开工', '打开大纲，看过后在弹出的确认框里批准，AI 就开始写。', OPEN),

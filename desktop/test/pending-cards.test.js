@@ -117,3 +117,30 @@ test('等你选下一轮 carries the round\'s own options, and stopping there en
   assert.deepEqual(c.options.map(o => o.act), [{ do: 'choose', value: { pick: 0 } }, { do: 'choose', value: { end: true } }]);
   assert.equal(c.recommended, 0);
 });
+
+test('a project card that waits for the person is on the home page too, until it is confirmed (2026-12-23)', () => {
+  const { projectId } = require('../src/attention');
+  const at = { project: projectId('/p'), id: 'project-1', title: '疲劳检测', missing: ['怎么算成功'], prepared: true, ready: false, reply: '准确率要多少？', moveTo: null };
+  const see = (card, archived = false) => {
+    const raw = [{ folder: '/p', name: 'p', items: [], archived, brief: { floors: [] } }];
+    const view = districtView(raw, { planningNow: [], projectCards: card ? [card] : [] });
+    return pending.homeCards(view.items, raw);
+  };
+  const [short] = see(at);
+  assert.match(short.question, /还差「怎么算成功」/);
+  assert.equal(short.projectName, 'p');
+  assert.deepEqual(short.options.map(o => o.act), [{ do: 'open' }]);   // confirming stays on the card itself
+  assert.match(see({ ...at, missing: [], ready: true })[0].question, /整理好了，确认后/);
+  assert.match(see({ ...at, prepared: false })[0].question, /还没整理好/);
+  assert.match(see({ ...at, moveTo: { name: '旧课题', reason: '同一批资料' } })[0].question, /「旧课题」的延续/);
+  assert.deepEqual(see(null), []);
+  assert.deepEqual(see(at, true), []);
+  assert.deepEqual(see({ ...at, project: 'other' }), []);
+});
+
+test('once the project is built the answer above it no longer asks for a confirmation', () => {
+  const { settled } = require('../src/renderer/answer-parts');
+  assert.equal(settled('好的，另起一个新项目。目前核心想法已经清楚，你可以直接在确认卡上点确认来建新项目，具体的由项目总管来拆解。'), '好的，另起一个新项目。');
+  assert.equal(settled('请点卡片下方的按钮确认。'), '好，这个想法已经建成项目了。');
+  assert.equal(settled('准确率先按 95% 算。\n我建议先跑基线。'), '准确率先按 95% 算。\n我建议先跑基线。');
+});
