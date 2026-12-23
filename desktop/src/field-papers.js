@@ -642,7 +642,8 @@ function verdictPrompt(goal, notes, report = '', extra = {}) {
 function parseVerdict(text, { notes = [], items = [], queries = [] } = {}) {
   const m = String(text || '').match(/<<<FIELD_JSON\s*([\s\S]+?)\s*FIELD_JSON>>>/);
   if (!m) throw new Error('研究负责人没有交回领域现状，可从这一步重试');
-  const v = JSON.parse(m[1]);
+  let v;
+  try { v = JSON.parse(m[1]); } catch { throw new Error('研究负责人交回的判断不是完整的 JSON，可从这一步重试'); }
   if (!VERDICTS[v.verdict] || !clean(v.landscape) || !clean(v.reason)) throw new Error('领域现状不完整，可从这一步重试');
   const list = a => (Array.isArray(a) ? a : []).map(x => clean(x, 400)).filter(Boolean).slice(0, 12);
   return { landscape: clean(v.landscape, 4000), done: list(v.done), gaps: list(v.gaps), route: list(v.route).slice(0, 6), verdict: v.verdict, reason: clean(v.reason, 600), suggestion: clean(v.suggestion, 600),

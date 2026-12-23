@@ -156,3 +156,76 @@ test('a failed value gate is a card with no recommended answer', () => {
   assert.equal(cards.cardFor({ kind: 'field-verdict', label: 'x，要继续吗', verdict: 'worth', reason: '有空白' }).recommended, 0);
   assert.match(card.detail, /选题价值评估没过：可能已有人做过/);
 });
+
+test('a survey that failed after the verdict was written resumes from it: no new search, no second verdict call', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'survey-resume-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const folder = path.join(dir, 'proj'); fs.mkdirSync(folder);
+  let finds = 0, verdicts = 0, breakAfterVerdict = true, garbled = false;
+  t.mock.method(fp, 'find', async () => { finds++; return { papers: [{ title: 'Recent braking', link: 'https://example.org/p1', year: 2025, abstract: 'Robot braking compared on wet floors.' }],
+    found: 1, down: [], downDetails: [], webSources: [] }; });
+  t.mock.method(fp, 'studyInPasses', async ({ papers }) => papers.map(p => ({ ...p, depth: '全文', excerpt: 'Robot braking compared on wet floors.',
+    method: 'm', data: 'd', result: 'r', limits: '未知', found: ['OpenAlex'] })));
+  t.mock.method(sources, 'searchMultiPlatform', async args => ({ topic: sources.classifyTopic('', { kind: args.platformQueries.kind }), items: [], diagnostics: [], counterLinks: [] }));
+  const measure = fp.checkMeasurements;
+  t.mock.method(fp, 'checkMeasurements', (...args) => { if (breakAfterVerdict) throw Error('软件自己的毛病'); return measure(...args); });
+  const marked = (tag, data) => ({ output: '<<<' + tag + '\n' + JSON.stringify(data) + '\n' + tag + '>>>' });
+  const { register } = require('../src/floor-actions');
+  const b = register({ dataDir: dir, handle() {}, projectInfo: () => ({ folder }), backend: () => ({ request: async () => [] }),
+    fetcher: async () => ({ ok: false, status: 503, json: async () => ({}) }),
+    settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], surveyPapers: 1, notesVault: () => null },
+    agents: () => ['codex', 'claude'].map(id => ({ id })), critic: p => p === 'codex' ? 'claude' : 'codex',
+    secretOf: () => null, notify() {}, send() {}, expertServices: { offline: () => false },
+    runAI: async (provider, prompt) => {
+      if (prompt.includes('SURVEY_PLAN_JSON')) return marked('SURVEY_PLAN_JSON', { action: finds ? 'finish' : 'search', reason: '先查一批', kind: 'academic',
+        queries: ['robot braking wet'], counterQueries: [], webQueries: [], platformQueries: { code: [], model: [], dataset: [], pitfall: [] }, indexes: ['openalex'], platforms: [], since: 2023, limit: 5 });
+      if (prompt.includes('CRITIQUE_JSON')) return marked('CRITIQUE_JSON', { agree: true, note: '核对过', missingQueries: [], value: critic(4) });
+      if (prompt.includes('FIELD_JSON')) {
+        verdicts++;
+        if (garbled) return { output: '<<<FIELD_JSON\n{"landscape":\nFIELD_JSON>>>' };
+        return marked('FIELD_JSON', { landscape: '已有湿地面对照 [1]', done: [], gaps: ['传感器延迟没测 [1]'], verdict: 'pivot', reason: '还有空白', suggestion: '换角度',
+          method: { question: '问什么', approach: { input: '视频', output: '状态' }, evidence: [{ claim: 'c', source: 'https://example.org/elsewhere', quote: 'never read', relation: 'supports', scope: 's' }] },
+          value: { ...dims(3), collisionQueries: [] } });
+      }
+      throw Error('unexpected model request ' + prompt.slice(0, 80));
+    } });
+  const [floor] = b.floors.add(folder, [{ template: 'survey' }]);
+  const saved = id => path.join(dir, 'documents', id + '-判断存档.json');
+  const start = id => { b.floors.assign(folder, floor, id); b.documents.create(folder, id, 'survey', '机器人湿地面制动'); return b.documents.get(id); };
+  const run = state => b.documents.fieldFirst(state, new AbortController().signal);
+
+  const state = start('survey');
+  await assert.rejects(run(state), /^Error: 判断值不值得做没做成：软件自己的毛病/);
+  assert.equal(fs.existsSync(saved('survey')), true);
+  breakAfterVerdict = false;
+  assert.equal(await run(state), false);
+  assert.equal(finds, 1, 'the search is not repeated');
+  assert.equal(verdicts, 1, 'the written verdict is used again');
+  assert.equal(state.field.status, 'asked');
+  assert.equal(state.field.verdict, 'pivot');
+  assert.equal(state.field.method.brief.approach, '视频；状态');
+  assert.equal(state.field.method.evidence.length, 0);
+  assert.equal(fs.existsSync(saved('survey')), false, 'an accepted verdict leaves no checkpoint');
+
+  // 交回的原话真读不懂：材料留着，判断重写一次
+  finds = 0; verdicts = 0; garbled = true;
+  const second = start('survey2');
+  await assert.rejects(run(second), /不是完整的 JSON/);
+  garbled = false;
+  await run(second);
+  assert.equal(finds, 1); assert.equal(verdicts, 2);
+});
+
+test('a checkpoint is only used for the same goal and settings, within a day, and by the same AI', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'survey-checkpoint-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { open, KEEP_MS } = require('../src/survey-checkpoint');
+  const a = open(dir, 'r', { goal: 'g' }, { now: () => 1000 });
+  a.saveAnswer('codex', 'nothing gathered yet'); assert.equal(a.answer('codex'), null);
+  a.saveGathered({ notes: [1] }); a.saveAnswer('codex', 'raw');
+  const again = open(dir, 'r', { goal: 'g' }, { now: () => 2000 });
+  assert.deepEqual(again.gathered(), { notes: [1] }); assert.equal(again.answer('codex'), 'raw'); assert.equal(again.answer('claude'), null);
+  assert.equal(open(dir, 'r', { goal: 'other' }, { now: () => 2000 }).gathered(), null);
+  assert.equal(open(dir, 'r', { goal: 'g' }, { now: () => 1000 + KEEP_MS }).gathered(), null);
+  again.clear(); assert.equal(open(dir, 'r', { goal: 'g' }, { now: () => 2000 }).gathered(), null);
+});

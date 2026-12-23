@@ -1334,6 +1334,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const fp = require('./field-papers');
       const surveySources = require('./survey-sources');
       const { writeStateJson } = require('./state-json');
+      const hasOriginals = (notes, items) => notes.some(n => !n.retracted && n.excerpt) || items.some(i => !i.report && i.abstract);
       const cache = new surveySources.SurveyCache(path.join(dataDir, 'survey-cache.json'));
       const prefs = new surveySources.SourcePreferences(path.join(dataDir, 'survey-prefs.json'));
       const runner = offices.job('runner');
@@ -1359,37 +1360,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           { check });
         return check(out.text);
       };
-      onStage({ stage: 'find' });
-      const searchPlan = await propose({ remaining: settings.surveyPapers }).catch(error => {
-        signal.throwIfAborted();
-        const { topicQueries } = require('./topic-keywords');
-        const plan = inquiry.fallbackPlan({ queries: topicQueries([s.goal, floors.floorOf(s.folder, s.request)?.goal].join(' '), path.basename(s.folder)),
-          indexes: Object.keys(indexes), platforms: surveySources.classifyTopic(s.goal).recommendedPlatforms,
-          remaining: settings.surveyPapers, since: new Date().getFullYear() - 3 });
-        if (!plan) throw error;
-        return plan;
-      });
-      const queries = [...searchPlan.queries], counterQueries = [...searchPlan.counterQueries], platformQueries = searchPlan.platformQueries;
-      const history = [];
       const currentFloor = floors.floorOf(s.folder, s.request);
       signal.throwIfAborted();
       const fetcher = (url, opts = {}) => {
         signal.throwIfAborted();
         return externalFetch(url, { ...opts, signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal });
       };
-      const linkCheck = await fp.verifyReportLinks(deep?.links || [], fetcher);
-      signal.throwIfAborted();
-      // Auto-load any personal Zotero/BibTeX seed files placed in <project>/资料室/
-      const seedPapers = [];
-      try {
-        const roomDir = path.join(s.folder, '资料室');
-        if (fs.existsSync(roomDir)) {
-          for (const entry of fs.readdirSync(roomDir).filter(n => /\.bib$/i.test(n)).slice(0, 5)) {
-            const bibText = fs.readFileSync(path.join(roomDir, entry), 'utf8').slice(0, 200000);
-            seedPapers.push(...surveySources.parseSeedBibtex(bibText));
-          }
-        }
-      } catch { /* optional seed folder */ }
       // AI 联网检索 (ai-web-search.js): the search each installed AI program carries itself, at the same time as the indexes. Its
       // papers are merged into the index results; its other links join the platform findings below.
       const aiRun = {}, searchTeam = {};
@@ -1408,37 +1384,6 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
             totalHits: null, status: event.state === 'done' ? 'searched' : 'failed' });
         }
       }
-      const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: searchPlan.webQueries, signal,
-        check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence,
-        onEngine: e => webSearchUpdate(searchPlan.webQueries, e) }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
-      aiSearch.catch(() => {});   // read below; a stop while the indexes are searched must not leave it unhandled
-      const [found, platformResult] = await Promise.all([
-        fp.find({
-          extraGroups: aiSearch.then(r => r?.groups || [], () => []),
-          queries: [...new Set([...queries, ...counterQueries])], reportLinks: linkCheck.live, seedPapers, limit: searchPlan.limit, since: searchPlan.since, fetcher, snowball: searchPlan.snowball, allowUnavailable: true, cache, signal, onSearch, onBatch,
-          indexes: Object.fromEntries(searchPlan.indexes.map(id => [id, indexes[id]])),
-        }),
-        surveySources.searchMultiPlatform({
-          goal: s.goal, queries, counterQueries, platformQueries, platforms: searchPlan.platforms, from: searchPlan.since, preferences: prefs, fetcher, tokens, cache, signal, onSearch,
-        }).catch(() => ({ topic: surveySources.classifyTopic(s.goal, { kind: platformQueries.kind }), items: [], diagnostics: [], vulnerabilities: [], platformQueries })),
-      ]);
-      signal.throwIfAborted();
-      // Merge verified non-paper links from Deep Research into platform findings so GitHub/HF/docs links are never discarded.
-      const extraWeb = (found.webSources || []).filter(w => !platformResult.items.some(i => i.link === w.link));
-      if (extraWeb.length) platformResult.items.push(...extraWeb);
-      const aiFound = await aiSearch;
-      signal.throwIfAborted();
-      const aiWeb = (aiFound?.items || []).filter(w => !platformResult.items.some(i => i.link === w.link));
-      if (aiWeb.length) platformResult.items.push(...aiWeb);
-      await surveySources.readFoundSources(platformResult.items, { limit: searchPlan.limit, signal, diagnostics: platformResult.diagnostics,
-        read: url => require('./public-document').readOfficial(url, 0, true, signal) });
-      // Read actual README excerpts for top 3 GitHub repos so engineering/CUDA/benchmark hurdles are visible to the research lead.
-      const topRepos = platformResult.items.filter(i => i.kind === 'code' && /github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i.test(i.link || '')).slice(0, 3);
-      await Promise.all(topRepos.map(async repoItem => {
-        const readme = await surveySources.fetchRepoReadme(repoItem.repo || repoItem.link, { fetcher, githubToken: tokens.githubToken }).catch(() => null);
-        if (readme?.excerpt) repoItem.abstract = [repoItem.abstract, 'README 节选：' + readme.excerpt].filter(Boolean).join('\n').slice(0, 2400);
-      }));
-      onStage({ stage: 'read', found: found.found, total: found.papers.length, read: 0, down: found.down });
       // Papers this survey already read in an earlier try are not read again (2026-12-11 实测: 「继续这一步」 started the reading
       // over and the earlier batch was lost). The notes are kept per request beside its documents, read ones only.
       const readFile = path.join(dataDir, 'documents', s.request + '-已读论文.json');
@@ -1454,17 +1399,86 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         try { fs.mkdirSync(path.dirname(readFile), { recursive: true }); writeStateJson(readFile, Object.fromEntries(Object.entries(earlier).slice(-120))); } catch { /* best-effort */ }
         return [...reuse, ...got];
       };
-      const notes = await studyOnce(found.papers, { onRead: (read, total) => onStage({ stage: 'read', found: found.found, total, read, down: found.down }) });
-      onScreen(notes);
-      const watched = [...found.papers];
-      // Fetch OpenReview peer-review weaknesses for top OpenReview hits to surface real experimental flaws.
-      const openReviewCritiques = [];
-      for (const p of found.papers.filter(x => /openreview\.net\/forum\?id=/i.test(x.link || '')).slice(0, 3)) {
-        const fid = (p.link.match(/[?&]id=([A-Za-z0-9_-]+)/) || [])[1];
-        if (fid) openReviewCritiques.push(...(await surveySources.fetchOpenReviewCritiques(fid, fetcher).catch(() => [])));
-      }
-      signal.throwIfAborted();
       const projectContext = [currentFloor ? briefFor(s.folder, currentFloor) : '', takeover.context(s.folder, 'survey')].filter(Boolean).join('\n').slice(0, 2000);
+      // 上一次停在判断这一步：同样的目标和设置就接着用查到的材料和已经写好的判断（survey-checkpoint.js）
+      const checkpoint = require('./survey-checkpoint').open(dataDir, s.request,
+        { goal: s.goal, framing: s.framing || null, deep: deep?.text || '', projectContext, papers: settings.surveyPapers });
+      const gather = async () => {
+        onStage({ stage: 'find' });
+        const searchPlan = await propose({ remaining: settings.surveyPapers }).catch(error => {
+          signal.throwIfAborted();
+          const { topicQueries } = require('./topic-keywords');
+          const plan = inquiry.fallbackPlan({ queries: topicQueries([s.goal, floors.floorOf(s.folder, s.request)?.goal].join(' '), path.basename(s.folder)),
+            indexes: Object.keys(indexes), platforms: surveySources.classifyTopic(s.goal).recommendedPlatforms,
+            remaining: settings.surveyPapers, since: new Date().getFullYear() - 3 });
+          if (!plan) throw error;
+          return plan;
+        });
+        const { queries, counterQueries, platformQueries } = searchPlan;
+        const linkCheck = await fp.verifyReportLinks(deep?.links || [], fetcher);
+        signal.throwIfAborted();
+        // Auto-load any personal Zotero/BibTeX seed files placed in <project>/资料室/
+        const seedPapers = [];
+        try {
+          const roomDir = path.join(s.folder, '资料室');
+          if (fs.existsSync(roomDir)) {
+            for (const entry of fs.readdirSync(roomDir).filter(n => /\.bib$/i.test(n)).slice(0, 5)) {
+              const bibText = fs.readFileSync(path.join(roomDir, entry), 'utf8').slice(0, 200000);
+              seedPapers.push(...surveySources.parseSeedBibtex(bibText));
+            }
+          }
+        } catch { /* optional seed folder */ }
+        const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: searchPlan.webQueries, signal,
+          check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence,
+          onEngine: e => webSearchUpdate(searchPlan.webQueries, e) }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
+        aiSearch.catch(() => {});   // read below; a stop while the indexes are searched must not leave it unhandled
+        const [found, platformResult] = await Promise.all([
+          fp.find({
+            extraGroups: aiSearch.then(r => r?.groups || [], () => []),
+            queries: [...new Set([...queries, ...counterQueries])], reportLinks: linkCheck.live, seedPapers, limit: searchPlan.limit, since: searchPlan.since, fetcher, snowball: searchPlan.snowball, allowUnavailable: true, cache, signal, onSearch, onBatch,
+            indexes: Object.fromEntries(searchPlan.indexes.map(id => [id, indexes[id]])),
+          }),
+          surveySources.searchMultiPlatform({
+            goal: s.goal, queries, counterQueries, platformQueries, platforms: searchPlan.platforms, from: searchPlan.since, preferences: prefs, fetcher, tokens, cache, signal, onSearch,
+          }).catch(() => ({ topic: surveySources.classifyTopic(s.goal, { kind: platformQueries.kind }), items: [], diagnostics: [], vulnerabilities: [], platformQueries })),
+        ]);
+        signal.throwIfAborted();
+        // Merge verified non-paper links from Deep Research into platform findings so GitHub/HF/docs links are never discarded.
+        const extraWeb = (found.webSources || []).filter(w => !platformResult.items.some(i => i.link === w.link));
+        if (extraWeb.length) platformResult.items.push(...extraWeb);
+        const aiFound = await aiSearch;
+        signal.throwIfAborted();
+        const aiWeb = (aiFound?.items || []).filter(w => !platformResult.items.some(i => i.link === w.link));
+        if (aiWeb.length) platformResult.items.push(...aiWeb);
+        await surveySources.readFoundSources(platformResult.items, { limit: searchPlan.limit, signal, diagnostics: platformResult.diagnostics,
+          read: url => require('./public-document').readOfficial(url, 0, true, signal) });
+        // Read actual README excerpts for top 3 GitHub repos so engineering/CUDA/benchmark hurdles are visible to the research lead.
+        const topRepos = platformResult.items.filter(i => i.kind === 'code' && /github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i.test(i.link || '')).slice(0, 3);
+        await Promise.all(topRepos.map(async repoItem => {
+          const readme = await surveySources.fetchRepoReadme(repoItem.repo || repoItem.link, { fetcher, githubToken: tokens.githubToken }).catch(() => null);
+          if (readme?.excerpt) repoItem.abstract = [repoItem.abstract, 'README 节选：' + readme.excerpt].filter(Boolean).join('\n').slice(0, 2400);
+        }));
+        onStage({ stage: 'read', found: found.found, total: found.papers.length, read: 0, down: found.down });
+        const notes = await studyOnce(found.papers, { onRead: (read, total) => onStage({ stage: 'read', found: found.found, total, read, down: found.down }) });
+        onScreen(notes);
+        // Fetch OpenReview peer-review weaknesses for top OpenReview hits to surface real experimental flaws.
+        const openReviewCritiques = [];
+        for (const p of found.papers.filter(x => /openreview\.net\/forum\?id=/i.test(x.link || '')).slice(0, 3)) {
+          const fid = (p.link.match(/[?&]id=([A-Za-z0-9_-]+)/) || [])[1];
+          if (fid) openReviewCritiques.push(...(await surveySources.fetchOpenReviewCritiques(fid, fetcher).catch(() => [])));
+        }
+        signal.throwIfAborted();
+        return { searchPlan, linkCheck, found, platformResult, aiTried: aiFound?.tried || [], notes, openReviewCritiques };
+      };
+      const resumed = checkpoint.gathered();
+      const { searchPlan, linkCheck, found, platformResult, aiTried, notes, openReviewCritiques } = resumed || await gather();
+      if (resumed) onStage({ found: found.found, down: found.down, ...(resumed.shown || {}) });
+      // 一篇原文都没拿到的检索不存：重试时应当重新找
+      else if (hasOriginals(notes, platformResult.items)) checkpoint.saveGathered({ searchPlan, linkCheck, found, platformResult, aiTried, notes, openReviewCritiques,
+        shown: { ai: { ...aiRun }, searchTeam: Object.values(searchTeam) } });
+      const queries = [...searchPlan.queries], counterQueries = [...searchPlan.counterQueries];
+      const history = [];
+      const watched = [...found.papers];
       let read = notes.filter(n => n.depth !== '未读到').length;
       onStage({ stage: 'judge', total: notes.length, read });
       const lead = offices.job('research');
@@ -1479,7 +1493,15 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const ran = [searchPlan, ...history.map(h => h.plan)].flatMap(p => ['queries', 'counterQueries', 'webQueries', 'platformQueries']
           .flatMap(k => (Array.isArray(p?.[k]) ? p[k] : []))).filter(q => typeof q === 'string');
         const material = { notes, items: platformResult.items, queries: ran };
-        let judged = fp.parseVerdict(await offices.call(lead, prompt, s.folder, s.request, '判断值不值得做', signal, 'plan'), material);
+        // 只有第一轮判断用存档；存下的原话这一版仍读不懂，就请研究负责人重写
+        const first = history.length === 1, kept = first ? checkpoint.answer(lead.provider) : null;
+        let judged = null;
+        if (kept) try { judged = fp.parseVerdict(kept, material); } catch { /* 重写 */ }
+        if (!judged) {
+          const text = await offices.call(lead, prompt, s.folder, s.request, '判断值不值得做', signal, 'plan');
+          if (first) checkpoint.saveAnswer(lead.provider, text);
+          judged = fp.parseVerdict(text, material);
+        }
         let issue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
         if (issue) {
           judged = fp.parseVerdict(await offices.call(lead, prompt + '\n上一版的问题：' + issue
@@ -1505,7 +1527,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           critic = out ? { by: out.actualProvider || criticId, model: out.actualModel || out.model || plannedModel || '', ...fp.parseCritique(out.output || out.tail || '') } : null;
         }
         // No original material yet: a failed first lookup should reach the next search plan, not send the user hunting papers.
-        const needsSources = !notes.some(n => !n.retracted && n.excerpt) && !platformResult.items.some(i => !i.report && i.abstract);
+        const needsSources = !hasOriginals(notes, platformResult.items);
         return { judged, critic, needsSources };
       };
       history.push({ plan: searchPlan, added: notes.length + platformResult.items.length });
@@ -1587,6 +1609,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const valueField = { value: judged.value || null, criticValue: criticScores, collision, trend, valueGate };
       const inquiryRecord = { history, reason: followed.reason };
       onStage({ stage: 'judge', read, total: notes.length, inquiry: inquiryRecord });
+      checkpoint.clear();   // 判断已经收下；没拿到原始资料的，重试时也要重新找
       if (followed.needsSources) throw new Error('已完成自主检索，仍未取得可核对的原始资料；已保留查证记录，不能把检索线索当作结论');
       const quality = surveySources.auditSurveyQuality({
         papers: notes,
@@ -1600,7 +1623,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       prefs.observe(platformResult.topic?.kind || 'hybrid', [...new Set(platformResult.items.map(i => i.source).filter(Boolean))]);
       const text = fp.landscapeMarkdown(s.goal, judged, critic && { ...critic, by: providers.provider(critic.by).name }, notes, {
         found: found.found, down: found.down, downDetails: found.downDetails, queries: [...queries, ...counterQueries],
-        platformResult, quality, deadLinks: linkCheck.dead || [], aiSearch: aiFound?.tried || [], inquiry: inquiryRecord, valueField,
+        platformResult, quality, deadLinks: linkCheck.dead || [], aiSearch: aiTried, inquiry: inquiryRecord, valueField,
       });
       const file = path.join(dataDir, 'documents', s.request + '-领域现状.md');
       const snapshotFile = path.join(dataDir, 'documents', s.request + '-调研快照.json');
