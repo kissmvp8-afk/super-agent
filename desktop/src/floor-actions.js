@@ -169,7 +169,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if (!said) return;
       const f = floors.floorOf(state.folder, request);
       if (f?.template !== 'research' || (floors.floor(state.folder, f.id).chat || []).some(m => m.report && m.report.request === request && m.report.round === said.round)) return;
-      floors.say(state.folder, f.id, { role: 'floor', text: said.text, request, report: said.report });
+      floors.say(state.folder, f.id, { role: 'floor', text: said.text, request, report: require('./round-card').dress(said.report, state) });
       send('floors:changed', { folder: state.folder });
     } catch { /* the report is a courtesy; the round itself is already saved */ }
   }

@@ -19,8 +19,8 @@ async function main() {
     page.on('pageerror', e => errors.push(e.message));
     await page.setContent('<main id="research-page" class="research-page" style="display:block;height:800px"></main><div id="rank-sheet" class="lb" hidden></div><section></section>');
     const file = name => path.join(__dirname, '../src/renderer', name);
-    for (const name of ['tokens', 'style', 'water', 'stage', 'floors', 'research-charts', 'seal', 'fold-book', 'leaderboard']) await page.addStyleTag({ path: file(name + '.css') });
-    for (const name of ['motion', 'seal', 'fold-book', 'research-charts', 'research', 'leaderboard', 'design-wall']) await page.addScriptTag({ path: file(name + '.js') });
+    for (const name of ['tokens', 'style', 'water', 'stage', 'floors', 'research-charts', 'round-card', 'seal', 'fold-book', 'leaderboard']) await page.addStyleTag({ path: file(name + '.css') });
+    for (const name of ['motion', 'seal', 'fold-book', 'research-charts', 'round-card', 'research', 'leaderboard', 'design-wall']) await page.addScriptTag({ path: file(name + '.js') });
 
     // ---- curves
     await page.evaluate(view => {

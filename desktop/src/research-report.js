@@ -7,6 +7,7 @@
 // 只报最近 6 小时里定下来的那一轮（软件升级后不会把老项目的每一轮都补报一遍）；消融实验、没有数的轮次不报。
 // 主指标：路线图的第一条达标线；没有达标线、只比优劣的（optimization）用它要比的那个指标。
 
+const TONES = ['better', 'worse', 'unsure', 'rerun'];   // how the round compares with the baseline (round-card.js)
 const RECENT_MS = 6 * 3600e3;
 const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const fmt = v => (v === null ? '—' : Math.abs(v) >= 100 ? String(Math.round(v)) : String(+v.toFixed(Math.abs(v) >= 10 ? 1 : Math.abs(v) >= 1 ? 2 : 3)));
@@ -130,7 +131,8 @@ function cleanReport(rep) {
   const m = rep.metric || {};
   return { request: clip(rep.request, 80), round: Number.isInteger(rep.round) ? rep.round : 0,
     metric: { label: clip(m.label, 40), unit: clip(m.unit, 12), op: m.op === '>=' ? '>=' : '<=', target: num(m.target) },
-    points, facts: (Array.isArray(rep.facts) ? rep.facts : []).slice(0, 4).map(f => clip(f, 40)).filter(Boolean) };
+    points, facts: (Array.isArray(rep.facts) ? rep.facts : []).slice(0, 4).map(f => clip(f, 40)).filter(Boolean),
+    ...(TONES.includes(rep.tone) ? { tone: rep.tone } : {}) };
 }
 
-module.exports = { reportedMetrics, mainSeries, roundReport, cleanReport, primaryMetric, RECENT_MS };
+module.exports = { valueOf, labelOf, reportedMetrics, mainSeries, roundReport, cleanReport, primaryMetric, RECENT_MS };
