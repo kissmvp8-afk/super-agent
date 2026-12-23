@@ -173,7 +173,7 @@ class ServerTools {
   }
   scopeOf(options) {
     const a = options.activity || {};
-    return [options.folder || a.folder, options.request || a.request || '', options.part || a.step || options.stage || options.mode || ''].join('\n');
+    return [options.folder || a.folder, options.request || a.request || '', options.serverPart || options.part || a.step || options.stage || options.mode || ''].join('\n');
   }
 
   // One step of work: the AI runs; when it leaves something running on a server (or a question unanswered), the step is put down until that
