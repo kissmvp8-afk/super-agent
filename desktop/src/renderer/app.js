@@ -506,8 +506,12 @@
   // enough for both, and only when there is something to draw.
   // var, not let: renderMain runs before the lines below on start-up
   var stageView = null, stageItems = [], stageOn = false, designData = [], designFolder = null, designFocus = null, designIssue = null, designJump = null;
+  var roomOpen = false;
   var stageRoom = window.matchMedia('(min-width: 1100px)');
   function syncStage() {
+    const inRoom = !atHome && Boolean(state.project) && !current;
+    if (inRoom && !roomOpen) window.Room?.growAgain(document);   // the report cards' small curves grow each time the room is opened
+    roomOpen = inRoom;
     if (!window.Stage || !$('stage')) return;
     if (!stageView) {
       stageView = window.Stage.mount($('stage'), {

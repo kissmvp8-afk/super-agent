@@ -23,7 +23,7 @@
     host.append(root);
     // 每轮的成绩单（round-card.js）：built once per change, so the training log's redraws leave its drawing alone; drawn in as its leaf opens
     const cards = new Map();
-    const book = window.FoldBook.mount(folds, { onTurn: key => window.RoundCard.play(cards.get(key)?.node) });
+    const book = window.FoldBook.mount(folds, { onTurn: key => { if (key === 'marks') window.ResearchCharts.grow(book.page(key)); else window.RoundCard.play(cards.get(key)?.node); } });
     function keep(key, data, make) {
       const sig = JSON.stringify([request, data]), had = cards.get(key);
       if (had?.sig === sig) return had.node;
