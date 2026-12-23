@@ -526,7 +526,7 @@ function lead(steps) {
   const then = next ? base(next.name) : '';
   if (s.state === 'wait') return '等你处理「' + base(s.name) + '」' + (then ? '，之后接着' + then : '') + '。';
   if (s.state === 'stuck') return '「' + base(s.name) + '」卡住了，需要你看一下。';
-  if (s.state === 'doing' && s.trouble) return s.trouble.head + '，我在自己再试。';
+  if (s.state === 'doing' && s.trouble) return s.trouble.head + (s.trouble.mending ? '，AI 在修。' : '，我在自己再试。');
   if (s.state === 'doing') return '正在' + base(s.name) + (then ? '，接下来' + then : '') + '。';
   return (i === 0 ? '还没开始：先' : '暂停在这里：下一步') + base(s.name) + (then ? '，再' + then : '') + '。';
 }

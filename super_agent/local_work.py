@@ -2472,7 +2472,7 @@ class WorkLedger:
             module = self.db.execute('SELECT * FROM work_modules WHERE request_id=? AND idx=?', (request_id, idx)).fetchone()
             if module is None or module['state'] != 'failed':
                 raise WorkError('这个模块现在不需要重试')
-            extra = ['用户已改派你接手这个模块，请先看现有代码和上面的问题，换个思路修好。'] if clean_handoff else []
+            extra = ['这个模块改由你接手，请先看现有代码和上面的问题，换个思路修好。'] if clean_handoff else []
             if note and note.strip():
                 extra.append('用户补充：' + note.strip())
             problems = json.loads(module['problems']) + extra

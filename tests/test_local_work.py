@@ -1120,7 +1120,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(retried['modules'][0]['rescuer'], {'provider': 'codex', 'model': 'gpt-5.3-codex'})
         next_write, _ = self.call('work.next', request=rid)
         self.assertEqual((next_write['provider'], next_write['model']), ('codex', 'gpt-5.3-codex'))
-        self.assertIn('用户已改派你接手这个模块', next_write['prompt'])
+        self.assertIn('这个模块改由你接手', next_write['prompt'])
         self.assertIn('用户补充：换个简单写法', next_write['prompt'])
 
 

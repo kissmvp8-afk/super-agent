@@ -239,7 +239,7 @@ function cleanAct(a) {
   return null;
 }
 const text = (v, n) => (typeof v === 'string' && v ? words(v, n) : null);
-const cleanTrouble = t => ({ cause: text(t.cause, 20) || 'other', kind: text(t.kind, 20) || 'retry', head: text(t.head, 80) || '', go: text(t.go, 40) || '再试一次', note: text(t.note, 40) || '',
+const cleanTrouble = t => ({ cause: text(t.cause, 20) || 'other', kind: text(t.kind, 20) || 'retry', head: text(t.head, 80) || '', go: text(t.go, 40) || '再试一次', note: text(t.note, 40) || '', advice: text(t.advice, 300) || '',
   who: text(t.who, 40), whoName: text(t.whoName, 40), other: text(t.other, 40), machine: text(t.machine, 40), rounds: Number.isInteger(t.rounds) ? t.rounds : null,
   type: text(t.type, 20), request: text(t.request, 120), module: Number.isInteger(t.module) ? t.module : null, remote: t.remote === true });
 function cleanCards(list) {

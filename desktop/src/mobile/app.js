@@ -404,7 +404,7 @@
     }
     if ((m.choices || []).length) {   // 认不准是哪个项目：几个选项，点一个就交给那个项目的总管
       const picks = el('div', 'picks');
-      for (const c of m.choices) picks.append(button('pick', c.name, () => { m.choices = []; saveChat(); askAssistant(m.asked, c.project); }));
+      for (const c of m.choices) picks.append(button('pick', c.name, () => { m.choices = []; saveChat(); askAssistant(c.ask || m.asked, c.project); }));
       turn.append(picks);
     }
     if (fresh && !calm() && !grown) bubbleIn(turn);

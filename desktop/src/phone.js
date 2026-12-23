@@ -490,6 +490,9 @@ async function askAssistant(a, body, { fail = (status, words) => Object.assign(n
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text) throw fail(400, '请先写下你想问什么');
   if (text.length > MAX_TEXT) throw fail(400, '内容太长了（最多 ' + MAX_TEXT + ' 个字），请分几次发');
+  // 「把某项目从列表移除」「放回来」 (project-shelf.js): done here, no AI; picked is the project tapped on its own choices
+  const shelf = await a.shelf?.(text, body.project ?? body.folder ?? null);
+  if (shelf) return shelf;
   doing.say('正在理解你的意思');
   // A fragment or an answer on a card needs expert notes and project names, never every project's live ledger.
   const guide = require('./idea-guide');

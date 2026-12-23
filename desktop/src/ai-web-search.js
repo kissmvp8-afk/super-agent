@@ -24,7 +24,8 @@ const CHECK_LINKS = 40;
 const clean = (v, max = 400) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
 function arxivId(url) { const m = String(url || '').match(/arxiv\.org\/(?:abs|pdf|html)\/([\w.-]+?\d)(?:v\d+)?(?:\.pdf)?(?:[?#]|$)/i); return m ? m[1] : null; }
 
-function searchPrompt(goal, queries = []) {
+// sites: libraries this computer could not reach ([{ name, site }]); the AI is sent to those for papers.
+function searchPrompt(goal, queries = [], sites = []) {
   const qs = [...new Set((queries || []).map(q => clean(q, 160)).filter(Boolean))].slice(0, 6);
   return [
     '请用你自带的联网搜索工具，为下面的调研课题找一手资料线索。',
@@ -34,6 +35,7 @@ function searchPrompt(goal, queries = []) {
     clean(goal, 1500),
     '',
     ...(qs.length ? ['可以从这些检索词入手（也可以自己补充）：', ...qs.map(q => '- ' + q), ''] : []),
+    ...(sites.length ? ['这次只找论文，而且专门到下面这些网站找（可以用 site: 限定；某个网站搜不到就换下一个）：', ...sites.map(s => '- ' + s.name + '：' + s.site), ''] : []),
     '按问题选来源和年份：可以是近期论文或经典研究、开源代码、数据、官方文档、注册和监管记录、标准草案、失败复盘。优先追原始出处；不必每类都找，也不限定近三年。地方性问题可用当地语言检索。',
     '',
     '要求：',
@@ -110,21 +112,22 @@ function toItem(lead, by, gradeEvidence = () => null) {
 }
 
 // Every engine at once. engines: [{ id, run(prompt, signal) -> { output } }]; check(urls) -> { live, dead } (optional).
+// cutoff: an AbortSignal after which the engines still searching are stopped and noted; what the others found is kept.
 // Returns { groups: [{ from, items: papers }], items: platform findings, tried: [{ by, name, count, error }] }.
-async function search({ goal, queries = [], engines = [], signal = null, check = null, gradeEvidence = () => null, onEngine = () => {} }) {
-  const prompt = searchPrompt(goal, queries);
+async function search({ goal, queries = [], engines = [], signal = null, check = null, gradeEvidence = () => null, onEngine = () => {}, cutoff = null, sites = [] }) {
+  const prompt = searchPrompt(goal, queries, sites);
   const tried = [];
   const results = await Promise.all(engines.filter(e => e && ENGINE_IDS.includes(e.id) && typeof e.run === 'function').map(async e => {
     onEngine({ by: e.id, name: NAMES[e.id], state: 'start' });
     try {
-      const out = await e.run(prompt, signal);
+      const out = await e.run(prompt, cutoff ? AbortSignal.any([signal, cutoff].filter(Boolean)) : signal);
       const leads = parseSources(out?.output ?? out?.tail ?? '');
       tried.push({ by: e.id, name: NAMES[e.id], count: leads.length, ...(leads.length ? {} : { error: '没有交回可用的网址' }) });
       onEngine({ by: e.id, name: NAMES[e.id], state: 'done', count: leads.length, model: out?.actualModel || out?.model || null });
       return { by: e.id, leads };
     } catch (error) {
-      if (signal?.aborted || error?.name === 'AbortError') throw error;
-      const reason = clean(error?.message || error, 160);
+      if (signal?.aborted || (error?.name === 'AbortError' && !cutoff?.aborted)) throw error;
+      const reason = cutoff?.aborted ? '太久没有返回，没再等' : clean(error?.message || error, 160);
       tried.push({ by: e.id, name: NAMES[e.id], count: 0, error: reason });
       onEngine({ by: e.id, name: NAMES[e.id], state: 'failed', error: reason });
       return { by: e.id, leads: [] };

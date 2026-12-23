@@ -16,7 +16,8 @@ const aiWebSearch = require('./ai-web-search');
 const YEARS = 3;
 const CLASSIC_MIN_CITES = 200;
 const BATCH = 3;
-const PARALLEL = 2;
+const PARALLEL = 3;
+const FIRST_BATCH = 10;   // papers the first batch reads (2026-12-23, the person's choice)
 const TEXT_PER_PAPER = 16000;
 const TIMEOUT = 15000;
 
@@ -70,9 +71,11 @@ const INDEXES = {
     }));
   },
   async dblp(q, n, from, fetcher) {
-    const url = new URL('https://dblp.org/search/publ/api');
-    url.search = new URLSearchParams({ q, format: 'json', h: String(n) }).toString();
-    const hits = (await getJson(fetcher, url.href)).result?.hits?.hit || [];
+    // dblp's address for programs since 2026-12-16 (its web pages turn programs away): two requests a second once the app names itself.
+    const url = new URL('https://api.dblp.org/v1/search/publ/api');
+    url.search = new URLSearchParams({ q, format: 'json', h: String(n), app: 'super-agent_2' }).toString();
+    const res = await surveySources.throttledFetch(url.href, { headers: { Accept: 'application/json', 'User-Agent': 'Super-Agent' } }, { fetcher });
+    const hits = (await res.json()).result?.hits?.hit || [];
     return hits.map(h => h.info || {}).filter(i => Number(i.year) >= from).map(i => {
       const ee = [].concat(i.ee || []).map(String);
       const authors = [].concat(i.authors?.author || []).map(a => (typeof a === 'string' ? a : a.text)).filter(Boolean);
@@ -239,6 +242,10 @@ const KEYED = {
 const INDEX_NAMES = { openalex: 'OpenAlex', semanticscholar: 'Semantic Scholar', dblp: 'DBLP', arxiv: 'arXiv', europepmc: 'Europe PMC', pubmed: 'PubMed',
   doaj: 'DOAJ', openreview: 'OpenReview', huggingface: 'Hugging Face Papers', hal: 'HAL', zenodo: 'Zenodo', crossref: 'Crossref', biorxiv: 'bioRxiv/medRxiv',
   'wos-clarivate':'Web of Science', 'scopus-elsevier':'Scopus', core: 'CORE', ieee: 'IEEE Xplore', springer: 'Springer Nature', scholar: 'Google Scholar' };
+// Where an AI looks when the library itself cannot be reached (find's `rescue`). Google Scholar is left out: it stops on its own rules.
+const SITES = Object.freeze({ openalex: 'openalex.org', semanticscholar: 'semanticscholar.org', dblp: 'dblp.org', arxiv: 'arxiv.org', europepmc: 'europepmc.org',
+  pubmed: 'pubmed.ncbi.nlm.nih.gov', doaj: 'doaj.org', openreview: 'openreview.net', huggingface: 'huggingface.co/papers', hal: 'hal.science', zenodo: 'zenodo.org',
+  crossref: 'search.crossref.org', biorxiv: 'biorxiv.org', core: 'core.ac.uk', ieee: 'ieeexplore.ieee.org', springer: 'link.springer.com' });
 const KEY_IDS = Object.freeze(['core', 'ieee', 'springer']);
 
 // Every library this run can search: the free ones, the keyed ones the person gave a key for, and Google Scholar (through the
@@ -400,7 +407,8 @@ function relevantFirst(papers, queries) {
 
 // Search the caller's selected indexes with its queries and year range. Defaults retain the existing recent-paper lookup.
 // A down index is noted with structured diagnostics, not fatal; all of them down is.
-async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = [], exclude = [], limit = 30, fetcher = fetch, now = new Date(), since = now.getFullYear() - YEARS, indexes = INDEXES, snowball = false, cache = null, signal, allowUnavailable = false, onSearch, onBatch }) {
+const LATE = Object.freeze({ kind: 'late', label: '太久没有返回，没再等', retryable: true });
+async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = [], exclude = [], limit = 30, fetcher = fetch, now = new Date(), since = now.getFullYear() - YEARS, indexes = INDEXES, snowball = false, cache = null, signal, allowUnavailable = false, onSearch, onBatch, early = null, rescue = null }) {
   const nowYear = now.getFullYear(), from = since;
   // Each query asks for at least the whole batch: close variants ("X" and "X review", the fallback plan's pair) mostly
   // return the same papers, so splitting the batch between them left it short (12 asked, 10 read).
@@ -409,12 +417,14 @@ async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = 
     { from: 'Gemini 报告', items: fromReport(reportLinks) },
     ...(Array.isArray(seedPapers) && seedPapers.length ? [{ from: '个人文献库', items: seedPapers.map(p => ({ ...p, foundational: true, seed: true })) }] : []),
   ];
-  const down = [];
-  const downDetails = [];
-  let answered = false;
-  for (const [id, search] of Object.entries(indexes)) {
-    const items = [];
+  // Every library is asked at the same time, its own queries one after another. One that cannot be reached, refuses or limits
+  // the rate is asked once: each further query would only wait for the same answer (2026-12-23: 15 seconds a query).
+  const ids = Object.keys(indexes);
+  const answers = ids.map(() => ({ items: [], answered: false, failure: null, done: false }));
+  let closed = false;   // the caller stopped waiting: a library still under way is noted as late
+  const ask = async (id, state) => {
     for (const q of queries) {
+      if (closed) return;
       signal?.throwIfAborted();
       const cacheKey = 'paper:v2:' + id + ':' + from + ':' + per + ':' + String(q).toLowerCase();
       const cached = cache?.get(cacheKey);
@@ -422,57 +432,100 @@ async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = 
         retrieved:res?.length ?? null,totalHits:detail?.totalHits ?? null,requests:detail?.requests || [],status});
       if (cached) {
         const rows = Array.isArray(cached) ? cached : cached.rows;
-        if (Array.isArray(rows)) { answered = true; items.push(...rows); record('cache', rows, cached.searchDetail); continue; }
+        if (Array.isArray(rows)) { state.answered = true; state.items.push(...rows); record('cache', rows, cached.searchDetail); continue; }
       }
       try {
-        const res = await search(q, per, from, fetcher,signal);
-        record('searched',res);
-        answered = true;
+        const res = await indexes[id](q, per, from, fetcher,signal);
         if (cache && res.length) cache.set(cacheKey, res.searchDetail ? {rows:res, searchDetail:res.searchDetail} : res);
-        items.push(...res);
+        if (closed) return;
+        record('searched',res);
+        state.answered = true;
+        state.items.push(...res);
       } catch (error) {
+        if (closed) return;
         record(signal?.aborted ? 'cancelled' : 'failed',null);
         signal?.throwIfAborted();
-        if (!down.includes(id)) {
-          down.push(id);
-          downDetails.push({ id, name: INDEX_NAMES[id] || id, ...(error?.diagnosis || surveySources.classifyFetchError(error)) });
-        }
-        if (error?.stopIndex) break;
+        const diagnosis = error?.diagnosis || surveySources.classifyFetchError(error);
+        state.failure ||= diagnosis;
+        if (error?.stopIndex || diagnosis.kind !== 'other') break;
       }
     }
-    groups.push({ from: INDEX_NAMES[id] || id, items: items.filter(p => p.title) });
-  }
+  };
   // Papers other searches found (ai-web-search.js: the AI programs' own web search), possibly still on their way: merged like an index.
-  const extra = (await Promise.resolve(extraGroups).catch(() => [])) || [];
-  signal?.throwIfAborted();
-  for (const g of Array.isArray(extra) ? extra : []) if (g?.items?.length) { answered = true; groups.push({ from: g.from, items: g.items.filter(p => p.title || p.arxiv || p.doi) }); }
-  if (!allowUnavailable && !answered && !groups[0].items.length && !seedPapers.length) throw new Error('论文检索都连不上，请检查网络后重试');
-  let unique = merge(groups);
-  let merged = unique.filter(p => p.report || p.foundational || p.seed || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
-  if (snowball && merged.length) {
-    const seeds = rank(merged, nowYear).slice(0, 3);
-    const snow = await surveySources.snowballCitations(seeds, fetcher, {onSearch, signal}).catch(error => { signal?.throwIfAborted(); return []; });
-    if (snow.length) {
-      groups.push({ from: '引文追踪', items: snow });
-      unique = merge(groups);
-      merged = unique.filter(p => p.report || p.foundational || p.seed || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES);
+  // rescue(sites): asked once, when the libraries are done (or early.ms has passed), with the ones that could not be reached.
+  let extra = null, stood = null;
+  const libraries = Promise.all(ids.map((id, i) => ask(id, answers[i]).then(() => { answers[i].done = true; })));
+  const others = Promise.resolve(extraGroups).then(v => { extra = v || []; }, () => { extra = []; });
+  const standIn = (async () => {
+    if (!rescue) return;
+    let timer;
+    await Promise.race([libraries, new Promise(r => { if (early) timer = setTimeout(r, early.ms + 2000); })]).finally(() => clearTimeout(timer));
+    const sites = ids.flatMap((id, i) => (answers[i].failure && !answers[i].items.length && SITES[id] ? [{ id, name: INDEX_NAMES[id], site: SITES[id] }] : []));
+    if (!sites.length) return;
+    const found = await Promise.resolve(rescue(sites)).catch(() => null);
+    const items = (found || []).flatMap(g => g.items || []);
+    stood = { ids: sites.map(s => s.id), count: items.length, groups: found || [] };
+  })();
+  const everything = Promise.all([libraries, others, standIn]);
+  libraries.catch(() => {}); standIn.catch(() => {}); everything.catch(() => {});   // awaited below; a stop meanwhile must not leave them unhandled
+
+  const { sourceKey } = require('./research-evidence');
+  const build = async ({ exclude, limit, last }) => {
+    const all = [...groups, ...ids.map((id, i) => ({ from: INDEX_NAMES[id] || id, items: answers[i].items.filter(p => p.title) }))];
+    for (const g of [...(Array.isArray(extra) ? extra : []), ...(stood?.groups || [])]) if (g?.items?.length) all.push({ from: g.from, items: g.items.filter(p => p.title || p.arxiv || p.doi) });
+    const inYears = p => p.report || p.foundational || p.seed || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES;
+    let unique = merge(all), merged = unique.filter(inYears);
+    if (last && snowball && merged.length) {
+      const seeds = rank(merged, nowYear).slice(0, 3);
+      const snow = await surveySources.snowballCitations(seeds, fetcher, {onSearch, signal}).catch(() => { signal?.throwIfAborted(); return []; });
+      if (snow.length) {
+        all.push({ from: '引文追踪', items: snow });
+        unique = merge(all);
+        merged = unique.filter(inYears);
+      }
+    }
+    const seen = new Set(exclude.map(sourceKey));
+    const fresh = relevantFirst(rank(merged, nowYear), queries).filter(p => !seen.has(sourceKey(summary(p).link || p.title)));
+    const papers = fresh.slice(0, limit);
+    const retrieved = all.reduce((n, group) => n + group.items.length, 0);
+    onBatch?.({date: new Date().toISOString(), retrieved, duplicates: retrieved - unique.length, unique: unique.length,
+      afterYearFilter: merged.length, previouslyRead: merged.length - fresh.length,
+      beyondBatchLimit: fresh.length - papers.length, selectedForScreening: papers.length});
+    const failed = ids.flatMap((id, i) => {
+      const why = answers[i].failure || (last && !answers[i].done ? LATE : null);
+      if (!why) return [];
+      const helped = stood?.count && stood.ids.includes(id) ? { label: why.label + '，已请 AI 去网站上搜', stoodIn: true } : {};
+      return [{ id, name: INDEX_NAMES[id] || id, ...why, ...helped }];
+    });
+    return { papers, found: merged.length, down: failed.map(d => d.name), downDetails: failed, webSources: webSourcesFromReport(reportLinks) };
+  };
+
+  // early: hand over what has arrived once every library has answered, or after early.ms; the rest follows through rest().
+  if (early) {
+    let timer;
+    let finished = false;
+    everything.then(() => { finished = true; }, () => {});
+    await Promise.race([libraries, new Promise(r => { timer = setTimeout(r, early.ms); })]).finally(() => clearTimeout(timer));
+    await new Promise(setImmediate);   // nothing else outstanding: `finished` is set by now
+    signal?.throwIfAborted();
+    if (!finished && answers.some(a => a.items.length)) {
+      return { ...await build({ exclude, limit: early.limit, last: false }),
+        // cutoff: an AbortSignal after which no library is waited for (extraGroups ends on its own: the AI search has the same cutoff).
+        rest: async ({ exclude: read = [], limit: more = limit, cutoff = null } = {}) => {
+          let stop;
+          const over = new Promise(r => { if (!cutoff) return; stop = () => r(); if (cutoff.aborted) stop(); else cutoff.addEventListener('abort', stop, { once: true }); });
+          try { await Promise.race([libraries, over]); await others; await Promise.race([standIn, over]); } finally { if (stop) cutoff.removeEventListener('abort', stop); }
+          closed = true;
+          signal?.throwIfAborted();
+          return build({ exclude: [...exclude, ...read], limit: more, last: true });
+        } };
     }
   }
-  const { sourceKey } = require('./research-evidence');
-  const seen = new Set(exclude.map(sourceKey));
-  const fresh = relevantFirst(rank(merged, nowYear), queries).filter(p => !seen.has(sourceKey(summary(p).link || p.title)));
-  const papers = fresh.slice(0, limit);
-  const retrieved = groups.reduce((n, group) => n + group.items.length, 0);
-  onBatch?.({date: new Date().toISOString(), retrieved, duplicates: retrieved - unique.length, unique: unique.length,
-    afterYearFilter: merged.length, previouslyRead: merged.length - fresh.length,
-    beyondBatchLimit: fresh.length - papers.length, selectedForScreening: papers.length});
-  return {
-    papers,
-    found: merged.length,
-    down: down.map(id => INDEX_NAMES[id] || id),
-    downDetails,
-    webSources: webSourcesFromReport(reportLinks),
-  };
+  await everything;
+  signal?.throwIfAborted();
+  const answered = answers.some(a => a.answered) || (Array.isArray(extra) && extra.some(g => g?.items?.length));
+  if (!allowUnavailable && !answered && !groups[0].items.length && !seedPapers.length) throw new Error('论文检索都连不上，请检查网络后重试');
+  return build({ exclude, limit, last: true });
 }
 
 // What can be read of one paper: arXiv HTML (intact tables/sections) first when available, else free full text PDF, else abstract.
@@ -530,8 +583,9 @@ async function study({ goal, papers, read, ai, onRead = () => {}, onSource = () 
       signal?.throwIfAborted();
       const batch = batches[next++];
       const readable = [];
-      for (const it of batch) {
-        const r = await readOne(it.p, read);
+      const opened = await Promise.all(batch.map(it => readOne(it.p, read)));
+      for (const [k, it] of batch.entries()) {
+        const r = opened[k];
         onSource(it.p, r);
         if (r.text) readable.push({ ...it, n: readable.length + 1, read: r });
         else {
@@ -819,4 +873,4 @@ function queriesFrom(text) {
 }
 
 module.exports = { relevantFirst, VERDICTS, verdictPrompt, parseVerdict, critiquePrompt, parseCritique, landscapeMarkdown, forPrompt, scholarPage, fromScholar, indexesFor, KEY_IDS, KEYED, find, study, studyInPasses, readOne, checkMeasurements, merge, rank, fromReport, webSourcesFromReport, verifyReportLinks, table, lines, queryPrompt, counterQueryPrompt, queriesFrom, abstractFrom, arxivId, doiOf,
-  INDEXES, INDEX_NAMES, YEARS, CLASSIC_MIN_CITES };
+  INDEXES, INDEX_NAMES, SITES, YEARS, FIRST_BATCH, CLASSIC_MIN_CITES };
