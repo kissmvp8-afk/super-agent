@@ -94,7 +94,7 @@
       sshPart.append(row('地址', input('host', '用户名@机器名，比如 me@gpu-pc')), row('系统', os), row('训练项目在那台电脑上的文件夹', input('folder', '比如 C:/Users/me/tita')), slurmRow, slurmPart);
       const localPart = el('div'); localPart.hidden = true;
       localPart.append(row('训练文件夹（空着就在软件的工作副本里跑）', input('localFolder', '完整路径，可不填')));
-      const sshNote = el('p', 'note', '软件用你电脑上已经配好的 SSH 钥匙连（不问密码，也不保存密码和钥匙）。网页版终端（WebShell）不能自动操作，不支持。');
+      const sshNote = el('p', 'note', '软件用你电脑上已经配好的 SSH 钥匙连。要输密码的服务器请到「设置 → 服务器」加，输一次就行。网页版终端（WebShell）不能自动操作，不支持。');
       // 就是这台电脑: nothing is rented and there is no SSH key, so neither question is asked (2026-12-11 实测).
       kind.addEventListener('change', () => {
         const ssh = kind.value === 'ssh';

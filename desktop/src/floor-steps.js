@@ -438,6 +438,7 @@ function moduleLines(v, running, workerSteps) {
     if (l.state === 'wait') l.name += '（等你验收）';
     if (w && l.state === 'doing') {
       l.progressLabel = (w.kind === 'review' ? '检查' : '编写') + '模块 ' + (m.index + 1);
+      if (w.waiting) { l.progressLabel = w.waiting.ask ? '等你回答' : w.waiting.queued ? '服务器排队' : '服务器在跑'; l.server = w.waiting; }
       if (w.provider) l.who = (AI_NAMES[w.provider] || String(w.provider)) + (w.kind === 'review' ? ' 在查' : ' 在写');
     }
     else if (l.state === 'todo' && m.state === 'reviewing') l.name += '（写好了，等检查）';

@@ -40,11 +40,11 @@ class Worker {
     held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, named = null, pickJob = null, extraRunningProviders = null,
     preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null, lessonsFor = null,
-    maxParallelFor = null, swarmFor = null, floorManager = null, finalCheck = false, onModuleVerified = null, onOutOfScope = null, onNewModule = null, onOutside = () => {}, workspaceOptions = {}, retryDelayMs = 1500 }) {
+    maxParallelFor = null, swarmFor = null, floorManager = null, finalCheck = false, onModuleVerified = null, onOutOfScope = null, onNewModule = null, onOutside = () => {}, serverHolds = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort, named, pickJob, extraRunningProviders,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
-      gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, finalCheck, onModuleVerified, onOutOfScope, onNewModule, onOutside, workspaceOptions, retryDelayMs,
+      gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, finalCheck, onModuleVerified, onOutOfScope, onNewModule, onOutside, serverHolds, workspaceOptions, retryDelayMs,
     });
     this.outsideRuns = new Map();   // request -> the project's changes being taken into its resting work copy
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
@@ -121,7 +121,7 @@ class Worker {
     const result = await this.call('work.stop', { folder: active ? active.folder : folder, request, reason });
     if (active) {
       active.stopping = true;
-      active.approvals.abort();
+      active.approvals.abort(reason);
       this.wake();
       this.onEvent('changed', { request, running: true, stopping: true });
     }
@@ -136,7 +136,7 @@ class Worker {
   async kill(request, reason = 'closed') {
     await this.stop(request, reason);
     const active = this.actives.get(request);
-    if (active) active.controller.abort();
+    if (active) active.controller.abort(reason);
   }
 
   async killAll(reason = 'closed') {
@@ -459,6 +459,12 @@ class Worker {
         ...(step.role ? {} : { part: 'module:' + step.module + (step.action === 'write' ? '' : ':check') }),
         onExecuted: () => { executed=true; },
         onStart: () => { const cur = active.steps.get(step.step); if (cur) cur.lastActivity = Date.now(); },
+        onServerState: state => {   // put down until a server is done or the person answers: shown on the step
+          const cur = active.steps.get(step.step);
+          if (!cur) return;
+          if (state) cur.waiting = state; else delete cur.waiting;
+          this.onEvent('changed', { request, running: true, stopping: active.stopping });
+        },
         onProgress: text => {
           const cur = active.steps.get(step.step);
           if (cur) cur.lastActivity = Date.now();
@@ -576,10 +582,16 @@ class Worker {
       if (step.action === 'write' && typeof this.onOutOfScope === 'function') prompt += scope.WRITER_NOTE;
       if (step.action === 'write') {
         options.cwd = await ws.lane(step.module);
-        await ws.laneRefresh(step.module).catch(() => false);   // other modules' merged work, when it merges cleanly
+        // put down half-way for something running on a server (server-tools.js) when the app closed: what it had done is in the lane already
+        const held = this.serverHolds?.held(options) || null;
+        if (!held) await ws.laneRefresh(step.module).catch(() => false);   // other modules' merged work, when it merges cleanly
         await ws.shareDeps(folder, options.cwd, { copy: true });
         if (typeof this.syncIncludes === 'function') this.syncIncludes(ws, folder, options.cwd);
-        before = await ws.laneHead(step.module);
+        before = held && await ws.changesBetween(held, await ws.laneHead(step.module)).then(() => true, () => false) ? held : await ws.laneHead(step.module);
+        if (this.serverHolds) options.onServerWait = async () => {
+          await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（等服务器跑完）');
+          this.serverHolds.hold(options, before);
+        };
         ws.placeReuse(step.reuse && step.reuse.length ? await this.reuse(step.reuse) : [], options.cwd);   // read-only reference, never recorded
         if (step.live) {   // the notice board and inbox, kept up to date while it works (refreshBoards)
           ws.placeBoard(options.cwd, step.live);
@@ -709,6 +721,7 @@ class Worker {
           if (result?.session) this.sessions.remember(request, step.module, { provider: runProvider, cwd: options.cwd, id: result.session });
           else this.sessions.forget(request, step.module);
         }
+        this.serverHolds?.hold(options, null);
         const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
         let gateExtra = {};
         if (typeof this.preflight === 'function') {

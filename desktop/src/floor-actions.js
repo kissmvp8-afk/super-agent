@@ -1792,6 +1792,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   // stays attached to its slot even if SSH is temporarily unreachable.
   for(const m of machineStore.list()){
     for(const a of [...machineStore.ledger.data(m).active]){
+      if (String(a.request).startsWith('srv:')) continue;   // a background task an AI started (server-tools.js keeps its own)
       const [baseReq, seedStr] = String(a.request || '').split('#seed-');
       const state=research.get(baseReq),run=state?.rounds.at(-1)?.run;
       const batch = Array.isArray(run?.batch) ? run.batch : null;
@@ -2701,13 +2702,14 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }));
   handle('machines:list', guard(async () => machineStore.list()));
   handle('machines:save', guard(async input => machineStore.put(input)));
-  handle('machines:remove', guard(async mid => { const m=machineStore.get(id(mid));
+  const removeMachine = async mid => { const m=machineStore.get(id(mid));
     if(m && (m.slots.some(s=>s.busy)||m.queue.length))throw Error('这台机器上还有实验在跑或排队');
     if(Object.values(floors.data.projects).some(p=>p.models?.some(r=>r.machine===mid && !r.path))){
       const d=machineStore.ledger.data(m);
       if(!d.releasePending || !await confirmExternal('仍要移除这台训练机的连接？','机器上还有未取回的模型。移除连接后需要重新添加才能取回。')){
         d.releasePending=true;machineStore.save();changed(project().folder);throw Error('请先查看这台机器上尚未取回的模型');}}
-    machineStore.remove(mid);return machineStore.list(); }));
+    machineStore.remove(mid);return machineStore.list(); };
+  handle('machines:remove', guard(removeMachine));
   handle('machines:check', guard(async (mid, request) => {
     const m = machineStore.get(id(mid));
     if (!m) throw new Error('找不到这台训练机');
@@ -2862,7 +2864,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
   function machineViews(){return machineStore.list().map(({id,name,platform,power,gpus,slots,queue})=>({id,name,platform,power,...(gpus?{gpus}:{}),slots,queue}));}
   const seriesOf = id => { const state = research.get(id); return state ? require('./research-report').mainSeries(state) : null; };
-  return { seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
+  return { seriesOf, relay, pickChapterJob, pickBranchJob, reviewPaper, routeRebuttal, documentAction, exportPrisma, exportPrereg, machineStore, machineRunner: machines, removeMachine, member, horizon, backstage: backstageOf, documentActivity, machineViews,maintain,recurring,actions,platform,models, tickets,enrich,takeover, offices, floors, research, documents, machines, manager, experts, topics, reopen, researchPivot, pivotReviewChoice, confirmPaperEvidence, decideExpertDraft, stopResearch, checkFloor, placed, buildApplied, checkExpertUpdates: office.updates, busy: () => research.running() || documents.running(), looksLikeResearch };
 }
 
 module.exports = { register, looksLikeResearch, floorForWords, relayOrder, neededFloor, finalSummaries };

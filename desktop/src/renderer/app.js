@@ -5199,6 +5199,7 @@
       river = null;
       const reading = readRiver();
       room.whenSeen('cost-step', () => loadRiver(reading));   // read right away, poured in when it comes into view
+      room.whenSeen('servers-step', servers.load);
       room.whenSeen('phone', loadPhone);   // a code to scan is good for 5 minutes: it is made when it comes into view
     },
     async onClose() {
@@ -5231,6 +5232,8 @@
     getRequest: id => requestsById.get(id),
     refreshHeader, showToast,
   });
+
+  const servers = window.createServersPanel({ body: document.getElementById('servers-body'), api, el, button, plainError });
 
   const { loadPhone, stopPhone } = window.createPhoneDrawer({
     ui, api, plainError,

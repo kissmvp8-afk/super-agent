@@ -34,6 +34,8 @@ const { BrowserPane, PARTITION: BROWSER_PARTITION } = require('./browser-pane');
 const { ChromePane, findSystemChrome } = require('./chrome-pane');
 const { ScholarGuard } = require('./scholar-guard');
 const { BrowserBridge } = require('./browser-bridge');
+const serverBridge = require('./server-bridge');
+const { ServerTools } = require('./server-tools');
 const browserAgent = require('./browser-agent');
 const deepResearch = require('./deep-research');
 const aiWebSearch = require('./ai-web-search');
@@ -252,6 +254,7 @@ let arenaStore = null;          // 双 AI 赛马比选记录 (arena.js)
 const arenaControllers = new Map();
 let quotaStarts = null;         // 花了多少: each request's quota readings from when its work started ({file, data: {request: {at, readings}}})
 let roleStore = null;           // the user's own roles (custom-roles.js)
+let serverTools = null;         // the person's servers for the AIs (server-tools.js)
 let building = null;            // the floors of each project and its research floors (floor-actions.js)
 let github = null;              // 项目放在 GitHub 上: repositories, pull requests and 合并 (github.js)
 
@@ -919,6 +922,27 @@ async function runAI(id, prompt, options = {}) {
   id = providers.canonical(id);
   // /model /effort on this request (request-tuning.js): only the stage it was asked for, only where it can be honoured
   ({ id, options } = tunedRun(id, options));
+  if (!serverTools) return runAIOnce(id, prompt, options);
+  // work that needs a server goes to an AI that can be given the server tools; a module's AI was already picked that way (pickJob)
+  if (options.stage !== 'code' && (options.mode === 'write' || options.stage === 'draft') && !serverBridge.canUse(id) && serverTools.wants(options.purpose)) {
+    const other = serverAble(options.excludeProviders, options.level || 'hard');
+    if (other) ({ id, options } = { id: other.provider, options: { ...options, model: other.model, effort: undefined, secret: secretOf(other.provider) } });
+  }
+  return serverTools.run(id, prompt, options, runAIOnce);
+}
+// An AI that can be given the server tools (server-bridge.js PROVIDERS) and is able to work now.
+function serverAble(exclude = [], level = 'hard') {
+  if (!serverTools.usable().length) return null;
+  const have = new Set(agents().map(a => a.id));
+  return ['claude', 'codex', 'glm', 'deepseek'].filter(p => have.has(p) && !(exclude || []).includes(p) && !coolingDown(p))
+    .map(p => ({ provider: p, model: providers.modelFor(p, level) })).find(job => feasibleJob(job)) || null;
+}
+// The AI programs that cannot be given them, when `text` asks for a server and another one can.
+function serverless(text, exclude = []) {
+  if (!serverTools?.usable().length || !serverTools.wants(text) || !serverAble(exclude)) return [];
+  return agents().map(a => a.id).filter(p => !serverBridge.canUse(p));
+}
+async function runAIOnce(id, prompt, options = {}) {
   // 先查库再动手 (library-shelf.js forRun, 2026-12-22): every step that does or checks work, on every floor, finds the library in its folder
   if (libraryTexts && libraryShelf.forRun(options)) {
     await libraryTexts.ready();
@@ -1417,6 +1441,25 @@ function registerActions() {
     })].filter(Boolean).join('\n'),
     notify: (folder, title, body) => calmNotify(folder, 'wait_person', title, body), onBusy: () => stayAwake(),
   });
+  // 让各层自己用你的服务器（server-tools.js）：工具、确认、后台任务；加服务器时输一次密码（ssh-setup.js）
+  const askServer = async q => (await askDialog.showMessageBox(window, { type: q.red ? 'warning' : 'question', buttons: [q.yes, q.no], defaultId: 1, cancelId: 1, noLink: true,
+    message: q.message, detail: q.detail })).response === 0;
+  const serverSetup = new (require('./ssh-setup').SshSetup)({ dir: path.join(app.getPath('userData'), 'ssh'), exec: (...a) => building.machineRunner.exec(...a), pty: require('node-pty'),
+    confirm: (message, detail) => askServer({ message, detail, yes: '是它，继续', no: '先不连' }) });
+  require('./machine').useKey(serverSetup.key);
+  serverTools = new ServerTools({
+    file: path.join(app.getPath('userData'), 'servers.json'), dir: path.join(app.getPath('userData'), 'server-bridge'),
+    machines: building.machineRunner, store: building.machineStore, ask: askServer, budget, secretOf, projectId,
+    operator: () => {   // 「尽量用 ds 在服务器上执行命令，因为他比较便宜」
+      if (!agents().some(a => a.id === 'deepseek') || coolingDown('deepseek')) return null;
+      const job = { provider: 'deepseek', model: providers.modelFor('deepseek', 'normal') };
+      return feasibleJob(job) ? job : null;
+    },
+    notify: (folder, title, body) => calmNotify(folder, 'wait_person', title, body),
+    onChange: job => { send('servers:changed', {}); if (job) send('floors:changed', { folder: job.folder, request: job.request }); },
+  });
+  require('./server-actions').register({ handle, tools: serverTools, store: building.machineStore, machines: building.machineRunner, setup: serverSetup, removeMachine: building.removeMachine,
+    confirm: (message, detail) => askServer({ message, detail, yes: '移除', no: '先不移除' }) });
 
   function cleaningSites() {
     const sites = new Map();
@@ -3339,6 +3382,7 @@ function registerActions() {
           difficulty: s.difficulty ?? null,
           reason: s.reason ?? null,
           escalated: Boolean(s.escalated),
+          ...(s.waiting ? { waiting: s.waiting } : {}),   // put down until a server is done (server-tools.js)
           ...(s.spread ? { spread: true } : {}),
         })) } : {}),
         ...(tuningOf(item.id) ? { tuning: requestTuning.label(tuningOf(item.id)) } : {}),   // /model /effort /plan: 「写代码 · high」
@@ -4745,12 +4789,12 @@ function registerActions() {
           }
         }
         let job = null, decision = null;
-        try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
+        try { job = building.offices.job(floorTalk.leadKind(f.template), serverless(cleanText)); } catch { job = null; }
         if (job) {
           doing.say('正在请这一层的 AI 回你');
           const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view: null, open: [], userMessage: cleanText, roomLog: projectStore.roomLog, folder });
           const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
-            const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 例行对话',
+            const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 例行对话', serverTalk: cleanText,
               ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: CHAT_MS, silence: 90000 });
             const said = floorTalk.parseFloorOutput(result.tail, [], f);
           return said && { ...said, known: prompt };
@@ -4777,12 +4821,12 @@ function registerActions() {
     doing.say('正在看这一层的进度');
     const view = projectBrief(folder, before.map(item => ({ ...item, pr: prState(item.id) }))).floors.find(x => x.id === f.id) || null;
     let job = null, decision = null;
-    try { job = building.offices.job(floorTalk.leadKind(f.template)); } catch { job = null; }
+    try { job = building.offices.job(floorTalk.leadKind(f.template), serverless(cleanText)); } catch { job = null; }
     if (job) {
       doing.say('正在请这一层的 AI 回你');
       const prompt = floorTalk.floorPrompt({ projectName: project.name, floor: f, level: floorLevel(folder, f), view, open, userMessage: cleanText, roomLog: projectStore.roomLog, folder });
       const got = await replyWithRelay(job, failed => building.offices.job(floorTalk.leadKind(f.template), [failed]), async j => {
-        const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话',
+        const result = await runAI(j.provider, prompt, { folder, purpose: project.name + ' · ' + f.name + ' · 层内对话', serverTalk: cleanText,
           ...chatReferenceOptions(attachmentKey,j.provider), model: j.model, secret: secretOf(j.provider), timeout: CHAT_MS, silence: 90000 });
         const said = floorTalk.parseFloorOutput(result.tail, open, f);
           return said && { ...said, known: prompt };
@@ -5157,6 +5201,7 @@ function holdClose(event) {
     // what was running under a "until finished" or project approval goes on by itself the next time the app opens
     permits.resumeLater(worker.current().filter(a => !a.stopping && permits.covering(a.folder, a.request))
       .map(a => ({ folder: a.folder, request: a.request })));
+    serverTools?.leaving();
     worker.stopAll('closed').catch(() => {});
     send('work:closing', {});
     worker.wait().then(() => { closeNow = true; app.quit(); });
@@ -5935,7 +5980,7 @@ app.whenReady().then(async () => {
         role,
         level,
         stage: role,
-        exclude: Array.isArray(exclude) ? exclude : [],
+        exclude: [...(Array.isArray(exclude) ? exclude : []), ...(role === 'write' ? serverless(step.prompt, exclude) : [])],   // a server is needed: one that can use it
         preferred: swap?.to || step.provider || null,
         mode: settings.dispatchMode,
         quotas: liveQuota.forRouting(quota.LIVE),
@@ -5982,6 +6027,7 @@ app.whenReady().then(async () => {
       });
       return base + guild;
     },
+    serverHolds: { held: o => serverTools?.held(serverTools.scopeOf(o)) || null, hold: (o, commit) => { const s = serverTools?.scopeOf(o); if (s && (commit || serverTools.held(s))) serverTools.hold(s, commit); } },
     finalCheck: true,   // 成品检查: a fresh AI looks at the whole finished product (2026-12-22, the user)
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
     swarmFor,   // /swarm N: N modules of one request at once; without it one at a time
@@ -6132,6 +6178,7 @@ app.on('before-quit', event => {
   for (const controller of planning.values()) controller.abort();
   for (const controller of arenaControllers.values()) controller.abort();
   browserRun?.controller.abort();
+  serverTools?.close();
   browserBridge?.stop();
   chromeBrowser?.close().catch(() => {});
   if (terminals) terminals.closeAll();
