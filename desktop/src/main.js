@@ -1011,7 +1011,7 @@ async function runAIOnce(id, prompt, options = {}) {
   const metering = quotaUsage && quota.LIVE.includes(id) ? quotaUsage.begin(id, liveQuota.reading(id)) : null;
   let ran = false;
   const entry = boardHistory?.begin({ folder: swFolder, root: rootReq, request, provider: id, model: options.model, mode: options.mode,
-    step: activity?.step, part: options.part, seat: activity?.seat, round: activity?.round, attempt: activity?.attempt });
+    step: activity?.step, name: activity?.name, part: options.part, seat: activity?.seat, round: activity?.round, attempt: activity?.attempt });
   if (entry) {
     const inner = monitored;
     monitored = { ...inner, onStart: () => { entry.start(); inner.onStart?.(); },

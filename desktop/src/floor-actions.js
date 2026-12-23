@@ -1340,7 +1340,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const cache = new surveySources.SurveyCache(path.join(dataDir, 'survey-cache.json'));
       const prefs = new surveySources.SourcePreferences(path.join(dataDir, 'survey-prefs.json'));
       const runner = offices.job('runner');
-      const light = prompt => offices.call(runner, prompt, s.folder, s.request, '读论文', signal, 'read');   // 「精读」环节：/model 精读 haiku、/effort 精读 low 管的就是这一步
+      const light = (prompt, name = '读资料') => offices.call(runner, prompt, s.folder, s.request, name, signal, 'read');   // 「精读」环节：/model 精读 haiku、/effort 精读 low 管的就是这一步
       const inquiry = require('./research-guidance');
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
       const indexes = fp.indexesFor({ keyOf, academic, scholar: scholarForRun(signal, () => documents.stop(s.request)) });

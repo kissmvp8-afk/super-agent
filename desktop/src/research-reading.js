@@ -33,7 +33,7 @@ async function readInPasses({ goal, papers, ai, study, summary, read, onRead, si
       + (target ? '这一批打算读 ' + target + ' 篇左右，和课题有关的都标 read，明显不相关的才标 skip。' : '不要凑阅读数量，') + '也不要因为没被引或发表早就丢弃。'
       + '没有摘要时可以读原文再判断。可按 5C 记类型、上下文、假设可信性、贡献、清晰度，只记看得到的内容，不确定或不适用就省略；初筛不是判真伪。\n课题：' + goal
       + '\n返回 <<<READING_JSON 和 READING_JSON>>> 包住数组 [{n,action:"read|reconstruct|defer|skip",reason,overview?:{category,context,correctness,contribution,clarity}}]。'
-      + '\n' + JSON.stringify(papers.map((p, i) => ({ n: i + 1, title: p.title, year: p.year, abstract: p.abstract, link: p.link, retracted: p.retracted })))), papers);
+      + '\n' + JSON.stringify(papers.map((p, i) => ({ n: i + 1, title: p.title, year: p.year, abstract: p.abstract, link: p.link, retracted: p.retracted }))), '筛选资料'), papers);
   } catch (error) {
     if (signal.aborted || error?.name === 'AbortError') throw error;
     choices = papers.map(() => ({ action: 'read', reason: '初筛未按格式返回，直接精读原文' }));
@@ -65,7 +65,7 @@ async function readInPasses({ goal, papers, ai, study, summary, read, onRead, si
       const raw = block(await ai('第三遍：只对这篇关键材料做思想上的重构，不运行实验，不声称已复现。'
         + '写清原研究的隐含假设、复现步骤、能区分竞争解释的检查、仍缺什么。无法从摘录得知的保持未知。'
         + '\n课题：' + goal + '\n材料：' + note.title + '\n实际读到的材料（' + note.depth + '）：\n' + String(originals.get(papers[i]) || '').slice(0, 16000)
-        + '\n返回 <<<RECONSTRUCTION_JSON 和 RECONSTRUCTION_JSON>>> 包住 {assumptions,recipe,checks,gaps}，四项均为文字。'), 'RECONSTRUCTION_JSON');
+        + '\n返回 <<<RECONSTRUCTION_JSON 和 RECONSTRUCTION_JSON>>> 包住 {assumptions,recipe,checks,gaps}，四项均为文字。', '精读核心论文'), 'RECONSTRUCTION_JSON');
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('思想重构格式不对');
       note.reading.reconstruction = Object.fromEntries(['assumptions', 'recipe', 'checks', 'gaps'].map(k => [k, words(raw[k])]));
       note.reading.pass = 3;
