@@ -34,7 +34,16 @@
     <div class="mark" aria-hidden="true"></div>
     <h1>连上你的电脑</h1>
     <p id="pair-words">在电脑上的 Super Agent 里点「用手机连接」，再用手机相机扫一下出现的二维码。</p>
-    <p class="hint">手机和电脑要连同一个 Wi‑Fi。</p>
+    <!-- 2026-12-23：从主屏幕打开的页面（iPhone「添加到主屏幕」）和 Safari 不共用存储，也扫不了码：输入二维码下面那串配对码 -->
+    <form id="pair-code" class="pair-code" autocomplete="off">
+      <label for="pair-code-input" id="pair-code-label">扫不了码？输入电脑上二维码下面的配对码</label>
+      <div class="pair-code-row">
+        <input id="pair-code-input" name="code" inputmode="text" autocapitalize="characters" autocorrect="off" spellcheck="false"
+          autocomplete="one-time-code" maxlength="12" placeholder="ABCD-2345" aria-describedby="pair-code-label">
+        <button id="pair-code-go" class="primary" type="submit">连接</button>
+      </div>
+    </form>
+    <p class="hint">手机和电脑连同一个 Wi‑Fi 就行；电脑上打开了「在外面也能用」（Tailscale），在哪都能连。</p>
   </main>
 
   <!-- 2026-12-18 用户：手机只留两样：聊天（小区总管汇报所有项目、转话给项目总管）和白板（一个项目一张蛛网，左右滑换） -->

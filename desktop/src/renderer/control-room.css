@@ -152,6 +152,8 @@
 .phone-qr-words { display: grid; gap: 4px; justify-items: start; }
 .phone-qr-words p { margin: 0; font-size: var(--fs-s); }
 .phone-qr-words .note { font-size: var(--fs-xs); color: var(--muted); }
+.phone-qr-words .phone-code-row { font-size: var(--fs-xs); color: var(--muted); display: grid; gap: 2px; }
+.phone-code { font: 600 var(--fs-l)/1.2 var(--font-mono); letter-spacing: .12em; color: var(--text); user-select: all; }
 .phone-remote { display: grid; gap: 8px; padding: 10px 0; border-block: 1px solid var(--line); }
 .cr .phone-remote-row { display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: center; gap: 18px; font-size: var(--fs-s); cursor: pointer; }
 .phone-remote-row b { font-weight: 500; }
