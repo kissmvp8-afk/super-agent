@@ -597,7 +597,7 @@
       if (!open) return card;
       const body = el('div', 'rs-round-body');
       const choosing = r === v.rounds[v.rounds.length - 1] && v.ask?.kind === 'choose';
-      if (own && r.card) card.append(keep('r' + r.n, [r.card, choosing], () => window.RoundCard.node(r.card, { next: !choosing })));
+      if (own && r.card) card.append(keep('r' + r.n, r.card, () => window.RoundCard.node(r.card)));
       const part = (title, text, who) => { if (!text) return; const p = el('div', 'rs-part'); p.append(el('div', 'rs-label', title + (who ? ' · ' + nameOf(who) : '')), el('p', '', text)); body.append(p); };
       part('这一轮试什么', r.plan?.what || r.title);
       if (r.change) part('实验准备', r.change.summary, r.change.by);
@@ -628,13 +628,14 @@
       if (r.critique) part('结果复核', (r.flaws || r.critique.problems || []).join('；') || '已核对本轮结论。', r.critique.by);
       if (r.trace) part('记录', '版本 ' + r.trace.commit.slice(0, 8) + (r.trace.seed !== null && r.trace.seed !== undefined ? ' · 种子 ' + r.trace.seed : '') + ' · 数据在 ' + r.trace.machine.name + '：' + r.trace.metricsFile);
       if (own && r.card) {
-        // the picture comes first; every word the AIs wrote about the round is one click below it
+        // one number and one line; the finer drawings and every word the AIs wrote are one click below
         if (again) card.append(again);
         const more = el('details', 'rc-more');
         more.open = openRounds.has(r.n);
-        const sum = el('summary', '', '这一轮的完整记录');   // noted at the click: the toggle event comes later, after a redraw it is lost
-        sum.addEventListener('click', () => { if (more.open) openRounds.delete(r.n); else openRounds.add(r.n); });
-        more.append(sum, body);
+        const finer = keep('d' + r.n, [r.card, choosing], () => window.RoundCard.detail(r.card, { next: !choosing }));
+        const sum = el('summary', '', '细节');   // noted at the click: the toggle event comes later, after a redraw it is lost
+        sum.addEventListener('click', () => { if (more.open) openRounds.delete(r.n); else { openRounds.add(r.n); window.RoundCard.play(finer); } });
+        more.append(sum, finer, body);
         card.append(more);
         return card;
       }
@@ -892,11 +893,6 @@
       const marks = [leafHead('成绩', done ? { kind: 'cheng', fresh: ended } : null)];
       const kpis = v.roadmap && kpiStrip();
       if (kpis) marks.push(kpis);
-      const ladder = keep('marks', rounds.map(x => [x.n, x.title, x.card]), () => window.RoundCard.ladder(rounds, { onPick: n => {
-        if (n >= (own[0]?.n ?? 0)) return book.turn('r' + n, { user: true });
-        openRounds.add(n); render(); book.turn('older', { user: true });
-      } }));
-      if (ladder) marks.push(ladder);
       // 研究循环：方向卡住时那盏灯、每个大循环的轮次和最好成绩、为什么回头（数据由电脑给，没有就不画）
       const loop = window.ResearchCharts.cycles(v, {
         onPivot: api.researchPivot ? (pivot, approve) => act(() => api.researchPivot({ request, pivot, approve })) : null,

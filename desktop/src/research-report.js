@@ -129,13 +129,10 @@ function cleanReport(rep) {
     .filter(p => p.value !== null).slice(-24);
   if (!points.length) return null;
   const m = rep.metric || {};
-  const plain = v => (typeof v === 'number' ? num(v) : typeof v === 'string' ? clip(v, 40) : null);
-  const changed = (Array.isArray(rep.changed) ? rep.changed : []).slice(0, 4)
-    .map(c => ({ label: clip(c?.label, 24), from: plain(c?.from), to: plain(c?.to), unit: clip(c?.unit, 12) })).filter(c => c.label && c.to !== null);
   return { request: clip(rep.request, 80), round: Number.isInteger(rep.round) ? rep.round : 0,
     metric: { label: clip(m.label, 40), unit: clip(m.unit, 12), op: m.op === '>=' ? '>=' : '<=', target: num(m.target) },
     points, facts: (Array.isArray(rep.facts) ? rep.facts : []).slice(0, 4).map(f => clip(f, 40)).filter(Boolean),
-    ...(TONES.includes(rep.tone) ? { tone: rep.tone } : {}), ...(changed.length ? { changed } : {}) };
+    ...(TONES.includes(rep.tone) ? { tone: rep.tone } : {}) };
 }
 
-module.exports = { valueOf, labelOf, sentences, reportedMetrics, mainSeries, roundReport, cleanReport, primaryMetric, RECENT_MS };
+module.exports = { valueOf, labelOf, reportedMetrics, mainSeries, roundReport, cleanReport, primaryMetric, RECENT_MS };

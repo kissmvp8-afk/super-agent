@@ -1,12 +1,10 @@
-// 一轮的成绩单和逐轮一览（2026-12-22，用户「每轮实验成果的展示看看能不能再优化」）。数由 src/round-card.js 给，这里只画。
-// One way of drawing for both: a track per round where further right is always better (a lower-is-better metric is turned round), the part that meets
-// the target tinted, every seed its own dot, their spread a pale band, the round's number a bar. Two bands that lie over each other
-// are what 「还分不清是不是运气」 looks like.
-//   RoundCard.node(card, { next })             a round's own leaf: the verdict, its tracks, what changed / what was bet / what is next;
-//                                              .rc-slot, after the main metric, is the caller's
-//   RoundCard.ladder(rounds, { onPick })       成绩: every round one under the other on the same scale, a row opens its leaf
-//   RoundCard.play(node)                       draws it in (when its leaf opens)
-//   RoundCard.chips(changed, max), RoundCard.tone(tone)  also on the chat's report card
+// 一轮的成绩（2026-12-22 做，12-23 用户「貌似有点复杂了」「能用图的尽量不用文字」后减到一个数字和一条线）。数由 src/round-card.js 给，这里只画。
+//   RoundCard.node(card)      a round's own leaf: its number, a disc per target, and one line from the baseline to the target with this
+//                             round on it. Colour says better or worse than the baseline, a dashed line that it cannot be told yet.
+//                             .rc-slot after it is the caller's (what waits for you).
+//   RoundCard.detail(card)    folded under it: every metric on a scale where further right is better, every seed a dot, what changed,
+//                             what was bet, what is next
+//   RoundCard.play(node)      draws either of them in
 (() => {
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; };
   const num = n => (typeof n !== 'number' ? String(n) : Math.abs(n) >= 1000 ? String(Math.round(n)) : String(Number(n.toPrecision(3))));
@@ -16,11 +14,11 @@
   const spread = l => l.dots.length > 1 && l.dots.some(d => d.value !== l.dots[0].value);
 
   // the scale all lanes of one metric share: 0–100, right is better
-  function scaleOf(values, { op, target }) {
+  function scaleOf(values, { op, target }, room = .1) {
     const all = values.concat(typeof target === 'number' ? [target] : []);
     let lo = Math.min(...all), hi = Math.max(...all);
     if (lo === hi) { const d = Math.abs(lo) * .2 || 1; lo -= d; hi += d; }
-    const pad = (hi - lo) * .1; lo -= pad; hi += pad;
+    const pad = (hi - lo) * room; lo -= pad; hi += pad;
     const flip = op === '<=';
     const x = v => +((flip ? hi - v : v - lo) / (hi - lo) * 100).toFixed(2);
     return { x, goal: typeof target === 'number' ? x(target) : null };
@@ -91,41 +89,59 @@
     return box;
   }
 
-  function chips(changed, max = 8) {
+  function chips(changed) {
     const box = el('div', 'rc-chips');
-    for (const c of changed.slice(0, max)) {
+    for (const c of changed) {
       const chip = el('span', 'rc-chip');
       chip.append(el('span', '', c.label));
       if (c.from !== null && c.from !== undefined) chip.append(el('s', '', num(c.from)), el('i', 'rc-to'));
       chip.append(el('b', '', num(c.to) + (c.unit ? ' ' + c.unit : '')));
       box.append(chip);
     }
-    if (changed.length > max) box.append(el('span', 'rc-chip more', '+' + (changed.length - max)));
     return box;
   }
-  function tone(kind) {
-    return TONE[kind] ? el('span', 'rc-tone k-' + kind, TONE[kind]) : null;
-  }
 
-  // next: false when the choice of the next round is already asked on the same leaf
-  function node(card, { next = true } = {}) {
+  // the one line of a round. The target's number stands above it and the baseline's below, so the two never meet.
+  function path(m) {
+    const own = m.lanes.find(l => l.kind === 'this'), base = m.lanes.find(l => l.kind === 'base'), top = m.lanes.find(l => l.kind === 'best');
+    const goal = typeof m.target === 'number' ? m.target : null;
+    if (!base && goal === null) return null;
+    const { x } = scaleOf(m.lanes.map(l => l.value), m, 0), box = el('div', 'rc-path');
+    const put = (cls, v, text, title) => { const n = el('span', cls, text); n.style.left = x(v) + '%'; if (title) n.title = title; box.append(n); };
+    if (base) {
+      const a = x(base.value), b = x(own.value), way = el('span', 'rc-way' + (b < a ? ' back' : ''));
+      way.style.left = Math.min(a, b) + '%'; way.style.width = Math.abs(b - a) + '%';
+      box.append(way);
+      put('rc-from', base.value, null, say(base, m)); put('rc-num is-from', base.value, num(base.value));
+    }
+    if (top) put('rc-before', top.value, null, say(top, m));
+    if (goal !== null) { put('rc-to-reach', goal, null, goalWords(m)); put('rc-num is-goal', goal, (m.op === '<=' ? '≤ ' : '≥ ') + num(goal)); }
+    put('rc-here', own.value, null, say(own, m));
+    box.setAttribute('role', 'img');
+    box.setAttribute('aria-label', m.label + '：' + m.lanes.map(l => say(l, m)).join('；') + (goal !== null ? '；' + goalWords(m) : ''));
+    return box;
+  }
+  function node(card) {
     const box = el('section', 'rc k-' + card.tone), main = card.metrics[0], own = main.lanes.find(l => l.kind === 'this');
     const top = el('div', 'rc-top'), big = el('div', 'rc-big');
     big.append(el('b', '', num(own.value)), el('span', '', main.unit || ''));
-    const words = el('div', 'rc-words'), t = tone(card.tone), row = el('div', 'rc-tags');
-    if (t) row.append(t);
-    if (card.total) {
-      const pips = el('span', 'rc-pips');
+    big.title = main.label + (TONE[card.tone] ? ' · ' + TONE[card.tone] : '');
+    top.append(big);
+    if (card.total > 1) {
+      const pips = el('span', 'rc-pips'), words = card.passed + ' / ' + card.total + ' 项达标';
       for (let i = 0; i < card.total; i++) pips.append(el('i', i < card.passed ? 'on' : ''));
-      pips.append(el('span', '', card.passed + ' / ' + card.total + ' 项达标'));
-      row.append(pips);
+      pips.title = words; pips.setAttribute('role', 'img'); pips.setAttribute('aria-label', words);
+      top.append(pips);
     }
-    words.append(row);
-    if (card.said) words.append(el('p', 'rc-said', card.said));
-    top.append(big, words);
-    // the slot: what waits for you comes after the result it is about, before the finer points
-    box.append(top, figure(main, true), el('div', 'rc-slot'), ...card.metrics.slice(1).map(m => figure(m, false)));
+    const line = path(main);
+    box.append(top, ...(line ? [line] : []), el('div', 'rc-slot'));
+    return box;
+  }
 
+  // next: false when the choice of the next round is already asked on the same leaf
+  function detail(card, { next = true } = {}) {
+    const box = el('div', 'rc rc-detail k-' + card.tone);
+    box.append(...card.metrics.map((m, i) => figure(m, i === 0)));
     const flow = el('div', 'rc-flow');
     const part = (title, cls, ...kids) => { const p = el('div', 'rc-part ' + cls); p.append(el('div', 'rc-part-name', title), ...kids); flow.append(p); };
     if (card.changed.length) part(card.from === 0 ? '比基线改了' : '比第 ' + card.from + ' 轮改了', 'k-changed', chips(card.changed));
@@ -140,38 +156,12 @@
     return box;
   }
 
-  function ladder(rounds, { onPick = () => {} } = {}) {
-    const rows = rounds.filter(r => r.card);
-    if (rows.length < 2) return null;
-    // the metric every round is judged by; a round measured without it has no row
-    const key = rows.at(-1).card.metrics[0].key;
-    const list = rows.map(r => { const m = r.card.metrics.find(x => x.key === key); return m && { r, m, lane: m.lanes.find(l => l.kind === 'this') }; }).filter(Boolean);
-    if (list.length < 2) return null;
-    const m = list[0].m, scale = scaleOf(valuesOf(list.map(x => x.lane)), m), box = el('section', 'rc rc-ladder');
-    const head = el('div', 'rc-axis'), rail = el('span', 'rc-rail');
-    head.append(el('b', 'rc-label', m.label), rail);
-    if (scale.goal !== null) rail.append(goalTag(m, scale));
-    box.append(head);
-    for (const { r, lane } of list) {
-      const off = ['rerun', 'ablation'].includes(r.card.tone);
-      const row = el('button', 'rc-lane k-this' + (r.card.best ? ' is-best' : '') + (off ? ' is-off' : ''));
-      row.type = 'button';
-      const name = el('span', 'rc-name', r.n === 0 ? '基线' : r.title);
-      name.append(el('small', '', r.n === 0 ? '第 0 轮' : '第 ' + r.n + ' 轮' + (off ? ' · ' + TONE[r.card.tone] : '')));
-      const out = el('span', 'rc-value', num(lane.value) + (m.unit ? ' ' + m.unit : ''));
-      row.append(name, track(lane, scale, m), out);
-      row.setAttribute('aria-label', '第 ' + r.n + ' 轮「' + r.title + '」' + num(lane.value) + (m.unit || '') + (r.card.best ? '，目前最好' : '') + '，打开这一轮');
-      if (r.card.changed.length) row.title = r.card.changed.map(c => c.label + ' ' + (c.from ?? '无') + ' → ' + c.to).join('\n');
-      row.addEventListener('click', () => onPick(r.n));
-      reading(row, lane, scale, out, m.unit ? ' ' + m.unit : '');
-      box.append(row);
-    }
-    return box;
-  }
-
   function play(box) {
     const M = window.Motion;
     if (!box || !M || M.calm()) return;
+    const way = box.querySelector('.rc-way'), here = box.querySelector('.rc-here');
+    if (way) M.animate(way, [{ transform: 'scaleX(0)' }, { transform: 'none' }], { duration: 'draw', delay: 'base', easing: 'out', fill: 'backwards' });
+    if (here) M.animate(here, [{ transform: 'scale(0)' }, { transform: 'none' }], { duration: 'slow', delay: M.ms('base') + (way ? M.ms('draw', .7) : 0), easing: 'spring', fill: 'backwards' });
     box.querySelectorAll('.rc-lane').forEach((row, i) => {
       const delay = M.ms('base') + i * M.ms('stagger', 2);
       const go = (n, frames, extra = 0, easing = 'out') => n && M.animate(n, frames, { duration: 'draw', delay: delay + extra, easing, fill: 'backwards' });
@@ -182,7 +172,7 @@
     });
   }
 
-  const api = { node, ladder, play, chips, tone, scaleOf };
+  const api = { node, detail, play, scaleOf };
   if (typeof window !== 'undefined') window.RoundCard = api;
   if (typeof module !== 'undefined') module.exports = api;
 })();

@@ -7,7 +7,7 @@
 //     lanes   基线 base、此前最好 best、这一轮 this；dots 是每个种子（或每份样本）自己的数
 //     changed 评估脚本写的 settings 和起点那一轮不同的几项（from 是起点轮号）
 //     bets    开跑前登记的猜想，和这一轮之后的判断
-const { primaryMetric, valueOf, labelOf, sentences } = require('./research-report');
+const { primaryMetric, valueOf, labelOf } = require('./research-report');
 const { unitOf } = require('./metric-names');
 const { unitTrials } = require('./research-records');
 
@@ -92,7 +92,7 @@ function card(state, r, metrics, primary, bestN) {
   const next = after ? { title: clip(after.plan.title, 60), n: after.n } : option ? { title: clip(option.title, 60), what: clip(option.what, 160) } : null;
   const passed = r.verdict.filter(t => t.pass).length;
   return { n: r.n, tone, word: WORDS[tone] ?? '', best: r.n === bestN, passed, total: r.verdict.length, metrics: drawn,
-    from: parent ? parent.n : null, changed: changedFrom(r, parent), bets, next, said: sentences(r.conclusion?.text, 90),
+    from: parent ? parent.n : null, changed: changedFrom(r, parent), bets, next,
     took: num(r.startedAt) && num(r.endedAt) && r.endedAt > r.startedAt ? r.endedAt - r.startedAt : null };
 }
 
@@ -107,10 +107,10 @@ function cards(state, bestN = null) {
   return out;
 }
 
-// the chat's report card (research-report.js) with the same judgement and the same changed settings on it
+// the chat's report card (research-report.js) in the colour of the same judgement
 function dress(report, state) {
   const c = cards(state).get(report.round);
-  return !c ? report : { ...report, ...(c.word && c.tone !== 'first' ? { tone: c.tone } : {}), ...(c.changed.length ? { changed: c.changed.slice(0, 4) } : {}) };
+  return c?.word && c.tone !== 'first' ? { ...report, tone: c.tone } : report;
 }
 
 module.exports = { cards, dress };

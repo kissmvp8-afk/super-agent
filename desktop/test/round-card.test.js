@@ -52,8 +52,7 @@ test('what changed is read from the settings the script wrote, against the round
   assert.deepEqual(c.changed.map(x => [x.label, x.from, x.to, x.unit]), [['学习率', 0.1, 0.2, ''], ['clip', null, 5, 'N']]);
   const kept = cleanReport(dress({ request: 'r', round: 2, metric: {}, points: [{ n: 2, value: 1 }], facts: [] }, { ...s, rounds: s.rounds.map(r => (r.n === 2 ? { ...r, significance: { tone: 'better' } } : r)) }));
   assert.equal(kept.tone, 'better');
-  assert.equal(kept.changed.length, 2);
-  assert.equal(cleanReport({ points: [{ n: 1, value: 1 }], tone: 'x', changed: [{ label: 'a', to: {} }] }).tone, undefined);
+  assert.equal(cleanReport({ points: [{ n: 1, value: 1 }], tone: 'x' }).tone, undefined);
 });
 test('bets carry what the round said of them; a round not judged yet or without its number has no card', () => {
   const r = round(0, [0.8], { method: { design: { hypotheses: [{ id: 'h1', claim: '甲' }, { id: 'h2', claim: '乙' }] } }, conclusion: { text: '好。', outcomes: [{ hypothesis: 'h1', status: 'contradicted', reason: '因为' }] } });
