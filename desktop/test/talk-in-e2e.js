@@ -108,6 +108,10 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     fs.writeFileSync(hold, '1');
     await page.evaluate(() => sendMotion('现在接着说'));
     await expect.poll(() => page.locator('#assistant-thread').evaluate(n => n.scrollHeight - n.scrollTop - n.clientHeight)).toBeLessThan(5);
+    // the line of what is being done grows by itself a moment later: still at the end (macOS CI found it 51 px short, 2026-12-23)
+    await page.waitForFunction(() => document.querySelector('#assistant-thread .thinking')?.offsetHeight > 60);
+    await page.waitForTimeout(300);
+    assert.ok(await page.locator('#assistant-thread').evaluate(n => n.scrollHeight - n.scrollTop - n.clientHeight) < 5, 'the end of the talk stays in view while the thinking line grows');
     fs.unlinkSync(hold);
     await expect(page.locator('#assistant-thread .thinking')).toHaveCount(0);
 

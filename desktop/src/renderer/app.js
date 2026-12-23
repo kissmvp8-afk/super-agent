@@ -915,12 +915,16 @@
   let thinking = false;
   let founding = false;
   // While the 小区总管 works: what it is doing now (doing-line.js), told by the computer as it goes (doing.js).
-  let homeDoing = null, homeDoingLi = null;
+  let homeDoing = null, homeDoingLi = null, doingGrows = null;
   function homeDoingTurn() {
     if (!homeDoingLi || !homeDoingLi.contains(homeDoing.el)) {
       homeDoingLi = el('li', 'assistant-turn ai thinking');
       homeDoingLi.dataset.id = 'thinking';   // its own bubble: it unfolds like a reply (talk-in.js)
       homeDoingLi.append(homeDoing.el);
+      // it gains lines while it works, with nothing else redrawn: someone at the end of the talk stays at the end
+      doingGrows?.disconnect();
+      doingGrows = new ResizeObserver(followHome);
+      doingGrows.observe(homeDoingLi);
     }
     return homeDoingLi;
   }
