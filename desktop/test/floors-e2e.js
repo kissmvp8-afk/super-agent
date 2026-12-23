@@ -420,12 +420,17 @@ async function main() {
     assert.match(await page.locator('.rs-round.best .rs-round-n').textContent(), /第 2 轮/);
     await page.locator('#research-page [data-fold="marks"].is-open .leaf-stamp .seal').waitFor();   // done: 落成, and the book turned to 成绩
     await page.waitForTimeout(700);
+    // (2026-12-23) a chart grows again once it is scrolled to (ResearchCharts.grow): wait until the first one has grown, so its plot is not redrawn under the keys
+    await page.locator('#research-page .rs-curve').first().evaluate(n => n.scrollIntoView({ block: 'center' }));
+    await page.waitForFunction(() => { const c = document.querySelector('#research-page .rs-curve'); return c && !c.classList.contains('is-seed'); });
+    await page.waitForTimeout(1800);
     const detail = page.locator('.rs-curve .rs-scrub').first();
     await detail.press('Home');
     assert.match(await detail.getAttribute('aria-valuetext'), /第 0 步/);
     await detail.press('ArrowRight');
     assert.match(await detail.getAttribute('aria-valuetext'), /第 100 步/);
-    await detail.evaluate(n => { n.blur(); n.closest('.rs-charts').scrollIntoView({ block: 'center' }); });
+    await detail.evaluate(n => n.blur());
+    await page.locator('#research-page .rs-charts').first().evaluate(n => n.scrollIntoView({ block: 'center' }));
     await shot('4-达标.png');
     // 6. Back in the project: the research floor is done; its package is in the reading room and in Obsidian.
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
