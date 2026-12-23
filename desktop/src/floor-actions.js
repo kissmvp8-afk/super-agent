@@ -2614,6 +2614,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     return { ok: true };
   }));
   handle('research:view', guard(async request => research.view(req(request))));
+  handle('research:figure-image', guard(async (request, id) => research.figureImage(req(request), id)));   // 一张样例图
   handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
   handle('research:start', guard(async request => { research.start(req(request)); return research.view(request); }));
   handle('research:stop', guard(async request => { const st=research.get(req(request)); if(st) stopSynthesis(st.folder,request); research.stop(request); return research.view(request); }));

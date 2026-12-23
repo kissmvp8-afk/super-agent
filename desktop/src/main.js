@@ -2578,6 +2578,15 @@ function registerActions() {
       if (state.roadmap?.professional) card.reports = state.rounds.filter(r => r.professional).map(r => ({ round: r.n, report: r.professional }));
       return card;
     },
+    experiment: (folder, request) => {   // 手机看一层实验的曲线和图
+      const state = building.research.get(request);
+      if (!state || state.folder !== folder) throw new Error('这个项目里找不到这轮实验');
+      return require('./research-figures').experiment(state);
+    },
+    experimentImage: (folder, request, id) => {
+      if (building.research.get(request)?.folder !== folder) throw new Error('这个项目里找不到这轮实验');
+      return building.research.figureImage(request, id);
+    },
     answerResearch: (...args) => answerExperiment(building.research, ...args),
     outlineState: async (request, folder) => {
       folder ||= projectInfo()?.folder;

@@ -36,6 +36,7 @@ const path = require('node:path');
 
 const templates = require('./templates');
 const { METRICS_FILE } = require('./machine');
+const figures = require('./research-figures');
 
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
@@ -739,6 +740,7 @@ class Research extends FloorRuns {
     // 每轮的成绩单（round-card.js）：the page draws it, nothing of it is stored
     const cards = require('./round-card').cards(state, top ? top.n : null);
     rounds.forEach((r, i) => { if (cards.has(r.n)) rounds[i] = { ...r, card: cards.get(r.n) }; });
+    rounds.forEach((r, i) => { const drawn = figures.ofRound(state, state.rounds[i]); if (drawn.length) rounds[i] = { ...r, figures: drawn }; });
     return { ...state,...office, rounds, mainSeries: require('./research-report').mainSeries(state), methodology: { ...require('./research-method').methodology(state),
       compliance:design, mockReview:state.mockReviews?.at(-1) || null, audit:state.designAudit || {} },
       mockVenues:require('./research-mock-review').venues.map(v=>({ id:v.id, name:v.name })),
@@ -749,6 +751,9 @@ class Research extends FloorRuns {
       machineInfo: machine, machines: this.machineStore.list(), who, curveLabels: require('./metric-names').curveLabels(state.rounds),
       steps: this.template.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name })), stepWords: STEP_WORDS, recordKinds: records.KINDS };
   }
+
+  // 样例图（research-figures.js）：只认这个课题自己记过的
+  figureImage(request, id) { return figures.image(this.file(request).replace(/\.json$/, '.runs'), this.peek(request), id); }
 
   async startAblation(request, opts = {}) {
     const state = this.get(request);
@@ -2382,7 +2387,7 @@ class Research extends FloorRuns {
         }
         throw Object.assign(err, { hopeless: true });
       }
-      await this._accept(state, r, machine, data, { tail: st.tail, attempt, maxFixes });
+      await this._accept(state, r, machine, data, { tail: st.tail, attempt, maxFixes, workCopy: ws.files, signal });
     } finally {
       if (runToken && r.run && (!r.run.job || r.run.job.ended)) {
         const elapsedMs = r.run.elapsedMs ?? Math.max(0, (r.run.endedAt ?? r.run.stopped ?? this.now()) - r.run.startedAt);
@@ -2762,12 +2767,12 @@ class Research extends FloorRuns {
       machine: { name: machine.name, kind: machine.kind, host: machine.host, folder: ok[0].job.folder }, job: ok[0].job.dir,
       metricsFile: ok[0].job.folder.replace(/\\/g, '/') + '/' + METRICS_FILE, attempts: [...((r.trace && r.trace.attempts) || []), ...ok.map(it => it.token)] };
     this._log(state, { who: 'machine', step: 'run', text: '同时复现跑完了：' + ok.map(it => '种子 ' + it.seed).join('、') + '，合在一起分析' });
-    await this._accept(state, r, machine, data, { tail: '', attempt: ok[0].token, maxFixes });
+    await this._accept(state, r, machine, data, { tail: '', attempt: ok[0].token, maxFixes, workCopy: ws.files, signal });
   }
 
   // A finished run's metrics become the round's data: contract check, seed and twin checks, then on to the analysis.
   // (One job's metrics, or several seeds run side by side and merged: research-seed-batch.js.)
-  async _accept(state, r, machine, data, { tail = '', attempt, maxFixes }) {
+  async _accept(state, r, machine, data, { tail = '', attempt, maxFixes, workCopy, signal }) {
     r.data = { metrics: data.metrics, curves: data.curves, ...(data.curveTimes ? { curveTimes: data.curveTimes } : {}),
       ...(data.controls !== undefined ? { controls: protocol.checkControls(data.controls) } : {}),
       ...(data.replicates ? { replicates: data.replicates } : {}), ...(data.splits ? { splits: data.splits } : {}), ...(data.precision?{precision:data.precision}:{}), ...(data.mode?{mode:data.mode}:{}),
@@ -2832,6 +2837,12 @@ class Research extends FloorRuns {
       this._log(state, { who: 'app', step: 'run', text: '这一轮的指标和第 ' + twin.n + ' 轮逐位相同，随机种子也一样，多半只是把同一个实验重跑了一遍，不能当作新的证据' });
     } else delete r.sameAs;
     delete r.nextSeed;
+    if (data.figures?.length) {
+      const dir = path.join(this.file(state.request).replace(/\.json$/, '.runs'), attempt), from = r.run.config || machine;
+      const get = async (rel, max) => (typeof this.machines.picture === 'function' ? this.machines.picture(from, rel, max, { workCopy, signal }) : null);
+      const drawn = await figures.fetchImages(data.figures, get, dir);
+      if (drawn.length) r.data.figures = drawn;
+    }
     r.run.ok = true;
     r.run.phase = null;
     r.step = 'analyze';

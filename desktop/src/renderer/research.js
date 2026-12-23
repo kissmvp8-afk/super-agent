@@ -597,7 +597,14 @@
       if (!open) return card;
       const body = el('div', 'rs-round-body');
       const choosing = r === v.rounds[v.rounds.length - 1] && v.ask?.kind === 'choose';
-      if (own && r.card) card.append(keep('r' + r.n, r.card, () => window.RoundCard.node(r.card)));
+      if (own && r.card) card.append(keep('r' + r.n, [r.card, r.figures], () => {
+        const node = window.RoundCard.node(r.card);
+        if (r.figures?.length) {
+          node.figures = window.ResultFigures.mount(node, { figures: r.figures, load: id => api.researchFigureImage(request, id) });
+          node.insertBefore(node.figures.root, node.querySelector('.rc-slot'));
+        }
+        return node;
+      }));
       const part = (title, text, who) => { if (!text) return; const p = el('div', 'rs-part'); p.append(el('div', 'rs-label', title + (who ? ' · ' + nameOf(who) : '')), el('p', '', text)); body.append(p); };
       part('这一轮试什么', r.plan?.what || r.title);
       if (r.change) part('实验准备', r.change.summary, r.change.by);

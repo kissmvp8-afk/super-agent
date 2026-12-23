@@ -25,6 +25,10 @@ const ANSWER = ['来得及，今晚 **11 点** 前能跑完。', ':::bars 每轮
 const guideApp = text => (/按钮|颜色|保存/.test(text) ? { reply: '这是记账小工具的事。', choices: [{ project: projectId(LEDGER), name: '记账小工具' }] } : null);
 
 const LEDGER = '/tmp/ledger', TOMATO = '/tmp/tomato';
+const EXPERIMENT = { label: '刹车距离', unit: 'm', op: '<=', target: .5, figuresOf: 4,
+  points: [.82, .618, .602, .612, .528].map((value, n) => ({ n, value, dots: [-.03, -.01, .01, .03].map(d => value + d), ...(n ? { title: ['加速度前馈', '前馈加大', '换种子重跑', '前馈加限幅'][n - 1] } : {}) })),
+  figures: [...require('../src/research-figures').read([{ kind: 'matrix', title: '认得对不对', labels: ['裂缝', '接缝', '阴影'], values: [[91, 5, 4], [2, 95, 3], [6, 2, 92]] }]),
+    { kind: 'images', title: '样例', items: [{ label: '桥墩', id: 'a', before: 'b' }, { label: '桥面', id: 'a' }] }] };
 function fakeApp(root) {
   const log = [];
   const ledger = [
@@ -52,6 +56,7 @@ function fakeApp(root) {
       if (f.id === 'lab') f.steps = { steps: [{ name: '查同类记账软件', state: 'done' }, { name: '写比较', state: 'todo' }] };
       if (f.id === 'g2') f.steps = { request: 'q1', steps: [{ name: '计时器', state: 'done' }, { name: '休息提示', state: 'doing', run: run('Codex', 'gpt-6.2-sol', 'low') }, { name: '统计', state: 'todo' }] };
     }
+    if (app.lab) for (const f of brief.floors) if (f.steps?.request) f.template = 'research';
     return brief;
   }
   const projects = () => [{ folder: LEDGER, name: '记账小工具', current: true, items: ledger, brief: briefFor(LEDGER, ledger) },
@@ -110,6 +115,9 @@ function fakeApp(root) {
       ledger.push(made);
       return { created: made, reply: '', floorName: '1 楼 · 开发层' };
     },
+    // 研究层的曲线和图 (research-figures.js), real shapes with made-up numbers
+    experiment: (folder, id) => { log.push(['experiment', folder, id]); return EXPERIMENT; },
+    experimentImage: () => face('#a9a59d', '样例', '#333'),
     boardFor: async folder => ({ name: projects().find(p => p.folder === folder).name, floors: projects().find(p => p.folder === folder).brief.floors, asked: [] }),
     answer: async (id, card, choice, reason, folder) => {
       log.push(['answer', folder, id, card, choice, reason]);
@@ -343,6 +351,45 @@ async function main() {
       await snap('4-steps');
       await page.click('.tw-back');
       await page.locator('.tw-sheet').waitFor({ state: 'detached' });
+      // 研究层: above its steps the number and its curve; a tap brings the page up, a finger on the curve reads each round
+      app.lab = true;
+      await page.click('#tab-chat');
+      await page.click('#tab-board');
+      await page.waitForTimeout(600);
+      await page.locator('#board-host .tw-room').first().click({ force: true });
+      const strip = page.locator('.tw-sheet .lab-card:not([hidden])');
+      await strip.waitFor();
+      assert.match(await strip.innerText(), /刹车距离\s*0\.528\s*m/);
+      await snap('4-lab-strip');
+      await strip.click();
+      const labPage = page.locator('#lab-sheet:not([hidden])'), stage = labPage.locator('.rf-stage'), bigNum = labPage.locator('.lab-num');
+      const reads = want => page.waitForFunction(w => document.querySelector('.lab-num').textContent === w, want);
+      await stage.waitFor();
+      await page.waitForFunction(() => { const l = document.querySelector('.rf-line'); return l && parseFloat(l.style.strokeDashoffset) === 0; });
+      await reads('0.528m');
+      await snap('4-lab-curve');
+      const area = await stage.boundingBox(), finger = await context.newCDPSession(page);
+      const drag = (type, x) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: area.x + x, y: area.y + area.height / 2 }] });
+      await drag('touchStart', area.width - 24); await drag('touchMove', area.width / 2); await drag('touchMove', 14);
+      await reads('0.82m');
+      assert.equal(await labPage.locator('.lab-when').innerText(), '基线 · 刹车距离');
+      await drag('touchEnd');
+      assert.equal(await labPage.evaluate(n => n.style.transform), '');   // the finger read the curve, it did not pull the page down
+      await labPage.locator('.rf-tab', { hasText: '对错' }).click();
+      await page.waitForTimeout(1800);
+      assert.equal(await labPage.locator('.lab-when').innerText(), '阴影 认成 裂缝');
+      assert.equal(await bigNum.innerText(), '6%');
+      await snap('4-lab-matrix');
+      await labPage.locator('.rf-tab', { hasText: '样例' }).click();
+      await page.waitForFunction(() => document.querySelectorAll('.rf-img[src]').length === 2);
+      await page.waitForTimeout(1700);
+      await snap('4-lab-images');
+      assert.ok(await page.evaluate(() => { const b = document.querySelector('#lab-sheet .rf').getBoundingClientRect(); return b.bottom <= innerHeight && b.right <= innerWidth; }), 'the page fits the screen');
+      await page.keyboard.press('Escape');
+      await page.locator('#lab-sheet').waitFor({ state: 'hidden' });
+      await page.click('.tw-back');
+      await page.locator('.tw-sheet').waitFor({ state: 'detached' });
+      app.lab = false;
       // a swipe across the tree goes to the next project
       const swipe = await context.newCDPSession(page), w = page.viewportSize().width;
       const at = (type, x) => swipe.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 400 }] });

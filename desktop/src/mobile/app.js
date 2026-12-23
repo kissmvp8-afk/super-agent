@@ -44,7 +44,7 @@
   class Away extends Error {}
   class Kept extends Error {}   // an answer given while the computer could not be reached: kept here and sent when it is back
   // Reading again is harmless: a read that failed is tried once more a moment later before the page calls the computer away.
-  const READS = new Set(['state', 'projects', 'board', 'works', 'work-shot', 'work-open', 'outline', 'push-key', 'start-words']);
+  const READS = new Set(['state', 'projects', 'board', 'experiment', 'experiment-image', 'works', 'work-shot', 'work-open', 'outline', 'push-key', 'start-words']);
   // What may wait on this phone while the computer is away: answers to what was asked and the like. Never what spends money or
   // cannot be taken back (开工, 合并): those need the computer there when they are given.
   const KEEPABLE = new Set(['answer', 'review-choice', 'ticket-decide', 'expert-draft', 'field-verdict', 'paper-left', 'research-pivot', 'research-joint',
@@ -754,7 +754,7 @@
   function drawBoard() {
     drawBoardPager();
     const p = boardProject();
-    if (!board) board = window.PhoneTree.mount($('board-host'), { onWait: floor => { const at = boardProject(); if (at) openFromReport({ project: at.id, floor }); } });
+    if (!board) board = window.PhoneTree.mount($('board-host'), { topOf: floor => lab.card(boardProject()?.id, floor), onWait: floor => { const at = boardProject(); if (at) openFromReport({ project: at.id, floor }); } });
     const data = p && boardData[p.id];
     const has = Boolean(data && (data.floors || []).some(f => f.steps));
     $('board-empty').hidden = has;
@@ -919,12 +919,13 @@
   // past the end the finger still moves it, less and less (iOS rubber band)
   const rubber = (d, lim) => Math.sign(d) * lim * (1 - 1 / (Math.abs(d) / lim * .55 + 1));
   const buzz = () => { try { navigator.vibrate?.(8); } catch { /* not on this phone */ } };   // Android only; iOS has none for pages
+  const lab = window.PhoneLab.mount($('lab-sheet'), { api, toast, sheetIn, sheetOut });   // 一层实验的曲线和图
   let confirmDone = null;
-  $('veil').addEventListener('click', () => { if (!$('confirm').hidden) confirmDone?.({ ok: false }); else if (decideOpen) closeDecide(); else if (!$('isle-sheet').hidden) closeIsle(); });
+  $('veil').addEventListener('click', () => { if (!$('confirm').hidden) confirmDone?.({ ok: false }); else if (decideOpen) closeDecide(); else if (!$('isle-sheet').hidden) closeIsle(); else if (!$('lab-sheet').hidden) lab.close(); });
   // pull a sheet down to close it: by its grab bar, or anywhere on it once it is scrolled to the top
-  for (const sheet of [$('decide'), $('confirm'), $('isle-sheet')]) {
+  for (const sheet of [$('decide'), $('confirm'), $('isle-sheet'), $('lab-sheet')]) {
     let drag = null;
-    const close = speed => { if (sheet === $('confirm')) confirmDone?.({ ok: false }, speed); else if (sheet === $('isle-sheet')) closeIsle(speed); else closeDecide(speed); };
+    const close = speed => { if (sheet === $('confirm')) confirmDone?.({ ok: false }, speed); else if (sheet === $('isle-sheet')) closeIsle(speed); else if (sheet === $('lab-sheet')) lab.close(speed); else closeDecide(speed); };
     sheet.addEventListener('touchstart', e => {
       if (e.touches.length !== 1 || calm()) return;
       const onGrab = e.target.closest('.sheet-grab');

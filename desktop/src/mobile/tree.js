@@ -84,7 +84,8 @@
   }
   const UP = 'M12 19V5M6 11l6-6 6 6', DOWN = 'M12 5v14M6 13l6 6 6-6';
 
-  function mount(host, { onWait = null } = {}) {
+  // topOf(floor): a node of the page's own above a floor's steps (the experiment's number and curve: lab.js), or null
+  function mount(host, { onWait = null, topOf = null } = {}) {
     const M = window.Motion;
     const tree = el('div', 'tw');
     host.append(tree);
@@ -331,7 +332,8 @@
       head.append(seg, back);
       const body = el('div', 'sf-sheet-body');
       const tree = window.StepFlow.render(f, { onStep: (s, i) => { flow.step = flow.step === i ? null : i; paintFlow(); } });
-      body.append(tree);
+      const top = topOf?.(f);
+      body.append(...(top ? [top] : []), tree);
       const s = Number.isInteger(flow.step) ? f.steps.steps[flow.step] : null;
       let detail = null;
       if (s && window.BoardDetail) {

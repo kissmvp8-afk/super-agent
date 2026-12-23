@@ -57,7 +57,7 @@ function merge(results, contract = {}, reject = null) {
   const first = accepted[0];
   const controls = accepted.flatMap(d => d.controls || []);
   const splits = splitSummary(accepted.map(d => d.splits));
-  const keep = ['curves', 'curveTimes', 'settings', 'labels', 'precision', 'mode', 'checkpoint', 'config'];
+  const keep = ['curves', 'curveTimes', 'settings', 'labels', 'precision', 'mode', 'checkpoint', 'config', 'figures'];
   return { ...Object.fromEntries(keep.filter(k => first[k] !== undefined).map(k => [k, first[k]])), curves: first.curves || {},
     ...(controls.length ? { controls } : {}), ...(splits ? { splits } : {}),
     metrics, seed: firstSeed, ...(seedRuns.length > 1 ? { seedRuns } : {}) };
