@@ -6,6 +6,7 @@
 //   2. Never overrides user cancellation (AbortError immediately stops).
 //   3. Never silently crosses monthly budget cap or switches to unapproved metered providers.
 
+const costs = require('./costs');
 const QUOTA_ERR = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota|overloaded/i;
 
 function isRateOrQuotaError(error) {
@@ -17,13 +18,20 @@ function isRateOrQuotaError(error) {
 // An AI whose program is not on this computer or cannot start (installed half way), that handed back no answer, or that ran past its
 // time limit: another one takes over too, the same way.
 const UNUSABLE_ERR = /程序没装完整|没有找到 .+ 的程序|没能启动 .+ 的程序/;
+// Signed out, a model this account cannot use, its service down (planner.js failureWords): another one takes over as well, the person is
+// told once (main.js) and the next step asks the usual one again (2026-12-23 用户选「自动换另一家，告诉我一声」). This computer's own
+// network being down is not among them: nobody else would get through either.
+const AWAY_ERR = /需要重新登录|登录过期|用不了指定的模型|的服务暂时连不上|not logged in|login required|\b401\b|unauthori[sz]ed|model_not_found|service (?:temporarily )?unavailable|bad gateway/i;
 function isUnusableError(error) {
   if (!error || error.aborted || error.name === 'AbortError') return false;
   // providerUnavailable: the only model the user allows for it was turned down (planner.run: DeepSeek without V4.1 Flash)
   // noReport: the program ended normally but handed back no marked report (2026-11-30: Antigravity in print mode wanted to run a
   // command, the call was turned down and it stopped with nothing; the step stayed stuck on "没有收到完整报告" every time)
-  return Boolean(error.broken) || Boolean(error.providerUnavailable) || Boolean(error.noReport) || Boolean(error.timedOut) || UNUSABLE_ERR.test(String(error.message || error));
+  return Boolean(error.broken) || Boolean(error.providerUnavailable) || Boolean(error.noReport) || Boolean(error.timedOut)
+    || UNUSABLE_ERR.test(String(error.message || error)) || AWAY_ERR.test(String(error.message || error));
 }
+
+const isAway = error => AWAY_ERR.test(String(error?.message || error || ''));
 
 function pickRelayProvider({ failed, exclude = [], candidates = [], allow = () => true }) {
   const blocked = new Set([failed, ...exclude].filter(Boolean));
@@ -56,7 +64,8 @@ async function runWithRelay({ provider, exclude = [], candidates = [], allow = (
         failed: current,
         exclude: [...exclude, ...tried],
         candidates,
-        allow,
+        // standing in for one that is signed out never moves the work to an AI that costs extra money
+        allow: isAway(error) ? id => costs.billingOf(id) !== 'metered' && allow(id) : allow,
       });
       if (!next) throw error;
       if (!relayedFrom) relayedFrom = current;
@@ -116,4 +125,4 @@ function workPool(all, { nearlyOut, coolingDown }) {
   const healthy = all.filter(a => !nearlyOut(a.id) && !coolingDown(a.id)).length;
   return { healthy, agents: healthy >= 2 ? all.filter(a => !nearlyOut(a.id)) : all };
 }
-module.exports = { workPool, isProgramFault, replyWithRelay, requireReport, QUOTA_ERR, UNUSABLE_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };
+module.exports = { workPool, isProgramFault, replyWithRelay, requireReport, QUOTA_ERR, UNUSABLE_ERR, AWAY_ERR, isRateOrQuotaError, isUnusableError, pickRelayProvider, runWithRelay };

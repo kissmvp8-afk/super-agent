@@ -149,7 +149,7 @@ test('backend round trip: work.message and work.retry with handoff through real 
     const handoffStep = await backend.request('work.next', { folder: project, request: req.id });
     assert.equal(handoffStep.provider, 'codex');
     assert.equal(handoffStep.model, 'gpt-5.3-codex');
-    assert.match(handoffStep.prompt, /用户已改派你接手这个模块/);
+    assert.match(handoffStep.prompt, /这个模块改由你接手/);
   } finally {
     await cleanup(backend, tmp);
   }

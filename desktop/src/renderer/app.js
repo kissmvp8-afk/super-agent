@@ -7869,7 +7869,7 @@
     const raw = el('div', 'trouble-raw-text', message);
     const at = kept?.at && window.Friendly.backWords(kept.at);
     return window.TroubleFigure.card({ t, small: ctx.small, field: ctx.field,
-      heal: kept?.running ? { words: '正在再试', only: true } : at ? { words: at + ' 自动再试' } : null,
+      heal: kept?.mending ? { words: 'AI 正在诊断和修复', only: true } : kept?.running ? { words: '正在再试', only: true } : at ? { words: at + ' 自动再试' } : null,
       onCancel: at ? () => api.troubleCancel(kept.request, kept.module) : null,
       onGo: d.kind === 'none' ? null : () => mendNow(t, ctx), more: [...(ctx.more || []), raw] });
   }
