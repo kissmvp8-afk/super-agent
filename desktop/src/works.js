@@ -18,6 +18,7 @@ const { projectId } = require('./attention');
 const { writeStateJson } = require('./state-json');
 
 const MAX_SAY = 2000, SHOT_WIDTH = 960, BUILD_MS = 15 * 60 * 1000;
+const SHOT_TRIES = 3;
 const idOf = (...parts) => crypto.createHash('sha256').update(parts.join('\0')).digest('hex').slice(0, 16);
 const plain = md => String(md || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[#*`>|_]/g, '').replace(/\s+/g, ' ').trim();
 
@@ -35,7 +36,7 @@ function wayOf(folder, files) {
 
 class Works {
   constructor(deps) {
-    Object.assign(this, { spawnImpl: spawn, now: () => Date.now(), capture: null, onState: () => {}, ...deps });
+    Object.assign(this, { spawnImpl: spawn, now: () => Date.now(), capture: null, shotPause: 800, onState: () => {}, ...deps });
     this.file = path.join(this.dir, 'works.json');
     try { this.data = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { this.data = {}; }
     for (const k of ['ports', 'seen', 'shared']) this.data[k] ??= {};
@@ -248,19 +249,27 @@ class Works {
   }
 
   // ---- its picture on the shelf --------------------------------------------------------------------------------------------------
+  // On a busy computer the hidden window sometimes gives no picture. That passes, so it is tried again before the shelf goes without.
+  async _capture({ root, entry }) {
+    for (let left = SHOT_TRIES - 1; ; left--) {
+      try { return await this.capture(root, entry); }
+      catch (error) { if (!left) throw error; }
+      await new Promise(r => setTimeout(r, this.shotPause));
+    }
+  }
   async shot(id) {
     const w = await this.get(id);
     if (w.image) return w.image();
     if (w.item.kind !== 'web') return null;
     const file = path.join(this.dir, 'shots', id + '-' + w.item.at + '.jpg');
-    const read = () => { try { return 'data:image/jpeg;base64,' + fs.readFileSync(file).toString('base64'); } catch { return null; } };
+    const read = () => { try { const jpeg = fs.readFileSync(file); return jpeg.length ? 'data:image/jpeg;base64,' + jpeg.toString('base64') : null; } catch { return null; } };
     const have = read();
     if (have) return have;
     const site = w.site();
     if (site && this.capture) {
       if (!this.shots.has(id)) {
-        const job = this.shooting.then(() => this.capture(site.root, site.entry)).then(jpeg => {
-          if (!jpeg) return;
+        const job = this.shooting.then(() => this._capture(site)).then(jpeg => {
+          if (!jpeg?.length) return;
           fs.mkdirSync(path.dirname(file), { recursive: true });
           for (const old of fs.readdirSync(path.dirname(file))) if (old.startsWith(id + '-')) fs.rmSync(path.join(path.dirname(file), old));
           fs.writeFileSync(file, jpeg, { mode: 0o600 });
@@ -346,7 +355,8 @@ function register({ handle, send, electron, dialog, getWindow, github, dir, capt
   const works = new Works({ ...deps, dir,
     capture: async (folder, entry) => {
       const shot = await capture(folder, entry);
-      if (!shot?.desktopPng || shot.blank) return null;
+      if (shot?.blank) return null;   // nothing on the page: asking again changes nothing
+      if (!shot?.desktopPng?.length) throw new Error('没有截到画面：' + (shot?.errors?.[0] || '空图'));
       return nativeImage.createFromBuffer(shot.desktopPng).resize({ width: SHOT_WIDTH, quality: 'better' }).toJPEG(86);
     },
     onState: (id, state) => send('works:state', { id, ...state }),

@@ -54,6 +54,7 @@ const PAGE_FILES = new Map([
   'works.js', '../renderer/work-face.js', '../renderer/work-face.css',   // 作品：做完的东西，点开就能用
   'tree.js',   // 白板：一个项目一棵树（2026-12-22，代替蛛网；手机不再取 board.js）
   '../renderer/ai-face.js', '../renderer/ai-face.css',   // 各家 AI 的头像
+  '../renderer/result-figures.js', '../renderer/result-figures.css', 'lab.js',   // 一层实验的曲线和图（2026-12-23）：和电脑研究页同一份画法
   '../renderer/step-flow.js', '../renderer/step-flow.css', '../renderer/board-detail.js', '../renderer/board-detail.css',   // 点开一层的步骤树和一步的详情
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
 const BUNDLE_TYPES = Object.freeze({
@@ -1437,6 +1438,14 @@ class PhoneLink {
         }
         if (view.id) this.notify('requests', view.id);
         return view;
+      }
+      case 'experiment':   // 一条研究需求的曲线和图（research-figures.js），只读；样例图按记过的名字取
+      case 'experiment-image': {
+        const folder = await folderOf(), id = request();
+        if (!folder || typeof a.experiment !== 'function') throw new PhoneLinkError(404, '找不到这个项目的实验');
+        if (name === 'experiment') return a.experiment(folder, id);
+        if (typeof b.image !== 'string' || b.image.length > 160) throw new PhoneLinkError(400, '请求格式不对');
+        return { src: await a.experimentImage(folder, id, b.image) };
       }
       case 'research':
       case 'research-choice': {

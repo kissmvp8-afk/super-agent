@@ -1,0 +1,70 @@
+/* 一轮实验的图（result-figures.js）：电脑和手机同一份。颜色只有一种强调色，其余是墨色的深浅。 */
+.rf { --rf-c: var(--rs-s1, var(--accent)); display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.rf-read { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; min-height: 1.6em; color: var(--muted); font-size: var(--fs-s); }
+.rf-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rf-value { flex: none; color: var(--text); font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 400; font-variant-numeric: tabular-nums; }
+.rf-value small { margin-left: 4px; font-size: var(--fs-s); color: var(--muted); }
+.rf-stage { position: relative; height: 236px; border-radius: var(--r-m); outline: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+.rf-stage:focus-visible { box-shadow: 0 0 0 3px var(--focus); }
+.rf-stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; fill: initial; stroke: none; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; }   /* the phone's page gives every svg an icon's outline */
+.rf-stage text { fill: var(--muted); font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
+.rf-stage text.on { fill: var(--text); font-weight: 600; }
+.rf-stage text.is-in { fill: var(--panel); font-weight: 600; }
+
+.rf-line { fill: none; stroke: var(--rf-c); stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; }
+.rf-line.is-soft { opacity: .5; }
+.rf-goal { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 3 5; }
+.rf-goal.is-ink { stroke: var(--text); }
+.rf-rule { stroke: var(--off); }
+.rf-axis { fill: none; stroke: var(--line); stroke-width: 1.5; }
+.rf-seed { fill: var(--muted); }
+.rf-dot { fill: var(--panel); stroke: var(--rf-c); stroke-width: 2.2; }
+.rf-tip { fill: var(--rf-c); }
+.rf-halo { fill: var(--rf-c); opacity: .18; }
+.rf-ring { fill: none; stroke: var(--text); stroke-width: 2.2; }
+.rf-bar { fill: var(--off); transition: opacity var(--motion-fast) var(--ease); }
+.rf-bar.is-main { fill: var(--rf-c); }
+.rf-err { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-linecap: round; }
+.rf-slice { fill: none; stroke: var(--rf-c); }
+.rf-cell { fill: var(--text); }
+.rf-cell.is-hit { fill: var(--rf-c); }
+.rf-cell.on { stroke: var(--text); stroke-width: 2.4; }
+.rf-heat { fill: var(--rf-c); }
+.rf-heat.is-none { fill: none; stroke: var(--line); stroke-dasharray: 2 3; }
+.rf-point { fill: var(--off); }
+.rf-point.is-front { fill: var(--rf-c); }
+.rf-pair line { stroke: var(--off); stroke-width: 2.2; stroke-linecap: round; }
+.rf-pair circle { fill: var(--off); }
+.rf-pair.is-against line { stroke: var(--muted); }
+.rf-pair.is-against circle { fill: var(--muted); }
+.rf-mean { stroke: var(--rf-c); stroke-width: 5; stroke-linecap: round; }
+.rf-hot line { stroke: var(--text); stroke-width: 3; stroke-linecap: round; }
+.rf-trail { fill: none; stroke: var(--muted); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: .5; }
+.rf-trail.is-thin { stroke-width: 2; }
+.rf-trail.is-main { stroke: var(--rf-c); opacity: 1; }
+.rf-mover { fill: var(--muted); }
+.rf-mover.is-main { fill: var(--rf-c); }
+
+.rf-photo { --at: 50%; position: absolute; inset: 0; overflow: hidden; border-radius: var(--r-m); background: var(--soft); }
+.rf-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.rf-img:not([src]) { opacity: 0; }
+.rf-img.is-before { clip-path: inset(0 calc(100% - var(--at)) 0 0); }
+.rf-photo:not(.is-pair) > :is(.is-before, .rf-split, .rf-tag) { display: none; }
+.rf-photo.is-gone::after { content: '这张图没取回来'; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: var(--fs-s); }
+.rf-split { position: absolute; inset: 0 auto 0 var(--at); width: 2px; translate: -50% 0; background: var(--panel); box-shadow: var(--shadow-2); cursor: ew-resize; }
+.rf-split::after { content: ''; position: absolute; top: 50%; left: 50%; width: 30px; height: 30px; translate: -50% -50%; border-radius: 50%; background: var(--panel); box-shadow: var(--shadow-2); }
+.rf-tag { position: absolute; left: 10px; bottom: 10px; padding: 3px 10px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--panel) 82%, transparent); color: var(--text); font-size: var(--fs-xs); }
+.rf-tag.is-after { left: auto; right: 10px; }
+.rf-dots { position: absolute; inset: auto 0 0; z-index: 1; display: flex; justify-content: center; }
+.rf-dot-btn { width: 26px; height: 34px; padding: 0; border: 0; background: none; box-shadow: none; display: grid; place-items: center; cursor: pointer; }
+.rf-dot-btn::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--panel); box-shadow: 0 0 0 1px var(--off); transition: background-color var(--motion-fast) var(--ease), scale var(--motion-fast) var(--ease); }
+.rf-dot-btn:hover::before { scale: 1.25; }
+.rf-dot-btn[aria-pressed="true"]::before { background: var(--rf-c); }
+
+.rf-tabs { display: flex; justify-content: center; gap: 6px; }
+.rf-tab { display: inline-flex; align-items: center; gap: 7px; padding: 5px 13px; border: 1px solid transparent; border-radius: var(--r-pill); background: none; box-shadow: none; color: var(--muted); font: inherit; font-size: var(--fs-s); cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), scale var(--motion-press) var(--ease); }
+.rf-tab svg { width: 20px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.rf-tab:hover { color: var(--text); }
+.rf-tab:active { scale: .95; }
+.rf-tab[aria-selected="true"] { background: var(--panel); border-color: var(--line); color: var(--text); }

@@ -158,6 +158,7 @@
 
   function play(box) {
     const M = window.Motion;
+    box?.figures?.play(M ? M.ms('base') : 0);   // 这一轮的图（result-figures.js）跟着这一折一起长出来
     if (!box || !M || M.calm()) return;
     const way = box.querySelector('.rc-way'), here = box.querySelector('.rc-here');
     if (way) M.animate(way, [{ transform: 'scaleX(0)' }, { transform: 'none' }], { duration: 'draw', delay: 'base', easing: 'out', fill: 'backwards' });

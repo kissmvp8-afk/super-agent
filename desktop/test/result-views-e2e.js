@@ -19,8 +19,40 @@ async function main() {
     page.on('pageerror', e => errors.push(e.message));
     await page.setContent('<main id="research-page" class="research-page" style="display:block;height:800px"></main><div id="rank-sheet" class="lb" hidden></div><section></section>');
     const file = name => path.join(__dirname, '../src/renderer', name);
-    for (const name of ['tokens', 'style', 'water', 'stage', 'floors', 'research-charts', 'round-card', 'seal', 'fold-book', 'leaderboard']) await page.addStyleTag({ path: file(name + '.css') });
-    for (const name of ['motion', 'seal', 'fold-book', 'research-charts', 'round-card', 'research', 'leaderboard', 'design-wall']) await page.addScriptTag({ path: file(name + '.js') });
+    for (const name of ['tokens', 'style', 'water', 'stage', 'floors', 'research-charts', 'round-card', 'result-figures', 'seal', 'fold-book', 'leaderboard']) await page.addStyleTag({ path: file(name + '.css') });
+    for (const name of ['motion', 'seal', 'fold-book', 'research-charts', 'round-card', 'result-figures', 'research', 'leaderboard', 'design-wall']) await page.addScriptTag({ path: file(name + '.js') });
+
+    // ---- the drawings of a round (result-figures.js): they grow each time, a key or the pointer reads one mark at a time
+    const figures = require('../src/research-figures').read([
+      { kind: 'bars', title: '距离', unit: 'm', items: [{ label: '基线', value: 0.8 }, { label: '去掉前馈', value: -0.2 }, { label: '完整', value: 0.5, main: true }] },
+      { kind: 'heat', unit: '%', x: { label: '温度', values: [1, 2] }, y: { label: '用量', values: [3, 4] }, values: [[80, null], [84, 82]] },
+      { kind: 'replay', x: { label: '位置', unit: 'm' }, tracks: [{ label: '甲', points: [[0, 0], [1, 1]] }] }]);
+    await page.evaluate(list => { const host = document.querySelector('main'); host.style.width = '600px'; window.figs = window.ResultFigures.mount(host, { figures: list }); window.figs.play(); }, figures);
+    const figure = page.locator('.rf-stage'), reading = () => page.locator('.rf-read').innerText().then(t => t.replace(/\s+/g, ' '));
+    const rest = () => page.waitForFunction(() => { const w = document.querySelector('.rf-bar.is-main'), now = w.getAttribute('width'), same = now === window.was; window.was = now; return same && +now > 20; }, null, { polling: 120 });
+    assert.ok(+await page.locator('.rf-bar.is-main').getAttribute('width') < 100, 'the bars start from nothing');
+    await rest();
+    assert.equal(await reading(), '完整 0.5m');
+    await figure.focus();
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await reading(), '去掉前馈 -0.2m');
+    assert.equal(await figure.getAttribute('aria-valuetext'), '去掉前馈 -0.2m');
+    const at = await figure.boundingBox();
+    await page.mouse.move(at.x + 100, at.y + 30);
+    assert.equal(await reading(), '基线 0.8m');
+    await page.mouse.move(at.x + 100, at.y - 40);
+    assert.equal(await reading(), '完整 0.5m');
+    await page.locator('.rf-tab', { hasText: '参数' }).click();
+    await figure.focus();
+    assert.match(await reading(), /温度 1 · 用量 4 84%/);
+    await page.keyboard.press('ArrowLeft');
+    assert.match(await reading(), /温度 2 · 用量 3 没测/);
+    // a page drawn before it has a size draws once it has one
+    await page.evaluate(list => { const host = document.querySelector('main'); host.replaceChildren(); host.style.display = 'none'; window.ResultFigures.mount(host, { figures: list }).play(); }, figures);
+    assert.equal(await page.locator('.rf-stage svg').count(), 0);
+    await page.evaluate(() => { document.querySelector('main').style.display = 'block'; });
+    await page.locator('.rf-stage svg').waitFor();
+    await page.evaluate(() => { const host = document.querySelector('main'); host.replaceChildren(); host.style.width = ''; });
 
     // ---- curves
     await page.evaluate(view => {
@@ -90,6 +122,21 @@ async function main() {
     await page.evaluate(() => { window.data.rounds[1].data.curves.val_error.push([1500, 9]); return window.view.refresh(); });
     assert.equal(await curve.locator('svg').getAttribute('data-stream'), 'append');
     assert.ok(await drawn() > 0.1);
+    await settled();
+
+    // opening the page again grows the lines again, but a chart the person already has hold of keeps its plot and its focus
+    const held = await page.evaluate(async () => {
+      const box = document.querySelector('.rs-curve'), svg = box.querySelector('.rs-scrub'), wait = ms => new Promise(r => setTimeout(r, ms));
+      svg.focus();
+      window.ResearchCharts.grow(box.parentNode);
+      await wait(700);
+      const kept = svg.isConnected && document.activeElement === svg && !box.classList.contains('is-seed');
+      svg.blur();
+      window.ResearchCharts.grow(box.parentNode);
+      await wait(700);
+      return [kept, svg.isConnected, box.querySelector('svg').getAttribute('data-stream')];
+    });
+    assert.deepEqual(held, [true, false, 'full']);
     await settled();
 
     // ---- the ranking page

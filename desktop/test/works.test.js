@@ -182,3 +182,24 @@ test('the shelf: every work has one niche, the newest the big one, standing ones
   const now = new Date(2026, 11, 22, 15).getTime();
   assert.deepEqual([now - 60000, now - 5 * 3600000, now - 20 * 3600000, new Date(2026, 11, 20).getTime(), new Date(2026, 11, 1).getTime(), new Date(2025, 0, 2).getTime()].map(t => when(t, now)), ['刚才', '5 小时前', '昨天', '周日', '12月1日', '2025年1月2日']);
 });
+
+test('a picture that did not come out is taken again; one that never does leaves nothing behind', async () => {
+  const folder = put(path.join(temp(), '记账'), { 'index.html': PAGE });
+  let asked = 0, good = 3;
+  const { works, dir } = setup({ folders: [folder], requests: { [folder]: [applied('a', 1000)] }, shotPause: 1,
+    capture: async () => { if (++asked < good) throw new Error('UnknownVizError'); return Buffer.from('jpeg'); } });
+  const [w] = await works.list();
+  good = 9;
+  assert.equal(await works.shot(w.id), null);
+  assert.equal(asked, 3, 'it stops trying');
+  assert.equal(fs.existsSync(path.join(dir, 'shots')), false);
+  good = 6;
+  assert.equal(await works.shot(w.id), 'data:image/jpeg;base64,' + Buffer.from('jpeg').toString('base64'));
+  assert.equal(asked, 6);
+  await works.shot(w.id);
+  assert.equal(asked, 6, 'the one on disk is used');
+  for (const f of fs.readdirSync(path.join(dir, 'shots'))) fs.writeFileSync(path.join(dir, 'shots', f), '');
+  good = 0;
+  assert.ok(await works.shot(w.id), 'an empty file is not a picture');
+  assert.equal(asked, 7);
+});
