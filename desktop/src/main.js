@@ -5743,12 +5743,12 @@ async function researchInDepth(question, signal, onStage = () => {}, owner = {})
 }
 // AI 联网检索 for the 调研层 (ai-web-search.js): every installed AI program that carries its own web search searches once, at the
 // same time, on its light model. No 浏览器小窗, no search request from the person's own address.
-function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine, folder, request } = {}) {
+function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine, folder, request, cutoff } = {}) {
   const usable = id => agents().some(a => a.id === id) && !coolingDown(id);
   const engines = aiWebSearch.ENGINE_IDS.filter(usable).map(id => ({ id,
     run: (prompt, s) => runAI(id, prompt, { mode: 'search', level: 'light', model: providers.modelFor(id, 'light'), signal: s, folder, request,
       secret: secretOf(id), timeout: aiWebSearch.TIMEOUT, purpose: '调研层 · ' + aiWebSearch.NAMES[id] }) }));
-  return aiWebSearch.search({ goal, queries, engines, signal, check, gradeEvidence, onEngine });
+  return aiWebSearch.search({ goal, queries, engines, signal, check, gradeEvidence, onEngine, cutoff });
 }
 function stopBrowserRun() {
   const run = browserRun;

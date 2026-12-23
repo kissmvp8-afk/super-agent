@@ -22,12 +22,15 @@ function screen(text, papers) {
       ...(overview && Object.keys(overview).length ? { overview } : {}) };
   });
 }
-async function readInPasses({ goal, papers, ai, study, summary, read, onRead, signal }) {
+// target: how many papers to actually read out of a wider list. One that cannot be opened is replaced by the next; too few chosen,
+// the deferred ones fill in; what was judged irrelevant is never read. Papers left over are marked `spare`.
+async function readInPasses({ goal, papers, ai, study, summary, read, onRead, signal, target = null }) {
   if (!papers.length) return [];
   signal.throwIfAborted();
   let choices;
   try {
-    choices = screen(await ai('先做第一遍鸟瞰，决定哪些值得精读、哪些是值得重构的核心论文，哪些暂缓或不相关。不要凑阅读数量，也不要因为没被引或发表早就丢弃。'
+    choices = screen(await ai('先做第一遍鸟瞰，决定哪些值得精读、哪些是值得重构的核心论文，哪些暂缓或不相关。'
+      + (target ? '这一批打算读 ' + target + ' 篇左右，和课题有关的都标 read，明显不相关的才标 skip。' : '不要凑阅读数量，') + '也不要因为没被引或发表早就丢弃。'
       + '没有摘要时可以读原文再判断。可按 5C 记类型、上下文、假设可信性、贡献、清晰度，只记看得到的内容，不确定或不适用就省略；初筛不是判真伪。\n课题：' + goal
       + '\n返回 <<<READING_JSON 和 READING_JSON>>> 包住数组 [{n,action:"read|reconstruct|defer|skip",reason,overview?:{category,context,correctness,contribution,clarity}}]。'
       + '\n' + JSON.stringify(papers.map((p, i) => ({ n: i + 1, title: p.title, year: p.year, abstract: p.abstract, link: p.link, retracted: p.retracted })))), papers);
@@ -35,18 +38,28 @@ async function readInPasses({ goal, papers, ai, study, summary, read, onRead, si
     if (signal.aborted || error?.name === 'AbortError') throw error;
     choices = papers.map(() => ({ action: 'read', reason: '初筛未按格式返回，直接精读原文' }));
   }
-  const selected = papers.filter((_, i) => ['read', 'reconstruct'].includes(choices[i].action));
-  const originals = new Map();
-  const readNotes = await study({ goal, papers: selected, ai, read, onRead, signal,
-    onSource: (paper, source) => originals.set(paper, source.text) });
-  let at = 0;
+  const chosen = i => ['read', 'reconstruct'].includes(choices[i].action);
+  const at = papers.map((_, i) => i);
+  const queue = [...at.filter(chosen), ...(target ? at.filter(i => choices[i].action === 'defer') : [])];
+  const originals = new Map(), studied = new Map();
+  let got = 0;
+  while (queue.length && (!target || got < target)) {
+    signal.throwIfAborted();
+    const round = queue.splice(0, target ? target - got : queue.length);
+    const before = got;
+    const rows = await study({ goal, papers: round.map(i => papers[i]), ai, read, signal,
+      onRead: (n, total) => onRead?.(before + n, target || total),
+      onSource: (paper, source) => originals.set(paper, source.text) });
+    round.forEach((i, k) => { studied.set(i, rows[k]); if (rows[k].depth !== '未读到') got++; });
+  }
   const notes = papers.map((p, i) => {
-    const chosen = choices[i];
-    const note = ['read', 'reconstruct'].includes(chosen.action) ? readNotes[at++] : { ...summary(p), depth: '未读到' };
-    return { ...note, reading: { pass: note.excerpt ? 2 : 1, ...chosen } };
+    const note = studied.get(i) || { ...summary(p), depth: '未读到' };
+    const spare = Boolean(target) && !studied.has(i) && choices[i].action !== 'skip';
+    const filled = studied.has(i) && !chosen(i) ? { action: 'read' } : {};
+    return { ...note, reading: { pass: note.excerpt ? 2 : 1, ...choices[i], ...filled, ...(spare ? { spare: true } : {}) } };
   });
-  for (const [i, note] of notes.entries()) {
-    if (note.reading.action !== 'reconstruct' || !note.excerpt) continue;
+  await Promise.all(notes.map(async (note, i) => {
+    if (note.reading.action !== 'reconstruct' || !note.excerpt) return;
     signal.throwIfAborted();
     try {
       const raw = block(await ai('第三遍：只对这篇关键材料做思想上的重构，不运行实验，不声称已复现。'
@@ -59,7 +72,7 @@ async function readInPasses({ goal, papers, ai, study, summary, read, onRead, si
     } catch (error) {
       if (signal.aborted || error?.name === 'AbortError') throw error;
     }
-  }
+  }));
   return notes;
 }
 function readingText(note) {

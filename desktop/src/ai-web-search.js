@@ -110,21 +110,22 @@ function toItem(lead, by, gradeEvidence = () => null) {
 }
 
 // Every engine at once. engines: [{ id, run(prompt, signal) -> { output } }]; check(urls) -> { live, dead } (optional).
+// cutoff: an AbortSignal after which the engines still searching are stopped and noted; what the others found is kept.
 // Returns { groups: [{ from, items: papers }], items: platform findings, tried: [{ by, name, count, error }] }.
-async function search({ goal, queries = [], engines = [], signal = null, check = null, gradeEvidence = () => null, onEngine = () => {} }) {
+async function search({ goal, queries = [], engines = [], signal = null, check = null, gradeEvidence = () => null, onEngine = () => {}, cutoff = null }) {
   const prompt = searchPrompt(goal, queries);
   const tried = [];
   const results = await Promise.all(engines.filter(e => e && ENGINE_IDS.includes(e.id) && typeof e.run === 'function').map(async e => {
     onEngine({ by: e.id, name: NAMES[e.id], state: 'start' });
     try {
-      const out = await e.run(prompt, signal);
+      const out = await e.run(prompt, cutoff ? AbortSignal.any([signal, cutoff].filter(Boolean)) : signal);
       const leads = parseSources(out?.output ?? out?.tail ?? '');
       tried.push({ by: e.id, name: NAMES[e.id], count: leads.length, ...(leads.length ? {} : { error: '没有交回可用的网址' }) });
       onEngine({ by: e.id, name: NAMES[e.id], state: 'done', count: leads.length, model: out?.actualModel || out?.model || null });
       return { by: e.id, leads };
     } catch (error) {
-      if (signal?.aborted || error?.name === 'AbortError') throw error;
-      const reason = clean(error?.message || error, 160);
+      if (signal?.aborted || (error?.name === 'AbortError' && !cutoff?.aborted)) throw error;
+      const reason = cutoff?.aborted ? '太久没有返回，没再等' : clean(error?.message || error, 160);
       tried.push({ by: e.id, name: NAMES[e.id], count: 0, error: reason });
       onEngine({ by: e.id, name: NAMES[e.id], state: 'failed', error: reason });
       return { by: e.id, leads: [] };
