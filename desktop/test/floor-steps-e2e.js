@@ -172,6 +172,13 @@ async function main() {
     await answer.hover();
     await answer.locator('.room-pin').click();
     await page.locator('#board-fab-count', { hasText: '1' }).waitFor();
+    // (2026-12-23) where the box you type in reaches the corner, the round button stands in the top bar instead of over the send button
+    await page.setViewportSize({ width: 820, height: 640 });
+    await page.locator('html.board-docked').waitFor({ state: 'attached' });
+    await page.waitForTimeout(900);   // let it finish sliding up
+    const [fabBox, sendBox, barBox] = [await page.locator('#board-fab').boundingBox(), await page.locator('#send').boundingBox(), await page.locator('.bar').boundingBox()];
+    assert.ok(fabBox.y + fabBox.height <= barBox.y + barBox.height + 1 && sendBox.y > barBox.y + barBox.height, 'the 白板 button is in the top bar, clear of the send button: ' + JSON.stringify({ fabBox, sendBox, barBox }));
+    await page.setViewportSize({ width: 1120, height: 860 });
     await page.locator('#board-fab').click();   // (2026-12-17) the floating 白板 grows out of its round button
     const boardCard = page.locator('#board-full .wb-card:not(.is-live)', { hasText: '实验路线图拟好了' });
     await boardCard.waitFor();

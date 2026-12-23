@@ -1959,6 +1959,7 @@
     const a = morph(false);
     if (a) a.onfinish = done; else done();
   }
+  if (boardFab) window.BoardDock?.mount({ button: boardFab, beside: $('rank-open'), boxes: [$('assistant-form'), $('composer')], watch: [$('home'), $('chat')] });
   boardFab?.addEventListener('click', () => (boardFull && !boardFull.hidden ? closeBoard() : openBoard()));
   // drag the window by its bar (not by its buttons); it stays inside the window
   boardFull?.querySelector('.wb-bar')?.addEventListener('pointerdown', e => {
@@ -2016,7 +2017,7 @@
     if (!window.FloorSteps?.jump?.(request, stageMapNode || document.createElement('div'))) void openById(request);
   }
   // where the full-window 白板 opens from and pinned cards fly to: the round button, or the main area's 「铺满」
-  const boardEntry = () => { const f = $('board-fab'); if (f && !f.hidden && f.offsetParent) return f; const m = $('stage-map-full'); return m && m.isConnected && m.offsetParent ? m : null; };
+  const boardEntry = () => { const f = $('board-fab'); if (f && !f.hidden && f.getClientRects().length) return f; const m = $('stage-map-full'); return m && m.isConnected && m.offsetParent ? m : null; };
   // what the board is fed: one copy for the computer and the phone (renderer/board-feed.js)
   function boardFloors() {
     const floors = (floorsData.floors || []).filter(f => !f.virtual);

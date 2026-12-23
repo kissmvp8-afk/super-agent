@@ -222,8 +222,3 @@
   @keyframes tw-lit { from { opacity: 0; } }
   @keyframes tw-inlay { from { transform: scaleX(0); } }
 }
-
-/* where the window is not wide enough to leave a margin beside it, the round button stands above the box you type in */
-#board-fab { transition: bottom var(--motion-slow) var(--ease-spring), scale var(--motion-press) var(--ease-spring); }
-@media (max-width: 1279px) { .shell:has(#home:not([hidden])) ~ #board-fab { bottom: 112px; } }
-@media (max-width: 999px) { .shell:has(#chat:not([hidden])) ~ #board-fab { bottom: 176px; } }
