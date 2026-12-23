@@ -73,8 +73,10 @@
     }
     m.append(item('go', '从列表移除', '文件和 GitHub 仓库都留着', () => go(false)));
     document.body.append(m);
+    let r = button.getBoundingClientRect();
     function place() {
-      const r = button.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+      if (from?.isConnected) r = from.getBoundingClientRect();   // the list may have been drawn again since: `from` is the button that stands there now
+      const w = m.offsetWidth, h = m.offsetHeight;
       const x = at ? at.x : r.right - 4, y = at ? at.y : r.bottom + 4;
       const up = y + h > innerHeight - 8;
       m.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';

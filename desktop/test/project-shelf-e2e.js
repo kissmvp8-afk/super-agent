@@ -95,6 +95,8 @@ setInterval(() => {}, 1000);
     await menu.getByRole('menuitem', { name: '从列表移除' }).click();
     await expect(menu).toContainText('它还在干活');
     await expect(menu).toContainText('做一个记录喝水的小工具');
+    const near = await Promise.all([menu.boundingBox(), row(busy).boundingBox()]);
+    assert.ok(Math.abs(near[0].y - near[1].y) < 120 && near[0].x > 100, 'the question stays at its row, also after the list was drawn again: ' + JSON.stringify(near));
     await shoot('2-还在干活');
     await menu.getByRole('menuitem', { name: '先不了' }).click();
     await expect(row(busy)).toHaveCount(1);
