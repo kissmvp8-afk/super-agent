@@ -163,6 +163,7 @@ const WORK_KEEP = '<script>(' + workStorage + ')()</script>';
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
 // a project folder as the phone knows it: a short id, never the path
 const { projectId, patrolId, requestNeeds, memberReportState, districtView } = require('./attention');
+const { phoneLive } = require('./live-rooms');
 const PROJECT_ID = /^[0-9a-f]{16}$/;
 const token = bytes => crypto.randomBytes(bytes).toString('base64url');
 
@@ -1241,6 +1242,11 @@ class PhoneLink {
         const after = Number.isSafeInteger(b.after) && b.after >= 0 ? b.after : 0;
         this._checkSoon();
         return { seq: this.inbox.at(-1)?.seq || 0, messages: this.inbox.filter(m => m.seq > after).slice(-10) };
+      }
+      case 'live': {   // 安卓灵动岛 (live-rooms.js phoneLive): what each task in progress or waiting looks like now, for the Android app's Live Updates
+        if (!phone) throw new PhoneLinkError(401, '需要重新连接');
+        if (!a.listProjects) throw new PhoneLinkError(404, '不支持的操作');
+        return phoneLive(await a.listProjects({ allRooms: true }) || []);
       }
       case 'handoff': {   // the page is about to move to another of this computer's addresses (addresses(), first is best)
         if (!phone) throw new PhoneLinkError(401, '需要重新连接');

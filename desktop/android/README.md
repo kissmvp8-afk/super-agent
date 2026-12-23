@@ -18,6 +18,21 @@ QR scanner, so nobody has to find the page again or add it to the home screen by
 - **Notifications:** Web Push does not reach a WebView, so after 「有事等你时通知我」 the app asks the computer itself
   (`InboxJob`, Android's JobScheduler, about every 15 minutes with a network) what it told since last time (`POST /api/inbox`),
   and shows it; a tap opens the request. Android 13+ asks for the notification permission the first time.
+- **灵动岛 (Live Updates, 2026-12-23):** with notifications on, each task in progress or waiting on the computer shows as one
+  Android 16 Live Update (`LiveUpdates`): the promoted ongoing notification that Xiaomi HyperOS 3 draws on its Super Island,
+  OPPO / OnePlus ColorOS 16 on Fluid Cloud, vivo OriginOS 6 on its Origin Island, Honor MagicOS 10 in its capsule, Samsung
+  One UI 8.5+ in the Now Bar (one extra key, `android.ongoingActivityNoti.automation`) and stock Android as a status-bar chip.
+  Older Android shows the same as an ordinary ongoing notification with a progress bar. What each says comes from the computer
+  (`POST /api/live`, phone.js → `desktop/src/live-rooms.js`, the same picture the iPhone gets through PushWard): the stage,
+  「等你…」 in orange, the few characters for the chip (`android.shortCriticalText`: 等你, `3/8`, `75%`, a metric value or the
+  stage name; the islands of Xiaomi, OPPO and vivo read only these), and a progress bar. It asks when the app comes to the
+  front, then about every minute while something is in progress (`LiveTick`, an inexact non-waking alarm), and InboxJob
+  asks every ~15 minutes. A finished task says 已交付 for half an hour; a swiped-away one stays away until it changes
+  (`LiveDismissed`). If Android 16 says Live Updates are off for the app, one notification says where the switch is.
+  Built against API 23, so the Android 16 parts are extras set by their string keys; no foreground service (the API 23
+  manifest cannot declare the type Android 14 asks for).
+  To check on a phone: `adb shell dumpsys notification --noredact | grep -A3 com.superagent.app` should show
+  `FLAG_PROMOTED_ONGOING`; vivo and ColorOS also want "allow background activity" for the minute-by-minute look.
 
 ## Build
 
