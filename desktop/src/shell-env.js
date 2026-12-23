@@ -107,6 +107,11 @@ function mergePath(...lists) {
   return out.join(path.delimiter);
 }
 
+// The usual install folders at the end of PATH, at once: enough to find Python while the login shell is still answering.
+function addUsualFolders({ env = process.env, platform = process.platform, home = os.homedir() } = {}) {
+  env.PATH = mergePath(env.PATH, usualFolders(home, platform).join(path.delimiter));
+}
+
 // Changes `env` (process.env by default) in place: the login shell's PATH first, then the usual folders, then what the app had.
 // Also carries over CLAUDE_CONFIG_DIR / CODEX_HOME and proxy variables if set in the login shell, so Finder-launched apps match
 // the terminal's CLI and network state. Windows: nothing to do (apps get the user's PATH/env there). Returns what it did, for the log.
@@ -165,4 +170,4 @@ async function resolveProgram(command, { platform = process.platform, env = proc
   return file ? { file, shell: false, path: login.PATH } : null;
 }
 
-module.exports = { adoptLoginEnv, userShell, usualFolders, parseEnv, mergePath, readLoginEnv, executablesOnPath, resolveProgram, PROXY_VARS };
+module.exports = { adoptLoginEnv, addUsualFolders, userShell, usualFolders, parseEnv, mergePath, readLoginEnv, executablesOnPath, resolveProgram, PROXY_VARS };

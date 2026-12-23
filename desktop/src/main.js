@@ -18,7 +18,7 @@ const planningReview = require('./planning-review');
 const expertTastes = require('./expert-tastes');
 const { attachReports, nextDiff } = require('./professional-report');
 const providers = require('./providers');
-const { adoptLoginEnv, resolveProgram } = require('./shell-env');
+const { adoptLoginEnv, addUsualFolders, resolveProgram } = require('./shell-env');
 const progress = require('./progress');
 const updates = require('./updates');
 const { Backend, findPython, repositoryRoot } = require('./backend');
@@ -437,10 +437,15 @@ async function syncCliLogins({ onlyProvider = null, allowOffline = false } = {})
   return changed;
 }
 
+// What the page reads to draw itself: answered from what the app has stored, so it need not wait for the login shell (aiKnown). Every
+// other call may start a program and does wait.
+const READS = new Set(['app:state', 'ask:ready', 'requests:list', 'projects:list', 'project:switch', 'project:hub', 'project:live-progress',
+  'floors:list', 'floors:backstage', 'room:page', 'status:get', 'ideas:card', 'isle:desk', 'isle:desk-on', 'share:auto', 'app-update:status']);
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, ...args) => {
     if (!fromOurPage(event)) throw new Error('refused');
     try {
+      if (!loginRead && !READS.has(channel)) await aiKnown;
       return await fn(...args);
     } catch (error) {
       if (error && error.message !== 'refused' && !(error instanceof SecretError)) {
@@ -545,7 +550,7 @@ function appState() {
     research: settings.roles.research || null,
     personalRouting: settings.personalRouting,
     researchModelTurnedDown: Boolean(settings.roles.research?.model && planner.modelTurnedDown(settings.roles.research.provider, settings.roles.research.model)),
-    recommendation: recommendNow(),
+    recommendation: recommendNow(), checkingAI: !loginRead,
     keychain: secrets.available(), modelStore:settings.modelStore,
     usage: usage ? usage.summary() : {}, usageKinds: usage ? usage.kinds() : [],
     modelChoices: modelChoices ? modelChoices.summary(providerNames()) : [],
@@ -919,6 +924,7 @@ function pushSwarmStart(folder, req) {
   send('floors:changed', { folder, request: req });
 }
 async function runAI(id, prompt, options = {}) {
+  await aiKnown;
   id = providers.canonical(id);
   // /model /effort on this request (request-tuning.js): only the stage it was asked for, only where it can be honoured
   ({ id, options } = tunedRun(id, options));
@@ -5805,9 +5811,16 @@ function createWindow() {
 // Read once from the login shell before anything looks for a program. Tests and development keep the PATH they were started with.
 const loginEnv = app.isPackaged || process.env.SUPER_AGENT_LOGIN_ENV === '1'
   ? adoptLoginEnv().catch(() => null) : Promise.resolve(null);
+// The window does not wait for that shell (a slow one kept it away for seconds, 2026-12-23): it opens and draws the projects first.
+// Whatever starts a program waits (handle, runAI, resumeWork); until then the page says the AIs are being checked.
+let loginRead = false;
+let settingsLoaded;
+const settingsReady = new Promise(resolve => { settingsLoaded = resolve; });
+const aiKnown = app.whenReady().then(() => loginEnv).then(() => settingsReady).then(() => syncCliLogins()).catch(() => {})
+  .then(() => { loginRead = true; send('providers:broken', {}); });
 
 app.whenReady().then(async () => {
-  await loginEnv;
+  if (process.platform !== 'win32' && !loginRead) addUsualFolders();   // Python for the project list, before the login shell has answered
   harden();
   registerBrowser();
   Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -5815,10 +5828,12 @@ app.whenReady().then(async () => {
     { role: 'editMenu', label: '编辑' },
   ]));
   settings = new Settings(path.join(app.getPath('userData'), 'settings.json'));
-  await syncCliLogins().catch(() => {});
+  settingsLoaded();
   planner.rememberModelsIn(path.join(app.getPath('userData'), 'models-turned-down.json'));
   secrets = new Secrets(path.join(app.getPath('userData'), 'keys.json'), safeStorage);
-  const python = findPython();
+  let python = findPython();
+  if (!python) { await loginEnv; python = findPython(); }   // only the login shell knows where it is
+  aiKnown.then(() => { python = findPython() || python; });   // the project's own checks run with the Python its terminal has
   backend = python ? new Backend({ python, repository: bundled ? bundled.backend : repositoryRoot(),
     dataDir: path.join(app.getPath('userData'), 'data') }) : null;
   const pty = require('node-pty');
@@ -6154,10 +6169,10 @@ app.whenReady().then(async () => {
   deskIsle = require('./desk-isle').register({ handle, send, getWindow: () => window, settings, electron: { BrowserWindow, ipcMain, screen } });
   createWindow();
   budget.update();
-  resumeWork();
+  aiKnown.then(resumeWork);
   window.once('ready-to-show', () => {
     appUpdater.check({ force: false }).then(v => { if (v.hasUpdate) send('app-update:changed', v); }).catch(() => {});
-    checkCutOffUpdates().catch(() => {}).finally(() => {
+    aiKnown.then(checkCutOffUpdates).catch(() => {}).finally(() => {
       // every chosen AI is started once with --version, so work is never handed to one that cannot start
       Promise.all(settings.available.map(id => providers.detect(id, { latest: false }).catch(() => null)))
         .then(found => { noteDetected(found.filter(Boolean)); if (brokenAI.size) send('providers:broken', {}); });

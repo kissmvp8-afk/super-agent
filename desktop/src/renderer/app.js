@@ -136,13 +136,19 @@
     onDecide: decideHome,
     onLater: c => { if (district.items.some(x => x.id === c.id)) markSeen([c.id]); },
   }) : null;
+  var skyMissed = null;   // what the skyline was not told while another page was in front
   if (homeSky) {
     // 2026-12-17: the 3D district (「小区 · N 栋楼」) is no longer offered on the desktop — it drew the skyline a second time. It stays
     // mounted, hidden, because neighborhood.update is what feeds the skyline; the phone still shows it.
     $('neighborhood').hidden = true;
     homeSky.tools.append($('home-ideas'), ui.homeNudge);
     const drawCity = neighborhood.update;
-    neighborhood.update = (list, snap) => { drawCity(list, snap); homeSky.update({ projects: list, cards: snap?.cards || [] }); };
+    // away from the first page the skyline is not redrawn (it cost every page change a few frames); goHome draws what it missed
+    neighborhood.update = (list, snap) => {
+      drawCity(list, snap);
+      const args = { projects: list, cards: snap?.cards || [] };
+      if (atHome || !state.project) { skyMissed = null; homeSky.update(args); } else skyMissed = args;
+    };
   }
   // A card answered on the home deck: the same three ways as the cards in the 总管's conversation (chooseNeed).
   async function decideHome(c, i, reason) {
@@ -178,6 +184,7 @@
   const show = (el, yes) => { el.hidden = !yes; };
   // ---- the building (floors.js) and research floors (research.js) -----------------------------------------------------------
   let floorsData = { floors: [], templates: {} };
+  let floorsFolder = null, itemsFolder = null;   // whose floors and requests those are
   let selectedFloor = null;          // the floor the user picked: the requests below and the input box are about it
   const floorOf = new Map();         // request id -> its floor
   let documentOpen = null;
@@ -321,7 +328,7 @@
       const rooms = (p.brief?.floors || []).flatMap(f => (f.rooms || []).filter(r => r.live).map(r => ({ f, r })));
       const best = rooms.find(x => x.r.running) || rooms[0];
       const at = best?.f || (p.brief?.floors || []).find(f => f.name && route?.where.startsWith(f.name));
-      return { label: p.name, kind: st.kind, here: p.folder === here, rank: order[st.kind] ?? 5,
+      return { id: p.folder, label: p.name, kind: st.kind, here: p.folder === here, rank: order[st.kind] ?? 5,
         sub: [route?.where || st.words, st.kind === 'work' && projectEta(p)?.text].filter(Boolean).join(' · '),
         share: st.kind === 'done' ? 1 : route?.progress || 0, floor: at?.level ? at.level + 'F' : '', live: best?.r.live || null,
         tail: st.waits ? '等你 ' + st.waits : working > 1 ? working + ' 件' : '',
@@ -852,6 +859,9 @@
     ui.attentionButton.textContent = '待你处理 ' + items.length;
     ui.attentionButton.classList.toggle('all-seen', fresh === 0);
     ui.attentionSub.textContent = items.length + ' 项' + (fresh && fresh < items.length ? '，' + fresh + ' 项新的' : '');
+    const sig = JSON.stringify(items);
+    if (ui.attentionList._sig === sig && ui.attentionList.childElementCount) return;   // read again, nothing new: the rows stay
+    ui.attentionList._sig = sig;
     ui.attentionList.replaceChildren(...items.map(it => {
       const li = el('li');
       const b = el('button', 'attention-item ' + it.kind + (it.seen ? ' seen' : ''));
@@ -905,12 +915,16 @@
   let thinking = false;
   let founding = false;
   // While the 小区总管 works: what it is doing now (doing-line.js), told by the computer as it goes (doing.js).
-  let homeDoing = null, homeDoingLi = null;
+  let homeDoing = null, homeDoingLi = null, doingGrows = null;
   function homeDoingTurn() {
     if (!homeDoingLi || !homeDoingLi.contains(homeDoing.el)) {
       homeDoingLi = el('li', 'assistant-turn ai thinking');
       homeDoingLi.dataset.id = 'thinking';   // its own bubble: it unfolds like a reply (talk-in.js)
       homeDoingLi.append(homeDoing.el);
+      // it gains lines while it works, with nothing else redrawn: someone at the end of the talk stays at the end
+      doingGrows?.disconnect();
+      doingGrows = new ResizeObserver(followHome);
+      doingGrows.observe(homeDoingLi);
     }
     return homeDoingLi;
   }
@@ -1347,7 +1361,8 @@
   function renderNudge() {
     const ready = state.providers.some(p => p.chosen && p.ready);
     let words = '', go = null;
-    if (!ready) { words = '先连上一个 AI，我才能陪你聊 · 去连接'; go = openHelpers; }
+    if (!ready && state.checkingAI) words = '正在看你连了哪些 AI…';
+    else if (!ready) { words = '先连上一个 AI，我才能陪你聊 · 去连接'; go = openHelpers; }
     else {
       // only what needs the person: who is at work is already the skyline's lit windows and the left panel (2026-12-17)
       const waits = collectAttention();
@@ -1364,6 +1379,7 @@
 
   // The first page, from the left panel.
   function goHome() {
+    keepProject();
     atHome = true;
     current = null;
     buildingPeek = false;
@@ -1373,7 +1389,8 @@
     renderHeader();
     drawTalk();
     renderRepoStrip();
-    loadProjects();
+    if (skyMissed) { const missed = skyMissed; skyMissed = null; homeSky.update(missed); }
+    loadProjects({ after: pageTurn() });
     helperUi.input.focus({ preventScroll: true });
   }
   ui.navHome.addEventListener('click', goHome);
@@ -1416,10 +1433,49 @@
     });
   });
 
+  // A page change is one still redraw, then motion with nothing heavy in between (2026-12-23 用户：动效的流畅性): what was read
+  // meanwhile is drawn when the pages have settled.
+  let turnEnds = 0;
+  function pageTurn() {
+    const wait = window.Motion.calm() ? 0 : window.Motion.ms('slow') + window.Motion.ms('exit', .45);
+    turnEnds = performance.now() + wait;
+    return new Promise(resolve => setTimeout(resolve, wait));
+  }
+  const turning = () => Math.max(0, turnEnds - performance.now());
+
+  // What each project looked like when it was last left: shown at once on coming back, and replaced by what is read then.
+  const lastSeen = new Map();
+  const KEEP_PROJECTS = 12;
+  function keepProject() {
+    const project = state?.project;
+    if (!project || !lastItems || itemsFolder !== project.folder || floorsFolder !== project.folder || projectHub?.folder !== project.folder) return;
+    lastSeen.delete(project.folder);
+    lastSeen.set(project.folder, { project, items: lastItems, floors: floorsData, hub: projectHub, threads: backstage.folder === project.folder ? backstage.threads : [] });
+    if (lastSeen.size > KEEP_PROJECTS) lastSeen.delete(lastSeen.keys().next().value);
+  }
+  let seenNow = false, seenDrawn = null;
+  function showLastSeen(folder) {
+    const seen = lastSeen.get(folder);
+    if (!seen) return false;
+    state = { ...state, project: seen.project };
+    requestsById = new Map(seen.items.map(i => [i.id, i]));
+    stageItems = seen.items; lastItems = seen.items; itemsFolder = folder;
+    backstage.seq++;
+    backstage.folder = folder; backstage.threads = seen.threads; backstage.open = new Set();
+    backstage.sig = JSON.stringify(seen.threads.map(t => [t.id, t.lines.length, t.at]));
+    renderMain();
+    renderHeader();
+    seenNow = true;
+    try { takeFloors(folder, seen.floors, null, seen.hub); } finally { seenNow = false; }
+    renderMessages(floorItems(seen.items));
+    return true;
+  }
+
   // Go to a project (and, given one, to one of its requests).
   async function goTo(folder, request, floor = null) {
     closePages();
     ui.projectsError.textContent = '';
+    keepProject();
     try {
       if (!state.project || state.project.folder !== folder) await api.switchProject(folder);
       // the @ typed for the last project's floor does not carry over
@@ -1430,7 +1486,9 @@
       current = null;
       buildingPeek = false;
       closeOver(); room.close();
-      await refresh();
+      const shown = !request && showLastSeen(folder);
+      if (projectsCache.length) renderProjects(projectsCache.map(p => ({ ...p, current: p.folder === folder })));   // the left panel turns with the page
+      await refresh({ after: shown ? pageTurn() : null });
       const found = request && requestsById.get(request);
       if (found) await openOutline(found);
     } catch (error) { ui.projectsError.textContent = plainError(error); }
@@ -1605,16 +1663,28 @@
     });
   }
   let projectRead = 0;
-  async function loadProjects() {
+  async function loadProjects({ after = null } = {}) {
     const seq = ++projectRead;
     try {
       const result = await api.listProjects(true);
+      if (after) await after;
       if (seq !== projectRead) return;
       district = result.district;
       if (projectHub?.messages?.some(x => x.needs)) renderProjectHub();   // a card answered elsewhere folds
       renderProjects(result.projects); ui.projectsError.textContent = ''; window.WorksPage.refresh();
     }
     catch (error) { ui.projectsError.textContent = plainError(error); }
+  }
+
+  // While work goes on, every step asks for this: it reads every project, so one read at a time, the next at most a second later.
+  let projectsBusy = false, projectsAgain = false;
+  function projectsSoon() {
+    if (projectsBusy) { projectsAgain = true; return; }
+    projectsBusy = true;
+    loadProjects().finally(() => setTimeout(() => {
+      projectsBusy = false;
+      if (projectsAgain) { projectsAgain = false; projectsSoon(); }
+    }, 1000));
   }
 
   const seenMessages = new Set();   // only a message that is new rises in; redrawing the list must not replay it (no flicker)
@@ -1723,14 +1793,26 @@
 
   // The floors of the open project; with more than one floor, the requests shown are those of the picked floor.
   var roomRefreshSeq = 0;
-  async function loadFloors() {
-    const folder = state.project?.folder;
+  async function loadFloors({ hub = false } = {}) {
+    const folder = state.project?.folder, rev = liveRevision;
     const seq = roomRefreshSeq = (roomRefreshSeq || 0) + 1;
-    let result, room;
-    try { [result, room] = folder ? await Promise.all([api.listFloors(), api.roomPage?.(folder, { limit: 60 }).catch(() => null)]) : []; } catch { /* the project may have closed */ }
-    if (folder !== state.project?.folder || seq !== roomRefreshSeq) return;
+    let result, room, nextHub;
+    try {
+      [result, room, nextHub] = folder ? await Promise.all([api.listFloors(), api.roomPage?.(folder, { limit: 60 }).catch(() => null),
+        hub ? api.projectHub?.().catch(() => null) : null]) : [];
+    } catch { /* the project may have closed */ }
+    if (folder !== state.project?.folder || seq !== roomRefreshSeq) return false;
+    if (nextHub?.folder !== folder) nextHub = null;
+    if (nextHub && projectHub?.folder === folder && rev !== liveRevision) nextHub.liveProgress = projectHub.liveProgress;
+    takeFloors(folder, result, room, nextHub);
+    loadBackstage();
+    return Boolean(nextHub);
+  }
+  // the floors, and the conversation read with them, drawn as one
+  function takeFloors(folder, result, room, hub) {
+    if (hub) takeHub(folder, hub);
     if (room && projectHub?.folder === folder && (room.version || 0) >= (projectHub.room?.version || 0)) projectHub.room = room;
-    floorsData = result || { floors: [], templates: {} };
+    floorsData = result || { floors: [], templates: {} }; floorsFolder = folder || null;
     floorOf.clear();
     for (const f of floorsData.floors) for (const r of f.requests) floorOf.set(r, f);
     if (selectedFloor && !floorsData.floors.some(f => f.id === selectedFloor)) selectedFloor = null;
@@ -1740,14 +1822,17 @@
       ui.input.value = window.Room.address(ui.input.value, focused, floorsData.floors);
       ui.input.dispatchEvent(new Event('input'));
     }
-    renderFloors();
+    // filling in behind what was last seen of the project: nothing new came, so what is on screen (and moving in) stays as it is
+    const now = JSON.stringify([folder, selectedFloor, state, stageItems, floorsData, projectHub], (k, v) => (k === 'since' || k === 'changed' ? undefined : v)), same = now === seenDrawn;
+    seenDrawn = seenNow ? now : null;
+    if (same) return;
+    renderFloors();   // the conversation too
+    if (!state.project) renderProjectHub();   // no project: only takes it away
     drawFloorOffice();
     renderProfessionalSettings();
-    renderProjectHub();
     renderMentionChips();
     syncStage();
     stageView?.refresh();
-    loadBackstage();
   }
   function floorNavTone(f) {
     if (f.pendingReopen || (f.tickets || []).some(t => t.to === f.id && t.needsUser) || f.joint?.status === 'asked') return 'ask';
@@ -3104,12 +3189,16 @@
     await researchView.open({ ...item, floorName: floor.name });
   }
 
-  async function refresh() {
-    state = await api.state();
+  // after: a page change still on its way; what is read meanwhile is drawn once it has settled (pageTurn)
+  async function refresh({ after = null } = {}) {
+    const next = await api.state();
     let items = null;
-    if (state.project) {
+    if (next.project) {
       try { items = await api.listRequests(); } catch (error) { ui.error.textContent = plainError(error); }
     }
+    if (after) { await after; if (next.project?.folder !== state.project?.folder) return; }   // gone on to another project meanwhile
+    state = next;
+    let hubTaken = false;
     renderMain();
     refreshRings();
     if (state.project && items) {
@@ -3117,8 +3206,8 @@
         requestsById = new Map(items.map(i => [i.id, i]));
         stageItems = items;
         renderHeader();
-        await loadFloors();
-        lastItems = items;
+        hubTaken = await loadFloors({ hub: true });
+        lastItems = items; itemsFolder = state.project?.folder || null;
         items = floorItems(items);
         renderMessages(items);
         // how work goes, said once: only while the project has its first request (2026-12-01: the line sat there forever)
@@ -3130,8 +3219,9 @@
       }
     }
     renderHeader();
+    // the open project first: the backend answers one question at a time, and the list asks about every project
+    if (hubTaken) loadRepoStrip(); else loadProjectHub();
     loadProjects();
-    loadProjectHub();
   }
 
   // ---- ① which AI services ---------------------------------------------------------------------------------------------------
@@ -5092,6 +5182,8 @@
   api.onAiNotice((words, open) => window.Isle.say($('isle'), { text: words, tone: 'swap', keep: true, ...(open === 'quota' ? { onOpen: openCosts } : {}) }));
   api.onProvidersBroken(async () => {
     state = await api.state();
+    renderHeader();
+    if (atHome || !state.project) renderNudge();
     if (!ui.settings.hidden) { detected = await api.detectProviders(); renderHelpers(); }
   });   // the app asked at start to put a broken AI program back
 
@@ -6824,7 +6916,7 @@
           } catch (error) { ui.outlineError.textContent = plainError(error); }
         }
         await refreshHeader();
-        if (batch.reloadProjects) loadProjects();
+        if (batch.reloadProjects) projectsSoon();
       }
     } finally {
       workSyncBusy = false;
@@ -6835,8 +6927,8 @@
   // the floors are reloaded with the project in front; also under a request's page while the floating 白板 is up (it draws them)
   const floorsSoon = () => { clearTimeout(floorsTimer); floorsTimer = setTimeout(() => {
     if (!atHome && state.project && (!current || (boardFull && !boardFull.hidden))) loadFloors();
-    loadProjects();
-  }, 400); };
+    projectsSoon();
+  }, Math.max(400, turning())); };
   if (api.onFloorsChanged) api.onFloorsChanged(message => {
     scheduleLiveProgress(message?.folder);
     floorsSoon(); if (documentOpen && message?.request === documentOpen) renderDocument();
@@ -8572,17 +8664,21 @@
       const hub = await api.projectHub();
       if (folder !== state.project?.folder || hub && hub.folder !== folder) return;
       if (hub && projectHub?.folder === folder && rev !== liveRevision) hub.liveProgress = projectHub.liveProgress;
-      projectHub = hub;
-      const nextDesigns = Array.isArray(hub?.designs) ? hub.designs : [], nextIssue = hub?.designError || null;
-      const designChanged = designFolder !== folder || JSON.stringify(nextDesigns) !== JSON.stringify(designData) || nextIssue !== designIssue;
-      const hadDesign = designData.length > 0;
-      designFolder = folder; designData = nextDesigns; designIssue = nextIssue;
-      // An unrelated chat refresh must not invalidate a curve/manuscript fetch already in flight.
-      if (designChanged && (hadDesign || designData.length || designIssue || /设计|海报|标志|画册|界面/.test(state.project?.name || ''))) syncStage();
-      professionalOffer('professional-offer-chat', projectHub?.professional?.pending);
+      if (takeHub(folder, hub)) syncStage();
       renderProjectOverview();
       renderProjectHub();
     } catch { /* non-blocking */ }
+  }
+  // the conversation just read becomes the one shown; true when the main area has to look again (its designs changed)
+  function takeHub(folder, hub) {
+    projectHub = hub;
+    const nextDesigns = Array.isArray(hub?.designs) ? hub.designs : [], nextIssue = hub?.designError || null;
+    const designChanged = designFolder !== folder || JSON.stringify(nextDesigns) !== JSON.stringify(designData) || nextIssue !== designIssue;
+    const hadDesign = designData.length > 0;
+    designFolder = folder; designData = nextDesigns; designIssue = nextIssue;
+    // An unrelated chat refresh must not invalidate a curve/manuscript fetch already in flight.
+    professionalOffer('professional-offer-chat', projectHub?.professional?.pending);
+    return designChanged && Boolean(hadDesign || designData.length || designIssue || /设计|海报|标志|画册|界面/.test(state.project?.name || ''));
   }
 
   // What waits for the person is in one place, 待你处理 in the header; here only the project button's dot.

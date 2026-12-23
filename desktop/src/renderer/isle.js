@@ -20,17 +20,28 @@
     root.classList.add('morphing');
     const run = window.Motion.animate(root, [{ width: w + 'px', height: h + 'px' }, { width: W + 'px', height: H + 'px' }],
       { duration: parseFloat(css.getPropertyValue('--isle-open')) || 520, easing: css.getPropertyValue('--isle-spring').trim() || 'out' });
-    const end = () => root.classList.remove('morphing');
+    const end = () => { root.classList.remove('morphing'); root.dispatchEvent(new Event('isle-settled')); };
     if (run) run.finished.then(end, end); else end();
+  }
+
+  // where the open sheet grows from (isle.css --isle-shut): the capsule's own width, told by the browser after it has laid the page
+  // out. Reading it here made the whole page lay itself out in the middle of every redraw (2026-12-23).
+  const watched = new WeakSet();
+  function watchWidth(root) {
+    if (watched.has(root) || typeof ResizeObserver !== 'function') return;
+    watched.add(root);
+    const keep = w => { if (w && !root.hidden) root.style.setProperty('--isle-w', Math.round(w) + 'px'); };
+    new ResizeObserver(list => { if (!root.classList.contains('morphing')) keep(list.at(-1).borderBoxSize[0].inlineSize); }).observe(root, { box: 'border-box' });
+    root.addEventListener('isle-settled', () => keep(root.offsetWidth));
   }
 
   // the capsule shows when any of its parts does
   function sync(root) {
     if (!root) return;
+    watchWidth(root);
     const parts = root.querySelectorAll(':scope > .chip, :scope > .isle-live, :scope > .attention-wrap > .chip, :scope > .hands-wrap');
     const any = root.classList.contains('flaring') || root.classList.contains('has-ask') || [...parts].some(n => !n.hidden);
     root.hidden = !any;
-    if (any) root.style.setProperty('--isle-w', root.offsetWidth + 'px');   // where the open sheet grows from (isle.css --isle-shut)
     root.classList.toggle('has-wait', [...root.querySelectorAll('#attention-button')].some(n => !n.hidden));
   }
 
@@ -197,6 +208,9 @@
     const sheet = box.closest('.attention-pop');   // redrawn while it is open: the rows are already there, so they do not come in again
     box.classList.toggle('still', Boolean(sheet && !sheet.hidden && !box.hidden && box.children.length));
     box.hidden = !rows.length;
+    const sig = rows.length && rows.every(r => r.id) ? JSON.stringify(rows) : '';
+    if (sig && box._sig === sig && box.children.length) return;   // asked again, nothing new: the rows stay
+    box._sig = sig;
     box.replaceChildren(...(rows.length ? [el('div', 'isle-sec', title)] : []), ...rows.map(r => {
       const b = el('button', 'isle-row k-' + (r.stopping ? 'stopping' : r.kind || 'work') + (r.here ? ' here' : ''));
       b.type = 'button';

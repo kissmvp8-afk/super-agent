@@ -46,23 +46,28 @@ window.Settle.observe = function ({ ownSelector, skipHidden, restoreStyle }) {
   };
   const finite = a => a.effect && a.effect.getTiming().iterations !== Infinity;
   const css = a => a instanceof CSSAnimation || a instanceof CSSTransition;   // never the figures' own frame animations
-  const own = (n, a) => a.effect && a.effect.target === n;
+  // every animation under these elements, each once
+  const moving = roots => {
+    const all = new Set();
+    for (const r of new Set(roots)) if (r.nodeType === 1 && r.isConnected) for (const a of r.getAnimations({ subtree: true })) if (a.effect) all.add(a);
+    return all;
+  };
   const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const leaf = n => n.children.length === 0 && n.textContent.length <= SHORT;
-  const swap = n => {
-    n.classList.remove('changed');
-    void n.offsetWidth;                                  // restart the swap if it is still playing
-    n.classList.add('changed');
+  const swap = nodes => {
+    if (nodes.some(n => n.classList.contains('changed'))) {
+      for (const n of nodes) n.classList.remove('changed');
+      void document.body.offsetWidth;                    // restart the swaps still playing: one measuring for all of them
+    }
+    for (const n of nodes) n.classList.add('changed');
   };
   document.addEventListener('animationend', e => { if ((e.animationName === 'swap' || e.animationName === 'swap-soft')) e.target.classList.remove('changed'); });
 
   // Endless loops in step with the clock: the same breath on every redraw, and every "working" thing breathing together.
   const keepRhythm = roots => {
-    for (const r of roots) {
-      if (r.nodeType !== 1 || !r.isConnected) continue;
-      for (const a of r.getAnimations({ subtree: true })) {
-        if (a instanceof CSSAnimation && !finite(a) && a.startTime !== 0) a.startTime = 0;
-      }
+    for (const a of moving(roots)) {
+      // one that is paused stays so: giving it a start time would set it going again
+      if (a instanceof CSSAnimation && !finite(a) && a.playState !== 'paused' && a.startTime !== 0) a.startTime = 0;
     }
   };
 
@@ -109,12 +114,15 @@ window.Settle.observe = function ({ ownSelector, skipHidden, restoreStyle }) {
     }
     if (pairs.length) {
       void document.body.offsetWidth;                    // the matches now stand as the old ones did
-      for (const [n] of pairs) for (const a of n.getAnimations({ subtree: true })) if (own(n, a) && css(a) && finite(a)) a.finish();
+      // asked once per redrawn tree: asking every matched element for its own made a big redraw cost the square of its size and
+      // froze the page's transition for as long (2026-12-23)
+      const matched = new Set(pairs.map(([n]) => n));
+      for (const a of moving([...byParent.values()].flatMap(g => g.added))) if (matched.has(a.effect.target) && css(a) && finite(a)) a.finish();
       for (const [n, mine] of restore) {
         for (const [attr, value] of Object.entries(mine)) put(n, attr, value);
       }
     }
-    if (!quiet) changedText.forEach(swap);
+    if (!quiet) swap(changedText);
     keepRhythm([...byParent.values()].flatMap(g => g.added));
   };
 

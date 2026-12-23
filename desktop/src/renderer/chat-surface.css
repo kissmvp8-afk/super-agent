@@ -15,8 +15,10 @@
 /* Desktop: only home / project / floor conversations. Reports, settings and sidebars keep their own surfaces. */
 .shell > main:has(> :is(.home, .chat):not([hidden])) {
   background: var(--chat-backdrop) var(--bg);
-  --muted: var(--chat-muted);
 }
+/* on the pages themselves and always there, not on main while one of them shows: a colour everything inherits, coming and going with
+   every change of page, made the browser work out the style of the whole window again in the middle of the motion (2026-12-23) */
+.shell > main > :is(.home, .chat) { --muted: var(--chat-muted); }
 
 /* Phone: one fixed decorative plane behind content; never intercepts a tap or creates document overflow.
    The root stacking context keeps the negative layer above the body's plain background. */
