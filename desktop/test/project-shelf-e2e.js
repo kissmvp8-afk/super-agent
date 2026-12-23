@@ -91,16 +91,29 @@ setInterval(() => {}, 1000);
       window.superAgent.runPlanner(item.id, 'draft').catch(() => {});
     });
     await expect.poll(() => fs.existsSync(pids)).toBe(true);
-    await row(busy).hover(); await row(busy).locator('.project-more').click();
+    await expect(row(busy).locator('.project-busy')).toBeVisible();
+    // with a project open, the panel is a spine that opens under the pointer. The pointer is on 「首页」, not on the row (as when work
+    // starts and the row moves up to 「在做」 from under it): 「⋯」 takes the click all the same
+    const unfold = async () => {
+      await page.mouse.move(700, 600);
+      await expect(page.locator('.side-left')).not.toHaveClass(/tucked/);
+      await page.locator('#nav-home').hover({ position: { x: 20, y: 15 } });
+      await expect.poll(async () => (await row(busy).boundingBox()).x).toBeGreaterThanOrEqual(0);
+    };
+    await unfold();
+    await row(busy).locator('.project-more').click();
     await menu.getByRole('menuitem', { name: '从列表移除' }).click();
     await expect(menu).toContainText('它还在干活');
     await expect(menu).toContainText('做一个记录喝水的小工具');
+    await page.waitForTimeout(700);   // long enough for a panel that wants to fold to have folded
     const near = await Promise.all([menu.boundingBox(), row(busy).boundingBox()]);
+    assert.ok(near[1].x >= 0, 'the projects panel stays open while the pointer is in the menu');
     assert.ok(Math.abs(near[0].y - near[1].y) < 120 && near[0].x > 100, 'the question stays at its row, also after the list was drawn again: ' + JSON.stringify(near));
     await shoot('2-还在干活');
     await menu.getByRole('menuitem', { name: '先不了' }).click();
     await expect(row(busy)).toHaveCount(1);
-    await row(busy).hover(); await row(busy).locator('.project-more').click();
+    await unfold();
+    await row(busy).locator('.project-more').click();
     await menu.getByRole('menuitem', { name: '从列表移除' }).click();
     await menu.getByRole('menuitem', { name: '停下并移除' }).click();
     await expect(row(busy)).toHaveCount(0);

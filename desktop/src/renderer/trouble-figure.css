@@ -4,6 +4,7 @@
 .rs .trouble { margin-bottom: var(--sp-4); }
 .trouble-say { margin: 0; font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 400; letter-spacing: .06em; line-height: 1.5; text-align: center; }
 .trouble-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--sp-2) var(--sp-3); }
+.trouble-tip { margin: 0; color: var(--muted); font-size: var(--fs-s); line-height: 1.6; text-align: center; overflow-wrap: anywhere; }
 .trouble-plan { color: var(--muted); font-size: var(--fs-s); }
 .trouble-raw { width: 100%; font-size: var(--fs-s); }
 .trouble-raw > summary { position: absolute; top: 8px; right: 10px; padding: 2px 8px; border-radius: var(--r-s); color: var(--muted); letter-spacing: .12em; cursor: pointer; list-style: none;

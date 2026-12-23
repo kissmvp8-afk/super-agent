@@ -72,7 +72,9 @@
       no.focus({ preventScroll: true });
     }
     m.append(item('go', '从列表移除', '文件和 GitHub 仓库都留着', () => go(false)));
-    document.body.append(m);
+    // inside the panel, so that a panel which opens under the pointer (motion.css .slim) stays open while the pointer is in the menu
+    const side = button.closest('.side-left') || document.body;
+    side.append(m);
     let r = button.getBoundingClientRect();
     function place() {
       if (from?.isConnected) r = from.getBoundingClientRect();   // the list may have been drawn again since: `from` is the button that stands there now
@@ -84,6 +86,9 @@
       m.style.transformOrigin = (up ? 'bottom' : 'top') + ' left';
     }
     place();
+    side.addEventListener('transitionend', function settle(e) {   // opened while the panel was still sliding out
+      if (menu !== m) side.removeEventListener('transitionend', settle); else if (e.target === side) place();
+    });
     M()?.animate(m, [{ opacity: 0, scale: .92 }, { opacity: 1, scale: 1 }], { duration: 'base', easing: 'spring' });
     m.querySelector('button').focus({ preventScroll: true });
     m.addEventListener('keydown', e => {
