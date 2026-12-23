@@ -39,3 +39,5 @@ python3 -m unittest tests.test_step_templates
 ```
 
 项目总管与手机从 `projectBrief` 取得相同的 `liveProgress`。它由本项目的大纲快照、各层 `floorSteps`、正在执行的预审和文稿动作组成。已有工作的开始时间未知时，界面将本次观测时长标为“已观察”。[楼层步骤](../../../desktop/src/floor-steps.js) · [项目进度汇总](../../../desktop/src/project-live-progress.js)
+
+**AI 实时动作与步骤 `live` 字段**　[main.js](../../../desktop/src/main.js) 的 `runAIOnce`（`pushActivityChange` + `sawActivityStep` 防行解析覆盖结构化步骤）采集 `activity.liveAction` 并经 `projectBrief` 与 [neighborhood.js](../../../desktop/src/neighborhood.js) 传入 [floor-steps.js](../../../desktop/src/floor-steps.js) 的 `mergeActivityLive`（含 `surveyDraftLive`/`surveyReviewLive`/`researchStepLive`/`writingStepLive` 按状态推导子步与脱敏依据），为各层步骤挂 `step.live`；`floorTurn` 保存楼层回复时持久化当前 `replyRequest`（`view.steps.request`）防旧卡片被新需求覆盖；[project-live-progress.js](../../../desktop/src/project-live-progress.js) 的 `safeLiveText` 脱敏透传 `substep`/`basis`，[floor-talk.js](../../../desktop/src/floor-talk.js) 的 `floorPrompt` 写入当前子步依据与 `:::steps ... floor=<id>` 绑定提示。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。

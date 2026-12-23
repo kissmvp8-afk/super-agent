@@ -28,6 +28,33 @@
   const PILE = 4, MAX_FOLDS = 400;
   const SUB = { rowH: 38, indent: 18, mapIndent: 16 };
   const LIVE = new Set(['doing', 'wait', 'stuck']);
+  const LIVE_FACT_KEYS = new Set(['当前子步', '判断依据', '查证依据']);
+  function liveOf(st) {
+    const lv = st && st.live && typeof st.live === 'object' ? st.live : null;
+    if (!lv) return null;
+    const step = typeof lv.step === 'string' ? lv.step.trim() : '';
+    const basis = typeof lv.basis === 'string' ? lv.basis.trim() : '';
+    const action = typeof lv.action === 'string' && lv.action.trim() && lv.action.trim() !== step ? lv.action.trim() : '';
+    const who = typeof lv.who === 'string' ? lv.who.trim() : '';
+    const trail = Array.isArray(lv.trail) ? lv.trail.filter(x => x && x.label) : [];
+    if (!step && !basis && !action && !trail.length) return null;
+    return { step, basis, action, who, trail };
+  }
+  function liveSubtitle(st) {
+    if (!LIVE.has(st?.state)) return '';
+    const lv = liveOf(st);
+    const step = lv?.step || (typeof st.progressLabel === 'string' ? st.progressLabel.trim() : '');
+    return step || lv?.action || '';
+  }
+  function liveBasisOf(st) {
+    if (!LIVE.has(st?.state)) return '';
+    const lv = liveOf(st);
+    if (!lv) return '';
+    if (lv.basis) return lv.basis;
+    const step = lv.step || (typeof st.progressLabel === 'string' ? st.progressLabel.trim() : '');
+    return step && lv.action && lv.action !== step ? lv.action : '';
+  }
+  const hasSubLine = st => Boolean(st.who || liveSubtitle(st) || (LIVE.has(st?.state) && liveOf(st)?.who));
   const busyIn = n => LIVE.has(n.state) || (Array.isArray(n.children) && n.children.some(busyIn));
   // all: 放大到「细节」一档时，没手动收起的分支都打开
   const isOpen = (key, n, fold, all = false) => (fold && Object.prototype.hasOwnProperty.call(fold, key) ? fold[key] : all || busyIn(n));
@@ -88,7 +115,7 @@
         const lkey = 'f:' + f.id + '|' + (st.part || st.name);
         const tr = stepTree(st, lkey, opts);
         const fs = tr && tr.open ? [] : factsOf(st);   // an open tree takes the facts' column (the facts stay in the 详情)
-        const lines = 1 + (st.who || (st.state === 'doing' && st.progressLabel) ? 1 : 0) + (st.tag || tr ? 1 : 0);
+        const lines = 1 + (hasSubLine(st) ? 1 : 0) + (liveBasisOf(st) ? 1 : 0) + (st.tag || tr ? 1 : 0);
         const h = Math.max(MAP.rowH, lines * MAP.lineH + 16 + (tr ? 6 : 0), fs.length * MAP.factH + 6, tr ? tr.rows.length * SUB.rowH + 6 : 0) + MAP.gapLeaf;
         const ly = y + h / 2, state = STATE[st.state] ? st.state : 'todo';
         const leaf = { id: 'l:' + f.id + ':' + i, key: lkey, parent: 'f:' + f.id, kind: 'leaf', x: xL, y: ly, w: MAP.leafW, h, state, step: st, floor: f,
@@ -175,7 +202,7 @@
         if (st.lane > 0 && !steps.slice(0, i).some(z => z.lane > 0)) y += COL.bandGap;
         const lkey = 'f:' + f.id + '|' + (st.part || st.name);
         const tr = stepTree(st, lkey, opts);
-        const lines = 1 + (st.who || (st.state === 'doing' && st.progressLabel) ? 1 : 0) + (st.tag || factsOf(st).length || tr ? 1 : 0);
+        const lines = 1 + (hasSubLine(st) ? 1 : 0) + (liveBasisOf(st) ? 1 : 0) + (st.tag || factsOf(st).length || tr ? 1 : 0);
         const h = Math.max(COL.rowH, lines * COL.lineH + 14 + (tr ? 6 : 0)) + COL.gapLeaf;
         const ly = y + h / 2, ls = STATE[st.state] ? st.state : 'todo';
         const leaf = { id: 'l:' + f.id + ':' + i, key: lkey, parent: 'f:' + f.id, kind: 'leaf', x: lx, y: ly, w: lw, h, state: ls, step: st, floor: f,
@@ -237,7 +264,7 @@
   const COLS = [['done', '做完了'], ['now', '正在干活'], ['wait', '等你拍板'], ['todo', '还要做']];
   const levelOf = s => (s < 0.6 ? 'far' : s >= 1.25 ? 'near' : 'mid');
   // how tall a card or a lane comes out: its name, who and how far, the one-line summary of its split, its own setting
-  const cardH = st => 14 + 16 * (1 + (st.who || (st.state === 'doing' && st.progressLabel) ? 1 : 0) + (Array.isArray(st.tree) && st.tree.length ? 1 : 0) + (st.tag ? 1 : 0))
+  const cardH = st => 14 + 16 * (1 + (hasSubLine(st) ? 1 : 0) + (liveBasisOf(st) ? 1 : 0) + (Array.isArray(st.tree) && st.tree.length ? 1 : 0) + (st.tag ? 1 : 0))
     + (Array.isArray(st.tree) && st.tree.length ? 8 : 0) + (st.run || st.check ? 26 : 0);   // the 头像 · 模型 · 强度 row (step-flow.js)
   const colOf = st => (st.state === 'done' ? 'done' : st.state === 'doing' ? 'now' : st.state === 'wait' || st.state === 'stuck' ? 'wait' : 'todo');
   // The line under 「路蜂群在跑」: how many lanes the swarms split the work into, how many are done (「蜂群共分 6 路 · 5 路做完」).
@@ -1240,10 +1267,17 @@
           if (live || n.state === 'done') b.append(el('span', 'wb-lane' + (live ? ' live' : ''), live ? '⬢ 并行中' : '✓'));
           if (n.laneTag) b.append(el('span', 'wb-lane-no' + (live ? ' live' : ''), n.laneTag));   // 蛛网：第几路（几个蜂群时 ①② 打头），一个靛蓝小角标
         }
-        const sub = [st.run && window.StepFlow && !n.mini ? '' : st.who, st.state === 'doing' && st.progressLabel ? st.progressLabel : ''].filter(Boolean).join(' · ');
+        const isActive = LIVE.has(st.state), lv = isActive ? liveOf(st) : null;
+        const liveStep = liveSubtitle(st), liveBasis = liveBasisOf(st);
+        const whoText = st.run && window.StepFlow && !n.mini ? '' : (lv?.who || st.who);
+        const sub = [whoText, liveStep].filter(Boolean).join(' · ');
         // who runs it, with which model and how hard it thinks (step-flow.js), instead of only the AI's name
         if (st.run && window.StepFlow && !n.mini) { const r = el('span', 'wb-node-run'); r.append(...window.StepFlow.stepBadges(st, 'web|' + (n.floor?.id || '') + '|' + (st.part || st.name), { small: true })); b.append(r); }
         if (sub) b.append(el('span', 'wb-node-sub', sub));
+        if (liveBasis && !n.mini) b.append(el('span', 'wb-node-basis', liveBasis));
+        if (isActive && (liveStep || lv?.action || liveBasis)) {
+          b.title = [st.name, liveStep, lv?.action && lv.action !== liveStep ? lv.action : '', liveBasis].filter(Boolean).join('\n');
+        }
         if (n.treeKids) {   // 蛛网：拆得更细的一步，收着时一串小珠（一节一颗，最好的金色），点珠或箭头往外长出下一圈
           const row = el('span', 'wb-twig-row');
           row.append(fold(n.foldKey, n.treeOpen, n.treeKids.length));
@@ -1525,11 +1559,37 @@
             ? swarmsOf(n.floor).map((sw, k) => row('蜂群 ' + (k + 1), '「' + sw.title + '」' + (sw.current ? '（在看的这条）' : '') + '：' + (sw.team.members || []).map(m => m.name + (m.who ? '·' + m.who : '')).join('、')))
             : teamOf(n.floor).map(m => row(m.name, [m.who, m.task, m.doing].filter(Boolean).join(' · ')))), row('整条设定', st.tuning)].filter(Boolean));
       } else {
-        const st = n.step;
+        const st = n.step, lv = liveOf(st), isActive = LIVE.has(st.state);
         head.append(el('span', 'wb-detail-state ' + n.state, STATE[n.state]), el('b', null, st.name));
         const when = st.state === 'done' && st.took != null ? '用了 ' + took(st.took) : st.since ? '从 ' + new Date(st.since).toTimeString().slice(0, 5) + ' 开始' : '';
-        body.append(...[row('层', n.floor.name), row('谁在做', st.who), row('正在', st.state === 'doing' ? st.progressLabel : ''), row('时间', when),
-          ...factsOf(st).map(f => row(f.k, f.full || f.v)), row('专用设定', st.tag), n.lane ? row('蜂群', (n.floor.steps.swarmScope || '分路做') + (n.floor.steps.swarmLive && n.state === 'doing' ? '，和别的几路同时在跑'
+        const liveBox = lv ? (() => {
+          const box = el('div', 'wb-detail-live' + (st.state === 'done' ? ' is-done' : ''));
+          if (lv.step || lv.who || lv.action) {
+            const top = el('div', 'wb-detail-live-head');
+            if (lv.step) top.append(el('b', 'wb-detail-live-step', lv.step));
+            if (lv.who) top.append(el('span', 'wb-detail-live-who', lv.who));
+            if (lv.action) top.append(el('span', 'wb-detail-live-action', lv.action));
+            box.append(top);
+          }
+          if (lv.basis) box.append(el('p', 'wb-detail-live-basis', lv.basis));
+          if (lv.trail.length) {
+            const list = el('div', 'wb-detail-live-trail');
+            for (const item of lv.trail) {
+              const s = ['done', 'doing', 'todo'].includes(item.state) ? item.state : 'todo';
+              const tr = el('div', 'wb-detail-live-sub s-' + s);
+              const tb = el('div', 'wb-detail-live-sub-body');
+              tb.append(el('span', 'wb-detail-live-sub-label', item.label + (item.who ? ' · ' + item.who : '')));
+              if (item.basis) tb.append(el('span', 'wb-detail-live-sub-basis', item.basis));
+              tr.append(el('i', 'wb-detail-live-dot'), tb);
+              list.append(tr);
+            }
+            box.append(list);
+          }
+          return box;
+        })() : null;
+        const detailFacts = Array.isArray(st?.facts) ? st.facts.filter(f => f && f.v && (!liveBox || !LIVE_FACT_KEYS.has(f.k))) : [];
+        body.append(...[row('层', n.floor.name), row('谁在做', st.who), !liveBox ? row('正在', isActive ? st.progressLabel : '') : null, liveBox, row('时间', when),
+          ...detailFacts.map(f => row(f.k, f.full || f.v)), row('专用设定', st.tag), n.lane ? row('蜂群', (n.floor.steps.swarmScope || '分路做') + (n.floor.steps.swarmLive && n.state === 'doing' ? '，和别的几路同时在跑'
             : n.state === 'done' ? '，这一路做完了' : '，排队等空出的一路')) : null].filter(Boolean));
         const acts = el('div', 'wb-detail-acts');
         if (st.value && typeof onCommand === 'function') {   // 「模块2」: named in the chat box, the command picker goes on from there

@@ -1057,7 +1057,7 @@ read answer
     assert.match(runs, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
     assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[(?:medium|high|xhigh)\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 3,
       'Sonnet: module 1 (written twice, then once more for module 2\'s message)');
-    assert.equal((runs.match(/codex argv: \[exec\] (?:\[-m\] \[gpt-6.2-sol\] )?\[-c\] \[model_reasoning_effort="x?high"\] \[--skip-git-repo-check\] \[-s\] \[workspace-write\] \[-\]/g) || []).length, 2,
+    assert.equal((runs.match(/codex argv: \[exec\] (?:\[--json\] )?(?:\[-m\] \[gpt-6.2-sol\] )?\[-c\] \[model_reasoning_effort="x?high"\] \[--skip-git-repo-check\] \[-s\] \[workspace-write\] \[-\]/g) || []).length, 2,
       'the tester on module 3 is another AI than the writer (twice: the user sent it back once)');
     // Modules talked through the work ledger: module 1 told module 3 (read in its first write), module 2 asked the finished module 1
     // (which went back to its writer once and read it there).
@@ -1065,7 +1065,7 @@ read answer
     assert.match(runs, /claude inbox:1:1/);
     assert.equal((runs.match(/你是这个开发团队里的「测试员」/g) || []).length, 2, 'the new job worked on module 3 after each write');
     assert.match(runs, /你是这个开发团队里的「测试员」[\s\S]*给每条验收标准补一个自动测试。/);
-    assert.match(runs, /codex argv: \[exec\] \[-m\] \[gpt-6.2-sol\] \[-c\] \[model_reasoning_effort="xhigh"\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);   // checks think at xhigh
+    assert.match(runs, /codex argv: \[exec\] (?:\[--json\] )?\[-m\] \[gpt-6.2-sol\] \[-c\] \[model_reasoning_effort="xhigh"\] \[--skip-git-repo-check\] \[-s\] \[read-only\] \[-\]/);   // checks think at xhigh
     assert.match(runs, new RegExp('claude reuse:library,' + PUBLIC_MODULE.id + ','), 'the reused module was there to read while module 1 was written');
     assert.match(runs, /你看了以后说不行：要写明数据只存在这台电脑上/, 'the user\'s reason (on the Excel card) went to the writer');
     assert.match(runs, /这一步按用户定的角色「前端设计师」来做[\s\S]*页面要符合无障碍标准（WCAG AA），按钮文字至少 16px。/,

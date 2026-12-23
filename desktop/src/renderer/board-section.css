@@ -124,9 +124,13 @@
 .wb-map.is-tower .wb-node.done .wb-node-dot { background: var(--done-line); border-color: var(--done-line); }
 
 /* the room with someone in it: the lamp hangs from the beam and lights the floor */
-.wb-map.is-tower .r-now { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 5px; padding: 0 20px 18px; text-align: left; isolation: isolate; }
+.wb-map.is-tower .r-now { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 4px; padding: 8px 20px 14px; text-align: left; isolation: isolate; }
 .wb-map.is-tower .r-now .wb-node-name { max-width: 100%; font-size: calc(var(--fs-l) * 1.12); line-height: 1.35; letter-spacing: .03em; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.wb-map.is-tower .r-now .tw-fact { color: var(--ink-soft); font-size: var(--fs-s); -webkit-line-clamp: 1; }
+.wb-map.is-tower .r-now .tw-fact { color: var(--ink-soft); font-size: var(--fs-s); line-height: 1.4; -webkit-line-clamp: 2; }
+.wb-map.is-tower .r-now .tw-basis { max-width: 100%; font-size: var(--fs-xs); line-height: 1.4; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.wb-map.is-tower .r-now:has(.tw-basis) { gap: 3px; padding: 8px 20px 12px; }
+.wb-map.is-tower .r-now:has(.tw-basis) .wb-node-name { -webkit-line-clamp: 1; }
+.wb-map.is-tower .r-now:has(.tw-basis) .tw-fact { -webkit-line-clamp: 1; }
 .wb-map.is-tower .r-now.doing::before { content: ''; position: absolute; z-index: -1; inset: 0 3px 4px; background: radial-gradient(130% 125% at calc(100% - 49px) 20px, color-mix(in srgb, var(--lamp) 46%, transparent), color-mix(in srgb, var(--lamp) 15%, transparent) 55%, transparent 80%); }
 /* the AI at work in the room (mascots.js): under the lamp, on the beam; it lifts a little when the pointer is on its room */
 .wb-map.is-tower .tw-fig { position: absolute; right: 16px; bottom: 5px; display: block; line-height: 0; transform-origin: 50% 100%; pointer-events: none; }
@@ -194,7 +198,7 @@
 
 /* from afar: only what matters keeps its words */
 .wb[data-zoom="far"] .wb-map.is-tower .wb-node.k-floor .wb-node-name { font-size: calc(var(--fs-l) * 1.22 * var(--inv, 1)); }
-.wb[data-zoom="far"] .wb-map.is-tower :is(.wb-node-run, .tw-aside, .tw-fact, .wb-twig-row, .k-floor .sf-cost, .k-floor .wb-picks) { opacity: 0; }
+.wb[data-zoom="far"] .wb-map.is-tower :is(.wb-node-run, .tw-aside, .tw-fact, .tw-basis, .wb-twig-row, .k-floor .sf-cost, .k-floor .wb-picks) { opacity: 0; }
 
 @media (prefers-reduced-motion: no-preference) {
   .wb-map.is-tower .wb-node { transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease), opacity var(--motion-slow) var(--ease); }

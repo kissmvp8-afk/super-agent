@@ -277,8 +277,10 @@
     drawNotify();
     if (decideOpen) drawDecide();
     drawBoardPager();
-    if (tab === 'board') loadBoard();
+    if (tab === 'board' || document.querySelector('#chat .an-b-steps')) loadBoard();
+    refreshChatBoards();
     if (tab === 'works' && !works.opened) works.load();
+    window.AnswerView?.refresh();
   }
 
   // ---- 聊天: the 小区总管 ----------------------------------------------------------------------------------------------------
@@ -410,12 +412,68 @@
     if (fresh && !calm() && !grown) bubbleIn(turn);
     return turn;
   }
+  function messageProjectId(m) {
+    return m?.forwarded?.project || (m?.from && projects.find(p => p.name === m.from)?.id) || null;
+  }
+  function mobileFloorSteps(ref, m) {
+    const hasRef = Boolean(ref && (ref.floor || ref.request));
+    const projectId = messageProjectId(m);
+    const targetFloor = ref?.floor || (!hasRef ? m?.forwarded?.floor || null : null);
+    const targetReq = ref?.request || null;
+    if (!targetFloor && !targetReq) return null;
+    let pools = [];
+    if (projectId) {
+      if (boardData[projectId]?.floors) pools = [boardData[projectId].floors];
+    } else if (targetReq) {
+      pools = Object.values(boardData || {}).map(d => d?.floors).filter(Boolean);
+    } else {
+      const cur = boardProject();
+      if (cur && boardData[cur.id]?.floors) pools = [boardData[cur.id].floors];
+    }
+    for (const floors of pools) {
+      let fl = null;
+      if (targetFloor) fl = floors.find(x => x && x.id === targetFloor) || null;
+      if (!fl && targetReq) fl = floors.find(x => x?.steps?.request === targetReq) || null;
+      if (!fl || !fl.steps || !Array.isArray(fl.steps.steps) || !fl.steps.steps.length) continue;
+      if (targetReq && fl.steps.request && fl.steps.request !== targetReq) continue;
+      return fl.steps;
+    }
+    return null;
+  }
+  async function loadBoardFor(pid) {
+    if (!pid) return;
+    try {
+      const data = await api('board', { project: pid });
+      const sig = JSON.stringify(data), was = JSON.stringify(boardData[pid] || null);
+      boardData = { ...boardData, [pid]: data };
+      store.set('boardData', Object.fromEntries(Object.entries(boardData).slice(-8)));
+      if (sig !== was) {
+        if (tab === 'board' && boardProject()?.id === pid) drawBoard();
+        window.AnswerView?.refresh();
+      }
+    } catch { /* non-blocking background refresh for chat cards */ }
+  }
+  function refreshChatBoards() {
+    if (!document.querySelector('#chat .an-b-steps')) return;
+    const cur = boardProject()?.id || null;
+    const ids = new Set();
+    for (const m of chat) {
+      if (!m || m.role === 'me') continue;
+      if (!/:::\s*steps\b/.test(String(m.body || m.text || ''))) continue;
+      const pid = messageProjectId(m);
+      if (pid && pid !== cur) ids.add(pid);
+    }
+    for (const pid of [...ids].slice(-3)) loadBoardFor(pid);
+  }
   // 边写边长的回答（answer-view.js，和电脑同一份）：写的时候长在灰卡片里，写完就地变成这条回答；旧的回答一次画好
   function answerIn(m, fresh) {
     const V = window.AnswerView, key = 'chat:' + m.id, source = m.body || m.text;
-    const ctx = V.talk(m, { grew: followChat, said: () => chat.slice(chat.indexOf(m) + 1).filter(x => x.role === 'me').map(x => x.text),
-      say: text => askAssistant(text, m.from && m.forwarded ? m.forwarded.project : null, true),
-      draft: text => { ask.value = text; grow(); ask.focus(); } });
+    const ctx = {
+      ...V.talk(m, { grew: followChat, said: () => chat.slice(chat.indexOf(m) + 1).filter(x => x.role === 'me').map(x => x.text),
+        say: text => askAssistant(text, m.from && m.forwarded ? m.forwarded.project : null, true),
+        draft: text => { ask.value = text; grow(); ask.focus(); } }),
+      floorSteps: ref => mobileFloorSteps(ref, m),
+    };
     if (fresh && V.get('chat:drafting') && m === chat.at(-1)) V.rename('chat:drafting', key);
     if (fresh && !V.get(key)) V.open(key, ctx).write(source, true); else V.show(key, source, ctx);
     return V.slot(key);
@@ -552,6 +610,7 @@
     doingEnd();
     saveChat();
     drawChat();
+    if (document.querySelector('#chat .an-b-steps')) refreshChatBoards();
   }
   // a tap on the report: a project or a floor opens its 白板 (the floor's step tree); a thing that waits for you opens its card
   function openFromReport({ project, floor = null, request = null }) {
@@ -817,7 +876,10 @@
       const sig = JSON.stringify(data), was = JSON.stringify(boardData[p.id] || null);
       boardData = { ...boardData, [p.id]: data };
       store.set('boardData', Object.fromEntries(Object.entries(boardData).slice(-8)));
-      if (sig !== was && tab === 'board' && boardProject() === p) drawBoard();
+      if (sig !== was) {
+        if (tab === 'board' && boardProject() === p) drawBoard();
+        window.AnswerView?.refresh();
+      }
     } catch (error) {
       if (!(error instanceof Away) && seq === boardSeq) toast(error.message);
     }

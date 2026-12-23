@@ -932,6 +932,40 @@ function pushSwarmStart(folder, req) {
   if (swarmStartPushAt.size > 200) swarmStartPushAt.delete(swarmStartPushAt.keys().next().value);
   send('floors:changed', { folder, request: req });
 }
+const activityPushState = new Map();
+const ACTIVITY_PUSH_MS = 700;
+function pushActivityChange(folder, req, immediate = false) {
+  if (!folder || !req) return;
+  const key = folder + ':' + req;
+  let st = activityPushState.get(key);
+  const now = Date.now();
+  if (immediate) {
+    if (st?.timer) clearTimeout(st.timer);
+    activityPushState.delete(key);
+    send('floors:changed', { folder, request: req });
+    return;
+  }
+  const wait = st ? Math.max(0, st.at + ACTIVITY_PUSH_MS - now) : 0;
+  if (!wait) {
+    if (st?.timer) clearTimeout(st.timer);
+    st = { at: now, timer: null };
+    activityPushState.set(key, st);
+    if (activityPushState.size > 200) {
+      const oldestKey = activityPushState.keys().next().value;
+      const oldest = activityPushState.get(oldestKey);
+      if (oldest?.timer) clearTimeout(oldest.timer);
+      activityPushState.delete(oldestKey);
+    }
+    send('floors:changed', { folder, request: req });
+  } else if (!st.timer) {
+    st.timer = setTimeout(() => {
+      const cur = activityPushState.get(key);
+      if (cur) { cur.timer = null; cur.at = Date.now(); }
+      send('floors:changed', { folder, request: req });
+    }, wait);
+    st.timer.unref?.();
+  }
+}
 async function runAI(id, prompt, options = {}) {
   await aiKnown;
   id = providers.canonical(id);
@@ -991,7 +1025,7 @@ async function runAIOnce(id, prompt, options = {}) {
     const refs = options.stageRefs, run = options;
     options = { ...options, stageRefs: dir => ((typeof refs === 'function' && refs(dir)) || '') + libraryTexts.stageRun(dir, run) };
   }
-  const activity = options.activity && { ...options.activity, provider: id, lastActivity: null };
+  const activity = options.activity && { ...options.activity, provider: id, lastActivity: null, liveAction: null, updatedAt: null };
   const request = options.request || options.activity?.request || null;   // the request this run belongs to (/swarm refresh)
   // a branch of a forked research round (research-fork.js childId: <request>-r<n>c<i>) counts for its main line's /swarm
   const rootReq = options.rootRequest
@@ -1010,16 +1044,55 @@ async function runAIOnce(id, prompt, options = {}) {
   options = { ...options, effortRecord: planner.effortOf(id, options.model ?? null, options.effort ?? null) };
   if (activity) { activity.model = options.model ?? null; activity.effort = options.effortRecord?.sent ?? null; }   // the office seats say which model works there
   const told = { ...options, onModelFallback: info => { if (activity) activity.model = null; tellModelFallback(info); options.onModelFallback?.(info); } };
+  let activityBuf = '';
+  let sawActivityStep = false;
+  const setActivityAction = action => {
+    if (!activity || !action) return;
+    const clean = String(action).replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!clean || clean === activity.liveAction) return;
+    activity.liveAction = clean;
+    activity.updatedAt = Date.now();
+    if (activity.folder && activity.request) pushActivityChange(activity.folder, activity.request);
+  };
   let monitored = activity ? { ...told,
     onStart: () => {
-      activity.startedAt = activity.lastActivity = Date.now();
+      activity.startedAt = activity.lastActivity = activity.updatedAt = Date.now();
       activeOfficeSteps.add(activity);
       if (activity.request) send('board:changed', { folder: activity.folder });
       if (['mock-review', 'paper-review'].includes(activity.step)) send('floors:changed', { folder: activity.folder, request: activity.request });
       else if (isSwarmReq) pushSwarmStart(swFolder, rootReq);
+      else if (activity.folder && activity.request) pushActivityChange(activity.folder, activity.request);
       options.onStart?.();
     },
-    onProgress: chunk => { activity.lastActivity = Date.now(); options.onProgress?.(chunk); },
+    onStep: event => {
+      activity.lastActivity = Date.now();
+      sawActivityStep = true;
+      activityBuf = '';
+      if (event?.kind === 'tool') {
+        const label = doing.fromTool(event.name, event.input);
+        if (label) setActivityAction(label);
+      } else if (event?.kind === 'think' || event?.kind === 'text') {
+        setActivityAction('思考与整理判断中');
+      }
+      options.onStep?.(event);
+    },
+    onProgress: chunk => {
+      activity.lastActivity = Date.now();
+      if (id !== 'claude' && !sawActivityStep) {
+        activityBuf += String(chunk || '');
+        const lines = activityBuf.split('\n');
+        activityBuf = lines.pop().slice(-400);
+        for (const l of lines) {
+          const w = doing.fromLine(l);
+          if (w) setActivityAction(w);
+        }
+        if (lines.length === 0 && activityBuf.length <= 240) {
+          const w = doing.fromLine(activityBuf);
+          if (w) setActivityAction(w);
+        }
+      }
+      options.onProgress?.(chunk);
+    },
   } : isSwarmReq ? { ...told,
     onStart: () => {
       pushSwarmStart(swFolder, rootReq);
@@ -1083,7 +1156,10 @@ async function runAIOnce(id, prompt, options = {}) {
     if (activity) activeOfficeSteps.delete(activity);
     requestRuns.delete(inHand);
     if (entry) send('board:changed', { folder: swFolder });
-    if (['mock-review', 'paper-review'].includes(activity?.step) || isSwarmReq) {
+    if (activity?.folder && activity?.request) {
+      pushActivityChange(activity.folder, activity.request, true);
+      if (isSwarmReq && rootReq && rootReq !== activity.request) send('floors:changed', { folder: swFolder, request: rootReq });
+    } else if (['mock-review', 'paper-review'].includes(activity?.step) || isSwarmReq) {
       send('floors:changed', { folder: swFolder, request: (isSwarmReq ? rootReq : request) || activity?.request });
     }
     if (metering) {
@@ -3460,7 +3536,7 @@ function registerActions() {
 
   // Every request of a project folder, finished or not, with what the projects list shows of it.
   function projectBrief(folder, items, unavailable = false, office = false, enrich = true, board = null) {
-    const live = office ? [...activeOfficeSteps, ...(board ? building.documentActivity : [])].filter(s => s.folder === folder) : [];
+    const live = [...activeOfficeSteps, ...(office && board ? building.documentActivity : [])].filter(s => s.folder === folder);
     const maxParallel = projectStore ? projectStore.get(folder).pacing.maxParallel : null;
     const heldIds = throttledProviders();
     const throttledInfo = heldIds.map(id => {
@@ -3477,6 +3553,7 @@ function registerActions() {
     const totalActiveInProject = [...activeByReq.values()].reduce((sum, n) => sum + n, 0);
     const views = items.map(item => {
       const steps = worker.current(item.id)?.steps || [];
+      const roomActivity = [...steps, ...live.filter(s => s.request === item.id)];
       const sw = swarmFor(item.id);
       const swUsage = sw ? swarmUsageOf(item.id) : null;
       const otherActive = Math.max(0, totalActiveInProject - (activeByReq.get(item.id) || 0));
@@ -3515,8 +3592,8 @@ function registerActions() {
           ...(s.spread ? { spread: true } : {}),
         })) } : {}),
         ...(tuningOf(item.id) ? { tuning: requestTuning.label(tuningOf(item.id)) } : {}),   // /model /effort /plan: 「写代码 · high」
-        ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0,
-          activity: [...steps, ...live.filter(s => s.request === item.id)] } : {}),
+        ...(office ? { office: item.office, hasFailedModule: item.attention?.failed > 0, activity: roomActivity }
+          : roomActivity.length ? { activity: roomActivity } : {}),
       };
     });
     const floors=building.floors.list(folder,views.map(v=>v.id));
@@ -4828,12 +4905,15 @@ function registerActions() {
       coordRunning.add(project.folder);
       send('coordinator:changed', { folder: project.folder, busy: true });
       try {
+        let floors = [];
+        try { floors = projectBrief(project.folder, requests, false, false, false)?.floors || []; } catch { floors = []; }
         const rollingContext = projectStore.buildRollingContext(project.folder, {
           query: cleanText,
           overview,
           rules: teamRules(),
           projectFiles: listProjectFilesShallow(project.folder),
           gotchas: memory.matchGotchas(project.folder, cleanText, { limit: 4 }),
+          floors,
         });
         const expert = guideExperts.guidance(building.experts,guideExperts.PROJECT,building.experts.projectLabel(project.folder));
         const shared = guideExperts.guidance(building.experts,guideExperts.DISTRICT,null,true).tastes;
@@ -5055,7 +5135,8 @@ function registerActions() {
       request = target.id;
       reply = reply || '已补进「' + coordinator.quoteTitle(target.text) + '」。';
     }
-    const floorReply = building.floors.say(folder, f.id, { role: 'floor', ...spoken('', { reply, known: decision?.known }), who, request });
+    const replyRequest = request || view?.steps?.request || null;
+    const floorReply = building.floors.say(folder, f.id, { role: 'floor', ...spoken('', { reply, known: decision?.known }), who, request: replyRequest });
     changed();
     return { created, reply: null, floorReply, state: appState() };
   }
