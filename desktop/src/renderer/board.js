@@ -1447,7 +1447,7 @@
       back.type = 'button';
       back.title = '回到白板';
       back.setAttribute('aria-label', '回到白板');
-      back.append(icon('x', '×'));
+      back.append(window.Icon ? window.Icon('x') : '×');   // not icon(): inside mount that name draws a path
       back.addEventListener('click', closeFlow);
       const seg = segmented(list);
       head.append(seg, back);
