@@ -60,6 +60,8 @@ function cardFor(it, raw) {
     return make(v.question, v.options.map((o, i) => opt(o.label, o.consequence, { do: 'answer', card: v.number, choice: i, why: i > 0 })),
       v.recommended, (v.going ? '已经按推荐「' + v.options[v.recommended].label + '」先往下做了，还没放进项目，随时能改。' : '') + v.why);
   };
+  // 出错：一张图、一个按钮（trouble-figure.js）；登录、安装这类要在电脑上做的，页面照 trouble.kind 带过去
+  if (it.trouble) return { ...make(it.trouble.head, [opt(it.trouble.go, '', { do: 'fix' }), opt('去看看', '', OPEN)], 0, ''), trouble: it.trouble };
   switch (it.kind) {
     case 'decision': {
       const c = (raw?.decisions || []).find(x => x.number === it.card);
@@ -215,10 +217,10 @@ function mentionsPending(reply) {
 }
 
 // 存进对话前再过一遍：只留认得的字段、限长（project-store.js 存的是这份）。
-const ACTS = new Set(['open', 'answer', 'board', 'choose']);
+const ACTS = new Set(['open', 'answer', 'board', 'choose', 'fix']);
 function cleanAct(a) {
   if (!a || !ACTS.has(a.do)) return null;
-  if (a.do === 'open') return { do: 'open' };
+  if (a.do === 'open' || a.do === 'fix') return { do: a.do };
   if (a.do === 'answer') return Number.isSafeInteger(a.card) && a.card > 0 && Number.isInteger(a.choice) && a.choice >= 0 && a.choice <= 3
     ? { do: 'answer', card: a.card, choice: a.choice, why: a.why === true } : null;
   const v = a.value;
@@ -228,6 +230,10 @@ function cleanAct(a) {
   if (v && typeof v === 'object' && typeof v.approve === 'boolean') return { do: 'board', value: { approve: v.approve } };
   return null;
 }
+const text = (v, n) => (typeof v === 'string' && v ? words(v, n) : null);
+const cleanTrouble = t => ({ cause: text(t.cause, 20) || 'other', kind: text(t.kind, 20) || 'retry', head: text(t.head, 80) || '', go: text(t.go, 40) || '再试一次', note: text(t.note, 40) || '',
+  who: text(t.who, 40), whoName: text(t.whoName, 40), other: text(t.other, 40), machine: text(t.machine, 40), rounds: Number.isInteger(t.rounds) ? t.rounds : null,
+  type: text(t.type, 20), request: text(t.request, 120), module: Number.isInteger(t.module) ? t.module : null, remote: t.remote === true });
 function cleanCards(list) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, MAX_CARDS).map(c => {
@@ -240,11 +246,11 @@ function cleanCards(list) {
     return { id: c.id, kind: words(c.kind, 32), request: typeof c.request === 'string' ? words(c.request, 80) : null,
       module: Number.isInteger(c.module) ? c.module : null, where: words(c.where, 80), question: words(c.question, 300), options,
       recommended: Number.isInteger(c.recommended) && c.recommended >= 0 && c.recommended < options.length ? c.recommended : null,
-      why: words(c.why, 300), ...(c.detail ? { detail: words(c.detail, 3000) } : {}) };
+      why: words(c.why, 300), ...(c.trouble ? { trouble: cleanTrouble(c.trouble) } : {}), ...(c.detail ? { detail: words(c.detail, 3000) } : {}) };
   }).filter(Boolean);
 }
 
 // 问的是某一层（「研究层在等我决定什么」）：只留这一层的；没点名哪一层（scope 为空）就是整个项目。
 const onFloor = (items, scope) => (items || []).filter(i => !scope || i.floor === scope.id);
 
-module.exports = { MAX_CARDS, MAX_HOME, isPendingAsk, onFloor, cardFor, cardsFor, homeCards, replyFor, mentionsPending, cleanCards };
+module.exports = { cleanTrouble, MAX_CARDS, MAX_HOME, isPendingAsk, onFloor, cardFor, cardsFor, homeCards, replyFor, mentionsPending, cleanCards };

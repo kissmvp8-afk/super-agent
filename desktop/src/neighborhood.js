@@ -20,19 +20,21 @@ const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看', collect: '等你录入这一轮的实测数据',
 };
-function researchRoom(item, state, running) {
+function researchRoom(item, state, running, mending = null) {
   const round = state && state.rounds.at(-1);
   const kind = state && state.ask && state.ask.kind;
   const done = state?.status === 'done';
   const decisions = [...pivotNeeds(state?.pivot),...(!state?.confirmed?splitNeeds(state?.roadmap?.review):[])];
-  const need = decisions[0] || (Object.hasOwn(RESEARCH_NEEDS, kind) ? { kind, words: RESEARCH_NEEDS[kind], round: round?.n ?? null, ...(kind === 'choose' && forkOf(state) ? { fork: forkOf(state) } : {}) } : null);
-  const words = need?.words || (done ? '实验已结束' : state?.status === 'stopped' ? '实验已暂停' : round ? (round.n ? '第 ' + round.n + ' 轮' : '基线') + ' · ' + (STEP_WORDS[round.step] || '准备下一步')
+  const need = decisions[0] || (kind === 'stuck' && mending ? null : Object.hasOwn(RESEARCH_NEEDS, kind) ? { kind, words: RESEARCH_NEEDS[kind], round: round?.n ?? null, ...(kind === 'choose' && forkOf(state) ? { fork: forkOf(state) } : {}) } : null);
+  const words = need?.words || (kind === 'stuck' && mending ? mending : done ? '实验已结束' : state?.status === 'stopped' ? '实验已暂停' : round ? (round.n ? '第 ' + round.n + ' 轮' : '基线') + ' · ' + (STEP_WORDS[round.step] || '准备下一步')
     : running ? '在准备实验路线图' : '等待开始实验');
   return { id: item.id, text: item.text.slice(0, 120), words, need, ...(decisions.length > 1 ? { needs: decisions } : {}), running, done };
 }
 
-function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null }) {
+function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null, troubleOf = () => null }) {
   const byId = new Map(views.map(v => [v.id, v]));
+  // being mended by the app itself (trouble-desk.js): nothing waits for the person yet, only a few words of what is going on
+  const mending = (id, module = null) => { const t = troubleOf(id, module); return t?.quiet ? t.head + '，我在自己再试' : null; };
   let lastActivity = at;
   const timing = [];   // when each request started and finished, for 预计交付 (renderer/delivery-eta.js)
   const levels = floors.map(f => {
@@ -59,7 +61,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         lastActivity = Math.max(lastActivity, state?.updatedAt || 0);
         const isRunning = researchRunning(id);
         raw.push({ id, text: v.text, research: state, running: isRunning });
-        const room = researchRoom(v, state, isRunning);
+        const room = researchRoom(v, state, isRunning, mending(id));
         const phase = phaseOf({ template: 'research', research: state });
         if (phase) room.phase = phase;   // 灵动岛推到手机的那几段 (live-phase.js, pushward.js)
         // a roadmap that fixed how many rounds to compare says how far along it is
@@ -101,16 +103,17 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
           kind: 'paper-left',
           words: '论文又审了 ' + (d.paper.mockLeft.round - 1) + ' 次，还有 ' + d.paper.mockLeft.comments.length + ' 条严重意见，再改一轮还是就这样',
           text: d.paper.mockLeft.comments.map(c => c.comment).join('；').slice(0, 400),
-        } : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
+        } : d?.status === 'waiting' && !mending(id) ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
         const summary = done ? clause(plain(lessonText(d.handoff)), 240) : '';   // links out first, then cut at a sentence end
         timing.push({ level: f.level, template: f.template, startedAt: d?.createdAt, doneAt: d?.doneAt, done, running: working, need: Boolean(need) });
-        return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
+        return office({ id, text: v.text.slice(0, 120), words: need?.words || (d?.status === 'waiting' && mending(id)) || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
           need, running: working, done, summary, ...((ph => (ph ? { phase: ph } : {}))(phaseOf({ template: f.template, document: d }))) }, v, d);
       }
       lastActivity = Math.max(lastActivity, v.at || 0);
       raw.push({ id, text: v.text, view: v, running: running(id) });
       timing.push({ level: f.level, template: f.template || 'build', startedAt: v.startedAt, doneAt: v.finishedAt, done: v.stage === 'applied' || v.stage === 'finished' || v.stage === 'merge',
         running: running(id), need: Boolean(v.need), progress: v.total ? v.done / v.total : null });
+      if (v.need?.kind === 'failed' && mending(id, v.need.module ?? null)) Object.assign(v, { need: null, words: mending(id, v.need.module ?? null) });
       return office({ id, text: v.text.slice(0, 120), words: v.words, need: v.need, running: running(id), done: v.stage === 'applied',
         ...((ph => (ph ? { phase: ph } : {}))(phaseOf({ template: f.template, view: v }))) }, v);
     });
@@ -138,7 +141,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       room.collaboration = board(f, raw[i], byId.get(room.id), track, now, { maxParallel, machineOf, throttled, adjustments });
     });
     const steps = f.state === 'shell' ? null : floorSteps({ template: f.template, routine: f.routine, rooms: raw,
-      maxParallel, machineOf, throttled, adjustments, ...(track ? { key: track + '\n' + f.id, now } : {}) });
+      maxParallel, machineOf, throttled, adjustments, troubleOf, ...(track ? { key: track + '\n' + f.id, now } : {}) });
     let floorSwarm = steps?.swarmView ? { ...steps.swarmView, request: steps.request } : null;
     if (!floorSwarm && f.state !== 'shell') {
       const swRoom = raw.find(r => r.swarm && r.running) || raw.find(r => r.swarm && !r.done) || raw.find(r => r.swarm);

@@ -45,6 +45,7 @@ const PAGE_FILES = new Map([
   '../renderer/motion.js',   // the shared motion times and curves for scripts (Web Animations), read from the page's tokens
   '../renderer/chat-surface.css',   // shared, static conversation backdrop; theme/accessibility settings come from each page
   '../renderer/talk-break.js', '../renderer/talk-break.css',   // the wavy line with the time between conversations
+  '../renderer/trouble-figure.js', '../renderer/trouble-figure.css',   // 出错的「断线」图
   '../renderer/report-blocks.js', '../renderer/report-blocks.css', '../renderer/quota-river.js', '../renderer/quota-river.css',   // 图文汇报：小区总管的数字画成图（district-blocks.js 算的）
   '../renderer/work-steps.js', '../renderer/work-steps.css',   // 总管的工作步骤：做完一步打勾留一行，答完收成「用了 N 步」
   '../renderer/share-card.js', '../renderer/share-card.css',   // 分享到愚公的卡片：逐件的清单
@@ -1459,6 +1460,15 @@ class PhoneLink {
           await a.answerResearch(folder, id, b.version, b.option === 'pay' ? 'pay' : b.option === 'end' ? 'end' : b.option === 'retry' ? { retry: note } : b.option === 'own' ? { own: note } : index('option'));
         }
         return a.researchRoom(folder, id);
+      }
+      case 'trouble-fix': {   // 出错图上的那一个按钮（trouble-actions.js）；要登录、安装的在电脑上做
+        if (!this.allowStart) throw new PhoneLinkError(403, '请在电脑上重试');
+        const id = request(), module = b.module === undefined || b.module === null ? null : index('module');
+        const folder = await folderOf() || (await a.appState()).project?.folder;
+        if (!folder || !a.troubleFix) throw new PhoneLinkError(404, '找不到这个项目');
+        const done = await a.troubleFix(folder, id, module);
+        this.notify('work', id);
+        return done;
       }
       case 'paper-left':
       case 'field-verdict': {

@@ -85,7 +85,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -1643,8 +1643,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     },
     changed: s => {
       member?.track(s);
+      const mending = trouble?.document(s);   // trying again by itself (trouble-actions.js): nobody is told yet
       send('floors:changed', { folder: s.folder, request: s.request });
-      if (s.status === 'waiting' && !s.waitingForTicket && s.deep?.status !== 'waiting') notify(s.folder, '楼层需要你看一下', s.error); },
+      if (s.status === 'waiting' && !mending && !s.waitingForTicket && s.deep?.status !== 'waiting') notify(s.folder, '楼层需要你看一下', s.error); },
   });
   member = new (require('./gemini-member-surveys').GeminiMemberSurveys)({
     dir: dataDir, documents, floors,
@@ -1686,10 +1687,11 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     discard: dir => Workspace.discard(dir),
     machines, machineStore, budget,
     onEvent: (kind, payload) => {
+      const mending = kind !== 'research:output' && trouble?.research(research.peek(payload.request));   // trying again by itself (trouble-actions.js)
       if (kind === 'research:output') send('research:output', payload);
       else { send('research:changed', payload); reportRound(payload.request); }
       board(payload.request);
-      if (kind === 'research:ask' && payload.ask?.kind !== 'transfer') {
+      if (kind === 'research:ask' && !mending && payload.ask?.kind !== 'transfer') {
         const state = research.get(payload.request);
         const next = payload.ask?.kind === 'pivot' && require('./attention').pivotNeeds(state?.pivot)[0];
         notify(state && state.folder, '研究层等你', next?.text || payload.ask?.words);

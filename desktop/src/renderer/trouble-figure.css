@@ -1,0 +1,68 @@
+/* 出错的「断线」图（trouble-figure.js，2026-12-23）：一张图、一句话、一个按钮。电脑和手机共用；颜色只取 tokens.css。 */
+.trouble { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: var(--sp-5) var(--sp-5) 20px;
+  color: var(--text); background: var(--panel); border: 1px solid color-mix(in srgb, var(--gold) 55%, var(--line)); border-radius: var(--r-m); }
+.rs .trouble { margin-bottom: var(--sp-4); }
+.trouble-say { margin: 0; font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 400; letter-spacing: .06em; line-height: 1.5; text-align: center; }
+.trouble-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--sp-2) var(--sp-3); }
+.trouble-plan { color: var(--muted); font-size: var(--fs-s); }
+.trouble-raw { width: 100%; font-size: var(--fs-s); }
+.trouble-raw > summary { position: absolute; top: 8px; right: 10px; padding: 2px 8px; border-radius: var(--r-s); color: var(--muted); letter-spacing: .12em; cursor: pointer; list-style: none;
+  transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
+.trouble-raw > summary::-webkit-details-marker, .trouble-raw > summary::after, .trouble .trouble-raw > summary::before { display: none; content: none; }
+.trouble-raw > summary:hover { color: var(--text); background: var(--soft); }
+.trouble-raw[open] { display: grid; gap: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+.trouble-raw-text { color: var(--muted); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.trouble.is-small { padding: 0; border: 0; background: none; gap: var(--sp-2); }
+.trouble.is-small > .trouble-raw > summary { top: -34px; right: -6px; }
+
+.tf { display: block; width: 100%; max-width: 460px; height: auto; overflow: visible; }
+.is-small .tf { max-width: 340px; }
+.tf-line { fill: none; stroke: var(--gold); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.tf-off { opacity: .34; }
+.tf-dash { stroke-dasharray: 4 6; }
+.tf-i { fill: var(--panel); stroke: var(--text); stroke-width: 1.9; stroke-linejoin: round; stroke-linecap: round; }
+.tf-n { fill: none; stroke: var(--text); stroke-width: 1.9; stroke-linejoin: round; stroke-linecap: round; }
+.tf-bad, .tf-badline { stroke: var(--danger); }
+.tf-thick { stroke-width: 2.6; }
+.tf-halo { fill: var(--danger); opacity: .1; }
+.tf-over, .tf-bead { fill: var(--danger); }
+.tf-soft { opacity: .8; }
+.tf-bar { fill: var(--gold); }
+.tf-track { fill: none; stroke: var(--line); stroke-width: 7; }
+.tf-empty { fill: none; stroke: var(--danger); stroke-width: 7; stroke-linecap: round; }
+.tf-lamp { fill: var(--off); transition: fill var(--motion-base) var(--ease); }
+.tf-label { fill: var(--muted); font: var(--fs-s) var(--font-sans); text-anchor: middle; }
+.tf-far { opacity: .42; transition: opacity var(--motion-slow) var(--ease); }
+.tf[data-cause="login"] .tf-far, .tf[data-cause="github"] .tf-far, .tf[data-cause="deps"] .tf-far, .tf[data-cause="model"] .tf-far { opacity: 1; }
+.tf-cut { transition: opacity var(--motion-base) var(--ease); }
+.tf-gap { stroke-dasharray: 100; stroke-dashoffset: 100; opacity: 0; }
+.tf-pulse { fill: var(--gold); opacity: 0; }
+
+/* the phone gives every svg a stroke of its own */
+.tf-label, .tf-halo, .tf-over, .tf-bar, .tf-bead, .tf-lamp, .tf-pulse { stroke: none; }
+.dcard > .trouble { padding: 0 12px 14px; }
+
+/* 正在试：一颗光点一趟趟走到断口 */
+.is-trying .tf-pulse { animation: tf-try var(--motion-tide) var(--ease) infinite; }
+.is-trying .tf-pulse.is-near { --tf-to: 18px; }
+.is-trying .tf-pulse.is-way { --tf-to: 130px; }
+.is-trying .tf-pulse.is-end { --tf-to: 216px; }
+.is-trying .tf-pulse.is-full { --tf-to: 292px; }
+@keyframes tf-try { 0% { opacity: 0; transform: none; } 15% { opacity: 1; } 70% { opacity: 1; transform: translateX(var(--tf-to)); } 85%, 100% { opacity: 0; transform: translateX(var(--tf-to)); } }
+
+/* 接上了：断口淡掉，线连过去，那一头亮回来 */
+.trouble.is-mended { position: fixed; z-index: 60; box-sizing: border-box; margin: 0; background: var(--panel); border: 1px solid var(--ok); pointer-events: none; }
+.is-mended .tf-cut { opacity: 0; }
+.is-mended .tf-gap { opacity: 1; animation: tf-join var(--motion-draw) var(--ease) forwards; }
+.is-mended .tf-far { opacity: 1; transition-delay: var(--motion-slow); }
+.is-mended .tf-lamp { fill: var(--ok); transition-delay: var(--motion-slow); }
+.is-mended .trouble-go, .is-mended .trouble-row { visibility: hidden; }
+@keyframes tf-join { to { stroke-dashoffset: 0; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .trouble:not(.is-small, .is-mended) { animation: surface var(--motion-slow) var(--ease) both; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .is-trying .tf-pulse { animation: none; opacity: 1; }
+  .is-mended .tf-gap { animation: none; stroke-dashoffset: 0; }
+}

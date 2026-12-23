@@ -526,6 +526,7 @@ function lead(steps) {
   const then = next ? base(next.name) : '';
   if (s.state === 'wait') return '等你处理「' + base(s.name) + '」' + (then ? '，之后接着' + then : '') + '。';
   if (s.state === 'stuck') return '「' + base(s.name) + '」卡住了，需要你看一下。';
+  if (s.state === 'doing' && s.trouble) return s.trouble.head + '，我在自己再试。';
   if (s.state === 'doing') return '正在' + base(s.name) + (then ? '，接下来' + then : '') + '。';
   return (i === 0 ? '还没开始：先' : '暂停在这里：下一步') + base(s.name) + (then ? '，再' + then : '') + '。';
 }
@@ -618,7 +619,7 @@ function annotate(template, steps, room) {
   return parts.slice(0, 40);
 }
 
-function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.now(), maxParallel = null, machineOf = null, throttled = null, adjustments = null }) {
+function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.now(), maxParallel = null, machineOf = null, throttled = null, adjustments = null, troubleOf = () => null }) {
   let out = null;
   if (template === 'ops' && r) out = { request: null, ...routine(r) };
   else {
@@ -629,6 +630,14 @@ function floorSteps({ template, routine: r, rooms = [], key = null, now = Date.n
     else out = build(room.view, room.running, room.workerSteps);
     if (!out) return null;
     const parts = annotate(template, out.steps, room);
+    // what stopped a step, drawn in its detail (trouble-figure.js); one the app is trying again by itself is still being done
+    for (const st of out.steps) {
+      if (st.state !== 'stuck') continue;
+      const mod = /^module:(\d+)$/.exec(st.part || ''), t = troubleOf(room.id, mod ? Number(mod[1]) : null);
+      if (!t) continue;
+      st.trouble = t;
+      if (t.quiet) st.state = 'doing';
+    }
     const text = String(room.text || '').replace(/\s+/g, ' ').trim();
     const machine = template === 'research' && room.research?.machine && typeof machineOf === 'function'
       ? machineOf(room.research.machine) : null;

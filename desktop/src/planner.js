@@ -282,6 +282,7 @@ function killTree(child, platform) {
 // button: renderer/friendly.js). Quota first: a used-up quota is often reported with an HTTP status that looks like a sign-in problem.
 const QUOTA_SIGNS = /usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
 const LOGIN_SIGNS = /not logged in|log ?in again|please (run )?\/?log ?in|login required|unauthori[sz]ed|\b401\b|invalid api key|authentication (failed|error|required)|token (has )?expired/i;
+const NET_SIGNS = /\b(?:ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ENETUNREACH)\b|fetch failed|getaddrinfo|network is unreachable|could not resolve host/i;   // this computer's own network
 const OFFLINE_SIGNS = /service (?:temporarily )?unavailable|bad gateway|gateway timeout|connection (?:refused|reset|failed)|ECONN(?:REFUSED|RESET)|EAI_AGAIN|ENETUNREACH|\b(?:502|503|504)\b/i;
 // The program itself is not all there (an install or update cut off half way): it dies the moment it starts, before doing anything.
 // Read only from what it printed first and only when it printed little else, so an error from the AI's own work (a test it ran that
@@ -313,6 +314,7 @@ function failureWords(name, said, { broken = false } = {}) {
   if (MODEL_SIGNS.test(said)) return name + MODEL_WORDS + '，请在「AI 助手」里换一个模型';
   if (QUOTA_SIGNS.test(said)) return name + ' 的额度用完了';
   if (LOGIN_SIGNS.test(said)) return name + ' 需要重新登录';
+  if (NET_SIGNS.test(said)) return name + ' 连不上，网络好像断了';
   if (OFFLINE_SIGNS.test(said)) return name + ' 的服务暂时连不上';
   return name + ' 没有正常完成（可能需要重新登录，或额度用完了）';
 }

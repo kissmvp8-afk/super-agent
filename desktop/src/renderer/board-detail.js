@@ -203,6 +203,12 @@
     if (f.k === '写的' || f.k === '审稿' || f.k === '复核') { const row = el('div', 'wbd-whos'); const [a, ...rest] = String(text).split(/[：·]/); row.append(who(a.trim())); if (rest.length) row.append(el('span', 'wbd-note', rest.join('·').trim())); return section(f.k, row); }
     return section(f.k, el('p', 'wbd-text', text));
   }
+  // 卡在哪：断线图；能在这里重试的给那一个按钮（BoardDetail.onMend，电脑和手机各自接）
+  function troubleView(t) {
+    const mend = window.BoardDetail.onMend, can = mend && !t.running && (t.remote || !window.BoardDetail.phone);
+    return window.TroubleFigure.card({ t, small: true, onGo: can ? () => mend(t) : null,
+      heal: t.running ? { words: '正在再试', only: true } : t.at ? { words: '软件会自动再试' } : null });
+  }
   function stepView(n, ctx) {
     const st = n.step, out = [];
     const meta = el('div', 'wbd-meta');
@@ -211,6 +217,7 @@
     if (n.lane) meta.append(el('span', 'wbd-lanepill' + (n.state === 'doing' && n.floor.steps.swarmLive ? ' live' : ''), '⬢ 蜂群' + (n.floor.steps.swarmScope ? ' · ' + n.floor.steps.swarmScope : '')));
     if (ctx.when) meta.append(el('span', 'wbd-when', ctx.when));
     if (meta.childElementCount) out.push(meta);
+    if (st.trouble && window.TroubleFigure) out.push(troubleView(st.trouble));
     // the other lanes' settings of this floor, for 参数 against them
     const siblings = (n.floor.steps.steps || []).filter(s => s !== st && s.lane && n.lane).map(s => (s.facts || []).find(f => f.data?.kind === 'pairs')?.data.items).filter(Boolean);
     for (const f of (st.facts || []).filter(f => f && f.v)) out.push(factView(f, n, siblings));
