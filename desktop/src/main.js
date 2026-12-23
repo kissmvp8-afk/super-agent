@@ -15,6 +15,7 @@ const { pathToFileURL } = require('node:url');
 
 const planner = require('./planner');
 const planningReview = require('./planning-review');
+const fairShare = require('./fair-share');
 const expertTastes = require('./expert-tastes');
 const { attachReports, nextDiff } = require('./professional-report');
 const providers = require('./providers');
@@ -772,10 +773,15 @@ function roleProvider(roleId, what) {
 // The second opinion on an outline: preferably not the AI that wrote it (review ranking), otherwise the planner itself.
 // One that just failed twice in a row (coolingDown) or has nothing left is skipped while another can check (2026-12-01 simulation: with
 // Codex out of quota, every chapter of a paper tried Codex first; research and survey floors already skipped it).
+// What each AI did in the last day, for sharing the next piece out (fair-share.js); null: nothing to go by.
+const workload = () => (usage ? fairShare.workOf(usage.runs, { inFlight: id => swarmRouter.inFlightOf(id) }) : null);
 function critic(plannerId) {
   const have = agents().map(a => a.id).filter(id => id !== plannerId);
   const fit = have.filter(id => !coolingDown(id) && (liveQuota.low(id)?.left ?? 100) > 0);
-  return providers.RANKING.review.find(id => fit.includes(id)) || providers.RANKING.review.find(id => have.includes(id)) || plannerId;
+  const usual = providers.RANKING.review.find(id => fit.includes(id));
+  const work = usual && !settings.pinnedRoles.review ? workload() : null;
+  if (work) return fairShare.next(usual, fairShare.suited('review', fit), { quotas: liveQuota.forRouting(quota.LIVE), work });
+  return usual || providers.RANKING.review.find(id => have.includes(id)) || plannerId;
 }
 
 // Every module of the outline must be handed out to an AI the user has connected now.
@@ -1470,13 +1476,14 @@ function registerActions() {
     feasibleJob,
     budgetTotals: () => (budget && !budget.error ? budget.totals() : null),
     swarmSplits: id => (swarmStore ? swarmStore.splits(id) : null),   // 「/swarm 细分 温度」: what the user wants split finer or not (swarm-tree.js)
+    tokensOf: (id, since) => usage?.forRequest(id, since)?.tokens || 0,   // 并行过程卡：这次调研用了多少
     planOnlyFor: id => Boolean(tuningOf(id)?.planOnly),   // /plan on a request: pause at roadmap/framing/setup before auto-running
     projectArchived: folder => Boolean(ideas.archived(projectId(folder))),
     projectRemoved: folder => settings.isRemoved(folder),   // off the list (project-shelf.js): nothing there goes on by itself
     githubToken: () => (github ? github.token() : null),   // 调研层查 GitHub 时没填钥匙就用已登录的账号，免得匿名限流
     routineWork, reviewAvailable, researchInDepth, searchScholar, scholarGuard, searchWithAIs, memberClipboard: clipboard,
     memberExtensionFolder: app.isPackaged ? path.join(process.resourcesPath, 'gemini-extension') : path.join(__dirname, '..', 'gemini-extension'),
-    memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
+    memory, fetcher: (url, init) => net.fetch(url, init), grades:()=>scorecard?.cells, quotas:()=>liveQuota.forRouting(quota.LIVE), work:workload, shadow:(...a)=>dispatchShadow(...a), credentials:secrets,openBrowser:url=>shell.openExternal(url),
     pickFolder:async()=>{const pick=await dialog.showOpenDialog(window,{title:'选择 Google Drive 同步文件夹',properties:['openDirectory']});return pick.canceled?null:pick.filePaths[0];},
     folderForProject:id=>phoneActions.folderFor(id),
     pickMaterial:async folder=>{const pick=await dialog.showOpenDialog(window,{title:'导入资料到「'+path.basename(folder)+'」的资料室',properties:['openFile'],filters:[{name:'研究与文档资料',extensions:['pdf','md','txt','csv','json','yaml','yml','toml','bib','tex','png','jpg','jpeg','webp']}]});return pick.canceled?null:pick.filePaths[0];},
@@ -2204,6 +2211,7 @@ function registerActions() {
           lists.scores = modules.map(m => costs.recommend(m, choices, scorecard?.cells, settings.dispatchMode,
             specified || (kind === 'revise' && !m.fixed_dispatch) ? {write:true,review:true} : settings.pinnedRoles, { quotas, tiers }));
           // the user's own earlier changes on this kind of task (model-choices.js) move a module to the AI they point to
+          const kept = new Set();   // the person's habit speaks for this one: not shared out below
           if (modelChoices && !specified && kind === 'draft') modules.forEach((m, i) => {
             const sc = lists.scores[i];
             for (const role of ['write', 'review']) {
@@ -2212,6 +2220,7 @@ function registerActions() {
               const other = (sc[role === 'write' ? 'review' : 'write'] || m.dispatch?.[role === 'write' ? 'review' : 'write'])?.provider;
               const want = modelChoices.steer(role, sc.kind, current, choices, lists.agents.length > 1 ? other : null);
               if (!want || leftHabit(role, sc.kind, want.provider)) continue;
+              kept.add(i + role);
               if (sc.moves?.[role]) {   // the person's habit goes first; much worse here: asked about once
                 habits.push({ role, kind: sc.kind, difficulty: sc.difficulty, habit: want, better: sc.moves[role].to });
                 delete sc.moves[role];
@@ -2219,11 +2228,17 @@ function registerActions() {
               sc[role] = role === 'write' && tiers[want.provider]?.[sc.difficulty] !== undefined ? { ...want, model: tiers[want.provider][sc.difficulty] } : want;
             }
           });
+          // 按剩余额度轮流分: what no record, habit or choice speaks for goes to whoever is freer
+          const even = !specified && kind === 'draft' ? fairShare.modules(modules, lists.scores, { choices, tiers, quotas, work: workload() || {},
+            available: lists.agents.filter(a => !coolingDown(a.id)).map(a => a.id),
+            free: (i, role) => !settings.pinnedRoles[role] && !kept.has(i + role) && !lists.scores[i].moves?.[role]
+              && !(modules[i].fixed_dispatch?.includes(role) ?? modules[i].roles?.[role]) }) : [];
           modules.forEach((m, i) => outlineDials.follow(lists.scores[i], m, tuningOf(request), choices));   // the AI turned to for the whole stage
           // only what is still where the records put it: the person's own choice for the stage goes first, and is not asked about
           const still = (sc, role, job) => sc[role]?.provider === job.provider && (sc[role].model ?? null) === (job.model ?? null);
           moves = lists.scores.flatMap((sc, i) => Object.entries(sc.moves || {}).filter(([role, move]) => still(sc, role, move.to))
             .map(([role, move]) => ({ ...move, role, folder: modules[i].folder })));
+          moves.push(...even.filter(move => still(lists.scores[modules.findIndex(m => m.folder === move.folder)] || {}, move.role, move.to)));
           if (tuningOf(request)?.follow) habits = habits.filter(h => !tuningOf(request).follow[h.role]);
           // shadow view of each module's writer, with the other modules as the work lined up after it
           const lined = lists.scores.map((sc, i) => ({ name: modules[i].name, ...(sc.write || modules[i].dispatch?.write || {}), mode: 'write' }))
@@ -2232,9 +2247,17 @@ function registerActions() {
             { queue: lined.filter((_, j) => j > i), task: { kind: sc.kind, difficulty: sc.difficulty, role: 'write' } }));
         } catch { delete lists.scores; /* the planning ledger still validates the original output */ }
       };
+      // 检查按难度: an outline of one or two simple modules is not argued over by two AIs first; each module is still checked by another
+      // AI once written. The person's own critics and the professional mode keep the hearing.
+      const simpleOutline = async output => {
+        if (lists.professional || settings.critics.length) return false;
+        const { modules } = await callIn(project.folder, 'outline.review_input', { request, output, score_for: kind, professional: false,
+          roles: lists.roles, tiers: {}, difficulty_limits: settings.difficultyLimits });
+        return modules.length <= 2 && modules.every(m => m.difficulty === 'light');
+      };
       const storeOutline = async output => {
         if (kind !== 'critique' && lists.professional !== modeFor(project.folder, request)) throw new Error('规划期间专业模式设置已变化，请重新规划');
-        const reviewed = kind === 'critique' ? {output}
+        const reviewed = kind === 'critique' || await simpleOutline(output) ? {output}
           : await reviewOutline(project.folder, request, usedJob, output, item.text, controller.signal, progress);
         await scoreFor(reviewed.output);
         progress.stage('store', null, kind === 'critique' ? '保存大纲点评' : undefined);
@@ -5993,15 +6016,15 @@ async function researchInDepth(question, signal, onStage = () => {}, owner = {})
       secret: secretOf('antigravity'), timeout: 15 * 60 * 1000, purpose: '调研层 · 联网调研' }) }) : null;
   return deepResearch.research({ question, [engine]: browse, agy, signal, onStage });
 }
-// AI 联网检索 for the 调研层 (ai-web-search.js): every installed AI program that carries its own web search searches once, at the
-// same time, on its light model. No 浏览器小窗, no search request from the person's own address.
-function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine, folder, request, cutoff, sites = [], dropOf } = {}) {
+// AI 联网检索 for the 调研层 (ai-web-search.js): the installed AI programs that carry their own web search each take
+// an angle of the question (or all of it), at the same time, on their light models. No 浏览器小窗, no search request from the person's own address.
+function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine, folder, request, cutoff, sites = [], angles = null, dropOf } = {}) {
   const usable = id => agents().some(a => a.id === id) && !coolingDown(id);
   // Standing in for libraries that could not be reached takes one AI, not all of them.
   const engines = aiWebSearch.ENGINE_IDS.filter(usable).slice(0, sites.length ? 1 : undefined).map(id => ({ id,
     run: (prompt, s) => runAI(id, prompt, { mode: 'search', level: 'light', model: providers.modelFor(id, 'light'), signal: s, folder, request,
       secret: secretOf(id), timeout: aiWebSearch.TIMEOUT, purpose: '调研层 · ' + aiWebSearch.NAMES[id] }) }));
-  return aiWebSearch.search({ goal, queries, engines, signal, check, gradeEvidence, onEngine, cutoff, sites, dropOf });
+  return aiWebSearch.search({ goal, queries, engines, signal, check, gradeEvidence, onEngine, cutoff, sites, angles, dropOf });
 }
 function stopBrowserRun() {
   const run = browserRun;
@@ -6325,6 +6348,7 @@ app.whenReady().then(async () => {
       return base + guild;
     },
     serverHolds: { held: o => serverTools?.held(serverTools.scopeOf(o)) || null, hold: (o, commit) => { const s = serverTools?.scopeOf(o); if (s && (commit || serverTools.held(s))) serverTools.hold(s, commit); } },
+    selfLook: true,   // 界面做完自己看一眼截图再改 (2026-12-23, the user)
     finalCheck: true,   // 成品检查: a fresh AI looks at the whole finished product (2026-12-22, the user)
     maxParallelFor: folder => (projectStore ? projectStore.get(folder).pacing.maxParallel : null),
     swarmFor,   // /swarm N: N modules of one request at once; without it one at a time

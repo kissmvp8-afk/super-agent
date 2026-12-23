@@ -53,3 +53,5 @@ node --test desktop/test/paper-submission-rebuttal.test.js desktop/test/paper-fi
 **蜂群审稿**　[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `reviewPaper` 选出候选并组织审稿席位，[review-swarm.js](../../../desktop/src/review-swarm.js) 的 `collect / edit` 管每家 AI 的队列、不同 AI 并行、一次跨供应商补审和责任编辑汇总。审稿中从 `paperReviews` 读取，结束后随 `paper.mockReview.swarm` 保存。解析失败不算交回。验证见 [paper-mock-review.test.js](../../../desktop/test/paper-mock-review.test.js) 与 [collaboration.test.js](../../../desktop/test/collaboration.test.js)。
 
 **证据追溯图**　[claim-links.js](../../../desktop/src/claim-links.js) 的 `claimLinks` 按已有正文核查分句映射引用、核对摘录和事实编号。没有编号的句子不反推证据，不把材料全文发往白板。
+
+**按难度写**（2026-12-23，用户选定）　周报、简报这类轻的稿子由便宜模型写，其余初稿和论文的难章由强模型直接写（`FloorOrders.direct`），普通章节仍走执行单。

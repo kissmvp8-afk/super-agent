@@ -30,6 +30,7 @@ const paperWork = require('./paper-work');
 const disclosure = require('./ai-disclosure');
 const costs = require('./costs');
 const providers = require('./providers');
+const fair = require('./fair-share');
 const { classifyChapterDifficulty, classifyResearchTask, SwarmRouter } = require('./swarm-router');
 const { writeProgressBrief } = require('./progress-brief');
 const { Experts } = require('./experts');
@@ -88,7 +89,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), work = null, credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null, tokensOf = null }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -96,7 +97,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   machineStore.savedToken=id=>credentials?.has('autodl-'+id)===true;
   const machines = new Machines({store:machineStore});
   const rooms = require('./research-rooms');
-  const offices = new (require('./research-offices').ResearchOffices)({floors,settings,agents,available:reviewAvailable,grades,quotas,critic,runAI,secretOf,shadow,
+  const offices = new (require('./research-offices').ResearchOffices)({floors,settings,agents,available:reviewAvailable,grades,quotas,work,critic,runAI,secretOf,shadow,
     research:()=>research,
     paidRooms:(_folder,ids)=>(ids || []).some(rid=>{const s=research.get(rid);return Boolean(s?.machine && machineStore.get(s.machine)?.paid);}),
     changed:(folder,f)=>{send('floors:changed',{folder}); scheduleOfficeNote(folder,f);},
@@ -135,7 +136,13 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   // cannot take work now. Never the author itself while another one is connected.
   const researchCritic = author => {
     const have = (agents() || []).map(a => a?.id ?? a).filter(pid => typeof pid === 'string' && reviewAvailable(pid));
-    return require('./planning-review').selectCritic(author, { preferred: settings.critics, available: have, fallback: critic })?.critic || null;
+    const usual = require('./planning-review').selectCritic(author, { preferred: settings.critics, available: have, fallback: critic })?.critic || null;
+    return usual && !settings.critics?.length ? shared(usual, 'review', have.filter(id => id !== author)) : usual;
+  };
+  // 按剩余额度轮流分 (fair-share.js): who takes the next piece among the AIs as good at it; as before when the workload is not known
+  const shared = (usual, role, ids) => {
+    const done = work?.();
+    return done ? fair.next(usual, fair.suited(role, ids), { quotas: quotas?.() || {}, work: done }) : usual;
   };
   const who = () => {
     // the writer of a writing floor: the planning AI, unless it cannot work now (out of quota, failed twice in a row); then the first
@@ -143,7 +150,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     const have = agents().map(a => a.id);
     const fit = have.filter(id => reviewAvailable(id));
     const plan = settings.roles.plan;
-    const maker = plan && fit.includes(plan) ? plan : fit[0] || (plan && have.includes(plan) ? plan : have[0]) || null;
+    const usual = plan && fit.includes(plan) ? plan : fit[0] || (plan && have.includes(plan) ? plan : have[0]) || null;
+    const maker = usual && fit.includes(usual) && !settings.pinnedRoles?.plan ? shared(usual, 'plan', fit) : usual;
     return { maker, checker: maker ? critic(maker) : null };
   };
 
@@ -1237,10 +1245,10 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   const surveyTexts=(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.() ? null : require('./literature-order').readSurveySource);
   let member;
   // 并行过程卡上「先放下」一路（run-card.js）：只停这一家的联网搜索，别的几路照做
-  const laneDrops = new Map();   // request + AI -> AbortController of its search running now
-  const laneDrop = (request, by) => { const c = new AbortController(); laneDrops.set(request + ' ' + by, c); return c.signal; };
+  const laneDrops = new Map();   // request + that lane's name -> AbortController of its search
+  const laneDrop = (request, name) => { const c = new AbortController(); laneDrops.set(request + ' ' + name, c); return c.signal; };
   const documents = new Documents({
-    tokensOf: (request, since) => usage?.forRequest(request, since)?.tokens || 0,
+    tokensOf: (request, since) => tokensOf?.(request, since) || 0,
     dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor,
     experienceFor,
     onExperience: doc => recordLessons(doc.folder, doc.request, doc.paper ? 'paper' : 'survey', doc.goal, experienceMod.extractFromDocumentReview(doc)),
@@ -1399,12 +1407,14 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const aiRun = {}, searchTeam = {};
       function webSearchUpdate(queries, event) {
         aiRun[event.name] = event.state;
-        const previous = searchTeam[event.by];
+        const previous = searchTeam[event.name];
         const startedAt = event.state === 'start' ? Date.now() : previous?.startedAt;
-        searchTeam[event.by] = { provider: event.by, name: event.name, startedAt,
-          queries: queries.slice(0, 6),
-          status: event.dropped ? 'dropped' : ({ start: 'working', done: 'returned', failed: 'failed' })[event.state],
+        searchTeam[event.name] = { provider: event.by, name: event.name, ...(event.angle ? { angle: event.angle } : {}), startedAt,
+          queries: event.queries?.slice(0, 6) || previous?.queries || queries.slice(0, 6),
+          ...(event.dropped ? { dropped: true } : {}),
+          status: ({ start: 'working', done: 'returned', failed: 'failed' })[event.state],
           ...(event.state === 'done' ? { count: event.count, model: event.model } : {}),
+          ...(event.state === 'failed' && event.error ? { error: event.error } : {}),
           ...(event.state !== 'start' && startedAt ? { elapsed: Date.now() - startedAt } : {}) };
         onStage({ ai: { ...aiRun }, searchTeam: Object.values(searchTeam) });
         if (event.state === 'done' || event.state === 'failed') {
@@ -1484,9 +1494,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const target = Math.min(settings.surveyPapers, Math.max(fp.FIRST_BATCH, Math.min(searchPlan.limit, 12)));
         const late = new AbortController();
         setTimeout(() => late.abort(), WEB_WAIT).unref?.();
-        const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ cutoff: late.signal, folder: s.folder, request: s.request, goal: s.goal, queries: searchPlan.webQueries, signal,
+        const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ cutoff: late.signal, folder: s.folder, request: s.request, goal: s.goal, queries: searchPlan.webQueries, angles: searchPlan.angles, signal,
           check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence,
-          dropOf: by => laneDrop(s.request, by), onEngine: e => webSearchUpdate(searchPlan.webQueries, e) }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
+          dropOf: name => laneDrop(s.request, name), onEngine: e => webSearchUpdate(searchPlan.webQueries, e) }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
         aiSearch.catch(() => {});   // read below; a stop while the indexes are searched must not leave it unhandled
         const platformSearch = surveySources.searchMultiPlatform({
           goal: s.goal, queries, counterQueries, platformQueries, platforms: searchPlan.platforms, from: searchPlan.since, preferences: prefs, fetcher, tokens, cache, signal, onSearch,
@@ -1799,7 +1809,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
             extra: { followupPhase: true, followupQueries: missingQ, inquiry: { history } },
           });
           const web = searchWithAIs && plan.webQueries.length
-            ? await searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: plan.webQueries, signal, cutoff: AbortSignal.timeout(WEB_WAIT), dropOf: by => laneDrop(s.request, by), onEngine: e => webSearchUpdate(plan.webQueries, e),
+            ? await searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: plan.webQueries, angles: plan.angles, signal, cutoff: AbortSignal.timeout(WEB_WAIT), dropOf: name => laneDrop(s.request, name), onEngine: e => webSearchUpdate(plan.webQueries, e),
               check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence })
               .catch(error => { if (signal.aborted) throw error; return { groups: [], items: [], tried: [] }; })
             : { groups: [], items: [], tried: [] };
@@ -2881,9 +2891,9 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       ...(exportedReproZip ? { exportedReproZip } : {}) };
   }
   handle('floors:drop-lane', guard((request, lane) => {
-    const { folder } = project(), by = /^ai:([\w-]{1,40})$/.exec(String(lane))?.[1];
-    if (!by || documents.get(id(request))?.folder !== folder) throw new Error('这一路已经停了');
-    laneDrops.get(request + ' ' + by)?.abort();
+    const { folder } = project(), stop = laneDrops.get(id(request) + ' ' + String(lane).replace(/^ai:/, ''));
+    if (!stop || documents.get(request)?.folder !== folder) throw new Error('这一路已经停了');
+    stop.abort();
   }));
   handle('floors:document', guard((request, action, input) => documentAction(project(), request, action, input)));
   handle('floors:import-material', guard(async (input = {}) => {

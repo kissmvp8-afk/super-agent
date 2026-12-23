@@ -88,14 +88,34 @@ test('a definite expired session or unavailable service gets a single stand-in; 
 });
 
 test('conflicting edits cannot overwrite each other; private data and extra fields never become stored alternatives', async () => {
-  const alternate = {...rows[0], amendment:{path:['goal'],value:'另一个方案'}};
-  let seen = 0;
-  await assert.rejects(convene({...options,run:async () => {seen++; return JSON.stringify({items:[rows[0],alternate]});}}), /重复的修改/);
-  assert.equal(seen,1, 'the conflict is caught before requesting a planner reply');
+  const first = {...rows[0], stance:'disagree', amendment:{path:['goal'],value:'一个方案'}};
+  const alternate = {...first, amendment:{path:['goal'],value:'另一个方案'}};
+  let asked = '';
+  const result = await convene({...options,run:async (_, prompt) => {
+    if (prompt.includes('PANEL_CRITIC_JSON')) return JSON.stringify({items:[first,alternate]});
+    asked = prompt;
+    return JSON.stringify({replies:[{n:1,reply:'adopt',replyReason:'更清楚'},{n:2,reply:'adopt',replyReason:'也对'}]});
+  }});
+  assert.doesNotMatch(asked,/另一个方案/, 'only the first change to one place can be applied; the other stays an opinion');
+  assert.equal(result.proposal.goal,'一个方案');
+  assert.deepEqual(result.review.items.map(x => x.reply),['adopt','reject']);
   for (const value of ['token=unquoted-secret','Bearer abc123','/home/alice/private/items','gho_' + 'Q'.repeat(30)]) {
     assert.throws(() => amendOutline(proposal,{path:['goal'],value}),/凭证/);
   }
   assert.throws(() => amendOutline(proposal,{path:['goal'],value:'新目标',prompt:'hidden prompt'}),/修改不完整/);
+});
+
+// 能收就收、检查按难度 (2026-12-23)
+test('a hearing survives badly written opinions, and the planner is not asked when nothing is left to answer', async () => {
+  let runs = 0;
+  const agree = {point:'顺序',topic:'detail',stance:'agree',reason:'合理'};
+  const hear = items => convene({...options,run:async () => {runs++; return JSON.stringify({items});}});
+  const settled = await hear([agree,{point:'没有立场'},{...agree,topic:'没听过的分类'}]);
+  assert.equal(runs,1);
+  assert.deepEqual(settled.review.items.map(x => [x.reply,x.stance]),[['adopt','agree'],['adopt','agree']]);
+  assert.deepEqual(settled.changes,{});
+  assert.equal((await hear([])).review.items.length,0, '没有意见也是一种意见');
+  await assert.rejects(hear([{point:'只有这句'}]),/没有写清/);
 });
 
 // 托管: a key split is settled without the person. A stricter threshold/protocol takes the critic's check; a disputed change of

@@ -290,6 +290,43 @@ class PlannerTests(unittest.TestCase):
                                                                  local_planner.SUGGESTIONS_END)), suggestions)
 
 
+class TidyTests(unittest.TestCase):
+    """能收就收 (2026-12-23): a small slip in an AI's outline is put right; what the plan stands on is still refused."""
+    def parse(self, change):
+        outline = copy.deepcopy(GOOD)
+        change(outline)
+        return local_planner.parse_outline(wrapped(outline))
+
+    def test_small_slips_are_put_right(self):
+        def slips(o):
+            m = o['modules'][0]
+            o['priority'] = m['priority'] = 1
+            m['what'] = '说明。' * 200
+            m['tech'] = '细节' * 1100
+            m['parts'] = [{'name': 'x', 'what': 'y', 'file': 'z'}] * 13 + ['坏的']
+            m['criteria'] = [{'text': '能存%d' % n, 'check': '自动'} for n in range(11)]
+            m['after'] = ['nowhere']
+            m['reuse'] = [{'id': '乱写的'}]
+        first = self.parse(slips)['modules'][0]
+        self.assertTrue(first['what'].endswith('。') and len(first['what']) <= 500 and len(first['tech']) == 2000)
+        self.assertEqual((len(first['parts']), len(first['criteria']), first['criteria'][0]['check'], first['reuse']), (12, 10, 'auto', []))
+        self.assertNotIn('after', first)
+
+    def test_what_the_plan_stands_on_is_not_guessed(self):
+        for change in (lambda o: o['modules'][0].update(criteria=[]), lambda o: o['modules'][0].update(name=''), lambda o: o.update(modules=[]),
+                       lambda o: o['modules'][0].update(folder='../up'), lambda o: o['modules'][0].update(dispatch={'write': {'provider': 'nobody'}})):
+            with self.assertRaises(OutlineError):
+                self.parse(change)
+        with self.assertRaises(OutlineError):   # the person's own edits are checked as before
+            validate({**GOOD, 'priority': 1})
+
+    def test_a_second_opinion_keeps_its_good_entries(self):
+        text = '%s\n%s\n%s' % (local_planner.SUGGESTIONS_START, json.dumps({'suggestions': [
+            {'about': '甲', 'problem': '长' * 400, 'suggestion': '改', 'level': 1}, {'about': '乙'}]}), local_planner.SUGGESTIONS_END)
+        rows = local_planner.parse_suggestions(text)['suggestions']
+        self.assertEqual([(r['about'], len(r['problem'])) for r in rows], [('甲', 300)])
+
+
 class TwoLayerTests(unittest.TestCase):
     def test_dispatch_reuse_and_technical_details_have_one_canonical_shape(self):
         clean = validate(GOOD)

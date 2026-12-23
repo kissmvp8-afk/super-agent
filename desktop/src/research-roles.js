@@ -1,6 +1,7 @@
 'use strict';
 
-const { RANKING, modelFor, hasHardModel, effortFor } = require('./providers');
+const { RANKING, modelFor, hasHardModel, effortFor, canonical } = require('./providers');
+const fair = require('./fair-share');
 const { effectiveRate, tierOf } = require('./costs');
 const { selectCritic } = require('./planning-review');
 
@@ -37,7 +38,7 @@ function codexModel(model, options = {}) {
   return newest || KNOWN_CODEX[model] || model;
 }
 
-function selectJob(kind, { settings, agents, available = () => true, cells, quotas = {}, exclude = [], task = null }) {
+function selectJob(kind, { settings, agents, available = () => true, cells, quotas = {}, exclude = [], task = null, work = null }) {
   const connected = agents().map((a) => a.id);
   const eligible = RANKING.plan.filter((id) => connected.includes(id) && available(id) && !exclude.includes(id));
   if (!eligible.length) throw new Error('请先连接一位有额度的 AI');
@@ -67,7 +68,13 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
     if (pick) return { ...assignment(pick, true), reason: pick.reason };
   }
   const job = [preferred, fallback].find(j => j && eligible.includes(j.provider));
-  if (job) return assignment(job);
+  if (job) {
+    // 按剩余额度轮流分 (fair-share.js), unless the person chose who sits here. work: what each AI did lately (null: not known, no sharing)
+    const chosen = runner ? Boolean(preferredRunner) : lead ? researchChosen(settings) : settings.pinnedRoles?.plan === true;
+    if (!work || chosen) return assignment(job);
+    const to = fair.next(job.provider, fair.suited(coder ? 'write' : 'plan', pickFrom), { quotas, work });
+    return to === job.provider ? assignment(job) : { ...assignment({ provider: to, model: modelOf(to) }, true), reason: '按剩余额度轮到它' };
+  }
   // When DeepSeek is connected but cannot take light work now, Gemini Hydrogen takes it first (2026-11-30, the user).
   const heir = runner && connected.includes('deepseek') && !eligible.includes('deepseek') && eligible.includes('antigravity') ? 'antigravity' : null;
   if (heir) return assignment({ provider: heir, model: modelFor(heir, coder ? 'normal' : 'light') });
@@ -98,6 +105,11 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   });
   const qualified = candidates.filter((j) => j.score !== null && (!runner || j.score >= 0.6));
   const pool = qualified.length ? qualified : candidates;
+  if (coder && work) {
+    pool.sort((a, b) => a.tier - b.tier || a.rate - b.rate || (b.score ?? 0) - (a.score ?? 0) || a.idx - b.idx);
+    const to = fair.next(pool[0].provider, fair.suited('write', pool.map(j => j.provider)), { quotas, work });
+    return assignment(pool.find(j => j.provider === to) || pool[0]);
+  }
   if (runner) pool.sort((a, b) => a.tier - b.tier || a.rate - b.rate || (b.score ?? 0) - (a.score ?? 0) || a.idx - b.idx);
   else if (qualified.length) pool.sort((a, b) => b.score - a.score || a.rate - b.rate || a.idx - b.idx);
   return assignment(pool[0]);
@@ -117,7 +129,14 @@ function selectJob(kind, { settings, agents, available = () => true, cells, quot
   }
 }
 
-function seats(job, { settings, agents, available = () => true, critic }) {
+// The research lead starts out as Astra without anyone choosing it; only another choice, or one made since 2026-12-23, is the person's.
+function researchChosen(settings) {
+  if (typeof settings.researchPinned === 'boolean' && settings.researchPinned) return true;
+  const now = settings.roles?.research;
+  return Boolean(now && (now.provider !== DEFAULT_RESEARCH.provider || now.model !== DEFAULT_RESEARCH.model));
+}
+
+function seats(job, { settings, agents, available = () => true, critic, quotas = {}, work = null }) {
   const eligible = agents()
     .map((a) => a.id)
     .filter(available);
@@ -126,6 +145,10 @@ function seats(job, { settings, agents, available = () => true, critic }) {
     available: eligible,
     fallback: critic,
   });
+  if (selected && work && !(settings.critics || []).length) {
+    const to = fair.next(selected.critic, fair.suited('review', eligible).filter(id => id !== canonical(job.provider)), { quotas, work });
+    if (to !== selected.critic) return { critic: to, standIn: false };
+  }
   return selected || { critic: job.provider, selfReview: true, standIn: false };
 }
-module.exports = { codexModel, ASTRA, DEFAULT_RESEARCH, selectJob, seats };
+module.exports = { codexModel, ASTRA, DEFAULT_RESEARCH, selectJob, seats, researchChosen };

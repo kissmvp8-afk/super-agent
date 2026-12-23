@@ -39,8 +39,8 @@ test('prepare, draft, actual independent hearing and store share a reconnectable
     return {
       tail:
         provider === 'codex'
-          ? '<<<PANEL_CRITIC_JSON\n{"items":[{"point":"验证","stance":"agree","topic":"detail","reason":"有依据"}]}\nPANEL_CRITIC_JSON>>>'
-          : '<<<PANEL_REPLY_JSON\n{"replies":[{"n":1,"reply":"adopt","replyReason":"已核对"}]}\nPANEL_REPLY_JSON>>>',
+          ? '<<<PANEL_CRITIC_JSON\n{"items":[{"point":"验证","stance":"disagree","topic":"detail","reason":"有依据"}]}\nPANEL_CRITIC_JSON>>>'
+          : '<<<PANEL_REPLY_JSON\n{"replies":[{"n":1,"reply":"reject","replyReason":"已核对"}]}\nPANEL_REPLY_JSON>>>',
     };
   };
   await convene({

@@ -6,7 +6,7 @@
 //   Antigravity  Google Search grounding
 //   Kimi         its own WebSearch tool (Moonshot's search service)
 // None of them needs the 浏览器小窗, and none sends a search engine request from the person's own address, so Google Scholar's
-// robot check never sees them. Each installed one runs once per requested search batch, all at the same time, on its light model (gathering
+// robot check never sees them. Each angle of the plan is searched by one of them, side by side (without angles: each installed one once), on its light model (gathering
 // information is light work). planner.js 'search' mode holds their command lines.
 // What they hand back is a list of leads, not evidence: papers go into field-papers.find (merged with the indexes by DOI / arXiv id
 // / title, then read like any other paper), the other links go to the platform findings marked as found by an AI. Links that do not
@@ -20,12 +20,17 @@ const KINDS = Object.freeze(['paper', 'code', 'dataset', 'model', 'official_doc'
 const TIMEOUT = 8 * 60 * 1000;
 const PER_ENGINE = 20;
 const CHECK_LINKS = 40;
+// 按角度分几路 (2026-12-23, the user; after google-gemini/demolab's deep-research): each angle of the question is one AI's, with a number
+// of searches it may use. Once most are back, the ones still out get LAGGARD more and are then put down.
+const SEARCHES = 6;
+const LAGGARD = 45 * 1000;
 
 const clean = (v, max = 400) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
 function arxivId(url) { const m = String(url || '').match(/arxiv\.org\/(?:abs|pdf|html)\/([\w.-]+?\d)(?:v\d+)?(?:\.pdf)?(?:[?#]|$)/i); return m ? m[1] : null; }
 
 // sites: libraries this computer could not reach ([{ name, site }]); the AI is sent to those for papers.
-function searchPrompt(goal, queries = [], sites = []) {
+// angle: this AI's part of the question ({ title, others: [the titles the other AIs have] }).
+function searchPrompt(goal, queries = [], sites = [], angle = null) {
   const qs = [...new Set((queries || []).map(q => clean(q, 160)).filter(Boolean))].slice(0, 6);
   return [
     '请用你自带的联网搜索工具，为下面的调研课题找一手资料线索。',
@@ -34,6 +39,7 @@ function searchPrompt(goal, queries = [], sites = []) {
     '课题：',
     clean(goal, 1500),
     '',
+    ...(angle ? ['你只负责一个角度：' + clean(angle.title, 80) + '。' + (angle.others.length ? '别的角度有人同时在查，不用管：' + angle.others.map(x => clean(x, 80)).join('、') + '。' : ''), ''] : []),
     ...(qs.length ? ['可以从这些检索词入手（也可以自己补充）：', ...qs.map(q => '- ' + q), ''] : []),
     ...(sites.length ? ['这次只找论文，而且专门到下面这些网站找（可以用 site: 限定；某个网站搜不到就换下一个）：', ...sites.map(s => '- ' + s.name + '：' + s.site), ''] : []),
     '按问题选来源和年份：可以是近期论文或经典研究、开源代码、数据、官方文档、注册和监管记录、标准草案、失败复盘。优先追原始出处；不必每类都找，也不限定近三年。地方性问题可用当地语言检索。',
@@ -42,6 +48,7 @@ function searchPrompt(goal, queries = [], sites = []) {
     '- 只列你这次搜索结果里真实出现的网址，不要凭记忆写，不要编造标题或网址。',
     '- 论文尽量给 arXiv 或 DOI 页面的网址。',
     '- 不要运行命令，不要读写本地文件，只用联网搜索。',
+    '- 最多搜 ' + SEARCHES + ' 次。查够了就提前交；到了次数还没查全，也把已经查实的交回来，不要空着手。',
     '- 最多 ' + PER_ENGINE + ' 条。',
     '',
     '只输出下面格式的结果：<<<SOURCES 和 SOURCES>>> 两行之间放一个 JSON 数组，每项是',
@@ -115,26 +122,37 @@ function toItem(lead, by, gradeEvidence = () => null) {
 // cutoff: an AbortSignal after which the engines still searching are stopped and noted; what the others found is kept.
 // dropOf(id): an AbortSignal for one engine the person set aside (「先放下」): that one stops, the others go on.
 // Returns { groups: [{ from, items: papers }], items: platform findings, tried: [{ by, name, count, error }] }.
-async function search({ goal, queries = [], engines = [], signal = null, check = null, gradeEvidence = () => null, onEngine = () => {}, cutoff = null, sites = [], dropOf = () => null }) {
-  const prompt = searchPrompt(goal, queries, sites);
+async function search({ goal, queries = [], engines = [], signal = null, check = null, gradeEvidence = () => null, onEngine = () => {}, cutoff = null, sites = [], angles = null, laggard = LAGGARD, dropOf = () => null }) {
+  const able = engines.filter(e => e && ENGINE_IDS.includes(e.id) && typeof e.run === 'function');
+  // One run per angle, dealt round the engines; without angles every engine searches the whole question.
+  const jobs = able.length && !sites.length && angles?.length > 1
+    ? angles.map((a, i) => ({ ...able[i % able.length], part: a.title, queries: a.queries, prompt: searchPrompt(goal, a.queries, [], { title: a.title, others: angles.filter(b => b !== a).map(b => b.title) }) }))
+    : able.map(e => ({ ...e, queries, prompt: searchPrompt(goal, queries, sites) }));
+  const slow = new AbortController();
+  let back = 0, timer = null;
   const tried = [];
-  const results = await Promise.all(engines.filter(e => e && ENGINE_IDS.includes(e.id) && typeof e.run === 'function').map(async e => {
-    const drop = dropOf(e.id);
-    onEngine({ by: e.id, name: NAMES[e.id], state: 'start' });
+  const results = await Promise.all(jobs.map(async e => {
+    const who = { by: e.id, name: NAMES[e.id] + (e.part ? ' · ' + e.part : ''), ...(e.part ? { angle: e.part } : {}) };
+    const drop = dropOf(who.name);
+    onEngine({ ...who, state: 'start', queries: e.queries });
     try {
-      const out = await e.run(prompt, cutoff || drop ? AbortSignal.any([signal, cutoff, drop].filter(Boolean)) : signal);
+      const out = await e.run(e.prompt, AbortSignal.any([signal, cutoff, slow.signal, drop].filter(Boolean)));
       const leads = parseSources(out?.output ?? out?.tail ?? '');
-      tried.push({ by: e.id, name: NAMES[e.id], count: leads.length, ...(leads.length ? {} : { error: '没有交回可用的网址' }) });
-      onEngine({ by: e.id, name: NAMES[e.id], state: 'done', count: leads.length, model: out?.actualModel || out?.model || null });
+      tried.push({ ...who, count: leads.length, ...(leads.length ? {} : { error: '没有交回可用的网址' }) });
+      onEngine({ ...who, state: 'done', count: leads.length, model: out?.actualModel || out?.model || null });
       return { by: e.id, leads };
     } catch (error) {
-      if (signal?.aborted || (error?.name === 'AbortError' && !cutoff?.aborted && !drop?.aborted)) throw error;
-      const reason = drop?.aborted ? '你先放下了这一路' : cutoff?.aborted ? '太久没有返回，没再等' : clean(error?.message || error, 160);
-      tried.push({ by: e.id, name: NAMES[e.id], count: 0, error: reason });
-      onEngine({ by: e.id, name: NAMES[e.id], state: 'failed', error: reason, ...(drop?.aborted ? { dropped: true } : {}) });
+      if (signal?.aborted || (error?.name === 'AbortError' && !cutoff?.aborted && !slow.signal.aborted && !drop?.aborted)) throw error;
+      const late = cutoff?.aborted || slow.signal.aborted;
+      const reason = drop?.aborted ? '你先放下了这一路' : late ? '太久没有返回，没再等' : clean(error?.message || error, 160);
+      tried.push({ ...who, count: 0, error: reason });
+      onEngine({ ...who, state: 'failed', error: reason, ...(drop?.aborted || late ? { dropped: true } : {}) });
       return { by: e.id, leads: [] };
+    } finally {
+      back += 1;
+      if (e.part && !timer && back < jobs.length && back >= Math.ceil(jobs.length * 0.6)) timer = setTimeout(() => slow.abort(), laggard);
     }
-  }));
+  })).finally(() => clearTimeout(timer));
   signal?.throwIfAborted();
   // Links that do not open are dropped (a search result an AI misremembered). arXiv / DOI papers are left to field-papers' reading.
   let dead = new Set();
@@ -169,4 +187,4 @@ function summaryLine(tried = []) {
   return 'AI 自带联网检索：' + (ok.length ? ok.join('、') : '都没交回结果') + (bad.length && ok.length ? '；没做成：' + bad.join('、') : bad.length ? '（' + bad.join('、') + '）' : '') + '。';
 }
 
-module.exports = { ENGINE_IDS, NAMES, TIMEOUT, PER_ENGINE, searchPrompt, parseSources, toPaper, toItem, search, summaryLine };
+module.exports = { ENGINE_IDS, NAMES, TIMEOUT, PER_ENGINE, SEARCHES, LAGGARD, searchPrompt, parseSources, toPaper, toItem, search, summaryLine };

@@ -16,18 +16,19 @@ const event = (database, s, status = 'searched', retrieved = 3) => ({ date: iso(
 const lane = (run, id) => run.lanes.find(l => l.id === id);
 
 test('looking for papers: one lane per kind of source and per AI, one step per library', () => {
-  const run = survey(doc({ status: 'running', stage: 'find', searchTeam: [{ provider: 'codex', status: 'working', startedAt: T + 1000, queries: ['wet braking', 'slip'] }] },
+  const run = survey(doc({ status: 'running', stage: 'find', searchTeam: [{ provider: 'codex', name: 'Codex · 反例', angle: '反例', status: 'working', startedAt: T + 1000, queries: ['wet braking', 'slip'] }] },
     { prismaSearch: [event('openalex', -90), event('openalex', 2), event('openalex', 3, 'cache', 4), event('dblp', 4, 'failed', null), event('github_repos', 5), event('AI 联网 · Kimi', 5)] }));
   assert.equal(run.state, 'run');
-  assert.deepEqual(run.lanes.map(l => l.id), ['papers', 'sites', 'ai:codex']);
+  assert.deepEqual(run.lanes.map(l => l.id), ['papers', 'sites', 'ai:Codex · 反例']);
   assert.deepEqual(lane(run, 'papers').steps.map(s => [s.text, s.state]), [['OpenAlex 找到 7 条', 'done'], ['DBLP 连不上', 'bad'], ['等其他几处返回', 'now']], 'an earlier try is not counted');
-  assert.equal(lane(run, 'ai:codex').canDrop, true);
+  assert.equal(lane(run, 'ai:Codex · 反例').canDrop, true);
+  assert.equal(lane(run, 'ai:Codex · 反例').title, '反例', 'a lane is called by its angle');
   assert.equal(run.answer, undefined);
   assert.equal(run.sources, undefined, 'no number that nobody reported');
 });
 
 test('reading, then judging: finished lanes keep one line each, and what is unknown is left out', () => {
-  const base = { stages: { find: T, read: T + 20e3 }, found: 40, total: 12, read: 7, searchTeam: [{ provider: 'codex', status: 'dropped', startedAt: T, elapsed: 9000 }] };
+  const base = { stages: { find: T, read: T + 20e3 }, found: 40, total: 12, read: 7, searchTeam: [{ provider: 'codex', status: 'failed', dropped: true, startedAt: T, elapsed: 9000 }] };
   const more = { prismaSearch: [event('openalex', 2)], prismaScreening: [{ date: iso(30), title: 'Paper A', depth: '全文' }, { date: iso(30), title: 'Paper B', depth: '未读到' }] };
   const reading = survey(doc({ ...base, status: 'running', stage: 'read' }, more));
   assert.deepEqual(lane(reading, 'read').steps.map(s => s.text), ['Paper A', '在读原文，读完 7 / 12 篇']);
@@ -75,7 +76,7 @@ test('「先放下」 one lane: that AI stops, the others go on and their result
   const drop = new AbortController(), heard = [];
   const engines = [{ id: 'codex', run: (_, signal) => new Promise((_ok, no) => signal.addEventListener('abort', () => no(Object.assign(new Error('x'), { name: 'AbortError' })))) },
     { id: 'claude', run: async () => ({ output: '<<<SOURCES\n[{"title":"A","url":"https://arxiv.org/abs/2401.00001","kind":"paper"}]\nSOURCES>>>' }) }];
-  const going = web.search({ goal: 'g', queries: ['q'], engines, signal: new AbortController().signal, dropOf: id => (id === 'codex' ? drop.signal : null), onEngine: e => heard.push(e) });
+  const going = web.search({ goal: 'g', queries: ['q'], engines, signal: new AbortController().signal, dropOf: name => (name === web.NAMES.codex ? drop.signal : null), onEngine: e => heard.push(e) });
   drop.abort();
   const out = await going;
   assert.equal(out.groups.length, 1);

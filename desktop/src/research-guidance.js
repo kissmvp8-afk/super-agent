@@ -16,6 +16,7 @@ const METHODS = [
 function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, needsSources = false, history = [] }) {
   return [METHODS, '你是研究负责人，为本次查证选择下一步。目标：' + goal,
     '可调用论文库：' + JSON.stringify(indexes), '可调用平台：' + platforms.join('、'),
+    ...(web ? ['需要 AI 联网查的内容，按课题拆成 3～5 个互不重叠的角度写进 angles（例如最新进展、可复现的实现、失败与反例；问题很窄就少拆），每个角度给一两个检索词。软件把每个角度交给一位 AI，同时去查。'] : []),
     web ? '未列出的官方库、注册库、监管机构、标准、负面结果和地方语言资料，可以把 site:域名 与问题写进 webQueries，交给已有 AI 联网搜索。不要编造网址。' : '本次没有已连接的 AI 联网搜索，webQueries 留空，从可调用的来源中选。',
     '本次剩余查阅额度：' + remaining + '。limit 是这一批要读的篇数：首批读 10 篇左右，补查按缺口定，不必用满。空批次也消耗一次查阅机会，避免无结果地循环。',
     '按课题选来源，不必每个库都搜。since 是最早年份，可为寻找经典或历史证据往前取；kind 只是展示分类，不限制选哪些来源。',
@@ -25,7 +26,7 @@ function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, n
     ...(critic ? ['独立点评：' + JSON.stringify(critic)] : []),
     ...(history.length ? ['决定哪些缺口值得继续查。可以调整来源或范围；确实无需再搜时 action=finish，说明已有依据、仍未知什么或下一步如何实验，保留点评分歧。'] : ['这是首批查证，请先给 search 计划。']),
     '只返回 <<<SURVEY_PLAN_JSON 和 SURVEY_PLAN_JSON>>> 之间的 JSON：',
-    '{"action":"search|finish","reason":"本批要解决的问题与选源理由","kind":"applied|engineering|academic|product|hybrid","queries":[],"counterQueries":[],"webQueries":[],"platformQueries":{"code":[],"model":[],"dataset":[],"pitfall":[]},"indexes":[],"platforms":[],"since":2020,"limit":10,"snowball":false}',
+    '{"action":"search|finish","reason":"本批要解决的问题与选源理由","kind":"applied|engineering|academic|product|hybrid","queries":[],"counterQueries":[],"webQueries":[],"angles":[{"title":"角度","queries":["检索词"]}],"platformQueries":{"code":[],"model":[],"dataset":[],"pitfall":[]},"indexes":[],"platforms":[],"since":2020,"limit":10,"snowball":false}',
     'finish 只需 action 和 reason。search 的三个查询数组至少一项非空；indexes/platforms 只填上面可调用的 id。',
   ].join('\n');
 }
@@ -50,7 +51,13 @@ function parsePlan(text, { indexes, platforms, web, remaining }) {
     if (q.length > 160 || privatePattern.test(q) || !publicText || publicText.redactions.length) throw Error('检索词含私人信息或过长，请改成公开检索词');
     return q;
   });
-  const queries = queryList(raw.queries), counterQueries = queryList(raw.counterQueries), webQueries = queryList(raw.webQueries);
+  const queries = queryList(raw.queries), counterQueries = queryList(raw.counterQueries), asked = queryList(raw.webQueries);
+  // 按角度分几路 (2026-12-23, the user): an angle that is not usable is left out; its words still pass the private-information check
+  const angles = (web && Array.isArray(raw.angles) ? raw.angles : []).filter(a => typeof a?.title === 'string' && a.title.trim()
+    && Array.isArray(a.queries) && a.queries.some(q => typeof q === 'string' && q.trim()))
+    .map(a => ({ title: queryList([a.title.trim().slice(0, 60)])[0], queries: queryList(a.queries.filter(q => typeof q === 'string' && q.trim())).slice(0, 4) }))
+    .slice(0, 5);
+  const webQueries = [...new Set([...asked, ...angles.flatMap(a => a.queries)])];
   if (!web && webQueries.length) throw Error('本次没有可调用的 AI 联网搜索');
   const selectedIndexes = list(raw.indexes ?? [], Object.keys(indexes)), selectedPlatforms = list(raw.platforms ?? [], platforms);
   const rawPlatformQueries = raw.platformQueries == null ? {} : raw.platformQueries;
@@ -64,7 +71,7 @@ function parsePlan(text, { indexes, platforms, web, remaining }) {
     (![...queries, ...counterQueries, ...webQueries, ...Object.values(platformQueries).flat()].length))
     throw Error('请选可调用的来源并给出检索词');
   if (selectedIndexes.length && !queries.length && !counterQueries.length) throw Error('论文检索缺少关键词');
-  return { action: 'search', reason, kind: raw.kind, queries, counterQueries, webQueries, platformQueries: { ...platformQueries, kind: raw.kind },
+  return { action: 'search', reason, kind: raw.kind, queries, counterQueries, webQueries, ...(angles.length > 1 ? { angles } : {}), platformQueries: { ...platformQueries, kind: raw.kind },
     indexes: selectedIndexes, platforms: selectedPlatforms, since: raw.since, limit: raw.limit, snowball: raw.snowball };
 }
 
