@@ -448,6 +448,57 @@ async function main() {
       assert.deepEqual(errors, []);
       await context.close();
     }
+
+    // In Safari the camera is the way in, and the short code waits under the words for when scanning cannot work
+    {
+      const context = await browser.newContext({ ...devices['iPhone 13'], colorScheme: 'light' });
+      const page = await context.newPage();
+      await page.goto(link.addresses()[0] + '/');
+      await page.locator('#pair:not([hidden]):not(.home)').waitFor();
+      assert.match(await page.textContent('#pair-words'), /相机扫一下/);
+      assert.match(await page.textContent('#pair-code-label'), /扫不了码/);
+      if (shots) { await page.waitForTimeout(1200); await page.screenshot({ path: path.join(shots, 'browser-pair.png') }); }
+      await context.close();
+    }
+
+    // From the home screen (2026-12-23): an iPhone's 「添加到主屏幕」 copy keeps storage apart from Safari and the camera cannot open a
+    // link into it, so it asks for the short code shown under the QR code. Here the page is told it runs from the home screen.
+    {
+      app.reset();
+      const context = await browser.newContext({ ...devices['iPhone 13'], colorScheme: 'dark' });
+      await context.addInitScript(() => {
+        Object.defineProperty(navigator, 'standalone', { get: () => true });
+        const real = window.matchMedia.bind(window);
+        window.matchMedia = q => /display-mode:\s*standalone/.test(q) ? { matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : real(q);
+      });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', e => errors.push(e.message));
+      page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|status of 403/.test(m.text())) errors.push(m.text() + ' ' + m.location().url); });
+      const snap = async name => { if (shots) { await page.waitForTimeout(1200); await page.screenshot({ path: path.join(shots, 'home-screen-' + name + '.png') }); } };
+      await page.goto(link.addresses()[0] + '/');
+      await page.locator('#pair:not([hidden]).home').waitFor();
+      assert.match(await page.textContent('#pair-words'), /从主屏幕打开时扫码进不来.*配对码/);
+      assert.match(await page.textContent('#pair .hint'), /Wi‑Fi.*在外面也能用/);
+      await snap('1-ask-code');
+      const pairing = link.pairing();
+      await page.fill('#pair-code-input', pairing.short === 'AAAA-AAAA' ? 'BBBB-BBBB' : 'AAAA-AAAA');
+      await page.click('#pair-code-go');
+      await page.waitForFunction(() => /配对码不对/.test(document.querySelector('#pair-words').textContent));
+      assert.ok(await page.locator('#app').isHidden(), 'a wrong code does not get in');
+      await snap('2-wrong-code');
+      await page.fill('#pair-code-input', pairing.short.toLowerCase());   // typed as it comes, small letters are fine
+      await snap('3-typed');
+      await page.press('#pair-code-input', 'Enter');
+      await page.locator('#app:not([hidden])').waitFor();
+      await page.locator('#link.on').waitFor();
+      assert.ok(await page.evaluate(() => !!localStorage.getItem('sa.token')), 'this copy keeps its own token');
+      assert.equal((await fetch(link.addresses()[0] + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: new URL(pairing.url).hash.slice(6) }) })).status, 403, 'the QR code of that pairing is used up too');
+      await snap('4-in');
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
     console.log('phone e2e: ok');
   } finally {
     await browser.close();

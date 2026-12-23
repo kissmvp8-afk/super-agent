@@ -1,5 +1,5 @@
 'use strict';
-// 控制室里的「手机」（docs/mobile.md）：一次性配对二维码、Tailscale 公网开关与已连接手机管理。
+// 控制室里的「手机」（docs/mobile.md）：一次性配对二维码和同一次配对的短配对码（给手机主屏幕打开、扫不了码时输入）、Tailscale 公网开关与已连接手机管理。
 
 window.createPhoneDrawer = function ({ ui, api, plainError, onPhoneSync }) {
   let phoneTimer = null;
@@ -22,18 +22,22 @@ window.createPhoneDrawer = function ({ ui, api, plainError, onPhoneSync }) {
       const pair = await api.phonePair();
       ui.phoneQr.src = 'data:image/svg+xml;base64,' + btoa(pair.svg);
       ui.phoneQr.hidden = false;
+      ui.phoneCode.textContent = pair.short || '';
+      ui.phoneCodeRow.hidden = !pair.short;
       ui.phoneQrAgain.hidden = true;
-      ui.phoneQrNote.textContent = '5 分钟内有效，只能用一次。';
+      ui.phoneQrNote.textContent = '5 分钟内有效，只能用一次（扫码和配对码用掉一个，另一个也失效）。';
       renderPhones(pair.devices);
       renderRemote(pair.remote);
       shownVia = pair.via;
       phoneTimer = setTimeout(() => {
         ui.phoneQr.hidden = true;
-        ui.phoneQrNote.textContent = '二维码过期了。';
+        ui.phoneCodeRow.hidden = true;
+        ui.phoneQrNote.textContent = '二维码和配对码过期了。';
         ui.phoneQrAgain.hidden = false;
       }, Math.max(0, pair.expiresAt - Date.now()));
     } catch (error) {
       ui.phoneQr.hidden = true;
+      ui.phoneCodeRow.hidden = true;
       ui.phoneError.textContent = plainError(error);
     }
   }

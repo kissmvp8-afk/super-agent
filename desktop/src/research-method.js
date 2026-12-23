@@ -37,14 +37,31 @@ function hypotheses(value) {
   return entries;
 }
 
+// 真 AI 交回的栏目有时是列表（2026-12-22 实测）或分小项的对象（2026-12-23 实测：approach、resources）。都连成一段文字；
+// 中文小项名留着，英文键名不进正文。太长的截短，不因为格式退回整份判断。
+const joined = parts => parts.filter(Boolean).map((text, i, all) => (i < all.length - 1 ? text.replace(/[。；;.]+$/, '') : text)).join('；');
+function flat(value) {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (Array.isArray(value)) return joined(value.filter(v => typeof v !== 'number').map(flat));
+  if (value && typeof value === 'object') return joined(Object.entries(value)
+    .map(([k, v]) => { const text = flat(v); return text && /[\u4e00-\u9fff]/.test(k) ? k + '：' + text : text; }));
+  return '';
+}
+const note = value => lessonText(flat(value), 1500).trim();   // 合并后的分小项比一句话长，不按单条的 600 字截
+
+// 一条不合格只去掉那一条，并记下原因（surveyText 会写出来）；核对本身不放宽，对不上原文的摘录仍然不会留下。
 function survey(value, notes, items) {
-  record(value, '调研工作笔记');
-  // 真 AI 常把里程碑、风险写成列表（2026-12-22 选题关口实测）：列表按「；」连成一句，不因此退回整份判断
-  const flat = v => Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()).join('；') : v;
-  const brief = Object.fromEntries(Object.keys(BRIEF).filter(k => present(flat(value[k]))).map(k => [k, words(flat(value[k]))]));
+  const dropped = [];
+  const keep = (part, entries, read) => (entries == null ? [] : Array.isArray(entries) ? entries : [entries]).flatMap(item => {
+    try { return [read(item)]; } catch (error) { dropped.push({ part, why: error.message }); return []; }
+  });
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { brief: {}, hypotheses: [], evidence: [], questions: [],
+    dropped: [{ part: '工作笔记', why: '调研工作笔记的格式不对' }] };
+  const brief = Object.fromEntries(Object.keys(BRIEF).map(k => [k, note(value[k])]).filter(([, text]) => text));
   const sources = [...notes.map(n => ({ link: n.link, text: n.excerpt, retracted: n.retracted })),
     ...items.map(i => ({ link: i.link, text: i.report ? '' : i.abstract, retracted: i.retracted }))];
-  const edges = value.evidence == null ? [] : list(value.evidence).map(item => {
+  const evidence = keep('证据', value.evidence, item => {
     const e = record(item, '证据图谱条目');
     const candidates = sources.filter(s => s.link && sourceKey(s.link) === sourceKey(words(e.source)));
     const quote = words(e.quote);
@@ -56,12 +73,19 @@ function survey(value, notes, items) {
     return { claim: words(e.claim), source: source.link, quote, relation: e.relation, scope: words(e.scope),
       origin: sourceKey(source.link), ...(retracted ? { retracted: true } : {}) };
   });
-  return { brief, hypotheses: value.hypotheses == null ? [] : hypotheses(value.hypotheses), evidence: edges,
-    questions: value.questions == null ? [] : texts(value.questions) };
+  const seen = new Set();
+  const guesses = keep('假设', value.hypotheses, item => {
+    const [h] = hypotheses([item]);
+    if (seen.has(h.id)) throw Error('同一个假设不需要重复登记');
+    seen.add(h.id);
+    return h;
+  });
+  return { brief, hypotheses: guesses, evidence, questions: keep('追踪问题', value.questions, words), ...(dropped.length ? { dropped } : {}) };
 }
 
 const SURVEY_PROMPT = '可随 FIELD_JSON 返回 method：{question,significance,baseline,gap,approach,risk,resources,milestones,'
   + 'hypotheses:[{claim,mechanism,prediction,falsification,controls:[]}],evidence:[{claim,source:"已读材料的原链接",quote:"逐字摘录",relation:"supports|contrasts|mentions",scope}],questions:["值得持续追踪的问题"]}。'
+  + 'question 到 milestones 每栏写成一段文字，不要再分小项。'
   + '这是一页研究工作笔记，由你整理，用户已说过的不要再问；不相关的栏可省略。列出值得比较的解释及能区分它们的实验，不凑假设个数。'
   + '证据边只引用实际读到的材料；同一研究的转载不算独立证据。未确定的切入点留在假设和 questions 中，不伪造引文。';
 
@@ -72,7 +96,8 @@ function surveyText(method) {
       + (h.prediction ? '；预期：' + h.prediction : '')),
     '### 主张与证据（关系由 AI 判断，仍需独立核对）',
     ...method.evidence.map(e => '- ' + e.claim + ' ← ' + e.source + '（' + ({ supports: '支持', contrasts: '反面证据', mentions: '仅提及' })[e.relation] + '，范围：' + e.scope + '）\n  > ' + e.quote),
-    ...(method.questions.length ? ['### 继续追踪', ...method.questions.map(q => '- ' + q)] : [])].join('\n');
+    ...(method.questions.length ? ['### 继续追踪', ...method.questions.map(q => '- ' + q)] : []),
+    ...(method.dropped?.length ? ['### 没有采用的条目', ...method.dropped.map(d => '- ' + d.part + '：' + d.why)] : [])].join('\n');
 }
 
 // Optional research design chosen by the lead, not a universal checklist. A declaration is validated, never invented.

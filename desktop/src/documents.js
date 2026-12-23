@@ -371,7 +371,9 @@ class Documents extends FloorRuns {
     } catch (error) {
       if (signal.aborted) { delete s.field; this.save(s); throw error; }
       s.field = { ...s.field, status: 'failed', error: String(error?.message || error).slice(0, 200), at: Date.now() };
-      throw new Error('开工前读论文没做成：' + s.field.error);
+      // 说清停在哪一步：判断没收下不是论文没读成
+      const doing = { judge: '判断值不值得做没做成：', collision: '撞车检查没做成：' }[s.field.stage] || '开工前读论文没做成：';
+      throw new Error(doing + s.field.error);
     }
     signal.throwIfAborted();
     if (r?.offline) { s.field = { status: 'done', offline: true, at: Date.now() }; this.save(s); return true; }
