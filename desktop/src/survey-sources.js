@@ -48,6 +48,7 @@ const HOST_MIN_INTERVAL_MS = Object.freeze({
   'eutils.ncbi.nlm.nih.gov': 400,
   'api.crossref.org': 400,
   'api.openalex.org': 250,
+  'api.dblp.org': 600,
 });
 const lastHostCall = new Map();
 
@@ -55,12 +56,24 @@ function classifyFetchError(error, status = null) {
   const code = status || error?.status || null;
   const msg = String(error?.message || error || '');
   if (code === 429 || /429|rate.?limit|too many requests/i.test(msg)) return { kind: 'rate_limited', label: '触发限流（429）', retryable: true };
-  if (code === 401 || code === 403 || /401|403|unauthorized|forbidden|api.?key/i.test(msg)) return { kind: 'auth_required', label: '需要认证或 Key', retryable: false };
+  if (code === 401 || /401|unauthorized|api.?key/i.test(msg)) return { kind: 'auth_required', label: '需要认证或 Key', retryable: false };
+  // 403, or a web page where the data should be (a bot check): the site turned the program away; no key or format is the matter.
+  if (code === 403 || /403|forbidden|unexpected token '?<|<!doctype|<html/i.test(msg)) return { kind: 'refused', label: '网站拒绝了访问', retryable: false };
   if (code >= 500 || /50[0234]|timeout|timed out|abort|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|fetch failed|network/i.test(msg)) {
     return { kind: 'proxy_or_network', label: '网络/代理不可达或服务超时', retryable: true };
   }
   if (/json|unexpected token|parse/i.test(msg)) return { kind: 'api_changed', label: '接口返回格式变化', retryable: false };
   return { kind: 'other', label: clean(msg, 80) || '请求失败', retryable: false };
+}
+
+// Runs work(item, i) over the items, at most `limit` at a time; the results keep the items' order.
+async function inParallel(items, limit, work) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await work(items[i], i); }
+  }));
+  return out;
 }
 
 async function throttledFetch(url, options = {}, { fetcher = fetch, retries = 1, sleep = ms => new Promise(r => setTimeout(r, ms)), respectRateLimit = true } = {}) {
@@ -69,10 +82,11 @@ async function throttledFetch(url, options = {}, { fetcher = fetch, retries = 1,
   let attempt = 0;
   while (true) {
     if (minGap > 0) {
+      // The turn is taken before waiting: calls made side by side line up instead of all waking at once.
       const now = Date.now();
-      const wait = (lastHostCall.get(host) || 0) + minGap - now;
-      if (wait > 0 && wait <= 4000) await sleep(wait);
-      lastHostCall.set(host, Date.now());
+      const at = Math.max(now, (lastHostCall.get(host) || 0) + minGap);
+      lastHostCall.set(host, at);
+      if (at > now) await sleep(at - now);
     }
     try {
       const res = await fetcher(url, { signal: AbortSignal.timeout(TIMEOUT), ...options });
@@ -788,7 +802,7 @@ async function searchMultiPlatform({ goal, queries = [], counterQueries = [], pl
   const unique = list => [...new Set(list.map(q => clean(q, 160)).filter(Boolean))];
   const main = unique(queries);
   const counters = unique(counterQueries).filter(q => !main.includes(q)).slice(0, 2);
-  const items = [], diagnostics = [], counterLinks = new Set();
+  const counterLinks = new Set();
   const counterSet = new Set([...counters, ...counters.map(c => shortQuery(c, 'code')), ...counters.map(c => shortQuery(c, 'pitfall'))]);
   const failureHit = hit => /fail|limit|weakness|regression|incompatib|not reproduc|false positive|失败|局限|无法复现|不兼容|误报/i.test(hit.title + ' ' + (hit.abstract || ''));
   const search = async (id, q) => {
@@ -804,9 +818,10 @@ async function searchMultiPlatform({ goal, queries = [], counterQueries = [], pl
     if (!cached && found.length) cache?.set(cacheKey, found);
     return found;
   };
-  for (const [i, id] of chosen.entries()) {
-    const fn = CONNECTORS[id];
-    if (!fn) continue;
+  // Every site at the same time; the platforms of one site (GitHub, Hugging Face) take turns, for its rate limit. A platform
+  // that cannot be reached or refuses is asked once: its other queries would only wait for the same answer.
+  const askOne = async (id, i) => {
+    const items = [], diagnostics = [];
     const role = PLATFORM_ROLE[id];
     const own = role ? unique(platformQueries[role] || (role === 'model' ? platformQueries.code : null) || []) : [];
     // Keep the existing two-query budget per platform, reserving a slot for counterevidence.
@@ -827,10 +842,22 @@ async function searchMultiPlatform({ goal, queries = [], counterQueries = [], pl
         }
       } catch (error) {
         signal?.throwIfAborted();
-        diagnostics.push({ platform: id, query: q, ...(error?.diagnosis || classifyFetchError(error)) });
+        const diagnosis = error?.diagnosis || classifyFetchError(error);
+        diagnostics.push({ platform: id, query: q, ...diagnosis });
+        if (diagnosis.kind !== 'other') break;
       }
     }
+    return { items, diagnostics };
+  };
+  const sites = new Map();
+  for (const [i, id] of chosen.entries()) {
+    if (!CONNECTORS[id]) continue;
+    const site = id.split('_')[0];
+    sites.set(site, [...(sites.get(site) || []), [i, id]]);
   }
+  const answers = new Array(chosen.length);
+  await Promise.all([...sites.values()].map(async list => { for (const [i, id] of list) answers[i] = await askOne(id, i); }));
+  const items = answers.flatMap(a => a?.items || []), diagnostics = answers.flatMap(a => a?.diagnostics || []);
   const deduped = [];
   const seen = new Set();
   for (const it of items) {
@@ -847,7 +874,7 @@ async function searchMultiPlatform({ goal, queries = [], counterQueries = [], pl
 // A search summary is only a lead. Fetch the selected public pages before the research lead can treat their text as a source.
 // report=false means the text came from the page, not that its claims have been proven.
 async function readFoundSources(items, { read, limit, signal, diagnostics }) {
-  for (const item of items.filter(i => i.report).slice(0, limit)) {
+  await inParallel(items.filter(i => i.report).slice(0, limit), 4, async item => {
     signal.throwIfAborted();
     try {
       const doc = await read(item.link);
@@ -858,7 +885,7 @@ async function readFoundSources(items, { read, limit, signal, diagnostics }) {
       signal.throwIfAborted();
       diagnostics.push({ platform: item.source, query: item.link, ...classifyFetchError(error) });
     }
-  }
+  });
 }
 
 // ---- Optional keys of the platforms -------------------------------------------------------------------------------------

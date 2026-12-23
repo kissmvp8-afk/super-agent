@@ -17,7 +17,7 @@ function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, n
   return [METHODS, '你是研究负责人，为本次查证选择下一步。目标：' + goal,
     '可调用论文库：' + JSON.stringify(indexes), '可调用平台：' + platforms.join('、'),
     web ? '未列出的官方库、注册库、监管机构、标准、负面结果和地方语言资料，可以把 site:域名 与问题写进 webQueries，交给已有 AI 联网搜索。不要编造网址。' : '本次没有已连接的 AI 联网搜索，webQueries 留空，从可调用的来源中选。',
-    '本次剩余查阅额度：' + remaining + '。limit 是这一批的上限，通常先读少量关键材料，再根据证据缺口继续，不必用满。空批次也消耗一次查阅机会，避免无结果地循环。',
+    '本次剩余查阅额度：' + remaining + '。limit 是这一批要读的篇数：首批读 10 篇左右，补查按缺口定，不必用满。空批次也消耗一次查阅机会，避免无结果地循环。',
     '按课题选来源，不必每个库都搜。since 是最早年份，可为寻找经典或历史证据往前取；kind 只是展示分类，不限制选哪些来源。',
     'queries/counterQueries 用适合所选论文库的检索词；platformQueries 给 code/model/dataset/pitfall 各自短词，可留空；webQueries 可用当地语言。只写可公开词，不发私人项目名、原话、路径、账号或密钥。',
     '已经查过的批次（包括空结果）：' + JSON.stringify(history),
@@ -25,7 +25,7 @@ function planPrompt(goal, { indexes, platforms, web, remaining, critic = null, n
     ...(critic ? ['独立点评：' + JSON.stringify(critic)] : []),
     ...(history.length ? ['决定哪些缺口值得继续查。可以调整来源或范围；确实无需再搜时 action=finish，说明已有依据、仍未知什么或下一步如何实验，保留点评分歧。'] : ['这是首批查证，请先给 search 计划。']),
     '只返回 <<<SURVEY_PLAN_JSON 和 SURVEY_PLAN_JSON>>> 之间的 JSON：',
-    '{"action":"search|finish","reason":"本批要解决的问题与选源理由","kind":"applied|engineering|academic|product|hybrid","queries":[],"counterQueries":[],"webQueries":[],"platformQueries":{"code":[],"model":[],"dataset":[],"pitfall":[]},"indexes":[],"platforms":[],"since":2020,"limit":5,"snowball":false}',
+    '{"action":"search|finish","reason":"本批要解决的问题与选源理由","kind":"applied|engineering|academic|product|hybrid","queries":[],"counterQueries":[],"webQueries":[],"platformQueries":{"code":[],"model":[],"dataset":[],"pitfall":[]},"indexes":[],"platforms":[],"since":2020,"limit":10,"snowball":false}',
     'finish 只需 action 和 reason。search 的三个查询数组至少一项非空；indexes/platforms 只填上面可调用的 id。',
   ].join('\n');
 }

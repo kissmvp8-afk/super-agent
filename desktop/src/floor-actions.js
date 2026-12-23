@@ -38,6 +38,9 @@ const { expertActions } = require('./expert-actions');
 // 调研 / 研究 / 写作 的关键词和先后顺序只在 request-split.js 定义一次；AI 判断不了时才按它们放层。
 const requestSplit = require('./request-split');
 const { looksLikeResearch, kindOf } = requestSplit;
+// 调研边找边读: reading starts with what arrived after EARLY_MS; the AI web search gets WEB_WAIT in all, and slower sources
+// LATE_WAIT once the first papers are read.
+const EARLY_MS = 15000, LATE_WAIT = 60000, WEB_WAIT = 180000;
 // Light work hands over cheapest-fast first (tier, then price); hard work keeps the quality order it was given.
 // Light work handed over: same level first; within it, one whose already-paid subscription covers it (no new money: Gemini Hydrogen,
 // then Claude Haiku) before a pay-as-you-go one (2026-11-30: when DeepSeek Flash cannot take it, Hydrogen does, on the plan's quota).
@@ -1408,20 +1411,77 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
             totalHits: null, status: event.state === 'done' ? 'searched' : 'failed' });
         }
       }
-      const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: searchPlan.webQueries, signal,
+      // 边找边读 (2026-12-23, the person's choice): what the libraries return first is read at once; slower libraries and the AI web
+      // search join the second half of the batch. Once that first half is read they get LATE_WAIT more, then the survey goes on.
+      const target = Math.min(settings.surveyPapers, Math.max(fp.FIRST_BATCH, Math.min(searchPlan.limit, 12)));
+      const late = new AbortController();
+      setTimeout(() => late.abort(), WEB_WAIT).unref?.();
+      const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ cutoff: late.signal, folder: s.folder, request: s.request, goal: s.goal, queries: searchPlan.webQueries, signal,
         check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence,
         onEngine: e => webSearchUpdate(searchPlan.webQueries, e) }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
       aiSearch.catch(() => {});   // read below; a stop while the indexes are searched must not leave it unhandled
-      const [found, platformResult] = await Promise.all([
-        fp.find({
-          extraGroups: aiSearch.then(r => r?.groups || [], () => []),
-          queries: [...new Set([...queries, ...counterQueries])], reportLinks: linkCheck.live, seedPapers, limit: searchPlan.limit, since: searchPlan.since, fetcher, snowball: searchPlan.snowball, allowUnavailable: true, cache, signal, onSearch, onBatch,
-          indexes: Object.fromEntries(searchPlan.indexes.map(id => [id, indexes[id]])),
-        }),
-        surveySources.searchMultiPlatform({
-          goal: s.goal, queries, counterQueries, platformQueries, platforms: searchPlan.platforms, from: searchPlan.since, preferences: prefs, fetcher, tokens, cache, signal, onSearch,
-        }).catch(() => ({ topic: surveySources.classifyTopic(s.goal, { kind: platformQueries.kind }), items: [], diagnostics: [], vulnerabilities: [], platformQueries })),
-      ]);
+      const platformSearch = surveySources.searchMultiPlatform({
+        goal: s.goal, queries, counterQueries, platformQueries, platforms: searchPlan.platforms, from: searchPlan.since, preferences: prefs, fetcher, tokens, cache, signal, onSearch,
+      }).catch(() => ({ topic: surveySources.classifyTopic(s.goal, { kind: platformQueries.kind }), items: [], diagnostics: [], vulnerabilities: [], platformQueries }));
+      // 论文库连不上时，请一位 AI 到那个网站上搜 (2026-12-23, the person's choice): only then, and only for the first batch.
+      const rescue = searchWithAIs ? async sites => {
+        const names = sites.map(x => x.name).join('、');
+        const asked = [...new Set([...queries, ...counterQueries])];
+        const out = await searchWithAIs({ sites, cutoff: late.signal, folder: s.folder, request: s.request, goal: s.goal, queries: asked, signal,
+          gradeEvidence: surveySources.gradeEvidence, onEngine: e => {
+            aiRun[e.name.replace(/（.*$|联网搜索$/, '').trim() + ' 代查 ' + names] = e.state;
+            onStage({ ai: { ...aiRun } });
+            if (e.state !== 'start') onSearch({ date: new Date().toISOString(), database: 'AI 代查 ' + names + ' · ' + e.name, query: asked.join('\n'),
+              retrieved: e.state === 'done' ? e.count : null, totalHits: null, status: e.state === 'done' ? 'searched' : 'failed' });
+          } });
+        return (out?.groups || []).map(g => ({ ...g, from: g.from + '（代查）' }));
+      } : null;
+      // Twice as many as will be read: an irrelevant or unreadable paper is replaced by the next one.
+      let found = await fp.find({
+        extraGroups: aiSearch.then(r => r?.groups || [], () => []),
+        queries: [...new Set([...queries, ...counterQueries])], reportLinks: linkCheck.live, seedPapers, limit: target * 2, since: searchPlan.since, fetcher, snowball: searchPlan.snowball, allowUnavailable: true, cache, signal, onSearch, onBatch,
+        indexes: Object.fromEntries(searchPlan.indexes.map(id => [id, indexes[id]])), early: { ms: EARLY_MS, limit: target }, rescue,
+      });
+      signal.throwIfAborted();
+      // Papers this survey already read in an earlier try are not read again (2026-12-11 实测: 「继续这一步」 started the reading
+      // over and the earlier batch was lost). The notes are kept per request beside its documents, read ones only.
+      const readFile = path.join(dataDir, 'documents', s.request + '-已读论文.json');
+      const paperKey = p => require('./research-evidence').sourceKey(p.link || p.title);
+      let earlier = {};
+      try { earlier = JSON.parse(fs.readFileSync(readFile, 'utf8')) || {}; } catch { /* nothing read yet */ }
+      const studyOnce = async (papers, { target = null, ...extra }) => {
+        const reuse = papers.filter(p => earlier[paperKey(p)]).map(p => earlier[paperKey(p)]);
+        const fresh = papers.filter(p => !earlier[paperKey(p)]);
+        const wanted = target === null ? null : target - reuse.length;
+        const got = wanted !== null && wanted <= 0 ? [] : await fp.studyInPasses({ goal: s.goal, papers: fresh, signal, ai: light, ...(wanted === null ? {} : { target: wanted }),
+          read: url => require('./public-document').readOfficial(url, 0, true, signal), ...extra });
+        for (const n of got) if (n.depth !== '未读到' && (n.link || n.title)) earlier[paperKey(n)] = n;
+        try { fs.mkdirSync(path.dirname(readFile), { recursive: true }); writeStateJson(readFile, Object.fromEntries(Object.entries(earlier).slice(-120))); } catch { /* best-effort */ }
+        return [...reuse, ...got];
+      };
+      const topicValue = require('./topic-value');
+      const readable = list => list.filter(n => n.depth !== '未读到').length;
+      const readBatch = async (papers, goal, before) => {
+        onStage({ stage: 'read', found: found.found, total: target, read: before, down: found.down });
+        const got = await studyOnce(papers, { target: goal, onRead: read => onStage({ stage: 'read', found: found.found, total: target, read: before + read, down: found.down }) });
+        onScreen(got);
+        return got.filter(n => !n.reading?.spare);   // relevant ones there was no room for stay unread, and out of the evidence
+      };
+      const trendSearch = topicValue.fieldTrend(queries, fetcher);   // 方向热度（只作参考）：OpenAlex 逐年发文数，失败就不写
+      trendSearch.catch(() => {});
+      const watched = [...found.papers];
+      const notes = await readBatch(found.papers, found.rest ? Math.ceil(target * 0.6) : target, 0);
+      if (found.rest) {
+        const timer = setTimeout(() => late.abort(), LATE_WAIT);
+        try {
+          // Left over from the first list (not read, not judged irrelevant): they compete again with what came late.
+          const done = notes.map(n => n.link || n.title), missing = target - readable(notes);
+          found = await found.rest({ exclude: done, limit: missing * 2, cutoff: late.signal });
+        } finally { clearTimeout(timer); }
+        signal.throwIfAborted();
+        watched.push(...found.papers);
+      } else found = { ...found, papers: [] };
+      const platformResult = await platformSearch;
       signal.throwIfAborted();
       // Merge verified non-paper links from Deep Research into platform findings so GitHub/HF/docs links are never discarded.
       const extraWeb = (found.webSources || []).filter(w => !platformResult.items.some(i => i.link === w.link));
@@ -1430,36 +1490,24 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       signal.throwIfAborted();
       const aiWeb = (aiFound?.items || []).filter(w => !platformResult.items.some(i => i.link === w.link));
       if (aiWeb.length) platformResult.items.push(...aiWeb);
-      await surveySources.readFoundSources(platformResult.items, { limit: searchPlan.limit, signal, diagnostics: platformResult.diagnostics,
-        read: url => require('./public-document').readOfficial(url, 0, true, signal) });
-      // Read actual README excerpts for top 3 GitHub repos so engineering/CUDA/benchmark hurdles are visible to the research lead.
-      const topRepos = platformResult.items.filter(i => i.kind === 'code' && /github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i.test(i.link || '')).slice(0, 3);
-      await Promise.all(topRepos.map(async repoItem => {
-        const readme = await surveySources.fetchRepoReadme(repoItem.repo || repoItem.link, { fetcher, githubToken: tokens.githubToken }).catch(() => null);
-        if (readme?.excerpt) repoItem.abstract = [repoItem.abstract, 'README 节选：' + readme.excerpt].filter(Boolean).join('\n').slice(0, 2400);
-      }));
-      onStage({ stage: 'read', found: found.found, total: found.papers.length, read: 0, down: found.down });
-      // Papers this survey already read in an earlier try are not read again (2026-12-11 实测: 「继续这一步」 started the reading
-      // over and the earlier batch was lost). The notes are kept per request beside its documents, read ones only.
-      const readFile = path.join(dataDir, 'documents', s.request + '-已读论文.json');
-      const paperKey = p => require('./research-evidence').sourceKey(p.link || p.title);
-      let earlier = {};
-      try { earlier = JSON.parse(fs.readFileSync(readFile, 'utf8')) || {}; } catch { /* nothing read yet */ }
-      const studyOnce = async (papers, extra) => {
-        const reuse = papers.filter(p => earlier[paperKey(p)]).map(p => earlier[paperKey(p)]);
-        const fresh = papers.filter(p => !earlier[paperKey(p)]);
-        const got = await fp.studyInPasses({ goal: s.goal, papers: fresh, signal, ai: light,
-          read: url => require('./public-document').readOfficial(url, 0, true, signal), ...extra });
-        for (const n of got) if (n.depth !== '未读到' && (n.link || n.title)) earlier[paperKey(n)] = n;
-        try { fs.mkdirSync(path.dirname(readFile), { recursive: true }); writeStateJson(readFile, Object.fromEntries(Object.entries(earlier).slice(-120))); } catch { /* best-effort */ }
-        return [...reuse, ...got];
+      const readPages = async () => {
+        await surveySources.readFoundSources(platformResult.items, { limit: target, signal, diagnostics: platformResult.diagnostics,
+          read: url => require('./public-document').readOfficial(url, 0, true, signal) });
+        // Read actual README excerpts for top 3 GitHub repos so engineering/CUDA/benchmark hurdles are visible to the research lead.
+        const topRepos = platformResult.items.filter(i => i.kind === 'code' && /github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i.test(i.link || '')).slice(0, 3);
+        await Promise.all(topRepos.map(async repoItem => {
+          const readme = await surveySources.fetchRepoReadme(repoItem.repo || repoItem.link, { fetcher, githubToken: tokens.githubToken }).catch(() => null);
+          if (readme?.excerpt) repoItem.abstract = [repoItem.abstract, 'README 节选：' + readme.excerpt].filter(Boolean).join('\n').slice(0, 2400);
+        }));
       };
-      const notes = await studyOnce(found.papers, { onRead: (read, total) => onStage({ stage: 'read', found: found.found, total, read, down: found.down }) });
-      onScreen(notes);
-      const watched = [...found.papers];
+      const [second] = await Promise.all([
+        found.papers.length ? readBatch(found.papers, target - readable(notes), readable(notes)) : [],
+        readPages(),
+      ]);
+      notes.push(...second);
       // Fetch OpenReview peer-review weaknesses for top OpenReview hits to surface real experimental flaws.
       const openReviewCritiques = [];
-      for (const p of found.papers.filter(x => /openreview\.net\/forum\?id=/i.test(x.link || '')).slice(0, 3)) {
+      for (const p of watched.filter(x => /openreview\.net\/forum\?id=/i.test(x.link || '')).slice(0, 3)) {
         const fid = (p.link.match(/[?&]id=([A-Za-z0-9_-]+)/) || [])[1];
         if (fid) openReviewCritiques.push(...(await surveySources.fetchOpenReviewCritiques(fid, fetcher).catch(() => [])));
       }
@@ -1469,9 +1517,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       onStage({ stage: 'judge', total: notes.length, read });
       const lead = offices.job('research');
       const criticId = researchCritic(lead.provider);
-      const topicValue = require('./topic-value');
-      // 方向热度（只作参考）：OpenAlex 逐年发文数，失败就不写
-      const trend = await topicValue.fieldTrend(queries, fetcher).catch(error => { if (signal.aborted) throw error; return []; });
+      const trend = await trendSearch.catch(error => { if (signal.aborted) throw error; return []; });
       signal.throwIfAborted();
       const assess = async history => {
         const trail = '\n已执行的查证与结果（不要重复要求同一查询）：' + JSON.stringify(history);
@@ -1512,12 +1558,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       onStage({ inquiry: { history } });
       const first = await assess(history);
       const followed = await inquiry.followups({ current: first, history,
-        remaining: Math.max(0, settings.surveyPapers - Math.max(1, notes.length)), propose, signal, assess,
+        remaining: Math.max(0, settings.surveyPapers - Math.max(1, read)), propose, signal, assess,
         save: history => onStage({ inquiry: { history } }),
         collect: async plan => {
           onStage({ stage: 'find', followup: [...plan.queries, ...plan.webQueries], inquiry: { history } });
           const web = searchWithAIs && plan.webQueries.length
-            ? await searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: plan.webQueries, signal, onEngine: e => webSearchUpdate(plan.webQueries, e),
+            ? await searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: plan.webQueries, signal, cutoff: AbortSignal.timeout(WEB_WAIT), onEngine: e => webSearchUpdate(plan.webQueries, e),
               check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence })
               .catch(error => { if (signal.aborted) throw error; return { groups: [], items: [], tried: [] }; })
             : { groups: [], items: [], tried: [] };
@@ -1589,7 +1635,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       onStage({ stage: 'judge', read, total: notes.length, inquiry: inquiryRecord });
       if (followed.needsSources) throw new Error('已完成自主检索，仍未取得可核对的原始资料；已保留查证记录，不能把检索线索当作结论');
       const quality = surveySources.auditSurveyQuality({
-        papers: notes,
+        papers: notes.filter(n => n.reading?.action !== 'skip' || n.retracted),
         platformItems: platformResult.items,
         deep,
         counterEvidenceCount: (platformResult.counterLinks?.length || 0) + openReviewCritiques.filter(c => c.weaknesses).length
