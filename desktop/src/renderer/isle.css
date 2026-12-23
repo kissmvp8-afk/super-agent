@@ -67,6 +67,10 @@
 .isle > .chip.working:hover, .isle .status-chip:hover { background: rgba(255, 255, 255, .07); }
 .isle > .chip.working:active, .isle .attention-wrap > .chip.attention:active {
   scale: .94; transition-duration: var(--motion-press); transition-timing-function: var(--ease-spring); }
+.isle > .chip.rest { color: var(--isle-dim); cursor: pointer; transition: color var(--motion-base) var(--ease), scale var(--motion-base) var(--ease); }
+.isle > .chip.rest:hover { color: var(--isle-fg); background: rgba(255, 255, 255, .07); }
+.isle > .chip.rest:active { scale: .94; }
+.isle > .chip.rest[hidden] { display: none; }
 .isle .attention-wrap { position: static; }
 .isle .attention-wrap > .chip.attention { background: var(--accent); color: var(--accent-text); font-weight: 600; }
 .isle .attention-wrap > .chip.attention:hover { background: var(--accent-2); }

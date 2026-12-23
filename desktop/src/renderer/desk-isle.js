@@ -1,7 +1,7 @@
 'use strict';
 // 桌面顶上的灵动岛：主窗口告诉它画什么（desk-isle.js），点了什么就交回去。等你定的事先是一张小卡，点「稍后」收成「待你处理」。
 (function () {
-  const api = window.deskIsle, root = document.getElementById('isle'), ask = document.getElementById('isle-ask'), chip = document.getElementById('attention-button');
+  const api = window.deskIsle, root = document.getElementById('isle'), ask = document.getElementById('isle-ask'), chip = document.getElementById('attention-button'), rest = document.getElementById('isle-rest');
   const { Isle } = window;
   let view = null, open = null, folded = null, over = false, shrink = 0;
 
@@ -38,12 +38,19 @@
     view = next;
     if (!view) { fold(); return; }
     Isle.show(root, view.items);
-    chip.hidden = !view.waits;
-    chip.textContent = '待你处理 ' + view.waits;
+    Isle.morph(root, () => {
+      chip.hidden = !view.waits;
+      chip.textContent = '待你处理 ' + view.waits;
+      chip.classList.toggle('all-seen', view.seen);
+      rest.hidden = Boolean(view.items.length || view.waits || !view.rest);   // nothing going on: the quiet capsule
+      if (!rest.hidden) rest.textContent = view.rest;
+      Isle.sync(root);
+    });
     if (view.card && view.card.id !== folded) unfold(view.card); else if (open && open !== view.card?.id) fold();
     Isle.sync(root);
   }
   for (const b of root.querySelectorAll('.isle-live, .isle-more')) b.addEventListener('click', () => api.act('open'));
+  rest.addEventListener('click', () => api.act('back'));
   chip.addEventListener('click', () => { if (view?.card) { folded = null; unfold(view.card); } else api.act('open'); });
 
   // the clear part of the window belongs to what is under it

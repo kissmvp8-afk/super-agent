@@ -265,6 +265,7 @@
     try {
       state = await api.setHandsOff(level);
       renderAutopilot();
+      tellDesk();
       if (level !== 'watch' && current && workState && !workState.finished && !workState.defer_person) {
         await api.setDeferPerson(current.id, true, false);
         await loadOutline();
@@ -463,12 +464,21 @@
   api.onShareAuto?.(on => { shareAuto.checked = on === true; });
   shareAuto?.addEventListener('change', async () => { const on = shareAuto.checked; try { shareAuto.checked = await api.shareAuto(on); } catch (error) { shareAuto.checked = !on; showToast(plainError(error)); } });
   api.onPhonePaired?.(name => showToast({ text: `${name} 连上了`, tone: 'ok' }));
+  // what the capsule in the app says when nothing is going on and nothing waits: the one on the desktop then says the same
+  function isleRest() {
+    if (!ui.working.hidden) return ui.working.textContent;
+    const share = $('isle-share-chip');
+    if (share && !share.hidden) return share.textContent;
+    if (window.ShareIsle?.isOpen()) return '分享到愚公';
+    return ui.handsWrap && !ui.handsWrap.hidden ? '托管 · ' + handsOf().name : '';
+  }
+  window.addEventListener('isle-share-rest', () => tellDesk());
   let deskSig = '';
   const deskLater = new Set();
   function tellDesk() {
     if (!api.isleDesk) return;
     const c = (district.cards || []).find(x => settles(x) && !deskLater.has(x.id)) || null;
-    const view = { items: window.IsleFigure.urgent(projectsCache, state.project?.folder).slice(0, 4), waits: district.items.length,
+    const view = { items: window.IsleFigure.urgent(projectsCache, state.project?.folder).slice(0, 4), waits: district.items.length, seen: district.items.every(it => it.seen), rest: isleRest(),
       card: c && { id: c.id, question: c.question, where: c.where, projectName: c.projectName, why: c.why, recommended: c.recommended,
         options: c.options.map(o => ({ label: o.label, consequence: o.consequence })), live: c.kind === 'choose' ? liveOf(c.request) : null } };
     const sig = JSON.stringify(view);
@@ -807,6 +817,11 @@
     } else {
       await goTo(p.folder, it.request, it.floor);
       if (Number.isInteger(it.module)) jumpToModule(it.module);
+      if (it.kind === 'project-card') {
+        const card = [...ui.projectHub.querySelectorAll('.project-intake')].at(-1);
+        card?.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'instant' : 'smooth' });
+        if (card) window.Motion.animate(card, [{ scale: 1 }, { scale: 1.015 }, { scale: 1 }], { duration: 'slow', easing: 'out' });
+      }
       if (it.kind === 'reopen') {
         toggleBuilding(true, false);
         const banner = [...document.querySelectorAll('.fl-banner')].find(el => el.dataset.ticket === it.ticket);
@@ -1228,7 +1243,12 @@
     try {
       const wantRepo = ghView && ghView.login && m.repo && m.repo.on;
       const made = m.card ? await api.ideaCard('confirm',null,{id:m.card.id,version:m.card.version},{repo:wantRepo ? m.repo.name : null}) : await api.foundProject(m.seed, wantRepo ? m.repo.name.replace(/^-+|-+$/g, '') : null, m.topic ? {format:m.topic.format,chapters:m.topic.chapters.split(/[、,，\n]/)} : null);
-      m.founded = { folder: made.folder, request: made.request };
+      // every answer about this idea is settled at once: an earlier one would still offer to build it
+      for (const x of talk) if (x === m || (m.card && x.card?.id === m.card.id)) {
+        x.founded = { folder: made.folder, request: made.request };
+        x.text = window.AnswerParts.settled(x.text);
+        if (x.body) x.body = window.AnswerParts.settled(x.body);
+      }
       const where = made.github ? '代码放在 GitHub 的 ' + made.github.owner + '/' + made.github.repo + '（私有）。以后每做好一件事，我会开一个合并请求，你看一眼点「合并」就行。'
         : made.githubError || '';
       talk.push({ role: 'ai', id: 'a' + Date.now().toString(36), text: '建好了：「' + made.name + '」。' + where + '原话和资料已交给项目总管，接下来由它整理具体项目卡。', links: [], choices: [] });
@@ -9319,6 +9339,7 @@
 
   if (api.onCoordinatorChanged) {
     api.onCoordinatorChanged((message) => {
+      if (message?.card) projectsSoon();   // a project card just written or filled in changes what waits on the first page
       if (message?.folder && state.project?.folder && message.folder !== state.project.folder) return;
       loadProjectHub();
     });

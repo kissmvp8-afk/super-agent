@@ -107,7 +107,7 @@ function mergeFieldVerdicts(rooms) {
 // Kinds that only tell the person something: seen once is enough. Everything else waits for an answer.
 const NOTICE_KINDS = new Set(['patrol', 'audit']);
 const REDLINE_KINDS = new Set(['paid', 'budget', 'machine-release']);
-const DIRECTION_KINDS = new Set(['roadmap', 'pivot', 'field-verdict', 'choose', 'joint-plan', 'review-split', 'outline']);
+const DIRECTION_KINDS = new Set(['roadmap', 'pivot', 'field-verdict', 'choose', 'joint-plan', 'review-split', 'outline', 'project-card']);
 function decisionTier(kind, notice) {
   if (notice || kind === 'finished' || kind === 'merge') return 'notice';
   if (REDLINE_KINDS.has(kind)) return 'redline';
@@ -213,6 +213,11 @@ function districtView(projects, state) {
           { text: t.note, ticket: t.id },
         );
     }
+    // the project card the coordinator wrote: until it is filled in and confirmed nothing starts, so it waits here like the rest
+    for (const c of p.archived ? [] : (state.projectCards || []).filter(c => c.project === project))
+      add(project + ':project-card:' + c.id, 'project-card', c.moveTo ? '请决定转到旧项目还是继续新建' : !c.prepared ? '项目卡还没整理好，请让项目总管接着整理'
+        : c.ready ? '项目卡整理好了，等你确认' : c.missing.length ? '项目卡还差「' + c.missing.join('」「') + '」' : '项目总管有一句话要问你', place,
+      { text: c.reply || '', title: c.title, missing: c.missing, prepared: c.prepared, ready: c.ready, moveTo: c.moveTo });
     for (const r of raw.values()) roomNeeds(r, {}, requestNeeds(r, planning.has(r.id)));
     // an outline that was not written leaves nothing in the ledger
     for (const t of state.troubles || []) {
