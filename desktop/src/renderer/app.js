@@ -95,7 +95,6 @@
   // the first page; going into a project, or to one of its requests, leaves it.
   let atHome = true;
   // "帮我解决": retries the app arranged for later (a used-up quota), by what they retry: key -> {timer, at}.
-  const laters = new Map();
 
   // Workbench comfort & smoothness state: cached projects, filter/search, draft preservation, streaming log buffers, toast, theme.
   // 公告栏和「待你处理」上直接拍板（研究回头、会审分歧、专家草稿、失联训练止损、递单、联合训练、重开一层）；答完条目由电脑撤下
@@ -145,12 +144,19 @@
     neighborhood.update = (list, snap) => { drawCity(list, snap); homeSky.update({ projects: list, cards: snap?.cards || [] }); };
   }
   // A card answered on the home deck: the same three ways as the cards in the 总管's conversation (chooseNeed).
+  const folderOfCard = it => projectsCache.find(p => p.cityId === it.project)?.folder || null;
   async function decideHome(c, i, reason) {
     const o = c.options[i], a = o?.act, live = district.items.find(x => x.id === c.id);
     if (!a || a.do === 'open') {
       if (live) { markSeen([live.id]); await openAttention(live); }
       else if (c.request) openById(c.request);
       return 'open';
+    }
+    if (a.do === 'fix') {
+      if (!live?.trouble) throw new Error('这件事已经处理好了');
+      const how = await mendNow(live.trouble, { folder: folderOfCard(live) });
+      await loadProjects();
+      return how === 'later' ? 'open' : 'done';
     }
     if (a.do === 'answer' && a.why && !reason) return 'reason';
     if (a.do === 'answer') await api.answerDecision(c.request, a.card, a.choice, reason);
@@ -1337,6 +1343,7 @@
     if (!repoUi.picker.hidden) { show(repoUi.picker, false); openRepoPicker(); }
     await loadRepoStrip();
     renderProjectHub();
+    await mendAfter('github');
   }
 
   // Under the question, one quiet line: an AI to connect first, else what waits for the person.
@@ -2736,7 +2743,7 @@
         : d.error || (d.step === 'review' ? '另一家 AI 正在复核' : '正在整理资料');
       const hero = el('section', 'card doc-hero');
       const trouble = !memberReport && d.error && !['setup', 'queued', 'done'].includes(d.status)
-        ? troubleCard(d.error, { key: 'doc:' + id, retry: () => renderDocument('start') }) : null;
+        ? troubleCard(d.error, { request: id, retry: () => renderDocument('start') }) : null;
       hero.append(el('h2', '', docTitle(d)), trouble || el('p', d.error ? 'error' : 'muted', statusText));
       if (d.paper && Array.isArray(d.paper.sections) && d.paper.sections.length) {
         const total = d.paper.sections.length;
@@ -3098,7 +3105,7 @@
     current = item;
     researchOpen = true;
     if (!researchView && window.ResearchView) {
-      researchView = window.ResearchView.mount($('research-page'), { api, nameOf, onBack: async () => {
+      researchView = window.ResearchView.mount($('research-page'), { api, nameOf, trouble: troubleCard, onBack: async () => {
         current = null; researchOpen = false; researchView.close(); renderMain(); await refresh();
       } });
     }
@@ -5119,6 +5126,7 @@
       state = await api.state();
       renderAll();
     }
+    if (was && was.kind === 'connect' && was.provider.id !== 'github') await mendAfter('login');
   }
 
   api.onTerminalData(({ id, data }) => { if (id === terminalId && term) term.write(data); });
@@ -5144,6 +5152,7 @@
     if (exitedFor && (exitedFor.kind === 'install' || exitedFor.kind === 'update')) {
       detected = await api.detectProviders();
       renderHelpers();
+      await mendAfter('install');
     } else if (exitedFor && exitedFor.kind === 'connect' && (exitedFor.provider.id === 'claude' || exitedFor.provider.id === 'codex')) {
       state = await api.state();
       renderHelpers();
@@ -5183,6 +5192,7 @@
       state = await api.state();
       renderHeader();
       refreshRings();
+      await mendAfter('model', 'budget');
     },
   });
   async function loadSettings() {
@@ -5406,6 +5416,9 @@
       workState = work;
       $('request-book').hidden = false;
       renderOutline();
+      const t = troubleOf(item.id);
+      if (t?.type === 'outline' && !s.running) ui.outlineError.replaceChildren(troubleCard(t.head, { request: item.id }));   // it failed while nobody looked
+      else if (!t || s.running) ui.outlineError.querySelector('.trouble')?.remove();
       return s;
     } catch (error) {
       if (current === item) {
@@ -6393,8 +6406,11 @@
         handoffRow.append(el('span', null, '接手 AI：'), handoffSelect);
       }
       const last = [...m.steps].reverse().find(st => st.outcome === 'failed');
+      const moreFields = [...(asking ? [] : [note]), ...(handoffRow ? [handoffRow] : [])];   // under 「···」, unless it asked something
+      if (asking) note.className = 'trouble-answer';
       const card = troubleCard(m.reason || '这一步没做成', {
-        provider: last ? last.provider : m.dispatch.write.provider, key: 'module|' + request + '|' + m.index, always: true,
+        provider: last ? last.provider : m.dispatch.write.provider, request, module: m.index, always: true,
+        field: asking ? note : null, more: moreFields, own: () => Boolean(note.value.trim() || handoffSelect?.value),
         retry: async () => {
           const pickedHandoff = handoffSelect && handoffSelect.value ? JSON.parse(handoffSelect.value) : null;
           retryDrafts.delete(rKey);
@@ -6403,18 +6419,7 @@
           if (current && current.id === request) { await loadOutline(); await refreshHeader(); }
         },
       });
-      if (asking && card && card.querySelector('.trouble-row')) {   // the question, then the answer, then the button
-        note.className = 'trouble-answer';
-        card.insertBefore(note, card.querySelector('.trouble-row'));
-        if (handoffRow) card.insertBefore(handoffRow, card.querySelector('.trouble-row'));
-        retry.append(card);
-      } else if (asking) {
-        retry.append(card, note);
-        if (handoffRow) retry.append(handoffRow);
-      } else {
-        retry.append(card, el('div', 'note', '也可以先补充几句，再点上面的按钮：'), note);
-        if (handoffRow) retry.append(handoffRow);
-      }
+      retry.append(card);
     }
     const dev = developmentDetails(m);
     let steps = null;
@@ -7574,18 +7579,10 @@
     }
   }
 
-  // What "帮我解决" may do when planning failed: try again, or let another connected AI plan (when the planner's quota is used up).
-  function plannerHelp(kind) {
+  const plannerHelp = kind => {
     const request = current.id;
-    const planner = outlineState && outlineState.planner;
-    const other = agentList.find(a => a.id !== planner && state.providers.some(p => p.id === a.id && p.ready));
-    return {
-      provider: planner, key: 'plan|' + request + '|' + kind,
-      alternative: other ? { id: other.id, name: nameOf(other.id) } : null,
-      retry: async () => { if (current && current.id === request) await runPlanner(kind); },
-      switchTo: async id => { await api.setRole('plan', id); state = await api.state(); if (current && current.id === request) await runPlanner(kind); },
-    };
-  }
+    return { request, provider: outlineState?.planner, retry: async () => { if (current && current.id === request) await runPlanner(kind); } };
+  };
 
   function renderPlanningProgress(progress) {
     window.PlanningDisplay.outline($('outline-progress'), progress);
@@ -7671,13 +7668,12 @@
     if (!current) await refresh();
   });
 
-  // ---- when something goes wrong: one plain sentence and a "帮我解决" button (friendly.js says what it is and what the button does) --
-  // ctx: {provider, key, retry, alternative, switchTo, always}. Messages that are not about an AI failing stay as they are, unless
-  // `always` (a module that did not get done).
-  function diagnoseIn(message, ctx) {
-    return window.Friendly.diagnose(message, { providers: state.providers, quota: Object.fromEntries(liveQuota), provider: ctx.provider,
-      alternative: ctx.switchTo ? ctx.alternative : null });
-  }
+  // ---- when something goes wrong: a picture of where it broke, one sentence, one button (trouble-figure.js; friendly.js says what
+  // it is, the computer's own tries and what the button sets going are in trouble-actions.js) ----------------------------------------
+  // ctx: {request, module, folder, provider, retry, own, field, more, always, small}. retry: the page's own way, used where the computer
+  // keeps no record of it, or while own() says the person added something to send along. Messages that are not about something the
+  // picture can show stay as they are, unless `always`.
+  const troubleOf = (request, module = null) => (state?.troubles || []).find(t => t.request === request && (module === null || t.module === module)) || null;
 
   function showTrouble(box, message, ctx) {
     const card = troubleCard(message, ctx);
@@ -7685,77 +7681,68 @@
   }
 
   function troubleCard(message, ctx) {
-    const d = diagnoseIn(message, ctx);
-    if (!d.known && !ctx.always) return null;
-    const box = el('div', 'trouble');
-    const say = el('div', 'trouble-say', d.say);
-    const row = el('div', 'trouble-row');
-    const later = laters.get(ctx.key);
-    if (later) {
-      row.append(el('span', 'trouble-plan', '已安排：' + window.Friendly.backWords(later.at) + ' 自动再试（软件要开着）。'),
-        link('取消', () => { clearTimeout(later.timer); laters.delete(ctx.key); box.replaceWith(troubleCard(message, ctx) || ''); }));
-    } else if (d.kind !== 'none') {
-      const go = button(d.kind === 'ask' ? '照我说的再改' : '帮我解决', 'primary', async () => {
-        go.disabled = true;
-        go.textContent = '正在处理……';
-        try {
-          await fix(d, ctx, plan);
-        } catch (error) {
-          plan.textContent = '没解决：' + plainError(error);
-          go.disabled = false;
-          go.textContent = '再试一次';
-          return;
-        }
-        if (box.isConnected) box.replaceWith(troubleCard(message, ctx) || '');
-      });
-      const plan = el('span', 'trouble-plan', '点了会：' + d.plan);
-      row.append(go, plan);
-      // fixed by hand (signed in, installed): go on without asking the button again
-      if (ctx.retry && !['retry', 'quota', 'ask'].includes(d.kind)) row.append(link('已经弄好了，接着做', async () => { await ctx.retry(); }));
-    }
-    const raw = document.createElement('details');
-    raw.className = 'trouble-raw';
-    raw.append(el('summary', null, '原始信息'), el('div', 'trouble-raw-text', message));
-    box.append(say, row, raw);
-    return box;
+    const kept = ctx.request ? troubleOf(ctx.request, ctx.module ?? null) : null;
+    const d = window.Friendly.diagnose(message, { providers: state.providers, quota: Object.fromEntries(liveQuota), provider: ctx.provider });
+    if (!kept && !d.known && !ctx.always) return null;
+    const t = kept || { ...d, who: d.provider, whoName: d.name, other: null, machine: null };
+    const raw = el('div', 'trouble-raw-text', message);
+    const at = kept?.at && window.Friendly.backWords(kept.at);
+    return window.TroubleFigure.card({ t, small: ctx.small, field: ctx.field,
+      heal: kept?.running ? { words: '正在再试', only: true } : at ? { words: at + ' 自动再试' } : null,
+      onCancel: at ? () => api.troubleCancel(kept.request, kept.module) : null,
+      onGo: d.kind === 'none' ? null : () => mendNow(t, ctx), more: [...(ctx.more || []), raw] });
   }
 
-  async function fix(d, ctx, plan) {
-    const p = state.providers.find(x => x.id === d.provider);
-    const helper = async kind => {
-      if (!p) { await openHelpers(); return; }
+  // The button. What needs the person's hands (signing in, installing, clearing the disk) opens the right place, and the work goes on
+  // by itself once that is done: mendAfter() is called where each of those ends.
+  let mending = null;   // { cause, provider, go }
+  async function mendNow(t, ctx = {}) {
+    const folder = ctx.folder || state.project?.folder || null;   // the person may be in another project by the time it is done
+    const again = here => (ctx.retry && (!t.request || ctx.own?.()) ? ctx.retry() : api.troubleFix(t.request, t.module, folder, here));
+    const p = state.providers.find(x => x.id === t.who);
+    const wait = () => { mending = { cause: t.cause, provider: t.who, go: () => again(true) }; return 'later'; };
+    if (t.kind === 'install' || t.kind === 'login' || t.kind === 'unsure') {
+      if (t.kind === 'unsure' && p && LIVE_QUOTA.has(p.id)) {   // look at the quota first: used up -> it goes on when that is back
+        const q = await api.liveQuota(p.id, true).catch(() => null);
+        if (q) { liveQuota.set(p.id, q); renderRings(); }
+        if (window.Friendly.quotaBack(q)) { await again(true); return 'later'; }
+      }
       await openHelpers();
-      await openTerminal(p, kind);
-    };
-    if (d.kind === 'install') return helper('install');
-    if (d.kind === 'model') return openHelpers();
-    if (d.kind === 'reinstall') {   // put it back in the AI 助手 drawer, where the progress shows
+      if (p) await openTerminal(p, t.kind === 'install' ? 'install' : 'connect');
+      return wait();
+    }
+    if (t.kind === 'reinstall') {   // put it back in the AI 助手 page, where the progress shows
       await openHelpers();
       if (p) await startUpdates([p.id]);
-      return;
+      return wait();
     }
-    if (d.kind === 'login') return helper('connect');
-    if (d.kind === 'unsure') {   // look at the quota first: used up -> wait for it; otherwise most likely the sign-in
-      plan.textContent = '正在查 ' + (p ? p.name : 'AI') + ' 的额度……';
-      let q = null;
-      if (p && LIVE_QUOTA.has(p.id)) {
-        try { q = await api.liveQuota(p.id, true); } catch { q = null; }
-        if (q) { liveQuota.set(p.id, q); renderRings(); }
-      }
-      const back = window.Friendly.quotaBack(q);
-      if (back) return fix({ ...d, kind: 'quota', back }, ctx, plan);
-      return helper('connect');
-    }
-    if (d.kind === 'quota') {
-      if (ctx.switchTo && ctx.alternative) return ctx.switchTo(ctx.alternative.id);
-      const at = d.back > 0 ? d.back + 60e3 : Date.now() + 30 * 60e3;
-      const timer = setTimeout(async () => { laters.delete(ctx.key); try { await ctx.retry(); } catch { /* the card shows again */ } },
-        Math.min(Math.max(at - Date.now(), 1000), 2 ** 31 - 1));
-      laters.set(ctx.key, { timer, at });
-      return;
-    }
-    return ctx.retry();
+    if (t.kind === 'model') { await openHelpers(); return wait(); }
+    if (t.kind === 'budget') { await openSettings(); room.go('cost-step'); return wait(); }
+    if (t.kind === 'github') { await openGithub(true); return wait(); }
+    if (t.kind === 'disk') { await api.troubleStorage(); return wait(); }
+    const done = await again(false);
+    return done?.later ? 'later' : 'done';
   }
+  async function mendAfter(...causes) {
+    const m = mending;
+    if (!m || !causes.includes(m.cause)) return;
+    mending = null;
+    try {
+      await m.go();
+      await api.troubleSolved(m.cause, m.provider);   // whatever else stopped on the same thing
+      showToast('弄好了，接着做');
+    } catch (error) { showToast(plainError(error)); }
+  }
+  window.addEventListener('focus', () => mendAfter('disk'));   // back from the system's storage page
+
+  if (api.onTroubles) api.onTroubles(message => {
+    if (state) state.troubles = message.troubles;
+    if (!current || current.id !== message.request) return;
+    if (researchOpen) researchView?.refresh();
+    else if (!documentOpen) loadOutline();
+  });
+  if (window.BoardDetail) window.BoardDetail.onMend = t => mendNow(t);
+  if (api.onTroubleNews) api.onTroubleNews(news => showToast(news.text));
 
   // ---- after the work is in the project folder: open it, change it with one sentence, what it cost, what changed --------------------
   let tweakDraft = { request: null, text: '', module: null, picked: false };   // 说一句话就能改: what the user is typing, and the module
@@ -8612,6 +8599,13 @@
     const live = district.items.find(x => x.id === c.id);
     const answer = needsAnswered.get(c.id);
     const doneText = answer ? null : (district.ids && !live ? '已处理' : null);
+    if (c.trouble && live?.trouble && !answer) {   // 出错：断在哪的图，一个按钮
+      const box = el('div', 'decision-card need room-card');
+      box.dataset.need = c.id;
+      box.append(...(c.where ? [el('div', 'tag', c.where)] : []), window.TroubleFigure.card({ t: live.trouble, small: true, onGo: () => mendNow(live.trouble, { folder: folderOfCard(live) }),
+        more: [link('去看看', () => { markSeen([live.id]); openAttention(live); })] }));
+      return box;
+    }
     // 卡片上只放一两句；原文（论文评估的理由、递单的一串要求……）点开看（2026-12-04 用户：太长显示不全又点不开）
     let more = null;
     if (c.detail && !answer && !doneText) {
@@ -8641,7 +8635,7 @@
   async function chooseNeed(c, i) {
     const o = c.options[i], a = o.act, live = district.items.find(x => x.id === c.id);
     if (needsBusy.has(c.id)) return;
-    if (a.do === 'open') {
+    if (a.do === 'open' || a.do === 'fix') {   // fix: only once its picture is gone, there is nothing left to press
       if (live) { markSeen([live.id]); await openAttention(live); }
       else if (c.request) openById(c.request);
       return;

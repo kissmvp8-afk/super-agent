@@ -520,7 +520,7 @@ window.HomeSky = (() => {
       const why = el('div', 'dk-why');
       if (rec !== null) why.append(el('b', '', '推荐「' + c.options[rec].label + '」'), document.createTextNode(c.why ? '：' + c.why : ''));
       else why.textContent = c.why || '这件事要你判断，我不替你推荐。';
-      body.append(why);
+      if (!c.trouble) body.append(why);
       if (c.detail) body.append(el('div', 'dk-detail', c.detail));
       const state = busy.get(c.id);
       if (state?.error) body.append(el('div', 'dk-error', state.error));
@@ -564,6 +564,7 @@ window.HomeSky = (() => {
     // the card's picture: the building it is about, standing in its own little dusk, the floor that asks lit up
     function art(c, t, big = false) {
       const a = el('div', 'dk-art');
+      if (c.trouble && window.TroubleFigure) { a.classList.add('dk-art-trouble'); a.append(window.TroubleFigure.figure(c.trouble)); return a; }   // 断在哪
       a.append(el('i', 'dk-art-glow'), el('i', 'dk-art-stars'));
       if (t?.g?.svg) {
         const pic = t.g.svg.cloneNode(true);

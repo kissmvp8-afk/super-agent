@@ -139,6 +139,13 @@ function districtView(projects, state) {
   // Requests set aside by 「这条先放 3 天」 (request-snooze.js): folder -> [request id]. What they wait for leaves the list until the
   // day; its ids are kept apart (held) so the phone does not take it for news when it comes back (the reminder says it once).
   const held = new Set();
+  // 出错 (trouble-desk.js): what the app is trying again by itself is not here yet (held, like the ones set aside); the rest carries
+  // what the picture needs. A request with several stopped modules in one entry shows the one that needs the person.
+  const troubleFor = (request, need) => {
+    if (!['failed', 'stuck'].includes(need.kind)) return null;
+    const all = (state.troubles || []).filter(t => t.request === request && (!Number.isInteger(need.module) || t.module === need.module));
+    return all.find(t => !t.quiet) || all[0] || null;
+  };
   for (const p of projects) {
     const project = projectId(p.folder),
       place = { project, projectName: p.name },
@@ -154,13 +161,15 @@ function districtView(projects, state) {
         const connection = need.kind === 'gemini-member-connect';
         const key = connection ? need.kind : [project, room.id, need.kind, need.card ?? need.item ?? need.pivot ?? need.module ?? need.round ?? (need.requests ? need.requests.join('+') : '')].join(':');
         if (connection && items.some(it => it.id === key)) continue;
-        if (aside.has(room.id)) { held.add(key); continue; }
+        const trouble = troubleFor(room.id, need);
+        if (aside.has(room.id) || trouble?.quiet) { held.add(key); continue; }
         held.delete(key);
         add(key, need.kind, need.words, at, {
           text: need.text || (need.issues?.length ? need.issues.join('；') : String(room.text || '').slice(0, 180)),
-          module: need.module ?? null,
+          module: need.module ?? trouble?.module ?? null,
+          ...(trouble ? { trouble } : {}),
           ...(need.card ? { card: need.card, options: need.options, recommended: need.recommended } : {}),
-          mobile: ['decision', 'choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split', 'paper-proof', 'paper-left', 'field-verdict'].includes(need.kind),
+          mobile: Boolean(trouble) || ['decision', 'choose', 'paid', 'accepting', 'failed', 'outline', 'merge', 'pivot', 'review-split', 'paper-proof', 'paper-left', 'field-verdict'].includes(need.kind),
           ...(need.verdict ? { verdict: need.verdict } : {}),
           ...(need.requests ? { requests: need.requests, ...(need.detail ? { detail: need.detail } : {}) } : {}),
           ...(need.kind === 'field-verdict' ? { reason: need.reason || '', suggestion: need.suggestion || '', ...(need.criticNote ? { criticNote: need.criticNote } : {}), ...(need.valueNote ? { valueNote: need.valueNote } : {}) } : {}),
@@ -205,6 +214,11 @@ function districtView(projects, state) {
         );
     }
     for (const r of raw.values()) roomNeeds(r, {}, requestNeeds(r, planning.has(r.id)));
+    // an outline that was not written leaves nothing in the ledger
+    for (const t of state.troubles || []) {
+      const at = t.type === 'outline' && !t.quiet && rooms.get(t.request);
+      if (at) roomNeeds((p.items || []).find(r => r.id === t.request), { floor: at.floor ?? null, floorName: at.floorName ?? '' }, [{ kind: 'failed', words: '大纲没写成' }]);
+    }
   }
   const spending = state.budget;
   if (spending?.error || spending?.reached)
