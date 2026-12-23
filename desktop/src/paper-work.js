@@ -114,6 +114,7 @@ async function evidenceFor(engine, s) {
   return { ...evidence, texts: { ...evidence.texts, ...resolved } };
 }
 
+const length = require('./paper-length');
 const rebuttal = require('./paper-rebuttal');
 function planRebuttal(s,text,options) { return rebuttal.planRebuttal(s,text,options); }
 function updateRebuttalItem(s,itemId,patch) { return rebuttal.updateRebuttalItem(s,itemId,patch); }
@@ -183,7 +184,11 @@ async function buildBundle(engine, s, retryPdf = false, signal = null) {
   s.paper.preflight = paper.CLASSES[s.paper.format] ? paper.preflightManuscript(s) : null;
   const build = again => paper.build(engine.paperRoot, s, engine.paperCompile, again);
   if (!paper.CLASSES[s.paper.format]) return build(retryPdf);
-  return require('./paper-layout').tidy(engine, s, build, { signal, retry: retryPdf });
+  const bundle = await require('./paper-layout').tidy(engine, s, build, { signal, retry: retryPdf });
+  const pages = length.measured(s.paper, bundle);
+  if (pages) s.paper.pages = pages; else delete s.paper.pages;
+  s.paper.preflight = paper.preflightManuscript(s);
+  return bundle;
 }
 
 // One AI call for chapter i (a draft or its independent review). True once the chapter is reviewed and signed off.
@@ -297,7 +302,7 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
     (code ? codeText.material(code) : '') +
     (reviewing ? '' : siblingText(s, i)) +
     '\n上次意见：' +
-    feedback + (c.previousBody ? '\n保留已经核实的部分，只修订指出的问题：'+c.previousBody : '') +
+    feedback + (!reviewing && c.brief ? '\n这一稿必须做到：' + c.brief : '') + (c.previousBody ? '\n保留已经核实的部分，只修订指出的问题：'+c.previousBody : '') +
     userNotesText +
     '\n' +
     instructions +
@@ -421,6 +426,7 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
         c.proof=proof.assess(c,p.evidence,{heading:paper.proofHeading(s)});
         c.proofIdentity=c.proof.identity;
         accepted = proof.accepted(c,c.proof,paper.proofHeading(s));
+        if (accepted) delete c.brief;
         s.step = 'draft';
       }
     }
@@ -649,6 +655,86 @@ function siblingText(s, i) {
     ? '\n其他各章已经写好（本章要概括它们实际写了什么，不要引入正文没有的新结论）：' + out
     : '\n其他章节正在同时写，已写好的部分节选如下（术语、符号和口吻保持一致，不要重复它们的内容）：' + out;
 }
+// Chapters as they passed review, put back when a rewrite the software asked for did not work out. What the AIs were called for
+// stays on the record. A chapter whose old text no longer passes against today's evidence is left as it is.
+function restore(s, kept) {
+  const p = s.paper, back = [];
+  for (const { index, section } of kept) {
+    const now = p.sections[index];
+    if (!now || now.title !== section.title || !section.body) continue;
+    const c = structuredClone(section), gate = proof.assess(c, p.evidence, { heading: paper.proofHeading(s) });
+    if (!c.reviewer || !proof.accepted(c, gate, paper.proofHeading(s))) continue;
+    delete c.brief;
+    Object.assign(c, { proof: gate, proofIdentity: gate.identity });
+    if (now.aiCalls?.length) c.aiCalls = structuredClone(now.aiCalls);
+    if (now.texRepair) c.texRepair = now.texRepair;
+    p.sections[index] = c;
+    back.push(index);
+  }
+  return back;
+}
+// New sources change what every chapter's proof was bound to. The ones that still pass are bound again, without another review.
+function rebind(s) {
+  for (const c of s.paper.sections) {
+    if (!c.body || !c.reviewer) continue;
+    const gate = proof.assess(c, s.paper.evidence, { heading: paper.proofHeading(s) });
+    if (proof.accepted(c, gate, paper.proofHeading(s))) Object.assign(c, { proof: gate, proofIdentity: gate.identity });
+  }
+}
+// Rewrite some finished chapters for a reason of the software's own (too many pages, a missing citation). True when they all passed
+// review again, false when the old text was put back, 'waiting' when a ticket has to come back first.
+async function rewrite(engine, s, signal, sourceList, notes) {
+  const p = s.paper, kept = notes.map(({ index }) => ({ index, section: structuredClone(p.sections[index]) }));
+  rebind(s);
+  for (const { index, note } of notes) { reopen(s, index, note); p.sections[index].brief = note; }
+  p.index = Math.min(...notes.map((x) => x.index));
+  p.rewriting = kept;   // survives a pause: the old text is still there when the pass goes on later
+  s.status = 'running';
+  engine.save(s);
+  return finish(engine, s, signal, sourceList);
+}
+async function finish(engine, s, signal, sourceList) {
+  const p = s.paper;
+  let ok;
+  try { ok = await writeChapters(engine, s, signal, sourceList); } catch (e) {
+    if (signal?.aborted || !p.rewriting) throw e;
+    const kept = p.rewriting;
+    delete p.rewriting;
+    if (restore(s, kept).length < kept.length) throw e;
+    p.index = p.sections.length;
+    Object.assign(s, { status: 'running', step: 'draft', error: null });
+    engine.save(s);
+    return false;
+  }
+  if (!ok) return 'waiting';
+  delete p.rewriting;
+  return true;
+}
+// Over the page limit of a venue that turns such papers away: the longest chapters are shortened and the PDF set again.
+async function shorten(engine, s, signal, sourceList) {
+  const p = s.paper;
+  while (length.over(p) && (p.trim?.rounds || 0) < length.ROUNDS) {
+    const plan = length.plan(p, isSummary);
+    if (!plan.length) break;
+    const from = p.trim?.from || p.pages.body;
+    p.trim = { from, format: p.format, rounds: (p.trim?.rounds || 0) + 1, sections: [...new Set([...(p.trim?.sections || []), ...plan.map((x) => p.sections[x.index].title)])], at: Date.now() };
+    const done = await rewrite(engine, s, signal, sourceList, plan);
+    if (done === 'waiting') return false;
+    s.step = 'publish';
+    if (!done) { p.trim.rounds = length.ROUNDS; engine.save(s); break; }
+    p.bundle = await buildBundle(engine, s, false, signal);
+    engine.save(s);
+  }
+  if (p.trim) p.trimmed = { from: p.trim.from, to: p.pages?.body ?? null, format: p.trim.format, sections: p.trim.sections, at: Date.now() };
+  delete p.trim;
+  return true;
+}
+const sourcesText = (p) => p.evidence.sources
+  .map((text, i) => {
+    const id = 'S' + (i + 1);
+    return id + ' ' + text + '\n原文：' + (p.evidence.texts?.[id]?.slice(0, 3500) || '原文暂不可读，此出处不能用于支持断言');
+  })
+  .join('\n');
 async function advance(engine, s, signal) {
   const p = s.paper;
   p.evidence = await evidenceFor(engine, s);
@@ -656,12 +742,7 @@ async function advance(engine, s, signal) {
   if (!p.followed && !p.sections.some((c) => c.body || c.previousBody) && p.evidence.ablations?.length)
     p.followed = { ablation: Object.fromEntries(p.evidence.ablations.map((a) => [a.request, a.key])) };
   paper.checkManuscript(s);
-  const sourceList = p.evidence.sources
-    .map((text, i) => {
-      const id = 'S' + (i + 1);
-      return id + ' ' + text + '\n原文：' + (p.evidence.texts?.[id]?.slice(0, 3500) || '原文暂不可读，此出处不能用于支持断言');
-    })
-    .join('\n');
+  let sourceList = sourcesText(p);
   for(let i=0;i<p.index;i++) {
     const old=p.sections[i];
     if(!old.proofIdentity)continue;
@@ -676,7 +757,14 @@ async function advance(engine, s, signal) {
     }
   }
   engine.save(s);
-  if (!(await writeChapters(engine, s, signal, sourceList))) return;
+  if (await finish(engine, s, signal, sourceList) === 'waiting') return;
+  if (paper.CLASSES[p.format]) {
+    const cited = await require('./paper-cites').ensure(engine, s, signal, {
+      evidence: () => evidenceFor(engine, s), rebind: () => rebind(s),
+      rewrite: (notes) => { sourceList = sourcesText(p); return rewrite(engine, s, signal, sourceList, notes); } });
+    if (cited === 'waiting') return;
+    sourceList = sourcesText(p);
+  }
   await require('./paper-method-figure').ensure(engine, s, signal);
   s.step = 'publish';
   engine.save(s);
@@ -692,6 +780,8 @@ async function advance(engine, s, signal) {
     s.step = 'publish';
     p.bundle = await buildBundle(engine, s, false, signal);
   }
+  if (paper.CLASSES[p.format] && !(await shorten(engine, s, signal, sourceList))) return;
+  if (p.cites) p.cites.key = require('./paper-cites').keyOf(p);
   s.draft = {
     title: paper.paperTitle(s),
     chapters: p.chapters,
@@ -705,4 +795,4 @@ async function advance(engine, s, signal) {
   s.status = 'done'; s.doneAt = Date.now();
   engine.save(s);
 }
-module.exports = { updateDisclosure, refreshDisclosure, configure, reviseSection, reformat, correctEvidence, confirmEvidence, planRebuttal, updateRebuttalItem, rebuttalLetter, evidenceFor, buildBundle, advance };
+module.exports = { updateDisclosure, refreshDisclosure, configure, reviseSection, reformat, correctEvidence, confirmEvidence, planRebuttal, updateRebuttalItem, rebuttalLetter, evidenceFor, buildBundle, restore, advance };

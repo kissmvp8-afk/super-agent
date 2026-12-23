@@ -2816,7 +2816,10 @@
           const pf = d.paper.preflight;
           const pfCard = el('section', 'card doc-preflight');
           pfCard.append(el('div', 'tag', '投稿前体检' + (pf.ok ? ' · 都过了' : ' · 有 ' + pf.checklist.filter(x => !x.ok).length + ' 项要看')));
-          pfCard.append(el('p', 'note', '估计正文约 ' + pf.estimatedPages + ' 页' + (pf.pageLimit ? '（这个会议一般限 ' + pf.pageLimit + ' 页）' : '')));
+          pfCard.append(el('p', 'note', (pf.bodyPages ? 'PDF 正文 ' + pf.bodyPages + ' 页' : '估计正文约 ' + pf.estimatedPages + ' 页') + (pf.pageLimit ? '（这个会议一般限 ' + pf.pageLimit + ' 页）' : '')));
+          const cut = d.paper.trimmed, sources = d.paper.cites?.added || [];
+          if (cut?.format === d.paper.format && cut.to && cut.to < cut.from) pfCard.append(el('p', 'note', '超页自动精简 · 从 ' + cut.from + ' 页减到 ' + cut.to + ' 页，改了「' + cut.sections.join('」「') + '」。'));
+          if (sources.length) pfCard.append(el('p', 'note', '自动补上出处 · ' + sources.map(x => x.name).join('、') + '。'));
           for (const it of pf.checklist) pfCard.append(el('p', 'note', (it.ok ? '✓ ' : '✗ ') + it.item));
           for (const w of pf.warnings || []) pfCard.append(el('p', 'note', '提醒：' + w));
           shell.append(pfCard);

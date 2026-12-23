@@ -863,37 +863,68 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if (!review) review = { venueId, overallScore: null, dimensions: [], decision: null, rulings: [], dropped: [],
         comments: pmr.mergeSeats(answers, documents.get(request).paper.sections),
         summary: '责任编辑没能给出汇总，按严重程度合并了各位审稿人的意见，没有打总分。' };
+      // 改完反而掉分 (2026-12-23): both versions side by side, and only the chapters that got worse go back
+      const undone = await undoWorse(request, review, { venueId, by: editor, ask, textOf });
+      if (changed()) return record({ status: 'stale', venueId, by: editor || pool[0], reason: '审稿期间论文改过了' });
+      if (undone) {
+        review = { ...review, comments: undone.comments };
+        const latest = documents.get(request);
+        for (const c of undone.sections) latest.paper.sections[c.index] = c.section;
+        delete latest.paper.rebuttal?.letter;
+        documents.save(latest);
+      }
       const by = editor || answers[0].by;
       review = { ...review, by, model: editor ? review.model : null, at: Date.now() };
       const done = record({ status: 'completed', venueId, by, model: review.model, editor, overallScore: review.overallScore,
         decision: review.decision, dimensions: review.dimensions, comments: review.comments, dropped: review.dropped,
-        rulings: review.rulings, summary: review.summary, panel: panelRecord, ...(missing.length ? { missing } : {}) });
+        rulings: review.rulings, summary: review.summary, ...(undone ? { undone: undone.list } : {}), panel: panelRecord, ...(missing.length ? { missing } : {}) });
       reviewed = true;
       const left = pmr.serious(review.comments), final = left.length > 0 && round > pmr.MAX_AGAIN;
       {
         const latest = documents.get(request);
         latest.paper.mockRounds = [...(latest.paper.mockRounds || []), { round, identity, at: review.at, by, venueId, decision: review.decision, overallScore: review.overallScore,
-          comments: review.comments.length, serious: left.length }].slice(-12);
+          comments: review.comments.length, serious: left.length, ...(undone ? { undone: undone.list.map(x => x.title) } : {}) }].slice(-12);
+        latest.paper.mockBase = pmr.baseOf(latest, review, undone ? latest.paper.mockBase : null);
         // 再审满了还有严重意见：列出来等用户决定，不再自己改
         if (final) latest.paper.mockLeft = { at: review.at, round, comments: left.map(c => ({ comment: c.comment, ...(c.sectionTitle ? { section: c.sectionTitle } : {}) })) };
         else delete latest.paper.mockLeft;
         documents.save(latest);
       }
-      if (!review.comments.length) return done;
+      // the chapters put back are set into the PDF again: nothing is written, the finished text only goes through the gate
+      const deliveredAt = documents.get(request).doneAt;
+      const redeliver = () => { if (undone) documents.resume(request, () => { const d = documents.get(request); if (d.status !== 'done' || d.doneAt !== deliveredAt) return false; d.paper.index = d.paper.sections.length; d.status = 'idle'; documents.save(d); return true; }); };
+      if (!review.comments.length) { redeliver(); return undone ? documents.get(request) : done; }
       const lab = (floors.data.projects[folder]?.floors || []).some(x => x.template === 'research');
       const current = documents._document(folder, request);
       require('./paper-rebuttal').planRebuttal(current, pmr.reviewText(review), { venueId, fresh: true });
       pmr.shapeItems(current.paper.rebuttal, review, { lab, final });
       current.paper.followLog = [...(current.paper.followLog || []), { kind: 'mock-review', by, comments: review.comments.length, at: Date.now() }].slice(-30);
       documents.save(current);
-      if (final) return documents.get(request);
+      if (final) { redeliver(); return documents.get(request); }
       await routeRebuttal(folder, request);
+      redeliver();
       return documents.get(request);
     } catch (error) {
       if (force && !reviewed) throw error;
       if (reviewed) { console.warn('[paper-review] routing failed:', error?.message || error); return documents.get(request); }
       return record({ status: 'unavailable', reason: String(error?.message || error).slice(0, 200) });
     } finally { paperReviews.delete(request); send('board:changed', { folder }); }
+  }
+  // Chapters the last revision made worse: { list, sections, comments }, or null when the score held, the versions cannot be compared
+  // or the editor does not agree that a chapter got worse (an AI's score moves a little by itself).
+  async function undoWorse(request, review, { venueId, by, ask, textOf }) {
+    const pmr = require('./paper-mock-review'), s = documents.get(request), base = s.paper.mockBase;
+    if (!by || !base || !pmr.dropped(base, review, venueId)) return null;
+    const pairs = pmr.changedChapters(s, base);
+    if (!pairs.length) return null;
+    let worse = [];
+    try { worse = pmr.parseWorse(textOf(await ask(by, pmr.worsePrompt(s, venueId, base, review, pairs), '对照改前改后')), pairs); }
+    catch (error) { console.warn('[paper-review] compare:', error?.message || error); return null; }
+    const copy = structuredClone(s), kept = worse.map(x => ({ index: x.index, section: base.sections[x.index] }));
+    const back = new Set(require('./paper-work').restore(copy, kept));
+    const list = worse.filter(x => back.has(x.index));
+    if (!list.length) return null;
+    return { list, sections: list.map(x => ({ index: x.index, section: copy.paper.sections[x.index] })), comments: pmr.commentsAfter(review.comments, base, list) };
   }
   // 补实验 to the research floor, 补文献 to the survey floor, as ordinary tickets: the receiving floor's lead still decides, and a
   // run on a rented machine is still asked round by round. Sent as soon as the comments are split (层之间自己解决).
@@ -1252,6 +1283,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       return meta.doi || meta.arxiv || meta.booktitle || meta.journal || meta.note ? meta : null;
     },
     paperSources:(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.()?null:undefined),
+    // a dataset's or method's original paper by its title (paper-cites.js); a source that is down leaves it to the other one
+    paperFind: expertServices.offline?.() ? null : async (title, signal) => {
+      const rows = [];
+      for (const id of ['arxiv', 'openalex']) try { rows.push(...await academic.search(id, id === 'arxiv' ? '"' + title.replace(/"/g, ' ') + '"' : title, { limit: 5, signal })); } catch (e) { if (signal?.aborted) throw e; }
+      return rows;
+    },
     disclosureSources: (folder, id) => {
       const result = { surveyDocs: [], researchStates: [] };
       const current = floors.floorOf(folder, id);
