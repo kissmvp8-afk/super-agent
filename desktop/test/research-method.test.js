@@ -67,12 +67,16 @@ test('survey notebook checks original excerpts, source identity and withdrawal w
   const n = notebook();
   assert.match(method.surveyText(n), /推翻条件/);
   const edge = { ...n.evidence[0] };
-  assert.throws(() => method.survey({ evidence: [{ ...edge, quote: '任意初态都稳定' }] }, [{ link: source, excerpt: quote }], []), /已读原文/);
-  assert.throws(() => method.survey({ evidence: [{ ...edge, relation: 'supports' }] }, [{ link: source, excerpt: quote }],
-    [{ link: source, retracted: true, abstract: '' }]), /撤稿/);
+  const refused = (edges, notes, items, why) => {
+    const kept = method.survey({ question: '问什么', evidence: edges }, notes, items);
+    assert.equal(kept.evidence.length, edges.length - 1); assert.equal(kept.brief.question, '问什么');
+    assert.equal(kept.dropped.length, 1); assert.match(kept.dropped[0].why, why); assert.match(method.surveyText(kept), /没有采用的条目/);
+  };
+  refused([edge, { ...edge, quote: '任意初态都稳定' }], [{ link: source, excerpt: quote }], [], /已读原文/);
+  refused([{ ...edge, relation: 'supports' }], [{ link: source, excerpt: quote }], [{ link: source, retracted: true, abstract: '' }], /撤稿/);
   assert.equal(method.survey({ evidence: [edge] }, [{ link: source, excerpt: quote }], [{ link: source, abstract: '' }]).evidence.length, 1,
     'an empty duplicate search result cannot erase the original text');
-  assert.throws(() => method.survey({ evidence: [edge] }, [], [{ link: source, abstract: quote, report: true }]), /原文/);
+  refused([edge], [], [{ link: source, abstract: quote, report: true }], /原文/);
   assert.throws(() => method.hypotheses([hypothesis, hypothesis]), /重复/);
 });
 
@@ -296,4 +300,19 @@ test('a survey note whose milestones or risks come as a list is kept, joined int
   assert.equal(m.brief.milestones, 'M1 锁版本；M2 跑完');
   assert.equal(m.brief.question, '问什么');
   assert.equal(m.brief.risk, undefined);
+});
+
+test('a survey note split into sub-sections or with one bad entry never throws the whole verdict away (2026-12-23 实测)', () => {
+  const m = method.survey({ question: '问什么',
+    approach: { input: '单人连续面部视频', metrics: ['事件召回', '每小时误报'], 范围: '只做困倦' },
+    resources: { hardware: '8 GB 内存', licenses: ['AGPL-3.0', 'MIT'] }, risk: 'x'.repeat(5000), milestones: {},
+    hypotheses: [hypothesis, hypothesis, { claim: '没有推翻条件' }, 'not a record'], questions: ['继续查什么', ''] }, [], []);
+  assert.equal(m.brief.approach, '单人连续面部视频；事件召回；每小时误报；范围：只做困倦');
+  assert.equal(m.brief.resources, '8 GB 内存；AGPL-3.0；MIT');
+  assert.ok(m.brief.risk.length > 600 && m.brief.risk.length <= 1500);
+  assert.ok(!('milestones' in m.brief));
+  assert.equal(m.hypotheses.length, 1);
+  assert.deepEqual(m.questions, ['继续查什么']);
+  assert.equal(m.dropped.length, 4);
+  assert.deepEqual(method.survey(['wrong shape'], [], []).brief, {});
 });
