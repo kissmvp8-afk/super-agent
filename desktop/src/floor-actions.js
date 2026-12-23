@@ -1423,11 +1423,24 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const platformSearch = surveySources.searchMultiPlatform({
         goal: s.goal, queries, counterQueries, platformQueries, platforms: searchPlan.platforms, from: searchPlan.since, preferences: prefs, fetcher, tokens, cache, signal, onSearch,
       }).catch(() => ({ topic: surveySources.classifyTopic(s.goal, { kind: platformQueries.kind }), items: [], diagnostics: [], vulnerabilities: [], platformQueries }));
+      // 论文库连不上时，请一位 AI 到那个网站上搜 (2026-12-23, the person's choice): only then, and only for the first batch.
+      const rescue = searchWithAIs ? async sites => {
+        const names = sites.map(x => x.name).join('、');
+        const asked = [...new Set([...queries, ...counterQueries])];
+        const out = await searchWithAIs({ sites, cutoff: late.signal, folder: s.folder, request: s.request, goal: s.goal, queries: asked, signal,
+          gradeEvidence: surveySources.gradeEvidence, onEngine: e => {
+            aiRun[e.name.replace(/（.*$|联网搜索$/, '').trim() + ' 代查 ' + names] = e.state;
+            onStage({ ai: { ...aiRun } });
+            if (e.state !== 'start') onSearch({ date: new Date().toISOString(), database: 'AI 代查 ' + names + ' · ' + e.name, query: asked.join('\n'),
+              retrieved: e.state === 'done' ? e.count : null, totalHits: null, status: e.state === 'done' ? 'searched' : 'failed' });
+          } });
+        return (out?.groups || []).map(g => ({ ...g, from: g.from + '（代查）' }));
+      } : null;
       // Twice as many as will be read: an irrelevant or unreadable paper is replaced by the next one.
       let found = await fp.find({
         extraGroups: aiSearch.then(r => r?.groups || [], () => []),
         queries: [...new Set([...queries, ...counterQueries])], reportLinks: linkCheck.live, seedPapers, limit: target * 2, since: searchPlan.since, fetcher, snowball: searchPlan.snowball, allowUnavailable: true, cache, signal, onSearch, onBatch,
-        indexes: Object.fromEntries(searchPlan.indexes.map(id => [id, indexes[id]])), early: { ms: EARLY_MS, limit: target },
+        indexes: Object.fromEntries(searchPlan.indexes.map(id => [id, indexes[id]])), early: { ms: EARLY_MS, limit: target }, rescue,
       });
       signal.throwIfAborted();
       // Papers this survey already read in an earlier try are not read again (2026-12-11 实测: 「继续这一步」 started the reading

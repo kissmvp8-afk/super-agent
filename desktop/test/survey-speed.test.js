@@ -126,7 +126,7 @@ test('the survey reads the first papers at once and fills the batch from what ca
   const names = (prefix, n) => Array.from({ length: n }, (_, i) => paper(prefix + i));
   const targets = [], events = [];
   t.mock.method(fp, 'find', async args => {
-    assert.equal(args.early.limit, 10);
+    assert.equal(args.early.limit, 10); assert.equal(typeof args.rescue, 'function');
     return { papers: names('first', 10), found: 10, down: [], downDetails: [], webSources: [],
       rest: async ({ exclude, limit, cutoff }) => {
         events.push('rest'); assert.equal(exclude.length, 6); assert.equal(limit, 8); assert.ok(cutoff instanceof AbortSignal);
@@ -144,6 +144,7 @@ test('the survey reads the first papers at once and fills the batch from what ca
     fetcher: async () => ({ ok: false, status: 503, json: async () => ({}) }),
     settings: { roles: { plan: 'claude', research: { provider: 'codex', model: 'astra' } }, critics: [], surveyPapers: 30, notesVault: () => null },
     agents: () => ['codex', 'claude'].map(id => ({ id })), critic: () => 'claude', secretOf: () => null, notify() {}, send() {}, expertServices: { offline: () => false },
+    searchWithAIs: async () => null,
     runAI: async (_, prompt) => {
       if (prompt.includes('SURVEY_PLAN_JSON')) return { output: marked('SURVEY_PLAN_JSON', { action: 'search', reason: '先查近期论文', kind: 'academic', queries: ['pilot fatigue'],
         counterQueries: [], webQueries: [], platformQueries: {}, indexes: ['openalex'], platforms: [], since: 2020, limit: 5, snowball: false }) };
@@ -159,4 +160,25 @@ test('the survey reads the first papers at once and fills the batch from what ca
   assert.equal(state.field.read, 10, 'about ten papers although the plan asked for five');
   assert.equal(state.field.papers, 10);
   assert.deepEqual(state.field.down, ['HAL']);
+});
+
+test('a library that cannot be reached: one AI is sent to its site, once, and its papers join the late ones', async () => {
+  const asked = [];
+  const first = await fp.find({ queries: ['a', 'b'], now, limit: 10, early: { ms: 1000, limit: 5 },
+    rescue: async sites => { asked.push(sites.map(s => s.site)); await wait(20); return [{ from: 'Claude（代查）', items: [paper('from-site')] }]; },
+    indexes: { openalex: async () => [paper('quick')], hal: async () => { throw new Error('fetch failed'); }, zenodo: async () => { throw new Error('403'); } } });
+  assert.deepEqual(first.papers.map(p => p.link), ['https://example.org/quick'], 'reading does not wait for the AI');
+  const rest = await first.rest({ exclude: ['https://example.org/quick'] });
+  assert.deepEqual(asked, [['hal.science', 'zenodo.org']]);
+  assert.deepEqual(rest.papers.map(p => p.link), ['https://example.org/from-site']);
+  assert.deepEqual(rest.downDetails.map(d => d.label), ['网络/代理不可达或服务超时，已请 AI 去网站上搜', '网站拒绝了访问，已请 AI 去网站上搜']);
+});
+
+test('every library reached: no AI is asked; an AI that fails too leaves the library noted as down', async () => {
+  const never = () => assert.fail('no AI needed');
+  assert.equal((await fp.find({ queries: ['a'], now, early: { ms: 1000, limit: 5 }, rescue: never, indexes: { openalex: async () => [paper('q')] } })).rest, undefined);
+  const out = await fp.find({ queries: ['a'], now, allowUnavailable: true, rescue: async () => { throw new Error('额度用完'); }, indexes: { hal: async () => { throw new Error('fetch failed'); } } });
+  assert.deepEqual(out.downDetails.map(d => d.label), ['网络/代理不可达或服务超时']);
+  assert.match(web.searchPrompt('目标', ['yolo'], [{ name: 'DBLP', site: 'dblp.org' }]), /DBLP：dblp\.org/);
+  assert.doesNotMatch(web.searchPrompt('目标', ['yolo']), /专门到下面/);
 });

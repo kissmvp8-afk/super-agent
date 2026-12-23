@@ -242,6 +242,10 @@ const KEYED = {
 const INDEX_NAMES = { openalex: 'OpenAlex', semanticscholar: 'Semantic Scholar', dblp: 'DBLP', arxiv: 'arXiv', europepmc: 'Europe PMC', pubmed: 'PubMed',
   doaj: 'DOAJ', openreview: 'OpenReview', huggingface: 'Hugging Face Papers', hal: 'HAL', zenodo: 'Zenodo', crossref: 'Crossref', biorxiv: 'bioRxiv/medRxiv',
   'wos-clarivate':'Web of Science', 'scopus-elsevier':'Scopus', core: 'CORE', ieee: 'IEEE Xplore', springer: 'Springer Nature', scholar: 'Google Scholar' };
+// Where an AI looks when the library itself cannot be reached (find's `rescue`). Google Scholar is left out: it stops on its own rules.
+const SITES = Object.freeze({ openalex: 'openalex.org', semanticscholar: 'semanticscholar.org', dblp: 'dblp.org', arxiv: 'arxiv.org', europepmc: 'europepmc.org',
+  pubmed: 'pubmed.ncbi.nlm.nih.gov', doaj: 'doaj.org', openreview: 'openreview.net', huggingface: 'huggingface.co/papers', hal: 'hal.science', zenodo: 'zenodo.org',
+  crossref: 'search.crossref.org', biorxiv: 'biorxiv.org', core: 'core.ac.uk', ieee: 'ieeexplore.ieee.org', springer: 'link.springer.com' });
 const KEY_IDS = Object.freeze(['core', 'ieee', 'springer']);
 
 // Every library this run can search: the free ones, the keyed ones the person gave a key for, and Google Scholar (through the
@@ -404,7 +408,7 @@ function relevantFirst(papers, queries) {
 // Search the caller's selected indexes with its queries and year range. Defaults retain the existing recent-paper lookup.
 // A down index is noted with structured diagnostics, not fatal; all of them down is.
 const LATE = Object.freeze({ kind: 'late', label: '太久没有返回，没再等', retryable: true });
-async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = [], exclude = [], limit = 30, fetcher = fetch, now = new Date(), since = now.getFullYear() - YEARS, indexes = INDEXES, snowball = false, cache = null, signal, allowUnavailable = false, onSearch, onBatch, early = null }) {
+async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = [], exclude = [], limit = 30, fetcher = fetch, now = new Date(), since = now.getFullYear() - YEARS, indexes = INDEXES, snowball = false, cache = null, signal, allowUnavailable = false, onSearch, onBatch, early = null, rescue = null }) {
   const nowYear = now.getFullYear(), from = since;
   // Each query asks for at least the whole batch: close variants ("X" and "X review", the fallback plan's pair) mostly
   // return the same papers, so splitting the batch between them left it short (12 asked, 10 read).
@@ -448,16 +452,27 @@ async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = 
     }
   };
   // Papers other searches found (ai-web-search.js: the AI programs' own web search), possibly still on their way: merged like an index.
-  let extra = null;
+  // rescue(sites): asked once, when the libraries are done (or early.ms has passed), with the ones that could not be reached.
+  let extra = null, stood = null;
   const libraries = Promise.all(ids.map((id, i) => ask(id, answers[i]).then(() => { answers[i].done = true; })));
   const others = Promise.resolve(extraGroups).then(v => { extra = v || []; }, () => { extra = []; });
-  const everything = Promise.all([libraries, others]);
-  libraries.catch(() => {}); everything.catch(() => {});   // awaited below; a stop meanwhile must not leave them unhandled
+  const standIn = (async () => {
+    if (!rescue) return;
+    let timer;
+    await Promise.race([libraries, new Promise(r => { if (early) timer = setTimeout(r, early.ms + 2000); })]).finally(() => clearTimeout(timer));
+    const sites = ids.flatMap((id, i) => (answers[i].failure && !answers[i].items.length && SITES[id] ? [{ id, name: INDEX_NAMES[id], site: SITES[id] }] : []));
+    if (!sites.length) return;
+    const found = await Promise.resolve(rescue(sites)).catch(() => null);
+    const items = (found || []).flatMap(g => g.items || []);
+    stood = { ids: sites.map(s => s.id), count: items.length, groups: found || [] };
+  })();
+  const everything = Promise.all([libraries, others, standIn]);
+  libraries.catch(() => {}); standIn.catch(() => {}); everything.catch(() => {});   // awaited below; a stop meanwhile must not leave them unhandled
 
   const { sourceKey } = require('./research-evidence');
   const build = async ({ exclude, limit, last }) => {
     const all = [...groups, ...ids.map((id, i) => ({ from: INDEX_NAMES[id] || id, items: answers[i].items.filter(p => p.title) }))];
-    for (const g of Array.isArray(extra) ? extra : []) if (g?.items?.length) all.push({ from: g.from, items: g.items.filter(p => p.title || p.arxiv || p.doi) });
+    for (const g of [...(Array.isArray(extra) ? extra : []), ...(stood?.groups || [])]) if (g?.items?.length) all.push({ from: g.from, items: g.items.filter(p => p.title || p.arxiv || p.doi) });
     const inYears = p => p.report || p.foundational || p.seed || !p.year || p.year >= from || (p.cites || 0) >= CLASSIC_MIN_CITES;
     let unique = merge(all), merged = unique.filter(inYears);
     if (last && snowball && merged.length) {
@@ -478,15 +493,20 @@ async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = 
       beyondBatchLimit: fresh.length - papers.length, selectedForScreening: papers.length});
     const failed = ids.flatMap((id, i) => {
       const why = answers[i].failure || (last && !answers[i].done ? LATE : null);
-      return why ? [{ id, name: INDEX_NAMES[id] || id, ...why }] : [];
+      if (!why) return [];
+      const helped = stood?.count && stood.ids.includes(id) ? { label: why.label + '，已请 AI 去网站上搜', stoodIn: true } : {};
+      return [{ id, name: INDEX_NAMES[id] || id, ...why, ...helped }];
     });
     return { papers, found: merged.length, down: failed.map(d => d.name), downDetails: failed, webSources: webSourcesFromReport(reportLinks) };
   };
 
-  // early: hand over what has arrived after early.ms (as soon as there is any paper), and the rest through rest().
+  // early: hand over what has arrived once every library has answered, or after early.ms; the rest follows through rest().
   if (early) {
     let timer;
-    const finished = await Promise.race([everything.then(() => true), new Promise(r => { timer = setTimeout(r, early.ms, false); })]).finally(() => clearTimeout(timer));
+    let finished = false;
+    everything.then(() => { finished = true; }, () => {});
+    await Promise.race([libraries, new Promise(r => { timer = setTimeout(r, early.ms); })]).finally(() => clearTimeout(timer));
+    await new Promise(setImmediate);   // nothing else outstanding: `finished` is set by now
     signal?.throwIfAborted();
     if (!finished && answers.some(a => a.items.length)) {
       return { ...await build({ exclude, limit: early.limit, last: false }),
@@ -494,7 +514,7 @@ async function find({ queries, reportLinks = [], seedPapers = [], extraGroups = 
         rest: async ({ exclude: read = [], limit: more = limit, cutoff = null } = {}) => {
           let stop;
           const over = new Promise(r => { if (!cutoff) return; stop = () => r(); if (cutoff.aborted) stop(); else cutoff.addEventListener('abort', stop, { once: true }); });
-          try { await Promise.race([libraries, over]); await others; } finally { if (stop) cutoff.removeEventListener('abort', stop); }
+          try { await Promise.race([libraries, over]); await others; await Promise.race([standIn, over]); } finally { if (stop) cutoff.removeEventListener('abort', stop); }
           closed = true;
           signal?.throwIfAborted();
           return build({ exclude: [...exclude, ...read], limit: more, last: true });
@@ -853,4 +873,4 @@ function queriesFrom(text) {
 }
 
 module.exports = { relevantFirst, VERDICTS, verdictPrompt, parseVerdict, critiquePrompt, parseCritique, landscapeMarkdown, forPrompt, scholarPage, fromScholar, indexesFor, KEY_IDS, KEYED, find, study, studyInPasses, readOne, checkMeasurements, merge, rank, fromReport, webSourcesFromReport, verifyReportLinks, table, lines, queryPrompt, counterQueryPrompt, queriesFrom, abstractFrom, arxivId, doiOf,
-  INDEXES, INDEX_NAMES, YEARS, FIRST_BATCH, CLASSIC_MIN_CITES };
+  INDEXES, INDEX_NAMES, SITES, YEARS, FIRST_BATCH, CLASSIC_MIN_CITES };
