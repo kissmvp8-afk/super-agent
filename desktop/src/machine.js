@@ -612,7 +612,7 @@ class Machines {
       : '{ (if command -v setsid >/dev/null 2>&1; then exec setsid nohup sh ' + script + '; else exec nohup sh ' + script + '; fi) >/dev/null 2>&1 </dev/null & }';
     const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, begin)], { signal });
     if (/^NOT_STARTED/m.test(r.tail)) throw new MachineError('这台 Windows 没让后台任务开跑：请在那台电脑上登录这个账号（锁屏可以），或换成管理员账号再试。' + (r.tail.match(/^NOT_STARTED (.*)$/m)?.[1] || '').trim().slice(0, 200));
-    if (r.code !== 0) throw new MachineError('没能在训练机上开跑：' + sshWords(r.tail));
+    if (r.code !== 0) throw new MachineError('没能在训练机上开跑：' + sshWords(r.tail) + (r.tail.trim() ? '' : '（退出码 ' + r.code + '）'));
     return { token, folder: machine.folder, dir };
   }
 

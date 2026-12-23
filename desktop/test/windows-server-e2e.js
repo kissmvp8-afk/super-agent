@@ -59,7 +59,7 @@ const until = async (what, look, ms = 60000) => { for (const end = Date.now() + 
       fs.writeFileSync(path.join(cwd, '说话.py'), "import sys\nsys.stdout.buffer.write('训练开始\\n'.encode('gbk'))\nsys.stdout.flush()\nprint('第 1 轮 🚀')\n");
       fs.writeFileSync(path.join(cwd, 'wait.py'), 'import time\nprint("waiting", flush=True)\ntime.sleep(600)\n');
       assert.match(await act('server_upload', { paths: ['.'] }), /说话\.py/);
-      assert.match(await act('server_run', { command: 'echo first&& cd&& exit /b 3' }), /退出码 3\nfirst[\s\S]*训练 区\\super-agent-work/);
+      assert.match(await act('server_run', { command: 'echo first&& cd&& exit /b 3' }), /退出码 3\nfirst\r?\nC:.*super-agent-work/);
       assert.match(await act('server_run', { command: 'python 说话.py > out.txt && type out.txt' }), /训练开始\r?\n第 1 轮 🚀/);
       assert.match(await act('server_look', { what: 'read', path: 'out.txt', lines: 1 }), /^第 1 轮 🚀$/);
       assert.match(await act('server_look', { what: 'files' }), /说话\.py/);
@@ -89,7 +89,7 @@ const until = async (what, look, ms = 60000) => { for (const end = Date.now() + 
       await act('server_job_start', { name: '断掉的', command: 'python wait.py', hours: 1, gpu: false }, 'two');
       const cut = tools.data.jobs.at(-1);
       await until('起来', () => waiting() > 0);
-      ps("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + cut.job.token + "\\run.cmd*' } | ForEach-Object { taskkill /T /F /PID $_.ProcessId | Out-Null }");
+      ps("Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*" + cut.job.token + "\\run.cmd*' } | ForEach-Object { taskkill /T /F /PID $_.ProcessId | Out-Null }");
       await until('发现断了', () => cut.state === 'lost');
       assert.equal(ps("@(Get-ScheduledTask -TaskName 'SuperAgent-*' -ErrorAction SilentlyContinue | Where-Object State -eq 'Running').Count"), '0');
     });

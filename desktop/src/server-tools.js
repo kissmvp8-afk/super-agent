@@ -291,7 +291,7 @@ class ServerTools {
   }
   // The person's command in a login shell (conda and the like are set up there), stopped on the server too when its time is up.
   wrap(m, home, command, minutes) {
-    if (m.os === 'windows') return '(chcp 65001 >nul 2>&1 || ver >nul) && set "PYTHONIOENCODING=utf-8" && set "SUPER_AGENT_PROJECT_ROOT=' + m.folder.replace(/\//g, '\\') + '" && set "SUPER_AGENT_WORK=' + home.replace(/\//g, '\\') + '" && ' + command;
+    if (m.os === 'windows') return 'set "PYTHONIOENCODING=utf-8" && set "SUPER_AGENT_PROJECT_ROOT=' + m.folder.replace(/\//g, '\\') + '" && set "SUPER_AGENT_WORK=' + home.replace(/\//g, '\\') + '" && ' + command;
     const secs = Math.round(minutes * 60);
     return 'sh -c ' + q('export SUPER_AGENT_PROJECT_ROOT=' + q(m.folder) + ' SUPER_AGENT_WORK=' + q(home) + '; S=$(command -v bash || echo sh); '
       + 'if command -v timeout >/dev/null 2>&1; then timeout -k 10 ' + secs + ' "$S" -lc ' + q(command) + '; else "$S" -lc ' + q(command) + '; fi 2>&1');
