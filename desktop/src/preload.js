@@ -103,6 +103,7 @@ contextBridge.exposeInMainWorld('superAgent', Object.freeze({
   researchJoint: input => ipcRenderer.invoke('research:joint', input),
   papers: (action, value, key) => ipcRenderer.invoke('papers:settings', String(action), value, key),
   fieldVerdict: input => ipcRenderer.invoke('floor:field-verdict', input),
+  paperLeft: input => ipcRenderer.invoke('floor:paper-left', input),   // 再审满次数后剩下的严重意见：再改一轮，还是就这样
   stopJoint: input => ipcRenderer.invoke('research:stop-joint', input),
   redoSynthesis: input => ipcRenderer.invoke('research:redo-synthesis', input),
   ticketDecide: input => ipcRenderer.invoke('floor:ticket-decide', input),

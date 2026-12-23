@@ -2,6 +2,7 @@
 const paper = require('./paper');
 const proof = require('./paper-proof');
 const disclosure = require('./ai-disclosure');
+const codeText = require('./paper-code');
 const { assetKinds, scanPromptInjection } = require('./paper-integrity');
 const { splitReport } = require('./floor-mail');
 const { runWithRelay, requireReport } = require('./provider-relay');
@@ -18,15 +19,19 @@ function reviseSection(s, index, note) {
   if (!Number.isInteger(i) || i < 0 || i >= s.paper.sections.length) throw new Error('找不到这一章');
   const words = typeof note === 'string' ? note.trim() : '';
   if (!words || words.length > 1200) throw new Error('请用 1～1200 字说明这一章想怎么改');
+  if (!s.paper.sections[i].body && !s.paper.sections[i].previousBody) throw new Error('这一章还没有初稿');
+  reopen(s, i, '用户修改意见：' + words);
+}
+// Send one written chapter back to be rewritten and reviewed again, keeping its text for the writer.
+function reopen(s, i, feedback) {
   const c = s.paper.sections[i];
-  if (!c.body && !c.previousBody) throw new Error('这一章还没有初稿');
   if (c.body) c.previousBody = c.body;
   if (s.paper.rebuttal) delete s.paper.rebuttal.letter;
   for (const [step, by, model, at] of [['draft', c.author, c.authorModel, c.authoredAt], ['review', c.reviewer || c.checker, c.checkerModel, c.reviewedAt]]) {
     if (typeof by === 'string' && !(c.aiCalls || []).some(call => call.step === step && call.by === by))
       (c.aiCalls ??= []).push({ step, by, model, at });
   }
-  c.feedback = '用户修改意见：' + words;
+  c.feedback = feedback;
   c.body = null;
   c.attempt = 0;
   delete c.author;
@@ -159,7 +164,7 @@ function updateDisclosure(engine, s, action, input = {}) {
   return refreshDisclosure(engine, s);
 }
 
-async function buildBundle(engine, s, retryPdf = false) {
+async function buildBundle(engine, s, retryPdf = false, signal = null) {
   refreshDisclosure(engine, s);
   const refs = {};
   for (const { id, text } of paper.citedSources(s.paper.sections, s.paper.evidence)) {
@@ -176,7 +181,9 @@ async function buildBundle(engine, s, retryPdf = false) {
   // Before submission: page budget, double-blind, formula delimiters, a limitations section (shown on the paper page).
   if(engine.reportingContext && s.paper.reporting) s.paper.reportingEvidence=engine.reportingContext(s.folder,s.request);
   s.paper.preflight = paper.CLASSES[s.paper.format] ? paper.preflightManuscript(s) : null;
-  return paper.build(engine.paperRoot, s, undefined, retryPdf);
+  const build = again => paper.build(engine.paperRoot, s, engine.paperCompile, again);
+  if (!paper.CLASSES[s.paper.format]) return build(retryPdf);
+  return require('./paper-layout').tidy(engine, s, build, { signal, retry: retryPdf });
 }
 
 // One AI call for chapter i (a draft or its independent review). True once the chapter is reviewed and signed off.
@@ -263,6 +270,9 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
   const userNotesText = s.userNotes?.length
     ? await require('./floor-materials').formatNotesPrompt(s.folder, s.userNotes, engine.vaultOf?.(s.folder))
     : '';
+  // the chapters that say how the method works are written from, and checked against, the code that really ran (paper-code.js)
+  let code = null;
+  if (codeText.isMethod(c.title) && engine.paperCode) try { code = engine.paperCode(s.folder, s.request); } catch { /* no readable snapshot: written as before */ }
   const prompt =
     '论文分章写作 · ' +
     (reviewing ? '独立复核' : '起草') +
@@ -283,12 +293,15 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
       '\n同一段里别让「第 N 轮的 X 为 Y」一句接一句：几条数可以并进一句比较，或者只引关键的一两条，其余交给结果表。' : '') +
     '\n研究过程与事前/事后记录（AI 判断不当作实测；失效和失败尝试同样保留）：\n' + JSON.stringify(p.evidence.methods || []).slice(0, 16000) +
     '\n研究问题与证据地图：\n' + JSON.stringify(p.evidence.researchNotes || []).slice(0, 12000) +
+    (p.evidence.ablations?.length && !reviewing ? comparisonText(p.evidence.ablations) : '') +
+    (code ? codeText.material(code) : '') +
     (reviewing ? '' : siblingText(s, i)) +
     '\n上次意见：' +
     feedback + (c.previousBody ? '\n保留已经核实的部分，只修订指出的问题：'+c.previousBody : '') +
     userNotesText +
     '\n' +
     instructions +
+    (code ? '\n' + (reviewing ? codeText.reviewNote : codeText.draftNote) : '') +
     (reviewing ? (c.argument ? '\n本章的论证工作图，请核对主张、推理桥梁和限定条件：' + JSON.stringify(c.argument) : '')
       : '\n' + require('./research-method').ARGUMENT_PROMPT) +
     engine.manager.context(s.folder, s.request) +
@@ -397,6 +410,7 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
         c.reviewer = provider;
         c.sourceChecks = answer.sourceChecks;
         c.review = answer.note;
+        if (code) c.codeCheck = { commits: code.commits, files: code.files.length, by: provider, at: Date.now() }; else delete c.codeCheck;
         c.proof=proof.assess(c,p.evidence,{heading:paper.proofHeading(s)});
         c.proofIdentity=c.proof.identity;
         accepted = proof.accepted(c,c.proof,paper.proofHeading(s));
@@ -607,6 +621,12 @@ async function writeChapters(engine, s, signal, sourceList) {
   p.index = total;
   return true;
 }
+// The controlled comparison run after the thresholds passed (research-ablation.js): which row is which, and what to say about it.
+function comparisonText(list) {
+  return '\n受控对比（同一份代码出发、同样的数据、训练量和种子；A0 是我们的完整方法，B 开头是已发表的方法，其余是去掉一个部件的版本。格子里是 {{F编号}}）：\n' +
+    JSON.stringify(list.map(({ request, primaryKey, rows, missing, skipped }) => ({ request, primaryKey, rows, missing, skipped }))).slice(0, 8000) +
+    '\n写实验、结果、讨论这类章节时要讲清和已发表方法相比好多少或差多少、每个部件各起多大作用，区间跨过 0 的如实写成差别不确定；引用已发表方法时用它在调研出处里的 [[S编号]]。没跑成的写进局限，不推断结果。表和效应量图由软件插入，不要自己画表。';
+}
 // The other chapters as they stand, so a chapter written alongside them keeps the same terms, and a summary sums them up.
 function siblingText(s, i) {
   const p = s.paper, summary = isSummary(p.sections[i]);
@@ -625,6 +645,9 @@ function siblingText(s, i) {
 async function advance(engine, s, signal) {
   const p = s.paper;
   p.evidence = await evidenceFor(engine, s);
+  // comparisons already measured when the first chapter is written are part of this draft: they are not news to rewrite it for later
+  if (!p.followed && !p.sections.some((c) => c.body || c.previousBody) && p.evidence.ablations?.length)
+    p.followed = { ablation: Object.fromEntries(p.evidence.ablations.map((a) => [a.request, a.key])) };
   paper.checkManuscript(s);
   const sourceList = p.evidence.sources
     .map((text, i) => {
@@ -647,8 +670,21 @@ async function advance(engine, s, signal) {
   }
   engine.save(s);
   if (!(await writeChapters(engine, s, signal, sourceList))) return;
+  await require('./paper-method-figure').ensure(engine, s, signal);
   s.step = 'publish';
-  p.bundle = await buildBundle(engine, s);
+  engine.save(s);
+  p.bundle = await buildBundle(engine, s, false, signal);
+  // a formula only the text can put right sends its chapter back once with what is wrong, then through its review as usual
+  const repair = p.layoutCheck?.repair;
+  if (repair && !p.sections[repair.section]?.texRepair) {
+    reopen(s, repair.section, repair.note);
+    p.sections[repair.section].texRepair = Date.now();
+    s.status = 'running';
+    engine.save(s);
+    if (!(await writeChapters(engine, s, signal, sourceList))) return;
+    s.step = 'publish';
+    p.bundle = await buildBundle(engine, s, false, signal);
+  }
   s.draft = {
     title: paper.paperTitle(s),
     chapters: p.chapters,

@@ -104,6 +104,7 @@
         if (it.kind === 'pivot') await api.researchPivot({ project: it.project, request: it.request, pivot: it.pivot, approve: value });
         else if (it.kind === 'choose') { if (value.end) await api.researchEnd(it.request); else await api.researchChoose(it.request, value.pick); }
         else if (it.kind === 'field-verdict') await api.fieldVerdict({ project: it.project, request: it.request, ...(it.requests ? { requests: it.requests } : {}), go: value });
+        else if (it.kind === 'paper-left') await api.paperLeft({ project: it.project, request: it.request, go: value });
         else if (it.kind === 'expert-draft') await api.experts(value ? 'keep' : 'discard', { id: it.draft });
         else if (it.kind === 'patrol' && value === 'stop' && it.request) await api.researchStop(it.request);
         else if (it.kind === 'ticket') {
@@ -2920,6 +2921,17 @@
           secWrap.append(row);
         }
         shell.append(secWrap);
+        const left = d.paper.mockLeft;
+        if (left && d.status === 'done') {
+          const lCard = el('section', 'card doc-left');
+          lCard.append(el('div', 'tag', '等你决定'), el('p', '', '专家团又审了 ' + (left.round - 1) + ' 次，还有 ' + left.comments.length + ' 条严重意见没改好：'));
+          const lList = el('ol', 'doc-left-list');
+          for (const c of left.comments) lList.append(el('li', '', (c.section ? '「' + c.section + '」' : '') + c.comment));
+          const lActs = el('div', 'doc-actions');
+          lActs.append(docAct('按这些意见再改一轮（推荐）', 'primary', 'paper-left', { revise: true }), docAct('就这样，不改了', 'secondary', 'paper-left', { revise: false }));
+          lCard.append(lList, lActs);
+          shell.append(lCard);
+        }
         const bundle = d.paper.bundle;
         if (bundle) {
           const bCard = el('section', 'card doc-bundle');
@@ -2959,6 +2971,19 @@
 
           }
           if (bundle.reason) bCard.append(el('p', 'note', bundle.reason));
+          // what the PDF check put right by itself, and what is left for the person (paper-layout.js)
+          const checked = d.paper.layoutCheck, figure = d.paper.methodFigure;
+          if (checked?.revision === bundle.revision && checked.pdf) {
+            const line = [checked.pages ? nameOf(checked.by) + ' 看过全部 ' + checked.pages + ' 页' : checked.why || '', checked.fixed.length ? '自动修好：' + checked.fixed.join('、') : ''].filter(Boolean).join('。');
+            if (line) bCard.append(el('p', 'note', '排版检查 · ' + line + '。'));
+          }
+          if (checked?.revision === bundle.revision && checked.left.length) {
+            const list = el('ul', 'rs-advice');
+            for (const x of checked.left) list.append(el('li', '', x));
+            bCard.append(el('p', 'note', '排版上还有这些没能自动修好：'), list);
+          }
+          if (figure?.status === 'done') bCard.append(el('p', 'note', '方法流程图 · ' + nameOf(figure.by) + ' 画，' + nameOf(figure.checker) + ' 对着代码核对过，在「' + figure.chapter + '」一章。'));
+          else if (figure?.note) bCard.append(el('p', 'note', '这篇没有放方法流程图：' + figure.note));
           shell.append(bCard);
         }
       }
