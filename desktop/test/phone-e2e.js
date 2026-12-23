@@ -361,11 +361,25 @@ async function main() {
       await strip.waitFor();
       assert.match(await strip.innerText(), /刹车距离\s*0\.528\s*m/);
       await snap('4-lab-strip');
+      // how far the line has grown, frame by frame, and when the page around it has come to rest
+      await page.evaluate(() => {
+        window.grew = []; window.still = 0; let was = '';
+        const look = () => {
+          const l = document.querySelector('.rf-line'), b = document.querySelector('.rf-stage')?.getBoundingClientRect(), now = b ? [b.x, b.y, b.height].join() : '';
+          if (l) window.grew.push(1 - parseFloat(l.style.strokeDashoffset) / parseFloat(l.style.strokeDasharray));
+          window.still = b && now === was ? window.still + 1 : 0; was = now;
+          if (document.querySelector('.lab-sheet') && !window.looked) requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      });
       await strip.click();
       const labPage = page.locator('#lab-sheet:not([hidden])'), stage = labPage.locator('.rf-stage'), bigNum = labPage.locator('.lab-num');
       const reads = want => page.waitForFunction(w => document.querySelector('.lab-num').textContent === w, want);
       await stage.waitFor();
-      await page.waitForFunction(() => { const l = document.querySelector('.rf-line'); return l && parseFloat(l.style.strokeDashoffset) === 0; });
+      await page.waitForFunction(() => { const l = document.querySelector('.rf-line'); return l && parseFloat(l.style.strokeDashoffset) === 0 && window.still > 10; });
+      const grew = await page.evaluate(() => { window.looked = true; return window.grew; });
+      assert.ok(grew.filter(k => k > .02 && k < .98).length > 3, 'the curve grows although the page around it is still arriving');
+      assert.ok(grew.every((k, i) => !i || k >= grew[i - 1] - 1e-6 || k < .01), 'and never goes back');
       await reads('0.528m');
       await snap('4-lab-curve');
       const area = await stage.boundingBox(), finger = await context.newCDPSession(page);

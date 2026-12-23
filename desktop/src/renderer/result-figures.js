@@ -240,7 +240,7 @@
     stage.setAttribute('role', 'slider');
     stage.setAttribute('aria-valuemin', '0');
     tabs.setAttribute('role', 'tablist');
-    let now = 0, cur = null, index = 0, frame = 0, wait = 0, size = [0, 0], due = false;
+    let now = 0, cur = null, index = 0, frame = 0, wait = 0, grown = 1, size = [0, 0], due = false;
     const memo = figures.map(() => ({}));
     const say = (text, v, unit) => {
       const shown = typeof v === 'number' ? num(v) : v === null && figures[now].kind === 'heat' ? '没测' : '';
@@ -250,6 +250,7 @@
       onRead?.({ kind: figures[now].kind, text, value: typeof v === 'number' ? v : null, unit: unit || '', index });
     };
     const halt = () => { cancelAnimationFrame(frame); clearTimeout(wait); frame = wait = 0; };
+    const growTo = k => { grown = k; cur.grow(cur.linear ? k : flow(k)); };
     const set = i => { index = i; cur.set(i); stage.setAttribute('aria-valuenow', String(i)); };
     function draw() {
       const f = figures[now], [w, h] = size = [stage.clientWidth, stage.clientHeight];
@@ -269,11 +270,12 @@
       due = false;
       set(cur.start);
       if (calm()) return;
-      cur.grow(0);
-      const mine = cur, ms = M.ms('draw', cur.linear ? 3.4 : 2);
+      growTo(0);
+      const ms = M.ms('draw', cur.linear ? 3.4 : 2);
       wait = setTimeout(() => {
+        wait = 0;
         let t0 = 0;
-        const step = t => { if (cur !== mine) return; t0 ||= t; const k = clamp((t - t0) / ms, 0, 1); cur.grow(cur.linear ? k : flow(k)); if (k < 1) frame = requestAnimationFrame(step); else { frame = 0; cur.set(index); } };
+        const step = t => { frame = 0; if (!cur) return; t0 ||= t; const k = clamp((t - t0) / ms, 0, 1); growTo(k); if (k < 1) frame = requestAnimationFrame(step); else cur.set(index); };
         frame = requestAnimationFrame(step);
       }, delay);
     }
@@ -313,7 +315,7 @@
       if (Math.abs(stage.clientWidth - size[0]) < 1 && Math.abs(stage.clientHeight - size[1]) < 1) return;
       if (due) return play();
       const i = index, had = Boolean(cur);
-      halt();
+      if (frame || wait) { if (draw()) growTo(grown); else { halt(); due = true; } return; }   // still growing (the phone's page is only just arriving): it goes on from where it was
       if (draw()) { cur.grow(1); set(had ? clamp(i, 0, cur.count - 1) : cur.start); }
     }).observe(stage);
     return { root, play, show, get kind() { return figures[now].kind; } };
