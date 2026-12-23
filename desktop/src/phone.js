@@ -114,6 +114,7 @@ const MAX_ALT = 4;            // a phone's tokens for this computer's other addr
 const HANDOFF_SECONDS = 120;
 const INBOX = 30;             // what was told lately, for the Android app to fetch (it cannot receive Web Push)
 const PUSH_DELAY = 4000;   // a change is looked at for notifications this long after it settles
+const ASK_WAIT = 20000;    // a permission request (chat-ask.js) still unanswered this long is told: you may be at the computer, about to click it
 const HANDS_OFF = Object.freeze(['watch', 'easy', 'full']);   // 我盯着 / 省心托管 / 全交给 AI (settings.js)
 const SECURITY_HEADERS = Object.freeze({
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
@@ -602,6 +603,20 @@ class PhoneLinkError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+// What a notification says (2026-12-22 用户：手机上直接拍板): the question itself, then what is recommended and the other ways, so you know
+// what you are about to choose before opening it. null: the card has nothing to choose there and then (only 「去看…」).
+const cutTo = (text, max) => { const chars = Array.from(String(text || '').replace(/\s+/g, ' ').trim()); return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : chars.join(''); };
+function cardWords(card, where) {
+  if (!card || card.options.length < 2) return null;
+  const labels = card.options.map(o => cutTo(o.label, 24)), rec = card.recommended;
+  const ways = rec === null ? '可以选：' + labels.join(' / ') : '推荐：' + labels[rec] + '\n也可以：' + labels.filter((_, i) => i !== rec).join(' / ');
+  return { title: cutTo(card.question, 60), body: where + '\n' + ways };
+}
+function askWords(ask, allowed) {
+  const here = allowed && ask.level !== 'red';
+  return { title: cutTo(ask.message, 60), body: here ? '电脑在等你点头，点开就能选：' + ask.buttons.map(b => cutTo(b, 24)).join(' / ') : '电脑在等你点头，这件要到电脑上点' };
+}
+
 class PhoneLink {
   // actions: { appState, listRequests, submitRequest, outlineState, startWords, approveOutline, workState, startWork, stopWork,
   //   decide, retry, reviseOutline }, each async. startWords(request) gives the same explanation the computer's start dialog shows
@@ -634,6 +649,7 @@ class PhoneLink {
     this.phones = this._load();
     this.pusher = push;
     this.pushTimer = null;
+    this.askTimer = null;            // when a permission request will have waited long enough to be told
     this.checking = null;
     // seen: request id -> when this computer first saw it (requests carry no time; the phone's conversation is put in order by
     // it). alerted: what the phone has been told about already ("project:request:kind:count"), so each thing is told once.
@@ -746,6 +762,8 @@ class PhoneLink {
     this.pending = null;
     clearTimeout(this.pushTimer);
     this.pushTimer = null;
+    clearTimeout(this.askTimer);
+    this.askTimer = null;
     for (const s of this.streams) s.end();
     this.streams.clear();
     this.compressedPages.clear();
@@ -842,8 +860,13 @@ class PhoneLink {
         now.add(it.id);
         if (previous && !previous.has(it.id) && !oldRooms.has([it.project,it.request,it.kind].join(':'))) fresh.push({
           pid: it.project, project: it.projectName, id: it.request, text: it.text || it.label,
-          need: { words: it.label }, key: it.project && it.request ? undefined : it.id,
+          need: { words: it.label }, key: it.project && it.request ? undefined : it.id, card: homeCards([it], projects)[0] || null,
         });
+      }
+      for (const ask of this._asksWaiting()) {   // 权限请求 (chat-ask.js): the page shows it as a card at once when opened
+        const key = 'ask:' + ask.id;
+        now.add(key);
+        if (previous && !previous.has(key)) fresh.push({ project: '电脑在等你点头', key: 'ask' + ask.id, ask });
       }
       const first = this.alerted === null;   // the very first look only learns what already waits
       this.legacyAlerts = false; this.alerted = now;
@@ -852,11 +875,25 @@ class PhoneLink {
       const short = t => (Array.from(t).length > 40 ? Array.from(t).slice(0, 39).join('') + '…' : t);
       const messages = fresh.length > 3
         ? [{ title: '有 ' + fresh.length + ' 件事等你处理', body: [...new Set(fresh.map(f => f.project))].join('、'), url: '/', tag: 'many' }]
-        : fresh.map(f => ({ title: f.need.words, body: f.project + ' · ' + short(f.text), url: f.pid && f.id ? '/#open=' + f.pid + ':' + f.id : '/', tag: f.key || f.pid + f.id }));
+        : fresh.map(f => ({ ...(f.ask ? askWords(f.ask, this.allowStart) : cardWords(f.card, f.project + ' · ' + short(f.text)) || { title: f.need.words, body: f.project + ' · ' + short(f.text) }),
+          url: f.pid && f.id ? '/#open=' + f.pid + ':' + f.id : '/', tag: f.key || f.pid + f.id }));
       for (const m of messages) await this._tell(m);
       return messages;
     })();
     try { return await this.checking; } finally { this.checking = null; }
+  }
+
+  // The permission requests to tell: those that have waited ASK_WAIT. A younger one is looked at again when it has.
+  _asksWaiting() {
+    const asks = this.actions.asks?.() || [], age = q => this.now() - (q.at || 0);
+    const young = asks.filter(q => age(q) < ASK_WAIT);
+    clearTimeout(this.askTimer);
+    this.askTimer = null;
+    if (young.length && this.server) {
+      this.askTimer = setTimeout(() => { this.askTimer = null; this.checkNow().catch(() => {}); }, Math.max(0, Math.min(...young.map(q => ASK_WAIT - age(q)))) + 50);
+      this.askTimer.unref?.();
+    }
+    return asks.filter(q => !young.includes(q));
   }
 
   // A reminder the app says on its own (「先放几天」 whose day has come, request-snooze.js): { title, body, url, tag } to every phone
