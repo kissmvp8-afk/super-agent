@@ -596,6 +596,13 @@
     if (!cards.length) { body.replaceChildren(el('p', 'decide-none', '都处理完了，没有等你的事。')); return; }
     body.replaceChildren(...cards.map(decisionCard));
   }
+  // 出错图上的那一个按钮：电脑照它自己的办法重试
+  async function mend(t, project) {
+    const done = await api('trouble-fix', { project, request: t.request, ...(Number.isInteger(t.module) ? { module: t.module } : {}) });
+    setTimeout(refresh, 1200);
+    return done?.later ? 'later' : 'done';
+  }
+  if (window.BoardDetail) { window.BoardDetail.phone = true; window.BoardDetail.onMend = t => { const at = boardProject(); return at && state.allowStart ? mend(t, at.id) : Promise.reject(new Error('请在电脑上重试')); }; }
   function decisionCard(c) {
     const card = el('article', 'dcard' + (c.id === decideFocus ? ' is-focus' : ''));
     card.dataset.card = c.id;
@@ -603,6 +610,13 @@
     if (c.detail) {
       const more = button('dcard-more', '看完整内容', () => { more.replaceWith(el('div', 'dcard-detail', c.detail)); });
       card.append(more);
+    }
+    if (c.trouble) {   // 出错：断在哪的图，一个按钮；要登录、安装的回电脑上做
+      const t = c.trouble;
+      card.querySelector('.dcard-q').remove();
+      card.append(TroubleFigure.card({ t, small: true, onGo: t.remote && state.allowStart ? () => mend(t, c.project) : null }));
+      if (!t.remote || !state.allowStart) card.append(el('p', 'dcard-why', '在电脑上点「' + t.go + '」，弄好会自动接着做'));
+      return card;
     }
     const opts = el('div', 'dcard-opts');
     c.options.forEach((o, i) => {

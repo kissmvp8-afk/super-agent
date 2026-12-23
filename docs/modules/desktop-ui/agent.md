@@ -44,6 +44,8 @@ node --test test/building-jobs.test.js test/thread-links.test.js test/talk-break
 node --test test/talk-in.test.js test/talk-queue.test.js
 xvfb-run -a node test/talk-in-e2e.js
 node --test test/isle.test.js
+node --test test/trouble-desk.test.js test/friendly.test.js
+xvfb-run -a node test/trouble-e2e.js
 xvfb-run -a node test/desk-isle-e2e.js
 xvfb-run -a node test/e2e.js
 xvfb-run -a npx electron --no-sandbox test/browser-pane-e2e.js
@@ -59,5 +61,7 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 [科研流程检查与操作说明](../../research-workflow-review.md) · [多席位、刷新和窄屏检查](../../../desktop/test/collaboration-e2e.js)。在 desktop 目录运行 `CHROMIUM_PATH=/usr/bin/chromium node test/collaboration-e2e.js`。
 
 **浮动白板的四张图**　保留原有蛛网，在「蜂群协作」点不同需求。主进程 [board-history.js](../../../desktop/src/board-history.js) 的 `History` 记录派发和退出，[swarm-figures.js](../../../desktop/src/renderer/swarm-figures.js) 的 `create` 绘制关系、回放、证据、模型体验。[decision-log.js](../../../desktop/src/decision-log.js) 处理项目级决定，与调用轨道分开。视图只读运行状态，回放不触发模型。用 [collaboration-e2e.js](../../../desktop/test/collaboration-e2e.js) 检查交互和窄屏。样式在 [swarm-figures.css](../../../desktop/src/renderer/swarm-figures.css)：只取浮动白板的苹果色令牌（`--wf-*`），用阴影不用描边；类名前缀 `co-`（列表与详情）和 `sw-`（四张图），`sf-` 属于步骤树 step-flow.css。同一任务同一视图的刷新原地更新（选中、回放游标、气泡位置都过渡），只有换视图或换任务才播放入场；系统开了「减少动态效果」时全部静止。
+
+**出错的「断线」图**　[trouble-figure.js](../../../desktop/src/renderer/trouble-figure.js) 的 `card` 画图、一句话和一个按钮，`mend` 放「接上了」；其余收进「···」。数据是 [trouble-desk.js](../../../desktop/src/trouble-desk.js) 的 `view`，随 `state.troubles`、`trouble:changed`、待你处理的 `trouble` 字段到页面和手机，不带路径。研究层、报告、模块、大纲由 [trouble-actions.js](../../../desktop/src/trouble-actions.js) 接进来。加一种原因：在 [friendly.js](../../../desktop/src/renderer/friendly.js) 的 `CAUSES`、`HEAD`、`GO` 和图的 `DRAW` 里各加一项；`heal` 里的才会自己重试。
 
 **打开和切换的流畅**（2026-12-23）　窗口不等登录 shell：`main.js` 的 `aiKnown` 完成前页面照画，只有 `READS` 名单里的只读通道直接答，其余（会启动程序的）都等它；新加只读通道要进首屏时才加进名单。看过的项目先亮上次内容（`app.js` 的 `lastSeen / showLastSeen`），新内容等翻页动画走完再补（`pageTurn`），读回来一样就不重画。首页天际线在切到别的软件时（`.hs.resting`）和大块界面移动时（`.hs.holding`）停住。写样式时注意：`:has()` 后面不要跟 `> *` 这类没有名字的目标，也不要让全窗口继承的颜色变量随页面显隐切换，否则每加一行字整个窗口都要重算样式。检查：`node --test test/smooth.test.js`、`xvfb-run -a node test/smooth-e2e.js`。

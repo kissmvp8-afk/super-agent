@@ -8,6 +8,21 @@
 (root => {
   const QUOTA = /额度用完|usage limit|rate.?limit|quota|too many requests|\b429\b|credit balance|limit reached|resource.?exhausted|insufficient.?quota/i;
   const LOGIN = /重新登录(?!，或)|登录过期|not logged in|log ?in again|please (run )?\/?log ?in|login required|unauthori[sz]ed|\b401\b|invalid api key|authentication|token (has )?expired/i;
+  // What broke, as the picture shows it (trouble-figure.js). Tried in this order, before the quota and sign-in words: a full disk on a
+  // training machine also says "quota", GitHub also says "authentication". `heal`: worth trying again without asking (trouble-desk.js).
+  const CAUSES = [
+    ['check', /结论仍待复核|仍未通过复核|检查了 \d+ 轮还有问题/],
+    ['disk', /ENOSPC|no space left|disk quota|(磁盘|硬盘)(空间)?(已?满|不足|不够)/i],
+    ['mem', /out of memory|OutOfMemory|\bOOM\b|(显存|内存)(不够|不足|装不下)/i],
+    ['deps', /ModuleNotFoundError|No module named|ImportError:/],
+    ['github', /github|\bgh: /i],
+    ['machine', /(连不上|没能在|传到|取回|联系不上).{0,12}训练机|训练机.{0,12}(没有?连上|连不上|没有启动|失联|断开)|没能从训练机|租机没有启动|\bssh: |port 22\b|Permission denied \((publickey|password)/i],
+    ['backend', /后台程序(停止了|没有回应)/],
+    ['budget', /本月.{0,8}(上限|预算)|(超出|超过|达到|用完).{0,8}(预算|花费上限)|预算.{0,6}(已到|用完|不够)/],
+  ];
+  const BUSY = /overloaded|service unavailable|bad gateway|gateway time-?out|internal server error|(?:HTTP|status|code|error)[ :=]*5(?:00|02|03|04|29)\b|(服务器|服务)(繁忙|太忙)|的服务暂时连不上/i;
+  const NET = /\b(ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENETUNREACH)\b|fetch failed|socket hang up|network (error|is unreachable|timeout|connection)|(^|[^经])网络(错误|断|不通|连接|异常|超时|不可用|好像|问题)/i;
+  const HEAL = new Set(['net', 'busy', 'machine', 'timeout', 'backend', 'quota']);
   const EXHAUSTED = 98;   // a quota window this full counts as used up
 
   // The AI a message is about: the first connected provider whose name it mentions.
@@ -43,7 +58,35 @@
   // was given to (when the message does not name one), alternative: {id, name} of another connected AI that could take over (planning
   // only), now}. Returns {kind, known, provider, say, plan, back}: `say` is the one sentence, `plan` what the button will do; `known`
   // is false for messages that are not about an AI failing (the page then shows them as they are).
+  // For the picture: `cause` (which one is drawn), `head` (a few words), `go` (the one button), `who` (the AI's id), `heal`.
   function diagnose(message, ctx = {}) {
+    const d = explain(message, ctx);
+    const name = d.provider ? shortName((ctx.providers || []).find(p => p.id === d.provider)?.name) : 'AI';
+    const machine = ctx.machine || '训练机', gap = /[A-Za-z0-9]$/.test(machine) ? ' ' : '';
+    const cause = d.cause || { quota: 'quota', login: 'login', unsure: 'login', install: 'install', reinstall: 'install', model: 'model', ask: 'ask' }[d.kind] || 'other';
+    const other = ctx.alternative ? shortName(ctx.alternative.name) : '';
+    const HEAD = {
+      quota: name + ' 额度用完了', login: d.kind === 'unsure' ? name + ' 没有回应' : name + ' 要重新登录', install: d.kind === 'reinstall' ? name + ' 打不开了' : '还没装 ' + name,
+      model: name + ' 用不了这个模型', ask: d.question ? '它想问你：' + d.question : '换了思路还是没过，你想怎么做？', check: '改了几轮还没过', net: '网断了', busy: name + ' 那边太忙', timeout: name + ' 想得太久，停下了',
+      machine: machine + gap + '连不上', mem: '显存装不下', disk: d.kind === 'disk' ? '硬盘满了' : machine + gap + '硬盘满了', deps: '缺一个 Python 包', github: 'GitHub 没连上', backend: '后台程序停了',
+      budget: '本月花费到上限了', wait: '几个模块在互相等', other: '这一步没做成',
+    };
+    const GO = {
+      quota: other ? '换 ' + other + ' 接着做' : '恢复后自动接着做', login: d.kind === 'unsure' ? '查一下' : '去登录', install: d.kind === 'reinstall' ? '重新装好' : '装上',
+      model: '换一个模型', ask: '照我说的再改', check: other ? '换 ' + other + ' 来改' : '再改一轮', machine: '再连一次', mem: '调小再跑', deps: '补上再跑',
+      disk: d.kind === 'disk' ? '去清理' : '清好了，再跑', github: '去连 GitHub', budget: '去看预算',
+    };
+    // nothing to draw a reason from: the message's own first sentence says more than 「没做成」, when it is written for a person
+    const first = String(message || '').trim().split(/[。；;\n]/)[0].trim();
+    if (cause === 'other' && /^[\u4e00-\u9fff「]/.test(first) && !/[\\/{}]|Error/.test(first)) HEAD.other = first.length > 36 ? first.slice(0, 35) + '…' : first;
+    const locked = cause === 'machine' && /Permission denied/i.test(String(message));   // its key was turned down: asking again changes nothing
+    if (locked) HEAD.machine = machine + gap + '不让登录';
+    const back = d.back > 0 ? backWords(d.back, ctx.now) + ' 恢复' : '';
+    return { ...d, cause, head: HEAD[cause], go: GO[cause] || '再试一次', name, note: cause === 'quota' ? back : '', heal: HEAL.has(cause) && !locked };
+  }
+  const shortName = n => String(n || 'AI').replace(/（.*）$/, '');
+
+  function explain(message, ctx) {
     const text = String(message || '');
     const named = providerIn(text, ctx.providers) || (ctx.provider ? (ctx.providers || []).find(p => p.id === ctx.provider) || null : null);
     const who = named ? named.name : 'AI';
@@ -52,6 +95,8 @@
     const again = '再试一次。';
 
     if (/不认识这个 AI|unknown provider/i.test(text)) return result('retry', '软件这一步把 AI 的名字弄错了，没能交给它做。', '再试一次。');
+    // the person's own answer and what the checks found come first: they quote the work, which may speak of networks or memory
+    const said = text.match(/换思路修了 \d+ 次还是没通过/) ? null : CAUSES.find(([, re]) => re.test(text));
     if (/没有找到 .+ 的程序/.test(text)) return result('install', '电脑上还没装 ' + who + ' 的程序。', '打开安装窗口，装好就能用。');
     // There but cannot start (an install or update cut off half way): signing in cannot help, putting the program back does.
     if (/程序没装完整|没能启动 .+ 的程序|Missing optional dependency/i.test(text)) {
@@ -59,6 +104,22 @@
     }
 
     if (/这个模型不可用|model_not_found/i.test(text)) return result('model', who + ' 用不了指定的模型（模型名不对，或账号用不了它）。', '打开「AI 助手」，换一个模型或换一家 AI。');
+    if (said) {
+      const lib = text.match(/No module named ['"]?([\w.-]+)/)?.[1];
+      const machine = ctx.machine || '训练机';
+      const [say, plan, kind = 'retry'] = {
+        check: ['检查的 AI 觉得还有地方没改好，来回改了几轮都没通过。', ctx.alternative ? '换 ' + ctx.alternative.name + ' 按检查意见再改一轮。' : '把检查意见交给写代码的 AI，再改一轮。', ctx.alternative ? 'check' : 'retry'],
+        disk: ctx.machine && !/ENOSPC:/.test(text) ? [machine + ' 的硬盘满了，写不进新文件。', '在训练机上清出空间后，再跑一次。', 'retry']
+          : ['硬盘满了，写不进新文件。', '打开存储设置，清出空间后再点「接着做」。', 'disk'],
+        mem: ['显存装不下这次的设置。', '让 AI 把每批的量调小，再跑一次。', 'repair'],
+        deps: ['跑的环境里缺少 ' + (lib || '一个') + ' 这个 Python 包。', '让 AI 把它补进运行环境，再跑一次。', 'repair'],
+        github: ['GitHub 没连上，多半是登录过期了。', '打开 GitHub 登录窗口，登录好就接着做。', 'github'],
+        machine: [machine + ' 连不上：可能没开机、断网了，或登录钥匙不对。', '再连一次，连上就接着跑。'],
+        backend: ['软件自己的后台程序停了。', '重新启动它，再试一次。'],
+        budget: ['这个月的花费到你定的上限了。', '打开花销页，看看要不要调高上限。', 'budget'],
+      }[said[0]];
+      return result(kind, say, plan, { cause: said[0] });
+    }
     const reading = provider && ctx.quota ? ctx.quota[provider] : null;
     const back = quotaBack(reading);
     const quotaSay = b => who + ' 这段时间的额度用完了' + (b > 0 ? '，' + backWords(b, ctx.now) + ' 恢复。' : '，过一阵会恢复。');
@@ -70,17 +131,17 @@
       if (back) return result('quota', quotaSay(back), quotaPlan(back), { back });
       return result('unsure', who + ' 这次没有回应，多半是登录过期了，也可能是额度用完了。', '先查一下额度：用完了就等恢复后自动再试，没用完就打开登录窗口。');
     }
-    if (/太久没有完成/.test(text)) return result('retry', 'AI 想得太久，超时停下了。', again);
+    if (/太久没有完成/.test(text)) return result('retry', 'AI 想得太久，超时停下了。', again, { cause: 'timeout' });
     if (/返回的内容太长/.test(text)) return result('retry', 'AI 一次说得太多，没收住。', again);
     const asked = text.match(/换思路修了 \d+ 次还是没通过，想问你：([\s\S]+)$/);
     if (asked) return result('ask', '换了一家 AI 换思路又修了两次，还是没过。它想问你一句：' + asked[1].trim(), '照你的回答再改一轮。', { question: asked[1].trim() });
     const tried = text.match(/换思路修了 \d+ 次还是没通过：([^；]+)/);
     if (tried) return result('ask', '换了一家 AI 换思路又修了两次，还是有一处没过：' + tried[1].trim().replace(/[。.]$/, '') + '。你想要它怎么做？',
       '照你说的再改一轮（不说也行，会再试一次）。');
-    if (/检查了 \d+ 轮还有问题/.test(text)) return result('retry', '检查的 AI 觉得还有地方没改好，来回改了几轮都没通过。', '把检查意见交给写代码的 AI，再改一轮。');
     if (/动了别的模块的文件夹/.test(text)) return result('retry', '写代码的 AI 改到了别的模块，这是不允许的。', '提醒它只改自己的部分，再试一次。');
-    if (/ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|fetch failed|network|网络/i.test(text)) return result('retry', '网络好像断了一下。', again);
-    if (/互相等待/.test(text)) return result('none', '有几个模块在互相等对方先做完，卡住了。', '');
+    if (NET.test(text)) return result('retry', '网络好像断了一下。', again, { cause: 'net' });
+    if (BUSY.test(text)) return result('retry', who + ' 那边现在太忙，没接住这次请求。', again, { cause: 'busy' });
+    if (/互相等待/.test(text)) return result('none', '有几个模块在互相等对方先做完，卡住了。', '', { cause: 'wait' });
     if (/没能完成这一步/.test(text)) return result('retry', who + ' 这一步没做成。', again);
     return { kind: 'retry', known: false, provider, say: '这一步没做成。', plan: again };
   }

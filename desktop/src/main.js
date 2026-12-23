@@ -254,6 +254,7 @@ let arenaStore = null;          // 双 AI 赛马比选记录 (arena.js)
 const arenaControllers = new Map();
 let quotaStarts = null;         // 花了多少: each request's quota readings from when its work started ({file, data: {request: {at, readings}}})
 let roleStore = null;           // the user's own roles (custom-roles.js)
+let troubles = null;            // 出错先自己修，修不好才出图 (trouble-actions.js)
 let serverTools = null;         // the person's servers for the AIs (server-tools.js)
 let building = null;            // the floors of each project and its research floors (floor-actions.js)
 let github = null;              // 项目放在 GitHub 上: repositories, pull requests and 合并 (github.js)
@@ -525,7 +526,7 @@ function districtInputs() {
     triggers: Array.isArray(d.triggers) ? d.triggers.slice(0, 4).map(t => String(t).slice(0, 40)) : [],
     checks: Array.isArray(d.checks) ? d.checks.slice(0, 4).map(c => ({ level: c.level === 'must' ? 'must' : 'advice', text: String(c.text || '').slice(0, 80) })) : [],
   }));
-  return { seen: seenStore().data, snoozed: projectStore ? projectStore.snoozedNow() : {}, districtName:settings.districtName, budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null, expertDrafts,
+  return { seen: seenStore().data, troubles: troubles?.views() || [], snoozed: projectStore ? projectStore.snoozedNow() : {}, districtName:settings.districtName, budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null, expertDrafts,
     planningNow:[...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]) };
 }
 
@@ -1358,6 +1359,7 @@ function registerActions() {
     usual: () => Object.fromEntries(agents().map(a => [a.id, drivers.words(a.id, null)])),
   };
   building = floorActions.register({
+    trouble: { research: state => troubles?.research(state), document: state => troubles?.document(state) },
     drivers,
     // the project's new files clash with a finished module of this request: it is on its way back to its writer (align.js)
     onOutside: async ({ state, ...clash }) => {
@@ -2157,7 +2159,12 @@ function registerActions() {
         notifier.tell(kind === 'critique' ? 'critique' : (settings.autopilot ? 'outline_ready' : 'outline'),
           { folder: project ? project.folder : null, request, quiet: settings.autopilot });
       }
+      if (kind !== 'critique') troubles?.outlineDone(request);
       return usedId !== id ? { ...stored, switchedFrom: id, switchedTo: usedId } : stored;
+    } catch (error) {
+      if (kind !== 'critique' && !controller.signal.aborted)
+        troubles?.outline({ folder: project.folder, request, provider: id, error, kind, note: typeof note === 'string' ? note : null, who, decisions, userWords });
+      throw error;
     } finally {
       planning.delete(key);
       progress.finish();
@@ -2621,6 +2628,7 @@ function registerActions() {
       send('phone:changed', { kind: 'work', request });
       return state;
     },
+    troubleFix: (folder, request, module) => troubles.fix(folder || projectInfo()?.folder, request, module),
     retry: async (request, module, note, folder) => {
       folder ||= projectInfo()?.folder;
       await callIn(folder, 'work.retry', { request, module, note: note && note.trim() ? note : null });
@@ -2903,6 +2911,17 @@ function registerActions() {
     }
     return state;
   }
+
+  troubles = require('./trouble-actions').register({
+    handle, dir: app.getPath('userData'), send, tellPhone, projectInfo, goOn, runOutline,
+    providers: () => providers.PROVIDERS, connected: connectedAgents, quotas: () => Object.fromEntries(quota.LIVE.map(id => [id, liveQuota.reading(id)])),
+    building: () => building, call: callIn, permitted: (folder, request) => Boolean(permits.covering(folder, request)),
+    planning: request => planning.has(request), projects: () => settings.projects.filter(directoryExists),
+    openStorage: () => (process.platform === 'win32' ? shell.openExternal('ms-settings:storagesense')
+      : process.platform === 'darwin' ? shell.openExternal('x-apple.systempreferences:com.apple.settings.Storage') : shell.openPath(app.getPath('home'))),
+  });
+
+  setTimeout(() => troubles.start(() => phoneActions.listProjects({ allRooms: true })).catch(() => {}), 20e3).unref?.();   // what was arranged before the app closed goes on
 
   // 总管主动对齐 (align.js): one part of the project changed, the rest of the work going on is brought in line with it.
   aligner = new (require('./align').Aligner)({
@@ -3399,7 +3418,7 @@ function registerActions() {
     const floors=building.floors.list(folder,views.map(v=>v.id));
     const brief=buildingBrief({ floors, views, unavailable, board, track: folder,   // track: the floor steps' timings (floor-steps.js)
       officeExperts: office ? ids => building.experts.residents(folder, ids) : null,
-      maxParallel,
+      maxParallel, troubleOf: (id, module) => troubles?.of(id, module) || null,
       throttled: throttledInfo.length ? throttledInfo : null,
       machineOf: id => building?.research?.machineStore?.get?.(id) || null,
       ...projectStore.standing(folder), document: id => building.documents.peek(id), research: id => {
@@ -6091,11 +6110,19 @@ app.whenReady().then(async () => {
         deliverToGitHub(folder, payload.request).catch(() => {});
       }
       const muted = projectStore && folder && projectStore.get(folder).pacing.notifyMode === 'quiet';   // 「免打扰」 in the project coordinator
-      if ((kind === 'paused' || kind === 'error') && !muted) {
+      const tell = () => {
+        if (muted) return;
         notifier.tell(kind, { folder, request: payload.request, action: payload.action, reason: payload.reason || payload.message,
           ...(payload.decisions ? { decisions: payload.decisions } : {}) });
-      }
-      recordWorkerSummary(folder, kind, payload).catch(() => {});   // the project coordinator's log only; the notifier above already told the person
+      };
+      // a module that stopped on something the app can mend by itself is told only when that did not work (trouble-actions.js)
+      const mending = troubles?.work(folder, payload.request) || Promise.resolve(false);
+      mending.catch(() => false).then(quiet => {
+        if (quiet && !(kind === 'paused' && payload.action !== 'blocked')) return;
+        if (kind === 'paused' || kind === 'error') tell();
+        if (payload.action === 'blocked' && troubles.of(payload.request)) return;   // its card, with the picture, says it in the conversation (card-push.js)
+        return recordWorkerSummary(folder, kind, payload);   // the project coordinator's log only; the notifier above already told the person
+      }).catch(() => {});
       send('work:event', { kind, ...payload });
       tellPhone('work', payload.request);
       stayAwake();

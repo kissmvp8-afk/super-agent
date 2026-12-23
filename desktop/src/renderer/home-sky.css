@@ -332,6 +332,11 @@
 .dk-art-stars { position: absolute; inset: 0; opacity: .8;
   background: radial-gradient(1.2px 1.2px at 18% 22%, #fff, transparent), radial-gradient(1px 1px at 76% 14%, #fff, transparent),
     radial-gradient(1.4px 1.4px at 86% 38%, #fff8, transparent), radial-gradient(1px 1px at 34% 10%, #fffa, transparent), radial-gradient(1px 1px at 62% 30%, #fff9, transparent); }
+/* 出错的那张：断线图代替楼 */
+.dk-art-trouble { display: grid; place-items: center; padding: 10px 14px; background: var(--panel); }
+.dk-art-trouble::before, .dk-art-trouble::after { display: none; }
+.dk-art.dk-art-trouble { box-shadow: none; }
+.dk-art-trouble .tf { max-height: 100%; }
 .dk-art-b { position: absolute; left: 50%; bottom: -6px; height: 92%; width: auto; translate: -50% 0; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .35)); }
 .dk-art-b .sk-band:not(.asked) .sk-win.on { opacity: .55; }
 .dk-art-b .sk-band.asked .sk-hit { fill: rgba(255, 196, 92, .32); }
