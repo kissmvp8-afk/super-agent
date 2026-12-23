@@ -76,6 +76,7 @@
       chip.textContent = '分享 ' + n + ' 件';
       window.Isle.sync(isle);
     });
+    window.dispatchEvent(new Event('isle-share-rest'));   // the capsule on the desktop follows
   }
 
   async function choose(index) {
