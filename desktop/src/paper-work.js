@@ -332,6 +332,7 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
           ...(spreadFrom || pid !== job.provider ? { spread: true } : {}),
           ...(attempt >= 2 ? { escalated: true } : {}),
         };
+        chapterStep(c, { phase, ai: pid });
         engine.save(s);
         return engine.runAI(pid,prompt+extra,{mode:'plan',model:usedModel,signal,stage:reviewing?'check':'draft',...(effectiveLevel?{level:effectiveLevel}:{}),...(usedEffort?{effort:usedEffort}:{}),...(exclude.length?{excludeProviders:exclude}:{}),
         purpose:s.goal.slice(0,40)+' · '+c.title+(leaf?' · '+leaf.title:'')+' · '+(reviewing?'复核':'起草'),
@@ -552,6 +553,20 @@ function chapterLimit(engine, s) {
   const cap = Number(typeof engine.maxParallelFor === 'function' ? engine.maxParallelFor(s.folder) : null);
   return Math.min(asked, MAX_PARALLEL, Number.isInteger(cap) && cap >= 1 ? cap : MAX_PARALLEL);
 }
+// One chapter's steps with their times, for the 并行过程卡 (run-lanes.js): c.log = [{ phase, ai, at, end?, ok?, note? }], the newest 12.
+function chapterStep(c, what, cut = false, now = Date.now()) {
+  const last = c.log?.at(-1);
+  if (what === 'end') {
+    if (!last || last.end) return;
+    last.end = now;
+    if (cut) last.cut = true;
+    else { last.ok = last.phase === 'review' ? Boolean(c.reviewer) : Boolean(c.body); if (!last.ok && c.feedback) last.note = String(c.feedback).slice(0, 160); }
+    return;
+  }
+  if (last && !last.end && last.phase === what.phase) { last.ai = what.ai; return; }   // another AI took it over, or a small section of the same draft
+  c.log = [...(c.log || []), { phase: what.phase, ai: what.ai, at: now }].slice(-12);
+}
+
 async function writeChapters(engine, s, signal, sourceList) {
   const p = s.paper;
   const total = p.sections.length;
@@ -564,6 +579,7 @@ async function writeChapters(engine, s, signal, sourceList) {
   // for the next pass (swarm-view.js), while /swarm off or lower maxParallel shrinks immediately before pulling the next chapter.
   const limit = chapterLimit(engine, s);
   p.parallel = limit;
+  if (!p.run || p.run.endedAt) p.run = { at: Date.now() };   // 并行过程卡 (run-lanes.js): stopped and gone on with, it is the same one
   const pool = makePool(limit);
   const active = new Set();
   const failures = [];
@@ -579,8 +595,10 @@ async function writeChapters(engine, s, signal, sourceList) {
   const ticketWait = () => Boolean(engine.manager?.waitingTickets?.(s.folder, s.request));
   const one = async (i) => {
     active.add(i); mark(); engine.save(s);
+    const c = p.sections[i];
     try {
       while (!(await chapterRound(engine, s, i, signal, sourceList, pool))) {
+        chapterStep(c, 'end');
         signal.throwIfAborted();
         if (ticketWait()) { waiting = true; return; }
       }
@@ -588,6 +606,7 @@ async function writeChapters(engine, s, signal, sourceList) {
     } catch (e) {
       failures.push({ i, e });
     } finally {
+      chapterStep(c, 'end', signal.aborted);
       active.delete(i); mark(); engine.save(s);
     }
   };
@@ -609,6 +628,7 @@ async function writeChapters(engine, s, signal, sourceList) {
     await Promise.all(lanes);
     if (failures.length || waiting || signal.aborted || wave.some((i) => !done.has(i))) break;
   }
+  if (done.size === total) p.run.endedAt = Date.now();
   delete p.active;
   delete p.parallel;
   signal.throwIfAborted();

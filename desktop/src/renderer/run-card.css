@@ -11,6 +11,7 @@
 .rn-disc path { stroke: var(--panel); stroke-width: 1.8; }
 .rn-spin { stroke-width: 2; animation: rn-turn .9s linear infinite; }
 .rn-spin circle { stroke: var(--line); }
+.rn-later-ring { animation: none; } .rn-later-ring circle { stroke: var(--off); stroke-dasharray: 2.2 2.5; }
 
 #project-hub .hub-msg.room-run { width: min(100%, 686px); max-width: none; }
 /* 整张卡和折起来的一行，两边各自把高度让出来 */
@@ -58,7 +59,7 @@
 .rn-mid .rn-line::before { top: 0; } .rn-mid .rn-line::after { bottom: 0; }
 
 .rn-lane { --c: var(--wait); position: relative; padding: 9px 0 0 22px; }
-.rn-lane.is-done { --c: var(--ok); } .rn-lane.is-dropped { --c: var(--off); } .rn-lane.is-failed { --c: var(--danger); }
+.rn-lane.is-done { --c: var(--ok); } .rn-lane.is-wait { --c: var(--off); } .rn-lane.is-dropped { --c: var(--off); } .rn-lane.is-failed { --c: var(--danger); }
 .rn-lane .rn-ic { color: var(--c); }
 /* the line down to the next lane, up to the last one */
 .rn-lane::before { content: ""; position: absolute; left: 10px; top: 0; bottom: 0; width: 1.5px; background: var(--trunk); }
@@ -67,14 +68,14 @@
 .rn-new .rn-elbow { animation: rn-draw var(--motion-slow) var(--ease) both; }
 .rn-headrow { position: relative; }
 .rn-card .rn-head { width: 100%; padding: 0; text-align: left; border-radius: var(--r-s); }
-.is-busy .rn-head { cursor: default; }
+.is-busy .rn-head { cursor: default; } .is-wait .rn-head { cursor: default; }
 .rn-title { flex: 1; font-weight: 600; padding: 3px 0; overflow-wrap: anywhere; }
 .rn-guess { color: var(--c); opacity: .75; } .rn-later { opacity: 0; }
 .rn-who { flex: none; width: 18px; height: 18px; font-size: var(--fs-2xs); }
 .rn-head time { flex: none; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
 .rn-who, .rn-head time { transition: opacity var(--motion-fast) var(--ease); }
 .rn-head > .rn-i { flex: none; color: var(--muted); opacity: 0; transition: opacity var(--motion-base) var(--ease), rotate var(--motion-slow) var(--ease); }
-.rn-lane:not(.is-busy) .rn-head > .rn-i { opacity: 1; }
+.rn-lane:not(.is-busy, .is-wait) .rn-head > .rn-i { opacity: 1; }
 .rn-lane.is-open .rn-head > .rn-i { rotate: 90deg; }
 .rn-card .rn-drop { position: absolute; right: 20px; top: 3px; height: 24px; padding: 0 10px; border-radius: var(--r-pill); font-size: var(--fs-s); background: var(--soft); border: 1px solid var(--line); opacity: 0; scale: .92;
   transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
@@ -129,4 +130,5 @@
 @keyframes rn-turn { to { rotate: 1turn; } }
 @keyframes rn-breath { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .rn-shine .rn-w { background: none; color: var(--text); } }
+@media (hover: none) { .rn-card .rn-drop { position: static; opacity: 1; scale: 1; flex: none; margin-left: 6px; } .rn-headrow:has(.rn-drop:not([hidden])) { display: flex; align-items: center; } .rn-headrow:has(.rn-drop:not([hidden])) .rn-head { flex: 1; min-width: 0; } .rn-headrow:has(.rn-drop:not([hidden])) .rn-who { opacity: 1; } .rn-headrow:has(.rn-drop:not([hidden])) time { display: none; } }   /* a finger does not hover: 先放下 is always in sight */
 @media (max-width: 480px) { .rn-num b { min-width: 34px; } .rn-card .rn-act { min-width: 80px; } }

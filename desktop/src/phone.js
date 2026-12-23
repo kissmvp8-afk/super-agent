@@ -56,6 +56,7 @@ const PAGE_FILES = new Map([
   'tree.js',   // 白板：一个项目一棵树（2026-12-22，代替蛛网；手机不再取 board.js）
   '../renderer/ai-face.js', '../renderer/ai-face.css',   // 各家 AI 的头像
   '../renderer/result-figures.js', '../renderer/result-figures.css', 'lab.js',   // 一层实验的曲线和图（2026-12-23）：和电脑研究页同一份画法
+  '../renderer/run-card.js', '../renderer/run-card.css',   // 并行过程卡：分几路同时做的活，聊天里一张卡
   '../renderer/step-flow.js', '../renderer/step-flow.css', '../renderer/board-detail.js', '../renderer/board-detail.css',   // 点开一层的步骤树和一步的详情
 ].map(file => [file === 'index.html' ? '/' : '/' + path.basename(file), file]));
 const BUNDLE_TYPES = Object.freeze({
@@ -1583,6 +1584,18 @@ class PhoneLink {
         if (!folder || (a.ownsRequest && !await a.ownsRequest(folder, id))) throw new PhoneLinkError(404, '这个项目里找不到这条实验');
         await a.stopResearch(folder, id);
         this.notify('district');
+        this.notify('requests', id);
+        return { ok: true };
+      }
+      case 'run-stop':   // 并行过程卡上的「停下」「接着做」「先放下」：和在聊天里说一句是同一件事
+      case 'run-go':
+      case 'run-drop': {
+        const id = request(), folder = await folderOf() || (await a.appState()).project?.folder;
+        if (!a.haltRequest || !folder || (a.ownsRequest && !await a.ownsRequest(folder, id))) throw new PhoneLinkError(404, '这个项目里找不到这件事');
+        if (name === 'run-drop') {
+          if (typeof b.lane !== 'string' || !b.lane || b.lane.length > 200) throw new PhoneLinkError(400, '请求格式不对');
+          await a.dropLane(id, b.lane, folder);
+        } else await (name === 'run-stop' ? a.haltRequest : a.goOnRequest)(id, folder);
         this.notify('requests', id);
         return { ok: true };
       }

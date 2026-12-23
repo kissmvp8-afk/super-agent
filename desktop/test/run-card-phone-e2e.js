@@ -1,0 +1,96 @@
+'use strict';
+// 并行过程卡 in the phone's chat (a phone-sized Chromium against the real phone link, a fake app behind it): the four kinds of work
+// that go several ways at once, 停下 / 接着做 / 先放下 sent for the right project and request, folded once you have said something after it.
+// SHOTS=<folder> saves screenshots, light and dark.
+//
+//   node test/run-card-phone-e2e.js
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { chromium, devices } = require('playwright');
+const { PhoneLink, projectId } = require('../src/phone');
+const runLanes = require('../src/run-lanes');
+
+const PAPER = '/tmp/wet-brake', now = Date.now(), T = now - 90e3, S = T / 1000;
+const w = (ai, at, end, more = {}) => ({ kind: 'write', round: 1, ai, at: S + at, end: end && S + end, outcome: end ? 'ok' : null, said: '', ...more });
+const c = (ai, at, end, outcome, said = '') => ({ kind: 'review', round: 1, ai, at: S + at, end: end && S + end, outcome, said });
+const p = (phase, ai, at, end, more = {}) => ({ phase, ai, at: T + at * 1000, ...(end ? { end: T + end * 1000, ok: true } : {}), ...more });
+const DATA = {
+  survey: { document: { template: 'survey', request: 's1', goal: '湿滑地面怎么刹得更短', field: { status: 'running', stage: 'find', startedAt: T, stages: { find: T },
+    searchTeam: [{ provider: 'codex', name: 'a', angle: '有没有相反的结果', status: 'working', startedAt: T + 2000, queries: ['legged braking failure'] },
+      { provider: 'claude', name: 'b', angle: '地面有多滑怎么估', status: 'returned', count: 4, startedAt: T + 2000, elapsed: 21000, queries: ['ground friction'] }] },
+  prismaSearch: [{ date: new Date(T + 4000).toISOString(), database: 'openalex', status: 'searched', retrieved: 18 }] } },
+  build: { view: { id: 'b1', text: '做一个随手记账的网页', stage: 'working', startedAt: T, modules: [
+    { index: 0, name: '记账首页', beside: true, log: [w('claude', 0, 30), c('codex', 30, 42, 'changes', '金额能填负数'), w('claude', 42, null, { round: 2 })] },
+    { index: 1, name: '账目保存', beside: true, state: 'done', wrote: '关掉网页再打开，账还在', log: [w('codex', 1, 40), c('claude', 40, 55, 'ok')] },
+    { index: 2, name: '月底汇总', state: 'waiting', after: [0, 1] }] } },
+  writing: { document: { template: 'writing', request: 'w1', goal: '四足机器人湿地刹车', status: 'running', paper: { run: { at: T }, active: [1, 2], sections: [
+    { title: '引言', body: '字'.repeat(1240), reviewer: 'codex', proofIdentity: 'x', log: [p('draft', 'claude', 0, 25), p('review', 'codex', 25, 40)] },
+    { title: '方法', body: '字', log: [p('draft', 'claude', 1, 50), p('review', 'codex', 50)] },
+    { title: '实验', log: [p('draft', 'codex', 40)] }, { title: '结论' }] } } },
+  research: { research: { request: 'e1', goal: '刹车距离到 0.5 米', status: 'done', roadmap: { thresholds: [{ key: 'd', label: '刹车距离', unit: 'm', op: '<=', target: .5 }] }, rounds: [
+    { n: 2, step: 'decided', fork: { at: T, endedAt: T + 80e3, children: [
+      { title: '加打滑惩罚', done: true, chosen: true, passed: true, met: 1, total: 1, metrics: { d: .47 }, provider: 'claude', endedAt: T + 70e3, log: [{ step: 'change', at: T }, { step: 'run', at: T + 9e3 }, { step: 'analyze', at: T + 60e3 }] },
+      { title: '换大一点的网络', done: true, met: 0, total: 1, metrics: { d: .61 }, provider: 'codex', endedAt: T + 78e3, log: [{ step: 'change', at: T }, { step: 'run', at: T + 9e3 }] },
+      { title: '地面摩擦随机化', failed: '显存不够', provider: 'codex', endedAt: T + 30e3, log: [{ step: 'change', at: T }, { step: 'run', at: T + 9e3 }] }] } }] } },
+};
+const NAMES = { survey: '调研层', build: '开发层', writing: '写作层', research: '研究层' };
+
+async function main() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-run-phone-')), shots = process.env.SHOTS || null, log = [];
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+  let kind = 'survey', on = { running: true };
+  const brief = () => { const run = runLanes.of(kind, DATA[kind], on).at(-1), id = run.request;
+    return { goal: '', total: 1, done: 0, waiting: 0, working: 1, floors: [{ id: 'f1', level: 1, name: NAMES[kind], template: kind, state: 'active', steps: null, rooms: [{ id, text: run.question, running: true, words: '在做', run }] }] }; };
+  const state = { project: { name: '湿地刹车', folder: PAPER }, working: [] };
+  const app = { appState: async () => state, listProjects: async () => [{ folder: PAPER, name: '湿地刹车', current: true, items: [], brief: brief() }], listRequests: async () => [], briefFor: () => brief(),
+    boardFor: async () => ({ name: '湿地刹车', floors: [], asked: [] }), asks: () => [], folderFor: async id => (id === projectId(PAPER) ? PAPER : null), ownsRequest: async (folder, id) => folder === PAPER && ['s1', 'b1'].includes(id),
+    haltRequest: async (...a) => { log.push(['stop', ...a]); on = { running: false, held: true }; }, goOnRequest: async (...a) => { log.push(['go', ...a]); on = { running: true }; }, dropLane: async (...a) => { log.push(['drop', ...a]); },
+    guideIdea: async () => ({ reply: '好。', choices: [], links: [] }) };
+  const link = new PhoneLink({ dataDir: dir, actions: app, interfaces: { lo: [{ family: 'IPv4', internal: false, address: '127.0.0.1' }] } });
+  await link.start(0, '127.0.0.1');
+  const browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
+  try {
+    for (const scheme of shots ? ['light', 'dark'] : ['light']) {
+      log.length = 0; kind = 'survey'; on = { running: true };
+      const page = await (await browser.newContext({ ...devices['iPhone 13'], colorScheme: scheme })).newPage(), errors = [];
+      page.setDefaultTimeout(8000);
+      page.on('pageerror', e => errors.push(e.message));
+      page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+      const snap = async name => { if (shots) { await page.waitForTimeout(1500); await page.screenshot({ path: path.join(shots, name + '-' + scheme + '.png') }); } };
+      const card = page.locator('.rn-card'), show = async next => { kind = next; link.notify('requests', 'x'); await card.getByText(runLanes.of(kind, DATA[kind], on).at(-1).title, { exact: true }).waitFor(); };
+      await page.goto(link.pairing().url);
+      await card.waitFor();
+      const drop = card.getByRole('button', { name: '先放下' });
+      assert.equal(await drop.evaluate(b => getComputedStyle(b).opacity), '1', 'a finger does not hover: it is in sight');
+      await snap('手机-1-调研');
+      await drop.tap();
+      for (let i = 0; i < 40 && !log.length; i++) await page.waitForTimeout(50);
+      assert.deepEqual(log.shift(), ['drop', 's1', 'ai:a', PAPER]);
+      await show('build'); await snap('手机-2-开发');
+      await card.getByRole('button', { name: '停下' }).tap();
+      await card.getByRole('button', { name: '接着做' }).waitFor();
+      assert.deepEqual(log.shift(), ['stop', 'b1', PAPER]);
+      assert.equal(await card.locator('.rn-lane.is-done').count(), 1);
+      await card.getByRole('button', { name: '接着做' }).tap();
+      await card.getByRole('button', { name: '停下' }).waitFor();
+      assert.deepEqual(log.shift(), ['go', 'b1', PAPER]);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out sideways');
+      on = { running: true }; await show('writing'); await snap('手机-3-写作');
+      on = { running: false }; await show('research'); await card.getByText('采用「加打滑惩罚」').waitFor(); await snap('手机-4-实验');
+      // something said after it: one line, opened again by a tap
+      await page.fill('#ask', '知道了'); await page.tap('#send');
+      await page.locator('.rn-card.is-folded').waitFor();
+      await page.getByText('好。', { exact: true }).waitFor(); await snap('手机-5-折起');
+      await page.locator('.rn-one').tap();
+      await page.locator('.rn-card:not(.is-folded)').waitFor();
+      assert.deepEqual(errors, []);
+      await page.context().close();
+    }
+    console.log('run card phone e2e ok');
+  } finally {
+    await browser.close(); await link.stop(); fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+main().catch(error => { console.error(error); process.exit(1); });

@@ -63,6 +63,24 @@ class ModuleLinesTests(unittest.TestCase):
         self.assertTrue(waits and all(isinstance(i, int) for m in waits for i in m['after']), 'a module that waits for another names it by index')
         self.assertNotIn('after', mods[0], 'a module that waits for nothing has no after')
 
+    def test_the_steps_of_a_module_are_told_in_order_and_whether_another_module_was_worked_on_meanwhile(self):
+        # 2026-12-23 并行过程卡 (desktop/src/run-lanes.js): a card only when two modules really went side by side
+        self.ledger.start('r1', APPROVAL, OUTLINE, now=T0)
+
+        def step(no, idx, start, end):
+            self.ledger.db.execute('INSERT INTO work_steps (request_id, step_no, idx, kind, round, grant_no, provider, started_at, finished_at, outcome) '
+                                   "VALUES ('r1', ?, ?, 'write', 1, 1, 'claude', ?, ?, ?)", (no, idx, start, end, 'ok' if end else None))
+        mods = lambda: self.ledger.list_progress(['r1'], modules=True)['r1']['modules']
+        step(1, 0, 10, 20)
+        step(2, 1, 20, 30)
+        self.assertEqual([m.get('beside') for m in mods()[:2]], [None, None], 'one after another')
+        self.assertEqual([(s['at'], s['end'], s['outcome']) for s in mods()[0]['log']], [(10, 20, 'ok')])
+        step(3, 0, 25, None)
+        self.assertEqual([m.get('beside') for m in mods()[:2]], [True, True], 'the one going on now counts')
+        for n in range(4, 14):
+            step(n, 1, 100 + n, 100.5 + n)
+        self.assertEqual((len(mods()[1]['log']), mods()[1]['log_before']), (8, 3))
+
 
 if __name__ == '__main__':
     unittest.main()

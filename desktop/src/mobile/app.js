@@ -278,6 +278,7 @@
     if (decideOpen) drawDecide();
     drawBoardPager();
     if (tab === 'board' || document.querySelector('#chat .an-b-steps')) loadBoard();
+    drawChat();   // the 并行过程卡 grow with the work
     refreshChatBoards();
     if (tab === 'works' && !works.opened) works.load();
     window.AnswerView?.refresh();
@@ -290,10 +291,29 @@
   let chat = store.get('assistant', []);
   let thinking = false;
   let launch = null;   // where the words you are sending are on screen, until the next drawing of the chat flies them up (sendFlight)
+  // 并行过程卡 (renderer/run-card.js): what is being done several ways at once, in any project. Going on: at the end of the chat; over:
+  // where it ended, folded once you have said something after it, gone after a day.
+  const runPinned = new Map();
+  function runCards() {
+    const said = Math.max(0, ...chat.filter(m => m.role === 'me').map(m => window.TalkBreak.timeOf(m) || 0)), out = [];
+    for (const p of projects) for (const f of p.brief?.floors || []) for (const r of f.rooms || []) {
+      const run = r.run, over = run && window.RunCard.over(run);
+      if (!run || (over && Date.now() - run.endedAt > 24 * 3600e3)) continue;
+      const key = 'run:' + run.key, pin = runPinned.get(key), act = (what, body) => api(what, { project: p.id, request: run.request, ...body }).then(refresh, error => toast(error.message));
+      window.RunCard.show(key, { ...run, sub: p.name + ' · ' + run.sub }, { isFolded: pin === undefined ? window.RunCard.folded(run, said) : !pin,
+        fold: yes => { runPinned.set(key, !yes); drawChat(); }, stop: () => act('run-stop'), go: () => act('run-go'), drop: lane => act('run-drop', { lane }),
+        ask: () => { ask.value = '接着「' + p.name + '」刚才的' + run.title + '，'; grow(); ask.focus(); }, read: () => openBoardAt(p.id, f.id),
+        near: () => { const v = $('chat-view'); return v.scrollHeight - v.scrollTop - v.clientHeight < 160; }, follow: () => { const v = $('chat-view'); v.scrollTop = v.scrollHeight; } });
+      const box = el('div', 'turn run-turn');
+      box.append(window.RunCard.slot(key));
+      out.push({ at: over ? run.endedAt : Infinity, box });
+    }
+    return out.sort((a, b) => a.at - b.at || 0);
+  }
   const drawnTurns = new Map();   // turn id -> its node, so a redraw keeps what is already on the page (and its pictures still)
   function saveChat() { chat = chat.slice(-40); store.set('assistant', chat); }
   function drawChat() {
-    const on = chat.length > 0 || thinking;
+    const cards = runCards(), on = chat.length > 0 || thinking || cards.length > 0;
     $('chat-empty').hidden = on;
     const hour = new Date().getHours();
     $('hello').textContent = hour < 5 ? '夜深了' : hour < 11 ? '早上好' : hour < 13 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
@@ -302,6 +322,7 @@
     const nodes = [];
     const keep = new Set();
     for (const m of chat) {
+      while (cards.length && cards[0].at < (window.TalkBreak.timeOf(m) || 0)) nodes.push(cards.shift().box);
       const at = opens(m);
       if (at) { const t = document.createElement('div'); t.innerHTML = window.TalkBreak.html(at); nodes.push(...t.childNodes); }
       const key = m.id + '|' + (m.choices || []).length + '|' + Boolean(m.founded);
@@ -312,6 +333,7 @@
     }
     for (const k of [...drawnTurns.keys()]) if (!keep.has(k)) drawnTurns.delete(k);
     let doingNode = null;
+    nodes.push(...cards.map(c => c.box));
     if (thinking) { doingNode = doingTurn(); nodes.push(doingNode); }
     const list = $('chat'), view = $('chat-view');
     const before = list.childElementCount, oldTop = view.scrollTop;

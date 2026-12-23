@@ -99,6 +99,7 @@ FINAL_START, FINAL_END = '<<<FINAL_JSON', 'FINAL_JSON>>>'
 STATE_WORDS = {'waiting': '还没开始', 'reviewing': '写好了，等检查', 'accepting': '等你验收', 'done': '已完成', 'failed': '需要你看一下'}
 ATTENTION_STATES = ('accepting', 'failed')
 MAX_DECISION_REASON = 500
+LOG_SHOWN = 8   # steps of one module that travel to the 并行过程卡
 GOING_NOTE = '先按推荐通过，等你确认'   # work_checks.reason of a criterion passed on a card's recommendation, until the user answers
 # The two answers of an acceptance card, in this order; the recommended one is 0 when the checking AI found the asked criteria met.
 ACCEPT_OPTIONS = ({'label': '通过', 'consequence': '这个模块算完成，后面的模块接着用它。'},
@@ -2696,6 +2697,25 @@ class WorkLedger:
                 SELECT request_id, idx, SUM(result = 'pass') AS passed FROM work_checks
                 WHERE request_id IN (SELECT value FROM json_each(?)) GROUP BY request_id, idx''', (ids,)):
             out.setdefault((row['request_id'], row['idx']), {})['passed'] = row['passed'] or 0
+        # 并行过程卡 (2026-12-23, desktop/src/run-lanes.js): every step in order, the one going on now too, and whether a step of this
+        # module ever ran while another module's did (one after another needs no card)
+        spans = defaultdict(list)
+        for row in self.db.execute('''
+                SELECT request_id, idx, kind, round, outcome, summary, provider, started_at, finished_at FROM work_steps
+                WHERE request_id IN (SELECT value FROM json_each(?)) ORDER BY request_id, started_at, step_no''', (ids,)):
+            d = out.setdefault((row['request_id'], row['idx']), {})
+            d.setdefault('log', []).append({'kind': row['kind'], 'round': row['round'], 'ai': row['provider'], 'at': row['started_at'],
+                                            'end': row['finished_at'], 'outcome': row['outcome'],
+                                            'said': cut((row['summary'] or '').split('\n')[0], 120)})
+            end = row['finished_at'] if row['finished_at'] is not None else float('inf')
+            open_ones = spans[row['request_id']] = [s for s in spans[row['request_id']] if s[1] > row['started_at']]
+            for idx, _ in open_ones:
+                if idx != row['idx']:
+                    d['beside'] = out[(row['request_id'], idx)]['beside'] = True
+            open_ones.append((row['idx'], end))
+        for d in out.values():
+            if len(d.get('log', ())) > LOG_SHOWN:
+                d['log_before'], d['log'] = len(d['log']) - LOG_SHOWN, d['log'][-LOG_SHOWN:]
         return out
 
     def state(self, request_id, *, now=None):
