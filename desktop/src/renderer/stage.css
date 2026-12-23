@@ -120,10 +120,11 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 .lab-svg .fork { fill: none; stroke: var(--off); stroke-width: 1.4; stroke-dasharray: 6 6; }
 .lab-svg .fork.rec { stroke: var(--c); stroke-width: 1.8; animation: stage-march 1.2s linear infinite; }
 /* a line that just got a new point draws itself in; the rest of the time nothing moves */
-.lab-svg .ser.fresh path.l { stroke-dasharray: 1; stroke-dashoffset: 1; animation: stage-draw var(--motion-draw) var(--ease-out) forwards; }
-.lab-svg .ser.fresh circle.p, .lab-svg .ser.fresh text.v { opacity: 0; animation: stage-fade var(--motion-base) var(--ease-out) forwards; animation-delay: calc(var(--i) * var(--stagger) * 3); }
-.lab-svg .ser.fresh .live, .lab-svg .ser.fresh .fork { opacity: 0; animation: stage-fade var(--motion-slow) var(--ease-out) var(--motion-draw) forwards; }
-.lab-svg .ser.fresh .fork.rec { animation: stage-fade var(--motion-slow) var(--ease-out) var(--motion-draw) forwards, stage-march 1.2s linear infinite; }
+.lab-svg .ser.fresh path.l { stroke-dasharray: 1; stroke-dashoffset: 1; animation: stage-draw calc(var(--motion-draw) * 2) var(--ease) var(--at, 0ms) forwards; }
+.lab-svg .ser.fresh path.area { opacity: 0; animation: stage-fade var(--motion-draw) var(--ease-out) calc(var(--motion-draw) * 1.4 + var(--at, 0ms)) forwards; }
+.lab-svg .ser.fresh circle.p, .lab-svg .ser.fresh text.v { opacity: 0; animation: stage-fade var(--motion-base) var(--ease-out) forwards; animation-delay: calc(var(--grow, 0) * var(--motion-draw) * 2 + var(--at, 0ms)); }
+.lab-svg .ser.fresh .live, .lab-svg .ser.fresh .fork { opacity: 0; animation: stage-fade var(--motion-slow) var(--ease-out) calc(var(--motion-draw) * 2 + var(--at, 0ms)) forwards; }
+.lab-svg .ser.fresh .fork.rec { animation: stage-fade var(--motion-slow) var(--ease-out) calc(var(--motion-draw) * 2 + var(--at, 0ms)) forwards, stage-march 1.2s linear infinite; }
 
 .lab-ask { position: absolute; z-index: 3; width: 244px; padding: 11px 12px 12px; border-radius: var(--r-m); background: var(--panel);
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 38%, var(--line)), 0 16px 36px -18px color-mix(in srgb, var(--accent) 55%, transparent);
@@ -254,7 +255,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
 @media (prefers-reduced-motion: reduce) {
   .stage *, .stage *::before, .stage *::after { animation: none !important; transition: none !important; }
   .lab-svg .ser.fresh path.l { stroke-dashoffset: 0; }
-  .lab-svg .ser.fresh circle.p, .lab-svg .ser.fresh text.v, .lab-svg .ser.fresh .live, .lab-svg .ser.fresh .fork { opacity: 1; }
+  .lab-svg .ser.fresh circle.p, .lab-svg .ser.fresh text.v, .lab-svg .ser.fresh .live, .lab-svg .ser.fresh .fork, .lab-svg .ser.fresh path.area { opacity: 1; }
 }
 
 /* 现场 while the main area is up: it slides over the main area from the chat's edge, so the chat stays usable beside it */

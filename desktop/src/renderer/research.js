@@ -21,7 +21,17 @@
     const top = el('div', 'rs-top'), folds = el('div', 'rs-book');
     root.append(top, folds);
     host.append(root);
-    const book = window.FoldBook.mount(folds);
+    // 每轮的成绩单（round-card.js）：built once per change, so the training log's redraws leave its drawing alone; drawn in as its leaf opens
+    const cards = new Map();
+    const book = window.FoldBook.mount(folds, { onTurn: key => { if (key === 'marks') window.ResearchCharts.grow(book.page(key)); else window.RoundCard.play(cards.get(key)?.node); } });
+    function keep(key, data, make) {
+      const sig = JSON.stringify([request, data]), had = cards.get(key);
+      if (had?.sig === sig) return had.node;
+      const node = make();
+      cards.set(key, { sig, node });
+      if (book.open === key) window.RoundCard.play(node);
+      return node;
+    }
 
     async function act(fn) {
       if (busy) return;
@@ -238,9 +248,23 @@
       const compField = el('label', 'rs-field'), compInput = el('input');
       compInput.value = draft.components; compInput.placeholder = '方法里能单独去掉的部分，用逗号分开，例如：温度自适应, 经验回放';
       compInput.oninput = () => { draft.components = compInput.value; };
-      compField.append(el('span', '', '关键组成部分（用来排消融实验）'), compInput);
+      compField.append(el('span', '', '关键组成部分（达标后逐个去掉，看各起多大作用）'), compInput);
       hyp.append(compField);
       card.append(hyp);
+      // Published methods to run on the same data once the thresholds pass (research-ablation.js); unticking one leaves it out.
+      if (rm.comparators?.length && draft.collection !== 'manual') {
+        draft.comparators ||= rm.comparators.map(c => c.name);
+        const box = el('div', 'rs-versus');
+        box.append(el('span', '', '达标后和这些已发表的方法同场比（同数据、同训练量、同种子）'));
+        for (const c of rm.comparators) {
+          const row = el('label', 'rs-check'), tick = el('input'); tick.type = 'checkbox'; tick.checked = draft.comparators.includes(c.name);
+          tick.addEventListener('change', () => { draft.comparators = tick.checked ? [...draft.comparators, c.name] : draft.comparators.filter(n => n !== c.name); });
+          row.append(tick, document.createTextNode(' ' + c.name + (c.why ? ' · ' + c.why : '')));
+          if (c.link) row.title = c.link;
+          box.append(row);
+        }
+        card.append(box);
+      }
       const protocols = draft.collection === 'manual' ? [] : v.availableProtocols || [];
       const savedFields = draft.protocolFields ||= {};
       for (const plugin of protocols) {
@@ -401,7 +425,7 @@
       if (manual) go.textContent = '路线图没问题，开始录入实测';
       go.addEventListener('click', () => act(() => api.researchConfirm(request, manual ? { ...window.ResearchDesign?.complianceValue(draft), collection: 'manual', instrument: draft.instrument,
         thresholds: draft.thresholds, professional: draft.professional, hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/) }
-        : { ...window.ResearchDesign?.complianceValue(draft), ...(rm.collection ? { collection: null } : {}), thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
+        : { ...window.ResearchDesign?.complianceValue(draft), ...(rm.collection ? { collection: null } : {}), ...(draft.comparators ? { comparators: draft.comparators } : {}), thresholds: draft.thresholds, train: draft.train, eval: draft.eval,
         ...(draft.optimization === null ? { optimization: null } : {}), machine: draft.machine, autoRounds: Number(draft.autoRounds), targetSeeds: Number(draft.targetSeeds) || 1,
         ...(draft.seedList ? { seeds: draft.seedList.split(/[,，]/).map(s => s.trim() ? Number(s) : null) } : {}), professional: draft.professional, reproduce:draft.reproduce===true, remoteResume:draft.remoteResume,
         hypothesis: draft.hypothesis, components: String(draft.components || '').split(/[,，、]/),
@@ -515,12 +539,12 @@
       card.append(el('div', 'tag', v.ask.kind === 'paid' ? '要花钱，先问你' : '卡住了'), el('p', '', v.ask.words));
       const bar = el('div', 'rs-actions');
       if (v.ask.kind === 'paid') {
-        const pending = r?.step === 'decided';
-        const one = el('button', 'primary', pending ? '批准本次复现' : '开跑这一轮');
+        const pending = r?.step === 'decided', study = v.quote?.study;   // study: the whole comparison is agreed to once
+        const one = el('button', 'primary', study ? '跑这 ' + study.runs + ' 次' + (study.cap ? '（最多 ¥' + Number(study.cap).toFixed(2) + '）' : '') : pending ? '批准本次复现' : '开跑这一轮');
         one.type = 'button';
         one.addEventListener('click', () => act(() => api.researchApproveRun(request, v.quote?.version)));
         bar.append(one);
-        if (v.quote && v.envelopeRoundMax > 0) {
+        if (v.quote && !study && v.envelopeRoundMax > 0) {
           const count = pending ? v.roadmap.targetSeeds - v.quote.verified : 3;
           const cap = Math.ceil(v.envelopeRoundMax * count * 100) / 100;
           const pack = el('button', 'secondary', '连批 ' + count + ' 轮（最多 ¥' + cap.toFixed(2) + '，限额内免逐轮确认）');
@@ -528,8 +552,8 @@
           pack.addEventListener('click', () => act(() => api.researchApproveRun(request, v.quote?.version, { rounds: count, maxCost: cap })));
           if (count > 1) bar.append(pack);
         }
-        bar.append(button('先不跑', 'link', () => act(() => api.researchStop(request))));
-        if (pending && v.canEnd) bar.append(button('按未完成复现交付', 'link', () => act(() => api.researchEnd(request))));
+        bar.append(button(study ? '先放着' : '先不跑', 'link', () => act(() => api.researchStop(request))));
+        if (pending && v.canEnd) bar.append(button(study ? '不跑，直接交付' : '按未完成复现交付', 'link', () => act(() => api.researchEnd(request))));
       } else {
         const again = el('button', 'primary', '再试一次');
         again.type = 'button';
@@ -561,7 +585,8 @@
       if (!own) { head.type = 'button'; head.setAttribute('aria-expanded', String(open)); }
       head.append(el('span', 'rs-round-n', '第 ' + r.n + ' 轮'), el('span', 'rs-round-title', r.title));
       const marks = el('span', 'rs-round-marks');
-      if (r.verdict) for (const t of r.verdict) marks.append(el('span', 'rs-mark' + (t.pass ? ' pass' : ''), (t.pass ? '✓ ' : '✗ ') + t.label + ' ' + num(t.value)));
+      // on its own leaf the card below draws these numbers
+      if (r.verdict && own && r.card) { /* drawn */ } else if (r.verdict) for (const t of r.verdict) marks.append(el('span', 'rs-mark' + (t.pass ? ' pass' : ''), (t.pass ? '✓ ' : '✗ ') + t.label + ' ' + num(t.value)));
       else marks.append(el('span', 'muted', v.stepWords[r.step] || r.step));
       if (r.n === v.best) marks.append(el('span', 'rs-best', '目前最好'));
       if (r.seedOnly) marks.append(el('span', 'muted', '换种子重跑，不比优劣'));
@@ -571,6 +596,8 @@
       card.append(head);
       if (!open) return card;
       const body = el('div', 'rs-round-body');
+      const choosing = r === v.rounds[v.rounds.length - 1] && v.ask?.kind === 'choose';
+      if (own && r.card) card.append(keep('r' + r.n, r.card, () => window.RoundCard.node(r.card)));
       const part = (title, text, who) => { if (!text) return; const p = el('div', 'rs-part'); p.append(el('div', 'rs-label', title + (who ? ' · ' + nameOf(who) : '')), el('p', '', text)); body.append(p); };
       part('这一轮试什么', r.plan?.what || r.title);
       if (r.change) part('实验准备', r.change.summary, r.change.by);
@@ -587,18 +614,32 @@
         for (const line of r.expertAdvice) list.append(el('li', '', line));
         advice.append(el('summary', '', '交付建议 · ' + r.expertAdvice.length + ' 条'), list); body.append(advice);
       }
+      let again = null;
       if (r.significance) {
         part('和第 0 轮比，是不是运气', r.significance.words);
         const last = v.rounds[v.rounds.length - 1];
         if (r.significance.moreSeeds && r === last && v.status !== 'done') {
           const asked = (v.userNotes || []).some(n => n.note?.startsWith('多跑几次再判断'));
-          body.append(asked ? el('p', 'note', '已记下：下一轮会换随机种子多跑两次。')
+          again = asked ? el('p', 'note', '已记下：下一轮会换随机种子多跑两次。')
             : button('下一轮多跑两次再判断', 'secondary small', () => act(() => api.researchSupply(request, {
-              note: '多跑几次再判断：下一轮请保持方法不变，换 2 个不同的随机种子各再跑一次（第 0 轮也补跑同样次数），用来判断第 ' + r.n + ' 轮的变化是不是运气。在租的机器上仍按每轮先问我。' }))));
+              note: '多跑几次再判断：下一轮请保持方法不变，换 2 个不同的随机种子各再跑一次（第 0 轮也补跑同样次数），用来判断第 ' + r.n + ' 轮的变化是不是运气。在租的机器上仍按每轮先问我。' })));
         }
       }
       if (r.critique) part('结果复核', (r.flaws || r.critique.problems || []).join('；') || '已核对本轮结论。', r.critique.by);
       if (r.trace) part('记录', '版本 ' + r.trace.commit.slice(0, 8) + (r.trace.seed !== null && r.trace.seed !== undefined ? ' · 种子 ' + r.trace.seed : '') + ' · 数据在 ' + r.trace.machine.name + '：' + r.trace.metricsFile);
+      if (own && r.card) {
+        // one number and one line; the finer drawings and every word the AIs wrote are one click below
+        if (again) card.append(again);
+        const more = el('details', 'rc-more');
+        more.open = openRounds.has(r.n);
+        const finer = keep('d' + r.n, [r.card, choosing], () => window.RoundCard.detail(r.card, { next: !choosing }));
+        const sum = el('summary', '', '细节');   // noted at the click: the toggle event comes later, after a redraw it is lost
+        sum.addEventListener('click', () => { if (more.open) openRounds.delete(r.n); else { openRounds.add(r.n); window.RoundCard.play(finer); } });
+        more.append(sum, finer, body);
+        card.append(more);
+        return card;
+      }
+      if (again) body.append(again);
       card.append(body);
       return card;
     }
@@ -608,24 +649,40 @@
       const plan = v.ablation, summary = v.methodology?.ablation;
       if (!plan && (!(v.roadmap?.components?.length) || v.status !== 'done' || v.best == null)) return null;
       const card = el('section', 'card rs-ablation');
-      card.append(el('h3', '', '结构化消融'));
+      const external = plan?.variants.some(x => x.role === 'external'), removed = !plan || plan.variants.some(x => x.role !== 'external' && x.role !== 'full');
+      card.append(el('h3', '', [external ? '和已发表方法同场比' : '', removed ? '逐块去掉看效果' : ''].filter(Boolean).join(' · ')));
       if (!plan) {
-        card.append(el('p', 'note', '从第 ' + v.best + ' 轮分别移除 ' + v.roadmap.components.join('、') + '，复用基线的实测种子。'),
-          button('启动结构化消融', 'secondary', () => act(() => api.researchAblationStart(request, { baseRound: v.best }))));
+        card.append(el('p', 'note', '从第 ' + v.best + ' 轮分别去掉 ' + v.roadmap.components.join('、') + '，复用基线的实测种子。'),
+          button('开始逐块去掉', 'secondary', () => act(() => api.researchAblationStart(request, { baseRound: v.best }))));
         return card;
       }
-      const table = el('table'), head = el('tr');
-      for (const h of ['变体', '状态', '种子数', 'Δ', '95% CI', 'Holm p', 'FDR q']) head.append(el('th', '', h));
-      table.append(head);
-      const show = x => Number.isFinite(x) ? String(Number(x.toPrecision(5))) : '—';
+      // One row per version: how far it is from our full method, drawn on one shared scale with its 95% interval.
+      const rows = summary?.rows || [], show = x => Number.isFinite(x) ? String(Number(x.toPrecision(4))) : '—';
+      const reach = Math.max(1e-9, ...rows.flatMap(r => [Math.abs(r.deltaFromA0 || 0), ...(r.ci95 || []).map(Math.abs)]));
+      const at = x => 50 + x / reach * 46;
+      const list = el('div', 'rs-versions');
       for (const variant of plan.variants) {
-        const row = summary.rows.find(r => r.id === variant.id), tr = el('tr');
-        for (const val of [variant.id + ' ' + variant.variant, ({ pending: '待运行', running: '运行中', done: '已完成' })[variant.status],
-          row?.nSeeds ?? '—', show(row?.deltaFromA0), row?.ci95?.map(show).join(' ～ ') || '—', show(row?.pHolm), show(row?.pFdr)]) tr.append(el('td', '', String(val)));
-        table.append(tr);
+        const row = rows.find(r => r.id === variant.id), line = el('div', 'rs-version is-' + variant.status + (variant.role === 'full' ? ' is-ours' : ''));
+        const name = el('span', 'rs-version-name', variant.role === 'full' ? '我们的完整方法' : variant.role === 'external' ? variant.variant : '去掉「' + (variant.disabled?.[0] || variant.variant) + '」');
+        if (variant.role === 'external') name.append(el('i', 'rs-version-tag', '已发表'));
+        line.append(name);
+        const bar = el('span', 'rs-version-bar'); bar.setAttribute('aria-hidden', 'true');
+        if (row && variant.role !== 'full' && Number.isFinite(row.deltaFromA0)) {
+          const worse = plan.direction === 'min' ? row.deltaFromA0 > 0 : row.deltaFromA0 < 0;
+          const fill = el('b', worse ? 'worse' : 'better'), x = at(row.deltaFromA0);
+          fill.style.left = Math.min(50, x) + '%'; fill.style.width = Math.abs(x - 50) + '%'; bar.append(fill);
+          if (row.ci95) { const ci = el('u'); ci.style.left = at(row.ci95[0]) + '%'; ci.style.width = at(row.ci95[1]) - at(row.ci95[0]) + '%'; bar.append(ci); }
+        }
+        line.append(bar);
+        const words = variant.status === 'skipped' ? '没跑成' : variant.status !== 'done' ? (variant.status === 'running' ? '在跑' : '排队')
+          : variant.role === 'full' ? show(row?.mean) : (row?.deltaFromA0 > 0 ? '+' : '') + show(row?.deltaFromA0);
+        line.append(el('span', 'rs-version-num', words));
+        line.title = variant.status === 'skipped' ? variant.reason || '' : row ? [row.nSeeds + ' 个种子', row.ci95 ? '95% 区间 ' + row.ci95.map(show).join(' ～ ') : '种子不够，给不出区间',
+          row.pHolm != null ? 'Holm p ' + show(row.pHolm) : '', row.pFdr != null ? 'FDR q ' + show(row.pFdr) : ''].filter(Boolean).join('，') : '';
+        list.append(line);
+        if (variant.status === 'skipped' && variant.reason) list.append(el('p', 'note rs-version-why', variant.reason));
       }
-      card.append(table);
-      if (summary.missing.length) card.append(el('p', 'note', '尚缺 ' + summary.missing.join('、')));
+      card.append(list);
       return card;
     }
 
@@ -816,7 +873,9 @@
         // what waits for you, or runs now, comes right under the round's name; what the round was about follows
         const last = x === r, own = roundCard(x, true), parts = [own], live = last && liveCard(x);
         if (live) own.firstElementChild.after(live);
-        if (last && v.ask && !planning) own.firstElementChild.after(askCard());
+        const slot = own.querySelector('.rc-slot'), ask = last && v.ask && !planning ? askCard() : null;
+        if (slot) slot.replaceChildren(...(ask ? [ask] : []));   // the result first, then what to decide about it
+        else if (ask) own.firstElementChild.after(ask);
         if (last && x.run?.tail) {
           const log = el('details', 'rs-log');
           log.open = logOpen;
@@ -872,7 +931,7 @@
     }
 
     return {
-      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); turnSeals = null; book.leaves([]); book.reset(); expandedCharts = new Set(); shownCharts = null; addingMachine = false; render(); await refresh(); },
+      async open(it) { item = it; request = it.id; v = null; draft = null; designForm = {}; supplyDraft = { note: '', files: [] }; error = ''; openRounds = new Set(); cards.clear(); turnSeals = null; book.leaves([]); book.reset(); expandedCharts = new Set(); shownCharts = null; addingMachine = false; render(); await refresh(); },
       output(chunk, live) {
         const r = v?.rounds?.[v.rounds.length - 1];
         if (!r?.run) return;

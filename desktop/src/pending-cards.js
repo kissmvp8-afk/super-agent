@@ -116,14 +116,21 @@ function cardFor(it, raw) {
       const head = String(it.label || '').replace(/[，,]?\s*要继续吗[？?]?$/, '');
       const pivot = it.verdict === 'pivot' && suggestion;
       const n = checks(reason) + checks(suggestion);
-      const detail = (reason || suggestion || it.criticNote) ? [reason && '评估理由：' + reason, suggestion && '新角度：' + suggestion,
-        it.criticNote && '点评：' + it.criticNote].filter(Boolean).join('\n\n') : (it.text || '');
+      const detail = (reason || suggestion || it.criticNote || it.valueNote) ? [reason && '评估理由：' + reason, suggestion && '新角度：' + suggestion,
+        it.criticNote && '点评：' + it.criticNote, it.valueNote && '选题价值评估没过：' + it.valueNote].filter(Boolean).join('\n\n') : (it.text || '');
       const question = head + '。' + (pivot ? '新角度：' + gist(suggestion, 60) + '。' : '') + (n ? '（有 ' + n + ' 处数字待核对，见详情）' : '');
+      // 价值评估没过时不替你推荐继续：分低、两家分歧或可能撞车，要你判断
+      const valueFailed = Boolean(it.valueNote) && !pivot;
       return make(question, [
         opt(pivot ? '按新角度继续' : '还是继续做', pivot ? '按上面的新角度改题，接着做。' : '按原来的方向接着做。', { do: 'board', value: true }),
         opt('先不做了', '这个课题停下来，已做的留着。', { do: 'board', value: false }),
-      ], 0, reason ? gist(reason, 80) + '。' : '这是读完论文后评估给出的结论，照它走最省事。', detail);
+      ], valueFailed ? null : 0, valueFailed ? gist(it.valueNote, 80) + '。这一项要你判断，我不替你推荐。' : reason ? gist(reason, 80) + '。' : '这是读完论文后评估给出的结论，照它走最省事。', detail);
     }
+    case 'paper-left':
+      return make(it.label + '。' + (it.text ? '没改好的：' + gist(it.text, 120) : ''), [
+        opt('按这些再改一轮', '退回对应的章节改，要补的实验和文献递给下面几层，改完直接交付，不再自动审。', { do: 'board', value: true }),
+        opt('就这样，不改了', '论文保持现在这一版，这些意见留在审稿记录里。', { do: 'board', value: false }),
+      ], 0, '审稿人认为这几条会影响结论站不站得住，投稿前改掉更稳。', it.text || '');
     case 'review-split':
       return make('这条意见听谁的？' + (it.text ? '「' + it.text + '」' : ''), [
         opt('听 ' + (it.plannerBy || '规划') + ' 的', it.planner ? words(it.planner, 200) : '按写大纲的 AI 的意见改。', { do: 'board', value: 'planner' }),

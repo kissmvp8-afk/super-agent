@@ -7,10 +7,18 @@ const marked = (marker, value) => `<<<${marker}\n${JSON.stringify(value)}\n${mar
 const FIELD = {
   landscape: '固定初速度便于对照合成机器人制动方案 [1]。',
   done: ['已报告合成轨迹 [1]'],
-  gaps: ['制动系数的影响需要验证'],
+  gaps: ['制动系数的影响需要验证 [1]'],
   verdict: 'worth',
   reason: '现有资料支持进一步对照验证。',
   suggestion: '',
+  value: {
+    novelty: { score: 4, reason: '已有工作只固定了初速度', nearest: [{ ref: '[1]', diff: '没有比较制动系数' }] },
+    significance: { score: 4, reason: '制动距离影响安全', refs: ['[1]'] },
+    feasibility: { score: 4, reason: '合成数据即可', refs: ['[2]'] },
+    scoop: { score: 4, reason: '近期没看到同类比较', refs: ['[3]'] },
+    contribution: '比较不同制动系数在固定初速度下的制动距离',
+    collisionQueries: [],
+  },
 };
 const COMMENT = {
   kind: 'writing',
@@ -19,6 +27,7 @@ const COMMENT = {
   severity: 'low',
 };
 const handlers = {
+  layout: ({ input }) => ({ seen: Number(/的 (\d+) 页图片/.exec(input)[1]), issues: [] }),
   directions: ({ input }) => ({
     directions: [
       {
@@ -40,7 +49,7 @@ const handlers = {
   }),
   critique: ({ input }) =>
     input.includes('研究负责人的判断')
-      ? { agree: true, note: '判断与所读原文相符。', missingQueries: [] }
+      ? { agree: true, note: '判断与所读原文相符。', missingQueries: [], value: Object.fromEntries(['novelty', 'significance', 'feasibility', 'scoop'].map(k => [k, { score: 4, reason: '与原文相符' }])) }
       : { verdict: 'ok', problems: [] },
   document: ({ review }) =>
     review

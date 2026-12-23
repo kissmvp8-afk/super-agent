@@ -9,7 +9,7 @@ const { quotaOf } = require('./quota-readings');
 //   * two kinds of cost: a subscription's quota comes back at a set time, so one that resets soon and still has a lot left is used
 //     first (and the work rotates between subscriptions); pay-as-you-go (DeepSeek, GLM) is real money but cheap, the workhorse
 //     for chores;
-//   * the user's own scorecard: how each AI did on each kind of work HERE (passed the first check, rounds, cost) gradually replaces
+//   * the user's own scorecard: how each AI did on each kind of work HERE (track-record.js) gradually replaces
 //     the public rankings in providers.js; a kind of work nobody has a record for yet gets one try-out by an AI without a record.
 //
 // The user sees only a weekly bill (spent, saved, who did best) and one dial: 省钱 / 均衡 / 质量优先, default 均衡.
@@ -171,7 +171,8 @@ function sampleOf(request, m, now = Date.now()) {
   };
 }
 
-const { Cells, estimate } = require('./score-cells');
+const { Cells } = require('./score-cells');
+const { standing, surer } = require('./track-record');
 
 class Scorecard {
   constructor(file, { now = () => Date.now() } = {}) {
@@ -270,17 +271,13 @@ function orderHelpers(helpers, { mode = DEFAULT_MODE, ranking = [], scorecard = 
   return scored.sort((a, b) => key(a) - key(b) || a.i - b.i).map(s => s.h);
 }
 
-// Expected total cost of running a job on a task cell, accounting for:
-//   - quota-aware marginal rate (expiring subscriptions cost near-zero out of pocket);
-//   - expected rework cost when the first pass fails;
-//   - downstream independent review cost triggered by every failed write round.
-function expectedCost(job, cell, cells, mode, { quotas = {}, reviewRate = 0 } = {}) {
-  const stat = estimate(cells.counts({ ...cell, ...job }), false);
-  if (stat.success + stat.failure < MIN_SAMPLES || stat.unknown > stat.success + stat.failure) return Infinity;
-  const base = effectiveRate(job.provider, job.model, quotas[job.provider] || null);
+// What a job is expected to cost on a task, in yuan per usual minute of work: its rate, at this AI's own pace and number of tries here
+// (track-record.js), and what a failed first check costs (doing it over, and the independent review again), weighed by the dial.
+function expectedCost(job, cell, cells, mode, { quotas = {}, reviewRate = 0, record = standing(cells, cell, job) } = {}) {
+  const base = effectiveRate(job.provider, job.model, quotas[job.provider] || null) * record.minutes * record.writes;
   const rework = TOP_RATE * ({ save: 1, balanced: 3, quality: 8 }[mode] || 3);
   const reviewPenalty = cell.role === 'write' && reviewRate > 0 ? reviewRate * 0.4 : 0;
-  return base + (1 - stat.mean) * (rework + reviewPenalty);
+  return base + (1 - record.mean) * (rework + reviewPenalty);
 }
 function helperOrders(helpers, cells, mode, { quotas = {} } = {}) {
   const orders = {};
@@ -288,7 +285,11 @@ function helperOrders(helpers, cells, mode, { quotas = {} } = {}) {
   for (const { id: kind } of KINDS)
     for (const difficulty of ['light', 'normal', 'hard', 'unknown'])
       for (const role of ['write', 'review']) {
-        const costs = helpers.map((h) => expectedCost(h, { kind, difficulty, role }, cells, mode, { quotas }));
+        const cell = { kind, difficulty, role };
+        const costs = helpers.map(h => {
+          const record = standing(cells, cell, h);
+          return record.weight >= MIN_SAMPLES ? expectedCost(h, cell, cells, mode, { quotas, record }) : Infinity;
+        });
         // Preserve unsupported candidates' original positions (no exploration or forced cold starts).
         const supported = helpers
           .map((h, i) => ({ h, i }))
@@ -302,11 +303,25 @@ function helperOrders(helpers, cells, mode, { quotas = {} } = {}) {
       }
   return orders;
 }
+// Whether the records speak for giving the work to `other` instead (2026-12-22, the user: a clear difference only, never luck):
+// 'better': almost surely better here; 'cheaper': clearly cheaper and almost surely about as good. null: leave it.
+const SURE = 0.85;
+function reasonToMove(incumbent, other, mode) {
+  const a = incumbent.record, b = other.record;
+  if (!(other.cost < incumbent.cost)) return null;
+  // an AI without a record here may only step in for one that clearly fails, and not with a weaker model
+  if (b.weight < 1 && tierOf(other.job.provider, other.job.model) < tierOf(incumbent.job.provider, incumbent.job.model)) return null;
+  if (a.n + b.n >= MIN_SAMPLES && surer(b, a) >= SURE) return 'better';
+  if (mode !== 'quality' && b.weight >= MIN_SAMPLES && other.cost < 0.85 * incumbent.cost && surer(b, a, -0.1) >= SURE) return 'cheaper';
+  return null;
+}
 // tiers (difficulty.js modelTiers): the writer's model follows the module's level, so only that model of each AI is weighed.
+// moves: {write|review: {from, to, why, was, now}} where the records moved the work, for the card and for the habits (main.js).
 function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {}, tiers = null } = {}) {
   const task = { kind: module.score_kind || classify(module.name, module.what), difficulty: module.difficulty || 'unknown' };
   const jobs = { ...module.dispatch };
   if (!jobs.write || !jobs.review || !cells?.available) return task;
+  const moves = {};
   const extraProviders = new Set(Object.values(jobs.extra || {}).map(job => job.provider));
   for (const role of ['write', 'review']) {
     // Older ledgers return only the role id. Keep their assignment until we can tell whether it fixed a model.
@@ -326,42 +341,26 @@ function recommend(module, candidates, cells, mode, pinned = {}, { quotas = {}, 
       const distance = job => Math.abs(tierOf(job.provider, job.model) - tier);
       jobs[role] = eligible.reduce((best, job) => distance(job) < distance(best) ? job : best);
     }
-    const chosen = jobs[role];
+    const cell = { ...task, role };
     const reviewRate = role === 'write'
       ? effectiveRate(jobs.review.provider, jobs.review.model, quotas[jobs.review.provider] || null)
       : 0;
-    const score = (job) => expectedCost(job, { ...task, role }, cells, mode, { quotas, reviewRate });
-    let best = score(chosen);
-    if (!Number.isFinite(best)) {
-      // Incumbent has too few local samples: in save/balanced modes, safely adopt a strictly cheaper
-      // writer that already has proven high first-pass reliability on this exact cell.
-      if (role !== 'write' || mode === 'quality') continue;
-      const incumbentRate = effectiveRate(chosen.provider, chosen.model, quotas[chosen.provider] || null);
-      const minMean = mode === 'save' ? 0.8 : 0.85;
-      let provenBest = Infinity;
-      let provenJob = null;
-      for (const job of eligible) {
-        if (effectiveRate(job.provider, job.model, quotas[job.provider] || null) >= incumbentRate) continue;
-        const stat = estimate(cells.counts({ ...task, role, ...job }), false);
-        if (stat.success + stat.failure < MIN_SAMPLES || stat.unknown > stat.success + stat.failure || stat.mean < minMean) continue;
-        const cost = score(job);
-        if (cost < provenBest) {
-          provenBest = cost;
-          provenJob = job;
-        }
-      }
-      if (provenJob) jobs[role] = provenJob;
-      continue;
-    }
+    const weigh = job => {
+      const record = standing(cells, cell, job);
+      return { job, record, cost: expectedCost(job, cell, cells, mode, { quotas, reviewRate, record }) };
+    };
+    const incumbent = weigh(jobs[role]);
+    let best = null;
     for (const job of eligible) {
-      const cost = score(job);
-      if (cost < best) {
-        best = cost;
-        jobs[role] = job;
-      }
+      const other = weigh(job), why = reasonToMove(incumbent, other, mode);
+      if (why && (!best || other.cost < best.cost)) best = { ...other, why };
     }
+    if (!best) continue;
+    jobs[role] = best.job;
+    const seen = ({ n, good }) => ({ n, good });
+    moves[role] = { from: incumbent.job, to: best.job, why: best.why, was: seen(incumbent.record), now: seen(best.record) };
   }
-  return { ...task, write: jobs.write, review: jobs.review };
+  return { ...task, write: jobs.write, review: jobs.review, ...(Object.keys(moves).length ? { moves } : {}) };
 }
 // Short single-judgment helper (one word, phrase, or small JSON): a fast, cheap model (Haiku, Hydrogen, Flash), obeying the
 // dispatch dial and live subscription quotas.

@@ -47,9 +47,9 @@ function handoff(template, data) {
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null, swarmSplits = null, planOnlyFor = null }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode = null, paperEyes = null, paperCompile = undefined, paperPages = null, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null, swarmSplits = null, planOnlyFor = null }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode, paperEyes, paperCompile, paperPages, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor });
     this._peekCache = new Map();
   }
   _handsOff(id = null) {
@@ -378,13 +378,17 @@ class Documents extends FloorRuns {
     const singleOk = this._handsOff(s.request) === 'full' && r.singleAI === true && !r.critic;
     // 「值得做」 on zero papers read is a guess, not a finding (2026-12-11 实测: 读了 0 篇 still went straight on): the person decides.
     const thin = Number.isFinite(r.read) && r.read === 0;
-    const worthy = !planOnly && r.verdict === 'worth' && !r.measurementIssue && !thin && (criticOk || singleOk);
+    // 选题价值关口（topic-value.js）：四项分数、两家分歧、撞车检查和空白出处都过了才自动往下
+    const valueOk = r.valueGate?.pass !== false;
+    const worthy = !planOnly && r.verdict === 'worth' && !r.measurementIssue && !thin && valueOk && (criticOk || singleOk);
     s.field = { ...(s.field.searchTeam ? { searchTeam: s.field.searchTeam } : {}), status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
       done: r.done, gaps: r.gaps, route: r.route || [], critic: r.critic || null, by: r.by, ...(r.model ? { model: r.model } : {}), file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
       repos: r.repos || [], quality: r.quality || null, ...(r.inquiry ? { inquiry: r.inquiry } : {}), ...(thin ? { thin: true } : {}),
       ...(r.pdfToolMissing ? { pdfToolMissing: true } : {}),
-      ...(r.method ? { method: r.method } : {}), ...(r.reading ? { reading: r.reading } : {}), at: Date.now() };
+      ...(r.method ? { method: r.method } : {}), ...(r.reading ? { reading: r.reading } : {}),
+      ...(r.valueGate ? { value: r.value || null, criticValue: r.criticValue || null, collision: r.collision || null, trend: r.trend || [], valueGate: r.valueGate } : {}),
+      at: Date.now() };
     // The AI's framing draft fills an empty or AI-written slot; what the person saved stays theirs.
     if (r.framing && (!s.framing || s.framing.by)) s.framing = { ...r.framing, by: r.by, at: Date.now() };
     if (!worthy) { s.status = 'waiting'; s.error = null; }
@@ -533,9 +537,9 @@ class Documents extends FloorRuns {
           + (s.step === 'draft' ? fieldPapers.forPrompt(s.field) + this.researchText(s) + exp : '')
           + '\n用 <<<DOCUMENT_JSON 和 DOCUMENT_JSON>>> 两行包住返回的 JSON。';
         const exclude = s.step === 'review' ? [s.author] : [];
+        let usedModel;
         const run=async(job,extra='')=>{
           const relayCfg = this.relay ? this.relay({ exclude, level: job.level }) : { candidates: [], allow: () => false };
-          let usedModel;
           const out=await runWithRelay({provider:job.provider,exclude,candidates:relayCfg.candidates||[],allow:relayCfg.allow||(()=>true),note:relayCfg.note,signal,
             run:pid=>{
               usedModel = pid === job.provider ? job.model : relayCfg.modelFor?.(pid);
@@ -566,7 +570,7 @@ class Documents extends FloorRuns {
           continue;
         }
         if (s.step === 'draft') {
-          s.draft = packageOf(s.template, parsed); s.author = provider; s.drafts++; s.step = 'review';
+          s.draft = packageOf(s.template, parsed); s.author = provider; s.authorModel = usedModel || null; s.drafts++; s.step = 'review';
         } else {
           if (typeof parsed.pass !== 'boolean') throw new Error('复核缺少明确结论');
           const gate=this.manager.inspect?.(s.folder,id,'document',s.drafts,{sources:s.draft.sources,options:s.draft.options?.length,independent:provider!==s.author},parsed.expertChecks);
@@ -590,6 +594,10 @@ class Documents extends FloorRuns {
           }
           delete s.reviewRedo; delete s.reviewRedos;
           s.feedback = words(parsed.note); s.reviewer = provider;
+          if (s.drafts === 1 && !s.graded) {   // 先记成绩 (track-record.js): how the first draft did, once per document
+            s.graded = true;
+            this.manager.grade?.(s.folder, id + '-draft', 'draft', { provider: s.author, model: s.authorModel || null }, parsed.pass ? 'success' : 'failure');
+          }
           if (!parsed.pass && s.feedback) {
             (s.reviewHistory ??= []).push({ draft: s.drafts, note: s.feedback, at: Date.now() });
             if (s.reviewHistory.length > 6) s.reviewHistory = s.reviewHistory.slice(-6);

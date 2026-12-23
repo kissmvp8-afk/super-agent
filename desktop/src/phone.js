@@ -33,6 +33,7 @@ const BoardFeed = require('./renderer/board-feed');
 const { homeCards } = require('./pending-cards');
 const { statusQueryScope } = require('./coordinator');
 const doing = require('./doing');
+const works = require('./works-site');
 const { Push, checkSubscription } = require('./push');
 
 const PAGE_DIR = path.join(__dirname, 'mobile');
@@ -49,6 +50,7 @@ const PAGE_FILES = new Map([
   '../renderer/share-card.js', '../renderer/share-card.css',   // 分享到愚公的卡片：逐件的清单
   '../renderer/answer-parts.js', '../renderer/answer-blocks.js', '../renderer/answer-view.js', '../renderer/answer-view.css', '../renderer/sketch.html',   // 边写边长的回答
   '../renderer/isle-figure.js',   // 灵动岛的小图（2026-12-22 用户「电脑上灵动岛有的，手机上也要有」）：曲线、模块格子、章条、进度环，和电脑同一份画法
+  'works.js', '../renderer/work-face.js', '../renderer/work-face.css',   // 作品：做完的东西，点开就能用
   'tree.js',   // 白板：一个项目一棵树（2026-12-22，代替蛛网；手机不再取 board.js）
   '../renderer/ai-face.js', '../renderer/ai-face.css',   // 各家 AI 的头像
   '../renderer/step-flow.js', '../renderer/step-flow.css', '../renderer/board-detail.js', '../renderer/board-detail.css',   // 点开一层的步骤树和一步的详情
@@ -112,6 +114,7 @@ const MAX_ALT = 4;            // a phone's tokens for this computer's other addr
 const HANDOFF_SECONDS = 120;
 const INBOX = 30;             // what was told lately, for the Android app to fetch (it cannot receive Web Push)
 const PUSH_DELAY = 4000;   // a change is looked at for notifications this long after it settles
+const ASK_WAIT = 20000;    // a permission request (chat-ask.js) still unanswered this long is told: you may be at the computer, about to click it
 const HANDS_OFF = Object.freeze(['watch', 'easy', 'full']);   // 我盯着 / 省心托管 / 全交给 AI (settings.js)
 const SECURITY_HEADERS = Object.freeze({
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
@@ -125,6 +128,35 @@ const SECURITY_HEADERS = Object.freeze({
 // What the AI draws itself (renderer/sketch.html) runs in a box of its own: no network, no origin, only inside this page.
 const SKETCH_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; "
   + "frame-ancestors 'self'; sandbox allow-scripts";
+
+// A delivered work opened on the phone (works.js) runs in a frame without this page's origin: it cannot read the phone's token or call
+// the computer. Its address carries a ticket of its own, because a frame's files are asked for without the token.
+const WORK_CSP = "sandbox allow-scripts allow-forms allow-modals; frame-ancestors 'self'";
+const WORK_HOURS = 12, MAX_TICKETS = 40;
+// Without an origin a page has no localStorage: this stands in for it. What was kept comes in the frame's name, every change goes up
+// to the page, which keeps it on this phone (mobile/works.js).
+function workStorage() {
+  try { void window.localStorage; return; } catch { /* no origin: the stand-in below */ }
+  let kept = {};
+  try { kept = JSON.parse(window.name) || {}; } catch { /* the first time */ }
+  const box = (data, changed) => {
+    const has = k => Object.hasOwn(data, k);
+    const api = {
+      getItem: k => (has(k) ? data[k] : null), key: i => Object.keys(data)[i] ?? null,
+      setItem: (k, v) => { data[k] = String(v); changed(); }, removeItem: k => { delete data[k]; changed(); },
+      clear: () => { for (const k of Object.keys(data)) delete data[k]; changed(); },
+    };
+    return new Proxy(api, {
+      get: (t, k) => (k === 'length' ? Object.keys(data).length : k in t ? t[k] : data[k]),
+      set: (t, k, v) => { t.setItem(k, v); return true; },
+      deleteProperty: (t, k) => { t.removeItem(k); return true; },
+    });
+  };
+  const tell = () => { window.name = JSON.stringify(kept); window.parent.postMessage({ saWork: window.name }, '*'); };
+  Object.defineProperty(window, 'localStorage', { value: box(kept, tell) });
+  Object.defineProperty(window, 'sessionStorage', { value: box({}, () => {}) });
+}
+const WORK_KEEP = '<script>(' + workStorage + ')()</script>';
 
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
 // a project folder as the phone knows it: a short id, never the path
@@ -579,6 +611,20 @@ class PhoneLinkError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+// What a notification says (2026-12-22 用户：手机上直接拍板): the question itself, then what is recommended and the other ways, so you know
+// what you are about to choose before opening it. null: the card has nothing to choose there and then (only 「去看…」).
+const cutTo = (text, max) => { const chars = Array.from(String(text || '').replace(/\s+/g, ' ').trim()); return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : chars.join(''); };
+function cardWords(card, where) {
+  if (!card || card.options.length < 2) return null;
+  const labels = card.options.map(o => cutTo(o.label, 24)), rec = card.recommended;
+  const ways = rec === null ? '可以选：' + labels.join(' / ') : '推荐：' + labels[rec] + '\n也可以：' + labels.filter((_, i) => i !== rec).join(' / ');
+  return { title: cutTo(card.question, 60), body: where + '\n' + ways };
+}
+function askWords(ask, allowed) {
+  const here = allowed && ask.level !== 'red';
+  return { title: cutTo(ask.message, 60), body: here ? '电脑在等你点头，点开就能选：' + ask.buttons.map(b => cutTo(b, 24)).join(' / ') : '电脑在等你点头，这件要到电脑上点' };
+}
+
 class PhoneLink {
   // actions: { appState, listRequests, submitRequest, outlineState, startWords, approveOutline, workState, startWork, stopWork,
   //   decide, retry, reviseOutline }, each async. startWords(request) gives the same explanation the computer's start dialog shows
@@ -603,6 +649,7 @@ class PhoneLink {
     this.compressedPages = new Map();
     this.submitted = new Map();      // phone-made id -> the stored request (a draft sent again after the computer was away)
     this.failures = 0;
+    this.tickets = new Map();        // /w/<ticket>/: a work opened on a phone -> { site, phone, until }
     this.handoffs = new Map();       // one-time codes that carry a paired phone over to another of this computer's addresses
     this.server = null;
     this.pending = null;             // notify(): changes coalesced, at most one push a second
@@ -610,6 +657,7 @@ class PhoneLink {
     this.phones = this._load();
     this.pusher = push;
     this.pushTimer = null;
+    this.askTimer = null;            // when a permission request will have waited long enough to be told
     this.checking = null;
     // seen: request id -> when this computer first saw it (requests carry no time; the phone's conversation is put in order by
     // it). alerted: what the phone has been told about already ("project:request:kind:count"), so each thing is told once.
@@ -722,6 +770,8 @@ class PhoneLink {
     this.pending = null;
     clearTimeout(this.pushTimer);
     this.pushTimer = null;
+    clearTimeout(this.askTimer);
+    this.askTimer = null;
     for (const s of this.streams) s.end();
     this.streams.clear();
     this.compressedPages.clear();
@@ -818,8 +868,13 @@ class PhoneLink {
         now.add(it.id);
         if (previous && !previous.has(it.id) && !oldRooms.has([it.project,it.request,it.kind].join(':'))) fresh.push({
           pid: it.project, project: it.projectName, id: it.request, text: it.text || it.label,
-          need: { words: it.label }, key: it.project && it.request ? undefined : it.id,
+          need: { words: it.label }, key: it.project && it.request ? undefined : it.id, card: homeCards([it], projects)[0] || null,
         });
+      }
+      for (const ask of this._asksWaiting()) {   // 权限请求 (chat-ask.js): the page shows it as a card at once when opened
+        const key = 'ask:' + ask.id;
+        now.add(key);
+        if (previous && !previous.has(key)) fresh.push({ project: '电脑在等你点头', key: 'ask' + ask.id, ask });
       }
       const first = this.alerted === null;   // the very first look only learns what already waits
       this.legacyAlerts = false; this.alerted = now;
@@ -828,11 +883,25 @@ class PhoneLink {
       const short = t => (Array.from(t).length > 40 ? Array.from(t).slice(0, 39).join('') + '…' : t);
       const messages = fresh.length > 3
         ? [{ title: '有 ' + fresh.length + ' 件事等你处理', body: [...new Set(fresh.map(f => f.project))].join('、'), url: '/', tag: 'many' }]
-        : fresh.map(f => ({ title: f.need.words, body: f.project + ' · ' + short(f.text), url: f.pid && f.id ? '/#open=' + f.pid + ':' + f.id : '/', tag: f.key || f.pid + f.id }));
+        : fresh.map(f => ({ ...(f.ask ? askWords(f.ask, this.allowStart) : cardWords(f.card, f.project + ' · ' + short(f.text)) || { title: f.need.words, body: f.project + ' · ' + short(f.text) }),
+          url: f.pid && f.id ? '/#open=' + f.pid + ':' + f.id : '/', tag: f.key || f.pid + f.id }));
       for (const m of messages) await this._tell(m);
       return messages;
     })();
     try { return await this.checking; } finally { this.checking = null; }
+  }
+
+  // The permission requests to tell: those that have waited ASK_WAIT. A younger one is looked at again when it has.
+  _asksWaiting() {
+    const asks = this.actions.asks?.() || [], age = q => this.now() - (q.at || 0);
+    const young = asks.filter(q => age(q) < ASK_WAIT);
+    clearTimeout(this.askTimer);
+    this.askTimer = null;
+    if (young.length && this.server) {
+      this.askTimer = setTimeout(() => { this.askTimer = null; this.checkNow().catch(() => {}); }, Math.max(0, Math.min(...young.map(q => ASK_WAIT - age(q)))) + 50);
+      this.askTimer.unref?.();
+    }
+    return asks.filter(q => !young.includes(q));
   }
 
   // A reminder the app says on its own (「先放几天」 whose day has come, request-snooze.js): { title, body, url, tag } to every phone
@@ -941,6 +1010,31 @@ class PhoneLink {
     }
   }
 
+  // One file of an opened work.
+  _work(req, res, url) {
+    const [, ticket, rest] = /^\/w\/([A-Za-z0-9_-]{32})\/(.*)$/.exec(url.pathname) || [];
+    const t = ticket && this.tickets.get(ticket);
+    const may = t && t.until > this.now() && this.phones.some(p => p.id === t.phone) && (req.method === 'GET' || req.method === 'HEAD');
+    const hit = may ? works.find(t.site, '/' + rest) : null;
+    const headers = { 'Content-Security-Policy': WORK_CSP, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store',
+      'Cross-Origin-Resource-Policy': 'cross-origin', 'Access-Control-Allow-Origin': '*' };   // the frame has no origin of its own, so its own files look foreign to it
+    if (!hit) { res.writeHead(404, headers); return res.end(); }
+    let body = hit.data;
+    if (/^text\/html/.test(hit.type)) {
+      const page = works.rebase(body.toString('utf8'), rest || t.site.entry), head = /<head[^>]*>/i;
+      body = Buffer.from(head.test(page) ? page.replace(head, m => m + WORK_KEEP) : page.replace(/^(\s*<!doctype[^>]*>)?/i, m => m + WORK_KEEP));
+    }
+    res.writeHead(200, { ...headers, 'Content-Type': hit.type, 'Content-Length': body.length });
+    return res.end(req.method === 'HEAD' ? undefined : body);
+  }
+  _ticket(site, phone) {
+    for (const [k, t] of this.tickets) if (t.until <= this.now()) this.tickets.delete(k);
+    while (this.tickets.size >= MAX_TICKETS) this.tickets.delete(this.tickets.keys().next().value);
+    const ticket = token(24);
+    this.tickets.set(ticket, { site, phone, until: this.now() + WORK_HOURS * 3600 * 1000 });
+    return ticket;
+  }
+
   async _serve(req, res) {
     const from = req.socket.remoteAddress;
     const allowed = isLocalAddress(from) || (isTailnetAddress(from) && Boolean(tailnetAddress(this.interfaces)));
@@ -998,6 +1092,7 @@ class PhoneLink {
       res.writeHead(200, { ...headers, ...csp, ...icon, 'Content-Length': body.length, 'Content-Type': contentType });
       return res.end(body);
     }
+    if (url.pathname.startsWith('/w/')) return this._work(req, res, url);
     if (!url.pathname.startsWith('/api/')) {
       res.writeHead(404, SECURITY_HEADERS);
       return res.end();
@@ -1356,6 +1451,7 @@ class PhoneLink {
         }
         return a.researchRoom(folder, id);
       }
+      case 'paper-left':
       case 'field-verdict': {
         if (typeof b.request !== 'string' || !/^[\w-]{1,120}$/.test(b.request) || typeof b.go !== 'boolean'
           || (b.requests !== undefined && (!Array.isArray(b.requests) || b.requests.length > 20 || !b.requests.every(r => typeof r === 'string' && /^[\w-]{1,120}$/.test(r)))))
@@ -1446,6 +1542,21 @@ class PhoneLink {
         const state = await scoped(a.workState, id);
         const shots = a.shots ? await Promise.resolve(a.shots(id)).catch(() => ({})) : {};
         return workView(state, shotsView(shots));
+      }
+      case 'works': return a.works ? (await a.works()).map(({ versions, runs, phone: _here, ...w }) => w) : [];   // 作品: what the projects delivered
+      case 'work-shot':
+      case 'work-open':
+      case 'work-say': {
+        if (!a.workSite) throw new PhoneLinkError(404, '不支持的操作');
+        if (typeof b.id !== 'string' || !/^[0-9a-f]{16}$/.test(b.id)) throw new PhoneLinkError(400, '请求格式不对');
+        if (name === 'work-shot') return { src: await a.workShot(b.id) };
+        if (name === 'work-say') {
+          if (typeof b.text !== 'string' || !b.text.trim() || b.text.length > 2000) throw new PhoneLinkError(400, '请说一句想改哪里');
+          const said = await a.workSay(b.id, b.text);
+          return { created: Boolean(said.created), reply: String(said.reply || '').slice(0, 1000) };
+        }
+        const { state, site } = await a.workSite(b.id);
+        return site ? { state, path: '/w/' + this._ticket(site, phone.id) + '/' + site.entry.split('/').map(encodeURIComponent).join('/') } : { state };
       }
       case 'shot': {   // one picture of a module's page, as the trial run took it (on a phone-sized screen, or a computer's)
         if (!a.shot) throw new PhoneLinkError(404, '不支持的操作');

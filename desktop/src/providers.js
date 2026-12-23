@@ -602,5 +602,5 @@ function launch(id, kind, { secret = null, env = process.env, platform = process
   return { ...shellFor(commandOf(id), { platform, env }), env: childEnv(id, secret, env) };
 }
 
-module.exports = { PROVIDERS, ROLES, RANKING, OPENCODE, MODELS, LEVELS, DEEPSEEK_FLASH, ALLOWED_MODELS, API_MODEL, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, workEffort, effortForTask, levelForTask, taskTypeOf, raiseEffort, WORK_EFFORT, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
+module.exports = { PROVIDERS, ROLES, RANKING, REASONS, OPENCODE, MODELS, LEVELS, DEEPSEEK_FLASH, ALLOWED_MODELS, API_MODEL, allowedModel, modelAllowed, hasHardModel, EFFORTS, effortFor, workEffort, effortForTask, levelForTask, taskTypeOf, raiseEffort, WORK_EFFORT, modelFor, strengths, provider, role, recommend, detect, detectNpm, launch, childEnv, shellFor, commandOf,
   installOf, updateOf, needsNpm, parseVersion, outdated, canonical, packageOf, latestOf, copiesOf, removable, backupsOf, npmInstallOf, updateLine, reinstallLine, brokenOf, removeLine, parseScutil, proxyEnv, systemProxyEnv };

@@ -341,3 +341,40 @@ test('only general reviewers come in on the review words; a field reviewer must 
   for (const name of ['统计与方法学审稿人', '责任编辑', '论文审稿师', '领域审稿人']) assert.equal(generalReviewer(name), true, name);
   for (const name of ['医学审稿人', '临床与生物医学研究专家', '']) assert.equal(generalReviewer(name), false, name);
 });
+
+test('改完再审：有严重意见才再审，最多两次；还有就列给用户，用户选改才再动', async (t) => {
+  const high = { kind: 'writing', section: '引言', comment: '引言的主张没有证据支持，请收窄。', severity: 'high' };
+  const { app, calls, call, folder } = building(t, { reply: () => answer('nature-flagship', [high]) });
+  const redeliver = async (body) => {
+    await app.documents.stop?.('ms'); await settle(app);
+    const s = app.documents.get('ms');
+    Object.assign(s, { status: 'done' });
+    for (const c of s.paper.sections) if (!c.body || c.title === '引言') Object.assign(c, { body, reviewer: 'codex', author: 'claude', feedback: '' });
+    for (const q of s.paper.rebuttal.items) if (q.autoReply) q.autoReply.status = 'drafted';
+    s.paper.index = 3; s.paper.bundle = { revision: body };
+    app.documents.save(s);
+    return s;
+  };
+  await call('paper-mock-review');
+  assert.equal(app.documents.get('ms').paper.mockRounds.length, 1);
+  for (const n of [1, 2]) {
+    const s = await redeliver('第 ' + n + ' 次改写后的引言。');
+    assert.equal(pmr.due(s), null, '第 ' + n + ' 次再审该开始了');
+    assert.equal(pmr.due(s, { waiting: true }), 'revising', '补实验的单子没回来就先等');
+    app.followPapers?.(folder);
+    await call('paper-mock-review');
+    if (n === 1) assert.notEqual(app.documents.get('ms').status, 'done', '同一句意见没改好，还要再退回去改');
+  }
+  const again = calls.filter((c) => c.step === 'paper-review' && /修改以后的再审/.test(c.prompt));
+  assert.equal(again.length, 12, '两次再审，每次五位审稿人加责任编辑');
+  const s = app.documents.get('ms');
+  assert.equal(s.paper.mockRounds.length, 3);
+  assert.equal(s.paper.mockLeft?.count ?? s.paper.mockLeft?.comments?.length, 1);
+  assert.equal(s.status, 'done', '到顶以后不自己改');
+  assert.notEqual(pmr.due(s), null, '不会有第三次再审');
+  await call('paper-left', { revise: true });
+  assert.equal(app.documents.get('ms').paper.mockLeft, undefined);
+  assert.notEqual(app.documents.get('ms').status, 'done', '用户选了改，退回那一章');
+  await assert.rejects(call('paper-left', { revise: false }), /已经处理过/);
+  await app.documents.stop?.('ms'); await settle(app);
+});

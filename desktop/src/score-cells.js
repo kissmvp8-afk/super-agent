@@ -104,15 +104,39 @@ class Cells {
           first: o.first,
           accepted: o.accepted,
           version: o.version,
+          // for track-record.js: how long and how often it wrote until it passed, and what the person did afterwards
+          ...(o.minutes > 0 ? { minutes: o.minutes } : {}),
+          ...(o.writes > 0 ? { writes: o.writes } : {}),
+          ...(m.reactions?.rejected || (old?.rejected && old.provider === o.provider) ? { rejected: true } : {}),
+          ...(m.reactions?.tweaks ? { tweaks: m.reactions.tweaks } : {}),
+          ...(old?.reverted && old.provider === o.provider ? { reverted: true } : {}),
         };
         // An expired vote is no longer shown. Clicking the same choice again is a new vote.
         const expiredVote = folder === 'rating' && old && old.at < this.now() - DAYS;
         if (old && !expiredVote && Object.entries(row).every(([k, v]) => old[k] === v)) continue;
-        this.rows.set(id, { ...row, at: this.now() });
+        // an old record that only gains these details keeps its date
+        const detail = old && !expiredVote && ['provider', 'model', 'first', 'accepted', 'version'].every(k => old[k] === row[k]);
+        this.rows.set(id, { ...row, at: detail ? old.at : this.now() });
         changed = true;
       }
     }
-    if (!changed) return;
+    if (changed) this._save();
+  }
+  // 退回上一版: the modules whose files were taken out again were not good enough after all.
+  revert(folder, request, modules) {
+    if (!this.available) return;
+    let changed = false;
+    for (const m of modules) for (const role of ['write', 'review']) {
+      const row = this.rows.get(observationId([folder, request, m.folder || m.index, role]));
+      if (row && !row.reverted) { row.reverted = true; changed = true; }
+    }
+    if (changed) this._save();
+  }
+  recent() {
+    const from = this.now() - DAYS;
+    return [...this.rows.values()].filter(r => r.at >= from);
+  }
+  _save() {
     this.index = null;
     for (const [id, r] of this.rows) if (r.at < this.now() - DAYS) this.rows.delete(id);
     try {

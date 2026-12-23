@@ -48,6 +48,17 @@ if (route.startsWith('user/repos?')) {
   const names = fs.existsSync(path.join(dir, 'repos')) ? fs.readdirSync(path.join(dir, 'repos')).map(n => n.replace(/\.git$/, '')) : [];
   out(names.map(name => ({ owner: { login }, name, private: true, description: '', default_branch: 'main', clone_url: repoDir(name), html_url: 'https://github.com/' + login + '/' + name })));
 }
+// 作品的公开链接 (works-share.js): the repository itself, one file's presence, and GitHub Pages
+let w = /^repos\/([^/]+)\/([^/]+?)(?:\/(contents\/.+|pages|pages\/builds\/latest))?$/.exec(route);
+if (w && fs.existsSync(repoDir(w[2]))) {
+  const repo = repoDir(w[2]), pages = (state.pages ??= {});
+  if (!w[3]) out({ name: w[2], private: false, clone_url: repo });
+  if (w[3].startsWith('contents/')) { try { git(repo, ['cat-file', '-e', 'main:' + w[3].slice(9)]); } catch { fail({ message: 'Not Found', status: 404 }); } out({ path: w[3].slice(9) }); }
+  if (w[3] === 'pages' && method === 'POST') pages[w[2]] = JSON.parse(fs.readFileSync(0, 'utf8'));
+  if (!pages[w[2]]) fail({ message: 'Not Found', status: 404 });
+  if (w[3] === 'pages') out({ html_url: 'https://' + login + '.github.io/' + w[2] + '/' });
+  out({ status: 'built', commit: git(repo, ['rev-parse', 'main']) });
+}
 let m = /^repos\/([^/]+)\/([^/]+)\/pulls$/.exec(route);
 if (m && method === 'POST') {
   const pr = { number: state.prs.length + 1, repo: m[2], head: fields.head, base: fields.base, title: fields.title, body: fields.body, state: 'open', merged: false };

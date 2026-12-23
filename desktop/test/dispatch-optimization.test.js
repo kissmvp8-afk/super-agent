@@ -181,7 +181,7 @@ test('when a proposed model is unavailable, fallback keeps the intended tier of 
   const strong = { provider: 'antigravity', model: 'gemini-4-neon-xhigh' };
   const opus = { provider: 'claude', model: 'opus' };
   const checker = { provider: 'codex', model: null };
-  const cells = { available: true, counts: () => ({}) };
+  const cells = { available: true, recent: () => [] };
   for (const candidates of [[flash, strong, checker], [strong, flash, checker]]) {
     const hard = { difficulty: 'hard', dispatch: { write: opus, review: checker } };
     assert.deepEqual(costs.recommend(hard, candidates, cells, 'balanced').write, strong);

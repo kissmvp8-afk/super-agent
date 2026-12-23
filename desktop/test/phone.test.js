@@ -96,6 +96,42 @@ test('room-page checks project/cursor/page limits and strips private metadata wi
   } finally { await t.cleanup(); }
 });
 
+test('an opened work: its own short-lived address, only its own files, no origin, and nothing after the phone is removed', async () => {
+  const t = await setup();
+  try {
+    const at = path.join(t.dir, 'project');
+    fs.mkdirSync(at);
+    fs.writeFileSync(path.join(at, 'index.html'), '<!doctype html><html><head><title>账</title></head><body><script src="a.js"></script></body></html>');
+    fs.writeFileSync(path.join(at, 'a.js'), 'let a = 1;');
+    fs.writeFileSync(path.join(at, '.env'), 'KEY=secret');
+    const site = require('../src/works-site').folderSite(at, 'index.html'), id = 'a'.repeat(16), said = [];
+    Object.assign(t.actions, { works: async () => [{ id, title: '账', runs: 'page', versions: [1] }], workShot: async () => null,
+      workSite: async () => ({ state: 'ready', site }), workSay: async (...a) => { said.push(a); return { created: null, reply: '好' }; } });
+    const token = await t.pair(), api = (name, body = {}) => t.call('POST', '/api/' + name, { token, body });
+    assert.deepEqual((await api('works')).json, [{ id, title: '账' }]);
+    for (const bad of ['../../etc', '', 7]) assert.equal((await api('work-open', { id: bad })).status, 400);
+    assert.equal((await t.call('POST', '/api/work-open', { body: { id } })).status, 401);
+    const { path: page } = (await api('work-open', { id })).json, base = page.slice(0, page.lastIndexOf('/') + 1);
+    assert.ok(!page.includes(token));
+    const got = await t.call('GET', page);
+    assert.equal(got.status, 200);
+    assert.match(got.headers['content-security-policy'], /^sandbox (?!.*allow-same-origin)/);
+    assert.ok(got.text.includes('saWork') && !got.text.includes(token));
+    assert.equal((await t.call('GET', base + 'a.js')).text, 'let a = 1;');
+    for (const out of ['.env', '../phone.json', '%2e%2e/phone.json']) assert.equal((await t.call('GET', base + out)).status, 404, out);
+    assert.equal((await t.call('POST', page, { body: {} })).status, 404);
+    assert.equal((await t.call('GET', page.replace(/[^/]{32}/, 'x'.repeat(32)))).status, 404);
+    assert.equal((await api('work-say', { id, text: ' ' })).status, 400);
+    assert.deepEqual((await api('work-say', { id, text: '改大一点' })).json, { created: false, reply: '好' });
+    assert.deepEqual(said, [[id, '改大一点']]);
+    t.link.forget(t.link.phones[0].id);
+    assert.equal((await t.call('GET', page)).status, 404, 'a removed phone keeps nothing open');
+    t.link.phones = []; await t.pair();
+    t.link.tickets.set('y'.repeat(32), { site, phone: t.link.phones[0].id, until: 0 });
+    assert.equal((await t.call('GET', '/w/' + 'y'.repeat(32) + '/index.html')).status, 404, 'an old address is over');
+  } finally { await t.cleanup(); }
+});
+
 test('who may call: private and link-local addresses only; the Host header must be an address', () => {
   for (const a of ['192.168.0.5', '10.1.2.3', '172.16.0.1', '172.31.255.255', '127.0.0.1', '::1', '::ffff:192.168.1.9', 'fe80::1', 'fd12::1']) {
     assert.equal(isLocalAddress(a), true, a);
@@ -1091,4 +1127,40 @@ test('手机项目卡可选转回或继续新建，转回不需要开工权限�
     assert.equal((await api('ideas',{action:'stay',project,ref})).json.redirect.choice,'stay');
     assert.deepEqual(calls.map(c=>c.action),['transfer','stay']);
   } finally {await t.cleanup();}
+});
+
+test('a notification says the question and the recommended way; a permission request is told once it has waited', async () => {
+  const sent = [];
+  const push = { publicKey: 'BPUBLIC', notify: async (_sub, message) => { sent.push(message); return 'sent'; } };
+  let clock = 1_800_000_000_000;
+  const t = await setup({ push, now: () => clock });
+  const folder = '/Users/someone/secret/倒立摆';
+  let need = null;
+  const asks = [];
+  Object.assign(t.actions, { asks: () => asks, listProjects: async () => [{ folder, name: '倒立摆', current: true, items: [],
+    brief: { total: 1, done: 0, working: 0, floors: [{ id: 'a1', level: 1, name: '研究层', rooms: [{ id: 'c1', text: '奖励做到 475', need }] }] } }] });
+  const sub = { endpoint: 'https://web.push.apple.com/QGx', keys: { p256dh: Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString('base64url'), auth: Buffer.alloc(16, 2).toString('base64url') } };
+  try {
+    const token = await t.pair();
+    await t.call('POST', '/api/push-subscribe', { token, body: { subscription: sub } });
+    await t.link.checkNow();
+    sent.length = 0;
+    need = { kind: 'choose', words: '等你选下一轮方案', round: 3, fork: { recommended: 0, options: [{ title: '收紧限幅再跑一轮', what: '约 20 分钟' }, { title: '就到这里', what: '拿现在的结果', stop: true }] } };
+    await t.link.checkNow();
+    assert.deepEqual(sent.splice(0), [{ title: '这一轮做完了，下一步怎么走？', body: '倒立摆 · 奖励做到 475\n推荐：收紧限幅再跑一轮\n也可以：就到这里',
+      url: '/#open=' + projectId(folder) + ':c1', tag: projectId(folder) + 'c1' }]);
+    // answered at the computer within seconds: never told
+    asks.push({ id: 'a'.repeat(24), at: clock, message: '要开工吗？', detail: '改 /Users/someone/secret', buttons: ['开工', '不做'], cancelId: 1, level: 'ask' });
+    await t.link.checkNow();
+    assert.equal(sent.length, 0);
+    clock += 21000;
+    await t.link.checkNow();
+    await t.link.checkNow();
+    assert.deepEqual(sent.splice(0), [{ title: '要开工吗？', body: '电脑在等你点头，点开就能选：开工 / 不做', url: '/', tag: 'ask' + 'a'.repeat(24) }]);
+    // a red line is told too, but says where it is answered
+    asks.splice(0, 1, { id: 'b'.repeat(24), at: clock - 30000, message: '删掉旧版本？', detail: '', buttons: ['删掉', '不删'], cancelId: 1, level: 'red' });
+    await t.link.checkNow();
+    assert.equal(sent[0].body, '电脑在等你点头，这件要到电脑上点');
+    assert.ok(!JSON.stringify(sent).includes('/Users/'));
+  } finally { await t.cleanup(); }
 });
