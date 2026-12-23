@@ -5,6 +5,19 @@
 const SOURCE = '固定初速度可以比较制动效果。提高力矩受设备限制。因果识别尚待验证。结论仅适用于合成场景。';
 const ANSWERS = [
   {
+    marker: 'MEND_JSON',
+    heads: ['一个自动干活的软件有一步没做成。'],
+    source: 'mender.js',
+    token: '<<<MEND_JSON',
+    value: {
+      why: '缺少支持结论的证据',
+      how: '换个查证方向',
+      fix: '只用已核对的来源，缺证据的说法列为待实验验证。',
+      code: true,
+      person: false,
+    },
+  },
+  {
     marker: 'PANEL_CRITIC_JSON',
     heads: ['只读会审。', '现在只有一家 AI。假如你是挑毛病的人'],
     source: 'planning-review.js',

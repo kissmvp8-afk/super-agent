@@ -34,7 +34,7 @@ function researchRoom(item, state, running, mending = null) {
 function buildingBrief({ floors, views, goal, research, document, running, researchRunning = running, officeExperts, board = null, at = 0, unavailable = false, now = Date.now(), track = null, maxParallel = null, machineOf = null, throttled = null, adjustments = null, troubleOf = () => null }) {
   const byId = new Map(views.map(v => [v.id, v]));
   // being mended by the app itself (trouble-desk.js): nothing waits for the person yet, only a few words of what is going on
-  const mending = (id, module = null) => { const t = troubleOf(id, module); return t?.quiet ? t.head + '，我在自己再试' : null; };
+  const mending = (id, module = null) => { const t = troubleOf(id, module); return t?.quiet ? t.head + (t.mending ? '，AI 在修' : '，我在自己再试') : null; };
   let lastActivity = at;
   const timing = [];   // when each request started and finished, for 预计交付 (renderer/delivery-eta.js)
   const levels = floors.map(f => {

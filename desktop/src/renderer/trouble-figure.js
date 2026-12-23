@@ -84,6 +84,7 @@
     box.dataset.cause = drawn(t.cause);
     const words = el('p', 'trouble-say', head);
     box.append(figure(t), words);
+    if (t.advice && !heal) box.append(el('p', 'trouble-tip', t.advice));   // what was tried by itself, and what it needs
     if (field) box.append(field);
     if (heal) {
       const row = el('div', 'trouble-row');

@@ -1,6 +1,7 @@
 'use strict';
 // 出错先自己修，修不好才出图 (trouble-desk.js, renderer/trouble-figure.js), in the real app window (Linux: run under xvfb-run).
 // Fake `claude` and `codex` write and check one module. First the network is down: the app tries again by itself and nobody is asked.
+// An answer in the wrong form (the outline, then the check of the module) is looked into by an AI and put right without anybody asked.
 // Then the sign-in is gone: one picture with one button; once signed in, the work goes on by itself to the end.
 // Screenshots go to $SUPER_AGENT_E2E_SHOTS if set (SUPER_AGENT_E2E_DARK=1: the dark theme).
 //
@@ -18,6 +19,8 @@ const JOBS = { write: { provider: 'claude', model: 'sonnet' }, review: { provide
 const OUTLINE = { goal: '一个随手记账的网页。', questions: [], modules: [
   { name: '记账首页', folder: 'home', what: '填金额和用途，点一下就记下来。', criteria: [{ text: '记完能在列表里看到', check: 'auto' }], dispatch: JOBS }] };
 
+const MEND = `printf '%s\\n' '<<<MEND_JSON' '{"why":"交回的内容少了字段","how":"补全字段","fix":"按要求的格式把缺的字段补全再交","code":true,"person":false}' 'MEND_JSON>>>'`;
+
 function fakes(bin, broken) {
   const gate = `if [ -f '${broken}' ]; then cat '${broken}' >&2; exit 1; fi`;
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
@@ -27,7 +30,10 @@ ${panelFixture()}
 case " $* " in *" acceptEdits "*) ${gate}
   echo '<!doctype html><title>记账</title><h1>记账</h1>' > index.html
   printf '<<<RESULT_JSON\\n{"summary": "做好了", "how_to_try": "打开 index.html"}\\nRESULT_JSON>>>\\n' ;;
-*) printf '%s\\n' '<<<OUTLINE_JSON' '${JSON.stringify(OUTLINE)}' 'OUTLINE_JSON>>>' ;; esac
+*) case "$input" in
+  *MEND_JSON*) ${MEND} ;;
+  *照下面的诊断修正*) printf '%s\\n' '<<<OUTLINE_JSON' '${JSON.stringify(OUTLINE)}' 'OUTLINE_JSON>>>' ;;
+  *) printf '%s\\n' '<<<OUTLINE_JSON' '{"goal": "一个随手记账的网页。"}' 'OUTLINE_JSON>>>' ;; esac ;; esac
 `, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'codex'), `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9 (fake)"; exit 0; fi
@@ -37,7 +43,9 @@ case "$input" in
   *RESULT_JSON*) ${gate}
     printf '<<<RESULT_JSON\\n{"summary": "做好了", "how_to_try": "打开"}\\nRESULT_JSON>>>\\n' ;;
   *FINAL_JSON*) printf '<<<FINAL_JSON\\n{"verdict": "ok", "problems": [], "weak": []}\\nFINAL_JSON>>>\\n' ;;
-  *REVIEW_JSON*) printf '<<<REVIEW_JSON\\n{"verdict": "ok", "problems": [], "criteria": [{"index": 1, "result": "pass", "evidence": "看过页面"}]}\\nREVIEW_JSON>>>\\n' ;;
+  *MEND_JSON*) ${MEND} ;;
+  *REVIEW_JSON*诊断修正*) printf '<<<REVIEW_JSON\\n{"verdict": "ok", "problems": [], "criteria": [{"index": 1, "result": "pass", "evidence": "看过页面"}]}\\nREVIEW_JSON>>>\\n' ;;
+  *REVIEW_JSON*) echo x >> '${broken}.reviews'; printf '<<<REVIEW_JSON\\n{"verdict": "fine"}\\nREVIEW_JSON>>>\\n' ;;
   *) printf '<<<SUGGESTIONS_JSON\\n{"suggestions": []}\\nSUGGESTIONS_JSON>>>\\n' ;;
 esac
 `, { mode: 0o755 });
@@ -78,7 +86,10 @@ async function main() {
     };
     await page.evaluate(p => window.superAgent.switchProject(p), project);
     const item = await page.evaluate(() => window.superAgent.submitRequest('做一个随手记账的网页'));
-    await page.evaluate(id => window.superAgent.runPlanner(id, 'draft', ''), item.id);
+    // 0. the outline comes back in the wrong form: an AI says what is wrong, and the next try is right; nobody is asked
+    await assert.rejects(page.evaluate(id => window.superAgent.runPlanner(id, 'draft', ''), item.id));
+    await until('the outline is mended', () => page.evaluate(id => window.superAgent.outlineState(id), item.id).then(o => o?.latest));
+    assert.deepEqual(await troubles(), []);
     const finished = () => page.evaluate(id => window.superAgent.workState(id), item.id).then(s => s?.finished);
 
     // 1. the network is down
@@ -110,7 +121,8 @@ async function main() {
     // 3. signed in: it goes on by itself, to the end
     fs.rmSync(broken);
     assert.equal(await page.evaluate(() => window.superAgent.troubleSolved('login', 'claude')) + await page.evaluate(() => window.superAgent.troubleSolved('login', 'codex')), 1);
-    await until('the work is done', finished);
+    await until('the work is done', finished, 60000);   // its check too was in the wrong form at first
+    assert.ok(fs.existsSync(broken + '.reviews'));
     assert.deepEqual(await troubles(), []);
     assert.deepEqual(errors, []);
     console.log('trouble e2e ok');

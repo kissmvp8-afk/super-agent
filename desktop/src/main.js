@@ -256,6 +256,7 @@ let shelf = null;   // projects taken off the list and put back (project-shelf.j
 let quotaStarts = null;         // 花了多少: each request's quota readings from when its work started ({file, data: {request: {at, readings}}})
 let roleStore = null;           // the user's own roles (custom-roles.js)
 let ideaInbox = null;           // the ideas and project cards (idea-inbox.js)
+let mender = null;              // 出错时让 AI 诊断、换办法 (mender.js)
 let troubles = null;            // 出错先自己修，修不好才出图 (trouble-actions.js)
 let serverTools = null;         // the person's servers for the AIs (server-tools.js)
 let building = null;            // the floors of each project and its research floors (floor-actions.js)
@@ -931,6 +932,33 @@ async function runAI(id, prompt, options = {}) {
   id = providers.canonical(id);
   // /model /effort on this request (request-tuning.js): only the stage it was asked for, only where it can be honoured
   ({ id, options } = tunedRun(id, options));
+  // a step tried again after it failed (mender.js): what to put right goes along, and another AI does it when it is time for one
+  const mend = mender?.guide(id, options);
+  if (mend?.note) prompt += mend.note;
+  if (mend?.provider) ({ id, options } = { id: mend.provider, options: { ...options, model: mend.model, effort: undefined, resume: undefined, secret: secretOf(mend.provider) } });
+  tellStandIn(id, options);
+  try {
+    const result = await runAIServed(id, prompt, options);
+    signedOut.delete(id);
+    mender?.ran(options, { provider: result?.actualProvider || id, tail: typeof result === 'string' ? result : result?.output || result?.tail || '' });
+    return result;
+  } catch (error) {
+    if (/需要重新登录/.test(String(error?.message || ''))) signedOut.set(id, { request: options.request || options.activity?.request || null, told: signedOut.get(id)?.told || false });
+    mender?.ran(options, { provider: id, error });
+    throw error;
+  }
+}
+// An AI that was signed out and another going on with the same request: said once, until it answers again (2026-12-23).
+const signedOut = new Map();
+function tellStandIn(id, options) {
+  const request = options.request || options.activity?.request || null;
+  for (const [gone, a] of signedOut) {
+    if (a.told || !request || a.request !== request || gone === id) continue;
+    a.told = true;
+    send('ai:notice', providers.provider(gone).name + ' 要重新登录了，这几步先由 ' + providers.provider(id).name + ' 接着做。登录好后会换回来。');
+  }
+}
+async function runAIServed(id, prompt, options) {
   if (!serverTools) return runAIOnce(id, prompt, options);
   // work that needs a server goes to an AI that can be given the server tools; a module's AI was already picked that way (pickJob)
   if (options.stage !== 'code' && (options.mode === 'write' || options.stage === 'draft') && !serverBridge.canUse(id) && serverTools.wants(options.purpose)) {
@@ -2086,7 +2114,10 @@ function registerActions() {
       if(kind==='critique') {
         usedJob={provider:id,model:providers.modelFor(id,'hard')};
         result=await run(usedJob);
-      } else ({job:usedJob,result}=await building.offices.withLead('algorithm', job => run(job), leadership));
+      } else {
+        ({job:usedJob,result}=await building.offices.withLead('algorithm', job => run(job), leadership));
+        if (result.actualProvider && result.actualProvider !== usedJob.provider) usedJob = { ...usedJob, provider: result.actualProvider, model: result.actualModel ?? null };
+      }
       const usedId=usedJob.provider;
       let moves = [], habits = [];   // what the records moved, and the person's habits they speak against (track-record.js)
       const scoreFor = async output => {
@@ -2977,8 +3008,20 @@ function registerActions() {
     return state;
   }
 
+  // Another connected AI able to work now, never one that costs extra money (the person was told so).
+  const standIn = ({ avoid = [], exclude = [], level = 'normal' }) => agents().map(a => a.id)
+    .filter(p => !avoid.includes(p) && !exclude.includes(p) && !coolingDown(p) && costs.billingOf(p) !== 'metered')
+    .map(provider => ({ provider, model: providers.modelFor(provider, level) })).find(job => feasibleJob(job)) || null;
+  mender = new (require('./mender').Mender)({
+    name: id => providers.provider(id).name, pick: standIn, clean: text => require('./redaction').scrubText(text)?.text || '',
+    ask: async (prompt, folder, nth) => {   // the first look is a light one; when that did not help, a stronger AI looks
+      const job = nth > 1 ? standIn({}) : null;
+      return job ? (await runAI(job.provider, prompt, { mode: lightMode(job.provider), folder, purpose: '诊断报错', model: job.model, level: 'normal', secret: secretOf(job.provider), timeout: 120000 })).tail
+        : quickAnswer(prompt, { folder, purpose: '诊断报错', timeout: 60000 });
+    },
+  });
   troubles = require('./trouble-actions').register({
-    handle, dir: app.getPath('userData'), send, tellPhone, projectInfo, goOn, runOutline,
+    mender, handle, dir: app.getPath('userData'), send, tellPhone, projectInfo, goOn, runOutline,
     providers: () => providers.PROVIDERS, connected: connectedAgents, quotas: () => Object.fromEntries(quota.LIVE.map(id => [id, liveQuota.reading(id)])),
     building: () => building, call: callIn, permitted: (folder, request) => Boolean(permits.covering(folder, request)),
     planning: request => planning.has(request), projects: () => settings.projects.filter(directoryExists),
