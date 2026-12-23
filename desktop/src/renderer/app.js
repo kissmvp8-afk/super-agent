@@ -5485,7 +5485,9 @@
     if (workState) renderWork(); else renderOffice();
     show(ui.outlineBody, true);
     const opened = boardPick !== null && latest && latest.outline.modules[boardPick];
-    stageDials.render(current.id, latest && s.dials, { pick: opened ? opened.folder : null,
+    // a module the app added during the work is on the drums, not in the confirmed outline: no card of its own here
+    const turning = opened || (boardPick !== null && latest && s.dials ? s.dials.modules[boardPick] : null);
+    stageDials.render(current.id, latest && s.dials, { pick: turning ? turning.folder : null,
       locked: s.running || editingCard !== null || editingWho !== null, maker: latest && latest.author === 'ai' ? latest.provider : null });
     const cards = latest ? outlineCards(latest, approved, s.critiques || (s.critique ? [s.critique] : [])) : [];
     // The cards rise in once per version; after that a change (adopting a suggestion, opening a card) redraws them in place, still.
@@ -5788,7 +5790,7 @@
     saved: () => loadOutline(),
     failed: error => { ui.outlineError.textContent = plainError(error); },
     picked: folder => {
-      const at = outlineState.latest.outline.modules.findIndex(m => m.folder === folder);
+      const at = (outlineState.dials || outlineState.latest.outline).modules.findIndex(m => m.folder === folder);
       boardPick = at < 0 ? null : at;
       renderOutline();
     },
@@ -6746,11 +6748,17 @@
         if (current && batch.request === current.id && outlineState && outlineState.approval) {
           try {
             workState = await api.workState(current.id);
+            // the drums follow the work: a module finished, or one the app added (outline-gaps.js)
+            const lines = outlineState.dials?.modules;
+            if (lines && (lines.length !== workState.modules.length || lines.some((m, i) => m.done !== workState.modules[i].done))) {
+              const fresh = await api.outlineState(batch.request);
+              if (current?.id === batch.request) outlineState = { ...outlineState, dials: fresh.dials };
+            }
             // A module that needs the user is always opened; otherwise only what the user picked in the tree.
             const needs = workState.modules.find(m => m.state === 'accepting' || m.state === 'failed');
             if (batch.paused && needs) { selected = needs.index; userChose = false; }
             else if (!userChose) selected = needs ? needs.index : null;
-            renderOutline();
+            if (current?.id === batch.request) renderOutline();   // the person may have left this page meanwhile
           } catch (error) { ui.outlineError.textContent = plainError(error); }
         }
         await refreshHeader();
@@ -6862,7 +6870,7 @@
     })());
     if (outlineState.professionalMode) cards.push(professionalOutline(o, approved));
     for (const card of cards) card.dataset.place = 'top';
-    if (boardPick !== null && boardPick >= o.modules.length) boardPick = null;
+    if (boardPick !== null && boardPick >= Math.max(o.modules.length, outlineState.dials?.modules.length || 0)) boardPick = null;
     const big = scaleCard(o, approved);
     if (big) cards.push(big);
     if (o.modules.length) cards.push(whiteboard(o, latest, approved));
@@ -6872,7 +6880,7 @@
     if (suggested) cards.push(suggested);
     if (editingCard === 'new') cards.push(moduleForm(o, o.modules.length));
     else if (typeof editingCard === 'number') cards.push(moduleForm(o, editingCard));
-    else if (boardPick !== null) cards.push(moduleCard(o, boardPick, approved, vague));
+    else if (boardPick !== null && o.modules[boardPick]) cards.push(moduleCard(o, boardPick, approved, vague));
     const unanswered = o.questions.filter(q => q.answer === null && q.options && q.options.length);
     if (!approved && unanswered.length >= 2) {
       const qBar = el('div', 'batch-bar');

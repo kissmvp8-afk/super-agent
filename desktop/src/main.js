@@ -5159,6 +5159,9 @@ async function missingModule({ request, folder, proposal }) {
   const { kind, ...dispatch } = outlineGaps.assign(module, { agents: agents(), level, tiers: writerTiers(), modelFor: providers.modelFor,
     feasible: job => feasibleJob(job), ranking: providers.RANKING, roles: pinned, cells: scorecard?.cells, mode: settings.dispatchMode,
     quotas: liveQuota.forRouting(quota.LIVE), choices: habitsKept, fallback: by?.dispatch || planned[0].dispatch });
+  // the AI the person turned the whole stage to on the outline page goes on with this one too (outline-dials.js follow)
+  require('./outline-dials').follow(dispatch, module, tuningOf(request),
+    connectedAgents().flatMap(a => a.models.map(m => ({ provider: a.id, model: m.model ?? null }))).filter(job => feasibleJob(job)));
   const words = { title, module, why, who: whoWords(dispatch.write) + ' 写，' + whoWords(dispatch.review) + ' 检查' };
   const yes = asked => ({ accept: true, dispatch: { write: dispatch.write, review: dispatch.review }, difficulty: level, kind, told: () => say(outlineGaps.addedText({ ...words, asked })) });
   const more = outlineGaps.costly({ planned, level, dispatch });
