@@ -1408,7 +1408,7 @@ read answer
       'dismissFloorRelay', 'dismissHabit', 'districtName', 'downloadAppUpdate', 'editOutline', 'expertOffice', 'exportDiagnostics', 'exportRole',
       'fastStart', 'fetchModel', 'fieldVerdict', 'floorDocument', 'floorRoom', 'forgetGotcha', 'forgetPreference', 'foundProject', 'githubDeliver',
       'githubFeedback', 'githubMerge', 'githubOpen', 'githubProject', 'githubPublish', 'githubRepos', 'githubReturnFeedback', 'githubTake',
-      'githubView', 'ideaCard', 'importFloorMaterial', 'importTeam', 'input', 'isleActed', 'isleDesk', 'isleDeskOn', 'keepRule', 'launchFinished', 'launchSuggestions', 'liftThrottle',
+      'githubView', 'dropLane', 'goOnRequest', 'haltRequest', 'ideaCard', 'importFloorMaterial', 'importTeam', 'input', 'isleActed', 'isleDesk', 'isleDeskOn', 'keepRule', 'launchFinished', 'launchSuggestions', 'liftThrottle',
       'listAttachments', 'listFinished', 'listFloors', 'listMachines', 'listProjects', 'listRequests', 'listUpdates', 'liveQuota', 'machinePower',
       'machineReleaseCheck', 'machineSlots', 'moveToFloor', 'onAiNotice', 'onAppUpdate', 'onAsks', 'onArenaChanged', 'onAssistantDoing', 'onBoardChanged', 'onBudgetChanged',
       'onBudgetWarning', 'onCleaningChanged', 'onCoordinatorChanged', 'onCoordinatorDoing', 'onDiagnosticsNotice', 'onDistrictName',
