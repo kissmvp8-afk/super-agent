@@ -119,7 +119,7 @@ class SshSetup {
       let term, text = '', sent = false, asked = false, timer, over = false;
       const end = (error = null, found = null) => { if (over) return; over = true; clearTimeout(timer); try { term.kill(); } catch { /* gone */ } if (error) reject(new Error(error)); else resolve(found); };
       const wait = () => { clearTimeout(timer); timer = setTimeout(() => end('登录太久没有回应'), LOGIN_MS); };
-      try { term = this.pty.spawn(this.sshProgram, args, { name: 'dumb', cols: 400, rows: 30, cwd: os.homedir(), env: { ...this.env, LC_ALL: 'C', SSH_ASKPASS_REQUIRE: 'never' } }); } catch { reject(new Error('这台电脑上没有找到 ssh（要先装好 OpenSSH）')); return; }
+      try { term = this.pty.spawn(process.platform === 'win32' && !path.extname(this.sshProgram) ? this.sshProgram + '.exe' : this.sshProgram, args, { name: 'dumb', cols: 400, rows: 30, cwd: os.homedir(), env: { ...this.env, LC_ALL: 'C', SSH_ASKPASS_REQUIRE: 'never' } }); } catch { reject(new Error('这台电脑上没有找到 ssh（要先装好 OpenSSH）')); return; }
       wait();
       term.onData(async chunk => {
         // eslint-disable-next-line no-control-regex
