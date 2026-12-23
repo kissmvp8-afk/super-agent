@@ -258,14 +258,7 @@ main.staged > .chat .empty .example { font-size: var(--fs-s); }
   .lab-svg .ser.fresh circle.p, .lab-svg .ser.fresh text.v, .lab-svg .ser.fresh .live, .lab-svg .ser.fresh .fork, .lab-svg .ser.fresh path.area { opacity: 1; }
 }
 
-/* 现场 while the main area is up: it slides over the main area from the chat's edge, so the chat stays usable beside it */
 .shell:has(> main.staged) { position: relative; }
-.shell:has(> main.staged) > .side-building.over { position: absolute; top: 0; bottom: 0; left: auto; right: 0; z-index: 7;
-  --side-w: min(420px, 46vw); width: var(--side-w); background: var(--panel); border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
-.shell:has(> main.staged) > .side-building.over.wide { --side-w: min(640px, 60vw); }
-.shell:has(> main.staged) > .side-building.over.is-resized { --side-w: min(var(--side-building-custom, 420px), 60vw); }
-.shell:has(> main.staged) > .side-building.over:not([hidden]) { box-shadow: -18px 0 40px -18px rgba(30, 26, 22, .35); }
-.shell:has(> main.staged) > .side-building.over[hidden] { width: 0; box-shadow: none; border: 0; }
 
 /* ---- 设计版本墙：每一版是一张有边注的稿，最新版在同一条水平时间线上放大 ---- */
 .dw-body { overflow: auto; min-height: 0; padding: 0 24px 24px; }

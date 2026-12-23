@@ -1,6 +1,6 @@
-/* 右栏两页（现场 / 白板）与白板（board.js，2026-12-11）。颜色、圆角、动效都取 tokens.css；动效只动 transform 和 opacity，
+/* 白板（board.js，2026-12-11）。颜色、圆角、动效都取 tokens.css；动效只动 transform 和 opacity，
    拖起来轻轻抬起、松手落下回弹一下，钉上来的卡片从上方落位；系统要求减少动态时都不动。 */
-/* the entry beside 现场 */
+/* the 设计稿 entry (app.js placeDesignEntry) */
 .wb-entry { position: relative; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 4px 12px 4px 30px; border: 1px solid var(--line);
   border-radius: var(--r-pill); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-s); font-weight: 600; cursor: pointer; box-shadow: var(--rim); }
 .wb-entry::before { content: ''; position: absolute; left: 11px; top: 50%; width: 12px; height: 10px; translate: 0 -50%; border-radius: 2px;
@@ -8,7 +8,7 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent); }
 .wb-entry:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .wb-entry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.building-side-head .building-close { margin-left: 2px; }
+
 .side-tab-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill); font: 600 var(--fs-2xs)/16px var(--font-mono); text-align: center;
   color: var(--panel); background: var(--accent); }
 .side-tab-count[hidden] { display: none; }

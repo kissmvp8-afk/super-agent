@@ -1,6 +1,6 @@
 'use strict';
 // Swarm 可视化模型（2026-12-14）：把一条启用了 /swarm N 的需求此刻到底并行在哪一步、实际几路在跑、有没有被项目上限或机器槽位
-// 压低、每一路子代理正在做什么，整理成电脑端（整栋楼、总览条、FloorSteps）和手机端（现场、FloorSteps）共用的纯数据。
+// 压低、每一路子代理正在做什么，整理成电脑和手机的白板、步骤树共用的纯数据。
 // 不依赖 DOM，也不调用 AI；只读各层已有的状态账本。
 const seedBatch = require('./research-seed-batch');
 const providers = require('./providers');

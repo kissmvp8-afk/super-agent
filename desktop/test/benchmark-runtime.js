@@ -27,7 +27,7 @@ function experiments(src) {
   return () => manifest(protocol, cases.map(row => ({ ...measure(protocol, row), attempt: 'first' })));
 }
 
-// Paint every public side/front/worker pose on its native pixel grid; keep frame IDs, palette and timing in the comparison.
+// Paint every public side/front pose on its native pixel grid; keep frame IDs, palette and timing in the comparison.
 function spriteSnapshot() {
   const canvas = document.createElement('canvas');
   canvas.width = 24;
@@ -36,7 +36,7 @@ function spriteSnapshot() {
   const frames = [];
   let markupBytes = 0;
   for (const provider of ['claude', 'codex', 'antigravity', 'deepseek', 'kimi', 'grok', 'glm']) {
-    for (const svg of [Mascots.picture(provider), Mascots.picture(provider, 'front'), Mascots.worker(provider)]) {
+    for (const svg of [Mascots.picture(provider), Mascots.picture(provider, 'front')]) {
       document.body.append(svg);
       markupBytes += svg.outerHTML.length; // ASCII markup
       for (const frame of svg.querySelectorAll('.idle,.frame')) {

@@ -261,6 +261,19 @@
     s('path', { class: 's', d: 'M10 13 H24 C32 17 32 30 24 34 H10 C2 30 2 17 10 13 Z' }), s('path', { class: 'r', d: 'M17 13 V34 M12.5 13 C8 18 8 29 12.5 34 M21.5 13 C26 18 26 29 21.5 34' }), s('rect', { class: 'k', x: 11, y: 33.5, width: 12, height: 3, rx: 1 }),
     s('path', { class: 't', d: 'M17 36.5 V41 M14.5 41 V52 M17 41 V54 M19.5 41 V52' }))); return l; };
   const factOf = x => (x.value !== x.name && x.value) || (Array.isArray(x.facts) && x.facts.find(f => f && f.v)?.v) || '';
+  // 小人（2026-12-23 用户选「搬进白板」）: the AI at work stands in the room it works in, in its own colour (mascots.js); while the room waits
+  // for you or is stuck it stands still and looks out. Resting the pointer on the room lifts it a little; its model is the badge below.
+  const COLOURS = { claude: '#d97757', codex: '#10a37f', antigravity: 'var(--ai-antigravity, #4285f4)', deepseek: 'var(--ai-deepseek, #7c5cff)', kimi: 'var(--ai-kimi, #5b6b8a)', grok: '#5a554e', glm: 'var(--ai-glm, #2e6fd8)' };
+  function figure(x, state, atWork) {
+    const rounds = Array.isArray(x.loop?.rounds) ? x.loop.rounds : [], checking = state === 'doing' && rounds[rounds.length - 1] === 'doing';   // as step-flow.js stepBadges
+    const run = checking ? x.check || x.run : x.run || x.check, id = run?.provider || (state === 'doing' ? atWork : '');
+    if (!COLOURS[id] || !window.Mascots) return null;
+    const f = el('span', 'tw-fig bird' + (state === 'doing' ? ' active' : ''));
+    f.style.setProperty('--bird', COLOURS[id]);
+    f.setAttribute('aria-hidden', 'true');
+    f.append(window.Mascots.picture(id, state === 'doing' ? 'side' : 'front'));
+    return f;
+  }
   function room(b, n, kit) {
     const F = window.StepFlow;
     b.classList.add('r-' + n.room);
@@ -282,6 +295,8 @@
       const t = split(); if (t) b.append(t);
       const r = who ? kit.avatar(who) : badge();
       if (r) b.append(r);
+      const who2 = n.state === 'doing' ? figure(x, 'doing', n.floor?.atWork) : null;
+      if (who2) b.append(who2);
       b.title = x.name;
       return;
     }
@@ -292,6 +307,8 @@
       const t = split(); if (t) b.append(t);
       return;
     }
+    const fig = figure(x, n.state, n.floor?.atWork);
+    if (fig) { b.classList.add('has-fig'); b.append(fig); }
     b.append(n.state === 'doing' ? lamp() : lantern(), el('span', 'wb-node-name', x.name));
     const words = n.state === 'doing' ? x.progressLabel || '' : factOf(x);
     if (words) b.append(el('span', 'tw-fact', words));

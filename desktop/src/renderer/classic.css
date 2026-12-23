@@ -105,8 +105,6 @@ main.staged > .stage .stage-head::after { --ornament-w: 44%; width: 44%; }
 .rep-head { font-family: var(--font-serif); }
 .composer { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent), var(--shadow-2); }
 
-.building-side-title { font-family: var(--font-serif); letter-spacing: .12em; }
-
 /* ---- home: the day's headline on the centre axis --------------------------------------------------------------- */
 .hs .hs-head { left: 50%; right: auto; max-width: min(46em, 70%); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; text-align: center; }
 /* on the sky, not on paper: the date reads in the sky's own light ink with a touch of gold (2026-12-17: it was gold-on-dusk, nearly invisible) */

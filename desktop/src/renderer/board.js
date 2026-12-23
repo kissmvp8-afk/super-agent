@@ -1,10 +1,10 @@
-// 白板（2026-12-11 用户：要一块可以自由拖动的协调白板；做一个入口，一点开可以自由放大）. Opened from the 白板 entry beside 现场,
+// 白板（2026-12-11 用户：要一块可以自由拖动的协调白板；做一个入口，一点开可以自由放大）. Opened from the round button at the bottom right,
 // over the whole window: the board pans (drag the empty space) and zooms (wheel around the pointer, ＋/－, 0 for 100%). Whatever you
 // pin from the chat room (a floor's words, the 总管's, a decision card) lands here as a small card you can drag anywhere, plus two cards that
 // are always live — 进度 (each floor and where it stands) and 谁在干活 — and, on the left, the 导图 of the work
 // (2026-12-15 用户：「某个模块的问题也应该应用到白板上，尽量让过程可视化」「做成那种思维导图一样的形式吧，然后点开能看详情」):
 // the project at the left, a branch for each floor with work on hand, a leaf for each step of that floor's request — module by
-// module, chapter by chapter, the research round's steps (floor-steps.js, the same list as the room's 现场) — and, under a research
+// module, chapter by chapter, the research round's steps (floor-steps.js) — and, under a research
 // step, a leaf per plan tried side by side (what it changes, its settings, seeds and result). Nodes and branches take the colour of
 // their state. Clicking a node opens its 详情 beside it; a step that can be named on its own has buttons that write
 // 「@层 /model 模块2 」 into the chat box (onCommand). Positions and pins are kept per project folder in
@@ -698,7 +698,7 @@
       setItem: (k, v) => real.setItem('side.' + k, v),
     };
   }
-  function mount(host, { store = (typeof localStorage !== 'undefined' ? localStorage : null), onOpen = () => {}, onZoom = () => {}, onCommand = null, onRequest = null, mapOnly = false, withPins = false, web = false, minFit = 0, look = 'web' } = {}) {
+  function mount(host, { store = (typeof localStorage !== 'undefined' ? localStorage : null), onOpen = () => {}, onZoom = () => {}, onCommand = null, onRequest = null, onSwarm = null, mapOnly = false, withPins = false, web = false, minFit = 0, look = 'web' } = {}) {
     // look: how the web board is drawn, 'tower' (剖面, board-section.js: the computer) or 'web' (蛛网: the phone, and the computer when picked)
     const WEBMAP = ':is(.wb-map.is-web, .wb-map.is-tower)';
     if (mapOnly && store) { const real = store; store = withPins ? sideStore(real) : { getItem: k => real.getItem('map2.' + k), setItem: (k, v) => real.setItem('map2.' + k, v) }; }
@@ -1447,12 +1447,16 @@
       back.type = 'button';
       back.title = '回到白板';
       back.setAttribute('aria-label', '回到白板');
-      back.append(icon('x', '×'));
+      back.append(window.Icon ? window.Icon('x') : '×');   // not icon(): inside mount that name draws a path
       back.addEventListener('click', closeFlow);
       const seg = segmented(list);
       head.append(seg, back);
       const body = el('div', 'sf-sheet-body');
       {
+        const swarms = window.FloorSteps?.swarmCard && Array.isArray(f.steps.swarmCards) ? f.steps.swarmCards : [];
+        const cards = swarms.map((x, i) => window.FloorSteps.swarmCard(x.view, { request: x.request, onSet: onSwarm,
+          name: swarms.length > 1 ? '蜂群 ' + (i + 1) + '「' + x.title + '」' : '' })).filter(Boolean);
+        if (cards.length) { const row = el('div', 'sf-sheet-swarms'); row.append(...cards); body.append(row); }
         const flow = window.StepFlow.render(f, { onStep: (st, i) => { flowStep = flowStep === i ? null : i; paintFlow(); } });
         body.append(flow);
         if (Number.isInteger(flowStep) && f.steps.steps[flowStep] && window.BoardDetail) {
@@ -2016,7 +2020,7 @@
   }
 
   // The tag over a swarm's band. (11th CartPole run) a floor whose swarm is done read 「蜂群 · 多种子复现 · 3 路待命」 after the research
-  // floor had finished, as if it were about to start; it says 「蜂群完成」, as 现场 does.
+  // floor had finished, as if it were about to start; it says 「蜂群完成」.
   function bandTag(band) {
     const [on, cap] = band.run || [0, 0];
     if (band.done && !band.live) return '蜂群完成' + (band.scope ? ' · ' + band.scope : '');

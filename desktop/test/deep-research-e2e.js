@@ -65,7 +65,7 @@ async function startTopic(page, name, goal) {
   await page.locator('.fl-add input').first().waitFor();
   await page.getByRole('button', { name: '查看三层安排' }).click();
   await page.getByRole('button', { name: '确认并从调研开始' }).click();
-  await page.locator('.fl-floor.t-writing').waitFor();
+  await page.locator('#mention-chips .mention-chip.t-writing').waitFor();
 }
 
 // Stand in for the paired extension using its HTTP protocol. The Electron window, pairing,
@@ -116,9 +116,11 @@ async function memberSurveys(page, names) {
     await post('event', { id: job.id, type: 'prepared' }, token);
     await post('event', { id: job.id, type: 'started', url }, token);
     await post('event', { id: job.id, type: 'report', url, text, links: [source] }, token);
-    // (2026-12-15) the step checklist where there is no main area, the 白板 map where there is
-    // (2026-12-17) the 白板 floats and stays down; with no side panel, 现场's step checklist shows the floor waiting
-    await page.locator('.fsteps .fs-step.wait:visible', { hasText: '建议换个角度，等你决定' }).first().waitFor({ timeout: 90000 });
+    // the floor waiting shows on the 白板, the one place steps are drawn (2026-12-23)
+    await page.locator('#board-fab').click();
+    await page.locator('#board-full .wb-node.k-leaf.wait', { hasText: '建议换个角度，等你决定' }).first().waitFor({ timeout: 90000 });
+    await page.keyboard.press('Escape');
+    await page.locator('#board-full').waitFor({ state: 'hidden' });
     const doc = await page.evaluate(async () => {
       const { floors } = await window.superAgent.listFloors();
       const floor = floors.find(f => f.template === 'survey');

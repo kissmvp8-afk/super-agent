@@ -1,6 +1,6 @@
 // 白板按钮停在哪（2026-12-23，用户：「软件最小化时那个白板入口和信息发送入口会重叠」，选「收到顶栏」）。
 // 平时在右下角；输入框一直伸到按钮那一竖条里时，按钮缩小、滑到顶栏「排行榜」左边，白板也从那里展开；放得下了再滑回右下角。
-// 按输入框实际的左右位置判断，不按窗口宽度：左栏、现场收起或展开都会改变输入框伸到哪。样子在 board-float.css。
+// 按输入框实际的左右位置判断，不按窗口宽度：左栏、右侧栏收起或展开都会改变输入框伸到哪。样子在 board-float.css。
 (() => {
   'use strict';
   const CORNER = 26 + 52, GAP = 8;   // the button's margin and size in the corner (board-float.css), and the least room beside it
@@ -34,9 +34,21 @@
         { duration: window.Motion?.ms('slow') || 400, easing: window.Motion?.ease('spring') || 'ease-out' });
     }
 
-    const seen = new ResizeObserver(check);
+    // a panel that opens or folds slides the box you type in to its new place after its size has settled, and nothing tells of a move:
+    // look on until it has stood still for a while (2026-12-23, 收起右侧栏后按钮又压住发送)
+    let timer = 0, last = '', still = 0;
+    function settle() {
+      check();
+      const at = boxes.map(b => Math.round(b.getBoundingClientRect().right)).join();
+      still = at === last ? still + 1 : 0;
+      last = at;
+      timer = still < 8 ? setTimeout(settle, 80) : 0;
+    }
+    const look = () => { still = 0; clearTimeout(timer); settle(); };
+
+    const seen = new ResizeObserver(look);
     for (const n of [...boxes, ...watch, beside]) seen.observe(n);
-    addEventListener('resize', check);
+    addEventListener('resize', look);
     check();
     return { check };
   }
