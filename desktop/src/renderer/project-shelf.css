@@ -1,17 +1,17 @@
 /* 从列表移除项目 (project-shelf.js, 2026-12-23)：行尾悬停出现的「⋯」、它的小菜单、列表最下面折起的「已移除」 */
 .project-row { position: relative; }
 .project-more { position: absolute; z-index: 1; top: 6px; right: 7px; display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: 26px; height: 24px;
-  padding: 0; border: 0; border-radius: var(--r-s); background: transparent; color: var(--ink-soft); cursor: pointer; opacity: 0; pointer-events: none; }
+  padding: 0; border: 0; border-radius: var(--r-s); background: transparent; color: var(--ink-soft); cursor: pointer; opacity: 0; }   /* unseen, it still takes the click: a row that has just moved is under the pointer before :hover knows */
 .project-row:not(.has-route) .project-more { top: 50%; margin-top: -12px; }
 .project-more i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
-.project-row:hover .project-more, .project-row.menu-open .project-more, .project-more:focus-visible { opacity: 1; pointer-events: auto; }
+.project-row:hover .project-more, .project-row.menu-open .project-more, .project-more:focus-visible { opacity: 1; }
 .project-more:hover, .project-row.menu-open .project-more { background: color-mix(in srgb, var(--gold) 16%, var(--soft)); color: var(--text); }
 .project-more:active { scale: .92; }
 .project-more:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* what stood at the end of the line makes room for it */
 .project-row:is(:hover, .menu-open) .project-top > :is(.project-state, .project-count) { opacity: 0; }
 .project-row.bare:is(:hover, .menu-open) .project-name { -webkit-mask-image: linear-gradient(to left, transparent 18px, #000 44px); mask-image: linear-gradient(to left, transparent 18px, #000 44px); }
-.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) :is(.project-more, .shelf-group, .shelf-row) { opacity: 0; }
+.side-left.slim:is(.tucked, :not(:hover, :has(:focus-visible))) :is(.project-more, .shelf-group, .shelf-row) { opacity: 0; pointer-events: none; }
 
 .shelf-menu { position: fixed; z-index: 80; min-width: 196px; max-width: 280px; padding: 5px; border-radius: var(--r-m); overflow: hidden; background: var(--panel);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--gold) 26%, var(--line)), 0 18px 40px -16px rgba(0, 0, 0, .45); }

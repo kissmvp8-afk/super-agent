@@ -65,4 +65,6 @@ xvfb-run -a npx electron --no-sandbox test/point-feedback-e2e.js
 
 **出错的「断线」图**　[trouble-figure.js](../../../desktop/src/renderer/trouble-figure.js) 的 `card` 画图、一句话和一个按钮，`mend` 放「接上了」；其余收进「···」。数据是 [trouble-desk.js](../../../desktop/src/trouble-desk.js) 的 `view`，随 `state.troubles`、`trouble:changed`、待你处理的 `trouble` 字段到页面和手机，不带路径。研究层、报告、模块、大纲由 [trouble-actions.js](../../../desktop/src/trouble-actions.js) 接进来。加一种原因：在 [friendly.js](../../../desktop/src/renderer/friendly.js) 的 `CAUSES`、`HEAD`、`GO` 和图的 `DRAW` 里各加一项；`heal` 里的才会自己重试。
 
+**出错让 AI 自己修**　重试没用的（回答格式不对、代码跑崩、缺包、显存、几轮没过、一家要登录）由 [mender.js](../../../desktop/src/mender.js) 诊断：轻量 AI 看报错、日志和坏掉的回答，写出修法，附给原来那一步再做，最多三次，依次是照报错改、换一家、换思路；写和查几轮没过的只换一家重写一次。哪些能修看 `mendable`，还剩几次看 `left`。它只写话不动手，真正干活仍在原来的工作副本、授权和检查里；付费训练和没有授权的模块不会到这里。测试 `test/mender.test.js`、`test/trouble-e2e.js`。
+
 **打开和切换的流畅**（2026-12-23）　窗口不等登录 shell：`main.js` 的 `aiKnown` 完成前页面照画，只有 `READS` 名单里的只读通道直接答，其余（会启动程序的）都等它；新加只读通道要进首屏时才加进名单。看过的项目先亮上次内容（`app.js` 的 `lastSeen / showLastSeen`），新内容等翻页动画走完再补（`pageTurn`），读回来一样就不重画。首页天际线在切到别的软件时（`.hs.resting`）和大块界面移动时（`.hs.holding`）停住。写样式时注意：`:has()` 后面不要跟 `> *` 这类没有名字的目标，也不要让全窗口继承的颜色变量随页面显隐切换，否则每加一行字整个窗口都要重算样式。检查：`node --test test/smooth.test.js`、`xvfb-run -a node test/smooth-e2e.js`。

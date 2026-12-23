@@ -11,7 +11,7 @@
   // What broke, as the picture shows it (trouble-figure.js). Tried in this order, before the quota and sign-in words: a full disk on a
   // training machine also says "quota", GitHub also says "authentication". `heal`: worth trying again without asking (trouble-desk.js).
   const CAUSES = [
-    ['check', /结论仍待复核|仍未通过复核|检查了 \d+ 轮还有问题/],
+    ['check', /结论仍待复核|仍未通过(独立)?复核|检查了 \d+ 轮还有问题|改动审了 \d+ 次还没通过|三稿未通过|连续三次未放行/],
     ['disk', /ENOSPC|no space left|disk quota|(磁盘|硬盘)(空间)?(已?满|不足|不够)/i],
     ['mem', /out of memory|OutOfMemory|\bOOM\b|(显存|内存)(不够|不足|装不下)/i],
     ['deps', /ModuleNotFoundError|No module named|ImportError:/],

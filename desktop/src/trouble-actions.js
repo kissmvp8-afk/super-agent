@@ -4,18 +4,26 @@
 const path = require('node:path');
 const Friendly = require('./renderer/friendly');
 const { TroubleDesk } = require('./trouble-desk');
+const { mendable, left } = require('./mender');
 const { plainWords } = require('./plain-words');
 
 const hidePaths = t => String(t || '').replace(/(?:[A-Za-z]:)?[\\/](?:[^\s\\/]+[\\/])+([^\s\\/]+)/g, '$1');
 
 // providers() -> [{id, name}] every AI; connected() -> [{id}] what can work now; quotas() -> {id: reading}; building() -> floor-actions;
 // call(folder, method, params); permitted(folder, request); goOn(request, folder); planning(request) -> being planned now;
-// runOutline(...); send(channel, payload); projects() -> every project folder; openStorage() -> the system's own storage page
-function register({ handle, dir, providers, connected, quotas, building, call, permitted, goOn, planning, runOutline, send, tellPhone, projectInfo, projects, openStorage }) {
+// mender: mender.js, null = 不让 AI 修; runOutline(...); send(channel, payload); projects() -> every project folder; openStorage() -> the system's own storage page
+function register({ handle, dir, providers, connected, quotas, building, call, permitted, goOn, planning, runOutline, send, tellPhone, projectInfo, projects, openStorage, mender = null }) {
   const desk = new TroubleDesk(path.join(dir, 'troubles.json'), {
     diagnose: (message, ctx) => Friendly.diagnose(message, { providers: providers(), quota: quotas(), ...ctx }),
     say: (rec, text) => send('trouble:news', { text, request: rec.request, folder: rec.folder }),
+    mends: rec => {
+      const out = rec.cause === 'check' ? [] : rec.avoided || [];   // one that was signed out a moment ago is not somebody who could take over
+      const others = connected().filter(a => a.id !== rec.provider && !out.includes(a.id)).length;
+      return mender && !rec.extra?.paidRun && mendable({ ...rec, others }) ? left(rec) : 0;
+    },
+    plan: rec => mender.plan(rec, evidence(rec)),
     changed: rec => {
+      if (!desk.get(rec.type, rec.request, rec.module)) mender?.done(rec.key);   // got through, or stopped by the person
       send('trouble:changed', { request: rec.request, folder: rec.folder, troubles: desk.views() });
       send('floors:changed', { folder: rec.folder, request: rec.request });
       tellPhone('requests', rec.request);
@@ -35,12 +43,15 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
     const step = r?.step === 'stuck' ? r.stuckAt : r?.step;
     return { type: 'research', folder: state.folder, request: state.request, message: hidePaths(state.ask.words), machine: machine?.name || null,
       provider: (step === 'review' ? r?.review?.by : r?.change?.by) || null, checker: r?.review?.by || null,
+      step: step || null, place: r ? 'r' + r.n : 'roadmap',
+      // a crashed run went back to the AI by itself already (research.js _recoverToChange)
+      spent: step === 'run' ? Math.min(r.fixes || 0, 2) : 0, extra: machine?.paid && step === 'run' ? { paidRun: true } : null,
       // a paid run was agreed to once: running it over again is the person's to say, unless its job is still there to go back to
       may: !(machine?.paid && step === 'run' && !r?.run?.job) };
   }
   function documentTrouble(d) {
     if (!d || d.status !== 'waiting' || !d.error || d.waitingForTicket || d.deep?.status === 'waiting') return null;
-    return { type: 'document', folder: d.folder, request: d.request, message: hidePaths(d.error), provider: d.author || null };
+    return { type: 'document', folder: d.folder, request: d.request, message: hidePaths(d.error), provider: d.author || null, place: d.step || null };
   }
   function moduleTroubles(folder, request, w) {
     return (w?.modules || []).flatMap((m, i) => {
@@ -48,7 +59,7 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
       const last = [...(m.steps || [])].reverse().find(s => s.outcome === 'failed'), writer = (m.rescuer || m.dispatch?.write)?.provider || null;
       const checker = m.dispatch?.review?.provider || null;
       return [{ type: 'module', folder, request, module: Number.isInteger(m.index) ? m.index : i, message: hidePaths(m.reason), provider: last?.provider || writer,
-        checker, rounds: m.round || null, other: other(writer, checker, last?.provider) || other(writer, last?.provider), may: Boolean(w.grant?.active || permitted(folder, request)) }];
+        checker, rounds: m.round || null, spent: /AI 连续 \d+ 次/.test(String(m.reason)) ? 1 : 0, other: other(writer, checker, last?.provider) || other(writer, last?.provider), may: Boolean(w.grant?.active || permitted(folder, request)) }];
     });
   }
   async function moduleNow(folder, request, module) {
@@ -71,13 +82,65 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
     return moduleNow(folder, request, module);
   }
 
+  // what the AI that looks into it is shown besides the message, and whose writing it was
+  function evidence({ type, request }) {
+    const b = building();
+    if (type === 'research') {
+      const r = b.research.peek(request)?.rounds?.at(-1), step = r?.step === 'stuck' ? r.stuckAt : r?.step;
+      return { log: r?.run?.tail || r?.failureHistory?.at(-1)?.tail || '', author: (step === 'analyze' ? r?.conclusion?.by : r?.change?.by) || null };
+    }
+    if (type === 'document') {
+      const d = b.documents.peek(request), c = d?.paper?.sections.find(x => x.feedback && !x.body);
+      return { log: c?.feedback || d?.feedback || '', author: c?.author || d?.author || null };
+    }
+    return {};
+  }
+
+  // ---- mended by an AI (mender.js): the floor does the step again with what is to be put right. Nothing here starts what the person
+  // has not agreed to: a changed run on a paid machine is asked about as always, a module goes on only under its approval (goOn).
+  async function mendResearch(b, request, plan, rec) {
+    const state = b.research.get(request), r = state.rounds.at(-1), loop = b.research.loop || {};
+    const fixes = r?.fixes || 0, at = r?.step === 'stuck' ? r.stuckAt : r?.step;
+    let problems = null;
+    if (plan.takeover && at === 'review') { r.stuckAt = 'change'; problems = r.review?.problems || [rec.message]; }
+    else if (!plan.takeover && at === 'run' && plan.code) { r.stuckAt = 'change'; problems = [rec.message, plan.note]; }
+    await b.research.retry(request, null);
+    if (problems) { r.problems = problems; r.approvedRun = null; }
+    if (r?.step === 'change') r.fixes = fixes;                                            // repaired as often as it was: no second helping
+    if (plan.takeover && r?.step === 'change') r.returns = (loop.review_returns || 3) - 1;   // written over once, checked once
+    if (plan.takeover && r?.step === 'analyze') r.critiques = loop.critique_returns || 2;
+    b.research.save(state);
+    mender.prepare(rec, problems ? { ...plan, note: '' } : plan, { step: r?.step || 'roadmap', round: r ? r.n : null });
+    if (problems && !plan.takeover) mender.aim(rec, 'change');
+    b.research.resume(request);
+  }
+  function mendDocument(b, request, plan, rec) {
+    const d = b.documents.get(request);
+    if (plan.takeover) {
+      if (d.paper) { for (const c of d.paper.sections) if (c.feedback && !c.body) c.attempt = 2; } else d.drafts = 2;
+      b.documents.save(d);
+    }
+    mender.prepare(rec, plan, { step: d.paper ? null : d.step });
+  }
+  async function mendModule(folder, request, module, plan, rec) {
+    // its own ledger says who wrote it, so another AI is handed the module instead of being put in quietly
+    const write = !mender.last(rec)?.key.endsWith(':check');
+    const to = plan.avoid.length && write ? other(...plan.avoid, rec.checker) || other(...plan.avoid) : null;
+    mender.prepare(rec, { ...plan, avoid: [] }, { step: 'module:' + module });
+    await call(folder, 'work.retry', { request, module, note: null, ...(to ? { handoff: { provider: to.id, model: null } } : {}) });
+    await goOn(request, folder);
+  }
+
   // ---- trying again: the way each floor already does it
-  async function retry(rec, { note = null, kind = null }) {
+  async function retry(rec, { note = null, kind = null, plan = null }) {
     const b = building(), { folder, request, module } = rec;
     const now = await probe(folder, request, module);
     if (!now || now.type !== rec.type) return false;
-    if (!kind && !now.may && rec.type !== 'outline') throw new Error('要你点一下才能接着做');   // kind: the person pressed the button
-    if (rec.type === 'research') {
+    if (!kind && now.may === false) throw new Error('要你点一下才能接着做');   // kind: the person pressed the button
+    if (!plan) mender?.done(rec.key);
+    if (plan && rec.type === 'research') await mendResearch(b, request, plan, rec);
+    else if (plan && rec.type === 'module') await mendModule(folder, request, module, plan, rec);
+    else if (rec.type === 'research') {
       const state = b.research.get(request), r = state.rounds.at(-1);
       // too big for the machine, a package missing: running the same thing again fails the same way, the AI changes it first
       if (note && r?.step === 'stuck') r.stuckAt = 'change';
@@ -85,6 +148,7 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
       if (note && r) { r.problems = [note]; r.approvedRun = null; b.research.save(state); }
       b.research.resume(request);
     } else if (rec.type === 'document') {
+      if (plan) mendDocument(b, request, plan, rec);
       await b.documentAction({ folder, name: path.basename(folder) }, request, 'start', null);
     } else if (rec.type === 'module') {
       const handoff = rec.other && ['check', 'quota'].includes(kind) ? { provider: rec.other.id, model: null } : null;
@@ -92,6 +156,7 @@ function register({ handle, dir, providers, connected, quotas, building, call, p
       await goOn(request, folder);
     } else {
       const x = rec.extra || {};
+      if (plan) mender.prepare(rec, plan, { step: x.kind || 'draft' });
       runOutline(request, x.kind || 'draft', x.note, x.who, folder, x.decisions, x.userWords).catch(() => {});   // failing again is reported by the planner
     }
     return true;

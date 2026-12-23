@@ -207,7 +207,7 @@
   function troubleView(t) {
     const mend = window.BoardDetail.onMend, can = mend && !t.running && (t.remote || !window.BoardDetail.phone);
     return window.TroubleFigure.card({ t, small: true, onGo: can ? () => mend(t) : null,
-      heal: t.running ? { words: '正在再试', only: true } : t.at ? { words: '软件会自动再试' } : null });
+      heal: t.mending ? { words: 'AI 正在诊断和修复', only: true } : t.running ? { words: '正在再试', only: true } : t.at ? { words: '软件会自动再试' } : null });
   }
   function stepView(n, ctx) {
     const st = n.step, out = [];
