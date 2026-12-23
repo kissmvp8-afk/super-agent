@@ -51,6 +51,7 @@ const quota = require('./quota');
 const { QuotaReadings } = require('./quota-readings');
 const costs = require('./costs');
 const difficulty = require('./difficulty');
+const trackRecord = require('./track-record');
 const maintenance = require('./cleaner');
 const { Patrol } = require('./patrol');
 const { districtView, districtReport, patrolId } = require('./attention');
@@ -211,6 +212,7 @@ let budget = null;
 let patrol = null;
 let cleaner = null;
 let scorecard = null;           // how each AI did on each kind of work here (costs.js)
+let track = null;               // why a module was moved by its record, and which habits were asked about (track-record.js)
 let modelChoices = null;        // the user's own changes to who does each kind of task, weighed against the public table (model-choices.js)
 let localLibrary = null;        // your module library, on this computer only (library.js)
 let publicShares = null;
@@ -280,7 +282,7 @@ function dispatchPolicy() {
     metered: ids.some(id => costs.billingOf(id) === 'metered'),
   });
   // the user's own changes to who does a kind of task come first (model-choices.js); the planner takes at most 10 lines
-  const own = modelChoices ? modelChoices.policyLines(providerNames()) : [];
+  const own = modelChoices ? modelChoices.policyLines(providerNames(), 4, leftHabit) : [];
   return [...own, ...lines].slice(0, 10);
 }
 const providerNames = () => Object.fromEntries(providers.PROVIDERS.map(p => [p.id, p.name]));
@@ -1902,6 +1904,7 @@ function registerActions() {
     const critics = [...planning.keys()].filter(k => planning.get(k).folder === folder && k.startsWith(request + '\u0000')).map(k => k.split('\u0000')[1]);
     return { ...state, running: Boolean(progress), progress, critics, planner, reviewer: plan ? critic(plan) : null,
       agents: agentsShown(), attachments: attachments ? attachments.list(request) : [], dials: await dialsOf(state, folder, request),
+      moved: track.why(request, state.latest?.outline),
       lane: projectStore.fastLane(folder, request) ? 'fast' : 'plan' };
   });
 
@@ -2027,7 +2030,9 @@ function registerActions() {
         result=await run(usedJob);
       } else ({job:usedJob,result}=await building.offices.withLead('algorithm', job => run(job), leadership));
       const usedId=usedJob.provider;
+      let moves = [], habits = [];   // what the records moved, and the person's habits they speak against (track-record.js)
       const scoreFor = async output => {
+        moves = []; habits = [];
         if (kind !== 'draft' && kind !== 'revise') return;
         try {
           const specified = coordinator.namedEmployee(item.text, lists.agents) ||
@@ -2050,10 +2055,20 @@ function registerActions() {
               const current = sc[role] || m.dispatch?.[role];
               const other = (sc[role === 'write' ? 'review' : 'write'] || m.dispatch?.[role === 'write' ? 'review' : 'write'])?.provider;
               const want = modelChoices.steer(role, sc.kind, current, choices, lists.agents.length > 1 ? other : null);
-              if (want) sc[role] = role === 'write' && tiers[want.provider]?.[sc.difficulty] !== undefined ? { ...want, model: tiers[want.provider][sc.difficulty] } : want;
+              if (!want || leftHabit(role, sc.kind, want.provider)) continue;
+              if (sc.moves?.[role]) {   // the person's habit goes first; much worse here: asked about once
+                habits.push({ role, kind: sc.kind, difficulty: sc.difficulty, habit: want, better: sc.moves[role].to });
+                delete sc.moves[role];
+              }
+              sc[role] = role === 'write' && tiers[want.provider]?.[sc.difficulty] !== undefined ? { ...want, model: tiers[want.provider][sc.difficulty] } : want;
             }
           });
           modules.forEach((m, i) => outlineDials.follow(lists.scores[i], m, tuningOf(request), choices));   // the AI turned to for the whole stage
+          // only what is still where the records put it: the person's own choice for the stage goes first, and is not asked about
+          const still = (sc, role, job) => sc[role]?.provider === job.provider && (sc[role].model ?? null) === (job.model ?? null);
+          moves = lists.scores.flatMap((sc, i) => Object.entries(sc.moves || {}).filter(([role, move]) => still(sc, role, move.to))
+            .map(([role, move]) => ({ ...move, role, folder: modules[i].folder })));
+          if (tuningOf(request)?.follow) habits = habits.filter(h => !tuningOf(request).follow[h.role]);
           // shadow view of each module's writer, with the other modules as the work lined up after it
           const lined = lists.scores.map((sc, i) => ({ name: modules[i].name, ...(sc.write || modules[i].dispatch?.write || {}), mode: 'write' }))
             .filter(q => q.provider);
@@ -2083,6 +2098,8 @@ function registerActions() {
         const repair = await run(usedJob, ask.prompt + '\n上次的大纲需要改一处：' + error.message + '\n' + result.tail.slice(-12000));
         stored = await storeOutline(repair.tail);
       }
+      track.moved(request, moves);
+      askHabit(habits).catch(() => {});
       if (notifier) {
         notifier.tell(kind === 'critique' ? 'critique' : (settings.autopilot ? 'outline_ready' : 'outline'),
           { folder: project ? project.folder : null, request, quiet: settings.autopilot });
@@ -2268,7 +2285,7 @@ function registerActions() {
     const state = await backendCall('work.state', { request });
     if (!state) return null;
     const folder = projectInfo()?.folder;
-    if (folder) scorecard?.cells.observe(folder, request, state.modules, costs.classify);
+    if (folder) scorecard?.cells.observe(folder, request, trackRecord.withReactions(state), costs.classify);
     for (const m of state.modules) {   // where each accepted module is in your library, and whether it was shared
       const saved = localLibrary.find(request, m.index);
       m.library = saved ? { id: saved.id, shared: saved.meta.shared && { ...saved.meta.shared, state: publicShares.stateOf(saved.meta.shared.url) } } : null;
@@ -2869,7 +2886,7 @@ function registerActions() {
   // The ranking page (renderer/leaderboard.js): every model at every thinking level, per job and kind of task, by the public score
   // and the user's own changes together (model-choices.js leaderboard; only on this computer).
   handle('models:leaderboard', async () => (modelChoices
-    ? modelChoices.leaderboard({ names: providerNames(), available: settings.available || [] }) : null));
+    ? { ...modelChoices.leaderboard({ names: providerNames(), available: settings.available || [] }), results: trackRecord.results(scorecard?.cells) } : null));
 
   handle('settings:dispatch-mode', async mode => {
     if (!costs.MODES.includes(mode)) throw new Error('refused');
@@ -3162,7 +3179,13 @@ function registerActions() {
     if (!remaining.length) {
       await backendCall('work.unapplied', { request }).catch(() => {});
     }
-    alignOthers(project.folder, request, '退回了', [...result.restored, ...result.removed], await backendCall('work.state', { request }).catch(() => null));
+    const files = [...result.restored, ...result.removed];
+    const state = await backendCall('work.state', { request }).catch(() => null);
+    if (state) {   // the modules whose files went back were not good enough after all (track-record.js)
+      const owners = new Set(files.map(f => feedbackOwner(state.modules, f)).filter(i => i !== null));
+      scorecard?.cells.revert(project.folder, request, owners.size ? state.modules.filter(m => owners.has(m.index)) : state.modules);
+    }
+    alignOthers(project.folder, request, '退回了', files, state);
     return { rolledBack: true, ...result };
   });
 
@@ -4964,6 +4987,28 @@ async function suggestLimits() {
   } finally { askingLimits = false; }
 }
 
+// 「听你的，差很多时提醒一次」: a habit of the person's that does much worse here than the AI the records point to is asked about, once.
+const leftHabit = (role, kind, provider) => track.left(role, kind, provider, modelChoices.lastChange(role, kind));
+let askingHabit = false;
+async function askHabit(habits) {
+  if (askingHabit) return;
+  const found = habits.map(h => {
+    const of = job => trackRecord.standing(scorecard.cells, { kind: h.kind, difficulty: h.difficulty, role: h.role }, job);
+    return { ...h, was: of(h.habit), now: of(h.better) };
+  }).find(h => !track.asked(h.role, h.kind, h.habit.provider) && trackRecord.muchWorse(h.was, h.now));
+  if (!found) return;
+  askingHabit = true;
+  try {
+    const names = providerNames(), habit = names[found.habit.provider], better = names[found.better.provider];
+    const work = '「' + costs.KIND_NAME[found.kind] + '」类的' + (found.role === 'write' ? '活' : '检查');
+    const said = (name, r) => name + ' 做过 ' + r.n + ' 次，做好 ' + r.good + ' 次';
+    const { response } = await askDialog.showMessageBox(window, { type: 'question', message: work + '，以后改派给 ' + better + ' 吗？',
+      detail: '你习惯派给 ' + habit + '，但在你这里：\n' + said(habit, found.was) + '；\n' + said(better, found.now) + '。\n只影响以后的新大纲。选不换，就不再提。',
+      buttons: ['换成 ' + better, '不换'], defaultId: 0, cancelId: 1, noLink: true });
+    track.answer(found.role, found.kind, found.habit.provider, response === 0 ? 'switch' : 'keep');
+  } finally { askingHabit = false; }
+}
+
 // Every accepted module goes into your library (this computer only), once: the files that module added or changed, from the
 // version before it to its last version. A failure here never stops the work.
 async function saveAccepted(request, folder) {
@@ -4971,7 +5016,7 @@ async function saveAccepted(request, folder) {
     if (!folder) return;
     const state = await requireBackend().request('work.state', { folder, request });
     if (!state) return;
-    scorecard?.cells.observe(folder, request, state.modules, costs.classify);
+    scorecard?.cells.observe(folder, request, trackRecord.withReactions(state), costs.classify);
     if (state.finished) suggestLimits().catch(() => {});
     const outline = (await requireBackend().request('outline.state', { folder, request })).latest.outline;
     const ws = worker.workspace(request);
@@ -5086,9 +5131,13 @@ async function missingModule({ request, folder, proposal }) {
   }
   const level = outlineGaps.levelOf(proposal.points, settings.difficultyLimits);
   const pinned = Object.fromEntries(['write', 'review'].filter(r => settings.pinnedRoles[r]).map(r => [r, settings.roles[r]]));
+  const habitsKept = modelChoices && { steer: (role, sort, ...rest) => {   // not a habit the person agreed to leave (track-record.js)
+    const want = modelChoices.steer(role, sort, ...rest);
+    return want && leftHabit(role, sort, want.provider) ? null : want;
+  } };
   const { kind, ...dispatch } = outlineGaps.assign(module, { agents: agents(), level, tiers: writerTiers(), modelFor: providers.modelFor,
     feasible: job => feasibleJob(job), ranking: providers.RANKING, roles: pinned, cells: scorecard?.cells, mode: settings.dispatchMode,
-    quotas: liveQuota.forRouting(quota.LIVE), choices: modelChoices, fallback: by?.dispatch || planned[0].dispatch });
+    quotas: liveQuota.forRouting(quota.LIVE), choices: habitsKept, fallback: by?.dispatch || planned[0].dispatch });
   const words = { title, module, why, who: whoWords(dispatch.write) + ' 写，' + whoWords(dispatch.review) + ' 检查' };
   const yes = asked => ({ accept: true, dispatch: { write: dispatch.write, review: dispatch.review }, difficulty: level, kind, told: () => say(outlineGaps.addedText({ ...words, asked })) });
   const more = outlineGaps.costly({ planned, level, dispatch });
@@ -5701,6 +5750,7 @@ app.whenReady().then(async () => {
     lastBudget = totals;
   }, 30000).unref();
   scorecard = new costs.Scorecard(path.join(app.getPath('userData'), 'scorecard.json'));
+  track = new trackRecord.TrackRecord(path.join(app.getPath('userData'), 'track-record.json'));
   modelChoices = new (require('./model-choices').ModelChoices)(path.join(app.getPath('userData'), 'model-choices.json'));
   localLibrary = new library.LocalLibrary(path.join(app.getPath('userData'), 'modules'));
   roleStore = new customRoles.RoleStore(path.join(app.getPath('userData'), 'custom-roles.json'));

@@ -127,10 +127,9 @@ test('recommendations use the frozen score cell; fallback and pins keep the incu
   const cells = {
     available: true,
     rows: new Map([[1, 1]]),
-    counts: ({ provider, difficulty }) => ({
-      success: (provider === 'a') === (difficulty === 'hard') ? 10 : 1,
-      failure: (provider === 'a') === (difficulty === 'hard') ? 0 : 9,
-    }),
+    recent: () => ['a', 'c'].flatMap(provider => ['normal', 'hard'].flatMap(difficulty => [...Array(10)].map((_, i) => ({
+      provider, model: 'one', role: 'write', kind: 'ui', difficulty,
+      first: (provider === 'a') === (difficulty === 'hard') || i === 0 ? 'success' : 'failure' })))),
   };
   const jobs = [m.dispatch.write, { provider: 'c', model: 'one' }];
   assert.equal(recommend(m, jobs, cells, 'quality').write.provider, 'c');

@@ -75,6 +75,12 @@ class ScoreLedgerTest(unittest.TestCase):
         self.assertEqual(performance(steps, {}, waiting)[0]['accepted'], 'pending')
         self.assertEqual(performance(steps, accepted, dict(state='done', updated_at=44))[0]['accepted'], 'success')
         self.assertEqual(performance([], {}, waiting), [])
+        # how long and how often it wrote until a check passed; a change asked for later is not counted
+        timed = [{**step(n, kind, outcome, who), 'started_at': 0, 'finished_at': 60 * n} for n, kind, outcome, who in (
+            (1, 'write', 'ok', 'author'), (2, 'review', 'changes', 'checker'), (3, 'write', 'ok', 'author'),
+            (4, 'review', 'ok', 'checker'), (5, 'write', 'ok', 'author'))]
+        done = performance(timed, {}, dict(state='done', updated_at=5))[0]
+        self.assertEqual((done['minutes'], done['writes']), (4.0, 2))
         self.assertEqual(performance([{**step(1, 'write', 'stopped', 'author'), 'executed': False}], {}, waiting), [])
         recovered = [step(1, 'write', 'failed', 'author'), step(2, 'write', 'ok', 'author'),
                      step(3, 'review', 'recheck', 'checker'), step(4, 'review', 'ok', 'checker')]
