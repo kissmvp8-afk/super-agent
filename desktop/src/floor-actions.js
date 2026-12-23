@@ -688,7 +688,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       }
     }
     const outcome = require('./paper-followup').follow(s, { plans, tickets: tickets.all(folder).filter(t => t.source === id) });
-    const moreToRoute = s.paper?.rebuttal && require('./paper-rebuttal').routeItems(s).length > 0
+    const moreToRoute = !routing.has(id) && s.paper?.rebuttal && !s.paper.rebuttal.mock?.final && require('./paper-rebuttal').routeItems(s).length > 0
       && tickets.all(folder).filter(t => ['asked', 'accepted', 'running'].includes(t.status) && (t.from === f.id || t.to === f.id)).length < 3;
     if (moreToRoute) void routeRebuttal(folder, id).catch(() => {});
     if (!outcome) return false;
@@ -696,9 +696,30 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     documents.save(s);
     return outcome === 'revise';
   }
+  // 再审满次数后剩下的严重意见（paper.mockLeft）：按它们再改一轮，或者就这样交付。改完这一轮不再自动审
+  async function decideLeft(folder, request, revise) {
+    const doc = documents._document(folder, request);
+    if (!doc.paper?.mockLeft) throw Object.assign(Error('没有等你决定的审稿意见，可能已经处理过了'), { status: 409 });
+    if (doc.status !== 'done') throw Error('论文正在修订，等这一轮改完再决定');
+    delete doc.paper.mockLeft;
+    const plan = doc.paper.rebuttal?.mock && doc.paper.rebuttal;
+    if (plan) delete plan.mock.final;
+    if (!revise && plan) for (const q of require('./paper-rebuttal').allItems(doc)) {
+      delete q.autoWrite;
+      if (q.status !== 'done') Object.assign(q, { status: 'done', autoReply: { status: 'declined', by: 'user', at: Date.now() } });
+    }
+    documents.save(doc);
+    if (revise) { await routeRebuttal(folder, request); followPapers(folder); }   // tickets out first, then the writing comments start their chapters
+    send('board:changed', { folder });
+  }
   function followPapers(folder) {
     for (const f of floors.data.projects[folder]?.floors || [])
-      if (f.template === 'writing') for (const id of f.requests) documents.resume(id, () => followPaper(folder, id));
+      if (f.template === 'writing') for (const id of f.requests) documents.resume(id, () => {
+        if (followPaper(folder, id)) return true;
+        // 最后一张单子被退回、没有东西要改写时，论文不会再交付一次：再审从这里接着走。没审过的旧论文不在这里开审
+        if (documents.get(id)?.paper?.mockRounds?.length) void reviewPaper(folder, id);
+        return false;
+      });
   }
   // The expert panel reviews the delivered paper as a whole (paper-mock-review.js, paper-review-panel.js): reviewers on AIs other
   // than the chapters' authors each read it for one direction, a handling editor merges and rules and scores the venue's rubric,
@@ -747,20 +768,24 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if (force) throw Error('请在论文暂停时请专家团审稿');
       return null;
     }
-    const why = pmr.due(s);
-    if (why && !(force && ['reviewed'].includes(why) && s.status === 'done')) {
+    const outstanding = () => tickets.all(folder).some(t => t.source === request && ['asked', 'accepted', 'running'].includes(t.status));
+    const why = pmr.due(s, { waiting: outstanding() });
+    if (why && !(force && ['reviewed', 'revising'].includes(why) && s.status === 'done')) {
       if (force) throw Error(why === 'real-review' ? '已导入真实审稿意见，不再模拟审稿' : '论文成品生成后才能审稿');
       return null;
     }
     paperReviews.set(request, null);
     let swarm;
-    const identity = pmr.identity(s), attempts = (s.paper.mockReview?.attempts || 0) + 1;
+    // 再审：上一次的意见（还没被这次的记录盖掉）交给审稿人核对
+    const before = pmr.previous(s), round = (s.paper.mockRounds?.length || 0) + 1;
+    const identity = pmr.identity(s), attempts = s.paper.mockReview?.status === 'stale' ? (s.paper.mockReview.attempts || 0) + 1 : 1;
+    const base = s.paper.mockReview?.status === 'stale' ? s.paper.mockReview.before : before;
     let reviewed = false;
     const record = (patch) => {
       const latest = documents.get(request);
       if (!latest?.paper) return null;
       paperReviews.set(request, null);
-      latest.paper.mockReview = { identity, attempts, at: Date.now(), ...(swarm ? { swarm: swarm.view } : {}), ...patch };
+      latest.paper.mockReview = { identity, attempts, round, ...(patch.status === 'stale' && base ? { before: base } : {}), at: Date.now(), ...(swarm ? { swarm: swarm.view } : {}), ...patch };
       documents.save(latest);
       return latest;
     };
@@ -801,7 +826,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       swarm = require('./review-swarm').reviewSwarm(seats, pool, () => send('board:changed', { folder }));
       paperReviews.set(request, swarm.view);
       const { answers, error } = await swarm.collect(async (seat, by) => {
-        const prompt = pmr.seatPrompt(s, venueId, seat, { brief: panel.brief(seat, read(seat.modules, panel.BUDGET.modules)), notes });
+        const prompt = pmr.seatPrompt(s, venueId, seat, { brief: panel.brief(seat, read(seat.modules, panel.BUDGET.modules)), notes, before: base });
         const output = await ask(by, prompt, seat.name);
         return { ...pmr.parseSeat(textOf(output), venueId, seat), by, model: output && Object.hasOwn(output, 'model') ? output.model : modelOf(by) };
       });
@@ -818,7 +843,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       // the handling editor: the first AI of the pool, another one when its answer is not usable
       let review = null, editor = null;
       {
-        const prompt = pmr.editorPrompt(s, venueId, answers, { guide: panel.editorGuide(editorBrief, read(editorBrief.modules, panel.BUDGET.editorModules)) });
+        const prompt = pmr.editorPrompt(s, venueId, answers, { guide: panel.editorGuide(editorBrief, read(editorBrief.modules, panel.BUDGET.editorModules)), before: base });
         for (const by of pool.slice(0, 2)) {
           try {
             review = await swarm.edit(by, async () => {
@@ -841,13 +866,24 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         decision: review.decision, dimensions: review.dimensions, comments: review.comments, dropped: review.dropped,
         rulings: review.rulings, summary: review.summary, panel: panelRecord, ...(missing.length ? { missing } : {}) });
       reviewed = true;
+      const left = pmr.serious(review.comments), final = left.length > 0 && round > pmr.MAX_AGAIN;
+      {
+        const latest = documents.get(request);
+        latest.paper.mockRounds = [...(latest.paper.mockRounds || []), { round, identity, at: review.at, by, venueId, decision: review.decision, overallScore: review.overallScore,
+          comments: review.comments.length, serious: left.length }].slice(-12);
+        // 再审满了还有严重意见：列出来等用户决定，不再自己改
+        if (final) latest.paper.mockLeft = { at: review.at, round, comments: left.map(c => ({ comment: c.comment, ...(c.sectionTitle ? { section: c.sectionTitle } : {}) })) };
+        else delete latest.paper.mockLeft;
+        documents.save(latest);
+      }
       if (!review.comments.length) return done;
       const lab = (floors.data.projects[folder]?.floors || []).some(x => x.template === 'research');
       const current = documents._document(folder, request);
-      require('./paper-rebuttal').planRebuttal(current, pmr.reviewText(review), { venueId });
-      pmr.shapeItems(current.paper.rebuttal, review, { lab });
+      require('./paper-rebuttal').planRebuttal(current, pmr.reviewText(review), { venueId, fresh: true });
+      pmr.shapeItems(current.paper.rebuttal, review, { lab, final });
       current.paper.followLog = [...(current.paper.followLog || []), { kind: 'mock-review', by, comments: review.comments.length, at: Date.now() }].slice(-30);
       documents.save(current);
+      if (final) return documents.get(request);
       await routeRebuttal(folder, request);
       return documents.get(request);
     } catch (error) {
@@ -858,7 +894,15 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
   // 补实验 to the research floor, 补文献 to the survey floor, as ordinary tickets: the receiving floor's lead still decides, and a
   // run on a rented machine is still asked round by round. Sent as soon as the comments are split (层之间自己解决).
+  // A comment nobody can take now (no research floor, three tickets already out) stays in the list: routing it again from inside its
+  // own routing would never end. The next receipt or delivery tries again.
+  const routing = new Set();
   async function routeRebuttal(folder, request) {
+    if (routing.has(request)) return;
+    routing.add(request);
+    try { await routeOnce(folder, request); } finally { routing.delete(request); }
+  }
+  async function routeOnce(folder, request) {
     const s = documents.get(request);
     if (!s?.paper?.rebuttal) return;
     const layers = floors.data.projects[folder]?.floors || [];
@@ -1219,6 +1263,18 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       }
       return result;
     },
+    // the winning rounds' code changes for the method chapter (paper-code.js)
+    paperCode:(folder,id)=>require('./paper-code').collect(paper.researchRequests(floors,folder,floors.floorOf(folder,id).id).map(req=>{
+      let snapshot=null;
+      try { snapshot=research.reproSnapshot(req); } catch { /* a damaged snapshot is not used */ }
+      const state=research.get(req);
+      return {request:req,name:state?.roadmap?.direction || String(state?.goal || '').slice(0,30),snapshot};
+    })),
+    // who looks at the PDF's pages (paper-layout.js): one known to read pictures, the user's own choice for looking at screens first
+    paperEyes:()=>{
+      const have=agents().map(a=>a.id).filter(reviewAvailable), sees=id=>have.includes(id) && providers.provider(id).vision===true;
+      return sees(settings.roles?.ui) ? settings.roles.ui : providers.recommend(have).ui.provider;
+    },
     paperEvidence:(folder,id,options)=>{
       const evidence=paper.evidence(floors,folder,floors.floorOf(folder,id).id,research,options);
       for(const t of tickets.all(folder).filter(t=>t.status==='done'))
@@ -1413,9 +1469,13 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       onStage({ stage: 'judge', total: notes.length, read });
       const lead = offices.job('research');
       const criticId = researchCritic(lead.provider);
+      const topicValue = require('./topic-value');
+      // 方向热度（只作参考）：OpenAlex 逐年发文数，失败就不写
+      const trend = await topicValue.fieldTrend(queries, fetcher).catch(error => { if (signal.aborted) throw error; return []; });
+      signal.throwIfAborted();
       const assess = async history => {
         const trail = '\n已执行的查证与结果（不要重复要求同一查询）：' + JSON.stringify(history);
-        const prompt = fp.verdictPrompt(s.goal, notes, deep?.text || '', { platformResult, openReviewCritiques, projectContext }) + trail;
+        const prompt = fp.verdictPrompt(s.goal, notes, deep?.text || '', { platformResult, openReviewCritiques, projectContext, trend }) + trail;
         const ran = [searchPlan, ...history.map(h => h.plan)].flatMap(p => ['queries', 'counterQueries', 'webQueries', 'platformQueries']
           .flatMap(k => (Array.isArray(p?.[k]) ? p[k] : []))).filter(q => typeof q === 'string');
         const material = { notes, items: platformResult.items, queries: ran };
@@ -1426,6 +1486,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
             + '。实测数字与条件只能按出处写；没有测过的写成待验证，不删掉已经有依据的局部结论。', s.folder, s.request, '核对领域判断', signal, 'plan'), material);
           issue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
           if (issue) judged = { ...judged, measurementIssue: issue, reason: judged.reason + '（核对提示：' + issue + '）' };
+        }
+        // 价值打分是放行的前提：漏了或格式不对就请研究负责人补一次，仍没有就交给用户
+        if (!judged.value) {
+          const again = fp.parseVerdict(await offices.call(lead, prompt + '\n上一版缺少 value 选题价值打分或分数格式不对（各项 1～5 的整数，出处用已读材料的 [编号]）。请完整交回，其余判断可以不变。',
+            s.folder, s.request, '补选题价值打分', signal, 'plan'), material);
+          if (again.value) judged = { ...judged, value: again.value };
         }
         let critic = null;
         if (criticId) {
@@ -1493,6 +1559,32 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         },
       });
       const { judged, critic } = followed;
+      // 撞车检查：拿「拟新增的贡献」不限年份再查一次，请另一家 AI 逐篇判断是否已有人做过
+      let collision = null;
+      if (judged.value?.contribution && judged.value.collisionQueries.length && !followed.needsSources) {
+        onStage({ stage: 'collision' });
+        try {
+          const hits = await fp.find({ queries: judged.value.collisionQueries, limit: 10, since: 1990, fetcher, allowUnavailable: true, cache, signal, onSearch,
+            indexes: Object.fromEntries(searchPlan.indexes.filter(id => indexes[id]).map(id => [id, indexes[id]])) });
+          const candidates = topicValue.collisionCandidates(hits.papers, judged.value, notes);
+          if (candidates.length) {
+            const prompt = topicValue.collisionPrompt(judged.value.contribution, candidates);
+            const judge = criticId
+              ? (await runAI(criticId, prompt, { mode: 'plan', stage: 'check', exclude: lead?.provider ? [lead.provider] : [], request: s.request,
+                activity: { folder: s.folder, request: s.request, step: 'field-collision', name: '撞车检查' },
+                model: providers.modelFor(criticId, costs.fastLevels(settings.dispatchMode).review), secret: secretOf(criticId), signal,
+                purpose: path.basename(s.folder) + ' · 撞车检查' }))?.output || ''
+              : await offices.call(lead, prompt, s.folder, s.request, '撞车检查', signal, 'plan');
+            collision = { queries: judged.value.collisionQueries, rows: topicValue.parseCollision(judge, candidates), by: criticId || lead.provider };
+          } else collision = { queries: judged.value.collisionQueries, rows: [], down: hits.down || [] };
+        } catch (error) {
+          if (signal.aborted) throw error;
+          collision = { queries: judged.value.collisionQueries, rows: [], error: String(error?.message || error).slice(0, 200) };
+        }
+      }
+      const criticScores = critic?.value || null;
+      const valueGate = topicValue.gate(judged.value || null, { critic: criticScores, collision, cover: topicValue.coverage(judged), verdict: judged.verdict });
+      const valueField = { value: judged.value || null, criticValue: criticScores, collision, trend, valueGate };
       const inquiryRecord = { history, reason: followed.reason };
       onStage({ stage: 'judge', read, total: notes.length, inquiry: inquiryRecord });
       if (followed.needsSources) throw new Error('已完成自主检索，仍未取得可核对的原始资料；已保留查证记录，不能把检索线索当作结论');
@@ -1508,7 +1600,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       prefs.observe(platformResult.topic?.kind || 'hybrid', [...new Set(platformResult.items.map(i => i.source).filter(Boolean))]);
       const text = fp.landscapeMarkdown(s.goal, judged, critic && { ...critic, by: providers.provider(critic.by).name }, notes, {
         found: found.found, down: found.down, downDetails: found.downDetails, queries: [...queries, ...counterQueries],
-        platformResult, quality, deadLinks: linkCheck.dead || [], aiSearch: aiFound?.tried || [], inquiry: inquiryRecord,
+        platformResult, quality, deadLinks: linkCheck.dead || [], aiSearch: aiFound?.tried || [], inquiry: inquiryRecord, valueField,
       });
       const file = path.join(dataDir, 'documents', s.request + '-领域现状.md');
       const snapshotFile = path.join(dataDir, 'documents', s.request + '-调研快照.json');
@@ -1528,10 +1620,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         .filter(i => i.kind === 'code' || i.kind === 'model' || i.kind === 'dataset')
         .slice(0, 12)
         .map(r => ({ title: r.title, link: r.link, kind: r.kind, source: r.source, license: r.license?.spdx || null, health: r.health?.status || null }));
-      if (currentFloor && judged.method) horizon.track(s.folder, floors.floor(s.folder, currentFloor.id), s.request,
-        history.map(h => h.plan), [...watched, ...platformResult.items.filter(i => i.retrievedAt).map(i => ({ title: i.title, link: i.link, text: i.abstract }))], judged.method);
+      // 新资料跟进：没有列追踪问题时，用拟新增的贡献或调研目标当默认问题，照样每天跟（2026-12-22）
+      if (currentFloor) horizon.track(s.folder, floors.floor(s.folder, currentFloor.id), s.request,
+        history.map(h => h.plan), [...watched, ...platformResult.items.filter(i => i.retrievedAt).map(i => ({ title: i.title, link: i.link, text: i.abstract }))],
+        judged.method || { questions: [] }, { fallback: judged.value?.contribution || s.goal, value: judged.value || null });
       return {
-        ...judged, by: lead.provider, critic, singleAI: !criticId, file, snapshotFile, note, inquiry: inquiryRecord,
+        ...judged, by: lead.provider, critic, singleAI: !criticId, file, snapshotFile, note, inquiry: inquiryRecord, ...valueField,
         reading: notes.map(n => ({ title: n.title, link: n.link, depth: n.depth, ...(n.reading ? { reading: n.reading } : {}) })),
         papers: notes.length, read,
         fulltext: notes.filter(n => n.depth === '全文').length, found: found.found,
@@ -1559,6 +1653,15 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   void member.startIfPaired().catch(() => {}); // Status and recovery remain available if the local port is busy.
   const research = new Research({
     manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff, swarmFor, swarmSplits, maxParallelFor, pickBranchJob, planOnlyFor,
+    // 下面几层调研读过的论文（标题和链接）：路线图要同场比的已发表方法只能从这里挑
+    knownPapers:(folder,request)=>{
+      const { linkIn }=require('./source-link'), current=floors.floorOf(folder,request), out=new Map();
+      const add=(title,link)=>{ if(link && !out.has(link)) out.set(link,{title:String(title||'').replace(link,'').replace(/[\s·（(：:，,-]+$/,'').replace(/\s+/g,' ').trim().slice(0,160),link}); };
+      for(const item of current ? floors.room(folder,current.id) : [])
+        if(item.template==='survey') for(const label of item.package?.sources || []) if(typeof label==='string') add(label,linkIn(label));
+      for(const t of tickets.all(folder)) if(t.source===request) for(const p of t.papers || []) add(p.title,p.link);
+      return [...out.values()].slice(0,40);
+    },
     surveyDesign:(folder,request)=>{
       const current=floors.floorOf(folder,request);
       const notes=[];
@@ -1630,7 +1733,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const keyOf = id => { try { return credentials?.get('papers-' + id) || null; } catch { return null; } };
       const indexes = fp.indexesFor({ keyOf, scholar: null });
       const selected = watch.indexes.filter(id => Object.hasOwn(indexes, id));
-      if (!selected.length && !watch.pages.length) throw Error('此前选用的资料库现在未连接，恢复连接后再跟进');
+      if (!selected.length && !watch.pages.length && !watch.anchors?.length) throw Error('此前选用的资料库现在未连接，恢复连接后再跟进');
       const out = await fp.find({ queries: watch.queries, indexes: Object.fromEntries(selected.map(id => [id, indexes[id]])),
         limit: 12, allowUnavailable: true, signal, fetcher: (url, opts) => externalFetch(url, { ...opts,
           signal: opts?.signal ? AbortSignal.any([signal, opts.signal]) : signal }) });
@@ -1646,12 +1749,21 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           pageErrors++;
         }
       }
+      // 谁引用了关键论文（基线、最相近的工作）：换了说法的新论文也能找到
+      const citing = watch.anchors?.length ? await require('./research-horizon').citingPapers(watch.anchors, (url, opts) => externalFetch(url, { ...opts, signal }), watch.checked || Date.now(), signal) : [];
       const allIndexesDown = !selected.length || (out.down.length === selected.length && !out.papers.length);
       const allPagesFailed = !watch.pages.length || pageErrors === watch.pages.length;
-      if (allIndexesDown && allPagesFailed) throw Error('本次跟进的资料库和跟踪页面暂时都连不上，已有记录保留');
-      return [...out.papers, ...pages];
+      if (allIndexesDown && allPagesFailed && !citing.length) throw Error('本次跟进的资料库和跟踪页面暂时都连不上，已有记录保留');
+      return [...out.papers, ...citing, ...pages];
     },
     decide: (folder, request, prompt, signal, check) => offices.draft('research', prompt, folder, request, '判断新资料是否影响研究', signal, { check }).then(r => r.text),
+    refresh: (folder, request, prompt, signal) => offices.draft('research', prompt, folder, request, '更新跟进检索词', signal,
+      { check: text => require('./research-horizon').refreshedQueries(text, []) }).then(r => r.text),
+    // 可能被抢先：通知用户；研究办公室在下一轮结束时据此请规划和点评会审方向（research-cycles 的 scooped）
+    scooped: async (folder, item) => {
+      research.flagScoop?.(item.owner, item);
+      notify(folder, '可能有人抢先做了相近的工作', String(item.title || '').slice(0, 120) + '：' + String(item.reason || '').slice(0, 200));
+    },
     deliver: (folder, item) => {
       const state = research.get(item.owner) || documents.get(item.owner), floor = floors.floorOf(folder, item.owner);
       if (!state || state.status === 'done' || floor?.state !== 'active' || projectArchived(folder)) return null;
@@ -2313,6 +2425,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       }
     } else if (action === 'paper-mock-review') {
       await reviewPaper(p.folder, request, { force: true });
+    } else if (action === 'paper-left') {
+      await decideLeft(p.folder, request, input?.revise === true);
     } else if (action === 'plan-rebuttal') {
       documents.planRebuttal(p.folder, request, input?.text || '', {
         venueId: input?.venueId || documents.get(request)?.paper?.submission?.venueId,
@@ -2523,6 +2637,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if(!list){documents.answerField(folder,input.request,input.go===true);return {ok:true};}
       return {ok:true,answered:documents.answerFields(folder,list,input.go===true).length};
     },
+    'paper-left':async(folder,input)=>{ await decideLeft(folder,id(input.request),input.go===true); return {ok:true}; },
     'fetch-model':(folder,input)=>{
       const s=research.get(pivotRequest(folder,input.request));
       if(!Number.isSafeInteger(input.round) || input.round<0)throw Error('轮次不对');

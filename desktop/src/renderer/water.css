@@ -380,10 +380,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 /* A role split among several AIs: one line per job, with who does it (custom-roles.js parts) */
 .role-parts { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 2px; }
 .role-part { display: grid; grid-template-columns: 28px auto minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: var(--fs-xs); }
-.part-face { width: 28px; height: 22px; display: inline-grid; place-items: center; border-radius: var(--r-xs);
-  background: color-mix(in srgb, var(--bird, var(--muted)) 12%, var(--panel)); flex-shrink: 0; }
-.part-face svg, .part-face svg.mascot.pixel { width: 24px; height: 18px; }
-.role-part:not([style]) .part-face { background: var(--soft); }
+.part-face { width: 24px; height: 24px; flex-shrink: 0; }
+.part-face:empty { border-radius: 50%; background: var(--soft); }
 .part-task { color: var(--ink-soft); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .part-who { color: var(--muted); white-space: nowrap; }
 .part-who.gap { color: var(--wait); }
@@ -1266,6 +1264,26 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 @media (prefers-reduced-motion: reduce) {
   .dw-lightbox-img { transition: none; }
 }
+
+/* ---- 达标后的对比：一个版本一行，中线是我们的完整方法，条是差多少，细线是 95% 区间（research.js ablationCard） ---- */
+.rs-versions { display: grid; gap: 2px; margin-top: 8px; }
+.rs-version { display: grid; grid-template-columns: minmax(110px, 34%) 1fr minmax(56px, auto); align-items: center; gap: 12px; padding: 7px 8px; border-radius: var(--r-s);
+  transition: background var(--motion-fast) var(--ease-out); }
+.rs-version:hover { background: var(--soft); }
+.rs-version-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); }
+.rs-version.is-ours .rs-version-name { font-weight: 600; }
+.rs-version-tag { margin-left: 6px; padding: 1px 6px; border-radius: var(--r-pill); font-style: normal; font-size: var(--fs-2xs); color: var(--muted); background: var(--soft); }
+.rs-version-bar { position: relative; height: 14px; }
+.rs-version-bar::before { content: ''; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1px; background: var(--line); }
+.rs-version-bar b { position: absolute; top: 3px; height: 8px; border-radius: 2px; transition: left var(--motion-slow) var(--ease-out), width var(--motion-slow) var(--ease-out); }
+.rs-version-bar b.worse { background: color-mix(in srgb, var(--danger) 62%, var(--panel)); }
+.rs-version-bar b.better { background: color-mix(in srgb, var(--ok) 72%, var(--panel)); }
+.rs-version-bar u { position: absolute; top: 6.5px; height: 1px; background: var(--text); }
+.rs-version-num { text-align: right; font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
+.rs-version.is-pending, .rs-version.is-skipped { color: var(--muted); }
+.rs-version.is-running .rs-version-num { color: var(--accent); }
+.rs-version-why { margin: 0 8px 4px; }
+.rs-versus { display: grid; gap: 4px; }
 
 /* ---- 研究工作台 Hero KPI 总览带 & 曲线全宽聚焦（research.js） ---- */
 .rs-kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin: 12px 0 6px; }

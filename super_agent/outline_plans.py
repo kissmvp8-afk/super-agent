@@ -851,6 +851,31 @@ class OutlineLedger:
             ) AS provider FROM json_each(?) AS requested''', (json.dumps(request_ids),))
         return {row['id']: row['provider'] for row in rows if row['provider'] is not None}
 
+    def recommended(self, request_id):
+        """Who the app itself would have write and check each module: {folder: {'write': job, 'review': job}}. A rewrite by the AI keeps the
+        assignments it finds, the person's own among them, so only what an AI version newly decided counts."""
+        out, seen = {}, {}
+        for row in self.db.execute('SELECT author, body FROM outline_versions WHERE request_id=? ORDER BY version', (request_id,)):
+            for module in json.loads(row['body']).get('modules', []):
+                folder = module.get('folder')
+                for role, job in (module.get('dispatch') or {}).items():
+                    if role not in ('write', 'review') or not isinstance(job, dict):
+                        continue
+                    now = {'provider': job.get('provider'), 'model': job.get('model')}
+                    if row['author'] == 'ai' and seen.get((folder, role)) != now:
+                        out.setdefault(folder, {})[role] = now
+                    seen[(folder, role)] = now
+        return out
+
+    def added(self, request_id, latest):
+        """The folders of the modules the outline did not begin with (none when it was written anew)."""
+        first = self.version(request_id, 1) if latest and latest['version'] > 1 else None
+        if first is None:
+            return []
+        old, now = {m.get('folder') for m in first['outline']['modules']}, [m.get('folder') for m in latest['outline']['modules']]
+        new = [f for f in now if f not in old]
+        return new if len(new) < len(now) else []
+
     def summary(self, request_id):
         """What the page shows: the latest version, how many there are, its second opinion, and the approval."""
         latest = self.version(request_id)
@@ -858,6 +883,6 @@ class OutlineLedger:
         if panel:
             latest['outline']['review'] = json.loads(panel['review'])
         count = self.db.execute('SELECT count(*) FROM outline_versions WHERE request_id=?', (request_id,)).fetchone()[0]
-        return {'latest': latest, 'versions': count, 'approval': self.approval(request_id),
+        return {'latest': latest, 'versions': count, 'approval': self.approval(request_id), 'recommended': self.recommended(request_id), 'added': self.added(request_id, latest),
                 'critique': self.critique(request_id, latest['version']) if latest else None,
                 'critiques': self.critiques(request_id, latest['version']) if latest else []}

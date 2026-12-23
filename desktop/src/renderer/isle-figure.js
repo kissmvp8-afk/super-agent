@@ -1,6 +1,7 @@
 'use strict';
 // 灵动岛里的小图（2026-12-22）：胶囊、展开的面板和桌面悬浮的那颗共用。数据是 isle-live.js 给每条活的 `live`。
 //   IsleFigure.pick(projects, { shown }) -> 正在做、画得出图的活，别的项目在前；shown 是眼前已经画着它的那个项目，不重复画
+//   IsleFigure.urgent(projects, here) -> 切到别的软件后桌面那颗画的：等你拿主意的项目在前（停下来等你的那件也画），再是刚才在看的 here，再到其他
 //   IsleFigure.draw(live, 'small' | 'wide') -> 一张图；number(live) -> { n, unit } 图旁边那个数
 //   IsleFigure.ring(share, label, tone) -> 进度环；fork(live, 路数, 推荐第几条) -> 走到这里、往下分几条路
 (function () {
@@ -104,18 +105,18 @@
     return out;
   }
 
+  const drawable = projects => (projects || []).filter(p => !p.archived && !p.error).flatMap(p => (p.brief?.floors || []).flatMap(f => (f.rooms || []).filter(r => r.live).map(r => ({ p, f, r }))));
+  const item = ({ p, f, r }) => ({ id: r.id, folder: p.folder, project: p.name, floor: f.id, level: f.level || null, floorName: f.name, live: r.live, current: Boolean(p.current) });
   function pick(projects, { shown = null } = {}) {
-    const out = [];
-    for (const p of projects || []) {
-      if (p.archived || p.error || p.folder === shown) continue;
-      for (const f of p.brief?.floors || []) for (const r of f.rooms || []) {
-        if (r.running && r.live) out.push({ id: r.id, folder: p.folder, project: p.name, floor: f.id, level: f.level || null, floorName: f.name, live: r.live, current: Boolean(p.current) });
-      }
-    }
-    return out.sort((a, b) => Number(a.current) - Number(b.current));
+    return drawable(projects).filter(({ p, r }) => r.running && p.folder !== shown).map(item).sort((a, b) => Number(a.current) - Number(b.current));
+  }
+  // (2026-12-22 用户选「最紧急的项目」) behind another program nothing is in front of the person, so the project they just left is not held back
+  function urgent(projects, here = null) {
+    const rank = ({ p, r }) => (p.brief.waiting ? 0 : 4) + (p.folder === here ? 0 : 2) + (r.need ? 0 : 1);
+    return drawable(projects).filter(({ r }) => r.running || r.need).sort((a, b) => rank(a) - rank(b)).map(x => ({ ...item(x), need: Boolean(x.r.need) }));
   }
 
-  const api = { pick, thin, training, number, draw, ring, fork };
+  const api = { pick, urgent, thin, training, number, draw, ring, fork };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.IsleFigure = api;
 })();

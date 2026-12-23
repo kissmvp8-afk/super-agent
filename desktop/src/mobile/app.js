@@ -44,10 +44,10 @@
   class Away extends Error {}
   class Kept extends Error {}   // an answer given while the computer could not be reached: kept here and sent when it is back
   // Reading again is harmless: a read that failed is tried once more a moment later before the page calls the computer away.
-  const READS = new Set(['state', 'projects', 'board', 'outline', 'push-key', 'start-words']);
+  const READS = new Set(['state', 'projects', 'board', 'works', 'work-shot', 'work-open', 'outline', 'push-key', 'start-words']);
   // What may wait on this phone while the computer is away: answers to what was asked and the like. Never what spends money or
   // cannot be taken back (开工, 合并): those need the computer there when they are given.
-  const KEEPABLE = new Set(['answer', 'review-choice', 'ticket-decide', 'expert-draft', 'field-verdict', 'research-pivot', 'research-joint',
+  const KEEPABLE = new Set(['answer', 'review-choice', 'ticket-decide', 'expert-draft', 'field-verdict', 'paper-left', 'research-pivot', 'research-joint',
     'research-stop', 'attention-seen', 'redo-synthesis', 'paper-confirm']);
   async function api(name, body = {}, { keep = true } = {}) {
     let res;
@@ -95,6 +95,7 @@
     link.classList.toggle('off', !yes);
     link.querySelector('span').textContent = yes ? '已连上电脑' : awayWords();
     if (yes) sendKept(); else drawKept();
+    drawIsle();   // the capsule stands where this light is: away, the light comes back
   }
   function awayWords() {
     if (!seenAt) return '电脑不在线';
@@ -199,32 +200,40 @@
     $('pair').hidden = view !== 'pair';
     $('app').hidden = view !== 'app';
   }
-  // 聊天 | 白板: one round button beside the box, showing the other page; the panes slide (白板 is on the right)
+  // 聊天 | 白板 | 作品, left to right. One round button beside the box goes between 聊天 and 白板 (from 作品, back to the one you came
+  // from), the other opens 作品; the panes slide.
+  const PANES = { chat: 'chat-view', board: 'board-view', works: 'works-view' }, ORDER = Object.keys(PANES);
+  let last = 'chat';   // the page 作品 was opened from
   function setTab(next, { quiet = false } = {}) {
     const was = tab;
     tab = next;
+    if (tab === 'works' && was !== 'works') last = was;
     store.set('tab', tab);
     const app = $('app');
     app.dataset.tab = tab;
-    for (const [id, name] of [['tab-chat', 'chat'], ['tab-board', 'board']]) $(id).inert = tab === name;   // the round button shows the page to go to
-    const chat = $('chat-view'), board = $('board-view');
-    const into = tab === 'board' ? board : chat, out = tab === 'board' ? chat : board;
-    ask.placeholder = tab === 'board' && boardProject() ? '跟「' + boardProject().name + '」的总管说' : '问进度，或说想改哪里';
+    drawIsle();
+    const other = tab === 'works' ? last : tab === 'chat' ? 'board' : 'chat';
+    for (const name of ['chat', 'board']) $('tab-' + name).inert = name !== other;   // the round button shows the page to go to
+    $('tab-works').setAttribute('aria-pressed', String(tab === 'works'));
+    ask.placeholder = tab === 'board' && boardProject() ? '跟「' + boardProject().name + '」的总管说' : tab === 'works' ? '想改哪件，直接说' : '问进度，或说想改哪里';
+    const into = $(PANES[tab]);
+    if (tab === 'works') works.load();
     if (was === tab || quiet || calm()) {
-      into.hidden = false; out.hidden = true;
+      for (const id of Object.values(PANES)) $(id).hidden = id !== PANES[tab];
       if (tab === 'board') drawBoard();
       return;
     }
+    const out = $(PANES[was]);
     into.hidden = false;
     if (tab === 'board') drawBoard();
-    const dir = tab === 'board' ? 1 : -1;
-    for (const a of [...into.getAnimations(), ...out.getAnimations()]) a.cancel();
+    const dir = ORDER.indexOf(tab) > ORDER.indexOf(was) ? 1 : -1;
+    for (const id of Object.values(PANES)) { for (const a of $(id).getAnimations()) a.cancel(); if ($(id) !== into && $(id) !== out) $(id).hidden = true; }
     into.animate([{ transform: 'translate3d(' + dir * 28 + '%, 0, 0)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: Motion.ms('slow'), easing: EASE_OUT });
     const leave = out.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate3d(' + -dir * 18 + '%, 0, 0)', opacity: 0 }], { duration: Motion.ms('exit'), easing: EASE_IN });
-    leave.onfinish = () => { if (tab !== (out === chat ? 'chat' : 'board')) out.hidden = true; };
+    leave.onfinish = () => { if (PANES[tab] !== out.id) out.hidden = true; };
   }
-  $('tab-chat').addEventListener('click', () => setTab('chat'));
-  $('tab-board').addEventListener('click', () => setTab('board'));
+  for (const name of ORDER) $('tab-' + name).addEventListener('click', () => { if (tab !== name) setTab(name); });
+  const works = window.PhoneWorks.mount({ api, store, toast: text => toast(text), away: error => error instanceof Away, el, button, calm });
 
   // ---- refresh -------------------------------------------------------------------------------------------------------------
   async function refresh() {
@@ -235,7 +244,7 @@
       state = s;
       projects = list.projects || [];
       district = list.district || { items: [], cards: [] };
-      seenAt = Date.now();
+      seenAt = Date.now(); isleLoaded = true;
       for (const [k, v] of [['state', state], ['projects', projects], ['district', district], ['seenAt', seenAt]]) store.set(k, v);
       addresses(s.addresses);
     } catch (error) {
@@ -243,10 +252,12 @@
     }
     drawAsks();
     drawDecideLine();
+    drawIsle();
     drawNotify();
     if (decideOpen) drawDecide();
     drawBoardPager();
     if (tab === 'board') loadBoard();
+    if (tab === 'works' && !works.opened) works.load();
   }
 
   // ---- 聊天: the 小区总管 ----------------------------------------------------------------------------------------------------
@@ -539,7 +550,7 @@
     ask.value = '';
     grow();
     const p = tab === 'board' ? boardProject() : null;
-    if (p) setTab('chat');
+    if (tab !== 'chat') setTab('chat');
     askAssistant(text, p ? p.id : null);
   }
   function grow() {
@@ -665,6 +676,7 @@
     if (it.kind === 'patrol' && value === 'stop') return api('research-stop', { project: it.project, request: it.request });
     if (it.kind === 'ticket') return api('ticket-decide', { project: it.project, floor: it.floor, ticket: it.ticket, ...value });
     if (it.kind === 'field-verdict') return api('field-verdict', { project: it.project, request: it.request, ...(it.requests ? { requests: it.requests } : {}), go: value });
+    if (it.kind === 'paper-left') return api('paper-left', { project: it.project, request: it.request, go: value });
     if (it.kind === 'joint-plan') return api('research-joint', { project: it.project, floor: it.floor, joint: it.joint, approve: value });
     if (it.kind === 'synthesis') return api('redo-synthesis', { project: it.project, floor: it.floor });
     if (it.kind === 'reopen') throw new Error('重开这一层请在电脑上确认');
@@ -895,11 +907,11 @@
   const rubber = (d, lim) => Math.sign(d) * lim * (1 - 1 / (Math.abs(d) / lim * .55 + 1));
   const buzz = () => { try { navigator.vibrate?.(8); } catch { /* not on this phone */ } };   // Android only; iOS has none for pages
   let confirmDone = null;
-  $('veil').addEventListener('click', () => { if (!$('confirm').hidden) confirmDone?.({ ok: false }); else if (decideOpen) closeDecide(); });
+  $('veil').addEventListener('click', () => { if (!$('confirm').hidden) confirmDone?.({ ok: false }); else if (decideOpen) closeDecide(); else if (!$('isle-sheet').hidden) closeIsle(); });
   // pull a sheet down to close it: by its grab bar, or anywhere on it once it is scrolled to the top
-  for (const sheet of [$('decide'), $('confirm')]) {
+  for (const sheet of [$('decide'), $('confirm'), $('isle-sheet')]) {
     let drag = null;
-    const close = speed => { if (sheet === $('confirm')) confirmDone?.({ ok: false }, speed); else closeDecide(speed); };
+    const close = speed => { if (sheet === $('confirm')) confirmDone?.({ ok: false }, speed); else if (sheet === $('isle-sheet')) closeIsle(speed); else closeDecide(speed); };
     sheet.addEventListener('touchstart', e => {
       if (e.touches.length !== 1 || calm()) return;
       const onGrab = e.target.closest('.sheet-grab');
@@ -1011,8 +1023,104 @@
     dock.replaceChildren(card);
   }
 
+  // ---- 灵动岛（2026-12-22 用户「电脑上灵动岛有的，手机上也要有」）-------------------------------------------------------------
+  // 顶栏正中一颗墨色胶囊，和电脑那颗（renderer/isle.js）同一套：
+  //   平时    正在做的活画成一张小图加一个数（IsleFigure，和电脑同一份画法），两件并行时右边分出一颗小圆
+  //   等你    一颗陶土色小点和件数；新来一件时胶囊说出它的问题，点一下翻到那张决定卡片（就地选）
+  //   有话说  这页的短提示（toast）从这里说一句，几句一起来就排队；放不下的、有弹层盖着时仍在底部说全
+  //   点开    每个项目一行：进度环、在做什么、小图、等你几件；点一行去它的白板
+  // 白板页顶上是项目名，胶囊让位，那时的提示仍在底部说。
+  // var, not const: setTab and refresh can draw it before this line has run (they are called while the page starts)
+  var isle = $('isle'), isleSayQ = [], isleSaying = null, isleSayTimer = null, isleCardsSeen = null, isleLoaded = false;
+  const isleHere = () => tab === 'chat' && !$('app').hidden && online !== false;
+  function isleItems() { return window.IsleFigure ? IsleFigure.pick(projects) : []; }
+  function drawIsle() {
+    if (!isle || !isleSayQ) return;
+    const cards = district.cards || [];
+    // a new 等你 says its question once (not the ones there when the page opened)
+    const ids = new Set(cards.map(c => c.id));
+    // the seen set is moved on first: isleSay draws the capsule again, and must not find the same card new once more
+    const seen = isleCardsSeen;
+    if (isleLoaded) isleCardsSeen = ids;
+    if (seen) for (const c of cards) if (!seen.has(c.id)) isleSay(c.question || c.projectName, { card: c.id, wait: true });
+    const items = isleItems(), live = isle.querySelector('.isle-live'), wait = isle.querySelector('.isle-wait');
+    live.replaceChildren();
+    if (items[0]) {
+      const fig = IsleFigure.draw(items[0].live, 'small'), { n, unit } = IsleFigure.number(items[0].live) || {};
+      const num = el('span', 'isle-num', n);
+      if (unit) num.append(el('i', '', unit));
+      if (fig) live.append(fig);
+      live.append(num);
+      if (items[1]) live.append(el('span', 'isle-two'));   // a second piece of work going on
+    }
+    live.hidden = !items.length;
+    wait.hidden = !cards.length;
+    wait.querySelector('b').textContent = cards.length ? String(cards.length) : '';
+    isle.classList.toggle('saying', Boolean(isleSaying));
+    isle.classList.toggle('is-wait', Boolean(isleSaying?.wait));
+    isle.hidden = !isleHere() || !(items.length || cards.length || isleSaying);
+    const what = [items[0] && items[0].project + ' 在做', cards.length && cards.length + ' 件等你拿主意'].filter(Boolean).join('，');
+    isle.setAttribute('aria-label', isleSaying ? isleSaying.text : (what || '灵动岛') + '。点开看每个项目');
+    if (!$('isle-sheet').hidden) drawIsleSheet();
+  }
+  function isleSay(text, extra = {}) {
+    if (!text) return;
+    if (isleSayQ.length >= 6) isleSayQ.shift();
+    isleSayQ.push({ text: String(text).slice(0, 80), ...extra });
+    if (!isleSaying) isleNext();
+  }
+  function isleNext() {
+    clearTimeout(isleSayTimer);
+    isleSaying = isleSayQ.shift() || null;
+    isle.querySelector('.isle-say').textContent = isleSaying ? isleSaying.text : '';
+    drawIsle();
+    if (!isleSaying) return;
+    if (!calm()) isle.animate([{ scale: .92 }, { scale: 1 }], { duration: Motion.ms('slow'), easing: SPRING });
+    // several waiting: each says itself a little quicker
+    const ms = Math.min(9000, Math.max(2600, isleSaying.text.length * 110)) * (isleSayQ.length ? .6 : 1) * (isleSaying.wait ? 1.6 : 1);
+    isleSayTimer = setTimeout(isleNext, ms);
+  }
+  isle?.addEventListener('click', () => {
+    const said = isleSaying;
+    if (said?.card) { isleSayQ.length = 0; isleNext(); openDecide(said.card); return; }
+    if (said) { isleNext(); if (!isleItems().length && !(district.cards || []).length) return; }
+    openIsle();
+  });
+  function openIsle() { drawIsleSheet(); sheetIn($('isle-sheet')); }
+  function closeIsle(speed = 0) { sheetOut($('isle-sheet'), speed); }
+  function drawIsleSheet() {
+    const body = $('isle-body'), cards = district.cards || [], items = isleItems(), rows = [];
+    if (cards.length) {
+      const go = button('isle-go', '', () => { closeIsle(); openDecide(null); });
+      go.append(el('span', 'isle-go-dot'), el('b', '', cards.length + ' 件等你拿主意'), el('span', 'isle-go-arrow', '›'));
+      rows.push(go);
+    }
+    for (const p of projects.filter(p => !p.archived)) {
+      const total = p.total || 0, done = p.done || 0, item = items.find(i => i.project === p.name);
+      const working = (p.brief?.floors || []).flatMap(f => (f.rooms || []).filter(r => r.running).map(r => ({ f, r })));
+      const tone = p.waiting ? 'ask' : total && done >= total ? 'done' : '';
+      const row = button('isle-row' + (p.waiting ? ' k-ask' : working.length ? ' k-work' : ''), '', () => { closeIsle(); openBoardAt(p.id); });
+      const words = el('span', 'isle-row-words');
+      words.append(el('b', '', p.name), el('small', '', working[0] ? (working[0].f.name + ' · ' + (working[0].r.words || '在做')) : total ? '做完 ' + done + ' / ' + total : '还没开始'));
+      row.append(IsleFigure.ring(total ? done / total : 0, total ? String(done) : '', tone), words);
+      const fig = item ? IsleFigure.draw(item.live, 'wide') : null;
+      if (fig) { const box = el('span', 'isle-row-fig'); box.append(fig); row.append(box); }
+      if (p.waiting) row.append(el('span', 'isle-row-tail', '等你 ' + p.waiting));
+      rows.push(row);
+    }
+    if (!rows.length) rows.push(el('p', 'decide-none', '还没有项目。'));
+    body.replaceChildren(...rows);
+  }
+
+  // whether the capsule can say these words whole (its width in style.css, less its padding); a sheet's veil lies over the capsule
+  function isleFits(text) {
+    const pen = document.createElement('canvas').getContext('2d');
+    pen.font = '500 13px ' + getComputedStyle(isle).fontFamily;
+    return pen.measureText(text).width <= Math.max(120, window.innerWidth - 224) - 30;
+  }
   let toastTimer = null;
   function toast(text) {
+    if (isle && isleSayQ && isleHere() && $('veil').hidden && isleFits(text)) { isleSay(text); return; }   // 灵动岛: the page's notes are said from the capsule, as on the computer
     const n = $('toast'), foot = document.querySelector('.bottom');
     // just above whatever stands at the bottom now, so it never lies on a project's name or the last thing said
     if (foot) n.style.setProperty('--toast-b', Math.max(24, window.innerHeight - foot.getBoundingClientRect().top + 10) + 'px');
@@ -1146,7 +1254,7 @@
 
   function start(link = '') {
     show('app');
-    setTab(tab === 'board' ? 'board' : 'chat', { quiet: true });
+    setTab(PANES[tab] ? tab : 'chat', { quiet: true });
     drawChat();
     drawAsks();
     drawDecideLine();

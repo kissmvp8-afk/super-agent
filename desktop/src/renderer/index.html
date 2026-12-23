@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none'">
   <title>Super Agent</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="fonts.css">
@@ -26,9 +26,11 @@
   <link rel="stylesheet" href="room.css">
   <link rel="stylesheet" href="answer-view.css">
   <link rel="stylesheet" href="board.css">
+  <link rel="stylesheet" href="ai-face.css">
   <link rel="stylesheet" href="board-detail.css">
   <link rel="stylesheet" href="step-flow.css">
   <link rel="stylesheet" href="module-figure.css">
+  <link rel="stylesheet" href="stage-dials.css">
   <link rel="stylesheet" href="board-float.css">
   <link rel="stylesheet" href="swarm-figures.css">
   <link rel="stylesheet" href="board-section.css">
@@ -41,6 +43,8 @@
   <link rel="stylesheet" href="isle.css">
   <link rel="stylesheet" href="leaderboard.css">
   <link rel="stylesheet" href="memory-page.css">
+  <link rel="stylesheet" href="work-face.css">
+  <link rel="stylesheet" href="works-page.css">
   <link rel="stylesheet" href="classic.css">
   <link rel="stylesheet" href="controls.css">
   <link rel="stylesheet" href="control-room.css">
@@ -124,6 +128,8 @@
     <p id="projects-empty" class="muted projects-empty" hidden>还没有项目。在首页说说你的想法，聊清楚了我帮你建一个。</p>
     <span id="projects-error" class="error" role="alert"></span>
     <div class="side-foot">
+      <!-- (2026-12-22) 作品: what the projects delivered, opened and used where it stands (works-page.js) -->
+      <button id="nav-works" class="nav-item" type="button" aria-controls="works-page" title="各项目做完的东西，点开就能用"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 11h9M13 4v16M13 14h7"/></svg>作品</button>
       <!-- (2026-12-22) Memory: everything kept about what the user likes, on one page (memory-page.js) -->
       <button id="nav-memory" class="nav-item" type="button" aria-controls="memory-page" title="软件记下的你的喜好，都能忘掉"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M12 5v14M12 12h6M8 11v8M4 19h16"/></svg>Memory</button>
       <button id="settings-button" class="nav-item" type="button" title="派活和花钱、笔记和论文、专业模式（⌘,）"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>设置</button>
@@ -245,7 +251,7 @@
           </div>
         </div></section>
         <section data-fold="plan" data-name="大纲"><div class="leaf-page">
-          <header class="leaf-head"><h3>大纲</h3><span class="leaf-stamp"></span></header>
+          <header class="leaf-head"><h3>大纲</h3><span class="leaf-floor">开发层</span><span class="leaf-stamp"></span></header>
           <span id="outline-meta" class="note"></span>
           <div id="professional-offer-outline" class="habit-card" hidden></div>
           <div id="outline-empty" class="card" hidden>
@@ -264,6 +270,8 @@
             <pre id="outline-log" class="log" hidden></pre>
           </div>
           <div id="outline-approved" class="card approved" hidden></div>
+          <div id="outline-top" class="outline-body"></div>
+          <div id="outline-dials" class="stage-dials" hidden></div>   <!-- stays while the cards around it are redrawn: a drum may be in the hand -->
           <div id="outline-body" class="outline-body"></div>
           <div id="tech-box" class="card tech" hidden>
             <button id="tech-toggle" class="link">查看技术细节（给 AI 看的，一般不用看）</button>
@@ -312,6 +320,7 @@
     <section id="document-page" class="research-page" aria-label="楼层报告" hidden></section>
     <section id="research-page" class="research-page" hidden aria-label="研究层"></section>
     <section id="memory-page" class="mem" aria-label="Memory" hidden></section>
+    <section id="works-page" class="wk" aria-label="作品" hidden></section>
     <!-- 控制室 (2026-12-22, 「四个抽屉合成一间控制室」): AI 助手, 派活和花钱, 授权记录, 用手机连接 and the rest of 设置 on one page
          over the main area; it grows out of the 设置 button (control-room.js/.css). ⌘, opens it, as on a Mac. -->
     <section id="settings" class="cr" hidden aria-label="设置">
@@ -465,6 +474,21 @@
     </section>
       <label id="desk-isle-step" class="cr-line row setting-row"><span>灵动岛跟到桌面顶上<small class="muted">切到别的软件时，有活在干或有事等你才出现</small></span>
         <input id="desk-isle-on" type="checkbox" role="switch"></label>
+      <section id="pushward-step" class="cr-line" aria-label="手机灵动岛">
+        <label class="row setting-row"><span>手机灵动岛显示进度<small class="muted">用免费的 PushWard App，画和电脑灵动岛一样的小图（研究曲线、开发模块数、写作进度）；换段、等你、做完马上推，图上的数每条最多半小时推一次，每月免费 250 次</small></span>
+          <input id="pushward-on" type="checkbox" role="switch"></label>
+        <div id="pushward-key-row" class="key-row">
+          <input id="pushward-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 PushWard App 里的 Key">
+          <button id="pushward-save" class="primary small" type="button">保存</button>
+        </div>
+        <div id="pushward-actions" class="row pushward-actions" hidden>
+          <button id="pushward-test" class="link" type="button">测试连接</button>
+          <button id="pushward-demo" class="link" type="button">在手机上试一下</button>
+          <button id="pushward-change" class="link" type="button">换 Key</button>
+          <button id="pushward-remove" class="link" type="button">删掉 Key</button>
+        </div>
+        <p id="pushward-note" class="muted" aria-live="polite"></p>
+      </section>
       <label id="share-auto-step" class="cr-line row setting-row"><span>项目做完自动分享到愚公<small class="muted">去掉隐私、查过没问题的模块和经验直接交，不再问；拿不准的不交</small></span>
         <input id="share-auto-on" type="checkbox" role="switch"></label>
       <div class="cr-line row setting-row"><span>AI 用的浏览器<small class="muted">登录一次网站，AI 就能替你在网页上点、填、查</small></span>
@@ -647,8 +671,10 @@
   <script src="room-records.js"></script>
   <script src="room-fold.js"></script>
   <script src="board-detail.js"></script>
+  <script src="ai-face.js"></script>
   <script src="step-flow.js"></script>
   <script src="module-figure.js"></script>
+  <script src="stage-dials.js"></script>
   <script src="board-feed.js"></script>
   <script src="report-blocks.js"></script>
   <script src="work-steps.js"></script>
@@ -671,6 +697,8 @@
   <script src="chat-paper.js"></script>
   <script src="leaderboard.js"></script>
   <script src="memory-page.js"></script>
+  <script src="work-face.js"></script>
+  <script src="works-page.js"></script>
   <script src="servers.js"></script>
   <script src="app.js"></script>
 </body>

@@ -69,12 +69,13 @@
 .hd-num { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; font: 500 var(--fs-hero)/1 var(--font-serif); font-variant-numeric: tabular-nums; }
 .hd-num small { margin-top: 5px; font: 400 var(--fs-2xs)/1.2 var(--font-sans); color: var(--muted); }
 .helper .helper-face { opacity: 1; }
-.helper-face { position: absolute; right: -14px; bottom: -4px; width: 40px; height: 36px; display: grid; place-items: center; border-radius: var(--r-m);
-  background: color-mix(in srgb, var(--bird) 14%, var(--panel)); box-shadow: 0 0 0 3px var(--bg); }
-.helper-face .bird-pic, .helper-face .mascot.pixel { width: 32px; height: 24px; }
-.helper-dial.off .helper-face { position: static; grid-area: 1 / 1; width: 62px; height: 54px; box-shadow: none; }
-.helper-dial.off .helper-face :is(.bird-pic, .mascot.pixel) { width: 48px; height: 36px; }
-.helper:not(.ready) .helper-face :is(.bird-pic, .mascot) { filter: grayscale(.6); opacity: .75; }
+.helper-face { position: absolute; right: -12px; bottom: -8px; width: 42px; height: 42px; border-radius: 50%; box-shadow: 0 0 0 3px var(--bg); }
+.helper-dial.off .helper-face { position: static; grid-area: 1 / 1; place-self: center; width: 58px; height: 58px; box-shadow: none; }
+.helper:not(.ready) .helper-face .af { filter: grayscale(.6); opacity: .75; }
+@media (prefers-reduced-motion: no-preference) {
+  .helper-face.active .af { animation: face-turn calc(var(--motion-slow) * 2) var(--ease-out); }
+  @keyframes face-turn { to { transform: rotateY(1turn); } }
+}
 .helper .who { min-width: 0; max-width: 100%; display: grid; gap: 3px; justify-items: center; overflow-wrap: anywhere; }
 .helper .name { font-weight: 600; font-size: var(--fs-m); }
 .helper .sub { display: none; }
@@ -192,3 +193,9 @@
 /* while the page is open the left panel points at 设置, not at where you came from */
 .side-left:has(#settings-button.on) :is(#nav-home.on, .project-row.on) { background: none; }
 .side-left:has(#settings-button.on) #nav-home.on::before { opacity: 0; }
+
+/* 手机灵动岛 (pushward.js): the switch, then the key or what to do with the saved one */
+#pushward-step .key-row[hidden], #pushward-step .pushward-actions[hidden] { display: none; }
+#pushward-step .pushward-actions { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; font-size: var(--fs-s); }
+#pushward-step #pushward-note { margin: 6px 0 0; font-size: var(--fs-xs); line-height: 1.7; }
+#pushward-step #pushward-note:empty { display: none; }

@@ -1,0 +1,21 @@
+/* 各家 AI 的头像（ai-face.js）：各家自己的标志和颜色（颜色写在 ai-face.js 里，深浅界面一样），外面一圈极淡的边。查的那位是白底、彩色标志。 */
+.af:not(.tw-face) { width: 100%; height: 100%; }
+.af { display: block; overflow: visible; }
+.af-body, .af-art { stroke: none; }
+.af-rim { fill: none; stroke-width: 1; }
+.af:not(.is-check) .af-rim { stroke: rgba(0, 0, 0, .14); }
+.af.is-check .af-rim { stroke-width: 2; }
+@media (prefers-color-scheme: dark) { .af:not(.is-check) .af-rim { stroke: rgba(255, 255, 255, .3); stroke-width: 1.4; } }
+
+.has-mark { position: relative; perspective: 160px; }
+.has-mark > .af-old { position: absolute; inset: 0; }
+
+/* 正在干活：一圈金光绕着走；放射形和绳结形的标志跟着慢慢转 */
+.is-live.has-mark::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(transparent 0 55%, var(--gold) 88%, color-mix(in srgb, var(--gold) 45%, #fff) 97%, transparent);
+  mask: radial-gradient(closest-side, transparent calc(100% - 2.2px), #000 calc(100% - 1.7px)); }
+@media (prefers-reduced-motion: no-preference) {
+  .is-live.has-mark::after { animation: af-round var(--motion-tide) linear var(--af-at, 0ms) infinite; }
+  .is-live.has-mark > .af:is([data-ai="Claude"], [data-ai="Codex"]):not(.af-old) .af-art path { transform-origin: 12px 12px; animation: af-round calc(var(--motion-tide) * 10) linear infinite; }
+  @keyframes af-round { to { rotate: 1turn; } }
+}

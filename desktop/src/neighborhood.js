@@ -15,6 +15,7 @@ const intents = require('./assistant-intents');
 const { projectBlock, needsBlock } = require('./district-blocks');
 const deliveryEta = require('./renderer/delivery-eta');
 const { roomLive, forkOf } = require('./isle-live');
+const { phaseOf } = require('./live-phase');
 const RESEARCH_NEEDS = {
   roadmap: '实验路线图等你确认', choose: '等你选下一轮方案',
   paid: '这轮训练要花钱，等你单独批准', stuck: '实验遇到了问题，等你查看', collect: '等你录入这一轮的实测数据',
@@ -59,6 +60,8 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         const isRunning = researchRunning(id);
         raw.push({ id, text: v.text, research: state, running: isRunning });
         const room = researchRoom(v, state, isRunning);
+        const phase = phaseOf({ template: 'research', research: state });
+        if (phase) room.phase = phase;   // 灵动岛推到手机的那几段 (live-phase.js, pushward.js)
         // a roadmap that fixed how many rounds to compare says how far along it is
         const planned = Number(state?.roadmap?.optimization?.rounds) || 0;
         const decided = (state?.rounds || []).filter(r => r.step === 'decided' && !r.ablationId).length;
@@ -82,8 +85,9 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
             .map(r => (r.reason ? r.reason + '：' : '') + spelled(r.text, d.paper?.evidence).slice(0, 140)),
         } : d?.field?.status === 'asked' ? {
           kind: 'field-verdict',
-          words: d.field.thin ? '一篇论文都没读到，「' + ({ worth: '值得做', pivot: '换个角度', drop: '不值得做' }[d.field.verdict] || '判断') + '」只是推测，证据不足，要继续吗' : '读完 ' + (d.field.read ?? d.field.papers ?? 0) + ' 篇最新论文，' + ({ worth: (d.field.critic?.agree === false ? '点评对方向有不同意见' : '还缺独立点评'), pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' }[d.field.verdict] || '需要你决定') + '，要继续吗',
-          text: [d.field.reason, d.field.suggestion && '新角度：' + d.field.suggestion, d.field.critic?.agree === false && '点评：' + d.field.critic.note].filter(Boolean).join(' ').slice(0, 400),
+          words: d.field.thin ? '一篇论文都没读到，「' + ({ worth: '值得做', pivot: '换个角度', drop: '不值得做' }[d.field.verdict] || '判断') + '」只是推测，证据不足，要继续吗' : '读完 ' + (d.field.read ?? d.field.papers ?? 0) + ' 篇最新论文，' + ({ worth: (d.field.critic?.agree === false ? '点评对方向有不同意见' : d.field.valueGate?.pass === false ? '选题价值评估没过' : '还缺独立点评'), pivot: '建议换个角度再做', drop: '觉得这个方向不值得做' }[d.field.verdict] || '需要你决定') + '，要继续吗',
+          text: [d.field.reason, d.field.suggestion && '新角度：' + d.field.suggestion, d.field.critic?.agree === false && '点评：' + d.field.critic.note,
+            d.field.valueGate?.pass === false && '价值评估：' + d.field.valueGate.reasons.join('；')].filter(Boolean).join(' ').slice(0, 400),
           verdict: d.field.verdict,
           // for one card per floor when several surveys there ask at once (attention.js mergeFieldVerdicts)
           papers: d.field.read ?? d.field.papers ?? 0,
@@ -92,17 +96,23 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
           reason: String(d.field.reason || '').slice(0, 1200),
           suggestion: String(d.field.suggestion || '').slice(0, 1200),
           ...(d.field.critic?.agree === false && d.field.critic.note ? { criticNote: String(d.field.critic.note).slice(0, 600) } : {}),
-        } : member ? memberReportNeed(member) : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
+          ...(d.field.valueGate?.pass === false ? { valueNote: d.field.valueGate.reasons.join('；').slice(0, 800) } : {}),
+        } : member ? memberReportNeed(member) : done && d.paper?.mockLeft ? {
+          kind: 'paper-left',
+          words: '论文又审了 ' + (d.paper.mockLeft.round - 1) + ' 次，还有 ' + d.paper.mockLeft.comments.length + ' 条严重意见，再改一轮还是就这样',
+          text: d.paper.mockLeft.comments.map(c => c.comment).join('；').slice(0, 400),
+        } : d?.status === 'waiting' ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
         const summary = done ? clause(plain(lessonText(d.handoff)), 240) : '';   // links out first, then cut at a sentence end
         timing.push({ level: f.level, template: f.template, startedAt: d?.createdAt, doneAt: d?.doneAt, done, running: working, need: Boolean(need) });
         return office({ id, text: v.text.slice(0, 120), words: need?.words || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
-          need, running: working, done, summary }, v, d);
+          need, running: working, done, summary, ...((ph => (ph ? { phase: ph } : {}))(phaseOf({ template: f.template, document: d }))) }, v, d);
       }
       lastActivity = Math.max(lastActivity, v.at || 0);
       raw.push({ id, text: v.text, view: v, running: running(id) });
       timing.push({ level: f.level, template: f.template || 'build', startedAt: v.startedAt, doneAt: v.finishedAt, done: v.stage === 'applied' || v.stage === 'finished' || v.stage === 'merge',
         running: running(id), need: Boolean(v.need), progress: v.total ? v.done / v.total : null });
-      return office({ id, text: v.text.slice(0, 120), words: v.words, need: v.need, running: running(id), done: v.stage === 'applied' }, v);
+      return office({ id, text: v.text.slice(0, 120), words: v.words, need: v.need, running: running(id), done: v.stage === 'applied',
+        ...((ph => (ph ? { phase: ph } : {}))(phaseOf({ template: f.template, view: v }))) }, v);
     });
     const state = f.state === 'done' || (rooms.length && rooms.every(r => r.done)) ? 'done' : f.state;
     rooms.forEach((r, i) => { if (raw[i]) Object.assign(raw[i], { need: r.need, done: r.done }); });

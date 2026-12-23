@@ -274,7 +274,7 @@
       b.title = [n.node.label, n.node.who, n.node.detail].filter(Boolean).join(' · ');
       return;
     }
-    const x = n.step, badge = () => { const r = el('span', 'wb-node-run'); if (x.run && F) r.append(F.runBadge(x.run, { small: true })); if (x.check && F) r.append(F.runBadge(x.check, { small: true, role: '查' })); if (!x.run && x.who) r.append(el('span', 'tw-aside', x.who)); return r.childElementCount ? r : null; };
+    const x = n.step, badge = () => { const r = el('span', 'wb-node-run'); if (F) r.append(...F.stepBadges(x, 'tower|' + (n.floor?.id || '') + '|' + (x.part || x.name), { small: true })); if (!x.run && x.who) r.append(el('span', 'tw-aside', x.who)); return r.childElementCount ? r : null; };
     const split = () => { if (!n.treeKids) return null; const r = el('span', 'wb-twig-row'); r.append(kit.fold(n.foldKey, n.treeOpen, n.treeKids.length)); if (!n.treeOpen) r.append(kit.beads(n.treeKids, n.foldKey)); return r; };
     if (n.room === 'lane') {
       const who = kit.member;

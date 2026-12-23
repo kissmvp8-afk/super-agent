@@ -15,12 +15,14 @@
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="chat-surface.css">
   <link rel="stylesheet" href="talk-break.css">
+  <link rel="stylesheet" href="ai-face.css">
   <link rel="stylesheet" href="board-detail.css">
   <link rel="stylesheet" href="step-flow.css">
   <link rel="stylesheet" href="report-blocks.css">
   <link rel="stylesheet" href="work-steps.css">
   <link rel="stylesheet" href="share-card.css">
   <link rel="stylesheet" href="answer-view.css">
+  <link rel="stylesheet" href="work-face.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -38,6 +40,13 @@
     <header class="bar">
       <button id="new-chat" class="glass circ" type="button" aria-label="新的对话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h11M4 17h7"/></svg></button>
       <div class="link glass circ orb-btn" id="link" role="status"><i class="orb" aria-hidden="true"></i><span class="sr">正在连接电脑…</span></div>
+      <!-- 灵动岛（2026-12-22 用户「电脑上灵动岛有的，手机上也要有」）：和电脑顶栏那颗一样，平时画正在做的活的小图和一个数，
+           有事等你时一颗陶土色小点和件数，提示从这里说一句；点开是每个项目一行，新来的「等你」点一下直接翻到那张卡 -->
+      <button id="isle" class="isle" type="button" hidden>
+        <span class="isle-live"></span>
+        <span class="isle-wait" hidden><i aria-hidden="true"></i><b></b></span>
+        <span class="isle-say" aria-live="polite"></span>
+      </button>
       <!-- 白板页：项目名和一排点就在顶栏里，不另占一行；左右滑或点一颗点换项目 -->
       <div class="pager" id="pager">
         <button id="board-prev" class="sr" type="button">上一个项目</button>
@@ -75,6 +84,13 @@
       </div>
     </section>
 
+    <!-- 作品（2026-12-22 用户选「手机也有，能打开用」）：做完的东西一张卡一件，点开就能用（works.js） -->
+    <section id="works-view" class="pane works-pane" aria-label="作品" hidden>
+      <h1>作品</h1>
+      <div id="works-list" class="works-list"></div>
+      <p id="works-none" class="works-none" hidden>做完、放进项目的东西会摆到这里</p>
+    </section>
+
     <!-- 2026-12-22 用户选「底部并成一行」：左边一颗圆钮去另一页（在聊天时画白板，在白板时画聊天），右边输入框；写字时圆钮让位 -->
     <div class="bottom">
       <div class="foot">
@@ -82,6 +98,7 @@
           <button id="tab-chat" class="flip-btn" type="button" aria-label="去聊天" aria-controls="chat-view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4c4.7 0 8 2.9 8 6.6s-3.3 6.6-8 6.6c-.9 0-1.8-.1-2.6-.3L5 19l1-3.4C4.8 14.4 4 12.6 4 10.6 4 6.9 7.3 4 12 4z"/></svg></button>
           <button id="tab-board" class="flip-btn" type="button" aria-label="去白板" aria-controls="board-view"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.4"/><circle cx="12" cy="12" r="8"/><path d="M12 4v5.6M12 14.4V20M4 12h5.6M14.4 12H20"/></svg></button>
         </nav>
+        <button id="tab-works" class="works-btn glass" type="button" aria-label="作品" aria-controls="works-view" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 11h9M13 4v16M13 14h7"/></svg></button>
         <form id="composer" class="composer" autocomplete="off">
           <div class="box">
             <textarea id="ask" rows="1" maxlength="4000" placeholder="问进度，或说想改哪里" aria-label="跟小区总管说"></textarea>
@@ -92,12 +109,31 @@
     </div>
   </div>
 
+  <!-- 点开的一件作品：整屏，里面是它自己的页面 -->
+  <section id="work-view" class="work-view" aria-labelledby="work-title" hidden>
+    <header class="work-bar">
+      <button id="work-back" class="glass circ" type="button" aria-label="返回作品"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
+      <h2 id="work-title"></h2>
+      <button id="work-share" class="glass circ" type="button" aria-label="发给别人" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6"/></svg></button>
+    </header>
+    <div id="work-screen" class="work-screen"></div>
+    <form id="work-form" class="composer work-form" autocomplete="off"><div class="box">
+      <textarea id="work-say" rows="1" maxlength="2000" placeholder="想改哪里，直接说一句" aria-label="想改哪里"></textarea>
+      <button id="work-send" class="send" type="submit" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
+    </div></form>
+  </section>
+
   <!-- 等你拿主意：一张张决定卡片（选项、每项后果、推荐和理由），从底下升上来 -->
   <div id="veil" class="veil" hidden></div>
   <section id="decide" class="sheet decide-sheet" role="dialog" aria-modal="true" aria-labelledby="decide-title" hidden>
     <div class="sheet-grab" aria-hidden="true"><i></i></div>
     <h2 id="decide-title">等你拿主意</h2>
     <div id="decide-body" class="decide-body"></div>
+  </section>
+  <section id="isle-sheet" class="sheet isle-sheet" role="dialog" aria-modal="true" aria-labelledby="isle-title" hidden>
+    <div class="sheet-grab" aria-hidden="true"><i></i></div>
+    <h2 id="isle-title">各个项目</h2>
+    <div id="isle-body" class="isle-body"></div>
   </section>
   <section id="confirm" class="sheet confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
     <div class="sheet-grab" aria-hidden="true"><i></i></div>
@@ -120,9 +156,13 @@
   <script src="answer-parts.js"></script>
   <script src="answer-blocks.js"></script>
   <script src="answer-view.js"></script>
+  <script src="ai-face.js"></script>
   <script src="step-flow.js"></script>
   <script src="board-detail.js"></script>
+  <script src="isle-figure.js"></script>
   <script src="tree.js"></script>
+  <script src="work-face.js"></script>
+  <script src="works.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

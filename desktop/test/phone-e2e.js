@@ -17,6 +17,7 @@ const { districtReport } = require('../src/attention');
 const { PhoneLink, projectId, requestView } = require('../src/phone');
 
 const doing = require('../src/doing');
+const { folderSite, documentSite } = require('../src/works-site');
 const parts = require('../src/renderer/answer-parts');
 const ANSWER = ['来得及，今晚 **11 点** 前能跑完。', ':::bars 每轮用时 unit=分钟 best=low', '方案甲 | 12 | 只用一张卡', '方案乙 | 20', ':::',
   ':::curve 刹车距离 unit=米 goal=0.5', '前馈 | 0.82 0.61 0.54', ':::', ':::sketch 一个会动的圆 h=120', '<svg viewBox="0 0 300 100"><circle id="c" cx="50" cy="50" r="30" fill="var(--accent)"/></svg>',
@@ -24,7 +25,7 @@ const ANSWER = ['来得及，今晚 **11 点** 前能跑完。', ':::bars 每轮
 const guideApp = text => (/按钮|颜色|保存/.test(text) ? { reply: '这是记账小工具的事。', choices: [{ project: projectId(LEDGER), name: '记账小工具' }] } : null);
 
 const LEDGER = '/tmp/ledger', TOMATO = '/tmp/tomato';
-function fakeApp() {
+function fakeApp(root) {
   const log = [];
   const ledger = [
     { id: 'r1', text: '做一个记账小工具，能记每天花了多少钱', outline: { versions: 1, approved: true }, work: { done: 1, total: 3 },
@@ -55,8 +56,28 @@ function fakeApp() {
     { folder: TOMATO, name: '番茄钟', current: false, items: tomato, brief: briefFor(TOMATO, tomato) }];
   const state = { project: { name: '记账小工具', folder: LEDGER }, budget: { spent: 18.6, limit: 100, reached: false, pending: [] }, working: [{ request: 'r1' }, { request: 'q1' }] };
   const asks = [];
+  // 作品: two real little pages, served through the phone link like the computer's own
+  const fixtures = path.join(__dirname, 'fixtures', 'works'), HOUR = 3600e3, pages = path.join(root, 'works');
+  for (const [from, to] of [['ledger.html', 'ledger/index.html'], ['ledger.css', 'ledger/style.css'], ['ledger.js', 'ledger/app.js'], ['timer.html', 'timer/index.html']]) {
+    fs.mkdirSync(path.dirname(path.join(pages, to)), { recursive: true });
+    fs.copyFileSync(path.join(fixtures, from), path.join(pages, to));
+  }
+  const face = (back, words, ink) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="${back}"/><text x="60" y="180" font-size="72" font-weight="700" fill="${ink}">${words}</text></svg>`);
+  const madeOf = (id, title, kind, hours, more) => ({ id, title, kind, project: title, at: Date.now() - hours * HOUR, fresh: false, shared: null, ...more });
+  const works = [
+    { item: madeOf('a'.repeat(16), '记账小程序', 'web', 2, { fresh: true }), site: folderSite(path.join(pages, 'ledger'), 'index.html'), shot: face('#fbfaf6', '¥2,846', '#22302a') },
+    { item: madeOf('b'.repeat(16), '速度前馈让刹车更短', 'doc', 26, { look: 'paper', text: '双轮平衡机器人在急停时既要保持平衡又要尽快停下。'.repeat(6) }), site: documentSite('<!doctype html><html><head><title>t</title></head><body><h1>摘要</h1></body></html>', {}) },
+    { item: madeOf('c'.repeat(16), '番茄钟', 'web', 70), site: folderSite(path.join(pages, 'timer'), 'index.html'), shot: face('#c94f3a', '17:04', '#fff') },
+    { item: madeOf('d'.repeat(16), '刹车距离', 'chart', 90, { look: 'curve', metric: '刹车距离', goal: .6, points: [{ value: .82 }, { value: .66 }, { value: .61 }, { value: .54, best: true }] }), site: documentSite('<h1>x</h1>', {}) },
+  ];
+  const workOf = id => works.find(w => w.item.id === id);
   const app = {
     log,
+    works: async () => works.map(w => w.item),
+    workShot: async id => workOf(id)?.shot || null,
+    workSite: async id => ({ state: 'ready', site: workOf(id).site }),
+    workSay: async (id, text) => { log.push(['work-say', workOf(id).item.title, text]); return { created: { id: 'r9' }, reply: '' }; },
+    decisions: () => ledger[0].decisions,
     // each colour scheme starts from the same computer
     reset: () => { ledger.length = 2; Object.assign(ledger[0].decisions[0], { status: 'going' }); delete ledger[0].decisions[0].chosen; log.length = 0; },
     asks: () => asks,
@@ -100,10 +121,12 @@ function fakeApp() {
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-phone-e2e-'));
   const shots = process.env.SHOTS || null;
-  const app = fakeApp();
+  const app = fakeApp(dir);
   const link = new PhoneLink({ dataDir: dir, actions: app, interfaces: { lo: [{ family: 'IPv4', internal: false, address: '127.0.0.1' }] } });
   await link.start(0, '127.0.0.1');
-  const browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
+  // a sandboxed frame in a process of its own is drawn a third of its size under a phone's pixel ratio, and takes no taps: only this
+  // stand-in for a phone does that, so here frames share the page's process (the sandbox itself is the same)
+  const browser = await chromium.launch({ args: ['--disable-features=IsolateSandboxedIframes'], ...(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {}) });
   try {
     await require('./district-street')(browser);   // the computer's street drawing (the phone no longer has one)
     for (const scheme of shots ? ['light', 'dark'] : ['light']) {
@@ -125,6 +148,50 @@ async function main() {
       await page.locator('#chat-empty:not([hidden])').waitFor();
       await page.locator('#decide-seal:not([hidden])[aria-label="有 1 件事等你拿主意"]').waitFor();   // a seal in the bar (2026-12-18)
       await snap('0-start');
+
+      // 灵动岛 (2026-12-22 用户「电脑上灵动岛有的，手机上也要有」): the capsule in the bar. A new 等你 says its question and a tap opens
+      // that very card; then it draws the work going on (one cell a module, the number beside it, a second dot for the other project)
+      // and how many wait; a tap opens one row per project
+      await page.locator('#isle:not([hidden])').waitFor();
+      assert.equal(await page.locator('#isle.saying').count(), 0, 'what waited before the page opened is counted, not said as new');
+      const cards = app.decisions();
+      await page.evaluate(() => { const n = document.querySelector('.isle-say'); window.said = []; new MutationObserver(() => window.said.push(n.textContent)).observe(n, { childList: true }); });
+      cards.push({ ...cards[0], number: 2, question: '要不要加登录？' });
+      link.notify('requests', 'r1');
+      await page.locator('#isle.saying.is-wait').waitFor();
+      await page.locator('#isle:not(.saying)').waitFor();
+      await page.waitForTimeout(300);
+      assert.deepEqual((await page.evaluate(() => window.said)).filter(Boolean), ['要不要加登录？'], 'a new one is said once');
+      cards.push({ ...cards[0], number: 3, question: '深色还是浅色？' });
+      link.notify('requests', 'r1');
+      await page.locator('#isle.saying.is-wait').waitFor();
+      await page.click('#isle');
+      await page.locator('#decide:not([hidden]) .dcard.is-focus').waitFor();
+      await page.click('#veil');
+      await page.locator('#decide').waitFor({ state: 'hidden' });
+      cards.length = 1;
+      // words too long for the capsule are said whole at the bottom
+      const appState = app.appState, long = '电脑上还没有选项目文件夹，请先在电脑上选一个，再回来继续';
+      app.appState = async () => { throw new Error(long); };
+      link.notify('requests', 'r1');
+      await page.locator('#toast.show', { hasText: long }).waitFor();
+      assert.equal(await page.locator('#isle.saying').count(), 0);
+      app.appState = appState;
+      errors.length = 0;   // the refused read above is meant
+      link.notify('requests', 'r1');
+      await page.waitForFunction(() => document.querySelector('#isle .isle-wait b').textContent === '1');
+      await page.locator('#isle:not(.saying) .isle-live svg.k-cells').waitFor();
+      assert.equal(await page.locator('#isle .isle-num').textContent(), '1/ 3');
+      assert.equal(await page.locator('#isle .isle-two').count(), 1, 'two pieces of work: a second dot');
+      assert.equal(await page.locator('#isle .isle-wait b').textContent(), '1');
+      await page.click('#isle');
+      await page.locator('#isle-sheet:not([hidden])').waitFor();
+      assert.deepEqual(await page.locator('#isle-body .isle-row b').allTextContents(), ['记账小工具', '番茄钟']);
+      assert.equal(await page.locator('#isle-body .isle-go').count(), 1);
+      await snap('0b-isle');
+      await page.click('#veil');
+      await page.locator('#isle-sheet').waitFor({ state: 'hidden' });
+      await snap('0a-isle-bar');
 
       // 所有项目进度: pictures whose numbers are the computer's (the same districtReport as the 小区总管 on the computer)
       await page.click('.starters button[data-say="所有项目进度怎么样了？"]');
@@ -280,6 +347,28 @@ async function main() {
       await page.fill('#ask', '换个颜色');
       await page.locator('.flip').waitFor({ state: 'hidden' });
       await page.fill('#ask', '');
+      // 作品 (2026-12-22 用户选「手机也有，能打开用」): one card a work; a tap opens it, it is used here, and it keeps what it was told
+      await page.click('#tab-works');
+      await page.locator('#works-view:not([hidden]) .wcard').nth(3).waitFor();
+      await page.locator('.wcard img.in').nth(1).waitFor();
+      await snap('6-works');
+      const work = page.frameLocator('#work-screen iframe');
+      await page.locator('.wcard').first().click();
+      await work.locator('#add').tap();
+      await work.locator('li').nth(4).waitFor();
+      assert.equal(await work.locator('body').evaluate(() => window.origin), 'null', 'a work has no identity of this page');
+      await snap('7-work');
+      await page.fill('#work-say', '把绿色换成蓝灰');
+      await page.click('#work-send');
+      await page.waitForFunction(() => !document.querySelector('#work-say').value);
+      assert.deepEqual(app.log.filter(l => l[0] === 'work-say'), [['work-say', '记账小程序', '把绿色换成蓝灰']]);
+      await page.click('#work-back');
+      await page.locator('#work-view').waitFor({ state: 'hidden' });
+      await page.locator('.wcard').first().click();
+      await work.locator('li').nth(4).waitFor();
+      await page.click('#work-back');
+      await page.locator('#work-view').waitFor({ state: 'hidden' });
+      await page.click('#tab-board');   // the round button goes back to the page 作品 was opened from
       await page.click('#tab-chat');
       await page.locator('#chat-view:not([hidden])').waitFor();
       assert.deepEqual(errors, []);

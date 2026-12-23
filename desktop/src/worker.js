@@ -8,6 +8,7 @@
 //   merge   a finished module goes into the main work copy (a conflict goes back to its writer, through the ledger).
 //   final   everything is merged: the project's tests run on the whole product, then an AI that took no part looks at it as a picky
 //           expert would (成品检查, at most two rounds: the ledger); what it finds goes back to the modules it names.
+//   extend  a module the outline forgot (outline-gaps.js): the app adds it with a fitting model, or asks the user first.
 // Modules run side by side: the ledger hands out a step for every module that can begin (its prerequisites are done and merged), and
 // the worker keeps asking while steps run. Several requests can be worked on at once, each with its own loop and work copy.
 // A provider the app holds back (its quota is low: main.js) runs one step at a time across all requests: while it has a step running,
@@ -36,17 +37,18 @@ class Worker {
   // native question when the approval ran out, which starts a new approval itself (true) or not (false); held(): the providers held back
   // now (a Set or array of ids); helpers(): [{provider, model}] the AIs that may take over a module the checks keep failing (出错先自救).
   constructor({ call, run, workRoot, secretOf, reuse = async () => [], onEvent = () => {}, askAgain = async () => false,
-    held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, pickJob = null, extraRunningProviders = null,
+    held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, named = null, pickJob = null, extraRunningProviders = null,
     preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null, lessonsFor = null,
-    maxParallelFor = null, swarmFor = null, floorManager = null, finalCheck = false, onModuleVerified = null, onOutOfScope = null, onOutside = () => {}, serverHolds = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
+    maxParallelFor = null, swarmFor = null, floorManager = null, finalCheck = false, onModuleVerified = null, onOutOfScope = null, onNewModule = null, onOutside = () => {}, serverHolds = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
-      call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort, pickJob, extraRunningProviders,
+      call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort, named, pickJob, extraRunningProviders,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
-      gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, finalCheck, onModuleVerified, onOutOfScope, onOutside, serverHolds, workspaceOptions, retryDelayMs,
+      gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, finalCheck, onModuleVerified, onOutOfScope, onNewModule, onOutside, serverHolds, workspaceOptions, retryDelayMs,
     });
     this.outsideRuns = new Map();   // request -> the project's changes being taken into its resting work copy
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
+    this.asking = new Map();   // request -> the proposed modules (numbers) the user is being asked about; the other modules go on
     this.wakers = new Set();    // loops waiting for any step anywhere to finish
     this.recoveries = new SingleFlight();
     this.gateFingerprints = new Map();   // "request:module" -> { fp, count } for Auto-fix loop dedupe (#21)
@@ -191,7 +193,8 @@ class Worker {
       const skip = [...held].filter(provider => running.has(provider));
       const helpers = this.helpers() || [];
       const step = await this.call('work.next', {folder, request, skip, helpers,
-        ...(this.helperOrders ? {helper_orders:this.helperOrders(helpers)} : {}), ...(this.finalCheck ? {final:true} : {})});
+        ...(this.helperOrders ? {helper_orders:this.helperOrders(helpers)} : {}), ...(this.finalCheck ? {final:true} : {}),
+        ...(this.onNewModule ? {extend:true, asking:[...(this.asking.get(request) || [])]} : {})});
       if (step.action === 'write' || step.action === 'review') {
         active.steps.set(step.step, {name:step.name, module:step.module, provider:step.provider, model:step.model ?? null, level:step.level ?? null, kind:step.action});
       } else if (step.action === 'final') {   // reserved here, so another request sees this provider as busy
@@ -225,6 +228,10 @@ class Worker {
           await this.merge(ws, active, step);
           continue;
         }
+        if (step.action === 'extend') {
+          await this.extend(active, step);
+          continue;
+        }
         if (step.action === 'final') {
           await this.lookAtWhole(ws, active, step);
           continue;
@@ -240,7 +247,13 @@ class Worker {
         }
         // nothing new can begin now
         if (running.size) {
-          await Promise.race(running.values());
+          // an answer about a proposed module can let something begin before a running step ends
+          await Promise.race([...running.values(), ...(this.asking.get(request)?.size ? [this.idle()] : [])]);
+          continue;
+        }
+        if (step.action === 'asking') {   // only the user's answer about a proposed module is left to wait for
+          if (active.stopping) return;
+          await this.idle();
           continue;
         }
         if (step.action === 'busy') {   // only held-back providers that are busy in another request
@@ -318,6 +331,36 @@ class Worker {
     return result;
   }
 
+  // A module the outline forgot. onNewModule says {accept, dispatch, difficulty, kind | reason, told()} at once, or {ask()} when the user
+  // decides: that answer may take hours, so the loop goes on without it. No answer (the window closed): asked again at the next start.
+  async extend(active, step) {
+    const { request, folder } = active;
+    const settle = async said => {
+      await this.call('work.extend', { folder, request, number: step.number, accept: said.accept,
+        ...(said.accept ? { dispatch: said.dispatch, difficulty: said.difficulty, score_kind: said.kind } : { reason: said.reason }) });
+      this.onEvent('changed', { request, running: this.actives.has(request) });
+      this.refreshBoards(request).catch(() => {});
+      await said.told?.();
+    };
+    const failed = async error => {   // it could not be arranged: whoever waits for it goes on without it
+      this.onEvent('error', { request, message: error.message || String(error) });
+      await this.call('work.extend', { folder, request, number: step.number, accept: false, reason: '软件没能把它安排进来' }).catch(() => {});
+    };
+    let said;
+    try {
+      said = await this.onNewModule({ request, folder, proposal: step });
+      if (!said.ask) { await settle(said); return; }
+    } catch (error) { await failed(error); return; }
+    if (!this.asking.has(request)) this.asking.set(request, new Set());
+    const open = this.asking.get(request);
+    open.add(step.number);
+    Promise.resolve().then(said.ask).then(async answer => {
+      if (!answer) return;
+      try { await settle(answer); } catch (error) { await failed(error); }
+      open.delete(step.number);
+    }).catch(error => this.onEvent('error', { request, message: error.message || String(error) })).finally(() => this.wake());
+  }
+
   async merge(ws, active, step) {
     const { request, folder } = active;
     const result = await ws.integrate(step.module, '并入模块 ' + (step.module + 1) + '：' + step.name);
@@ -331,10 +374,10 @@ class Worker {
   // wrong here is reported as "could not be checked" and never holds up the delivery; a stop counts for nothing.
   async lookAtWhole(ws, active, step) {
     const { request, folder } = active;
-    let snapshot = null, answer = null, message = null, gate = null, model = step.model ?? null;
+    let snapshot = null, answer = null, message = null, gate = null, provider = step.provider, model = step.model ?? null;
     const options = {
       folder, purpose: path.basename(folder) + ' · 成品检查', mode: 'review', model, secret: this.secretOf(step.provider),
-      signal: active.controller.signal, approvalSignal: active.approvals.signal, request, stage: 'check', part: 'final',
+      signal: active.controller.signal, approvalSignal: active.approvals.signal, request, stage: 'final',   // /model 看成品, the outline's fourth drum (request-tuning.js)
       onProgress: text => this.onEvent('progress', { request, module: null, kind: 'final', text: String(text).slice(-4000) }),
     };
     const effort = typeof this.workEffort === 'function' ? this.workEffort(step.provider, model, 'review', 'hard') : null;
@@ -356,7 +399,8 @@ class Worker {
       else if (gate?.summary) prompt += '\n\n软件刚在整个成品上跑过自动检查，都通过了，不用重复跑：\n' + String(gate.summary).slice(0, 4000);
       options.cwd = snapshot;
       const result = await this.run(step.provider, prompt, options);
-      if (result?.model) model = result.model;
+      if (result?.actualProvider) provider = result.actualProvider;   // the AI the person chose for this look, not the one planned
+      if (result?.actualModel || result?.model) model = result.actualModel || result.model;
       answer = result.tail;
     } catch (error) {
       if (error?.aborted || active.controller.signal.aborted) return;   // stopped: the next start looks again
@@ -366,9 +410,9 @@ class Worker {
       delete active.final;
       this.wake();
     }
-    await this.call('work.final', { folder, request, version: step.version, provider: step.provider, ...(model ? { model } : {}),
+    await this.call('work.final', { folder, request, version: step.version, provider, ...(model ? { model } : {}),
       ...(options.effort ? { effort: options.effort } : {}), ...(answer !== null ? { output: answer } : { message }),
-      ...(gate && !gate.ok ? { gate_problems: gate.problems } : {}) });
+      ...(gate && !gate.ok ? { gate_problems: gate.problems } : {}), ...(this.onNewModule ? { extend: true } : {}) });
     this.onEvent('changed', { request, running: true, stopping: active.stopping });
   }
 
@@ -389,7 +433,7 @@ class Worker {
         ...(actualModel ? { model: actualModel } : {}),
         ...(actualEffort ? { effort: actualEffort } : {}),
       };
-      const done = await this.call('work.finish', { folder, request, step: step.step, outcome, executed, ...actual, ...extra, ...(mail ? { output: mail.clean } : {}) });
+      const done = await this.call('work.finish', { folder, request, step: step.step, outcome, executed, ...(this.onNewModule ? { extend: true } : {}), ...actual, ...extra, ...(mail ? { output: mail.clean } : {}) });
       if (mail?.messages.length && ['ok', 'changes'].includes(done?.outcome)) {
         await manager.deliver(folder, request, mail.messages).catch(e => this.onEvent('error', { request, message: e.message }));
       }
@@ -398,10 +442,11 @@ class Worker {
     try {
       const fixedDispatch = Boolean(step.role || step.fixed_dispatch || step.fixedDispatch || step.pinned);
       const canPick = typeof this.pickJob === 'function' && (step.action === 'write' || step.action === 'review') && !fixedDispatch;
+      const named = !step.role && typeof this.named === 'function' ? this.named({ request, module: step.module, action: step.action }) : null;
       const actualWriter = step.last_writer || active.moduleWriters?.get(step.module) || step.writer || step.author || step.write_provider;
       const baseExclude = [...new Set((step.action === 'review'
         ? [actualWriter]
-        : [step.review_provider, step.reviewer].filter(p => p && p !== step.provider)
+        : [step.review_provider, step.reviewer].filter(p => p && p !== step.provider && p !== named?.provider)
       ).filter(Boolean))];
 
       const options = {
@@ -410,7 +455,8 @@ class Worker {
         mode: step.action, model: step.model, secret: this.secretOf(runProvider), signal: active.controller.signal, approvalSignal: active.approvals.signal,
         request, stage: step.action === 'write' ? 'code' : 'check',   // /model /effort on this request (main.js tunedRun)
         ...(baseExclude.length ? { excludeProviders: baseExclude } : {}),
-        part: 'module:' + step.module + (step.action === 'write' ? '' : ':check'),   // 「/model 模块2 opus」: this module only (request-tuning.js)
+        // 「/model 模块2 opus」, the outline's drums: this module's own writer or checker (request-tuning.js), not the extra jobs on it
+        ...(step.role ? {} : { part: 'module:' + step.module + (step.action === 'write' ? '' : ':check') }),
         onExecuted: () => { executed=true; },
         onStart: () => { const cur = active.steps.get(step.step); if (cur) cur.lastActivity = Date.now(); },
         onServerState: state => {   // put down until a server is done or the person answers: shown on the step
@@ -447,6 +493,14 @@ class Worker {
           if (picked.reason) reason = picked.reason;
           if (picked.spreadFrom) spread = true;
         }
+      }
+
+      if (named && !baseExclude.includes(named.provider)) {   // what the person chose for this module wins over the plan and the router
+        if (named.provider !== runProvider) { runProvider = named.provider; options.secret = this.secretOf(runProvider); }
+        options.model = named.model;
+        delete options.effort;
+        spread = false;
+        reason = '你指定的';
       }
 
       if (step.action === 'review' && !fixedDispatch && baseExclude.includes(runProvider)) {

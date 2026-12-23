@@ -43,7 +43,7 @@
   function show(root, items) {
     const box = root?.querySelector('.isle-live'), more = root?.querySelector('.isle-more');
     if (!box) return;
-    const sig = JSON.stringify(items.slice(0, 2).map(i => [i.id, i.live])) + items.length;
+    const sig = JSON.stringify(items.slice(0, 2).map(i => [i.id, i.live, i.need])) + items.length;
     if (box.dataset.sig === sig) return;
     const same = box.dataset.id === (items[0]?.id || '');
     box.dataset.sig = sig;
@@ -56,12 +56,12 @@
         box.classList.toggle('same', same);   // the same work with a new number: the line does not draw itself again
         const what = [items[0].project, items[0].floorName, items[0].live.label].filter(Boolean).join(' · ');
         box.title = what;
-        box.setAttribute('aria-label', '正在做：' + what);
+        box.setAttribute('aria-label', (items[0].need ? '等你拿主意：' : '正在做：') + what);
       }
       if (more) {
         more.hidden = items.length < 2;
         if (items.length > 1) {
-          more.title = items.length === 2 ? [items[1].project, items[1].floorName].join(' · ') : '还有 ' + (items.length - 1) + ' 件在做';
+          more.title = items.length === 2 ? [items[1].project, items[1].floorName].join(' · ') : '还有 ' + (items.length - 1) + (items.some(i => i.need) ? ' 件' : ' 件在做');
           more.setAttribute('aria-label', more.title);
           more.replaceChildren(items.length > 2 ? el('span', '', '+' + (items.length - 1)) : F().ring(share(items[1].live), ''));
         }

@@ -77,7 +77,7 @@ function factKey(info, text) {
   if (!info || typeof info !== 'object') return 'text:' + text;
   if (info.type === 'measurement') {
     if (info.joint) return ['joint', info.joint, info.room ?? '', info.round ?? '', info.key ?? ''].join(':');
-    if (info.scope && String(info.scope).endsWith('消融')) return ['ablation', info.request ?? '', info.scope, info.key ?? ''].join(':');
+    if (info.scope && /(?:消融|^B\d+ 对比)$/.test(String(info.scope))) return ['ablation', info.request ?? '', info.scope, info.key ?? ''].join(':');
     // Several schemes of one round share request, round, metric and scope; only the scheme's name tells them apart (12th CartPole
     // run: without it every rebuild handed the round's 2nd and 3rd schemes new F numbers, and a re-check showed one scheme's number
     // under another's sentence).
@@ -162,7 +162,7 @@ function evidence(floors, folder, id, research, options = {}) {
       }
       if (state.protocol) registers.push({...protocol.manifest(state.protocol,state.rounds.flatMap(r=>(r.observations||[]).map(a=>({...a,round:r.n})))),request:req});
       if (state.status !== 'done') continue;
-      if (state.ablation) plans.push({ req, state, plan: state.ablation });
+      if (require('./research-ablation').resultKey(state.ablation)) plans.push({ req, state, plan: state.ablation });
       const thresholds = state.roadmap?.thresholds || [];
       const rounds = state.rounds.filter(r=>!r.sharedResult && !r.ablationId)
         .filter((r) => r.step === 'decided' && r.data?.controls?.ok !== false && r.critique?.verdict !== 'changes' && r.verdict && !r.expertProblems?.length && r.data?.metrics)
@@ -277,12 +277,13 @@ function evidence(floors, folder, id, research, options = {}) {
   }
   for (const [prefix, rest, info] of jointFacts) addFact(prefix + rest, info, many ? null : rest.trimStart());
   for (const { req, state, plan } of plans) {
-    const { measuredSeeds, summaryTable } = require('./research-ablation');
+    const { measuredSeeds, summaryTable, planTitle, published, rowName, rowScope, resultKey } = require('./research-ablation');
     const variants = plan.variants.map(v => {
       const r = state.rounds.find(round => round.n === v.round);
       const samples = measuredSeeds(r, plan.primaryKey);
       const locked = v.role === 'full' ? r?.change?.commit === plan.baseCommit :
         r?.ablationId === v.id && r.baseCommit === plan.baseCommit && r.evaluatorDigest === plan.evaluatorDigest;
+      if (v.status === 'skipped') return v;
       if (v.status !== 'done' || !locked || !plan.seeds.every(s => samples.has(s))) return { ...v, status: 'pending' };
       return { ...v, seedValues: plan.seeds.map(s => samples.get(s)) };
     });
@@ -293,13 +294,14 @@ function evidence(floors, folder, id, research, options = {}) {
         ['pValue', 'Welch p'], ['pHolm', 'Holm p'], ['pFdr', 'FDR q']]) {
         if (row[key] == null) continue;
         const value = Array.isArray(row[key]) ? row[key].map(n => Number(n.toPrecision(6))).join(' ～ ') : String(Number(row[key].toPrecision(6)));
-        const id = addFact(row.variant + ' 的 ' + plan.primaryKey + ' ' + label + '为 ' + value,
-          { type: 'measurement', request: req, round: variants.find(v => v.id === row.id).round, key, value, scope: row.id + ' 消融', origin: 'machine' }, null, value);
+        const id = addFact(rowName(row) + ' 的 ' + plan.primaryKey + ' ' + label + '为 ' + value,
+          { type: 'measurement', request: req, round: variants.find(v => v.id === row.id).round, key, value, scope: rowScope(row), origin: 'machine' }, null, value);
         cells[key] = id;
       }
-      return { id: row.id, variant: row.variant, cells };
+      return { id: row.id, variant: row.variant, ...(row.external ? { external: true, link: row.link } : {}), cells };
     });
-    ablations.push({ request: req, primaryKey: plan.primaryKey, rows, missing: table.missing });
+    ablations.push({ request: req, primaryKey: plan.primaryKey, rows, missing: table.missing, key: resultKey(plan),
+      ...(published(plan).length ? { title: planTitle(plan) } : {}), ...(table.skipped ? { skipped: table.skipped } : {}) });
   }
   for (const [text, info, words, value] of settingFacts) addFact(text, info, words, value);
   for (const [text, info, words, value] of forkFacts) addFact(text, info, words, value);
@@ -623,7 +625,8 @@ function filesFor(s) {
     else files.set('research-process.md', '# 研究过程\n\n```json\n' + process + '\n```\n');
   }
   if (sections.some(c => c.argument)) files.set('argument-map.md', redact(require('./research-method').argumentText(sections)));
-  const escape = value => tex(redact(value));
+  const lay = s.paper.layout || {}, layout = require('./paper-layout');   // the PDF check's switches (paper-layout.js tidy)
+  const escape = value => layout.escaped(tex(redact(value)), lay);
   const citations = citedSources(sections, data).map(({ id, text }) => {
     const saved = s.paper.references?.[id];
     const meta = (saved?.source === text && saved.meta) || bib.legacyMetadata(s.paper.bibtex?.[id]) || { title: text };
@@ -684,25 +687,27 @@ function filesFor(s) {
   for (const table of data.ablations || []) {
     const labels = ['变体', '独立种子数', '均值', 'Δ vs A0', '95% CI', 'Welch p', 'Holm p', 'FDR q'];
     const keys = ['nSeeds', 'mean', 'deltaFromA0', 'ci95', 'pValue', 'pHolm', 'pFdr'];
-    const rows = table.rows.map(row => [row.id + ' ' + row.variant, ...keys.map(key => {
+    const { rowName, rowScope } = require('./research-ablation');
+    const rows = table.rows.map(row => [row.id + ' ' + rowName(row), ...keys.map(key => {
       const id = row.cells[key];
       if (!id) return '—';
       const fact = data.factInfo[id], label = key === 'deltaFromA0' ? '相对 A0 的差值' : labels[keys.indexOf(key) + 1];
-      if (fact?.key !== key || fact.request !== table.request || fact.scope !== row.id + ' 消融' ||
-          data.facts[id] !== row.variant + ' 的 ' + table.primaryKey + ' ' + label + '为 ' + fact.value)
+      if (fact?.key !== key || fact.request !== table.request || fact.scope !== rowScope(row) ||
+          data.facts[id] !== rowName(row) + ' 的 ' + table.primaryKey + ' ' + label + '为 ' + fact.value)
         throw Error('消融表的数字与实测事实不符');
       return fact.value;
     })]);
     const forestRows=table.rows.map((r,i)=>({id:r.id,deltaFromA0:r.cells.deltaFromA0 ? Number(rows[i][3]):null,
       ci95:r.cells.ci95 ? String(rows[i][4]).split(' ～ ').map(Number):null,pHolm:r.cells.pHolm ? Number(rows[i][6]):null}));
     if(forestRows.some(r=>r.id!=='A0' && Number.isFinite(r.deltaFromA0))) {
-      const stem='figures/ablation-'+(data.ablations.indexOf(table)+1), caption='消融效应量 · '+table.primaryKey+' · 相对 A0 的差值、Welch 95% CI 与 Holm 校正 p 值';
+      const stem='figures/ablation-'+(data.ablations.indexOf(table)+1), caption=(table.title ? '受控对比效应量 · ' : '消融效应量 · ')+table.primaryKey+' · 相对 A0 的差值、Welch 95% CI 与 Holm 校正 p 值';
       const chart=drawAblationForest({rows:forestRows},figOpts);
       files.set(stem+'.pdf',chart.pdf);files.set(stem+'.svg',chart.svg);
       results.push({md:'!['+caption+']('+stem+'.svg)',tex:'\\begin{figure}[ht]\\centering\\includegraphics[width='+figureWidth+']{'+stem+'.pdf}\\caption{'+escape(caption)+'}\\end{figure}'});
     }
-    const title = '结构化消融 · ' + table.primaryKey;
-    const missing = table.missing.length ? '尚缺变体 ' + table.missing.join('、') : '';
+    const title = (table.title || '结构化消融') + ' · ' + table.primaryKey;
+    const missing = [table.missing.length ? '尚缺变体 ' + table.missing.join('、') : '',
+      table.skipped?.length ? '未能得到可用结果：' + table.skipped.map(v => v.id + ' ' + rowName(table.rows.find(r => r.id === v.id) || { ...v, external: v.id.startsWith('B') }) + '（' + redact(v.reason || '') + '）').join('；') : ''].filter(Boolean).join('。');
     const mdRow = cells => '| ' + cells.map(c => String(c).replaceAll('|', '\\|')).join(' | ') + ' |';
     results.push({ md: [title, '', mdRow(labels), mdRow(labels.map(() => '---')), ...rows.map(mdRow), '', missing].join('\n'),
       tex: [escape(title), '\\begin{tabular}{lrrrrrrr}', ...[labels, ...rows].map(cells => cells.map(escape).join(' & ') + ' \\\\'), '\\end{tabular}', escape(missing)].join('\n') });
@@ -753,6 +758,18 @@ function filesFor(s) {
     const note = '另有 ' + data.executions.length + ' 次运行中断，未计为实验未达标。';
     results.push({ md: note, tex: escape(note) });
   }
+  // 方法流程图 (paper-method-figure.js) goes at the end of the method chapter
+  const methodFigure = require('./paper-method-figure'), agreed = methodFigure.shown(s.paper), methodAt = agreed ? methodFigure.chapterOf(s.paper) : -1;
+  let flow = null;
+  if (methodAt >= 0) {
+    const image = methodFigure.drawing({ ...agreed.spec, nodes: agreed.spec.nodes.map(v => ({ ...v, label: redact(v.label) })) }, figOpts);
+    const cap = redact(agreed.spec.caption) + '（概念示意图使用 AI 辅助绘制 / AI-assisted conceptual diagram）', stem = 'figures/method';
+    files.set(stem + '.svg', image.svg);
+    files.set(stem + '.pdf', image.pdf);
+    const env = image.full ? 'figure*' : 'figure';
+    flow = { md: '![' + cap.replace(/[[\]]/g, '') + '](' + stem + '.svg)',
+      tex: '\\begin{' + env + '}[ht]\\centering\\includegraphics[width=' + (canvas.venueId ? image.meta.widthMm + 'mm' : '\\linewidth') + ']{' + stem + '.pdf}\\caption{' + escape(cap) + '}\\end{' + env + '}' };
+  }
   const experiment = sections.findIndex((c) => /实验|结果|评估|experiment|results|evaluation/i.test(c.title));
   let appendixStarted = false;
   for (const [i, c] of sections.entries()) {
@@ -773,6 +790,7 @@ function filesFor(s) {
     if (isAppendix) appendixStarted = true;
     markdown.push('## ' + c.title, readable(c.body, data, c.factStyle));
     for (const caption of c.captions || []) { markdown.push(readable(caption, data, c.factStyle)); lines.push(texBody(caption, data, escape, c.factStyle)); }
+    if (i === methodAt) { lines.push(flow.tex); markdown.push(flow.md); }
     if (i === (experiment < 0 ? sections.length - 1 : experiment)) {
       if (experiment < 0 && results.length) {
         lines.push('\\subsection{实验记录}');
@@ -783,7 +801,7 @@ function filesFor(s) {
         markdown.push(r.md);
       }
     }
-    files.set(rel, lines.join('\n\n'));
+    files.set(rel, layout.chapter(lines.join('\n\n'), lay, i));
     insert.push('\\input{' + rel + '}');
   }
   const statementLang = /[\u4e00-\u9fff]/.test(sections.map(c => c.body).join('')) ? 'zh' : 'en';
@@ -823,25 +841,27 @@ function filesFor(s) {
   const fontBlock = hasCJK
     ? [
       '\\usepackage{fontspec}',
-      '\\IfFontExistsTF{Noto Serif CJK SC}{\\setmainfont{Noto Serif CJK SC}}{\\IfFontExistsTF{Songti SC}{\\setmainfont{Songti SC}}{\\IfFontExistsTF{SimSun}{\\setmainfont{SimSun}}{}}}',
+      lay.font ? layout.fonts() : '\\IfFontExistsTF{Noto Serif CJK SC}{\\setmainfont{Noto Serif CJK SC}}{\\IfFontExistsTF{Songti SC}{\\setmainfont{Songti SC}}{\\IfFontExistsTF{SimSun}{\\setmainfont{SimSun}}{}}}',
       '\\XeTeXlinebreaklocale "zh"',
       '\\XeTeXlinebreakskip=0pt plus 1pt',
     ]
     : ['\\usepackage[T1]{fontenc}'];
   const main = [
-    '\\documentclass' + docOpt + '{' + cls + '}',
+    layout.documentclass(cls, docOpt, lay),
     '\\usepackage{graphicx}',
     '\\usepackage{amsmath,amssymb}',
     '\\usepackage{booktabs}',
-    '\\usepackage[hidelinks]{hyperref}',
+    // acmart brings its own hyperref: asked for again with options it stops
+    ...(lay.classes && cls === 'acmart' ? ['\\makeatletter\\@ifpackageloaded{hyperref}{\\hypersetup{hidelinks}}{\\usepackage[hidelinks]{hyperref}}\\makeatother'] : ['\\usepackage[hidelinks]{hyperref}']),
     ...venuePreamble,
     ...fontBlock,
+    ...layout.preamble(lay),
     '\\title{' + escape(title) + '}',
     '\\author{' + (s.paper.anonymous ? 'Anonymous Authors' : '') + '}',
     '\\date{}',
     '\\begin{document}',
-    '\\maketitle',
-    ...insert,
+    // acmart wants the abstract before \maketitle
+    ...(lay.classes && cls === 'acmart' && files.get('chapters/01.tex')?.startsWith('\\begin{abstract}') ? [insert[0], '\\maketitle', ...insert.slice(1)] : ['\\maketitle', ...insert]),
     ...(citations.length ? ['\\bibliographystyle{plain}', '\\bibliography{references}'] : []),
     '\\end{document}',
   ];
@@ -908,10 +928,11 @@ async function build(root, s, compile = run, retryPdf = false) {
       fs.writeFileSync(path.join(staging, name), content);
     }
     let pdf = false,
-      reason = '';
+      reason = '',
+      problems = [];
     if (files.has('main.tex')) {
       try {
-        const args = ['-no-shell-escape', '-interaction=nonstopmode', '-halt-on-error', 'main.tex'];
+        const args = ['-no-shell-escape', '-interaction=nonstopmode', '-halt-on-error', '-file-line-error', 'main.tex'];
         const opts = {
           cwd: staging,
           timeout: 45000,
@@ -929,6 +950,7 @@ async function build(root, s, compile = run, retryPdf = false) {
             ? '本机未找到 XeLaTeX。Mac 可安装 MacTeX，Windows 可安装 TeX Live；Markdown 已可阅读。'
             : 'PDF 排版未完成。请检查 XeLaTeX、中文字体及所选会议文档类，也可直接阅读 Markdown。';
       }
+      try { problems = require('./paper-layout').inspect(fs.readFileSync(path.join(staging, 'main.log'), 'utf8')); } catch { /* the compiler never started */ }
     }
     if (pdf && files.has('evidence-manifest.json')) {
       const assets = new Map(files);
@@ -939,7 +961,7 @@ async function build(root, s, compile = run, retryPdf = false) {
       fs.writeFileSync(path.join(staging, 'evidence-manifest.json'), JSON.stringify(contents, null, 2) + '\n');
     }
     const names = [...files.keys(), ...(pdf ? ['main.pdf'] : [])];
-    const result = { revision, files: names, pdf, reason, integrityVersion: 1,
+    const result = { revision, files: names, pdf, reason, integrityVersion: 1, ...(problems.length ? { problems } : {}),
       ...(pdf ? { pdfSha256: createHash('sha256').update(fs.readFileSync(path.join(staging, 'main.pdf'))).digest('hex') } : {}), ...(s.paper.anonymous ? { anonymousVersion: 2 } : {}) };
     const ready = fs.mkdtempSync(path.join(dir, '.ready-'));
     try {

@@ -217,8 +217,12 @@ class ResearchOffices {
   constructor(deps) {
     Object.assign(this, deps);
   }
+  // who would take this seat now, only to be shown (nothing recorded)
+  peek(kind, exclude = [], task = null) {
+    return selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, exclude, task });
+  }
   job(kind, exclude = [], task = null) {
-    const job = selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, exclude, task });
+    const job = this.peek(kind, exclude, task);
     // the quota view of this seat next to the real choice (quota-value.js); recorded only
     const level = job.level || 'hard', mode = ['runner', 'execution', 'coder'].includes(kind) ? 'write' : 'plan';
     try {
@@ -240,7 +244,7 @@ class ResearchOffices {
   grade(folder, id, kind, job, outcome = 'unknown') {
     const cell = this.grades?.();
     if (!cell?.available || !job?.provider) return;
-    const role = kind === 'execution' ? 'do' : kind.endsWith('-review') ? 'review' : 'plan';
+    const role = kind === 'chapter' || kind === 'draft' ? 'write' : kind === 'execution' ? 'do' : kind.endsWith('-review') ? 'review' : 'plan';
     const { provider, model, effort } = job;
     cell.observe(
       folder,
@@ -249,7 +253,7 @@ class ResearchOffices {
         {
           folder: role === 'review' ? [kind, provider, model || 'default'].join('/') : kind,
           score_kind: kind,
-          difficulty: role === 'do' ? 'normal' : 'hard',
+          difficulty: role === 'write' ? job.level || 'normal' : role === 'do' ? 'normal' : 'hard',
           performance: [
             {
               provider,
@@ -257,7 +261,7 @@ class ResearchOffices {
               ...(effort ? { effort } : {}),
               role,
               version: 1,
-              first: role === 'do' ? outcome : 'unknown',
+              first: role === 'do' || role === 'write' ? outcome : 'unknown',
               accepted: role === 'plan' ? outcome : 'unknown',
             },
           ],
