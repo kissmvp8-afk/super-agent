@@ -9,6 +9,7 @@
 .floors-slot { margin: 0 0 var(--sp-3, 12px); }
 .floors-slot[hidden] { display: none; }
 .fl { display: grid; gap: 10px; }
+.floors-slot > .fl > .fl-banner { max-width: none; }
 /* the ways to start, in an empty chat */
 .empty-quick { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .empty-quick[hidden] { display: none; }

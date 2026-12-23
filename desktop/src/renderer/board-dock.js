@@ -34,9 +34,21 @@
         { duration: window.Motion?.ms('slow') || 400, easing: window.Motion?.ease('spring') || 'ease-out' });
     }
 
-    const seen = new ResizeObserver(check);
+    // a panel that opens or folds slides the box you type in to its new place after its size has settled, and nothing tells of a move:
+    // look on until it has stood still for a while (2026-12-23, 收起右侧栏后按钮又压住发送)
+    let timer = 0, last = '', still = 0;
+    function settle() {
+      check();
+      const at = boxes.map(b => Math.round(b.getBoundingClientRect().right)).join();
+      still = at === last ? still + 1 : 0;
+      last = at;
+      timer = still < 8 ? setTimeout(settle, 80) : 0;
+    }
+    const look = () => { still = 0; clearTimeout(timer); settle(); };
+
+    const seen = new ResizeObserver(look);
     for (const n of [...boxes, ...watch, beside]) seen.observe(n);
-    addEventListener('resize', check);
+    addEventListener('resize', look);
     check();
     return { check };
   }
