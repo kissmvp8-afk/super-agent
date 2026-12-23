@@ -1061,7 +1061,7 @@
     if (m.deviations) line('设计偏离 · ' + m.deviations);
     if (m.surprises) line('意外发现 · ' + m.surprises);
     for (const issue of m.contractIssues) line((m.contractActive ? '当前拦截 · ' : '最近一次拦截 · ') + issue.message, true);
-    if (m.ablation) line('消融已完成 ' + m.ablation.completed + ' / ' + m.ablation.total +
+    if (m.ablation) line('对比实验已完成 ' + m.ablation.completed + ' / ' + m.ablation.total +
       (m.ablation.missing.length ? ' · 尚缺 ' + m.ablation.missing.join('、') : ''));
     return card;
   }

@@ -1265,6 +1265,26 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   .dw-lightbox-img { transition: none; }
 }
 
+/* ---- 达标后的对比：一个版本一行，中线是我们的完整方法，条是差多少，细线是 95% 区间（research.js ablationCard） ---- */
+.rs-versions { display: grid; gap: 2px; margin-top: 8px; }
+.rs-version { display: grid; grid-template-columns: minmax(110px, 34%) 1fr minmax(56px, auto); align-items: center; gap: 12px; padding: 7px 8px; border-radius: var(--r-s);
+  transition: background var(--motion-fast) var(--ease-out); }
+.rs-version:hover { background: var(--soft); }
+.rs-version-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); }
+.rs-version.is-ours .rs-version-name { font-weight: 600; }
+.rs-version-tag { margin-left: 6px; padding: 1px 6px; border-radius: var(--r-pill); font-style: normal; font-size: var(--fs-2xs); color: var(--muted); background: var(--soft); }
+.rs-version-bar { position: relative; height: 14px; }
+.rs-version-bar::before { content: ''; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1px; background: var(--line); }
+.rs-version-bar b { position: absolute; top: 3px; height: 8px; border-radius: 2px; transition: left var(--motion-slow) var(--ease-out), width var(--motion-slow) var(--ease-out); }
+.rs-version-bar b.worse { background: color-mix(in srgb, var(--danger) 62%, var(--panel)); }
+.rs-version-bar b.better { background: color-mix(in srgb, var(--ok) 72%, var(--panel)); }
+.rs-version-bar u { position: absolute; top: 6.5px; height: 1px; background: var(--text); }
+.rs-version-num { text-align: right; font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
+.rs-version.is-pending, .rs-version.is-skipped { color: var(--muted); }
+.rs-version.is-running .rs-version-num { color: var(--accent); }
+.rs-version-why { margin: 0 8px 4px; }
+.rs-versus { display: grid; gap: 4px; }
+
 /* ---- 研究工作台 Hero KPI 总览带 & 曲线全宽聚焦（research.js） ---- */
 .rs-kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin: 12px 0 6px; }
 .rs-kpi { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: var(--r-m); min-width: 0;
