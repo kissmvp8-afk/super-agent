@@ -4140,6 +4140,15 @@ function registerActions() {
     },
     changed: folder => { send('floors:changed', { folder }); send('coordinator:changed', { folder }); tellPhone('work', null); },
   });
+  // 并行过程卡上的「停下」「接着做」：和说一句是同一件事
+  const oneRequest = async (request, act) => {
+    const folder = projectInfo()?.folder;
+    if (!folder) throw new Error('请先选择一个项目文件夹');
+    if (!(await stillOpen(folder)).some(r => r.id === request)) throw new Error('这件事已经不在做了');
+    return act(folder, { request });
+  };
+  handle('work:halt', request => oneRequest(request, (folder, where) => stopWork.stop(folder, where)));
+  handle('work:go-on', request => oneRequest(request, (folder, where) => stopWork.resume(folder, where)));
   // what was said and what the app did about it, in the floor's conversation or the 总管's
   async function stopReply(project, said, floor, text) {
     const folder = project.folder, f = realFloor(folder, floor);
@@ -5986,13 +5995,13 @@ async function researchInDepth(question, signal, onStage = () => {}, owner = {})
 }
 // AI 联网检索 for the 调研层 (ai-web-search.js): every installed AI program that carries its own web search searches once, at the
 // same time, on its light model. No 浏览器小窗, no search request from the person's own address.
-function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine, folder, request, cutoff, sites = [] } = {}) {
+function searchWithAIs({ goal, queries, signal, check, gradeEvidence, onEngine, folder, request, cutoff, sites = [], dropOf } = {}) {
   const usable = id => agents().some(a => a.id === id) && !coolingDown(id);
   // Standing in for libraries that could not be reached takes one AI, not all of them.
   const engines = aiWebSearch.ENGINE_IDS.filter(usable).slice(0, sites.length ? 1 : undefined).map(id => ({ id,
     run: (prompt, s) => runAI(id, prompt, { mode: 'search', level: 'light', model: providers.modelFor(id, 'light'), signal: s, folder, request,
       secret: secretOf(id), timeout: aiWebSearch.TIMEOUT, purpose: '调研层 · ' + aiWebSearch.NAMES[id] }) }));
-  return aiWebSearch.search({ goal, queries, engines, signal, check, gradeEvidence, onEngine, cutoff, sites });
+  return aiWebSearch.search({ goal, queries, engines, signal, check, gradeEvidence, onEngine, cutoff, sites, dropOf });
 }
 function stopBrowserRun() {
   const run = browserRun;

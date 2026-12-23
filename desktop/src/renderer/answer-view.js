@@ -152,6 +152,7 @@
       const v = live.get(s.dataset.answer);
       if (v && v.el.parentNode !== s) put(s, v.el);
     }
+    window.RunCard?.place(host, old, put);   // 并行过程卡也原样挪过去（run-card.js）
     for (const o of old) o.remove();
     if (live.size > 60) for (const [k, v] of live) if (!v.el.isConnected && !v.frame) live.delete(k);
   }

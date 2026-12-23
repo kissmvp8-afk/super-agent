@@ -1236,7 +1236,11 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   };
   const surveyTexts=(folder,data)=>require('./paper-sources').resolveSources(data,[folder,vaultOf(folder)],expertServices.offline?.() ? null : require('./literature-order').readSurveySource);
   let member;
+  // 并行过程卡上「先放下」一路（run-card.js）：只停这一家的联网搜索，别的几路照做
+  const laneDrops = new Map();   // request + AI -> AbortController of its search running now
+  const laneDrop = (request, by) => { const c = new AbortController(); laneDrops.set(request + ' ' + by, c); return c.signal; };
   const documents = new Documents({
+    tokensOf: (request, since) => usage?.forRequest(request, since)?.tokens || 0,
     dir: path.join(dataDir, 'documents'), surveyTexts, manager, paperRoot, relay, vaultOf, handsOff: () => settings.handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor,
     experienceFor,
     onExperience: doc => recordLessons(doc.folder, doc.request, doc.paper ? 'paper' : 'survey', doc.goal, experienceMod.extractFromDocumentReview(doc)),
@@ -1398,7 +1402,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const previous = searchTeam[event.by];
         const startedAt = event.state === 'start' ? Date.now() : previous?.startedAt;
         searchTeam[event.by] = { provider: event.by, name: event.name, startedAt,
-          status: ({ start: 'working', done: 'returned', failed: 'failed' })[event.state],
+          queries: queries.slice(0, 6),
+          status: event.dropped ? 'dropped' : ({ start: 'working', done: 'returned', failed: 'failed' })[event.state],
           ...(event.state === 'done' ? { count: event.count, model: event.model } : {}),
           ...(event.state !== 'start' && startedAt ? { elapsed: Date.now() - startedAt } : {}) };
         onStage({ ai: { ...aiRun }, searchTeam: Object.values(searchTeam) });
@@ -1481,7 +1486,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         setTimeout(() => late.abort(), WEB_WAIT).unref?.();
         const aiSearch = searchPlan.webQueries.length ? searchWithAIs({ cutoff: late.signal, folder: s.folder, request: s.request, goal: s.goal, queries: searchPlan.webQueries, signal,
           check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence,
-          onEngine: e => webSearchUpdate(searchPlan.webQueries, e) }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
+          dropOf: by => laneDrop(s.request, by), onEngine: e => webSearchUpdate(searchPlan.webQueries, e) }).catch(error => { if (signal.aborted) throw error; return null; }) : Promise.resolve(null);
         aiSearch.catch(() => {});   // read below; a stop while the indexes are searched must not leave it unhandled
         const platformSearch = surveySources.searchMultiPlatform({
           goal: s.goal, queries, counterQueries, platformQueries, platforms: searchPlan.platforms, from: searchPlan.since, preferences: prefs, fetcher, tokens, cache, signal, onSearch,
@@ -1794,7 +1799,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
             extra: { followupPhase: true, followupQueries: missingQ, inquiry: { history } },
           });
           const web = searchWithAIs && plan.webQueries.length
-            ? await searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: plan.webQueries, signal, cutoff: AbortSignal.timeout(WEB_WAIT), onEngine: e => webSearchUpdate(plan.webQueries, e),
+            ? await searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: plan.webQueries, signal, cutoff: AbortSignal.timeout(WEB_WAIT), dropOf: by => laneDrop(s.request, by), onEngine: e => webSearchUpdate(plan.webQueries, e),
               check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence })
               .catch(error => { if (signal.aborted) throw error; return { groups: [], items: [], tried: [] }; })
             : { groups: [], items: [], tried: [] };
@@ -2875,6 +2880,11 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     return { ...currentDoc, vault: Boolean(vaultOf(p.folder)), waitingTickets, ...(exportedZip ? { exportedZip } : {}),
       ...(exportedReproZip ? { exportedReproZip } : {}) };
   }
+  handle('floors:drop-lane', guard((request, lane) => {
+    const { folder } = project(), by = /^ai:([\w-]{1,40})$/.exec(String(lane))?.[1];
+    if (!by || documents.get(id(request))?.folder !== folder) throw new Error('这一路已经停了');
+    laneDrops.get(request + ' ' + by)?.abort();
+  }));
   handle('floors:document', guard((request, action, input) => documentAction(project(), request, action, input)));
   handle('floors:import-material', guard(async (input = {}) => {
     const folder = input.project === undefined ? project().folder : folderForProject?.(input.project);

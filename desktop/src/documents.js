@@ -74,9 +74,9 @@ function compactFieldLive(raw) {
 }
 
 class Documents extends FloorRuns {
-  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode = null, paperEyes = null, paperCompile = undefined, paperPages = null, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null, swarmSplits = null, planOnlyFor = null }) {
+  constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode = null, paperEyes = null, paperCompile = undefined, paperPages = null, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null, swarmSplits = null, planOnlyFor = null, tokensOf = null }) {
     super();
-    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode, paperEyes, paperCompile, paperPages, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor });
+    Object.assign(this, { dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode, paperEyes, paperCompile, paperPages, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf, deepResearch, fieldReview, followup, experienceFor, onExperience, handsOff, maxParallelFor, swarmFor, pickChapterJob, swarmSplits, planOnlyFor, tokensOf });
     this._peekCache = new Map();
   }
   _handsOff(id = null) {
@@ -382,7 +382,10 @@ class Documents extends FloorRuns {
     // A minor follow-up skips re-judging, unless s.reResearch requests a fresh multi-platform survey (e.g. research pivot to a new direction).
     if (!s.reResearch && this.followup?.(s)) { s.field = { status: 'done', followup: true, at: Date.now() }; this.save(s); return true; }
     if (s.field?.status === 'asked' || s.field?.status === 'stopped') { s.status = 'waiting'; s.error = null; this.save(s); return false; }
-    s.field = { status: 'running', stage: 'find', at: Date.now() };
+    // startedAt / stages / tokens: what the 并行过程卡 shows (run-lanes.js)
+    const startedAt = Date.now(), spent = () => { const n = this.tokensOf?.(s.request, startedAt); return n ? { tokens: n } : {}; };
+    delete s.fieldStopped;
+    s.field = { status: 'running', stage: 'find', at: startedAt, startedAt, stages: { find: startedAt } };
     this.save(s);
     const deep = this._reportForResearch(s);
     let r;
@@ -394,12 +397,13 @@ class Documents extends FloorRuns {
         else if(stage.screeningBatch) (s.prismaScreening ??=[]).push(...stage.screeningBatch);
         else {
           const patch = stage.live ? { ...stage, live: compactFieldLive(stage.live) } : stage;
-          Object.assign(s.field, patch);
+          Object.assign(s.field, patch, spent());
+          if (stage.stage) s.field.stages[stage.stage] ??= Date.now();
         }
         this.save(s);
       });
     } catch (error) {
-      if (signal.aborted) { delete s.field; this.save(s); throw error; }
+      if (signal.aborted) { s.fieldStopped = { ...s.field, endedAt: Date.now() }; delete s.field; this.save(s); throw error; }
       s.field = { ...s.field, status: 'failed', error: String(error?.message || error).slice(0, 200), at: Date.now() };
       // 说清停在哪一步：判断没收下不是论文没读成
       const doing = { judge: '判断值不值得做没做成：', collision: '撞车检查没做成：' }[s.field.stage] || '开工前读论文没做成：';
@@ -415,7 +419,7 @@ class Documents extends FloorRuns {
     // 选题价值关口（topic-value.js）：四项分数、两家分歧、撞车检查和空白出处都过了才自动往下
     const valueOk = r.valueGate?.pass !== false;
     const worthy = !planOnly && r.verdict === 'worth' && !r.measurementIssue && !thin && valueOk && (criticOk || singleOk);
-    s.field = { ...(s.field.searchTeam ? { searchTeam: s.field.searchTeam } : {}), status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
+    s.field = { ...(s.field.searchTeam ? { searchTeam: s.field.searchTeam } : {}), startedAt, stages: s.field.stages, ...spent(), endedAt: Date.now(), status: worthy ? 'done' : 'asked', verdict: r.verdict, reason: r.reason, suggestion: r.suggestion, landscape: r.landscape,
       done: r.done, gaps: r.gaps, route: r.route || [], critic: r.critic || null, by: r.by, ...(r.model ? { model: r.model } : {}), file: r.file || null, snapshotFile: r.snapshotFile || null, note: r.note || null,
       papers: r.papers, read: r.read, fulltext: r.fulltext, found: r.found, down: r.down || [], downDetails: r.downDetails || [],
       repos: r.repos || [], quality: r.quality || null, ...(r.inquiry ? { inquiry: r.inquiry } : {}), ...(thin ? { thin: true } : {}),
