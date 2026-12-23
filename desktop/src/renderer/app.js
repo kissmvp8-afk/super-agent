@@ -44,7 +44,7 @@
     composerRefs: $('composer-refs'), refPicker: $('ref-picker'), refAdd: $('ref-add'),
     outlineRefs: $('outline-refs'), outlineFast: $('outline-fast'),
     shotModal: $('shot-modal'), shotTitle: $('shot-title'), shotImg: $('shot-img'), shotClose: $('shot-close'),
-    phoneButton: $('phone-button'), phone: $('phone'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'),
+    phoneButton: $('phone-button'), phone: $('phone'), phoneQr: $('phone-qr'), phoneQrNote: $('phone-qr-note'), phoneCode: $('phone-code'), phoneCodeRow: $('phone-code-row'),
     phoneRemote: $('phone-remote'), phoneRemoteNote: $('phone-remote-note'), phoneRemoteGo: $('phone-remote-go'),
     phoneQrAgain: $('phone-qr-again'), phoneError: $('phone-error'), phoneList: $('phone-list'), phoneNone: $('phone-none'),
     projectOverview: $('project-overview'), projectHub: $('project-hub'), floorNav: $('floor-nav'), chatScroll: $('chat-scroll'), scrollBottom: $('scroll-bottom'),

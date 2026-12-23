@@ -143,7 +143,7 @@
   function forgetToken() {
     token = null;
     store.drop('token');
-    show('pair');
+    showPair();
   }
 
   // ---- pairing, and one QR code for every address -------------------------------------------------------------------------
@@ -176,22 +176,43 @@
       location.replace(best + '/#hand=' + code);
     } catch { /* stay here: this address still works */ } finally { moving = false; }
   }
-  async function pairWith(kind, code) {
-    history.replaceState(null, '', location.pathname);   // the code is used once; keep it out of the address bar
+  // From the home screen (an iPhone's 「添加到主屏幕」) the page has storage of its own, so the token Safari got is not here, and the
+  // camera cannot open a link into it: the person types the short code shown under the QR code instead (2026-12-23).
+  const PAIR_WORDS = '在电脑上的 Super Agent 里点「用手机连接」，再用手机相机扫一下出现的二维码。';
+  const HOME_WORDS = '从主屏幕打开时扫码进不来。在电脑上的 Super Agent 里点「用手机连接」，把二维码下面的配对码输进来。';
+  function showPair() {
+    show('pair');
+    $('pair-words').textContent = standalone() ? HOME_WORDS : PAIR_WORDS;
+    $('pair').classList.toggle('home', standalone());
+    $('pair-code-label').textContent = standalone() ? '配对码' : '扫不了码？输入电脑上二维码下面的配对码';
+  }
+  $('pair-code').addEventListener('submit', event => {
+    event.preventDefault();
+    const typed = $('pair-code-input').value.trim();
+    if (!typed) { $('pair-code-input').focus(); return; }
+    $('pair-code-input').blur();
+    pairWith('pair', typed, { typed: true });
+  });
+  async function pairWith(kind, code, { typed = false } = {}) {
+    if (!typed) history.replaceState(null, '', location.pathname);   // the code is used once; keep it out of the address bar
     show('pair');
     $('pair').classList.add('busy');
+    $('pair-code-go').disabled = true;
     $('pair-words').textContent = kind === 'resume' ? '正在换到电脑的固定网址…' : '正在连接你的电脑…';
     try {
       const name = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android 手机' : '手机';
       const result = await api(kind, kind === 'resume' ? { code } : { code, name }, { keep: false });
       token = result.token;
       store.set('token', token);
+      $('pair-code-input').value = '';
       if (kind === 'pair') toast('连上了');
       start();
     } catch (error) {
       $('pair-words').textContent = error.message;
+      if (typed) $('pair-code-input').select();
     } finally {
       $('pair').classList.remove('busy');
+      $('pair-code-go').disabled = false;
     }
   }
 
@@ -1302,5 +1323,5 @@
   if (code) pairWith('pair', code);
   else if (hand) pairWith('resume', hand);
   else if (token) start(location.hash);
-  else show('pair');
+  else showPair();
 })();

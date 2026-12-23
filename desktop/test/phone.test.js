@@ -254,6 +254,50 @@ test('pairing: the code works once and for five minutes; only a hash of the toke
   }
 });
 
+test('pairing by the short code (2026-12-23): typed in where the camera cannot scan; same five minutes, one use for both codes', async () => {
+  const { normalShort } = require('../src/phone');
+  assert.equal(normalShort(' abcd-2345 '), 'ABCD2345', 'case, spaces and the dash do not matter');
+  assert.equal(normalShort('ABCD 2345'), 'ABCD2345');
+  assert.equal(normalShort('ABCD-0O1I'), null, 'letters that are easily mixed up are never in a code');
+  assert.equal(normalShort('A'.repeat(22)), null, 'the long QR code is not a short code');
+  const t = await setup();
+  try {
+    const first = t.link.pairing();
+    assert.match(first.short, /^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
+    const saved = () => fs.existsSync(path.join(t.dir, 'phones.json')) ? fs.readFileSync(path.join(t.dir, 'phones.json'), 'utf8') : '';
+    const wrong = await t.call('POST', '/api/pair', { body: { code: first.short === 'AAAA-AAAA' ? 'BBBB-BBBB' : 'AAAA-AAAA' } });
+    assert.equal(wrong.status, 403);
+    assert.match(wrong.json.error, /配对码不对/);
+    const ok = await t.call('POST', '/api/pair', { body: { code: first.short.toLowerCase().replace('-', ' '), name: 'iPhone' } });
+    assert.equal(ok.status, 200);
+    assert.equal((await t.call('POST', '/api/state', { body: {}, token: ok.json.token })).status, 200);
+    assert.ok(!saved().includes(first.short.replace('-', '')), 'the short code is never written down');
+    const qr = new URL(first.url).hash.slice(6);
+    assert.equal((await t.call('POST', '/api/pair', { body: { code: qr } })).status, 403, 'the QR code of the same pairing is used up too');
+    assert.equal((await t.call('POST', '/api/pair', { body: { code: first.short } })).status, 403, 'one use');
+
+    const second = t.link.pairing();
+    assert.equal((await t.call('POST', '/api/pair', { body: { code: first.short } })).status, 403, 'a new code ends the old one');
+    assert.equal((await t.call('POST', '/api/pair', { body: { code: new URL(second.url).hash.slice(6), name: 'iPad' } })).status, 200);
+    assert.equal((await t.call('POST', '/api/pair', { body: { code: second.short } })).status, 403, 'scanning used the short code up');
+
+    const late = t.link.pairing();
+    t.tick(PAIR_MINUTES * 60000 + 1);
+    assert.equal((await t.call('POST', '/api/pair', { body: { code: late.short } })).status, 403, 'expired');
+
+    // forty bits, and twenty wrong tries lock pairing until the computer shows a new code: guessing does not get in
+    const locked = t.link.pairing();
+    const guess = locked.short.startsWith('A') ? 'BBBB-BBBB' : 'AAAA-AAAA';
+    for (let i = 0; i < 20; i++) assert.equal((await t.call('POST', '/api/pair', { body: { code: guess } })).status, 403);
+    assert.equal((await t.call('POST', '/api/pair', { body: { code: locked.short } })).status, 429, 'even the right code waits for a new one');
+    const fresh = t.link.pairing();
+    assert.equal((await t.call('POST', '/api/pair', { body: { code: fresh.short, name: 'iPhone 2' } })).status, 200);
+    assert.deepEqual(t.link.devices().map(d => d.name), ['iPhone', 'iPad', 'iPhone 2']);
+  } finally {
+    await t.cleanup();
+  }
+});
+
 test('a paired phone survives a restart of the app', async () => {
   const t = await setup();
   try {

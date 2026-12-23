@@ -4,7 +4,8 @@ const { writeStateJson } = require('./state-json');
 // request in plain words, follows the progress, confirms an outline, accepts or redoes a module and stops the work.
 //
 // A small HTTP server on the local network serves the phone's page (src/mobile/) and a narrow JSON API. Rules:
-//   * pairing: the computer shows a QR code with a one-time code (5 minutes, one use). The phone trades it for its own token;
+//   * pairing: the computer shows a QR code with a one-time code (5 minutes, one use), and beside it the same pairing as a short
+//     code to type in where the camera cannot scan (an iPhone's home-screen copy keeps storage apart from Safari). The phone trades it for its own token;
 //     only the token's SHA-256 is kept (phones.json). Every API call needs the token. A phone can be forgotten on the computer.
 //   * only the local network, or the user's own tailnet (Tailscale, when this computer is on one): other callers are refused, and the Host header must be an IP
 //     address (no DNS rebinding through a name).
@@ -165,6 +166,25 @@ const sha = text => crypto.createHash('sha256').update(text).digest('hex');
 const { projectId, patrolId, requestNeeds, memberReportState, districtView } = require('./attention');
 const PROJECT_ID = /^[0-9a-f]{16}$/;
 const token = bytes => crypto.randomBytes(bytes).toString('base64url');
+// The short pairing code (2026-12-23): typed in where the camera cannot scan, as on an iPhone's home-screen copy of the page, which
+// keeps its own storage apart from Safari's. Eight letters and digits that are not easily mixed up (no 0/O, 1/I/L), 40 bits; it
+// lives as long as the QR code, works once, and twenty wrong tries lock pairing until the computer shows a new code.
+const SHORT_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const SHORT_LENGTH = 8;
+function shortCode() {
+  let out = '';
+  while (out.length < SHORT_LENGTH) {
+    const b = crypto.randomBytes(1)[0];
+    if (b < 256 - (256 % SHORT_ALPHABET.length)) out += SHORT_ALPHABET[b % SHORT_ALPHABET.length];   // no modulo bias
+  }
+  return out;
+}
+// what a person types, made comparable: case, spaces and dashes do not matter. null: not a short code at all.
+function normalShort(text) {
+  if (typeof text !== 'string' || text.length > 20) return null;
+  const s = text.toUpperCase().replace(/[\s\-·.]/g, '');
+  return s.length === SHORT_LENGTH && [...s].every(c => SHORT_ALPHABET.includes(c)) ? s : null;
+}
 
 // ---- who may call -----------------------------------------------------------------------------------------------------------
 
@@ -788,11 +808,12 @@ class PhoneLink {
     const at = this.address();
     if (!at) throw new Error('phone link is not running');
     if (!at.host && !this.publicUrl) throw new PhoneLinkError(503, '这台电脑没有连上 Wi-Fi 或局域网，也没有打开 Tailscale');
-    const code = token(16);
+    const code = token(16), short = shortCode();
     this.failures = 0;
-    this.pairCode = { hash: sha(code), expires: this.now() + PAIR_MINUTES * 60000 };
+    this.pairCode = { hash: sha(code), short: sha(short), expires: this.now() + PAIR_MINUTES * 60000 };
     const url = (this.publicUrl ? this.publicUrl : 'http://' + at.host + ':' + at.port) + '/#pair=' + code;
-    return { url, svg: qrSvg(url), expiresAt: this.pairCode.expires, via: this.publicUrl ? 'public' : at.via };
+    // short: the same pairing, to type in on the phone (shown as ABCD-2345); either one used ends both
+    return { url, svg: qrSvg(url), short: short.slice(0, 4) + '-' + short.slice(4), expiresAt: this.pairCode.expires, via: this.publicUrl ? 'public' : at.via };
   }
 
   devices() {
@@ -1117,9 +1138,13 @@ class PhoneLink {
     const code = typeof body.code === 'string' ? body.code : '';
     const fresh = this.pairCode && this.now() < this.pairCode.expires;
     if (this.failures >= 20) throw new PhoneLinkError(429, '试得太多了，请在电脑上重新点「用手机连接」');
-    if (!fresh || !code || sha(code) !== this.pairCode.hash) {
+    const typed = normalShort(code);   // the short code typed in, or the long one from the QR code
+    const right = fresh && code && (typed ? sha(typed) === this.pairCode.short : sha(code) === this.pairCode.hash);
+    if (!right) {
       this.failures += 1;
-      throw new PhoneLinkError(403, '这个二维码已经用过或过期了，请在电脑上重新点「用手机连接」');
+      throw new PhoneLinkError(403, typed
+        ? '配对码不对，或者已经过期、用过了。请看电脑上「用手机连接」里现在显示的配对码'
+        : '这个二维码已经用过或过期了，请在电脑上重新点「用手机连接」');
     }
     this.pairCode = null;   // one use
     this.failures = 0;
@@ -1674,5 +1699,5 @@ class PhoneLink {
   }
 }
 
-module.exports = { PhoneLink, PhoneLinkError, SCOPES, HANDS_OFF, qrSvg, documentView, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, roomView, needOf, assistantRoute, askAssistant, foundProject,
+module.exports = { PhoneLink, PhoneLinkError, normalShort, SCOPES, HANDS_OFF, qrSvg, documentView, isLocalAddress, isAddressHost, isTailnetAddress, tailnetAddress, lanAddress, requestView, roomView, needOf, assistantRoute, askAssistant, foundProject,
   outlineView, workView, shotsView, projectId, PAIR_MINUTES };
