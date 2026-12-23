@@ -117,6 +117,12 @@ function collectLedger({ surveyDocs = [], researchStates = [], paperDoc = {} } =
       record(fig.aiTool || 'AI 工具待补录', fig.assetKind === 'raw_observation' ? 'raw_experimental_image' : 'conceptual_diagram',
         '图 ' + (i + 1), '图像制作', fig.aiModel, fig.at);
   }
+  // the method flow chart (paper-method-figure.js): only when this venue takes one, the same test the export uses
+  if (p.methodFigure?.spec && autoDiagram(p)) {
+    const m = p.methodFigure;
+    record(m.by, 'conceptual_diagram', '论文·方法流程图', '方法流程图的部件与连线（由软件绘制）', m.model, m.at, m.key);
+    record(m.checker, 'conceptual_diagram', '论文·方法流程图', '对照代码核对方法流程图', m.checkerModel, m.at, m.key);
+  }
   for (const input of config.manualEntries || []) append(input, 'manual');
   for (const e of entries.values()) {
     e.verificationKey = createHash('sha256').update(JSON.stringify([e.id, [...executions.get(e.id)].sort()])).digest('hex');
@@ -131,6 +137,13 @@ function collectLedger({ surveyDocs = [], researchStates = [], paperDoc = {} } =
 
 function targetVenue(p) {
   return p.aiDisclosure?.venueId || (venues.has(p.format) ? p.format : '');
+}
+// Whether the software may put in a diagram AI helped to draw. Springer Nature's rule is written as 「restricted」, but its note says AI
+// illustrations are in principle not taken without an editor's leave: nothing is drawn for it on its own.
+const NO_AUTO_DIAGRAM = new Set(['springer-nature']);
+function autoDiagram(p) {
+  const venue = targetVenue(p);
+  return venues.get(venue)?.rules?.conceptual_diagram?.status !== 'forbidden' && !NO_AUTO_DIAGRAM.has(venue);
 }
 function renderStatement(entries, policy, { lang = 'zh', anonymous = false, ...context } = {}) {
   if (!entries.length || !policy) return '';
@@ -187,4 +200,4 @@ function archiveFiles(route, context = {}) {
   return files;
 }
 
-module.exports = { forPaper, collectLedger, normalizeEntry, routeDisclosure, renderStatement, targetVenue, archiveFiles, venues, labels, catalog };
+module.exports = { autoDiagram, forPaper, collectLedger, normalizeEntry, routeDisclosure, renderStatement, targetVenue, archiveFiles, venues, labels, catalog };

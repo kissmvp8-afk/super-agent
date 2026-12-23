@@ -688,7 +688,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       }
     }
     const outcome = require('./paper-followup').follow(s, { plans, tickets: tickets.all(folder).filter(t => t.source === id) });
-    const moreToRoute = s.paper?.rebuttal && require('./paper-rebuttal').routeItems(s).length > 0
+    const moreToRoute = !routing.has(id) && s.paper?.rebuttal && !s.paper.rebuttal.mock?.final && require('./paper-rebuttal').routeItems(s).length > 0
       && tickets.all(folder).filter(t => ['asked', 'accepted', 'running'].includes(t.status) && (t.from === f.id || t.to === f.id)).length < 3;
     if (moreToRoute) void routeRebuttal(folder, id).catch(() => {});
     if (!outcome) return false;
@@ -696,9 +696,30 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     documents.save(s);
     return outcome === 'revise';
   }
+  // 再审满次数后剩下的严重意见（paper.mockLeft）：按它们再改一轮，或者就这样交付。改完这一轮不再自动审
+  async function decideLeft(folder, request, revise) {
+    const doc = documents._document(folder, request);
+    if (!doc.paper?.mockLeft) throw Object.assign(Error('没有等你决定的审稿意见，可能已经处理过了'), { status: 409 });
+    if (doc.status !== 'done') throw Error('论文正在修订，等这一轮改完再决定');
+    delete doc.paper.mockLeft;
+    const plan = doc.paper.rebuttal?.mock && doc.paper.rebuttal;
+    if (plan) delete plan.mock.final;
+    if (!revise && plan) for (const q of require('./paper-rebuttal').allItems(doc)) {
+      delete q.autoWrite;
+      if (q.status !== 'done') Object.assign(q, { status: 'done', autoReply: { status: 'declined', by: 'user', at: Date.now() } });
+    }
+    documents.save(doc);
+    if (revise) { await routeRebuttal(folder, request); followPapers(folder); }   // tickets out first, then the writing comments start their chapters
+    send('board:changed', { folder });
+  }
   function followPapers(folder) {
     for (const f of floors.data.projects[folder]?.floors || [])
-      if (f.template === 'writing') for (const id of f.requests) documents.resume(id, () => followPaper(folder, id));
+      if (f.template === 'writing') for (const id of f.requests) documents.resume(id, () => {
+        if (followPaper(folder, id)) return true;
+        // 最后一张单子被退回、没有东西要改写时，论文不会再交付一次：再审从这里接着走。没审过的旧论文不在这里开审
+        if (documents.get(id)?.paper?.mockRounds?.length) void reviewPaper(folder, id);
+        return false;
+      });
   }
   // The expert panel reviews the delivered paper as a whole (paper-mock-review.js, paper-review-panel.js): reviewers on AIs other
   // than the chapters' authors each read it for one direction, a handling editor merges and rules and scores the venue's rubric,
@@ -747,20 +768,24 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if (force) throw Error('请在论文暂停时请专家团审稿');
       return null;
     }
-    const why = pmr.due(s);
-    if (why && !(force && ['reviewed'].includes(why) && s.status === 'done')) {
+    const outstanding = () => tickets.all(folder).some(t => t.source === request && ['asked', 'accepted', 'running'].includes(t.status));
+    const why = pmr.due(s, { waiting: outstanding() });
+    if (why && !(force && ['reviewed', 'revising'].includes(why) && s.status === 'done')) {
       if (force) throw Error(why === 'real-review' ? '已导入真实审稿意见，不再模拟审稿' : '论文成品生成后才能审稿');
       return null;
     }
     paperReviews.set(request, null);
     let swarm;
-    const identity = pmr.identity(s), attempts = (s.paper.mockReview?.attempts || 0) + 1;
+    // 再审：上一次的意见（还没被这次的记录盖掉）交给审稿人核对
+    const before = pmr.previous(s), round = (s.paper.mockRounds?.length || 0) + 1;
+    const identity = pmr.identity(s), attempts = s.paper.mockReview?.status === 'stale' ? (s.paper.mockReview.attempts || 0) + 1 : 1;
+    const base = s.paper.mockReview?.status === 'stale' ? s.paper.mockReview.before : before;
     let reviewed = false;
     const record = (patch) => {
       const latest = documents.get(request);
       if (!latest?.paper) return null;
       paperReviews.set(request, null);
-      latest.paper.mockReview = { identity, attempts, at: Date.now(), ...(swarm ? { swarm: swarm.view } : {}), ...patch };
+      latest.paper.mockReview = { identity, attempts, round, ...(patch.status === 'stale' && base ? { before: base } : {}), at: Date.now(), ...(swarm ? { swarm: swarm.view } : {}), ...patch };
       documents.save(latest);
       return latest;
     };
@@ -801,7 +826,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       swarm = require('./review-swarm').reviewSwarm(seats, pool, () => send('board:changed', { folder }));
       paperReviews.set(request, swarm.view);
       const { answers, error } = await swarm.collect(async (seat, by) => {
-        const prompt = pmr.seatPrompt(s, venueId, seat, { brief: panel.brief(seat, read(seat.modules, panel.BUDGET.modules)), notes });
+        const prompt = pmr.seatPrompt(s, venueId, seat, { brief: panel.brief(seat, read(seat.modules, panel.BUDGET.modules)), notes, before: base });
         const output = await ask(by, prompt, seat.name);
         return { ...pmr.parseSeat(textOf(output), venueId, seat), by, model: output && Object.hasOwn(output, 'model') ? output.model : modelOf(by) };
       });
@@ -818,7 +843,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       // the handling editor: the first AI of the pool, another one when its answer is not usable
       let review = null, editor = null;
       {
-        const prompt = pmr.editorPrompt(s, venueId, answers, { guide: panel.editorGuide(editorBrief, read(editorBrief.modules, panel.BUDGET.editorModules)) });
+        const prompt = pmr.editorPrompt(s, venueId, answers, { guide: panel.editorGuide(editorBrief, read(editorBrief.modules, panel.BUDGET.editorModules)), before: base });
         for (const by of pool.slice(0, 2)) {
           try {
             review = await swarm.edit(by, async () => {
@@ -841,13 +866,24 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         decision: review.decision, dimensions: review.dimensions, comments: review.comments, dropped: review.dropped,
         rulings: review.rulings, summary: review.summary, panel: panelRecord, ...(missing.length ? { missing } : {}) });
       reviewed = true;
+      const left = pmr.serious(review.comments), final = left.length > 0 && round > pmr.MAX_AGAIN;
+      {
+        const latest = documents.get(request);
+        latest.paper.mockRounds = [...(latest.paper.mockRounds || []), { round, identity, at: review.at, by, venueId, decision: review.decision, overallScore: review.overallScore,
+          comments: review.comments.length, serious: left.length }].slice(-12);
+        // 再审满了还有严重意见：列出来等用户决定，不再自己改
+        if (final) latest.paper.mockLeft = { at: review.at, round, comments: left.map(c => ({ comment: c.comment, ...(c.sectionTitle ? { section: c.sectionTitle } : {}) })) };
+        else delete latest.paper.mockLeft;
+        documents.save(latest);
+      }
       if (!review.comments.length) return done;
       const lab = (floors.data.projects[folder]?.floors || []).some(x => x.template === 'research');
       const current = documents._document(folder, request);
-      require('./paper-rebuttal').planRebuttal(current, pmr.reviewText(review), { venueId });
-      pmr.shapeItems(current.paper.rebuttal, review, { lab });
+      require('./paper-rebuttal').planRebuttal(current, pmr.reviewText(review), { venueId, fresh: true });
+      pmr.shapeItems(current.paper.rebuttal, review, { lab, final });
       current.paper.followLog = [...(current.paper.followLog || []), { kind: 'mock-review', by, comments: review.comments.length, at: Date.now() }].slice(-30);
       documents.save(current);
+      if (final) return documents.get(request);
       await routeRebuttal(folder, request);
       return documents.get(request);
     } catch (error) {
@@ -858,7 +894,15 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }
   // 补实验 to the research floor, 补文献 to the survey floor, as ordinary tickets: the receiving floor's lead still decides, and a
   // run on a rented machine is still asked round by round. Sent as soon as the comments are split (层之间自己解决).
+  // A comment nobody can take now (no research floor, three tickets already out) stays in the list: routing it again from inside its
+  // own routing would never end. The next receipt or delivery tries again.
+  const routing = new Set();
   async function routeRebuttal(folder, request) {
+    if (routing.has(request)) return;
+    routing.add(request);
+    try { await routeOnce(folder, request); } finally { routing.delete(request); }
+  }
+  async function routeOnce(folder, request) {
     const s = documents.get(request);
     if (!s?.paper?.rebuttal) return;
     const layers = floors.data.projects[folder]?.floors || [];
@@ -1218,6 +1262,18 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         }
       }
       return result;
+    },
+    // the winning rounds' code changes for the method chapter (paper-code.js)
+    paperCode:(folder,id)=>require('./paper-code').collect(paper.researchRequests(floors,folder,floors.floorOf(folder,id).id).map(req=>{
+      let snapshot=null;
+      try { snapshot=research.reproSnapshot(req); } catch { /* a damaged snapshot is not used */ }
+      const state=research.get(req);
+      return {request:req,name:state?.roadmap?.direction || String(state?.goal || '').slice(0,30),snapshot};
+    })),
+    // who looks at the PDF's pages (paper-layout.js): one known to read pictures, the user's own choice for looking at screens first
+    paperEyes:()=>{
+      const have=agents().map(a=>a.id).filter(reviewAvailable), sees=id=>have.includes(id) && providers.provider(id).vision===true;
+      return sees(settings.roles?.ui) ? settings.roles.ui : providers.recommend(have).ui.provider;
     },
     paperEvidence:(folder,id,options)=>{
       const evidence=paper.evidence(floors,folder,floors.floorOf(folder,id).id,research,options);
@@ -1597,6 +1653,15 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   void member.startIfPaired().catch(() => {}); // Status and recovery remain available if the local port is busy.
   const research = new Research({
     manager, relay, stageRefs, vaultOf, handsOff: () => settings.handsOff, swarmFor, swarmSplits, maxParallelFor, pickBranchJob, planOnlyFor,
+    // 下面几层调研读过的论文（标题和链接）：路线图要同场比的已发表方法只能从这里挑
+    knownPapers:(folder,request)=>{
+      const { linkIn }=require('./source-link'), current=floors.floorOf(folder,request), out=new Map();
+      const add=(title,link)=>{ if(link && !out.has(link)) out.set(link,{title:String(title||'').replace(link,'').replace(/[\s·（(：:，,-]+$/,'').replace(/\s+/g,' ').trim().slice(0,160),link}); };
+      for(const item of current ? floors.room(folder,current.id) : [])
+        if(item.template==='survey') for(const label of item.package?.sources || []) if(typeof label==='string') add(label,linkIn(label));
+      for(const t of tickets.all(folder)) if(t.source===request) for(const p of t.papers || []) add(p.title,p.link);
+      return [...out.values()].slice(0,40);
+    },
     surveyDesign:(folder,request)=>{
       const current=floors.floorOf(folder,request);
       const notes=[];
@@ -2359,6 +2424,8 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       }
     } else if (action === 'paper-mock-review') {
       await reviewPaper(p.folder, request, { force: true });
+    } else if (action === 'paper-left') {
+      await decideLeft(p.folder, request, input?.revise === true);
     } else if (action === 'plan-rebuttal') {
       documents.planRebuttal(p.folder, request, input?.text || '', {
         venueId: input?.venueId || documents.get(request)?.paper?.submission?.venueId,
@@ -2569,6 +2636,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if(!list){documents.answerField(folder,input.request,input.go===true);return {ok:true};}
       return {ok:true,answered:documents.answerFields(folder,list,input.go===true).length};
     },
+    'paper-left':async(folder,input)=>{ await decideLeft(folder,id(input.request),input.go===true); return {ok:true}; },
     'fetch-model':(folder,input)=>{
       const s=research.get(pivotRequest(folder,input.request));
       if(!Number.isSafeInteger(input.round) || input.round<0)throw Error('轮次不对');

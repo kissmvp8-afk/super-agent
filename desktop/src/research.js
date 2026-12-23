@@ -50,6 +50,8 @@ const RERUN = /换(?:一批|一组|几个|个|些)?(?:新的?)?(?:随机)?种子
 const CHANGES = /学习率|超参|参数|步数|网络|结构|奖励|改(?!变不)|调(?:整|大|小|高|低)|加入|换成|替换/;
 class ResearchError extends Error {}
 class AwaitingLiterature extends Error {}
+// 这一轮自己做不下去了（退回、修复的次数都用完）。软件自己开的对比里，换下一个变体接着做；别的情况照旧停下来问。
+const hopeless = words => Object.assign(new ResearchError(words), { hopeless: true });
 
 // A paid replication is quoted before modifying the completed round, so it can still be handed off.
 function replicationPlan(state, r) {
@@ -71,7 +73,13 @@ function rentalQuote(state, machine, budget) {
   const {power,queue,slots,gpus,tokenSaved,...rental}=machine;
   const layout=slots?.map(({busy,...s})=>({...s,other:busy && busy.request!==state.request?busy.request:null}));
   // Bind the approval to the same next seed before and after _replicate archives the previous run.
-  const pending = r.step === 'decided' && nextAction(state, { paid: true }).ask === 'paid';
+  const next = r.step === 'decided' ? nextAction(state, { paid: true }) : {};
+  const study = next.study || null, pending = next.ask === 'paid' && !study;
+  if (study) {
+    const cap = Math.ceil(study.runs * amount * 100) / 100;
+    const version = crypto.createHash('sha256').update(JSON.stringify([state.request, 'study', study, rental, layout, gpus, state.roadmap?.train, state.roadmap?.eval, terms.key, cap])).digest('hex');
+    return { version, study: { runs: study.runs, cap }, terms: terms.key, words: studyWords(state, study, machine, cap) + terms.words };
+  }
   const seed = pending ? replicationPlan(state, r).nextSeed : r.nextSeed;
   const trials = (r.expertTrials?.length || 0) + (pending ? ownTrials(r).length : 0);
   const version = crypto.createHash('sha256').update(JSON.stringify([state.request, r.n, r.change?.commit, rental,layout,gpus,
@@ -92,6 +100,7 @@ const FORMATS = {
     + '"train": "训练命令", "eval": "python super_agent_eval.py", "notes": "看懂了什么、要用户确认什么", '
     + '"hypothesis": {"claim": "这次要验证的核心主张（一句话）", "falsification": "出现什么实测结果就说明主张不成立"}, '
     + '"components": ["方法里能单独去掉、用来做消融实验的关键部分（2～6 个短名）"], '
+    + '"comparators": [{"name": "同一任务上已发表方法的短名", "link": "它的论文链接，从资料里照抄", "how": "在这套代码里怎么实现、用论文推荐的哪些设置（不超过 200 字）"}], '
     + '"groups": ["这次要比较的实验组短名，只用英文字母、数字、下划线，例如 baseline、tuned（2～8 个）"], '
     + '"collection": "只有靠问卷、湿实验、人工测量采集数据时才写 manual，否则省略", "instrument": "manual 时写每轮采什么、怎么采、一份样本是什么"}',
   change: '{"summary": "改了什么、为什么（不超过 500 字）", "files": ["改过的文件的相对路径"]}',
@@ -155,7 +164,7 @@ function normalizeRoadmap(v, context = {}) {
   if (!thresholds.length && !v.optimization) throw new ResearchError('路线图里没有指标门槛');
   if (new Set(thresholds.map(t => t.key)).size !== thresholds.length) throw new ResearchError('路线图里有重复的指标');
   const hypothesis = hypothesisOf(v.hypothesis);
-  const components = componentsOf(v.components);
+  const components = componentsOf(v.components), comparators = ablations.comparatorsOf(v.comparators);
   // (6th CartPole run) the roadmap gave no groups although every gate named one (default_…, zoo_…): read them off the keys
   let groups = groupsOf(v.groups);
   if (!groups.length) groups = require('./metric-names').groupsOfKeys(thresholds.map(t => t.key));
@@ -170,6 +179,7 @@ function normalizeRoadmap(v, context = {}) {
     ...(manual ? { collection: 'manual', instrument: text(String(v.instrument || ''), 400, '采集方式') } : {}),
     ...(v.optimization == null || manual ? {} : { optimization: comparison.objective(v.optimization) }),
     ...(hypothesis ? { hypothesis } : {}), ...(components.length ? { components } : {}),
+    ...(comparators.length && !manual ? { comparators } : {}),
     ...(groups.length && !manual ? { groups } : {}),
     ...(v.study == null ? {} : { study: require('./research-method').study(v.study) }),
     ...(manual ? {} : (sets => (sets.length ? { datasets: sets } : {}))(require('./machine').datasetPaths(v.datasets))) };
@@ -456,8 +466,16 @@ function paidWords(state, r, machine) {
   return parts.join('；') + '。同意只对这一轮有效。';
 }
 
+// 达标以后还差的那组对比，在租的机器上要先问一次：做什么、一共跑几次、最多花多少。同意以后在这个上限里不再逐次问。
+function studyWords(state, study, machine, cap) {
+  const parts = [study.comparators.length ? '和已发表的' + study.comparators.map(c => '「' + c.name + '」').join('、') + '在同样条件下各跑一遍' : '',
+    study.components.length ? '把' + study.components.map(c => '「' + c + '」').join('、') + '逐个去掉各跑一遍，看哪部分有用' : ''].filter(Boolean);
+  return '第 ' + study.baseRound + ' 轮达标了。写论文前还差一组对比：' + parts.join('；再') + '。在「' + machine.name + '」上一共跑 ' + study.runs + ' 次'
+    + (study.seeds > 1 ? '（每个版本 ' + study.seeds + ' 个种子）' : '') + '，合计最多 ¥' + cap.toFixed(2) + '。同意以后在这个上限内不再逐次问；不跑也可以直接交付现有结果。';
+}
+
 // ---- the next step, from the state alone ------------------------------------------------------------------------------------
-//   {kind: 'ai', step}  {kind: 'run'}  {kind: 'begin', n, plan, auto}  {kind: 'replicate'}  {kind: 'finish'}  {kind: 'ask', ask}  {kind: 'done'}
+//   {kind: 'ai', step}  {kind: 'run'}  {kind: 'begin', n, plan, auto}  {kind: 'replicate'}  {kind: 'study'}  {kind: 'skip'}  {kind: 'finish'}  {kind: 'ask', ask}  {kind: 'done'}
 function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = false, planOnly = false } = {}) {
   if (state.status === 'done') return { kind: 'done' };
   if (state.pivot?.status === 'judging' || state.pivot?.status === 'asked') return { kind: 'ask', ask: 'pivot' };
@@ -480,22 +498,24 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
     case 'stuck': return { kind: 'ask', ask: 'stuck' };
     case 'fork': return { kind: 'fork' };
     case 'decided': {
-      if (direction.rejected(r)) return { kind: 'ask', ask: 'stuck' };
+      if (direction.rejected(r) && !r.skipped) return { kind: 'ask', ask: 'stuck' };
       if (state.ablation && (state.ablation.status === 'running' || r.ablationId)) {
         const variant = ablations.nextVariant(state.ablation);
-        if (!variant) return { kind: 'finish', why: '结构化消融的全部变体已完成独立复核' };
+        if (!variant) return { kind: 'finish', why: state.ablation.auto ? '全部指标达标，对比实验也做完了' : '结构化消融的全部变体已完成独立复核' };
         if (variant.round === r.n && variant.status === 'running') {
           const values = ablations.measuredSeeds(r, state.ablation.primaryKey);
-          if (values.has(r.trace?.seed) && state.ablation.seeds.some(seed => !values.has(seed))) return { kind: 'replicate' };
-          return { kind: 'ask', ask: 'stuck' };
+          // a script that answers every run with a seed of its own never fills the list: stop after one try more than there are seeds
+          if (values.has(r.trace?.seed) && state.ablation.seeds.some(seed => !values.has(seed)) && (r.seedReplications || 0) <= state.ablation.seeds.length) return { kind: 'replicate' };
+          return state.ablation.auto ? { kind: 'skip', why: '训练脚本没有按要求的种子回报结果' } : { kind: 'ask', ask: 'stuck' };
         }
-        return { kind: 'begin', n: r.n + 1, auto: false, ablationId: variant.id,
-          plan: { title: variant.id + ' ' + variant.variant, what: '从完整方法 A0 仅移除「' + variant.disabled[0] +
-            '」。保持其余组件、训练量、评估脚本与种子不变，无论结果好坏均记录。' } };
+        return { kind: 'begin', n: r.n + 1, auto: false, ablationId: variant.id, plan: ablations.roundPlan(variant) };
       }
+      // 达标以后、交付以前：和已发表方法同场比、逐块去掉看哪部分有用。自己的机器直接接着跑，租的机器先问一次总价。
+      const study = !planOnly && ablations.autoOptions(state, best(state));
+      const compare = study && (canAutoSpend ? { kind: 'study', study } : { kind: 'ask', ask: 'paid', study });
       if (state.roadmap.optimization) {
         if (r.comparison && comparison.needsConfirmation(state, r)) return { kind: 'replicate' };
-        if (comparison.exhausted(state)) return { kind: 'finish', why: best(state) ?
+        if (comparison.exhausted(state)) return compare || { kind: 'finish', why: best(state) ?
           '已比较完约定数量的方案，交付通过复核的最好结果' : '比较已结束，目前没有通过独立种子确认的方案' };
       } else if (r.passed || (r.noBatch && r.seedReplications)) {
         const targetSeeds = Number.isInteger(state.roadmap?.targetSeeds) ? state.roadmap.targetSeeds : 1;
@@ -505,7 +525,7 @@ function nextAction(state, { paid = false, handsOff = 'watch', envelopeOk = fals
           if (r.seedIgnored || (r.seedReplications || 0) >= targetSeeds - 1 + unnamed) return { kind: 'ask', ask: 'stuck' };
           return canAutoSpend ? { kind: 'replicate' } : { kind: 'ask', ask: 'paid' };
         }
-        if (r.passed) return { kind: 'finish' };
+        if (r.passed) return compare || { kind: 'finish' };
       }
       if (r.next) return { kind: 'begin', n: r.n + 1, plan: r.next, auto: false };
       const rec = r.conclusion && r.conclusion.options[r.conclusion.recommended];
@@ -548,7 +568,7 @@ function handoff(state) {
       ...(!winner && state.roadmap?.targetSeeds > independentSeedCount(top) && state.roadmap.targetSeeds > 1
         ? { replication: { verified: independentSeedCount(top), target: state.roadmap.targetSeeds } } : {}),
       ...(top.record ? {} : seedSummary(state.roadmap?.thresholds, top)) } : null,
-    deadEnds: state.rounds.filter(r => (!r.comparison || r.comparison.result !== 'confirmed') && r.verdict && !direction.rejected(r) && !r.expertProblems?.length && r !== top && r.n > 0 && !r.seedOnly).map(r => ({ n: r.n, title: r.title, why: r.conclusion ? r.conclusion.text.slice(0, 200) : '' })),
+    deadEnds: state.rounds.filter(r => (!r.comparison || r.comparison.result !== 'confirmed') && r.verdict && !direction.rejected(r) && !r.expertProblems?.length && r !== top && r.n > 0 && !r.seedOnly && !r.ablationId).map(r => ({ n: r.n, title: r.title, why: r.conclusion ? r.conclusion.text.slice(0, 200) : '' })),
     // a re-run with other seeds is a check of how much seeds move the number (6th CartPole run: it was listed as 「走不通的路」)
     reruns: state.rounds.filter(r => r.seedOnly && r.step === 'decided').map(r => ({ n: r.n, title: r.title })),
     rounds: state.rounds.filter(r => r.verdict).length,
@@ -584,9 +604,9 @@ class Research extends FloorRuns {
   // onEvent(kind, payload): to the page (and phone). notes(request, round, state): write the round to Obsidian (or nothing).
   // finished(request, handoff): the floor is done. remind(title, body): a calm system notice.
   constructor({ dir, runAI, who, relay = null, surveyDesign = null, workspaceFor, discard = () => {}, machines, machineStore, budget = null, manager = null, onEvent = () => {}, notes = async () => {},
-    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', swarmFor = null, maxParallelFor = null, pickBranchJob = null, swarmSplits = null, planOnlyFor = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
+    finished = async () => {}, remind = () => {}, lookupFailure = null, stageRefs = null, vaultOf = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', swarmFor = null, maxParallelFor = null, pickBranchJob = null, swarmSplits = null, planOnlyFor = null, knownPapers = null, template = templates.load('research'), now = () => Date.now(), pollMs = 20000 }) {
     super();
-    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, swarmFor, maxParallelFor, pickBranchJob, swarmSplits, planOnlyFor, template, now, pollMs });
+    Object.assign(this, { dir, runAI, who, relay, surveyDesign, workspaceFor, discard, machines, machineStore, budget, manager, onEvent, notes, finished, remind, lookupFailure, stageRefs, vaultOf, experienceFor, onExperience, handsOff, swarmFor, maxParallelFor, pickBranchJob, swarmSplits, planOnlyFor, knownPapers, template, now, pollMs });
     // A branch of a forked round (research-fork.js) is not on any floor: it never asks or notifies the user itself. Its changes show
     // as a change of its main line (whose round.fork.children carry its progress).
     this._branches = new Map();
@@ -732,19 +752,51 @@ class Research extends FloorRuns {
     if (state.roadmap?.collection === 'manual') throw new ResearchError('实测录入的研究没有可重跑的代码，消融请另开一条研究需求，按各变体分别采集');
     const winner = best(state);
     if (!winner || (opts.baseRound != null && opts.baseRound !== winner.n)) throw new ResearchError('消融必须从获胜轮次分叉');
-    const ws = await this._workspace(state);
-    const script = /^(?:(?:node|python3?|bash|sh)\s+)?(?:\.\/)?([\w./-]+\.(?:js|cjs|mjs|py|sh))$/.exec(state.roadmap.eval.trim());
-    const files = state.roadmap.optimization?.evaluationFiles ?? opts.evaluationFiles ?? (script ? [script[1]] : []);
-    if (!Array.isArray(files) || files.length > 8 || !files.every(safeInventoryPath)) throw new ResearchError('评估文件路径无效');
-    const digest = files.length ? await comparison.stamp(ws, winner.change.commit, [...new Set(files)].sort()) : null;
-    if (files.length && (!digest || (winner.comparison?.evaluator && winner.comparison.evaluator !== digest)))
-      throw new ResearchError('获胜版本的评估文件指纹无法核实');
+    const fresh = await this._evaluator(state, winner, opts.evaluationFiles);
     if (this.running(request) || !isDeepStrictEqual(this.get(request), state)) throw new ResearchError('研究状态刚有变化，请刷新消融计划');
-    ablations.startPlan(state, { ...opts, baseRound: winner.n, evaluationFiles: files, evaluatorDigest: digest });
+    ablations.startPlan(state, { ...opts, auto: false, baseRound: winner.n, ...fresh });
     state.status = 'idle';
     state.resumeAfterDecision = true;
     this.save(state);
     return state.ablation;
+  }
+
+  // 获胜版本的评估文件和它的指纹：每个变体都要用同一份
+  async _evaluator(state, winner, extra = null) {
+    const ws = await this._workspace(state);
+    const script = /^(?:(?:node|python3?|bash|sh)\s+)?(?:\.\/)?([\w./-]+\.(?:js|cjs|mjs|py|sh))$/.exec(state.roadmap.eval.trim());
+    const files = state.roadmap.optimization?.evaluationFiles ?? extra ?? (script ? [script[1]] : []);
+    if (!Array.isArray(files) || files.length > 8 || !files.every(safeInventoryPath)) throw new ResearchError('评估文件路径无效');
+    const digest = files.length ? await comparison.stamp(ws, winner.change.commit, [...new Set(files)].sort()) : null;
+    if (files.length && (!digest || (winner.comparison?.evaluator && winner.comparison.evaluator !== digest)))
+      throw new ResearchError('获胜版本的评估文件指纹无法核实');
+    return { evaluationFiles: files, evaluatorDigest: digest };
+  }
+
+  // 达标后自己接着做的那组对比。开不起来（没有种子、评估文件对不上）就记下原因，照常交付，不停下来问。
+  async _startStudy(state, study) {
+    try {
+      ablations.startPlan(state, { baseRound: study.baseRound, components: study.components, comparators: study.comparators, auto: true,
+        ...await this._evaluator(state, best(state)) });
+      state.study = { status: 'started', at: this.now() };
+      const left = (state.roadmap.components || []).slice(ablations.AUTO_COMPONENTS);
+      this._log(state, { who: 'app', text: '达标了，接着做对比实验（' + ablations.planTitle(state.ablation) + '），一共 ' + study.runs + ' 次训练'
+        + (left.length ? '。部件较多，先测前 ' + ablations.AUTO_COMPONENTS + ' 个，' + left.join('、') + ' 没测' : '') });
+    } catch (error) {
+      if (error.name === 'AbortError') throw error;
+      state.study = { status: 'skipped', why: String(error.message || error).slice(0, 200), at: this.now() };
+      this._log(state, { who: 'app', text: '对比实验没开起来，按现有结果交付：' + state.study.why });
+    }
+  }
+
+  // 自动对比里的一个变体做不下去：记下原因换下一个。
+  _skipVariant(state, why) {
+    const r = state.rounds.at(-1);
+    if (!state.ablation?.auto || !ablations.skipVariant(state.ablation, r, require('./plain-words').plainWords(String(why || '').slice(0, 400)))) return false;
+    r.skipped = state.ablation.variants.find(v => v.id === r.ablationId).reason;
+    r.step = 'decided'; r.endedAt = this.now(); r.passed = false;
+    this._log(state, { who: 'app', text: r.title + ' 没做成，跳过：' + r.skipped });
+    return true;
   }
 
   _log(state, entry) {
@@ -951,6 +1003,11 @@ class Research extends FloorRuns {
     }
     if (patch.study !== undefined) rm.study = require('./research-method').study(patch.study);
     if (patch.components !== undefined) rm.components = componentsOf(patch.components);
+    // 路线图卡片上去掉勾的已发表方法不比；只能从拟好的里面选
+    if (Array.isArray(patch.comparators) && rm.comparators) {
+      const kept = rm.comparators.filter(c => patch.comparators.includes(c.name));
+      if (kept.length) rm.comparators = kept; else delete rm.comparators;
+    }
     if (patch.seeds !== undefined) {
       if (!ablations.validSeeds(patch.seeds)) throw new ResearchError('请填写 1～5 个不同的整数种子');
       rm.replicationSeeds = [...patch.seeds]; rm.targetSeeds = patch.seeds.length;
@@ -1088,11 +1145,19 @@ class Research extends FloorRuns {
       return;
     }
     const r = state.rounds[state.rounds.length - 1];
-    const pending = r?.step === 'decided' && nextAction(state, { paid: true }).ask === 'paid';
+    const next = r?.step === 'decided' ? nextAction(state, { paid: true }) : {}, pending = next.ask === 'paid';
     if (!r || (r.step !== 'run' && !pending)) throw new ResearchError('现在没有要开跑的训练');
     const machine = this.machineStore.get(state.machine);
     const quote = rentalQuote(state, machine, this.budget);
     if (!quote || version !== quote.version || state.ask?.kind !== 'paid') throw new ResearchError('报价已变化，请看一下本轮机器、时长和金额');
+    if (quote.study) {   // 达标后的那组对比：一次同意总次数和总上限
+      const bound = envelopeVersion(state, machine, this.budget);
+      if (!bound) throw new ResearchError('当前机器单价、时长上限或月度预算不允许开跑这组对比');
+      state.budgetEnvelope = { maxRounds: quote.study.runs, remainingRounds: quote.study.runs, maxCost: quote.study.cap, spentCost: 0, version: bound.version, createdAt: this.now() };
+      state.sinceUser = 0;
+      this._recordAnswer(state, '同意在租的训练机上跑对比实验：最多 ' + quote.study.runs + ' 次，总花销不超过 ¥' + quote.study.cap.toFixed(2));
+      return;
+    }
     let words = '同意在租的训练机上跑第 ' + r.n + ' 轮';
     const rounds = Number(options?.rounds);
     if (Number.isInteger(rounds) && rounds >= 2) {
@@ -1399,6 +1464,8 @@ class Research extends FloorRuns {
         else if (action.kind === 'begin') this._begin(state, action);
         else if (action.kind === 'fork') await this._forkWait(state, signal);
         else if (action.kind === 'replicate') this._replicate(state);
+        else if (action.kind === 'study') await this._startStudy(state, action.study);
+        else if (action.kind === 'skip') this._skipVariant(state, action.why);
         else if (action.kind === 'finish') { await this._finish(state, action.why || '全部指标达标'); return; }
         else if (action.kind === 'run') await this._run(state, machine, signal);
         else {
@@ -1412,6 +1479,7 @@ class Research extends FloorRuns {
           if (this.manager.waitingTickets(state.folder, request)) return;
           continue;
         }
+        if (error.hopeless && this._skipVariant(state, error.message)) { this.save(state); continue; }
         this._stuck(state, error);
         this.save(state);
         this.onEvent('research:ask', { request, ask: state.ask });
@@ -1430,7 +1498,7 @@ class Research extends FloorRuns {
     if (ask === 'roadmap' && state.cycleResume?.reusedCheckpoint) return '后来的训练用了同名权重，请确认最好一轮单独保存的文件';
     if (ask === 'roadmap' && state.cycleCommandNeeded) return '请确认能接着最好一轮权重和配置运行的训练命令';
     if (ask === 'roadmap') return '路线图拟好了：看一下指标门槛、训练命令和用哪台训练机，没问题就开跑' + gateWords(state);
-    if (ask === 'paid') return paidWords(state, r, machine);
+    if (ask === 'paid') return rentalQuote(state, machine, this.budget)?.words || paidWords(state, r, machine);
     if (ask === 'collect') {
       const what = r.n > 0 && r.plan?.what ? r.plan.what : state.roadmap.instrument;
       return '第 ' + r.n + ' 轮「' + r.title + '」等你录入实测数据' + (what ? '：' + what.slice(0, 160) : '');
@@ -1811,7 +1879,9 @@ class Research extends FloorRuns {
       const pro = this.manager?.professional?.(state.folder, state.request);
       const hint = pro ? (await this.manager.contract(state, 'instructions')).plan : '';
       const exp = typeof this.experienceFor === 'function' ? (this.experienceFor(state.folder, state.goal, 'research') || '') : '';
-      const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '' }) + hint + exp;
+      const known = (this.knownPapers?.(state.folder, state.request) || []).slice(0, 30);
+      const prompt = this._prompt('roadmap', { goal: state.goal, stairs: state.stairs || '',
+        papers: known.length ? '调研里读过的论文（comparators 只能从这里挑）：\n' + known.map(p => '- ' + p.title + ' ' + p.link).join('\n') : '' }) + hint + exp;
       let got;
       try { got = await this._ai('roadmap', prompt, { cwd: snap, signal, state }); }
       catch (e) {
@@ -1835,6 +1905,10 @@ class Research extends FloorRuns {
       const untested = [...new Set([...(receipts?.length ? evidence.unsupportedClaims(receipts).map(c => c.claim) : []),
         ...(choices || []).filter(c => c.action === 'test').map(c => c.hypothesis)])];
       // what the literature did not support goes to the person as questions still to test, never as known
+      const papers = [...(this.knownPapers?.(state.folder, state.request) || []), ...(receipts || []).flatMap(x => x.papers || [])];
+      const usable = ablations.knownOnly(roadmap.comparators, papers);
+      if (roadmap.comparators && usable.length < roadmap.comparators.length) this._log(state, { who: 'app', step: 'roadmap', text: '有 ' + (roadmap.comparators.length - usable.length) + ' 个要比的论文在调研资料里找不到，没有放进对比' });
+      if (usable.length) roadmap.comparators = usable; else delete roadmap.comparators;
       if (untested.length) { roadmap.untested = untested; roadmap.notes = (roadmap.notes + '\n待测（文献未证实）：' + roadmap.untested.join('；')).slice(0, 900); }
       if (choices?.some(c => c.action === 'test')) roadmap.notes += '\n探索实验建议：' + choices.filter(c => c.action === 'test').map(c => c.test).join('；');
       const reviewed = { ...roadmap, evidenceReviewed:true, by: provider, model, ...(choices ? {evidenceDecisions:choices} : {}), ...(substitution ? { substitution } : {}) };
@@ -1845,6 +1919,7 @@ class Research extends FloorRuns {
         }
         if (!panel.proposal.optimization) delete reviewed.optimization;
         Object.assign(reviewed, panel.proposal, { review: panel.review });
+        if (usable.length) reviewed.comparators = usable; else delete reviewed.comparators;
         state.roadmapAlternatives = panel.changes;
       }
       this._prefillGates(state, reviewed, raw);
@@ -1962,7 +2037,7 @@ class Research extends FloorRuns {
       r.returns += 1;
       const said = noteWords(result.summary).slice(0, 120);
       this._log(state, { who: 'app', step: 'change', text: '说改了文件，实际一个也没改，退回重写' });
-      if (r.returns >= (this.loop.review_returns || 3)) throw new ResearchError('改代码那一步交回了 ' + r.returns + ' 次，一个文件都没改' + (said ? '（AI 说：' + said + '）' : ''));
+      if (r.returns >= (this.loop.review_returns || 3)) throw hopeless('改代码那一步交回了 ' + r.returns + ' 次，一个文件都没改' + (said ? '（AI 说：' + said + '）' : ''));
       r.problems = ['上一次交回时说' + (said ? '「' + said + '」' : '改好了') + '，但工作副本里一个文件都没有变。请真正改动文件后再交回。'];
       return;
     }
@@ -2048,7 +2123,7 @@ class Research extends FloorRuns {
       this._log(state, { who: provider, step: 'review', text: v.verdict === 'ok' ? '审过了' : '要改：' + v.problems.join('；').slice(0, 200) });
       if (v.verdict === 'ok') { r.step = 'run'; return; }
       r.returns += 1;
-      if (r.returns >= (this.loop.review_returns || 3)) throw new ResearchError('改动审了 ' + r.returns + ' 次还没通过：' + v.problems.join('；').slice(0, 300));
+      if (r.returns >= (this.loop.review_returns || 3)) throw hopeless('改动审了 ' + r.returns + ' 次还没通过：' + v.problems.join('；').slice(0, 300));
       r.problems = v.problems;
       r.step = 'change';
     } finally { this.discard(snap); }
@@ -2234,7 +2309,7 @@ class Research extends FloorRuns {
               await this._recoverToChange(state, r, '触发自动早停止损（' + alert.words + '）：请降低学习率、加梯度裁剪、检查损失/奖励数值稳定性或缩小 batch 后重试', st.tail);
               return;
             }
-            throw new ResearchError('触发自动早停止损，已取消训练以节省算力：' + alert.words);
+            throw hopeless('触发自动早停止损，已取消训练以节省算力：' + alert.words);
           }
         } else if (r.run.collapseStreak) {
           r.run.collapseStreak = 0;
@@ -2248,13 +2323,13 @@ class Research extends FloorRuns {
           r.run.endedAt = this.now();
           r.run.elapsedMs = st.elapsedMs;
           r.run.job = null;
-          throw new ResearchError('这一轮已到批准的训练时长，训练机已停下本轮任务');
+          throw hopeless('这一轮已到批准的训练时长，训练机已停下本轮任务');
         }
         if (st.done) break;
         if (machine.paid && machine.maxHours && this.now() - r.run.startedAt > machine.maxHours * 3600e3) {
           await this.machines.cancel(machine, r.run.job);
           r.run.job = null;
-          throw new ResearchError('第 ' + r.n + ' 轮在「' + machine.name + '」上跑过了上限 ' + machine.maxHours + ' 小时，已经停下，免得多花钱');
+          throw hopeless('第 ' + r.n + ' 轮在「' + machine.name + '」上跑过了上限 ' + machine.maxHours + ' 小时，已经停下，免得多花钱');
         }
         this.save(state);
         this.onEvent('research:output', { request: state.request, chunk: r.run.tail, live: r.run.live });
@@ -2277,15 +2352,15 @@ class Research extends FloorRuns {
             await this._recoverToChange(state, r, '显存不够（OOM）：请调小 batch size、开启梯度累积或混合精度后重试', st.tail);
             return;
           }
-          throw new ResearchError('显存不够，建议这间房换一个整卡槽位或调小 batch');
+          throw hopeless('显存不够，建议这间房换一个整卡槽位或调小 batch');
         }
         const why = which + (code === undefined ? '没有跑完' : '跑崩了（退出码 ' + code + '）');
-        if(machine.assigned?.gpu!=null)throw new ResearchError(why+'。请核对本槽位日志；如显存不够，可换整卡槽位或调小 batch');
+        if(machine.assigned?.gpu!=null)throw hopeless(why+'。请核对本槽位日志；如显存不够，可换整卡槽位或调小 batch');
         if (r.fixes < maxFixes) {
           await this._recoverToChange(state, r, why, st.tail);
           return;
         }
-        throw new ResearchError(why + '：' + st.tail.trim().split('\n').slice(-3).join(' ').slice(0, 300));
+        throw hopeless(why + '：' + st.tail.trim().split('\n').slice(-3).join(' ').slice(0, 300));
       }
       const attempt = r.run.job.token;
       let data;
@@ -2300,7 +2375,7 @@ class Research extends FloorRuns {
           await this._recoverToChange(state, r, '评估结果读取失败（' + err.message + '），请检查评估脚本是否生成有效的 ' + METRICS_FILE, st.tail);
           return;
         }
-        throw err;
+        throw Object.assign(err, { hopeless: true });
       }
       await this._accept(state, r, machine, data, { tail: st.tail, attempt, maxFixes });
     } finally {
@@ -2732,7 +2807,7 @@ class Research extends FloorRuns {
         r.run.ok = false;
         (r.executionErrors ??= []).push({ attempt, phase: 'contract', exit: null, codes: contract.issues.map(i => i.code) });
         r.run.job = null;
-        throw new ResearchError('评估结果未满足已确认的实验契约：' + contract.issues.map(i => i.message).join('；'));
+        throw hopeless('评估结果未满足已确认的实验契约：' + contract.issues.map(i => i.message).join('；'));
       }
     } else {
       delete r.contractIssues;
@@ -2931,8 +3006,8 @@ class Research extends FloorRuns {
           if(r.record){(r.supersededRecords??=[]).push(r.record);delete r.record;delete r.data;}
           this._log(state,{who:'app',step:'critique',text:'专家要求补做评估：'+gate.problems.join('；')});
         }
-        if (gate.needsRun && !state.forkOf && this.manager?.judgePivot && direction.signal(state)?.rule === 'same-must' && await this._considerPivot(state, signal)) return;
-        if (exhausted) throw new ResearchError('专家连续三次未放行：'+gate.problems.join('；'));
+        if (gate.needsRun && !state.forkOf && !r.ablationId && this.manager?.judgePivot && direction.signal(state)?.rule === 'same-must' && await this._considerPivot(state, signal)) return;
+        if (exhausted) throw hopeless('专家连续三次未放行：'+gate.problems.join('；'));
         if (gate.needsRun) return;
       }
     }
@@ -2941,7 +3016,7 @@ class Research extends FloorRuns {
     if (v.verdict === 'changes') {
       r.step = 'analyze';
       if (r.critiques >= (this.loop.critique_returns || 2))
-        throw new ResearchError('结论仍未通过独立复核，实测和修改意见已保留：' + v.problems.join('；'));
+        throw hopeless('结论仍未通过独立复核，实测和修改意见已保留：' + v.problems.join('；'));
       r.critiques += 1;
       return;
     }
@@ -3069,6 +3144,7 @@ class Research extends FloorRuns {
           throw Object.assign(new ResearchError('路线图已更新，请查看最新的方案'), { status: 409 });
       }
       if (!proposal.optimization) delete state.roadmap.optimization;
+      delete proposal.comparators;   // 要比的论文只认核对过出处的那几篇
       Object.assign(state.roadmap, proposal);
     }
     opinion.choice = side;

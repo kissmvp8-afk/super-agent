@@ -6,12 +6,15 @@
 // editor answers, the seats' comments are merged without one (no score is made up). The comments go into the ordinary rebuttal flow:
 // 补实验 and 补文献 as tickets to the floors below, writing comments straight back to the chapter they point at
 // (paper-followup.js), so the paper is revised before the person ever sees a real review.
-// A paper is reviewed this way once. A review that found the manuscript changed under it is tried again at most once more;
-// a real review the person pasted is never replaced.
+// 改完再审（2026-12-22，用户选「最多再审 2 次」）：意见都处理完、论文重新交付后，同一个专家团对着上次的意见再审一次，先逐条看改没改好，
+// 再看有没有新的严重问题。没有严重意见（high）就停；再审满 2 次还有严重意见就不再自动改，列给用户决定（left）。
+// A review that found the manuscript changed under it is tried again at most once more; a real review the person pasted is
+// never replaced. Papers reviewed before this existed (no mockRounds) are not picked up again.
 const { createHash } = require('node:crypto');
 const mock = require('./research-mock-review');
 const { readable, paperTitle } = require('./paper');
 const { cleanText } = require('./research-design-export');
+const { allItems, routeItems } = require('./paper-rebuttal');
 
 const KINDS = {
   experiment: 'research:补实验',
@@ -22,6 +25,7 @@ const MAX_COMMENTS = 8;
 const SEAT_COMMENTS = 4;
 const EDITOR_BODY_BUDGET = 30000;
 const MAX_ATTEMPTS = 2;
+const MAX_AGAIN = 2;   // 第一次以外，最多再审几次
 const BODY_BUDGET = 60000;
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);
 
@@ -50,15 +54,44 @@ function venueFor(s, planVenue) {
 }
 
 // Whether a delivered paper should be reviewed now. Returns null when it should, otherwise why not.
-function due(s) {
+// waiting: a ticket this paper sent is still out (its answer will change the text), so a re-review would come too early.
+const serious = (comments) => (comments || []).filter((c) => c.severity === 'high');
+function unsettled(s) {
+  const p = s.paper, skipped = p.rebuttal?.routed?.skipped || [];
+  return allItems(s).some((q) => q.autoReply?.status === 'revising') ||
+    routeItems(s).some((q) => !skipped.some((x) => String(x).startsWith(q.id + '：')));
+}
+function due(s, { waiting = false } = {}) {
   const p = s?.paper;
   if (!p?.bundle || s.status !== 'done' || !Array.isArray(p.sections)) return 'not-delivered';
   if (p.rebuttal && !p.rebuttal.mock) return 'real-review';
   const r = p.mockReview;
   if (!r) return null;
   if (r.status === 'stale' && (r.attempts || 0) < MAX_ATTEMPTS && r.identity !== identity(s)) return null;
+  const rounds = p.mockRounds || [];
+  if (r.status === 'completed' && rounds.length && rounds.length <= MAX_AGAIN && !p.mockLeft && serious(r.comments).length && r.identity !== identity(s))
+    return waiting || unsettled(s) ? 'revising' : null;
   return 'reviewed';
 }
+// 上一次审稿的意见和作者怎么处理的，给再审的人逐条核对
+function previous(s) {
+  const p = s.paper, items = p.rebuttal?.mock ? p.rebuttal.items || [] : [];
+  if (p.mockReview?.status !== 'completed' || !p.mockRounds?.length) return null;
+  const how = (q) => {
+    const all = q ? [q, ...(q.subItems || [])] : [];
+    const back = all.flatMap((x) => x.returns || []).map((t) => t.result).filter(Boolean).join('；').slice(0, 300);
+    if (all.some((x) => ['drafted', 'unchanged'].includes(x.autoReply?.status) || x.status === 'done')) return back ? '补了材料并改了正文：' + back : '改了正文';
+    if (all.some((x) => x.autoReply?.status === 'declined')) return '下层没有接这张单，没有补做';
+    return '没有处理';
+  };
+  return { round: p.mockRounds.length, comments: (p.mockReview.comments || []).map((c, i) => ({ comment: c.comment, severity: c.severity, from: c.from || [], handled: how(items[i]) })) };
+}
+const AGAIN = '这是修改以后的再审。先对照稿件逐条核对上一次的意见改好了没有：改好了的不要再提；没改好、或者改出了新问题的，说明哪里还不行。'
+  + '已经在正文里如实写成局限的，算处理过。新的意见只提会动摇数据、方法或结论的严重问题，不要为了凑数提小毛病。';
+const againText = (before, seat = null) => {
+  const mine = before.comments.filter((c) => !seat || !c.from.length || c.from.includes(seat));
+  return AGAIN + '\n上一次的意见和作者的处理：' + (mine.length ? JSON.stringify(mine.map(({ comment, severity, handled }) => ({ comment, severity, handled }))) : '你这个方向上次没有意见。');
+};
 
 // The manuscript as the reviewers read it: measured facts spelled out, the project folder's path removed, within a budget.
 function manuscript(s, budget = BODY_BUDGET) {
@@ -96,11 +129,12 @@ const FACT_RULE = '意见只针对论文里能看到的问题，引用具体章�
 const DECISIONS = { accept: '接受', minor: '小修', major: '大修', reject: '拒稿' };
 
 // One seat of the panel (paper-review-panel.js): one direction only, the whole manuscript, its own brief.
-function seatPrompt(s, venueId, seat, { brief = '', notes = '' } = {}) {
+function seatPrompt(s, venueId, seat, { brief = '', notes = '', before = null } = {}) {
   const v = mock.getVenue(venueId);
   return [
     '你是期刊投稿前模拟审稿专家团里的「' + seat.name + '」，目标轨道 ' + v.id + '。专家团另有几位审稿人各管一个方向，你只从自己的方向独立审这篇论文，不评别的方向，也不打总分。',
     brief,
+    before ? againText(before, seat.id) : '',
     FACT_RULE + '这个方向没有值得提的问题就返回空数组，不要凑数。',
     COMMENT_RULES + '最多 ' + SEAT_COMMENTS + ' 条，按重要性排序；severity 取 high（触及数据、方法或结论）、medium 或 low。recommendation 是只看你这个方向时的建议档位。',
     '禁止用作拒稿或扣分依据：' + JSON.stringify(v.notValidRejectReasons),
@@ -134,7 +168,7 @@ function parseSeat(rawText, venueId, seat) {
 }
 
 // The handling editor: reads every seat's comments (and the manuscript, to check them), merges, rules, scores and decides.
-function editorPrompt(s, venueId, seats, { guide = '' } = {}) {
+function editorPrompt(s, venueId, seats, { guide = '', before = null } = {}) {
   const v = mock.getVenue(venueId);
   return [
     '你是这次投稿前模拟审稿的责任编辑，代表专家团给出最终审稿意见。下面是 ' + seats.length + ' 位各管一个方向的审稿人独立给出的意见。',
@@ -151,6 +185,7 @@ function editorPrompt(s, venueId, seats, { guide = '' } = {}) {
     }),
     '只返回 JSON {venueId,overallScore,dimensions:[{id,score,note}],decision:"accept|minor|major|reject",comments:[{kind:"experiment|literature|writing",section,comment,severity:"high|medium|low",from:["审稿人编号"]}],rulings:[{issue,decision:"adopt|reject",why}],summary,notViolatingOfficialExclusions:true}，用 <<<PAPER_REVIEW_JSON 和 PAPER_REVIEW_JSON>>> 两行包住。',
     guide,
+    before ? againText(before) : '',
     '各位审稿人的意见：' + JSON.stringify(seats.map((r) => ({ id: r.seat, name: r.name, recommendation: r.recommendation, summary: r.summary, comments: r.comments }))),
     manuscript(s, EDITOR_BODY_BUDGET),
   ].filter(Boolean).join('\n');
@@ -233,7 +268,8 @@ function reviewText(review) {
 // After paper-rebuttal.planRebuttal split reviewText(review): each item carries the reviewer's own kind and chapter, not a
 // keyword guess. Experiments with no research floor to run them are answered in the text as a stated limitation. Writing
 // comments are marked for paper-followup to send straight back to their chapter.
-function shapeItems(rebuttal, review, { lab = true } = {}) {
+// final: the last automatic review still has serious comments; nothing is sent or rewritten until the person says so.
+function shapeItems(rebuttal, review, { lab = true, final = false } = {}) {
   if (rebuttal.items.length !== review.comments.length) throw Error('模拟审稿意见没有按条拆开');
   rebuttal.items.forEach((item, i) => {
     const c = review.comments[i];
@@ -249,9 +285,9 @@ function shapeItems(rebuttal, review, { lab = true } = {}) {
       subItems: [{ id: item.reviewer + '-Q' + (i + 1) + 'a', comment, actions, status: 'pending' }],
     });
   });
-  rebuttal.mock = { by: review.by, model: review.model || null, venueId: review.venueId, at: review.at };
+  rebuttal.mock = { by: review.by, model: review.model || null, venueId: review.venueId, at: review.at, ...(final ? { final: true } : {}) };
   return rebuttal;
 }
 
-module.exports = { identity, venueFor, due, manuscript, seatPrompt, parseSeat, editorPrompt, mergeSeats, parse, reviewText, shapeItems,
+module.exports = { serious, previous, MAX_AGAIN, identity, venueFor, due, manuscript, seatPrompt, parseSeat, editorPrompt, mergeSeats, parse, reviewText, shapeItems,
   KINDS, DECISIONS, MAX_ATTEMPTS, MAX_COMMENTS, SEAT_COMMENTS };
