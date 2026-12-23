@@ -254,6 +254,7 @@ let arenaStore = null;          // 双 AI 赛马比选记录 (arena.js)
 const arenaControllers = new Map();
 let quotaStarts = null;         // 花了多少: each request's quota readings from when its work started ({file, data: {request: {at, readings}}})
 let roleStore = null;           // the user's own roles (custom-roles.js)
+let ideaInbox = null;           // the ideas and project cards (idea-inbox.js)
 let troubles = null;            // 出错先自己修，修不好才出图 (trouble-actions.js)
 let serverTools = null;         // the person's servers for the AIs (server-tools.js)
 let building = null;            // the floors of each project and its research floors (floor-actions.js)
@@ -526,7 +527,7 @@ function districtInputs() {
     triggers: Array.isArray(d.triggers) ? d.triggers.slice(0, 4).map(t => String(t).slice(0, 40)) : [],
     checks: Array.isArray(d.checks) ? d.checks.slice(0, 4).map(c => ({ level: c.level === 'must' ? 'must' : 'advice', text: String(c.text || '').slice(0, 80) })) : [],
   }));
-  return { seen: seenStore().data, troubles: troubles?.views() || [], snoozed: projectStore ? projectStore.snoozedNow() : {}, districtName:settings.districtName, budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null, expertDrafts,
+  return { seen: seenStore().data, troubles: troubles?.views() || [], projectCards: ideaInbox?.waiting() || [], snoozed: projectStore ? projectStore.snoozedNow() : {}, districtName:settings.districtName, budget:budget.view(), patrol:patrol?.items || [], patrolAt:patrol?.at || null, cleaner:cleaner?.view() || null, expertDrafts,
     planningNow:[...planning.keys()].filter(k => !k.includes('\u0000') || k.includes('\u0000refine:')).map(k => k.split('\u0000')[0]) };
 }
 
@@ -2731,7 +2732,7 @@ function registerActions() {
 
   const phoneView = () => ({ on: phone.running(), devices: phone.devices(), remote: { wanted: settings.remote, chosen: settings.remoteChosen, ...tailnet.state() } });
   const folderForIdea = id => phoneActions.folderFor(id);
-  const ideas = new IdeaInbox(path.join(app.getPath('userData'),'ideas.json'), {
+  const ideas = ideaInbox = new IdeaInbox(path.join(app.getPath('userData'),'ideas.json'), {
     experts:building.experts, folderFor:folderForIdea,
     mergeReferences:(previous,latest)=>{ attachments.attachFrom(latest,previous); return previous; },
     chooseVault:async()=>{ const d=await dialog.showOpenDialog(window,{title:'选一个放笔记的文件夹',message:NOTES_FOLDER_WORDS,...notesStart(),properties:['openDirectory','createDirectory']}); return d.canceled ? null : d.filePaths[0]; },
@@ -2789,7 +2790,7 @@ function registerActions() {
       if (!folder) return;
       if (userText) projectStore.appendMessage(folder,{role:'user',text:userText});
       projectStore.appendMessage(folder,{role:'coordinator',kind:'project-card',projectCard:card.id,text:card.reply || '项目卡已更新。'});
-      send('coordinator:changed',{folder});tellPhone('requests');
+      send('coordinator:changed',{folder,card:true});tellPhone('requests');
     },
   });
   // Private copies of chat attachments (attachments.js) are cleaned up without asking: whatever a request, a chat message, an
@@ -4235,8 +4236,10 @@ function registerActions() {
       const { items, mine } = now;
       const { cards, record } = cardPush.fresh(mine, items, projectStore.cardsPushed(folder));
       projectStore.setCardsPushed(folder, record);
-      if (!cards.length) continue;
-      for (const card of cards) projectStore.appendMessage(folder, { role: 'coordinator', kind: 'needs', text: cardPush.textFor(card), needs: [card] });
+      // the project card is itself a message of this conversation: it is not said a second time
+      const said = cards.filter(c => c.kind !== 'project-card');
+      if (!said.length) continue;
+      for (const card of said) projectStore.appendMessage(folder, { role: 'coordinator', kind: 'needs', text: cardPush.textFor(card), needs: [card] });
       send('coordinator:changed', { folder });
     }
   };

@@ -57,6 +57,7 @@ test('district builds only the project; project coordinator receives originals a
   assert.equal(f.projects.size,1);
   const received=f.inbox.cards[made.intake.id];
   assert.equal(received.kind,'project');
+  assert.deepEqual(f.inbox.waiting().map(c=>[c.project,c.id,c.prepared]),[[projectId(made.folder),made.intake.id,false]]);
   assert.deepEqual(received.originals,before.originals);
   assert.equal(received.attachmentKey,'private-files');
   assert.equal(f.inbox.openCount(),0,'project cards do not inflate the district inspiration count');

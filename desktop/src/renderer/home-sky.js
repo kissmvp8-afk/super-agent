@@ -283,6 +283,12 @@ window.HomeSky = (() => {
     root.append(stage, table);
     host.append(root);
     const home = host.closest('.home') || host;
+    // while you talk the hand is gathered into one pile right above the box you type in (2026-12-23 用户：「卡牌貌似不见了」)
+    const pile = el('div', 'hs-pile'); pile.hidden = true;
+    pile.setAttribute('role', 'group'); pile.setAttribute('aria-label', '等你拿主意的事');
+    const form = home.querySelector('.assistant-form');
+    if (form) form.before(pile);
+    const talkingNow = () => home.classList.contains('talking');
 
     let projects = [], cards = [], order = [], later = new Set(), answered = new Map(), busy = new Map(), drafts = new Map();
     let sig = '', cardSig = '', sheet = null, flying = false, stash = null;
@@ -634,7 +640,70 @@ window.HomeSky = (() => {
       });
       lightTop();
     }
+    // the pile: up to three small cards one behind the other, the top one's question, and its recommended answer to play
+    let pileLeaving = null;
+    function drawPile() {
+      const all = visible(), list = all.slice(0, 7), up = talkingNow() && list.length > 0;
+      if (!up) {
+        if (pile.hidden || pileLeaving) return;
+        if (calm()) { pile.hidden = true; return; }
+        pile.classList.add('leaving');   // out of the flow at once, so the street is measured without it
+        pileLeaving = pile.animate([{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: '0 14px' }], { duration: M().ms('exit'), easing: M().ease('in'), fill: 'forwards' });
+        pileLeaving.onfinish = () => { pileLeaving.cancel(); pileLeaving = null; pile.classList.remove('leaving'); pile.hidden = true; };
+        return;
+      }
+      if (pileLeaving) { pileLeaving.cancel(); pileLeaving = null; pile.classList.remove('leaving'); pile.hidden = true; }
+      const arriving = pile.hidden, was = pile.dataset.card, held = pile.contains(document.activeElement) ? document.activeElement.className : '';
+      sel = Math.min(sel, list.length - 1);
+      const c = list[sel], state = busy.get(c.id), rec = Number.isInteger(c.recommended) && c.options[c.recommended] ? c.recommended : null;
+      pile.dataset.card = c.id;
+      const minis = el('span', 'pl-stack');
+      [0, 1, 2].slice(0, Math.min(3, list.length)).reverse().forEach(back => {
+        const x = list[(sel + back) % list.length], t = byProject.get(x.project);
+        const m = el('span', 'pl-mini s-' + (t?.g.style || 'brick'));
+        m.style.setProperty('--back', back);
+        m.append(art(x, t, true));
+        minis.append(m);
+      });
+      const open = el('button', 'pl-open'); open.type = 'button';
+      const words = el('span', 'pl-words');
+      words.append(el('small', '', (c.projectName ? c.projectName + ' · ' : '') + (all.length > 1 ? all.length + ' 件事等你拿主意' : '等你拿主意')), el('b', '', c.question));
+      open.append(minis, words);
+      open.setAttribute('aria-label', '打开这张牌：' + c.question);
+      open.addEventListener('click', () => expand(c));
+      const kids = [open];
+      if (list.length > 1) {
+        const next = el('button', 'pl-next'); next.type = 'button';
+        next.setAttribute('aria-label', '换一张'); next.title = '换一张';
+        next.append(window.Icon ? window.Icon('chevrons-right') : document.createTextNode('›'));
+        next.addEventListener('click', () => { sel = (sel + 1) % list.length; markSel(); drawPile(); });
+        kids.push(next);
+      }
+      const play = el('div', 'dk-opt dk-play-row pl-play' + (rec !== null ? ' recommended' : '') + (state && state.i === rec ? ' ' + state.phase : ''));
+      const b = el('button', 'dk-play'); b.type = 'button';
+      b.disabled = Boolean(state) && state.phase !== 'error';
+      const say = el('span', 'dk-play-words'), tick = el('span', 'dk-tick');
+      say.append(el('b', '', rec !== null ? c.options[rec].label : '看看各个选项'));
+      tick.append(mark()); b.append(say, tick);
+      b.addEventListener('click', () => { if (rec !== null) choose(c, rec); else expand(c); });
+      play.append(b); kids.push(play);
+      if (state?.error) kids.push(el('div', 'dk-error', state.error));
+      pile.replaceChildren(...kids);
+      pile.hidden = false;
+      if (held) pile.getElementsByClassName(held)[0]?.focus({ preventScroll: true });
+      if (calm()) return;
+      if (arriving) {   // the hand comes down from the street and is squared up into the pile
+        pile.animate([{ opacity: 0, translate: '0 -34px' }, { opacity: 1, translate: '0 0' }], { duration: M().ms('slow', 1.3), easing: M().ease('spring') });
+        minis.querySelectorAll('.pl-mini').forEach((m, i) => m.animate([{ translate: (i - 1) * 46 + 'px -30px', rotate: (i - 1) * 16 + 'deg' }, {}], { duration: M().ms('slow', 1.5), easing: M().ease('spring') }));
+      } else if (was !== c.id) {
+        words.animate([{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: '0 0' }], { duration: M().ms('base'), easing: M().ease('out') });
+        minis.lastChild.animate([{ translate: '-16px -8px', rotate: '-14deg', opacity: .3 }, { opacity: 1 }], { duration: M().ms('slow'), easing: M().ease('spring') });
+      }
+    }
+    // the card on the screen: the small one on top of the pile while you talk, the one in the hand otherwise
+    const cardOnScreen = id => (talkingNow() ? (pile.hidden ? null : pile.querySelector('.pl-mini:last-child')) : deck.querySelector(`[data-card="${CSS.escape(id)}"]`));
     function drawDeck(entering = false) {
+      drawPile();
       const list = visible().slice(0, 7);
       deckCount.textContent = visible().length ? visible().length + ' 张' : '';
       root.classList.toggle('bare', !list.length);
@@ -650,7 +719,7 @@ window.HomeSky = (() => {
       deck.replaceChildren(...list.map((c, i) => faceNode(c, i, list.length)));
       if (!before.size) fit();
       if (sheet) {   // the opened card stands in for its place in the hand
-        const here = deck.querySelector(`[data-card="${CSS.escape(sheet.id)}"]`);
+        const here = cardOnScreen(sheet.id);
         if (here) { here.style.visibility = 'hidden'; sheet.from = here; }
       }
       // the hand closes up: each card glides from where it was; a card new to the hand is dealt in from below
@@ -708,14 +777,14 @@ window.HomeSky = (() => {
     function redraw(entering = false) { if (sheet) fillSheet(); drawDeck(entering); }
     // the card goes home: it shrinks into the bell of its building, the bell rings once
     async function flyHome(c) {
-      const node = (sheet && sheet.box) || deck.querySelector(`[data-card="${CSS.escape(c.id)}"]`);
+      const node = (sheet && sheet.box) || (talkingNow() ? pile : cardOnScreen(c.id));
       const t = byProject.get(c.project);
       if (!node || calm()) return;
       if (sheet) {   // the city comes back into focus first, so the card is seen landing on its roof
         root.classList.remove('sheeted');
         veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: M().ms('base'), easing: M().ease('out'), fill: 'forwards' });
       }
-      const from = node.getBoundingClientRect(), z = sheet ? 1 : dk;
+      const from = node.getBoundingClientRect(), z = sheet || talkingNow() ? 1 : dk;
       const target = (t?.bell || t?.node)?.getBoundingClientRect();
       if (target) {
         const dx = target.left + target.width / 2 - (from.left + from.width / 2), dy = target.top + target.height / 2 - (from.top + from.height / 2);
@@ -732,7 +801,7 @@ window.HomeSky = (() => {
       }
     }
     async function putLater(c) {
-      const node = deck.querySelector(`[data-card="${CSS.escape(c.id)}"]`);
+      const node = cardOnScreen(c.id);
       if (node && !calm()) await node.animate([{ translate: '0 0', opacity: 1 }, { translate: '0 90px', opacity: 0 }], { duration: M().ms('exit'), easing: M().ease('in'), fill: 'forwards' }).finished.catch(() => {});
       later.add(c.id); order = order.filter(id => id !== c.id); order.push(c.id);
       hooks.onLater?.(c);
@@ -795,7 +864,7 @@ window.HomeSky = (() => {
     // and comes face up as the big card; then its options are dealt out from under it
     async function expand(c) {
       if (sheet || flying) return;
-      const from = deck.querySelector(`[data-card="${CSS.escape(c.id)}"]`);
+      const from = cardOnScreen(c.id), small = talkingNow();
       const box = el('div', 'dk-sheet'); box.dataset.phase = root.dataset.phase;
       box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', c.question);
       sheet = { id: c.id, box, from };
@@ -809,8 +878,10 @@ window.HomeSky = (() => {
       const big = box.querySelector('.dk-big'), opts = [...box.querySelectorAll('.dk-fan > .dk-opt')];
       veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: M().ms('slow'), easing: M().ease('out') });
       // the card in hand becomes a loose card in the air
-      const a = from.getBoundingClientRect(), w = from.offsetWidth, h = from.offsetHeight, cs = getComputedStyle(from);
-      const fly = from.cloneNode(true);
+      // (from the pile the small card grows into the one it stands for, which waits unseen in the hand)
+      const face = small ? deck.querySelector(`[data-card="${CSS.escape(c.id)}"]`) || from : from;
+      const a = from.getBoundingClientRect(), w = face.offsetWidth, h = face.offsetHeight, cs = getComputedStyle(from);
+      const fly = face.cloneNode(true);
       fly.classList.add('dk-flyer'); fly.dataset.phase = root.dataset.phase; fly.classList.remove('sel');
       const [ax, ay] = centre(a);
       Object.assign(fly.style, { left: ax - w / 2 + 'px', top: ay - h / 2 + 'px', width: w + 'px', height: h + 'px', rotate: '0deg', translate: '0 0', scale: '1' });
@@ -818,10 +889,10 @@ window.HomeSky = (() => {
       from.style.visibility = 'hidden';
       big.style.visibility = 'hidden'; opts.forEach(o => { o.style.visibility = 'hidden'; });
       const bb = big.getBoundingClientRect(), [bx, by] = centre(bb), k = bb.height / h;
-      const r0 = cs.rotate === 'none' ? '0deg' : cs.rotate, s0 = (cs.scale === 'none' ? 1 : Number(cs.scale) || 1) * dk;
+      const r0 = cs.rotate === 'none' ? '0deg' : cs.rotate, s0 = small ? from.offsetHeight / h : (cs.scale === 'none' ? 1 : Number(cs.scale) || 1) * dk;
       const turn = M().ms('slow', 1.7);
       await fly.animate([
-        { transform: `${P}translate(0, -26px) rotate(${r0}) scale(${s0})`, offset: 0 },
+        { transform: `${P}translate(0, ${small ? 0 : -26}px) rotate(${r0}) scale(${s0})`, offset: 0 },
         { transform: `${P}translate(0, -70px) rotate(0deg) scale(${s0 * 1.08})`, offset: .32 },
         { transform: `${P}translate(${bx - ax}px, ${by - ay}px) rotateY(90deg) scale(${k})`, offset: 1 },
       ], { duration: turn, easing: M().ease('flow'), fill: 'forwards' }).finished.catch(() => {});
@@ -846,7 +917,7 @@ window.HomeSky = (() => {
       sheet = null;
       root.classList.remove('sheeted');
       for (const t of byProject.values()) t.node.classList.remove('focus');
-      const target = deck.querySelector(`[data-card="${CSS.escape(box.dataset.card || '')}"]`) || from;
+      const target = cardOnScreen(box.dataset.card || '') || from, z = talkingNow() ? 1 : dk;
       if (!now && !calm() && target && target.isConnected) {
         // the reverse: options gathered up, the card turns face down, and drops back into its place in the hand
         const big = box.querySelector('.dk-big');
@@ -860,13 +931,13 @@ window.HomeSky = (() => {
         const [bx, by] = centre(bc), [tx, ty] = centre(target.getBoundingClientRect()), k = bc.height / target.offsetHeight;
         box.remove();
         target.style.visibility = '';
-        target.animate([{ transform: `${P}translate(${(bx - tx) / dk}px, ${(by - ty) / dk}px) rotateY(-90deg) scale(${k / dk})` }, { transform: `${P}translate(0, 0) rotateY(0deg) scale(1)` }],
+        target.animate([{ transform: `${P}translate(${(bx - tx) / z}px, ${(by - ty) / z}px) rotateY(-90deg) scale(${k / z})` }, { transform: `${P}translate(0, 0) rotateY(0deg) scale(1)` }],
           { duration: M().ms('slow', 1.2), easing: M().ease('out') });
       }
       box.remove(); veil.hidden = true;
       for (const a of veil.getAnimations()) a.cancel();
       if (target) target.style.visibility = '';
-      deck.focus({ preventScroll: true });
+      (talkingNow() ? pile.querySelector('.pl-open') : deck)?.focus({ preventScroll: true });
     }
 
     // what only says when something was looked at or how long it takes: different at every reading, and not drawn here
@@ -887,7 +958,7 @@ window.HomeSky = (() => {
       }
       drawHead();
     }
-    return { update, tools, root, place: fit, close: () => closeSheet(true), get open() { return Boolean(sheet); } };
+    return { update, tools, root, place: () => { drawPile(); fit(); }, close: () => closeSheet(true), get open() { return Boolean(sheet); } };
   }
   return { mount, building, phaseOf };
 })();
