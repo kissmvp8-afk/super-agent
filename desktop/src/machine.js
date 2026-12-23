@@ -124,17 +124,18 @@ const ps1 = lines => Buffer.from('\ufeff' + lines.join('\r\n'));   // with its m
 // Windows: the job as a scheduled task of its own, so it outlives the connection. S4U runs whether or not the person is logged in there (needs an
 // administrator account); else it runs in their open session. On battery too, without the scheduler's three-day limit and low priority. It says
 // STARTED only once the job itself has begun; if it never does, it is marked so that it cannot begin later unseen.
+const SCHEDULER = "$s = New-Object -ComObject Schedule.Service; $s.Connect(); $root = $s.GetFolder('\\'); ";   // not the cmdlets: those need WMI, which an ordinary account may not use over ssh
 function beginTask(token, folder, dir, paid) {
-  return ["$ErrorActionPreference = 'Stop'", "$ProgressPreference = 'SilentlyContinue'", "$name = 'SuperAgent-" + token + "'", "$dir = '" + dir + "'", "$why = ''",
-    paid ? "$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"' + $dir + '\\lease.ps1\"') -WorkingDirectory '" + folder + "'"
-      : "$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/s /c \"\"' + $dir + '\\run.cmd\"\"') -WorkingDirectory '" + folder + "'",
-    '$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -Priority 5',
-    "foreach ($logon in 'S4U','Interactive') {", '  try {',
-    '    $who = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType $logon',
-    '    Register-ScheduledTask -TaskName $name -Action $action -Settings $settings -Principal $who -Force | Out-Null', '    Start-ScheduledTask -TaskName $name',
-    "    for ($i = 0; $i -lt 40; $i++) { if (Test-Path -LiteralPath \"$dir\\running\") { 'STARTED'; exit 0 }; Start-Sleep -Milliseconds 250 }",
-    '  } catch { $why = $_.Exception.Message }', '}',
-    'New-Item -Type File "$dir\\cancelled" -Force | Out-Null', 'Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue', "'NOT_STARTED ' + $why", 'exit 1', ''];
+  return ["$ErrorActionPreference = 'Stop'", "$ProgressPreference = 'SilentlyContinue'", "$name = 'SuperAgent-" + token + "'", "$dir = '" + dir + "'", "$why = ''", 'try {', '  ' + SCHEDULER,
+    '  $task = $s.NewTask(0)', '  $task.Settings.DisallowStartIfOnBatteries = $false', '  $task.Settings.StopIfGoingOnBatteries = $false', "  $task.Settings.ExecutionTimeLimit = 'PT0S'", '  $task.Settings.Priority = 5',
+    '  $action = $task.Actions.Create(0)', "  $action.WorkingDirectory = '" + folder + "'",
+    paid ? "  $action.Path = 'powershell.exe'; $action.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"' + $dir + '\\lease.ps1\"'"
+      : "  $action.Path = 'cmd.exe'; $action.Arguments = '/s /c \"\"' + $dir + '\\run.cmd\"\"'",
+    '  foreach ($logon in 2, 3) {   # S4U, then the open session', '    try {',
+    '      $made = $root.RegisterTaskDefinition($name, $task, 6, [Security.Principal.WindowsIdentity]::GetCurrent().Name, $null, $logon)', '      [void]$made.Run($null)',
+    "      for ($i = 0; $i -lt 40; $i++) { if (Test-Path -LiteralPath \"$dir\\running\") { 'STARTED'; exit 0 }; Start-Sleep -Milliseconds 250 }",
+    '    } catch { $why = $_.Exception.Message }', '  }', '  New-Item -Type File "$dir\\cancelled" -Force | Out-Null', '  $root.DeleteTask($name, 0)', '} catch { if (!$why) { $why = $_.Exception.Message } }',
+    "'NOT_STARTED ' + $why", 'exit 1', ''];
 }
 const HOST = /^[A-Za-z0-9_][A-Za-z0-9._@-]{0,252}$/;   // user@host or a host alias; never starts with "-" (an ssh option)
 const MAX_TAIL = 8000;
@@ -504,7 +505,9 @@ class Machines {
     if (machine.os === 'windows') {
       const win = folder.replace(/\//g, '\\');
       const d = '.super-agent-run\\' + token;
-      const lines = ['@echo off', 'chcp 65001 >nul', 'cd /d "' + win + '" || exit /b 1', 'if exist "' + d + '\\cancelled" exit /b', 'mkdir "' + d + '\\running" 2>nul || exit /b 0', 'if exist ' + METRICS_FILE + ' del /q ' + METRICS_FILE];
+      const lines = ['@echo off', 'chcp 65001 >nul', 'cd /d "' + win + '" || exit /b 1', 'if exist "' + d + '\\cancelled" exit /b', 'mkdir "' + d + '\\running" 2>nul || exit /b 0',
+        'call :job 9> "' + d + '\\alive"', 'exit /b', ':job',   // held open for as long as anything of the job runs: how status tells
+        'if exist ' + METRICS_FILE + ' del /q ' + METRICS_FILE];
       lines.push('set "PYTHONIOENCODING=utf-8"');   // a progress bar or an emoji must not end a training on a Chinese Windows
       if(machine.sourceFolder)lines.push('set "SUPER_AGENT_PROJECT_ROOT='+machine.sourceFolder+'"');
       if (validSeed !== null) lines.push('set "SUPER_AGENT_SEED=' + validSeed + '"');
@@ -646,8 +649,8 @@ class Machines {
         : '';
       const look = machine.os === 'windows'
         ? // not running any more: its done mark tells whether it finished; without one it was cut off (a restart). A finished job's task is taken away.
-          powershell("$d='.super-agent-run\\" + job.token + "'; $t=Get-ScheduledTask -TaskName SuperAgent-" + job.token + " -ErrorAction SilentlyContinue; if ($t.State -eq 'Running') { 'ALIVE' } else { 'GONE' }; "
-          + "if ($t -and (Test-Path \"$d\done\")) { Unregister-ScheduledTask -InputObject $t -Confirm:$false -ErrorAction SilentlyContinue }; . \"$d\status.ps1\"")
+          powershell("$d='.super-agent-run\\" + job.token + "'; if (Test-Path \"$d\\alive\") { try { [IO.File]::Open((Resolve-Path \"$d\\alive\").ProviderPath,'Open','ReadWrite','None').Close(); 'GONE' } catch { 'ALIVE' } }; "
+          + "if (Test-Path \"$d\\done\") { try { " + SCHEDULER + "$root.DeleteTask('SuperAgent-" + job.token + "', 0) } catch {} }; . \"$d\\status.ps1\"")
         : slurmCheck + 'p=$(cat ' + job.dir + '/pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo ALIVE; ' + (slurmCheck ? '' : 'elif [ -n "$p" ]; then echo GONE; ') + 'fi; sh ' + job.dir + '/status.sh';
       const r = await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, look)], { signal });
       if (r.code !== 0) { const e = new MachineError('暂时连不上训练机：' + sshWords(r.tail)); e.unreachable = true; throw e; }
@@ -683,8 +686,8 @@ class Machines {
       : '';
     const end = machine.os === 'windows'
       ? // the whole tree by hand: ending a task leaves the programs its script started
-        powershell("New-Item -Type File '.super-agent-run\\" + job.token + "\\cancelled' -Force -ErrorAction SilentlyContinue | Out-Null; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + job.token + "\\run.cmd*' -or $_.CommandLine -like '*" + job.token + "\\lease.ps1*' } | ForEach-Object { taskkill /T /F /PID $_.ProcessId }; "
-          + "Stop-ScheduledTask -TaskName SuperAgent-" + job.token + " -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName SuperAgent-" + job.token + " -Confirm:$false -ErrorAction SilentlyContinue")
+        powershell("New-Item -Type File '.super-agent-run\\" + job.token + "\\cancelled' -Force -ErrorAction SilentlyContinue | Out-Null; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*" + job.token + "\\run.cmd*' -or $_.CommandLine -like '*" + job.token + "\\lease.ps1*' } | ForEach-Object { taskkill /T /F /PID $_.ProcessId }; "
+          + "try { " + SCHEDULER + "$root.GetTask('SuperAgent-" + job.token + "').Stop(0); $root.DeleteTask('SuperAgent-" + job.token + "', 0) } catch {}")
       : slurmCancel + 'touch ' + job.dir + '/cancelled; p=$(cat ' + job.dir + '/pid 2>/dev/null); [ -n "$p" ] && (kill -TERM -- -$p 2>/dev/null || (pkill -TERM -P $p; kill -TERM $p)); true';
     await this.exec('ssh', [...sshArgs(machine), machine.host, remoteLine(machine, end)]).catch(() => {});
   }

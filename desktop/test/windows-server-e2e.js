@@ -56,10 +56,10 @@ const until = async (what, look, ms = 60000) => { for (const end = Date.now() + 
 
     const waiting = () => Number(ps("@(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -like '*wait.py*' }).Count"));
     await section('commands, output in UTF-8 and in GBK', async () => {
-      assert.match(await act('server_run', { command: 'echo first&& cd&& exit /b 3' }), /退出码 3\nfirst[\s\S]*训练 区\\super-agent-work/);
       fs.writeFileSync(path.join(cwd, '说话.py'), "import sys\nsys.stdout.buffer.write('训练开始\\n'.encode('gbk'))\nsys.stdout.flush()\nprint('第 1 轮 🚀')\n");
       fs.writeFileSync(path.join(cwd, 'wait.py'), 'import time\nprint("waiting", flush=True)\ntime.sleep(600)\n');
       assert.match(await act('server_upload', { paths: ['.'] }), /说话\.py/);
+      assert.match(await act('server_run', { command: 'echo first&& cd&& exit /b 3' }), /退出码 3\nfirst[\s\S]*训练 区\\super-agent-work/);
       assert.match(await act('server_run', { command: 'python 说话.py > out.txt && type out.txt' }), /训练开始\r?\n第 1 轮 🚀/);
       assert.match(await act('server_look', { what: 'read', path: 'out.txt', lines: 1 }), /^第 1 轮 🚀$/);
       assert.match(await act('server_look', { what: 'files' }), /说话\.py/);
