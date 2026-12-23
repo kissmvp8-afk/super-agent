@@ -61,6 +61,25 @@
 .wbd-change-mark { color: var(--ok); font-weight: 700; }
 .wbd-text { margin: 0; }
 .wbd-empty { margin: 0; color: var(--muted); }
+.wbd-live { display: grid; gap: 6px; padding: 9px 11px; border-left: 2px solid var(--accent); border-radius: 0 var(--r-s) var(--r-s) 0;
+  background: color-mix(in srgb, var(--soft) 68%, transparent); min-width: 0; }
+.wbd-live.is-done { border-left-color: var(--ok); background: color-mix(in srgb, var(--soft) 45%, transparent); }
+.wbd-live-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.wbd-live-step { font-size: var(--fs-xs); font-weight: 600; color: var(--text); white-space: normal; overflow-wrap: anywhere; }
+.wbd-live-who { display: inline-flex; align-items: center; padding: 0 6px; border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 1.55;
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent); white-space: nowrap; }
+.wbd-live-action { font-size: var(--fs-2xs); color: var(--accent); white-space: normal; overflow-wrap: anywhere; }
+.wbd-live-basis { margin: 0; font-size: var(--fs-xs); line-height: 1.55; color: var(--ink-soft, var(--text)); white-space: normal; overflow-wrap: anywhere; }
+.wbd-live-trail { display: grid; gap: 5px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent); }
+.wbd-live-sub { display: grid; grid-template-columns: 10px minmax(0, 1fr); align-items: start; gap: 7px; font-size: var(--fs-xs); line-height: 1.45; min-width: 0; }
+.wbd-live-dot { width: 6px; height: 6px; margin-top: 5px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--off); background: transparent; }
+.wbd-live-sub.s-done .wbd-live-dot { border-color: var(--ok); background: var(--ok); }
+.wbd-live-sub.s-doing .wbd-live-dot { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+.wbd-live-sub-body { display: grid; gap: 1px; min-width: 0; }
+.wbd-live-sub-label { color: var(--text); font-weight: 500; white-space: normal; overflow-wrap: anywhere; }
+.wbd-live-sub.s-done .wbd-live-sub-label, .wbd-live-sub.s-todo .wbd-live-sub-label { color: var(--muted); font-weight: 400; }
+.wbd-live-sub.s-doing .wbd-live-sub-label { font-weight: 600; }
+.wbd-live-sub-basis { font-size: var(--fs-2xs); line-height: 1.45; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
 .wbd-ratio { display: flex; align-items: center; gap: 14px; }
 .wbd-ratio .wbd-ring-arc { stroke: var(--gold, var(--accent)); }
 .wbd-ratio-say { display: grid; gap: 2px; }

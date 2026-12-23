@@ -95,7 +95,7 @@
   }
 
   // 结果：指标条对门槛（bars）/ 验收几条过了（ratio）/ 方案几张（options）/ 一句话
-  function resultOf(st) {
+  function resultOf(st, skipLiveFacts = false) {
     const facts = Array.isArray(st.facts) ? st.facts : [];
     const bars = facts.find(f => f?.data?.kind === 'bars');
     if (bars) {
@@ -120,7 +120,8 @@
     }
     const bad = facts.find(f => f?.data?.kind === 'list' && f.data.bad);
     if (bad) { const box = el('div', 'sf-result is-bad'); box.append(el('span', 'sf-warn', String(bad.data.items.length)), el('span', 'sf-result-v', bad.data.items[0])); box.title = bad.k + '：' + bad.data.items.join('；'); return box; }
-    const first = facts.find(f => f && f.v);
+    const LIVE_FACT_KEYS = new Set(['当前子步', '判断依据', '查证依据']);
+    const first = facts.find(f => f && f.v && (!skipLiveFacts || !LIVE_FACT_KEYS.has(f.k)));
     return first ? el('div', 'sf-result is-text', first.v) : null;
   }
 
@@ -220,11 +221,37 @@
     if (st.tag) who.append(el('span', 'sf-tag', st.tag));
     if (who.childElementCount) b.append(who);
     if (st.loop) { const lp = loopOf(st.loop); if (lp) b.append(lp); }
-    if (state === 'doing' && st.progressLabel) {
-      const nowLine = el('div', 'sf-now');
-      nowLine.append(el('span', 'sf-now-dot'), el('span', 'sf-now-text', st.progressLabel));
-      nowLine.title = st.progressLabel;
-      b.append(nowLine);
+    const lv = st.live && typeof st.live === 'object' ? st.live : null;
+    const isActive = state === 'doing' || state === 'wait' || state === 'stuck';
+    const liveStep = isActive ? (typeof lv?.step === 'string' && lv.step.trim() ? lv.step.trim() : (typeof st.progressLabel === 'string' ? st.progressLabel.trim() : '')) : '';
+    const liveBasis = typeof lv?.basis === 'string' ? lv.basis.trim() : '';
+    const liveAction = isActive && typeof lv?.action === 'string' && lv.action.trim() && lv.action.trim() !== liveStep ? lv.action.trim() : '';
+    const liveTrail = Array.isArray(lv?.trail) ? lv.trail.filter(x => x && x.label) : [];
+    const showLive = Boolean(isActive ? (liveStep || liveBasis || liveAction || liveTrail.length) : (state === 'done' && (liveBasis || liveTrail.length)));
+    if (showLive) {
+      const box = el('div', 'sf-live' + (state === 'done' ? ' is-done' : ''));
+      if (liveStep) {
+        const nowLine = el('div', 'sf-now');
+        nowLine.append(el('span', 'sf-now-dot'), el('span', 'sf-now-text', liveStep));
+        nowLine.title = liveStep;
+        box.append(nowLine);
+      }
+      if (liveAction) box.append(el('div', 'sf-live-action', liveAction));
+      if (liveBasis) box.append(el('div', 'sf-live-basis', liveBasis));
+      if (liveTrail.length) {
+        const tr = el('div', 'sf-live-trail');
+        for (const item of liveTrail) {
+          const s = ['done', 'doing', 'todo'].includes(item.state) ? item.state : 'todo';
+          const row = el('div', 'sf-live-sub s-' + s);
+          const body = el('div', 'sf-live-sub-body');
+          body.append(el('span', 'sf-live-sub-label', item.label + (item.who ? ' · ' + item.who : '')));
+          if (item.basis) body.append(el('span', 'sf-live-sub-basis', item.basis));
+          row.append(el('i'), body);
+          tr.append(row);
+        }
+        box.append(tr);
+      }
+      b.append(box);
     }
     if (Array.isArray(st.tree) && st.tree.length) {   // the ways one step was split: one line each, the best in gold
       const ways = el('div', 'sf-ways');
@@ -236,7 +263,7 @@
       if (st.tree.length > 5) ways.append(el('div', 'sf-way more', '+' + (st.tree.length - 5)));
       b.append(ways);
     }
-    const res = resultOf(st);
+    const res = resultOf(st, showLive);
     if (res) b.append(res);
     const waited = waitedWords(st);   // 等你 / 卡住: how long it has sat, in the state's colour
     const time = st.state === 'done' ? tookWords(st.took ?? st.spent) : waited || (st.since ? new Date(st.since).toTimeString().slice(0, 5) + ' 起' : '');

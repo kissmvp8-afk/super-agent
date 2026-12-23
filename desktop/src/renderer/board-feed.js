@@ -46,6 +46,7 @@
       ...(Array.isArray(st.swarms) && st.swarms.length > 1 ? { teams: st.swarms.filter(x => x?.view?.team?.members?.length).map(x => ({ request: x.request, title: x.title || '', current: Boolean(x.current), team: x.view.team })) } : {}),
       steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, value: s.value || '', tag: s.tag || '', who: s.who || '',
         progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null,
+        ...(s.live && typeof s.live === 'object' ? { live: s.live } : {}),
         lane: Number.isInteger(s.swarm) ? s.swarm : 0, ...(s.trouble ? { trouble: s.trouble } : {}),   // 卡在哪（trouble-figure.js）
         // 步骤树（step-flow.js）：谁做 · 哪个模型 · 思考强度、查它的那位、模块等谁、做了多久、下一轮的几个方向
         ...(s.run ? { run: s.run } : {}), ...(s.check ? { check: s.check } : {}), ...(Array.isArray(s.after) ? { after: s.after } : {}),

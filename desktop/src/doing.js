@@ -20,7 +20,7 @@ function clip(text, max = 24) {
   const s = String(text || '').replace(/\s+/g, ' ').trim();
   return Array.from(s).length > max ? Array.from(s).slice(0, max - 1).join('') + '…' : s;
 }
-const base = file => clip(path.basename(String(file || '')), 28);
+const base = file => clip(path.basename(String(file || '').replace(/\\/g, '/')), 28);
 function host(url) { try { return new URL(String(url)).hostname.replace(/^www\./, ''); } catch { return ''; } }
 
 // One tool call of an AI, in plain words. null: nothing worth saying.
@@ -42,15 +42,37 @@ function fromTool(name, input = {}) {
 
 // A line another program printed while it works (Codex, Gemini/Antigravity, Kimi, OpenCode): only clear tool lines are read.
 function fromLine(line) {
-  const s = String(line || '').trim();
-  if (!s || s.length > 240) return null;
-  let m = s.match(/(?:web[_ ]?search|google_web_search|searching(?: the web)?(?: for)?|searched(?: the web)?(?: for)?)\s*[:：(]?\s*["“'(]?([^"”')]{2,80})["”')]?\s*\)?$/i);
+  const s = String(line || '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim();
+  if (!s || s.length > 240 || /^[{\uFF08]|^<<</.test(s)) return null;
+  if (/^(?:[✓✔•●▸›>*-]\s*)?(?:thinking|reasoning)\s*(?:\.{3}|…|:|：)?$/i.test(s)) return '正在思考';
+  if (/^(?:[✓✔•●▸›>*-]\s*)?(?:grep_search|list_directory|search_file_content|ripgrep)\b/i.test(s)
+    || /^(?:[✓✔•●▸›>*-]\s*)?(?:grep|glob)\s*[:：(]/i.test(s)
+    || /^(?:[✓✔•●▸›>*-]\s*)?(?:searching\s+files|listing\s+(?:files|directory))(?:\s*[:：(]|\s+(?:in\b|for\b|["'`])|\s*(?:\.{3}|…)?$)/i.test(s)) {
+    return '正在翻找相关的文件';
+  }
+  let m = s.match(/(?:web_?search|google_web_search)(?:\s*[:：(]\s*["“'(]?|\s+["“'(])([^"”')]{2,80}?)["”')]?\s*\)?(?:\.{3}|…)?$/i)
+    || s.match(/^(?:[✓✔•●▸›>*-]\s*)?(?:web[_ ]?search|google_web_search)\s*[:：(]?\s*["“'(]?([^"”')]{2,80}?)["”')]?\s*\)?(?:\.{3}|…)?$/i)
+    || s.match(/^(?:[✓✔•●▸›>*-]\s*)?(?:searching|searched)\s+the\s+web(?:\s+for)?\s*[:：(]?\s*["“'(]?([^"”')]{2,80}?)["”')]?\s*\)?(?:\.{3}|…)?$/i)
+    || s.match(/^(?:[✓✔•●▸›>*-]\s*)?(?:searching|searched)(?:\s+for)?(?:\s*[:：(]\s*["“'(]?|\s+["“'(])([^"”')]{2,80}?)["”')]?\s*\)?(?:\.{3}|…)?$/i)
+    || s.match(/^(?:[✓✔•●▸›>*-]\s*)?searching(?:\s+for)?\s+([^"”').]{2,80}?)(?:\.{3}|…)$/i);
   if (m) return '正在查资料：' + clip(m[1]);
-  m = s.match(/(?:web_?fetch|fetching|fetch_url)\s*[:：(]?\s*(https?:\/\/\S+)/i);
+  if (/^(?:[✓✔•●▸›>*-]\s*)?(?:web[_ ]?search|google_web_search|searching(?:\s+the\s+web)?)\s*(?:\.{3}|…)?$/i.test(s)) return '正在查资料';
+  m = s.match(/(?:web_?fetch|fetch_url|open_url)\s*[:：(]?\s*["'`(]?(https?:\/\/[^\s"'`)]+)/i)
+    || s.match(/^(?:[✓✔•●▸›>*-]\s*)?(?:fetching|browsing|browse|opening)\s*[:：(]?\s*["'`(]?(https?:\/\/[^\s"'`)]+)/i);
   if (m) return host(m[1]) ? '正在看网页：' + host(m[1]) : '正在看网页';
-  m = s.match(/^(?:[✓✔•>*-]\s*)?(?:read_file|readfile|reading|read)\s*[:：(]?\s*["'`]?([^\s"'`)]+\.[A-Za-z0-9]{1,8})/i);
+  m = s.match(/^(?:[✓✔•●▸›>*-]\s*)?(?:browsing|fetching)\s*[:：(]?\s*["'`]?([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|ai|edu|gov|dev|app|cn|co|uk|de|jp|fr|ca|au|info|me|xyz|tech|cloud|wiki|news|blog|site|page)(?:\/[^\s"'`)]*)?)["'`]?\s*\)?(?:\.{3}|…)?$/i);
+  if (m) { const h = host('https://' + m[1]); return h ? '正在看网页：' + h : '正在看网页'; }
+  if (/^(?:[✓✔•●▸›>*-]\s*)?(?:browsing|fetching)(?:\s+(?:the\s+)?(?:web|page|url))?\s*(?:\.{3}|…)?$/i.test(s)) return '正在看网页';
+  m = s.match(/^(?:[✓✔•●▸›>*-]\s*)?(?:read_file|readfile|view_file|open_file|reading|read|viewing)\s*[:：(]?\s*["'`]?(?!https?:\/\/)([^\s"'`)]+\.[A-Za-z][A-Za-z0-9]{0,7})(?=$|[\s"'`),:：…]|\.{3})/i);
   if (m) return '正在看文件：' + base(m[1]);
-  if (/^(?:[✓✔•>*-]\s*)?(?:exec|run_shell_command|running command)\b/i.test(s)) return '正在运行一条命令';
+  m = s.match(/^(?:\*{3}\s+(?:Update|Add|Delete)\s+File\s*:\s*|(?:[✓✔•●▸›>*-]\s*)?(?:edit_file|write_file|apply_patch|editing|edited|writing|updating|patching|creating|replace)\s*[:：(]?\s*)["'`]?(?!https?:\/\/)([^\s"'`)]+\.[A-Za-z][A-Za-z0-9]{0,7})(?=$|[\s"'`),:：…]|\.{3})/i);
+  if (m) return '正在改文件：' + base(m[1]);
+  if (/^(?:[✓✔•●▸›>*-]\s*)?(?:apply_patch|edit_file|write_file)(?:\s*[:：(]|\s*(?:\.{3}|…)?$)/i.test(s)) return '正在改文件';
+  if (/^(?:[✓✔•●▸›>*-]\s*)?(?:exec|run_shell_command|running\s+command)\b/i.test(s)
+    || /^(?:[✓✔•●▸›>*-]\s*)?(?:bash|shell)\s*[:：(]/i.test(s)
+    || /^(?:[✓✔•●▸›>*-]\s*)?running(?:\s*[:：]|\s+[`$]|\s+(?:bash|sh|zsh|shell|script|tests?)\b)/i.test(s)) {
+    return '正在运行一条命令';
+  }
   return null;
 }
 
@@ -109,13 +131,14 @@ const signal = () => current()?.signal || null;
 const say = words => current()?.say(words);
 const who = (name, r = null) => current()?.who(name, r);
 
-// For one AI run (main.js runAI): what it does, read from Claude's events (onStep) or another program's printed lines (onProgress).
+// For one AI run (main.js runAI): what it does, read from Claude/Codex's events (onStep) or another program's printed lines (onProgress).
 function watchRun(id) {
   const r = current();
   if (!r) return null;
-  let pending = '', said = '';
+  let pending = '', said = '', sawStep = false;
   return {
     step(event) {
+      sawStep = true;
       if (event?.kind === 'tool') r.act(fromTool(event.name, event.input));
       else if (event?.kind === 'think' || event?.kind === 'text') r.think();
     },
@@ -126,7 +149,7 @@ function watchRun(id) {
       if (d) r.draft(d);
     },
     progress(chunk) {
-      if (id === 'claude') return;   // Claude's own events come through step()
+      if (id === 'claude' || sawStep) return;   // structured events already come through step()
       pending += String(chunk || '');
       const lines = pending.split('\n');
       pending = lines.pop().slice(-400);

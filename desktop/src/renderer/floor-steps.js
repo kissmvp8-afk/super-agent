@@ -425,24 +425,64 @@
         }
         li.className = 'fs-step ' + state + (i === now ? ' now' : '') + (s.fresh ? ' fresh' : '') + (request ? ' can-jump' : '');
         li.querySelector('.fs-text').textContent = s.name;
+        const nameEl = li.querySelector('.fs-name');
         // 「/model 模块2 opus」这类只给这一步的设定：行尾一枚小签（floor-steps.js 的 tag）
         let tune = li.querySelector('.fs-tune');
         if (typeof s.tag === 'string' && s.tag) {
-          if (!tune) { tune = Object.assign(document.createElement('span'), { className: 'fs-tune' }); li.querySelector('.fs-name').append(tune); }
+          if (!tune) { tune = Object.assign(document.createElement('span'), { className: 'fs-tune' }); nameEl.append(tune); }
           tune.textContent = s.tag;
           tune.title = '只给这一步的设定（/model、/effort）';
         } else tune?.remove();
+        // 正在做 / 等你 / 卡住的步骤：展示当前子步骤、实时动作、判断依据与子步骤轨迹（不截断）
+        const lv = s.live && typeof s.live === 'object' ? s.live : null;
+        const isActive = state === 'doing' || state === 'wait' || state === 'stuck';
+        const liveStep = isActive ? (typeof lv?.step === 'string' && lv.step.trim() ? lv.step.trim() : (typeof s.progressLabel === 'string' ? s.progressLabel.trim() : '')) : '';
+        const liveBasis = isActive && typeof lv?.basis === 'string' ? lv.basis.trim() : '';
+        const liveAction = isActive && typeof lv?.action === 'string' && lv.action.trim() && lv.action.trim() !== liveStep ? lv.action.trim() : '';
+        const liveWho = isActive && typeof lv?.who === 'string' ? lv.who.trim() : '';
+        const liveTrail = isActive && Array.isArray(lv?.trail) ? lv.trail.filter(x => x && x.label) : [];
+        let liveBox = li.querySelector('.fs-live');
+        if (liveStep || liveBasis || liveAction || liveTrail.length) {
+          if (!liveBox) { liveBox = Object.assign(document.createElement('span'), { className: 'fs-live' }); nameEl.append(liveBox); }
+          const parts = [];
+          if (liveStep || liveWho || liveAction) {
+            const headRow = Object.assign(document.createElement('span'), { className: 'fs-live-now' });
+            if (liveStep) headRow.append(Object.assign(document.createElement('span'), { className: 'fs-live-step', textContent: liveStep }));
+            if (liveWho) headRow.append(Object.assign(document.createElement('span'), { className: 'fs-live-who', textContent: liveWho }));
+            if (liveAction) headRow.append(Object.assign(document.createElement('span'), { className: 'fs-live-action', textContent: liveAction }));
+            parts.push(headRow);
+          }
+          if (liveBasis) parts.push(Object.assign(document.createElement('span'), { className: 'fs-live-basis', textContent: liveBasis }));
+          if (liveTrail.length) {
+            const tr = Object.assign(document.createElement('span'), { className: 'fs-live-trail' });
+            for (const item of liveTrail) {
+              const st = ['done', 'doing', 'todo'].includes(item.state) ? item.state : 'todo';
+              const sub = Object.assign(document.createElement('span'), { className: 'fs-live-sub s-' + st });
+              const body = Object.assign(document.createElement('span'), { className: 'fs-live-sub-body' });
+              body.append(Object.assign(document.createElement('span'), { className: 'fs-live-sub-label', textContent: item.label + (item.who ? ' · ' + item.who : '') }));
+              if (item.basis) body.append(Object.assign(document.createElement('span'), { className: 'fs-live-sub-basis', textContent: item.basis }));
+              sub.append(Object.assign(document.createElement('i'), { className: 'fs-live-dot' }), body);
+              tr.append(sub);
+            }
+            parts.push(tr);
+          }
+          liveBox.replaceChildren(...parts);
+        } else liveBox?.remove();
         // 研究层这一步具体做了什么（改了什么、参数、种子、结果）：名字下面一行小字，最多两条，全部在白板导图的详情里
+        const LIVE_FACT_KEYS = new Set(['当前子步', '判断依据', '查证依据']);
+        const hasLive = Boolean(liveStep || liveBasis || liveAction || liveTrail.length);
         let facts = li.querySelector('.fs-facts');
-        const fx = Array.isArray(s.facts) ? s.facts.filter(f => f && f.v).slice(0, 2) : [];
+        const visibleFacts = Array.isArray(s.facts) ? s.facts.filter(f => f && f.v && (!hasLive || !LIVE_FACT_KEYS.has(f.k))) : [];
+        const fx = visibleFacts.slice(0, 2);
         if (fx.length) {
-          if (!facts) { facts = Object.assign(document.createElement('span'), { className: 'fs-facts' }); li.querySelector('.fs-name').append(facts); }
+          if (!facts) { facts = Object.assign(document.createElement('span'), { className: 'fs-facts' }); nameEl.append(facts); }
           facts.textContent = fx.map(f => f.k + '：' + f.v).join('　');
-          facts.title = (s.facts || []).map(f => f.k + '：' + (f.full || f.v)).join('\n');
+          facts.title = visibleFacts.map(f => f.k + '：' + (f.full || f.v)).join('\n');
         } else facts?.remove();
+        if (liveBox && facts && liveBox.nextSibling !== facts) nameEl.insertBefore(liveBox, facts);
         const when = timeWords(s, Date.now());
         li.querySelector('.fs-time').textContent = when;
-        li.setAttribute('aria-label', s.name + '：' + WORDS[state] + (when ? '，' + when : '') + (s.tag ? '，指定了 ' + s.tag : '') + (s.fresh ? '，新加的步骤' : ''));
+        li.setAttribute('aria-label', s.name + '：' + WORDS[state] + (liveStep ? '，' + liveStep : '') + (when ? '，' + when : '') + (s.tag ? '，指定了 ' + s.tag : '') + (s.fresh ? '，新加的步骤' : ''));
         if (request) { li.tabIndex = 0; li.title = '点一下看这条需求'; } else { li.removeAttribute('tabindex'); li.removeAttribute('title'); }
         if (state === 'doing' || state === 'wait' || state === 'stuck') li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
       });

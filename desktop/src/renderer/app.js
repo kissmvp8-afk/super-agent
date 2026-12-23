@@ -1892,6 +1892,7 @@
     renderMentionChips();
     syncStage();
     stageView?.refresh();
+    window.AnswerView?.refresh();
   }
   function floorNavTone(f) {
     if (f.pendingReopen || (f.tickets || []).some(t => t.to === f.id && t.needsUser) || f.joint?.status === 'asked') return 'ask';
@@ -8293,9 +8294,21 @@
     box.append(window.Room.avatar(f || null), head, text);
     return box;
   }
+  function liveFloorSteps(ref, fallbackFloorId = null, msgRequest = null) {
+    const floors = Array.isArray(floorsData?.floors) ? floorsData.floors : [];
+    const hasRef = Boolean(ref && (ref.floor || ref.request));
+    let fl = null;
+    if (ref?.floor) fl = floors.find(x => x && x.id === ref.floor) || null;
+    if (!fl && ref?.request) fl = floors.find(x => x?.steps?.request === ref.request) || null;
+    if (!fl && !hasRef && fallbackFloorId) fl = floors.find(x => x && x.id === fallbackFloorId) || null;
+    if (!fl || !fl.steps || !Array.isArray(fl.steps.steps) || !fl.steps.steps.length) return null;
+    if (ref?.request && fl.steps.request && fl.steps.request !== ref.request) return null;
+    if (!hasRef && msgRequest && fl.steps.request && fl.steps.request !== msgRequest) return null;
+    return fl.steps;
+  }
   function writeDraft() {
     for (const place of roomSide && roomSide === projectDraft.floor ? ['', '@side'] : ['']) {
-      window.AnswerView.open('drafting' + place, { grew: followAnswer, series: seriesOf }).write(projectDraft.text);
+      window.AnswerView.open('drafting' + place, { grew: followAnswer, series: seriesOf, floorSteps: ref => liveFloorSteps(ref, projectDraft?.floor || null, null) }).write(projectDraft.text);
     }
   }
   function dropDraft() {
@@ -8348,7 +8361,8 @@
       draft: text => addChatDraft(text, f || null, document.activeElement),
       picked: lead => saidAfter(m, floor).find(t => t.startsWith(lead))?.slice(lead.length) ?? null,
       pills: node => window.ThreadLinks?.pillsIn(node, [...requestsById.values()], openById),
-      series: seriesOf };
+      series: seriesOf,
+      floorSteps: ref => liveFloorSteps(ref, floor, m?.request || null) };
   }
   const answersMet = new Set();   // answers already on the page: one that came whole a moment ago is written out, once
   // The words of one answer. The bubble it was being written in hands its view over, so nothing on it starts again.

@@ -260,7 +260,19 @@
   const lantern = () => { const l = el('span', 'tw-lantern'); l.append(s('svg', { viewBox: '0 0 34 56', 'aria-hidden': 'true' }, s('path', { class: 'c', d: 'M17 0 V10' }), s('rect', { class: 'k', x: 11, y: 9.5, width: 12, height: 3.5, rx: 1 }),
     s('path', { class: 's', d: 'M10 13 H24 C32 17 32 30 24 34 H10 C2 30 2 17 10 13 Z' }), s('path', { class: 'r', d: 'M17 13 V34 M12.5 13 C8 18 8 29 12.5 34 M21.5 13 C26 18 26 29 21.5 34' }), s('rect', { class: 'k', x: 11, y: 33.5, width: 12, height: 3, rx: 1 }),
     s('path', { class: 't', d: 'M17 36.5 V41 M14.5 41 V52 M17 41 V54 M19.5 41 V52' }))); return l; };
-  const factOf = x => (x.value !== x.name && x.value) || (Array.isArray(x.facts) && x.facts.find(f => f && f.v)?.v) || '';
+  const LIVE_FACT_KEYS = new Set(['当前子步', '判断依据', '查证依据']);
+  const liveOf = x => {
+    const lv = x && x.live && typeof x.live === 'object' ? x.live : null;
+    if (!lv) return null;
+    const step = typeof lv.step === 'string' ? lv.step.trim() : '';
+    const basis = typeof lv.basis === 'string' ? lv.basis.trim() : '';
+    const action = typeof lv.action === 'string' && lv.action.trim() && lv.action.trim() !== step ? lv.action.trim() : '';
+    const who = typeof lv.who === 'string' ? lv.who.trim() : '';
+    if (!step && !basis && !action) return null;
+    return { step, basis, action, who };
+  };
+  const factOf = (x, skipLive = false) => (x.value !== x.name && x.value)
+    || (Array.isArray(x.facts) && x.facts.find(f => f && f.v && (!skipLive || !LIVE_FACT_KEYS.has(f.k)))?.v) || '';
   function room(b, n, kit) {
     const F = window.StepFlow;
     b.classList.add('r-' + n.room);
@@ -274,15 +286,24 @@
       b.title = [n.node.label, n.node.who, n.node.detail].filter(Boolean).join(' · ');
       return;
     }
-    const x = n.step, badge = () => { const r = el('span', 'wb-node-run'); if (F) r.append(...F.stepBadges(x, 'tower|' + (n.floor?.id || '') + '|' + (x.part || x.name), { small: true })); if (!x.run && x.who) r.append(el('span', 'tw-aside', x.who)); return r.childElementCount ? r : null; };
+    const x = n.step, lv = hot(n.state) ? liveOf(x) : null;
+    const badge = () => {
+      const r = el('span', 'wb-node-run');
+      if (F) r.append(...F.stepBadges(x, 'tower|' + (n.floor?.id || '') + '|' + (x.part || x.name), { small: true }));
+      const whoFallback = lv?.who || x.who;
+      if (!x.run && whoFallback) r.append(el('span', 'tw-aside', whoFallback));
+      return r.childElementCount ? r : null;
+    };
     const split = () => { if (!n.treeKids) return null; const r = el('span', 'wb-twig-row'); r.append(kit.fold(n.foldKey, n.treeOpen, n.treeKids.length)); if (!n.treeOpen) r.append(kit.beads(n.treeKids, n.foldKey)); return r; };
     if (n.room === 'lane') {
       const who = kit.member;
+      const stepText = lv?.step || (hot(n.state) && typeof x.progressLabel === 'string' ? x.progressLabel.trim() : '');
+      const actionText = lv?.action && lv.action !== stepText ? lv.action : '';
       b.append(el('span', 'tw-lane-no', n.laneTag), el('span', 'wb-node-name', x.name));
       const t = split(); if (t) b.append(t);
       const r = who ? kit.avatar(who) : badge();
       if (r) b.append(r);
-      b.title = x.name;
+      b.title = [x.name, stepText, actionText, lv?.basis || ''].filter(Boolean).join('\n');
       return;
     }
     if (n.room === 'thin') { b.append(el('span', 'wb-node-dot'), el('span', 'wb-node-name', x.name)); b.title = x.name; const t = split(); if (t) b.append(t); return; }
@@ -292,9 +313,16 @@
       const t = split(); if (t) b.append(t);
       return;
     }
+    const stepText = lv?.step || (typeof x.progressLabel === 'string' ? x.progressLabel.trim() : '');
+    const actionText = lv?.action && lv.action !== stepText ? lv.action : '';
+    const basisText = lv?.basis || '';
+    const activeWords = [stepText, actionText].filter(Boolean).join(' · ');
+    const words = activeWords || (n.state === 'doing' ? '' : factOf(x, Boolean(basisText)));
     b.append(n.state === 'doing' ? lamp() : lantern(), el('span', 'wb-node-name', x.name));
-    const words = n.state === 'doing' ? x.progressLabel || '' : factOf(x);
     if (words) b.append(el('span', 'tw-fact', words));
+    if (basisText) b.append(el('span', 'tw-basis', basisText));
+    const tip = [x.name, stepText, actionText, basisText].filter(Boolean).join('\n');
+    if (tip !== x.name) b.title = tip;
     const foot = el('span', 'tw-foot'), r = badge(), t = split(), w = F?.waitedWords?.(x);
     if (r) foot.append(r); if (t) foot.append(t); if (w) foot.append(el('span', 'tw-aside', (n.state === 'stuck' ? '卡了 ' : '等了 ') + w));
     if (foot.childElementCount) b.append(foot);

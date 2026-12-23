@@ -262,6 +262,195 @@ function tokensOf(usage) {
   return input || output ? { input, output, cached } : null;
 }
 
+// Codex turn.completed usage ({ input_tokens, cached_input_tokens, output_tokens }): input_tokens already includes cached_input_tokens.
+function codexTokensOf(usage) {
+  if (!usage || typeof usage !== 'object') return null;
+  const n = v => Number.isFinite(v) && v >= 0 ? Math.round(v) : 0;
+  const cached = n(usage.cached_input_tokens);
+  const input = Math.max(n(usage.input_tokens), cached);
+  const output = n(usage.output_tokens);
+  return input || output ? { input, output, cached } : null;
+}
+
+// Codex's JSONL event stream (`codex exec --json`) turned back into text, live tool/thinking steps, final answer, tokens and session.
+// Any line that is not a Codex JSON event passes straight through as plain text, so stand-in scripts and older Codex versions still work.
+const CODEX_STREAM_EVENTS = Object.freeze(new Set([
+  'thread.started', 'turn.started', 'turn.completed', 'turn.failed',
+  'item.started', 'item.updated', 'item.completed', 'error',
+]));
+
+function codexItemText(item) {
+  if (typeof item?.text === 'string') return item.text;
+  if (Array.isArray(item?.content)) {
+    const parts = item.content.map(p => (typeof p?.text === 'string' ? p.text : '')).filter(Boolean);
+    if (parts.length) return parts.join('\n');
+  }
+  return null;
+}
+
+function codexStream(onStep = null, onDelta = null) {
+  const step = event => { if (onStep) try { onStep(event); } catch { /* only a label */ } };
+  const emitDelta = text => { if (onDelta && text) try { onDelta(text); } catch { /* only a preview */ } };
+  let pending = '', result = null, tokens = null, failed = false, error = null, session = null;
+  let sawEvent = false, sawPlain = false;
+  const seenItems = new Map();
+  const sentText = new Map();
+
+  const claimItem = (key, detail) => {
+    if (!key) return 'first';
+    const prev = seenItems.get(key);
+    if (prev === undefined) { seenItems.set(key, detail); return 'first'; }
+    if (prev === '' && detail) { seenItems.set(key, detail); return 'update'; }
+    return null;
+  };
+
+  const line = (text, isEnd = false) => {
+    const trimmed = text.trim();
+    if (!trimmed) return isEnd ? text : (sawEvent ? '' : text + '\n');
+    let event = null;
+    if (trimmed[0] === '{') try { event = JSON.parse(trimmed); } catch { event = null; }
+    const isCodexEvent = Boolean(
+      event && typeof event === 'object' && typeof event.type === 'string' && CODEX_STREAM_EVENTS.has(event.type)
+      && (event.type !== 'error' || typeof event.message === 'string' || (event.error && typeof event.error === 'object') || sawEvent)
+      && (!event.type.startsWith('item.') || (event.item && typeof event.item === 'object' && typeof event.item.type === 'string'))
+    );
+    if (!isCodexEvent) {
+      sawPlain = true;
+      return isEnd ? text : text + '\n';
+    }
+    sawEvent = true;
+    if (event.type === 'thread.started') {
+      const tid = typeof event.thread_id === 'string' ? event.thread_id : (typeof event.session_id === 'string' ? event.session_id : null);
+      if (tid && SESSION_ID.test(tid)) session = tid;
+      return '';
+    }
+    if (event.type === 'item.started' || event.type === 'item.updated' || event.type === 'item.completed') {
+      const item = event.item;
+      const key = typeof item.id === 'string' && item.id ? item.id : null;
+      if (item.type === 'reasoning') {
+        if (claimItem(key, 'think')) step({ kind: 'think' });
+        return '';
+      }
+      if (item.type === 'web_search') {
+        const query = typeof item.query === 'string' && item.query ? item.query
+          : (typeof item.action?.query === 'string' ? item.action.query : '');
+        const claim = claimItem(key, query);
+        if (claim) {
+          step({ kind: 'tool', name: 'WebSearch', input: { query } });
+          return claim === 'first' ? '（WebSearch）\n' : '';
+        }
+        return '';
+      }
+      if (item.type === 'command_execution') {
+        const command = typeof item.command === 'string' ? item.command : '';
+        const claim = claimItem(key, command);
+        if (claim) {
+          step({ kind: 'tool', name: 'Bash', input: { command } });
+          return claim === 'first' ? '（Bash）\n' : '';
+        }
+        return '';
+      }
+      if (item.type === 'file_change') {
+        const filePath = Array.isArray(item.changes) && typeof item.changes[0]?.path === 'string' ? item.changes[0].path : '';
+        const claim = claimItem(key, filePath);
+        if (claim) {
+          step({ kind: 'tool', name: 'Edit', input: { path: filePath } });
+          return claim === 'first' ? '（Edit）\n' : '';
+        }
+        return '';
+      }
+      if (item.type === 'mcp_tool_call') {
+        const toolName = item.server ? 'mcp__' + item.server + '__' + (item.tool || '') : (item.tool || 'mcp');
+        let input = {};
+        if (item.arguments && typeof item.arguments === 'object') input = item.arguments;
+        else if (typeof item.arguments === 'string') {
+          try { const parsed = JSON.parse(item.arguments); if (parsed && typeof parsed === 'object') input = parsed; } catch { /* ignore */ }
+        }
+        const claim = claimItem(key, toolName);
+        if (claim) {
+          step({ kind: 'tool', name: toolName, input });
+          return claim === 'first' ? '（' + toolName + '）\n' : '';
+        }
+        return '';
+      }
+      if (item.type === 'todo_list') {
+        const claim = claimItem(key, 'todo');
+        if (claim) {
+          step({ kind: 'tool', name: 'TodoWrite', input: {} });
+          return claim === 'first' ? '（TodoWrite）\n' : '';
+        }
+        return '';
+      }
+      if (item.type === 'agent_message') {
+        if (claimItem(key, 'text')) step({ kind: 'text' });
+        const textKey = key || '__anon_agent_message__';
+        const deltaStr = typeof event.delta === 'string' ? event.delta : (typeof item.delta === 'string' ? item.delta : null);
+        const fullText = codexItemText(item);
+        if (deltaStr) {
+          emitDelta(deltaStr);
+          sentText.set(textKey, (sentText.get(textKey) || '') + deltaStr);
+        } else if (fullText !== null) {
+          const prev = sentText.get(textKey) || '';
+          if (fullText && fullText.startsWith(prev)) {
+            const diff = fullText.slice(prev.length);
+            if (diff) emitDelta(diff);
+            sentText.set(textKey, fullText);
+          } else if (fullText && fullText !== prev) {
+            emitDelta(fullText);
+            sentText.set(textKey, fullText);
+          }
+        }
+        if (event.type === 'item.completed') {
+          const finalText = fullText !== null ? fullText : (sentText.get(textKey) ?? null);
+          if (!key) sentText.delete(textKey);
+          if (finalText !== null) {
+            if (result === null) result = finalText;
+            else if (finalText) result = result ? result + '\n' + finalText : finalText;
+            return finalText ? finalText + '\n' : '';
+          }
+        }
+        return '';
+      }
+      return '';
+    }
+    if (event.type === 'turn.completed') {
+      failed = false;
+      error = null;
+      const t = codexTokensOf(event.usage);
+      if (t) {
+        tokens = tokens
+          ? { input: tokens.input + t.input, output: tokens.output + t.output, cached: tokens.cached + t.cached }
+          : t;
+      }
+      return '';
+    }
+    if (event.type === 'turn.failed' || event.type === 'error') {
+      failed = true;
+      const msg = typeof event.error?.message === 'string' ? event.error.message
+        : typeof event.error === 'string' ? event.error
+        : typeof event.message === 'string' ? event.message : '';
+      if (msg) error = msg;
+      return '';
+    }
+    return '';
+  };
+
+  return {
+    push(chunk) {
+      pending += chunk;
+      const lines = pending.split('\n');
+      pending = lines.pop();
+      return lines.map(l => line(l, false)).join('');
+    },
+    end() {
+      const rest = pending ? line(pending, true) : '';
+      pending = '';
+      return { rest, result, failed, error, tokens, session, sawEvent, sawPlain };
+    },
+    sawEvent: () => sawEvent,
+  };
+}
+
 // Codex prints the run's total at the end ("tokens used 12,345"); only the total is known.
 function codexTokens(text) {
   const all = [...String(text || '').matchAll(/tokens used\D{0,4}([\d,]+)/gi)];
@@ -389,6 +578,8 @@ const LIVE = Object.freeze({ codex: { args: codexLive.ARGS, session: codexLive.s
 const OPEN_MS = 20000;           // it speaks the protocol, but the conversation is still not open (OpenCode reading its model list)
 const REST_MS = 30000;           // it said something and then nothing at all for this long, not even that it is done: that was the answer
 const notLive = new Set();       // programs that turned out not to speak it, while the app runs
+const notCodexJson = new Set();  // codex binaries that turned out not to accept `exec --json`, while the app runs
+const CODEX_NO_JSON = /(?:unexpected argument|unknown (?:option|flag|argument)|unrecognized (?:option|flag|argument)|invalid (?:option|flag)|not (?:defined|recognized|supported)).{0,40}--?json|--?json.{0,40}(?:not (?:recognized|supported|defined|valid)|unknown|unexpected|unrecognized|invalid)/i;
 function liveChat({ id, where, dir, childEnv, platform, prompt, model, effort, limit, silence, signal, onText, onStep, onExecuted, onProgress, rest = REST_MS, more = null }) {
   return new Promise((resolve, reject) => {
     const child = spawn(where.file, [...LIVE[id].args, ...(more || [])], { cwd: dir, env: { ...childEnv, PWD: dir }, shell: where.shell, windowsHide: true,
@@ -517,24 +708,31 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       if (said) return { output: said.answer, tail: said.answer.slice(-SEND_TAIL), model: modelWithEffort(id, model, effort) ?? null, effort: sentEffort,
         tokens: said.tokens, promptChars: finalPrompt.length, session: null, resumed: false };
     }
-    return await new Promise((resolvePromise, reject) => {
+    const wantCodexJson = id === 'codex' && typeof onStep === 'function' && mode !== 'text' && !notCodexJson.has(where.file);
+    let executedNotified = false;
+    const notifyExecuted = () => { if (!executedNotified && onExecuted) { executedNotified = true; onExecuted(); } };
+    const RETRY_NO_JSON = Symbol('retry-no-json');
+    const spawnOnce = useCodexJson => new Promise((resolvePromise, reject) => {
+      const runArgs = useCodexJson ? [args[0], '--json', ...args.slice(1)] : args;
       // Its own process group (Unix), so stopping it also stops whatever it started (a test run, a dev server).
       // PWD follows the folder the program runs in (2026-12-01: OpenCode finds -f files and its project through $PWD, not the real working
       // folder; the app's own PWD is elsewhere, so every DeepSeek run stopped at once with "File not found: request.md").
-      const child = spawn(where.file, args, {
+      const child = spawn(where.file, runArgs, {
         cwd: dir, env: { ...childEnv, PWD: dir }, shell: where.shell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32',
       });
       let output = '';
-      let received = 0;    // what the program printed, before turning Claude's events back into text
+      let received = 0;    // what the program printed, before turning Claude/Codex events back into text
       let errors = '';     // the end of what it said on stderr: why it failed, when it says so
       let errorsHead = ''; // the start of it: a program that cannot start says why first
-      const stream = id === 'claude' ? claudeStream(onStep, live ? t => speak(t) : null) : null;
       let finished = false;
       const timer = setTimeout(() => stop('AI 太久没有完成（超过 ' + Math.round(limit / 60000) + ' 分钟），已停止', false, { timedOut: true }), limit);
       // silence: a chat answer that has not begun by then is given up on, one that is being written may take its whole time
       let quiet = silence && silence < limit ? setTimeout(() => stop('AI 太久没有回答，已停止', false, { timedOut: true }), silence) : null;
       const speak = text => { clearTimeout(quiet); quiet = null; onText(text); };
+      const stream = id === 'claude' ? claudeStream(onStep, live ? t => speak(t) : null)
+        : useCodexJson ? codexStream(onStep, live ? t => speak(t) : null) : null;
       const abort = () => stop('已取消', true);
+      if (signal?.aborted) { abort(); return; }
       signal?.addEventListener('abort', abort, { once: true });
       function finish() {
         if (finished) return false;
@@ -557,7 +755,7 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
         const text = stream ? stream.push(chunk) : chunk;
         output += text;
         if (text) onProgress(text);
-        if (live && !stream && text) try { speak(text); } catch { /* only a preview */ }
+        if (live && (!stream || (useCodexJson && !stream.sawEvent())) && text) try { speak(text); } catch { /* only a preview */ }
       });
       child.stderr.on('data', chunk => {
         if (finished) return;
@@ -566,32 +764,45 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
         onProgress(chunk);
       });
       child.stdin.on('error', () => {});   // a program that does not read its input must not crash the app
-      if(onExecuted) child.once('spawn',onExecuted);
+      if (onExecuted) child.once('spawn', notifyExecuted);
       child.on('error', () => stop('没能启动 ' + providers.provider(id).name + ' 的程序'));
       child.on('close', (code, signal) => {
         if (!finish()) return;
-        let tokens = null, session = null;
+        let tokens = null, session = null, streamEnd = null;
         if (stream) {
-          const end = stream.end();
-          output += end.rest;
-          tokens = end.tokens;
-          session = end.session;
-          if (end.result !== null) output = code !== 0 || end.failed ? output + end.result : end.result;
-        } else if (id === 'codex') {
-          tokens = codexTokens(output.slice(-4000) + '\n' + errors);
-          session = codexSession(errorsHead) || codexSession(errors);
+          streamEnd = stream.end();
+          output += streamEnd.rest;
+          if (streamEnd.rest) {
+            onProgress(streamEnd.rest);
+            if (live && useCodexJson && !streamEnd.sawEvent) try { speak(streamEnd.rest); } catch { /* only a preview */ }
+          }
+          tokens = streamEnd.tokens;
+          session = streamEnd.session;
+          if (streamEnd.result !== null) output = code !== 0 || streamEnd.failed ? output + streamEnd.result : streamEnd.result;
+          else if (useCodexJson && streamEnd.sawEvent && !streamEnd.sawPlain && code === 0 && !streamEnd.failed) output = '';
+        }
+        if (id === 'codex') {
+          if (!tokens) tokens = codexTokens(output.slice(-4000) + '\n' + errors);
+          if (!session) session = codexSession(errorsHead) || codexSession(errors);
         }
         if (!canResume(id, mode)) session = null;   // only a writer's session is ever gone on with
-        if (code !== 0) {
-          const said = output.slice(-600) + '\n' + errors;
+        if (useCodexJson && code !== 0 && received <= 4000 && !streamEnd?.sawEvent && CODEX_NO_JSON.test(errors + '\n' + output.slice(0, 1000))) {
+          notCodexJson.add(where.file);
+          resolvePromise(RETRY_NO_JSON);
+          return;
+        }
+        const streamFailed = Boolean(useCodexJson && streamEnd?.failed);
+        if (code !== 0 || streamFailed) {
+          const streamErr = streamEnd?.error || '';
+          const said = [output.slice(-600), streamErr, errors].filter(Boolean).join('\n');
           // asked to go on with a session the program does not have: said at once, before any work (the caller starts afresh)
           if (resume && received <= 4000 && RESUME_MISSING.test(errorsHead + '\n' + said)) {
             reject(Object.assign(new PlannerError(providers.provider(id).name + ' 找不到上一轮的会话'), { provider: id, resumeMissing: true }));
             return;
           }
-          const broken = brokenRun({ code, signal, said: errorsHead + '\n' + output.slice(0, 2000), received: received + errors.length });
+          const broken = code !== 0 && brokenRun({ code, signal, said: errorsHead + '\n' + output.slice(0, 2000), received: received + errors.length });
           const modelUnavailable = !broken && received <= 4000 && MODEL_SIGNS.test(said);
-          const detail = rawDetail(errors || output.slice(-1200));
+          const detail = rawDetail(streamErr || errors || output.slice(-1200));
           reject(Object.assign(new PlannerError(failureWords(providers.provider(id).name, said, { broken })),
             { provider: id, ...(detail ? { detail } : {}) },
             broken ? { broken: true } : {}, modelUnavailable ? { modelUnavailable: true } : {}));
@@ -611,6 +822,13 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
       if (spec.input === 'stdin') child.stdin.end(finalPrompt);
       else child.stdin.end();
     });
+    checkCancelled();
+    const first = await spawnOnce(wantCodexJson);
+    if (first === RETRY_NO_JSON) {
+      checkCancelled();
+      return await spawnOnce(false);
+    }
+    return first;
   } finally {
     serversFile?.remove();
     if (mcpConfigFile) try { fs.rmSync(mcpConfigFile, { force: true }); } catch { /* gone */ }
@@ -619,4 +837,4 @@ async function runOnce(id, prompt, { mode = 'plan', cwd = null, model = null, se
   }
 }
 
-module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, SEARCH, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, writeTimeNote, run, resolve: resolveProgram, PlannerError };
+module.exports = { CLAUDE_TEST_COMMANDS, winShellArg, rawDetail, rememberModelsIn, modelTurnedDown, MODEL_SIGNS, brokenRun, BROKEN_WORDS, claudeStream, codexStream, tokensOf, codexTokens, failureWords, HEADLESS, WRITE, REVIEW, SEARCH, MODES, MODEL, PROMPT_FILE, TASK_FILE, argsFor, effortOf, modelWithEffort, timeoutFor, writeTimeNote, run, resolve: resolveProgram, PlannerError };

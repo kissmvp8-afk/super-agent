@@ -709,7 +709,7 @@ class ProjectStore {
   }
 
   // Rolling bounded context for the Project Coordinator AI (never overflows context window).
-  buildRollingContext(folder, { query = '', overview = null, rules = [], projectFiles = [], gotchas = [] } = {}) {
+  buildRollingContext(folder, { query = '', overview = null, rules = [], projectFiles = [], gotchas = [], floors = [] } = {}) {
     const p = this.get(folder);
     const sections = [];
     const briefText = formatBrief(p.brief);
@@ -748,6 +748,46 @@ class ProjectStore {
         fmt('已完成', (b.done || []).slice(0, 4)),
       ].filter(Boolean);
       if (lines.length) sections.push('【项目任务总览（只含摘要）】\n' + lines.join('\n'));
+    }
+
+    const activeFloors = (Array.isArray(floors) ? floors : [])
+      .filter(f => f && f.steps && Array.isArray(f.steps.steps) && f.steps.steps.length);
+    if (activeFloors.length) {
+      const oneLine = (t, n) => clean(String(t == null ? '' : t).replace(/\s+/g, ' '), n);
+      const stateWord = st => ({ done: '已完成', doing: '在做', wait: '等用户', stuck: '卡住', todo: '未开始' }[st] || st);
+      const rankFloor = f => (f.steps.steps.some(s => ['doing', 'wait', 'stuck'].includes(s.state)) ? 0 : f.state === 'done' ? 2 : 1);
+      const sorted = [...activeFloors].sort((a, b) => rankFloor(a) - rankFloor(b)).slice(0, 8);
+      const floorLines = sorted.map(f => {
+        const list = f.steps.steps;
+        const id = oneLine(f.id || '', 80);
+        const req = oneLine(f.steps.request || '', 80);
+        const tag = id ? `[floor=${id}${req ? ' request=' + req : ''}]` : (req ? `[request=${req}]` : '');
+        const name = oneLine(f.name || '楼层', 30);
+        const cur = list.find(s => ['doing', 'wait', 'stuck'].includes(s.state))
+          || list.find(s => s.state !== 'done')
+          || [...list].reverse().find(s => s.live?.basis)
+          || list.at(-1);
+        const parts = [];
+        if (cur) parts.push(`${oneLine(cur.name, 60)}（${stateWord(cur.state)}）`);
+        if (cur?.live) {
+          const sub = oneLine(cur.live.step || '', 80);
+          if (sub) parts.push('当前子步：' + sub);
+          const who = oneLine(cur.live.who || cur.who || '', 40);
+          if (who) parts.push('负责：' + who);
+          const action = oneLine(cur.live.action || '', 80);
+          if (action && action !== sub) parts.push('实时动作：' + action);
+          const basis = oneLine(cur.live.basis || '', 240);
+          if (basis) parts.push(/^依据[：:]/.test(basis) ? basis : '依据：' + basis);
+        } else if (cur?.who) {
+          const who = oneLine(cur.who, 40);
+          if (who) parts.push('负责：' + who);
+        }
+        const extraDoing = list.filter(s => s !== cur && s.state === 'doing').length;
+        if (extraDoing) parts.push(`另有 ${extraDoing} 步并行进行中`);
+        return `- ${tag ? tag + ' ' : ''}${name}：${parts.join(' | ')}`;
+      });
+      floorLines.push('提示：用 :::steps 汇报某层进度时，标题行请写 `:::steps <标题> floor=<楼层id> request=<任务id>`（照上面对应楼层的 floor 和 request 填写；无 request 时只写 floor），卡片会自动实时更新。');
+      sections.push('【各楼层当前步骤与实时判断】\n' + floorLines.join('\n'));
     }
 
     if (projectFiles.length) {

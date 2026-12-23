@@ -21,6 +21,52 @@ test('other programs: only recognisable tool lines are read', () => {
   assert.equal(doing.fromLine('read_file notes/idea.md'), '正在看文件：idea.md');
   assert.equal(doing.fromLine('我觉得这个想法主要是给你自己沉淀结论用的。'), null);
   assert.equal(doing.fromLine(''), null);
+
+  // Codex / Gemini / OpenCode common progress lines (including ANSI color codes and bullets)
+  assert.equal(doing.fromLine('thinking'), '正在思考');
+  assert.equal(doing.fromLine('\x1b[2mThinking...\x1b[0m'), '正在思考');
+  assert.equal(doing.fromLine('• Reasoning…'), '正在思考');
+  assert.equal(doing.fromLine('Searching: "wet floor braking"'), '正在查资料：wet floor braking');
+  assert.equal(doing.fromLine('Searching wet floor braking...'), '正在查资料：wet floor braking');
+  assert.equal(doing.fromLine('• Searching...'), '正在查资料');
+  assert.equal(doing.fromLine('Browsing https://www.arxiv.org/abs/2501.00001?token=secret'), '正在看网页：arxiv.org');
+  assert.equal(doing.fromLine('Browsing docs.github.com/en/actions'), '正在看网页：docs.github.com');
+  assert.equal(doing.fromLine('Browsing...'), '正在看网页');
+  assert.equal(doing.fromLine('• Reading /Users/alice/secret/src/planner.js (1-100)'), '正在看文件：planner.js');
+  assert.equal(doing.fromLine('view_file C:\\Users\\alice\\secret\\app.ts'), '正在看文件：app.ts');
+  assert.equal(doing.fromLine('Editing /home/alice/private/desktop/src/doing.js'), '正在改文件：doing.js');
+  assert.equal(doing.fromLine('*** Update File: /Users/alice/repo/src/planner.js'), '正在改文件：planner.js');
+  assert.equal(doing.fromLine('write_file("C:\\Users\\alice\\out.json")'), '正在改文件：out.json');
+  assert.equal(doing.fromLine('apply_patch'), '正在改文件');
+  assert.equal(doing.fromLine('Running: npm test'), '正在运行一条命令');
+  assert.equal(doing.fromLine('• Running `node --test`'), '正在运行一条命令');
+  assert.equal(doing.fromLine('Running bash -lc "cat /Users/alice/.ssh/id_rsa"'), '正在运行一条命令');
+  assert.equal(doing.fromLine('bash("ls")'), '正在运行一条命令');
+  assert.equal(doing.fromLine('exec'), '正在运行一条命令');
+  assert.equal(doing.fromLine('Searching files...'), '正在翻找相关的文件');
+  assert.equal(doing.fromLine('list_directory /Users/alice/repo'), '正在翻找相关的文件');
+  assert.equal(doing.fromLine('grep: codexStream'), '正在翻找相关的文件');
+
+  // Strict non-matches: regular English/Chinese prose, JSON, markers, parenthesized labels, >240 chars
+  for (const prose of [
+    'Thinking about this problem, we should compare baselines.',
+    'Reasoning: the loss oscillates because learning rate is too high.',
+    'Searching for a better baseline is crucial.',
+    'We can use web search to verify recent benchmarks.',
+    'Browsing websites can be slow.',
+    'Reading papers carefully helps avoid mistakes.',
+    'Reading v2.0 of the benchmark report.',
+    'Editing the hyperparameters did not help.',
+    'Running experiments on GPU takes 2 hours.',
+    'Executive summary of the findings.',
+    '• planner.js',
+    '（WebSearch）',
+    '{"type":"item.started","item":{"type":"web_search","query":"foo"}}',
+    '<<<OUTLINE_JSON',
+    'Searching: ' + 'a'.repeat(240),
+  ]) {
+    assert.equal(doing.fromLine(prose), null, 'must not match prose/noise: ' + prose);
+  }
 });
 
 test('Claude\'s stream-json tool events reach onStep and the answer is unchanged', () => {

@@ -42,3 +42,5 @@ node --test desktop/test/research-design-gates.test.js desktop/test/survey-provi
 总管页和楼层页共用调研步骤，显示文献检索、方案比较、独立复核及待决定的环节。步骤编号随本次任务实际包含的深度调研与检索步骤计算。[楼层步骤](../../../desktop/src/floor-steps.js) · [项目进度](../../../desktop/src/project-live-progress.js)
 
 **白板上的并行检索**　[ai-web-search.js](../../../desktop/src/ai-web-search.js) 汇报每个检索引擎的开始、交回与失败。[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `webSearchUpdate` 经 [Documents.fieldFirst](../../../desktop/src/documents.js) 保存每家最近一次的 `field.searchTeam`，交回线索数在核验与合并前统计。测试见 [ai-web-search.test.js](../../../desktop/test/ai-web-search.test.js)。
+
+**实时子步骤与判断依据**　[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `fieldReview` 沿 `find/read/judge/followup/collision/gate` 上报 `live`（子步、依据、轨迹），经 [Documents.fieldFirst](../../../desktop/src/documents.js)（`compactFieldLive`）写入 `field.live` 并由 [floor-steps.js](../../../desktop/src/floor-steps.js) 的 `fieldLines`（及完成后 `fieldDoneSummary`）透传。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。

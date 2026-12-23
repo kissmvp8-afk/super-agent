@@ -106,7 +106,12 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
         } : d?.status === 'waiting' && !mending(id) ? { kind: 'stuck', words: '报告这一步停下了，等你看一下' } : null;
         const summary = done ? clause(plain(lessonText(d.handoff)), 240) : '';   // links out first, then cut at a sentence end
         timing.push({ level: f.level, template: f.template, startedAt: d?.createdAt, doneAt: d?.doneAt, done, running: working, need: Boolean(need) });
-        return office({ id, text: v.text.slice(0, 120), words: need?.words || (d?.status === 'waiting' && mending(id)) || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始'),
+        const fieldWords = d?.field?.status === 'running'
+          ? (d.field.live?.step
+            ? (['judge', 'collision'].includes(d.field.stage) || d.field.followupPhase ? '判断值不值得做 · ' : '读最新论文 · ') + d.field.live.step
+            : ['judge', 'collision'].includes(d.field.stage) || d.field.followupPhase ? '正在判断值不值得做' : '正在读最新论文')
+          : null;
+        return office({ id, text: v.text.slice(0, 120), words: need?.words || (d?.status === 'waiting' && mending(id)) || (done ? '已交付' : member === 'running' ? (d.deep.reason || 'Gemini 正在调研，完成后自动接着做') : fieldWords || (d?.step === 'review' ? '正在独立复核' : d ? '正在准备报告' : '等待开始')),
           need, running: working, done, summary, ...((ph => (ph ? { phase: ph } : {}))(phaseOf({ template: f.template, document: d }))) }, v, d);
       }
       lastActivity = Math.max(lastActivity, v.at || 0);
@@ -136,6 +141,7 @@ function buildingBrief({ floors, views, goal, research, document, running, resea
       if (v?.throttled !== undefined) r.throttled = v.throttled;
       if (v?.tuning) r.tuning = v.tuning;   // /model /effort /plan (request-tuning.js)
       if (v?.workerSteps?.length) r.workerSteps = v.workerSteps;
+      if (v?.activity?.length) r.activity = v.activity;
     }
     if (board) rooms.forEach((room, i) => {
       room.collaboration = board(f, raw[i], byId.get(room.id), track, now, { maxParallel, machineOf, throttled, adjustments });
