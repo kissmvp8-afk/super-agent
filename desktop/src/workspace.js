@@ -278,6 +278,12 @@ class Workspace {
     await this.laneGit(module, ['clean', '-q', '-f', '-d']);
   }
 
+  // Back to an earlier version of this lane (worker.js lookAtOwn): what came after it is dropped from the lane.
+  async laneRewind(module, commit) {
+    await this.git(['update-ref', 'refs/lanes/' + laneNumber(module), commit]);
+    await this.laneReset(module);
+  }
+
   // Take what other modules merged into the main work copy since into the lane (only when it merges cleanly; a conflict is left for
   // the merge of this module, where its writer resolves it). The lane must have nothing unrecorded (no step running in it).
   async laneRefresh(module) {

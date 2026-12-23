@@ -140,7 +140,7 @@ function between(output, [start, end]) {
   const at = output.lastIndexOf(start);
   const stop = at >= 0 ? output.indexOf(end, at + start.length) : -1;
   if (at < 0 || stop < 0) throw new ResearchError('AI 没有按要求的格式汇报');
-  try { return JSON.parse(output.slice(at + start.length, stop).trim()); } catch { throw new ResearchError('AI 的汇报格式不对'); }
+  try { return JSON.parse(output.slice(at + start.length, stop).trim().replace(/^```\w*\s*\n([\s\S]*?)\n\s*```$/, '$1')); } catch { throw new ResearchError('AI 的汇报格式不对'); }
 }
 
 function threshold(t) {
@@ -212,6 +212,14 @@ function parseResult(output) {
   const v = between(output, MARKS.change);
   if (!v || typeof v.summary !== 'string') throw new ResearchError('AI 的汇报格式不对');
   return { summary: text(v.summary, 1000, '说明') };
+}
+
+// How big this round's change is: 'hard' (algorithm, network, reward, or a change already sent back), 'light' (only settings), or null.
+function changeSize(r) {
+  if (r.n === 0) return null;
+  const again = r.returns || r.critiques || r.fixes || r.problems?.length;
+  const level = require('./swarm-router').classifyResearchTask('change', { plan: r.plan || null, attempt: again ? 2 : 1, mode: 'save' }).level;
+  return level === 'hard' || level === 'light' ? level : null;
 }
 
 function parseVerdict(output, marks) {
@@ -1991,7 +1999,8 @@ class Research extends FloorRuns {
       const head=await ws.head(),snapshot=await ws.snapshot(head);
       try {
         const names=(await ws.git(['ls-tree','-r','--name-only',head])).split('\n').filter(p=>safeInventoryPath(p)).slice(0,250);
-        const order=await this.manager.orders.prepare(state,[state.request,r.n,r.returns,r.critiques,r.fixes].join('-'),'algorithm',
+        const orderKey=[state.request,r.n,r.returns,r.critiques,r.fixes].join('-'), size=changeSize(r);
+        const order=size && this.manager.orders.direct ? this.manager.orders.direct(state,orderKey,size==='hard'?'algorithm':'coder') : await this.manager.orders.prepare(state,orderKey,'algorithm',
           JSON.stringify({plan:r.plan,files:names,train:state.roadmap.train,eval:state.roadmap.eval,problems:r.problems,
             ...(r.plan?.newSeed && Number.isInteger(r.nextSeed) ? {seed:r.nextSeed} : {})}),{filesNeeded:true,signal,runnerKind:'coder'});
         const defaultRunner = order.runner
@@ -2017,9 +2026,11 @@ class Research extends FloorRuns {
                 _picked: true,
               }
             : { ...job, _picked: true };
-          const output=await this._ai('change',prompt+instructions+'\n允许改动的文件：'+JSON.stringify(order.files),{cwd:snapshot,signal,state,job:enriched});
+          const output=await this._ai('change',prompt+instructions+(order.files?'\n允许改动的文件：'+JSON.stringify(order.files):''),{cwd:snapshot,signal,state,job:enriched});
           signal.throwIfAborted();
-          await require('./floor-orders').applyFiles(snapshot,ws.files,order.files,between(output.output,MARKS.change).files);
+          const { applyFiles, changedFiles } = require('./floor-orders');
+          if (order.files) await applyFiles(snapshot,ws.files,order.files,between(output.output,MARKS.change).files);
+          else await applyFiles(snapshot,ws.files,changedFiles(snapshot,ws.files,{ skip:(state.userNotes||[]).flatMap(n=>n.files||[]) }));
           return output;
         }, jobOverride ? { jobOverride } : undefined);
       } finally{this.discard(snapshot);}
@@ -2077,9 +2088,41 @@ class Research extends FloorRuns {
     this._log(state, { who: provider, step: 'change', text: result.summary.slice(0, 200) });
   }
 
+  // 检查按难度 (2026-12-23, the user): a round that only turned a few settings, on the person's own machine, is not read by another AI
+  // before it runs. The software compares the settings themselves; the independent check after the run sees them with the results.
+  async _settingsOnly(state, r, ws, from) {
+    const machine = this.machineStore?.get?.(state.machine);
+    if (r.n === 0 || !machine || machine.paid || r.ablationId || r.comparison || r.returns || r.critiques || r.fixes || state.roadmap.professional || changeSize(r) !== 'light') return null;
+    const changed = await ws.changesBetween(from, r.change.commit);
+    if (!changed.files.length || changed.files.length > 3 || changed.files.some(f => f.status !== 'M' || !/\.(?:json|ya?ml|toml|cfg|ini)$/i.test(f.path) || /(?:^|\/)(?:package|tsconfig)[^/]*\.json$/i.test(f.path))) return null;
+    const evaluators = state.roadmap.optimization?.evaluationFiles || [];
+    if (changed.files.some(f => evaluators.includes(f.path) || /eval|metric|threshold/i.test(f.path))) return null;
+    const read = await require('./research-rooms').ownDifferences(ws, from, r.change.commit, state.roadmap.shared || []);
+    const rows = [...read.keys, ...read.own];
+    if (!rows.length || rows.length > 5 || read.more || read.unreadable.length || rows.some(x => x.unverified || /eval|metric|test_|threshold/i.test(x.path || x.key))) return null;
+    const diff = await ws.diffText(from, r.change.commit, 6000);
+    if ((diff.match(/^[+-](?![+-])/gm) || []).length > rows.length * 2) return null;   // something besides those settings moved
+    return { rows, files: changed.files };
+  }
+
   async _review(state, signal) {
     const r = state.rounds[state.rounds.length - 1];
     const ws = await this._workspace(state);
+    const simple = await this._settingsOnly(state, r, ws, state.lastSent || ws.base().commit).catch(() => null);
+    if (simple) {
+      const copy = await ws.snapshot(r.change.commit);
+      try {
+        const pre = await preflight.checkSnapshot(copy, simple.files);
+        if (pre.ok) {
+          const words = simple.rows.map(x => (x.path || x.key) + '：' + x.old + ' → ' + x.value).join('；');
+          r.review = { verdict: 'ok', problems: [], by: 'app' };
+          r.checkLater = words;
+          r.step = 'run';
+          this._log(state, { who: 'app', step: 'review', text: '只改了几个参数（' + words + '），软件核对过，跑完再由另一家一起检查' });
+          return;
+        }
+      } finally { this.discard(copy); }
+    }
     const from = r.ablationId ? r.baseCommit : state.lastSent || ws.base().commit;
     const changed = await ws.changesBetween(r.comparison ? r.baseCommit : from, r.change.commit);
     const snap = await ws.snapshot(r.change.commit);
@@ -2992,7 +3035,8 @@ class Research extends FloorRuns {
     const baseCmp = r.baselineComparison && Object.keys(r.baselineComparison).length
       ? '\n相对第 0 轮基线的统计显著性检验：' + JSON.stringify(r.baselineComparison)
       : '';
-    const { output, provider, model } = await this._ai('critique', prompt + statistics + baseCmp, { signal, state });
+    const unread = r.checkLater ? '\n这一轮的改动开跑前没有请 AI 看过，软件读到的改动是：' + r.checkLater + '。请一并核对它和这一轮的方案是否一致，不一致就写进 problems。' : '';
+    const { output, provider, model } = await this._ai('critique', prompt + unread + statistics + baseCmp, { signal, state });
     const v = parseVerdict(output, MARKS.critique);
     this.manager?.grade?.(state.folder, state.request + '-round-' + r.n, 'result-review', { provider, model });
     if (this.manager?.inspect) {

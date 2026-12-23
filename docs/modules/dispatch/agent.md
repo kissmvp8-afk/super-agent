@@ -46,3 +46,5 @@ node --test desktop/test/track-record.test.js desktop/test/outline-dials.test.js
 **按本机评价选模型**　设置 → 高级 → 规划由谁做 → 研究课题。选择「按我的评价自动分配」时，`role:set('research', null)` 打开 `Settings.personalRouting`，保留原负责人作后备。选回具体 AI 时关闭。白板的 `research:rate` 由主进程按当前项目和成果核对，见 [research-feedback.js](../../../desktop/src/research-feedback.js) 的 `results / rate / preference`。评价按路线图、实验代码、结果分析分开，同一项重复点选可撤销，写入 [Cells](../../../desktop/src/score-cells.js) 的独立类别，不进入首次通过率和周报。90 天内同岗位同款模型至少 3 次有效评价后才参与偏好判断。明确指定执行员、独立点评、服务可用性和费用审批照旧。见 [research-feedback.test.js](../../../desktop/test/research-feedback.test.js)。
 
 **同伴比较**　[model-samples.js](../../../desktop/src/model-samples.js) 的 `local / Samples` 生成本地统计、核验手动交换的快照并分开聚合。主进程选择文件，导入数据不写入调度评分。[swarm-intent.js](../../../desktop/src/swarm-intent.js) 解析自然语言中的蜂群范围、路数与开关。
+
+**按剩余额度轮流分**（2026-12-23，用户选定）　[fair-share.js](../../../desktop/src/fair-share.js)：`suited` 列出这类活排名前三、走订阅、有强模型的几家，`workOf` 按最近 24 小时的调用算谁干了多少，`next` 挑剩得多、干得少的（多出 1.25 倍才换），`modules` 给新大纲逐个模块分。研究、调研、写作各层由 `research-roles.js`、`floor-actions.js` 的 `who` 调用；没有传 `work` 就不分。用户指定的人选、习惯和实际成绩换过的模块不动，写和查仍是两家，按量付费的不拉进来。测试 [fair-share.test.js](../../../desktop/test/fair-share.test.js)。

@@ -554,8 +554,10 @@ class Documents extends FloorRuns {
           if (out.result?.actualModel) usedModel = out.result.actualModel;
           if (survey) (s.aiCalls ??= []).push({ by: provider, model: usedModel || '', step: s.step, at: Date.now() });
           return out.result;};
-        const order=this.manager.orders && s.step==='draft'?await this.manager.orders.prepare(s,id+'-draft-'+s.drafts,s.template==='survey'?'research':'algorithm',
-          JSON.stringify({goal:s.goal,context:this.context(s.folder,id),feedback:s.feedback}),{signal}):null;
+        // 按难度: a survey's report or a normal piece of writing is written by the strong AI itself; a brief or weekly by the 执行员
+        const light = !survey && require('./swarm-router').classifyChapterDifficulty(s.goal, { format: s.format }).level === 'light' && s.drafts === 0;
+        const order=this.manager.orders && s.step==='draft'?this.manager.orders.direct(s,id+'-draft-'+s.drafts,light?'runner':survey?'research':'algorithm',
+          light?null:{provider,model:stepModel??null,level:'hard'}):null;
         const result=order?await this.manager.orders.run(s,order,run):await run({provider,model:stepModel});
         signal.throwIfAborted();
         const report = splitReport(result.tail || result.output || '');

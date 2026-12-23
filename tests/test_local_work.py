@@ -31,8 +31,8 @@ COMMIT = 'a' * 40
 T0 = 1_800_000_000.0
 
 
-def result(summary='做好了', how='打开就能用', parts=None, messages=None):
-    value = {'summary': summary, 'how_to_try': how}
+def result(summary='做好了', how='打开就能用', parts=None, messages=None, **more):
+    value = {'summary': summary, 'how_to_try': how, **more}
     if parts is not None:
         value['parts'] = parts
     if messages is not None:
@@ -946,22 +946,42 @@ class ParsingTests(unittest.TestCase):
                                                        'messages': [], 'handled': [], 'contract_changes': [], 'weak': [], 'new_modules': []})
         for bad in ([{'to': 'x'}], [{'to': '../up', 'text': 'a'}], [{'to': 'x', 'text': 'a' * 301}],
                     [{'to': 'x', 'text': 'a'}] * (local_work.MAX_MESSAGES + 1), {'to': 'x', 'text': 'a'}):
-            with self.assertRaisesRegex(WorkError, '消息'):
-                parse_result(result(messages=bad))
+            kept = parse_result(result(messages=bad))['messages']   # a bad one is left out by itself, never the report around it
+            self.assertLessEqual(len(kept), local_work.MAX_MESSAGES)
+            self.assertTrue(all(m['to'] == 'x' and len(m['text']) <= 300 for m in kept))
         bad = [
             '没有标记',
             '%s\n{"summary": "a", "summary": "b", "how_to_try": "c"}\n%s' % (local_work.RESULT_START, local_work.RESULT_END),
-            '%s\n{"summary": "a"}\n%s' % (local_work.RESULT_START, local_work.RESULT_END),
-            '%s\n{"summary": "a", "how_to_try": "b", "extra": 1}\n%s' % (local_work.RESULT_START, local_work.RESULT_END),
             '%s\n{"summary": "", "how_to_try": "b"}\n%s' % (local_work.RESULT_START, local_work.RESULT_END),
         ]
         for output in bad:
             with self.assertRaises(WorkError, msg=output):
                 parse_result(output)
 
+    def test_small_slips_do_not_throw_a_report_away(self):
+        report = parse_result(result('改好了。' * 300, 'b', tests=['x'], parts=[{'name': '没写行号', 'what': 'y', 'file': 'a.js'}],
+                                     waiting_for=[{'folder': '../x', 'why': 'y'}], handled=[1, '2'],
+                                     contract_changes=[{'name': 'a', 'text': 'x' * 801}, {'name': 'b', 'note': 1}]))
+        self.assertTrue(900 < len(report['summary']) <= 1000 and report['summary'].endswith('。'))
+        self.assertEqual((report['parts'], report['waiting_for'], report['handled']), ([], [], [1]))
+        self.assertEqual([(c['name'], len(c['text'])) for c in report['contract_changes']], [('a', 801)])   # the modules that use it need all of it
+        self.assertIn('没有写', parse_result('%s\n{"summary": "a"}\n%s' % (local_work.RESULT_START, local_work.RESULT_END))['how_to_try'])
+
+    def test_small_slips_do_not_throw_a_check_away_but_a_judgement_is_never_guessed(self):
+        def raw(**value):
+            return '%s\n%s\n%s' % (local_work.REVIEW_START, json.dumps(value, ensure_ascii=False), local_work.REVIEW_END)
+        parsed = parse_review(raw(verdict='changes', problems=['长' * 320] * 11, severity='high',
+                                  criteria=[{'index': 1, 'result': 'partial', 'evidence': '据' * 520, 'note': 1}]), 1)
+        self.assertEqual((len(parsed['problems']), len(parsed['problems'][0]), len(parsed['criteria'][0]['evidence'])), (10, 300, 500))
+        self.assertEqual(parsed['criteria'][0]['result'], 'fail')
+        self.assertIn('没有满足：缺保存', parse_review(raw(verdict='changes', problems=[],
+                      criteria=[{'index': 1, 'result': 'fail', 'evidence': '缺保存'}]), 1)['problems'][0])
+        with self.assertRaises(WorkError):   # passed without saying what was looked at
+            parse_review(raw(verdict='ok', problems=[], criteria=[{'index': 1, 'result': 'pass', 'evidence': ''}]), 1)
+
     def test_a_review_must_judge_every_criterion_exactly_once(self):
         self.assertEqual(parse_review(review(results=('pass', 'fail')), 2)['criteria'][1]['result'], 'fail')
-        for output, count in [(review(results=('pass',)), 2), (review(results=('pass', 'pass')), 1),
+        for output, count in [(review(results=('pass',)), 2),
                               (review('changes', [], ('pass',)), 1), (review('maybe', [], ('pass',)), 1),
                               (review(results=('unsure',)), 1),
                               (review().replace('"index": 1', '"index": 1.0'), 1),
@@ -994,9 +1014,8 @@ class ParsingTests(unittest.TestCase):
         part = {'name': 'saveEntry() 接口', 'what': '写入 localStorage', 'file': 'src/ledger.js', 'start': 3, 'end': 18}
         self.assertEqual(parse_result(result(parts=[part]))['parts'], [part])
         for bad in [dict(part, file='../x.js'), dict(part, file='/etc/passwd'), dict(part, file='a/./b'), dict(part, file='C:\\x'),
-                    dict(part, start=0), dict(part, start=9, end=3), dict(part, start='1'), {**part, 'extra': 1}]:
-            with self.assertRaises(WorkError, msg=bad):
-                parse_result(result(parts=[bad]))
+                    dict(part, start=0), dict(part, start=9, end=3), dict(part, start='1')]:
+            self.assertEqual(parse_result(result(parts=[bad, part]))['parts'], [part], msg=bad)
 
     def test_model_names_in_the_dispatch_are_checked(self):
         self.assertEqual(dispatch_table(OUTLINE), DISPATCH)
@@ -1449,8 +1468,7 @@ class AgreementTests(unittest.TestCase):
     def test_bad_reports_and_exports_are_refused(self):
         for extra in ({'contract_changes': [{'name': 'a'}]}, {'handled': ['1']}, {'messages': [{'text': '没写给谁'}]},
                       {'messages': [{'reply_to': 0, 'text': 'x'}]}):
-            with self.assertRaises(WorkError):
-                parse_result(written(**extra))
+            self.assertEqual([parse_result(written(**extra))[k] for k in extra], [[]])
         page = self.next()
         for bad in ([{**EXPORTS[0], 'file': '../x'}], [{**EXPORTS[0], 'kind': 'weird'}], [EXPORTS[0]] * 41, 'x'):
             with self.assertRaises(WorkError):

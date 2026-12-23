@@ -41,3 +41,9 @@ node --test desktop/test/work.test.js desktop/test/takeover.test.js desktop/test
 前一条覆盖从本地请求到版本、状态流转，后一条覆盖真实 Python 账本与临时 Git 工作副本、模拟仓库接手和 PR。改窗口入口时再跑 [开发流程 E2E](../../../desktop/test/e2e.js) 和 [GitHub E2E](../../../desktop/test/github-e2e.js)。模型选错或超支停住，转到[派活与费用](../dispatch/agent.md)。
 
 正在规划、细化模块或征求点评时，`runOutline` 和 `refineArea` 在实际准备、模型调用、会审与入库边界更新 `PlanningProgress`。`outline:state` 读取本项目与需求的快照，切页后沿用原起始时间。[规划进度](../../../desktop/src/planning-progress.js) · [断网回归](../../../desktop/test/planning-progress.test.js)
+
+**能收就收**（2026-12-23，用户选定）　[outline_plans.py](../../../super_agent/outline_plans.py) 的 `tidy`、`clip` 和 [local_work.py](../../../super_agent/local_work.py) 的 `parse_*`：AI 交回的内容过长按句截短，多余栏目忽略，坏的一条单独去掉。验收结论缺判断或证据、派活人选不认识、模块成圈仍会拒绝。用户自己的编辑不走 `tidy`。
+
+**检查按难度**　`main.js` 的 `simpleOutline`：大纲只有一两个简单模块、没有开专业模式、用户没有指定点评的 AI 时不开会审，写完仍由另一家检查。[planning-review.js](../../../desktop/src/planning-review.js) 的 `convene`：点评全部同意就不再请规划 AI 回复。
+
+**界面做完自己看截图**　[worker.js](../../../desktop/src/worker.js) 的 `lookAtOwn`：第一轮写完有网页界面、体检通过，而且写的是能看图的 AI，就把软件拍的电脑和手机截图给它看，改一次再送检。没改、出错或改坏了都用第一版。测试 [loosen-ai.test.js](../../../desktop/test/loosen-ai.test.js)。

@@ -1055,8 +1055,10 @@ read answer
     assert.ok(runs.includes('\n- 请核对月末最后一笔是否计入'), 'the reviewer received its unresolved finding on the automatic recheck');
     assert.match(runs, /claude argv: \[--model\] \[sonnet\] \[--effort\] \[(?:medium|high|xhigh)\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/, 'normal modules: Sonnet');
     assert.match(runs, /claude argv: \[--model\] \[opus\] \[--effort\] \[high\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/, 'modules 2 and 3: Opus, as dispatched');
-    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[(?:medium|high|xhigh)\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 3,
-      'Sonnet: module 1 (written twice, then once more for module 2\'s message)');
+    assert.equal((runs.match(/claude argv: \[--model\] \[sonnet\] \[--effort\] \[(?:medium|high|xhigh)\] \[-p\] \[--output-format\] \[stream-json\] \[--verbose\] \[--permission-mode\] \[acceptEdits\]/g) || []).length, 4,
+      'Sonnet: module 1 (written twice, once more after seeing its own screenshots, then once more for module 2\'s message)');
+    assert.equal((runs.match(/软件拍下了它现在的样子：\.super-agent-preview\/desktop\.png、\.super-agent-preview\/mobile\.png/g) || []).length, 1,
+      'only the first round of the module with a page is shown its own pictures');
     assert.equal((runs.match(/codex argv: \[exec\] (?:\[-m\] \[gpt-6.2-sol\] )?\[-c\] \[model_reasoning_effort="x?high"\] \[--skip-git-repo-check\] \[-s\] \[workspace-write\] \[-\]/g) || []).length, 2,
       'the tester on module 3 is another AI than the writer (twice: the user sent it back once)');
     // Modules talked through the work ledger: module 1 told module 3 (read in its first write), module 2 asked the finished module 1
@@ -1230,6 +1232,8 @@ read answer
     await page.locator('.message .plan button', { hasText: '已完成，已放进项目 ✓' }).waitFor();
 
     // 8c. A depleted planning seat hands off once. The user stays on the outline and can inspect who substituted.
+    // Chosen by the person here, so the seat is not shared out to whoever has more quota (fair-share.js) before it can fail.
+    await page.evaluate(() => window.superAgent.setRole('plan', 'claude'));
     fs.writeFileSync(path.join(work, 'fail-plan'), '');
     await page.locator('.message', { hasText: later }).getByRole('button', { name: '开始规划' }).click();
     await page.getByRole('button', {name:'大纲没问题，开工'}).waitFor();

@@ -217,9 +217,13 @@ class ResearchOffices {
   constructor(deps) {
     Object.assign(this, deps);
   }
+  // who gives a second opinion on this one's work, by the same sharing out (fair-share.js)
+  seat(job, agents = this.agents) {
+    return seats(job, { ...this, agents, quotas: this.quotas?.() || {}, work: this.work?.() || null });
+  }
   // who would take this seat now, only to be shown (nothing recorded)
   peek(kind, exclude = [], task = null) {
-    return selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, exclude, task });
+    return selectJob(kind, { ...this, cells: this.grades?.(), quotas: this.quotas?.() || {}, work: this.work?.() || null, exclude, task });
   }
   job(kind, exclude = [], task = null) {
     const job = this.peek(kind, exclude, task);
@@ -234,7 +238,7 @@ class ResearchOffices {
   roundJob(author, step) {
     if (step === 'review' || step === 'critique') {
       if (!author) throw Error('缺少本轮负责人的记录，无法安排独立复核');
-      const seat = seats({ provider: author }, this);
+      const seat = this.seat({ provider: author });
       if (seat.selfReview) throw Error('请再连接一家有额度的 AI，才能独立复核这一轮');
       return { checker: seat.critic, model: modelFor(seat.critic, 'hard'), level: 'hard' };
     }
@@ -340,14 +344,14 @@ class ResearchOffices {
   }
   panel(job, folder) {
     const connected = () => this.agents().filter((a) => a.id !== job.substitution?.expected);
-    const pick = seats(job, { ...this, agents: connected });
+    const pick = this.seat(job, connected);
     if (pick.selfReview) this.single?.(folder);
     return {
       ...pick,
       substitution: job.substitution,
       replacement: (failed) => {
         const agents = () => connected().filter((a) => a.id !== failed);
-        const other = seats(job, { ...this, agents });
+        const other = this.seat(job, agents);
         if (other.selfReview) this.single?.(folder);
         return other;
       },
