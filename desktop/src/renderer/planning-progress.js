@@ -96,6 +96,12 @@ window.PlanningDisplay = (() => {
       open.type = 'button';
       open.addEventListener('click', () => onOpen(row));
       line.append(open);
+      if (row.substep || row.basis) {
+        const detail = node('div', 'progress-detail');
+        if (row.substep) detail.append(node('span', 'progress-substep', row.substep));
+        if (row.basis) detail.append(node('span', 'progress-basis', row.basis));
+        line.append(detail);
+      }
       root.append(line);
     }
     clocks(root);

@@ -47,6 +47,32 @@ function handoff(template, data) {
   return body.slice(0, bodyBudget) + '…' + sources.slice(0, srcBudget);
 }
 
+function compactFieldLive(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const clip = (v, max) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
+  const step = clip(raw.step, 80);
+  const basis = clip(raw.basis, 360);
+  const action = clip(raw.action, 80);
+  const who = clip(raw.who, 40);
+  const trail = Array.isArray(raw.trail)
+    ? raw.trail.slice(0, 10).filter(t => t && t.label).map(t => ({
+        id: clip(t.id, 32),
+        label: clip(t.label, 60),
+        state: ['done', 'doing', 'todo'].includes(t.state) ? t.state : 'todo',
+        ...(t.basis ? { basis: clip(t.basis, 240) } : {}),
+        ...(t.who ? { who: clip(t.who, 40) } : {}),
+      }))
+    : [];
+  return {
+    step,
+    basis,
+    ...(action ? { action } : {}),
+    ...(who ? { who } : {}),
+    updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : Date.now(),
+    ...(trail.length ? { trail } : {}),
+  };
+}
+
 class Documents extends FloorRuns {
   constructor({ dir, who, runAI, relay, context, publish, changed, manager, paperEvidence, paperCode = null, paperEyes = null, paperCompile = undefined, paperPages = null, disclosureSources, paperSources, paperReference, surveyTexts, paperRoot, paperDrafts, vaultOf = null, deepResearch = null, fieldReview = null, followup = null, experienceFor = null, onExperience = null, handsOff = () => 'watch', maxParallelFor = null, swarmFor = null, pickChapterJob = null, swarmSplits = null, planOnlyFor = null }) {
     super();
@@ -362,10 +388,14 @@ class Documents extends FloorRuns {
     let r;
     try {
       r = await this.fieldReview(s, deep, signal, stage => {
+        if (!stage || typeof stage !== 'object') return;
         if(stage.searchEvent) (s.prismaSearch ??=[]).push(stage.searchEvent);
         else if(stage.searchBatch) (s.prismaBatches ??=[]).push(stage.searchBatch);
         else if(stage.screeningBatch) (s.prismaScreening ??=[]).push(...stage.screeningBatch);
-        else Object.assign(s.field,stage);
+        else {
+          const patch = stage.live ? { ...stage, live: compactFieldLive(stage.live) } : stage;
+          Object.assign(s.field, patch);
+        }
         this.save(s);
       });
     } catch (error) {
@@ -452,6 +482,10 @@ class Documents extends FloorRuns {
         (state.status === 'running' || (state.waitingForTicket && !this.manager.waitingTickets?.(folder, id)))) {
       await this.start(id);
     }
+  }
+  _rested(id) {
+    const s = this.get(id);
+    if (s?.status === 'running') { s.status = 'idle'; this.save(s); }
   }
   _drive(id, signal) {
     // Document actions return the saved edit before the background writer starts.

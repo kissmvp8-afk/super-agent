@@ -170,21 +170,7 @@ async function main() {
     page.on('pageerror', e => errors.push(e.message));
     if (process.env.SUPER_AGENT_E2E_DARK) await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1120, height: 820 });
-    // 现场 floats over the page while the project's main area is up: open it from its strip on the right when it is folded away
-    const scene = async () => {
-      await page.waitForTimeout(500);
-      if (await page.locator('#side-building').isHidden() && await page.locator('#building-rail').isVisible()) { await page.locator('#building-rail').click(); await page.locator('#side-building .fl-floor').first().waitFor(); }
-      else if (await page.locator('#side-building').isHidden() && await page.locator('.shell > main.staged').count()) {
-        // (2026-12-16) beside the side panel there is no 现场 strip; the command palette still opens it over the page
-        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
-        await page.locator('#palette-input').fill('展开整栋楼');
-        await page.locator('#palette-list .palette-item', { hasText: '展开整栋楼' }).click();
-        await page.locator('#side-building .fl-floor').first().waitFor();
-      }
-    };
     const pickFloor = async template => {
-      // The stage may fold the floating scene while an automatic floor starts.
-      // Room members stay visible and call the same selectFloor action.
       const face = page.locator('#mention-chips .mention-chip.t-' + template).first();
       await face.waitFor();
       // At this width the left panel is a spine that opens over the page while the pointer is on it, as it still is after a click on
@@ -251,21 +237,20 @@ async function main() {
     await page.waitForTimeout(800);
     if (!(await item.isVisible())) { await page.locator('#left-toggle').click(); await page.waitForTimeout(800); }
     await item.click();
-    // (2026-12-02) no floor strip and no buttons on the building: it is shown beside the chat, a picture; floors are added by the
-    // building itself or by a sentence to the project assistant
-    await page.locator('#side-building .fl-floor').first().waitFor();
     // (2026-12-17) who is in the room is the row of @ chips over the box, the 总管 first; no floor @'ed, so the 总管's chip is lit
     await page.locator('#mention-chips .mention-chip.t-coord.on').waitFor({ state: 'attached' });
-    assert.equal(await page.locator('#side-building .fl button:not(.fl-floor-main):not(.fl-fold)').count(), 0, '现场 has no buttons but its floors and the fold arrows');
-    assert.equal(await page.locator('.fl-floor').count(), 1);
+    // (2026-12-23 用户：现场和白板重复，只留白板) nothing stands beside the chat any more
+    assert.equal(await page.locator('#side-building, #building-rail').count(), 0);
+    const chipsOf = t => page.locator('#mention-chips .mention-chip.t-' + t);
+    const floorCount = () => page.evaluate(async () => (await window.superAgent.listFloors()).floors.length);
     // 2. A research floor (with nothing built yet, it takes the place of the empty ground floor). Then a build floor on top of it, a
     //    shell for later (the tool that uses the results). Each in one sentence; the assistant guesses the kind from the words.
     await say('加一层研究层：找出 1 米/秒下刹车最稳的奖励设置');
-    await page.locator('.fl-floor.t-research').waitFor();
+    await chipsOf('research').first().waitFor();
     await page.locator('.hub-msg', { hasText: '加好了' }).last().waitFor();
     await say('再加一层开发层：把调好的刹车做成遥控器上的一个按钮');
-    await page.locator('.fl-floor.shell.t-build').waitFor();
-    assert.deepEqual(await page.locator('.fl-level').allTextContents(), ['2F', '1F']);
+    await chipsOf('build').first().waitFor();
+    assert.deepEqual(await page.evaluate(async () => (await window.superAgent.listFloors()).floors.map(f => f.template).sort()), ['build', 'research']);
     // 「再加一层」 with nothing to guess from: the assistant asks which kind, one tap each
     await say('再加一层');
     const which = page.locator('.hub-msg', { hasText: '加哪一种' }).last();
@@ -273,56 +258,20 @@ async function main() {
     // 拆楼 cannot be taken back once work starts, so the assistant offers it and the button is the yes
     await say('拆掉开发层');
     const offer = page.locator('.hub-msg', { hasText: '要拆掉' }).last();
-    assert.equal(await page.locator('.fl-floor.shell.t-build').count(), 1, 'nothing happens before the tap');
+    assert.equal(await chipsOf('build').count(), 1, 'nothing happens before the tap');
     await offer.getByRole('button', { name: '拆掉开发层' }).click();
-    await page.locator('.fl-floor.shell.t-build').waitFor({ state: 'detached' });
+    await chipsOf('build').waitFor({ state: 'detached' });
     await offer.locator('.route-done', { hasText: '已拆掉「开发层」' }).waitFor();
     await say('加一层开发层：把调好的刹车做成遥控器上的一个按钮');
-    await page.locator('.fl-floor.shell.t-build').waitFor();
-    // (2026-12-11) 现场: with nobody @'ed and nothing waiting, every floor and the lobby are one line; ▾ opens one by hand
-    assert.equal(await page.locator('.fl-facade').count(), 0, 'one line each until @ or ▾');
-    assert.equal(await page.locator('.fl-floor-head').count(), 2, 'titles stay');
-    await page.locator('.fl-floor.t-build .fl-fold').click();
-    await page.locator('.fl-floor.t-research .fl-fold').click();
-    await page.locator('.fl-lobby-strip .fl-fold').click();
-    await page.locator('.fl-floor.shell.t-build .fl-win-agent.is-worker .mascot-worker').waitFor();
-    await page.locator('.fl-floor.t-research .fl-win-agent .mascot').first().waitFor();
-    await page.locator('.fl-lobby-strip .fl-lobby-glass .mascot').waitFor();
-    assert.match(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('floors.scene.')).map(k => localStorage.getItem(k)).join()), /"lobby":true/);
+    await chipsOf('build').first().waitFor();
     await shot('1-楼层.png');
-    // Hovering a figure shows which model drives it: the project assistant in the lobby, and a seat on a floor.
-    await page.locator('.fl-lobby-glass .bird[data-tip-title="项目助手"]').hover();
-    await page.locator('.fl-model-tip:not([hidden])', { hasText: '日常问答走便宜快速档' }).waitFor();
-    assert.match(await page.locator('.fl-model-tip').textContent(), /项目助手由 .+驱动/);
-    await shot('1-助手模型.png');
-    await page.locator('.fl-floor.t-research .fl-win-agent').first().hover();
-    await page.locator('.fl-model-tip:not([hidden])', { hasText: '驱动' }).waitFor();
-    await shot('1-角色模型.png');
-    await page.mouse.move(0, 0);
-    // folding by hand: that floor keeps only its title row, the other stays open
-    await page.locator('.fl-floor.t-research .fl-fold').click();
-    await page.locator('.fl-floor.t-research.is-folded').waitFor();
-    assert.equal(await page.locator('.fl-floor.t-research .fl-facade').count(), 0, 'a folded floor keeps only its title row');
-    assert.equal(await page.locator('.fl-floor.t-build .fl-facade').count(), 1, 'the other floor stays open');
-    await shot('1-楼层收起.png');
-    // @'ing a floor always opens it in 现场
+    // @'ing a floor puts it at the start of the box, once more takes it away
     await page.locator('#mention-chips .mention-chip.t-research').click();
-    await page.locator('.fl-floor.t-research.on:not(.is-folded) .fl-facade').waitFor();
+    await page.locator('#mention-chips .mention-chip.t-research.on').waitFor();
     assert.match(await page.locator('#input').inputValue(), /^@1F研究层 $/);
     await page.locator('#mention-chips .mention-chip.t-research.on').click();
     assert.equal(await page.locator('#input').inputValue(), '');
-    // (2026-12-05) the whole building is a side panel that folds away into a thin strip on the right edge, and comes back from it
-    await page.locator('#building-close').click();
-    await page.locator('#side-building').waitFor({ state: 'hidden' });
-    await page.locator('#building-rail').waitFor();
-    assert.equal(await page.evaluate(() => localStorage.getItem('side.building.v2')), '0', 'remembered folded');
-    await page.mouse.move(400, 300);
-    await page.waitForTimeout(700);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no sideways scroll once folded');
-    await shot('1-整栋楼收起.png');
-    await page.locator('#building-rail').click();
-    await page.locator('#side-building .fl-floor').first().waitFor();
-    assert.equal(await page.locator('#building-rail').isHidden(), true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no sideways scroll');
     // An unplugged project folder stays in the list, dimmed, without an error under it.
     const listed = await page.evaluate(() => window.superAgent.listProjects());
     assert.equal(listed.find(p => p.name === '离线项目').error, null);
@@ -403,9 +352,7 @@ async function main() {
     assert.deepEqual(card.cycles.find(c => c.n === 1).rounds, [0, 1]);
     const office = (await page.evaluate(() => window.superAgent.listFloors())).floors.find(f => f.id === lab.id);
     const phoneOffice = (await (await post('requests', { project: building.id, floor: lab.id }, token)).json()).floor;
-    // the desktop seats also say which model drives them (hover in 整栋楼); the phone gets the same seats without the words
-    assert.deepEqual(office.rooms[0].team.map(({ drive, ...seat }) => seat), phoneOffice.rooms[0].team);
-    assert.ok(office.rooms[0].team.every(seat => /^(平时)?由 .+驱动$/.test(seat.drive || '')), JSON.stringify(office.rooms[0].team));
+    assert.deepEqual(office.rooms[0].team, phoneOffice.rooms[0].team);
     const seats = office.rooms[0].team;
     const lastRound = desktopExperiment.rounds.at(-1);
     for (const [job, by] of [['规划', desktopExperiment.roadmap.by], ['实验', lastRound.change.by], ['点评', lastRound.critique.by]]) {
@@ -460,8 +407,7 @@ async function main() {
     await page.locator('#input').fill('');
     await slider.press('End');
     await page.setViewportSize({ width: 1120, height: 820 });
-    await scene();
-    await page.locator('.fl-floor.done').waitFor({ timeout: 10000 });
+    await page.waitForFunction(async () => (await window.superAgent.listFloors()).floors.some(f => f.state === 'done'), null, { timeout: 10000 });
     await page.locator('.message button', { hasText: '做完了，看实验' }).waitFor();
     await shot('5-做完的楼.png');
     const notes = path.join(vault, 'Super Agent', 'tita-刹车');
@@ -473,12 +419,11 @@ async function main() {
     assert.equal(fs.readFileSync(path.join(project, 'rewards.py'), 'utf8'), 'BRAKE = 1.0\n');   // the user's folder is untouched
     // The same composer runs survey and writing floors. Their independent reviews and sources arrive on the next floor.
     async function addFloor(name, goal) {   // said to the project assistant (2026-12-02)
-      const before = await page.locator('.fl-floor').count();
+      const before = await floorCount();
       await say('加一层' + name + '：' + goal);
-      await page.waitForFunction(n => document.querySelectorAll('.fl-floor').length > n, before);
+      await page.waitForFunction(async n => (await window.superAgent.listFloors()).floors.length > n, before);
     }
     async function submitOn(template, goal) {
-      await scene();
       await pickFloor(template);
       await page.locator('#input').fill(await page.locator('#input').inputValue() + goal);
       await page.locator('#send').click();
@@ -514,7 +459,6 @@ async function main() {
     await page.getByRole('button',{name:'确认并从调研开始'}).waitFor();
     assert.equal((await page.evaluate(()=>window.superAgent.listRequests())).length,0,'preview does not start work');
     await page.getByRole('button',{name:'确认并从调研开始'}).click();
-    await scene();
     await page.locator('#mention-chips .mention-chip.t-writing').waitFor();
     async function waitState(read,id,predicate,timeout=60000) {
       const until=Date.now()+timeout;
@@ -533,7 +477,6 @@ async function main() {
     const lobby=page.getByRole('dialog',{name:'专家公寓'});
     await lobby.locator('summary',{hasText:'强化学习奖励设计'}).waitFor();
     await lobby.getByRole('button',{name:'关闭'}).click();
-    await scene();
     await pickFloor('research');
     await page.locator('.message button').first().click();
     await page.locator('.rs-ask .tag',{hasText:'实验路线图'}).waitFor();
@@ -648,7 +591,6 @@ async function main() {
     await page.locator('.fl-intake').waitFor({ state: 'detached' });
     const intakeFloors=(await page.evaluate(()=>window.superAgent.listFloors())).floors;
     assert.deepEqual(intakeFloors.map(f=>f.template),['survey','research','writing']);
-    await scene();
     await pickFloor('research');
     const nextGoal='接着做下一次距离评估';await page.locator('#input').fill(await page.locator('#input').inputValue()+nextGoal);await page.locator('#send').click();
     await page.locator('.message .text',{hasText:nextGoal}).waitFor();
@@ -691,14 +633,16 @@ async function main() {
     assert.equal(imported.canceled, false);
     assert.equal(imported.relPath, '资料室/extra_research_note.md');
     await page.locator('#research-page button', { hasText: '返回项目' }).click();
-    // (2026-12-11) 现场 keeps a floor one line until it is @'ed or opened by hand
-    await scene();
-    await page.locator('.fl-floor.t-ops').waitFor();
-    if (await page.locator('.fl-floor.t-ops.is-folded').count()) await page.locator('.fl-floor.t-ops .fl-fold').click();
-    await page.locator('.fl-floor.t-ops .fl-scene').waitFor();
-    await page.locator('.fl-banner', { hasText: '补充关注：重点关注刹车距离退步' }).waitFor();
-    await page.locator('.fl-floor.t-ops .fl-win-agent .mascot-role-ops').waitFor();
-    // the figures in the windows are pictures: the floor itself is the way in, and its request opens the research page
+    // the @'ed ops floor's routine, under the conversation (floors.js)
+    await pickFloor('ops');
+    await page.locator('#floors-slot .fl-banner', { hasText: '补充关注：重点关注刹车距离退步' }).waitFor();
+    // 白板: the only place the floors are drawn. The round button opens it, a floor's 步骤树 is one click away
+    await page.locator('#board-fab').click();
+    await page.locator('#board-full .wb-node.k-floor.t-research').waitFor();
+    await shot('6-白板.png');
+    await page.keyboard.press('Escape');
+    await page.locator('#board-full').waitFor({ state: 'hidden' });
+    // a floor's request opens the research page
     await pickFloor('research');
     await page.locator('.message button').first().click();
     await page.locator('#research-page .leaf.is-open .leaf-page').waitFor();
@@ -707,9 +651,7 @@ async function main() {
     // Interaction polish: command palette exposes floor/building actions & Expert Office, arrow nav stays visible
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
     await page.locator('#palette').waitFor();
-    // 收起 while 现场 is docked; beside the project's main area it floats and is folded away until asked for (展开)
-    await page.locator('#palette-list .palette-item', { hasText: /(收起|展开)整栋楼/ }).waitFor();
-    await page.locator('#palette-list .palette-item', { hasText: '加宽整栋楼' }).waitFor();
+    await page.locator('#palette-list .palette-item', { hasText: '打开白板' }).waitFor();
     await page.locator('#palette-list .palette-item', { hasText: '浏览器小窗' }).waitFor();
     await page.locator('#palette-list .palette-item', { hasText: '切到 ' }).first().waitFor();
     await page.keyboard.press('ArrowDown');
@@ -741,10 +683,10 @@ async function main() {
     await page.locator('#scroll-bottom').waitFor({ state: 'hidden' });
     await page.evaluate(() => document.querySelector('#__e2e_scroll_spacer')?.remove());
     await page.setViewportSize({ width: 900, height: 720 });
-    if (await page.locator('#side-building').isHidden()) await say('打开整栋楼');
-    await page.locator('#side-building.over').waitFor();
+    await say('打开整栋楼');
+    await page.locator('#board-full').waitFor();
     await page.keyboard.press('Escape');
-    await page.locator('#side-building').waitFor({ state: 'hidden' });
+    await page.locator('#board-full').waitFor({ state: 'hidden' });
     assert.deepEqual(errors, []);
     if (ALL_AI) {
       // Every program was started the way it reads its command line: no call stopped on a wrong option, folder or file (only the

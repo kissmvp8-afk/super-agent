@@ -228,7 +228,6 @@ main { flex: 1; display: flex; min-height: 0; }
 }
 body { background: var(--bg); letter-spacing: .1px; }
 
-                                                               
 .brand, .brand { font-size: var(--fs-l); font-weight: 600; }.goal { font-size: var(--fs-l); font-weight: 500; }
 .card h3, .detail h3 { font-size: var(--fs-m); font-weight: 600; }
 .step h3 { font-size: var(--fs-m); font-weight: 600; }
@@ -380,7 +379,7 @@ body { background: var(--bg); letter-spacing: .1px; }
 .icon-btn:hover { border-color: var(--line); color: var(--text); }
 .side { flex: none; overflow-y: auto; background: var(--panel); display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 20px; }
 .side-left { width: 280px; border-right: 1px solid var(--line); }
-.side-right { width: 340px; border-left: 1px solid var(--line); }
+
 .side-head { display: flex; align-items: center; justify-content: space-between; }
 .side-head h2 { margin: 0; font-size: var(--fs-m); font-weight: 600; }
 .side .small { align-self: flex-start; }
@@ -408,9 +407,7 @@ body { background: var(--bg); letter-spacing: .1px; }
 #projects-error:empty { display: none; }
 
 /* the tree in the right panel: one column; done green, being worked on blinking yellow, not started grey */
-.side-right .tree { padding: 12px; }
-.side-right .branch { width: 100%; margin: 0; }
-.side-right .legend { justify-content: flex-start; gap: 6px 12px; font-size: var(--fs-xs); }
+
 .branch.todo { background: var(--panel); border-color: var(--line); }
 .branch.todo .leaf, .key.todo::before { background: var(--off); }
 .branch.working { background: var(--todo-bg); border-color: var(--todo-line); }
@@ -447,7 +444,7 @@ body { background: var(--bg); letter-spacing: .1px; }
 .detail.decision h3 { font-size: var(--fs-l); }
 .detail.decision .decide .primary, .detail.decision .decide .secondary { font-size: var(--fs-m); padding: 10px 22px; }
 .detail.decision .decide input { font-size: var(--fs-m); padding: 10px 12px; }
-@media (max-width: 1100px) { .side-left { width: 240px; } .side-right { width: 290px; } }
+@media (max-width: 1100px) { .side-left { width: 240px; } }
 
 /* the download bar of an install or update (progress.js): fills when the size is known, moves when it is not */
 #terminal-bar { width: 100%; height: 10px; accent-color: var(--accent); }
@@ -488,7 +485,6 @@ body { background: var(--bg); letter-spacing: .1px; }
 .critic-choice.on { border-color: var(--accent); }
 .critic-picker .actions { display: flex; gap: 8px; justify-content: flex-end; }
 .outline-buttons #critic-change { align-self: center; }
-
 
 /* ---- the outline, kept light: the whiteboard is the module list; one module open under it; one list of the other AIs' ideas ---- */
 :root { --pick-ring: color-mix(in srgb, var(--accent) 55%, transparent); --opinion-gap: 10px; }

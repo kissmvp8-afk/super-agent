@@ -284,8 +284,8 @@ test('/swarm progressive picker offers off and second-level ON_HAND for in-place
   assert.ok(slash.next('swarm', 'off ').items.every(x => x.send), 'after off: only a confirm (or which swarm to stop)');
 });
 
-test('renderer/floor-steps.js renders tags, marks, adjustments, expandable lane footnote, and swarm-set controls', () => {
-  // Minimal DOM stub to exercise FloorSteps.mount without a browser
+test('步骤树上的蜂群小卡：加减路数、单路，和为什么没开满', () => {
+  // Minimal DOM stub to exercise FloorSteps.swarmCard without a browser
   function makeEl(tag) {
     const el = {
       tagName: String(tag).toUpperCase(),
@@ -373,67 +373,38 @@ test('renderer/floor-steps.js renders tags, marks, adjustments, expandable lane 
     }
   };
   try {
-    assert.equal(FloorSteps.laneTagText({ difficulty: '重', modelLabel: 'Opus', effort: '高' }), '重·Opus 高');
-    assert.equal(FloorSteps.laneTagText({ difficulty: '轻', modelLabel: 'Haiku' }), '轻·Haiku');
-
-    const host = makeEl('div');
     const events = [];
-    host.addEventListener('floor-steps:swarm-set', e => events.push(e.detail));
-    const view = FloorSteps.mount(host);
-    view.update({
-      request: 'req-42',
-      title: '开发多模块',
-      lead: '正在写代码。',
-      steps: [{ name: '写代码', state: 'doing' }],
-      swarmView: {
-        asked: 3, limit: 3, active: 2, status: 'active', scope: '开发多模块',
-        summary: '2 / 3 路并行中',
-        adjustments: [
-          { kind: 'quota', text: 'Claude 额度剩 14%，已缩容' },
-          { kind: 'cap', text: '项目上限 3 路' },
-        ],
-        lanes: [
-          { label: '核心引擎', state: 'doing', detail: '写代码 · Claude', model: 'opus', modelLabel: 'Opus', effort: '高', difficulty: '重', reason: '核心模块·重度难度', escalated: true },
-          { label: '文档整理', state: 'doing', detail: '写代码 · ChatGPT', model: 'gpt-6-luna', modelLabel: 'Luna', difficulty: '轻', spread: true },
-        ],
-      },
-    }, 'p:f1');
+    const onSet = (request, n) => events.push({ request, n });
+    const view = {
+      asked: 3, limit: 3, status: 'active', capReason: '项目上限',
+      adjustments: [
+        { kind: 'quota', text: 'Claude 额度剩 14%，已缩容' },
+        { kind: 'cap', text: '项目上限 3 路' },
+      ],
+    };
+    const card = FloorSteps.swarmCard(view, { request: 'req-42', onSet });
 
-    // Adjustments rendered
-    const adjs = host.querySelectorAll('.fs-swarm-adj');
+    // why it runs fewer lanes than asked
+    const adjs = card.querySelectorAll('.fs-swarm-adj');
     assert.equal(adjs.length, 2);
     assert.ok(adjs[0].classList.contains('k-quota'));
     assert.ok(adjs[1].classList.contains('k-cap'));
+    assert.equal(card.querySelector('.fs-swarm-cap').textContent, '项目上限');
 
-    // Lane tags & marks
-    const tags = host.querySelectorAll('.fs-lane-tag');
-    assert.deepEqual(tags.map(t => t.textContent), ['重·Opus 高', '轻·Luna']);
-    assert.equal(host.querySelectorAll('.fs-lane-mark').length, 2);
-
-    // The lane's reason (why this model / AI) is its hover text
-    assert.equal(host.querySelectorAll('.fs-lane')[0].title, '核心模块·重度难度');
-
-    // Swarm controls emit floor-steps:swarm-set
-    const btns = host.querySelectorAll('.fs-swarm-btn');
-    assert.equal(btns.length, 3); // −, +, 单路
-    btns[0].dispatchEvent({ type: 'click', bubbles: true });
-    btns[1].dispatchEvent({ type: 'click', bubbles: true });
-    btns[2].dispatchEvent({ type: 'click', bubbles: true });
+    // −, +, 单路
+    const btns = card.querySelectorAll('.fs-swarm-btn');
+    assert.equal(btns.length, 3);
+    for (const b of btns) b.dispatchEvent({ type: 'click', bubbles: true });
     assert.deepEqual(events, [
       { request: 'req-42', n: 2 },
       { request: 'req-42', n: 4 },
       { request: 'req-42', n: 0 },
     ]);
 
-    // Done status hides controls
-    view.update({
-      request: 'req-42',
-      title: '开发多模块',
-      lead: '全部做完了。',
-      steps: [{ name: '写代码', state: 'done' }],
-      swarmView: { asked: 3, limit: 3, active: 0, status: 'done', scope: '开发多模块', summary: '已完成', lanes: [] },
-    }, 'p:f1');
-    assert.equal(host.querySelector('.fs-swarm-ctrl'), null);
+    // nobody to tell, or an AI program that cannot run side by side: no controls. A finished swarm has no card at all
+    assert.equal(FloorSteps.swarmCard(view, { request: 'req-42' }).querySelector('.fs-swarm-ctrl'), null);
+    assert.equal(FloorSteps.swarmCard({ ...view, status: 'unsupported' }, { request: 'req-42', onSet }).querySelector('.fs-swarm-ctrl'), null);
+    assert.equal(FloorSteps.swarmCard({ ...view, status: 'done' }, { request: 'req-42', onSet }), null);
   } finally {
     global.document = prevDoc;
     global.CustomEvent = prevCE;

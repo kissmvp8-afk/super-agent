@@ -105,7 +105,7 @@ public class MainActivity extends Activity {
     protected void onPause() { super.onPause(); web.onPause(); }
 
     @Override
-    protected void onResume() { super.onResume(); web.onResume(); }
+    protected void onResume() { super.onResume(); web.onResume(); LiveTick.soon(this); }   // 灵动岛: look now, then every minute while work goes on
 
     @Override
     protected void onDestroy() { web.destroy(); super.onDestroy(); }
@@ -237,6 +237,7 @@ public class MainActivity extends Activity {
                 if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
                     requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, NOTIFY_ASK);
                 InboxJob.schedule(MainActivity.this);
+                LiveTick.soon(MainActivity.this);
             }});
         }
 

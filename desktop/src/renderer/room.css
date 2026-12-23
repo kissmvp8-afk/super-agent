@@ -226,25 +226,6 @@
 #chat .composer-aux .ring:not(.low) { opacity: 0; transition: opacity var(--motion-base) var(--ease); }
 #chat:has(#composer:focus-within, #composer:hover, .composer-aux:hover) .composer-aux .ring { opacity: 1; }
 
-/* 现场 (floors.js): the @'ed floor open with its room, every other floor one line, the lobby one line */
-#side-building .fl-building { gap: 6px; padding: 4px 0 0; border: 0; background: transparent; box-shadow: none; }
-#side-building .fl-building::before { display: none; }
-#side-building .fl-roof { justify-content: flex-start; min-height: 0; margin: 0 0 4px; padding: 0 2px; border: 0; }
-.fl-scene-hint { font-size: var(--fs-xs); color: var(--muted); }
-#side-building .fl-floor.is-folded { border-width: 1px; box-shadow: none; background: var(--panel); }
-#side-building .fl-floor.is-folded .fl-what, #side-building .fl-floor.is-folded .fl-chip, #side-building .fl-floor.is-folded .fl-state { display: none; }
-#side-building .fl-floor.is-folded .fl-floor-head { background: transparent; padding: 8px 10px; }
-.fl-fold-done { flex: none; font-size: var(--fs-2xs); color: var(--ok); white-space: nowrap; }
-.fl-fold-idle { flex: none; font-size: var(--fs-2xs); color: var(--muted); white-space: nowrap; }
-#side-building .fl-lobby-strip.is-folded { border-width: 1px; background: var(--panel); }
-#side-building .floor-steps-slot .fsteps { margin-top: 10px; }
-/* 现场's floor numbers are the same round faces as in the chat room's head */
-#side-building .fl-floor-main { grid-template-columns: 26px 1fr; }
-#side-building .fl-level { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 50%; font-size: var(--fs-2xs);
-  color: var(--panel); background: var(--floor-c, var(--ink-soft)); }
-#side-building .fl-floor.shell .fl-level { color: var(--floor-c, var(--muted)); background: transparent; box-shadow: inset 0 0 0 1.5px var(--floor-c, var(--muted)); }
-#side-building .fl-floor.on .fl-level { color: var(--panel); background: var(--floor-c, var(--accent)); }
-
 /* ---- 2026-12-11 质感（用户：还是简陋，参考热门聊天软件；动效多一点但要克制、舒服）----
    Borrowed from the chat apps people live in: the other side speaks in bubbles too, a speaker's run of messages is one group
    (face and name once, tails only on the first), the time sits quietly inside the bubble, the room has a faint wallpaper of its
@@ -290,7 +271,6 @@
   .hub-msg.has-ava:not(.asks) > .hub-msg-text:hover, .hub-msg.user:hover { box-shadow: var(--rim), 0 3px 10px color-mix(in srgb, var(--text) 8%, transparent); }
   .decision-card.room-card { transition: box-shadow var(--motion-base) var(--ease), translate var(--motion-base) var(--ease); }
   .decision-card.room-card:not(.done):hover { box-shadow: var(--rim), var(--shadow-2, var(--shadow-1)); }
-  #side-building .fl-floor.is-opening .fl-facade { animation: scene-open var(--motion-slow) var(--ease-out) both; }
   .mention-item { transition: background-color var(--motion-fast) var(--ease); }
   .mention-chip { transition: color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease); }
   .mention-chip-glide { transition: background-color var(--motion-base) var(--ease), box-shadow var(--motion-base) var(--ease); }
@@ -298,7 +278,6 @@
 @keyframes room-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @keyframes room-name-in { from { opacity: 0; translate: -4px 0; } to { opacity: 1; translate: 0 0; } }
 @keyframes room-note-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes scene-open { from { opacity: 0; clip-path: inset(0 0 100% 0 round var(--r-s)); } to { opacity: 1; clip-path: inset(0 0 0 0 round var(--r-s)); } }
 
 /* 幕后（2026-12-12）：各层内部、AI 和 AI、专家和专家之间的来往。一行淡色的线，点开才看全文；不是在问你，所以没有头像、没有气泡色 */
 .room-backstage { align-self: stretch; min-width: 0; padding-left: 46px; }

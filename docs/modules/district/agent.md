@@ -47,3 +47,5 @@ cd desktop && xvfb-run -a node test/idea-intake-e2e.js
 ```
 
 项目卡由用户点确认按钮交给规划。`apply` 根据用户原话和上轮提议核对确认字段与数字，并按真实缺项修正交接文案。`IdeaInbox.turn` 在空回复、解析或校验失败后，以主力模型重试一次。[字段与引文](../../../desktop/src/idea-guide.js) · [整理与重试](../../../desktop/src/idea-inbox.js) · [项目卡回归](../../../desktop/test/project-intake.test.js)
+
+**总管上下文的各层实时进度**　[main.js](../../../desktop/src/main.js) 的 `coordinatorTurn` 将轻量 `projectBrief(folder, requests, false, false, false).floors` 传入 [project-store.js](../../../desktop/src/project-store.js) 的 `buildRollingContext`，在有楼层步骤时追加「各楼层当前步骤与实时判断」段落及 `:::steps <标题> floor=<楼层id> request=<任务id>` 绑定提示（未传 `floors` 时输出不变）。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。

@@ -88,7 +88,7 @@ function finalSummaries(work) {
     return (start < 0 ? good : good.slice(start)).map(s => s.summary).filter(Boolean);
   });
 }
-function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, drivers = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null }) {
+function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = () => ({}), credentials, pickFolder, pickMaterial = null, folderForProject, stageRefs = null, attachRefs = () => {}, openBrowser, officesFor = () => [], inventoryGithub, inventoryAssets, projectInfo, projectArchived = () => false, projectRemoved = () => false, githubToken = null, backend, settings, runAI, quickAnswer = null, secretOf, agents, critic, reviewAvailable = () => true, floorDone = () => {}, researchInDepth = null, searchScholar = null, scholarGuard = null, searchWithAIs = null, memberClipboard = null, memberExtensionFolder = null, memory = null, fetcher = fetch, send, notify, budget, planRequest = () => {}, briefFor = () => '', chooseVault, confirmExternal = async () => false, openArtifact = async () => {}, expertServices = {}, onBusy = () => {}, shadow = () => null, routineWork = null, maxParallelFor = () => null, swarmFor = () => null, swarmRouter = null, held = () => [], coolingDown = () => false, feasibleJob = null, budgetTotals = null, swarmSplits = () => null, planOnlyFor = () => false, trouble = null, heldWork = null }) {
   const router = swarmRouter || new SwarmRouter();
   const floors = new FloorStore(path.join(dataDir, 'floors.json'));
   const takeover=new (require('./takeover').Takeover)(path.join(dataDir,'takeovers'),{github:inventoryGithub,assets:inventoryAssets,tests:require('./inventory-tests').inspect});
@@ -1351,8 +1351,29 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const onSearch = event => onStage({searchEvent:scrubSearch(event)});
       const onBatch = batch => onStage({searchBatch:batch});
       const onScreen = notes => onStage({screeningBatch:scrubSearch(notes.map(n=>({date:new Date().toISOString(),title:n.title,source:n.link,depth:n.depth,action:n.reading?.action || 'unrecorded',reason:n.reading?.reason || ''})))});
+      const providerLabel = id => {
+        if (!id) return '';
+        try { return providers.provider(id)?.name || String(id); } catch { return String(id); }
+      };
+      const safeLeadName = () => {
+        try { return providerLabel(offices.job('research')?.provider); } catch { return ''; }
+      };
+      const cloneTrail = list => list.map(x => ({
+        id: x.id, label: x.label, state: x.state,
+        ...(x.basis ? { basis: x.basis } : {}),
+        ...(x.who ? { who: x.who } : {}),
+      }));
+      let judgeLive = null;
       const catalogue = { indexes: Object.fromEntries(Object.keys(indexes).map(id => [id, fp.INDEX_NAMES[id]])), platforms: Object.keys(surveySources.CONNECTORS), web: Boolean(searchWithAIs) };
       const propose = async ({ remaining, critic = null, needsSources = false, history = [] }) => {
+        if (history.length && judgeLive) {
+          const gapsText = critic?.missingQueries?.length
+            ? '点评指出缺口（' + critic.missingQueries.slice(0, 3).join('、') + '）'
+            : '现有可核对原始材料不足';
+          const fBasis = '依据：' + gapsText + '，正在规划补充检索路线';
+          judgeLive.upsert('followup', '按点评缺口补充检索与重评', { state: 'doing', basis: fBasis, who: judgeLive.leadName }, 'critic');
+          judgeLive.emit('judge', { step: '按点评缺口补充检索与重评', basis: fBasis, who: judgeLive.leadName, extra: { followupPhase: true } });
+        }
         const context = { ...catalogue, remaining, critic, needsSources, history };
         const check = text => {
           const plan = scrubSearch(inquiry.parsePlan(text, context));
@@ -1409,7 +1430,15 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       const checkpoint = require('./survey-checkpoint').open(dataDir, s.request,
         { goal: s.goal, framing: s.framing || null, deep: deep?.text || '', projectContext, papers: settings.surveyPapers });
       const gather = async () => {
-        onStage({ stage: 'find' });
+        const findTrail = [
+          { id: 'plan', label: '安排查证路线', state: 'doing' },
+          { id: 'search', label: '并行检索论文库、平台与联网来源', state: 'todo' },
+        ];
+        const planLead = safeLeadName();
+        const planBasis = '依据：根据选题目标挑选学术库、平台与检索词' + (s.framing ? '，并结合已登记构题反查' : '');
+        findTrail[0].basis = planBasis;
+        if (planLead) findTrail[0].who = planLead;
+        onStage({ stage: 'find', live: { step: '安排查证路线', basis: planBasis, ...(planLead ? { who: planLead } : {}), updatedAt: Date.now(), trail: cloneTrail(findTrail) } });
         const searchPlan = await propose({ remaining: settings.surveyPapers }).catch(error => {
           signal.throwIfAborted();
           const { topicQueries } = require('./topic-keywords');
@@ -1420,6 +1449,18 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           return plan;
         });
         const { queries, counterQueries, platformQueries } = searchPlan;
+        const chosenIdx = (searchPlan.indexes || []).map(id => fp.INDEX_NAMES[id] || id);
+        const chosenPlat = (searchPlan.platforms || []).slice(0, 4);
+        const chosenQ = [...queries, ...counterQueries].slice(0, 3);
+        const searchBasisParts = [];
+        if (chosenQ.length) searchBasisParts.push('检索词「' + chosenQ.join('、') + '」');
+        if (chosenIdx.length) searchBasisParts.push(chosenIdx.length + ' 个论文库（' + chosenIdx.slice(0, 4).join('、') + (chosenIdx.length > 4 ? '等' : '') + '）');
+        if (chosenPlat.length) searchBasisParts.push((searchPlan.platforms || []).length + ' 个平台（' + chosenPlat.join('、') + '）');
+        if (searchPlan.webQueries?.length && searchWithAIs) searchBasisParts.push('AI 联网引擎');
+        const searchBasis = '依据：' + (searchBasisParts.length ? '按 ' + searchBasisParts.join('、') : '按查证计划') + '并行检索' + (searchPlan.since ? '（' + searchPlan.since + ' 年起）' : '');
+        findTrail[0] = { id: 'plan', label: '安排查证路线', state: 'done', basis: String(searchPlan.reason || '已确定论文库、平台与检索词').slice(0, 140), ...(planLead ? { who: planLead } : {}) };
+        findTrail[1] = { id: 'search', label: '并行检索论文库、平台与联网来源', state: 'doing', basis: searchBasis };
+        onStage({ stage: 'find', live: { step: '并行检索论文库、平台与联网来源', basis: searchBasis, updatedAt: Date.now(), trail: cloneTrail(findTrail) } });
         const linkCheck = await fp.verifyReportLinks(deep?.links || [], fetcher);
         signal.throwIfAborted();
         // Auto-load any personal Zotero/BibTeX seed files placed in <project>/资料室/
@@ -1466,11 +1507,50 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         });
         signal.throwIfAborted();
         const readable = list => list.filter(n => n.depth !== '未读到').length;
+        const runnerName = providerLabel(runner?.provider);
+        const readTrail = [
+          { id: 'screen', label: '筛选候选文献', state: 'todo' },
+          { id: 'extract', label: '精读文献与核对实测', state: 'todo' },
+          { id: 'pages', label: '读取开源项目与公开网页', state: 'todo' },
+          { id: 'openreview', label: '核查公开审稿意见', state: 'todo' },
+        ];
+        const setReadStep = (id, patch) => {
+          const item = readTrail.find(x => x.id === id);
+          if (item) Object.assign(item, patch);
+        };
+        const emitRead = (step, basis, counts = {}) => {
+          onStage({
+            stage: 'read',
+            found: found.found,
+            total: target,
+            down: found.down,
+            ...counts,
+            live: { step, basis, ...(runnerName ? { who: runnerName } : {}), updatedAt: Date.now(), trail: cloneTrail(readTrail) },
+          });
+        };
+        let fulltextSoFar = 0;
         const readBatch = async (papers, goal, before) => {
-          onStage({ stage: 'read', found: found.found, total: target, read: before, down: found.down });
-          const got = await studyOnce(papers, { target: goal, onRead: read => onStage({ stage: 'read', found: found.found, total: target, read: before + read, down: found.down }) });
+          const screenBasis = '依据：按相关度与 5C 标准筛候选 ' + papers.length + ' 篇（目标精读 ' + target + ' 篇）';
+          setReadStep('screen', { state: 'doing', basis: screenBasis });
+          emitRead('筛选候选文献', screenBasis, { read: before });
+          const got = await studyOnce(papers, {
+            target: goal,
+            onRead: readNow => {
+              setReadStep('screen', { state: 'done', basis: '已按相关度与 5C 标准完成候选初筛' });
+              const exBasis = '依据：已读 ' + (before + readNow) + '/' + target + ' 篇' + (fulltextSoFar ? '（全文 ' + fulltextSoFar + ' 篇）' : '') + '，对照原文提取方法、数值与条件';
+              setReadStep('extract', { state: 'doing', basis: exBasis });
+              emitRead('精读文献与核对实测', exBasis, { read: before + readNow });
+            },
+          });
           onScreen(got);
-          return got.filter(n => !n.reading?.spare);   // relevant ones there was no room for stay unread, and out of the evidence
+          const kept = got.filter(n => !n.reading?.spare);   // relevant ones there was no room for stay unread, and out of the evidence
+          fulltextSoFar += kept.filter(n => n.depth === '全文').length;
+          const doneRead = before + readable(kept);
+          setReadStep('screen', { state: 'done', basis: '已完成候选初筛（' + papers.length + ' 篇）' });
+          const exSummary = '依据：已读 ' + doneRead + '/' + target + ' 篇（全文 ' + fulltextSoFar + ' 篇），已提取方法、数值与局限';
+          setReadStep('extract', { state: 'doing', basis: exSummary });
+          emitRead('精读文献与核对实测', exSummary, { read: doneRead });
+          return kept;
         };
         const trendSearch = topicValue.fieldTrend(queries, fetcher);   // 方向热度（只作参考）：OpenAlex 逐年发文数，失败就不写
         trendSearch.catch(() => {});
@@ -1496,6 +1576,11 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const aiWeb = (aiFound?.items || []).filter(w => !platformResult.items.some(i => i.link === w.link));
         if (aiWeb.length) platformResult.items.push(...aiWeb);
         const readPages = async () => {
+          if (platformResult.items.length) {
+            const pagesBasis = '依据：读取命中的 ' + platformResult.items.length + ' 条开源仓库 README 与公开平台页面';
+            setReadStep('pages', { state: 'doing', basis: pagesBasis });
+            if (!found.papers.length) emitRead('读取开源项目与公开网页', pagesBasis, { read: readable(notes) });
+          }
           await surveySources.readFoundSources(platformResult.items, { limit: target, signal, diagnostics: platformResult.diagnostics,
             read: url => require('./public-document').readOfficial(url, 0, true, signal) });
           // Read actual README excerpts for top 3 GitHub repos so engineering/CUDA/benchmark hurdles are visible to the research lead.
@@ -1504,35 +1589,122 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
             const readme = await surveySources.fetchRepoReadme(repoItem.repo || repoItem.link, { fetcher, githubToken: tokens.githubToken }).catch(() => null);
             if (readme?.excerpt) repoItem.abstract = [repoItem.abstract, 'README 节选：' + readme.excerpt].filter(Boolean).join('\n').slice(0, 2400);
           }));
+          setReadStep('pages', { state: 'done', basis: platformResult.items.length ? '已读取 ' + platformResult.items.length + ' 条开源仓库与公开网页' : '本次未命中需展开的开源/平台页面' });
         };
         const [second] = await Promise.all([
           found.papers.length ? readBatch(found.papers, target - readable(notes), readable(notes)) : [],
           readPages(),
         ]);
         notes.push(...second);
+        setReadStep('extract', { state: 'done', basis: '已读 ' + readable(notes) + ' 篇论文（全文 ' + notes.filter(n => n.depth === '全文').length + ' 篇）' });
         // Fetch OpenReview peer-review weaknesses for top OpenReview hits to surface real experimental flaws.
         const openReviewCritiques = [];
-        for (const p of watched.filter(x => /openreview\.net\/forum\?id=/i.test(x.link || '')).slice(0, 3)) {
-          const fid = (p.link.match(/[?&]id=([A-Za-z0-9_-]+)/) || [])[1];
-          if (fid) openReviewCritiques.push(...(await surveySources.fetchOpenReviewCritiques(fid, fetcher).catch(() => [])));
+        const openReviewHits = watched.filter(x => /openreview\.net\/forum\?id=/i.test(x.link || '')).slice(0, 3);
+        if (openReviewHits.length) {
+          const orBasis = '依据：检索 ' + openReviewHits.length + ' 篇 OpenReview 论文的公开评审意见与质疑';
+          setReadStep('openreview', { state: 'doing', basis: orBasis });
+          emitRead('核查公开审稿意见', orBasis, { read: readable(notes) });
+          for (const p of openReviewHits) {
+            const fid = (p.link.match(/[?&]id=([A-Za-z0-9_-]+)/) || [])[1];
+            if (fid) openReviewCritiques.push(...(await surveySources.fetchOpenReviewCritiques(fid, fetcher).catch(() => [])));
+          }
+          setReadStep('openreview', { state: 'done', basis: openReviewCritiques.length ? '已提取 ' + openReviewCritiques.length + ' 条 OpenReview 公开审稿意见' : '未查到公开审稿意见' });
+        } else {
+          setReadStep('openreview', { state: 'done', basis: '未命中 OpenReview 公开审稿链接' });
         }
         signal.throwIfAborted();
-        const trend = await trendSearch.catch(error => { if (signal.aborted) throw error; return []; });
-        signal.throwIfAborted();
-        return { searchPlan, linkCheck, found, platformResult, aiTried: aiFound?.tried || [], notes, watched, openReviewCritiques, trend };
+        return { searchPlan, linkCheck, found, platformResult, aiTried: aiFound?.tried || [], notes, watched, openReviewCritiques, trendSearch };
       };
       const resumed = checkpoint.gathered(), gathered = resumed || await gather();
-      const { searchPlan, linkCheck, found, platformResult, aiTried, notes, watched, openReviewCritiques, trend } = gathered;
+      const { searchPlan, linkCheck, found, platformResult, aiTried, notes, watched, openReviewCritiques } = gathered;
       if (resumed) onStage({ found: found.found, down: found.down, ...(resumed.shown || {}) });
-      // 一篇原文都没拿到的检索不存：重试时应当重新找
-      else if (hasOriginals(notes, platformResult.items)) checkpoint.saveGathered({ ...gathered, shown: { ai: { ...aiRun }, searchTeam: Object.values(searchTeam) } });
       const queries = [...searchPlan.queries], counterQueries = [...searchPlan.counterQueries];
       const history = [];
       let read = notes.filter(n => n.depth !== '未读到').length;
-      onStage({ stage: 'judge', total: notes.length, read });
       const lead = offices.job('research');
-      const criticId = researchCritic(lead.provider);
+      const leadName = providerLabel(lead?.provider);
+      const criticId = researchCritic(lead?.provider);
+      const criticName = criticId ? providerLabel(criticId) : '';
+      const judgeTrail = [
+        { id: 'trend', label: '查方向近年发文趋势', state: 'todo' },
+        { id: 'assess', label: '主判断与四维价值评估', state: 'todo' },
+        { id: 'critic', label: '独立点评唱反调与复核', state: 'todo' },
+        { id: 'collision', label: '不限年份撞车检查', state: 'todo' },
+        { id: 'gate', label: '汇总选题价值关口', state: 'todo' },
+      ];
+      const upsertJudge = (id, label, patch, afterId = null) => {
+        let item = judgeTrail.find(x => x.id === id);
+        if (!item) {
+          item = { id, label, state: 'todo' };
+          const idx = afterId ? judgeTrail.findIndex(x => x.id === afterId) : -1;
+          if (idx >= 0) judgeTrail.splice(idx + 1, 0, item);
+          else judgeTrail.push(item);
+        }
+        if (label) item.label = label;
+        Object.assign(item, patch);
+        return item;
+      };
+      const emitJudge = (stageName, { step, basis, who, extra = {} }) => {
+        const currentRead = notes.filter(n => n.depth !== '未读到').length;
+        onStage({
+          stage: stageName,
+          total: notes.length,
+          read: currentRead,
+          ...extra,
+          live: {
+            step,
+            basis,
+            ...(who ? { who } : {}),
+            updatedAt: Date.now(),
+            trail: cloneTrail(judgeTrail),
+          },
+        });
+      };
+      judgeLive = { upsert: upsertJudge, emit: emitJudge, leadName, get: id => judgeTrail.find(x => x.id === id) };
+      const formatValueScores = val => (val
+        ? Object.entries(topicValue.DIMENSIONS)
+            .filter(([k]) => Number.isFinite(val[k]?.score))
+            .map(([k, label]) => label + ' ' + val[k].score + '分')
+            .join(' / ')
+        : '');
+      const trendQueries = queries.filter(Boolean).slice(0, 2);
+      const trendBasis = trendQueries.length
+        ? '依据：按核心检索词「' + trendQueries.join('、') + '」查 OpenAlex 逐年发文量（只作热度参考）'
+        : '依据：按核心检索词查 OpenAlex 逐年发文量（只作热度参考）';
+      upsertJudge('trend', '查方向近年发文趋势', { state: 'doing', basis: trendBasis });
+      emitJudge('judge', { step: '查方向近年发文趋势', basis: trendBasis });
+      const trend = resumed ? resumed.trend || [] : await gathered.trendSearch.catch(error => { if (signal.aborted) throw error; return []; });
+      signal.throwIfAborted();
+      // 一篇原文都没拿到的检索不存：重试时应当重新找
+      if (!resumed && hasOriginals(notes, platformResult.items)) checkpoint.saveGathered({ searchPlan, linkCheck, found, platformResult, aiTried, notes, watched, openReviewCritiques, trend,
+        shown: { ai: { ...aiRun }, searchTeam: Object.values(searchTeam) } });
+      const trendDoneBasis = trend.length
+        ? trend.map(t => {
+            const last = t.years?.at(-1);
+            return '「' + t.query + '」' + (last ? last.year + ' 年 ' + last.count + ' 篇' : '')
+              + (t.growth == null ? '' : '（同比前三年' + (t.growth >= 0 ? '+' : '') + t.growth + '%）');
+          }).join('；')
+        : '未获取到逐年发文趋势（不影响价值判断）';
+      upsertJudge('trend', '查方向近年发文趋势', { state: 'done', basis: trendDoneBasis });
+      const assessEvidenceBasis = () => {
+        const readN = notes.filter(n => n.depth !== '未读到').length;
+        const ftN = notes.filter(n => n.depth === '全文').length;
+        const platN = platformResult.items.length;
+        const sourcesUsed = ['已读 ' + readN + ' 篇论文' + (ftN ? '（全文 ' + ftN + ' 篇）' : '')];
+        if (platN) sourcesUsed.push('平台/开源线索 ' + platN + ' 条');
+        if (openReviewCritiques.length) sourcesUsed.push('OpenReview 审稿意见 ' + openReviewCritiques.length + ' 条');
+        if (deep?.text) sourcesUsed.push('深度研究报告');
+        if (projectContext) sourcesUsed.push('本地项目与硬件条件');
+        if (trend.length) sourcesUsed.push('OpenAlex 发文趋势');
+        return '依据：' + sourcesUsed.join('、') + '；按新颖性/重要性/可行性/被抢先风险 1–5 分与 FINER/Miles 框架评估';
+      };
       const assess = async history => {
+        if (judgeLive.get('followup')) upsertJudge('followup', '按点评缺口补充检索与重评', { state: 'done' });
+        const roundTag = history.length > 1 ? '（第 ' + history.length + ' 轮重评）' : '';
+        const aBasis = assessEvidenceBasis();
+        upsertJudge('assess', '主判断与四维价值评估', { state: 'doing', basis: aBasis, ...(leadName ? { who: leadName } : {}) });
+        if (history.length > 1) upsertJudge('critic', '独立点评唱反调与复核', { state: 'todo', basis: undefined, ...(criticName ? { who: criticName } : {}) });
+        emitJudge('judge', { step: '主判断与四维价值评估' + roundTag, basis: aBasis, who: leadName, extra: { followupPhase: false } });
         const trail = '\n已执行的查证与结果（不要重复要求同一查询）：' + JSON.stringify(history);
         const prompt = fp.verdictPrompt(s.goal, notes, deep?.text || '', { platformResult, openReviewCritiques, projectContext, trend }) + trail;
         const ran = [searchPlan, ...history.map(h => h.plan)].flatMap(p => ['queries', 'counterQueries', 'webQueries', 'platformQueries']
@@ -1547,21 +1719,42 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           if (first) checkpoint.saveAnswer(lead.provider, text);
           judged = fp.parseVerdict(text, material);
         }
+        const assessSummary = j => {
+          const vWord = fp.VERDICTS[j.verdict] || j.verdict;
+          const sc = formatValueScores(j.value);
+          return '初判「' + vWord + '」' + (sc ? '（' + sc + '）' : '') + (j.value?.contribution ? '；拟新增贡献：' + String(j.value.contribution).slice(0, 60) : '');
+        };
         let issue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
         if (issue) {
+          const issueCount = Math.max(1, String(issue).split(/[；;。\n]/).filter(x => x.trim()).length);
+          const mBasis = '依据：有 ' + issueCount + ' 处数值/条件待对照原文校准（' + String(issue).slice(0, 90) + '）';
+          upsertJudge('assess', '主判断与四维价值评估', { state: 'done', basis: assessSummary(judged), ...(leadName ? { who: leadName } : {}) });
+          upsertJudge('measure', '核对实测数字与条件', { state: 'doing', basis: mBasis, ...(leadName ? { who: leadName } : {}) }, 'assess');
+          emitJudge('judge', { step: '核对实测数字与条件', basis: mBasis, who: leadName });
           judged = fp.parseVerdict(await offices.call(lead, prompt + '\n上一版的问题：' + issue
             + '。实测数字与条件只能按出处写；没有测过的写成待验证，不删掉已经有依据的局部结论。', s.folder, s.request, '核对领域判断', signal, 'plan'), material);
           issue = fp.checkMeasurements(judged, notes, s.goal, platformResult.items);
           if (issue) judged = { ...judged, measurementIssue: issue, reason: judged.reason + '（核对提示：' + issue + '）' };
+          upsertJudge('measure', '核对实测数字与条件', { state: 'done', basis: issue ? '仍有数值/条件待人工复核' : '已按原文完成实测数字与条件校准', ...(leadName ? { who: leadName } : {}) }, 'assess');
         }
         // 价值打分是放行的前提：漏了或格式不对就请研究负责人补一次，仍没有就交给用户
         if (!judged.value) {
+          const vrBasis = '依据：补交四维评分及对应已读论文出处（新颖性/重要性/可行性/被抢先风险 1–5 分）';
+          upsertJudge('assess', '主判断与四维价值评估', { state: 'done', basis: assessSummary(judged), ...(leadName ? { who: leadName } : {}) });
+          upsertJudge('value-retry', '补齐四维选题价值打分', { state: 'doing', basis: vrBasis, ...(leadName ? { who: leadName } : {}) }, judgeLive.get('measure') ? 'measure' : 'assess');
+          emitJudge('judge', { step: '补齐四维选题价值打分', basis: vrBasis, who: leadName });
           const again = fp.parseVerdict(await offices.call(lead, prompt + '\n上一版缺少 value 选题价值打分或分数格式不对（各项 1～5 的整数，出处用已读材料的 [编号]）。请完整交回，其余判断可以不变。',
             s.folder, s.request, '补选题价值打分', signal, 'plan'), material);
           if (again.value) judged = { ...judged, value: again.value };
+          const gotSc = formatValueScores(judged.value);
+          upsertJudge('value-retry', '补齐四维选题价值打分', { state: 'done', basis: gotSc ? '已补齐：' + gotSc : '仍缺少完整四维评分，将交给用户决定', ...(leadName ? { who: leadName } : {}) });
         }
+        upsertJudge('assess', '主判断与四维价值评估', { state: 'done', basis: assessSummary(judged), ...(leadName ? { who: leadName } : {}) });
         let critic = null;
         if (criticId) {
+          const cBasis = '依据：由 ' + criticName + ' 独立核查引用出处、反例与开源替代，并另行四维打分';
+          upsertJudge('critic', '独立点评唱反调与复核', { state: 'doing', basis: cBasis, who: criticName });
+          emitJudge('judge', { step: '独立点评唱反调与复核', basis: cBasis, who: criticName });
           const levels = costs.fastLevels(settings.dispatchMode);
           const plannedModel = providers.modelFor(criticId, levels.review);
           const out = await runAI(criticId, fp.critiquePrompt(s.goal, notes, judged, { platformResult }) + trail,
@@ -1570,6 +1763,16 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
               model: plannedModel, secret: secretOf(criticId), signal,
               purpose: path.basename(s.folder) + ' · 点评领域现状' }).catch(error => { if (signal.aborted) throw error; return null; });
           critic = out ? { by: out.actualProvider || criticId, model: out.actualModel || out.model || plannedModel || '', ...fp.parseCritique(out.output || out.tail || '') } : null;
+          const actualCritic = providerLabel(critic?.by || criticId);
+          const cScores = formatValueScores(critic?.value);
+          const stance = critic?.agree === true ? '同意主判' : critic?.agree === false ? '提出异议' : '未明确表态';
+          const cDone = critic
+            ? actualCritic + '：' + stance + (cScores ? '（' + cScores + '）' : '')
+              + (critic.missingQueries?.length ? '；指出缺口：' + critic.missingQueries.slice(0, 2).join('、') : critic.note ? '；' + String(critic.note).slice(0, 70) : '')
+            : '未能取得独立点评，将交给用户决定';
+          upsertJudge('critic', '独立点评唱反调与复核', { state: 'done', basis: cDone, who: actualCritic });
+        } else {
+          upsertJudge('critic', '独立点评唱反调与复核', { state: 'done', basis: '当前仅连接一家 AI，未做独立点评' });
         }
         // No original material yet: a failed first lookup should reach the next search plan, not send the user hunting papers.
         const needsSources = !hasOriginals(notes, platformResult.items);
@@ -1582,7 +1785,14 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         remaining: Math.max(0, settings.surveyPapers - Math.max(1, read)), propose, signal, assess,
         save: history => onStage({ inquiry: { history } }),
         collect: async plan => {
-          onStage({ stage: 'find', followup: [...plan.queries, ...plan.webQueries], inquiry: { history } });
+          const missingQ = [...(plan.queries || []), ...(plan.webQueries || [])];
+          const fBasis = '依据：点评指出缺口（' + (missingQ.slice(0, 3).join('、') || plan.reason || '待补查') + '），补查后重新评估';
+          upsertJudge('followup', '按点评缺口补充检索与重评', { state: 'doing', basis: fBasis }, 'critic');
+          emitJudge('judge', {
+            step: '按点评缺口补充检索与重评',
+            basis: fBasis,
+            extra: { followupPhase: true, followupQueries: missingQ, inquiry: { history } },
+          });
           const web = searchWithAIs && plan.webQueries.length
             ? await searchWithAIs({ folder: s.folder, request: s.request, goal: s.goal, queries: plan.webQueries, signal, cutoff: AbortSignal.timeout(WEB_WAIT), onEngine: e => webSearchUpdate(plan.webQueries, e),
               check: urls => fp.verifyReportLinks(urls, fetcher), gradeEvidence: surveySources.gradeEvidence })
@@ -1598,7 +1808,19 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           ]);
           const fresh = extra.papers;
           watched.push(...fresh);
-          const more = await studyOnce(fresh, { onRead: () => {} });
+          const beforeRead = notes.filter(n => n.depth !== '未读到').length;
+          const more = await studyOnce(fresh, {
+            onRead: (doneN, totalN) => {
+              const readNow = beforeRead + doneN;
+              const rBasis = '依据：按缺口补读 ' + doneN + '/' + (totalN || fresh.length) + ' 篇（累计已读 ' + readNow + ' 篇），随后重新评估';
+              upsertJudge('followup', '按点评缺口补充检索与重评', { state: 'doing', basis: rBasis }, 'critic');
+              emitJudge('judge', {
+                step: '按点评缺口补充检索与重评',
+                basis: rBasis,
+                extra: { read: readNow, total: notes.length + fresh.length, followupPhase: true },
+              });
+            },
+          });
           onScreen(more);
           for (const note of more) {
             const key = require('./research-evidence').sourceKey(note.link || note.title);
@@ -1622,19 +1844,30 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
           queries.push(...plan.queries);
           counterQueries.push(...plan.counterQueries);
           read = notes.filter(n => n.depth !== '未读到').length;
+          upsertJudge('followup', '按点评缺口补充检索与重评', { state: 'doing', basis: '已补查新增 ' + more.length + ' 篇论文、' + newItems.length + ' 条平台线索，准备重评' }, 'critic');
           return { added: more.length + newItems.length, read: more.length };
         },
       });
+      if (judgeLive.get('followup')?.state === 'doing') {
+        upsertJudge('followup', '按点评缺口补充检索与重评', { state: 'done', basis: followed.reason || '无需继续补查，沿用现有证据' }, 'critic');
+      }
       const { judged, critic } = followed;
       // 撞车检查：拿「拟新增的贡献」不限年份再查一次，请另一家 AI 逐篇判断是否已有人做过
       let collision = null;
       if (judged.value?.contribution && judged.value.collisionQueries.length && !followed.needsSources) {
-        onStage({ stage: 'collision' });
+        const colQueries = judged.value.collisionQueries.slice(0, 3).join('、');
+        const colSearchBasis = '依据：按拟新增贡献「' + String(judged.value.contribution).slice(0, 60) + '」与检索词（' + colQueries + '）不限年份查撞车';
+        upsertJudge('collision', '不限年份撞车检查', { state: 'doing', basis: colSearchBasis });
+        emitJudge('collision', { step: '不限年份撞车检查', basis: colSearchBasis });
         try {
           const hits = await fp.find({ queries: judged.value.collisionQueries, limit: 10, since: 1990, fetcher, allowUnavailable: true, cache, signal, onSearch,
             indexes: Object.fromEntries(searchPlan.indexes.filter(id => indexes[id]).map(id => [id, indexes[id]])) });
           const candidates = topicValue.collisionCandidates(hits.papers, judged.value, notes);
           if (candidates.length) {
+            const colJudgeName = providerLabel(criticId || lead?.provider);
+            const colJudgeBasis = '依据：命中 ' + candidates.length + ' 篇相近候选，由 ' + colJudgeName + ' 逐篇比对是否已做过/重叠/不同';
+            upsertJudge('collision', '不限年份撞车检查', { state: 'doing', basis: colJudgeBasis, who: colJudgeName });
+            emitJudge('collision', { step: '不限年份撞车检查', basis: colJudgeBasis, who: colJudgeName });
             const prompt = topicValue.collisionPrompt(judged.value.contribution, candidates);
             const judge = criticId
               ? (await runAI(criticId, prompt, { mode: 'plan', stage: 'check', exclude: lead?.provider ? [lead.provider] : [], request: s.request,
@@ -1643,17 +1876,37 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
                 purpose: path.basename(s.folder) + ' · 撞车检查' }))?.output || ''
               : await offices.call(lead, prompt, s.folder, s.request, '撞车检查', signal, 'plan');
             collision = { queries: judged.value.collisionQueries, rows: topicValue.parseCollision(judge, candidates), by: criticId || lead.provider };
-          } else collision = { queries: judged.value.collisionQueries, rows: [], down: hits.down || [] };
+            const sameN = collision.rows.filter(r => r.relation === 'same').length;
+            const ovN = collision.rows.filter(r => r.relation === 'overlap').length;
+            upsertJudge('collision', '不限年份撞车检查', {
+              state: 'done',
+              basis: '比对 ' + collision.rows.length + ' 篇候选：' + (sameN ? '发现 ' + sameN + ' 篇已做过' : '未发现已做过') + (ovN ? '，' + ovN + ' 篇部分重叠' : ''),
+              who: colJudgeName,
+            });
+          } else {
+            collision = { queries: judged.value.collisionQueries, rows: [], down: hits.down || [] };
+            upsertJudge('collision', '不限年份撞车检查', { state: 'done', basis: '不限年份未命中含摘要的相近候选' });
+          }
         } catch (error) {
           if (signal.aborted) throw error;
           collision = { queries: judged.value.collisionQueries, rows: [], error: String(error?.message || error).slice(0, 200) };
+          upsertJudge('collision', '不限年份撞车检查', { state: 'done', basis: '撞车检查未完成：' + String(error?.message || error).slice(0, 80) });
         }
+      } else {
+        upsertJudge('collision', '不限年份撞车检查', { state: 'done', basis: '未生成撞车检索词或原始资料不足，跳过撞车检索' });
       }
+      const gateBasis = '依据：核查四维均 ≥3 分、两家分差 <2、无已做过撞车、研究空白均有出处';
+      upsertJudge('gate', '汇总选题价值关口', { state: 'doing', basis: gateBasis });
+      emitJudge('judge', { step: '汇总选题价值关口', basis: gateBasis });
       const criticScores = critic?.value || null;
       const valueGate = topicValue.gate(judged.value || null, { critic: criticScores, collision, cover: topicValue.coverage(judged), verdict: judged.verdict });
       const valueField = { value: judged.value || null, criticValue: criticScores, collision, trend, valueGate };
       const inquiryRecord = { history, reason: followed.reason };
-      onStage({ stage: 'judge', read, total: notes.length, inquiry: inquiryRecord });
+      const gateDoneBasis = valueGate.pass
+        ? '价值关口通过（四维均达标、两家一致、无已做过撞车）'
+        : '需你决定：' + (valueGate.reasons || []).slice(0, 3).join('；');
+      upsertJudge('gate', '汇总选题价值关口', { state: 'done', basis: gateDoneBasis });
+      emitJudge('judge', { step: '汇总选题价值关口', basis: gateDoneBasis, extra: { inquiry: inquiryRecord, followupPhase: false } });
       checkpoint.clear();   // 判断已经收下；没拿到原始资料的，重试时也要重新找
       if (followed.needsSources) throw new Error('已完成自主检索，仍未取得可核对的原始资料；已保留查证记录，不能把检索线索当作结论');
       const quality = surveySources.auditSurveyQuality({
@@ -1796,6 +2049,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       return surveySources.lookupFailureSolutions(errorText, { fetcher: externalFetch, tokens });
     },
   });
+  research.heldWork = documents.heldWork = heldWork;
   const horizon = new (require('./research-horizon').ResearchHorizon)({
     floors,
     find: async (watch, signal) => {
@@ -2081,8 +2335,6 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       inventory: seen?.hasContent ? {confirmed:Boolean(takeover.get(p.folder)),layers:seen.layers} : null,
       templates: TEMPLATES, lobby: experts.residents(p.folder),
       asked: decisionsFor(p.folder),   // 决定账本·项目这一级：聊天里答过的请你定夺卡片（decision-log.js），蛛网中心的小菱形
-      // what model drives each figure, for the hover card (main.js drivers)
-      ...(drivers ? { assistant: drivers.assistant(p.folder), drivers: drivers.usual() } : {}),
       floors: list.map(f => {
         const office = officeViews.get(f.id);
         if (detailed === true) for (const room of office?.rooms || []) {
@@ -2092,7 +2344,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const {samples,published,talkNo,talk,joint,roomMeta,jointHistory,startedRooms,deliveries,orders,runnerOrder,...visible}=f;
         return { ...visible, ...(f.routine ? {routine:{enabled:f.routine.enabled,schedule:f.routine.schedule,status:f.routine.status,
           checked:f.routine.checked,error:f.routine.error,reports:f.routine.reports,...(f.routine.note?{note:f.routine.note}:{}), vault:Boolean(vaultOf(p.folder)),
-          ...(f.routine.schedule?.action==='work'?{runs:f.routine.runs||[],authorized:Boolean(routineWork?.authorized(p.folder,f))}:{})}} : {}), ...offices.view(f), ...office, rooms: (office?.rooms || []).map(room => drivers && room.team ? { ...room, team: room.team.map(t => ({ ...t, drive: drivers.words(t.provider, t.model || null, { effort: t.effort || null, level: t.level || null }) })) } : room), experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
+          ...(f.routine.schedule?.action==='work'?{runs:f.routine.runs||[],authorized:Boolean(routineWork?.authorized(p.folder,f))}:{})}} : {}), ...offices.view(f), ...office, rooms: office?.rooms || [], experts: office?.experts || [], ...(office?.gate ? { gate: office.gate } : {}),
           research: f.template === 'research' ? Object.fromEntries(f.requests.map(r => [r, summary(r)])) : null };
       }),
     };
@@ -2380,7 +2632,12 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   // A survey or writing floor's report: what it says, how far it is, and what can be done with it. The computer passes the open
   // project; the phone names its project (and may only look, retry, supply a line, or rewrite one chapter: see 'floor-document').
   const documentActivity = new Set();
+  // The person started this request again with a button (held-work.js).
+  const goAhead = request => { heldWork?.release(request); };
+  const STARTS = new Set(['start', 'configure', 'supply', 'revise-section', 'correct-evidence', 'confirm-evidence', 'paper-mock-review', 'paper-left', 'plan-rebuttal',
+    'rebuttal-route', 'rebuttal-revise', 'member-skip', 'member-retry']);
   async function documentAction(p, request, action, input) {
+    if (STARTS.has(action)) goAhead(request);
     const operations = require('./project-live-progress').documentOperations;
     if (!Object.hasOwn(operations, action)) return performDocumentAction(p, request, action, input);
     const activity = { folder: p.folder, request, step: action, startedAt: Date.now() };
@@ -2693,19 +2950,19 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
   }));
   handle('research:view', guard(async request => research.view(req(request))));
   handle('research:figure-image', guard(async (request, id) => research.figureImage(req(request), id)));   // 一张样例图
-  handle('research:confirm', guard(async (request, patch) => { research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
-  handle('research:start', guard(async request => { research.start(req(request)); return research.view(request); }));
-  handle('research:stop', guard(async request => { const st=research.get(req(request)); if(st) stopSynthesis(st.folder,request); research.stop(request); return research.view(request); }));
-  handle('research:record', guard(async (request, input) => { research.record(req(request), input && typeof input === 'object' ? input : {}); research.resume(request); return research.view(request); }));
-  handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); research.resume(request); return research.view(request); }));
+  handle('research:confirm', guard(async (request, patch) => { goAhead(request); research.confirm(req(request), patch || {}); research.resume(request); return research.view(request); }));
+  handle('research:start', guard(async request => { goAhead(request); research.goOn(req(request)); return research.view(request); }));
+  handle('research:stop', guard(async request => { const st=research.get(req(request)); if(st) { stopSynthesis(st.folder,request); heldWork?.hold(request, { folder: st.folder }); } research.stop(request); return research.view(request); }));
+  handle('research:record', guard(async (request, input) => { research.record(req(request), input && typeof input === 'object' ? input : {}); goAhead(request); research.resume(request); return research.view(request); }));
+  handle('research:choose', guard(async (request, pick) => { research.choose(req(request), pick); goAhead(request); research.resume(request); return research.view(request); }));
   handle('research:approve-run', guard(async (request, version, options = null) => {
     research.approveRun(req(request), version, options);
-    if (!options?.cancelEnvelope) research.resume(request);
+    if (!options?.cancelEnvelope) { goAhead(request); research.resume(request); }
     return research.view(request);
   }));
-  handle('research:retry', guard(async (request, input = null) => { await research.retry(req(request), input); research.resume(request); return research.view(request); }));
+  handle('research:retry', guard(async (request, input = null) => { await research.retry(req(request), input); goAhead(request); research.resume(request); return research.view(request); }));
   handle('research:ablation-start', guard(async (request, opts) => {
-    await research.startAblation(req(request), opts || {}); research.resume(request); return research.view(request);
+    await research.startAblation(req(request), opts || {}); goAhead(request); research.resume(request); return research.view(request);
   }));
   handle('research:supply', guard(async (request, input = null) => { research.supply(req(request), input); return research.view(request); }));
   handle('research:end', guard(async request => { await research.end(req(request)); return research.view(request); }));
@@ -2732,10 +2989,11 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
     // one card for several surveys on a floor (attention.js mergeFieldVerdicts): the answer goes to each of them that still asks
     'field-verdict':(folder,input)=>{
       const list=Array.isArray(input.requests)&&input.requests.length>1?input.requests.map(String).slice(0,20):null;
+      for(const one of list||[input.request])goAhead(one);
       if(!list){documents.answerField(folder,input.request,input.go===true);return {ok:true};}
       return {ok:true,answered:documents.answerFields(folder,list,input.go===true).length};
     },
-    'paper-left':async(folder,input)=>{ await decideLeft(folder,id(input.request),input.go===true); return {ok:true}; },
+    'paper-left':async(folder,input)=>{ goAhead(input.request); await decideLeft(folder,id(input.request),input.go===true); return {ok:true}; },
     'fetch-model':(folder,input)=>{
       const s=research.get(pivotRequest(folder,input.request));
       if(!Number.isSafeInteger(input.round) || input.round<0)throw Error('轮次不对');
@@ -2753,7 +3011,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
       if(m.power==='on' || m.power==='starting')return {ok:true,power:m.power};
       if(waiting.length!==1)throw Error('请选择要批准的那一轮训练');
       if(!input.version){const s=waiting[0];return {ok:false,requiresApproval:true,request:s.request,quote:research.view(s.request).quote};}
-      research.approveRun(waiting[0].request,input.version);research.resume(waiting[0].request);return {ok:true};
+      research.approveRun(waiting[0].request,input.version);goAhead(waiting[0].request);research.resume(waiting[0].request);return {ok:true};
     }
   };
   handle('machines:slots',guard(async({machine,slots})=>{

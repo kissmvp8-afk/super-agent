@@ -188,6 +188,8 @@
           <div id="status-note" class="note"></div>
           <div id="repo-strip" class="repo-strip" hidden></div>
           <div id="team-card" class="team-card" hidden aria-label="你的团队"></div>
+          <!-- in a window without the side panel; with it, the button rides in the panel's head (app.js headExtras) -->
+          <button id="design-entry" class="wb-entry" type="button" aria-haspopup="dialog" hidden>设计稿</button>
         </div>
         <div id="professional-offer-chat" class="habit-card" hidden></div>
         <div id="habit-chat" class="habit-card" hidden role="status"></div>
@@ -196,6 +198,8 @@
         <div id="floor-note" class="fl-note" hidden></div>
         <ol id="messages" class="messages" aria-live="polite"></ol>
         <section id="project-hub" class="project-hub" hidden aria-label="项目总管"></section>
+        <!-- forms and offers about the floors (floors.js): 研究课题、接手进度、一键接力、例行任务 -->
+        <section id="floors-slot" class="floors-slot" hidden aria-label="楼层要办的事"></section>
         <!-- (2026-12-16) an empty room: one line in the middle, the input box sits up under it and glides down to its place
              once the first words are sent (chat-paper.css) -->
         <div id="empty" class="empty" hidden>
@@ -533,29 +537,9 @@
       </div>
     </section>
   </main>
-  <aside id="side-building" class="side side-right side-building" hidden aria-label="现场：各层在做什么">
-    <div id="building-resizer" class="side-resizer" aria-hidden="true" title="左右拖动调整整栋楼宽度"></div>
-    <div class="side-head building-side-head">
-      <span class="building-side-title">现场</span>
-      <button id="design-entry" class="wb-entry" type="button" aria-haspopup="dialog">设计稿</button>
-      <button id="board-entry" class="wb-entry" type="button" aria-haspopup="dialog" aria-controls="board-full" title="查看蜂群协作和项目全景">白板<span id="board-count" class="side-tab-count" hidden></span></button>
-      <button id="building-close" class="icon-btn building-close" type="button" aria-controls="side-building" title="收起现场" aria-label="收起现场"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-right"/></svg></button>
-    </div>
-    <div id="side-building-scroll" class="side-building-scroll">
-      <!-- project-wide Swarm overview: lights up whenever any floor has /swarm active or armed -->
-      <!-- the project's building: its floors, drawn by floors.js; a floor picked here switches conversation below -->
-      <section id="floors-slot" class="floors-slot" hidden aria-label="楼层"></section>
-      <!-- (2026-12-11) the @'ed floor's steps (floor-steps.js) live in 现场 under the floors, not in the chat room -->
-      <div id="floor-steps-slot" class="floor-steps-slot"></div>
-    </div>
-  </aside>
-  <!-- the building folded away: a thin strip on the right edge brings it back (2026-12-05) -->
-  <button id="building-rail" class="building-rail" type="button" hidden aria-controls="side-building" title="展开现场" aria-label="展开现场">
-    <span class="building-rail-arrow" aria-hidden="true"><svg class="ico" aria-hidden="true"><use href="#i-chevrons-left"/></svg></span><span class="building-rail-text"><span>现</span><span>场</span></span>
-  </button>
   </div>
 
-  <!-- (2026-12-11) 白板: an entry beside 现场 opens it over the whole window; what you pin from the chat room is dragged anywhere,
+  <!-- (2026-12-11) 白板: opens over the window; what you pin from the chat room is dragged anywhere,
        the board zooms (wheel, ＋/－) and pans (drag the empty space). board.js -->
   <!-- (2026-12-17 用户：白板做成蛛网样式的悬浮窗，点击就会浮现) the round button that brings the floating 白板 up, and takes it down -->
   <button id="board-fab" class="wb-fab" type="button" aria-haspopup="dialog" aria-controls="board-full" aria-expanded="false" title="白板" aria-label="白板" hidden>
@@ -725,6 +709,7 @@
   <script src="work-face.js"></script>
   <script src="works-page.js"></script>
   <script src="servers.js"></script>
+  <script src="board-dock.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

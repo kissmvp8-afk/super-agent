@@ -3,7 +3,7 @@
 // floors:list (the computer) or of a project brief (neighborhood.js buildingBrief plus its 递单, for the phone). One copy of it, so the
 // computer's board and the phone's (2026-12-18 用户：手机只留白板和聊天，白板用蛛网) draw the same thing.
 //
-//   BoardFeed.live(floors, { tone?, swarmBadge?, token? })  ->  [{ id, name, template, tone, words, steps, token, handoffs }]
+//   BoardFeed.live(floors, { tone?, swarmBadge?, token? })  ->  [{ id, name, template, tone, words, steps, token, handoffs, atWork? }]
 //   BoardFeed.steps(floor, swarmBadge?)                       ->  a floor's 步骤 for the board (null: nothing to draw)
 //   BoardFeed.handoffs(floor)                                  ->  the 递单 this floor sent that are not done yet
 //   BoardFeed.tone(floor)                                      ->  'ask' | 'active' | 'done' | 'shell'
@@ -23,6 +23,8 @@
     if (f.state === 'shell') return 'shell';
     return 'active';
   }
+  // its one word: a floor whose request in hand was stopped says so (floor-steps.js paused)
+  const word = (f, t = tone(f)) => (t === 'active' && f?.steps?.paused ? '已暂停' : WORDS[t] || '');
   const SWARM_WORDS = sv => (!sv ? '' : sv.status === 'active' ? '蜂群 ' + sv.active + '/' + sv.limit + '路' : sv.status === 'done' ? '蜂群完成'
     : sv.status === 'unsupported' ? '蜂群 ×' + sv.asked + '（顺序）' : '蜂群 ×' + sv.limit);
   // 层间递单（2026-12-17 用户：「层与层之间的递单可以用一条缓慢延伸再缓慢消失的线来代替」）：这一层递出去、还没办完的单（白板蛛网里画线）
@@ -46,6 +48,7 @@
       ...(Array.isArray(st.swarms) && st.swarms.length > 1 ? { teams: st.swarms.filter(x => x?.view?.team?.members?.length).map(x => ({ request: x.request, title: x.title || '', current: Boolean(x.current), team: x.view.team })) } : {}),
       steps: st.steps.map(s => ({ name: s.name, state: s.state, part: s.part || null, value: s.value || '', tag: s.tag || '', who: s.who || '',
         progressLabel: s.progressLabel || '', facts: Array.isArray(s.facts) ? s.facts : [], since: s.since || null, took: s.took ?? null,
+        ...(s.live && typeof s.live === 'object' ? { live: s.live } : {}),
         lane: Number.isInteger(s.swarm) ? s.swarm : 0, ...(s.trouble ? { trouble: s.trouble } : {}),   // 卡在哪（trouble-figure.js）
         // 步骤树（step-flow.js）：谁做 · 哪个模型 · 思考强度、查它的那位、模块等谁、做了多久、下一轮的几个方向
         ...(s.run ? { run: s.run } : {}), ...(s.check ? { check: s.check } : {}), ...(Array.isArray(s.after) ? { after: s.after } : {}),
@@ -54,17 +57,27 @@
         // 层层细分（swarm-tree.js）：小节 / 影响因素 → 方向，白板折叠成摘要、点开逐级展开
         ...(Array.isArray(s.tree) && s.tree.length ? { tree: s.tree, detail: s.detail || '', ...(s.factor ? { factor: s.factor } : {}), ...(s.best ? { best: true } : {}) } : {}) })), swarmScope: sv?.scope || '', swarmLive: sv?.status === 'active', swarmDone: sv?.status === 'done',
       swarmRun: sv ? [sv.active || 0, sv.limit || sv.asked || 0] : null,
+      // 每个蜂群一张小卡，在步骤树顶上：加减路数、为什么没开满、花了多少（floor-steps.js swarmCard）
+      swarmCards: (Array.isArray(st.swarms) && st.swarms.length ? st.swarms : sv ? [{ request: st.request, title: st.title, view: sv }] : []).filter(x => x && x.view).map(x => ({ request: x.request || null, title: x.title || '',
+        view: { status: x.view.status, capReason: x.view.capReason || '', asked: x.view.asked || 0, limit: x.view.limit || 0,
+          adjustments: x.view.adjustments || [], cost: x.view.cost || null } })),
       // 一层几个蜂群（2026-12-16 用户：「如果一层有多个蜂群在跑怎么办」）：每个一组，在看的这条在前；别的那几条带上自己的各路
       swarmList: (Array.isArray(st.swarms) ? st.swarms : []).filter(x => x && x.view).map(x => ({ request: x.request || '', title: x.title || '', current: Boolean(x.current),
         scope: x.view.scope || '', live: x.view.status === 'active', run: [x.view.active || 0, x.view.limit || x.view.asked || 0],
         lanes: x.current ? null : (Array.isArray(x.view.lanes) ? x.view.lanes : []).slice(0, 12).map((l, i) => ({ key: String(i), label: l.label || '', state: l.state || 'todo',
           detail: l.detail || '', who: l.who || '', ...(l.best ? { best: true } : {}) })) })) };
   }
+  // the AI at work on this floor right now (a seat that is working, floor-office.js occupants): the 小人 of a step that does not name its own AI
+  function atWork(f) {
+    const rooms = Array.isArray(f?.rooms) ? f.rooms : [], own = rooms.find(r => r && r.id && r.id === f.steps?.request);
+    for (const r of own ? [own] : rooms) for (const t of Array.isArray(r?.team) ? r.team : []) if (t && t.working && t.provider) return t.provider;
+    return '';
+  }
   const token = f => '@' + (f.level ? f.level + 'F' : '') + f.name;
   function live(floors, opts = {}) {
     const toneOf = opts.tone || tone, badge = opts.swarmBadge || SWARM_WORDS, tokenOf = opts.token || token;
     return (Array.isArray(floors) ? floors : []).filter(f => f && !f.virtual).slice().reverse().map(f => ({ id: f.id, name: (f.level ? f.level + 'F ' : '') + f.name, template: f.template,
-      tone: toneOf(f), words: WORDS[toneOf(f)] || '', steps: steps(f, badge), token: tokenOf(f) || '', handoffs: handoffs(f) }));
+      tone: toneOf(f), words: word(f, toneOf(f)), steps: steps(f, badge), token: tokenOf(f) || '', handoffs: handoffs(f), ...(atWork(f) ? { atWork: atWork(f) } : {}) }));
   }
-  return { live, steps, handoffs, tone, WORDS };
+  return { live, steps, handoffs, tone, word, WORDS };
 });

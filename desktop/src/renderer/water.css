@@ -17,7 +17,6 @@ body { background: transparent; color: var(--text); font-family: var(--font-sans
 /* calm scrollbars */
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent; }
 
-                                                            
 .brand, .goal, .card h3, .detail h3, .step h3, .side-head h2 { font-family: var(--font-sans); }
 h2, h3 { letter-spacing: .2px; }
 .side-head h2 { font-size: var(--fs-l); font-weight: 600; }
@@ -59,7 +58,6 @@ h2, h3 { letter-spacing: .2px; }
 .link:hover { color: var(--text); text-decoration: none; background-size: 100% 1px; }
 button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
 
-                               
 .key-row input, .form input, .form textarea, .form select, .role select, .team-head select, .role-form select, .role-form textarea, .team-box textarea, .model-pick select, .model-pick input, .decide input, .extra-pick select, .outline-bar textarea {
   border-radius: var(--r-s); border-color: var(--line); background: color-mix(in srgb, var(--panel) 80%, transparent); }
 /* every other text box and drop-down gets the same soft well (2026-12-01: settings, the research roadmap and other places still showed the
@@ -75,40 +73,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .shell > main { position: relative; }     /* the page that leaves floats here while the next one arrives */
 .side { background: var(--glass); gap: var(--sp-3); padding: 16px 16px 24px; overflow-x: hidden; }
 .side-left { --side-w: 280px; width: var(--side-w); border-right: 1px solid var(--line); }
-.side-right { --side-w: 340px; width: var(--side-w); border-left: 1px solid var(--line); }
-.side-building { position: relative; --side-w: 460px; width: var(--side-w); gap: var(--sp-2); padding: 12px 16px 16px; overflow-y: hidden; }
-.side-building.wide { --side-w: clamp(540px, 48vw, 680px); }
-.side-building.is-resized { --side-w: clamp(380px, var(--side-building-custom, 460px), min(780px, 92vw)); }
-@media (max-width: 1180px) {
-  .side-building { --side-w: 360px; }
-  .side-building.wide { --side-w: clamp(480px, 52vw, 620px); }
-}
-@media (max-width: 1100px) { .side-left { --side-w: 248px; } .side-right:not(.side-building) { --side-w: 296px; } }
-.side > *:not(.side-resizer) { min-width: calc(var(--side-w) - 32px); }    /* the text keeps its width while the panel opens or closes */
-.side-building > *:not(.side-resizer) { min-width: calc(var(--side-w) - 32px); }
-.side-resizer { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; min-width: 0; max-width: 8px; flex-shrink: 0; cursor: ew-resize; z-index: 9; touch-action: none; }
-.side[hidden] .side-resizer { display: none; pointer-events: none; }
-.side-resizer::after { content: ''; position: absolute; left: 1px; top: 50%; transform: translateY(-50%); width: 2px; height: 34px; border-radius: 2px;
-  background: color-mix(in srgb, var(--muted) 40%, transparent); opacity: 0; transition: opacity var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease); }
-.side-resizer:hover::after, .side-building.is-resizing .side-resizer::after { opacity: 1; background: var(--accent); }
-.building-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding-bottom: 8px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
-.building-side-title { font-family: var(--font-serif); font-size: var(--fs-m); font-weight: 600; color: var(--text); letter-spacing: .02em; }/* the building folded away into a thin strip on the right edge; one click brings it back (2026-12-05) */
-.building-close { flex: none; }
-.building-rail { flex: none; width: 30px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 0;
-  border: 0; border-left: 1px solid var(--line); border-radius: 0; background: var(--panel); color: var(--muted); cursor: pointer; font: inherit;
-  transition: color var(--motion-fast, .15s) var(--ease), background-color var(--motion-fast, .15s) var(--ease); }
-.building-rail[hidden] { display: none; }
-.building-rail:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
-.building-rail:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.building-rail-arrow { font-size: var(--fs-m); line-height: 1; }
-.building-rail-text { display: flex; flex-direction: column; align-items: center; gap: 3px; font-family: var(--font-serif); font-size: var(--fs-s); line-height: 1.2; font-weight: 600; color: var(--text); }
-.building-rail:hover .building-rail-text { color: var(--accent); }
-.building-expand { width: auto; padding: 2px 9px; font-size: var(--fs-xs); font-weight: 500; color: var(--ink-soft);
-  border: 1px solid var(--line); border-radius: var(--r-pill); }
-.building-expand[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-  background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.side-building-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding-right: 2px; }
+@media (max-width: 1100px) { .side-left { --side-w: 248px; } }
+.side > * { min-width: calc(var(--side-w) - 32px); }    /* the text keeps its width while the panel opens or closes */
 
 /* the projects */
 
@@ -124,8 +90,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .project-item:hover { box-shadow: var(--shadow-2); }
 .project-item.open { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow-2); }
 .project-item .badge { letter-spacing: .3px; }
-
-
 
 /* conversation */
 .chat { padding: 14px 22px 14px; }
@@ -170,7 +134,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 
 /* ---- the progress tree: calm cards on a thin trunk ---- */
 .tree { background: transparent; border: 0; padding: 4px 2px; box-shadow: none; }
-.side-right .tree { padding: 4px 2px; }
+
 .branch { border: 1px solid var(--line); border-radius: var(--r-m); background: var(--glass-strong); box-shadow: var(--shadow-1); }
 .branch:hover { transform: translateY(-1px); box-shadow: var(--shadow-2); }
 .branch.done { background: color-mix(in srgb, var(--done-bg) 70%, var(--glass-strong)); border-color: color-mix(in srgb, var(--done-line) 40%, var(--line)); }
@@ -223,9 +187,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .tab.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
 .part { border-radius: var(--r-s); background: color-mix(in srgb, var(--panel) 70%, transparent); }
 .part:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
-
-
-
 
 /* ---- a module waiting for the user: only what to decide; the rest folds into 「更多细节」 ---- */
 .detail.decision { display: flex; flex-direction: column; gap: var(--sp-3); }
@@ -324,7 +285,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .role-form .more[open] > summary { margin-bottom: 6px; }
 @keyframes rise-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .role-detail, .role-chip, .step-chip, .team-draft { animation: none; transition: none; } }
-
 
 /* ===================================================================================================================
    The team as a picture (2026-11-24). In the main conversation: the way a module goes, and each member's duty on its job.
@@ -571,7 +531,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .contract-who { margin-left: auto; color: var(--ink-soft); }
 .contract-item summary { cursor: pointer; font-size: var(--fs-2xs); color: var(--muted); margin-top: 4px; }
 .contract-text { margin: 6px 0 0; white-space: pre-wrap; font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--ink-soft); line-height: 1.5; }
-@media (prefers-reduced-motion: reduce) { }
 
 /* ============================================================================================================   Workbench comfort, fluidity & collaboration UI (2026-11-25)
    =================================================================================================================== */
@@ -793,7 +752,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .hub-topic-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-2xs);
   padding: 4px 8px; border-radius: var(--r-xs); background: var(--panel); border: 1px solid var(--line); }
 
-
 /* 要你管多少: one switch, three levels */
 .hands-wrap { position: relative; display: inline-flex; }
 .hands-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 25; width: 300px; max-width: calc(100vw - 32px);
@@ -986,7 +944,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .bill-note { color: var(--off); font-size: var(--fs-xs); }
 .bill-empty { font-size: var(--fs-s); }
 
-                                                                                                                        
 .home-hero h1, .page-title, .side-head h2, .goal, .detail.decision > h3, .card.delivery h3, .seed-name, .seed-head b {
   font-family: var(--font-serif);
   letter-spacing: .018em;
@@ -1060,7 +1017,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   overscroll-behavior: contain;
 }
 
-
 /* ===================================================================================================================
    The input bar (2026-12-01): one rounded bar, ＋ | words | round send, the same as the first page's box. Habits and quotas
    are one faint line above it, not rows inside it.
@@ -1096,12 +1052,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 /* The header (2026-12-01): the window already says Super Agent; the page's name is enough, in the same type as the rest */
 .bar .brand { display: none; }
 .bar .page-title { font-family: var(--font-sans); letter-spacing: 0; border-left: 0; padding-left: 0; margin-left: 4px; }
-
-/* The building panel (2026-12-01): in the normal width the pictures carry no captions, which were too small to read and covered
-   the figures; the names show on hover and in the wide view */
-.side-building:not(.wide) .fl-win-sub { display: none; }
-.fl-win-cap, .side-building.wide .fl-win-sub { font-size: var(--fs-2xs); }
-.fl-win-sub { font-size: var(--fs-2xs); }
 
 /* Smaller, quieter input boxes (user, 2026-12-01: 「不要喧宾夺主」): one line high, a faint edge, no lifted shadow until focused */
 .composer, .assistant-form { box-shadow: var(--rim), var(--shadow-1); }
@@ -1140,9 +1090,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .say-idea { font: inherit; font-size: var(--fs-xs); color: var(--ink-soft, var(--muted)); background: transparent; border: 1px solid var(--line);
   border-radius: 999px; padding: 3px 10px; cursor: pointer; transition: background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
 .say-idea:hover { background: var(--soft); color: var(--text); }
-.fl-win-agent { pointer-events: none; }
-.fl-lobby-strip { cursor: default; }
-.fl-roof:empty { display: none; }
 
 /* 待你处理 cards in the project assistant's conversation (pending-cards.js), 2026-12-04: the user found the blue-slate card with its big
    bold paragraph out of place. Same warm paper as the rest of the chat: a glass panel, a thin clay rule on the left for "needs you",

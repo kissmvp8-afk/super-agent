@@ -162,7 +162,7 @@ console.log((home ? 'IDEA' : 'COORD') + '_JSON>>>');
     });
     await page.reload(); await install();
     await page.locator('.project-open').filter({ hasText: '对话测试' }).click();
-    await page.locator('.fl-floor.t-research .fl-floor-main').click();
+    await page.locator('#mention-chips .mention-chip.t-research').click();
     // (2026-12-11) one chat room: picking a floor puts its @ in the box, and the waiting words show in the room itself.
     await expect(page.locator('#input')).toHaveValue(/^@\S*消息实验 $/);
     fs.writeFileSync(hold, '1');

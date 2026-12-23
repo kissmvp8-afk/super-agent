@@ -6,7 +6,7 @@
 //           它是层自己的调度规则，不另外调 AI（不多花 token）；层说 /swarm off、换路数、只并行某一步，它照办。
 //   执行者  每一路一位：写代码的模块、起草的章节、在试的方案（改配置、跑训练、写结论）、在跑的复现种子。
 //   检查者  查别人的活，和写的不是同一家 AI：模块复核、章节核稿、研究的审改动和挑毛病；全文/结论之后还有审稿专家团、专家验收。
-// 只读 swarm-view.js 算好的 lanes（每路带 role / who），不调 AI，电脑（现场、白板）和手机共用这份数据。
+// 只读 swarm-view.js 算好的 lanes（每路带 role / who），不调 AI，电脑和手机的白板共用这份数据。
 const ROLE = Object.freeze({ coordinator: '协调者', worker: '执行者', checker: '检查者' });
 const MAX_MEMBERS = 12;
 

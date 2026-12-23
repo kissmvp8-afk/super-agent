@@ -1,6 +1,6 @@
-/* 右栏两页（现场 / 白板）与白板（board.js，2026-12-11）。颜色、圆角、动效都取 tokens.css；动效只动 transform 和 opacity，
+/* 白板（board.js，2026-12-11）。颜色、圆角、动效都取 tokens.css；动效只动 transform 和 opacity，
    拖起来轻轻抬起、松手落下回弹一下，钉上来的卡片从上方落位；系统要求减少动态时都不动。 */
-/* the entry beside 现场 */
+/* the 设计稿 entry (app.js placeDesignEntry) */
 .wb-entry { position: relative; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 4px 12px 4px 30px; border: 1px solid var(--line);
   border-radius: var(--r-pill); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-s); font-weight: 600; cursor: pointer; box-shadow: var(--rim); }
 .wb-entry::before { content: ''; position: absolute; left: 11px; top: 50%; width: 12px; height: 10px; translate: 0 -50%; border-radius: 2px;
@@ -8,7 +8,7 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent); }
 .wb-entry:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .wb-entry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.building-side-head .building-close { margin-left: 2px; }
+
 .side-tab-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill); font: 600 var(--fs-2xs)/16px var(--font-mono); text-align: center;
   color: var(--panel); background: var(--accent); }
 .side-tab-count[hidden] { display: none; }
@@ -68,6 +68,7 @@
 .wb-node > * { grid-column: 2; min-width: 0; }
 .wb-node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .wb-node-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-2xs, 11px); }
+.wb-node-basis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft, var(--muted)); font-size: var(--fs-2xs); opacity: .88; }
 .wb-node-tag { justify-self: start; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 45%, transparent); border-radius: 999px;
   color: var(--gold, var(--accent)); font-size: var(--fs-2xs, 11px); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .wb-node-swarm { justify-self: start; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); font-size: var(--fs-2xs, 11px); }
@@ -148,6 +149,25 @@
 .wb-detail-row { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); gap: 8px; }
 .wb-detail-k { color: var(--muted); }
 .wb-detail-v { overflow-wrap: anywhere; }
+.wb-detail-live { display: grid; gap: 5px; padding: 8px 10px; border-left: 2px solid var(--accent); border-radius: 0 var(--r-s) var(--r-s) 0;
+  background: color-mix(in srgb, var(--soft) 68%, transparent); min-width: 0; }
+.wb-detail-live.is-done { border-left-color: var(--ok); background: color-mix(in srgb, var(--soft) 45%, transparent); }
+.wb-detail-live-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; min-width: 0; }
+.wb-detail-live-step { font-size: var(--fs-xs); font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.wb-detail-live-who { display: inline-flex; align-items: center; padding: 0 6px; border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 1.5;
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent); white-space: nowrap; }
+.wb-detail-live-action { font-size: var(--fs-2xs); color: var(--accent); overflow-wrap: anywhere; }
+.wb-detail-live-basis { margin: 0; font-size: var(--fs-xs); line-height: 1.5; color: var(--ink-soft, var(--text)); overflow-wrap: anywhere; }
+.wb-detail-live-trail { display: grid; gap: 4px; padding-top: 5px; border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent); }
+.wb-detail-live-sub { display: grid; grid-template-columns: 10px minmax(0, 1fr); align-items: start; gap: 6px; font-size: var(--fs-xs); line-height: 1.4; min-width: 0; }
+.wb-detail-live-dot { width: 6px; height: 6px; margin-top: 5px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--off); background: transparent; }
+.wb-detail-live-sub.s-done .wb-detail-live-dot { border-color: var(--ok); background: var(--ok); }
+.wb-detail-live-sub.s-doing .wb-detail-live-dot { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+.wb-detail-live-sub-body { display: grid; gap: 1px; min-width: 0; }
+.wb-detail-live-sub-label { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+.wb-detail-live-sub.s-done .wb-detail-live-sub-label, .wb-detail-live-sub.s-todo .wb-detail-live-sub-label { color: var(--muted); font-weight: 400; }
+.wb-detail-live-sub.s-doing .wb-detail-live-sub-label { font-weight: 600; }
+.wb-detail-live-sub-basis { font-size: var(--fs-2xs); line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
 .wb-detail-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .wb-detail-go { padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--gold, var(--accent)) 50%, transparent); border-radius: 999px; background: transparent;
   color: var(--gold, var(--accent)); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
@@ -366,7 +386,7 @@
 /* 做完 / 还要做：小签 */
 .wb-map.is-lanes .wb-node.is-mini { padding: 5px 10px; border-radius: 999px; box-shadow: none; background: transparent; border: 1px solid color-mix(in srgb, var(--line) 85%, transparent); }
 .wb-map.is-lanes .wb-node.is-mini .wb-node-name { font-weight: 400; font-size: var(--fs-xs); }
-.wb-map.is-lanes .wb-node.is-mini .wb-node-sub, .wb-map.is-lanes .wb-node.is-mini .wb-node-tags, .wb-map.is-lanes .wb-node.is-mini .wb-tree-sum,
+.wb-map.is-lanes .wb-node.is-mini .wb-node-sub, .wb-map.is-lanes .wb-node.is-mini .wb-node-basis, .wb-map.is-lanes .wb-node.is-mini .wb-node-tags, .wb-map.is-lanes .wb-node.is-mini .wb-tree-sum,
 .wb-map.is-lanes .wb-node.is-mini .wb-lane { display: none; }
 .wb-map.is-lanes .wb-node.is-mini.done { border-color: transparent; background: color-mix(in srgb, var(--ok) 7%, transparent); }
 .wb-map.is-lanes .wb-node.is-mini.todo { border-style: dashed; }
