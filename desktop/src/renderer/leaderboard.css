@@ -65,7 +65,7 @@
 .lb-key.own::before { background: var(--accent-grad, var(--accent)); }
 .lb-note { margin-left: auto; color: var(--muted); text-align: right; }
 
-.lb-cols, .lb-row { display: grid; grid-template-columns: 34px minmax(150px, 1.25fr) 96px minmax(180px, 2fr) 44px; align-items: center; gap: 12px; }
+.lb-cols, .lb-row { display: grid; grid-template-columns: 34px minmax(150px, 1.25fr) 96px 84px minmax(150px, 2fr) 44px; align-items: center; gap: 12px; }
 .lb-cols { padding: 6px 10px; color: var(--muted); font-size: var(--fs-xs); letter-spacing: .06em; border-bottom: 1px solid var(--line); }
 .lb-col-score { text-align: right; }
 .lb-list { list-style: none; margin: 0; padding: 4px 0 6px; overflow-y: auto; min-height: 0; }
@@ -102,6 +102,13 @@
 
 .lb-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 8px; }
 .lb-controls .lb-seg.small { margin-top: 0; }
+.lb-real { display: grid; gap: 4px; font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
+.lb-real b { font-weight: 500; }
+.lb-real.none { color: var(--muted); }
+.lb-real-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.lb-real-bar i { display: block; height: 100%; width: var(--w); border-radius: inherit; background: var(--ok); transform-origin: left; animation: lb-real-grow var(--motion-slow) var(--ease-out) backwards; }
+@keyframes lb-real-grow { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .lb-real-bar i { animation: none; } }
 .lb-row { cursor: pointer; }
 .lb-row.is-cmp { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 52%, transparent); }
 .lb-row.is-open { background: color-mix(in srgb, var(--gold) 7%, var(--panel)); box-shadow: var(--rim), 0 4px 16px -6px rgba(20, 16, 10, .14); }
@@ -144,7 +151,7 @@
   .lb-panel, .lb-row:hover { transform: none; translate: none; filter: none; }
 }
 @media (max-width: 720px) {
-  .lb-cols, .lb-row { grid-template-columns: 26px minmax(110px, 1fr) 70px minmax(90px, 1.3fr) 36px; gap: 8px; }
+  .lb-cols, .lb-row { grid-template-columns: 26px minmax(100px, 1fr) 64px 52px minmax(70px, 1.2fr) 36px; gap: 8px; }
   .lb-detail-grid, .lb-compare-grid { grid-template-columns: 1fr; }
   .lb-kinds, .lb-sorts { overflow-x: auto; max-width: 100%; }
 }

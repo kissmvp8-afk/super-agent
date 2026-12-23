@@ -293,7 +293,7 @@
     const home = atHome || !state.project;
     ui.pageTitle.textContent = home ? '首页' : state.project.name;
     ui.pageTitle.title = home ? '' : state.project.folder;
-    markMemory();
+    markPages();
     ui.dots.replaceChildren(...state.roles.map(r => {
       const p = state.providers.find(x => x.id === r.provider);
       const on = Boolean(p && p.ready);
@@ -493,7 +493,7 @@
     ui.navHome.classList.toggle('on', home);
     if (home) ui.navHome.setAttribute('aria-current', 'page'); else ui.navHome.removeAttribute('aria-current');
     ui.pageTitle.textContent = home ? '首页' : state.project.name;
-    markMemory();
+    markPages();
     show(helperUi.clear, home && talk.length > 0);
     renderNudge();
     syncStage();
@@ -1363,7 +1363,7 @@
     atHome = true;
     current = null;
     buildingPeek = false;
-    window.MemoryPage.close();
+    closePages();
     closeOver(); room.close();
     renderMain();
     renderHeader();
@@ -1375,20 +1375,30 @@
   ui.navHome.addEventListener('click', goHome);
 
   // Memory (memory-page.js): a page over the main area. While it is open the left panel and the title say so; going anywhere else closes it.
-  const navMemory = $('nav-memory');
-  function markMemory() {
-    const on = window.MemoryPage.isOpen();
-    navMemory.classList.toggle('on', on);
-    if (on) navMemory.setAttribute('aria-current', 'page'); else navMemory.removeAttribute('aria-current');
-    if (!on) return;
-    ui.navHome.classList.remove('on');
-    ui.navHome.removeAttribute('aria-current');
-    ui.pageTitle.textContent = 'Memory';
-    ui.pageTitle.title = '';
+  // 作品 (works-page.js) is the other one like it; opening either closes the other.
+  const overPages = [{ nav: $('nav-memory'), page: window.MemoryPage, name: 'Memory' }, { nav: $('nav-works'), page: window.WorksPage, name: '作品' }];
+  function closePages() { for (const p of overPages) p.page.close(); }
+  function markPages() {
+    for (const { nav, page, name } of overPages) {
+      const on = page.isOpen();
+      nav.classList.toggle('on', on);
+      if (on) nav.setAttribute('aria-current', 'page'); else nav.removeAttribute('aria-current');
+      if (!on) continue;
+      ui.navHome.classList.remove('on');
+      ui.navHome.removeAttribute('aria-current');
+      ui.pageTitle.textContent = name;
+      ui.pageTitle.title = '';
+    }
   }
-  window.MemoryPage.mount({ api, root: $('memory-page'), opener: navMemory, onToggle: () => { if (window.MemoryPage.isOpen()) room.close(); renderMain(); markMemory(); } });
+  const turned = page => () => {
+    if (page.isOpen()) { room.close(); for (const p of overPages) if (p.page !== page) p.page.close(); }
+    renderMain();
+  };
+  window.MemoryPage.mount({ api, root: $('memory-page'), opener: $('nav-memory'), onToggle: turned(window.MemoryPage) });
+  window.WorksPage.mount({ api, root: $('works-page'), opener: $('nav-works'), onToggle: turned(window.WorksPage), toast: showToast, plain: plainError, enterSends,
+    goTo: (folder, request) => goTo(folder, request), github: () => { closePages(); openGithub(true); } });
   document.addEventListener('click', event => {
-    if (event.target.closest?.('#projects-list button, #attention-pop button, #palette button')) window.MemoryPage.close();
+    if (event.target.closest?.('#projects-list button, #attention-pop button, #palette button')) closePages();
   }, true);
   // something new was remembered without a question: the capsule says it once, and one tap takes it back
   api.onMemoryLearned(({ id, words }) => {
@@ -1404,7 +1414,7 @@
 
   // Go to a project (and, given one, to one of its requests).
   async function goTo(folder, request, floor = null) {
-    window.MemoryPage.close();
+    closePages();
     ui.projectsError.textContent = '';
     try {
       if (!state.project || state.project.folder !== folder) await api.switchProject(folder);
@@ -1598,7 +1608,7 @@
       if (seq !== projectRead) return;
       district = result.district;
       if (projectHub?.messages?.some(x => x.needs)) renderProjectHub();   // a card answered elsewhere folds
-      renderProjects(result.projects); ui.projectsError.textContent = '';
+      renderProjects(result.projects); ui.projectsError.textContent = ''; window.WorksPage.refresh();
     }
     catch (error) { ui.projectsError.textContent = plainError(error); }
   }
@@ -3933,10 +3943,11 @@
   }
   $('dispatch-history').addEventListener('toggle', renderScores);
 
+  const scoreKind = kind => ({ ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能', chapter: '论文章节', draft: '文稿',
+    research: '实验方案', algorithm: '算法方案', execution: '照单执行', 'config-review': '实验改动', 'result-review': '实验结论' }[kind] || kind);
   function scoreLine(cell) {
     const { first, accepted } = cell;
-    const kind = { ui: '界面', test: '测试', data: '数据', docs: '文档', chore: '杂活', logic: '功能',
-      research: '实验方案', algorithm: '算法方案', execution: '照单执行', 'config-review': '实验改动', 'result-review': '实验结论' }[cell.kind] || cell.kind;
+    const kind = scoreKind(cell.kind);
     const difficulty = { light: '较轻', normal: '普通', hard: '较难', unknown: '难度未知' }[cell.difficulty];
     const role = { plan: '规划', do: '执行', write: '执行', review: '复核' }[cell.role];
     const model = cell.model === 'default' ? '默认模型' : cell.model;
@@ -5162,7 +5173,7 @@
   const room = window.ControlRoom.mount({
     root: ui.settings, opener: ui.settingsButton, over: document.querySelector('.shell > main'),
     onOpen() {
-      window.MemoryPage.close();
+      closePages();
       roomLoading = Promise.all([loadSettings(), loadHelpers(), loadPermits()]).finally(() => { roomLoading = null; });
       room.whenSeen('phone', loadPhone);   // a code to scan is good for 5 minutes: it is made when it comes into view
     },
@@ -5297,7 +5308,8 @@
       if (!code.view.hidden) { code.close.click(); return; }
       if (room.isOpen) { room.close(); return; }
       if (narrow.matches && (leftOver || buildingOver)) { closeOver(); return; }
-      window.MemoryPage.close();
+      if (window.WorksPage.back()) return;
+      closePages();
       return;
     }
     if (isTyping(event.target)) return;
@@ -5548,7 +5560,7 @@
     const key = current.id + '|' + (m.folder || index), drawn = JSON.stringify([m.score, m.difficulty]);
     const fresh = ringsShown.get(key) !== drawn;
     ringsShown.set(key, drawn);
-    row.append(window.ModuleFigure.row({ writer: face(by.write.job, says.write, null, by.write.effort), checker: face(by.review.job, says.review, null, by.review.effort), extras,
+    row.append(window.ModuleFigure.row({ writer: { ...face(by.write.job, says.write, null, by.write.effort), proof: proofOf(m, 'write', by.write.job) }, checker: { ...face(by.review.job, says.review, null, by.review.effort), proof: proofOf(m, 'review', by.review.job) }, extras,
       score: m.score || null, level: m.difficulty, action, fresh, label: '由谁来做：' + says.write + '，' + says.review + extras.map(x => '，＋' + x.words).join(''),
       onLevel: approved ? null : value => {
         const next = clone(o), score = next.modules[index].score;
@@ -5775,6 +5787,7 @@
   const aiFace = provider => window.AiFace.fill(el('span', 'sf-face'), provider);
   // 大纲页的转轮 (stage-dials.js): who does each stage, and, a module picked, who does that one
   const stageDials = window.StageDials.mount($('outline-dials'), { face: aiFace,
+    proof: (folder, side, job) => { const m = outlineState?.latest?.outline.modules.find(x => x.folder === folder); return m ? proofOf(m, side, job) : null; },
     send: (request, ops) => api.turnOutline(request, ops),
     saved: () => loadOutline(),
     failed: error => { ui.outlineError.textContent = plainError(error); },
@@ -5792,6 +5805,12 @@
     const said = side === 'write' && !now ? writerLabel(m) : whoLabel(job);
     const word = now && { low: '低', medium: '中', high: '高', xhigh: '很高' }[now.effort];
     return { job, words: word ? said.replace(/思考强度 [^）· ]+/, '思考强度 ' + word) : said, effort: word ? effortOf('思考强度 ' + word) : effortOf(said) };
+  }
+  // moved here by how the AIs did in the person's own projects (track-record.js): said with the numbers, while that AI still does it
+  function proofOf(m, side, job) {
+    const move = outlineState?.moved?.[m.folder]?.[side];
+    if (!move || move.to.provider !== job.provider || (move.to.model ?? null) !== (job.model ?? null)) return null;
+    return window.ModuleFigure.proof(move, scoreKind(m.score_kind), nameOf(move.from.provider).replace(/（.*$/, ''));
   }
   const workLanes = window.WorkLanes.mount($('work-lanes'), { face: aiFace, onPick: index => pickModule(selected === index ? null : index) });
   // a module picked on a lane, in the office or in a list: its details open right under its lane, or, when it waits for you, on 验收

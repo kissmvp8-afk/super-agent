@@ -72,6 +72,9 @@
 .sd-ticks { display: flex; align-items: flex-end; gap: 1.5px; }
 .sd-ticks i { width: 2px; border-radius: 1px; background: var(--line); } .sd-ticks i.on { background: var(--gold); }
 .sd-ticks i:nth-child(1) { height: 4px; } .sd-ticks i:nth-child(2) { height: 6px; } .sd-ticks i:nth-child(3) { height: 8px; } .sd-ticks i:nth-child(4) { height: 10px; }
+/* moved here by its record in your projects (track-record.js) */
+.sd-proof { flex: none; padding: 0 7px; border: 1px solid color-mix(in srgb, var(--gold) 50%, transparent); border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-soft); animation: rise var(--motion-base) var(--ease-out) backwards; transition: background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease); }
+.sd-chip:hover .sd-proof { background: color-mix(in srgb, var(--gold) 14%, transparent); border-color: var(--gold); }
 .sd-end { grid-column: -2; justify-self: center; font: 400 var(--fs-s)/1 var(--font-serif); color: var(--muted); }
 .sd-end.is-new { padding: 3px 7px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .sd-line.is-done { opacity: .55; }

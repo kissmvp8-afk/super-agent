@@ -4,7 +4,7 @@
 // 拨动立刻画出来，停手半秒后一次存下（主进程 outline-dials.js 写进大纲或这条需求的设定）；存着的时候再拨，叠在上面接着存。
 //
 //   StageDials.standing / order / jobsOp / resetOp / applied   （纯函数，node 里可测，test/outline-dials.test.js）
-//   StageDials.mount(host, { face, send, saved, failed, picked, changed, redo }) -> { render(request, view, opts), flush(), view() }
+//   StageDials.mount(host, { face, proof, send, saved, failed, picked, changed, redo }) -> { render(request, view, opts), flush(), view() }
 (function () {
   const STAGES = [['plan', '定大纲'], ['write', '写'], ['review', '查'], ['final', '看成品']];
   const TUNED = { plan: 'plan', write: 'code', review: 'check', final: 'final' };
@@ -128,7 +128,7 @@
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
   const calm = () => window.Motion.calm();
 
-  function mount(host, { face, send, saved, failed, picked, changed, redo }) {
+  function mount(host, { face, proof = () => null, send, saved, failed, picked, changed, redo }) {
     let request = null, server = null, opts = { pick: null, locked: false, maker: null };
     let pending = [], flying = [], timer = null, pump = null;
     let said = {}, planned = false;
@@ -338,6 +338,9 @@
       if (r && r.away) { why = '还没连接'; warn = true; }
       const kept = p.stage === 'review' && !mine && r ? view.modules.filter(m => m.write.provider === r.provider).length : 0;
       if (kept && families(view) > 1) { why = kept + ' 块是它写的，那几块仍由另一家查'; warn = true; }
+      const did = mine && proof(mine.folder, p.stage, mine[p.stage]);   // moved here by its record in your projects: why
+      if (did) why = did.brief;
+      p.why.title = did ? did.words : '';
       if (p.refused) { why = '这块是它写的，得换一家查'; warn = true; }
       if (lock.trim()) { why = lock; warn = false; }
       p.why.textContent = why;
@@ -395,14 +398,16 @@
         c.end.classList.toggle('is-new', m.added && !m.done);
         c.end.title = m.done ? '做完了' : m.added ? '后来加的模块' : m.level === 'hard' ? '难度：难' : '';
         for (const side of ['write', 'review']) {
-          const chip = c[side], job = m[side], mark = keyOf(job) + '|' + job.effort + '|' + (keyOf(job) !== keyOf(job.best));
+          const chip = c[side], job = m[side], did = proof(folder, side, job);
+          const mark = keyOf(job) + '|' + job.effort + '|' + (keyOf(job) !== keyOf(job.best)) + '|' + (did ? did.text : '');
           if (chip.dataset.mark === mark) continue;
           const first = !chip.dataset.mark, face_ = face(job.provider), label = rowOf(view, keyOf(job))?.label || '';
           const word = LEVELS.find(([id]) => id === job.effort)?.[1], ticks = el('span', 'sd-ticks');
           if (word) LEVELS.forEach((_, i) => ticks.append(el('i', i <= LEVELS.findIndex(([id]) => id === job.effort) ? 'on' : '')));
-          chip.replaceChildren(face_, el('span', null, label), ticks);
+          chip.replaceChildren(face_, el('span', null, label), ticks, ...(did ? [el('span', 'sd-proof', did.text)] : []));
+          chip.title = did ? did.words : '';
           chip.classList.toggle('is-mine', Boolean(job.best) && !job.fixed && keyOf(job) !== keyOf(job.best));
-          chip.setAttribute('aria-label', m.name + '，' + (side === 'write' ? '写' : '查') + '：' + label + (word ? '，思考强度 ' + word : ''));
+          chip.setAttribute('aria-label', m.name + '，' + (side === 'write' ? '写' : '查') + '：' + label + (word ? '，思考强度 ' + word : '') + (did ? '，' + did.words : ''));
           if (!first && chip.dataset.mark.split('|').slice(0, 2).join() !== mark.split('|').slice(0, 2).join()) {
             window.Motion.animate(face_, [{ transform: 'rotateY(90deg)' }, { transform: 'none' }], { duration: 'base', easing: 'out' });
           }

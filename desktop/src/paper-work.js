@@ -361,7 +361,7 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
       ? await engine.manager.orders.run(s,order,run,useOverride?{jobOverride:chosenJob}:undefined)
       : await run(chosenJob);
   signal.throwIfAborted();
-  (c.aiCalls ??= []).push({ by: provider, model: usedModel || '', at: Date.now(), step: phase });
+  (c.aiCalls ??= []).push({ by: provider, model: usedModel || '', at: Date.now(), step: phase, ...(jobLevel ? { level: jobLevel } : {}) });
   const report = splitReport(result.tail || result.output || '');
   const match = report.clean.match(/<<<CHAPTER_JSON\s*([\s\S]+?)\s*CHAPTER_JSON>>>/);
   let issue = '';
@@ -402,6 +402,13 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
       if (assessed) {
         issue = [issue, ...assessed.problems].filter(Boolean).join('；');
         c.advice = assessed.advice; c.expertProblems=assessed.problems;
+      }
+      // 先记成绩 (track-record.js): how the first draft did at its first real verdict, once per chapter
+      if (typeof answer.pass === 'boolean' && attempt === 1 && !c.graded && c.author) {
+        c.graded = true;
+        const draft = c.aiCalls.filter(x => x.step === 'draft' && x.by === c.author).at(-1);
+        engine.manager.grade?.(s.folder, s.request + '-chapter-' + i, 'chapter', { provider: c.author, model: draft?.model || null, level: draft?.level },
+          answer.pass && !c.expertProblems?.length ? 'success' : 'failure');
       }
       if (answer.pass===false || c.expertProblems?.length) {
         (c.rejectedBodies ??= []).push(require('./research-protocol').digest([c.body,c.captions||[]]));

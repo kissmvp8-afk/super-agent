@@ -204,7 +204,12 @@ def performance(steps, checks, module):
     def row(s, role, result):
         return dict(provider=s['provider'], model=s['model'], role=role, first=result,
                     accepted=accepted if role == 'write' else 'unknown', version=changed)
-    out = [row(author, 'write', technical)]
+    # its own tries until a check passed: a later change the user asked for is not the price of the first delivery
+    passed = next((s['step_no'] for s in primary if s['kind'] == 'review' and s['outcome'] == 'ok'), None)
+    tries = [s for s in writes if s['provider'] == author['provider'] and s['model'] == author['model']
+             and (passed is None or s['step_no'] < passed)]
+    spent = sum(max(0, s['finished_at'] - s['started_at']) for s in tries if s.get('started_at') is not None) / 60
+    out = [{**row(author, 'write', technical), 'minutes': round(spent, 1), 'writes': len(tries)}]
     if reviewer:
         judged = 'unknown'
         main_reviews = [s for s in primary if s['kind'] == 'review' and s['outcome'] in ('ok', 'changes')]
