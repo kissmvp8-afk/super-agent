@@ -43,13 +43,36 @@ function decodeDataUrl(dataUrl) {
   return { buf, ext };
 }
 
+// A recording arrives as the pictures kept from it (renderer/video-frames.js), each with its time in seconds.
+function decodeVideo(item) {
+  const ext = TYPES.extension(item.name), { seconds, frames } = item.video;
+  if (!TYPES.videos.includes(ext) || !Array.isArray(frames) || !frames.length || frames.length > TYPES.maxFrames ||
+      !Number.isFinite(seconds) || seconds <= 0 || seconds > TYPES.maxVideoSeconds + 1) throw new AttachmentError('视频画面的格式不对，请重新添加');
+  let total = 0, before = -1;
+  const pictures = frames.map(f => {
+    const { buf, ext: kind } = decodeDataUrl(f?.dataUrl);
+    total += buf.length;
+    if (kind !== 'jpg' || !Number.isFinite(f.at) || f.at < before || f.at > seconds) throw new AttachmentError('视频画面的格式不对，请重新添加');
+    before = f.at;
+    return { buf, at: f.at };
+  });
+  if (total > MAX_BYTES) throw new AttachmentError('单个附件不能超过 5 MB');
+  return { ext, kind: 'video', seconds, frames: pictures, size: total };
+}
+
+const clock = s => Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0');
+// Every file on disk one attachment is made of.
+const filesOf = item => (item.kind === 'video' ? (item.frames || []).map(f => f.file) : [item.file]);
+
 function decodeAttachment(item) {
+  if (item?.video) return decodeVideo(item);
   const url = item?.dataUrl;
   if (typeof url !== 'string' || url.length > Math.ceil(MAX_BYTES / 3) * 4 + 200)
     throw new AttachmentError('单个附件不能超过 5 MB');
   if (/^data:image\//i.test(url)) return { ...decodeDataUrl(url), kind: 'image' };
   const ext = TYPES.extension(item?.name);
-  if (!TYPES.extensions.includes(ext)) throw new AttachmentError('暂不支持这个文件格式，请用图片、PDF、Office 文档或文本文件');
+  if (!TYPES.extensions.includes(ext)) throw new AttachmentError('暂不支持这个文件格式，请用图片、录屏、PDF、Office 文档或文本文件');
+  if (TYPES.videos.includes(ext)) throw new AttachmentError('这段视频还没截出画面，请重新添加');
   const match = /^data:[\w.+/-]*(?:;charset=[\w-]+)?;base64,([A-Za-z0-9+/]*={0,2})$/i.exec(url);
   if (!match) throw new AttachmentError('附件格式不对');
   const buf = Buffer.from(match[1], 'base64');
@@ -100,7 +123,7 @@ class AttachmentStore {
     return key;
   }
 
-  hasImages(request) { return this.readMeta(request).some(item => (item.kind || 'image') === 'image'); }
+  hasImages(request) { return this.readMeta(request).some(item => (item.kind || 'image') !== 'file'); }
 
   dirFor(request) { return path.join(this.root, workKey(request)); }
   metaFile(request) { return path.join(this.dirFor(request), 'index.json'); }
@@ -164,7 +187,7 @@ class AttachmentStore {
   // A crash between writing a file and its index leaves bytes the index never names.
   dropStrays(dir, files, before) {
     let named;
-    try { named = new Set(JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')).map(item => item.file)); } catch { return; }
+    try { named = new Set(JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')).flatMap(filesOf)); } catch { return; }
     for (const f of files) {
       if (f === 'index.json' || f === OWNER_FILE || named.has(f)) continue;
       try { if (fs.lstatSync(path.join(dir, f)).mtimeMs < before) fs.rmSync(path.join(dir, f), { force: true }); } catch { /* gone */ }
@@ -180,12 +203,14 @@ class AttachmentStore {
     const existing = this.readMeta(request);
     const added = [];
     for (const [index, item] of images.entries()) {
-      const { buf, ext, kind } = decoded[index];
+      const { buf, ext, kind, frames, seconds, size = buf?.length } = decoded[index];
       const id = 'img-' + crypto.randomBytes(6).toString('hex');
-      const file = id + '.' + ext;
-      fs.writeFileSync(path.join(dir, file), buf, { mode: 0o600 });
+      const put = (file, bytes) => { fs.writeFileSync(path.join(dir, file), bytes, { mode: 0o600 }); return file; };
+      const kept = kind === 'video'
+        ? { seconds, frames: frames.map((f, n) => ({ at: f.at, file: put(id + '-' + String(n + 1).padStart(2, '0') + '.jpg', f.buf) })) }
+        : { file: put(id + '.' + ext, buf) };
       added.push({
-        id, file, ext, kind, size: buf.length,
+        id, ...kept, ext, kind, size,
         name: cleanName(item && item.name, '附件.' + ext),
         note: typeof item.note === 'string' ? item.note.trim().slice(0, 200) : '',
         at: Date.now(),
@@ -194,7 +219,7 @@ class AttachmentStore {
     const merged = [...existing, ...added];
     while (merged.length > MAX_IMAGES) {
       const dropped = merged.shift();
-      if (dropped && dropped.file) fs.rmSync(path.join(dir, dropped.file), { force: true });
+      for (const file of filesOf(dropped)) fs.rmSync(path.join(dir, file), { force: true });
     }
     this.writeMeta(request, merged);
     return this.list(request);
@@ -205,8 +230,14 @@ class AttachmentStore {
     const dir = this.dirFor(request);
     const out = [];
     for (const item of this.readMeta(request)) {
-      const full = path.join(dir, item.file);
       try {
+        if (item.kind === 'video') {   // the same shape it arrived in, so it can be handed on to another request
+          const frames = item.frames.map(f => ({ at: f.at, dataUrl: 'data:image/jpeg;base64,' + fs.readFileSync(path.join(dir, f.file)).toString('base64') }));
+          out.push({ id: item.id, name: item.name, note: item.note || '', at: item.at, kind: 'video', size: item.size,
+            dataUrl: frames[0].dataUrl, video: { seconds: item.seconds, frames } });
+          continue;
+        }
+        const full = path.join(dir, item.file);
         const buf = fs.readFileSync(full);
         const kind = item.kind || 'image'; // records created before file support contain images
         const mime = kind === 'image' ? (item.ext === 'jpg' ? 'image/jpeg' : 'image/' + item.ext) : 'application/octet-stream';
@@ -227,7 +258,7 @@ class AttachmentStore {
     if (!added.length) return;
     const dir = this.dirFor(request);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    for (const image of added) fs.copyFileSync(path.join(this.dirFor(message), image.file), path.join(dir, image.file));
+    for (const file of added.flatMap(filesOf)) fs.copyFileSync(path.join(this.dirFor(message), file), path.join(dir, file));
     this.writeMeta(request, [...existing, ...added].slice(-MAX_IMAGES));
   }
 
@@ -236,7 +267,7 @@ class AttachmentStore {
     const kept = [];
     const dir = this.dirFor(request);
     for (const item of list) {
-      if (item.id === id) fs.rmSync(path.join(dir, item.file), { force: true });
+      if (item.id === id) for (const file of filesOf(item)) fs.rmSync(path.join(dir, file), { force: true });
       else kept.push(item);
     }
     this.writeMeta(request, kept);
@@ -247,16 +278,26 @@ class AttachmentStore {
   stageInto(request, targetFolder) {
     const items = new Map();
     for (const key of [request].flat()) for (const item of this.readMeta(key))
-      items.set(item.id, { item, src: path.join(this.dirFor(key), item.file) });
+      items.set(item.id, { item, from: this.dirFor(key), src: path.join(this.dirFor(key), filesOf(item)[0]) });
     const dest = path.join(targetFolder, REF_DIR);
     fs.rmSync(dest, { recursive: true, force: true });
     if (!items.size) return '';
     const lines = [];
     let n = 0;
-    for (const { item, src } of items.values()) {
+    for (const { item, src, from } of items.values()) {
       if (!fs.existsSync(src)) continue;
       n += 1;
       fs.mkdirSync(dest, { recursive: true, mode: 0o700 });
+      if (item.kind === 'video') {
+        const shots = item.frames.map((f, i) => {
+          const relFile = 'ref-' + n + '-' + String(i + 1).padStart(2, '0') + '.jpg';
+          fs.copyFileSync(path.join(from, f.file), path.join(dest, relFile));
+          return clock(f.at) + ' ' + REF_DIR + '/' + relFile;
+        });
+        lines.push('- 录屏（' + item.name + (item.note ? '：' + item.note : '') + '），长 ' + clock(item.seconds) + '。软件从中截出 ' + shots.length +
+          ' 张画面，按时间排好，前面是时间（分:秒）；请依次看图，对照时间理解发生了什么。两张之间的画面和声音没有提供，需要时如实说明：\n  ' + shots.join('\n  '));
+        continue;
+      }
       const relFile = 'ref-' + n + '.' + item.ext;
       fs.copyFileSync(src, path.join(dest, relFile));
       lines.push('- ' + REF_DIR + '/' + relFile + '（' + item.name + (item.note ? '：' + item.note : '') + '）');

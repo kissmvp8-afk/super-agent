@@ -2932,24 +2932,27 @@ function registerActions() {
     const keys = [...new Set([prior,key].filter(Boolean))];
     return keys.length ? { mode: 'plan', stageRefs: dir => attachments.stageInto(keys,dir) } : { mode: lightMode(provider) };
   }
-  handle('assistant:ask', async (text, folder, history, ref, files = null) => {
-    const attachmentKey = attachments.capture(files);
+  // where: { folder } from the computer, { project } (its short id) from a phone; neither: the 小区总管 itself
+  async function askWithFiles(text, where, history, ref, attachmentKey) {
     const actions = attachmentKey ? { ...phoneActions,
       sendCoordinator: (text, folder, floor, ref) => phoneActions.sendCoordinator(text,folder,floor,ref,attachments.list(attachmentKey)),
     } : phoneActions;
-    return doing.track(now => send('assistant:doing', now), async () => {
-      // An attachment question must reach an AI, even when the ordinary text-only router can answer locally.
-      const result = attachmentKey && !folder
-        ? await ideas.turn({ text: String(text || ''), ref, classify: true, attachmentKey, history })
-        : await askAssistant(actions, { text: String(text || ''), folder: typeof folder === 'string' ? folder : null,
-            history: Array.isArray(history) ? history : [], ref });
-      if (attachmentKey) {
-        result.attachmentKey = attachmentKey;
-        result.choices = await Promise.all((result.choices || []).map(async c => ({...c,folder:c.folder || await phoneActions.folderFor?.(c.project)})));
-      }
-      return result;
-    });
+    // An attachment question must reach an AI, even when the ordinary text-only router can answer locally.
+    const result = attachmentKey && !where.folder && !where.project
+      ? await ideas.turn({ text, ref, classify: true, attachmentKey, history })
+      : await askAssistant(actions, { text, ...where, history: Array.isArray(history) ? history : [], ref });
+    if (attachmentKey) {
+      result.attachmentKey = attachmentKey;
+      result.choices = await Promise.all((result.choices || []).map(async c => ({...c,folder:c.folder || await phoneActions.folderFor?.(c.project)})));
+    }
+    return result;
+  }
+  handle('assistant:ask', async (text, folder, history, ref, files = null) => {
+    const attachmentKey = attachments.capture(files);
+    return doing.track(now => send('assistant:doing', now),
+      () => askWithFiles(String(text || ''), { folder: typeof folder === 'string' ? folder : null }, history, ref, attachmentKey));
   });
+  phoneActions.askWithFiles = (text, project, history, ref, files) => askWithFiles(text, { project }, history, ref, attachments.capture(files));
   handle('assistant:found', async (seed, repo, topic) => foundProject({
     ...phoneActions, foundProject: (seed, options) => phoneActions.foundProject(seed,{...options,topic}),
   },seed,{repo:typeof repo==='string'?repo:null}));
