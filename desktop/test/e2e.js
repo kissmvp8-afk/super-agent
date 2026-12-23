@@ -1375,7 +1375,7 @@ read answer
       'onPlannerProgress', 'onPreviewChanged', 'onProvidersBroken', 'onResearchChanged', 'onResearchOutput', 'onTerminalData', 'onTerminalExit',
       'onTerminalProgress', 'onUpdates', 'onWorkClosing', 'onWorkEvent', 'openBrowser', 'openFinished', 'openInEditor', 'openLink', 'openPatrolDisk',
       'openReleasePage', 'openTerminal', 'outlineState', 'papers', 'paperLeft', 'permitsList', 'phoneDevices', 'phoneForget', 'phonePair', 'phoneRemote',
-      'phoneRemoteOpen', 'memoryForget', 'memoryPage', 'memoryUndo', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
+      'phoneRemoteOpen', 'memoryForget', 'memoryPage', 'memoryUndo', 'works', 'workShot', 'workOpen', 'workClose', 'workSay', 'workFolder', 'workPdf', 'workSave', 'workShare', 'workTakeBack', 'workCopy', 'onWorkState', 'modelLeaderboard', 'modelSamples', 'pickModelFolder', 'pointFeedback', 'previewCapture', 'previewLaunch', 'previewStop', 'projectHub', 'projectLiveProgress', 'publicRoles',
       'rateResearch', 'redoSynthesis', 'rememberOffer', 'removeAttachment', 'removeFloor', 'removeKey', 'removeMachine', 'removeOldCopy', 'removeRole', 'removeRule', 'renameFloor',
       'reopenFloor', 'reportClientError', 'reportDiff', 'researchAblationStart', 'researchApproveRun', 'researchChoose', 'researchConfirm', 'researchEnd', 'researchJoint', 'researchRecord',
       'researchPivot', 'researchRetry', 'researchStart', 'researchStop', 'researchSupply', 'researchTopic', 'researchView', 'resize',

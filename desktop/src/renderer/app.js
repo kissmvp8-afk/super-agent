@@ -293,7 +293,7 @@
     const home = atHome || !state.project;
     ui.pageTitle.textContent = home ? '首页' : state.project.name;
     ui.pageTitle.title = home ? '' : state.project.folder;
-    markMemory();
+    markPages();
     ui.dots.replaceChildren(...state.roles.map(r => {
       const p = state.providers.find(x => x.id === r.provider);
       const on = Boolean(p && p.ready);
@@ -493,7 +493,7 @@
     ui.navHome.classList.toggle('on', home);
     if (home) ui.navHome.setAttribute('aria-current', 'page'); else ui.navHome.removeAttribute('aria-current');
     ui.pageTitle.textContent = home ? '首页' : state.project.name;
-    markMemory();
+    markPages();
     show(helperUi.clear, home && talk.length > 0);
     renderNudge();
     syncStage();
@@ -1363,7 +1363,7 @@
     atHome = true;
     current = null;
     buildingPeek = false;
-    window.MemoryPage.close();
+    closePages();
     closeOver(); room.close();
     renderMain();
     renderHeader();
@@ -1375,20 +1375,30 @@
   ui.navHome.addEventListener('click', goHome);
 
   // Memory (memory-page.js): a page over the main area. While it is open the left panel and the title say so; going anywhere else closes it.
-  const navMemory = $('nav-memory');
-  function markMemory() {
-    const on = window.MemoryPage.isOpen();
-    navMemory.classList.toggle('on', on);
-    if (on) navMemory.setAttribute('aria-current', 'page'); else navMemory.removeAttribute('aria-current');
-    if (!on) return;
-    ui.navHome.classList.remove('on');
-    ui.navHome.removeAttribute('aria-current');
-    ui.pageTitle.textContent = 'Memory';
-    ui.pageTitle.title = '';
+  // 作品 (works-page.js) is the other one like it; opening either closes the other.
+  const overPages = [{ nav: $('nav-memory'), page: window.MemoryPage, name: 'Memory' }, { nav: $('nav-works'), page: window.WorksPage, name: '作品' }];
+  function closePages() { for (const p of overPages) p.page.close(); }
+  function markPages() {
+    for (const { nav, page, name } of overPages) {
+      const on = page.isOpen();
+      nav.classList.toggle('on', on);
+      if (on) nav.setAttribute('aria-current', 'page'); else nav.removeAttribute('aria-current');
+      if (!on) continue;
+      ui.navHome.classList.remove('on');
+      ui.navHome.removeAttribute('aria-current');
+      ui.pageTitle.textContent = name;
+      ui.pageTitle.title = '';
+    }
   }
-  window.MemoryPage.mount({ api, root: $('memory-page'), opener: navMemory, onToggle: () => { if (window.MemoryPage.isOpen()) room.close(); renderMain(); markMemory(); } });
+  const turned = page => () => {
+    if (page.isOpen()) { room.close(); for (const p of overPages) if (p.page !== page) p.page.close(); }
+    renderMain();
+  };
+  window.MemoryPage.mount({ api, root: $('memory-page'), opener: $('nav-memory'), onToggle: turned(window.MemoryPage) });
+  window.WorksPage.mount({ api, root: $('works-page'), opener: $('nav-works'), onToggle: turned(window.WorksPage), toast: showToast, plain: plainError, enterSends,
+    goTo: (folder, request) => goTo(folder, request), github: () => { closePages(); openGithub(true); } });
   document.addEventListener('click', event => {
-    if (event.target.closest?.('#projects-list button, #attention-pop button, #palette button')) window.MemoryPage.close();
+    if (event.target.closest?.('#projects-list button, #attention-pop button, #palette button')) closePages();
   }, true);
   // something new was remembered without a question: the capsule says it once, and one tap takes it back
   api.onMemoryLearned(({ id, words }) => {
@@ -1404,7 +1414,7 @@
 
   // Go to a project (and, given one, to one of its requests).
   async function goTo(folder, request, floor = null) {
-    window.MemoryPage.close();
+    closePages();
     ui.projectsError.textContent = '';
     try {
       if (!state.project || state.project.folder !== folder) await api.switchProject(folder);
@@ -1598,7 +1608,7 @@
       if (seq !== projectRead) return;
       district = result.district;
       if (projectHub?.messages?.some(x => x.needs)) renderProjectHub();   // a card answered elsewhere folds
-      renderProjects(result.projects); ui.projectsError.textContent = '';
+      renderProjects(result.projects); ui.projectsError.textContent = ''; window.WorksPage.refresh();
     }
     catch (error) { ui.projectsError.textContent = plainError(error); }
   }
@@ -5162,7 +5172,7 @@
   const room = window.ControlRoom.mount({
     root: ui.settings, opener: ui.settingsButton, over: document.querySelector('.shell > main'),
     onOpen() {
-      window.MemoryPage.close();
+      closePages();
       roomLoading = Promise.all([loadSettings(), loadHelpers(), loadPermits()]).finally(() => { roomLoading = null; });
       room.whenSeen('phone', loadPhone);   // a code to scan is good for 5 minutes: it is made when it comes into view
     },
@@ -5297,7 +5307,8 @@
       if (!code.view.hidden) { code.close.click(); return; }
       if (room.isOpen) { room.close(); return; }
       if (narrow.matches && (leftOver || buildingOver)) { closeOver(); return; }
-      window.MemoryPage.close();
+      if (window.WorksPage.back()) return;
+      closePages();
       return;
     }
     if (isTyping(event.target)) return;
