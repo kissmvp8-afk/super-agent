@@ -55,6 +55,8 @@ test('stopped stays on the page as stopped; one lane, a follow-up and an old rec
   const run = survey({ ...doc(null), fieldStopped: field });
   assert.equal(run.state, 'stopped');
   assert.deepEqual(run.lanes.map(l => l.state), ['dropped', 'dropped']);
+  const read = survey({ ...doc(null), fieldStopped: { ...field, stage: 'read', stages: { find: T, read: T + 2e3 }, read: 0, searchTeam: [{ ...field.searchTeam[0], status: 'returned', count: 2 }] } });
+  assert.deepEqual(read.lanes.map(l => l.state), ['done', 'dropped'], 'reading was cut short, the search was through');
   assert.equal(survey(doc({ status: 'done', followup: true })), null);
   assert.equal(survey({ ...doc(null), field: { status: 'done', verdict: 'worth', at: T } }), null);
   assert.equal(survey(doc({ status: 'done', endedAt: T + 1 }, { prismaSearch: [event('openalex', 0)] })), null);

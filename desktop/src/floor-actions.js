@@ -1475,7 +1475,7 @@ function register({ handle, dataDir, decisionsFor = () => [], grades, quotas = (
         const searchBasis = '依据：' + (searchBasisParts.length ? '按 ' + searchBasisParts.join('、') : '按查证计划') + '并行检索' + (searchPlan.since ? '（' + searchPlan.since + ' 年起）' : '');
         findTrail[0] = { id: 'plan', label: '安排查证路线', state: 'done', basis: String(searchPlan.reason || '已确定论文库、平台与检索词').slice(0, 140), ...(planLead ? { who: planLead } : {}) };
         findTrail[1] = { id: 'search', label: '并行检索论文库、平台与联网来源', state: 'doing', basis: searchBasis };
-        onStage({ stage: 'find', live: { step: '并行检索论文库、平台与联网来源', basis: searchBasis, updatedAt: Date.now(), trail: cloneTrail(findTrail) } });
+        onStage({ stage: 'find', searchAt: Date.now(), live: { step: '并行检索论文库、平台与联网来源', basis: searchBasis, updatedAt: Date.now(), trail: cloneTrail(findTrail) } });
         const linkCheck = await fp.verifyReportLinks(deep?.links || [], fetcher);
         signal.throwIfAborted();
         // Auto-load any personal Zotero/BibTeX seed files placed in <project>/资料室/

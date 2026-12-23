@@ -9,7 +9,7 @@
 // run（run-lanes.js 给，电脑和手机同一份）：{ title, sub, question, state: 'plan'|'run'|'write'|'done'|'stopped'|'failed', words?, startedAt, endedAt?,
 //   unit, sources, tokens?, canStop?, full?, lanes: [{ id, title, ai?, state: 'busy'|'done'|'dropped'|'failed', startedAt?, endedAt?, end?, canDrop?,
 //   earlier?, steps: [{ id, icon, text, state: 'now'|'done'|'bad' }] }], answer?: { title, lead, points: [{ text, lane? }] } }
-// ctx：stop() 停下 / go() 接着做 / drop(lane) 先放下这一路 / ask() 接着问 / read() 看全文 / fold(yes) 折起或点开 / grew() 变高了
+// ctx：stop() 停下 / go() 接着做 / drop(lane) 先放下这一路 / ask() 接着问 / read() 看全文 / fold(yes) 折起或点开 / near() 聊天是不是在最底下 / follow() 滚到最底下
 ((root, factory) => {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.RunCard = factory();
@@ -86,7 +86,7 @@
       this.act = el('button', 'rn-act'); this.act.type = 'button'; this.act.addEventListener('click', () => this.press());
       foot.append(this.more, this.act);
       box.append(head, this.sheet, foot); this.el.append(line, this.body);
-      this.el.addEventListener('animationend', e => { if (e.animationName === 'rn-grow') { e.target.classList.remove('rn-new'); this.ctx.grew?.(this.el); } });
+      this.el.addEventListener('animationend', e => { if (e.animationName === 'rn-grow') e.target.classList.remove('rn-new'); });
     }
     slotOf(cls, node) { const s = el('span', cls); s.append(node); return s; }
     // a node that has just come in: it opens its own height, so the card grows instead of jumping
@@ -144,6 +144,7 @@
       const stamp = JSON.stringify([run, Boolean(this.ctx.isFolded)]);
       if (stamp === this.stamp) return;
       this.stamp = stamp;
+      if (this.ctx.near?.()) this.follow();
       this.el.dataset.state = run.state; this.el.setAttribute('aria-label', run.title + '：' + run.question);
       this.title.textContent = run.title; this.sub.textContent = run.sub || ''; this.question.textContent = run.question;
       if (this.badge._i !== run.icon) { this.badge._i = run.icon; this.badge.replaceChildren(icon(run.icon || 'search')); }
@@ -157,6 +158,14 @@
       const fold = Boolean(this.ctx.isFolded); this.el.classList.toggle('is-folded', fold); this.body.inert = fold; this.line.inert = !fold;
       this.clock();
       this.quiet = false;
+    }
+    // the room was at its end: it stays there while the new rows open, unless you scroll meanwhile
+    follow() {
+      const end = performance.now() + (window.Motion?.ms('slow', 1.6) || 0), here = this.following = {};
+      const off = () => { this.following = null; };
+      const step = now => { if (this.following !== here) return; this.ctx.follow?.(); if (now < end) requestAnimationFrame(step); else window.removeEventListener('wheel', off); };
+      window.addEventListener('wheel', off, { once: true, passive: true });
+      requestAnimationFrame(step);
     }
     split(run) {
       const n = (run.lanes || []).length;

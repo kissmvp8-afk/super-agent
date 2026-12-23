@@ -36,35 +36,34 @@ function survey(d) {
   const endedAt = live ? null : f.endedAt || f.at || null, stages = f.stages || {};
   const mine = e => { const at = ms(e.date); return at !== null && at >= f.startedAt && (!endedAt || at <= endedAt + 1000); };
   const events = (Array.isArray(d.prismaSearch) ? d.prismaSearch : []).filter(mine);
-  const finding = live && f.stage === 'find', state = busy => (busy ? 'busy' : 'done');
+  const finding = live && f.stage === 'find', cut = stopped || failed, state = stage => (f.stage !== stage || finished ? 'done' : live ? 'busy' : 'dropped');   // cut short in the middle of it
   const lanes = [];
   const lane = (id, title, names, unit) => {
     const own = events.filter(e => names[e.database]);
     if (!own.length) return;
     const got = searched(own, names, finding), last = Math.max(...own.map(e => ms(e.date)));
-    lanes.push({ id, title, state: !finding && !got.answered ? 'failed' : state(finding), startedAt: f.startedAt, ...(finding ? {} : { endedAt: last }), steps: got.steps,
+    lanes.push({ id, title, state: !finding && !got.answered ? 'failed' : state('find'), startedAt: f.searchAt || f.startedAt, ...(finding ? {} : { endedAt: last }), steps: got.steps,
       ...(finding ? {} : { end: got.answered ? got.answered + ' 处' + unit + '，找到 ' + got.n + ' 条' : '都没连上' }) });
   };
   lane('papers', '查论文库', INDEX_NAMES, '论文库');
   lane('sites', '查代码、数据和讨论', Object.fromEntries(Object.entries(SITES).filter(([id]) => !INDEX_NAMES[id])), '网站');
   for (const t of Array.isArray(f.searchTeam) ? f.searchTeam : []) {
     if (!t?.provider) continue;
-    const busy = live && t.status === 'working', words = Array.isArray(t.queries) ? t.queries : [], cut = !busy && t.status === 'working';
-    const st = busy ? 'busy' : t.dropped || cut ? 'dropped' : t.status === 'failed' ? 'failed' : 'done';
+    const busy = live && t.status === 'working', words = Array.isArray(t.queries) ? t.queries : [];
+    const st = busy ? 'busy' : t.dropped || (!busy && t.status === 'working') ? 'dropped' : t.status === 'failed' ? 'failed' : 'done';
     lanes.push({ id: 'ai:' + (t.name || t.provider), title: t.angle ? clip(t.angle, 40) : '联网搜', ai: t.provider, state: st, startedAt: t.startedAt || null,
       ...(busy ? { canDrop: true } : { endedAt: t.startedAt && Number.isFinite(t.elapsed) ? t.startedAt + t.elapsed : endedAt }),
       steps: (words.length ? words : ['这个课题']).slice(0, 6).map((q, i) => ({ id: 'q' + i, icon: 'web', text: '搜「' + clip(q, 48) + '」', state: busy ? 'now' : 'done' })),
-      ...(busy ? {} : { end: st === 'done' ? '找到 ' + (t.count || 0) + ' 条' : st === 'dropped' ? (/没再等/.test(t.error || '') ? '太久没回，先放下了' : '先放下了') : '没搜成，用别的几路的结果' }) });
+      ...(busy ? {} : { end: st === 'done' ? '找到 ' + (t.count || 0) + ' 条' : st === 'dropped' ? (/没再等/.test(t.error || '') ? '太久没回，先放下了' : cut && t.status === 'working' ? '没查完就停了' : '先放下了') : '没搜成，用别的几路的结果' }) });
   }
   if (stages.read) {
     const busy = live && f.stage === 'read', notes = (Array.isArray(d.prismaScreening) ? d.prismaScreening : []).filter(mine).filter(n => n.depth && n.depth !== '未读到');
     const steps = notes.map((n, i) => ({ id: 'p' + i, icon: 'read', text: clip(n.title || n.source, 64), state: 'done' }));
     const read = f.read || 0;
     if (busy) steps.push({ id: 'now', icon: 'read', text: '在读原文，读完 ' + read + (f.total ? ' / ' + f.total : '') + ' 篇', state: 'now' });
-    lanes.push({ id: 'read', title: '读论文', state: state(busy), startedAt: stages.read, ...(busy ? {} : { endedAt: stages.judge || endedAt || Date.now(), end: '读了 ' + read + ' 篇' + (f.fulltext ? '，' + f.fulltext + ' 篇是全文' : '') }), steps });
+    lanes.push({ id: 'read', title: '读论文', state: state('read'), startedAt: stages.read, ...(busy ? {} : { endedAt: stages.judge || endedAt || Date.now(), end: '读了 ' + read + ' 篇' + (f.fulltext ? '，' + f.fulltext + ' 篇是全文' : '') }), steps });
   }
   if (lanes.length < 2 && !(live && !judging)) return null;
-  if (!live) for (const l of lanes) if (l.state === 'busy') l.state = 'dropped';
   const refs = text => (/\[\d+\]/.test(text) && lanes.some(l => l.id === 'read') ? { lane: 'read' } : {});
   const points = [...(f.done || []).slice(0, 2), ...(f.gaps || []).slice(0, 2)].map(t => ({ text: clip(t, 160), ...refs(String(t)) }));
   if (f.suggestion && f.verdict === 'pivot') points.push({ text: '可以改成：' + clip(f.suggestion, 160) });

@@ -12,6 +12,7 @@
 .rn-spin { stroke-width: 2; animation: rn-turn .9s linear infinite; }
 .rn-spin circle { stroke: var(--line); }
 
+#project-hub .hub-msg.room-run { width: min(100%, 686px); max-width: none; }
 /* 整张卡和折起来的一行，两边各自把高度让出来 */
 .rn-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--motion-slow) var(--ease), opacity var(--motion-base) var(--ease); }
 .rn-box { min-height: 0; overflow: hidden; padding: 0 var(--sp-2); }
@@ -75,9 +76,9 @@
 .rn-head > .rn-i { flex: none; color: var(--muted); opacity: 0; transition: opacity var(--motion-base) var(--ease), rotate var(--motion-slow) var(--ease); }
 .rn-lane:not(.is-busy) .rn-head > .rn-i { opacity: 1; }
 .rn-lane.is-open .rn-head > .rn-i { rotate: 90deg; }
-.rn-card .rn-drop { position: absolute; right: 20px; top: 3px; height: 24px; padding: 0 10px; border-radius: var(--r-pill); font-size: var(--fs-s); background: var(--soft); border: 1px solid var(--line); opacity: 0; scale: .92; pointer-events: none;
+.rn-card .rn-drop { position: absolute; right: 20px; top: 3px; height: 24px; padding: 0 10px; border-radius: var(--r-pill); font-size: var(--fs-s); background: var(--soft); border: 1px solid var(--line); opacity: 0; scale: .92;
   transition: opacity var(--motion-fast) var(--ease), scale var(--motion-base) var(--ease-spring); }
-.rn-headrow:is(:hover, :focus-within) .rn-drop { opacity: 1; scale: 1; pointer-events: auto; }
+.rn-headrow:is(:hover, :focus-within) .rn-drop { opacity: 1; scale: 1; }
 .rn-headrow:is(:hover, :focus-within):has(.rn-drop:not([hidden])) :is(time, .rn-who) { opacity: 0; }
 .rn-card .rn-drop:active { scale: .95; }
 

@@ -2185,8 +2185,9 @@
       const f = (floorsData.floors || []).find(x => x.id === t.floor);
       if (f) out.push({ at: t.at || 0, key: 'bs:' + t.id, floor: f, backstage: t });
     }
-    // 分几路同时做的活：一张并行过程卡（run-card.js），站在它开始的那一刻
-    for (const f of floorsData.floors || []) for (const r of f.rooms || []) if (r.run) out.push({ at: r.run.startedAt, key: 'run:' + r.run.key, floor: f, run: r.run });
+    // 分几路同时做的活：一张并行过程卡（run-card.js）。在跑时一直排在最后，看得见；停下或做完就留在那一刻
+    const latest = Math.max(0, ...roomRecords().map(m => window.TalkBreak.timeOf(m) || 0)) + 1;
+    for (const f of floorsData.floors || []) for (const r of f.rooms || []) if (r.run) out.push({ at: window.RunCard.over(r.run) ? r.run.endedAt : Math.max(r.run.startedAt, latest), key: 'run:' + r.run.key, floor: f, run: r.run });
     return out;
   }
   // var: renderProjectHub may run before this line on start-up
@@ -2386,7 +2387,7 @@
     const act = async fn => { try { await fn(); await loadFloors(); } catch (error) { showToast(plainError(error)); } };
     window.RunCard.show(e.key, run, { isFolded: runPinned.get(e.key) === undefined ? window.RunCard.folded(run, said) : !runPinned.get(e.key),
       fold: yes => { runPinned.set(e.key, !yes); renderProjectHub(); }, stop: () => act(() => api.haltRequest(id)), go: () => act(() => api.goOnRequest(id)), drop: lane => act(() => api.dropLane(id, lane)),
-      ask: () => addChatDraft('接着刚才的调研，', f, null), read: () => openById(id), grew: () => { if (nearChatBottom(ui.chatScroll)) scrollChatScroll(true); } });
+      ask: () => addChatDraft('接着刚才的调研，', f, null), read: () => openById(id), near: () => nearChatBottom(ui.chatScroll), follow: () => scrollChatScroll(true) });
     const box = el('div', 'hub-msg floor has-ava room-run'), head = el('div', 'hub-msg-head');
     box.dataset.id = e.key;
     head.append(floorTag(f));
