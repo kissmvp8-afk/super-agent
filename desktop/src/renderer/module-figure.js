@@ -47,6 +47,7 @@
   };
   // Why the records moved this work here (track-record.js): { text, words }. was / now: how many of this kind each did, how many went well.
   function proof({ why, was, now }, kind, from) {
+    if (why === 'share') return { text: '轮到它', brief: '轮着分的：它额度更宽裕、最近干得更少', words: '几家都能胜任，按剩余额度和最近干的活轮着分：原定 ' + from + '，这块轮到它' };
     const did = r => '做过 ' + r.n + ' 次、做好 ' + r.good + ' 次';
     const mine = now.n ? '它在你这里' + did(now) : '它在你这里还没做过，先试试';
     const old = was.n ? '原定的 ' + from + ' ' + did(was) : '原定的 ' + from + ' 还没有记录';

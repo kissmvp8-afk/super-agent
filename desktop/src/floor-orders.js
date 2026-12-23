@@ -78,6 +78,18 @@ class FloorOrders {
     this.floors.save();
     return orders[key];
   }
+  // 按难度 (2026-12-23, the user): a hard piece of work goes to one strong AI from thinking to doing, with no order written for a cheaper
+  // one to copy; a simple one goes straight to the cheaper AI, whose task is already plain. Both are checked by another AI as before.
+  // kind: whose seat does it ('research', 'algorithm': a strong model; 'coder', 'runner': a cheaper one); job: somebody already chosen.
+  direct(s, key, kind, job = null) {
+    const f = this.floors.floorOf(s.folder, home(s));
+    if (!f) throw Error('找不到执行单所在的楼层');
+    const runner = job || this.offices.job(kind);
+    const order = { steps: [], files: null, whole: true, request: s.request, key, by: runner, runnerKind: kind, runner, status: 'ready' };
+    (f.orders ??= {})[key] = order;
+    this.floors.save();
+    return order;
+  }
   async run(s, order, fn, options = {}) {
     const f = this.floors.floorOf(s.folder, home(s));
     if (!f) throw Error('找不到执行单所在的楼层');
@@ -104,7 +116,8 @@ class FloorOrders {
       try {
         const result = await fn(
           order.runner,
-          '\n只按下列执行单逐项完成。没列明的事情留给拍板方：' + JSON.stringify(order.steps),
+          order.whole ? '\n这一步由你从头到尾负责：先想清楚，再直接做完。怎么做你来定，只守住上面的目标、验收和已确认的范围。'
+            : '\n按下列执行单完成；细节和单子没写到的小事由你判断，方向性的改动写进汇报：' + JSON.stringify(order.steps),
         );
         order.status = 'done';
         for (const step of order.steps) step.done = true;
@@ -168,4 +181,28 @@ async function applyFiles(snapshot, working, allowed, reported) {
     fs.writeFileSync(w.dest, w.data, { mode: w.mode });
   }
 }
-module.exports = { FloorOrders, validate, applyFiles };
+// What an AI working without an order changed or added in its snapshot, as the files applyFiles may carry back. Left out: what the
+// app put there itself (skip), installed packages, caches, data and anything that is not a plain project text file.
+function changedFiles(snapshot, working, { skip = [], most = 200 } = {}) {
+  const out = [], left = new Set(skip);
+  const walk = (dir, rel) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const at = rel ? rel + '/' + e.name : e.name;
+      if (e.isSymbolicLink() || left.has(at) || !safeInventoryPath(at) || assetPath(at)) continue;
+      if (e.isDirectory()) {
+        if (!/^(?:node_modules|venv|__pycache__|super_agent_figures)$/.test(e.name)) walk(path.join(dir, e.name), at);
+        continue;
+      }
+      if (!e.isFile() || at === 'super_agent_metrics.json') continue;
+      const src = path.join(dir, e.name), dest = locate(working, at.split('/'));
+      if (largeProjectFile(fs.statSync(src).size)) continue;
+      const data = fs.readFileSync(src);
+      if (data.includes(0) || (fs.existsSync(dest) && fs.readFileSync(dest).equals(data))) continue;
+      out.push(at);
+    }
+  };
+  walk(snapshot, '');
+  if (out.length > most) throw Error('这一步改了 ' + out.length + ' 个文件，超出一轮实验该有的范围，请收窄');
+  return out;
+}
+module.exports = { FloorOrders, validate, applyFiles, changedFiles };

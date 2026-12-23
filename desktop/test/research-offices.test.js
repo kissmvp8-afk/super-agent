@@ -214,7 +214,7 @@ test('joint proposal has one review, one consent and measured results recorded i
   const plan = await offices.propose(folder, lab, ['a', 'b'], '温度有影响');
   assert.deepEqual(
     calls.map((x) => x[0]),
-    ['codex', 'antigravity', 'codex'],
+    ['codex', 'antigravity'],   // the critic agreed with everything: nothing left for the planner to answer
   );
   assert.equal(calls[0][1], 'gpt-6.3-astra');
   function attention() {

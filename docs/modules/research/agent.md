@@ -63,3 +63,5 @@ node --test desktop/test/scientific-engine.test.js desktop/test/training-storage
 **白板上的实验记录**　[collaboration.js](../../../desktop/src/collaboration.js) 的 `checks` 显示事前预审、本机预注册草稿、样本量、当轮清单与结论复核等已有记录。[floor-steps.js](../../../desktop/src/floor-steps.js) 对软件直接换种子重跑的轮次省去改代码和审改动步骤。自动冻结失败会记入 `designAudit.preregistration`，研究页提示补救。个人派活反馈见[派活模块](../dispatch/agent.md)。
 
 **蜂群回放与复核**　[board-history.test.js](../../../desktop/test/board-history.test.js) 验证分支归属、重启状态、证据和模型体验的去重与过期。回放保留工作台能观测到的调用和工具类别，不以调用结束推断审核通过。
+
+**按难度做和查**（2026-12-23，用户选定）　[research.js](../../../desktop/src/research.js) 的 `changeSize`：改算法、网络、奖励或返工时由强模型一口气做完，只调参数时由便宜模型直接做，都不再先写执行单（[floor-orders.js](../../../desktop/src/floor-orders.js) 的 `direct`，改了哪些文件由 `changedFiles` 对比得出）；中间的仍走执行单。`_settingsOnly`：自己的机器上只改了配置文件里 1～5 个参数，开跑前由软件核对，改动记在 `round.checkLater`，跑完的独立检查一并核对。付费机器、消融、同场比较、专业模式、返工和碰到评估文件的照旧先审。

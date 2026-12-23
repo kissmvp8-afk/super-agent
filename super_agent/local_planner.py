@@ -13,8 +13,8 @@ from pathlib import Path
 from . import professional, step_templates
 from .local_score import prepare_labels
 from .model_reply import MAX_OUTPUT, MarkedReply
-from .outline_plans import (CHECK_WORDS, LESSON_ID, LIMITS, MAX_PARTS, ROLE_ID, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
-                            scale as _scale, validate, validate_suggestions)
+from .outline_plans import (CHECK_WORDS, LESSON_ID, LIMITS, MAX_PARTS, MAX_SUGGESTIONS, ROLE_ID, ROLE_STEP_WORDS, OutlineError, PROVIDERS, REUSE_ID, canonical, extra_step, job, role, role_ai, role_id, role_task, roles as _roles,
+                            scale as _scale, clip, tidy, validate, validate_suggestions)
 
 OUTLINE_START, OUTLINE_END = '<<<OUTLINE_JSON', 'OUTLINE_JSON>>>'
 SUGGESTIONS_START, SUGGESTIONS_END = '<<<SUGGESTIONS_JSON', 'SUGGESTIONS_JSON>>>'
@@ -474,14 +474,14 @@ def apply_refine(outline, area_name, output):
     current = validate(outline)
     area = _area(current, area_name)
     value = PLAN_REPLY.read(output, OUTLINE_START, OUTLINE_END)
-    if type(value) is not dict or set(value) != {'modules'} or type(value['modules']) is not list or not value['modules']:
+    if type(value) is not dict or type(value.get('modules')) is not list or not value['modules']:
         raise OutlineError('AI 返回的设计格式不对，请再试一次')
     given = {}
     for item in value['modules']:
-        if type(item) is not dict or set(item) != {'folder', 'tech', 'parts'} or item['folder'] not in area['folders'] \
+        if type(item) is not dict or not {'folder', 'tech', 'parts'} <= set(item) or item['folder'] not in area['folders'] \
                 or item['folder'] in given:
             raise OutlineError('AI 细化了不属于这部分的模块，请再试一次')
-        given[item['folder']] = item
+        given[item['folder']] = tidy({'modules': [item]})['modules'][0]   # its tech and parts, cut to size
     for module in current['modules']:
         if module['folder'] in given:
             module['tech'], module['parts'] = given[module['folder']]['tech'], given[module['folder']]['parts']
@@ -605,7 +605,7 @@ def parse_outline(output, offered=(), rules=(), *, professional_mode=False, prev
     except OutlineError:
         value.pop('scale', None)
     try:
-        return validate(value)
+        return validate(tidy(value))
     except OutlineError as error:
         if '角色' in str(error):
             raise OutlineError('AI 分配的角色不对（%s），请再试一次' % error) from None
@@ -613,7 +613,15 @@ def parse_outline(output, offered=(), rules=(), *, professional_mode=False, prev
 
 
 def parse_suggestions(output):
-    return validate_suggestions(PLAN_REPLY.read(output, SUGGESTIONS_START, SUGGESTIONS_END))
+    value = PLAN_REPLY.read(output, SUGGESTIONS_START, SUGGESTIONS_END)
+    if type(value) is not dict or type(value.get('suggestions')) is not list:
+        raise OutlineError('挑毛病的结果格式不对')
+    limits = {'about': 80, 'problem': 300, 'suggestion': 300}
+    rows = [{k: clip(row[k], n) for k, n in limits.items()} for row in value['suggestions']
+            if type(row) is dict and all(isinstance(row.get(k), str) and row[k].strip() for k in limits)]
+    if value['suggestions'] and not rows:
+        raise OutlineError('挑毛病的结果格式不对')
+    return validate_suggestions({'suggestions': rows[:MAX_SUGGESTIONS]})
 
 
 # ---- importing a team of agent prompts (docs/desktop-roles.md) ------------------------------------------------------------------

@@ -64,8 +64,8 @@ import time
 from . import local_score, professional, step_templates
 from .model_reply import MAX_OUTPUT, MarkedReply
 from .confined_sqlite import connect as connect_database
-from .outline_plans import (CHECK_WORDS, FOLDER, MAX_CRITERIA, OutlineError, canonical, extra_step, fingerprint, job as validate_job,
-                            LIMITS, MAX_MODULES, module_after, module_extras, module_roles, outline_role, role_task, validate)
+from .outline_plans import (CHECK_WORDS, CONTRACT_TEXT, FOLDER, MAX_CRITERIA, OutlineError, canonical, extra_step, fingerprint, job as validate_job,
+                            LIMITS, MAX_MODULES, clip, module_after, module_extras, module_roles, outline_role, role_task, validate)
 
 WINDOW_SECONDS = 2 * 3600
 # How long one start approval lasts, by the scope the user picked in the native dialog (docs/desktop-flow.md, 开工批准):
@@ -80,7 +80,7 @@ RECHECK = '上次报告写了“通过”，却还列了要改的地方。请在
 MAX_FAILURES = 2      # program failures in a row (not finishing, no usable answer) before it needs the user
 MAX_MESSAGES = 3      # messages one writing step may send to other modules
 MAX_REOPENS = 2       # times messages may send a finished module back for another round
-MAX_CONTRACT_CHANGES = 3   # interface agreements one writing step may change (only the ones its module offers)
+MAX_CONTRACT_CHANGES = 10   # interface agreements one writing step may change (only the ones its module offers)
 MAX_EXPORTS = 40      # what the app read from a module's real code after a writing step (desktop/src/exports.js)
 BOARD_DIR = '.super-agent-board'   # in a writing step's work copy: board.md (the project's notice board), inbox.md (live messages)
 MAX_RESCUES = 2       # rounds another AI gets, with a different approach, after MAX_ROUNDS failed checks (出错先自救)
@@ -174,10 +174,23 @@ WORK_REPLY = MarkedReply(WorkError,
 def _text(value, limit, what):
     if not isinstance(value, str) or not value.strip():
         raise WorkError('AI 的汇报里缺少%s' % what)
-    value = value.strip()
-    if len(value) > limit or any(ord(c) < 32 and c not in '\n\t' for c in value):
-        raise WorkError('AI 的汇报里%s格式不对' % what)
-    return value
+    return clip(value, limit)
+
+
+def _usable(items, read):
+    """能收就收 (2026-12-23, the user): the entries of a list that read() accepts. A bad entry is dropped by itself; the report around
+    it is work already paid for and is kept. Only for side notes: a verdict and the judgement of a criterion are never guessed."""
+    out = []
+    for item in items if type(items) is list else []:
+        try:
+            out.append(read(item))
+        except WorkError:
+            continue
+    return out
+
+
+def _lines(value, limit, what):
+    return _usable(value, lambda item: _text(item, limit, what))[:10]
 
 
 def dispatch_table(outline):
@@ -533,16 +546,12 @@ def check_prompt(request_text, outline, idx, chosen, summaries, done=None, contr
 
 def parse_check(output):
     value = WORK_REPLY.read(output, CHECK_START, CHECK_END)
-    if type(value) is not dict or not {'verdict', 'problems'} <= set(value) <= {'verdict', 'problems', 'messages'} \
-            or value['verdict'] not in ('ok', 'changes'):
+    if type(value) is not dict or value.get('verdict') not in ('ok', 'changes'):
         raise WorkError('检查结果的格式不对')
-    problems = value['problems']
-    if type(problems) is not list or len(problems) > 10:
-        raise WorkError('检查结果的格式不对')
-    problems = [_text(p, 300, '问题') for p in problems]
+    problems = _lines(value.get('problems'), 300, '问题')
     if value['verdict'] == 'changes' and not problems:
         raise WorkError('检查员要求修改，但没有写要改什么')
-    return {'verdict': value['verdict'], 'problems': problems, 'messages': _messages_out(value.get('messages', []))}
+    return {'verdict': value['verdict'], 'problems': problems, 'messages': _messages_out(value.get('messages'))}
 
 
 def outside_folder(outline, idx, files):
@@ -595,7 +604,7 @@ PART_FILE = re.compile(r'[^\x00-\x1f\\:*?"<>|]{1,300}\Z')
 
 
 def _part(item):
-    if type(item) is not dict or set(item) != {'name', 'what', 'file', 'start', 'end'}:
+    if type(item) is not dict or not {'name', 'what', 'file', 'start', 'end'} <= set(item):
         raise WorkError('AI 汇报的组成部分格式不对')
     path = item['file']
     if type(path) is not str or not PART_FILE.match(path) or path.startswith('/') or any(p in ('', '.', '..') for p in path.split('/')):
@@ -611,33 +620,35 @@ def parse_result(output):
     """The writing AI's report: {summary, how_to_try, parts}; parts (what the module consists of, each with its file and lines) may
     be left out by an AI that does not report them."""
     value = WORK_REPLY.read(output, RESULT_START, RESULT_END)
-    if type(value) is not dict or not {'summary', 'how_to_try'} <= set(value) <= {'summary', 'how_to_try', 'parts', 'waiting_for', 'messages',
-                                                                                   'question', 'contract_changes', 'handled', 'weak', 'new_modules'}:
+    if type(value) is not dict:
         raise WorkError('AI 的汇报格式不对')
-    parts = value.get('parts', [])
-    if type(parts) is not list or len(parts) > 20:
-        raise WorkError('AI 汇报的组成部分格式不对')
-    waits = value.get('waiting_for', [])
-    if type(waits) is not list or len(waits) > 5 or any(type(w) is not dict or set(w) != {'folder', 'why'} or type(w['folder']) is not str
-                                                         or not FOLDER.match(w['folder']) for w in waits):
-        raise WorkError('AI 说要等的模块写得不对')
-    changes = value.get('contract_changes', [])
-    if type(changes) is not list or len(changes) > MAX_CONTRACT_CHANGES or any(
-            type(c) is not dict or not {'name', 'text'} <= set(c) <= {'name', 'text', 'why'} for c in changes):
-        raise WorkError('AI 改的接口约定写得不对')
-    handled = value.get('handled', [])
-    if type(handled) is not list or len(handled) > 30 or any(type(n) is not int or not 0 < n < 10 ** 9 for n in handled):
-        raise WorkError('AI 说处理过的消息写得不对')
     question = value.get('question')
-    if question is not None and (type(question) is not str or len(question) > 200):
-        raise WorkError('AI 想问你的话写得不对')
-    question = question.strip() if question and question.strip() and not any(ord(c) < 32 for c in question) else None
-    return {'summary': _text(value['summary'], 1000, '说明'), 'how_to_try': _text(value['how_to_try'], 1000, '试用方法'), 'question': question,
+    question = clip(question, 200) if type(question) is str else None
+    handled = value.get('handled')
+    tried = value.get('how_to_try')
+    return {'summary': _text(value.get('summary'), 1000, '说明'),
+            'how_to_try': clip(tried, 1000) if isinstance(tried, str) and tried.strip() else '（写代码的 AI 没有写试用方法）',
+            'question': re.sub(r'\s+', ' ', question) if question else None,
             'weak': _weak(value.get('weak')), 'new_modules': _new_modules(value.get('new_modules')),
-            'parts': [_part(p) for p in parts], 'waiting_for': [{'folder': w['folder'], 'why': _text(w['why'], 200, '原因')} for w in waits],
-            'messages': _messages_out(value.get('messages', [])), 'handled': sorted(set(handled)),
-            'contract_changes': [{'name': _text(c['name'], 60, '约定名称'), 'text': _text(c['text'], 800, '约定'),
-                                  'why': _text(c['why'], 200, '原因') if c.get('why') not in (None, '') else None} for c in changes]}
+            'parts': _usable(value.get('parts'), _part)[:20], 'waiting_for': _usable(value.get('waiting_for'), _wait)[:5],
+            'messages': _messages_out(value.get('messages')),
+            'handled': sorted({n for n in handled if type(n) is int and 0 < n < 10 ** 9})[:30] if type(handled) is list else [],
+            'contract_changes': _usable(value.get('contract_changes'), _contract_change)[:MAX_CONTRACT_CHANGES]}
+
+
+def _wait(item):
+    if type(item) is not dict or type(item.get('folder')) is not str or not FOLDER.match(item['folder']):
+        raise WorkError('AI 说要等的模块写得不对')
+    why = item.get('why')
+    return {'folder': item['folder'], 'why': clip(why, 200) if isinstance(why, str) and why.strip() else '没有写原因'}
+
+
+def _contract_change(item):
+    if type(item) is not dict:
+        raise WorkError('AI 改的接口约定写得不对')
+    why = item.get('why')   # other modules build on the text, so it gets more room than the plan's own agreements before it is cut
+    return {'name': _text(item.get('name'), 60, '约定名称'), 'text': _text(item.get('text'), CONTRACT_TEXT * 3, '约定'),
+            'why': clip(why, 200) if isinstance(why, str) and why.strip() else None}
 
 
 def _new_modules(value):
@@ -716,14 +727,14 @@ weak 写交付时该告诉用户的薄弱处和没能核实的事：把各模块
 
 def parse_final(output, count):
     value = WORK_REPLY.read(output, FINAL_START, FINAL_END)
-    if type(value) is not dict or not {'verdict', 'problems'} <= set(value) <= {'verdict', 'problems', 'weak', 'new_modules'} \
-            or value['verdict'] not in ('ok', 'changes') or type(value['problems']) is not list or len(value['problems']) > 10:
+    if type(value) is not dict or value.get('verdict') not in ('ok', 'changes'):
         raise WorkError('成品检查的格式不对')
-    problems = []
-    for item in value['problems'] if value['verdict'] == 'changes' else []:
-        if type(item) is not dict or set(item) != {'module', 'text'} or type(item['module']) is not int or not 1 <= item['module'] <= count:
+
+    def problem(item):
+        if type(item) is not dict or type(item.get('module')) is not int or not 1 <= item['module'] <= count:
             raise WorkError('成品检查没有写清是哪个模块的问题')
-        problems.append({'module': item['module'] - 1, 'text': _text(item['text'], 500, '问题')})
+        return {'module': item['module'] - 1, 'text': _text(item.get('text'), 500, '问题')}
+    problems = _usable(value.get('problems'), problem) if value['verdict'] == 'changes' else []
     missing = _new_modules(value.get('new_modules'))
     if value['verdict'] == 'changes' and not problems and not missing:
         raise WorkError('成品检查要求修改，但没有写要改什么')
@@ -733,19 +744,20 @@ def parse_final(output, count):
 def _messages_out(messages):
     """Messages an AI asked the app to pass on: [{to: folder or None, text, reply_to: message number or None}]; a reply may leave
     out `to` (it goes back to whoever sent the message it answers)."""
-    if type(messages) is not list or len(messages) > MAX_MESSAGES:
-        raise WorkError('AI 给别的模块的消息写得不对')
-    out = []
-    for m in messages:
-        if type(m) is not dict or not {'text'} <= set(m) <= {'to', 'text', 'reply_to'}:
+    def read(m):
+        if type(m) is not dict:
             raise WorkError('AI 给别的模块的消息写得不对')
         to, reply = m.get('to'), m.get('reply_to')
         if reply is not None and (type(reply) is not int or not 0 < reply < 10 ** 9):
             raise WorkError('AI 给别的模块的消息写得不对')
         if to is None and reply is None or to is not None and (type(to) is not str or not FOLDER.match(to)):
             raise WorkError('AI 给别的模块的消息写得不对')
-        out.append({'to': to, 'text': _text(m['text'], 300, '消息'), 'reply_to': reply})
-    return out
+        return {'to': to, 'text': _text(m.get('text'), 300, '消息'), 'reply_to': reply}
+    return _usable(messages, read)[:MAX_MESSAGES]
+
+
+# How a checker words "not fully met"; anything else than these and pass/fail is no judgement and is asked for again.
+PARTLY = ('partial', 'partially', 'partly', 'failed', '部分', '部分满足', '未通过', '不通过')
 
 
 def parse_review(output, criteria_count, outline=None, idx=0):
@@ -755,33 +767,29 @@ def parse_review(output, criteria_count, outline=None, idx=0):
         extra_problems, report = professional.review(value, outline, idx)
         value.pop('constraints', None)
         value.pop('report', None)
-    if type(value) is not dict or not {'verdict', 'problems', 'criteria'} <= set(value) <= {'verdict', 'problems', 'suggestions', 'criteria', 'messages', 'new_modules'} \
-            or value['verdict'] not in ('ok', 'changes'):
+    if type(value) is not dict or value.get('verdict') not in ('ok', 'changes'):
         raise WorkError('检查结果的格式不对')
-    problems = value['problems']
-    if type(problems) is not list or len(problems) > 10:
-        raise WorkError('检查结果的格式不对')
-    problems = [_text(p, 300, '问题') for p in problems]
-    raw_suggestions = value.get('suggestions', [])
-    if type(raw_suggestions) is not list or len(raw_suggestions) > 10:
-        raise WorkError('检查结果的格式不对')
-    suggestions = [_text(s, 300, '建议') for s in raw_suggestions]
+    problems = _lines(value.get('problems'), 300, '问题')
+    suggestions = _lines(value.get('suggestions'), 300, '建议')
+    seen = {}
+    for item in value['criteria'] if type(value.get('criteria')) is list else []:
+        if type(item) is not dict or type(item.get('index')) is not int or not 1 <= item['index'] <= criteria_count:
+            continue
+        result = 'fail' if item.get('result') in PARTLY else item.get('result')
+        if item['index'] in seen or result not in ('pass', 'fail'):
+            raise WorkError('检查员没有逐条判断验收标准')
+        seen[item['index']] = {'result': result, 'evidence': _text(item.get('evidence'), 500, '证据')}
+    if len(seen) != criteria_count:   # every criterion needs its own judgement and evidence: never filled in for the checker
+        raise WorkError('检查员没有逐条判断验收标准')
     if value['verdict'] == 'changes' and not problems:
-        raise WorkError('检查员要求修改，但没有写要改什么')
+        problems = ['验收标准 %d 没有满足：%s' % (n, clip(seen[n]['evidence'], 260)) for n in sorted(seen) if seen[n]['result'] == 'fail'][:10]
+        if not problems:
+            raise WorkError('检查员要求修改，但没有写要改什么')
     if extra_problems:
         value['verdict'] = 'changes'
         problems.extend(extra_problems)
-    items = value['criteria']
-    if type(items) is not list or len(items) != criteria_count:
-        raise WorkError('检查员没有逐条判断验收标准')
-    seen = {}
-    for item in items:
-        if type(item) is not dict or set(item) != {'index', 'result', 'evidence'} or type(item['index']) is not int \
-                or not 1 <= item['index'] <= criteria_count or item['index'] in seen or item['result'] not in ('pass', 'fail'):
-            raise WorkError('检查员没有逐条判断验收标准')
-        seen[item['index']] = {'result': item['result'], 'evidence': _text(item['evidence'], 500, '证据')}
     return {'verdict': value['verdict'], 'problems': problems, 'criteria': [seen[n] for n in range(1, criteria_count + 1)],
-            'messages': _messages_out(value.get('messages', [])), 'new_modules': _new_modules(value.get('new_modules')),
+            'messages': _messages_out(value.get('messages')), 'new_modules': _new_modules(value.get('new_modules')),
             **({'suggestions': suggestions} if suggestions else {}),
             **({'report': report} if report else {})}
 
@@ -1488,8 +1496,8 @@ class WorkLedger:
                             raise WorkError('没能保存这一步的改动')
                         try:
                             parsed = parse_result(output)
-                        except WorkError as err:
-                            if files and str(err) == 'AI 没有按要求的格式汇报' and isinstance(output, str) and output.strip():
+                        except WorkError:
+                            if files and isinstance(output, str) and output.strip():   # the files are written: an unreadable report is no reason to redo them
                                 plain = re.sub(r'[\x00-\x1f\x7f]+', ' ', output).strip()
                                 summary = (plain[-600:] if plain else ('已完成代码改动：' + '、'.join(str(f) for f in files[:8])))[:950]
                                 parsed = {

@@ -68,6 +68,16 @@ def _text(value, limit, what, *, allow_empty=False):
     return value
 
 
+def clip(value, limit):
+    """What an AI wrote, without characters that cannot be shown and no longer than limit: cut at the end of a sentence when one ends
+    in the last third, else with an ellipsis."""
+    value = re.sub(r'[\x00-\x08\x0b-\x1f\x7f]+', ' ', value).strip()
+    if len(value) <= limit:
+        return value
+    ends = [m.end() for m in re.finditer(r'[。！？；\n]|[.!?;](?=\s)', value[:limit])]
+    return value[:ends[-1]].strip() if ends and ends[-1] > limit * 2 // 3 else value[:limit - 1].rstrip() + '…'
+
+
 def job(item):
     """One job of a module's dispatch: {provider, model} (model None: that program's own default model)."""
     if type(item) is not dict or set(item) != {'provider', 'model'} or item['provider'] not in PROVIDERS:
@@ -230,6 +240,8 @@ def _module_roles(value):
 
 MODULE_KEYS = {'score_kind', 'difficulty', 'score', 'name', 'what', 'criteria', 'level', 'reuse', 'lessons', 'dispatch', 'tech', 'parts', 'folder', 'roles', 'after'}
 
+OUTLINE_KEYS = {'goal', 'modules', 'questions', 'notes', 'technical', 'roles', 'rules', 'scale', 'contracts', 'professional', 'suggested_roles'}
+
 
 def _browser_trial(value):
     if type(value) is not list or not 2 <= len(value) <= 8:
@@ -300,9 +312,7 @@ def validate(outline):
     (level normal, no reuse, not handed out, no technical details), so the canonical shape always has every field, except roles:
     a module's `roles` (which of the user's roles writes and checks it) and the outline's `roles` (a copy of every role used, so the
     approved outline fixes their wording) appear only when a role is used, and a role nobody uses is dropped."""
-    if type(outline) is not dict or set(outline) - {'goal', 'modules', 'questions', 'notes', 'technical', 'roles', 'rules', 'scale', 'contracts', 'professional',
-                                                     'suggested_roles'} \
-            or not {'goal', 'modules'} <= set(outline):
+    if type(outline) is not dict or set(outline) - OUTLINE_KEYS or not {'goal', 'modules'} <= set(outline):
         raise OutlineError('大纲必须有“目标”和“模块”，不能有别的内容')
     known = {r['id']: r for r in roles(outline.get('roles', []))}
     modules = outline['modules']
@@ -599,6 +609,107 @@ def vague_criteria(outline):
     return [(m['name'], c['text']) for m in outline['modules'] for c in m['criteria'] if any(word in c['text'] for word in VAGUE)]
 
 
+def tidy(outline):
+    """能收就收 (2026-12-23, the user): small slips in an AI's outline put right before validate(), so a good plan is not thrown away
+    for a sentence too many. Too long is cut, an unknown field is left out, a badly written side entry is dropped by itself. What the
+    plan stands on (names, folders, who does it, the number of modules, circles, a module without any criterion) is not guessed:
+    validate() still refuses it. Never used on the person's own edits."""
+    if type(outline) is not dict:
+        return outline
+    keep = lambda item, keys: {k: v for k, v in item.items() if k in keys}
+    cut = lambda item, limits: {k: clip(v, limits[k]) if k in limits and isinstance(v, str) else v for k, v in item.items()}
+
+    def usable(items, check, most, key=None):
+        out, seen = [], set()
+        for item in items if type(items) is list else []:
+            try:
+                item = check(item)
+            except (OutlineError, AttributeError, KeyError, TypeError):
+                continue
+            if key and item[key] in seen:
+                continue
+            seen.add(item[key] if key else None)
+            out.append(item)
+        return out[:most]
+    entry = lambda check, fields, limits: lambda item: check([cut(keep(item, fields), limits)])[0]
+    named = {'name': LIMITS['name'], 'why': LIMITS['why']}
+
+    def criterion(item):
+        if isinstance(item, str):
+            item = {'text': item}
+        clean = {'text': clip(item['text'], LIMITS['criterion']), 'check': item['check'] if item.get('check') in CHECKS else 'auto'}
+        if not clean['text']:
+            raise OutlineError('验收标准不能是空的')
+        if 'trial' in item:
+            try:
+                clean['trial'] = _browser_trial(item['trial'])
+            except OutlineError:
+                pass   # the trial only automates a check that is still made without it
+        return clean
+
+    def assigned(value):
+        if type(value) is not dict:
+            return value
+        one = lambda j: {'provider': j.get('provider'), 'model': j.get('model')} if type(j) is dict else j
+        extra = value.get('extra')
+        return {**{k: one(value[k]) for k in ('write', 'review') if k in value},
+                **({'extra': {k: one(j) for k, j in extra.items()} if type(extra) is dict else extra} if extra else {})}
+
+    def question(item):
+        options = [clip(o, LIMITS['option']) for o in item['options'] if isinstance(o, str) and o.strip()]
+        answer = item.get('answer')
+        if len(options) < 2 or not clip(item['text'], 1):
+            raise OutlineError('每个问题要有 2 到 5 个选项')
+        icons = item.get('icons') if len(options) == len(item['options']) else None
+        return {'text': clip(item['text'], LIMITS['question']), 'options': options[:5],
+                'answer': clip(answer, LIMITS['answer']) or None if isinstance(answer, str) else None,
+                **({'icons': icons[:5]} if type(icons) is list else {})}
+
+    def contract(item):
+        item = keep(item, ('name', 'owner', 'users', 'text'))
+        if len(item['text'].strip()) > CONTRACT_TEXT:   # half an interface misleads the modules that use it
+            raise OutlineError('接口约定太长了')
+        contracts([item], ())
+        return {**item, 'name': clip(item['name'], CONTRACT_NAME)}
+    out = cut(keep(outline, OUTLINE_KEYS), LIMITS)
+    modules = out.get('modules')
+    if type(modules) is list:
+        folders = [m.get('folder') for m in modules if type(m) is dict]
+        out['modules'] = []
+        for module in modules:
+            if type(module) is not dict:
+                return outline
+            m = cut(keep(module, MODULE_KEYS), {k: LIMITS[k] for k in ('name', 'what', 'tech')})
+            if type(m.get('criteria')) is list:
+                m['criteria'] = usable(m['criteria'], criterion, MAX_CRITERIA)
+            if m.get('level', 'normal') not in LEVELS:
+                m['level'] = 'normal'
+            if 'tech' in m and not isinstance(m['tech'], str):
+                m['tech'] = ''
+            if 'reuse' in m:
+                m['reuse'] = usable(m['reuse'], entry(_reuse, ('id', 'name', 'source', 'why'), named), MAX_REUSE, 'id')
+            if 'lessons' in m:
+                m['lessons'] = usable(m['lessons'], entry(_lessons, ('id', 'name', 'why'), named), MAX_LESSONS, 'id')
+            if 'parts' in m:
+                m['parts'] = usable(m['parts'], entry(_parts, ('name', 'what'), {'name': 80, 'what': 200}), MAX_PARTS)
+            if 'dispatch' in m:
+                m['dispatch'] = assigned(m['dispatch'])
+            if 'after' in m:
+                waits = m['after'] if type(m['after']) is list else []
+                m['after'] = [f for n, f in enumerate(waits) if type(f) is str and f in folders and f != m.get('folder') and f not in waits[:n]]
+            out['modules'].append(m)
+    if 'questions' in out:
+        out['questions'] = usable(out['questions'], question, MAX_QUESTIONS)
+    if 'suggested_roles' in out:
+        out['suggested_roles'] = usable(out['suggested_roles'], entry(suggested_roles, ('id', 'name', 'for_step', 'why'), named), MAX_SUGGESTED_ROLES, 'id')
+    if 'contracts' in out:
+        out['contracts'] = usable(out['contracts'], contract, MAX_CONTRACTS, 'name')
+    for key in ('technical', 'notes'):
+        if key in out and not isinstance(out[key], str):
+            out.pop(key)
+    return out
+
+
 def validate_suggestions(value):
     """A second opinion: {"suggestions": [{"about", "problem", "suggestion"}]}, 0 to MAX_SUGGESTIONS items."""
     if type(value) is not dict or set(value) != {'suggestions'} or type(value['suggestions']) is not list \
@@ -654,7 +765,7 @@ def checked_amendment(outline, change):
 def checked_panel(panel, outline):
     review, changes = panel['review'], panel['changes']
     if review.get('planner') not in PROVIDERS or review.get('critic') not in PROVIDERS or (review['planner'] == review['critic']) != (review.get('selfReview') is True) \
-            or type(review.get('standIn')) is not bool or not isinstance(review.get('items'), list) or not 1 <= len(review['items']) <= 10:
+            or type(review.get('standIn')) is not bool or not isinstance(review.get('items'), list) or len(review['items']) > 10:   # none: the critic had nothing to say
         raise OutlineError('会审记录格式不对')
     items, ids, pending = [], set(), set()
     for item in review['items']:

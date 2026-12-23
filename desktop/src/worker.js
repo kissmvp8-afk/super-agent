@@ -31,6 +31,9 @@ const RATE_LIMIT_ERROR = /\b429\b|rate[\s_-]?limit|too many requests/i;
 const TRANSIENT_ERROR = /ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|\b429\b|\b502\b|\b503\b|\b504\b|rate[\s_-]?limit|too many requests/i;
 const LEVEL_DIFFICULTY = Object.freeze({ light: '轻', normal: '常规', hard: '重' });
 
+// The AI programs that can open a picture file themselves; DeepSeek and 智谱 run here as text models.
+const SEES_PICTURES = new Set(['claude', 'codex', 'antigravity', 'kimi']);
+
 class Worker {
   // call(method, params): the backend (params carry the request's project folder); run: planner.run; workRoot: where work copies live;
   // secretOf(id); reuse(ids): the checked packages of reused modules (library.js); onEvent(kind, payload); askAgain(request, folder): the
@@ -40,11 +43,11 @@ class Worker {
     held = () => [], helpers = () => [], helperOrders = null, escalateModel = null, workEffort = null, named = null, pickJob = null, extraRunningProviders = null,
     preflight = null, stageRefs = null, syncIncludes = null,
     placeReviewPreview = null, gotchasFor = null, briefFor = null, layeredContextFor = null, lessonsFor = null,
-    maxParallelFor = null, swarmFor = null, floorManager = null, finalCheck = false, onModuleVerified = null, onOutOfScope = null, onNewModule = null, onOutside = () => {}, serverHolds = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
+    maxParallelFor = null, swarmFor = null, floorManager = null, finalCheck = false, selfLook = false, onModuleVerified = null, onOutOfScope = null, onNewModule = null, onOutside = () => {}, serverHolds = null, workspaceOptions = {}, retryDelayMs = 1500 }) {
     Object.assign(this, {
       call, run, workRoot, secretOf, reuse, onEvent, askAgain, held, helpers, helperOrders, escalateModel, workEffort, named, pickJob, extraRunningProviders,
       preflight, stageRefs, syncIncludes, placeReviewPreview,
-      gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, finalCheck, onModuleVerified, onOutOfScope, onNewModule, onOutside, serverHolds, workspaceOptions, retryDelayMs,
+      gotchasFor, briefFor, layeredContextFor, lessonsFor, maxParallelFor, swarmFor, floorManager, finalCheck, selfLook, onModuleVerified, onOutOfScope, onNewModule, onOutside, serverHolds, workspaceOptions, retryDelayMs,
     });
     this.outsideRuns = new Map();   // request -> the project's changes being taken into its resting work copy
     this.actives = new Map();   // request -> {request, folder, controller, stopping, steps: Map(step -> {module, provider, kind}), done}
@@ -54,6 +57,36 @@ class Worker {
     this.gateFingerprints = new Map();   // "request:module" -> { fp, count } for Auto-fix loop dedupe (#21)
     // The writers' own AI sessions (ai-sessions.js, set by main.js), so the same AI goes on in its session round after round; null: never.
     this.sessions = null;
+  }
+
+  // 界面做完自己看一眼 (2026-12-23, the user; after google-gemini/demolab): the AI that just wrote a page for the first time is shown the
+  // app's own pictures of it, at computer and phone width, and may change it once more before the checker sees it. Returns the new commit,
+  // or null when there was nothing to look at or change. Its failure costs nothing: the first version stands.
+  async lookAtOwn({ ws, step, gate, files, commit, options, provider, session }) {
+    if (!this.selfLook || step.role || step.round !== 1 || !gate?.ok || !gate.preview?.captured || typeof this.placeReviewPreview !== 'function') return null;
+    if (!SEES_PICTURES.has(provider) || !files.some(f => /\.(?:html?|css|scss|less|jsx|tsx|vue|svelte)$/i.test(f))) return null;
+    const { request, signal } = options;
+    try {
+      const shots = this.placeReviewPreview(request, step.module, options.cwd) || [];
+      if (!shots.length) return null;
+      this.onEvent('progress', { request, module: step.module, kind: 'write', text: '（正在看自己做的界面截图）\n' });
+      const look = '你刚写完模块「' + step.name + '」的界面。软件拍下了它现在的样子：' + shots.join('、') + '。请打开这些图片，像第一次用它的人那样看一遍电脑和手机两版。'
+        + '\n有没有文字被切掉或叠在一起、放不下、看不清，手机上挤成一团或点不到，或者看上去还不像一个做完的成品？你觉得该改的，直接在这里改好；只动这个模块自己的界面，功能和验收标准不变。'
+        + '\n已经满意就什么都不用改。最后用一句话说你改了什么。';
+      const again = { ...options, purpose: options.purpose + ' · 看自己的截图' };
+      delete again.resume;
+      delete again.onServerWait;
+      if (session && this.sessions) again.resume = session;
+      const done = await this.run(provider, again.resume ? look : look + '\n\n当时的任务：\n' + step.prompt, again);
+      const next = await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（看过截图再改）');
+      if (this.sessions && done?.session) this.sessions.remember(request, step.module, { provider, cwd: options.cwd, id: done.session });
+      return (await ws.changesBetween(commit, next)).files.length ? next : null;
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      await ws.laneReset(step.module).catch(() => {});
+      this.sessions?.forget(request, step.module);
+      return null;
+    }
   }
 
   // busy(): is anything being worked on; busy(request): is this request.
@@ -717,16 +750,30 @@ class Worker {
         }
       }
       if (step.action === 'write') {
-        const commit = await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（第 ' + step.round + ' 轮）');
+        let commit = await ws.laneCommit(step.module, '模块 ' + (step.module + 1) + '：' + step.name + '（第 ' + step.round + ' 轮）');
         if (this.sessions) {   // the next round of this module may go on in this session
           if (result?.session) this.sessions.remember(request, step.module, { provider: runProvider, cwd: options.cwd, id: result.session });
           else this.sessions.forget(request, step.module);
         }
         this.serverHolds?.hold(options, null);
-        const files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
+        let files = (await ws.changesBetween(before, commit)).files.map(f => f.path);   // the ledger checks they stay in the module's folder
         let gateExtra = {};
         if (typeof this.preflight === 'function') {
-          const gate = await this.preflight({ request, module: step.module, trials: step.trials, cwd: options.cwd, files, commit, folder }).catch(() => null);
+          const check = () => this.preflight({ request, module: step.module, trials: step.trials, cwd: options.cwd, files, commit, folder }).catch(() => null);
+          let gate = await check();
+          const looked = await this.lookAtOwn({ ws, step, gate, files, commit, options, provider: runProvider, session: result?.session });
+          if (looked) {
+            const first = { commit, files, gate };
+            commit = looked;
+            files = (await ws.changesBetween(before, commit)).files.map(f => f.path);
+            gate = await check();
+            if (!gate?.ok) {   // the second pass broke something the first had right: the first one goes on to the checker
+              await ws.laneRewind(step.module, first.commit);
+              ({ commit, files } = first);
+              gate = await check() || first.gate;
+              this.sessions?.forget(request, step.module);
+            }
+          }
           const fpKey = request + ':' + step.module;
           if (gate) {
             if (!gate.ok && Array.isArray(gate.problems) && gate.problems.length) {

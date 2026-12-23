@@ -44,4 +44,6 @@ node --test desktop/test/research-design-gates.test.js desktop/test/survey-provi
 
 **白板上的并行检索**　[ai-web-search.js](../../../desktop/src/ai-web-search.js) 汇报每个检索引擎的开始、交回与失败。[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `webSearchUpdate` 经 [Documents.fieldFirst](../../../desktop/src/documents.js) 保存每家最近一次的 `field.searchTeam`，交回线索数在核验与合并前统计。测试见 [ai-web-search.test.js](../../../desktop/test/ai-web-search.test.js)。
 
+**按角度分几路**（2026-12-23，用户选定）　检索计划的 `angles`（[research-guidance.js](../../../desktop/src/research-guidance.js)）写 3～5 个角度，[ai-web-search.js](../../../desktop/src/ai-web-search.js) 的 `search` 一个角度交给一位 AI 同时查，每路最多搜 `SEARCHES` 次，到上限交已查实的部分；六成交回后，剩下的再等 `LAGGARD` 就放下。没有角度时每家查整个问题。报告初稿由强模型直接写。
+
 **实时子步骤与判断依据**　[floor-actions.js](../../../desktop/src/floor-actions.js) 的 `fieldReview` 沿 `find/read/judge/followup/collision/gate` 上报 `live`（子步、依据、轨迹），经 [Documents.fieldFirst](../../../desktop/src/documents.js)（`compactFieldLive`）写入 `field.live` 并由 [floor-steps.js](../../../desktop/src/floor-steps.js) 的 `fieldLines`（及完成后 `fieldDoneSummary`）透传。测试见 [live-ai-progress.test.js](../../../desktop/test/live-ai-progress.test.js)。

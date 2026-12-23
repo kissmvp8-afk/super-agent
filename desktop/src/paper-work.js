@@ -349,7 +349,8 @@ async function chapterRound(engine, s, i, signal, sourceList, pool = null) {
     if (c.runInfo && provider && c.runInfo.provider !== provider) c.runInfo.provider = provider;
     if(out.relayed){ c.relayed=out.relayed; if (c.runInfo) c.runInfo.spread = true; }
     return out.result;};
-  const order=!reviewing && engine.manager.orders?await engine.manager.orders.prepare(s,s.request+'-chapter-'+i+'-'+c.attempt,'algorithm',
+  // 按难度: a hard chapter is thought through and written by one strong AI; the others keep the order and a cheaper writer
+  const order=!reviewing && engine.manager.orders?jobLevel==='hard'?engine.manager.orders.direct(s,s.request+'-chapter-'+i+'-'+c.attempt,'algorithm',chosenJob):await engine.manager.orders.prepare(s,s.request+'-chapter-'+i+'-'+c.attempt,'algorithm',
     JSON.stringify({goal:s.goal,chapter:c.title,chapterList:p.chapters,sources:p.evidence.sources,facts:p.evidence.facts,feedback}),{signal}):null;
   // 层层细分：a chapter written with /swarm is first split into small sections, drafted side by side and put together in order;
   // the checker then reviews the whole chapter as usual (swarm-tree.js). Any leaf that fails: the chapter is drafted whole.

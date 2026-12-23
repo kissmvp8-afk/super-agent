@@ -106,6 +106,7 @@ class Settings {
     this._save();
   }
 
+  get researchPinned() { return this.value.researchPinned === true; }   // the person picked the research lead themselves
   get personalRouting() { return this.value.personalRouting === true; }
   get roles() { return { ...this.value.roles }; }
 
@@ -134,6 +135,7 @@ class Settings {
     if (['research','runner'].includes(roleId)) {
       if (roleId === 'research' && providerId === null) {
         this.value.personalRouting = true;
+        delete this.value.researchPinned;
         this._save();
         return;
       }
@@ -142,7 +144,7 @@ class Settings {
         if (!PROVIDER_IDS.has(providerId?.provider) || !(providerId.model === null || typeof providerId.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/.test(providerId.model))) throw new Error('请选择有效的 AI 和模型');
         const model = providerId.provider === 'codex' ? require('./research-roles').codexModel(providerId.model) : require('./providers').allowedModel(providerId.provider, providerId.model).model;
         this.value.roles[roleId] = {provider:providerId.provider, model};
-        if (roleId === 'research') delete this.value.personalRouting;
+        if (roleId === 'research') { delete this.value.personalRouting; this.value.researchPinned = true; }
       }
       this._save(); return;
     }
@@ -350,6 +352,7 @@ function load(file) {
     ...(raw.pushward === true ? { pushward: true } : {}),
     ...(typeof raw.githubRepo === 'boolean' ? { githubRepo: raw.githubRepo } : {}),
     ...(raw.personalRouting === true ? { personalRouting: true } : {}),
+    ...(raw.researchPinned === true ? { researchPinned: true } : {}),
     ...(raw.difficultyLimits ? { difficultyLimits: difficulty.clean(raw.difficultyLimits) } : {}),
     ...(DISPATCH_MODES.includes(raw.dispatchMode) ? { dispatchMode: raw.dispatchMode } : {}),
     ...(raw.surveyDepth == null || raw.surveyDepth === '' ? {} : {
